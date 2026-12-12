@@ -6,104 +6,6 @@ import (
 	"strings"
 )
 
-type transferProgressLine struct {
-	Event           string   `json:"event"`
-	Stage           string   `json:"stage"`
-	DownloadedBytes *int64   `json:"downloaded_bytes"`
-	TotalBytes      *int64   `json:"total_bytes"`
-	BytesPerSecond  *float64 `json:"bytes_per_second"`
-	Step            *int     `json:"step,omitempty"`
-	StepTotal       *int     `json:"step_total,omitempty"`
-	Percent         *float64 `json:"percent,omitempty"`
-	Detail          *string  `json:"detail,omitempty"`
-}
-
-func (s *Service) applyTransferProgress(d *downloadEntry, ev transferProgressLine) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if d.Task.Kind == "polystrata" || d.Task.Kind == ManagedStrataInstallMode {
-		stageChanged := ev.Stage != "" && ev.Stage != d.Task.Stage
-		stepChanged := ev.Step != nil && (d.Task.Step == nil || *ev.Step != *d.Task.Step)
-		if stageChanged || stepChanged {
-			if ev.Percent == nil {
-				d.Task.Percent = nil
-			}
-			if ev.TotalBytes == nil {
-				d.Task.TotalBytes = nil
-			}
-			if ev.Detail == nil {
-				d.Task.Detail = nil
-			}
-			if ev.BytesPerSecond == nil {
-				d.Task.BytesPerSecond = nil
-			}
-		} else {
-			if ev.TotalBytes == nil {
-				d.Task.TotalBytes = nil
-				if ev.DownloadedBytes == nil || *ev.DownloadedBytes == 0 {
-					d.Task.BytesPerSecond = nil
-				}
-			}
-			if ev.Percent == nil && ((ev.Detail != nil && strings.HasPrefix(strings.TrimSpace(*ev.Detail), "Step ")) || (ev.Stage == "downloading_model" && ev.TotalBytes == nil)) {
-				d.Task.Percent = nil
-			}
-		}
-	}
-	if ev.Stage != "" {
-		d.Task.Stage = ev.Stage
-	}
-	if ev.DownloadedBytes != nil {
-		d.Task.DownloadedBytes = *ev.DownloadedBytes
-	}
-	if ev.TotalBytes != nil {
-		d.Task.TotalBytes = ptr(*ev.TotalBytes)
-	}
-	if ev.BytesPerSecond != nil {
-		d.Task.BytesPerSecond = ptr(*ev.BytesPerSecond)
-	} else if ev.Stage != "" && ev.Stage != "downloading" && ev.Stage != "downloading_runtime" && ev.Stage != "downloading_model" {
-		d.Task.BytesPerSecond = nil
-	}
-	if ev.Step != nil {
-		d.Task.Step = ptr(*ev.Step)
-	}
-	if ev.StepTotal != nil {
-		d.Task.StepTotal = ptr(*ev.StepTotal)
-	}
-	if ev.Percent != nil {
-		d.Task.Percent = ptr(*ev.Percent)
-	}
-	if ev.Detail != nil {
-		if detail := strings.TrimSpace(*ev.Detail); detail != "" {
-			d.Task.Detail = ptr(detail)
-		}
-	}
-	if ev.DownloadedBytes != nil || ev.TotalBytes != nil || ev.BytesPerSecond != nil || ev.Percent != nil {
-		d.Task.ProgressReason = nil
-	}
-	if d.Task.FileName == nil {
-		if name := detectPartFileName(d.Task.OutDir); name != "" {
-			d.Task.FileName = ptr(name)
-		}
-	}
-	payload := map[string]any{
-		"task_id": d.Task.TaskId, "stage": d.Task.Stage, "downloaded_bytes": d.Task.DownloadedBytes,
-		"total_bytes": d.Task.TotalBytes, "bytes_per_second": d.Task.BytesPerSecond, "utc": now(),
-	}
-	if d.Task.Step != nil {
-		payload["step"] = *d.Task.Step
-	}
-	if d.Task.StepTotal != nil {
-		payload["step_total"] = *d.Task.StepTotal
-	}
-	if d.Task.Percent != nil {
-		payload["percent"] = *d.Task.Percent
-	}
-	if d.Task.Detail != nil {
-		payload["detail"] = *d.Task.Detail
-	}
-	s.Bus.Publish("download.progress", payload)
-}
-
 func detectPartFileName(dir string) string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -201,6 +103,7 @@ func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, *ApiErr
 }
 
 func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
+	advanceDownloadProgress(&d.Task, d.Task)
 	s.downloads = append(s.downloads, d)
 	snap := clone(d.Task)
 	s.Bus.Publish("download.state", map[string]any{"task": snap})

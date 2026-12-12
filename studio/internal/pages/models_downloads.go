@@ -61,8 +61,8 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 	return tasks
 }
 
-func (s *viewState) downloadsView(c *ui.Context) {
-	tasks := s.orderedDownloads()
+func (s *viewState) downloadsView(c *ui.Context, scope downloadsScope) {
+	tasks := slices.DeleteFunc(s.orderedDownloads(), func(task core.DownloadTask) bool { return !scope.includes(task.Kind) })
 	if len(tasks) == 0 {
 		ui.Text(c, tr(c, "downloads.tasks.empty"))
 		return

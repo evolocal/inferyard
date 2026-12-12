@@ -264,6 +264,7 @@ func (s *Service) finishPolystrataModelSuccess(d *downloadEntry, cfgRaw, instRaw
 	s.mu.Lock()
 	d.Task.FinishedAt = ptr(now())
 	d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.ModelConfigPath = "done", "", ptr(100.0), ptr(cfgPath)
+	advanceDownloadProgress(&d.Task, d.Task)
 	if instPath != "" {
 		d.Task.InstallationPath = ptr(instPath)
 	}

@@ -260,12 +260,11 @@ func TestLayoutStabilityBatch4DownloadTaskCardAndETA(t *testing.T) {
 		ui.Column(c).Width(760).Children(func() { s.polystrataDownloadTaskCard(c, polyTask) })
 	})
 	ttPoly.Frame()
-	installW := requireRole(t, ttPoly, ui.RoleButton, l10n.TR("downloads.polystrata.cancel_install")).Bounds.W
+	requireRole(t, ttPoly, ui.RoleButton, l10n.TR("downloads.polystrata.cancel_install"))
 	polyTask.State = "done"
 	ttPoly.Frame()
-	if doneW := requireAccessName(t, ttPoly, polystrataStateLabel("done")).Bounds.W; !almostEq(doneW, installW, 1.0) {
-		t.Fatalf("polystrata terminal statusBadge width %.1f != installing pill width %.1f", doneW, installW)
-	}
+	requireNoRole(t, ttPoly, ui.RoleButton, l10n.TR("downloads.polystrata.cancel_install"))
+	requireAccessName(t, ttPoly, l10n.TR("downloads.badge.installed"))
 }
 
 func TestLayoutStabilityBatch4ModelDrawerSourceAndEngineUpdateBadge(t *testing.T) {

@@ -2,13 +2,11 @@ package provisioning
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"inferyard/internal/config"
 )
@@ -48,101 +46,6 @@ func SanitizePolystrataLogLine(line string) string {
 		}
 	}
 	return b.String()
-}
-
-// ParsePolystrataSetupLine parses one text-mode setup.py output line into ProgressEmitter events.
-func ParsePolystrataSetupLine(line, currentStage string, currentStep *int, emitter *ProgressEmitter) (string, *int) {
-	stripped := strings.TrimSpace(line)
-	if stripped == "" {
-		return currentStage, currentStep
-	}
-	baseStep := 3
-	if currentStep != nil && *currentStep >= 4 {
-		baseStep = 4
-	}
-	stepTotal := 4
-	if m := psStepRE.FindStringSubmatch(stripped); len(m) == 3 {
-		stepNum, _ := strconv.Atoi(m[1])
-		title := strings.TrimSpace(m[2])
-		low := strings.ToLower(title)
-		isModelDL := stepNum == 5 || (strings.Contains(low, "download") && (stepNum >= 5 || strings.Contains(low, "model")))
-		nextStage, outer := "setup_engine", 3
-		if isModelDL {
-			nextStage, outer = "downloading_model", 4
-		} else if stepNum >= 6 || currentStage == "downloading_model" || currentStage == "verifying" || baseStep >= 4 {
-			nextStage, outer = "verifying", 4
-		}
-		emitter.Emit(nextStage, 0, nil, &outer, &stepTotal, nil, fmt.Sprintf("Step %d: %s", stepNum, title), true)
-		return nextStage, &outer
-	}
-	if m := psDownloadLineRE.FindStringSubmatch(stripped); len(m) == 6 {
-		mult := psUnitMultipliers[strings.ToLower(m[4])]
-		haveVal, _ := strconv.ParseFloat(m[2], 64)
-		totVal, _ := strconv.ParseFloat(m[3], 64)
-		pctVal, _ := strconv.ParseFloat(m[5], 64)
-		have, rawTot := int64(haveVal*mult), int64(totVal*mult)
-		var totPtr *int64
-		if rawTot > 0 {
-			totPtr = &rawTot
-		}
-		dlStage, outer := "setup_engine", 3
-		if currentStage == "downloading_model" || baseStep >= 4 {
-			dlStage, outer = "downloading_model", 4
-		}
-		emitter.Emit(dlStage, have, totPtr, &outer, &stepTotal, &pctVal, strings.TrimSpace(m[1]), false)
-		return dlStage, &outer
-	}
-	if baseStep >= 4 {
-		if m := psDownloadUnkRE.FindStringSubmatch(stripped); len(m) == 4 {
-			label := strings.TrimSpace(m[1])
-			if !psNonDownloadLbls[strings.ToLower(label)] {
-				haveVal, _ := strconv.ParseFloat(m[2], 64)
-				have := int64(haveVal * psUnitMultipliers[strings.ToLower(m[3])])
-				s4 := 4
-				emitter.Emit("downloading_model", have, nil, &s4, &stepTotal, nil, label, false)
-				return "downloading_model", &s4
-			}
-		}
-	}
-	if m := psCMakePctRE.FindStringSubmatch(stripped); len(m) == 3 {
-		stage := "setup_engine"
-		if baseStep >= 4 {
-			stage = currentStage
-		}
-		pct, _ := strconv.ParseFloat(m[1], 64)
-		emitter.Emit(stage, 0, nil, &baseStep, &stepTotal, &pct, firstNonEmpty(strings.TrimSpace(m[2]), stripped), false)
-		return stage, &baseStep
-	}
-	if m := psNinjaStepRE.FindStringSubmatch(stripped); len(m) == 4 {
-		doneN, _ := strconv.Atoi(m[1])
-		totN, _ := strconv.Atoi(m[2])
-		if totN > 0 {
-			stage := "setup_engine"
-			if baseStep >= 4 {
-				stage = currentStage
-			}
-			pct := (100.0 * float64(doneN)) / float64(totN)
-			emitter.Emit(stage, 0, nil, &baseStep, &stepTotal, &pct, firstNonEmpty(strings.TrimSpace(m[3]), stripped), false)
-			return stage, &baseStep
-		}
-	}
-	if currentStage == "downloading_model" {
-		low := strings.ToLower(stripped)
-		if strings.HasPrefix(low, "checking ") || strings.HasPrefix(low, "verifying ") || strings.Contains(low, "sha-256") || strings.Contains(low, "sha256") {
-			s4 := 4
-			emitter.Emit("verifying", 0, nil, &s4, &stepTotal, nil, stripped, true)
-			return "verifying", &s4
-		}
-	}
-	if currentStage == "setup_engine" || currentStage == "verifying" {
-		for _, r := range stripped {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				emitter.Emit(currentStage, 0, nil, &baseStep, &stepTotal, nil, stripped, false)
-				return currentStage, &baseStep
-			}
-		}
-	}
-	return currentStage, currentStep
 }
 
 // PolystrataJSONLParseResult holds the parsed result of one `setup.py --output jsonl` line.

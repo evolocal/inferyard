@@ -8,6 +8,7 @@
   "nav.reports": "Reports",
   "nav.models": "Models",
   "nav.engines": "Engines",
+  "nav.engines.installing": "{count} installing",
   "nav.settings": "Settings",
   "workspace.inference": "Inference",
   "workspace.inference.aria": "Inference workspace",

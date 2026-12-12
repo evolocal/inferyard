@@ -191,7 +191,7 @@ func (s *Service) runStrataSetup(ctx context.Context, d *downloadEntry) {
 	})
 	if prepErr == nil && ctx.Err() == nil {
 		if instPath := strings.TrimSpace(mapString(details, "installation_path")); instPath != "" {
-			s.finishInstalledEngineSetup(ctx, d, instPath, "", "", nil, func(asyncCtx context.Context, registeredPath string, _ *PolystrataModelRequest) {
+			s.finishInstalledEngineSetup(ctx, d, installedEngineArtifacts{instPath: instPath}, nil, func(asyncCtx context.Context, registeredPath string, _ *PolystrataModelRequest) {
 				if asyncCtx.Err() != nil {
 					return
 				}

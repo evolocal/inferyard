@@ -86,10 +86,26 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 	t := tokens(c)
 	container := ui.Column(c.Key("polystrata-live-log-" + taskID)).FillWidth().Gap(t.Density.Tight)
 	open := ui.Local(container, "open", func() bool { return false })
+	scroll := ui.Local(container, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	container.Children(func() {
-		toggle := morphingLabelButton(c, "polystrata-log-toggle-"+taskID, components.ButtonGhost, sizeSM, tr(c, pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view"))).AlignSelf(ui.Start)
+		toggle := ui.ButtonBase(c.Key("polystrata-log-toggle-"+taskID)).AlignSelf(ui.Start).MinHeight(24).
+			Padding(t.Density.Hairline, t.Density.Tight, t.Density.Hairline, 0).
+			Label(tr(c, pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view")))
 		if toggle.Clicked() {
 			*open = !*open
+			if *open {
+				scroll.Y = math.MaxFloat32
+			}
+		}
+		toggleFg := hoverPressColor(toggle, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+		toggle.Children(func() {
+			hCenter(c, t.Density.Tight, func() {
+				components.Icon(c, pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Size(13, 13).Shrink(0).TextColor(toggleFg).Role(ui.RoleNone)
+				ui.Text(c, tr(c, "downloads.polystrata.log.title")).FontWeight(500).FontSize(t.Type.Caption).TextColor(toggleFg).SingleLine()
+			})
+		})
+		if *open && scroll.MaxY > 0 && scroll.Y >= scroll.MaxY {
+			scroll.Y = math.MaxFloat32 // follow the newest lines unless the user scrolled up
 		}
 		collapseReveal(c, "polystrata-live-log-body-"+taskID, *open, 0, func() {
 			snippet := s.readDownloadLogSnippet(taskID, logPath)
@@ -110,12 +126,12 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
 					}
 				})
-				ui.Scroll(c).FillWidth().Height(168).Children(func() {
+				ui.Scroll(c).TrackScroll(scroll).FillWidth().Height(168).Children(func() {
 					if snippet == "" {
 						prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 						return
 					}
-					ui.Text(c, snippet).Selectable().FontSize(max(11, t.Type.Caption-0.5)).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					ui.Text(c, snippet).Selectable().Font("monospace").FontSize(max(11, t.Type.Caption-0.5)).TextColor(t.Color.FgSecondary)
 				})
 			})
 		})
