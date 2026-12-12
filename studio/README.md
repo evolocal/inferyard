@@ -33,9 +33,11 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 
 ### Match models and engines
 
-Studio and `inferyard catalog recommend` check each model version and engine before choosing a family’s best match. Studio updates the launch budget for the selected machine as services start or stop. If one version no longer fits, a smaller version of that model can still win.
+Studio and `inferyard catalog recommend` check each model version and engine before choosing a family’s best match. Studio updates the launch budget for the selected machine as services start or stop. If one version no longer fits, a smaller version of that model can still win. Hybrid models must fit in host memory and meet the selected GPU’s minimum VRAM requirement. InferYard checks free VRAM when the device reports it.
 
 Only runs explicitly recorded with thinking on (`reasoning_mode=on`) contribute scores, speeds or verified status to model and engine recommendations. The model drawer applies the same rule to community results. Runs with thinking off or an unknown mode remain in benchmark history. Importing one preserves existing thinking-on results.
+
+In **Best Config**, turn on thinking to get a recommended configuration. **Pick Combo** also uses these scores to select combinations for the second round. With thinking off, Studio runs the selected tests and saves their results for manual comparison. It skips automatic selection and the second round.
 
 The default and **Balanced** favor combinations that answer at least half the questions correctly and reach 20 tok/s. Within two questions of the highest qualifying score, the faster comparable result wins. Equal speeds favor lower memory use. When no combination qualifies, accuracy comes first. InferYard compares speeds for the same task set, scoring version, reasoning mode, hardware, backend, context length and metric. A speed from a different device is shown as a reference.
 

@@ -28,6 +28,16 @@ func TestRecommendationStarterMatchesCatalog(t *testing.T) {
 	}
 }
 
+func TestStarterBlocksHybridWhenGPUIsFull(t *testing.T) {
+	hw := windowsRTX5090()
+	gpu := hw["gpu"].(map[string]any)["devices"].([]map[string]any)[0]
+	gpu["memory_free_bytes"] = int64(0)
+	rec := RecommendStarter(hw, nil)
+	if rec["status"] != "blocked" || rec["reason"] != "insufficient_vram" || rec["model_id"] != nil {
+		t.Fatalf("expected a VRAM blocker with ample host memory: %+v", rec)
+	}
+}
+
 func testHW(platform string, ramGiB, diskGiB int64, gpu map[string]any, arch string, extra map[string]any) map[string]any {
 	devs := []map[string]any{}
 	if gpu != nil {

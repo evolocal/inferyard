@@ -243,6 +243,11 @@ func EvaluateArtifactFit(art RawArtifact, profile RawProfile, hw HardwareProfile
 		return gated.result(FitIncompatible, "insufficient_disk", &need, "")
 	}
 	if gated.isHybrid {
+		// The resident estimate uses host RAM. The selected card still needs
+		// enough free VRAM for the part that must stay on the GPU.
+		if free := hw.VRAMAvailableBytes; free != nil && *free >= 0 {
+			gated.vramBytes = min(gated.vramBytes, *free)
+		}
 		return evaluateHybridFit(profile, gated)
 	}
 	return evaluateStandardFit(gated)

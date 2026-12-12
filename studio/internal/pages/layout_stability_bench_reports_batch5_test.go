@@ -299,6 +299,7 @@ func TestLayoutStabilityBatch5SweepLauncherAndResult(t *testing.T) {
 	}, 320, 80)
 	ttIdx.Frame()
 	sibX0 := idxSib.X
+	rec.ReasoningMode = core.ReasoningModeOn
 	rec.Recommendation = &core.SweepRecommendation{Index: ptr(0)}
 	ttIdx.Frame()
 	if !almostEq(sibX0, idxSib.X, 0.5) {

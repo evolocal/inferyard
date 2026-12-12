@@ -106,22 +106,31 @@ func (s *viewState) sweepComboRequest() (core.SweepComboRequest, []core.EngineAs
 	if !ok {
 		return req, engines, models, l10n.TR("sweep.block.base_context")
 	}
+	req.ContextSize = ctx
+	var reason string
+	if s.effectiveReasoningMode() == core.ReasoningModeOn {
+		reason = l.configurePromotion(&req, families)
+	}
+	return req, engines, models, reason
+}
+
+func (l *sweepComboLauncher) configurePromotion(req *core.SweepComboRequest, families []string) string {
 	k, ok := parseSweepOptionalInt(l.promoteK, 1, core.SweepMaxItems)
 	if !ok {
-		return req, engines, models, l10n.TR("sweep.combo.block.promote_k")
+		return l10n.TR("sweep.combo.block.promote_k")
 	}
-	req.ContextSize, req.PromoteK = ctx, int(k)
+	req.PromoteK = int(k)
 	for _, family := range families {
 		values, custom := l.familyState(family)
 		axes, axisErr := collectSweepAxes(family, values, custom, core.ModelAsset{}, false)
 		if axisErr != "" {
-			return req, engines, models, axisErr
+			return axisErr
 		}
 		if len(axes) > 0 {
 			req.Round2Axes = append(req.Round2Axes, core.SweepFamilyAxes{Family: family, Axes: axes})
 		}
 	}
-	return req, engines, models, ""
+	return ""
 }
 
 func (s *viewState) refreshSweepComboPlan() {
@@ -274,7 +283,9 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 	engines, models := s.sweepComboEngineAssets(), s.sweepComboModelAssets()
 	pickedEngines, pickedModels := s.renderSweepComboPickGrid(c, engines, models)
 	previewCache := s.renderSweepComboRound1Settings(c)
-	s.renderSweepComboRound2Axes(c, engines)
+	if s.effectiveReasoningMode() == core.ReasoningModeOn {
+		s.renderSweepComboRound2Axes(c, engines)
+	}
 	s.refreshSweepComboPlan()
 	s.sweepComboPreview(c, previewCache, pickedEngines > 0 && pickedModels > 0)
 	s.sweepStartRow(c)
@@ -340,13 +351,16 @@ func (s *viewState) renderSweepComboRound1Settings(c *ui.Context) *sweepComboPre
 	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Density.Stack).Gap(t.Density.Stack)
 	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
 	round1Box.Children(func() {
-		ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Density.Stack).Children(func() {
+		thinking := s.effectiveReasoningMode() == core.ReasoningModeOn
+		ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, pick(thinking, 3, 2))).Gap(t.Density.Stack).Children(func() {
 			monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
-			monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+			if thinking {
+				monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+			}
 			monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 		})
 		cardDivider(c)
-		s.reasoningModeView(c)
+		s.sweepReasoningModeView(c)
 	})
 	return previewCache
 }
@@ -420,7 +434,11 @@ func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCac
 	if sweepComboPlanHasItems(plan) {
 		items = plan.Items
 		pending := sweepComboPendingCount(items)
-		summary = trf(c, "sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", plan.Round2Max)
+		if s.effectiveReasoningMode() == core.ReasoningModeOn {
+			summary = trf(c, "sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", plan.Round2Max)
+		} else {
+			summary = trf(c, "sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending)
+		}
 	}
 	renderSweepPreviewBlock(c, sweepPreviewBlockSpec{
 		revealKey: "sweep-combo-preview-reveal", previewKey: "sweep-combo-preview", rowKeyPrefix: "sweep-combo-row-",

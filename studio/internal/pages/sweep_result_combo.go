@@ -40,7 +40,7 @@ func sweepItemParamSummary(rec core.SweepRecord, it core.SweepItem) string {
 }
 
 func sweepRound1Order(rec core.SweepRecord, round1 []core.SweepItem) []core.SweepItem {
-	if rec.Combo.PromotedAt == "" {
+	if !rec.CanRecommend() || rec.Combo.PromotedAt == "" {
 		return round1
 	}
 	r := core.RankSweepItemsBy(rec.Items, rec.SpeedFloorTPS, cmp.Or(rec.Combo.PromotedSpeedMetric, core.SweepSpeedOutput), func(it core.SweepItem) bool { return it.Round == 1 })
@@ -293,6 +293,9 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		}
 	}
 	round1, promoted := sweepRound1Order(rec, round1), rec.Combo.Promoted
+	if !rec.CanRecommend() {
+		promoted = nil
+	}
 	rank := func(it core.SweepItem) int {
 		if it.Parent != nil {
 			if i := slices.Index(promoted, *it.Parent); i >= 0 {
@@ -307,7 +310,7 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 		title: tr(c, "sweep.combo.round1_title"), items: round1, promoted: promoted, table: &r.table,
 	})
 
-	collapseReveal(c, "sweep-combo-r2-pending-"+rec.ID, len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
+	collapseReveal(c, "sweep-combo-r2-pending-"+rec.ID, rec.CanRecommend() && len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			components.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			secondaryCaption(c, tr(c, "sweep.combo.round2_pending"))

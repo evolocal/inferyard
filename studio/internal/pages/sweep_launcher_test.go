@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/l10n"
 )
 
 func TestSweepLauncherBuildsAxesPlanAndBase(t *testing.T) {
@@ -343,6 +344,18 @@ func TestSweepComboLauncherPlansPairsAndPerFamilyRound2(t *testing.T) {
 	if s.sweepComboBlockReason() == "" {
 		t.Fatal("K=0 accepted")
 	}
+	s.reasoningMode = core.ReasoningModeOff
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("sweep.combo.measure_only"))
+	requireNoTexts(t, tt, l10n.TR("sweep.combo.promote_k"))
+	if req, _, _, reason := s.sweepComboRequest(); reason != "" || len(req.Round2Axes) != 0 || cl.plan == nil || cl.plan.Round2Max != 0 {
+		t.Fatalf("thinking off must still run the selected pairs without promotion: %+v %q", req, reason)
+	}
+	s.reasoningMode, cl.promoteK = core.ReasoningModeOn, ""
+	tt.Frame()
+	if cl.plan == nil || cl.plan.Round2Max != 5 {
+		t.Fatal("turning thinking back on lost the configured round 2 axes")
+	}
 }
 
 func TestSweepComboResultShowsTunedValuesAndRankedRound1(t *testing.T) {
@@ -357,7 +370,7 @@ func TestSweepComboResultShowsTunedValuesAndRankedRound1(t *testing.T) {
 		}
 	}
 	rec := core.SweepRecord{
-		Mode: core.SweepModeCombo, SpeedFloorTPS: 20, Combo: &core.SweepCombo{PromotedAt: "x"},
+		Mode: core.SweepModeCombo, ReasoningMode: core.ReasoningModeOn, SpeedFloorTPS: 20, Combo: &core.SweepCombo{PromotedAt: "x"},
 		Items: []core.SweepItem{done(0, 1, 90, 10, nil), done(1, 1, 100, 30, nil), done(2, 1, 95, 40, nil)},
 	}
 	tuned := rec.Items[1]
@@ -373,7 +386,7 @@ func TestSweepComboResultShowsTunedValuesAndRankedRound1(t *testing.T) {
 
 	a, b := done(0, 1, 110, 6, ptr(32.0)), done(1, 1, 90, 25, ptr(40.0))
 	promotedRec := core.SweepRecord{
-		SpeedFloorTPS: 20, Items: []core.SweepItem{a, b, done(2, 2, 108, 7, nil)},
+		ReasoningMode: core.ReasoningModeOn, SpeedFloorTPS: 20, Items: []core.SweepItem{a, b, done(2, 2, 108, 7, nil)},
 		Combo: &core.SweepCombo{Promoted: []int{0}, PromotedAt: "t", PromotedSpeedMetric: core.SweepSpeedDecode},
 	}
 	if got := sweepRound1Order(promotedRec, []core.SweepItem{b, a}); got[0].Index != 0 {

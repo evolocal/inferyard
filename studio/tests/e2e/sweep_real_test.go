@@ -107,7 +107,11 @@ func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
 	})
 	t.Run("ComboFunnel", func(t *testing.T) {
 		allowParallel(t)
-		runSweepComboFunnel(t)
+		runSweepComboFunnel(t, core.ReasoningModeOn)
+	})
+	t.Run("ComboWithoutThinking", func(t *testing.T) {
+		allowParallel(t)
+		runSweepComboFunnel(t, core.ReasoningModeOff)
 	})
 }
 
@@ -121,7 +125,7 @@ func runSweepGridAndCrashResume(t *testing.T) {
 			{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
 			{Field: core.RunParamKVCacheType, Values: []string{"f16", "q8_0"}},
 		},
-		ReasoningMode: core.ReasoningModeOff,
+		ReasoningMode: core.ReasoningModeOn,
 		SpeedFloorTPS: 10,
 	}
 	plan, apiErr := svc.PlanSweep(core.SweepPlanRequest{Base: gridReq.Base, Axes: gridReq.Axes})
@@ -211,7 +215,7 @@ func runSweepGridAndCrashResume(t *testing.T) {
 	}
 }
 
-func runSweepComboFunnel(t *testing.T) {
+func runSweepComboFunnel(t *testing.T, mode string) {
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Fake-Alpha.gguf", "Fake-Beta.gguf"})
 	ctx := context.Background()
 
@@ -223,20 +227,20 @@ func runSweepComboFunnel(t *testing.T) {
 				Axes:   []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}}},
 			}},
 		},
-		ReasoningMode: core.ReasoningModeOff,
+		ReasoningMode: mode,
 		SpeedFloorTPS: 10,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartSweep combo: %+v", apiErr)
 	}
 	comboFinal := waitSweepTerminal(t, svc, comboStart.ID, 6*time.Minute)
-	if comboFinal.State != core.SweepStateCompleted || comboFinal.Combo == nil || len(comboFinal.Combo.Promoted) != 1 {
+	if comboFinal.State != core.SweepStateCompleted || comboFinal.Combo == nil || comboFinal.ReasoningMode != mode {
 		t.Fatalf("unexpected combo sweep result: state=%s combo=%+v items=%+v", comboFinal.State, comboFinal.Combo, comboFinal.Items)
 	}
 	r1Done, r2Done := 0, 0
 	for _, it := range comboFinal.Items {
-		if it.Status != core.SweepItemDone {
-			t.Fatalf("expected all combo items done, got %+v", it)
+		if it.Status != core.SweepItemDone || it.Metrics == nil || it.ReportPath == "" {
+			t.Fatalf("expected a completed combo item with a report, got %+v", it)
 		}
 		if it.Round == 1 {
 			r1Done++
@@ -244,8 +248,14 @@ func runSweepComboFunnel(t *testing.T) {
 			r2Done++
 		}
 	}
-	if r1Done != 2 || r2Done != 2 {
-		t.Fatalf("unexpected combo round counts: r1=%d r2=%d", r1Done, r2Done)
+	if mode == core.ReasoningModeOff {
+		if r1Done != 2 || r2Done != 0 || len(comboFinal.Combo.Promoted) != 0 || comboFinal.Recommendation != nil {
+			t.Fatalf("thinking off should only measure the two selected pairs: %+v", comboFinal)
+		}
+		return
+	}
+	if r1Done != 2 || r2Done != 2 || len(comboFinal.Combo.Promoted) != 1 {
+		t.Fatalf("unexpected combo rounds: r1=%d r2=%d promoted=%v", r1Done, r2Done, comboFinal.Combo.Promoted)
 	}
 	if comboFinal.Recommendation == nil || comboFinal.Recommendation.Index == nil {
 		t.Fatalf("expected combo recommendation, got %+v", comboFinal.Recommendation)
@@ -269,7 +279,7 @@ func TestRemoteNodeSweepLifecycle(t *testing.T) {
 		NodeID:        nodeID,
 		Base:          core.StandaloneStartRequest{Model: DisplayName, Engine: "llama-cpp · b9000", ContextSize: 4096},
 		Axes:          []core.SweepAxis{{Field: core.RunParamFlashAttn, Values: []string{"on"}}},
-		ReasoningMode: core.ReasoningModeOff,
+		ReasoningMode: core.ReasoningModeOn,
 		SpeedFloorTPS: 10,
 	})
 	if apiErr != nil {

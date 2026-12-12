@@ -176,14 +176,20 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 	snap := catalog.RecommendCatalog(cat.models, cat.evidence, hw, catalog.RecommendOptions{})
 	cards, spot, lowDisk := starterCards(hardware, snap, polyFits)
 	if spot.Primary == nil {
-		reason := "insufficient_host_memory"
-		if lowDisk || stringSliceContains(polyRejects, "insufficient_disk") {
-			reason = "insufficient_disk_space"
-		}
-		return blockedStarterResult(reason, diskFree, notes)
+		return blockedStarterResult(starterBlockedReason(hw, lowDisk, polyRejects), diskFree, notes)
 	}
 	notes = starterNotes(hardware, cards[spot.Primary.ArtifactID], hw, notes)
 	return starterResult(spot, cards, polyFits, polyRejects, notes, *diskFree)
+}
+
+func starterBlockedReason(hw catalog.HardwareProfile, lowDisk bool, polyRejects []string) string {
+	if lowDisk || stringSliceContains(polyRejects, "insufficient_disk") {
+		return "insufficient_disk_space"
+	}
+	if hw.VRAMAvailableBytes != nil && *hw.VRAMAvailableBytes == 0 {
+		return "insufficient_vram"
+	}
+	return "insufficient_host_memory"
 }
 
 func starterNotes(hardware, chosen map[string]any, hw catalog.HardwareProfile, notes []string) []string {

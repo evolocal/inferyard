@@ -237,6 +237,30 @@ func TestRecommendationGoalsUseMeasuredCandidatesWithoutEditorialTags(t *testing
 	}
 }
 
+func TestRecommendationHybridNeedsFreeVRAMAndHostMemory(t *testing.T) {
+	art := rankedArtifact("pack", "strata", 80)
+	art.Profiles[0].MinVRAMBytes = ptrInt64(12 * GiB)
+	art.Profiles[0].EstimatedMemBytes = 32 * GiB
+	cat := &RawCatalog{Models: []RawModel{{ID: "hybrid", Artifacts: []RawArtifact{art}}}}
+	hw := HardwareProfile{Platform: "Windows", RAMTotalBytes: 64 * GiB, VRAMBytes: 24 * GiB}
+	for _, backend := range []string{"cuda", "hip"} {
+		hw.Backend = backend
+		for name, tc := range map[string]struct {
+			free *int64
+			want bool
+		}{
+			"full": {ptrInt64(0), false}, "low": {ptrInt64(6 * GiB), false},
+			"enough": {ptrInt64(12 * GiB), true}, "unknown": {nil, true},
+		} {
+			hw.VRAMAvailableBytes = tc.free
+			got := RecommendCatalog(cat, nil, hw, RecommendOptions{OnlyCompatible: true})
+			if (got.Spotlight.Primary != nil) != tc.want || (len(got.Families) > 0) != tc.want {
+				t.Errorf("%s VRAM %s: expected compatible=%t, got %+v", backend, name, tc.want, got.Spotlight.Primary)
+			}
+		}
+	}
+}
+
 func TestRecommendationHybridBudgetIncludesExtraContext(t *testing.T) {
 	cat, ev, hw := rankedFixture()
 	cat.Models = cat.Models[:1]

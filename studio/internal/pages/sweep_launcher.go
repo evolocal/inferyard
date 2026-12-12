@@ -64,10 +64,17 @@ func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPrevi
 			}
 			s.renderSweepBaseFields(c)
 			cardDivider(c)
-			s.reasoningModeView(c)
+			s.sweepReasoningModeView(c)
 		}).Padding(t.Density.Stack)
 	})
 	return previewCache
+}
+
+func (s *viewState) sweepReasoningModeView(c *ui.Context) {
+	s.reasoningModeView(c)
+	if s.effectiveReasoningMode() != core.ReasoningModeOn {
+		secondaryCaption(c, tr(c, pick(s.sweepState().mode == sweepModeCombo, "sweep.combo.measure_only", "sweep.measure_only")))
+	}
 }
 
 func (s *viewState) renderSweepFixedSlotBadge(c *ui.Context, family string) {

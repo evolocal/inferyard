@@ -46,6 +46,7 @@
   "device.label.insufficient_disk": "可用磁盘空间不足",
   "device.label.insufficient_host_memory": "可用系统内存不足",
   "device.label.insufficient_memory": "可用内存不足",
+  "device.label.insufficient_vram": "可用显存不足",
   "device.label.insufficient_output_disk": "输出位置可用磁盘不足 5 GiB",
   "device.label.invalid_or_unreadable_gguf": "模型不存在、不可读或 GGUF 元数据无效",
   "device.label.invalid_or_unreadable_ninfer": "模型不存在、不可读或 NInfer 容器头部无效",

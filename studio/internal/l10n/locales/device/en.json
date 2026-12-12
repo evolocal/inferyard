@@ -46,6 +46,7 @@
   "device.label.insufficient_disk": "Insufficient available disk space",
   "device.label.insufficient_host_memory": "Insufficient available system memory",
   "device.label.insufficient_memory": "Insufficient available memory",
+  "device.label.insufficient_vram": "Not enough free VRAM",
   "device.label.insufficient_output_disk": "Less than 5 GiB available at output location",
   "device.label.invalid_or_unreadable_gguf": "Model is missing or unreadable, or has invalid GGUF metadata",
   "device.label.invalid_or_unreadable_ninfer": "Model is missing or unreadable, or has an invalid NInfer container header",
