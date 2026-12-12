@@ -163,3 +163,63 @@ func TestRunCombinedOutputStreamsLinesToSink(t *testing.T) {
 		t.Fatalf("lines = %q out = %q", lines, out)
 	}
 }
+
+func TestOverallPercentPrebuiltThenInstallerStrictlyIncreases(t *testing.T) {
+	svc := newTestService(t, Options{})
+	d := newPolystrataProgressEntry("polystrata")
+	svc.mu.Lock()
+	svc.registerDownloadLocked(d)
+	svc.mu.Unlock()
+	st, s1, s2, s3, s4 := 4, 1, 2, 3, 4
+	rt, pb, zero := int64(223), int64(330), int64(0)
+	pct := func(v float64) *float64 { return &v }
+	str := func(v string) *string { return &v }
+	seq := []transferProgressLine{
+		{Stage: "preflight", Step: &s1, StepTotal: &st, Detail: str("checking prerequisites")},
+		{Stage: "downloading_runtime", Step: &s2, StepTotal: &st, DownloadedBytes: &rt, TotalBytes: &rt, Percent: pct(100)},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Detail: str("creating Python environment")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &pb, TotalBytes: &pb, Detail: str("downloading prebuilt strata-poly")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Detail: str("installing runtime packages")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Percent: pct(5), Detail: str("Resolved 4 packages in 1s")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Percent: pct(21.25), Detail: str("Downloaded torch (1/4)")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Percent: pct(70), Detail: str("Prepared 4 packages in 3s")},
+		{Stage: "setup_engine", Step: &s3, StepTotal: &st, DownloadedBytes: &zero, Percent: pct(100), Detail: str("Installed 4 packages in 1s")},
+		{Stage: "verifying", Step: &s4, StepTotal: &st, DownloadedBytes: &zero, Detail: str("verifying PolyStrata engine")},
+	}
+	got := make([]float64, len(seq))
+	for i, ev := range seq {
+		svc.applyTransferProgress(d, ev)
+		got[i] = overallOf(t, d.Task)
+	}
+	if prebuiltDone := got[3]; prebuiltDone != 45+45*prebuiltSetupShare {
+		t.Fatalf("prebuilt complete overall = %v, want %v (got %v)", prebuiltDone, 45+45*prebuiltSetupShare, got)
+	}
+	for i := 5; i <= 8; i++ {
+		if got[i] <= got[i-1] {
+			t.Fatalf("installer step %d did not increase overall: %v", i, got)
+		}
+	}
+	if got[8] != 90 || got[9] != 90 {
+		t.Fatalf("installer done/verify start = %v/%v, want 90/90 (%v)", got[8], got[9], got)
+	}
+}
+
+func TestOverallPercentInstallerUsesFullSetupRangeWithoutPrebuilt(t *testing.T) {
+	task := DownloadTask{Kind: "polystrata", State: "downloading", Stage: "setup_engine", Step: ptr(3), StepTotal: ptr(4), Percent: ptr(50.0)}
+	advanceDownloadProgress(&task, task)
+	if got := overallOf(t, task); got != 45+22.5 {
+		t.Fatalf("no-prebuilt installer overall = %v, want 67.5", got)
+	}
+}
+
+func TestIsManagedEngineInstallTask(t *testing.T) {
+	if !IsManagedEngineInstallTask(DownloadTask{Kind: "engine", RequestedSourceUrl: "vllm:r1:b1"}) {
+		t.Fatal("managed identity not recognised")
+	}
+	if IsManagedEngineInstallTask(DownloadTask{Kind: "engine", RequestedSourceUrl: "https://example.com/a.zip"}) {
+		t.Fatal("plain engine download reported as managed")
+	}
+	if len(ManagedEngineInstallStages) != 4 || ManagedEngineInstallStages[2] != "installing_packages" {
+		t.Fatalf("stages = %v", ManagedEngineInstallStages)
+	}
+}

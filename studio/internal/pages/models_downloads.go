@@ -168,7 +168,7 @@ func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {
 }
 
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
-	if task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode {
+	if isGuidedInstallTask(task) {
 		s.polystrataDownloadTaskCard(c, task)
 		return
 	}

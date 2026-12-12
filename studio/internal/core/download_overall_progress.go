@@ -1,6 +1,9 @@
 package core
 
-import "math"
+import (
+	"cmp"
+	"math"
+)
 
 // Phase weights (summing to 100) for multi-phase installs. Index i is UI phase i (Step i+1).
 var (
@@ -52,15 +55,40 @@ func downloadPhaseIndex(task DownloadTask, n int) int {
 	return min(max(idx, 0), n-1)
 }
 
-// downloadPhaseFraction is the in-phase completion: explicit Percent, else bytes, else phase start.
-func downloadPhaseFraction(task DownloadTask) float64 {
+// prebuiltSetupShare is the slice of setup_engine given to a prebuilt binary download
+// (byte progress); the uv / pip install (percent progress) fills the rest of the phase.
+const prebuiltSetupShare = 0.35
+
+func explicitPhaseFraction(task DownloadTask) (pct, bytes *float64) {
 	if task.Percent != nil && !math.IsNaN(*task.Percent) && !math.IsInf(*task.Percent, 0) {
-		return min(1, max(0, *task.Percent/100))
+		pct = ptr(min(1, max(0, *task.Percent/100)))
 	}
 	if task.TotalBytes != nil && *task.TotalBytes > 0 {
-		return min(1, max(0, float64(task.DownloadedBytes)/float64(*task.TotalBytes)))
+		bytes = ptr(min(1, max(0, float64(task.DownloadedBytes)/float64(*task.TotalBytes))))
 	}
-	return 0
+	return pct, bytes
+}
+
+// downloadPhaseFraction is the in-phase completion: explicit Percent, else bytes, else phase start.
+// In setup_engine a byte-only event (prebuilt download) maps to [0, prebuiltSetupShare] and later
+// percent events (installer) to [prebuiltSetupShare, 1]; without a prebuilt the installer gets [0, 1].
+func downloadPhaseFraction(task *DownloadTask) float64 {
+	pct, bytes := explicitPhaseFraction(*task)
+	if task.Stage != "setup_engine" {
+		return *cmp.Or(pct, bytes, ptr(0.0))
+	}
+	if pct == nil && bytes != nil {
+		task.setupBytesSeen = true
+		return prebuiltSetupShare * *bytes
+	}
+	if pct == nil {
+		return 0
+	}
+	floor := 0.0
+	if task.setupBytesSeen {
+		floor = prebuiltSetupShare
+	}
+	return floor + (1-floor)**pct
 }
 
 func downloadPhaseKey(task DownloadTask) (int, bool) {
@@ -94,7 +122,7 @@ func advanceDownloadProgress(task *DownloadTask, prev DownloadTask) {
 		}
 		total += v
 	}
-	pct := min(overallProgressCap, 100*(base+w[idx]*downloadPhaseFraction(*task))/total)
+	pct := min(overallProgressCap, 100*(base+w[idx]*downloadPhaseFraction(task))/total)
 	pct = math.Round(pct*100) / 100
 	if task.OverallPercent != nil && *task.OverallPercent > pct {
 		pct = *task.OverallPercent
@@ -109,7 +137,20 @@ func advanceStageClock(task *DownloadTask, prev DownloadTask) {
 	prevIdx, prevOK := downloadPhaseKey(prev)
 	idx, ok := downloadPhaseKey(*task)
 	changed := prevOK != ok || prevIdx != idx || (!ok && prev.Stage != task.Stage)
+	if changed {
+		task.setupBytesSeen = false
+	}
 	if task.StageStartedAt == "" || changed {
 		task.StageStartedAt = now()
 	}
+}
+
+// ManagedEngineInstallStages are the managed venv install stages in UI phase order (Step = index+1).
+var ManagedEngineInstallStages = []string{"preparing_uv", "creating_venv", "installing_packages", "registering_engine"}
+
+// IsManagedEngineInstallTask reports whether task is a managed venv engine install (kind=engine with a
+// family:release:build identity) rather than a plain engine archive download.
+func IsManagedEngineInstallTask(task DownloadTask) bool {
+	_, ok := managedEngineRequestFromTask(task)
+	return ok
 }

@@ -43,7 +43,8 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 		}
 		// The stepper already marks the failed phase, so the error view omits its stage line.
 		collapseReveal(c, "polystrata-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error, false) })
-		if logPath != "" && (running || task.State == "failed") {
+		// Some installs prefill LogPath without writing it; hide the toggle until the log has content.
+		if logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != "" {
 			s.polystrataInstallLogSection(c, task.TaskId, logPath)
 		}
 		if task.Kind != core.ManagedStrataInstallMode {
@@ -158,9 +159,12 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 	}
 	switch task.State {
 	case "done":
-		button(c, tr(c, "downloads.polystrata.go_benchmark")).Disabled(s.busy).OnClick(func() {
-			s.startBenchmarkFromPolystrataTask(task)
-		})
+		// Benchmark preselection resolves PolyStrata/Strata installs; managed engines only dismiss.
+		if task.Kind != "engine" {
+			button(c, tr(c, "downloads.polystrata.go_benchmark")).Disabled(s.busy).OnClick(func() {
+				s.startBenchmarkFromPolystrataTask(task)
+			})
+		}
 	case "failed", "cancelled":
 		cancelled := task.State == "cancelled"
 		retryLabel := tr(c, pick(cancelled, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install"))

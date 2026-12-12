@@ -186,7 +186,7 @@
   "sidebar.status.downloads_active": "下载中（{count}）",
   "sidebar.status.open_services": "打开服务页",
   "sidebar.status.open_benchmarks": "打开测评页",
-  "sidebar.status.open_models": "打开模型页",
+  "sidebar.status.open_downloads": "查看下载",
   "library.hw.title": "本机硬件",
   "library.hw.ready": "就绪",
   "library.hw.missing_engine": "缺少引擎",

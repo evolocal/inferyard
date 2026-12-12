@@ -35,3 +35,27 @@ func (s *viewState) activeEngineInstallCount() int {
 	}
 	return n
 }
+
+// downloadsPage is where "view downloads" entries land: Engines for engine-only work,
+// Models for model-only work, and Overview (which lists every task) when both run.
+func (s *viewState) downloadsPage() string {
+	hasEngine, hasModel := false, false
+	for _, task := range s.activeDownloads() {
+		if terminal(task.State) {
+			continue
+		}
+		if isEngineDownloadKind(task.Kind) {
+			hasEngine = true
+		} else {
+			hasModel = true
+		}
+	}
+	switch {
+	case hasEngine && hasModel:
+		return "overview"
+	case hasEngine:
+		return "engines"
+	default:
+		return "models"
+	}
+}

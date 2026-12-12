@@ -268,7 +268,7 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 			s.pushActionNotification(key, l10n.TR("desktop.notif.download.polystrata.done.title"), l10n.TRf("notif.download.polystrata.done.body", "label", label), kind, false, l10n.TR("notif.action.go_benchmark"), func() { s.startBenchmarkFromPolystrataTask(task) })
 		}
 	default:
-		isEngine := task.Kind == "engine" || task.Kind == "engine_install"
+		isEngine := isEngineDownloadKind(task.Kind) || task.Kind == "engine_install"
 		kindLabel, targetPage := l10n.TR(pick(isEngine, "common.engine", "common.model")), pick(isEngine, "engines", "models")
 		target := kindLabel
 		if strings.TrimSpace(task.OutName) != "" {
@@ -276,7 +276,7 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 		}
 		titleKey := pick(failed, "desktop.notif.download.failed.title", "desktop.notif.download.done.title")
 		bodyKey := pick(failed, "notif.download.failed.body", "notif.download.done.body")
-		actKey := pick(failed, "notif.action.view_and_retry", "common.action.open_models")
+		actKey := pick(failed, "notif.action.view_and_retry", pick(isEngine, "notif.action.view_engines", "common.action.open_models"))
 		s.pushNavNotification(key, l10n.TRf(titleKey, "kind", kindLabel), l10n.TRf(bodyKey, "target", target), kind, failed, l10n.TR(actKey), targetPage)
 	}
 }

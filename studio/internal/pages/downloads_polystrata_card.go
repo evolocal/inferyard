@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -28,8 +29,22 @@ var (
 	polystrataModelPhaseLabelKeys = []string{"downloads.polystrata.phase.preflight", "common.action.download_model", "downloads.polystrata.phase.verify"}
 )
 
+func isGuidedInstallTask(task core.DownloadTask) bool {
+	return task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode || core.IsManagedEngineInstallTask(task)
+}
+
 func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
-	return pick(task.Kind == "polystrata_model", polystrataModelPhaseLabelKeys, polystrataPhaseLabelKeys)
+	switch task.Kind {
+	case "engine":
+		keys := make([]string, len(core.ManagedEngineInstallStages))
+		for i, stage := range core.ManagedEngineInstallStages {
+			keys[i] = "downloads.stage." + stage
+		}
+		return keys
+	case "polystrata_model":
+		return polystrataModelPhaseLabelKeys
+	}
+	return polystrataPhaseLabelKeys
 }
 
 func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
@@ -42,6 +57,10 @@ func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
 }
 
 func polystrataStageIndex(kind, stage string) (int, bool) {
+	if kind == "engine" {
+		i := slices.Index(core.ManagedEngineInstallStages, stage)
+		return i, i >= 0
+	}
 	if kind == "polystrata_model" {
 		switch stage {
 		case "preflight":
@@ -240,6 +259,8 @@ func polystrataTaskKindLabel(c *ui.Context, kind string) string {
 		return tr(c, "downloads.strata.task_kind")
 	case "polystrata_model":
 		return tr(c, "common.model")
+	case "engine":
+		return tr(c, "common.engine")
 	default:
 		return tr(c, "downloads.polystrata.task_kind")
 	}
