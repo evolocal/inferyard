@@ -150,7 +150,7 @@
   "downloads.polystrata.phase.runtime": "Runtime",
   "downloads.polystrata.phase.setup": "Setup",
   "downloads.polystrata.phase.verify": "Verify",
-  "downloads.polystrata.phase_row_label": "PolyStrata install phases",
+  "downloads.polystrata.phase_row_label": "Install phases",
   "downloads.polystrata.proxy_hint.action": "Configure Proxy",
   "downloads.polystrata.proxy_hint.action_label": "Configure Proxy · {taskId}",
   "downloads.polystrata.proxy_hint.configured": "Connection failed or timed out while downloading the PolyStrata runtime. Check your proxy configuration in Settings > Download Proxy and retry.",

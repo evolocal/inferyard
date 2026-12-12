@@ -150,7 +150,7 @@
   "downloads.polystrata.phase.runtime": "获取运行时",
   "downloads.polystrata.phase.setup": "构建环境",
   "downloads.polystrata.phase.verify": "核验就绪",
-  "downloads.polystrata.phase_row_label": "PolyStrata 安装阶段",
+  "downloads.polystrata.phase_row_label": "安装阶段",
   "downloads.polystrata.proxy_hint.action": "前往设置代理",
   "downloads.polystrata.proxy_hint.action_label": "前往设置代理 · {taskId}",
   "downloads.polystrata.proxy_hint.configured": "下载 PolyStrata 运行时连接失败或超时，请检查「设置 → 下载代理」配置是否可用后重试。",
