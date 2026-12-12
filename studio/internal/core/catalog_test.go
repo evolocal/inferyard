@@ -95,7 +95,7 @@ func TestCatalogIncludesBenchmarkedModelsAndNInferCompatibility(t *testing.T) {
 		t.Fatal("unexpected engine/model compatibility")
 	}
 	staticRec := StaticFallbackStarterRecommendation()
-	if staticRec.Backend != "cpu" || staticRec.Benchmark == nil || staticRec.Benchmark.Passed != 56 || staticRec.Benchmark.SpeedTPS != 33.2 ||
+	if staticRec.Backend != "cpu" || staticRec.Benchmark != nil ||
 		len(staticRec.Alternatives) == 0 || staticRec.Alternatives[0].Benchmark != nil {
 		t.Fatalf("unexpected static fallback recommendation: %+v", staticRec)
 	}

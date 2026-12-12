@@ -33,7 +33,20 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 
 ### Match models and engines
 
-In **Models → Installed**, each card shows which engine Studio recommends, why, and what to do next. Studio prefers compatible, verified installations and ranks engines by the fastest recorded local speed for that model. Catalog preferences and model format break ties. Remote machines use their own inventory without local speed results. **Compare engines** shows versions, backends and available measurements. A manual choice stays with that model on that machine for the session while it remains available. **Use recommendation** restores automatic selection. **Install** opens a compatible build for review.
+Studio and `inferyard catalog recommend` check each model version and engine before choosing a family’s best match. Studio updates the launch budget for the selected machine as services start or stop. If one version no longer fits, a smaller version of that model can still win.
+
+The default and **Balanced** favor combinations that answer at least half the questions correctly and reach 20 tok/s. Within two questions of the highest qualifying score, the faster comparable result wins. Equal speeds favor lower memory use. When no combination qualifies, accuracy comes first. InferYard compares speeds for the same task set, scoring version, reasoning mode, hardware, backend, context length and metric. A speed from a different device is shown as a reference.
+
+| Goal in **Downloadable** | How matching models are ordered |
+| --- | --- |
+| **Max Quality** | Highest pass rate across all compatible models |
+| **Fast** | Fastest comparable result across all compatible models with at least half the questions correct |
+| **Coding** | Coding score when available, otherwise overall accuracy among models tagged for coding |
+| **64K context** | Model support and memory for 64K tokens, then speed measured at that length. Shorter runs supply no 64K speed. |
+
+A **Verified (L2)** result belongs to the selected model version, engine and backend. Combinations without a matching result remain **Pending (L1)**. When no measurements match, the catalog’s quality preference helps choose a compatible version.
+
+In **Models → Installed**, Studio checks compatibility and keeps the preferred build within each engine family. It looks for complete local benchmarks that match the model, engine path, backend and context when recorded. The latest matching `zh-core` run takes priority over other task sets. Studio uses decode speed where available and excludes diagnostic runs. Catalog preferences and model format break remaining ties. Remote machines use their own inventory without local speed results. **Compare engines** shows versions, backends and available measurements. A manual choice stays with that model on that machine for the session while it remains available. **Use recommendation** restores automatic selection. **Install** opens a compatible build for review.
 
 In **Engines**, select **Supported Models** to browse compatible downloads for an engine family or one installed version. The count includes all matching model families. A highlighted result takes the selected machine’s memory budget into account. Switch versions without losing the search text, clear the version chip to search across installations, or select **All Engines** to remove the engine filter.
 

@@ -159,12 +159,6 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	}
 }
 
-func (s *viewState) isStarterRecommendedEngineFamily(familyID string) bool {
-	return slices.ContainsFunc(starterOptions(s.activeStarterRecommendation()), func(opt starterOption) bool {
-		return opt.Engine == familyID
-	})
-}
-
 func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {
 	if rec.NodeID != "" && rec.NodeID != s.activeNodeID() {
 		s.selectViewNode(rec.NodeID)

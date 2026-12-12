@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -150,19 +150,16 @@ func catalogVariantEngine(model core.ModelAsset, family, backend string, engines
 }
 
 func catalogVariantForEngine(v inferyard.ModelCatalogVariant, eng core.EngineAsset) inferyard.ModelCatalogVariant {
-	profile := core.CatalogVariantEngineFamily(v)
-	v.Engine = eng.Family
 	backend := core.NormalizeComputeBackend(eng.Backend)
-	if profile != eng.Family || (backend != "" && v.Fit.Backend != "" && backend != v.Fit.Backend) {
-		v.RecommendedArgs, v.RecommendedContext = nil, 0
+	if core.CatalogVariantEngineFamily(v) == eng.Family && (backend == "" || backend == v.Fit.Backend) {
+		v.Engine = eng.Family
+		return v
 	}
-	if ev := v.Evidence; ev != nil {
-		sameEngine := core.NormalizeEvidenceEngineKey(cmp.Or(ev.Engine, profile)) == core.NormalizeEvidenceEngineKey(eng.Family)
-		if !sameEngine || (backend != "" && len(ev.Backends) > 0 && !slices.Contains(ev.Backends, backend)) {
-			v.Evidence = nil
-		}
+	var context int64
+	if v.RecommendedContext >= catalog.LongContext {
+		context = v.RecommendedContext
 	}
-	return v
+	return v.ForRun(eng.Family, backend, context)
 }
 
 // Keep the catalog's hardware-ranked order without mutating its cached slices.

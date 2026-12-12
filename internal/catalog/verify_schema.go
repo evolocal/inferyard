@@ -40,6 +40,8 @@ const modelEvidenceSchemaJSON = `{
           "scorer_version": { "type": "string", "minLength": 1 },
           "passed": { "anyOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
           "total": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
+          "coding_passed": { "type": "integer", "minimum": 0 },
+          "coding_total": { "type": "integer", "minimum": 1 },
           "pass_rate": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] },
           "speed_tps": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
           "speed_metric": { "anyOf": [{ "type": "string", "enum": ["decode_tps", "output_tps"] }, { "type": "null" }] },

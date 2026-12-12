@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/catalog"
 	"os"
 	"slices"
 	"strings"
@@ -89,7 +90,8 @@ func catalogForTarget(nodeKey string, snap inferyard.ModelCatalogSnapshot) infer
 			families = append(families, fam)
 		}
 	}
-	snap.Families = families
+	snap.Families = catalog.RankModels(families, "all")
+	snap.Spotlight = catalog.BuildSpotlight(snap.Families)
 	snap.PendingForHardware = slices.DeleteFunc(snap.PendingForHardware, func(item inferyard.ModelCatalogPendingItem) bool {
 		return packs[item.ArtifactID]
 	})
@@ -195,7 +197,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	return catalogForTarget(nodeKey, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 }
 
-func catalogFitStateKind(level string) stateKind {
+func catalogFitStateKind(level catalog.FitTier) stateKind {
 	switch level {
 	case "optimal":
 		return stateSuccess
@@ -210,10 +212,10 @@ func catalogFitStateKind(level string) stateKind {
 	}
 }
 
-func catalogFitLabel(c *ui.Context, level string) string {
+func catalogFitLabel(c *ui.Context, level catalog.FitTier) string {
 	switch level {
 	case "optimal", "fits", "tight", "hybrid", "incompatible":
-		return tr(c, "models.catalog.fit."+level)
+		return tr(c, "models.catalog.fit."+string(level))
 	default:
 		return tr(c, "models.catalog.fit.incompatible")
 	}

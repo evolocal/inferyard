@@ -1,9 +1,6 @@
 package catalog
 
-import (
-	"slices"
-	"sort"
-)
+import "slices"
 
 // BuildRecommendationSnapshot loads modelsDir and evaluates all curated models for hardwareJSON.
 func BuildRecommendationSnapshot(modelsDir string, hardwareJSON []byte, opts RecommendOptions) (RecommendationSnapshot, error) {
@@ -19,7 +16,7 @@ func BuildRecommendationSnapshotFromProfile(modelsDir string, hw HardwareProfile
 	return RecommendCatalog(cat, evMap, hw, opts), nil
 }
 
-// RecommendCatalog evaluates all active catalog models for hw matching fit.py:recommend_catalog.
+// RecommendCatalog evaluates all active catalog models for hw using the same policy as Studio.
 func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw HardwareProfile, opts RecommendOptions) RecommendationSnapshot {
 	opts = normalizeOptions(opts, cat)
 	snap := RecommendationSnapshot{
@@ -38,25 +35,59 @@ func RecommendCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, hw Har
 		if fam.Status != "" && fam.Status != "active" {
 			continue
 		}
-		allVariants, famVerified := evaluateFamilyVariants(fam, evidence, hw)
-		snap.Stats.ArtifactCount += len(allVariants)
-		variants := filterVariantsByEngine(allVariants, opts.Engine)
+		snap.Stats.ArtifactCount += len(fam.Artifacts)
+		variants := evaluateFamilyVariants(fam, evidence, hw, opts)
 		if len(variants) == 0 {
 			continue
 		}
-		sortVariants(variants, hw.Platform)
-		best := variants[0]
 		snap.PendingForHardware = append(snap.PendingForHardware, collectPendingVariants(fam, variants)...)
-		famTier := curationTierFromVerified(famVerified)
-		updateCatalogCounts(&snap.Stats, famTier, best.Fit.Level)
-		if matchesFamilyFilters(fam, famTier, best, opts) {
-			snap.Families = append(snap.Families, buildFamilyEntry(fam, famTier, best, variants))
+		snap.Families = append(snap.Families, buildFamilyEntry(fam, variants))
+	}
+	snap.Families = RankModels(snap.Families, opts.Intent)
+	for _, f := range snap.Families {
+		updateCatalogCounts(&snap.Stats, f.CurationTier, f.BestVariant.Fit.Level)
+	}
+	snap.Stats.FamilyCount = len(snap.Families)
+	snap.Spotlight = BuildSpotlight(snap.Families)
+	return snap
+}
+
+// Quality and speed are ranking goals. An editorial tag must not hide an
+// otherwise eligible measurement. A known context limit overrides any tag.
+func (v RecommendedVariant) MatchesFilters(intents []string, maxContext int64, intent, curation string) bool {
+	if curation != "" && curation != "all" && v.CurationTier != curation {
+		return false
+	}
+	switch intent {
+	case "", "all", "quality", "fast":
+		return true
+	case "coding":
+		return v.Evidence.hasCodingScore() || slices.Contains(intents, "coding")
+	case "long_context":
+		if maxContext > 0 {
+			return maxContext >= LongContext
 		}
 	}
-	sortFamilies(snap.Families, opts.Intent)
-	snap.Stats.FamilyCount = len(snap.Families)
-	snap.Spotlight = buildSpotlight(snap.Families)
-	return snap
+	return slices.Contains(intents, intent)
+}
+
+func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw HardwareProfile, opts RecommendOptions) []RecommendedVariant {
+	var variants []RecommendedVariant
+	for _, art := range fam.Artifacts {
+		profiles := art.Profiles
+		if len(profiles) == 0 {
+			profiles = []RawProfile{{Engine: "llama-cpp"}}
+		}
+		for _, profile := range profiles {
+			v := evaluateVariant(art, profile, evidence[art.ID], hw, opts.Intent)
+			v, ok := v.forEngine(opts.Engine, hw)
+			if !ok || !v.MatchesFilters(fam.Intents, fam.MaxContext, opts.Intent, opts.Curation) || opts.OnlyCompatible && v.Fit.Level == FitIncompatible {
+				continue
+			}
+			variants = append(variants, v)
+		}
+	}
+	return variants
 }
 
 func normalizeOptions(opts RecommendOptions, cat *RawCatalog) RecommendOptions {
@@ -86,31 +117,7 @@ func curationTierFromVerified(verified bool) string {
 	return "pending"
 }
 
-func evaluateFamilyVariants(fam RawModel, evidence map[string][]RawEvidence, hw HardwareProfile) ([]RecommendedVariant, bool) {
-	allVariants := make([]RecommendedVariant, 0, len(fam.Artifacts))
-	famVerified := false
-	for _, art := range fam.Artifacts {
-		entries := evidence[art.ID]
-		artVerified := false
-		for _, e := range entries {
-			if IsValidEvidenceEntry(e) {
-				artVerified = true
-				break
-			}
-		}
-		if artVerified {
-			famVerified = true
-		}
-		allVariants = append(allVariants, evaluateVariant(art, entries, curationTierFromVerified(artVerified), hw))
-	}
-	return allVariants, famVerified
-}
-
-func evaluateVariant(art RawArtifact, evEntries []RawEvidence, tier string, hw HardwareProfile) RecommendedVariant {
-	var profile RawProfile
-	if len(art.Profiles) > 0 {
-		profile = art.Profiles[0]
-	}
+func evaluateVariant(art RawArtifact, profile RawProfile, evEntries []RawEvidence, hw HardwareProfile, intent string) RecommendedVariant {
 	fit := EvaluateArtifactFit(art, profile, hw)
 	fitBackend := fit.Backend
 	if fitBackend == "" {
@@ -125,7 +132,9 @@ func evaluateVariant(art RawArtifact, evEntries []RawEvidence, tier string, hw H
 	if art.Sources.Polystrata != nil {
 		psFam, psModel = art.Sources.Polystrata.Family, art.Sources.Polystrata.Size
 	}
-	return RecommendedVariant{
+	v := RecommendedVariant{
+		profileContext: profile.EffectiveRecommendedContext(),
+		measurements:   evEntries, device: hw.GPULabel,
 		ID:                 art.ID,
 		Title:              art.Title,
 		Summary:            art.Summary,
@@ -140,7 +149,6 @@ func evaluateVariant(art RawArtifact, evEntries []RawEvidence, tier string, hw H
 		RecommendedContext: profile.EffectiveRecommendedContext(),
 		RecommendedArgs:    profileArgsForBackend(profile, fitBackend),
 		QualityRank:        profile.QualityRank,
-		CurationTier:       tier,
 		URL:                urlStr,
 		MirrorLabel:        mirrorLabel,
 		MirrorURL:          mirrorURL,
@@ -148,56 +156,15 @@ func evaluateVariant(art RawArtifact, evEntries []RawEvidence, tier string, hw H
 		PolystrataFamily:   psFam,
 		PolystrataModel:    psModel,
 		Fit:                fit,
-		Evidence:           bestEvidenceForBackend(evEntries, fitBackend),
 	}
-}
-
-func filterVariantsByEngine(variants []RecommendedVariant, engine string) []RecommendedVariant {
-	if engine == "all" {
-		return variants
+	if fitBackend == "cpu" {
+		v.device = hw.cpuLabel
 	}
-	out := make([]RecommendedVariant, 0, len(variants))
-	for _, v := range variants {
-		if engine == "strata" && (v.Engine == "strata" || v.Engine == "strata-poly") {
-			out = append(out, v)
-		} else if v.Engine == engine {
-			out = append(out, v)
-		}
+	ctx := profile.EffectiveRecommendedContext()
+	if intent == "long_context" {
+		ctx = LongContext
 	}
-	return out
-}
-
-func evidenceSpeedTPS(ev *RawEvidence) float64 {
-	if ev != nil && ev.SpeedTPS != nil {
-		return *ev.SpeedTPS
-	}
-	return 0
-}
-
-func evidencePassRate(ev *RawEvidence) float64 {
-	if ev != nil && ev.PassRate != nil {
-		return *ev.PassRate
-	}
-	return 0
-}
-
-func sortVariants(variants []RecommendedVariant, system string) {
-	sort.SliceStable(variants, func(i, j int) bool {
-		a, b := variants[i], variants[j]
-		if ra, rb := fitRank(a.Fit.Level), fitRank(b.Fit.Level); ra != rb {
-			return ra > rb
-		}
-		if va, vb := a.CurationTier == "verified", b.CurationTier == "verified"; va != vb {
-			return va
-		}
-		if ma, mb := system == "Darwin" && (a.Engine == "mlx-lm" || a.Engine == "omlx"), system == "Darwin" && (b.Engine == "mlx-lm" || b.Engine == "omlx"); ma != mb {
-			return ma
-		}
-		if sa, sb := evidenceSpeedTPS(a.Evidence), evidenceSpeedTPS(b.Evidence); sa != sb {
-			return sa > sb
-		}
-		return a.QualityRank > b.QualityRank
-	})
+	return v.ForRun(engine, fitBackend, ctx).WithHardwareBudget(hw)
 }
 
 func collectPendingVariants(fam RawModel, variants []RecommendedVariant) []PendingItem {
@@ -229,17 +196,7 @@ func updateCatalogCounts(stats *CatalogStats, famTier string, bestLevel FitTier)
 	}
 }
 
-func matchesFamilyFilters(fam RawModel, famTier string, best RecommendedVariant, opts RecommendOptions) bool {
-	if opts.Intent != "all" && !slices.Contains(fam.Intents, opts.Intent) {
-		return false
-	}
-	if opts.Curation != "all" && famTier != opts.Curation {
-		return false
-	}
-	return !(opts.OnlyCompatible && best.Fit.Level == FitIncompatible)
-}
-
-func buildFamilyEntry(fam RawModel, famTier string, best RecommendedVariant, variants []RecommendedVariant) RecommendedModel {
+func buildFamilyEntry(fam RawModel, variants []RecommendedVariant) RecommendedModel {
 	return RecommendedModel{
 		ID:           fam.ID,
 		Title:        fam.Title,
@@ -251,42 +208,22 @@ func buildFamilyEntry(fam RawModel, famTier string, best RecommendedVariant, var
 		Intents:      copyStringsOrEmpty(fam.Intents),
 		Capabilities: copyStringsOrEmpty(fam.Capabilities),
 		FeaturedRank: fam.FeaturedRank,
-		CurationTier: famTier,
 		Summary:      fam.Summary,
-		BestVariant:  best,
 		Variants:     variants,
 	}
 }
 
-func sortFamilies(families []RecommendedModel, intent string) {
-	sort.SliceStable(families, func(i, j int) bool {
-		a, b := families[i], families[j]
-		if va, vb := a.CurationTier == "verified", b.CurationTier == "verified"; va != vb {
-			return va
-		}
-		if ra, rb := fitRank(a.BestVariant.Fit.Level), fitRank(b.BestVariant.Fit.Level); ra != rb {
-			return ra > rb
-		}
-		if intent == "fast" {
-			if sa, sb := evidenceSpeedTPS(a.BestVariant.Evidence), evidenceSpeedTPS(b.BestVariant.Evidence); sa != sb {
-				return sa > sb
-			}
-		}
-		return a.FeaturedRank > b.FeaturedRank
-	})
-}
-
-func buildSpotlight(families []RecommendedModel) Spotlight {
+// BuildSpotlight picks a primary and diverse alternatives from the ranked list.
+func BuildSpotlight(families []RecommendedModel) Spotlight {
 	eligible := make([]RecommendedModel, 0, len(families))
 	for _, fam := range families {
-		if fam.CurationTier == "verified" && fam.BestVariant.Fit.Level != FitIncompatible {
+		if fam.BestVariant.Fit.Level != FitIncompatible {
 			eligible = append(eligible, fam)
 		}
 	}
 	if len(eligible) == 0 {
 		return Spotlight{SidePicks: []SpotlightPick{}}
 	}
-	sortSpotlightEligible(eligible)
 	used := map[string]bool{eligible[0].ID: true}
 	primary := SpotlightPick{Role: "primary", FamilyID: eligible[0].ID, ArtifactID: eligible[0].BestVariant.ID}
 	sidePicks := make([]SpotlightPick, 0, 3)
@@ -314,20 +251,4 @@ func buildSpotlight(families []RecommendedModel) Spotlight {
 		}
 	}
 	return Spotlight{Primary: &primary, SidePicks: sidePicks}
-}
-
-func sortSpotlightEligible(eligible []RecommendedModel) {
-	sort.SliceStable(eligible, func(i, j int) bool {
-		a, b := eligible[i], eligible[j]
-		if ta, tb := min(fitRank(a.BestVariant.Fit.Level), 3), min(fitRank(b.BestVariant.Fit.Level), 3); ta != tb {
-			return ta > tb
-		}
-		if ha, hb := a.BestVariant.Evidence != nil, b.BestVariant.Evidence != nil; ha != hb {
-			return ha
-		}
-		if pa, pb := evidencePassRate(a.BestVariant.Evidence), evidencePassRate(b.BestVariant.Evidence); pa != pb {
-			return pa > pb
-		}
-		return a.FeaturedRank > b.FeaturedRank
-	})
 }

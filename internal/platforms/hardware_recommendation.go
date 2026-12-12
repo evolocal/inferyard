@@ -1,7 +1,7 @@
 package platforms
 
 import (
-	"sort"
+	"inferyard/internal/catalog"
 	"strings"
 )
 
@@ -10,140 +10,70 @@ var blockedNullFields = []string{
 	"fit_level", "recommended_context", "estimated_download_bytes", "estimated_ram_bytes", "gpu",
 }
 
-func evaluatePolystrata(
-	hardware map[string]any,
-	cat map[string]any,
-	accelerators []AcceleratorCandidate,
-	ramTotal int64,
-	diskFree int64,
-	ramAvailable *int64,
-) ([]map[string]any, []string) {
-	system := asString(hardware["platform"])
+// Pack installation has additional device, conversion and scratch-space
+// requirements. Check the same accelerator selected for catalog evaluation.
+func evaluatePolystrata(hardware map[string]any, models []map[string]any, accelerators []AcceleratorCandidate, hw catalog.HardwareProfile) ([]map[string]any, []string) {
 	if _, hasModelsDisk := hardware["models_disk_free_bytes"]; hasModelsDisk {
-		if runtimeDisk, ok := validBytes(hardware["disk_free_bytes"]); ok && runtimeDisk < DefaultRuntimeDiskBytes {
+		if free, ok := validBytes(hardware["disk_free_bytes"]); ok && free < DefaultRuntimeDiskBytes {
 			return nil, []string{"insufficient_disk"}
 		}
 	}
 	avx512 := asBoolPtr(asMap(hardware["cpu_features"])["avx512"])
-	bestByModel := map[string]map[string]any{}
-	modelOrder := []string{}
-	rejects := []string{}
-
+	var fitting []map[string]any
+	var rejects []string
 	for _, acc := range accelerators {
-		var vramPtr *int64
-		if v, ok := validBytes(acc.GPU["vram_bytes"]); ok {
-			vCopy := v
-			vramPtr = &vCopy
+		if acc.Backend != hw.Backend {
+			continue
 		}
-		var metalBudgetPtr *int64
-		if acc.Backend == "metal" {
-			mb := macMetalBudgetBytes(ramTotal)
-			metalBudgetPtr = &mb
+		if acc.Backend != "metal" && asInt64Default(acc.GPU["vram_bytes"], 0) != hw.VRAMBytes {
+			continue
 		}
-		for _, model := range asMapSlice(cat["polystrata_models"]) {
-			if hasPlat, ok := platformSupportsBackend(model["platforms"], system, acc.Backend); !hasPlat || !ok {
+		for _, model := range models {
+			if has, ok := platformSupportsBackend(model["platforms"], hw.Platform, acc.Backend); !has || !ok {
 				continue
 			}
-			minVRAM := asInt64Default(model["min_vram_bytes"], 0)
-			besideGiB := asFloat64Default(model["vram_beside_gib"], 12.0)
-			core := asString(model["engine_core"])
-			if acc.Backend != "metal" {
-				if vramPtr == nil || *vramPtr < max(int64(0), minVRAM-vramTierTolerance) ||
-					(core == "strata-poly" && float64(*vramPtr)/float64(GIB) < besideGiB+2.0) {
-					rejects = append(rejects, "insufficient_vram")
-					continue
-				}
-			}
-			estRAM := estimatedRAMBytes(model, acc.Backend, vramPtr)
-			var polyNeedPtr *float64
-			ramOK := false
-			switch {
-			case acc.Backend == "metal":
-				ramOK = metalBudgetPtr != nil && estRAM <= *metalBudgetPtr
-			case core == "strata-poly":
-				pn := polyRAMNeedGB(model, vramPtr)
-				polyNeedPtr = &pn
-				ramOK = float64(ramTotal)/float64(GIB) >= pn-polyRAMToleranceGB
-			default:
-				ramOK = ramTotal >= max(int64(0), estRAM-pcRAMTolerance)
-			}
-			if !ramOK {
-				rejects = append(rejects, "insufficient_ram")
+			item, reason := polystrataStarterItem(model, hw, acc, avx512)
+			if reason != "" {
+				rejects = append(rejects, reason)
 				continue
 			}
-			needDisk := PolystrataTotalDiskBytes(model, system, false, avx512, DefaultRuntimeDiskBytes)
-			if diskFree < needDisk {
-				rejects = append(rejects, "insufficient_disk")
-				continue
-			}
-			fitLevel := PolystrataFitLevel(
-				acc.Backend, core, ramTotal, ramAvailable, estRAM, diskFree, needDisk,
-				metalBudgetPtr, vramPtr, minVRAM, besideGiB, polyNeedPtr,
-			)
-			var capForCtx *int64
-			if acc.Backend == "metal" {
-				rt := ramTotal
-				capForCtx = &rt
-			} else {
-				capForCtx = vramPtr
-			}
-			var vramSort int64
-			if vramPtr != nil {
-				vramSort = *vramPtr
-			}
-			backendPrio := int64(0)
-			if acc.Backend == "cuda" {
-				backendPrio = 1
-			}
-			cand := map[string]any{
-				"engine":                   "polystrata",
-				"backend":                  acc.Backend,
-				"model_id":                 model["id"],
-				"model_title":              model["title"],
-				"family":                   model["family"],
-				"size":                     model["size"],
-				"engine_core":              model["engine_core"],
-				"model_format":             model["model_format"],
-				"fit_level":                fitLevel,
-				"recommended_context":      recommendedContext(acc.Backend, capForCtx),
-				"estimated_download_bytes": asInt64Default(model["download_bytes"], 0),
-				"estimated_ram_bytes":      estRAM,
-				"quality_rank":             asInt64Default(model["quality_rank"], 0),
-				"_gpu":                     acc.GPU,
-				"_vram_sort":               vramSort,
-				"_backend_prio":            backendPrio,
-			}
-			id := asString(model["id"])
-			prev, exists := bestByModel[id]
-			if !exists {
-				modelOrder = append(modelOrder, id)
-				bestByModel[id] = cand
-			} else {
-				prevV := asInt64Default(prev["_vram_sort"], 0)
-				prevP := asInt64Default(prev["_backend_prio"], 0)
-				if vramSort > prevV || (vramSort == prevV && backendPrio > prevP) {
-					bestByModel[id] = cand
-				}
-			}
+			fitting = append(fitting, item)
 		}
+		break
 	}
-
-	fitting := make([]map[string]any, 0, len(modelOrder))
-	for _, id := range modelOrder {
-		fitting = append(fitting, bestByModel[id])
-	}
-	sort.SliceStable(fitting, func(i, j int) bool {
-		ri, rj := asInt64Default(fitting[i]["quality_rank"], 0), asInt64Default(fitting[j]["quality_rank"], 0)
-		if ri != rj {
-			return ri > rj
-		}
-		vi, vj := asInt64Default(fitting[i]["_vram_sort"], 0), asInt64Default(fitting[j]["_vram_sort"], 0)
-		if vi != vj {
-			return vi > vj
-		}
-		return asInt64Default(fitting[i]["_backend_prio"], 0) > asInt64Default(fitting[j]["_backend_prio"], 0)
-	})
 	return fitting, dedupeStrings(rejects)
+}
+
+func polystrataStarterItem(model map[string]any, hw catalog.HardwareProfile, acc AcceleratorCandidate, avx512 *bool) (map[string]any, string) {
+	minVRAM := asInt64Default(model["min_vram_bytes"], 0)
+	besideGiB := asFloat64Default(model["vram_beside_gib"], 12)
+	core := asString(model["engine_core"])
+	vram := hw.VRAMBytes
+	if acc.Backend != "metal" && (vram+vramTierTolerance < minVRAM || core == "strata-poly" && float64(vram)/float64(GIB) < besideGiB+2) {
+		return nil, "insufficient_vram"
+	}
+	estRAM := estimatedRAMBytes(model, acc.Backend, &vram)
+	metalBudget := macMetalBudgetBytes(hw.RAMTotalBytes)
+	needGB := polyRAMNeedGB(model, &vram)
+	ramOK := hw.RAMTotalBytes+pcRAMTolerance >= estRAM
+	if acc.Backend == "metal" {
+		ramOK = estRAM <= metalBudget
+	} else if core == "strata-poly" {
+		ramOK = float64(hw.RAMTotalBytes)/float64(GIB) >= needGB-polyRAMToleranceGB
+	}
+	if !ramOK {
+		return nil, "insufficient_ram"
+	}
+	needDisk := PolystrataTotalDiskBytes(model, hw.Platform, false, avx512, DefaultRuntimeDiskBytes)
+	if *hw.DiskFreeBytes < needDisk {
+		return nil, "insufficient_disk"
+	}
+	level := PolystrataFitLevel(acc.Backend, core, hw.RAMTotalBytes, hw.RAMAvailableBytes, estRAM, *hw.DiskFreeBytes, needDisk, &metalBudget, &vram, minVRAM, besideGiB, &needGB)
+	return map[string]any{
+		"engine": "polystrata", "backend": acc.Backend, "model_id": model["id"], "model_title": model["title"],
+		"family": model["family"], "size": model["size"], "engine_core": model["engine_core"], "model_format": model["model_format"],
+		"fit_level": level, "estimated_download_bytes": model["download_bytes"], "_gpu": acc.GPU,
+	}, ""
 }
 
 func publicStarterItem(item map[string]any, tier string) map[string]any {
@@ -197,73 +127,9 @@ func starterRecommendationReason(chosen map[string]any, polyRejects []string) st
 	return "fallback_llama_cpp_no_compatible_polystrata_gpu"
 }
 
-type starterPools struct {
-	polyFits      []map[string]any
-	polyRejects   []string
-	mlxFits       []map[string]any
-	mlxRejects    []string
-	mlxGPU        map[string]any
-	ninferFits    []map[string]any
-	ninferRejects []string
-	ninferGPU     map[string]any
-	fallbackFits  []map[string]any
-	fallbackRej   []string
-	fbGPU         map[string]any
-	fbVRAM        *int64
-	notes         []string
-}
-
-func evaluateStarterPools(
-	hardware map[string]any,
-	cat map[string]any,
-	ramTotal *int64,
-	ramAvailable *int64,
-	diskFree int64,
-) starterPools {
-	var ramCap int64
-	if ramTotal != nil {
-		ramCap = *ramTotal
-	} else {
-		ramCap = *ramAvailable
-	}
-	accs, poolNotes := CollectPolystrataAccelerators(hardware)
-	var polyFits []map[string]any
-	var polyRej []string
-	if len(accs) > 0 && ramTotal != nil {
-		polyFits, polyRej = evaluatePolystrata(hardware, cat, accs, *ramTotal, diskFree, ramAvailable)
-	} else if len(accs) > 0 {
-		poolNotes = append(poolNotes, "total_memory_unverified")
-	}
-	mlxFits, mlxRej, mlxGPU := evaluateMLXModels(hardware, cat, ramCap, diskFree, ramAvailable)
-	ninferFits, ninferRej, ninferGPU := evaluateNinferModels(hardware, cat, ramCap, diskFree, ramAvailable)
-	fbBackend, fbGPU := fallbackAccelerator(hardware)
-	var fbVRAM *int64
-	if fbGPU != nil {
-		if v, ok := validBytes(fbGPU["vram_bytes"]); ok {
-			vCopy := v
-			fbVRAM = &vCopy
-		}
-	}
-	fbFits, fbRej := evaluateCatalogModels(
-		asMapSlice(cat["fallback_models"]), asString(hardware["platform"]), fbBackend,
-		ramCap, diskFree, ramAvailable, fbVRAM, "", "llama-cpp", true, true,
-	)
-	return starterPools{
-		polyFits: polyFits, polyRejects: polyRej,
-		mlxFits: mlxFits, mlxRejects: mlxRej, mlxGPU: mlxGPU,
-		ninferFits: ninferFits, ninferRejects: ninferRej, ninferGPU: ninferGPU,
-		fallbackFits: fbFits, fallbackRej: fbRej,
-		fbGPU: fbGPU, fbVRAM: fbVRAM, notes: poolNotes,
-	}
-}
-
-func collectPolystrataNotes(hardware map[string]any, notes *[]string, xcodeCLTCheck func() bool) {
+func collectPolystrataNotes(hardware map[string]any, notes *[]string) {
 	if asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true {
 		clt := asBoolPtr(hardware["xcode_clt_installed"])
-		if clt == nil && xcodeCLTCheck != nil {
-			b := xcodeCLTCheck()
-			clt = &b
-		}
 		if clt != nil && !*clt {
 			*notes = append(*notes, "xcode_clt_missing")
 		}
@@ -280,103 +146,88 @@ func collectPolystrataNotes(hardware map[string]any, notes *[]string, xcodeCLTCh
 
 // RecommendStarter recommends a starter engine and model from observed hardware.
 func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]any {
-	return RecommendStarterWithOptions(hardware, nil, nil)
-}
-
-// RecommendStarterWithOptions allows injecting a custom starter catalog or Xcode CLT check.
-func RecommendStarterWithOptions(
-	hardware map[string]any,
-	starterCatalog map[string]any,
-	xcodeCLTCheck func() bool,
-) map[string]any {
-	cat := starterCatalog
-	if cat == nil {
-		loaded, err := LoadStarterCatalog()
-		if err != nil {
-			return blockedStarterResult("catalog_unavailable", nil, nil)
-		}
-		cat = loaded
+	cat, err := loadStarterCatalog()
+	if err != nil {
+		return blockedStarterResult("catalog_unavailable", nil, nil)
 	}
 	diskFree, notes := effectiveDisk(hardware)
-	var ramTotal, ramAvailable *int64
-	if n, ok := validBytes(hardware["memory_total_bytes"]); ok {
-		ramTotal = &n
-	}
-	if n, ok := validBytes(hardware["memory_available_bytes"]); ok {
-		ramAvailable = &n
-	}
+	hw := catalog.ExtractHardwareProfileFromMap(hardware)
+	hw.DiskFreeBytes = diskFree
 	if diskFree == nil {
 		return blockedStarterResult("disk_space_unavailable", nil, notes)
 	}
-	if ramTotal == nil && ramAvailable == nil {
+	if hw.RAMTotalBytes <= 0 && hw.RAMAvailableBytes == nil {
 		return blockedStarterResult("host_memory_unavailable", diskFree, notes)
 	}
 
-	pools := evaluateStarterPools(hardware, cat, ramTotal, ramAvailable, *diskFree)
-	notes = append(notes, pools.notes...)
-	if len(pools.polyFits) == 0 && len(pools.mlxFits) == 0 && len(pools.ninferFits) == 0 && len(pools.fallbackFits) == 0 {
-		allRej := make([]string, 0, len(pools.polyRejects)+len(pools.mlxRejects)+len(pools.ninferRejects)+len(pools.fallbackRej))
-		allRej = append(allRej, pools.polyRejects...)
-		allRej = append(allRej, pools.mlxRejects...)
-		allRej = append(allRej, pools.ninferRejects...)
-		allRej = append(allRej, pools.fallbackRej...)
+	accs, poolNotes := CollectPolystrataAccelerators(hardware)
+	notes = append(notes, poolNotes...)
+	var polyFits []map[string]any
+	var polyRejects []string
+	if len(accs) > 0 && hw.RAMTotalBytes > 0 {
+		polyFits, polyRejects = evaluatePolystrata(hardware, cat.polyModels, accs, hw)
+	} else if len(accs) > 0 {
+		notes = append(notes, "total_memory_unverified")
+	}
+
+	if hw.RAMTotalBytes <= 0 {
+		hw.RAMTotalBytes = *hw.RAMAvailableBytes
+	}
+	snap := catalog.RecommendCatalog(cat.models, cat.evidence, hw, catalog.RecommendOptions{})
+	cards, spot, lowDisk := starterCards(hardware, snap, polyFits)
+	if spot.Primary == nil {
 		reason := "insufficient_host_memory"
-		if stringSliceContains(allRej, "insufficient_disk") {
+		if lowDisk || stringSliceContains(polyRejects, "insufficient_disk") {
 			reason = "insufficient_disk_space"
 		}
 		return blockedStarterResult(reason, diskFree, notes)
 	}
+	notes = starterNotes(hardware, cards[spot.Primary.ArtifactID], hw, notes)
+	return starterResult(spot, cards, polyFits, polyRejects, notes, *diskFree)
+}
 
-	chosen, altPairs, polyTiers := SelectBenchmarkStarterCards(
-		asString(hardware["platform"]),
-		pools.polyFits, pools.mlxFits, pools.ninferFits, pools.fallbackFits, pools.fbVRAM,
-	)
+func starterNotes(hardware, chosen map[string]any, hw catalog.HardwareProfile, notes []string) []string {
 	if asString(chosen["engine"]) == "polystrata" {
-		collectPolystrataNotes(hardware, &notes, xcodeCLTCheck)
+		collectPolystrataNotes(hardware, &notes)
 	}
 	estRAM := asInt64Default(chosen["estimated_ram_bytes"], 0)
-	if ramAvailable != nil && *ramAvailable < int64(float64(estRAM)*0.6) {
+	if hw.RAMAvailableBytes != nil && *hw.RAMAvailableBytes < int64(float64(estRAM)*0.6) {
 		notes = append(notes, "host_available_memory_tight")
 	}
 
-	var chosenGPU any
-	if g := asMap(chosen["_gpu"]); g != nil {
-		chosenGPU = cloneMap(g)
-	} else {
-		switch asString(chosen["engine"]) {
-		case "mlx-lm", "vllm", "omlx":
-			if pools.mlxGPU != nil {
-				chosenGPU = cloneMap(pools.mlxGPU)
-			}
-		case "ninfer":
-			if pools.ninferGPU != nil {
-				chosenGPU = cloneMap(pools.ninferGPU)
-			}
-		default:
-			if pools.fbGPU != nil {
-				chosenGPU = cloneMap(pools.fbGPU)
-			}
+	return notes
+}
+
+func starterResult(spot catalog.Spotlight, cards map[string]map[string]any, polyFits []map[string]any, polyRejects, notes []string, diskFree int64) map[string]any {
+	chosen := cards[spot.Primary.ArtifactID]
+	estRAM := asInt64Default(chosen["estimated_ram_bytes"], 0)
+	alts := make([]map[string]any, 0, len(spot.SidePicks))
+	tiers := map[string]string{spot.Primary.ArtifactID: "best"}
+	for _, pick := range spot.SidePicks {
+		item := cards[pick.ArtifactID]
+		tier := "balanced"
+		if asInt64Default(item["estimated_ram_bytes"], 0) < estRAM*2/3 {
+			tier = "lightweight"
 		}
+		alts = append(alts, publicStarterItem(item, tier))
+		tiers[pick.ArtifactID] = tier
 	}
-
-	alts := make([]map[string]any, 0, len(altPairs))
-	for _, pair := range altPairs {
-		alts = append(alts, publicStarterItem(pair.Item, pair.Tier))
-	}
-
 	result := publicStarterItem(chosen, "best")
 	result["definition"] = StarterDefinition
 	result["status"] = "recommended"
-	result["disk_free_bytes"] = *diskFree
-	result["reason"] = starterRecommendationReason(chosen, pools.polyRejects)
-	result["gpu"] = chosenGPU
+	result["disk_free_bytes"] = diskFree
+	result["reason"] = starterRecommendationReason(chosen, polyRejects)
+	result["gpu"] = cloneAny(chosen["_gpu"])
 	result["notes"] = dedupeStrings(notes)
 	result["alternatives"] = alts
-	if len(pools.polyFits) > 0 {
-		polyList := make([]map[string]any, 0, len(pools.polyFits))
-		for _, item := range pools.polyFits {
-			polyList = append(polyList, publicStarterItem(item, polyTiers[asString(item["model_id"])]))
+	var polyList []map[string]any
+	for _, item := range polyFits {
+		id := asString(item["model_id"])
+		if card := cards[id]; card != nil {
+			polyList = append(polyList, publicStarterItem(card, tiers[id]))
 		}
+	}
+	if len(polyList) > 0 {
 		result["polystrata_models"] = polyList
 	}
 	return result

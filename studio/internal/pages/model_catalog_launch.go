@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -15,13 +16,14 @@ import (
 // Keep the advertised engine, the size preview and the launch preset tied to
 // the very same version. Scanned metadata takes precedence over catalog hints.
 type catalogLaunch struct {
+	variant          inferyard.ModelCatalogVariant
+	localSpeed       float64
 	model            core.ModelAsset
 	engine           core.EngineAsset
 	opt              starterOption
 	installed, ready bool
 	missingSource    bool
 	fit              inferyard.ModelCatalogFit
-	evidence         *inferyard.ModelCatalogEvidence
 }
 
 func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant) catalogLaunch {
@@ -31,32 +33,52 @@ func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferya
 	if !installed {
 		m = core.CatalogVariantModel(fam, v)
 	}
+	eng, ready := s.catalogLaunchEngine(m, opt, installed)
+	if ready {
+		v = catalogVariantForEngine(v, eng)
+		opt = starterOptionFromVariant(v, "en")
+	}
+	opt.RecommendedContext = s.starterContext(opt, m)
+	// A launch fallback alone is not a catalog preset for a different engine.
+	if v.RecommendedContext != opt.RecommendedContext && (v.RecommendedContext > 0 || v.Evidence != nil) {
+		v = v.ForRun(v.Engine, v.Fit.Backend, opt.RecommendedContext)
+	}
+	plan := catalogLaunch{variant: v, model: m, engine: eng, opt: opt, installed: installed, ready: ready, fit: v.Fit}
+	if installed && ready {
+		record := s.modelEngineEvidence(m).AtContext(opt.RecommendedContext).RecommendationRecord(eng)
+		plan.localSpeed = record.TokensPerSecond
+		if ev := record.Measurement; ev != nil && catalog.IsValidEvidenceEntry(*ev) {
+			plan.variant.Evidence = ev
+			plan.variant.ReferenceOnly = false
+			plan.variant.CurationTier = "verified"
+		}
+	}
+	if !installed && s.remoteView() {
+		plan.missingSource = remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""
+	}
+	plan.fit = s.catalogLaunchFit(plan, v, entry)
+	return plan
+}
+
+func (s *viewState) catalogLaunchEngine(m core.ModelAsset, opt starterOption, installed bool) (core.EngineAsset, bool) {
 	filter := modelCatalogUIState{engineFilter: opt.Engine}
 	if s.catalogEngineFilterActive() {
 		filter.engineName = s.modelCatalog.engineName
 	}
 	engines := s.catalogFilterEngines(&filter)
 	if installed && !s.catalogEngineFilterActive() {
-		if candidate, found := s.findEngineAsset(s.defaultServiceEngineForModel(m.Name)); found {
+		evidence := s.modelEngineEvidence(m).AtContext(s.starterContext(opt, m))
+		name := s.selectedModelEngine(m, s.standaloneEngineOptionsFor(m, evidence))
+		if candidate, found := s.findEngineAsset(name); found {
 			engines = []core.EngineAsset{s.engineAssetForCompat(candidate)}
 		}
 	}
-	eng, ok := catalogVariantEngine(m, opt.Engine, v.Fit.Backend, engines)
+	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines)
 	ready := ok && eng.Name != "" && s.isStandaloneEngineUsable(eng)
 	if !ok {
 		eng = core.EngineAsset{Family: opt.Engine}
 	}
-	if ready {
-		v = catalogVariantForEngine(v, eng)
-		opt = starterOptionFromVariant(v, "en")
-	}
-	opt.RecommendedContext = s.starterContext(opt, m)
-	plan := catalogLaunch{model: m, engine: eng, opt: opt, installed: installed, ready: ready, fit: v.Fit, evidence: v.Evidence}
-	if !installed && s.remoteView() {
-		plan.missingSource = remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""
-	}
-	plan.fit = s.catalogLaunchFit(plan, v, entry)
-	return plan
+	return eng, ready
 }
 
 func (plan catalogLaunch) canRecommend() bool {
@@ -75,9 +97,9 @@ func (s *viewState) catalogLaunchFit(plan catalogLaunch, v inferyard.ModelCatalo
 		if !budget.Known {
 			return v.Fit
 		}
-		budget.EstimatedGB = float64(v.Fit.MemUsedBytes) / uiBytesPerGiB
+		budget.EstimatedGB = v.EstimatedLaunchGB()
 		budget.Enough = budget.EstimatedGB <= budget.RemainingGB
-		return budgetedCatalogFit(v.Fit, budget)
+		return budgetedCatalogFit(v, budget)
 	}
 	mem := m.EffectiveMemoryBytes()
 	if mem == nil || *mem <= 0 {
@@ -87,26 +109,27 @@ func (s *viewState) catalogLaunchFit(plan catalogLaunch, v inferyard.ModelCatalo
 	if installed {
 		modelName = m.Name
 	}
-	budget, _, _ := s.modelMemoryBudget(mem, modelName, eng.Name, opt.RecommendedContext, nil, core.ExtraArgsKVFactor(opt.Engine, opt.RecommendedArgs))
-	return budgetedCatalogFit(v.Fit, budget)
+	var layers *int
+	if opt.Backend == "cpu" {
+		layers = new(int)
+	}
+	budget, _, _ := s.modelMemoryBudget(mem, modelName, eng.Name, opt.RecommendedContext, layers, core.ExtraArgsKVFactor(opt.Engine, opt.RecommendedArgs))
+	return budgetedCatalogFit(v, budget)
 }
 
-func budgetedCatalogFit(fit inferyard.ModelCatalogFit, budget core.ServiceMemoryBudget) inferyard.ModelCatalogFit {
-	if budget.EstimatedGB > 0 && fit.Level != "incompatible" {
-		fit.MemUsedBytes = int64(budget.EstimatedGB * uiBytesPerGiB)
-		if budget.Known {
-			fit.MemCapBytes = int64(budget.RemainingGB * uiBytesPerGiB)
-		}
-		if fit.MemCapBytes > 0 {
-			fit.MemRatio = float64(fit.MemUsedBytes) / float64(fit.MemCapBytes)
-		}
-		if budget.Known && !budget.Enough {
-			fit.Level, fit.ReasonCode = "incompatible", "launch_memory"
-		} else if fit.MemRatio >= .85 && fit.Level != "hybrid" {
-			fit.Level, fit.ReasonCode = "tight", "tight_memory"
+func budgetedCatalogFit(v inferyard.ModelCatalogVariant, budget core.ServiceMemoryBudget) inferyard.ModelCatalogFit {
+	fit := v.Fit
+	if budget.Known {
+		fit = v.HardwareFit()
+		fit.Backend = v.Fit.Backend
+		// Service budgets can span GPUs. A single-GPU profile must still
+		// fit on the card selected by the catalog, even when its free VRAM is zero.
+		if (fit.Backend == "cuda" || fit.Backend == "hip") && fit.Level != catalog.FitHybrid &&
+			fit.MemCapBytes > 0 && budget.TotalGB > roundUIMemoryGB(float64(fit.MemCapBytes)/uiBytesPerGiB) {
+			budget.RemainingGB = min(budget.RemainingGB, roundUIMemoryGB(float64(v.Fit.MemCapBytes)/uiBytesPerGiB))
 		}
 	}
-	return fit
+	return catalog.WithLaunchBudget(fit, budget.EstimatedGB, budget.RemainingGB, budget.Known)
 }
 
 func (plan catalogLaunch) engineLabel() string {
@@ -114,13 +137,6 @@ func (plan catalogLaunch) engineLabel() string {
 		return starterEngineLabel(plan.opt.Engine)
 	}
 	return strings.Join(nonEmptyStrings(modelEngineLabel(plan.engine), core.EngineDisplayVersion(plan.engine)), " ")
-}
-
-func (s *viewState) catalogLocalSpeed(plan catalogLaunch) float64 {
-	if !plan.installed || !plan.ready {
-		return 0
-	}
-	return s.modelEngineEvidence(plan.model).EngineSpeeds()[core.NormalizeEvidenceEngineKey(plan.engine.Family)].TokensPerSecond
 }
 
 func catalogLaunchReason(c *ui.Context, plan catalogLaunch) string {
@@ -131,7 +147,8 @@ func catalogLaunchReason(c *ui.Context, plan catalogLaunch) string {
 	var parts []string
 	if plan.ready {
 		parts = append(parts, tr(c, "models.catalog.spot.engine_ready"))
-	} else if ev := plan.evidence; ev != nil && ev.HardwareLabel != "" {
+	}
+	if ev := plan.variant.Evidence; ev != nil && ev.HardwareLabel != "" && plan.localSpeed == 0 {
 		parts = append(parts, trf(c, "models.catalog.spot.test_device", "hardware", ev.HardwareLabel))
 	}
 	parts = append(parts, catalogBudgetReason(c, plan))

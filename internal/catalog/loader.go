@@ -239,9 +239,9 @@ func LoadEvidenceMap(evidenceDir string) (map[string][]RawEvidence, error) {
 	return evMap, nil
 }
 
-// IsValidEvidenceEntry matches loader.py:_is_valid_evidence_entry.
+// IsValidEvidenceEntry requires both a valid score and a measured speed.
 func IsValidEvidenceEntry(ev RawEvidence) bool {
-	return ev.Passed != nil && ev.Total != nil && *ev.Total > 0 && ev.SpeedTPS != nil && *ev.SpeedTPS > 0
+	return ev.Passed != nil && ev.Total != nil && *ev.Total > 0 && *ev.Passed >= 0 && *ev.Passed <= *ev.Total && positive(ev.SpeedTPS)
 }
 
 func buildSourceURL(src *RawSource, host, seg, homepagePrefix string) (string, string) {

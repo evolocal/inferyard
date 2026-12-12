@@ -212,12 +212,12 @@ func evaluateStandardFit(ctx fitContext) FitResult {
 		need := ctx.minVRAM
 		return ctx.result(FitIncompatible, "insufficient_vram", &need, "")
 	}
-	if ctx.maxVRAM > 0 && ctx.vramBytes > ctx.maxVRAM {
-		return ctx.result(FitFits, "smaller_tier_available", nil, "")
-	}
 	if ctx.ramTotal > 0 && ctx.ramTotal < ctx.minRAM {
 		need := ctx.minRAM
 		return ctx.result(FitIncompatible, "insufficient_ram", &need, "")
+	}
+	if ctx.maxVRAM > 0 && ctx.vramBytes > ctx.maxVRAM {
+		return ctx.result(FitFits, "smaller_tier_available", nil, "")
 	}
 	if ctx.backend == "cpu" {
 		tier, reason := scoreCPUHeadroomTier(ctx.capBytes, ctx.estMem)
@@ -256,17 +256,6 @@ func profileArgsForBackend(profile RawProfile, backend string) []string {
 		return []string{}
 	}
 	return copyStringsOrEmpty(profile.RecommendedArgs)
-}
-
-func bestEvidenceForBackend(entries []RawEvidence, backend string) *RawEvidence {
-	for i := range entries {
-		if slices.Contains(entries[i].Backends, backend) {
-			cp := entries[i]
-			cp.Backends = copyStringsOrEmpty(entries[i].Backends)
-			return &cp
-		}
-	}
-	return nil
 }
 
 func fitRank(level FitTier) int {

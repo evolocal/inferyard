@@ -166,7 +166,7 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 	if snap.Spotlight.Primary != nil {
 		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
-	more, _ := s.checkLaunchBudgets(recommendedExtraFamilies(snap), nil)
+	more := recommendedExtraFamilies(snap)
 	if !hasPrimary && len(more) == 0 {
 		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
 		return

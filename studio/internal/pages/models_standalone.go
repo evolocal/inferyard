@@ -90,13 +90,20 @@ func (s *viewState) modelEngineEvidence(model core.ModelAsset) core.ModelEvidenc
 	if s.remoteView() {
 		return core.ModelEvidenceSummary{}
 	}
-	evidence, _ := s.modelEvidenceFor(model.Name)
-	return evidence
+	evidence, ok := s.modelEvidenceFor(model.Name)
+	if !ok {
+		return evidence
+	}
+	return evidence.AtContext(s.recommendedStandaloneContext(model))
 }
 
 func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
+	return s.standaloneEngineOptionsFor(model, s.modelEngineEvidence(model))
+}
+
+func (s *viewState) standaloneEngineOptionsFor(model core.ModelAsset, evidence core.ModelEvidenceSummary) []components.NativeSelectOption[string] {
 	ready, _ := s.checkedStandaloneEngines(s.activeRegistry().Engines)
-	engines := core.RankedModelEngines(model, ready, s.modelEngineEvidence(model))
+	engines := core.RankedModelEngines(model, ready, evidence)
 	options := make([]components.NativeSelectOption[string], 0, len(engines))
 	for _, eng := range engines {
 		options = append(options, components.NativeSelectOption[string]{

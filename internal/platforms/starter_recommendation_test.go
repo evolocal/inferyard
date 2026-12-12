@@ -1,8 +1,32 @@
 package platforms
 
 import (
+	"encoding/json"
 	"testing"
+
+	"inferyard/internal/catalog"
 )
+
+func TestRecommendationStarterMatchesCatalog(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	cat, evidence, _, err := catalog.LoadBestCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac32 := darwinM5Pro64G()
+	mac32["memory_total_bytes"], mac32["memory_available_bytes"] = 32*GIB, 24*GIB
+	for _, hw := range []map[string]any{darwinM5Pro64G(), mac32, windowsRTX4060(), windowsRTX5090(), linuxMX550(), testHW("Linux", 16, 80, nil, "x64", nil)} {
+		raw, err := json.Marshal(hw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := catalog.RecommendCatalog(cat, evidence, catalog.ExtractHardwareProfile(raw), catalog.RecommendOptions{})
+		rec := RecommendStarter(hw, nil)
+		if p := snap.Spotlight.Primary; p == nil || p.ArtifactID != rec["model_id"] {
+			t.Errorf("%s RAM=%v catalog=%+v starter=%s", hw["platform"], hw["memory_total_bytes"], p, rec["model_id"])
+		}
+	}
+}
 
 func testHW(platform string, ramGiB, diskGiB int64, gpu map[string]any, arch string, extra map[string]any) map[string]any {
 	devs := []map[string]any{}
@@ -88,36 +112,33 @@ func assertStringSlice(t *testing.T, got, want []string) {
 func TestStarterRecommendProfiles(t *testing.T) {
 	t.Run("macos_m5_pro_64g_and_32g", func(t *testing.T) {
 		rec := RecommendStarter(darwinM5Pro64G(), nil)
-		if asString(rec["status"]) != "recommended" || asString(rec["engine"]) != "mlx-lm" ||
-			asString(rec["model_id"]) != "model-gemma4-31b-mlx-4bit" || asString(rec["reason"]) != "benchmark_hardware_fit" {
+		if asString(rec["status"]) != "recommended" || asString(rec["engine"]) != "llama-cpp" ||
+			asString(rec["model_id"]) != "model-qwen4-35b-a3b-gsq-rco-iq3xxs-strata" || asString(rec["reason"]) != "benchmark_hardware_fit" {
 			t.Fatalf("unexpected m5 pro 64g rec: %+v", rec)
 		}
 		bench := asMap(rec["benchmark"])
-		if asInt64Default(bench["passed"], 0) != 101 || asInt64Default(bench["total"], 0) != 120 || asFloat64Default(bench["speed_tps"], 0) != 13.94 {
+		if asInt64Default(bench["passed"], 0) != 119 || asInt64Default(bench["total"], 0) != 120 || asFloat64Default(bench["speed_tps"], 0) != 63.5 {
 			t.Fatalf("unexpected benchmark: %+v", bench)
 		}
 		if stringSliceContains(asStringSlice(rec["notes"]), "xcode_clt_missing") {
-			t.Fatalf("did not expect xcode_clt_missing for mlx-lm choice")
+			t.Fatalf("did not expect xcode_clt_missing for llama-cpp choice")
 		}
 		if len(asMapSlice(rec["polystrata_models"])) == 0 {
 			t.Fatalf("expected non-empty polystrata_models")
 		}
 		assertStringSlice(t, altModelIDs(rec), []string{
-			"model-gemma4-26b-a4b-mlx-4bit", "model-qwen4-35b-a3b-ud-iq4xs", "model-qwen3.5-9b-mlx-4bit",
+			"model-qwen4-35b-a3b-uncensored-atomicchat-ad-q4km", "model-gemma4-26b-a4b-mlx-4bit", "model-qwen3.6-35b-a3b-mlx-4bit",
 		})
 
 		hw32 := darwinM5Pro64G()
 		hw32["memory_total_bytes"] = 32 * GIB
 		hw32["memory_available_bytes"] = 24 * GIB
 		rec32 := RecommendStarter(hw32, nil)
-		foundVLLM := false
-		for _, alt := range asMapSlice(rec32["alternatives"]) {
-			if asString(alt["engine"]) == "vllm" && asString(alt["model_id"]) == "model-gpt-oss-20b-mxfp4-q8" {
-				foundVLLM = true
-			}
+		if rec32["engine"] != "vllm" || rec32["model_id"] != "model-gpt-oss-20b-mxfp4-q8" || asInt64Default(rec32["estimated_ram_bytes"], 0) > 24*GIB {
+			t.Fatalf("expected the best launchable 32G variant: %v", rec32["model_id"])
 		}
-		if !foundVLLM {
-			t.Fatalf("expected vllm model-gpt-oss-20b-mxfp4-q8 in 32G alternatives: %+v", rec32["alternatives"])
+		if !stringSliceContains(altModelIDs(rec32), "model-qwen4-35b-a3b-uncensored-mlx-ad-2bit") {
+			t.Fatal("the smaller quantization should remain available")
 		}
 	})
 
@@ -133,7 +154,7 @@ func TestStarterRecommendProfiles(t *testing.T) {
 		}
 		assertStringSlice(t, asStringSlice(rec["recommended_args"]), []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"})
 		assertStringSlice(t, altModelIDs(rec), []string{
-			"model-qwen3.5-9b-ud-q4kxl", "model-lfm2-8b-a1b-ud-q4kxl", "model-qwen3.5-4b-ninfer",
+			"model-lfm2-8b-a1b-ud-q4kxl", "model-qwen3.5-9b-ud-q4kxl", "model-qwen3.5-4b-ninfer",
 		})
 		alts := asMapSlice(rec["alternatives"])
 		if asString(alts[2]["engine"]) != "ninfer" || alts[2]["benchmark"] != nil {
@@ -143,29 +164,32 @@ func TestStarterRecommendProfiles(t *testing.T) {
 
 	t.Run("linux_mx550_2g_39g", func(t *testing.T) {
 		rec := RecommendStarter(linuxMX550(), nil)
-		if asString(rec["engine"]) != "llama-cpp" || asString(rec["model_id"]) != "model-lfm2-8b-a1b-q4km" ||
-			asInt64Default(rec["recommended_context"], 0) != 4096 ||
+		if asString(rec["engine"]) != "llama-cpp" || asString(rec["model_id"]) != "model-qwen3-0.6b-q8" ||
+			asInt64Default(rec["recommended_context"], 0) != 8192 ||
 			asString(rec["reason"]) != "fallback_llama_cpp_insufficient_vram_for_polystrata" {
 			t.Fatalf("unexpected mx550 rec: %+v", rec)
 		}
 		if rec["benchmark"] != nil {
-			t.Fatalf("expected no benchmark for mx550 hybrid offload: %+v", rec["benchmark"])
+			t.Fatalf("expected no CPU benchmark for mx550 CUDA: %+v", rec["benchmark"])
 		}
 		assertStringSlice(t, altModelIDs(rec), []string{
-			"model-gemma4-26b-a4b-ud-q4km", "model-qwen3.6-35b-a3b-ud-q4kxl", "model-qwen3-1.7b-q4km",
+			"model-smollm2-135m",
 		})
 	})
 
 	t.Run("linux_cpu_high_vram_and_blocked", func(t *testing.T) {
 		cpuRec := RecommendStarter(testHW("Linux", 16, 80, nil, "x64", nil), nil)
-		if asString(cpuRec["backend"]) != "cpu" || asString(cpuRec["model_id"]) != "model-lfm2-8b-a1b-q4km" ||
+		if asString(cpuRec["backend"]) != "cpu" || asString(cpuRec["model_id"]) != "model-qwen3-4b-q4km" ||
 			asString(cpuRec["reason"]) != "benchmark_hardware_fit" {
 			t.Fatalf("unexpected cpu rec: %+v", cpuRec)
 		}
 		pc := RecommendStarter(windowsRTX5090(), nil)
-		if asString(pc["engine"]) != "polystrata" || asString(pc["model_id"]) != "polystrata-qwen38-iq3-s" ||
-			asString(pc["reason"]) != "polystrata_hardware_fit" {
+		if asString(pc["engine"]) != "llama-cpp" || asString(pc["model_id"]) != "model-qwen3-14b-q4km" ||
+			asString(pc["reason"]) != "benchmark_hardware_fit" || !stringSliceContains(altModelIDs(pc), "polystrata-qwen38-iq3-s") {
 			t.Fatalf("unexpected rtx5090 rec: %+v", pc)
+		}
+		if asMap(pc["benchmark"])["reference_only"] != true {
+			t.Fatal("the starter must identify an RTX 4060 speed as a reference on RTX 5090")
 		}
 		low := RecommendStarter(testHW("Linux", 1, 50, nil, "x64", map[string]any{"memory_total_bytes": 512 * MIB}), nil)
 		if asString(low["status"]) != "blocked" || asString(low["reason"]) != "insufficient_host_memory" {

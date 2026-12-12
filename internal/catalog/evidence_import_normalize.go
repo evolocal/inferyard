@@ -119,28 +119,12 @@ func firstTrimmedStrDefault(defaultVal string, values ...any) string {
 	return defaultVal
 }
 
-func splitBundleLabel(raw any) (string, string) {
-	text := firstTrimmedStr(raw)
-	base, ver, ok := strings.Cut(text, "·")
-	if !ok {
-		return text, ""
-	}
-	return strings.TrimSpace(base), strings.TrimSpace(ver)
-}
-
-func normalizeEvidenceSuite(raw any) string {
-	base, _ := splitBundleLabel(raw)
-	if base == "" {
-		return ""
-	}
-	entry := bundles.CatalogEntry(base)
-	if entry == nil {
-		return ""
-	}
-	if name, ok := entry["name"].(string); ok {
-		return strings.TrimSpace(name)
-	}
-	return ""
+// EvidenceSuiteVersion resolves the bundle name or ID in a Studio report label.
+func EvidenceSuiteVersion(label string) (string, string) {
+	base, version, _ := strings.Cut(label, "·")
+	entry := bundles.CatalogEntry(strings.TrimSpace(base))
+	name, _ := entry["name"].(string)
+	return strings.TrimSpace(name), strings.TrimSpace(version)
 }
 
 func defaultBundleVersion(suite string) string {

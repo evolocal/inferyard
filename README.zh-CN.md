@@ -38,6 +38,8 @@
 
 打开「模型 → 推荐」，查看当前机器的推荐组合、预计内存占用和下一步操作。在「已安装」中，点击「比较引擎」查看本机测速或切换引擎，再确认启动。在「引擎」页面，点击引擎组或具体版本旁的「支持的模型」，即可查看该引擎的推荐模型并搜索兼容的下载项。
 
+InferYard 会先检查各个模型版本和引擎能否在当前内存预算内启动。默认优先选答对至少一半题目、速度达到 20 tok/s 的组合。与达标组合中的最高分相差两题以内时，先比较相同条件下的速度，速度相同时选内存占用更小的组合。详见[推荐规则](studio/README.md#match-models-and-engines)。
+
 从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后，由于当前安装包未签名，首次启动前需在终端执行以下命令清除隔离属性：
 
 ```sh

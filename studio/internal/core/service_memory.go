@@ -1,15 +1,14 @@
 package core
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core/proctree"
 	"math"
 	"os/exec"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,11 +33,7 @@ type ServiceMemoryBudget struct {
 	Known       bool    `json:"known"`
 }
 
-type hardwareMemoryInfo struct {
-	TotalGB, AvailableGB, CapGB, SnapshotFreeGB float64
-	HasSnapshotFree, Unified, UsingHostPool     bool
-	Known                                       bool
-}
+type hardwareMemoryInfo = catalog.MemoryPool
 
 func roundMemoryGB(v float64) float64 {
 	if v <= 0 {
@@ -75,133 +70,19 @@ func serviceReflectedInSnapshot(startedAt string, capturedAt *string) bool {
 }
 
 func parseHardwareMemoryBudget(snapshot json.RawMessage, forceHostMemory bool) hardwareMemoryInfo {
-	trimmed := bytes.TrimSpace(snapshot)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return hardwareMemoryInfo{}
+	host, primary := catalog.LaunchMemoryPools(snapshot)
+	if forceHostMemory {
+		return host
 	}
-	var doc struct {
-		Hardware struct {
-			AppleSilicon         bool   `json:"apple_silicon"`
-			MemoryTotalBytes     *int64 `json:"memory_total_bytes"`
-			MemoryAvailableBytes *int64 `json:"memory_available_bytes"`
-			GPU                  struct {
-				Devices []struct {
-					MemoryKind       string `json:"memory_kind"`
-					MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-					MemoryFreeBytes  *int64 `json:"memory_free_bytes"`
-				} `json:"devices"`
-			} `json:"gpu"`
-		} `json:"hardware"`
-	}
-	if json.Unmarshal(trimmed, &doc) != nil {
-		return hardwareMemoryInfo{}
-	}
-
-	var discreteVRAMBytes, discreteFreeBytes int64
-	hasDiscreteFree := false
-	if !doc.Hardware.AppleSilicon {
-		for _, dev := range doc.Hardware.GPU.Devices {
-			if dev.MemoryKind == "shared_host" {
-				continue
-			}
-			if dev.MemoryTotalBytes != nil && *dev.MemoryTotalBytes > 0 {
-				discreteVRAMBytes += *dev.MemoryTotalBytes
-			}
-			if dev.MemoryFreeBytes != nil && *dev.MemoryFreeBytes >= 0 {
-				discreteFreeBytes += *dev.MemoryFreeBytes
-				hasDiscreteFree = true
-			}
-		}
-	}
-	build := func(totalBytes, freeBytes int64, hasFree bool, capRatio float64, unified, hostPool bool) hardwareMemoryInfo {
-		total := float64(totalBytes) / bytesPerGiB
-		capGB := total * capRatio
-		avail, snapFree := capGB, 0.0
-		if hasFree {
-			snapFree = float64(freeBytes) / bytesPerGiB
-			avail = min(avail, snapFree)
-		}
-		return hardwareMemoryInfo{
-			TotalGB: roundMemoryGB(total), AvailableGB: roundMemoryGB(avail), CapGB: roundMemoryGB(capGB),
-			SnapshotFreeGB: roundMemoryGB(snapFree), HasSnapshotFree: hasFree, Unified: unified, UsingHostPool: hostPool, Known: true,
-		}
-	}
-	hasDiscreteGPU := !doc.Hardware.AppleSilicon && discreteVRAMBytes > 0
-	if hasDiscreteGPU && !forceHostMemory {
-		return build(discreteVRAMBytes, discreteFreeBytes, hasDiscreteFree, 0.90, false, false)
-	}
-	if doc.Hardware.MemoryTotalBytes != nil && *doc.Hardware.MemoryTotalBytes > 0 {
-		var freeBytes int64
-		hasFree := doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes >= 0
-		if hasFree {
-			freeBytes = *doc.Hardware.MemoryAvailableBytes
-		}
-		return build(*doc.Hardware.MemoryTotalBytes, freeBytes, hasFree, 0.75, !hasDiscreteGPU, true)
-	}
-	if doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes > 0 {
-		return build(*doc.Hardware.MemoryAvailableBytes, *doc.Hardware.MemoryAvailableBytes, true, 1.0, !hasDiscreteGPU, true)
-	}
-	return hardwareMemoryInfo{}
+	return primary
 }
 
 func EstimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
-	if sizeBytes <= 0 {
-		return 0, 0, 0, false
-	}
-	modelGB := float64(sizeBytes) / bytesPerGiB
-	if contextSize <= 0 {
-		contextSize = 4096
-	}
-	if kvFactor <= 0 {
-		kvFactor = 1.0
-	}
-	weights := roundMemoryGB(modelGB * 1.15)
-	kv := roundMemoryGB((float64(contextSize) / 8192.0) * max(modelGB*0.08, 0.25) * kvFactor)
-	return weights, kv, roundMemoryGB(max(0.1, weights+kv)), true
+	return catalog.EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
 }
 
 func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
-	readFlag := func(names ...string) string {
-		val := ""
-		for i := 0; i < len(extraArgs); i++ {
-			tok := extraArgs[i]
-			for _, n := range names {
-				if tok == n && i+1 < len(extraArgs) {
-					val = extraArgs[i+1]
-					i++
-					break
-				}
-				if after, ok := strings.CutPrefix(tok, n+"="); ok {
-					val = after
-					break
-				}
-			}
-		}
-		return strings.TrimSpace(val)
-	}
-	switch strings.TrimSpace(family) {
-	case "", "llama-cpp":
-		factorFor := func(t string) float64 {
-			switch strings.ToLower(t) {
-			case "q8_0":
-				return 0.55
-			case "q4_0", "q4_1", "iq4_nl":
-				return 0.32
-			default:
-				return 1.0
-			}
-		}
-		factor := (factorFor(readFlag("-ctk", "--cache-type-k")) + factorFor(readFlag("-ctv", "--cache-type-v"))) / 2.0
-		if np, err := strconv.Atoi(readFlag("-np", "--parallel")); err == nil && np > 1 {
-			factor *= 1.0 + min(float64(np-1), 7.0)*0.22
-		}
-		return factor
-	case "vllm":
-		if slices.Contains(vllmFP8CacheDtypes, strings.ToLower(readFlag("--kv-cache-dtype"))) {
-			return 0.55
-		}
-	}
-	return 1.0
+	return catalog.ExtraArgsKVFactor(family, extraArgs)
 }
 
 func estimateModelMemoryGB(sizeBytes, contextSize int64) (float64, bool) {

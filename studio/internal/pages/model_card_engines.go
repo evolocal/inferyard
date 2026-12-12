@@ -120,13 +120,13 @@ type modelEngineChoices struct {
 	ready, install []core.EngineAsset
 	releases       map[string]string
 	checking       bool
-	speeds         map[string]core.EngineSpeedRecord
+	evidence       core.ModelEvidenceSummary
 }
 
 func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInventory) modelEngineChoices {
 	choices := modelEngineChoices{releases: inv.releases}
 	evidence := s.modelEngineEvidence(model)
-	choices.speeds = evidence.EngineSpeeds()
+	choices.evidence = evidence
 	seen := map[string]bool{}
 	for _, eng := range core.RankedModelEngines(model, inv.ready, evidence) {
 		if !seen[eng.Family] {
@@ -145,7 +145,7 @@ func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInv
 	if len(choices.ready) == 0 && choices.checking {
 		return choices
 	}
-	for _, eng := range core.RankedModelEngines(model, inv.builds, evidence) {
+	for _, eng := range core.RankedModelEngines(model, inv.builds, core.ModelEvidenceSummary{}) {
 		if !seen[eng.Family] {
 			choices.install = append(choices.install, eng)
 			seen[eng.Family] = true

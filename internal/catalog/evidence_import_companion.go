@@ -228,7 +228,6 @@ func resolveTrialEngineAndBackend(
 
 	facets := asMap(runView["facets"])
 	labelRaw := facets["bundle_label"]
-	_, labelVer := splitBundleLabel(labelRaw)
 	inBnd := asMap(inputsDoc["bundle"])
 	suiteRaw := labelRaw
 	if !isTruthyAny(suiteRaw) {
@@ -240,7 +239,7 @@ func resolveTrialEngineAndBackend(
 	if !isTruthyAny(suiteRaw) {
 		suiteRaw = meta.suite
 	}
-	suite = normalizeEvidenceSuite(suiteRaw)
+	suite, labelVer := EvidenceSuiteVersion(firstTrimmedStr(suiteRaw))
 	if suite == "" {
 		return engine, backend, "", "", ""
 	}

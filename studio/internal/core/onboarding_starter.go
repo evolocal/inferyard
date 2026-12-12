@@ -9,6 +9,7 @@ import (
 const StarterRecommendationDefinition = "starter-recommendation.v1"
 
 type StarterBenchmark struct {
+	ReferenceOnly bool    `json:"reference_only,omitempty"`
 	Suite         string  `json:"suite,omitempty"`
 	Passed        int     `json:"passed,omitempty"`
 	Total         int     `json:"total,omitempty"`
@@ -131,7 +132,6 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		Definition: StarterRecommendationDefinition, Status: "fallback_static", Engine: "llama-cpp", Backend: "cpu",
 		ModelID: "model-qwen3-0.6b-q8", ModelTitle: primaryTitle, ModelFormat: "gguf", FitLevel: "fits", Tier: "best",
 		RecommendedContext: 8192, EstimatedDownloadBytes: primaryBytes, EstimatedRAMBytes: 2147483648,
-		Benchmark:    &StarterBenchmark{Suite: "zh-core", Passed: 56, Total: 120, PassRate: 0.467, SpeedTPS: 33.2, SpeedMetric: "decode_tps"},
 		Reason:       "device_snapshot_unavailable",
 		Alternatives: alternatives,
 	}

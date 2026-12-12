@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"inferyard/internal/catalog"
 	"math"
 	"slices"
 	"strconv"
@@ -9,16 +10,16 @@ import (
 )
 
 const (
-	SweepMaxItems              = 24
-	SweepDefaultComboContext   = 8192
+	SweepMaxItems                            = 24
+	SweepDefaultComboContext                 = 8192
 	SweepAxisContextSize       RunParamField = "context_size"
-	SweepItemPending           = "pending"
-	SweepItemExcluded          = "excluded"
-	SweepExcludeInvalidCombo   = "invalid_combo"
-	SweepExcludeIncompatible   = "format_incompatible"
-	SweepExcludeContextLimit   = "context_exceeds_model"
-	SweepExcludeMemoryExceeded = "memory_exceeded"
-	SweepExcludePlatform       = "engine_platform_unsupported"
+	SweepItemPending                         = "pending"
+	SweepItemExcluded                        = "excluded"
+	SweepExcludeInvalidCombo                 = "invalid_combo"
+	SweepExcludeIncompatible                 = "format_incompatible"
+	SweepExcludeContextLimit                 = "context_exceeds_model"
+	SweepExcludeMemoryExceeded               = "memory_exceeded"
+	SweepExcludePlatform                     = "engine_platform_unsupported"
 )
 
 type SweepAxis struct {
@@ -60,8 +61,6 @@ type SweepComboPlan struct {
 	Items     []SweepPlanItem `json:"items"`
 	Round2Max int             `json:"round2_max"`
 }
-
-var vllmFP8CacheDtypes = []string{"fp8", "fp8_e4m3", "fp8_e5m2"}
 
 func SweepAxesForFamily(family string) []RunParamField {
 	switch {
@@ -132,7 +131,7 @@ var sweepValueValidators = map[RunParamField]func(string) bool{
 		f, err := strconv.ParseFloat(v, 64)
 		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
 	},
-	RunParamKVCacheDtype: func(v string) bool { return v == "auto" || slices.Contains(vllmFP8CacheDtypes, v) },
+	RunParamKVCacheDtype: func(v string) bool { return v == "auto" || catalog.IsFP8CacheDtype(v) },
 	RunParamOMLXMaxConc:  func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n > 0 && n <= 128 },
 	RunParamOMLXMemGuard: func(v string) bool { return v == "safe" || v == "balanced" || v == "aggressive" },
 }

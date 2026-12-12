@@ -3,13 +3,14 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/catalog"
 	"math"
 	"slices"
 	"strings"
 )
 
 const (
-	SweepTieQuestions    = 2
+	SweepTieQuestions    = catalog.TieQuestions
 	SweepDefaultPromoteK = 3
 	sweepNearestCount    = 3
 

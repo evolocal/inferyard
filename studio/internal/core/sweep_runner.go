@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"inferyard/internal/catalog"
 	"log"
 	"math"
 	"slices"
@@ -11,7 +12,7 @@ import (
 )
 
 const (
-	SweepDefaultSpeedFloorTPS = 20
+	SweepDefaultSpeedFloorTPS = catalog.DefaultSpeedFloorTPS
 	sweepParamRound           = 2
 	sweepStopTimeout          = 60 * time.Second
 	sweepHardwareTimeout      = 2 * time.Minute

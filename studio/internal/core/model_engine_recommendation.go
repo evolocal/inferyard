@@ -2,46 +2,54 @@ package core
 
 import (
 	"cmp"
-	"math"
 	"slices"
 	"strings"
 
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 )
 
-// RankedModelEngines filters an already usable inventory. Measurements are
-// per model and engine family, so they never override a track's pinned version.
+// RankedModelEngines chooses the pinned or preferred build within each
+// compatible family, then compares those builds for the selected model.
 func RankedModelEngines(model ModelAsset, engines []EngineAsset, evidence ModelEvidenceSummary) []EngineAsset {
 	if !model.Available {
 		return nil
 	}
-	var matches []EngineAsset
+	groups := map[string][]EngineAsset{}
+	var families []string
 	for _, eng := range engines {
-		if CompatibleStandaloneEngine(model, eng) {
-			eng.Family = cmp.Or(eng.Family, "llama-cpp")
-			matches = append(matches, eng)
+		if !CompatibleStandaloneEngine(model, eng) {
+			continue
 		}
+		eng.Family = cmp.Or(eng.Family, "llama-cpp")
+		if len(groups[eng.Family]) == 0 {
+			families = append(families, eng.Family)
+		}
+		groups[eng.Family] = append(groups[eng.Family], eng)
 	}
-	if len(matches) < 2 {
-		return matches
+	for _, group := range groups {
+		slices.SortStableFunc(group, compareModelEngineVersions)
+	}
+	if len(families) == 0 {
+		return nil
+	}
+	if len(families) == 1 {
+		return groups[families[0]]
 	}
 	preferred := preferredModelEngine(model)
-	speeds := evidence.EngineSpeeds()
-	slices.SortStableFunc(matches, func(a, b EngineAsset) int {
-		if a.Family == b.Family {
-			return compareModelEngineVersions(a, b)
+	candidates := make([]catalog.Candidate, 0, len(families))
+	for _, family := range families {
+		priority := -modelEnginePriority(model, family)
+		if family == preferred {
+			priority = 1
 		}
-		if d := cmp.Compare(speeds[NormalizeEvidenceEngineKey(b.Family)].TokensPerSecond, speeds[NormalizeEvidenceEngineKey(a.Family)].TokensPerSecond); d != 0 {
-			return d
-		}
-		if a.Family == preferred {
-			return -1
-		}
-		if b.Family == preferred {
-			return 1
-		}
-		return cmp.Compare(modelEnginePriority(model, a.Family), modelEnginePriority(model, b.Family))
-	})
+		rec := evidence.RecommendationRecord(groups[family][0])
+		candidates = append(candidates, catalog.Candidate{QualityRank: priority, Evidence: rec.rankingMeasurement()})
+	}
+	var matches []EngineAsset
+	for _, i := range catalog.RankCandidates(candidates, "all") {
+		matches = append(matches, groups[families[i]]...)
+	}
 	return matches
 }
 
@@ -63,26 +71,6 @@ func preferredModelEngine(model ModelAsset) string {
 		}
 	}
 	return ""
-}
-
-// EngineSpeeds returns the same per-family measurements for ranking and display.
-func (evidence ModelEvidenceSummary) EngineSpeeds() map[string]EngineSpeedRecord {
-	speeds := map[string]EngineSpeedRecord{}
-	record := func(rec EngineSpeedRecord) {
-		if tps := rec.TokensPerSecond; tps > 0 && !math.IsInf(tps, 0) {
-			key := NormalizeEvidenceEngineKey(rec.Engine)
-			if key != "" && tps > speeds[key].TokensPerSecond {
-				speeds[key] = rec
-			}
-		}
-	}
-	if evidence.Best != nil {
-		record(*evidence.Best)
-	}
-	for _, rec := range evidence.ByEngine {
-		record(rec)
-	}
-	return speeds
 }
 
 func compareModelEngineVersions(a, b EngineAsset) int {
@@ -140,24 +128,11 @@ func CatalogVariantModel(fam inferyard.ModelCatalogFamily, v inferyard.ModelCata
 	case v.Format == "strata_pack" || v.PolystrataFamily != "" || v.Engine == "strata-poly":
 		model.Format, model.PackFamily = "strata_pack", CatalogVariantEngineFamily(v)
 	case v.Format == "directory":
-		model.QuantFormat = catalogDirectoryQuant(v)
+		model.QuantFormat = v.DirectoryQuant()
 	case v.Format == "gguf":
 		model.Architecture = catalogGGUFArchitecture(model.Architecture)
 	}
 	return model
-}
-
-func catalogDirectoryQuant(v inferyard.ModelCatalogVariant) string {
-	quant := strings.ToLower(v.Quantization)
-	switch {
-	case quant == "pytorch_bin":
-		return "pytorch_bin"
-	case quant == "hf_quant", strings.Contains(quant, "awq"), strings.Contains(quant, "gptq"):
-		return "hf_quant"
-	case v.Engine == "mlx-lm", v.Engine == "omlx", v.Publisher == "mlx-community", quant == "mlx":
-		return "mlx"
-	}
-	return ""
 }
 
 // Family names in the curated catalog use display spelling. Scanned GGUFs

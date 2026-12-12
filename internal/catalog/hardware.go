@@ -40,21 +40,24 @@ func ExtractHardwareProfileFromMap(doc map[string]any) HardwareProfile {
 	)
 	devices := mapSlice(asMap(hw["gpu"])["devices"])
 	backend, vramBytes, gpuLabel, ok := detectAppleMetal(hw, devices, system, ramTotal)
+	var freeVRAM *int64
 	if !ok {
-		backend, vramBytes, gpuLabel = detectDiscreteGPU(devices)
+		backend, vramBytes, gpuLabel, freeVRAM = detectDiscreteGPU(devices)
 	}
 	platform := system
 	if platform == "" {
 		platform = "Unknown"
 	}
 	return HardwareProfile{
-		Platform:          platform,
-		Backend:           backend,
-		RAMTotalBytes:     ramTotal,
-		RAMAvailableBytes: ramAvail,
-		VRAMBytes:         vramBytes,
-		DiskFreeBytes:     diskFree,
-		GPULabel:          gpuLabel,
+		cpuLabel:           asString(hw["cpu_model"]),
+		Platform:           platform,
+		Backend:            backend,
+		RAMTotalBytes:      ramTotal,
+		RAMAvailableBytes:  ramAvail,
+		VRAMBytes:          vramBytes,
+		VRAMAvailableBytes: freeVRAM,
+		DiskFreeBytes:      diskFree,
+		GPULabel:           gpuLabel,
 	}
 }
 
@@ -152,7 +155,8 @@ func detectAppleMetal(hw map[string]any, devices []map[string]any, system string
 	return "metal", int64(float64(ramTotal) * 0.75), name, true
 }
 
-func detectDiscreteGPU(devices []map[string]any) (string, int64, string) {
+func detectDiscreteGPU(devices []map[string]any) (string, int64, string, *int64) {
+	var free *int64
 	backend, vramBytes, gpuLabel := "cpu", int64(0), ""
 	for _, dev := range devices {
 		vram, ok := validBytes(dev["memory_total_bytes"])
@@ -166,15 +170,17 @@ func detectDiscreteGPU(devices []map[string]any) (string, int64, string) {
 				name = "NVIDIA GPU"
 			}
 			backend, vramBytes, gpuLabel = "cuda", vram, name
+			free = firstNonnegInt(dev["memory_free_bytes"])
 		} else if vendor == "amd" && backend != "cuda" {
 			name := asString(dev["name"])
 			if name == "" {
 				name = "AMD GPU"
 			}
 			backend, vramBytes, gpuLabel = "hip", vram, name
+			free = firstNonnegInt(dev["memory_free_bytes"])
 		}
 	}
-	return backend, vramBytes, gpuLabel
+	return backend, vramBytes, gpuLabel, free
 }
 
 func validBytes(v any) (int64, bool) {
@@ -204,7 +210,7 @@ func firstPosValidBytes(values ...any) int64 {
 }
 
 func extractRAMAvailable(primary, secondary any) *int64 {
-	if n, ok := validBytes(primary); ok && n > 0 {
+	if n, ok := validBytes(primary); ok {
 		return &n
 	}
 	if n, ok := validBytes(secondary); ok {
@@ -260,6 +266,9 @@ func asMap(v any) map[string]any {
 }
 
 func mapSlice(v any) []map[string]any {
+	if rows, ok := v.([]map[string]any); ok {
+		return rows
+	}
 	raw, _ := v.([]any)
 	if len(raw) == 0 {
 		return nil

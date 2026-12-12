@@ -231,6 +231,7 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 				},
 				"context_size": 4096,
 				"dashboard": map[string]any{
+					"categories":                    []any{map[string]any{"id": "coding", "rate": map[string]any{"numerator": 16, "denominator": 20}}},
 					"quality":                       map[string]any{"numerator": 96, "denominator": 120, "excluded": 0, "complete": true},
 					"throughput":                    map[string]any{"output_tokens_per_second": 112.4, "decode_tokens_per_second": 128.6},
 					"latency":                       map[string]any{"p50": 640.5, "p95": 990.25},
@@ -258,6 +259,7 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 		t.Fatalf("unexpected studio evidence entry: %#v", entries)
 	}
 	assertReportMetrics(t, entries[0], map[string]string{
+		"coding_passed": "16", "coding_total": "20",
 		"peak_gpu_mem_bytes": "", "decode_tps": "128.6", "output_tps": "112.4",
 		"latency_p50_ms": "640.5", "latency_p95_ms": "990.25", "context_size": "4096",
 	})
