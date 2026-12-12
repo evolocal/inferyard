@@ -10,77 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
-
-func (s *viewState) polystrataInstallHeaderAction(c *ui.Context, task core.DownloadTask) {
-	if s.destructiveActionWithTrigger(c, destructiveOption{
-		kind: destructiveCancelDownload, id: task.TaskId,
-		label: tr(c, "downloads.polystrata.cancel_install"), confirmLabel: tr(c, "downloads.polystrata.cancel_install_confirm"),
-		dismissLabel: tr(c, "downloads.polystrata.resume_install"), prompt: tr(c, "downloads.polystrata.cancel_install_prompt"),
-		disabled: s.busy,
-	}, true, func(open bool) ui.Element {
-		return polystrataInstallStatusButton(c, open, s.busy)
-	}) {
-		s.workDownload(func() (string, *core.ApiError) {
-			_, e := s.service.CancelDownload(task.TaskId)
-			return l10n.TR("downloads.polystrata.toast.cancel_requested"), e
-		})
-	}
-}
-
-func polystrataInstallStatusButton(c *ui.Context, confirmOpen, disabled bool) ui.Element {
-	t, theme := tokens(c), c.Theme()
-	cancelText, installText := tr(c, "downloads.polystrata.cancel_install"), tr(c, "downloads.badge.installing")
-	wCancel, _ := c.MeasureText(0, ui.Span{Text: cancelText, Size: t.Type.Caption, Weight: 700})
-	wInstall, _ := c.MeasureText(0, ui.Span{Text: installText, Size: t.Type.Caption, Weight: 700})
-	pillMinW := max(float32(100), float32(math.Ceil(float64(max(wCancel, wInstall)+12+theme.Space(1.5)+theme.Space(5.25)+4))))
-	b := ui.ButtonBase(c).Shrink(0).MinWidth(pillMinW).MinHeight(t.Control.SM).Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).Label(cancelText).Disabled(disabled)
-
-	hc := c.Preferences().HighContrast
-	showCancel := !disabled && (b.Hovered() || b.Pressed() || b.FocusVisible() || confirmOpen)
-	var bg, border, fg ui.Color
-	if showCancel {
-		danger := t.Color.Danger
-		fg, border, bg = danger.Fg, danger.Border, danger.SubtleBg
-		if b.Pressed() {
-			bg, border = t.Color.Surface.Mix(danger.Solid, .20), danger.Solid
-		}
-		if hc {
-			bg, border = t.Color.Surface, danger.Solid
-		}
-	} else {
-		active, pulse := t.Color.Active, float32(0.5)
-		if !disabled && motionAnimated(c) {
-			phase := b.Loop("polystrata-install-pulse", motionDuration(c, installBadgePulseDuration), ui.Linear)
-			pulse = float32((math.Sin(float64(phase)*2*math.Pi) + 1) / 2)
-		}
-		fg, bg, border = active.Fg, t.Color.Surface.Mix(active.Solid, 0.08+0.07*pulse), active.Solid.Alpha(0.20+0.24*pulse)
-		if disabled {
-			fg, bg, border = active.Fg.Alpha(.65), active.SubtleBg, active.Border
-		} else if hc {
-			bg, border = t.Color.Surface, active.Solid
-		}
-	}
-
-	b.Background(bg).Border(pick(hc, float32(1.5), float32(1)), border).TextColor(fg).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
-			if showCancel {
-				components.Icon(c, remixicon.X).Size(12, 12).TextColor(fg).Role(ui.RoleNone)
-				ui.Text(c, cancelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-			} else {
-				dotLoader(c, dots.PatternSpinner, 12, fg, tr(c, "downloads.polystrata.installing_label"))
-				ui.Text(c, installText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
-			}
-		})
-	})
-	if !confirmOpen && !disabled {
-		studioTooltip(c, b, tr(c, "downloads.polystrata.click_cancel_tooltip"))
-	}
-	return b
-}
 
 func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath string) {
 	t := tokens(c)

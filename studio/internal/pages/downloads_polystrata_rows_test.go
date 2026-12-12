@@ -28,10 +28,10 @@ func TestPolystrataDownloadingCardShowsCompactStatusWithBytes(t *testing.T) {
 		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	parts := polystrataStatusFor(s, task)
-	if len(parts) != 4 {
-		t.Fatalf("status parts = %q, want stage · bytes · rate · eta", parts)
+	if len(parts) != 3 {
+		t.Fatalf("status parts = %q, want bytes · rate · eta", parts)
 	}
-	if parts[1] != "25.00 MiB / 100.00 MiB" || parts[2] != formatRate(float64(1<<20)) {
+	if parts[0] != "25.00 MiB / 100.00 MiB" || parts[1] != formatRate(float64(1<<20)) {
 		t.Fatalf("status parts = %q", parts)
 	}
 	tt := testUI(func(c *ui.Context) { s.polystrataDownloadTaskCard(c, task) }, 820, 400)
@@ -50,11 +50,11 @@ func TestPolystrataDownloadingCardWithoutBytesShowsElapsed(t *testing.T) {
 		StageStartedAt: time.Now().Add(-2 * time.Minute).UTC().Format(time.RFC3339Nano),
 	}
 	parts := polystrataStatusFor(s, task)
-	if len(parts) != 2 || parts[1] == "" {
-		t.Fatalf("status parts = %q, want stage · elapsed", parts)
+	if want := l10n.TRf("common.elapsed.running", "duration", "2m 0"); len(parts) != 1 || !strings.HasPrefix(parts[0], want) {
+		t.Fatalf("status parts = %q, want only elapsed %q", parts, want)
 	}
 	task.StageStartedAt = ""
-	if fallback := polystrataStatusFor(s, task); len(fallback) != 2 || fallback[1] == parts[1] {
+	if fallback := polystrataStatusFor(s, task); len(fallback) != 1 || fallback[0] == parts[0] {
 		t.Fatalf("elapsed should follow StageStartedAt, then StartedAt: stage=%q fallback=%q", parts, fallback)
 	}
 	for _, p := range parts {

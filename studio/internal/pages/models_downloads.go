@@ -209,7 +209,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})
-		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error) })
+		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error, true) })
 		s.modelDownloadSourceGuidance(c, task)
 	})
 }
@@ -336,7 +336,7 @@ func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
 	diagnosticLogBlock(c, "dl-log-"+caption, caption, body, false)
 }
 
-func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
+func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError, showFailureStage bool) {
 	if e == nil {
 		return
 	}
@@ -351,7 +351,7 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 		prettyText(c, line).TextColor(stateColor(c, stateDanger))
 		shownLines[line] = true
 	}
-	if failureStage != "" {
+	if showFailureStage && failureStage != "" {
 		prettyText(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	}
 	s.renderDownloadPreflightBlockers(c, blockers, shownLines)
