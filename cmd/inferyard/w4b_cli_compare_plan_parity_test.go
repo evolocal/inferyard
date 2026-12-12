@@ -130,8 +130,13 @@ func TestW4bComparePlan(t *testing.T) {
 	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
 	tmp := canonicalTempDir(t)
 
-	// Trailing-space directory + symlink/.. traversal test.
-	spaceDir := filepath.Join(tmp, "space dir ")
+	// Trailing-space directory + symlink/.. traversal test. Win32 strips trailing
+	// spaces from path segments, so Windows keeps the embedded/leading-space case.
+	spaceName := "space dir "
+	if runtime.GOOS == "windows" {
+		spaceName = " space dir"
+	}
+	spaceDir := filepath.Join(tmp, spaceName)
 	modelDir := filepath.Join(spaceDir, "models", "demo-mlx")
 	if err := os.MkdirAll(modelDir, 0o755); err != nil {
 		t.Fatal(err)
