@@ -266,3 +266,73 @@ func TestRecommendationCPUSpeedBelongsToMeasuredCPU(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyThinkingScoresAreRecommended(t *testing.T) {
+	cat, ev, hw := rankedFixture()
+	cat.Models = cat.Models[:3]
+	on := rankedMeasurement("llama-cpp", 85, 27)
+	on.MeasuredAt = "2026-10-01"
+	off := rankedMeasurement("llama-cpp", 120, 200)
+	off.ReasoningMode, off.MeasuredAt = "off", "2026-12-01"
+	off.CodingPassed, off.CodingTotal = ptrInt(10), ptrInt(10)
+	unknown := off
+	unknown.ReasoningMode = ""
+	ev["slow"] = []RawEvidence{off}
+	ev["tiny"] = []RawEvidence{unknown}
+	ev["fast"] = []RawEvidence{off, on, unknown}
+	for _, intent := range []string{"all", "balanced", "quality", "fast", "coding", "long_context"} {
+		t.Run(intent, func(t *testing.T) {
+			got := RecommendCatalog(cat, ev, hw, RecommendOptions{Intent: intent})
+			if got.Spotlight.Primary == nil || got.Spotlight.Primary.ArtifactID != "fast" || got.Stats.VerifiedCount != 1 || len(got.PendingForHardware) != 2 {
+				t.Fatalf("primary=%+v verified=%d pending=%d", got.Spotlight.Primary, got.Stats.VerifiedCount, len(got.PendingForHardware))
+			}
+			m := got.Families[0].BestVariant.Evidence
+			if m == nil || m.ReasoningMode != "on" || *m.Passed != 85 || *m.SpeedTPS != 27 {
+				t.Fatalf("used wrong mode: %+v", m)
+			}
+			for _, f := range got.Families[1:] {
+				if f.CurationTier != "pending" || f.BestVariant.Evidence != nil || f.BestVariant.ReferenceOnly {
+					t.Errorf("showed non-thinking metrics for %s", f.ID)
+				}
+			}
+		})
+	}
+	if r := ListPendingFromCatalog(cat, ev, "", "zh-core"); r.Count != 2 {
+		t.Errorf("expected off and unknown in pending, got %+v", r)
+	}
+	if order := RankCandidates([]Candidate{{Evidence: &off}, {Evidence: &unknown}, {Evidence: &on}}, "fast"); order[0] != 2 {
+		t.Errorf("engine comparison used disabled scores: %v", order)
+	}
+}
+
+func TestOnlyThinkingWithoutEligibleRun(t *testing.T) {
+	cat, ev, hw := rankedFixture()
+	for _, runs := range ev {
+		runs[0].ReasoningMode = "off"
+	}
+	onlyVerified := RecommendCatalog(cat, ev, hw, RecommendOptions{Curation: "verified"})
+	if onlyVerified.Spotlight.Primary != nil || len(onlyVerified.Families) != 0 {
+		t.Error("off-only data appeared in verified results")
+	}
+	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
+	if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.ArtifactID != "slow" || snap.Families[0].BestVariant.Evidence != nil {
+		t.Fatal("expected an unscored hardware fallback")
+	}
+	v := RecommendedVariant{Engine: "llama-cpp", Fit: FitResult{Backend: "metal"}, Evidence: &ev["fast"][0]}
+	if live := v.ForRun(v.Engine, "metal", 8192); live.Evidence != nil || live.CurationTier != "pending" {
+		t.Error("decoded snapshot reused off score")
+	}
+}
+
+func TestPendingPlanSeparatesReasoningModes(t *testing.T) {
+	cat, ev, hw := rankedFixture()
+	cat.Models = cat.Models[:2]
+	ev["slow"][0].ReasoningMode = "off"
+	for mode, want := range map[string]string{"": "slow", "on": "slow", "off": "fast"} {
+		plan := PlanPendingMatrixFromProfile(cat, ev, hw, "node", nil, MatrixPlanOptions{ReasoningMode: mode})
+		groups := plan.MatrixPlan.Groups
+		if len(groups) != 1 || groups[0].Models[0].Name != want {
+			t.Errorf("mode %q got %v want %s", mode, groups, want)
+		}
+	}
+}

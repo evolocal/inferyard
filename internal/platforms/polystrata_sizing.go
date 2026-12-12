@@ -99,6 +99,7 @@ func starterBenchmark(v catalog.RecommendedVariant) map[string]any {
 	}
 	return map[string]any{
 		"suite":          suite,
+		"reasoning_mode": ev.ReasoningMode,
 		"bundle_version": ev.BundleVersion,
 		"scorer_version": ev.ScorerVersion,
 		"passed":         passed,

@@ -27,6 +27,9 @@ type catalogLaunch struct {
 }
 
 func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant) catalogLaunch {
+	if !v.Evidence.UsableForRecommendation() {
+		v = v.ForRun(v.Engine, v.Fit.Backend, v.RecommendedContext)
+	}
 	entry := core.CatalogEntryFromVariant(fam, v, "en")
 	opt := starterOptionFromVariant(v, "en")
 	m, installed := s.matchFilteredCatalogModel(entry, opt)
@@ -47,7 +50,7 @@ func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferya
 	if installed && ready {
 		record := s.modelEngineEvidence(m).AtContext(opt.RecommendedContext).RecommendationRecord(eng)
 		plan.localSpeed = record.TokensPerSecond
-		if ev := record.Measurement; ev != nil && catalog.IsValidEvidenceEntry(*ev) {
+		if ev := record.Measurement; ev != nil {
 			plan.variant.Evidence = ev
 			plan.variant.ReferenceOnly = false
 			plan.variant.CurationTier = "verified"

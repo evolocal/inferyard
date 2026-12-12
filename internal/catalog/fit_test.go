@@ -182,10 +182,10 @@ func TestRecommendCatalogSpotlightBalancedFillAndPassRate(t *testing.T) {
 		},
 	}
 	ev := map[string][]RawEvidence{
-		"a1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, Passed: ptrInt(80), Total: ptrInt(100), PassRate: ptrFloat64(0.80), SpeedTPS: ptrFloat64(50)}},
-		"b1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, Passed: ptrInt(95), Total: ptrInt(100), PassRate: ptrFloat64(0.95), SpeedTPS: ptrFloat64(45)}},
-		"c1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, Passed: ptrInt(85), Total: ptrInt(100), PassRate: ptrFloat64(0.85), SpeedTPS: ptrFloat64(40)}},
-		"d1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, Passed: ptrInt(70), Total: ptrInt(100), PassRate: ptrFloat64(0.70), SpeedTPS: ptrFloat64(60)}},
+		"a1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(80), Total: ptrInt(100), PassRate: ptrFloat64(0.80), SpeedTPS: ptrFloat64(50)}},
+		"b1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(95), Total: ptrInt(100), PassRate: ptrFloat64(0.95), SpeedTPS: ptrFloat64(45)}},
+		"c1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(85), Total: ptrInt(100), PassRate: ptrFloat64(0.85), SpeedTPS: ptrFloat64(40)}},
+		"d1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(70), Total: ptrInt(100), PassRate: ptrFloat64(0.70), SpeedTPS: ptrFloat64(60)}},
 	}
 	hw := HardwareProfile{Platform: "Linux", Backend: "cuda", VRAMBytes: 24 * GiB, RAMTotalBytes: 64 * GiB}
 	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})

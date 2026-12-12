@@ -114,6 +114,12 @@ func TestRecommendationHardwareMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildRecommendationSnapshot(%s): %v", tc.Name, err)
 			}
+			if tc.Name == "linux_rtx4090_fast_compatible_filter" {
+				if got.Stats.ArtifactCount == 0 || got.Stats.FamilyCount != 0 || got.Spotlight.Primary != nil {
+					t.Fatalf("off-only CUDA results passed the verified filter: %+v", got.Stats)
+				}
+				return
+			}
 			if got.Stats.FamilyCount == 0 || got.Stats.ArtifactCount == 0 {
 				t.Fatalf("[%s] expected non-zero catalog stats: %+v", tc.Name, got.Stats)
 			}

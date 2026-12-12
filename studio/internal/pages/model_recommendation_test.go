@@ -114,7 +114,7 @@ func TestRecommendationUsesScannedContextForSpeed(t *testing.T) {
 }
 
 func TestRecommendationStarterLabelsReferenceSpeed(t *testing.T) {
-	rec, ok := core.ParseStarterRecommendation(json.RawMessage(`{"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"m","benchmark":{"suite":"zh-core","passed":74,"total":120,"speed_tps":8.01,"speed_metric":"decode_tps","reference_only":true}}}`))
+	rec, ok := core.ParseStarterRecommendation(json.RawMessage(`{"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"m","benchmark":{"suite":"zh-core","reasoning_mode":"on","passed":74,"total":120,"speed_tps":8.01,"speed_metric":"decode_tps","reference_only":true}}}`))
 	if !ok || rec.Benchmark == nil {
 		t.Fatal("missing starter benchmark")
 	}
@@ -134,5 +134,20 @@ func TestRecommendationSelectedGPUCannotBorrowFreeMemory(t *testing.T) {
 	p := s.catalogLaunchFor(engineTestFamily("GPU", "Qwen", v), v)
 	if p.canRecommend() || p.fit.MemCapBytes != 0 {
 		t.Fatalf("borrowed second GPU's memory for a single-GPU recommendation: %+v", p.fit)
+	}
+}
+
+func TestRecommendationHidesDisabledScores(t *testing.T) {
+	s := newRegistryState("models", nil, nil)
+	v := scoredVariant("mlx", 4, 120)
+	v.Evidence.ReasoningMode = "off"
+	fam := engineTestFamily("Model", "Qwen", v)
+	tt := renderThemed(func(c *ui.Context) { s.renderCatalogSpotlightPrimary(c, fam, unifiedCatalogOpts{nodeKey: "local"}) }, 680, 500)
+	requireNoTexts(t, tt, "120/120", "35.0 tok/s")
+	requireTexts(t, tt, l10n.TR("models.catalog.unmeasured"))
+	st := defaultCatalogFilter()
+	st.curationFilter = "verified"
+	if rows, _ := s.filterCatalogFamilies([]inferyard.ModelCatalogFamily{fam}, st, "", "en"); len(rows) != 0 {
+		t.Fatal("off-only combo remained verified")
 	}
 }

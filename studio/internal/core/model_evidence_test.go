@@ -112,6 +112,16 @@ func TestRecommendationUsesCompleteLocalMeasurements(t *testing.T) {
 	write := func(id, path string, speed float64, passed int, ctx int64, diagnostic bool) {
 		r := makeReportRunFixture(id, "weights", path, "local_openai_v1", ptr(speed))
 		r["context_size"], r["diagnostic"] = ctx, diagnostic
+		pathRun := filepath.Join(ws, "runs", id)
+		r["source"].(map[string]any)["path"] = pathRun
+		mode := "on"
+		if id == "off" {
+			mode = "off"
+		}
+		if id != "unknown" {
+			raw := `{"layout_version":2,"documents":{"config":{"payload":{"generation":{"reasoning_mode":"` + mode + `"}}}}}`
+			mustWriteFile(t, filepath.Join(pathRun, "inputs.json"), []byte(raw), 0600)
+		}
 		r["facets"] = map[string]any{"bundle_label": "zh-core-v3 · 3.1.0"}
 		if id == "smoke" {
 			r["facets"] = map[string]any{"bundle_label": "zh-smoke · 3.0.0"}
@@ -132,12 +142,17 @@ func TestRecommendationUsesCompleteLocalMeasurements(t *testing.T) {
 	write("wrong-build", "/other/omlx", 155, 120, 8192, false)
 	write("diagnostic", "/opt/omlx", 170, 120, 8192, true)
 	write("smoke", "/opt/omlx", 100, 120, 8192, false)
+	write("off", "/opt/omlx", 220, 120, 8192, false)
+	write("unknown", "/opt/omlx", 210, 120, 8192, false)
 	got := svc.ModelBenchmarkEvidence()[NormalizeModelEvidenceKey("weights")]
 	engines := []EngineAsset{
 		{Name: "server", Family: "omlx", Path: "/opt/omlx", Backend: "metal"},
 		{Name: "mlx", Family: "mlx-lm", Path: "/opt/mlx_lm.server", Backend: "metal"},
 	}
 	model := ModelAsset{Name: "weights", Format: "directory", QuantFormat: "mlx", Available: true}
+	if got.Best == nil || got.Best.ReportRef != "off" {
+		t.Fatal("raw speed history should keep disabled runs")
+	}
 	got = got.AtContext(8192)
 	if rec := got.RecommendationRecord(engines[0]); rec.ReportRef != "current" || rec.TokensPerSecond != 46.5 || rec.Measurement.Suite != "zh-core" || rec.Measurement.BundleVersion != "3.1.0" {
 		t.Fatalf("wrong local record: %+v", rec)

@@ -44,7 +44,7 @@ func RankedModelEngines(model ModelAsset, engines []EngineAsset, evidence ModelE
 			priority = 1
 		}
 		rec := evidence.RecommendationRecord(groups[family][0])
-		candidates = append(candidates, catalog.Candidate{QualityRank: priority, Evidence: rec.rankingMeasurement()})
+		candidates = append(candidates, catalog.Candidate{QualityRank: priority, Evidence: rec.Measurement})
 	}
 	var matches []EngineAsset
 	for _, i := range catalog.RankCandidates(candidates, "all") {

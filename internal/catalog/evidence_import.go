@@ -124,7 +124,8 @@ func upsertEvidenceEntry(entries []map[string]any, newEntry map[string]any) []ma
 	for idx, existing := range entries {
 		if asString(existing["engine"]) == asString(newEntry["engine"]) &&
 			anyStringSliceEqual(existing["backends"], newEntry["backends"]) &&
-			asString(existing["suite"]) == asString(newEntry["suite"]) {
+			asString(existing["suite"]) == asString(newEntry["suite"]) &&
+			asString(existing["reasoning_mode"]) == asString(newEntry["reasoning_mode"]) {
 			entries[idx] = newEntry
 			return entries
 		}

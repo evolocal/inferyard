@@ -8,6 +8,12 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
+func thinkingEngineRecord(engine string, speed float64) EngineSpeedRecord {
+	return EngineSpeedRecord{Engine: engine, TokensPerSecond: speed, Measurement: &inferyard.ModelCatalogEvidence{
+		ReasoningMode: "on", Suite: "zh-core", SpeedTPS: &speed, OutputTPS: &speed, Passed: ptr(90), Total: ptr(120),
+	}}
+}
+
 func TestRankedModelEnginesUsesEvidenceAfterCompatibility(t *testing.T) {
 	inventory := []EngineAsset{
 		{Name: "prism", Family: "llama-cpp", Distribution: "PrismML", IsDefault: true},
@@ -30,14 +36,14 @@ func TestRankedModelEnginesUsesEvidenceAfterCompatibility(t *testing.T) {
 	}
 	check(ModelEvidenceSummary{}, "pinned", "new", "prism", "poly")
 	evidence := ModelEvidenceSummary{
-		Best: &EngineSpeedRecord{Engine: "oMLX", TokensPerSecond: 100},
+		Best: ptr(thinkingEngineRecord("oMLX", 100)),
 		ByEngine: []EngineSpeedRecord{
-			{Engine: "llama.cpp", TokensPerSecond: 21}, {Engine: "strata-poly", TokensPerSecond: 42},
+			thinkingEngineRecord("llama.cpp", 21), thinkingEngineRecord("strata-poly", 42),
 		},
 	}
 	check(evidence, "poly", "pinned", "new", "prism")
 	for _, invalid := range []float64{math.Inf(1), math.NaN(), -10, 0, 21} {
-		evidence.ByEngine[1].TokensPerSecond = invalid
+		evidence.ByEngine[1] = thinkingEngineRecord("strata-poly", invalid)
 		check(evidence, "pinned", "new", "prism", "poly")
 	}
 	model.Architecture = "qwen4moe"
@@ -70,7 +76,11 @@ func TestRankedModelEnginesDirectorySourceAndBackend(t *testing.T) {
 		}},
 	}}})
 	check(ModelEvidenceSummary{}, "metal")
-	check(ModelEvidenceSummary{Best: &EngineSpeedRecord{Engine: "oMLX", TokensPerSecond: 32}}, "server")
+	check(ModelEvidenceSummary{Best: &EngineSpeedRecord{Engine: "oMLX", TokensPerSecond: 32}}, "metal")
+	run := thinkingEngineRecord("oMLX", 32)
+	check(ModelEvidenceSummary{Best: &run}, "server")
+	run.Measurement.ReasoningMode = "off"
+	check(ModelEvidenceSummary{Best: &run}, "metal")
 }
 
 func TestCatalogVariantModelRespectsDownloadedFormat(t *testing.T) {

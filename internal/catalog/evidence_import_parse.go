@@ -29,9 +29,9 @@ func extractMatrixTrial(
 		return nil, &EvidenceRejection{ArtifactID: tid, Reason: "unsupported_suite"}
 	}
 	reasoningMode := normalizeReasoningMode(
+		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
 		trial["reasoning_mode"],
 		meta.reasoningMode,
-		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
 	)
 	sourceRunID := meta.runID
 	if sourceRunID == "" {
@@ -137,8 +137,8 @@ func extractStudioRun(
 	machine := asMap(profile["machine"])
 	inputsDoc := readRunInputsMeta(source["path"], baseDir)
 	reasoningMode := normalizeReasoningMode(
-		facets["reasoning_mode"],
 		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
+		facets["reasoning_mode"],
 	)
 	fields := map[string]any{
 		"engine":         engine,

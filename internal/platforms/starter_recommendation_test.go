@@ -117,7 +117,7 @@ func TestStarterRecommendProfiles(t *testing.T) {
 			t.Fatalf("unexpected m5 pro 64g rec: %+v", rec)
 		}
 		bench := asMap(rec["benchmark"])
-		if asInt64Default(bench["passed"], 0) != 119 || asInt64Default(bench["total"], 0) != 120 || asFloat64Default(bench["speed_tps"], 0) != 63.5 {
+		if bench["reasoning_mode"] != "on" || asInt64Default(bench["passed"], 0) != 119 || asInt64Default(bench["total"], 0) != 120 || asFloat64Default(bench["speed_tps"], 0) != 63.5 {
 			t.Fatalf("unexpected benchmark: %+v", bench)
 		}
 		if stringSliceContains(asStringSlice(rec["notes"]), "xcode_clt_missing") {
@@ -146,15 +146,15 @@ func TestStarterRecommendProfiles(t *testing.T) {
 		rec := RecommendStarter(windowsRTX4060(), nil)
 		if asString(rec["engine"]) != "llama-cpp" || asString(rec["backend"]) != "cuda" ||
 			asString(rec["model_id"]) != "model-qwen3-8b-q4km" || asInt64Default(rec["recommended_context"], 0) != 8192 ||
-			asString(rec["reason"]) != "benchmark_hardware_fit" {
+			asString(rec["reason"]) == "benchmark_hardware_fit" {
 			t.Fatalf("unexpected rtx4060 rec: %+v", rec)
 		}
-		if asFloat64Default(asMap(rec["benchmark"])["speed_tps"], 0) != 48.96 {
-			t.Fatalf("unexpected benchmark speed: %+v", rec["benchmark"])
+		if rec["benchmark"] != nil {
+			t.Fatalf("off-only CUDA score should be pending: %+v", rec["benchmark"])
 		}
 		assertStringSlice(t, asStringSlice(rec["recommended_args"]), []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"})
 		assertStringSlice(t, altModelIDs(rec), []string{
-			"model-lfm2-8b-a1b-ud-q4kxl", "model-qwen3.5-9b-ud-q4kxl", "model-qwen3.5-4b-ninfer",
+			"model-qwen3.5-9b-ud-q4kxl", "model-lfm2-8b-a1b-ud-q4kxl", "model-qwen3.5-4b-ninfer",
 		})
 		alts := asMapSlice(rec["alternatives"])
 		if asString(alts[2]["engine"]) != "ninfer" || alts[2]["benchmark"] != nil {
@@ -179,17 +179,17 @@ func TestStarterRecommendProfiles(t *testing.T) {
 
 	t.Run("linux_cpu_high_vram_and_blocked", func(t *testing.T) {
 		cpuRec := RecommendStarter(testHW("Linux", 16, 80, nil, "x64", nil), nil)
-		if asString(cpuRec["backend"]) != "cpu" || asString(cpuRec["model_id"]) != "model-qwen3-4b-q4km" ||
-			asString(cpuRec["reason"]) != "benchmark_hardware_fit" {
+		if asString(cpuRec["backend"]) != "cpu" || asString(cpuRec["model_id"]) != "model-lfm2-8b-a1b-q4km" ||
+			cpuRec["benchmark"] != nil || asString(cpuRec["reason"]) == "benchmark_hardware_fit" {
 			t.Fatalf("unexpected cpu rec: %+v", cpuRec)
 		}
 		pc := RecommendStarter(windowsRTX5090(), nil)
-		if asString(pc["engine"]) != "llama-cpp" || asString(pc["model_id"]) != "model-qwen3-14b-q4km" ||
-			asString(pc["reason"]) != "benchmark_hardware_fit" || !stringSliceContains(altModelIDs(pc), "polystrata-qwen38-iq3-s") {
+		if asString(pc["engine"]) != "polystrata" || asString(pc["model_id"]) != "polystrata-qwen38-iq3-s" ||
+			asString(pc["reason"]) != "polystrata_hardware_fit" || !stringSliceContains(altModelIDs(pc), "model-qwen3.8-27b-ud-q4kxl") {
 			t.Fatalf("unexpected rtx5090 rec: %+v", pc)
 		}
-		if asMap(pc["benchmark"])["reference_only"] != true {
-			t.Fatal("the starter must identify an RTX 4060 speed as a reference on RTX 5090")
+		if pc["benchmark"] != nil {
+			t.Fatal("the starter must not show an off-only score, even as a reference")
 		}
 		low := RecommendStarter(testHW("Linux", 1, 50, nil, "x64", map[string]any{"memory_total_bytes": 512 * MIB}), nil)
 		if asString(low["status"]) != "blocked" || asString(low["reason"]) != "insufficient_host_memory" {

@@ -52,8 +52,8 @@ func (r EngineSpeedRecord) matchesBuild(engine EngineAsset, targetContext int64)
 		return false
 	}
 	m := r.Measurement
-	if m == nil {
-		return targetContext < catalog.LongContext
+	if !m.UsableForRecommendation() {
+		return false
 	}
 	if backend := NormalizeComputeBackend(engine.Backend); backend != "" && len(m.Backends) > 0 && m.Backends[0] != backend {
 		return false
@@ -108,11 +108,4 @@ func (ev ModelEvidenceSummary) RecommendationRecord(engine EngineAsset) EngineSp
 		chosen.TokensPerSecond = *m.SpeedTPS
 	}
 	return chosen
-}
-
-func (r EngineSpeedRecord) rankingMeasurement() *catalog.RawEvidence {
-	if r.Measurement != nil || r.TokensPerSecond <= 0 {
-		return r.Measurement
-	}
-	return &catalog.RawEvidence{SpeedTPS: &r.TokensPerSecond, OutputTPS: &r.TokensPerSecond}
 }

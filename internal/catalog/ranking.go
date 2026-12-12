@@ -7,9 +7,10 @@ import (
 )
 
 const (
-	DefaultSpeedFloorTPS = 20
-	TieQuestions         = 2
-	LongContext          = 65536
+	RecommendationReasoningMode = "on"
+	DefaultSpeedFloorTPS        = 20
+	TieQuestions                = 2
+	LongContext                 = 65536
 )
 
 // Candidate is a single runnable combination. Callers supply a matching
@@ -71,14 +72,12 @@ type candidateRank struct {
 func rankCandidate(i int, c Candidate, intent string) candidateRank {
 	r := candidateRank{index: i, candidate: c}
 	ev := c.Evidence
-	if ev == nil || !positive(ev.SpeedTPS) {
+	if !ev.UsableForRecommendation() {
+		r.candidate.Evidence = nil
 		return r
 	}
 	r.measured = true
 	r.atContext = intent == "long_context" && ev.context() == LongContext && !c.ReferenceOnly
-	if !IsValidEvidenceEntry(*ev) {
-		return r
-	}
 	r.passed, r.total = *ev.Passed, *ev.Total
 	r.core = ev.Suite == "zh-core"
 	if intent == "coding" && ev.hasCodingScore() {
@@ -121,7 +120,6 @@ func (r candidateRank) betterBase(other candidateRank) int {
 		prefer(r.coding, other.coding),
 		prefer(r.core, other.core),
 		prefer(r.qualified, other.qualified),
-		prefer(r.total > 0, other.total > 0),
 		prefer(r.measured, other.measured),
 		cmp.Compare(other.rate, r.rate),
 	); d != 0 {

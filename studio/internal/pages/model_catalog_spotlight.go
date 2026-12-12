@@ -192,7 +192,7 @@ func catalogSpeedMetric(c *ui.Context, v inferyard.ModelCatalogVariant, local fl
 
 func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVariant, localSpeed float64) {
 	t := tokens(c)
-	scoreVal := "—"
+	scoreVal := tr(c, "models.catalog.unmeasured")
 	suite := "zh-core"
 	if v.Evidence != nil && v.Evidence.Suite != "" {
 		suite = v.Evidence.Suite

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"regexp"
@@ -11,11 +12,10 @@ import (
 )
 
 const (
-	defaultPlanSuite         = "zh-core"
-	defaultPlanSmokeSuite    = "zh-smoke"
-	defaultPlanSmokeMinPass  = 0.6
-	defaultPlanReasoningMode = "on"
-	defaultPlanMaxModels     = 8
+	defaultPlanSuite        = "zh-core"
+	defaultPlanSmokeSuite   = "zh-smoke"
+	defaultPlanSmokeMinPass = 0.6
+	defaultPlanMaxModels    = 8
 )
 
 var defaultPlanExpectedVersion = embedded.ToolVersion()
@@ -127,6 +127,29 @@ func PlanPendingMatrix(
 	return PlanPendingMatrixFromProfile(cat, evMap, hw, nodeName, assetsScan, opts)
 }
 
+func (opts MatrixPlanOptions) newPlan(node string) MatrixPlan {
+	runID := opts.RunID
+	if runID == "" {
+		now := opts.Now
+		if now == nil {
+			now = time.Now
+		}
+		runID = "catalog-pending-" + now().UTC().Format("20060102-1504")
+	}
+	smokeMin := defaultPlanSmokeMinPass
+	if opts.SmokeMinPassRate != nil {
+		smokeMin = *opts.SmokeMinPassRate
+	}
+	return MatrixPlan{
+		SchemaVersion: 3, RunID: runID, Node: node,
+		ExpectedVersion: cmp.Or(opts.ExpectedVersion, defaultPlanExpectedVersion),
+		Suite:           cmp.Or(opts.Suite, defaultPlanSuite),
+		ReasoningMode:   cmp.Or(opts.ReasoningMode, RecommendationReasoningMode),
+		Smoke:           MatrixPlanSmoke{Suite: cmp.Or(opts.SmokeSuite, defaultPlanSmokeSuite), MinPassRate: smokeMin},
+		Groups:          []MatrixPlanGroup{},
+	}
+}
+
 // PlanPendingMatrixFromProfile builds a matrix_plan v3 bundle using a pre-extracted HardwareProfile.
 func PlanPendingMatrixFromProfile(
 	cat *RawCatalog,
@@ -136,37 +159,9 @@ func PlanPendingMatrixFromProfile(
 	assetsScan map[string]any,
 	opts MatrixPlanOptions,
 ) MatrixPlanBundle {
-	suite := opts.Suite
-	if suite == "" {
-		suite = defaultPlanSuite
-	}
-	smokeSuite := opts.SmokeSuite
-	if smokeSuite == "" {
-		smokeSuite = defaultPlanSmokeSuite
-	}
-	smokeMin := defaultPlanSmokeMinPass
-	if opts.SmokeMinPassRate != nil {
-		smokeMin = *opts.SmokeMinPassRate
-	}
-	reasoningMode := opts.ReasoningMode
-	if reasoningMode == "" {
-		reasoningMode = defaultPlanReasoningMode
-	}
 	maxModels := opts.MaxModels
 	if maxModels <= 0 {
 		maxModels = defaultPlanMaxModels
-	}
-	expectedVersion := opts.ExpectedVersion
-	if expectedVersion == "" {
-		expectedVersion = defaultPlanExpectedVersion
-	}
-	nowFn := opts.Now
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	runID := opts.RunID
-	if runID == "" {
-		runID = "catalog-pending-" + nowFn().UTC().Format("20060102-1504")
 	}
 
 	var budget *int64
@@ -180,7 +175,7 @@ func PlanPendingMatrixFromProfile(
 
 	state := matrixPlanState{
 		budget:      budget,
-		groups:      []MatrixPlanGroup{},
+		plan:        opts.newPlan(nodeName),
 		acquireList: []AcquireItem{},
 		skipped:     []SkippedArtifact{},
 	}
@@ -190,30 +185,18 @@ func PlanPendingMatrixFromProfile(
 				continue
 			}
 			for _, art := range fam.Artifacts {
-				if len(state.groups) >= maxModels {
+				if len(state.plan.Groups) >= maxModels {
 					break
 				}
-				planSingleArtifact(art, evMap[art.ID], hw, assetsScan, suite, &state)
+				planSingleArtifact(art, evMap[art.ID], hw, assetsScan, &state)
 			}
-			if len(state.groups) >= maxModels {
+			if len(state.plan.Groups) >= maxModels {
 				break
 			}
 		}
 	}
 	return MatrixPlanBundle{
-		MatrixPlan: MatrixPlan{
-			SchemaVersion:   3,
-			RunID:           runID,
-			Node:            nodeName,
-			ExpectedVersion: expectedVersion,
-			Suite:           suite,
-			ReasoningMode:   reasoningMode,
-			Smoke: MatrixPlanSmoke{
-				Suite:       smokeSuite,
-				MinPassRate: smokeMin,
-			},
-			Groups: state.groups,
-		},
+		MatrixPlan:           state.plan,
 		AcquireList:          state.acquireList,
 		PlannedDownloadBytes: state.plannedDownloadBytes,
 		Skipped:              state.skipped,

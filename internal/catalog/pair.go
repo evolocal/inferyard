@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+// UsableForRecommendation requires an explicit thinking-on result. Missing
+// run settings cannot confirm how a historical score or speed was measured.
+func (ev *RawEvidence) UsableForRecommendation() bool {
+	return ev != nil && ev.ReasoningMode == RecommendationReasoningMode && IsValidEvidenceEntry(*ev)
+}
+
 func (ev *RawEvidence) hasCodingScore() bool {
 	return ev != nil && ev.CodingPassed != nil && ev.CodingTotal != nil && *ev.CodingTotal > 0 && *ev.CodingPassed >= 0 && *ev.CodingPassed <= *ev.CodingTotal
 }
@@ -44,7 +50,7 @@ func (v RecommendedVariant) measurementFor(engine, backend string, context int64
 	if len(v.measurements) == 0 {
 		// A decoded CLI snapshot only includes the selected measurement.
 		ev := v.Evidence
-		if ev == nil {
+		if !ev.UsableForRecommendation() {
 			return nil
 		}
 		selected := *ev
@@ -60,7 +66,7 @@ func (v RecommendedVariant) measurementFor(engine, backend string, context int64
 	var best *RawEvidence
 	for i := range v.measurements {
 		ev := &v.measurements[i]
-		if IsValidEvidenceEntry(*ev) && ev.matches(engine, backend) && betterEvidence(ev, best, v.device, context) {
+		if ev.UsableForRecommendation() && ev.matches(engine, backend) && betterEvidence(ev, best, v.device, context) {
 			best = ev
 		}
 	}
@@ -87,7 +93,7 @@ func (v RecommendedVariant) ForRun(engine, backend string, context int64) Recomm
 	v.Engine, v.RecommendedContext, v.Fit.Backend = engine, context, backend
 	v.Evidence = ev
 	v.ReferenceOnly = ev.referenceOnly(v.device, context)
-	v.CurationTier = curationTierFromVerified(ev != nil && IsValidEvidenceEntry(*ev))
+	v.CurationTier = curationTierFromVerified(ev != nil)
 	return v
 }
 

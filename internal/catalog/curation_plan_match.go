@@ -8,7 +8,7 @@ import (
 type matrixPlanState struct {
 	budget               *int64
 	plannedDownloadBytes int64
-	groups               []MatrixPlanGroup
+	plan                 MatrixPlan
 	acquireList          []AcquireItem
 	skipped              []SkippedArtifact
 }
@@ -155,10 +155,9 @@ func planSingleArtifact(
 	entries []RawEvidence,
 	hw HardwareProfile,
 	assetsScan map[string]any,
-	suite string,
 	state *matrixPlanState,
 ) {
-	if hasSuiteEvidence(entries, suite) {
+	if hasSuiteEvidence(entries, state.plan.Suite, state.plan.ReasoningMode) {
 		return
 	}
 	var profile RawProfile
@@ -193,7 +192,7 @@ func planSingleArtifact(
 	if ctxSize <= 0 {
 		ctxSize = defaultRecommendedContext
 	}
-	state.groups = append(state.groups, MatrixPlanGroup{
+	state.plan.Groups = append(state.plan.Groups, MatrixPlanGroup{
 		ID:           groupID,
 		Engines:      []MatrixPlanEngine{matchScannedEngine(engineFamily, assetsScan)},
 		Models:       []MatrixPlanModel{{Name: art.ID, Path: localPath}},

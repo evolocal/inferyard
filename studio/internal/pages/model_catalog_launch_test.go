@@ -187,7 +187,7 @@ func TestSpotlightSpeedSourceTracksSelectedEngine(t *testing.T) {
 	s := newRegistryState("models", engines, []core.ModelAsset{m})
 	tt := renderThemed(func(c *ui.Context) { s.renderCatalogSpotlightPrimary(c, fam, unifiedCatalogOpts{nodeKey: "local"}) }, 600, 500)
 	requireTexts(t, tt, "99.1 tok/s", l10n.TR("models.catalog.metric.speed"))
-	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {Best: &core.EngineSpeedRecord{Engine: "mlx-lm", TokensPerSecond: 48.6}}}
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {Best: ptr(thinkingSpeedRecord("mlx-lm", 48.6))}}
 	tt.Frame()
 	requireTexts(t, tt, "48.6 tok/s", l10n.TR("models.catalog.metric.local_speed"))
 	requireNoTexts(t, tt, "99.1 tok/s")

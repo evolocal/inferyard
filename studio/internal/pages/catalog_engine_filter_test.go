@@ -26,7 +26,7 @@ func engineTestCatalog() inferyard.ModelCatalogSnapshot {
 		ID: "small-mlx", Engine: "mlx-lm", Format: "directory", Quantization: "4-bit",
 		URL: "https://example.com/org/small/tree/revision", Fit: gguf.Fit,
 		RecommendedContext: 8192, RecommendedArgs: []string{"--mlx-only"},
-		Evidence: &inferyard.ModelCatalogEvidence{Engine: "mlx-lm", SpeedTPS: ptr(99.1), Passed: ptr(4), Total: ptr(5)},
+		Evidence: &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "mlx-lm", SpeedTPS: ptr(99.1), Passed: ptr(4), Total: ptr(5)},
 	}
 	next, prism := gguf, gguf
 	next.ID, prism.ID, prism.Quantization = "next-gguf", "special-gguf", "PQ2_0"
@@ -69,7 +69,7 @@ func TestCatalogEngineFilterProjectsVariantsWithoutChangingEvidence(t *testing.T
 func TestCatalogEngineFilterDoesNotReuseDifferentBackend(t *testing.T) {
 	v := inferyard.ModelCatalogVariant{
 		ID: "ordinary", Format: "gguf", Engine: "llama-cpp", Fit: inferyard.ModelCatalogFit{Backend: "cuda"},
-		Evidence:        &inferyard.ModelCatalogEvidence{Engine: "llama.cpp", Backends: []string{"cuda"}, SpeedTPS: ptr(50.0)},
+		Evidence:        &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama.cpp", Backends: []string{"cuda"}, SpeedTPS: ptr(50.0)},
 		RecommendedArgs: []string{"--gpu-only"}, RecommendedContext: 8192,
 	}
 	fam := engineTestFamily("Test", "Qwen3", v)

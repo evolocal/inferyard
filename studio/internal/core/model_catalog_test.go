@@ -98,7 +98,7 @@ func TestModelCatalogForHardwareUsesPureGoWithoutCLI(t *testing.T) {
 		t.Fatalf("unexpected bundled snapshot: source=%q backend=%q families=%d", snap.SourceKind, snap.Hardware.Backend, len(snap.Families))
 	}
 	foundQwen4MLX := false
-	seenOn, seenOff := false, false
+	seenOn, seenPending := false, false
 	for _, fam := range snap.Families {
 		for _, v := range fam.Variants {
 			if fam.ID == "qwen4-35b-a3b" && v.Engine == "mlx-lm" {
@@ -111,15 +111,15 @@ func TestModelCatalogForHardwareUsesPureGoWithoutCLI(t *testing.T) {
 				seenOn = true
 			}
 			if v.ID == "model-qwen3-0.6b-q8" {
-				if v.Evidence == nil || v.Evidence.ReasoningMode != "off" {
-					t.Fatalf("expected reasoning_mode=off on %s, got %+v", v.ID, v.Evidence)
+				if v.Evidence != nil || v.CurationTier != "pending" {
+					t.Fatalf("expected pending with no thinking-on measurement for %s, got %+v", v.ID, v.Evidence)
 				}
-				seenOff = true
+				seenPending = true
 			}
 		}
 	}
-	if !foundQwen4MLX || !seenOn || !seenOff {
-		t.Fatalf("expected qwen4-35b-a3b mlx-lm (%v), reasoning_mode=on (%v), and reasoning_mode=off (%v)", foundQwen4MLX, seenOn, seenOff)
+	if !foundQwen4MLX || !seenOn || !seenPending {
+		t.Fatalf("expected qwen4-35b-a3b mlx-lm (%v), reasoning_mode=on (%v), and off-only pending (%v)", foundQwen4MLX, seenOn, seenPending)
 	}
 }
 

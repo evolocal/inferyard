@@ -11,6 +11,12 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func thinkingSpeedRecord(engine string, speed float64) core.EngineSpeedRecord {
+	return core.EngineSpeedRecord{Engine: engine, TokensPerSecond: speed, Measurement: &inferyard.ModelCatalogEvidence{
+		ReasoningMode: "on", Suite: "zh-core", SpeedTPS: &speed, OutputTPS: &speed, Passed: ptr(90), Total: ptr(120),
+	}}
+}
+
 func TestModelCardEngineOrderMatchesStartAndRespectsRetry(t *testing.T) {
 	for _, locale := range []string{l10n.LanguageZhHans, l10n.LanguageEn} {
 		t.Run(locale, func(t *testing.T) {
@@ -58,7 +64,7 @@ func checkModelCardEngineOrder(t *testing.T) {
 	s.modelsTab, s.engine = modelsTabInstalled, "mlx"
 	s.ensureDownloadsUI().hostPlatform = "linux/amd64"
 	s.modelEvidence = map[string]core.ModelEvidenceSummary{
-		core.NormalizeModelEvidenceKey(m.Name): {Best: &core.EngineSpeedRecord{Engine: "oMLX", TokensPerSecond: 55}},
+		core.NormalizeModelEvidenceKey(m.Name): {Best: ptr(thinkingSpeedRecord("oMLX", 55))},
 	}
 	tt := renderThemed(s.view, 1180, 1060)
 	rec := l10n.TRf("models.card.recommended_engine", "engine", "oMLX")
@@ -92,7 +98,7 @@ func TestCompareModelEnginesSelectAndFollow(t *testing.T) {
 	m := core.ModelAsset{Name: "weights", Path: "/models/weights", Format: "directory", QuantFormat: "mlx", Available: true}
 	s := newRegistryState("models", engines, []core.ModelAsset{m})
 	s.modelsTab = modelsTabInstalled
-	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {ByEngine: []core.EngineSpeedRecord{{Engine: "omlx", TokensPerSecond: 61}, {Engine: "mlx-lm", TokensPerSecond: 54}}}}
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {ByEngine: []core.EngineSpeedRecord{thinkingSpeedRecord("omlx", 61), thinkingSpeedRecord("mlx-lm", 54)}}}
 	tt := renderThemed(s.view, 1200, 1000)
 	compare := l10n.TR("models.card.compare") + " · " + m.Name
 	click(t, tt, compare)
@@ -231,7 +237,7 @@ func TestModelCardEngineRemoteIgnoresLocalEvidence(t *testing.T) {
 			{Path: "/engines/mlx", Family: "mlx-lm", Backend: "metal"},
 		},
 	}
-	s.modelEvidence = map[string]core.ModelEvidenceSummary{"test": {Best: &core.EngineSpeedRecord{Engine: "oMLX", TokensPerSecond: 90}}}
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{"test": {Best: ptr(thinkingSpeedRecord("oMLX", 90))}}
 	tt := renderThemed(s.view, 1260, 1200)
 	requireTexts(t, tt, l10n.TRf("models.card.recommended_engine", "engine", "mlx-lm"), "oMLX")
 	click(t, tt, l10n.TR("nodes.lib.serve_on_node")+" · test")

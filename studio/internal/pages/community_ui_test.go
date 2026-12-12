@@ -203,6 +203,12 @@ func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {
 		"median_pass_rate": 0.9,
 		"sample_count": 4,
 		"contributor_count": 3
+	},{
+		"artifact_id": "model-qwen3-0.6b-q8", "engine": "omlx", "backend": "metal",
+		"median_tps": 80.0, "median_pass_rate": 0.82, "sample_count": 6
+	},{
+		"artifact_id": "model-qwen3-0.6b-q8", "engine": "mlx-lm", "backend": "metal",
+		"reasoning_mode": "on", "median_tps": 24.5, "median_pass_rate": 0.72, "sample_count": 2
 	}]`
 	if err := os.WriteFile(filepath.Join(cacheDir, "community-aggregates.json"), []byte(aggRaw), 0o644); err != nil {
 		t.Fatal(err)
@@ -212,7 +218,8 @@ func TestModelCatalogDrawerShowsCachedCommunityBenchmarks(t *testing.T) {
 	tt := testUI(func(c *ui.Context) { s.renderDrawerCommunityBenchmarks(c, "model-qwen3-0.6b-q8", "local") }, 600, 500)
 	tt.Frame()
 	requireFind(t, tt, l10n.TR("models.catalog.community.heading"))
-	requireFind(t, tt, "91.5 tok/s · 90.0%")
+	requireFind(t, tt, "24.5 tok/s · 72.0%")
+	requireNoTexts(t, tt, "91.5 tok/s · 90.0%", "80.0 tok/s · 82.0%")
 }
 
 func writeSealedRunDirForTest(t *testing.T, withDefVersion bool) string {
