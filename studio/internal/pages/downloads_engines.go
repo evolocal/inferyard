@@ -16,23 +16,8 @@ import (
 
 func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	st, t, hostPlatform := s.ensureDownloadsUI(), tokens(c), s.downloadsHostPlatform()
-	var managed, externalApps, otherPlatform []core.EngineFamilyCatalog
-	hasSupportedManaged := false
-	for _, fam := range s.engineCatalogRegistry().Families() {
-		hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
-		switch {
-		case len(hostReleases) == 0:
-			otherPlatform = append(otherPlatform, fam)
-		case fam.ExternalApp:
-			externalApps = append(externalApps, fam)
-		default:
-			hasSupportedManaged = true
-			if s.shouldShowLocalCatalogFamily(st, fam, hostReleases, hostPlatform) {
-				managed = append(managed, fam)
-			}
-		}
-	}
-
+	recommended := s.recommendedEngineFamilies()
+	managed, externalApps, otherPlatform, hasSupportedManaged := s.engineCatalogGroups(st, hostPlatform)
 	vStack(c.Key("downloads-engines-tab"), t.Density.Section, func() {
 		collapseReveal(c, "downloads-catalog-engines-section", len(managed) > 0, t.Density.Row, func() {
 			heading(c, tr(c, "library.section.catalog_engines"), 2).Padding(0, 2)
@@ -45,7 +30,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 								cardDivider(c)
 							}
 							rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.ReleasesForPlatform(hostPlatform, false), hostPlatform)
-							s.engineFamilyRow(c, family, rel, pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA()), hostPlatform)
+							s.engineFamilyRow(c, recommended[family.ID], family, rel, pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA()), hostPlatform)
 						})
 					}
 				})
@@ -54,19 +39,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 		if len(managed) == 0 && !hasSupportedManaged {
 			secondaryCaption(c, tr(c, "downloads.engines.none_available")).Padding(0, 2)
 		}
-		if len(externalApps) > 0 {
-			groupedSection(c, tr(c, "downloads.engines.external_apps"), nil, func() {
-				vStack(c, 0, func() {
-					for i, fam := range externalApps {
-						if i > 0 {
-							cardDivider(c)
-						}
-						rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.ReleasesForPlatform(hostPlatform, false))
-						s.externalEngineAppRow(c, fam, rel, pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform))
-					}
-				})
-			})
-		}
+		s.renderExternalEngineApps(c, st, hostPlatform, externalApps, recommended)
 		if len(otherPlatform) > 0 {
 			componentFoldKeyed(c, "downloads-other-platform-engines", trf(c, "downloads.engines.other_platform_fold", "count", strconv.Itoa(len(otherPlatform))), func() {
 				vStack(c, 0, func() {
@@ -94,6 +67,41 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 			})
 		})
 	})
+}
+
+func (s *viewState) renderExternalEngineApps(c *ui.Context, st *downloadsUIState, hostPlatform string, externalApps []core.EngineFamilyCatalog, recommended map[string]bool) {
+	if len(externalApps) > 0 {
+		groupedSection(c, tr(c, "downloads.engines.external_apps"), nil, func() {
+			vStack(c, 0, func() {
+				for i, fam := range externalApps {
+					if i > 0 {
+						cardDivider(c)
+					}
+					rel := resolveEngineRelease(st.selectedRelease[fam.ID], fam.ReleasesForPlatform(hostPlatform, false))
+					s.externalEngineAppRow(c, recommended[fam.ID], fam, rel, pickEngineBuildForPlatform(st, fam.ID, rel, hostPlatform))
+				}
+			})
+		})
+	}
+}
+
+func (s *viewState) engineCatalogGroups(st *downloadsUIState, hostPlatform string) (managed, externalApps, otherPlatform []core.EngineFamilyCatalog, hasSupportedManaged bool) {
+	for _, fam := range s.engineCatalogRegistry().Families() {
+		hostReleases := fam.ReleasesForPlatform(hostPlatform, false)
+		switch {
+		case len(hostReleases) == 0:
+			otherPlatform = append(otherPlatform, fam)
+		case fam.ExternalApp:
+			externalApps = append(externalApps, fam)
+		default:
+			hasSupportedManaged = true
+			if s.shouldShowLocalCatalogFamily(st, fam, hostReleases, hostPlatform) {
+				managed = append(managed, fam)
+			}
+		}
+	}
+
+	return managed, externalApps, otherPlatform, hasSupportedManaged
 }
 
 func catalogEngineStatusBadgeMinWidth(c *ui.Context) float32 {
@@ -127,7 +135,7 @@ func (s *viewState) renderCatalogEngineRow(c *ui.Context, spec catalogEngineRowS
 		ui.Column(c.Key(spec.key + "-body")).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
 				truncText(c, spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
-				if spec.showRec && s.isStarterRecommendedEngineFamily(spec.fam.ID) {
+				if spec.showRec {
 					ui.Box(c.Key(spec.key + "-rec-badge")).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
 						smBadge(c, tr(c, "engines.badge.recommended"), stateActive, badgeSoft)
 					})
@@ -155,12 +163,12 @@ func engineReleaseMetaParts(rel core.EngineRelease, build core.EnginePlatformBui
 	return slices.Compact(nonEmptyStrings(core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform), build.Variant))
 }
 
-func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
+func (s *viewState) engineFamilyRow(c *ui.Context, recommended bool, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	st, t := s.ensureDownloadsUI(), tokens(c)
 	releaseInstalled, installing := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform), s.isEngineFamilyDownloading(fam)
 	s.renderCatalogEngineRow(c, catalogEngineRowSpec{
 		key: "downloads-engine-" + fam.ID, selected: st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID,
-		showRec: true, fam: fam, variant: build.Variant,
+		showRec: recommended, fam: fam, variant: build.Variant,
 		statusBadges: func() {
 			if releaseInstalled || installing {
 				minW := catalogEngineStatusBadgeMinWidth(c)
@@ -212,9 +220,9 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 	})
 }
 
-func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild) {
+func (s *viewState) externalEngineAppRow(c *ui.Context, recommended bool, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild) {
 	s.renderCatalogEngineRow(c, catalogEngineRowSpec{
-		key: "downloads-ext-" + fam.ID, showRec: true, fam: fam, variant: build.Variant,
+		key: "downloads-ext-" + fam.ID, showRec: recommended, fam: fam, variant: build.Variant,
 		statusBadges: func() {
 			if s.isEngineFamilyInstalled(fam.ID) {
 				minW := catalogEngineStatusBadgeMinWidth(c)

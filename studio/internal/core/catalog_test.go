@@ -66,8 +66,8 @@ func TestParseStarterRecommendationPreservesBenchmarkAndArgs(t *testing.T) {
 		"model_id":"model-qwen3-8b-q4km","model_title":"Qwen3-8B-Q4_K_M (GGUF)","model_format":"gguf",
 		"fit_level":"fits","tier":"best","recommended_context":16384,"estimated_download_bytes":5027783488,"estimated_ram_bytes":10737418240,
 		"recommended_args":["-fa","on","-ctk","q8_0","-ctv","q8_0","--no-mmap"],"reason":"benchmark_hardware_fit",
-		"benchmark":{"suite":"zh-core","passed":98,"total":120,"pass_rate":0.817,"speed_tps":48.44,"speed_metric":"decode_tps","peak_mem_bytes":6012954214,"hardware_label":"RTX 4060 8GB"},
-		"alternatives":[{"engine":"ninfer","backend":"cuda","model_id":"model-qwen3.5-4b-ninfer","model_title":"Qwen3.5-4B-MTP (NInfer)","model_format":"ninfer","fit_level":"fits","tier":"lightweight","recommended_context":8192,"estimated_download_bytes":3641012992,"estimated_ram_bytes":8589934592,"recommended_args":["--kv-dtype","int8","--spec","mtp"],"benchmark":{"suite":"zh-core","passed":94,"total":120,"pass_rate":0.783,"speed_tps":131.6,"speed_metric":"decode_tps"}}]}}`)
+		"benchmark":{"suite":"zh-core","reasoning_mode":"on","passed":98,"total":120,"pass_rate":0.817,"speed_tps":48.44,"speed_metric":"decode_tps","peak_mem_bytes":6012954214,"hardware_label":"RTX 4060 8GB"},
+		"alternatives":[{"engine":"ninfer","backend":"cuda","model_id":"model-qwen3.5-4b-ninfer","model_title":"Qwen3.5-4B-MTP (NInfer)","model_format":"ninfer","fit_level":"fits","tier":"lightweight","recommended_context":8192,"estimated_download_bytes":3641012992,"estimated_ram_bytes":8589934592,"recommended_args":["--kv-dtype","int8","--spec","mtp"],"benchmark":{"suite":"zh-core","reasoning_mode":"on","passed":94,"total":120,"pass_rate":0.783,"speed_tps":131.6,"speed_metric":"decode_tps"}}]}}`)
 	rec, ok := ParseStarterRecommendation(snapshot)
 	if !ok || rec.Benchmark == nil || rec.Benchmark.Passed != 98 || rec.Benchmark.Total != 120 || rec.Benchmark.SpeedMetric != "decode_tps" ||
 		len(rec.RecommendedArgs) != 7 || rec.RecommendedArgs[0] != "-fa" ||
@@ -95,7 +95,7 @@ func TestCatalogIncludesBenchmarkedModelsAndNInferCompatibility(t *testing.T) {
 		t.Fatal("unexpected engine/model compatibility")
 	}
 	staticRec := StaticFallbackStarterRecommendation()
-	if staticRec.Backend != "cpu" || staticRec.Benchmark == nil || staticRec.Benchmark.Passed != 56 || staticRec.Benchmark.SpeedTPS != 33.2 ||
+	if staticRec.Backend != "cpu" || staticRec.Benchmark != nil ||
 		len(staticRec.Alternatives) == 0 || staticRec.Alternatives[0].Benchmark != nil {
 		t.Fatalf("unexpected static fallback recommendation: %+v", staticRec)
 	}
@@ -246,5 +246,17 @@ func TestOMLXCatalogAndCompatibility(t *testing.T) {
 		CompatibleStandaloneEngine(ModelAsset{Format: "gguf"}, omlxEng) ||
 		CompatibleStandaloneEngine(ModelAsset{Format: "ninfer"}, omlxEng) {
 		t.Fatal("unexpected oMLX compatibility matrix")
+	}
+}
+
+func TestStarterDropsDisabledAndUnconfirmedMeasurements(t *testing.T) {
+	snapshot := json.RawMessage(`{"starter_recommendation":{
+        "definition":"starter-recommendation.v1","status":"recommended","engine":"llama-cpp","model_id":"a",
+        "benchmark":{"reasoning_mode":"off","passed":119,"total":120,"speed_tps":150},
+        "alternatives":[{"model_id":"b","benchmark":{"passed":120,"total":120,"speed_tps":155}},
+        {"model_id":"c","benchmark":{"reasoning_mode":"on","passed":96,"total":120,"speed_tps":39}}]}}`)
+	rec, ok := ParseStarterRecommendation(snapshot)
+	if !ok || rec.Benchmark != nil || len(rec.Alternatives) != 2 || rec.Alternatives[0].Benchmark != nil || rec.Alternatives[1].Benchmark == nil {
+		t.Fatal("disabled or unknown measurements in a cached starter snapshot")
 	}
 }

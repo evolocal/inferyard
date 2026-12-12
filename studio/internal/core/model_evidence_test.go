@@ -103,3 +103,70 @@ func TestModelBenchmarkEvidenceAggregation(t *testing.T) {
 		t.Fatal("expected missing throughput model to return ok=false")
 	}
 }
+
+func TestRecommendationUsesCompleteLocalMeasurements(t *testing.T) {
+	ws := t.TempDir()
+	svc := newCleanupSvc(t, t.TempDir(), ws)
+	root := filepath.Join(ws, "reports")
+	when := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
+	write := func(id, path string, speed float64, passed int, ctx int64, diagnostic bool) {
+		r := makeReportRunFixture(id, "weights", path, "local_openai_v1", ptr(speed))
+		r["context_size"], r["diagnostic"] = ctx, diagnostic
+		pathRun := filepath.Join(ws, "runs", id)
+		r["source"].(map[string]any)["path"] = pathRun
+		mode := "on"
+		if id == "off" {
+			mode = "off"
+		}
+		if id != "unknown" {
+			raw := `{"layout_version":2,"documents":{"config":{"payload":{"generation":{"reasoning_mode":"` + mode + `"}}}}}`
+			mustWriteFile(t, filepath.Join(pathRun, "inputs.json"), []byte(raw), 0600)
+		}
+		r["facets"] = map[string]any{"bundle_label": "zh-core-v3 · 3.1.0"}
+		if id == "smoke" {
+			r["facets"] = map[string]any{"bundle_label": "zh-smoke · 3.0.0"}
+		}
+		if id == "current" {
+			tp := r["dashboard"].(map[string]any)["throughput"].(map[string]any)
+			tp["decode_tokens_per_second"], tp["decode_tokens_per_second_reason"] = 46.5, nil
+		}
+		r["dashboard"].(map[string]any)["quality"] = map[string]any{"numerator": passed, "denominator": 120, "excluded": 0, "complete": true, "reason": nil}
+		r["dashboard"].(map[string]any)["categories"].([]any)[0].(map[string]any)["rate"] = map[string]any{"numerator": passed, "denominator": 120, "excluded": 0}
+		writeStudioReportFixture(t, root, id, when, []map[string]any{r})
+		when = when.Add(time.Hour)
+	}
+	write("old", "/opt/omlx", 120, 119, 8192, false)
+	write("current", "/opt/omlx", 40, 95, 8192, false)
+	write("alternative", "/opt/mlx_lm.server", 32, 115, 8192, false)
+	write("long", "/opt/omlx", 150, 120, 65536, false)
+	write("wrong-build", "/other/omlx", 155, 120, 8192, false)
+	write("diagnostic", "/opt/omlx", 170, 120, 8192, true)
+	write("smoke", "/opt/omlx", 100, 120, 8192, false)
+	write("off", "/opt/omlx", 220, 120, 8192, false)
+	write("unknown", "/opt/omlx", 210, 120, 8192, false)
+	got := svc.ModelBenchmarkEvidence()[NormalizeModelEvidenceKey("weights")]
+	engines := []EngineAsset{
+		{Name: "server", Family: "omlx", Path: "/opt/omlx", Backend: "metal"},
+		{Name: "mlx", Family: "mlx-lm", Path: "/opt/mlx_lm.server", Backend: "metal"},
+	}
+	model := ModelAsset{Name: "weights", Format: "directory", QuantFormat: "mlx", Available: true}
+	if got.Best == nil || got.Best.ReportRef != "off" {
+		t.Fatal("raw speed history should keep disabled runs")
+	}
+	got = got.AtContext(8192)
+	if rec := got.RecommendationRecord(engines[0]); rec.ReportRef != "current" || rec.TokensPerSecond != 46.5 || rec.Measurement.Suite != "zh-core" || rec.Measurement.BundleVersion != "3.1.0" {
+		t.Fatalf("wrong local record: %+v", rec)
+	}
+	if rec := got.AtContext(65536).RecommendationRecord(engines[0]); rec.ReportRef != "long" {
+		t.Fatalf("wrong long-context run: %+v", rec)
+	}
+	cuda := engines[0]
+	cuda.Backend = "cuda"
+	if rec := got.RecommendationRecord(cuda); rec.TokensPerSecond > 0 {
+		t.Fatal("borrowed a Metal measurement for CUDA")
+	}
+	ranked := RankedModelEngines(model, engines, got)
+	if len(ranked) != 2 || ranked[0].Name != "mlx" {
+		t.Fatalf("historical high speed overrode current quality: %+v", ranked)
+	}
+}

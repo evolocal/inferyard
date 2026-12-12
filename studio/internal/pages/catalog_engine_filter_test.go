@@ -26,7 +26,7 @@ func engineTestCatalog() inferyard.ModelCatalogSnapshot {
 		ID: "small-mlx", Engine: "mlx-lm", Format: "directory", Quantization: "4-bit",
 		URL: "https://example.com/org/small/tree/revision", Fit: gguf.Fit,
 		RecommendedContext: 8192, RecommendedArgs: []string{"--mlx-only"},
-		Evidence: &inferyard.ModelCatalogEvidence{Engine: "mlx-lm", SpeedTPS: ptr(99.1), Passed: ptr(4), Total: ptr(5)},
+		Evidence: &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "mlx-lm", SpeedTPS: ptr(99.1), Passed: ptr(4), Total: ptr(5)},
 	}
 	next, prism := gguf, gguf
 	next.ID, prism.ID, prism.Quantization = "next-gguf", "special-gguf", "PQ2_0"
@@ -42,8 +42,9 @@ func engineTestCatalog() inferyard.ModelCatalogSnapshot {
 
 func TestCatalogEngineFilterProjectsVariantsWithoutChangingEvidence(t *testing.T) {
 	snap := engineTestCatalog()
+	s := newRegistryState("models", nil, nil)
 	st := &modelCatalogUIState{curationFilter: "all", intentFilter: "all", engineFilter: "omlx"}
-	got, other := filterCatalogFamilies(snap.Families, st, "", "en")
+	got, other := s.filterCatalogFamilies(snap.Families, st, "", "en")
 	if len(got) != 1 || len(other) != 0 || len(got[0].Variants) != 1 {
 		t.Fatalf("expected only one compatible directory, got %+v, %+v", got, other)
 	}
@@ -55,11 +56,11 @@ func TestCatalogEngineFilterProjectsVariantsWithoutChangingEvidence(t *testing.T
 	if original.Engine != "mlx-lm" || original.Evidence == nil || len(original.RecommendedArgs) == 0 || v.URL != original.URL {
 		t.Fatal("engine projection must preserve the original catalog and download source")
 	}
-	if matches, _ := filterCatalogFamilies(snap.Families, st, "small-gguf", "en"); len(matches) != 0 {
+	if matches, _ := s.filterCatalogFamilies(snap.Families, st, "small-gguf", "en"); len(matches) != 0 {
 		t.Fatal("excluded variants must not satisfy a search")
 	}
 	st.engineFilter = "mlx-lm"
-	matches, _ := filterCatalogFamilies(snap.Families, st, "small-mlx", "en")
+	matches, _ := s.filterCatalogFamilies(snap.Families, st, "small-mlx", "en")
 	if len(matches) != 1 || matches[0].BestVariant.Evidence != original.Evidence {
 		t.Fatal("matching engine lost its own evidence")
 	}
@@ -68,7 +69,7 @@ func TestCatalogEngineFilterProjectsVariantsWithoutChangingEvidence(t *testing.T
 func TestCatalogEngineFilterDoesNotReuseDifferentBackend(t *testing.T) {
 	v := inferyard.ModelCatalogVariant{
 		ID: "ordinary", Format: "gguf", Engine: "llama-cpp", Fit: inferyard.ModelCatalogFit{Backend: "cuda"},
-		Evidence:        &inferyard.ModelCatalogEvidence{Engine: "llama.cpp", Backends: []string{"cuda"}, SpeedTPS: ptr(50.0)},
+		Evidence:        &inferyard.ModelCatalogEvidence{ReasoningMode: "on", Engine: "llama.cpp", Backends: []string{"cuda"}, SpeedTPS: ptr(50.0)},
 		RecommendedArgs: []string{"--gpu-only"}, RecommendedContext: 8192,
 	}
 	fam := engineTestFamily("Test", "Qwen3", v)

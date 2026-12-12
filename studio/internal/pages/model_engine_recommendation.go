@@ -40,7 +40,7 @@ func (s *viewState) cardEngine(m core.ModelAsset, choices modelEngineChoices) (e
 }
 
 func (ch modelEngineChoices) speed(eng core.EngineAsset) core.EngineSpeedRecord {
-	return ch.speeds[core.NormalizeEvidenceEngineKey(eng.Family)]
+	return ch.evidence.RecommendationRecord(eng)
 }
 
 func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry) string {

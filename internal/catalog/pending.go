@@ -28,7 +28,7 @@ type PendingReport struct {
 }
 
 // ListPending loads the catalog (from modelsDir when non-empty, or LoadBestCatalog otherwise)
-// and lists active artifacts missing verified benchmark evidence for suite, sorted by quality_rank desc.
+// and lists active artifacts missing thinking-on benchmark evidence for suite, sorted by quality_rank desc.
 func ListPending(modelsDir, platform, suite string) (PendingReport, error) {
 	var (
 		cat   *RawCatalog
@@ -62,7 +62,7 @@ func ListPendingFromCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, 
 			continue
 		}
 		for _, art := range fam.Artifacts {
-			if hasSuiteEvidence(evidence[art.ID], targetSuite) {
+			if hasSuiteEvidence(evidence[art.ID], targetSuite, RecommendationReasoningMode) {
 				continue
 			}
 			var profile RawProfile
@@ -85,9 +85,9 @@ func ListPendingFromCatalog(cat *RawCatalog, evidence map[string][]RawEvidence, 
 	}
 }
 
-func hasSuiteEvidence(entries []RawEvidence, suite string) bool {
+func hasSuiteEvidence(entries []RawEvidence, suite, mode string) bool {
 	for _, ev := range entries {
-		if ev.Suite == suite && ev.Passed != nil && ev.SpeedTPS != nil {
+		if ev.Suite == suite && ev.ReasoningMode == mode && IsValidEvidenceEntry(ev) {
 			return true
 		}
 	}

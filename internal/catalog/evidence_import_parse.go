@@ -29,9 +29,9 @@ func extractMatrixTrial(
 		return nil, &EvidenceRejection{ArtifactID: tid, Reason: "unsupported_suite"}
 	}
 	reasoningMode := normalizeReasoningMode(
+		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
 		trial["reasoning_mode"],
 		meta.reasoningMode,
-		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
 	)
 	sourceRunID := meta.runID
 	if sourceRunID == "" {
@@ -49,6 +49,7 @@ func extractMatrixTrial(
 		"source_run_id":  sourceRunID,
 	}
 	rvDash := asMap(runView["dashboard"])
+	addCodingScore(fields, rvDash)
 	rvTP, rvLat := asMap(rvDash["throughput"]), asMap(rvDash["latency"])
 	addReportMetricFields(fields, reportMetricCandidates{
 		gpuBytes:    []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
@@ -123,12 +124,10 @@ func extractStudioRun(
 		return nil, &EvidenceRejection{ArtifactID: tid, Reason: "missing_backend"}
 	}
 	facets, source := asMap(run["facets"]), asMap(run["source"])
-	labelRaw := facets["bundle_label"]
-	suite := normalizeEvidenceSuite(labelRaw)
+	suite, labelVer := EvidenceSuiteVersion(firstTrimmedStr(facets["bundle_label"]))
 	if suite == "" {
 		return nil, &EvidenceRejection{ArtifactID: tid, Reason: "unsupported_suite"}
 	}
-	_, labelVer := splitBundleLabel(labelRaw)
 	bundleVer := firstTrimmedStr(facets["bundle_version"], labelVer, defaultBundleVersion(suite))
 	scorerVer := firstTrimmedStr(
 		facets["scorer_version"],
@@ -138,8 +137,8 @@ func extractStudioRun(
 	machine := asMap(profile["machine"])
 	inputsDoc := readRunInputsMeta(source["path"], baseDir)
 	reasoningMode := normalizeReasoningMode(
-		facets["reasoning_mode"],
 		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
+		facets["reasoning_mode"],
 	)
 	fields := map[string]any{
 		"engine":         engine,
@@ -153,6 +152,7 @@ func extractStudioRun(
 		"source_run_id":  firstTrimmedStrDefault("studio-import", source["run_id"]),
 	}
 	addStudioRunReportMetrics(fields, run, dashboard, inputsDoc)
+	addCodingScore(fields, dashboard)
 	if reasoningMode != "" {
 		fields["reasoning_mode"] = reasoningMode
 	}
@@ -225,4 +225,17 @@ func addStudioRunReportMetrics(fields, run, dashboard, inputsDoc map[string]any)
 		latencyP95:  []any{latency["p95"]},
 		contextSize: []any{run["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
 	})
+}
+
+func addCodingScore(fields, dashboard map[string]any) {
+	for _, category := range mapSlice(dashboard["categories"]) {
+		if category["id"] != "coding" {
+			continue
+		}
+		rate := asMap(category["rate"])
+		passed, total := optInt64(rate["numerator"]), optInt64(rate["denominator"])
+		if passed != nil && total != nil && *total > 0 && *passed >= 0 && *passed <= *total {
+			fields["coding_passed"], fields["coding_total"] = *passed, *total
+		}
+	}
 }

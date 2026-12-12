@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -147,9 +148,51 @@ func (s *viewState) renderCatalogSpotlightPrimaryHeader(c *ui.Context, fam infer
 	})
 }
 
+func catalogSpeedAtContext(v inferyard.ModelCatalogVariant) bool {
+	ev := v.Evidence
+	if ev == nil || ev.SpeedTPS == nil {
+		return false
+	}
+	if ev.ContextSize == nil {
+		return v.RecommendedContext < catalog.LongContext
+	}
+	return v.RecommendedContext <= 0 || *ev.ContextSize == v.RecommendedContext
+}
+
+func compactCatalogSpeed(c *ui.Context, v inferyard.ModelCatalogVariant) string {
+	if !catalogSpeedAtContext(v) {
+		return tr(c, "models.catalog.unmeasured")
+	}
+	if v.ReferenceOnly {
+		return trf(c, "models.catalog.metric.reference_rate", "rate", fmt.Sprintf("%.1f", *v.Evidence.SpeedTPS))
+	}
+	return fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)
+}
+
+func catalogSpeedMetric(c *ui.Context, v inferyard.ModelCatalogVariant, local float64) (string, string) {
+	if local > 0 {
+		return fmt.Sprintf("%.1f tok/s", local), tr(c, "models.catalog.metric.local_speed")
+	}
+	if !catalogSpeedAtContext(v) {
+		return tr(c, "models.catalog.unmeasured"), tr(c, "models.catalog.metric.speed")
+	}
+	key := "models.catalog.metric.speed"
+	if v.ReferenceOnly {
+		key = "models.catalog.metric.reference_speed"
+	} else if metric := v.Evidence.SpeedMetric; metric != nil {
+		switch *metric {
+		case "decode_tps":
+			key = "models.catalog.metric.decode"
+		case "output_tps":
+			key = "models.catalog.metric.output"
+		}
+	}
+	return fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS), tr(c, key)
+}
+
 func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVariant, localSpeed float64) {
 	t := tokens(c)
-	scoreVal, tpsVal := "—", "—"
+	scoreVal := tr(c, "models.catalog.unmeasured")
 	suite := "zh-core"
 	if v.Evidence != nil && v.Evidence.Suite != "" {
 		suite = v.Evidence.Suite
@@ -157,11 +200,7 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 	if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
 		scoreVal = fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total)
 	}
-	if localSpeed > 0 {
-		tpsVal = fmt.Sprintf("%.1f tok/s", localSpeed)
-	} else if v.Evidence != nil && v.Evidence.SpeedTPS != nil {
-		tpsVal = fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)
-	}
+	tpsVal, tpsLabel := catalogSpeedMetric(c, v, localSpeed)
 	sunkenColumn(c, t.Density.Row, t.Density.Stack, t.Density.Tight, func() {
 		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Section)
 		rowFallback := max(float32(180), estimatedContentWidth(c)-t.Density.Stack*2-2)
@@ -170,7 +209,7 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 		}
 		row.Children(func() {
 			renderCatalogSpotMetric(c, scoreVal, trf(c, "models.catalog.metric.score", "suite", suite))
-			renderCatalogSpotMetric(c, tpsVal, tr(c, pick(localSpeed > 0, "models.catalog.metric.local_speed", "models.catalog.metric.speed")))
+			renderCatalogSpotMetric(c, tpsVal, tpsLabel)
 			renderCatalogSpotMetric(c, catalogHumanSize(v.DownloadBytes), tr(c, "models.catalog.metric.size"))
 			if v.Fit.MemUsedBytes <= 0 || v.Fit.MemCapBytes <= 0 {
 				return
@@ -185,13 +224,13 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 
 func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	v := fam.BestVariant
-	plan := s.catalogLaunchFor(fam, v)
-	v.Fit, v.Evidence = plan.fit, plan.evidence
+	plan := s.catalogLaunchFor(fam, fam.BestVariant)
+	v := plan.variant
+	v.Fit = plan.fit
 	modelCardShellLabeled(c, "spot-primary-card-"+opts.nodeKey, fam.Title, true, func() {
 		s.renderCatalogSpotlightPrimaryHeader(c, fam, plan, opts)
 		secondaryCaption(c, catalogLaunchReason(c, plan))
-		renderCatalogSpotlightMetrics(c, v, s.catalogLocalSpeed(plan))
+		renderCatalogSpotlightMetrics(c, v, plan.localSpeed)
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			renderCatalogSteps(c, plan)
 			ui.Box(c).Grow(1)
@@ -232,7 +271,7 @@ func (s *viewState) renderCatalogSpotlightSidePicks(c *ui.Context, snap inferyar
 				})
 				hWrapCenter(c, t.Density.Row, func() {
 					if ev := v.Evidence; ev != nil && ev.SpeedTPS != nil {
-						captionNum(c, fmt.Sprintf("%.1f tok/s", *ev.SpeedTPS)).MinWidth(t.Type.Caption * 6)
+						captionNum(c, compactCatalogSpeed(c, v)).MinWidth(t.Type.Caption * 6)
 					}
 					captionNum(c, catalogHumanSize(v.DownloadBytes)).MinWidth(t.Type.Caption * 5)
 				}).MaxWidthPercent(46)

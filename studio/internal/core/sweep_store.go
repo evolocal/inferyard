@@ -168,6 +168,9 @@ func (s *Service) readSweepRecord(path, id string) (SweepRecord, *ApiError) {
 	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
 		return SweepRecord{}, Err("sweep_corrupt")
 	}
+	if !rec.CanRecommend() {
+		rec.Recommendation = nil
+	}
 	return rec, nil
 }
 

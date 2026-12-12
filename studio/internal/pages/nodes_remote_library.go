@@ -274,6 +274,7 @@ func (s *viewState) renderRemoteEnginesCatalog(c *ui.Context, node core.NodeSnap
 	t := tokens(c)
 	platform := nodeTargetPlatform(node)
 	families := s.remoteEngineFamilies(node)
+	recommended := s.recommendedEngineFamilies()
 	applyMaterial(c, ui.Column(c.Key("remote-catalog-engines")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).Children(func() {
 		heading(c, trf(c, "nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(platform)), 2)
 		ui.Column(c.Key("remote-catalog-engines-body-" + node.Record.NodeID)).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
@@ -284,14 +285,14 @@ func (s *viewState) renderRemoteEnginesCatalog(c *ui.Context, node core.NodeSnap
 			vStack(c, 0, func() {
 				for _, family := range families {
 					cardDivider(c)
-					s.renderRemoteCatalogEngineRow(c, node, assets, family)
+					s.renderRemoteCatalogEngineRow(c, node, assets, family, recommended[family.ID])
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, family core.EngineFamilyCatalog) {
+func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, family core.EngineFamilyCatalog, recommended bool) {
 	st, platform := s.remoteEngineUI(), nodeTargetPlatform(node)
 	release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
 	build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
@@ -303,7 +304,7 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
 	s.renderCatalogEngineRow(c, catalogEngineRowSpec{
-		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: true, fam: family, variant: build.Variant,
+		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: recommended, fam: family, variant: build.Variant,
 		statusBadges: func() {
 			if downloading || showInstalled || !installable {
 				minW := catalogEngineStatusBadgeMinWidth(c)

@@ -41,9 +41,9 @@ type cachedStudioReport struct {
 }
 
 type cachedRunInputs struct {
-	size, modTime           int64
-	engineFamily, modelPath string
-	contextSize             int64
+	size, modTime                          int64
+	engineFamily, modelPath, reasoningMode string
+	contextSize                            int64
 }
 
 type cachedSpeedResult struct {
@@ -170,7 +170,8 @@ func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, r
 		if !needFamily && !needContext {
 			continue
 		}
-		fam, _, ctxSize := s.readRunInputsConfigCached(run.Source.Path, reportDir)
+		inputs := s.readRunInputsConfigCached(run.Source.Path, reportDir)
+		fam, ctxSize := inputs.engineFamily, inputs.contextSize
 		if needFamily && fam != "" {
 			run.Profile.Engine.Family = ptr(fam)
 		}
@@ -180,10 +181,10 @@ func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, r
 	}
 }
 
-func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engineFamily, modelPath string, contextSize int64) {
+func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cachedRunInputs {
 	p := strings.TrimSpace(sourcePath)
 	if p == "" {
-		return "", "", 0
+		return cachedRunInputs{}
 	}
 	if !filepath.IsAbs(p) && reportDir != "" {
 		p = filepath.Join(reportDir, p)
@@ -191,26 +192,27 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) (engin
 	inputsPath := filepath.Clean(filepath.Join(p, "inputs.json"))
 	st, err := os.Stat(inputsPath)
 	if err != nil || !st.Mode().IsRegular() {
-		return "", "", 0
+		return cachedRunInputs{}
 	}
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
 	if entry, ok := s.caches.runInputs[inputsPath]; ok && entry.size == size && entry.modTime == modTime {
 		s.caches.mu.Unlock()
-		return entry.engineFamily, entry.modelPath, entry.contextSize
+		return entry
 	}
 	s.caches.mu.Unlock()
 
-	fam, mp, ctxSize := readRunInputsConfig(sourcePath, reportDir)
+	entry := readRunInputsConfig(inputsPath)
+	entry.size, entry.modTime = size, modTime
 	s.caches.mu.Lock()
 	if s.caches.runInputs == nil {
 		s.caches.runInputs = map[string]cachedRunInputs{}
 	} else if len(s.caches.runInputs) >= 1024 {
 		clear(s.caches.runInputs)
 	}
-	s.caches.runInputs[inputsPath] = cachedRunInputs{size: size, modTime: modTime, engineFamily: fam, modelPath: mp, contextSize: ctxSize}
+	s.caches.runInputs[inputsPath] = entry
 	s.caches.mu.Unlock()
-	return fam, mp, ctxSize
+	return entry
 }
 
 func (s *Service) cachedSpeedResultGet(batchPath, cliPath, planSHA string) (inferyard.ContextSpeedResult, bool) {

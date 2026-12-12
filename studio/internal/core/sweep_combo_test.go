@@ -18,6 +18,7 @@ func comboAssets() ([]EngineAsset, []ModelAsset) {
 
 func comboRunnerRecord(id string, contexts ...int64) SweepRecord {
 	rec := sweepRunnerRecord(id, contexts...)
+	rec.ReasoningMode = ReasoningModeOn
 	rec.Mode, rec.Axes, rec.SpeedFloorTPS = SweepModeCombo, nil, 20
 	rec.Combo = &SweepCombo{
 		Engines: []string{"e"}, Models: []string{"m"}, ContextSize: 8192, PromoteK: 2, TieQuestions: SweepTieQuestions,
@@ -150,6 +151,36 @@ func TestComboSweepWithoutQualifiedStillTunesClosestAndReportsNearest(t *testing
 	}
 }
 
+func TestSweepWithoutThinkingKeepsMeasurementsOnly(t *testing.T) {
+	for _, mode := range []string{ReasoningModeOff, ""} {
+		env, target := newSweepStoreEnv(t, "", 1, 0), newFakeSweepTarget()
+		rec := comboRunnerRecord("unranked", 1000, 2000)
+		rec.ReasoningMode = mode
+		target.metrics = map[int64]ReportCompareMetrics{1000: comboMetrics(119, 45), 2000: comboMetrics(60, 45)}
+		waitSweepDone(t, startFakeSweep(t, env.s, target, rec))
+		got, err := env.s.LoadSweep(rec.ID)
+		mustAPI(t, err)
+		if got.State != SweepStateCompleted || len(got.Items) != 2 || len(got.Combo.Promoted) != 0 || hasOpenSweepItems(&got) || got.Recommendation != nil {
+			t.Fatalf("mode %q triggered promotion or recommendation: %+v", mode, got.Combo)
+		}
+		if passed, ok := sweepPassed(got.Items[0].Metrics); !ok || passed != 119 {
+			t.Fatalf("mode %q lost the original result", mode)
+		}
+		got.Mode, got.Combo = "", nil
+		completeSweep(&got)
+		if got.Recommendation != nil {
+			t.Fatalf("parameter sweep with mode %q recommended a configuration", mode)
+		}
+		got.Recommendation = &SweepRecommendation{Index: ptr(0)}
+		mustAPI(t, env.s.saveSweep(&got))
+		old, err := env.s.LoadSweep(got.ID)
+		mustAPI(t, err)
+		if old.Recommendation != nil || old.Items[0].Metrics == nil {
+			t.Fatalf("historical mode %q must only expose the measurements", mode)
+		}
+	}
+}
+
 func TestComboSweepAwaitingPromotionCountsAsOpen(t *testing.T) {
 	rec := comboRunnerRecord("open", 1000)
 	rec.Items[0].Status = SweepItemDone
@@ -194,7 +225,7 @@ func TestRecommendSweepAppliesFloorQualityAndTieRules(t *testing.T) {
 		{"equal speed picks lower memory", SweepReasonTieLowerMemory, []SweepItem{withMemory(rankItem(0, 100, 30), 6), withMemory(rankItem(1, 101, 30), 4)}, 1},
 		{"floor is inclusive", SweepReasonOnlyQualified, []SweepItem{rankItem(0, 90, 20), rankItem(1, 119, 19.9)}, 0},
 	} {
-		if got := RecommendSweep(tc.items, 20); got.Index == nil || *got.Index != tc.want || got.Reason != tc.reason {
+		if got := recommendSweep(tc.items, 20); got.Index == nil || *got.Index != tc.want || got.Reason != tc.reason {
 			t.Errorf("%s: got %+v want #%d %s", tc.name, got, tc.want, tc.reason)
 		}
 	}
@@ -222,16 +253,16 @@ func TestRankSweepItemsOrdersRepeatedlyByRule(t *testing.T) {
 
 func TestRecommendSweepWithoutQualifiedListsNearestThree(t *testing.T) {
 	items := []SweepItem{rankItem(0, 100, 5), rankItem(1, 100, 18), rankItem(2, 100, 12), rankItem(3, 100, 19), rankItem(4, 100, 1)}
-	if got := RecommendSweep(items, 20); got.Index != nil || got.Reason != "" || !slices.Equal(got.Nearest, []int{3, 1, 2}) {
+	if got := recommendSweep(items, 20); got.Index != nil || got.Reason != "" || !slices.Equal(got.Nearest, []int{3, 1, 2}) {
 		t.Fatalf("no-qualified recommendation %+v", got)
 	}
 }
 
 func TestSweepRanksByDecodeOnlyWhenEveryItemHasIt(t *testing.T) {
-	if got := RecommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), withDecode(rankItem(1, 90, 25), 40)}, 20); got.SpeedMetric != SweepSpeedDecode || got.Index == nil || *got.Index != 0 {
+	if got := recommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), withDecode(rankItem(1, 90, 25), 40)}, 20); got.SpeedMetric != SweepSpeedDecode || got.Index == nil || *got.Index != 0 {
 		t.Fatalf("decode batch: %+v", got)
 	}
-	if mixed := RecommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), rankItem(1, 90, 25)}, 20); mixed.SpeedMetric != SweepSpeedOutput || mixed.Index == nil || *mixed.Index != 1 {
+	if mixed := recommendSweep([]SweepItem{withDecode(rankItem(0, 110, 6), 32), rankItem(1, 90, 25)}, 20); mixed.SpeedMetric != SweepSpeedOutput || mixed.Index == nil || *mixed.Index != 1 {
 		t.Fatalf("mixed batch must not mix metrics: %+v", mixed)
 	}
 	if SweepSpeedMetricFor(nil) != SweepSpeedOutput {

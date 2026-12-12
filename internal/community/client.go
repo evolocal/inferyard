@@ -229,11 +229,11 @@ func writeBytesAtomic(dest string, data []byte) error {
 	return nil
 }
 
-// AggregatesForArtifact filters aggregate buckets for one artifact, prioritizing matching hardware class.
+// AggregatesForArtifact selects thinking-on results for one artifact, prioritizing matching hardware class.
 func AggregatesForArtifact(entries []AggregateEntry, artifactID, preferredHWClass string) []AggregateEntry {
 	var matched []AggregateEntry
 	for _, e := range entries {
-		if e.ArtifactID == artifactID {
+		if e.ArtifactID == artifactID && e.ReasoningMode == catalog.RecommendationReasoningMode {
 			matched = append(matched, e)
 		}
 	}

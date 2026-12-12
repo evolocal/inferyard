@@ -9,6 +9,8 @@ import (
 const StarterRecommendationDefinition = "starter-recommendation.v1"
 
 type StarterBenchmark struct {
+	ReasoningMode string  `json:"reasoning_mode,omitempty"`
+	ReferenceOnly bool    `json:"reference_only,omitempty"`
 	Suite         string  `json:"suite,omitempty"`
 	Passed        int     `json:"passed,omitempty"`
 	Total         int     `json:"total,omitempty"`
@@ -84,6 +86,13 @@ func validStarterRecommendation(rec StarterRecommendation) bool {
 	return rec.Status == "recommended" && strings.TrimSpace(rec.Engine) != "" && strings.TrimSpace(rec.ModelID) != ""
 }
 
+func (b *StarterBenchmark) thinkingOnly() *StarterBenchmark {
+	if b == nil || b.ReasoningMode != ReasoningModeOn {
+		return nil
+	}
+	return b
+}
+
 func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
 	trimmed := bytes.TrimSpace(snapshot)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -102,6 +111,12 @@ func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation
 	var rec StarterRecommendation
 	if json.Unmarshal(rawRec, &rec) != nil || !validStarterRecommendation(rec) {
 		return StarterRecommendation{}, false
+	}
+	rec.Benchmark = rec.Benchmark.thinkingOnly()
+	for _, opts := range [][]StarterAlternative{rec.Alternatives, rec.PolystrataModels} {
+		for i := range opts {
+			opts[i].Benchmark = opts[i].Benchmark.thinkingOnly()
+		}
 	}
 	rec.FromSnapshot = true
 	return rec, true
@@ -131,7 +146,6 @@ func StaticFallbackStarterRecommendation() StarterRecommendation {
 		Definition: StarterRecommendationDefinition, Status: "fallback_static", Engine: "llama-cpp", Backend: "cpu",
 		ModelID: "model-qwen3-0.6b-q8", ModelTitle: primaryTitle, ModelFormat: "gguf", FitLevel: "fits", Tier: "best",
 		RecommendedContext: 8192, EstimatedDownloadBytes: primaryBytes, EstimatedRAMBytes: 2147483648,
-		Benchmark:    &StarterBenchmark{Suite: "zh-core", Passed: 56, Total: 120, PassRate: 0.467, SpeedTPS: 33.2, SpeedMetric: "decode_tps"},
 		Reason:       "device_snapshot_unavailable",
 		Alternatives: alternatives,
 	}

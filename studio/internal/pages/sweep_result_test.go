@@ -225,8 +225,8 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	}
 
 	doneRec := sweepResultFixture()
-	reco := core.RecommendSweep(doneRec.Items, doneRec.SpeedFloorTPS)
-	doneRec.Recommendation = &reco
+	doneRec.ReasoningMode = core.ReasoningModeOn
+	doneRec.Recommendation = doneRec.EffectiveRecommendation()
 	s.sweeps = []core.SweepRecord{doneRec}
 	s.openSweep(doneRec.ID)
 	ttFocus := testUI(func(c *ui.Context) { ui.Scroll(c).Fill().Children(func() { s.sweepResultView(c) }) }, 1024, 480)
@@ -254,13 +254,34 @@ func TestSweepViewsSupportResponsiveColumnsAndLiveLocaleSwitch(t *testing.T) {
 	}
 }
 
+func TestSweepWithoutThinkingDoesNotReuseHistoricalWinner(t *testing.T) {
+	for _, mode := range []string{core.ReasoningModeOff, ""} {
+		s := sweepLauncherState()
+		rec := buildHeadlessComboSweepRecord()
+		rec.ReasoningMode = mode
+		if rec.EffectiveRecommendation() != nil || sweepIsRecommendedItem(rec, *rec.Recommendation.Index) {
+			t.Fatalf("mode %q kept the historical winner", mode)
+		}
+		s.sweeps = []core.SweepRecord{rec}
+		s.openSweep(rec.ID)
+		tt := testUI(func(c *ui.Context) { s.sweepResultView(c) }, 1280, 1600)
+		tt.Frame()
+		requireTexts(t, tt, l10n.TR("sweep.combo.round1_title"), "38.40 tok/s")
+		requireNoTexts(t, tt, l10n.TR("sweep.recommend.title"), l10n.TR("sweep.combo.promoted"), l10n.TR("sweep.recommend.none_title"))
+		rec.Recommendation = nil
+		if rec.EffectiveRecommendation() != nil {
+			t.Fatalf("mode %q recomputed a historical winner", mode)
+		}
+	}
+}
+
 func TestSweepResultReviewRegressions(t *testing.T) {
 	s := sweepLauncherState()
 	longModel := "Qwen3-8B-Awq-Compatible-Very-Long-Instruct-Checkpoint-Name-Q4_K_M.gguf"
 	longEng := "llama-cpp · prism-b10743-adfffbe-cuda"
 	comboRec := core.SweepRecord{
 		SchemaVersion: 1, ID: "reviewcombo0001", NodeID: core.LocalNodeID, State: core.SweepStateCompleted,
-		Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 25, Mode: core.SweepModeCombo,
+		Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOn, SpeedFloorTPS: 25, Mode: core.SweepModeCombo,
 		Combo:          &core.SweepCombo{Engines: []string{longEng}, Models: []string{"Lfm2-8B-A1B", longModel}, Promoted: []int{0, 1}, PromotedAt: "2026-12-03T10:00:00Z"},
 		Recommendation: &core.SweepRecommendation{Index: ptr(0), Reason: core.SweepReasonOnlyQualified},
 		Items: []core.SweepItem{

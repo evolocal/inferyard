@@ -3,13 +3,14 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/catalog"
 	"math"
 	"slices"
 	"strings"
 )
 
 const (
-	SweepTieQuestions    = 2
+	SweepTieQuestions    = catalog.TieQuestions
 	SweepDefaultPromoteK = 3
 	sweepNearestCount    = 3
 
@@ -173,7 +174,26 @@ func SweepPromotion(r SweepRanking, k int) []int {
 	return all[:min(k, len(all))]
 }
 
-func RecommendSweep(items []SweepItem, floor float64) SweepRecommendation {
+func (rec SweepRecord) CanRecommend() bool {
+	return rec.ReasoningMode == catalog.RecommendationReasoningMode
+}
+
+// EffectiveRecommendation also covers completed batches saved without a winner.
+func (rec SweepRecord) EffectiveRecommendation() *SweepRecommendation {
+	if !rec.CanRecommend() {
+		return nil
+	}
+	if rec.Recommendation != nil {
+		return rec.Recommendation
+	}
+	if rec.State != SweepStateCompleted || len(rec.Items) == 0 {
+		return nil
+	}
+	r := recommendSweep(rec.Items, rec.SpeedFloorTPS)
+	return &r
+}
+
+func recommendSweep(items []SweepItem, floor float64) SweepRecommendation {
 	metric := SweepSpeedMetricFor(items)
 	var qualified []sweepRankEntry
 	for _, it := range items {

@@ -229,7 +229,7 @@ func EvaluateBundledModelCatalog(hardwareJSON json.RawMessage) (inferyard.ModelC
 	}
 	hw := catalog.ExtractHardwareProfileFromMap(doc)
 	snap := catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: src})
-	return convertCatalogSnapshot(snap), true
+	return snap, true
 }
 
 func recommendCatalogFromProfile(hw catalog.HardwareProfile, updateLive bool) (inferyard.ModelCatalogSnapshot, *ApiError) {
@@ -237,7 +237,7 @@ func recommendCatalogFromProfile(hw catalog.HardwareProfile, updateLive bool) (i
 	if repo == nil {
 		return inferyard.ModelCatalogSnapshot{}, Err("internal_error")
 	}
-	snap := convertCatalogSnapshot(catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: src}))
+	snap := catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: src})
 	if updateLive {
 		SetLiveModelCatalogSnapshot(&snap)
 	}

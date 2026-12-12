@@ -184,7 +184,7 @@ func TestOverviewInstalledRecommendationAndBenchmarkBridges(t *testing.T) {
 
 	s3 := readyState("engines")
 	s3.device.Snapshot = json.RawMessage(`{"starter_recommendation":{"definition":"starter-recommendation.v1","status":"recommended","engine":"mlx-lm","model_id":"model-qwen3-8b-mlx-4bit","model_title":"Qwen3-8B-MLX-4bit","model_format":"directory"}}`)
-	if !s3.isStarterRecommendedEngineFamily("mlx-lm") || s3.isStarterRecommendedEngineFamily("vllm") {
+	if !s3.recommendedEngineFamilies()["mlx-lm"] || s3.recommendedEngineFamilies()["vllm"] {
 		t.Fatal("starter recommended engine family mismatch")
 	}
 }

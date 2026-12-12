@@ -63,17 +63,16 @@ func buildHeadlessComboSweepRecord() core.SweepRecord {
 		}
 		items[i] = it
 	}
-	reco := core.RecommendSweep(items, 20)
-	return core.SweepRecord{
+	rec := core.SweepRecord{
 		SchemaVersion: 1, ID: "abcdef1234567890", NodeID: core.LocalNodeID, State: core.SweepStateCompleted,
 		CreatedAt: "2026-11-30T11:00:00Z", UpdatedAt: "2026-11-30T11:24:00Z", Bundle: core.SweepBundle,
-		ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 20, Base: items[0].Request,
+		ReasoningMode: core.ReasoningModeOn, SpeedFloorTPS: 20, Base: items[0].Request,
 		Hardware: core.SweepHardware{
 			Hardware:   json.RawMessage(`{"cpu_model":"Apple M4 Pro","logical_cpus":14,"memory_total_bytes":51539607552,"apple_silicon":true}`),
 			CapturedAt: "2026-11-30T10:00:00Z", OS: "darwin", Arch: "arm64",
 			EngineVersions: map[string]string{ll: "b5123", mlx: "0.26.3"},
 		},
-		Items: items, Mode: core.SweepModeCombo, Recommendation: &reco,
+		Items: items, Mode: core.SweepModeCombo,
 		Combo: &core.SweepCombo{
 			Engines: []string{ll, mlx}, Models: []string{q4, small, dir}, ContextSize: 8192,
 			PromoteK: 3, TieQuestions: core.SweepTieQuestions, Promoted: []int{0, 1, 5}, PromotedAt: "2026-11-30T11:10:00Z",
@@ -83,6 +82,8 @@ func buildHeadlessComboSweepRecord() core.SweepRecord {
 			}}},
 		},
 	}
+	rec.Recommendation = rec.EffectiveRecommendation()
+	return rec
 }
 
 func TestSweepHeadlessConfigComboThemesAndRecommendedPreset(t *testing.T) {

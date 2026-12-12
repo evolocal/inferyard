@@ -1,122 +1,111 @@
 package pages
 
 import (
-	"cmp"
-	"strings"
-
+	"inferyard/internal/catalog"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
-// Preserve catalog order as the last tie breaker. Never compare measured
-// throughput across different machines as if it came from a local run.
-type catalogRank struct {
-	local, speed                     float64
-	sameHardware, ready, comfortable bool
-}
-
-func (a catalogRank) beats(b catalogRank, fast bool) bool {
-	if fast && a.speed != b.speed {
-		return a.speed > b.speed
-	}
-	if (a.local > 0) != (b.local > 0) {
-		return a.local > 0
-	}
-	if a.sameHardware != b.sameHardware {
-		return a.sameHardware
-	}
-	if a.comfortable != b.comfortable {
-		return a.comfortable
-	}
-	if a.ready != b.ready {
-		return a.ready
-	}
-	return false
-}
-
-func (s *viewState) filteredRecommendation(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState) int {
-	best := -1
-	var rank catalogRank
-	hw := st.snapshots[pick(s.remoteView(), s.activeNodeID(), "local")].Hardware
-	for i, fam := range families {
-		v := fam.BestVariant
-		plan := s.catalogLaunchFor(fam, v)
-		if !plan.canRecommend() || (st.engineName != "" && !plan.ready) {
+// Project every variant before ranking. Only the returned slices belong to the
+// current view. A service starting or stopping must not change the cached data.
+func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compatible, excluded []inferyard.ModelCatalogFamily) {
+	engines := s.catalogFilterEngines(st)
+	var candidates []inferyard.ModelCatalogFamily
+	for _, fam := range families {
+		projected, ok := catalogFamilyForEngine(fam, st.engineFilter, engines)
+		if !ok {
 			continue
 		}
-		r := catalogRank{ready: plan.canLaunch(), comfortable: plan.fit.Level != "tight" && plan.fit.Level != "hybrid"}
-		if ev := v.Evidence; ev != nil {
-			r.sameHardware = hw.GPULabel != "" && strings.EqualFold(ev.HardwareLabel, hw.GPULabel)
-			r.speed = variantSpeedTPS(v)
+		projected.Variants = s.liveCatalogVariants(projected, st)
+		if len(projected.Variants) == 0 {
+			continue
 		}
-		if r.ready {
-			r.local = s.catalogLocalSpeed(plan)
-			r.speed = cmp.Or(r.local, r.speed)
+		projected.BestVariant = projected.Variants[0]
+		if query != "" && !familyMatchesQuery(projected, query, locale) {
+			continue
 		}
-		if best < 0 || r.beats(rank, st.intentFilter == "fast") {
-			best, rank = i, r
+		candidates = append(candidates, projected)
+	}
+	for _, fam := range catalog.RankModels(candidates, st.intentFilter) {
+		if fam.BestVariant.Fit.Level == catalog.FitIncompatible {
+			excluded = append(excluded, fam)
+		} else {
+			compatible = append(compatible, fam)
 		}
 	}
-	return best
+	return compatible, excluded
 }
 
-// Narrow the cached spotlight for the current launch budget, without editing
-// the catalog snapshot. A running service can consume memory after discovery.
-func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
-	if snap.Spotlight.Primary == nil {
-		return snap
+func (s *viewState) liveCatalogVariants(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState) []inferyard.ModelCatalogVariant {
+	variants := fam.Variants
+	if len(variants) == 0 && fam.BestVariant.ID != "" {
+		variants = []inferyard.ModelCatalogVariant{fam.BestVariant}
 	}
-	primary := *snap.Spotlight.Primary
-	sides := snap.Spotlight.SidePicks
-	snap.Spotlight = inferyard.ModelCatalogSpotlight{}
-	seen := map[string]bool{}
-	try := func(pick inferyard.ModelCatalogSpotlightPick) {
-		if seen[pick.FamilyID] {
-			return
+	fam.Variants = make([]inferyard.ModelCatalogVariant, 0, len(variants))
+	for _, v := range variants {
+		if st.intentFilter == "long_context" {
+			v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext)
 		}
-		seen[pick.FamilyID] = true
-		fam, ok := findCatalogFamily(snap.Families, pick.FamilyID)
-		if !ok || !s.catalogLaunchFor(fam, fam.BestVariant).canRecommend() {
-			return
-		}
-		if snap.Spotlight.Primary == nil {
-			pick.Role = "primary"
-			snap.Spotlight.Primary = &pick
-			return
-		}
-		snap.Spotlight.SidePicks = append(snap.Spotlight.SidePicks, pick)
-	}
-	try(primary)
-	for _, p := range sides {
-		try(p)
-	}
-	if snap.Spotlight.Primary == nil {
-		for _, fam := range snap.Families {
-			if fam.CurationTier != "verified" || fam.BestVariant.Fit.Level == "incompatible" {
-				continue
-			}
-			try(inferyard.ModelCatalogSpotlightPick{FamilyID: fam.ID, ArtifactID: fam.BestVariant.ID})
-			if snap.Spotlight.Primary != nil {
-				break
-			}
-		}
-	}
-	return snap
-}
-
-// Filter private result slices only. The cached catalog's hardware ratings stay intact.
-func (s *viewState) checkLaunchBudgets(candidates, excluded []inferyard.ModelCatalogFamily) ([]inferyard.ModelCatalogFamily, []inferyard.ModelCatalogFamily) {
-	keep := candidates[:0]
-	for _, fam := range candidates {
-		plan := s.catalogLaunchFor(fam, fam.BestVariant)
+		plan := s.catalogLaunchFor(fam, v)
 		if plan.missingSource {
 			continue
 		}
-		if plan.fit.Level == "incompatible" {
-			fam.BestVariant.Fit = plan.fit
-			excluded = append(excluded, fam)
-		} else {
-			keep = append(keep, fam)
+		if st.intentFilter == "long_context" && plan.opt.RecommendedContext < catalog.LongContext {
+			continue
+		}
+		v = plan.variant
+		v.Fit, v.Ready = plan.fit, plan.canLaunch()
+		if !v.MatchesFilters(fam.Intents, fam.MaxContext, st.intentFilter, st.curationFilter) {
+			continue
+		}
+		fam.Variants = append(fam.Variants, v)
+	}
+	return fam.Variants
+}
+
+func (s *viewState) filteredRecommendation(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState) int {
+	for i, fam := range families {
+		if st.engineName == "" || s.catalogLaunchFor(fam, fam.BestVariant).ready {
+			return i
 		}
 	}
-	return keep, excluded
+	return -1
+}
+
+func defaultCatalogFilter() *modelCatalogUIState {
+	return &modelCatalogUIState{engineFilter: "all", intentFilter: "all", curationFilter: "all"}
+}
+
+func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
+	snap.Families, _ = s.filterCatalogFamilies(snap.Families, defaultCatalogFilter(), "", "")
+	snap.Spotlight = catalog.BuildSpotlight(snap.Families)
+	return snap
+}
+
+// Resolve badges once for the entire engine list, including the alternatives.
+func (s *viewState) recommendedEngineFamilies() map[string]bool {
+	ids := map[string]bool{}
+	raw := s.activeDevice().Snapshot
+	snap := s.modelCatalogSnapshotFor(s.activeNodeID(), raw)
+	if snap.Hardware.RAMTotalBytes == 0 && snap.Hardware.VRAMBytes == 0 {
+		if rec, ok := core.ParseStarterRecommendation(raw); ok {
+			for _, opt := range starterOptions(rec) {
+				ids[opt.Engine] = true
+			}
+		}
+		return ids
+	}
+	live := s.launchableSpotlight(snap)
+	add := func(p inferyard.ModelCatalogSpotlightPick) {
+		if fam, ok := findCatalogFamily(live.Families, p.FamilyID); ok {
+			ids[core.CatalogVariantEngineFamily(fam.BestVariant)] = true
+		}
+	}
+	if p := live.Spotlight.Primary; p != nil {
+		add(*p)
+	}
+	for _, p := range live.Spotlight.SidePicks {
+		add(p)
+	}
+	return ids
 }

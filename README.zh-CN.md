@@ -26,8 +26,8 @@
 - **完整保留原始证据。** 逐题答案、执行元数据与资源采样均落盘封存，服务关闭后依然可以离线复核，并投影出供 Studio 展示的 `studio.json` 报告。
 - **原生桌面工作台。** [InferYard Studio](studio/README.md) 基于纯 Go 与 MyGo 构建原生桌面界面，涵盖以下能力：
   - **多语言界面与桌面体验：** 内置英文与简体中文（支持跟随系统与免重启即时切换）、浅色 / 深色 / 跟随系统主题、5 套强调色与 5 档字号、带状态提示的系统托盘（支持快捷管理与最小化到托盘）、可配置的默认模型下载源（ModelScope / Hugging Face）与 HTTP(S) 下载代理，以及自动检查 GitHub Releases 更新与 SHA-256 校验自更新。
-  - **硬件感知下载与资产管理：** 基于真机实测数据的硬件分档首装推荐（覆盖 Apple Silicon、NVIDIA CUDA、AMD ROCm 与 CPU / CPU+GPU 混合运行，展示实测 `zh-core` 得分、解码速度 / 输出吞吐与推荐参数，支持 `mlx-lm`、`oMLX`、`vllm-metal`、`llama.cpp`、`NInfer` 与 `PolyStrata`）、一键引擎安装升级、统一区分「受管」与「已关联」并支持安全卸载、Hugging Face / ModelScope 镜像、自定义 URL 解析（`model resolve`）、多分片 GGUF / `.ninfer` 容器 / `PolyStrata 模型包` / 目录模型与多根目录管理。
-  - **测评编排与实时监控：** 进程内直接运行纯 Go 测评核心（启动 Studio 与执行测评零 Python / `uv` 依赖），支持常规测评题集、「长上下文速度」（64K / 128K / 256K）与「最佳配置」（「选组合」与「调参数」，含速度下限 + 质量优先推荐、开跑前兼容性与内存过滤、中断继续、「硬件已变化」标记、「优选批次」直达与一键存为预设）、实时「资源曲线」、应用内与系统通知以及可检索报告浏览。
+  - **硬件感知下载与资产管理：** 按硬件条件提供首装推荐（覆盖 Apple Silicon、NVIDIA CUDA、AMD ROCm、纯 CPU 及 CPU 与 GPU 混合运行，展示推荐参数，有开启思考的实测记录时显示 `zh-core` 得分与速度，支持 `mlx-lm`、`oMLX`、`vllm-metal`、`llama.cpp`、`NInfer` 与 `PolyStrata`）、一键引擎安装升级、统一区分「受管」与「已关联」并支持安全卸载、Hugging Face / ModelScope 镜像、自定义 URL 解析（`model resolve`）、多分片 GGUF / `.ninfer` 容器 / `PolyStrata 模型包` / 目录模型与多根目录管理。
+  - **测评编排与实时监控：** 进程内直接运行纯 Go 测评核心（启动 Studio 与执行测评零 Python / `uv` 依赖），支持常规测评题集、「长上下文速度」（64K / 128K / 256K）与「最佳配置」（「选组合」与「调参数」，开启思考后按速度下限和答题质量推荐配置，支持开跑前兼容性与内存过滤、中断继续、「硬件已变化」标记、「优选批次」直达与一键存为预设）、实时「资源曲线」、应用内与系统通知以及可检索报告浏览。
   - **多机远端管理、双工作区与本地映射端口：** 通过局域网免 IP 配对（`inferyardd node join <配对码>`，内置 Ed25519 mTLS 1.3 Hub）或单行初始化命令接入 Windows / Linux / macOS 远端机器，支持在线延迟探测、离线快照、用户态自启与远端代理服务（`inferyardd`）一键升级。本机与远端共享「推理」（总览 / 对话 / 服务 / 模型 / 引擎，支持按机设置下载目录与 `127.0.0.1:1800x/v1` 本地映射端口）⇄「测评」（测评 / 报告，支持 v3 `studio.json` 自动同步、跨机对比与 2× Retina PNG 测评图导出）双工作区。
   - **内置本地 MCP 服务与 stdio 桥接：** 本机 `127.0.0.1` Streamable HTTP MCP 服务（附 `0600` `mcp-endpoint.json` 与单次启动随机 Bearer 凭据）及 `inferyard-studio mcp` stdio 桥接，共享运行中的 `core.Service` 实例，破坏性操作须显式 `confirm: true`；详见 [Studio 本地 MCP 服务说明](studio/README.md#local-mcp-server)。
 - **独立纯 Go CLI（`inferyard`）与远端代理服务（`inferyardd`）。** 面向 5 个目标平台（`darwin-arm64`、`darwin-amd64`、`linux-amd64`、`linux-arm64`、`windows-amd64.exe`）提供静态编译单文件二进制与 `SHA256SUMS` 校验，零 Python / `uv` 依赖，在终端直接完成设备检查、主机测评锁、冻结执行、原始证据封存、离线核验、矩阵测评与 `studio.json` 报告生成。
@@ -37,6 +37,8 @@
 ### 桌面测评（InferYard Studio）
 
 打开「模型 → 推荐」，查看当前机器的推荐组合、预计内存占用和下一步操作。在「已安装」中，点击「比较引擎」查看本机测速或切换引擎，再确认启动。在「引擎」页面，点击引擎组或具体版本旁的「支持的模型」，即可查看该引擎的推荐模型并搜索兼容的下载项。
+
+InferYard 会先检查各个模型版本和引擎能否在当前内存预算内启动。**推荐只采用明确开启思考的实测成绩。** 没有对应成绩时，模型标为「待测」，仍可按硬件条件推荐。默认优先选答对至少一半题目、速度达到 20 tok/s 的组合。与达标组合中的最高分相差两题以内时，先比较相同条件下的速度，速度相同时选内存占用更小的组合。详见[推荐规则](studio/README.md#match-models-and-engines)。
 
 从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后，由于当前安装包未签名，首次启动前需在终端执行以下命令清除隔离属性：
 

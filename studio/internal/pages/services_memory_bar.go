@@ -1,30 +1,21 @@
 package pages
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 )
 
 const uiBytesPerGiB = 1024.0 * 1024.0 * 1024.0
 
-type uiHardwareMemoryInfo struct {
-	TotalGB         float64
-	CapGB           float64
-	SnapshotFreeGB  float64
-	HasSnapshotFree bool
-	Unified         bool
-	UsingHostPool   bool
-	Known           bool
-}
+type uiHardwareMemoryInfo = catalog.MemoryPool
 
 type uiHardwareMemoryCache struct {
 	valid      bool
@@ -67,70 +58,8 @@ func uiServiceReflectedInSnapshot(startedAt string, capturedAt *string) bool {
 	return okCap && okStart && !startTime.After(capTime)
 }
 
-func parseUIHardwareMemory(raw []byte) (hostInfo, discreteInfo uiHardwareMemoryInfo) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return uiHardwareMemoryInfo{}, uiHardwareMemoryInfo{}
-	}
-	var doc struct {
-		Hardware struct {
-			AppleSilicon         bool   `json:"apple_silicon"`
-			MemoryTotalBytes     *int64 `json:"memory_total_bytes"`
-			MemoryAvailableBytes *int64 `json:"memory_available_bytes"`
-			GPU                  struct {
-				Devices []struct {
-					MemoryKind       string `json:"memory_kind"`
-					MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-					MemoryFreeBytes  *int64 `json:"memory_free_bytes"`
-				} `json:"devices"`
-			} `json:"gpu"`
-		} `json:"hardware"`
-	}
-	if json.Unmarshal(trimmed, &doc) != nil {
-		return uiHardwareMemoryInfo{}, uiHardwareMemoryInfo{}
-	}
-	var discreteVRAM, discreteFree int64
-	hasDiscreteFree := false
-	if !doc.Hardware.AppleSilicon {
-		for _, dev := range doc.Hardware.GPU.Devices {
-			if dev.MemoryKind == "shared_host" {
-				continue
-			}
-			if dev.MemoryTotalBytes != nil && *dev.MemoryTotalBytes > 0 {
-				discreteVRAM += *dev.MemoryTotalBytes
-			}
-			if dev.MemoryFreeBytes != nil && *dev.MemoryFreeBytes >= 0 {
-				discreteFree += *dev.MemoryFreeBytes
-				hasDiscreteFree = true
-			}
-		}
-	}
-	makePool := func(totalGB, capRatio, snapFreeGB float64, hasFree, unified, hostPool bool) uiHardwareMemoryInfo {
-		return uiHardwareMemoryInfo{
-			TotalGB: roundUIMemoryGB(totalGB), CapGB: roundUIMemoryGB(totalGB * capRatio),
-			SnapshotFreeGB: roundUIMemoryGB(snapFreeGB), HasSnapshotFree: hasFree,
-			Unified: unified, UsingHostPool: hostPool, Known: true,
-		}
-	}
-	hasDiscreteGPU := !doc.Hardware.AppleSilicon && discreteVRAM > 0
-	if doc.Hardware.MemoryTotalBytes != nil && *doc.Hardware.MemoryTotalBytes > 0 {
-		hasHostFree := doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes >= 0
-		var snapFree float64
-		if hasHostFree {
-			snapFree = float64(*doc.Hardware.MemoryAvailableBytes) / uiBytesPerGiB
-		}
-		hostInfo = makePool(float64(*doc.Hardware.MemoryTotalBytes)/uiBytesPerGiB, 0.75, snapFree, hasHostFree, !hasDiscreteGPU, true)
-	} else if doc.Hardware.MemoryAvailableBytes != nil && *doc.Hardware.MemoryAvailableBytes > 0 {
-		avail := float64(*doc.Hardware.MemoryAvailableBytes) / uiBytesPerGiB
-		hostInfo = makePool(avail, 1.0, avail, true, !hasDiscreteGPU, true)
-	}
-	if hasDiscreteGPU {
-		snapFree := pick(hasDiscreteFree, float64(discreteFree)/uiBytesPerGiB, 0.0)
-		discreteInfo = makePool(float64(discreteVRAM)/uiBytesPerGiB, 0.90, snapFree, hasDiscreteFree, false, false)
-	} else {
-		discreteInfo = hostInfo
-	}
-	return hostInfo, discreteInfo
+func parseUIHardwareMemory(raw []byte) (uiHardwareMemoryInfo, uiHardwareMemoryInfo) {
+	return catalog.LaunchMemoryPools(raw)
 }
 
 func (s *viewState) localHardwareMemoryBudget(forceHostMemory bool) uiHardwareMemoryInfo {

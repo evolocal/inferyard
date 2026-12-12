@@ -44,13 +44,15 @@ func (lt LocalizedText) ForLocale(locale string) string {
 
 // HardwareProfile is the normalized hardware snapshot consumed by fit evaluation.
 type HardwareProfile struct {
-	Platform          string `json:"platform"`
-	Backend           string `json:"backend"`
-	RAMTotalBytes     int64  `json:"ram_total_bytes"`
-	RAMAvailableBytes *int64 `json:"ram_available_bytes"`
-	VRAMBytes         int64  `json:"vram_bytes"`
-	DiskFreeBytes     *int64 `json:"disk_free_bytes"`
-	GPULabel          string `json:"gpu_label"`
+	cpuLabel           string
+	Platform           string `json:"platform"`
+	Backend            string `json:"backend"`
+	RAMTotalBytes      int64  `json:"ram_total_bytes"`
+	RAMAvailableBytes  *int64 `json:"ram_available_bytes"`
+	VRAMBytes          int64  `json:"vram_bytes"`
+	VRAMAvailableBytes *int64 `json:"vram_available_bytes,omitempty"`
+	DiskFreeBytes      *int64 `json:"disk_free_bytes"`
+	GPULabel           string `json:"gpu_label"`
 }
 
 // RawCatalog mirrors models/catalog.json.
@@ -183,6 +185,8 @@ type RawEvidence struct {
 	BundleVersion   string   `json:"bundle_version,omitempty"`
 	ScorerVersion   string   `json:"scorer_version,omitempty"`
 	Passed          *int     `json:"passed"`
+	CodingPassed    *int     `json:"coding_passed,omitempty"`
+	CodingTotal     *int     `json:"coding_total,omitempty"`
 	Total           *int     `json:"total"`
 	PassRate        *float64 `json:"pass_rate"`
 	SpeedTPS        *float64 `json:"speed_tps"`
@@ -213,6 +217,14 @@ type FitResult struct {
 
 // RecommendedVariant is one evaluated artifact variant in a recommendation snapshot.
 type RecommendedVariant struct {
+	// Live ranking data stays out of the CLI payload.
+	Ready          bool `json:"-"`
+	profileFit     *FitResult
+	profileContext int64
+	measurements   []RawEvidence
+	device         string
+	ReferenceOnly  bool `json:"reference_only,omitempty"`
+
 	ID                 string         `json:"id"`
 	Title              LocalizedText  `json:"title"`
 	Summary            LocalizedText  `json:"summary"`

@@ -26,8 +26,9 @@ func TestModelCatalogEngineFilterUsesMatchedVariant(t *testing.T) {
 		Variants:    []inferyard.ModelCatalogVariant{llamaVar, mlxVar},
 	}
 
+	s := newRegistryState("models", nil, nil)
 	st := &modelCatalogUIState{curationFilter: "all", intentFilter: "all", engineFilter: "mlx-lm", onlyCompatible: true}
-	compat, incompat := filterCatalogFamilies([]inferyard.ModelCatalogFamily{fam}, st, "", "en")
+	compat, incompat := s.filterCatalogFamilies([]inferyard.ModelCatalogFamily{fam}, st, "", "en")
 	if len(compat) != 0 {
 		t.Fatalf("expected incompatible mlx-lm variant excluded from compat, got %+v", compat)
 	}

@@ -22,8 +22,8 @@ func TestReportsPageBatchActionsFilteringAndDetailNavigation(t *testing.T) {
 		Passed: passed, Valid: valid, QualityComplete: ptr(true),
 		DecodeTokensPerSecond: &decode, OutputTokensPerSecond: &tps, PeakMemoryBytes: &peak,
 	}
-	recSummary := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
-	rec.Recommendation = &recSummary
+	rec.ReasoningMode = core.ReasoningModeOn
+	rec.Recommendation = rec.EffectiveRecommendation()
 
 	remoteRec := rec
 	remoteRec.ID, remoteRec.NodeID, remoteRec.Items = "remotesweep001", "node-win", []core.SweepItem{rec.Items[0]}

@@ -52,7 +52,7 @@ func sweepItemStatusLabelFor(c *ui.Context, status string) string {
 }
 
 func sweepIsRecommendedItem(rec core.SweepRecord, index int) bool {
-	return rec.Recommendation != nil && rec.Recommendation.Index != nil && *rec.Recommendation.Index == index
+	return rec.CanRecommend() && rec.Recommendation != nil && rec.Recommendation.Index != nil && *rec.Recommendation.Index == index
 }
 
 func sweepBelowFloor(rec core.SweepRecord, it core.SweepItem) bool {
@@ -246,6 +246,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	}
 
 	showContinueConfirm := r.continueConfirmID == rec.ID && r.continuingID != rec.ID && len(r.continueConfirmServices) > 0
+	rec.Recommendation = rec.EffectiveRecommendation()
 	hasRecommend := rec.Recommendation != nil
 	if hasRecommend && rec.Recommendation.Index != nil {
 		_, hasRecommend = rec.ItemByIndex(*rec.Recommendation.Index)

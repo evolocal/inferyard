@@ -1,7 +1,7 @@
 package platforms
 
 import (
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -38,192 +38,37 @@ func platformSupportsBackend(platformsVal any, system, backend string) (hasPlatf
 	}
 }
 
-func selectBenchmark(model map[string]any, backend string) map[string]any {
-	if byBackend := asMap(model["benchmarks_by_backend"]); byBackend != nil && backend != "" {
-		return asMap(byBackend[backend])
+func supportsNinfer(dev map[string]any) bool {
+	if dev["vendor"] != nil && !strings.EqualFold(asString(dev["vendor"]), "nvidia") {
+		return false
 	}
-	if backend == "cpu" {
-		return asMap(model["cpu_benchmark"])
+	if capVer := parseVersion(dev["compute_capability"], 3); capVer != nil {
+		return len(capVer) >= 2 && compareVersionTuple(capVer[:2], MinNVIDIACompute) >= 0
 	}
-	if bb := asStringSlice(model["benchmark_backends"]); bb != nil && !stringSliceContains(bb, backend) {
-		return nil
-	}
-	return asMap(model["benchmark"])
+	name := strings.ToLower(asString(dev["name"]))
+	return slices.ContainsFunc(ninferNameTags, func(tag string) bool { return strings.Contains(name, tag) })
 }
 
-func attachOptionalEvidence(dst, model map[string]any, backend string) {
-	if bench := selectBenchmark(model, backend); bench != nil {
-		dst["benchmark"] = cloneMap(bench)
-	}
-	var rawArgs []string
-	if backend == "cpu" {
-		rawArgs = asStringSlice(model["cpu_recommended_args"])
-	} else {
-		ab := asStringSlice(model["recommended_args_backends"])
-		if ab == nil || stringSliceContains(ab, backend) {
-			rawArgs = asStringSlice(model["recommended_args"])
-		}
-	}
-	if len(rawArgs) > 0 {
-		dst["recommended_args"] = append([]string(nil), rawArgs...)
-	}
-}
-
-func evaluateCatalogModels(
-	models []map[string]any,
-	system string,
-	backend string,
-	ramCapacity int64,
-	diskFree int64,
-	ramAvailable *int64,
-	vram *int64,
-	engineOverride string,
-	familyOverride string,
-	checkPlatforms bool,
-	checkVRAM bool,
-) ([]map[string]any, []string) {
-	fitting := []map[string]any{}
-	reasons := []string{}
-	for _, model := range models {
-		if checkPlatforms {
-			if hasPlat, ok := platformSupportsBackend(model["platforms"], system, backend); hasPlat && !ok {
-				continue
-			}
-		}
-		var minVRAM int64
-		hasMinVRAM := false
-		if checkVRAM {
-			if mv, ok := strictInt(model["min_vram_bytes"]); ok && mv > 0 {
-				minVRAM = mv
-				hasMinVRAM = true
-			}
-		}
-		if hasMinVRAM && (vram == nil || *vram < max(int64(0), minVRAM-vramTierTolerance)) {
-			reasons = append(reasons, "insufficient_vram")
-			continue
-		}
-		if checkVRAM {
-			if maxVRAM, ok := strictInt(model["max_vram_bytes"]); ok && maxVRAM > 0 && vram != nil && *vram > maxVRAM {
-				continue
-			}
-		}
-		minRAM := asInt64Default(model["min_ram_bytes"], 0)
-		if ramCapacity < minRAM {
-			reasons = append(reasons, "insufficient_ram")
-			continue
-		}
-		minDisk := asInt64Default(model["min_disk_bytes"], 0)
-		if diskFree < minDisk {
-			reasons = append(reasons, "insufficient_disk")
-			continue
-		}
-		fitLevel := FallbackFitLevel(ramCapacity, ramAvailable, minRAM, diskFree, minDisk)
-		if hasMinVRAM && vram != nil && *vram < minVRAM+vramTierTolerance {
-			fitLevel = "tight"
-		}
-		engine := engineOverride
-		if engine == "" {
-			engine = asString(model["engine"])
-		}
-		family := familyOverride
-		if family == "" {
-			family = engine
-		}
-		item := map[string]any{
-			"engine":                   engine,
-			"backend":                  backend,
-			"model_id":                 model["id"],
-			"model_title":              model["title"],
-			"family":                   family,
-			"size":                     nil,
-			"engine_core":              nil,
-			"model_format":             model["model_format"],
-			"fit_level":                fitLevel,
-			"recommended_context":      asInt64Default(model["recommended_context"], 8192),
-			"estimated_download_bytes": asInt64Default(model["download_bytes"], 0),
-			"estimated_ram_bytes":      minRAM,
-			"quality_rank":             asInt64Default(model["quality_rank"], 0),
-		}
-		attachOptionalEvidence(item, model, backend)
-		fitting = append(fitting, item)
-	}
-	sort.SliceStable(fitting, func(i, j int) bool {
-		return asInt64Default(fitting[i]["quality_rank"], 0) > asInt64Default(fitting[j]["quality_rank"], 0)
-	})
-	return fitting, dedupeStrings(reasons)
-}
-
-func evaluateMLXModels(
-	hardware map[string]any,
-	cat map[string]any,
-	ramCapacity int64,
-	diskFree int64,
-	ramAvailable *int64,
-) ([]map[string]any, []string, map[string]any) {
-	mlxGPU := AppleMetalGPUSummary(hardware)
-	osVer := parseVersion(hardware["os_version"], 3)
-	if mlxGPU == nil || osVer == nil || compareVersionTuple(osVer, MinMacOSMetal) < 0 {
-		return nil, nil, nil
-	}
-	fitting, reasons := evaluateCatalogModels(
-		asMapSlice(cat["mlx_models"]), asString(hardware["platform"]), "metal",
-		ramCapacity, diskFree, ramAvailable, nil, "", "", false, false,
-	)
-	return fitting, reasons, mlxGPU
-}
-
-func evaluateNinferModels(
-	hardware map[string]any,
-	cat map[string]any,
-	ramCapacity int64,
-	diskFree int64,
-	ramAvailable *int64,
-) ([]map[string]any, []string, map[string]any) {
+func ninferGPU(hardware map[string]any) map[string]any {
 	if asString(hardware["platform"]) != "Windows" {
-		return nil, nil, nil
+		return nil
 	}
 	var bestDev map[string]any
 	var bestVRAM int64
 	for _, dev := range asMapSlice(asMap(hardware["gpu"])["devices"]) {
-		v := dev["vendor"]
-		if v != nil && asString(v) != "nvidia" {
+		if !supportsNinfer(dev) {
 			continue
 		}
-		vram, ok := validBytes(dev["memory_total_bytes"])
-		if !ok || vram == 0 {
-			continue
-		}
-		capVer := parseVersion(dev["compute_capability"], 3)
-		if capVer != nil && (len(capVer) < 2 || compareVersionTuple(capVer[:2], MinNVIDIACompute) < 0) {
-			continue
-		}
-		if capVer == nil {
-			low := strings.ToLower(asString(dev["name"]))
-			matched := false
-			for _, tag := range ninferNameTags {
-				if strings.Contains(low, tag) {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
+		vram, _ := validBytes(dev["memory_total_bytes"])
 		if vram > bestVRAM {
 			bestVRAM = vram
 			bestDev = dev
 		}
 	}
 	if bestDev == nil {
-		return nil, nil, nil
+		return nil
 	}
-	v := bestVRAM
-	fitting, reasons := evaluateCatalogModels(
-		asMapSlice(cat["ninfer_models"]), "Windows", "cuda",
-		ramCapacity, diskFree, ramAvailable, &v, "ninfer", "ninfer", false, true,
-	)
-	return fitting, reasons, NVIDIAGPUSummary(bestDev, &v)
+	return NVIDIAGPUSummary(bestDev, &bestVRAM)
 }
 
 func effectiveDisk(hardware map[string]any) (*int64, []string) {
@@ -268,51 +113,4 @@ func estimatedRAMBytes(model map[string]any, backend string, vramBytes *int64) i
 		return asInt64Default(model["ram_needed_bytes"], 0)
 	}
 	return int64(polyRAMNeedGB(model, vramBytes) * 1e9)
-}
-
-func recommendedContext(backend string, capacityBytes *int64) int64 {
-	var capBytes int64
-	if capacityBytes != nil {
-		capBytes = *capacityBytes
-	}
-	if backend == "metal" {
-		if capBytes < 96*GIB {
-			return 32768
-		}
-		return 65536
-	}
-	if capBytes < 14*GIB-vramTierTolerance {
-		return 32768
-	}
-	if capBytes < 20*GIB-vramTierTolerance {
-		return 65536
-	}
-	return 131072
-}
-
-func fallbackAccelerator(hardware map[string]any) (string, map[string]any) {
-	if metalGPU := AppleMetalGPUSummary(hardware); metalGPU != nil {
-		return "metal", metalGPU
-	}
-	var bestDev map[string]any
-	var bestVRAM int64
-	for _, d := range asMapSlice(asMap(hardware["gpu"])["devices"]) {
-		v := d["vendor"]
-		if v != nil && asString(v) != "nvidia" {
-			continue
-		}
-		vram, ok := validBytes(d["memory_total_bytes"])
-		if !ok || vram == 0 {
-			continue
-		}
-		if bestDev == nil || vram > bestVRAM {
-			bestDev = d
-			bestVRAM = vram
-		}
-	}
-	if bestDev != nil {
-		v := bestVRAM
-		return "cuda", NVIDIAGPUSummary(bestDev, &v)
-	}
-	return "cpu", nil
 }

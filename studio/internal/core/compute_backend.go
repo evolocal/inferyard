@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -347,13 +348,7 @@ func compatibleStrataServerEngine(model ModelAsset, family string) bool {
 }
 
 func compatibleDirectoryEngine(model ModelAsset, eng EngineAsset) bool {
-	if model.Format != "directory" {
-		return false
-	}
-	if eng.Family == "mlx-lm" || eng.Family == "omlx" {
-		return model.QuantFormat != "hf_quant" && model.QuantFormat != "pytorch_bin"
-	}
-	return model.QuantFormat != "mlx" || engineUsesMetalBackend(eng)
+	return model.Format == "directory" && catalog.DirectoryEngineCompatible(model.QuantFormat, eng.Family, engineUsesMetalBackend(eng))
 }
 
 func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {

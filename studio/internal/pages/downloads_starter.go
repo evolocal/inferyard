@@ -130,7 +130,11 @@ func starterBenchmarkSpeedText(b *core.StarterBenchmark) (labelKey, value string
 	if b == nil || b.SpeedTPS <= 0 {
 		return "", ""
 	}
-	return pick(b.SpeedMetric == "decode_tps", "common.metric.decode_speed", "common.metric.output_throughput"), fmt.Sprintf("%.1f tok/s", b.SpeedTPS)
+	key := pick(b.SpeedMetric == "decode_tps", "common.metric.decode_speed", "common.metric.output_throughput")
+	if b.ReferenceOnly {
+		key = "models.catalog.metric.reference_speed"
+	}
+	return key, fmt.Sprintf("%.1f tok/s", b.SpeedTPS)
 }
 
 func starterFitState(fitLevel string) stateKind {

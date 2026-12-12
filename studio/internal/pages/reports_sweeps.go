@@ -77,17 +77,6 @@ func (s *viewState) openNewSweepBenchmark() {
 	w.selected, w.sweep, w.typeTab, w.typeTabSeen = false, true, 2, 2
 }
 
-func sweepEffectiveRecommendation(rec core.SweepRecord) *core.SweepRecommendation {
-	if rec.Recommendation != nil {
-		return rec.Recommendation
-	}
-	if rec.State == core.SweepStateCompleted && len(rec.Items) > 0 {
-		r := core.RecommendSweep(rec.Items, rec.SpeedFloorTPS)
-		return &r
-	}
-	return nil
-}
-
 func (s *viewState) sweepsReportsTabView(c *ui.Context) {
 	t := tokens(c)
 	if s.sweepsError != nil {
@@ -236,7 +225,7 @@ func (s *viewState) renderReportSweepCardActions(c *ui.Context, rec core.SweepRe
 
 func (s *viewState) renderReportSweepCardFooter(c *ui.Context, rec core.SweepRecord, finished, total, active int) {
 	t := tokens(c)
-	rc := sweepEffectiveRecommendation(rec)
+	rc := rec.EffectiveRecommendation()
 	showProgress := rec.State == core.SweepStateRunning && total > 0
 	collapseReveal(c, "reports-sweep-footer-"+rec.ID, showProgress || rc != nil, 0, func() {
 		ui.Column(c).FillWidth().MinWidth(0).MinHeight(40).Justify(ui.Center).Transition(sizeHeightTransition(c)).Children(func() {

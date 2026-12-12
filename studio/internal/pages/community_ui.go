@@ -449,7 +449,6 @@ func renderCommunityAggregateRow(c *ui.Context, row community.AggregateEntry) {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			ui.Text(c, row.HardwareClass).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 			smBadge(c, row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
-			smBadge(c, trf(c, "models.catalog.community.reasoning_tag", "mode", row.ReasoningMode), stateNeutral, badgeOutline)
 			ui.Box(c).Grow(1)
 			ui.Text(c, speedText+rateText).FontSize(t.Type.ShellDetail).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})

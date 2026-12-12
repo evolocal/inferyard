@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"inferyard/internal/catalog"
 	"log"
 	"math"
 	"slices"
@@ -11,7 +12,7 @@ import (
 )
 
 const (
-	SweepDefaultSpeedFloorTPS = 20
+	SweepDefaultSpeedFloorTPS = catalog.DefaultSpeedFloorTPS
 	sweepParamRound           = 2
 	sweepStopTimeout          = 60 * time.Second
 	sweepHardwareTimeout      = 2 * time.Minute
@@ -366,12 +367,15 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 
 func completeSweep(rec *SweepRecord) {
 	rec.State = SweepStateCompleted
-	r := RecommendSweep(rec.Items, rec.SpeedFloorTPS)
-	rec.Recommendation = &r
+	rec.Recommendation = rec.EffectiveRecommendation()
+}
+
+func (rec SweepRecord) awaitingPromotion() bool {
+	return rec.IsCombo() && rec.CanRecommend() && rec.Combo.PromotedAt == ""
 }
 
 func hasOpenSweepItems(rec *SweepRecord) bool {
-	if rec.IsCombo() && rec.Combo.PromotedAt == "" {
+	if rec.awaitingPromotion() {
 		return true
 	}
 	for _, it := range rec.Items {
@@ -403,7 +407,7 @@ func sameStartRequest(a, b StandaloneStartRequest) bool {
 }
 
 func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
-	if !rec.IsCombo() || rec.Combo.PromotedAt != "" {
+	if !rec.awaitingPromotion() {
 		return false
 	}
 	c := rec.Combo

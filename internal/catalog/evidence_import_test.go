@@ -172,6 +172,9 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 	if len(smolEntries) != 1 || !reflect.DeepEqual(smolEntries[0]["backends"], []any{"hip"}) || asString(smolEntries[0]["scorer_version"]) != "phase2.v3" {
 		t.Fatalf("unexpected smollm evidence entries: %#v", smolEntries)
 	}
+	if smolEntries[0]["reasoning_mode"] != "off" || qwenEntries[0]["reasoning_mode"] != "on" {
+		t.Error("actual run settings should take priority over the plan")
+	}
 	assertReportMetrics(t, smolEntries[0], map[string]string{
 		"peak_gpu_mem_bytes": "", "decode_tps": "210.2", "output_tps": "",
 		"latency_p50_ms": "", "latency_p95_ms": "", "context_size": "",
@@ -182,7 +185,7 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 		t.Fatalf("VerifyModelsDir after import failed: err=%v errors=%v", err, ver.Errors)
 	}
 
-	// Upsert same (engine, backends, suite) replaces in-place; different backend appends.
+	// Replace the matching run and keep independent records for each backend and reasoning mode.
 	writeTestJSON(t, summaryPath, map[string]any{
 		"run_id": "cross-machine-02", "node": "Mac Studio", "suite": "zh-core",
 		"trials": []any{
@@ -194,6 +197,10 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 				"model": "model-qwen3-4b-q4km", "engine_family": "llama-cpp", "backend": "metal",
 				"status": "done", "passed": 98, "total": 120, "decode_tps": 72.0,
 			},
+			map[string]any{
+				"model": "model-qwen3-4b-q4km", "engine_family": "llama-cpp", "backend": "cuda", "reasoning_mode": "off",
+				"status": "done", "passed": 120, "total": 120, "decode_tps": 192.0,
+			},
 		},
 	})
 	if _, err := ImportEvidence(summaryPath, ImportEvidenceOptions{ModelsDir: goModels, Now: fixedNow}); err != nil {
@@ -201,8 +208,8 @@ func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 	}
 	updatedDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", "model-qwen3-4b-q4km.json"))
 	entries := mapSlice(updatedDoc["entries"])
-	if len(entries) != 2 {
-		t.Fatalf("expected 2 entries after upsert+append, got %d", len(entries))
+	if len(entries) != 3 || entries[0]["reasoning_mode"] != "on" || entries[2]["reasoning_mode"] != "off" {
+		t.Fatalf("expected the on and off runs to coexist: %+v", entries)
 	}
 	if p := optInt64(entries[0]["passed"]); p == nil || *p != 100 {
 		t.Fatalf("expected updated cuda entry passed=100, got %v", entries[0]["passed"])
@@ -231,6 +238,7 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 				},
 				"context_size": 4096,
 				"dashboard": map[string]any{
+					"categories":                    []any{map[string]any{"id": "coding", "rate": map[string]any{"numerator": 16, "denominator": 20}}},
 					"quality":                       map[string]any{"numerator": 96, "denominator": 120, "excluded": 0, "complete": true},
 					"throughput":                    map[string]any{"output_tokens_per_second": 112.4, "decode_tokens_per_second": 128.6},
 					"latency":                       map[string]any{"p50": 640.5, "p95": 990.25},
@@ -258,6 +266,7 @@ func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 		t.Fatalf("unexpected studio evidence entry: %#v", entries)
 	}
 	assertReportMetrics(t, entries[0], map[string]string{
+		"coding_passed": "16", "coding_total": "20",
 		"peak_gpu_mem_bytes": "", "decode_tps": "128.6", "output_tps": "112.4",
 		"latency_p50_ms": "640.5", "latency_p95_ms": "990.25", "context_size": "4096",
 	})

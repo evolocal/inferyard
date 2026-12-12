@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -104,32 +103,6 @@ func (s *viewState) renderCatalogEmptyState(c *ui.Context, opts unifiedCatalogOp
 	})
 }
 
-func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string, engines ...core.EngineAsset) (compat, incompat []inferyard.ModelCatalogFamily) {
-	for _, fam := range families {
-		if st.curationFilter != "all" && fam.CurationTier != st.curationFilter {
-			continue
-		}
-		if st.intentFilter != "all" && !sliceContainsString(fam.Intents, st.intentFilter) {
-			continue
-		}
-		projected, ok := catalogFamilyForEngine(fam, st.engineFilter, engines)
-		if !ok || (query != "" && !familyMatchesQuery(projected, query, locale)) {
-			continue
-		}
-		if projected.BestVariant.Fit.Level == "incompatible" {
-			incompat = append(incompat, projected)
-		} else {
-			compat = append(compat, projected)
-		}
-	}
-	if st.intentFilter == "fast" {
-		sort.SliceStable(compat, func(i, j int) bool {
-			return variantSpeedTPS(compat[i].BestVariant) > variantSpeedTPS(compat[j].BestVariant)
-		})
-	}
-	return compat, incompat
-}
-
 func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).Children(func() {
@@ -223,13 +196,10 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 	t := tokens(c)
 	s.modelLibrary.syncCatalogQuery()
 	query := strings.ToLower(strings.TrimSpace(s.modelLibrary.catalogQuery))
-	compat, incompat := filterCatalogFamilies(snap.Families, st, query, contextLocale(c), s.catalogFilterEngines(st)...)
+	compat, incompat := s.filterCatalogFamilies(snap.Families, st, query, contextLocale(c))
 
 	// When searching explicitly, show matching families even if incompatible so search always finds them.
 	hideIncompat := st.onlyCompatible && query == ""
-	if hideIncompat {
-		compat, incompat = s.checkLaunchBudgets(compat, incompat)
-	}
 	shown := compat
 	if !hideIncompat {
 		shown = append(append([]inferyard.ModelCatalogFamily{}, compat...), incompat...)
@@ -356,7 +326,7 @@ func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVaria
 				if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
 					truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
 					if v.Evidence.SpeedTPS != nil {
-						mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(detail).SingleLine()
+						mutedNum(c, compactCatalogSpeed(c, v)).FontSize(detail).SingleLine()
 					}
 				} else {
 					secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
@@ -444,11 +414,4 @@ func familyMatchesQuery(fam inferyard.ModelCatalogFamily, q, locale string) bool
 		}
 	}
 	return false
-}
-
-func variantSpeedTPS(v inferyard.ModelCatalogVariant) float64 {
-	if v.Evidence != nil && v.Evidence.SpeedTPS != nil {
-		return *v.Evidence.SpeedTPS
-	}
-	return 0
 }

@@ -400,8 +400,8 @@
             "zh-Hans": "Gemma 4 26B-A4B-it-UD-Q4_K_M（GGUF）"
           },
           "summary": {
-            "en": "26B-A4B sparse MoE GGUF delivering strong bilingual quality on CPU+GPU hybrid setups.",
-            "zh-Hans": "26B-A4B 稀疏 MoE GGUF 模型，在 CPU+GPU 混合运行下具备优异回答质量。"
+            "en": "A 26B MoE model with 4B active parameters, packaged as a dynamic 4-bit GGUF for CPU and GPU offloading.",
+            "zh-Hans": "26B 稀疏 MoE 模型，每次激活约 4B 参数，采用动态 4 位 GGUF 量化，支持 CPU 与 GPU 混合运行。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_M",
@@ -1136,8 +1136,8 @@
             "zh-Hans": "Qwen3.6-35B-A3B-UD-Q4_K_XL（GGUF）"
           },
           "summary": {
-            "en": "Dynamic 4-bit 35B-A3B MoE GGUF delivering flagship quality on 36 GiB+ RAM CPU+GPU hybrid machines.",
-            "zh-Hans": "动态 4 位 35B-A3B MoE GGUF 模型，在 36 GiB+ 系统内存的 CPU+GPU 混合运行机器上提供旗舰回答质量。"
+            "en": "Dynamic 4-bit GGUF of the 35B-A3B MoE model for CPU and GPU offloading on machines with 36 GiB or more of RAM.",
+            "zh-Hans": "35B-A3B MoE 模型的动态 4 位 GGUF 版本，面向拥有 36 GiB 及以上内存的 CPU 与 GPU 混合运行环境。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
@@ -1305,8 +1305,8 @@
             "zh-Hans": "Qwen3.8-27B-UD-Q4_K_XL（GGUF）"
           },
           "summary": {
-            "en": "Dynamic 4-bit Qwen3.8-27B GGUF scoring 81/120 on zh-core-v3 via official llama.cpp.",
-            "zh-Hans": "动态 4 位 Qwen3.8-27B GGUF，在官方 llama.cpp 上取得 zh-core-v3 81/120。"
+            "en": "Dynamic 4-bit Qwen3.8-27B GGUF for llama.cpp.",
+            "zh-Hans": "适用于 llama.cpp 的 Qwen3.8-27B 动态 4 位 GGUF 模型。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
@@ -1518,8 +1518,8 @@
       "featured_rank": 91,
       "status": "active",
       "summary": {
-        "en": "Qwen3-14B dense mid-tier model scoring 74/120 identically across macOS Metal and Windows CUDA.",
-        "zh-Hans": "Qwen3-14B 中型全参数模型，在 macOS Metal 与 Windows CUDA 上均稳定取得 zh-core-v3 74/120。"
+        "en": "Qwen3-14B is a dense 14B model available in GGUF and MLX formats.",
+        "zh-Hans": "Qwen3-14B 是 14B 全参数模型，提供 GGUF 和 MLX 两种格式。"
       },
       "artifacts": [
         {
@@ -1530,8 +1530,8 @@
             "zh-Hans": "Qwen3-14B-Q4_K_M（GGUF）"
           },
           "summary": {
-            "en": "4-bit Qwen3-14B GGUF verified at 74/120 on zh-core-v3 across macOS Metal and Windows CUDA.",
-            "zh-Hans": "4 位 Qwen3-14B GGUF，在 macOS Metal 与 Windows CUDA 上均通过 zh-core-v3 实测（74/120）。"
+            "en": "4-bit Qwen3-14B GGUF for llama.cpp with Metal or CUDA.",
+            "zh-Hans": "适用于 llama.cpp 的 Qwen3-14B 4 位 GGUF 模型，支持 Metal 和 CUDA。"
           },
           "format": "gguf",
           "quantization": "Q4_K_M",
@@ -1593,8 +1593,8 @@
             "zh-Hans": "Qwen3-14B-4bit（MLX 目录模型）"
           },
           "summary": {
-            "en": "4-bit MLX Qwen3-14B scoring 71/120 on zh-core-v3 within 8.1 GiB RSS on 16 GiB+ Macs.",
-            "zh-Hans": "4 位 MLX Qwen3-14B，在 16 GiB+ Mac 上以 8.1 GiB 内存取得 zh-core-v3 71/120。"
+            "en": "4-bit Qwen3-14B in MLX format for Apple Silicon Macs with at least 16 GiB of memory.",
+            "zh-Hans": "Qwen3-14B 4 位 MLX 模型，面向内存为 16 GiB 及以上的 Apple Silicon Mac。"
           },
           "format": "directory",
           "quantization": "4-bit",
@@ -1799,8 +1799,8 @@
       "featured_rank": 88,
       "status": "active",
       "summary": {
-        "en": "All-round 8B bilingual GGUF delivering top zh-core score and ~48 tok/s decode speed on 8 GiB CUDA GPUs.",
-        "zh-Hans": "均衡全能的 8B 双语 GGUF 模型，在 8 GiB CUDA 显卡上兼顾高 zh-core 得分与约 48 tok/s 解码速度。"
+        "en": "Bilingual 8B GGUF model for local inference on GPUs with 8 GiB of memory.",
+        "zh-Hans": "8B 双语 GGUF 模型，适用于配备 8 GiB 显存的机器。"
       },
       "artifacts": [
         {
@@ -1811,8 +1811,8 @@
             "zh-Hans": "Qwen3-8B-Q4_K_M（GGUF）"
           },
           "summary": {
-            "en": "All-round 8B bilingual GGUF delivering top zh-core score and ~48 tok/s decode speed on 8 GiB CUDA GPUs.",
-            "zh-Hans": "均衡全能的 8B 双语 GGUF 模型，在 8 GiB CUDA 显卡上兼顾高 zh-core 得分与约 48 tok/s 解码速度。"
+            "en": "Bilingual 8B GGUF model for local inference on GPUs with 8 GiB of memory.",
+            "zh-Hans": "8B 双语 GGUF 模型，适用于配备 8 GiB 显存的机器。"
           },
           "format": "gguf",
           "quantization": "Q4_K_M",
@@ -2049,8 +2049,8 @@
       "featured_rank": 86,
       "status": "active",
       "summary": {
-        "en": "4-bit 9B MLX directory model balancing strong zh-core score with a ~6 GiB Apple Silicon footprint.",
-        "zh-Hans": "4-bit 9B MLX 目录模型，在约 6 GiB 内存占用下兼顾优秀 zh-core 得分与流畅速度。"
+        "en": "Qwen3.5-9B is available in MLX and GGUF formats for local inference.",
+        "zh-Hans": "Qwen3.5-9B 提供 MLX 与 GGUF 格式，适合本地推理。"
       },
       "artifacts": [
         {
@@ -2061,8 +2061,8 @@
             "zh-Hans": "Qwen3.5-9B-MLX-4bit（目录模型）"
           },
           "summary": {
-            "en": "4-bit 9B MLX directory model balancing strong zh-core score with a ~6 GiB Apple Silicon footprint.",
-            "zh-Hans": "4-bit 9B MLX 目录模型，在约 6 GiB 内存占用下兼顾优秀 zh-core 得分与流畅速度。"
+            "en": "4-bit Qwen3.5-9B in MLX directory format for Apple Silicon.",
+            "zh-Hans": "面向 Apple Silicon 的 Qwen3.5-9B 4 位 MLX 目录模型。"
           },
           "format": "directory",
           "quantization": "4-bit",
@@ -2242,8 +2242,8 @@
             "zh-Hans": "LFM2-8B-A1B-UD-Q4_K_XL（GGUF）"
           },
           "summary": {
-            "en": "Ultra-fast 8B-A1B sparse MoE GGUF reaching 180+ tok/s decode speed on 8 GiB CUDA GPUs.",
-            "zh-Hans": "高速 8B-A1B 稀疏 MoE GGUF 模型，在 8 GiB CUDA 显卡上实测解码速度超过 180 tok/s。"
+            "en": "Dynamic 4-bit GGUF of the LFM2-8B-A1B sparse MoE model for CUDA GPUs.",
+            "zh-Hans": "LFM2-8B-A1B 稀疏 MoE 的动态 4 位 GGUF 模型，适用于 CUDA 显卡。"
           },
           "format": "gguf",
           "quantization": "UD-Q4_K_XL",
@@ -3204,7 +3204,7 @@
           },
           "summary": {
             "en": "AtomicChat 2-bit MLX uncensored Qwen4-35B-A3B: 19.0 GiB download reaching 105/120 (thinking mode on) at 55.5 tok/s output and 19.4 GiB RSS.",
-            "zh-Hans": "AtomicChat 2-bit MLX 去拒答版 Qwen4-35B-A3B：19.0 GiB 极小体积，开启思考模式升至 105/120（+66 分），输出吞吐 55.5 tok/s，进程内存 19.4 GiB。"
+            "zh-Hans": "AtomicChat 2-bit MLX 去拒答版 Qwen4-35B-A3B：19.0 GiB 极小体积，开启思考模式取得 105/120，输出吞吐 55.5 tok/s，进程内存 19.4 GiB。"
           },
           "format": "directory",
           "quantization": "AD-2bit",

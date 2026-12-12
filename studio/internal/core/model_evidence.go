@@ -8,9 +8,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"inferyard/internal/catalog"
 )
 
 type EngineSpeedRecord struct {
+	Measurement     *catalog.RawEvidence `json:"-"`
+	binaryPath      string
 	Engine          string   `json:"engine"`
 	TokensPerSecond float64  `json:"tokens_per_second"`
 	TTFTMs          *float64 `json:"ttft_ms,omitempty"`
@@ -20,12 +24,15 @@ type EngineSpeedRecord struct {
 }
 
 type ModelEvidenceSummary struct {
-	Model    string              `json:"model"`
-	Best     *EngineSpeedRecord  `json:"best,omitempty"`
-	ByEngine []EngineSpeedRecord `json:"by_engine,omitempty"`
+	samples       []EngineSpeedRecord
+	targetContext int64
+	Model         string              `json:"model"`
+	Best          *EngineSpeedRecord  `json:"best,omitempty"`
+	ByEngine      []EngineSpeedRecord `json:"by_engine,omitempty"`
 }
 
 type modelEvidenceBucket struct {
+	samples     []EngineSpeedRecord
 	displayName string
 	byEngine    map[string]EngineSpeedRecord
 }
@@ -36,6 +43,7 @@ func recordModelEvidence(buckets map[string]*modelEvidenceBucket, modelKey, disp
 		bucket = &modelEvidenceBucket{displayName: displayName, byEngine: map[string]EngineSpeedRecord{}}
 		buckets[modelKey] = bucket
 	}
+	bucket.samples = append(bucket.samples, rec)
 	existing, exists := bucket.byEngine[engineKey]
 	if !exists || rec.TokensPerSecond > existing.TokensPerSecond ||
 		(rec.TokensPerSecond == existing.TokensPerSecond && rec.CreatedAt > existing.CreatedAt) {
@@ -60,7 +68,7 @@ func finalizeModelEvidenceBuckets(buckets map[string]*modelEvidenceBucket) map[s
 			return records[i].Engine < records[j].Engine
 		})
 		best := records[0]
-		out[modelKey] = ModelEvidenceSummary{Model: bucket.displayName, Best: &best, ByEngine: records}
+		out[modelKey] = ModelEvidenceSummary{samples: bucket.samples, Model: bucket.displayName, Best: &best, ByEngine: records}
 	}
 	return out
 }
@@ -175,33 +183,15 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 		if err != nil || report == nil {
 			continue
 		}
-		createdAt := str(summary.ModifiedAt)
 		for _, run := range report.Runs {
-			if run.Dashboard.Throughput == nil || run.Dashboard.Throughput.OutputTokensPerSecond == nil {
+			if !completeMeasurement(run) {
 				continue
 			}
-			tps := *run.Dashboard.Throughput.OutputTokensPerSecond
-			if tps <= 0 || math.IsNaN(tps) || math.IsInf(tps, 0) {
-				continue
-			}
-			inputsEngineFamily, inputsModelPath, _ := s.readRunInputsConfigCached(run.Source.Path, summary.Path)
-			modelKeys := collectRunModelKeys(run, inputsModelPath, runAliases, regAliases)
-			if len(modelKeys) == 0 {
-				continue
-			}
-			var engineKey, engineDisplay string
-			if inputsEngineFamily != "" {
-				engineKey, engineDisplay = normalizeEvidenceEngine(inputsEngineFamily)
-			}
-			if engineKey == "" {
-				engineKey, engineDisplay = engineFromReportProfile(run.Profile.Engine)
-			}
+			inputs := s.readRunInputsConfigCached(run.Source.Path, summary.Path)
+			modelKeys := collectRunModelKeys(run, inputs.modelPath, runAliases, regAliases)
+			rec, engineKey := measurementRecord(run, inputs, summary, exclStore)
 			if engineKey == "" {
 				continue
-			}
-			rec := EngineSpeedRecord{
-				Engine: engineDisplay, TokensPerSecond: tps, ReportRef: summary.ReportId,
-				Exclusivity: exclusivityFromStore(exclStore, run.Source.RunID, summary.ReportId), CreatedAt: createdAt,
 			}
 			modelDisplay := strings.TrimSpace(run.Model)
 			for _, modelKey := range modelKeys {
@@ -210,6 +200,35 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 		}
 	}
 	return finalizeModelEvidenceBuckets(buckets)
+}
+
+func completeMeasurement(run ReportRun) bool {
+	if run.Diagnostic || run.Summary.StopReason != "completed" || !run.Dashboard.Quality.Complete {
+		return false
+	}
+	tp := run.Dashboard.Throughput
+	return tp != nil && (validReportSpeed(tp.DecodeTokensPerSecond) || validReportSpeed(tp.OutputTokensPerSecond))
+}
+
+func validReportSpeed(speed *float64) bool {
+	return speed != nil && *speed > 0 && !math.IsInf(*speed, 0)
+}
+
+func measurementRecord(run ReportRun, inputs cachedRunInputs, summary ReportSummary, store exclusivityStore) (EngineSpeedRecord, string) {
+	key, display := normalizeEvidenceEngine(inputs.engineFamily)
+	if key == "" {
+		key, display = engineFromReportProfile(run.Profile.Engine)
+	}
+	m := localMeasurement(run, key, inputs)
+	speed := m.OutputTPS
+	if !validReportSpeed(speed) {
+		speed = m.SpeedTPS
+	}
+	return EngineSpeedRecord{
+		Engine: display, TokensPerSecond: *speed, ReportRef: summary.ReportId,
+		binaryPath: str(run.Profile.Engine.BinaryPath), Measurement: m,
+		Exclusivity: exclusivityFromStore(store, run.Source.RunID, summary.ReportId), CreatedAt: str(summary.ModifiedAt),
+	}, key
 }
 
 func exclusivityFromStore(store exclusivityStore, runID, reportRef string) string {
@@ -306,46 +325,34 @@ func collectRunModelKeys(run ReportRun, inputsModelPath string, runAliases, regA
 	return out
 }
 
-func readRunInputsConfig(sourcePath, reportDir string) (engineFamily, modelPath string, contextSize int64) {
-	p := strings.TrimSpace(sourcePath)
-	if p == "" {
-		return "", "", 0
-	}
-	if !filepath.IsAbs(p) && reportDir != "" {
-		p = filepath.Join(reportDir, p)
-	}
-	raw, err := os.ReadFile(filepath.Join(p, "inputs.json"))
+func readRunInputsConfig(path string) cachedRunInputs {
+	var inputs cachedRunInputs
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", "", 0
+		return inputs
 	}
 	if cfg := payload(raw, "config"); cfg != nil {
-		engineFamily = strings.TrimSpace(str(text(obj(cfg["engine"])["family"])))
+		inputs.engineFamily = strings.TrimSpace(str(text(obj(cfg["engine"])["family"])))
+		inputs.reasoningMode = strings.TrimSpace(str(text(obj(cfg["generation"])["reasoning_mode"])))
 		if ctx := integer(obj(cfg["conditions"])["context_size"]); ctx != nil && *ctx > 0 {
-			contextSize = *ctx
+			inputs.contextSize = *ctx
 		}
-		modelDoc := obj(cfg["model"])
-		modelPath = cmp.Or(strings.TrimSpace(str(text(modelDoc["local_path"]))), strings.TrimSpace(str(text(modelDoc["display_name"]))))
+		model := obj(cfg["model"])
+		inputs.modelPath = cmp.Or(strings.TrimSpace(str(text(model["local_path"]))), strings.TrimSpace(str(text(model["display_name"]))))
 	}
-	if modelPath != "" {
-		return engineFamily, modelPath, contextSize
+	if inputs.modelPath == "" {
+		var doc struct {
+			ModelPath string `json:"model_path"`
+			Model     struct {
+				Path string `json:"path"`
+				Name string `json:"name"`
+			} `json:"model"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			inputs.modelPath = cmp.Or(strings.TrimSpace(doc.ModelPath), strings.TrimSpace(doc.Model.Path), doc.Model.Name)
+		}
 	}
-	var doc struct {
-		ModelPath string `json:"model_path"`
-		Model     struct {
-			Path string `json:"path"`
-			Name string `json:"name"`
-		} `json:"model"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return engineFamily, "", contextSize
-	}
-	if strings.TrimSpace(doc.ModelPath) != "" {
-		return engineFamily, doc.ModelPath, contextSize
-	}
-	if strings.TrimSpace(doc.Model.Path) != "" {
-		return engineFamily, doc.Model.Path, contextSize
-	}
-	return engineFamily, doc.Model.Name, contextSize
+	return inputs
 }
 
 func bestSpeedFromEvidence(ev map[string]ModelEvidenceSummary, modelKey, engine string) (*EngineSpeedRecord, bool) {
