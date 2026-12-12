@@ -28,13 +28,23 @@ func TestRecommendationStarterMatchesCatalog(t *testing.T) {
 	}
 }
 
-func TestStarterBlocksHybridWhenGPUIsFull(t *testing.T) {
+func TestStarterReportsTheBudgetThatBlockedLaunch(t *testing.T) {
 	hw := windowsRTX5090()
 	gpu := hw["gpu"].(map[string]any)["devices"].([]map[string]any)[0]
-	gpu["memory_free_bytes"] = int64(0)
-	rec := RecommendStarter(hw, nil)
-	if rec["status"] != "blocked" || rec["reason"] != "insufficient_vram" || rec["model_id"] != nil {
-		t.Fatalf("expected a VRAM blocker with ample host memory: %+v", rec)
+	for _, tc := range []struct {
+		disk, vram int64
+		want       string
+	}{
+		{500 * GIB, 0, "insufficient_vram"},
+		{500 * GIB, 128 * MIB, "insufficient_vram"},
+		{100 * GIB, 0, "insufficient_vram"},
+		{0, 0, "insufficient_disk_space"},
+	} {
+		hw["disk_free_bytes"], gpu["memory_free_bytes"] = tc.disk, tc.vram
+		rec := RecommendStarter(hw, nil)
+		if rec["status"] != "blocked" || rec["reason"] != tc.want || rec["model_id"] != nil {
+			t.Errorf("disk=%d VRAM=%d: want %s, got %+v", tc.disk, tc.vram, tc.want, rec)
+		}
 	}
 }
 

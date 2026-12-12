@@ -174,20 +174,33 @@ func RecommendStarter(hardware map[string]any, _ []map[string]any) map[string]an
 		hw.RAMTotalBytes = *hw.RAMAvailableBytes
 	}
 	snap := catalog.RecommendCatalog(cat.models, cat.evidence, hw, catalog.RecommendOptions{})
-	cards, spot, lowDisk := starterCards(hardware, snap, polyFits)
+	cards, spot := starterCards(hardware, snap, polyFits)
 	if spot.Primary == nil {
-		return blockedStarterResult(starterBlockedReason(hw, lowDisk, polyRejects), diskFree, notes)
+		return blockedStarterResult(starterBlockedReason(snap, polyRejects), diskFree, notes)
 	}
 	notes = starterNotes(hardware, cards[spot.Primary.ArtifactID], hw, notes)
 	return starterResult(spot, cards, polyFits, polyRejects, notes, *diskFree)
 }
 
-func starterBlockedReason(hw catalog.HardwareProfile, lowDisk bool, polyRejects []string) string {
+func starterBlockedReason(snap catalog.RecommendationSnapshot, polyRejects []string) string {
+	lowDisk := false
+	for _, fam := range snap.Families {
+		for _, v := range fam.Variants {
+			switch v.Fit.ReasonCode {
+			case "launch_memory":
+				// This candidate already passed the disk check. Larger packs
+				// may need more disk space, but freeing it won't help this one.
+				if v.HardwareFit().UsesVRAMBudget() {
+					return "insufficient_vram"
+				}
+				return "insufficient_host_memory"
+			case "insufficient_disk":
+				lowDisk = true
+			}
+		}
+	}
 	if lowDisk || stringSliceContains(polyRejects, "insufficient_disk") {
 		return "insufficient_disk_space"
-	}
-	if hw.VRAMAvailableBytes != nil && *hw.VRAMAvailableBytes == 0 {
-		return "insufficient_vram"
 	}
 	return "insufficient_host_memory"
 }

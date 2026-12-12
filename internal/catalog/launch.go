@@ -125,13 +125,17 @@ func (v RecommendedVariant) EstimatedLaunchGB() float64 {
 	return total
 }
 
+func (fit FitResult) UsesVRAMBudget() bool {
+	return fit.Level != FitHybrid && (fit.Backend == "cuda" || fit.Backend == "hip")
+}
+
 func (v RecommendedVariant) WithHardwareBudget(hw HardwareProfile) RecommendedVariant {
 	fit := v.HardwareFit()
 	if fit.Level == FitIncompatible {
 		return v
 	}
 	pool := memoryPool(hw.RAMTotalBytes, hw.RAMAvailableBytes, true, hw.Backend == "metal" || hw.Backend == "cpu")
-	if fit.Level != FitHybrid && (fit.Backend == "cuda" || fit.Backend == "hip") {
+	if fit.UsesVRAMBudget() {
 		pool = memoryPool(hw.VRAMBytes, hw.VRAMAvailableBytes, false, false)
 	}
 	v.profileFit = &fit

@@ -52,7 +52,7 @@ func PolystrataFitLevel(
 
 // Startup also requires a supported runtime and enough installation space.
 // Apply those checks before choosing a variant for each family.
-func starterCards(hardware map[string]any, snap catalog.RecommendationSnapshot, polyFits []map[string]any) (map[string]map[string]any, catalog.Spotlight, bool) {
+func starterCards(hardware map[string]any, snap catalog.RecommendationSnapshot, polyFits []map[string]any) (map[string]map[string]any, catalog.Spotlight) {
 	packs := map[string]map[string]any{}
 	for _, item := range polyFits {
 		packs[asString(item["model_id"])] = item
@@ -63,12 +63,10 @@ func starterCards(hardware map[string]any, snap catalog.RecommendationSnapshot, 
 	metalReady := gpu != nil && osVersion != nil && compareVersionTuple(osVersion, MinMacOSMetal) >= 0
 	cards := map[string]map[string]any{}
 	var families []catalog.RecommendedModel
-	lowDisk := false
 	for _, fam := range snap.Families {
 		var selected []catalog.RecommendedVariant
 		for _, v := range fam.Variants {
 			if v.Fit.Level == catalog.FitIncompatible {
-				lowDisk = lowDisk || v.Fit.ReasonCode == "insufficient_disk"
 				continue
 			}
 			item := starterCard(v, packs, gpu, ninfer, metalReady)
@@ -91,7 +89,7 @@ func starterCards(hardware map[string]any, snap catalog.RecommendationSnapshot, 
 			families = append(families, fam)
 		}
 	}
-	return cards, catalog.BuildSpotlight(catalog.RankModels(families, "all")), lowDisk
+	return cards, catalog.BuildSpotlight(catalog.RankModels(families, "all"))
 }
 
 func starterCard(v catalog.RecommendedVariant, packs map[string]map[string]any, gpu, ninfer map[string]any, metalReady bool) map[string]any {

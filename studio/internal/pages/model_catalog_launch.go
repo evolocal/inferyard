@@ -127,7 +127,7 @@ func budgetedCatalogFit(v inferyard.ModelCatalogVariant, budget core.ServiceMemo
 		fit.Backend = v.Fit.Backend
 		// Service budgets can span GPUs. A single-GPU profile must still
 		// fit on the card selected by the catalog, even when its free VRAM is zero.
-		if (fit.Backend == "cuda" || fit.Backend == "hip") && fit.Level != catalog.FitHybrid &&
+		if fit.UsesVRAMBudget() &&
 			fit.MemCapBytes > 0 && budget.TotalGB > roundUIMemoryGB(float64(fit.MemCapBytes)/uiBytesPerGiB) {
 			budget.RemainingGB = min(budget.RemainingGB, roundUIMemoryGB(float64(v.Fit.MemCapBytes)/uiBytesPerGiB))
 		}
