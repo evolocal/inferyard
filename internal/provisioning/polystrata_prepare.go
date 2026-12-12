@@ -108,8 +108,10 @@ func psRunVenvSubprocess(ctx context.Context, cmdArgs []string, proxyOrigin stri
 	psApplyNoWindow(cmd)
 	cmd.Env = runEnv
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if runErr := cmd.Run(); runErr != nil {
+	flushLines := attachInstallerOutput(ctx, cmd, &stdout, &stderr)
+	runErr := cmd.Run()
+	flushLines()
+	if runErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(runErr, &exitErr) || cCtx.Err() != nil {
 			cause := "timeout"

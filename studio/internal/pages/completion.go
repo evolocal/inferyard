@@ -268,7 +268,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 				s.navigateTo("models", "")
 			})
 			if s.activeDownloadCount() > 0 {
-				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo("models", "") })
+				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo(s.downloadsPage(), "") })
 			} else if !hasStarter {
 				primaryButton(c, tr(c, "common.action.go_overview")).OnClick(func() { s.navigateTo("overview", "") })
 			}

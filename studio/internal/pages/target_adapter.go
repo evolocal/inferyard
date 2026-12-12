@@ -100,8 +100,8 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 	return out
 }
 
-func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
-	downloads := s.activeDownloads()
+func (s *viewState) renderActiveDownloadsCard(c *ui.Context, scope downloadsScope) {
+	downloads := scopedRemoteDownloads(s.activeDownloads(), scope)
 	if s.remoteView() {
 		node := s.activeNode()
 		collapseReveal(c, "active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() {
@@ -117,7 +117,7 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
 				smBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
 			})
 			cardDivider(c)
-			vStack(c, 0, func() { s.downloadsView(c) })
+			vStack(c, 0, func() { s.downloadsView(c, scope) })
 		})
 	})
 }

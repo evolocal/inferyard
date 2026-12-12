@@ -7,6 +7,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -181,7 +182,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					countText, countLive := s.sidebarNavCount(n.id)
 					s.sidebarNavRow(c, sidebarNavRowSpec{
 						id: n.id, label: tr(c, n.labelKey), icon: n.icon,
-						countText: countText, countLive: countLive, trailing: trailing,
+						countText: countText, countLive: countLive, activity: s.sidebarNavActivity(c, n.id), trailing: trailing,
 					})
 					if n.id == "overview" && activeWS == workspaceInference {
 						s.renderChatNavRow(c)
@@ -254,7 +255,9 @@ type sidebarNavRowSpec struct {
 	icon      func() *ui.SVG
 	countText string
 	countLive bool
-	trailing  func()
+	// activity, when set, shows a spinner beside the count and joins the accessible label.
+	activity string
+	trailing func()
 }
 
 func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
@@ -280,7 +283,7 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 }
 
 func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
-	id, label, icon, countText, countLive, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.trailing
+	id, label, icon, countText, countLive, activity, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.activity, spec.trailing
 	t := tokens(c)
 	active := canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
@@ -305,6 +308,9 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 			if active {
 				txt.Bold()
 			}
+			if activity != "" {
+				dotLoader(c, dots.PatternSpinner, 12, t.Color.Active.Fg, "").Shrink(0)
+			}
 			renderSidebarCountPill(c, countText, countLive)
 		})
 		tooltipOnParentIfTruncated(c, btn, txt, label, t.Type.Body, pick(active, 700, 400))
@@ -312,6 +318,9 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	ariaLabel := label
 	if countText != "" {
 		ariaLabel = label + " · " + countText
+	}
+	if activity != "" {
+		ariaLabel += " · " + activity
 	}
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).

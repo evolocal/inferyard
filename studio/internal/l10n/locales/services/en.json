@@ -186,7 +186,7 @@
   "sidebar.status.downloads_active": "Downloading ({count})",
   "sidebar.status.open_services": "Open Services",
   "sidebar.status.open_benchmarks": "Open Benchmarks",
-  "sidebar.status.open_models": "Open Models",
+  "sidebar.status.open_downloads": "View Downloads",
   "library.hw.title": "This Machine",
   "library.hw.ready": "Ready",
   "library.hw.missing_engine": "No Engine",

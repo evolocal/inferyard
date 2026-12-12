@@ -140,18 +140,11 @@ func (s *Service) createManagedEngineInstallWithRetry(ctx context.Context, req M
 	d := &downloadEntry{Task: DownloadTask{
 		Kind: "engine", DisplayName: family.Name + " · " + release.Version, TaskId: uuid(),
 		State: "downloading", Stage: "preparing_uv", SourceUrl: sourceURL, RequestedSourceUrl: identity,
-		OutName: outName, OutDir: outDir, Step: ptr(1), StepTotal: ptr(4), Percent: ptr(5.0), StartedAt: now(),
+		OutName: outName, OutDir: outDir, Step: ptr(1), StepTotal: ptr(4), StartedAt: now(),
 	}, cancel: cancel, retryOf: retryOf}
 	snap := s.registerDownloadLocked(d)
 	go s.runManagedEngineInstall(taskCtx, d, family, release, build)
 	return snap, nil
-}
-
-func (s *Service) setManagedEngineStage(d *downloadEntry, stage string, step int, percent float64) {
-	s.mu.Lock()
-	d.Task.Stage, d.Task.Step, d.Task.Percent = stage, ptr(step), ptr(percent)
-	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
-	s.mu.Unlock()
 }
 
 func managedEnginePython(venvDir string) string {
@@ -243,17 +236,17 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		s.finishManagedEngineInstall(ctx, d, "", Err("internal_error"))
 		return
 	}
-	s.setManagedEngineStage(d, "creating_venv", 2, 25)
+	s.setManagedEngineStage(d, "creating_venv", 2)
 	venvDir := filepath.Join(d.Task.OutDir, "venv")
 	if failure := s.runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
-	s.setManagedEngineStage(d, "installing_packages", 3, 50)
+	s.setManagedEngineStage(d, "installing_packages", 3)
 	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, build.ManagedSpec.WheelURLs...)
 	args = append(args, build.ManagedSpec.Packages...)
-	installCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	installCtx, cancel := context.WithTimeout(withInstallLineSink(ctx, s.managedInstallerSink(d)), 30*time.Minute)
 	failure = s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
 	if failure != nil {
@@ -270,7 +263,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
-	s.setManagedEngineStage(d, "registering_engine", 4, 85)
+	s.setManagedEngineStage(d, "registering_engine", 4)
 	installationPath, failure := s.initManagedEngineInstallation(ctx, family.ID, d.Task.OutDir, venvDir)
 	if failure != nil && installationPath == "" {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
@@ -294,6 +287,7 @@ func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEnt
 		d.Task.State, d.Task.Error = "failed", failure
 	default:
 		d.Task.State, d.Task.Percent, d.Task.InstallationPath, d.Task.EnginePath = "done", ptr(100.0), ptr(installationPath), ptr(installationPath)
+		advanceDownloadProgress(&d.Task, d.Task)
 	}
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 }

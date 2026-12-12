@@ -211,6 +211,13 @@ func TestBannerDiagnosticsStandaloneCardErrorNodeErrorAndDownloadDismiss(t *test
 		t.Fatal("dismiss did not clear standalone.lastErrors")
 	}
 
+	// Engine tasks stay off the Models page and surface on the Engines page.
+	if _, ok := tt.Find("uv pip install failed: No matching distribution"); ok {
+		t.Fatal("engine_update task leaked onto the Models page")
+	}
+	s.selected = "engines"
+	tt.Frame()
+	settleMotion(tt)
 	requireFind(t, tt, "uv pip install failed: No matching distribution")
 	if _, ok := tt.Find("output_tail"); ok {
 		t.Fatal("raw English key 'output_tail' leaked via kvview")

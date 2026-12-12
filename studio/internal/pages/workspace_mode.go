@@ -131,6 +131,17 @@ func (s *viewState) sidebarNavCount(id string) (text string, live bool) {
 	return fmt.Sprintf("%d", n), live
 }
 
+// sidebarNavActivity describes live work for a nav row, such as running engine installs.
+func (s *viewState) sidebarNavActivity(c *ui.Context, id string) string {
+	if id != "engines" {
+		return ""
+	}
+	if n := s.activeEngineInstallCount(); n > 0 {
+		return trf(c, "nav.engines.installing", "count", n)
+	}
+	return ""
+}
+
 func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	activeWS := s.activeWorkspace()

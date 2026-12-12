@@ -29,7 +29,7 @@ func (s *viewState) overviewView(c *ui.Context) {
 			}
 		})
 		s.renderExitedServiceCard(c)
-		s.renderActiveDownloadsCard(c)
+		s.renderActiveDownloadsCard(c, downloadsScopeAll)
 		s.renderOverviewModelSpotlight(c, isRemote, node)
 		collapseReveal(c, "overview-recent-section", s.hasVisibleRecentServices(), t.Density.CardGap, func() {
 			s.renderRecentServicesBlock(c)
@@ -308,7 +308,7 @@ func (s *viewState) modelsPageView(c *ui.Context) {
 	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
 	host.Children(func() {
 		collapseReveal(c, "models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
-		s.renderActiveDownloadsCard(c)
+		s.renderActiveDownloadsCard(c, downloadsScopeModels)
 		s.libraryModelsTab(c, isRemote, node, reg, pending)
 	})
 	s.assetDeleteDialog(c, pending)
@@ -328,7 +328,7 @@ func (s *viewState) enginesPageView(c *ui.Context) {
 	}
 	host.Children(func() {
 		collapseReveal(c, "engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
-		s.renderActiveDownloadsCard(c)
+		s.renderActiveDownloadsCard(c, downloadsScopeAll)
 		s.libraryEnginesTab(c, enginesTabState{
 			isRemote: isRemote, node: node, reg: reg,
 			pending: pending, cleanupPending: cleanupPending, expandedGroups: *expandedGroups, wizardOpen: wizardOpen,

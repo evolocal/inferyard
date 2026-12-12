@@ -288,6 +288,8 @@ type DownloadTask struct {
 	Step               *int            `json:"step,omitempty"`
 	StepTotal          *int            `json:"step_total,omitempty"`
 	Percent            *float64        `json:"percent,omitempty"`
+	OverallPercent     *float64        `json:"overall_percent,omitempty"`
+	StageStartedAt     string          `json:"stage_started_at,omitempty"`
 	Detail             *string         `json:"detail,omitempty"`
 	ModelSource        string          `json:"model_source,omitempty"`
 	LogPath            *string         `json:"log_path,omitempty"`
@@ -297,6 +299,9 @@ type DownloadTask struct {
 	FinishedAt         *string         `json:"finished_at"`
 	Result             *DownloadResult `json:"result"`
 	Error              *ApiError       `json:"error"`
+
+	// setupBytesSeen marks that setup_engine already reported prebuilt byte progress (overall progress sub-range).
+	setupBytesSeen bool
 }
 
 type CreateDownloadRequest struct {

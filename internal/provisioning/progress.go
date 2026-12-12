@@ -61,6 +61,7 @@ type ProgressEmitter struct {
 	hasLastEmit  bool
 	lastEmitAt   time.Time
 	window       []rateSample
+	installer    InstallerProgress
 }
 
 // NewProgressEmitter constructs an emitter writing NDJSON lines to stream and/or invoking cb.
@@ -137,6 +138,16 @@ func (e *ProgressEmitter) computeRateLocked(stage string, downloaded int64, now 
 	}
 	rounded := math.Round(rate*100) / 100
 	return &rounded
+}
+
+// feedInstaller runs one raw uv / pip line through the emitter-scoped installer parser.
+func (e *ProgressEmitter) feedInstaller(line string) InstallerUpdate {
+	if e == nil {
+		return InstallerUpdate{Kind: InstallerLineIgnored}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.installer.Feed(line)
 }
 
 // Emit writes a throttled transfer.progress event on stage/step change, interval elapsed, or force.

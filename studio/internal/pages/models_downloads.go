@@ -61,8 +61,8 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 	return tasks
 }
 
-func (s *viewState) downloadsView(c *ui.Context) {
-	tasks := s.orderedDownloads()
+func (s *viewState) downloadsView(c *ui.Context, scope downloadsScope) {
+	tasks := slices.DeleteFunc(s.orderedDownloads(), func(task core.DownloadTask) bool { return !scope.includes(task.Kind) })
 	if len(tasks) == 0 {
 		ui.Text(c, tr(c, "downloads.tasks.empty"))
 		return
@@ -168,7 +168,7 @@ func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {
 }
 
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
-	if task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode {
+	if isGuidedInstallTask(task) {
 		s.polystrataDownloadTaskCard(c, task)
 		return
 	}
@@ -209,7 +209,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})
-		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error) })
+		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error, true) })
 		s.modelDownloadSourceGuidance(c, task)
 	})
 }
@@ -336,7 +336,7 @@ func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
 	diagnosticLogBlock(c, "dl-log-"+caption, caption, body, false)
 }
 
-func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
+func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError, showFailureStage bool) {
 	if e == nil {
 		return
 	}
@@ -351,7 +351,7 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError) {
 		prettyText(c, line).TextColor(stateColor(c, stateDanger))
 		shownLines[line] = true
 	}
-	if failureStage != "" {
+	if showFailureStage && failureStage != "" {
 		prettyText(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	}
 	s.renderDownloadPreflightBlockers(c, blockers, shownLines)

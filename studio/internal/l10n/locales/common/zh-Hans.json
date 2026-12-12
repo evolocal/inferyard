@@ -8,6 +8,7 @@
   "nav.reports": "报告",
   "nav.models": "模型",
   "nav.engines": "引擎",
+  "nav.engines.installing": "{count} 个安装中",
   "nav.settings": "设置",
   "workspace.inference": "推理",
   "workspace.inference.aria": "推理工作区",

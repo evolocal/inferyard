@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -173,101 +172,6 @@ func metricCard(c *ui.Context, label, value, detail, note string) {
 		if note != "" {
 			prettyText(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 		}
-	})
-}
-
-type taskMetric struct {
-	label, value, reason string
-}
-
-type taskCardOptions struct {
-	kind, name, state string
-	color             ui.Color
-	active            bool
-	metrics           []taskMetric
-	status            string
-	headerRight       func()
-	notice            func()
-	actions           func()
-}
-
-func taskCardMetricScaleSamples(metrics []taskMetric) []string {
-	vals := make([]string, 0, len(metrics)*2)
-	for _, m := range metrics {
-		vals = append(vals, m.value)
-		switch {
-		case strings.Contains(m.value, "/s"):
-			vals = append(vals, "999.99 MiB/s")
-		case strings.Contains(m.value, "/"):
-			vals = append(vals, "999.99 GiB / 999.99 GiB")
-		case strings.Contains(m.value, "B") || hasDigit(m.value) || m.value == "—":
-			vals = append(vals, "999.99 GiB")
-		}
-	}
-	return vals
-}
-
-func taskCard(c *ui.Context, options taskCardOptions) {
-	t := tokens(c)
-	cardBox := applyMaterial(c, ui.Column(c).Label(options.name).FillWidth().MinWidth(0).Gap(t.Density.Stack).Padding(t.Card.Padding), materialInset)
-	cardW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2-2)
-	metricRowH := max(captionLineHeight(c), float32(math.Ceil(float64(t.Type.Metric*1.25))))
-	reasonH := captionLineHeight(c)
-	bodyMinH := captionLineHeight(c) + metricRowH + reasonH + t.Density.Tight*2
-	cardBox.Children(func() {
-		withContainerWidthHint(c, cardW, func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.CardGap).Children(func() {
-				ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-					balancedText(c, options.name).Bold().FontSize(t.Type.Section)
-					if options.kind != "" {
-						ui.Text(c, options.kind).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
-					}
-				})
-				if options.headerRight != nil {
-					options.headerRight()
-				} else {
-					statusBadge(c, options.state, options.color)
-				}
-			})
-			ui.Column(c).FillWidth().MinWidth(0).MinHeight(bodyMinH).Transition(sizeHeightTransition(c)).Children(func() {
-				if options.status != "" {
-					prettyText(c, options.status).TextColor(c.Theme().TextMuted)
-					return
-				}
-				columns := gridColumnsForWidth(c, cardW, 200, t.Density.Stack, max(1, min(3, len(options.metrics))))
-				colW := max(float32(120), (cardW-t.Density.Stack*float32(max(0, columns-1)))/float32(columns))
-				valSize := fitMetricScale(c, taskCardMetricScaleSamples(options.metrics), t.Type.Metric, 700, colW)
-				ui.Grid(c).Columns(columns).Gap(t.Density.Stack).Children(func() {
-					for _, metric := range options.metrics {
-						ui.Column(c).MinWidth(0).Gap(t.Density.Tight).Children(func() {
-							ui.Text(c, metric.label).FontSize(t.Type.Caption).TextColor(c.Theme().TextMuted)
-							ui.Row(c).FillWidth().MinWidth(0).MinHeight(metricRowH).AlignItems(ui.Center).Children(func() {
-								valEl := ui.Text(c, metric.value).Bold().FontSize(valSize).FontFeatures("tnum").MinWidth(0).SingleLine()
-								studioTooltipIfTruncated(c, valEl, metric.value, metric.value, valSize, true)
-							})
-							ui.Box(c).MinHeight(reasonH).Children(func() {
-								if metric.reason != "" {
-									ui.Text(c, metric.reason).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-								}
-							})
-						})
-					}
-				})
-			})
-			collapseReveal(c, "task-card-progress", options.active, 0, func() {
-				progressBar(c, -1, tr(c, "common.task.download_activity")).Height(t.Density.Tight)
-			})
-			collapseReveal(c, "task-card-notice", options.notice != nil, 0, func() {
-				if options.notice != nil {
-					options.notice()
-				}
-			})
-			collapseReveal(c, "task-card-actions", options.actions != nil, 0, func() {
-				if options.actions != nil {
-					options.actions()
-				}
-			})
-		})
 	})
 }
 

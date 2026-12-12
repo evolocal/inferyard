@@ -31,17 +31,16 @@ const (
 	motionSheet     = design.MotionSheet
 	motionKindCount = design.MotionKindCount
 
-	buttonTransformDuration   = design.ButtonTransformDuration
-	buttonShadowDuration      = design.ButtonShadowDuration
-	buttonColorDuration       = design.ButtonColorDuration
-	notifStackCardDuration    = design.NotifStackCardDuration
-	toastResizeDuration       = design.ToastResizeDuration
-	toastReducedDuration      = design.ToastReducedDuration
-	toastContentDuration      = design.ToastContentDuration
-	toastIconExitDuration     = design.ToastIconExitDuration
-	tabIndicatorDuration      = design.TabIndicatorDuration
-	statusDotPulseDuration    = design.StatusDotPulseDuration
-	installBadgePulseDuration = design.InstallBadgePulseDuration
+	buttonTransformDuration = design.ButtonTransformDuration
+	buttonShadowDuration    = design.ButtonShadowDuration
+	buttonColorDuration     = design.ButtonColorDuration
+	notifStackCardDuration  = design.NotifStackCardDuration
+	toastResizeDuration     = design.ToastResizeDuration
+	toastReducedDuration    = design.ToastReducedDuration
+	toastContentDuration    = design.ToastContentDuration
+	toastIconExitDuration   = design.ToastIconExitDuration
+	tabIndicatorDuration    = design.TabIndicatorDuration
+	statusDotPulseDuration  = design.StatusDotPulseDuration
 )
 
 var (
@@ -53,8 +52,8 @@ var (
 func motionDuration(c *ui.Context, d time.Duration) time.Duration {
 	return design.MotionDuration(c, d)
 }
-func motionAnimated(c *ui.Context) bool                { return design.MotionAnimated(c) }
-func motionBounceEase(y1 float64) ui.Easing            { return design.MotionBounceEase(y1) }
+func motionAnimated(c *ui.Context) bool     { return design.MotionAnimated(c) }
+func motionBounceEase(y1 float64) ui.Easing { return design.MotionBounceEase(y1) }
 func springFromRatio(ratio float64, land time.Duration) (stiffness, damping float64) {
 	return design.SpringFromRatio(ratio, land)
 }

@@ -300,11 +300,11 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(), emitter)
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
-		return preparePolystrata(callCtx, opts)
+		return preparePolystrata(provisioning.WithInstallerEmitter(callCtx, emitter), opts)
 	})
 	if prepErr == nil && ctx.Err() == nil {
 		if instPath := strings.TrimSpace(mapString(details, "installation_path")); instPath != "" {
-			s.finishInstalledEngineSetup(ctx, d, instPath, mapString(details, "model_config_path"), mapString(details, "log_path"),
+			s.finishInstalledEngineSetup(ctx, d, installedEngineArtifacts{instPath, mapString(details, "model_config_path"), mapString(details, "log_path")},
 				func(registeredPath string) {
 					s.cleanupReplacedManagedPolystrataEngine(d.replacedEngine, registeredPath)
 					s.VerifyEngines()
@@ -330,10 +330,16 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	s.finishProvisioningSetupFailure(ctx, d, prepErr, ".inferyard-setup.log")
 }
 
+// installedEngineArtifacts are the raw paths a finished setup reports back.
+type installedEngineArtifacts struct {
+	instPath, modelCfgPath, logPath string
+}
+
 func (s *Service) finishInstalledEngineSetup(
-	ctx context.Context, d *downloadEntry, rawInstPath, rawModelCfgPath, logPath string,
+	ctx context.Context, d *downloadEntry, art installedEngineArtifacts,
 	onRegistered func(string), onDoneAsync func(context.Context, string, *PolystrataModelRequest),
 ) {
+	rawInstPath, rawModelCfgPath, logPath := art.instPath, art.modelCfgPath, art.logPath
 	s.applyTransferProgress(d, transferProgressLine{
 		Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
 		Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
@@ -354,6 +360,7 @@ func (s *Service) finishInstalledEngineSetup(
 	switch {
 	case regErr == nil:
 		d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.EnginePath = "done", "", ptr(100.0), ptr(instPath)
+		advanceDownloadProgress(&d.Task, d.Task)
 	case ctx.Err() != nil:
 		d.Task.State = "cancelled"
 	default:

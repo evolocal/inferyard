@@ -84,7 +84,7 @@ var (
 		proxy := sysproxy.InstallProxyFromContext(ctx)
 		env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(proxy)))
 		cmd.Env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
-		return cmd.CombinedOutput()
+		return runCombinedOutput(ctx, cmd)
 	}
 )
 
