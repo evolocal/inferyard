@@ -46,23 +46,25 @@ type dirScanAcc struct {
 }
 
 func classifyDirFile(acc *dirScanAcc, lower, resolved string) {
-	switch {
-	case lower == "config.json":
+	switch lower {
+	case "config.json":
 		acc.hasConfig = true
 		acc.configPath = resolved
-	case lower == "quantize_config.json" || lower == "quantization_config.json":
+	case "quantize_config.json", "quantization_config.json":
 		acc.hasQuantizeConfig = true
-	case lower == "tokenizer.json" || lower == "tokenizer.model" || lower == "tokenizer_config.json":
+	case "tokenizer.json", "tokenizer.model", "tiktoken.model":
 		acc.hasTokenizer = true
-		if lower == "tokenizer_config.json" {
-			acc.tokenizerConfigPath = resolved
-		}
-	case lower == "chat_template.jinja":
+	case "tokenizer_config.json":
+		acc.hasTokenizer = true
+		acc.tokenizerConfigPath = resolved
+	case "chat_template.jinja":
 		acc.chatTemplatePath = resolved
-	case strings.HasSuffix(lower, ".safetensors"):
-		acc.hasSafetensors = true
-	case strings.HasPrefix(lower, "pytorch_model") && strings.HasSuffix(lower, ".bin"):
-		acc.hasPytorchBin = true
+	default:
+		if strings.HasSuffix(lower, ".safetensors") {
+			acc.hasSafetensors = true
+		} else if strings.HasPrefix(lower, "pytorch_model") && strings.HasSuffix(lower, ".bin") {
+			acc.hasPytorchBin = true
+		}
 	}
 }
 
@@ -109,7 +111,7 @@ func collectDirEntries(currentDir string, entries []fs.DirEntry, allowedRoots []
 	return acc
 }
 
-func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[string]bool, modelSizes map[string]int64) map[string]any {
+func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[string]bool, modelSizes map[string]int64, allowedRoots []string) map[string]any {
 	dirKey := currentDir
 	if seenPaths[dirKey] {
 		return map[string]any{
@@ -123,7 +125,7 @@ func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[strin
 		acc.hasPytorchBin,
 		acc.hasQuantizeConfig,
 	)
-	chatOK := hasDirectoryChatTemplate(acc.tokenizerConfigPath, acc.chatTemplatePath)
+	chatOK := hasDirectoryChatTemplate(currentDir, acc.tokenizerConfigPath, acc.chatTemplatePath, allowedRoots)
 	var reason any = "chat_template_unavailable"
 	if chatOK {
 		reason = nil
@@ -184,7 +186,7 @@ func scanModelsRoot(
 			record(NinferAssetFromInfo(InspectNinferFile(nfPath, stem), stem))
 		}
 		if acc.hasConfig && acc.hasTokenizer && (acc.hasSafetensors || acc.hasPytorchBin) {
-			record(buildDirectoryAsset(w.currentDir, &acc, seenPaths, modelSizes))
+			record(buildDirectoryAsset(w.currentDir, &acc, seenPaths, modelSizes, allowedRoots))
 		}
 		return nil
 	})

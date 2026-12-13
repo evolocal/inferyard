@@ -169,6 +169,18 @@ def _read_template_jinja(model_dir: Path | None) -> str | None:
         return None
 
 
+def _tags_from_special_tokens(tokenizer: _ThinkingTokenizer) -> tuple[str, str] | None:
+    specials = getattr(tokenizer, "all_special_tokens", None)
+    if not isinstance(specials, (list, tuple, set)):
+        return None
+    tokens = set(specials)
+    if "<|channel>thought" in tokens and "<channel|>" in tokens:
+        return "<|channel>thought", "<channel|>"
+    if "<think>" in tokens and "</think>" in tokens:
+        return "<think>", "</think>"
+    return None
+
+
 def _thinking_tags(
     tokenizer: _ThinkingTokenizer, processor: _TemplateOwner | None = None, model_dir: Path | None = None
 ) -> tuple[str, str] | None:
@@ -186,7 +198,7 @@ def _thinking_tags(
     for tpl in candidates:
         if (tags := _tags_from_template(tpl)) is not None:
             return tags
-    return None
+    return _tags_from_special_tokens(tokenizer)
 
 
 class MLXBackend(legacy.MLXBackend):
@@ -231,7 +243,7 @@ class FormalServer(legacy.DiagnosticServer):
         super().__init__(address, backend, served_model, api_key)
         self.RequestHandlerClass = Handler
         self.source_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-        self.queue_source_hash = hashlib.sha256(DEPENDENCY.read_bytes()).hexdigest()
+        self.queue_source_hash = hashlib.sha256(DEPENDENCY.read_bytes() + legacy.BACKEND_DEPENDENCY.read_bytes()).hexdigest()
 
 
 class Handler(legacy.Handler):
@@ -405,8 +417,9 @@ def main():
             server.serve_forever()
     except KeyboardInterrupt:
         return 130
-    except Exception:
-        print("mlx_formal_server_startup_or_runtime_failed", file=sys.stderr)
+    except Exception as exc:
+        detail = " ".join(str(exc).splitlines())[:240]
+        print(f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}: {detail}" if detail else f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}", file=sys.stderr)
         return 2
     return 0
 

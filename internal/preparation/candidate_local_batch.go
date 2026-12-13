@@ -198,21 +198,32 @@ func candReasoningModes(family, rawMode, modelInput string) (string, string) {
 	return resolved, budget
 }
 
+func candReadTokenizerConfigJSON(path string) ([]byte, map[string]any, bool, error) {
+	parsed, err := readStrictJSON(path, "invalid_input")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	obj, ok := parsed.(map[string]any)
+	if !ok || obj == nil {
+		return nil, nil, false, nil
+	}
+	if val, ok := obj["chat_template"].(string); ok && strings.TrimSpace(val) != "" {
+		return []byte(val), obj, true, nil
+	}
+	return nil, obj, false, nil
+}
+
 func candReadTemplateFile(path string) ([]byte, bool, error) {
 	if lowerSuffix(path) == ".json" {
-		parsed, err := readStrictJSON(path, "invalid_input")
-		if err != nil {
-			return nil, false, err
+		found, obj, ok, err := candReadTokenizerConfigJSON(path)
+		if err != nil || ok {
+			return found, ok, err
 		}
-		obj, ok := parsed.(map[string]any)
-		if !ok || obj == nil {
-			return nil, false, nil
+		dir, _ := splitRawParentBase(path)
+		if custom, customOK := platforms.ReadCustomTokenizerChatTemplate(dir, obj); customOK {
+			return custom, true, nil
 		}
-		val, ok := obj["chat_template"].(string)
-		if !ok || strings.TrimSpace(val) == "" {
-			return nil, false, nil
-		}
-		return []byte(val), true, nil
+		return nil, false, nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -225,17 +236,23 @@ func candReadTemplateFile(path string) ([]byte, bool, error) {
 }
 
 func candReadDirTemplate(dir string) ([]byte, bool, error) {
-	for _, name := range []string{"tokenizer_config.json", "chat_template.jinja"} {
-		cand := evidence.JoinRaw(dir, name)
-		if !isRegularFile(cand) {
-			continue
+	var tokObj map[string]any
+	if tokPath := evidence.JoinRaw(dir, "tokenizer_config.json"); isRegularFile(tokPath) {
+		found, obj, ok, err := candReadTokenizerConfigJSON(tokPath)
+		if err != nil || ok {
+			return found, ok, err
 		}
-		found, ok, err := candReadTemplateFile(cand)
-		if err != nil {
-			return nil, false, err
+		tokObj = obj
+	}
+	if jinjaPath := evidence.JoinRaw(dir, "chat_template.jinja"); isRegularFile(jinjaPath) {
+		found, ok, err := candReadTemplateFile(jinjaPath)
+		if err != nil || ok {
+			return found, ok, err
 		}
-		if ok {
-			return found, true, nil
+	}
+	if tokObj != nil {
+		if custom, ok := platforms.ReadCustomTokenizerChatTemplate(dir, tokObj); ok {
+			return custom, true, nil
 		}
 	}
 	return nil, false, nil

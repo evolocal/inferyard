@@ -7,6 +7,7 @@ models or imports inferyard. This is not the upstream mlx_lm.server frontend.
 import argparse
 import hashlib
 import hmac
+import importlib.util
 import ipaddress
 import json
 import os
@@ -16,12 +17,8 @@ import socket
 import sys
 import threading
 import uuid
-from collections.abc import Iterator, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from importlib.metadata import version
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Protocol
 
 PROTOCOL = "mlx-lm.v1"
 MAX_TOKENS = 32768
@@ -29,6 +26,19 @@ MAX_BODY_BYTES = 131072
 MAX_OUTPUT_BYTES = 4 * 1024**2
 QUEUE_CAPACITY = 4
 SOCKET_TIMEOUT = 10
+
+BACKEND_DEPENDENCY = Path(__file__).resolve().parent / "mlx_backend.py"
+_backend_spec = importlib.util.spec_from_file_location("inferyard_bundled_mlx_backend", BACKEND_DEPENDENCY)
+_backend_mod = importlib.util.module_from_spec(_backend_spec)
+_backend_spec.loader.exec_module(_backend_mod)
+
+_Chunk = _backend_mod._Chunk
+_normalize_tokens = _backend_mod._normalize_tokens
+_merge_vlm_final = _backend_mod._merge_vlm_final
+_has_local_auto_map = _backend_mod._has_local_auto_map
+_module_level_imports = _backend_mod._module_level_imports
+_scoped_local_imports = _backend_mod._scoped_local_imports
+MLXBackend = _backend_mod.MLXBackend
 
 
 def _json(value):
@@ -62,115 +72,6 @@ def validate_request(body, model):
     ):
         raise ValueError("invalid_request")
     return msgs[0]["content"], body["max_tokens"]
-
-
-class _Chunk(Protocol):
-    text: str
-    finish_reason: str | None
-    generation_tokens: int
-    prompt_tokens: int
-
-
-def _normalize_tokens(raw: list[int] | list[list[int]] | Mapping[str, list[int] | list[list[int]]]) -> list[int]:
-    if type(raw) is not list:
-        raw = raw.get("input_ids") if callable(getattr(raw, "get", None)) else getattr(raw, "input_ids", raw)
-        raw = raw.tolist() if callable(getattr(raw, "tolist", None)) else raw
-    return raw[0] if type(raw) is list and len(raw) == 1 and type(raw[0]) is list else raw
-
-
-def _merge_vlm_final(pending: _Chunk | None, resp: _Chunk) -> _Chunk | None:
-    if (
-        pending is None or pending.finish_reason is not None or resp.finish_reason is None
-        or resp.generation_tokens != pending.generation_tokens or type(pending.text) is not str or type(resp.text) is not str
-    ):
-        return None
-    return SimpleNamespace(text=pending.text + resp.text, finish_reason=resp.finish_reason, generation_tokens=resp.generation_tokens, prompt_tokens=resp.prompt_tokens)
-
-
-class MLXBackend:
-    """All model operations use public MLX APIs and one explicitly tracked stream."""
-
-    synthetic = False
-
-    def __init__(self, model_path: str | Path, max_model_len: int | None = None) -> None:
-        if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
-            raise ValueError("invalid_max_model_len")
-        self.max_model_len = max_model_len
-        root = Path(model_path)
-        if root.is_symlink() or not root.is_dir():
-            raise ValueError("local_model_directory_required")
-        root = root.resolve(strict=True)
-        offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
-        import mlx.core as mx
-        from mlx_lm import load, stream_generate
-        from mlx_lm.sample_utils import make_sampler
-
-        self.mx, self.generate, self.version = mx, stream_generate, version("mlx-lm")
-        self.stream = getattr(mx, "new_thread_unsafe_stream", mx.new_thread_local_stream)(mx.gpu)
-        self._vlm_processor = self._vlm_stream = self.sampler = None
-        tok_cfg = {"trust_remote_code": False, **({"local_files_only": True} if offline else {})}
-        with mx.stream(self.stream):
-            try:
-                self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=False, lazy=False)
-            except (ValueError, ModuleNotFoundError):
-                if not self._try_load_vlm(root, offline):
-                    raise
-        self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
-        self.synchronize()
-
-    def _try_load_vlm(self, root: Path, offline: bool) -> bool:
-        try:
-            import mlx_vlm
-        except ImportError:
-            return False
-        if os.name == "posix":
-            from multiprocessing import resource_tracker
-            resource_tracker.ensure_running()
-        kw = {"trust_remote_code": False, **({"local_files_only": True} if offline else {})}
-        self.model, self._vlm_processor = mlx_vlm.load(str(root), lazy=False, **kw)
-        self.tokenizer, self.generate = getattr(self._vlm_processor, "tokenizer", self._vlm_processor), mlx_vlm.stream_generate
-        try:
-            from mlx_vlm.generate.common import generation_stream
-            from mlx_vlm.sample_utils import make_sampler as vlm_sampler
-            self._vlm_stream, self.sampler = generation_stream, vlm_sampler(temp=0.0)
-        except ImportError:
-            pass
-        return True
-
-    def prepare_prompt(self, prompt: str | list[int], max_tokens: int) -> list[int]:
-        raw = prompt if type(prompt) is list else self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True)
-        tokens = _normalize_tokens(raw)
-        if type(tokens) is not list or not 1 <= len(tokens) <= 32768:
-            raise ValueError("prompt_tokens_out_of_bounds")
-        if self.max_model_len is not None and len(tokens) + max_tokens > self.max_model_len:
-            raise ValueError("context_length_exceeded")
-        return tokens
-
-    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_Chunk]:
-        tokens = self.prepare_prompt(prompt, max_tokens)
-        return self._vlm_responses(tokens, max_tokens) if self._vlm_processor is not None else self.generate(self.model, self.tokenizer, prompt=tokens, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream)
-
-    def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_Chunk]:
-        input_ids = self.mx.array([tokens])
-        mask = self.mx.ones(input_ids.shape, dtype=self.mx.int32)
-        gen = self.generate(self.model, self._vlm_processor, prompt="", input_ids=input_ids, mask=mask, max_tokens=max_tokens, temperature=0.0, sampler=self.sampler)
-        pending = None
-        try:
-            for resp in gen:
-                if (merged := _merge_vlm_final(pending, resp)) is not None:
-                    pending = merged
-                    continue
-                if pending is not None:
-                    yield pending
-                pending = resp
-            if pending is not None:
-                yield pending
-        finally:
-            if hasattr(gen, "close"):
-                gen.close()
-
-    def synchronize(self) -> None:
-        self.mx.synchronize(self._vlm_stream if self._vlm_stream is not None else self.stream)
 
 
 class Job:
@@ -322,7 +223,7 @@ class DiagnosticServer(ThreadingHTTPServer):
             raise ValueError("invalid_served_model")
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.served_model, self.api_key = served_model, api_key
-        self.source_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        self.source_hash = hashlib.sha256(Path(__file__).read_bytes() + BACKEND_DEPENDENCY.read_bytes()).hexdigest()
         self.capacity = threading.BoundedSemaphore(32)
         self.generations = GenerationQueue(backend)
         try:
@@ -422,9 +323,8 @@ class Handler(BaseHTTPRequestHandler):
         completed = False
         try:
             self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "close")
+            for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache"), ("Connection", "close")):
+                self.send_header(k, v)
             self.end_headers()
             request_id = "chatcmpl-" + uuid.uuid4().hex
             while True:
@@ -487,8 +387,9 @@ def main():
             server.serve_forever()
     except KeyboardInterrupt:
         return 130
-    except Exception:
-        print("mlx_engine_fit_server_startup_or_runtime_failed", file=sys.stderr)
+    except Exception as exc:
+        detail = " ".join(str(exc).splitlines())[:240]
+        print(f"mlx_engine_fit_server_startup_or_runtime_failed: {type(exc).__name__}: {detail}" if detail else f"mlx_engine_fit_server_startup_or_runtime_failed: {type(exc).__name__}", file=sys.stderr)
         return 2
     return 0
 

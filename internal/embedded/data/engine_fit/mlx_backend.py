@@ -1,0 +1,214 @@
+"""MLX model backend loader with verified local-only custom tokenizer support."""
+
+import ast
+import contextlib
+import json
+import os
+import re
+from collections.abc import Iterator, Mapping
+from importlib.metadata import version
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Protocol
+
+_AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
+_AUTO_MAP_FILES = ("config.json", "tokenizer_config.json", "processor_config.json", "preprocessor_config.json")
+
+
+class _Chunk(Protocol):
+    text: str
+    finish_reason: str | None
+    generation_tokens: int
+    prompt_tokens: int
+
+
+def _normalize_tokens(raw: list[int] | list[list[int]] | Mapping[str, list[int] | list[list[int]]]) -> list[int]:
+    if type(raw) is not list:
+        raw = raw.get("input_ids") if callable(getattr(raw, "get", None)) else getattr(raw, "input_ids", raw)
+        raw = raw.tolist() if callable(getattr(raw, "tolist", None)) else raw
+    return raw[0] if type(raw) is list and len(raw) == 1 and type(raw[0]) is list else raw
+
+
+def _merge_vlm_final(pending: _Chunk | None, resp: _Chunk) -> _Chunk | None:
+    if (
+        pending is None or pending.finish_reason is not None or resp.finish_reason is None
+        or resp.generation_tokens != pending.generation_tokens or type(pending.text) is not str or type(resp.text) is not str
+    ):
+        return None
+    return SimpleNamespace(
+        text=pending.text + resp.text,
+        finish_reason=resp.finish_reason,
+        generation_tokens=resp.generation_tokens,
+        prompt_tokens=resp.prompt_tokens,
+    )
+
+
+def _has_local_auto_map(root: Path) -> bool:
+    """Return True only when auto_map exists and every target is a local .py file inside root."""
+    found = False
+    for name in _AUTO_MAP_FILES:
+        cfg_path = root / name
+        if not cfg_path.exists():
+            continue
+        try:
+            resolved = cfg_path.resolve(strict=True)
+            if not resolved.is_file() or not resolved.is_relative_to(root):
+                return False
+            data = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            return False
+        if not isinstance(data, dict):
+            return False
+        auto_map = data.get("auto_map")
+        if not isinstance(auto_map, dict) or not auto_map:
+            continue
+        for value in auto_map.values():
+            for spec in (value if isinstance(value, list) else [value]):
+                if spec is None:
+                    continue
+                if not isinstance(spec, str) or not _AUTO_MAP_RE.fullmatch(spec):
+                    return False
+                try:
+                    mod_real = (root / f"{spec.split('.', 1)[0]}.py").resolve(strict=True)
+                except OSError:
+                    return False
+                if not mod_real.is_file() or not mod_real.is_relative_to(root):
+                    return False
+                found = True
+    return found
+
+
+def _module_level_imports(filename: str | os.PathLike) -> list[str]:
+    """Return top-level external imports only, ignoring lazy method-local imports (e.g. init_xgrammar)."""
+    tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
+    found: set[str] = set()
+    stack = list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Import):
+            found.update(a.name.split(".", 1)[0] for a in node.names if a.name)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".", 1)[0])
+        elif isinstance(node, ast.If):
+            test = node.test
+            is_tc = (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+                isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+            )
+            stack.extend(node.orelse if is_tc else (*node.body, *node.orelse))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            stack.extend(node.body)
+    return sorted(found)
+
+
+@contextlib.contextmanager
+def _scoped_local_imports(root: Path, enabled: bool):
+    if not enabled:
+        yield
+        return
+    try:
+        import transformers.dynamic_module_utils as dmu
+    except ImportError:
+        yield
+        return
+    orig = dmu.get_imports
+
+    def patched(filename):
+        try:
+            resolved = Path(filename).resolve(strict=True)
+            return _module_level_imports(resolved) if resolved.is_relative_to(root) else orig(filename)
+        except OSError:
+            return orig(filename)
+
+    dmu.get_imports = patched
+    try:
+        yield
+    finally:
+        dmu.get_imports = orig
+
+
+class MLXBackend:
+    """All model operations use public MLX APIs and one explicitly tracked stream."""
+
+    synthetic = False
+
+    def __init__(self, model_path: str | Path, max_model_len: int | None = None) -> None:
+        if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
+            raise ValueError("invalid_max_model_len")
+        self.max_model_len = max_model_len
+        root = Path(model_path)
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError("local_model_directory_required")
+        root = root.resolve(strict=True)
+        offline = os.environ.get("HF_HUB_OFFLINE", "").strip().lower() in ("1", "true", "yes")
+        import mlx.core as mx
+        from mlx_lm import load, stream_generate
+        from mlx_lm.sample_utils import make_sampler
+
+        self.mx, self.generate, self.version = mx, stream_generate, version("mlx-lm")
+        self.stream = getattr(mx, "new_thread_unsafe_stream", mx.new_thread_local_stream)(mx.gpu)
+        self._vlm_processor = self._vlm_stream = self.sampler = None
+        trust_local = _has_local_auto_map(root)
+        local_only = offline or trust_local
+        tok_cfg = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
+        with mx.stream(self.stream), _scoped_local_imports(root, trust_local):
+            try:
+                self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=trust_local, lazy=False)
+            except (ValueError, ModuleNotFoundError):
+                if not self._try_load_vlm(root, local_only, trust_local):
+                    raise
+        self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
+        self.synchronize()
+
+    def _try_load_vlm(self, root: Path, local_only: bool, trust_local: bool = False) -> bool:
+        try:
+            import mlx_vlm
+        except ImportError:
+            return False
+        if os.name == "posix":
+            from multiprocessing import resource_tracker
+            resource_tracker.ensure_running()
+        kw = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
+        self.model, self._vlm_processor = mlx_vlm.load(str(root), lazy=False, **kw)
+        self.tokenizer, self.generate = getattr(self._vlm_processor, "tokenizer", self._vlm_processor), mlx_vlm.stream_generate
+        try:
+            from mlx_vlm.generate.common import generation_stream
+            from mlx_vlm.sample_utils import make_sampler as vlm_sampler
+            self._vlm_stream, self.sampler = generation_stream, vlm_sampler(temp=0.0)
+        except ImportError:
+            pass
+        return True
+
+    def prepare_prompt(self, prompt: str | list[int], max_tokens: int) -> list[int]:
+        raw = prompt if type(prompt) is list else self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=True, add_generation_prompt=True)
+        tokens = _normalize_tokens(raw)
+        if type(tokens) is not list or not 1 <= len(tokens) <= 32768:
+            raise ValueError("prompt_tokens_out_of_bounds")
+        if self.max_model_len is not None and len(tokens) + max_tokens > self.max_model_len:
+            raise ValueError("context_length_exceeded")
+        return tokens
+
+    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_Chunk]:
+        tokens = self.prepare_prompt(prompt, max_tokens)
+        return self._vlm_responses(tokens, max_tokens) if self._vlm_processor is not None else self.generate(self.model, self.tokenizer, prompt=tokens, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream)
+
+    def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_Chunk]:
+        input_ids = self.mx.array([tokens])
+        mask = self.mx.ones(input_ids.shape, dtype=self.mx.int32)
+        gen = self.generate(self.model, self._vlm_processor, prompt="", input_ids=input_ids, mask=mask, max_tokens=max_tokens, temperature=0.0, sampler=self.sampler)
+        pending = None
+        try:
+            for resp in gen:
+                if (merged := _merge_vlm_final(pending, resp)) is not None:
+                    pending = merged
+                    continue
+                if pending is not None:
+                    yield pending
+                pending = resp
+            if pending is not None:
+                yield pending
+        finally:
+            if hasattr(gen, "close"):
+                gen.close()
+
+    def synchronize(self) -> None:
+        self.mx.synchronize(self._vlm_stream if self._vlm_stream is not None else self.stream)
