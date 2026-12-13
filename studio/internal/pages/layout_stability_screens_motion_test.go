@@ -280,6 +280,8 @@ func TestScreenMotionEngineGroupSlotsAndCleanupCollapse(t *testing.T) {
 	}
 	s := newRegistryState("engines", engines, nil)
 	s.engineUpdates = map[string]core.EngineUpdateInfo{}
+	// Pin the host: vLLM has no Windows catalog build, so its install-another-version button is hidden there.
+	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
 	expanded := map[string]bool{"mlx-lm": true}
 	var cleanPending pendingEngineCleanup
 	var deletePending pendingAssetDelete
