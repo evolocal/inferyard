@@ -25,47 +25,49 @@ type navigationViewState struct {
 }
 
 type servicesViewState struct {
-	engineState              core.EngineState
-	managedServices          []core.EngineState
-	serveSupported           bool
-	serveProbing             bool
-	standalone               standaloneServeState
-	discovery                inferyard.ServiceDiscovery
-	discoveryCLI             string
-	discoveryError           *core.ApiError
-	discovering              bool
-	discoveryLoaded          bool
-	recentServices           []core.ServicePreset
-	recentServicesExpanded   map[string]bool
-	pendingDeletePreset      *core.ServicePreset
-	exitedNotice             *core.ServiceExitNotice
-	exitedNotices            []core.ServiceExitNotice
-	dismissingNoticeIDs      map[string]bool
-	dismissingAllNotices     bool
-	memorySummary            core.ServiceMemoryBudget
-	hwMemoryCache            uiHardwareMemoryCache
-	expandedServices         map[string]bool
-	serviceLogTargetID       string
-	serviceUsage             serviceUsageDrawerState
-	serviceParams            serviceParamsDrawerState
-	quitDialog               quitServiceDialogState
-	extCheckDialog           extConnCheckDialogState
-	pendingExclusivity         string
-	pendingExclusivityEvidence *core.ExclusivityEvidence
-	pendingExclusivityModel    string
-	pendingExclusivityEngine   string
-	pendingExclusivityMode     string
-	logTails                 logTailCache
-	probeServiceConnFunc     func(context.Context, string) core.ExternalConnProbe
-	probeEndpointConnFunc    func(context.Context, string) core.ExternalConnProbe
-	stopEngineAPI            func() (core.EngineState, *core.ApiError)
-	probingReuse             bool
-	stoppingForHandoff       bool
-	probeReuseSeq            uint64
-	engineFailureCleared     string
-	processes                []core.ProcessCandidate
-	processesLoading         bool
-	processesLoadedAt        time.Time
+	engineState                 core.EngineState
+	managedServices             []core.EngineState
+	serveSupported              bool
+	serveProbing                bool
+	standalone                  standaloneServeState
+	discovery                   inferyard.ServiceDiscovery
+	discoveryCLI                string
+	discoveryError              *core.ApiError
+	discovering                 bool
+	discoveryLoaded             bool
+	recentServices              []core.ServicePreset
+	recentServicesExpanded      map[string]bool
+	pendingDeletePreset         *core.ServicePreset
+	exitedNotice                *core.ServiceExitNotice
+	exitedNotices               []core.ServiceExitNotice
+	dismissingNoticeIDs         map[string]bool
+	dismissingAllNotices        bool
+	memorySummary               core.ServiceMemoryBudget
+	hwMemoryCache               uiHardwareMemoryCache
+	expandedServices            map[string]bool
+	serviceLogTargetID          string
+	serviceUsage                serviceUsageDrawerState
+	serviceParams               serviceParamsDrawerState
+	quitDialog                  quitServiceDialogState
+	extCheckDialog              extConnCheckDialogState
+	pendingExclusivity          string
+	pendingExclusivityEvidence  *core.ExclusivityEvidence
+	pendingExclusivityServiceID string
+	pendingExclusivityEndpoint  string
+	pendingExclusivityModel     string
+	pendingExclusivityEngine    string
+	pendingExclusivityMode      string
+	logTails                    logTailCache
+	probeServiceConnFunc        func(context.Context, string) core.ExternalConnProbe
+	probeEndpointConnFunc       func(context.Context, string) core.ExternalConnProbe
+	stopEngineAPI               func() (core.EngineState, *core.ApiError)
+	probingReuse                bool
+	stoppingForHandoff          bool
+	probeReuseSeq               uint64
+	engineFailureCleared        string
+	processes                   []core.ProcessCandidate
+	processesLoading            bool
+	processesLoadedAt           time.Time
 }
 
 type assetsViewState struct {

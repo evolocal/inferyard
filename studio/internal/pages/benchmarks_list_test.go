@@ -255,4 +255,26 @@ func TestExtConnCheckDialogAndLocalBenchmarkForwardInitialEvidence(t *testing.T)
 		len(f.candReq.InitialExclusivityEvidence.Connections) != 1 || f.candReq.InitialExclusivityEvidence.DetectedAt != probe.DetectedAt {
 		t.Fatalf("expected StartCandidateRuns to receive initial exclusivity evidence, got %+v", f.candReq)
 	}
+
+	// Managed service identity matches only the probed service, never a new instance or a different service.
+	s.model, s.engine = "Qwen", "llama.cpp"
+	sameSvc := core.EngineState{ServiceID: "svc-1", Endpoint: "http://127.0.0.1:62009", Port: 62009}
+	otherSvc := core.EngineState{ServiceID: "svc-2", Endpoint: "http://127.0.0.1:48861", Port: 48861}
+	if !s.pendingExclusivityMatchesService(&sameSvc) {
+		t.Fatal("expected pending exclusivity to match the probed managed service")
+	}
+	if s.pendingExclusivityMatchesService(nil) || s.pendingExclusivityMatchesService(&otherSvc) {
+		t.Fatal("pending exclusivity must not match a new instance or a different managed service")
+	}
+
+	// Discovered (unmanaged) service on 62009 must not attach its exclusivity to a new instance or another service on 48861.
+	s2 := testState()
+	s2.model, s2.engine = "Qwen", "llama.cpp"
+	s2.handleExtConnProbeResult("", "Qwen", "", "http://127.0.0.1:62009", 0, nil, probe)
+	tt2 := testUI(s2.extConnCheckDialog, 1120, 1000)
+	click(t, tt2, l10n.TR("services.ext_check.action.benchmark_anyway"))
+	s2.model, s2.engine = "Qwen", "llama.cpp"
+	if s2.pendingExclusivityMatchesService(nil) || s2.pendingExclusivityMatchesService(&otherSvc) {
+		t.Fatal("discovered service exclusivity must not carry over to a new instance or a different service")
+	}
 }

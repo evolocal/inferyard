@@ -222,6 +222,16 @@ func TestRunExclusivityTrackerPersistsAndPreservesDetails(t *testing.T) {
 	}
 	s.startRunExclusivity(context.Background(), initMinimalEntry).finish(initMinimalEntry)
 
+	initMismatchID := "20261213T130145Z-initial-mismatch"
+	initMismatchEntry := &runEntry{
+		Task:               RunTask{RunId: ptr(initMismatchID)},
+		initialExclusivity: ExclusivityExternal,
+		initialEvidence:    InitialExclusivityEvidenceFromProbe(initProbe),
+		probeEndpoint:      "http://127.0.0.1:48861",
+		probePID:           9004,
+	}
+	s.startRunExclusivity(context.Background(), initMismatchEntry).finish(initMismatchEntry)
+
 	s.recordRunExclusivity("20261213T130200Z-exclusive", ExclusivityExclusive)
 	s.recordReportExclusivity("report-test", []string{runID, "20261213T130200Z-exclusive"})
 
@@ -252,6 +262,10 @@ func TestRunExclusivityTrackerPersistsAndPreservesDetails(t *testing.T) {
 	minEv, ok := store.Details[initMinimalID]
 	if !ok || minEv.Source != "initial" || minEv.Port != 62011 || minEv.DetectedAt == "" || len(minEv.Clients) != 0 || len(minEv.Connections) != 0 {
 		t.Fatalf("unexpected minimal initial evidence: ok=%v ev=%+v", ok, minEv)
+	}
+	misEv, ok := store.Details[initMismatchID]
+	if !ok || misEv.Source != "initial" || misEv.Port != 48861 || len(misEv.Clients) != 0 || len(misEv.Connections) != 0 {
+		t.Fatalf("mismatched port initial evidence must not cross-attribute foreign service details: ok=%v ev=%+v", ok, misEv)
 	}
 	if _, hasExcl := store.Details["20261213T130200Z-exclusive"]; hasExcl {
 		t.Fatalf("exclusive run should not store details: %+v", store.Details)

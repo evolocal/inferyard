@@ -153,7 +153,7 @@ func cloneExclusivityEvidencePtr(in *ExclusivityEvidence) *ExclusivityEvidence {
 
 func buildInitialExclusivityEvidence(in *ExclusivityEvidence, fallbackPort int, fallbackExcludePIDs []int) *ExclusivityEvidence {
 	var ev ExclusivityEvidence
-	if in != nil {
+	if in != nil && (fallbackPort <= 0 || in.Port <= 0 || in.Port == fallbackPort) {
 		ev = cloneExclusivityEvidence(*in)
 	}
 	ev.Source = "initial"

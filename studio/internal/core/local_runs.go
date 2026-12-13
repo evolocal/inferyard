@@ -10,10 +10,10 @@ import (
 )
 
 type CandidateRunsRequest struct {
-	Candidates         []CandidateRun
-	AllowSingleBundle  bool
-	ExistingService    *EngineState
-	SweepID            string `json:"-"`
+	Candidates                 []CandidateRun
+	AllowSingleBundle          bool
+	ExistingService            *EngineState
+	SweepID                    string               `json:"-"`
 	InitialExclusivity         string               `json:"initial_exclusivity,omitempty"`
 	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
 }
@@ -27,14 +27,14 @@ type candidateRunState struct {
 }
 
 type candidateBatchContext struct {
-	results     string
-	group       string
-	existing    *EngineState
+	results         string
+	group           string
+	existing        *EngineState
 	exclusivity     string
 	initialEvidence *ExclusivityEvidence
 	seen            map[string]bool
-	family      string
-	model       string
+	family          string
+	model           string
 }
 
 func (s *Service) buildCandidateRunEntry(idx int, candidate CandidateRun, bc *candidateBatchContext) (*runEntry, *ApiError) {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -52,6 +53,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 				return
 			}
 			s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
+			s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint)
 			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
 			s.startBenchmark()
 		})
@@ -88,7 +90,7 @@ func (s *viewState) resolveStandaloneReuseForStart(names []string, matchesPendin
 	if !ok {
 		return false, nil, false
 	}
-	if !(matchesPending && s.pendingExclusivityMode == "reuse") && s.probeReusableStandaloneBeforeStart(svc, names) {
+	if !s.pendingExclusivityMatchesService(&svc) && s.probeReusableStandaloneBeforeStart(svc, names) {
 		return false, nil, true
 	}
 	return true, &svc, false
@@ -110,8 +112,9 @@ func (s *viewState) startBenchmark() {
 	if !skipStandaloneGuard && !s.guardStandaloneForBenchmark(func() { s.startBenchmark() }) {
 		return
 	}
-	initialExclusivity := pick(matchesPending && s.pendingExclusivityMode == "reuse", s.pendingExclusivity, "")
-	initialEvidence := pick(initialExclusivity == core.ExclusivityExternal, s.pendingExclusivityEvidence, nil)
+	reuseMatched := s.pendingExclusivityMatchesService(reusedService)
+	initialExclusivity := pick(reuseMatched, s.pendingExclusivity, "")
+	initialEvidence := pick(reuseMatched && initialExclusivity == core.ExclusivityExternal, s.pendingExclusivityEvidence, nil)
 	s.clearPendingExclusivity()
 	s.beginAttempt()
 	localRequest := s.localCandidateRequest(names, reusedService)
@@ -143,17 +146,17 @@ func (s *viewState) startBenchmark() {
 }
 
 type benchmarkBindings struct {
-	pid                int64
-	startTicks         int64
-	configs            map[string]string
-	candidates         map[string]string
-	localTasks         map[string]string
-	completed          map[string]string
+	pid                        int64
+	startTicks                 int64
+	configs                    map[string]string
+	candidates                 map[string]string
+	localTasks                 map[string]string
+	completed                  map[string]string
 	failedBundle               string
 	initialExclusivity         string
 	initialExclusivityEvidence *core.ExclusivityEvidence
 	isolated                   bool
-	reuseMode          bool
+	reuseMode                  bool
 }
 
 type benchmarkBackend interface {

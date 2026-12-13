@@ -149,7 +149,9 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	wantPIDToken := fmt.Sprintf("PID %d", cmd.Process.Pid)
 	if ext.Status != ExclusivityExternal || ext.Count < 1 || ext.Port != port ||
 		!slices.ContainsFunc(ext.Clients, func(c string) bool { return strings.Contains(c, wantPIDToken) }) ||
-		!slices.ContainsFunc(ext.Connections, func(d ExternalConnDetail) bool { return d.PID == cmd.Process.Pid && !d.Excluded && strings.Contains(d.Address, "127.0.0.1:") }) {
+		!slices.ContainsFunc(ext.Connections, func(d ExternalConnDetail) bool {
+			return d.PID == cmd.Process.Pid && !d.Excluded && strings.Contains(d.Address, "127.0.0.1:")
+		}) {
 		t.Fatalf("expected external client %q and raw connection detail via real lsof, got %+v", wantPIDToken, ext)
 	}
 
