@@ -157,7 +157,7 @@ func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIStat
 	})
 }
 
-func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUIState, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
+func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUIState, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts, scopeKey string, spotlightHeader func()) {
 	t := tokens(c)
 	ui.Column(c.Key("unified-catalog-results-" + opts.nodeKey)).FillWidth().MinWidth(0).MinHeight(220).Gap(t.Density.Row).Children(func() {
 		if len(shown) == 0 {
@@ -168,7 +168,8 @@ func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUI
 		pageSize := modelCardPageSize(cols)
 		pageItems, _, totalPages := paginateModelSlice(shown, &s.modelLibrary.catalogPage, pageSize)
 		renderPaginatedModelGrid(c, paginatedModelGridOpts{
-			key: "unified-catalog-grid-" + opts.nodeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
+			key: "unified-catalog-grid-" + opts.nodeKey, scopeKey: scopeKey, cols: cols,
+			pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages, header: spotlightHeader,
 		}, func() {
 			for _, fam := range pageItems {
 				s.renderCatalogFamilyCard(c, fam, opts)
@@ -240,13 +241,19 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 		collapseRevealPadded(c, "catalog-versions-wrap-"+opts.nodeKey, st.engineFilter != "all", collapseSpacing{Top: t.Density.Row}, func() {
 			s.renderCatalogVersions(c, st, totalShownCount)
 		})
-		collapseRevealPadded(c, "catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Top: t.Density.Row}, func() {
-			s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
-		})
-		if !hasPrimary || len(shown) > 0 {
+		if hasPrimary && len(shown) == 0 {
+			collapseRevealPadded(c, "catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Top: t.Density.Row}, func() {
+				s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
+			})
+		} else {
+			spotlightHeader := func() {
+				collapseRevealPadded(c, "catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Bottom: t.Density.Row}, func() {
+					s.renderCatalogSpotlightPrimary(c, primaryFam, opts)
+				})
+			}
 			ui.Column(c.Key("catalog-grid-section-"+opts.nodeKey)).FillWidth().MinWidth(0).
 				Padding(t.Density.Row, 0, 0, 0).Children(func() {
-				s.renderCatalogDirectoryGrid(c, st, shown, opts)
+				s.renderCatalogDirectoryGrid(c, st, shown, opts, scopeKey, spotlightHeader)
 			})
 		}
 		if hideIncompat && len(incompat) > 0 {

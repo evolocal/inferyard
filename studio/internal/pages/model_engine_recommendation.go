@@ -78,7 +78,8 @@ func modelEngineLaunchSlotWidth(c *ui.Context, engineLabel string) float32 {
 	m := tactileButtonMetricsFor(c, sizeMD)
 	text := trf(c, "models.card.launch", "engine", engineLabel)
 	tw, _ := c.MeasureText(0, ui.Span{Text: text, Size: m.LabelSize, Weight: 600})
-	return max(squareIconButtonSize(c), float32(math.Ceil(float64(tw)))+m.IconSize+m.IconGap+tactileButtonHorizontalChrome(components.ButtonPrimary, m)+2)
+	chrome := m.PaddingX + m.IconPaddingX + m.Border*2
+	return max(squareIconButtonSize(c), float32(math.Ceil(float64(tw)))+m.IconSize+m.IconGap+chrome)
 }
 
 func (s *viewState) renderModelEngineInstall(c *ui.Context, m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
@@ -119,11 +120,16 @@ func (s *viewState) modelEngineStart(c *ui.Context, m core.ModelAsset, e core.En
 	}
 }
 
-func modelEngineWellMinHeight(c *ui.Context) float32 {
+func modelEngineWellMinHeight(c *ui.Context, title, engLabel string) float32 {
 	t := tokens(c)
 	headerRow := max(squareIconButtonSize(c), t.Type.Body)
 	singleH := max(float32(72), t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+2)
-	if innerW := estimatedContentWidth(c); innerW > 0 && innerW < 400 {
+	if engLabel == "" {
+		return singleH
+	}
+	leftMinW := max(float32(178), 22+boldStableWidth(c, title, t.Type.Body))
+	needW := leftMinW + t.Density.Row + modelEngineLaunchSlotWidth(c, engLabel) + t.Density.Stack*2
+	if innerW := estimatedContentWidth(c); innerW > 0 && innerW < needW {
 		return max(singleH, t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+t.Density.Row+t.Control.MD+2)
 	}
 	return singleH
@@ -150,7 +156,12 @@ func (s *viewState) renderModelEngineEmptyWell(c *ui.Context, m core.ModelAsset,
 	t := tokens(c)
 	modelKey := installedModelKey(m)
 	wellBg := pick(ch.checking, t.Color.AccentSubtleBg, t.Color.Sunken)
-	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c)).
+	candLabel, candTitle := "", ""
+	if ch.checking && ch.checkingEngine != nil {
+		candLabel = modelEngineLabel(*ch.checkingEngine)
+		candTitle = trf(c, "models.card.recommended_engine", "engine", candLabel)
+	}
+	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c, candTitle, candLabel)).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(wellBg).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight).Children(func() {
@@ -185,7 +196,7 @@ func (s *viewState) renderModelEngineReadyWell(c *ui.Context, m core.ModelAsset,
 	titleWidth := 22 + boldStableWidth(c, title, t.Type.Body)
 	singleEngine := len(ch.ready)+len(ch.install) < 2
 	rec := ch.speed(e)
-	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c)).
+	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c, title, pick(installed, engLabel, ""))).
 		AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(max(178, titleWidth)).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
@@ -212,7 +223,7 @@ func (s *viewState) renderModelEngineReadyWell(c *ui.Context, m core.ModelAsset,
 		}
 		actionSlot.Children(func() {
 			switch {
-			case !s.remoteView() && rowState != "":
+			case !s.remoteView() && rowState != "" && (installed || rowState != "failed"):
 				s.renderModelStandalonePrimaryAction(c, m, installed || ch.checking)
 			case !installed:
 				s.renderModelEngineInstall(c, m, e, ch.releases[e.Name], true)

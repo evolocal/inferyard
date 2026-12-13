@@ -87,6 +87,7 @@ func filterCatalogModels(entries []core.CatalogEntry, query string) []core.Catal
 
 type paginatedGridHeightState struct {
 	fullPageH       float32
+	lastScopeKey    string
 	lastCols        int
 	lastMeasuredW   float32
 	lastPageWasFull bool
@@ -94,35 +95,43 @@ type paginatedGridHeightState struct {
 
 type paginatedModelGridOpts struct {
 	key            string
+	scopeKey       string
 	cols           int
 	pageItemsCount int
 	pageSize       int
 	totalPages     int
+	header         func()
 }
 
-// renderPaginatedModelGrid keeps the grid wrapper at the full-page height while
-// multi-page pagination is active so flipping to a partial last page keeps the
-// pagination bar anchored at a stable Y coordinate without stretching cards.
-func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildCards func()) {
-	t := tokens(c)
-	slot := ui.Column(c.Key(opts.key + "-slot")).FillWidth().MinWidth(0)
-	st := ui.Local(slot, "paginated-grid-h", func() paginatedGridHeightState { return paginatedGridHeightState{} })
-	measuredW := slot.LayoutBounds().W
-	if st.lastCols != opts.cols || (st.lastMeasuredW > 0 && measuredW > 0 && math.Abs(float64(measuredW-st.lastMeasuredW)) > 16) {
+func resetPaginatedGridHeightIfNeeded(st *paginatedGridHeightState, opts paginatedModelGridOpts, measuredW float32) {
+	widthChanged := st.lastMeasuredW > 0 && measuredW > 0 && math.Abs(float64(measuredW-st.lastMeasuredW)) > 16
+	if st.lastScopeKey != opts.scopeKey || st.lastCols != opts.cols || widthChanged {
 		st.fullPageH = 0
 		st.lastPageWasFull = false
 	}
 	if measuredW > 0 {
 		st.lastMeasuredW = measuredW
 	}
+	st.lastScopeKey = opts.scopeKey
 	st.lastCols = opts.cols
+}
+
+// renderPaginatedModelGrid keeps the paginated content slot at the tallest
+// full-page height (including an optional page-0 header like the filtered
+// spotlight card) while multi-page pagination is active so flipping pages keeps
+// the pagination bar anchored under the pointer without stretching cards.
+func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildCards func()) {
+	t := tokens(c)
+	slot := ui.Column(c.Key(opts.key + "-slot")).FillWidth().MinWidth(0)
+	st := ui.Local(slot, "paginated-grid-h", func() paginatedGridHeightState { return paginatedGridHeightState{} })
+	resetPaginatedGridHeightIfNeeded(st, opts, slot.LayoutBounds().W)
 	gridW := containerWidth(c, slot, 0)
 	perCardW := max(float32(220), (gridW-t.Density.CardGap*float32(max(0, opts.cols-1)))/float32(max(1, opts.cols)))
 	slot.Children(func() {
-		grid := ui.Grid(c.Key(opts.key)).FillWidth().Columns(opts.cols).Gap(t.Density.CardGap)
+		body := ui.Column(c.Key(opts.key + "-body")).FillWidth().MinWidth(0).Gap(0)
 		if opts.totalPages > 1 {
 			if st.lastPageWasFull {
-				if h := grid.LayoutBounds().H; h > 0 {
+				if h := body.LayoutBounds().H; h > st.fullPageH {
 					st.fullPageH = h
 				}
 			}
@@ -134,8 +143,13 @@ func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildC
 			st.fullPageH = 0
 			st.lastPageWasFull = false
 		}
-		grid.Children(func() {
-			withContainerWidthHint(c, perCardW, buildCards)
+		body.Children(func() {
+			if opts.header != nil {
+				opts.header()
+			}
+			ui.Grid(c.Key(opts.key)).FillWidth().Columns(opts.cols).Gap(t.Density.CardGap).Children(func() {
+				withContainerWidthHint(c, perCardW, buildCards)
+			})
 		})
 	})
 }

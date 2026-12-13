@@ -120,7 +120,13 @@ type modelEngineChoices struct {
 	ready, install []core.EngineAsset
 	releases       map[string]string
 	checking       bool
+	checkingEngine *core.EngineAsset
 	evidence       core.ModelEvidenceSummary
+}
+
+func (s *viewState) isEngineChecking(engName string) bool {
+	state := s.eligibility(engName).State
+	return state == core.EngineCheckChecking || (state == core.EngineCheckUnknown && s.engineVerifyPending)
 }
 
 func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInventory) modelEngineChoices {
@@ -136,10 +142,16 @@ func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInv
 	}
 	// Do not offer a duplicate installation while an engine is unverified.
 	for _, eng := range inv.pending {
-		if core.CompatibleStandaloneEngine(model, eng) {
-			seen[cmp.Or(eng.Family, "llama-cpp")] = true
-			state := s.eligibility(eng.Name).State
-			choices.checking = choices.checking || state == core.EngineCheckChecking || (state == core.EngineCheckUnknown && s.engineVerifyPending)
+		if !core.CompatibleStandaloneEngine(model, eng) {
+			continue
+		}
+		seen[cmp.Or(eng.Family, "llama-cpp")] = true
+		if s.isEngineChecking(eng.Name) {
+			choices.checking = true
+			if choices.checkingEngine == nil {
+				cand := eng
+				choices.checkingEngine = &cand
+			}
 		}
 	}
 	if len(choices.ready) == 0 && choices.checking {
