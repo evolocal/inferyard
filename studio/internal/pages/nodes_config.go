@@ -41,6 +41,10 @@ func (s *viewState) nodeConfigDrawerError(node core.NodeSnapshot) *core.ApiError
 	return nil
 }
 
+func isLocalNodeSnapshot(node core.NodeSnapshot) bool {
+	return node.Record.NodeID == core.LocalNodeID || node.Record.Transport == core.NodeTransportLocal
+}
+
 func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnapshot) {
 	t := tokens(c)
 	nodeID := node.Record.NodeID
@@ -53,7 +57,7 @@ func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnaps
 				MinWidth(nodeStatusBadgeMinWidth(c))
 			if ver := s.nodeCLIVersion(node); ver != "" {
 				outdated := s.nodeCLIOutdated(node)
-				key := pick(outdated, "nodes.cli_outdated", "common.cli_version")
+				key := pick(outdated, "nodes.cli_outdated", pick(isLocalNodeSnapshot(node), "common.builtin_core_version", "common.cli_version"))
 				smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
 			}
 		})
@@ -263,8 +267,9 @@ func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSn
 		if cliVer != "" {
 			cliVer = "v" + cliVer
 		}
+		cliLabelKey := pick(isLocalNodeSnapshot(node), "common.builtin_core_version_label", "common.cli_version_label")
 		ui.Box(c.Key("node-meta-cli-" + nodeID)).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
-			deviceRow(c, tr(c, "common.cli_version_label"), valOrMissing(cliVer))
+			deviceRow(c, tr(c, cliLabelKey), valOrMissing(cliVer))
 		})
 		if nodeID != core.LocalNodeID {
 			collapseReveal(c, "node-meta-autostart-"+nodeID, node.Record.AutostartInstalled != nil, 0, func() {

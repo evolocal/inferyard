@@ -153,5 +153,6 @@
   "err.free_vram_below_threshold": "Available VRAM is below the safety threshold.",
   "err.auxiliary_gguf_not_standalone": "Selected GGUF is an auxiliary MTP weight file and cannot run as a standalone model.",
   "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine.",
-  "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry."
+  "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry.",
+  "err.tiktoken_required": "This model tokenizer requires tiktoken in the mlx-lm virtual environment. Update or repair the mlx-lm engine and retry."
 }

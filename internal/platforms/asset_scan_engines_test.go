@@ -221,4 +221,19 @@ func TestAssetScanMLXPackagesMetadata(t *testing.T) {
 	if _, hasPkgs := plainRec["packages"]; hasPkgs {
 		t.Fatalf("plain mlx-lm must not include packages field, got %+v", plainRec)
 	}
+
+	// When tiktoken is also installed, annotateScannedEnginePackages reports both mlx-vlm and tiktoken.
+	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "tiktoken", "tiktoken", "0.9.0", "python3.12", "0.9.0")
+	full2, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}, IncludeEngineMeta: true})
+	if err != nil || full2.ExitCode != 0 {
+		t.Fatalf("meta ScanAssets with tiktoken failed: %+v err=%v", full2, err)
+	}
+	for _, e := range asMapSlice(full2.Details["engines"]) {
+		if asString(e["path"]) == safeResolveText(instWithVLM) {
+			pkgs2, ok := e["packages"].(map[string]string)
+			if !ok || pkgs2["mlx-vlm"] != "0.8.4" || pkgs2["tiktoken"] != "0.9.0" {
+				t.Fatalf("expected packages={mlx-vlm:0.8.4, tiktoken:0.9.0}, got %#v", e["packages"])
+			}
+		}
+	}
 }

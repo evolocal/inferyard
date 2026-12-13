@@ -119,7 +119,8 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact bool) {
 func (s *viewState) updateSettingCLIStatus(c *ui.Context) (string, stateKind, bool) {
 	if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v"); ver != "" {
 		outdated := s.ready.CLI.Status == "outdated"
-		return trf(c, "common.cli_version", "version", ver), pick(outdated, stateWarning, stateNeutral), outdated
+		key := pick(!outdated && s.ready.CLI.Source == "builtin", "common.builtin_core_version", "common.cli_version")
+		return trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), outdated
 	}
 	if s.ready.CLI.Status == "not_found" {
 		return tr(c, "update.cli_not_installed"), stateWarning, true

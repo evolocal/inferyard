@@ -129,3 +129,52 @@ func TestMLXArgsUseVLMServer(t *testing.T) {
 		t.Fatalf("expected false for -m mlx_lm.server")
 	}
 }
+
+func TestModelNeedsTiktokenAndResolveMLXPlan(t *testing.T) {
+	plainDir := makeFakeModelConfig(t, `{"model_type":"qwen3"}`)
+	if ModelNeedsTiktoken(plainDir) {
+		t.Fatal("plain config dir must not need tiktoken")
+	}
+
+	commentOnlyDir := makeFakeModelConfig(t, `{"model_type":"qwen3"}`)
+	if err := os.WriteFile(filepath.Join(commentOnlyDir, "tokenization_qwen.py"), []byte("# import tiktoken\npass\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if ModelNeedsTiktoken(commentOnlyDir) {
+		t.Fatal("commented tiktoken import must not trigger ModelNeedsTiktoken")
+	}
+
+	tikModelDir := makeFakeModelConfig(t, `{"model_type":"qwen4_moe"}`)
+	if err := os.WriteFile(filepath.Join(tikModelDir, "tiktoken.model"), []byte("rank 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !ModelNeedsTiktoken(tikModelDir) {
+		t.Fatal("tiktoken.model must trigger ModelNeedsTiktoken")
+	}
+
+	tokPyDir := makeFakeModelConfig(t, `{"model_type":"qwen4_moe"}`)
+	if err := os.WriteFile(filepath.Join(tokPyDir, "tokenization_qwen4.py"), []byte("import tiktoken\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !ModelNeedsTiktoken(tokPyDir) {
+		t.Fatal("tokenization_qwen4.py importing tiktoken must trigger ModelNeedsTiktoken")
+	}
+
+	venvDir, pyPath := makeFakeMLXVenv(t, []string{"qwen3"}, "0.8.4", []string{"qwen4_moe"})
+	planMissing := ResolveMLXStandaloneServer(tikModelDir, pyPath)
+	if !planMissing.NeedsTiktoken || !planMissing.HasVenv || planMissing.HasTiktoken {
+		t.Fatalf("expected NeedsTiktoken=true HasTiktoken=false before installing tiktoken: %+v", planMissing)
+	}
+
+	tikDist := filepath.Join(venvDir, "lib", "python3.12", "site-packages", "tiktoken-0.9.0.dist-info")
+	if err := os.MkdirAll(tikDist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tikDist, "METADATA"), []byte("Metadata-Version: 2.1\nName: tiktoken\nVersion: 0.9.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planReady := ResolveMLXStandaloneServer(tikModelDir, pyPath)
+	if !planReady.NeedsTiktoken || !planReady.HasVenv || !planReady.HasTiktoken || planReady.Module != "mlx_vlm.server" {
+		t.Fatalf("expected NeedsTiktoken=true HasTiktoken=true after installing tiktoken: %+v", planReady)
+	}
+}

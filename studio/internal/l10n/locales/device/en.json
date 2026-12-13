@@ -82,6 +82,7 @@
   "device.label.rocm_smi_not_found": "rocm-smi not detected",
   "device.label.runtime_backend_and_model_compatibility_require_verification": "Backend and model compatibility require runtime verification",
   "device.label.shared_host_memory": "Shared system memory",
+  "device.label.split_gguf_incomplete": "Split GGUF shards are incomplete",
   "device.label.tier_balanced": "Balanced",
   "device.label.tier_best": "Top Pick",
   "device.label.tier_fallback": "General Lightweight",

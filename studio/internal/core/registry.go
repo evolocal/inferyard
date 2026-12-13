@@ -364,8 +364,9 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 	protectedDataDirs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines)
 	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
 	deletableModels := deletableModelRoots(data.settings, s.paths)
+	symlinkRefs := collectModelSymlinkRefs(data.modelRoots)
 	for _, e := range data.models {
-		result.Models = append(result.Models, s.publicModelWithDeletable(e, data, deletableModels, protectedDataDirs, prot))
+		result.Models = append(result.Models, s.publicModelWithDeletable(e, data, deletableModels, protectedDataDirs, prot, symlinkRefs))
 	}
 	for _, e := range data.engines {
 		eng := e.publicEngine()
@@ -379,7 +380,7 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 }
 
 func (s *Service) publicModelWithDeletable(
-	e registryEntry, data registryData, deletableModels, protectedDataDirs []string, prot protectedPolystrataRefs,
+	e registryEntry, data registryData, deletableModels, protectedDataDirs []string, prot protectedPolystrataRefs, symlinkRefs []modelSymlinkRef,
 ) ModelAsset {
 	m := e.publicModel()
 	if m.Format == "strata_pack" {
@@ -390,7 +391,7 @@ func (s *Service) publicModelWithDeletable(
 	m.Deletable = isModelDeletable(e.rawPath, e.path, deletableModels, data.resultsRoot) &&
 		!isReadOnlyModelPath(e.rawPath, e.path, s.paths)
 	if m.Deletable {
-		if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot); protected {
+		if _, protected := resolveModelDeleteTargetProtected(e.path, m.Format, deletableModels, protectedDataDirs, prot, symlinkRefs); protected {
 			m.Deletable = false
 		}
 	}

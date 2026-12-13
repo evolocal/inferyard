@@ -389,3 +389,40 @@ func TestRemoteNodeMLXVLMProjectionUpdateAndRepairRequest(t *testing.T) {
 		t.Fatalf("expected remote mlx-lm update to include mlx-vlm and tiktoken, got %+v", updReq)
 	}
 }
+
+func TestRepairMLXTiktokenExecutionAndUpToDate(t *testing.T) {
+	dir := t.TempDir()
+	mlxInst, _, siteDir := setupVenvEngineFixture(t, filepath.Join(dir, "mlx-venv"), "mlx-lm", "mlx-lm", "mlx_lm-0.32.2.dist-info", "0.32.2")
+	mustWriteFile(t, filepath.Join(filepath.Dir(siteDir), "mlx_vlm-0.8.4.dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o644)
+
+	var gotArgs []string
+	doneCh := make(chan struct{})
+	svc := newTestService(t, Options{
+		SettingsPath: filepath.Join(dir, "settings.json"),
+		EngineUpdate: EngineUpdateOptions{
+			Platform: "darwin/arm64",
+			ExecUpgrade: func(_ context.Context, _ string, args ...string) (CommandOutput, error) {
+				gotArgs = append([]string(nil), args...)
+				mustWriteFile(t, filepath.Join(filepath.Dir(siteDir), "tiktoken-0.9.0.dist-info", "METADATA"), []byte("Name: tiktoken\nVersion: 0.9.0\n"), 0o644)
+				close(doneCh)
+				return CommandOutput{ExitCode: 0}, nil
+			},
+		},
+	})
+	configureTestService(svc, "", mlxInst)
+
+	eng := svc.Registry().Engines[0]
+	task, apiErr := svc.RepairMLXTiktoken(eng.Name)
+	if apiErr != nil || task.Kind != "engine_update" || task.State != "downloading" {
+		t.Fatalf("RepairMLXTiktoken unexpected task=%+v err=%+v", task, apiErr)
+	}
+	waitChan(t, doneCh, "timed out waiting for tiktoken repair execution")
+	if !slices.Contains(gotArgs, "tiktoken") {
+		t.Fatalf("expected tiktoken in repair args, got %v", gotArgs)
+	}
+	waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
+
+	if _, err := svc.RepairMLXTiktoken(eng.Name); err == nil || err.Code != "engine_up_to_date" {
+		t.Fatalf("expected engine_up_to_date after tiktoken repair, got %+v", err)
+	}
+}

@@ -226,6 +226,8 @@
   "common.appearance": "Appearance",
   "common.cli_version_label": "CLI Version",
   "common.cli_version": "CLI v{version}",
+  "common.builtin_core_version_label": "Built-in Core",
+  "common.builtin_core_version": "Built-in v{version}",
   "common.accel.cuda": "CUDA Acceleration",
   "common.accel.hip": "HIP (ROCm) Acceleration",
   "common.accel.metal": "Metal Acceleration",

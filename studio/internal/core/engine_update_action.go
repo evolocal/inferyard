@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
@@ -317,31 +318,35 @@ func (s *Service) startVenvEngineUpgradeWithDisplayName(engineName string, entry
 	return clone(d.Task), nil
 }
 
-// RepairMLXVLM installs the pinned mlx-vlm wheel into an existing local mlx-lm
-// virtual environment in place, reusing the active-engine safety guard and venv
-// upgrade runner, then refreshes assets and triggers engine verification.
-func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
+func (s *Service) resolveLocalMLXRepairTarget(engineName string) (string, registryEntry, EngineAsset, string, *ApiError) {
 	name := strings.TrimSpace(engineName)
 	if name == "" {
-		return DownloadTask{}, Err("invalid_request")
+		return "", registryEntry{}, EngineAsset{}, "", Err("invalid_request")
 	}
 	reg := s.registry()
 	entry, hasEntry := findRegistryEngineByName(reg.engines, name)
 	if !hasEntry {
-		return DownloadTask{}, Err("not_found")
+		return "", registryEntry{}, EngineAsset{}, "", Err("not_found")
 	}
 	familyID := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
-	if familyID != "mlx-lm" {
-		return DownloadTask{}, engineUpdateManualRequiredErr()
-	}
-	if isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
-		return DownloadTask{}, engineUpdateManualRequiredErr()
+	if familyID != "mlx-lm" || isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
+		return "", registryEntry{}, EngineAsset{}, "", engineUpdateManualRequiredErr()
 	}
 	venvPython := venvPythonPath(entry)
 	if venvPython == "" {
-		return DownloadTask{}, engineUpdateManualRequiredErr()
+		return "", registryEntry{}, EngineAsset{}, "", engineUpdateManualRequiredErr()
 	}
-	pub := entry.publicEngine()
+	return name, entry, entry.publicEngine(), venvPython, nil
+}
+
+// RepairMLXVLM installs the pinned mlx-vlm wheel into an existing local mlx-lm
+// virtual environment in place, reusing the active-engine safety guard and venv
+// upgrade runner, then refreshes assets and triggers engine verification.
+func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
+	name, entry, pub, venvPython, apiErr := s.resolveLocalMLXRepairTarget(engineName)
+	if apiErr != nil {
+		return DownloadTask{}, apiErr
+	}
 	if !EngineNeedsMLXVLMRepair(pub) {
 		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
 	}
@@ -358,4 +363,33 @@ func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
 	}
 	displayName := fmt.Sprintf("mlx-lm · mlx-vlm %s", provisioning.MLXVLMVersion)
 	return s.startVenvEngineUpgradeWithDisplayName(name, entry, info, venvPython, "mlx-lm", displayName)
+}
+
+// RepairMLXTiktoken installs tiktoken into an existing local mlx-lm virtual
+// environment in place when missing, reusing the active-engine safety guard
+// and venv upgrade runner.
+func (s *Service) RepairMLXTiktoken(engineName string) (DownloadTask, *ApiError) {
+	name, entry, pub, venvPython, apiErr := s.resolveLocalMLXRepairTarget(engineName)
+	if apiErr != nil {
+		return DownloadTask{}, apiErr
+	}
+	venvRoot := cmp.Or(
+		venvRootFromEntry(entry),
+		engines.VenvRootFromExecutable(entry.installation),
+		engines.VenvRootFromExecutable(venvPython),
+	)
+	if venvRoot != "" && engines.HasVenvPackage(venvRoot, "tiktoken") {
+		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
+	}
+	installedVer := cmp.Or(readVenvPackageVersion(entry, "mlx-lm"), strings.TrimSpace(pub.Version), provisioning.MLXLMVersion)
+	info := EngineUpdateInfo{
+		Engine:           name,
+		Family:           "mlx-lm",
+		InstalledVersion: installedVer,
+		LatestVersion:    installedVer,
+		ReleaseURL:       "https://pypi.org/project/tiktoken/",
+		Packages:         provisioning.ManagedVenvInstallPackages("mlx-lm"),
+		Action:           EngineUpdateActionVenv,
+	}
+	return s.startVenvEngineUpgradeWithDisplayName(name, entry, info, venvPython, "mlx-lm", "mlx-lm · tiktoken")
 }

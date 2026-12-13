@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -41,29 +42,29 @@ type polystrataDedupeScope struct {
 	coveredDirs  []string
 }
 
-func (s polystrataDedupeScope) covers(canonPath string) bool {
-	if canonPath == "" || len(s.dataDirs) == 0 {
+func isPolystrataMTPDir(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "mtp" || strings.HasPrefix(lower, "mtp-")
+}
+
+func isPolystrataDataDirAuxiliaryRel(dir, canonPath string) bool {
+	rel, err := filepath.Rel(dir, canonPath)
+	if err != nil {
 		return false
 	}
-	if strings.EqualFold(filepath.Base(filepath.Dir(canonPath)), "mtp") && strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-") {
+	segs := strings.Split(filepath.ToSlash(rel), "/")
+	if strings.EqualFold(segs[0], "packs") {
 		return true
 	}
-	inDataDir := false
-	for _, dir := range s.dataDirs {
-		if pathStrictlyInsideDirSameFS(canonPath, dir) {
-			inDataDir = true
-			if rel, err := filepath.Rel(dir, canonPath); err == nil {
-				firstSeg := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
-				if strings.EqualFold(firstSeg, "mtp") || strings.EqualFold(firstSeg, "packs") {
-					return true
-				}
-			}
-			break
+	for _, seg := range segs[:len(segs)-1] {
+		if isPolystrataMTPDir(seg) {
+			return true
 		}
 	}
-	if !inDataDir {
-		return false
-	}
+	return false
+}
+
+func (s polystrataDedupeScope) coversFile(canonPath string) bool {
 	if s.coveredFiles[canonPath] {
 		return true
 	}
@@ -73,6 +74,22 @@ func (s polystrataDedupeScope) covers(canonPath string) bool {
 		}
 	}
 	return slices.ContainsFunc(s.coveredDirs, func(dir string) bool { return pathWithinDirSameFS(dir, canonPath) })
+}
+
+func (s polystrataDedupeScope) covers(canonPath string) bool {
+	if canonPath == "" || len(s.dataDirs) == 0 {
+		return false
+	}
+	if (isPolystrataMTPDir(filepath.Base(filepath.Dir(canonPath))) && strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-")) ||
+		platforms.IsPolystrataAuxiliaryGGUF(canonPath) {
+		return true
+	}
+	for _, dir := range s.dataDirs {
+		if pathStrictlyInsideDirSameFS(canonPath, dir) {
+			return isPolystrataDataDirAuxiliaryRel(dir, canonPath) || s.coversFile(canonPath)
+		}
+	}
+	return false
 }
 
 func deduplicatePolystrataModels(entries []registryEntry, scope polystrataDedupeScope) []registryEntry {

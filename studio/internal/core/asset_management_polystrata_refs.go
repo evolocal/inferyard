@@ -1,7 +1,6 @@
 package core
 
 import (
-	"cmp"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -201,30 +200,30 @@ func resolvePolystrataConfigRefsLenient(cfgPath, declWorkDir, declDataDir string
 
 func resolvePolystrataConfigRefsWithBases(args []string, rawMap map[string]any, cfgDir string, bases []string) ([]assetFileSize, []string) {
 	refs := extractPolystrataAssetRefs(args, rawMap)
-	var files []assetFileSize
-	var dirs []string
 	if len(refs) == 0 {
 		if hasPackFallbackMarker(cfgDir) {
 			if canonDir, cerr := canonical(cfgDir); cerr == nil {
-				dirs = append(dirs, canonDir)
+				return nil, []string{canonDir}
 			}
 		}
-	} else {
-		for _, ref := range refs {
-			canonPath, isDir, ok := resolvePolystrataAssetRef(ref, bases)
-			if !ok {
-				for _, f := range collectBrokenSplitGGUFShards(ref, bases) {
-					appendUniqueAssetFile(&files, f)
-				}
-				continue
+		return nil, nil
+	}
+	var files []assetFileSize
+	var dirs []string
+	for _, ref := range refs {
+		canonPath, isDir, ok := resolvePolystrataAssetRef(ref.raw, bases)
+		if !ok {
+			if ref.expandShards {
+				appendUniqueAssetFiles(&files, collectBrokenSplitGGUFShards(ref.raw, bases))
 			}
-			if isDir {
-				appendUniqueSamePath(&dirs, expandPolystrataAssetDir(canonPath))
-				continue
-			}
-			for _, f := range expandSplitGGUFShardsLenient(canonPath) {
-				appendUniqueAssetFile(&files, f)
-			}
+			continue
+		}
+		if isDir {
+			appendUniqueSamePath(&dirs, expandPolystrataAssetDir(canonPath))
+			continue
+		}
+		if refFiles, ok := expandPolystrataRefFiles(ref, canonPath, false); ok {
+			appendUniqueAssetFiles(&files, refFiles)
 		}
 	}
 	slices.SortFunc(files, func(a, b assetFileSize) int { return strings.Compare(a.path, b.path) })
@@ -285,36 +284,14 @@ func survivingPolystrataConfigDependsOnInstallDir(cfgPath, declWorkDir, declData
 	cfgDir := filepath.Dir(cfgPath)
 	origBases := polystrataConfigBases(cwd, declWorkDir, cfgDir, declDataDir)
 	refs := extractPolystrataAssetRefs(args, rawMap)
-	if rawPathTraversesDir(cwd, []string{cmp.Or(strings.TrimSpace(declWorkDir), cfgDir)}, installDir) {
+	if polystrataRefsTraverseInstall(cwd, declWorkDir, cfgDir, installDir, refs, origBases) {
 		return true
-	}
-	for _, ref := range refs {
-		if rawPathTraversesDir(ref, winningRefBase(ref, origBases), installDir) {
-			return true
-		}
 	}
 	files, dirs := resolvePolystrataConfigRefsWithBases(args, rawMap, cfgDir, origBases)
-	if slices.ContainsFunc(files, func(f assetFileSize) bool { return pathWithinDirSameFS(installDir, f.path) }) ||
-		slices.ContainsFunc(dirs, func(d string) bool { return touchesSameOrWithin(installDir, d) }) {
+	if polystrataAssetsTouchInstallDir(files, dirs, installDir) {
 		return true
 	}
-	pointsInsideInstall := func(rawDir string) bool {
-		trimmed := strings.TrimSpace(rawDir)
-		return trimmed != "" && (touchesSameOrWithin(installDir, trimmed) || touchesSameOrWithin(installDir, cleanOrCanonical(trimmed)))
-	}
-	postWorkDir, postDataDir := declWorkDir, declDataDir
-	if pointsInsideInstall(postWorkDir) {
-		postWorkDir = ""
-	}
-	if pointsInsideInstall(postDataDir) {
-		postDataDir = ""
-	}
-	var postBases []string
-	for _, b := range polystrataConfigBases(cwd, postWorkDir, cfgDir, postDataDir) {
-		if !pointsInsideInstall(b) {
-			postBases = append(postBases, b)
-		}
-	}
+	postBases := polystrataPostInstallBases(cwd, declWorkDir, cfgDir, declDataDir, installDir)
 	if origValidFiles, origValidDirs, origOK := validatePolystrataAssets(refs, cfgDir, origBases); origOK {
 		postFiles, postDirs, postOK := validatePolystrataAssets(refs, cfgDir, postBases)
 		if !postOK || !sameAssetFileSets(origValidFiles, postFiles) || !samePathSets(origValidDirs, postDirs) {
@@ -325,18 +302,20 @@ func survivingPolystrataConfigDependsOnInstallDir(cfgPath, declWorkDir, declData
 	return !sameAssetFileSets(files, postLenFiles) || !samePathSets(dirs, postLenDirs)
 }
 
-func winningRefBase(ref string, bases []string) []string {
-	if filepath.IsAbs(strings.TrimSpace(ref)) {
+func winningRefBase(ref polystrataAssetRef, bases []string) []string {
+	if filepath.IsAbs(strings.TrimSpace(ref.raw)) {
 		return nil
 	}
 	for _, b := range bases {
-		if _, _, ok := resolvePolystrataAssetRef(ref, []string{b}); ok {
+		if _, _, ok := resolvePolystrataAssetRef(ref.raw, []string{b}); ok {
 			return []string{b}
 		}
 	}
-	for _, b := range bases {
-		if len(collectBrokenSplitGGUFShards(ref, []string{b})) > 0 {
-			return []string{b}
+	if ref.expandShards {
+		for _, b := range bases {
+			if len(collectBrokenSplitGGUFShards(ref.raw, []string{b})) > 0 {
+				return []string{b}
+			}
 		}
 	}
 	return bases

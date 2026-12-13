@@ -34,12 +34,14 @@ var mlxLMModelRemapping = map[string]string{
 // MLXStandaloneServerPlan describes which Python module should serve a
 // directory model under the mlx-lm family in standalone mode.
 type MLXStandaloneServerPlan struct {
-	Module     string // "mlx_lm.server", "mlx_vlm.server", or "" when mlx-vlm is missing
-	ModelType  string
-	NeedsVLM   bool
-	HasVLM     bool
-	VLMVersion string
-	HasVenv    bool
+	Module        string // "mlx_lm.server", "mlx_vlm.server", or "" when mlx-vlm is missing
+	ModelType     string
+	NeedsVLM      bool
+	HasVLM        bool
+	VLMVersion    string
+	NeedsTiktoken bool
+	HasTiktoken   bool
+	HasVenv       bool
 }
 
 // VenvRootFromExecutable resolves a Python virtual environment root from a
@@ -263,24 +265,77 @@ func applyMLXVLMPlan(plan *MLXStandaloneServerPlan, hasVLM bool) {
 	}
 }
 
+// ModelNeedsTiktoken reports whether a directory model contains tiktoken
+// tokenizer artifacts or custom tokenizer code importing tiktoken.
+func ModelNeedsTiktoken(modelDir string) bool {
+	if strings.TrimSpace(modelDir) == "" {
+		return false
+	}
+	entries, err := os.ReadDir(modelDir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(ent.Name())
+		if lower == "tiktoken.model" || strings.HasSuffix(lower, ".tiktoken") {
+			return true
+		}
+		if strings.HasPrefix(lower, "tokenization_") && strings.HasSuffix(lower, ".py") {
+			if fileContainsTiktokenImport(filepath.Join(modelDir, ent.Name())) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func fileContainsTiktokenImport(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil {
+		return false
+	}
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "import tiktoken") || strings.HasPrefix(line, "from tiktoken") {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveMLXStandaloneServer decides whether a standalone mlx-lm service for
 // modelDir should launch mlx_lm.server or mlx_vlm.server based on config.json
 // and the actual packages installed in the target venv.
 func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...string) MLXStandaloneServerPlan {
-	plan := MLXStandaloneServerPlan{Module: "mlx_lm.server"}
+	plan := MLXStandaloneServerPlan{
+		Module:        "mlx_lm.server",
+		NeedsTiktoken: ModelNeedsTiktoken(modelDir),
+	}
+	var venvDir string
+	var sites []string
+	if dir := resolveVenvDir(execPath, runtimeRoots); dir != "" {
+		venvDir = dir
+		sites = sitePackagesDirs(venvDir)
+		plan.HasVenv = len(sites) > 0
+		if plan.HasVenv {
+			plan.VLMVersion = VenvPackageVersion(venvDir, "mlx-vlm")
+			plan.HasTiktoken = HasVenvPackage(venvDir, "tiktoken")
+		}
+	}
 	modelType, architectures, ok := ReadDirectoryModelType(modelDir)
 	if !ok {
 		return plan
 	}
 	plan.ModelType = modelType
-	var sites []string
-	if venvDir := resolveVenvDir(execPath, runtimeRoots); venvDir != "" {
-		sites = sitePackagesDirs(venvDir)
-		plan.HasVenv = len(sites) > 0
-		if plan.HasVenv {
-			plan.VLMVersion = VenvPackageVersion(venvDir, "mlx-vlm")
-		}
-	}
 
 	caps := inspectMLXSiteCapabilities(sites, modelType, remapMLXLMModelType(modelType, architectures))
 	if caps.mlxLMSupports {
@@ -295,6 +350,11 @@ func ResolveMLXStandaloneServer(modelDir, execPath string, runtimeRoots ...strin
 		applyMLXVLMPlan(&plan, hasVLM)
 	}
 	return plan
+}
+
+// ResolveVenvDir resolves a Python venv root from runtimeRoots or execPath.
+func ResolveVenvDir(execPath string, runtimeRoots ...string) string {
+	return resolveVenvDir(execPath, runtimeRoots)
 }
 
 // MLXArgsUseVLMServer reports whether a standalone command argument slice

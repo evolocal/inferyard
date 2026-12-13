@@ -366,7 +366,8 @@ func resolveVerifiedStandardDeleteTarget(
 	if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok ||
 		overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) ||
 		verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
-		(kind == "model" && isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot)) {
+		(kind == "model" && (isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) ||
+			isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
 		return nil, "", errAssetNotDeletable()
 	}
 	return targetInfo, canonDelete, nil

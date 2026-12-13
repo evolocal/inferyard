@@ -82,6 +82,7 @@
   "device.label.rocm_smi_not_found": "未检测到 rocm-smi",
   "device.label.runtime_backend_and_model_compatibility_require_verification": "后端与模型兼容性待运行核验",
   "device.label.shared_host_memory": "共享系统内存",
+  "device.label.split_gguf_incomplete": "分片 GGUF 文件不完整",
   "device.label.tier_balanced": "均衡备选",
   "device.label.tier_best": "首选推荐",
   "device.label.tier_fallback": "通用轻量",

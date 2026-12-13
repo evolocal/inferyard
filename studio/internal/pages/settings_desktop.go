@@ -375,9 +375,10 @@ func formatAboutCLIVersion(locale string, cli core.InferyardProbe) string {
 }
 
 func aboutInfoRows(locale string, info core.BuildInfo, cli core.InferyardProbe) []aboutInfoRow {
+	cliLabelKey := pick(cli.Source == "builtin", "common.builtin_core_version_label", "common.cli_version_label")
 	return []aboutInfoRow{
 		{label: l10n.T(locale, "settings.about.version"), value: aboutFieldValue(locale, formatAboutVersion(info.Version))},
-		{label: l10n.T(locale, "common.cli_version_label"), value: formatAboutCLIVersion(locale, cli)},
+		{label: l10n.T(locale, cliLabelKey), value: formatAboutCLIVersion(locale, cli)},
 		{label: l10n.T(locale, "settings.about.build_time"), value: aboutFieldValue(locale, formatAboutBuildTime(info.BuildTime))},
 		{label: l10n.T(locale, "settings.about.git_commit"), value: aboutFieldValue(locale, formatAboutCommit(info.GitCommit, info.Dirty)), codeGroup: strings.TrimSpace(info.GitCommit) != ""},
 	}

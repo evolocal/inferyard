@@ -273,3 +273,33 @@ func TestLocalNodeCLIVersionAndRefreshEpochGuard(t *testing.T) {
 		t.Fatalf("fresh refresh batch failed: dev=%+v env=%+v", s2.device.LastError, s2.envState)
 	}
 }
+
+func TestBuiltinCoreVersionLabelsLocalVsRemote(t *testing.T) {
+	setTestCoreVersion(t, "0.0.52")
+	s := readyState("settings")
+	s.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("0.0.52"), Source: "builtin"}
+	s.buildInfo = func() core.BuildInfo {
+		return core.BuildInfo{Version: "0.0.52", BuildTime: "2026-12-13T00:00:00Z", GitCommit: "abcdef12"}
+	}
+	tt := testUI(s.contentView, 1120, 800)
+	tt.Frame()
+	requireTexts(t, tt, "· "+l10n.TRf("common.builtin_core_version", "version", "0.0.52"))
+	requireNoTexts(t, tt, "· CLI v0.0.52")
+
+	s.settingsTab = settingsTabAbout
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("common.builtin_core_version_label"), "v0.0.52")
+	requireNoTexts(t, tt, l10n.TR("common.cli_version_label"))
+
+	// Node config drawer: local node shows Built-in Core label & badge, remote node keeps CLI v{version}.
+	sNodes := seedHeadlessNodesState("overview", false)
+	sNodes.ready.CLI = core.InferyardProbe{Status: "ok", Version: ptr("0.0.52"), Source: "builtin"}
+	sNodes.openNodeConfig(core.LocalNodeID)
+	ttNodes := renderThemed(sNodes.view, 1200, 1800)
+	requireTexts(t, ttNodes, l10n.TRf("common.builtin_core_version", "version", "0.0.52"), l10n.TR("common.builtin_core_version_label"))
+	requireNoTexts(t, ttNodes, "CLI v0.0.52")
+
+	sNodes.openNodeConfig(testWinNodeID)
+	ttNodes.Frame()
+	requireTexts(t, ttNodes, l10n.TRf("common.cli_version", "version", "0.0.52"), l10n.TR("common.cli_version_label"))
+}
