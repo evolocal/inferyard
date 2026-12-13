@@ -12,7 +12,13 @@ from types import SimpleNamespace
 from typing import Protocol
 
 _AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
-_AUTO_MAP_FILES = ("config.json", "tokenizer_config.json", "processor_config.json", "preprocessor_config.json")
+_TOKENIZER_CONFIG_FILES = (
+    "tokenizer_config.json",
+    "processor_config.json",
+    "preprocessor_config.json",
+    "video_preprocessor_config.json",
+)
+_MAX_LOCAL_MODULES = 32
 
 
 class _Chunk(Protocol):
@@ -43,38 +49,95 @@ def _merge_vlm_final(pending: _Chunk | None, resp: _Chunk) -> _Chunk | None:
     )
 
 
-def _has_local_auto_map(root: Path) -> bool:
-    """Return True only when auto_map exists and every target is a local .py file inside root."""
-    found = False
-    for name in _AUTO_MAP_FILES:
-        cfg_path = root / name
-        if not cfg_path.exists():
-            continue
-        try:
-            resolved = cfg_path.resolve(strict=True)
-            if not resolved.is_file() or not resolved.is_relative_to(root):
-                return False
-            data = json.loads(resolved.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, ValueError):
-            return False
-        if not isinstance(data, dict):
-            return False
-        auto_map = data.get("auto_map")
-        if not isinstance(auto_map, dict) or not auto_map:
-            continue
+def _read_local_json_dict(path: Path, root: Path) -> dict | None:
+    try:
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file() or not resolved.is_relative_to(root):
+            return None
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
+def _extract_auto_map_specs(auto_map: object) -> list[str] | None:
+    if auto_map is None:
+        return []
+    if isinstance(auto_map, dict):
+        raw_items = []
         for value in auto_map.values():
-            for spec in (value if isinstance(value, list) else [value]):
-                if spec is None:
-                    continue
-                if not isinstance(spec, str) or not _AUTO_MAP_RE.fullmatch(spec):
+            raw_items.extend(value if isinstance(value, list) else [value])
+    elif isinstance(auto_map, list):
+        raw_items = list(auto_map)
+    else:
+        return None
+    specs: list[str] = []
+    for item in raw_items:
+        if item is None:
+            continue
+        if not isinstance(item, str) or not _AUTO_MAP_RE.fullmatch(item):
+            return None
+        specs.append(item)
+    return specs
+
+
+def _verify_local_module_tree(root: Path, entry_mod: str) -> bool:
+    visited: set[str] = set()
+    stack = [entry_mod]
+    while stack:
+        mod = stack.pop()
+        if mod in visited:
+            continue
+        if len(visited) >= _MAX_LOCAL_MODULES:
+            return False
+        visited.add(mod)
+        try:
+            mod_real = (root / f"{mod}.py").resolve(strict=True)
+            if not mod_real.is_file() or not mod_real.is_relative_to(root):
+                return False
+            tree = ast.parse(mod_real.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, SyntaxError):
+            return False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level > 0:
+                if node.level > 1:
                     return False
-                try:
-                    mod_real = (root / f"{spec.split('.', 1)[0]}.py").resolve(strict=True)
-                except OSError:
-                    return False
-                if not mod_real.is_file() or not mod_real.is_relative_to(root):
-                    return False
-                found = True
+                if node.module:
+                    rel_mod = node.module.split(".", 1)[0]
+                    if not rel_mod.isidentifier():
+                        return False
+                    stack.append(rel_mod)
+                else:
+                    for alias in node.names:
+                        if not alias.name or not alias.name.isidentifier():
+                            return False
+                        stack.append(alias.name)
+    return True
+
+
+def _has_local_auto_map(root: Path) -> bool:
+    """Return True only when tokenizer/processor auto_map exists, all targets and relative
+    dependencies live strictly inside root, and config.json declares no custom architecture."""
+    cfg_path = root / "config.json"
+    if cfg_path.exists():
+        cfg_data = _read_local_json_dict(cfg_path, root)
+        if cfg_data is None or cfg_data.get("model_file") is not None or cfg_data.get("auto_map"):
+            return False
+    found = False
+    for name in _TOKENIZER_CONFIG_FILES:
+        cfg_file = root / name
+        if not cfg_file.exists():
+            continue
+        data = _read_local_json_dict(cfg_file, root)
+        if data is None:
+            return False
+        specs = _extract_auto_map_specs(data.get("auto_map"))
+        if specs is None:
+            return False
+        for spec in specs:
+            if not _verify_local_module_tree(root, spec.split(".", 1)[0]):
+                return False
+            found = True
     return found
 
 
@@ -152,7 +215,7 @@ class MLXBackend:
         tok_cfg = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
         with mx.stream(self.stream), _scoped_local_imports(root, trust_local):
             try:
-                self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=trust_local, lazy=False)
+                self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=False, lazy=False)
             except (ValueError, ModuleNotFoundError):
                 if not self._try_load_vlm(root, local_only, trust_local):
                     raise

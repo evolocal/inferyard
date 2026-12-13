@@ -111,7 +111,7 @@ func collectDirEntries(currentDir string, entries []fs.DirEntry, allowedRoots []
 	return acc
 }
 
-func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[string]bool, modelSizes map[string]int64, allowedRoots []string) map[string]any {
+func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[string]bool, modelSizes map[string]int64) map[string]any {
 	dirKey := currentDir
 	if seenPaths[dirKey] {
 		return map[string]any{
@@ -125,7 +125,7 @@ func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[strin
 		acc.hasPytorchBin,
 		acc.hasQuantizeConfig,
 	)
-	chatOK := hasDirectoryChatTemplate(currentDir, acc.tokenizerConfigPath, acc.chatTemplatePath, allowedRoots)
+	chatOK := hasDirectoryChatTemplate(currentDir, acc.tokenizerConfigPath, acc.chatTemplatePath)
 	var reason any = "chat_template_unavailable"
 	if chatOK {
 		reason = nil
@@ -186,7 +186,7 @@ func scanModelsRoot(
 			record(NinferAssetFromInfo(InspectNinferFile(nfPath, stem), stem))
 		}
 		if acc.hasConfig && acc.hasTokenizer && (acc.hasSafetensors || acc.hasPytorchBin) {
-			record(buildDirectoryAsset(w.currentDir, &acc, seenPaths, modelSizes, allowedRoots))
+			record(buildDirectoryAsset(w.currentDir, &acc, seenPaths, modelSizes))
 		}
 		return nil
 	})

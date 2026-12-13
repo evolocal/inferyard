@@ -24,71 +24,100 @@ var (
 )
 
 // ReadCustomTokenizerChatTemplate resolves and deterministically freezes local custom Python
-// tokenizer code declared in tokenizer_config.json's auto_map.AutoTokenizer when it implements
-// apply_chat_template. Cross-repo specs ("repo--module.Class") and escaping symlinks are rejected.
-func ReadCustomTokenizerChatTemplate(dir string, tokenizerCfg map[string]any, allowedRoots ...string) ([]byte, bool) {
-	specs := autoTokenizerSpecs(tokenizerCfg)
-	if len(specs) == 0 {
+// tokenizer code declared in tokenizer_config.json's auto_map when it implements
+// apply_chat_template. All referenced files (including tokenizer_config.json and local
+// relative imports) must resolve strictly inside dir; cross-repo specs, missing helpers,
+// and escaping symlinks are rejected.
+func ReadCustomTokenizerChatTemplate(dir string, tokenizerCfg map[string]any) ([]byte, bool) {
+	specs, ok := autoTokenizerSpecs(tokenizerCfg)
+	if !ok || len(specs) == 0 {
 		return nil, false
 	}
-	roots := customTokenizerAllowedRoots(dir, allowedRoots)
-	if len(roots) == 0 {
+	dirReal, err := evidence.ResolvePathStrict(dir)
+	if err != nil {
 		return nil, false
+	}
+	roots := []string{dirReal}
+	if tokPath := evidence.JoinRaw(dir, "tokenizer_config.json"); pathExistsLstat(tokPath) {
+		if _, ok := resolveControlledFile(tokPath, roots); !ok {
+			return nil, false
+		}
 	}
 	for _, spec := range specs {
-		modName, className, ok := parseLocalAutoMapSpec(spec)
-		if !ok {
-			continue
-		}
+		modName, className, _ := parseLocalAutoMapSpec(spec)
 		files, ok := collectCustomTokenizerFiles(dir, modName, roots)
 		if !ok {
-			continue
+			return nil, false
 		}
 		return freezeCustomTokenizerTemplate(modName+"."+className, files), true
 	}
 	return nil, false
 }
 
-func customTokenizerAllowedRoots(dir string, explicit []string) []string {
-	if len(explicit) > 0 {
-		return explicit
-	}
-	resolved, err := evidence.ResolvePathStrict(dir)
-	if err != nil {
-		return nil
-	}
-	return allowedRootsForDir(resolved, resolved, hfHubCacheRoots())
+func pathExistsLstat(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
-func autoTokenizerSpecs(tokenizerCfg map[string]any) []string {
+func autoTokenizerSpecs(tokenizerCfg map[string]any) ([]string, bool) {
 	if tokenizerCfg == nil {
-		return nil
+		return nil, false
 	}
-	autoMap := asMap(tokenizerCfg["auto_map"])
-	if autoMap == nil {
-		return nil
+	rawAutoMap, exists := tokenizerCfg["auto_map"]
+	if !exists || rawAutoMap == nil {
+		return nil, false
 	}
-	raw, exists := autoMap["AutoTokenizer"]
-	if !exists || raw == nil {
-		return nil
+	var raw any
+	switch am := rawAutoMap.(type) {
+	case map[string]any:
+		raw = am["AutoTokenizer"]
+	case []any:
+		raw = am
+	default:
+		return nil, false
 	}
+	if raw == nil {
+		return nil, false
+	}
+	return parseAutoTokenizerValue(raw)
+}
+
+func parseAutoTokenizerValue(raw any) ([]string, bool) {
 	switch v := raw.(type) {
 	case string:
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			return []string{trimmed}
+		trimmed := strings.TrimSpace(v)
+		if _, _, ok := parseLocalAutoMapSpec(trimmed); !ok {
+			return nil, false
 		}
+		return []string{trimmed}, true
 	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				if trimmed := strings.TrimSpace(s); trimmed != "" {
-					out = append(out, trimmed)
-				}
-			}
-		}
-		return out
+		return parseAutoTokenizerSlice(v)
+	default:
+		return nil, false
 	}
-	return nil
+}
+
+func parseAutoTokenizerSlice(items []any) ([]string, bool) {
+	parsed := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		s, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		trimmed := strings.TrimSpace(s)
+		if _, _, ok := parseLocalAutoMapSpec(trimmed); !ok {
+			return nil, false
+		}
+		parsed = append(parsed, trimmed)
+	}
+	// Transformers defaults to use_fast=True, preferring [slow, fast][1] when both exist.
+	if len(items) == 2 && len(parsed) == 2 {
+		parsed[0], parsed[1] = parsed[1], parsed[0]
+	}
+	return parsed, len(parsed) > 0
 }
 
 func parseLocalAutoMapSpec(spec string) (string, string, bool) {
@@ -162,11 +191,7 @@ func collectCustomTokenizerFiles(dir, entryMod string, roots []string) (map[stri
 		if len(files) >= maxCustomTokenizerModules {
 			return nil, false
 		}
-		candPath := evidence.JoinRaw(dir, relName)
-		if _, err := os.Lstat(candPath); os.IsNotExist(err) {
-			continue
-		}
-		depSrc, ok := readControlledUTF8File(candPath, roots)
+		depSrc, ok := readControlledUTF8File(evidence.JoinRaw(dir, relName), roots)
 		if !ok {
 			return nil, false
 		}

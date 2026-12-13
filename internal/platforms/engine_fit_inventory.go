@@ -25,7 +25,7 @@ var (
 		".safetensors": true, ".gguf": true, ".ninfer": true, ".pt": true, ".pth": true,
 		".npz": true, ".py": true, ".jinja": true, ".jinja2": true, ".tiktoken": true,
 	}
-	efAssetPrefixes = []string{"tokenizer", "vocab", "merges", "spiece", "chat_template"}
+	efAssetPrefixes = []string{"tokenizer", "vocab", "merges", "spiece", "chat_template", "tiktoken"}
 	efBinPrefixes   = []string{"model", "pytorch_model", "weights"}
 )
 

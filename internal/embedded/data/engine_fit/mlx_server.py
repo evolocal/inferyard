@@ -35,9 +35,6 @@ _backend_spec.loader.exec_module(_backend_mod)
 _Chunk = _backend_mod._Chunk
 _normalize_tokens = _backend_mod._normalize_tokens
 _merge_vlm_final = _backend_mod._merge_vlm_final
-_has_local_auto_map = _backend_mod._has_local_auto_map
-_module_level_imports = _backend_mod._module_level_imports
-_scoped_local_imports = _backend_mod._scoped_local_imports
 MLXBackend = _backend_mod.MLXBackend
 
 

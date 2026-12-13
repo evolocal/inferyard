@@ -19,7 +19,7 @@ formal_path = Path(sys.argv[1])
 spec = importlib.util.spec_from_file_location("formal_mlx_srv", formal_path)
 formal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(formal)
-backend_mod = formal.legacy
+backend_mod = formal.legacy._backend_mod
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
@@ -30,9 +30,11 @@ with tempfile.TemporaryDirectory() as tmp:
     (plain_dir / "tokenizer_config.json").write_text(json.dumps({"chat_template": "{{ messages }}"}), encoding="utf-8")
     assert backend_mod._has_local_auto_map(plain_dir.resolve()) is False
 
-    # 2. Local custom tokenizer/processor auto_map -> allowed (local-only).
+    # 2. Local custom tokenizer/processor auto_map (including video_preprocessor_config.json
+    #    and local relative imports) -> allowed (local-only).
     qwen4_dir = root / "qwen4"
     qwen4_dir.mkdir()
+    (qwen4_dir / "config.json").write_text(json.dumps({"model_type": "qwen4_moe"}), encoding="utf-8")
     (qwen4_dir / "tokenizer_config.json").write_text(
         json.dumps({"auto_map": {"AutoTokenizer": ["tokenization_qwen4.Qwen4Tokenizer", None]}}),
         encoding="utf-8",
@@ -41,10 +43,16 @@ with tempfile.TemporaryDirectory() as tmp:
         json.dumps({"auto_map": {"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"}}),
         encoding="utf-8",
     )
+    (qwen4_dir / "video_preprocessor_config.json").write_text(
+        json.dumps({"auto_map": {"AutoProcessor": "processing_qwen4.Qwen4VLProcessor"}}),
+        encoding="utf-8",
+    )
+    (qwen4_dir / "encoding_qwen4.py").write_text("class Qwen4ChatEncoder:\n    pass\n", encoding="utf-8")
     (qwen4_dir / "tokenization_qwen4.py").write_text(
         "from typing import TYPE_CHECKING\n"
         "import tiktoken\n"
         "from tokenizers import AddedToken\n"
+        "from .encoding_qwen4 import Qwen4ChatEncoder\n"
         "if TYPE_CHECKING:\n"
         "    import never_installed_typecheck_dep\n"
         "class Qwen4Tokenizer:\n"
@@ -53,10 +61,15 @@ with tempfile.TemporaryDirectory() as tmp:
         "        return TokenizerInfo\n",
         encoding="utf-8",
     )
-    (qwen4_dir / "processing_qwen4.py").write_text("class Qwen4VLProcessor:\n    pass\n", encoding="utf-8")
+    (qwen4_dir / "processing_qwen4.py").write_text(
+        "from .encoding_qwen4 import Qwen4ChatEncoder\nclass Qwen4VLProcessor:\n    pass\n",
+        encoding="utf-8",
+    )
     assert backend_mod._has_local_auto_map(qwen4_dir.resolve()) is True
 
-    # 3. Cross-repo remote auto_map or missing module or escaping symlink -> rejected.
+    # 3. Negative security cases: cross-repo specs, config.json model_file/auto_map,
+    #    legacy list cross-repo auto_map, video_preprocessor_config cross-repo,
+    #    missing helper module, and escaping symlinks -> all rejected.
     remote_dir = root / "remote"
     remote_dir.mkdir()
     (remote_dir / "tokenizer_config.json").write_text(
@@ -65,25 +78,58 @@ with tempfile.TemporaryDirectory() as tmp:
     )
     assert backend_mod._has_local_auto_map(remote_dir.resolve()) is False
 
-    missing_dir = root / "missing"
-    missing_dir.mkdir()
-    (missing_dir / "tokenizer_config.json").write_text(
-        json.dumps({"auto_map": {"AutoTokenizer": "nonexistent.Tok"}}),
+    arch_dir = root / "arch_model_file"
+    arch_dir.mkdir()
+    (arch_dir / "config.json").write_text(json.dumps({"model_type": "custom", "model_file": "architecture.py"}), encoding="utf-8")
+    (arch_dir / "tokenizer_config.json").write_text(json.dumps({"auto_map": {"AutoTokenizer": "tok.Tok"}}), encoding="utf-8")
+    (arch_dir / "tok.py").write_text("class Tok:\n    pass\n", encoding="utf-8")
+    (arch_dir / "architecture.py").write_text("class Model:\n    pass\n", encoding="utf-8")
+    assert backend_mod._has_local_auto_map(arch_dir.resolve()) is False
+
+    legacy_list_dir = root / "legacy_list_remote"
+    legacy_list_dir.mkdir()
+    (legacy_list_dir / "tokenizer_config.json").write_text(
+        json.dumps({"auto_map": ["org/repo--slow.Tok", None]}),
         encoding="utf-8",
     )
-    assert backend_mod._has_local_auto_map(missing_dir.resolve()) is False
+    (legacy_list_dir / "processor_config.json").write_text(
+        json.dumps({"auto_map": {"AutoProcessor": "proc.Proc"}}),
+        encoding="utf-8",
+    )
+    (legacy_list_dir / "proc.py").write_text("class Proc:\n    pass\n", encoding="utf-8")
+    assert backend_mod._has_local_auto_map(legacy_list_dir.resolve()) is False
+
+    video_remote_dir = root / "video_remote"
+    video_remote_dir.mkdir()
+    (video_remote_dir / "tokenizer_config.json").write_text(json.dumps({"auto_map": {"AutoTokenizer": "tok.Tok"}}), encoding="utf-8")
+    (video_remote_dir / "tok.py").write_text("class Tok:\n    pass\n", encoding="utf-8")
+    (video_remote_dir / "video_preprocessor_config.json").write_text(
+        json.dumps({"auto_map": {"AutoVideoProcessor": "org/repo--vid.VidProc"}}),
+        encoding="utf-8",
+    )
+    assert backend_mod._has_local_auto_map(video_remote_dir.resolve()) is False
+
+    missing_helper_dir = root / "missing_helper"
+    missing_helper_dir.mkdir()
+    (missing_helper_dir / "tokenizer_config.json").write_text(json.dumps({"auto_map": {"AutoTokenizer": "tok.Tok"}}), encoding="utf-8")
+    (missing_helper_dir / "tok.py").write_text("from .missing_dep import Helper\nclass Tok:\n    pass\n", encoding="utf-8")
+    assert backend_mod._has_local_auto_map(missing_helper_dir.resolve()) is False
 
     if os.name != "nt":
         ext_py = root / "outside.py"
         ext_py.write_text("class X:\n    pass\n", encoding="utf-8")
         esc_dir = root / "escape"
         esc_dir.mkdir()
-        (esc_dir / "tokenizer_config.json").write_text(
-            json.dumps({"auto_map": {"AutoTokenizer": "escaped.X"}}),
-            encoding="utf-8",
-        )
+        (esc_dir / "tokenizer_config.json").write_text(json.dumps({"auto_map": {"AutoTokenizer": "escaped.X"}}), encoding="utf-8")
         (esc_dir / "escaped.py").symlink_to(ext_py)
         assert backend_mod._has_local_auto_map(esc_dir.resolve()) is False
+
+        esc_rel_dir = root / "escape_rel"
+        esc_rel_dir.mkdir()
+        (esc_rel_dir / "tokenizer_config.json").write_text(json.dumps({"auto_map": {"AutoTokenizer": "tok.Tok"}}), encoding="utf-8")
+        (esc_rel_dir / "tok.py").write_text("from .helper_ext import X\nclass Tok:\n    pass\n", encoding="utf-8")
+        (esc_rel_dir / "helper_ext.py").symlink_to(ext_py)
+        assert backend_mod._has_local_auto_map(esc_rel_dir.resolve()) is False
 
     # 4. _module_level_imports & _scoped_local_imports ignore method-local xgrammar / TYPE_CHECKING
     #    while preserving top-level tiktoken/tokenizers and restoring transformers hook.
@@ -105,8 +151,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert dmu_mod.get_imports(outside_file) == ["orig_sentinel"]
     assert dmu_mod.get_imports is orig_get_imports
 
-    # 5. MLXBackend passes trust_remote_code=True + local_files_only=True for local auto_map
-    #    and falls back to mlx_vlm; keeps trust_remote_code=False for plain and remote models.
+    # 5. MLXBackend keeps mlx_lm.load top-level trust_remote_code=False always (blocking model_file),
+    #    passes trust_remote_code=True + local_files_only=True only in tokenizer_config / verified VLM fallback.
     load_calls = []
     vlm_calls = []
 
@@ -148,19 +194,20 @@ with tempfile.TemporaryDirectory() as tmp:
     sys.modules["mlx_lm"] = mlx_lm
     sys.modules["mlx_lm.sample_utils"] = mlx_lm_sample
     sys.modules["mlx_vlm"] = mlx_vlm
-    orig_version = backend_mod._backend_mod.version
-    backend_mod._backend_mod.version = lambda _name: "0.32.2"
+    orig_version = backend_mod.version
+    backend_mod.version = lambda _name: "0.32.2"
     os.environ.pop("HF_HUB_OFFLINE", None)
     try:
-        b_plain = formal.MLXBackend(plain_dir, max_model_len=4096)
+        formal.MLXBackend(plain_dir, max_model_len=4096)
         assert load_calls[-1][1]["trust_remote_code"] is False
         assert load_calls[-1][1]["tokenizer_config"] == {"trust_remote_code": False}
 
-        b_remote = formal.MLXBackend(remote_dir, max_model_len=4096)
+        formal.MLXBackend(arch_dir, max_model_len=4096)
         assert load_calls[-1][1]["trust_remote_code"] is False
+        assert load_calls[-1][1]["tokenizer_config"] == {"trust_remote_code": False}
 
         b_qwen4 = formal.MLXBackend(qwen4_dir, max_model_len=32768)
-        assert load_calls[-1][1]["trust_remote_code"] is True
+        assert load_calls[-1][1]["trust_remote_code"] is False
         assert load_calls[-1][1]["tokenizer_config"] == {"trust_remote_code": True, "local_files_only": True}
         assert len(vlm_calls) == 1
         assert vlm_calls[0][1] == {"lazy": False, "trust_remote_code": True, "local_files_only": True}
@@ -174,7 +221,7 @@ with tempfile.TemporaryDirectory() as tmp:
         segs = splitter.feed("reasoning step</think>\n\n42") + splitter.flush()
         assert segs == [("reasoning", "reasoning step"), ("content", "42")], f"unexpected segs: {segs}"
     finally:
-        backend_mod._backend_mod.version = orig_version
+        backend_mod.version = orig_version
 `
 
 func TestMaterializedMLXBackendCustomTokenizerAndThinking(t *testing.T) {
