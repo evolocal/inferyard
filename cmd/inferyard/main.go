@@ -81,6 +81,8 @@ func run(args []string) int {
 		return runAuth(args[1:])
 	case "submit":
 		return runSubmit(args[1:])
+	case "feedback":
+		return runFeedback(args[1:])
 	case "plan":
 		return runPlan(args[1:])
 	case "probe":
@@ -162,5 +164,5 @@ func runSchema(args []string) int {
 func printUsage() {
 	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
 	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
-	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit, matrix, mcp")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit, matrix, mcp")
 }

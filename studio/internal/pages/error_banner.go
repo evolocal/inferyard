@@ -161,6 +161,9 @@ func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline string, e *c
 				if diagText != "" && outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).Clicked() {
 					copyErrorDiagnostics(c, owner, pendingToast, diagText)
 				}
+				if owner != nil && outlineIconButton(c, remixicon.MessageSquare, tr(c, "feedback.action.report_issue")).Clicked() {
+					owner.openFeedbackDialogFromError(e, message)
+				}
 				if actions != nil {
 					actions()
 				}

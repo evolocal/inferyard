@@ -307,6 +307,7 @@ func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
 		s.renderChatDrawers(c)
 	}
 	s.shareCardDialog(c)
+	s.renderFeedbackDialog(c)
 	s.updateDialog(c)
 	s.updateReadyPrompt(c)
 	s.modelDownloadConfirmDialog(c)

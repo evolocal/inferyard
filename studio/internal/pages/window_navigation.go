@@ -223,6 +223,7 @@ func (s *viewState) sidebarFooterBar(c *ui.Context) {
 			ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() { s.sidebarStatusArea(c) })
 		}).Grow(1).Shrink(1)
 		hShrink(c, 2, func() {
+			s.sidebarFeedbackIcon(c)
 			s.notificationBell(c, 0)
 			s.sidebarSettingsIcon(c)
 		})
@@ -248,6 +249,22 @@ func (s *viewState) sidebarSettingsIcon(c *ui.Context) {
 		s.selectPage("settings")
 	}
 	btn.Children(func() { remixicon.Icon(c, remixicon.Settings, 15, fg, btn) })
+	studioTooltip(c, btn, label)
+}
+
+func (s *viewState) sidebarFeedbackIcon(c *ui.Context) {
+	t := tokens(c)
+	label := tr(c, "feedback.action.sidebar")
+	btn := ui.Box(c.Key("nav-feedback")).Size(sidebarFooterIconSize, sidebarFooterIconSize).
+		Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		Role(ui.RoleButton).Focusable().Label(label)
+	applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+	fg := hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+	if btn.Clicked() {
+		s.closeSidebarPopoversExcept(nil)
+		s.openFeedbackDialogGeneral()
+	}
+	btn.Children(func() { remixicon.Icon(c, remixicon.MessageSquare, 15, fg, btn) })
 	studioTooltip(c, btn, label)
 }
 

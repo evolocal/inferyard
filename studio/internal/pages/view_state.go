@@ -180,6 +180,7 @@ type overlaysViewState struct {
 	pendingModelDownload *pendingModelDownloadConfirm
 	resumeSource         *core.RunSummary
 	resumeDiscardConfirm bool
+	feedbackDialog       feedbackDialogState
 	openDialog           func(mygo.OpenDialogOptions) ([]string, error)
 	browseFailures       map[string]string
 }
