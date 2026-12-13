@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.52
+
+- test(studio-ui): raise llama-cpp real benchmark wait to 1200s on VM runners (#532)
+- test(cli): avoid trailing-space fixture dir on Windows in TestW4bComparePlan (#531)
+- feat(studio): streamline engine install UI and report real install progress (#530)
+- feat: unify model and engine recommendations using thinking-on benchmarks (#529)
+
 ## 0.0.51
 
 - feat(studio): recommend compatible engines and models for each machine (#527)
