@@ -323,13 +323,25 @@ exit 1`)
 	}
 
 	// 3. Explicit tiktoken wheel URL is preserved without appending a duplicate.
+	tiktokenWheelURL := "https://example.invalid/wheels/tiktoken-0.9.0-cp312-cp312-macosx_11_0_arm64.whl"
 	destWheel := filepath.Join(t.TempDir(), "mlx-wheel")
 	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
 		OutDir: destWheel, Family: "mlx-lm",
-		WheelURLs: []string{MLXLMWheelURL, "https://example.invalid/wheels/tiktoken-0.9.0-cp312-cp312-macosx_11_0_arm64.whl"},
+		WheelURLs: []string{MLXLMWheelURL, tiktokenWheelURL},
 		UVPath:    uvPath,
 	}); err != nil {
 		t.Fatalf("PrepareManagedVenv wheel tiktoken failed: %v", err)
+	}
+
+	// 4. Conditional PEP 508 marker requirement must not suppress unconditional companion tiktoken.
+	markerReq := "tiktoken==0.9.0; python_version < '3.12'"
+	destMarker := filepath.Join(t.TempDir(), "mlx-marker")
+	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
+		OutDir: destMarker, Family: "mlx-lm",
+		Packages: []string{"mlx-lm==0.32.2", markerReq},
+		UVPath:   uvPath,
+	}); err != nil {
+		t.Fatalf("PrepareManagedVenv marker tiktoken failed: %v", err)
 	}
 
 	raw, err := os.ReadFile(logFile)
@@ -342,8 +354,8 @@ exit 1`)
 			pipLines = append(pipLines, line)
 		}
 	}
-	if len(pipLines) != 3 {
-		t.Fatalf("expected 3 pip install calls, got %v", pipLines)
+	if len(pipLines) != 4 {
+		t.Fatalf("expected 4 pip install calls, got %v", pipLines)
 	}
 	if fields := strings.Fields(pipLines[0]); !slices.Contains(fields, "tiktoken") {
 		t.Fatalf("expected tiktoken auto-added to direct mlx-lm prepare-venv: %q", pipLines[0])
@@ -351,7 +363,10 @@ exit 1`)
 	if fields := strings.Fields(pipLines[1]); !slices.Contains(fields, "tiktoken==0.9.0") || slices.Contains(fields, "tiktoken") {
 		t.Fatalf("expected explicit tiktoken==0.9.0 without duplicate bare tiktoken: %q", pipLines[1])
 	}
-	if fields := strings.Fields(pipLines[2]); slices.Contains(fields, "tiktoken") {
-		t.Fatalf("expected explicit tiktoken wheel without duplicate bare tiktoken: %q", pipLines[2])
+	if fields := strings.Fields(pipLines[2]); !slices.Contains(fields, tiktokenWheelURL) || slices.Contains(fields, "tiktoken") {
+		t.Fatalf("expected explicit tiktoken wheel %q without duplicate bare tiktoken: %q", tiktokenWheelURL, pipLines[2])
+	}
+	if !strings.Contains(pipLines[3], markerReq) || !slices.Contains(strings.Fields(pipLines[3]), "tiktoken") {
+		t.Fatalf("expected conditional marker req %q and unconditional tiktoken both passed to uv: %q", markerReq, pipLines[3])
 	}
 }

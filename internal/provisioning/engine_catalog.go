@@ -296,6 +296,11 @@ func managedVenvSpecDistName(spec string) string {
 		}
 		return ""
 	}
+	// Conditional PEP 508 markers (e.g. "; python_version < '3.12'") may skip
+	// installation at runtime, so keep unconditional companion deps for uv to resolve.
+	if strings.Contains(s, ";") {
+		return ""
+	}
 	return normalizePyDistName(pyDistNamePrefixRE.FindString(s))
 }
 
@@ -305,14 +310,11 @@ func mergeManagedVenvCompanionPackages(family string, wheels, pkgs []string) []s
 		return pkgs
 	}
 	seen := make(map[string]bool, len(wheels)+len(pkgs))
-	for _, spec := range wheels {
-		if name := managedVenvSpecDistName(spec); name != "" {
-			seen[name] = true
-		}
-	}
-	for _, spec := range pkgs {
-		if name := managedVenvSpecDistName(spec); name != "" {
-			seen[name] = true
+	for _, group := range [][]string{wheels, pkgs} {
+		for _, spec := range group {
+			if name := managedVenvSpecDistName(spec); name != "" {
+				seen[name] = true
+			}
 		}
 	}
 	merged := append([]string(nil), pkgs...)
