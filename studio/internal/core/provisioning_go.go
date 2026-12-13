@@ -16,14 +16,15 @@ import (
 )
 
 var (
-	initWorkspace          = provisioning.InitWorkspace
-	resolveModelURL        = provisioning.ResolveModelURL
-	acquireModel           = provisioning.AcquireModel
-	acquireEngine          = provisioning.AcquireEngine
-	prepareEngine          = provisioning.PrepareEngine
-	prepareStrata          = provisioning.PrepareStrata
-	preparePolystrata      = provisioning.PreparePolystrata
-	acquirePolystrataModel = provisioning.AcquirePolystrataModel
+	initWorkspace           = provisioning.InitWorkspace
+	resolveModelURL         = provisioning.ResolveModelURL
+	acquireModel            = provisioning.AcquireModel
+	acquireEngine           = provisioning.AcquireEngine
+	prepareEngine           = provisioning.PrepareEngine
+	prepareStrata           = provisioning.PrepareStrata
+	preparePolystrata       = provisioning.PreparePolystrata
+	preparePolystrataMocked = false
+	acquirePolystrataModel  = provisioning.AcquirePolystrataModel
 )
 
 func SetTestInitWorkspace(fn func(context.Context, provisioning.InitWorkspaceOptions) (map[string]any, error)) func() {
@@ -63,9 +64,9 @@ func SetTestPrepareStrata(fn func(context.Context, provisioning.StrataPrepareOpt
 }
 
 func SetTestPreparePolystrata(fn func(context.Context, provisioning.PolystrataPrepareOptions) (map[string]any, error)) func() {
-	prev := preparePolystrata
-	preparePolystrata = fn
-	return func() { preparePolystrata = prev }
+	prev, prevMocked := preparePolystrata, preparePolystrataMocked
+	preparePolystrata, preparePolystrataMocked = fn, true
+	return func() { preparePolystrata, preparePolystrataMocked = prev, prevMocked }
 }
 
 func SetTestAcquirePolystrataModel(fn func(context.Context, provisioning.PolystrataModelAcquireOptions) (map[string]any, error)) func() {
@@ -280,8 +281,7 @@ func (s *Service) hfEndpointOverride() string {
 	return ""
 }
 
-func (s *Service) polystrataProvisionEnv() map[string]string {
-	uvDir := s.polystrataUVDir()
+func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 	useMirror := s.UseHFMirror()
 	if uvDir == "" && !useMirror {
 		return nil

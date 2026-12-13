@@ -284,7 +284,8 @@ func (s *Service) finishPolystrataModelSuccess(d *downloadEntry, cfgRaw, instRaw
 func (s *Service) runPolystrataModelAcquire(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
-	opts := polystrataModelAcquireOptions(d.polystrataModel, d.dataDir, s.downloadProxy(), s.polystrataProvisionEnv(), emitter)
+	uvDir := s.polystrataUVDir(ctx, false)
+	opts := polystrataModelAcquireOptions(d.polystrataModel, d.dataDir, s.downloadProxy(), s.polystrataProvisionEnv(uvDir), emitter)
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return acquirePolystrataModel(callCtx, opts)
 	})
