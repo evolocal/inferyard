@@ -187,7 +187,7 @@ func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
 func markModelEntry(entryName string, config, tokenizer, weights bool) (bool, bool, bool) {
 	name := strings.ToLower(entryName)
 	return config || name == "config.json",
-		tokenizer || name == "tokenizer.json" || name == "tokenizer.model" || name == "tokenizer_config.json",
+		tokenizer || name == "tokenizer.json" || name == "tokenizer.model" || name == "tiktoken.model" || name == "tokenizer_config.json",
 		weights || strings.HasSuffix(name, ".safetensors") || (strings.HasPrefix(name, "pytorch_model") && strings.HasSuffix(name, ".bin"))
 }
 

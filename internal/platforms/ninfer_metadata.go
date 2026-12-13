@@ -165,13 +165,15 @@ func readDirectoryConfigDetails(
 	return arch, ctxLen, quant
 }
 
-func hasDirectoryChatTemplate(tokenizerConfigPath, chatTemplatePath string) bool {
+func hasDirectoryChatTemplate(dir, tokenizerConfigPath, chatTemplatePath string) bool {
+	var tokObj map[string]any
 	if tokenizerConfigPath != "" {
 		if decoded, ok := decodeJSONValueFile(tokenizerConfigPath); ok {
 			if m := asMap(decoded); m != nil {
 				if ct, ok := m["chat_template"].(string); ok && strings.TrimSpace(ct) != "" {
 					return true
 				}
+				tokObj = m
 			}
 		}
 	}
@@ -181,6 +183,10 @@ func hasDirectoryChatTemplate(tokenizerConfigPath, chatTemplatePath string) bool
 				return true
 			}
 		}
+	}
+	if tokObj != nil {
+		_, ok := ReadCustomTokenizerChatTemplate(dir, tokObj)
+		return ok
 	}
 	return false
 }
