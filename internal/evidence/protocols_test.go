@@ -160,6 +160,26 @@ func TestTokenBudgetsFixedOutputAndLocalMetrics(t *testing.T) {
 	if err := ValidateLocalStartupArguments(localCfg); err == nil || err.Error() != "engine_credentials_forbidden" {
 		t.Fatalf("expected engine_credentials_forbidden, got %v", err)
 	}
+
+	mlxVLMCfg := map[string]any{
+		"engine": map[string]any{
+			"adapter": LocalAdapter, "family": "mlx-lm", "served_model": "/models/qwen4",
+			"startup_args": []any{"-u", "-m", "mlx_vlm.server", "--model", "/models/qwen4", "--max-model-len", "8192"},
+		},
+		"model":      map[string]any{"local_path": "/models/qwen4"},
+		"conditions": map[string]any{"context_size": int64(8192)},
+	}
+	if err := ValidateLocalStartupArguments(mlxVLMCfg); err != nil {
+		t.Fatalf("ValidateLocalStartupArguments(mlx_vlm.server) failed: %v", err)
+	}
+	mlxVLMCfg["engine"].(map[string]any)["startup_args"] = []any{"-m", "mlx_vlm.server", "--model", "/models/other"}
+	if err := ValidateLocalStartupArguments(mlxVLMCfg); err == nil || err.Error() != "local_engine_model_argument_mismatch" {
+		t.Fatalf("expected local_engine_model_argument_mismatch, got %v", err)
+	}
+	mlxVLMCfg["engine"].(map[string]any)["startup_args"] = []any{"-m", "mlx_vlm", "--model", "/models/qwen4"}
+	if err := ValidateLocalStartupArguments(mlxVLMCfg); err == nil || err.Error() != "local_engine_entrypoint_mismatch" {
+		t.Fatalf("expected local_engine_entrypoint_mismatch, got %v", err)
+	}
 }
 
 func TestConditionalEventsAndCapacityStop(t *testing.T) {

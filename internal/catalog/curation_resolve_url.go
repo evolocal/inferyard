@@ -337,7 +337,7 @@ func isCurationModelAssetPath(relPath string) bool {
 	if curationAssetExts[ext] || strings.HasSuffix(name, ".index.json") || curationDirConfigFiles[name] {
 		return true
 	}
-	for _, pfx := range []string{"tokenizer", "vocab", "merges", "spiece", "chat_template"} {
+	for _, pfx := range []string{"tokenizer", "vocab", "merges", "spiece", "chat_template", "tiktoken"} {
 		if strings.HasPrefix(name, pfx) {
 			return true
 		}

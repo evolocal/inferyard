@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -87,6 +88,9 @@ func defaultServedModelForFamily(family, modelPath string, args []string) string
 	}
 	switch strings.TrimSpace(family) {
 	case "mlx-lm":
+		if engines.MLXArgsUseVLMServer(args) {
+			return strings.TrimSpace(modelPath)
+		}
 		return "default_model"
 	case "omlx":
 		if dir := extractModelDirFromArgs(args); dir != "" {

@@ -172,6 +172,50 @@ func optionalArgValue(args []string, names map[string]bool) (string, error) {
 	return found[0], nil
 }
 
+var (
+	mlxServerModules  = map[string]bool{"mlx_lm.server": true, "mlx_lm": true, "mlx_vlm.server": true}
+	omlxPythonModules = map[string]bool{"omlx.cli": true, "omlx": true}
+	omlxCLIBins       = map[string]bool{"omlx": true, "omlx-cli": true}
+)
+
+func isBootstrapEntrypoint(arg string) bool {
+	return strings.HasSuffix(arg, "/data/local_engine/bootstrap.py") ||
+		strings.HasSuffix(arg, `\data\local_engine\bootstrap.py`)
+}
+
+func stripMLXEntrypoint(rest []string) ([]string, error) {
+	if len(rest) >= 2 && rest[0] == "-m" && mlxServerModules[rest[1]] {
+		return rest[2:], nil
+	}
+	if strings.HasSuffix(rest[0], ".py") {
+		return rest[1:], nil
+	}
+	return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
+}
+
+func stripVLLMEntrypoint(rest []string) ([]string, error) {
+	if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
+		return rest[2:], nil
+	}
+	if len(rest) >= 2 && pathBaseCrossOS(rest[0]) == "vllm" && rest[1] == "serve" {
+		return rest[2:], nil
+	}
+	return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
+}
+
+func stripOMLXEntrypoint(rest []string) ([]string, error) {
+	if len(rest) >= 3 && rest[0] == "-m" && omlxPythonModules[rest[1]] && rest[2] == "serve" {
+		return rest[3:], nil
+	}
+	if rest[0] == "serve" {
+		return rest[1:], nil
+	}
+	if len(rest) >= 2 && omlxCLIBins[strings.ToLower(pathBaseCrossOS(rest[0]))] && rest[1] == "serve" {
+		return rest[2:], nil
+	}
+	return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
+}
+
 func stripPythonEntrypoint(family string, args []string) ([]string, error) {
 	cur := 0
 	for cur < len(args) && pythonFlags[args[cur]] {
@@ -181,7 +225,7 @@ func stripPythonEntrypoint(family string, args []string) ([]string, error) {
 	if len(rest) == 0 {
 		return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 	}
-	if len(rest) >= 2 && (strings.HasSuffix(rest[0], "/data/local_engine/bootstrap.py") || strings.HasSuffix(rest[0], `\data\local_engine\bootstrap.py`)) {
+	if len(rest) >= 2 && isBootstrapEntrypoint(rest[0]) {
 		if rest[1] != family {
 			return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 		}
@@ -189,29 +233,12 @@ func stripPythonEntrypoint(family string, args []string) ([]string, error) {
 	}
 	switch family {
 	case "mlx-lm":
-		if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm") {
-			return rest[2:], nil
-		}
-		if strings.HasSuffix(rest[0], ".py") {
-			return rest[1:], nil
-		}
+		return stripMLXEntrypoint(rest)
 	case "vllm":
-		if len(rest) >= 2 && rest[0] == "-m" && rest[1] == "vllm.entrypoints.openai.api_server" {
-			return rest[2:], nil
-		}
-		if len(rest) >= 2 && pathBaseCrossOS(rest[0]) == "vllm" && rest[1] == "serve" {
-			return rest[2:], nil
-		}
+		return stripVLLMEntrypoint(rest)
 	case "omlx":
-		if len(rest) >= 3 && rest[0] == "-m" && (rest[1] == "omlx.cli" || rest[1] == "omlx") && rest[2] == "serve" {
-			return rest[3:], nil
-		}
-		if rest[0] == "serve" {
-			return rest[1:], nil
-		}
-		if len(rest) >= 2 && (strings.ToLower(pathBaseCrossOS(rest[0])) == "omlx" || strings.ToLower(pathBaseCrossOS(rest[0])) == "omlx-cli") && rest[1] == "serve" {
-			return rest[2:], nil
-		}
+		return stripOMLXEntrypoint(rest)
+	default:
+		return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 	}
-	return nil, &PreflightError{Code: "local_engine_entrypoint_mismatch"}
 }

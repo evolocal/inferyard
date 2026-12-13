@@ -256,28 +256,45 @@ func prepareVenvTargetDir(opts ManagedVenvOptions, family string) (target, creat
 	return target, target, nil, nil
 }
 
-// PrepareManagedVenv creates or upgrades a managed Python venv engine with installation.json and receipt.
-func PrepareManagedVenv(ctx context.Context, opts ManagedVenvOptions) (map[string]any, error) {
-	if err := checkCtx(ctx); err != nil {
-		return nil, err
-	}
-	family := strings.TrimSpace(opts.Family)
-	if _, ok := managedVenvFamilies[family]; !ok {
-		return nil, NewPrepError("invalid_input", 2, map[string]any{"failure_cause": "unsupported_family"})
-	}
+type managedVenvPlan struct {
+	opts           ManagedVenvOptions
+	family         string
+	wheels         []string
+	pkgs           []string
+	uvBin          string
+	env            []string
+	venvTimeout    time.Duration
+	installTimeout time.Duration
+	emitter        *ProgressEmitter
+	quietStdout    bool
+}
+
+func cleanManagedVenvPackages(opts ManagedVenvOptions) ([]string, []string, error) {
 	wheels, err := cleanVenvSpecs(opts.WheelURLs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pkgs, err := cleanVenvSpecs(opts.Packages)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(wheels) == 0 && len(pkgs) == 0 {
-		return nil, NewPrepError("invalid_input", 2, map[string]any{"failure_cause": "managed_venv_packages_required"})
+		return nil, nil, NewPrepError("invalid_input", 2, map[string]any{"failure_cause": "managed_venv_packages_required"})
+	}
+	return wheels, pkgs, nil
+}
+
+func resolveManagedVenvPlan(opts ManagedVenvOptions) (managedVenvPlan, error) {
+	family := strings.TrimSpace(opts.Family)
+	if _, ok := managedVenvFamilies[family]; !ok {
+		return managedVenvPlan{}, NewPrepError("invalid_input", 2, map[string]any{"failure_cause": "unsupported_family"})
+	}
+	wheels, pkgs, err := cleanManagedVenvPackages(opts)
+	if err != nil {
+		return managedVenvPlan{}, err
 	}
 	if opts.UVTimeout < 0 {
-		return nil, NewPrepError("invalid_input", 2, nil)
+		return managedVenvPlan{}, NewPrepError("invalid_input", 2, nil)
 	}
 	venvTimeout, installTimeout := defaultUVVenvTimeout, defaultUVInstallTimeout
 	if opts.UVTimeout > 0 {
@@ -288,17 +305,117 @@ func PrepareManagedVenv(ctx context.Context, opts ManagedVenvOptions) (map[strin
 		uvBin = FindUV()
 	}
 	if uvBin == "" {
-		return nil, NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "uv_not_found"})
+		return managedVenvPlan{}, NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "uv_not_found"})
 	}
 	env, err := ApplySubprocessProxyEnv(os.Environ(), strings.TrimSpace(opts.ProxyOrigin), "")
 	if err != nil {
+		return managedVenvPlan{}, err
+	}
+	return managedVenvPlan{
+		opts: opts, family: family, wheels: wheels, pkgs: pkgs, uvBin: uvBin, env: env,
+		venvTimeout: venvTimeout, installTimeout: installTimeout,
+		emitter:     resolveEngineEmitter(opts.Emitter, opts.ProgressStream, opts.OnProgress),
+		quietStdout: opts.ProgressStream != nil || opts.Emitter != nil,
+	}, nil
+}
+
+func createManagedVenvDir(ctx context.Context, plan managedVenvPlan, venvDir string) error {
+	if strings.ContainsAny(plan.opts.Python, "\x00\r\n") {
+		return NewPrepError("invalid_input", 2, nil)
+	}
+	pyVer := strings.TrimSpace(plan.opts.Python)
+	if pyVer == "" {
+		pyVer = "3.12"
+	}
+	if strings.HasPrefix(pyVer, "-") {
+		return NewPrepError("invalid_input", 2, nil)
+	}
+	return runUVCommand(ctx, plan.uvBin, []string{"venv", "--python", pyVer, venvDir}, plan.env, plan.venvTimeout, plan.quietStdout)
+}
+
+func installManagedVenvPackages(ctx context.Context, plan managedVenvPlan, venvDir, venvPy string) error {
+	pipArgs := []string{"pip", "install"}
+	if plan.opts.Upgrade {
+		pipArgs = append(pipArgs, "--upgrade")
+	}
+	pipArgs = append(append(append(pipArgs, "--python", venvPy), plan.wheels...), plan.pkgs...)
+	if err := runUVCommand(ctx, plan.uvBin, pipArgs, plan.env, plan.installTimeout, plan.quietStdout); err != nil {
+		return err
+	}
+	if len(findVenvDistInfos(venvDir, plan.family)) == 0 {
+		return NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "engine_package_missing:" + plan.family})
+	}
+	return nil
+}
+
+func ensureManagedVenvInstallation(ctx context.Context, plan managedVenvPlan, target, venvDir, venvPy, instPath string) error {
+	if plan.opts.Upgrade && isRegularFileFollow(instPath) {
+		return nil
+	}
+	execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
+		Family: plan.family, Executable: venvPy, OutPath: instPath,
+		WorkingDirectory: target, RuntimeRoots: []string{venvDir},
+	})
+	if err != nil {
+		return NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "io_error"})
+	}
+	if execRes.ExitCode != 0 {
+		cause := "io_error"
+		if len(execRes.Limitations) > 0 && execRes.Limitations[0] != "" {
+			cause = execRes.Limitations[0]
+		}
+		return NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": cause})
+	}
+	return nil
+}
+
+func finalizeManagedVenvInstall(ctx context.Context, plan managedVenvPlan, target string, existingReceipt map[string]any) (map[string]any, error) {
+	venvDir := filepath.Join(target, "venv")
+	instPath := filepath.Join(target, "installation.json")
+	if err := ensureManagedVenvInstallation(ctx, plan, target, venvDir, managedVenvPython(venvDir), instPath); err != nil {
 		return nil, err
 	}
-	emitter := resolveEngineEmitter(opts.Emitter, opts.ProgressStream, opts.OnProgress)
-	quietStdout := opts.ProgressStream != nil || opts.Emitter != nil
+	fallbackVer := InferManagedVersion(plan.family, plan.opts.Version, "", plan.pkgs, plan.wheels, "")
+	resolvedVer := refreshInstallationVersion(target, plan.family, fallbackVer)
+	effSource := resolveManagedVenvReceiptSource(plan.family, plan.opts.SourceURL, plan.wheels, existingReceipt, plan.opts.Upgrade)
+	installedAt := ""
+	if plan.opts.Upgrade {
+		installedAt = fallbackReceiptField("", existingReceipt, "installed_at")
+	}
+	receiptPath, err := WriteManagedEngineReceipt(target, ManagedEngineReceiptOptions{
+		Family: plan.family, InstallMode: ManagedVenvInstallMode, Version: resolvedVer,
+		ReleaseID: fallbackReceiptField(plan.opts.ReleaseID, existingReceipt, "release_id"),
+		BuildID:   fallbackReceiptField(plan.opts.BuildID, existingReceipt, "build_id"),
+		SourceURL: effSource, InstalledAt: installedAt,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := SyncDirectory(target); err != nil {
+		return nil, diskErr(err)
+	}
+	var verOut any
+	if resolvedVer != "" {
+		verOut = resolvedVer
+	}
+	return map[string]any{
+		"out": target, "family": plan.family, "installation_path": instPath,
+		"managed_receipt": receiptPath, "install_mode": ManagedVenvInstallMode,
+		"version": verOut, "status": "done",
+	}, nil
+}
 
-	emitter.Emit("creating_venv", 0, nil, nil, nil, nil, "", false)
-	target, createdRoot, existingReceipt, err := prepareVenvTargetDir(opts, family)
+// PrepareManagedVenv creates or upgrades a managed Python venv engine with installation.json and receipt.
+func PrepareManagedVenv(ctx context.Context, opts ManagedVenvOptions) (map[string]any, error) {
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
+	plan, err := resolveManagedVenvPlan(opts)
+	if err != nil {
+		return nil, err
+	}
+	plan.emitter.Emit("creating_venv", 0, nil, nil, nil, nil, "", false)
+	target, createdRoot, existingReceipt, err := prepareVenvTargetDir(opts, plan.family)
 	if err != nil {
 		return nil, err
 	}
@@ -310,91 +427,43 @@ func PrepareManagedVenv(ctx context.Context, opts ManagedVenvOptions) (map[strin
 	}()
 
 	venvDir := filepath.Join(target, "venv")
-	venvPy := managedVenvPython(venvDir)
 	if !opts.Upgrade {
-		if strings.ContainsAny(opts.Python, "\x00\r\n") {
-			return nil, NewPrepError("invalid_input", 2, nil)
-		}
-		pyVer := strings.TrimSpace(opts.Python)
-		if pyVer == "" {
-			pyVer = "3.12"
-		}
-		if strings.HasPrefix(pyVer, "-") {
-			return nil, NewPrepError("invalid_input", 2, nil)
-		}
-		if err := runUVCommand(ctx, uvBin, []string{"venv", "--python", pyVer, venvDir}, env, venvTimeout, quietStdout); err != nil {
+		if err := createManagedVenvDir(ctx, plan, venvDir); err != nil {
 			return nil, err
 		}
 	}
-
-	emitter.Emit("installing_packages", 0, nil, nil, nil, nil, "", false)
-	pipArgs := []string{"pip", "install"}
-	if opts.Upgrade {
-		pipArgs = append(pipArgs, "--upgrade")
-	}
-	pipArgs = append(append(append(pipArgs, "--python", venvPy), wheels...), pkgs...)
-	if err := runUVCommand(ctx, uvBin, pipArgs, env, installTimeout, quietStdout); err != nil {
+	plan.emitter.Emit("installing_packages", 0, nil, nil, nil, nil, "", false)
+	if err := installManagedVenvPackages(ctx, plan, venvDir, managedVenvPython(venvDir)); err != nil {
 		return nil, err
 	}
-	if len(findVenvDistInfos(venvDir, family)) == 0 {
-		return nil, NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "engine_package_missing:" + family})
-	}
-
-	emitter.Emit("registering_engine", 0, nil, nil, nil, nil, "", false)
-	instPath := filepath.Join(target, "installation.json")
-	if !opts.Upgrade || !isRegularFileFollow(instPath) {
-		execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
-			Family: family, Executable: venvPy, OutPath: instPath,
-			WorkingDirectory: target, RuntimeRoots: []string{venvDir},
-		})
-		if err != nil {
-			return nil, NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": "io_error"})
-		}
-		if execRes.ExitCode != 0 {
-			cause := "io_error"
-			if len(execRes.Limitations) > 0 && execRes.Limitations[0] != "" {
-				cause = execRes.Limitations[0]
-			}
-			return nil, NewPrepError("engine_install_failed", 2, map[string]any{"failure_cause": cause})
-		}
-	}
-
-	fallbackVer := InferManagedVersion(family, opts.Version, "", pkgs, wheels, "")
-	resolvedVer := refreshInstallationVersion(target, family, fallbackVer)
-	effSource := SanitizeReceiptSourceURL(opts.SourceURL)
-	if effSource == "" && len(wheels) > 0 {
-		effSource = SanitizeReceiptSourceURL(wheels[0])
-	}
-	if effSource == "" {
-		effSource = SanitizeReceiptSourceURL(fallbackReceiptField("", existingReceipt, "source_url"))
-	}
-	installedAt := ""
-	if opts.Upgrade {
-		installedAt = fallbackReceiptField("", existingReceipt, "installed_at")
-	}
-	receiptPath, err := WriteManagedEngineReceipt(target, ManagedEngineReceiptOptions{
-		Family: family, InstallMode: ManagedVenvInstallMode, Version: resolvedVer,
-		ReleaseID: fallbackReceiptField(opts.ReleaseID, existingReceipt, "release_id"),
-		BuildID:   fallbackReceiptField(opts.BuildID, existingReceipt, "build_id"),
-		SourceURL: effSource, InstalledAt: installedAt,
-	})
+	plan.emitter.Emit("registering_engine", 0, nil, nil, nil, nil, "", false)
+	result, err := finalizeManagedVenvInstall(ctx, plan, target, existingReceipt)
 	if err != nil {
 		return nil, err
 	}
-	if err := SyncDirectory(target); err != nil {
-		return nil, diskErr(err)
-	}
 	succeeded = true
+	return result, nil
+}
 
-	var verOut any
-	if resolvedVer != "" {
-		verOut = resolvedVer
+func resolveManagedVenvReceiptSource(family, explicitSource string, wheels []string, existingReceipt map[string]any, upgrade bool) string {
+	if s := SanitizeReceiptSourceURL(explicitSource); s != "" {
+		return s
 	}
-	return map[string]any{
-		"out": target, "family": family, "installation_path": instPath,
-		"managed_receipt": receiptPath, "install_mode": ManagedVenvInstallMode,
-		"version": verOut, "status": "done",
-	}, nil
+	for _, w := range wheels {
+		if wheelMatchesManagedFamily(w, family) {
+			return SanitizeReceiptSourceURL(w)
+		}
+	}
+	if !upgrade && len(wheels) > 0 {
+		return SanitizeReceiptSourceURL(wheels[0])
+	}
+	if prev := SanitizeReceiptSourceURL(fallbackReceiptField("", existingReceipt, "source_url")); prev != "" {
+		return prev
+	}
+	if len(wheels) > 0 {
+		return SanitizeReceiptSourceURL(wheels[0])
+	}
+	return ""
 }
 
 func isRegularFileFollow(p string) bool {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"inferyard/internal/provisioning"
 )
@@ -78,7 +79,15 @@ func runModelResolve(args []string) int {
 	})
 }
 
-func runModelAcquire(args []string) int {
+type modelAcquireFlags struct {
+	source, out, mirror, tokenEnv, kind, proxy string
+	engineOut                                  string
+	engineOutSet                               bool
+	resume, progress, withEngine, yes          bool
+	timeout                                    float64
+}
+
+func parseModelAcquireFlags(args []string) (modelAcquireFlags, int, bool) {
 	fs := flag.NewFlagSet("model acquire", flag.ContinueOnError)
 	sourceFlag := fs.String("source", "", "pinned HF/ModelScope URL or catalog artifact id (required)")
 	outFlag := fs.String("out", "", "new output directory path (required)")
@@ -89,54 +98,93 @@ func runModelAcquire(args []string) int {
 	resumeFlag := fs.Bool("resume", false, "resume an incomplete .part download when present")
 	progressFlag := fs.Bool("progress-stream", false, "emit single-line JSON transfer progress events on stderr")
 	timeoutFlag := fs.Float64("timeout-seconds", 1800, "positive finite seconds per network operation (default: 1800)")
+	withEngineFlag := fs.Bool("with-engine", false, "check for a compatible engine and install or repair mlx-vlm alongside model download")
+	engineOutFlag := fs.String("engine-out", "", "optional destination directory for newly installed engine (used with --with-engine)")
+	var yesFlag bool
+	fs.BoolVar(&yesFlag, "yes", false, "confirm automatic engine installation or repair without prompting")
+	fs.BoolVar(&yesFlag, "y", false, "shorthand for --yes")
 	if code, ok := parseFlagSet(fs, "model acquire", args); !ok {
-		return code
+		return modelAcquireFlags{}, code, false
 	}
 	if fs.NArg() > 0 {
-		return emitArgumentError("model acquire", "unexpected positional arguments")
+		return modelAcquireFlags{}, emitArgumentError("model acquire", "unexpected positional arguments"), false
 	}
 	if code, ok := rejectExplicitFalseFlags(fs, "model acquire",
 		boolFlagCheck{"resume", resumeFlag},
 		boolFlagCheck{"progress-stream", progressFlag},
 	); !ok {
-		return code
+		return modelAcquireFlags{}, code, false
 	}
 	if !flagWasSet(fs, "source") {
-		return emitArgumentError("model acquire", "--source is required")
+		return modelAcquireFlags{}, emitArgumentError("model acquire", "--source is required"), false
 	}
 	if !flagWasSet(fs, "out") {
-		return emitArgumentError("model acquire", "--out is required")
+		return modelAcquireFlags{}, emitArgumentError("model acquire", "--out is required"), false
 	}
 	if flagWasSet(fs, "mirror") && !validModelMirrors[*mirrorFlag] {
-		return emitArgumentError("model acquire", "invalid --mirror: "+*mirrorFlag)
+		return modelAcquireFlags{}, emitArgumentError("model acquire", "invalid --mirror: "+*mirrorFlag), false
 	}
 	if !validModelKinds[*kindFlag] {
-		return emitArgumentError("model acquire", "invalid --kind: "+*kindFlag)
+		return modelAcquireFlags{}, emitArgumentError("model acquire", "invalid --kind: "+*kindFlag), false
+	}
+	return modelAcquireFlags{
+		source: *sourceFlag, out: *outFlag, mirror: *mirrorFlag,
+		tokenEnv: explicitFlagString(fs, "token-env", *tokenEnvFlag),
+		kind:     *kindFlag, proxy: explicitFlagString(fs, "proxy-origin", *proxyFlag),
+		engineOut: *engineOutFlag, engineOutSet: flagWasSet(fs, "engine-out"),
+		resume: *resumeFlag, progress: *progressFlag, withEngine: *withEngineFlag, yes: yesFlag,
+		timeout: *timeoutFlag,
+	}, exitOK, true
+}
+
+func resolveModelAcquirePaths(parsed modelAcquireFlags) (string, string, error) {
+	absOut, err := preserveLinkPath(parsed.out)
+	if err != nil {
+		return "", "", err
+	}
+	if !parsed.engineOutSet || strings.TrimSpace(parsed.engineOut) == "" {
+		return absOut, "", nil
+	}
+	absEngineOut, err := preserveLinkPath(parsed.engineOut)
+	if err != nil {
+		return "", "", err
+	}
+	return absOut, absEngineOut, nil
+}
+
+func runModelAcquire(args []string) int {
+	parsed, code, ok := parseModelAcquireFlags(args)
+	if !ok {
+		return code
 	}
 	cfg := provisionedRunConfig{
 		label: "model acquisition failed", successStatus: "prepared", includeCause: true,
 	}
-	absOut, err := preserveLinkPath(*outFlag)
+	absOut, absEngineOut, err := resolveModelAcquirePaths(parsed)
 	if err != nil {
 		return emitProvisioningIOError("model acquire", cfg)
 	}
 	var progressStream io.Writer
-	if *progressFlag {
+	if parsed.progress {
 		progressStream = os.Stderr
 	}
+	opts := provisioning.ModelAcquireOptions{
+		Source:         parsed.source,
+		OutDir:         absOut,
+		Kind:           parsed.kind,
+		Mirror:         parsed.mirror,
+		TokenEnv:       parsed.tokenEnv,
+		ProxyOrigin:    parsed.proxy,
+		Resume:         parsed.resume,
+		RequirePinned:  true,
+		Timeout:        parseTransferTimeout(parsed.timeout),
+		ProgressStream: progressStream,
+	}
 	return runProvisioned("model acquire", cfg, func(ctx context.Context) (map[string]any, error) {
-		return provisioning.AcquireModel(ctx, provisioning.ModelAcquireOptions{
-			Source:         *sourceFlag,
-			OutDir:         absOut,
-			Kind:           *kindFlag,
-			Mirror:         *mirrorFlag,
-			TokenEnv:       explicitFlagString(fs, "token-env", *tokenEnvFlag),
-			ProxyOrigin:    explicitFlagString(fs, "proxy-origin", *proxyFlag),
-			Resume:         *resumeFlag,
-			RequirePinned:  true,
-			Timeout:        parseTransferTimeout(*timeoutFlag),
-			ProgressStream: progressStream,
-		})
+		if !parsed.withEngine {
+			return modelAcquireFn(ctx, opts)
+		}
+		return acquireModelWithEngine(ctx, opts, absEngineOut, parsed.yes, parsed.progress)
 	})
 }
 

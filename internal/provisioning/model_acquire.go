@@ -17,6 +17,11 @@ import (
 	"inferyard/internal/platforms"
 )
 
+var (
+	validAcquireKinds   = map[string]bool{"auto": true, "gguf": true, "ninfer": true, "directory": true}
+	validAcquireMirrors = map[string]bool{"": true, "huggingface": true, "modelscope": true}
+)
+
 // ModelAcquireOptions configures AcquireModel for single-file, multi-shard GGUF, directory,
 // and catalog artifact ID model downloads.
 type ModelAcquireOptions struct {
@@ -277,10 +282,7 @@ func acquireSingleFileModel(
 	ctx context.Context, source ModelSource, opts ModelAcquireOptions,
 	token string, client *HTTPClient, emitter *ProgressEmitter,
 ) (map[string]any, error) {
-	name := source.Path
-	if idx := strings.LastIndexByte(name, '/'); idx >= 0 {
-		name = name[idx+1:]
-	}
+	name := sourceFilename(source.Path)
 	temporary := name + ".part"
 	outPath, err := openOutputDirectoryChecked(
 		opts.OutDir, opts.Resume,
@@ -341,40 +343,124 @@ func acquireSingleFileModel(
 	}, nil
 }
 
-// AcquireModel downloads a single-file (.gguf/.ninfer), multi-shard GGUF, or directory model
-// (from a catalog artifact ID or HF/ModelScope URL) atomically into opts.OutDir.
-func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any, error) {
-	kind := firstNonEmpty(opts.Kind, "auto")
-	if kind != "auto" && kind != "gguf" && kind != "ninfer" && kind != "directory" {
-		return nil, NewPrepError("invalid_model_source", 2, nil)
+type modelAcquirePreflight struct {
+	kind, token, sourceURL string
+	timeout                time.Duration
+}
+
+func sourceFilename(sourcePath string) string {
+	if idx := strings.LastIndexByte(sourcePath, '/'); idx >= 0 {
+		return sourcePath[idx+1:]
 	}
-	if opts.Mirror != "" && opts.Mirror != "huggingface" && opts.Mirror != "modelscope" {
-		return nil, NewPrepError("invalid_model_source", 2, nil)
+	return sourcePath
+}
+
+func isDirectoryAcquireTarget(kind, sourceURL string) bool {
+	return kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/"))
+}
+
+func validateSingleFileKind(sourcePath, kind string) error {
+	lowerName := strings.ToLower(sourceFilename(sourcePath))
+	if (kind == "gguf" && !strings.HasSuffix(lowerName, ".gguf")) ||
+		(kind == "ninfer" && !strings.HasSuffix(lowerName, ".ninfer")) {
+		return NewPrepError("invalid_model_source", 2, nil)
+	}
+	return nil
+}
+
+func validatePinnedModelSource(sourceURL, kind, hfEndpoint string) error {
+	if isDirectoryAcquireTarget(kind, sourceURL) {
+		_, err := parseDirectorySourceWithEndpoint(sourceURL, true, hfEndpoint)
+		return err
+	}
+	source, err := parseSourceWithEndpoint(sourceURL, hfEndpoint)
+	if err != nil {
+		return err
+	}
+	return validateSingleFileKind(source.Path, kind)
+}
+
+func validateModelAcquireSourceSync(sourceURL, kind string, opts ModelAcquireOptions) error {
+	if opts.RequirePinned {
+		return validatePinnedModelSource(sourceURL, kind, opts.HFEndpoint)
+	}
+	rewritten := RewriteModelScopeLegacyURL(sourceURL)
+	if validatePinnedModelSource(rewritten, kind, opts.HFEndpoint) == nil {
+		return nil
+	}
+	_, err := parseResolvableSourceWithEndpoint(strings.TrimRight(rewritten, "/"), kind, opts.HFEndpoint)
+	return err
+}
+
+func preflightSingleFileName(sourceURL, kind, hfEndpoint string) string {
+	if isDirectoryAcquireTarget(kind, sourceURL) {
+		return ""
+	}
+	if src, err := parseSourceWithEndpoint(sourceURL, hfEndpoint); err == nil {
+		return sourceFilename(src.Path)
+	}
+	return ""
+}
+
+func validateModelAcquireOptions(opts ModelAcquireOptions) (string, time.Duration, error) {
+	kind := firstNonEmpty(opts.Kind, "auto")
+	if !validAcquireKinds[kind] || !validAcquireMirrors[opts.Mirror] || opts.Timeout < 0 {
+		return "", 0, NewPrepError("invalid_model_source", 2, nil)
 	}
 	if opts.ProxyOrigin != "" {
 		if _, err := ValidateProxyOrigin(opts.ProxyOrigin); err != nil {
-			return nil, err
+			return "", 0, err
 		}
 	}
 	timeout := opts.Timeout
 	if timeout == 0 {
 		timeout = defaultTransferTimeout
 	}
-	if timeout < 0 {
-		return nil, NewPrepError("invalid_model_source", 2, nil)
+	return kind, timeout, nil
+}
+
+func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, error) {
+	kind, timeout, err := validateModelAcquireOptions(opts)
+	if err != nil {
+		return modelAcquirePreflight{}, err
 	}
-	opts.Timeout = timeout
 	token, err := ReadTokenEnv(opts.TokenEnv, modelAcquireIncomplete)
 	if err != nil {
-		return nil, err
+		return modelAcquirePreflight{}, err
 	}
 	sourceURL, err := ResolveCatalogArtifactURL(opts.Source, opts.Mirror)
 	if err != nil {
+		return modelAcquirePreflight{}, err
+	}
+	if err := validateModelAcquireSourceSync(sourceURL, kind, opts); err != nil {
+		return modelAcquirePreflight{}, err
+	}
+	finalName := preflightSingleFileName(sourceURL, kind, opts.HFEndpoint)
+	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume, finalName); err != nil {
+		return modelAcquirePreflight{}, err
+	}
+	return modelAcquirePreflight{kind: kind, timeout: timeout, token: token, sourceURL: sourceURL}, nil
+}
+
+// PreflightModelAcquire validates acquire options, catalog lookup, source/pin format,
+// and deterministic output conflicts without network I/O or filesystem mutations.
+func PreflightModelAcquire(opts ModelAcquireOptions) error {
+	_, err := preflightModelAcquire(opts)
+	return err
+}
+
+// AcquireModel downloads a single-file (.gguf/.ninfer), multi-shard GGUF, or directory model
+// (from a catalog artifact ID or HF/ModelScope URL) atomically into opts.OutDir.
+func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any, error) {
+	pre, err := preflightModelAcquire(opts)
+	if err != nil {
 		return nil, err
 	}
+	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
+	opts.Timeout = pre.timeout
 	client := opts.Client
 	if client == nil {
-		if client, err = NewHTTPClient(opts.ProxyOrigin, timeout); err != nil {
+		if client, err = NewHTTPClient(opts.ProxyOrigin, pre.timeout); err != nil {
 			return nil, err
 		}
 		defer client.CloseIdleConnections()
@@ -387,23 +473,17 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 		sourceURL, kind = resolvedURL, resolvedKind
 	}
 	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
-	if kind == "directory" || (kind == "auto" && strings.Contains(sourceURL, "/tree/")) {
+	if isDirectoryAcquireTarget(kind, sourceURL) {
 		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
 	}
 	source, err := parseSourceWithEndpoint(sourceURL, opts.HFEndpoint)
 	if err != nil {
 		return nil, err
 	}
-	filename := source.Path
-	if idx := strings.LastIndexByte(filename, '/'); idx >= 0 {
-		filename = filename[idx+1:]
+	if err := validateSingleFileKind(source.Path, kind); err != nil {
+		return nil, err
 	}
-	lowerName := strings.ToLower(filename)
-	if (kind == "gguf" && !strings.HasSuffix(lowerName, ".gguf")) ||
-		(kind == "ninfer" && !strings.HasSuffix(lowerName, ".ninfer")) {
-		return nil, NewPrepError("invalid_model_source", 2, nil)
-	}
-	if _, _, _, isShard := platforms.ParseGGUFShardFilename(filename); isShard {
+	if _, _, _, isShard := platforms.ParseGGUFShardFilename(sourceFilename(source.Path)); isShard {
 		return acquireShardedGGUF(ctx, source, opts, token, client, emitter)
 	}
 	return acquireSingleFileModel(ctx, source, opts, token, client, emitter)

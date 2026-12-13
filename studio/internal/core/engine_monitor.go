@@ -2,19 +2,18 @@ package core
 
 import (
 	"bytes"
-	"context"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"inferyard/studio/internal/l10n"
+	"inferyard/internal/engines"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
-	"sync"
-	"time"
 )
 
 const (
@@ -148,173 +147,124 @@ func OpenPathInOS(path string) error {
 	return openPathFunc(cmd, path)
 }
 
+func formatPreloadFailureItem(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		if len(x) == 0 {
+			return ""
+		}
+		for _, k := range []string{"error", "message", "detail", "reason"} {
+			if s, ok := x[k].(string); ok && strings.TrimSpace(s) != "" {
+				if m, _ := x["model"].(string); strings.TrimSpace(m) != "" {
+					return strings.TrimSpace(m) + ": " + strings.TrimSpace(s)
+				}
+				return strings.TrimSpace(s)
+			}
+		}
+		if raw, err := json.Marshal(x); err == nil {
+			return string(raw)
+		}
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
+func formatPreloadFailureSlice(items []any, fallback string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		if s := formatPreloadFailureItem(item); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return sanitizeErrorDetail(cmp.Or(strings.Join(parts, "; "), fallback))
+}
+
+func formatPreloadFailureMap(entries map[string]any) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(entries))
+	for k := range entries {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if s := formatPreloadFailureItem(entries[k]); s != "" {
+			parts = append(parts, k+": "+s)
+		} else {
+			parts = append(parts, k)
+		}
+	}
+	return sanitizeErrorDetail(strings.Join(parts, "; "))
+}
+
+func formatPreloadFailures(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var val any
+	if json.Unmarshal(trimmed, &val) != nil {
+		return sanitizeErrorDetail(string(trimmed))
+	}
+	switch v := val.(type) {
+	case nil:
+		return ""
+	case bool:
+		return pickStr(v, "preload failed", "")
+	case string:
+		return sanitizeErrorDetail(v)
+	case []any:
+		return formatPreloadFailureSlice(v, string(trimmed))
+	case map[string]any:
+		return formatPreloadFailureMap(v)
+	default:
+		return sanitizeErrorDetail(fmt.Sprint(v))
+	}
+}
+
+func entryUsesMLXVLMServer(e *engineEntry) bool {
+	if e == nil || strings.TrimSpace(e.family) != "mlx-lm" {
+		return false
+	}
+	if e.cmd != nil {
+		return engines.MLXArgsUseVLMServer(e.cmd.Args)
+	}
+	if len(e.state.Command) > 0 {
+		return engines.MLXArgsUseVLMServer(e.state.Command)
+	}
+	return ownerUsesMLXVLMServer(e.owner)
+}
+
+func mlxVLMPreloadFailureError(fatalErr, logPath string) *ApiError {
+	detail := cmp.Or(sanitizeErrorDetail(fatalErr), "model preload failed")
+	apiErr := &ApiError{
+		Code:    "engine_model_preload_failed",
+		Message: "mlx_vlm.server model preload failed: " + detail,
+		Details: map[string]any{"preload_failures": detail},
+	}
+	if logPath != "" {
+		if rawTail, tailErr := readLogTailWindow(logPath); tailErr == nil {
+			if tail := summarizeLogTail(rawTail, 8); tail != "" {
+				apiErr.Details["log_tail"] = tail
+			}
+		}
+	}
+	return apiErr
+}
+
 func (s *Service) monitorEngine(e *engineEntry, endpoint string) {
 	defer close(e.done)
-	var releaseOnce sync.Once
-	releasePort := func() {
-		if e.processPort > 0 {
-			releaseOnce.Do(func() { releaseProcessPort(e.processPort) })
-		}
-	}
-	defer releasePort()
+	m := newEngineMonitorLoop(s, e, endpoint)
+	defer m.releasePort()
 	defer e.logFile.Close()
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- e.cmd.Wait() }()
-	health := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 2}}
-	defer health.CloseIdleConnections()
-	probeCtx, cancelProbe := context.WithCancel(context.Background())
-	defer cancelProbe()
-	probeCh, probeInFlight := make(chan bool, 1), false
-	startedAt := time.Now()
-	deadline := startedAt.Add(s.engineStartTimeout())
-	probeInterval := time.Millisecond
-	ticker, treeTicker := time.NewTicker(probeInterval), time.NewTicker(500*time.Millisecond)
-	defer ticker.Stop()
-	defer treeTicker.Stop()
-	var lastMemSample time.Time
-	launchProbe := func(local bool, family string) {
-		probeInFlight = true
-		go func() { probeCh <- checkEngineHealthContext(probeCtx, health, endpoint, local, family) }()
-	}
-	s.mu.Lock()
-	if e.state.State == "starting" {
-		launchProbe(e.state.Local, e.family)
-	}
-	s.mu.Unlock()
-	finish := func(state string, err *ApiError) {
-		treeErr := s.finishEngineTree(e)
-		var removeErr error
-		if treeErr == nil {
-			removeErr = removeEngineOwner(e.ownerPath, e.owner)
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if treeErr != nil {
-			state, err = "failed", treeErr
-			s.recordOrphanFromEntryLocked(e, err)
-		} else if removeErr != nil {
-			state, err = "failed", &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
-			s.recordOrphanFromEntryLocked(e, err)
-		}
-		e.state.State, e.state.Error = state, err
-		releasePort()
-		s.publishEngineLocked(e)
-	}
-	handleTimeout := func() bool {
-		s.mu.Lock()
-		if e.state.State != "starting" {
-			s.mu.Unlock()
-			return false
-		}
-		timedOut, logPath := time.Now().After(deadline) && !s.closing, e.state.LogPath
-		if timedOut {
-			s.stopEngineLocked(e)
-		}
-		s.mu.Unlock()
-		if !timedOut {
-			return false
-		}
-		cancelProbe()
-		s.terminateEngine(e, waitCh)
-		timeoutErr := &ApiError{Code: "engine_start_timeout", Message: l10n.TR("core.engine.err.start_timeout")}
-		if logPath != "" {
-			if rawTail, tailErr := readLogTailWindow(logPath); tailErr == nil {
-				if tail := summarizeLogTail(rawTail, 8); tail != "" {
-					timeoutErr.Details = map[string]any{"log_tail": tail}
-				}
-			}
-		}
-		finish("failed", timeoutErr)
-		return true
-	}
-	for {
-		select {
-		case <-e.detach:
-			cancelProbe()
-			return
-		case <-e.stop:
-			cancelProbe()
-			s.terminateEngine(e, waitCh)
-			finish("stopped", nil)
-			return
-		case waitErr := <-waitCh:
-			cancelProbe()
-			s.mu.Lock()
-			stopping, logPath := e.state.State == "stopping", e.state.LogPath
-			s.mu.Unlock()
-			if stopping {
-				finish("stopped", nil)
-				return
-			}
-			var exitCode *int
-			if e.cmd != nil && e.cmd.ProcessState != nil {
-				exitCode = ptr(e.cmd.ProcessState.ExitCode())
-			} else if ee := (*exec.ExitError)(nil); errors.As(waitErr, &ee) {
-				exitCode = ptr(ee.ExitCode())
-			}
-			exitErr := &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
-			if logPath != "" {
-				if rawTail, tailErr := readLogTailWindow(logPath); tailErr == nil {
-					details := map[string]any{}
-					if tail := summarizeLogTail(rawTail, 8); tail != "" {
-						details["log_tail"] = tail
-					}
-					if hint := detectServiceExitHint(extractCleanTailLines(rawTail, exitNoticeLogTailLines)); hint != "" {
-						details["exit_hint"] = hint
-					}
-					if len(details) > 0 {
-						exitErr.Details = details
-					}
-				}
-			}
-			_ = s.recordUnexpectedStandaloneExit(e, exitCode)
-			finish("failed", exitErr)
-			return
-		case <-treeTicker.C:
-			if e.state.Local {
-				_ = s.refreshEntryTree(e)
-			}
-		case healthy := <-probeCh:
-			probeInFlight = false
-			s.mu.Lock()
-			if e.state.State != "starting" {
-				s.mu.Unlock()
-				continue
-			}
-			if healthy {
-				e.wasHealthy, e.state.State = true, "running"
-				s.publishEngineLocked(e)
-				s.mu.Unlock()
-				if probeInterval != time.Second {
-					probeInterval = time.Second
-					ticker.Reset(probeInterval)
-				}
-				s.maybeSampleRuntimeMemory(e, &lastMemSample, true)
-				continue
-			}
-			s.mu.Unlock()
-			if handleTimeout() {
-				return
-			}
-			if next := startingProbeInterval(time.Since(startedAt)); next != probeInterval {
-				probeInterval = next
-				ticker.Reset(probeInterval)
-			}
-		case <-ticker.C:
-			s.mu.Lock()
-			starting, local, family := e.state.State == "starting", e.state.Local, e.family
-			s.mu.Unlock()
-			if !starting {
-				if probeInterval != time.Second {
-					probeInterval = time.Second
-					ticker.Reset(probeInterval)
-				}
-				s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
-				continue
-			}
-			if !probeInFlight {
-				launchProbe(local, family)
-			}
-		}
-	}
+	defer m.close()
+	m.run()
 }

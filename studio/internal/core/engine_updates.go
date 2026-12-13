@@ -39,9 +39,10 @@ type EngineUpdateInfo struct {
 	Variant          string             `json:"variant,omitempty"`
 	Source           string             `json:"source,omitempty"`
 	Action           EngineUpdateAction `json:"action,omitempty"`
-	HintCommand      string             `json:"hint_command,omitempty"`
-	LatestInstalled  bool               `json:"latest_installed,omitempty"`
-	HasUpdate        bool               `json:"has_update"`
+	HintCommand       string             `json:"hint_command,omitempty"`
+	MissingComponents []string           `json:"missing_components,omitempty"`
+	LatestInstalled   bool               `json:"latest_installed,omitempty"`
+	HasUpdate         bool               `json:"has_update"`
 }
 
 func (u EngineUpdateInfo) CanOneClickUpdate() bool {

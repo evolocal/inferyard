@@ -30,6 +30,7 @@ type downloadsUIState struct {
 	modelDrawerOpen                                  bool
 	modelDrawerID, customEngineURL, customModelURL   string
 	customModelResolve                               *modelResolveState
+	execHooks                                        *modelDownloadExecHooks
 }
 
 func (s *viewState) ensureDownloadsUI() *downloadsUIState {
@@ -275,7 +276,7 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 				if resState.resolved != nil && resState.resolved.PinnedURL != "" {
 					src = resState.resolved.PinnedURL
 				}
-				s.acquireModelSource(src, s.tokenEnv)
+				s.requestModelDownload(localCustomModelDownloadIntent(src, s.tokenEnv, resState.resolved))
 			}
 			monoFieldWithSubmit(c, tr(c, "downloads.models.custom_url_label"), tr(c, "downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submitCustomModel)
 			componentFoldKeyed(c, "downloads-custom-model-auth", tr(c, "downloads.models.auth_fold"), func() {

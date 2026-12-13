@@ -23,6 +23,7 @@ func repoRoot(t *testing.T) string {
 func TestEmbeddedAssetsMatchSourceDataByteForByte(t *testing.T) {
 	root := repoRoot(t)
 	pairs := [][2]string{
+		{"engine_fit/mlx_backend.py", "internal/embedded/data/engine_fit/mlx_backend.py"},
 		{"engine_fit/mlx_server.py", "internal/embedded/data/engine_fit/mlx_server.py"},
 		{"local_engine/mlx_server.py", "internal/embedded/data/local_engine/mlx_server.py"},
 		{"methods.json", "internal/embedded/data/methods.json"},
@@ -52,7 +53,7 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MaterializeMLX: %v", err)
 	}
-	if len(mat.DiagnosticSHA256) != 64 || len(mat.FormalSHA256) != 64 || len(mat.BundleSHA256) != 64 {
+	if len(mat.BackendSHA256) != 64 || len(mat.DiagnosticSHA256) != 64 || len(mat.FormalSHA256) != 64 || len(mat.BundleSHA256) != 64 {
 		t.Fatalf("invalid materialized sha256 digests: %+v", mat)
 	}
 	// Verify relative path load by executing materialized formal script --help with Python.

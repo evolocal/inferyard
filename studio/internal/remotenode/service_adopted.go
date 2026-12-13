@@ -2,6 +2,7 @@ package remotenode
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"inferyard/studio/internal/remote"
@@ -53,6 +54,18 @@ func remainingAdoptedReadyTimeout(rec ServiceRecord) time.Duration {
 	return max(50*time.Millisecond, total-elapsed)
 }
 
+func adoptedPreloadFailureError(reason string) (string, bool) {
+	detail, ok := strings.CutPrefix(reason, preloadFailureReasonPrefix)
+	if !ok {
+		return "", false
+	}
+	cleaned := sanitizeDiagnosticLine("model_preload_failed: "+detail, 512)
+	if cleaned == "" {
+		cleaned = "model_preload_failed"
+	}
+	return cleaned, true
+}
+
 func (m *ServiceManager) watchAdoptedService(ctx context.Context, rec ServiceRecord) {
 	isAlive := func() bool { return m.receipts.isLiveIdentity(rec.PID, rec.StartTicks) }
 	if rec.Status == "starting" {
@@ -62,10 +75,12 @@ func (m *ServiceManager) watchAdoptedService(ctx context.Context, rec ServiceRec
 			return
 		}
 		if !ready {
-			if reason == "timeout" {
+			timedOut := reason == "timeout"
+			preloadErr, preloadFailed := adoptedPreloadFailureError(reason)
+			if timedOut || preloadFailed {
 				_ = m.receipts.terminateVerifiedProcess(context.Background(), rec.PID, rec.StartTicks, 2*time.Second)
 			}
-			m.markAdoptedExited(rec.ServiceID, reason == "timeout")
+			m.markAdoptedExited(rec.ServiceID, timedOut, preloadErr)
 			return
 		}
 		m.markAdoptedRunning(ctx, rec.ServiceID, served)
@@ -81,7 +96,7 @@ func (m *ServiceManager) sampleAdoptedRunningLoop(ctx context.Context, rec Servi
 	}
 	for sleepWithContext(ctx, defaultMemoryInterval) {
 		if !isAlive() {
-			m.markAdoptedExited(rec.ServiceID, false)
+			m.markAdoptedExited(rec.ServiceID, false, "")
 			return
 		}
 		m.refreshAdoptedSample(ctx, rec.ServiceID, &lastPushed)
@@ -131,7 +146,7 @@ func (m *ServiceManager) markAdoptedRunning(ctx context.Context, serviceID, serv
 	}
 }
 
-func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool) {
+func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool, failureErr string) {
 	path, rec, err := m.receipts.readServiceReceipt(serviceID)
 	if err != nil || rec.Status == "stopped" || rec.Status == "exited" {
 		return
@@ -142,6 +157,8 @@ func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool) {
 	rec.FinishedAt = &now
 	if timedOut {
 		rec.Error = "startup_timeout"
+	} else if failureErr != "" {
+		rec.Error = failureErr
 	} else if rec.Error == "" {
 		if wasRunning {
 			rec.Error = "engine_exited"

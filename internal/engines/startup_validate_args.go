@@ -286,7 +286,7 @@ func stripPythonEntrypoint(family string, args []string, bootstrapPath string) (
 }
 
 func stripMLXEntrypoint(rest []string) ([]string, bool) {
-	if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm") {
+	if len(rest) >= 2 && rest[0] == "-m" && (rest[1] == "mlx_lm.server" || rest[1] == "mlx_lm" || rest[1] == "mlx_vlm.server") {
 		return rest[2:], true
 	}
 	if len(rest) >= 1 && strings.HasSuffix(rest[0], ".py") {

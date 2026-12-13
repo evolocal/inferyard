@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -69,18 +70,26 @@ func strataProvider() EngineCatalogProvider {
 }
 
 func mlxLMProvider() EngineCatalogProvider {
+	installCmd := "uv venv ~/.venvs/mlx-lm --python " + provisioning.DefaultManagedVenvPython +
+		" && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + provisioning.MLXLMVersion +
+		" mlx==" + provisioning.MLXRuntimeVersion +
+		" mlx-vlm==" + provisioning.MLXVLMVersion
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
 		ID: "mlx-lm", Name: "mlx-lm", Description: l10n.TR("core.engine_catalog.description.mlx_lm"),
 		ModelFormat: "directory", HomepageURL: "https://github.com/ml-explore/mlx-lm",
 		ReleasesURL: "https://pypi.org/project/mlx-lm/#history", SupportsWizard: true,
 		Releases: []EngineRelease{{
-			ID: "mlx-lm-0.32.2", Version: "0.32.2", Revision: "0.32.2", Distribution: "PyPI",
-			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://pypi.org/project/mlx-lm/0.32.2/",
+			ID: "mlx-lm-0.32.2", Version: provisioning.MLXLMVersion, Revision: provisioning.MLXLMVersion, Distribution: "PyPI",
+			Channel: ReleaseStable, Recommended: true, ReleaseURL: "https://pypi.org/project/mlx-lm/" + provisioning.MLXLMVersion + "/",
 			Builds: []EnginePlatformBuild{{
 				ID: "engine-mlx-lm-macos-arm64", Platform: "darwin/arm64", Variant: "Python venv", AcquireMode: EngineAcquireManagedVenv,
-				Artifacts:      []EngineArtifact{artifactFromCatalog("engine-mlx-lm", "engine", "mlx-lm", "0.32.2"), artifactFromCatalog("runtime-mlx", "runtime", "mlx", "0.32.4")},
-				ManagedSpec:    &EngineManagedVenvSpec{Python: "3.12", WheelURLs: []string{catalogEntryOrPanic("engine-mlx-lm").URL, catalogEntryOrPanic("runtime-mlx").URL}},
-				InstallCommand: "uv venv ~/.venvs/mlx-lm --python 3.12 && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==0.32.2 mlx==0.32.4",
+				Artifacts: []EngineArtifact{
+					artifactFromCatalog("engine-mlx-lm", "engine", "mlx-lm", provisioning.MLXLMVersion),
+					artifactFromCatalog("runtime-mlx", "runtime", "mlx", provisioning.MLXRuntimeVersion),
+					artifactFromCatalog("runtime-mlx-vlm", "runtime", "mlx-vlm", provisioning.MLXVLMVersion),
+				},
+				ManagedSpec:    &EngineManagedVenvSpec{Python: provisioning.DefaultManagedVenvPython, WheelURLs: provisioning.ManagedVenvInstallWheelURLs("mlx-lm")},
+				InstallCommand: installCmd,
 				Note:           l10n.TR("core.engine_catalog.note.python_venv_register"),
 			}},
 		}},

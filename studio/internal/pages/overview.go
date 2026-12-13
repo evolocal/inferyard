@@ -309,6 +309,7 @@ func (s *viewState) modelsPageView(c *ui.Context) {
 	host.Children(func() {
 		collapseReveal(c, "models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
 		s.renderActiveDownloadsCard(c, downloadsScopeModels)
+		s.renderActiveEngineInstallsBanner(c)
 		s.libraryModelsTab(c, isRemote, node, reg, pending)
 	})
 	s.assetDeleteDialog(c, pending)

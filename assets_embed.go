@@ -11,6 +11,7 @@ var ModelsFS embed.FS
 //go:embed schemas/*.schema.json
 var SchemasFS embed.FS
 
+//go:embed internal/embedded/data/engine_fit/mlx_backend.py
 //go:embed internal/embedded/data/engine_fit/mlx_server.py
 //go:embed internal/embedded/data/local_engine/mlx_server.py
 //go:embed internal/embedded/data/methods.json

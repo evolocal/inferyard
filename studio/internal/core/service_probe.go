@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
@@ -113,6 +114,53 @@ func extractEndpointReply(raw []byte) string {
 		}
 	}
 	return ""
+}
+
+type engineHealthProbeResult struct {
+	ready       bool
+	loadedModel string
+	fatalErr    string
+}
+
+func checkMLXVLMHealthContext(ctx context.Context, client *http.Client, endpoint string) engineHealthProbeResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localHealthEndpoint(endpoint)+"/health", nil)
+	if err != nil {
+		return engineHealthProbeResult{}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return engineHealthProbeResult{}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return engineHealthProbeResult{}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return engineHealthProbeResult{}
+	}
+	var payload struct {
+		LoadedModel       string          `json:"loaded_model"`
+		ModelReady        *bool           `json:"model_ready"`
+		PreloadInProgress *bool           `json:"preload_in_progress"`
+		PreloadFailures   json.RawMessage `json:"preload_failures"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return engineHealthProbeResult{}
+	}
+	if failure := formatPreloadFailures(payload.PreloadFailures); failure != "" {
+		return engineHealthProbeResult{fatalErr: failure}
+	}
+	modelReady := payload.ModelReady != nil && *payload.ModelReady
+	inProgress := payload.PreloadInProgress != nil && *payload.PreloadInProgress
+	return engineHealthProbeResult{ready: modelReady && !inProgress, loadedModel: strings.TrimSpace(payload.LoadedModel)}
+}
+
+func probeEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM bool) engineHealthProbeResult {
+	if useMLXVLM {
+		return checkMLXVLMHealthContext(ctx, client, endpoint)
+	}
+	return engineHealthProbeResult{ready: checkEngineHealthContext(ctx, client, endpoint, local, family)}
 }
 
 func checkEngineHealth(client *http.Client, endpoint string, local bool, family string) bool {
@@ -288,6 +336,15 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 	if inferyard.IsStrataServerFamily(plan.Family) {
 		cfgPath, _, _ := findConfigArg(plan.Argv[1:])
 		return polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath))
+	}
+	if plan.Family == "mlx-lm" {
+		expected := engines.ResolveMLXStandaloneServer(plan.ModelPath, plan.Argv[0], plan.WorkingDirectory)
+		if expected.NeedsVLM && !expected.HasVLM {
+			return false
+		}
+		if engines.MLXArgsUseVLMServer(plan.Argv[1:]) != (expected.Module == "mlx_vlm.server") {
+			return false
+		}
 	}
 	return true
 }

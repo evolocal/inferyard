@@ -2,9 +2,11 @@ package core
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/version"
 	"os"
 	"os/exec"
@@ -408,4 +410,70 @@ func isCUDAEngineEntry(entry registryEntry) bool {
 		}
 	}
 	return false
+}
+
+func packageVersionFromMap(pkgs map[string]string, pkgName string) string {
+	if len(pkgs) == 0 {
+		return ""
+	}
+	want := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(pkgName)), "_", "-")
+	for k, v := range pkgs {
+		norm := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "_", "-")
+		if norm == want {
+			if trimmed := strings.TrimSpace(v); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func readLocalMLXVLMVersion(entry registryEntry) string {
+	venvRoot := cmp.Or(
+		venvRootFromEntry(entry),
+		engines.VenvRootFromExecutable(entry.installation),
+	)
+	if venvRoot != "" {
+		if v := engines.VenvPackageVersion(venvRoot, "mlx-vlm"); v != "" {
+			return v
+		}
+	}
+	return DetectLocalEngineMLXVLMVersion(EngineAsset{Path: entry.path})
+}
+
+// DetectLocalEngineMLXVLMVersion returns the installed mlx-vlm version for a
+// local mlx-lm engine, checking EngineAsset.MLXVLMVersion first and falling
+// back to local venv inspection at entry.Path. Never call for remote engines.
+func DetectLocalEngineMLXVLMVersion(entry EngineAsset) string {
+	if v := strings.TrimSpace(entry.MLXVLMVersion); v != "" {
+		return v
+	}
+	venvRoot := cmp.Or(
+		venvRootFromExecutablePath(entry.Path),
+		engines.VenvRootFromExecutable(entry.Path),
+	)
+	if venvRoot == "" {
+		return ""
+	}
+	return engines.VenvPackageVersion(venvRoot, "mlx-vlm")
+}
+
+// EngineMLXVLMVersion returns the recorded mlx-vlm version on entry without
+// inspecting the local host filesystem.
+func EngineMLXVLMVersion(entry EngineAsset) string {
+	return strings.TrimSpace(entry.MLXVLMVersion)
+}
+
+// EngineHasMLXVLM reports whether eng has mlx-vlm >= MinMLXVLMVersion recorded.
+func EngineHasMLXVLM(eng EngineAsset) bool {
+	return engines.MLXVLMVersionSatisfied(EngineMLXVLMVersion(eng))
+}
+
+// EngineNeedsMLXVLMRepair reports whether eng is an mlx-lm installation missing
+// a compatible mlx-vlm (>= MinMLXVLMVersion) package.
+func EngineNeedsMLXVLMRepair(entry EngineAsset) bool {
+	if !strings.EqualFold(strings.TrimSpace(entry.Family), "mlx-lm") {
+		return false
+	}
+	return !EngineHasMLXVLM(entry)
 }

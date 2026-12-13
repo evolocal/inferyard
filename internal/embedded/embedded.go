@@ -14,6 +14,7 @@ import (
 
 const (
 	dataPrefix       = "internal/embedded/data"
+	mlxBackendRel    = "engine_fit/mlx_backend.py"
 	mlxDiagnosticRel = "engine_fit/mlx_server.py"
 	mlxFormalRel     = "local_engine/mlx_server.py"
 )
@@ -31,11 +32,13 @@ func ToolVersion() string {
 	return strings.TrimPrefix(strings.TrimSpace(rootassets.StudioVersionRaw), "v")
 }
 
-// MLXMaterialized describes the extracted dual MLX adapter script layout on disk.
+// MLXMaterialized describes the extracted MLX adapter script layout on disk.
 type MLXMaterialized struct {
 	RootDir          string
+	BackendPath      string
 	DiagnosticPath   string
 	FormalPath       string
+	BackendSHA256    string
 	DiagnosticSHA256 string
 	FormalSHA256     string
 	BundleSHA256     string
@@ -69,24 +72,33 @@ func MLXScriptBytes() (diagnostic, formal []byte, err error) {
 	return diagnostic, formal, nil
 }
 
-// MaterializeMLX atomically writes both MLX scripts under a content-addressed directory
-// preserving the relative layout required by local_engine/mlx_server.py.
+// MaterializeMLX atomically writes all MLX scripts under a content-addressed directory
+// preserving the relative layout required by local_engine/mlx_server.py and engine_fit/mlx_server.py.
 func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	if strings.TrimSpace(stateDir) == "" {
 		return MLXMaterialized{}, fmt.Errorf("state directory is required")
+	}
+	backendBytes, err := fs.ReadFile(DataFS(), mlxBackendRel)
+	if err != nil {
+		return MLXMaterialized{}, fmt.Errorf("read embedded mlx backend script: %w", err)
 	}
 	diagBytes, formalBytes, err := MLXScriptBytes()
 	if err != nil {
 		return MLXMaterialized{}, err
 	}
+	backendSum := sha256Hex(backendBytes)
 	diagSum := sha256Hex(diagBytes)
 	formalSum := sha256Hex(formalBytes)
-	bundleSum := sha256Hex([]byte(diagSum + ":" + formalSum))
+	bundleSum := sha256Hex([]byte(backendSum + ":" + diagSum + ":" + formalSum))
 
 	rootDir := filepath.Join(stateDir, "runtime-scripts", "mlx", bundleSum)
+	backendPath := filepath.Join(rootDir, "engine_fit", "mlx_backend.py")
 	diagPath := filepath.Join(rootDir, "engine_fit", "mlx_server.py")
 	formalPath := filepath.Join(rootDir, "local_engine", "mlx_server.py")
 
+	if err := writeFileIfChanged(backendPath, backendBytes); err != nil {
+		return MLXMaterialized{}, err
+	}
 	if err := writeFileIfChanged(diagPath, diagBytes); err != nil {
 		return MLXMaterialized{}, err
 	}
@@ -95,8 +107,10 @@ func MaterializeMLX(stateDir string) (MLXMaterialized, error) {
 	}
 	return MLXMaterialized{
 		RootDir:          rootDir,
+		BackendPath:      backendPath,
 		DiagnosticPath:   diagPath,
 		FormalPath:       formalPath,
+		BackendSHA256:    backendSum,
 		DiagnosticSHA256: diagSum,
 		FormalSHA256:     formalSum,
 		BundleSHA256:     bundleSum,
