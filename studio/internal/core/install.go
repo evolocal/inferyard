@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
@@ -145,22 +146,6 @@ func dedupExistingFiles(prechecked, candidates []string, returnAbs bool) []strin
 	return out
 }
 
-func miseShimsDirs() []string {
-	if dataDir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dataDir != "" {
-		return []string{filepath.Join(dataDir, "shims")}
-	}
-	var dirs []string
-	if runtime.GOOS == "windows" {
-		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
-			dirs = append(dirs, filepath.Join(localAppData, "mise", "shims"))
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
-	}
-	return dirs
-}
-
 func uvCandidatePaths(toolsDir string) []string {
 	var cands []string
 	if p, err := installLookPath(uvBinaryName()); err == nil {
@@ -175,7 +160,7 @@ func uvCandidatePaths(toolsDir string) []string {
 	for _, dir := range extraBinDirs() {
 		cands = append(cands, filepath.Join(dir, uvBinaryName()))
 	}
-	for _, dir := range miseShimsDirs() {
+	for _, dir := range provisioning.MiseShimsDirs() {
 		cands = append(cands, filepath.Join(dir, uvBinaryName()))
 	}
 	return dedupExistingFiles(nil, cands, false)
@@ -223,4 +208,15 @@ func findCompatibleUV(ctx context.Context, toolsDir string) (string, bool) {
 		sawIncompatible = true
 	}
 	return "", sawIncompatible
+}
+
+func findWorkingUV(ctx context.Context, toolsDir string) (string, bool) {
+	sawBroken := false
+	for _, cand := range uvCandidatePaths(toolsDir) {
+		if _, ok := probeUVVersion(ctx, cand); ok {
+			return cand, sawBroken
+		}
+		sawBroken = true
+	}
+	return "", sawBroken
 }

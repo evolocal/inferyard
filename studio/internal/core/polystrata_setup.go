@@ -295,11 +295,20 @@ func (s *Service) findOrDownloadPolystrataUV(ctx context.Context, toolsDir strin
 	}
 	uvPath, sawIncompatible := managedEngineFindUV(ctx, toolsDir)
 	s.execWG.Done()
-	if uvPath != "" || !allowDownload || toolsDir == "" || ctx.Err() != nil {
+	if uvPath != "" {
 		return uvPath, sawIncompatible
 	}
-	if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
-		return dlUV, sawIncompatible
+	if allowDownload && toolsDir != "" && ctx.Err() == nil {
+		if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
+			return dlUV, sawIncompatible
+		}
+	}
+	if sawIncompatible && ctx.Err() == nil && s.beginExec() {
+		fallbackUV, sawBroken := findWorkingUV(ctx, toolsDir)
+		s.execWG.Done()
+		if fallbackUV != "" {
+			return fallbackUV, sawBroken
+		}
 	}
 	return "", sawIncompatible
 }

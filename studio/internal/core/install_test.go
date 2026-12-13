@@ -141,10 +141,19 @@ func TestStripInstallColorEnv(t *testing.T) {
 func TestFindCompatibleUVMiseShimsAndBrokenShimFallback(t *testing.T) {
 	stubInstall(t)
 	home := os.Getenv("HOME")
+	customMiseDir := t.TempDir()
+	toolsDir := t.TempDir()
 	miseUV := filepath.Join(home, ".local", "share", "mise", "shims", uvBinaryName())
 	mustWriteFile(t, miseUV, []byte("mise-uv"), 0o755)
 	installLookPath = func(string) (string, error) { return "", errors.New("not found") }
-	installStat = os.Stat
+	installStat = func(p string) (os.FileInfo, error) {
+		for _, root := range []string{home, customMiseDir, toolsDir} {
+			if withinCanonicalDir(root, p) {
+				return os.Stat(p)
+			}
+		}
+		return nil, os.ErrNotExist
+	}
 	installCommandOutput = func(_ context.Context, path string, args ...string) ([]byte, error) {
 		if path == miseUV && len(args) == 1 && args[0] == "--version" {
 			return []byte("uv " + uvRelease + "\n"), nil
@@ -161,11 +170,9 @@ func TestFindCompatibleUVMiseShimsAndBrokenShimFallback(t *testing.T) {
 	}
 
 	// Custom MISE_DATA_DIR takes precedence over default ~/.local/share/mise/shims.
-	customMiseDir := t.TempDir()
 	t.Setenv("MISE_DATA_DIR", customMiseDir)
 	brokenShim := filepath.Join(customMiseDir, "shims", uvBinaryName())
 	mustWriteFile(t, brokenShim, []byte("broken-shim"), 0o755)
-	toolsDir := t.TempDir()
 	toolsUV := filepath.Join(toolsDir, uvBinaryName())
 	mustWriteFile(t, toolsUV, []byte("tools-uv"), 0o755)
 	installCommandOutput = func(_ context.Context, path string, _ ...string) ([]byte, error) {
@@ -284,6 +291,49 @@ func TestPolystrataSetupUVBootstrapAutoDownloadAndOfflineFallback(t *testing.T) 
 		waitDownloadState(t, s, func(d DownloadTask) bool { return d.TaskId == task.TaskId && d.State == "failed" })
 		if dlCalls != 0 {
 			t.Fatalf("mocked preparePolystrata must not trigger uv download, got %d calls", dlCalls)
+		}
+	})
+
+	t.Run("keeps older working local uv when standalone download fails", func(t *testing.T) {
+		stubInstall(t)
+		s, _, _, _ := newPolystrataTestEnv(t)
+		home := os.Getenv("HOME")
+		oldLocalUV := filepath.Join(home, ".local", "bin", uvBinaryName())
+		mustWriteFile(t, oldLocalUV, []byte("old-uv"), 0o755)
+		installLookPath = func(string) (string, error) { return "", errors.New("not found") }
+		installStat = func(p string) (os.FileInfo, error) {
+			if p == oldLocalUV {
+				return os.Stat(p)
+			}
+			return nil, os.ErrNotExist
+		}
+		installCommandOutput = func(_ context.Context, path string, args ...string) ([]byte, error) {
+			if path == oldLocalUV && len(args) == 1 && args[0] == "--version" {
+				return []byte("uv 0.13.5\n"), nil
+			}
+			return nil, errors.New("unexpected command")
+		}
+		var dlCalls int
+		managedEngineFindUV = findCompatibleUV
+		managedEngineDownloadUV = func(context.Context, string) (string, *ApiError) {
+			dlCalls++
+			return "", Err("download_failed")
+		}
+
+		wantDir := filepath.Dir(oldLocalUV)
+		if got := s.polystrataUVDir(context.Background(), true); got != wantDir || dlCalls != 1 {
+			t.Fatalf("polystrataUVDir(allowDownload=true) = %q (dlCalls=%d), want %q (1)", got, dlCalls, wantDir)
+		}
+		if got := s.polystrataUVDir(context.Background(), false); got != wantDir {
+			t.Fatalf("polystrataUVDir(allowDownload=false) = %q, want %q", got, wantDir)
+		}
+
+		// Broken uv must not be returned by fallback.
+		installCommandOutput = func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("mise: no uv configured"), errors.New("exit status 1")
+		}
+		if got := s.polystrataUVDir(context.Background(), false); got != "" {
+			t.Fatalf("polystrataUVDir(broken uv) = %q, want empty", got)
 		}
 	})
 }
