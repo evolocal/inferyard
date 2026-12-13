@@ -221,8 +221,7 @@ func (s *viewState) resolveRemoteEngineDownloadRequest(node core.NodeSnapshot, p
 		}
 		return req, plan.RepairEngine.Name, nil
 	}
-	engReq, updateEngineName, _ := remoteEngineRequestForTarget(node, plan.Family, plan.Release, plan.Build, false, "")
-	return engReq, updateEngineName, nil
+	return remoteEngineRequest(node, plan.Family, plan.Release, plan.Build), "", nil
 }
 
 func (s *viewState) recordRemoteBundleStart(res remoteBundleStartResult) {

@@ -194,3 +194,92 @@ func TestProbeManagedLifecycleFailsFastOnMLXVLMPreloadFailures(t *testing.T) {
 		t.Fatalf("expected EventServiceExited to be emitted on preload failure")
 	}
 }
+
+func TestWatchAdoptedServiceTerminatesProcessOnPreloadFailure(t *testing.T) {
+	portFail, closeFail := startLocalTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "healthy", "model_ready": false, "preload_in_progress": false,
+			"preload_failures": []string{"Model architecture qwen4_moe failed to load"},
+		})
+	}))
+	defer closeFail()
+
+	stateDir := t.TempDir()
+	exitedCh := make(chan remote.ControlV2Frame, 4)
+	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir})
+	mgr := newServiceManager(stateDir, receipts, func(f remote.ControlV2Frame) {
+		if f.Event == remote.EventServiceExited {
+			exitedCh <- f
+		}
+	})
+	defer mgr.Close()
+
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), sleepHelperEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep helper: %v", err)
+	}
+	reaped := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(reaped)
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-reaped:
+		default:
+			_ = cmd.Process.Kill()
+			<-reaped
+		}
+	})
+
+	pid := int64(cmd.Process.Pid)
+	ticks, err := proctree.StartTicks(pid)
+	if err != nil {
+		t.Fatalf("StartTicks: %v", err)
+	}
+
+	const serviceID = "svc-adopted-vlm-fail"
+	svcDir := filepath.Join(stateDir, servicesDirName, serviceID)
+	if err := os.MkdirAll(svcDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	initial := ServiceRecord{
+		ServiceID: serviceID, Status: "starting", State: "starting",
+		PID: pid, StartTicks: ticks, Port: portFail, Family: "mlx-lm",
+		StartedAt: time.Now().UTC().Format(time.RFC3339), ReadyTimeout: 10,
+	}
+	if err := writeAtomicPrivateJSON(filepath.Join(svcDir, receiptFileName), initial); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	_ = mgr.List()
+
+	select {
+	case <-reaped:
+	case <-time.After(4 * time.Second):
+		t.Fatalf("adopted helper process was not terminated on preload failure")
+	}
+	select {
+	case <-exitedCh:
+	case <-time.After(4 * time.Second):
+		t.Fatalf("expected EventServiceExited for adopted service on preload failure")
+	}
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("adopted preload failure did not fail fast: elapsed=%v", elapsed)
+	}
+	if receipts.isLiveIdentity(pid, ticks) {
+		t.Fatalf("adopted helper process %d is still live after preload failure", pid)
+	}
+	_, rec, err := receipts.readServiceReceipt(serviceID)
+	if err != nil {
+		t.Fatalf("readServiceReceipt: %v", err)
+	}
+	if rec.Status != "exited" || !rec.Crashed ||
+		!strings.Contains(rec.Error, "model_preload_failed") ||
+		!strings.Contains(rec.Error, "qwen4_moe failed to load") {
+		t.Fatalf("unexpected adopted failed service record: %+v", rec)
+	}
+}

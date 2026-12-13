@@ -241,15 +241,17 @@ func remoteCustomModelDownloadIntent(node core.NodeSnapshot, req core.NodeDownlo
 		intent.RemoteReq, intent.IsCustom, intent.OnRemoteStarted = req, true, onStarted
 		return intent
 	}
-	format := cmp.Or(strings.TrimSpace(req.Format), "directory")
+	inferredFormat, inferredTitle := inferCustomModelFormatAndTitleFromURL(req.SourceURL, strings.TrimSpace(req.Title))
+	format := cmp.Or(strings.TrimSpace(req.Format), inferredFormat, "directory")
+	title := cmp.Or(strings.TrimSpace(req.Title), inferredTitle, remoteModelURLTitle(req.SourceURL))
 	quantFormat := ""
-	if format == "directory" && strings.Contains(strings.ToLower(req.SourceURL+" "+req.Title), "mlx") {
+	if format == "directory" && strings.Contains(strings.ToLower(req.SourceURL+" "+title), "mlx") {
 		quantFormat = "mlx"
 	}
 	return modelDownloadIntent{
 		Remote:          true,
 		Node:            node,
-		Title:           cmp.Or(strings.TrimSpace(req.Title), remoteModelURLTitle(req.SourceURL)),
+		Title:           title,
 		Format:          format,
 		QuantFormat:     quantFormat,
 		SourceURL:       req.SourceURL,

@@ -18,7 +18,24 @@ type catalogEngineCandidate struct {
 	asset   core.EngineAsset
 }
 
-func modelAssetForDownloadIntent(intent modelDownloadIntent) (core.ModelAsset, bool, string) {
+type downloadModelSpec struct {
+	model       core.ModelAsset
+	title       string
+	qwen4Dir    bool
+	needsMLXVLM bool
+}
+
+func inferDirectoryQuantFormat(format, quantFormat, pref, hay string) string {
+	if format != "directory" || quantFormat != "" {
+		return quantFormat
+	}
+	if strings.EqualFold(pref, "mlx-lm") || strings.Contains(strings.ToLower(hay), "mlx") {
+		return "mlx"
+	}
+	return ""
+}
+
+func modelAssetForDownloadIntent(intent modelDownloadIntent) downloadModelSpec {
 	format := strings.TrimSpace(intent.Format)
 	if format == "" {
 		inferred, _ := inferCustomModelFormatAndTitle(intent.SourceURL, nil)
@@ -30,13 +47,13 @@ func modelAssetForDownloadIntent(intent modelDownloadIntent) (core.ModelAsset, b
 		format = "strata_pack"
 		packFamily = cmp.Or(packFamily, inferyard.PolystrataFamily)
 	}
-	quantFormat := strings.TrimSpace(intent.QuantFormat)
-	if format == "directory" && quantFormat == "" {
-		hay := strings.ToLower(intent.ModelID + " " + title + " " + intent.SourceURL + " " + intent.PreferredEngine)
-		if intent.PreferredEngine == "mlx-lm" || strings.Contains(hay, "mlx") {
-			quantFormat = "mlx"
-		}
-	}
+	pref := strings.TrimSpace(intent.PreferredEngine)
+	quantFormat := inferDirectoryQuantFormat(
+		format,
+		strings.TrimSpace(intent.QuantFormat),
+		pref,
+		intent.ModelID+" "+title+" "+intent.SourceURL+" "+pref,
+	)
 	model := core.ModelAsset{
 		Name:         strings.Join(nonEmptyStrings(intent.ModelID, title, intent.SourceURL), " "),
 		Format:       format,
@@ -46,10 +63,15 @@ func modelAssetForDownloadIntent(intent modelDownloadIntent) (core.ModelAsset, b
 		SourceURL:    strings.TrimSpace(intent.SourceURL),
 		Available:    true,
 	}
-	needsMLXVLM := format == "directory" &&
-		engines.ModelNeedsMLXVLMByMeta(intent.ModelID, title+" "+intent.SourceURL, intent.Architecture) &&
-		(intent.PreferredEngine == "" || intent.PreferredEngine == "mlx-lm" || quantFormat == "mlx")
-	return model, needsMLXVLM, title
+	qwen4Dir := format == "directory" &&
+		engines.ModelNeedsMLXVLMByMeta(intent.ModelID, title+" "+intent.SourceURL, intent.Architecture)
+	targetsMLX := strings.EqualFold(pref, "mlx-lm") || strings.EqualFold(quantFormat, "mlx")
+	return downloadModelSpec{
+		model:       model,
+		title:       title,
+		qwen4Dir:    qwen4Dir,
+		needsMLXVLM: qwen4Dir && targetsMLX,
+	}
 }
 
 func (s *viewState) targetMachineEngines(remote bool, node core.NodeSnapshot) (
@@ -116,60 +138,91 @@ func (s *viewState) modelNinferBuildIDForTarget(remote bool, node core.NodeSnaps
 	return ""
 }
 
+func filterEnginesForDownloadModel(list []core.EngineAsset, qwen4Dir bool) []core.EngineAsset {
+	if !qwen4Dir {
+		return list
+	}
+	out := make([]core.EngineAsset, 0, len(list))
+	for _, eng := range list {
+		if strings.EqualFold(strings.TrimSpace(eng.Family), "mlx-lm") && !core.EngineHasMLXVLM(eng) {
+			continue
+		}
+		out = append(out, eng)
+	}
+	return out
+}
+
+func (s *viewState) hasCompatibleInstalledOrPendingEngine(
+	intent modelDownloadIntent,
+	spec downloadModelSpec,
+	ready, pending []core.EngineAsset,
+	families []core.EngineFamilyCatalog,
+) bool {
+	if spec.needsMLXVLM {
+		return hasReadyMLXVLM(ready) || hasReadyMLXVLM(pending) || s.hasInFlightCompatibleEngine(intent, spec.model, true, families)
+	}
+	readyAvail := filterEnginesForDownloadModel(ready, spec.qwen4Dir)
+	if len(core.RankedModelEngines(spec.model, readyAvail, core.ModelEvidenceSummary{})) > 0 {
+		return true
+	}
+	for _, eng := range filterEnginesForDownloadModel(pending, spec.qwen4Dir) {
+		if core.CompatibleStandaloneEngine(spec.model, eng) {
+			return true
+		}
+	}
+	return s.hasInFlightCompatibleEngine(intent, spec.model, false, families)
+}
+
+func canAttemptMLXVLMRepair(spec downloadModelSpec, intent modelDownloadIntent) bool {
+	return spec.needsMLXVLM || (spec.qwen4Dir && strings.TrimSpace(intent.PreferredEngine) == "")
+}
+
+func candNeedsMLXVLM(spec downloadModelSpec, cand *catalogEngineCandidate) bool {
+	return spec.needsMLXVLM || (spec.qwen4Dir && cand != nil && cand.family.ID == "mlx-lm")
+}
+
 func (s *viewState) resolveModelDownloadPlan(intent modelDownloadIntent) modelDownloadPlan {
-	model, needsMLXVLM, title := modelAssetForDownloadIntent(intent)
+	spec := modelAssetForDownloadIntent(intent)
 	platform, ready, pending, families, preferCUDA := s.targetMachineEngines(intent.Remote, intent.Node)
 
-	if needsMLXVLM {
-		if hasReadyMLXVLM(ready) || hasReadyMLXVLM(pending) || s.hasInFlightCompatibleEngine(intent, model, true, families) {
-			return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: title, NeedsMLXVLM: true}
-		}
+	if s.hasCompatibleInstalledOrPendingEngine(intent, spec, ready, pending, families) {
+		return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: spec.title, NeedsMLXVLM: spec.needsMLXVLM}
+	}
+	if canAttemptMLXVLMRepair(spec, intent) {
 		if eng, ok := s.findRepairableMLXLMIn(intent.Remote, ready, pending); ok {
 			return modelDownloadPlan{
 				Kind:           modelDownloadRepairMLXVLM,
-				ModelTitle:     title,
+				ModelTitle:     spec.title,
 				EngineLabel:    "mlx-vlm " + engines.MinMLXVLMVersion,
 				RepairEngine:   eng,
 				NeedsMLXVLM:    true,
 				AllowModelOnly: true,
 			}
 		}
-	} else {
-		if len(core.RankedModelEngines(model, ready, core.ModelEvidenceSummary{})) > 0 {
-			return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: title}
-		}
-		for _, eng := range pending {
-			if core.CompatibleStandaloneEngine(model, eng) {
-				return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: title}
-			}
-		}
-		if s.hasInFlightCompatibleEngine(intent, model, false, families) {
-			return modelDownloadPlan{Kind: modelDownloadProceedDirect, ModelTitle: title}
-		}
 	}
 
-	autoCand, manualCand := s.pickCompatibleCatalogEngine(intent, model, needsMLXVLM, platform, families, preferCUDA)
+	autoCand, manualCand := s.pickCompatibleCatalogEngine(intent, spec.model, spec.needsMLXVLM, platform, families, preferCUDA)
 	if autoCand != nil {
 		return modelDownloadPlan{
 			Kind:           modelDownloadInstallEngine,
-			ModelTitle:     title,
+			ModelTitle:     spec.title,
 			EngineLabel:    formatCatalogEngineLabel(autoCand.family, autoCand.release, autoCand.build),
 			Family:         autoCand.family,
 			Release:        autoCand.release,
 			Build:          autoCand.build,
-			NeedsMLXVLM:    needsMLXVLM,
+			NeedsMLXVLM:    candNeedsMLXVLM(spec, autoCand),
 			AllowModelOnly: !intent.IsPolystrataPack,
 		}
 	}
-	engineLabel := fallbackManualEngineLabel(intent, model, needsMLXVLM)
+	engineLabel := fallbackManualEngineLabel(intent, spec.model, spec.needsMLXVLM)
 	if manualCand != nil {
 		engineLabel = formatCatalogEngineLabel(manualCand.family, manualCand.release, manualCand.build)
 	}
 	return modelDownloadPlan{
 		Kind:           modelDownloadManualEngine,
-		ModelTitle:     title,
+		ModelTitle:     spec.title,
 		EngineLabel:    engineLabel,
-		NeedsMLXVLM:    needsMLXVLM,
+		NeedsMLXVLM:    candNeedsMLXVLM(spec, manualCand),
 		AllowModelOnly: !intent.IsPolystrataPack,
 	}
 }

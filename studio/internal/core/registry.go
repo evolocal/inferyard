@@ -332,7 +332,7 @@ func resolvePublicEngineBackend(e registryEntry, eng EngineAsset) string {
 func (e registryEntry) publicEngine() EngineAsset {
 	eng := e.engine
 	eng.Path = e.path
-	if eng.Family == "mlx-lm" && strings.TrimSpace(eng.MLXVLMVersion) == "" {
+	if strings.EqualFold(strings.TrimSpace(cmp.Or(eng.Family, e.family)), "mlx-lm") && strings.TrimSpace(eng.MLXVLMVersion) == "" {
 		eng.MLXVLMVersion = readLocalMLXVLMVersion(e)
 	}
 	if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {

@@ -195,9 +195,9 @@ func (ec *engineUpdateEvalContext) populateFamilySpecificBaseline(cand *engineEv
 		if cand.hasEntry {
 			var vlmVer string
 			if ec.input.remoteNode {
-				vlmVer = strings.TrimSpace(cand.entry.engine.MLXVLMVersion)
+				vlmVer = EngineMLXVLMVersion(cand.entry.engine)
 			} else {
-				vlmVer = EngineMLXVLMVersion(cand.entry.publicEngine())
+				vlmVer = DetectLocalEngineMLXVLMVersion(cand.entry.publicEngine())
 			}
 			if !engines.MLXVLMVersionSatisfied(vlmVer) {
 				info.MissingComponents = []string{"mlx-vlm"}

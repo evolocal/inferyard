@@ -3,6 +3,7 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -247,3 +248,148 @@ func TestModelDownloadConfirmQwen4OldLlamaInFlightRepairAndPartialFailure(t *tes
 	requireTexts(t, tt, want)
 }
 
+func TestModelDownloadConfirmRemoteNormalInstallDoesNotReplaceOlderEngine(t *testing.T) {
+	s := remoteFormTestState("models", true)
+	node := &s.nodes.snapshots[0]
+	node.Record.Platform = "darwin/arm64"
+	node.Record.DisplayName = "Mac Studio"
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Engines: []inferyard.ScannedEngine{{
+			Path:        "/Users/mac/.inferyard/node/workspace/engines/llama-cpp-b8000/llama-server",
+			Family:      "llama-cpp",
+			Version:     "b8000",
+			InstallMode: "binary",
+			Managed:     ptr(true),
+			Deletable:   ptr(true),
+		}},
+	}
+	updates := makeUpdatesChan(s)
+
+	var started []core.NodeDownloadStartRequest
+	s.nodes.startDownloadFn = func(_ context.Context, _ string, req core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError) {
+		started = append(started, req)
+		return core.RemoteDownloadTask{TaskID: "mac-dl-" + req.Kind, Kind: req.Kind, Title: req.Title, State: "queued"}, nil
+	}
+
+	s.modelsTab = modelsTabDownloadable
+	s.nodes.remoteCustomURL = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M.gguf"
+	tt := renderThemed(s.view, 1280, 1400)
+	click(t, tt, l10n.TRf("nodes.lib.custom_url_fold", "node", "Mac Studio"))
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, l10n.TRf("nodes.lib.custom_url_submit", "node", "Mac Studio"))
+	tt.Frame()
+	settleMotion(tt)
+	if s.pendingModelDownload == nil || s.pendingModelDownload.plan.Kind != modelDownloadInstallEngine {
+		t.Fatalf("expected install-engine confirm for remote Qwen4 GGUF, got %+v", s.pendingModelDownload)
+	}
+	click(t, tt, l10n.TR("downloads.confirm.action.install_and_download"))
+	drainWindowBusy(t, s, updates)
+	if len(started) != 2 || started[0].Kind != "engine" || started[0].Family != "llama-cpp" || started[1].Kind != "model" {
+		t.Fatalf("expected llama-cpp engine + model downloads, got %+v", started)
+	}
+	if started[0].Upgrade || started[0].ReplacePath != "" {
+		t.Fatalf("normal remote engine install must not set Upgrade or ReplacePath: %+v", started[0])
+	}
+	if len(s.nodes.engineUpdateTargets[node.Record.NodeID]) != 0 {
+		t.Fatalf("normal remote engine install must not record engineUpdateTargets: %+v", s.nodes.engineUpdateTargets)
+	}
+}
+
+func TestModelDownloadConfirmRemoteMLXVLMNeverReadsLocalHostFS(t *testing.T) {
+	localInst, _ := setupLocalMLXLMVenv(t, filepath.Join(t.TempDir(), "mlx-lm-managed"), "0.8.4")
+	s := remoteFormTestState("models", true)
+	node := &s.nodes.snapshots[0]
+	node.Record.Platform = "darwin/arm64"
+	node.Record.DisplayName = "Remote Mac"
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Engines: []inferyard.ScannedEngine{{
+			Path:        localInst,
+			Family:      "mlx-lm",
+			Version:     "0.32.2",
+			InstallMode: "managed_venv",
+			Managed:     ptr(true),
+			Deletable:   ptr(true),
+			Packages:    map[string]string{"mlx-lm": "0.32.2"},
+		}},
+	}
+	if proj := core.ProjectNodeRegistry(*node); len(proj.Engines) != 1 || core.EngineMLXVLMVersion(proj.Engines[0]) != "" {
+		t.Fatalf("remote mlx-lm engine must not inherit local host mlx-vlm: %+v", proj.Engines)
+	}
+
+	qwen4MLX, ok := core.CatalogEntryByID("model-qwen4-35b-a3b-mlx-4bit")
+	if !ok {
+		t.Fatal("missing catalog entry model-qwen4-35b-a3b-mlx-4bit")
+	}
+	plan := s.resolveModelDownloadPlan(remoteCatalogEntryDownloadIntent(*node, qwen4MLX, core.DownloadSourceHuggingFace))
+	if plan.Kind != modelDownloadRepairMLXVLM || plan.RepairEngine.Path != localInst {
+		t.Fatalf("remote mlx-lm missing mlx-vlm must still require repair despite matching local path, got %+v", plan)
+	}
+}
+
+func TestModelDownloadConfirmPlainQwen4DirectoryOnLinuxCUDAUsesVLLM(t *testing.T) {
+	const plainQwen4URL = "https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/main"
+	s := remoteFormTestState("models", true)
+	node := &s.nodes.snapshots[0]
+	node.Record.Platform = "linux/amd64"
+	node.Record.DisplayName = "Linux GPU"
+	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"platform":"Linux","architecture":"amd64","memory_total_bytes":68719476736,"gpu":{"devices":[{"vendor":"NVIDIA","name":"NVIDIA GeForce RTX 4090","compute_capability":"8.9","memory_total_bytes":25769803776}]}}}`)
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Engines: []inferyard.ScannedEngine{{
+			Path:        "/home/user/.inferyard/node/workspace/engines/vllm-0.31.0/installation.json",
+			Family:      "vllm",
+			Version:     "0.31.0",
+			Backend:     "cuda",
+			InstallMode: "managed_venv",
+			Managed:     ptr(true),
+			Deletable:   ptr(true),
+		}},
+	}
+	updates := makeUpdatesChan(s)
+
+	var started []core.NodeDownloadStartRequest
+	s.nodes.startDownloadFn = func(_ context.Context, _ string, req core.NodeDownloadStartRequest) (core.RemoteDownloadTask, *core.ApiError) {
+		started = append(started, req)
+		return core.RemoteDownloadTask{TaskID: "lin-dl-" + req.Kind, Kind: req.Kind, Title: req.Title, State: "queued"}, nil
+	}
+
+	// 1. Linux CUDA with vLLM installed -> satisfied directly without dialog or mlx-lm prompt.
+	req, ok := remoteCustomModelRequest(plainQwen4URL, core.DownloadSourceHuggingFace)
+	if !ok {
+		t.Fatal("expected valid remoteCustomModelRequest for plain Qwen4 URL")
+	}
+	s.requestModelDownload(remoteCustomModelDownloadIntent(*node, req, nil))
+	if s.pendingModelDownload != nil {
+		t.Fatalf("Linux CUDA with vLLM must proceed directly for plain Qwen4 dir, got confirm %+v", s.pendingModelDownload)
+	}
+	drainWindowBusy(t, s, updates)
+	if len(started) != 1 || started[0].Kind != "model" || started[0].SourceURL != plainQwen4URL {
+		t.Fatalf("expected direct model download only, got %+v", started)
+	}
+
+	// 2. Linux CUDA without vLLM -> offers vLLM install (NOT manual mlx-lm).
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{}
+	planMissing := s.resolveModelDownloadPlan(remoteCustomModelDownloadIntent(*node, req, nil))
+	if planMissing.Kind != modelDownloadInstallEngine || planMissing.Family.ID != "vllm" || planMissing.NeedsMLXVLM {
+		t.Fatalf("Linux CUDA without vLLM must offer vllm install for plain Qwen4 dir, got %+v", planMissing)
+	}
+
+	// 3. Explicit MLX custom URL on macOS with old mlx-lm -> still requires mlx-vlm repair.
+	mac := *node
+	mac.Record.Platform = "darwin/arm64"
+	mac.AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Engines: []inferyard.ScannedEngine{{
+			Path: "/Users/mac/engines/mlx-lm-0.32.2/installation.json", Family: "mlx-lm",
+			Version: "0.32.2", InstallMode: "managed_venv", Managed: ptr(true), Deletable: ptr(true),
+			Packages: map[string]string{"mlx-lm": "0.32.2"},
+		}},
+	}
+	mlxReq, ok := remoteCustomModelRequest("https://huggingface.co/unsloth/Qwen4-35B-A3B-MLX-4bit", core.DownloadSourceHuggingFace)
+	if !ok {
+		t.Fatal("expected valid remoteCustomModelRequest for MLX URL")
+	}
+	planMLX := s.resolveModelDownloadPlan(remoteCustomModelDownloadIntent(mac, mlxReq, nil))
+	if planMLX.Kind != modelDownloadRepairMLXVLM || !planMLX.NeedsMLXVLM {
+		t.Fatalf("explicit Qwen4 MLX URL on macOS must still trigger mlx-vlm repair, got %+v", planMLX)
+	}
+}

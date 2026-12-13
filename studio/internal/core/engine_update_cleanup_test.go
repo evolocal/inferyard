@@ -309,6 +309,13 @@ func TestEngineNeedsMLXVLMRepairAndLocalRepairExecution(t *testing.T) {
 	if got := regAfter.Engines[0].MLXVLMVersion; got != "0.8.4" || EngineNeedsMLXVLMRepair(regAfter.Engines[0]) {
 		t.Fatalf("expected mlx-vlm 0.8.4 populated after repair, got %+v", regAfter.Engines[0])
 	}
+	bareSamePath := EngineAsset{Family: "mlx-lm", Path: mlxInst}
+	if got := EngineMLXVLMVersion(bareSamePath); got != "" {
+		t.Fatalf("EngineMLXVLMVersion must not probe local host FS, got %q", got)
+	}
+	if got := DetectLocalEngineMLXVLMVersion(bareSamePath); got != "0.8.4" {
+		t.Fatalf("DetectLocalEngineMLXVLMVersion = %q, want 0.8.4", got)
+	}
 	if _, err := svc.RepairMLXVLM(eng.Name); err == nil || err.Code != "engine_up_to_date" {
 		t.Fatalf("expected engine_up_to_date after repair, got %+v", err)
 	}

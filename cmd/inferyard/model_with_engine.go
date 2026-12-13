@@ -13,6 +13,8 @@ import (
 	"inferyard/internal/catalog"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
+
+	"github.com/mattn/go-isatty"
 )
 
 type modelAcquireHardware struct {
@@ -47,9 +49,16 @@ func defaultModelAcquireHardware(diskPath string) modelAcquireHardware {
 	}
 }
 
+func isTerminalFile(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	fd := f.Fd()
+	return isatty.IsTerminal(fd) || isatty.IsCygwinTerminal(fd)
+}
+
 func defaultModelAcquireIsTTY() bool {
-	info, err := os.Stdin.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return isTerminalFile(os.Stdin)
 }
 
 func acquireAndAttachEngine(ctx context.Context, opts provisioning.ModelAcquireOptions, engInfo map[string]any) (map[string]any, error) {
@@ -64,6 +73,9 @@ func acquireAndAttachEngine(ctx context.Context, opts provisioning.ModelAcquireO
 func acquireModelWithEngine(
 	ctx context.Context, opts provisioning.ModelAcquireOptions, engineOut string, yes, progress bool,
 ) (map[string]any, error) {
+	if err := provisioning.PreflightModelAcquire(opts); err != nil {
+		return nil, err
+	}
 	hw := modelAcquireDetectHardware(opts.OutDir)
 	res := provisioning.ResolveAutoInstallEngine(buildAutoEngineRequest(opts.Source, opts.Kind, hw))
 

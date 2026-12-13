@@ -432,17 +432,19 @@ func readLocalMLXVLMVersion(entry registryEntry) string {
 	venvRoot := cmp.Or(
 		venvRootFromEntry(entry),
 		engines.VenvRootFromExecutable(entry.installation),
-		engines.VenvRootFromExecutable(entry.path),
 	)
-	if venvRoot == "" {
-		return ""
+	if venvRoot != "" {
+		if v := engines.VenvPackageVersion(venvRoot, "mlx-vlm"); v != "" {
+			return v
+		}
 	}
-	return engines.VenvPackageVersion(venvRoot, "mlx-vlm")
+	return DetectLocalEngineMLXVLMVersion(EngineAsset{Path: entry.path})
 }
 
-// EngineMLXVLMVersion returns the installed mlx-vlm version for an mlx-lm engine,
-// checking EngineAsset.MLXVLMVersion first and falling back to local venv inspection.
-func EngineMLXVLMVersion(entry EngineAsset) string {
+// DetectLocalEngineMLXVLMVersion returns the installed mlx-vlm version for a
+// local mlx-lm engine, checking EngineAsset.MLXVLMVersion first and falling
+// back to local venv inspection at entry.Path. Never call for remote engines.
+func DetectLocalEngineMLXVLMVersion(entry EngineAsset) string {
 	if v := strings.TrimSpace(entry.MLXVLMVersion); v != "" {
 		return v
 	}
@@ -456,7 +458,13 @@ func EngineMLXVLMVersion(entry EngineAsset) string {
 	return engines.VenvPackageVersion(venvRoot, "mlx-vlm")
 }
 
-// EngineHasMLXVLM reports whether eng has mlx-vlm >= MinMLXVLMVersion installed.
+// EngineMLXVLMVersion returns the recorded mlx-vlm version on entry without
+// inspecting the local host filesystem.
+func EngineMLXVLMVersion(entry EngineAsset) string {
+	return strings.TrimSpace(entry.MLXVLMVersion)
+}
+
+// EngineHasMLXVLM reports whether eng has mlx-vlm >= MinMLXVLMVersion recorded.
 func EngineHasMLXVLM(eng EngineAsset) bool {
 	return engines.MLXVLMVersionSatisfied(EngineMLXVLMVersion(eng))
 }

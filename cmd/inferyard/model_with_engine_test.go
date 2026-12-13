@@ -410,3 +410,86 @@ func TestModelAcquireWithEngineTTYPromptAndManualOnly(t *testing.T) {
 		}
 	})
 }
+
+func TestDefaultModelAcquireIsTTYRejectsDevNullAndPipe(t *testing.T) {
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = pr.Close(); _ = pw.Close() }()
+	if isTerminalFile(devNull) || isTerminalFile(pr) {
+		t.Fatalf("expected non-TTY for %s and pipe read end", os.DevNull)
+	}
+
+	resetModelAcquireHooks(t)
+	oldStdin := os.Stdin
+	os.Stdin = devNull
+	t.Cleanup(func() { os.Stdin = oldStdin })
+	modelAcquireIsTTY, modelAcquirePromptReader = defaultModelAcquireIsTTY, devNull
+	modelAcquireDetectHardware = func(string) modelAcquireHardware {
+		return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
+	}
+	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
+		return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
+	}
+	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
+		t.Fatal("AcquireModel must not run when stdin is /dev/null without --yes")
+		return nil, nil
+	}
+	code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", filepath.Join(t.TempDir(), "qwen4-devnull"), "--with-engine"})
+	if lims, _ := doc["limitations"].([]any); code != exitBlocked || doc["status"] != "blocked" || len(lims) != 1 || lims[0] != "engine_install_confirmation_required" {
+		t.Fatalf("expected exitBlocked engine_install_confirmation_required for /dev/null stdin, got code=%d doc=%+v", code, doc)
+	}
+}
+
+func forbidEngineAndAcquire(t *testing.T, ctxMsg string) {
+	t.Helper()
+	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
+		t.Fatalf("DetectEngines must not run: %s", ctxMsg)
+		return nil, nil
+	}
+	modelAcquirePrepareEngine = func(context.Context, provisioning.EnginePrepareOptions) (map[string]any, error) {
+		t.Fatalf("PrepareEngine must not run: %s", ctxMsg)
+		return nil, nil
+	}
+	modelAcquirePrepareStrata = func(context.Context, provisioning.StrataPrepareOptions) (map[string]any, error) {
+		t.Fatalf("PrepareStrata must not run: %s", ctxMsg)
+		return nil, nil
+	}
+	modelAcquirePreparePolystrata = func(context.Context, provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		t.Fatalf("PreparePolystrata must not run: %s", ctxMsg)
+		return nil, nil
+	}
+	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
+		t.Fatalf("AcquireModel must not run: %s", ctxMsg)
+		return nil, nil
+	}
+}
+
+func TestModelAcquireWithEnginePreflightRunsBeforeEngineInstall(t *testing.T) {
+	t.Run("existing out dir fails with output_exists before engine install", func(t *testing.T) {
+		resetModelAcquireHooks(t)
+		forbidEngineAndAcquire(t, "output_exists preflight")
+		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", t.TempDir(), "--with-engine", "-y"})
+		if lims, _ := doc["limitations"].([]any); code != exitBlocked || doc["status"] != "blocked" || len(lims) != 1 || lims[0] != "output_exists" {
+			t.Fatalf("expected exitBlocked output_exists, got code=%d doc=%+v", code, doc)
+		}
+	})
+
+	t.Run("polystrata catalog id fails before engine prompt or install", func(t *testing.T) {
+		resetModelAcquireHooks(t)
+		forbidEngineAndAcquire(t, "PolyStrata-only catalog ID")
+		code, doc, _, stderrStr := captureModelCLI(t, []string{"--source", "polystrata-qwen38-iq3-s", "--out", filepath.Join(t.TempDir(), "ps-out"), "--with-engine"})
+		details, _ := doc["details"].(map[string]any)
+		reason, _ := details["reason"].(string)
+		if code != exitBlocked || doc["status"] != "blocked" || details["field"] != "model_source" ||
+			!strings.Contains(reason, "acquire-polystrata") || strings.Contains(stderrStr, "[y/N]") {
+			t.Fatalf("expected PolyStrata ContractError before prompt/install: code=%d doc=%+v stderr=%q", code, doc, stderrStr)
+		}
+	})
+}
