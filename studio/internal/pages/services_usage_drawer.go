@@ -231,6 +231,7 @@ type extConnCheckDialogState struct {
 	open         bool
 	autoStart    bool
 	serviceID    string
+	servicePID   int64
 	modelName    string
 	engineName   string
 	endpoint     string
@@ -283,7 +284,9 @@ func (s *viewState) startBenchmarkForManagedService(svc core.EngineState) {
 	}
 	serviceID := strings.TrimSpace(svc.ServiceID)
 	finish := func(probe core.ExternalConnProbe) {
-		s.handleExtConnProbeResult(serviceID, modelName, engineName, strings.TrimSpace(svc.Endpoint), svc.ContextSize, svc.GPULayers, probe)
+		ep := strings.TrimSpace(svc.Endpoint)
+		s.handleExtConnProbeResult(serviceID, modelName, engineName, ep, svc.ContextSize, svc.GPULayers, probe)
+		s.bindExtCheckServiceIdentity(serviceID, ep, svc.Pid)
 	}
 	fallback := core.ExternalConnProbe{Status: core.ExclusivityUnknown, Port: svc.Port}
 	if s.remoteView() {
@@ -323,12 +326,21 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 		core.ExternalConnProbe{Status: core.ExclusivityUnknown},
 		func(probe core.ExternalConnProbe) {
 			s.handleExtConnProbeResult("", modelName, "", epURL, 0, nil, probe)
+			s.bindExtCheckServiceIdentity("", epURL, service.PID)
 		})
+}
+
+func (s *viewState) bindExtCheckServiceIdentity(serviceID, endpoint string, pid int64) {
+	if s.extCheckDialog.open {
+		s.extCheckDialog.servicePID = pid
+	} else if serviceID != "" {
+		s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = serviceID, endpoint, pid
+	}
 }
 
 func (s *viewState) clearPendingExclusivity() {
 	s.pendingExclusivity, s.pendingExclusivityModel, s.pendingExclusivityEngine, s.pendingExclusivityMode = "", "", "", ""
-	s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint = "", ""
+	s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = "", "", 0
 	s.pendingExclusivityEvidence = nil
 }
 
@@ -336,14 +348,21 @@ func (s *viewState) pendingExclusivityMatchesService(svc *core.EngineState) bool
 	if !s.pendingExclusivityMatchesTarget() || s.pendingExclusivityMode != "reuse" || svc == nil {
 		return false
 	}
-	if wantID := strings.TrimSpace(s.pendingExclusivityServiceID); wantID != "" {
-		return strings.TrimSpace(svc.ServiceID) == wantID
+	if wantID := strings.TrimSpace(s.pendingExclusivityServiceID); wantID != "" && strings.TrimSpace(svc.ServiceID) != wantID {
+		return false
 	}
-	if wantEP := strings.TrimRight(strings.TrimSpace(s.pendingExclusivityEndpoint), "/"); wantEP != "" {
-		return strings.TrimRight(strings.TrimSpace(svc.Endpoint), "/") == wantEP
+	if wantEP := strings.TrimRight(strings.TrimSpace(s.pendingExclusivityEndpoint), "/"); wantEP != "" && strings.TrimRight(strings.TrimSpace(svc.Endpoint), "/") != wantEP {
+		return false
 	}
-	if s.pendingExclusivityEvidence != nil && s.pendingExclusivityEvidence.Port > 0 {
-		return svc.Port > 0 && svc.Port == s.pendingExclusivityEvidence.Port
+	return s.pendingExclusivityMatchesInstance(svc)
+}
+
+func (s *viewState) pendingExclusivityMatchesInstance(svc *core.EngineState) bool {
+	if s.pendingExclusivityPID > 0 && svc.Pid != s.pendingExclusivityPID {
+		return false
+	}
+	if ev := s.pendingExclusivityEvidence; ev != nil && ev.Port > 0 && svc.Port > 0 && svc.Port != ev.Port {
+		return false
 	}
 	return true
 }
@@ -458,7 +477,7 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 					s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
 				}
 				s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = mode, exclusivity, ev
-				s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint = strings.TrimSpace(d.serviceID), strings.TrimSpace(d.endpoint)
+				s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = strings.TrimSpace(d.serviceID), strings.TrimSpace(d.endpoint), d.servicePID
 				s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
 				if d.autoStart {
 					s.startBenchmark()

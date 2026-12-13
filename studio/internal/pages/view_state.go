@@ -54,6 +54,7 @@ type servicesViewState struct {
 	pendingExclusivityEvidence  *core.ExclusivityEvidence
 	pendingExclusivityServiceID string
 	pendingExclusivityEndpoint  string
+	pendingExclusivityPID       int64
 	pendingExclusivityModel     string
 	pendingExclusivityEngine    string
 	pendingExclusivityMode      string

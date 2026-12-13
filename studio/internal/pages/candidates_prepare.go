@@ -17,7 +17,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 	openExternalDialog := func(probe core.ExternalConnProbe) {
 		budget := s.checkMemoryBudget(modelName, "", svc.ContextSize, svc.GPULayers)
 		s.extCheckDialog = extConnCheckDialogState{
-			open: true, autoStart: true, serviceID: svc.ServiceID, modelName: modelName, engineName: engineName,
+			open: true, autoStart: true, serviceID: svc.ServiceID, servicePID: svc.Pid, modelName: modelName, engineName: engineName,
 			endpoint: svc.Endpoint, contextSize: svc.ContextSize, gpuLayers: svc.GPULayers,
 			probe: probe, memoryBudget: budget, hasBudget: budget.Known,
 		}
@@ -53,7 +53,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 				return
 			}
 			s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
-			s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint)
+			s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint), svc.Pid
 			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
 			s.startBenchmark()
 		})

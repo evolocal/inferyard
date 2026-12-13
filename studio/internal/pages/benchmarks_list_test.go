@@ -256,15 +256,19 @@ func TestExtConnCheckDialogAndLocalBenchmarkForwardInitialEvidence(t *testing.T)
 		t.Fatalf("expected StartCandidateRuns to receive initial exclusivity evidence, got %+v", f.candReq)
 	}
 
-	// Managed service identity matches only the probed service, never a new instance or a different service.
+	// Managed service identity matches only the exact probed instance (not a new instance, different service, or restarted PID/port).
 	s.model, s.engine = "Qwen", "llama.cpp"
-	sameSvc := core.EngineState{ServiceID: "svc-1", Endpoint: "http://127.0.0.1:62009", Port: 62009}
-	otherSvc := core.EngineState{ServiceID: "svc-2", Endpoint: "http://127.0.0.1:48861", Port: 48861}
+	s.pendingExclusivityPID = 5100
+	sameSvc := core.EngineState{ServiceID: "svc-1", Endpoint: "http://127.0.0.1:62009", Port: 62009, Pid: 5100}
+	otherSvc := core.EngineState{ServiceID: "svc-2", Endpoint: "http://127.0.0.1:48861", Port: 48861, Pid: 5200}
+	restartedPortSvc := core.EngineState{ServiceID: "svc-1", Endpoint: "http://127.0.0.1:48861", Port: 48861, Pid: 5150}
+	restartedPIDSvc := core.EngineState{ServiceID: "svc-1", Endpoint: "http://127.0.0.1:62009", Port: 62009, Pid: 5150}
 	if !s.pendingExclusivityMatchesService(&sameSvc) {
-		t.Fatal("expected pending exclusivity to match the probed managed service")
+		t.Fatal("expected pending exclusivity to match the exact probed managed service instance")
 	}
-	if s.pendingExclusivityMatchesService(nil) || s.pendingExclusivityMatchesService(&otherSvc) {
-		t.Fatal("pending exclusivity must not match a new instance or a different managed service")
+	if s.pendingExclusivityMatchesService(nil) || s.pendingExclusivityMatchesService(&otherSvc) ||
+		s.pendingExclusivityMatchesService(&restartedPortSvc) || s.pendingExclusivityMatchesService(&restartedPIDSvc) {
+		t.Fatal("pending exclusivity must not match a new instance, different service, or restarted PID/port")
 	}
 
 	// Discovered (unmanaged) service on 62009 must not attach its exclusivity to a new instance or another service on 48861.
