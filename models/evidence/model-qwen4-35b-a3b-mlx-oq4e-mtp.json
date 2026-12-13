@@ -1,0 +1,30 @@
+{
+  "artifact_id": "model-qwen4-35b-a3b-mlx-oq4e-mtp",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "context_size": 32768,
+      "engine": "mlx-lm",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 2513.42,
+      "latency_p95_ms": 27668.21,
+      "measured_at": "2026-12-13T09:26:14.971784+00:00",
+      "output_tps": 43.54,
+      "pass_rate": 0.9833,
+      "passed": 118,
+      "peak_mem_bytes": 12692979712,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "qwen4-20261213-mac-mlx-oq4e-retest-core",
+      "speed_metric": "output_tps",
+      "speed_tps": 43.54,
+      "suite": "zh-core",
+      "total": 120
+    }
+  ],
+  "schema_version": 1
+}
