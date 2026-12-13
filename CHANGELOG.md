@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.53
+
+- ci(release): sign and notarize macOS Studio DMG and Darwin CLIs (#540)
+- chore(models): add macOS & Windows Qwen4 batch benchmark results (#535)
+- fix(mlx-lm): include tiktoken in managed mlx-lm venv dependencies (#539)
+- fix(studio): bootstrap uv for PolyStrata setup and allow upstream bench samples on delete (#538)
+- feat: confirm-before-auto-install engines on model download and support mlx-vlm (#536)
+- fix(mlx,platforms): support local custom tokenizer code and chat templates (#537)
+- chore(models): import 2026-12-13 macOS Qwen4 benchmark evidence and update report (#534)
+
 ## 0.0.52
 
 - test(studio-ui): raise llama-cpp real benchmark wait to 1200s on VM runners (#532)
