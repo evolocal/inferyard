@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,9 +19,20 @@ const (
 	exclusivitySidecarName  = "benchmark-exclusivity.json"
 )
 
+type ExclusivityEvidence struct {
+	DetectedAt  string               `json:"detected_at,omitempty"`
+	Source      string               `json:"source,omitempty"`
+	Port        int                  `json:"port,omitempty"`
+	SelfPID     int                  `json:"self_pid,omitempty"`
+	ExcludePIDs []int                `json:"exclude_pids,omitempty"`
+	Clients     []string             `json:"clients,omitempty"`
+	Connections []ExternalConnDetail `json:"connections,omitempty"`
+}
+
 type exclusivityStore struct {
-	Runs    map[string]string `json:"runs,omitempty"`
-	Reports map[string]string `json:"reports,omitempty"`
+	Runs    map[string]string              `json:"runs,omitempty"`
+	Reports map[string]string              `json:"reports,omitempty"`
+	Details map[string]ExclusivityEvidence `json:"details,omitempty"`
 }
 
 func validExclusivityStatus(status string) bool {
@@ -58,7 +70,11 @@ func (s *Service) exclusivityFilePath() string {
 }
 
 func readExclusivityStore(path string) exclusivityStore {
-	store := exclusivityStore{Runs: map[string]string{}, Reports: map[string]string{}}
+	store := exclusivityStore{
+		Runs:    map[string]string{},
+		Reports: map[string]string{},
+		Details: map[string]ExclusivityEvidence{},
+	}
 	if path == "" {
 		return store
 	}
@@ -75,6 +91,9 @@ func readExclusivityStore(path string) exclusivityStore {
 	}
 	if parsed.Reports != nil {
 		store.Reports = parsed.Reports
+	}
+	if parsed.Details != nil {
+		store.Details = parsed.Details
 	}
 	return store
 }
@@ -96,8 +115,50 @@ func (s *Service) updateExclusivityStore(fn func(*exclusivityStore) bool) {
 }
 
 func (s *Service) recordRunExclusivity(runID, status string) {
+	s.recordRunExclusivityWithEvidence(runID, status, nil)
+}
+
+func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidence *ExclusivityEvidence) {
 	if id := strings.TrimSpace(runID); id != "" && validExclusivityStatus(status) {
-		s.updateExclusivityStore(func(st *exclusivityStore) bool { st.Runs[id] = status; return true })
+		s.updateExclusivityStore(func(st *exclusivityStore) bool {
+			st.Runs[id] = status
+			if status == ExclusivityExternal && evidence != nil {
+				if st.Details == nil {
+					st.Details = map[string]ExclusivityEvidence{}
+				}
+				st.Details[id] = cloneExclusivityEvidence(*evidence)
+			} else if st.Details != nil {
+				delete(st.Details, id)
+			}
+			return true
+		})
+	}
+}
+
+func cloneExclusivityEvidence(in ExclusivityEvidence) ExclusivityEvidence {
+	out := in
+	out.ExcludePIDs = slices.Clone(in.ExcludePIDs)
+	out.Clients = slices.Clone(in.Clients)
+	out.Connections = slices.Clone(in.Connections)
+	return out
+}
+
+func buildProbeExclusivityEvidence(res ExternalConnProbe, fallbackPort int, fallbackExcludePIDs []int, at time.Time) *ExclusivityEvidence {
+	port := cmp.Or(res.Port, fallbackPort)
+	selfPID := cmp.Or(res.SelfPID, os.Getpid())
+	excludePIDs := slices.Clone(res.ExcludePIDs)
+	if len(excludePIDs) == 0 {
+		excludePIDs = proctree.UniquePositivePIDs(append([]int{selfPID}, fallbackExcludePIDs...))
+		slices.Sort(excludePIDs)
+	}
+	return &ExclusivityEvidence{
+		DetectedAt:  at.UTC().Format(time.RFC3339Nano),
+		Source:      "probe",
+		Port:        port,
+		SelfPID:     selfPID,
+		ExcludePIDs: excludePIDs,
+		Clients:     slices.Clone(res.Clients),
+		Connections: slices.Clone(res.Connections),
 	}
 }
 
@@ -194,13 +255,29 @@ type runExclusivityTracker struct {
 	excludePIDs []int
 	mu          sync.Mutex
 	status      string
+	evidence    *ExclusivityEvidence
 	lastProbe   time.Time
 	initDone    chan struct{}
 }
 
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
 	if t != nil && t.initialExclusivity == ExclusivityExternal {
-		tr := &runExclusivityTracker{service: s, status: ExclusivityExternal}
+		port, excludePIDs := s.resolveRunProbeTarget(t)
+		selfPID := os.Getpid()
+		excl := proctree.UniquePositivePIDs(append([]int{selfPID}, excludePIDs...))
+		slices.Sort(excl)
+		tr := &runExclusivityTracker{
+			service: s,
+			port:    port,
+			status:  ExclusivityExternal,
+			evidence: &ExclusivityEvidence{
+				DetectedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+				Source:      "initial",
+				Port:        port,
+				SelfPID:     selfPID,
+				ExcludePIDs: excl,
+			},
+		}
 		s.mu.Lock()
 		t.Task.Exclusivity = ExclusivityExternal
 		s.mu.Unlock()
@@ -251,6 +328,9 @@ func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	} else {
 		tr.status = mergeExclusivityStatus(tr.status, res.Status)
 	}
+	if res.Status == ExclusivityExternal && tr.evidence == nil {
+		tr.evidence = buildProbeExclusivityEvidence(res, tr.port, tr.excludePIDs, nowAt)
+	}
 	tr.lastProbe = nowAt
 	status := tr.status
 	tr.mu.Unlock()
@@ -269,6 +349,11 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	}
 	tr.mu.Lock()
 	status := tr.status
+	var evidence *ExclusivityEvidence
+	if tr.evidence != nil {
+		ev := cloneExclusivityEvidence(*tr.evidence)
+		evidence = &ev
+	}
 	tr.mu.Unlock()
 	if !validExclusivityStatus(status) {
 		status = ExclusivityUnknown
@@ -286,10 +371,10 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	}
 	tr.service.mu.Unlock()
 	if runID != "" {
-		tr.service.recordRunExclusivity(runID, status)
+		tr.service.recordRunExclusivityWithEvidence(runID, status, evidence)
 	}
 	for _, id := range batchRunIDs {
-		tr.service.recordRunExclusivity(id, status)
+		tr.service.recordRunExclusivityWithEvidence(id, status, evidence)
 	}
 }
 

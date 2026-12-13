@@ -19,17 +19,28 @@ import (
 )
 
 const (
-	ExclusivityExclusive    = "exclusive"
-	ExclusivityExternal     = "external"
-	ExclusivityUnknown      = "unknown"
-	exclusivityProbeTimeout = 2 * time.Second
+	ExclusivityExclusive      = "exclusive"
+	ExclusivityExternal       = "external"
+	ExclusivityUnknown        = "unknown"
+	exclusivityProbeTimeout   = 2 * time.Second
+	maxExclusivityDetailConns = 32
 )
 
+type ExternalConnDetail struct {
+	PID      int    `json:"pid,omitempty"`
+	Command  string `json:"command,omitempty"`
+	Address  string `json:"address,omitempty"`
+	Excluded bool   `json:"excluded,omitempty"`
+}
+
 type ExternalConnProbe struct {
-	Status  string   `json:"status"`
-	Clients []string `json:"clients,omitempty"`
-	Count   int      `json:"count,omitempty"`
-	Port    int      `json:"port,omitempty"`
+	Status      string               `json:"status"`
+	Clients     []string             `json:"clients,omitempty"`
+	Count       int                  `json:"count,omitempty"`
+	Port        int                  `json:"port,omitempty"`
+	SelfPID     int                  `json:"self_pid,omitempty"`
+	ExcludePIDs []int                `json:"exclude_pids,omitempty"`
+	Connections []ExternalConnDetail `json:"connections,omitempty"`
 }
 
 type lsofExecFunc func(ctx context.Context, port int) (stdout, stderr []byte, exitCode int, err error)
@@ -85,61 +96,69 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 	selfPID := os.Getpid()
 	exclude := make(map[int]bool, len(excludePIDs)+4)
 	exclude[selfPID] = true
+	serverPIDs := make(map[int]bool, len(excludePIDs))
 	for _, pid := range excludePIDs {
 		if pid > 0 {
 			exclude[pid] = true
+			serverPIDs[pid] = true
 		}
 	}
-	clients := parseLsofEstablished(stdout, exclude)
-	if len(clients) > 0 && descendantPIDsFunc != nil && lsofHasUnexcludedPID(stdout, exclude) {
+	sockets := parseLsofEstablishedSockets(stdout)
+	clients, matched, hasUnexcluded := classifyLsofEstablished(sockets, port, exclude, serverPIDs)
+	if len(clients) > 0 && descendantPIDsFunc != nil && hasUnexcluded {
 		for _, pid := range descendantPIDsFunc(selfPID) {
 			if pid > 0 {
 				exclude[pid] = true
 			}
 		}
-		clients = parseLsofEstablished(stdout, exclude)
+		clients, matched, _ = classifyLsofEstablished(sockets, port, exclude, serverPIDs)
 	}
 	if len(clients) > 0 {
-		return ExternalConnProbe{Status: ExclusivityExternal, Clients: clients, Count: len(clients), Port: port}
+		return ExternalConnProbe{
+			Status:      ExclusivityExternal,
+			Clients:     clients,
+			Count:       len(clients),
+			Port:        port,
+			SelfPID:     selfPID,
+			ExcludePIDs: sortedExcludePIDs(exclude),
+			Connections: matched,
+		}
 	}
 	return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}
 }
 
-func lsofHasUnexcludedPID(output []byte, exclude map[int]bool) bool {
-	for _, rawLine := range strings.Split(string(output), "\n") {
-		if line := strings.TrimRight(rawLine, "\r"); len(line) >= 2 && line[0] == 'p' {
-			if pid, err := strconv.Atoi(strings.TrimSpace(line[1:])); err == nil && pid > 0 && !exclude[pid] {
-				return true
-			}
+func sortedExcludePIDs(exclude map[int]bool) []int {
+	if len(exclude) == 0 {
+		return nil
+	}
+	pids := make([]int, 0, len(exclude))
+	for pid, ok := range exclude {
+		if ok && pid > 0 {
+			pids = append(pids, pid)
 		}
 	}
-	return false
+	sort.Ints(pids)
+	return pids
 }
 
-func runLsofEstablished(ctx context.Context, port int) ([]byte, []byte, int, error) {
-	lsofPath, err := lookupLsofOnce()
-	if err != nil {
-		return nil, nil, -1, err
-	}
-	cmd := exec.CommandContext(ctx, lsofPath, "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:ESTABLISHED", "-F", "pcn")
-	var stdout, stderr boundedProcessOutput
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err = cmd.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return stdout.Bytes(), stderr.Bytes(), exitErr.ExitCode(), err
-		}
-		return stdout.Bytes(), stderr.Bytes(), -1, err
-	}
-	return stdout.Bytes(), stderr.Bytes(), 0, nil
+type lsofEstablishedSocket struct {
+	pid        int
+	cmd        string
+	address    string
+	localHost  string
+	localPort  int
+	remoteHost string
+	remotePort int
+	hasPair    bool
 }
 
-func parseLsofEstablished(output []byte, exclude map[int]bool) []string {
-	byPID, remoteHosts := map[int]string{}, map[string]bool{}
+func parseLsofEstablishedSockets(output []byte) []lsofEstablishedSocket {
+	var sockets []lsofEstablishedSocket
 	currentPID, currentCmd := 0, ""
+	sawAddress := false
 	flush := func() {
-		if currentPID > 0 && !exclude[currentPID] && byPID[currentPID] == "" {
-			byPID[currentPID] = currentCmd
+		if currentPID > 0 && !sawAddress {
+			sockets = append(sockets, lsofEstablishedSocket{pid: currentPID, cmd: currentCmd})
 		}
 	}
 	for _, rawLine := range strings.Split(string(output), "\n") {
@@ -156,21 +175,145 @@ func parseLsofEstablished(output []byte, exclude map[int]bool) []string {
 				currentPID = 0
 			}
 			currentCmd = ""
+			sawAddress = false
 		case 'c':
 			if currentPID > 0 {
 				currentCmd = unescapeLsofField(strings.TrimSpace(line[1:]))
 			}
 		case 'n':
-			if currentPID > 0 && exclude[currentPID] {
-				if host, nonLoopback := nonLoopbackRemoteHost(strings.TrimSpace(line[1:])); nonLoopback {
-					remoteHosts[host] = true
-				}
+			if currentPID > 0 {
+				sawAddress = true
+				addr := strings.TrimSpace(line[1:])
+				s := lsofEstablishedSocket{pid: currentPID, cmd: currentCmd, address: addr}
+				s.localHost, s.localPort, s.remoteHost, s.remotePort, s.hasPair = parseLsofEndpointPair(addr)
+				sockets = append(sockets, s)
 			}
 		}
 	}
 	flush()
+	return sockets
+}
+
+func parseLsofEndpointPair(networkName string) (localHost string, localPort int, remoteHost string, remotePort int, ok bool) {
+	localRaw, remoteRaw, hasArrow := strings.Cut(strings.TrimSpace(networkName), "->")
+	if !hasArrow {
+		return "", 0, "", 0, false
+	}
+	lh, lp, lok := parseLsofHostPort(localRaw)
+	rh, rp, rok := parseLsofHostPort(remoteRaw)
+	if !lok || !rok {
+		return "", 0, "", 0, false
+	}
+	return lh, lp, rh, rp, true
+}
+
+func parseLsofHostPort(raw string) (string, int, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", 0, false
+	}
+	host, portStr, err := net.SplitHostPort(trimmed)
+	if err != nil {
+		return "", 0, false
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portStr))
+	if err != nil || port <= 0 || port > 65535 {
+		return "", 0, false
+	}
+	host = normalizeLsofHost(host)
+	if host == "" {
+		return "", 0, false
+	}
+	return host, port, true
+}
+
+func normalizeLsofHost(raw string) string {
+	host := strings.Trim(strings.TrimSpace(raw), "[]")
+	if zoneIdx := strings.IndexByte(host, '%'); zoneIdx > 0 {
+		host = host[:zoneIdx]
+	}
+	if host == "" {
+		return ""
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return host
+}
+
+func isLsofLoopbackHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback()
+	}
+	return false
+}
+
+func classifyLsofEstablished(sockets []lsofEstablishedSocket, port int, exclude, serverPIDs map[int]bool) ([]string, []ExternalConnDetail, bool) {
+	serverLocalHosts := map[string]bool{}
+	isServer := func(pid int) bool {
+		if serverPIDs != nil {
+			return serverPIDs[pid]
+		}
+		return exclude[pid]
+	}
+	for _, s := range sockets {
+		if s.hasPair && isServer(s.pid) && (port <= 0 || s.localPort == port) && s.localHost != "" {
+			serverLocalHosts[s.localHost] = true
+		}
+	}
+
+	byPID, remoteHosts := map[int]string{}, map[string]bool{}
+	var details []ExternalConnDetail
+	hasUnexcluded := false
+	addDetail := func(s lsofEstablishedSocket, excluded bool) {
+		if len(details) >= maxExclusivityDetailConns {
+			return
+		}
+		details = append(details, ExternalConnDetail{
+			PID:      s.pid,
+			Command:  s.cmd,
+			Address:  s.address,
+			Excluded: excluded,
+		})
+	}
+	for _, s := range sockets {
+		if s.pid <= 0 {
+			continue
+		}
+		if exclude[s.pid] {
+			if s.hasPair && isServer(s.pid) && (port <= 0 || s.localPort == port) {
+				if host, nonLoopback := nonLoopbackRemoteHost(s.address); nonLoopback {
+					remoteHosts[host] = true
+					addDetail(s, true)
+					continue
+				}
+			}
+			if port <= 0 || !s.hasPair || s.localPort == port || s.remotePort == port {
+				if !s.hasPair || isLsofLoopbackHost(s.localHost) || isLsofLoopbackHost(s.remoteHost) {
+					addDetail(s, true)
+				}
+			}
+			continue
+		}
+		if port > 0 {
+			if !s.hasPair || s.remotePort != port || (!isLsofLoopbackHost(s.remoteHost) && !serverLocalHosts[s.remoteHost]) {
+				continue
+			}
+		}
+		hasUnexcluded = true
+		if byPID[s.pid] == "" {
+			byPID[s.pid] = s.cmd
+		}
+		addDetail(s, false)
+	}
 	if len(byPID) == 0 && len(remoteHosts) == 0 {
-		return nil
+		return nil, nil, false
 	}
 	pids := make([]int, 0, len(byPID))
 	for pid := range byPID {
@@ -195,6 +338,29 @@ func parseLsofEstablished(output []byte, exclude map[int]bool) []string {
 			clients = append(clients, fmt.Sprintf("LAN (%s)", host))
 		}
 	}
+	return clients, details, hasUnexcluded
+}
+
+func runLsofEstablished(ctx context.Context, port int) ([]byte, []byte, int, error) {
+	lsofPath, err := lookupLsofOnce()
+	if err != nil {
+		return nil, nil, -1, err
+	}
+	cmd := exec.CommandContext(ctx, lsofPath, "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:ESTABLISHED", "-F", "pcn")
+	var stdout, stderr boundedProcessOutput
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err = cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return stdout.Bytes(), stderr.Bytes(), exitErr.ExitCode(), err
+		}
+		return stdout.Bytes(), stderr.Bytes(), -1, err
+	}
+	return stdout.Bytes(), stderr.Bytes(), 0, nil
+}
+
+func parseLsofEstablished(output []byte, exclude map[int]bool) []string {
+	clients, _, _ := classifyLsofEstablished(parseLsofEstablishedSockets(output), 0, exclude, nil)
 	return clients
 }
 
@@ -211,15 +377,12 @@ func nonLoopbackRemoteHost(networkName string) (string, bool) {
 	if h, _, err := net.SplitHostPort(remote); err == nil {
 		host = h
 	}
-	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if zoneIdx := strings.IndexByte(host, '%'); zoneIdx > 0 {
-		host = host[:zoneIdx]
-	}
-	if host == "" || strings.EqualFold(host, "localhost") {
+	host = normalizeLsofHost(host)
+	if host == "" || host == "*" || isLsofLoopbackHost(host) {
 		return "", false
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() {
+		if ip.IsUnspecified() {
 			return "", false
 		}
 		return ip.String(), true
