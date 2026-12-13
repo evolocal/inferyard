@@ -133,7 +133,7 @@ func efMLXStartupModel(args []string, cwd string) (string, map[string]any, error
 		return "", nil, preflightErr("engine_fit_startup_entrypoint_unverified")
 	}
 	if cursor+1 < len(args) && args[cursor] == "-m" &&
-		(args[cursor+1] == "mlx_lm.server" || args[cursor+1] == "mlx_lm") {
+		(args[cursor+1] == "mlx_lm.server" || args[cursor+1] == "mlx_lm" || args[cursor+1] == "mlx_vlm.server") {
 		model, err := efParseModelOptions(args[cursor+2:], map[string]bool{"--model": true})
 		return model, map[string]any{}, err
 	}

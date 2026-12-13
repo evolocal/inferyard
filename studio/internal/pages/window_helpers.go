@@ -309,6 +309,7 @@ func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
 	s.shareCardDialog(c)
 	s.updateDialog(c)
 	s.updateReadyPrompt(c)
+	s.modelDownloadConfirmDialog(c)
 	s.nodesDialogs(c)
 	s.studioNotifications(c)
 	studioToasts(c)

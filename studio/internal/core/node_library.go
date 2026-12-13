@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/internal/engines"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -110,8 +112,10 @@ func projectScannedEngine(e inferyard.ScannedEngine, platform string, seenNames 
 	asset := EngineAsset{
 		Name: name, Family: family, Kind: kind, Source: source, Managed: managed, InstallMode: installMode,
 		Python: strings.TrimSpace(e.Python), Version: strings.TrimSpace(e.Version), Distribution: strings.TrimSpace(e.Distribution),
-		Backend: cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(EngineBackendQuery{Family: family, EnginePath: e.Path, Name: name, Distribution: strings.TrimSpace(e.Distribution), Platform: platform})),
-		Path:    e.Path, DeletePath: strings.TrimSpace(e.DeletePath), Deletable: deletable,
+		Backend:       cmp.Or(NormalizeComputeBackend(e.Backend), DetectEngineBackend(EngineBackendQuery{Family: family, EnginePath: e.Path, Name: name, Distribution: strings.TrimSpace(e.Distribution), Platform: platform})),
+		Path:          e.Path, DeletePath: strings.TrimSpace(e.DeletePath),
+		MLXVLMVersion: packageVersionFromMap(e.Packages, "mlx-vlm"),
+		Deletable:     deletable,
 	}
 	entry := registryEntry{path: e.Path, rawPath: e.Path, family: family, receipt: str(e.Receipt), displayName: name, engine: asset}
 	if kind == "local_installation" {
@@ -351,24 +355,66 @@ func matchCatalogBuildForUpdate(familyID, releaseID, platform, downloadURL strin
 	return "", ""
 }
 
-func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
+func (s *Service) resolveNodeEngineTarget(nodeID, engineName string) (NodeSnapshot, *EngineAsset, *ApiError) {
 	if !validNodeID(nodeID) || strings.TrimSpace(engineName) == "" {
-		return NodeDownloadStartRequest{}, Err("invalid_request")
+		return NodeSnapshot{}, nil, Err("invalid_request")
 	}
 	snap, apiErr := s.Node(nodeID)
 	if apiErr != nil {
-		return NodeDownloadStartRequest{}, apiErr
+		return NodeSnapshot{}, nil, apiErr
 	}
 	reg, _, _ := projectNodeRegistry(snap)
-	var target *EngineAsset
 	for i := range reg.Engines {
 		if reg.Engines[i].Name == engineName {
-			target = &reg.Engines[i]
-			break
+			return snap, &reg.Engines[i], nil
 		}
 	}
-	if target == nil {
-		return NodeDownloadStartRequest{}, Err("not_found")
+	return NodeSnapshot{}, nil, Err("not_found")
+}
+
+func applyNodeVenvUpdateRequest(req *NodeDownloadStartRequest, target *EngineAsset, info EngineUpdateInfo, platform string) *ApiError {
+	if !target.Deletable {
+		return Conflict("engine_update_not_available")
+	}
+	req.InstallMode, req.ReleaseID = "managed_venv", sanitizeNodeReleaseID(info.LatestVersion)
+	if platform == "darwin/arm64" && len(info.WheelURLs) > 0 {
+		req.WheelURLs = append([]string(nil), info.WheelURLs...)
+		return nil
+	}
+	ver := ""
+	if info.Family == "mlx-lm" {
+		if trimmed := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); trimmed != "" {
+			if _, ok := version.ParseSemverVersion(trimmed); ok {
+				ver = trimmed
+			}
+		}
+	}
+	req.Packages = provisioning.ManagedVenvUpgradePackages(info.Family, ver)
+	return nil
+}
+
+func applyNodeDownloadUpdateRequest(req *NodeDownloadStartRequest, target *EngineAsset, info EngineUpdateInfo, platform string) {
+	req.InstallMode, req.Source, req.SourceURL, req.TotalBytes = "binary", "github", info.DownloadURL, info.AssetBytes
+	wantCUDA := strings.Contains(strings.ToLower(target.Distribution), "cuda")
+	if relID, buildID := matchCatalogBuildForUpdate(info.Family, info.ReleaseID, platform, info.DownloadURL, wantCUDA); buildID != "" {
+		req.ReleaseID, req.BuildID = relID, buildID
+	} else if req.ReleaseID == "" {
+		req.ReleaseID = sanitizeNodeReleaseID(info.LatestVersion)
+	}
+	if info.Family != "llama-cpp" {
+		return
+	}
+	if wantCUDA {
+		req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cuda")
+	} else if platform == "windows/amd64" || platform == "linux/amd64" {
+		req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cpu")
+	}
+}
+
+func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
+	snap, target, apiErr := s.resolveNodeEngineTarget(nodeID, engineName)
+	if apiErr != nil {
+		return NodeDownloadStartRequest{}, apiErr
 	}
 	info, ok := s.NodeEngineUpdates(nodeID).Updates[engineName]
 	if !ok || !info.CanOneClickUpdate() {
@@ -384,32 +430,42 @@ func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeD
 	}
 	switch info.Action {
 	case EngineUpdateActionVenv:
-		if !target.Deletable {
-			return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
-		}
-		req.InstallMode, req.ReleaseID = "managed_venv", sanitizeNodeReleaseID(info.LatestVersion)
-		if platform == "darwin/arm64" && len(info.WheelURLs) > 0 {
-			req.WheelURLs = append([]string(nil), info.WheelURLs...)
-		} else {
-			req.Packages = []string{info.Family}
+		if err := applyNodeVenvUpdateRequest(&req, target, info, platform); err != nil {
+			return NodeDownloadStartRequest{}, err
 		}
 	case EngineUpdateActionDownload:
-		req.InstallMode, req.Source, req.SourceURL, req.TotalBytes = "binary", "github", info.DownloadURL, info.AssetBytes
-		wantCUDA := strings.Contains(strings.ToLower(target.Distribution), "cuda")
-		if relID, buildID := matchCatalogBuildForUpdate(info.Family, info.ReleaseID, platform, info.DownloadURL, wantCUDA); buildID != "" {
-			req.ReleaseID, req.BuildID = relID, buildID
-		} else if req.ReleaseID == "" {
-			req.ReleaseID = sanitizeNodeReleaseID(info.LatestVersion)
-		}
-		if info.Family == "llama-cpp" {
-			if wantCUDA {
-				req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cuda")
-			} else if platform == "windows/amd64" || platform == "linux/amd64" {
-				req.OutName = sanitizeNodeReleaseID(req.Family + "-" + req.ReleaseID + "-cpu")
-			}
-		}
+		applyNodeDownloadUpdateRequest(&req, target, info, platform)
 	default:
 		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
 	}
 	return req, nil
+}
+
+// BuildNodeEngineMLXVLMRepairRequest builds a remote in-place managed_venv
+// upgrade request installing mlx-vlm into an existing remote mlx-lm venv.
+func (s *Service) BuildNodeEngineMLXVLMRepairRequest(nodeID, engineName string) (NodeDownloadStartRequest, *ApiError) {
+	snap, target, apiErr := s.resolveNodeEngineTarget(nodeID, engineName)
+	if apiErr != nil {
+		return NodeDownloadStartRequest{}, apiErr
+	}
+	if !strings.EqualFold(strings.TrimSpace(target.Family), "mlx-lm") ||
+		target.InstallMode != "managed_venv" || !target.Deletable {
+		return NodeDownloadStartRequest{}, Conflict("engine_update_not_available")
+	}
+	if engines.MLXVLMVersionSatisfied(target.MLXVLMVersion) {
+		return NodeDownloadStartRequest{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
+	}
+	platform := nodeRecordPlatform(snap.Record)
+	releaseVer := cmp.Or(strings.TrimSpace(target.Version), provisioning.MLXLMVersion)
+	return NodeDownloadStartRequest{
+		Kind:           "engine",
+		Title:          fmt.Sprintf("mlx-lm · mlx-vlm %s", provisioning.MLXVLMVersion),
+		Family:         "mlx-lm",
+		ReleaseID:      sanitizeNodeReleaseID(releaseVer),
+		TargetPlatform: platform,
+		InstallMode:    "managed_venv",
+		Upgrade:        true,
+		ReplacePath:    target.Path,
+		WheelURLs:      provisioning.MLXVLMRepairWheelURLs(),
+	}, nil
 }

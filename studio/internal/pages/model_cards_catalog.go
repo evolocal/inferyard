@@ -22,11 +22,7 @@ func (s *viewState) catalogModelCard(c *ui.Context, st *downloadsUIState, entry 
 				return
 			}
 			cardPrimaryIconButton(c, kubai.Download, tr(c, "downloads.action.download")).Label(lbl).Disabled(s.busy).OnClick(func() {
-				if entry.Format == "strata_pack" {
-					s.acquirePolystrataModelEntry(entry, st.modelSource)
-					return
-				}
-				s.acquireModelSource(activeURL, "")
+				s.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, activeURL))
 			})
 		},
 	})
@@ -46,7 +42,9 @@ func (s *viewState) remoteCatalogModelCard(c *ui.Context, node core.NodeSnapshot
 			dlLabel := tr(c, "nodes.lib.download_to_node")
 			cardPrimaryIconButton(c, kubai.Download, dlLabel).Label(dlLabel + " · " + title).
 				Disabled(!node.Online || s.busy || installed || downloading).
-				OnClick(func() { s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil) })
+				OnClick(func() {
+					s.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, s.nodes.remoteModelSource))
+				})
 		},
 	})
 }

@@ -198,7 +198,7 @@ func (s *viewState) renderRemoteStarterActionBar(c *ui.Context, node core.NodeSn
 		ctaVariant := pick(inFlight, components.ButtonSecondary, components.ButtonPrimary)
 		ctaDisabled := inFlight || !node.Online || s.busy || req.SourceURL == "" || modelReady
 		morphingLabelButton(c, "starter-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled).
-			OnClick(func() { s.requestNodeDownload(node, req, nil) })
+			OnClick(func() { s.requestModelDownload(remoteStarterModelDownloadIntent(node, chosen, req)) })
 	})
 }
 
@@ -254,11 +254,11 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 		canSubmit := node.Online && !s.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL)
 		submit := func() {
 			if canSubmit {
-				s.requestNodeDownload(node, req, func() {
+				s.requestModelDownload(remoteCustomModelDownloadIntent(node, req, func() {
 					if s.nodes.remoteCustomURL == trimmed {
 						s.nodes.remoteCustomURL = ""
 					}
-				})
+				}))
 			}
 		}
 		vStack(c, t.Density.Row, func() {

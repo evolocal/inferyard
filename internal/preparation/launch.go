@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"inferyard/internal/config"
 	"inferyard/internal/embedded"
+	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
@@ -255,31 +259,66 @@ func startupNinfer(model, servedModel string, contextSize int, network []string,
 	return append(args, network...), nil
 }
 
-func startupPythonOpenAI(
-	family, model, servedModel string, contextSize int, network []string, system string, opts LocalLaunchOptions,
-) ([]string, error) {
-	if family == "mlx-lm" {
-		if opts.Standalone {
-			args := []string{"-m", "mlx_lm.server", "--model", model}
-			return append(args, network...), nil
+func mlxRuntimeRoots(inst map[string]any) []string {
+	roots, _ := stringSliceFromAny(inst["runtime_roots"])
+	if cwd := strings.TrimSpace(strVal(inst["working_directory"])); cwd != "" && !slices.Contains(roots, cwd) {
+		roots = append(roots, cwd)
+	}
+	return roots
+}
+
+func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
+	if opts.Standalone {
+		exe := strings.TrimSpace(strVal(opts.Installation["executable"]))
+		plan := engines.ResolveMLXStandaloneServer(opts.ModelPath, exe, mlxRuntimeRoots(opts.Installation)...)
+		if plan.NeedsVLM && !plan.HasVLM {
+			msg := fmt.Sprintf("model architecture %q requires mlx-vlm>=%s in the mlx-lm virtual environment", plan.ModelType, engines.MinMLXVLMVersion)
+			return nil, &provisioning.PreparationError{
+				Reason: "mlx_vlm_required",
+				Code:   2,
+				Details: map[string]any{
+					"model_type":        plan.ModelType,
+					"required_package":  "mlx-vlm",
+					"min_version":       engines.MinMLXVLMVersion,
+					"installed_version": plan.VLMVersion,
+					"message":           msg,
+				},
+				Err: errors.New(msg),
+			}
 		}
-		mat, err := MaterializeFormalMLXScript(opts.StateDir)
-		if err != nil {
-			return nil, err
+		mod := "mlx_lm.server"
+		if plan.Module == "mlx_vlm.server" {
+			mod = "mlx_vlm.server"
 		}
-		args := []string{mat.FormalPath, "--model", model, "--max-model-len", strconv.Itoa(contextSize), "--served-model-name", servedModel}
+		args := []string{"-m", mod, "--model", opts.ModelPath}
 		return append(args, network...), nil
 	}
+	mat, err := MaterializeFormalMLXScript(opts.StateDir)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{mat.FormalPath, "--model", opts.ModelPath, "--max-model-len", strconv.Itoa(opts.ContextSize), "--served-model-name", opts.ServedModel}
+	return append(args, network...), nil
+}
+
+func startupVLLM(network []string, system string, opts LocalLaunchOptions) []string {
 	useEager := opts.Backend == "cpu" || (opts.Standalone && opts.Backend == "" && darwinConfirmedNoMetal(context.Background(), system, opts.DarwinNoMetal))
-	args := []string{"-m", "vllm.entrypoints.openai.api_server", "--model", model, "--max-model-len", strconv.Itoa(contextSize)}
+	args := []string{"-m", "vllm.entrypoints.openai.api_server", "--model", opts.ModelPath, "--max-model-len", strconv.Itoa(opts.ContextSize)}
 	if !opts.Standalone {
 		args = append(args, "--max-num-seqs", "1")
 	}
 	if useEager {
 		args = append(args, "--enforce-eager")
 	}
-	args = append(args, "--gpu-memory-utilization", "0.40", "--served-model-name", servedModel)
-	return append(args, network...), nil
+	args = append(args, "--gpu-memory-utilization", "0.40", "--served-model-name", opts.ServedModel)
+	return append(args, network...)
+}
+
+func startupPythonOpenAI(family string, network []string, system string, opts LocalLaunchOptions) ([]string, error) {
+	if family == "mlx-lm" {
+		return startupMLXLM(network, opts)
+	}
+	return startupVLLM(network, system, opts), nil
 }
 
 // BuildLocalLaunchSpec constructs concrete startup arguments and argv for a local engine
@@ -306,7 +345,7 @@ func BuildLocalLaunchSpec(opts LocalLaunchOptions) (LocalLaunchSpec, error) {
 	case family == "ninfer":
 		args, err = startupNinfer(opts.ModelPath, opts.ServedModel, opts.ContextSize, network, opts)
 	case family == "mlx-lm" || family == "vllm":
-		args, err = startupPythonOpenAI(family, opts.ModelPath, opts.ServedModel, opts.ContextSize, network, system, opts)
+		args, err = startupPythonOpenAI(family, network, system, opts)
 	default:
 		return LocalLaunchSpec{}, provisioning.NewPrepError("local_engine_family_unsupported", 2, nil)
 	}

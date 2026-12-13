@@ -127,6 +127,8 @@ func (m *ServiceManager) probeManagedLifecycle(ctx context.Context, ms *managedS
 	if !ready {
 		if reason == "timeout" {
 			m.handleManagedStartupTimeout(ms)
+		} else if detail, ok := strings.CutPrefix(reason, preloadFailureReasonPrefix); ok {
+			m.handleManagedStartupFailure(ms, "model_preload_failed: "+detail)
 		}
 		return
 	}
@@ -269,6 +271,18 @@ func absInt64(v int64) int64 {
 }
 
 func (m *ServiceManager) handleManagedStartupTimeout(ms *managedService) {
+	m.failManagedStartup(ms, "startup_timeout")
+}
+
+func (m *ServiceManager) handleManagedStartupFailure(ms *managedService, errMsg string) {
+	cleaned := sanitizeDiagnosticLine(errMsg, 512)
+	if cleaned == "" {
+		cleaned = "model_preload_failed"
+	}
+	m.failManagedStartup(ms, cleaned)
+}
+
+func (m *ServiceManager) failManagedStartup(ms *managedService, errMsg string) {
 	ms.mu.Lock()
 	if ms.record.Status != "starting" || ms.stopping {
 		ms.mu.Unlock()
@@ -288,7 +302,7 @@ func (m *ServiceManager) handleManagedStartupTimeout(ms *managedService) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	ms.record.Status, ms.record.State, ms.record.Crashed = "exited", "exited", true
-	ms.record.Error = "startup_timeout"
+	ms.record.Error = errMsg
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record

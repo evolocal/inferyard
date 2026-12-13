@@ -308,6 +308,10 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	click(t, tt, "Q8_0 llama-cpp")
 	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.model_drawer.download_this_label", "id", qwen06.ID))
+	tt.Frame()
+	settleMotion(tt)
+	requireTexts(t, tt, l10n.TR("downloads.confirm.title.install_engine"))
+	click(t, tt, l10n.TR("downloads.confirm.action.model_only"))
 	drainBusy()
 	ggufArgs := waitRecordedCall(t, mu, calls, func(a []string) bool {
 		return len(a) >= 2 && a[0] == "model" && a[1] == "acquire"

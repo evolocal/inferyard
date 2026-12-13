@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"inferyard/internal/embedded"
+	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
 )
 
@@ -356,5 +357,111 @@ func TestPrepareServePlanCommunityReceiptAndEdgeCases(t *testing.T) {
 		if !strings.Contains(strVal(symPlan["plan_path"]), filepath.Join("target-parent", "resolved-out")) {
 			t.Fatalf("symlink/.. collapsed lexically instead of OS order: %v", symPlan["plan_path"])
 		}
+	}
+}
+
+func makeTestMLXVenv(t *testing.T, venvDir, system, mlxVLMVer string) string {
+	t.Helper()
+	pyExe := writeBytes(t, testVenvPython(system, venvDir), []byte("#!/bin/sh\n"), 0o755)
+	writeBytes(t, filepath.Join(venvDir, "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
+	site := filepath.Join(venvDir, "lib", "python3.12", "site-packages")
+	if system == "Windows" {
+		site = filepath.Join(venvDir, "Lib", "site-packages")
+	}
+	writeBytes(t, filepath.Join(site, "mlx_lm", "__init__.py"), []byte(""), 0o644)
+	writeBytes(t, filepath.Join(site, "mlx_lm", "models", "qwen3.py"), []byte(""), 0o644)
+	if mlxVLMVer != "" {
+		writeBytes(t, filepath.Join(site, "mlx_vlm", "__init__.py"), []byte(""), 0o644)
+		writeBytes(t, filepath.Join(site, "mlx_vlm-"+mlxVLMVer+".dist-info", "METADATA"),
+			[]byte("Metadata-Version: 2.1\nName: mlx-vlm\nVersion: "+mlxVLMVer+"\n"), 0o644)
+	}
+	return pyExe
+}
+
+func TestPrepareServePlanMLXVLMServerRoutingAndRequiredError(t *testing.T) {
+	tmp := t.TempDir()
+	sys := hostTestSystem()
+
+	qwen3Dir := writeTestDirModel(t, filepath.Join(tmp, "Qwen3-4B-MLX"), map[string]any{
+		"model_type": "qwen3", "max_position_embeddings": 32768,
+		"quantization": map[string]any{"bits": 4, "group_size": 64},
+	}, nil)
+	qwen4Dir := writeTestDirModel(t, filepath.Join(tmp, "Qwen4-27B-MLX"), map[string]any{
+		"model_type": "qwen4_moe",
+		"text_config": map[string]any{
+			"model_type":              "qwen4_moe",
+			"max_position_embeddings": 65536,
+		},
+		"quantization": map[string]any{"bits": 4, "group_size": 64},
+	}, nil)
+
+	// 1. Venv without mlx-vlm: qwen3 routes to mlx_lm.server; qwen4_moe returns mlx_vlm_required.
+	plainInstDir := filepath.Join(tmp, "inst-plain")
+	plainPy := makeTestMLXVenv(t, filepath.Join(plainInstDir, "venv"), sys, "")
+	plainInst := writeTestInstallation(t, filepath.Join(plainInstDir, "installation.json"), "mlx-lm", plainPy, plainInstDir, []string{plainInstDir}, "", nil)
+
+	port1 := 48861
+	outPlainQwen3 := filepath.Join(tmp, "out-plain-qwen3")
+	verifyServePrepareContract(t, "mlx_plain_qwen3", ServePrepareOptions{
+		ModelPath: qwen3Dir, InstallationPath: plainInst, ContextSize: 4096, Port: &port1, OutDir: outPlainQwen3, System: sys,
+	}, "mlx-lm", false)
+	q3Plan, err := PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: qwen3Dir, InstallationPath: plainInst, ContextSize: 4096, Port: &port1, OutDir: outPlainQwen3, System: sys,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlan qwen3: %v", err)
+	}
+	if argv := q3Plan["argv"].([]string); !slices.Contains(argv, "mlx_lm.server") || slices.Contains(argv, "mlx_vlm.server") {
+		t.Fatalf("expected mlx_lm.server for qwen3, got %v", argv)
+	}
+
+	_, err = PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: plainInst, ContextSize: 4096, Port: &port1, OutDir: filepath.Join(tmp, "out-plain-qwen4"), System: sys,
+	})
+	var pe *provisioning.PreparationError
+	if !errors.As(err, &pe) || pe.Reason != "mlx_vlm_required" || pe.Code != 2 {
+		t.Fatalf("expected PreparationError(mlx_vlm_required, code=2), got %#v", err)
+	}
+	if pe.Details["model_type"] != "qwen4_moe" || pe.Details["required_package"] != "mlx-vlm" ||
+		pe.Details["min_version"] != engines.MinMLXVLMVersion || pe.Details["installed_version"] != "" {
+		t.Fatalf("unexpected mlx_vlm_required details: %+v", pe.Details)
+	}
+	if msg, _ := pe.Details["message"].(string); !strings.Contains(msg, "mlx-vlm>="+engines.MinMLXVLMVersion) || !strings.Contains(msg, "mlx-lm") {
+		t.Fatalf("expected clear mlx-vlm message, got %q", msg)
+	}
+
+	// 2. Venv with outdated mlx-vlm (0.3.0 < 0.8.4) also returns mlx_vlm_required with installed_version="0.3.0".
+	oldInstDir := filepath.Join(tmp, "inst-old-vlm")
+	oldPy := makeTestMLXVenv(t, filepath.Join(oldInstDir, "venv"), sys, "0.3.0")
+	oldInst := writeTestInstallation(t, filepath.Join(oldInstDir, "installation.json"), "mlx-lm", oldPy, oldInstDir, []string{oldInstDir}, "", nil)
+	_, err = PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: oldInst, ContextSize: 4096, Port: &port1, OutDir: filepath.Join(tmp, "out-old-qwen4"), System: sys,
+	})
+	var oldPE *provisioning.PreparationError
+	if !errors.As(err, &oldPE) || oldPE.Reason != "mlx_vlm_required" || oldPE.Details["installed_version"] != "0.3.0" {
+		t.Fatalf("expected outdated mlx-vlm error with installed_version=0.3.0, got %#v", err)
+	}
+
+	// 3. Venv with mlx-vlm 0.8.4: qwen4_moe routes to -m mlx_vlm.server and passes serve_plan.schema.json.
+	vlmInstDir := filepath.Join(tmp, "inst-vlm")
+	vlmPy := makeTestMLXVenv(t, filepath.Join(vlmInstDir, "venv"), sys, "0.8.4")
+	vlmInst := writeTestInstallation(t, filepath.Join(vlmInstDir, "installation.json"), "mlx-lm", vlmPy, vlmInstDir, []string{vlmInstDir}, "", nil)
+	port2 := 48862
+	outVLM := filepath.Join(tmp, "out-vlm-qwen4")
+	verifyServePrepareContract(t, "mlx_vlm_qwen4", ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: vlmInst, ContextSize: 4096, Port: &port2, OutDir: outVLM, System: sys,
+	}, "mlx-lm", false)
+	vlmPlan, err := PrepareServePlan(context.Background(), ServePrepareOptions{
+		ModelPath: qwen4Dir, InstallationPath: vlmInst, ContextSize: 4096, Port: &port2, OutDir: outVLM, System: sys,
+	})
+	if err != nil {
+		t.Fatalf("PrepareServePlan qwen4 with mlx-vlm: %v", err)
+	}
+	if vlmPlan["family"] != "mlx-lm" || vlmPlan["model_kind"] != "directory" {
+		t.Fatalf("unexpected family/model_kind: %+v", vlmPlan)
+	}
+	vlmArgv := vlmPlan["argv"].([]string)
+	if len(vlmArgv) < 5 || vlmArgv[1] != "-m" || vlmArgv[2] != "mlx_vlm.server" || vlmArgv[3] != "--model" {
+		t.Fatalf("expected -m mlx_vlm.server --model ..., got %v", vlmArgv)
 	}
 }

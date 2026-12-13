@@ -144,6 +144,7 @@ type EngineAsset struct {
 	Backend                                                                      string `json:"backend,omitempty"`
 	DeletePath                                                                   string `json:"delete_path,omitempty"`
 	TrackKey                                                                     string `json:"track_key,omitempty"`
+	MLXVLMVersion                                                                string `json:"mlx_vlm_version,omitempty"`
 	Managed, LatestDownload, Deletable, IsDefault                                bool
 }
 
@@ -304,26 +305,40 @@ func (s *Service) Registry() Registry { return s.buildRegistryFromData(s.registr
 
 func (e registryEntry) publicModel() ModelAsset { m := e.model; m.Path = e.path; return m }
 
+func resolvePublicEngineBackend(e registryEntry, eng EngineAsset) string {
+	if eng.Backend != "" {
+		return eng.Backend
+	}
+	if inferyard.IsStrataServerFamily(eng.Family) {
+		if e.installation != "" {
+			if backend := NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(e.installation))); backend != "" {
+				return backend
+			}
+		}
+		if eng.Path != "" {
+			if backend := NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path))); backend != "" {
+				return backend
+			}
+		}
+	}
+	if eng.Family == "vllm" {
+		if backend := detectVLLMVenvBackendForPlatform(cmp.Or(e.installation, eng.Path), runtime.GOOS+"/"+runtime.GOARCH); backend != "" {
+			return backend
+		}
+	}
+	return DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true})
+}
+
 func (e registryEntry) publicEngine() EngineAsset {
 	eng := e.engine
 	eng.Path = e.path
+	if strings.EqualFold(strings.TrimSpace(cmp.Or(eng.Family, e.family)), "mlx-lm") && strings.TrimSpace(eng.MLXVLMVersion) == "" {
+		eng.MLXVLMVersion = readLocalMLXVLMVersion(e)
+	}
 	if eng.Family == "llama-cpp" || (eng.Family == "" && strings.Contains(strings.ToLower(eng.Name), "llama")) {
 		eng.Distribution = detectLlamaDistribution(e, eng.Version, "")
 	}
-	if eng.Backend == "" && inferyard.IsStrataServerFamily(eng.Family) {
-		if e.installation != "" {
-			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(e.installation)))
-		}
-		if eng.Backend == "" && eng.Path != "" {
-			eng.Backend = NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path)))
-		}
-	}
-	if eng.Backend == "" && eng.Family == "vllm" {
-		eng.Backend = detectVLLMVenvBackendForPlatform(cmp.Or(e.installation, eng.Path), runtime.GOOS+"/"+runtime.GOARCH)
-	}
-	if eng.Backend == "" {
-		eng.Backend = DetectEngineBackend(EngineBackendQuery{Family: eng.Family, EnginePath: eng.Path, Name: eng.Name, Distribution: eng.Distribution, CheckLocalFS: true})
-	}
+	eng.Backend = resolvePublicEngineBackend(e, eng)
 	eng.TrackKey = EngineDefaultTrackKey(eng)
 	return eng
 }

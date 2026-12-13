@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/version"
 	"path/filepath"
 	"strings"
@@ -190,6 +191,18 @@ func (ec *engineUpdateEvalContext) populateFamilySpecificBaseline(cand *engineEv
 		}
 	case "polystrata":
 		ec.populatePolystrataBaseline(cand, info, platform)
+	case "mlx-lm":
+		if cand.hasEntry {
+			var vlmVer string
+			if ec.input.remoteNode {
+				vlmVer = EngineMLXVLMVersion(cand.entry.engine)
+			} else {
+				vlmVer = DetectLocalEngineMLXVLMVersion(cand.entry.publicEngine())
+			}
+			if !engines.MLXVLMVersionSatisfied(vlmVer) {
+				info.MissingComponents = []string{"mlx-vlm"}
+			}
+		}
 	case "vllm", "omlx":
 		if info.HasUpdate && (platform != "darwin/arm64" || cand.pyMinor == "12") {
 			info.WheelURLs = catalogManagedWheelURLs(cand.family, info.ReleaseID, platform)

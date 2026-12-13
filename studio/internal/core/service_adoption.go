@@ -3,9 +3,9 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
-	"inferyard/studio/internal/inferyard"
-	"inferyard/studio/internal/l10n"
+	"inferyard/internal/engines"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -43,19 +43,42 @@ type ServiceExitNotice struct {
 	Dismissed     bool     `json:"dismissed,omitempty"`
 }
 
-func (s *Service) adoptPollPeriod() time.Duration { return cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval) }
+func (s *Service) adoptPollPeriod() time.Duration {
+	return cmp.Or(s.adoptPollInterval, defaultAdoptPollInterval)
+}
+
+func ownerUsesMLXVLMServer(owner engineOwner) bool {
+	if strings.TrimSpace(owner.Family) != "mlx-lm" {
+		return false
+	}
+	if served := strings.TrimSpace(owner.ServedModel); served != "" && served != "default_model" &&
+		owner.Model != "" && normalizedPath(served) == normalizedPath(owner.Model) {
+		return true
+	}
+	return owner.Model != "" && engines.ResolveMLXStandaloneServer(owner.Model, owner.Executable).Module == "mlx_vlm.server"
+}
+
+func resolveAdoptedServiceID(owner engineOwner) string {
+	if owner.ServiceID != "" {
+		return owner.ServiceID
+	}
+	modelKey, engineKey := cmp.Or(owner.ModelName, owner.Model), cmp.Or(owner.Engine, owner.Family)
+	if modelKey != "" && engineKey != "" {
+		return ServiceIDFor(modelKey, engineKey)
+	}
+	return sanitizeSlugPart(owner.Candidate, 48)
+}
+
+func resolveAdoptedLogPath(workspace, logFile string) string {
+	if logFile != "" && !filepath.IsAbs(logFile) {
+		return filepath.Join(workspace, "logs", logFile)
+	}
+	return logFile
+}
 
 func prepareAdoptedStandaloneService(workspace, path string, owner engineOwner, migrateLegacy bool) *engineEntry {
-	serviceID := owner.ServiceID
-	if serviceID == "" {
-		modelKey, engineKey := cmp.Or(owner.ModelName, owner.Model), cmp.Or(owner.Engine, owner.Family)
-		if modelKey != "" && engineKey != "" {
-			serviceID = ServiceIDFor(modelKey, engineKey)
-		} else {
-			serviceID = sanitizeSlugPart(owner.Candidate, 48)
-		}
-		owner.ServiceID = serviceID
-	}
+	serviceID := resolveAdoptedServiceID(owner)
+	owner.ServiceID = serviceID
 	if migrateLegacy && workspace != "" {
 		if newPath := serviceOwnerPath(workspace, serviceID); writeEngineOwner(newPath, owner) == nil {
 			_ = os.Remove(path)
@@ -63,20 +86,22 @@ func prepareAdoptedStandaloneService(workspace, path string, owner engineOwner, 
 		}
 	}
 	port := cmp.Or(owner.Port, portFromEndpoint(owner.Endpoint))
-	logPath := owner.LogFile
-	if logPath != "" && !filepath.IsAbs(logPath) {
-		logPath = filepath.Join(workspace, "logs", logPath)
+	logPath := resolveAdoptedLogPath(workspace, owner.LogFile)
+	var probeRes engineHealthProbeResult
+	if owner.Endpoint != "" {
+		probeRes = probeEngineHealthContext(context.Background(), &http.Client{Timeout: 500 * time.Millisecond}, owner.Endpoint, owner.Local, owner.Family, ownerUsesMLXVLMServer(owner))
 	}
-	healthy := owner.Endpoint != "" && checkEngineHealth(&http.Client{Timeout: 500 * time.Millisecond}, owner.Endpoint, owner.Local, owner.Family)
-	initialState := "starting"
-	if healthy {
-		initialState = "running"
+	healthy := probeRes.ready
+	initialState := pickStr(healthy, "running", "starting")
+	state := ownerToEngineState(owner, initialState, EngineOriginStandalone, serviceID, logPath, port, true, nil)
+	if healthy && probeRes.loadedModel != "" && strings.TrimSpace(state.ServedModel) != probeRes.loadedModel {
+		state.ServedModel = probeRes.loadedModel
 	}
 	return &engineEntry{
 		ownerPath: path, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner),
 		family: owner.Family, wasHealthy: healthy, adopted: true,
 		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
-		state: ownerToEngineState(owner, initialState, EngineOriginStandalone, serviceID, logPath, port, true, nil),
+		state: state,
 	}
 }
 
@@ -90,85 +115,6 @@ func (s *Service) installAdoptedStandaloneServiceLocked(entry *engineEntry) bool
 	return true
 }
 
-func (s *Service) monitorAdoptedEngine(e *engineEntry) {
-	defer close(e.done)
-	health, ticker := &http.Client{Timeout: 2 * time.Second}, time.NewTicker(s.adoptPollPeriod())
-	defer ticker.Stop()
-	var lastMemSample time.Time
-	for {
-		select {
-		case <-e.detach:
-			return
-		case <-e.stop:
-			if inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "" {
-				_ = unloadPolystrata(e.state.Endpoint)
-			}
-			failure := s.terminateOwnerProcess(&e.owner, e.ownerPath)
-			if failure == nil && removeEngineOwner(e.ownerPath, e.owner) != nil {
-				failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
-			}
-			s.mu.Lock()
-			if failure != nil {
-				e.state.State, e.state.Error = "failed", failure
-				s.recordOrphanFromEntryLocked(e, failure)
-			} else {
-				e.state.State, e.state.Error = "stopped", nil
-			}
-			s.publishEngineLocked(e)
-			s.mu.Unlock()
-			return
-		case <-ticker.C:
-			alive, err := s.ownedTreeAlive(&e.owner, e.ownerPath)
-			s.syncEntryPIDSnapshot(e)
-			if err != nil {
-				s.mu.Lock()
-				failure := orphanIdentityError()
-				e.state.State, e.state.Error = "orphaned", failure
-				s.recordOrphanFromEntryLocked(e, failure)
-				if s.engine == e {
-					s.engine = nil
-				}
-				if e.state.ServiceID != "" && s.services[e.state.ServiceID] == e {
-					delete(s.services, e.state.ServiceID)
-				}
-				s.publishEngineLocked(e)
-				s.mu.Unlock()
-				return
-			}
-			if !alive {
-				_ = s.recordUnexpectedStandaloneExit(e, nil)
-				removeErr := removeEngineOwner(e.ownerPath, e.owner)
-				s.mu.Lock()
-				var failure *ApiError
-				if removeErr != nil {
-					failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.exited_owner_remove_failed")}
-					s.recordOrphanFromEntryLocked(e, failure)
-				} else {
-					failure = &ApiError{Code: "engine_exited", Message: l10n.TR("core.engine.err.exited")}
-				}
-				e.state.State, e.state.Error = "failed", failure
-				s.publishEngineLocked(e)
-				s.mu.Unlock()
-				return
-			}
-			s.mu.Lock()
-			starting, endpoint, local, family := e.state.State == "starting", e.state.Endpoint, e.state.Local, e.family
-			s.mu.Unlock()
-			if starting && endpoint != "" && checkEngineHealth(health, endpoint, local, family) {
-				s.mu.Lock()
-				if e.state.State == "starting" {
-					e.wasHealthy, e.state.State = true, "running"
-					s.publishEngineLocked(e)
-				}
-				s.mu.Unlock()
-				s.maybeSampleRuntimeMemory(e, &lastMemSample, true)
-				continue
-			}
-			s.maybeSampleRuntimeMemory(e, &lastMemSample, false)
-		}
-	}
-}
-
 func exitNoticePath(workspace string) string {
 	if workspace == "" {
 		return ""
@@ -176,7 +122,9 @@ func exitNoticePath(workspace string) string {
 	return filepath.Join(workspace, "service-exit-notices.json")
 }
 
-func (s *Service) exitNoticeFilePathLocked() string { return exitNoticePath(str(workspaceRoot(s.settings))) }
+func (s *Service) exitNoticeFilePathLocked() string {
+	return exitNoticePath(str(workspaceRoot(s.settings)))
+}
 
 func readExitNoticeLogAndHint(logPath string, maxLines int) ([]string, string) {
 	if strings.TrimSpace(logPath) == "" {

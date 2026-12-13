@@ -397,6 +397,41 @@ func openOutputDirectoryChecked(outDir string, resume bool, allowedParts, finalN
 	return resolved, nil
 }
 
+func preflightModelAcquireOutDir(outDir string, resume bool, finalName string) error {
+	if outDir == "" {
+		return NewPrepError("invalid_input", 2, nil)
+	}
+	absOut, err := evidence.AbsolutePreserveLinks(outDir)
+	if err != nil {
+		return mapPreflightOSErr(err)
+	}
+	info, lErr := os.Lstat(absOut)
+	if errors.Is(lErr, os.ErrNotExist) {
+		return nil
+	}
+	if lErr != nil {
+		return mapPreflightOSErr(lErr)
+	}
+	if !resume || !isNonSymlinkDir(info) {
+		return NewPrepError("output_exists", 2, nil)
+	}
+	return preflightResumeOutputDir(absOut, finalName)
+}
+
+func preflightResumeOutputDir(absOut, finalName string) error {
+	for _, name := range []string{"source.json", finalName} {
+		if name == "" {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(absOut, name)); err == nil {
+			return NewPrepError("output_exists", 2, nil)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return mapPreflightOSErr(err)
+		}
+	}
+	return nil
+}
+
 func hashRegularFile(path string) (int64, string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {

@@ -162,7 +162,6 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 		drawer(c.Key("downloads-model-detail-drawer"), &st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
-	isStrataPack := entry.Format == "strata_pack"
 	s.renderCatalogModelDrawer(c, &st.modelDrawerOpen, catalogModelDrawerOpts{
 		drawerKey: "downloads-model-detail-drawer", scrollKey: "downloads-model-drawer-scroll",
 		entry: entry, source: &st.modelSource, onSourceChange: st.setDirectModelSource, hostPlatform: s.downloadsHostPlatform(),
@@ -175,12 +174,8 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 			dlBtn := morphingLabelButton(c, "model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
 				Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(downloading || s.busy)
 			if !downloading && dlBtn.Clicked() {
-				if isStrataPack {
-					st.modelDrawerOpen = false
-					s.acquirePolystrataModelEntry(entry, st.modelSource)
-				} else {
-					s.acquireModelSource(activeURL, "")
-				}
+				st.modelDrawerOpen = false
+				s.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, activeURL))
 			}
 		},
 	})

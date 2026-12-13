@@ -100,6 +100,19 @@ func matchesManagedFamilyDist(distName, family string) bool {
 	return allowed[strings.ReplaceAll(strings.ToLower(strings.TrimSpace(distName)), "-", "_")]
 }
 
+func wheelMatchesManagedFamily(wheel, family string) bool {
+	w := strings.TrimSpace(wheel)
+	if w == "" {
+		return false
+	}
+	wheelName := filepath.Base(w)
+	if u, err := url.Parse(w); err == nil && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
+		wheelName = path.Base(u.Path)
+	}
+	m := receiptWheelNameRE.FindStringSubmatch(wheelName)
+	return len(m) > 2 && matchesManagedFamilyDist(m[1], family)
+}
+
 // InferManagedVersion extracts a best-effort version string from explicit/source/wheel/package/dir hints.
 func InferManagedVersion(
 	family, explicit, sourceURL string, packages, wheelURLs []string, fallbackName string,

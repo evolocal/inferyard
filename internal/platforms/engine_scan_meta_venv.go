@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 )
 
@@ -395,4 +396,62 @@ func vllmInstallationBackend(instDir string, installationDoc map[string]any, fam
 		exePath = evidence.JoinRaw(instDir, exePath)
 	}
 	return vllmVenvSupportsMetal(exePath)
+}
+
+func venvDirFromInstallationJSON(instPath string) string {
+	instDir := filepath.Dir(instPath)
+	if nested := evidence.JoinRaw(instDir, "venv"); isDirNoSymlink(nested) {
+		return nested
+	}
+	doc := readJSONDictFile(instPath, true)
+	if len(doc) == 0 {
+		return ""
+	}
+	exe, ok := doc["executable"].(string)
+	exePath := strings.TrimSpace(exe)
+	if !ok || exePath == "" {
+		return ""
+	}
+	if !filepath.IsAbs(exePath) {
+		exePath = evidence.JoinRaw(instDir, exePath)
+	}
+	if root := engines.VenvRootFromExecutable(exePath); root != "" {
+		return root
+	}
+	if root := envRootForPython(exePath); isDirFollow(root) {
+		return root
+	}
+	return ""
+}
+
+func resolveScannedMLXVenvDir(item map[string]any) string {
+	for _, cand := range []string{strings.TrimSpace(asString(item["path"])), strings.TrimSpace(asString(item["receipt"]))} {
+		if cand == "" {
+			continue
+		}
+		if strings.EqualFold(filepath.Base(cand), "installation.json") {
+			if root := venvDirFromInstallationJSON(cand); root != "" {
+				return root
+			}
+		}
+		if root := engines.VenvRootFromExecutable(cand); root != "" {
+			return root
+		}
+	}
+	return ""
+}
+
+func annotateScannedEnginePackages(details map[string]any) {
+	for _, item := range asMapSlice(details["engines"]) {
+		if !strings.EqualFold(strings.TrimSpace(asString(item["family"])), "mlx-lm") {
+			continue
+		}
+		venvDir := resolveScannedMLXVenvDir(item)
+		if venvDir == "" {
+			continue
+		}
+		if ver := engines.VenvPackageVersion(venvDir, "mlx-vlm"); ver != "" {
+			item["packages"] = map[string]string{"mlx-vlm": ver}
+		}
+	}
 }

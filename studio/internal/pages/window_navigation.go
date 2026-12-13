@@ -45,6 +45,7 @@ func (s *viewState) navigateToNow(page, detail string) {
 		s.openedReport.releaseSVGStage()
 	}
 	s.pendingDestructive = destructiveRequest{}
+	s.pendingModelDownload = nil
 	s.selected, s.detailID, s.promptPage = resolved, detail, resolved
 	s.rememberPageForWorkspace(resolved)
 }

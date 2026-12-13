@@ -186,6 +186,15 @@ func TestEngineFitEntrypointsAndCSV(t *testing.T) {
 	if err != nil || src != "verified_startup_directory_identity" || len(asString(ext["entrypoint_sha256"])) != 64 {
 		t.Fatalf("mlx-lm startup binding: src=%q ext=%v err=%v", src, ext, err)
 	}
+	vlmPath, vlmSrc, vlmExt, err := EngineFitStartupBinding("mlx-lm", []string{"python3", "-u", "-m", "mlx_vlm.server", "--model", tmp}, "/usr/bin/python3", tmp)
+	if err != nil || vlmSrc != "verified_startup_directory_identity" || len(vlmExt) != 0 || vlmPath != tmp {
+		t.Fatalf("mlx-lm mlx_vlm.server startup binding: p=%q src=%q ext=%v err=%v", vlmPath, vlmSrc, vlmExt, err)
+	}
+	_, _, _, err = EngineFitStartupBinding("mlx-lm", []string{"python3", "-m", "mlx_vlm.other", "--model", tmp}, "/usr/bin/python3", tmp)
+	var vlmPE *evidence.PreflightError
+	if !errors.As(err, &vlmPE) || vlmPE.Code != "engine_fit_startup_entrypoint_unverified" {
+		t.Fatalf("expected engine_fit_startup_entrypoint_unverified for mlx_vlm.other, got %v", err)
+	}
 	_, _, _, err = EngineFitStartupBinding("vllm", []string{"vllm", "serve", tmp, "--port", "8000"}, "/bin/vllm", tmp)
 	if err != nil {
 		t.Fatalf("vllm serve binding: %v", err)

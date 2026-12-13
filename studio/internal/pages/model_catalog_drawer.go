@@ -104,7 +104,7 @@ func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, fam inferyard.M
 		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
 		if !downloading && btn.Clicked() {
 			s.modelCatalog.drawerOpen = false
-			s.requestNodeDownload(opts.remoteNode, req, nil)
+			s.requestModelDownload(remoteCatalogVariantDownloadIntent(opts.remoteNode, fam, v, entry, req))
 		}
 	})
 }
@@ -113,13 +113,12 @@ func isPolystrataCatalogEntry(entry core.CatalogEntry) bool {
 	return entry.Format == "strata_pack" || strings.TrimSpace(entry.PolystrataFamily) != ""
 }
 
-func (s *viewState) triggerLocalCatalogDownload(entry core.CatalogEntry, sourcePref, activeURL string) {
+func (s *viewState) triggerLocalCatalogDownload(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, entry core.CatalogEntry, sourcePref, activeURL string) {
 	s.modelCatalog.drawerOpen = false
-	if isPolystrataCatalogEntry(entry) {
-		s.acquirePolystrataModelEntry(entry, sourcePref)
-	} else if activeURL != "" {
-		s.acquireModelSource(activeURL, "")
+	if !isPolystrataCatalogEntry(entry) && activeURL == "" {
+		return
 	}
+	s.requestModelDownload(localCatalogVariantDownloadIntent(fam, v, entry, sourcePref, activeURL))
 }
 
 func starterOptionFromVariant(v inferyard.ModelCatalogVariant, locale string) starterOption {
@@ -171,7 +170,7 @@ func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCa
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 		btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
 		if !downloading && btn.Clicked() {
-			s.triggerLocalCatalogDownload(entry, sourcePref, activeURL)
+			s.triggerLocalCatalogDownload(fam, v, entry, sourcePref, activeURL)
 		}
 	})
 }

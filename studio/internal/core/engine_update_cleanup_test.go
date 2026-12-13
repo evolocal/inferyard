@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -121,15 +122,17 @@ func TestUpdateEngineCleansReplacedManagedBinaryDirAndPreservesActiveOrExternal(
 func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 	dir := t.TempDir()
 	mlxInst, pyPath, siteDir := setupVenvEngineFixture(t, filepath.Join(dir, "mlx-venv"), "mlx-lm", "mlx-lm", "mlx_lm-0.31.0.dist-info", "0.31.0")
-	var gotSpec string
+	var gotArgs []string
 	doneCh := make(chan struct{})
 	svc := newTestService(t, Options{
 		SettingsPath: filepath.Join(dir, "settings.json"),
 		EngineUpdate: EngineUpdateOptions{
 			Platform: "darwin/arm64",
 			ExecUpgrade: func(_ context.Context, _ string, args ...string) (CommandOutput, error) {
-				gotSpec = args[len(args)-1]
+				gotArgs = append([]string(nil), args...)
 				mustWriteFile(t, filepath.Join(siteDir, "METADATA"), []byte("Name: mlx-lm\nVersion: 0.32.2\n"), 0o644)
+				vlmDist := filepath.Join(filepath.Dir(siteDir), "mlx_vlm-0.8.4.dist-info", "METADATA")
+				mustWriteFile(t, vlmDist, []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o644)
 				close(doneCh)
 				return CommandOutput{ExitCode: 0}, nil
 			},
@@ -164,12 +167,12 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 		t.Fatalf("unexpected task: %+v err=%+v", task, apiErr)
 	}
 	waitChan(t, doneCh, "timed out waiting for venv upgrade execution")
-	if gotSpec != "mlx-lm==0.32.2" {
-		t.Fatalf("expected pip spec mlx-lm==0.32.2, got %q", gotSpec)
+	if !slices.Contains(gotArgs, "mlx-lm==0.32.2") || !slices.Contains(gotArgs, "mlx-vlm>="+engines.MinMLXVLMVersion) {
+		t.Fatalf("expected pip specs mlx-lm==0.32.2 and mlx-vlm>=%s, got %v", engines.MinMLXVLMVersion, gotArgs)
 	}
 	waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
-	if updates := svc.EngineUpdates(); updates[engName].HasUpdate {
-		t.Fatalf("expected mlx-lm up to date after upgrade, got %+v", updates[engName])
+	if updates := svc.EngineUpdates(); updates[engName].HasUpdate || len(updates[engName].MissingComponents) != 0 {
+		t.Fatalf("expected mlx-lm up to date with mlx-vlm after upgrade, got %+v", updates[engName])
 	}
 }
 
@@ -216,5 +219,167 @@ func TestWindowsNodePrismUpstreamReleaseLeavesCatalogReleaseIDEmptyWhenUnbundled
 		if !info.HasUpdate || info.ReleaseID != "" || info.Action != EngineUpdateActionDrawer || info.ReleaseURL != "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12232-f702476" {
 			t.Fatalf("unexpected Windows unbundled prism update info: %+v", info)
 		}
+	}
+}
+
+func TestMLXLMProviderIncludesMLXVLM(t *testing.T) {
+	fam, ok := DefaultEngineCatalog().FamilyByID("mlx-lm")
+	if !ok || len(fam.Releases) != 1 || fam.Releases[0].ID != "mlx-lm-0.32.2" {
+		t.Fatalf("unexpected mlx-lm catalog family: ok=%v fam=%+v", ok, fam)
+	}
+	build := fam.Releases[0].Builds[0]
+	if build.ID != "engine-mlx-lm-macos-arm64" || build.ManagedSpec == nil {
+		t.Fatalf("unexpected mlx-lm build: %+v", build)
+	}
+	if !slices.Equal(build.ManagedSpec.WheelURLs, provisioning.ManagedVenvInstallWheelURLs("mlx-lm")) {
+		t.Fatalf("mlx-lm WheelURLs = %v, want %v", build.ManagedSpec.WheelURLs, provisioning.ManagedVenvInstallWheelURLs("mlx-lm"))
+	}
+	if !slices.ContainsFunc(build.Artifacts, func(a EngineArtifact) bool {
+		return a.URL == provisioning.MLXVLMWheelURL && a.SHA256 == provisioning.MLXVLMWheelSHA256 && a.Version == provisioning.MLXVLMVersion
+	}) {
+		t.Fatalf("expected runtime-mlx-vlm artifact in mlxLMProvider, got %+v", build.Artifacts)
+	}
+	if !strings.Contains(build.InstallCommand, "mlx-vlm=="+provisioning.MLXVLMVersion) {
+		t.Fatalf("expected mlx-vlm in InstallCommand, got %q", build.InstallCommand)
+	}
+}
+
+func TestEngineNeedsMLXVLMRepairAndLocalRepairExecution(t *testing.T) {
+	dir := t.TempDir()
+	mlxInst, pyPath, siteDir := setupVenvEngineFixture(t, filepath.Join(dir, "mlx-venv"), "mlx-lm", "mlx-lm", "mlx_lm-0.32.2.dist-info", "0.32.2")
+	var gotArgs []string
+	doneCh := make(chan struct{})
+	svc := newTestService(t, Options{
+		SettingsPath: filepath.Join(dir, "settings.json"),
+		EngineUpdate: EngineUpdateOptions{
+			Platform: "darwin/arm64",
+			ExecUpgrade: func(_ context.Context, _ string, args ...string) (CommandOutput, error) {
+				gotArgs = append([]string(nil), args...)
+				vlmDist := filepath.Join(filepath.Dir(siteDir), "mlx_vlm-0.8.4.dist-info", "METADATA")
+				mustWriteFile(t, vlmDist, []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o644)
+				close(doneCh)
+				return CommandOutput{ExitCode: 0}, nil
+			},
+		},
+	})
+	configureTestService(svc, "", mlxInst)
+
+	reg := svc.Registry()
+	if len(reg.Engines) != 1 {
+		t.Fatalf("expected 1 engine, got %d", len(reg.Engines))
+	}
+	eng := reg.Engines[0]
+	if !EngineNeedsMLXVLMRepair(eng) || EngineHasMLXVLM(eng) {
+		t.Fatalf("expected mlx-lm engine without mlx-vlm to need repair: %+v", eng)
+	}
+	if EngineNeedsMLXVLMRepair(EngineAsset{Family: "llama-cpp"}) {
+		t.Fatal("llama-cpp must not need mlx-vlm repair")
+	}
+	if EngineNeedsMLXVLMRepair(EngineAsset{Family: "mlx-lm", MLXVLMVersion: "0.8.4"}) {
+		t.Fatal("mlx-lm with mlx-vlm 0.8.4 must not need repair")
+	}
+	if !EngineNeedsMLXVLMRepair(EngineAsset{Family: "mlx-lm", MLXVLMVersion: "0.8.3"}) {
+		t.Fatal("mlx-lm with mlx-vlm 0.8.3 must need repair")
+	}
+	if updates := svc.EngineUpdates(); !slices.Contains(updates[eng.Name].MissingComponents, "mlx-vlm") {
+		t.Fatalf("expected MissingComponents=[mlx-vlm], got %+v", updates[eng.Name])
+	}
+
+	svc.mu.Lock()
+	svc.services["svc-mlx"] = &engineEntry{cmd: &exec.Cmd{Path: pyPath}, state: EngineState{State: "running", EngineName: eng.Name, Executable: pyPath}}
+	svc.mu.Unlock()
+	if _, err := svc.RepairMLXVLM(eng.Name); err == nil || err.Code != "engine_in_use" {
+		t.Fatalf("expected engine_in_use during active service, got %+v", err)
+	}
+	svc.mu.Lock()
+	delete(svc.services, "svc-mlx")
+	svc.mu.Unlock()
+
+	task, apiErr := svc.RepairMLXVLM(eng.Name)
+	if apiErr != nil || task.Kind != "engine_update" || task.State != "downloading" {
+		t.Fatalf("RepairMLXVLM unexpected task=%+v err=%+v", task, apiErr)
+	}
+	waitChan(t, doneCh, "timed out waiting for mlx-vlm repair execution")
+	if !slices.Contains(gotArgs, provisioning.MLXVLMWheelURL) {
+		t.Fatalf("expected mlx-vlm wheel URL in repair args, got %v", gotArgs)
+	}
+	waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
+
+	regAfter := svc.Registry()
+	if got := regAfter.Engines[0].MLXVLMVersion; got != "0.8.4" || EngineNeedsMLXVLMRepair(regAfter.Engines[0]) {
+		t.Fatalf("expected mlx-vlm 0.8.4 populated after repair, got %+v", regAfter.Engines[0])
+	}
+	bareSamePath := EngineAsset{Family: "mlx-lm", Path: mlxInst}
+	if got := EngineMLXVLMVersion(bareSamePath); got != "" {
+		t.Fatalf("EngineMLXVLMVersion must not probe local host FS, got %q", got)
+	}
+	if got := DetectLocalEngineMLXVLMVersion(bareSamePath); got != "0.8.4" {
+		t.Fatalf("DetectLocalEngineMLXVLMVersion = %q, want 0.8.4", got)
+	}
+	if _, err := svc.RepairMLXVLM(eng.Name); err == nil || err.Code != "engine_up_to_date" {
+		t.Fatalf("expected engine_up_to_date after repair, got %+v", err)
+	}
+}
+
+func TestRemoteNodeMLXVLMProjectionUpdateAndRepairRequest(t *testing.T) {
+	srv := newMockReleaseAPIServer(t, map[string]any{
+		"/pypi/mlx-lm/json": map[string]any{"info": map[string]any{"version": "0.33.0"}},
+	})
+	svc, _, peer, _ := newTestNodeEnv(t, "node-mac-vlm", "darwin/arm64", func(p *mockNodePeer) {
+		p.responses[remote.MethodNodeAssetsScan] = nodeScanPayload(nil, []map[string]any{
+			{
+				"path": "/Users/mac/engines/mlx-lm-0.32.2/installation.json",
+				"family": "mlx-lm", "version": "0.32.2", "install_mode": "managed_venv",
+				"managed": true, "deletable": true, "modified_ns": 100,
+				"packages": map[string]any{"mlx-lm": "0.32.2"},
+			},
+			{
+				"path": "/Users/mac/engines/mlx-lm-ready/installation.json",
+				"family": "mlx-lm", "version": "0.32.2", "install_mode": "managed_venv",
+				"managed": true, "deletable": true, "modified_ns": 90,
+				"packages": map[string]any{"mlx-lm": "0.32.2", "mlx-vlm": "0.8.4"},
+			},
+		})
+		p.responses[remote.MethodNodeDownloadStart] = map[string]any{"task_id": "dl-vlm", "kind": "engine", "title": "repair", "state": "queued"}
+	})
+	waitForRemoteNodeState(t, svc, "node-mac-vlm", func(s NodeSnapshot) bool {
+		return s.AssetsSnapshot.Parsed != nil && len(s.AssetsSnapshot.Parsed.Engines) == 2
+	})
+	svc.engineUpdater.opts.PyPIAPIBase, svc.engineUpdater.opts.AllowInsecureHTTP = srv.URL, true
+
+	reg, apiErr := svc.NodeRegistry("node-mac-vlm")
+	mustAPI(t, apiErr)
+	if len(reg.Engines) != 2 {
+		t.Fatalf("expected 2 remote engines, got %+v", reg.Engines)
+	}
+	missingEng, readyEng := reg.Engines[0], reg.Engines[1]
+	if !EngineNeedsMLXVLMRepair(missingEng) || EngineNeedsMLXVLMRepair(readyEng) || readyEng.MLXVLMVersion != "0.8.4" {
+		t.Fatalf("unexpected remote mlx-vlm projection: missing=%+v ready=%+v", missingEng, readyEng)
+	}
+
+	repairReq, apiErr := svc.BuildNodeEngineMLXVLMRepairRequest("node-mac-vlm", missingEng.Name)
+	mustAPI(t, apiErr)
+	if !repairReq.Upgrade || repairReq.InstallMode != "managed_venv" || repairReq.ReplacePath != missingEng.Path ||
+		!slices.Equal(repairReq.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+		t.Fatalf("unexpected remote repair request: %+v", repairReq)
+	}
+	_, apiErr = svc.StartNodeDownload(context.Background(), "node-mac-vlm", repairReq)
+	mustAPI(t, apiErr)
+	if p := nodeRPCParams[NodeDownloadStartRequest](t, peer, remote.MethodNodeDownloadStart); !p.Upgrade || !slices.Equal(p.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+		t.Fatalf("unexpected wire repair params: %+v", p)
+	}
+	if _, err := svc.BuildNodeEngineMLXVLMRepairRequest("node-mac-vlm", readyEng.Name); err == nil || err.Code != "engine_up_to_date" {
+		t.Fatalf("expected engine_up_to_date for ready remote mlx-lm, got %+v", err)
+	}
+
+	status, apiErr := svc.CheckNodeEngineUpdates(context.Background(), "node-mac-vlm")
+	mustAPI(t, apiErr)
+	if !slices.Contains(status.Updates[missingEng.Name].MissingComponents, "mlx-vlm") || len(status.Updates[readyEng.Name].MissingComponents) != 0 {
+		t.Fatalf("unexpected remote MissingComponents: %+v", status.Updates)
+	}
+	updReq, apiErr := svc.BuildNodeEngineUpdateRequest("node-mac-vlm", missingEng.Name)
+	mustAPI(t, apiErr)
+	if !slices.Equal(updReq.Packages, []string{"mlx-lm==0.33.0", "mlx-vlm>=" + engines.MinMLXVLMVersion}) {
+		t.Fatalf("expected remote mlx-lm update to include mlx-vlm, got %+v", updReq)
 	}
 }
