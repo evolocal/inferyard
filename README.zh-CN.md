@@ -40,11 +40,7 @@
 
 InferYard 会先检查各个模型版本和引擎能否在当前内存预算内启动。**推荐只采用明确开启思考的实测成绩。** 没有对应成绩时，模型标为「待测」，仍可按硬件条件推荐。默认优先选答对至少一半题目、速度达到 20 tok/s 的组合。与达标组合中的最高分相差两题以内时，先比较相同条件下的速度，速度相同时选内存占用更小的组合。详见[推荐规则](studio/README.md#match-models-and-engines)。
 
-从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后，由于当前安装包未签名，首次启动前需在终端执行以下命令清除隔离属性：
-
-```sh
-xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
-```
+从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后即可直接启动（macOS 发布包已完成 Developer ID 签名与公证）。
 
 启动 Studio 后，顶部非阻塞状态条会自动初始化工作区目录并执行设备检查，支持随时取消、重试或就地调整目录、下载源与代理——启动与常规测评零 Python / `uv` 依赖（仅按需安装 `mlx-lm`、`oMLX`、`vLLM` 等受管 Python 引擎时才会使用 `uv`）。详见 [Studio 首次使用说明](studio/README.md#pages-and-first-launch)。
 

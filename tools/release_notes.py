@@ -9,11 +9,7 @@ from pathlib import Path
 
 MACOS_INSTALL_SECTION = """## macOS installation
 
-Open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and clear the quarantine attribute before first launch (the release build is unsigned):
-
-```sh
-xattr -dr com.apple.quarantine /Applications/InferYard\\ Studio.app
-```"""
+Open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and launch it directly (Developer ID signed and notarized)."""
 
 _NEXT_HEADING_RE = re.compile(r"^##\s+")
 _RELEASE_CHORE_BULLET_RE = re.compile(r"^\s*[-*•]\s+chore\(release\):", re.IGNORECASE)
