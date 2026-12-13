@@ -91,17 +91,27 @@ class MacOSSignTests(unittest.TestCase):
     def test_setup_preserves_existing_keychains_and_deletes_temp_p12(self) -> None:
         commands: list[list[str]] = []
 
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-            commands.append(cmd)
-            if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-            if cmd[:3] == ["security", "find-identity", "-v"]:
-                return _ok(
-                    stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Xudong Guo ({SAMPLE_TEAM})"\n'
-                )
-            return _ok()
-
         with tempfile.TemporaryDirectory() as td:
+            xcode_dev = Path(td) / "Xcode.app/Contents/Developer"
+            g2_cer = (
+                Path(td)
+                / "Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
+            )
+            g2_cer.parent.mkdir(parents=True)
+            g2_cer.write_bytes(b"fake-g2-der")
+
+            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                commands.append(cmd)
+                if cmd == ["xcode-select", "-p"]:
+                    return _ok(stdout=f"{xcode_dev}\n")
+                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+                if cmd[:3] == ["security", "find-identity", "-v"]:
+                    return _ok(
+                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Xudong Guo ({SAMPLE_TEAM})"\n'
+                    )
+                return _ok()
+
             out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
             self.assertEqual(out["enabled"], "true")
             self.assertEqual(out["identity"], SAMPLE_SHA1)
@@ -111,6 +121,9 @@ class MacOSSignTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(p8_path.stat().st_mode), 0o600)
             self.assertFalse((state_dir / "cert.p12").exists())
 
+            g2_imports = [c for c in commands if c[:2] == ["security", "import"] and str(g2_cer) in c]
+            self.assertEqual(len(g2_imports), 1)
+            self.assertIn("x509", g2_imports[0])
             list_set = [c for c in commands if c[:3] == ["security", "list-keychains", "-d"] and "-s" in c]
             self.assertEqual(len(list_set), 1)
             self.assertEqual(
@@ -118,6 +131,22 @@ class MacOSSignTests(unittest.TestCase):
                 [out["keychain"], "/Users/runner/Library/Keychains/login.keychain-db"],
             )
             self.assertTrue(any(c[:2] == ["security", "set-key-partition-list"] for c in commands))
+
+    def test_setup_includes_raw_find_identity_diagnostic_when_untrusted(self) -> None:
+        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            if cmd == ["xcode-select", "-p"]:
+                return _fail(1)
+            if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+            if cmd[:3] == ["security", "find-identity", "-v"]:
+                return _ok(stdout="     0 valid identities found\n")
+            if cmd[:3] == ["security", "find-identity", "-p"]:
+                return _ok(stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: X ({SAMPLE_TEAM})" (CSSMERR_TP_NOT_TRUSTED)\n')
+            return _ok()
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(SystemExit, "CSSMERR_TP_NOT_TRUSTED"):
+                macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
 
     def test_setup_cleans_up_and_redacts_password_on_import_failure(self) -> None:
         commands: list[list[str]] = []
