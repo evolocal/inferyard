@@ -267,7 +267,9 @@ func TestModelAcquireWithEngineYesManagedVenvAndRepair(t *testing.T) {
 		outDir := filepath.Join(tmp, "qwen4-mlx")
 		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-mlx-4bit", "--out", outDir, "--with-engine", "-y"})
 		wantDir := filepath.Join(tmp, "engines", "mlx-lm-"+provisioning.MLXLMVersion)
-		if code != exitOK || gotVenv.Upgrade || gotVenv.OutDir != wantDir || !slices.Contains(gotVenv.WheelURLs, provisioning.MLXVLMWheelURL) {
+		if code != exitOK || gotVenv.Upgrade || gotVenv.OutDir != wantDir ||
+			!slices.Contains(gotVenv.WheelURLs, provisioning.MLXVLMWheelURL) ||
+			!slices.Equal(gotVenv.Packages, provisioning.ManagedVenvInstallPackages("mlx-lm")) {
 			t.Fatalf("code=%d gotVenv=%+v doc=%+v", code, gotVenv, doc)
 		}
 		eng := doc["details"].(map[string]any)["engine"].(map[string]any)
@@ -305,7 +307,9 @@ func TestModelAcquireWithEngineYesManagedVenvAndRepair(t *testing.T) {
 
 		outDir := filepath.Join(tmp, "qwen4-mlx")
 		code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-mlx-4bit", "--out", outDir, "--with-engine", "--yes"})
-		if code != exitOK || !gotVenv.Upgrade || gotVenv.OutDir != existingMLXDir || !slices.Equal(gotVenv.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+		if code != exitOK || !gotVenv.Upgrade || gotVenv.OutDir != existingMLXDir ||
+			!slices.Equal(gotVenv.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) ||
+			!slices.Equal(gotVenv.Packages, provisioning.MLXVLMRepairPackages()) {
 			t.Fatalf("code=%d gotVenv=%+v doc=%+v", code, gotVenv, doc)
 		}
 		eng := doc["details"].(map[string]any)["engine"].(map[string]any)

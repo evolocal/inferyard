@@ -318,7 +318,7 @@ func resolveMLXLMAutoBuild(platform string) AutoEngineBuildSpec {
 		Family: "mlx-lm", ReleaseID: "mlx-lm-" + MLXLMVersion, BuildID: "engine-mlx-lm-macos-arm64",
 		Version: MLXLMVersion, Distribution: "PyPI", Platform: platform, Variant: "Python venv",
 		InstallMode: AutoEngineInstallManagedVenv, ReleaseURL: relURL,
-		Python: DefaultManagedVenvPython, WheelURLs: ManagedVenvInstallWheelURLs("mlx-lm"),
+		Python: DefaultManagedVenvPython, WheelURLs: ManagedVenvInstallWheelURLs("mlx-lm"), Packages: ManagedVenvInstallPackages("mlx-lm"),
 	}
 }
 

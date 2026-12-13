@@ -1,6 +1,10 @@
 package provisioning
 
 import (
+	"net/url"
+	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"inferyard/internal/engines"
@@ -220,9 +224,23 @@ func ManagedVenvInstallWheelURLs(family string) []string {
 	}
 }
 
+// ManagedVenvInstallPackages returns extra pip/uv package requirements installed
+// alongside ManagedVenvInstallWheelURLs for a managed Python venv of family.
+// For mlx-lm it includes tiktoken, required by custom tokenizers such as Qwen4
+// (tokenization_qwen4.py / Qwen4Tokenizer).
+func ManagedVenvInstallPackages(family string) []string {
+	switch strings.ToLower(strings.TrimSpace(family)) {
+	case "mlx-lm":
+		return []string{"tiktoken"}
+	default:
+		return nil
+	}
+}
+
 // ManagedVenvUpgradePackages returns the pip/uv package requirement specs for
 // upgrading a managed venv engine. For mlx-lm it always includes mlx-vlm>=0.8.4
-// so upgraded venvs can serve Qwen4 MLX models without an extra repair step.
+// and companion packages (such as tiktoken) so upgraded venvs can serve Qwen4
+// MLX models without an extra repair step.
 func ManagedVenvUpgradePackages(family, targetVersion string) []string {
 	fam := strings.ToLower(strings.TrimSpace(family))
 	if fam == "" {
@@ -234,7 +252,7 @@ func ManagedVenvUpgradePackages(family, targetVersion string) []string {
 		primary = fam + "==" + ver
 	}
 	if fam == "mlx-lm" {
-		return []string{primary, "mlx-vlm>=" + engines.MinMLXVLMVersion}
+		return append([]string{primary, "mlx-vlm>=" + engines.MinMLXVLMVersion}, ManagedVenvInstallPackages(fam)...)
 	}
 	return []string{primary}
 }
@@ -243,6 +261,74 @@ func ManagedVenvUpgradePackages(family, targetVersion string) []string {
 // repair mlx-vlm inside an existing mlx-lm virtual environment.
 func MLXVLMRepairWheelURLs() []string {
 	return []string{MLXVLMWheelURL}
+}
+
+// MLXVLMRepairPackages returns companion pip/uv package requirements installed
+// alongside MLXVLMRepairWheelURLs when repairing an existing mlx-lm venv.
+func MLXVLMRepairPackages() []string {
+	return ManagedVenvInstallPackages("mlx-lm")
+}
+
+var pyDistNamePrefixRE = regexp.MustCompile(`^[A-Za-z0-9._-]+`)
+
+func normalizePyDistName(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	s = strings.ReplaceAll(s, "_", "-")
+	s = strings.ReplaceAll(s, ".", "-")
+	return s
+}
+
+func wheelFileBase(spec string) string {
+	if u, err := url.Parse(spec); err == nil && (strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
+		return path.Base(u.Path)
+	}
+	return filepath.Base(spec)
+}
+
+func managedVenvSpecDistName(spec string) string {
+	s := strings.TrimSpace(spec)
+	if s == "" {
+		return ""
+	}
+	if base := wheelFileBase(s); strings.HasSuffix(strings.ToLower(base), ".whl") {
+		if m := receiptWheelNameRE.FindStringSubmatch(base); len(m) > 1 {
+			return normalizePyDistName(m[1])
+		}
+		return ""
+	}
+	// Conditional PEP 508 markers (e.g. "; python_version < '3.12'") may skip
+	// installation at runtime, so keep unconditional companion deps for uv to resolve.
+	if strings.Contains(s, ";") {
+		return ""
+	}
+	return normalizePyDistName(pyDistNamePrefixRE.FindString(s))
+}
+
+func mergeManagedVenvCompanionPackages(family string, wheels, pkgs []string) []string {
+	companions := ManagedVenvInstallPackages(family)
+	if len(companions) == 0 {
+		return pkgs
+	}
+	seen := make(map[string]bool, len(wheels)+len(pkgs))
+	for _, group := range [][]string{wheels, pkgs} {
+		for _, spec := range group {
+			if name := managedVenvSpecDistName(spec); name != "" {
+				seen[name] = true
+			}
+		}
+	}
+	merged := append([]string(nil), pkgs...)
+	for _, req := range companions {
+		name := managedVenvSpecDistName(req)
+		if name != "" && seen[name] {
+			continue
+		}
+		merged = append(merged, req)
+		if name != "" {
+			seen[name] = true
+		}
+	}
+	return merged
 }
 
 func linuxCUDA128RuntimeSources() []RuntimeSourceSpec {

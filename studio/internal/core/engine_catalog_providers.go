@@ -70,10 +70,14 @@ func strataProvider() EngineCatalogProvider {
 }
 
 func mlxLMProvider() EngineCatalogProvider {
+	extraPkgs := provisioning.ManagedVenvInstallPackages("mlx-lm")
 	installCmd := "uv venv ~/.venvs/mlx-lm --python " + provisioning.DefaultManagedVenvPython +
 		" && uv pip install --python ~/.venvs/mlx-lm/bin/python mlx-lm==" + provisioning.MLXLMVersion +
 		" mlx==" + provisioning.MLXRuntimeVersion +
 		" mlx-vlm==" + provisioning.MLXVLMVersion
+	if len(extraPkgs) > 0 {
+		installCmd += " " + strings.Join(extraPkgs, " ")
+	}
 	return StaticEngineProvider{Family: EngineFamilyCatalog{
 		ID: "mlx-lm", Name: "mlx-lm", Description: l10n.TR("core.engine_catalog.description.mlx_lm"),
 		ModelFormat: "directory", HomepageURL: "https://github.com/ml-explore/mlx-lm",
@@ -88,7 +92,7 @@ func mlxLMProvider() EngineCatalogProvider {
 					artifactFromCatalog("runtime-mlx", "runtime", "mlx", provisioning.MLXRuntimeVersion),
 					artifactFromCatalog("runtime-mlx-vlm", "runtime", "mlx-vlm", provisioning.MLXVLMVersion),
 				},
-				ManagedSpec:    &EngineManagedVenvSpec{Python: provisioning.DefaultManagedVenvPython, WheelURLs: provisioning.ManagedVenvInstallWheelURLs("mlx-lm")},
+				ManagedSpec:    &EngineManagedVenvSpec{Python: provisioning.DefaultManagedVenvPython, WheelURLs: provisioning.ManagedVenvInstallWheelURLs("mlx-lm"), Packages: extraPkgs},
 				InstallCommand: installCmd,
 				Note:           l10n.TR("core.engine_catalog.note.python_venv_register"),
 			}},

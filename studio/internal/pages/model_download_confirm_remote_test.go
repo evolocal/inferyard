@@ -113,7 +113,8 @@ func TestModelDownloadConfirmRemoteMLXVLMRepairAndManualPolystrata(t *testing.T)
 	}
 	if started[0].Kind != "engine" || !started[0].Upgrade || started[0].InstallMode != "managed_venv" ||
 		started[0].ReplacePath != "/Users/mac/engines/mlx-lm-0.32.2/installation.json" ||
-		!slices.Equal(started[0].WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+		!slices.Equal(started[0].WheelURLs, provisioning.MLXVLMRepairWheelURLs()) ||
+		!slices.Equal(started[0].Packages, provisioning.MLXVLMRepairPackages()) {
 		t.Fatalf("unexpected remote mlx-vlm repair request: %+v", started[0])
 	}
 	if started[1].Kind != "model" || !strings.Contains(started[1].SourceURL, "Qwen4-35B-A3B-MLX-4bit") {

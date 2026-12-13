@@ -32,7 +32,8 @@ type EngineUpdateInfo struct {
 	PrebuiltURL      string             `json:"prebuilt_url,omitempty"`
 	PrebuiltSHA256   string             `json:"prebuilt_sha256,omitempty"`
 	ArchiveSHA256    string             `json:"archive_sha256,omitempty"`
-	WheelURLs        []string           `json:"wheel_urls,omitempty"`
+	WheelURLs         []string           `json:"wheel_urls,omitempty"`
+	Packages          []string           `json:"packages,omitempty"`
 	AssetName        string             `json:"asset_name,omitempty"`
 	AssetBytes       int64              `json:"asset_bytes,omitempty"`
 	Distribution     string             `json:"distribution,omitempty"`

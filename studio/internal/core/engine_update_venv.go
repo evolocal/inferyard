@@ -17,8 +17,11 @@ import (
 )
 
 func venvUpgradeTargetSpecs(info EngineUpdateInfo, pkg string) []string {
-	if len(info.WheelURLs) > 0 {
-		return append([]string(nil), info.WheelURLs...)
+	if len(info.WheelURLs) > 0 || len(info.Packages) > 0 {
+		specs := make([]string, 0, len(info.WheelURLs)+len(info.Packages))
+		specs = append(specs, info.WheelURLs...)
+		specs = append(specs, info.Packages...)
+		return specs
 	}
 	ver := ""
 	if trimmed := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); trimmed != "" {

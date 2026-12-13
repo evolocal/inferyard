@@ -353,6 +353,7 @@ func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
 		LatestVersion:    installedVer,
 		ReleaseURL:       "https://pypi.org/project/mlx-vlm/" + provisioning.MLXVLMVersion + "/",
 		WheelURLs:        provisioning.MLXVLMRepairWheelURLs(),
+		Packages:         provisioning.MLXVLMRepairPackages(),
 		Action:           EngineUpdateActionVenv,
 	}
 	displayName := fmt.Sprintf("mlx-lm · mlx-vlm %s", provisioning.MLXVLMVersion)
