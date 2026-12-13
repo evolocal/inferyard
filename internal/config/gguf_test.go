@@ -108,3 +108,41 @@ func TestReadGGUFMetadataErrors(t *testing.T) {
 		t.Fatal("expected error for truncated GGUF")
 	}
 }
+
+func TestReadGGUFMetadataSplitNoAndSecondaryDetection(t *testing.T) {
+	tmp := t.TempDir()
+	primaryData := buildSyntheticGGUF(t, 3, 8, []ggufKV{
+		{key: "general.architecture", kind: 8, val: "qwen4exp"},
+		{key: "split.no", kind: 4, val: uint32(0)},
+		{key: "split.count", kind: 4, val: uint32(2)},
+	})
+	secondaryData := buildSyntheticGGUF(t, 3, 8, []ggufKV{
+		{key: "split.no", kind: 4, val: uint32(1)},
+		{key: "split.count", kind: 4, val: uint32(2)},
+	})
+	p1 := filepath.Join(tmp, "primary.gguf")
+	p2 := filepath.Join(tmp, "secondary.gguf")
+	if err := os.WriteFile(p1, primaryData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, secondaryData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	md1, err := ReadGGUFMetadata(p1)
+	if err != nil {
+		t.Fatalf("ReadGGUFMetadata primary: %v", err)
+	}
+	if md1["split.no"] != int64(0) || md1["split.count"] != int64(2) || IsSecondarySplitGGUFMetadata(md1) {
+		t.Fatalf("unexpected primary split metadata: %+v", md1)
+	}
+	md2, err := ReadGGUFMetadata(p2)
+	if err != nil {
+		t.Fatalf("ReadGGUFMetadata secondary: %v", err)
+	}
+	if md2["split.no"] != int64(1) || md2["split.count"] != int64(2) || !IsSecondarySplitGGUFMetadata(md2) {
+		t.Fatalf("expected secondary split metadata: %+v", md2)
+	}
+	if IsSecondarySplitGGUFMetadata(nil) || IsSecondarySplitGGUFMetadata(map[string]any{"split.no": int64(1), "split.count": int64(1)}) {
+		t.Fatal("expected false for nil or split.count <= 1")
+	}
+}

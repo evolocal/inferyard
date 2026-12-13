@@ -26,6 +26,7 @@ var (
 		"no_local_model":                   "未发现本地 GGUF；可用 --model 指定已有模型",
 		"invalid_or_unreadable_gguf":       "模型不存在、不可读或 GGUF 元数据无效",
 		"invalid_or_unreadable_ninfer":     "模型不存在、不可读或 NInfer 容器头部无效",
+		"split_gguf_incomplete":            "分片 GGUF 文件不完整",
 		"chat_template_unavailable":        "模型缺少聊天模板",
 		"host_memory_unavailable":          "可用内存未检测到，无法估算模型容量",
 		"insufficient_host_memory":         "可用系统内存不足",

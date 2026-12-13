@@ -215,56 +215,114 @@ func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, target
 	return prot.touchesFile(canonAsset) || prot.touchesFile(canonTarget) || (targetIsDir && prot.touchesDir(canonTarget))
 }
 
-func resolveModelDeleteTargetProtected(modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs) (string, bool) {
-	target, targetIsDir := modelPath, format == "directory"
+func resolveModelDeleteTargetProtected(
+	modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs, symlinkRefs []modelSymlinkRef,
+) (string, bool) {
+	target, targetIsDir, targetExists := modelPath, format == "directory", false
 	if info, err := os.Lstat(modelPath); err == nil {
-		targetIsDir = info.IsDir()
+		targetIsDir, targetExists = info.IsDir(), true
 		if matchedRoot, ok := strictlyInsideAnyRoot(modelPath, modelRoots); ok {
 			target = resolveStandardModelDeleteTarget(modelPath, matchedRoot, targetIsDir, protectedDataDirs)
 		}
 		if tInfo, tErr := os.Lstat(target); tErr == nil {
-			targetIsDir = tInfo.IsDir()
+			targetIsDir, targetExists = tInfo.IsDir(), true
 		}
 	}
-	return target, isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot)
+	protected := isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot) ||
+		isTargetReferencedByOtherModelSymlink(modelPath, target, targetIsDir, symlinkRefs) ||
+		(targetExists && verifyAssetTreeSafe(target, targetIsDir) != nil)
+	return target, protected
 }
 
-func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []string, models []registryEntry, scanned *inferyard.AssetScan) (int64, *int64) {
+func addStandardRegistryModelBytes(entry registryEntry, countedFiles map[string]bool, modelRoots []string) int64 {
+	if entry.path != "" && entry.model.Format == "gguf" {
+		if shards := expandSplitGGUFShardsFollowSymlinks(entry.path, modelRoots); len(shards) > 0 {
+			var sum int64
+			for _, sh := range shards {
+				if !countedFiles[sh.path] {
+					countedFiles[sh.path] = true
+					sum += sh.size
+				}
+			}
+			return sum
+		}
+	}
+	if entry.path != "" {
+		canonPath := cleanOrCanonical(entry.path)
+		if countedFiles[canonPath] {
+			return 0
+		}
+		countedFiles[canonPath] = true
+	}
+	if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
+		return *entry.model.SizeBytes
+	}
+	return 0
+}
+
+func addStrataPackRegistryModelBytes(entry registryEntry, countedFiles map[string]bool) int64 {
+	if len(entry.assetFiles) == 0 {
+		if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
+			return *entry.model.SizeBytes
+		}
+		return 0
+	}
+	var sum int64
+	for _, f := range entry.assetFiles {
+		if f.size > 0 && !countedFiles[f.path] {
+			countedFiles[f.path] = true
+			sum += f.size
+		}
+	}
+	return sum
+}
+
+func sumRegistryModelBytes(models []registryEntry, modelRoots []string) int64 {
 	var total int64
 	countedFiles := map[string]bool{}
 	for _, entry := range models {
-		if entry.model.Format == "strata_pack" {
-			continue
-		}
-		if entry.path != "" {
-			countedFiles[entry.path] = true
-			if entry.model.Format == "gguf" {
-				if shards, ok := expandSplitGGUFShards(entry.path); ok {
-					for _, sh := range shards {
-						countedFiles[sh.path] = true
-					}
-				}
-			}
-		}
-		if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
-			total += *entry.model.SizeBytes
+		if entry.model.Format != "strata_pack" {
+			total += addStandardRegistryModelBytes(entry, countedFiles, modelRoots)
 		}
 	}
 	for _, entry := range models {
-		if entry.model.Format != "strata_pack" {
-			continue
-		}
-		if len(entry.assetFiles) > 0 {
-			for _, f := range entry.assetFiles {
-				if f.size > 0 && !countedFiles[f.path] {
-					countedFiles[f.path] = true
-					total += f.size
-				}
-			}
-		} else if entry.model.SizeBytes != nil && *entry.model.SizeBytes > 0 {
-			total += *entry.model.SizeBytes
+		if entry.model.Format == "strata_pack" {
+			total += addStrataPackRegistryModelBytes(entry, countedFiles)
 		}
 	}
+	return total
+}
+
+func scannedModelsDiskFreeBytes(scanned *inferyard.AssetScan, primaryModels *string) *int64 {
+	if scanned == nil {
+		return nil
+	}
+	primaryCanon := ""
+	if primaryModels != nil && strings.TrimSpace(*primaryModels) != "" {
+		if c, err := canonical(*primaryModels); err == nil {
+			primaryCanon = c
+		}
+	}
+	var fallback *int64
+	for _, r := range scanned.Roots {
+		if r.Kind != "models" || r.DiskFreeBytes == nil {
+			continue
+		}
+		v := *r.DiskFreeBytes
+		if primaryCanon != "" {
+			if c, err := canonical(r.Path); err == nil && c == primaryCanon {
+				return &v
+			}
+		}
+		if fallback == nil {
+			fallback = &v
+		}
+	}
+	return fallback
+}
+
+func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []string, models []registryEntry, scanned *inferyard.AssetScan) (int64, *int64) {
+	total := sumRegistryModelBytes(models, modelRoots)
 	if total == 0 && scanned != nil && scanned.TotalModelBytes != nil {
 		total = *scanned.TotalModelBytes
 	}
@@ -278,31 +336,7 @@ func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []stri
 			return total, free
 		}
 	}
-	if scanned != nil {
-		var fallback *int64
-		primaryCanon := ""
-		if primaryModels != nil && strings.TrimSpace(*primaryModels) != "" {
-			if c, err := canonical(*primaryModels); err == nil {
-				primaryCanon = c
-			}
-		}
-		for _, r := range scanned.Roots {
-			if r.Kind != "models" || r.DiskFreeBytes == nil {
-				continue
-			}
-			v := *r.DiskFreeBytes
-			if primaryCanon != "" {
-				if c, err := canonical(r.Path); err == nil && c == primaryCanon {
-					return total, &v
-				}
-			}
-			if fallback == nil {
-				fallback = &v
-			}
-		}
-		return total, fallback
-	}
-	return total, nil
+	return total, scannedModelsDiskFreeBytes(scanned, primaryModels)
 }
 
 func (s *Service) InspectDeleteAsset(kind, name string) (AssetDeleteInfo, *ApiError) {
@@ -366,7 +400,9 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
 		if m.Format == "strata_pack" {
-			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), s.findAssetRawPath("model", name, m.Path), m.Path)
+			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), polystrataModelDeleteInput{
+				rawCfgPath: s.findAssetRawPath("model", name, m.Path), canonCfgPath: m.Path, models: reg.Models,
+			})
 			if err != nil {
 				return AssetDeleteInfo{}, err
 			}
@@ -382,9 +418,13 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 		}
 		wsEngines := workspaceEnginesRoot(u, paths)
 		target, protected := resolveModelDeleteTargetProtected(m.Path, m.Format, deletableModelRoots(u, paths),
-			protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""))
+			protectedPolystrataDataDirs(u, paths, wsEngines), collectOtherPolystrataProtectedRefs(u, paths, wsEngines, ""),
+			collectModelSymlinkRefs(activeModelRoots(u, paths)))
 		if protected {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
+		}
+		if splitInfo, ok := inspectSplitGGUFModelDelete(u, paths, name, target); ok {
+			return splitInfo, nil
 		}
 		fp, computedSize := standardAssetDeleteSummary("model", target)
 		sizePtr := clone(m.SizeBytes)

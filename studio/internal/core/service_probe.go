@@ -324,6 +324,14 @@ func cachedPlanMatchesTarget(plan inferyard.ServePlan, modelPath string, eng reg
 	return normalizedPath(plan.Argv[0]) == normalizedPath(wantExe)
 }
 
+func cachedMLXPlanValid(plan inferyard.ServePlan) bool {
+	expected := engines.ResolveMLXStandaloneServer(plan.ModelPath, plan.Argv[0], plan.WorkingDirectory)
+	if (expected.NeedsVLM && !expected.HasVLM) || (expected.NeedsTiktoken && expected.HasVenv && !expected.HasTiktoken) {
+		return false
+	}
+	return engines.MLXArgsUseVLMServer(plan.Argv[1:]) == (expected.Module == "mlx_vlm.server")
+}
+
 func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 	if info, err := os.Stat(plan.Argv[0]); err != nil || info.IsDir() {
 		return false
@@ -338,13 +346,7 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 		return polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath))
 	}
 	if plan.Family == "mlx-lm" {
-		expected := engines.ResolveMLXStandaloneServer(plan.ModelPath, plan.Argv[0], plan.WorkingDirectory)
-		if expected.NeedsVLM && !expected.HasVLM {
-			return false
-		}
-		if engines.MLXArgsUseVLMServer(plan.Argv[1:]) != (expected.Module == "mlx_vlm.server") {
-			return false
-		}
+		return cachedMLXPlanValid(plan)
 	}
 	return true
 }

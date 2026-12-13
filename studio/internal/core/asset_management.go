@@ -333,7 +333,10 @@ func (s *Service) resolveDeletableAssetPath(reg Registry, kind, name, expectedTa
 			return "", true, errAssetNotDeletable()
 		}
 		if mod.Format == "strata_pack" {
-			return "", true, s.deleteManagedPolystrataModel(s.findAssetRawPath("model", name, mod.Path), mod.Path, expectedTargetPath, expectedFingerprint)
+			input := polystrataModelDeleteInput{
+				rawCfgPath: s.findAssetRawPath("model", name, mod.Path), canonCfgPath: mod.Path, models: reg.Models,
+			}
+			return "", true, s.deleteManagedPolystrataModel(input, expectedTargetPath, expectedFingerprint)
 		}
 		return mod.Path, false, nil
 	}
@@ -366,7 +369,8 @@ func resolveVerifiedStandardDeleteTarget(
 	if _, ok := strictlyInsideAnyRoot(canonDelete, allowedRoots); !ok ||
 		overlapsResultsRoot(canonDelete, derivedResultsRoot(u, paths)) ||
 		verifyAssetTreeSafe(canonDelete, targetInfo.IsDir()) != nil ||
-		(kind == "model" && isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot)) {
+		(kind == "model" && (isStandardModelProtectedByPolystrata(canonAsset, canonDelete, targetInfo.IsDir(), protectedDataDirs, prot) ||
+			isTargetReferencedByOtherModelSymlink(canonAsset, canonDelete, targetInfo.IsDir(), collectModelSymlinkRefs(activeModelRoots(u, paths))))) {
 		return nil, "", errAssetNotDeletable()
 	}
 	return targetInfo, canonDelete, nil
@@ -415,11 +419,10 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 	if apiErr != nil {
 		return apiErr
 	}
-	if expectedTargetPath != "" && (!sameFileOrPath(canonDelete, expectedTargetPath) ||
-		(expectedFingerprint != "" && standardAssetDeleteFingerprint(kind, canonDelete) != expectedFingerprint)) {
-		return deleteTargetChangedError()
-	}
-	return s.executeVerifiedAssetDelete(kind, canonDelete, targetInfo.IsDir())
+	return s.verifyAndExecuteStandardDelete(u, paths, kind, canonDelete, targetInfo.IsDir(), deleteVerifyTarget{
+		expectedTargetPath:  expectedTargetPath,
+		expectedFingerprint: expectedFingerprint,
+	})
 }
 
 func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir bool) *ApiError {

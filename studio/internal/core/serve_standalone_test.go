@@ -172,6 +172,19 @@ func TestDefaultServedModelAndCachedPlanInvalidationForMLXVLM(t *testing.T) {
 	if _, _, _, ok := loadCachedStandalonePlan(planPath, qwen3Dir, eng, 8192); ok {
 		t.Fatalf("expected mismatched mlx_vlm.server cache for qwen3 to invalidate")
 	}
+
+	// 5. Cached mlx_vlm.server plan invalidates when model requires tiktoken and venv lacks it,
+	// and validates again once tiktoken is installed in the venv.
+	mustWriteFile(t, filepath.Join(qwen4Dir, "tiktoken.model"), []byte("rank 0\n"), 0o644)
+	writePlan(qwen4Dir, "mlx_vlm.server")
+	if _, _, _, ok := loadCachedStandalonePlan(planPath, qwen4Dir, eng, 8192); ok {
+		t.Fatalf("expected cached mlx_vlm.server plan to invalidate when tiktoken is missing")
+	}
+	tikDist := filepath.Join(venvDir, "lib", "python3.12", "site-packages", "tiktoken-0.9.0.dist-info", "METADATA")
+	mustWriteFile(t, tikDist, []byte("Name: tiktoken\nVersion: 0.9.0\n"), 0o644)
+	if _, _, _, ok := loadCachedStandalonePlan(planPath, qwen4Dir, eng, 8192); !ok {
+		t.Fatalf("expected cached mlx_vlm.server plan valid after tiktoken is installed")
+	}
 }
 
 func TestMLXVLMHealthProbeAndMonitorLifecycle(t *testing.T) {

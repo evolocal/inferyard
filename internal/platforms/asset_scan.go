@@ -146,51 +146,76 @@ func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[strin
 	return asset
 }
 
-func scanModelsRoot(
-	ctx context.Context,
-	root string,
-	hubRoots []string,
-	seenPaths map[string]bool,
-	models *[]map[string]any,
-	modelSizes map[string]int64,
-) (int64, error) {
+type modelRootScanState struct {
+	hubRoots           []string
+	seenPaths          map[string]bool
+	models             []map[string]any
+	modelSizes         map[string]int64
+	countedGlobalFiles map[string]bool
+	totalModelBytes    int64
+}
+
+func (st *modelRootScanState) recordAsset(counted map[string]bool, usage *int64, asset map[string]any, files []ggufFileSize) {
+	key := asString(asset["path"])
+	var sizeVal int64
+	if sz, ok := strictInt(asset["size_bytes"]); ok {
+		sizeVal = sz
+	}
+	isNewModel := !st.seenPaths[key]
+	if isNewModel {
+		st.seenPaths[key] = true
+		st.models = append(st.models, asset)
+		st.modelSizes[key] = sizeVal
+	}
+	if len(files) > 0 {
+		for _, f := range files {
+			if !counted[f.path] {
+				counted[f.path] = true
+				*usage += f.size
+			}
+			if !st.countedGlobalFiles[f.path] {
+				st.countedGlobalFiles[f.path] = true
+				st.totalModelBytes += f.size
+			}
+		}
+		return
+	}
+	if !counted[key] {
+		counted[key] = true
+		*usage += st.modelSizes[key]
+	}
+	if isNewModel && !st.countedGlobalFiles[key] {
+		st.countedGlobalFiles[key] = true
+		st.totalModelBytes += sizeVal
+	}
+}
+
+func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (int64, error) {
 	var usage int64
 	counted := map[string]bool{}
-
-	record := func(asset map[string]any) {
-		key := asString(asset["path"])
-		var sizeVal int64
-		if sz, ok := strictInt(asset["size_bytes"]); ok {
-			sizeVal = sz
-		}
-		if !seenPaths[key] {
-			seenPaths[key] = true
-			*models = append(*models, asset)
-			modelSizes[key] = sizeVal
-		}
-		if !counted[key] {
-			counted[key] = true
-			usage += modelSizes[key]
-		}
-	}
+	var allGGUFFiles []string
 
 	err := walkBounded(ctx, root, ModelScanDepth, func(w walkedDir) error {
-		allowedRoots := allowedRootsForDir(w.currentDir, w.rootReal, hubRoots)
+		allowedRoots := allowedRootsForDir(w.currentDir, w.rootReal, st.hubRoots)
 		acc := collectDirEntries(w.currentDir, w.files, allowedRoots, counted)
 		usage += acc.auxBytes
-		for _, info := range InspectGGUFEntries(acc.ggufFiles) {
-			record(modelAssetFromInfo(info, pathStem(asString(info["path"])), "gguf"))
-		}
+		allGGUFFiles = append(allGGUFFiles, acc.ggufFiles...)
 		for _, nfPath := range acc.ninferFiles {
 			stem := pathStem(nfPath)
-			record(NinferAssetFromInfo(InspectNinferFile(nfPath, stem), stem))
+			st.recordAsset(counted, &usage, NinferAssetFromInfo(InspectNinferFile(nfPath, stem), stem), nil)
 		}
 		if acc.hasConfig && acc.hasTokenizer && (acc.hasSafetensors || acc.hasPytorchBin) {
-			record(buildDirectoryAsset(w.currentDir, &acc, seenPaths, modelSizes))
+			st.recordAsset(counted, &usage, buildDirectoryAsset(w.currentDir, &acc, st.seenPaths, st.modelSizes), nil)
 		}
 		return nil
 	})
-	return usage, err
+	if err != nil {
+		return usage, err
+	}
+	for _, entry := range inspectGGUFEntriesDetailed(allGGUFFiles, true) {
+		st.recordAsset(counted, &usage, modelAssetFromInfo(entry.info, pathStem(asString(entry.info["path"])), "gguf"), entry.files)
+	}
+	return usage, nil
 }
 
 func assetScanIOError() *AssetScanExecution {
@@ -211,14 +236,17 @@ func classifyAssetScanErr(err error) (*AssetScanExecution, error) {
 }
 
 func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]any, []map[string]any, int64, error) {
-	hubRoots := hfHubCacheRoots()
-	models := []map[string]any{}
-	seenModels := map[string]bool{}
-	modelSizes := map[string]int64{}
+	st := &modelRootScanState{
+		hubRoots:           hfHubCacheRoots(),
+		seenPaths:          map[string]bool{},
+		models:             []map[string]any{},
+		modelSizes:         map[string]int64{},
+		countedGlobalFiles: map[string]bool{},
+	}
 	roots := []map[string]any{}
 
 	for _, spec := range uniqueRoots(modelRoots) {
-		usage, err := scanModelsRoot(ctx, spec.raw, hubRoots, seenModels, &models, modelSizes)
+		usage, err := scanModelsRoot(ctx, spec.raw, st)
 		if err != nil {
 			return nil, nil, 0, err
 		}
@@ -229,16 +257,10 @@ func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]a
 			"disk_free_bytes":  scanRootDiskFreeBytes(spec.raw),
 		})
 	}
-	sort.Slice(models, func(i, j int) bool {
-		return asString(models[i]["path"]) < asString(models[j]["path"])
+	sort.Slice(st.models, func(i, j int) bool {
+		return asString(st.models[i]["path"]) < asString(st.models[j]["path"])
 	})
-	var totalModelBytes int64
-	for _, m := range models {
-		if sz, ok := strictInt(m["size_bytes"]); ok {
-			totalModelBytes += sz
-		}
-	}
-	return models, roots, totalModelBytes, nil
+	return st.models, roots, st.totalModelBytes, nil
 }
 
 func scanAllEngineRoots(

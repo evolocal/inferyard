@@ -25,6 +25,7 @@ var ggufKeepKeys = map[string]bool{
 	"general.name":                    true,
 	"general.architecture":            true,
 	"general.file_type":               true,
+	"split.no":                        true,
 	"split.count":                     true,
 	"tokenizer.chat_template":         true,
 	"tokenizer.chat_template.default": true,
@@ -379,4 +380,18 @@ func IsAuxiliaryGGUF(ggufPath string, metadata map[string]any, tensorCount *int6
 	bcVal, exists := metadata[arch+".block_count"]
 	bc, ok := asInt64(bcVal)
 	return exists && ok && isStrictInt(bcVal) && bc >= 4 && *tensorCount > 0 && *tensorCount < bc
+}
+
+// IsSecondarySplitGGUFMetadata reports whether GGUF metadata indicates a non-primary split shard
+// (0-indexed split.no > 0 with split.count > 1).
+func IsSecondarySplitGGUFMetadata(metadata map[string]any) bool {
+	if metadata == nil {
+		return false
+	}
+	sc, okCount := asInt64(metadata["split.count"])
+	if !okCount || !isStrictInt(metadata["split.count"]) || sc <= 1 {
+		return false
+	}
+	sn, okNo := asInt64(metadata["split.no"])
+	return okNo && isStrictInt(metadata["split.no"]) && sn > 0
 }

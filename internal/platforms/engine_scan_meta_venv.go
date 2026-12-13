@@ -450,8 +450,15 @@ func annotateScannedEnginePackages(details map[string]any) {
 		if venvDir == "" {
 			continue
 		}
+		pkgs := map[string]string{}
 		if ver := engines.VenvPackageVersion(venvDir, "mlx-vlm"); ver != "" {
-			item["packages"] = map[string]string{"mlx-vlm": ver}
+			pkgs["mlx-vlm"] = ver
+		}
+		if ver := engines.VenvPackageVersion(venvDir, "tiktoken"); ver != "" {
+			pkgs["tiktoken"] = ver
+		}
+		if len(pkgs) > 0 {
+			item["packages"] = pkgs
 		}
 	}
 }

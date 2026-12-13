@@ -267,10 +267,25 @@ func mlxRuntimeRoots(inst map[string]any) []string {
 	return roots
 }
 
+func mlxTiktokenRequiredErr(modelType string) error {
+	msg := "model tokenizer requires tiktoken in the mlx-lm virtual environment; upgrade or repair the managed mlx-lm venv (for example: inferyard engine prepare-venv --family mlx-lm --upgrade --out <engine-dir> --package tiktoken)"
+	return &provisioning.PreparationError{
+		Reason: "tiktoken_required",
+		Code:   2,
+		Details: map[string]any{
+			"model_type":       modelType,
+			"required_package": "tiktoken",
+			"message":          msg,
+		},
+		Err: errors.New(msg),
+	}
+}
+
 func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
+	exe := strings.TrimSpace(strVal(opts.Installation["executable"]))
+	roots := mlxRuntimeRoots(opts.Installation)
 	if opts.Standalone {
-		exe := strings.TrimSpace(strVal(opts.Installation["executable"]))
-		plan := engines.ResolveMLXStandaloneServer(opts.ModelPath, exe, mlxRuntimeRoots(opts.Installation)...)
+		plan := engines.ResolveMLXStandaloneServer(opts.ModelPath, exe, roots...)
 		if plan.NeedsVLM && !plan.HasVLM {
 			msg := fmt.Sprintf("model architecture %q requires mlx-vlm>=%s in the mlx-lm virtual environment", plan.ModelType, engines.MinMLXVLMVersion)
 			return nil, &provisioning.PreparationError{
@@ -286,12 +301,21 @@ func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
 				Err: errors.New(msg),
 			}
 		}
+		if plan.NeedsTiktoken && plan.HasVenv && !plan.HasTiktoken {
+			return nil, mlxTiktokenRequiredErr(plan.ModelType)
+		}
 		mod := "mlx_lm.server"
 		if plan.Module == "mlx_vlm.server" {
 			mod = "mlx_vlm.server"
 		}
 		args := []string{"-m", mod, "--model", opts.ModelPath}
 		return append(args, network...), nil
+	}
+	if engines.ModelNeedsTiktoken(opts.ModelPath) {
+		if venvDir := engines.ResolveVenvDir(exe, roots...); venvDir != "" && !engines.HasVenvPackage(venvDir, "tiktoken") {
+			modelType, _, _ := engines.ReadDirectoryModelType(opts.ModelPath)
+			return nil, mlxTiktokenRequiredErr(modelType)
+		}
 	}
 	mat, err := MaterializeFormalMLXScript(opts.StateDir)
 	if err != nil {

@@ -226,6 +226,8 @@
   "common.appearance": "外观",
   "common.cli_version_label": "CLI 版本",
   "common.cli_version": "CLI v{version}",
+  "common.builtin_core_version_label": "内置核心",
+  "common.builtin_core_version": "内置核心 v{version}",
   "common.accel.cuda": "CUDA 加速",
   "common.accel.hip": "HIP (ROCm) 加速",
   "common.accel.metal": "Metal 加速",
