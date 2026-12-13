@@ -311,6 +311,7 @@ func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
 	s.updateReadyPrompt(c)
 	s.modelDownloadConfirmDialog(c)
 	s.nodesDialogs(c)
+	s.renderFeedbackDialog(c)
 	s.studioNotifications(c)
 	studioToasts(c)
 }

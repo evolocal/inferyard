@@ -403,6 +403,9 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 	cardColumn(c, t.Density.CardGap, func() {
 		hRow(c, t.Density.Row, func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
+			leadingIconButton(c, components.ButtonOutline, remixicon.MessageSquare, tr(c, "feedback.action.send")).OnClick(func() {
+				s.openFeedbackDialogGeneral()
+			})
 			outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).OnClick(func() { s.copyAboutInfo(c, info, cli) })
 		})
 		for _, row := range rows {

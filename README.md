@@ -128,7 +128,9 @@ The table describes implementation scope. Automated native desktop UI verificati
   completed benchmark, in **Run History**, or in a report to submit one sealed
   run to the community leaderboard. Choose **Named** (default) or **Anonymous**
   before sharing. Batch reports share only the selected run. The CLI also
-  supports `inferyard auth login` and `inferyard submit --run <run-dir>`.
+  supports `inferyard auth login`, `inferyard submit --run <run-dir>`, and
+  `inferyard feedback` (also available in Studio error banners, sidebar footer,
+  and **Settings → About** with previewable redacted diagnostics).
 - **Controlled service ownership.** Studio starts and stops only the local
   model services it launches (without auto-restarting them) and can bind a
   local service you started yourself after PID and start-time checks.

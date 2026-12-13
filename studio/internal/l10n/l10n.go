@@ -28,6 +28,7 @@ const (
 //go:embed locales/engines/*.json
 //go:embed locales/errors/*.json
 //go:embed locales/errors_engines/*.json
+//go:embed locales/feedback/*.json
 //go:embed locales/models/*.json
 //go:embed locales/nodes/*.json
 //go:embed locales/notifications/*.json
