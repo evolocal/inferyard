@@ -21,6 +21,7 @@ type runEntry struct {
 	commandActive      bool
 	local              *candidateRunState
 	initialExclusivity string
+	initialEvidence    *ExclusivityEvidence
 	probeEndpoint      string
 	probePID           int
 	resumeEndpoint     string

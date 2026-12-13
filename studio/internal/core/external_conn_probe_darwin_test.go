@@ -23,6 +23,33 @@ func TestExternalConnProbeHelperProcess(t *testing.T) {
 	if os.Getenv("INFERYARD_TEST_CONN_HELPER") != "1" {
 		return
 	}
+	if listenAddr := strings.TrimSpace(os.Getenv("INFERYARD_TEST_LISTEN_ADDR")); listenAddr != "" {
+		ln, err := net.Listen("tcp6", listenAddr)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "listen %s: %v\n", listenAddr, err)
+			os.Exit(5)
+		}
+		defer ln.Close()
+		accepted := make(chan net.Conn, 1)
+		go func() {
+			if c, err := ln.Accept(); err == nil {
+				accepted <- c
+			}
+		}()
+		client, err := net.DialTimeout("tcp6", ln.Addr().String(), 5*time.Second)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dial %s: %v\n", ln.Addr().String(), err)
+			os.Exit(6)
+		}
+		defer client.Close()
+		srv := <-accepted
+		defer srv.Close()
+		if _, err := fmt.Fprintln(os.Stdout, "ready"); err != nil {
+			os.Exit(4)
+		}
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
 	addr := strings.TrimSpace(os.Getenv("INFERYARD_TEST_CONN_ADDR"))
 	if addr == "" {
 		os.Exit(2)
@@ -139,6 +166,64 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 		after, ok := probeServerPortIdleNative(port, []int{selfPID})
 		return ok && after.Status == ExclusivityExclusive
 	})
+}
+
+func TestDarwinExternalConnProbeIgnoresSeparateIPv6ServiceOnSamePort(t *testing.T) {
+	ln4, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { _ = ln4.Close() })
+	port, selfPID := ln4.Addr().(*net.TCPAddr).Port, os.Getpid()
+
+	accepted4 := make(chan net.Conn, 1)
+	go func() {
+		if c, err := ln4.Accept(); err == nil {
+			accepted4 <- c
+		}
+	}()
+	ownClient, err := net.DialTimeout("tcp4", ln4.Addr().String(), 5*time.Second)
+	must(t, err)
+	t.Cleanup(func() { _ = ownClient.Close() })
+	srvConn4 := <-accepted4
+	t.Cleanup(func() { _ = srvConn4.Close() })
+
+	cmd := exec.Command(os.Args[0], "-test.run=^TestExternalConnProbeHelperProcess$")
+	cmd.Env = append(os.Environ(), "INFERYARD_TEST_CONN_HELPER=1", fmt.Sprintf("INFERYARD_TEST_LISTEN_ADDR=[::1]:%d", port))
+	stdin, err := cmd.StdinPipe()
+	must(t, err)
+	stdout, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	waitDone := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waitDone) }()
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		select {
+		case <-waitDone:
+		case <-time.After(2 * time.Second):
+			_ = cmd.Process.Kill()
+			<-waitDone
+		}
+	})
+
+	readyCh := make(chan string, 1)
+	go func() { line, _ := bufio.NewReader(stdout).ReadString('\n'); readyCh <- strings.TrimSpace(line) }()
+	select {
+	case line := <-readyCh:
+		if line != "ready" {
+			t.Skipf("IPv6 loopback helper unavailable on port %d: handshake=%q", port, line)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for IPv6 helper listener")
+	}
+
+	origDescendants := descendantPIDsFunc
+	descendantPIDsFunc = func(int) []int { return nil }
+	t.Cleanup(func() { descendantPIDsFunc = origDescendants })
+
+	got := ProbePortExternalConnections(context.Background(), port, []int{selfPID})
+	if got.Status != ExclusivityExclusive {
+		t.Fatalf("separate IPv6 service on [::1]:%d must not mark IPv4 engine external, got %+v", port, got)
+	}
 }
 
 func TestDarwinExternalConnProbeErrorsAndLANPeer(t *testing.T) {

@@ -199,19 +199,35 @@ func matchesExternalClientSocket(s lsofEstablishedSocket, port int, serverLocalH
 	if !s.hasPair || s.remotePort != port {
 		return false
 	}
-	return isLsofLoopbackHost(s.remoteHost) || serverLocalHosts[s.remoteHost]
+	if len(serverLocalHosts) > 0 {
+		return serverLocalHosts[s.remoteHost]
+	}
+	return isLsofLoopbackHost(s.remoteHost)
+}
+
+func appendCappedDetail(dst []ExternalConnDetail, s lsofEstablishedSocket, excluded bool) []ExternalConnDetail {
+	if len(dst) >= maxExclusivityDetailConns {
+		return dst
+	}
+	return append(dst, ExternalConnDetail{PID: s.pid, Command: s.cmd, Address: s.address, Excluded: excluded})
+}
+
+func mergeConnectionDetails(primary, secondary []ExternalConnDetail) []ExternalConnDetail {
+	if len(primary) >= maxExclusivityDetailConns {
+		return primary[:maxExclusivityDetailConns]
+	}
+	rem := min(maxExclusivityDetailConns-len(primary), len(secondary))
+	out := make([]ExternalConnDetail, 0, len(primary)+rem)
+	out = append(out, primary...)
+	out = append(out, secondary[:rem]...)
+	return out
 }
 
 func classifyLsofEstablished(sockets []lsofEstablishedSocket, port int, exclude, serverPIDs map[int]bool) ([]string, []ExternalConnDetail, bool) {
 	serverLocalHosts := collectServerLocalHosts(sockets, port, exclude, serverPIDs)
 	byPID, remoteHosts := map[int]string{}, map[string]bool{}
-	var details []ExternalConnDetail
+	var triggerDetails, contextDetails []ExternalConnDetail
 	hasUnexcluded := false
-	addDetail := func(s lsofEstablishedSocket, excluded bool) {
-		if len(details) < maxExclusivityDetailConns {
-			details = append(details, ExternalConnDetail{PID: s.pid, Command: s.cmd, Address: s.address, Excluded: excluded})
-		}
-	}
 	for _, s := range sockets {
 		if s.pid <= 0 {
 			continue
@@ -220,9 +236,9 @@ func classifyLsofEstablished(sockets []lsofEstablishedSocket, port int, exclude,
 			host, keep := classifyExcludedSocket(s, port, isServerSocketPID(s.pid, exclude, serverPIDs))
 			if host != "" {
 				remoteHosts[host] = true
-			}
-			if keep {
-				addDetail(s, true)
+				triggerDetails = appendCappedDetail(triggerDetails, s, true)
+			} else if keep {
+				contextDetails = appendCappedDetail(contextDetails, s, true)
 			}
 			continue
 		}
@@ -233,13 +249,13 @@ func classifyLsofEstablished(sockets []lsofEstablishedSocket, port int, exclude,
 		if byPID[s.pid] == "" {
 			byPID[s.pid] = s.cmd
 		}
-		addDetail(s, false)
+		triggerDetails = appendCappedDetail(triggerDetails, s, false)
 	}
 	clients := formatDetectedClients(byPID, remoteHosts)
 	if len(clients) == 0 {
 		return nil, nil, false
 	}
-	return clients, details, hasUnexcluded
+	return clients, mergeConnectionDetails(triggerDetails, contextDetails), hasUnexcluded
 }
 
 func formatDetectedClients(byPID map[int]string, remoteHosts map[string]bool) []string {

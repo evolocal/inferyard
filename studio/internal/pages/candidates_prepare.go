@@ -51,7 +51,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 			if checkSync(probe) {
 				return
 			}
-			s.pendingExclusivityMode, s.pendingExclusivity = "reuse", ""
+			s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
 			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
 			s.startBenchmark()
 		})
@@ -111,6 +111,7 @@ func (s *viewState) startBenchmark() {
 		return
 	}
 	initialExclusivity := pick(matchesPending && s.pendingExclusivityMode == "reuse", s.pendingExclusivity, "")
+	initialEvidence := pick(initialExclusivity == core.ExclusivityExternal, s.pendingExclusivityEvidence, nil)
 	s.clearPendingExclusivity()
 	s.beginAttempt()
 	localRequest := s.localCandidateRequest(names, reusedService)
@@ -122,9 +123,10 @@ func (s *viewState) startBenchmark() {
 	s.task = benchmarkTask{
 		stage: "prepare_candidate", bundles: names,
 		bindings: &benchmarkBindings{
-			initialExclusivity: initialExclusivity,
-			isolated:           skipStandaloneGuard && reusedService == nil,
-			reuseMode:          reusedService != nil,
+			initialExclusivity:         initialExclusivity,
+			initialExclusivityEvidence: initialEvidence,
+			isolated:                   skipStandaloneGuard && reusedService == nil,
+			reuseMode:                  reusedService != nil,
 		},
 	}
 	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
@@ -147,9 +149,10 @@ type benchmarkBindings struct {
 	candidates         map[string]string
 	localTasks         map[string]string
 	completed          map[string]string
-	failedBundle       string
-	initialExclusivity string
-	isolated           bool
+	failedBundle               string
+	initialExclusivity         string
+	initialExclusivityEvidence *core.ExclusivityEvidence
+	isolated                   bool
 	reuseMode          bool
 }
 

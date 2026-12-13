@@ -50,10 +50,11 @@ type servicesViewState struct {
 	serviceParams            serviceParamsDrawerState
 	quitDialog               quitServiceDialogState
 	extCheckDialog           extConnCheckDialogState
-	pendingExclusivity       string
-	pendingExclusivityModel  string
-	pendingExclusivityEngine string
-	pendingExclusivityMode   string
+	pendingExclusivity         string
+	pendingExclusivityEvidence *core.ExclusivityEvidence
+	pendingExclusivityModel    string
+	pendingExclusivityEngine   string
+	pendingExclusivityMode     string
 	logTails                 logTailCache
 	probeServiceConnFunc     func(context.Context, string) core.ExternalConnProbe
 	probeEndpointConnFunc    func(context.Context, string) core.ExternalConnProbe

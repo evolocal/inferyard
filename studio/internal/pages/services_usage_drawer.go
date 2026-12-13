@@ -328,6 +328,7 @@ func (s *viewState) startBenchmarkForDiscoveredService(service inferyard.Discove
 
 func (s *viewState) clearPendingExclusivity() {
 	s.pendingExclusivity, s.pendingExclusivityModel, s.pendingExclusivityEngine, s.pendingExclusivityMode = "", "", "", ""
+	s.pendingExclusivityEvidence = nil
 }
 
 func (s *viewState) pendingExclusivityMatchesTarget() bool {
@@ -434,12 +435,12 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 			}
 		},
 		Actions: func() {
-			applyTarget := func(mode, exclusivity string) {
+			applyTarget := func(mode, exclusivity string, ev *core.ExclusivityEvidence) {
 				s.extCheckDialog.open = false
 				if !d.autoStart {
 					s.applyServiceBenchmarkTarget(d.modelName, d.engineName)
 				}
-				s.pendingExclusivityMode, s.pendingExclusivity = mode, exclusivity
+				s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = mode, exclusivity, ev
 				s.pendingExclusivityModel, s.pendingExclusivityEngine = strings.TrimSpace(d.modelName), strings.TrimSpace(d.engineName)
 				if d.autoStart {
 					s.startBenchmark()
@@ -448,9 +449,11 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 				}
 			}
 			button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
-			outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() { applyTarget("reuse", core.ExclusivityExternal) })
+			outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() {
+				applyTarget("reuse", core.ExclusivityExternal, core.InitialExclusivityEvidenceFromProbe(d.probe))
+			})
 			if canDedicated {
-				primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "") })
+				primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "", nil) })
 			}
 		},
 	})

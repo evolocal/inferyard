@@ -206,3 +206,53 @@ func TestCompletionKeepsUnscorableCasesInDenominatorAndRoundScope(t *testing.T) 
 	requireTexts(t, tt2, "zh-svg-pelican", l10n.TR("common.action.view_report"))
 	requireNoTexts(t, tt2, "zh-core")
 }
+
+func TestExtConnCheckDialogAndLocalBenchmarkForwardInitialEvidence(t *testing.T) {
+	s := testState()
+	probe := core.ExternalConnProbe{
+		Status:     core.ExclusivityExternal,
+		DetectedAt: "2026-12-13T13:10:00Z",
+		Port:       62009,
+		SelfPID:    1001,
+		Clients:    []string{"python3 (PID 4242)"},
+		Connections: []core.ExternalConnDetail{
+			{PID: 4242, Command: "python3", Address: "127.0.0.1:55555->127.0.0.1:62009"},
+		},
+	}
+	s.handleExtConnProbeResult("svc-1", "Qwen", "llama.cpp", "http://127.0.0.1:62009", 4096, nil, probe)
+	tt := testUI(s.extConnCheckDialog, 1120, 1000)
+	click(t, tt, l10n.TR("services.ext_check.action.benchmark_anyway"))
+
+	if s.pendingExclusivity != core.ExclusivityExternal || s.pendingExclusivityEvidence == nil {
+		t.Fatalf("expected pending external exclusivity and evidence, got status=%q ev=%+v", s.pendingExclusivity, s.pendingExclusivityEvidence)
+	}
+	if s.pendingExclusivityEvidence.Source != "initial" || s.pendingExclusivityEvidence.DetectedAt != probe.DetectedAt ||
+		len(s.pendingExclusivityEvidence.Clients) != 1 || len(s.pendingExclusivityEvidence.Connections) != 1 {
+		t.Fatalf("unexpected pending evidence: %+v", s.pendingExclusivityEvidence)
+	}
+
+	root := t.TempDir()
+	run := filepath.Join(root, "results", "reuse-run")
+	writeTestFile(t, filepath.Join(run, "manifest.json"), []byte("{}\n"))
+	candPath := filepath.Join(root, "candidates", "zh-core-1", "candidate.toml")
+	f := &taskBackendFixture{
+		p:     &inferyard.WorkspaceProgress{Workspace: root, NextAction: "prepare_candidate"},
+		tasks: []core.RunTask{{TaskId: "reuse-task", State: "done", Bundle: ptr("zh-core"), RunPath: &run, Exit: &core.RunExit{ExitCode: 0, Completeness: ptr("complete")}}},
+	}
+	res := startChainResult{workspace: root, candidate: candPath, localCandidates: []core.CandidateRun{{CandidatePath: candPath, Bundle: "zh-core", Family: "llama-cpp"}}}
+	e := runBenchmarkFlow(context.Background(), benchmarkFlowRequest{
+		backend: f, result: res, names: []string{"zh-core"},
+		bindings: &benchmarkBindings{
+			initialExclusivity:         s.pendingExclusivity,
+			initialExclusivityEvidence: s.pendingExclusivityEvidence,
+		},
+		announce: func(string) {}, queued: func([]string) {}, report: func([]string, string) {},
+	})
+	if e != nil {
+		t.Fatalf("unexpected flow error: %+v", e)
+	}
+	if f.candReq.InitialExclusivity != core.ExclusivityExternal || f.candReq.InitialExclusivityEvidence == nil ||
+		len(f.candReq.InitialExclusivityEvidence.Connections) != 1 || f.candReq.InitialExclusivityEvidence.DetectedAt != probe.DetectedAt {
+		t.Fatalf("expected StartCandidateRuns to receive initial exclusivity evidence, got %+v", f.candReq)
+	}
+}

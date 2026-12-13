@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -32,12 +33,28 @@ type ExternalConnDetail struct {
 
 type ExternalConnProbe struct {
 	Status      string               `json:"status"`
+	DetectedAt  string               `json:"detected_at,omitempty"`
 	Clients     []string             `json:"clients,omitempty"`
 	Count       int                  `json:"count,omitempty"`
 	Port        int                  `json:"port,omitempty"`
 	SelfPID     int                  `json:"self_pid,omitempty"`
 	ExcludePIDs []int                `json:"exclude_pids,omitempty"`
 	Connections []ExternalConnDetail `json:"connections,omitempty"`
+}
+
+func InitialExclusivityEvidenceFromProbe(res ExternalConnProbe) *ExclusivityEvidence {
+	if res.Status != ExclusivityExternal {
+		return nil
+	}
+	return &ExclusivityEvidence{
+		DetectedAt:  cmp.Or(res.DetectedAt, time.Now().UTC().Format(time.RFC3339Nano)),
+		Source:      "initial",
+		Port:        res.Port,
+		SelfPID:     res.SelfPID,
+		ExcludePIDs: slices.Clone(res.ExcludePIDs),
+		Clients:     slices.Clone(res.Clients),
+		Connections: slices.Clone(res.Connections),
+	}
 }
 
 type lsofExecFunc func(ctx context.Context, port int) (stdout, stderr []byte, exitCode int, err error)
@@ -99,6 +116,7 @@ func probePortUsingRunner(ctx context.Context, port int, excludePIDs []int, runn
 	}
 	return ExternalConnProbe{
 		Status:      ExclusivityExternal,
+		DetectedAt:  time.Now().UTC().Format(time.RFC3339Nano),
 		Clients:     clients,
 		Count:       len(clients),
 		Port:        port,

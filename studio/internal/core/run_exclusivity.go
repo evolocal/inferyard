@@ -143,6 +143,30 @@ func cloneExclusivityEvidence(in ExclusivityEvidence) ExclusivityEvidence {
 	return out
 }
 
+func cloneExclusivityEvidencePtr(in *ExclusivityEvidence) *ExclusivityEvidence {
+	if in == nil {
+		return nil
+	}
+	ev := cloneExclusivityEvidence(*in)
+	return &ev
+}
+
+func buildInitialExclusivityEvidence(in *ExclusivityEvidence, fallbackPort int, fallbackExcludePIDs []int) *ExclusivityEvidence {
+	var ev ExclusivityEvidence
+	if in != nil {
+		ev = cloneExclusivityEvidence(*in)
+	}
+	ev.Source = "initial"
+	ev.Port = cmp.Or(ev.Port, fallbackPort)
+	ev.SelfPID = cmp.Or(ev.SelfPID, os.Getpid())
+	ev.DetectedAt = cmp.Or(ev.DetectedAt, time.Now().UTC().Format(time.RFC3339Nano))
+	if len(ev.ExcludePIDs) == 0 {
+		ev.ExcludePIDs = proctree.UniquePositivePIDs(append([]int{ev.SelfPID}, fallbackExcludePIDs...))
+		slices.Sort(ev.ExcludePIDs)
+	}
+	return &ev
+}
+
 func buildProbeExclusivityEvidence(res ExternalConnProbe, fallbackPort int, fallbackExcludePIDs []int, at time.Time) *ExclusivityEvidence {
 	port := cmp.Or(res.Port, fallbackPort)
 	selfPID := cmp.Or(res.SelfPID, os.Getpid())
@@ -152,7 +176,7 @@ func buildProbeExclusivityEvidence(res ExternalConnProbe, fallbackPort int, fall
 		slices.Sort(excludePIDs)
 	}
 	return &ExclusivityEvidence{
-		DetectedAt:  at.UTC().Format(time.RFC3339Nano),
+		DetectedAt:  cmp.Or(res.DetectedAt, at.UTC().Format(time.RFC3339Nano)),
 		Source:      "probe",
 		Port:        port,
 		SelfPID:     selfPID,
@@ -263,20 +287,11 @@ type runExclusivityTracker struct {
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
 	if t != nil && t.initialExclusivity == ExclusivityExternal {
 		port, excludePIDs := s.resolveRunProbeTarget(t)
-		selfPID := os.Getpid()
-		excl := proctree.UniquePositivePIDs(append([]int{selfPID}, excludePIDs...))
-		slices.Sort(excl)
 		tr := &runExclusivityTracker{
-			service: s,
-			port:    port,
-			status:  ExclusivityExternal,
-			evidence: &ExclusivityEvidence{
-				DetectedAt:  time.Now().UTC().Format(time.RFC3339Nano),
-				Source:      "initial",
-				Port:        port,
-				SelfPID:     selfPID,
-				ExcludePIDs: excl,
-			},
+			service:  s,
+			port:     port,
+			status:   ExclusivityExternal,
+			evidence: buildInitialExclusivityEvidence(t.initialEvidence, port, excludePIDs),
 		}
 		s.mu.Lock()
 		t.Task.Exclusivity = ExclusivityExternal

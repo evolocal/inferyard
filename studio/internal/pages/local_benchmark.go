@@ -159,6 +159,7 @@ func runLocalBenchmarkFlow(ctx context.Context, flow benchmarkFlowRequest) *core
 		tasks, startErr := local.StartCandidateRuns(core.CandidateRunsRequest{
 			Candidates: candidates, AllowSingleBundle: len(candidates) == 1,
 			ExistingService: flow.result.existingService, InitialExclusivity: flow.bindings.initialExclusivity,
+			InitialExclusivityEvidence: flow.bindings.initialExclusivityEvidence,
 		})
 		if startErr != nil {
 			return startErr
