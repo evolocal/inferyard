@@ -34,8 +34,24 @@ _IDENTITY_LINE_RE = re.compile(
 _TEAM_LINE_RE = re.compile(r"^TeamIdentifier=([A-Z0-9]+)$", re.MULTILINE)
 _FLAGS_LINE_RE = re.compile(r"^CodeDirectory\b.*\bflags=[^\n]*\(([^)]*)\)", re.MULTILINE)
 _TIMESTAMP_LINE_RE = re.compile(r"^Timestamp=.+$", re.MULTILINE)
+_XCODE_G2_REL = Path(
+    "SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
+)
+_XCODE_G2_FALLBACK = Path("/Applications/Xcode.app/Contents") / _XCODE_G2_REL
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def locate_developer_id_g2_ca(*, runner: Runner = subprocess.run) -> Path | None:
+    """Locate Apple's Developer ID G2 intermediate CA bundled with Xcode (offline, no CDN fetch)."""
+    proc = runner(["xcode-select", "-p"], capture_output=True, text=True)
+    if proc.returncode == 0:
+        dev_dir = proc.stdout.strip()
+        if dev_dir:
+            candidate = Path(dev_dir).parent / _XCODE_G2_REL
+            if candidate.is_file():
+                return candidate
+    return _XCODE_G2_FALLBACK if _XCODE_G2_FALLBACK.is_file() else None
 
 
 def _write_github_output(values: Mapping[str, str], output_path: str | None = None) -> None:
@@ -106,7 +122,9 @@ def parse_user_keychains(stdout: str) -> list[str]:
     return paths
 
 
-def resolve_developer_id_identity(stdout: str, team_id: str) -> tuple[str, str]:
+def resolve_developer_id_identity(
+    stdout: str, team_id: str, *, diagnostic_stdout: str = ""
+) -> tuple[str, str]:
     """Resolve the unique Developer ID Application SHA-1 and display name for team_id."""
     all_dev_ids: list[tuple[str, str, str]] = []
     for line in stdout.splitlines():
@@ -126,9 +144,10 @@ def resolve_developer_id_identity(stdout: str, team_id: str) -> tuple[str, str]:
         raise SystemExit(
             f"no Developer ID Application identity matched team {team_id}; found: {found}"
         )
+    extra = f" | raw find-identity: {diagnostic_stdout.strip()}" if diagnostic_stdout.strip() else ""
     raise SystemExit(
         f"no valid Developer ID Application codesigning identity found for team {team_id}; "
-        "check that the .p12 includes its private key and Apple Developer ID G2 intermediate CA is trusted"
+        f"check that the .p12 includes its private key and Apple Developer ID G2 intermediate CA is trusted{extra}"
     )
 
 
@@ -184,6 +203,12 @@ def setup_signing_env(
             runner=runner,
             redact_cmd="security import .p12",
         )
+        g2_ca = locate_developer_id_g2_ca(runner=runner)
+        if g2_ca is not None:
+            _run(
+                ["security", "import", str(g2_ca), "-k", str(keychain), "-f", "x509", "-A"],
+                runner=runner,
+            )
         _run(
             [
                 "security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
@@ -199,7 +224,19 @@ def setup_signing_env(
         identities = _run(
             ["security", "find-identity", "-v", "-p", "codesigning", str(keychain)], runner=runner
         )
-        sha1, label = resolve_developer_id_identity(identities.stdout, values["APPLE_TEAM_ID"])
+        try:
+            sha1, label = resolve_developer_id_identity(identities.stdout, values["APPLE_TEAM_ID"])
+        except SystemExit:
+            raw_identities = runner(
+                ["security", "find-identity", "-p", "codesigning", str(keychain)],
+                capture_output=True,
+                text=True,
+            )
+            sha1, label = resolve_developer_id_identity(
+                identities.stdout,
+                values["APPLE_TEAM_ID"],
+                diagnostic_stdout=raw_identities.stdout if raw_identities.returncode == 0 else "",
+            )
         print(f"Configured macOS Developer ID signing identity: {label}")
         return {
             "enabled": "true",
