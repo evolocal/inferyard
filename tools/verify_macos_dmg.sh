@@ -13,6 +13,17 @@ test "$(readlink "$MOUNT_POINT/Applications")" = "/Applications"
 test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/AppIcon.icns"
 test -f "$MOUNT_POINT/InferYard Studio.app/Contents/Resources/LICENSE"
 mise exec -- python ../tools/release_ci.py verify-dmg-entries
+if [ "${MACOS_SIGNED:-false}" = "true" ]; then
+  : "${APPLE_TEAM_ID:?APPLE_TEAM_ID is required when MACOS_SIGNED=true}"
+  mise exec -- python ../tools/macos_sign.py verify \
+    --dmg "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
+    --app "$MOUNT_POINT/InferYard Studio.app" \
+    --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-arm64" \
+    --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-amd64" \
+    --cli "dist/studio-darwin-arm64/inferyard-v${VERSION}-darwin-arm64" \
+    --cli "dist/studio-darwin-arm64/inferyard-v${VERSION}-darwin-amd64" \
+    --team-id "$APPLE_TEAM_ID"
+fi
 binary="$MOUNT_POINT/InferYard Studio.app/Contents/MacOS/inferyard-studio"
 "$binary" --help > /dev/null
 set +e

@@ -56,11 +56,7 @@ Start in **Models → Recommended** to see a model and engine for the selected m
 
 InferYard checks which model versions and engines fit the available memory before ranking them. **Only benchmarks recorded with thinking on count toward recommendations.** Models without a matching result stay pending and can still be suggested based on hardware fit. By default, InferYard favors combinations that answer at least half the questions correctly and reach 20 tok/s. When scores are within two questions of the best qualifying result, comparable speed and then lower memory use break the tie. See [how recommendations work](studio/README.md#match-models-and-engines).
 
-Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and clear the quarantine attribute before first launch (the release build is unsigned):
-
-```sh
-xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
-```
+Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and launch it directly (the macOS release is Developer ID signed and notarized).
 
 Open Studio (**Overview**): the local workspace directories and hardware check prepare automatically in a non-blocking strip at the top (with inline workspace/source/proxy controls and cancel/retry)—no Python or `uv` is required on launch (only optional managed Python inference engines like `mlx-lm`, `oMLX`, and `vLLM` use `uv` on demand). Browse recommendations, switch to paired remote machines, or jump straight to the **Benchmark** workspace once ready. See the [first-launch guide](studio/README.md#pages-and-first-launch).
 

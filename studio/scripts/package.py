@@ -1,4 +1,4 @@
-"""Assemble unsigned distributions and strict single-target release packages."""
+"""Assemble Studio distributions and strict single-target release packages."""
 
 import argparse
 import json
@@ -217,6 +217,23 @@ Type: filesandordirs; Name: "{{app}}"
         ], check=True)
 
 
+def sign_macos_artifact(
+    path: Path,
+    identity: str,
+    keychain: str | None = None,
+    *,
+    hardened_runtime: bool,
+) -> None:
+    command = ["codesign", "--force"]
+    if hardened_runtime:
+        command.extend(["--options", "runtime"])
+    command.extend(["--timestamp", "--sign", identity])
+    if keychain:
+        command.extend(["--keychain", keychain])
+    command.append(str(path))
+    subprocess.run(command, check=True)
+
+
 def make_archive(archive: Path, distribution: Path) -> None:
     if archive.suffix == ".dmg":
         make_dmg(archive, distribution)
@@ -248,10 +265,20 @@ def package(root: Path) -> None:
         print(f"{directory.relative_to(root)}: packaged")
 
 
-def package_target(target: str, source_commit: str, out: Path, root: Path = common.STUDIO_ROOT) -> dict[str, common.JsonData]:
+def package_target(
+    target: str,
+    source_commit: str,
+    out: Path,
+    root: Path = common.STUDIO_ROOT,
+    *,
+    sign_identity: str | None = None,
+    sign_keychain: str | None = None,
+) -> dict[str, common.JsonData]:
     """Package one verified release target into a new output directory with a receipt."""
     if target not in common.TARGETS:
         raise ValueError(f"unknown target: {target}")
+    if sign_keychain and not sign_identity:
+        raise ValueError("sign_keychain requires sign_identity")
     common.require_source_commit(source_commit)
     binary = Path(root) / "build" / target / common.executable_name(target)
     if not binary.is_file():
@@ -262,8 +289,22 @@ def package_target(target: str, source_commit: str, out: Path, root: Path = comm
     try:
         distribution = common.distribution_name(version, target)
         assemble_distribution(out / distribution, version, target, binary)
+        if sign_identity and target.startswith("darwin"):
+            sign_macos_artifact(
+                out / distribution / "InferYard Studio.app",
+                sign_identity,
+                sign_keychain,
+                hardened_runtime=True,
+            )
         archive = out / common.archive_name(version, target)
         make_archive(archive, out / distribution)
+        if sign_identity and target.startswith("darwin"):
+            sign_macos_artifact(
+                archive,
+                sign_identity,
+                sign_keychain,
+                hardened_runtime=False,
+            )
         archive_raw = archive.read_bytes()
         binary_relpath = packaged_binary_relpath(target)
         binary_raw = (out / distribution / binary_relpath).read_bytes()
@@ -293,13 +334,21 @@ def main() -> None:
     parser.add_argument("--target", choices=common.TARGETS)
     parser.add_argument("--source-commit", help="full source SHA the build must match")
     parser.add_argument("--out", type=Path, help="new output directory for the package")
+    parser.add_argument("--sign-identity", help="macOS codesign identity (SHA-1 or Common Name)")
+    parser.add_argument("--sign-keychain", help="optional macOS keychain path for codesign")
     args = parser.parse_args()
     if args.target is None:
         package(Path(__file__).resolve().parent.parent)
         return
     if args.out is None:
         parser.error("--out is required with --target")
-    receipt = package_target(args.target, args.source_commit, args.out)
+    receipt = package_target(
+        args.target,
+        args.source_commit,
+        args.out,
+        sign_identity=args.sign_identity,
+        sign_keychain=args.sign_keychain,
+    )
     print(json.dumps({
         "receipt": str(args.out / f"studio-package-{args.target}.json"),
         "target": args.target,

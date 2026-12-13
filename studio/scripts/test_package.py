@@ -217,12 +217,65 @@ class SingleTargetPackageTests(unittest.TestCase):
             with self.subTest(info=info):
                 self.assert_rejected_build(info)
 
+    def test_darwin_package_signs_app_before_dmg_and_signs_dmg(self) -> None:
+        commands: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "src"
+            binary = root / "build/darwin-arm64/inferyard-studio"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"release-binary-darwin-arm64")
+            out = Path(directory) / "out"
+            build_run = fake_run(goos="darwin", goarch="arm64")
+
+            def run(
+                command: list[str], **_: str | int | bool | Path | dict[str, str]
+            ) -> subprocess.CompletedProcess[str]:
+                commands.append(command)
+                if command[0] == "go":
+                    return build_run
+                if command[0] == "codesign":
+                    return subprocess.CompletedProcess(command, 0)
+                return self.fake_packaging_run(command, "darwin-arm64", out)
+
+            with patch("package.subprocess.run", side_effect=run):
+                package_target(
+                    "darwin-arm64",
+                    SHA,
+                    out,
+                    root=root,
+                    sign_identity="0123456789ABCDEF0123456789ABCDEF01234567",
+                    sign_keychain="/tmp/signing.keychain-db",
+                )
+
+        ordered = [cmd[0] for cmd in commands if cmd[0] in ("codesign", "hdiutil")]
+        self.assertEqual(ordered, ["codesign", "hdiutil", "codesign"])
+        codesign_cmds = [cmd for cmd in commands if cmd[0] == "codesign"]
+        self.assertIn("--options", codesign_cmds[0])
+        self.assertIn("runtime", codesign_cmds[0])
+        self.assertIn("--timestamp", codesign_cmds[0])
+        self.assertIn("--keychain", codesign_cmds[0])
+        self.assertTrue(codesign_cmds[0][-1].endswith("InferYard Studio.app"))
+        self.assertNotIn("--options", codesign_cmds[1])
+        self.assertIn("--timestamp", codesign_cmds[1])
+        self.assertTrue(codesign_cmds[1][-1].endswith(".dmg"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "sign_keychain requires sign_identity"):
+                package_target(
+                    "darwin-arm64",
+                    SHA,
+                    Path(directory) / "out",
+                    root=Path(directory) / "src",
+                    sign_keychain="/tmp/signing.keychain-db",
+                )
+
 
 _TEST_METHODS = (
     SingleTargetPackageTests.test_darwin_package_receipt_and_archive,
     SingleTargetPackageTests.test_windows_uses_inno_setup_with_user_install,
     SingleTargetPackageTests.test_linux_package_includes_icon_png,
     SingleTargetPackageTests.test_rejects_non_release_dirty_or_mismatched_build,
+    SingleTargetPackageTests.test_darwin_package_signs_app_before_dmg_and_signs_dmg,
 )
 
 
