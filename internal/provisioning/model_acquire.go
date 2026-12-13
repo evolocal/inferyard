@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -393,22 +392,14 @@ func validateModelAcquireSourceSync(sourceURL, kind string, opts ModelAcquireOpt
 	return err
 }
 
-func preflightModelAcquireOutDir(outDir string, resume bool) error {
-	if outDir == "" {
-		return NewPrepError("invalid_input", 2, nil)
+func preflightSingleFileName(sourceURL, kind, hfEndpoint string) string {
+	if isDirectoryAcquireTarget(kind, sourceURL) {
+		return ""
 	}
-	absOut, err := evidence.AbsolutePreserveLinks(outDir)
-	if err != nil {
-		return mapPreflightOSErr(err)
+	if src, err := parseSourceWithEndpoint(sourceURL, hfEndpoint); err == nil {
+		return sourceFilename(src.Path)
 	}
-	if info, lErr := os.Lstat(absOut); lErr == nil {
-		if !resume || !isNonSymlinkDir(info) {
-			return NewPrepError("output_exists", 2, nil)
-		}
-	} else if !errors.Is(lErr, os.ErrNotExist) {
-		return mapPreflightOSErr(lErr)
-	}
-	return nil
+	return ""
 }
 
 func validateModelAcquireOptions(opts ModelAcquireOptions) (string, time.Duration, error) {
@@ -444,7 +435,8 @@ func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, err
 	if err := validateModelAcquireSourceSync(sourceURL, kind, opts); err != nil {
 		return modelAcquirePreflight{}, err
 	}
-	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume); err != nil {
+	finalName := preflightSingleFileName(sourceURL, kind, opts.HFEndpoint)
+	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume, finalName); err != nil {
 		return modelAcquirePreflight{}, err
 	}
 	return modelAcquirePreflight{kind: kind, timeout: timeout, token: token, sourceURL: sourceURL}, nil
