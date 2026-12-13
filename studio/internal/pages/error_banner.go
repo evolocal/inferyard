@@ -21,16 +21,25 @@ func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 	return headline, extraLines
 }
 
+type errorRecoveryBannerSpec struct {
+	title          string
+	customHeadline string
+	targetNodeID   string
+	err            *core.ApiError
+	actions        func()
+	animate        bool
+}
+
 func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, "", "", "", e, actions, true)
+	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{err: e, actions: actions, animate: true})
 }
 
 func errorRecoveryBannerForNode(c *ui.Context, nodeID string, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, "", "", nodeID, e, actions, true)
+	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{targetNodeID: nodeID, err: e, actions: actions, animate: true})
 }
 
 func errorRecoveryBannerInReveal(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, "", "", "", e, actions, false)
+	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{err: e, actions: actions, animate: false})
 }
 
 func flushPendingBannerToast(c *ui.Context, pendingToast **toastSpec) {
@@ -133,20 +142,27 @@ func copyErrorDiagnostics(c *ui.Context, owner *viewState, pendingToast **toastS
 }
 
 func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, title, customHeadline, "", e, actions, true)
+	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{
+		title:          title,
+		customHeadline: customHeadline,
+		err:            e,
+		actions:        actions,
+		animate:        true,
+	})
 }
 
-func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline, targetNodeID string, e *core.ApiError, actions func(), animate bool) {
-	if e == nil {
+func renderErrorRecoveryBanner(c *ui.Context, spec errorRecoveryBannerSpec) {
+	if spec.err == nil {
 		return
 	}
+	e := spec.err
 	message, extraLines, detailText, logTailText := resolveErrorBannerParts(e)
-	if strings.TrimSpace(customHeadline) != "" {
-		message = customHeadline
+	if strings.TrimSpace(spec.customHeadline) != "" {
+		message = spec.customHeadline
 	}
 	diagText := formatErrorDiagnostics(e, message)
 	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth()
-	if animate {
+	if spec.animate {
 		host.Transition(collapseTransition(c))
 	}
 	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
@@ -155,10 +171,10 @@ func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline, targetNodeI
 	detailsFn := buildErrorBannerDetails(c, e, extraLines, detailText, logTailText)
 	host.Children(func() {
 		noticeBanner(c, noticeBannerOptions{
-			Key:          "error-notice-" + e.Code + "-" + title,
+			Key:          "error-notice-" + e.Code + "-" + spec.title,
 			Kind:         stateDanger,
 			Icon:         remixicon.CircleAlert,
-			Title:        title,
+			Title:        spec.title,
 			Message:      message,
 			NoTransition: true,
 			Actions: func() {
@@ -166,10 +182,10 @@ func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline, targetNodeI
 					copyErrorDiagnostics(c, owner, pendingToast, diagText)
 				}
 				if owner != nil && outlineIconButton(c, remixicon.MessageSquare, tr(c, "feedback.action.report_issue")).Clicked() {
-					owner.openFeedbackDialogFromErrorForNode(targetNodeID, e, message)
+					owner.openFeedbackDialogFromErrorForNode(spec.targetNodeID, e, message)
 				}
-				if actions != nil {
-					actions()
+				if spec.actions != nil {
+					spec.actions()
 				}
 			},
 			Details: detailsFn,

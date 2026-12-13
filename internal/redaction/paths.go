@@ -9,9 +9,9 @@ import (
 
 var (
 	unixHomePathRe         = regexp.MustCompile(`(^|[^A-Za-z0-9._-])/(?:Users|home)/[^/\s"'` + "`" + `<>:;,\)\]\}\\]+`)
-	winEscapedHomePathRe   = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\\\Users\\\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:[ ]+[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
-	winBackslashHomePathRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\Users\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:[ ]+[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
-	winSlashHomePathRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:/Users/(?:[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+(?:[ ]+[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+)+(/)|[^/\s"'` + "`" + `<>:;,\)\]\}\\]+)`)
+	winEscapedHomePathRe   = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\\\Users\\\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:(?:[ ]+|')[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
+	winBackslashHomePathRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\Users\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:(?:[ ]+|')[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
+	winSlashHomePathRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:/Users/(?:[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+(?:(?:[ ]+|')[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+)+(/)|[^/\s"'` + "`" + `<>:;,\)\]\}\\]+)`)
 )
 
 // RedactLocalPaths masks the current OS user's home directory and generic

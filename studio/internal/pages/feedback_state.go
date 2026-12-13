@@ -44,10 +44,6 @@ func (s *viewState) openFeedbackDialogGeneral() {
 	}
 }
 
-func (s *viewState) openFeedbackDialogFromError(e *core.ApiError, customHeadline string) {
-	s.openFeedbackDialogFromErrorForNode("", e, customHeadline)
-}
-
 func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *core.ApiError, customHeadline string) {
 	headline := strings.TrimSpace(customHeadline)
 	if headline == "" && e != nil {

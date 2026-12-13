@@ -51,6 +51,12 @@ func TestRedactLocalPathsWithGenericOSHomePatterns(t *testing.T) {
 			want: `open "~\models\x.gguf" failed json="~\\models\\x.gguf" fwd=~/models/x.gguf multi="~\sub dir\a.gguf"`,
 		},
 		{
+			name: "windows_apostrophe_usernames_and_single_quote_safety",
+			home: "/Users/alice",
+			in:   "bs=C:\\Users\\Pat O'Neil\\models\\x.gguf esc=\"C:\\\\Users\\\\Pat O'Neil\\\\models\\\\x.gguf\" fwd=C:/Users/Pat O'Neil/models/x.gguf single=C:\\Users\\O'Neil\\models\\x.gguf quoted='C:\\Users\\Pat O'Neil\\models\\x.gguf' alice_q='C:\\Users\\alice\\models\\x.gguf' home is 'C:\\Users\\alice' and done next 'C:\\Users\\alice' 'C:\\Users\\bob\\x'",
+			want: "bs=~\\models\\x.gguf esc=\"~\\\\models\\\\x.gguf\" fwd=~/models/x.gguf single=~\\models\\x.gguf quoted='~\\models\\x.gguf' alice_q='~\\models\\x.gguf' home is '~' and done next '~' '~\\x'",
+		},
+		{
 			name: "windows_single_word_home_without_separator_preserves_trailing_prose",
 			home: "/Users/alice",
 			in:   "home is C:\\Users\\alice and done\nnext \"C:\\Users\\alice\" and \"C:\\Users\\Sample Example\\models\\x.gguf\"\nother C:\\Users\\bob and log is D:\\Temp\\a.log",

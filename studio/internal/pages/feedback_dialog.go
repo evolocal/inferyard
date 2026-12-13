@@ -92,84 +92,105 @@ func renderFeedbackReceiptBody(c *ui.Context, st *feedbackDialogState) {
 func (s *viewState) renderFeedbackFormBody(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	vStack(c, t.Density.CardGap, func() {
-		vStack(c, t.Density.Tight, func() {
-			secondaryCaption(c, tr(c, "feedback.category.label")).FontWeight(600).SingleLine()
-			segmentedControl(c, tr(c, "feedback.category.label"), &st.category, []components.NativeSelectOption[string]{
-				{Value: community.FeedbackCategoryBug, Label: tr(c, "feedback.category.bug"), Disabled: st.submitting},
-				{Value: community.FeedbackCategoryFeature, Label: tr(c, "feedback.category.feature"), Disabled: st.submitting},
-				{Value: community.FeedbackCategoryModelRequest, Label: tr(c, "feedback.category.model_request"), Disabled: st.submitting},
-				{Value: community.FeedbackCategoryOther, Label: tr(c, "feedback.category.other"), Disabled: st.submitting},
-			})
-		})
+		renderFeedbackCategoryField(c, st)
+		renderFeedbackTitleField(c, st)
+		renderFeedbackDescriptionField(c, st)
+		renderFeedbackDiagnosticsSection(c, st)
+		s.renderFeedbackProblemBanner(c, st)
+	})
+}
 
-		titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
-		vStack(c, t.Density.Tight, func() {
-			hRow(c, t.Density.Row, func() {
-				secondaryCaption(c, tr(c, "feedback.field.title")).FontWeight(600).Grow(1).SingleLine()
-				counter := captionNum(c, fmt.Sprintf("%d / %d", titleRunes, community.MaxFeedbackTitleRunes)).Shrink(0)
-				if titleRunes > community.MaxFeedbackTitleRunes {
-					counter.TextColor(stateScale(c, stateDanger).Fg)
-				}
-			})
-			studioTextBox(c.Key("feedback-title-input"), &st.title).
-				FillWidth().
-				Placeholder(tr(c, "feedback.field.title_placeholder")).
-				Label(tr(c, "feedback.field.title")).
-				Disabled(st.submitting)
+func renderFeedbackCategoryField(c *ui.Context, st *feedbackDialogState) {
+	t := tokens(c)
+	vStack(c, t.Density.Tight, func() {
+		secondaryCaption(c, tr(c, "feedback.category.label")).FontWeight(600).SingleLine()
+		segmentedControl(c, tr(c, "feedback.category.label"), &st.category, []components.NativeSelectOption[string]{
+			{Value: community.FeedbackCategoryBug, Label: tr(c, "feedback.category.bug"), Disabled: st.submitting},
+			{Value: community.FeedbackCategoryFeature, Label: tr(c, "feedback.category.feature"), Disabled: st.submitting},
+			{Value: community.FeedbackCategoryModelRequest, Label: tr(c, "feedback.category.model_request"), Disabled: st.submitting},
+			{Value: community.FeedbackCategoryOther, Label: tr(c, "feedback.category.other"), Disabled: st.submitting},
 		})
+	})
+}
 
-		descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
-		vStack(c, t.Density.Tight, func() {
-			hRow(c, t.Density.Row, func() {
-				secondaryCaption(c, tr(c, "feedback.field.description")).FontWeight(600).Grow(1).SingleLine()
-				counter := captionNum(c, fmt.Sprintf("%d / %d", descRunes, community.MaxFeedbackDescriptionRunes)).Shrink(0)
-				if descRunes > community.MaxFeedbackDescriptionRunes {
-					counter.TextColor(stateScale(c, stateDanger).Fg)
-				}
-			})
-			studioTextBox(c.Key("feedback-description-input"), &st.description, components.TextBoxOptions{
-				Multiline: true,
-			}).FillWidth().MinHeight(96).MaxHeight(180).
-				Placeholder(tr(c, "feedback.field.description_placeholder")).
-				Label(tr(c, "feedback.field.description")).
-				Disabled(st.submitting)
-		})
-
-		vStack(c, t.Density.Row, func() {
-			components.Checkbox(c.Key("feedback-include-diagnostics"), &st.includeDiagnostics, tr(c, "feedback.field.include_diagnostics")).
-				Disabled(st.submitting)
-			if st.includeDiagnostics && st.diagnostics != nil {
-				previewJSON := st.diagnosticsJSON
-				if len(st.description) > 16*1024 {
-					previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
-				}
-				if previewJSON != "" {
-					foldKeyedWith(c, "feedback-diag-preview", tr(c, "feedback.preview.toggle"), true, false, func() {
-						diagnosticLogBlock(c, "feedback-diag-json", "", previewJSON, false)
-					})
-				}
+func renderFeedbackTitleField(c *ui.Context, st *feedbackDialogState) {
+	t := tokens(c)
+	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
+	vStack(c, t.Density.Tight, func() {
+		hRow(c, t.Density.Row, func() {
+			secondaryCaption(c, tr(c, "feedback.field.title")).FontWeight(600).Grow(1).SingleLine()
+			counter := captionNum(c, fmt.Sprintf("%d / %d", titleRunes, community.MaxFeedbackTitleRunes)).Shrink(0)
+			if titleRunes > community.MaxFeedbackTitleRunes {
+				counter.TextColor(stateScale(c, stateDanger).Fg)
 			}
 		})
+		studioTextBox(c.Key("feedback-title-input"), &st.title).
+			FillWidth().
+			Placeholder(tr(c, "feedback.field.title_placeholder")).
+			Label(tr(c, "feedback.field.title")).
+			Disabled(st.submitting)
+	})
+}
 
-		if st.problem == "feedback.error.auth" {
-			noticeBanner(c, noticeBannerOptions{
-				Key:          "feedback-auth-error",
-				Kind:         stateDanger,
-				Size:         bannerCompact,
-				Message:      tr(c, st.problem),
-				NoTransition: true,
-				Actions: func() {
-					lbl := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "feedback.action.sign_in_again"))
-					btn := secondaryActionButton(c, lbl, s.community.signingIn).Disabled(s.community.signingIn)
-					if !s.community.signingIn && btn.Clicked() {
-						s.startCommunityGitHubSignIn(c)
-					}
-				},
+func renderFeedbackDescriptionField(c *ui.Context, st *feedbackDialogState) {
+	t := tokens(c)
+	descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
+	vStack(c, t.Density.Tight, func() {
+		hRow(c, t.Density.Row, func() {
+			secondaryCaption(c, tr(c, "feedback.field.description")).FontWeight(600).Grow(1).SingleLine()
+			counter := captionNum(c, fmt.Sprintf("%d / %d", descRunes, community.MaxFeedbackDescriptionRunes)).Shrink(0)
+			if descRunes > community.MaxFeedbackDescriptionRunes {
+				counter.TextColor(stateScale(c, stateDanger).Fg)
+			}
+		})
+		studioTextBox(c.Key("feedback-description-input"), &st.description, components.TextBoxOptions{
+			Multiline: true,
+		}).FillWidth().MinHeight(96).MaxHeight(180).
+			Placeholder(tr(c, "feedback.field.description_placeholder")).
+			Label(tr(c, "feedback.field.description")).
+			Disabled(st.submitting)
+	})
+}
+
+func renderFeedbackDiagnosticsSection(c *ui.Context, st *feedbackDialogState) {
+	t := tokens(c)
+	vStack(c, t.Density.Row, func() {
+		components.Checkbox(c.Key("feedback-include-diagnostics"), &st.includeDiagnostics, tr(c, "feedback.field.include_diagnostics")).
+			Disabled(st.submitting)
+		if !st.includeDiagnostics || st.diagnostics == nil {
+			return
+		}
+		previewJSON := st.diagnosticsJSON
+		if len(st.description) > 16*1024 {
+			previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
+		}
+		if previewJSON != "" {
+			foldKeyedWith(c, "feedback-diag-preview", tr(c, "feedback.preview.toggle"), true, false, func() {
+				diagnosticLogBlock(c, "feedback-diag-json", "", previewJSON, false)
 			})
-		} else if st.problem != "" {
-			compactNotice(c, stateDanger, tr(c, st.problem))
 		}
 	})
+}
+
+func (s *viewState) renderFeedbackProblemBanner(c *ui.Context, st *feedbackDialogState) {
+	if st.problem == "feedback.error.auth" {
+		noticeBanner(c, noticeBannerOptions{
+			Key:          "feedback-auth-error",
+			Kind:         stateDanger,
+			Size:         bannerCompact,
+			Message:      tr(c, st.problem),
+			NoTransition: true,
+			Actions: func() {
+				lbl := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "feedback.action.sign_in_again"))
+				btn := secondaryActionButton(c, lbl, s.community.signingIn).Disabled(s.community.signingIn)
+				if !s.community.signingIn && btn.Clicked() {
+					s.startCommunityGitHubSignIn(c)
+				}
+			},
+		})
+	} else if st.problem != "" {
+		compactNotice(c, stateDanger, tr(c, st.problem))
+	}
 }
 
 func (s *viewState) renderFeedbackDialogFooter(c *ui.Context, st *feedbackDialogState, auth community.AuthStatus, signedIn bool, dialogOpen *bool) {

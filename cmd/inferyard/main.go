@@ -32,119 +32,90 @@ func main() {
 	os.Exit(run(os.Args[1:]))
 }
 
+var commandHandlers = map[string]func([]string) int{
+	"--version":         runVersion,
+	"-V":                runVersion,
+	"version":           runVersion,
+	"--versions":        runVersions,
+	"--schema":          runSchema,
+	"init":              runInit,
+	"bundles":           runBundles,
+	"progress":          runProgress,
+	"device-check":      runDeviceCheck,
+	"memory-check":      runMemoryCheck,
+	"catalogue":         runCatalogue,
+	"catalog":           runCatalog,
+	"config":            runConfig,
+	"auth":              runAuth,
+	"submit":            runSubmit,
+	"feedback":          runFeedback,
+	"plan":              runPlan,
+	"probe":             runProbe,
+	"run":               runExec,
+	"resume":            runResume,
+	"overhead":          runOverhead,
+	"prepare-length":    runPrepareLength,
+	"extension":         runExtension,
+	"verify":            runVerify,
+	"speed-results":     runSpeedResults,
+	"report":            runReport,
+	"rescore":           runRescore,
+	"export":            runExport,
+	"public":            runPublic,
+	"compare":           runCompare,
+	"compare-engines":   runCompareEngines,
+	"compare-plan":      runComparePlan,
+	"repeat-summary":    runRepeatSummary,
+	"filter-candidates": runFilterCandidates,
+	"assets":            runAssets,
+	"service":           runService,
+	"serve":             runServe,
+	"model":             runModel,
+	"runtime":           runRuntime,
+	"engine":            runEngine,
+	"engine-fit":        runEngineFit,
+	"matrix":            runMatrix,
+	"mcp":               runMCP,
+	"_internal":         runInternal,
+}
+
 func run(args []string) int {
-	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if len(args) == 0 || isHelpArg(args[0]) || args[0] == "help" {
 		printUsage()
 		return exitOK
 	}
-	switch args[0] {
-	case "--version", "-V", "version":
-		v := effectiveVersion()
-		_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, installSource)
-		return exitOK
-	case "--versions":
-		v := effectiveVersion()
-		payload := map[string]any{
-			"tool_version":              v,
-			"source":                    installSource,
-			"schema_version":            3,
-			"supported_schema_versions": []int{3},
-			"runtime":                   "go",
-			"go_version":                runtime.Version(),
-			"os":                        runtime.GOOS,
-			"arch":                      runtime.GOARCH,
-		}
-		if err := writeJSONLine(os.Stdout, payload); err != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "encode versions: %v\n", err)
-			return exitError
-		}
-		return exitOK
-	case "--schema":
-		return runSchema(args[1:])
-	case "init":
-		return runInit(args[1:])
-	case "bundles":
-		return runBundles(args[1:])
-	case "progress":
-		return runProgress(args[1:])
-	case "device-check":
-		return runDeviceCheck(args[1:])
-	case "memory-check":
-		return runMemoryCheck(args[1:])
-	case "catalogue":
-		return runCatalogue(args[1:])
-	case "catalog":
-		return runCatalog(args[1:])
-	case "config":
-		return runConfig(args[1:])
-	case "auth":
-		return runAuth(args[1:])
-	case "submit":
-		return runSubmit(args[1:])
-	case "feedback":
-		return runFeedback(args[1:])
-	case "plan":
-		return runPlan(args[1:])
-	case "probe":
-		return runProbe(args[1:])
-	case "run":
-		return runExec(args[1:])
-	case "resume":
-		return runResume(args[1:])
-	case "overhead":
-		return runOverhead(args[1:])
-	case "prepare-length":
-		return runPrepareLength(args[1:])
-	case "extension":
-		return runExtension(args[1:])
-	case "verify":
-		return runVerify(args[1:])
-	case "speed-results":
-		return runSpeedResults(args[1:])
-	case "report":
-		return runReport(args[1:])
-	case "rescore":
-		return runRescore(args[1:])
-	case "export":
-		return runExport(args[1:])
-	case "public":
-		return runPublic(args[1:])
-	case "compare":
-		return runCompare(args[1:])
-	case "compare-engines":
-		return runCompareEngines(args[1:])
-	case "compare-plan":
-		return runComparePlan(args[1:])
-	case "repeat-summary":
-		return runRepeatSummary(args[1:])
-	case "filter-candidates":
-		return runFilterCandidates(args[1:])
-	case "assets":
-		return runAssets(args[1:])
-	case "service":
-		return runService(args[1:])
-	case "serve":
-		return runServe(args[1:])
-	case "model":
-		return runModel(args[1:])
-	case "runtime":
-		return runRuntime(args[1:])
-	case "engine":
-		return runEngine(args[1:])
-	case "engine-fit":
-		return runEngineFit(args[1:])
-	case "matrix":
-		return runMatrix(args[1:])
-	case "mcp":
-		return runMCP(args[1:])
-	case "_internal":
-		return runInternal(args[1:])
-	default:
-		if strings.HasPrefix(args[0], "--schema=") {
-			return runSchema([]string{strings.TrimPrefix(args[0], "--schema=")})
-		}
-		return emitArgumentError(args[0], "unsupported command: "+args[0])
+	if handler, ok := commandHandlers[args[0]]; ok {
+		return handler(args[1:])
 	}
+	if name, ok := strings.CutPrefix(args[0], "--schema="); ok {
+		return runSchema([]string{name})
+	}
+	return emitArgumentError(args[0], "unsupported command: "+args[0])
+}
+
+func runVersion(_ []string) int {
+	v := effectiveVersion()
+	_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, installSource)
+	return exitOK
+}
+
+func runVersions(_ []string) int {
+	v := effectiveVersion()
+	payload := map[string]any{
+		"tool_version":              v,
+		"source":                    installSource,
+		"schema_version":            3,
+		"supported_schema_versions": []int{3},
+		"runtime":                   "go",
+		"go_version":                runtime.Version(),
+		"os":                        runtime.GOOS,
+		"arch":                      runtime.GOARCH,
+	}
+	if err := writeJSONLine(os.Stdout, payload); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "encode versions: %v\n", err)
+		return exitError
+	}
+	return exitOK
 }
 
 func runSchema(args []string) int {

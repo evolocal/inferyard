@@ -107,35 +107,8 @@ func ExtractFeedbackHardware(raw map[string]any) FeedbackHardwareSummary {
 	if bytes, ok := mapInt64Value(hw["memory_total_bytes"]); ok && bytes > 0 {
 		memGB = int(math.Round(float64(bytes) / float64(1<<30)))
 	}
-	var gpus []string
-	seenGPU := map[string]struct{}{}
-	if gpuMap, ok := hw["gpu"].(map[string]any); ok {
-		for _, dev := range mapSliceValue(gpuMap["devices"]) {
-			name := mapStringValue(dev["name"])
-			if name == "" {
-				continue
-			}
-			key := strings.ToLower(name)
-			if _, dup := seenGPU[key]; dup {
-				continue
-			}
-			seenGPU[key] = struct{}{}
-			gpus = append(gpus, name)
-		}
-	}
-	var labelParts []string
-	if len(gpus) > 0 {
-		labelParts = append(labelParts, gpus[0])
-	}
-	if cpu != "" && (len(labelParts) == 0 ||
-		(!strings.Contains(strings.ToLower(labelParts[0]), strings.ToLower(cpu)) &&
-			!strings.Contains(strings.ToLower(cpu), strings.ToLower(labelParts[0])))) {
-		labelParts = append(labelParts, cpu)
-	}
-	if memGB > 0 {
-		labelParts = append(labelParts, fmt.Sprintf("%dGB", memGB))
-	}
-	label := truncateRunes(strings.Join(labelParts, " · "), MaxFeedbackHardwareLabelRunes)
+	gpus := extractFeedbackGPUs(hw["gpu"])
+	label := buildFeedbackHardwareLabel(gpus, cpu, memGB)
 	hwClass := ""
 	if label != "" {
 		hwClass = NormalizeHardwareClass(label)
@@ -148,6 +121,51 @@ func ExtractFeedbackHardware(raw map[string]any) FeedbackHardwareSummary {
 		HardwareLabel: label,
 		HardwareClass: hwClass,
 	}
+}
+
+func extractFeedbackGPUs(raw any) []string {
+	gpuMap, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var gpus []string
+	seen := map[string]struct{}{}
+	for _, dev := range mapSliceValue(gpuMap["devices"]) {
+		name := mapStringValue(dev["name"])
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		gpus = append(gpus, name)
+	}
+	return gpus
+}
+
+func buildFeedbackHardwareLabel(gpus []string, cpu string, memGB int) string {
+	var parts []string
+	if len(gpus) > 0 {
+		parts = append(parts, gpus[0])
+	}
+	if cpu != "" && shouldIncludeCPUInLabel(parts, cpu) {
+		parts = append(parts, cpu)
+	}
+	if memGB > 0 {
+		parts = append(parts, fmt.Sprintf("%dGB", memGB))
+	}
+	return truncateRunes(strings.Join(parts, " · "), MaxFeedbackHardwareLabelRunes)
+}
+
+func shouldIncludeCPUInLabel(parts []string, cpu string) bool {
+	if len(parts) == 0 {
+		return true
+	}
+	firstLower := strings.ToLower(parts[0])
+	cpuLower := strings.ToLower(cpu)
+	return !strings.Contains(firstLower, cpuLower) && !strings.Contains(cpuLower, firstLower)
 }
 
 func sanitizeStringList(items []string, maxItems, maxRunes int) []string {
@@ -220,31 +238,43 @@ func sanitizeFeedbackValue(v any, depth int) (any, bool) {
 		m := sanitizeFeedbackMap(x, depth)
 		return m, len(m) > 0
 	case map[string]string:
-		conv := make(map[string]any, len(x))
-		for k, val := range x {
-			conv[k] = val
-		}
-		m := sanitizeFeedbackMap(conv, depth)
-		return m, len(m) > 0
+		return sanitizeFeedbackStringMap(x, depth)
 	case []string:
-		limit := min(len(x), maxFeedbackDetailItems)
-		out := make([]string, 0, limit)
-		for i := range limit {
-			out = append(out, redaction.SanitizeFeedbackText(x[i], maxFeedbackDetailString, !strings.Contains(x[i], "\n")))
-		}
-		return out, len(out) > 0
+		return sanitizeFeedbackStringSlice(x)
 	case []any:
-		limit := min(len(x), maxFeedbackDetailItems)
-		out := make([]any, 0, limit)
-		for i := range limit {
-			if item, ok := sanitizeFeedbackValue(x[i], depth+1); ok {
-				out = append(out, item)
-			}
-		}
-		return out, len(out) > 0
+		return sanitizeFeedbackAnySlice(x, depth)
 	default:
 		return redaction.SanitizeFeedbackText(fmt.Sprint(v), maxFeedbackDetailString, true), true
 	}
+}
+
+func sanitizeFeedbackStringMap(in map[string]string, depth int) (map[string]any, bool) {
+	conv := make(map[string]any, len(in))
+	for k, val := range in {
+		conv[k] = val
+	}
+	m := sanitizeFeedbackMap(conv, depth)
+	return m, len(m) > 0
+}
+
+func sanitizeFeedbackStringSlice(in []string) ([]string, bool) {
+	limit := min(len(in), maxFeedbackDetailItems)
+	out := make([]string, 0, limit)
+	for i := range limit {
+		out = append(out, redaction.SanitizeFeedbackText(in[i], maxFeedbackDetailString, !strings.Contains(in[i], "\n")))
+	}
+	return out, len(out) > 0
+}
+
+func sanitizeFeedbackAnySlice(in []any, depth int) ([]any, bool) {
+	limit := min(len(in), maxFeedbackDetailItems)
+	out := make([]any, 0, limit)
+	for i := range limit {
+		if item, ok := sanitizeFeedbackValue(in[i], depth+1); ok {
+			out = append(out, item)
+		}
+	}
+	return out, len(out) > 0
 }
 
 func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
@@ -255,6 +285,14 @@ func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
 	if err != nil || len(raw) <= maxBytes {
 		return
 	}
+	raw, ok := trimDiagnosticsLogTail(diag, raw, maxBytes)
+	if !ok || len(raw) <= maxBytes {
+		return
+	}
+	trimDiagnosticsErrorDetails(diag, raw, maxBytes)
+}
+
+func trimDiagnosticsLogTail(diag *FeedbackDiagnostics, raw []byte, maxBytes int) ([]byte, bool) {
 	for diag.LogTail != "" && len(raw) > maxBytes {
 		over := len(raw) - maxBytes
 		runes := []rune(diag.LogTail)
@@ -264,36 +302,46 @@ func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
 		} else {
 			diag.LogTail = string(runes[drop:])
 		}
+		var err error
 		raw, err = json.Marshal(diag)
 		if err != nil {
-			return
+			return nil, false
 		}
 	}
+	return raw, true
+}
+
+func trimDiagnosticsErrorDetails(diag *FeedbackDiagnostics, raw []byte, maxBytes int) {
 	for len(diag.ErrorDetails) > 0 && len(raw) > maxBytes {
-		type kvSize struct {
-			key  string
-			size int
-		}
-		sized := make([]kvSize, 0, len(diag.ErrorDetails))
-		for k, v := range diag.ErrorDetails {
-			b, _ := json.Marshal(v)
-			sized = append(sized, kvSize{key: k, size: len(k) + len(b)})
-		}
-		sort.Slice(sized, func(i, j int) bool {
-			if sized[i].size != sized[j].size {
-				return sized[i].size > sized[j].size
-			}
-			return sized[i].key < sized[j].key
-		})
-		delete(diag.ErrorDetails, sized[0].key)
+		delete(diag.ErrorDetails, largestErrorDetailKey(diag.ErrorDetails))
 		if len(diag.ErrorDetails) == 0 {
 			diag.ErrorDetails = nil
 		}
+		var err error
 		raw, err = json.Marshal(diag)
 		if err != nil {
 			return
 		}
 	}
+}
+
+func largestErrorDetailKey(details map[string]any) string {
+	type kvSize struct {
+		key  string
+		size int
+	}
+	sized := make([]kvSize, 0, len(details))
+	for k, v := range details {
+		b, _ := json.Marshal(v)
+		sized = append(sized, kvSize{key: k, size: len(k) + len(b)})
+	}
+	sort.Slice(sized, func(i, j int) bool {
+		if sized[i].size != sized[j].size {
+			return sized[i].size > sized[j].size
+		}
+		return sized[i].key < sized[j].key
+	})
+	return sized[0].key
 }
 
 func mapStringValue(v any) string {
@@ -332,21 +380,30 @@ func mapInt64Value(v any) (int64, bool) {
 	case uint64:
 		return int64(x), true
 	case float64:
-		if math.IsNaN(x) || math.IsInf(x, 0) {
-			return 0, false
-		}
-		return int64(x), true
+		return finiteFloatToInt64(x)
 	case json.Number:
-		if n, err := x.Int64(); err == nil {
-			return n, true
-		}
-		if f, err := x.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
-			return int64(f), true
-		}
+		return parseJSONNumberInt64(x)
 	case string:
-		if n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64); err == nil {
-			return n, true
-		}
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
+		return n, err == nil
 	}
 	return 0, false
+}
+
+func finiteFloatToInt64(f float64) (int64, bool) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return int64(f), true
+}
+
+func parseJSONNumberInt64(x json.Number) (int64, bool) {
+	if n, err := x.Int64(); err == nil {
+		return n, true
+	}
+	f, err := x.Float64()
+	if err != nil {
+		return 0, false
+	}
+	return finiteFloatToInt64(f)
 }

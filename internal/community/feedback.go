@@ -138,6 +138,26 @@ func ValidateFeedbackPayload(p *FeedbackPayload) error {
 	if p == nil {
 		return fmt.Errorf("%w: nil payload", ErrInvalidFeedbackPayload)
 	}
+	if err := validateFeedbackHeader(p); err != nil {
+		return err
+	}
+	if err := validateFeedbackMetaFields(p); err != nil {
+		return err
+	}
+	if err := validateFeedbackDiagnostics(p.Diagnostics, p.Source); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidFeedbackPayload, err)
+	}
+	if len(raw) > MaxFeedbackBodyBytes {
+		return fmt.Errorf("%w: %d bytes exceeds %d limit", ErrPayloadTooLarge, len(raw), MaxFeedbackBodyBytes)
+	}
+	return nil
+}
+
+func validateFeedbackHeader(p *FeedbackPayload) error {
 	if strings.TrimSpace(p.SchemaVersion) == "" {
 		p.SchemaVersion = FeedbackSchemaVersion
 	}
@@ -153,49 +173,51 @@ func ValidateFeedbackPayload(p *FeedbackPayload) error {
 		return fmt.Errorf("%w: category must be bug, feature, model_request, or other", ErrInvalidFeedbackPayload)
 	}
 	p.Title = strings.TrimSpace(p.Title)
-	titleLen := utf8.RuneCountInString(p.Title)
-	if titleLen == 0 || titleLen > MaxFeedbackTitleRunes {
+	if titleLen := utf8.RuneCountInString(p.Title); titleLen == 0 || titleLen > MaxFeedbackTitleRunes {
 		return fmt.Errorf("%w: title must be 1..%d characters", ErrInvalidFeedbackPayload, MaxFeedbackTitleRunes)
 	}
 	p.Description = strings.TrimSpace(p.Description)
 	if utf8.RuneCountInString(p.Description) > MaxFeedbackDescriptionRunes {
 		return fmt.Errorf("%w: description must be at most %d characters", ErrInvalidFeedbackPayload, MaxFeedbackDescriptionRunes)
 	}
-	if err := trimAndCheckMaxRunes(&p.ErrorCode, "error_code", MaxFeedbackErrorCodeRunes); err != nil {
-		return err
+	return nil
+}
+
+func validateFeedbackMetaFields(p *FeedbackPayload) error {
+	fields := []struct {
+		val   *string
+		name  string
+		limit int
+	}{
+		{&p.ErrorCode, "error_code", MaxFeedbackErrorCodeRunes},
+		{&p.AppVersion, "app_version", MaxFeedbackAppVersionRunes},
+		{&p.OSPlatform, "os_platform", MaxFeedbackOSPlatformRunes},
+		{&p.HardwareLabel, "hardware_label", MaxFeedbackHardwareLabelRunes},
+		{&p.HardwareClass, "hardware_class", MaxFeedbackHardwareClassRunes},
 	}
-	if err := trimAndCheckMaxRunes(&p.AppVersion, "app_version", MaxFeedbackAppVersionRunes); err != nil {
-		return err
-	}
-	if err := trimAndCheckMaxRunes(&p.OSPlatform, "os_platform", MaxFeedbackOSPlatformRunes); err != nil {
-		return err
-	}
-	if err := trimAndCheckMaxRunes(&p.HardwareLabel, "hardware_label", MaxFeedbackHardwareLabelRunes); err != nil {
-		return err
-	}
-	if err := trimAndCheckMaxRunes(&p.HardwareClass, "hardware_class", MaxFeedbackHardwareClassRunes); err != nil {
-		return err
-	}
-	if p.Diagnostics != nil {
-		if strings.TrimSpace(p.Diagnostics.SchemaVersion) == "" {
-			p.Diagnostics.SchemaVersion = FeedbackDiagnosticsSchemaVersion
-		}
-		if p.Diagnostics.SchemaVersion != FeedbackDiagnosticsSchemaVersion {
-			return fmt.Errorf("%w: unsupported diagnostics schema_version %q", ErrInvalidFeedbackPayload, p.Diagnostics.SchemaVersion)
-		}
-		if strings.TrimSpace(p.Diagnostics.Client) == "" {
-			p.Diagnostics.Client = p.Source
-		}
-		if !IsValidFeedbackSource(p.Diagnostics.Client) {
-			return fmt.Errorf("%w: invalid diagnostics client %q", ErrInvalidFeedbackPayload, p.Diagnostics.Client)
+	for _, f := range fields {
+		if err := trimAndCheckMaxRunes(f.val, f.name, f.limit); err != nil {
+			return err
 		}
 	}
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidFeedbackPayload, err)
+	return nil
+}
+
+func validateFeedbackDiagnostics(d *FeedbackDiagnostics, source string) error {
+	if d == nil {
+		return nil
 	}
-	if len(raw) > MaxFeedbackBodyBytes {
-		return fmt.Errorf("%w: %d bytes exceeds %d limit", ErrPayloadTooLarge, len(raw), MaxFeedbackBodyBytes)
+	if strings.TrimSpace(d.SchemaVersion) == "" {
+		d.SchemaVersion = FeedbackDiagnosticsSchemaVersion
+	}
+	if d.SchemaVersion != FeedbackDiagnosticsSchemaVersion {
+		return fmt.Errorf("%w: unsupported diagnostics schema_version %q", ErrInvalidFeedbackPayload, d.SchemaVersion)
+	}
+	if strings.TrimSpace(d.Client) == "" {
+		d.Client = source
+	}
+	if !IsValidFeedbackSource(d.Client) {
+		return fmt.Errorf("%w: invalid diagnostics client %q", ErrInvalidFeedbackPayload, d.Client)
 	}
 	return nil
 }
@@ -214,51 +236,72 @@ func SubmitFeedback(ctx context.Context, payload FeedbackPayload, opts SubmitFee
 	if err := ValidateFeedbackPayload(&payload); err != nil {
 		return FeedbackSubmitResult{}, err
 	}
-	userAgent := cliUserAgent
-	if payload.Source == FeedbackSourceStudio {
-		userAgent = studioUserAgent
-	}
-	token, err := loadAccessTokenForUser(opts.ExpectedUserID)
-	if err != nil {
-		return FeedbackSubmitResult{}, wrapFeedbackAuthLoadError(err)
-	}
-	status, raw, err := postFeedback(ctx, opts.Client, token, userAgent, payload)
+	status, raw, err := postFeedbackWithRefresh(ctx, payload, opts)
 	if err != nil {
 		return FeedbackSubmitResult{}, err
 	}
-	if status == http.StatusUnauthorized {
-		refreshed, rErr := RefreshToken(ctx, opts.Client)
-		if rErr != nil {
-			return FeedbackSubmitResult{}, fmt.Errorf("%w: %v", ErrAuthExpired, rErr)
-		}
-		if opts.ExpectedUserID != "" && refreshed.UserID != opts.ExpectedUserID {
-			return FeedbackSubmitResult{}, ErrAccountChanged
-		}
-		status, raw, err = postFeedback(ctx, opts.Client, refreshed.AccessToken, userAgent, payload)
-		if err != nil {
-			return FeedbackSubmitResult{}, err
-		}
+	return decodeFeedbackResponse(status, raw)
+}
+
+func feedbackUserAgent(source string) string {
+	if source == FeedbackSourceStudio {
+		return studioUserAgent
 	}
+	return cliUserAgent
+}
+
+func postFeedbackWithRefresh(ctx context.Context, payload FeedbackPayload, opts SubmitFeedbackOptions) (int, []byte, error) {
+	userAgent := feedbackUserAgent(payload.Source)
+	token, err := loadAccessTokenForUser(opts.ExpectedUserID)
+	if err != nil {
+		return 0, nil, wrapFeedbackAuthLoadError(err)
+	}
+	status, raw, err := postFeedback(ctx, opts.Client, token, userAgent, payload)
+	if err != nil || status != http.StatusUnauthorized {
+		return status, raw, err
+	}
+	refreshed, rErr := RefreshToken(ctx, opts.Client)
+	if rErr != nil {
+		return 0, nil, fmt.Errorf("%w: %v", ErrAuthExpired, rErr)
+	}
+	if opts.ExpectedUserID != "" && refreshed.UserID != opts.ExpectedUserID {
+		return 0, nil, ErrAccountChanged
+	}
+	return postFeedback(ctx, opts.Client, refreshed.AccessToken, userAgent, payload)
+}
+
+func decodeFeedbackResponse(status int, raw []byte) (FeedbackSubmitResult, error) {
 	var out FeedbackSubmitResult
 	decodeErr := json.Unmarshal(raw, &out)
 	if status < 200 || status >= 300 {
-		errMsg := strings.TrimSpace(out.Error)
-		if errMsg == "" && decodeErr != nil {
-			errMsg = truncateRunes(strings.TrimSpace(string(raw)), 200)
-		}
-		if errMsg == "" {
-			errMsg = fmt.Sprintf("http_%d", status)
-		}
-		return out, mapFeedbackHTTPError(status, errMsg)
+		return out, mapFeedbackHTTPError(status, feedbackErrorMessage(status, raw, out.Error, decodeErr))
 	}
-	if (status != http.StatusCreated && status != http.StatusOK) || decodeErr != nil ||
-		out.Outcome != "created" || out.TicketID <= 0 || out.Error != "" {
+	if !isValidFeedbackCreatedResponse(status, out, decodeErr) {
 		return FeedbackSubmitResult{}, ErrInvalidFeedbackResponse
 	}
 	if strings.TrimSpace(out.WorkspaceURL) == "" {
 		out.WorkspaceURL = fmt.Sprintf("%s/me#feedback-%d", WebsiteURL(), out.TicketID)
 	}
 	return out, nil
+}
+
+func feedbackErrorMessage(status int, raw []byte, bodyErr string, decodeErr error) string {
+	if msg := strings.TrimSpace(bodyErr); msg != "" {
+		return msg
+	}
+	if decodeErr != nil {
+		if msg := truncateRunes(strings.TrimSpace(string(raw)), 200); msg != "" {
+			return msg
+		}
+	}
+	return fmt.Sprintf("http_%d", status)
+}
+
+func isValidFeedbackCreatedResponse(status int, out FeedbackSubmitResult, decodeErr error) bool {
+	if status != http.StatusCreated && status != http.StatusOK {
+		return false
+	}
+	return decodeErr == nil && out.Outcome == "created" && out.TicketID > 0 && out.Error == ""
 }
 
 func postFeedback(ctx context.Context, client *http.Client, token, userAgent string, payload FeedbackPayload) (int, []byte, error) {
