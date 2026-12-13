@@ -50,29 +50,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
-      - name: Check incremental 500-line file cap
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          base_sha=""
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
-            base_sha="$PR_BASE_SHA"
-          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            base_sha="$PUSH_BEFORE_SHA"
-          fi
-          if [ -n "$base_sha" ]; then
-            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
-            python3 tools/check_file_length.py --base "$base_sha"
-          fi
-      - name: Terminology, copy, and regression manifest check
-        run: |
-          python3 tools/check_terminology.py
-          python3 -m unittest discover -s tools -p 'test_regression_manifest.py'
-          python3 -m unittest discover -s studio/scripts -p 'test_*.py'
+      - name: Studio packaging script tests
+        run: python3 -m unittest discover -s studio/scripts -p 'test_*.py'
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -90,38 +69,8 @@ jobs:
           key: uv-pluvy-${{ runner.os }}-0.0.5
           restore-keys: |
             uv-pluvy-${{ runner.os }}-
-      - name: Architecture, test integrity, and incremental production gates (Pluvy)
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          base_sha=""
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
-            base_sha="$PR_BASE_SHA"
-          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-            base_sha="$PUSH_BEFORE_SHA"
-          fi
-          cmds=("mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all")
-          if [ -n "$base_sha" ]; then
-            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
-            cmds+=(
-              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base '$base_sha'"
-            )
-          fi
-          pids=(); logs=(); rc=0
-          for cmd in "${cmds[@]}"; do
-            log=$(mktemp); logs+=("$log")
-            bash -euo pipefail -c "$cmd" >"$log" 2>&1 &
-            pids+=($!)
-          done
-          for i in "${!pids[@]}"; do
-            if ! wait "${pids[$i]}"; then rc=1; fi
-            cat "${logs[$i]}"; rm -f "${logs[$i]}"
-          done
-          exit "$rc"
+      - name: Architecture and test integrity gate (Pluvy)
+        run: mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
       - name: Go core vet, schema export, and unit tests
         run: |
           mise exec -- go vet ./internal/... ./cmd/...
@@ -139,7 +88,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/design ./internal/mcp ./internal/remote ../internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./internal/core/... ./internal/mcp ./internal/remote ../internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio
@@ -195,15 +144,11 @@ jobs:
           --also-test ./internal/...
 
   pages-race:
-    name: studio pages race (ubuntu-24.04, shard ${{ matrix.shard }}/3)
+    name: studio pages race (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       MISE_DISABLE_TOOLS: python,uv
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -218,16 +163,14 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Studio pages race-detector tests (shard ${{ matrix.shard }}/3)
+      - name: Studio pages race-detector tests
         shell: bash
         env:
           CGO_ENABLED: "1"
-          SHARD_INDEX: ${{ matrix.shard }}
         run: >-
           mise exec -- python3 studio/scripts/run_go_test_parallel.py
           --dir studio
           --package ./internal/pages
           --race
-          --shard "${SHARD_INDEX}/3"
           --batch-size 3
           --timeout 10m

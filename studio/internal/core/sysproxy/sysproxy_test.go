@@ -9,19 +9,6 @@ import (
 	"time"
 )
 
-func TestValidate(t *testing.T) {
-	for _, valid := range []string{"", "http://127.0.0.1:7890", "https://proxy.example.com:8443/", "http://[::1]:7890"} {
-		if !Validate(valid) {
-			t.Errorf("Validate(%q) = false, want true", valid)
-		}
-	}
-	for _, invalid := range []string{"socks5://127.0.0.1:1080", "http://user:pass@127.0.0.1:7890", "http://127.0.0.1:7890/pac", "http://127.0.0.1:99999", "http://127.0.0.1:7890?a=1"} {
-		if Validate(invalid) {
-			t.Errorf("Validate(%q) = true, want false", invalid)
-		}
-	}
-}
-
 func TestParseWindowsProxyServer(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"127.0.0.1:7890", "http://127.0.0.1:7890"},

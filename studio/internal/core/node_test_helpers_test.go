@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const nodeAssetFixture = `{"definition":"asset-scan.v1","models":[{"path":"/models/test.gguf","format":"gguf","available":true}],"engines":[{"path":"/engines/test","modified_ns":1}],"model_requests_sent":0}`
-
 type mockPeerCall struct {
 	Method string
 	Params json.RawMessage
@@ -180,18 +178,6 @@ func (h *mockRemoteHub) SubscribeEvents() (<-chan remote.HubEvent, func()) {
 	return h.events, func() {}
 }
 
-func setNodeResponse(peer *mockNodePeer, method string, response any) {
-	peer.mu.Lock()
-	peer.responses[method] = response
-	peer.mu.Unlock()
-}
-
-func setNodeRPCError(peer *mockNodePeer, method string, err error) {
-	peer.mu.Lock()
-	peer.errors[method] = err
-	peer.mu.Unlock()
-}
-
 func nodeRPCParams[T any](t *testing.T, peer *mockNodePeer, method string) T {
 	t.Helper()
 	calls := peer.methodCalls(method)
@@ -244,82 +230,4 @@ func newNodeTestService(t *testing.T, hub *mockRemoteHub) (*Service, string) {
 		})
 	}
 	return svc, workspace
-}
-
-func newTestNodeEnv(t *testing.T, nodeID, platform string, setup func(*mockNodePeer)) (*Service, *mockRemoteHub, *mockNodePeer, string) {
-	t.Helper()
-	hub := newMockRemoteHub()
-	peer := newMockNodePeer(nodeID, platform)
-	if setup != nil {
-		setup(peer)
-	}
-	hub.peers[nodeID] = peer
-	svc, ws := newNodeTestService(t, hub)
-	return svc, hub, peer, ws
-}
-
-func registerMockPeer(t *testing.T, svc *Service, hub *mockRemoteHub, peer *mockNodePeer) {
-	t.Helper()
-	hub.mu.Lock()
-	hub.peers[peer.NodeID()] = peer
-	hub.mu.Unlock()
-	_, err := svc.nodes.registerCredentials(remote.PairedNodeCredentials{NodeID: peer.NodeID()})
-	mustAPI(t, err)
-}
-
-func emitPeerEvent(hub *mockRemoteHub, nodeID, eventName, payload string) {
-	hub.events <- remote.HubEvent{
-		Type: remote.HubEventPeerEvent, NodeID: nodeID, EventName: eventName, Payload: json.RawMessage(payload),
-	}
-}
-
-func winEngineScanJSON(versions ...string) json.RawMessage {
-	engines := make([]map[string]any, 0, len(versions))
-	for i, ver := range versions {
-		engines = append(engines, map[string]any{
-			"path": `C:\ws\engines\llama-cpp-` + ver + `\llama-server.exe`, "family": "llama-cpp",
-			"version": ver, "distribution": ver, "install_mode": "binary",
-			"managed": true, "deletable": true, "modified_ns": len(versions) - i,
-		})
-	}
-	raw, _ := json.Marshal(map[string]any{
-		"definition": "asset-scan.v1", "models": []any{}, "engines": engines, "model_requests_sent": 0,
-	})
-	return raw
-}
-
-func hasDownloadState(dls []RemoteDownloadTask, id, state string) bool {
-	return slices.ContainsFunc(dls, func(dl RemoteDownloadTask) bool { return dl.TaskID == id && dl.State == state })
-}
-
-func emitPeerJSON(hub *mockRemoteHub, nodeID, eventName string, v any) {
-	raw, _ := json.Marshal(v)
-	hub.events <- remote.HubEvent{
-		Type: remote.HubEventPeerEvent, NodeID: nodeID, EventName: eventName, Payload: raw,
-	}
-}
-
-func nodeScanPayload(models, engines []map[string]any, roots ...map[string]any) map[string]any {
-	if models == nil {
-		models = []map[string]any{}
-	}
-	if engines == nil {
-		engines = []map[string]any{}
-	}
-	doc := map[string]any{"definition": "asset-scan.v1", "models": models, "engines": engines, "model_requests_sent": 0}
-	if len(roots) > 0 {
-		doc["roots"] = roots
-		doc["total_model_bytes"] = 4096
-	}
-	return doc
-}
-
-func waitOrCtx(ctx context.Context, entered, release chan struct{}) error {
-	close(entered)
-	select {
-	case <-release:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }

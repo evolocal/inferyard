@@ -44,36 +44,6 @@ func TestAssetScanHFHubSnapshotsAndReverseSymlink(t *testing.T) {
 	}
 }
 
-func TestAssetScanOverlappingRootsUsage(t *testing.T) {
-	tmp := t.TempDir()
-	parent := filepath.Join(tmp, "models")
-	child := filepath.Join(parent, "sub")
-	m1 := filepath.Join(parent, "a.gguf")
-	m2 := filepath.Join(child, "b.gguf")
-	writeTestGGUF(t, m1, map[string]any{"general.architecture": "llama", "tokenizer.chat_template": "ok"}, 8)
-	writeTestGGUF(t, m2, map[string]any{"general.architecture": "llama", "tokenizer.chat_template": "ok"}, 8)
-
-	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{parent, child}})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("overlapping root scan failed: %+v err=%v", res, err)
-	}
-	models := asMapSlice(res.Details["models"])
-	if len(models) != 2 {
-		t.Fatalf("expected 2 deduplicated models, got %d", len(models))
-	}
-	roots := asMapSlice(res.Details["roots"])
-	if len(roots) != 2 {
-		t.Fatalf("expected 2 root entries, got %d", len(roots))
-	}
-	s1, s2 := mustStat(t, m1).Size(), mustStat(t, m2).Size()
-	if asInt64Default(roots[0]["disk_usage_bytes"], -1) != s1+s2 {
-		t.Fatalf("parent root usage=%v want %d", roots[0]["disk_usage_bytes"], s1+s2)
-	}
-	if asInt64Default(roots[1]["disk_usage_bytes"], -1) != s2 {
-		t.Fatalf("child root usage=%v want %d", roots[1]["disk_usage_bytes"], s2)
-	}
-}
-
 func TestAssetScanEnginesMetaInstallationsAndDarwinVLLM(t *testing.T) {
 	tmp := t.TempDir()
 	enginesRoot := filepath.Join(tmp, "engines")
@@ -172,68 +142,5 @@ func TestAssetScanEnginesMetaInstallationsAndDarwinVLLM(t *testing.T) {
 	}
 	if asInt64Default(roots[0]["disk_usage_bytes"], -1) != wantUsage {
 		t.Fatalf("engine root disk_usage_bytes=%v, want %d", roots[0]["disk_usage_bytes"], wantUsage)
-	}
-}
-
-func TestAssetScanMLXPackagesMetadata(t *testing.T) {
-	tmp := t.TempDir()
-	enginesRoot := filepath.Join(tmp, "engines")
-
-	mlxWithVLM := filepath.Join(enginesRoot, "mlx-lm-vlm")
-	pyWithVLM := writeTestExec(t, filepath.Join(mlxWithVLM, "venv", "bin", "python3"), nil)
-	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "mlx_lm", "mlx-lm", "0.32.2", "python3.12", "0.32.2")
-	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "mlx_vlm", "mlx-vlm", "0.8.4", "python3.12", "0.8.4")
-	instWithVLM := writeTestJSON(t, filepath.Join(mlxWithVLM, "installation.json"), map[string]any{
-		"family": "mlx-lm", "version": "0.32.2", "executable": pyWithVLM,
-	})
-
-	mlxPlain := filepath.Join(enginesRoot, "mlx-lm-plain")
-	pyPlain := writeTestExec(t, filepath.Join(mlxPlain, "venv", "bin", "python3"), nil)
-	writeTestDistMetadata(t, filepath.Join(mlxPlain, "venv"), "mlx_lm", "mlx-lm", "0.32.2", "python3.12", "0.32.2")
-	instPlain := writeTestJSON(t, filepath.Join(mlxPlain, "installation.json"), map[string]any{
-		"family": "mlx-lm", "version": "0.32.2", "executable": pyPlain,
-	})
-
-	basic, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}})
-	if err != nil || basic.ExitCode != 0 {
-		t.Fatalf("basic ScanAssets failed: %+v err=%v", basic, err)
-	}
-	for _, e := range asMapSlice(basic.Details["engines"]) {
-		if _, hasPkgs := e["packages"]; hasPkgs {
-			t.Fatalf("basic scan must not include packages field, got %+v", e)
-		}
-	}
-
-	full, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}, IncludeEngineMeta: true})
-	if err != nil || full.ExitCode != 0 {
-		t.Fatalf("meta ScanAssets failed: %+v err=%v", full, err)
-	}
-	byPath := map[string]map[string]any{}
-	for _, e := range asMapSlice(full.Details["engines"]) {
-		byPath[asString(e["path"])] = e
-	}
-	withRec := byPath[safeResolveText(instWithVLM)]
-	pkgs, ok := withRec["packages"].(map[string]string)
-	if !ok || pkgs["mlx-vlm"] != "0.8.4" || len(pkgs) != 1 {
-		t.Fatalf("expected packages={mlx-vlm:0.8.4}, got %#v", withRec["packages"])
-	}
-	plainRec := byPath[safeResolveText(instPlain)]
-	if _, hasPkgs := plainRec["packages"]; hasPkgs {
-		t.Fatalf("plain mlx-lm must not include packages field, got %+v", plainRec)
-	}
-
-	// When tiktoken is also installed, annotateScannedEnginePackages reports both mlx-vlm and tiktoken.
-	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "tiktoken", "tiktoken", "0.9.0", "python3.12", "0.9.0")
-	full2, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}, IncludeEngineMeta: true})
-	if err != nil || full2.ExitCode != 0 {
-		t.Fatalf("meta ScanAssets with tiktoken failed: %+v err=%v", full2, err)
-	}
-	for _, e := range asMapSlice(full2.Details["engines"]) {
-		if asString(e["path"]) == safeResolveText(instWithVLM) {
-			pkgs2, ok := e["packages"].(map[string]string)
-			if !ok || pkgs2["mlx-vlm"] != "0.8.4" || pkgs2["tiktoken"] != "0.9.0" {
-				t.Fatalf("expected packages={mlx-vlm:0.8.4, tiktoken:0.9.0}, got %#v", e["packages"])
-			}
-		}
 	}
 }

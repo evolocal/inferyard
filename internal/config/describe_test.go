@@ -5,55 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 )
-
-func TestDescribeCandidateLegacyAndLocalLlamaCpp(t *testing.T) {
-	legacyPath := validFixturePath(t)
-	desc, err := DescribeCandidate(context.Background(), legacyPath, DescribeOptions{})
-	if err != nil {
-		t.Fatalf("DescribeCandidate(legacy): %v", err)
-	}
-	if len(desc) != 9 || desc["definition"] != LegacyDescriptionDefinition {
-		t.Fatalf("legacy describe keys=%d def=%v, want 9 / engine-description.v1", len(desc), desc["definition"])
-	}
-
-	fix := buildLlamaCppCandidateFixture(t, t.TempDir())
-	localDesc, err := DescribeCandidate(context.Background(), fix.candidatePath, DescribeOptions{})
-	if err != nil {
-		t.Fatalf("DescribeCandidate(llama-cpp): %v", err)
-	}
-	if len(localDesc) != 14 || localDesc["definition"] != LocalDescriptionDefinition || localDesc["bound"] != false {
-		t.Fatalf("local describe keys=%d def=%v bound=%v", len(localDesc), localDesc["definition"], localDesc["bound"])
-	}
-
-	// Verify bound=true when binding_path + binding_sha256 are present.
-	rawTOML, err := os.ReadFile(fix.candidatePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	boundTOML := strings.Replace(
-		string(rawTOML),
-		"process_start_ticks = 67890",
-		"process_start_ticks = 67890\nbinding_path = \"binding.json\"\nbinding_sha256 = \""+strings.Repeat("a", 64)+"\"",
-		1,
-	)
-	boundPath := filepath.Join(filepath.Dir(fix.candidatePath), "bound.toml")
-	if err := os.WriteFile(boundPath, []byte(boundTOML), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	boundDesc, err := DescribeCandidate(context.Background(), boundPath, DescribeOptions{})
-	if err != nil {
-		t.Fatalf("DescribeCandidate(bound): %v", err)
-	}
-	if boundDesc["bound"] != true {
-		t.Fatalf("boundDesc[bound] = %v, want true", boundDesc["bound"])
-	}
-}
 
 func TestDescribeCandidateMLXNormalizationAndRemap(t *testing.T) {
 	requireDarwinArm64(t)

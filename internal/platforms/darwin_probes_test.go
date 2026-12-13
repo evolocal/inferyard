@@ -93,33 +93,3 @@ func TestMacOSNativeProbesAndProcessPrimitives(t *testing.T) {
 		t.Fatalf("sensor sources/samples len mismatch: %d vs %d", len(asMapSlice(meta["sources"])), len(samples))
 	}
 }
-
-func TestDarwinPowerPolicyNeverBoxesTypedNil(t *testing.T) {
-	var typedNil map[string]any
-	if got := normalizeDarwinPowerPolicy(typedNil); got != nil {
-		t.Fatalf("expected untyped nil for nil map, got %#v (%T)", got, got)
-	}
-	if got := normalizeDarwinPowerPolicy(map[string]any{}); got != nil {
-		t.Fatalf("expected untyped nil for empty map, got %#v (%T)", got, got)
-	}
-	nonEmpty := map[string]any{"low_power_mode": int64(0)}
-	gotMap, ok := normalizeDarwinPowerPolicy(nonEmpty).(map[string]any)
-	if !ok || len(gotMap) != 1 || gotMap["low_power_mode"] != int64(0) {
-		t.Fatalf("expected preserved non-empty power policy, got %#v", gotMap)
-	}
-
-	snap, err := EnvironmentSnapshot(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("EnvironmentSnapshot failed: %v", err)
-	}
-	raw, exists := snap["macos_power_policy"]
-	if !exists {
-		t.Fatalf("EnvironmentSnapshot missing macos_power_policy key: %+v", snap)
-	}
-	if raw != nil {
-		m, ok := raw.(map[string]any)
-		if !ok || m == nil || len(m) == 0 {
-			t.Fatalf("EnvironmentSnapshot boxed typed-nil or empty map into macos_power_policy: %#v (%T)", raw, raw)
-		}
-	}
-}

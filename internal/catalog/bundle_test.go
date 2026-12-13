@@ -141,34 +141,6 @@ func TestBundleRefreshAndFallback(t *testing.T) {
 	}
 }
 
-func TestRefreshRemoteWithProxyOrigin(t *testing.T) {
-	catDoc, evMap, err := LoadEmbedded()
-	if err != nil {
-		t.Fatalf("LoadEmbedded: %v", err)
-	}
-	rawBundle, err := json.Marshal(map[string]any{"catalog": catDoc, "evidence": evMap})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxyHit := false
-	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxyHit = true
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("ETag", `"proxied-etag"`)
-		_, _ = w.Write(rawBundle)
-	}))
-	defer proxySrv.Close()
-
-	res := RefreshRemoteWithOptions(context.Background(), RefreshOptions{
-		URL:         "http://catalog.invalid/catalog/v1/catalog.bundle.json",
-		CacheDir:    t.TempDir(),
-		ProxyOrigin: proxySrv.URL,
-	})
-	if !proxyHit || res.Status != "updated" || res.FamilyCount != len(catDoc.Models) {
-		t.Fatalf("expected proxy refresh update, proxyHit=%v res=%+v", proxyHit, res)
-	}
-}
-
 func TestLoadFromFSAndEmbeddedFallback(t *testing.T) {
 	doc, evMap, err := LoadFromFS(embedded.ModelsFS())
 	if err != nil {

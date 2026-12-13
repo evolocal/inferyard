@@ -1,7 +1,6 @@
 package analysis
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -130,43 +129,6 @@ func setGoldenChild(parent any, key string, val any) {
 	parent.(map[string]any)[key] = val
 }
 
-func syntheticPlanAndRuns(details map[string]any) (map[string]any, map[string]map[string]any) {
-	src := asMap(details["source"])
-	defVers := map[string]any{"measurement": "m1", "scoring": "s1", "comparison": "c1"}
-	samples := asMapSlice(details["samples"])
-	trials := make([]any, len(samples))
-	runs := map[string]map[string]any{}
-	for i, s := range samples {
-		trials[i] = map[string]any{"trial_id": s["trial_id"], "repeat_index": s["repeat_index"], "case_order": []any{s["case_id"]}}
-		if r := asMap(s["run"]); r != nil {
-			rid := asString(r["run_id"])
-			runs[rid] = map[string]any{
-				"schema_version": 3, "run_id": rid, "trial_id": s["trial_id"],
-				"experiment_id": src["experiment_id"], "plan_sha256": src["plan_sha256"],
-				"origin": "measured", "kind": "run", "relation": "initial",
-				"parent_run_id": nil, "resumed_case_ids": []any{}, "definition_versions": defVers,
-			}
-		}
-	}
-	return map[string]any{
-		"schema_version": 3, "plan_sha256": src["plan_sha256"],
-		"experiment": map[string]any{
-			"schema_version": 3, "profile": ContextSpeedProfile,
-			"experiment_id": src["experiment_id"], "definition_versions": defVers,
-			"workloads": []any{map[string]any{"workload_id": src["workload_id"]}},
-		},
-		"trials": trials,
-	}, runs
-}
-
-func cloneRunMap(runs map[string]map[string]any) map[string]map[string]any {
-	out := make(map[string]map[string]any, len(runs))
-	for k, v := range runs {
-		out[k] = cloneAny(v).(map[string]any)
-	}
-	return out
-}
-
 func cloneAny(v any) any {
 	switch x := v.(type) {
 	case map[string]any:
@@ -189,16 +151,5 @@ func cloneAny(v any) any {
 		return out
 	default:
 		return v
-	}
-}
-
-func assertCSReason(t *testing.T, err error, wantReason string) {
-	t.Helper()
-	var ce *ContractError
-	if !errors.As(err, &ce) {
-		t.Fatalf("expected *ContractError(%q), got %T: %v", wantReason, err, err)
-	}
-	if ce.Reason != wantReason {
-		t.Fatalf("ContractError.Reason = %q, want %q (full: %v)", ce.Reason, wantReason, err)
 	}
 }

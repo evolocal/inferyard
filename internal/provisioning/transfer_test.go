@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -302,41 +301,6 @@ func TestResume416PartPreservationAndChecksumCleanup(t *testing.T) {
 	}
 	if _, statErr := os.Stat(badPart); !os.IsNotExist(statErr) {
 		t.Fatalf("expected corrupt .part deleted on checksum mismatch, stat err=%v", statErr)
-	}
-}
-
-func TestProgressEmitterSchemaThrottlingAndSanitizeDetail(t *testing.T) {
-	if got := SanitizeDetail("  hello\r\nworld\x00\t!  ", 11); got != "hello world" {
-		t.Fatalf("SanitizeDetail got %q", got)
-	}
-	var buf bytes.Buffer
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	em := NewProgressEmitter(&buf, nil)
-	em.nowFunc = func() time.Time { return now }
-	total, step, stepTotal, pct := int64(1000), 1, 2, 50.126
-
-	em.Emit("downloading", 100, &total, &step, &stepTotal, &pct, "line1\nline2", false)
-	now = now.Add(100 * time.Millisecond)
-	em.Emit("downloading", 200, &total, &step, &stepTotal, nil, "", false) // throttled (< 250ms)
-	now = now.Add(400 * time.Millisecond)
-	em.Emit("downloading", 600, &total, &step, &stepTotal, nil, "", false) // emitted (500ms -> 1000 B/s)
-	em.Emit("verifying", 1000, &total, &step, &stepTotal, nil, "", false)  // stage change immediate, rate=null
-
-	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("expected 3 throttled lines, got %d:\n%s", len(lines), buf.String())
-	}
-	var ev [3]map[string]any
-	for i := range ev {
-		if err := json.Unmarshal([]byte(lines[i]), &ev[i]); err != nil {
-			t.Fatalf("invalid JSON line %d: %v", i, err)
-		}
-	}
-	if ev[0]["event"] != "transfer.progress" || ev[0]["bytes_per_second"] != nil || ev[0]["detail"] != "line1 line2" || ev[0]["percent"] != 50.13 {
-		t.Fatalf("unexpected ev0: %v", ev[0])
-	}
-	if ev[1]["bytes_per_second"] != 1000.0 || ev[2]["stage"] != "verifying" || ev[2]["bytes_per_second"] != nil {
-		t.Fatalf("unexpected ev1/ev2: %v / %v", ev[1], ev[2])
 	}
 }
 

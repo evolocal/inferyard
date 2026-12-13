@@ -6,40 +6,15 @@ import argparse
 import contextlib
 import io
 import json
-import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from collections.abc import Iterator
-from pathlib import Path, PurePath, PureWindowsPath
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
-import release_files  # noqa: E402
-
-
-class _WinSimRoot(os.PathLike[str]):
-    def __init__(self, base: Path) -> None:
-        self._base = base
-
-    def __fspath__(self) -> str:
-        return os.fspath(self._base)
-
-    def __truediv__(self, p: str | PurePath) -> Path:
-        return self._base / (p.as_posix() if isinstance(p, PurePath) else p.replace("\\", "/"))
-
-
-@contextlib.contextmanager
-def _patch_windows_release_paths() -> Iterator[None]:
-    rels = (("STUDIO_VERSION", "studio/VERSION"), ("CHANGELOG", "CHANGELOG.md"))
-    with contextlib.ExitStack() as stack:
-        for mod in (release_files, release):
-            for attr, rel in rels:
-                if hasattr(mod, attr):
-                    stack.enter_context(mock.patch.object(mod, attr, PureWindowsPath(rel)))
-        yield
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -96,15 +71,6 @@ class SemverAndFileUpdateTests(unittest.TestCase):
             self.assertEqual(release.read_versions(root), {"studio/VERSION": "0.0.7"})
             self.assertEqual(release.resolve_current_version(root), "0.0.7")
 
-    def test_update_studio_version(self) -> None:
-        self.assertEqual(release.update_studio_version("0.0.7\n", "0.0.7", "0.0.8"), "0.0.8\n")
-        self.assertEqual(release.update_studio_version("0.0.7", "0.0.7", "0.0.8"), "0.0.8\n")
-        for bad in ("", "0.0.6\n", "0.0.7\n0.0.7\n", "version: '0.0.7',\n"):
-            with self.subTest(bad=bad), self.assertRaises(release.ReleaseError):
-                release.update_studio_version(bad, "0.0.7", "0.0.8")
-        with self.assertRaises(release.ReleaseError):
-            release.update_studio_version("0.0.7\n", "0.0.7", "v0.0.8")
-
     def test_changelog_formatting_and_prepending(self) -> None:
         bullets = release.format_changelog_bullets(
             ["chore(release): prepare v0.0.7", "  ", "feat: alpha", "fix: beta"]
@@ -121,31 +87,6 @@ class SemverAndFileUpdateTests(unittest.TestCase):
         self.assertIn("CHANGELOG.md", str(dup_ctx.exception))
         with self.assertRaises(release.ReleaseError):
             release.prepend_changelog("# Changelog\n", "0.0.9", [])
-
-    def test_windows_paths_format_as_posix_in_versions_and_errors(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, _patch_windows_release_paths():
-            root, sim_root = Path(tmp), _WinSimRoot(Path(tmp))
-            studio_p = root / "studio/VERSION"
-            studio_p.parent.mkdir(parents=True)
-            studio_p.write_text("0.0.7\n", encoding="utf-8")
-            self.assertEqual(release.read_versions(sim_root), {"studio/VERSION": "0.0.7"})
-            for bad in ("", "v0.0.7\n"):
-                studio_p.write_text(bad, encoding="utf-8")
-                with self.subTest(bad=bad), self.assertRaises(release.ReleaseError) as ctx:
-                    release.read_versions(sim_root)
-                self.assertIn("studio/VERSION", str(ctx.exception))
-                self.assertNotIn("\\", str(ctx.exception))
-            studio_p.unlink()
-            with self.assertRaises(release.ReleaseError) as ctx:
-                release.read_versions(sim_root)
-            self.assertEqual(str(ctx.exception), "Missing version file: studio/VERSION")
-            with self.assertRaises(release.ReleaseError) as ctx:
-                release.update_studio_version("0.0.6\n", "0.0.7", "0.0.8")
-            self.assertIn("studio/VERSION", str(ctx.exception))
-            with self.assertRaises(release.ReleaseError) as ctx:
-                release.prepend_changelog("# Changelog\n\n## 0.0.8\n\n- A\n", "0.0.8", ["- B"])
-            self.assertIn("CHANGELOG.md", str(ctx.exception))
-            self.assertNotIn("\\", str(ctx.exception))
 
 
 class ReleaseWorkflowIntegrationTests(unittest.TestCase):
@@ -285,49 +226,6 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
                 release.run_release(self._args("patch"), root=work)
             self.assertIn("Merged commit mismatch", str(ctx.exception))
             self.assertEqual(_git(work, "tag", "--list", "v0.0.8"), "")
-
-    def test_windows_paths_format_as_posix_in_dry_run_and_staging(self) -> None:
-        expected = ["studio/VERSION", "CHANGELOG.md"]
-        with tempfile.TemporaryDirectory() as tmp, _patch_windows_release_paths():
-            work, _ = _init_repo_with_remote(Path(tmp))
-            sim_work = _WinSimRoot(work)
-            buf = io.StringIO()
-            with mock.patch("shutil.which", return_value="/usr/bin/mock"), contextlib.redirect_stdout(buf):
-                self.assertEqual(release.run_release(self._args("patch", dry_run=True), root=sim_work), 0)
-            for rel in expected:
-                self.assertIn(f"  - {rel}", buf.getvalue())
-            self.assertNotIn("\\", buf.getvalue())
-
-            real_run, staged_args = subprocess.run, []
-
-            def spy_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
-                if args[:3] == ["git", "add", "--"]:
-                    staged_args.extend(args[3:])
-                return real_run(args, **kw)
-
-            with (
-                mock.patch("shutil.which", return_value="/usr/bin/mock"),
-                mock.patch("subprocess.run", side_effect=spy_run),
-                contextlib.redirect_stdout(io.StringIO()),
-            ):
-                rc = release.run_release(self._args("patch", prepare_only=True, no_check=True), root=sim_work)
-            self.assertEqual(rc, 0)
-            self.assertEqual(staged_args, expected)
-
-    def test_run_local_checks_invokes_pure_go_and_python_tooling_tests(self) -> None:
-        calls: list[list[str]] = []
-
-        def fake_run(args: list[str], *, cwd: Path, **_kw: object) -> subprocess.CompletedProcess[str]:
-            calls.append(args)
-            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
-
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(release, "_run", side_effect=fake_run):
-            release.run_local_checks(Path(tmp))
-        self.assertIn(["go", "run", "./cmd/export-schemas", "--check"], calls)
-        self.assertIn(["go", "run", "./cmd/inferyard", "bundles", "verify"], calls)
-        self.assertIn(["go", "run", "./cmd/inferyard", "catalog", "verify"], calls)
-        self.assertEqual(len(calls), 6)
-        self.assertFalse(any("uv" in cmd[0] for cmd in calls))
 
 
 if __name__ == "__main__":

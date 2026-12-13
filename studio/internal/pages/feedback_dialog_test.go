@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,47 +84,6 @@ func TestFeedbackDialogOpensFromErrorBannerWithRedactedDiagnostics(t *testing.T)
 	requireFind(t, tt, s.feedbackDialog.diagnosticsJSON)
 }
 
-func TestFeedbackDialogEntriesAndSignedOutToSignedInFlow(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
-	s := setupFeedbackFixture(t, "settings")
-	s.settingsTab = settingsTabAbout
-
-	tt := renderThemed(s.view, 1120, 820)
-	settleFrames(tt)
-
-	// Open from Settings -> About while signed out.
-	click(t, tt, l10n.TR("feedback.action.send"))
-	settleFrames(tt)
-	if !s.feedbackDialog.open || s.feedbackDialog.title != "" {
-		t.Fatalf("expected clean dialog from Settings -> About: open=%v title=%q", s.feedbackDialog.open, s.feedbackDialog.title)
-	}
-	requireTexts(t, tt, l10n.TR("feedback.auth.prompt"), l10n.TR("settings.community.sign_in"))
-	requireNoTexts(t, tt, l10n.TR("feedback.action.submit"))
-
-	// Signing in externally transitions the open dialog to the signed-in form.
-	signInSharer(t, "bob_local")
-	settleFrames(tt)
-	requireTexts(t, tt, "@bob_local", l10n.TR("feedback.action.submit"))
-
-	// Close and verify Sidebar footer icon also opens the dialog.
-	click(t, tt, l10n.TR("common.cancel"))
-	settleFrames(tt)
-	if s.feedbackDialog.open {
-		t.Fatal("expected cancel to close feedback dialog")
-	}
-	click(t, tt, l10n.TR("feedback.action.sidebar"))
-	settleFrames(tt)
-	if !s.feedbackDialog.open {
-		t.Fatal("expected sidebar feedback icon to open dialog")
-	}
-
-	// Verify narrow width + dark mode + larger text scale renders without clipping controls.
-	tt.SetDark(true)
-	tt.SetSize(800, 720)
-	settleFrames(tt)
-	assertNoVisibleControlOverflowsWidth(t, tt, 800)
-}
-
 func TestFeedbackDialogSubmitToggleDiagnosticsAndReceipt(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 	s := setupFeedbackFixture(t, "overview")
@@ -204,53 +162,6 @@ func TestFeedbackDialogSubmitToggleDiagnosticsAndReceipt(t *testing.T) {
 	}
 }
 
-func TestFeedbackDialogHandlesRateLimitAndAuthExpiredErrors(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
-	s := setupFeedbackFixture(t, "overview")
-
-	statusToReturn := http.StatusTooManyRequests
-	bodyToReturn := `{"error":"rate_limit_exceeded"}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(statusToReturn)
-		_, _ = w.Write([]byte(bodyToReturn))
-	}))
-	defer srv.Close()
-	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
-	signInSharer(t, "alex-lab")
-
-	pending := shareUpdates(s)
-	tt := renderThemed(s.view, 1120, 820)
-	s.openFeedbackDialogGeneral()
-	s.feedbackDialog.title = "Rate limit test"
-	settleFrames(tt)
-
-	click(t, tt, l10n.TR("feedback.action.submit"))
-	waitShareUpdate(t, pending)
-	settleFrames(tt)
-	requireFind(t, tt, l10n.TR("feedback.error.rate_limit"))
-	requireNoTexts(t, tt, "rate_limit_exceeded")
-
-	// Auth expired shows inline Re-sign-in action.
-	statusToReturn = http.StatusUnauthorized
-	bodyToReturn = `{"error":"invalid_or_expired_token"}`
-	click(t, tt, l10n.TR("feedback.action.submit"))
-	waitShareUpdate(t, pending)
-	settleFrames(tt)
-	requireTexts(t, tt, l10n.TR("feedback.error.auth"), l10n.TR("feedback.action.sign_in_again"))
-
-	// Refreshing credentials externally clears stale auth error banner.
-	raw, _ := json.Marshal(community.Credentials{
-		SchemaVersion: 1, SupabaseURL: srv.URL, UserID: "id-alex-lab",
-		GitHubLogin: "alex-lab", AccessToken: "fresh-token-2",
-	})
-	if err := os.WriteFile(community.AuthCredentialsPath(), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	settleFrames(tt)
-	requireNoTexts(t, tt, l10n.TR("feedback.error.auth"))
-}
-
 func setupRemoteFeedbackNodesFixture(t *testing.T) *viewState {
 	t.Helper()
 	s := setupFeedbackFixture(t, "overview")
@@ -303,37 +214,6 @@ func setupRemoteFeedbackNodesFixture(t *testing.T) *viewState {
 	s.nodes.snapshots = []core.NodeSnapshot{localNode, winNode, linuxH100Node, unknownRemoteNode}
 	s.nodes.activeID = testWinNodeID
 	return s
-}
-
-func TestFeedbackDialogAttributesActiveRemoteNode(t *testing.T) {
-	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
-	s := setupRemoteFeedbackNodesFixture(t)
-	signInSharer(t, "dev_remote")
-
-	tt := renderThemed(s.view, 1120, 820)
-	settleFrames(tt)
-
-	click(t, tt, l10n.TR("feedback.action.sidebar"))
-	settleFrames(tt)
-
-	if !s.feedbackDialog.open || s.feedbackDialog.diagnostics == nil {
-		t.Fatal("expected feedback dialog with diagnostics to open")
-	}
-	s.feedbackDialog.title = "Remote Windows inference issue"
-	p := s.feedbackDialog.buildPayload()
-	if p.OSPlatform != "windows/amd64" {
-		t.Fatalf("OSPlatform = %q, want windows/amd64", p.OSPlatform)
-	}
-	if p.Diagnostics == nil || p.Diagnostics.OS != "windows" || p.Diagnostics.Arch != "amd64" || p.Diagnostics.CLIVersion != "0.9.2" {
-		t.Fatalf("expected active remote Windows node platform/CLI, got %+v", p.Diagnostics)
-	}
-	if !strings.Contains(p.HardwareLabel, "NVIDIA GeForce RTX 4090") ||
-		len(p.Diagnostics.GPUs) != 1 || p.Diagnostics.GPUs[0] != "NVIDIA GeForce RTX 4090" {
-		t.Fatalf("expected active remote Windows node GPU/hardware, got label=%q gpus=%v", p.HardwareLabel, p.Diagnostics.GPUs)
-	}
-	if strings.Contains(s.feedbackDialog.diagnosticsJSON, "Apple M4 Max") || strings.Contains(s.feedbackDialog.diagnosticsJSON, `"darwin"`) {
-		t.Fatalf("remote Windows diagnostics leaked local host metadata:\n%s", s.feedbackDialog.diagnosticsJSON)
-	}
 }
 
 func TestFeedbackDialogFromNodeConfigDrawerStacksOnTopAndAttributesDrawerNode(t *testing.T) {

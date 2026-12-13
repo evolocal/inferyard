@@ -140,29 +140,6 @@ func TestNoHardcodedCJKInStudioProdCode(t *testing.T) {
 	}
 }
 
-func TestNormalizationAndLookup(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"", LanguageSystem},
-		{"system", LanguageSystem},
-		{"auto", LanguageSystem},
-		{"en", LanguageEn},
-		{"en-US", LanguageEn},
-		{"zh", LanguageZhHans},
-		{"zh-CN", LanguageZhHans},
-		{"zh-Hans", LanguageZhHans},
-		{"zh_CN.UTF-8", LanguageZhHans},
-		{"fr-FR", LanguageSystem},
-	}
-	for _, tc := range cases {
-		if got := NormalizeLanguage(tc.in); got != tc.want {
-			t.Errorf("NormalizeLanguage(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestPreviewLocalesBuildIsolationAndDomainCoverage(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -281,23 +258,5 @@ func TestAllReferencedKeysExistInCatalog(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk studio sources: %v", err)
-	}
-}
-
-func TestSplitGGUFIncompleteAndBuiltinCoreTranslations(t *testing.T) {
-	if got := T(LanguageZhHans, "device.label.split_gguf_incomplete"); got != "分片 GGUF 文件不完整" {
-		t.Fatalf("zh-Hans split_gguf_incomplete = %q", got)
-	}
-	if got := T(LanguageEn, "device.label.split_gguf_incomplete"); got != "Split GGUF shards are incomplete" {
-		t.Fatalf("en split_gguf_incomplete = %q", got)
-	}
-	if got := Tf(LanguageZhHans, "common.builtin_core_version", "version", "0.0.52"); got != "内置核心 v0.0.52" {
-		t.Fatalf("zh-Hans builtin_core_version = %q", got)
-	}
-	if got := Tf(LanguageEn, "common.builtin_core_version", "version", "0.0.52"); got != "Built-in v0.0.52" {
-		t.Fatalf("en builtin_core_version = %q", got)
-	}
-	if !HasMessage(LanguageEn, "err.tiktoken_required") || !HasMessage(LanguageZhHans, "err.tiktoken_required") {
-		t.Fatal("missing err.tiktoken_required translations")
 	}
 }

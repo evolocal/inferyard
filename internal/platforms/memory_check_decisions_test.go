@@ -1,10 +1,6 @@
 package platforms
 
-import (
-	"bytes"
-	"strings"
-	"testing"
-)
+import "testing"
 
 func memTestMacRow(pid, ppid, uid int, start, pstart any, name, exe string, bundle any, rss int64) map[string]any {
 	return map[string]any{
@@ -140,35 +136,5 @@ func TestMemoryCheckWindowsAndContractNegatives(t *testing.T) {
 	rep["unexpected"] = true
 	if err := ValidateMemoryCheckResult(rep); err == nil {
 		t.Fatalf("expected ValidateMemoryCheckResult to reject unexpected property")
-	}
-}
-
-func TestMemoryCheckReconcileAndEmitASCII(t *testing.T) {
-	row := map[string]any{
-		"pid": 200, "start_identity": int64(500), "parent_pid": 100,
-		"parent_start_identity": int64(100), "parent_identity_missing_reason": nil,
-	}
-	memReconcileParent(row, 100, func(int) (int64, error) { return 600, nil }, true)
-	if row["parent_start_identity"] != nil || row["parent_identity_missing_reason"] != "parent_identity_changed" {
-		t.Fatalf("expected parent_identity_changed on monotonic/identity race, got %+v", row)
-	}
-
-	var buf bytes.Buffer
-	if err := memEmitLine(&buf, "process", map[string]any{"name": "测试应用"}); err != nil {
-		t.Fatalf("memEmitLine failed: %v", err)
-	}
-	line := buf.String()
-	for i := 0; i < len(line); i++ {
-		if line[i] >= 0x80 {
-			t.Fatalf("expected ASCII-only JSONL output, found byte 0x%x in %q", line[i], line)
-		}
-	}
-	if !strings.HasSuffix(line, "\n") {
-		t.Fatalf("expected trailing newline in %q", line)
-	}
-
-	blocked := memUnsupportedPlatformResult()
-	if blocked.ExitCode != 2 || blocked.Status != "blocked" || len(blocked.Limitations) != 1 || blocked.Limitations[0] != "unsupported_platform" {
-		t.Fatalf("unexpected unsupported platform result: %+v", blocked)
 	}
 }

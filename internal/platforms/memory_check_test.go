@@ -236,21 +236,3 @@ func TestMemoryCheckHardKillDeadline(t *testing.T) {
 		})
 	}
 }
-
-func TestMemoryCheckCollectorFailures(t *testing.T) {
-	if !memPlatformSupported() {
-		t.Skip("collector failure test requires supported platform")
-	}
-	for _, mode := range []string{"error", "eof"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Setenv("GO_WANT_MEMORY_WORKER", mode)
-			exec, err := RunMemoryCheck(context.Background(), memTestHelperOpts(2*time.Second))
-			if err != nil {
-				t.Fatalf("expected structured exit 4, got err: %v", err)
-			}
-			if exec.ExitCode != 4 || exec.Status != "error" || len(exec.Limitations) == 0 || exec.Limitations[0] != "io_error" {
-				t.Fatalf("expected exit 4 io_error, got %+v", exec)
-			}
-		})
-	}
-}

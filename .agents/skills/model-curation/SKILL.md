@@ -108,7 +108,7 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 合入前在本机执行全套快速与核心验证：
 
 ```bash
-mise run regress:fast      # Ruff / Pluvy / schemas / catalog verify / lint:copy / Go 核心与 Studio 检查
+mise run regress:fast      # Ruff / Pluvy / schemas / catalog verify / Go 核心与 Studio 检查
 mise run test:go-core      # Go 核心、CLI 与推荐回归测试
 mise run test:studio:all   # Studio 目录解析与单测
 ```

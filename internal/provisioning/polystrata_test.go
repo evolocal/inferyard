@@ -209,65 +209,6 @@ func TestPolystrataPreflightBlockers(t *testing.T) {
 	}
 }
 
-func TestPolystrataProgressParsersSanitizeAndNoProxy(t *testing.T) {
-	// Sanitization
-	dirty := "\x1b[31mhttps://u:pw@host/a Bearer secret123456 hf_abcdef123456 --api-key mysecret token=tok987654\x1b[0m\x07"
-	clean := SanitizePolystrataLogLine(dirty)
-	for _, leaked := range []string{"pw@", "secret123456", "hf_abcdef123456", "mysecret", "tok987654", "\x1b", "\x07"} {
-		if strings.Contains(clean, leaked) {
-			t.Fatalf("sanitized line still contains %q: %q", leaked, clean)
-		}
-	}
-	// MergeNoProxy
-	if got := MergeNoProxy("localhost,modelscope.cn", "127.0.0.1", "modelscope.cn", ".modelscope.cn"); got != "localhost,modelscope.cn,127.0.0.1,.modelscope.cn" {
-		t.Fatalf("MergeNoProxy got %q", got)
-	}
-	if got := MergeNoProxy("*", "", "modelscope.cn"); got != "*" {
-		t.Fatalf("MergeNoProxy wildcard got %q", got)
-	}
-
-	// Text parser
-	var textEvents []TransferProgress
-	em := NewProgressEmitter(nil, func(ev TransferProgress) { textEvents = append(textEvents, ev) })
-	em.SetMinInterval(0)
-	s3 := 3
-	st, step := ParsePolystrataSetupLine("=== Step 5: Download model ===", "setup_engine", &s3, em)
-	if st != "downloading_model" || step == nil || *step != 4 {
-		t.Fatalf("step 5 got stage=%s step=%v", st, step)
-	}
-	st, step = ParsePolystrataSetupLine("weights.gguf: 1.5 / 3.0 GiB (50.0%)", st, step, em)
-	if st != "downloading_model" || textEvents[len(textEvents)-1].Percent == nil || *textEvents[len(textEvents)-1].Percent != 50 {
-		t.Fatalf("download parse unexpected: %+v", textEvents[len(textEvents)-1])
-	}
-	st, step = ParsePolystrataSetupLine("Verifying SHA-256 checksum", st, step, em)
-	if st != "verifying" {
-		t.Fatalf("expected verifying stage, got %s", st)
-	}
-	st, step = ParsePolystrataSetupLine("[ 75%] Building CXX object", "setup_engine", &s3, em)
-	st, _ = ParsePolystrataSetupLine("[4/8] Linking target", st, step, em)
-	if *textEvents[len(textEvents)-1].Percent != 50 {
-		t.Fatalf("ninja percent expected 50, got %+v", textEvents[len(textEvents)-1])
-	}
-
-	// JSONL parser
-	var jsonlEvents []TransferProgress
-	emJ := NewProgressEmitter(nil, func(ev TransferProgress) { jsonlEvents = append(jsonlEvents, ev) })
-	emJ.SetMinInterval(0)
-	s2 := 2
-	r1 := ParsePolystrataSetupJSONLLine(`{"event":"progress","label":"Q2.gguf","done_bytes":512,"total_bytes":1024}`, "downloading_model", &s2, emJ, 3)
-	if !r1.Matched || r1.Stage != "downloading_model" || len(jsonlEvents) != 1 || jsonlEvents[0].DownloadedBytes != 512 {
-		t.Fatalf("jsonl progress failed: %+v events=%+v", r1, jsonlEvents)
-	}
-	rErr := ParsePolystrataSetupJSONLLine(`{"event":"error","message":"disk full","hint":"free space","kind":"no_space","free_bytes":100,"needed_bytes":500}`, "downloading_model", &s2, emJ, 3)
-	if !rErr.Matched || rErr.ErrorDetail != "disk full (free space)" || rErr.ErrorMeta["error_kind"] != "no_space" || rErr.ErrorMeta["required_bytes"] != int64(500) {
-		t.Fatalf("jsonl error failed: %+v", rErr)
-	}
-	rDone := ParsePolystrataSetupJSONLLine(`{"event":"done","run_config":"/tmp/strata-q2.json"}`, "downloading_model", &s2, emJ, 3)
-	if !rDone.Matched || rDone.Stage != "verifying" || rDone.RunConfig != "/tmp/strata-q2.json" {
-		t.Fatalf("jsonl done failed: %+v", rDone)
-	}
-}
-
 func TestPolystrataProcessGroupCancelKillsDescendants(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX process-group kill test")

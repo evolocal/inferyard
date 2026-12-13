@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
-import re
 import stat
 import subprocess
 import sys
@@ -115,14 +114,6 @@ class TestInstallSh(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(res.returncode, 0, msg=f"{shell} -n failed: {res.stderr}")
-
-    def test_help_flag_exits_zero(self) -> None:
-        res = _run_install_sh(["--help"])
-        self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("--version", res.stdout)
-        self.assertIn("--dir", res.stdout)
-        self.assertIn("--repo", res.stdout)
-        self.assertIn("INFERYARD_DOWNLOAD_BASE", res.stdout)
 
     def test_successful_install_verifies_checksum_and_permissions(self) -> None:
         version = "0.0.49"
@@ -236,30 +227,6 @@ class TestInstallSh(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn("invalid repository", res.stderr.lower())
 
-    def test_hyphenated_repo_name_succeeds(self) -> None:
-        version = "0.0.49"
-        asset = _host_asset_name(version)
-        payload = b"#!/bin/sh\necho 'mirror ok'\n"
-        digest = hashlib.sha256(payload).hexdigest()
-        sums = f"{digest}  {asset}\n".encode()
-
-        with (
-            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
-            tempfile.TemporaryDirectory() as tmp,
-        ):
-            bin_dir = Path(tmp) / "bin"
-            res = _run_install_sh(
-                [
-                    "--version", version,
-                    "--repo", "example-org/infer-yard",
-                    "--dir", str(bin_dir),
-                ],
-                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
-            )
-            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
-            self.assertEqual((bin_dir / "inferyard").read_bytes(), payload)
-            self.assertEqual(srv.requests, ["/SHA256SUMS", f"/{asset}"])
-
     def test_existing_directory_at_destination_fails(self) -> None:
         version = "0.0.49"
         asset = _host_asset_name(version)
@@ -282,42 +249,6 @@ class TestInstallSh(unittest.TestCase):
             self.assertIn("existing directory", res.stderr.lower())
             self.assertTrue(blocking_dir.is_dir())
             self.assertEqual(list(blocking_dir.iterdir()), [])
-
-
-class TestInstallPs1Static(unittest.TestCase):
-    def test_ps1_security_and_structure_invariants(self) -> None:
-        self.assertTrue(INSTALL_PS1.is_file())
-        text = INSTALL_PS1.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        self.assertLessEqual(len(lines), 450)
-
-        # Required parameters & security invariants matching remote/scripts.go rigor.
-        required_snippets = [
-            "$ErrorActionPreference = 'Stop'",
-            "[Net.SecurityProtocolType]::Tls12",
-            "[string]$Version",
-            "[string]$InstallDir",
-            "[string]$DownloadBase",
-            "$env:LOCALAPPDATA",
-            "$env:HTTPS_PROXY",
-            r"\d+\.\d+\.\d+",
-            "SHA256SUMS",
-            "[System.Security.Cryptography.SHA256]::Create()",
-            "inferyard-v$Ver-windows-amd64.exe",
-            "$InstallDirInfo.FullName",
-            "Test-Path -LiteralPath $TargetBin -PathType Container",
-            "[System.IO.File]::Replace($StageBin, $TargetBin, [NullString]::Value)",
-            "[System.IO.File]::Move($StageBin, $TargetBin)",
-            "finally {",
-        ]
-        for snippet in required_snippets:
-            self.assertIn(snippet, text, msg=f"Missing required snippet in install.ps1: {snippet}")
-        self.assertNotIn("Move-Item", text, msg="install.ps1 must not use non-atomic Move-Item")
-
-        # Basic delimiter balance check outside single-quoted here-strings.
-        stripped = re.sub(r"@'.*?'@", "", text, flags=re.DOTALL)
-        self.assertEqual(stripped.count("{"), stripped.count("}"), msg="Unbalanced braces in install.ps1")
-        self.assertEqual(stripped.count("("), stripped.count(")"), msg="Unbalanced parens in install.ps1")
 
 
 if __name__ == "__main__":

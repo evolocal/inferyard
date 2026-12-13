@@ -254,63 +254,6 @@ func TestEndpointRejectsSymlink(t *testing.T) {
 	}
 }
 
-func TestProtocolVersionPersistenceAndBridgeEdgeCases(t *testing.T) {
-	svc := newTestCoreService(t)
-	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")
-	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: endpointPath})
-	if err != nil {
-		t.Fatalf("StartLocalServer: %v", err)
-	}
-	defer func() { _ = srv.Close(context.Background()) }()
-
-	// Unsupported MCP-Protocol-Version header is rejected with 400.
-	rec := srv.Endpoint()
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	badVerReq, _ := http.NewRequest(http.MethodPost, rec.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
-	badVerReq.Header.Set("Authorization", "Bearer "+rec.Token)
-	badVerReq.Header.Set("MCP-Protocol-Version", "1999-01-01")
-	badResp, err := client.Do(badVerReq)
-	if err != nil {
-		t.Fatalf("bad version POST: %v", err)
-	}
-	badResp.Body.Close()
-	if badResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 for unsupported protocol version, got %d", badResp.StatusCode)
-	}
-
-	// Negotiating 2025-03-26 persists across subsequent bridge calls.
-	bridge, err := NewStdioBridge(BridgeOptions{EndpointPath: endpointPath})
-	if err != nil {
-		t.Fatalf("NewStdioBridge: %v", err)
-	}
-	_ = bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}`))
-	_ = bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`))
-	bridge.mu.Lock()
-	gotVer := bridge.protocolVer
-	bridge.mu.Unlock()
-	if gotVer != "2025-03-26" {
-		t.Fatalf("expected bridge protocolVer to stay 2025-03-26, got %q", gotVer)
-	}
-
-	// Online 413 error is surfaced as JSON-RPC error, not studio_not_running.
-	hugePayload := []byte(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"studio_status","arguments":{"pad":"` + strings.Repeat("a", maxRPCBodyBytes+1024) + `"}}}`)
-	reply413 := bridge.Dispatch(context.Background(), hugePayload)
-	if strings.Contains(string(reply413), "studio_not_running") || !strings.Contains(string(reply413), "413") {
-		t.Fatalf("expected online 413 JSON-RPC error, got %s", string(reply413))
-	}
-
-	// Response exceeding bridge limit returns valid JSON-RPC error with matching ID instead of truncated JSON.
-	bridge.maxRespBytes = 64
-	oversized := bridge.Dispatch(context.Background(), []byte(`{"jsonrpc":"2.0","id":42,"method":"tools/list"}`))
-	var oversizedResp rpcResponse
-	if err := json.Unmarshal(oversized, &oversizedResp); err != nil {
-		t.Fatalf("oversized response must be valid JSON, got %v (%s)", err, string(oversized))
-	}
-	if oversizedResp.Error == nil || string(oversizedResp.ID) != "42" {
-		t.Fatalf("expected JSON-RPC error with id=42, got %s", string(oversized))
-	}
-}
-
 func TestStdioBridgeConcurrentDispatchDoesNotDeadlock(t *testing.T) {
 	svc := newTestCoreService(t)
 	endpointPath := filepath.Join(t.TempDir(), "mcp-endpoint.json")

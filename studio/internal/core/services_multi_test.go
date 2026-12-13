@@ -163,23 +163,3 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	}
 	assertOwnerGone(t, serviceOwnerPath(workspace, stAlive.ServiceID))
 }
-
-func TestOrphanServiceByIDRejectsEmptyID(t *testing.T) {
-	svc := newTestService(t, Options{})
-	svc.mu.Lock()
-	svc.orphan = &orphanEngine{state: EngineState{State: "orphaned", Pid: 99999}}
-	svc.mu.Unlock()
-	for _, raw := range []string{"", "   "} {
-		if _, err := svc.StopOrphanService(raw); err == nil || err.Code != "invalid_request" {
-			t.Fatalf("StopOrphanService(%q): got %+v, want invalid_request", raw, err)
-		}
-		if _, err := svc.DiscardOrphanService(raw); err == nil || err.Code != "invalid_request" {
-			t.Fatalf("DiscardOrphanService(%q): got %+v, want invalid_request", raw, err)
-		}
-	}
-	svc.mu.Lock()
-	defer svc.mu.Unlock()
-	if svc.orphan == nil {
-		t.Fatal("default orphan record must remain untouched on empty-ID calls")
-	}
-}

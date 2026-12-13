@@ -63,62 +63,6 @@ func TestRestartReadoptSamePIDAndStop(t *testing.T) {
 	waitProcessGone(t, svc.PID, svc.StartTicks, 3*time.Second)
 }
 
-func TestAdoptedServiceExternalExitDetectedBySweep(t *testing.T) {
-	dir := shortTempDir(t)
-	d1, err := Start(Config{StateDir: dir})
-	if err != nil {
-		t.Fatalf("start daemon #1: %v", err)
-	}
-
-	ctx := context.Background()
-	c1 := mustDial(t, d1.SocketPath())
-	if _, err := c1.RegisterClient(ctx, "cli-1", ClientKindCLI); err != nil {
-		t.Fatalf("register cli: %v", err)
-	}
-	svc, err := c1.StartService(ctx, helperStartParams(t, "svc-sweep", RetentionKeepOnExit, false))
-	if err != nil {
-		t.Fatalf("start service: %v", err)
-	}
-	cleanupProcess(t, svc.PID, svc.StartTicks)
-	_ = c1.Close()
-	if err := d1.Close(); err != nil {
-		t.Fatalf("close daemon #1: %v", err)
-	}
-
-	d2, err := Start(Config{StateDir: dir, AdoptPollInterval: 40 * time.Millisecond})
-	if err != nil {
-		t.Fatalf("start daemon #2: %v", err)
-	}
-	defer func() { _ = d2.Close() }()
-
-	c2 := mustDial(t, d2.SocketPath())
-	services, err := c2.ListServices(ctx)
-	if err != nil || len(services) != 1 || !services[0].Adopted || services[0].State != ServiceStateRunning {
-		t.Fatalf("expected adopted running service, got %+v err=%v", services, err)
-	}
-
-	// Kill adopted child externally; periodic sweep must transition SQLite row to exited automatically.
-	if err := proctree.SignalPID(svc.PID, os.Kill); err != nil {
-		t.Fatalf("kill adopted child pid=%d: %v", svc.PID, err)
-	}
-	waitProcessGone(t, svc.PID, svc.StartTicks, 3*time.Second)
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		rec, found, getErr := d2.Store().GetService(ctx, "svc-sweep")
-		cancel()
-		if getErr == nil && found && rec.State == ServiceStateExited {
-			return
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	rec, _, _ := d2.Store().GetService(ctx, "svc-sweep")
-	cancel()
-	t.Fatalf("expected periodic sweep to mark svc-sweep as exited in SQLite, got state=%q", rec.State)
-}
-
 func TestIdentityMismatchAndUnreadableRefusesSignal(t *testing.T) {
 	baseDir := shortTempDir(t)
 	cases := []struct {

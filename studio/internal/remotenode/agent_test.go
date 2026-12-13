@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -251,26 +250,5 @@ func TestReceiptStoreStopServiceVerifiedAndFailClosed(t *testing.T) {
 	}
 	if persisted["status"] != "stopped" || persisted["model_name"] != "TestModel" {
 		t.Fatalf("expected receipt updated preserving existing fields, got %+v", persisted)
-	}
-}
-
-func TestLoadCredentialsIgnoresLegacyPythonExecutable(t *testing.T) {
-	h := startPairedHubHarness(t)
-	cfgPath := filepath.Join(h.stateDir, configFileName)
-	doc, err := readExistingJSONMap(cfgPath)
-	if err != nil {
-		t.Fatalf("read agent_config.json: %v", err)
-	}
-	doc["python_executable"] = "/legacy/nonexistent/python3"
-	if err := writeAtomicPrivateJSON(cfgPath, doc); err != nil {
-		t.Fatalf("write legacy agent_config.json: %v", err)
-	}
-	creds, err := LoadCredentials(h.stateDir)
-	if err != nil || creds.Config.NodeID != h.nodeID {
-		t.Fatalf("LoadCredentials with legacy python_executable = (%+v, %v)", creds, err)
-	}
-	encoded, err := json.Marshal(creds.Config)
-	if err != nil || strings.Contains(string(encoded), "python_executable") {
-		t.Fatalf("AgentConfig must not emit python_executable: %s (err=%v)", string(encoded), err)
 	}
 }

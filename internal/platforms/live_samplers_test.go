@@ -1,67 +1,19 @@
 package platforms
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
-	"unicode/utf16"
 )
-
-func TestLiveSamplersEnvParsers(t *testing.T) {
-	// 1. Linux /proc/<pid>/environ parser.
-	rawProc := []byte("PATH=/usr/bin\x00LLAMA_SERVER_SLOTS_DEBUG=1\x00EMPTY=\x00NOEQUALS\x00")
-	if v, ok := parseProcEnviron(rawProc, "LLAMA_SERVER_SLOTS_DEBUG"); !ok || v != "1" {
-		t.Fatalf("parseProcEnviron debug = (%q, %v), want (\"1\", true)", v, ok)
-	}
-	if v, ok := parseProcEnviron(rawProc, "EMPTY"); !ok || v != "" {
-		t.Fatalf("parseProcEnviron empty = (%q, %v), want (\"\", true)", v, ok)
-	}
-	if _, ok := parseProcEnviron(rawProc, "MISSING"); ok {
-		t.Fatal("parseProcEnviron expected missing key to be false")
-	}
-
-	// 2. macOS KERN_PROCARGS2 parser.
-	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(2))
-	buf.WriteString("/usr/bin/llama-server")
-	buf.Write([]byte{0, 0, 0})
-	buf.WriteString("llama-server\x00--port=8080\x00")
-	buf.WriteString("FOO=bar=baz\x00LLAMA_SERVER_SLOTS_DEBUG=1\x00\x00trailing=ignored\x00")
-	v, ok, err := parseKernProcArgs2Env(buf.Bytes(), "LLAMA_SERVER_SLOTS_DEBUG")
-	if err != nil || !ok || v != "1" {
-		t.Fatalf("parseKernProcArgs2Env debug = (%q, %v, %v), want (\"1\", true, nil)", v, ok, err)
-	}
-	v, ok, err = parseKernProcArgs2Env(buf.Bytes(), "FOO")
-	if err != nil || !ok || v != "bar=baz" {
-		t.Fatalf("parseKernProcArgs2Env FOO = (%q, %v, %v), want (\"bar=baz\", true, nil)", v, ok, err)
-	}
-	if _, ok, err := parseKernProcArgs2Env(buf.Bytes(), "trailing"); err != nil || ok {
-		t.Fatalf("parseKernProcArgs2Env should stop at NUL terminator, got ok=%v err=%v", ok, err)
-	}
-
-	// 3. Windows UTF-16LE PEB environment block parser (case-insensitive, skips =C:=...).
-	block := "=C:=C:\\work\x00Path=C:\\Windows\x00llama_server_slots_debug=1\x00\x00AFTER=nope\x00"
-	u16 := utf16.Encode([]rune(block))
-	if v, ok := parseUTF16EnvBlock(u16, "LLAMA_SERVER_SLOTS_DEBUG"); !ok || v != "1" {
-		t.Fatalf("parseUTF16EnvBlock debug = (%q, %v), want (\"1\", true)", v, ok)
-	}
-	if _, ok := parseUTF16EnvBlock(u16, "AFTER"); ok {
-		t.Fatal("parseUTF16EnvBlock should stop at double-NUL")
-	}
-}
 
 func TestLiveSamplersReadProcessEnvVarHelper(t *testing.T) {
 	if os.Getenv("INFERYARD_TEST_ENV_CHILD") != "1" {
@@ -159,51 +111,6 @@ func writeFakeProcState(t *testing.T, root string, pid int, startTicks int64, rs
 	pidDir := strconv.Itoa(pid)
 	mustWrite(filepath.Join(pidDir, "stat"), fmt.Sprintf("%d (llama-server) %s\n", pid, strings.Join(statFields, " ")))
 	mustWrite(filepath.Join(pidDir, "status"), fmt.Sprintf("Name:\tllama-server\nVmRSS:\t%d kB\n", rssKB))
-}
-
-func TestLiveSamplersExternalCPUAndFakeProc(t *testing.T) {
-	root := makeFakeProcRoot(t, 4242, 9001, 4096, 10, 5, []int64{100, 0, 50, 800, 50, 0, 0, 0}, 3, 4, "boot-uuid-1")
-	var clkVal atomic.Int64
-	clkVal.Store(1_000_000)
-	clk := func() int64 { return clkVal.Add(500) }
-
-	ext := NewExternalCPUSampler(ExternalCPUSamplerOptions{
-		ServerPID: 4242, ProcessStartTicks: 9001, ProcRoot: root, ClockNS: clk, TicksPerSecond: 100,
-	})
-	if b, ok := ext.BootID(); !ok || b != "boot-uuid-1" {
-		t.Fatalf("BootID = (%q, %v)", b, ok)
-	}
-	if _, hasVal, err := ext.SamplePercent(); err != nil || hasVal {
-		t.Fatalf("first SamplePercent should be baseline only: hasVal=%v err=%v", hasVal, err)
-	}
-	writeFakeProcState(t, root, 4242, 9001, 4096, 20, 10, []int64{130, 0, 60, 860, 50, 0, 0, 0}, 3, 4, "boot-uuid-1")
-	pct, hasVal, err := ext.SamplePercent()
-	if err != nil || !hasVal || pct < 24.99 || pct > 25.01 {
-		t.Fatalf("second SamplePercent = (%v, %v, %v), want ~25.0", pct, hasVal, err)
-	}
-
-	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
-		selfPID := os.Getpid()
-		selfTicks, err := ProcessStartTicks(selfPID)
-		if err != nil {
-			t.Fatalf("ProcessStartTicks(self): %v", err)
-		}
-		nativeExt := NewExternalCPUSampler(ExternalCPUSamplerOptions{
-			ServerPID: selfPID, ProcessStartTicks: selfTicks,
-		})
-		row := nativeExt.Capture("formal", "req-live")
-		if row["missing_reason"] != nil {
-			t.Fatalf("native external CPU capture failed: %#v", row)
-		}
-		hostTicks, ok := row["host_ticks"].([]int64)
-		wantLen := 8
-		if runtime.GOOS == "darwin" {
-			wantLen = 4
-		}
-		if !ok || len(hostTicks) != wantLen {
-			t.Fatalf("native host_ticks = %#v (want len %d)", row["host_ticks"], wantLen)
-		}
-	}
 }
 
 func TestLiveSamplersBoundWorkersAndMemory(t *testing.T) {

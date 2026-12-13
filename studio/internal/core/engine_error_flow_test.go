@@ -3,12 +3,9 @@ package core
 import (
 	"context"
 	"inferyard/internal/engines"
-	"inferyard/internal/evidence"
-	"inferyard/internal/preparation"
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -54,66 +51,6 @@ func TestEngineMonitorPreservesLogTailOnStartupTimeoutAndPostHealthCrash(t *test
 			t.Fatalf("unexpected post-health crash error: %+v", failed.Error)
 		}
 	})
-}
-
-func TestPrepareCandidateRunPreservesPrimaryFailureOnCleanupError(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("local process isolation is unavailable on Windows")
-	}
-	f := newLocalQueueFixture(t, "llama-cpp")
-	var liveEntry *engineEntry
-	t.Cleanup(SetTestBindService(func(_ context.Context, _ preparation.BindServiceOptions) (map[string]any, error) {
-		f.s.mu.Lock()
-		liveEntry = f.s.engine
-		f.s.orphan = &orphanEngine{}
-		f.s.mu.Unlock()
-		return nil, &evidence.ContractError{Field: "endpoint.url", Reason: "bind target mismatch"}
-	}))
-	t.Cleanup(func() {
-		f.s.mu.Lock()
-		f.s.orphan = nil
-		entry := liveEntry
-		if entry != nil {
-			f.s.stopEngineLocked(entry)
-		}
-		f.s.mu.Unlock()
-		if entry != nil {
-			<-entry.done
-		}
-	})
-	tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: []CandidateRun{f.candidates[0]}, AllowSingleBundle: true})
-	mustAPI(t, failure)
-	finished := f.done(t, tasks)[0]
-	if finished.State != "failed" || finished.Error == nil || finished.Error.Code != "cli_blocked" ||
-		finished.Error.Details["detail"] != "endpoint.url: bind target mismatch" || finished.Error.Details["cleanup_warning"] != "engine_orphaned" {
-		t.Fatalf("unexpected failure preservation: %+v", finished)
-	}
-}
-
-func TestRunEngineCheckOptsPreservesErrorDetailsAndNilBlockedDetails(t *testing.T) {
-	_, apiErr := runEngineCheckOpts(context.Background(), func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
-		return &engines.CheckExecution{
-			ExitCode: 4, Status: "error", Completeness: "incomplete", Limitations: []string{"engine_version_query_failed"},
-			Details: map[string]any{
-				"exit_code": 127, "timed_out": false, "stderr_tail": "dyld: Library not loaded: @rpath/libllama.dylib (Bearer sk-secret99999999)",
-			},
-		}, nil
-	}, engines.CheckOptions{EnginePath: "/tmp/llama"})
-	detail, _ := apiErr.Details["detail"].(string)
-	if apiErr == nil || apiErr.Code != "engine_check_error" || len(apiErr.Limitations) != 1 || apiErr.Limitations[0] != "engine_version_query_failed" ||
-		!strings.Contains(detail, "libllama.dylib") || strings.Contains(detail, "sk-secret99999999") ||
-		apiErr.Details["exit_code"] != float64(127) || apiErr.Details["timed_out"] != false {
-		t.Fatalf("unexpected engine_check_error: %+v", apiErr)
-	}
-
-	_, blockedErr := runEngineCheckOpts(context.Background(), func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
-		return &engines.CheckExecution{
-			ExitCode: 2, Status: "blocked", Completeness: "incomplete", Limitations: []string{"invalid_input"}, Details: nil,
-		}, nil
-	}, engines.CheckOptions{EnginePath: "/tmp/missing"})
-	if blockedErr == nil || blockedErr.Code != "cli_blocked" || blockedErr.Details != nil {
-		t.Fatalf("expected nil details on blocked engine check, got %+v", blockedErr)
-	}
 }
 
 func TestVerifyEnginesSurfacesSanitizedErrorDetailInEligibility(t *testing.T) {

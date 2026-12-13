@@ -45,13 +45,6 @@ func inspectWorkspaceOK(t *testing.T, label string, opts InspectOptions) map[str
 	return goDoc
 }
 
-func inspectWorkspaceFails(t *testing.T, label string, opts InspectOptions) {
-	t.Helper()
-	if _, goErr := InspectWorkspace(t.Context(), opts); goErr == nil {
-		t.Fatalf("%s: expected InspectWorkspace to fail, but succeeded", label)
-	}
-}
-
 func writeJSONFile(t *testing.T, path string, value any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

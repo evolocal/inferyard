@@ -134,3 +134,30 @@ func copyDirTree(t *testing.T, src, dst string) {
 		t.Fatalf("copyDirTree(%s -> %s): %v", src, dst, err)
 	}
 }
+
+func copyDirForMutation(t *testing.T, src string) string {
+	t.Helper()
+	dst := filepath.Join(t.TempDir(), filepath.Base(src))
+	err := filepath.Walk(src, func(p string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if info.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, 0o600)
+	})
+	if err != nil {
+		t.Fatalf("copyDirForMutation(%s): %v", src, err)
+	}
+	return dst
+}

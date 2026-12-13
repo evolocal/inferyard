@@ -35,14 +35,6 @@ func TestMain(m *testing.M) {
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
-	if os.Getenv(fakeUVHelperEnv) == "1" {
-		runFakeUVHelperProcess()
-		os.Exit(0)
-	}
-	if mode := os.Getenv(fakeEngineHelperEnv); mode != "" {
-		runFakeEngineHelperProcess(mode)
-		os.Exit(0)
-	}
 	os.Exit(m.Run())
 }
 
@@ -329,49 +321,6 @@ func waitHubEvent(t *testing.T, events <-chan remote.HubEvent, want remote.HubEv
 			t.Fatalf("timed out waiting for hub event %q", want)
 		}
 	}
-}
-
-func waitPeerEventName(t *testing.T, events <-chan remote.HubEvent, eventName string) remote.HubEvent {
-	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case ev := <-events:
-			if ev.Type == remote.HubEventPeerEvent && ev.EventName == eventName {
-				return ev
-			}
-		case <-timer.C:
-			t.Fatalf("timed out waiting for peer event %q", eventName)
-		}
-	}
-}
-
-func startNativeAgentForTestOnHarness(t *testing.T, h *pairedHubHarness) (*pairedHubHarness, *Agent, remote.ControlV2Peer) {
-	t.Helper()
-	agent, err := NewAgent(AgentOptions{
-		StateDir:       h.stateDir,
-		InitialBackoff: 20 * time.Millisecond,
-	})
-	if err != nil {
-		t.Fatalf("NewAgent: %v", err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = agent.Run(ctx)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	waitHubEvent(t, h.events, remote.HubEventPeerConnected)
-	peer, ok := h.hub.Peer(h.nodeID)
-	if !ok {
-		t.Fatal("expected connected Control v2 peer")
-	}
-	return h, agent, peer.(remote.ControlV2Peer)
 }
 
 func assertEchoRoundTrip(t *testing.T, conn net.Conn, payload []byte) {

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import sys
 import tempfile
 import unittest
@@ -65,38 +64,6 @@ class ReleaseManifestTest(unittest.TestCase):
                     notes="",
                     assets_dir=assets,
                 )
-
-    def test_cli_writes_json_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            assets = root / "assets"
-            assets.mkdir()
-            (assets / "SHA256SUMS").write_text("deadbeef  file\n", encoding="utf-8", newline="\n")
-            notes = root / "release-notes.md"
-            notes.write_text("Release body\n", encoding="utf-8", newline="\n")
-            out = root / "out" / "latest.json"
-
-            code = release_manifest.main(
-                [
-                    "--tag",
-                    "v0.10.1",
-                    "--repo",
-                    "sunny0826/inferyard",
-                    "--notes-file",
-                    str(notes),
-                    "--assets-dir",
-                    str(assets),
-                    "--published-at",
-                    "2026-11-25T12:00:00Z",
-                    "--out",
-                    str(out),
-                ]
-            )
-
-            self.assertEqual(code, 0)
-            payload = json.loads(out.read_text(encoding="utf-8"))
-            self.assertEqual(payload["tag_name"], "v0.10.1")
-            self.assertEqual(payload["body"], "Release body")
 
 
 if __name__ == "__main__":

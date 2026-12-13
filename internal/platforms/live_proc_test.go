@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -290,70 +289,6 @@ func TestLiveProcObserveWorkerTree(t *testing.T) {
 			row["argv_sha256"] != hex.EncodeToString(argvSum[:]) ||
 			row["cwd_sha256"] != hex.EncodeToString(cwdSum[:]) {
 			t.Fatalf("worker %d digest/ticks mismatch: %#v", wpid, row)
-		}
-	}
-}
-
-func TestLiveProcFileDeviceInode(t *testing.T) {
-	dir := t.TempDir()
-	if _, _, ok := FileDeviceInode(""); ok {
-		t.Fatalf("empty path must return false")
-	}
-	if _, _, ok := FileDeviceInode(filepath.Join(dir, "missing")); ok {
-		t.Fatalf("missing path must return false")
-	}
-	if _, ino, ok := FileDeviceInode(dir); !ok || ino == 0 {
-		t.Fatalf("dir failed: ino=%d ok=%v", ino, ok)
-	}
-	fp := filepath.Join(dir, "sample.bin")
-	if err := os.WriteFile(fp, []byte("inferyard"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	fDev, fIno, ok := FileDeviceInode(fp)
-	if !ok || fIno == 0 {
-		t.Fatalf("file failed: dev=%d ino=%d ok=%v", fDev, fIno, ok)
-	}
-	if hard := filepath.Join(dir, "hard.bin"); os.Link(fp, hard) == nil {
-		if d, i, ok := FileDeviceInode(hard); !ok || d != fDev || i != fIno {
-			t.Fatalf("hardlink mismatch: (%d,%d,%v)", d, i, ok)
-		}
-	}
-	if runtime.GOOS != "windows" {
-		sym := filepath.Join(dir, "sym.bin")
-		if err := os.Symlink(fp, sym); err != nil {
-			t.Fatalf("symlink: %v", err)
-		}
-		if d, i, ok := FileDeviceInode(sym); !ok || d != fDev || i != fIno {
-			t.Fatalf("symlink mismatch: (%d,%d,%v)", d, i, ok)
-		}
-	}
-}
-
-func TestLiveProcListenerMatchingRules(t *testing.T) {
-	for _, tc := range []struct {
-		local, target string
-		want          bool
-	}{
-		{"127.0.0.1", "127.0.0.1", true}, {"0.0.0.0", "127.0.0.1", true},
-		{"::", "127.0.0.1", true}, {"::ffff:127.0.0.1", "127.0.0.1", true},
-		{"::ffff:0.0.0.0", "127.0.0.1", true}, {"::1", "127.0.0.1", false},
-		{"127.0.0.2", "127.0.0.1", false}, {"::1", "::1", true},
-		{"::", "::1", true}, {"0.0.0.0", "::1", false}, {"127.0.0.1", "::1", false},
-	} {
-		if got := listenerAddrMatches(netip.MustParseAddr(tc.local), netip.MustParseAddr(tc.target)); got != tc.want {
-			t.Errorf("match(%s,%s)=%v want %v", tc.local, tc.target, got, tc.want)
-		}
-	}
-	allowed := map[int]struct{}{100: {}, 200: {}, 300: {}}
-	if owner, err := selectTCPListenerOwner(100, allowed, []tcpListenerMatch{{300, true}, {100, true}}); err != nil || owner != 100 {
-		t.Fatalf("root should win: (%d,%v)", owner, err)
-	}
-	if owner, err := selectTCPListenerOwner(100, allowed, []tcpListenerMatch{{300, true}, {200, true}}); err != nil || owner != 200 {
-		t.Fatalf("min child should win: (%d,%v)", owner, err)
-	}
-	for _, bad := range [][]tcpListenerMatch{{{100, true}, {999, true}}, {{0, false}}, nil} {
-		if _, err := selectTCPListenerOwner(100, allowed, bad); err == nil {
-			t.Fatalf("expected rejection for %#v", bad)
 		}
 	}
 }

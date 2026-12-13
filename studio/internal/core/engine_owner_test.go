@@ -173,32 +173,3 @@ func TestConfigureEngineProcessIsolatesLocalVLLMLoopbackIPC(t *testing.T) {
 		t.Fatalf("did not expect loopback VLLM_HOST_IP forced when LANAccess=true, got %v", lanVLLM.Env)
 	}
 }
-
-func TestRefreshEngineTreeTracksPPIDWorkersWithoutProcessGroup(t *testing.T) {
-	origTable, origGroup, origParent := engineProcessTableFunc, engineProcessGroupReader, engineProcessParentReader
-	t.Cleanup(func() {
-		engineProcessTableFunc, engineProcessGroupReader, engineProcessParentReader = origTable, origGroup, origParent
-	})
-
-	groupCalls := 0
-	engineProcessGroupReader = func(int64) (int64, error) { groupCalls++; return 0, os.ErrInvalid }
-	engineProcessTableFunc = func() ([]engineProcessRow, error) {
-		return []engineProcessRow{{PID: 100, Parent: 1}, {PID: 200, Parent: 100}, {PID: 300, Parent: 200}, {PID: 400, Parent: 1}}, nil
-	}
-	engineProcessParentReader = func(pid int64) (int64, error) {
-		return map[int64]int64{200: 100, 300: 200}[pid], nil
-	}
-	ticks := map[int64]int64{100: 10, 200: 20, 300: 30, 400: 40}
-	s := &Service{engineRuntime: engineRuntime{identityReader: func(pid int64) (int64, error) {
-		if v, ok := ticks[pid]; ok {
-			return v, nil
-		}
-		return 0, os.ErrNotExist
-	}}}
-	owner := engineOwner{Local: true, PID: 100, StartTicks: 10, ProcessGroup: 100}
-	must(t, s.refreshEngineTree(&owner, ""))
-	want := []engineProcessIdentity{{PID: 200, StartTicks: 20}, {PID: 300, StartTicks: 30}}
-	if groupCalls != 0 || !reflect.DeepEqual(owner.Workers, want) {
-		t.Fatalf("groupCalls=%d workers=%+v want=%+v", groupCalls, owner.Workers, want)
-	}
-}

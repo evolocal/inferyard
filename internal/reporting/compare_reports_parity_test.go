@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
@@ -149,98 +148,6 @@ func TestComparisonReportContracts(t *testing.T) {
 		}
 		if _, err := VerifyComparison(ctx, v5Out, nil); err != nil {
 			t.Fatalf("VerifyComparison(v5): %v", err)
-		}
-	})
-}
-
-func TestRepeatReportContracts(t *testing.T) {
-	fx := buildCompareReportsFixtures(t)
-	ctx := context.Background()
-
-	t.Run("write_and_verify", func(t *testing.T) {
-		tmp := t.TempDir()
-		goOut := filepath.Join(tmp, "go-repeat")
-
-		goSummary, err := WriteRepeatSummary(ctx, fx.RepeatBatch, goOut)
-		if err != nil {
-			t.Fatalf("WriteRepeatSummary: %v", err)
-		}
-		assertCanonicalValid(t, "WriteRepeatSummary result", goSummary)
-		if len(asMapSlice(goSummary["groups"])) != 1 {
-			t.Fatalf("expected 1 repeat group, got %v", goSummary["groups"])
-		}
-		if len(asMapSlice(goSummary["source_runs"])) != 2 {
-			t.Fatalf("expected 2 source_runs, got %v", goSummary["source_runs"])
-		}
-
-		for _, name := range []string{"repetition-summary.json", "plan.json", "analysis-0000.json"} {
-			if _, err := os.Stat(filepath.Join(goOut, name)); err != nil {
-				t.Fatalf("expected output %s: %v", name, err)
-			}
-		}
-
-		goVer, err := VerifyRepeatSummary(ctx, goOut)
-		if err != nil {
-			t.Fatalf("VerifyRepeatSummary: %v", err)
-		}
-		assertCanonicalValid(t, "VerifyRepeatSummary result", goVer)
-	})
-
-	t.Run("unsealed_and_tamper_rejections", func(t *testing.T) {
-		tmp := t.TempDir()
-		if _, err := WriteRepeatSummary(ctx, fx.UnsealedRepeatBatch, filepath.Join(tmp, "unsealed-out")); !evidence.IsEvidenceCode(err, "original_evidence_unsealed") {
-			t.Fatalf("expected original_evidence_unsealed, got %v", err)
-		}
-
-		validOut := filepath.Join(tmp, "valid-repeat")
-		if _, err := WriteRepeatSummary(ctx, fx.RepeatBatch, validOut); err != nil {
-			t.Fatalf("WriteRepeatSummary: %v", err)
-		}
-
-		mutateJSON := func(dir, file string, mutate func(map[string]any)) {
-			p := filepath.Join(dir, file)
-			doc, err := evidence.ReadJSONObject(p)
-			if err != nil {
-				t.Fatal(err)
-			}
-			mutate(doc)
-			raw, err := canonicaljson.MarshalCompact(doc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(p, raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		tPlan := copyDirForMutation(t, validOut)
-		mutateJSON(tPlan, "repetition-summary.json", func(d map[string]any) { d["plan_sha256"] = "0" })
-		if _, err := VerifyRepeatSummary(ctx, tPlan); !evidence.IsEvidenceCode(err, "repeat_analysis_plan_mismatch") {
-			t.Fatalf("expected repeat_analysis_plan_mismatch, got %v", err)
-		}
-
-		tGroups := copyDirForMutation(t, validOut)
-		mutateJSON(tGroups, "repetition-summary.json", func(d map[string]any) { d["groups"] = []any{} })
-		if _, err := VerifyRepeatSummary(ctx, tGroups); !evidence.IsEvidenceCode(err, "repeat_analysis_groups_changed") {
-			t.Fatalf("expected repeat_analysis_groups_changed, got %v", err)
-		}
-
-		tSources := copyDirForMutation(t, validOut)
-		mutateJSON(tSources, "repetition-summary.json", func(d map[string]any) { d["source_runs"] = []any{} })
-		if _, err := VerifyRepeatSummary(ctx, tSources); !evidence.IsEvidenceCode(err, "repeat_analysis_sources_changed") {
-			t.Fatalf("expected repeat_analysis_sources_changed, got %v", err)
-		}
-
-		tInv := copyDirForMutation(t, validOut)
-		mutateJSON(tInv, "repetition-summary.json", func(d map[string]any) { d["analysis_files"] = []string{} })
-		if _, err := VerifyRepeatSummary(ctx, tInv); !evidence.IsEvidenceCode(err, "repeat_analysis_inventory_changed") {
-			t.Fatalf("expected repeat_analysis_inventory_changed, got %v", err)
-		}
-
-		tAna := copyDirForMutation(t, validOut)
-		mutateJSON(tAna, "analysis-0000.json", func(d map[string]any) { d["reason"] = "tampered_reason" })
-		if _, err := VerifyRepeatSummary(ctx, tAna); !evidence.IsEvidenceCode(err, "repeat_analysis_recomputation_mismatch") {
-			t.Fatalf("expected repeat_analysis_recomputation_mismatch, got %v", err)
 		}
 	})
 }

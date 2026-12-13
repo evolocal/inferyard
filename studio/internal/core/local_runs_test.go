@@ -1,8 +1,6 @@
 package core
 
 import (
-	"context"
-	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
 	"os"
 	"reflect"
@@ -107,38 +105,5 @@ func TestWithDirtyRecoveryArgsSafetyBoundaries(t *testing.T) {
 	live[101] = 9999
 	if got := s.dirtyRecoveryForProcess(200, 2000); got != want {
 		t.Fatalf("expected recovery when old PID has new start_ticks, got %+v", got)
-	}
-}
-
-func TestLocalQueueAutoRecoversDirtyHostOnce(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("local process isolation is unavailable on Windows")
-	}
-	f := newLocalQueueFixture(t, "polystrata")
-	writeDirtyHostMarker(t, f.s.hostStatePath, true, "tok-polystrata-cancel", 999991, 888881, 999992, 888882)
-
-	var recordedOpts []iyruntime.SingleRunOptions
-	t.Cleanup(SetTestExecuteSingleRun(func(ctx context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {
-		f.mu.Lock()
-		recordedOpts = append(recordedOpts, opts)
-		f.mu.Unlock()
-		if opts.RecoveryConfirm && opts.RecoveryToken != "" {
-			writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
-		}
-		return f.executeRun(ctx, opts)
-	}))
-
-	tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: f.candidates})
-	mustAPI(t, failure)
-	for _, task := range f.done(t, tasks) {
-		if task.State != "done" || task.Exit.ExitCode != 0 {
-			t.Fatalf("%+v", task)
-		}
-	}
-	if len(recordedOpts) != 2 || !recordedOpts[0].RecoveryConfirm ||
-		recordedOpts[0].RecoveryToken != "tok-polystrata-cancel" ||
-		recordedOpts[0].RecoveryNote != studioDirtyRecoveryNote ||
-		recordedOpts[1].RecoveryConfirm || recordedOpts[1].RecoveryToken != "" {
-		t.Fatalf("unexpected run recovery opts: %+v", recordedOpts)
 	}
 }

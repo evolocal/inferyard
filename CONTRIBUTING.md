@@ -21,7 +21,7 @@ Every PR must check whether user-facing copy or documentation needs to be update
   - **Title Case** for short UI labels (buttons, nav items, tabs, card headings, table headers, badges); **Sentence case** for full sentences, descriptions, tooltips, errors, and notifications.
   - Keep copy concise and direct—do not add defensive disclaimers to the UI.
   - Keep `en.json` and `zh-Hans.json` in 100% key and `{placeholder}` parity, and resolve strings dynamically via `tr(c, ...)` / `trf(c, ...)` (in UI frames) or `l10n.TR(...)` / `l10n.TRf(...)` (outside UI frames) so live language switching works without restarting.
-- Run `mise run test:studio:all` and `mise run lint:copy`. Automated tests in `studio/internal/l10n/l10n_test.go` enforce key/placeholder parity, valid ICU MessageFormat, zero CJK/fullwidth characters in `en.json`, and zero hardcoded CJK strings in `studio/` production Go files.
+- Run `mise run test:studio:all`. Automated tests in `studio/internal/l10n/l10n_test.go` enforce key/placeholder parity, valid ICU MessageFormat, zero CJK/fullwidth characters in `en.json`, and zero hardcoded CJK strings in `studio/` production Go files.
 
 ### 2. Documentation Trigger Map
 
@@ -38,7 +38,7 @@ Check and update the corresponding docs whenever a PR changes user-visible behav
 
 ### 3. Pre-PR Verification Steps
 
-1. Run the fast L0 regression gate (`mise run regress:fast`, covering `check:fast` plus `test:tools` and `tools/regression_manifest.json` `INV-*` symbol validation). For cross-stack local verification, run `mise run regress:local` (L0 gate + Go core tests + single-pass Studio Go unit/preview + Studio real-CLI E2E), or targeted suites (`mise run test:go-core`, `mise run test:studio:all`, `mise run test:studio:e2e`, `mise run test:studio:race`). Heavy real-hardware suites live under `mise run regress:hardware -- --list`, and full cross-platform matrices run on a daily schedule in [nightly.yml](.github/workflows/nightly.yml) and on releases in [release.yml](.github/workflows/release.yml).
+1. Run the fast L0 regression gate (`mise run regress:fast`, covering `check:fast` plus `test:tools`). For cross-stack local verification, run `mise run regress:local` (L0 gate + Go core tests + single-pass Studio Go unit/headless UI + Studio real-CLI E2E), or targeted suites (`mise run test:go-core`, `mise run test:studio:all`, `mise run test:studio:e2e`, `mise run test:studio:race`). Heavy real-hardware suites live under `mise run regress:hardware -- --list`, and full cross-platform matrices run on a daily schedule in [nightly.yml](.github/workflows/nightly.yml) and on releases in [release.yml](.github/workflows/release.yml).
 2. Verify that any updated Studio UI labels match the exact text in `en.json` (for English docs) and `zh-Hans.json` (for Chinese docs).
 3. Verify that all relative links and anchors in edited Markdown files resolve to existing files.
 4. Complete the **Copy (i18n) & Documentation Checklist** in the PR description before requesting review or merging.

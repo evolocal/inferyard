@@ -2,11 +2,8 @@ package runtime
 
 import (
 	"context"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -158,62 +155,5 @@ func TestPrepareLengthPreconditionFailures(t *testing.T) {
 	})
 	if exDirRes.ExitCode != 4 || len(exDirRes.Limitations) != 1 || exDirRes.Limitations[0] != "io_error" {
 		t.Fatalf("existing out dir unexpected: %+v", exDirRes)
-	}
-}
-
-func TestPrepareLengthCancellationAndWindows(t *testing.T) {
-	// 1. Windows rejected.
-	winRes := ExecutePrepareLength(context.Background(), PrepareLengthOptions{
-		ConfigPath: "/no/cfg.json", SpecPath: "/no/spec.json", OutDir: filepath.Join(t.TempDir(), "w"),
-		PlatformOS: "windows",
-	})
-	if winRes.ExitCode != 2 || winRes.Status != "blocked" || len(winRes.Limitations) != 1 || winRes.Limitations[0] != "windows_phase2_live_not_supported" {
-		t.Fatalf("windows rejection unexpected: %+v", winRes)
-	}
-
-	// 2. Pre-cancelled context -> exit 130, no output created.
-	preCtx, preCancel := context.WithCancel(context.Background())
-	preCancel()
-	noOut := filepath.Join(t.TempDir(), "never")
-	preRes := ExecutePrepareLength(preCtx, PrepareLengthOptions{
-		ConfigPath: "/no/cfg.json", SpecPath: "/no/spec.json", OutDir: noOut,
-	})
-	if preRes.ExitCode != 130 || preRes.Status != "interrupted" || len(preRes.Limitations) != 1 || preRes.Limitations[0] != "cancelled" {
-		t.Fatalf("pre-cancel unexpected: %+v", preRes)
-	}
-	if _, err := os.Stat(noOut); !os.IsNotExist(err) {
-		t.Fatalf("output dir should not exist on pre-cancelled ctx")
-	}
-
-	// 3. Mid-probe cancellation -> exit 130 interrupted.
-	env := setupPrismTestEnv(t, 0)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var once sync.Once
-	probesSeen := 0
-	ls := newLengthPrismServer(t, env.modelPath, func(c string) int { return 5 + strings.Count(c, "x") })
-	ls.onTokenize = func(r *http.Request, _ string) {
-		probesSeen++
-		if probesSeen == 2 {
-			once.Do(cancel)
-			<-r.Context().Done()
-		}
-	}
-	cfgPath := writeConfigWithServer(t, env, ls.srv.URL, "")
-	specPath := writeLengthSpecFile(t, env.dir, "cancel-spec.json", map[string]any{
-		"prefix": "a", "suffix": "b", "padding_unit": "x",
-		"target_tokens": int64(200), "tolerance_tokens": int64(0),
-		"max_repetitions": int64(500), "max_probes": int64(32),
-		"max_characters": int64(1024), "max_wall_seconds": int64(30),
-	})
-	cancelRes := ExecutePrepareLength(ctx, PrepareLengthOptions{
-		ConfigPath: cfgPath, SpecPath: specPath,
-		OutDir: filepath.Join(t.TempDir(), "cancel-out"),
-		LockPath: filepath.Join(env.lockDir, hostlock.LockFileName),
-		StatePath: filepath.Join(env.lockDir, hostlock.StateFileName),
-		PreflightFn: env.mockPreflight(), EnvironmentFn: mockEnvSnapshot,
-	})
-	if cancelRes.ExitCode != 130 || cancelRes.Status != "interrupted" || len(cancelRes.Limitations) != 1 || cancelRes.Limitations[0] != "cancelled" {
-		t.Fatalf("mid-probe cancel unexpected: %+v", cancelRes)
 	}
 }

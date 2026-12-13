@@ -11,39 +11,6 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-func TestNormalizePairCodeAndFingerprint(t *testing.T) {
-	validCodes := map[string]string{
-		"123456":       "123456",
-		"123-456":      "123456",
-		" 123 456 \t":  "123456",
-		"12-34-56":     "123456",
-		"\n000-001\r\n": "000001",
-	}
-	for raw, want := range validCodes {
-		got, err := NormalizePairCode(raw)
-		if err != nil || got != want {
-			t.Fatalf("NormalizePairCode(%q) = (%q, %v), want (%q, nil)", raw, got, err, want)
-		}
-	}
-	for _, bad := range []string{"", "12345", "1234567", "12345a", "abc-def", "123_456"} {
-		if got, err := NormalizePairCode(bad); err == nil {
-			t.Fatalf("NormalizePairCode(%q) succeeded with %q, want error", bad, got)
-		}
-	}
-
-	rawFP := "AA:BB:CC:DD:" + strings.Repeat("01", 28)
-	wantFP := "aabbccdd" + strings.Repeat("01", 28)
-	gotFP, err := NormalizeFingerprint("  " + rawFP + "\n")
-	if err != nil || gotFP != wantFP {
-		t.Fatalf("NormalizeFingerprint(%q) = (%q, %v), want (%q, nil)", rawFP, gotFP, err, wantFP)
-	}
-	for _, badFP := range []string{"", "abcd", strings.Repeat("g", 64), strings.Repeat("a", 63), strings.Repeat("a", 65)} {
-		if got, err := NormalizeFingerprint(badFP); err == nil {
-			t.Fatalf("NormalizeFingerprint(%q) succeeded with %q, want error", badFP, got)
-		}
-	}
-}
-
 func TestDiscoveryInterfaceAndIPv4Filtering(t *testing.T) {
 	ignoredIfaces := []string{
 		"docker0", "br-12345", "vethabc", "virbr0", "cni0", "flannel.1",

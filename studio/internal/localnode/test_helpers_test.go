@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -124,47 +122,4 @@ func waitProcessGone(t *testing.T, pid, ticks int64, timeout time.Duration) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("process pid=%d ticks=%d still alive after %v", pid, ticks, timeout)
-}
-
-func buildInferyarddBinary(t *testing.T) string {
-	t.Helper()
-	outDir := shortTempDir(t)
-	binName := "inferyardd"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
-	}
-	binPath := filepath.Join(outDir, binName)
-	studioRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatalf("resolve studio root: %v", err)
-	}
-	cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyardd")
-	cmd.Dir = studioRoot
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build inferyardd failed: %v\n%s", err, string(out))
-	}
-	return binPath
-}
-
-func stopProcessGracefully(t *testing.T, pid, ticks int64) {
-	t.Helper()
-	if pid <= 0 || ticks <= 0 {
-		return
-	}
-	cur, err := proctree.StartTicks(pid)
-	if err != nil || cur != ticks {
-		return
-	}
-	_ = proctree.SignalPID(pid, syscall.SIGTERM)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		next, err := proctree.StartTicks(pid)
-		if errors.Is(err, os.ErrNotExist) || next != ticks {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	_ = proctree.SignalPID(pid, os.Kill)
-	waitProcessGone(t, pid, ticks, 2*time.Second)
 }

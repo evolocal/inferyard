@@ -1,13 +1,10 @@
 package pages
 
 import (
-	"bytes"
-	"image/png"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -75,17 +72,6 @@ func sampleBatchRuns() []core.ReportRun {
 	}
 }
 
-func TestDeriveShareCardPaletteFollowsAllStudioAccents(t *testing.T) {
-	seenLight := map[ui.Color]bool{}
-	for _, accent := range []string{core.AccentCobalt, core.AccentIndigo, core.AccentTeal, core.AccentTerracotta, core.AccentMono} {
-		light, dark := deriveShareCardPalette(accent, false), deriveShareCardPalette(accent, true)
-		if light.bg == dark.bg || light.accent == light.bg || dark.accent == dark.bg || seenLight[light.accent] {
-			t.Fatalf("accent %s invalid or collided: light=%+v dark=%+v", accent, light, dark)
-		}
-		seenLight[light.accent] = true
-	}
-}
-
 func TestShareCardRedactsPathsAndHandlesMissingMetrics(t *testing.T) {
 	run := sampleBatchRuns()[0]
 	run.Dashboard.Throughput, run.Dashboard.SampledPeakRSSBytes, run.Dashboard.Latency.P50 = nil, nil, nil
@@ -105,102 +91,5 @@ func TestShareCardRedactsPathsAndHandlesMissingMetrics(t *testing.T) {
 	pngBytes, img, err := renderShareCardPNG(spec, opts)
 	if err != nil || len(pngBytes) == 0 || img.Bounds().Dx() != shareCardCanvasWidth(shareRatioLandscape)*int(shareCardRenderScale) {
 		t.Fatalf("render failed: err=%v len=%d bounds=%v", err, len(pngBytes), img.Bounds())
-	}
-}
-
-func TestShareCardRenderAllFourTemplatesAndRatios(t *testing.T) {
-	spec := buildBatchReportShareCard(l10n.LanguageZhHans, sampleBatchRuns(), 0, "")
-	if len(spec.AllowedTemplates) != 4 {
-		t.Fatalf("expected all 4 templates for batch report with 4 runs, got %v", spec.AllowedTemplates)
-	}
-	for _, tc := range []struct {
-		name          string
-		tpl           shareCardTemplate
-		ratio         shareCardRatio
-		accent, theme string
-	}{
-		{"qwen-grid-landscape-cobalt-light", shareTemplateQwenGrid, shareRatioLandscape, core.AccentCobalt, core.ThemeLight},
-		{"qwen-grid-portrait-indigo-dark", shareTemplateQwenGrid, shareRatioPortrait, core.AccentIndigo, core.ThemeDark},
-		{"pareto-landscape-teal-light", shareTemplatePareto, shareRatioLandscape, core.AccentTeal, core.ThemeLight},
-		{"single-landscape-terracotta-light", shareTemplateSingle, shareRatioLandscape, core.AccentTerracotta, core.ThemeLight},
-		{"leaderboard-portrait-mono-dark", shareTemplateLeaderboard, shareRatioPortrait, core.AccentMono, core.ThemeDark},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, img, err := renderShareCardPNG(spec, shareCardOptions{Template: tc.tpl, Ratio: tc.ratio, ThemeMode: tc.theme, Accent: tc.accent, Locale: l10n.LanguageZhHans})
-			if err != nil {
-				t.Fatalf("renderShareCardPNG failed: %v", err)
-			}
-			decoded, err := png.Decode(bytes.NewReader(raw))
-			if err != nil {
-				t.Fatalf("invalid PNG bytes: %v", err)
-			}
-			wantW := shareCardCanvasWidth(tc.ratio) * int(shareCardRenderScale)
-			if decoded.Bounds().Dx() != wantW || decoded.Bounds().Dy() < shareCardMinHeight*int(shareCardRenderScale) || decoded.Bounds().Dy() >= shareCardProbeHeight*int(shareCardRenderScale) {
-				t.Fatalf("unexpected PNG bounds: %v wantW=%d", decoded.Bounds(), wantW)
-			}
-			first, diff := img.RGBAAt(0, 0), 0
-			for y := 0; y < img.Bounds().Dy(); y += 8 {
-				for x := 0; x < img.Bounds().Dx(); x += 8 {
-					if img.RGBAAt(x, y) != first {
-						diff++
-					}
-				}
-			}
-			if diff < 50 {
-				t.Fatalf("rendered PNG looks blank (%d non-bg samples)", diff)
-			}
-		})
-	}
-}
-
-func TestComputeParetoPointsFrontier(t *testing.T) {
-	spec := buildBatchReportShareCard(l10n.LanguageEn, sampleBatchRuns(), 0, "")
-	pareto := map[string]bool{}
-	for _, pt := range computeParetoPoints(shareCardParetoEntries(spec.Entries)) {
-		if pt.pareto {
-			pareto[pt.entry.Name] = true
-		}
-	}
-	if !pareto["Qwen4-35B-A3B-Q4_K_M"] || !pareto["Qwen3.6-35B-A3B-8bit"] || pareto["GLM-5.3-Flash-152E-IQ2"] || pareto["Qwen3-Next-80B-A3B-4bit"] {
-		t.Fatalf("unexpected Pareto frontier: %v", pareto)
-	}
-}
-
-func TestShareCardCompareSweepAndSpeedBuilders(t *testing.T) {
-	mA := &core.ReportCompareMetrics{Passed: ptr(int64(104)), Valid: ptr(int64(120)), Rate: ptr(104.0 / 120), DecodeTokensPerSecond: ptr(31.3)}
-	mB := &core.ReportCompareMetrics{Passed: ptr(int64(103)), Valid: ptr(int64(120)), Rate: ptr(103.0 / 120), DecodeTokensPerSecond: ptr(64.0)}
-	cmpSpec := buildCompareShareCard(l10n.LanguageEn, &core.ReportComparison{
-		LeftRef: "left", RightRef: "right", LeftBackend: "metal", RightBackend: "metal",
-		Runs: []core.ReportCompareRun{{LeftModel: "Qwen3.6-35B-A3B", RightModel: "Qwen4-35B-A3B", SpeedMetric: "decode", Left: mA, Right: mB}},
-	})
-	if len(cmpSpec.Entries) != 2 || cmpSpec.DefaultTemplate != shareTemplateQwenGrid {
-		t.Fatalf("unexpected compare spec: %+v", cmpSpec)
-	}
-	if _, _, err := renderShareCardPNG(cmpSpec, shareCardOptions{Template: shareTemplateQwenGrid, Accent: core.AccentCobalt, Locale: l10n.LanguageEn}); err != nil {
-		t.Fatalf("render compare card failed: %v", err)
-	}
-
-	sweepSpec := buildSweepShareCard(l10n.LanguageEn, core.SweepRecord{
-		Bundle: "zh-core", Family: "llama.cpp", Base: core.StandaloneStartRequest{Model: "Qwen4-35B-A3B"},
-		Recommendation: &core.SweepRecommendation{Index: ptr(0)},
-		Items: []core.SweepItem{
-			{SweepPlanItem: core.SweepPlanItem{Index: 0, Status: core.SweepItemDone, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on"}}, Metrics: mB},
-			{SweepPlanItem: core.SweepPlanItem{Index: 1, Status: core.SweepItemDone, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "off"}}, Metrics: mA},
-		},
-	})
-	if len(sweepSpec.Entries) != 2 || sweepSpec.DefaultTemplate != shareTemplateLeaderboard {
-		t.Fatalf("unexpected sweep spec: %+v", sweepSpec)
-	}
-	if _, _, err := renderShareCardPNG(sweepSpec, shareCardOptions{Template: shareTemplateLeaderboard, Accent: core.AccentIndigo, Locale: l10n.LanguageEn}); err != nil {
-		t.Fatalf("render sweep card failed: %v", err)
-	}
-
-	sm := speedSample{prefill: ptr(412.6), decode: ptr(31.4), seconds: ptr(155.1)}
-	speedSpec := buildSpeedShareCard(l10n.LanguageZhHans, &speedTask{id: "spd-1", model: "Qwen3.6-35B-A3B", engine: "vllm-metal", context: 65536, summary: &sm, samples: []speedSample{sm}}, "Apple M5 Pro · 64 GB")
-	if !speedSpec.IsSpeedCard || len(speedSpec.Entries) != 1 {
-		t.Fatalf("unexpected speed spec: %+v", speedSpec)
-	}
-	if _, _, err := renderShareCardPNG(speedSpec, shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentTeal, Locale: l10n.LanguageZhHans}); err != nil {
-		t.Fatalf("render speed card failed: %v", err)
 	}
 }

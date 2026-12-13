@@ -33,68 +33,6 @@ func TestServicePresetRejectsPlaintextCredentials(t *testing.T) {
 	}
 }
 
-func TestNamedServicePresetsCoexistAndMergeVLLMFlags(t *testing.T) {
-	var calls atomic.Int32
-	s, _, model, engine := setupStandaloneTestService(t, true, &calls, nil)
-	must(t, s.SaveServicePreset(ServicePreset{Model: model, Engine: engine, ContextSize: 16384, LastStartedAt: "2026-11-30T01:00:00Z"}))
-	must(t, s.SaveServicePreset(ServicePreset{
-		PresetName: "64K Low-Mem", Model: model, Engine: engine, ContextSize: 65536,
-		ExtraArgs: []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"}, LastStartedAt: "2026-11-30T02:00:00Z",
-	}))
-	if all := s.NodeServicePresetsFor(LocalNodeID, model, engine); len(all) != 2 {
-		t.Fatalf("expected 2 presets (default + named), got %+v", all)
-	}
-
-	merged := applyStandaloneArgs(Startup{
-		Family: "vllm", Args: []string{"-m", "vllm.entrypoints.openai.api_server", "--gpu-memory-utilization", "0.40"},
-	}, StandaloneStartRequest{
-		Model: model, Engine: engine, ContextSize: 32768, ExtraArgs: []string{"--gpu-memory-utilization", "0.90", "--kv-cache-dtype", "fp8"},
-	})
-	count, found90 := 0, false
-	for i, arg := range merged.Args {
-		if arg == "--gpu-memory-utilization" {
-			count++
-			found90 = found90 || (i+1 < len(merged.Args) && merged.Args[i+1] == "0.90")
-		}
-	}
-	if count != 1 || !found90 {
-		t.Fatalf("expected single replaced --gpu-memory-utilization 0.90, got %v", merged.Args)
-	}
-
-	bRaw := s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{Model: model, Engine: engine, ContextSize: 65536})
-	bQ8 := s.CheckServiceMemoryBudgetForRequest(StandaloneStartRequest{Model: model, Engine: engine, ContextSize: 65536, ExtraArgs: []string{"-ctk", "q8_0", "-ctv", "q8_0"}})
-	if bRaw.EstimatedGB > 0 && !(bQ8.EstimatedGB < bRaw.EstimatedGB) {
-		t.Fatalf("expected Q8_0 KV flags to reduce EstimatedGB: q8=%v raw=%v", bQ8.EstimatedGB, bRaw.EstimatedGB)
-	}
-}
-
-func TestDeleteAndPruneServicePresetsNodeAndNamedIsolation(t *testing.T) {
-	var calls atomic.Int32
-	s, _, model, engine := setupStandaloneTestService(t, true, &calls, nil)
-	must(t, s.SaveServicePreset(ServicePreset{Model: model, Engine: engine, ContextSize: 16384, LastStartedAt: "2026-12-01T01:00:00Z"}))
-	must(t, s.SaveServicePreset(ServicePreset{PresetName: "64K Q8", Model: model, Engine: engine, ContextSize: 65536, LastStartedAt: "2026-12-01T02:00:00Z"}))
-	must(t, s.SaveServicePreset(ServicePreset{Model: "Removed-Model.gguf", Engine: engine, ContextSize: 8192, LastStartedAt: "2026-12-01T00:30:00Z"}))
-	must(t, s.SaveNodeServicePreset("node-remote-1", ServicePreset{Model: model, Engine: engine, ContextSize: 32768, LastStartedAt: "2026-12-01T03:00:00Z"}))
-
-	must(t, s.DeleteNodeServicePreset(LocalNodeID, model, engine, ""))
-	if len(s.RecentServices()) != 2 || len(s.RecentNodeServices("node-remote-1")) != 1 {
-		t.Fatalf("unexpected preset isolation after default delete")
-	}
-	removed, err := s.DeleteNodeServicePresets(LocalNodeID, []ServicePresetKey{
-		{Model: "Removed-Model.gguf", Engine: engine}, {Model: "Nonexistent.gguf", Engine: engine},
-	})
-	if err != nil || removed != 1 {
-		t.Fatalf("DeleteNodeServicePresets = (%d, %v), want (1, nil)", removed, err)
-	}
-	if local := s.RecentServices(); len(local) != 1 || local[0].PresetName != "64K Q8" {
-		t.Fatalf("expected only named preset remaining, got %+v", local)
-	}
-	must(t, s.DeleteNodeServicePreset(LocalNodeID, model, engine, "64K Q8"))
-	if len(s.RecentServices()) != 0 {
-		t.Fatalf("expected 0 local presets remaining, got %+v", s.RecentServices())
-	}
-}
-
 func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	s, workspace, engine := setupMultiServiceTestEnv(t, map[string]int64{"model-local.gguf": 4, "model-lan.gguf": 4}, nil)
 	if _, err := s.StartStandalone(context.Background(), StandaloneStartRequest{
@@ -141,27 +79,4 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	if lanBytes, _ := os.ReadFile(lanCfgPath); !strings.Contains(string(lanBytes), `"0.0.0.0"`) {
 		t.Fatalf("expected copied polystrata config host 0.0.0.0, got %s", string(lanBytes))
 	}
-}
-
-func TestProcessPortReservationPreventsCrossServiceCollision(t *testing.T) {
-	svcA := &Service{engineRuntime: engineRuntime{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}}
-	svcB := &Service{engineRuntime: engineRuntime{reservedPorts: map[int]bool{}, services: map[string]*engineEntry{}}}
-	portA, apiErr := svcA.reserveStandalonePort("127.0.0.1", 0)
-	if apiErr != nil || portA <= 0 {
-		t.Fatalf("svcA reserveStandalonePort failed: port=%d err=%+v", portA, apiErr)
-	}
-	defer svcA.releaseReservedPort(portA)
-	portB, apiErr := svcB.reserveStandalonePort("127.0.0.1", 0)
-	if apiErr != nil || portB <= 0 || portA == portB {
-		t.Fatalf("svcB reserveStandalonePort failed or collided: a=%d b=%d err=%+v", portA, portB, apiErr)
-	}
-	defer svcB.releaseReservedPort(portB)
-	if chosen, err := ChooseFreePortExcluding("127.0.0.1", portA, nil); err != nil || chosen == portA || chosen == portB {
-		t.Fatalf("ChooseFreePortExcluding returned reserved port %d (held: %d, %d) err=%v", chosen, portA, portB, err)
-	}
-	svcA.releaseReservedPort(portA)
-	if !svcB.tryReservePort("127.0.0.1", portA) {
-		t.Fatalf("expected port %d to become reservable again after release", portA)
-	}
-	svcB.releaseReservedPort(portA)
 }

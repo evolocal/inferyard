@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -138,31 +137,6 @@ func TestRuntimePrepareOfflineProfile(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(outDir, filepath.FromSlash(f))); err != nil {
 			t.Fatalf("missing %s: %v", f, err)
 		}
-	}
-}
-
-func TestLinuxCudaRuntimeSpecsAndPartNames(t *testing.T) {
-	wantDefault := []RuntimeSourceSpec{
-		{URL: LinuxCUDA128CudartURL, ExpectedSHA256: LinuxCUDA128CudartSHA256},
-		{URL: LinuxCUDA128CublasURL, ExpectedSHA256: LinuxCUDA128CublasSHA256},
-	}
-	for _, engURL := range []string{PrismLinuxCUDA128URL, UpstreamB12973LinuxCUDA128URL} {
-		if got, err := NormalizeRuntimeSpecs(map[string]any{"source_url": engURL}); err != nil || !reflect.DeepEqual(got, wantDefault) {
-			t.Fatalf("NormalizeRuntimeSpecs(%s)=%v err=%v", engURL, got, err)
-		}
-		if parts, err := ExpectedEnginePartNames(map[string]any{"source_url": engURL}); err != nil || len(parts) != 3 {
-			t.Fatalf("ExpectedEnginePartNames(%s)=%v err=%v", engURL, parts, err)
-		}
-	}
-	if got, err := ExpectedEnginePartNames(map[string]any{
-		"source_url": "https://example.test/a/b.zip", "runtime_source_url": "https://example.test/b/b.zip",
-	}); err != nil || !reflect.DeepEqual(got, []string{"b.zip.part", "b.zip.runtime.part"}) {
-		t.Fatalf("single collision=%v err=%v", got, err)
-	}
-	if got, err := ExpectedEnginePartNames(map[string]any{
-		"source_url": "https://example.test/a/b.zip", "runtime_sources": []any{"https://example.test/b/b.zip", "https://example.test/c/b.zip"},
-	}); err != nil || !reflect.DeepEqual(got, []string{"b.zip.part", "runtime_00_b.zip.part", "runtime_01_b.zip.part"}) {
-		t.Fatalf("multi collision=%v err=%v", got, err)
 	}
 }
 

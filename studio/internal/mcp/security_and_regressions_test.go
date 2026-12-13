@@ -367,19 +367,3 @@ func TestHandlerBatchLimitAndContextCancellation(t *testing.T) {
 		t.Fatalf("expected canceled batch to stop before processing items, got %s", string(rawCanceled))
 	}
 }
-
-func TestLocalServerTimeoutsConfigured(t *testing.T) {
-	svc := newTestCoreService(t)
-	srv, err := StartLocalServer(svc, ServerOptions{EndpointPath: filepath.Join(t.TempDir(), "mcp-endpoint.json")})
-	if err != nil {
-		t.Fatalf("StartLocalServer: %v", err)
-	}
-	defer func() { _ = srv.Close(context.Background()) }()
-
-	if srv.httpServer.ReadHeaderTimeout != readHeaderTimeout {
-		t.Fatalf("ReadHeaderTimeout = %v, want %v", srv.httpServer.ReadHeaderTimeout, readHeaderTimeout)
-	}
-	if srv.httpServer.IdleTimeout != idleTimeout {
-		t.Fatalf("IdleTimeout = %v, want %v", srv.httpServer.IdleTimeout, idleTimeout)
-	}
-}

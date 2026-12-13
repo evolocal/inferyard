@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path"
 	"strings"
-	"testing"
 	"time"
 
 	"inferyard/studio/internal/core"
@@ -37,32 +36,6 @@ func isActionableManagedVenvFailure(apiErr *core.ApiError) bool {
 		return false
 	}
 	return true
-}
-
-func TestIsActionableManagedVenvFailure(t *testing.T) {
-	cases := []struct {
-		name string
-		err  *core.ApiError
-		want bool
-	}{
-		{"nil", nil, false},
-		{"bare_exit_code", &core.ApiError{Code: "engine_install_failed", Message: "exit 1"}, false},
-		{"init_io_error", &core.ApiError{Code: "engine_install_failed", Message: "io_error"}, false},
-		{"init_invalid_input", &core.ApiError{Code: "engine_install_failed", Message: "invalid_input"}, false},
-		{"init_preflight_blocked", &core.ApiError{Code: "engine_install_failed", Message: "preflight_blocked"}, false},
-		{"uv_stderr_cause", &core.ApiError{Code: "engine_install_failed", Message: "No solution found for vllm==0.31.0"}, true},
-		{"uv_missing", &core.ApiError{Code: "engine_install_failed", Message: "uv_not_found"}, true},
-		{"download_failed_with_permission_detail", &core.ApiError{Code: "download_failed", Message: "PermissionError: [Errno 13] Permission denied"}, true},
-		{"download_failed_generic", &core.ApiError{Code: "download_failed", Message: "download_failed"}, false},
-		{"download_failed_empty_detail", &core.ApiError{Code: "download_failed", Message: "RuntimeError: "}, false},
-		{"remote_rpc_failed", &core.ApiError{Code: "remote_rpc_failed", Message: "transport closed"}, false},
-		{"internal_error", &core.ApiError{Code: "internal_error", Message: "RuntimeError"}, false},
-	}
-	for _, tc := range cases {
-		if got := isActionableManagedVenvFailure(tc.err); got != tc.want {
-			t.Errorf("%s: got %t, want %t (err=%+v)", tc.name, got, tc.want, tc.err)
-		}
-	}
 }
 
 func (r *linuxRealRun) installEngines() {

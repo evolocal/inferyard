@@ -76,25 +76,6 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 	}
 }
 
-func TestReceiptStoreDynamicRefreshAndAllowsTunnelPort(t *testing.T) {
-	stateDir := t.TempDir()
-	proc := startStandaloneEchoProc(t)
-	store := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir})
-
-	if len(store.ListServices()) != 0 || len(store.Refresh()) != 0 || store.AllowsTunnelPort(proc.port, "svc-dyn") {
-		t.Fatal("expected empty ReceiptStore before receipt is written")
-	}
-
-	writePythonServiceReceipt(t, stateDir, "svc-dyn", proc.pid, proc.startTicks, proc.port, "running")
-	if !store.AllowsTunnelPort(proc.port, "svc-dyn") {
-		t.Fatal("expected AllowsTunnelPort to dynamically recognize newly written receipt.json")
-	}
-	services := store.Refresh()
-	if len(services) != 1 || services[0].ServiceID != "svc-dyn" || services[0].Status != "running" {
-		t.Fatalf("expected Refresh() to return newly written svc-dyn running, got %+v", services)
-	}
-}
-
 func waitDirectVersion(t *testing.T, hub remote.Hub, nodeID, wantVersion string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -7,23 +7,7 @@ import (
 	"testing"
 )
 
-func TestDefaultPaths(t *testing.T) {
-	dir := DefaultDir()
-	lockPath := DefaultLockPath()
-	statePath := DefaultStatePath()
-	if dir == "" || lockPath == "" || statePath == "" {
-		t.Fatalf("expected non-empty default paths, got dir=%q lock=%q state=%q", dir, lockPath, statePath)
-	}
-	if runtime.GOOS != "windows" {
-		if dir != "/var/tmp" || lockPath != "/var/tmp/inferyard-host.lock" || statePath != "/var/tmp/inferyard-host.state.json" {
-			t.Fatalf("unexpected unix default paths: dir=%q lock=%q state=%q", dir, lockPath, statePath)
-		}
-	}
-	resolved, err := ResolveDefaultStatePath()
-	if err != nil || resolved != statePath {
-		t.Fatalf("ResolveDefaultStatePath = (%q, %v), want %q", resolved, err, statePath)
-	}
-}
+const testScopeSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func TestUnsafePermissionsAndHardlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {

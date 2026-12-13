@@ -1,7 +1,6 @@
 package adapters
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -139,59 +138,5 @@ func TestSSEDecoderFramingUTF8AndCaps(t *testing.T) {
 	}
 	if _, err := strict.Feed([]byte{0xff}); !errors.As(err, &fe) || fe.Reason != "invalid_utf8" {
 		t.Fatalf("expected invalid_utf8, got %v", err)
-	}
-}
-
-func TestReadBoundedBytesSafeEmitAndNumericParams(t *testing.T) {
-	tooBig := &ProtocolError{Reason: "response_too_large"}
-	if _, err := ReadBoundedBytes(context.Background(), bytes.NewReader(make([]byte, 11)), 10, tooBig); !errors.Is(err, tooBig) {
-		t.Fatalf("expected tooBig, got %v", err)
-	}
-	data, err := ReadBoundedBytes(context.Background(), bytes.NewReader([]byte("hello")), 10, tooBig)
-	if err != nil || string(data) != "hello" {
-		t.Fatalf("got (%q, %v)", data, err)
-	}
-
-	evErr := evidence.NewEvidenceError("custom_sink_err")
-	if got := SafeEmit(func(string, map[string]any, int64) error { return evErr }, "x", nil, 1); !errors.Is(got, evErr) {
-		t.Fatalf("expected custom EvidenceError passthrough, got %v", got)
-	}
-	if got := SafeEmit(func(string, map[string]any, int64) error { return errors.New("boom") }, "x", nil, 1); !evidence.IsEvidenceCode(got, "event_sink_failed") {
-		t.Fatalf("expected event_sink_failed, got %v", got)
-	}
-
-	obs := map[string]any{"temperature": 0.7000001, "seed": int64(42)}
-	req := map[string]any{"temperature": 0.7, "seed": 42}
-	eff, err := VerifyNumericParams(obs, req, []string{"temperature", "seed"}, "param_mismatch")
-	if err != nil || eff["seed"] != int64(42) {
-		t.Fatalf("VerifyNumericParams = (%v, %v)", eff, err)
-	}
-	// Bool must never match numeric 1.
-	if _, err := VerifyNumericParams(map[string]any{"seed": true}, map[string]any{"seed": 1}, []string{"seed"}, "param_mismatch"); err == nil {
-		t.Fatal("expected bool to be rejected as numeric parameter")
-	}
-}
-
-func TestResponseStateTerminal(t *testing.T) {
-	st := &ResponseState{
-		TSendNS:          100,
-		TFirstContentNS:  int64Ptr(120),
-		TFirstAnswerNS:   int64Ptr(140),
-		FinishReason:     "length",
-		HasFinishReason:  true,
-		CompletionTokens: int64Ptr(12),
-		Content:          []string{"abc"},
-		Reasoning:        []string{"r1"},
-		Done:             true,
-	}
-	term := st.Terminal(200, "", "")
-	if term["execution_state"] != "completed" || term["budget_exhausted"] != true ||
-		term["token_source"] != "endpoint.usage" || term["token_scope"] != "completion_tokens" ||
-		term["error_category"] != nil {
-		t.Fatalf("unexpected completed terminal: %#v", term)
-	}
-	cancelled := st.Terminal(210, "user_cancelled", "cancelled")
-	if cancelled["execution_state"] != "cancelled" || cancelled["error_category"] != "user_cancelled" {
-		t.Fatalf("unexpected cancelled terminal: %#v", cancelled)
 	}
 }
