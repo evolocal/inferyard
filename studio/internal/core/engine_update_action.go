@@ -11,6 +11,7 @@ import (
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -168,6 +169,9 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	case EngineUpdateActionManaged:
 		return s.startManagedEngineUpdate(name, info, entry, hasEntry)
 	case EngineUpdateActionVenv:
+		if info.Family == "mlx-lm" && slices.Contains(info.MissingComponents, "tiktoken") && engineUpdateAtLatest(info) {
+			return s.RepairMLXTiktoken(name)
+		}
 		return s.startVenvUpdateIfWritable(name, info, entry, hasEntry)
 	default:
 		return DownloadTask{}, engineUpdateManualRequiredErr()

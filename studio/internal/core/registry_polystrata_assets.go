@@ -15,6 +15,7 @@ import (
 type polystrataAssetRef struct {
 	raw          string
 	expandShards bool
+	allowDir     bool
 }
 
 func expandPolystrataAssetDir(canonDir string) string {
@@ -63,6 +64,9 @@ func collectValidatedPolystrataRef(ref polystrataAssetRef, bases []string, fileS
 		return false
 	}
 	if isDir {
+		if !ref.allowDir {
+			return false
+		}
 		if canonPath = expandPolystrataAssetDir(canonPath); !dirSeen[canonPath] {
 			dirSeen[canonPath] = true
 			*resolvedDirs = append(*resolvedDirs, canonPath)
@@ -169,35 +173,37 @@ func polystrataConfigBases(cwd, workDir, cfgDir, dataDir string) []string {
 	return uniqueCleanPaths(candidates)
 }
 
-func appendStrataFlagRefs(refs *[]polystrataAssetRef, args, flags []string, expandShards bool) {
+func appendStrataFlagRefs(refs *[]polystrataAssetRef, args, flags []string, expandShards, allowDir bool) {
 	for _, flag := range flags {
 		for _, val := range extractAllStrataArgValues(args, flag) {
-			*refs = append(*refs, polystrataAssetRef{raw: val, expandShards: expandShards})
+			*refs = append(*refs, polystrataAssetRef{raw: val, expandShards: expandShards, allowDir: allowDir})
 		}
 	}
 }
 
-func appendStrataMapKeyRefs(refs *[]polystrataAssetRef, rawMap map[string]any, keys []string, expandShards bool) {
+func appendStrataMapKeyRefs(refs *[]polystrataAssetRef, rawMap map[string]any, keys []string, expandShards, allowDir bool) {
 	for _, key := range keys {
 		if val, ok := rawMap[key].(string); ok && strings.TrimSpace(val) != "" {
-			*refs = append(*refs, polystrataAssetRef{raw: strings.TrimSpace(val), expandShards: expandShards})
+			*refs = append(*refs, polystrataAssetRef{raw: strings.TrimSpace(val), expandShards: expandShards, allowDir: allowDir})
 		}
 	}
 }
 
 func extractPolystrataAssetRefs(args []string, rawMap map[string]any) []polystrataAssetRef {
 	var refs []polystrataAssetRef
-	appendStrataFlagRefs(&refs, args, []string{"--model", "--native", "--draft-model"}, true)
-	appendStrataFlagRefs(&refs, args, []string{"--pack", "--ple-gguf", "--embd-gguf", "--mmproj"}, false)
+	appendStrataFlagRefs(&refs, args, []string{"--model", "--native", "--draft-model"}, true, false)
+	appendStrataFlagRefs(&refs, args, []string{"--ple-gguf", "--embd-gguf", "--mmproj"}, false, false)
+	appendStrataFlagRefs(&refs, args, []string{"--pack"}, false, true)
 	for _, mtpVal := range extractAllStrataArgValues(args, "--mtp") {
 		if _, err := strconv.Atoi(mtpVal); err != nil {
-			refs = append(refs, polystrataAssetRef{raw: mtpVal})
+			refs = append(refs, polystrataAssetRef{raw: mtpVal, allowDir: true})
 		}
 	}
-	appendStrataMapKeyRefs(&refs, rawMap, polystrataLegacyModelKeys, true)
-	appendStrataMapKeyRefs(&refs, rawMap, []string{"tokenizer", "tokenizer_path", "tokenizer_dir"}, false)
+	appendStrataMapKeyRefs(&refs, rawMap, polystrataLegacyModelFileKeys, true, false)
+	appendStrataMapKeyRefs(&refs, rawMap, polystrataLegacyModelDirKeys, true, true)
+	appendStrataMapKeyRefs(&refs, rawMap, []string{"tokenizer", "tokenizer_path", "tokenizer_dir"}, false, true)
 	if vision, ok := rawMap["vision"].(map[string]any); ok {
-		appendStrataMapKeyRefs(&refs, vision, []string{"mmproj"}, false)
+		appendStrataMapKeyRefs(&refs, vision, []string{"mmproj"}, false, false)
 	}
 	return refs
 }

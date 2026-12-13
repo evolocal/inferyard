@@ -398,6 +398,8 @@ func TestIsPolystrataAuxiliaryGGUFStrataDataMTPDirs(t *testing.T) {
 		{"/models/Strata-data/models/qwen4-35b-a3b/mtp-bf16/draft.gguf", true},
 		{"/models/polystrata-data/mtp/mtp-helper.gguf", true},
 		{"/models/Strata-data/packs/q4/weights.gguf", true},
+		{"/models/mtp/mtp-draft.gguf", true},
+		{"/models/mtp-q8/mtp-Qwen.gguf", false},
 		{"/models/qwen4-35b-a3b-mtp-q8/mtp-Qwen4-35B-A3B-Q8_0.gguf", false},
 		{"/models/Strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", false},
 		{"/models/mtp-sidecar.gguf", false},
@@ -411,15 +413,23 @@ func TestIsPolystrataAuxiliaryGGUFStrataDataMTPDirs(t *testing.T) {
 	modelsRoot := filepath.Join(t.TempDir(), "models")
 	strataAux := filepath.Join(modelsRoot, "Strata-data", "models", "qwen4-35b-a3b", "mtp-bf16", "mtp-q8_0.gguf")
 	standaloneMTP := filepath.Join(modelsRoot, "qwen4-35b-a3b-mtp-q8", "mtp-Qwen4-35B-A3B-Q8_0.gguf")
+	outsideMTPPrefix := filepath.Join(modelsRoot, "mtp-q8", "mtp-Qwen.gguf")
 	writeTestGGUF(t, strataAux, map[string]any{"general.architecture": "llama"}, 4)
 	writeTestGGUF(t, standaloneMTP, map[string]any{"general.architecture": "llama"}, 4)
+	writeTestGGUF(t, outsideMTPPrefix, map[string]any{"general.architecture": "llama"}, 4)
 
 	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("ScanAssets failed: res=%+v err=%v", res, err)
 	}
 	scanned := asMapSlice(res.Details["models"])
-	if len(scanned) != 1 || asString(scanned[0]["path"]) != safeResolveText(standaloneMTP) || scanned[0]["reason"] != "auxiliary_gguf_not_standalone" {
-		t.Fatalf("expected only standalone MTP entry (and strata mtp-bf16 hidden), got %+v", scanned)
+	byPath := map[string]map[string]any{}
+	for _, m := range scanned {
+		byPath[asString(m["path"])] = m
+	}
+	if len(scanned) != 2 ||
+		byPath[safeResolveText(standaloneMTP)]["reason"] != "auxiliary_gguf_not_standalone" ||
+		byPath[safeResolveText(outsideMTPPrefix)]["reason"] != "auxiliary_gguf_not_standalone" {
+		t.Fatalf("expected standalone MTP and outside mtp-q8 visible while Strata-data mtp-bf16 hidden, got %+v", scanned)
 	}
 }

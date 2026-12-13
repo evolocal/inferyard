@@ -21,12 +21,14 @@ func TestStrataPleGGUFDoesNotExpandSplitShardsAndHidesMTPSubdirs(t *testing.T) {
 	shard2 := filepath.Join(qwenDir, "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf")
 	mtpInStrata := filepath.Join(qwenDir, "mtp-bf16", "mtp-q8_0.gguf")
 	standaloneMTP := filepath.Join(modelsRoot, "qwen4-35b-a3b-mtp-q8", "mtp-Qwen4-35B-A3B-Q8_0.gguf")
+	outsideMTPPrefix := filepath.Join(modelsRoot, "mtp-q8", "mtp-Qwen.gguf")
 
 	mustWriteFile(t, filepath.Join(packDir, "weights.bin"), bytes.Repeat([]byte("p"), 1000), 0o600)
 	mustWriteFile(t, shard1, bytes.Repeat([]byte("1"), 2000), 0o600)
 	mustWriteFile(t, shard2, bytes.Repeat([]byte("2"), 500), 0o600)
 	mustWriteFile(t, mtpInStrata, bytes.Repeat([]byte("m"), 128), 0o600)
 	mustWriteFile(t, standaloneMTP, bytes.Repeat([]byte("s"), 128), 0o600)
+	mustWriteFile(t, outsideMTPPrefix, bytes.Repeat([]byte("x"), 128), 0o600)
 
 	strataDir := filepath.Join(ws, "engines", "strata-v0.2.26")
 	strataExe := filepath.Join(strataDir, "strata")
@@ -90,6 +92,7 @@ func TestStrataPleGGUFDoesNotExpandSplitShardsAndHidesMTPSubdirs(t *testing.T) {
 			{Path: shard1, Name: "Qwen4-35B-A3B-UD-Q4_K_XL", Format: "gguf", SizeBytes: ptr(int64(2500)), Available: true},
 			{Path: mtpInStrata, Name: "mtp-q8_0", Format: "gguf", SizeBytes: ptr(int64(128)), Available: false, Reason: ptr("auxiliary_gguf_not_standalone")},
 			{Path: standaloneMTP, Name: "mtp-Qwen4-35B-A3B-Q8_0", Format: "gguf", SizeBytes: ptr(int64(128)), Available: false, Reason: ptr("auxiliary_gguf_not_standalone")},
+			{Path: outsideMTPPrefix, Name: "mtp-Qwen", Format: "gguf", SizeBytes: ptr(int64(128)), Available: false, Reason: ptr("auxiliary_gguf_not_standalone")},
 		},
 		Engines: []inferyard.ScannedEngine{},
 	}
@@ -103,6 +106,7 @@ func TestStrataPleGGUFDoesNotExpandSplitShardsAndHidesMTPSubdirs(t *testing.T) {
 	canonCfg, _ := canonical(cfgPath)
 	canonMTPStrata, _ := canonical(mtpInStrata)
 	canonMTPStandalone, _ := canonical(standaloneMTP)
+	canonMTPOutsidePrefix, _ := canonical(outsideMTPPrefix)
 
 	packModel, hasPack := byPath[canonCfg]
 	if !hasPack || !packModel.Available || packModel.SizeBytes == nil || *packModel.SizeBytes != 1500 {
@@ -120,8 +124,11 @@ func TestStrataPleGGUFDoesNotExpandSplitShardsAndHidesMTPSubdirs(t *testing.T) {
 	if _, kept := byPath[canonMTPStandalone]; !kept {
 		t.Fatalf("standalone top-level qwen4-35b-a3b-mtp-q8/mtp-*.gguf must NOT be hidden: %+v", reg.Models)
 	}
-	// TotalModelBytes: standalone GGUF (2000+500) + standalone MTP (128) + Strata pack unique files (1000; shard2 already counted) = 3628.
-	if reg.TotalModelBytes != 3628 {
-		t.Fatalf("TotalModelBytes = %d, want 3628", reg.TotalModelBytes)
+	if _, kept := byPath[canonMTPOutsidePrefix]; !kept {
+		t.Fatalf("outside-Strata mtp-q8/mtp-Qwen.gguf must NOT be hidden: %+v", reg.Models)
+	}
+	// TotalModelBytes: standalone GGUF (2000+500) + standalone MTP (128) + outside mtp-q8 (128) + Strata pack unique files (1000; shard2 already counted) = 3756.
+	if reg.TotalModelBytes != 3756 {
+		t.Fatalf("TotalModelBytes = %d, want 3756", reg.TotalModelBytes)
 	}
 }

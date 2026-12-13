@@ -153,82 +153,146 @@ func isProtectedPolystrataContainer(canonDir string, managedDataDirs []string) b
 	})
 }
 
-func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot, rawCfgPath, canonCfgPath string) (polystrataModelDeletePlan, *ApiError) {
-	resultsRoot := derivedResultsRoot(u, paths)
-	scope := polystrataManagedScopeFor(u, paths, wsEnginesRoot)
-	if !isManagedPolystrataModelDeletable(rawCfgPath, canonCfgPath, scope, resultsRoot) {
-		return polystrataModelDeletePlan{}, errAssetNotDeletable()
-	}
-	cfgInfo, err := os.Lstat(canonCfgPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return polystrataModelDeletePlan{}, Err("not_found")
-		}
-		return polystrataModelDeletePlan{}, errAssetNotDeletable()
-	}
-	if !cfgInfo.Mode().IsRegular() || isSealedEvidenceMarker(filepath.Base(canonCfgPath)) {
-		return polystrataModelDeletePlan{}, errAssetNotDeletable()
-	}
+type polystrataModelDeleteInput struct {
+	rawCfgPath   string
+	canonCfgPath string
+	models       []ModelAsset
+}
 
-	workDir, dataDir := findOwningPolystrataDecl(u, paths, wsEnginesRoot, canonCfgPath)
-	targetFiles, targetDirs := resolvePolystrataConfigRefsLenient(canonCfgPath, workDir, dataDir)
-	prot := collectOtherPolystrataProtectedRefs(u, paths, wsEnginesRoot, canonCfgPath)
-	protectedPaths := registeredInstallationProtectedPaths(u, paths, wsEnginesRoot)
+type polystrataDeleteGuardCtx struct {
+	scope            polystrataManagedScope
+	prot             protectedPolystrataRefs
+	protectedPaths   []string
+	symlinkRefs      []modelSymlinkRef
+	resultsRoot      *string
+	canonCfgPath     string
+	inManagedInstall bool
+}
 
-	plan := polystrataModelDeletePlan{
-		configPath:     canonCfgPath,
-		dataDirs:       scope.dataDirs,
-		protectedPaths: append(slices.Clone(protectedPaths), prot.dirs...),
-	}
-	inManagedInstall := pathStrictlyInsideAnySameFS(canonCfgPath, scope.installDirs)
+func isPolystrataSharedTargetDir(d string, ctx polystrataDeleteGuardCtx) bool {
+	return ctx.prot.touchesDir(d) ||
+		slices.ContainsFunc(ctx.protectedPaths, func(p string) bool { return touchesSameOrWithin(d, p) }) ||
+		isTargetReferencedByOtherModelSymlink(d, d, true, ctx.symlinkRefs)
+}
 
+func isPolystrataSharedTargetFile(path string, ctx polystrataDeleteGuardCtx) bool {
+	return ctx.prot.touchesFile(path) ||
+		slices.ContainsFunc(ctx.protectedPaths, func(p string) bool { return sameFileOrPath(path, p) }) ||
+		isTargetReferencedByOtherModelSymlink(path, path, false, ctx.symlinkRefs)
+}
+
+func isPolystrataManagedInstallFallbackDir(d string, targetDirs []string, targetFiles []assetFileSize, ctx polystrataDeleteGuardCtx) bool {
+	return len(targetFiles) == 0 && len(targetDirs) == 1 && sameFileOrPath(d, filepath.Dir(ctx.canonCfgPath)) && ctx.inManagedInstall
+}
+
+func planPolystrataTargetDirs(plan *polystrataModelDeletePlan, targetDirs []string, targetFiles []assetFileSize, ctx polystrataDeleteGuardCtx) *ApiError {
 	for _, d := range targetDirs {
 		if slices.ContainsFunc(plan.dirs, func(prev string) bool { return pathWithinDirSameFS(prev, d) }) {
 			continue
 		}
-		if !pathStrictlyInsideAnySameFS(d, scope.dataDirs) {
-			if !(len(targetFiles) == 0 && len(targetDirs) == 1 && sameFileOrPath(d, filepath.Dir(canonCfgPath)) && inManagedInstall) {
+		if !pathStrictlyInsideAnySameFS(d, ctx.scope.dataDirs) {
+			if !isPolystrataManagedInstallFallbackDir(d, targetDirs, targetFiles, ctx) {
 				plan.preservedExternal = true
 			}
 			continue
 		}
-		if isProtectedPolystrataContainer(d, scope.dataDirs) {
+		if isProtectedPolystrataContainer(d, ctx.scope.dataDirs) {
 			continue
 		}
-		if prot.touchesDir(d) || slices.ContainsFunc(protectedPaths, func(p string) bool { return touchesSameOrWithin(d, p) }) {
+		if isPolystrataSharedTargetDir(d, ctx) {
 			plan.preservedShared = true
 			continue
 		}
-		if isSymlinkPath(d) || overlapsResultsRoot(d, resultsRoot) || verifyAssetTreeSafe(d, true) != nil {
-			return polystrataModelDeletePlan{}, errAssetNotDeletable()
+		if isSymlinkPath(d) || overlapsResultsRoot(d, ctx.resultsRoot) || verifyAssetTreeSafe(d, true) != nil {
+			return errAssetNotDeletable()
 		}
 		plan.dirs = append(plan.dirs, d)
 	}
+	return nil
+}
 
-	cfgInsideDeletedDir := slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, canonCfgPath) })
+func appendPolystrataDoneMarker(plan *polystrataModelDeletePlan, filePath string, ctx polystrataDeleteGuardCtx) {
+	doneMarker := filePath + ".done"
+	if isRegularNonSymlink(doneMarker) && !ctx.prot.touchesFile(doneMarker) && !overlapsResultsRoot(doneMarker, ctx.resultsRoot) {
+		plan.files = append(plan.files, doneMarker)
+	}
+}
+
+func planPolystrataTargetFiles(plan *polystrataModelDeletePlan, targetFiles []assetFileSize, ctx polystrataDeleteGuardCtx) *ApiError {
 	for _, f := range targetFiles {
 		if slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, f.path) }) {
 			continue
 		}
-		if !pathStrictlyInsideAnySameFS(f.path, scope.dataDirs) {
+		if !pathStrictlyInsideAnySameFS(f.path, ctx.scope.dataDirs) {
 			plan.preservedExternal = true
 			continue
 		}
-		if prot.touchesFile(f.path) || slices.ContainsFunc(protectedPaths, func(p string) bool { return sameFileOrPath(f.path, p) }) {
+		if isPolystrataSharedTargetFile(f.path, ctx) {
 			plan.preservedShared = true
 			continue
 		}
-		if isSymlinkPath(f.path) || overlapsResultsRoot(f.path, resultsRoot) || isSealedEvidenceMarker(filepath.Base(f.path)) {
-			return polystrataModelDeletePlan{}, errAssetNotDeletable()
+		if isSymlinkPath(f.path) || overlapsResultsRoot(f.path, ctx.resultsRoot) || isSealedEvidenceMarker(filepath.Base(f.path)) {
+			return errAssetNotDeletable()
 		}
 		plan.files = append(plan.files, f.path)
-		if doneMarker := f.path + ".done"; isRegularNonSymlink(doneMarker) && !prot.touchesFile(doneMarker) && !overlapsResultsRoot(doneMarker, resultsRoot) {
-			plan.files = append(plan.files, doneMarker)
-		}
+		appendPolystrataDoneMarker(plan, f.path, ctx)
 	}
+	return nil
+}
 
+func validatePolystrataDeleteConfig(rawCfgPath, canonCfgPath string, scope polystrataManagedScope, resultsRoot *string) *ApiError {
+	if !isManagedPolystrataModelDeletable(rawCfgPath, canonCfgPath, scope, resultsRoot) {
+		return errAssetNotDeletable()
+	}
+	cfgInfo, err := os.Lstat(canonCfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Err("not_found")
+		}
+		return errAssetNotDeletable()
+	}
+	if !cfgInfo.Mode().IsRegular() || isSealedEvidenceMarker(filepath.Base(canonCfgPath)) {
+		return errAssetNotDeletable()
+	}
+	return nil
+}
+
+func planPolystrataModelDelete(u UserSettings, paths *BoundPaths, wsEnginesRoot string, input polystrataModelDeleteInput) (polystrataModelDeletePlan, *ApiError) {
+	resultsRoot := derivedResultsRoot(u, paths)
+	scope := polystrataManagedScopeFor(u, paths, wsEnginesRoot)
+	if err := validatePolystrataDeleteConfig(input.rawCfgPath, input.canonCfgPath, scope, resultsRoot); err != nil {
+		return polystrataModelDeletePlan{}, err
+	}
+	workDir, dataDir := findOwningPolystrataDecl(u, paths, wsEnginesRoot, input.canonCfgPath)
+	targetFiles, targetDirs := resolvePolystrataConfigRefsLenient(input.canonCfgPath, workDir, dataDir)
+	modelRoots := activeModelRoots(u, paths)
+	prot := collectOtherPolystrataProtectedRefs(u, paths, wsEnginesRoot, input.canonCfgPath)
+	addNonStrataProtectedRefs(&prot, input.models, modelRoots, scope.dataDirs)
+	protectedPaths := registeredInstallationProtectedPaths(u, paths, wsEnginesRoot)
+	symlinkRoots := uniqueCleanPaths(append(slices.Clone(modelRoots), scope.dataDirs...))
+
+	plan := polystrataModelDeletePlan{
+		configPath:     input.canonCfgPath,
+		dataDirs:       scope.dataDirs,
+		protectedPaths: append(slices.Clone(protectedPaths), prot.dirs...),
+	}
+	ctx := polystrataDeleteGuardCtx{
+		scope:            scope,
+		prot:             prot,
+		protectedPaths:   protectedPaths,
+		symlinkRefs:      collectModelSymlinkRefs(symlinkRoots),
+		resultsRoot:      resultsRoot,
+		canonCfgPath:     input.canonCfgPath,
+		inManagedInstall: pathStrictlyInsideAnySameFS(input.canonCfgPath, scope.installDirs),
+	}
+	if err := planPolystrataTargetDirs(&plan, targetDirs, targetFiles, ctx); err != nil {
+		return polystrataModelDeletePlan{}, err
+	}
+	if err := planPolystrataTargetFiles(&plan, targetFiles, ctx); err != nil {
+		return polystrataModelDeletePlan{}, err
+	}
 	reclaimFiles := append([]string(nil), plan.files...)
-	if !cfgInsideDeletedDir {
+	if !slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, input.canonCfgPath) }) {
 		reclaimFiles = append(reclaimFiles, plan.configPath)
 	}
 	plan.reclaimableBytes = reclaimableDiskBytes(plan.dirs, reclaimFiles)
@@ -278,32 +342,7 @@ func stagePolystrataDeleteTargets(targets []stagedDeleteTarget) ([]stagedDeleteT
 	return staged, nil
 }
 
-func (s *Service) deleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expectedTarget, expectedFP string) *ApiError {
-	mutated, err := s.runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expectedTarget, expectedFP)
-	if mutated || err == nil {
-		_ = s.RefreshAssets()
-	}
-	return err
-}
-
-func (s *Service) runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expectedTarget, expectedFP string) (bool, *ApiError) {
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
-
-	u, paths, done, busyErr := s.beginAssetDelete(nil)
-	if busyErr != nil {
-		return false, busyErr
-	}
-	defer done()
-
-	plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), rawCfgPath, canonCfgPath)
-	if err != nil {
-		return false, err
-	}
-	if expectedTarget != "" && (!sameFileOrPath(plan.configPath, expectedTarget) || (expectedFP != "" && polystrataModelDeleteFingerprint(plan) != expectedFP)) {
-		return false, deleteTargetChangedError()
-	}
-
+func buildPolystrataStagedTargets(plan polystrataModelDeletePlan) []stagedDeleteTarget {
 	var targets []stagedDeleteTarget
 	if !slices.ContainsFunc(plan.dirs, func(d string) bool { return pathWithinDirSameFS(d, plan.configPath) }) {
 		targets = append(targets, stagedDeleteTarget{orig: plan.configPath})
@@ -314,15 +353,10 @@ func (s *Service) runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expe
 	for _, file := range plan.files {
 		targets = append(targets, stagedDeleteTarget{orig: file})
 	}
+	return targets
+}
 
-	staged, stageErr := stagePolystrataDeleteTargets(targets)
-	if stageErr != nil {
-		if os.IsNotExist(stageErr) {
-			return false, Err("not_found")
-		}
-		return false, Err("internal_error")
-	}
-
+func removeStagedPolystrataTargets(staged []stagedDeleteTarget, plan polystrataModelDeletePlan) ([]string, []string, error) {
 	var removeErr error
 	var pruneDirs, removedOrigs []string
 	for _, entry := range staged {
@@ -345,6 +379,42 @@ func (s *Service) runDeleteManagedPolystrataModel(rawCfgPath, canonCfgPath, expe
 			pruneDirs = append(pruneDirs, filepath.Dir(entry.orig))
 		}
 	}
+	return pruneDirs, removedOrigs, removeErr
+}
+
+func (s *Service) deleteManagedPolystrataModel(input polystrataModelDeleteInput, expectedTarget, expectedFP string) *ApiError {
+	mutated, err := s.runDeleteManagedPolystrataModel(input, expectedTarget, expectedFP)
+	if mutated || err == nil {
+		_ = s.RefreshAssets()
+	}
+	return err
+}
+
+func (s *Service) runDeleteManagedPolystrataModel(input polystrataModelDeleteInput, expectedTarget, expectedFP string) (bool, *ApiError) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	u, paths, done, busyErr := s.beginAssetDelete(nil)
+	if busyErr != nil {
+		return false, busyErr
+	}
+	defer done()
+
+	plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), input)
+	if err != nil {
+		return false, err
+	}
+	if expectedTarget != "" && (!sameFileOrPath(plan.configPath, expectedTarget) || (expectedFP != "" && polystrataModelDeleteFingerprint(plan) != expectedFP)) {
+		return false, deleteTargetChangedError()
+	}
+	staged, stageErr := stagePolystrataDeleteTargets(buildPolystrataStagedTargets(plan))
+	if stageErr != nil {
+		if os.IsNotExist(stageErr) {
+			return false, Err("not_found")
+		}
+		return false, Err("internal_error")
+	}
+	pruneDirs, removedOrigs, removeErr := removeStagedPolystrataTargets(staged, plan)
 	pruneEmptyPolystrataDataDirs(pruneDirs, plan.dataDirs, plan.protectedPaths, derivedResultsRoot(u, paths))
 
 	s.mu.Lock()

@@ -17,8 +17,9 @@ import (
 const maxBuildJSONBytes = 64 << 10
 
 var (
-	polystrataLegacyModelKeys = []string{"gguf", "gguf_path", "model_path", "weights_path", "model_dir", "pack_dir", "weights_dir"}
-	splitGGUFPattern          = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
+	polystrataLegacyModelFileKeys = []string{"gguf", "gguf_path", "model_path", "weights_path"}
+	polystrataLegacyModelDirKeys  = []string{"model_dir", "pack_dir", "weights_dir"}
+	splitGGUFPattern              = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})(\.gguf)$`)
 )
 
 func isSecondaryGGUFShard(name string) bool {
@@ -80,7 +81,7 @@ func (s polystrataDedupeScope) covers(canonPath string) bool {
 	if canonPath == "" || len(s.dataDirs) == 0 {
 		return false
 	}
-	if (isPolystrataMTPDir(filepath.Base(filepath.Dir(canonPath))) && strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-")) ||
+	if (strings.EqualFold(filepath.Base(filepath.Dir(canonPath)), "mtp") && strings.HasPrefix(strings.ToLower(filepath.Base(canonPath)), "mtp-")) ||
 		platforms.IsPolystrataAuxiliaryGGUF(canonPath) {
 		return true
 	}

@@ -5,6 +5,7 @@ import (
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/core/version"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +88,9 @@ func (ec *engineUpdateEvalContext) evaluateOne(name string, elig EngineEligibili
 	cand := ec.buildCandidate(name, familyID, family, elig)
 	ec.populateCatalogBaseline(&cand)
 	ec.applyRemoteRelease(&cand)
+	if slices.Contains(cand.info.MissingComponents, "tiktoken") {
+		cand.info.HasUpdate = true
+	}
 	cand.info.ReleaseVersion = cand.info.LatestVersion
 	cand.info.Action, cand.info.HintCommand = resolveEngineUpdateAction(cand.info, cand.entry, cand.hasEntry, ec.input.platform, ec.input.remoteNode)
 	return cand.info, true
@@ -182,6 +186,25 @@ func (ec *engineUpdateEvalContext) populatePolystrataBaseline(cand *engineEvalCa
 	}
 }
 
+func (ec *engineUpdateEvalContext) populateMLXLMBaseline(cand *engineEvalCandidate, info *EngineUpdateInfo) {
+	if !cand.hasEntry {
+		return
+	}
+	var vlmVer string
+	if ec.input.remoteNode {
+		vlmVer = EngineMLXVLMVersion(cand.entry.engine)
+	} else {
+		vlmVer = DetectLocalEngineMLXVLMVersion(cand.entry.publicEngine())
+	}
+	if !engines.MLXVLMVersionSatisfied(vlmVer) {
+		info.MissingComponents = append(info.MissingComponents, "mlx-vlm")
+	}
+	if !ec.input.remoteNode && isVenvUpgradeReady(cand.entry, cand.hasEntry, false) && localMLXEntryMissingTiktoken(cand.entry) {
+		info.MissingComponents = append(info.MissingComponents, "tiktoken")
+		info.HasUpdate = true
+	}
+}
+
 func (ec *engineUpdateEvalContext) populateFamilySpecificBaseline(cand *engineEvalCandidate, info *EngineUpdateInfo) {
 	platform := ec.input.platform
 	switch cand.familyID {
@@ -192,17 +215,7 @@ func (ec *engineUpdateEvalContext) populateFamilySpecificBaseline(cand *engineEv
 	case "polystrata":
 		ec.populatePolystrataBaseline(cand, info, platform)
 	case "mlx-lm":
-		if cand.hasEntry {
-			var vlmVer string
-			if ec.input.remoteNode {
-				vlmVer = EngineMLXVLMVersion(cand.entry.engine)
-			} else {
-				vlmVer = DetectLocalEngineMLXVLMVersion(cand.entry.publicEngine())
-			}
-			if !engines.MLXVLMVersionSatisfied(vlmVer) {
-				info.MissingComponents = []string{"mlx-vlm"}
-			}
-		}
+		ec.populateMLXLMBaseline(cand, info)
 	case "vllm", "omlx":
 		if info.HasUpdate && (platform != "darwin/arm64" || cand.pyMinor == "12") {
 			info.WheelURLs = catalogManagedWheelURLs(cand.family, info.ReleaseID, platform)

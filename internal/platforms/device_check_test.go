@@ -207,6 +207,14 @@ func TestDeviceRecommendModesAndNVIDIAParser(t *testing.T) {
 	if recNC["status"] != "blocked" || recNC["reason"] != "chat_template_unavailable" {
 		t.Fatalf("expected chat_template_unavailable: %+v", recNC)
 	}
+	incA := map[string]any{"path": "/m/a-00001-of-00002.gguf", "status": "unavailable", "reason": "split_gguf_incomplete"}
+	corruptB := map[string]any{"path": "/m/bad.gguf", "status": "unavailable", "reason": "invalid_or_unreadable_gguf"}
+	if recInc := Recommend(darwinM5Pro64G(), []map[string]any{incA}, false); recInc["status"] != "blocked" || recInc["reason"] != "split_gguf_incomplete" {
+		t.Fatalf("expected split_gguf_incomplete for homogeneous unavailable models: %+v", recInc)
+	}
+	if recMix := Recommend(darwinM5Pro64G(), []map[string]any{incA, corruptB}, false); recMix["status"] != "blocked" || recMix["reason"] != "invalid_or_unreadable_gguf" {
+		t.Fatalf("expected invalid_or_unreadable_gguf for mixed unavailable models: %+v", recMix)
+	}
 	lowDiskHW := darwinM5Pro64G()
 	lowDiskHW["disk_free_bytes"] = GIB
 	recDisk := Recommend(lowDiskHW, []map[string]any{model}, false)

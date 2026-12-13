@@ -5,6 +5,7 @@ import (
 	"inferyard/internal/platforms"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -14,11 +15,39 @@ type modelSymlinkRef struct {
 	targetPath string
 }
 
+func pathWithinAnyAllowedRoot(target string, allowedRoots []string) bool {
+	return slices.ContainsFunc(allowedRoots, func(root string) bool {
+		return pathWithinDirSameFS(root, target)
+	})
+}
+
+func resolveAllowedSplitShard(shardPath string, allowedRoots []string) (assetFileSize, bool) {
+	linfo, err := os.Lstat(shardPath)
+	if err != nil {
+		return assetFileSize{}, false
+	}
+	if linfo.Mode().IsRegular() {
+		return assetFileSize{path: cleanOrCanonical(shardPath), size: linfo.Size()}, true
+	}
+	if linfo.Mode()&os.ModeSymlink == 0 {
+		return assetFileSize{}, false
+	}
+	target, err := canonical(shardPath)
+	if err != nil || !pathWithinAnyAllowedRoot(target, allowedRoots) {
+		return assetFileSize{}, false
+	}
+	info, err := os.Stat(target)
+	if err != nil || !info.Mode().IsRegular() {
+		return assetFileSize{}, false
+	}
+	return assetFileSize{path: target, size: info.Size()}, true
+}
+
 // expandSplitGGUFShardsFollowSymlinks expands a split GGUF primary/secondary
 // shard path into all existing shard files in the same directory, resolving
-// symlinks to their canonical target paths so storage accounting deduplicates
-// symlink-shared shards across models.
-func expandSplitGGUFShardsFollowSymlinks(modelPath string) []assetFileSize {
+// symlinks to their canonical target paths only when targets stay within the
+// controlled model-root / HF-cache boundary.
+func expandSplitGGUFShardsFollowSymlinks(modelPath string, modelRoots []string) []assetFileSize {
 	m := splitGGUFPattern.FindStringSubmatch(filepath.Base(modelPath))
 	if m == nil {
 		return nil
@@ -29,14 +58,13 @@ func expandSplitGGUFShardsFollowSymlinks(modelPath string) []assetFileSize {
 		return nil
 	}
 	dir := filepath.Dir(modelPath)
+	allowedRoots := platforms.AllowedModelFileRoots(dir, modelRoots)
 	shards := make([]assetFileSize, 0, total)
 	for i := 1; i <= total; i++ {
 		shardPath := filepath.Join(dir, fmt.Sprintf("%s-%05d-of-%05d%s", m[1], i, total, m[4]))
-		info, err := os.Stat(shardPath)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
+		if sh, ok := resolveAllowedSplitShard(shardPath, allowedRoots); ok {
+			shards = append(shards, sh)
 		}
-		shards = append(shards, assetFileSize{path: cleanOrCanonical(shardPath), size: info.Size()})
 	}
 	return shards
 }
@@ -119,4 +147,52 @@ func isTargetReferencedByOtherModelSymlink(canonAsset, canonTarget string, targe
 		}
 	}
 	return false
+}
+
+func recordProtectedModelFile(prot *protectedPolystrataRefs, seen map[string]bool, p string) {
+	if p == "" || seen[p] {
+		return
+	}
+	seen[p] = true
+	prot.files = append(prot.files, p)
+	if info, err := os.Lstat(p); err == nil {
+		prot.fileInfos = append(prot.fileInfos, info)
+	}
+}
+
+func addNonStrataProtectedModelEntry(prot *protectedPolystrataRefs, seenFiles, seenDirs map[string]bool, m ModelAsset, shardRoots []string) {
+	if m.Format == "strata_pack" || strings.TrimSpace(m.Path) == "" {
+		return
+	}
+	canonPath := cleanOrCanonical(m.Path)
+	if m.Format == "gguf" {
+		recordProtectedModelFile(prot, seenFiles, canonPath)
+		for _, sh := range expandSplitGGUFShardsFollowSymlinks(m.Path, shardRoots) {
+			recordProtectedModelFile(prot, seenFiles, sh.path)
+		}
+		return
+	}
+	if info, err := os.Lstat(canonPath); err == nil && info.IsDir() {
+		if !seenDirs[canonPath] {
+			seenDirs[canonPath] = true
+			prot.dirs = append(prot.dirs, canonPath)
+		}
+		return
+	}
+	recordProtectedModelFile(prot, seenFiles, canonPath)
+}
+
+func addNonStrataProtectedRefs(prot *protectedPolystrataRefs, models []ModelAsset, modelRoots, dataDirs []string) {
+	seenFiles := make(map[string]bool, len(prot.files))
+	for _, f := range prot.files {
+		seenFiles[f] = true
+	}
+	seenDirs := make(map[string]bool, len(prot.dirs))
+	for _, d := range prot.dirs {
+		seenDirs[d] = true
+	}
+	shardRoots := uniqueCleanPaths(append(slices.Clone(modelRoots), dataDirs...))
+	for _, m := range models {
+		addNonStrataProtectedModelEntry(prot, seenFiles, seenDirs, m, shardRoots)
+	}
 }

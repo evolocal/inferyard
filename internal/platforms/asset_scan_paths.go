@@ -179,6 +179,28 @@ func allowedRootsForDir(currentDir, rootReal string, hubRoots []string) []string
 	return dedupeStrings(allowed)
 }
 
+// AllowedModelFileRoots returns canonical roots allowed as symlink targets for
+// model files in modelDir, matching the controlled-file scanner boundary.
+func AllowedModelFileRoots(modelDir string, roots []string) []string {
+	allowed := make([]string, 0, len(roots)+4)
+	for _, r := range roots {
+		if resolved, err := evidence.ResolvePathStrict(r); err == nil && isDirFollow(resolved) {
+			allowed = append(allowed, resolved)
+		}
+	}
+	hubRoots := hfHubCacheRoots()
+	dirReal := strings.TrimSpace(modelDir)
+	if dirReal != "" {
+		if resolved, err := evidence.ResolvePathStrict(dirReal); err == nil {
+			dirReal = resolved
+		}
+		allowed = append(allowed, allowedRootsForDir(dirReal, dirReal, hubRoots)...)
+	} else {
+		allowed = append(allowed, hubRoots...)
+	}
+	return dedupeStrings(allowed)
+}
+
 func resolveControlledFile(entryPath string, allowedRoots []string) (string, bool) {
 	lstat, err := os.Lstat(entryPath)
 	if err != nil {

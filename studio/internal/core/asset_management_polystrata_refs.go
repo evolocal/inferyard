@@ -219,7 +219,9 @@ func resolvePolystrataConfigRefsWithBases(args []string, rawMap map[string]any, 
 			continue
 		}
 		if isDir {
-			appendUniqueSamePath(&dirs, expandPolystrataAssetDir(canonPath))
+			if ref.allowDir {
+				appendUniqueSamePath(&dirs, expandPolystrataAssetDir(canonPath))
+			}
 			continue
 		}
 		if refFiles, ok := expandPolystrataRefFiles(ref, canonPath, false); ok {
@@ -307,7 +309,7 @@ func winningRefBase(ref polystrataAssetRef, bases []string) []string {
 		return nil
 	}
 	for _, b := range bases {
-		if _, _, ok := resolvePolystrataAssetRef(ref.raw, []string{b}); ok {
+		if _, isDir, ok := resolvePolystrataAssetRef(ref.raw, []string{b}); ok && (!isDir || ref.allowDir) {
 			return []string{b}
 		}
 	}

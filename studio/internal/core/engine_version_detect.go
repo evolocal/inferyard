@@ -441,6 +441,14 @@ func readLocalMLXVLMVersion(entry registryEntry) string {
 	return DetectLocalEngineMLXVLMVersion(EngineAsset{Path: entry.path})
 }
 
+func localMLXEntryMissingTiktoken(entry registryEntry) bool {
+	venvRoot := cmp.Or(
+		venvRootFromEntry(entry),
+		engines.VenvRootFromExecutable(entry.installation),
+	)
+	return venvRoot != "" && !engines.HasVenvPackage(venvRoot, "tiktoken")
+}
+
 // DetectLocalEngineMLXVLMVersion returns the installed mlx-vlm version for a
 // local mlx-lm engine, checking EngineAsset.MLXVLMVersion first and falling
 // back to local venv inspection at entry.Path. Never call for remote engines.

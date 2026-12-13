@@ -76,7 +76,7 @@ func hasStrataDataAuxiliarySegment(parts []string) bool {
 func IsPolystrataAuxiliaryGGUF(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	parentBase := strings.ToLower(filepath.Base(filepath.Dir(path)))
-	if isPolystrataMTPDirName(parentBase) && strings.HasPrefix(base, "mtp-") {
+	if parentBase == "mtp" && strings.HasPrefix(base, "mtp-") {
 		return true
 	}
 	rawParts := strings.Split(filepath.ToSlash(path), "/")

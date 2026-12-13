@@ -8,23 +8,37 @@ var recommendationLimitations = []string{
 	"accelerator_execution_requires_verified_backend_and_service_binding",
 }
 
-// Recommend selects an explicit local execution mode for discovered GGUF models, matching device_preflight.py:recommend.
-func Recommend(hardware map[string]any, models []map[string]any, modelLoaded bool) map[string]any {
-	var availPtr *int64
+type recommendHardwareState struct {
+	availPtr *int64
+	metal    map[string]any
+	gpus     []map[string]any
+	threads  int64
+}
+
+func detectRecommendHardwareState(hardware map[string]any) recommendHardwareState {
+	var st recommendHardwareState
 	if a, ok := validBytes(hardware["memory_available_bytes"]); ok {
-		availPtr = &a
+		st.availPtr = &a
 	}
 	devices := asMapSlice(asMap(hardware["gpu"])["devices"])
-	var metal map[string]any
 	if asString(hardware["platform"]) == "Darwin" && hardware["apple_silicon"] == true {
 		for _, d := range devices {
 			if d["metal_supported"] == true {
-				metal = d
+				st.metal = d
 				break
 			}
 		}
 	}
+	st.gpus = filterRecommendGPUs(devices)
+	logicalCPUs := asInt64Default(hardware["logical_cpus"], 0)
+	if logicalCPUs <= 0 {
+		logicalCPUs = 2
+	}
+	st.threads = min(int64(8), max(int64(1), logicalCPUs/2))
+	return st
+}
 
+func filterRecommendGPUs(devices []map[string]any) []map[string]any {
 	gpus := []map[string]any{}
 	for _, g := range devices {
 		v := g["vendor"]
@@ -45,97 +59,94 @@ func Recommend(hardware map[string]any, models []map[string]any, modelLoaded boo
 	sort.SliceStable(gpus, func(i, j int) bool {
 		return asInt64Default(gpus[i]["memory_free_bytes"], 0) > asInt64Default(gpus[j]["memory_free_bytes"], 0)
 	})
+	return gpus
+}
 
-	logicalCPUs := asInt64Default(hardware["logical_cpus"], 0)
-	if logicalCPUs <= 0 {
-		logicalCPUs = 2
+func selectRecommendGPU(gpus []map[string]any, gpuEstimate int64, modelLoaded bool) map[string]any {
+	freeNeed := gpuEstimate
+	if modelLoaded {
+		freeNeed = GIB / 2
 	}
-	threads := min(int64(8), max(int64(1), logicalCPUs/2))
-
-	candidates := []map[string]any{}
-	for _, model := range models {
-		if asString(model["status"]) != "available" || model["chat_template_available"] == false {
-			continue
+	for _, g := range gpus {
+		if asInt64Default(g["memory_total_bytes"], 0) >= gpuEstimate &&
+			asInt64Default(g["memory_free_bytes"], 0) >= freeNeed {
+			return g
 		}
-		size := asInt64Default(model["size_bytes"], 0)
-		gpuEstimate := int64(float64(size)*1.2) + GPUReserve
-		startup := size + GIB
-		var availVal int64
-		if availPtr != nil {
-			availVal = *availPtr
-		}
-		reserve := max(GIB, min(8*GIB, availVal-startup-GIB/2))
-		needed := startup + reserve
-		if modelLoaded {
-			needed = reserve
-		}
-		hostFits := availPtr != nil && *availPtr >= needed
-
-		var gpu map[string]any
-		freeNeed := gpuEstimate
-		if modelLoaded {
-			freeNeed = GIB / 2
-		}
-		for _, g := range gpus {
-			if asInt64Default(g["memory_total_bytes"], 0) >= gpuEstimate &&
-				asInt64Default(g["memory_free_bytes"], 0) >= freeNeed {
-				gpu = g
-				break
-			}
-		}
-
-		mode := "blocked"
-		switch {
-		case metal != nil && hostFits:
-			mode = "metal"
-		case gpu != nil && hostFits:
-			mode = "cuda"
-		case hostFits:
-			mode = "cpu"
-		}
-		modeReason := "insufficient_host_memory"
-		switch mode {
-		case "metal":
-			modeReason = "unified_memory_fit_estimate"
-		case "cuda":
-			modeReason = "gpu_and_memory_fit_estimate"
-		case "cpu":
-			modeReason = "host_memory_fit_estimate"
-		default:
-			if availPtr == nil {
-				modeReason = "host_memory_unavailable"
-			}
-		}
-
-		var gpuIdx, gpuName, estGPUMem any
-		if mode == "cuda" {
-			gpuIdx = gpu["index"]
-			gpuName = gpu["name"]
-		} else if mode == "metal" {
-			gpuName = metal["name"]
-		}
-		if mode != "metal" {
-			estGPUMem = gpuEstimate
-		}
-		ctxLen := asInt64Default(model["context_length"], 0)
-		if ctxLen <= 0 {
-			ctxLen = 4096
-		}
-		candidates = append(candidates, map[string]any{
-			"model_path":                 model["path"],
-			"model_name":                 model["name"],
-			"mode":                       mode,
-			"gpu_index":                  gpuIdx,
-			"gpu_name":                   gpuName,
-			"estimated_gpu_memory_bytes": estGPUMem,
-			"min_available_memory_bytes": reserve,
-			"min_disk_bytes":             5 * GIB,
-			"context_size":               min(int64(8192), ctxLen),
-			"threads":                    threads,
-			"reason":                     modeReason,
-		})
 	}
+	return nil
+}
 
+func recommendCandidateMode(hw recommendHardwareState, gpu map[string]any, hostFits bool) (string, string) {
+	mode := "blocked"
+	switch {
+	case hw.metal != nil && hostFits:
+		mode = "metal"
+	case gpu != nil && hostFits:
+		mode = "cuda"
+	case hostFits:
+		mode = "cpu"
+	}
+	switch mode {
+	case "metal":
+		return mode, "unified_memory_fit_estimate"
+	case "cuda":
+		return mode, "gpu_and_memory_fit_estimate"
+	case "cpu":
+		return mode, "host_memory_fit_estimate"
+	default:
+		if hw.availPtr == nil {
+			return mode, "host_memory_unavailable"
+		}
+		return mode, "insufficient_host_memory"
+	}
+}
+
+func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, modelLoaded bool) map[string]any {
+	size := asInt64Default(model["size_bytes"], 0)
+	gpuEstimate := int64(float64(size)*1.2) + GPUReserve
+	startup := size + GIB
+	var availVal int64
+	if hw.availPtr != nil {
+		availVal = *hw.availPtr
+	}
+	reserve := max(GIB, min(8*GIB, availVal-startup-GIB/2))
+	needed := startup + reserve
+	if modelLoaded {
+		needed = reserve
+	}
+	hostFits := hw.availPtr != nil && *hw.availPtr >= needed
+	gpu := selectRecommendGPU(hw.gpus, gpuEstimate, modelLoaded)
+	mode, modeReason := recommendCandidateMode(hw, gpu, hostFits)
+
+	var gpuIdx, gpuName, estGPUMem any
+	if mode == "cuda" {
+		gpuIdx, gpuName = gpu["index"], gpu["name"]
+	} else if mode == "metal" {
+		gpuName = hw.metal["name"]
+	}
+	if mode != "metal" {
+		estGPUMem = gpuEstimate
+	}
+	ctxLen := asInt64Default(model["context_length"], 0)
+	if ctxLen <= 0 {
+		ctxLen = 4096
+	}
+	return map[string]any{
+		"model_path":                 model["path"],
+		"model_name":                 model["name"],
+		"mode":                       mode,
+		"gpu_index":                  gpuIdx,
+		"gpu_name":                   gpuName,
+		"estimated_gpu_memory_bytes": estGPUMem,
+		"min_available_memory_bytes": reserve,
+		"min_disk_bytes":             5 * GIB,
+		"context_size":               min(int64(8192), ctxLen),
+		"threads":                    hw.threads,
+		"reason":                     modeReason,
+	}
+}
+
+func sortRecommendCandidates(candidates []map[string]any) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		mi, mj := asString(candidates[i]["mode"]), asString(candidates[j]["mode"])
 		accelI := mi != "cuda" && mi != "metal"
@@ -149,6 +160,75 @@ func Recommend(hardware map[string]any, models []map[string]any, modelLoaded boo
 		}
 		return asString(candidates[i]["model_path"]) < asString(candidates[j]["model_path"])
 	})
+}
+
+func unavailableModelsReason(models []map[string]any) string {
+	shared := ""
+	for _, m := range models {
+		r := asString(m["reason"])
+		if r == "" {
+			return "invalid_or_unreadable_gguf"
+		}
+		if shared == "" {
+			shared = r
+		} else if shared != r {
+			return "invalid_or_unreadable_gguf"
+		}
+	}
+	if shared == "" {
+		return "invalid_or_unreadable_gguf"
+	}
+	return shared
+}
+
+func hasAnyAvailableModel(models []map[string]any) bool {
+	for _, m := range models {
+		if asString(m["status"]) == "available" {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveRecommendDecision(
+	hardware map[string]any, models, candidates []map[string]any, availPtr *int64, selected map[string]any,
+) (map[string]any, any) {
+	var reason any
+	switch {
+	case len(models) == 0:
+		reason = "no_local_model"
+	case !hasAnyAvailableModel(models):
+		reason = unavailableModelsReason(models)
+	case len(candidates) == 0:
+		reason = "chat_template_unavailable"
+	case availPtr == nil:
+		reason = "host_memory_unavailable"
+	case selected == nil:
+		reason = "insufficient_host_memory"
+	}
+	if len(candidates) > 0 {
+		diskFree, hasDisk := validBytes(hardware["disk_free_bytes"])
+		if !hasDisk {
+			return nil, "output_disk_unavailable"
+		}
+		if diskFree < 5*GIB {
+			return nil, "insufficient_output_disk"
+		}
+	}
+	return selected, reason
+}
+
+// Recommend selects an explicit local execution mode for discovered GGUF models, matching device_preflight.py:recommend.
+func Recommend(hardware map[string]any, models []map[string]any, modelLoaded bool) map[string]any {
+	hw := detectRecommendHardwareState(hardware)
+	candidates := []map[string]any{}
+	for _, model := range models {
+		if asString(model["status"]) != "available" || model["chat_template_available"] == false {
+			continue
+		}
+		candidates = append(candidates, buildRecommendCandidate(model, hw, modelLoaded))
+	}
+	sortRecommendCandidates(candidates)
 
 	var selected map[string]any
 	for _, c := range candidates {
@@ -157,38 +237,7 @@ func Recommend(hardware map[string]any, models []map[string]any, modelLoaded boo
 			break
 		}
 	}
-
-	hasAvailableModel := false
-	for _, m := range models {
-		if asString(m["status"]) == "available" {
-			hasAvailableModel = true
-			break
-		}
-	}
-	var reason any
-	switch {
-	case len(models) == 0:
-		reason = "no_local_model"
-	case !hasAvailableModel:
-		reason = "invalid_or_unreadable_gguf"
-	case len(candidates) == 0:
-		reason = "chat_template_unavailable"
-	case availPtr == nil:
-		reason = "host_memory_unavailable"
-	case selected == nil:
-		reason = "insufficient_host_memory"
-	}
-
-	if len(candidates) > 0 {
-		diskFree, hasDisk := validBytes(hardware["disk_free_bytes"])
-		if !hasDisk {
-			reason = "output_disk_unavailable"
-			selected = nil
-		} else if diskFree < 5*GIB {
-			reason = "insufficient_output_disk"
-			selected = nil
-		}
-	}
+	selected, reason := resolveRecommendDecision(hardware, models, candidates, hw.availPtr, selected)
 
 	status := "blocked"
 	var selectedAny any

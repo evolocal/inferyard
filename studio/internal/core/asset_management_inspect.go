@@ -218,24 +218,25 @@ func isStandardModelProtectedByPolystrata(canonAsset, canonTarget string, target
 func resolveModelDeleteTargetProtected(
 	modelPath, format string, modelRoots, protectedDataDirs []string, prot protectedPolystrataRefs, symlinkRefs []modelSymlinkRef,
 ) (string, bool) {
-	target, targetIsDir := modelPath, format == "directory"
+	target, targetIsDir, targetExists := modelPath, format == "directory", false
 	if info, err := os.Lstat(modelPath); err == nil {
-		targetIsDir = info.IsDir()
+		targetIsDir, targetExists = info.IsDir(), true
 		if matchedRoot, ok := strictlyInsideAnyRoot(modelPath, modelRoots); ok {
 			target = resolveStandardModelDeleteTarget(modelPath, matchedRoot, targetIsDir, protectedDataDirs)
 		}
 		if tInfo, tErr := os.Lstat(target); tErr == nil {
-			targetIsDir = tInfo.IsDir()
+			targetIsDir, targetExists = tInfo.IsDir(), true
 		}
 	}
 	protected := isStandardModelProtectedByPolystrata(modelPath, target, targetIsDir, protectedDataDirs, prot) ||
-		isTargetReferencedByOtherModelSymlink(modelPath, target, targetIsDir, symlinkRefs)
+		isTargetReferencedByOtherModelSymlink(modelPath, target, targetIsDir, symlinkRefs) ||
+		(targetExists && verifyAssetTreeSafe(target, targetIsDir) != nil)
 	return target, protected
 }
 
-func addStandardRegistryModelBytes(entry registryEntry, countedFiles map[string]bool) int64 {
+func addStandardRegistryModelBytes(entry registryEntry, countedFiles map[string]bool, modelRoots []string) int64 {
 	if entry.path != "" && entry.model.Format == "gguf" {
-		if shards := expandSplitGGUFShardsFollowSymlinks(entry.path); len(shards) > 0 {
+		if shards := expandSplitGGUFShardsFollowSymlinks(entry.path, modelRoots); len(shards) > 0 {
 			var sum int64
 			for _, sh := range shards {
 				if !countedFiles[sh.path] {
@@ -276,12 +277,12 @@ func addStrataPackRegistryModelBytes(entry registryEntry, countedFiles map[strin
 	return sum
 }
 
-func sumRegistryModelBytes(models []registryEntry) int64 {
+func sumRegistryModelBytes(models []registryEntry, modelRoots []string) int64 {
 	var total int64
 	countedFiles := map[string]bool{}
 	for _, entry := range models {
 		if entry.model.Format != "strata_pack" {
-			total += addStandardRegistryModelBytes(entry, countedFiles)
+			total += addStandardRegistryModelBytes(entry, countedFiles, modelRoots)
 		}
 	}
 	for _, entry := range models {
@@ -321,7 +322,7 @@ func scannedModelsDiskFreeBytes(scanned *inferyard.AssetScan, primaryModels *str
 }
 
 func registryStorageMetrics(u UserSettings, paths *BoundPaths, modelRoots []string, models []registryEntry, scanned *inferyard.AssetScan) (int64, *int64) {
-	total := sumRegistryModelBytes(models)
+	total := sumRegistryModelBytes(models, modelRoots)
 	if total == 0 && scanned != nil && scanned.TotalModelBytes != nil {
 		total = *scanned.TotalModelBytes
 	}
@@ -399,7 +400,9 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			return AssetDeleteInfo{}, errAssetNotDeletable()
 		}
 		if m.Format == "strata_pack" {
-			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), s.findAssetRawPath("model", name, m.Path), m.Path)
+			plan, err := planPolystrataModelDelete(u, paths, workspaceEnginesRoot(u, paths), polystrataModelDeleteInput{
+				rawCfgPath: s.findAssetRawPath("model", name, m.Path), canonCfgPath: m.Path, models: reg.Models,
+			})
 			if err != nil {
 				return AssetDeleteInfo{}, err
 			}
@@ -419,6 +422,9 @@ func (s *Service) inspectDeleteModelAsset(u UserSettings, paths *BoundPaths, reg
 			collectModelSymlinkRefs(activeModelRoots(u, paths)))
 		if protected {
 			return AssetDeleteInfo{}, errAssetNotDeletable()
+		}
+		if splitInfo, ok := inspectSplitGGUFModelDelete(u, paths, name, target); ok {
+			return splitInfo, nil
 		}
 		fp, computedSize := standardAssetDeleteSummary("model", target)
 		sizePtr := clone(m.SizeBytes)
