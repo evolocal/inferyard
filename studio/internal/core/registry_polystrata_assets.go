@@ -1,9 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,16 +17,9 @@ import (
 	"strings"
 )
 
-const (
-	polystrataPinnedSampleBytes  = int64(9150)
-	polystrataPinnedSampleSHA256 = "27c7f41b753d89d170cd2d1ed7af449e3cf1e8794c6ca6bb937a6ec3734540e5"
-)
+const polystrataBenchSampleMaxBytes = 64 << 10
 
-var polystrataKnownSampleRelPaths = []string{
-	"bench/results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
-	"docs/bench-results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
-	"terminal/bench/results/2026-10-09-community-gfx1151-ud-iq4xs-0.1.41/raw/events.jsonl",
-}
+var polystrataBenchSamplePrefixes = []string{"docs/bench-results/", "bench/results/", "terminal/bench/results/"}
 
 func expandPolystrataAssetDir(canonDir string) string {
 	if !strings.EqualFold(filepath.Base(canonDir), "rt") {
@@ -355,25 +348,61 @@ func collectNonSymlinkDirFiles(root string, maxDepth int) []assetFileSize {
 	return files
 }
 
-func isKnownPolystrataArchiveSample(archiveSHA, canonRoot, fullPath string, d fs.DirEntry) bool {
-	if archiveSHA == "" || !d.Type().IsRegular() {
+func isPolystrataBenchManifestSample(raw []byte) bool {
+	var parsed any
+	if len(raw) == 0 || len(raw) > polystrataBenchSampleMaxBytes || json.Unmarshal(raw, &parsed) != nil {
 		return false
 	}
-	rel, err := filepath.Rel(canonRoot, fullPath)
-	if err != nil || !slices.Contains(polystrataKnownSampleRelPaths, filepath.ToSlash(rel)) {
+	if _, ok := parsed.([]any); ok {
+		return true
+	}
+	obj, ok := parsed.(map[string]any)
+	return ok && len(obj) > 0 && !slices.ContainsFunc([]string{"schema_version", "run_id", "benchmark_id", "bundle_id", "evidence_layout_version", "sealed"}, func(k string) bool { _, has := obj[k]; return has })
+}
+
+func isPolystrataBenchEventsSample(raw []byte, truncated bool) bool {
+	if truncated {
+		idx := bytes.LastIndexByte(raw, '\n')
+		if idx < 0 {
+			return false
+		}
+		raw = raw[:idx]
+	}
+	seen := 0
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		if line = bytes.TrimSpace(line); len(line) == 0 {
+			continue
+		}
+		var obj map[string]any
+		if json.Unmarshal(line, &obj) != nil || obj == nil || slices.ContainsFunc([]string{"event_type", "schema_version", "run_id"}, func(k string) bool { _, has := obj[k]; return has }) {
+			return false
+		}
+		seen++
+	}
+	return seen > 0
+}
+
+func isPolystrataBundledBenchSample(archiveSHA, canonRoot, fullPath string, d fs.DirEntry) bool {
+	name := d.Name()
+	if archiveSHA == "" || !d.Type().IsRegular() || (name != "events.jsonl" && name != "manifest.json") {
 		return false
 	}
-	if info, err := d.Info(); err != nil || info.Size() != polystrataPinnedSampleBytes {
+	if rel, err := filepath.Rel(canonRoot, fullPath); err != nil || !slices.ContainsFunc(polystrataBenchSamplePrefixes, func(p string) bool { return strings.HasPrefix(filepath.ToSlash(rel), p) }) {
 		return false
 	}
 	f, err := os.Open(fullPath)
 	if err != nil {
 		return false
 	}
-	h := sha256.New()
-	n, copyErr := io.Copy(h, io.LimitReader(f, polystrataPinnedSampleBytes+1))
-	_ = f.Close()
-	return copyErr == nil && n == polystrataPinnedSampleBytes && hex.EncodeToString(h.Sum(nil)) == polystrataPinnedSampleSHA256
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, polystrataBenchSampleMaxBytes+1))
+	if err != nil {
+		return false
+	}
+	if name == "manifest.json" {
+		return isPolystrataBenchManifestSample(raw)
+	}
+	return isPolystrataBenchEventsSample(raw, len(raw) > polystrataBenchSampleMaxBytes)
 }
 
 func isAllowedPolystrataVenvSymlink(canonInstallDir, linkPath string, resultsRoot *string) bool {
@@ -424,7 +453,7 @@ func verifyPolystrataRuntimeTreeSafe(canonInstallDir string, resultsRoot *string
 			return walkErr
 		}
 		if !d.IsDir() && isSealedEvidenceMarker(d.Name()) {
-			if d.Type()&os.ModeSymlink == 0 && isKnownPolystrataArchiveSample(archiveSHA, canonRoot, path, d) {
+			if d.Type()&os.ModeSymlink == 0 && isPolystrataBundledBenchSample(archiveSHA, canonRoot, path, d) {
 				return nil
 			}
 			return errUnsafeAssetTree

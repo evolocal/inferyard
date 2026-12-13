@@ -145,6 +145,22 @@ func dedupExistingFiles(prechecked, candidates []string, returnAbs bool) []strin
 	return out
 }
 
+func miseShimsDirs() []string {
+	if dataDir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dataDir != "" {
+		return []string{filepath.Join(dataDir, "shims")}
+	}
+	var dirs []string
+	if runtime.GOOS == "windows" {
+		if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+			dirs = append(dirs, filepath.Join(localAppData, "mise", "shims"))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+	}
+	return dirs
+}
+
 func uvCandidatePaths(toolsDir string) []string {
 	var cands []string
 	if p, err := installLookPath(uvBinaryName()); err == nil {
@@ -153,10 +169,13 @@ func uvCandidatePaths(toolsDir string) []string {
 	if strings.TrimSpace(toolsDir) != "" {
 		cands = append(cands, filepath.Join(toolsDir, uvBinaryName()))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cands = append(cands, filepath.Join(home, ".local", "bin", uvBinaryName()), filepath.Join(home, ".cargo", "bin", uvBinaryName()))
 	}
 	for _, dir := range extraBinDirs() {
+		cands = append(cands, filepath.Join(dir, uvBinaryName()))
+	}
+	for _, dir := range miseShimsDirs() {
 		cands = append(cands, filepath.Join(dir, uvBinaryName()))
 	}
 	return dedupExistingFiles(nil, cands, false)

@@ -42,7 +42,39 @@ type ManagedVenvOptions struct {
 	Emitter        *ProgressEmitter
 }
 
-// FindUV locates a usable `uv` binary in INFERYARD_UV_DIR, user bin dirs, PATH, or INFERYARD_TOOLS_DIR.
+func miseUVCandidates(exe string) []string {
+	var dirs []string
+	if dataDir := strings.TrimSpace(os.Getenv("MISE_DATA_DIR")); dataDir != "" {
+		dirs = append(dirs, filepath.Join(dataDir, "shims"))
+	} else {
+		if runtime.GOOS == "windows" {
+			if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+				dirs = append(dirs, filepath.Join(localAppData, "mise", "shims"))
+			}
+		}
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			dirs = append(dirs, filepath.Join(home, ".local", "share", "mise", "shims"))
+		}
+	}
+	out := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		out = append(out, filepath.Join(dir, exe))
+	}
+	return out
+}
+
+func probeWorkingUV(cand string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, cand, "--version").Output()
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(strings.TrimSpace(string(out)))
+	return len(fields) >= 2 && (strings.EqualFold(fields[0], "uv") || strings.EqualFold(fields[0], "uv.exe"))
+}
+
+// FindUV locates a usable `uv` binary in INFERYARD_UV_DIR, user bin dirs, PATH, INFERYARD_TOOLS_DIR, or mise shims.
 func FindUV() string {
 	isWin := runtime.GOOS == "windows"
 	exe := "uv"
@@ -66,20 +98,30 @@ func FindUV() string {
 		cands = append(cands, filepath.Join(toolsDir, exe))
 	}
 	seen := map[string]bool{}
-	for _, cand := range cands {
+	check := func(cand string, verify bool) bool {
 		key := cand
 		if isWin {
 			key = strings.ToLower(cand)
 		}
 		if seen[key] {
-			continue
+			return false
 		}
 		seen[key] = true
 		info, err := os.Stat(cand)
 		if err != nil || !info.Mode().IsRegular() || (!isWin && info.Mode().Perm()&0o111 == 0) {
-			continue
+			return false
 		}
-		return cand
+		return !verify || probeWorkingUV(cand)
+	}
+	for _, cand := range cands {
+		if check(cand, false) {
+			return cand
+		}
+	}
+	for _, cand := range miseUVCandidates(exe) {
+		if check(cand, true) {
+			return cand
+		}
 	}
 	return ""
 }
