@@ -196,20 +196,20 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 		return
 	}
 	t := tokens(c)
-	ui.Column(c.Key("standalone-subrow-inner-" + m.Name)).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column(c.Key("standalone-subrow-inner-" + installedModelKey(m))).FillWidth().MinWidth(0).Children(func() {
 		switch sub.rowState {
 		case "preparing", "starting", "running", "stopping":
-			studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
 				if sub.endpoint != "" {
-					epEl := captionNum(c, sub.endpoint).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+					epEl := captionNum(c, sub.endpoint).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
-					outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
+					outlineIconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint")).Shrink(0).OnClick(func() { s.copyServiceEndpoint(c, sub.svc) })
 				}
 				if sub.webOK {
-					outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).OnClick(func() { s.openEngineWebUI(c, sub.webURL) })
+					outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.action.open_web_ui")).Shrink(0).OnClick(func() { s.openEngineWebUI(c, sub.webURL) })
 				}
 				if sub.logPath != "" {
-					outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(sub.logPath) })
+					outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).Shrink(0).OnClick(func() { s.openEngineCardLog(sub.logPath) })
 				}
 			})
 		case "failed":

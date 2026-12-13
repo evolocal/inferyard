@@ -250,9 +250,7 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 		}
 		trimmed := strings.TrimSpace(r.saveNameDraft)
 		confirmOverwrite := trimmed != "" && r.saveConfirmOverwrite && s.sweepPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trimmed)
-		collapseReveal(c, fmt.Sprintf("sweep-save-overwrite-%d", item.Index), confirmOverwrite, 0, func() {
-			compactNotice(c, stateWarning, trf(c, "sweep.preset.overwrite_prompt", "name", trimmed))
-		})
+		compactNoticeReveal(c, fmt.Sprintf("sweep-save-overwrite-%d", item.Index), confirmOverwrite, 0, stateWarning, trf(c, "sweep.preset.overwrite_prompt", "name", trimmed))
 		dialogActionsRow(c, func() {
 			outlineButton(c, tr(c, "common.cancel")).OnClick(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, "" })
 			btnLabel := tr(c, pick(confirmOverwrite, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))

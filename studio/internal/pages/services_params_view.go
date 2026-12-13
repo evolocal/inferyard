@@ -145,7 +145,6 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
 	t, st := tokens(c), &s.serviceParams
-	formatHint := tr(c, serviceParamsFormatKeyForFamily(s.serviceParamsEngineFamily(st.engine)))
 	cascade := ui.Column(c.Key("service-params-cascade")).FillWidth().
 		Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c))
@@ -159,58 +158,72 @@ func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []compo
 			return
 		}
 		if len(engineOpts) == 0 {
-			st.engine = ""
-			if !s.remoteView() && s.checks.Checking > 0 {
-				prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
-			} else if s.remoteView() || !s.engineVerifyPending {
-				noticeBanner(c, noticeBannerOptions{
-					Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine"),
-					Actions: func() {
-						sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).OnClick(func() {
-							st.open = false
-							s.navigateTo("engines", "")
-						})
-					},
-				})
-			}
+			s.renderServiceParamsNoEngine(c)
 			return
 		}
-		if !hasSelectOption(engineOpts, st.engine) {
-			st.engine = cmp.Or(s.defaultServiceEngineChoice(), engineOpts[0].Value)
-		}
-		prevEngine := st.engine
-		s.engineSelectField(c, "service-params-engine-select", tr(c, "common.engine"), formatHint, &st.engine, engineOpts)
-		if st.engine != prevEngine {
-			formatHint = tr(c, serviceParamsFormatKeyForFamily(s.serviceParamsEngineFamily(st.engine)))
-		}
-		if st.mode == serviceParamsModePreset {
-			keyValueRowWithIcon(c, tr(c, "common.model"), st.model, false, func() { renderBrandModelIcon(c, s.modelIconHint(st.model), 15) })
-			return
-		}
-		modelOpts := s.compatibleModelSelectOptions(st.engine)
-		if len(modelOpts) == 0 {
-			st.model = ""
-			noticeBanner(c, noticeBannerOptions{
-				Kind: stateWarning, Size: bannerCompact, Message: trf(c, "services.params.no_compat_models", "format", formatHint),
-				Actions: func() {
-					sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "common.action.open_models")).OnClick(func() {
-						st.open = false
-						s.navigateTo("models", "")
-					})
-				},
-			})
-			return
-		}
-		if !hasSelectOption(modelOpts, st.model) {
-			st.model = s.defaultServiceModelForEngine(st.engine)
-		}
-		countHint := pick(len(modelOpts) == 1, tr(c, "services.params.compat_models_one"), trf(c, "services.params.compat_models_many", "count", strconv.Itoa(len(modelOpts))))
-		modelMeta := ""
-		if m, ok := s.findModelAsset(st.model); ok {
-			modelMeta = formatModelCompactMeta(m)
-		}
-		s.modelSelectField(c, "service-params-model-select", tr(c, "common.model"), joinParts(appendNonEmpty([]string{countHint}, modelMeta)), &st.model, modelOpts)
+		s.renderServiceParamsEngineAndModel(c, engineOpts)
 	})
+}
+
+func (s *viewState) renderServiceParamsNoEngine(c *ui.Context) {
+	st := &s.serviceParams
+	st.engine = ""
+	if !s.remoteView() && s.checks.Checking > 0 {
+		prettyText(c, trf(c, "dashboard.candidate.verifying_engines", "count", s.checks.Checking)).TextColor(c.Theme().TextMuted)
+		return
+	}
+	if !s.remoteView() && s.engineVerifyPending {
+		return
+	}
+	noticeBanner(c, noticeBannerOptions{
+		Key: "service-params-no-engine", Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine"),
+		Actions: func() {
+			sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).OnClick(func() {
+				st.open = false
+				s.navigateTo("engines", "")
+			})
+		},
+	})
+}
+
+func (s *viewState) renderServiceParamsEngineAndModel(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
+	st := &s.serviceParams
+	if !hasSelectOption(engineOpts, st.engine) {
+		st.engine = cmp.Or(s.defaultServiceEngineChoice(), engineOpts[0].Value)
+	}
+	formatHint := tr(c, serviceParamsFormatKeyForFamily(s.serviceParamsEngineFamily(st.engine)))
+	prevEngine := st.engine
+	s.engineSelectField(c, "service-params-engine-select", tr(c, "common.engine"), formatHint, &st.engine, engineOpts)
+	if st.engine != prevEngine {
+		formatHint = tr(c, serviceParamsFormatKeyForFamily(s.serviceParamsEngineFamily(st.engine)))
+	}
+	if st.mode == serviceParamsModePreset {
+		keyValueRowWithIcon(c, tr(c, "common.model"), st.model, false, func() { renderBrandModelIcon(c, s.modelIconHint(st.model), 15) })
+		return
+	}
+	modelOpts := s.compatibleModelSelectOptions(st.engine)
+	if len(modelOpts) == 0 {
+		st.model = ""
+		noticeBanner(c, noticeBannerOptions{
+			Key: "service-params-no-compat-models", Kind: stateWarning, Size: bannerCompact, Message: trf(c, "services.params.no_compat_models", "format", formatHint),
+			Actions: func() {
+				sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "common.action.open_models")).OnClick(func() {
+					st.open = false
+					s.navigateTo("models", "")
+				})
+			},
+		})
+		return
+	}
+	if !hasSelectOption(modelOpts, st.model) {
+		st.model = s.defaultServiceModelForEngine(st.engine)
+	}
+	countHint := pick(len(modelOpts) == 1, tr(c, "services.params.compat_models_one"), trf(c, "services.params.compat_models_many", "count", strconv.Itoa(len(modelOpts))))
+	modelMeta := ""
+	if m, ok := s.findModelAsset(st.model); ok {
+		modelMeta = formatModelCompactMeta(m)
+	}
+	s.modelSelectField(c, "service-params-model-select", tr(c, "common.model"), joinParts(appendNonEmpty([]string{countHint}, modelMeta)), &st.model, modelOpts)
 }
 
 func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.StandaloneStartRequest, valid bool) {

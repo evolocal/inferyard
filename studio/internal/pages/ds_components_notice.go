@@ -5,7 +5,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 )
 
-func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
+func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale, hasExplicitKey bool) {
 	t := tokens(c)
 	compact := opts.Size == bannerCompact
 	align := ui.Center
@@ -14,7 +14,11 @@ func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions,
 	}
 	row := ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Density.Row).Padding(2, 0)
 	if !opts.NoTransition {
-		row.Transition(collapseTransition(c))
+		if hasExplicitKey {
+			row.Transition(collapseTransition(c))
+		} else {
+			row.Transition(sizeHeightTransition(c))
+		}
 	}
 	row.Children(func() {
 		renderQuietNoticeLeading(c, opts, icon, scale)

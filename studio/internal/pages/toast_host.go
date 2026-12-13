@@ -191,7 +191,7 @@ func studioToasts(c *ui.Context) {
 			t.Elevation.MD,
 		).Transition(ui.ElementTransition{
 			Duration: resizeDuration, Ease: toastResizeEase, ExitDuration: exitDuration, ExitEase: ui.EaseIn,
-			Width: true, Height: true, Colors: reduced, Exit: exitMotion,
+			Position: !reduced, Width: true, Height: true, Colors: reduced, Exit: exitMotion,
 		})
 		edgeEntrance(c, pill.TransformOrigin(.5, 0), -1)
 		pill.Children(func() {

@@ -302,11 +302,18 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 					}).MinWidth(0)
 				}
 				hWrap(c, t.Density.Tight, func() {
+					primaryMinW := buttonMinWidthForLabels(c, sizeMD, tr(c, "common.cancel"), tr(c, "common.retry"), tr(c, "env.action.resume_setup"))
+					var primaryLabel string
+					var primaryVariant components.ButtonVariant
+					var primaryAction func()
 					if running && st.Cancelable {
-						button(c, tr(c, "common.cancel")).OnClick(func() { s.cancelEnvironmentSetup(); close() })
+						primaryLabel, primaryVariant, primaryAction = tr(c, "common.cancel"), components.ButtonSecondary, s.cancelEnvironmentSetup
 					} else {
-						primaryActionButton(c, tr(c, pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup")), false).OnClick(func() { s.startEnvironmentSetup(); close() })
+						primaryLabel = tr(c, pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup"))
+						primaryVariant, primaryAction = components.ButtonPrimary, s.startEnvironmentSetup
 					}
+					morphingLabelButton(c, "sidebar-env-primary-btn", primaryVariant, sizeMD, primaryLabel).
+						MinWidth(primaryMinW).OnClick(func() { primaryAction(); close() })
 					if canonicalPageID(s.selected) != "settings" && (s.service == nil || s.service.BoundPaths() == nil) {
 						button(c, tr(c, "env.action.config")).OnClick(func() {
 							s.envConfigOpen = true

@@ -16,13 +16,19 @@ import (
 )
 
 func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
-	stateBannerKeyed(c, fmt.Sprintf("state-banner-%d", kind), kind, icon, fn)
+	stateBannerKeyed(c, "", kind, icon, fn)
 }
 
 func stateBannerKeyed(c *ui.Context, key string, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
 	t := tokens(c)
 	scale := stateScale(c, kind)
-	applyNeutralNoticeStrip(c, ui.Column(c.Key(key)).FillWidth().Gap(t.Density.Tight).Transition(collapseTransition(c)), scale, false).Children(func() {
+	ctx := c
+	tr := sizeHeightTransition(c)
+	if key != "" {
+		ctx = c.Key(key)
+		tr = collapseTransition(c)
+	}
+	applyNeutralNoticeStrip(c, ui.Column(ctx).FillWidth().Gap(t.Density.Tight).Transition(tr), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
 			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
@@ -59,7 +65,7 @@ func warningBanner(c *ui.Context, message string) {
 	if message == "" {
 		return
 	}
-	stateBannerKeyed(c, "state-banner-warn-"+message, stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
+	stateBannerKeyed(c, "", stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
 		prettyText(c, message).Role(ui.RoleStatus).TextColor(foreground)
 	})
 }

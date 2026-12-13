@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -161,14 +162,18 @@ func enginePillSolidColors(c *ui.Context, kind stateKind) (rest, hover, pressed,
 
 func engineActionDisabledColors(c *ui.Context, b ui.Element, opts engineHeaderActionOptions) (fg, iconFg ui.Color) {
 	t, scale := tokens(c), stateScale(c, opts.kind)
-	borderWidth := pick(c.Preferences().HighContrast, float32(1.5), float32(1))
 	if opts.action == "stop" && !c.Preferences().HighContrast {
 		fg, iconFg = scale.Fg.Alpha(.58), scale.Solid.Alpha(.55)
-		b.Background(scale.SubtleBg).Border(borderWidth, scale.Solid.Alpha(.16)).TextColor(fg)
+		b.Background(scale.SubtleBg).Border(1, scale.Solid.Alpha(.16)).TextColor(fg)
 		return fg, iconFg
 	}
 	fg, iconFg = t.Color.FgDisabled, t.Color.FgDisabled
-	b.Background(t.Color.Sunken).Border(borderWidth, t.Color.BorderSubtle).TextColor(fg)
+	b.Background(t.Color.Sunken).TextColor(fg)
+	if c.Preferences().HighContrast {
+		design.ApplyBorderOverlay(b, 1.5, t.Color.BorderSubtle, t.Radius.Full)
+	} else {
+		b.Border(1, t.Color.BorderSubtle)
+	}
 	return fg, iconFg
 }
 

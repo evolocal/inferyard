@@ -240,6 +240,17 @@ func catalogFitReasonText(c *ui.Context, fit inferyard.ModelCatalogFit) string {
 	}
 }
 
+func catalogFitBadgeMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+		catalogFitLabel(c, "optimal"),
+		catalogFitLabel(c, "fits"),
+		catalogFitLabel(c, "tight"),
+		catalogFitLabel(c, "hybrid"),
+		catalogFitLabel(c, "incompatible"),
+	)
+}
+
 func renderCatalogCurationBadge(c *ui.Context, tier string) {
 	if tier == "verified" {
 		inlineBadge(c, tr(c, "models.catalog.curation_badge.verified"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
@@ -270,9 +281,9 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 		"used", fmt.Sprintf("%.1f", usedGiB),
 		"cap", fmt.Sprintf("%.1f", capGiB),
 	)
-	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).AlignItems(ui.Center).Gap(t.Density.Row)
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(48).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(32).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
 			ui.Box(c).Grow(fill).FillHeight().Radius(t.Radius.Full).Background(barColor)
 			if rest > 0.005 {
 				ui.Box(c).Grow(rest).FillHeight()

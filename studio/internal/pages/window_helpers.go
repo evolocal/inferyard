@@ -43,17 +43,16 @@ func (s *viewState) bindFrameViewState(c *ui.Context) func() {
 	}
 }
 
-func (s *viewState) loadingView(c *ui.Context) {
+func (s *viewState) loadingView(c *ui.Context, hasFailure, showSkeleton bool) {
 	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
-	if s.failure != nil || s.refreshFailure != "" {
+	if hasFailure {
 		host.Children(func() {
 			button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
 		})
 		return
 	}
-	show := delayedVisible(c, host, "page-load", !s.loaded || s.hydrating)
 	host.Children(func() {
-		if show {
+		if showSkeleton {
 			pageLoadingSkeletonFor(c, canonicalPageID(s.selected))
 		}
 	})
@@ -235,10 +234,14 @@ func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap 
 	scroll.Children(func() {
 		ui.Column(c).Gap(t.Density.Section).Children(func() {
 			s.feedback(c)
-			ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Density.Section).
-				Transition(siblingPositionTransition(c)).Children(func() {
-				if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
-					s.loadingView(c)
+			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Density.Section).
+				Transition(siblingPositionTransition(c))
+			loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
+			hasFailure := loading && (s.failure != nil || s.refreshFailure != "")
+			showSkeleton := delayedVisible(c, pageBodyHost, "page-load", loading && !hasFailure)
+			pageBodyHost.Children(func() {
+				if loading || showSkeleton {
+					s.loadingView(c, hasFailure, showSkeleton)
 					return
 				}
 				s.renderScrolledPageBody(c, page)

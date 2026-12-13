@@ -33,7 +33,7 @@ func brandIconBox(c *ui.Context, size, radius float32, render func()) {
 	if radius <= 0 {
 		radius = t.Radius.SM
 	}
-	ui.Box(c).Size(size, size).Radius(radius).Shrink(0).AlignSelf(ui.Center).
+	ui.Box(c).Size(size, size).Radius(radius).Shrink(0).
 		Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
 		AlignItems(ui.Center).Justify(ui.Center).Children(render)
 }

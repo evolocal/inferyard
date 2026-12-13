@@ -59,22 +59,23 @@ func starterMetricColumnWidths(c *ui.Context, showScoreCol, showSpeedCol bool, d
 	return w
 }
 
-func starterRowCompact(c *ui.Context, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) bool {
+func starterRowCompact(c *ui.Context, rowW float32, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) bool {
 	if compactLayout(c) {
 		return true
 	}
-	width, _ := c.Size()
-	if width <= 0 {
+	if rowW <= 0 {
 		return false
 	}
+	t := tokens(c)
 	scale := fontScaleFactor(c)
 	metricsW := starterMetricColumnWidths(c, showScoreCol, showSpeedCol, defaultSpeedKey).total
-	chromeW := float32(379) + pick(!onCanvas, float32(36), 0)
+	padX := pick(onCanvas, t.Card.PaddingX, float32(14))
+	rowChromeW := padX*2 + 18 + 36 + t.Density.Stack*2 + t.Density.Section + 2
 	minIdentityW := float32(250) * scale
 	if scale <= 1.02 {
 		minIdentityW = 240
 	}
-	return width-chromeW-metricsW < minIdentityW
+	return rowW-rowChromeW-metricsW < minIdentityW
 }
 
 type starterOptionRowSpec struct {
@@ -151,22 +152,22 @@ func starterOptionCheckCircle(c *ui.Context, selected bool) {
 	checkCircle.Border(1.5, t.Color.BorderStrong)
 }
 
-func starterShowRowSummary(c *ui.Context, summary string, compact, installed, hasFit bool) bool {
+func starterShowRowSummary(c *ui.Context, rowW float32, summary string, compact, installed, hasFit bool) bool {
 	if summary == "" {
 		return false
 	}
 	if !compact && installed && hasFit {
-		if w, _ := c.Size(); w > 0 && w < 1160 {
+		if rowW > 0 && compactForWidth(c, rowW, 907) {
 			return false
 		}
 	}
 	return true
 }
 
-func (s *viewState) renderStarterOptionIdentity(c *ui.Context, spec starterOptionRowSpec, selected, compact bool, meta starterOptionRowMeta) starterOptionRowEls {
+func (s *viewState) renderStarterOptionIdentity(c *ui.Context, rowW float32, spec starterOptionRowSpec, selected, compact bool, meta starterOptionRowMeta) starterOptionRowEls {
 	t, opt := tokens(c), spec.opt
 	hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
-	showSummary := starterShowRowSummary(c, meta.summary, compact, spec.installed, hasFit)
+	showSummary := starterShowRowSummary(c, rowW, meta.summary, compact, spec.installed, hasFit)
 	var els starterOptionRowEls
 	ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		starterOptionCheckCircle(c, selected)
@@ -216,18 +217,23 @@ func attachStarterOptionTooltips(c *ui.Context, rowCard ui.Element, els starterO
 func (s *viewState) starterOptionRow(c *ui.Context, spec starterOptionRowSpec) {
 	t := tokens(c)
 	selected := spec.selectedIdx != nil && *spec.selectedIdx == spec.idx
-	compact := starterRowCompact(c, spec.onCanvas, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
 	padY, padX := pick(spec.onCanvas, float32(13), float32(11)), pick(spec.onCanvas, t.Card.PaddingX, float32(14))
 	meta := buildStarterOptionRowMeta(spec.opt)
 	rowCard := ui.RadioBase(c.Key(spec.key), spec.selectedIdx, spec.idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
 		Padding(padY, padX).Radius(t.Radius.Surface).
 		Label(trf(c, "downloads.starter.select_option_label", "id", spec.opt.ModelID)).Description(meta.title)
+	fallbackW := estimatedContentWidth(c)
+	if !spec.onCanvas && fallbackW > t.Card.PaddingX*2+2 {
+		fallbackW -= t.Card.PaddingX*2 + 2
+	}
+	rowW := containerWidth(c, rowCard, fallbackW)
+	compact := starterRowCompact(c, rowW, spec.onCanvas, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
 	styleStarterOptionCard(c, rowCard, selected, spec.onCanvas)
 
 	var els starterOptionRowEls
 	rowCard.Children(func() {
 		hCenter(c, t.Density.Section, func() {
-			els = s.renderStarterOptionIdentity(c, spec, selected, compact, meta)
+			els = s.renderStarterOptionIdentity(c, rowW, spec, selected, compact, meta)
 			if !compact {
 				renderStarterRowMetricColumns(c, spec.opt, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
 			}

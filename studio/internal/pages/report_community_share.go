@@ -2,11 +2,13 @@ package pages
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
+	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -26,7 +28,8 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 		share.problem = ""
 	}
 	signedIn := auth.Authenticated && key.userID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
-	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
+	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+		Transition(sizeHeightTransition(c)).Children(func() {
 		if share.result.Outcome != "" {
 			renderShareReceipt(c, share.result, auth)
 			return
@@ -38,13 +41,9 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 			ui.Row(c).Shrink(0).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 				switch {
 				case !signedIn, share.problem == "reports.community.error_auth":
-					label := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
-					if secondaryActionButton(c, label, s.community.signingIn).Disabled(s.community.signingIn).Clicked() && !s.community.signingIn {
+					if secondaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).Disabled(s.community.signingIn).Clicked() && !s.community.signingIn {
 						s.startCommunityGitHubSignIn(c)
 					}
-				case share.busy:
-					activitySpinner(c, tr(c, "reports.community.submitting"))
-					secondaryCaption(c, tr(c, "reports.community.submitting"))
 				case share.problem == "reports.community.error_withdrawn", share.problem == "reports.community.error_account":
 					shareWorkspaceButton(c, auth.WorkspaceURL)
 				case share.problem == "reports.community.error_changed", share.problem == "reports.community.error_suite", share.problem == "reports.community.error_size":
@@ -54,17 +53,23 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 				}
 			})
 		})
-		if signedIn && share.noteOpen && !share.busy {
+		collapseReveal(c, "community-share-note-"+key.manifest, signedIn && share.noteOpen && !share.busy, 0, func() {
 			renderShareNote(c, share)
-		}
-		if share.problem == "reports.community.error_response" {
+		})
+		collapseReveal(c, "community-share-err-reveal-"+key.manifest, share.problem != "", 0, func() {
+			if share.problem == "reports.community.error_response" {
+				noticeBanner(c, noticeBannerOptions{
+					Key: "community-share-err-" + key.manifest, Kind: stateWarning, Size: bannerCompact,
+					Message: tr(c, share.problem), NoTransition: true,
+					Actions: func() { shareWorkspaceButton(c, auth.WorkspaceURL) },
+				})
+				return
+			}
 			noticeBanner(c, noticeBannerOptions{
-				Kind: stateWarning, Size: bannerCompact, Message: tr(c, share.problem),
-				Actions: func() { shareWorkspaceButton(c, auth.WorkspaceURL) },
+				Key: "community-share-err-" + key.manifest, Kind: stateDanger, Size: bannerCompact,
+				Message: tr(c, share.problem), NoTransition: true,
 			})
-		} else if share.problem != "" {
-			compactNotice(c, stateDanger, tr(c, share.problem))
-		}
+		})
 	})
 }
 
@@ -105,15 +110,68 @@ func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStat
 	})
 }
 
+func leadingIconButtonMinWidth(c *ui.Context, labels ...string) float32 {
+	m := tactileButtonMetricsFor(c, sizeMD)
+	chrome := m.IconPaddingX + m.PaddingX + m.Border*2 + m.IconSize + m.IconGap + 2
+	var maxW float32
+	for _, lbl := range labels {
+		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: m.LabelSize, Weight: 600})
+		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
+			maxW = cand
+		}
+	}
+	return maxW
+}
+
+func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) float32 {
+	m := tactileButtonMetricsFor(c, size)
+	chrome := tactileButtonHorizontalChrome(components.ButtonPrimary, m) + 2
+	var maxW float32
+	for _, lbl := range labels {
+		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: m.LabelSize, Weight: 600})
+		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
+			maxW = cand
+		}
+	}
+	return maxW
+}
+
 func (s *viewState) renderShareControls(c *ui.Context, src *shareSource, key shareKey, share *shareState, compact bool) {
 	segmentedControl(c, tr(c, "reports.community.visibility_label"), &share.visibility, []components.NativeSelectOption[string]{
-		{Value: "public", Label: tr(c, "reports.community.visibility_public")},
-		{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
+		{Value: "public", Label: tr(c, "reports.community.visibility_public"), Disabled: share.busy},
+		{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous"), Disabled: share.busy},
 	})
 	tooLong := community.NoteUnits(share.note) > community.MaxNoteUnits
 	shareNoteToggle(c, share, compact, tooLong)
-	label := tr(c, pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
-	if leadingIconButton(c, components.ButtonPrimary, remixicon.CircleArrowUp, label).Disabled(tooLong).Clicked() {
+	s.renderShareSubmitButton(c, src, key, share, tooLong)
+}
+
+func (s *viewState) renderShareSubmitButton(c *ui.Context, src *shareSource, key shareKey, share *shareState, tooLong bool) {
+	m := tactileButtonMetricsFor(c, sizeMD)
+	idleLabel := tr(c, pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
+	busyLabel := tr(c, "reports.community.submitting")
+	submitMinW := leadingIconButtonMinWidth(c, tr(c, "reports.community.share_button"), tr(c, "reports.community.retry"))
+	b := styleButtonSize(c, components.Button(c.Key("community-share-submit-"+key.manifest), "", components.ButtonPrimary), sizeMD).
+		MinWidth(submitMinW)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(components.ButtonPrimary, c.Theme().Dark), m)
+	showSpinner := delayedVisible(c, b, "share-submit-spinner", share.busy)
+	busyHold := share.busy || showSpinner
+	b.Label(pick(busyHold, busyLabel, idleLabel)).Justify(ui.Center).AlignItems(ui.Center).Disabled(tooLong || busyHold)
+	if showSpinner {
+		applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
+		b.Children(func() {
+			dotLoader(c, dots.PatternSpinner, m.IconSize, fg, busyLabel)
+		})
+		return
+	}
+	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
+	b.Children(func() {
+		hCenter(c, m.IconGap, func() {
+			remixicon.Icon(c, remixicon.CircleArrowUp, m.IconSize, fg, b)
+			ui.Text(c, idleLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+		})
+	})
+	if b.Clicked() && !tooLong && !busyHold {
 		s.submitCommunityShare(src, key, share)
 	}
 }
@@ -129,23 +187,29 @@ func shareNoteToggle(c *ui.Context, share *shareState, compact, tooLong bool) {
 	if compact {
 		btn = cardGhostIconButton(c, remixicon.MessageSquare, label)
 	} else {
-		btn = leadingIconButton(c, components.ButtonGhost, remixicon.MessageSquare, label)
+		minW := leadingIconButtonMinWidth(c, tr(c, "reports.community.add_note"), tr(c, "reports.community.hide_note"), tr(c, "reports.community.edit_note"))
+		btn = leadingIconButton(c, components.ButtonGhost, remixicon.MessageSquare, label).MinWidth(minW)
 	}
-	if btn.Expanded(share.noteOpen).Disabled(tooLong).Clicked() && !tooLong {
+	disabled := tooLong || share.busy
+	if btn.Expanded(share.noteOpen).Disabled(disabled).Clicked() && !disabled {
 		share.noteOpen = !share.noteOpen
 	}
 }
 
 func renderShareNote(c *ui.Context, share *shareState) {
 	t := tokens(c)
+	counterMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), t.Type.Caption, 400)
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		field := studioTextBox(c, &share.note).Label(tr(c, "reports.community.note_label")).
 			Placeholder(tr(c, "reports.community.note_placeholder")).Grow(1).MinWidth(0).AutoFocus()
 		units := community.NoteUnits(share.note)
-		counter := captionNum(c, fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Shrink(0)
-		if units > community.MaxNoteUnits {
-			counter.TextColor(stateScale(c, stateDanger).Fg)
-		}
+		var counter ui.Element
+		ui.Row(c).MinWidth(counterMinW).Shrink(0).Justify(ui.End).Children(func() {
+			counter = captionNum(c, fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).SingleLine()
+			if units > community.MaxNoteUnits {
+				counter.TextColor(stateScale(c, stateDanger).Fg)
+			}
+		})
 		field.DescribedBy(counter)
 	})
 }

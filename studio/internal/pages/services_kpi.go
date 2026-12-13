@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -171,9 +172,7 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 }
 
 func applyAccentBorderOverlay(el ui.Element, accent ui.Color, radius float32) {
-	el.Border(1, accent).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(ui.Rect{X: r.X + 0.75, Y: r.Y + 0.75, W: max(0, r.W-1.5), H: max(0, r.H-1.5)}, accent, max(0, radius-0.75), 1.5)
-	})
+	design.ApplyBorderOverlay(el, 1.5, accent, radius)
 }
 
 func serviceStateBadgeMinWidth(c *ui.Context) float32 {

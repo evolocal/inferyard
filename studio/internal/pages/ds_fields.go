@@ -68,7 +68,7 @@ func (s *studioSelectParts[T]) Popup(build func(panel ui.Element)) ui.Element {
 func studioSelect[T comparable](c *ui.Context, selected *T) *studioSelectParts[T] {
 	t := tokens(c)
 	sel := components.Select(c, selected)
-	sel.Trigger.MinHeight(t.Control.MD).
+	sel.Trigger.MinHeight(max(t.Control.MD, singleLineTextHeight(c, t.Type.Body)+t.Density.Tight*2+4)).
 		Padding(t.Density.Tight, c.Theme().Space(6), t.Density.Tight, t.Density.Stack).
 		Radius(t.Radius.Control)
 	return &studioSelectParts[T]{SelectParts: sel, ctx: c}
@@ -168,7 +168,7 @@ func validatedField(c *ui.Context, opts validatedFieldOptions) ui.Element {
 			}
 			msgEl = stableFieldMessageSlot(c, opts.Description, opts.Error)
 		})
-	})
+	}).Transition(sizeHeightTransition(c))
 	if opts.Error != "" {
 		f.Invalid(true)
 		if msgEl.Valid() {

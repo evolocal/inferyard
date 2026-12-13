@@ -224,7 +224,7 @@ func (s *viewState) revealAsset(kind, name string) {
 }
 
 func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 7+tokens(c).Density.Tight,
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), dotBadgeChrome(c, sizeSM),
 		tr(c, "engine.badge.eligible"), tr(c, "engine.badge.checking"), tr(c, "common.unavailable"), tr(c, "engine.badge.unknown"))
 }
 

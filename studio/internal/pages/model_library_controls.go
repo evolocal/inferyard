@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -84,12 +85,89 @@ func filterCatalogModels(entries []core.CatalogEntry, query string) []core.Catal
 	return out
 }
 
+type paginatedGridHeightState struct {
+	fullPageH       float32
+	lastScopeKey    string
+	lastCols        int
+	lastMeasuredW   float32
+	lastPageWasFull bool
+}
+
+type paginatedModelGridOpts struct {
+	key            string
+	scopeKey       string
+	cols           int
+	pageItemsCount int
+	pageSize       int
+	totalPages     int
+	header         func()
+}
+
+func resetPaginatedGridHeightIfNeeded(st *paginatedGridHeightState, opts paginatedModelGridOpts, measuredW float32) {
+	widthChanged := st.lastMeasuredW > 0 && measuredW > 0 && math.Abs(float64(measuredW-st.lastMeasuredW)) > 16
+	if st.lastScopeKey != opts.scopeKey || st.lastCols != opts.cols || widthChanged {
+		st.fullPageH = 0
+		st.lastPageWasFull = false
+	}
+	if measuredW > 0 {
+		st.lastMeasuredW = measuredW
+	}
+	st.lastScopeKey = opts.scopeKey
+	st.lastCols = opts.cols
+}
+
+// renderPaginatedModelGrid keeps the paginated content slot at the tallest
+// full-page height (including an optional page-0 header like the filtered
+// spotlight card) while multi-page pagination is active so flipping pages keeps
+// the pagination bar anchored under the pointer without stretching cards.
+func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildCards func()) {
+	t := tokens(c)
+	slot := ui.Column(c.Key(opts.key + "-slot")).FillWidth().MinWidth(0)
+	st := ui.Local(slot, "paginated-grid-h", func() paginatedGridHeightState { return paginatedGridHeightState{} })
+	resetPaginatedGridHeightIfNeeded(st, opts, slot.LayoutBounds().W)
+	gridW := containerWidth(c, slot, 0)
+	perCardW := max(float32(220), (gridW-t.Density.CardGap*float32(max(0, opts.cols-1)))/float32(max(1, opts.cols)))
+	slot.Children(func() {
+		body := ui.Column(c.Key(opts.key + "-body")).FillWidth().MinWidth(0).Gap(0)
+		if opts.totalPages > 1 {
+			if st.lastPageWasFull {
+				if h := body.LayoutBounds().H; h > st.fullPageH {
+					st.fullPageH = h
+				}
+			}
+			if st.fullPageH > 0 {
+				slot.MinHeight(st.fullPageH)
+			}
+			st.lastPageWasFull = opts.pageItemsCount == opts.pageSize
+		} else {
+			st.fullPageH = 0
+			st.lastPageWasFull = false
+		}
+		body.Children(func() {
+			if opts.header != nil {
+				opts.header()
+			}
+			ui.Grid(c.Key(opts.key)).FillWidth().Columns(opts.cols).Gap(t.Density.CardGap).Children(func() {
+				withContainerWidthHint(c, perCardW, buildCards)
+			})
+		})
+	})
+}
+
 func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) ui.Element {
 	t := tokens(c)
 	phW, _ := c.MeasureText(0, ui.Span{Text: placeholder, Size: t.Type.Body})
 	targetW := max(float32(236), min(float32(340), phW+72))
 	host := ui.Box(c.Key(key)).Width(targetW).MaxWidthPercent(100).Shrink(0)
-	hostW := containerWidth(c, host, targetW)
+	availW := estimatedContentWidth(c)
+	fallbackW := targetW
+	if availW > 0 && availW < fallbackW {
+		fallbackW = availW
+	}
+	hostW := containerWidth(c, host, fallbackW)
+	if availW > 0 && availW < hostW {
+		hostW = availW
+	}
 	activePlaceholder := placeholder
 	if hostW > 0 && phW+70 > hostW {
 		activePlaceholder = tr(c, "common.select.search_placeholder")
@@ -286,10 +364,14 @@ func updateDirHoverPopoverState(c *ui.Context, anchor ui.Element, st *dirHoverPo
 func styleDirHoverAnchor(c *ui.Context, anchor ui.Element, open bool) {
 	t := tokens(c)
 	fg, iconFn := t.Color.FgSecondary, remixicon.Folder
+	border := ui.Color{}
+	if c.Preferences().HighContrast {
+		border = t.Color.BorderDefault
+	}
 	switch {
 	case open:
-		iconFn, fg = remixicon.FolderOpen, t.Color.FgPrimary
-		anchor.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
+		iconFn, fg, border = remixicon.FolderOpen, t.Color.FgPrimary, t.Color.BorderDefault
+		anchor.Background(t.Color.SurfaceHover)
 	case anchor.Pressed():
 		fg = t.Color.FgPrimary
 		anchor.Background(t.Color.SurfacePressed)
@@ -297,6 +379,7 @@ func styleDirHoverAnchor(c *ui.Context, anchor ui.Element, open bool) {
 		iconFn, fg = remixicon.FolderOpen, t.Color.FgPrimary
 		anchor.Background(t.Color.SurfaceHover)
 	}
+	anchor.Border(1, border)
 	anchor.Children(func() { components.Icon(c, iconFn).Size(15, 15).TextColor(fg) })
 }
 
@@ -372,8 +455,8 @@ func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath s
 	if fullPath == "" {
 		return
 	}
-	t, now := tokens(c), frameNow(c)
-	anchor := ui.Box(c.Key("dir-trigger-"+key)).Size(28, 28).Radius(max(t.Radius.SM, t.Radius.Control-2)).Shrink(0).
+	t, now, sz := tokens(c), frameNow(c), squareIconButtonSize(c)
+	anchor := ui.Box(c.Key("dir-trigger-"+key)).Size(sz, sz).Radius(max(t.Radius.SM, t.Radius.Control-2)).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleButton).Focusable().
 		Label(trf(c, "models.card.dir_popover_label", "name", name))
 	st := ui.Local(anchor, "dir-hover-popover", func() dirHoverPopoverState { return dirHoverPopoverState{} })

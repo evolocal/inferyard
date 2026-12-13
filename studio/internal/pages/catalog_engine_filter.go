@@ -58,10 +58,7 @@ func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamil
 		OnClick(func() { s.browseModels(group.FamilyID, name) })
 }
 
-func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUIState) {
-	if st.engineName == "" {
-		return
-	}
+func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {
 	label := st.engineName
 	if eng, ok := s.findEngineAsset(st.engineName); ok {
 		eng = s.engineAssetForCompat(eng)
@@ -69,6 +66,24 @@ func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUI
 			label = strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), version), " ")
 		}
 	}
+	return label
+}
+
+func (s *viewState) catalogVersionFilterWidth(c *ui.Context, st *modelCatalogUIState) float32 {
+	if st.engineName == "" {
+		return 0
+	}
+	m := tactileButtonMetricsFor(c, sizeSM)
+	tw, _ := c.MeasureText(0, ui.Span{Text: s.catalogVersionFilterLabel(st), Size: m.LabelSize, Weight: 600})
+	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 4
+	return min(c.Theme().Rem(16), w)
+}
+
+func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUIState) {
+	if st.engineName == "" {
+		return
+	}
+	label := s.catalogVersionFilterLabel(st)
 	btn := sizedIconLabelButton(c, components.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
 		MaxWidth(c.Theme().Rem(16)).AlignSelf(ui.Center).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName))
 	studioTooltipVisual(c, btn, st.engineName)
@@ -99,10 +114,7 @@ func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState
 			}
 		}
 		ui.Box(c).Grow(1)
-		hCenter(c, t.Density.Stack, func() {
-			renderCompatibleOnly(c, st)
-			secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum")
-		}).Shrink(0)
+		secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum").Shrink(0)
 	}).FillWidth()
 }
 

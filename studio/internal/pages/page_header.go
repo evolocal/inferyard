@@ -46,11 +46,12 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 				}
 			})
 		})
-		ui.Spacer(c)
-		ui.Row(c.Key("content-title-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-			Transition(siblingPositionTransition(c)).Children(func() {
+		ui.Row(c.Key("content-title-actions")).Grow(1).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Tight).Children(func() {
 			if trailingMeta != nil {
-				trailingMeta(c)
+				ui.Row(c.Key("content-title-trailing-meta")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+					Transition(siblingPositionTransition(c)).Children(func() {
+					trailingMeta(c)
+				})
 			}
 			s.updateHeaderBadgeCompact(c, compactHeader)
 			if spec.actions != nil {

@@ -1,10 +1,9 @@
 package pages
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -134,6 +133,17 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 	}
 }
 
+func dotBadgeSlotSize(size controlSize) float32 {
+	if size == sizeSM {
+		return 12
+	}
+	return 14
+}
+
+func dotBadgeChrome(c *ui.Context, size controlSize) float32 {
+	return dotBadgeSlotSize(size) + tokens(c).Density.Tight
+}
+
 func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) float32 {
 	var maxW float32
 	for _, label := range labels {
@@ -207,10 +217,7 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 		padY, padX = t.Density.Tight, t.Density.Row
 	}
 	if opts.Style == badgeDot {
-		slotSize := float32(14)
-		if opts.Size == sizeSM {
-			slotSize = 12
-		}
+		slotSize := dotBadgeSlotSize(opts.Size)
 		row := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
 		var txtEl ui.Element
 		row.Children(func() {
@@ -281,7 +288,7 @@ func applyNeutralNoticeStrip(c *ui.Context, el ui.Element, scale stateColorScale
 	}
 	el.Padding(padY, padX).Radius(t.Radius.Inset)
 	if c.Preferences().HighContrast {
-		return el.Background(t.Color.Surface).Border(1.5, scale.Solid)
+		return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, t.Radius.Inset)
 	}
 	return el.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 }
@@ -303,7 +310,7 @@ func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scal
 	if hasDetails {
 		el.Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(t.Radius.Surface)
 		if c.Preferences().HighContrast {
-			return el.Background(t.Color.Surface).Border(1.5, scale.Solid)
+			return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, t.Radius.Surface)
 		}
 		border := t.Color.BorderDefault
 		if kind == stateDanger || kind == stateWarning {
@@ -319,7 +326,7 @@ func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scal
 	}
 	el.Padding(padY, padX).Radius(rad)
 	if c.Preferences().HighContrast {
-		return el.Background(t.Color.Surface).Border(1.5, scale.Solid)
+		return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, rad)
 	}
 	if kind == stateDanger || kind == stateWarning {
 		return el.Background(scale.SubtleBg).Border(1, scale.Border)
@@ -331,10 +338,8 @@ func noticeIconBadge(c *ui.Context, icon func() *ui.SVG, scale stateColorScale) 
 	t := tokens(c)
 	box := ui.Box(c).Size(28, 28).Shrink(0).Radius(t.Radius.Control).
 		AlignItems(ui.Center).Justify(ui.Center).
-		Background(scale.SubtleBg)
-	if c.Preferences().HighContrast {
-		box.Border(1, scale.Solid)
-	}
+		Background(scale.SubtleBg).
+		Border(1, pick(c.Preferences().HighContrast, scale.Solid, ui.Color{}))
 	box.Children(func() {
 		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 	})
@@ -383,13 +388,13 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	}
 	compact := opts.Size == bannerCompact
 	hasDetails := opts.Details != nil
-	bannerKey := opts.Key
-	if bannerKey == "" {
-		bannerKey = fmt.Sprintf("notice-banner-%d-%s-%s", opts.Kind, opts.Title, opts.Message)
+	bannerCtx := c
+	hasExplicitKey := opts.Key != ""
+	if hasExplicitKey {
+		bannerCtx = c.Key(opts.Key)
 	}
-	bannerCtx := c.Key(bannerKey)
 	if isQuietInlineNotice(opts) {
-		renderQuietInlineNotice(c, bannerCtx, opts, icon, scale)
+		renderQuietInlineNotice(c, bannerCtx, opts, icon, scale, hasExplicitKey)
 		return
 	}
 	outerGap := t.Density.Row
@@ -398,7 +403,11 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 	}
 	col := ui.Column(bannerCtx).FillWidth().Gap(outerGap)
 	if !opts.NoTransition {
-		col.Transition(collapseTransition(c))
+		if hasExplicitKey {
+			col.Transition(collapseTransition(c))
+		} else {
+			col.Transition(sizeHeightTransition(c))
+		}
 	}
 	strip := applyNoticeBannerSurface(c, col, opts.Kind, scale, compact, hasDetails)
 	strip.Children(func() {

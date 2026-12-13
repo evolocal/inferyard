@@ -37,21 +37,25 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 		drawerScrollScaffold(c, "chat-history-list", func() {
 			query := strings.ToLower(strings.TrimSpace(s.chat.historyQuery))
 			shown := 0
-			list := ui.Column(c.Key("chat-history-rows")).FillWidth().Gap(2)
-			studioTooltipGroup(c, list, func() {
-				for _, sess := range s.chat.sessions {
-					title := s.chatSessionTitle(c, sess)
-					if query != "" && !strings.Contains(strings.ToLower(title), query) {
-						continue
+			studioTooltipGroup(c, ui.Column(c.Key("chat-history-rows-host")).FillWidth(), func() {
+				staggerColumn(c, "chat-history-rows", 2, func(items *staggerList) {
+					for _, sess := range s.chat.sessions {
+						sess := sess
+						title := s.chatSessionTitle(c, sess)
+						if query != "" && !strings.Contains(strings.ToLower(title), query) {
+							continue
+						}
+						shown++
+						items.item("chat-sess-"+sess.ID, func() {
+							s.renderChatHistoryRow(c, sess, targets)
+						})
 					}
-					shown++
-					s.renderChatHistoryRow(c, sess, targets)
-				}
-				if shown == 0 {
+				})
+				collapseReveal(c, "chat-history-empty", shown == 0, 0, func() {
 					sunkenColumn(c, t.Density.Section, t.Density.Stack, t.Density.Tight, func() {
 						ui.Text(c, tr(c, "chat.history.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					})
-				}
+				})
 			})
 		}, nil)
 	})
@@ -125,7 +129,7 @@ func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, 
 func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget) {
 	t := tokens(c)
 	info := s.chatHistoryRowInfo(c, sess, targets)
-	row := ui.Row(c.Key("chat-sess-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
+	row := ui.Row(c.Key("chat-sess-row-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
 	if info.active {
 		row.Background(t.Color.AccentSelection)

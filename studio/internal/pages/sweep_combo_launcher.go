@@ -283,9 +283,7 @@ func (s *viewState) sweepComboSelection(c *ui.Context) {
 	engines, models := s.sweepComboEngineAssets(), s.sweepComboModelAssets()
 	pickedEngines, pickedModels := s.renderSweepComboPickGrid(c, engines, models)
 	previewCache := s.renderSweepComboRound1Settings(c)
-	if s.effectiveReasoningMode() == core.ReasoningModeOn {
-		s.renderSweepComboRound2Axes(c, engines)
-	}
+	s.renderSweepComboRound2Axes(c, engines)
 	s.refreshSweepComboPlan()
 	s.sweepComboPreview(c, previewCache, pickedEngines > 0 && pickedModels > 0)
 	s.sweepStartRow(c)
@@ -348,16 +346,25 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 func (s *viewState) renderSweepComboRound1Settings(c *ui.Context) *sweepComboPreviewCache {
 	l, t := s.sweepState(), tokens(c)
 	cl := &l.combo
-	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Density.Stack).Gap(t.Density.Stack)
+	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Density.Stack).Gap(t.Density.Stack).Transition(sizeHeightTransition(c))
 	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
 	round1Box.Children(func() {
-		thinking := s.effectiveReasoningMode() == core.ReasoningModeOn
-		ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, pick(thinking, 3, 2))).Gap(t.Density.Stack).Children(func() {
-			monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
-			if thinking {
+		thinking, compact := s.effectiveReasoningMode() == core.ReasoningModeOn, compactLayout(c)
+		ui.Column(c.Key("sweep-combo-r1-fields")).FillWidth().Gap(0).Children(func() {
+			ui.Grid(c).FillWidth().Columns(pick(compact, 1, 3)).Gap(t.Density.Stack).Children(func() {
+				monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
+				monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+				if !compact {
+					ui.Box(c.Key("sweep-combo-promote-slot")).FillWidth().MinWidth(0).Children(func() {
+						if thinking {
+							monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+						}
+					})
+				}
+			})
+			collapseRevealPadded(c, "sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Density.Stack}, func() {
 				monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
-			}
-			monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+			})
 		})
 		cardDivider(c)
 		s.sweepReasoningModeView(c)
@@ -379,8 +386,9 @@ func (s *viewState) renderSweepComboRound2Axes(c *ui.Context, engines []core.Eng
 			activeFamilies = append(activeFamilies, eng.Family)
 		}
 	}
+	thinking := s.effectiveReasoningMode() == core.ReasoningModeOn
 	for _, fam := range familyOrder {
-		collapseReveal(c, "sweep-combo-r2-"+fam, slices.Contains(activeFamilies, fam), 0, func() {
+		collapseReveal(c, "sweep-combo-r2-"+fam, thinking && slices.Contains(activeFamilies, fam), 0, func() {
 			values, custom := cl.familyState(fam)
 			renderSweepAxisSection(c, sweepAxisSectionSpec{
 				keyPrefix: "combo-" + fam + "-",

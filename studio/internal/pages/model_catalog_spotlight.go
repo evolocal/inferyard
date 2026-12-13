@@ -45,34 +45,90 @@ func renderCatalogSpotlightSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
 	bar := func(w, h float32) {
 		ui.Box(c).Width(w).Height(h).Radius(t.Radius.XS).Background(t.Color.Sunken)
 	}
-	ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Control.SM).AlignItems(ui.Center).Children(func() {
-		bar(180, 18)
-	})
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Wrap().Gap(t.Density.Stack).Children(func() {
-		applyMaterial(c, ui.Column(c.Key("spot-skeleton-primary-"+opts.nodeKey)).Grow(3).MinWidth(280).MaxWidthPercent(100).
-			MinHeight(244).Gap(t.Density.Stack).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				ui.Box(c).Size(38, 38).Shrink(0).Radius(t.Radius.Control).Background(t.Color.Sunken)
-				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
-					bar(120, 14)
-					bar(200, 18)
-				})
-			})
-			bar(240, 14)
-			ui.Box(c).FillWidth().Height(64).Radius(t.Radius.Control).Background(t.Color.Sunken)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-				bar(96, 28)
-				bar(112, 28)
+	if !opts.hideHeading || opts.showBrowseAll {
+		ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Control.SM).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			bar(180, 18)
+			if opts.showBrowseAll {
+				bar(96, 20)
+			}
+		})
+	}
+	applyMaterial(c, ui.Column(c.Key("spot-skeleton-primary-"+opts.nodeKey)).FillWidth().MinWidth(0).
+		MinHeight(230).Gap(t.Density.Row).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			bar(160, 14)
+			bar(84, 22)
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+			ui.Box(c).Size(42, 42).Shrink(0).Radius(t.Radius.Control).Background(t.Color.Sunken)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				bar(200, 18)
+				bar(140, 13)
 			})
 		})
-		ui.Column(c.Key("spot-skeleton-sides-" + opts.nodeKey)).Grow(2).MinWidth(240).MaxWidthPercent(100).Gap(t.Density.Row).Children(func() {
-			for i := 0; i < 2; i++ {
-				ui.Column(c.Key(fmt.Sprintf("spot-skeleton-side-%s-%d", opts.nodeKey, i))).FillWidth().MinWidth(0).
-					MinHeight(116).Gap(8).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Surface).
-					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
-					bar(92, 16)
-					bar(160, 15)
-					bar(120, 13)
+		bar(240, 13)
+		ui.Box(c).FillWidth().Height(54).Radius(t.Radius.Control).Background(t.Color.Sunken)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+			bar(160, 14)
+			bar(128, t.Control.MD)
+		})
+	})
+	sideRowH := max(float32(50), singleLineTextHeight(c, t.Type.Body)+captionLineHeight(c)+t.Density.Row*2+2)
+	applyMaterial(c, ui.Column(c.Key("spot-skeleton-sides-"+opts.nodeKey)).FillWidth().MinWidth(0).Gap(1), materialCard).Children(func() {
+		for i := range 3 {
+			if i > 0 {
+				cardDivider(c)
+			}
+			ui.Row(c.Key(fmt.Sprintf("spot-skeleton-side-%s-%d", opts.nodeKey, i))).FillWidth().MinWidth(0).
+				MinHeight(sideRowH).AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Card.PaddingX).Children(func() {
+				ui.Box(c).Size(28, 28).Shrink(0).Radius(t.Radius.Control).Background(t.Color.Sunken)
+				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+					bar(140, 14)
+					bar(180, 11)
+				})
+				bar(96, 13)
+				bar(56, 13)
+			})
+		}
+	})
+}
+
+func renderCatalogGridSkeleton(c *ui.Context, opts unifiedCatalogOpts) {
+	t := tokens(c)
+	bar := func(w, h float32) {
+		ui.Box(c).Width(w).Height(h).Radius(t.Radius.XS).Background(t.Color.Sunken)
+	}
+	cols := modelCardGridColumns(c, 6)
+	vStack(c.Key("catalog-skeleton-"+opts.nodeKey), t.Density.Row, func() {
+		ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Control.MD).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				bar(150, 20)
+				bar(72, 24)
+				bar(72, 24)
+			})
+			bar(200, t.Control.MD)
+		})
+		ui.Row(c).FillWidth().MinWidth(0).MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			bar(240, t.Control.MD)
+			bar(140, t.Control.MD)
+		})
+		ui.Grid(c.Key("catalog-skeleton-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			for i := range cols * 2 {
+				applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("catalog-skeleton-card-%s-%d", opts.nodeKey, i))).
+					FillWidth().MinWidth(0).MinHeight(230).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+						ui.Box(c).Size(32, 32).Shrink(0).Radius(t.Radius.Control).Background(t.Color.Sunken)
+						ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+							bar(150, 16)
+							bar(120, 14)
+						})
+					})
+					bar(200, 14)
+					ui.Box(c).FillWidth().Height(52).Radius(t.Radius.Control).Background(t.Color.Sunken)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+						bar(76, 24)
+						bar(88, 28)
+					})
 				})
 			}
 		})
@@ -211,11 +267,12 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 			renderCatalogSpotMetric(c, scoreVal, trf(c, "models.catalog.metric.score", "suite", suite))
 			renderCatalogSpotMetric(c, tpsVal, tpsLabel)
 			renderCatalogSpotMetric(c, catalogHumanSize(v.DownloadBytes), tr(c, "models.catalog.metric.size"))
-			if v.Fit.MemUsedBytes <= 0 || v.Fit.MemCapBytes <= 0 {
-				return
-			}
 			ui.Column(c).Grow(2).MinWidth(182).MaxWidthPercent(100).Gap(3).Children(func() {
-				secondaryCaption(c, tr(c, "models.catalog.spot.memory")).FontSize(t.Type.ShellLabel)
+				if v.Fit.MemUsedBytes > 0 && v.Fit.MemCapBytes > 0 {
+					secondaryCaption(c, tr(c, "models.catalog.spot.memory")).FontSize(t.Type.ShellLabel).MinHeight(shellLabelLineHeight(c))
+				} else {
+					ui.Box(c).FillWidth().MinHeight(shellLabelLineHeight(c))
+				}
 				renderCatalogMemoryBar(c, v.Fit)
 			})
 		})
@@ -229,11 +286,10 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, fam inferyard.M
 	v.Fit = plan.fit
 	modelCardShellLabeled(c, "spot-primary-card-"+opts.nodeKey, fam.Title, true, func() {
 		s.renderCatalogSpotlightPrimaryHeader(c, fam, plan, opts)
-		secondaryCaption(c, catalogLaunchReason(c, plan))
+		secondaryCaption(c, catalogLaunchReason(c, plan)).FontFeatures("tnum")
 		renderCatalogSpotlightMetrics(c, v, plan.localSpeed)
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
 			renderCatalogSteps(c, plan)
-			ui.Box(c).Grow(1)
 			s.renderCatalogNextAction(c, fam, v, opts, plan)
 		})
 	})
@@ -241,6 +297,12 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, fam inferyard.M
 
 func (s *viewState) renderCatalogSpotlightSidePicks(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	t := tokens(c)
+	refSample := trf(c, "models.catalog.metric.reference_rate", "rate", "199.9")
+	speedColW := max(
+		tabularSampleWidth(c, refSample, t.Type.Caption, 400),
+		max(tabularSampleWidth(c, "199.9 tok/s", t.Type.Caption, 400), tabularSampleWidth(c, tr(c, "models.catalog.unmeasured"), t.Type.Caption, 400)),
+	)
+	sizeColW := tabularSampleWidth(c, "102.4 GiB", t.Type.Caption, 400)
 	ui.Column(c.Key("spot-sides-"+opts.nodeKey)).FillWidth().MinWidth(0).Gap(1).Radius(t.Radius.Surface).Background(t.Color.Surface).Border(1, t.Color.BorderDefault).Children(func() {
 		first := true
 		for _, sp := range snap.Spotlight.SidePicks {
@@ -269,13 +331,19 @@ func (s *viewState) renderCatalogSpotlightSidePicks(c *ui.Context, snap inferyar
 						truncTextNoFocus(c, variant, t.Type.Caption, 400, t.Color.FgTertiary, false).Grow(1)
 					}).FillWidth().MinWidth(0)
 				})
-				hWrapCenter(c, t.Density.Row, func() {
-					if ev := v.Evidence; ev != nil && ev.SpeedTPS != nil {
-						captionNum(c, compactCatalogSpeed(c, v)).MinWidth(t.Type.Caption * 6)
-					}
-					captionNum(c, catalogHumanSize(v.DownloadBytes)).MinWidth(t.Type.Caption * 5)
-				}).MaxWidthPercent(46)
-				components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgSecondary)
+				ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					ui.Box(c).Width(speedColW).Shrink(0).AlignItems(ui.End).Children(func() {
+						if ev := v.Evidence; ev != nil && ev.SpeedTPS != nil {
+							captionNum(c, compactCatalogSpeed(c, v)).SingleLine()
+						} else {
+							tertiaryCaption(c, "—").SingleLine()
+						}
+					})
+					ui.Box(c).Width(sizeColW).Shrink(0).AlignItems(ui.End).Children(func() {
+						captionNum(c, catalogHumanSize(v.DownloadBytes)).SingleLine()
+					})
+				})
+				components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
 			})
 			if row.Clicked() {
 				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)

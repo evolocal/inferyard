@@ -269,7 +269,7 @@ func (s ViewSwap) Enter(c *ui.Context, el ui.Element) ui.Element {
 }
 
 func TabPanel(c *ui.Context, key string, index int, gap float32, fn func()) {
-	host := ui.Column(c.Key(key + "-panels")).FillWidth().MinWidth(0).Transition(SizeHeightTransition(c))
+	host := ui.Column(c.Key(key + "-panels")).FillWidth().MinWidth(0)
 	swap := BeginViewSwap(c, host, fmt.Sprint(index), index, true)
 	host.Children(func() {
 		panel := ui.Column(c.Key(fmt.Sprintf("%s-panel-%d", key, index))).FillWidth().Gap(gap)
@@ -332,7 +332,7 @@ func FoldKeyed(c *ui.Context, key, title string, fn func()) {
 
 func FoldKeyedWith(c *ui.Context, key, title string, compact, withDivider bool, fn func()) {
 	instant := !MotionAnimated(c)
-	container := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0)
+	container := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Shrink(0).Transition(SizeHeightTransition(c))
 	open := ui.Local(container, "open", func() bool { return false })
 	container.Children(func() {
 		renderFoldTrigger(c, open, title, compact, instant)

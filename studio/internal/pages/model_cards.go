@@ -146,14 +146,17 @@ type installedModelCardOpts struct {
 	headerBadge, middleBody, footerActions     func()
 }
 
+func installedModelKey(m core.ModelAsset) string {
+	return m.Name + "|" + m.Path
+}
+
 func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-		titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
-		hWrapCenter(c, 6, func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
 			titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
-				Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-			if opts.summaryText != "" && !opts.summaryWarn && len(opts.engines.ready)+len(opts.engines.install) > 0 {
+				Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+			if opts.summaryText != "" && !opts.summaryWarn && opts.model.Available {
 				studioTooltipVisual(c, titleEl, opts.title+"\n"+opts.summaryText)
 			} else {
 				studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
@@ -161,10 +164,10 @@ func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
 			if opts.headerBadge != nil {
 				opts.headerBadge()
 			}
-		}).Grow(1).MinWidth(0)
+		})
 		if opts.sizeVal != "" {
 			ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-				TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+				TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 		}
 	})
 }
@@ -190,23 +193,21 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 	modelCardShellLabeled(c, opts.key, opts.title, opts.selected, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 			modelIconBox(c, opts.iconHint, installedModelIconSize, modelCardInnerRadius(t))
-			metaCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
-			if opts.middleBody != nil {
-				metaCol.Transition(sizeHeightTransition(c))
-			}
-			metaCol.Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				renderInstalledModelTitle(c, opts)
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
 		})
-		s.renderModelEngines(c, m, opts.engines, opts.catalogMatch)
-		if opts.summaryText != "" && (opts.summaryWarn || !m.Available || len(opts.engines.ready)+len(opts.engines.install) == 0) {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(0).Children(func() {
+			s.renderModelEngines(c, m, opts.engines, opts.catalogMatch)
+			if opts.middleBody != nil {
+				opts.middleBody()
+			}
+		})
+		if opts.summaryText != "" && (opts.summaryWarn || !m.Available) {
 			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
 		}
-		if opts.middleBody != nil {
-			opts.middleBody()
-		}
-		ui.Column(c).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+		ui.Column(c.Key("installed-card-footer-" + opts.key)).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			hCenter(c, t.Density.Row, func() {
 				if len(opts.homepages) > 0 {
@@ -222,6 +223,7 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 }
 
 func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, inventory modelEngineInventory, pending *pendingAssetDelete) {
+	t := tokens(c)
 	engines := s.modelEngineChoices(m, inventory)
 	titleText := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
@@ -237,25 +239,23 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, invento
 	if m.SizeBytes != nil && *m.SizeBytes > 0 {
 		sizeVal = compactAssetBytes(*m.SizeBytes)
 	}
+	modelKey := installedModelKey(m)
 	s.renderInstalledModelCard(c, installedModelCardOpts{
-		key: "installed-model-card-" + m.Name, title: titleText, iconHint: titleText + " " + s.modelIconHint(m.Name),
+		key: "installed-model-card-" + modelKey, title: titleText, iconHint: titleText + " " + s.modelIconHint(m.Name),
 		selected: (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name),
 		model:    m, engines: engines, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, summaryWarn: summaryWarn,
 		sizeVal: sizeVal, useCatalogMeta: true, showFormat: m.Format != "",
 		headerBadge: func() { s.renderModelStandaloneBadge(c, m) },
 		middleBody: func() {
 			standaloneSub := s.prepareModelStandaloneSubrow(m)
-			collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
+			collapseRevealPadded(c, "installed-model-standalone-subrow-"+modelKey, standaloneSub.visible(), collapseSpacing{Top: t.Density.CardGap}, func() {
 				s.renderModelStandaloneSubrow(c, m, standaloneSub)
 			})
 		},
 		footerActions: func() {
-			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
+			s.modelCardDirHoverButton(c, "local-"+modelKey, m.Name, m.Path, true)
 			s.modelDeleteActionButton(c, m, pending)
 			modelTaskAction(c, s, m)
-			if row, _, _, _, _ := s.standaloneRowState(m); row != "" || len(engines.ready)+len(engines.install) == 0 {
-				s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0 || engines.checking)
-			}
 		},
 	})
 }
@@ -318,7 +318,7 @@ func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, titl
 	t, entry := tokens(c), opts.entry
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
 		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
 			hWrapCenter(c, 6, func() {
 				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).

@@ -44,7 +44,7 @@ func (s *viewState) renderInstalledModelsHeader(c *ui.Context, isRemote bool, no
 
 func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
-	ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(siblingPositionTransition(c)).Children(func() {
 		if len(reg.Models) == 0 {
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon: remixicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken,
@@ -63,23 +63,21 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 			return
 		}
 		cols := modelCardGridColumns(c, len(filtered))
-		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
+		pageSize := modelCardPageSize(cols)
+		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
 		engines := s.modelEngineInventory(reg.Engines)
-		grid := ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap)
-		gridW := containerWidth(c, grid, 0)
-		perCardW := max(float32(220), (gridW-t.Density.CardGap*float32(max(0, cols-1)))/float32(max(1, cols)))
-		grid.Children(func() {
-			withContainerWidthHint(c, perCardW, func() {
-				if isRemote {
-					for _, m := range pageItems {
-						s.remoteInstalledModelCard(c, node, engines, m, pending)
-					}
-					return
+		renderPaginatedModelGrid(c, paginatedModelGridOpts{
+			key: "library-installed-models-grid", cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
+		}, func() {
+			if isRemote {
+				for _, m := range pageItems {
+					s.remoteInstalledModelCard(c, node, engines, m, pending)
 				}
-				for _, model := range pageItems {
-					s.installedModelCard(c, model, engines, pending)
-				}
-			})
+				return
+			}
+			for _, model := range pageItems {
+				s.installedModelCard(c, model, engines, pending)
+			}
 		})
 		modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 	})
@@ -146,8 +144,11 @@ func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard
 			}
 		})
 		cols := modelCardGridColumns(c, len(more))
-		pageItems, _, totalPages := paginateModelSlice(more, &s.modelLibrary.recommendedPage, modelCardPageSize(cols))
-		ui.Grid(c.Key("models-recommended-grid-" + opts.nodeKey)).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		pageSize := modelCardPageSize(cols)
+		pageItems, _, totalPages := paginateModelSlice(more, &s.modelLibrary.recommendedPage, pageSize)
+		renderPaginatedModelGrid(c, paginatedModelGridOpts{
+			key: "models-recommended-grid-" + opts.nodeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
+		}, func() {
 			for _, fam := range pageItems {
 				s.renderCatalogFamilyCard(c, fam, opts)
 			}
@@ -171,6 +172,11 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
 		return
 	}
+	if opts.source != nil {
+		ui.Row(c.Key("models-rec-source-bar-" + opts.nodeKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+		})
+	}
 	if hasPrimary {
 		s.renderCatalogSpotlight(c, snap, opts)
 	}
@@ -188,7 +194,9 @@ func (s *viewState) renderModelsInstalledTab(c *ui.Context, isRemote bool, node 
 		if s.suppressOutdatedCLIError(modelErr) {
 			modelErr = nil
 		}
-		errorView(c, modelErr)
+		collapseReveal(c, "installed-models-error-"+node.Record.NodeID, modelErr != nil, 0, func() {
+			errorView(c, modelErr)
+		})
 		if isRemote {
 			s.renderRemoteStorageSummary(c, node, nodeAssetScan(node))
 		} else {
@@ -211,19 +219,13 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 	if s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable {
 		s.modelsTab = modelsTabRecommended
 	}
-	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Density.Section).Children(func() {
-		ui.Row(c.Key("models-tabs-header")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Density.Section).Transition(siblingPositionTransition(c)).Children(func() {
+		ui.Row(c.Key("models-tabs-header")).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 			s.pageUnderlineTabs(c, &s.modelsTab,
 				tr(c, "models.tab.recommended"),
 				tr(c, "models.tab.installed"),
 				tr(c, "models.tab.downloadable"),
 			)
-			if s.modelsTab == modelsTabRecommended {
-				opts := s.modelsCatalogOpts(c, isRemote, node)
-				if opts.source != nil {
-					modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
-				}
-			}
 		})
 		tabPanel(c, "models", s.modelsTab, t.Density.Section, func() {
 			switch s.modelsTab {

@@ -69,6 +69,18 @@ func renderWorkspaceModeDot(c *ui.Context, mode workspaceModeOption) {
 	}
 }
 
+func workspaceModeTextThreshold(c *ui.Context) float32 {
+	t := tokens(c)
+	var maxLabelW float32
+	for _, key := range []string{"workspace.inference", "workspace.benchmark"} {
+		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: t.Type.Caption, Weight: 700})
+		if w > maxLabelW {
+			maxLabelW = w
+		}
+	}
+	return float32(math.Ceil(float64(maxLabelW))) + 13 + 3 + t.Density.Tight*2 + 2
+}
+
 func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mode workspaceModeOption, style workspaceModeItemStyle) bool {
 	t := tokens(c)
 	selected := !style.inSettings && *chosenWS == mode.id
@@ -83,7 +95,7 @@ func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mod
 		}
 		itemW = max(float32(0), (sw-t.Density.Row*2-11)/2)
 	}
-	iconOnly := itemW > 0 && itemW < 72
+	iconOnly := itemW > 0 && itemW < workspaceModeTextThreshold(c)
 	var txt ui.Element
 	item.Children(func() {
 		hCenter(c, 3, func() {

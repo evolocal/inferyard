@@ -1,7 +1,9 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -90,16 +92,34 @@ func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool,
 	return morphingLabelButton(c, key, variant, size, lbl).AlignSelf(ui.Center)
 }
 
-func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
+func compactCatalogCTASlotWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	m := tactileButtonMetricsFor(c, sizeSM)
+	measureSM := func(label string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 2
+	}
+	dlW := measureSM(tr(c, "downloads.action.download"))
+	ingW := measureSM(tr(c, "downloads.action.downloading"))
+	instW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, tr(c, "downloads.badge.installed"))
+	return max(dlW, max(ingW, instW))
+}
+
+func (s *viewState) renderRemoteCatalogVariantCTAWithKey(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool, ctaKey string) {
 	t := tokens(c)
 	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
 	req := remoteCatalogModelRequest(entry, catalogSourcePref(opts))
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
-	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row)
+	if compact {
+		row.MinWidth(compactCatalogCTASlotWidth(c))
+	}
+	row.Children(func() {
 		if !downloading && s.renderInstalledCatalogVariant(c, fam, v, entry, compact) {
 			return
 		}
-		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading, entry.Bytes)
+		key := cmp.Or(ctaKey, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID)
+		btn := catalogDownloadButton(c, key, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
 		if !downloading && btn.Clicked() {
@@ -153,20 +173,29 @@ func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
 }
 
 func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
+	s.renderCatalogVariantCTAWithKey(c, fam, v, opts, compact, "")
+}
+
+func (s *viewState) renderCatalogVariantCTAWithKey(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool, ctaKey string) {
 	if opts.isRemote {
-		s.renderRemoteCatalogVariantCTA(c, fam, v, opts, compact)
+		s.renderRemoteCatalogVariantCTAWithKey(c, fam, v, opts, compact, ctaKey)
 		return
 	}
 	t := tokens(c)
 	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
 	sourcePref := catalogSourcePref(opts)
 	downloading := s.isModelEntryDownloading(entry)
-	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row)
+	if compact {
+		row.MinWidth(compactCatalogCTASlotWidth(c))
+	}
+	row.Children(func() {
 		if !downloading && s.renderInstalledCatalogVariant(c, fam, v, entry, compact) {
 			return
 		}
 		activeURL := catalogPreferredURL(entry, sourcePref)
-		btn := catalogDownloadButton(c, "cat-dl-local-"+entry.ID, compact, downloading, entry.Bytes)
+		key := cmp.Or(ctaKey, "cat-dl-local-"+entry.ID)
+		btn := catalogDownloadButton(c, key, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 		btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
 		if !downloading && btn.Clicked() {
@@ -322,7 +351,7 @@ func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogU
 			})
 			prettyText(c, fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(c, s.catalogLaunchFor(fam, sel).fit)
-			collapseReveal(c, "catalog-drawer-hf-only-"+sel.ID, isHuggingFaceOnlyVariant(sel), 0, func() {
+			collapseReveal(c, "catalog-drawer-hf-only", isHuggingFaceOnlyVariant(sel), 0, func() {
 				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
 			})
 		})
@@ -350,7 +379,7 @@ func (s *viewState) renderModelFamilyDrawerFooter(c *ui.Context, st *modelCatalo
 		st.drawerOpen = false
 	}
 	ui.Box(c).Grow(1)
-	s.renderCatalogVariantCTA(c, fam, sel, opts, false)
+	s.renderCatalogVariantCTAWithKey(c, fam, sel, opts, false, "family-drawer-cta")
 }
 
 func (s *viewState) renderModelFamilyDrawer(c *ui.Context) {
