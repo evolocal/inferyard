@@ -27,11 +27,11 @@
 
 | 模型 | 下载体积 | `zh-core` 得分 | 速度 (`tok/s`) | 中止前观测进程内存 | 阻塞原因 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `Qwen4-29B-A3B-Pruned-IQ1_M` *(`barozp`)* | `8.41 GiB` | — | — | — | 加载失败：GGUF 缺少必需张量 `per_layer_token_embd.weight` |
+| `Qwen4-29B-A3B-Pruned-IQ1_M` *(`barozp`，配 `--ple` `engram-Q2_0` + `--lazy-mode on`)* | `8.41 GiB` + `5.37 GiB` *(Engram)* | — | — | `6.96 GiB` *(非完整峰值)* | 仅下主体缺 `per_layer_token_embd.weight`；补齐 `Q2_0` Engram 后 `--ple` 与 CUDA 加载成功，但最低可用内存降至 `0.925 GiB`，触发 `1.0 GiB` 可用内存安全门槛（`memory_safety_budget_reached`）中止 |
 | `Qwen4-35B-A3B-UD-IQ1_S` *(`Unsloth`)* | `19.81 GiB` *(2-shard)* | — | — | `6.39 GiB` *(非完整峰值)* | 触发 `1.0 GiB` 可用内存安全门槛（`memory_safety_budget_reached`）中止 |
 | `Qwen4-35B-A3B-UD-IQ2_XXS` *(`Unsloth`)* | `21.79 GiB` *(2-shard)* | — | — | `6.92 GiB` *(非完整峰值)* | 触发 `1.0 GiB` 可用内存安全门槛（可用内存降至 `0.739 GiB`）中止 |
 
-**结论**：在 16 GB 系统内存 + 8 GB 独显的 Windows 笔记本上，即便是 `Qwen4-35B-A3B` 最小的 1-bit 动态量化（`UD-IQ1_S`）并开启 `mmap`，仍无法在 `1.0 GiB` 内存安全预算内稳定跑通，需等待更小参数规模的 Qwen4 官方开源型号或升级至 ≥ 24–32 GB 系统内存。
+**结论**：在 16 GB 系统内存 + 8 GB 独显的 Windows 笔记本上，即便是剪枝 29B 1-bit 搭配最小 `Q2_0` 外置 Engram 并开启 `--ple`、`--lazy-mode on` 与 `mmap`，或 `Qwen4-35B-A3B` 最小的 `UD-IQ1_S`，仍无法在 `1.0 GiB` 内存安全预算内稳定跑通，需等待更小参数规模的 Qwen4 官方开源型号或升级至 ≥ 24–32 GB 系统内存。
 
 ---
 
