@@ -56,7 +56,7 @@ jobs:
     name: Studio (${{ matrix.target }})
     needs: metadata
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -129,12 +129,32 @@ jobs:
         run: |
           $compiler = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
           if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw "Inno Setup compiler not found: $compiler" }
+      - name: Set up macOS signing environment
+        id: macos_sign
+        if: matrix.target == 'darwin-arm64'
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: mise exec -- python ../tools/macos_sign.py setup --state-root "$RUNNER_TEMP"
       - name: Package Studio archive
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
           SOURCE_COMMIT: ${{ github.sha }}
-        run: mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET"
+          MACOS_SIGN_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
+          MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
+          MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
+        run: |
+          args=(scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET")
+          if [ "$TARGET" = darwin-arm64 ] && [ "$MACOS_SIGN_ENABLED" = true ]; then
+            args+=(--sign-identity "$MACOS_SIGN_IDENTITY" --sign-keychain "$MACOS_SIGN_KEYCHAIN")
+          fi
+          mise exec -- python "${args[@]}"
       - name: Build and smoke-test standalone inferyardd binary
         shell: bash
         env:
@@ -179,18 +199,52 @@ jobs:
           elif [ "$TARGET" = linux-amd64 ]; then
             GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64" ./cmd/inferyard
           fi
+      - name: Sign and notarize macOS release artifacts
+        if: ${{ matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.enabled == 'true' }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
+          MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
+          MACOS_NOTARY_P8_PATH: ${{ steps.macos_sign.outputs.p8_path }}
+          MACOS_SIGN_STATE_DIR: ${{ steps.macos_sign.outputs.state_dir }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          mise exec -- python ../tools/macos_sign.py notarize \
+            --dmg "dist/studio-darwin-arm64/inferyard-studio-v${VERSION}-darwin-arm64.dmg" \
+            --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-arm64" \
+            --cli "dist/studio-darwin-arm64/inferyardd-v${VERSION}-darwin-amd64" \
+            --cli "dist/studio-darwin-arm64/inferyard-v${VERSION}-darwin-arm64" \
+            --cli "dist/studio-darwin-arm64/inferyard-v${VERSION}-darwin-amd64" \
+            --identity "$MACOS_SIGN_IDENTITY" \
+            --keychain "$MACOS_SIGN_KEYCHAIN" \
+            --p8 "$MACOS_NOTARY_P8_PATH" \
+            --state-dir "$MACOS_SIGN_STATE_DIR"
       - name: Mount and check macOS DMG
         if: matrix.target == 'darwin-arm64'
         shell: bash
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
           MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release
+          MACOS_SIGNED: ${{ steps.macos_sign.outputs.enabled }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash ../tools/verify_macos_dmg.sh
       - name: Detach macOS DMG
         if: ${{ always() && matrix.target == 'darwin-arm64' }}
         shell: bash
         run: |
           if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-release"; then hdiutil detach "$RUNNER_TEMP/inferyard-studio-release"; fi
+      - name: Clean up macOS signing environment
+        if: ${{ always() && matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.state_dir != '' }}
+        shell: bash
+        env:
+          MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
+          MACOS_SIGN_STATE_DIR: ${{ steps.macos_sign.outputs.state_dir }}
+        run: |
+          mise exec -- python ../tools/macos_sign.py cleanup \
+            --keychain "$MACOS_SIGN_KEYCHAIN" \
+            --state-dir "$MACOS_SIGN_STATE_DIR"
       - name: Install and check Windows installer
         if: matrix.target == 'windows-amd64'
         shell: pwsh
