@@ -808,6 +808,10 @@
           "download_bytes": 30881001760,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-ud-q3kxl",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -815,17 +819,17 @@
               "estimated_mem_bytes": 34874310656,
               "min_disk_bytes": 36507222016,
               "min_ram_bytes": 40802189312,
-              "quality_rank": 91,
-              "recommended_context": 8192,
               "platforms": {
                 "Darwin": [
                   "metal"
                 ]
               },
+              "quality_rank": 91,
               "recommended_args": [
                 "-fa",
                 "on"
-              ]
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "Unsloth",
@@ -849,16 +853,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-UD-Q3_K_XL (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-UD-Q3_K_XL（GGUF）"
-          },
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
           }
         },
         {
           "download_bytes": 14462927136,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-q2kxl",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
+            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -866,17 +870,17 @@
               "estimated_mem_bytes": 30473453568,
               "min_disk_bytes": 40802189312,
               "min_ram_bytes": 38654705664,
-              "quality_rank": 89,
-              "recommended_context": 8192,
               "platforms": {
                 "Darwin": [
                   "metal"
                 ]
               },
+              "quality_rank": 89,
               "recommended_args": [
                 "-fa",
                 "on"
-              ]
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "ISTA-DASLab",
@@ -900,16 +904,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL（GGUF）"
-          },
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
           }
         },
         {
           "download_bytes": 16613949728,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-iq3s",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
+            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -917,17 +921,17 @@
               "estimated_mem_bytes": 31504449536,
               "min_disk_bytes": 42949672960,
               "min_ram_bytes": 38654705664,
-              "quality_rank": 91,
-              "recommended_context": 8192,
               "platforms": {
                 "Darwin": [
                   "metal"
                 ]
               },
+              "quality_rank": 91,
               "recommended_args": [
                 "-fa",
                 "on"
-              ]
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "ISTA-DASLab",
@@ -951,10 +955,96 @@
           "title": {
             "en": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S（GGUF）"
+          }
+        },
+        {
+          "download_bytes": 35221034500,
+          "format": "directory",
+          "id": "model-qwen4-35b-a3b-mlx-oq4e-mtp",
+          "platform": "darwin/arm64",
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 37580963840,
+              "min_disk_bytes": 38654705664,
+              "min_ram_bytes": 51539607552,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 92,
+              "recommended_context": 32768
+            }
+          ],
+          "publisher": "mlx-community",
+          "quantization": "oQ4e-mtp",
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+              "revision": "b2ba2a33a33b9885ec2795ad418bcf54735499d1"
+            },
+            "modelscope": {
+              "repo": "mlx-community/Qwen4-35B-A3B-oQ4e-mtp",
+              "revision": "a45a73865653883862adbfb1139b608211fa3a3b"
+            }
+          },
+          "summary": {
+            "en": "Official-base mlx-community oQ4e-mtp Qwen4-35B-A3B MLX build with MTP weights: 118/120 (thinking mode on, 32K context) at 43.5 tok/s output throughput on 64 GiB Apple Silicon.",
+            "zh-Hans": "mlx-community 原版 Qwen4-35B-A3B oQ4e-mtp（含 MTP 权重）：开启思考模式（32K 上下文）在 64 GiB Apple Silicon 上取得 118/120 与 43.5 tok/s 输出吞吐。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-oQ4e-mtp (MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-oQ4e-mtp（MLX）"
           },
           "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken for local custom Qwen4Tokenizer support.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken（支持自定义 Qwen4Tokenizer）。"
+          }
+        },
+        {
+          "download_bytes": 48722679606,
+          "format": "directory",
+          "id": "model-qwen4-35b-a3b-mlx-oq6e-mtp",
+          "platform": "darwin/arm64",
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 49392123904,
+              "min_disk_bytes": 53687091200,
+              "min_ram_bytes": 60129542144,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 91,
+              "recommended_context": 32768
+            }
+          ],
+          "publisher": "mlx-community",
+          "quantization": "oQ6e-mtp",
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Qwen4-35B-A3B-oQ6e-mtp",
+              "revision": "d60cd0314fde847dc6e2eae7ed757006fefbb7ed"
+            },
+            "modelscope": {
+              "repo": "mlx-community/Qwen4-35B-A3B-oQ6e-mtp",
+              "revision": "50636c93ae79545fde5395c866cff73dec9b856b"
+            }
+          },
+          "summary": {
+            "en": "Official-base mlx-community oQ6e-mtp 6-bit Qwen4-35B-A3B MLX build with MTP weights: 117/120 (thinking mode on, 32K context) at 48.0 tok/s output throughput within the default 64 GiB Metal limit.",
+            "zh-Hans": "mlx-community 原版 Qwen4-35B-A3B oQ6e-mtp（6-bit 含 MTP 权重）：开启思考模式（32K 上下文）在 64 GiB 默认 Metal 上限内稳跑，取得 117/120 与 48.0 tok/s 输出吞吐。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-oQ6e-mtp (MLX)",
+            "zh-Hans": "Qwen4-35B-A3B-oQ6e-mtp（MLX）"
+          },
+          "note": {
+            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken; 45.4 GiB weights fit within 64 GiB unified memory.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken；45.4 GiB 权重可在 64 GiB 统一内存默认上限内稳定运行。"
           }
         }
       ],
