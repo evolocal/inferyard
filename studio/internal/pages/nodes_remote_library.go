@@ -75,9 +75,14 @@ func (s *viewState) renderRemoteDownloadRow(c *ui.Context, node core.NodeSnapsho
 				smBadge(c, srcLabel, stateNeutral, badgeSoft)
 			}
 			smBadge(c, tr(c, "nodes.lib.dl_direct_badge"), stateInfo, badgeSoft)
-			if dl.State == "failed" {
-				smBadge(c, tr(c, "common.state.failed"), stateDanger, badgeSoft)
-			}
+			failLabel := tr(c, "common.state.failed")
+			failBadgeW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, failLabel)
+			ui.Box(c.Key("remote-dl-failed-slot-" + dl.TaskID)).MinWidth(failBadgeW).MinHeight(badgeRowMinHeight(c)).
+				Shrink(0).AlignItems(ui.Start).Justify(ui.Center).Children(func() {
+				if dl.State == "failed" {
+					smBadge(c, failLabel, stateDanger, badgeSoft).MinWidth(failBadgeW)
+				}
+			})
 			ui.Box(c).Grow(1)
 			progMinW := tabularSampleWidth(c, "999.99 MiB / 9.99 GiB  999.9 MiB/s", t.Type.Caption, 400)
 			ui.Box(c).MaxWidthPercent(100).MinWidth(progMinW).MinHeight(captionLineHeight(c)).AlignItems(ui.End).Justify(ui.Center).Children(func() {

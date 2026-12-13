@@ -192,10 +192,13 @@ func sidebarQueueTaskStatusMinWidth(c *ui.Context) float32 {
 		stateLabelFor(loc, "running"),
 		stateLabelFor(loc, "cancelling"),
 		l10n.T(loc, "common.task.queued"),
+		l10n.T(loc, "common.task.prep.switching_service"),
+		l10n.T(loc, "common.task.prep.starting_engine"),
+		l10n.T(loc, "common.task.prep.binding"),
 	} {
 		maxW = max(maxW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
 	}
-	return maxW
+	return min(maxW, max(float32(108), c.Theme().Space(30)))
 }
 
 func (s *viewState) sidebarQueueRow(c *ui.Context) {

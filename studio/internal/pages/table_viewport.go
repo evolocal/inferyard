@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
 type pageTableViewportSpec struct {
@@ -37,17 +38,32 @@ func syncPageTableSelection(s *pageTableState, count int) {
 	}
 }
 
-func computePageTableViewportSpec(c *ui.Context, s *pageTableState, columns []ui.TableColumn) pageTableViewportSpec {
+func resolvePageTableEffectiveWidth(c *ui.Context, s *pageTableState, host ui.Element, winW float32) float32 {
+	effectiveW := s.lastViewportW
+	if hostW := host.LayoutBounds().W; hostW > 0 {
+		effectiveW = hostW
+	}
+	if s.lastWinW > 0 && s.lastWinW != winW && (effectiveW <= 0 || effectiveW == s.lastViewportW) {
+		if design.HasContainerWidthHint(c) {
+			effectiveW = estimatedContentWidth(c)
+		} else if s.lastViewportW > 0 {
+			effectiveW = max(float32(200), s.lastViewportW+(winW-s.lastWinW))
+		}
+	}
+	if effectiveW > 0 {
+		return effectiveW
+	}
+	if est := estimatedContentWidth(c); est > 0 {
+		return est
+	}
+	return winW
+}
+
+func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Element, columns []ui.TableColumn) pageTableViewportSpec {
 	normCols := pageTableNormalizedColumns(c, columns)
 	least := pageTableLeastWidth(c, s, normCols)
 	winW, winH := c.Size()
-	effectiveW := s.lastViewportW
-	if effectiveW <= 0 {
-		effectiveW = estimatedContentWidth(c)
-		if effectiveW <= 0 {
-			effectiveW = winW
-		}
-	}
+	effectiveW := resolvePageTableEffectiveWidth(c, s, host, winW)
 	scrollBoth := effectiveW > 0 && effectiveW < least
 	fadeFrac := float32(0.06)
 	if effectiveW > 0 {

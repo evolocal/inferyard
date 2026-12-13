@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -244,10 +245,22 @@ func diagnosticCodeChip(c *ui.Context, code string) {
 	})
 }
 
+func diagnosticMetaLabelMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	minW := max(float32(76), c.Theme().Rem(6.2))
+	for _, key := range []string{"common.error.code_label", "common.error.limitations_label"} {
+		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: t.Type.Caption})
+		if ceilW := float32(math.Ceil(float64(w))) + 2; ceilW > minW {
+			minW = ceilW
+		}
+	}
+	return minW
+}
+
 func diagnosticMetaRow(c *ui.Context, label string, content func()) {
 	t := tokens(c)
 	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(76).SingleLine()
+		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(diagnosticMetaLabelMinWidth(c)).SingleLine()
 		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(content)
 	})
 }

@@ -56,12 +56,17 @@ func drawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer f
 }
 
 func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, build func(panel ui.Element)) ui.Element {
+	return studioDialogWidth(c, open, options, 0, build)
+}
+
+func studioDialogWidth(c *ui.Context, open *bool, options components.DialogOptions, width float32, build func(panel ui.Element)) ui.Element {
 	drag := options.WindowDragHeight
 	if drag <= 0 {
 		drag = sidebar.HeaderHeight(c)
 	}
 	return design.DialogFrame(c, open, design.DialogFrameOptions{
 		Label:                options.Label,
+		Width:                width,
 		Inset:                options.Inset,
 		WindowDragHeight:     drag,
 		DisableWindowDrag:    options.DisableWindowDrag,
@@ -139,8 +144,8 @@ func alertDialogScaffold(c *ui.Context, open *bool, spec alertDialogSpec) {
 		studioDialog(c, open, components.DialogOptions{Label: spec.Title}, nil)
 		return
 	}
-	studioDialog(c.Key(spec.Key), open, components.DialogOptions{Label: spec.Title}, func(panel ui.Element) {
-		panel.Role(ui.RoleAlertDialog).Width(c.Theme().Space(spec.WidthSpaces)).MaxWidthPercent(92).Children(func() {
+	studioDialogWidth(c.Key(spec.Key), open, components.DialogOptions{Label: spec.Title}, c.Theme().Space(spec.WidthSpaces), func(panel ui.Element) {
+		panel.Role(ui.RoleAlertDialog).Children(func() {
 			design.DialogScrollScaffold(c, "dlg-scroll-"+spec.Key,
 				func() { heading(c, spec.Title, 2) },
 				spec.Body,

@@ -4,6 +4,7 @@ import "github.com/egoist/mygo/ui"
 
 type DialogFrameOptions struct {
 	Label                string
+	Width                float32
 	Inset                float32
 	WindowDragHeight     float32
 	DisableWindowDrag    bool
@@ -78,9 +79,13 @@ func buildDialogPanel(c *ui.Context, options DialogFrameOptions, inset float32, 
 	t := TokensOf(c)
 	theme := c.Theme()
 	w, h := c.Size()
+	defaultW := options.Width
+	if defaultW <= 0 {
+		defaultW = theme.Space(110)
+	}
 	panel := ApplyShadow(
 		ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
-			Width(theme.Space(110)).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
+			Width(defaultW).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
 			Padding(t.Density.Section).Gap(t.Density.Stack).Radius(t.Radius.Modal).
 			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 			TextColor(t.Color.FgPrimary),
@@ -89,7 +94,7 @@ func buildDialogPanel(c *ui.Context, options DialogFrameOptions, inset float32, 
 	panel.Clicked()
 	panelW := panel.LayoutBounds().W
 	if panelW <= 0 {
-		panelW = theme.Space(110)
+		panelW = defaultW
 		if w > 0 {
 			panelW = min(panelW, max(0, w-2*inset))
 		}

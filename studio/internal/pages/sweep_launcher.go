@@ -44,7 +44,7 @@ func (s *viewState) sweepSelection(c *ui.Context) bool {
 
 func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPreviewCache {
 	l, t := s.sweepState(), tokens(c)
-	baseBox := sweepSectionFrame(c, "sweep-base-box")
+	baseBox := sweepSectionFrame(c, "sweep-base-box").Transition(sizeHeightTransition(c))
 	previewCache := ui.Local(baseBox, "sweep-preview-cache", func() sweepPreviewCache { return sweepPreviewCache{} })
 	baseBox.Children(func() {
 		sweepSectionHeader(c, tr(c, "sweep.section.base"),
@@ -71,10 +71,13 @@ func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPrevi
 }
 
 func (s *viewState) sweepReasoningModeView(c *ui.Context) {
-	s.reasoningModeView(c)
-	if s.effectiveReasoningMode() != core.ReasoningModeOn {
-		secondaryCaption(c, tr(c, pick(s.sweepState().mode == sweepModeCombo, "sweep.combo.measure_only", "sweep.measure_only")))
-	}
+	t := tokens(c)
+	ui.Column(c.Key("sweep-reasoning-mode")).FillWidth().Gap(0).Children(func() {
+		s.reasoningModeView(c)
+		collapseRevealPadded(c, "sweep-reasoning-measure-only", s.effectiveReasoningMode() != core.ReasoningModeOn, collapseSpacing{Top: t.Density.Tight}, func() {
+			secondaryCaption(c, tr(c, pick(s.sweepState().mode == sweepModeCombo, "sweep.combo.measure_only", "sweep.measure_only")))
+		})
+	})
 }
 
 func (s *viewState) renderSweepFixedSlotBadge(c *ui.Context, family string) {
@@ -174,7 +177,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 	collapseReveal(c, "sweep-start-active", showActive, 0, func() {
 		r := s.sweepResultUI()
 		noticeBanner(c, noticeBannerOptions{
-			Kind: stateInfo, Size: bannerCompact, Message: tr(c, "sweep.active.running"),
+			Key: "sweep-start-active-notice", Kind: stateInfo, Size: bannerCompact, Message: tr(c, "sweep.active.running"), NoTransition: true,
 			Actions: func() {
 				if _, ok := s.findSweepRecord(active); ok {
 					outlineButton(c, tr(c, "sweep.action.view_progress")).OnClick(func() { s.openSweep(active) })
@@ -186,7 +189,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 	compactNoticeReveal(c, "sweep-start-reason", !showActive && reason != "", 0, stateWarning, reason)
 	collapseReveal(c, "sweep-start-confirm", showConfirm, 0, func() {
 		noticeBanner(c, noticeBannerOptions{
-			Kind: stateWarning, Size: bannerCompact,
+			Key: "sweep-start-confirm-notice", Kind: stateWarning, Size: bannerCompact, NoTransition: true,
 			Message: trf(c, "sweep.confirm.services", "services", strings.Join(l.confirmServices, ", ")),
 			Actions: func() {
 				outlineButton(c, tr(c, "common.cancel")).OnClick(func() { l.confirmServices = nil })
@@ -349,7 +352,7 @@ func renderSweepAxisSection(c *ui.Context, spec sweepAxisSectionSpec) {
 		return
 	}
 	t, compact := tokens(c), compactLayout(c)
-	sweepSectionFrame(c, spec.keyPrefix+"sweep-axes-box").Children(func() {
+	sweepSectionFrame(c, spec.keyPrefix+"sweep-axes-box").Transition(siblingPositionTransition(c)).Children(func() {
 		leading := spec.leading
 		if leading == nil {
 			leading = func() {

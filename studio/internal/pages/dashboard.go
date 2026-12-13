@@ -89,8 +89,10 @@ func (s *viewState) dashboardView(c *ui.Context) {
 	notices := s.dashboardTaskNotices()
 	collapseReveal(c, "dashboard-task-notices", len(notices) > 0, t.Density.Tight, func() {
 		for _, task := range notices {
-			ui.Text(c, taskLabel(task))
-			errorView(c, task.Error)
+			ui.Column(c.Key("dashboard-task-notice-" + task.TaskId)).FillWidth().Gap(t.Density.Tight).Children(func() {
+				ui.Text(c, taskLabel(task))
+				errorRecoveryBannerInReveal(c, task.Error, nil)
+			})
 		}
 	})
 	s.inlineRunDetailView(c)

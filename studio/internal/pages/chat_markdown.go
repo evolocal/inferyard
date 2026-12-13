@@ -234,55 +234,62 @@ func splitTableRow(line string) []string {
 func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string) {
 	t := tokens(c)
 	blocks := parseMarkdownBlocks(raw)
+	blkTr := sizeHeightTransition(c)
+	if motionAnimated(c) {
+		blkTr.Position = true
+	}
 	for idx, blk := range blocks {
 		key := fmt.Sprintf("%s-%d", msgID, idx)
-		switch blk.kind {
-		case mdHeading:
-			size := pick(blk.level <= 2, t.Type.Section*1.12, t.Type.Body*1.04)
-			topPad := pick(idx == 0, float32(0), float32(6))
-			ui.Box(c.Key("md-h-"+key)).FillWidth().Padding(topPad, 0, 0, 0).Children(func() {
-				ui.RichText(c, parseChatInlineSpans(c, blk.text)...).
-					FontWeight(600).FontSize(size).LineHeight(1.4).TextColor(t.Color.FgPrimary).Selectable()
-			})
-		case mdParagraph:
-			ui.RichText(c.Key("md-p-"+key), parseChatInlineSpans(c, blk.text)...).
-				FontSize(t.Type.Body).LineHeight(1.65).TextColor(t.Color.FgPrimary).Selectable()
-		case mdBulletList:
-			ui.Column(c.Key("md-ul-"+key)).FillWidth().Gap(5).Children(func() {
-				for j, item := range blk.items {
-					ui.Row(c.Key(fmt.Sprintf("ul-%d", j))).FillWidth().AlignItems(ui.Start).Gap(6).Padding(0, 0, 0, 2).Children(func() {
-						ui.Box(c).Width(14).Shrink(0).Padding(8, 0, 0, 4).Children(func() {
-							ui.Box(c).Size(4.5, 4.5).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
+		ui.Column(c.Key(fmt.Sprintf("md-blk-%d", idx))).FillWidth().MinWidth(0).
+			Transition(blkTr).Children(func() {
+			switch blk.kind {
+			case mdHeading:
+				size := pick(blk.level <= 2, t.Type.Section*1.12, t.Type.Body*1.04)
+				topPad := pick(idx == 0, float32(0), float32(6))
+				ui.Box(c.Key("md-h-"+key)).FillWidth().Padding(topPad, 0, 0, 0).Children(func() {
+					ui.RichText(c, parseChatInlineSpans(c, blk.text)...).
+						FontWeight(600).FontSize(size).LineHeight(1.4).TextColor(t.Color.FgPrimary).Selectable()
+				})
+			case mdParagraph:
+				ui.RichText(c.Key("md-p-"+key), parseChatInlineSpans(c, blk.text)...).
+					FontSize(t.Type.Body).LineHeight(1.65).TextColor(t.Color.FgPrimary).Selectable()
+			case mdBulletList:
+				ui.Column(c.Key("md-ul-" + key)).FillWidth().Gap(5).Children(func() {
+					for j, item := range blk.items {
+						ui.Row(c.Key(fmt.Sprintf("ul-%d", j))).FillWidth().AlignItems(ui.Start).Gap(6).Padding(0, 0, 0, 2).Children(func() {
+							ui.Box(c).Width(14).Shrink(0).Padding(8, 0, 0, 4).Children(func() {
+								ui.Box(c).Size(4.5, 4.5).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
+							})
+							ui.RichText(c, parseChatInlineSpans(c, item)...).
+								FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
 						})
-						ui.RichText(c, parseChatInlineSpans(c, item)...).
-							FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
-					})
-				}
-			})
-		case mdOrderedList:
-			ui.Column(c.Key("md-ol-"+key)).FillWidth().Gap(5).Children(func() {
-				for j, item := range blk.items {
-					ui.Row(c.Key(fmt.Sprintf("ol-%d", j))).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d.", j+1)).FontSize(t.Type.Body).LineHeight(1.6).FontFeatures("tnum").
-							TextColor(t.Color.FgTertiary).MinWidth(20).Shrink(0).SingleLine()
-						ui.RichText(c, parseChatInlineSpans(c, item)...).
-							FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
-					})
-				}
-			})
-		case mdQuote:
-			ui.Row(c.Key("md-q-"+key)).FillWidth().Gap(10).Padding(2, 4, 2, 2).Children(func() {
-				ui.Box(c).Width(2.5).FillHeight().Shrink(0).Radius(2).Background(t.Color.BorderStrong)
-				ui.RichText(c, parseChatInlineSpans(c, blk.text)...).
-					FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
-			})
-		case mdTable:
-			s.renderChatMarkdownTable(c, key, blk.headers, blk.rows)
-		case mdRule:
-			ui.Box(c.Key("md-hr-"+key)).FillWidth().Padding(4, 0).Children(func() { cardDivider(c) })
-		case mdCode:
-			s.renderChatMarkdownCodeBlock(c, key, blk.lang, blk.text)
-		}
+					}
+				})
+			case mdOrderedList:
+				ui.Column(c.Key("md-ol-" + key)).FillWidth().Gap(5).Children(func() {
+					for j, item := range blk.items {
+						ui.Row(c.Key(fmt.Sprintf("ol-%d", j))).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
+							ui.Text(c, fmt.Sprintf("%d.", j+1)).FontSize(t.Type.Body).LineHeight(1.6).FontFeatures("tnum").
+								TextColor(t.Color.FgTertiary).MinWidth(20).Shrink(0).SingleLine()
+							ui.RichText(c, parseChatInlineSpans(c, item)...).
+								FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
+						})
+					}
+				})
+			case mdQuote:
+				ui.Row(c.Key("md-q-"+key)).FillWidth().Gap(10).Padding(2, 4, 2, 2).Children(func() {
+					ui.Box(c).Width(2.5).FillHeight().Shrink(0).Radius(2).Background(t.Color.BorderStrong)
+					ui.RichText(c, parseChatInlineSpans(c, blk.text)...).
+						FontSize(t.Type.Body).LineHeight(1.6).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
+				})
+			case mdTable:
+				s.renderChatMarkdownTable(c, key, blk.headers, blk.rows)
+			case mdRule:
+				ui.Box(c.Key("md-hr-"+key)).FillWidth().Padding(4, 0).Children(func() { cardDivider(c) })
+			case mdCode:
+				s.renderChatMarkdownCodeBlock(c, key, blk.lang, blk.text)
+			}
+		})
 	}
 }
 

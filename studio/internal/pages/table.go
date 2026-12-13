@@ -82,12 +82,12 @@ func (s *pageTableState) Focus(c *ui.Context) { s.focus.Focus(c) }
 
 func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.TableColumn, count int, cell func(int, int)) ui.Element {
 	syncPageTableSelection(s, count)
-	spec := computePageTableViewportSpec(c, s, columns)
+	host := ui.Box(c).FillWidth().MinWidth(0)
+	spec := computePageTableViewportSpec(c, s, host, columns)
 	axes := components.ScrollVertical
 	if spec.scrollBoth {
 		axes = components.ScrollBoth
 	}
-	host := ui.Box(c).FillWidth().MinWidth(0)
 	var viewport ui.Element
 	host.Children(func() {
 		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
@@ -112,7 +112,9 @@ func insetTableBox(c *ui.Context, key string, transition bool, body func()) {
 	if transition {
 		box.Transition(sizeHeightTransition(c))
 	}
-	applyMaterial(c, box, materialInset).Children(body)
+	applyMaterial(c, box, materialInset)
+	innerW := max(float32(200), containerWidth(c, box, 0)-2)
+	box.Children(func() { withContainerWidthHint(c, innerW, body) })
 }
 
 func paginateSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {

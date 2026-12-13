@@ -166,22 +166,22 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 			})
 		})
 		ui.Row(c.Key("update-setting-actions")).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-			Transition(siblingPositionTransition(c)).Children(func() {
-			if hasUpdateDetail {
-				ui.Box(c.Key("update-setting-view-btn")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-					outlineButton(c, tr(c, "update.action.view")).OnClick(func() { s.updateDialogOpen = true })
+			Children(func() {
+				if hasUpdateDetail {
+					ui.Box(c.Key("update-setting-view-btn")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+						outlineButton(c, tr(c, "update.action.view")).OnClick(func() { s.updateDialogOpen = true })
+					})
+				}
+				ui.Box(c.Key("update-setting-check-btn")).Shrink(0).Children(func() {
+					button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).OnClick(func() {
+						s.updateDialogOpen = true
+						s.triggerUpdateCheck()
+					})
 				})
-			}
-			ui.Box(c.Key("update-setting-check-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				button(c, tr(c, "update.action.check")).Disabled(checkingOrBusy).OnClick(func() {
-					s.updateDialogOpen = true
-					s.triggerUpdateCheck()
+				ui.Box(c.Key("update-setting-changelog-btn")).Shrink(0).Children(func() {
+					updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, updateChangelogURL(st)) })
 				})
 			})
-			ui.Box(c.Key("update-setting-changelog-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, updateChangelogURL(st)) })
-			})
-		})
 	})
 }
 
@@ -349,12 +349,11 @@ func (s *viewState) updateDialog(c *ui.Context) {
 	st, loc := s.currentUpdateState(), contextLocale(c)
 	title := tr(c, "update.title")
 	c.Key("update-dialog")
-	studioDialog(c, &s.updateDialogOpen, components.DialogOptions{
+	studioDialogWidth(c, &s.updateDialogOpen, components.DialogOptions{
 		Label:                title,
 		DisableBackdropClose: st.State == core.UpdateApplying,
 		DisableEscapeClose:   st.State == core.UpdateApplying,
-	}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(125)).MaxWidthPercent(92)
+	}, c.Theme().Space(125), func(panel ui.Element) {
 		workloads := s.effectiveUpdateWorkloads()
 		t := tokens(c)
 		design.DialogScrollScaffold(c, "update-dialog-scroll",

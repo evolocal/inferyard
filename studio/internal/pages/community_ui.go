@@ -11,6 +11,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,16 +32,17 @@ func init() {
 }
 
 type communityUIState struct {
-	authLoaded        bool
-	authStamp         string
-	authStatus        community.AuthStatus
-	signingIn         bool
-	avatarURL         string
-	avatarLoading     bool
-	avatarBitmap      *ui.Bitmap
-	aggregatesLoaded  bool
-	aggregatesFetched bool
-	aggregates        []community.AggregateEntry
+	authLoaded         bool
+	authStamp          string
+	authStatus         community.AuthStatus
+	signingIn          bool
+	avatarURL          string
+	avatarLoading      bool
+	avatarBitmap       *ui.Bitmap
+	aggregatesLoaded   bool
+	aggregatesFetched  bool
+	aggregatesFetching bool
+	aggregates         []community.AggregateEntry
 
 	shares map[shareKey]*shareState
 }
@@ -150,9 +152,8 @@ func (s *viewState) settingsCommunityButtons(c *ui.Context, status community.Aut
 	t := tokens(c)
 	hWrapCenter(c, t.Density.Row, func() {
 		if !status.Authenticated {
-			lbl := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
-			btn := primaryButton(c, lbl)
-			btn.Disabled(s.community.signingIn)
+			btn := primaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).
+				Disabled(s.community.signingIn)
 			if !s.community.signingIn && btn.Clicked() {
 				s.startCommunityGitHubSignIn(c)
 			}
@@ -185,16 +186,18 @@ func (s *viewState) ensureCommunityAggregatesLoaded() []community.AggregateEntry
 		return s.community.aggregates
 	}
 	s.community.aggregatesFetched = true
+	s.community.aggregatesFetching = true
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
 		entries, err := community.FetchAggregates(ctx, nil)
-		if err != nil {
-			return
-		}
 		s.updateViewIfActive(func() {
+			s.community.aggregatesFetching = false
+			if err != nil {
+				return
+			}
 			s.community.aggregates = entries
 			s.community.aggregatesLoaded = true
 		})
@@ -327,10 +330,19 @@ func (s *viewState) renderAccountAvatar(c *ui.Context, status community.AuthStat
 	})
 }
 
+func sidebarAccountWrapMinHeight(c *ui.Context) float32 {
+	t := tokens(c)
+	textColH := singleLineTextHeight(c, t.Type.Caption) + 1 + singleLineTextHeight(c, t.Type.ShellDetail)
+	signedInRowH := max(float32(26), max(float32(24), textColH)+t.Density.Tight*2)
+	signedOutRowH := max(float32(16), singleLineTextHeight(c, t.Type.Body)) + t.Density.Inset*2
+	return float32(math.Ceil(float64(max(signedInRowH, signedOutRowH) + t.Density.Tight*2)))
+}
+
 func (s *viewState) sidebarAccountBar(c *ui.Context) {
 	t := tokens(c)
 	status := s.ensureCommunityAuthLoaded()
-	ui.Box(c.Key("sidebar-account-wrap")).FillWidth().Padding(t.Density.Tight, t.Density.Row).Children(func() {
+	ui.Box(c.Key("sidebar-account-wrap")).FillWidth().MinHeight(sidebarAccountWrapMinHeight(c)).
+		Justify(ui.Center).Padding(t.Density.Tight, t.Density.Row).Children(func() {
 		if !status.Authenticated {
 			lbl := tr(c, pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in"))
 			fg := t.Color.FgSecondary
@@ -414,7 +426,9 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 	matched := community.AggregatesForArtifact(all, artifactID, preferredHW)
 	t := tokens(c)
 	limit := min(len(matched), 4)
-	vStack(c.Key("catalog-drawer-community-"+artifactID), t.Density.Tight, func() {
+	minBodyH := max(float32(52), captionLineHeight(c)*2+t.Density.Tight*2+5)
+	ui.Column(c.Key("catalog-drawer-community")).FillWidth().MinWidth(0).Gap(t.Density.Tight).
+		Transition(sizeHeightTransition(c)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			heading(c, tr(c, "models.catalog.community.heading"), 3)
 			ui.Box(c).Grow(1)
@@ -422,15 +436,24 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 				c.OpenURLThen(community.WebsiteURL()+"/benchmarks", nil)
 			}
 		})
-		if len(matched) == 0 {
-			sunkenColumn(c.Key("catalog-drawer-community-empty-"+artifactID), t.Density.Tight, t.Density.Row, 0, func() {
-				tertiaryCaption(c, tr(c, "models.catalog.community.empty"))
-			})
-			return
-		}
-		for i := range limit {
-			renderCommunityAggregateRow(c, matched[i])
-		}
+		ui.Column(c.Key("catalog-drawer-community-body")).FillWidth().MinWidth(0).MinHeight(minBodyH).Gap(t.Density.Tight).
+			Transition(sizeHeightTransition(c)).Children(func() {
+			if len(matched) == 0 {
+				if s.community.aggregatesFetching {
+					sunkenColumn(c.Key("catalog-drawer-community-loading"), t.Density.Tight, t.Density.Row, 0, func() {
+						components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: tr(c, "common.loading.detail_content")})
+					}).MinHeight(minBodyH).Justify(ui.Center)
+					return
+				}
+				sunkenColumn(c.Key("catalog-drawer-community-empty"), t.Density.Tight, t.Density.Row, 0, func() {
+					tertiaryCaption(c, tr(c, "models.catalog.community.empty"))
+				}).MinHeight(minBodyH).Justify(ui.Center)
+				return
+			}
+			for i := range limit {
+				renderCommunityAggregateRow(c, matched[i])
+			}
+		})
 	})
 }
 

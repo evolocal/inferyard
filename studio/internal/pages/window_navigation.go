@@ -310,7 +310,9 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 				txt.Bold()
 			}
 			if activity != "" {
-				dotLoader(c, dots.PatternSpinner, 12, t.Color.Active.Fg, "").Shrink(0)
+				ui.Box(c.Key("nav-act-" + id)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+					dotLoader(c, dots.PatternSpinner, 12, t.Color.Active.Fg, "")
+				})
 			}
 			renderSidebarCountPill(c, countText, countLive)
 		})

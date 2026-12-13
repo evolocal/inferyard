@@ -325,13 +325,36 @@ func Divider(c *ui.Context) ui.Element {
 	return ui.Box(c).FillWidth().Height(1).Background(TokensOf(c).Color.BorderSubtle)
 }
 
+// ApplyBorderOverlay keeps layout border width fixed at 1px while drawing a
+// thicker emphasis stroke in DrawOver so HighContrast or active emphasis never
+// shifts element bounds.
+func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color ui.Color, radius float32) ui.Element {
+	el.Border(1, color)
+	if strokeWidth <= 1 || color.A == 0 {
+		return el
+	}
+	half := strokeWidth / 2
+	return el.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if r.W <= strokeWidth || r.H <= strokeWidth {
+			return
+		}
+		effRad := min(radius, min(r.W, r.H)/2)
+		p.Stroke(
+			ui.Rect{X: r.X + half, Y: r.Y + half, W: max(0, r.W-strokeWidth), H: max(0, r.H-strokeWidth)},
+			color,
+			max(0, effRad-half),
+			strokeWidth,
+		)
+	})
+}
+
 func InsetWell(c *ui.Context, el ui.Element) ui.Element {
 	t := TokensOf(c)
-	el.Background(t.Color.Sunken).Radius(t.Radius.Inset).NoShadow()
+	border := ui.Color{}
 	if c.Preferences().HighContrast {
-		el.Border(1, t.Color.BorderSubtle)
+		border = t.Color.BorderSubtle
 	}
-	return el
+	return el.Background(t.Color.Sunken).Radius(t.Radius.Inset).Border(1, border).NoShadow()
 }
 
 func CompactLayout(c *ui.Context) bool {

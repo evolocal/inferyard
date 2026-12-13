@@ -69,7 +69,7 @@ func dangerSection(c *ui.Context, title string, body func()) {
 			Border(t.Card.Edge, t.Color.Danger.Border).
 			Transition(sizeHeightTransition(c))
 		if c.Preferences().HighContrast {
-			box.Border(1.5, t.Color.Danger.Solid)
+			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
 		} else {
 			applyShadow(box, t.Elevation.XS)
 		}
@@ -134,7 +134,7 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH
 		Background(t.Color.Surface).
 		Border(t.Card.Edge, t.Color.BorderSubtle)
 	if c.Preferences().HighContrast {
-		tile.Border(1.5, t.Color.BorderDefault)
+		design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating)
 	}
 	tile.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {

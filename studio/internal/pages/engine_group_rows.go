@@ -105,13 +105,14 @@ func (s *viewState) hasVisibleEngineUpdateAction(eng core.EngineAsset) bool {
 	return ok && upd.HasUpdate && !upd.LatestInstalled && strings.TrimSpace(upd.LatestVersion) != ""
 }
 
-func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, eng core.EngineAsset) {
-	if !s.hasVisibleEngineUpdateAction(eng) {
-		return
-	}
+func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, eng core.EngineAsset, show bool) {
 	slotSz := squareIconButtonSize(c)
-	ui.Box(c.Key(key)).MinWidth(slotSz).MinHeight(slotSz).Shrink(0).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
+	ui.Box(c.Key(key)).Size(slotSz, slotSz).Shrink(0).
+		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		if show && s.hasVisibleEngineUpdateAction(eng) {
+			s.renderEngineUpdateAction(c, eng)
+		}
+	})
 }
 
 func (s *viewState) installedEngineRow(c *ui.Context, key string, group engineFamilyGroup, versionName string, details, actions func()) {
@@ -164,7 +165,7 @@ func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, 
 		}).MinWidth(0)
 		s.renderEngineSubtitle(c, eng, st.isRemote, false)
 	}, func() {
-		s.renderOptionalEngineUpdateAction(c, "eng-update-slot-"+eng.Name, eng)
+		s.renderOptionalEngineUpdateAction(c, "eng-update-slot-"+eng.Name, eng, true)
 		s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
 		s.engineHomepageButton(c, eng)
 		s.renderEngineRowTailActions(c, st, eng)
@@ -233,9 +234,7 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 		}).MinWidth(0)
 		s.renderEngineGroupHeaderSubtitle(c, st, group, expanded)
 	}, func() {
-		if !expanded {
-			s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary)
-		}
+		s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary, !expanded)
 		toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
 		toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
 			"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
@@ -250,7 +249,7 @@ func (s *viewState) renderEngineGroupSubList(c *ui.Context, st enginesTabState, 
 	t := tokens(c)
 	ui.Box(c).FillWidth().Padding(0, 0, 10, 34+t.Density.Stack).Children(func() {
 		sunkenColumn(c, 4, 14, 0, func() {
-			if !st.isRemote && group.CleanableCount > 0 {
+			collapseReveal(c, "eng-grp-cleanup-"+group.FamilyID, !st.isRemote && group.CleanableCount > 0, 0, func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(6, 0, 8, 0).Children(func() {
 					secondaryCaption(c, trf(c, "models.engine.cleanup.bar_summary", "count", group.CleanableCount)).Grow(1).MinWidth(0)
 					cleanLabel := trf(c, "models.engine.action.cleanup_old", "count", strconv.Itoa(group.CleanableCount))
@@ -260,14 +259,17 @@ func (s *viewState) renderEngineGroupSubList(c *ui.Context, st enginesTabState, 
 						OnClick(func() { s.openEngineCleanupConfirm(st.cleanupPending, group.FamilyID, group.Title) })
 				})
 				cardDivider(c)
-			}
+			})
 			for i, eng := range group.Engines {
-				if i > 0 {
-					cardDivider(c)
-				}
-				s.installedEngineVersionSubRow(c, st, group, eng)
+				ui.Column(c.Key("eng-sub-item-" + pick(st.isRemote, eng.Path, eng.Name))).FillWidth().Gap(0).
+					Transition(siblingPositionTransition(c)).Children(func() {
+					if i > 0 {
+						cardDivider(c)
+					}
+					s.installedEngineVersionSubRow(c, st, group, eng)
+				})
 			}
-		})
+		}).Transition(sizeHeightTransition(c))
 	})
 }
 
@@ -297,7 +299,9 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 				studioTooltipVisual(c, verEl, raw)
 			}
 			if isDefault {
-				smBadge(c, tr(c, "models.engine.badge.default"), stateInfo, badgeSoft)
+				ui.Box(c.Key("eng-sub-def-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+					smBadge(c, tr(c, "models.engine.badge.default"), stateInfo, badgeSoft)
+				})
 			}
 			if !st.isRemote {
 				badgeLabel, badgeKind := s.engineBadgeState(eng)
@@ -309,11 +313,17 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 		}).MinWidth(0)
 		s.renderEngineSubtitle(c, eng, st.isRemote, group.DuplicateVer[dispVer])
 	}, func() {
-		s.renderOptionalEngineUpdateAction(c, "eng-sub-upd-slot-"+eng.Name, eng)
-		if !st.isRemote && !isDefault && s.eligibility(eng.Name).State != core.EngineCheckIneligible {
-			defLabel := trf(c, "models.engine.action.set_default_label", "name", eng.Name)
-			outlineIconButton(c, remixicon.Star, tr(c, "models.engine.action.set_default")).
-				Label(defLabel).Disabled(s.busy).OnClick(func() { s.setDefaultEngineAction(eng) })
+		s.renderOptionalEngineUpdateAction(c, "eng-sub-upd-slot-"+eng.Name, eng, true)
+		if !st.isRemote {
+			slotSz := squareIconButtonSize(c)
+			ui.Box(c.Key("eng-sub-def-slot-"+eng.Name)).Size(slotSz, slotSz).Shrink(0).
+				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				if !isDefault && s.eligibility(eng.Name).State != core.EngineCheckIneligible {
+					defLabel := trf(c, "models.engine.action.set_default_label", "name", eng.Name)
+					outlineIconButton(c, remixicon.Star, tr(c, "models.engine.action.set_default")).
+						Label(defLabel).Disabled(s.busy).OnClick(func() { s.setDefaultEngineAction(eng) })
+				}
+			})
 		}
 		s.renderEngineRowTailActions(c, st, eng)
 	})

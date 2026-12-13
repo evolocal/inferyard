@@ -29,7 +29,16 @@ func wrapStarterPanelCard(c *ui.Context, onCanvas bool, minH float32, pad []floa
 	if minH > 0 {
 		col.MinHeight(minH)
 	}
-	applyMaterial(c, col.Padding(pad...), materialCard).Children(body)
+	padX := t.Card.PaddingX
+	if len(pad) == 1 {
+		padX = pad[0]
+	} else if len(pad) >= 2 {
+		padX = pad[1]
+	}
+	innerW := max(float32(200), containerWidth(c, col, 0)-padX*2-2)
+	applyMaterial(c, col.Padding(pad...), materialCard).Children(func() {
+		withContainerWidthHint(c, innerW, body)
+	})
 }
 
 func renderStarterDetectingPanel(c *ui.Context, onCanvas bool) {
@@ -68,12 +77,11 @@ func renderStarterDetectingCardSkeleton(c *ui.Context, detecting string) {
 	sunkenColumn(c, t.Density.Inset, t.Density.Stack, 0, func() {
 		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
 	})
-	w, _ := c.Size()
-	cols := pick(w > 0 && w < 680, 1, 2)
-	ui.Grid(c.Key("starter-detecting-skeleton-grid")).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
-		for range cols {
-			applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(148).Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).Radius(t.Radius.Floating).Children(func() {
-				components.Skeleton(c, components.SkeletonOptions{Lines: 3, Label: detecting})
+	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Density.Row).Children(func() {
+		for i := range 3 {
+			applyMaterial(c, ui.Column(c.Key("starter-card-skel-row-"+string(rune('0'+i)))).FillWidth().MinWidth(0).MinHeight(68).
+				Justify(ui.Center).Padding(11, 14), materialSunken).Radius(t.Radius.Surface).Children(func() {
+				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})

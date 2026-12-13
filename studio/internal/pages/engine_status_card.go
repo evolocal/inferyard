@@ -223,13 +223,16 @@ func (s *viewState) engineStatusActiveSections(c *ui.Context, state core.EngineS
 func (s *viewState) engineStatusIdleSections(c *ui.Context, state core.EngineState, isIdle bool, close func()) {
 	t := tokens(c)
 	collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
-		compactNotice(c, stateWarning, tr(c, "engine.notice.orphan_unconfirmed"))
+		noticeBanner(c, noticeBannerOptions{
+			Key: "engine-status-orphan-notice", Kind: stateWarning, Size: bannerCompact,
+			Message: tr(c, "engine.notice.orphan_unconfirmed"), NoTransition: true,
+		})
 		button(c, tr(c, "notif.action.resolve")).FillWidth().OnClick(func() {
 			s.navigateTo("services", "")
 			close()
 		})
 	})
-	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() { errorView(c, state.Error) })
+	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() { errorRecoveryBannerInReveal(c, state.Error, nil) })
 	collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
 		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 	})

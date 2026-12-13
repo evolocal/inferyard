@@ -95,7 +95,7 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 				spec.ModeSwitch()
 			}
 		})
-		ApplyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), MaterialCard).Children(func() {
+		ApplyMaterial(c, ui.Column(c.Key("pipeline-card-"+spec.Key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(SizeHeightTransition(c)), MaterialCard).Children(func() {
 			if spec.Header != nil {
 				spec.Header()
 			}
@@ -119,7 +119,11 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 			})
 			if spec.Body != nil {
 				embedBar := !spec.Progress.Active || len(spec.Steps) == 0
-				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Transition(SizeHeightTransition(c)).Children(func() {
+				bodyTr := SizeHeightTransition(c)
+				if MotionAnimated(c) {
+					bodyTr.Position = true
+				}
+				ui.Column(c.Key("pipeline-body-" + spec.Key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Transition(bodyTr).Children(func() {
 					spec.Body(embedBar)
 				})
 			}

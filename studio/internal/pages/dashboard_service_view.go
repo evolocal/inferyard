@@ -93,8 +93,11 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	})
 	collapseReveal(c, "service-log-diag", showLogIcon, t.Density.Tight, func() { w.engineLogDiagnosticsView(c) })
 	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Density.Tight, func() {
-		compactNotice(c, stateWarning, tr(c, "dashboard.service.orphaned_notice"))
-		errorView(c, w.engineState.Error)
+		noticeBanner(c, noticeBannerOptions{
+			Key: "service-orphaned-notice", Kind: stateWarning, Size: bannerCompact,
+			Message: tr(c, "dashboard.service.orphaned_notice"), NoTransition: true,
+		})
+		errorRecoveryBannerInReveal(c, w.engineState.Error, nil)
 		w.stopOrphanButton(c)
 	})
 	w.renderDashboardServiceStarting(c, embedBar)

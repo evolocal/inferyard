@@ -141,8 +141,8 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		modalW:   min(float32(1040), max(float32(320), winW-64)),
 		previewH: min(float32(504), max(float32(240), winH-244)),
 	}
-	studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, func(panel ui.Element) {
-		panel.Width(metrics.modalW).MaxWidthPercent(94).Children(func() {
+	studioDialogWidth(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, metrics.modalW, func(panel ui.Element) {
+		panel.Children(func() {
 			s.shareCardDialogScaffold(c, st, title, metrics)
 		})
 	})
@@ -167,10 +167,14 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 					ui.Text(c, trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH)).FontFeatures("tnum").FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 				}
 				ui.Spacer(c)
-				if st.preview != nil {
-					leadingIconButton(c, components.ButtonGhost, pick(st.zoomed, remixicon.ArrowLeft, remixicon.Search),
-						tr(c, pick(st.zoomed, "share_card.dialog.edit", "share_card.dialog.zoom"))).OnClick(func() { st.zoomed = !st.zoomed })
-				}
+				zoomLabel := tr(c, pick(st.zoomed, "share_card.dialog.edit", "share_card.dialog.zoom"))
+				zoomMinW := leadingIconButtonMinWidth(c, tr(c, "share_card.dialog.zoom"), tr(c, "share_card.dialog.edit"))
+				leadingIconButton(c, components.ButtonGhost, pick(st.zoomed, remixicon.ArrowLeft, remixicon.Search), zoomLabel).
+					MinWidth(zoomMinW).Disabled(st.preview == nil).OnClick(func() {
+					if st.preview != nil {
+						st.zoomed = !st.zoomed
+					}
+				})
 				outlineIconButton(c, remixicon.X, tr(c, "common.close")).OnClick(s.closeShareCard)
 			}).FillWidth().MinWidth(0)
 		},
@@ -253,28 +257,34 @@ func renderShareCardPreview(c *ui.Context, st *shareCardDialogState, zoomed bool
 
 func (s *viewState) renderShareCardControls(c *ui.Context, st *shareCardDialogState) {
 	t, prev := tokens(c), st.opts
+	rankMetrics := shareCardRankMetrics(st.spec.Entries)
+	showRankBy := st.opts.Template == shareTemplateLeaderboard && len(rankMetrics) > 1
 	vStack(c, t.Density.CardGap, func() {
 		if len(st.spec.AllowedTemplates) > 1 {
 			renderShareCardTemplatePicker(c, st)
 		}
-		if st.opts.Template == shareTemplateLeaderboard {
-			if metrics := shareCardRankMetrics(st.spec.Entries); len(metrics) > 1 {
+		ui.Column(c.Key("share-card-rank-and-ratio")).FillWidth().Gap(0).Children(func() {
+			collapseRevealPadded(c, "share-card-rank-by", showRankBy, collapseSpacing{Bottom: t.Density.CardGap}, func() {
 				shareCardSegmented(c, tr(c, "share_card.field.rank_by"), &st.opts.RankByScore, []shareCardSegOpt[bool]{
-					{Label: tr(c, shareCardMetricKey(metrics[0])), Value: false},
+					{Label: tr(c, shareCardMetricKey(rankMetrics[0])), Value: false},
 					{Label: tr(c, "common.metric.score"), Value: true},
 				})
-			}
-		}
-		shareCardSegmented(c, tr(c, "share_card.field.ratio"), &st.opts.Ratio, []shareCardSegOpt[shareCardRatio]{
-			{Label: tr(c, "share_card.ratio.landscape"), Value: shareRatioLandscape},
-			{Label: tr(c, "share_card.ratio.portrait"), Value: shareRatioPortrait},
+			})
+			ui.Column(c.Key("share-card-ratio-wrap")).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
+				shareCardSegmented(c, tr(c, "share_card.field.ratio"), &st.opts.Ratio, []shareCardSegOpt[shareCardRatio]{
+					{Label: tr(c, "share_card.ratio.landscape"), Value: shareRatioLandscape},
+					{Label: tr(c, "share_card.ratio.portrait"), Value: shareRatioPortrait},
+				})
+			})
 		})
-		shareCardSegmented(c, tr(c, "common.appearance"), &st.opts.ThemeMode, []shareCardSegOpt[string]{
-			{Label: tr(c, "share_card.theme.follow"), Value: core.ThemeSystem},
-			{Label: tr(c, "common.theme.light"), Value: core.ThemeLight},
-			{Label: tr(c, "common.theme.dark"), Value: core.ThemeDark},
+		ui.Column(c.Key("share-card-appearance-wrap")).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
+			shareCardSegmented(c, tr(c, "common.appearance"), &st.opts.ThemeMode, []shareCardSegOpt[string]{
+				{Label: tr(c, "share_card.theme.follow"), Value: core.ThemeSystem},
+				{Label: tr(c, "common.theme.light"), Value: core.ThemeLight},
+				{Label: tr(c, "common.theme.dark"), Value: core.ThemeDark},
+			})
 		})
-	})
+	}).Transition(sizeHeightTransition(c))
 	if prev != st.opts {
 		s.triggerShareCardRender()
 	}
@@ -310,8 +320,12 @@ func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) {
 					txt = ui.Text(c, label).FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine().TextColor(pick(active, fg, t.Color.FgPrimary))
 					if active {
 						txt.FontWeight(650)
-						components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 					}
+					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						if active {
+							components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+						}
+					})
 				})
 				tooltipOnParentIfTruncated(c, item, txt, label, t.Type.Caption, pick(active, 650, 400))
 			}

@@ -18,7 +18,7 @@ func CollapseTransition(c *ui.Context) ui.ElementTransition {
 		Duration:     k.Dur(c, tk.Duration),
 		Ease:         MotionEaseOut,
 		ExitDuration: k.Dur(c, tk.Exit),
-		ExitEase:     MotionEaseIn,
+		ExitEase:     MotionEaseOut,
 		Position:     true,
 		Height:       true,
 		Enter:        &ui.Motion{Collapse: true, Opacity: 0},
@@ -54,12 +54,29 @@ func SiblingPositionTransition(c *ui.Context) ui.ElementTransition {
 	}
 }
 
+type CollapseSpacing struct {
+	Gap    float32
+	Top    float32
+	Bottom float32
+}
+
 func CollapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
+	CollapseRevealPadded(c, key, visible, CollapseSpacing{Gap: gap}, fn)
+}
+
+// CollapseRevealPadded reveals a keyed column with optional vertical padding
+// folded into the collapsing box so closed slots take 0px height and 0px gap
+// while open slots animate padding and content together without gap snaps.
+func CollapseRevealPadded(c *ui.Context, key string, visible bool, sp CollapseSpacing, fn func()) {
 	if !visible {
 		return
 	}
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(gap).
-		Transition(CollapseTransition(c)).Children(fn)
+	col := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(sp.Gap).
+		Transition(CollapseTransition(c))
+	if sp.Top > 0 || sp.Bottom > 0 {
+		col.Padding(sp.Top, 0, sp.Bottom, 0)
+	}
+	col.Children(fn)
 }
 
 func SingleLineHeight(c *ui.Context, size float32) float32 {

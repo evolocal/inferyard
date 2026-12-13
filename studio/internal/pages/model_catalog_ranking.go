@@ -82,6 +82,56 @@ func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inf
 	return snap
 }
 
+type catalogDisplayOrderState struct {
+	scopeKey string
+	order    []string
+}
+
+func recordCatalogFamilyOrder(families []inferyard.ModelCatalogFamily) []string {
+	order := make([]string, len(families))
+	for i, fam := range families {
+		order[i] = fam.ID
+	}
+	return order
+}
+
+// stabilizeCatalogFamilyOrder preserves the visual grid order of already-shown
+// model families while browsing the same filter scope so background memory ticks
+// or async local evidence arrivals update card badges in place without shuffling
+// cards beneath the user's cursor.
+func stabilizeCatalogFamilyOrder(st *catalogDisplayOrderState, scopeKey string, families []inferyard.ModelCatalogFamily) []inferyard.ModelCatalogFamily {
+	if st == nil || len(families) <= 1 {
+		return families
+	}
+	if st.scopeKey != scopeKey || len(st.order) == 0 {
+		st.scopeKey = scopeKey
+		st.order = recordCatalogFamilyOrder(families)
+		return families
+	}
+	byID := make(map[string]inferyard.ModelCatalogFamily, len(families))
+	for _, fam := range families {
+		byID[fam.ID] = fam
+	}
+	out := make([]inferyard.ModelCatalogFamily, 0, len(families))
+	seen := make(map[string]bool, len(families))
+	appendUnique := func(fam inferyard.ModelCatalogFamily) {
+		if !seen[fam.ID] {
+			out = append(out, fam)
+			seen[fam.ID] = true
+		}
+	}
+	for _, id := range st.order {
+		if fam, ok := byID[id]; ok {
+			appendUnique(fam)
+		}
+	}
+	for _, fam := range families {
+		appendUnique(fam)
+	}
+	st.order = recordCatalogFamilyOrder(out)
+	return out
+}
+
 // Resolve badges once for the entire engine list, including the alternatives.
 func (s *viewState) recommendedEngineFamilies() map[string]bool {
 	ids := map[string]bool{}

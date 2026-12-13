@@ -6,12 +6,31 @@ import (
 	"inferyard/studio/internal/core"
 )
 
+func starterSourceControlMinWidth(c *ui.Context) float32 {
+	t := tokens(c)
+	segChrome := float32(20)
+	var sum float32 = 8
+	for _, lbl := range []string{tr(c, "downloads.source.auto"), "ModelScope", "Hugging Face"} {
+		sum += boldStableWidth(c, lbl, t.Type.Caption) + segChrome
+	}
+	return sum
+}
+
 func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, chosen starterOption, contextMode string, onCanvas bool) {
 	t := tokens(c)
+	if !onCanvas {
+		cardDivider(c)
+	}
+	bar := ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c))
+	barW := containerWidth(c, bar, estimatedContentWidth(c))
+	availW := max(float32(180), barW-t.Card.PaddingX*2)
+	srcControlMinW := min(starterSourceControlMinWidth(c), availW)
+	srcLabelW := tabularSampleWidth(c, tr(c, "downloads.starter.model_source"), t.Type.Caption, 400)
+	srcRowMinW := min(srcLabelW+t.Density.Row+srcControlMinW, availW)
 	actionRow := func() {
-		ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(srcRowMinW).MaxWidthPercent(100).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			secondaryCaption(c, tr(c, "downloads.starter.model_source")).Shrink(0).SingleLine()
-			ui.Box(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Start).Children(func() {
+			ui.Box(c).MinWidth(srcControlMinW).MaxWidthPercent(100).AlignItems(ui.Start).Children(func() {
 				if chosen.Engine == "polystrata" {
 					ui.Box(c.Key("starter-source-polystrata")).Children(func() {
 						prev := st.polystrataModelSource
@@ -42,14 +61,12 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 				outlineButton(c, tr(c, "common.action.go_overview")).OnClick(s.openDownloadsWithStarterExpanded)
 			}
 			s.starterPrimaryCTA(c, st, chosen, contextMode == "dashboard")
-		})
+		}).MinHeight(t.Control.MD)
 	}
 
-	bar := ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c))
 	if onCanvas {
 		applyMaterial(c, bar.Padding(12, t.Card.PaddingX), materialCard).Children(actionRow)
 	} else {
-		cardDivider(c)
 		bar.Children(actionRow)
 	}
 }

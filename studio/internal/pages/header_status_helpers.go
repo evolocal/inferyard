@@ -129,8 +129,10 @@ func (s *viewState) renderSidebarQueueItem(c *ui.Context, rt core.NodeRuntimeSli
 		Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
 		queueTaskIndicator(c, isRunning)
 		truncTextMiddle(c, title, t.Type.Caption, 400, t.Color.FgPrimary, false).Grow(1)
-		ui.Box(c).MinWidth(statusMinW).Shrink(0).AlignItems(ui.End).Justify(ui.Center).Children(func() {
-			ui.Text(c, taskLabelFor(contextLocale(c), task)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).SingleLine()
+		statusLabel := taskLabelFor(contextLocale(c), task)
+		ui.Box(c).Width(statusMinW).Shrink(0).AlignItems(ui.End).Justify(ui.Center).Children(func() {
+			statusEl := ui.Text(c, statusLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxWidthPercent(100).SingleLine()
+			studioTooltipIfTruncated(c, statusEl, statusLabel, statusLabel, t.Type.Caption, false)
 		})
 	})
 }

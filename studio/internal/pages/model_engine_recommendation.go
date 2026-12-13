@@ -2,6 +2,7 @@ package pages
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -57,15 +58,27 @@ func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.Eng
 }
 
 func (ch modelEngineChoices) renderSpeeds(c *ui.Context, engine core.EngineAsset, speed float64) {
-	hWrapCenter(c, tokens(c).Density.Row, func() {
-		captionNum(c, trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", speed)))
-		for _, other := range ch.ready {
-			if rate := ch.speed(other).TokensPerSecond; other.Family != engine.Family && rate > 0 {
-				captionNum(c, fmt.Sprintf("%s %.1f tok/s", modelEngineLabel(other), rate))
-				break
-			}
+	t := tokens(c)
+	full := trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", speed))
+	for _, other := range ch.ready {
+		if rate := ch.speed(other).TokensPerSecond; other.Family != engine.Family && rate > 0 {
+			full += "  " + fmt.Sprintf("%s %.1f tok/s", modelEngineLabel(other), rate)
+			break
 		}
-	}).FillWidth()
+	}
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center)
+	var txtEl ui.Element
+	row.Children(func() {
+		txtEl = captionNum(c, full).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+	})
+	tooltipOnParentIfTruncated(c, row, txtEl, full, t.Type.Caption, 400)
+}
+
+func modelEngineLaunchSlotWidth(c *ui.Context, engineLabel string) float32 {
+	m := tactileButtonMetricsFor(c, sizeMD)
+	text := trf(c, "models.card.launch", "engine", engineLabel)
+	tw, _ := c.MeasureText(0, ui.Span{Text: text, Size: m.LabelSize, Weight: 600})
+	return max(squareIconButtonSize(c), float32(math.Ceil(float64(tw)))+m.IconSize+m.IconGap+tactileButtonHorizontalChrome(components.ButtonPrimary, m)+2)
 }
 
 func (s *viewState) renderModelEngineInstall(c *ui.Context, m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
@@ -106,59 +119,114 @@ func (s *viewState) modelEngineStart(c *ui.Context, m core.ModelAsset, e core.En
 	}
 }
 
+func modelEngineWellMinHeight(c *ui.Context) float32 {
+	t := tokens(c)
+	headerRow := max(squareIconButtonSize(c), t.Type.Body)
+	singleH := max(float32(72), t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+2)
+	if innerW := estimatedContentWidth(c); innerW > 0 && innerW < 400 {
+		return max(singleH, t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+t.Density.Row+t.Control.MD+2)
+	}
+	return singleH
+}
+
 func (s *viewState) renderModelEngines(c *ui.Context, m core.ModelAsset, ch modelEngineChoices, entry *core.CatalogEntry) {
 	if !m.Available {
 		return
 	}
-	if len(ch.ready)+len(ch.install) == 0 {
-		if ch.checking {
-			inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
-		} else {
-			secondaryCaption(c, tr(c, "models.card.no_compatible_engine"))
-		}
-		return
-	}
 	t := tokens(c)
-	e, manual := s.cardEngine(m, ch)
+	modelKey := installedModelKey(m)
+	ui.Column(c.Key("model-engine-section-" + modelKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+		if len(ch.ready)+len(ch.install) == 0 {
+			s.renderModelEngineEmptyWell(c, m, ch)
+			return
+		}
+		e, manual := s.cardEngine(m, ch)
+		s.renderModelEngineReadyWell(c, m, ch, entry, e, manual)
+		s.renderOtherEngines(c, m, ch, e)
+	})
+}
+
+func (s *viewState) renderModelEngineEmptyWell(c *ui.Context, m core.ModelAsset, ch modelEngineChoices) {
+	t := tokens(c)
+	modelKey := installedModelKey(m)
+	wellBg := pick(ch.checking, t.Color.AccentSubtleBg, t.Color.Sunken)
+	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c)).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(wellBg).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight).Children(func() {
+			if ch.checking {
+				inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
+			} else {
+				secondaryCaption(c, tr(c, "models.card.no_compatible_engine"))
+			}
+		})
+		if !s.remoteView() {
+			ui.Row(c.Key("model-engine-action-" + modelKey)).Shrink(0).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Children(func() {
+				s.renderModelStandalonePrimaryAction(c, m, ch.checking)
+			})
+		}
+	})
+}
+
+func (s *viewState) renderModelEngineReadyWell(c *ui.Context, m core.ModelAsset, ch modelEngineChoices, entry *core.CatalogEntry, e core.EngineAsset, manual bool) {
+	t := tokens(c)
+	modelKey := installedModelKey(m)
 	installed := len(ch.ready) > 0
 	key := pick(installed, "models.card.recommended_engine", "models.card.recommend_install")
 	if manual {
 		key = "models.card.selected_engine"
 	}
-	title := trf(c, key, "engine", modelEngineLabel(e))
+	engLabel := modelEngineLabel(e)
+	title := trf(c, key, "engine", engLabel)
 	rowState := ""
 	if !s.remoteView() {
 		rowState, _, _, _, _ = s.standaloneRowState(m)
 	}
 	titleWidth := 22 + boldStableWidth(c, title, t.Type.Body)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Density.Row).
+	singleEngine := len(ch.ready)+len(ch.install) < 2
+	rec := ch.speed(e)
+	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c)).
+		AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(max(178, titleWidth)).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
 			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6)
 			row.Children(func() {
 				renderBrandEngineIcon(c, e.Family, 16, stateScale(c, stateInfo).Fg)
-				ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).MinWidth(0)
+				ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+				if singleEngine && installed && rec.ReportRef != "" {
+					cardGhostIconButton(c, remixicon.FileText, trf(c, "models.evidence.open_report_label", "model", m.Name)).OnClick(func() { s.openReport(rec.ReportRef) })
+				}
 			})
 			studioTooltipVisual(c, row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
-			if speed := ch.speed(e).TokensPerSecond; installed && speed > 0 {
+			if speed := rec.TokensPerSecond; installed && speed > 0 {
 				ch.renderSpeeds(c, e, speed)
 			} else {
-				secondaryCaption(c, ch.reason(c, m, e, entry))
+				reason := ch.reason(c, m, e, entry)
+				rEl := secondaryCaption(c, reason).MinWidth(0).SingleLine().TruncateMiddle()
+				studioTooltipIfTruncated(c, rEl, reason, reason, t.Type.Caption, false)
 			}
 		})
-		if !installed {
-			s.renderModelEngineInstall(c, m, e, ch.releases[e.Name], true)
-		} else if rowState == "" {
-			s.modelEngineStart(c, m, e)
+		actionSlot := ui.Row(c.Key("model-engine-action-" + modelKey)).Shrink(0).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center)
+		if installed {
+			actionSlot.MinWidth(modelEngineLaunchSlotWidth(c, engLabel))
 		}
+		actionSlot.Children(func() {
+			switch {
+			case !s.remoteView() && rowState != "":
+				s.renderModelStandalonePrimaryAction(c, m, installed || ch.checking)
+			case !installed:
+				s.renderModelEngineInstall(c, m, e, ch.releases[e.Name], true)
+			default:
+				s.modelEngineStart(c, m, e)
+			}
+		})
 	})
-	s.renderOtherEngines(c, m, ch, e)
 }
 
 func (s *viewState) renderOtherEngines(c *ui.Context, m core.ModelAsset, ch modelEngineChoices, e core.EngineAsset) {
 	t := tokens(c)
 	installed := len(ch.ready) > 0
-	if len(ch.ready)+len(ch.install) < 2 && ch.speed(e).ReportRef == "" {
+	if len(ch.ready)+len(ch.install) < 2 {
 		return
 	}
 	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
@@ -176,11 +244,9 @@ func (s *viewState) renderOtherEngines(c *ui.Context, m core.ModelAsset, ch mode
 		if rec := ch.speed(e); installed && rec.ReportRef != "" {
 			cardGhostIconButton(c, remixicon.FileText, trf(c, "models.evidence.open_report_label", "model", m.Name)).OnClick(func() { s.openReport(rec.ReportRef) })
 		}
-		if len(ch.ready)+len(ch.install) > 1 {
-			label := tr(c, "models.card.compare")
-			if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).Clicked() {
-				s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
-			}
+		label := tr(c, "models.card.compare")
+		if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).Clicked() {
+			s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
 		}
 	})
 }

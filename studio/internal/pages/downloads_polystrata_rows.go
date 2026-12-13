@@ -12,6 +12,22 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
+func polystrataActionSlotWidth(c *ui.Context, taskKind string) float32 {
+	t := tokens(c)
+	dismissW := squareIconButtonSize(c)
+	cancelW := measuredMDButtonWidth(c, tr(c, "downloads.polystrata.cancel_install"))
+	retryW := max(
+		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.resume_install")),
+		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.retry_install")),
+	)
+	w := max(cancelW, retryW+t.Density.Row+dismissW)
+	if taskKind != "engine" {
+		benchW := measuredMDButtonWidth(c, tr(c, "downloads.polystrata.go_benchmark"))
+		w = max(w, benchW+t.Density.Row+dismissW)
+	}
+	return w
+}
+
 // polystrataDownloadTaskCard renders a guided install as a regular download row;
 // running installs add the phase stepper, progress and live log below the row.
 func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.DownloadTask) {
@@ -21,32 +37,39 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	running := !terminal(task.State) || pendingHere
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	ratio, barLabel := polystrataProgressBarValues(c, task)
+	loc := contextLocale(c)
+	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+		tr(c, "downloads.badge.installing"), tr(c, "downloads.badge.installed"),
+		stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
+	actionSlotW := polystrataActionSlotWidth(c, task.Kind)
 	ui.Column(c.Key(task.TaskId)).Label(name).FillWidth().Gap(6).Padding(7, 0).Children(func() {
 		hWrapCenter(c, t.Density.Row, func() {
 			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, running, ratio)
 			truncTextMiddle(c, name, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, polystrataTaskKindLabel(c, task.Kind), stateNeutral, badgeOutline)
 			label, kind := polystrataStateBadge(task.State)
-			smBadge(c, label, kind, badgeSoft)
+			smBadge(c, label, kind, badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
-			ui.Row(c).Shrink(0).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 				s.polystrataDownloadActions(c, task, running)
 			})
 		}).FillWidth().MinWidth(0)
-		if running {
+		collapseReveal(c, "polystrata-running-"+task.TaskId, running, 6, func() {
 			s.polystrataRunningBody(c, task, ratio, barLabel)
-		} else if task.State == "failed" {
+		})
+		collapseReveal(c, "polystrata-failed-phase-"+task.TaskId, !running && task.State == "failed", 0, func() {
 			phaseProgress(c, phaseProgressOptions{
 				Labels: polystrataPhaseLabels(c, task), Current: polystrataFailedPhaseIndex(task), Failed: true,
 				RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
 			})
-		}
+		})
 		// The stepper already marks the failed phase, so the error view omits its stage line.
 		collapseReveal(c, "polystrata-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error, false) })
 		// Some installs prefill LogPath without writing it; hide the toggle until the log has content.
-		if logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != "" {
+		hasLog := logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != ""
+		collapseReveal(c, "polystrata-log-"+task.TaskId, hasLog, 0, func() {
 			s.polystrataInstallLogSection(c, task.TaskId, logPath)
-		}
+		})
 		if task.Kind != core.ManagedStrataInstallMode {
 			s.polystrataRuntimeProxyGuidance(c, task)
 		}
@@ -60,15 +83,22 @@ func (s *viewState) polystrataRunningBody(c *ui.Context, task core.DownloadTask,
 		RowLabel: tr(c, "downloads.polystrata.phase_row_label"),
 	})
 	status := strings.Join(s.polystrataStatusParts(c, task), " · ")
-	statusEl := ui.Text(c, status).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-	studioTooltipIfTruncated(c, statusEl, status, status, t.Type.ShellLabel, false)
+	hRow(c, 0, func() {
+		if status != "" {
+			statusEl := ui.Text(c, status).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, statusEl, status, status, t.Type.ShellLabel, false)
+		}
+	}).MinWidth(0).MinHeight(shellLabelLineHeight(c))
 	progressBar(c, ratio, barLabel).Height(4)
-	if live := s.polystrataLiveCaption(task); live != "" {
-		// Monospace glyphs read larger; keep the log line below the status line.
-		sz := max(10, t.Type.ShellLabel-1)
-		liveEl := ui.Text(c, live).Font("monospace").FontSize(sz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-		studioTooltipIfTruncated(c, liveEl, live, live, sz, false)
-	}
+	live := s.polystrataLiveCaption(task)
+	hRow(c, 0, func() {
+		if live != "" {
+			// Monospace glyphs read larger; keep the log line below the status line.
+			sz := max(10, t.Type.ShellLabel-1)
+			liveEl := ui.Text(c, live).Font("monospace").FontSize(sz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+			studioTooltipIfTruncated(c, liveEl, live, live, sz, false)
+		}
+	}).MinWidth(0).MinHeight(shellLabelLineHeight(c))
 }
 
 // polystrataStatusParts lists only the progress fields the task reports:

@@ -254,7 +254,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	vStack(c.Key("sweep-result-"+rec.ID), t.Density.Section, func() {
 		collapseReveal(c, "sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
 			noticeBanner(c, noticeBannerOptions{
-				Kind: stateWarning, Size: bannerCompact,
+				Key: "sweep-continue-confirm-notice-" + rec.ID, Kind: stateWarning, Size: bannerCompact, NoTransition: true,
 				Message: trf(c, "sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
 				Actions: func() {
 					outlineButton(c, tr(c, "common.cancel")).OnClick(func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
