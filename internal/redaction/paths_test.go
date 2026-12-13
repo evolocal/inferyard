@@ -45,6 +45,18 @@ func TestRedactLocalPathsWithGenericOSHomePatterns(t *testing.T) {
 			want: `~\logs\app.log ~/bin/tool.exe`,
 		},
 		{
+			name: "windows_spaced_usernames_generic_backslash_escaped_and_slash",
+			home: "/Users/alice",
+			in:   `open "C:\Users\Sample Example\models\x.gguf" failed json="C:\\Users\\Sample Example\\models\\x.gguf" fwd=C:/Users/Sample Example/models/x.gguf multi="D:\Users\First Middle Last\sub dir\a.gguf"`,
+			want: `open "~\models\x.gguf" failed json="~\\models\\x.gguf" fwd=~/models/x.gguf multi="~\sub dir\a.gguf"`,
+		},
+		{
+			name: "windows_single_word_home_without_separator_preserves_trailing_prose",
+			home: "/Users/alice",
+			in:   "home is C:\\Users\\alice and done\nnext \"C:\\Users\\alice\" and \"C:\\Users\\Sample Example\\models\\x.gguf\"\nother C:\\Users\\bob and log is D:\\Temp\\a.log",
+			want: "home is ~ and done\nnext \"~\" and \"~\\models\\x.gguf\"\nother ~ and log is D:\\Temp\\a.log",
+		},
+		{
 			name: "custom_home_directory_with_boundary_safety",
 			home: "/opt/accounts/xd",
 			in:   "hit=/opt/accounts/xd/workspace miss=/opt/accounts/xd2/workspace bare=/opt/accounts/xd",

@@ -250,3 +250,156 @@ func TestFeedbackDialogHandlesRateLimitAndAuthExpiredErrors(t *testing.T) {
 	settleFrames(tt)
 	requireNoTexts(t, tt, l10n.TR("feedback.error.auth"))
 }
+
+func setupRemoteFeedbackNodesFixture(t *testing.T) *viewState {
+	t.Helper()
+	s := setupFeedbackFixture(t, "overview")
+	localNode := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID: core.LocalNodeID, DisplayName: "Mac M4 Max",
+			OS: "darwin", Arch: "arm64", Platform: "darwin/arm64",
+			CLIVersion: "0.9.5", Transport: core.NodeTransportLocal,
+		},
+		Online:         true,
+		DeviceSnapshot: s.device,
+	}
+	winNode := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID: testWinNodeID, DisplayName: "Win-RTX4090", Hostname: "DESKTOP-RTX4090",
+			OS: "windows", Arch: "amd64", Platform: "windows/amd64",
+			CLIVersion: "0.9.2", Transport: core.NodeTransportMTLS,
+		},
+		Online: true,
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot: testNodeDeviceJSON("windows", "amd64", "AMD Ryzen 9 7950X", 64, "NVIDIA GeForce RTX 4090", 24, 1),
+		},
+	}
+	linuxH100Node := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID: testCloudNodeID, DisplayName: "Lab-H100", Hostname: "gpu-node-h100",
+			OS: "linux", Arch: "amd64", Platform: "linux/amd64",
+			CLIVersion: "0.9.1", Transport: core.NodeTransportMTLS,
+		},
+		Online: false,
+		LastProbeErr: &core.ApiError{
+			Code:    "remote_probe_failed",
+			Message: "Failed reaching Linux H100 agent",
+		},
+		DeviceSnapshot: core.DeviceResponse{
+			Snapshot: testNodeDeviceJSON("linux", "amd64", "AMD EPYC 9354", 256, "NVIDIA H100 PCIe", 80, 2),
+		},
+	}
+	unknownRemoteNode := core.NodeSnapshot{
+		Record: core.NodeRecord{
+			NodeID: "node-remote-unknown", DisplayName: "Unprobed-Node",
+			Transport: core.NodeTransportMTLS,
+		},
+		Online: false,
+		LastProbeErr: &core.ApiError{
+			Code:    "remote_unreachable",
+			Message: "Agent handshake timed out",
+		},
+	}
+	s.nodes.snapshots = []core.NodeSnapshot{localNode, winNode, linuxH100Node, unknownRemoteNode}
+	s.nodes.activeID = testWinNodeID
+	return s
+}
+
+func TestFeedbackDialogAttributesActiveRemoteNode(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupRemoteFeedbackNodesFixture(t)
+	signInSharer(t, "dev_remote")
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	click(t, tt, l10n.TR("feedback.action.sidebar"))
+	settleFrames(tt)
+
+	if !s.feedbackDialog.open || s.feedbackDialog.diagnostics == nil {
+		t.Fatal("expected feedback dialog with diagnostics to open")
+	}
+	s.feedbackDialog.title = "Remote Windows inference issue"
+	p := s.feedbackDialog.buildPayload()
+	if p.OSPlatform != "windows/amd64" {
+		t.Fatalf("OSPlatform = %q, want windows/amd64", p.OSPlatform)
+	}
+	if p.Diagnostics == nil || p.Diagnostics.OS != "windows" || p.Diagnostics.Arch != "amd64" || p.Diagnostics.CLIVersion != "0.9.2" {
+		t.Fatalf("expected active remote Windows node platform/CLI, got %+v", p.Diagnostics)
+	}
+	if !strings.Contains(p.HardwareLabel, "NVIDIA GeForce RTX 4090") ||
+		len(p.Diagnostics.GPUs) != 1 || p.Diagnostics.GPUs[0] != "NVIDIA GeForce RTX 4090" {
+		t.Fatalf("expected active remote Windows node GPU/hardware, got label=%q gpus=%v", p.HardwareLabel, p.Diagnostics.GPUs)
+	}
+	if strings.Contains(s.feedbackDialog.diagnosticsJSON, "Apple M4 Max") || strings.Contains(s.feedbackDialog.diagnosticsJSON, `"darwin"`) {
+		t.Fatalf("remote Windows diagnostics leaked local host metadata:\n%s", s.feedbackDialog.diagnosticsJSON)
+	}
+}
+
+func TestFeedbackDialogFromNodeConfigDrawerStacksOnTopAndAttributesDrawerNode(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupRemoteFeedbackNodesFixture(t)
+	signInSharer(t, "dev_remote")
+
+	// Active view is Windows RTX 4090, while config drawer inspects Linux H100.
+	s.openNodeConfig(testCloudNodeID)
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	click(t, tt, l10n.TR("feedback.action.report_issue"))
+	settleFrames(tt)
+
+	if !s.feedbackDialog.open || s.feedbackDialog.diagnostics == nil {
+		t.Fatal("expected feedback dialog to open from node config drawer error banner")
+	}
+	p := s.feedbackDialog.buildPayload()
+	if p.OSPlatform != "linux/amd64" {
+		t.Fatalf("OSPlatform = %q, want linux/amd64", p.OSPlatform)
+	}
+	if p.Diagnostics == nil || p.Diagnostics.OS != "linux" || p.Diagnostics.Arch != "amd64" || p.Diagnostics.CLIVersion != "0.9.1" {
+		t.Fatalf("expected drawer Linux node platform/CLI, got %+v", p.Diagnostics)
+	}
+	if !strings.Contains(p.HardwareLabel, "NVIDIA H100 PCIe") ||
+		len(p.Diagnostics.GPUs) != 1 || p.Diagnostics.GPUs[0] != "NVIDIA H100 PCIe" {
+		t.Fatalf("expected drawer Linux H100 hardware, got label=%q gpus=%v", p.HardwareLabel, p.Diagnostics.GPUs)
+	}
+	if strings.Contains(s.feedbackDialog.diagnosticsJSON, "RTX 4090") ||
+		strings.Contains(s.feedbackDialog.diagnosticsJSON, "Apple M4 Max") ||
+		strings.Contains(s.feedbackDialog.diagnosticsJSON, `"windows"`) ||
+		strings.Contains(s.feedbackDialog.diagnosticsJSON, `"darwin"`) {
+		t.Fatalf("drawer diagnostics mixed active Windows or local host metadata:\n%s", s.feedbackDialog.diagnosticsJSON)
+	}
+
+	// Feedback modal must stack above the open node config drawer and receive pointer clicks.
+	if !s.feedbackDialog.includeDiagnostics {
+		t.Fatal("expected includeDiagnostics initially true")
+	}
+	click(t, tt, l10n.TR("feedback.field.include_diagnostics"))
+	settleFrames(tt)
+	if s.feedbackDialog.includeDiagnostics {
+		t.Fatal("expected clicking diagnostics toggle on feedback modal above node config drawer to set includeDiagnostics=false")
+	}
+	click(t, tt, l10n.TR("common.cancel"))
+	settleFrames(tt)
+	if s.feedbackDialog.open {
+		t.Fatal("expected clicking Cancel on feedback modal above node config drawer to close dialog")
+	}
+
+	// When a remote node lacks platform/hardware snapshots, omit them instead of falling back to local or active node.
+	s.openNodeConfig("node-remote-unknown")
+	settleFrames(tt)
+	click(t, tt, l10n.TR("feedback.action.report_issue"))
+	settleFrames(tt)
+	if !s.feedbackDialog.open || s.feedbackDialog.diagnostics == nil {
+		t.Fatal("expected feedback dialog to open for unprobed remote node")
+	}
+	pUnknown := s.feedbackDialog.buildPayload()
+	if pUnknown.OSPlatform != "" || pUnknown.HardwareLabel != "" || pUnknown.HardwareClass != "" {
+		t.Fatalf("expected missing remote platform/hardware omitted, got platform=%q label=%q class=%q",
+			pUnknown.OSPlatform, pUnknown.HardwareLabel, pUnknown.HardwareClass)
+	}
+	if d := pUnknown.Diagnostics; d == nil || d.OS != "" || d.Arch != "" || d.OSVersion != "" ||
+		d.CPU != "" || d.MemoryGB != 0 || len(d.GPUs) != 0 || d.CLIVersion != "" {
+		t.Fatalf("expected unprobed remote node diagnostics to omit platform/hardware/CLI, got %+v", d)
+	}
+}

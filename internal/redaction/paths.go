@@ -9,9 +9,9 @@ import (
 
 var (
 	unixHomePathRe         = regexp.MustCompile(`(^|[^A-Za-z0-9._-])/(?:Users|home)/[^/\s"'` + "`" + `<>:;,\)\]\}\\]+`)
-	winEscapedHomePathRe   = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\\\Users\\\\[^\\\s"'` + "`" + `<>:;,\)\]\}/]+`)
-	winBackslashHomePathRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\Users\\[^\\\s"'` + "`" + `<>:;,\)\]\}/]+`)
-	winSlashHomePathRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:/Users/[^/\s"'` + "`" + `<>:;,\)\]\}\\]+`)
+	winEscapedHomePathRe   = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\\\Users\\\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:[ ]+[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
+	winBackslashHomePathRe = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:\\Users\\(?:[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+(?:[ ]+[^\\\s"'` + "`" + `<>:;,\)\]\}/=]+)+(\\)|[^\\\s"'` + "`" + `<>:;,\)\]\}/]+)`)
+	winSlashHomePathRe     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9._-])[A-Za-z]:/Users/(?:[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+(?:[ ]+[^/\s"'` + "`" + `<>:;,\)\]\}\\=]+)+(/)|[^/\s"'` + "`" + `<>:;,\)\]\}\\]+)`)
 )
 
 // RedactLocalPaths masks the current OS user's home directory and generic
@@ -75,9 +75,9 @@ func redactLocalPathsWithHome(text, home string) string {
 		return ""
 	}
 	out := replaceHomeDirectory(text, home)
-	out = winEscapedHomePathRe.ReplaceAllString(out, "${1}~")
-	out = winBackslashHomePathRe.ReplaceAllString(out, "${1}~")
-	out = winSlashHomePathRe.ReplaceAllString(out, "${1}~")
+	out = winEscapedHomePathRe.ReplaceAllString(out, "${1}~${2}")
+	out = winBackslashHomePathRe.ReplaceAllString(out, "${1}~${2}")
+	out = winSlashHomePathRe.ReplaceAllString(out, "${1}~${2}")
 	out = unixHomePathRe.ReplaceAllString(out, "${1}~")
 	return out
 }

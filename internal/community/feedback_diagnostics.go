@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,13 +37,7 @@ func BuildFeedbackDiagnostics(in FeedbackDiagnosticsInput) *FeedbackDiagnostics 
 		client = FeedbackSourceCLI
 	}
 	osName := redaction.SanitizeFeedbackText(in.OS, 32, true)
-	if osName == "" {
-		osName = runtime.GOOS
-	}
 	archName := redaction.SanitizeFeedbackText(in.Arch, 32, true)
-	if archName == "" {
-		archName = runtime.GOARCH
-	}
 	hwLabel := redaction.SanitizeFeedbackText(in.HardwareLabel, MaxFeedbackHardwareLabelRunes, true)
 	hwClass := redaction.SanitizeFeedbackText(in.HardwareClass, MaxFeedbackHardwareClassRunes, true)
 	if hwClass == "" && hwLabel != "" {
@@ -117,23 +110,17 @@ func ExtractFeedbackHardware(raw map[string]any) FeedbackHardwareSummary {
 	var gpus []string
 	seenGPU := map[string]struct{}{}
 	if gpuMap, ok := hw["gpu"].(map[string]any); ok {
-		if devices, ok := gpuMap["devices"].([]any); ok {
-			for _, item := range devices {
-				dev, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				name := mapStringValue(dev["name"])
-				if name == "" {
-					continue
-				}
-				key := strings.ToLower(name)
-				if _, dup := seenGPU[key]; dup {
-					continue
-				}
-				seenGPU[key] = struct{}{}
-				gpus = append(gpus, name)
+		for _, dev := range mapSliceValue(gpuMap["devices"]) {
+			name := mapStringValue(dev["name"])
+			if name == "" {
+				continue
 			}
+			key := strings.ToLower(name)
+			if _, dup := seenGPU[key]; dup {
+				continue
+			}
+			seenGPU[key] = struct{}{}
+			gpus = append(gpus, name)
 		}
 	}
 	var labelParts []string
@@ -315,6 +302,23 @@ func mapStringValue(v any) string {
 		return ""
 	}
 	return strings.TrimSpace(s)
+}
+
+func mapSliceValue(v any) []map[string]any {
+	switch x := v.(type) {
+	case []map[string]any:
+		return x
+	case []any:
+		out := make([]map[string]any, 0, len(x))
+		for _, item := range x {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func mapInt64Value(v any) (int64, bool) {

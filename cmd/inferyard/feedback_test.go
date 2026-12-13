@@ -89,7 +89,7 @@ func TestFeedbackCLIDryRunWithAndWithoutEnv(t *testing.T) {
 			"cpu_model":          "Apple M4 Max",
 			"memory_total_bytes": int64(64) << 30,
 			"gpu": map[string]any{
-				"devices": []any{map[string]any{"name": "Apple M4 Max"}},
+				"devices": []map[string]any{{"name": "Apple M4 Max"}},
 			},
 		}, nil
 	}
@@ -119,7 +119,9 @@ func TestFeedbackCLIDryRunWithAndWithoutEnv(t *testing.T) {
 	p := env.Details
 	if p.SchemaVersion != community.FeedbackSchemaVersion || p.Source != community.FeedbackSourceCLI ||
 		p.Category != community.FeedbackCategoryFeature || p.Title != "Add batch export" ||
-		p.ErrorCode != "export_limit" || p.HardwareLabel != "Apple M4 Max · 64GB" || p.Diagnostics == nil {
+		p.ErrorCode != "export_limit" || p.HardwareLabel != "Apple M4 Max · 64GB" ||
+		p.HardwareClass != "apple-m4-max-64gb" || p.Diagnostics == nil ||
+		len(p.Diagnostics.GPUs) != 1 || p.Diagnostics.GPUs[0] != "Apple M4 Max" {
 		t.Fatalf("unexpected dry-run payload: %+v", p)
 	}
 
@@ -157,7 +159,7 @@ func TestFeedbackCLISubmitMockServer(t *testing.T) {
 			"cpu_model":          "AMD Ryzen 9 7950X",
 			"memory_total_bytes": int64(64) << 30,
 			"gpu": map[string]any{
-				"devices": []any{map[string]any{"name": "NVIDIA RTX 4090"}},
+				"devices": []map[string]any{{"name": "NVIDIA RTX 4090"}},
 			},
 		}, nil
 	}
@@ -227,7 +229,9 @@ func TestFeedbackCLISubmitMockServer(t *testing.T) {
 	if gotAuth != "Bearer cli-tok-123" || gotUA != "InferYard-CLI/1" {
 		t.Fatalf("unexpected headers: auth=%q ua=%q", gotAuth, gotUA)
 	}
-	if gotPayload.Category != community.FeedbackCategoryModelRequest || gotPayload.Diagnostics == nil || len(gotPayload.Diagnostics.GPUs) != 1 {
+	if gotPayload.Category != community.FeedbackCategoryModelRequest || gotPayload.Diagnostics == nil ||
+		len(gotPayload.Diagnostics.GPUs) != 1 || gotPayload.Diagnostics.GPUs[0] != "NVIDIA RTX 4090" ||
+		gotPayload.HardwareLabel != "NVIDIA RTX 4090 · AMD Ryzen 9 7950X · 64GB" || gotPayload.HardwareClass == "" {
 		t.Fatalf("unexpected submitted payload: %+v", gotPayload)
 	}
 }

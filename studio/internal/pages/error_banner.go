@@ -22,11 +22,15 @@ func resolveErrorBannerCopy(e *core.ApiError) (string, []string) {
 }
 
 func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, "", "", e, actions, true)
+	renderErrorRecoveryBanner(c, "", "", "", e, actions, true)
+}
+
+func errorRecoveryBannerForNode(c *ui.Context, nodeID string, e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(c, "", "", nodeID, e, actions, true)
 }
 
 func errorRecoveryBannerInReveal(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, "", "", e, actions, false)
+	renderErrorRecoveryBanner(c, "", "", "", e, actions, false)
 }
 
 func flushPendingBannerToast(c *ui.Context, pendingToast **toastSpec) {
@@ -129,10 +133,10 @@ func copyErrorDiagnostics(c *ui.Context, owner *viewState, pendingToast **toastS
 }
 
 func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, title, customHeadline, e, actions, true)
+	renderErrorRecoveryBanner(c, title, customHeadline, "", e, actions, true)
 }
 
-func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func(), animate bool) {
+func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline, targetNodeID string, e *core.ApiError, actions func(), animate bool) {
 	if e == nil {
 		return
 	}
@@ -162,7 +166,7 @@ func renderErrorRecoveryBanner(c *ui.Context, title, customHeadline string, e *c
 					copyErrorDiagnostics(c, owner, pendingToast, diagText)
 				}
 				if owner != nil && outlineIconButton(c, remixicon.MessageSquare, tr(c, "feedback.action.report_issue")).Clicked() {
-					owner.openFeedbackDialogFromError(e, message)
+					owner.openFeedbackDialogFromErrorForNode(targetNodeID, e, message)
 				}
 				if actions != nil {
 					actions()

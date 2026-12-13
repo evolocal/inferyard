@@ -20,7 +20,7 @@ func runFeedback(args []string) int {
 	body := fs.String("body", "", "optional detailed description (<= 4000 chars)")
 	errorCode := fs.String("error-code", "", "optional error code (<= 120 chars)")
 	attachEnv := fs.Bool("attach-env", true, "attach redacted local hardware and CLI version diagnostics")
-	dryRun := fs.Bool("dry-run", false, "preview sanitized feedback payload without uploading")
+	dryRun := fs.Bool("dry-run", false, "preview feedback payload (with redacted diagnostics) without uploading")
 	if code, ok := parseFlagSet(fs, "feedback", args); !ok {
 		return code
 	}

@@ -85,6 +85,9 @@ func TestFitAndValidateFeedbackPayloadEnforcesLimits(t *testing.T) {
 		ErrorDetails: bigDetails,
 		LogTail:      strings.Repeat("log line\n", 4000),
 	})
+	if diag.OS != "" || diag.Arch != "" {
+		t.Fatalf("expected omitted OS/Arch to stay empty instead of falling back to host runtime, got %q/%q", diag.OS, diag.Arch)
+	}
 	payload := FeedbackPayload{
 		SchemaVersion: FeedbackSchemaVersion,
 		Source:        FeedbackSourceCLI,
@@ -137,6 +140,7 @@ func TestFitAndValidateFeedbackPayloadEnforcesLimits(t *testing.T) {
 }
 
 func TestExtractFeedbackHardware(t *testing.T) {
+	// JSON-unmarshaled form ([]any devices) under nested "hardware".
 	snap := map[string]any{
 		"hardware": map[string]any{
 			"os_version":         "15.4",
@@ -150,11 +154,32 @@ func TestExtractFeedbackHardware(t *testing.T) {
 		},
 	}
 	hw := ExtractFeedbackHardware(snap)
-	if hw.OSVersion != "15.4" || hw.CPU != "Apple M4 Max" || hw.MemoryGB != 64 {
-		t.Fatalf("unexpected hardware summary: %+v", hw)
+	if hw.OSVersion != "15.4" || hw.CPU != "Apple M4 Max" || hw.MemoryGB != 64 || len(hw.GPUs) != 1 || hw.GPUs[0] != "Apple M4 Max" {
+		t.Fatalf("unexpected JSON-decoded hardware summary: %+v", hw)
 	}
 	if hw.HardwareLabel != "Apple M4 Max · 64GB" || hw.HardwareClass != "apple-m4-max-64gb" {
-		t.Fatalf("unexpected label/class: %+v", hw)
+		t.Fatalf("unexpected JSON-decoded label/class: %+v", hw)
+	}
+
+	// Native platforms.HardwareSnapshot() form ([]map[string]any devices).
+	native := map[string]any{
+		"os_version":         "24.04",
+		"cpu_model":          "AMD Ryzen 9 7950X",
+		"memory_total_bytes": int64(64) << 30,
+		"gpu": map[string]any{
+			"devices": []map[string]any{
+				{"name": "NVIDIA RTX 4090"},
+				{"name": "NVIDIA RTX 4090"},
+			},
+		},
+	}
+	nativeHW := ExtractFeedbackHardware(native)
+	if nativeHW.OSVersion != "24.04" || nativeHW.CPU != "AMD Ryzen 9 7950X" || nativeHW.MemoryGB != 64 ||
+		len(nativeHW.GPUs) != 1 || nativeHW.GPUs[0] != "NVIDIA RTX 4090" {
+		t.Fatalf("unexpected native hardware summary: %+v", nativeHW)
+	}
+	if nativeHW.HardwareLabel != "NVIDIA RTX 4090 · AMD Ryzen 9 7950X · 64GB" || nativeHW.HardwareClass == "" {
+		t.Fatalf("unexpected native label/class: %+v", nativeHW)
 	}
 }
 

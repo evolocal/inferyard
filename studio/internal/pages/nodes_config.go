@@ -146,7 +146,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				}
 				nodeErr := s.nodeConfigDrawerError(node)
 				collapseReveal(c, "node-config-err-"+nodeID, nodeErr != nil, 0, func() {
-					errorRecoveryBanner(c, nodeErr, nil)
+					errorRecoveryBannerForNode(c, nodeID, nodeErr, nil)
 				})
 				collapseReveal(c, "node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
 					s.renderOfflineReconnectNotice(c)

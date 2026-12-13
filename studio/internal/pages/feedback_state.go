@@ -33,7 +33,7 @@ type feedbackDialogState struct {
 }
 
 func (s *viewState) openFeedbackDialogGeneral() {
-	diag := s.buildStudioFeedbackDiagnostics(nil, "")
+	diag := s.buildStudioFeedbackDiagnostics("", nil, "")
 	s.feedbackDialog = feedbackDialogState{
 		open:               true,
 		category:           community.FeedbackCategoryBug,
@@ -45,6 +45,10 @@ func (s *viewState) openFeedbackDialogGeneral() {
 }
 
 func (s *viewState) openFeedbackDialogFromError(e *core.ApiError, customHeadline string) {
+	s.openFeedbackDialogFromErrorForNode("", e, customHeadline)
+}
+
+func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *core.ApiError, customHeadline string) {
 	headline := strings.TrimSpace(customHeadline)
 	if headline == "" && e != nil {
 		headline = strings.TrimSpace(resolveErrorHeadlineText(e))
@@ -57,7 +61,7 @@ func (s *viewState) openFeedbackDialogFromError(e *core.ApiError, customHeadline
 	if e != nil {
 		errCode = strings.TrimSpace(e.Code)
 	}
-	diag := s.buildStudioFeedbackDiagnostics(e, headline)
+	diag := s.buildStudioFeedbackDiagnostics(targetNodeID, e, headline)
 	s.feedbackDialog = feedbackDialogState{
 		open:               true,
 		category:           community.FeedbackCategoryBug,
@@ -76,23 +80,65 @@ func (s *viewState) closeFeedbackDialog() {
 	s.feedbackDialog.submitSeq++
 }
 
-func (s *viewState) activeFeedbackDeviceSnapshotRaw() json.RawMessage {
-	if s.remoteView() {
-		if snap := s.activeNode().DeviceSnapshot.Snapshot; len(snap) > 0 {
-			return snap
+func (s *viewState) feedbackTargetNode(targetNodeID string) (core.NodeSnapshot, bool) {
+	if id := strings.TrimSpace(targetNodeID); id != "" {
+		if node, ok := s.findNode(id); ok {
+			isLocal := node.Record.NodeID == "" || node.Record.NodeID == core.LocalNodeID
+			if isLocal && node.Record.NodeID == "" {
+				node.Record.NodeID = core.LocalNodeID
+			}
+			return node, isLocal
 		}
+		return core.NodeSnapshot{Record: core.NodeRecord{NodeID: id}}, id == core.LocalNodeID
 	}
-	return s.device.Snapshot
+	node := s.activeNode()
+	isLocal := node.Record.NodeID == "" || node.Record.NodeID == core.LocalNodeID
+	if isLocal && node.Record.NodeID == "" {
+		node.Record.NodeID = core.LocalNodeID
+	}
+	return node, isLocal
 }
 
-func (s *viewState) buildStudioFeedbackDiagnostics(e *core.ApiError, customHeadline string) *community.FeedbackDiagnostics {
+func feedbackNodePlatform(node core.NodeSnapshot, isLocal bool) (string, string) {
+	osName := strings.TrimSpace(node.Record.OS)
+	archName := strings.TrimSpace(node.Record.Arch)
+	if osName == "" || archName == "" {
+		if pOS, pArch, ok := strings.Cut(nodeTargetPlatform(node), "/"); ok {
+			osName = cmp.Or(osName, strings.TrimSpace(pOS))
+			archName = cmp.Or(archName, strings.TrimSpace(pArch))
+		}
+	}
+	if isLocal {
+		osName = cmp.Or(osName, runtime.GOOS)
+		archName = cmp.Or(archName, runtime.GOARCH)
+	}
+	return osName, archName
+}
+
+func (s *viewState) feedbackNodeDeviceSnapshotRaw(node core.NodeSnapshot, isLocal bool) json.RawMessage {
+	if len(node.DeviceSnapshot.Snapshot) > 0 {
+		return node.DeviceSnapshot.Snapshot
+	}
+	if len(node.Record.CachedDeviceSnapshot) > 0 {
+		return node.Record.CachedDeviceSnapshot
+	}
+	if isLocal {
+		return s.device.Snapshot
+	}
+	return nil
+}
+
+func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *core.ApiError, customHeadline string) *community.FeedbackDiagnostics {
 	info := s.aboutBuildInfo()
 	studioVer := strings.TrimPrefix(strings.TrimSpace(info.Version), "v")
-	cliVer := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v")
 	commit := formatAboutCommit(info.GitCommit, info.Dirty)
 
+	node, isLocal := s.feedbackTargetNode(targetNodeID)
+	cliVer := s.nodeCLIVersion(node)
+	osName, archName := feedbackNodePlatform(node, isLocal)
+
 	var hw community.FeedbackHardwareSummary
-	if snapObj, err := parseDeviceSnapshot(s.activeFeedbackDeviceSnapshotRaw()); err == nil && len(snapObj) > 0 {
+	if snapObj, err := parseDeviceSnapshot(s.feedbackNodeDeviceSnapshotRaw(node, isLocal)); err == nil && len(snapObj) > 0 {
 		hw = community.ExtractFeedbackHardware(map[string]any(snapObj))
 	}
 
@@ -101,8 +147,8 @@ func (s *viewState) buildStudioFeedbackDiagnostics(e *core.ApiError, customHeadl
 		StudioVersion: studioVer,
 		CLIVersion:    cliVer,
 		GitCommit:     commit,
-		OS:            runtime.GOOS,
-		Arch:          runtime.GOARCH,
+		OS:            osName,
+		Arch:          archName,
 		OSVersion:     hw.OSVersion,
 		HardwareLabel: hw.HardwareLabel,
 		HardwareClass: hw.HardwareClass,
