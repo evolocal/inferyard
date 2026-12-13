@@ -1,26 +1,31 @@
 {
-  "schema_version": 1,
-  "definition": "model-evidence.v1",
   "artifact_id": "model-qwen4-35b-a3b-ud-q6kxl",
+  "definition": "model-evidence.v1",
   "entries": [
     {
-      "engine": "llama-cpp",
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
-      "reasoning_mode": "on",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "decode_tps",
-      "peak_mem_bytes": 28433514496,
+      "context_size": 32768,
+      "decode_tps": 49.29,
+      "engine": "llama-cpp",
       "hardware_label": "Apple M5 Pro 64GB",
-      "source_run_id": "zhcore-v31-thinking-20261209-mac-1a",
-      "passed": 117,
-      "total": 120,
+      "latency_p50_ms": 2718.34,
+      "latency_p95_ms": 36550.23,
+      "measured_at": "2026-12-13T03:10:04.946227+00:00",
+      "output_tps": 47.47,
       "pass_rate": 0.975,
-      "speed_tps": 51.69,
-      "measured_at": "2026-12-10T01:07:17.808491+00:00"
+      "passed": 117,
+      "peak_mem_bytes": 45289209856,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261213T024217Z-4671c6901c4ae2953559ba898e532cf5",
+      "speed_metric": "decode_tps",
+      "speed_tps": 49.29,
+      "suite": "zh-core",
+      "total": 120
     }
-  ]
+  ],
+  "schema_version": 1
 }
