@@ -10,11 +10,12 @@ import (
 )
 
 type CandidateRunsRequest struct {
-	Candidates         []CandidateRun
-	AllowSingleBundle  bool
-	ExistingService    *EngineState
-	SweepID            string `json:"-"`
-	InitialExclusivity string `json:"initial_exclusivity,omitempty"`
+	Candidates                 []CandidateRun
+	AllowSingleBundle          bool
+	ExistingService            *EngineState
+	SweepID                    string               `json:"-"`
+	InitialExclusivity         string               `json:"initial_exclusivity,omitempty"`
+	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
 }
 
 type candidateRunState struct {
@@ -26,13 +27,14 @@ type candidateRunState struct {
 }
 
 type candidateBatchContext struct {
-	results     string
-	group       string
-	existing    *EngineState
-	exclusivity string
-	seen        map[string]bool
-	family      string
-	model       string
+	results         string
+	group           string
+	existing        *EngineState
+	exclusivity     string
+	initialEvidence *ExclusivityEvidence
+	seen            map[string]bool
+	family          string
+	model           string
 }
 
 func (s *Service) buildCandidateRunEntry(idx int, candidate CandidateRun, bc *candidateBatchContext) (*runEntry, *ApiError) {
@@ -62,7 +64,7 @@ func (s *Service) buildCandidateRunEntry(idx int, candidate CandidateRun, bc *ca
 	task := buildCandidateRunTask(path, bundle, desc, bc.existing)
 	return &runEntry{
 		Task: task, root: root, Resources: []ResourceSample{}, local: local,
-		initialExclusivity: bc.exclusivity,
+		initialExclusivity: bc.exclusivity, initialEvidence: cloneExclusivityEvidencePtr(bc.initialEvidence),
 	}, nil
 }
 
@@ -138,9 +140,14 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	if results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
+	excl := normalizeInitialExclusivity(req.InitialExclusivity)
+	var initEv *ExclusivityEvidence
+	if excl == ExclusivityExternal {
+		initEv = cloneExclusivityEvidencePtr(req.InitialExclusivityEvidence)
+	}
 	bc := &candidateBatchContext{
 		results: *results, group: uuid(),
-		existing: req.ExistingService, exclusivity: normalizeInitialExclusivity(req.InitialExclusivity),
+		existing: req.ExistingService, exclusivity: excl, initialEvidence: initEv,
 		seen: map[string]bool{},
 	}
 	entries := make([]*runEntry, 0, len(req.Candidates))

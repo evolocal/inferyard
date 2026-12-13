@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -16,7 +17,7 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 	openExternalDialog := func(probe core.ExternalConnProbe) {
 		budget := s.checkMemoryBudget(modelName, "", svc.ContextSize, svc.GPULayers)
 		s.extCheckDialog = extConnCheckDialogState{
-			open: true, autoStart: true, serviceID: svc.ServiceID, modelName: modelName, engineName: engineName,
+			open: true, autoStart: true, serviceID: svc.ServiceID, servicePID: svc.Pid, modelName: modelName, engineName: engineName,
 			endpoint: svc.Endpoint, contextSize: svc.ContextSize, gpuLayers: svc.GPULayers,
 			probe: probe, memoryBudget: budget, hasBudget: budget.Known,
 		}
@@ -51,7 +52,8 @@ func (s *viewState) probeReusableStandaloneBeforeStart(svc core.EngineState, nam
 			if checkSync(probe) {
 				return
 			}
-			s.pendingExclusivityMode, s.pendingExclusivity = "reuse", ""
+			s.pendingExclusivityMode, s.pendingExclusivity, s.pendingExclusivityEvidence = "reuse", "", nil
+			s.pendingExclusivityServiceID, s.pendingExclusivityEndpoint, s.pendingExclusivityPID = strings.TrimSpace(svc.ServiceID), strings.TrimSpace(svc.Endpoint), svc.Pid
 			s.pendingExclusivityModel, s.pendingExclusivityEngine = modelName, engineName
 			s.startBenchmark()
 		})
@@ -88,7 +90,7 @@ func (s *viewState) resolveStandaloneReuseForStart(names []string, matchesPendin
 	if !ok {
 		return false, nil, false
 	}
-	if !(matchesPending && s.pendingExclusivityMode == "reuse") && s.probeReusableStandaloneBeforeStart(svc, names) {
+	if !s.pendingExclusivityMatchesService(&svc) && s.probeReusableStandaloneBeforeStart(svc, names) {
 		return false, nil, true
 	}
 	return true, &svc, false
@@ -110,7 +112,9 @@ func (s *viewState) startBenchmark() {
 	if !skipStandaloneGuard && !s.guardStandaloneForBenchmark(func() { s.startBenchmark() }) {
 		return
 	}
-	initialExclusivity := pick(matchesPending && s.pendingExclusivityMode == "reuse", s.pendingExclusivity, "")
+	reuseMatched := s.pendingExclusivityMatchesService(reusedService)
+	initialExclusivity := pick(reuseMatched, s.pendingExclusivity, "")
+	initialEvidence := pick(reuseMatched && initialExclusivity == core.ExclusivityExternal, s.pendingExclusivityEvidence, nil)
 	s.clearPendingExclusivity()
 	s.beginAttempt()
 	localRequest := s.localCandidateRequest(names, reusedService)
@@ -122,9 +126,10 @@ func (s *viewState) startBenchmark() {
 	s.task = benchmarkTask{
 		stage: "prepare_candidate", bundles: names,
 		bindings: &benchmarkBindings{
-			initialExclusivity: initialExclusivity,
-			isolated:           skipStandaloneGuard && reusedService == nil,
-			reuseMode:          reusedService != nil,
+			initialExclusivity:         initialExclusivity,
+			initialExclusivityEvidence: initialEvidence,
+			isolated:                   skipStandaloneGuard && reusedService == nil,
+			reuseMode:                  reusedService != nil,
 		},
 	}
 	s.guideWorkAs("prepare-benchmark", func() (string, *core.ApiError) {
@@ -141,16 +146,17 @@ func (s *viewState) startBenchmark() {
 }
 
 type benchmarkBindings struct {
-	pid                int64
-	startTicks         int64
-	configs            map[string]string
-	candidates         map[string]string
-	localTasks         map[string]string
-	completed          map[string]string
-	failedBundle       string
-	initialExclusivity string
-	isolated           bool
-	reuseMode          bool
+	pid                        int64
+	startTicks                 int64
+	configs                    map[string]string
+	candidates                 map[string]string
+	localTasks                 map[string]string
+	completed                  map[string]string
+	failedBundle               string
+	initialExclusivity         string
+	initialExclusivityEvidence *core.ExclusivityEvidence
+	isolated                   bool
+	reuseMode                  bool
 }
 
 type benchmarkBackend interface {
