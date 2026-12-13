@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -209,31 +210,29 @@ func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCa
 
 func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 	t := tokens(c)
-	hCenter(c, t.Density.Hairline+1, func() {
-		step := func(text string, canDone, done, active bool) {
+	hCenter(c, t.Density.Tight, func() {
+		step := func(text string, done, active bool) {
 			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgSecondary)
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2).Children(func() {
-				if canDone {
-					ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						if done {
-							components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
-						}
-					})
-				}
-				ui.Box(c).MinWidth(boldStableWidth(c, text, t.Type.Caption)).Shrink(0).AlignItems(ui.Start).Children(func() {
-					ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color).SingleLine()
+			if done {
+				ui.Box(c.Key("spot-step-done-" + text)).Size(13, 13).Shrink(0).
+					AlignItems(ui.Center).Justify(ui.Center).Transition(collapseTransition(c)).Children(func() {
+					components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
 				})
+			}
+			w, _ := c.MeasureText(0, ui.Span{Text: text, Size: t.Type.Caption, Weight: 600})
+			ui.Box(c).MinWidth(float32(math.Ceil(float64(w)))).Shrink(0).AlignItems(ui.Start).Children(func() {
+				ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color).SingleLine()
 			})
 		}
 		arrow := func() {
 			components.Icon(c, remixicon.ChevronRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		}
-		step(tr(c, "models.catalog.spot.download"), true, plan.installed, !plan.installed)
+		step(tr(c, "models.catalog.spot.download"), plan.installed, !plan.installed)
 		if !plan.ready {
 			arrow()
-			step(trf(c, "models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, false, plan.installed)
+			step(trf(c, "models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, plan.installed)
 		}
 		arrow()
-		step(tr(c, "models.catalog.spot.confirm"), false, false, plan.installed && plan.ready)
+		step(tr(c, "models.catalog.spot.confirm"), false, plan.installed && plan.ready)
 	}).Shrink(0).MaxWidthPercent(100)
 }
