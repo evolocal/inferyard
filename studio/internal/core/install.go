@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
@@ -153,10 +154,13 @@ func uvCandidatePaths(toolsDir string) []string {
 	if strings.TrimSpace(toolsDir) != "" {
 		cands = append(cands, filepath.Join(toolsDir, uvBinaryName()))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cands = append(cands, filepath.Join(home, ".local", "bin", uvBinaryName()), filepath.Join(home, ".cargo", "bin", uvBinaryName()))
 	}
 	for _, dir := range extraBinDirs() {
+		cands = append(cands, filepath.Join(dir, uvBinaryName()))
+	}
+	for _, dir := range provisioning.MiseShimsDirs() {
 		cands = append(cands, filepath.Join(dir, uvBinaryName()))
 	}
 	return dedupExistingFiles(nil, cands, false)
@@ -204,4 +208,15 @@ func findCompatibleUV(ctx context.Context, toolsDir string) (string, bool) {
 		sawIncompatible = true
 	}
 	return "", sawIncompatible
+}
+
+func findWorkingUV(ctx context.Context, toolsDir string) (string, bool) {
+	sawBroken := false
+	for _, cand := range uvCandidatePaths(toolsDir) {
+		if _, ok := probeUVVersion(ctx, cand); ok {
+			return cand, sawBroken
+		}
+		sawBroken = true
+	}
+	return "", sawBroken
 }

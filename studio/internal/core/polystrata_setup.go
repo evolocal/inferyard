@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"inferyard/internal/provisioning"
+	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/l10n"
 	"os"
 	"path/filepath"
@@ -279,17 +280,50 @@ func pathContainsDir(pathEnv, dir string) bool {
 	return false
 }
 
-func (s *Service) polystrataUVDir() string {
-	toolsDir := ""
-	if strings.TrimSpace(s.settingsPath) != "" {
-		toolsDir = filepath.Join(filepath.Dir(s.settingsPath), "tools")
+var polystrataAllowUVDownload = func() bool { return !preparePolystrataMocked }
+
+func (s *Service) toolsDir() string {
+	if strings.TrimSpace(s.settingsPath) == "" {
+		return ""
 	}
-	uvPath := FindUV(toolsDir)
+	return filepath.Join(filepath.Dir(s.settingsPath), "tools")
+}
+
+func (s *Service) findOrDownloadPolystrataUV(ctx context.Context, toolsDir string, allowDownload bool) (string, bool) {
+	if !s.beginExec() {
+		return "", false
+	}
+	uvPath, sawIncompatible := managedEngineFindUV(ctx, toolsDir)
+	s.execWG.Done()
+	if uvPath != "" {
+		return uvPath, sawIncompatible
+	}
+	if allowDownload && toolsDir != "" && ctx.Err() == nil {
+		if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
+			return dlUV, sawIncompatible
+		}
+	}
+	if sawIncompatible && ctx.Err() == nil && s.beginExec() {
+		fallbackUV, sawBroken := findWorkingUV(ctx, toolsDir)
+		s.execWG.Done()
+		if fallbackUV != "" {
+			return fallbackUV, sawBroken
+		}
+	}
+	return "", sawIncompatible
+}
+
+func (s *Service) polystrataUVDir(ctx context.Context, allowDownload bool) string {
+	ctx = cmp.Or[context.Context](ctx, context.Background())
+	if ctx.Err() != nil {
+		return ""
+	}
+	uvPath, sawIncompatible := s.findOrDownloadPolystrataUV(ctx, s.toolsDir(), allowDownload)
 	if uvPath == "" {
 		return ""
 	}
 	uvDir := filepath.Dir(uvPath)
-	if pathContainsDir(os.Getenv("PATH"), uvDir) {
+	if !sawIncompatible && pathContainsDir(os.Getenv("PATH"), uvDir) {
 		return ""
 	}
 	return uvDir
@@ -298,7 +332,8 @@ func (s *Service) polystrataUVDir() string {
 func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
-	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(), emitter)
+	uvDir := s.polystrataUVDir(ctx, polystrataAllowUVDownload())
+	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(uvDir), emitter)
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return preparePolystrata(provisioning.WithInstallerEmitter(callCtx, emitter), opts)
 	})

@@ -109,11 +109,14 @@ func (s *Service) venvHasPip(ctx context.Context, venvPython string) bool {
 }
 
 func (s *Service) resolveVenvUpgradeCommand(ctx context.Context, venvPython string, hasMockExec bool, targetSpecs []string) (string, []string) {
-	toolsDir := ""
-	if strings.TrimSpace(s.settingsPath) != "" {
-		toolsDir = filepath.Join(filepath.Dir(s.settingsPath), "tools")
+	toolsDir := s.toolsDir()
+	var uvPath string
+	if hasMockExec {
+		uvPath = FindUV(toolsDir)
+	} else if s.beginExec() {
+		uvPath, _ = managedEngineFindUV(ctx, toolsDir)
+		s.execWG.Done()
 	}
-	uvPath := FindUV(toolsDir)
 	if uvPath == "" && !hasMockExec && toolsDir != "" && !s.venvHasPip(ctx, venvPython) {
 		if dlUV, failure := managedEngineDownloadUV(sysproxy.WithInstallProxy(ctx, s.downloadProxy()), toolsDir); failure == nil {
 			uvPath = dlUV

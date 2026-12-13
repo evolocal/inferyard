@@ -59,8 +59,11 @@ print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg)})
 		OutDir: outDir, DataDir: dataDir, Source: srcTar, EngineOnly: true,
 		PrebuiltSource: prebuiltZip, Backend: "auto", PlatformInfo: &lin,
 		GPUProbe: linGPU, DiskFreeFn: diskOK,
-		VenvCreatorFn:  func(o string) (string, error) { return makeFakePolystrataVenv(t, o, "Linux"), nil },
-		PipInstallerFn: func(_ string, _ string, extra []string) error { pipWheels = append([]string(nil), extra...); return nil },
+		VenvCreatorFn: func(o string) (string, error) { return makeFakePolystrataVenv(t, o, "Linux"), nil },
+		PipInstallerFn: func(_ string, _ string, extra []string) error {
+			pipWheels = append([]string(nil), extra...)
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatalf("PreparePolystrata --engine-only failed: %v", err)
@@ -189,5 +192,91 @@ pack.mkdir(parents=True, exist_ok=True)
 	}
 	if len(events) < 4 {
 		t.Fatalf("expected multiple progress events, got %d", len(events))
+	}
+}
+
+func TestPolystrataEngineOnlySkipsBrokenUVShimOnPythonFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake uv/python wrapper")
+	}
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	uvLog := filepath.Join(tmp, "uv-calls.log")
+	pipLog := filepath.Join(tmp, "pip-calls.log")
+
+	brokenUV := filepath.Join(binDir, "uv")
+	uvScript := "#!/bin/sh\necho \"$*\" >> \"" + uvLog + "\"\nexit 1\n"
+	if err := os.WriteFile(brokenUV, []byte(uvScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakePy := filepath.Join(binDir, "python3.12")
+	pyScript := `#!/bin/sh
+case "$1:$2:$3" in
+  -c:*sys.version_info*)
+    printf '3.12\n%s\n' "$0"
+    exit 0
+    ;;
+  -c:*import\ venv*)
+    exit 0
+    ;;
+  -m:venv:--help)
+    exit 0
+    ;;
+  -m:venv:*)
+    vdir="$3"
+    /bin/mkdir -p "$vdir/bin"
+    /bin/cat > "$vdir/bin/python" <<'EOF'
+#!/bin/sh
+if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
+  echo "$*" >> "` + pipLog + `"
+  exit 0
+fi
+exit 0
+EOF
+    /bin/chmod +x "$vdir/bin/python"
+    /bin/cp "$vdir/bin/python" "$vdir/bin/python3"
+    exit 0
+    ;;
+esac
+exit 1
+`
+	if err := os.WriteFile(fakePy, []byte(pyScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srcTar := makePolystrataSourceTar(t, filepath.Join(tmp, "src.tar.gz"), "")
+	prebuiltZip := writeTestZip(t, filepath.Join(tmp, "strata-poly-darwin-arm64-metal.zip"), []testTarItem{
+		{name: "pkg/strata-poly", body: makeFakeMachO(0x0100000C), exec: true},
+		{name: "pkg/BUILD.json", body: []byte(`{"version":"0.2.20"}`)},
+	})
+	mac := [2]string{"Darwin", "arm64"}
+	mac15 := "15.4"
+	outDir := filepath.Join(tmp, "engines", "ps-mac")
+	dataDir := filepath.Join(tmp, "data")
+	if err := os.MkdirAll(filepath.Dir(outDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	diskOK := func(string) (int64, error) { return 500 * 1024 * 1024 * 1024, nil }
+
+	_, err := PreparePolystrata(context.Background(), PolystrataPrepareOptions{
+		OutDir: outDir, DataDir: dataDir, Source: srcTar, EngineOnly: true,
+		PrebuiltSource: prebuiltZip, Backend: "metal", PlatformInfo: &mac,
+		MacOSVersion: &mac15, DiskFreeFn: diskOK,
+		Env: map[string]string{"PATH": binDir},
+	})
+	if err != nil {
+		t.Fatalf("PreparePolystrata failed with broken uv shim + working python3.12: %v", err)
+	}
+	uvRaw, _ := os.ReadFile(uvLog)
+	if strings.Contains(string(uvRaw), "pip") {
+		t.Fatalf("broken uv shim must not be invoked for pip install after Python fallback; calls:\n%s", string(uvRaw))
+	}
+	pipRaw, err := os.ReadFile(pipLog)
+	if err != nil || !strings.Contains(string(pipRaw), "pip install") {
+		t.Fatalf("expected venv python pip install to run, got err=%v log=%q", err, string(pipRaw))
 	}
 }

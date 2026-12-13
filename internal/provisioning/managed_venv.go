@@ -42,48 +42,6 @@ type ManagedVenvOptions struct {
 	Emitter        *ProgressEmitter
 }
 
-// FindUV locates a usable `uv` binary in INFERYARD_UV_DIR, user bin dirs, PATH, or INFERYARD_TOOLS_DIR.
-func FindUV() string {
-	isWin := runtime.GOOS == "windows"
-	exe := "uv"
-	if isWin {
-		exe = "uv.exe"
-	}
-	var cands []string
-	if uvDir := os.Getenv("INFERYARD_UV_DIR"); uvDir != "" {
-		cands = append(cands, filepath.Join(uvDir, exe))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		cands = append(cands,
-			filepath.Join(home, ".local", "share", "inferyard", "bin", exe),
-			filepath.Join(home, ".local", "bin", exe),
-		)
-	}
-	if found, err := exec.LookPath("uv"); err == nil && found != "" {
-		cands = append(cands, found)
-	}
-	if toolsDir := strings.TrimSpace(os.Getenv("INFERYARD_TOOLS_DIR")); toolsDir != "" {
-		cands = append(cands, filepath.Join(toolsDir, exe))
-	}
-	seen := map[string]bool{}
-	for _, cand := range cands {
-		key := cand
-		if isWin {
-			key = strings.ToLower(cand)
-		}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		info, err := os.Stat(cand)
-		if err != nil || !info.Mode().IsRegular() || (!isWin && info.Mode().Perm()&0o111 == 0) {
-			continue
-		}
-		return cand
-	}
-	return ""
-}
-
 func managedVenvPython(venvDir string) string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(venvDir, "Scripts", "python.exe")

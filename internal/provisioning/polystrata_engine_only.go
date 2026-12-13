@@ -136,6 +136,68 @@ func psInstallVenvPackages(
 	return psRunVenvSubprocess(ctx, cmd, proxyOrigin, envOverride, min(timeout, 600*time.Second), true)
 }
 
+type psEngineOnlyPlan struct {
+	outPath, dataPath, prebuiltSHA string
+	timeout                        time.Duration
+	reusedRuntime                  bool
+	pf                             *PolystrataPreflightResult
+	opts                           PolystrataPrepareOptions
+}
+
+func (p *psEngineOnlyPlan) installPackages(ctx context.Context, venvPy, effBackend string) error {
+	sys := p.pf.Platform
+	reqFile := ""
+	for _, cand := range []string{filepath.Join(p.outPath, "terminal", "requirements.txt"), filepath.Join(p.outPath, "requirements.txt")} {
+		if psIsRegularNonSymlink(cand) {
+			reqFile = cand
+			break
+		}
+	}
+	var extraWheels []string
+	if (sys == "Linux" || sys == "Windows") && effBackend == "cuda" {
+		extraWheels = PolystrataCUDA13Wheels
+	}
+	uvExe := ""
+	if p.pf.VenvCreator != nil && p.pf.VenvCreator.Kind == "uv" {
+		uvExe = p.pf.VenvCreator.Executable
+	} else if p.pf.VenvCreator == nil || p.pf.VenvCreator.Explicit {
+		uvExe = psFindUVExecutable(ctx, p.opts.Env, sys, false, true)
+	}
+	s3, st := 3, 4
+	p.opts.Emitter.Emit("setup_engine", 0, nil, &s3, &st, nil, "installing runtime packages", true)
+	return psInstallVenvPackages(ctx, venvPy, reqFile, extraWheels, uvExe, p.opts.ProxyOrigin, p.timeout, p.opts.Env, p.opts.PipInstallerFn)
+}
+
+func (p *psEngineOnlyPlan) finalize(effBackend string, commit func()) (map[string]any, error) {
+	sys := p.pf.Platform
+	resumed := p.opts.Resume && p.reusedRuntime
+	s4, st := 4, 4
+	p.opts.Emitter.Emit("verifying", 0, nil, &s4, &st, nil, "verifying PolyStrata engine", true)
+	binaries, _, instMap, err := psVerifyPolystrataInstallation(p.outPath, p.dataPath, sys, false, "")
+	if err != nil {
+		return nil, err
+	}
+	instPath, err := psWriteInstallationFile(filepath.Join(p.outPath, InstallationFileName), instMap, p.opts.Resume)
+	if err != nil {
+		return nil, err
+	}
+	commit()
+	pct := 100.0
+	p.opts.Emitter.Emit("verifying", 0, nil, &s4, &st, &pct, "PolyStrata engine verified", true)
+	var verVal, bkVal any
+	if v := psReadBuildVersion(p.outPath, sys); v != "" {
+		verVal = v
+	}
+	if b := firstNonEmpty(psReadBuildBackend(p.outPath, sys), effBackend); b != "" {
+		bkVal = b
+	}
+	return map[string]any{
+		"out": p.outPath, "data_dir": p.dataPath, "installation_path": instPath, "installation": instMap,
+		"version": verVal, "backend": bkVal, "engine_only": true, "binaries": binaries,
+		"resumed": resumed, "ready_to_run": true, "model_requests_sent": 0,
+	}, nil
+}
+
 // PreparePolystrataEngineOnly installs/upgrades PolyStrata runtime, `.venv`, and prebuilt `strata-poly` without models.
 func PreparePolystrataEngineOnly(ctx context.Context, opts PolystrataPrepareOptions) (map[string]any, error) {
 	prebuiltSHA, err := ValidateSHA256(opts.PrebuiltExpectedSHA256)
@@ -159,7 +221,6 @@ func PreparePolystrataEngineOnly(ctx context.Context, opts PolystrataPrepareOpti
 	if err != nil {
 		return nil, err
 	}
-	sys, arch := pf.Platform, pf.Architecture
 	reusedRuntime, err := psAcquirePolystrataRuntimeTree(ctx, outPath, remote, localArchive, kind, expectedSHA, opts.Resume, timeout, opts.ProxyOrigin, opts.Client, opts.Emitter)
 	if err != nil {
 		return nil, err
@@ -167,32 +228,41 @@ func PreparePolystrataEngineOnly(ctx context.Context, opts PolystrataPrepareOpti
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
 		return nil, diskErr(err)
 	}
-	s3, s4, st := 3, 4, 4
+	plan := &psEngineOnlyPlan{
+		outPath: outPath, dataPath: dataPath, prebuiltSHA: prebuiltSHA,
+		timeout: timeout, reusedRuntime: reusedRuntime, pf: pf, opts: opts,
+	}
+	return plan.runSteps(ctx)
+}
+
+func (p *psEngineOnlyPlan) runSteps(ctx context.Context) (map[string]any, error) {
+	sys, arch := p.pf.Platform, p.pf.Architecture
+	s3, st := 3, 4
 	venvDetail := "creating Python environment"
-	if pf.ReuseExistingVenv {
+	if p.pf.ReuseExistingVenv {
 		venvDetail = "reusing Python environment"
 	}
-	opts.Emitter.Emit("setup_engine", 0, nil, &s3, &st, nil, venvDetail, true)
-	var venvBackup *psStagedBackup
-	if opts.Resume && !pf.ReuseExistingVenv {
-		if venvBackup, err = psStageDirBackup(filepath.Join(outPath, ".venv")); err != nil {
+	p.opts.Emitter.Emit("setup_engine", 0, nil, &s3, &st, nil, venvDetail, true)
+	var venvBackup, pub *psStagedBackup
+	var err error
+	if p.opts.Resume && !p.pf.ReuseExistingVenv {
+		if venvBackup, err = psStageDirBackup(filepath.Join(p.outPath, ".venv")); err != nil {
 			return nil, err
 		}
 	}
-	effBackend := opts.Backend
-	var pub *psStagedBackup
 	rollbackAll := func() {
 		pub.rollback()
 		venvBackup.rollback()
 	}
-	reuseFlag := pf.ReuseExistingVenv
-	venvPy, err := psEnsurePolystrataVenv(ctx, outPath, sys, timeout, opts.VenvCreatorFn, opts.Python, pf.VenvCreator, &reuseFlag, opts.ProxyOrigin, opts.Env, opts.LinuxVenvCheck)
+	reuseFlag := p.pf.ReuseExistingVenv
+	venvPy, err := psEnsurePolystrataVenv(ctx, p.outPath, sys, p.timeout, p.opts.VenvCreatorFn, p.opts.Python, p.pf.VenvCreator, &reuseFlag, p.opts.ProxyOrigin, p.opts.Env, p.opts.LinuxVenvCheck)
 	if err != nil {
 		rollbackAll()
 		return nil, err
 	}
-	if opts.PrebuiltSource != "" {
-		pub, err = psInstallPrebuiltBinary(ctx, outPath, opts.PrebuiltSource, prebuiltSHA, sys, arch, opts.Backend, timeout, opts.ProxyOrigin, opts.Client, opts.Emitter)
+	effBackend := p.opts.Backend
+	if p.opts.PrebuiltSource != "" {
+		pub, err = psInstallPrebuiltBinary(ctx, p.outPath, p.opts.PrebuiltSource, p.prebuiltSHA, sys, arch, p.opts.Backend, p.timeout, p.opts.ProxyOrigin, p.opts.Client, p.opts.Emitter)
 		if err != nil {
 			rollbackAll()
 			return nil, err
@@ -201,53 +271,17 @@ func PreparePolystrataEngineOnly(ctx context.Context, opts PolystrataPrepareOpti
 			effBackend = pub.backend
 		}
 	}
-	reqFile := ""
-	for _, cand := range []string{filepath.Join(outPath, "terminal", "requirements.txt"), filepath.Join(outPath, "requirements.txt")} {
-		if psIsRegularNonSymlink(cand) {
-			reqFile = cand
-			break
-		}
-	}
-	var extraWheels []string
-	if (sys == "Linux" || sys == "Windows") && effBackend == "cuda" {
-		extraWheels = PolystrataCUDA13Wheels
-	}
-	uvExe := ""
-	if pf.VenvCreator != nil && pf.VenvCreator.Kind == "uv" {
-		uvExe = pf.VenvCreator.Executable
-	} else {
-		uvExe = psFindUVExecutable(ctx, opts.Env, sys, false, false)
-	}
-	opts.Emitter.Emit("setup_engine", 0, nil, &s3, &st, nil, "installing runtime packages", true)
-	if err := psInstallVenvPackages(ctx, venvPy, reqFile, extraWheels, uvExe, opts.ProxyOrigin, timeout, opts.Env, opts.PipInstallerFn); err != nil {
+	if err := p.installPackages(ctx, venvPy, effBackend); err != nil {
 		rollbackAll()
 		return nil, err
 	}
-	opts.Emitter.Emit("verifying", 0, nil, &s4, &st, nil, "verifying PolyStrata engine", true)
-	binaries, _, instMap, err := psVerifyPolystrataInstallation(outPath, dataPath, sys, false, "")
+	res, err := p.finalize(effBackend, func() {
+		pub.commit()
+		venvBackup.commit()
+	})
 	if err != nil {
 		rollbackAll()
 		return nil, err
 	}
-	instPath, err := psWriteInstallationFile(filepath.Join(outPath, InstallationFileName), instMap, opts.Resume)
-	if err != nil {
-		rollbackAll()
-		return nil, err
-	}
-	pub.commit()
-	venvBackup.commit()
-	pct := 100.0
-	opts.Emitter.Emit("verifying", 0, nil, &s4, &st, &pct, "PolyStrata engine verified", true)
-	var verVal, bkVal any
-	if v := psReadBuildVersion(outPath, sys); v != "" {
-		verVal = v
-	}
-	if b := firstNonEmpty(psReadBuildBackend(outPath, sys), effBackend); b != "" {
-		bkVal = b
-	}
-	return map[string]any{
-		"out": outPath, "data_dir": dataPath, "installation_path": instPath, "installation": instMap,
-		"version": verVal, "backend": bkVal, "engine_only": true, "binaries": binaries,
-		"resumed": opts.Resume && reusedRuntime, "ready_to_run": true, "model_requests_sent": 0,
-	}, nil
+	return res, nil
 }

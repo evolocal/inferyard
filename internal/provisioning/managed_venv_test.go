@@ -176,6 +176,8 @@ func TestManagedVenvSpecValidationAndErrors(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("INFERYARD_UV_DIR", "")
 	t.Setenv("INFERYARD_TOOLS_DIR", "")
+	t.Setenv("MISE_DATA_DIR", "")
+	t.Setenv("LOCALAPPDATA", "")
 	t.Setenv("HOME", t.TempDir())
 	_, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
 		OutDir: filepath.Join(tmp, "no-uv"), Family: "mlx-lm", Packages: []string{"mlx-lm"},
@@ -324,5 +326,35 @@ exit 0`)
 	}
 	if got := InferManagedVersion("mlx-lm", "", "", []string{"mlx-lm[extra]==0.24.1"}, nil, ""); got != "0.24.1" {
 		t.Fatalf("InferManagedVersion pkg=%q", got)
+	}
+}
+
+func TestFindUVMiseShimsFallbackAndBrokenShimSkip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fake uv script runs on Unix")
+	}
+	home := t.TempDir()
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("INFERYARD_UV_DIR", "")
+	t.Setenv("INFERYARD_TOOLS_DIR", "")
+	t.Setenv("MISE_DATA_DIR", "")
+	t.Setenv("HOME", home)
+
+	shimsDir := filepath.Join(home, ".local", "share", "mise", "shims")
+	if err := os.MkdirAll(shimsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shimPath := filepath.Join(shimsDir, "uv")
+	if err := os.WriteFile(shimPath, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := FindUV(); got != "" {
+		t.Fatalf("FindUV() with broken mise shim = %q, want empty", got)
+	}
+	if err := os.WriteFile(shimPath, []byte("#!/bin/sh\necho 'uv 0.13.6'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := FindUV(); got != shimPath {
+		t.Fatalf("FindUV() with working mise shim = %q, want %q", got, shimPath)
 	}
 }
