@@ -97,7 +97,7 @@ func repairMLXVLMAutoEngine(
 	ctx context.Context, targetDir string, opts provisioning.ModelAcquireOptions, emitter *provisioning.ProgressEmitter,
 ) (map[string]any, error) {
 	out, err := modelAcquirePrepareManagedVenv(ctx, provisioning.ManagedVenvOptions{
-		OutDir: targetDir, Family: "mlx-lm", WheelURLs: provisioning.MLXVLMRepairWheelURLs(),
+		OutDir: targetDir, Family: "mlx-lm", WheelURLs: provisioning.MLXVLMRepairWheelURLs(), Packages: provisioning.MLXVLMRepairPackages(),
 		ProxyOrigin: opts.ProxyOrigin, Upgrade: true, Emitter: emitter,
 	})
 	if err != nil {

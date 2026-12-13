@@ -467,5 +467,6 @@ func (s *Service) BuildNodeEngineMLXVLMRepairRequest(nodeID, engineName string) 
 		Upgrade:        true,
 		ReplacePath:    target.Path,
 		WheelURLs:      provisioning.MLXVLMRepairWheelURLs(),
+		Packages:       provisioning.MLXVLMRepairPackages(),
 	}, nil
 }

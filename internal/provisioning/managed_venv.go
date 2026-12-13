@@ -281,6 +281,7 @@ func cleanManagedVenvPackages(opts ManagedVenvOptions) ([]string, []string, erro
 	if len(wheels) == 0 && len(pkgs) == 0 {
 		return nil, nil, NewPrepError("invalid_input", 2, map[string]any{"failure_cause": "managed_venv_packages_required"})
 	}
+	pkgs = mergeManagedVenvCompanionPackages(opts.Family, wheels, pkgs)
 	return wheels, pkgs, nil
 }
 

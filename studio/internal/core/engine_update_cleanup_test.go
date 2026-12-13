@@ -167,8 +167,8 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 		t.Fatalf("unexpected task: %+v err=%+v", task, apiErr)
 	}
 	waitChan(t, doneCh, "timed out waiting for venv upgrade execution")
-	if !slices.Contains(gotArgs, "mlx-lm==0.32.2") || !slices.Contains(gotArgs, "mlx-vlm>="+engines.MinMLXVLMVersion) {
-		t.Fatalf("expected pip specs mlx-lm==0.32.2 and mlx-vlm>=%s, got %v", engines.MinMLXVLMVersion, gotArgs)
+	if !slices.Contains(gotArgs, "mlx-lm==0.32.2") || !slices.Contains(gotArgs, "mlx-vlm>="+engines.MinMLXVLMVersion) || !slices.Contains(gotArgs, "tiktoken") {
+		t.Fatalf("expected pip specs mlx-lm==0.32.2, mlx-vlm>=%s, and tiktoken, got %v", engines.MinMLXVLMVersion, gotArgs)
 	}
 	waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
 	if updates := svc.EngineUpdates(); updates[engName].HasUpdate || len(updates[engName].MissingComponents) != 0 {
@@ -234,13 +234,16 @@ func TestMLXLMProviderIncludesMLXVLM(t *testing.T) {
 	if !slices.Equal(build.ManagedSpec.WheelURLs, provisioning.ManagedVenvInstallWheelURLs("mlx-lm")) {
 		t.Fatalf("mlx-lm WheelURLs = %v, want %v", build.ManagedSpec.WheelURLs, provisioning.ManagedVenvInstallWheelURLs("mlx-lm"))
 	}
+	if !slices.Equal(build.ManagedSpec.Packages, provisioning.ManagedVenvInstallPackages("mlx-lm")) {
+		t.Fatalf("mlx-lm Packages = %v, want %v", build.ManagedSpec.Packages, provisioning.ManagedVenvInstallPackages("mlx-lm"))
+	}
 	if !slices.ContainsFunc(build.Artifacts, func(a EngineArtifact) bool {
 		return a.URL == provisioning.MLXVLMWheelURL && a.SHA256 == provisioning.MLXVLMWheelSHA256 && a.Version == provisioning.MLXVLMVersion
 	}) {
 		t.Fatalf("expected runtime-mlx-vlm artifact in mlxLMProvider, got %+v", build.Artifacts)
 	}
-	if !strings.Contains(build.InstallCommand, "mlx-vlm=="+provisioning.MLXVLMVersion) {
-		t.Fatalf("expected mlx-vlm in InstallCommand, got %q", build.InstallCommand)
+	if !strings.Contains(build.InstallCommand, "mlx-vlm=="+provisioning.MLXVLMVersion) || !strings.Contains(build.InstallCommand, "tiktoken") {
+		t.Fatalf("expected mlx-vlm and tiktoken in InstallCommand, got %q", build.InstallCommand)
 	}
 }
 
@@ -300,8 +303,8 @@ func TestEngineNeedsMLXVLMRepairAndLocalRepairExecution(t *testing.T) {
 		t.Fatalf("RepairMLXVLM unexpected task=%+v err=%+v", task, apiErr)
 	}
 	waitChan(t, doneCh, "timed out waiting for mlx-vlm repair execution")
-	if !slices.Contains(gotArgs, provisioning.MLXVLMWheelURL) {
-		t.Fatalf("expected mlx-vlm wheel URL in repair args, got %v", gotArgs)
+	if !slices.Contains(gotArgs, provisioning.MLXVLMWheelURL) || !slices.Contains(gotArgs, "tiktoken") {
+		t.Fatalf("expected mlx-vlm wheel URL and tiktoken in repair args, got %v", gotArgs)
 	}
 	waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
 
@@ -360,12 +363,15 @@ func TestRemoteNodeMLXVLMProjectionUpdateAndRepairRequest(t *testing.T) {
 	repairReq, apiErr := svc.BuildNodeEngineMLXVLMRepairRequest("node-mac-vlm", missingEng.Name)
 	mustAPI(t, apiErr)
 	if !repairReq.Upgrade || repairReq.InstallMode != "managed_venv" || repairReq.ReplacePath != missingEng.Path ||
-		!slices.Equal(repairReq.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+		!slices.Equal(repairReq.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) ||
+		!slices.Equal(repairReq.Packages, provisioning.MLXVLMRepairPackages()) {
 		t.Fatalf("unexpected remote repair request: %+v", repairReq)
 	}
 	_, apiErr = svc.StartNodeDownload(context.Background(), "node-mac-vlm", repairReq)
 	mustAPI(t, apiErr)
-	if p := nodeRPCParams[NodeDownloadStartRequest](t, peer, remote.MethodNodeDownloadStart); !p.Upgrade || !slices.Equal(p.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) {
+	if p := nodeRPCParams[NodeDownloadStartRequest](t, peer, remote.MethodNodeDownloadStart); !p.Upgrade ||
+		!slices.Equal(p.WheelURLs, provisioning.MLXVLMRepairWheelURLs()) ||
+		!slices.Equal(p.Packages, provisioning.MLXVLMRepairPackages()) {
 		t.Fatalf("unexpected wire repair params: %+v", p)
 	}
 	if _, err := svc.BuildNodeEngineMLXVLMRepairRequest("node-mac-vlm", readyEng.Name); err == nil || err.Code != "engine_up_to_date" {
@@ -379,7 +385,7 @@ func TestRemoteNodeMLXVLMProjectionUpdateAndRepairRequest(t *testing.T) {
 	}
 	updReq, apiErr := svc.BuildNodeEngineUpdateRequest("node-mac-vlm", missingEng.Name)
 	mustAPI(t, apiErr)
-	if !slices.Equal(updReq.Packages, []string{"mlx-lm==0.33.0", "mlx-vlm>=" + engines.MinMLXVLMVersion}) {
-		t.Fatalf("expected remote mlx-lm update to include mlx-vlm, got %+v", updReq)
+	if !slices.Equal(updReq.Packages, []string{"mlx-lm==0.33.0", "mlx-vlm>=" + engines.MinMLXVLMVersion, "tiktoken"}) {
+		t.Fatalf("expected remote mlx-lm update to include mlx-vlm and tiktoken, got %+v", updReq)
 	}
 }

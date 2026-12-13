@@ -298,8 +298,8 @@ func TestModelDownloadConfirmLocalMLXVLMRepairAndSatisfied(t *testing.T) {
 	gotRepairArgs := slices.Clone(repairArgs)
 	gotModels := slices.Clone(modelSources)
 	mu.Unlock()
-	if !slices.Contains(gotRepairArgs, provisioning.MLXVLMWheelURL) {
-		t.Fatalf("expected mlx-vlm wheel URL in repair args, got %v", gotRepairArgs)
+	if !slices.Contains(gotRepairArgs, provisioning.MLXVLMWheelURL) || !slices.Contains(gotRepairArgs, "tiktoken") {
+		t.Fatalf("expected mlx-vlm wheel URL and tiktoken in repair args, got %v", gotRepairArgs)
 	}
 	if len(gotModels) != 1 || !strings.Contains(gotModels[0], "Qwen4-35B-A3B-MLX-4bit") {
 		t.Fatalf("expected Qwen4 MLX model download alongside repair, got %v", gotModels)

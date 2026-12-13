@@ -124,6 +124,7 @@ func (s *viewState) buildRemoteMLXVLMRepairRequest(node core.NodeSnapshot, eng c
 		Upgrade:        true,
 		ReplacePath:    eng.Path,
 		WheelURLs:      provisioning.MLXVLMRepairWheelURLs(),
+		Packages:       provisioning.MLXVLMRepairPackages(),
 	}, nil
 }
 
