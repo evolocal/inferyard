@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -276,4 +278,57 @@ func TestRecentServicesCollapseThresholdRule(t *testing.T) {
 	click(t, tt, l10n.TR("models.tab.downloadable"))
 	tt.Frame()
 	requireNoTexts(t, tt, spotHeading)
+}
+
+func TestServiceParamsMLXVLMCommandPreview(t *testing.T) {
+	tmp := t.TempDir()
+	qwen4Dir := filepath.Join(tmp, "Qwen4-27B-MLX-4bit")
+	if err := os.MkdirAll(qwen4Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qwen4Dir, "config.json"), []byte(`{"model_type":"qwen4_moe"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	qwen3Dir := filepath.Join(tmp, "Qwen3-4B-MLX-4bit")
+	if err := os.MkdirAll(qwen3Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qwen3Dir, "config.json"), []byte(`{"model_type":"qwen3"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	maxCtx, size9G := ptr(int64(131072)), ptr(int64(9<<30))
+	s := newRegistryState("services",
+		[]core.EngineAsset{
+			{Name: "mlx-lm · 0.32", Family: "mlx-lm", Kind: "local_installation", Path: filepath.Join(tmp, "engines", "mlx-lm", "installation.json")},
+		},
+		[]core.ModelAsset{
+			{Name: "Qwen4-27B-MLX-4bit", Format: "directory", Available: true, Architecture: "qwen4_moe", SizeBytes: size9G, ContextLength: maxCtx, Path: qwen4Dir},
+			{Name: "Qwen3-4B-MLX-4bit", Format: "directory", Available: true, Architecture: "qwen3", SizeBytes: size9G, ContextLength: maxCtx, Path: qwen3Dir},
+			{Name: "Remote-Qwen4-MLX", Format: "directory", Available: true, Architecture: "qwen4_moe", SizeBytes: size9G, ContextLength: maxCtx, Path: "/remote/nonexistent/Qwen4-27B"},
+			{Name: "Remote-Qwen2.5-MLX", Format: "directory", Available: true, Architecture: "qwen2", SizeBytes: size9G, ContextLength: maxCtx, Path: "/remote/nonexistent/Qwen2.5-7B"},
+		},
+	)
+	s.serviceParams.engine = "mlx-lm · 0.32"
+
+	for _, tc := range []struct {
+		modelName  string
+		wantModule string
+	}{
+		{"Qwen4-27B-MLX-4bit", "mlx_vlm.server"},
+		{"Qwen3-4B-MLX-4bit", "mlx_lm.server"},
+		{"Remote-Qwen4-MLX", "mlx_vlm.server"},
+		{"Remote-Qwen2.5-MLX", "mlx_lm.server"},
+	} {
+		s.serviceParams.model = tc.modelName
+		m, ok := s.findModelAsset(tc.modelName)
+		if !ok {
+			t.Fatalf("missing test model %q", tc.modelName)
+		}
+		req := core.StandaloneStartRequest{Model: tc.modelName, Engine: "mlx-lm · 0.32", ContextSize: 8192}
+		cmd := s.buildServiceParamsCommandPreview(m, true, req)
+		if !strings.Contains(cmd, "-m "+tc.wantModule) {
+			t.Fatalf("preview for %s = %q, want -m %s", tc.modelName, cmd, tc.wantModule)
+		}
+	}
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
@@ -19,13 +20,13 @@ func venvUpgradeTargetSpecs(info EngineUpdateInfo, pkg string) []string {
 	if len(info.WheelURLs) > 0 {
 		return append([]string(nil), info.WheelURLs...)
 	}
-	targetSpec := pkg
-	if ver := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); ver != "" {
-		if _, ok := version.ParseSemverVersion(ver); ok {
-			targetSpec = pkg + "==" + ver
+	ver := ""
+	if trimmed := strings.TrimPrefix(strings.TrimSpace(info.LatestVersion), "v"); trimmed != "" {
+		if _, ok := version.ParseSemverVersion(trimmed); ok {
+			ver = trimmed
 		}
 	}
-	return []string{targetSpec}
+	return provisioning.ManagedVenvUpgradePackages(pkg, ver)
 }
 
 func venvUpgradeError(out CommandOutput, execErr error) *ApiError {
@@ -58,6 +59,7 @@ func (s *Service) finalizeVenvEngineUpgrade(entry registryEntry, info EngineUpda
 		s.engineUpdater.clearBinaryVersion(resolveEngineExecutablePath(entry))
 	}
 	s.InvalidateEngineChecks()
+	s.VerifyEngines()
 	_ = s.RefreshAssets()
 }
 

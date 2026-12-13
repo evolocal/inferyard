@@ -177,6 +177,7 @@ type overlaysViewState struct {
 	failure              *core.ApiError
 	failurePage          string
 	pendingDestructive   destructiveRequest
+	pendingModelDownload *pendingModelDownloadConfirm
 	resumeSource         *core.RunSummary
 	resumeDiscardConfirm bool
 	openDialog           func(mygo.OpenDialogOptions) ([]string, error)

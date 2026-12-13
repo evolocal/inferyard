@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,11 +19,12 @@ import (
 )
 
 const (
-	defaultServicePortStart = 48857
-	defaultReadyTimeout     = 180 * time.Second
-	defaultProbeInterval    = 250 * time.Millisecond
-	defaultAdoptedInterval  = 2 * time.Second
-	maxProbeBodyBytes       = 65536
+	defaultServicePortStart    = 48857
+	defaultReadyTimeout        = 180 * time.Second
+	defaultProbeInterval       = 250 * time.Millisecond
+	defaultAdoptedInterval     = 2 * time.Second
+	maxProbeBodyBytes          = 65536
+	preloadFailureReasonPrefix = "preload_failed:"
 )
 
 var loopbackProbeTransport = &http.Transport{
@@ -105,19 +108,186 @@ func probeServedModelOnce(ctx context.Context, port int, timeout time.Duration) 
 	return extractServedModel(body)
 }
 
-func probeServiceOnce(ctx context.Context, port int, timeout time.Duration) (bool, string) {
+func formatRemotePreloadFailureItem(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(x)
+	case map[string]any:
+		if len(x) == 0 {
+			return ""
+		}
+		for _, k := range []string{"error", "message", "detail", "reason"} {
+			if s, ok := x[k].(string); ok && strings.TrimSpace(s) != "" {
+				if m, _ := x["model"].(string); strings.TrimSpace(m) != "" {
+					return strings.TrimSpace(m) + ": " + strings.TrimSpace(s)
+				}
+				return strings.TrimSpace(s)
+			}
+		}
+		if raw, err := json.Marshal(x); err == nil {
+			return string(raw)
+		}
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
+func formatRemotePreloadFailureSlice(items []any, fallback string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		if s := formatRemotePreloadFailureItem(item); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	joined := strings.Join(parts, "; ")
+	if joined == "" {
+		joined = fallback
+	}
+	return sanitizeDiagnosticLine(joined, 400)
+}
+
+func formatRemotePreloadFailureMap(entries map[string]any) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(entries))
+	for k := range entries {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if s := formatRemotePreloadFailureItem(entries[k]); s != "" {
+			parts = append(parts, k+": "+s)
+		} else {
+			parts = append(parts, k)
+		}
+	}
+	return sanitizeDiagnosticLine(strings.Join(parts, "; "), 400)
+}
+
+func formatRemotePreloadFailures(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var val any
+	if json.Unmarshal(trimmed, &val) != nil {
+		return sanitizeDiagnosticLine(string(trimmed), 400)
+	}
+	switch v := val.(type) {
+	case nil:
+		return ""
+	case bool:
+		if v {
+			return "preload failed"
+		}
+		return ""
+	case string:
+		return sanitizeDiagnosticLine(v, 400)
+	case []any:
+		return formatRemotePreloadFailureSlice(v, string(trimmed))
+	case map[string]any:
+		return formatRemotePreloadFailureMap(v)
+	default:
+		return sanitizeDiagnosticLine(fmt.Sprint(v), 400)
+	}
+}
+
+func parseHealthJSONFields(body []byte) (map[string]json.RawMessage, bool) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(trimmed, &fields) != nil {
+		return nil, false
+	}
+	_, hasModelReady := fields["model_ready"]
+	_, hasPreloadInProgress := fields["preload_in_progress"]
+	_, hasPreloadFailures := fields["preload_failures"]
+	if !hasModelReady && !hasPreloadInProgress && !hasPreloadFailures {
+		return nil, false
+	}
+	return fields, true
+}
+
+func jsonBoolField(fields map[string]json.RawMessage, key string) (val, present, valid bool) {
+	raw, ok := fields[key]
+	if !ok {
+		return false, false, false
+	}
+	if json.Unmarshal(raw, &val) != nil {
+		return false, true, false
+	}
+	return val, true, true
+}
+
+func jsonStringField(fields map[string]json.RawMessage, key string) string {
+	raw, ok := fields[key]
+	if !ok {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
+func inspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloadErr string) {
+	fields, ok := parseHealthJSONFields(body)
+	if !ok {
+		return false, false, "", ""
+	}
+	if raw, hasFailures := fields["preload_failures"]; hasFailures {
+		if detail := formatRemotePreloadFailures(raw); detail != "" {
+			return true, false, "", detail
+		}
+	}
+	if inProg, present, valid := jsonBoolField(fields, "preload_in_progress"); present && valid && inProg {
+		return true, false, "", ""
+	}
+	if mr, present, valid := jsonBoolField(fields, "model_ready"); present && (!valid || !mr) {
+		return true, false, "", ""
+	}
+	return true, true, jsonStringField(fields, "loaded_model"), ""
+}
+
+func probeServiceDetailed(ctx context.Context, port int, timeout time.Duration) (bool, string, string) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
-	status, _ := probeHTTPGet(ctx, base+"/health", timeout)
+	status, body := probeHTTPGet(ctx, base+"/health", timeout)
 	if status == http.StatusOK {
-		return true, probeServedModelOnce(ctx, port, timeout)
+		if handled, ready, loadedModel, preloadErr := inspectHealthPayload(body); handled {
+			if preloadErr != "" {
+				return false, "", preloadErr
+			}
+			if !ready {
+				return false, "", ""
+			}
+			if loadedModel != "" {
+				return true, loadedModel, ""
+			}
+			return true, probeServedModelOnce(ctx, port, timeout), ""
+		}
+		return true, probeServedModelOnce(ctx, port, timeout), ""
 	}
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		mStatus, mBody := probeHTTPGet(ctx, base+"/v1/models", timeout)
 		if mStatus == http.StatusOK {
-			return true, extractServedModel(mBody)
+			return true, extractServedModel(mBody), ""
 		}
 	}
-	return false, ""
+	return false, "", ""
+}
+
+func probeServiceOnce(ctx context.Context, port int, timeout time.Duration) (bool, string) {
+	ready, served, _ := probeServiceDetailed(ctx, port, timeout)
+	return ready, served
 }
 
 func waitForServiceReady(
@@ -153,7 +323,11 @@ func waitForServiceReady(
 			return false, "", "timeout"
 		}
 		reqTimeout := min(1500*time.Millisecond, max(remaining, 100*time.Millisecond))
-		if ready, served := probeServiceOnce(ctx, port, reqTimeout); ready {
+		ready, served, fatalErr := probeServiceDetailed(ctx, port, reqTimeout)
+		if fatalErr != "" {
+			return false, "", preloadFailureReasonPrefix + fatalErr
+		}
+		if ready {
 			return true, served, ""
 		}
 		if !isAlive() {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
@@ -252,12 +253,25 @@ func prepareDirectoryModel(family, model string, contextSize int, system, execut
 	return pathBaseRaw(model), "directory", nil
 }
 
-func prepareInstallation(
-	ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string,
-) (map[string]any, error) {
-	instTarget := opts.InstallationPath
+type serveInstallRequest struct {
+	opts   ServePrepareOptions
+	model  string
+	outDir string
+	port   int
+	system string
+}
+
+type preparedServeModel struct {
+	resolvedModel string
+	polystrataCfg string
+	served        string
+	modelKind     string
+	backend       string
+}
+
+func loadServeInstallation(instTarget string) (string, map[string]any, error) {
 	if instTarget == "" {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return "", nil, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	instPath := instTarget
 	if isDir(instTarget) {
@@ -265,87 +279,100 @@ func prepareInstallation(
 	}
 	installation, err := engines.ReadInstallation(instPath)
 	if err != nil {
-		return nil, wrapPrepError(err)
+		return "", nil, wrapPrepError(err)
 	}
-	family := strVal(installation["family"])
+	return instPath, installation, nil
+}
 
-	var (
-		resolvedModel = model
-		polystrataCfg string
-		served        string
-		modelKind     string
-		backend       string
-	)
+func prepareLlamaCppServeModel(
+	ctx context.Context, installation map[string]any, req serveInstallRequest,
+) (preparedServeModel, error) {
+	if !isRegularFile(req.model) || lowerSuffix(req.model) != ".gguf" {
+		return preparedServeModel{}, provisioning.NewPrepError("invalid_input", 2, nil)
+	}
+	if err := rejectLogicalAuxiliaryGGUF(req.opts.ModelPath, req.model); err != nil {
+		return preparedServeModel{}, err
+	}
+	md, err := checkGGUFContext(ctx, req.model, req.opts.ContextSize, nil)
+	if err != nil {
+		return preparedServeModel{}, err
+	}
+	served := strVal(md["general.name"])
+	if served == "" {
+		served = pathStem(req.model)
+	}
+	backend := ""
+	if req.system == "Darwin" {
+		backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", req.opts)
+	}
+	return preparedServeModel{resolvedModel: req.model, served: served, modelKind: "gguf", backend: backend}, nil
+}
+
+func prepareNinferServeModel(model string, contextSize int) (preparedServeModel, error) {
+	if !isRegularFile(model) || lowerSuffix(model) != ".ninfer" {
+		return preparedServeModel{}, provisioning.NewPrepError("invalid_input", 2, nil)
+	}
+	info, err := checkNinferContext(model, contextSize)
+	if err != nil {
+		return preparedServeModel{}, err
+	}
+	served := strVal(info["name"])
+	if served == "" {
+		served = pathStem(model)
+	}
+	return preparedServeModel{resolvedModel: model, served: served, modelKind: "ninfer"}, nil
+}
+
+func resolveInstallationModel(
+	ctx context.Context, family string, installation map[string]any, req serveInstallRequest,
+) (preparedServeModel, error) {
 	switch {
 	case isStrataFamily(family):
-		resolvedModel, polystrataCfg, served, modelKind, err = prepareStrataModel(
-			ctx, installation, model, outDir, opts.ContextSize, port, system, opts,
+		asset, cfgPath, served, kind, err := prepareStrataModel(
+			ctx, installation, req.model, req.outDir, req.opts.ContextSize, req.port, req.system, req.opts,
 		)
+		return preparedServeModel{resolvedModel: asset, polystrataCfg: cfgPath, served: served, modelKind: kind}, err
 	case family == "llama-cpp":
-		if !isRegularFile(model) || lowerSuffix(model) != ".gguf" {
-			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
-		}
-		if err := rejectLogicalAuxiliaryGGUF(opts.ModelPath, model); err != nil {
-			return nil, err
-		}
-		md, gErr := checkGGUFContext(ctx, model, opts.ContextSize, nil)
-		if gErr != nil {
-			return nil, gErr
-		}
-		served = strVal(md["general.name"])
-		if served == "" {
-			served = pathStem(model)
-		}
-		modelKind = "gguf"
-		if system == "Darwin" {
-			backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", opts)
-		}
+		return prepareLlamaCppServeModel(ctx, installation, req)
 	case family == "ninfer":
-		if !isRegularFile(model) || lowerSuffix(model) != ".ninfer" {
-			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
-		}
-		info, nErr := checkNinferContext(model, opts.ContextSize)
-		if nErr != nil {
-			return nil, nErr
-		}
-		served = strVal(info["name"])
-		if served == "" {
-			served = pathStem(model)
-		}
-		modelKind = "ninfer"
+		return prepareNinferServeModel(req.model, req.opts.ContextSize)
 	case isDirectoryFamily(family):
-		served, modelKind, err = prepareDirectoryModel(family, model, opts.ContextSize, system, strVal(installation["executable"]))
+		served, kind, err := prepareDirectoryModel(family, req.model, req.opts.ContextSize, req.system, strVal(installation["executable"]))
+		return preparedServeModel{resolvedModel: req.model, served: served, modelKind: kind}, err
 	default:
-		return nil, provisioning.NewPrepError("serve_family_unsupported", 2, nil)
+		return preparedServeModel{}, provisioning.NewPrepError("serve_family_unsupported", 2, nil)
 	}
-	if err != nil {
-		return nil, err
-	}
+}
 
-	omlxBase := ""
-	if family == "omlx" {
-		omlxBase = filepath.Join(outDir, "omlx-base")
-		if err := os.MkdirAll(omlxBase, 0o755); err != nil {
-			return nil, provisioning.NewPrepError("io_error", 4, nil)
-		}
+func ensureOMLXBaseDir(family, outDir string) (string, error) {
+	if family != "omlx" {
+		return "", nil
 	}
-	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
-		Installation:     installation,
-		ModelPath:        resolvedModel,
-		ServedModel:      served,
-		ContextSize:      opts.ContextSize,
-		Port:             port,
-		PolystrataConfig: polystrataCfg,
-		OMLXBasePath:     omlxBase,
-		Standalone:       true,
-		Backend:          backend,
-		System:           system,
-		StateDir:         opts.StateDir,
-		DarwinNoMetal:    opts.DarwinNoMetal,
-	})
-	if err != nil {
-		return nil, err
+	omlxBase := filepath.Join(outDir, "omlx-base")
+	if err := os.MkdirAll(omlxBase, 0o755); err != nil {
+		return "", provisioning.NewPrepError("io_error", 4, nil)
 	}
+	return omlxBase, nil
+}
+
+func withMLXRuntimeRoot(installation map[string]any, instPath string) map[string]any {
+	instDir := filepath.Dir(instPath)
+	if instDir == "" {
+		return installation
+	}
+	roots, _ := stringSliceFromAny(installation["runtime_roots"])
+	if slices.Contains(roots, instDir) {
+		return installation
+	}
+	copied := make(map[string]any, len(installation)+1)
+	for k, v := range installation {
+		copied[k] = v
+	}
+	copied["runtime_roots"] = append(roots, instDir)
+	return copied
+}
+
+func prepareInstallationEnv(family string, installation map[string]any, outDir string) (map[string]string, error) {
 	envMap := map[string]string{}
 	if rawEnv, ok := installation["environment"].(map[string]any); ok {
 		for k, v := range rawEnv {
@@ -357,13 +384,55 @@ func prepareInstallation(
 		}
 	}
 	if family == "mlx-lm" || family == "omlx" {
-		envMap, err = ensureMLXHubCacheEnv(envMap, outDir)
-		if err != nil {
-			return nil, err
-		}
+		return ensureMLXHubCacheEnv(envMap, outDir)
+	}
+	return envMap, nil
+}
+
+func prepareInstallation(
+	ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string,
+) (map[string]any, error) {
+	instPath, installation, err := loadServeInstallation(opts.InstallationPath)
+	if err != nil {
+		return nil, err
+	}
+	family := strVal(installation["family"])
+	req := serveInstallRequest{opts: opts, model: model, outDir: outDir, port: port, system: system}
+	prep, err := resolveInstallationModel(ctx, family, installation, req)
+	if err != nil {
+		return nil, err
+	}
+	omlxBase, err := ensureOMLXBaseDir(family, outDir)
+	if err != nil {
+		return nil, err
+	}
+	launchInstallation := installation
+	if family == "mlx-lm" {
+		launchInstallation = withMLXRuntimeRoot(installation, instPath)
+	}
+	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
+		Installation:     launchInstallation,
+		ModelPath:        prep.resolvedModel,
+		ServedModel:      prep.served,
+		ContextSize:      opts.ContextSize,
+		Port:             port,
+		PolystrataConfig: prep.polystrataCfg,
+		OMLXBasePath:     omlxBase,
+		Standalone:       true,
+		Backend:          prep.backend,
+		System:           system,
+		StateDir:         opts.StateDir,
+		DarwinNoMetal:    opts.DarwinNoMetal,
+	})
+	if err != nil {
+		return nil, err
+	}
+	envMap, err := prepareInstallationEnv(family, installation, outDir)
+	if err != nil {
+		return nil, err
 	}
 	return servePlanDoc(
 		spec.Argv, envMap, spec.WorkingDirectory, port,
-		model, modelKind, opts.ContextSize, family, LocalAdapter, true,
+		model, prep.modelKind, opts.ContextSize, family, LocalAdapter, true,
 	), nil
 }

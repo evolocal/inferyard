@@ -191,6 +191,81 @@ func scanModelsRoot(
 	return usage, err
 }
 
+func assetScanIOError() *AssetScanExecution {
+	return &AssetScanExecution{
+		ExitCode:     4,
+		Status:       "error",
+		Completeness: "incomplete",
+		Limitations:  []string{"io_error"},
+		ErrReason:    "io_error",
+	}
+}
+
+func classifyAssetScanErr(err error) (*AssetScanExecution, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	return assetScanIOError(), nil
+}
+
+func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]any, []map[string]any, int64, error) {
+	hubRoots := hfHubCacheRoots()
+	models := []map[string]any{}
+	seenModels := map[string]bool{}
+	modelSizes := map[string]int64{}
+	roots := []map[string]any{}
+
+	for _, spec := range uniqueRoots(modelRoots) {
+		usage, err := scanModelsRoot(ctx, spec.raw, hubRoots, seenModels, &models, modelSizes)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		roots = append(roots, map[string]any{
+			"path":             spec.resolved,
+			"kind":             "models",
+			"disk_usage_bytes": usage,
+			"disk_free_bytes":  scanRootDiskFreeBytes(spec.raw),
+		})
+	}
+	sort.Slice(models, func(i, j int) bool {
+		return asString(models[i]["path"]) < asString(models[j]["path"])
+	})
+	var totalModelBytes int64
+	for _, m := range models {
+		if sz, ok := strictInt(m["size_bytes"]); ok {
+			totalModelBytes += sz
+		}
+	}
+	return models, roots, totalModelBytes, nil
+}
+
+func scanAllEngineRoots(
+	ctx context.Context, rawRoots []string, includeMeta bool, deletableRoots []string,
+) ([]map[string]any, []map[string]any, error) {
+	engines := []map[string]any{}
+	seenEngines := map[string]bool{}
+	engineSizes := map[string]int64{}
+	roots := []map[string]any{}
+
+	for _, spec := range uniqueRoots(rawRoots) {
+		usage, err := scanEngineRoot(
+			ctx, spec.raw, seenEngines, &engines, engineSizes,
+			includeMeta, deletableRoots,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		roots = append(roots, map[string]any{
+			"path":             spec.resolved,
+			"kind":             "engines",
+			"disk_usage_bytes": usage,
+			"disk_free_bytes":  scanRootDiskFreeBytes(spec.raw),
+		})
+	}
+	sortEngines(engines)
+	return engines, roots, nil
+}
+
 // ScanAssets performs read-only discovery of local model and engine assets,
 // matching application/asset_scan.py:execute + asset_scan.py:scan_assets +
 // engine_scan_meta.py:merge_managed_engine_installations.
@@ -204,72 +279,15 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 		deletableRoots = engineRoots
 	}
 
-	hubRoots := hfHubCacheRoots()
-	models := []map[string]any{}
-	seenModels := map[string]bool{}
-	modelSizes := map[string]int64{}
-	roots := []map[string]any{}
-
-	ioErrExec := func() *AssetScanExecution {
-		return &AssetScanExecution{
-			ExitCode:     4,
-			Status:       "error",
-			Completeness: "incomplete",
-			Limitations:  []string{"io_error"},
-			ErrReason:    "io_error",
-		}
+	models, modelRootSummaries, totalModelBytes, err := scanAllModelRoots(ctx, opts.ModelsRoots)
+	if err != nil {
+		return classifyAssetScanErr(err)
 	}
-
-	for _, spec := range uniqueRoots(opts.ModelsRoots) {
-		usage, err := scanModelsRoot(ctx, spec.raw, hubRoots, seenModels, &models, modelSizes)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, err
-			}
-			return ioErrExec(), nil
-		}
-		roots = append(roots, map[string]any{
-			"path":             spec.resolved,
-			"kind":             "models",
-			"disk_usage_bytes": usage,
-			"disk_free_bytes":  scanRootDiskFreeBytes(spec.raw),
-		})
+	engines, engineRootSummaries, err := scanAllEngineRoots(ctx, opts.EngineRoots, opts.IncludeEngineMeta, deletableRoots)
+	if err != nil {
+		return classifyAssetScanErr(err)
 	}
-
-	engines := []map[string]any{}
-	seenEngines := map[string]bool{}
-	engineSizes := map[string]int64{}
-
-	for _, spec := range uniqueRoots(opts.EngineRoots) {
-		usage, err := scanEngineRoot(
-			ctx, spec.raw, seenEngines, &engines, engineSizes,
-			opts.IncludeEngineMeta, deletableRoots,
-		)
-		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, err
-			}
-			return ioErrExec(), nil
-		}
-		roots = append(roots, map[string]any{
-			"path":             spec.resolved,
-			"kind":             "engines",
-			"disk_usage_bytes": usage,
-			"disk_free_bytes":  scanRootDiskFreeBytes(spec.raw),
-		})
-	}
-
-	sort.Slice(models, func(i, j int) bool {
-		return asString(models[i]["path"]) < asString(models[j]["path"])
-	})
-	sortEngines(engines)
-
-	var totalModelBytes int64
-	for _, m := range models {
-		if sz, ok := strictInt(m["size_bytes"]); ok {
-			totalModelBytes += sz
-		}
-	}
+	roots := append(modelRootSummaries, engineRootSummaries...)
 
 	details := map[string]any{
 		"definition":          AssetScanDefinition,
@@ -281,10 +299,10 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 	}
 
 	if err := mergeManagedEngineInstallations(ctx, details, engineRoots, opts.IncludeEngineMeta, deletableRoots); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, err
-		}
-		return ioErrExec(), nil
+		return classifyAssetScanErr(err)
+	}
+	if opts.IncludeEngineMeta {
+		annotateScannedEnginePackages(details)
 	}
 
 	return &AssetScanExecution{

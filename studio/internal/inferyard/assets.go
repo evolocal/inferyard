@@ -32,9 +32,10 @@ type ScannedEngine struct {
 	Distribution string  `json:"distribution,omitempty" strict:"empty"`
 	Backend      string  `json:"backend,omitempty" strict:"empty"`
 	InstallMode  string  `json:"install_mode,omitempty" strict:"empty"`
-	Python       string  `json:"python,omitempty" strict:"empty"`
-	Managed      *bool   `json:"managed,omitempty"`
-	Deletable    *bool   `json:"deletable,omitempty"`
+	Python       string            `json:"python,omitempty" strict:"empty"`
+	Packages     map[string]string `json:"packages,omitempty" strict:"nullable,empty"`
+	Managed      *bool             `json:"managed,omitempty"`
+	Deletable    *bool             `json:"deletable,omitempty"`
 }
 
 type ScannedRoot struct {

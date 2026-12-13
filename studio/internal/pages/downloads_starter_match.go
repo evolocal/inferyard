@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core"
 )
 
@@ -59,7 +60,13 @@ func strataAssetConflictsWithSize(asset core.ModelAsset, wantSize string) bool {
 
 func starterDirectEngineMatch(eng core.EngineAsset, opt starterOption, wantBackend string, matchNamePath bool) bool {
 	matched := eng.Family == opt.Engine || (matchNamePath && strings.Contains(strings.ToLower(eng.Name+" "+eng.Path), opt.Engine))
-	return matched && !(opt.Engine == "vllm" && wantBackend == "metal" && core.NormalizeComputeBackend(eng.Backend) == "cpu")
+	if !matched || (opt.Engine == "vllm" && wantBackend == "metal" && core.NormalizeComputeBackend(eng.Backend) == "cpu") {
+		return false
+	}
+	if opt.Engine == "mlx-lm" && engines.ModelNeedsMLXVLMByMeta(opt.ModelID, opt.ModelTitle, "") && core.EngineNeedsMLXVLMRepair(eng) {
+		return false
+	}
+	return true
 }
 
 func starterEligibleBackendMatch(check core.EngineEligibility, wantBackend string) (bool, bool) {
@@ -307,22 +314,7 @@ func (s *viewState) starterManagedVenvTarget(familyID string) (core.EngineFamily
 }
 
 func (s *viewState) startStarterManagedVenvOption(opt starterOption, navigateToDownloads bool) {
-	st := s.ensureDownloadsUI()
-	engineInstalled, modelInstalled := s.isStarterEngineInstalled(opt), s.isStarterModelInstalled(opt)
-	if engineInstalled && modelInstalled {
-		return
-	}
-	s.collapseStarterAndOpenOverview(navigateToDownloads)
-	if !engineInstalled {
-		if fam, rel, build, ok := s.starterManagedVenvTarget(opt.Engine); ok {
-			s.acquireManagedEngine(fam, rel, build)
-		}
-	}
-	if !modelInstalled {
-		if modelURL := starterModelURLForOption(opt, st.modelSource); modelURL != "" {
-			s.acquireModelSource(modelURL, "")
-		}
-	}
+	s.startStarterManagedVenvBundle(opt, navigateToDownloads)
 }
 
 func starterOptionRequiresQwen4(opt starterOption) bool {

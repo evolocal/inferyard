@@ -1,6 +1,9 @@
 package core
 
-import "inferyard/studio/internal/l10n"
+import (
+	"inferyard/internal/provisioning"
+	"inferyard/studio/internal/l10n"
+)
 
 var (
 	linuxCUDA128Cudart = CatalogRuntimeArchive{
@@ -56,11 +59,12 @@ func llamaCppCatalogEntries() []CatalogEntry {
 func pythonAndManagedCatalogEntries() []CatalogEntry {
 	pyVenvReason := l10n.TR("core.catalog.reason.python_wheel_venv")
 	return []CatalogEntry{
-		{ID: "engine-mlx-lm", Kind: CatalogEngine, Title: "mlx-lm 0.32.2", Family: "mlx-lm", URL: "https://files.pythonhosted.org/packages/d1/4f/000eefdeb41388782b47e7f39904cf2d9e7e49a60df5e172097c358dba8e/mlx_lm-0.32.2-py3-none-any.whl", Bytes: 546040, SHA256: "5c0991248cfff5872503d74f466d2532dd8cb7fb3670cb9be7a06d7305dadc04", Revision: "0.32.2", Platform: "darwin/arm64", Reason: pyVenvReason},
-		{ID: "runtime-mlx", Kind: CatalogEngine, Title: "mlx 0.32.4", Family: "mlx-lm", URL: "https://files.pythonhosted.org/packages/6d/92/7a999dcf6460525a31e555905cdca2f835ec0d786c528e969e04cd00d158/mlx-0.32.4-cp312-cp312-macosx_15_0_arm64.whl", Bytes: 667599, SHA256: "f0604cb3015091f285c79c7b7dbfcabcfa9948248728c7bab6e0263513c3d3fe", Revision: "0.32.4", Platform: "darwin/arm64", Reason: pyVenvReason},
-		{ID: "engine-vllm", Kind: CatalogEngine, Title: "vLLM 0.31.0 (CPU)", Family: "vllm", URL: "https://github.com/vllm-project/vllm/releases/download/v0.31.0/vllm-0.31.0%2Bcpu-cp312-cp312-macosx_11_0_arm64.whl", Bytes: 29500084, SHA256: "21378516a51ff15029f71168e827b94660e21b39484eb52277166f01ac7dd686", Revision: "v0.31.0", Platform: "darwin/arm64", Reason: pyVenvReason},
-		{ID: "engine-vllm-metal", Kind: CatalogEngine, Title: "vllm-metal 0.31.0", Family: "vllm", URL: "https://github.com/vllm-project/vllm-metal/releases/download/v0.31.0/vllm_metal-0.31.0-cp312-cp312-macosx_15_0_arm64.whl", Bytes: 4290205, SHA256: "e2ab31296f8c42d8b65c8d5f5490f160087d1070178444870a5672e44aaacf6e", Revision: "v0.31.0", Platform: "darwin/arm64", Reason: pyVenvReason},
-		{ID: "engine-omlx", Kind: CatalogEngine, Title: "oMLX 0.8.5", Family: "omlx", URL: "https://github.com/jundot/omlx/releases/download/v0.8.5/omlx-0.8.5-cp312-cp312-macosx_15_0_universal2.whl", Bytes: 41764404, SHA256: "97b89298d279ee1cad8b501cea2da539cce828d95f7faace339030a921a907cf", Revision: "0.8.5", Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "engine-mlx-lm", Kind: CatalogEngine, Title: "mlx-lm " + provisioning.MLXLMVersion, Family: "mlx-lm", URL: provisioning.MLXLMWheelURL, Bytes: provisioning.MLXLMWheelBytes, SHA256: provisioning.MLXLMWheelSHA256, Revision: provisioning.MLXLMVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "runtime-mlx", Kind: CatalogEngine, Title: "mlx " + provisioning.MLXRuntimeVersion, Family: "mlx-lm", URL: provisioning.MLXRuntimeWheelURL, Bytes: provisioning.MLXRuntimeWheelBytes, SHA256: provisioning.MLXRuntimeWheelSHA256, Revision: provisioning.MLXRuntimeVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "runtime-mlx-vlm", Kind: CatalogEngine, Title: "mlx-vlm " + provisioning.MLXVLMVersion, Family: "mlx-lm", URL: provisioning.MLXVLMWheelURL, Bytes: provisioning.MLXVLMWheelBytes, SHA256: provisioning.MLXVLMWheelSHA256, Revision: provisioning.MLXVLMVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "engine-vllm", Kind: CatalogEngine, Title: "vLLM " + provisioning.VLLMVersion + " (CPU)", Family: "vllm", URL: provisioning.VLLMDarwinWheelURL, Bytes: provisioning.VLLMDarwinWheelBytes, SHA256: provisioning.VLLMDarwinWheelSHA256, Revision: "v" + provisioning.VLLMVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "engine-vllm-metal", Kind: CatalogEngine, Title: "vllm-metal " + provisioning.VLLMVersion, Family: "vllm", URL: provisioning.VLLMMetalWheelURL, Bytes: provisioning.VLLMMetalWheelBytes, SHA256: provisioning.VLLMMetalWheelSHA256, Revision: "v" + provisioning.VLLMVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
+		{ID: "engine-omlx", Kind: CatalogEngine, Title: "oMLX " + provisioning.OMLXVersion, Family: "omlx", URL: provisioning.OMLXWheelURL, Bytes: provisioning.OMLXWheelBytes, SHA256: provisioning.OMLXWheelSHA256, Revision: provisioning.OMLXVersion, Platform: "darwin/arm64", Reason: pyVenvReason},
 		{ID: "engine-polystrata", Kind: CatalogEngine, Title: "PolyStrata v0.2.20-poly.5", Family: "polystrata", URL: polystrataDefaultSourceURL, Bytes: polystrataDefaultSourceBytes, SHA256: polystrataDefaultSourceSHA256, Revision: "v0.2.20-poly.5", Platform: "any", Reason: l10n.TR("core.catalog.reason.polystrata_managed")},
 	}
 }

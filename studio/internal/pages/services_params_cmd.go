@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/engines"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -112,9 +113,41 @@ func (s *viewState) resolvePreviewServedModelName(modelArg, family string) strin
 
 type previewTokenArgs struct {
 	modelArg, servedName, ctxVal, host, portStr string
+	modelAsset                                  core.ModelAsset
+	hasModel                                    bool
 	engAsset                                    core.EngineAsset
 	hasEng                                      bool
 	req                                         core.StandaloneStartRequest
+}
+
+func previewMLXServerModule(p previewTokenArgs) string {
+	modelPath := ""
+	if p.modelArg != "" && p.modelArg != previewModelSentinel {
+		modelPath = p.modelArg
+	}
+	execPath := ""
+	if p.hasEng {
+		execPath = strings.TrimSpace(p.engAsset.Path)
+	}
+	if modelPath != "" {
+		if _, _, ok := engines.ReadDirectoryModelType(modelPath); ok {
+			plan := engines.ResolveMLXStandaloneServer(modelPath, execPath)
+			if plan.Module == "mlx_vlm.server" || plan.NeedsVLM {
+				return "mlx_vlm.server"
+			}
+			return "mlx_lm.server"
+		}
+	}
+	modelName := p.req.Model
+	modelArch := ""
+	if p.hasModel {
+		modelName = cmp.Or(strings.TrimSpace(p.modelAsset.Name), modelName)
+		modelArch = strings.TrimSpace(p.modelAsset.Architecture)
+	}
+	if engines.ModelNeedsMLXVLMByMeta("", modelName, modelArch) {
+		return "mlx_vlm.server"
+	}
+	return "mlx_lm.server"
 }
 
 func buildLlamaPreviewTokens(p previewTokenArgs) []string {
@@ -137,7 +170,7 @@ func previewBaseTokens(family string, p previewTokenArgs) []string {
 	case "vllm":
 		return []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName, "--host", p.host, "--port", p.portStr}
 	case "mlx-lm":
-		return []string{"python", "-m", "mlx_lm.server", "--model", p.modelArg, "--host", p.host, "--port", p.portStr}
+		return []string{"python", "-m", previewMLXServerModule(p), "--model", p.modelArg, "--host", p.host, "--port", p.portStr}
 	case "omlx":
 		return []string{"omlx", "serve", "--model-dir", p.modelArg, "--host", p.host, "--port", p.portStr}
 	case "polystrata", "strata":
@@ -159,7 +192,7 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		modelArg: modelArg, servedName: s.resolvePreviewServedModelName(modelArg, family),
 		ctxVal: strconv.FormatInt(defaultServiceContextSize(req.ContextSize), 10),
 		host:   pick(st.lanAccess, "0.0.0.0", "127.0.0.1"), portStr: s.resolvePreviewPortToken(req),
-		engAsset: engAsset, hasEng: hasEng, req: req,
+		modelAsset: model, hasModel: hasModel, engAsset: engAsset, hasEng: hasEng, req: req,
 	})
 	userExtra, _ := splitExtraArgs(st.extraArgsText)
 	if effectiveExtra := composeStructuredExtraArgs(st, family, userExtra); len(effectiveExtra) > 0 && len(tokens) > 0 {

@@ -30,7 +30,7 @@ func (s *viewState) downloadDisplayPriority(task core.DownloadTask, index int) i
 }
 
 func isEngineDownloadKind(kind string) bool {
-	return kind == "engine" || kind == "polystrata" || kind == core.ManagedStrataInstallMode || kind == "engine_update"
+	return kind == "engine" || kind == "engine_install" || kind == "polystrata" || kind == core.ManagedStrataInstallMode || kind == "engine_update"
 }
 
 func (s *viewState) orderedDownloads() []core.DownloadTask {

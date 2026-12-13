@@ -148,6 +148,9 @@ func TestAssetScanEnginesMetaInstallationsAndDarwinVLLM(t *testing.T) {
 	if mm["version"] != "0.24.0" || mm["python"] != "3.15" || mm["install_mode"] != "managed_venv" {
 		t.Fatalf("unexpected mlx meta: %+v", mm)
 	}
+	if _, hasPkgs := mm["packages"]; hasPkgs {
+		t.Fatalf("mlx-lm without mlx-vlm must omit packages field, got %+v", mm)
+	}
 	cm := byPath[safeResolveText(coBin)]
 	if cm["version"] != "b9001" || cm["distribution"] != "b9001-cuda" || cm["managed"] != true {
 		t.Fatalf("unexpected coexisting binary meta: %+v", cm)
@@ -169,5 +172,53 @@ func TestAssetScanEnginesMetaInstallationsAndDarwinVLLM(t *testing.T) {
 	}
 	if asInt64Default(roots[0]["disk_usage_bytes"], -1) != wantUsage {
 		t.Fatalf("engine root disk_usage_bytes=%v, want %d", roots[0]["disk_usage_bytes"], wantUsage)
+	}
+}
+
+func TestAssetScanMLXPackagesMetadata(t *testing.T) {
+	tmp := t.TempDir()
+	enginesRoot := filepath.Join(tmp, "engines")
+
+	mlxWithVLM := filepath.Join(enginesRoot, "mlx-lm-vlm")
+	pyWithVLM := writeTestExec(t, filepath.Join(mlxWithVLM, "venv", "bin", "python3"), nil)
+	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "mlx_lm", "mlx-lm", "0.32.2", "python3.12", "0.32.2")
+	writeTestDistMetadata(t, filepath.Join(mlxWithVLM, "venv"), "mlx_vlm", "mlx-vlm", "0.8.4", "python3.12", "0.8.4")
+	instWithVLM := writeTestJSON(t, filepath.Join(mlxWithVLM, "installation.json"), map[string]any{
+		"family": "mlx-lm", "version": "0.32.2", "executable": pyWithVLM,
+	})
+
+	mlxPlain := filepath.Join(enginesRoot, "mlx-lm-plain")
+	pyPlain := writeTestExec(t, filepath.Join(mlxPlain, "venv", "bin", "python3"), nil)
+	writeTestDistMetadata(t, filepath.Join(mlxPlain, "venv"), "mlx_lm", "mlx-lm", "0.32.2", "python3.12", "0.32.2")
+	instPlain := writeTestJSON(t, filepath.Join(mlxPlain, "installation.json"), map[string]any{
+		"family": "mlx-lm", "version": "0.32.2", "executable": pyPlain,
+	})
+
+	basic, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}})
+	if err != nil || basic.ExitCode != 0 {
+		t.Fatalf("basic ScanAssets failed: %+v err=%v", basic, err)
+	}
+	for _, e := range asMapSlice(basic.Details["engines"]) {
+		if _, hasPkgs := e["packages"]; hasPkgs {
+			t.Fatalf("basic scan must not include packages field, got %+v", e)
+		}
+	}
+
+	full, err := ScanAssets(context.Background(), ScanAssetsOptions{EngineRoots: []string{enginesRoot}, IncludeEngineMeta: true})
+	if err != nil || full.ExitCode != 0 {
+		t.Fatalf("meta ScanAssets failed: %+v err=%v", full, err)
+	}
+	byPath := map[string]map[string]any{}
+	for _, e := range asMapSlice(full.Details["engines"]) {
+		byPath[asString(e["path"])] = e
+	}
+	withRec := byPath[safeResolveText(instWithVLM)]
+	pkgs, ok := withRec["packages"].(map[string]string)
+	if !ok || pkgs["mlx-vlm"] != "0.8.4" || len(pkgs) != 1 {
+		t.Fatalf("expected packages={mlx-vlm:0.8.4}, got %#v", withRec["packages"])
+	}
+	plainRec := byPath[safeResolveText(instPlain)]
+	if _, hasPkgs := plainRec["packages"]; hasPkgs {
+		t.Fatalf("plain mlx-lm must not include packages field, got %+v", plainRec)
 	}
 }

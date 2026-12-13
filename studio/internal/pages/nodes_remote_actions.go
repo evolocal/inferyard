@@ -374,7 +374,10 @@ func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, ass
 			if entry.Platform == "any" || entry.Platform == nodeTargetPlatform(node) {
 				primaryButton(c, tr(c, "nodes.lib.download_to_node")).
 					Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).
-					OnClick(func() { s.requestNodeDownload(node, remoteCatalogModelRequest(entry, s.nodes.remoteModelSource), nil) })
+					OnClick(func() {
+						s.nodes.remoteModelDetails = ""
+						s.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, s.nodes.remoteModelSource))
+					})
 			}
 		},
 	})
