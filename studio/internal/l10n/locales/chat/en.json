@@ -73,5 +73,6 @@
   "chat.time.just_now": "Just now",
   "chat.time.minutes_ago": "{count}m ago",
   "chat.toast.copied": "Copied to clipboard",
-  "chat.toast.copy_failed": "Failed to copy"
+  "chat.toast.copy_failed": "Failed to copy",
+  "chat.wait.thinking": "Thinking"
 }

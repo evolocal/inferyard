@@ -32,45 +32,45 @@ func StreamText(c *ui.Context, text string, opts StreamTextOptions) ui.Element {
 // identical font, wrapping, and dimensions.
 func StreamRichText(c *ui.Context, opts StreamTextOptions) ui.Element {
 	if opts.Buffer == nil || opts.Buffer.Settled() || len(opts.Spans) == 0 {
-		return buildBaseRichText(c, opts.Key, opts.Spans, opts)
+		return buildBaseRichText(c, opts.Key, opts.Spans, opts, false)
 	}
 	now := c.Now()
 	eff := opts.Buffer.Cfg.Effect
 	totalRunes := countSpansRunes(opts.Spans)
 	if totalRunes == 0 {
-		return buildBaseRichText(c, opts.Key, opts.Spans, opts)
+		return buildBaseRichText(c, opts.Key, opts.Spans, opts, false)
 	}
 
 	// Fast path: if every rune in this block is already settled, render plain text directly.
 	if blockAlreadySettled(opts.Buffer, opts.RuneOffset, totalRunes, now, opts.Reduced) {
-		return buildBaseRichText(c, opts.Key, opts.Spans, opts)
+		return buildBaseRichText(c, opts.Key, opts.Spans, opts, false)
 	}
 
 	if opts.Reduced {
 		styled := styleSpansReducedMotion(opts.Spans, opts.RuneOffset, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(c, opts.Key, styled, opts)
+		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	}
 
 	switch eff {
 	case StreamEffectBlurIn:
 		styled := styleSpansBlurIn(opts.Spans, opts.RuneOffset, opts.Font.Size, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(c, opts.Key, styled, opts)
+		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectRise:
 		styled := styleSpansRise(opts.Spans, opts.RuneOffset, opts.Font.Size, opts.Color, opts.Buffer, now)
-		return buildBaseRichText(c, opts.Key, styled, opts)
+		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectSoftEdge:
 		styled := styleSpansSoftEdge(opts.Spans, opts.RuneOffset, opts.Color, opts.Dark, opts.Buffer)
-		return buildBaseRichText(c, opts.Key, styled, opts)
+		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectDecode:
 		return renderOverlayStreamText(c, opts, StreamEffectDecode)
 	case StreamEffectPixelTrail:
 		return renderOverlayStreamText(c, opts, StreamEffectPixelTrail)
 	default:
-		return buildBaseRichText(c, opts.Key, opts.Spans, opts)
+		return buildBaseRichText(c, opts.Key, opts.Spans, opts, false)
 	}
 }
 
-func buildBaseRichText(c *ui.Context, key string, spans []ui.Span, opts StreamTextOptions) ui.Element {
+func buildBaseRichText(c *ui.Context, key string, spans []ui.Span, opts StreamTextOptions, transparentFallback bool) ui.Element {
 	el := ui.RichText(c.Key("st-rt-"+key), spans...)
 	if opts.Font.Family != "" {
 		el.Font(opts.Font.Family)
@@ -87,7 +87,9 @@ func buildBaseRichText(c *ui.Context, key string, spans []ui.Span, opts StreamTe
 	if opts.Font.Features != "" {
 		el.FontFeatures(opts.Font.Features)
 	}
-	if opts.Color.A > 0 {
+	if transparentFallback {
+		el.TextColor(ui.Transparent)
+	} else if opts.Color.A > 0 {
 		el.TextColor(opts.Color)
 	}
 	if opts.NoWrap {
@@ -210,15 +212,21 @@ func splitStyledSpans(
 	return out
 }
 
+func withExplicitColor(base ui.Span, fallback ui.Color) ui.Span {
+	out := base
+	out.Color = baseSpanColor(base, fallback)
+	return out
+}
+
 func styleSpansReducedMotion(spans []ui.Span, runeOffset int, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
 	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		ageMs := now.Sub(ts).Seconds() * 1000
 		if ageMs >= StreamReducedMotionFadeMs {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		alpha := float32(StreamEaseOut(max(0, ageMs/StreamReducedMotionFadeMs)))
 		out := base
@@ -239,11 +247,11 @@ func styleSpansBlurIn(spans []ui.Span, runeOffset int, fontSize float32, fallbac
 	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		ageMs := now.Sub(ts).Seconds() * 1000
 		if ageMs >= StreamBlurInDurationMs {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		opacity := float32(StreamEaseOut(max(0, ageMs/StreamBlurInDurationMs)))
 		col := baseSpanColor(base, fallback)
@@ -275,11 +283,11 @@ func styleSpansRise(spans []ui.Span, runeOffset int, fontSize float32, fallback 
 	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		ageMs := now.Sub(ts).Seconds() * 1000
 		if ageMs >= StreamRiseDurationMs {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		e := float32(StreamEaseOut(max(0, ageMs/StreamRiseDurationMs)))
 		rem := 1.0 - e
@@ -312,7 +320,7 @@ func styleSpansSoftEdge(spans []ui.Span, runeOffset int, fallback ui.Color, dark
 	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
 		dist := front - float64(pos)
 		if dist >= clearDist {
-			return base
+			return withExplicitColor(base, fallback)
 		}
 		if dist <= 0 {
 			out := base

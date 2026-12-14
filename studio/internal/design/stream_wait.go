@@ -11,7 +11,7 @@ const (
 	roseRadius     = 26.0
 	roseGuideAlpha = 0.18
 	roseGuideWidth = 2.4
-	roseTrailSteps = 32
+	roseTrailSteps = 48
 	roseGuideSteps = 96
 )
 
@@ -145,7 +145,11 @@ func paintRoseFigure(p *ui.Painter, r ui.Rect, ink ui.Color, elapsedSec float64,
 		x1, y1 := rosePoint(t1, cx, cy, unitScale)
 
 		var seg ui.Path
-		seg.Cap(ui.RoundCap)
+		if i == 0 || i == roseTrailSteps-1 {
+			seg.Cap(ui.RoundCap)
+		} else {
+			seg.Cap(ui.ButtCap)
+		}
 		seg.MoveTo(x0, y0)
 		seg.LineTo(x1, y1)
 

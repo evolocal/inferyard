@@ -23,9 +23,10 @@ type pixelGlyphKey struct {
 }
 
 type pixelGlyphMask struct {
-	cols   int
-	rows   int
-	blocks []pixelBlock
+	cols        int
+	rows        int
+	ascentUnits float32
+	blocks      []pixelBlock
 }
 
 const maxPixelGlyphCache = 512
@@ -97,8 +98,8 @@ func rasterizePixelGlyph(r rune, font ui.Font, cellDevPx int, scale float32) pix
 		rows = 48
 	}
 
-	// Render the glyph at 1/P size onto a small cols x rows surface,
-	// with its baseline at the scaled font ascent.
+	// Render black glyph on opaque white background at 1/P size so ink coverage
+	// equals 255 - R (ui.Render fills an opaque window background, so img.A is 255).
 	invP := scale / float32(cellDevPx)
 	smallFont := font
 	smallFont.Size = max(1, font.Size*invP)
@@ -107,7 +108,7 @@ func rasterizePixelGlyph(r rune, font ui.Font, cellDevPx int, scale float32) pix
 	baseline := smallMetrics.Ascent
 
 	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Size(float32(cols), float32(rows)).Draw(func(p *ui.Painter, rect ui.Rect) {
+		ui.Box(c).Size(float32(cols), float32(rows)).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, rect ui.Rect) {
 			p.Glyphs(smallGlyphs, rect.X, rect.Y+baseline, ui.RGB(0, 0, 0))
 		})
 	}, cols, rows, 1)
@@ -119,7 +120,7 @@ func rasterizePixelGlyph(r rune, font ui.Font, cellDevPx int, scale float32) pix
 		midY := max(0, min(rows-1, int(math.Round(float64(baseline*0.6)))))
 		blocks = []pixelBlock{{x: midX, y: midY}}
 	}
-	return pixelGlyphMask{cols: cols, rows: rows, blocks: blocks}
+	return pixelGlyphMask{cols: cols, rows: rows, ascentUnits: baseline, blocks: blocks}
 }
 
 func extractSolidBlocks(img *image.RGBA, cols, rows int, threshold uint8) []pixelBlock {
@@ -132,7 +133,9 @@ func extractSolidBlocks(img *image.RGBA, cols, rows int, threshold uint8) []pixe
 	var blocks []pixelBlock
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
-			if img.RGBAAt(b.Min.X+x, b.Min.Y+y).A > threshold {
+			px := img.RGBAAt(b.Min.X+x, b.Min.Y+y)
+			lum := (int(px.R)*299 + int(px.G)*587 + int(px.B)*114) / 1000
+			if ink := uint8(255 - lum); ink > threshold {
 				blocks = append(blocks, pixelBlock{x: x, y: y})
 			}
 		}
@@ -176,10 +179,16 @@ func paintPixelTrailOverlay(
 
 	coarsePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*font.Size*scale))))
 	finePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*0.5*font.Size*scale))))
+	padTop := coarsePx * 4
+	padLeft := coarsePx * 5
+	canvasW := devW + padLeft
+	canvasH := devH + padTop
+	if canvasW > 4096 || canvasH > 4096 {
+		return
+	}
 	front := buf.Front()
 	now := p.Now()
 	lines := layout.Lines()
-	metrics := font.Metrics()
 	totalTrail := StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
 
 	type drawBlock struct {
@@ -218,9 +227,9 @@ func paintPixelTrailOverlay(
 		if !ok {
 			continue
 		}
-		// Align glyph top so its baseline matches the line baseline via font Ascent.
-		originX := float32(math.Round(float64(box.X * scale)))
-		originY := float32(math.Round(float64((baseline - metrics.Ascent) * scale)))
+		// Align glyph baseline exactly to the line's baseline using the rasterized ascent.
+		originX := float32(padLeft) + float32(math.Round(float64(box.X*scale)))
+		originY := float32(padTop) + float32(math.Round(float64(baseline*scale-mask.ascentUnits*float32(cellPx))))
 
 		if inGlyphZone {
 			step := float32(cellPx)
@@ -262,10 +271,10 @@ func paintPixelTrailOverlay(
 		return
 	}
 
-	if state.canvas == nil || state.w != devW || state.h != devH {
-		state.canvas = ui.NewCanvas(devW, devH)
+	if state.canvas == nil || state.w != canvasW || state.h != canvasH {
+		state.canvas = ui.NewCanvas(canvasW, canvasH)
 		state.canvas.Bitmap().Pixelated()
-		state.w, state.h = devW, devH
+		state.w, state.h = canvasW, canvasH
 	}
 	solidWhite := ui.RGB(255, 255, 255)
 	state.canvas.Draw(p, func(cp *ui.Painter) {
@@ -275,8 +284,13 @@ func paintPixelTrailOverlay(
 	})
 	p.ImageRegion(
 		state.canvas.Bitmap(),
-		ui.Rect{X: 0, Y: 0, W: float32(devW), H: float32(devH)},
-		ui.Rect{X: rect.X, Y: rect.Y, W: float32(devW) / scale, H: float32(devH) / scale},
+		ui.Rect{X: 0, Y: 0, W: float32(canvasW), H: float32(canvasH)},
+		ui.Rect{
+			X: rect.X - float32(padLeft)/scale,
+			Y: rect.Y - float32(padTop)/scale,
+			W: float32(canvasW) / scale,
+			H: float32(canvasH) / scale,
+		},
 		ui.ImageOptions{Tint: ink.Alpha(StreamPixelTrailOpacity)},
 	)
 }

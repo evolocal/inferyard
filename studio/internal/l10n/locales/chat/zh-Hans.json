@@ -73,5 +73,6 @@
   "chat.time.just_now": "刚刚",
   "chat.time.minutes_ago": "{count} 分钟前",
   "chat.toast.copied": "已复制到剪贴板",
-  "chat.toast.copy_failed": "复制失败"
+  "chat.toast.copy_failed": "复制失败",
+  "chat.wait.thinking": "思考中"
 }

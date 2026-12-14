@@ -133,7 +133,7 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 				if showBodyWait {
 					waitOpts := design.StreamWaitOptions{
 						Key:       "chat-body-" + msg.ID,
-						Label:     tr(c, "chat.thinking.header"),
+						Label:     tr(c, "chat.wait.thinking"),
 						Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
 						Ink:       t.Color.FgPrimary,
 						Dark:      c.Theme().Dark,
@@ -184,7 +184,7 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 		if showWait {
 			design.StreamWaitIndicator(c, design.StreamWaitOptions{
 				Key:     "chat-think-" + msg.ID,
-				Label:   tr(c, "chat.thinking.header"),
+				Label:   tr(c, "chat.wait.thinking"),
 				Font:    ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
 				Ink:     t.Color.FgPrimary,
 				Dark:    c.Theme().Dark,
@@ -239,7 +239,7 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 						ui.Box(c).Absolute().Top(0).Left(0).PassThrough().Children(func() {
 							design.StreamWaitIndicator(c, design.StreamWaitOptions{
 								Key:       "chat-think-" + msg.ID,
-								Label:     tr(c, "chat.thinking.header"),
+								Label:     tr(c, "chat.wait.thinking"),
 								Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
 								Ink:       t.Color.FgPrimary,
 								Dark:      c.Theme().Dark,

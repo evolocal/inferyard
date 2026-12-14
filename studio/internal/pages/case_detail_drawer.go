@@ -359,7 +359,7 @@ func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 				spec.streamBuf,
 				ui.Font{Family: geistFontFamily, Size: t.Type.Body},
 				t.Color.FgPrimary,
-				tr(c, "chat.thinking.header"),
+				tr(c, "chat.wait.thinking"),
 			)
 		})
 	}

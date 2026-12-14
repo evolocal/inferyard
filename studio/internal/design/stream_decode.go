@@ -52,7 +52,7 @@ func renderOverlayStreamText(c *ui.Context, opts StreamTextOptions, eff StreamEf
 			}
 			return out
 		}
-		return base
+		return withExplicitColor(base, opts.Color)
 	})
 
 	box := ui.Box(c.Key("st-ov-wrap-" + opts.Key))
@@ -62,7 +62,7 @@ func renderOverlayStreamText(c *ui.Context, opts StreamTextOptions, eff StreamEf
 	pixState := ui.Local(box, "pixelLayer", func() pixelLayerState { return pixelLayerState{} })
 
 	box.Children(func() {
-		buildBaseRichText(c, opts.Key, masked, opts)
+		buildBaseRichText(c, opts.Key, masked, opts, true)
 
 		ui.Box(c.Key("st-ov-canvas-"+opts.Key)).
 			Absolute().Fill().PassThrough().AccessHidden(true).
