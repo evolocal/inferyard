@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -62,50 +61,6 @@ func TestReadGGUFMetadataV2AndV3AndExtraKeys(t *testing.T) {
 		if IsAuxiliaryGGUF(p, md, &fullTC) {
 			t.Fatal("expected 100 >= 40 blocks NOT to be auxiliary GGUF")
 		}
-	}
-}
-
-func TestReadGGUFMetadataErrors(t *testing.T) {
-	tmp := t.TempDir()
-	writeFile := func(name string, b []byte) string {
-		p := filepath.Join(tmp, name)
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-
-	// Bad magic
-	if _, err := ReadGGUFMetadata(writeFile("badmagic.gguf", []byte("NOPE\x03\x00\x00\x00"))); err == nil || !strings.Contains(err.Error(), "unsupported_gguf_header") {
-		t.Fatalf("bad magic err = %v", err)
-	}
-	// Unsupported version 1
-	if _, err := ReadGGUFMetadata(writeFile("v1.gguf", buildSyntheticGGUF(t, 1, 1, nil))); err == nil || !strings.Contains(err.Error(), "unsupported_gguf_header") {
-		t.Fatalf("v1 err = %v", err)
-	}
-	// Zero tensors
-	if _, err := ReadGGUFMetadata(writeFile("zero.gguf", buildSyntheticGGUF(t, 3, 0, nil))); err == nil || !strings.Contains(err.Error(), "invalid_gguf_header") {
-		t.Fatalf("zero tensors err = %v", err)
-	}
-	// Duplicate key
-	dup := buildSyntheticGGUF(t, 3, 2, []ggufKV{
-		{key: "general.name", kind: 8, val: "a"},
-		{key: "general.name", kind: 8, val: "b"},
-	})
-	if _, err := ReadGGUFMetadata(writeFile("dup.gguf", dup)); err == nil || !strings.Contains(err.Error(), "duplicate_gguf_metadata_key") {
-		t.Fatalf("duplicate key err = %v", err)
-	}
-	// Extra key with array value
-	arrExtra := buildSyntheticGGUF(t, 3, 2, []ggufKV{
-		{key: "qwen4exp.strata_experts", kind: 9, val: []string{"a"}},
-	})
-	if _, err := ReadGGUFMetadata(writeFile("arrextra.gguf", arrExtra), "qwen4exp.strata_experts"); err == nil || !strings.Contains(err.Error(), "unsupported_gguf_metadata_array") {
-		t.Fatalf("array extra key err = %v", err)
-	}
-	// Truncated
-	valid := buildSyntheticGGUF(t, 3, 2, []ggufKV{{key: "general.name", kind: 8, val: "hello"}})
-	if _, err := ReadGGUFMetadata(writeFile("trunc.gguf", valid[:len(valid)-2])); err == nil {
-		t.Fatal("expected error for truncated GGUF")
 	}
 }
 

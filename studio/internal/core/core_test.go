@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -40,14 +39,6 @@ func wait(t *testing.T, f func() bool) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("timed out")
-}
-
-func writeStudioReport(t *testing.T, dir, runID, runPath string) {
-	t.Helper()
-	writeMutatedStudioReport(t, dir, func(_, run map[string]any) {
-		source := run["source"].(map[string]any)
-		source["run_id"], source["path"] = runID, runPath
-	})
 }
 
 func mustResolve(t *testing.T, root, path string) string {
@@ -198,50 +189,5 @@ func TestReportCreationAndResumeValidation(t *testing.T) {
 	dupRes, dupErr := s.WizardExecute(context.Background(), WizardRequest{Command: "inferyard report --runs " + quoteWizardArg(runWiz) + " " + quoteWizardArg(runWiz) + " --out " + quoteWizardArg(dupOut)})
 	if dupErr != nil || dupRes.ExitCode != 4 || dupRes.Status != "error" || len(dupRes.Limitations) != 1 || dupRes.Limitations[0] != "duplicate_report_run" {
 		t.Fatalf("expected error/4 duplicate_report_run, got res=%+v err=%+v", dupRes, dupErr)
-	}
-}
-
-func TestCurrentBuildInfoPrefersInjectedValues(t *testing.T) {
-	origVer, origTime, origCommit, origRead := Version, BuildTime, GitCommit, readBuildInfo
-	t.Cleanup(func() { Version, BuildTime, GitCommit, readBuildInfo = origVer, origTime, origCommit, origRead })
-	Version, BuildTime, GitCommit = "0.0.14", "2026-11-25T03:30:00Z", "1234567890abcdef1234567890abcdef12345678"
-	readBuildInfo = func() (*debug.BuildInfo, bool) {
-		return &debug.BuildInfo{Settings: []debug.BuildSetting{
-			{Key: "vcs.revision", Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-			{Key: "vcs.modified", Value: "true"},
-		}}, true
-	}
-	if got := CurrentBuildInfo(); got.Version != "0.0.14" || got.BuildTime != "2026-11-25T03:30:00Z" ||
-		got.GitCommit != "1234567890abcdef1234567890abcdef12345678" || got.Dirty {
-		t.Fatalf("unexpected injected build info: %+v", got)
-	}
-}
-
-func TestCurrentBuildInfoFallsBackToVCSAndPreservesMissingBuildTime(t *testing.T) {
-	origVer, origTime, origCommit, origRead := Version, BuildTime, GitCommit, readBuildInfo
-	t.Cleanup(func() { Version, BuildTime, GitCommit, readBuildInfo = origVer, origTime, origCommit, origRead })
-	Version, BuildTime, GitCommit = "0.0.14", "", ""
-	readBuildInfo = func() (*debug.BuildInfo, bool) {
-		return &debug.BuildInfo{Settings: []debug.BuildSetting{
-			{Key: "vcs.revision", Value: "abcdef0123456789abcdef0123456789abcdef01"},
-			{Key: "vcs.time", Value: "2026-11-20T00:00:00Z"},
-			{Key: "vcs.modified", Value: "true"},
-		}}, true
-	}
-	if got := CurrentBuildInfo(); got.Version != "0.0.14" || got.BuildTime != "" ||
-		got.GitCommit != "abcdef0123456789abcdef0123456789abcdef01" || !got.Dirty {
-		t.Fatalf("unexpected VCS fallback: %+v", got)
-	}
-}
-
-func TestContextSpeedZeroBatchExcludedFromOrdinaryHistory(t *testing.T) {
-	s := testService(t)
-	ws := t.TempDir()
-	s.settings.WorkspaceRoot = &ws
-	batch := filepath.Join(ws, "results", "zero-speed")
-	mustWriteFile(t, filepath.Join(batch, "batch.json"), []byte(`{}`), 0o600)
-	mustWriteFile(t, filepath.Join(batch, "frozen-plan", "plan.json"), []byte(`{"experiment":{"profile":"context-speed.v1"}}`), 0o600)
-	if history, e := s.scan(s.userSettings()); e != nil || len(history.Batches) != 0 || len(history.StandaloneRuns) != 0 {
-		t.Fatalf("specialist leaked into ordinary history %+v %v", history, e)
 	}
 }

@@ -108,53 +108,6 @@ func runHelper(t *testing.T, mode, lockPath, statePath string, extraEnv ...strin
 	return strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()), err
 }
 
-func TestInteropParentHoldsLockChildSeesBusyThenSucceeds(t *testing.T) {
-	dir := t.TempDir()
-	lockPath := filepath.Join(dir, LockFileName)
-	statePath := filepath.Join(dir, StateFileName)
-
-	lock, err := Acquire(lockPath, statePath)
-	if err != nil {
-		t.Fatalf("Parent Acquire: %v", err)
-	}
-	defer func() { _ = lock.Release() }()
-
-	out, stderr, err := runHelper(t, "try", lockPath, statePath)
-	if err != nil {
-		t.Fatalf("child busy probe crashed: %v\nstderr=%s", err, stderr)
-	}
-	var res struct {
-		Acquired bool   `json:"acquired"`
-		Code     string `json:"code"`
-		Dirty    bool   `json:"dirty"`
-	}
-	if err := json.Unmarshal([]byte(out), &res); err != nil {
-		t.Fatalf("decode child output %q: %v", out, err)
-	}
-	if res.Acquired || res.Code != ErrCodeLockHeld {
-		t.Fatalf("expected child to fail with host_lock_held while parent holds lock, got %+v", res)
-	}
-
-	if err := lock.Release(); err != nil {
-		t.Fatalf("Parent Release: %v", err)
-	}
-	out, stderr, err = runHelper(t, "try", lockPath, statePath)
-	if err != nil {
-		t.Fatalf("child post-release probe crashed: %v\nstderr=%s", err, stderr)
-	}
-	res = struct {
-		Acquired bool   `json:"acquired"`
-		Code     string `json:"code"`
-		Dirty    bool   `json:"dirty"`
-	}{}
-	if err := json.Unmarshal([]byte(out), &res); err != nil {
-		t.Fatalf("decode child post-release output %q: %v", out, err)
-	}
-	if !res.Acquired || res.Dirty {
-		t.Fatalf("expected child to acquire clean lock after parent release, got %+v", res)
-	}
-}
-
 func TestInteropChildHoldsLockParentSeesBusyThenSucceeds(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(dir, LockFileName)

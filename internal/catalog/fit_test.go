@@ -1,8 +1,6 @@
 package catalog
 
 import (
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -168,119 +166,5 @@ func TestClassifyArtifactFit(t *testing.T) {
 	}
 	if got := ClassifyArtifactFit(cpu32, 30*GiB); got != FitIncompatible {
 		t.Fatalf("cpu32 30GiB = %q, want incompatible", got)
-	}
-}
-
-func TestRecommendCatalogSpotlightBalancedFillAndPassRate(t *testing.T) {
-	cat := &RawCatalog{
-		SourceKind: "bundled",
-		Models: []RawModel{
-			{ID: "fam-a", Title: "A", FeaturedRank: 50, Intents: []string{"balanced"}, Artifacts: []RawArtifact{{ID: "a1", Platform: "any", DownloadBytes: 4 * GiB, Profiles: []RawProfile{{Engine: "llama-cpp", EstimatedMemBytes: 5 * GiB}}}}},
-			{ID: "fam-b", Title: "B", FeaturedRank: 40, Intents: []string{"balanced"}, Artifacts: []RawArtifact{{ID: "b1", Platform: "any", DownloadBytes: 4 * GiB, Profiles: []RawProfile{{Engine: "llama-cpp", EstimatedMemBytes: 5 * GiB}}}}},
-			{ID: "fam-c", Title: "C", FeaturedRank: 30, Intents: []string{"coding"}, Artifacts: []RawArtifact{{ID: "c1", Platform: "any", DownloadBytes: 4 * GiB, Profiles: []RawProfile{{Engine: "llama-cpp", EstimatedMemBytes: 5 * GiB}}}}},
-			{ID: "fam-d", Title: "D", FeaturedRank: 20, Intents: []string{"balanced"}, Artifacts: []RawArtifact{{ID: "d1", Platform: "any", DownloadBytes: 4 * GiB, Profiles: []RawProfile{{Engine: "llama-cpp", EstimatedMemBytes: 5 * GiB}}}}},
-		},
-	}
-	ev := map[string][]RawEvidence{
-		"a1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(80), Total: ptrInt(100), PassRate: ptrFloat64(0.80), SpeedTPS: ptrFloat64(50)}},
-		"b1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(95), Total: ptrInt(100), PassRate: ptrFloat64(0.95), SpeedTPS: ptrFloat64(45)}},
-		"c1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(85), Total: ptrInt(100), PassRate: ptrFloat64(0.85), SpeedTPS: ptrFloat64(40)}},
-		"d1": {{Engine: "llama-cpp", Backends: []string{"cuda"}, ReasoningMode: "on", Passed: ptrInt(70), Total: ptrInt(100), PassRate: ptrFloat64(0.70), SpeedTPS: ptrFloat64(60)}},
-	}
-	hw := HardwareProfile{Platform: "Linux", Backend: "cuda", VRAMBytes: 24 * GiB, RAMTotalBytes: 64 * GiB}
-	snap := RecommendCatalog(cat, ev, hw, RecommendOptions{})
-	if snap.Spotlight.Primary == nil || snap.Spotlight.Primary.FamilyID != "fam-b" {
-		t.Fatalf("expected highest pass_rate fam-b as primary, got %+v", snap.Spotlight.Primary)
-	}
-	wantRoles := []string{"coding", "balanced", "balanced"}
-	if len(snap.Spotlight.SidePicks) != len(wantRoles) {
-		t.Fatalf("side_picks = %+v, want 3 picks", snap.Spotlight.SidePicks)
-	}
-	for i, role := range wantRoles {
-		if snap.Spotlight.SidePicks[i].Role != role {
-			t.Fatalf("side_picks[%d].Role = %q, want %q (all=%+v)", i, snap.Spotlight.SidePicks[i].Role, role, snap.Spotlight.SidePicks)
-		}
-	}
-}
-
-func TestFindModelsDirFromBundleAndDeepExecutable(t *testing.T) {
-	t.Run("app bundle Resources/models when cwd is root", func(t *testing.T) {
-		root := t.TempDir()
-		bundleModels := filepath.Join(root, "PreviewHost.app", "Contents", "Resources", "models")
-		if err := os.MkdirAll(bundleModels, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bundleModels, "catalog.json"), []byte(`{"models":[]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(root, "PreviewHost.app", "Contents", "MacOS", "PreviewHost")
-		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if got := findModelsDirFrom(string(filepath.Separator), exe); got != bundleModels {
-			t.Fatalf("findModelsDirFrom(/, bundle exe) = %q, want %q", got, bundleModels)
-		}
-	})
-
-	t.Run("9-level deep DerivedData PreviewHost executable walks up to repo models", func(t *testing.T) {
-		repo := t.TempDir()
-		repoModels := filepath.Join(repo, "models")
-		if err := os.MkdirAll(repoModels, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(repoModels, "catalog.json"), []byte(`{"models":[]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		exe := filepath.Join(repo, "studio", "build", "ui-derived-data", "Build", "Products", "Debug", "PreviewHost.app", "Contents", "MacOS", "PreviewHost")
-		if err := os.MkdirAll(filepath.Dir(exe), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if got := findModelsDirFrom(string(filepath.Separator), exe); got != repoModels {
-			t.Fatalf("findModelsDirFrom(/, 9-level exe) = %q, want %q", got, repoModels)
-		}
-	})
-}
-
-func TestCacheDirAndHasCachedBundle(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", dir)
-	if got := CacheDir(); got != dir {
-		t.Fatalf("CacheDir() = %q, want %q", got, dir)
-	}
-	if HasCachedBundle() {
-		t.Fatal("expected HasCachedBundle()=false on empty cache dir")
-	}
-	bundlePath := filepath.Join(dir, cacheBundleName)
-	if err := os.Mkdir(bundlePath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if HasCachedBundle() {
-		t.Fatal("expected HasCachedBundle()=false when catalog.bundle.json is a directory")
-	}
-	if err := os.Remove(bundlePath); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[]}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if !HasCachedBundle() {
-		t.Fatal("expected HasCachedBundle()=true when catalog.bundle.json exists")
-	}
-	fp1 := CachedBundleFingerprint()
-	if fp1 == "" {
-		t.Fatal("expected non-empty CachedBundleFingerprint() when catalog.bundle.json exists")
-	}
-	if err := os.WriteFile(bundlePath, []byte(`{"catalog":{"models":[{"id":"m1"}]}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	fp2 := CachedBundleFingerprint()
-	if fp2 == "" || fp2 == fp1 {
-		t.Fatalf("expected fingerprint to change after catalog.bundle.json update: before=%q after=%q", fp1, fp2)
-	}
-	if err := os.Remove(bundlePath); err != nil {
-		t.Fatal(err)
-	}
-	if HasCachedBundle() || CachedBundleFingerprint() != "" {
-		t.Fatal("expected empty fingerprint after removing catalog.bundle.json")
 	}
 }

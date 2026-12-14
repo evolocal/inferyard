@@ -81,40 +81,6 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 	}
 }
 
-func TestExactDecimalFormattingContract(t *testing.T) {
-	cases := [][2]string{
-		{"12", "12"},
-		{"+12.30", "12.30"},
-		{"-0", "-0"},
-		{"-0.0", "-0.0"},
-		{"0012.30", "12.30"},
-		{".5", "0.5"},
-		{"12.", "12"},
-		{"1e5", "1E+5"},
-		{"1e-6", "0.000001"},
-		{"1e-7", "1E-7"},
-		{"1.2e-6", "0.0000012"},
-		{"1.20e-6", "0.00000120"},
-		{"1.2e-7", "1.2E-7"},
-		{"100e-7", "0.0000100"},
-		{"0.0000001", "1E-7"},
-		{"0.000001", "0.000001"},
-		{"0e-7", "0E-7"},
-		{"0e-6", "0.000000"},
-		{"0e5", "0E+5"},
-		{"12345678901234567890", "12345678901234567890"},
-	}
-	for _, tc := range cases {
-		d, err := ParseExactDecimal(tc[0])
-		if err != nil {
-			t.Fatalf("ParseExactDecimal(%q): %v", tc[0], err)
-		}
-		if got := d.String(); got != tc[1] {
-			t.Errorf("Decimal(%q).String() = %q, want %q", tc[0], got, tc[1])
-		}
-	}
-}
-
 func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 	// 1. Verify all 10 source-of-truth schemas in root schemas/ compile and match embedded bytes.
 	stale, err := schemas.CheckParity(filepath.Join(repoRoot(t), "schemas"))

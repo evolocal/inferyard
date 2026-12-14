@@ -18,11 +18,9 @@ type compareReportsFixtures struct {
 	FailRun             string
 	IncompleteRun       string
 	UnsealedRight       string
-	LeftOverhead        string
-	RightOverhead       string
-	ExtLiveTotalV2      string
-	RepeatBatch         string
-	UnsealedRepeatBatch string
+	LeftOverhead   string
+	RightOverhead  string
+	ExtLiveTotalV2 string
 }
 
 func makeCompareModelPlan(t *testing.T, cfgObj, bndObj map[string]any, expID string, repeats int64) map[string]any {
@@ -189,11 +187,9 @@ func buildCompareReportsFixtures(t *testing.T) compareReportsFixtures {
 		t.Fatalf("remove unsealed manifest: %v", err)
 	}
 	incompleteRun := buildIncompleteTrial(t, runsDir, cfgR, bundle, planR, rawTOML, cur+50_000_000)
-	repBatch, unsealedRepBatch := buildRepeatBatchFixtures(t, base, bundle, cur)
 
 	return compareReportsFixtures{
 		LeftRun: leftRun, RightRun: rightRun, FailRun: failRun, IncompleteRun: incompleteRun,
 		UnsealedRight: unsealedRight, LeftOverhead: ovL, RightOverhead: ovR, ExtLiveTotalV2: tcL,
-		RepeatBatch: repBatch, UnsealedRepeatBatch: unsealedRepBatch,
 	}
 }

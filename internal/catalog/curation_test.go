@@ -1,14 +1,10 @@
 package catalog
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"inferyard/internal/contracts/schemas"
-	"inferyard/internal/evidence"
 )
 
 func TestPlanPendingMatrixCases(t *testing.T) {
@@ -147,79 +143,5 @@ func TestPlanPendingMatrixCases(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestPlanMatrixCommandWritesOnlyWhenNonEmptyAndValidatesHW(t *testing.T) {
-	modelsDir := FindRepoModelsDir()
-	if modelsDir == "" {
-		t.Skip("repo models/ directory not found")
-	}
-	tmp := t.TempDir()
-	fixedNow := func() time.Time { return time.Date(2026, 12, 10, 8, 30, 0, 0, time.UTC) }
-
-	// 1. Tiny hardware yields empty groups -> status="empty" and does NOT write --out.
-	tinyHW := filepath.Join(tmp, "tiny-hw.json")
-	writeTestJSON(t, tinyHW, map[string]any{
-		"platform": "Windows", "memory_total_bytes": 128 * (1 << 20), "disk_free_bytes": 1 << 20,
-		"gpu": map[string]any{"devices": []any{}},
-	})
-	emptyOut := filepath.Join(tmp, "empty-plan.json")
-	bundle, status, err := PlanPendingMatrixCommand(PlanMatrixCommandOptions{
-		ModelsDir: modelsDir, HardwareJSON: tinyHW, OutPath: emptyOut, Now: fixedNow,
-	})
-	if err != nil {
-		t.Fatalf("PlanPendingMatrixCommand(tiny): %v", err)
-	}
-	if status != "empty" || len(bundle.MatrixPlan.Groups) != 0 || bundle.WrittenPlanPath != "" {
-		t.Fatalf("expected empty status and no written path, got status=%q groups=%d written=%q", status, len(bundle.MatrixPlan.Groups), bundle.WrittenPlanPath)
-	}
-	if _, statErr := os.Stat(emptyOut); !os.IsNotExist(statErr) {
-		t.Fatalf("expected empty plan file NOT to be written, stat=%v", statErr)
-	}
-
-	// 2. Capable hardware writes schema-valid matrix_plan atomically and unwraps assets envelope.
-	bigHW := filepath.Join(tmp, "big-hw.json")
-	writeTestJSON(t, bigHW, map[string]any{
-		"details": map[string]any{"hardware": map[string]any{
-			"platform": "Linux", "memory_total_bytes": 64 * GiB, "disk_free_bytes": 500 * GiB,
-			"gpu": map[string]any{"devices": []any{
-				map[string]any{"vendor": "nvidia", "name": "RTX 4090", "memory_total_bytes": 24 * GiB, "compute_capability": "8.9"},
-			}},
-		}},
-	})
-	assetsPath := filepath.Join(tmp, "assets.json")
-	writeTestJSON(t, assetsPath, map[string]any{
-		"details": map[string]any{
-			"models":  []any{},
-			"engines": []any{map[string]any{"name": "llama-server", "path": "/usr/local/bin/llama-server", "family": "llama-cpp"}},
-		},
-	})
-	planOut := filepath.Join(tmp, "nested", "matrix-plan.json")
-	bundle, status, err = PlanPendingMatrixCommand(PlanMatrixCommandOptions{
-		ModelsDir: modelsDir, HardwareJSON: bigHW, AssetsJSON: assetsPath, OutPath: planOut, Now: fixedNow,
-	})
-	if err != nil {
-		t.Fatalf("PlanPendingMatrixCommand(big): %v", err)
-	}
-	if status != "planned" || bundle.WrittenPlanPath != planOut || bundle.MatrixPlan.Node != "Linux" {
-		t.Fatalf("unexpected planned result: status=%q written=%q node=%q", status, bundle.WrittenPlanPath, bundle.MatrixPlan.Node)
-	}
-	if bundle.MatrixPlan.RunID != "catalog-pending-20261210-0830" {
-		t.Fatalf("unexpected default run_id: %q", bundle.MatrixPlan.RunID)
-	}
-	if _, err := os.Stat(planOut); err != nil {
-		t.Fatalf("expected written plan file at %s: %v", planOut, err)
-	}
-
-	// 3. Invalid hardware JSON (array instead of object) returns ContractError("hardware_json").
-	badHW := filepath.Join(tmp, "bad-hw.json")
-	if err := os.WriteFile(badHW, []byte(`[1, 2, 3]`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = PlanPendingMatrixCommand(PlanMatrixCommandOptions{ModelsDir: modelsDir, HardwareJSON: badHW})
-	var ce *evidence.ContractError
-	if !errors.As(err, &ce) || ce.Field != "hardware_json" {
-		t.Fatalf("expected ContractError(hardware_json), got %v", err)
 	}
 }

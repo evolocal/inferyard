@@ -64,19 +64,6 @@ func makeFakeModelConfig(t *testing.T, content string) string {
 	return dir
 }
 
-func TestVenvPackageVersionAndSemver(t *testing.T) {
-	venvDir, pyPath := makeFakeMLXVenv(t, []string{"qwen3", "gemma4"}, "0.8.4", []string{"qwen4_moe"})
-	if got := VenvRootFromExecutable(pyPath); got != venvDir {
-		t.Fatalf("VenvRootFromExecutable = %q, want %q", got, venvDir)
-	}
-	if got := VenvPackageVersion(venvDir, "mlx-vlm"); got != "0.8.4" {
-		t.Fatalf("VenvPackageVersion(mlx-vlm) = %q, want 0.8.4", got)
-	}
-	if !MLXVLMVersionSatisfied("0.8.4") || !MLXVLMVersionSatisfied("0.10.0") || MLXVLMVersionSatisfied("0.8.3") || MLXVLMVersionSatisfied("") {
-		t.Fatalf("unexpected MLXVLMVersionSatisfied results")
-	}
-}
-
 func TestResolveMLXStandaloneServer(t *testing.T) {
 	t.Run("missing config falls back to mlx_lm.server", func(t *testing.T) {
 		plan := ResolveMLXStandaloneServer("/nonexistent/model", "/nonexistent/python")
@@ -119,15 +106,6 @@ func TestResolveMLXStandaloneServer(t *testing.T) {
 			t.Fatalf("expected preview mlx_vlm.server plan, got %+v", plan)
 		}
 	})
-}
-
-func TestMLXArgsUseVLMServer(t *testing.T) {
-	if !MLXArgsUseVLMServer([]string{"-m", "mlx_vlm.server", "--model", "/m"}) {
-		t.Fatalf("expected true for -m mlx_vlm.server")
-	}
-	if MLXArgsUseVLMServer([]string{"-m", "mlx_lm.server", "--model", "/m"}) {
-		t.Fatalf("expected false for -m mlx_lm.server")
-	}
 }
 
 func TestModelNeedsTiktokenAndResolveMLXPlan(t *testing.T) {

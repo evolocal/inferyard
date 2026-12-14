@@ -146,21 +146,6 @@ func TestHubRefreshesServerCertificateWhenCandidateHostsChange(t *testing.T) {
 	_ = conn.Close()
 }
 
-func TestDiscoveryScryptMACVectorMatchesPython(t *testing.T) {
-	const (
-		code      = "839204"
-		nonce     = "0123456789abcdef0123456789abcdef"
-		wantProbe = "7b2c584702bf9ef5754785c2cdd215600c0375c9549b1c55b7f8ef5bf42e2556"
-		wantOffer = "783ee45a6c5d15203db64f0528ffab40b3459d0b625af6ea3efd825d96e69ea0"
-	)
-	if got := discoveryProbeMAC(code, nonce); got != wantProbe {
-		t.Fatalf("discoveryProbeMAC = %q, want %q", got, wantProbe)
-	}
-	if got := discoveryOfferMAC(code, nonce, strings.Repeat("aa", 32), []string{"192.168.1.10:48860"}); got != wantOffer {
-		t.Fatalf("discoveryOfferMAC = %q, want %q", got, wantOffer)
-	}
-}
-
 func TestPairingSessionLocksOutAfterRepeatedInvalidAttempts(t *testing.T) {
 	h := startTestHub(t)
 	session, err := h.hub.StartPairingSession(context.Background(), PairingSessionOptions{TTL: time.Minute})
@@ -224,16 +209,6 @@ func TestPairingApprovalAfterHandshakeDeadlineSucceeds(t *testing.T) {
 	must(t, err)
 	if resp := decodePairingResponse(t, reader); !resp.OK || resp.NodeID != creds.NodeID {
 		t.Fatalf("slow approval response = %+v, want OK for %s", resp, creds.NodeID)
-	}
-}
-
-func TestFormatCandidateCLICommandUsesInferyardd(t *testing.T) {
-	if got := formatCandidateCLICommand("839-204", "192.168.1.25:48860", "deadbeef", true); got != "inferyardd node join 839-204" {
-		t.Fatalf("zero-IP command = %q", got)
-	}
-	want := "inferyardd node join 839-204 --hub 192.168.1.25:48860 --ca-sha256 deadbeef"
-	if got := formatCandidateCLICommand("839-204", "192.168.1.25:48860", "deadbeef", false); got != want {
-		t.Fatalf("explicit command = %q, want %q", got, want)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"testing"
 
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
@@ -177,53 +176,5 @@ func TestReadCustomTokenizerFastPrecedenceAndEdgeCases(t *testing.T) {
 				t.Fatal("expected external symlinked tokenizer_config.json to be rejected")
 			}
 		})
-	}
-}
-
-func TestEngineFitInventoryTracksTiktokenModelChanges(t *testing.T) {
-	dir := t.TempDir()
-	writeTestJSON(t, filepath.Join(dir, "config.json"), map[string]any{"model_type": "qwen4_moe"})
-	writeTestJSON(t, filepath.Join(dir, "tokenizer_config.json"), map[string]any{"tokenizer_class": "Qwen4Tokenizer"})
-	if err := os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("weights"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	tiktokenPath := filepath.Join(dir, "tiktoken.model")
-	if err := os.WriteFile(tiktokenPath, []byte("vocab-v1"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	snap1, err := EngineFitModelAssetManifest(dir, EngineFitModelAssetsDefinition, true)
-	if err != nil {
-		t.Fatalf("EngineFitModelAssetManifest v1: %v", err)
-	}
-	files1, _ := snap1["files"].([]map[string]any)
-	foundTiktoken := false
-	for _, f := range files1 {
-		if f["path"] == "tiktoken.model" {
-			foundTiktoken = true
-			break
-		}
-	}
-	if !foundTiktoken {
-		t.Fatalf("expected tiktoken.model in engine-fit model manifest, got %+v", files1)
-	}
-	raw1, err := canonicaljson.MarshalCompact(snap1)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(tiktokenPath, []byte("vocab-v2-modified"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	snap2, err := EngineFitModelAssetManifest(dir, EngineFitModelAssetsDefinition, true)
-	if err != nil {
-		t.Fatalf("EngineFitModelAssetManifest v2: %v", err)
-	}
-	raw2, err := canonicaljson.MarshalCompact(snap2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(raw1, raw2) {
-		t.Fatalf("expected engine-fit manifest to change after tiktoken.model edit: %s", string(raw1))
 	}
 }

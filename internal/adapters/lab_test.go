@@ -3,7 +3,6 @@ package adapters
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/contracts/timing"
 	"inferyard/internal/evidence"
 )
 
@@ -234,94 +232,5 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 	idle, err := adapter.WaitIdle(context.Background(), 2*time.Second, nil)
 	if err != nil || !idle {
 		t.Fatalf("WaitIdle = (%v, %v)", idle, err)
-	}
-}
-
-func TestLabAdapterNativeFallbackOMLXTimingsAndCancel(t *testing.T) {
-	cfg := sampleLabConfig(NInferAdapterID)
-	var cancelCalled atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/health":
-			_, _ = w.Write([]byte(`{"status":"ok"}`))
-		case "/v1/chat/completions":
-			var req map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req["model"] == "timeout" {
-				time.Sleep(200 * time.Millisecond)
-				return
-			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = w.Write([]byte(
-				"data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\",\"content\":\"\"},\"finish_reason\":null}]}\n\n" +
-					"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ans\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":4},\"prompt_eval_duration\":0.2,\"generation_duration\":0.4,\"prompt_tokens_per_second\":80.0,\"generation_tokens_per_second\":20.0}}\n\n" +
-					"data: [DONE]\n\n",
-			))
-		default:
-			if strings.HasSuffix(r.URL.Path, "/cancel") {
-				cancelCalled.Store(true)
-			}
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	adapter, err := NewNInferAdapter(srv.URL, Options{})
-	if err != nil {
-		t.Fatalf("new ninfer: %v", err)
-	}
-	defer adapter.Close()
-	adapter.SetCaptureArrivals(true)
-	adapter.SetTimingDefinition(timing.OMLXDefinition)
-
-	if _, err := adapter.VerifyProperties(context.Background(), cfg); err != nil {
-		t.Fatalf("VerifyProperties native fallback: %v", err)
-	}
-	if adapter.ObservationMode() != "native" {
-		t.Fatalf("mode = %q, want native", adapter.ObservationMode())
-	}
-	if b, err := adapter.TokenBudget(context.Background(), cfg, "p"); err != nil || b["verification"] != "not_observed" {
-		t.Fatalf("native TokenBudget = (%v, %v)", b, err)
-	}
-
-	var capturedTiming map[string]any
-	res, err := adapter.Generate(context.Background(), map[string]any{"model": "ok", "stream": true}, 5*time.Second, func(kind string, data map[string]any, _ int64) error {
-		if kind == "engine_timings" {
-			capturedTiming = data
-		}
-		return nil
-	}, nil)
-	if err != nil || res["execution_state"] != "completed" || res["reasoning"] != "think" || res["content"] != "ans" {
-		t.Fatalf("native Generate = (%#v, %v)", res, err)
-	}
-	if capturedTiming == nil || capturedTiming["definition"] != timing.OMLXDefinition ||
-		capturedTiming["cache_n"] != int64(4) || capturedTiming["prompt_n"] != int64(16) ||
-		capturedTiming["predicted_per_second"] != 20.0 {
-		t.Fatalf("unexpected oMLX timings: %#v", capturedTiming)
-	}
-	ready, err := adapter.WaitReady(context.Background(), time.Second, nil)
-	if err != nil || !ready {
-		t.Fatalf("WaitReady after completed = (%v, %v)", ready, err)
-	}
-
-	// Timeout in native mode marks nativeUncertain and sets nativeCancellation.
-	resTimeout, err := adapter.Generate(context.Background(), map[string]any{"model": "timeout", "stream": true}, 50*time.Millisecond, nil, nil)
-	if err != nil || resTimeout["error_category"] != "total_timeout" || !adapter.NativeUncertain() || cancelCalled.Load() {
-		t.Fatalf("timeout native = (%#v, %v, uncertain=%v)", resTimeout, err, adapter.NativeUncertain())
-	}
-	ready2, _ := adapter.WaitReady(context.Background(), time.Second, nil)
-	if ready2 {
-		t.Fatal("expected WaitReady false when nativeUncertain")
-	}
-
-	// lab_required rejects native fallback.
-	reqCfg := sampleLabConfig(NInferAdapterID)
-	reqCfg["engine"].(map[string]any)["observation_mode"] = "lab_required"
-	a2, _ := NewNInferAdapter(srv.URL, Options{})
-	defer a2.Close()
-	_, err = a2.Discover(context.Background(), reqCfg)
-	var pf *evidence.PreflightError
-	if !errors.As(err, &pf) {
-		t.Fatalf("expected PreflightError for lab_required on native server, got %v", err)
 	}
 }

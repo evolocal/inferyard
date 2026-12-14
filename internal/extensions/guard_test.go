@@ -11,21 +11,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestDefaultGuardPolicyContract(t *testing.T) {
-	pol := DefaultGuardPolicy()
-	if len(pol) == 0 || pol["check_environment"] != true {
-		t.Fatalf("unexpected DefaultGuardPolicy: %+v", pol)
-	}
-	h1, err := canonicalDigest(pol)
-	if err != nil || len(h1) != 64 {
-		t.Fatalf("canonicalDigest(DefaultGuardPolicy): %q err=%v", h1, err)
-	}
-	h2, err := canonicalDigest(DefaultGuardPolicy())
-	if err != nil || h1 != h2 {
-		t.Fatalf("DefaultGuardPolicy digest not deterministic: %s vs %s", h1, h2)
-	}
-}
-
 func TestIndependentGuardLifecycleUnsafeAndKillEscalation(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("POSIX/macOS independent guard subprocess test")

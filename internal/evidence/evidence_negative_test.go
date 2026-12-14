@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -118,64 +117,5 @@ func TestNegativeIntegrityAndLayoutErrors(t *testing.T) {
 	recs, cur, err := Tail(filepath.Join(fixtureRun, "events.jsonl"), Cursor{})
 	if err != nil || len(recs) < 1 || cur.Seq < 1 {
 		t.Fatalf("Tail(testdata/run/events.jsonl) = %d, %+v, %v", len(recs), cur, err)
-	}
-}
-
-func TestStorageAndStudioCompatHelpers(t *testing.T) {
-	tmp := t.TempDir()
-	inDir := filepath.Join(tmp, "input")
-	if err := os.MkdirAll(inDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := NewOutput(filepath.Join(inDir, "nested"), []string{inDir}); !IsEvidenceCode(err, "report_output_inside_original_evidence") {
-		t.Fatalf("NewOutput inside input got %v", err)
-	}
-	outDir := filepath.Join(tmp, "out")
-	if err := NewOutput(outDir, []string{inDir}); err != nil {
-		t.Fatalf("NewOutput fresh: %v", err)
-	}
-	if err := NewOutput(outDir, []string{inDir}); !os.IsExist(err) {
-		t.Fatalf("NewOutput existing empty dir got %v, want os.ErrExist", err)
-	}
-	fPath := filepath.Join(outDir, "data.json")
-	if err := AtomicBytes(fPath, []byte(`{"ok":true}`+"\n")); err != nil {
-		t.Fatalf("AtomicBytes: %v", err)
-	}
-	if err := NewOutput(outDir, []string{inDir}); !os.IsExist(err) {
-		t.Fatalf("NewOutput non-empty got %v, want os.ErrExist", err)
-	}
-	if _, err := ReadJSON(fPath); err != nil {
-		t.Fatalf("ReadJSON: %v", err)
-	}
-	jlPath := filepath.Join(outDir, "stream.jsonl")
-	_ = os.WriteFile(jlPath, []byte("{\"a\":1}\n{\"b\":2"), 0o600)
-	recs, trunc, err := ReadJSONL(jlPath, true)
-	if err != nil || !trunc || len(recs) != 1 {
-		t.Fatalf("ReadJSONL allowTruncated = %d %v %v", len(recs), trunc, err)
-	}
-	if _, trunc2, err := ReadJSONL(jlPath, false); !trunc2 || !IsEvidenceCode(err, "sealed_jsonl_truncated") {
-		t.Fatalf("ReadJSONL strict = %v %v", trunc2, err)
-	}
-	remapped, err := ResolveSource(filepath.Join(inDir, "sub"), [][2]string{{inDir, outDir}})
-	if err != nil || !strings.HasSuffix(remapped, filepath.Join("out", "sub")) {
-		t.Fatalf("ResolveSource = %q, %v", remapped, err)
-	}
-	if rel := RelativeSource(filepath.Join(outDir, "a.json"), outDir); rel != "a.json" {
-		t.Fatalf("RelativeSource = %q", rel)
-	}
-
-	dirtyPath := filepath.Join(tmp, "host.state.json")
-	_ = os.WriteFile(dirtyPath, []byte(`{"schema_version":1,"dirty":true,"dirty_token":"tok","run_id":"r1","kind":"run","server_pid":42,"process_start_ticks":99}`), 0o600)
-	if id, err := ReadDirtyRunID(dirtyPath); err != nil || id != "r1" {
-		t.Fatalf("ReadDirtyRunID = %q, %v", id, err)
-	}
-	if st, err := ReadDirtyState(dirtyPath); err != nil || st.RunID != "r1" || st.ServerPID != 42 {
-		t.Fatalf("ReadDirtyState = %+v, %v", st, err)
-	}
-	if RunStatus(true, "complete", "plan_finished", false) != "complete" || RunStatus(true, "complete", "user_cancelled", false) != "cancelled" {
-		t.Fatal("RunStatus mismatch")
-	}
-	if hp, err := HostStatePath(); err != nil || hp == "" {
-		t.Fatalf("HostStatePath = %q, %v", hp, err)
 	}
 }

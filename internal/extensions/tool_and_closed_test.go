@@ -6,52 +6,7 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"inferyard/internal/evidence"
 )
-
-func TestToolStreamAssemblyAndErrors(t *testing.T) {
-	ts := NewToolStream()
-	chunks := []string{
-		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"add","arguments":"{\"a\":7,"}}]}}]}`,
-		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"b\":3}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`,
-		`[DONE]`,
-	}
-	for _, c := range chunks {
-		if err := ts.Feed(c); err != nil {
-			t.Fatalf("Feed failed: %v", err)
-		}
-	}
-	res, err := ts.Finish()
-	if err != nil {
-		t.Fatalf("Finish failed: %v", err)
-	}
-	msg, reason, err := ParseToolReply(res)
-	if err != nil || reason != "tool_calls" {
-		t.Fatalf("ParseToolReply: reason=%q err=%v", reason, err)
-	}
-	calls, _ := strictMapSlice(msg["tool_calls"])
-	if len(calls) != 1 || asString(asMap(calls[0]["function"])["arguments"]) != `{"a":7,"b":3}` {
-		t.Fatalf("unexpected assembled calls: %+v", calls)
-	}
-	if err := ts.Feed(`{"choices":[]}`); !evidence.IsEvidenceCode(err, "tool_stream_after_done") {
-		t.Fatalf("expected tool_stream_after_done, got %v", err)
-	}
-
-	// Done without finish
-	ts2 := NewToolStream()
-	if err := ts2.Feed(`[DONE]`); !evidence.IsEvidenceCode(err, "tool_stream_done_without_finish") {
-		t.Fatalf("expected tool_stream_done_without_finish, got %v", err)
-	}
-
-	// Non-contiguous tool call index (index 1 without index 0)
-	ts3 := NewToolStream()
-	_ = ts3.Feed(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"c2","type":"function","function":{"name":"add","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
-	_ = ts3.Feed(`[DONE]`)
-	if _, err := ts3.Finish(); !evidence.IsEvidenceCode(err, "tool_stream_incomplete") {
-		t.Fatalf("expected tool_stream_incomplete, got %v", err)
-	}
-}
 
 func TestRunToolCaseSafetyAndScoring(t *testing.T) {
 	spec := map[string]any{

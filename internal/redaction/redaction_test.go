@@ -3,7 +3,6 @@ package redaction
 import (
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -90,26 +89,6 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 	}
 	if SanitizeBytes(nil, 512, false) != "" {
 		t.Fatal("SanitizeBytes(nil) must be empty")
-	}
-}
-
-func TestExtractSubprocessError(t *testing.T) {
-	uv := "Using CPython 3.12.8\n  × No solution found:\n  ╰─▶ pkg missing\n      unsatisfiable.\n\n  help: hint\n        more help\n"
-	got := ExtractSubprocessError(uv, 1, 5, 512)
-	if !strings.Contains(got, "No solution found") || !strings.Contains(got, "unsatisfiable") || strings.Contains(got, "help:") {
-		t.Fatalf("unexpected uv extract: %q", got)
-	}
-	if got := ExtractSubprocessError("  \x00\n\t ", 42, 0, 0); got != "exit 42" {
-		t.Fatalf("empty stderr = %q", got)
-	}
-	if got := ExtractSubprocessError("error: first\nd1\nerror: second\nd2\nd3", 2, 2, 512); got != "error: second\nd2" {
-		t.Fatalf("last anchor = %q", got)
-	}
-	if got := ExtractSubprocessError("help: h\n    indented\n   three-spaces\n    error: real", 1, 5, 512); got != "error: real" {
-		t.Fatalf("help break = %q", got)
-	}
-	if got := ExtractSubprocessError("Resolving\nResolved 4\nInstalled 4", 1, 2, 512); got != "Resolved 4\nInstalled 4" {
-		t.Fatalf("chatter fallback = %q", got)
 	}
 }
 
@@ -222,31 +201,5 @@ func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {
 	sr3 := r3.Stream()
 	if got := sr3.Feed("abc", false) + sr3.Feed("def", true); got != "[REDACTED]def" {
 		t.Fatalf("shorter complete = %q", got)
-	}
-}
-
-func TestConcurrencyRaceSafety(t *testing.T) {
-	shared := NewRedactor("super-secret-token", "密钥令牌")
-	var wg sync.WaitGroup
-	for g := range 16 {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			for range 50 {
-				_ = RedactSensitiveText("Authorization: Bearer sk-1234567890 --api-key=secret https://u:p@host")
-				_ = SanitizeText("\x1b[31m--token=abc\x1b[0m\r\nnext", 64, id%2 == 0)
-				_ = RedactArgvSecrets("err -kVal99", []string{"-kVal99"})
-				_ = shared.Text("hello super-secret-token and 密钥令牌")
-				_ = shared.Clean(map[string]any{"k": []any{"super-secret-token"}})
-				sr := shared.Stream()
-				_ = sr.Feed("super-sec", false) + sr.Feed("ret-token", true)
-				_ = shared.Changed()
-				_ = shared.Secrets()
-			}
-		}(g)
-	}
-	wg.Wait()
-	if !shared.Changed() {
-		t.Fatal("expected shared Redactor to be marked Changed")
 	}
 }

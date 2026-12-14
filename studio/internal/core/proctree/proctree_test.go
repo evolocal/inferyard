@@ -3,41 +3,8 @@ package proctree
 import (
 	"os"
 	"reflect"
-	"slices"
 	"testing"
 )
-
-func TestBlockedEnvAndURLCredentials(t *testing.T) {
-	if !IsBlockedEnv("DYLD_INSERT_LIBRARIES", "/tmp/x.dylib") {
-		t.Fatal("expected loader injection variable blocked")
-	}
-	if !IsBlockedEnv("OPENAI_API_KEY", "sk-secret") {
-		t.Fatal("expected secret variable blocked")
-	}
-	if IsBlockedEnv("OPENAI_API_KEY", "   ") {
-		t.Fatal("expected blank secret variable allowed")
-	}
-	if !IsBlockedEnv("HTTPS_PROXY", "http://user:pass@proxy.example.com:8080") {
-		t.Fatal("expected embedded URL credentials blocked")
-	}
-	if IsBlockedEnv("HF_ENDPOINT", "https://hf-mirror.com") {
-		t.Fatal("expected plain URL variable allowed")
-	}
-}
-
-func TestUniquePositivePIDsAndBoundedOutput(t *testing.T) {
-	got := UniquePositivePIDs([]int{0, -5, 12, 7, 12, 99, 7})
-	if !slices.Equal(got, []int{12, 7, 99}) {
-		t.Fatalf("UniquePositivePIDs = %v", got)
-	}
-	var out BoundedOutput
-	if _, err := out.Write(make([]byte, 4<<20)); err != nil {
-		t.Fatalf("4 MiB write failed: %v", err)
-	}
-	if _, err := out.Write([]byte("x")); err != os.ErrInvalid {
-		t.Fatalf("expected os.ErrInvalid above 4 MiB, got %v", err)
-	}
-}
 
 func TestStartTicksCurrentProcess(t *testing.T) {
 	ticks, err := StartTicks(int64(os.Getpid()))

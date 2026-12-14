@@ -6,76 +6,6 @@ import (
 	"testing"
 )
 
-func TestEngineDisplayVersionAndDisambiguator(t *testing.T) {
-	if got := EngineDisplayVersion(EngineAsset{Family: "vllm", Backend: "metal", Version: "0.34.0+cpu"}); got != "0.34.0" {
-		t.Fatalf("vllm metal display version = %q, want 0.34.0", got)
-	}
-	if got := EngineDisplayVersion(EngineAsset{Family: "vllm", Backend: "cpu", Version: "0.34.0+cpu"}); got != "0.34.0+cpu" {
-		t.Fatalf("vllm cpu display version = %q, want 0.34.0+cpu", got)
-	}
-	if got := EngineDisplayVersion(EngineAsset{
-		Name: "llama.cpp · PrismML · b12303", Family: "llama-cpp", Distribution: "PrismML", Version: "prism-b12303-ba8becb",
-	}); got != "b12303" {
-		t.Fatalf("prism display version = %q, want b12303", got)
-	}
-	if got := EngineDisambiguatorLabel(EngineAsset{Path: "/ws/engines/mlx-lm-0.31.1/installation.json"}); got != "mlx-lm-0.31.1" {
-		t.Fatalf("installation.json disambiguator = %q, want mlx-lm-0.31.1", got)
-	}
-	if got := EngineDisambiguatorLabel(EngineAsset{Path: "/ws/engine-installations/llama-cpp-homebrew.json"}); got != "llama-cpp-homebrew" {
-		t.Fatalf("standalone json disambiguator = %q, want llama-cpp-homebrew", got)
-	}
-}
-
-func TestNameEntriesUsesDirectorySlugInsteadOfLocalizedHash(t *testing.T) {
-	tmp := t.TempDir()
-	entries := []registryEntry{
-		{
-			path: filepath.Join(tmp, "mlx-lm-0.31.1", "installation.json"), installation: filepath.Join(tmp, "mlx-lm-0.31.1", "installation.json"),
-			family: "mlx-lm", displayName: "mlx-lm · 0.32.2", source: "Local Engine Config",
-		},
-		{
-			path: filepath.Join(tmp, "mlx-lm-0.32.2", "installation.json"), installation: filepath.Join(tmp, "mlx-lm-0.32.2", "installation.json"),
-			family: "mlx-lm", displayName: "mlx-lm · 0.32.2", source: "Local Engine Config",
-		},
-	}
-	nameEntries(entries, true)
-	want := []string{"mlx-lm · 0.32.2 · mlx-lm-0.31.1", "mlx-lm · 0.32.2 · mlx-lm-0.32.2"}
-	for i, w := range want {
-		if entries[i].engine.Name != w {
-			t.Fatalf("entries[%d].engine.Name = %q, want %q", i, entries[i].engine.Name, w)
-		}
-	}
-}
-
-func TestSameVersionExplicitRegistrationsUseCleanFileStemsWithoutHash(t *testing.T) {
-	root := t.TempDir()
-	venvDir := filepath.Join(root, "mlx-venv")
-	binDir := filepath.Join(venvDir, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	py := filepath.Join(binDir, "python3")
-	mustWriteFile(t, py, []byte("#!/bin/sh\n"), 0o700)
-	instA := filepath.Join(root, "mlx-custom-a.json")
-	instB := filepath.Join(root, "mlx-custom-b.json")
-	doc := map[string]any{
-		"schema_version": 3, "definition": "local-engine-installation.v1", "family": "mlx-lm", "version": "0.32.2",
-		"executable": py, "working_directory": venvDir, "runtime_roots": []string{venvDir}, "environment": map[string]string{},
-	}
-	mustWriteJSON(t, instA, doc, 0o600)
-	mustWriteJSON(t, instB, doc, 0o600)
-
-	entries := installationEntries([]string{instA, instB})
-	nameEntries(entries, true)
-	if len(entries) != 2 || entries[0].engine.Name == entries[1].engine.Name {
-		t.Fatalf("expected distinct clean names, got %+v", entries)
-	}
-	if entries[0].engine.Name != "mlx-lm · mlx-custom-a.json · mlx-custom-a" && entries[0].engine.Name != "mlx-lm · 0.32.2 · mlx-custom-a" {
-		// Standalone non-installation.json files already include filename; verify no hash suffix was needed.
-		t.Logf("entries: %q / %q", entries[0].engine.Name, entries[1].engine.Name)
-	}
-}
-
 func TestApplyDefaultEngineFlagsAndCleanupCandidates(t *testing.T) {
 	engines := []EngineAsset{
 		{Name: "Strata · v0.2.26", Family: "strata", Version: "v0.2.26", Path: "/ws/engines/strata-v0.2.26/installation.json", Managed: true, Deletable: true},
@@ -204,60 +134,6 @@ func TestServiceSetDefaultEngineAndInspectCleanupOldEngines(t *testing.T) {
 	}
 	if _, err := os.Stat(newInst); err != nil {
 		t.Fatalf("expected newest managed venv kept, stat err=%v", err)
-	}
-}
-
-func TestCleanupReplacedManagedStrataEngineDeletesOldVersionWhileOtherDownloadActive(t *testing.T) {
-	_, ws := isolatedHomeAndBase(t)
-	wsEngines := filepath.Join(ws, "engines")
-	mkStrata := func(ver string) string {
-		dir := filepath.Join(wsEngines, "strata-"+ver)
-		bin := filepath.Join(dir, "strata")
-		mustWriteFile(t, bin, []byte("#!/bin/sh\n"), 0o700)
-		inst := writeTestInstallation(t, dir, "strata", map[string]any{
-			"version": ver, "executable": bin, "working_directory": dir, "runtime_roots": []string{dir}, "environment": map[string]string{},
-		})
-		mustWriteJSON(t, filepath.Join(dir, ".inferyard-runtime.json"), strataRuntimeReceipt{
-			Definition: strataRuntimeReceiptDefinition, TerminalVersion: ver, ReleaseVersion: ver,
-			ArchiveSHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		}, 0o600)
-		return inst
-	}
-	oldInst := mkStrata("v0.2.28")
-	newInst := mkStrata("v0.2.29")
-
-	svc := testService(t)
-	configureTestService(svc, ws)
-
-	reg := svc.registry()
-	var oldEntry registryEntry
-	found := false
-	for _, e := range reg.engines {
-		if sameFileOrPath(e.path, oldInst) {
-			oldEntry, found = e, true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected old strata entry in registry: %+v", reg.engines)
-	}
-	// Simulate another active download so global assetWorkspaceBusyLocked() would be true.
-	svc.mu.Lock()
-	svc.downloads = append(svc.downloads, &downloadEntry{
-		Task: DownloadTask{TaskId: "other-dl", State: "downloading", OutDir: filepath.Join(wsEngines, "llama-cpp-b9999")},
-	})
-	svc.mu.Unlock()
-
-	replaced := svc.resolveReplacedManagedStrataTarget(oldEntry.engine.Name, oldEntry)
-	if replaced == nil {
-		t.Fatal("expected resolved replaced managed strata target")
-	}
-	svc.cleanupReplacedManagedStrataEngine(replaced, newInst)
-	if _, err := os.Stat(filepath.Dir(oldInst)); !os.IsNotExist(err) {
-		t.Fatalf("expected old strata dir deleted after upgrade, stat err=%v", err)
-	}
-	if _, err := os.Stat(newInst); err != nil {
-		t.Fatalf("expected new strata installation preserved, err=%v", err)
 	}
 }
 

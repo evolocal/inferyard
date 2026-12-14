@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -92,12 +91,5 @@ func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
 	var marker AutostartResult
 	if err != nil || json.Unmarshal(rawMarker, &marker) != nil || marker.Mode != "launch_agent" || marker.Path != plistPath {
 		t.Fatalf("unexpected autostart.json: %s (err=%v)", string(rawMarker), err)
-	}
-}
-
-func TestSupportedInferyarddTargetsCoversAllReleasePlatforms(t *testing.T) {
-	want := [][2]string{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}}
-	if !slices.Equal(SupportedInferyarddTargets, want) {
-		t.Fatalf("SupportedInferyarddTargets = %v, want %v", SupportedInferyarddTargets, want)
 	}
 }

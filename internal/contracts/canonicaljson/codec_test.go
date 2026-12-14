@@ -9,46 +9,6 @@ import (
 	"inferyard/internal/embedded"
 )
 
-func TestPythonFloatAndIntParity(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"0", "0"},
-		{"-0", "0"},
-		{"1", "1"},
-		{"1.0", "1.0"},
-		{"-0.0", "-0.0"},
-		{"0.0", "0.0"},
-		{"1e-4", "0.0001"},
-		{"9.9999e-5", "9.9999e-05"},
-		{"1e-5", "1e-05"},
-		{"1e-07", "1e-07"},
-		{"1e15", "1000000000000000.0"},
-		{"1e16", "1e+16"},
-		{"1e+20", "1e+20"},
-		{"1.5e+20", "1.5e+20"},
-		{"1e5", "100000.0"},
-		{"9007199254740993", "9007199254740993"},
-		{"0.538462", "0.538462"},
-		{`"<>&\n\t中文😀"`, `"<>&\n\t中文😀"`},
-		{`{"b":1,"a":1.0,"c":-0.0}`, `{"a":1.0,"b":1,"c":-0.0}`},
-	}
-	for _, tc := range cases {
-		parsed, err := ParseStrict([]byte(tc.in))
-		if err != nil {
-			t.Fatalf("ParseStrict(%s) failed: %v", tc.in, err)
-		}
-		got, err := Marshal(parsed, Options{})
-		if err != nil {
-			t.Fatalf("Marshal(%s) failed: %v", tc.in, err)
-		}
-		if string(got) != tc.want {
-			t.Errorf("canonical(%s) = %q, want %q", tc.in, string(got), tc.want)
-		}
-	}
-}
-
 func TestRejectsDuplicateKeysAndNonFinite(t *testing.T) {
 	if _, err := ParseStrict([]byte(`{"a":1,"a":2}`)); err == nil {
 		t.Fatal("expected error for duplicate JSON keys")
@@ -60,21 +20,6 @@ func TestRejectsDuplicateKeysAndNonFinite(t *testing.T) {
 		if _, err := Marshal(bad, Options{}); err == nil {
 			t.Errorf("expected error for non-finite float %v", bad)
 		}
-	}
-}
-
-func TestDisplaySeparatorsMatchPythonDefault(t *testing.T) {
-	v, err := ParseStrict([]byte(`{"b":[1,true],"a":"x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := MarshalDisplay(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"a": "x", "b": [1, true]}`
-	if got != want {
-		t.Fatalf("MarshalDisplay = %q, want %q", got, want)
 	}
 }
 

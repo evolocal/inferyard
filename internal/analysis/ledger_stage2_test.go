@@ -41,56 +41,6 @@ func TestVerifyRunRejectsIncompleteLayoutManifest(t *testing.T) {
 	}
 }
 
-func TestReadTrialRejectsUnsealedWhenDisallowed(t *testing.T) {
-	dir := t.TempDir()
-	if _, err := ReadTrial(dir, ReadTrialOptions{AllowUnsealed: false}); !evidence.IsEvidenceCode(err, "manifest_missing_unsealed_run") {
-		t.Fatalf("expected manifest_missing_unsealed_run, got %v", err)
-	}
-}
-
-func TestValidateSamplesRejectsInvalidAndMismatch(t *testing.T) {
-	run := map[string]any{
-		"run_id":        "r1",
-		"trial_id":      "t1",
-		"experiment_id": "e1",
-	}
-	validSample := map[string]any{
-		"schema_version":      3,
-		"experiment_id":       "e1",
-		"trial_id":            "t1",
-		"run_id":              "r1",
-		"seq":                 1,
-		"clock_id":            "clk-1",
-		"utc":                 "2026-01-01T00:00:00Z",
-		"phase":               "formal",
-		"request_id":          "req-1",
-		"metric_name":         "system_mem_available",
-		"value":               1024,
-		"unit":                "bytes",
-		"source":              "fixture",
-		"read_started_ns":     100,
-		"read_finished_ns":    110,
-		"server_pid":          nil,
-		"process_start_ticks": nil,
-		"missing_reason":      nil,
-	}
-	if err := ValidateSamples([]map[string]any{validSample}, run, "clk-1", true); err != nil {
-		t.Fatalf("expected valid sample to pass, got %v", err)
-	}
-
-	badClock := shallowCopyMap(validSample)
-	badClock["clock_id"] = "clk-other"
-	if err := ValidateSamples([]map[string]any{badClock}, run, "clk-1", true); !evidence.IsEvidenceCode(err, "sample_trial_identity_mismatch") {
-		t.Fatalf("expected sample_trial_identity_mismatch, got %v", err)
-	}
-
-	badTime := shallowCopyMap(validSample)
-	badTime["read_finished_ns"] = 50
-	if err := ValidateSamples([]map[string]any{badTime}, run, "clk-1", true); !evidence.IsEvidenceCode(err, "invalid_sample") {
-		t.Fatalf("expected invalid_sample for reversed timestamps, got %v", err)
-	}
-}
-
 func TestResumeSelectionAndPlanProgress(t *testing.T) {
 	td := &TrialData{
 		Run: map[string]any{

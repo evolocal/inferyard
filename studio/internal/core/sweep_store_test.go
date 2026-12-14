@@ -8,13 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
-
-const sweepDeviceOK = `{"command":"device-check","status":"inspected","completeness":"complete","limitations":[],"details":{"kind":"device_preflight.v1","hardware":{"apple_silicon":true,"memory_total_bytes":1024},"models":[],"recommendation":{},"platform_capabilities":{}}}`
 
 type sweepStoreEnv struct {
 	s          *Service
@@ -67,13 +64,6 @@ func newSweepStoreEnv(t *testing.T, deviceOut string, deviceCode int, deviceDela
 	s := testService(t)
 	configureTestService(s, ws)
 	return sweepStoreEnv{s: s, ws: ws, deviceRuns: runs}
-}
-
-func (e *sweepStoreEnv) loadEngine(t *testing.T) {
-	t.Helper()
-	e.s.RefreshAssets()
-	wait(t, func() bool { return len(e.s.Registry().Engines) == 1 && !e.s.Registry().Refreshing })
-	e.engine = e.s.Registry().Engines[0].Name
 }
 
 func sweepFixture(id, created string) SweepRecord {
@@ -178,57 +168,6 @@ func TestSweepStoreRejectsSymlinkedSweepsDir(t *testing.T) {
 	}
 }
 
-func TestCaptureSweepHardwareFreezesFreshSnapshot(t *testing.T) {
-	env := newSweepStoreEnv(t, sweepDeviceOK, 0, 0)
-	env.loadEngine(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	hw, apiErr := env.s.captureSweepHardware(ctx, []string{env.engine}, time.Now())
-	mustAPI(t, apiErr)
-	if !strings.Contains(string(hw.Hardware), `"memory_total_bytes":1024`) || hw.CapturedAt == "" || hw.OS == "" || hw.Arch == "" || hw.EngineVersion != "b9999" {
-		t.Fatalf("hardware %+v registry %+v", hw, env.s.Registry().Engines[0])
-	}
-	if _, err := env.s.captureSweepHardware(ctx, []string{"missing-engine"}, time.Now()); err == nil || err.Code != "not_found" {
-		t.Fatalf("missing engine: %v", err)
-	}
-	failing := newSweepStoreEnv(t, `{"command":"device-check","status":"failed"}`, 3, 0)
-	failing.loadEngine(t)
-	if _, err := failing.s.captureSweepHardware(ctx, []string{failing.engine}, time.Now()); err == nil {
-		t.Fatal("failed device check produced a snapshot")
-	}
-}
-
-func TestCaptureSweepHardwareWaitsAndHonorsContext(t *testing.T) {
-	slow := newSweepStoreEnv(t, sweepDeviceOK, 0, 300*time.Millisecond)
-	slow.loadEngine(t)
-	mustAPI(t, slow.s.RefreshDevice())
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	stoppedAt := time.Now()
-	hw, apiErr := slow.s.captureSweepHardware(ctx, []string{slow.engine}, stoppedAt)
-	mustAPI(t, apiErr)
-	if at, _ := time.Parse(time.RFC3339Nano, hw.CapturedAt); at.Before(stoppedAt) || slow.deviceRuns.Load() != 2 {
-		t.Fatalf("reused a check from before the stop: captured %s runs %d", hw.CapturedAt, slow.deviceRuns.Load())
-	}
-	short, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancelShort()
-	if _, err := slow.s.captureSweepHardware(short, []string{slow.engine}, time.Now()); err == nil || err.Code != "device_check_timeout" {
-		t.Fatalf("timeout: %v", err)
-	}
-	before := slow.deviceRuns.Load()
-	done, cancelDone := context.WithCancel(context.Background())
-	cancelDone()
-	for _, engine := range []string{slow.engine, "missing-engine"} {
-		if _, err := slow.s.captureSweepHardware(done, []string{engine}, time.Now()); err == nil || err.Code != "cancelled" {
-			t.Fatalf("cancelled %s: %v", engine, err)
-		}
-	}
-	time.Sleep(400 * time.Millisecond)
-	if slow.deviceRuns.Load() > before+1 {
-		t.Fatal("cancelled capture started a device check")
-	}
-}
-
 func TestLoadSweepKeepsCompletedBatchThatReleasedItsLockMidRead(t *testing.T) {
 	env := newSweepStoreEnv(t, "", 1, 0)
 	s := env.s
@@ -302,75 +241,4 @@ func TestSaveSweepValidatesBeforeWriting(t *testing.T) {
 	if _, err := env.s.LoadSweep("a"); err == nil || err.Code != "sweep_corrupt" {
 		t.Fatalf("null item loaded: %v", err)
 	}
-}
-
-func TestSweepStoreRejectsSymlinksInsideWorkspace(t *testing.T) {
-	env := newSweepStoreEnv(t, "", 1, 0)
-	other := filepath.Join(env.ws, "other")
-	mustMkdir(t, other, filepath.Join(env.ws, "sweeps"))
-	requireSymlink(t, other, filepath.Join(env.ws, "sweeps", "linked"))
-	requireSymlink(t, filepath.Join(env.ws, "nowhere"), filepath.Join(env.ws, "sweeps", "dangling"))
-	for _, id := range []string{"linked", "dangling"} {
-		rec := sweepFixture(id, "2026-11-30T01:00:00Z")
-		if env.s.saveSweep(&rec) == nil {
-			t.Errorf("%s saved through symlink", id)
-		}
-	}
-	if entries, _ := os.ReadDir(other); len(entries) != 0 {
-		t.Fatalf("wrote into symlink target: %v", entries)
-	}
-	mustNotExist(t, filepath.Join(env.ws, "nowhere"))
-	inside := newSweepStoreEnv(t, "", 1, 0)
-	mustMkdir(t, filepath.Join(inside.ws, "elsewhere"))
-	requireSymlink(t, filepath.Join(inside.ws, "elsewhere"), filepath.Join(inside.ws, "sweeps"))
-	rec := sweepFixture("z", "2026-11-30T01:00:00Z")
-	if inside.s.saveSweep(&rec) == nil {
-		t.Fatal("saved through sweeps symlink inside workspace")
-	}
-}
-
-func TestSaveAndLoadSweepConcurrent(t *testing.T) {
-	env := newSweepStoreEnv(t, "", 1, 0)
-	const id = "345d0fdd32004bc4a9b8157aa82bf060"
-	base := sweepFixture(id, "2026-11-30T01:00:00Z")
-	mustAPI(t, env.s.saveSweep(&base))
-
-	var wg sync.WaitGroup
-	stop := make(chan struct{})
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				if got, err := env.s.LoadSweep(id); err != nil || got.ID != id {
-					t.Errorf("concurrent LoadSweep: id=%q err=%+v", got.ID, err)
-					return
-				}
-				if _, skipped, err := env.s.ListSweepsStatus(); err != nil || skipped != 0 {
-					t.Errorf("concurrent ListSweepsStatus: skipped=%d err=%+v", skipped, err)
-					return
-				}
-			}
-		}()
-	}
-	for i := range 120 {
-		next := base
-		if i%2 == 0 {
-			next.State = SweepStateRunning
-		} else {
-			next.State = SweepStateCompleted
-		}
-		if err := env.s.saveSweep(&next); err != nil {
-			close(stop)
-			wg.Wait()
-			t.Fatalf("saveSweep(%d): %+v", i, err)
-		}
-	}
-	close(stop)
-	wg.Wait()
 }

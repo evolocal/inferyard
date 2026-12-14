@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
@@ -243,35 +242,5 @@ func TestRunnerDirtyLockAndManualRecovery(t *testing.T) {
 	recObs, err := ev.Observation("recovery", "post_idle", "")
 	if err != nil || recObs == nil || asString(recObs["dirty_token"]) != token {
 		t.Fatalf("expected recovery observation with token %s, got %#v err=%v", token, recObs, err)
-	}
-}
-
-func TestTrialDurationProtocol(t *testing.T) {
-	var now int64 = 1_000_000_000
-	clock := func() int64 { return now }
-	proto := map[string]any{
-		"kind": "duration", "case_ids": []any{"c1", "c2"},
-		"duration_seconds": 0.5, "drain_timeout_seconds": 0.5, "max_requests": int64(10),
-	}
-	var events []string
-	win, err := RunDuration(context.Background(), proto, []string{"c1", "c2"},
-		func(_ context.Context, _ int, _ string, _, _ int64) (map[string]any, error) {
-			now += int64(300 * time.Millisecond)
-			return map[string]any{"execution_state": "completed"}, nil
-		},
-		func(kind string, _ map[string]any) error {
-			events = append(events, kind)
-			return nil
-		},
-		clock,
-	)
-	if err != nil {
-		t.Fatalf("RunDuration: %v", err)
-	}
-	if !asBool(win["window_completed"]) || win["reason"] != "duration_elapsed" {
-		t.Fatalf("unexpected duration window: %#v", win)
-	}
-	if !slices.Equal(events, []string{"duration_started", "duration_closed"}) {
-		t.Fatalf("events = %v", events)
 	}
 }

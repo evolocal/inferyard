@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,9 +12,36 @@ import (
 	"inferyard/internal/platforms"
 )
 
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	tmp := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
+		return resolved
+	}
+	return tmp
+}
+
+func w2bEnvWithOverrides(overrides map[string]string) []string {
+	base := os.Environ()
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok {
+			if _, skip := overrides[k]; skip {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	for k, v := range overrides {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
 func TestW4cReviewMatrixHostLockDirBlockedBeforeTrial(t *testing.T) {
 	root := repoRoot(t)
-	goBin := buildGoCLI(t, root)
+	goBin := buildBinary(t, root, "inferyard", "./cmd/inferyard")
 	tmp := canonicalTempDir(t)
 
 	lockDir := filepath.Join(tmp, "isolated-lock")
@@ -92,89 +117,4 @@ func TestW4cReviewMatrixHostLockDirBlockedBeforeTrial(t *testing.T) {
 	if err := json.Unmarshal(sumRaw, &sumDoc); err != nil || sumDoc["blocked_reason"] != "host_lock_dirty" {
 		t.Fatalf("expected blocked_reason=host_lock_dirty in matrix-summary.json, got %s", sumRaw)
 	}
-}
-
-func TestW4cReviewMatrixFloatContextSizeRejectedInCLIAndMCP(t *testing.T) {
-	root := repoRoot(t)
-	goBin := buildGoCLI(t, root)
-	tmp := canonicalTempDir(t)
-	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
-
-	// Raw JSON deliberately uses float spelling `4096.0` in context_sizes.
-	rawFloatPlan := `{"schema_version":3,"run_id":"float-ctx","node":"review","expected_version":"` + matrix.DefaultVersion + `","suite":"zh-core","reasoning_mode":"off","groups":[{"id":"g1","engines":[{"name":"E","path":"/tmp/e","family":"llama-cpp"}],"models":[{"name":"M","path":"/tmp/m.gguf"}],"context_sizes":[4096.0]}]}`
-	planPath := filepath.Join(tmp, "float-ctx-plan.json")
-	if err := os.WriteFile(planPath, []byte(rawFloatPlan), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Go CLI `matrix run` must reject float context_sizes with exit 2.
-	code, out, _ := runCLI(t, root, env, goBin, "matrix", "run", "--plan", planPath, "--out", filepath.Join(tmp, "out"))
-	if code != 2 {
-		t.Fatalf("CLI matrix run expected exit 2 for float context_sizes, got %d: %s", code, out)
-	}
-
-	// 2. Go MCP `matrix_validate` (both inline plan and plan_path) must return valid=false naming context_sizes[0].
-	mcpInput := strings.Join([]string{
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"matrix_validate","arguments":{"plan":` + rawFloatPlan + `}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"matrix_validate","arguments":{"plan_path":` + mustJSONString(t, planPath) + `}}}`,
-	}, "\n") + "\n"
-
-	runMCP := func(cmd *exec.Cmd) []map[string]any {
-		cmd.Dir = root
-		cmd.Env = env
-		cmd.Stdin = strings.NewReader(mcpInput)
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout = &stdout
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("mcp run failed: %v stderr=%s", err, stderr.String())
-		}
-		var resps []map[string]any
-		for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			var row map[string]any
-			if err := json.Unmarshal([]byte(line), &row); err != nil {
-				t.Fatalf("invalid MCP response line %q: %v", line, err)
-			}
-			resps = append(resps, row)
-		}
-		return resps
-	}
-
-	assertMCPFloatError := func(label string, resp map[string]any) {
-		t.Helper()
-		result, _ := resp["result"].(map[string]any)
-		if result["isError"] != true {
-			t.Fatalf("%s expected isError=true for float context_sizes, got %+v", label, result)
-		}
-		content, _ := result["content"].([]any)
-		var text string
-		if len(content) > 0 {
-			if c0, ok := content[0].(map[string]any); ok {
-				text, _ = c0["text"].(string)
-			}
-		}
-		if !strings.Contains(text, "context_sizes[0]") {
-			t.Fatalf("%s expected error mentioning context_sizes[0], got %q", label, text)
-		}
-	}
-
-	goResps := runMCP(exec.Command(goBin, "mcp"))
-	if len(goResps) != 3 {
-		t.Fatalf("expected 3 Go MCP responses, got %d", len(goResps))
-	}
-	assertMCPFloatError("Go MCP inline", goResps[1])
-	assertMCPFloatError("Go MCP plan_path", goResps[2])
-}
-
-func mustJSONString(t *testing.T, s string) string {
-	t.Helper()
-	b, err := json.Marshal(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
 }

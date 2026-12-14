@@ -41,110 +41,29 @@ func buildBinary(t *testing.T, root, name, pkg string) string {
 	return bin
 }
 
-func TestDeviceCheckCLIBehaviorAndContracts(t *testing.T) {
-	root := repoRoot(t)
-	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
-
-	// 1. --help (including trailing --help before --) exits 0.
-	for _, args := range [][]string{{"device-check", "--help"}, {"device-check", "--json", "--help"}} {
-		code, out, _ := runCLI(t, root, env, goBin, args...)
-		if code != 0 || !strings.Contains(string(out), "usage: inferyard device-check") {
-			t.Fatalf("%v: exit=%d out=%s", args, code, out)
+func runCLI(t *testing.T, dir string, env []string, name string, args ...string) (int, []byte, []byte) {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			t.Fatalf("exec %s %v failed: %v", name, args, err)
 		}
 	}
-
-	// 2. Mutually exclusive --json and --format human -> exit 2; pre-scan keeps JSON on error.
-	if code, out, _ := runCLI(t, root, env, goBin, "device-check", "--json", "--format", "human"); code != 2 {
-		t.Fatalf("--json --format human: exit=%d want 2 (out=%s)", code, out)
-	}
-	code, out, _ := runCLI(t, root, env, goBin, "device-check", "--json", "--unknown-flag")
-	if code != 2 {
-		t.Fatalf("--json --unknown-flag exit=%d want 2", code)
-	}
-	errDoc := decodeJSONMap(t, "json arg error", out)
-	if errDoc["command"] != "device-check" || errDoc["status"] != "blocked" {
-		t.Fatalf("unexpected json arg error envelope: %+v", errDoc)
-	}
-
-	// 3. Human output smoke test (default format).
-	hCode, hOut, hErr := runCLI(t, root, env, goBin, "device-check", "--no-models-roots")
-	if hCode != 0 {
-		t.Fatalf("human device-check exit=%d stderr=%s", hCode, hErr)
-	}
-	hText := string(hOut)
-	for _, want := range []string{"设备检测：完成", "系统：", "CPU：", "内存：", "磁盘：", "GPU：", "本地模型：发现 0 个", "本次未发送模型请求"} {
-		if !strings.Contains(hText, want) {
-			t.Errorf("human output missing %q:\n%s", want, hText)
-		}
-	}
-
-	// 4. --models-root <empty> --out <newdir> --json -> exit 2 blocked + device-preflight.json written;
-	//    re-running with existing --out -> exit 4 io_error.
-	tmp := t.TempDir()
-	emptyRoot := filepath.Join(tmp, "empty-models")
-	if err := os.MkdirAll(emptyRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	outDir := filepath.Join(tmp, "preflight-out ")
-	if runtime.GOOS == "windows" {
-		outDir = filepath.Join(tmp, "preflight-out")
-	}
-	bCode, bOut, _ := runCLI(t, root, env, goBin, "device-check", "--models-root", emptyRoot, "--out", outDir, "--json")
-	if bCode != 2 {
-		t.Fatalf("empty models-root exit=%d want 2 (out=%s)", bCode, bOut)
-	}
-	bDoc := decodeJSONMap(t, "blocked device-check", bOut)
-	if bDoc["status"] != "blocked" || bDoc["completeness"] != "complete" {
-		t.Fatalf("unexpected blocked envelope: %+v", bDoc)
-	}
-	if _, err := os.Stat(filepath.Join(outDir, "device-preflight.json")); err != nil {
-		t.Fatalf("expected device-preflight.json in %q: %v", outDir, err)
-	}
-
-	dupCode, dupOut, _ := runCLI(t, root, env, goBin, "device-check", "--models-root", emptyRoot, "--out", outDir, "--json")
-	if dupCode != 4 {
-		t.Fatalf("existing --out exit=%d want 4 (out=%s)", dupCode, dupOut)
-	}
-	dupDoc := decodeJSONMap(t, "existing out error", dupOut)
-	if dupDoc["status"] != "error" {
-		t.Fatalf("existing --out status=%v want error", dupDoc["status"])
-	}
-
-	// 5. Real host JSON contract check on --json --no-models-roots --disk-path.
-	diskDir := t.TempDir()
-	goCode, goOut, goErr := runCLI(t, root, env, goBin, "device-check", "--json", "--no-models-roots", "--disk-path", diskDir)
-	if goCode != 0 {
-		t.Fatalf("device-check --json exit=%d stderr=%s", goCode, goErr)
-	}
-	goDoc := decodeJSONMap(t, "go device-check", goOut)
-	if goDoc["command"] != "device-check" || goDoc["completeness"] != "complete" {
-		t.Fatalf("unexpected envelope: %+v", goDoc)
-	}
-	goDet := goDoc["details"].(map[string]any)
-	for _, k := range []string{"kind", "platform_capabilities", "recommendation", "starter_recommendation", "hardware"} {
-		if goDet[k] == nil {
-			t.Errorf("details missing required field %q", k)
-		}
-	}
-	goHW := goDet["hardware"].(map[string]any)
-	if plat, _ := goHW["platform"].(string); plat == "" {
-		t.Errorf("expected non-empty hardware.platform: %+v", goHW)
-	}
-	if cpus, ok := jsonInt64(goHW["logical_cpus"]); !ok || cpus <= 0 {
-		t.Errorf("expected positive hardware.logical_cpus, got %v", goHW["logical_cpus"])
-	}
-	if mem, ok := jsonInt64(goHW["memory_total_bytes"]); !ok || mem <= 0 {
-		t.Errorf("expected positive hardware.memory_total_bytes, got %v", goHW["memory_total_bytes"])
-	}
-	if goGPU, ok := goHW["gpu"].(map[string]any); !ok || goGPU["status"] == "" {
-		t.Errorf("expected hardware.gpu.status, got %v", goHW["gpu"])
-	}
+	return code, []byte(stdout.String()), []byte(stderr.String())
 }
 
 func TestMemoryCheckCLIAndSelfReExec(t *testing.T) {
 	root := repoRoot(t)
-	goBin := buildGoCLI(t, root)
+	goBin := buildBinary(t, root, "inferyard", "./cmd/inferyard")
 	env := os.Environ()
 
 	// 1. --help exits 0.

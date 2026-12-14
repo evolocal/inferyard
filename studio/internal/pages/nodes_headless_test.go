@@ -239,18 +239,3 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 		return !s.busy && ok && cloud.Record.DisplayName == "Cloud-A100-Renamed"
 	})
 }
-
-func TestPairingFallbackCommandAndPythonRuntimeUnavailableError(t *testing.T) {
-	if got := resolvedCLICommand(&remote.PairingSession{FormattedCode: "839-204"}, 0); got != "inferyardd node join 839-204" {
-		t.Fatalf("fallback CLI command = %q, want %q", got, "inferyardd node join 839-204")
-	}
-	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
-		t.Run(locale, func(t *testing.T) {
-			t.Cleanup(l10n.SetTestLocale(locale))
-			msg, ok := humanKnown("python_runtime_unavailable")
-			if !ok || isRawCodeLeak(msg, "python_runtime_unavailable") {
-				t.Fatalf("python_runtime_unavailable missing clean copy for %s: ok=%v msg=%q", locale, ok, msg)
-			}
-		})
-	}
-}

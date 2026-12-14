@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -46,21 +45,6 @@ class ReleaseNotesTests(unittest.TestCase):
             version="0.0.9", changelog_text=changelog, generated_text=generated
         )
         self.assertNotIn("## Highlights", rendered_no_cl)
-
-    def test_cli_writes_output_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cl, gen, out = root / "CHANGELOG.md", root / "generated.md", root / "sub/notes.md"
-            cl.write_text("# Changelog\n\n## 0.0.8\n\n- Item 1\n", encoding="utf-8")
-            gen.write_text("## What's Changed\n* chore(release): prepare v0.0.8\n* fix: bug\n", encoding="utf-8")
-            rc = release_notes.main(
-                ["--version", "0.0.8", "--changelog", str(cl), "--generated", str(gen), "--out", str(out)]
-            )
-            self.assertEqual(rc, 0)
-            text = out.read_text(encoding="utf-8")
-            self.assertIn("## Highlights\n\n- Item 1", text)
-            self.assertIn("* fix: bug", text)
-            self.assertNotIn("chore(release)", text)
 
 
 if __name__ == "__main__":

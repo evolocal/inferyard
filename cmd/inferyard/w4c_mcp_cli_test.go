@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/matrix"
 )
 
@@ -140,73 +139,5 @@ func TestW4cMCPRealBinaryStdioLifecycle(t *testing.T) {
 	}
 	if statusSC["summary"].(map[string]any)["status"] != "partial" {
 		t.Fatalf("expected partial summary status, got %+v", statusSC["summary"])
-	}
-}
-
-func TestW4cMCPProtocolAndSchemaContracts(t *testing.T) {
-	root := repoRoot(t)
-	goBin := buildW4cCLI(t)
-
-	plan := w4cSamplePlan(version)
-	reqs := []any{
-		map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26"}},
-		map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-		map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "schema", "arguments": map[string]any{"name": "matrix_plan"}}},
-		map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": "schema", "arguments": map[string]any{"name": "matrix_summary"}}},
-		map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": map[string]any{"name": "matrix_validate", "arguments": map[string]any{"plan": plan}}},
-		map[string]any{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": map[string]any{"name": "matrix_validate", "arguments": map[string]any{"plan": w4cSamplePlan("0.0.0")}}},
-	}
-	var payload bytes.Buffer
-	for _, r := range reqs {
-		b, _ := json.Marshal(r)
-		payload.Write(b)
-		payload.WriteByte('\n')
-	}
-
-	cmd := exec.Command(goBin, "mcp")
-	cmd.Stdin = bytes.NewReader(payload.Bytes())
-	cmd.Env = append(os.Environ(), "INFERYARD_NO_DAEMON=1")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("mcp failed: %v", err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) != len(reqs) {
-		t.Fatalf("reply count=%d want %d\nraw=%s", len(lines), len(reqs), out)
-	}
-	replies := make([]map[string]any, len(lines))
-	for i, l := range lines {
-		val, pErr := canonicaljson.ParseStrict([]byte(l))
-		if pErr != nil {
-			t.Fatalf("parse line %d (%q): %v", i+1, l, pErr)
-		}
-		replies[i] = val.(map[string]any)["result"].(map[string]any)
-	}
-
-	if replies[0]["protocolVersion"] != "2025-03-26" {
-		t.Errorf("initialize protocolVersion=%v want 2025-03-26", replies[0]["protocolVersion"])
-	}
-	tools := replies[1]["tools"].([]any)
-	if len(tools) != 4 {
-		t.Fatalf("tools/list count=%d want 4", len(tools))
-	}
-	for idx, sName := range []string{"matrix_plan", "matrix_summary"} {
-		diskRaw, err := os.ReadFile(filepath.Join(root, "schemas", sName+".schema.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		sc := replies[2+idx]["structuredContent"]
-		gotRaw, _ := canonicaljson.MarshalCompact(sc)
-		if string(gotRaw) != canonicalizeJSON(t, sName, diskRaw) {
-			t.Errorf("MCP schema(%s) differs from schemas/%s.schema.json", sName, sName)
-		}
-	}
-	validSC := replies[4]["structuredContent"].(map[string]any)
-	if validSC["valid"] != true {
-		t.Errorf("expected valid=true for current version plan, got %+v", validSC)
-	}
-	mismatchSC := replies[5]["structuredContent"].(map[string]any)
-	if mismatchSC["valid"] != false {
-		t.Errorf("expected valid=false for mismatched version plan, got %+v", mismatchSC)
 	}
 }

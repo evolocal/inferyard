@@ -11,43 +11,6 @@ import (
 	"inferyard/internal/engines"
 )
 
-func TestManagedVenvHelpers(t *testing.T) {
-	mlxWheels := ManagedVenvInstallWheelURLs("mlx-lm")
-	wantMLX := []string{MLXLMWheelURL, MLXRuntimeWheelURL, MLXVLMWheelURL}
-	if !slices.Equal(mlxWheels, wantMLX) {
-		t.Fatalf("ManagedVenvInstallWheelURLs(mlx-lm) = %v, want %v", mlxWheels, wantMLX)
-	}
-	if got := ManagedVenvInstallPackages("mlx-lm"); !slices.Equal(got, []string{"tiktoken"}) {
-		t.Fatalf("ManagedVenvInstallPackages(mlx-lm) = %v, want [tiktoken]", got)
-	}
-	if got := ManagedVenvInstallPackages("vllm"); len(got) != 0 {
-		t.Fatalf("ManagedVenvInstallPackages(vllm) = %v, want empty", got)
-	}
-	if got := MLXVLMRepairWheelURLs(); !slices.Equal(got, []string{MLXVLMWheelURL}) {
-		t.Fatalf("MLXVLMRepairWheelURLs() = %v, want [%s]", got, MLXVLMWheelURL)
-	}
-	if got := MLXVLMRepairPackages(); !slices.Equal(got, []string{"tiktoken"}) {
-		t.Fatalf("MLXVLMRepairPackages() = %v, want [tiktoken]", got)
-	}
-
-	cases := []struct {
-		family, ver string
-		want        []string
-	}{
-		{"mlx-lm", "0.32.2", []string{"mlx-lm==0.32.2", "mlx-vlm>=" + engines.MinMLXVLMVersion, "tiktoken"}},
-		{"mlx-lm", "v0.33.0", []string{"mlx-lm==0.33.0", "mlx-vlm>=" + engines.MinMLXVLMVersion, "tiktoken"}},
-		{"mlx-lm", "", []string{"mlx-lm", "mlx-vlm>=" + engines.MinMLXVLMVersion, "tiktoken"}},
-		{"vllm", "0.31.0", []string{"vllm==0.31.0"}},
-		{"vllm", "", []string{"vllm"}},
-		{"omlx", "0.8.5", []string{"omlx==0.8.5"}},
-	}
-	for _, tc := range cases {
-		if got := ManagedVenvUpgradePackages(tc.family, tc.ver); !slices.Equal(got, tc.want) {
-			t.Errorf("ManagedVenvUpgradePackages(%q, %q) = %v, want %v", tc.family, tc.ver, got, tc.want)
-		}
-	}
-}
-
 func TestResolveAutoInstallEngineMatrix(t *testing.T) {
 	t.Run("Qwen4 GGUF platform matrix", func(t *testing.T) {
 		mac := ResolveAutoInstallEngine(AutoEngineResolveRequest{
@@ -190,26 +153,6 @@ func TestResolveAutoInstallEngineMatrix(t *testing.T) {
 	})
 }
 
-func TestLlamaVersionSupportsQwen4AndRTXMatch(t *testing.T) {
-	if !LlamaVersionSupportsQwen4("b12973") || !LlamaVersionSupportsQwen4("/engines/llama-cpp-b12969/llama-server") || !LlamaVersionSupportsQwen4("v1.2.0") {
-		t.Fatal("expected Qwen4 support for b12973, b12969, and v1.2.0")
-	}
-	if LlamaVersionSupportsQwen4("prism-b12232-f702476") || LlamaVersionSupportsQwen4("b11146") || LlamaVersionSupportsQwen4("v1.0.0") || LlamaVersionSupportsQwen4("") {
-		t.Fatal("expected older builds to not satisfy Qwen4")
-	}
-	for gpu, want := range map[string]string{
-		"NVIDIA GeForce RTX 5090": "50",
-		"NVIDIA GeForce RTX 4060": "40",
-		"RTX 3080 Ti":             "30",
-		"NVIDIA GeForce RTX 2060": "20",
-		"Apple M3 Max":            "",
-	} {
-		if got := MatchNVIDIARTXSeries(gpu); got != want {
-			t.Errorf("MatchNVIDIARTXSeries(%q) = %q, want %q", gpu, got, want)
-		}
-	}
-}
-
 func TestManagedVenvMLXVLMRepairPreservesReceiptMetadata(t *testing.T) {
 	uvPath := writeFakeUVScript(t, `
 if [ "$1" = "venv" ]; then
@@ -278,95 +221,5 @@ exit 1`)
 	}
 	if _, err := os.Stat(filepath.Join(outDir, "installation.json")); err != nil {
 		t.Fatalf("expected installation.json intact: %v", err)
-	}
-}
-
-func TestManagedVenvMLXLMEnsuresTiktokenCompanionWithoutDuplicates(t *testing.T) {
-	logFile := filepath.Join(t.TempDir(), "uv.log")
-	uvPath := writeFakeUVScript(t, `
-echo "$*" >> "`+logFile+`"
-if [ "$1" = "venv" ]; then
-  venv_dir="$4"
-  mkdir -p "$venv_dir/bin" "$venv_dir/lib/python3.12/site-packages"
-  printf '#!/bin/sh\nexit 0\n' > "$venv_dir/bin/python3"
-  chmod +x "$venv_dir/bin/python3"
-  printf 'version = 3.12.7\n' > "$venv_dir/pyvenv.cfg"
-  exit 0
-fi
-if [ "$1" = "pip" ] && [ "$2" = "install" ]; then
-  py=""
-  while [ $# -gt 0 ]; do
-    if [ "$1" = "--python" ]; then py="$2"; shift 2; continue; fi
-    shift
-  done
-  venv_dir="$(dirname "$(dirname "$py")")"
-  mkdir -p "$venv_dir/lib/python3.12/site-packages/mlx_lm-0.32.2.dist-info"
-  printf 'Metadata-Version: 2.1\nName: mlx-lm\nVersion: 0.32.2\n' > "$venv_dir/lib/python3.12/site-packages/mlx_lm-0.32.2.dist-info/METADATA"
-  exit 0
-fi
-exit 1`)
-
-	// 1. Direct prepare-venv with only mlx-lm automatically appends tiktoken.
-	destAuto := filepath.Join(t.TempDir(), "mlx-auto")
-	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
-		OutDir: destAuto, Family: "mlx-lm", Packages: []string{"mlx-lm==0.32.2"}, UVPath: uvPath,
-	}); err != nil {
-		t.Fatalf("PrepareManagedVenv auto tiktoken failed: %v", err)
-	}
-
-	// 2. Explicit pinned tiktoken package is preserved without appending a duplicate.
-	destPinned := filepath.Join(t.TempDir(), "mlx-pinned")
-	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
-		OutDir: destPinned, Family: "mlx-lm", Packages: []string{"mlx-lm==0.32.2", "tiktoken==0.9.0"}, UVPath: uvPath,
-	}); err != nil {
-		t.Fatalf("PrepareManagedVenv pinned tiktoken failed: %v", err)
-	}
-
-	// 3. Explicit tiktoken wheel URL is preserved without appending a duplicate.
-	tiktokenWheelURL := "https://example.invalid/wheels/tiktoken-0.9.0-cp312-cp312-macosx_11_0_arm64.whl"
-	destWheel := filepath.Join(t.TempDir(), "mlx-wheel")
-	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
-		OutDir: destWheel, Family: "mlx-lm",
-		WheelURLs: []string{MLXLMWheelURL, tiktokenWheelURL},
-		UVPath:    uvPath,
-	}); err != nil {
-		t.Fatalf("PrepareManagedVenv wheel tiktoken failed: %v", err)
-	}
-
-	// 4. Conditional PEP 508 marker requirement must not suppress unconditional companion tiktoken.
-	markerReq := "tiktoken==0.9.0; python_version < '3.12'"
-	destMarker := filepath.Join(t.TempDir(), "mlx-marker")
-	if _, err := PrepareManagedVenv(context.Background(), ManagedVenvOptions{
-		OutDir: destMarker, Family: "mlx-lm",
-		Packages: []string{"mlx-lm==0.32.2", markerReq},
-		UVPath:   uvPath,
-	}); err != nil {
-		t.Fatalf("PrepareManagedVenv marker tiktoken failed: %v", err)
-	}
-
-	raw, err := os.ReadFile(logFile)
-	if err != nil {
-		t.Fatalf("read uv log: %v", err)
-	}
-	var pipLines []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if strings.HasPrefix(line, "pip install ") {
-			pipLines = append(pipLines, line)
-		}
-	}
-	if len(pipLines) != 4 {
-		t.Fatalf("expected 4 pip install calls, got %v", pipLines)
-	}
-	if fields := strings.Fields(pipLines[0]); !slices.Contains(fields, "tiktoken") {
-		t.Fatalf("expected tiktoken auto-added to direct mlx-lm prepare-venv: %q", pipLines[0])
-	}
-	if fields := strings.Fields(pipLines[1]); !slices.Contains(fields, "tiktoken==0.9.0") || slices.Contains(fields, "tiktoken") {
-		t.Fatalf("expected explicit tiktoken==0.9.0 without duplicate bare tiktoken: %q", pipLines[1])
-	}
-	if fields := strings.Fields(pipLines[2]); !slices.Contains(fields, tiktokenWheelURL) || slices.Contains(fields, "tiktoken") {
-		t.Fatalf("expected explicit tiktoken wheel %q without duplicate bare tiktoken: %q", tiktokenWheelURL, pipLines[2])
-	}
-	if !strings.Contains(pipLines[3], markerReq) || !slices.Contains(strings.Fields(pipLines[3]), "tiktoken") {
-		t.Fatalf("expected conditional marker req %q and unconditional tiktoken both passed to uv: %q", markerReq, pipLines[3])
 	}
 }

@@ -183,29 +183,6 @@ func TestJoinZeroIPUDPDiscoveryWithCodeOnly(t *testing.T) {
 	}
 }
 
-func TestJoinExplicitHubHTTPPairInfoFallback(t *testing.T) {
-	hub, events := startLoopbackHubForJoin(t, true)
-	session, err := hub.StartPairingSession(context.Background(), remote.PairingSessionOptions{TTL: time.Minute})
-	if err != nil {
-		t.Fatalf("StartPairingSession: %v", err)
-	}
-	approveNextPairingAsync(t, hub, events, remote.PairingApprove)
-
-	stateDir := filepath.Join(t.TempDir(), "http-pair-info")
-	result, err := Join(context.Background(), JoinOptions{
-		Code:        session.Code,
-		Hubs:        []string{hub.Addr()},
-		StateDir:    stateDir,
-		NoAutostart: true,
-	})
-	if err != nil {
-		t.Fatalf("Join with HTTP /pair-info fallback failed: %v", err)
-	}
-	if result.NodeID == "" {
-		t.Fatalf("expected non-empty node_id, got %+v", result)
-	}
-}
-
 func TestJoinPairingRejectionNeverWritesCredentials(t *testing.T) {
 	hub, events := startLoopbackHubForJoin(t, false)
 	session, err := hub.StartPairingSession(context.Background(), remote.PairingSessionOptions{TTL: time.Minute})

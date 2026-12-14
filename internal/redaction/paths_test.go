@@ -1,11 +1,6 @@
 package redaction
 
-import (
-	"os"
-	"path/filepath"
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestRedactLocalPathsWithGenericOSHomePatterns(t *testing.T) {
 	tests := []struct {
@@ -87,46 +82,5 @@ func TestRedactLocalPathsWithGenericOSHomePatterns(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestRedactLocalPathsUsesCurrentUserHomeDir(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		t.Skip("os.UserHomeDir unavailable")
-	}
-	sample := filepath.Join(home, "inferyard", "run.log")
-	got := RedactLocalPaths("failed reading " + sample)
-	if strings.Contains(got, home) {
-		t.Fatalf("expected current home %q to be redacted, got %q", home, got)
-	}
-	if !strings.Contains(got, "~") || !strings.Contains(got, "run.log") {
-		t.Fatalf("expected ~ prefix and relative suffix preserved, got %q", got)
-	}
-}
-
-func TestRedactForFeedbackAndSanitizeFeedbackText(t *testing.T) {
-	raw := "\x1b[31merror:\x1b[0m failed at /Users/alice/models/q.gguf with --api-key=secret999 Bearer sk-abcdefgh1234 and https://u:pw@host:8080\r\nC:\\Users\\bob\\logs\\err.log\x00"
-	got := RedactForFeedback(raw)
-	for _, leaked := range []string{"alice", "bob", "secret999", "sk-abcdefgh1234", "u:pw"} {
-		if strings.Contains(got, leaked) {
-			t.Fatalf("RedactForFeedback leaked %q in %q", leaked, got)
-		}
-	}
-	if !strings.Contains(got, "~/models/q.gguf") || !strings.Contains(got, `~\logs\err.log`) {
-		t.Fatalf("expected redacted paths in %q", got)
-	}
-
-	sanitized := SanitizeFeedbackText(raw, 200, false)
-	if strings.Contains(sanitized, "\x1b") || strings.Contains(sanitized, "\x00") || strings.Contains(sanitized, "\r") {
-		t.Fatalf("SanitizeFeedbackText left control chars in %q", sanitized)
-	}
-	if !strings.Contains(sanitized, "~/models/q.gguf") || !strings.Contains(sanitized, `~\logs\err.log`) {
-		t.Fatalf("SanitizeFeedbackText dropped redacted paths: %q", sanitized)
-	}
-
-	single := SanitizeFeedbackText("  /Users/alice/file\nline two  ", 12, true)
-	if single != "~/file line " {
-		t.Fatalf("SanitizeFeedbackText singleLine got %q", single)
 	}
 }

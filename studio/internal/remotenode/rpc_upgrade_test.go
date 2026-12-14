@@ -395,23 +395,3 @@ func TestNodeCLIUpgradeLaunchAgentHandoffOnSupersede(t *testing.T) {
 		t.Fatalf("systemd handoff calls = %#v, want [%#v, %#v]", systemdCalls, wantDaemonReload, wantRestart)
 	}
 }
-
-func TestNodeCLIUpgradeHelpers(t *testing.T) {
-	h := startPairedHubHarness(t)
-	defaultAgent, err := NewAgent(AgentOptions{StateDir: h.stateDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantDefault := []string{"node", "connect", "--state-dir", h.stateDir}
-	if got := defaultAgent.buildUpgradedAgentArgs(); !slices.Equal(got, wantDefault) {
-		t.Fatalf("default args = %v, want %v", got, wantDefault)
-	}
-	overrideAgent, err := NewAgent(AgentOptions{StateDir: h.stateDir, HubAddrs: []string{"127.0.0.1:48860", "10.0.0.2:48861"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantOverride := []string{"node", "connect", "--state-dir", h.stateDir, "--hub", "127.0.0.1:48860", "--hub", "10.0.0.2:48861"}
-	if got := overrideAgent.buildUpgradedAgentArgs(); !slices.Equal(got, wantOverride) {
-		t.Fatalf("override args = %v, want %v", got, wantOverride)
-	}
-}

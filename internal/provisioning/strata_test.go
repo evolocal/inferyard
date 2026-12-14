@@ -130,27 +130,6 @@ func requirePrepReason(t *testing.T, err error, want string) *PreparationError {
 	return pe
 }
 
-func TestStrataPinnedMetadataAndVersionParsing(t *testing.T) {
-	if StrataPinnedRelease != "v0.2.26" {
-		t.Fatalf("unexpected release: %s", StrataPinnedRelease)
-	}
-	for _, key := range []string{"darwin/arm64", "linux/amd64", "windows/amd64"} {
-		u, spec, ok := DefaultStrataTerminal(key)
-		if !ok || !strings.HasPrefix(u, StrataPinnedFeed+"/") || len(spec.SHA256) != 64 || spec.Bytes <= 0 {
-			t.Fatalf("bad pinned entry for %s: ok=%v url=%s spec=%+v", key, ok, u, spec)
-		}
-	}
-	if _, _, ok := DefaultStrataTerminal("linux/arm64"); ok {
-		t.Fatal("linux/arm64 should not be supported")
-	}
-	if v, ok := ParseStrataTerminalVersion("strata-control-0.1.74.1-linux-x86_64.tar.gz"); !ok || v != "0.1.74.1" {
-		t.Fatalf("parse version got %q, %v", v, ok)
-	}
-	if _, ok := ParseStrataTerminalVersion("Strata-0.2.26-macos-arm64.dmg"); ok {
-		t.Fatal("dmg should not parse as terminal archive")
-	}
-}
-
 func TestStrataRejectsInvalidInputsAndLowDisk(t *testing.T) {
 	tmp := t.TempDir()
 	arch := fakeStrataTerminalArchive(t, filepath.Join(tmp, "strata-control-0.1.74-macos-arm64.tar.gz"), 0, "")

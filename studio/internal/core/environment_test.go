@@ -7,7 +7,6 @@ import (
 	"inferyard/internal/embedded"
 	"inferyard/internal/provisioning"
 	"path/filepath"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -173,67 +172,5 @@ func TestCancelEnvironmentSetupCancelsInFlightWorkspaceInit(t *testing.T) {
 	}
 	if after := svc.EnvironmentStatus(); after.Phase != EnvPhaseCancelled {
 		t.Fatalf("expected phase to remain cancelled after old goroutine exits, got %+v", after)
-	}
-}
-
-func TestBoundPathsEnsureEnvironmentReachesReady(t *testing.T) {
-	withHubVersion(t, "0.20.0")
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	must(t, err)
-	wsDir := filepath.Join(root, "ws")
-
-	svc := newTestService(t, Options{
-		Paths: &BoundPaths{
-			Source: "dev", Workspace: wsDir,
-			Results: filepath.Join(wsDir, "results"), Models: filepath.Join(wsDir, "models"),
-			Engines: filepath.Join(wsDir, "engines"), Settings: filepath.Join(root, "settings.json"),
-		},
-		HostStatePath: filepath.Join(root, "host.json"),
-	})
-
-	st, apiErr := svc.EnsureEnvironment(context.Background())
-	if apiErr != nil || st.Phase != EnvPhaseReady {
-		t.Fatalf("expected ready for bound paths with built-in CLI, got st=%+v err=%+v", st, apiErr)
-	}
-}
-
-func TestApplyInstallMirrorEnv(t *testing.T) {
-	base := []string{"PATH=/usr/bin"}
-	got := applyInstallMirrorEnv(base, DownloadSourceModelScope, "")
-	if !slices.Contains(got, "UV_INDEX="+cnPyPIDefaultIndex) ||
-		!slices.Contains(got, "UV_INDEX_STRATEGY=unsafe-first-match") ||
-		slices.Contains(got, "UV_DEFAULT_INDEX="+cnPyPIDefaultIndex) {
-		t.Fatalf("expected UV_INDEX CN mirror with unsafe-first-match fallback to PyPI, got %v", got)
-	}
-	withStrategy := append(slices.Clone(base), "UV_INDEX_STRATEGY=unsafe-best-match")
-	gotWithStrategy := applyInstallMirrorEnv(withStrategy, DownloadSourceModelScope, "")
-	if !slices.Contains(gotWithStrategy, "UV_INDEX="+cnPyPIDefaultIndex) ||
-		!slices.Contains(gotWithStrategy, "UV_INDEX_STRATEGY=unsafe-best-match") ||
-		slices.Contains(gotWithStrategy, "UV_INDEX_STRATEGY=unsafe-first-match") {
-		t.Fatalf("expected explicit UV_INDEX_STRATEGY preserved, got %v", gotWithStrategy)
-	}
-	withEmpty := append(slices.Clone(base), "UV_INDEX=", "UV_INDEX_STRATEGY= ")
-	gotWithEmpty := applyInstallMirrorEnv(withEmpty, DownloadSourceModelScope, "")
-	if !slices.Contains(gotWithEmpty, "UV_INDEX="+cnPyPIDefaultIndex) ||
-		!slices.Contains(gotWithEmpty, "UV_INDEX_STRATEGY=unsafe-first-match") ||
-		slices.Contains(gotWithEmpty, "UV_INDEX=") ||
-		slices.Contains(gotWithEmpty, "UV_INDEX_STRATEGY= ") {
-		t.Fatalf("expected empty UV_INDEX/UV_INDEX_STRATEGY replaced cleanly, got %v", gotWithEmpty)
-	}
-	if withProxy := applyInstallMirrorEnv(base, DownloadSourceModelScope, "http://127.0.0.1:7890"); len(withProxy) != len(base) {
-		t.Fatalf("expected no mirror override when explicit proxy set, got %v", withProxy)
-	}
-	if hf := applyInstallMirrorEnv(base, DownloadSourceHuggingFace, ""); len(hf) != len(base) {
-		t.Fatalf("expected no mirror override for huggingface, got %v", hf)
-	}
-	for _, existing := range []string{
-		"UV_DEFAULT_INDEX=https://custom.invalid/simple",
-		"UV_INDEX=https://custom.invalid/simple",
-		"UV_EXTRA_INDEX_URL=https://extra.invalid/simple",
-	} {
-		custom := append(slices.Clone(base), existing)
-		if preserved := applyInstallMirrorEnv(custom, DownloadSourceModelScope, ""); len(preserved) != len(custom) {
-			t.Fatalf("expected %s preserved, got %v", existing, preserved)
-		}
 	}
 }

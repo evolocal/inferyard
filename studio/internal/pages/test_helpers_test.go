@@ -3,14 +3,12 @@ package pages
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
@@ -45,6 +43,11 @@ func renderThemed(view func(*ui.Context), width, height int) *ui.Tester {
 }
 
 func settleMotion(tt *ui.Tester) { tt.Advance(time.Second) }
+
+func settleFrames(tt *ui.Tester) {
+	settleMotion(tt)
+	tt.Frame()
+}
 
 func click(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
@@ -106,13 +109,6 @@ func remoteFormTestState(page string, online bool) *viewState {
 	return s
 }
 
-func twoNodeSnapshots(localName, remoteID, remoteName string, remoteOnline bool) []core.NodeSnapshot {
-	return []core.NodeSnapshot{
-		{Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: localName}, Online: true},
-		{Record: core.NodeRecord{NodeID: remoteID, DisplayName: remoteName}, Online: remoteOnline},
-	}
-}
-
 func writeTestFile(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -153,15 +149,6 @@ func setTestCoreVersion(t *testing.T, v string) {
 	prev := core.Version
 	core.Version = v
 	t.Cleanup(func() { core.Version = prev })
-}
-
-func setTestFontSize(t *testing.T, size string) {
-	t.Helper()
-	prev := activeFontSize()
-	if size != "" {
-		setActiveFontSize(size)
-	}
-	t.Cleanup(func() { setActiveFontSize(prev) })
 }
 
 func withWindowUpdates(s *viewState, cap int) func(t *testing.T, count int) {
@@ -255,13 +242,6 @@ func requireNoTexts(t *testing.T, tt *ui.Tester, unwanted ...string) {
 	}
 }
 
-func assertRectAlignedX(t *testing.T, label string, a, b ui.Rect) {
-	t.Helper()
-	if a.X != b.X || a.W != b.W {
-		t.Fatalf("%s misaligned: a=%+v b=%+v", label, a, b)
-	}
-}
-
 func countText(tt *ui.Tester, target string) int {
 	n := 0
 	for _, txt := range tt.Texts() {
@@ -270,111 +250,6 @@ func countText(tt *ui.Tester, target string) int {
 		}
 	}
 	return n
-}
-
-func almostEq(a, b, tol float32) bool {
-	return float32(math.Abs(float64(a-b))) <= tol
-}
-
-func renderContentWithHeader(s *viewState, width, height int, headerHeight *float32) *ui.Tester {
-	return testUI(func(c *ui.Context) {
-		c.SetTheme(studioTheme(c))
-		*headerHeight = sidebar.HeaderHeight(c)
-		ui.Box(c).Fill().Children(func() {
-			s.contentView(c)
-			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(6, 16, 6, 16).Children(func() {
-				s.shellContentTitle(c, nil)
-			})
-		})
-	}, width, height)
-}
-
-func sweepLauncherBaseState() *viewState {
-	s := readyState("benchmarks")
-	s.engine, s.model = "llama.cpp", "tiny.gguf"
-	s.speed = &speedWorkspace{sweep: true}
-	s.progress = &inferyard.WorkspaceProgress{
-		NextAction: "prepare_candidate",
-		Bundles:    []inferyard.BundleProgress{{Bundle: core.SweepBundle}, {Bundle: "zh-svg-pelican"}},
-	}
-	s.checks = core.EngineCheckOverview{
-		Supported: true,
-		Engines:   map[string]core.EngineEligibility{"llama.cpp": {State: core.EngineCheckEligible}},
-	}
-	s.registry = core.Registry{
-		Engines: []core.EngineAsset{
-			{Name: "llama.cpp", Family: "llama-cpp", Path: "/engines/llama-server"},
-			{Name: "vLLM", Family: "vllm", Path: "/engines/vllm"},
-			{Name: "PolyStrata", Family: "polystrata", Kind: "local_installation"},
-		},
-		Models: []core.ModelAsset{
-			{Name: "tiny.gguf", Format: "gguf", Available: true, SizeBytes: ptr(int64(4 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/tiny.gguf"},
-		},
-	}
-	s.recentServices = []core.ServicePreset{{PresetName: "daily", Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 8192, ExtraArgs: []string{"-ctk", "f16", "--keep"}}}
-	return s
-}
-
-func sweepLauncherState() *viewState {
-	s := sweepLauncherBaseState()
-	s.sweepState().mode = sweepModeParams
-	return s
-}
-
-func sweepResultFixture() core.SweepRecord {
-	tps := 42.5
-	return core.SweepRecord{
-		SchemaVersion: 1, ID: "abcdef1234567890", NodeID: core.LocalNodeID, State: core.SweepStateCompleted,
-		CreatedAt: "2026-11-30T10:00:00Z", UpdatedAt: "2026-11-30T10:04:30Z",
-		Family: "llama-cpp", Bundle: core.SweepBundle, ReasoningMode: core.ReasoningModeOff, SpeedFloorTPS: 20,
-		Base: core.StandaloneStartRequest{Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 8192},
-		Axes: []core.SweepAxis{
-			{Field: core.RunParamFlashAttn, Values: []string{"on", "off"}},
-			{Field: core.RunParamKVCacheType, Values: []string{"f16", "q8_0"}},
-		},
-		Hardware: core.SweepHardware{
-			Hardware:   json.RawMessage(`{"cpu_model":"Intel i9","logical_cpus":16,"memory_total_bytes":38654705664,"apple_silicon":false,"gpu":{"devices":[{"name":"Intel UHD","memory_total_bytes":2147483648},{"name":"RTX 4090","memory_total_bytes":25769803776}]}}`),
-			CapturedAt: "2026-11-30T10:00:00Z", OS: "darwin", Arch: "arm64", EngineVersion: "b5123",
-		},
-		Items: []core.SweepItem{
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index:  0,
-					Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "q8_0"},
-					Request: core.StandaloneStartRequest{
-						Model: "tiny.gguf", Engine: "llama.cpp", ContextSize: 16384,
-						GPULayers: ptr(-1), Threads: ptr(8),
-						ExtraArgs: []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"},
-					},
-					Status: core.SweepItemDone,
-				},
-				Command:     []string{"/engines/llama-server", "-m", "/models/tiny.gguf", "--alias", "qwen[8b]", "-c", "16384"},
-				ReportPath:  "/ws/reports/rep-0/studio.json",
-				Exclusivity: core.ExclusivityExternal,
-				FinishedAt:  "2026-11-30T10:04:00Z",
-				Metrics: &core.ReportCompareMetrics{
-					Passed: ptr(int64(108)), Valid: ptr(int64(120)), Rate: ptr(0.90), QualityComplete: ptr(true),
-					OutputTokensPerSecond: &tps, DecodeTokensPerSecond: &tps, PeakMemoryBytes: ptr(float64(6 << 30)),
-				},
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index: 1, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "off", core.RunParamKVCacheType: "q8_0"},
-					Status: core.SweepItemExcluded, Reason: core.SweepExcludeMemoryExceeded,
-					EstimatedGB: ptr(12.4), AvailableGB: ptr(8.0),
-				},
-			},
-			{
-				SweepPlanItem: core.SweepPlanItem{
-					Index: 2, Values: map[core.RunParamField]string{core.RunParamFlashAttn: "on", core.RunParamKVCacheType: "f16"},
-					Status: core.SweepItemFailed,
-				},
-				Error:   &core.ApiError{Code: "engine_start_failed", Message: "OOM"},
-				LogTail: []string{"alloc failed", "exit 1"},
-			},
-		},
-	}
 }
 
 func reportFixture(t *testing.T) []byte {
@@ -392,14 +267,4 @@ func reportFixtureService(t *testing.T) (*core.Service, string) {
 	dir := filepath.Join(root, "reports", "summary-1")
 	writeTestFile(t, filepath.Join(dir, "studio.json"), reportFixture(t))
 	return svc, dir
-}
-
-func coreReportFromFixture(t *testing.T) (core.ReportIndex, error) {
-	t.Helper()
-	svc, _ := reportFixtureService(t)
-	idx, apiErr := svc.ReportIndex("summary-1")
-	if apiErr != nil {
-		t.Fatalf("ReportIndex failed: %v", apiErr)
-	}
-	return *idx, nil
 }

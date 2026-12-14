@@ -63,22 +63,6 @@ func dialReverseTunnel(h *testHub, cert tls.Certificate, streamID, targetAddr st
 	_ = remoteSvc.Close()
 }
 
-func assertNoPeerLifecycleEvents(t *testing.T, events <-chan HubEvent, wait time.Duration) {
-	t.Helper()
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	for {
-		select {
-		case ev := <-events:
-			if ev.Type == HubEventPeerConnected || ev.Type == HubEventPeerDisconnected {
-				t.Fatalf("unexpected peer lifecycle event: %+v", ev)
-			}
-		case <-timer.C:
-			return
-		}
-	}
-}
-
 type v2TestNode struct {
 	conn        *tls.Conn
 	highTx      chan ControlV2Frame

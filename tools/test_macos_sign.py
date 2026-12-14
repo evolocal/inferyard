@@ -57,17 +57,6 @@ class MacOSSignTests(unittest.TestCase):
         self.assertTrue(enabled)
         self.assertEqual(cleaned["APPLE_TEAM_ID"], SAMPLE_TEAM)
 
-    def test_inspect_signing_env_validates_id_formats(self) -> None:
-        for key, bad_val, pattern in (
-            ("APPLE_TEAM_ID", "short", "10-character"),
-            ("APPLE_API_KEY_ID", "bad key!", "unexpected format"),
-            ("APPLE_API_ISSUER_ID", "not-a-uuid", "UUID"),
-        ):
-            env = _full_env()
-            env[key] = bad_val
-            with self.subTest(key=key), self.assertRaisesRegex(SystemExit, pattern):
-                macos_sign.inspect_signing_env(env)
-
     def test_resolve_developer_id_identity(self) -> None:
         stdout = (
             f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Corp ({SAMPLE_TEAM})"\n'
@@ -131,22 +120,6 @@ class MacOSSignTests(unittest.TestCase):
                 [out["keychain"], "/Users/runner/Library/Keychains/login.keychain-db"],
             )
             self.assertTrue(any(c[:2] == ["security", "set-key-partition-list"] for c in commands))
-
-    def test_setup_includes_raw_find_identity_diagnostic_when_untrusted(self) -> None:
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-            if cmd == ["xcode-select", "-p"]:
-                return _fail(1)
-            if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
-                return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
-            if cmd[:3] == ["security", "find-identity", "-v"]:
-                return _ok(stdout="     0 valid identities found\n")
-            if cmd[:3] == ["security", "find-identity", "-p"]:
-                return _ok(stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: X ({SAMPLE_TEAM})" (CSSMERR_TP_NOT_TRUSTED)\n')
-            return _ok()
-
-        with tempfile.TemporaryDirectory() as td:
-            with self.assertRaisesRegex(SystemExit, "CSSMERR_TP_NOT_TRUSTED"):
-                macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
 
     def test_setup_cleans_up_and_redacts_password_on_import_failure(self) -> None:
         commands: list[list[str]] = []

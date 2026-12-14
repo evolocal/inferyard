@@ -52,14 +52,10 @@ mise run check:fast
 mise run regress:fast
 mise run regress:local
 mise run regress:hardware -- --list
-mise run lint:copy
 mise run lint:arch
-python tools/check_file_length.py --base origin/main
 ```
 
-- `check_terminology.py` (`mise run lint:copy`) enforces the bilingual terminology and anti-jargon rules in [report/glossary.md](../report/glossary.md) across Studio `l10n` catalogs, Studio production Go files, benchmark reports, docs, and embedded data catalogs.
-- `mise run lint:arch` runs Pluvy (`v0.0.5`): full-repo `.pluvy/pluvy.json` (Go import boundaries and test integrity) plus incremental `--base origin/main` production gate `.pluvy/production-incremental.json` (medium `function_size` and `flow.handling`).
-- `check_file_length.py` blocks new code files over 500 lines, existing code files crossing 500 lines, and net line growth on legacy >500-line code files (configuration files are excluded).
-- `regress:fast` (L0) runs `check:fast` (including Go core `test:go-core`) plus `test:tools` (`tools/test_*.py`, `studio/scripts/test_*.py`, `studio/tests/ui/test_*.py`), including `test_regression_manifest.py`, which validates that every `INV-*` invariant in [regression_manifest.json](regression_manifest.json) maps to live `mise.toml` tasks, CI workflow jobs, files, and test symbols.
+- `mise run lint:arch` runs Pluvy (`v0.0.5`) against `.pluvy/pluvy.json` (Go cross-layer import boundaries and test integrity).
+- `regress:fast` (L0) runs `check:fast` (including Go core `test:go-core`) plus `test:tools` (release, packaging, installer, and Nightly UI runner Python tests).
 - `regress:local` (L1) runs `regress:fast`, single-pass Studio Go unit + headless `ui.NewTester` UI tests (`test:studio:all`), and Studio real-CLI boundary E2E (`test:studio:e2e`). Use `mise run test:studio:race` for Go `-race` verification across Studio backend packages.
 - `regress:hardware` (L2, `regress_hardware.py`) orchestrates opt-in local real-hardware and macOS native UI suites (`--list`, `--dry-run`, `--profile fast|macos-ui|heavy|all`, `--only <suite>`). For cross-OS physical multi-node runs (macOS / Linux / Windows), follow `.agents/skills/multi-platform-e2e/SKILL.md`.

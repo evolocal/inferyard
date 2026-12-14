@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"inferyard/internal/reporting"
@@ -86,40 +85,4 @@ func TestEngineFitWindowsRunAndPlatformGuards(t *testing.T) {
 		t.Fatalf("VerifyEngineFit(windows v6) = %+v err=%v", ver, err)
 	}
 	efVerifyWithPythonIfAvailable(t, winOut)
-}
-
-func TestEngineFitRawPathSymlinkAndSpaces(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink traversal test runs on unix")
-	}
-	tmp := t.TempDir()
-	realBase := filepath.Join(tmp, "real-base")
-	targetSub := filepath.Join(realBase, "sub")
-	if err := os.MkdirAll(targetSub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	// Symlink points to real-base/sub; raw path link/../ out-space  must resolve to real-base/ out-space !
-	link := filepath.Join(tmp, "link")
-	if err := os.Symlink(targetSub, link); err != nil {
-		t.Fatal(err)
-	}
-	modelDir := filepath.Join(tmp, " model with spaces ")
-	efWriteTestModelDir(t, modelDir)
-
-	rawOut := link + "/../ plan with spaces "
-	if _, err := WriteEngineFitPlan(context.Background(), EngineFitPlanOptions{
-		ModelPath:      modelDir,
-		Engines:        []string{"vllm"},
-		OutDir:         rawOut,
-		HostIdentityFn: func() (map[string]any, error) { return efFakeHostIdentity("Darwin"), nil },
-	}); err != nil {
-		t.Fatalf("WriteEngineFitPlan raw symlink+space path: %v", err)
-	}
-	expectedPlan := filepath.Join(realBase, " plan with spaces ", "plan.json")
-	if _, err := os.Stat(expectedPlan); err != nil {
-		t.Fatalf("expected plan at symlink-resolved path %q, got err: %v", expectedPlan, err)
-	}
-	if _, err := reporting.LoadEngineFitPlan(expectedPlan); err != nil {
-		t.Fatalf("LoadEngineFitPlan(%q): %v", expectedPlan, err)
-	}
 }

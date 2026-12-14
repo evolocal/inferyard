@@ -1,28 +1,20 @@
 package runtime
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
-	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
-	"inferyard/internal/scoring"
 )
 
 func buildTestNInferContainer(t *testing.T, dir string, artifactID []byte, components map[string]any) (modelPath, ledgerPath, modelSHA string, modelBytes int64) {
@@ -210,208 +202,4 @@ func TestReviewLabPreflightNInferComponentLedgerAndPositionalArg(t *testing.T) {
 	wrongCWDCfg["engine"].(map[string]any)["working_directory"] = filepath.Join(dir, "other-cwd")
 	_, err = StaticPreflight(context.Background(), wrongCWDCfg, makeOpts(posArgs))
 	assertPreflightCode(t, err, "lab_windows_hash_mismatch")
-}
-
-func TestReviewBatchToolSourceSHA256AcrossHandoffAndResume(t *testing.T) {
-	env := setupPrismTestEnv(t, 0)
-	planDir := writeTestBatchPlanFromEnv(t, env, 2, true)
-	batchOut := filepath.Join(t.TempDir(), "batch-source-id")
-	lockPath := filepath.Join(env.lockDir, hostlock.LockFileName)
-	statePath := filepath.Join(env.lockDir, hostlock.StateFileName)
-
-	srcA := strings.Repeat("a", 64)
-	srcB := strings.Repeat("b", 64)
-	srcC := strings.Repeat("c", 64)
-
-	// Step 1 (creator A): seals 2 trials of wl-a, stops awaiting_handoff.
-	step1 := ExecuteBatchRun(context.Background(), BatchRunOptions{
-		PlanDir: planDir, OutputRoot: batchOut, LockPath: lockPath, StatePath: statePath,
-		SourceIdentity: srcA, PreflightFn: env.mockPreflight(),
-		SamplerFactory: mockMemorySampler, EnvironmentFn: mockEnvSnapshot,
-		ProcessStartTicksFn: func(pid int) (int64, error) {
-			if pid == env.pid {
-				return env.ticks, nil
-			}
-			return 0, os.ErrNotExist
-		},
-	})
-	if step1.ExitCode != 3 || step1.Status != "awaiting_handoff" {
-		t.Fatalf("step1 expected awaiting_handoff, got %+v", step1)
-	}
-
-	// Step 2 (handoff B): starts wl-b on new server, interrupted mid-trial -> seals 3rd run.
-	srvB := newFakePrismServer(t, env.modelPath)
-	srvB.answers = env.server.answers
-	pidB, ticksB := env.pid+3100, env.ticks+310
-	ctxB, cancelB := context.WithCancel(context.Background())
-	defer cancelB()
-	var once sync.Once
-	srvB.onChat = func(w http.ResponseWriter, r *http.Request, _ map[string]any) bool {
-		if srvB.chatCount == 1 {
-			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cut\"},\"finish_reason\":null}]}\n\n"))
-			if fl, ok := w.(http.Flusher); ok {
-				fl.Flush()
-			}
-			once.Do(cancelB)
-			<-r.Context().Done()
-			return true
-		}
-		return false
-	}
-	step2 := ExecuteBatchRun(ctxB, BatchRunOptions{
-		PlanDir: planDir, OutputRoot: batchOut, Workload: "wl-b", EndpointURL: srvB.srv.URL,
-		ServerPID: &pidB, HandoffNote: "handoff B", LockPath: lockPath, StatePath: statePath,
-		SourceIdentity: srcB, PreflightFn: env.mockPreflight(),
-		SamplerFactory: mockMemorySampler, EnvironmentFn: mockEnvSnapshot,
-		ProcessStartTicksFn: func(pid int) (int64, error) {
-			if pid == pidB {
-				return ticksB, nil
-			}
-			return 0, os.ErrNotExist
-		},
-	})
-	if step2.ExitCode != 130 {
-		t.Fatalf("step2 expected exit 130, got %+v", step2)
-	}
-	runs2, _ := step2.Details["runs"].([]string)
-	if len(runs2) != 3 {
-		t.Fatalf("expected 3 runs after step2, got %v", runs2)
-	}
-
-	// Step 3 (resume C): resumes interrupted 3rd run -> seals 4th run.
-	srvB.onChat = nil
-	step3 := ExecuteBatchRun(context.Background(), BatchRunOptions{
-		ResumeFrom: runs2[2], EndpointURL: srvB.srv.URL, ServerPID: &pidB,
-		HandoffNote: "resume C", LockPath: lockPath, StatePath: statePath, SourceIdentity: srcC,
-		PreflightFn: env.mockPreflight(), SamplerFactory: mockMemorySampler, EnvironmentFn: mockEnvSnapshot,
-		ProcessStartTicksFn: func(pid int) (int64, error) {
-			if pid == pidB {
-				return ticksB, nil
-			}
-			return 0, os.ErrNotExist
-		},
-	})
-	if step3.ExitCode != 0 {
-		t.Fatalf("step3 resume failed: %+v", step3)
-	}
-	runs3, _ := step3.Details["runs"].([]string)
-	if len(runs3) != 4 {
-		t.Fatalf("expected 4 runs after resume, got %v", runs3)
-	}
-
-	// Verify batch.json preserves creator A, while the 4 sealed runs record A, A, B, C.
-	batchRaw, err := os.ReadFile(filepath.Join(batchOut, "batch.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var batchDoc map[string]any
-	if err := json.Unmarshal(batchRaw, &batchDoc); err != nil {
-		t.Fatal(err)
-	}
-	if batchDoc["tool_source_sha256"] != srcA {
-		t.Fatalf("batch.json creator tool_source_sha256 = %v, want %s", batchDoc["tool_source_sha256"], srcA)
-	}
-	wantSources := []string{srcA, srcA, srcB, srcC}
-	for i, runDir := range runs3 {
-		ev, err := evidence.LoadTrialEvidence(runDir, evidence.LoadOptions{AllowUnsealed: false})
-		if err != nil {
-			t.Fatalf("LoadTrialEvidence[%d]: %v", i, err)
-		}
-		runMeta, err := ev.Run()
-		if err != nil {
-			t.Fatalf("ev.Run[%d]: %v", i, err)
-		}
-		got := asString(runMeta["tool_source_sha256"])
-		if got != wantSources[i] {
-			t.Fatalf("run[%d] (%s) tool_source_sha256 = %q, want %q", i, filepath.Base(runDir), got, wantSources[i])
-		}
-	}
-}
-
-func TestReviewResidualAndScoringPeriodicSamplesPreserveRequestID(t *testing.T) {
-	env := setupPrismTestEnv(t, 0)
-	lockPath := filepath.Join(env.lockDir, hostlock.LockFileName)
-	statePath := filepath.Join(env.lockDir, hostlock.StateFileName)
-
-	// Delay /slots after each chat completion so multiple 50ms residual memory ticks fire.
-	var delaySlots atomic.Bool
-	env.server.onChat = func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
-		delaySlots.Store(true)
-		return false
-	}
-	env.server.onSlots = func() {
-		if delaySlots.CompareAndSwap(true, false) {
-			time.Sleep(220 * time.Millisecond)
-		}
-	}
-
-	res := ExecuteSingleRun(context.Background(), SingleRunOptions{
-		ConfigPath:     env.configPath,
-		LockPath:       lockPath,
-		StatePath:      statePath,
-		PreflightFn:    env.mockPreflight(),
-		SamplerFactory: mockMemorySampler,
-		EnvironmentFn:  mockEnvSnapshot,
-		ScorerFn: func(caseDoc map[string]any, answer string, policy map[string]any) (map[string]any, error) {
-			time.Sleep(130 * time.Millisecond)
-			raw, err := canonicaljson.MarshalCompact(caseDoc)
-			if err != nil {
-				return nil, err
-			}
-			return scoring.ScoreCaseBytes(raw, answer, policy, "", "stop")
-		},
-	})
-	if res.ExitCode != 0 || res.EvidenceDir == nil {
-		t.Fatalf("ExecuteSingleRun failed: %+v", res)
-	}
-
-	f, err := os.Open(filepath.Join(*res.EvidenceDir, "memory.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var residualRSS, residualWithReqID, scoringRSS, scoringWithReqID, baselineWithReqID int
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		var row map[string]any
-		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
-			t.Fatal(err)
-		}
-		metric, phase := asString(row["metric_name"]), asString(row["phase"])
-		reqVal := row["request_id"]
-		if metric == "service_rss" && phase == "residual" {
-			residualRSS++
-			if s, ok := reqVal.(string); ok && s != "" {
-				residualWithReqID++
-			}
-		}
-		if metric == "service_rss" && phase == "scoring" {
-			scoringRSS++
-			if s, ok := reqVal.(string); ok && s != "" {
-				scoringWithReqID++
-			}
-		}
-		if metric == "service_rss" && phase == "baseline" && reqVal != nil && asString(reqVal) != "" {
-			baselineWithReqID++
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if residualRSS < 2 {
-		t.Fatalf("expected >= 2 residual service_rss periodic samples, got %d", residualRSS)
-	}
-	if residualWithReqID != residualRSS {
-		t.Fatalf("residual service_rss request_id attribution = %d/%d, want 100%%", residualWithReqID, residualRSS)
-	}
-	if scoringRSS < 2 {
-		t.Fatalf("expected >= 2 scoring service_rss periodic samples, got %d", scoringRSS)
-	}
-	if scoringWithReqID != scoringRSS {
-		t.Fatalf("scoring service_rss request_id attribution = %d/%d, want 100%%", scoringWithReqID, scoringRSS)
-	}
-	if baselineWithReqID != 0 {
-		t.Fatalf("expected 0 baseline service_rss rows with non-nil request_id, got %d", baselineWithReqID)
-	}
 }

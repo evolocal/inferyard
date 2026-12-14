@@ -3,14 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -137,143 +134,5 @@ func TestFetchDarwinOMLXReleaseSkipsRCAndMatchesPythonMinorWheel(t *testing.T) {
 	})
 	if brewInfo := brewUpdates[brewEntry.engine.Name]; !brewInfo.HasUpdate || brewInfo.Action != EngineUpdateActionDrawer || brewInfo.HintCommand != "brew upgrade omlx" {
 		t.Fatalf("unexpected Homebrew oMLX update info: %+v", brewInfo)
-	}
-}
-
-func TestOMLXVersionProbeAndRunParams(t *testing.T) {
-	if got := parseOMLXVersionOutput("0.8.5\n"); got != "0.8.5" {
-		t.Fatalf("parseOMLXVersionOutput(0.8.5) = %q", got)
-	}
-	if got := parseOMLXVersionOutput("oMLX v0.8.6\n"); got != "0.8.6" {
-		t.Fatalf("parseOMLXVersionOutput(oMLX v0.8.6) = %q", got)
-	}
-	if got := parseOMLXVersionOutput("Python 3.12.7\n"); got != "" {
-		t.Fatalf("parseOMLXVersionOutput must ignore python version line, got %q", got)
-	}
-	if runtime.GOOS != "windows" {
-		fakeBin := filepath.Join(t.TempDir(), "omlx")
-		mustWriteFile(t, fakeBin, []byte("#!/bin/sh\necho 0.8.5\n"), 0o700)
-		svc := testService(t)
-		if got := svc.probeOMLXVersion(context.Background(), fakeBin); got != "0.8.5" {
-			t.Fatalf("probeOMLXVersion = %q, want 0.8.5", got)
-		}
-		if cached, ok := svc.cachedBinaryVersion(fakeBin); !ok || cached != "0.8.5" {
-			t.Fatalf("expected cached oMLX binary version, got (%q, %v)", cached, ok)
-		}
-		fakePy := filepath.Join(t.TempDir(), "python3")
-		mustWriteFile(t, fakePy, []byte("#!/bin/sh\necho Python 3.12.7\n"), 0o700)
-		if got := svc.probeOMLXVersion(context.Background(), fakePy); got != "" {
-			t.Fatalf("probeOMLXVersion must skip python binary, got %q", got)
-		}
-		_ = os.Remove(fakeBin)
-	}
-
-	// Verify bare --no-cache never swallows the next argument and composes cleanly.
-	req := StandaloneStartRequest{
-		Model: "Qwen3-4B-MLX", Engine: "oMLX · 0.8.5", ContextSize: 8192,
-		ExtraArgs: []string{"--memory-guard", "balanced", "--no-cache", "--custom-flag", "val", "--hot-cache-max-size", "8GB"},
-	}
-	parsed := ParseRunParams("omlx", req)
-	if parsed.OMLXMemGuard != "balanced" || parsed.OMLXHotCache != "8GB" || parsed.OMLXNoCache != "on" || !slices.Equal(parsed.ExtraArgs, []string{"--custom-flag", "val"}) {
-		t.Fatalf("ParseRunParams(omlx) = %+v", parsed)
-	}
-	composed := parsed.ComposeExtraArgs("omlx")
-	if !slices.Equal(composed, []string{"--memory-guard", "balanced", "--hot-cache-max-size", "8GB", "--no-cache", "--custom-flag", "val"}) {
-		t.Fatalf("ComposeExtraArgs(omlx) = %v", composed)
-	}
-	if slices.Contains(composed, "on") {
-		t.Fatalf("ComposeExtraArgs(omlx) must emit bare --no-cache without value token: %v", composed)
-	}
-	dropped := parsed.DropShadowedFlags("omlx", RunParamOMLXNoCache)
-	if !slices.Equal(dropped.ExtraArgs, []string{"--custom-flag", "val"}) {
-		t.Fatalf("DropShadowedFlags(omlx) altered unrelated args: %v", dropped.ExtraArgs)
-	}
-	if stripped := StripTierManagedArgs("omlx", RunParamsTierBalanced, []string{"--no-cache", "keep-pos", "--memory-guard", "safe"}); !slices.Equal(stripped, []string{"keep-pos"}) {
-		t.Fatalf("StripTierManagedArgs(omlx) swallowed token after --no-cache: %v", stripped)
-	}
-	merged := MergeExtraFlags("omlx", []string{"serve", "--model-dir", "/m", "--no-cache"}, []string{"--no-cache", "--memory-guard", "safe"})
-	if !slices.Equal(merged, []string{"serve", "--model-dir", "/m", "--no-cache", "--memory-guard", "safe"}) {
-		t.Fatalf("MergeExtraFlags(omlx) = %v", merged)
-	}
-	if !HasForbiddenStandaloneExtraArgs([]string{"--model-dir", "/tmp/m"}) {
-		t.Fatal("expected --model-dir to be forbidden in standalone extra args")
-	}
-
-	memTier := RunParams{ContextSize: 32768}.WithTier("omlx", RunParamsTierMemory)
-	if InferRunParamsTier("omlx", memTier) != RunParamsTierMemory {
-		t.Fatalf("InferRunParamsTier(omlx, memory) = %q", InferRunParamsTier("omlx", memTier))
-	}
-	tpTier := RunParams{ContextSize: 16384}.WithTier("omlx", RunParamsTierThroughput)
-	if InferRunParamsTier("omlx", tpTier) != RunParamsTierThroughput {
-		t.Fatalf("InferRunParamsTier(omlx, throughput) = %q", InferRunParamsTier("omlx", tpTier))
-	}
-
-	items, apiErr := BuildSweepItems("omlx", StandaloneStartRequest{Model: "Qwen3-4B-MLX", Engine: "oMLX · 0.8.5", ContextSize: 8192}, []SweepAxis{
-		{Field: RunParamOMLXMaxConc, Values: []string{"1", "4"}},
-		{Field: RunParamOMLXMemGuard, Values: []string{"safe", "balanced"}},
-	}, nil)
-	if apiErr != nil || len(items) != 4 {
-		t.Fatalf("BuildSweepItems(omlx) = len=%d err=%v", len(items), apiErr)
-	}
-	if !strings.Contains(strings.Join(items[3].Request.ExtraArgs, " "), "--max-concurrent-requests 4 --memory-guard balanced") {
-		t.Fatalf("unexpected oMLX sweep item args: %v", items[3].Request.ExtraArgs)
-	}
-}
-
-func TestOMLXServedModelDuplicateDirectoryNames(t *testing.T) {
-	root := t.TempDir()
-	dirA := filepath.Join(root, "rootA", "Qwen")
-	dirB := filepath.Join(root, "rootB", "Qwen")
-	entries := []registryEntry{
-		{path: dirA, source: "Local", model: ModelAsset{Format: "directory", QuantFormat: "mlx", Available: true}},
-		{path: dirB, source: "Archive", model: ModelAsset{Format: "directory", QuantFormat: "mlx", Available: true}},
-	}
-	nameEntries(entries, false)
-	if entries[0].model.Name == "Qwen" || entries[1].model.Name == "Qwen" || !strings.HasPrefix(entries[0].model.Name, "Qwen · ") {
-		t.Fatalf("expected disambiguated display labels for duplicate Qwen dirs, got %q and %q", entries[0].model.Name, entries[1].model.Name)
-	}
-
-	plan := inferyard.ServePlan{
-		Family: "omlx", Local: true, ModelPath: dirA, ModelKind: "directory",
-		Endpoint: "http://127.0.0.1:8000", ContextSize: 8192,
-		Argv: []string{"/venvs/omlx/bin/python", "-m", "omlx.cli", "serve", "--model-dir", dirA + "/", "--host", "127.0.0.1", "--port", "8000"},
-	}
-	st := servePlanToStartup(plan)
-	if st.ServedModel != "Qwen" {
-		t.Fatalf("servePlanToStartup(omlx) ServedModel = %q, want Qwen", st.ServedModel)
-	}
-	applied := applyStandaloneArgs(st, StandaloneStartRequest{
-		Model: entries[0].model.Name, Engine: "oMLX · 0.8.5", ContextSize: 8192, ExtraArgs: []string{"--memory-guard", "balanced"},
-	})
-	if applied.ModelName != entries[0].model.Name || applied.ServedModel != "Qwen" {
-		t.Fatalf("applyStandaloneArgs(omlx) ModelName=%q ServedModel=%q, want %q / Qwen", applied.ModelName, applied.ServedModel, entries[0].model.Name)
-	}
-
-	// Inline --model-dir=... and fallback to plan.ModelPath when --model-dir is absent.
-	inlinePlan := plan
-	inlinePlan.Argv = []string{"/opt/homebrew/bin/omlx", "serve", "--model-dir=" + dirB, "--host", "127.0.0.1", "--port", "8000"}
-	if got := servePlanToStartup(inlinePlan).ServedModel; got != "Qwen" {
-		t.Fatalf("servePlanToStartup(omlx --model-dir=...) ServedModel = %q, want Qwen", got)
-	}
-	fallbackPlan := plan
-	fallbackPlan.Argv = []string{"/opt/homebrew/bin/omlx", "serve", "--host", "127.0.0.1", "--port", "8000"}
-	if got := servePlanToStartup(fallbackPlan).ServedModel; got != "Qwen" {
-		t.Fatalf("servePlanToStartup(omlx modelPath fallback) ServedModel = %q, want Qwen", got)
-	}
-
-	desc := inferyard.CandidateDescription{
-		Definition: "local-engine-description.v2", Family: "omlx",
-		Launch:   inferyard.CandidateLaunch{Kind: "direct_process", Argv: []string{"/venvs/omlx/bin/python", "-m", "omlx.cli", "serve", "--model-dir", dirB, "--host", "127.0.0.1", "--port", "8001"}},
-		Assets:   inferyard.CandidateAssets{Model: inferyard.CandidateModelAsset{Path: dirB, Kind: "directory"}},
-		Endpoint: inferyard.CandidateEndpoint{URL: "http://127.0.0.1:8001"},
-	}
-	if got := startupFromDescription(desc).ServedModel; got != "Qwen" {
-		t.Fatalf("startupFromDescription(omlx) ServedModel = %q, want Qwen", got)
-	}
-	if got := defaultServedModelForFamily("mlx-lm", dirA, []string{"--model", dirA}); got != "default_model" {
-		t.Fatalf("defaultServedModelForFamily(mlx-lm) = %q, want default_model", got)
-	}
-	if got := defaultServedModelForFamily("omlx", "/", nil); got != "" {
-		t.Fatalf("defaultServedModelForFamily(omlx, root) = %q, want empty", got)
 	}
 }

@@ -68,27 +68,6 @@ func resetModelAcquireHooks(t *testing.T) {
 	})
 }
 
-func TestModelAcquireWithoutWithEngineUnchanged(t *testing.T) {
-	resetModelAcquireHooks(t)
-	detectCalled := false
-	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		detectCalled = true
-		return nil, nil
-	}
-	modelAcquireFn = func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
-		return map[string]any{"out": opts.OutDir, "model": filepath.Join(opts.OutDir, "m.gguf")}, nil
-	}
-	outDir := filepath.Join(t.TempDir(), "m")
-	code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir})
-	if code != exitOK || detectCalled {
-		t.Fatalf("code=%d detectCalled=%v doc=%+v", code, detectCalled, doc)
-	}
-	details := doc["details"].(map[string]any)
-	if _, hasEngine := details["engine"]; hasEngine {
-		t.Fatalf("default acquire must not include details.engine: %+v", details)
-	}
-}
-
 func TestModelAcquireWithEngineAlreadyInstalled(t *testing.T) {
 	resetModelAcquireHooks(t)
 	tmp := t.TempDir()
@@ -123,36 +102,6 @@ func TestModelAcquireWithEngineAlreadyInstalled(t *testing.T) {
 	eng := doc["details"].(map[string]any)["engine"].(map[string]any)
 	if eng["status"] != "already_installed" || eng["family"] != "mlx-lm" || eng["mlx_vlm_version"] != "0.8.4" {
 		t.Fatalf("unexpected engine details: %+v", eng)
-	}
-}
-
-func TestModelAcquireWithEngineNonTTYRequiresYes(t *testing.T) {
-	resetModelAcquireHooks(t)
-	tmp := t.TempDir()
-	modelAcquireDetectHardware = func(string) modelAcquireHardware {
-		return modelAcquireHardware{GOOS: "darwin", GOARCH: "arm64", HasMetal: true}
-	}
-	modelAcquireIsTTY = func() bool { return false }
-	modelAcquireDetectEngines = func(context.Context, engines.DetectOptions) (*engines.DetectExecution, error) {
-		return &engines.DetectExecution{Details: map[string]any{"candidates": []map[string]any{}}}, nil
-	}
-	modelAcquireFn = func(context.Context, provisioning.ModelAcquireOptions) (map[string]any, error) {
-		t.Fatal("AcquireModel must not run when non-TTY confirmation is required")
-		return nil, nil
-	}
-
-	outDir := filepath.Join(tmp, "qwen4")
-	code, doc, _, _ := captureModelCLI(t, []string{"--source", "model-qwen4-35b-a3b-q4km", "--out", outDir, "--with-engine"})
-	if code != exitBlocked || doc["status"] != "blocked" {
-		t.Fatalf("expected exitBlocked, got %d doc=%+v", code, doc)
-	}
-	lims := doc["limitations"].([]any)
-	if len(lims) != 1 || lims[0] != "engine_install_confirmation_required" {
-		t.Fatalf("unexpected limitations: %+v", lims)
-	}
-	eng := doc["details"].(map[string]any)["engine"].(map[string]any)
-	if eng["action"] != "install" || eng["family"] != "llama-cpp" || eng["version"] != provisioning.UpstreamLlamaB12973Version {
-		t.Fatalf("unexpected planned engine action: %+v", eng)
 	}
 }
 

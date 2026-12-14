@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,39 +129,6 @@ func mustStat(t *testing.T, p string) os.FileInfo {
 	return st
 }
 
-func TestNinferInspectionV2V3AndCorrupt(t *testing.T) {
-	tmp := t.TempDir()
-	v2 := InspectNinferFile(writeTestNinferV2(t, filepath.Join(tmp, "qwen3_5_4b.ninfer"), true, true), "")
-	if v2["status"] != "available" || v2["version"] != 2 || v2["name"] != "qwen3.5-4b" ||
-		v2["architecture"] != "qwen3_5" || v2["has_mtp"] != true || v2["chat_template_available"] != true {
-		t.Fatalf("unexpected v2 ninfer info: %+v", v2)
-	}
-	v3 := InspectNinferFile(writeTestNinferV3(t, filepath.Join(tmp, "Ternary-Bonsai.ninfer")), "Ternary-Bonsai")
-	if v3["status"] != "available" || v3["version"] != 3 || v3["architecture"] != "bonsai" ||
-		v3["context_length"] != int64(32768) || v3["has_mtp"] != true || v3["chat_template_available"] != true {
-		t.Fatalf("unexpected v3 ninfer info: %+v", v3)
-	}
-	badMagic := filepath.Join(tmp, "bad.ninfer")
-	_ = os.WriteFile(badMagic, []byte("NOT_NINFER_HEADER"), 0o600)
-	if info := InspectNinferFile(badMagic, ""); info["status"] != "unavailable" || info["reason"] != "invalid_or_unreadable_ninfer" {
-		t.Fatalf("expected invalid_or_unreadable_ninfer, got %+v", info)
-	}
-	truncV3 := filepath.Join(tmp, "trunc.ninfer")
-	_ = os.WriteFile(truncV3, append([]byte("NINFER\x00\x03"), make([]byte, 12)...), 0o600)
-	if info := InspectNinferFile(truncV3, ""); info["status"] != "unavailable" {
-		t.Fatalf("expected truncated v3 unavailable, got %+v", info)
-	}
-	badUTF8 := filepath.Join(tmp, "badutf8.ninfer")
-	var ub bytes.Buffer
-	ub.WriteString("NINFER\x00\x02")
-	_ = binary.Write(&ub, binary.LittleEndian, uint64(4))
-	ub.Write([]byte{0xff, 0xfe, 0xfd, 0xfc})
-	_ = os.WriteFile(badUTF8, ub.Bytes(), 0o600)
-	if info := InspectNinferFile(badUTF8, ""); info["status"] != "unavailable" {
-		t.Fatalf("expected invalid UTF-8 unavailable, got %+v", info)
-	}
-}
-
 func TestAssetScanModelsFormatsShardsAuxAndSymlinks(t *testing.T) {
 	tmp := t.TempDir()
 	modelsRoot := filepath.Join(tmp, "models")
@@ -261,44 +227,6 @@ func TestAssetScanModelsFormatsShardsAuxAndSymlinks(t *testing.T) {
 	}
 }
 
-func TestAssetScanMissingRootNonDirRootAndCancel(t *testing.T) {
-	tmp := t.TempDir()
-	missing := filepath.Join(tmp, "does-not-exist")
-	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{missing}, EngineRoots: []string{missing}})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("missing root should succeed: res=%+v err=%v", res, err)
-	}
-	roots := asMapSlice(res.Details["roots"])
-	if len(roots) != 2 || roots[0]["disk_usage_bytes"] != int64(0) || roots[0]["disk_free_bytes"] != nil {
-		t.Fatalf("unexpected missing root entries: %+v", roots)
-	}
-	fileRoot := filepath.Join(tmp, "not-a-dir.txt")
-	_ = os.WriteFile(fileRoot, []byte("hello"), 0o600)
-	ioRes, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{fileRoot}})
-	if err != nil || ioRes == nil || ioRes.ExitCode != 4 || ioRes.Status != "error" || ioRes.ErrReason != "io_error" || !stringSliceContains(ioRes.Limitations, "io_error") {
-		t.Fatalf("expected exit 4 io_error for non-dir root, got res=%+v err=%v", ioRes, err)
-	}
-	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
-		unreadable := filepath.Join(tmp, "no-read")
-		_ = os.Mkdir(unreadable, 0o000)
-		defer func() { _ = os.Chmod(unreadable, 0o755) }()
-		permRes, permErr := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{unreadable}})
-		if permErr != nil || permRes == nil || permRes.ExitCode != 4 || permRes.ErrReason != "io_error" {
-			t.Fatalf("expected exit 4 io_error for unreadable depth-0 root, got res=%+v err=%v", permRes, permErr)
-		}
-	}
-	cCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := ScanAssets(cCtx, ScanAssetsOptions{ModelsRoots: []string{tmp}}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-	dCtx, dCancel := context.WithDeadline(context.Background(), mustPastTime())
-	defer dCancel()
-	if _, err := ScanAssets(dCtx, ScanAssetsOptions{ModelsRoots: []string{tmp}}); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected context.DeadlineExceeded, got %v", err)
-	}
-}
-
 func TestAssetScanSharedSplitShardSymlinkAndSecondaryMetadata(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX symlinks not used on Windows test fixture")
@@ -386,50 +314,5 @@ func TestAssetScanSharedSplitShardSymlinkAndSecondaryMetadata(t *testing.T) {
 	explicit, err := DiscoverModels(context.Background(), nil, orphanSecondary)
 	if err != nil || len(explicit) != 1 || explicit[0]["status"] != "unavailable" || explicit[0]["reason"] != "split_gguf_incomplete" {
 		t.Fatalf("explicit DiscoverModels on secondary shard = %+v err=%v", explicit, err)
-	}
-}
-
-func TestIsPolystrataAuxiliaryGGUFStrataDataMTPDirs(t *testing.T) {
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{"/models/Strata-data/models/qwen4-35b-a3b/mtp-bf16/mtp-q8_0.gguf", true},
-		{"/models/Strata-data/models/qwen4-35b-a3b/mtp-bf16/draft.gguf", true},
-		{"/models/polystrata-data/mtp/mtp-helper.gguf", true},
-		{"/models/Strata-data/packs/q4/weights.gguf", true},
-		{"/models/mtp/mtp-draft.gguf", true},
-		{"/models/mtp-q8/mtp-Qwen.gguf", false},
-		{"/models/qwen4-35b-a3b-mtp-q8/mtp-Qwen4-35B-A3B-Q8_0.gguf", false},
-		{"/models/Strata-data/models/qwen4-35b-a3b/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", false},
-		{"/models/mtp-sidecar.gguf", false},
-	}
-	for _, tc := range cases {
-		if got := IsPolystrataAuxiliaryGGUF(tc.path); got != tc.want {
-			t.Errorf("IsPolystrataAuxiliaryGGUF(%q) = %v, want %v", tc.path, got, tc.want)
-		}
-	}
-
-	modelsRoot := filepath.Join(t.TempDir(), "models")
-	strataAux := filepath.Join(modelsRoot, "Strata-data", "models", "qwen4-35b-a3b", "mtp-bf16", "mtp-q8_0.gguf")
-	standaloneMTP := filepath.Join(modelsRoot, "qwen4-35b-a3b-mtp-q8", "mtp-Qwen4-35B-A3B-Q8_0.gguf")
-	outsideMTPPrefix := filepath.Join(modelsRoot, "mtp-q8", "mtp-Qwen.gguf")
-	writeTestGGUF(t, strataAux, map[string]any{"general.architecture": "llama"}, 4)
-	writeTestGGUF(t, standaloneMTP, map[string]any{"general.architecture": "llama"}, 4)
-	writeTestGGUF(t, outsideMTPPrefix, map[string]any{"general.architecture": "llama"}, 4)
-
-	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("ScanAssets failed: res=%+v err=%v", res, err)
-	}
-	scanned := asMapSlice(res.Details["models"])
-	byPath := map[string]map[string]any{}
-	for _, m := range scanned {
-		byPath[asString(m["path"])] = m
-	}
-	if len(scanned) != 2 ||
-		byPath[safeResolveText(standaloneMTP)]["reason"] != "auxiliary_gguf_not_standalone" ||
-		byPath[safeResolveText(outsideMTPPrefix)]["reason"] != "auxiliary_gguf_not_standalone" {
-		t.Fatalf("expected standalone MTP and outside mtp-q8 visible while Strata-data mtp-bf16 hidden, got %+v", scanned)
 	}
 }

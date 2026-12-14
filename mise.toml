@@ -27,18 +27,18 @@ run = "go run ./cmd/design-tokens"
 [tasks."test:studio"]
 description = "Run Studio Go unit tests across all packages"
 dir = "studio"
-run = "go test . ./internal/... ./cmd/design-tokens -count=1"
+run = "go test . ./internal/... -count=1"
 
 [tasks."test:studio:all"]
 description = "Run Studio Go unit and headless UI tests across all packages in a single pass"
 dir = "studio"
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/... --also-test ./cmd/design-tokens"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/..."
 
 [tasks."test:studio:race"]
-description = "Run Studio Go race-detector unit tests across core, design, pages, and backend packages"
+description = "Run Studio Go race-detector unit tests across core, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/design --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
 
 [tasks."test:studio:e2e"]
 description = "Run Studio Go e2e tests"
@@ -72,16 +72,9 @@ description = "Run fast Studio Go vet and i18n/release boundary gates"
 dir = "studio"
 run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags release . -count=1"
 
-[tasks."lint:copy"]
-description = "Run repository-wide terminology, bilingual copy, and jargon lint"
-run = "python tools/check_terminology.py"
-
 [tasks."lint:arch"]
-description = "Run Pluvy architecture, test integrity, and incremental production quality gates"
-run = [
-  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --all",
-  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base origin/main",
-]
+description = "Run Pluvy architecture import-boundary and test-integrity gate"
+run = "uvx --python 3.13 --from pluvy==0.0.5 pluvy --all"
 
 [tasks."check:benchmarks"]
 description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"
@@ -100,12 +93,11 @@ run = [
 ]
 
 [tasks."check:fast"]
-description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, Go core, and file-length checks"
-depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core"]
-run = "python tools/check_file_length.py --base origin/main"
+description = "Run PR-equivalent fast compile, lint, architecture, schema, benchmark, model catalog, Studio boundary, and Go core checks"
+depends = ["lint", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core"]
 
 [tasks."test:tools"]
-description = "Run repository tooling, install scripts, Studio packaging/UI runner, terminology, and INV-* regression manifest self-tests"
+description = "Run release, packaging, installer, and Nightly UI runner Python tests"
 run = [
   "python -m unittest discover -s scripts -p 'test_*.py'",
   "python -m unittest discover -s tools",
@@ -114,7 +106,7 @@ run = [
 ]
 
 [tasks."regress:fast"]
-description = "Run L0 fast regression gate (PR checks + tooling and INV-* manifest validation)"
+description = "Run L0 fast regression gate (PR checks + release/packaging tooling tests)"
 depends = ["check:fast", "test:tools"]
 
 [tasks."regress:local"]

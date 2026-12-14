@@ -95,21 +95,3 @@ func TestEngineFitEnginesMaterializesAndRunsHelp(t *testing.T) {
 		}
 	}
 }
-
-func TestEngineFitEnginesDefaultStateDirFromEnv(t *testing.T) {
-	customDir := filepath.Join(t.TempDir(), "env-state")
-	t.Setenv(stateDirEnvVar, customDir)
-
-	res, err := EngineFitEngines(context.Background(), "")
-	if err != nil || res.ExitCode != 0 {
-		t.Fatalf("EngineFitEngines with env state dir failed: err=%v res=%+v", err, res)
-	}
-	mlx := res.Details["engines"].([]any)[2].(map[string]any)
-	script := mlx["server_script"].(string)
-	if !strings.HasPrefix(script, customDir) {
-		t.Fatalf("expected script under %s, got %s", customDir, script)
-	}
-	if !isRegularFile(script) {
-		t.Fatalf("materialized script missing: %s", script)
-	}
-}

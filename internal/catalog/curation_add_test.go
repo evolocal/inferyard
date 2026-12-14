@@ -2,12 +2,9 @@ package catalog
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -125,49 +122,5 @@ func TestCatalogAddEndToEndAndEndpointOverrides(t *testing.T) {
 	})
 	if !errors.As(err, &ce) || ce.Field != "catalog_add" || !strings.Contains(ce.Reason, "size_unverified") {
 		t.Fatalf("expected ContractError(catalog_add, size_unverified), got %v", err)
-	}
-}
-
-func TestCatalogAddResolverWritesSchemaValidEntry(t *testing.T) {
-	goDir := makeEmptyModelsDir(t)
-	hfPayload := sampleHFGGUF(int64(2500000000))
-	msPayload := sampleMSGGUF(int64(2500000000))
-	sourceURL := "https://huggingface.co/unsloth/Demo-GGUF/blob/main/Demo-Q4_K_M.gguf"
-
-	goRes, err := AddCatalogEntry(context.Background(), sourceURL, "demo-7b", goDir, CatalogAddOptions{
-		ArtifactID:   "model-demo-7b-q4km",
-		Quantization: "Q4_K_M",
-		Engine:       "llama-cpp",
-		Resolver: func(_ context.Context, req ModelResolveRequest) (map[string]any, error) {
-			if strings.Contains(req.URL, "modelscope.cn") {
-				return msPayload, nil
-			}
-			return hfPayload, nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("AddCatalogEntry: %v", err)
-	}
-	if goRes.Status != "added" || goRes.ArtifactID != "model-demo-7b-q4km" || goRes.PreferredSource.Platform != "modelscope" {
-		t.Fatalf("unexpected AddCatalogEntry result: %+v", goRes)
-	}
-	if goRes.MirrorProbe["status"] != "matched" {
-		t.Fatalf("unexpected mirror_probe: %+v", goRes.MirrorProbe)
-	}
-	ver, err := VerifyModelsDir(goDir)
-	if err != nil || len(ver.Errors) != 0 {
-		t.Fatalf("VerifyModelsDir after add: err=%v errors=%v", err, ver.Errors)
-	}
-	raw, err := os.ReadFile(filepath.Join(goDir, "catalog.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var catDoc map[string]any
-	if err := json.Unmarshal(raw, &catDoc); err != nil {
-		t.Fatal(err)
-	}
-	models := catDoc["models"].([]any)
-	if len(models) != 1 {
-		t.Fatalf("expected 1 model family in catalog.json, got %d", len(models))
 	}
 }

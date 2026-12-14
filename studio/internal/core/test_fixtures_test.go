@@ -8,11 +8,14 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -395,4 +398,41 @@ func waitManagedServiceState(t *testing.T, s *Service, serviceID, want string) E
 		return lastOK && last.State == want
 	})
 	return last
+}
+
+func waitDownloadState(t *testing.T, s *Service, match func(DownloadTask) bool) DownloadTask {
+	t.Helper()
+	var found DownloadTask
+	wait(t, func() bool {
+		for _, d := range s.Downloads() {
+			if match(d) {
+				found = d
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+func withHubVersion(t *testing.T, ver string) {
+	t.Helper()
+	prev := Version
+	Version = ver
+	t.Cleanup(func() { Version = prev })
+}
+
+func newMockReleaseAPIServer(t *testing.T, routes map[string]any) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for substr, body := range routes {
+			if strings.Contains(r.URL.Path, substr) {
+				_ = json.NewEncoder(w).Encode(body)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
 }
