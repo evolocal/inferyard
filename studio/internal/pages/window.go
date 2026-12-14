@@ -30,7 +30,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	}
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
-	initHFMirror := service.UseHFMirror()
+	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
 	syncNativeTheme(initTheme)
 	setActiveAccent(initAccent)
 	setActiveFontSize(initFont)
@@ -49,10 +49,10 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
-			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep,
+			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep, notificationMode: initNotifMode,
 			settings: core.SettingsResponse{
-				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
-				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
+				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
+				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep, NotificationMode: initNotifMode},
 			},
 		},
 	}
@@ -91,6 +91,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 		cancel()
 		s.waitMinimizeToTrayPersist()
 		s.waitKeepServicesPersist()
+		s.waitNotificationModePersist()
 	})
 }
 

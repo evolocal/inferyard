@@ -77,6 +77,16 @@ func ParseReasoningMode(raw string) (string, bool) {
 func NormalizeReasoningMode(raw string) string { return normalizeSettingEnum(raw, ReasoningModeOn, ParseReasoningMode) }
 func (s *Service) ReasoningMode() string       { return NormalizeReasoningMode(s.userSettings().ReasoningMode) }
 
+func ParseNotificationMode(raw string) (string, bool) {
+	return parseSettingEnum(raw, NotificationModeAll, true, NotificationModeErrors, NotificationModeMuted)
+}
+func NormalizeNotificationMode(raw string) string {
+	return normalizeSettingEnum(raw, NotificationModeAll, ParseNotificationMode)
+}
+func (s *Service) NotificationMode() string {
+	return NormalizeNotificationMode(s.userSettings().NotificationMode)
+}
+
 func ParseDownloadSource(raw string) (string, bool) {
 	return parseSettingEnum(raw, DownloadSourceModelScope, true, DownloadSourceHuggingFace)
 }
@@ -99,7 +109,7 @@ func (s *Service) EffectiveKeepServicesOnQuit() bool {
 
 func isAllowedSettingKey(k string, pathsBound bool) bool {
 	switch k {
-	case "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit":
+	case "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit", "notification_mode":
 		return true
 	case "workspace_root", "extra_models_roots":
 		return !pathsBound
@@ -139,6 +149,8 @@ func applySettingsEnumPatch(u *UserSettings, key string, raw json.RawMessage) (b
 		return true, patchStringEnum(raw, &u.Language, LanguageSystem, l10n.ParseLanguageSetting)
 	case "reasoning_mode":
 		return true, patchStringEnum(raw, &u.ReasoningMode, ReasoningModeOn, ParseReasoningMode)
+	case "notification_mode":
+		return true, patchStringEnum(raw, &u.NotificationMode, NotificationModeAll, ParseNotificationMode)
 	default:
 		return false, nil
 	}

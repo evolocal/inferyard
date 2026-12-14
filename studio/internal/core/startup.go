@@ -35,6 +35,7 @@ type Startup struct {
 	PresetName        string            `json:"preset_name,omitempty"`
 	ServedModel       string            `json:"served_model,omitempty"`
 	ServiceID         string            `json:"service_id,omitempty"`
+	SweepID           string            `json:"-"`
 	RequestedPort     int               `json:"requested_port,omitempty"`
 	LANAccess         bool              `json:"lan_access,omitempty"`
 	EstimatedMemoryGB float64           `json:"estimated_memory_gb,omitempty"`

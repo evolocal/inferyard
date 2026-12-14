@@ -183,7 +183,8 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					countText, countLive := s.sidebarNavCount(n.id)
 					s.sidebarNavRow(c, sidebarNavRowSpec{
 						id: n.id, label: tr(c, n.labelKey), icon: n.icon,
-						countText: countText, countLive: countLive, activity: s.sidebarNavActivity(c, n.id), trailing: trailing,
+						countText: countText, countLive: countLive, activity: s.sidebarNavActivity(c, n.id),
+						updateHint: s.sidebarNavUpdateHint(c, n.id), trailing: trailing,
 					})
 					if n.id == "overview" && activeWS == workspaceInference {
 						s.renderChatNavRow(c)
@@ -281,8 +282,9 @@ type sidebarNavRowSpec struct {
 	countText string
 	countLive bool
 	// activity, when set, shows a spinner beside the count and joins the accessible label.
-	activity string
-	trailing func()
+	activity   string
+	updateHint string
+	trailing   func()
 }
 
 func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
@@ -308,7 +310,7 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 }
 
 func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
-	id, label, icon, countText, countLive, activity, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.activity, spec.trailing
+	id, label, icon, countText, countLive, activity, updateHint, trailing := spec.id, spec.label, spec.icon, spec.countText, spec.countLive, spec.activity, spec.updateHint, spec.trailing
 	t := tokens(c)
 	active := canonicalPageID(s.selected) == id
 	fg, iconFg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary), pick(active, t.Color.Accent, t.Color.FgSecondary)
@@ -337,6 +339,13 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 				ui.Box(c.Key("nav-act-" + id)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
 					dotLoader(c, dots.PatternSpinner, 12, t.Color.Active.Fg, "")
 				})
+			} else if updateHint != "" {
+				dotHost := ui.Box(c.Key("nav-upd-" + id)).Size(14, 14).Shrink(0).
+					AlignItems(ui.Center).Justify(ui.Center).Transition(collapseTransition(c))
+				dotHost.Children(func() {
+					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
+				})
+				studioTooltip(c, dotHost, updateHint)
 			}
 			renderSidebarCountPill(c, countText, countLive)
 		})
@@ -348,6 +357,8 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 	}
 	if activity != "" {
 		ariaLabel += " · " + activity
+	} else if updateHint != "" {
+		ariaLabel += " · " + updateHint
 	}
 	if trailing == nil {
 		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).

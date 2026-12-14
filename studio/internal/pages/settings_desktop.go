@@ -33,6 +33,7 @@ func (s *viewState) syncMinimizeToTrayIfNeeded() error {
 }
 
 func (s *viewState) loadTraySettings(v core.SettingsResponse) {
+	s.loadNotificationSettings(v)
 	if !s.keepServicesPersist.saving {
 		s.keepServicesOnQuit = core.EffectiveKeepServicesOnQuitValue(v.Settings)
 		if v.Settings.KeepServicesOnQuit == nil {
@@ -63,6 +64,8 @@ func (s *viewState) traySettingRows(c *ui.Context) {
 	if keep != s.keepServicesOnQuit {
 		s.changeKeepServicesOnQuit(keep)
 	}
+	cardDivider(c)
+	s.notificationModeSettingRow(c)
 }
 
 func (s *viewState) changeMinimizeToTray(enabled bool) {
