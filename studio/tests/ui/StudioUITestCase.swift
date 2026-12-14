@@ -106,7 +106,11 @@ class StudioUITestCase: XCTestCase {
     }
 
     func buttonMatching(_ label: String) -> XCUIElement {
-        let counted = "^\(NSRegularExpression.escapedPattern(for: label)) · [0-9]+$"
+        let escaped = NSRegularExpression.escapedPattern(for: label)
+        // Match sidebar nav buttons with a numeric count badge and optional activity/update suffix
+        // (e.g. "引擎 · 3 · 3 个引擎可更新", "引擎 · 1 个安装中") without matching footer status icons
+        // such as "引擎 · 已停止" or "引擎 · 运行中".
+        let counted = "^\(escaped) · [0-9]+(?: · .+| [^·]+)?$"
         let pred = NSPredicate(format: "title == %@ OR label == %@ OR title MATCHES %@ OR label MATCHES %@", label, label, counted, counted)
         return app.buttons.matching(pred).firstMatch
     }

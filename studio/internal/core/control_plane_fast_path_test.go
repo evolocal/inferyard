@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -318,11 +319,14 @@ func TestPrepareStandalonePlanGoUsesInMemoryDocWithoutDiskRead(t *testing.T) {
 	svc := newTestService(t, Options{SettingsPath: filepath.Join(dir, "settings.json")})
 	serveDir := filepath.Join(dir, "serve", "combo")
 	engineBin := filepath.Join(dir, "llama-server")
+	receiptPath := filepath.Join(dir, ".inferyard-managed-engine.json")
 	modelPath := filepath.Join(dir, "model.gguf")
 	port := freePort(t)
 	portStr := strconv.Itoa(port)
 
+	var gotOpts preparation.ServePrepareOptions
 	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+		gotOpts = opts
 		// Deliberately do NOT write serve-plan.json to disk to prove in-memory doc is used directly.
 		return map[string]any{
 			"schema_version":    3,
@@ -343,11 +347,18 @@ func TestPrepareStandalonePlanGoUsesInMemoryDocWithoutDiskRead(t *testing.T) {
 	target := standaloneLaunchTarget{
 		workspace:  dir,
 		modelEntry: registryEntry{path: modelPath},
-		engEntry:   registryEntry{path: engineBin},
+		engEntry:   registryEntry{path: engineBin, receipt: receiptPath},
 	}
 	startup, apiErr := svc.prepareStandalonePlanGo(context.Background(), target, StandaloneStartRequest{ContextSize: 8192}, serveDir, port)
 	if apiErr != nil {
 		t.Fatalf("expected in-memory plan doc parsed without disk read, got err=%+v", apiErr)
+	}
+	if runtime.GOOS == "windows" {
+		if gotOpts.RuntimeReceiptPath != receiptPath {
+			t.Fatalf("expected RuntimeReceiptPath=%q on windows, got %+v", receiptPath, gotOpts)
+		}
+	} else if gotOpts.EnginePath != engineBin {
+		t.Fatalf("expected EnginePath=%q, got %+v", engineBin, gotOpts)
 	}
 	if startup.Path != engineBin || startup.Endpoint != "http://127.0.0.1:"+portStr || startup.Environment["FOO"] != "bar" {
 		t.Fatalf("unexpected parsed startup: %+v", startup)
