@@ -106,6 +106,15 @@ func TestResolveMLXStandaloneServer(t *testing.T) {
 			t.Fatalf("expected preview mlx_vlm.server plan, got %+v", plan)
 		}
 	})
+
+	t.Run("inkling2_loop routes to mlx_vlm.server when installed", func(t *testing.T) {
+		_, pyPath := makeFakeMLXVenv(t, []string{"qwen3_5", "gemma4"}, "0.8.4", []string{"inkling2"})
+		modelDir := makeFakeModelConfig(t, `{"model_type":"inkling2_loop"}`)
+		plan := ResolveMLXStandaloneServer(modelDir, pyPath)
+		if plan.Module != "mlx_vlm.server" || !plan.NeedsVLM || !plan.HasVLM || plan.VLMVersion != "0.8.4" {
+			t.Fatalf("expected mlx_vlm.server plan for inkling2_loop, got %+v", plan)
+		}
+	})
 }
 
 func TestModelNeedsTiktokenAndResolveMLXPlan(t *testing.T) {

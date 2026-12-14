@@ -316,3 +316,25 @@ func TestAssetScanSharedSplitShardSymlinkAndSecondaryMetadata(t *testing.T) {
 		t.Fatalf("explicit DiscoverModels on secondary shard = %+v err=%v", explicit, err)
 	}
 }
+
+func TestInspectModelDirReadsModelMaxLength(t *testing.T) {
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "inkling-mlx")
+	writeTestJSON(t, filepath.Join(dir, "config.json"), map[string]any{
+		"model_type":   "inkling2_loop",
+		"text_config":  map[string]any{"model_max_length": 1048576},
+		"quantization": map[string]any{"bits": 4, "group_size": 16, "mode": "nvfp4"},
+	})
+	writeTestJSON(t, filepath.Join(dir, "tokenizer.json"), map[string]any{})
+	_ = os.WriteFile(filepath.Join(dir, "chat_template.jinja"), []byte("{{ messages }}"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "model.safetensors"), []byte("W"), 0o600)
+
+	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{tmp}})
+	if err != nil {
+		t.Fatalf("ScanAssets err=%v", err)
+	}
+	models := asMapSlice(res.Details["models"])
+	if len(models) != 1 || asInt64Default(models[0]["context_length"], 0) != 1048576 {
+		t.Fatalf("ScanAssets models = %+v, want context_length 1048576", models)
+	}
+}

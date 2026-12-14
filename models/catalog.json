@@ -961,6 +961,10 @@
           "download_bytes": 35221034500,
           "format": "directory",
           "id": "model-qwen4-35b-a3b-mlx-oq4e-mtp",
+          "note": {
+            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken for local custom Qwen4Tokenizer support.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken（支持自定义 Qwen4Tokenizer）。"
+          },
           "platform": "darwin/arm64",
           "profiles": [
             {
@@ -996,16 +1000,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-oQ4e-mtp (MLX)",
             "zh-Hans": "Qwen4-35B-A3B-oQ4e-mtp（MLX）"
-          },
-          "note": {
-            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken for local custom Qwen4Tokenizer support.",
-            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken（支持自定义 Qwen4Tokenizer）。"
           }
         },
         {
           "download_bytes": 48722679606,
           "format": "directory",
           "id": "model-qwen4-35b-a3b-mlx-oq6e-mtp",
+          "note": {
+            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken; 45.4 GiB weights fit within 64 GiB unified memory.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken；45.4 GiB 权重可在 64 GiB 统一内存默认上限内稳定运行。"
+          },
           "platform": "darwin/arm64",
           "profiles": [
             {
@@ -1041,10 +1045,6 @@
           "title": {
             "en": "Qwen4-35B-A3B-oQ6e-mtp (MLX)",
             "zh-Hans": "Qwen4-35B-A3B-oQ6e-mtp（MLX）"
-          },
-          "note": {
-            "en": "Requires Apple Silicon mlx-lm runtime with mlx-vlm (qwen4_moe) and tiktoken; 45.4 GiB weights fit within 64 GiB unified memory.",
-            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 qwen4_moe）与 tiktoken；45.4 GiB 权重可在 64 GiB 统一内存默认上限内稳定运行。"
           }
         }
       ],
@@ -3685,6 +3685,165 @@
         "zh-Hans": "社区去拒答版 Qwen4-35B-A3B MoE 合集（思考开启）：AtomicChat MLX-AD-6bit（49.0 tok/s）与 GGUF AD-Q4_K_M（54.9 tok/s）双取 120/120 满分，MLX-AD-4bit 以 21.0 GiB 内存达 119/120，Kitani Q4_K_M 解码达 69.1 tok/s。"
       },
       "title": "Qwen4-35B-A3B-Uncensored"
+    },
+    {
+      "architecture": "Inkling2-Loop-MoE",
+      "artifacts": [
+        {
+          "download_bytes": 17629760736,
+          "format": "gguf",
+          "id": "model-inkling-2-mini-ud-q4kxl",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 27336818688,
+              "min_disk_bytes": 21347966670,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 82,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ]
+            }
+          ],
+          "publisher": "unsloth",
+          "quantization": "UD-Q4_K_XL",
+          "sources": {
+            "hf": {
+              "path": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+              "repo": "unsloth/Inkling-2-Mini-GGUF",
+              "revision": "8078d149286eec7193795413b9e0643da6d11fa1"
+            },
+            "modelscope": {
+              "path": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+              "repo": "unsloth/Inkling-2-Mini-GGUF",
+              "revision": "e630ba7c34fed91180ed7de2dc6f82370beb8627"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Dynamic 2.0 UD-Q4_K_XL GGUF (17.6 GB) for llama.cpp: 115/120 (thinking mode on, 8K context) at 21.3 tok/s decode and 25.5 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "Unsloth Dynamic 2.0 UD-Q4_K_XL GGUF（17.6 GB）：开启思考模式（8K 上下文）在 64 GiB Apple Silicon 的 llama.cpp 上取得 115/120、21.3 tok/s 解码与 25.5 GiB 进程内存。"
+          },
+          "title": {
+            "en": "Inkling-2-Mini-UD-Q4_K_XL (GGUF)",
+            "zh-Hans": "Inkling-2-Mini-UD-Q4_K_XL（GGUF）"
+          },
+          "note": {
+            "en": "Requires llama.cpp b12612+ with Inkling-2 looped MoE support (recommended -fa on).",
+            "zh-Hans": "需 llama.cpp b12612+（支持 Inkling-2 循环 MoE 架构，推荐开启 -fa on）。"
+          },
+          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+        },
+        {
+          "download_bytes": 17712325024,
+          "format": "directory",
+          "id": "model-inkling-2-mini-mlx-optiq-4bit",
+          "platform": "darwin/arm64",
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 22328531852,
+              "min_disk_bytes": 21442915601,
+              "min_ram_bytes": 22328531852,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 50,
+              "recommended_context": 8192
+            }
+          ],
+          "publisher": "mlx-community",
+          "quantization": "OptiQ-4bit",
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Inkling-2-Mini-OptiQ-4bit",
+              "revision": "6ca15d061dbe78d3a01076b2fc0664c5fbaad97b"
+            }
+          },
+          "summary": {
+            "en": "mlx-community OptiQ mixed-precision 4-bit MLX quantization (17.7 GB) for Apple Silicon; pending benchmark verification.",
+            "zh-Hans": "mlx-community OptiQ 混合精度 4-bit MLX 量化版（17.7 GB），适配 Apple Silicon；待批量测评验证。"
+          },
+          "title": {
+            "en": "Inkling-2-Mini-OptiQ-4bit (MLX)",
+            "zh-Hans": "Inkling-2-Mini-OptiQ-4bit（MLX）"
+          },
+          "note": {
+            "en": "Requires Apple Silicon managed mlx-lm runtime with mlx-vlm (inkling2_loop) support.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 inkling2_loop）。"
+          }
+        },
+        {
+          "download_bytes": 16873811514,
+          "format": "directory",
+          "id": "model-inkling-2-mini-mlx-oq4e-mtp",
+          "platform": "darwin/arm64",
+          "profiles": [
+            {
+              "engine": "mlx-lm",
+              "estimated_mem_bytes": 21322315640,
+              "min_disk_bytes": 20478625065,
+              "min_ram_bytes": 21322315640,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 50,
+              "recommended_context": 8192
+            }
+          ],
+          "publisher": "mlx-community",
+          "quantization": "oQ4e-mtp",
+          "sources": {
+            "hf": {
+              "repo": "mlx-community/Inkling-2-Mini-oQ4e-mtp",
+              "revision": "3eea042751cd296b7266628a8342c1749242e1fe"
+            }
+          },
+          "summary": {
+            "en": "mlx-community oQ4e-mtp mixed-precision MLX build (16.9 GB) with bundled DSpark MTP draft weights; pending benchmark verification.",
+            "zh-Hans": "mlx-community oQ4e-mtp 混合精度 MLX 版（16.9 GB，含 DSpark MTP 推测解码权重）；待批量测评验证。"
+          },
+          "title": {
+            "en": "Inkling-2-Mini-oQ4e-mtp (MLX)",
+            "zh-Hans": "Inkling-2-Mini-oQ4e-mtp（MLX）"
+          },
+          "note": {
+            "en": "Requires Apple Silicon managed mlx-lm runtime with mlx-vlm (inkling2_loop) and DSpark MTP support.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 inkling2_loop 与 DSpark MTP）。"
+          }
+        }
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context"
+      ],
+      "featured_rank": 86,
+      "id": "inkling-2-mini",
+      "intents": [
+        "balanced",
+        "coding",
+        "quality",
+        "long_context"
+      ],
+      "max_context": 1048576,
+      "params": "26.4B-A3.4B",
+      "publisher": "Thinking Machines Lab",
+      "status": "active",
+      "summary": {
+        "en": "Thinking Machines Lab 26.4B-A3.4B Looped MoE multimodal model (24 physical / 48 logical layers, 1M context): 115/120 (95.8%, thinking mode on) on llama.cpp UD-Q4_K_XL at 21.3 tok/s decode and 25.5 GiB RSS.",
+        "zh-Hans": "Thinking Machines Lab 26.4B-A3.4B 循环 MoE 多模态模型（24 物理层 / 48 逻辑层，1M 上下文）：llama.cpp UD-Q4_K_XL 开启思考模式达 115/120（95.8%），解码速度 21.3 tok/s，进程内存 25.5 GiB。"
+      },
+      "title": "Inkling-2-Mini",
+      "license": "Apache-2.0"
     }
   ],
   "schema_version": 1

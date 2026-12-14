@@ -75,12 +75,13 @@ func directoryContextLimit(modelDir string) *int {
 	if !ok || raw == nil {
 		return nil
 	}
-	if v, ok := strictInt(raw["max_position_embeddings"]); ok && v > 0 {
-		out := int(v)
-		return &out
-	}
+	candidates := []any{raw["max_position_embeddings"]}
 	if tc, ok := raw["text_config"].(map[string]any); ok && tc != nil {
-		if v, ok := strictInt(tc["max_position_embeddings"]); ok && v > 0 {
+		candidates = append(candidates, tc["max_position_embeddings"], tc["model_max_length"])
+	}
+	candidates = append(candidates, raw["model_max_length"])
+	for _, cand := range candidates {
+		if v, ok := strictInt(cand); ok && v > 0 {
 			out := int(v)
 			return &out
 		}

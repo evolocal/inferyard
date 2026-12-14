@@ -95,8 +95,9 @@ func extractConfigSummary(data any) (any, any) {
 	}
 	candidates := []any{m["max_position_embeddings"]}
 	if textCfg := asMap(m["text_config"]); textCfg != nil {
-		candidates = append(candidates, textCfg["max_position_embeddings"])
+		candidates = append(candidates, textCfg["max_position_embeddings"], textCfg["model_max_length"])
 	}
+	candidates = append(candidates, m["model_max_length"])
 	var ctxLen any
 	for _, cand := range candidates {
 		if n, ok := strictInt(cand); ok && n > 0 {
