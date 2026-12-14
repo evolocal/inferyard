@@ -216,7 +216,7 @@ func TestUpdateHeaderCompactRestartButtonAppliesDirectly(t *testing.T) {
 	}
 
 	tt := renderThemed(func(c *ui.Context) {
-		s.updateHeaderBadgeCompact(c, true)
+		s.updateHeaderBadgeCompact(c, true, false)
 	}, 360, 120)
 	settleFrames(tt)
 

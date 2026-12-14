@@ -53,7 +53,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 					trailingMeta(c)
 				})
 			}
-			s.updateHeaderBadgeCompact(c, compactHeader)
+			s.updateHeaderBadgeCompact(c, compactHeader, spec.actions != nil)
 			if spec.actions != nil {
 				spec.actions()
 			}

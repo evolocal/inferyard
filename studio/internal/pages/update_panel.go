@@ -275,6 +275,11 @@ func renderUpdateDialogStateBody(c *ui.Context, st core.UpdateState) {
 	case core.UpdateVerifying:
 		progressBar(c, -1, tr(c, "update.progress.verifying"))
 		secondaryCaption(c, tr(c, "update.dialog.verifying_msg"))
+	case core.UpdateReadyToApply:
+		progressBar(c, 1, tr(c, "update.progress.downloading"))
+		if statusText, statusKind := updateSettingsStatusFor(contextLocale(c), st); statusText != "" {
+			ui.Text(c, statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+		}
 	case core.UpdateApplying:
 		progressBar(c, -1, tr(c, "update.progress.applying"))
 		secondaryCaption(c, tr(c, "update.status.applying"))
