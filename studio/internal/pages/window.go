@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -200,7 +201,8 @@ type viewState struct {
 	settingsViewState
 	community communityUIState
 	nodes     nodeViewState
-	chat  chatViewState
+	chat      chatViewState
+	streams   design.StreamRegistry
 	servicesViewState
 	assetsViewState
 	benchmarksViewState

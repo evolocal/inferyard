@@ -59,6 +59,7 @@
   "chat.starter.summary_title": "Quick Technical Q&A",
   "chat.starter.table_prompt": "Compare llama.cpp and mlx-lm in a table across format, memory mode, and best fit.",
   "chat.starter.table_title": "Engine Comparison Table",
+  "chat.status.response_ready": "Response ready",
   "chat.status.stopped": "Stopped",
   "chat.status.streaming": "Generating…",
   "chat.status.thinking": "Thinking…",

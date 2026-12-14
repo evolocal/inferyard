@@ -59,6 +59,7 @@
   "chat.starter.summary_title": "技术速答",
   "chat.starter.table_prompt": "用表格对比 llama.cpp 与 mlx-lm 的模型格式、显存机制与适用场景。",
   "chat.starter.table_title": "引擎对比表",
+  "chat.status.response_ready": "回答已完成",
   "chat.status.stopped": "已停止",
   "chat.status.streaming": "生成中…",
   "chat.status.thinking": "思考中…",

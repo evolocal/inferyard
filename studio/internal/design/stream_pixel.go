@@ -1,0 +1,291 @@
+package design
+
+import (
+	"image"
+	"math"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type pixelBlock struct {
+	x, y int
+}
+
+type pixelGlyphKey struct {
+	r         rune
+	family    string
+	sizeQ     int // font size quantized to 0.5 DIP
+	weight    int
+	italic    bool
+	cellDevPx int
+	scaleQ    int // scale quantized to 0.25
+}
+
+type pixelGlyphMask struct {
+	cols   int
+	rows   int
+	blocks []pixelBlock
+}
+
+const maxPixelGlyphCache = 512
+
+var (
+	pixelCacheMu sync.Mutex
+	pixelCache   = make(map[pixelGlyphKey]pixelGlyphMask)
+	pixelOrder   []pixelGlyphKey
+)
+
+// pixelGlyphBlocks rasterizes r at 1/P resolution using ui.Render and cuts its
+// alpha channel to solid (> 105 of 255). Results are cached per glyph/cell size.
+func pixelGlyphBlocks(r rune, font ui.Font, cellDevPx int, scale float32) pixelGlyphMask {
+	if r <= ' ' || cellDevPx < 2 || scale <= 0 {
+		return pixelGlyphMask{}
+	}
+	key := pixelGlyphKey{
+		r:         r,
+		family:    font.Family,
+		sizeQ:     int(math.Round(float64(font.Size * 2))),
+		weight:    font.Weight,
+		italic:    font.Italic,
+		cellDevPx: cellDevPx,
+		scaleQ:    int(math.Round(float64(scale * 4))),
+	}
+
+	pixelCacheMu.Lock()
+	if m, ok := pixelCache[key]; ok {
+		pixelCacheMu.Unlock()
+		return m
+	}
+	pixelCacheMu.Unlock()
+
+	mask := rasterizePixelGlyph(r, font, cellDevPx, scale)
+
+	pixelCacheMu.Lock()
+	if len(pixelCache) >= maxPixelGlyphCache && len(pixelOrder) > 0 {
+		evict := pixelOrder[0]
+		pixelOrder = pixelOrder[1:]
+		delete(pixelCache, evict)
+	}
+	if _, exists := pixelCache[key]; !exists {
+		pixelOrder = append(pixelOrder, key)
+	}
+	pixelCache[key] = mask
+	pixelCacheMu.Unlock()
+	return mask
+}
+
+func rasterizePixelGlyph(r rune, font ui.Font, cellDevPx int, scale float32) pixelGlyphMask {
+	s := string(r)
+	gs := ui.Shape(s, font)
+	var adv float32
+	for _, g := range gs {
+		adv = max(adv, g.X+g.Advance)
+	}
+	if adv <= 0 {
+		adv = font.Size * 0.6
+	}
+	metrics := font.Metrics()
+	totalH := max(font.Size, metrics.Ascent+metrics.Descent)
+
+	cols := max(1, int(math.Ceil(float64(adv*scale)/float64(cellDevPx))))
+	rows := max(1, int(math.Ceil(float64(totalH*scale)/float64(cellDevPx))))
+	if cols > 48 {
+		cols = 48
+	}
+	if rows > 48 {
+		rows = 48
+	}
+
+	// Render the glyph at 1/P size onto a small cols x rows surface,
+	// with its baseline at the scaled font ascent.
+	invP := scale / float32(cellDevPx)
+	smallFont := font
+	smallFont.Size = max(1, font.Size*invP)
+	smallMetrics := smallFont.Metrics()
+	smallGlyphs := ui.Shape(s, smallFont)
+	baseline := smallMetrics.Ascent
+
+	img := ui.Render(func(c *ui.Context) {
+		ui.Box(c).Size(float32(cols), float32(rows)).Draw(func(p *ui.Painter, rect ui.Rect) {
+			p.Glyphs(smallGlyphs, rect.X, rect.Y+baseline, ui.RGB(0, 0, 0))
+		})
+	}, cols, rows, 1)
+
+	blocks := extractSolidBlocks(img, cols, rows, StreamPixelTrailAlphaCut)
+	if len(blocks) == 0 && cols > 0 && rows > 0 {
+		// Fallback for hairline glyphs at extreme downscale: preserve a minimal solid core.
+		midX := cols / 2
+		midY := max(0, min(rows-1, int(math.Round(float64(baseline*0.6)))))
+		blocks = []pixelBlock{{x: midX, y: midY}}
+	}
+	return pixelGlyphMask{cols: cols, rows: rows, blocks: blocks}
+}
+
+func extractSolidBlocks(img *image.RGBA, cols, rows int, threshold uint8) []pixelBlock {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	w := min(cols, b.Dx())
+	h := min(rows, b.Dy())
+	var blocks []pixelBlock
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if img.RGBAAt(b.Min.X+x, b.Min.Y+y).A > threshold {
+				blocks = append(blocks, pixelBlock{x: x, y: y})
+			}
+		}
+	}
+	return blocks
+}
+
+type pixelLayerState struct {
+	canvas *ui.Canvas
+	w, h   int
+}
+
+// paintPixelTrailOverlay draws coarse (newest 8 letters) and fine (next 4 letters)
+// hard-edged glyph blocks plus 2 shed particles per letter onto a single offscreen
+// canvas in solid ink, then composites the whole layer at 45% opacity with
+// pixelated filtering aligned to whole device pixels.
+func paintPixelTrailOverlay(
+	p *ui.Painter,
+	rect ui.Rect,
+	state *pixelLayerState,
+	layout *ui.TextLayout,
+	runes []rune,
+	utf16Offs []int,
+	runeOffset int,
+	font ui.Font,
+	ink ui.Color,
+	buf *StreamBuffer,
+) {
+	if layout == nil || len(runes) == 0 || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	scale := p.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+	devW := max(1, int(math.Ceil(float64(rect.W*scale))))
+	devH := max(1, int(math.Ceil(float64(rect.H*scale))))
+	if devW > 4096 || devH > 4096 {
+		return
+	}
+
+	coarsePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*font.Size*scale))))
+	finePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*0.5*font.Size*scale))))
+	front := buf.Front()
+	now := p.Now()
+	lines := layout.Lines()
+	metrics := font.Metrics()
+	totalTrail := StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
+
+	type drawBlock struct {
+		x, y, w, h float32 // in device pixels of the offscreen canvas
+	}
+	var ops []drawBlock
+
+	for i, r := range runes {
+		if r <= ' ' {
+			continue
+		}
+		globalIdx := runeOffset + i
+		dist := front - float64(globalIdx)
+		inGlyphZone := dist >= -0.5 && dist < totalTrail
+
+		birth, hasBirth := buf.UnitBirth(globalIdx)
+		ageMs := StreamPixelTrailParticleMs + 1
+		if hasBirth {
+			ageMs = now.Sub(birth).Seconds() * 1000
+		}
+		hasParticles := hasBirth && ageMs >= 0 && ageMs < StreamPixelTrailParticleMs
+		if !inGlyphZone && !hasParticles {
+			continue
+		}
+
+		cellPx := coarsePx
+		if dist >= StreamPixelTrailCoarseLetters {
+			cellPx = finePx
+		}
+		mask := pixelGlyphBlocks(r, font, cellPx, scale)
+		if len(mask.blocks) == 0 {
+			continue
+		}
+
+		box, baseline, ok := runeBoxAndBaseline(layout, lines, utf16Offs[i], utf16Offs[i+1])
+		if !ok {
+			continue
+		}
+		// Align glyph top so its baseline matches the line baseline via font Ascent.
+		originX := float32(math.Round(float64(box.X * scale)))
+		originY := float32(math.Round(float64((baseline - metrics.Ascent) * scale)))
+
+		if inGlyphZone {
+			step := float32(cellPx)
+			for _, blk := range mask.blocks {
+				ops = append(ops, drawBlock{
+					x: originX + float32(blk.x)*step,
+					y: originY + float32(blk.y)*step,
+					w: step,
+					h: step,
+				})
+			}
+		}
+
+		if hasParticles {
+			particleCell := float32(coarsePx)
+			t := max(0.0, min(1.0, ageMs/StreamPixelTrailParticleMs))
+			eased := float32(StreamEaseOut(t))
+			// Full block first, then half block, then gone.
+			pSize := particleCell
+			if t >= 0.55 {
+				pSize = max(1, float32(math.Round(float64(particleCell*0.5))))
+			}
+			halfShift := (particleCell - pSize) * 0.5
+			count := min(StreamPixelTrailParticles, len(mask.blocks))
+			for k := 0; k < count; k++ {
+				h := streamPosHash(uint64(globalIdx), uint64(k+1))
+				blk := mask.blocks[int(h%uint64(len(mask.blocks)))]
+				// Drift back 2..5 blocks and up 1..3 blocks.
+				driftX := float32(2+(h>>8)%4) * particleCell * eased
+				driftY := float32(1+(h>>16)%3) * particleCell * eased
+				px := float32(math.Round(float64(originX + float32(blk.x)*float32(cellPx) - driftX + halfShift)))
+				py := float32(math.Round(float64(originY + float32(blk.y)*float32(cellPx) - driftY + halfShift)))
+				ops = append(ops, drawBlock{x: px, y: py, w: pSize, h: pSize})
+			}
+		}
+	}
+
+	if len(ops) == 0 {
+		return
+	}
+
+	if state.canvas == nil || state.w != devW || state.h != devH {
+		state.canvas = ui.NewCanvas(devW, devH)
+		state.canvas.Bitmap().Pixelated()
+		state.w, state.h = devW, devH
+	}
+	solidWhite := ui.RGB(255, 255, 255)
+	state.canvas.Draw(p, func(cp *ui.Painter) {
+		for _, op := range ops {
+			cp.Fill(ui.Rect{X: op.x, Y: op.y, W: op.w, H: op.h}, solidWhite, 0)
+		}
+	})
+	p.ImageRegion(
+		state.canvas.Bitmap(),
+		ui.Rect{X: 0, Y: 0, W: float32(devW), H: float32(devH)},
+		ui.Rect{X: rect.X, Y: rect.Y, W: float32(devW) / scale, H: float32(devH) / scale},
+		ui.ImageOptions{Tint: ink.Alpha(StreamPixelTrailOpacity)},
+	)
+}
+
+func streamPosHash(pos, salt uint64) uint64 {
+	x := (pos+1)*0x9e3779b97f4a7c15 ^ (salt+0x517cc1b727220a95)*0xbf58476d1ce4e5b9
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}

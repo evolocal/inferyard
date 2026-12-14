@@ -200,12 +200,39 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 			m.Metrics = delta.Metrics.Clone()
 			c.seq++
 			now := time.Now()
-			if prevStatus != m.Status || now.Sub(c.lastEmit) >= chatEmitThrottle {
+			elapsed := now.Sub(c.lastEmit)
+			if prevStatus != m.Status || elapsed >= chatEmitThrottle {
+				c.stopFlushTimerLocked()
 				c.lastEmit = now
 				emitSeq = c.seq
 				shouldEmit = true
+			} else {
+				c.pendingEmit = true
+				if c.flushTimer == nil {
+					delay := chatEmitThrottle - elapsed
+					c.flushTimer = time.AfterFunc(delay, func() {
+						c.flushPendingDelta(seq)
+					})
+				}
 			}
 		}
+	}
+	c.mu.Unlock()
+	if shouldEmit {
+		c.publish(emitSeq)
+	}
+}
+
+func (c *chatStore) flushPendingDelta(seq uint64) {
+	var emitSeq uint64
+	shouldEmit := false
+	c.mu.Lock()
+	if c.streamSeq == seq && c.pendingEmit {
+		c.pendingEmit = false
+		c.flushTimer = nil
+		c.lastEmit = time.Now()
+		emitSeq = c.seq
+		shouldEmit = true
 	}
 	c.mu.Unlock()
 	if shouldEmit {
@@ -227,6 +254,7 @@ func (c *chatStore) finishStream(seq uint64, sessID, msgID string, metrics ChatT
 		c.mu.Unlock()
 		return
 	}
+	c.stopFlushTimerLocked()
 	cancel := c.streamCancel
 	c.streamCancel = nil
 	c.streamingSessionID, c.streamingMessageID = "", ""

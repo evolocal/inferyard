@@ -68,7 +68,7 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 		// Some installs prefill LogPath without writing it; hide the toggle until the log has content.
 		hasLog := logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != ""
 		collapseReveal(c, "polystrata-log-"+task.TaskId, hasLog, 0, func() {
-			s.polystrataInstallLogSection(c, task.TaskId, logPath)
+			s.polystrataInstallLogSection(c, task.TaskId, logPath, running)
 		})
 		if task.Kind != core.ManagedStrataInstallMode {
 			s.polystrataRuntimeProxyGuidance(c, task)

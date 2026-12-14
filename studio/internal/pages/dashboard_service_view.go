@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -48,33 +49,56 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 				}
 				return core.ReadLogTail(logPath, 20)
 			})
-			showLoading := delayedVisible(c, body, "engine-log-load", !loaded)
+			liveTail := !loaded || w.engineState.State == "starting"
+			logBuf := w.streams.Sync(c, "log-engine-"+logPath, design.StreamConfig{
+				Effect: design.StreamEffectPixelTrail,
+				Unit:   design.StreamUnitLetter,
+			}, tail, liveTail)
+			follow := ui.Local(body, "follow", func() streamFollowState { return streamFollowState{} })
 			if !loaded {
 				body.MinHeight(120).AlignItems(ui.Center).Justify(ui.Center)
 			}
 			body.Children(func() {
 				if !loaded {
-					if showLoading {
-						hCenter(c, t.Density.Row, func() {
-							activitySpinner(c, tr(c, "reports.list.loading"))
-							secondaryCaption(c, tr(c, "reports.list.loading"))
-						})
-					}
+					design.StreamWaitIndicator(c, design.StreamWaitOptions{
+						Key:     "engine-log-" + logPath,
+						Label:   tr(c, "reports.list.loading"),
+						Font:    ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
+						Ink:     t.Color.FgPrimary,
+						Dark:    c.Theme().Dark,
+						Reduced: !motionAnimated(c),
+						Buffer:  logBuf,
+					})
 					return
 				}
 				if err != nil {
 					ui.Text(c, trf(c, "dashboard.engine_log.read_failed", "error", err.Error())).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 					return
 				}
-				if tail == "" {
+				visible := logBuf.VisibleText()
+				if visible == "" {
 					secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
 					return
 				}
-				applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).FillWidth().MaxHeight(260), materialSunken).
-					Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
-					ui.Column(c).FillWidth().Padding(t.Density.Inset, max(t.Density.Stack, scrollbarGutter), t.Density.Inset, t.Density.Inset).Children(func() {
-						ui.Text(c, tail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+				follow.sync(logBuf.Streaming() || !logBuf.Settled())
+				ui.Box(c).FillWidth().MaxHeight(260).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
+					applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).TrackScroll(&follow.scroll).FillWidth().MaxHeight(260), materialSunken).
+						Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
+						ui.Column(c).FillWidth().Padding(t.Density.Inset, max(t.Density.Stack, scrollbarGutter), t.Density.Inset, t.Density.Inset).Children(func() {
+							design.StreamText(c, visible, design.StreamTextOptions{
+								Key:        "engine-log-" + logPath,
+								Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5)},
+								Color:      t.Color.FgPrimary,
+								Dark:       c.Theme().Dark,
+								Reduced:    !motionAnimated(c),
+								Selectable: true,
+								Buffer:     logBuf,
+							})
+						})
 					})
+					if follow.showJumpButton() {
+						renderJumpToLatestPill(c, "jump-engine-log", follow.jumpToLatest)
+					}
 				})
 			})
 		})
