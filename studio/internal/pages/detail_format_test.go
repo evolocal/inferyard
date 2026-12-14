@@ -45,19 +45,15 @@ func TestDetailOutcomeBadgesPlanA(t *testing.T) {
 	failLabel := l10n.TR("reports.quality.fail")
 	execFailLabel := l10n.TR("detail.outcome.exec_failed")
 
-	requireTexts(t, tt,
-		fmt.Sprintf("%s 60", passLabel),
-		fmt.Sprintf("%s 10", failLabel),
-	)
+	requireFind(t, tt, fmt.Sprintf("%s 60", passLabel))
+	requireFind(t, tt, fmt.Sprintf("%s 10", failLabel))
 	requireNoTexts(t, tt, fmt.Sprintf("%s 0", execFailLabel))
 
 	outcomes.execFail = 2
 	tt.Frame()
-	requireTexts(t, tt,
-		fmt.Sprintf("%s 60", passLabel),
-		fmt.Sprintf("%s 10", failLabel),
-		fmt.Sprintf("%s 2", execFailLabel),
-	)
+	requireFind(t, tt, fmt.Sprintf("%s 60", passLabel))
+	requireFind(t, tt, fmt.Sprintf("%s 10", failLabel))
+	requireFind(t, tt, fmt.Sprintf("%s 2", execFailLabel))
 }
 
 func TestDetailPagesRenderOutcomeBadges(t *testing.T) {
@@ -89,7 +85,9 @@ func TestDetailPagesRenderOutcomeBadges(t *testing.T) {
 		} {
 			tt := testUI(render, 960, 560)
 			tt.Frame()
-			requireTexts(t, tt, want...)
+			for _, w := range want {
+				requireFind(t, tt, w)
+			}
 			requireNoTexts(t, tt, unwanted...)
 		}
 	}
@@ -105,18 +103,30 @@ func TestDetailPagesRenderOutcomeBadges(t *testing.T) {
 
 func TestDetailOutcomeBadgesWidthStable(t *testing.T) {
 	var total *int64
-	var tailBox ui.Rect
+	outcomes := caseOutcomes{pass: 3, fail: 1}
 	tt := testUI(func(c *ui.Context) {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			detailOutcomeBadges(c, caseOutcomes{pass: 3, fail: 1}, total)
-			tailBox = ui.Box(c).Size(20, 20).LayoutBounds()
+			detailOutcomeBadges(c, outcomes, total)
+			ui.Box(c).Size(20, 20).Label("outcome-tail")
 		})
-	}, 520, 100)
+	}, 640, 100)
 	tt.Frame()
-	x0 := tailBox.X
+	x0 := requireFind(t, tt, "outcome-tail").X
 	total = ptr(int64(20))
+	outcomes = caseOutcomes{pass: 120, fail: 14}
 	tt.Frame()
-	if dx := tailBox.X - x0; dx < -0.5 || dx > 0.5 {
-		t.Fatalf("detailOutcomeBadges shifted when 2-digit total arrived: %.1f -> %.1f", x0, tailBox.X)
+	x1 := requireFind(t, tt, "outcome-tail").X
+	if dx := x1 - x0; dx < -0.5 || dx > 0.5 {
+		t.Fatalf("detailOutcomeBadges shifted when counts/total grew: %.1f -> %.1f", x0, x1)
+	}
+
+	outcomes = caseOutcomes{pass: 3, fail: 1, execFail: 1}
+	tt.Frame()
+	x2 := requireFind(t, tt, "outcome-tail").X
+	outcomes = caseOutcomes{pass: 106, fail: 14, execFail: 12}
+	tt.Frame()
+	x3 := requireFind(t, tt, "outcome-tail").X
+	if dx := x3 - x2; dx < -0.5 || dx > 0.5 {
+		t.Fatalf("detailOutcomeBadges (3 badges) shifted when counts grew: %.1f -> %.1f", x2, x3)
 	}
 }
