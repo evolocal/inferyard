@@ -17,7 +17,7 @@ import (
 const (
 	DefaultSupabaseURL            = "https://qyztxpuzteyninwldgps.supabase.co"
 	DefaultSupabasePublishableKey = "sb_publishable_MejSflK2ir3KutLfGXVn1g_JW5yUgsy"
-	DefaultWebsiteURL             = "https://local-ai.guoxudong.io"
+	DefaultWebsiteURL             = "https://evolocal.ai"
 )
 
 // Credentials matches the shared auth.json format read and written by CLI and Studio.
