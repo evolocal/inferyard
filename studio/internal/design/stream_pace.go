@@ -315,7 +315,7 @@ func (b *StreamBuffer) needsTreeFrame(now time.Time, releasableUnits int, reduce
 	return b.waitNeedsTreeFrame(now, reducedMotion)
 }
 
-func (b *StreamBuffer) waitNeedsTreeFrame(now time.Time, reducedMotion bool) bool {
+func (b *StreamBuffer) waitNeedsTreeFrame(now time.Time, _ bool) bool {
 	if b.startedAt.IsZero() {
 		return false
 	}
@@ -327,11 +327,8 @@ func (b *StreamBuffer) waitNeedsTreeFrame(now time.Time, reducedMotion bool) boo
 		return false
 	}
 	elapsedMs := now.Sub(b.startedAt).Seconds() * 1000
-	if reducedMotion {
-		// Only need one frame to mount at 300ms; once shown, reduced motion is static.
-		return elapsedMs < StreamWaitSkipMs+16
-	}
-	// Rebuild tree during 0..300ms skip and 300..580ms fade-in; after that Painter.AnimationFrame drives rose/shimmer.
+	// Rebuild tree during 0..300ms skip and 300..580ms fade-in (opacity reaches 1.0 under both normal
+	// and reduced motion); after that Painter.AnimationFrame drives rose/shimmer and reduced motion rests.
 	return elapsedMs < StreamWaitSkipMs+StreamWaitFadeInMs+16
 }
 

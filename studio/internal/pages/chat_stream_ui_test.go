@@ -48,6 +48,19 @@ func TestNormalizeStreamingMarkdownProgressive(t *testing.T) {
 			t.Fatalf("expected table for %q, got %+v", sample, tblBlocks)
 		}
 	}
+	// Multi-row streaming table must NOT append spurious "---" data rows or hide in-progress body rows.
+	sepDone := parseMarkdownBlocks(normalizeStreamingMarkdown("| Engine | Speed |\n| --- | --- |\n", true))
+	if len(sepDone) != 1 || sepDone[0].kind != mdTable || len(sepDone[0].rows) != 0 {
+		t.Fatalf("completed separator should yield 0 data rows, got %+v", sepDone)
+	}
+	rowDone := parseMarkdownBlocks(normalizeStreamingMarkdown("| Engine | Speed |\n| --- | --- |\n| llama.cpp | 80 tok/s |\n", true))
+	if len(rowDone) != 1 || rowDone[0].kind != mdTable || len(rowDone[0].rows) != 1 {
+		t.Fatalf("completed body row should yield exactly 1 data row, got %+v", rowDone)
+	}
+	rowPartial := parseMarkdownBlocks(normalizeStreamingMarkdown("| Engine | Speed |\n| --- | --- |\n| llama.cpp | 80", true))
+	if len(rowPartial) != 1 || rowPartial[0].kind != mdTable || len(rowPartial[0].rows) != 1 {
+		t.Fatalf("in-progress body row should remain visible, got %+v", rowPartial)
+	}
 
 	// 4. Settled (!streaming) passes raw text unchanged.
 	raw := "Intro\n##"

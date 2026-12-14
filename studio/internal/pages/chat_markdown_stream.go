@@ -135,6 +135,7 @@ func normalizeStreamingMarkdown(raw string, streaming bool) string {
 
 	out := make([]string, 0, len(lines)+1)
 	inCode := false
+	inTable := false
 	codeStartIdx := -1
 	codeCompleteLines := 0
 
@@ -161,6 +162,15 @@ func normalizeStreamingMarkdown(raw string, streaming bool) string {
 			continue
 		}
 
+		if inTable {
+			if trimmed == "" || isTableRowBoundary(trimmed) {
+				inTable = false
+			} else {
+				out = append(out, line)
+				continue
+			}
+		}
+
 		if strings.HasPrefix(trimmed, "```") {
 			inCode = true
 			codeStartIdx = len(out)
@@ -173,19 +183,27 @@ func normalizeStreamingMarkdown(raw string, streaming bool) string {
 			continue
 		}
 
-		// Table header row completed (newline arrived): synthesize a separator if the
-		// separator line has not finished arriving yet so the table card shows immediately.
-		if !isIncomplete && looksLikeCompleteTableHeader(trimmed) {
+		// Table header row completed (newline arrived): emit real or synthetic separator
+		// and enter inTable so subsequent separator/body rows never trigger another header.
+		if !isIncomplete && !isTableSeparatorLine(trimmed) && looksLikeCompleteTableHeader(trimmed) {
 			if i == len(lines)-1 {
 				out = append(out, line, buildSyntheticTableSeparator(trimmed))
+				inTable = true
 				continue
 			}
 			nextIdx := i + 1
+			if isTableSeparatorLine(lines[nextIdx]) {
+				out = append(out, line, lines[nextIdx])
+				inTable = true
+				i++
+				continue
+			}
 			nextIncomplete := nextIdx == len(lines)-1 && !endsWithNewline
 			if nextIncomplete {
 				nextTrim := strings.TrimSpace(lines[nextIdx])
 				if nextTrim == "" || isPartialTableSeparator(nextTrim) {
 					out = append(out, line, buildSyntheticTableSeparator(trimmed))
+					inTable = true
 					i++
 					continue
 				}

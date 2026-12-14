@@ -133,6 +133,17 @@ func TestStreamWaitTimingsAndSkipUnder300ms(t *testing.T) {
 	if visDone, _, _ := slow.WaitState(t0.Add(910 * time.Millisecond)); visDone {
 		t.Fatal("expected wait faded out after 200ms")
 	}
+
+	// Under reduced motion, wait fade-in must keep scheduling frames until opacity reaches 1.0, then rest.
+	red := NewStreamBuffer("red-wait", StreamConfig{Effect: StreamEffectBlurIn, Unit: StreamUnitWord}, "", true, t0)
+	if _, active := red.Advance(t0.Add(400*time.Millisecond), true); !active {
+		t.Fatal("expected reduced-motion wait still active while fading in at 400ms")
+	}
+	_, activeAt650 := red.Advance(t0.Add(650*time.Millisecond), true)
+	visRed, opRed, _ := red.WaitState(t0.Add(650 * time.Millisecond))
+	if !visRed || opRed < 0.99 || activeAt650 {
+		t.Fatalf("expected reduced-motion wait settled at opacity 1.0 and idle at 650ms, got vis=%v op=%v active=%v", visRed, opRed, activeAt650)
+	}
 }
 
 func TestRollingLogTailOverlapPreservesSettledLines(t *testing.T) {
