@@ -128,6 +128,10 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	var pendingInterference *pendingInterferenceSample
+	if inspectProcessInterferenceFunc == nil {
+		pendingInterference = beginProcessInterferenceSample(ctx, processInterferenceDefaultWindow)
+	}
 	hardware, err := HardwareSnapshot(ctx, diskPath)
 	if err != nil {
 		return nil, err
@@ -144,12 +148,27 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 	if platformVal == "" {
 		platformVal = PlatformName()
 	}
+	interfOpts := ProcessInterferenceOptions{
+		TotalMemoryBytes:     asInt64Default(hardware["memory_total_bytes"], 0),
+		AvailableMemoryBytes: asInt64Default(hardware["memory_available_bytes"], 0),
+		LogicalCPUs:          int(asInt64Default(hardware["logical_cpus"], 0)),
+	}
+	var interference map[string]any
+	if pendingInterference != nil {
+		interference = pendingInterference.finish(ctx, interfOpts)
+	} else {
+		interference = inspectProcessInterferenceFunc(ctx, interfOpts)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"kind":                   PreflightKind,
 		"hardware":               hardware,
 		"models":                 models,
 		"recommendation":         recommendation,
 		"starter_recommendation": RecommendStarter(hardware, models),
+		"process_interference":   interference,
 		"model_requests_sent":    0,
 		"platform_capabilities":  PlatformCapabilities(platformVal),
 		"ready_to_run":           false,

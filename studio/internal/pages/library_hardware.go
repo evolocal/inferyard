@@ -95,6 +95,7 @@ func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePo
 						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 							deviceHardwareRows(c, hw)
 						})
+						s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-remote", true, spec.snapshot, deviceDetailInterferenceMaxShown, false)
 					}
 				} else {
 					s.libraryHardwareDetails(c, spec.snapshot, spec.parseError)
@@ -125,6 +126,7 @@ func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject,
 		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			deviceHardwareRows(c, snapshot.object("hardware"))
 		})
+		s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-local", true, snapshot, deviceDetailInterferenceMaxShown, false)
 	}
 	deviceErr := s.device.LastError
 	if s.suppressOutdatedCLIError(deviceErr) {

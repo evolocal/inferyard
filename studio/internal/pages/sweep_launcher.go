@@ -197,6 +197,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 			},
 		})
 	})
+	s.renderBenchmarkProcessInterference(c, "sweep-process-interference", !showActive && !showConfirm)
 	collapseReveal(c, "sweep-start-submit", !showActive && !showConfirm, t.Density.CardGap, func() {
 		cardDivider(c)
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {

@@ -284,6 +284,7 @@ func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.Node
 	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", bundles, false, len(selectedBundles))
 	s.benchmarkReasoningView(c)
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
+	s.renderBenchmarkProcessInterference(c, "remote-candidate-process-interference", true)
 	cardDivider(c)
 	dialogActionsRow(c, func() {
 		primaryActionButton(c, tr(c, "dashboard.candidate.start"), s.actionBusy("start-remote-candidate")).

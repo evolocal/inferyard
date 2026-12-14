@@ -156,6 +156,7 @@ func (s *viewState) renderSpeedConfigPanel(c *ui.Context, spec speedConfigPanelS
 	collapseReveal(c, spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {
 		noticeBanner(c, noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
 	})
+	s.renderBenchmarkProcessInterference(c, spec.noticeKey+"-process-interference", true)
 	cardDivider(c)
 	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 		primaryActionButton(c, tr(c, "speed.action.start"), spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart)

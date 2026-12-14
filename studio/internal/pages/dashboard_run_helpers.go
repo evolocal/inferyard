@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -142,4 +143,54 @@ func (s *viewState) takeWorkspaceDeviceRequest() (core.WizardRequest, bool) {
 	}
 	s.deviceChecked = s.progress.Workspace
 	return core.WizardRequest{Command: s.nextCommand()}, true
+}
+
+func (s *viewState) verifyTaskEngines() {
+	if s.service == nil || (s.win == nil && s.updateWindow == nil) || s.engineVerifyPending {
+		return
+	}
+	unchecked := s.hasUncheckedRegistryEngine()
+	if !unchecked && (s.win == nil || s.task.stage != "prepare_candidate" || s.busy || s.refreshing) {
+		return
+	}
+	now := time.Now()
+	if !unchecked && !s.task.lastVerify.IsZero() && now.Sub(s.task.lastVerify) < 5*time.Second {
+		return
+	}
+	s.task.lastVerify, s.engineVerifyPending = now, true
+	go func() {
+		s.service.VerifyEngines()
+		s.updateView(func() {
+			s.engineVerifyPending = false
+			if s.ctx == nil || s.ctx.Err() == nil {
+				s.checks = s.service.EngineChecks()
+			}
+		})
+	}()
+}
+
+func (s *viewState) checkWorkspaceDevice() {
+	if s.progress == nil || s.progress.DevicePreflight.Status != "missing" || s.busy || s.ready.CLI.Status != "ok" || s.needsTaskAssets() {
+		return
+	}
+	if s.service == nil {
+		return
+	}
+	request, ok := s.takeWorkspaceDeviceRequest()
+	if !ok {
+		return
+	}
+	s.guideWork(func() (string, *core.ApiError) {
+		r, e := s.service.WizardExecute(s.ctx, request)
+		if e != nil {
+			return "", e
+		}
+		if missingModelResult(r) {
+			return "", nil
+		}
+		if r.ExitCode != 0 {
+			return "", wizardFailure(r)
+		}
+		return l10n.TR("dashboard.toast.device_check_done"), nil
+	})
 }

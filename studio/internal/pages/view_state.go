@@ -375,6 +375,7 @@ type refreshRuntimeState struct {
 	snapshotMu         sync.Mutex
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64
-	updateWindow       func(func())
-	runtimeRead        runtimeReadState
+	updateWindow          func(func())
+	runtimeRead           runtimeReadState
+	lastAutoDeviceRefresh time.Time
 }
