@@ -160,6 +160,7 @@
   "detail.case_drawer.prompt_missing": "当前记录未包含题目内容。",
   "detail.case_drawer.prompt_title": "题目",
   "detail.case_drawer.prompt_unavailable": "当前报告未记录题目与回答，可从历史运行重新生成报告。",
+  "detail.case_drawer.response_empty": "模型未输出正文（可能已达输出上限或返回空响应）。",
   "detail.case_drawer.response_title": "模型回答",
   "detail.case_drawer.title": "题目详情",
   "detail.cases_table_label": "题目进度表",

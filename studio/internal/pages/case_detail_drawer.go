@@ -198,6 +198,7 @@ type casePaneSpec struct {
 	titleKey  string
 	copyKey   string
 	body      string
+	muted     bool
 	scrollKey string
 	padL      float32
 	padR      float32
@@ -255,22 +256,27 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 		})
 		cardVerticalDivider(c)
 		ui.Column(c).Grow(58).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Surface).Children(func() {
-			if spec.hasResponse {
+			showResponse := spec.hasResponse || spec.showExpected
+			if showResponse {
+				respBody, respCopy, respMuted := spec.item.Response, "detail.case_drawer.copy_response", false
+				if !spec.hasResponse {
+					respBody, respCopy, respMuted = tr(c, "detail.case_drawer.response_empty"), "", true
+				}
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
-						body: spec.item.Response, scrollKey: "case-response-scroll-" + spec.item.Key,
+						titleKey: "detail.case_drawer.response_title", copyKey: respCopy,
+						body: respBody, muted: respMuted, scrollKey: "case-response-scroll-" + spec.item.Key,
 						padL: t.Density.Section, padR: t.Density.Page, padB: t.Density.Section,
 					})
 				})
 			}
-			if spec.hasResponse && spec.showExpected {
+			if showResponse && spec.showExpected {
 				cardDivider(c).Shrink(0)
 			}
 			if spec.showExpected {
 				expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
-				if spec.hasResponse {
+				if showResponse {
 					expectedBox.MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
 				} else {
 					expectedBox.Grow(1)
@@ -306,20 +312,25 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 					infoBanner(c, tr(c, casePromptMissingKey(spec.item.IsReport)))
 				})
 			}
-			if spec.hasResponse {
+			showResponse := spec.hasResponse || spec.showExpected
+			if showResponse {
 				if spec.hasPrompt {
 					cardDivider(c)
+				}
+				respBody, respCopy, respMuted := spec.item.Response, "detail.case_drawer.copy_response", false
+				if !spec.hasResponse {
+					respBody, respCopy, respMuted = tr(c, "detail.case_drawer.response_empty"), "", true
 				}
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
-						body: spec.item.Response, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+						titleKey: "detail.case_drawer.response_title", copyKey: respCopy,
+						body: respBody, muted: respMuted, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
 					})
 				})
 			}
 			if spec.showExpected {
-				if spec.hasPrompt || spec.hasResponse {
+				if spec.hasPrompt || showResponse {
 					cardDivider(c)
 				}
 				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
@@ -338,8 +349,12 @@ func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 	t := tokens(c)
 	s.casePaneHeader(c, spec)
 	content := func() {
+		bodyColor := t.Color.FgPrimary
+		if spec.muted {
+			bodyColor = t.Color.FgTertiary
+		}
 		ui.Column(c).FillWidth().Padding(0, spec.padR, spec.padB, spec.padL).Children(func() {
-			ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Selectable()
+			ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(bodyColor).Selectable()
 		})
 	}
 	if spec.scrollKey != "" {
@@ -354,7 +369,9 @@ func (s *viewState) casePaneHeader(c *ui.Context, spec casePaneSpec) {
 	hRow(c, t.Density.Tight+2, func() {
 		components.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
 		truncText(c, tr(c, spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
-		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), false).OnClick(func() { s.copyCaseText(c, spec.body) })
+		if spec.copyKey != "" {
+			caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), false).OnClick(func() { s.copyCaseText(c, spec.body) })
+		}
 	}).Padding(t.Density.Stack+2, spec.padR, t.Density.Stack, spec.padL)
 }
 

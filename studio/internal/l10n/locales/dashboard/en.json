@@ -160,6 +160,7 @@
   "detail.case_drawer.prompt_missing": "Prompt text is not available in this record.",
   "detail.case_drawer.prompt_title": "Prompt",
   "detail.case_drawer.prompt_unavailable": "This report does not contain prompt and answer text. Recreate the report from Run History to inspect them.",
+  "detail.case_drawer.response_empty": "No model response text (output may have hit the token limit or returned empty).",
   "detail.case_drawer.response_title": "Model Response",
   "detail.case_drawer.title": "Case Details",
   "detail.cases_table_label": "Case progress table",
