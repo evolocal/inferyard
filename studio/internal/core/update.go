@@ -26,7 +26,7 @@ const (
 	UpdateApplying     = "applying"
 	UpdateError        = "error"
 
-	defaultUpdateAPIURL           = "https://updates.guoxudong.io/latest.json"
+	defaultUpdateAPIURL           = "https://updates.evolocal.ai/latest.json"
 	defaultFallbackUpdateAPIURL   = "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
 	DefaultReleasesURL            = "https://github.com/sunny0826/inferyard/releases"
 	defaultUpdateStartupDelay     = 2 * time.Second

@@ -91,7 +91,7 @@ jobs:
         shell: bash
         env:
           WEBSITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
-          WEBSITE_REPO: local-ai-club/website
+          WEBSITE_REPO: evolocal/website
           WEBSITE_WORKFLOW: deploy-static.yml
         run: |
           if [ -z "$WEBSITE_DISPATCH_TOKEN" ]; then

@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	DefaultBundleURL = "https://updates.guoxudong.io/catalog/v1/catalog.bundle.json"
+	DefaultBundleURL = "https://updates.evolocal.ai/catalog/v1/catalog.bundle.json"
 	cacheMetaName    = "catalog.meta.json"
 	maxBundleBytes   = 16 << 20 // 16 MiB safety cap
 )

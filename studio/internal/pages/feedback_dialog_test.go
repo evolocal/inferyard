@@ -105,7 +105,7 @@ func TestFeedbackDialogSubmitToggleDiagnosticsAndReceipt(t *testing.T) {
 		requests <- body
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"outcome":"created","ticket_id":42,"status":"open","workspace_url":"https://local-ai.guoxudong.io/me#feedback-42"}`))
+		_, _ = w.Write([]byte(`{"outcome":"created","ticket_id":42,"status":"open","workspace_url":"https://evolocal.ai/me#feedback-42"}`))
 	}))
 	defer srv.Close()
 	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
