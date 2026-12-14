@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
+      darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json }}
+      darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -50,6 +52,15 @@ jobs:
             echo "No commits on main in the last 26 hours: skipping heavy Nightly jobs."
             echo "should_run=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: Select macOS runner
+        id: darwin_runner
+        if: steps.check.outputs.should_run == 'true'
+        shell: bash
+        env:
+          RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+          MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
+          REPOSITORY: ${{ github.repository }}
+        run: python3 tools/release_ci.py select-darwin-runner
 
   cli-tests:
     name: go cli suite (${{ matrix.os }})
@@ -261,11 +272,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Consolidate all macOS Nightly suites onto one macos-15 VM acquisition via a
-  # reusable workflow so peak-hour Apple Silicon pool contention does not cancel
-  # parallel queued jobs at GitHub's 15-minute hosted-runner acquisition timeout.
+  # Prefer the self-hosted macOS ARM64 runner when online; fall back to one
+  # consolidated macos-15 VM acquisition so peak-hour Apple Silicon pool
+  # contention does not cancel parallel queued jobs at GitHub's 15-minute
+  # hosted-runner acquisition timeout.
   macos-suite:
-    name: macos full suite (macos-15)
+    name: macos full suite
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     uses: ./.github/workflows/nightly-macos.yml
+    with:
+      runner_json: ${{ needs.gate.outputs.darwin_runner_json || '"macos-15"' }}
+      is_self_hosted: ${{ needs.gate.outputs.darwin_is_self_hosted == 'true' }}
