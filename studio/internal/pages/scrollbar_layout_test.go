@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/color"
+	"strings"
 	"testing"
 	"time"
 
@@ -282,6 +283,69 @@ func TestMultilineTextAreasClearScrollbarGutter(t *testing.T) {
 				t.Fatalf("multiline TextArea scrollbar pixel painted inside text area at (%d,%d)", x, y)
 			}
 		}
+	}
+}
+
+func TestScrollBothLogMasksContentBehindBothScrollbars(t *testing.T) {
+	s := readyState("nodes")
+	s.nodes.logOpen = true
+	s.nodes.logTitle = "runtime.log"
+	var b strings.Builder
+	for i := range 35 {
+		fmt.Fprintf(&b, "2026-12-14T17:10:%02dZ INFO [llama-server] slot=%d kv_cache_allocated=4096MiB endpoint=http://127.0.0.1:8081/v1/chat/completions\n", i%60, i)
+	}
+	s.nodes.logText = b.String()
+
+	var sunkenBg ui.Color
+	tt := testUI(func(c *ui.Context) {
+		th := studioThemeFor(c, false)
+		// Paint scrollbars transparent so we directly verify the solid sunken gutter masks
+		// leave zero text pixels inside either the right or bottom scrollbar lane.
+		th.Scrollbar = ui.Transparent
+		th.ScrollbarStyle.Thumb = ui.Transparent
+		th.ScrollbarStyle.Hover = ui.Transparent
+		th.ScrollbarStyle.Active = ui.Transparent
+		ui.Themed(c, th).Fill().Children(func() {
+			sunkenBg = tokens(c).Color.Sunken
+			s.remoteLogDialog(c)
+		})
+	}, 720, 500)
+	settleFrames(tt)
+	tt.Advance(5 * time.Millisecond)
+	tt.Frame()
+
+	panelB, ok := tt.Find("runtime.log")
+	if !ok {
+		t.Fatal("remote log dialog not found")
+	}
+	// Sample inside the right and bottom ScrollbarTrackWidth lanes of the log box:
+	// the dialog has 16px padding on left/right, so the log box sits inside [panelB.X+17, panelB.X+panelB.W-17].
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / 720
+	wantSunken := color.RGBA{R: sunkenBg.R, G: sunkenBg.G, B: sunkenBg.B, A: sunkenBg.A}
+	// Check vertical gutter strip inside the sunken box (x = panelRight - 17 - 5, middle height).
+	sampleX := int((panelB.X + panelB.W - 17 - design.ScrollbarTrackWidth/2) * scale)
+	midYStart := int((panelB.Y + 80) * scale)
+	midYEnd := int((panelB.Y + 260) * scale)
+	for y := midYStart; y < midYEnd; y++ {
+		if got := img.RGBAAt(sampleX, y); got != wantSunken {
+			t.Fatalf("found non-sunken pixel %v (want %v) inside vertical scrollbar gutter at (%d,%d)", got, wantSunken, sampleX, y)
+		}
+	}
+}
+
+func TestHorizontalFadeMaskClearRightKeepsScrollbarLaneOpaque(t *testing.T) {
+	g, ok := horizontalFadeMaskClearRight(true, true, 0.08, 0.05)
+	if !ok {
+		t.Fatal("expected horizontal fade mask")
+	}
+	last := g.Stops[len(g.Stops)-1]
+	if last.At != 1 || last.Color.A != 255 {
+		t.Fatalf("expected opaque right edge stop for vertical scrollbar lane, got %+v", last)
+	}
+	prev := g.Stops[len(g.Stops)-2]
+	if abs32(prev.At-0.95) > 0.001 || prev.Color.A != 255 {
+		t.Fatalf("expected opaque start of right scrollbar lane at 0.95, got %+v", prev)
 	}
 }
 

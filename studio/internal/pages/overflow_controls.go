@@ -13,6 +13,10 @@ import (
 
 const scrollbarGutter = design.ScrollbarGutter
 
+func renderScrollGutterMasks(c *ui.Context, bg ui.Color, right, bottom bool) {
+	design.RenderScrollGutterMasks(c, bg, right, bottom)
+}
+
 func fontScaleFactor(c *ui.Context) float32       { return design.FontScaleFactor(c) }
 func estimatedContentWidth(c *ui.Context) float32 { return design.EstimatedContentWidth(c) }
 func setContentWidthHint(c *ui.Context, width float32) {
@@ -80,19 +84,34 @@ func truncTextMiddleNoFocus(c *ui.Context, text string, size float32, weight int
 }
 
 func horizontalFadeMask(canLeft, canRight bool, fadeFrac float32) (ui.LinearGradient, bool) {
+	return horizontalFadeMaskClearRight(canLeft, canRight, fadeFrac, 0)
+}
+
+// horizontalFadeMaskClearRight fades overflowing left/right content edges while keeping
+// the rightmost rightClearFrac (e.g. a vertical scrollbar lane) completely opaque so the
+// scrollbar thumb is never dimmed by the content fade.
+func horizontalFadeMaskClearRight(canLeft, canRight bool, fadeFrac, rightClearFrac float32) (ui.LinearGradient, bool) {
 	if !canLeft && !canRight {
 		return ui.LinearGradient{}, false
 	}
 	black := ui.RGB(0, 0, 0)
+	clearR := max(float32(0), min(float32(0.25), rightClearFrac))
+	end := 1 - clearR
 	f := max(float32(0.04), min(float32(0.18), fadeFrac))
-	stops := make([]ui.GradientStop, 0, 4)
+	if end < f*2+0.02 {
+		f = max(float32(0.02), (end-0.02)/2)
+	}
+	stops := make([]ui.GradientStop, 0, 6)
 	if canLeft {
 		stops = append(stops, ui.GradientStop{Color: ui.Transparent, At: 0}, ui.GradientStop{Color: black, At: f})
 	} else {
 		stops = append(stops, ui.GradientStop{Color: black, At: 0})
 	}
 	if canRight {
-		stops = append(stops, ui.GradientStop{Color: black, At: 1 - f}, ui.GradientStop{Color: ui.Transparent, At: 1})
+		stops = append(stops, ui.GradientStop{Color: black, At: end - f}, ui.GradientStop{Color: ui.Transparent, At: end})
+		if clearR > 0 {
+			stops = append(stops, ui.GradientStop{Color: black, At: end}, ui.GradientStop{Color: black, At: 1})
+		}
 	} else {
 		stops = append(stops, ui.GradientStop{Color: black, At: 1})
 	}

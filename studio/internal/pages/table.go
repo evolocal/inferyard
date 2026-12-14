@@ -94,12 +94,19 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 		if spec.padR > 0 || spec.padB > 0 {
 			viewport.Padding(0, spec.padR, spec.padB, 0)
 		}
-		if g, ok := horizontalFadeMask(spec.canLeft, spec.canRight, spec.fadeFrac); ok {
+		var rightClearFrac float32
+		if spec.padR > 0 && spec.effectiveW > 0 {
+			rightClearFrac = spec.padR / spec.effectiveW
+		}
+		if g, ok := horizontalFadeMaskClearRight(spec.canLeft, spec.canRight, spec.fadeFrac, rightClearFrac); ok {
 			viewport.MaskLinearGradient(g)
 		}
 		syncPageTableViewportBounds(c, s, viewport, spec)
 		viewport.Children(func() {
 			renderPageTableContent(c, s, label, spec, count, cell)
+			if spec.padR > 0 || spec.padB > 0 {
+				renderScrollGutterMasks(c, tokens(c).Color.Surface, spec.padR > 0, spec.padB > 0)
+			}
 		})
 		renderPageTableScrollButtons(c, s, label, spec)
 	})

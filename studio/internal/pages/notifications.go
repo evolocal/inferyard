@@ -375,7 +375,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 		ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).Children(func() {
 			inboxCardRadius := concentricRadius(t.Radius.Surface, t.Density.Row)
 			listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().
-				Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Stack).Gap(t.Density.Row)
+				Padding(t.Density.Row, max(t.Density.Section, scrollbarGutter)).Gap(t.Density.Row)
 			items := beginStaggerList(c, listHost, 0)
 			listHost.Children(func() {
 				for _, item := range inbox {

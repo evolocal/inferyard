@@ -58,3 +58,18 @@ func ApplyScrollRightBleed(el ui.Element, parentPad float32) ui.Element {
 	}
 	return el.FillWidth().MinWidth(0).Padding(0, ScrollbarGutter, 0, 0)
 }
+
+// RenderScrollGutterMasks paints viewport-pinned background strips along the right and/or
+// bottom scrollbar lanes of an enclosing scroll container. MyGo pins Absolute children to
+// the scroll viewport and paints them after flow content (inside the container's clip rect)
+// yet before scrollbars, so scrolling content never shows through behind either scrollbar.
+func RenderScrollGutterMasks(c *ui.Context, bg ui.Color, right, bottom bool) {
+	if right {
+		ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Width(ScrollbarGutter).
+			Background(bg).PassThrough()
+	}
+	if bottom {
+		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(ScrollbarGutter).
+			Background(bg).PassThrough()
+	}
+}
