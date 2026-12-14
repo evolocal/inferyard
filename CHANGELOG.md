@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.56
+
+- feat(device-check,studio): detect local interfering processes and allow safe closing (#561)
+- fix(studio,cli): repair MLX-VLM components, refresh drawer memory, and tighten health probes (#559)
+- docs(readme): tighten English and Chinese README copy (#560)
+
 ## 0.0.55
 
 - chore(repo): migrate repository references to evolocal/inferyard and host install scripts on R2 (#557)
