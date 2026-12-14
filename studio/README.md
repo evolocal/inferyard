@@ -8,7 +8,7 @@ InferYard Studio is a pure-Go (`1.27.3`, `CGO_ENABLED=0`) native desktop app bui
 
 ## Pages and first launch
 
-On macOS, open the downloaded `.dmg` from [Releases](https://github.com/sunny0826/inferyard/releases/latest), drag `InferYard Studio.app` into `Applications`, and launch it directly (the macOS release is Developer ID signed and notarized).
+On macOS, open the downloaded `.dmg` from [Releases](https://github.com/evolocal/inferyard/releases/latest), drag `InferYard Studio.app` into `Applications`, and launch it directly (the macOS release is Developer ID signed and notarized).
 
 1. On launch, Studio automatically prepares the local workspace in a non-blocking top strip (creating `~/.inferyard/workspace/{results,models,engines,reports}`, initializing the workspace, and scanning local hardware)—no Python or `uv` is required to launch Studio or run benchmarks (optional managed Python engines like `mlx-lm`, `oMLX`, and `vLLM` install `uv` only when you select them). You can cancel, retry, or adjust the workspace path, download source (`ModelScope` / `Hugging Face`), and proxy inline without leaving the current page—and paired remote machines stay usable while local setup runs.
 2. In **Overview** or **Models → Recommended**, review the suggested model, engine, benchmark results and memory estimate. Download the model, install the engine if needed, then review the launch settings. Studio estimates memory from the download size until the scan supplies the model’s resident size or file size. The launch preview accounts for context length and memory already in use. Hybrid and managed downloads can use a catalog estimate until scanned.

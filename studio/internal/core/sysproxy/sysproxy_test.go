@@ -105,7 +105,7 @@ func TestFallbackProxyFuncNoProxyAndSubprocessCleanup(t *testing.T) {
 	}
 
 	ghURL := "https://github.com/PrismML-Eng/llama.cpp/releases/download/v1/win.zip"
-	apiGHURL := "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
+	apiGHURL := "https://api.github.com/repos/evolocal/inferyard/releases/latest"
 	assertProxy(ghURL, liveOrigin)
 	for _, bypassURL := range []string{
 		apiGHURL,

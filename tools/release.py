@@ -202,7 +202,7 @@ def _repo_web_url(root: Path) -> str:
     )
     raw = res.stdout.strip() if res.returncode == 0 else ""
     match = re.search(r"github\.com[:/]([^/]+/[^/.]+?)(?:\.git)?$", raw)
-    return f"https://github.com/{match.group(1) if match else 'sunny0826/inferyard'}"
+    return f"https://github.com/{match.group(1) if match else 'evolocal/inferyard'}"
 
 
 def _watch_release_workflow(root: Path, merge_sha: str, actions_url: str) -> None:

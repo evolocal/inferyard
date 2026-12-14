@@ -56,7 +56,7 @@ Start in **Models → Recommended** to see a model and engine for the selected m
 
 InferYard checks which model versions and engines fit the available memory before ranking them. **Only benchmarks recorded with thinking on count toward recommendations.** Models without a matching result stay pending and can still be suggested based on hardware fit. By default, InferYard favors combinations that answer at least half the questions correctly and reach 20 tok/s. When scores are within two questions of the best qualifying result, comparable speed and then lower memory use break the tie. See [how recommendations work](studio/README.md#match-models-and-engines).
 
-Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and launch it directly (the macOS release is Developer ID signed and notarized).
+Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/evolocal/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and launch it directly (the macOS release is Developer ID signed and notarized).
 
 Open Studio (**Overview**): the local workspace directories and hardware check prepare automatically in a non-blocking strip at the top (with inline workspace/source/proxy controls and cancel/retry)—no Python or `uv` is required on launch (only optional managed Python inference engines like `mlx-lm`, `oMLX`, and `vLLM` use `uv` on demand). Browse recommendations, switch to paired remote machines, or jump straight to the **Benchmark** workspace once ready. See the [first-launch guide](studio/README.md#pages-and-first-launch).
 
@@ -68,22 +68,22 @@ Install the standalone pure-Go `inferyard` binary (zero Python or `uv` required)
 
   ```sh
   # macOS (arm64 / amd64) & Linux (amd64 / arm64)
-  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh
+  curl -fsSL https://updates.evolocal.ai/install.sh | sh
 
   # Pin a specific version or custom directory:
-  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh -s -- --version 0.0.49 --dir "$HOME/.local/bin"
+  curl -fsSL https://updates.evolocal.ai/install.sh | sh -s -- --version 0.0.49 --dir "$HOME/.local/bin"
   ```
 
   ```powershell
   # Windows x64 (PowerShell 5.1+ / pwsh)
-  irm https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.ps1 | iex
+  irm https://updates.evolocal.ai/install.ps1 | iex
   ```
 
-- **Direct GitHub Releases download + checksum verification:** Download `inferyard-v<ver>-<os>-<arch>` (or `.exe` on Windows) and `SHA256SUMS` from [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) across all 5 targets (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64.exe`), verify with `sha256sum -c` / `shasum -a 256 -c` (or `Get-FileHash -Algorithm SHA256`), `chmod +x`, and place on your `PATH`.
+- **Direct GitHub Releases download + checksum verification:** Download `inferyard-v<ver>-<os>-<arch>` (or `.exe` on Windows) and `SHA256SUMS` from [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) across all 5 targets (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64.exe`), verify with `sha256sum -c` / `shasum -a 256 -c` (or `Get-FileHash -Algorithm SHA256`), `chmod +x`, and place on your `PATH`.
 - **Build from source** (requires Go `1.27+`):
 
   ```sh
-  git clone https://github.com/sunny0826/inferyard.git && cd inferyard
+  git clone https://github.com/evolocal/inferyard.git && cd inferyard
   CGO_ENABLED=0 go build -o inferyard ./cmd/inferyard   # or: CGO_ENABLED=0 go install ./cmd/inferyard
   ```
 
@@ -142,7 +142,7 @@ The table describes implementation scope. Automated native desktop UI verificati
 
 | Topic | Link |
 | --- | --- |
-| Download Studio & CLI binaries | [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) |
+| Download Studio & CLI binaries | [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) |
 | Studio pages, i18n, and builds | [Studio guide](studio/README.md) |
 | CLI install scripts (macOS/Linux & Windows) | [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) |
 | Frozen task sets | [Task sets](benchmarks/README.md) |

@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	officialReleaseBaseURL       = "https://github.com/sunny0826/inferyard/releases/download"
+	officialReleaseBaseURL       = "https://github.com/evolocal/inferyard/releases/download"
 	maxUpgradeBinaryBytes  int64 = 256 * 1024 * 1024
 	upgradeHTTPTimeout           = 120 * time.Second
 	maxUpgradeRedirects          = 10

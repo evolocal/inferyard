@@ -115,6 +115,18 @@ class TestInstallSh(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, msg=f"{shell} -n failed: {res.stderr}")
 
+    def test_default_repo_and_hosted_install_urls(self) -> None:
+        res = _run_install_sh(["--help"])
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("https://updates.evolocal.ai/install.sh", res.stdout)
+        self.assertIn("default: evolocal/inferyard", res.stdout)
+        self.assertNotIn("sunny0826", res.stdout)
+
+        ps1_text = INSTALL_PS1.read_text(encoding="utf-8")
+        self.assertIn("https://updates.evolocal.ai/install.ps1", ps1_text)
+        self.assertIn("'evolocal/inferyard'", ps1_text)
+        self.assertNotIn("sunny0826", ps1_text)
+
     def test_successful_install_verifies_checksum_and_permissions(self) -> None:
         version = "0.0.49"
         asset = _host_asset_name(version)

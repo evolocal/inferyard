@@ -7,7 +7,7 @@
   and atomically installs inferyard.exe into the target bin directory.
 
 .EXAMPLE
-  irm https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.ps1 | iex
+  irm https://updates.evolocal.ai/install.ps1 | iex
 
 .EXAMPLE
   .\install.ps1 -Version 0.0.49 -InstallDir "$env:LOCALAPPDATA\inferyard\bin"
@@ -17,7 +17,7 @@ param(
   [string]$Version = $env:INFERYARD_VERSION,
   [string]$InstallDir = $env:INFERYARD_INSTALL_DIR,
   [string]$DownloadBase = $env:INFERYARD_DOWNLOAD_BASE,
-  [string]$Repo = $(if ($env:INFERYARD_REPO) { $env:INFERYARD_REPO } else { 'sunny0826/inferyard' }),
+  [string]$Repo = $(if ($env:INFERYARD_REPO) { $env:INFERYARD_REPO } else { 'evolocal/inferyard' }),
   [switch]$Help
 )
 
@@ -28,14 +28,14 @@ if ($Help) {
 Install the standalone pure-Go InferYard CLI (inferyard.exe) on Windows x64.
 
 Usage:
-  irm https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.ps1 | iex
+  irm https://updates.evolocal.ai/install.ps1 | iex
   .\install.ps1 [-Version <X.Y.Z>] [-InstallDir <path>] [-Repo <owner/repo>] [-DownloadBase <url>]
 
 Parameters:
   -Version <X.Y.Z>      Install a specific release version (leading 'v' optional).
                         Defaults to the latest GitHub Release.
   -InstallDir <path>    Target binary directory (default: %LOCALAPPDATA%\inferyard\bin).
-  -Repo <owner/repo>    GitHub repository (default: sunny0826/inferyard).
+  -Repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   -DownloadBase <url>   Base URL hosting SHA256SUMS and release binaries
                         (for mirrors or local testing).
   -Help                 Show this help message and exit.

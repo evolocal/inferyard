@@ -22,7 +22,7 @@ description: "Run InferYard's fast PR-compliant release workflow (`mise run rele
 - **发版前启动**（`--dry-run` / `--prepare-only` 无需启动）：
   - 在目标 Apple Silicon 构建机上（若非本机，先通过 `lody_catalog` 查询在线 macOS 机器并经 Lody 启动）进入 `~/actions-runner` 执行 `./run.sh`（不要使用 `svc.sh install` 装为常驻服务）；
   - 启动前先检查是否已有 `~/actions-runner/bin/Runner.Listener` 运行，避免重复启动；
-  - 用 `gh api repos/sunny0826/inferyard/actions/runners -q '.runners[] | select(([.labels[].name] | contains(["self-hosted","macOS","ARM64"]))) | .status'` 确认其状态变为 `online` 后，执行 `gh variable set MACOS_SELF_HOSTED_RUNNER --body true` 启用本地 runner 路由（若仓库已配置只读 `RUNNER_STATUS_TOKEN` secret，`release.yml` 会优先实时探测在线状态）；
+  - 用 `gh api repos/evolocal/inferyard/actions/runners -q '.runners[] | select(([.labels[].name] | contains(["self-hosted","macOS","ARM64"]))) | .status'` 确认其状态变为 `online` 后，执行 `gh variable set MACOS_SELF_HOSTED_RUNNER --body true` 启用本地 runner 路由（若仓库已配置只读 `RUNNER_STATUS_TOKEN` secret，`release.yml` 会优先实时探测在线状态）；
   - 若本地构建机离线或无法启动 `run.sh`，确保 `MACOS_SELF_HOSTED_RUNNER` 未设为 `true`（或删除该变量），直接继续执行发版即可自动走默认 `macos-15`。
 - **发布结束后必须关闭**：
   - 无论 `release.yml` 成功、用户取消还是失败不再重跑，收尾时必须删除 `MACOS_SELF_HOSTED_RUNNER` 变量（`gh variable delete MACOS_SELF_HOSTED_RUNNER`）并优雅停止本次启动的 `run.sh` / `Runner.Listener`（发送 `SIGINT` 或 `SIGTERM` 并等待退出，勿留后台常驻进程），最后复核对应 runner 回到 `offline`。
