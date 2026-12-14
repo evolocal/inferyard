@@ -1,15 +1,25 @@
 name: Nightly macOS suite
 on:
   workflow_call:
+    inputs:
+      runner_json:
+        description: JSON-encoded GitHub Actions runs-on target for macOS
+        type: string
+        required: false
+        default: '"macos-15"'
+      is_self_hosted:
+        description: Whether the selected macOS runner is self-hosted
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
-  # Consolidate all macOS Nightly suites onto one macos-15 VM acquisition so
-  # peak-hour Apple Silicon pool contention does not cancel parallel queued jobs
-  # at GitHub's 15-minute hosted-runner acquisition timeout.
+  # Run all macOS Nightly suites on the selected Apple Silicon runner
+  # (self-hosted when online, otherwise a single consolidated macos-15 VM).
   macos-suite:
-    name: macos full suite (macos-15)
-    runs-on: macos-15
+    name: macos full suite (${{ inputs.is_self_hosted && 'self-hosted' || 'macos-15' }})
+    runs-on: ${{ fromJSON(inputs.runner_json || '"macos-15"') }}
     timeout-minutes: 45
     env:
       CGO_ENABLED: "0"
@@ -23,6 +33,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
+        if: ${{ !inputs.is_self_hosted }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -40,14 +51,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/engines-ui-cache
-          key: engines-ui-cache-${{ runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
+          key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
       - name: Cache Xcode UI DerivedData
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/ui-derived-data
-          key: ui-derived-${{ runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
+          key: ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
           restore-keys: |
-            ui-derived-${{ runner.os }}-
+            ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-
       - name: Run Go core and CLI test suite
         shell: bash
         run: |
@@ -89,19 +100,21 @@ jobs:
         shell: bash
         run: |
           cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
+          rm -rf "$RUNNER_TEMP/inferyard-e2e"
           mkdir -p "$(dirname "$cli_bin")"
           mise exec -- go build -o "$cli_bin" ./cmd/inferyard
           echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
           mise exec -- python tools/model_e2e/ci_model_e2e.py \
             --cli "$cli_bin" \
             --model e2e-assets/model.gguf \
-            --engine-archive e2e-assets/engine.tar.gz \
+            --engine-archive "e2e-assets/engine.tar.gz" \
             --smoke-cases 6 \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect model e2e output
         if: ${{ always() && steps.model_assets.conclusion == 'success' }}
         shell: bash
         run: |
+          rm -rf e2e-output
           mkdir -p e2e-output
           if [ -d "$RUNNER_TEMP/inferyard-e2e/bench-work/report" ]; then
             cp -r "$RUNNER_TEMP/inferyard-e2e/bench-work/report" e2e-output/report
@@ -113,7 +126,7 @@ jobs:
         if: ${{ always() && steps.model_assets.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: model-e2e-macos-15
+          name: model-e2e-${{ inputs.is_self_hosted && 'macos-self-hosted' || 'macos-15' }}
           path: e2e-output
           if-no-files-found: warn
           retention-days: 7

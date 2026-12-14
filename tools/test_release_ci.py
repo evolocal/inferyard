@@ -109,6 +109,26 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(out["is_self_hosted"], "true")
         self.assertEqual(json.loads(out["runner_json"]), ["self-hosted", "macOS", "ARM64"])
 
+        offline_payload = json.dumps(
+            {
+                "runners": [
+                    {
+                        "status": "offline",
+                        "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}],
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        offline_out, offline_reason = release_ci.select_darwin_runner(
+            token="tok",
+            repo="owner/repo",
+            self_hosted_var="",
+            opener=lambda _req, timeout=10: _FakeResp(offline_payload),
+        )
+        self.assertEqual(offline_out["is_self_hosted"], "false")
+        self.assertEqual(json.loads(offline_out["runner_json"]), "macos-15")
+        self.assertIn("offline", offline_reason)
+
         fallback, _ = release_ci.select_darwin_runner(token="", repo="owner/repo", self_hosted_var="")
         self.assertEqual(fallback["is_self_hosted"], "false")
         self.assertEqual(json.loads(fallback["runner_json"]), "macos-15")
@@ -333,6 +353,32 @@ class ReleaseCITests(unittest.TestCase):
             3,
         )
         self.assertEqual(workflow_text.count("verify-cli-smoke"), 1)
+
+    def test_nightly_macos_workflow_selects_self_hosted_with_hosted_fallback(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        nightly_text = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        macos_text = (root / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8")
+
+        for snippet in (
+            "darwin_runner_json: ${{ steps.darwin_runner.outputs.runner_json }}",
+            "darwin_is_self_hosted: ${{ steps.darwin_runner.outputs.is_self_hosted }}",
+            "RUNNER_STATUS_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}",
+            "MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}",
+            "python3 tools/release_ci.py select-darwin-runner",
+            "uses: ./.github/workflows/nightly-macos.yml",
+            'runner_json: ${{ needs.gate.outputs.darwin_runner_json || \'"macos-15"\' }}',
+            "is_self_hosted: ${{ needs.gate.outputs.darwin_is_self_hosted == 'true' }}",
+        ):
+            self.assertIn(snippet, nightly_text)
+
+        for snippet in (
+            'default: \'"macos-15"\'',
+            'runs-on: ${{ fromJSON(inputs.runner_json || \'"macos-15"\') }}',
+            "if: ${{ !inputs.is_self_hosted }}",
+            "key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-",
+            "key: ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-",
+        ):
+            self.assertIn(snippet, macos_text)
 
 
 if __name__ == "__main__":
