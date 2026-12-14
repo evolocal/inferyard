@@ -32,8 +32,6 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 		return l10n.T(locale, "update.badge.downloading"), stateActive, remixicon.Download, true
 	case core.UpdateVerifying:
 		return l10n.T(locale, "update.badge.verifying"), stateActive, remixicon.RefreshCw, true
-	case core.UpdateReadyToApply:
-		return l10n.T(locale, "update.action.restart_to_update"), stateSuccess, remixicon.RotateCw, false
 	case core.UpdateApplying:
 		return l10n.T(locale, "update.badge.applying"), stateActive, remixicon.RefreshCw, true
 	case core.UpdateError:
@@ -140,6 +138,9 @@ func updateRestartTooltipFor(locale string, st core.UpdateState) string {
 func (s *viewState) activateReadyUpdateRestart() {
 	if s.updateRPCBusy {
 		return
+	}
+	if s.service != nil {
+		s.updateState.Workloads = s.service.ActiveUpdateWorkloads()
 	}
 	if s.effectiveUpdateWorkloads().Any() {
 		s.updateDialogOpen = true

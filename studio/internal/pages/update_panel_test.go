@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -229,5 +230,81 @@ func TestUpdateHeaderCompactRestartButtonAppliesDirectly(t *testing.T) {
 
 	if applyCalls != 1 {
 		t.Fatalf("expected compact restart button to invoke apply once, got %d", applyCalls)
+	}
+}
+
+func TestUpdateHeaderRestartClearsStaleDownloadWorkloadAfterFailure(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	svc, _ := newTestService(t, core.UserSettings{})
+	s := readyState("overview")
+	s.ctx = t.Context()
+	s.service = svc
+	drainUpdates := withWindowUpdates(s, 4)
+
+	rel := testUpdateRelease("0.9.9")
+	s.applyUpdateState(core.UpdateState{
+		State:          core.UpdateReadyToApply,
+		Seq:            2,
+		CurrentVersion: "0.9.8",
+		CanSelfUpdate:  true,
+		Release:        rel,
+		Workloads:      core.UpdateActiveWorkloads{ActiveDownloads: 1},
+	})
+
+	// A failed download.state event uses refreshNone and must still clear stale update workloads.
+	raw, err := json.Marshal(struct {
+		Task core.DownloadTask `json:"task"`
+	}{
+		Task: core.DownloadTask{TaskId: "dl-1", Kind: "model", State: "failed", OutName: "qwen.gguf"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evt := core.Event{Type: "download.state", Data: raw}
+	if mask, all := refreshMaskForEvent(evt); all || mask != refreshNone {
+		t.Fatalf("expected failed download.state to stay refreshNone, got mask=%v all=%v", mask, all)
+	}
+	s.ingestCoreEvents([]core.Event{evt})
+	if w := s.effectiveUpdateWorkloads(); w.Any() {
+		t.Fatalf("expected failed download event to clear stale workloads, got %+v", w)
+	}
+
+	// Even if a delayed update.state reintroduces a stale workload count while backend is idle,
+	// clicking the header restart button refreshes against live service workloads and applies directly.
+	s.applyUpdateState(core.UpdateState{
+		State:          core.UpdateReadyToApply,
+		Seq:            3,
+		CurrentVersion: "0.9.8",
+		CanSelfUpdate:  true,
+		Release:        rel,
+		Workloads:      core.UpdateActiveWorkloads{ActiveDownloads: 1},
+	})
+
+	applyCalls := 0
+	var gotConfirmStop bool
+	s.updateApplyFn = func(_ context.Context, confirmStop bool) (core.UpdateState, error) {
+		applyCalls++
+		gotConfirmStop = confirmStop
+		return core.UpdateState{
+			State:          core.UpdateApplying,
+			Seq:            4,
+			CurrentVersion: "0.9.8",
+			CanSelfUpdate:  true,
+			Release:        rel,
+		}, nil
+	}
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	click(t, tt, l10n.TR("update.action.restart_to_update"))
+	drainUpdates(t, 1)
+	settleFrames(tt)
+
+	if applyCalls != 1 || gotConfirmStop {
+		t.Fatalf("expected direct apply with confirmStop=false after download failure, got calls=%d confirmStop=%v", applyCalls, gotConfirmStop)
+	}
+	if s.updateDialogOpen {
+		t.Fatal("expected idle restart after download failure not to open confirmation dialog")
 	}
 }
