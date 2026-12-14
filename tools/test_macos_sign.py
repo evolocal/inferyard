@@ -127,6 +127,48 @@ class MacOSSignTests(unittest.TestCase):
             )
             self.assertTrue(any(c[:2] == ["security", "set-key-partition-list"] for c in commands))
 
+    def test_setup_ignores_duplicate_g2_ca_and_fails_on_other_g2_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            xcode_dev = Path(td) / "Xcode.app/Contents/Developer"
+            g2_cer = (
+                Path(td)
+                / "Xcode.app/Contents/SharedFrameworks/DVTFoundation.framework/Versions/A/Resources/DeveloperIDCA-G2.cer"
+            )
+            g2_cer.parent.mkdir(parents=True)
+            g2_cer.write_bytes(b"fake-g2-der")
+
+            def duplicate_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                if cmd == ["xcode-select", "-p"]:
+                    return _ok(stdout=f"{xcode_dev}\n")
+                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+                if cmd[:2] == ["security", "import"] and str(g2_cer) in cmd:
+                    return _fail(
+                        1,
+                        stderr="security: SecKeychainItemImport: The specified item already exists in the keychain.",
+                    )
+                if cmd[:3] == ["security", "find-identity", "-v"]:
+                    return _ok(
+                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Xudong Guo ({SAMPLE_TEAM})"\n'
+                    )
+                return _ok()
+
+            out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=duplicate_runner)
+            self.assertEqual(out["enabled"], "true")
+            self.assertEqual(out["identity"], SAMPLE_SHA1)
+
+            def error_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+                if cmd == ["xcode-select", "-p"]:
+                    return _ok(stdout=f"{xcode_dev}\n")
+                if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
+                    return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
+                if cmd[:2] == ["security", "import"] and str(g2_cer) in cmd:
+                    return _fail(1, stderr="security: SecKeychainItemImport: Unknown format in import.")
+                return _ok()
+
+            with self.assertRaisesRegex(SystemExit, "Unknown format in import"):
+                macos_sign.setup_signing_env(_full_env(), Path(td), runner=error_runner)
+
     def test_setup_cleans_up_and_redacts_password_on_import_failure(self) -> None:
         commands: list[list[str]] = []
 
