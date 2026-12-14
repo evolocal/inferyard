@@ -98,12 +98,17 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 		s.runOnUI(func() {
 			s.standalone.setPreparing(req.Model, false)
 			s.applyServiceStateSnapshot(snap)
+			if s.activeNodeID() != core.LocalNodeID {
+				return
+			}
 			if apiErr != nil {
-				s.standalone.setLastError(req.Model, apiErr)
+				s.standalone.setLastErrorForTarget(req.Model, core.LocalNodeID, req.Engine, apiErr)
+				s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: req.Model, engine: req.Engine}
 				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)
+			s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 			s.markServiceExpanded(serviceKey(state))
 			s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
 		})

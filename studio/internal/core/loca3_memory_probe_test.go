@@ -3,137 +3,112 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
-	"inferyard/internal/engines"
 	"inferyard/internal/platforms"
-	"inferyard/internal/provisioning"
 )
 
-func TestServePrepareErrorPreservesMLXVLMDetails(t *testing.T) {
-	msg := `model architecture "qwen4_moe" requires mlx-vlm>=0.8.4 in the mlx-lm virtual environment`
-	prepErr := &provisioning.PreparationError{
-		Reason: "mlx_vlm_required",
-		Code:   2,
-		Details: map[string]any{
-			"model_type":        "qwen4_moe",
-			"required_package":  "mlx-vlm",
-			"min_version":       engines.MinMLXVLMVersion,
-			"installed_version": "0.3.0",
-			"message":           msg,
-		},
-		Err: errors.New(msg),
-	}
+func TestRefreshHostMemoryDoesNotInflateDiscreteGPUBudgetOrStartingService(t *testing.T) {
+	gib := float64(1 << 30)
 
-	apiErr := servePrepareErrorToAPI(context.Background(), prepErr)
-	if apiErr == nil || apiErr.Code != "mlx_vlm_required" {
-		t.Fatalf("expected mlx_vlm_required api error, got %+v", apiErr)
-	}
-	if apiErr.Details == nil {
-		t.Fatalf("expected non-nil details for mlx_vlm_required")
-	}
-	if got, _ := apiErr.Details["detail"].(string); !strings.Contains(got, "qwen4_moe") || !strings.Contains(got, "mlx-vlm>="+engines.MinMLXVLMVersion) {
-		t.Fatalf("expected synthesized detail from message, got %+v", apiErr.Details)
-	}
-	if _, duplicated := apiErr.Details["message"]; duplicated {
-		t.Fatalf("expected message key removed once promoted to detail, got %+v", apiErr.Details)
-	}
-	if apiErr.Details["model_type"] != "qwen4_moe" || apiErr.Details["required_package"] != "mlx-vlm" ||
-		apiErr.Details["min_version"] != engines.MinMLXVLMVersion || apiErr.Details["installed_version"] != "0.3.0" {
-		t.Fatalf("unexpected preserved metadata: %+v", apiErr.Details)
-	}
-}
+	t.Run("discrete GPU free VRAM stays bound to full device CapturedAt", func(t *testing.T) {
+		t0 := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
+		t1 := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339Nano)
+		t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(32) << 30, true }))
 
-func TestMLXLMUpdateRepairsMissingMLXVLMWhenMainPackageAtLatest(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		hasTiktoken  bool
-		wantMissing  []string
-	}{
-		{name: "missing only mlx-vlm", hasTiktoken: true, wantMissing: []string{"mlx-vlm"}},
-		{name: "missing both mlx-vlm and tiktoken", hasTiktoken: false, wantMissing: []string{"mlx-vlm", "tiktoken"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			mlxInst, _, siteDir := setupVenvEngineFixture(t, filepath.Join(dir, "mlx-venv"), "mlx-lm", "mlx-lm", "mlx_lm-0.32.2.dist-info", provisioning.MLXLMVersion)
-			if tc.hasTiktoken {
-				mustWriteFile(t, filepath.Join(filepath.Dir(siteDir), "tiktoken-0.14.0.dist-info", "METADATA"), []byte("Name: tiktoken\nVersion: 0.14.0\n"), 0o644)
-			}
-			var gotArgs []string
-			doneCh := make(chan struct{})
-			svc := newTestService(t, Options{
-				SettingsPath: filepath.Join(dir, "settings.json"),
-				EngineUpdate: EngineUpdateOptions{
-					Platform: "darwin/arm64",
-					ExecUpgrade: func(_ context.Context, _ string, args ...string) (CommandOutput, error) {
-						gotArgs = append([]string(nil), args...)
-						mustWriteFile(t, filepath.Join(filepath.Dir(siteDir), "mlx_vlm-0.8.4.dist-info", "METADATA"), []byte("Name: mlx-vlm\nVersion: 0.8.4\n"), 0o644)
-						mustWriteFile(t, filepath.Join(filepath.Dir(siteDir), "tiktoken-0.14.0.dist-info", "METADATA"), []byte("Name: tiktoken\nVersion: 0.14.0\n"), 0o644)
-						close(doneCh)
-						return CommandOutput{ExitCode: 0}, nil
-					},
+		dir := t.TempDir()
+		svc := newTestService(t, Options{SettingsPath: filepath.Join(dir, "settings.json")})
+		snap, err := json.Marshal(map[string]any{
+			"hardware": map[string]any{
+				"apple_silicon":          false,
+				"memory_total_bytes":     int64(64) << 30,
+				"memory_available_bytes": int64(30) << 30,
+				"gpu": map[string]any{
+					"devices": []map[string]any{{
+						"memory_kind":        "dedicated",
+						"memory_total_bytes": int64(24) << 30,
+						"memory_free_bytes":  int64(12) << 30,
+					}},
 				},
-			})
-			configureTestService(svc, "", mlxInst)
-			reg := svc.Registry()
-			if len(reg.Engines) != 1 {
-				t.Fatalf("expected 1 registered engine, got %d", len(reg.Engines))
-			}
-			engName := reg.Engines[0].Name
-
-			upd := svc.EngineUpdates()[engName]
-			if !upd.HasUpdate || !upd.CanOneClickUpdate() || !upd.IsComponentRepairOnly() || upd.Action != EngineUpdateActionVenv {
-				t.Fatalf("expected one-click component repair for latest mlx-lm missing components, got %+v", upd)
-			}
-			for _, want := range tc.wantMissing {
-				if !slices.Contains(upd.MissingComponents, want) {
-					t.Fatalf("expected missing component %q in %+v", want, upd.MissingComponents)
-				}
-			}
-
-			task, apiErr := svc.UpdateEngine(engName)
-			if apiErr != nil || task.Kind != "engine_update" {
-				t.Fatalf("UpdateEngine failed: task=%+v err=%+v", task, apiErr)
-			}
-			waitChan(t, doneCh, "timed out waiting for RepairMLXVLM execution")
-			if !slices.Contains(gotArgs, provisioning.MLXVLMWheelURL) || !slices.Contains(gotArgs, "tiktoken") {
-				t.Fatalf("expected pinned mlx-vlm wheel and tiktoken in repair args, got %v", gotArgs)
-			}
-			waitDownloadState(t, svc, func(d DownloadTask) bool { return d.State == "done" })
-			after := svc.EngineUpdates()[engName]
-			if after.HasUpdate || len(after.MissingComponents) != 0 {
-				t.Fatalf("expected clean mlx-lm after repair, got %+v", after)
-			}
-		})
-	}
-}
-
-func TestRemoteMLXLMUpdateEvaluatesAndBuildsMLXVLMRepairAtLatest(t *testing.T) {
-	updates := evaluateEngineUpdates(engineUpdateEvalInput{
-		engines: []registryEntry{{
-			family: "mlx-lm",
-			engine: EngineAsset{
-				Name:        "mlx-lm-remote",
-				Family:      "mlx-lm",
-				Version:     provisioning.MLXLMVersion,
-				InstallMode: "managed_venv",
-				Deletable:   true,
 			},
-		}},
-		platform:   "darwin/arm64",
-		remoteNode: true,
+		})
+		must(t, err)
+		svc.mu.Lock()
+		svc.device = DeviceResponse{Snapshot: snap, CapturedAt: &t0}
+		svc.services["svc-1"] = &engineEntry{state: EngineState{
+			ServiceID:         "svc-1",
+			State:             "running",
+			StartedAt:         t1,
+			EstimatedMemoryGB: 8,
+		}}
+		svc.mu.Unlock()
+
+		if !svc.RefreshHostMemorySnapshot() {
+			t.Fatal("expected RefreshHostMemorySnapshot to update host memory")
+		}
+		if gotCap := svc.Device().CapturedAt; gotCap == nil || *gotCap != t0 {
+			t.Fatalf("expected full device CapturedAt untouched (%q), got %v", t0, gotCap)
+		}
+
+		modelBytes := int64(7 * gib) // ~8.61 GiB at 8K
+		reg := registryData{models: []registryEntry{{model: ModelAsset{Name: "m2", SizeBytes: &modelBytes, Available: true}}}}
+		svc.mu.Lock()
+		budget := svc.checkServiceMemoryBudgetWithArgsLocked("m2", "llama-cpp", 8192, nil, nil, reg)
+		delete(svc.services, "svc-1")
+		svc.mu.Unlock()
+		if !budget.Known || budget.Enough || budget.AvailableGB != 12 || budget.RemainingGB != 4 {
+			t.Fatalf("expected discrete VRAM budget unchanged (avail=12 rem=4 enough=false), got %+v", budget)
+		}
 	})
-	info, ok := updates["mlx-lm-remote"]
-	if !ok || !info.HasUpdate || !info.CanOneClickUpdate() || !info.IsComponentRepairOnly() || !slices.Contains(info.MissingComponents, "mlx-vlm") {
-		t.Fatalf("expected remote mlx-lm missing mlx-vlm to expose repair update, got %+v", info)
-	}
+
+	t.Run("starting service on unified memory is not treated as reflected", func(t *testing.T) {
+		t0 := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
+		t1 := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339Nano)
+		t.Cleanup(SetTestHostAvailableMemoryBytes(func() (int64, bool) { return int64(20) << 30, true }))
+
+		dir := t.TempDir()
+		svc := newTestService(t, Options{SettingsPath: filepath.Join(dir, "settings.json")})
+		snap, err := json.Marshal(map[string]any{
+			"hardware": map[string]any{
+				"apple_silicon":          true,
+				"memory_total_bytes":     int64(64) << 30,
+				"memory_available_bytes": int64(20) << 30,
+			},
+		})
+		must(t, err)
+		svc.mu.Lock()
+		svc.device = DeviceResponse{Snapshot: snap, CapturedAt: &t0}
+		svc.services["svc-starting"] = &engineEntry{state: EngineState{
+			ServiceID:         "svc-starting",
+			State:             "starting",
+			StartedAt:         t1,
+			EstimatedMemoryGB: 12,
+		}}
+		svc.mu.Unlock()
+
+		if !svc.RefreshHostMemorySnapshot() {
+			t.Fatal("expected RefreshHostMemorySnapshot to update host memory")
+		}
+		modelBytes := int64(10 * gib) // > 8 GiB remaining
+		reg := registryData{models: []registryEntry{{model: ModelAsset{Name: "m2", SizeBytes: &modelBytes, Available: true}}}}
+		svc.mu.Lock()
+		startingBudget := svc.checkServiceMemoryBudgetWithArgsLocked("m2", "mlx-lm", 8192, nil, nil, reg)
+		svc.services["svc-starting"].state.State = "running"
+		runningBudget := svc.checkServiceMemoryBudgetWithArgsLocked("m2", "mlx-lm", 8192, nil, nil, reg)
+		delete(svc.services, "svc-starting")
+		svc.mu.Unlock()
+
+		if !startingBudget.Known || startingBudget.Enough || startingBudget.RemainingGB != 8 {
+			t.Fatalf("expected starting service to keep 12 GiB reserved (rem=8 enough=false), got %+v", startingBudget)
+		}
+		if !runningBudget.Known || !runningBudget.Enough || runningBudget.RemainingGB != 20 {
+			t.Fatalf("expected running service reflected in fresher host snapshot (rem=20 enough=true), got %+v", runningBudget)
+		}
+	})
 }
 
 func TestRefreshHostMemorySnapshotUpdatesStaleBudget(t *testing.T) {

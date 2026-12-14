@@ -65,7 +65,8 @@ func TestMLXVLMErrorBannerAndInstalledCardExposeRepairAndDedupeCodes(t *testing.
 		},
 	}
 	s.failure, s.failurePage = apiErr, "models"
-	s.standalone.setLastError(model.Name, apiErr)
+	s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: model.Name, engine: mlxEng.Name}
+	s.standalone.setLastErrorForTarget(model.Name, core.LocalNodeID, mlxEng.Name, apiErr)
 
 	headline, matched := resolveErrorHeadline(apiErr)
 	if !matched || headline != l10n.TR("err.mlx_vlm_required") {
@@ -78,15 +79,16 @@ func TestMLXVLMErrorBannerAndInstalledCardExposeRepairAndDedupeCodes(t *testing.
 		t.Fatalf("expected diagnostics not to repeat code as limitation, got:\n%s", diag)
 	}
 
-	var repairedEngine string
+	var repairedEngines []string
 	updates := makeUpdatesChan(s)
 	s.ensureDownloadsUI().execHooks = &modelDownloadExecHooks{
 		repairMLXVLM: func(engineName string) (core.DownloadTask, *core.ApiError) {
-			repairedEngine = engineName
+			repairedEngines = append(repairedEngines, engineName)
 			return core.DownloadTask{TaskId: "repair-1", Kind: "engine_update", State: "downloading", OutName: engineName}, nil
 		},
 	}
 
+	// 1. Verify top error banner repair action independently.
 	tt := renderThemed(s.view, 1280, 1400)
 	requireTexts(t, tt, l10n.TR("err.mlx_vlm_required"), detailMsg, l10n.TR("models.engine.action.repair_mlx"))
 	requireNoTexts(t, tt, l10n.TR("common.error.limitations_label"))
@@ -94,11 +96,86 @@ func TestMLXVLMErrorBannerAndInstalledCardExposeRepairAndDedupeCodes(t *testing.
 	click(t, tt, l10n.TR("models.engine.action.repair_mlx"))
 	drainWindowBusy(t, s, updates)
 	tt.Frame()
-	if repairedEngine != mlxEng.Name {
-		t.Fatalf("expected clicking repair button to call RepairMLXVLM(%q), got %q", mlxEng.Name, repairedEngine)
+	if len(repairedEngines) != 1 || repairedEngines[0] != mlxEng.Name {
+		t.Fatalf("expected banner repair button to call RepairMLXVLM(%q), got %v", mlxEng.Name, repairedEngines)
 	}
 	if s.failure != nil {
 		t.Fatalf("expected failure banner cleared after triggering repair, got %+v", s.failure)
+	}
+
+	// 2. Verify installed model card repair action independently when top banner is absent.
+	s.standalone.setLastErrorForTarget(model.Name, core.LocalNodeID, mlxEng.Name, apiErr)
+	tt.Frame()
+	settleMotion(tt)
+	cardRepairLabel := l10n.TR("models.engine.action.repair_mlx") + " · " + mlxEng.Name
+	click(t, tt, cardRepairLabel)
+	drainWindowBusy(t, s, updates)
+	tt.Frame()
+	if len(repairedEngines) != 2 || repairedEngines[1] != mlxEng.Name {
+		t.Fatalf("expected model card repair button to call RepairMLXVLM(%q), got %v", mlxEng.Name, repairedEngines)
+	}
+}
+
+func TestMLXRepairDoesNotLeakOrTargetAnotherNodeAcrossNodeSwitch(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	s := readyState("models")
+	s.ctx = t.Context()
+	s.modelsTab = modelsTabInstalled
+	dir := t.TempDir()
+	mlxRoot := filepath.Join(dir, "engines", "mlx-lm-0.32.2")
+	pyPath := filepath.Join(mlxRoot, "venv", "bin", "python")
+	writeTestFile(t, pyPath, []byte("#!/bin/sh\n"))
+	instPath := filepath.Join(mlxRoot, "installation.json")
+	writeTestFile(t, instPath, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"mlx-lm","executable":"`+filepath.ToSlash(pyPath)+`","working_directory":"`+filepath.ToSlash(mlxRoot)+`"}`))
+	localEng := core.EngineAsset{
+		Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Version: provisioning.MLXLMVersion,
+		Path: instPath, Kind: "local_installation", InstallMode: "managed_venv", Managed: true, Deletable: true,
+	}
+	otherLocalEng := core.EngineAsset{
+		Name: "mlx-lm · other", Family: "mlx-lm", Version: provisioning.MLXLMVersion,
+		Path: instPath, Kind: "local_installation", InstallMode: "managed_venv", Managed: true, Deletable: true,
+	}
+	remoteEng := core.EngineAsset{
+		Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Version: provisioning.MLXLMVersion,
+		Path: "/opt/remote/engines/mlx-lm-0.32.2/installation.json", InstallMode: "managed_venv", Deletable: true,
+	}
+	s.registry = core.Registry{Engines: []core.EngineAsset{localEng}}
+	s.nodes.snapshots = []core.NodeSnapshot{{
+		Record:         core.NodeRecord{NodeID: "node-a", DisplayName: "Node A", Platform: "darwin/arm64"},
+		Online:         true,
+		AssetsSnapshot: core.AssetsState{},
+	}}
+
+	apiErr := &core.ApiError{Code: "mlx_vlm_required", Limitations: []string{"mlx_vlm_required"}}
+	s.failure, s.failurePage = apiErr, "models"
+	s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: "Qwen4-MLX", engine: localEng.Name}
+	s.standalone.setLastErrorForTarget("Qwen4-MLX", core.LocalNodeID, localEng.Name, apiErr)
+
+	// 1. Even if active node switches directly without reset, local failure must not resolve or dispatch to remote node-a.
+	s.nodes.activeID = "node-a"
+	if _, _, ok := s.resolveMLXRepairTarget("", apiErr); ok {
+		t.Fatal("expected local failure repair target rejected when remote node-a is active")
+	}
+	if _, _, ok := s.resolveMLXRepairTarget("Qwen4-MLX", apiErr); ok {
+		t.Fatal("expected local card repair target rejected when remote node-a is active")
+	}
+	_ = remoteEng
+
+	// 2. Switching nodes via resetTargetTransientSelections clears stale failure & standalone error state.
+	s.nodes.activeID = ""
+	s.resetTargetTransientSelections()
+	if s.failure != nil || len(s.standalone.lastErrors) != 0 || s.standalone.bannerRepairTarget.engine != "" {
+		t.Fatalf("expected node switch reset to clear stale failure and repair target, got failure=%+v errs=%v target=%+v",
+			s.failure, s.standalone.lastErrors, s.standalone.bannerRepairTarget)
+	}
+
+	// 3. When the originally failed local engine is absent, do not fall back to an unrelated mlx-lm installation.
+	s.registry = core.Registry{Engines: []core.EngineAsset{otherLocalEng}}
+	s.failure, s.failurePage = apiErr, "models"
+	s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: "Qwen4-MLX", engine: localEng.Name}
+	if _, _, ok := s.resolveMLXRepairTarget("", apiErr); ok {
+		t.Fatal("expected no fallback repair target when originally failed engine is absent")
 	}
 }
 

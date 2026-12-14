@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -24,33 +23,31 @@ func (s *viewState) canRepairMLXEngineForCode(remote bool, eng core.EngineAsset,
 	return true
 }
 
-func (s *viewState) repairableMLXEngineForError(modelName string, e *core.ApiError) (core.EngineAsset, bool) {
+func (s *viewState) resolveMLXRepairTarget(modelName string, e *core.ApiError) (standaloneRepairTarget, core.EngineAsset, bool) {
 	if !isMLXComponentError(e) {
-		return core.EngineAsset{}, false
+		return standaloneRepairTarget{}, core.EngineAsset{}, false
 	}
-	remote := s.remoteView()
-	enginesList := s.activeRegistry().Engines
-	prefModel := cmp.Or(strings.TrimSpace(modelName), strings.TrimSpace(s.standalone.lastModel))
-	if prefEngine := strings.TrimSpace(s.standalone.lastParams[prefModel].engine); prefEngine != "" {
-		for _, eng := range enginesList {
-			if eng.Name == prefEngine && s.canRepairMLXEngineForCode(remote, eng, e.Code) {
-				return eng, true
-			}
+	var target standaloneRepairTarget
+	if m := strings.TrimSpace(modelName); m != "" {
+		var ok bool
+		target, ok = s.standalone.lastErrorTargets[m]
+		if !ok {
+			return standaloneRepairTarget{}, core.EngineAsset{}, false
+		}
+	} else {
+		target = s.standalone.bannerRepairTarget
+	}
+	activeNodeID := strings.TrimSpace(s.activeNodeID())
+	if target.nodeID == "" || target.nodeID != activeNodeID || target.engine == "" {
+		return standaloneRepairTarget{}, core.EngineAsset{}, false
+	}
+	remote := activeNodeID != core.LocalNodeID
+	for _, eng := range s.activeRegistry().Engines {
+		if eng.Name == target.engine && s.canRepairMLXEngineForCode(remote, eng, e.Code) {
+			return target, eng, true
 		}
 	}
-	if e.Code == "mlx_vlm_required" {
-		for _, eng := range enginesList {
-			if core.EngineNeedsMLXVLMRepair(eng) && s.canRepairMLXEngineForCode(remote, eng, e.Code) {
-				return eng, true
-			}
-		}
-	}
-	for _, eng := range enginesList {
-		if s.canRepairMLXEngineForCode(remote, eng, e.Code) {
-			return eng, true
-		}
-	}
-	return core.EngineAsset{}, false
+	return standaloneRepairTarget{}, core.EngineAsset{}, false
 }
 
 func (s *viewState) mlxRepairTaskActive(eng core.EngineAsset) bool {
@@ -67,19 +64,27 @@ func (s *viewState) mlxRepairTaskActive(eng core.EngineAsset) bool {
 	return false
 }
 
-func (s *viewState) startMLXComponentRepair(eng core.EngineAsset, errCode, modelName string) {
-	s.failure, s.failurePage = nil, ""
-	targetModel := cmp.Or(strings.TrimSpace(modelName), strings.TrimSpace(s.standalone.lastModel))
-	if targetModel != "" {
-		s.standalone.setLastError(targetModel, nil)
-		if m, ok := s.findModelAsset(targetModel); ok {
+func (s *viewState) startMLXComponentRepair(target standaloneRepairTarget, eng core.EngineAsset, errCode string) {
+	if target.nodeID != strings.TrimSpace(s.activeNodeID()) {
+		return
+	}
+	if s.standalone.bannerRepairTarget == target {
+		s.failure, s.failurePage = nil, ""
+		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
+	}
+	if target.model != "" {
+		s.standalone.setLastError(target.model, nil)
+		if m, ok := s.findModelAsset(target.model); ok {
 			if _, svc, _, _, _ := s.standaloneRowState(m); svc.State == "failed" {
-				s.standalone.dismissSvcError(targetModel, svc)
+				s.standalone.dismissSvcError(target.model, svc)
 			}
 		}
 	}
-	if s.remoteView() {
+	if target.nodeID != core.LocalNodeID {
 		node := s.activeNode()
+		if node.Record.NodeID != target.nodeID {
+			return
+		}
 		if errCode == "mlx_vlm_required" || core.EngineNeedsMLXVLMRepair(eng) {
 			req, err := s.buildRemoteMLXVLMRepairRequest(node, eng)
 			if err != nil {
@@ -111,7 +116,7 @@ func (s *viewState) startMLXComponentRepair(eng core.EngineAsset, errCode, model
 }
 
 func (s *viewState) mlxRepairErrorBannerAction(c *ui.Context, e *core.ApiError) {
-	eng, ok := s.repairableMLXEngineForError("", e)
+	target, eng, ok := s.resolveMLXRepairTarget("", e)
 	if !ok {
 		return
 	}
@@ -119,11 +124,11 @@ func (s *viewState) mlxRepairErrorBannerAction(c *ui.Context, e *core.ApiError) 
 	label := tr(c, pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
 	primaryButton(c, label).
 		Disabled(s.busy || active || !s.activeNodeOnline()).
-		OnClick(func() { s.startMLXComponentRepair(eng, e.Code, s.standalone.lastModel) })
+		OnClick(func() { s.startMLXComponentRepair(target, eng, e.Code) })
 }
 
 func (s *viewState) mlxRepairModelCardAction(c *ui.Context, m core.ModelAsset, e *core.ApiError) {
-	eng, ok := s.repairableMLXEngineForError(m.Name, e)
+	target, eng, ok := s.resolveMLXRepairTarget(m.Name, e)
 	if !ok {
 		return
 	}
@@ -133,5 +138,5 @@ func (s *viewState) mlxRepairModelCardAction(c *ui.Context, m core.ModelAsset, e
 		Shrink(0).
 		Label(label + " · " + eng.Name).
 		Disabled(s.busy || active || !s.activeNodeOnline()).
-		OnClick(func() { s.startMLXComponentRepair(eng, e.Code, m.Name) })
+		OnClick(func() { s.startMLXComponentRepair(target, eng, e.Code) })
 }

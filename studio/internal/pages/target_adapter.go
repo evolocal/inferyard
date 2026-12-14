@@ -265,6 +265,8 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.nodes.serviceModel, s.nodes.serviceEngine, s.nodes.serviceContext, s.nodes.servicePort, s.nodes.benchmarkConfigs = "", "", "", "", ""
 	s.nodes.logReqSeq++
 	s.cleanArtifactsConfirm, s.serviceParams.open, s.serviceUsage.open, s.standalone.drawerOpen, s.overviewHwExpanded = false, false, false, false, false
+	s.failure, s.failurePage = nil, ""
+	s.standalone.resetNodeScopedState()
 	s.extCheckDialog, s.pendingDeletePreset, s.pendingDestructive, s.pendingModelDownload, s.resumeSource = extConnCheckDialogState{}, nil, destructiveRequest{}, nil, nil
 	s.probeReuseSeq++
 	s.probingReuse = false

@@ -106,15 +106,22 @@ func (s *Service) RefreshHostMemorySnapshot() bool {
 		s.mu.Unlock()
 		return false
 	}
-	capturedAt := ptr(now())
+	hostCapturedAt := ptr(now())
 	s.device.Snapshot = patched
-	s.device.CapturedAt = capturedAt
+	s.device.HostMemoryCapturedAt = hostCapturedAt
 	snapCopy := append(json.RawMessage(nil), patched...)
 	s.mu.Unlock()
 	if s.Bus != nil {
-		s.Bus.Publish("device.memory", map[string]any{"snapshot": snapCopy, "captured_at": capturedAt})
+		s.Bus.Publish("device.memory", map[string]any{"snapshot": snapCopy, "host_memory_captured_at": hostCapturedAt})
 	}
 	return true
+}
+
+func devicePoolCapturedAt(dev DeviceResponse, hw hardwareMemoryInfo) *string {
+	if hw.UsingHostPool && dev.HostMemoryCapturedAt != nil {
+		return dev.HostMemoryCapturedAt
+	}
+	return dev.CapturedAt
 }
 
 type ServiceMemoryBudget struct {
@@ -244,7 +251,7 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 		if usage <= 0 {
 			return
 		}
-		reflected := serviceReflectedInSnapshot(e.state.StartedAt, capturedAt)
+		reflected := e.state.State == "running" && serviceReflectedInSnapshot(e.state.StartedAt, capturedAt)
 		if excludeServiceID != "" && e.state.ServiceID == excludeServiceID {
 			if reflected {
 				excludedReflectedGB += usage
@@ -305,7 +312,7 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 		excludeID = ServiceIDFor(model, engine)
 	}
 	hw := parseHardwareMemoryBudget(s.device.Snapshot, isCPUOnlyGPULayers(gpuLayers))
-	used, reflectedUsed, excludedReflected := s.activeServicesMemoryForPoolLocked(reg, hw, excludeID, s.device.CapturedAt)
+	used, reflectedUsed, excludedReflected := s.activeServicesMemoryForPoolLocked(reg, hw, excludeID, devicePoolCapturedAt(s.device, hw))
 	availGB := effectiveAvailableMemoryGB(hw, reflectedUsed, excludedReflected)
 	var est float64
 	var estKnown bool
@@ -334,7 +341,7 @@ func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
 	reg := s.registry()
 	s.mu.Lock()
 	hw := parseHardwareMemoryBudget(s.device.Snapshot, false)
-	used, reflectedUsed, _ := s.activeServicesMemoryForPoolLocked(reg, hw, "", s.device.CapturedAt)
+	used, reflectedUsed, _ := s.activeServicesMemoryForPoolLocked(reg, hw, "", devicePoolCapturedAt(s.device, hw))
 	s.mu.Unlock()
 	if !hw.Known {
 		return ServiceMemoryBudget{UsedGB: used, Enough: true}

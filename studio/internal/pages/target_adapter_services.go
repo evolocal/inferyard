@@ -197,12 +197,17 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 		s.updateView(func() {
 			s.standalone.setPreparing(req.Model, false)
 			s.applyNodeStateSnapshot(nodeSnap)
+			if s.activeNodeID() != nodeID {
+				return
+			}
 			if apiErr != nil {
-				s.standalone.setLastError(req.Model, apiErr)
+				s.standalone.setLastErrorForTarget(req.Model, nodeID, req.Engine, apiErr)
+				s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: nodeID, model: req.Model, engine: req.Engine}
 				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)
+			s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 			s.markServiceExpanded(serviceKey(state))
 			s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
 		})

@@ -50,6 +50,13 @@ func parseUIMemoryTimestamp(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+func uiDevicePoolCapturedAt(dev core.DeviceResponse, hw uiHardwareMemoryInfo) *string {
+	if hw.UsingHostPool && dev.HostMemoryCapturedAt != nil {
+		return dev.HostMemoryCapturedAt
+	}
+	return dev.CapturedAt
+}
+
 func uiServiceReflectedInSnapshot(startedAt string, capturedAt *string) bool {
 	if capturedAt == nil {
 		return false
@@ -117,7 +124,7 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 		if usage <= 0 {
 			continue
 		}
-		reflected := uiServiceReflectedInSnapshot(st.StartedAt, s.activeDevice().CapturedAt)
+		reflected := st.State == "running" && uiServiceReflectedInSnapshot(st.StartedAt, uiDevicePoolCapturedAt(s.activeDevice(), hw))
 		if excludeServiceID != "" && (st.ServiceID == excludeServiceID || serviceKey(st) == excludeServiceID) {
 			if reflected {
 				excludedReflectedGB += usage

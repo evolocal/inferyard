@@ -23,6 +23,12 @@ type standaloneAttempt struct {
 	context int64
 }
 
+type standaloneRepairTarget struct {
+	nodeID string
+	model  string
+	engine string
+}
+
 type standaloneServeState struct {
 	drawerOpen                                          bool
 	modelName, engineName, contextPreset, customContext string
@@ -30,6 +36,8 @@ type standaloneServeState struct {
 	lastModel                                           string
 	lastParams                                          map[string]standaloneAttempt
 	lastErrors                                          map[string]*core.ApiError
+	lastErrorTargets                                    map[string]standaloneRepairTarget
+	bannerRepairTarget                                  standaloneRepairTarget
 	dismissedSvcErrors                                  map[string]string
 	switchConfirm, switchPrefill, benchmarkConfirm      bool
 	switchModel                                         string
@@ -52,15 +60,42 @@ func (st *standaloneServeState) setPreparing(model string, active bool) {
 	delete(st.preparing, model)
 }
 
+func (st *standaloneServeState) setLastErrorForTarget(model, nodeID, engine string, err *core.ApiError) {
+	if model == "" {
+		return
+	}
+	if err == nil {
+		delete(st.lastErrors, model)
+		delete(st.lastErrorTargets, model)
+		return
+	}
+	setMap(&st.lastErrors, model, err)
+	setMap(&st.lastErrorTargets, model, standaloneRepairTarget{
+		nodeID: cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID),
+		model:  model,
+		engine: strings.TrimSpace(engine),
+	})
+}
+
 func (st *standaloneServeState) setLastError(model string, err *core.ApiError) {
 	if model == "" {
 		return
 	}
 	if err == nil {
 		delete(st.lastErrors, model)
+		delete(st.lastErrorTargets, model)
 		return
 	}
-	setMap(&st.lastErrors, model, err)
+	st.setLastErrorForTarget(model, core.LocalNodeID, st.lastParams[model].engine, err)
+}
+
+func (st *standaloneServeState) resetNodeScopedState() {
+	st.lastModel = ""
+	st.lastParams = nil
+	st.lastErrors = nil
+	st.lastErrorTargets = nil
+	st.bannerRepairTarget = standaloneRepairTarget{}
+	st.dismissedSvcErrors = nil
 }
 
 func engineOriginLabel(origin string) string {
