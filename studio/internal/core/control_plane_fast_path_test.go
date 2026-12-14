@@ -19,14 +19,17 @@ import (
 )
 
 func TestTerminateOwnedTreeWithWaitWakesImmediatelyOnWaitCh(t *testing.T) {
+	prevTable := engineProcessTableFunc
+	engineProcessTableFunc = func() ([]engineProcessRow, error) { return nil, nil }
+	t.Cleanup(func() { engineProcessTableFunc = prevTable })
+
 	f := &ownerFixture{ticks: 123}
-	waitCh := make(chan error, 1)
+	waitCh := make(chan error)
 	f.onSignal = func(sig os.Signal) {
 		if sig == syscall.SIGTERM {
 			go func() {
-				time.Sleep(3 * time.Millisecond)
-				f.set(0, nil)
 				waitCh <- nil
+				f.set(0, nil)
 			}()
 		}
 	}
