@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
 )
 
 func (s *ServiceSupervisor) loadReceipts() {
@@ -136,15 +139,17 @@ func allocateFreeLoopbackPort() (int, error) {
 }
 
 func (s *ServiceSupervisor) waitForReady(ctx context.Context, svc *managedService) (bool, string, string) {
+	defer s.httpClient.CloseIdleConnections()
 	deadline := time.Now().Add(s.readyTimeout)
 	backoff := []time.Duration{
 		5 * time.Millisecond,
 		10 * time.Millisecond,
 		25 * time.Millisecond,
 		50 * time.Millisecond,
-		200 * time.Millisecond,
+		75 * time.Millisecond,
 	}
 	attempt := 0
+	healthUnsupported := false
 	for {
 		if ctx != nil && ctx.Err() != nil {
 			return false, "", "cancelled"
@@ -165,7 +170,7 @@ func (s *ServiceSupervisor) waitForReady(ctx context.Context, svc *managedServic
 		if probeTimeout < 100*time.Millisecond {
 			probeTimeout = 100 * time.Millisecond
 		}
-		if ready, served := s.probeOnce(ctx, svc.port, probeTimeout); ready {
+		if ready, served := s.probeOnce(ctx, svc.port, probeTimeout, &healthUnsupported); ready {
 			select {
 			case <-svc.exitedCh:
 				return false, "", "exited"
@@ -219,14 +224,24 @@ func (s *ServiceSupervisor) waitForReady(ctx context.Context, svc *managedServic
 	}
 }
 
-func (s *ServiceSupervisor) probeOnce(ctx context.Context, port int, timeout time.Duration) (bool, string) {
+func (s *ServiceSupervisor) probeOnce(ctx context.Context, port int, timeout time.Duration, healthUnsupported *bool) (bool, string) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if healthUnsupported != nil && *healthUnsupported {
+		mStatus, mBody := s.httpGet(ctx, base+"/v1/models", timeout)
+		if mStatus == http.StatusOK {
+			return true, extractServedModel(mBody)
+		}
+		return false, ""
+	}
 	status, _ := s.httpGet(ctx, base+"/health", timeout)
 	if status == http.StatusOK {
 		_, body := s.httpGet(ctx, base+"/v1/models", timeout)
 		return true, extractServedModel(body)
 	}
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+		if healthUnsupported != nil {
+			*healthUnsupported = true
+		}
 		mStatus, mBody := s.httpGet(ctx, base+"/v1/models", timeout)
 		if mStatus == http.StatusOK {
 			return true, extractServedModel(mBody)
@@ -251,6 +266,9 @@ func (s *ServiceSupervisor) httpGet(ctx context.Context, rawURL string, timeout 
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if len(body) == 65536 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	}
 	return resp.StatusCode, body
 }
 
@@ -270,14 +288,15 @@ func extractServedModel(raw []byte) string {
 	return strings.TrimSpace(asString(first["id"]))
 }
 
-func mergeProcessEnv(raw any) []string {
+func mergeProcessEnv(family string, raw any) []string {
 	env := os.Environ()
 	overrides := asMap(raw)
-	if len(overrides) == 0 {
+	defaults := preparation.FastStartEnvDefaults(family)
+	if len(overrides) == 0 && len(defaults) == 0 {
 		return env
 	}
-	byKey := make(map[string]string, len(env)+len(overrides))
-	order := make([]string, 0, len(env)+len(overrides))
+	byKey := make(map[string]string, len(env)+len(overrides)+len(defaults))
+	order := make([]string, 0, len(env)+len(overrides)+len(defaults))
 	for _, item := range env {
 		k, v, ok := strings.Cut(item, "=")
 		if !ok {
@@ -295,6 +314,17 @@ func mergeProcessEnv(raw any) []string {
 			}
 			byKey[k] = str
 		}
+	}
+	if len(defaults) > 0 {
+		byKey = preparation.ApplyFastStartEnvDefaults(family, byKey)
+		added := make([]string, 0, len(defaults))
+		for k := range defaults {
+			if !slices.Contains(order, k) {
+				added = append(added, k)
+			}
+		}
+		sort.Strings(added)
+		order = append(order, added...)
 	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {

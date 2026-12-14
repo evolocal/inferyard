@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -19,6 +20,7 @@ const (
 	ggufMaxKVCount      uint64 = 100_000
 	ggufMaxArrayItems   uint64 = 10_000_000
 	ggufMaxSourceBytes  int64  = 64 * 1024
+	ggufReadBufferSize         = 64 * 1024
 )
 
 var ggufKeepKeys = map[string]bool{
@@ -36,10 +38,12 @@ var ggufScalarSizes = map[uint32]uint64{
 }
 
 type ggufReader struct {
-	ctx   context.Context
-	f     *os.File
-	pos   int64
-	bound int64
+	ctx     context.Context
+	f       *os.File
+	br      *bufio.Reader
+	pos     int64
+	bound   int64
+	scratch [8]byte
 }
 
 func (r *ggufReader) checkCanceled() error {
@@ -49,12 +53,24 @@ func (r *ggufReader) checkCanceled() error {
 	return nil
 }
 
+func (r *ggufReader) readInto(buf []byte) error {
+	count := uint64(len(buf))
+	if count > uint64(r.bound) || r.pos > r.bound-int64(count) {
+		return errors.New("gguf_metadata_bounds")
+	}
+	if _, err := io.ReadFull(r.br, buf); err != nil {
+		return errors.New("truncated_gguf_metadata")
+	}
+	r.pos += int64(count)
+	return nil
+}
+
 func (r *ggufReader) readBytes(count uint64) ([]byte, error) {
 	if count > uint64(r.bound) || r.pos > r.bound-int64(count) {
 		return nil, errors.New("gguf_metadata_bounds")
 	}
 	buf := make([]byte, count)
-	if _, err := io.ReadFull(r.f, buf); err != nil {
+	if _, err := io.ReadFull(r.br, buf); err != nil {
 		return nil, errors.New("truncated_gguf_metadata")
 	}
 	r.pos += int64(count)
@@ -65,24 +81,39 @@ func (r *ggufReader) skipBytes(count uint64) error {
 	if count > uint64(r.bound) || r.pos > r.bound-int64(count) {
 		return errors.New("gguf_metadata_bounds")
 	}
-	if _, err := r.f.Seek(int64(count), io.SeekCurrent); err != nil {
+	if count == 0 {
+		return nil
+	}
+	target := r.pos + int64(count)
+	if count <= uint64(r.br.Buffered()) || count <= ggufReadBufferSize {
+		if _, err := r.br.Discard(int(count)); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return errors.New("truncated_gguf_metadata")
+			}
+			return err
+		}
+		r.pos = target
+		return nil
+	}
+	if _, err := r.f.Seek(target, io.SeekStart); err != nil {
 		return err
 	}
-	r.pos += int64(count)
+	r.br.Reset(r.f)
+	r.pos = target
 	return nil
 }
 
 func (r *ggufReader) readU32() (uint32, error) {
-	b, err := r.readBytes(4)
-	if err != nil {
+	b := r.scratch[:4]
+	if err := r.readInto(b); err != nil {
 		return 0, err
 	}
 	return binary.LittleEndian.Uint32(b), nil
 }
 
 func (r *ggufReader) readU64() (uint64, error) {
-	b, err := r.readBytes(8)
-	if err != nil {
+	b := r.scratch[:8]
+	if err := r.readInto(b); err != nil {
 		return 0, err
 	}
 	return binary.LittleEndian.Uint64(b), nil
@@ -93,12 +124,12 @@ func (r *ggufReader) readScalar(kind uint32, keep bool) (any, error) {
 	if !ok {
 		return nil, errors.New("unsupported_gguf_value_type")
 	}
-	b, err := r.readBytes(sz)
-	if err != nil {
-		return nil, err
-	}
 	if !keep {
-		return nil, nil
+		return nil, r.skipBytes(sz)
+	}
+	b := r.scratch[:sz]
+	if err := r.readInto(b); err != nil {
+		return nil, err
 	}
 	switch kind {
 	case 0:
@@ -225,17 +256,18 @@ func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...stri
 	if bound > ggufMetadataLimit {
 		bound = ggufMetadataLimit
 	}
-	r := &ggufReader{ctx: ctx, f: f, bound: bound}
+	r := &ggufReader{ctx: ctx, f: f, br: bufio.NewReaderSize(f, ggufReadBufferSize), bound: bound}
 
-	magic, err := r.readBytes(4)
-	if err != nil {
+	magic := r.scratch[:4]
+	if err := r.readInto(magic); err != nil {
 		return nil, err
 	}
+	isGGUF := magic[0] == 'G' && magic[1] == 'G' && magic[2] == 'U' && magic[3] == 'F'
 	version, err := r.readU32()
 	if err != nil {
 		return nil, err
 	}
-	if string(magic) != "GGUF" || (version != 2 && version != 3) {
+	if !isGGUF || (version != 2 && version != 3) {
 		return nil, errors.New("unsupported_gguf_header")
 	}
 	tensors, err := r.readU64()

@@ -335,7 +335,7 @@ func FreezeInstallation(ctx context.Context, value map[string]any) (map[string]a
 		return nil, nil, &evidence.PreflightError{Code: "local_engine_runtime_unreadable"}
 	}
 	exeResolved = filepath.Clean(exeResolved)
-	id, err := HashFile(ctx, exeResolved, "")
+	id, err := HashFileCached(ctx, exeResolved, "")
 	if err != nil {
 		return nil, nil, err
 	}

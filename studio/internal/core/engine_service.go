@@ -386,7 +386,7 @@ func (s *Service) publishEngineLocked(e *engineEntry) {
 	}
 }
 
-func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
+func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) *ApiError {
 	s.mu.Lock()
 	canUnload, endpoint := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
 	s.mu.Unlock()
@@ -394,13 +394,14 @@ func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 		_ = unloadPolystrata(endpoint)
 	}
 	if e.state.Local {
-		if s.terminateOwnedTreeMode(&e.owner, e.ownerPath, true) == nil {
+		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerPath, true, waitCh)
+		if apiErr == nil && !reaped && waitCh != nil {
 			<-waitCh
 		}
-		return
+		return apiErr
 	}
 	signalEngine(e, syscall.SIGTERM)
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout))
 	defer timer.Stop()
 	select {
 	case <-waitCh:
@@ -408,6 +409,7 @@ func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 		signalEngine(e, os.Kill)
 		<-waitCh
 	}
+	return nil
 }
 
 func signalEngine(e *engineEntry, sig os.Signal) {

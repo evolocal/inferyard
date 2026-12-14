@@ -241,6 +241,18 @@ func verifyTCPListenerOwnerPlatform(targetAddr netip.Addr, port int, rootPID int
 	return selectTCPListenerOwner(rootPID, allowed, matched)
 }
 
+type procTreeSnapshot struct{}
+
+func snapshotProcTreePlatform() (*procTreeSnapshot, error) { return nil, nil }
+
+func (*procTreeSnapshot) directChildren(pid int) (map[int]struct{}, error) {
+	return listDirectChildrenPlatform(pid)
+}
+
+func (*procTreeSnapshot) parentPID(pid int) (int, error) {
+	return processParentPIDPlatform(pid)
+}
+
 func listDirectChildrenPlatform(pid int) (map[int]struct{}, error) {
 	parentTicks, err := StartTicks(pid)
 	if err != nil {

@@ -245,6 +245,72 @@ func verifyTCPListenerOwnerPlatform(targetAddr netip.Addr, port int, rootPID int
 	return verifyLinuxListenerFromProc("/proc", targetAddr, port, rootPID, allowed)
 }
 
+type procTreeSnapshot struct {
+	ppids    map[int]int
+	children map[int]map[int]struct{}
+}
+
+func snapshotProcTreePlatform() (*procTreeSnapshot, error) {
+	return linuxSnapshotProcTreeFrom("/proc")
+}
+
+func linuxSnapshotProcTreeFrom(procRoot string) (*procTreeSnapshot, error) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	ppids := make(map[int]int, len(entries))
+	children := make(map[int]map[int]struct{})
+	for _, ent := range entries {
+		if !isAllASCIIDigits(ent.Name()) {
+			continue
+		}
+		candPID, aErr := strconv.Atoi(ent.Name())
+		if aErr != nil || candPID <= 0 {
+			continue
+		}
+		st, sErr := linuxReadProcStatFrom(procRoot, candPID)
+		if sErr != nil {
+			continue
+		}
+		ppids[candPID] = st.ppid
+		if st.ppid > 0 && candPID != st.ppid {
+			kids := children[st.ppid]
+			if kids == nil {
+				kids = make(map[int]struct{})
+				children[st.ppid] = kids
+			}
+			kids[candPID] = struct{}{}
+		}
+	}
+	return &procTreeSnapshot{ppids: ppids, children: children}, nil
+}
+
+func (s *procTreeSnapshot) directChildren(pid int) (map[int]struct{}, error) {
+	if s == nil {
+		return listDirectChildrenPlatform(pid)
+	}
+	if _, ok := s.ppids[pid]; !ok {
+		return nil, os.ErrNotExist
+	}
+	out := make(map[int]struct{}, len(s.children[pid]))
+	for k := range s.children[pid] {
+		out[k] = struct{}{}
+	}
+	return out, nil
+}
+
+func (s *procTreeSnapshot) parentPID(pid int) (int, error) {
+	if s == nil {
+		return processParentPIDPlatform(pid)
+	}
+	ppid, ok := s.ppids[pid]
+	if !ok {
+		return 0, os.ErrNotExist
+	}
+	return ppid, nil
+}
+
 func listDirectChildrenPlatform(pid int) (map[int]struct{}, error) {
 	if _, err := linuxReadProcStatFrom("/proc", pid); err != nil {
 		return nil, err

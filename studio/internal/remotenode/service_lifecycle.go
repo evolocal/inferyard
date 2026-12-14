@@ -86,6 +86,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.ExitCode = &code
 	if ms.timingOut || ms.stopping || ms.record.Status == "exited" || ms.record.Status == "stopped" {
 		_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+		ms.markSettledLocked()
 		ms.mu.Unlock()
 		return
 	}
@@ -104,6 +105,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
 	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	ms.markSettledLocked()
 	ms.mu.Unlock()
 
 	if cancelProbe != nil {
@@ -145,42 +147,34 @@ func (m *ServiceManager) transitionManagedRunning(ctx context.Context, ms *manag
 		return false
 	}
 	pid, ticks := ms.record.PID, ms.record.StartTicks
-	ms.mu.Unlock()
-
-	mem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, false)
-
-	ms.mu.Lock()
-	if ms.record.Status != "starting" || ms.stopping {
-		ms.mu.Unlock()
-		return false
-	}
 	ms.record.Status, ms.record.State = "running", "running"
 	if served != "" {
 		ms.record.ServedModel = served
 	}
-	if mem != nil {
-		ms.record.MemoryBytes = mem
-	}
 	snap := ms.record
 	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 
+	if mem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, false); mem != nil {
+		m.updateManagedRunningMemory(ms, *mem)
+	}
 	if hasNvidiaSMI() {
 		if vramMem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, pid, ticks, true); vramMem != nil {
-			m.updateManagedRunningVRAM(ms, *vramMem)
+			m.updateManagedRunningMemory(ms, *vramMem)
 		}
 	}
 	return true
 }
 
-func (m *ServiceManager) updateManagedRunningVRAM(ms *managedService, vramMem int64) {
+func (m *ServiceManager) updateManagedRunningMemory(ms *managedService, mem int64) {
 	ms.mu.Lock()
-	if ms.record.Status != "running" || ms.stopping || (ms.record.MemoryBytes != nil && *ms.record.MemoryBytes == vramMem) {
+	if ms.record.Status != "running" || ms.stopping || (ms.record.MemoryBytes != nil && *ms.record.MemoryBytes == mem) {
 		ms.mu.Unlock()
 		return
 	}
-	ms.record.MemoryBytes = &vramMem
+	ms.record.MemoryBytes = &mem
 	snap := ms.record
 	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
 	ms.mu.Unlock()
@@ -292,7 +286,7 @@ func (m *ServiceManager) failManagedStartup(ms *managedService, errMsg string) {
 	pid, ticks := ms.record.PID, ms.record.StartTicks
 	ms.mu.Unlock()
 
-	_ = m.receipts.terminateVerifiedProcess(context.Background(), pid, ticks, 2*time.Second)
+	_ = m.receipts.terminateVerifiedProcessWithExit(context.Background(), pid, ticks, 2*time.Second, ms.exited)
 
 	ms.mu.Lock()
 	ms.timingOut = false
@@ -307,6 +301,7 @@ func (m *ServiceManager) failManagedStartup(ms *managedService, errMsg string) {
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
 	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceExited, snap)
 }
@@ -334,11 +329,15 @@ func (m *ServiceManager) Stop(ctx context.Context, serviceID string, timeout tim
 
 func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedService, timeout time.Duration) (ServiceRecord, error) {
 	ms.mu.Lock()
+	prevStatus := ms.record.Status
+	family := ms.record.Family
+	port := ms.record.Port
 	ms.stopping = true
 	ms.record.Status, ms.record.State = "stopping", "stopping"
 	pid, ticks := ms.record.PID, ms.record.StartTicks
 	cancelProbe := ms.probeCancel
 	_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+	ms.markSettledLocked()
 	ms.mu.Unlock()
 	if cancelProbe != nil {
 		cancelProbe()
@@ -353,7 +352,10 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	default:
 	}
 	if !alreadyExited {
-		if err := m.receipts.terminateVerifiedProcess(ctx, pid, ticks, timeout); err != nil {
+		if prevStatus == "running" && port > 0 && isStrataServiceFamily(family) && m.receipts.isLiveIdentity(pid, ticks) {
+			unloadStrataService(ctx, port)
+		}
+		if err := m.receipts.terminateVerifiedProcessWithExit(ctx, pid, ticks, timeout, ms.exited); err != nil {
 			return ServiceRecord{}, err
 		}
 		select {

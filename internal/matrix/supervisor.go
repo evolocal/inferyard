@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +24,7 @@ const (
 	defaultProbeInterval    = 250 * time.Millisecond
 	defaultGracefulStopWait = 5 * time.Second
 	defaultStartPort        = 48857
+	strataUnloadTimeout     = 2 * time.Second
 )
 
 // ServiceEndpoint describes a running managed service owned by ServiceSupervisor.
@@ -74,9 +77,13 @@ func NewServiceSupervisor(stateDir string, readyTimeout time.Duration) (*Service
 		readyTimeout:  readyTimeout,
 		probeInterval: defaultProbeInterval,
 		httpClient: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 			Transport: &http.Transport{
 				Proxy:                 nil,
-				DisableKeepAlives:     true,
+				DisableKeepAlives:     false,
+				MaxIdleConnsPerHost:   2,
 				ResponseHeaderTimeout: 1500 * time.Millisecond,
 			},
 		},
@@ -200,7 +207,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	if wd := asString(applied["working_directory"]); wd != "" {
 		cmd.Dir = wd
 	}
-	cmd.Env = mergeProcessEnv(applied["environment"])
+	cmd.Env = mergeProcessEnv(family, applied["environment"])
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -287,12 +294,19 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		s.mu.Unlock()
 		return nil
 	}
+	prevStatus := svc.status
+	family := asString(svc.record["family"])
+	port := svc.port
 	svc.status = "stopping"
 	svc.record["status"] = "stopping"
 	svc.record["state"] = "stopping"
 	s.saveReceipt(svc)
 	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
+
+	if prevStatus == "running" && port > 0 && isStrataFamily(family) && processIdentityMatches(pid, ticks) {
+		s.bestEffortStrataUnload(port, exitedCh)
+	}
 
 	reason := terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
 	if exitedCh != nil {
@@ -301,6 +315,7 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		case <-time.After(3 * time.Second):
 		}
 	}
+	s.httpClient.CloseIdleConnections()
 
 	s.mu.Lock()
 	svc.status = "stopped"
@@ -325,7 +340,59 @@ func (s *ServiceSupervisor) StopOwned() {
 		}
 	}
 	s.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		_ = s.Stop(id)
+		wg.Add(1)
+		go func(serviceID string) {
+			defer wg.Done()
+			_ = s.Stop(serviceID)
+		}(id)
 	}
+	wg.Wait()
+}
+
+func isStrataFamily(family string) bool {
+	switch strings.ToLower(strings.TrimSpace(family)) {
+	case "strata", "polystrata", "polystrata-server":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *ServiceSupervisor) bestEffortStrataUnload(port int, exitedCh <-chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), strataUnloadTimeout)
+	defer cancel()
+	if exitedCh != nil {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-exitedCh:
+				cancel()
+			case <-done:
+			}
+		}()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/unload", port), nil)
+	if err != nil {
+		return
+	}
+	client := &http.Client{
+		Timeout: strataUnloadTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			Proxy:                 nil,
+			DisableKeepAlives:     true,
+			ResponseHeaderTimeout: strataUnloadTimeout,
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
 }

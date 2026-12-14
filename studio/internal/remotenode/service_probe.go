@@ -21,18 +21,32 @@ import (
 const (
 	defaultServicePortStart    = 48857
 	defaultReadyTimeout        = 180 * time.Second
-	defaultProbeInterval       = 250 * time.Millisecond
+	defaultProbeInterval       = 75 * time.Millisecond
 	defaultAdoptedInterval     = 2 * time.Second
 	maxProbeBodyBytes          = 65536
 	preloadFailureReasonPrefix = "preload_failed:"
+	strataUnloadTimeout        = 2 * time.Second
 )
 
 var loopbackProbeTransport = &http.Transport{
 	Proxy:               nil,
-	DisableKeepAlives:   true,
+	DisableKeepAlives:   false,
 	MaxIdleConns:        4,
+	MaxIdleConnsPerHost: 2,
 	IdleConnTimeout:     5 * time.Second,
 	TLSHandshakeTimeout: 2 * time.Second,
+}
+
+var loopbackProbeClient = &http.Client{
+	Transport: loopbackProbeTransport,
+}
+
+var loopbackUnloadClient = &http.Client{
+	Transport: loopbackProbeTransport,
+	Timeout:   strataUnloadTimeout,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
 }
 
 func isServicePortAvailable(port int, lanAccess bool) bool {
@@ -78,14 +92,48 @@ func probeHTTPGet(ctx context.Context, rawURL string, timeout time.Duration) (in
 	if err != nil {
 		return 0, nil
 	}
-	client := &http.Client{Transport: loopbackProbeTransport, Timeout: timeout}
-	resp, err := client.Do(req)
+	resp, err := loopbackProbeClient.Do(req)
 	if err != nil {
 		return 0, nil
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes))
 	return resp.StatusCode, body
+}
+
+func isStrataServiceFamily(family string) bool {
+	fam := strings.TrimSpace(family)
+	return strings.EqualFold(fam, "strata") ||
+		strings.EqualFold(fam, "polystrata") ||
+		strings.EqualFold(fam, "polystrata-server")
+}
+
+func unloadStrataService(ctx context.Context, port int) bool {
+	if port <= 0 {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, strataUnloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(
+		reqCtx,
+		http.MethodPost,
+		fmt.Sprintf("http://127.0.0.1:%d/unload", port),
+		strings.NewReader("{}"),
+	)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := loopbackUnloadClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
 }
 
 func extractServedModel(body []byte) string {
@@ -262,31 +310,46 @@ func inspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloa
 	return true, true, jsonStringField(fields, "loaded_model"), ""
 }
 
-func probeServiceDetailed(ctx context.Context, port int, timeout time.Duration) (bool, string, string) {
+func probeServiceDetailedWithMode(
+	ctx context.Context, port int, timeout time.Duration, skipHealth bool,
+) (ready bool, served, fatalErr string, healthUnsupported bool) {
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if skipHealth {
+		mStatus, mBody := probeHTTPGet(ctx, base+"/v1/models", timeout)
+		if mStatus == http.StatusOK {
+			return true, extractServedModel(mBody), "", true
+		}
+		return false, "", "", true
+	}
 	status, body := probeHTTPGet(ctx, base+"/health", timeout)
 	if status == http.StatusOK {
-		if handled, ready, loadedModel, preloadErr := inspectHealthPayload(body); handled {
+		if handled, ok, loadedModel, preloadErr := inspectHealthPayload(body); handled {
 			if preloadErr != "" {
-				return false, "", preloadErr
+				return false, "", preloadErr, false
 			}
-			if !ready {
-				return false, "", ""
+			if !ok {
+				return false, "", "", false
 			}
 			if loadedModel != "" {
-				return true, loadedModel, ""
+				return true, loadedModel, "", false
 			}
-			return true, probeServedModelOnce(ctx, port, timeout), ""
+			return true, probeServedModelOnce(ctx, port, timeout), "", false
 		}
-		return true, probeServedModelOnce(ctx, port, timeout), ""
+		return true, probeServedModelOnce(ctx, port, timeout), "", false
 	}
 	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
 		mStatus, mBody := probeHTTPGet(ctx, base+"/v1/models", timeout)
 		if mStatus == http.StatusOK {
-			return true, extractServedModel(mBody), ""
+			return true, extractServedModel(mBody), "", true
 		}
+		return false, "", "", true
 	}
-	return false, "", ""
+	return false, "", "", false
+}
+
+func probeServiceDetailed(ctx context.Context, port int, timeout time.Duration) (bool, string, string) {
+	ready, served, fatalErr, _ := probeServiceDetailedWithMode(ctx, port, timeout, false)
+	return ready, served, fatalErr
 }
 
 func probeServiceOnce(ctx context.Context, port int, timeout time.Duration) (bool, string) {
@@ -313,8 +376,9 @@ func waitForServiceReady(
 		10 * time.Millisecond,
 		25 * time.Millisecond,
 		50 * time.Millisecond,
-		200 * time.Millisecond,
+		75 * time.Millisecond,
 	}
+	healthUnsupported := false
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return false, "", "cancelled"
@@ -327,7 +391,10 @@ func waitForServiceReady(
 			return false, "", "timeout"
 		}
 		reqTimeout := min(1500*time.Millisecond, max(remaining, 100*time.Millisecond))
-		ready, served, fatalErr := probeServiceDetailed(ctx, port, reqTimeout)
+		ready, served, fatalErr, unsupported := probeServiceDetailedWithMode(ctx, port, reqTimeout, healthUnsupported)
+		if unsupported {
+			healthUnsupported = true
+		}
 		if fatalErr != "" {
 			return false, "", preloadFailureReasonPrefix + fatalErr
 		}

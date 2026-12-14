@@ -25,12 +25,19 @@ func human(code string) string {
 func humanKnown(code string) (string, bool) { return humanKnownFor("", code) }
 
 func (s *viewState) guideWork(fn func() (string, *core.ApiError)) { s.guideWorkAs("", fn) }
+func (s *viewState) guideWorkWithRefresh(mask refreshMask, fn func() (string, *core.ApiError)) {
+	s.guideWorkAsWithRefresh("", mask, fn)
+}
 
 func (s *viewState) guideWorkAs(action string, fn func() (string, *core.ApiError)) {
+	s.guideWorkAsWithRefresh(action, refreshAll, fn)
+}
+
+func (s *viewState) guideWorkAsWithRefresh(action string, mask refreshMask, fn func() (string, *core.ApiError)) {
 	if s.busy {
 		return
 	}
-	s.workAs(action, func() (string, *core.ApiError) {
+	s.workAsWithRefresh(action, mask, func() (string, *core.ApiError) {
 		message, e := fn()
 		if e != nil {
 			mapped := *e

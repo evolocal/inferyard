@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 	"net"
@@ -11,10 +12,17 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+)
+
+const (
+	defaultGracefulStopTimeout = 4 * time.Second
+	maxKillStopTimeout         = 2 * time.Second
+	treeStopPollInterval       = 10 * time.Millisecond
 )
 
 type (
@@ -38,11 +46,55 @@ func (s *Service) procOps() proctree.Ops {
 	}
 }
 
+func applyNonLocalFastStartEnv(cmd *exec.Cmd, family string) {
+	defaults := preparation.FastStartEnvDefaults(family)
+	if len(defaults) == 0 {
+		return
+	}
+	env := os.Environ()
+	idxByKey := make(map[string]int, len(env))
+	for i, pair := range env {
+		if key, _, ok := strings.Cut(pair, "="); ok && key != "" {
+			idxByKey[key] = i
+		}
+	}
+	keys := make([]string, 0, len(defaults))
+	for k := range defaults {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out []string
+	for _, k := range keys {
+		v := defaults[k]
+		if proctree.IsBlockedEnv(k, v) {
+			continue
+		}
+		if idx, ok := idxByKey[k]; ok {
+			if _, cur, _ := strings.Cut(env[idx], "="); strings.TrimSpace(cur) != "" {
+				continue
+			}
+			if out == nil {
+				out = slices.Clone(env)
+			}
+			out[idx] = k + "=" + v
+			continue
+		}
+		if out == nil {
+			out = slices.Clone(env)
+		}
+		out = append(out, k+"="+v)
+	}
+	if out != nil {
+		cmd.Env = out
+	}
+}
+
 func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 	if !startup.Local {
 		if startup.WorkingDirectory != "" {
 			cmd.Dir = startup.WorkingDirectory
 		}
+		applyNonLocalFastStartEnv(cmd, startup.Family)
 		return nil
 	}
 	cmd.Dir = startup.WorkingDirectory
@@ -75,9 +127,12 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 			}
 		}
 	}
+	environment = preparation.ApplyFastStartEnvDefaults(startup.Family, environment)
 	keys := make([]string, 0, len(environment))
-	for key := range environment {
-		keys = append(keys, key)
+	for key, value := range environment {
+		if !proctree.IsBlockedEnv(key, value) {
+			keys = append(keys, key)
+		}
 	}
 	sort.Strings(keys)
 	cmd.Env = make([]string, 0, len(keys))
@@ -195,29 +250,66 @@ func (s *Service) terminateOwnedTree(owner *engineOwner, path string) *ApiError 
 }
 
 func (s *Service) terminateOwnedTreeMode(owner *engineOwner, path string, liveSession bool) *ApiError {
-	timeout := cmp.Or(s.orphanStopTimeout, 10*time.Second)
-	groupVerified := liveSession
-	for _, sig := range []os.Signal{syscall.SIGTERM, os.Kill} {
-		if err := s.signalEngineTreeMode(owner, path, sig, groupVerified); err != nil {
-			return orphanIdentityError()
+	_, apiErr := s.terminateOwnedTreeWithWait(owner, path, liveSession, nil)
+	return apiErr
+}
+
+func (s *Service) waitOwnedTreeExit(owner *engineOwner, path string, groupVerified bool, timeout time.Duration, waitCh <-chan error, reaped bool) (alive, nextReaped bool, err error) {
+	alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+	if err != nil || !alive {
+		return alive, reaped, err
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(treeStopPollInterval)
+	defer ticker.Stop()
+	for {
+		var ch <-chan error
+		if !reaped {
+			ch = waitCh
 		}
-		groupVerified = true
-		deadline := time.Now().Add(timeout)
-		for {
-			alive, err := s.ownedTreeAliveMode(owner, path, groupVerified)
-			if err != nil {
-				return orphanIdentityError()
-			}
-			if !alive {
-				return nil
-			}
-			if time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(25 * time.Millisecond)
+		select {
+		case <-ch:
+			reaped = true
+		case <-ticker.C:
+		case <-timer.C:
+			alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+			return alive, reaped, err
+		}
+		alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+		if err != nil || !alive {
+			return alive, reaped, err
 		}
 	}
-	return &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.tree_stop_failed")}
+}
+
+func (s *Service) terminateOwnedTreeWithWait(owner *engineOwner, path string, liveSession bool, waitCh <-chan error) (bool, *ApiError) {
+	termTimeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
+	killTimeout := min(termTimeout, maxKillStopTimeout)
+	groupVerified := liveSession
+	reaped := false
+	for _, step := range []struct {
+		sig     os.Signal
+		timeout time.Duration
+	}{
+		{sig: syscall.SIGTERM, timeout: termTimeout},
+		{sig: os.Kill, timeout: killTimeout},
+	} {
+		if err := s.signalEngineTreeMode(owner, path, step.sig, groupVerified); err != nil {
+			return reaped, orphanIdentityError()
+		}
+		groupVerified = true
+		var alive bool
+		var err error
+		alive, reaped, err = s.waitOwnedTreeExit(owner, path, groupVerified, step.timeout, waitCh, reaped)
+		if err != nil {
+			return reaped, orphanIdentityError()
+		}
+		if !alive {
+			return reaped, nil
+		}
+	}
+	return reaped, &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.tree_stop_failed")}
 }
 
 func buildOwnerPIDSnapshot(statePID int64, owner engineOwner) []int {

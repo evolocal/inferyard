@@ -29,7 +29,11 @@ func sampleServiceTreeMemoryBytes(
 		return nil
 	}
 	var pgid int64
-	if g, gErr := proctree.ReadGroup(pid); gErr == nil && g == pid {
+	readGroup := ops.ReadGroup
+	if readGroup == nil {
+		readGroup = proctree.ReadGroup
+	}
+	if g, gErr := readGroup(pid); gErr == nil && g == pid {
 		pgid = g
 	}
 	workers, _ := ops.DiscoverWorkers(root, pgid, nil, false)

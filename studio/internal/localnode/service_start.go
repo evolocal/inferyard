@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -110,7 +111,7 @@ func (d *Daemon) releaseServiceStart(serviceID string) {
 
 func (d *Daemon) spawnChildProcess(params StartServiceParams) (*spawnedProcess, error) {
 	cmd := exec.Command(params.Cmd, params.Args...)
-	cmd.Env = scrubbedChildEnv(params.Env)
+	cmd.Env = scrubbedChildEnvForFamily(params.Env, resolveStartServiceFamily(params))
 	if err := d.ops.isolate(cmd); err != nil {
 		return nil, fmt.Errorf("isolate child process: %w", err)
 	}
@@ -214,4 +215,45 @@ func (d *Daemon) onChildReaped(serviceID string, pid, ticks int64) {
 	_, _ = d.store.UpdateServiceStateIfMatch(ctx, serviceID, pid, ticks, ServiceStateExited, updatedAt)
 	cancel()
 	d.bumpRevision()
+}
+
+func resolveStartServiceFamily(params StartServiceParams) string {
+	if fam := strings.TrimSpace(params.Family); fam != "" {
+		return fam
+	}
+	base := strings.ToLower(strings.TrimSuffix(filepath.Base(strings.TrimSpace(params.Cmd)), ".exe"))
+	switch base {
+	case "llama-server":
+		return "llama-cpp"
+	case "omlx":
+		return "omlx"
+	case "vllm":
+		return "vllm"
+	case "polystrata", "polystrata-server":
+		return "polystrata"
+	}
+	for i := 0; i < len(params.Args); i++ {
+		arg := strings.TrimSpace(params.Args[i])
+		lower := strings.ToLower(arg)
+		if lower == "-m" && i+1 < len(params.Args) {
+			mod := strings.ToLower(strings.TrimSpace(params.Args[i+1]))
+			switch {
+			case mod == "mlx_lm" || strings.HasPrefix(mod, "mlx_lm.") || mod == "mlx_vlm" || strings.HasPrefix(mod, "mlx_vlm."):
+				return "mlx-lm"
+			case mod == "omlx" || strings.HasPrefix(mod, "omlx."):
+				return "omlx"
+			case mod == "vllm" || strings.HasPrefix(mod, "vllm."):
+				return "vllm"
+			}
+		}
+		if (lower == "--engine" && i+1 < len(params.Args) && strings.EqualFold(strings.TrimSpace(params.Args[i+1]), "strata")) ||
+			strings.EqualFold(lower, "--engine=strata") {
+			return "polystrata"
+		}
+		argBase := strings.ToLower(filepath.Base(arg))
+		if strings.HasSuffix(argBase, ".py") && strings.Contains(argBase, "polystrata") {
+			return "polystrata"
+		}
+	}
+	return ""
 }

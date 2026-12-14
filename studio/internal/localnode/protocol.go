@@ -94,6 +94,7 @@ type RegisterClientResult struct {
 
 type StartServiceParams struct {
 	ServiceID    string   `json:"service_id"`
+	Family       string   `json:"family,omitempty"`
 	Cmd          string   `json:"cmd"`
 	Args         []string `json:"args,omitempty"`
 	Env          []string `json:"env,omitempty"`

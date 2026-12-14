@@ -1,11 +1,11 @@
 package platforms
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -13,9 +13,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
+	"inferyard/internal/config"
 	"inferyard/internal/evidence"
 )
 
@@ -23,7 +23,6 @@ const (
 	maxWorkerTreeNodes      = 10000
 	workerTreeRetryAttempts = 3
 	workerTreeRetrySleep    = 50 * time.Millisecond
-	liveFileHashCacheLimit  = 64
 )
 
 // LiveProcessSnapshot captures a point-in-time read-only snapshot of a live process.
@@ -43,21 +42,11 @@ type (
 		PID    int
 		HasPID bool
 	}
-	liveFileHashKey struct {
-		resolved      string
-		device, inode uint64
-		size, mtimeNS int64
-	}
 	observedWorkerState struct {
 		parent   int
 		snap     LiveProcessSnapshot
 		children map[int]struct{}
 	}
-)
-
-var (
-	liveFileHashMu    sync.Mutex
-	liveFileHashCache = map[liveFileHashKey]string{}
 )
 
 func preflightErr(code string) error { return &evidence.PreflightError{Code: code} }
@@ -198,9 +187,10 @@ func collectAllowedListenerPIDs(rootPID int, allowChildren bool) map[int]struct{
 	if !allowChildren {
 		return allowed
 	}
+	treeSnap, _ := snapshotProcTreePlatform()
 	visited := map[int]struct{}{rootPID: {}}
 	for q := []int{rootPID}; len(q) > 0 && len(visited) < maxWorkerTreeNodes; q = q[1:] {
-		children, err := listDirectChildrenPlatform(q[0])
+		children, err := treeSnap.directChildren(q[0])
 		if err != nil {
 			continue
 		}
@@ -224,13 +214,13 @@ func isRetryableWorkerTreeErr(err error) bool {
 		pe.Code == "service_process_identity_changed"))
 }
 
-func readWorkerNode(pid int) (observedWorkerState, error) {
+func readWorkerNode(pid int, treeSnap *procTreeSnapshot) (observedWorkerState, error) {
 	snap, err := InspectLiveProcess(pid)
 	if err != nil {
 		return observedWorkerState{}, err
 	}
-	ppid, pErr := processParentPIDPlatform(pid)
-	kids, kErr := listDirectChildrenPlatform(pid)
+	ppid, pErr := treeSnap.parentPID(pid)
+	kids, kErr := treeSnap.directChildren(pid)
 	if pErr != nil || kErr != nil {
 		return observedWorkerState{}, preflightErr("local_engine_worker_tree_changed")
 	}
@@ -242,7 +232,11 @@ func observeWorkerTreeOnce(rootPID int) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	first, err := listDirectChildrenPlatform(rootPID)
+	treeSnap, err := snapshotProcTreePlatform()
+	if err != nil {
+		return nil, err
+	}
+	first, err := treeSnap.directChildren(rootPID)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +253,7 @@ func observeWorkerTreeOnce(rootPID int) ([]map[string]any, error) {
 		if child == rootPID || dup || skip || len(states) >= maxWorkerTreeNodes {
 			return nil, preflightErr("local_engine_worker_tree_changed")
 		}
-		node, err := readWorkerNode(child)
+		node, err := readWorkerNode(child, treeSnap)
 		if err != nil {
 			return nil, err
 		}
@@ -288,13 +282,17 @@ func observeWorkerTreeOnce(rootPID int) ([]map[string]any, error) {
 		})
 	}
 	afterTicks, tErr := ProcessStartTicks(rootPID)
-	curKids, cErr := listDirectChildrenPlatform(rootPID)
-	if tErr != nil || cErr != nil || afterTicks != rootTicks {
+	verifySnap, vErr := snapshotProcTreePlatform()
+	if tErr != nil || vErr != nil || afterTicks != rootTicks {
+		return nil, preflightErr("local_engine_worker_tree_changed")
+	}
+	curKids, cErr := verifySnap.directChildren(rootPID)
+	if cErr != nil {
 		return nil, preflightErr("local_engine_worker_tree_changed")
 	}
 	for extra := range curKids {
 		if _, existed := first[extra]; !existed {
-			if node, nErr := readWorkerNode(extra); nErr == nil && isEphemeralTelemetryProbePlatform(node.parent, rootPID, node.snap, node.children) {
+			if node, nErr := readWorkerNode(extra, verifySnap); nErr == nil && isEphemeralTelemetryProbePlatform(node.parent, rootPID, node.snap, node.children) {
 				ignored[extra] = struct{}{}
 			}
 		}
@@ -303,7 +301,7 @@ func observeWorkerTreeOnce(rootPID int) ([]map[string]any, error) {
 		return nil, preflightErr("local_engine_worker_tree_changed")
 	}
 	for child, st := range states {
-		if cur, err := readWorkerNode(child); err != nil || cur.parent != st.parent ||
+		if cur, err := readWorkerNode(child, verifySnap); err != nil || cur.parent != st.parent ||
 			!sameLiveSnapshot(cur.snap, st.snap) || !intSetEqualIgnoring(cur.children, st.children, nil) {
 			return nil, preflightErr("local_engine_worker_tree_changed")
 		}
@@ -352,62 +350,17 @@ func finalizeLiveProcess(rawExe, rawCWD string, argv []string) (string, string, 
 	return exe, cwd, nil
 }
 
-func statLiveFileKey(resolved string) (liveFileHashKey, bool, error) {
-	st, err := os.Stat(resolved)
-	if err != nil {
-		return liveFileHashKey{}, false, preflightErr("identity_file_unreadable")
-	}
-	if !st.Mode().IsRegular() {
-		return liveFileHashKey{}, false, preflightErr("identity_not_regular_file")
-	}
-	dev, ino, hasID := FileDeviceInode(resolved)
-	return liveFileHashKey{resolved, dev, ino, st.Size(), st.ModTime().UnixNano()}, hasID, nil
-}
-
-func hashFileCached(path string) (string, error) {
-	resolved, err := evidence.ResolvePathStrict(path)
-	if err != nil {
-		return "", preflightErr("identity_file_unreadable")
-	}
-	key, hasID, err := statLiveFileKey(resolved)
+// HashFileCached returns the stat-validated SHA-256 hex digest of path,
+// reusing the shared (resolvedPath, dev, ino, size, mtimeNS) cache in internal/config
+// while preserving full TOCTOU and cancellation checks on cache miss.
+func HashFileCached(ctx context.Context, path string) (string, error) {
+	id, err := config.HashFileCached(ctx, path, "")
 	if err != nil {
 		return "", err
 	}
-	cacheable := hasID && key.inode != 0
-	if cacheable {
-		liveFileHashMu.Lock()
-		cached, ok := liveFileHashCache[key]
-		liveFileHashMu.Unlock()
-		if ok {
-			return cached, nil
-		}
-	}
-	f, err := os.Open(resolved)
-	if err != nil {
-		return "", preflightErr("identity_file_unreadable")
-	}
-	defer f.Close()
-	before, bErr := f.Stat()
-	h := sha256.New()
-	if bErr != nil || !before.Mode().IsRegular() {
-		return "", preflightErr("identity_file_unreadable")
-	}
-	if _, err := io.Copy(h, f); err != nil {
-		return "", preflightErr("identity_file_unreadable")
-	}
-	after, aErr := f.Stat()
-	afterKey, afterID, sErr := statLiveFileKey(resolved)
-	if aErr != nil || sErr != nil || before.Size() != after.Size() || before.ModTime().UnixNano() != after.ModTime().UnixNano() || afterID != hasID || afterKey != key {
-		return "", preflightErr("identity_file_changed_during_hash")
-	}
-	digest := hex.EncodeToString(h.Sum(nil))
-	if cacheable {
-		liveFileHashMu.Lock()
-		defer liveFileHashMu.Unlock()
-		if len(liveFileHashCache) >= liveFileHashCacheLimit {
-			clear(liveFileHashCache)
-		}
-		liveFileHashCache[key] = digest
-	}
-	return digest, nil
+	return id.SHA256, nil
+}
+
+func hashFileCached(path string) (string, error) {
+	return HashFileCached(context.Background(), path)
 }

@@ -356,7 +356,7 @@ func (s *viewState) runManagedServiceStop(serviceID string, fn func(id string) (
 		return
 	}
 	trimmed := strings.TrimSpace(serviceID)
-	s.work(func() (string, *core.ApiError) { return fn(trimmed) })
+	s.workWithRefresh(refreshCore, func() (string, *core.ApiError) { return fn(trimmed) })
 }
 
 func (s *viewState) stopManagedServiceByID(serviceID string) {

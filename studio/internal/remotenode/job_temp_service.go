@@ -198,9 +198,14 @@ func liveServiceEndpointByID(svcMgr *ServiceManager, serviceID string) (jobServi
 }
 
 func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID, cancelMarker string) error {
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+	backoff := []time.Duration{
+		5 * time.Millisecond,
+		10 * time.Millisecond,
+		25 * time.Millisecond,
+		50 * time.Millisecond,
+	}
+	settledCh := managedServiceSettledChan(svcMgr, serviceID)
+	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil || isPlainRegularFile(cancelMarker) {
 			return context.Canceled
 		}
@@ -214,12 +219,31 @@ func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID
 		if rec.Status != "starting" {
 			return newServiceStartupError(rec)
 		}
+		step := backoff[min(attempt, len(backoff)-1)]
+		timer := time.NewTimer(step)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return context.Canceled
-		case <-ticker.C:
+		case <-settledCh:
+			timer.Stop()
+			settledCh = nil
+		case <-timer.C:
 		}
 	}
+}
+
+func managedServiceSettledChan(svcMgr *ServiceManager, serviceID string) <-chan struct{} {
+	if svcMgr == nil {
+		return nil
+	}
+	svcMgr.mu.Lock()
+	ms := svcMgr.managed[serviceID]
+	svcMgr.mu.Unlock()
+	if ms == nil {
+		return nil
+	}
+	return ms.settled
 }
 
 func readManagedOrDiskService(svcMgr *ServiceManager, serviceID string) (ServiceRecord, error) {

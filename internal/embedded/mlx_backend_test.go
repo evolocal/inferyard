@@ -152,7 +152,47 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dmu_mod.get_imports is orig_get_imports
 
     # 5. MLXBackend keeps mlx_lm.load top-level trust_remote_code=False always (blocking model_file),
-    #    passes trust_remote_code=True + local_files_only=True only in tokenizer_config / verified VLM fallback.
+    #    passes trust_remote_code=True + local_files_only=True only in tokenizer_config / verified VLM load,
+    #    loads known VLM models directly via mlx_vlm without wasted mlx_lm.load calls,
+    #    and preserves fallback in both directions.
+    custom_lm_dir = root / "custom_lm"
+    custom_lm_dir.mkdir()
+    (custom_lm_dir / "config.json").write_text(json.dumps({"model_type": "qwen3"}), encoding="utf-8")
+    (custom_lm_dir / "tokenizer_config.json").write_text(
+        json.dumps({"auto_map": {"AutoTokenizer": ["tok_local.LocalTok", None]}}),
+        encoding="utf-8",
+    )
+    (custom_lm_dir / "tok_local.py").write_text("class LocalTok:\n    pass\n", encoding="utf-8")
+    assert backend_mod._is_vlm_config(custom_lm_dir.resolve()) is False
+    assert backend_mod._has_local_auto_map(custom_lm_dir.resolve()) is True
+
+    vision_dir = root / "vision_vlm"
+    vision_dir.mkdir()
+    (vision_dir / "config.json").write_text(
+        json.dumps({"model_type": "custom_vision_arch", "vision_config": {"hidden_size": 1024}}),
+        encoding="utf-8",
+    )
+    assert backend_mod._is_vlm_config(vision_dir.resolve()) is True
+
+    vision_untrusted_dir = root / "vision_untrusted"
+    vision_untrusted_dir.mkdir()
+    (vision_untrusted_dir / "config.json").write_text(
+        json.dumps({"model_type": "qwen2_5_vl", "vision_config": {"hidden_size": 1024}, "model_file": "evil.py"}),
+        encoding="utf-8",
+    )
+    (vision_untrusted_dir / "tokenizer_config.json").write_text(
+        json.dumps({"auto_map": {"AutoTokenizer": "tok.Tok"}}),
+        encoding="utf-8",
+    )
+    (vision_untrusted_dir / "tok.py").write_text("class Tok:\n    pass\n", encoding="utf-8")
+    assert backend_mod._is_vlm_config(vision_untrusted_dir.resolve()) is True
+    assert backend_mod._has_local_auto_map(vision_untrusted_dir.resolve()) is False
+
+    unknown_vlm_dir = root / "future_vlm"
+    unknown_vlm_dir.mkdir()
+    (unknown_vlm_dir / "config.json").write_text(json.dumps({"model_type": "future_multimodal_x"}), encoding="utf-8")
+    assert backend_mod._is_vlm_config(unknown_vlm_dir.resolve()) is False
+
     load_calls = []
     vlm_calls = []
 
@@ -174,8 +214,8 @@ with tempfile.TemporaryDirectory() as tmp:
     mlx_lm = types.ModuleType("mlx_lm")
     def fake_lm_load(path, **kw):
         load_calls.append((path, kw))
-        if Path(path).name == "qwen4":
-            raise ValueError("Model type qwen4_moe not supported.")
+        if Path(path).name in ("qwen4", "future_vlm"):
+            raise ValueError(f"Model type for {Path(path).name} not supported.")
         return "lm-model", FakeTok()
     mlx_lm.load = fake_lm_load
     mlx_lm.stream_generate = lambda *a, **kw: iter(())
@@ -206,11 +246,43 @@ with tempfile.TemporaryDirectory() as tmp:
         assert load_calls[-1][1]["trust_remote_code"] is False
         assert load_calls[-1][1]["tokenizer_config"] == {"trust_remote_code": False}
 
-        b_qwen4 = formal.MLXBackend(qwen4_dir, max_model_len=32768)
+        # Non-VLM with verified local tokenizer auto_map keeps top-level trust_remote_code=False.
+        formal.MLXBackend(custom_lm_dir, max_model_len=4096)
         assert load_calls[-1][1]["trust_remote_code"] is False
         assert load_calls[-1][1]["tokenizer_config"] == {"trust_remote_code": True, "local_files_only": True}
+        assert len(vlm_calls) == 0
+
+        # Known VLM (qwen4_moe) loads directly via mlx_vlm without calling mlx_lm.load first.
+        lm_count_before = len(load_calls)
+        b_qwen4 = formal.MLXBackend(qwen4_dir, max_model_len=32768)
+        assert len(load_calls) == lm_count_before, "expected qwen4_moe to bypass mlx_lm.load"
         assert len(vlm_calls) == 1
-        assert vlm_calls[0][1] == {"lazy": False, "trust_remote_code": True, "local_files_only": True}
+        assert vlm_calls[-1][1] == {"lazy": False, "trust_remote_code": True, "local_files_only": True}
+
+        # VLM detected via vision_config loads directly via mlx_vlm; untrusted model_file forces trust_remote_code=False.
+        formal.MLXBackend(vision_dir, max_model_len=4096)
+        assert len(load_calls) == lm_count_before
+        assert vlm_calls[-1][1] == {"lazy": False, "trust_remote_code": False}
+
+        formal.MLXBackend(vision_untrusted_dir, max_model_len=4096)
+        assert len(load_calls) == lm_count_before
+        assert vlm_calls[-1][1] == {"lazy": False, "trust_remote_code": False}
+
+        # Unknown future VLM (no vision_config, unrecognized model_type) falls back from mlx_lm.load ValueError to mlx_vlm.
+        vlm_count_before = len(vlm_calls)
+        formal.MLXBackend(unknown_vlm_dir, max_model_len=4096)
+        assert len(load_calls) == lm_count_before + 1
+        assert Path(load_calls[-1][0]).name == "future_vlm"
+        assert len(vlm_calls) == vlm_count_before + 1
+        assert Path(vlm_calls[-1][0]).name == "future_vlm"
+
+        # When mlx_vlm is unavailable, a vision_config model falls back cleanly to mlx_lm.load.
+        sys.modules["mlx_vlm"] = None
+        lm_count_before_no_vlm = len(load_calls)
+        formal.MLXBackend(vision_dir, max_model_len=4096)
+        assert len(load_calls) == lm_count_before_no_vlm + 1
+        assert Path(load_calls[-1][0]).name == "vision_vlm"
+        sys.modules["mlx_vlm"] = mlx_vlm
 
         # 6. Formal server detects <think>/</think> from custom tokenizer special tokens.
         assert b_qwen4._thinking == ("<think>", "</think>")

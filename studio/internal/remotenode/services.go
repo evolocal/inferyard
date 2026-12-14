@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 )
@@ -31,15 +32,24 @@ type servicePlanResult struct {
 }
 
 type managedService struct {
-	mu          sync.Mutex
-	record      ServiceRecord
-	receiptPath string
-	cmd         *exec.Cmd
-	exited      chan struct{}
-	exitCode    *int
-	probeCancel context.CancelFunc
-	stopping    bool
-	timingOut   bool
+	mu            sync.Mutex
+	record        ServiceRecord
+	receiptPath   string
+	cmd           *exec.Cmd
+	exited        chan struct{}
+	settled       chan struct{}
+	settledClosed bool
+	exitCode      *int
+	probeCancel   context.CancelFunc
+	stopping      bool
+	timingOut     bool
+}
+
+func (ms *managedService) markSettledLocked() {
+	if ms.settled != nil && !ms.settledClosed {
+		ms.settledClosed = true
+		close(ms.settled)
+	}
 }
 
 // ServiceManager supervises node-local model services directly in Go without any
@@ -314,7 +324,11 @@ func (m *ServiceManager) launchPreparedService(
 	if plan.WorkingDirectory != "" {
 		cmd.Dir = plan.WorkingDirectory
 	}
-	cmd.Env = mergeProcessEnv(os.Environ(), plan.Environment)
+	family := plan.Family
+	if family == "" {
+		family = plan.Engine
+	}
+	cmd.Env = buildServiceProcessEnv(os.Environ(), plan.Environment, family)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	configureDetachedServiceCmd(cmd)
@@ -365,6 +379,7 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 		receiptPath: receiptPath,
 		cmd:         spec.cmd,
 		exited:      make(chan struct{}),
+		settled:     make(chan struct{}),
 		probeCancel: probeCancel,
 	}
 	m.mu.Lock()
@@ -399,4 +414,22 @@ func (m *ServiceManager) finalizeImmediateExit(
 	m.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceExited, rec)
 	return rec
+}
+
+func buildServiceProcessEnv(base []string, extra map[string]string, family string) []string {
+	merged := mergeProcessEnv(base, extra)
+	defaults := preparation.FastStartEnvDefaults(family)
+	if len(defaults) == 0 {
+		return merged
+	}
+	subset := make(map[string]string, len(defaults))
+	for _, kv := range merged {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			if _, want := defaults[k]; want {
+				subset[k] = v
+			}
+		}
+	}
+	resolved := preparation.ApplyFastStartEnvDefaults(family, subset)
+	return mergeProcessEnv(merged, resolved)
 }

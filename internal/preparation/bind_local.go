@@ -211,7 +211,7 @@ func bindLocalServiceDoc(
 	if _, _, err := config.CheckFamilyPlatform(family); err != nil {
 		return nil, err
 	}
-	runtimeDoc, _, _, err := config.InspectLocalAssets(ctx, cfg)
+	runtimeDoc, _, _, err := config.InspectLocalAssetsCached(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func bindLocalServiceDoc(
 		return nil, err
 	}
 
-	exeID, err := config.HashFile(ctx, snapBefore.Executable, "")
+	exeSHA, err := platforms.HashFileCached(ctx, snapBefore.Executable)
 	if err != nil {
 		return nil, bindMapLocalServiceErr(err)
 	}
@@ -316,7 +316,7 @@ func bindLocalServiceDoc(
 		"origin":            origin,
 		"address":           address,
 		"port":              int64(port),
-		"executable_sha256": exeID.SHA256,
+		"executable_sha256": exeSHA,
 		"argv_sha256":       argvSHA,
 		"cwd_sha256":        cwdSHA,
 		"listener_inode":    nil,
