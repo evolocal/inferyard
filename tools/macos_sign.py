@@ -205,10 +205,16 @@ def setup_signing_env(
         )
         g2_ca = locate_developer_id_g2_ca(runner=runner)
         if g2_ca is not None:
-            _run(
+            g2_proc = runner(
                 ["security", "import", str(g2_ca), "-k", str(keychain), "-f", "x509", "-A"],
-                runner=runner,
+                capture_output=True,
+                text=True,
             )
+            g2_detail = (g2_proc.stderr or g2_proc.stdout or "").strip()
+            if g2_proc.returncode != 0 and "already exists in the keychain" not in g2_detail.lower():
+                raise SystemExit(
+                    f"security import {g2_ca} failed (exit {g2_proc.returncode}): {g2_detail}"
+                )
         _run(
             [
                 "security", "set-key-partition-list", "-S", "apple-tool:,apple:,codesign:",
