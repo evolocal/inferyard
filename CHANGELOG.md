@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.55
+
+- chore(repo): migrate repository references to evolocal/inferyard and host install scripts on R2 (#557)
+- chore(domain): migrate community and updates endpoints to evolocal.ai (#556)
+- fix(studio): separate quality fail and execution failure badges in live progress (#555)
+
 ## 0.0.54
 
 - fix(studio): scope workspace refresh failure to benchmarks and preserve error details (#552)
