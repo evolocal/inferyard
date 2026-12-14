@@ -110,7 +110,8 @@ func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
 		matched := 0
 		applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(200), materialSunken).
 			Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Density.Tight).
+				Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Row).Children(func() {
 				for _, r := range runs {
 					primary, meta := historySourceTitle(r), historySourceMeta(r)
 					if !selectQueryMatches(srcSearch.query, primary, meta) {

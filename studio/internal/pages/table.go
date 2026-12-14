@@ -91,7 +91,16 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 	var viewport ui.Element
 	host.Children(func() {
 		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
-		if g, ok := horizontalFadeMask(spec.canLeft, spec.canRight, spec.fadeFrac); ok {
+		if spec.padR > 0 || spec.padB > 0 {
+			// Reserve scrollbar lanes via transparent borders so MyGo natively clips content,
+			// blocks clicks in the gutter, and aligns ScrollIntoView with the visible viewport.
+			viewport.BorderWidth(0, spec.padR, spec.padB, 0).BorderColor(ui.Transparent)
+		}
+		var rightClearFrac float32
+		if spec.padR > 0 && spec.effectiveW > 0 {
+			rightClearFrac = spec.padR / spec.effectiveW
+		}
+		if g, ok := horizontalFadeMaskClearRight(spec.canLeft, spec.canRight, spec.fadeFrac, rightClearFrac); ok {
 			viewport.MaskLinearGradient(g)
 		}
 		syncPageTableViewportBounds(c, s, viewport, spec)

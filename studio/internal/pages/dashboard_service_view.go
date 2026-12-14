@@ -72,7 +72,7 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 				}
 				applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).FillWidth().MaxHeight(260), materialSunken).
 					Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
-					ui.Column(c).FillWidth().Padding(t.Density.Inset).Children(func() {
+					ui.Column(c).FillWidth().Padding(t.Density.Inset, max(t.Density.Stack, scrollbarGutter), t.Density.Inset, t.Density.Inset).Children(func() {
 						ui.Text(c, tail).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
 					})
 				})

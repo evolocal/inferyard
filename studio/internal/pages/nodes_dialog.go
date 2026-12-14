@@ -337,9 +337,12 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 			titleEl := heading(c, s.nodes.logTitle, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
 		})
-		applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).Height(logH).MinHeight(logH), materialSunken).Children(func() {
-			ui.Column(c).Padding(t.Density.Stack).Children(func() {
-				ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+		applyMaterial(c, ui.Box(c.Key("remote-log-scroll-frame")).FillWidth().Grow(1).Height(logH).MinHeight(logH).Clip(), materialSunken).Children(func() {
+			ui.ScrollBoth(c.Key("remote-log-scroll")).Fill().
+				BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
+				ui.Column(c).Padding(t.Density.Stack, 2, 2, t.Density.Stack).Children(func() {
+					ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+				})
 			})
 		})
 		cardDivider(c)

@@ -41,7 +41,7 @@ func (s *viewState) renderChatComposerInput(c *ui.Context, inputDisabled, canSen
 	box := studioTextBox(c.Key("chat-composer-input"), &s.chat.draft, components.TextBoxOptions{
 		Multiline: true,
 	}).FillWidth().MinHeight(36).MaxHeight(160).Disabled(inputDisabled).
-		Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, 2).
+		Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, scrollbarGutter, 0, 2).
 		Placeholder(tr(c, "chat.composer.placeholder")).
 		Label(tr(c, "chat.composer.placeholder"))
 	box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {

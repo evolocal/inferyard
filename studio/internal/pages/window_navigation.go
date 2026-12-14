@@ -159,7 +159,7 @@ func (s *viewState) leftNav(c *ui.Context) { s.renderLeftNav(c, true) }
 
 func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	t := tokens(c)
-	navBody := func() {
+	navBody := func(rightPad float32) {
 		vStack(c, t.Density.Row, func() {
 			s.nodeSwitcher(c)
 			s.workspaceModeSwitcher(c)
@@ -193,7 +193,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					s.sidebarLeaderboardRow(c)
 				}
 			})
-		}).Padding(t.Density.Tight, t.Density.Row)
+		}).Padding(t.Density.Tight, rightPad, t.Density.Tight, t.Density.Row)
 	}
 	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
 	if fillHeight {
@@ -201,11 +201,18 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	} else {
 		root.Shrink(0)
 	}
+	navScroll := ui.Local(root, "sidebar-nav-scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	root.Children(func() {
 		if fillHeight {
-			ui.Scroll(c).Grow(1).FillWidth().Children(navBody)
+			navRightPad := t.Density.Row
+			if navScroll.MaxY > 0.5 {
+				navRightPad = max(navRightPad, scrollbarGutter)
+			}
+			ui.Scroll(c.Key("sidebar-nav-scroll")).Grow(1).FillWidth().TrackScroll(navScroll).Children(func() {
+				navBody(navRightPad)
+			})
 		} else {
-			navBody()
+			navBody(t.Density.Row)
 		}
 		cardDivider(c)
 		s.sidebarAccountBar(c)

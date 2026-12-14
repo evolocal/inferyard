@@ -237,7 +237,7 @@ func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build fu
 
 func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
 	t := TokensOf(c)
-	ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Card.Padding).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(body)
 	})
 	if footer != nil {
@@ -253,7 +253,7 @@ func DialogScrollScaffold(c *ui.Context, scrollKey string, header func(), body f
 	if header != nil {
 		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Density.Row).Children(header)
 	}
-	ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Density.Section).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Stack).Children(body)
 	})
 	if footer != nil {

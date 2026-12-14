@@ -122,11 +122,13 @@ func ApplyPalette(t *ui.Theme, p PaletteColors) {
 	t.AccentHover, t.AccentPressed = p.AccentHover, p.AccentPressed
 	if t.Dark {
 		t.Selection, t.Focus = p.Accent.Alpha(.14), p.Accent.Alpha(.75)
-		t.Scrollbar = p.Text.Alpha(.24)
 	} else {
 		t.Selection, t.Focus = p.Accent.Alpha(.08), p.Accent.Alpha(.65)
-		t.Scrollbar = p.Text.Alpha(.20)
 	}
+	sb := ScrollbarStyleFor(p.Text, t.Dark, false)
+	t.Scrollbar = sb.Thumb
+	t.ScrollbarWidth = sb.ThumbWidth
+	t.ScrollbarStyle = sb
 	if p.Buttons.SelectionBg.A > 0 {
 		t.Selection = p.Buttons.SelectionBg
 	}
@@ -145,7 +147,10 @@ func ApplyThemePreferences(t *ui.Theme, c *ui.Context) {
 		t.Border = t.Border.Mix(t.Text, .45)
 		t.TextMuted = t.TextMuted.Mix(t.Text, .4)
 		t.Focus.A = 255
-		t.Scrollbar = t.Scrollbar.Alpha(1.6)
+		sb := ScrollbarStyleFor(t.Text, t.Dark, true)
+		t.Scrollbar = sb.Thumb
+		t.ScrollbarWidth = sb.ThumbWidth
+		t.ScrollbarStyle = sb
 	}
 	if s := p.TextScale; s > 0 && s != 1 {
 		t.FontSize *= s

@@ -309,7 +309,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 		}
 
 		matched := 0
-		verticalFadeScroll(c, "node-switcher-list", 310, tr(c, "nodes.switcher.list_aria"), func() {
+		verticalFadeScrollBleed(c, "node-switcher-list", 310, tr(c, "nodes.switcher.list_aria"), t.Card.Padding, func() {
 			vStack(c, t.Density.Hairline, func() {
 				for _, node := range nodes {
 					if selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {

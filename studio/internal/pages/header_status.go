@@ -120,7 +120,7 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 	title := trf(c, "sidebar.popover.title", "count", len(active))
 	vStack(c, t.Density.Row, func() {
 		heading(c, title, 3)
-		verticalFadeScroll(c, "sidebar-svc-list", 320, title, func() {
+		verticalFadeScrollBleed(c, "sidebar-svc-list", 320, title, t.Card.Padding, func() {
 			listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Density.Row)
 			items := beginStaggerList(c, listHost, 0)
 			listHost.Children(func() {

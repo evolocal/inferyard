@@ -58,7 +58,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
 					}
 				})
-				ui.Scroll(c).TrackScroll(scroll).FillWidth().Height(168).Children(func() {
+				ui.Scroll(c).TrackScroll(scroll).FillWidth().Height(168).Padding(0, scrollbarGutter, 0, 0).Children(func() {
 					if snippet == "" {
 						prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 						return
