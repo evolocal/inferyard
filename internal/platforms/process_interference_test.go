@@ -224,3 +224,29 @@ func TestAIRuntimeArgvIgnoresClientFlagsAndSeparatesIndependentTrees(t *testing.
 		t.Fatalf("expected only tree root 41001 in targets (must exclude 41002), got %+v", targets)
 	}
 }
+
+func TestMacOSPythonAppFrameworkScriptsStayIsolated(t *testing.T) {
+	const pyAppExe = "/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python"
+	wallNS := int64(200 * time.Millisecond)
+	pass1 := []rawProcSample{
+		{PID: 3029, PPID: 1000, StartTicks: 301, Name: "Python", Executable: pyAppExe, Argv: []string{pyAppExe, "-m", "mlx_lm.server"}, RSSBytes: 200 * MIB, SameUser: true},
+		{PID: 3030, PPID: 1000, StartTicks: 302, Name: "Python", Executable: pyAppExe, Argv: []string{pyAppExe, "backup.py"}, RSSBytes: 10 * MIB, SameUser: true},
+		{PID: 3031, PPID: 1000, StartTicks: 303, Name: "Python", Executable: pyAppExe, Argv: []string{pyAppExe, "client.py", "--provider", "ollama"}, RSSBytes: 10 * MIB, SameUser: true},
+	}
+	report := analyzeProcessInterference(pass1, pass1, wallNS, nil, ProcessInterferenceOptions{
+		TotalMemoryBytes:     32 * GIB,
+		AvailableMemoryBytes: 20 * GIB,
+		LogicalCPUs:          8,
+	}, 200*time.Millisecond)
+	procs := asMapSlice(report["processes"])
+	if len(procs) != 1 {
+		t.Fatalf("expected only mlx-lm server to match, got %+v", procs)
+	}
+	if procs[0]["name"] != "mlx-lm" || procs[0]["group_key"] != "ai:mlx-lm:3029" {
+		t.Fatalf("expected isolated mlx-lm tree group, got %+v", procs[0])
+	}
+	targets := asMapSlice(procs[0]["targets"])
+	if len(targets) != 1 || targets[0]["pid"] != 3029 || targets[0]["start_ticks"] != int64(301) {
+		t.Fatalf("expected only PID 3029 in targets (must never include backup.py 3030), got %+v", targets)
+	}
+}

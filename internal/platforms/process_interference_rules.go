@@ -405,10 +405,12 @@ type procClassification struct {
 }
 
 func classifyProcessSample(s rawProcSample) procClassification {
-	bundlePath, appName := extractMacOSAppBundle(s.Executable)
-	bundleKey := ""
-	if bundlePath != "" {
-		bundleKey = "bundle:" + bundlePath
+	var bundlePath, appName, bundleKey string
+	if !isScriptInterpreter(s.Name, s.Executable) {
+		bundlePath, appName = extractMacOSAppBundle(s.Executable)
+		if bundlePath != "" {
+			bundleKey = "bundle:" + bundlePath
+		}
 	}
 	if aiName, ok := detectAIRuntime(s); ok {
 		return procClassification{
