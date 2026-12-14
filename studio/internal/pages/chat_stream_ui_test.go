@@ -22,7 +22,11 @@ func TestNormalizeStreamingMarkdownProgressive(t *testing.T) {
 		t.Fatalf("expected half-written code fence hidden, got %q", got)
 	}
 
-	// 2. Code block hidden until its first complete line arrives.
+	// 2. Code block hidden until its first complete line arrives (empty fence with newline stays hidden too).
+	emptyFence := normalizeStreamingMarkdown("Intro\n```go\n", true)
+	if strings.Contains(emptyFence, "```go") {
+		t.Fatalf("empty code fence should stay hidden until first complete line, got %q", emptyFence)
+	}
 	noCompleteLine := normalizeStreamingMarkdown("Intro\n```go\nfunc main()", true)
 	if strings.Contains(noCompleteLine, "func main()") {
 		t.Fatalf("code block without complete line should be held back, got %q", noCompleteLine)
@@ -33,11 +37,16 @@ func TestNormalizeStreamingMarkdownProgressive(t *testing.T) {
 		t.Fatalf("expected code block once first line completes, got %+v", blocks)
 	}
 
-	// 3. Table renders as soon as header row completes, even before full separator arrives.
-	tableHeaderOnly := normalizeStreamingMarkdown("| Engine | Speed |\n|-", true)
-	tblBlocks := parseMarkdownBlocks(tableHeaderOnly)
-	if len(tblBlocks) != 1 || tblBlocks[0].kind != mdTable || len(tblBlocks[0].headers) != 2 {
-		t.Fatalf("expected table once header row completes, got %+v", tblBlocks)
+	// 3. Table renders as soon as header row completes (with or without partial separator), while incomplete header hides.
+	incompleteHeader := normalizeStreamingMarkdown("| Engine | Speed |", true)
+	if incompleteHeader != "" {
+		t.Fatalf("incomplete table header without newline should stay hidden, got %q", incompleteHeader)
+	}
+	for _, sample := range []string{"| Engine | Speed |\n", "| Engine | Speed |\n|-"} {
+		tblBlocks := parseMarkdownBlocks(normalizeStreamingMarkdown(sample, true))
+		if len(tblBlocks) != 1 || tblBlocks[0].kind != mdTable || len(tblBlocks[0].headers) != 2 {
+			t.Fatalf("expected table for %q, got %+v", sample, tblBlocks)
+		}
 	}
 
 	// 4. Settled (!streaming) passes raw text unchanged.
@@ -48,11 +57,12 @@ func TestNormalizeStreamingMarkdownProgressive(t *testing.T) {
 }
 
 func TestParseChatInlineSpansStreamingClosesUnclosedMarkers(t *testing.T) {
-	var boldSpans, codeSpans, partialSpans []ui.Span
+	var boldSpans, codeSpans, partialSpans, doubleTickSpans []ui.Span
 	tt := ui.NewTester(func(c *ui.Context) {
 		boldSpans = parseChatInlineSpansStreaming(c, "hello **streaming bold", true)
 		codeSpans = parseChatInlineSpansStreaming(c, "run `go test", true)
 		partialSpans = parseChatInlineSpansStreaming(c, "hello **", true)
+		doubleTickSpans = parseChatInlineSpansStreaming(c, "hello ``", true)
 	}, 400, 120)
 	tt.Frame()
 
@@ -64,6 +74,9 @@ func TestParseChatInlineSpansStreamingClosesUnclosedMarkers(t *testing.T) {
 	}
 	if len(partialSpans) != 1 || partialSpans[0].Text != "hello " {
 		t.Fatalf("expected dangling ** marker hidden, got %+v", partialSpans)
+	}
+	if len(doubleTickSpans) != 1 || doubleTickSpans[0].Text != "hello " {
+		t.Fatalf("expected dangling `` marker hidden, got %+v", doubleTickSpans)
 	}
 }
 
@@ -186,15 +199,49 @@ func TestChatStreamingAccessibilityReducedMotionAndSettleStability(t *testing.T)
 		if s.streams.IsActive("chat-body-" + msg.ID) {
 			t.Fatalf("expected chat body buffer settled (reduced=%v)", reduced)
 		}
-		// Verify re-rendering settled message never re-activates animation or changes rendered bounds.
+		// Abandoned thinking wait buffer (model emitted answer directly) must also be settled.
+		if s.streams.IsActive("chat-think-" + msg.ID) {
+			t.Fatalf("expected abandoned chat think buffer settled (reduced=%v)", reduced)
+		}
+		// Verify re-rendering settled message never re-activates animation or shifts a single pixel
+		// anywhere in the Chat content area (x >= 232, excluding the sidebar footer pulse dot).
+		settleMotion(tt)
 		imgBefore := tt.Image()
 		tt.Frame()
 		imgAfter := tt.Image()
 		if imgBefore.Bounds() != imgAfter.Bounds() {
 			t.Fatalf("settled frame bounds changed (reduced=%v): %v -> %v", reduced, imgBefore.Bounds(), imgAfter.Bounds())
 		}
+		b := imgBefore.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := max(b.Min.X, 232); x < b.Max.X; x++ {
+				if imgBefore.RGBAAt(x, y) != imgAfter.RGBAAt(x, y) {
+					t.Fatalf("settled chat stage pixel changed at (%d,%d) on re-render (reduced=%v)", x, y, reduced)
+				}
+			}
+		}
 		if s.streams.IsActive("chat-body-" + msg.ID) {
 			t.Fatalf("re-render re-activated already settled chat stream (reduced=%v)", reduced)
 		}
 	}
+
+	// Verify wait indicator exposes RoleStatus + Thinking label after 300ms skip threshold.
+	s := readyState("chat")
+	s.managedServices = []core.EngineState{{
+		ServiceID: "a11y-wait", State: "running", ModelName: "Qwen3-8B",
+		ServedModel: "qwen3-8b", EngineName: "llama.cpp", Family: "llama-cpp",
+		Endpoint: srv.URL, ContextSize: 16384,
+	}}
+	s.chat.sessions = []core.ChatSession{{
+		ID: "s-wait", TargetID: "svc-a11y-wait", Params: core.DefaultChatParams(),
+		Messages: []core.ChatMessage{
+			{ID: "u1", Role: "user", Content: "Hi", Status: core.ChatStatusDone},
+			{ID: "a1", Role: "assistant", Status: core.ChatStatusStreaming},
+		},
+	}}
+	s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-wait", "s-wait", "a1"
+	tt := ui.NewTesterWith(s.view, 1120, 680, ui.TesterOptions{})
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	requireRole(t, tt, ui.RoleStatus, l10n.TR("chat.wait.thinking"))
 }

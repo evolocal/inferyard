@@ -24,7 +24,7 @@ func bindCaseItemNavigation(item *caseDetailItem, idx, total int, selectIdx func
 	}
 }
 
-func detailCaseItem(c *ui.Context, item core.CaseProgress, taskRunning bool) caseDetailItem {
+func detailCaseItem(c *ui.Context, taskID string, item core.CaseProgress, taskRunning bool) caseDetailItem {
 	qKind, hasQBadge := reportQualityBadgeKind(item.QualityState)
 	cat, dur := "", ""
 	if item.Category != nil && *item.Category != "" {
@@ -35,7 +35,7 @@ func detailCaseItem(c *ui.Context, item core.CaseProgress, taskRunning bool) cas
 	}
 	live := taskRunning && (item.State == "running" || item.State == "starting")
 	return caseDetailItem{
-		Key: "detail-" + item.CaseId, CaseID: item.CaseId, Category: cat,
+		Key: fmt.Sprintf("detail-%s-%s", taskID, item.CaseId), CaseID: item.CaseId, Category: cat,
 		StateLabel: stateLabel(item.State), StateKind: caseStateKind(item.State),
 		QualityText: caseQuality(item), QualityKind: qKind, HasQualityBadge: hasQBadge,
 		DurationText: dur, ErrorCategory: emptyText(item.ErrorCategory),
@@ -78,7 +78,7 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 		} else {
 			s.casesTable.selectedKey = cases[idx].CaseId
 			taskRunning := d.Task.State != "" && !terminal(d.Task.State)
-			item = detailCaseItem(c, cases[idx], taskRunning)
+			item = detailCaseItem(c, d.Task.TaskId, cases[idx], taskRunning)
 			bindCaseItemNavigation(&item, idx, len(cases), func(next int) {
 				s.detailCaseID, s.casesTable.selectedKey, s.casesTablePage = cases[next].CaseId, cases[next].CaseId, next/50
 			})

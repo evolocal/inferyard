@@ -276,6 +276,7 @@ func (s *Service) DeleteChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
 		s.chat.streamSeq++
@@ -306,6 +307,7 @@ func (s *Service) ClearChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
 		s.chat.streamSeq++

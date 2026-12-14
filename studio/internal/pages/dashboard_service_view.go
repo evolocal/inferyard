@@ -75,11 +75,11 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 					ui.Text(c, trf(c, "dashboard.engine_log.read_failed", "error", err.Error())).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 					return
 				}
-				visible := logBuf.VisibleText()
-				if visible == "" {
+				if tail == "" {
 					secondaryCaption(c, tr(c, "dashboard.engine_log.empty"))
 					return
 				}
+				visible := logBuf.VisibleText()
 				follow.sync(logBuf.Streaming() || !logBuf.Settled())
 				ui.Box(c).FillWidth().MaxHeight(260).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
 					applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).TrackScroll(&follow.scroll).FillWidth().MaxHeight(260), materialSunken).
@@ -87,7 +87,7 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 						ui.Column(c).FillWidth().Padding(t.Density.Inset, max(t.Density.Stack, scrollbarGutter), t.Density.Inset, t.Density.Inset).Children(func() {
 							design.StreamText(c, visible, design.StreamTextOptions{
 								Key:        "engine-log-" + logPath,
-								Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5)},
+								Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang(c)},
 								Color:      t.Color.FgPrimary,
 								Dark:       c.Theme().Dark,
 								Reduced:    !motionAnimated(c),

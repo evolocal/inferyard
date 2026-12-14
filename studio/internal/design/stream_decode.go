@@ -42,7 +42,7 @@ func renderOverlayStreamText(c *ui.Context, opts StreamTextOptions, eff StreamEf
 	if eff == StreamEffectPixelTrail {
 		hideDist = StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
 	}
-	masked := splitStyledSpans(opts.Spans, opts.RuneOffset, func(pos int, base ui.Span) ui.Span {
+	masked := splitStyledSpans(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, func(pos int, base ui.Span) ui.Span {
 		dist := front - float64(pos)
 		if dist < hideDist {
 			out := base

@@ -171,28 +171,16 @@ func paintPixelTrailOverlay(
 	if scale <= 0 {
 		scale = 1
 	}
-	devW := max(1, int(math.Ceil(float64(rect.W*scale))))
-	devH := max(1, int(math.Ceil(float64(rect.H*scale))))
-	if devW > 4096 || devH > 4096 {
-		return
-	}
 
 	coarsePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*font.Size*scale))))
 	finePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*0.5*font.Size*scale))))
-	padTop := coarsePx * 4
-	padLeft := coarsePx * 5
-	canvasW := devW + padLeft
-	canvasH := devH + padTop
-	if canvasW > 4096 || canvasH > 4096 {
-		return
-	}
 	front := buf.Front()
 	now := p.Now()
 	lines := layout.Lines()
 	totalTrail := StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
 
 	type drawBlock struct {
-		x, y, w, h float32 // in device pixels of the offscreen canvas
+		x, y, w, h float32 // device pixels relative to rect top-left
 	}
 	var ops []drawBlock
 
@@ -202,7 +190,10 @@ func paintPixelTrailOverlay(
 		}
 		globalIdx := runeOffset + i
 		dist := front - float64(globalIdx)
-		inGlyphZone := dist >= -0.5 && dist < totalTrail
+		if dist < -0.5 {
+			continue
+		}
+		inGlyphZone := dist < totalTrail
 
 		birth, hasBirth := buf.UnitBirth(globalIdx)
 		ageMs := StreamPixelTrailParticleMs + 1
@@ -214,55 +205,59 @@ func paintPixelTrailOverlay(
 			continue
 		}
 
-		cellPx := coarsePx
-		if dist >= StreamPixelTrailCoarseLetters {
-			cellPx = finePx
-		}
-		mask := pixelGlyphBlocks(r, font, cellPx, scale)
-		if len(mask.blocks) == 0 {
-			continue
-		}
-
 		box, baseline, ok := runeBoxAndBaseline(layout, lines, utf16Offs[i], utf16Offs[i+1])
 		if !ok {
 			continue
 		}
-		// Align glyph baseline exactly to the line's baseline using the rasterized ascent.
-		originX := float32(padLeft) + float32(math.Round(float64(box.X*scale)))
-		originY := float32(padTop) + float32(math.Round(float64(baseline*scale-mask.ascentUnits*float32(cellPx))))
+		originX := float32(math.Round(float64(box.X * scale)))
+		cellRight := originX + float32(math.Ceil(float64(box.W*scale)))
 
 		if inGlyphZone {
+			cellPx := coarsePx
+			if dist >= StreamPixelTrailCoarseLetters {
+				cellPx = finePx
+			}
+			mask := pixelGlyphBlocks(r, font, cellPx, scale)
+			originY := float32(math.Round(float64(baseline*scale - mask.ascentUnits*float32(cellPx))))
 			step := float32(cellPx)
 			for _, blk := range mask.blocks {
-				ops = append(ops, drawBlock{
-					x: originX + float32(blk.x)*step,
-					y: originY + float32(blk.y)*step,
-					w: step,
-					h: step,
-				})
+				bx := originX + float32(blk.x)*step
+				bw := step
+				if bx >= cellRight {
+					continue
+				}
+				if bx+bw > cellRight {
+					bw = cellRight - bx
+				}
+				if bw >= 1 {
+					ops = append(ops, drawBlock{x: bx, y: originY + float32(blk.y)*step, w: bw, h: step})
+				}
 			}
 		}
 
 		if hasParticles {
-			particleCell := float32(coarsePx)
-			t := max(0.0, min(1.0, ageMs/StreamPixelTrailParticleMs))
-			eased := float32(StreamEaseOut(t))
-			// Full block first, then half block, then gone.
-			pSize := particleCell
-			if t >= 0.55 {
-				pSize = max(1, float32(math.Round(float64(particleCell*0.5))))
-			}
-			halfShift := (particleCell - pSize) * 0.5
-			count := min(StreamPixelTrailParticles, len(mask.blocks))
-			for k := 0; k < count; k++ {
-				h := streamPosHash(uint64(globalIdx), uint64(k+1))
-				blk := mask.blocks[int(h%uint64(len(mask.blocks)))]
-				// Drift back 2..5 blocks and up 1..3 blocks.
-				driftX := float32(2+(h>>8)%4) * particleCell * eased
-				driftY := float32(1+(h>>16)%3) * particleCell * eased
-				px := float32(math.Round(float64(originX + float32(blk.x)*float32(cellPx) - driftX + halfShift)))
-				py := float32(math.Round(float64(originY + float32(blk.y)*float32(cellPx) - driftY + halfShift)))
-				ops = append(ops, drawBlock{x: px, y: py, w: pSize, h: pSize})
+			// Always sample shed blocks from the coarse mask so particles never jump at dist == 8.
+			coarseMask := pixelGlyphBlocks(r, font, coarsePx, scale)
+			if len(coarseMask.blocks) > 0 {
+				particleCell := float32(coarsePx)
+				coarseOriginY := float32(math.Round(float64(baseline*scale - coarseMask.ascentUnits*particleCell)))
+				t := max(0.0, min(1.0, ageMs/StreamPixelTrailParticleMs))
+				eased := float32(StreamEaseOut(t))
+				pSize := particleCell
+				if t >= 0.55 {
+					pSize = max(1, float32(math.Round(float64(particleCell*0.5))))
+				}
+				halfShift := (particleCell - pSize) * 0.5
+				count := min(StreamPixelTrailParticles, len(coarseMask.blocks))
+				for k := 0; k < count; k++ {
+					h := streamPosHash(uint64(globalIdx), uint64(k+1))
+					blk := coarseMask.blocks[int(h%uint64(len(coarseMask.blocks)))]
+					driftX := float32(2+(h>>8)%4) * particleCell * eased
+					driftY := float32(1+(h>>16)%3) * particleCell * eased
+					px := float32(math.Round(float64(originX + float32(blk.x)*particleCell - driftX + halfShift)))
+					py := float32(math.Round(float64(coarseOriginY + float32(blk.y)*particleCell - driftY + halfShift)))
+					ops = append(ops, drawBlock{x: px, y: py, w: pSize, h: pSize})
+				}
 			}
 		}
 	}
@@ -271,25 +266,44 @@ func paintPixelTrailOverlay(
 		return
 	}
 
-	if state.canvas == nil || state.w != canvasW || state.h != canvasH {
-		state.canvas = ui.NewCanvas(canvasW, canvasH)
+	// Size the offscreen canvas tightly around only the active trail + particles
+	// (bucketed in 64px steps) so arbitrarily long logs never hit 4096px limits.
+	minX, minY := ops[0].x, ops[0].y
+	maxX, maxY := ops[0].x+ops[0].w, ops[0].y+ops[0].h
+	for _, op := range ops[1:] {
+		minX = min(minX, op.x)
+		minY = min(minY, op.y)
+		maxX = max(maxX, op.x+op.w)
+		maxY = max(maxY, op.y+op.h)
+	}
+	bx0 := float32(math.Floor(float64(minX)))
+	by0 := float32(math.Floor(float64(minY)))
+	usedW := max(1, int(math.Ceil(float64(maxX-bx0))))
+	usedH := max(1, int(math.Ceil(float64(maxY-by0))))
+	if usedW > 4096 || usedH > 4096 {
+		return
+	}
+	bucket := func(n int) int { return min(4096, ((n+63)/64)*64) }
+	needW, needH := bucket(usedW), bucket(usedH)
+	if state.canvas == nil || state.w < usedW || state.h < usedH || state.w-usedW > 128 || state.h-usedH > 128 {
+		state.canvas = ui.NewCanvas(needW, needH)
 		state.canvas.Bitmap().Pixelated()
-		state.w, state.h = canvasW, canvasH
+		state.w, state.h = needW, needH
 	}
 	solidWhite := ui.RGB(255, 255, 255)
 	state.canvas.Draw(p, func(cp *ui.Painter) {
 		for _, op := range ops {
-			cp.Fill(ui.Rect{X: op.x, Y: op.y, W: op.w, H: op.h}, solidWhite, 0)
+			cp.Fill(ui.Rect{X: op.x - bx0, Y: op.y - by0, W: op.w, H: op.h}, solidWhite, 0)
 		}
 	})
 	p.ImageRegion(
 		state.canvas.Bitmap(),
-		ui.Rect{X: 0, Y: 0, W: float32(canvasW), H: float32(canvasH)},
+		ui.Rect{X: 0, Y: 0, W: float32(usedW), H: float32(usedH)},
 		ui.Rect{
-			X: rect.X - float32(padLeft)/scale,
-			Y: rect.Y - float32(padTop)/scale,
-			W: float32(canvasW) / scale,
-			H: float32(canvasH) / scale,
+			X: rect.X + bx0/scale,
+			Y: rect.Y + by0/scale,
+			W: float32(usedW) / scale,
+			H: float32(usedH) / scale,
 		},
 		ui.ImageOptions{Tint: ink.Alpha(StreamPixelTrailOpacity)},
 	)

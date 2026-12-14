@@ -88,21 +88,44 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 			Effect: design.StreamEffectDecode,
 			Unit:   design.StreamUnitLetter,
 		}, msg.Thinking, isThinking)
+	} else {
+		// Finish any previously created wait/thinking buffer so it never leaks IsActive.
+		thinkBuf = s.streams.FinishIfExists(c, "chat-think-"+msg.ID)
 	}
 
 	var bodyBuf *design.StreamBuffer
-	if msg.Content != "" || isStreamingBody || (msg.Status == core.ChatStatusDone && msg.Content != "") {
+	if msg.Content != "" || isStreamingBody {
 		bodyBuf = s.streams.Sync(c, "chat-body-"+msg.ID, design.StreamConfig{
 			Effect: design.StreamEffectBlurIn,
 			Unit:   design.StreamUnitWord,
 		}, msg.Content, isStreamingBody)
+	} else {
+		bodyBuf = s.streams.FinishIfExists(c, "chat-body-"+msg.ID)
 	}
 
-	if bodyBuf != nil && bodyBuf.ConsumeCompletionAnnouncement() {
+	if msg.Status == core.ChatStatusDone && bodyBuf != nil && bodyBuf.ConsumeCompletionAnnouncement() {
 		c.Announce(tr(c, "chat.status.response_ready"))
 	}
 
 	msgBusy := isActive || (thinkBuf != nil && !thinkBuf.Settled()) || (bodyBuf != nil && !bodyBuf.Settled())
+	now := c.Now()
+	visibleBody := ""
+	if bodyBuf != nil {
+		visibleBody = bodyBuf.VisibleText()
+	}
+	hasVisibleBody := strings.TrimSpace(visibleBody) != ""
+	hasThinkBlock := thinkBuf != nil && msg.Thinking != ""
+
+	// Choose a single wait buffer anchored at the top-left of the message content
+	// so the rose never teleports when transitioning from thinking wait to text.
+	var waitBuf *design.StreamBuffer
+	var waitKey string
+	if thinkBuf != nil && thinkBuf.WaitActive(now) {
+		waitBuf, waitKey = thinkBuf, "chat-think-"+msg.ID
+	} else if bodyBuf != nil && bodyBuf.WaitActive(now) && !isThinking {
+		waitBuf, waitKey = bodyBuf, "chat-body-"+msg.ID
+	}
+
 	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(10).Busy(msgBusy).Children(func() {
 		if msg.Status == core.ChatStatusStopped {
 			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
@@ -110,38 +133,33 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 			})
 		}
 
-		// Thinking stream (#2): Decode by Letter, with rose wait indicator before first token.
-		if thinkBuf != nil {
-			s.renderChatThinkingBlock(c, msg, thinkBuf, reduced)
-		}
-
-		// Main answer stream (#1): Blur in by Word, with rose wait cross-fading in the same spot.
-		visibleBody := ""
-		if bodyBuf != nil {
-			visibleBody = bodyBuf.VisibleText()
-		}
-		hasVisibleBody := strings.TrimSpace(visibleBody) != ""
-		showBodyWait := bodyBuf != nil && bodyBuf.WaitActive(c.Now()) && (thinkBuf == nil || !isThinking)
-
-		if hasVisibleBody || showBodyWait {
-			ui.Box(c.Key("chat-content-" + msg.ID)).FillWidth().MinWidth(0).Children(func() {
-				if hasVisibleBody {
+		hasAnyContent := hasThinkBlock || hasVisibleBody
+		if hasAnyContent || waitBuf != nil {
+			ui.Box(c.Key("chat-stage-" + msg.ID)).FillWidth().MinWidth(0).Children(func() {
+				if hasAnyContent {
 					ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
-						s.renderChatMarkdownBlocks(c, msg.ID, visibleBody, bodyBuf)
+						if hasThinkBlock {
+							s.renderChatThinkingBlock(c, msg, thinkBuf, reduced)
+						}
+						if hasVisibleBody {
+							ui.Column(c.Key("chat-content-" + msg.ID)).FillWidth().MinWidth(0).Gap(10).Children(func() {
+								s.renderChatMarkdownBlocks(c, msg.ID, visibleBody, bodyBuf)
+							})
+						}
 					})
 				}
-				if showBodyWait {
+				if waitBuf != nil {
 					waitOpts := design.StreamWaitOptions{
-						Key:       "chat-body-" + msg.ID,
+						Key:       waitKey,
 						Label:     tr(c, "chat.wait.thinking"),
-						Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
+						Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500, Lang: uiLang(c)},
 						Ink:       t.Color.FgPrimary,
 						Dark:      c.Theme().Dark,
 						Reduced:   reduced,
-						Buffer:    bodyBuf,
-						Overlayed: hasVisibleBody,
+						Buffer:    waitBuf,
+						Overlayed: hasAnyContent,
 					}
-					if hasVisibleBody {
+					if hasAnyContent {
 						ui.Box(c).Absolute().Top(0).Left(0).PassThrough().Children(func() {
 							design.StreamWaitIndicator(c, waitOpts)
 						})
@@ -177,23 +195,6 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 	isThinking := msg.Status == core.ChatStatusThinking
 	visibleThink := thinkBuf.VisibleText()
 	hasVisibleThink := strings.TrimSpace(visibleThink) != ""
-	showWait := thinkBuf.WaitActive(c.Now())
-
-	// Before the first thinking token arrives, show only the single rose wait figure in place.
-	if !hasVisibleThink && msg.Thinking == "" {
-		if showWait {
-			design.StreamWaitIndicator(c, design.StreamWaitOptions{
-				Key:     "chat-think-" + msg.ID,
-				Label:   tr(c, "chat.wait.thinking"),
-				Font:    ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
-				Ink:     t.Color.FgPrimary,
-				Dark:    c.Theme().Dark,
-				Reduced: reduced,
-				Buffer:  thinkBuf,
-			})
-		}
-		return
-	}
 
 	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !thinkBuf.Settled()
 	title := tr(c, "chat.thinking.header")
@@ -228,27 +229,13 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 					design.StreamText(c, visibleThink, design.StreamTextOptions{
 						Key:        "think-" + msg.ID,
-						Font:       ui.Font{Family: geistFontFamily, Size: t.Type.Caption, LineHeight: 1.6},
+						Font:       ui.Font{Family: geistFontFamily, Size: t.Type.Caption, LineHeight: 1.6, Lang: uiLang(c)},
 						Color:      t.Color.FgSecondary,
 						Dark:       c.Theme().Dark,
 						Reduced:    reduced,
 						Selectable: true,
 						Buffer:     thinkBuf,
 					})
-					if showWait {
-						ui.Box(c).Absolute().Top(0).Left(0).PassThrough().Children(func() {
-							design.StreamWaitIndicator(c, design.StreamWaitOptions{
-								Key:       "chat-think-" + msg.ID,
-								Label:     tr(c, "chat.wait.thinking"),
-								Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
-								Ink:       t.Color.FgPrimary,
-								Dark:      c.Theme().Dark,
-								Reduced:   reduced,
-								Buffer:    thinkBuf,
-								Overlayed: true,
-							})
-						})
-					}
 				})
 			})
 		})

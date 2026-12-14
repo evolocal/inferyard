@@ -148,6 +148,69 @@ func TestRollingLogTailOverlapPreservesSettledLines(t *testing.T) {
 	if !strings.HasPrefix(buf.VisibleText(), "line-002: ready\nline-003: ok\n") {
 		t.Fatalf("existing rolled lines should stay visible without restarting, got %q", buf.VisibleText())
 	}
+
+	// Mid-line byte-windowed roll (like readLogTail seeking to size-4096): must still preserve settled lines.
+	midLineRolled := "002: ready\nline-003: ok\nline-004: downloading\nline-005: done\n"
+	buf.Sync(midLineRolled, true, t0.Add(2*time.Second))
+	if !strings.HasPrefix(buf.VisibleText(), "002: ready\nline-003: ok\n") {
+		t.Fatalf("mid-line rolled overlap failed to preserve settled prefix, got %q", buf.VisibleText())
+	}
+}
+
+func TestPrefixAppendFreezesShownUnitsAndStopsIdleFrames(t *testing.T) {
+	t0 := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	buf := NewStreamBuffer("freeze-1", StreamConfig{Effect: StreamEffectBlurIn, Unit: StreamUnitWord}, "v0.", true, t0)
+	// Release "v0." (complete because it ends in closing punct).
+	for ms := 16; ms <= 80; ms += 16 {
+		buf.Advance(t0.Add(time.Duration(ms)*time.Millisecond), false)
+	}
+	if got := buf.VisibleText(); got != "v0." {
+		t.Fatalf("expected initial shown unit 'v0.', got %q", got)
+	}
+	// Append "4.2" right onto "v0.": must NOT mutate the frozen unit and teleport "4.2" onto screen!
+	buf.Sync("v0.4.2", true, t0.Add(96*time.Millisecond))
+	if got := buf.VisibleText(); got != "v0." {
+		t.Fatalf("frozen shown unit mutated after append, teleported %q", got)
+	}
+
+	// After animations expire during a streaming network stall, Advance must report active=false.
+	_, active := buf.Advance(t0.Add(2*time.Second), false)
+	if active {
+		t.Fatal("expected idle streaming stall not to request 60Hz tree rebuilds")
+	}
+}
+
+func TestPixelTrailRendersPast4096DevicePixels(t *testing.T) {
+	var b strings.Builder
+	for i := range 160 {
+		b.WriteString("2026-12-14 INFO installing runtime chunk line ")
+		b.WriteString(strings.Repeat("x", 10))
+		if i < 159 {
+			b.WriteByte('\n')
+		}
+	}
+	longLog := b.String()
+	var reg StreamRegistry
+	tt := ui.NewTester(func(c *ui.Context) {
+		buf := reg.Sync(c, "tall-log", StreamConfig{Effect: StreamEffectPixelTrail, Unit: StreamUnitLetter}, longLog, true)
+		ui.Scroll(c).Fill().Children(func() {
+			StreamText(c, buf.VisibleText(), StreamTextOptions{
+				Key:   "tall-log",
+				Font:  ui.Font{Family: "monospace", Size: 13, LineHeight: 1.5},
+				Color: ui.RGB(0x11, 0x18, 0x27),
+				Buffer: buf,
+			})
+		})
+		reg.FlushFrame(c)
+	}, 480, 320)
+	tt.SetScale(2)
+	tt.Frame()
+	for range 12 {
+		tt.Advance(24 * time.Millisecond)
+	}
+	if img := tt.Image(); img == nil || img.Bounds().Dx() == 0 {
+		t.Fatal("expected tall >4096px Pixel Trail log to render cleanly via tight sub-rect canvas")
+	}
 }
 
 func TestBlurInDropsShadowBeforeOpacitySettles(t *testing.T) {
@@ -162,12 +225,12 @@ func TestBlurInDropsShadowBeforeOpacitySettles(t *testing.T) {
 	ink := ui.RGB(0x11, 0x18, 0x27)
 
 	// At 100ms (< 240ms clear threshold): blur shadow is active.
-	midBlur := styleSpansBlurIn(spans, 0, 16, ink, buf, birth.Add(100*time.Millisecond))
+	midBlur := styleSpansBlurIn(spans, 0, nil, 16, ink, buf, birth.Add(100*time.Millisecond))
 	if len(midBlur) == 0 || midBlur[0].Shadow == (ui.TextShadow{}) {
 		t.Fatalf("expected active blur shadow at 100ms, got %+v", midBlur)
 	}
 	// At 260ms (>= 240ms, < 400ms): blur shadow MUST be dropped while opacity is still fading in.
-	postBlur := styleSpansBlurIn(spans, 0, 16, ink, buf, birth.Add(260*time.Millisecond))
+	postBlur := styleSpansBlurIn(spans, 0, nil, 16, ink, buf, birth.Add(260*time.Millisecond))
 	if len(postBlur) == 0 || postBlur[0].Shadow != (ui.TextShadow{}) {
 		t.Fatalf("expected blur filter dropped after 60%% duration, got %+v", postBlur)
 	}

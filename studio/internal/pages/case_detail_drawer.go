@@ -201,6 +201,7 @@ type casePaneSpec struct {
 	copyKey   string
 	body      string
 	scrollKey string
+	streamKey string
 	streamBuf *design.StreamBuffer
 	padL      float32
 	padR      float32
@@ -265,7 +266,7 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 						icon: responseIcon, color: responseColor,
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: spec.item.Response, scrollKey: "case-response-scroll-" + spec.item.Key,
-						streamBuf: respBuf,
+						streamKey: spec.item.Key, streamBuf: respBuf,
 						padL: t.Density.Section, padR: t.Density.Page, padB: t.Density.Section,
 					})
 				})
@@ -297,7 +298,7 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 	t := tokens(c)
 	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
 	respBuf := s.syncCaseResponseBuffer(c, spec.item)
-	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	body := func() {
 		vStack(c, 0, func() {
 			if spec.hasPrompt {
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
@@ -320,7 +321,8 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 					s.renderCasePane(c, casePaneSpec{
 						icon: responseIcon, color: responseColor,
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
-						body: spec.item.Response, streamBuf: respBuf, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+						body: spec.item.Response, streamKey: spec.item.Key, streamBuf: respBuf,
+						padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
 					})
 				})
 			}
@@ -337,7 +339,12 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 				})
 			}
 		})
-	})
+	}
+	if respBuf != nil {
+		renderStreamedScrollWrap(c, "case-single-scroll-"+spec.item.Key, respBuf, body)
+		return
+	}
+	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(body)
 }
 
 func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
@@ -355,9 +362,9 @@ func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 			}
 			renderStreamedBodyWithWait(
 				c,
-				"case-resp-"+spec.scrollKey,
+				"case-resp-"+cmp.Or(spec.streamKey, spec.scrollKey),
 				spec.streamBuf,
-				ui.Font{Family: geistFontFamily, Size: t.Type.Body},
+				ui.Font{Family: geistFontFamily, Size: t.Type.Body, Lang: uiLang(c)},
 				t.Color.FgPrimary,
 				tr(c, "chat.wait.thinking"),
 			)

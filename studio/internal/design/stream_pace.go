@@ -28,9 +28,10 @@ type StreamBuffer struct {
 	waitFadeBase float32
 	waitFadeInit bool
 
-	unitBirth map[int]time.Time
-	settled   bool
-	announced bool
+	unitBirth   map[int]time.Time
+	latestBirth time.Time
+	settled     bool
+	announced   bool
 }
 
 // NewStreamBuffer creates a buffer. Already-completed content (!streaming)
@@ -84,6 +85,9 @@ func (b *StreamBuffer) Sync(raw string, streaming bool, now time.Time) {
 		}
 		if b.shownRunes < len(b.rawRunes) {
 			b.settled = false
+			if !streaming {
+				b.endedAt = now
+			}
 		}
 	}
 
@@ -97,7 +101,12 @@ func (b *StreamBuffer) Sync(raw string, streaming bool, now time.Time) {
 		b.endedAt = time.Time{}
 		b.settled = false
 		b.announced = false
-		if b.startedAt.IsZero() {
+		if len(b.rawRunes) == 0 {
+			b.startedAt = now
+			b.firstChunkAt = time.Time{}
+			b.waitFadeInit = false
+			b.waitFadeBase = 0
+		} else if b.startedAt.IsZero() {
 			b.startedAt = now
 		}
 	}
@@ -105,18 +114,20 @@ func (b *StreamBuffer) Sync(raw string, streaming bool, now time.Time) {
 
 func (b *StreamBuffer) reconcileRaw(prevRaw, nextRaw string) {
 	if strings.HasPrefix(nextRaw, prevRaw) {
-		b.setRaw(nextRaw)
+		b.appendRawPreservingShown(nextRaw)
 		return
 	}
-	// Handle rolling log tails where old lines fall off the top while new lines append.
-	if dropBytes, ok := findRollingOverlap(prevRaw, nextRaw); ok {
-		dropRunes := utf8.RuneCountInString(prevRaw[:dropBytes])
+	// Handle rolling log tails (both line-aligned and mid-line byte-windowed rolls).
+	if dropPrevBytes, dropNextBytes, ok := findRollingOverlap(prevRaw, nextRaw); ok {
+		dropPrevRunes := utf8.RuneCountInString(prevRaw[:dropPrevBytes])
+		addNextRunes := utf8.RuneCountInString(nextRaw[:dropNextBytes])
+		shift := dropPrevRunes - addNextRunes
 		b.setRaw(nextRaw)
-		b.shownRunes = max(0, min(len(b.rawRunes), b.shownRunes-dropRunes))
-		b.front = max(0, b.front-float64(dropRunes))
+		b.shownRunes = max(0, min(len(b.rawRunes), b.shownRunes-shift))
+		b.front = max(0, b.front-float64(shift))
 		shifted := make(map[int]time.Time, len(b.unitBirth))
 		for k, ts := range b.unitBirth {
-			if nk := k - dropRunes; nk >= 0 {
+			if nk := k - shift; nk >= 0 {
 				shifted[nk] = ts
 			}
 		}
@@ -132,34 +143,35 @@ func (b *StreamBuffer) reconcileRaw(prevRaw, nextRaw string) {
 	b.shownUnits = countUnitsWithin(b.units, b.shownRunes)
 }
 
-func findRollingOverlap(prev, next string) (int, bool) {
-	if prev == "" || next == "" {
-		return 0, false
+// appendRawPreservingShown freezes already-revealed unit boundaries so appending
+// text never expands a shown unit or teleports unpaced characters onto screen.
+func (b *StreamBuffer) appendRawPreservingShown(nextRaw string) {
+	if b.shownUnits <= 0 || b.shownUnits > len(b.units) {
+		b.setRaw(nextRaw)
+		return
 	}
-	for idx := 0; idx < len(prev); {
-		nl := strings.IndexByte(prev[idx:], '\n')
-		if nl < 0 {
-			break
-		}
-		pos := idx + nl + 1
-		if pos >= len(prev) {
-			break
-		}
-		suffix := prev[pos:]
-		if len(suffix) >= 8 && strings.HasPrefix(next, suffix) {
-			return pos, true
-		}
-		idx = pos
+	frozen := b.units[:b.shownUnits]
+	splitByte := frozen[len(frozen)-1].EndByte
+	splitRune := frozen[len(frozen)-1].EndRune
+	if splitByte > len(nextRaw) {
+		b.setRaw(nextRaw)
+		return
 	}
-	return 0, false
-}
-
-func countUnitsWithin(units []StreamTextUnit, shownRunes int) int {
-	n := 0
-	for n < len(units) && units[n].EndRune <= shownRunes {
-		n++
+	tailUnits := SegmentStreamUnits(nextRaw[splitByte:], b.Cfg.Unit)
+	combined := make([]StreamTextUnit, len(frozen)+len(tailUnits))
+	copy(combined, frozen)
+	for i, u := range tailUnits {
+		combined[len(frozen)+i] = StreamTextUnit{
+			StartByte: splitByte + u.StartByte,
+			EndByte:   splitByte + u.EndByte,
+			StartRune: splitRune + u.StartRune,
+			EndRune:   splitRune + u.EndRune,
+			Complete:  u.Complete,
+		}
 	}
-	return n
+	b.raw = nextRaw
+	b.rawRunes = []rune(nextRaw)
+	b.units = combined
 }
 
 func effectClearDistance(e StreamEffect) float64 {
@@ -245,9 +257,7 @@ func (b *StreamBuffer) Advance(now time.Time, reducedMotion bool) (textChanged b
 			b.budget -= cost
 			b.shownUnits++
 			b.shownRunes = u.EndRune
-			if _, exists := b.unitBirth[u.StartRune]; !exists {
-				b.unitBirth[u.StartRune] = now
-			}
+			b.stampBirth(u.StartRune, now)
 		}
 		if b.shownUnits >= releasableUnits {
 			b.budget = 0
@@ -258,9 +268,71 @@ func (b *StreamBuffer) Advance(now time.Time, reducedMotion bool) (textChanged b
 
 	b.advanceFront(dt)
 	b.settled = b.isSettled(now, reducedMotion)
+	if b.settled {
+		b.unitBirth = nil
+	}
 	textChanged = b.shownRunes != prevShown
-	active = !b.settled || b.WaitActive(now)
+	active = b.needsTreeFrame(now, releasableUnits, reducedMotion)
 	return textChanged, active
+}
+
+func (b *StreamBuffer) stampBirth(startRune int, now time.Time) {
+	if b.unitBirth == nil {
+		b.unitBirth = make(map[int]time.Time)
+	}
+	if _, exists := b.unitBirth[startRune]; !exists {
+		b.unitBirth[startRune] = now
+		if now.After(b.latestBirth) {
+			b.latestBirth = now
+		}
+	}
+}
+
+func (b *StreamBuffer) needsTreeFrame(now time.Time, releasableUnits int, reducedMotion bool) bool {
+	if b.shownUnits < releasableUnits {
+		return true
+	}
+	if !b.streaming && b.shownRunes < len(b.rawRunes) {
+		return true
+	}
+	if !reducedMotion {
+		clearDist := effectClearDistance(b.Cfg.Effect)
+		if clearDist > 0 {
+			frontGoal := float64(b.shownRunes)
+			if !b.streaming && b.shownRunes >= len(b.rawRunes) {
+				frontGoal = float64(len(b.rawRunes)) + clearDist
+			}
+			if b.front < frontGoal {
+				return true
+			}
+		}
+	}
+	if ageMs := effectAgeDurationMs(b.Cfg.Effect, reducedMotion); ageMs > 0 && !b.latestBirth.IsZero() {
+		if now.Sub(b.latestBirth).Seconds()*1000 < ageMs {
+			return true
+		}
+	}
+	return b.waitNeedsTreeFrame(now, reducedMotion)
+}
+
+func (b *StreamBuffer) waitNeedsTreeFrame(now time.Time, reducedMotion bool) bool {
+	if b.startedAt.IsZero() {
+		return false
+	}
+	if !b.firstChunkAt.IsZero() {
+		vis, _, _ := b.WaitState(now)
+		return vis
+	}
+	if !b.streaming {
+		return false
+	}
+	elapsedMs := now.Sub(b.startedAt).Seconds() * 1000
+	if reducedMotion {
+		// Only need one frame to mount at 300ms; once shown, reduced motion is static.
+		return elapsedMs < StreamWaitSkipMs+16
+	}
+	// Rebuild tree during 0..300ms skip and 300..580ms fade-in; after that Painter.AnimationFrame drives rose/shimmer.
+	return elapsedMs < StreamWaitSkipMs+StreamWaitFadeInMs+16
 }
 
 func (b *StreamBuffer) releasableCount() (runesCount, unitsCount int) {
@@ -281,9 +353,7 @@ func (b *StreamBuffer) releaseAll(now time.Time) {
 		u := b.units[b.shownUnits]
 		b.shownUnits++
 		b.shownRunes = u.EndRune
-		if _, exists := b.unitBirth[u.StartRune]; !exists {
-			b.unitBirth[u.StartRune] = now
-		}
+		b.stampBirth(u.StartRune, now)
 	}
 	b.budget = 0
 }
@@ -318,16 +388,8 @@ func (b *StreamBuffer) isSettled(now time.Time, reducedMotion bool) bool {
 		return false
 	}
 	ageMs := effectAgeDurationMs(b.Cfg.Effect, reducedMotion)
-	if ageMs > 0 {
-		var latest time.Time
-		for _, ts := range b.unitBirth {
-			if ts.After(latest) {
-				latest = ts
-			}
-		}
-		if !latest.IsZero() && now.Sub(latest).Seconds()*1000 < ageMs {
-			return false
-		}
+	if ageMs > 0 && !b.latestBirth.IsZero() && now.Sub(b.latestBirth).Seconds()*1000 < ageMs {
+		return false
 	}
 	return true
 }
@@ -402,6 +464,9 @@ func (b *StreamBuffer) UnitBirth(startRune int) (time.Time, bool) {
 // Front returns the continuous visual front in runes.
 func (b *StreamBuffer) Front() float64 { return b.front }
 
+// AllRevealed reports whether every arrived rune has been released to screen.
+func (b *StreamBuffer) AllRevealed() bool { return b.shownRunes >= len(b.rawRunes) }
+
 // Settled reports whether all text has arrived, released, and finished animating.
 func (b *StreamBuffer) Settled() bool { return b.settled }
 
@@ -411,9 +476,9 @@ func (b *StreamBuffer) Streaming() bool { return b.streaming }
 // StartedAt returns when the stream began waiting.
 func (b *StreamBuffer) StartedAt() time.Time { return b.startedAt }
 
-// ConsumeCompletionAnnouncement returns true once right after the stream ends.
+// ConsumeCompletionAnnouncement returns true once after the stream has settled.
 func (b *StreamBuffer) ConsumeCompletionAnnouncement() bool {
-	if b.streaming || b.announced || len(b.rawRunes) == 0 {
+	if !b.settled || b.announced || len(b.rawRunes) == 0 {
 		return false
 	}
 	b.announced = true

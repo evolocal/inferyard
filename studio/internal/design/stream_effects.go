@@ -9,16 +9,17 @@ import (
 
 // StreamTextOptions configures rendering for a streamed rich/plain text block.
 type StreamTextOptions struct {
-	Key        string
-	Spans      []ui.Span
-	RuneOffset int
-	Font       ui.Font
-	Color      ui.Color
-	Dark       bool
-	Reduced    bool
-	NoWrap     bool
-	Selectable bool
-	Buffer     *StreamBuffer
+	Key             string
+	Spans           []ui.Span
+	RuneOffset      int
+	SpanRuneOffsets []int // optional raw rune start offset per span (overrides contiguous offset)
+	Font            ui.Font
+	Color           ui.Color
+	Dark            bool
+	Reduced         bool
+	NoWrap          bool
+	Selectable      bool
+	Buffer          *StreamBuffer
 }
 
 // StreamText renders plain text using StreamRichText.
@@ -42,24 +43,24 @@ func StreamRichText(c *ui.Context, opts StreamTextOptions) ui.Element {
 	}
 
 	// Fast path: if every rune in this block is already settled, render plain text directly.
-	if blockAlreadySettled(opts.Buffer, opts.RuneOffset, totalRunes, now, opts.Reduced) {
+	if blockAlreadySettled(opts.Buffer, opts.RuneOffset, totalRunes, opts.SpanRuneOffsets, opts.Spans, now, opts.Reduced) {
 		return buildBaseRichText(c, opts.Key, opts.Spans, opts, false)
 	}
 
 	if opts.Reduced {
-		styled := styleSpansReducedMotion(opts.Spans, opts.RuneOffset, opts.Color, opts.Buffer, now)
+		styled := styleSpansReducedMotion(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, opts.Buffer, now)
 		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	}
 
 	switch eff {
 	case StreamEffectBlurIn:
-		styled := styleSpansBlurIn(opts.Spans, opts.RuneOffset, opts.Font.Size, opts.Color, opts.Buffer, now)
+		styled := styleSpansBlurIn(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Font.Size, opts.Color, opts.Buffer, now)
 		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectRise:
-		styled := styleSpansRise(opts.Spans, opts.RuneOffset, opts.Font.Size, opts.Color, opts.Buffer, now)
+		styled := styleSpansRise(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Font.Size, opts.Color, opts.Buffer, now)
 		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectSoftEdge:
-		styled := styleSpansSoftEdge(opts.Spans, opts.RuneOffset, opts.Color, opts.Dark, opts.Buffer)
+		styled := styleSpansSoftEdge(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, opts.Dark, opts.Buffer)
 		return buildBaseRichText(c, opts.Key, styled, opts, true)
 	case StreamEffectDecode:
 		return renderOverlayStreamText(c, opts, StreamEffectDecode)
@@ -111,8 +112,12 @@ func countSpansRunes(spans []ui.Span) int {
 	return n
 }
 
-func blockAlreadySettled(buf *StreamBuffer, runeOffset, runeCount int, now time.Time, reduced bool) bool {
+func blockAlreadySettled(buf *StreamBuffer, runeOffset, runeCount int, spanOffsets []int, spans []ui.Span, now time.Time, reduced bool) bool {
 	endRune := runeOffset + runeCount
+	if len(spanOffsets) == len(spans) && len(spans) > 0 {
+		last := len(spans) - 1
+		endRune = max(endRune, spanOffsets[last]+len([]rune(spans[last].Text)))
+	}
 	if !reduced {
 		clearDist := effectClearDistance(buf.Cfg.Effect)
 		if clearDist > 0 && buf.Front()-float64(endRune-1) < clearDist {
@@ -171,11 +176,16 @@ func baseSpanColor(sp ui.Span, fallback ui.Color) ui.Color {
 func splitStyledSpans(
 	spans []ui.Span,
 	runeOffset int,
+	spanOffsets []int,
 	styleFn func(globalRune int, base ui.Span) ui.Span,
 ) []ui.Span {
 	out := make([]ui.Span, 0, len(spans)+8)
 	pos := runeOffset
-	for _, sp := range spans {
+	useExplicit := len(spanOffsets) == len(spans)
+	for si, sp := range spans {
+		if useExplicit {
+			pos = spanOffsets[si]
+		}
 		runes := []rune(sp.Text)
 		if len(runes) == 0 {
 			continue
@@ -218,8 +228,8 @@ func withExplicitColor(base ui.Span, fallback ui.Color) ui.Span {
 	return out
 }
 
-func styleSpansReducedMotion(spans []ui.Span, runeOffset int, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
-	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
+func styleSpansReducedMotion(spans []ui.Span, runeOffset int, spanOffsets []int, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
+	return splitStyledSpans(spans, runeOffset, spanOffsets, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
 			return withExplicitColor(base, fallback)
@@ -238,13 +248,13 @@ func styleSpansReducedMotion(spans []ui.Span, runeOffset int, fallback ui.Color,
 	})
 }
 
-func styleSpansBlurIn(spans []ui.Span, runeOffset int, fontSize float32, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
+func styleSpansBlurIn(spans []ui.Span, runeOffset int, spanOffsets []int, fontSize float32, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
 	if fontSize <= 0 {
 		fontSize = 14
 	}
 	blurClearMs := StreamBlurInDurationMs * StreamBlurInClearFrac
 	maxSigma := StreamBlurInSigmaEm * fontSize
-	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
+	return splitStyledSpans(spans, runeOffset, spanOffsets, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
 			return withExplicitColor(base, fallback)
@@ -274,13 +284,13 @@ func styleSpansBlurIn(spans []ui.Span, runeOffset int, fontSize float32, fallbac
 	})
 }
 
-func styleSpansRise(spans []ui.Span, runeOffset int, fontSize float32, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
+func styleSpansRise(spans []ui.Span, runeOffset int, spanOffsets []int, fontSize float32, fallback ui.Color, buf *StreamBuffer, now time.Time) []ui.Span {
 	if fontSize <= 0 {
 		fontSize = 14
 	}
 	maxLift := StreamRiseDistanceEm * fontSize
 	maxBlur := StreamRiseBlurEm * fontSize
-	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
+	return splitStyledSpans(spans, runeOffset, spanOffsets, func(pos int, base ui.Span) ui.Span {
 		ts, ok := unitBirthForRune(buf, pos)
 		if !ok {
 			return withExplicitColor(base, fallback)
@@ -314,10 +324,10 @@ func streamAccentOklch(h float32, dark bool) ui.Color {
 	return ui.Oklch(0.62, 0.21, h)
 }
 
-func styleSpansSoftEdge(spans []ui.Span, runeOffset int, fallback ui.Color, dark bool, buf *StreamBuffer) []ui.Span {
+func styleSpansSoftEdge(spans []ui.Span, runeOffset int, spanOffsets []int, fallback ui.Color, dark bool, buf *StreamBuffer) []ui.Span {
 	front := buf.Front()
 	clearDist := 2.4 * StreamSoftEdgeLetters
-	return splitStyledSpans(spans, runeOffset, func(pos int, base ui.Span) ui.Span {
+	return splitStyledSpans(spans, runeOffset, spanOffsets, func(pos int, base ui.Span) ui.Span {
 		dist := front - float64(pos)
 		if dist >= clearDist {
 			return withExplicitColor(base, fallback)
@@ -325,6 +335,9 @@ func styleSpansSoftEdge(spans []ui.Span, runeOffset int, fallback ui.Color, dark
 		if dist <= 0 {
 			out := base
 			out.Color = ui.Transparent
+			if out.Background.A > 0 {
+				out.Background = ui.Transparent
+			}
 			return out
 		}
 		alpha := float32(min(1.0, dist/StreamSoftEdgeLetters))

@@ -234,7 +234,8 @@ func splitTableRow(line string) []string {
 
 func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string, buf *design.StreamBuffer) {
 	t := tokens(c)
-	streaming := buf != nil && buf.Streaming()
+	// Keep progressive Markdown active throughout both SSE streaming and the ~0.3s end-flush.
+	streaming := buf != nil && (buf.Streaming() || !buf.AllRevealed())
 	normalized := normalizeStreamingMarkdown(raw, streaming)
 	blocks := parseMarkdownBlocks(normalized)
 	cur := &mdStreamCursor{
@@ -370,23 +371,28 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 		horizontalFadeStrip(c, "md-code-"+key, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 			ui.Box(c).Shrink(0).Padding(11, 13).Children(func() {
 				spans := highlightCodeSpans(formatted, lang, c.Theme().Dark, t.Color.FgPrimary)
-				if cur == nil || cur.buf == nil || cur.buf.Settled() {
-					ui.RichText(c, spans...).Font("monospace").FontSize(t.Type.Caption).LineHeight(1.58).
-						TextColor(t.Color.FgPrimary).NoWrap().Selectable()
-					return
+				var buf *design.StreamBuffer
+				var off int
+				var spanOffs []int
+				if cur != nil && cur.buf != nil {
+					buf = cur.buf
+					if !buf.Settled() {
+						off = cur.nextBlockOffset(rawCode)
+						spanOffs = mapCodeSpanOffsets(rawCode, spans, off)
+					}
 				}
-				off := cur.nextOffset(formatted)
 				design.StreamRichText(c, design.StreamTextOptions{
-					Key:        "code-" + key,
-					Spans:      spans,
-					RuneOffset: off,
-					Font:       ui.Font{Family: "monospace", Size: t.Type.Caption, LineHeight: 1.58},
-					Color:      t.Color.FgPrimary,
-					Dark:       cur.dark,
-					Reduced:    cur.reduced,
-					NoWrap:     true,
-					Selectable: true,
-					Buffer:     cur.buf,
+					Key:             "code-" + key,
+					Spans:           spans,
+					RuneOffset:      off,
+					SpanRuneOffsets: spanOffs,
+					Font:            ui.Font{Family: "monospace", Size: t.Type.Caption, LineHeight: 1.58, Lang: uiLang(c)},
+					Color:           t.Color.FgPrimary,
+					Dark:            c.Theme().Dark,
+					Reduced:         !motionAnimated(c),
+					NoWrap:          true,
+					Selectable:      true,
+					Buffer:          buf,
 				})
 			})
 		}).FillWidth()

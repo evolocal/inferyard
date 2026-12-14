@@ -76,7 +76,7 @@ func (s *viewState) syncCaseResponseBuffer(c *ui.Context, item caseDetailItem) *
 		Effect: design.StreamEffectDecode,
 		Unit:   design.StreamUnitLetter,
 	}, item.Response, item.IsLiveStreaming)
-	if buf.ConsumeCompletionAnnouncement() {
+	if item.StateKind != stateDanger && buf.ConsumeCompletionAnnouncement() {
 		c.Announce(tr(c, "chat.status.response_ready"))
 	}
 	return buf

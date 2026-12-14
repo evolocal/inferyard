@@ -62,14 +62,14 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				})
 				ui.Box(c).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
 					ui.Scroll(c).TrackScroll(&follow.scroll).Fill().Padding(0, scrollbarGutter, 0, 0).Children(func() {
-						visible := logBuf.VisibleText()
-						if visible == "" {
+						if snippet == "" {
 							prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 							return
 						}
+						visible := logBuf.VisibleText()
 						design.StreamText(c, visible, design.StreamTextOptions{
 							Key:        "polystrata-log-" + taskID,
-							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5)},
+							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang(c)},
 							Color:      t.Color.FgSecondary,
 							Dark:       c.Theme().Dark,
 							Reduced:    !motionAnimated(c),

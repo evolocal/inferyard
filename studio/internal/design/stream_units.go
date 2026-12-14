@@ -2,6 +2,7 @@ package design
 
 import (
 	"math"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -309,6 +310,25 @@ func (r *StreamRegistry) Sync(c *ui.Context, key string, cfg StreamConfig, raw s
 	return buf
 }
 
+// FinishIfExists transitions an existing buffer to streaming=false and advances
+// it once so abandoned streams settle and release auto-follow/wait indicators.
+func (r *StreamRegistry) FinishIfExists(c *ui.Context, key string) *StreamBuffer {
+	if r.buffers == nil {
+		return nil
+	}
+	buf, ok := r.buffers[key]
+	if !ok {
+		return nil
+	}
+	now := c.Now()
+	buf.Sync(buf.raw, false, now)
+	_, active := buf.Advance(now, !MotionAnimated(c))
+	if active {
+		r.active = true
+	}
+	return buf
+}
+
 // FlushFrame schedules at most one animation frame for the page if any stream
 // is still revealing or animating, and stops once everything has settled.
 func (r *StreamRegistry) FlushFrame(c *ui.Context) {
@@ -330,10 +350,59 @@ func (r *StreamRegistry) IsActive(key string) bool {
 
 func (r *StreamRegistry) evictOldest() {
 	for len(r.order) > streamMaxRegistryEntries {
-		drop := r.order[0]
-		r.order = r.order[1:]
-		if b, ok := r.buffers[drop]; ok && b.settled && !b.streaming {
-			delete(r.buffers, drop)
+		evicted := false
+		for i, k := range r.order {
+			if b, ok := r.buffers[k]; !ok || (b.settled && !b.streaming) {
+				delete(r.buffers, k)
+				r.order = append(r.order[:i], r.order[i+1:]...)
+				evicted = true
+				break
+			}
+		}
+		if !evicted {
+			return
 		}
 	}
+}
+
+func findRollingOverlap(prev, next string) (dropPrevBytes, dropNextBytes int, ok bool) {
+	if prev == "" || next == "" {
+		return 0, 0, false
+	}
+	if pos, matched := findLineSuffixMatch(prev, next); matched {
+		return pos, 0, true
+	}
+	if nl := strings.IndexByte(next, '\n'); nl >= 0 && nl+1 < len(next) {
+		if pos, matched := findLineSuffixMatch(prev, next[nl+1:]); matched {
+			return pos, nl + 1, true
+		}
+	}
+	return 0, 0, false
+}
+
+func findLineSuffixMatch(prev, nextTail string) (int, bool) {
+	for idx := 0; idx < len(prev); {
+		nl := strings.IndexByte(prev[idx:], '\n')
+		if nl < 0 {
+			break
+		}
+		pos := idx + nl + 1
+		if pos >= len(prev) {
+			break
+		}
+		suffix := prev[pos:]
+		if len(suffix) >= 8 && strings.HasPrefix(nextTail, suffix) {
+			return pos, true
+		}
+		idx = pos
+	}
+	return 0, false
+}
+
+func countUnitsWithin(units []StreamTextUnit, shownRunes int) int {
+	n := 0
+	for n < len(units) && units[n].EndRune <= shownRunes {
+		n++
+	}
+	return n
 }

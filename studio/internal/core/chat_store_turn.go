@@ -162,6 +162,7 @@ func (s *Service) activateChatStreamLocked(sessID, msgID string) (context.Contex
 	}
 	streamCtx, cancel := context.WithCancel(baseCtx)
 	c := s.chat
+	c.stopFlushTimerLocked()
 	c.streamSeq++
 	c.streamCancel = cancel
 	c.streamingSessionID, c.streamingMessageID = sessID, msgID
