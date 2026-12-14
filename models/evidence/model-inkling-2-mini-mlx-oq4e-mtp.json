@@ -1,0 +1,31 @@
+{
+  "artifact_id": "model-inkling-2-mini-mlx-oq4e-mtp",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "context_size": 8192,
+      "decode_tps": 59.95,
+      "engine": "omlx",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 7252.84,
+      "latency_p95_ms": 53694.44,
+      "measured_at": "2026-12-14T12:52:33.549082+00:00",
+      "output_tps": 58.1,
+      "pass_rate": 0.9333,
+      "passed": 112,
+      "peak_mem_bytes": 17390616576,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "inkling2-mini-20261214-macos-omlx",
+      "speed_metric": "decode_tps",
+      "speed_tps": 59.95,
+      "suite": "zh-core",
+      "total": 120
+    }
+  ],
+  "schema_version": 1
+}

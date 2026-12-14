@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -230,16 +231,51 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 		}
 	}
 	evDir := opts.OutDir
+	details := map[string]any{
+		"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
+		"studio_report": summary["studio_report"],
+		"trials":        counts,
+	}
+	if sr := asString(summary["studio_report"]); sr != "" && strings.TrimSpace(opts.PublishReportsRoot) != "" {
+		pubPath, pubErr := publishStudioReport(sr, asString(summary["run_id"]), opts.PublishReportsRoot)
+		if pubErr != nil {
+			logMatrix(stderr, fmt.Sprintf("report publish failed (%s): %v", opts.PublishReportsRoot, pubErr))
+			lims = append(lims, "report_publish_failed")
+		} else if pubPath != "" {
+			details["published_studio_report"] = pubPath
+		}
+	}
 	return code, CommandEnvelope{
 		Command:      "matrix run",
 		Status:       status,
 		Completeness: completeness,
 		EvidenceDir:  &evDir,
 		Limitations:  lims,
-		Details: map[string]any{
-			"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
-			"studio_report": summary["studio_report"],
-			"trials":        counts,
-		},
+		Details:      details,
 	}, nil
+}
+
+func publishStudioReport(srcStudioJSON, runID, reportsRoot string) (string, error) {
+	safeID := strings.TrimSpace(runID)
+	if safeID == "" || strings.ContainsAny(safeID, `/\`) || safeID == "." || safeID == ".." {
+		return "", fmt.Errorf("invalid run_id for report publish: %q", runID)
+	}
+	raw, err := os.ReadFile(srcStudioJSON)
+	if err != nil {
+		return "", err
+	}
+	dstDir := filepath.Join(reportsRoot, safeID)
+	if err := os.MkdirAll(dstDir, 0o700); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dstDir, "studio.json")
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return dst, nil
 }

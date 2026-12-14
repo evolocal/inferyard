@@ -1,0 +1,31 @@
+{
+  "artifact_id": "model-inkling-2-mini-ud-q4kxl",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "context_size": 8192,
+      "decode_tps": 21.29,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 19620.73,
+      "latency_p95_ms": 132859.57,
+      "measured_at": "2026-12-14T12:10:45.067707+00:00",
+      "output_tps": 17.88,
+      "pass_rate": 0.9583,
+      "passed": 115,
+      "peak_mem_bytes": 27336818688,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "inkling2-mini-20261214-macos",
+      "speed_metric": "decode_tps",
+      "speed_tps": 21.29,
+      "suite": "zh-core",
+      "total": 120
+    }
+  ],
+  "schema_version": 1
+}

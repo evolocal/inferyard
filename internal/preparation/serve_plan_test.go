@@ -328,3 +328,21 @@ func TestPrepareServePlanMLXVLMServerRoutingAndRequiredError(t *testing.T) {
 		t.Fatalf("expected -m mlx_vlm.server --model ..., got %v", vlmArgv)
 	}
 }
+
+func TestDirectoryContextLimitReadsModelMaxLength(t *testing.T) {
+	tmp := t.TempDir()
+	nestedDir := writeTestDirModel(t, filepath.Join(tmp, "inkling-nested"), map[string]any{
+		"model_type":  "inkling2_loop",
+		"text_config": map[string]any{"model_max_length": 1048576},
+	}, nil)
+	if got := directoryContextLimit(nestedDir); got == nil || *got != 1048576 {
+		t.Fatalf("nested text_config.model_max_length = %v, want 1048576", got)
+	}
+	topDir := writeTestDirModel(t, filepath.Join(tmp, "inkling-top"), map[string]any{
+		"model_type":       "inkling2_loop",
+		"model_max_length": 65536,
+	}, nil)
+	if got := directoryContextLimit(topDir); got == nil || *got != 65536 {
+		t.Fatalf("top model_max_length = %v, want 65536", got)
+	}
+}

@@ -82,7 +82,7 @@ func (e *NodeTrialExecutor) RunTrial(
 		reusedEP   *ServiceEndpoint
 		ownedSvcID string
 	)
-	if resolveEngineFamily(params) != "mlx-lm" {
+	if fam := resolveEngineFamily(params); fam != "mlx-lm" && fam != "omlx" {
 		svcParams := extractServiceParams(params)
 		ep, err := e.Supervisor.StartAndWait(ctx, svcParams)
 		if err != nil {

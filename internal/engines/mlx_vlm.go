@@ -160,7 +160,8 @@ func ModelNeedsMLXVLMByMeta(modelID, name, arch string) bool {
 		if s == "" {
 			continue
 		}
-		if strings.HasPrefix(s, "qwen4") || strings.Contains(s, "qwen4") || strings.Contains(s, "qwen-4") {
+		if strings.HasPrefix(s, "qwen4") || strings.Contains(s, "qwen4") || strings.Contains(s, "qwen-4") ||
+			strings.HasPrefix(s, "inkling2") || strings.Contains(s, "inkling2") || strings.Contains(s, "inkling-2") {
 			return true
 		}
 	}
