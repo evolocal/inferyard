@@ -240,13 +240,13 @@ func (s *viewState) announceChanges(c *ui.Context) {
 		s.announcedPage = page
 	}
 	var errors []string
-	if s.failure == nil {
-		errors = append(errors, s.refreshFailure)
-	}
 	add := func(e *core.ApiError) {
 		if e != nil {
 			errors = append(errors, errorAnnouncement(e))
 		}
+	}
+	if s.showsRefreshFailure() {
+		add(s.refreshFailure)
 	}
 	add(s.failure)
 	add(s.envErrorForAnnouncement())
