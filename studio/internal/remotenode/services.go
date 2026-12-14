@@ -418,18 +418,6 @@ func (m *ServiceManager) finalizeImmediateExit(
 
 func buildServiceProcessEnv(base []string, extra map[string]string, family string) []string {
 	merged := mergeProcessEnv(base, extra)
-	defaults := preparation.FastStartEnvDefaults(family)
-	if len(defaults) == 0 {
-		return merged
-	}
-	subset := make(map[string]string, len(defaults))
-	for _, kv := range merged {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			if _, want := defaults[k]; want {
-				subset[k] = v
-			}
-		}
-	}
-	resolved := preparation.ApplyFastStartEnvDefaults(family, subset)
-	return mergeProcessEnv(merged, resolved)
+	out, _ := preparation.ApplyFastStartEnvSlice(family, merged)
+	return out
 }

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -47,44 +46,7 @@ func (s *Service) procOps() proctree.Ops {
 }
 
 func applyNonLocalFastStartEnv(cmd *exec.Cmd, family string) {
-	defaults := preparation.FastStartEnvDefaults(family)
-	if len(defaults) == 0 {
-		return
-	}
-	env := os.Environ()
-	idxByKey := make(map[string]int, len(env))
-	for i, pair := range env {
-		if key, _, ok := strings.Cut(pair, "="); ok && key != "" {
-			idxByKey[key] = i
-		}
-	}
-	keys := make([]string, 0, len(defaults))
-	for k := range defaults {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var out []string
-	for _, k := range keys {
-		v := defaults[k]
-		if proctree.IsBlockedEnv(k, v) {
-			continue
-		}
-		if idx, ok := idxByKey[k]; ok {
-			if _, cur, _ := strings.Cut(env[idx], "="); strings.TrimSpace(cur) != "" {
-				continue
-			}
-			if out == nil {
-				out = slices.Clone(env)
-			}
-			out[idx] = k + "=" + v
-			continue
-		}
-		if out == nil {
-			out = slices.Clone(env)
-		}
-		out = append(out, k+"="+v)
-	}
-	if out != nil {
+	if out, changed := preparation.ApplyFastStartEnvSlice(family, os.Environ()); changed {
 		cmd.Env = out
 	}
 }

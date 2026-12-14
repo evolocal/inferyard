@@ -36,6 +36,12 @@ var (
 
 func localAssetCacheKey(cfg map[string]any) (string, bool) {
 	eng, _ := asMap(cfg["engine"])
+	// Strata/PolyStrata packs reference indirect external assets (--ple-gguf,
+	// --native-dense-gguf, --pack) validated inside verifyPolystrataConfig;
+	// bypass the whole-result cache so moving any indirect dependency is always caught.
+	if isStrataFamily(stringVal(eng["family"])) {
+		return "", false
+	}
 	model, _ := asMap(cfg["model"])
 	cond, _ := asMap(cfg["conditions"])
 	hasCtx := false

@@ -61,6 +61,41 @@ func TestFastStartEnvDefaultsAndApply(t *testing.T) {
 	if applied["CUSTOM_KEY"] != "keep" {
 		t.Fatalf("unrelated key mutated: %#v", applied)
 	}
+
+	// Windows case-insensitive matching must preserve lowercase explicit overrides
+	// and fill blank mixed-case keys in place without duplicate conflicting entries.
+	winMap := applyFastStartEnvDefaultsMode("vllm", map[string]string{
+		"hf_hub_offline":       "0",
+		"transformers_offline": "  ",
+		"vllm_no_usage_stats":  "0",
+	}, true)
+	if winMap["hf_hub_offline"] != "0" {
+		t.Fatalf("windows lowercase hf_hub_offline overwritten: %#v", winMap)
+	}
+	if _, dup := winMap["HF_HUB_OFFLINE"]; dup {
+		t.Fatalf("windows duplicate HF_HUB_OFFLINE appended alongside hf_hub_offline: %#v", winMap)
+	}
+	if winMap["transformers_offline"] != "1" {
+		t.Fatalf("windows blank transformers_offline should be filled in place: %#v", winMap)
+	}
+	if _, dup := winMap["TRANSFORMERS_OFFLINE"]; dup {
+		t.Fatalf("windows duplicate TRANSFORMERS_OFFLINE appended: %#v", winMap)
+	}
+	if winMap["vllm_no_usage_stats"] != "0" {
+		t.Fatalf("windows lowercase vllm_no_usage_stats overwritten: %#v", winMap)
+	}
+	if winMap["HF_HUB_DISABLE_TELEMETRY"] != "1" {
+		t.Fatalf("windows missing HF_HUB_DISABLE_TELEMETRY should be added: %#v", winMap)
+	}
+
+	winSlice, changed := applyFastStartEnvSliceMode("llama-cpp", []string{"PATH=/bin", "llama_arg_fit=on"}, true)
+	if changed || len(winSlice) != 2 {
+		t.Fatalf("windows lowercase llama_arg_fit=on should not change env slice: changed=%v slice=%v", changed, winSlice)
+	}
+	winBlankSlice, changed := applyFastStartEnvSliceMode("llama-cpp", []string{"PATH=/bin", "llama_arg_fit=  "}, true)
+	if !changed || len(winBlankSlice) != 2 || winBlankSlice[1] != "llama_arg_fit=off" {
+		t.Fatalf("windows blank llama_arg_fit should fill in place: changed=%v slice=%v", changed, winBlankSlice)
+	}
 }
 
 func TestBuildLocalLaunchSpecFastStartFlags(t *testing.T) {

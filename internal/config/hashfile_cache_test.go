@@ -116,3 +116,28 @@ func TestInspectLocalAssetsCachedHitDeepCopyAndTamperDetection(t *testing.T) {
 		t.Fatalf("tampered template err = %v, want identity_hash_mismatch", err)
 	}
 }
+
+func TestInspectLocalAssetsCachedDetectsMovedStrataIndirectDependency(t *testing.T) {
+	tmp := t.TempDir()
+	fix := buildQwen4StrataCandidateFixture(t, tmp)
+	cfg, err := LoadConfig(fix.candidatePath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); err != nil {
+		t.Fatalf("first InspectLocalAssetsCached: %v", err)
+	}
+	// Move indirect --ple-gguf dependency without touching main model, config, or installation.
+	resTmp, err := resolvePath(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plePath := filepath.Join(resTmp, "qwen4-pack", "ple.gguf")
+	if err := os.Rename(plePath, plePath+".moved"); err != nil {
+		t.Fatalf("rename ple.gguf: %v", err)
+	}
+	var pfe *evidence.PreflightError
+	if _, _, _, err := InspectLocalAssetsCached(context.Background(), cfg); !errors.As(err, &pfe) || pfe.Code != "polystrata_config_model_missing" {
+		t.Fatalf("after moving indirect --ple-gguf err = %v, want polystrata_config_model_missing", err)
+	}
+}

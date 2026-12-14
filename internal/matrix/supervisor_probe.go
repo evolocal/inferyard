@@ -13,8 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -315,20 +313,12 @@ func mergeProcessEnv(family string, raw any) []string {
 			byKey[k] = str
 		}
 	}
-	if len(defaults) > 0 {
-		byKey = preparation.ApplyFastStartEnvDefaults(family, byKey)
-		added := make([]string, 0, len(defaults))
-		for k := range defaults {
-			if !slices.Contains(order, k) {
-				added = append(added, k)
-			}
-		}
-		sort.Strings(added)
-		order = append(order, added...)
-	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {
 		out = append(out, k+"="+byKey[k])
+	}
+	if len(defaults) > 0 {
+		out, _ = preparation.ApplyFastStartEnvSlice(family, out)
 	}
 	return out
 }
