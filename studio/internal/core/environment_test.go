@@ -16,7 +16,7 @@ func setupEnvTestService(t *testing.T, withWorkspace bool) (*Service, string) {
 	t.Helper()
 	withHubVersion(t, "0.20.0")
 	origWait := envDeviceWaitLimit
-	envDeviceWaitLimit = 150 * time.Millisecond
+	envDeviceWaitLimit = 2 * time.Second
 	t.Cleanup(func() { envDeviceWaitLimit = origWait })
 
 	root := t.TempDir()

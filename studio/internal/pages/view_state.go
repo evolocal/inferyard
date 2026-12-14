@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -180,9 +181,11 @@ type overlaysViewState struct {
 	engineStartToastID   string
 	failure              *core.ApiError
 	failurePage          string
-	pendingDestructive   destructiveRequest
-	pendingModelDownload *pendingModelDownloadConfirm
-	resumeSource         *core.RunSummary
+	pendingDestructive         destructiveRequest
+	pendingModelDownload       *pendingModelDownloadConfirm
+	pendingProcessClose        pendingProcessCloseState
+	closeInterferenceProcessFn func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
+	resumeSource               *core.RunSummary
 	resumeDiscardConfirm bool
 	feedbackDialog       feedbackDialogState
 	openDialog           func(mygo.OpenDialogOptions) ([]string, error)
@@ -375,6 +378,7 @@ type refreshRuntimeState struct {
 	snapshotMu         sync.Mutex
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64
-	updateWindow       func(func())
-	runtimeRead        runtimeReadState
+	updateWindow          func(func())
+	runtimeRead           runtimeReadState
+	lastAutoDeviceRefresh time.Time
 }

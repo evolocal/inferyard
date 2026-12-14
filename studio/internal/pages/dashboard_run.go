@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -183,6 +182,7 @@ func (w *viewState) candidateFields(c *ui.Context) {
 	w.renderCandidateStatusStrips(c, revoked, hasEligible, engineReady, compatModels)
 	collapseReveal(c, "candidate-orphan-actions", w.engineState.State == "orphaned", t.Density.Tight, func() { w.stopOrphanButton(c) })
 	compactNoticeReveal(c, "candidate-battery-warning", macOSBatteryWarning(w.device.Snapshot), t.Density.Tight, stateWarning, tr(c, "dashboard.candidate.macos_battery_warning"))
+	w.renderBenchmarkProcessInterference(c, "candidate-process-interference", true, w.reusableStandalonePIDForBenchmark())
 	cardDivider(c)
 	dialogActionsRow(c, func() {
 		primaryButton(c, tr(c, "dashboard.candidate.start")).Disabled(createDisabled).OnClick(w.startBenchmark)
@@ -370,55 +370,5 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 				})
 			})
 		})
-	})
-}
-
-func (s *viewState) verifyTaskEngines() {
-	if s.service == nil || (s.win == nil && s.updateWindow == nil) || s.engineVerifyPending {
-		return
-	}
-	unchecked := s.hasUncheckedRegistryEngine()
-	if !unchecked && (s.win == nil || s.task.stage != "prepare_candidate" || s.busy || s.refreshing) {
-		return
-	}
-	now := time.Now()
-	if !unchecked && !s.task.lastVerify.IsZero() && now.Sub(s.task.lastVerify) < 5*time.Second {
-		return
-	}
-	s.task.lastVerify, s.engineVerifyPending = now, true
-	go func() {
-		s.service.VerifyEngines()
-		s.updateView(func() {
-			s.engineVerifyPending = false
-			if s.ctx == nil || s.ctx.Err() == nil {
-				s.checks = s.service.EngineChecks()
-			}
-		})
-	}()
-}
-
-func (s *viewState) checkWorkspaceDevice() {
-	if s.progress == nil || s.progress.DevicePreflight.Status != "missing" || s.busy || s.ready.CLI.Status != "ok" || s.needsTaskAssets() {
-		return
-	}
-	if s.service == nil {
-		return
-	}
-	request, ok := s.takeWorkspaceDeviceRequest()
-	if !ok {
-		return
-	}
-	s.guideWork(func() (string, *core.ApiError) {
-		r, e := s.service.WizardExecute(s.ctx, request)
-		if e != nil {
-			return "", e
-		}
-		if missingModelResult(r) {
-			return "", nil
-		}
-		if r.ExitCode != 0 {
-			return "", wizardFailure(r)
-		}
-		return l10n.TR("dashboard.toast.device_check_done"), nil
 	})
 }

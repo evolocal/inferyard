@@ -39,6 +39,7 @@ type DevicePreflight struct {
 	Models                json.RawMessage `json:"models"`
 	Recommendation        json.RawMessage `json:"recommendation"`
 	StarterRecommendation json.RawMessage `json:"starter_recommendation,omitempty"`
+	ProcessInterference   json.RawMessage `json:"process_interference,omitempty"`
 	PlatformCapabilities  json.RawMessage `json:"platform_capabilities"`
 }
 
@@ -66,6 +67,11 @@ func ParseDeviceCheck(result CommandResult) (DevicePreflight, error) {
 	if trimmed := bytes.TrimSpace(device.StarterRecommendation); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 		if trimmed[0] != '{' {
 			return device, errors.New("invalid device field starter_recommendation")
+		}
+	}
+	if trimmed := bytes.TrimSpace(device.ProcessInterference); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if trimmed[0] != '{' {
+			return device, errors.New("invalid device field process_interference")
 		}
 	}
 	return device, nil

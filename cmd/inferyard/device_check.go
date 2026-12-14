@@ -49,6 +49,12 @@ var (
 	}
 	dcStatusZH = map[string]string{"inspected": "完成", "recommended": "完成", "blocked": "阻断", "error": "错误", "interrupted": "已取消"}
 	dcEngines  = map[string]string{"polystrata": "PolyStrata", "vllm": "vLLM", "omlx": "oMLX", "ninfer": "NInfer", "llama-cpp": "llama.cpp"}
+	dcInterfReasons = map[string]string{
+		"ai_runtime":  "其他 AI/推理服务",
+		"gpu_memory":  "占用显存",
+		"high_memory": "高内存占用",
+		"high_cpu":    "高 CPU 占用",
+	}
 	dcBackends = [][2]string{
 		{"cuda", "GPU · CUDA"}, {"rocm", "GPU · HIP"}, {"hip", "GPU · HIP"},
 		{"vulkan", "GPU · Vulkan"}, {"sycl", "GPU · SYCL"}, {"metal", "GPU · Metal"},
@@ -211,6 +217,7 @@ func formatDeviceHuman(res commandResult) string {
 	if line := starterLine(dcMap(report["starter_recommendation"])); line != "" {
 		out.add("%s", line)
 	}
+	appendInterferenceLines(&out, dcMap(report["process_interference"]))
 	caps := dcMap(report["platform_capabilities"])
 	if !dcBool(caps["live_single_run"]) {
 		out.add("平台限制：%s 实时测评未支持；可使用离线报告流程", sys)
@@ -345,6 +352,75 @@ func dcCap(v any) string {
 		return fmt.Sprintf("%.2f GiB", f/deviceGiB)
 	}
 	return "缺测"
+}
+
+func appendInterferenceLines(out *dcLines, pi map[string]any) {
+	if pi == nil {
+		return
+	}
+	procs := dcMapSlice(pi["processes"])
+	if len(procs) == 0 {
+		return
+	}
+	total := len(procs)
+	if n, ok := dcNum(pi["total_matched"]); ok && int(n) > total {
+		total = int(n)
+	}
+	if dcBool(pi["truncated"]) {
+		out.add("干扰提示：发现 %d 个可能影响测评的本地进程（以下显示前 %d 项），建议测评前先关闭", total, len(procs))
+	} else {
+		out.add("干扰提示：发现 %d 个可能影响测评的本地进程，建议测评前先关闭", total)
+	}
+	for _, p := range procs {
+		name := dcS(p, "name", "未知进程")
+		reasons := stringSliceFromAny(p["reasons"])
+		hasHighCPU := false
+		var details []string
+		for _, r := range reasons {
+			if r == "high_cpu" {
+				hasHighCPU = true
+			}
+			details = append(details, dcStr(dcInterfReasons[r], r))
+		}
+		if g, ok := dcNum(p["gpu_memory_bytes"]); ok && g > 0 {
+			details = append(details, "显存 "+dcMemCompact(g))
+		}
+		if m, ok := dcNum(p["rss_bytes"]); ok && m > 0 {
+			details = append(details, "进程内存 "+dcMemCompact(m))
+		}
+		if cpu, ok := dcNum(p["cpu_percent"]); ok && (hasHighCPU || cpu >= 5) {
+			details = append(details, fmt.Sprintf("CPU %.0f%%", cpu))
+		}
+		if len(details) > 0 {
+			out.add("  - %s（%s）", name, strings.Join(details, "，"))
+		} else {
+			out.add("  - %s", name)
+		}
+	}
+}
+
+func dcMemCompact(bytes float64) string {
+	if bytes >= deviceGiB {
+		return fmt.Sprintf("%.2f GiB", bytes/deviceGiB)
+	}
+	return fmt.Sprintf("%.0f MiB", bytes/(1<<20))
+}
+
+func dcMapSlice(v any) []map[string]any {
+	switch xs := v.(type) {
+	case []map[string]any:
+		return xs
+	case []any:
+		out := make([]map[string]any, 0, len(xs))
+		for _, item := range xs {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func dcMap(v any) map[string]any                { m, _ := v.(map[string]any); return m }

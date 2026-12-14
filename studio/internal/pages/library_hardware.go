@@ -92,6 +92,7 @@ func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePo
 				Transition(sizeHeightTransition(c)).Children(func() {
 				if spec.isRemote {
 					if hw := nodeHardware(spec.snapshot); len(hw) > 0 && spec.parseError == nil {
+						s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-remote", true, spec.snapshot, sidebarInterferenceMaxShown, false)
 						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 							deviceHardwareRows(c, hw)
 						})
@@ -122,6 +123,7 @@ func (s *viewState) hardwareCompactSummary(c *ui.Context, snapshot deviceObject,
 func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject, parseError error) {
 	if snapshot != nil && parseError == nil {
 		t := tokens(c)
+		s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-local", true, snapshot, sidebarInterferenceMaxShown, false)
 		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
 			deviceHardwareRows(c, snapshot.object("hardware"))
 		})

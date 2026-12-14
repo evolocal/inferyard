@@ -232,6 +232,7 @@ func (s *viewState) renderOverviewHardwareDetails(
 			cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
 				withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, remoteHW) })
 			})
+			s.renderProcessInterferenceNotice(c, "overview-hw-interference-remote", true, snapshot, deviceDetailInterferenceMaxShown, false)
 		}
 		return
 	}
@@ -239,6 +240,7 @@ func (s *viewState) renderOverviewHardwareDetails(
 		cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Density.Stack, t.Density.Section)).Children(func() {
 			withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, snapshot.object("hardware")) })
 		})
+		s.renderProcessInterferenceNotice(c, "overview-hw-interference-local", true, snapshot, deviceDetailInterferenceMaxShown, false)
 	}
 	deviceErr := s.device.LastError
 	if s.suppressOutdatedCLIError(deviceErr) {
