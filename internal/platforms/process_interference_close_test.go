@@ -152,4 +152,51 @@ func TestCloseInterferenceProcessesIdentityAndSafetyGuards(t *testing.T) {
 	if err != nil || res.Status != "already_exited" || len(res.ClosedPIDs) != 1 {
 		t.Fatalf("expected already_exited, got res=%+v err=%v", res, err)
 	}
+
+	// 6. Partial failure (one already exited, one permission denied) -> must NOT report "closed".
+	inspectLiveForCloseFunc = func(pid int) (LiveProcessSnapshot, error) {
+		if pid == 8010 {
+			return LiveProcessSnapshot{}, os.ErrNotExist
+		}
+		return LiveProcessSnapshot{}, os.ErrPermission
+	}
+	res, err = CloseInterferenceProcesses(context.Background(), ProcessCloseRequest{
+		Name: "App",
+		Targets: []ProcessCloseTarget{
+			{PID: 8010, StartTicks: 9001},
+			{PID: 8011, StartTicks: 9002},
+		},
+	})
+	if err != nil || res.Status != "blocked" || res.SkippedReasons[8011] != "permission_denied" {
+		t.Fatalf("expected blocked on partial already-exited + permission_denied, got res=%+v err=%v", res, err)
+	}
+
+	// 7. Partial failure (one signaled & exited, one graceful_close_unavailable) -> must NOT report "closed".
+	inspectLiveForCloseFunc = func(pid int) (LiveProcessSnapshot, error) {
+		return LiveProcessSnapshot{PID: pid, StartTicks: 9001, Executable: "/usr/local/bin/app", SameUser: true}, nil
+	}
+	startTicksForCloseFunc = func(pid int) (int64, error) {
+		if pid == 8020 && exited.Load() {
+			return 0, os.ErrNotExist
+		}
+		return 9001, nil
+	}
+	exited.Store(false)
+	gracefulClosePIDFunc = func(pid int) error {
+		if pid == 8020 {
+			exited.Store(true)
+			return nil
+		}
+		return errGracefulCloseUnavailable
+	}
+	res, err = CloseInterferenceProcesses(context.Background(), ProcessCloseRequest{
+		Name: "App",
+		Targets: []ProcessCloseTarget{
+			{PID: 8020, StartTicks: 9001},
+			{PID: 8021, StartTicks: 9001},
+		},
+	})
+	if err != nil || res.Status != "requested" || res.SkippedReasons[8021] != "graceful_close_unavailable" {
+		t.Fatalf("expected requested + skipped reason on partial close failure, got res=%+v err=%v", res, err)
+	}
 }

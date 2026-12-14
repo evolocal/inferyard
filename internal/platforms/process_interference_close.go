@@ -35,12 +35,13 @@ type ProcessCloseResult struct {
 }
 
 var (
-	inspectLiveForCloseFunc = InspectLiveProcess
-	startTicksForCloseFunc  = ProcessStartTicks
-	parentPIDForCloseFunc   = processParentPIDPlatform
-	gracefulClosePIDFunc    = gracefulCloseProcessPlatform
-	closeWaitTimeout        = defaultCloseWaitTimeout
-	closePollInterval       = defaultClosePollInterval
+	errGracefulCloseUnavailable = errors.New("graceful_close_unavailable")
+	inspectLiveForCloseFunc     = InspectLiveProcess
+	startTicksForCloseFunc      = ProcessStartTicks
+	parentPIDForCloseFunc       = processParentPIDPlatform
+	gracefulClosePIDFunc        = gracefulCloseProcessPlatform
+	closeWaitTimeout            = defaultCloseWaitTimeout
+	closePollInterval           = defaultClosePollInterval
 )
 
 // CloseInterferenceProcesses safely requests graceful exit for verified user-owned,
@@ -124,6 +125,10 @@ func CloseInterferenceProcesses(ctx context.Context, req ProcessCloseRequest) (P
 				skipped[tgt.PID] = "permission_denied"
 				continue
 			}
+			if errors.Is(err, errGracefulCloseUnavailable) {
+				skipped[tgt.PID] = "graceful_close_unavailable"
+				continue
+			}
 			skipped[tgt.PID] = "close_failed"
 			continue
 		}
@@ -140,10 +145,6 @@ func CloseInterferenceProcesses(ctx context.Context, req ProcessCloseRequest) (P
 			res.Status = "already_exited"
 			return res, nil
 		}
-		if len(alreadyGone) > 0 {
-			res.Status = "closed"
-			return res, nil
-		}
 		res.Status = "blocked"
 		return res, nil
 	}
@@ -154,7 +155,7 @@ func CloseInterferenceProcesses(ctx context.Context, req ProcessCloseRequest) (P
 	sort.Ints(stillRunning)
 
 	status := "closed"
-	if len(stillRunning) > 0 {
+	if len(stillRunning) > 0 || len(skipped) > 0 {
 		status = "requested"
 	}
 	return ProcessCloseResult{
@@ -264,4 +265,49 @@ func nonEmptySkipped(m map[int]string) map[int]string {
 		return nil
 	}
 	return m
+}
+
+func buildClosableGroupTargets(acc *procGroupAcc, ancestors map[int]bool) []map[string]any {
+	if acc.allSystemPath || len(acc.members) == 0 {
+		return nil
+	}
+	var closable []rawProcSample
+	for _, m := range acc.members {
+		if ancestors[m.PID] {
+			// If ANY member of this app/group is an ancestor of InferYard, never offer closing the group.
+			return nil
+		}
+		if m.SystemPath || !m.SameUser || m.StartTicks <= 0 || m.PID <= 1 {
+			continue
+		}
+		closable = append(closable, m)
+	}
+	if len(closable) == 0 {
+		return nil
+	}
+	closablePIDs := make(map[int]bool, len(closable))
+	for _, m := range closable {
+		closablePIDs[m.PID] = true
+	}
+	roots := make([]rawProcSample, 0, len(closable))
+	for _, m := range closable {
+		if !closablePIDs[m.PPID] {
+			roots = append(roots, m)
+		}
+	}
+	if len(roots) == 0 {
+		roots = closable
+	}
+	if !acc.bundleOwned && (len(roots) != 1 || roots[0].PID != acc.rootPID) {
+		return nil
+	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i].PID < roots[j].PID })
+	out := make([]map[string]any, 0, len(roots))
+	for _, r := range roots {
+		out = append(out, map[string]any{
+			"pid":         r.PID,
+			"start_ticks": r.StartTicks,
+		})
+	}
+	return out
 }

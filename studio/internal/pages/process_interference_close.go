@@ -96,7 +96,7 @@ func (s *viewState) confirmCloseInterferenceProcess() {
 
 func (s *viewState) applyProcessCloseOutcome(name string, res platforms.ProcessCloseResult, apiErr *core.ApiError) {
 	toastID := "interference-close-" + strings.ToLower(strings.TrimSpace(name))
-	if apiErr != nil {
+	if apiErr != nil || len(res.SkippedReasons) > 0 {
 		s.enqueueErrorToast(l10n.TRf("device.interference.close.toast_blocked", "name", name))
 		return
 	}

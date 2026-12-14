@@ -57,10 +57,12 @@ var (
 )
 
 type pendingInterferenceSample struct {
-	startedAt time.Time
-	window    time.Duration
-	pass1Ch   chan procSampleResult
-	gpuCh     chan map[int]int64
+	startedAt  time.Time
+	window     time.Duration
+	sampleProc func(context.Context, bool) ([]rawProcSample, error)
+	cancel     context.CancelFunc
+	pass1Ch    chan procSampleResult
+	gpuCh      chan map[int]int64
 }
 
 type procSampleResult struct {
@@ -75,23 +77,29 @@ func beginProcessInterferenceSample(ctx context.Context, window time.Duration) *
 	if window <= 0 {
 		window = processInterferenceDefaultWindow
 	}
+	sampleCtx, cancel := context.WithCancel(ctx)
+	sampleProc := sampleProcessesPlatformFunc
+	sampleGPU := sampleGPUComputeAppsFunc
 	p := &pendingInterferenceSample{
-		startedAt: time.Now(),
-		window:    window,
-		pass1Ch:   make(chan procSampleResult, 1),
-		gpuCh:     make(chan map[int]int64, 1),
+		startedAt:  time.Now(),
+		window:     window,
+		sampleProc: sampleProc,
+		cancel:     cancel,
+		pass1Ch:    make(chan procSampleResult, 1),
+		gpuCh:      make(chan map[int]int64, 1),
 	}
 	go func() {
-		samples, err := sampleProcessesPlatformFunc(ctx, true)
+		samples, err := sampleProc(sampleCtx, true)
 		p.pass1Ch <- procSampleResult{samples: samples, err: err}
 	}()
 	go func() {
-		p.gpuCh <- sampleGPUComputeAppsFunc(ctx)
+		p.gpuCh <- sampleGPU(sampleCtx)
 	}()
 	return p
 }
 
 func (p *pendingInterferenceSample) finish(ctx context.Context, opts ProcessInterferenceOptions) map[string]any {
+	defer p.cancel()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -105,6 +113,11 @@ func (p *pendingInterferenceSample) finish(ctx context.Context, opts ProcessInte
 		return unavailableInterferenceReport("cancelled", p.window, opts)
 	}
 	if pass1Res.err != nil {
+		p.cancel()
+		select {
+		case <-p.gpuCh:
+		case <-ctx.Done():
+		}
 		return unavailableInterferenceReport("process_enumeration_unavailable", p.window, opts)
 	}
 	if ctx.Err() != nil {
@@ -122,7 +135,7 @@ func (p *pendingInterferenceSample) finish(ctx context.Context, opts ProcessInte
 	}
 
 	t2 := time.Now()
-	pass2, err2 := sampleProcessesPlatformFunc(ctx, false)
+	pass2, err2 := p.sampleProc(ctx, false)
 	var gpuMem map[int]int64
 	select {
 	case gpuMem = <-p.gpuCh:
@@ -174,6 +187,8 @@ func unavailableInterferenceReport(reason string, window time.Duration, opts Pro
 type procGroupAcc struct {
 	key            string
 	name           string
+	rootPID        int
+	bundleOwned    bool
 	pids           map[int]struct{}
 	members        []rawProcSample
 	aiRuntime      bool
@@ -240,20 +255,31 @@ func analyzeProcessInterference(
 		merged = append(merged, cur)
 	}
 
-	groups := make(map[string]*procGroupAcc)
+	classified := make(map[int]procClassification, len(merged))
 	for _, sample := range merged {
 		if shouldExcludeProcess(sample, exclude) {
 			continue
 		}
-		key, displayName, isAI := classifyProcessGroup(sample)
-		if key == "" || displayName == "" {
+		cls := classifyProcessSample(sample)
+		if cls.baseKey != "" && cls.displayName != "" {
+			classified[sample.PID] = cls
+		}
+	}
+
+	groups := make(map[string]*procGroupAcc)
+	for _, sample := range merged {
+		cls, ok := classified[sample.PID]
+		if !ok {
 			continue
 		}
+		key, rootPID, bundleOwned := resolveProcessGroup(sample, classified, p1ByPID)
 		acc, ok := groups[key]
 		if !ok {
 			acc = &procGroupAcc{
 				key:           key,
-				name:          displayName,
+				name:          cls.displayName,
+				rootPID:       rootPID,
+				bundleOwned:   bundleOwned,
 				pids:          make(map[int]struct{}),
 				allSystemPath: true,
 			}
@@ -261,7 +287,7 @@ func analyzeProcessInterference(
 		}
 		acc.pids[sample.PID] = struct{}{}
 		acc.members = append(acc.members, sample)
-		if isAI {
+		if cls.isAI {
 			acc.aiRuntime = true
 		}
 		if !sample.SystemPath {
@@ -329,7 +355,10 @@ func analyzeProcessInterference(
 		if a.rssBytes != b.rssBytes {
 			return a.rssBytes > b.rssBytes
 		}
-		return strings.ToLower(a.name) < strings.ToLower(b.name)
+		if strings.ToLower(a.name) != strings.ToLower(b.name) {
+			return strings.ToLower(a.name) < strings.ToLower(b.name)
+		}
+		return a.key < b.key
 	})
 
 	ancestors := collectSampleAncestors(os.Getpid(), p1ByPID)
@@ -432,48 +461,6 @@ func collectSampleAncestors(selfPID int, byPID map[int]rawProcSample) map[int]bo
 			break
 		}
 		pid = s.PPID
-	}
-	return out
-}
-
-func buildClosableGroupTargets(acc *procGroupAcc, ancestors map[int]bool) []map[string]any {
-	if acc.allSystemPath || len(acc.members) == 0 {
-		return nil
-	}
-	var closable []rawProcSample
-	for _, m := range acc.members {
-		if ancestors[m.PID] {
-			// If ANY member of this app/group is an ancestor of InferYard, never offer closing the group.
-			return nil
-		}
-		if m.SystemPath || !m.SameUser || m.StartTicks <= 0 || m.PID <= 1 {
-			continue
-		}
-		closable = append(closable, m)
-	}
-	if len(closable) == 0 {
-		return nil
-	}
-	closablePIDs := make(map[int]bool, len(closable))
-	for _, m := range closable {
-		closablePIDs[m.PID] = true
-	}
-	roots := make([]rawProcSample, 0, len(closable))
-	for _, m := range closable {
-		if !closablePIDs[m.PPID] {
-			roots = append(roots, m)
-		}
-	}
-	if len(roots) == 0 {
-		roots = closable
-	}
-	sort.Slice(roots, func(i, j int) bool { return roots[i].PID < roots[j].PID })
-	out := make([]map[string]any, 0, len(roots))
-	for _, r := range roots {
-		out = append(out, map[string]any{
-			"pid":         r.PID,
-			"start_ticks": r.StartTicks,
-		})
 	}
 	return out
 }

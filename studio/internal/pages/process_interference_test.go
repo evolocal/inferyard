@@ -285,4 +285,22 @@ func TestProcessInterferenceCloseConfirmFlow(t *testing.T) {
 	if closeCalls != 1 || gotReq.Name != "Ollama" || len(gotReq.Targets) != 1 || gotReq.Targets[0].PID != 101 || gotReq.Targets[0].StartTicks != 9001 {
 		t.Fatalf("unexpected close request: calls=%d req=%+v", closeCalls, gotReq)
 	}
+
+	// Active benchmark primary engine must be excluded from interference close buttons on Overview.
+	s.engineState = core.EngineState{State: "running", Origin: core.EngineOriginBenchmark, Pid: 101}
+	settleFrames(tt)
+	if _, found := tt.Find(closeOllama); found {
+		t.Fatalf("did not expect close button for active benchmark primary engine PID 101")
+	}
+
+	// Partial failure with skipped reasons must toast blocked error rather than closed.
+	s.pendingToasts = nil
+	s.applyProcessCloseOutcome("Ollama", platforms.ProcessCloseResult{
+		Status:         "requested",
+		ClosedPIDs:     []int{101},
+		SkippedReasons: map[int]string{102: "permission_denied"},
+	}, nil)
+	if len(s.pendingToasts) == 0 || s.pendingToasts[len(s.pendingToasts)-1].Kind != toastKindDanger {
+		t.Fatalf("expected danger toast on partial close failure, got %+v", s.pendingToasts)
+	}
 }

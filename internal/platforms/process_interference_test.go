@@ -25,9 +25,9 @@ func TestAnalyzeProcessInterferenceCategoriesGroupingAndExclusions(t *testing.T)
 		{PID: 20, StartTicks: 200, Name: "python3", Executable: "/opt/venv/bin/python3", Argv: []string{"python3", "-m", "mlx_lm.server", "--port", "8080"}, RSSBytes: 256 * MIB, CPUTimeNS: 100, HasCPU: true},
 		// Pytest mentioning vllm should NOT be flagged as AI runtime.
 		{PID: 21, StartTicks: 201, Name: "python3", Executable: "/opt/venv/bin/python3", Argv: []string{"python3", "-m", "pytest", "test_vllm.py"}, RSSBytes: 80 * MIB, CPUTimeNS: 100, HasCPU: true},
-		// Ollama app + runner collapsed into one "Ollama" group.
-		{PID: 30, StartTicks: 300, Name: "Ollama", Executable: "/Applications/Ollama.app/Contents/MacOS/Ollama", RSSBytes: 200 * MIB, CPUTimeNS: 100, HasCPU: true},
-		{PID: 31, StartTicks: 301, Name: "ollama-runner", Executable: "/usr/local/bin/ollama-runner", RSSBytes: 4 * GIB, CPUTimeNS: 100, HasCPU: true},
+		// Ollama app + child runner collapsed into one "Ollama" group.
+		{PID: 30, PPID: 1, StartTicks: 300, Name: "Ollama", Executable: "/Applications/Ollama.app/Contents/MacOS/Ollama", RSSBytes: 200 * MIB, CPUTimeNS: 100, HasCPU: true},
+		{PID: 31, PPID: 30, StartTicks: 301, Name: "ollama-runner", Executable: "/usr/local/bin/ollama-runner", RSSBytes: 4 * GIB, CPUTimeNS: 100, HasCPU: true},
 		// Multi-process Chrome grouped via outermost .app bundle.
 		{PID: 40, StartTicks: 400, Name: "Google Chrome", Executable: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", RSSBytes: 900 * MIB, CPUTimeNS: 100, HasCPU: true},
 		{PID: 41, StartTicks: 401, Name: "Google Chrome Helper (Renderer)", Executable: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)", RSSBytes: 1500 * MIB, CPUTimeNS: 100, HasCPU: true},
@@ -190,5 +190,37 @@ func TestInspectProcessInterferenceRealHostSmoke(t *testing.T) {
 	})
 	if res["status"] != "ok" {
 		t.Fatalf("expected ok status on supported host, got %+v", res)
+	}
+}
+
+func TestAIRuntimeArgvIgnoresClientFlagsAndSeparatesIndependentTrees(t *testing.T) {
+	wallNS := int64(200 * time.Millisecond)
+	pass1 := []rawProcSample{
+		// Ordinary client script with --provider ollama must NOT be flagged as Ollama.
+		{PID: 40001, PPID: 1000, StartTicks: 100, Name: "python3", Executable: "/usr/bin/python3", Argv: []string{"python3", "client.py", "--provider", "ollama"}, RSSBytes: 40 * MIB, SameUser: true},
+		// Heavy training job + its own worker child share one process tree -> one group targeting root 41001.
+		{PID: 41001, PPID: 1000, StartTicks: 101, Name: "python3", Executable: "/usr/bin/python3", Argv: []string{"python3", "train.py"}, RSSBytes: 3 * GIB, SameUser: true},
+		{PID: 41003, PPID: 41001, StartTicks: 103, Name: "python3", Executable: "/usr/bin/python3", Argv: []string{"python3", "train.py", "--worker"}, RSSBytes: 2 * GIB, SameUser: true},
+		// Unrelated low-memory backup job must NOT be merged into 41001's group or targets.
+		{PID: 41002, PPID: 1000, StartTicks: 102, Name: "python3", Executable: "/usr/bin/python3", Argv: []string{"python3", "backup.py"}, RSSBytes: 10 * MIB, SameUser: true},
+	}
+	report := analyzeProcessInterference(pass1, pass1, wallNS, nil, ProcessInterferenceOptions{
+		TotalMemoryBytes:     32 * GIB,
+		AvailableMemoryBytes: 20 * GIB,
+		LogicalCPUs:          8,
+	}, 200*time.Millisecond)
+	procs := asMapSlice(report["processes"])
+	if len(procs) != 1 {
+		t.Fatalf("expected only train.py tree to be matched, got %+v", procs)
+	}
+	if procs[0]["name"] != "python3" || procs[0]["group_key"] != "proc:python3:41001" {
+		t.Fatalf("unexpected matched process: %+v", procs[0])
+	}
+	if slices.Contains(asStringSlice(procs[0]["reasons"]), "ai_runtime") {
+		t.Fatalf("ordinary python3 client/trainer should not be marked ai_runtime: %+v", procs[0])
+	}
+	targets := asMapSlice(procs[0]["targets"])
+	if len(targets) != 1 || targets[0]["pid"] != 41001 || targets[0]["start_ticks"] != int64(101) {
+		t.Fatalf("expected only tree root 41001 in targets (must exclude 41002), got %+v", targets)
 	}
 }

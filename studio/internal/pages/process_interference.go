@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/platforms"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -331,6 +332,20 @@ func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferen
 	studioTooltip(c, chip, tip)
 }
 
+func (s *viewState) activeRunEnginePID() int {
+	if s.remoteView() || s.engineState.Pid <= 0 {
+		return 0
+	}
+	st := strings.TrimSpace(s.engineState.State)
+	if st == "" || st == "stopped" || st == "failed" {
+		return 0
+	}
+	if strings.TrimSpace(s.engineState.Origin) == core.EngineOriginStandalone {
+		return 0
+	}
+	return int(s.engineState.Pid)
+}
+
 func (s *viewState) renderProcessInterferenceNotice(
 	c *ui.Context,
 	key string,
@@ -341,6 +356,9 @@ func (s *viewState) renderProcessInterferenceNotice(
 	excludePIDs ...int,
 ) {
 	t := tokens(c)
+	if pid := s.activeRunEnginePID(); pid > 0 {
+		excludePIDs = append(excludePIDs, pid)
+	}
 	report := extractProcessInterference(snapshot, excludePIDs...)
 	visible := show && len(report.Processes) > 0
 	if maxShown <= 0 {
