@@ -80,9 +80,27 @@ func filterErrorRestDetails(details map[string]any) map[string]any {
 	return rest
 }
 
+func distinctErrorLimitations(e *core.ApiError) []string {
+	if e == nil || len(e.Limitations) == 0 {
+		return nil
+	}
+	code := strings.TrimSpace(e.Code)
+	seen := make(map[string]bool, len(e.Limitations))
+	var out []string
+	for _, item := range e.Limitations {
+		v := strings.TrimSpace(item)
+		if v == "" || v == code || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
 func buildErrorBannerDetails(c *ui.Context, e *core.ApiError, extraLines []string, detailText, logTailText string) func() {
 	restDetails := filterErrorRestDetails(e.Details)
-	hasDiagMeta := e.Code != "" || len(e.Limitations) > 0 || len(restDetails) > 0
+	hasDiagMeta := e.Code != "" || len(distinctErrorLimitations(e)) > 0 || len(restDetails) > 0
 	if len(extraLines) == 0 && detailText == "" && logTailText == "" && !hasDiagMeta {
 		return nil
 	}
@@ -295,12 +313,10 @@ func diagnosticDetailsFold(c *ui.Context, e *core.ApiError, restDetails map[stri
 				diagnosticCodeChip(c, e.Code)
 			})
 		}
-		if len(e.Limitations) > 0 {
+		if lims := distinctErrorLimitations(e); len(lims) > 0 {
 			diagnosticMetaRow(c, tr(c, "common.error.limitations_label"), func() {
-				for _, item := range e.Limitations {
-					if v := strings.TrimSpace(item); v != "" {
-						diagnosticCodeChip(c, v)
-					}
+				for _, item := range lims {
+					diagnosticCodeChip(c, item)
 				}
 			})
 		}

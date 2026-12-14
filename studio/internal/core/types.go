@@ -229,10 +229,11 @@ type SettingsResponse struct {
 }
 
 type DeviceResponse struct {
-	Snapshot   json.RawMessage `json:"snapshot"`
-	CapturedAt *string         `json:"captured_at"`
-	Refreshing bool            `json:"refreshing"`
-	LastError  *ApiError       `json:"last_error"`
+	Snapshot             json.RawMessage `json:"snapshot"`
+	CapturedAt           *string         `json:"captured_at"`
+	HostMemoryCapturedAt *string         `json:"host_memory_captured_at,omitempty"`
+	Refreshing           bool            `json:"refreshing"`
+	LastError            *ApiError       `json:"last_error"`
 }
 
 type ReportListRun struct {

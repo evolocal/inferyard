@@ -210,10 +210,10 @@ func parseHealthJSONFields(body []byte) (map[string]json.RawMessage, bool) {
 	_, hasModelReady := fields["model_ready"]
 	_, hasPreloadInProgress := fields["preload_in_progress"]
 	_, hasPreloadFailures := fields["preload_failures"]
-	if !hasModelReady && !hasPreloadInProgress && !hasPreloadFailures {
-		return nil, false
+	if hasModelReady || hasPreloadInProgress || hasPreloadFailures || jsonStringField(fields, "service") == "strata" {
+		return fields, true
 	}
-	return fields, true
+	return nil, false
 }
 
 func jsonBoolField(fields map[string]json.RawMessage, key string) (val, present, valid bool) {
@@ -243,6 +243,10 @@ func inspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloa
 	fields, ok := parseHealthJSONFields(body)
 	if !ok {
 		return false, false, "", ""
+	}
+	if jsonStringField(fields, "service") == "strata" {
+		loaded, present, valid := jsonBoolField(fields, "loaded")
+		return true, present && valid && loaded, "", ""
 	}
 	if raw, hasFailures := fields["preload_failures"]; hasFailures {
 		if detail := formatRemotePreloadFailures(raw); detail != "" {

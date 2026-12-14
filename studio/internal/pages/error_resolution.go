@@ -250,8 +250,8 @@ func formatErrorDiagnostics(e *core.ApiError, customHeadline string) string {
 	if e.Code != "" {
 		lines = append(lines, "code: "+e.Code)
 	}
-	if len(e.Limitations) > 0 {
-		lines = append(lines, "limitations: "+strings.Join(e.Limitations, ", "))
+	if lims := distinctErrorLimitations(e); len(lims) > 0 {
+		lines = append(lines, "limitations: "+strings.Join(lims, ", "))
 	}
 	for _, line := range extraLines {
 		if line != "" && line != headline {

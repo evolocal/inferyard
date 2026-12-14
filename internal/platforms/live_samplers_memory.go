@@ -17,6 +17,12 @@ func defaultMonotonicNS() int64 {
 	return d
 }
 
+// HostAvailableMemoryBytes samples current reclaimable/available host RAM in bytes.
+func HostAvailableMemoryBytes() (int64, bool) {
+	avail, reason := readNativeMemAvailable()
+	return avail, reason == "" && avail >= 0
+}
+
 // ResourceCollectorID returns the native resource collector ID matching resources.py:resource_collector_id.
 func ResourceCollectorID(procRoot string) string {
 	if isNativeMacOS(procRoot) {

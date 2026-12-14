@@ -184,7 +184,8 @@ func displayEngineUpdateVersion(eng core.EngineAsset, rawLatest string) string {
 func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset) {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
 	rawLatest := strings.TrimSpace(upd.LatestVersion)
-	if !ok || !upd.HasUpdate || upd.LatestInstalled || rawLatest == "" {
+	repairOnly := upd.IsComponentRepairOnly()
+	if !ok || !upd.HasUpdate || upd.LatestInstalled || (!repairOnly && rawLatest == "") {
 		return
 	}
 	t := tokens(c)
@@ -192,39 +193,53 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 	availLabel := trf(c, "models.engine.update_available", "version", dispLatest)
 	sampleAvail := trf(c, "models.engine.update_available", "version", "v0.0.00")
 	updatingLabel := tr(c, "models.engine.action.updating")
+	badgeKind := stateInfo
+	tooltipText := pick(dispLatest != rawLatest, rawLatest, "")
+	if repairOnly {
+		availLabel = tr(c, "models.engine.repair_needed")
+		updatingLabel = tr(c, "models.engine.action.repairing")
+		badgeKind = stateWarning
+		tooltipText = strings.Join(upd.MissingComponents, ", ")
+	}
 	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, availLabel, sampleAvail, updatingLabel)
 	ui.Box(c.Key("eng-update-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
 		if s.activeEngineUpdateTaskActive(eng, upd) {
 			inlineBadge(c, updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).MinWidth(minW)
 			return
 		}
-		badge := inlineBadge(c, availLabel, stateInfo, badgeOptions{Size: sizeSM}).MinWidth(minW)
-		if dispLatest != rawLatest {
-			studioTooltipVisual(c, badge, rawLatest)
+		badge := inlineBadge(c, availLabel, badgeKind, badgeOptions{Size: sizeSM}).MinWidth(minW)
+		if tooltipText != "" {
+			studioTooltipVisual(c, badge, tooltipText)
 		}
 	})
 }
 
 func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset) {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
-	if !ok || !upd.HasUpdate || upd.LatestInstalled || strings.TrimSpace(upd.LatestVersion) == "" {
+	repairOnly := upd.IsComponentRepairOnly()
+	if !ok || !upd.HasUpdate || upd.LatestInstalled || (!repairOnly && strings.TrimSpace(upd.LatestVersion) == "") {
 		return
 	}
 	updateLabel := trf(c, "models.engine.action.update_label", "name", eng.Name)
 	targetLabel := updateLabel
-	if target := strings.TrimSpace(upd.LatestVersion); target != "" {
+	if repairOnly {
+		updateLabel = trf(c, "models.engine.action.repair_label", "name", eng.Name, "components", strings.Join(upd.MissingComponents, ", "))
+		targetLabel = updateLabel
+	} else if target := strings.TrimSpace(upd.LatestVersion); target != "" {
 		targetLabel = trf(c, "models.engine.action.update_to_label", "name", eng.Name, "version", target)
 	}
 	if s.activeEngineUpdateTaskActive(eng, upd) {
-		ui.Box(c).Label(tr(c, "models.engine.action.updating")).Children(func() {
-			outlineIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.updating")).
+		inProgressLabel := tr(c, pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"))
+		ui.Box(c).Label(inProgressLabel).Children(func() {
+			outlineIconButton(c, remixicon.CircleArrowUp, inProgressLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(true)
 		})
 		return
 	}
 	if upd.CanOneClickUpdate() {
-		ui.Box(c).Label(tr(c, "models.engine.action.one_click_update")).Children(func() {
-			primaryIconButton(c, remixicon.CircleArrowUp, tr(c, "models.engine.action.one_click_update")).
+		oneClickLabel := tr(c, pick(repairOnly, "models.engine.action.repair_components", "models.engine.action.one_click_update"))
+		ui.Box(c).Label(oneClickLabel).Children(func() {
+			primaryIconButton(c, remixicon.CircleArrowUp, oneClickLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).
 				OnClick(func() { s.updateActiveEngine(eng, upd) })
 		})

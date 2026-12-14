@@ -51,6 +51,7 @@ func (s *viewState) feedback(c *ui.Context) {
 	t := tokens(c)
 	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
 		s.failure, s.failurePage = nil, ""
+		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 	}
 	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
 	collapseReveal(c, "feedback-failure-banner", showFailure, t.Density.Tight, func() {
@@ -58,8 +59,10 @@ func (s *viewState) feedback(c *ui.Context) {
 			if s.failure.Code == "workspace_artifact_unreadable" {
 				s.cleanWorkspaceArtifactsButton(c)
 			}
+			s.mlxRepairErrorBannerAction(c, s.failure)
 			outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
 				s.failure, s.failurePage = nil, ""
+				s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 			})
 		})
 	})
@@ -291,6 +294,7 @@ func eventTaskState(data json.RawMessage) (string, bool) {
 var staticEventRefreshMasks = map[string]refreshMask{
 	"update.state":              refreshNone,
 	"env.state":                 refreshNone,
+	"device.memory":             refreshNone,
 	"services.memory":           refreshNone,
 	"engine.updates":            refreshNone,
 	"run.progress":              refreshNone,

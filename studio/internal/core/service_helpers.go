@@ -146,10 +146,17 @@ func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.Raw
 	return r.Details, nil
 }
 
+var inspectDeviceStubbed bool
+
 func SetTestInspectDevice(fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error)) func() {
 	prev := inspectDevice
+	prevStubbed := inspectDeviceStubbed
 	inspectDevice = fn
-	return func() { inspectDevice = prev }
+	inspectDeviceStubbed = true
+	return func() {
+		inspectDevice = prev
+		inspectDeviceStubbed = prevStubbed
+	}
 }
 
 func runDeviceRefresh(
@@ -269,7 +276,7 @@ func (s *Service) RefreshDevice() *ApiError {
 		}
 		s.device.Refreshing = false
 		if failure == nil {
-			s.device.Snapshot, s.device.CapturedAt = snapshot, ptr(capturedAt)
+			s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = snapshot, ptr(capturedAt), nil
 		}
 		s.device.LastError = failure
 		s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": failure})

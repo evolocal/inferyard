@@ -88,7 +88,8 @@ func (ec *engineUpdateEvalContext) evaluateOne(name string, elig EngineEligibili
 	cand := ec.buildCandidate(name, familyID, family, elig)
 	ec.populateCatalogBaseline(&cand)
 	ec.applyRemoteRelease(&cand)
-	if slices.Contains(cand.info.MissingComponents, "tiktoken") {
+	if len(cand.info.MissingComponents) > 0 && isVenvUpgradeReady(cand.entry, cand.hasEntry, ec.input.remoteNode) &&
+		(slices.Contains(cand.info.MissingComponents, "mlx-vlm") || slices.Contains(cand.info.MissingComponents, "tiktoken")) {
 		cand.info.HasUpdate = true
 	}
 	cand.info.ReleaseVersion = cand.info.LatestVersion
@@ -196,10 +197,14 @@ func (ec *engineUpdateEvalContext) populateMLXLMBaseline(cand *engineEvalCandida
 	} else {
 		vlmVer = DetectLocalEngineMLXVLMVersion(cand.entry.publicEngine())
 	}
+	venvReady := isVenvUpgradeReady(cand.entry, cand.hasEntry, ec.input.remoteNode)
 	if !engines.MLXVLMVersionSatisfied(vlmVer) {
 		info.MissingComponents = append(info.MissingComponents, "mlx-vlm")
+		if venvReady {
+			info.HasUpdate = true
+		}
 	}
-	if !ec.input.remoteNode && isVenvUpgradeReady(cand.entry, cand.hasEntry, false) && localMLXEntryMissingTiktoken(cand.entry) {
+	if !ec.input.remoteNode && venvReady && localMLXEntryMissingTiktoken(cand.entry) {
 		info.MissingComponents = append(info.MissingComponents, "tiktoken")
 		info.HasUpdate = true
 	}

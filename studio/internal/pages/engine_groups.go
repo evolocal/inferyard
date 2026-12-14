@@ -38,7 +38,7 @@ type pendingEngineCleanup struct {
 
 func hasActionableEngineUpdate(updateMap map[string]core.EngineUpdateInfo, name string) bool {
 	upd, ok := updateMap[name]
-	return ok && upd.HasUpdate && !upd.LatestInstalled && strings.TrimSpace(upd.LatestVersion) != ""
+	return ok && upd.HasUpdate && !upd.LatestInstalled && (upd.IsComponentRepairOnly() || strings.TrimSpace(upd.LatestVersion) != "")
 }
 
 func engineUpdateDedupKey(eng core.EngineAsset, upd core.EngineUpdateInfo) string {

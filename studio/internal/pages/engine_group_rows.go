@@ -102,7 +102,7 @@ func (s *viewState) renderEngineRowTailActions(c *ui.Context, st enginesTabState
 
 func (s *viewState) hasVisibleEngineUpdateAction(eng core.EngineAsset) bool {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
-	return ok && upd.HasUpdate && !upd.LatestInstalled && strings.TrimSpace(upd.LatestVersion) != ""
+	return ok && upd.HasUpdate && !upd.LatestInstalled && (upd.IsComponentRepairOnly() || strings.TrimSpace(upd.LatestVersion) != "")
 }
 
 func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, eng core.EngineAsset, show bool) {

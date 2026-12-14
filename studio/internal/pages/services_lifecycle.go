@@ -32,6 +32,7 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 		targetNodeID = s.activeNodeID()
 	}
 	if !isRemote {
+		s.refreshDrawerMemorySnapshotSync()
 		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
 		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
 		if budget.Known && !budget.Enough {
@@ -97,12 +98,17 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 		s.runOnUI(func() {
 			s.standalone.setPreparing(req.Model, false)
 			s.applyServiceStateSnapshot(snap)
+			if s.activeNodeID() != core.LocalNodeID {
+				return
+			}
 			if apiErr != nil {
-				s.standalone.setLastError(req.Model, apiErr)
+				s.standalone.setLastErrorForTarget(req.Model, core.LocalNodeID, req.Engine, apiErr)
+				s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: req.Model, engine: req.Engine}
 				s.failure, s.failurePage = apiErr, originPage
 				return
 			}
 			s.standalone.setLastError(req.Model, nil)
+			s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 			s.markServiceExpanded(serviceKey(state))
 			s.enqueueStatusToast(l10n.TR("models.serve.toast.started"))
 		})
