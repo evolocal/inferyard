@@ -169,6 +169,7 @@ func (s *viewState) openServiceParamsDrawerForModel(model core.ModelAsset) {
 	if !s.remoteView() {
 		s.verifyTaskEngines()
 	}
+	s.refreshDrawerMemorySnapshot()
 	modelName := cmp.Or(model.Name, remotePathBase(model.Path))
 	engineName := s.defaultServiceEngineForModel(modelName)
 	s.serviceParams = serviceParamsDrawerState{

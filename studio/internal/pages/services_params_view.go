@@ -101,7 +101,14 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			if !hasModel {
 				displayBudget.Known = false
 			}
-			s.serviceMemoryBreakdownBar(c, displayBudget, weightsGB, kvGB)
+			engFamily := s.serviceParamsEngineFamily(st.engine)
+			s.serviceMemoryBudgetBarWithOptions(c, displayBudget, serviceMemoryBarOptions{
+				WeightsGB:        weightsGB,
+				KVGB:             kvGB,
+				HasLowMemoryTier: engineSupportsLowMemoryTier(engFamily),
+				CanLowerContext:  engineSupportsContextTuning(engFamily) && weightsGB <= displayBudget.RemainingGB+1e-6,
+				OnRefresh:        s.drawerMemoryRefreshAction(),
+			})
 
 			s.renderServiceEngineTuningSection(c)
 			componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {

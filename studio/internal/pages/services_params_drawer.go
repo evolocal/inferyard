@@ -56,6 +56,7 @@ func (s *viewState) openServiceParamsDrawerForNew() {
 	if !s.remoteView() {
 		s.verifyTaskEngines()
 	}
+	s.refreshDrawerMemorySnapshot()
 	engineName := s.defaultServiceEngineChoice()
 	modelName := s.defaultServiceModelForEngine(engineName)
 	if modelName == "" && engineName == "" {
@@ -67,6 +68,7 @@ func (s *viewState) openServiceParamsDrawerForNew() {
 }
 
 func (s *viewState) openServiceParamsDrawerForPreset(preset core.ServicePreset) {
+	s.refreshDrawerMemorySnapshot()
 	s.serviceParams = serviceParamsDrawerState{
 		open: true, mode: serviceParamsModePreset, model: preset.Model, engine: preset.Engine, presetChoice: preset.PresetName,
 	}
@@ -75,6 +77,7 @@ func (s *viewState) openServiceParamsDrawerForPreset(preset core.ServicePreset) 
 }
 
 func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
+	s.refreshDrawerMemorySnapshot()
 	modelName := strings.TrimSpace(st.ModelName)
 	if modelName == "" {
 		if m, ok := s.headerStandaloneModel(); ok {

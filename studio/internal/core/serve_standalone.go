@@ -245,6 +245,7 @@ func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStart
 	if regErr != nil {
 		return standaloneLaunchTarget{}, EngineState{}, regErr, true
 	}
+	s.RefreshHostMemorySnapshot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if st, err, stop := s.checkStandaloneAdmissionLocked(serviceID, slug, sweepID, req); stop {

@@ -318,7 +318,7 @@ func (s *viewState) checkEngineUpdatesAction() {
 	})
 }
 
-func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, _ core.EngineUpdateInfo) {
+func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, upd core.EngineUpdateInfo) {
 	runFn := s.engineUpdateRunFn
 	if runFn == nil {
 		if s.service == nil {
@@ -326,11 +326,12 @@ func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, _ core.Engin
 		}
 		runFn = s.service.UpdateEngine
 	}
+	toastKey := pick(upd.IsComponentRepairOnly(), "models.engine.toast.repair_started", "models.engine.toast.update_started")
 	s.workDownload(func() (string, *core.ApiError) {
 		if _, err := runFn(eng.Name); err != nil {
 			return "", err
 		}
-		return l10n.TRf("models.engine.toast.update_started", "name", eng.Name), nil
+		return l10n.TRf(toastKey, "name", eng.Name), nil
 	})
 }
 

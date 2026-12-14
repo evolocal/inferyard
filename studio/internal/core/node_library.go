@@ -9,6 +9,7 @@ import (
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"slices"
 	"strings"
 	"time"
 )
@@ -430,6 +431,9 @@ func (s *Service) BuildNodeEngineUpdateRequest(nodeID, engineName string) (NodeD
 	}
 	switch info.Action {
 	case EngineUpdateActionVenv:
+		if info.Family == "mlx-lm" && engineUpdateAtLatest(info) && slices.Contains(info.MissingComponents, "mlx-vlm") {
+			return s.BuildNodeEngineMLXVLMRepairRequest(nodeID, engineName)
+		}
 		if err := applyNodeVenvUpdateRequest(&req, target, info, platform); err != nil {
 			return NodeDownloadStartRequest{}, err
 		}

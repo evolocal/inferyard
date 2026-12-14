@@ -169,8 +169,13 @@ func (s *Service) UpdateEngine(engineName string) (DownloadTask, *ApiError) {
 	case EngineUpdateActionManaged:
 		return s.startManagedEngineUpdate(name, info, entry, hasEntry)
 	case EngineUpdateActionVenv:
-		if info.Family == "mlx-lm" && slices.Contains(info.MissingComponents, "tiktoken") && engineUpdateAtLatest(info) {
-			return s.RepairMLXTiktoken(name)
+		if info.Family == "mlx-lm" && engineUpdateAtLatest(info) {
+			if slices.Contains(info.MissingComponents, "mlx-vlm") {
+				return s.RepairMLXVLM(name)
+			}
+			if slices.Contains(info.MissingComponents, "tiktoken") {
+				return s.RepairMLXTiktoken(name)
+			}
 		}
 		return s.startVenvUpdateIfWritable(name, info, entry, hasEntry)
 	default:
@@ -352,7 +357,17 @@ func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
-	if !EngineNeedsMLXVLMRepair(pub) {
+	vlmVer := DetectLocalEngineMLXVLMVersion(pub)
+	if vlmVer == "" {
+		if venvRoot := cmp.Or(
+			venvRootFromEntry(entry),
+			engines.VenvRootFromExecutable(entry.installation),
+			engines.VenvRootFromExecutable(venvPython),
+		); venvRoot != "" {
+			vlmVer = engines.VenvPackageVersion(venvRoot, "mlx-vlm")
+		}
+	}
+	if engines.MLXVLMVersionSatisfied(vlmVer) {
 		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
 	}
 	installedVer := cmp.Or(readVenvPackageVersion(entry, "mlx-lm"), strings.TrimSpace(pub.Version), provisioning.MLXLMVersion)

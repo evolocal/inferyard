@@ -51,7 +51,12 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 			s.standalone.engineName = firstStandaloneEngine(engineOptions)
 		}
 		ctxVal, ctxErr := s.resolvedStandaloneContext(model)
-		budget := s.checkMemoryBudget(model.Name, s.standalone.engineName, pick(ctxVal > 0, ctxVal, int64(8192)), nil)
+		budget, weightsGB, _ := s.estimateLocalMemoryBudgetWithFactor(model.Name, s.standalone.engineName, pick(ctxVal > 0, ctxVal, int64(8192)), nil, 1.0)
+		engFamily := s.serviceParamsEngineFamily(s.standalone.engineName)
+		memBarOpts := serviceMemoryBarOptions{
+			CanLowerContext: engineSupportsContextTuning(engFamily) && weightsGB <= budget.RemainingGB+1e-6,
+			OnRefresh:       s.drawerMemoryRefreshAction(),
+		}
 		memErr := ""
 		if !budget.Known {
 			memErr = s.standaloneMemoryShortfall(model)
@@ -81,7 +86,7 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 				field(c, tr(c, "models.serve.drawer.context_custom_label"), &s.standalone.customContext)
 			})
 			compactNoticeReveal(c, "standalone-drawer-ctx-err", ctxErr != "", 0, stateWarning, ctxErr)
-			collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() { s.serviceMemoryBudgetBar(c, budget) })
+			collapseReveal(c, "standalone-drawer-mem-budget", budget.Known, 0, func() { s.serviceMemoryBudgetBarWithOptions(c, budget, memBarOpts) })
 			compactNoticeReveal(c, "standalone-drawer-mem-err", !budget.Known && memErr != "", 0, stateWarning, memErr)
 		}, func() {
 			button(c, tr(c, "common.cancel")).OnClick(func() { s.standalone.drawerOpen = false })
@@ -220,6 +225,9 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 					studioTooltipIfTruncated(c, txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
 				} else {
 					ui.Box(c).Grow(1)
+				}
+				if sub.apiErr != nil {
+					s.mlxRepairModelCardAction(c, m, sub.apiErr)
 				}
 				if sub.logPath != "" {
 					cardGhostIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).

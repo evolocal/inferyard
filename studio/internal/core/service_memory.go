@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/internal/catalog"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core/proctree"
 	"math"
 	"os/exec"
@@ -21,7 +22,100 @@ const (
 	kibPerGiB                       = 1024.0 * 1024.0
 )
 
-var sampleProcessTreeRSSFunc = defaultSampleProcessTreeRSSGB
+var (
+	sampleProcessTreeRSSFunc           = defaultSampleProcessTreeRSSGB
+	sampleHostAvailableMemoryBytesFunc = platforms.HostAvailableMemoryBytes
+	hostMemorySamplerStubbed           bool
+)
+
+func SetTestHostAvailableMemoryBytes(fn func() (int64, bool)) func() {
+	prev := sampleHostAvailableMemoryBytesFunc
+	prevStubbed := hostMemorySamplerStubbed
+	if fn == nil {
+		sampleHostAvailableMemoryBytesFunc = platforms.HostAvailableMemoryBytes
+		hostMemorySamplerStubbed = false
+	} else {
+		sampleHostAvailableMemoryBytesFunc = fn
+		hostMemorySamplerStubbed = true
+	}
+	return func() {
+		sampleHostAvailableMemoryBytesFunc = prev
+		hostMemorySamplerStubbed = prevStubbed
+	}
+}
+
+func snapshotTotalMemoryBytes(hw map[string]any) (int64, bool) {
+	switch v := hw["memory_total_bytes"].(type) {
+	case float64:
+		if v > 0 {
+			return int64(v), true
+		}
+	case int64:
+		if v > 0 {
+			return v, true
+		}
+	case json.Number:
+		if n, err := v.Int64(); err == nil && n > 0 {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func patchSnapshotAvailableMemory(raw json.RawMessage, avail int64) (json.RawMessage, bool) {
+	if len(raw) == 0 || avail < 0 {
+		return nil, false
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return nil, false
+	}
+	target := doc
+	if hw, ok := doc["hardware"].(map[string]any); ok && hw != nil {
+		target = hw
+	}
+	if total, ok := snapshotTotalMemoryBytes(target); ok && avail > total {
+		return nil, false
+	}
+	target["memory_available_bytes"] = avail
+	patched, err := json.Marshal(doc)
+	if err != nil {
+		return nil, false
+	}
+	return json.RawMessage(patched), true
+}
+
+// RefreshHostMemorySnapshot updates the cached device snapshot's live available
+// host memory in place without running a full device check.
+func (s *Service) RefreshHostMemorySnapshot() bool {
+	if s == nil || (!hostMemorySamplerStubbed && inspectDeviceStubbed) {
+		return false
+	}
+	avail, ok := sampleHostAvailableMemoryBytesFunc()
+	if !ok || avail < 0 {
+		return false
+	}
+	s.mu.Lock()
+	if len(s.device.Snapshot) == 0 {
+		s.mu.Unlock()
+		_ = s.RefreshDevice()
+		return false
+	}
+	patched, patchedOK := patchSnapshotAvailableMemory(s.device.Snapshot, avail)
+	if !patchedOK {
+		s.mu.Unlock()
+		return false
+	}
+	capturedAt := ptr(now())
+	s.device.Snapshot = patched
+	s.device.CapturedAt = capturedAt
+	snapCopy := append(json.RawMessage(nil), patched...)
+	s.mu.Unlock()
+	if s.Bus != nil {
+		s.Bus.Publish("device.memory", map[string]any{"snapshot": snapCopy, "captured_at": capturedAt})
+	}
+	return true
+}
 
 type ServiceMemoryBudget struct {
 	TotalGB     float64 `json:"total_gb"`

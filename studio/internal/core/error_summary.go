@@ -30,7 +30,7 @@ var (
 		"internal tool error":                                                     true,
 		"cancelled":                                                               true,
 	}
-	cliSanitizedStringKeys = []string{"failure_stage", "failure_cause", "field", "reason", "detail", "stderr_tail", "cleanup_warning", "artifact", "log_path"}
+	cliSanitizedStringKeys = []string{"failure_stage", "failure_cause", "field", "reason", "detail", "message", "model_type", "required_package", "min_version", "installed_version", "stderr_tail", "cleanup_warning", "artifact", "log_path"}
 	cliScalarKeys          = []string{"requested_context_size", "max_context_size", "saved_version", "exit_code", "timed_out"}
 )
 
@@ -248,9 +248,12 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 	}
 	field, _ := sanitized["field"].(string)
 	reason, _ := sanitized["reason"].(string)
+	msg, _ := sanitized["message"].(string)
 	stderrTail, _ := sanitized["stderr_tail"].(string)
 	if detail, _ := sanitized["detail"].(string); detail == "" {
 		switch {
+		case msg != "":
+			sanitized["detail"] = msg
 		case field != "" && reason != "":
 			if synth := sanitizeErrorDetail(field + ": " + reason); synth != "" {
 				sanitized["detail"] = synth
@@ -261,6 +264,7 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 			sanitized["detail"] = stderrTail
 		}
 	}
+	delete(sanitized, "message")
 	if len(sanitized) == 0 {
 		return nil
 	}

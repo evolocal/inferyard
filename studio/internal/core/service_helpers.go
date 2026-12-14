@@ -146,10 +146,17 @@ func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.Raw
 	return r.Details, nil
 }
 
+var inspectDeviceStubbed bool
+
 func SetTestInspectDevice(fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error)) func() {
 	prev := inspectDevice
+	prevStubbed := inspectDeviceStubbed
 	inspectDevice = fn
-	return func() { inspectDevice = prev }
+	inspectDeviceStubbed = true
+	return func() {
+		inspectDevice = prev
+		inspectDeviceStubbed = prevStubbed
+	}
 }
 
 func runDeviceRefresh(

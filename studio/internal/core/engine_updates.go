@@ -52,6 +52,10 @@ func (u EngineUpdateInfo) CanOneClickUpdate() bool {
 		u.Action == EngineUpdateActionVenv)
 }
 
+func (u EngineUpdateInfo) IsComponentRepairOnly() bool {
+	return u.HasUpdate && !u.LatestInstalled && len(u.MissingComponents) > 0 && engineUpdateAtLatest(u)
+}
+
 func latestComparableCatalogVersion(family EngineFamilyCatalog, installed, dist, platform string) (latest, releaseID string, hasUpdate, comparable bool) {
 	releases := catalogReleasesForUpdate(family, dist, platform)
 	var bestVer, bestID string

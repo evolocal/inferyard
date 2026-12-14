@@ -32,6 +32,7 @@ func (s *viewState) launchOrRestartService(req core.StandaloneStartRequest, rest
 		targetNodeID = s.activeNodeID()
 	}
 	if !isRemote {
+		s.refreshDrawerMemorySnapshotSync()
 		kvFactor := core.ExtraArgsKVFactor(s.serviceParamsEngineFamily(req.Engine), req.ExtraArgs)
 		budget, _, _ := s.estimateLocalMemoryBudgetWithFactor(req.Model, req.Engine, req.ContextSize, req.GPULayers, kvFactor)
 		if budget.Known && !budget.Enough {

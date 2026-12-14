@@ -104,6 +104,14 @@ func (s *viewState) syncLiveRunState() {
 
 func (s *viewState) ingestCoreEvent(event core.Event) {
 	switch event.Type {
+	case "device.memory":
+		if p, ok := decodeEventData[struct {
+			Snapshot   json.RawMessage `json:"snapshot"`
+			CapturedAt *string         `json:"captured_at"`
+		}](event.Data); ok && len(p.Snapshot) > 0 {
+			s.device.Snapshot, s.device.CapturedAt = p.Snapshot, p.CapturedAt
+			s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+		}
 	case "services.state", "services.memory":
 		if p, ok := decodeEventData[struct {
 			Services []core.EngineState `json:"services"`

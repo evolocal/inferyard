@@ -167,36 +167,45 @@ func checkEngineHealth(client *http.Client, endpoint string, local bool, family 
 	return checkEngineHealthContext(context.Background(), client, endpoint, local, family)
 }
 
-func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string) bool {
-	endpoint = localHealthEndpoint(endpoint)
-	path := engineHealthPath(local)
-	if inferyard.IsStrataServerFamily(family) {
-		path = "/health"
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+path, nil)
+func checkHTTPHealthStatus(ctx context.Context, client *http.Client, endpointURL string) (int, []byte, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL, nil)
 	if err != nil {
-		return false
+		return 0, nil, false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return 0, nil, false
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false
-	}
-	if !inferyard.IsStrataServerFamily(family) {
-		return true
-	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if err != nil {
+		return resp.StatusCode, nil, false
+	}
+	return resp.StatusCode, raw, true
+}
+
+func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string) bool {
+	endpoint = localHealthEndpoint(endpoint)
+	if inferyard.IsStrataServerFamily(family) {
+		status, raw, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
+		if !ok || status < 200 || status >= 300 {
+			return false
+		}
+		var payload struct {
+			Service string `json:"service"`
+			Loaded  *bool  `json:"loaded"`
+		}
+		return json.Unmarshal(raw, &payload) == nil && payload.Service == "strata" && payload.Loaded != nil && *payload.Loaded
+	}
+	status, _, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
+	if ok && status >= 200 && status < 300 {
+		return true
+	}
+	if !local || !ok || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed) {
 		return false
 	}
-	var payload struct {
-		Service string `json:"service"`
-		Loaded  *bool  `json:"loaded"`
-	}
-	return json.Unmarshal(raw, &payload) == nil && payload.Service == "strata" && payload.Loaded != nil && *payload.Loaded
+	mStatus, _, mOK := checkHTTPHealthStatus(ctx, client, endpoint+"/v1/models")
+	return mOK && mStatus >= 200 && mStatus < 300
 }
 
 func startingProbeInterval(elapsed time.Duration) time.Duration {
@@ -232,13 +241,6 @@ func unloadPolystrata(endpoint string) bool {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 	return resp.StatusCode >= 200 && resp.StatusCode < 300
-}
-
-func engineHealthPath(local bool) string {
-	if local {
-		return "/v1/models"
-	}
-	return "/health"
 }
 
 func (s *Service) ServeSupported(_ context.Context) bool {

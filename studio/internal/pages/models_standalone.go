@@ -248,6 +248,7 @@ func (s *viewState) standaloneStartBlockReason() string {
 
 func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool) {
 	s.verifyTaskEngines()
+	s.refreshDrawerMemorySnapshot()
 	options, rec := s.standaloneEngineOptions(model), s.recommendedStandaloneContext(model)
 	attempt, hasAttempt := s.standalone.lastParams[model.Name]
 	fitsLimit := func(v int64) bool {

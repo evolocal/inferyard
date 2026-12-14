@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 const uiBytesPerGiB = 1024.0 * 1024.0 * 1024.0
@@ -190,11 +191,102 @@ func (s *viewState) memorySummaryForPool(hw uiHardwareMemoryInfo) core.ServiceMe
 	}
 }
 
+type serviceMemoryBarOptions struct {
+	WeightsGB        float64
+	KVGB             float64
+	HasLowMemoryTier bool
+	CanLowerContext  bool
+	OnRefresh        func()
+}
+
+func engineSupportsLowMemoryTier(family string) bool {
+	fam := strings.ToLower(strings.TrimSpace(family))
+	return fam == "llama-cpp" || fam == "vllm"
+}
+
+func engineSupportsContextTuning(family string) bool {
+	return !strings.EqualFold(strings.TrimSpace(family), "mlx-lm")
+}
+
+func (s *viewState) refreshDrawerMemorySnapshotSync() {
+	if s.remoteView() || s.service == nil {
+		return
+	}
+	if s.service.RefreshHostMemorySnapshot() {
+		s.device = s.service.Device()
+		s.memorySummary = s.service.CurrentServiceMemorySummary()
+	}
+}
+
+func (s *viewState) refreshDrawerMemorySnapshot() {
+	if s.remoteView() || s.service == nil {
+		return
+	}
+	if s.win == nil && s.updateWindow == nil {
+		s.refreshDrawerMemorySnapshotSync()
+		return
+	}
+	svc := s.service
+	go func() {
+		if !svc.RefreshHostMemorySnapshot() {
+			return
+		}
+		dev := svc.Device()
+		summary := svc.CurrentServiceMemorySummary()
+		s.updateView(func() {
+			if !s.remoteView() {
+				s.device = dev
+				s.memorySummary = summary
+			}
+		})
+	}()
+}
+
+func (s *viewState) drawerMemoryRefreshAction() func() {
+	if s.remoteView() || s.service == nil {
+		return nil
+	}
+	return s.refreshDrawerMemorySnapshot
+}
+
+func insufficientMemoryNoticeText(c *ui.Context, budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) string {
+	rem := fmt.Sprintf("%.1f", budget.RemainingGB)
+	est := fmt.Sprintf("%.1f", budget.EstimatedGB)
+	if opts.HasLowMemoryTier {
+		return trf(c, "services.params.memory.insufficient", "remaining", rem, "est", est)
+	}
+	hasRunning := budget.UsedGB > 0
+	switch {
+	case hasRunning && opts.CanLowerContext:
+		return trf(c, "services.params.memory.insufficient_ctx_stop", "remaining", rem, "est", est)
+	case hasRunning:
+		return trf(c, "services.params.memory.insufficient_stop", "remaining", rem, "est", est)
+	case opts.CanLowerContext:
+		return trf(c, "services.params.memory.insufficient_ctx", "remaining", rem, "est", est)
+	default:
+		return trf(c, "services.params.memory.insufficient_free_ram", "remaining", rem, "est", est)
+	}
+}
+
 func (s *viewState) serviceMemoryBudgetBar(c *ui.Context, budget core.ServiceMemoryBudget) {
-	s.serviceMemoryBreakdownBar(c, budget, 0, 0)
+	s.serviceMemoryBudgetBarWithOptions(c, budget, serviceMemoryBarOptions{
+		CanLowerContext: true,
+		OnRefresh:       s.drawerMemoryRefreshAction(),
+	})
 }
 
 func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.ServiceMemoryBudget, weightsGB, kvGB float64) {
+	s.serviceMemoryBudgetBarWithOptions(c, budget, serviceMemoryBarOptions{
+		WeightsGB:        weightsGB,
+		KVGB:             kvGB,
+		HasLowMemoryTier: true,
+		CanLowerContext:  true,
+		OnRefresh:        s.drawerMemoryRefreshAction(),
+	})
+}
+
+func (s *viewState) serviceMemoryBudgetBarWithOptions(c *ui.Context, budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) {
+	weightsGB, kvGB := opts.WeightsGB, opts.KVGB
 	t := tokens(c)
 	collapseReveal(c, "service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Density.Tight, func() {
 		ratio := max(0.0, min(1.0, (budget.UsedGB+budget.EstimatedGB)/budget.AvailableGB))
@@ -214,8 +306,12 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 			),
 		)+t.Density.Row*2+2)
 		sunkenColumn(c.Key("service-memory-budget-bar"), t.Density.Row, t.Density.Row, t.Density.Tight, func() {
-			hRow(c, t.Density.Row, func() {
+			hRow(c, t.Density.Tight, func() {
 				balancedText(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				if opts.OnRefresh != nil {
+					cardGhostIconButton(c, remixicon.RefreshCw, tr(c, "services.params.memory.refresh")).
+						Shrink(0).OnClick(opts.OnRefresh)
+				}
 				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM}).MinWidth(statusMinW)
 			})
 			ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
@@ -248,8 +344,7 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 				captionNum(c, summaryText)
 			})
 		}).Transition(sizeHeightTransition(c))
-		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, stateDanger, trf(c, "services.params.memory.insufficient",
-			"remaining", fmt.Sprintf("%.1f", budget.RemainingGB), "est", fmt.Sprintf("%.1f", budget.EstimatedGB)))
+		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, stateDanger, insufficientMemoryNoticeText(c, budget, opts))
 	})
 }
 
