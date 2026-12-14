@@ -221,6 +221,7 @@ func TestNotificationModeSettingsAndSidebarEngineUpdateDot(t *testing.T) {
 	s.service = svc
 	s.settings = svc.Settings()
 	s.notificationMode = svc.NotificationMode()
+	drainUpdates := withWindowUpdates(s, 4)
 	s.engineUpdateStatus = core.EngineUpdatesStatus{
 		State:          core.EngineUpdateCheckReady,
 		UpdatableCount: 1,
@@ -246,6 +247,7 @@ func TestNotificationModeSettingsAndSidebarEngineUpdateDot(t *testing.T) {
 	requireRole(t, tt, ui.RoleRadio, errorsOnlyLabel)
 	click(t, tt, errorsOnlyLabel)
 	s.waitNotificationModePersist()
+	drainUpdates(t, 1)
 	if got := svc.NotificationMode(); got != core.NotificationModeErrors {
 		t.Fatalf("expected persisted notification_mode %q, got %q", core.NotificationModeErrors, got)
 	}
