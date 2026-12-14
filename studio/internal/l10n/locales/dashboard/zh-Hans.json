@@ -165,6 +165,7 @@
   "detail.cases_table_label": "题目进度表",
   "detail.col.error_category": "错误类别",
   "detail.current_case": "当前题：{case_id}",
+  "detail.outcome.exec_failed": "执行失败",
   "detail.progress_bar_label": "运行题目进度",
   "detail.retry_load": "重试读取详情",
   "detail.run_dir": "运行目录：{path}",
