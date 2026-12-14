@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -217,62 +216,11 @@ func (s *viewState) engineHomepageButton(c *ui.Context, eng core.EngineAsset) {
 	}
 }
 
-func (s *viewState) applyEngineUpdatesStatus(status core.EngineUpdatesStatus, manual bool) {
+func (s *viewState) applyEngineUpdatesStatus(status core.EngineUpdatesStatus, _ bool) {
 	s.engineUpdateStatus = status
 	if status.Updates != nil {
 		s.engineUpdates = status.Updates
 	}
-	if status.State != core.EngineUpdateCheckReady || status.UpdatableCount <= 0 {
-		return
-	}
-	sig, labels := engineUpdatesNotificationSummary(status.Updates)
-	if sig == "" || sig == s.engineUpdateNotifiedSig {
-		return
-	}
-	s.engineUpdateNotifiedSig = sig
-	if manual {
-		return
-	}
-	s.pushNotification(studioNotification{
-		Key: "engine-updates:" + sig, Title: l10n.TR("notif.engine_updates.available.title"),
-		Body:    l10n.TRf("notif.engine_updates.available.body", "count", status.UpdatableCount, "engines", strings.Join(labels, ", ")),
-		Kind:    stateInfo,
-		Primary: &notificationAction{Label: l10n.TR("notif.action.view_engines"), OnClick: func() { s.navigateTo("engines", "") }},
-	})
-}
-
-func engineUpdatesNotificationSummary(updates map[string]core.EngineUpdateInfo) (string, []string) {
-	type groupItem struct{ key, label, latest string }
-	groups, covered := map[string]groupItem{}, map[string]bool{}
-	for _, info := range updates {
-		gKey := cmp.Or(info.Family, info.Engine)
-		if info.Distribution != "" {
-			gKey += ":" + info.Distribution
-		}
-		if !info.HasUpdate {
-			if strings.TrimSpace(info.InstalledVersion) != "" && strings.TrimSpace(info.LatestVersion) != "" {
-				covered[gKey] = true
-			}
-			continue
-		}
-		label := engineFamilyTitle(info.Family, info.Engine)
-		if info.LatestVersion != "" {
-			label = fmt.Sprintf("%s %s", label, info.LatestVersion)
-		}
-		groups[gKey] = groupItem{key: gKey, label: label, latest: info.LatestVersion}
-	}
-	var keys, sigParts, labels []string
-	for k := range groups {
-		if !covered[k] {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		item := groups[k]
-		sigParts, labels = append(sigParts, item.key+"="+item.latest), append(labels, item.label)
-	}
-	return strings.Join(sigParts, "|"), labels
 }
 
 func (s *viewState) engineUpdateChecking() bool {
@@ -349,9 +297,7 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 	c.OpenURLThen(u, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("engine.toast.webui_open_failed"))
-			return
 		}
-		s.enqueueStatusToast(l10n.TR("engine.toast.webui_opened"))
 	})
 }
 

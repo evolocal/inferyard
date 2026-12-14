@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) applyEnvironmentState(next core.EnvironmentState) {
@@ -14,17 +13,9 @@ func (s *viewState) applyEnvironmentState(next core.EnvironmentState) {
 	if s.envState.Phase != "" && next.Seq != 0 && next.Seq < s.envState.Seq {
 		return
 	}
-	prevPhase := s.envState.Phase
 	s.envState = next
-	if next.Phase == core.EnvPhaseRunning {
-		s.envEverRunning = true
-	}
 	if next.Phase == core.EnvPhaseReady {
 		s.envConfigOpen = false
-		if s.envEverRunning && prevPhase != core.EnvPhaseReady && next.Seq != s.envReadyToastSeq {
-			s.envReadyToastSeq = next.Seq
-			s.enqueueStatusToast(l10n.TR("env.toast.ready"))
-		}
 	}
 }
 

@@ -394,7 +394,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	if lanErr != nil {
 		return EngineState{}, Startup{}, lanErr
 	}
-	startup.ServiceID, startup.EstimatedMemoryGB = serviceID, target.budget.EstimatedGB
+	startup.ServiceID, startup.SweepID, startup.EstimatedMemoryGB = serviceID, strings.TrimSpace(sweepID), target.budget.EstimatedGB
 	state, startErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, target.workspace)
 	if startErr != nil {
 		return state, Startup{}, startErr

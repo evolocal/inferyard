@@ -307,8 +307,6 @@ func (s *viewState) cancelSweep(id string) {
 			}
 			if e != nil {
 				s.failure = e
-			} else {
-				s.enqueueStatusToast(l10n.TR("sweep.toast.cancelling"))
 			}
 		})
 	}

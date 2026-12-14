@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,11 +14,15 @@ import (
 )
 
 const (
-	maxVisibleScreenNotifications       = 3
-	defaultNotificationScreenDuration   = 6 * time.Second
-	attentionNotificationScreenDuration = 8 * time.Second
+	maxVisibleScreenNotifications       = 2
+	defaultNotificationScreenDuration   = 4500 * time.Millisecond
+	attentionNotificationScreenDuration = 6500 * time.Millisecond
 	pausedNotificationMinRemaining      = 500 * time.Millisecond
 )
+
+func notificationIsAttention(kind stateKind, needsDecision bool) bool {
+	return needsDecision || kind == stateDanger || kind == stateWarning
+}
 
 type notificationAction struct {
 	Label   string
@@ -47,27 +52,28 @@ func (n *studioNotification) screenDuration() time.Duration {
 	if n.AutoDismissAfter > 0 {
 		return n.AutoDismissAfter
 	}
-	if n.NeedsDecision || n.Kind == stateDanger || n.Kind == stateWarning {
+	if notificationIsAttention(n.Kind, n.NeedsDecision) {
 		return attentionNotificationScreenDuration
 	}
 	return defaultNotificationScreenDuration
 }
 
 type notificationCenter struct {
-	items             []*studioNotification
-	nextID            uint64
-	tappedExpanded    bool
-	hoverExpanded     bool
-	hoverSuppressed   bool
-	engagedInExpanded bool
-	wasStackHovered   bool
-	wasStackFocused   bool
-	hoverEnteredAt    time.Time
-	focusEnteredAt    time.Time
-	graceStartedAt    time.Time
-	screenPaused      bool
-	bellOpen          bool
-	lastWindowTitle   string
+	items              []*studioNotification
+	nextID             uint64
+	tappedExpanded     bool
+	hoverExpanded      bool
+	hoverSuppressed    bool
+	engagedInExpanded  bool
+	wasStackHovered    bool
+	wasStackFocused    bool
+	hoverEnteredAt     time.Time
+	focusEnteredAt     time.Time
+	graceStartedAt     time.Time
+	screenPaused       bool
+	bellOpen           bool
+	lastWindowTitle    string
+	notifiedIneligible map[string]string
 }
 
 func (nc *notificationCenter) collapseStack() {
@@ -87,7 +93,25 @@ func (s *viewState) notifications() *notificationCenter {
 	return s.notifs
 }
 
+func (s *viewState) effectiveNotificationMode() string {
+	return core.NormalizeNotificationMode(s.notificationMode)
+}
+
+func (s *viewState) osNotificationMode() string {
+	if s.service != nil {
+		return s.service.NotificationMode()
+	}
+	return s.effectiveNotificationMode()
+}
+
 func (s *viewState) pushNotification(n studioNotification) {
+	mode := s.effectiveNotificationMode()
+	if mode == core.NotificationModeMuted {
+		return
+	}
+	if mode == core.NotificationModeErrors && !notificationIsAttention(n.Kind, n.NeedsDecision) {
+		return
+	}
 	nc := s.notifications()
 	if n.CreatedAt.IsZero() {
 		n.CreatedAt = time.Now()
@@ -95,8 +119,13 @@ func (s *viewState) pushNotification(n studioNotification) {
 	if n.Key != "" {
 		for _, existing := range nc.items {
 			if existing.Key == n.Key && !existing.Handled {
+				sameContent := existing.Title == n.Title && existing.Body == n.Body && existing.Kind == n.Kind
 				existing.Title, existing.Body, existing.Kind, existing.CreatedAt = n.Title, n.Body, n.Kind, n.CreatedAt
 				existing.AutoDismissAfter, existing.NeedsDecision, existing.Primary, existing.Secondary = n.AutoDismissAfter, n.NeedsDecision, n.Primary, n.Secondary
+				if sameContent && !existing.VisibleOnScreen {
+					s.syncWindowTitle()
+					return
+				}
 				existing.VisibleOnScreen, existing.Read, existing.Announced = true, false, false
 				existing.screenElapsed, existing.screenLastTick = 0, time.Time{}
 				s.syncWindowTitle()
@@ -114,6 +143,22 @@ func (s *viewState) pushNotification(n studioNotification) {
 	s.syncWindowTitle()
 }
 
+func (s *viewState) dismissNotificationByKey(key string) {
+	if key == "" {
+		return
+	}
+	changed := false
+	for _, item := range s.notifications().items {
+		if item.Key == key && !item.Handled {
+			markNotificationDone(item)
+			changed = true
+		}
+	}
+	if changed {
+		s.syncWindowTitle()
+	}
+}
+
 func markNotificationDone(item *studioNotification) {
 	item.VisibleOnScreen, item.screenLastTick, item.Read, item.Handled = false, time.Time{}, true, true
 }
@@ -126,6 +171,14 @@ func (s *viewState) dismissNotification(id string) {
 		}
 	}
 	s.syncWindowTitle()
+}
+
+func (nc *notificationCenter) hideScreenItems() {
+	for _, item := range nc.items {
+		item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
+	}
+	nc.resetStackExpansion()
+	nc.screenPaused = false
 }
 
 func (s *viewState) clearNotifications(screenOnly bool) {
@@ -165,7 +218,7 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		}
 		item.screenLastTick = time.Time{}
 		if item.screenElapsed >= item.screenDuration() {
-			item.VisibleOnScreen = false
+			expireScreenNotification(item)
 		}
 	}
 	if paused {
@@ -193,7 +246,7 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		}
 		item.screenLastTick = now
 		if item.screenElapsed >= item.screenDuration() {
-			item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
+			expireScreenNotification(item)
 		}
 	}
 
@@ -212,7 +265,7 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		}
 		rem := item.screenDuration() - item.screenElapsed
 		if rem <= 0 {
-			item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
+			expireScreenNotification(item)
 			continue
 		}
 		if nextWake == 0 || rem < nextWake {
@@ -220,6 +273,13 @@ func (nc *notificationCenter) advanceScreenTimers(now time.Time, maxVisible int,
 		}
 	}
 	return nextWake
+}
+
+func expireScreenNotification(item *studioNotification) {
+	item.VisibleOnScreen, item.screenLastTick = false, time.Time{}
+	if !notificationIsAttention(item.Kind, item.NeedsDecision) {
+		item.Read = true
+	}
 }
 
 func (nc *notificationCenter) screenItems() []*studioNotification {
@@ -252,11 +312,36 @@ func (nc *notificationCenter) unreadCount() int {
 	return count
 }
 
+func (nc *notificationCenter) attentionUnreadCount() int {
+	count := 0
+	for _, item := range nc.items {
+		if !item.Read && !item.Handled && notificationIsAttention(item.Kind, item.NeedsDecision) {
+			count++
+		}
+	}
+	return count
+}
+
+func (nc *notificationCenter) markPassiveRead() {
+	for _, item := range nc.items {
+		if !item.Handled && !item.NeedsDecision {
+			item.Read = true
+		}
+	}
+}
+
+func (s *viewState) visibleAttentionUnreadCount() int {
+	if s.effectiveNotificationMode() == core.NotificationModeMuted {
+		return 0
+	}
+	return s.notifications().attentionUnreadCount()
+}
+
 func (s *viewState) baseWindowTitle() string { return cmp.Or(s.windowTitle, "InferYard Studio") }
 
 func (s *viewState) syncWindowTitle() {
 	nc, title := s.notifications(), s.baseWindowTitle()
-	if n := nc.unreadCount(); n > 0 {
+	if n := s.visibleAttentionUnreadCount(); n > 0 {
 		title = fmt.Sprintf("(%d) %s", n, title)
 	}
 	if title == nc.lastWindowTitle {
@@ -268,20 +353,71 @@ func (s *viewState) syncWindowTitle() {
 	}
 }
 
-func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
-	if s.win == nil || !s.win.IsFocused() {
+func runTaskCompletedCleanly(errVal *core.ApiError, exit *core.RunExit) bool {
+	if errVal != nil {
 		return false
 	}
-	cur := canonicalPageID(s.selected)
+	if exit == nil {
+		return true
+	}
+	if exit.ExitCode != 0 {
+		return false
+	}
+	return exit.Completeness == nil || *exit.Completeness == "complete"
+}
+
+func isAttentionCoreEvent(event core.Event) bool {
 	switch event.Type {
-	case "report.created":
-		return cur == "reports" || cur == "benchmarks"
-	case "run.state":
-		return cur == "benchmarks"
-	case "download.state":
-		return cur == "overview" || cur == "models" || cur == "engines"
 	case "engine.state":
-		return cur == "overview" || cur == "services" || cur == "benchmarks"
+		p, ok := decodeEventData[struct {
+			Engine struct {
+				State   string `json:"state"`
+				SweepID string `json:"sweep_id"`
+			} `json:"engine"`
+		}](event.Data)
+		if !ok {
+			return false
+		}
+		return p.Engine.State == "orphaned" || (p.Engine.State == "failed" && strings.TrimSpace(p.Engine.SweepID) == "")
+	case "run.state":
+		p, ok := decodeEventData[struct {
+			Task struct {
+				State   string         `json:"state"`
+				SweepID string         `json:"sweep_id"`
+				Exit    *core.RunExit  `json:"exit"`
+				Error   *core.ApiError `json:"error"`
+			} `json:"task"`
+		}](event.Data)
+		if !ok || strings.TrimSpace(p.Task.SweepID) != "" {
+			return false
+		}
+		return p.Task.State == "failed" || (p.Task.State == "done" && !runTaskCompletedCleanly(p.Task.Error, p.Task.Exit))
+	case "download.state":
+		p, ok := decodeEventData[struct {
+			Task struct {
+				State string `json:"state"`
+			} `json:"task"`
+		}](event.Data)
+		return ok && p.Task.State == "failed"
+	case "sweep.updated":
+		p, ok := decodeEventData[struct {
+			State string `json:"state"`
+		}](event.Data)
+		return ok && p.State == core.SweepStateInterrupted
+	default:
+		return false
+	}
+}
+
+func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
+	if s.win != nil && s.win.IsFocused() {
+		return true
+	}
+	switch s.osNotificationMode() {
+	case core.NotificationModeMuted:
+		return true
+	case core.NotificationModeErrors:
+		return !isAttentionCoreEvent(event)
 	default:
 		return false
 	}
@@ -289,7 +425,7 @@ func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 
 func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 	t, theme, nc := tokens(c), c.Theme(), s.notifications()
-	unread := nc.unreadCount()
+	unread := s.visibleAttentionUnreadCount()
 	label := pick(unread > 0, trf(c, "notif.bell_unread", "count", unread), tr(c, "notif.title"))
 	c.Key("notification-bell")
 	ui.Column(c).Shrink(0).Children(func() {
@@ -332,6 +468,10 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 			next := !nc.bellOpen
 			s.closeSidebarPopoversExcept(&nc.bellOpen)
 			nc.bellOpen = next
+			if next {
+				nc.markPassiveRead()
+				s.syncWindowTitle()
+			}
 		}
 		if !nc.bellOpen {
 			studioTooltip(c, anchor, label)
@@ -380,8 +520,11 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 			listHost.Children(func() {
 				for _, item := range inbox {
 					items.item("inbox-"+item.ID, func() {
+						isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
+						cardBg := pick(isAttention, t.Color.Surface, t.Color.Sunken)
+						cardBorder := pick(isAttention, t.Color.BorderDefault, t.Color.BorderSubtle)
 						ui.Box(c).FillWidth().Padding(t.Density.Stack).Radius(inboxCardRadius).
-							Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
+							Background(cardBg).Border(1, cardBorder).Children(func() {
 							s.notificationCardInner(c, item, false)
 						})
 					})

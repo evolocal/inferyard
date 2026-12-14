@@ -180,6 +180,7 @@ func (s *viewState) renderNotifOverlayStack(c *ui.Context, cardWidth float32, re
 	if nextWake := nc.advanceScreenTimers(now, maxVisibleScreenNotifications, stackHovered || stackFocused || expanded); nextWake > 0 {
 		c.After(nextWake)
 	}
+	s.syncWindowTitle()
 	screen = nc.screenItems()
 	if len(screen) == 0 {
 		nc.resetStackExpansion()

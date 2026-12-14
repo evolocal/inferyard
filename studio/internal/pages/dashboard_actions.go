@@ -186,7 +186,7 @@ func (w *viewState) startEngine() {
 func (w *viewState) stopEngine() {
 	w.guideWork(func() (string, *core.ApiError) {
 		_, e := w.stopEngineCall()
-		return l10n.TR("dashboard.toast.stop_requested"), e
+		return "", e
 	})
 }
 

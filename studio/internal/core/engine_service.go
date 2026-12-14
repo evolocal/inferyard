@@ -35,6 +35,7 @@ func normalizeEngineOrigin(origin string) string {
 
 type EngineState struct {
 	ServiceID         string    `json:"service_id,omitempty"`
+	SweepID           string    `json:"sweep_id,omitempty"`
 	StartTicks        int64     `json:"start_ticks"`
 	Local             bool      `json:"local"`
 	Adopted           bool      `json:"adopted,omitempty"`
@@ -220,7 +221,7 @@ func (s *Service) launchEngineProcess(workspace string, startup Startup, origin,
 		family: startup.Family, processPort: ownedProcessPort, cmd: cmd, logFile: logFile,
 		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
 		state: EngineState{
-			ServiceID: serviceID, State: "starting", Local: startup.Local, Origin: origin,
+			ServiceID: serviceID, SweepID: startup.SweepID, State: "starting", Local: startup.Local, Origin: origin,
 			Family: startup.Family, Adapter: startup.Adapter, Executable: executable,
 			EngineName: startup.EngineName, Model: startup.ModelPath, ModelName: startup.ModelName,
 			PresetName: startup.PresetName, ModelKind: startup.ModelKind, ServedModel: startup.ServedModel,

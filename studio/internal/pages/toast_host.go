@@ -59,11 +59,11 @@ var toastResizeEase = ui.CubicBezier(0.32, 0.72, 0, 1)
 func statusToastDuration(title string) time.Duration {
 	switch n := utf8.RuneCountInString(strings.TrimSpace(title)); {
 	case n <= 10:
-		return 3200 * time.Millisecond
+		return 2000 * time.Millisecond
 	case n <= 20:
-		return 4000 * time.Millisecond
+		return 2600 * time.Millisecond
 	default:
-		return 5000 * time.Millisecond
+		return 3200 * time.Millisecond
 	}
 }
 
@@ -84,7 +84,7 @@ func (s *viewState) enqueueStatusToast(title string) {
 }
 
 func (s *viewState) enqueueErrorToast(title string) {
-	s.enqueueSimpleToast("studio-error-toast", toastKindDanger, title, 5*time.Second)
+	s.enqueueSimpleToast("studio-error-toast", toastKindDanger, title, 4*time.Second)
 }
 
 func (s *viewState) enqueueActionToast(id, title, actionLabel, restoredTitle string, duration time.Duration, onAction func()) {
@@ -104,7 +104,7 @@ func (s *viewState) enqueueProgressToast(id, title string) {
 func (s *viewState) resolveProgressToast(id, title, actionLabel string, onAction func()) {
 	s.enqueueToast(toastSpec{
 		ID: cmp.Or(id, "studio-progress-toast"), Kind: toastKindStatus, Title: strings.TrimSpace(title),
-		Action: actionLabel, OnAction: onAction, Duration: pick(actionLabel != "", 5*time.Second, 3200*time.Millisecond),
+		Action: actionLabel, OnAction: onAction, Duration: pick(actionLabel != "", 4*time.Second, 2200*time.Millisecond),
 		Phase: 1, FromProgress: true,
 	})
 }
@@ -112,7 +112,7 @@ func (s *viewState) resolveProgressToast(id, title, actionLabel string, onAction
 func (s *viewState) failProgressToast(id, title string) {
 	s.enqueueToast(toastSpec{
 		ID: cmp.Or(id, "studio-progress-toast"), Kind: toastKindDanger, Title: strings.TrimSpace(title),
-		Duration: 4500 * time.Millisecond, Phase: 1, FromProgress: true,
+		Duration: 4 * time.Second, Phase: 1, FromProgress: true,
 	})
 }
 

@@ -191,7 +191,7 @@ func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 }
 
 func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
-	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}})
+	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
 	if apiErr != nil {
 		return sweepReport{}, apiErr
 	}

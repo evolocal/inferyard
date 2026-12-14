@@ -9,7 +9,6 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/l10n"
 )
 
 func runTaskStateKind(task core.RunTask) stateKind {
@@ -134,7 +133,7 @@ func (s *viewState) detailView(c *ui.Context) {
 			id := t.TaskId
 			s.work(func() (string, *core.ApiError) {
 				_, e := s.cancelRunTask(id)
-				return l10n.TR("dashboard.toast.cancel_requested"), e
+				return "", e
 			})
 		}
 		s.detailProgressCard(c, d)

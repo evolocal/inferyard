@@ -212,7 +212,7 @@ func (s *Service) wizardFinalizeSuccess(cmd string, flags map[string][]string) *
 		if err != nil {
 			return Err("internal_error")
 		}
-		s.Bus.Publish("report.created", map[string]any{"report": report})
+		s.Bus.Publish("report.created", map[string]any{"report": report, "source": ReportEventSourceBenchmark})
 	}
 	s.Bus.Publish("sync.reset", map[string]string{"reason": "workspace_changed"})
 	return nil
