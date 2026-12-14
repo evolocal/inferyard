@@ -71,8 +71,8 @@ func TestNodeCLIUpgradeRejectsInvalidParams(t *testing.T) {
 func TestNodeCLIUpgradeUntrustedHostAndRedirectRejection(t *testing.T) {
 	badURLs := []string{
 		"",
-		"http://github.com/sunny0826/inferyard/releases/download/v1.2.4/SHA256SUMS",
-		"https://user:pass@github.com/sunny0826/inferyard/releases/download/v1.2.4/SHA256SUMS",
+		"http://github.com/evolocal/inferyard/releases/download/v1.2.4/SHA256SUMS",
+		"https://user:pass@github.com/evolocal/inferyard/releases/download/v1.2.4/SHA256SUMS",
 		"https://evil.example.com/SHA256SUMS",
 		"https://github.com.evil.com/SHA256SUMS",
 		"https://github.com/a\r\nb",

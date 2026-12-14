@@ -27,8 +27,8 @@ const (
 	UpdateError        = "error"
 
 	defaultUpdateAPIURL           = "https://updates.evolocal.ai/latest.json"
-	defaultFallbackUpdateAPIURL   = "https://api.github.com/repos/sunny0826/inferyard/releases/latest"
-	DefaultReleasesURL            = "https://github.com/sunny0826/inferyard/releases"
+	defaultFallbackUpdateAPIURL   = "https://api.github.com/repos/evolocal/inferyard/releases/latest"
+	DefaultReleasesURL            = "https://github.com/evolocal/inferyard/releases"
 	defaultUpdateStartupDelay     = 2 * time.Second
 	defaultUpdateCheckTimeout     = 10 * time.Second
 	defaultUpdateCheckInterval    = 4 * time.Hour

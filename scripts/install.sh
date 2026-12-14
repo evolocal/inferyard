@@ -4,7 +4,7 @@ set -eu
 # InferYard pure-Go CLI installer for macOS and Linux.
 # Downloads the release binary and SHA256SUMS, verifies SHA-256, and installs atomically.
 
-DEFAULT_REPO="sunny0826/inferyard"
+DEFAULT_REPO="evolocal/inferyard"
 TMP_DIR=""
 TMP_BIN=""
 
@@ -14,14 +14,14 @@ Install the standalone pure-Go InferYard CLI (inferyard).
 
 Usage:
   install.sh [options]
-  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh
-  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh -s -- --version 0.0.49
+  curl -fsSL https://updates.evolocal.ai/install.sh | sh
+  curl -fsSL https://updates.evolocal.ai/install.sh | sh -s -- --version 0.0.49
 
 Options:
   --version <X.Y.Z>      Install a specific release version (leading 'v' optional).
                          Defaults to the latest GitHub Release.
   --dir <path>           Target binary directory (default: $HOME/.local/bin).
-  --repo <owner/repo>    GitHub repository (default: sunny0826/inferyard).
+  --repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   --download-base <url>  Base URL hosting SHA256SUMS and release binaries
                          (for mirrors or local testing).
   -h, --help             Show this help message and exit.

@@ -1,0 +1,67 @@
+name: Publish Install Scripts to R2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - ".github/workflows/publish-install-scripts.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: publish-install-scripts-r2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-release
+    steps:
+      - name: Checkout latest main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/install.sh
+            scripts/install.ps1
+            scripts/test_install.py
+          sparse-checkout-cone-mode: false
+
+      - name: Verify install scripts
+        shell: bash
+        run: |
+          sh -n scripts/install.sh
+          bash -n scripts/install.sh
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Upload install scripts to Cloudflare R2
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "Missing required Cloudflare R2 secret: $name" >&2
+              exit 1
+            fi
+          done
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp scripts/install.sh "s3://${R2_BUCKET}/install.sh" \
+            --endpoint-url "$ENDPOINT" \
+            --content-type "text/plain; charset=utf-8" \
+            --cache-control "public, max-age=300"
+          aws s3 cp scripts/install.ps1 "s3://${R2_BUCKET}/install.ps1" \
+            --endpoint-url "$ENDPOINT" \
+            --content-type "text/plain; charset=utf-8" \
+            --cache-control "public, max-age=300"

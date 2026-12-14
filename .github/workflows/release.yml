@@ -280,6 +280,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             CHANGELOG.md
+            scripts/install.sh
+            scripts/install.ps1
             tools/release_ci.py
             tools/release_manifest.py
             tools/release_notes.py
@@ -359,4 +361,7 @@ jobs:
             if [ -z "${!name}" ]; then echo "Missing required Cloudflare R2 secret: $name" >&2; exit 1; fi
           done
           python3 tools/release_manifest.py --tag "$TAG" --repo "$GH_REPO" --notes-file release-notes.md --assets-dir release-assets --out latest.json
-          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" --content-type "application/json; charset=utf-8" --cache-control "public, max-age=300"
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp latest.json "s3://${R2_BUCKET}/latest.json" --endpoint-url "$ENDPOINT" --content-type "application/json; charset=utf-8" --cache-control "public, max-age=300"
+          aws s3 cp scripts/install.sh "s3://${R2_BUCKET}/install.sh" --endpoint-url "$ENDPOINT" --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
+          aws s3 cp scripts/install.ps1 "s3://${R2_BUCKET}/install.ps1" --endpoint-url "$ENDPOINT" --content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"

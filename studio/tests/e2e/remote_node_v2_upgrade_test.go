@@ -66,7 +66,7 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		assetName += ".exe"
 	}
-	baseURL := fmt.Sprintf("https://github.com/sunny0826/inferyard/releases/download/v%s", targetVersion)
+	baseURL := fmt.Sprintf("https://github.com/evolocal/inferyard/releases/download/v%s", targetVersion)
 	sumsURL, binURL := baseURL+"/SHA256SUMS", baseURL+"/"+assetName
 	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(binSum[:]), assetName))
 
