@@ -113,7 +113,6 @@ func (s *viewState) renderNodeConfigDrawerFooter(c *ui.Context, node core.NodeSn
 			s.selectViewNode(nodeID)
 			if s.nodes.activeID == nodeID {
 				s.nodes.configOpen = false
-				s.enqueueStatusToast(trf(c, "nodes.toast.switched", "node", s.nodeName(c, node)))
 			}
 		})
 	}

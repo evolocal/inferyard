@@ -184,7 +184,19 @@ const (
 	DownloadSourceModelScope  = "modelscope"
 	DownloadSourceHuggingFace = "huggingface"
 	HFMirrorEndpoint          = "https://hf-mirror.com"
+
+	NotificationModeAll    = "all"
+	NotificationModeErrors = "errors_only"
+	NotificationModeMuted  = "muted"
+
+	ReportEventSourceManual    = "manual"
+	ReportEventSourceSweep     = "sweep"
+	ReportEventSourceBenchmark = "benchmark"
 )
+
+func IsEngineDownloadKind(kind string) bool {
+	return kind == "engine" || kind == "engine_install" || kind == "polystrata" || kind == ManagedStrataInstallMode || kind == "engine_update"
+}
 
 type UserSettings struct {
 	EngineInstallations []string          `json:"engine_installations,omitempty"`
@@ -199,6 +211,7 @@ type UserSettings struct {
 	ReasoningMode       string   `json:"reasoning_mode,omitempty"`
 	MinimizeToTray      bool     `json:"minimize_to_tray,omitempty"`
 	KeepServicesOnQuit  *bool    `json:"keep_services_on_quit,omitempty"`
+	NotificationMode    string   `json:"notification_mode,omitempty"`
 	WorkspaceRoot       *string  `json:"workspace_root"`
 	ExtraModelsRoots    []string `json:"extra_models_roots,omitempty"`
 }
@@ -220,6 +233,7 @@ type EffectiveSettings struct {
 	ReasoningMode      string   `json:"reasoning_mode"`
 	MinimizeToTray     bool     `json:"minimize_to_tray"`
 	KeepServicesOnQuit bool     `json:"keep_services_on_quit"`
+	NotificationMode   string   `json:"notification_mode"`
 	ReportsRoot        *string  `json:"reports_root"`
 }
 

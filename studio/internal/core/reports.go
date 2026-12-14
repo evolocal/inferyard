@@ -116,7 +116,11 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 }
 
 func (s *Service) CreateReport(req CreateReportRequest) (ReportSummary, *ApiError) {
-	return s.createReport(s.ctx, req)
+	return s.createReport(s.ctx, req, "")
+}
+
+func (s *Service) CreateManualReport(req CreateReportRequest) (ReportSummary, *ApiError) {
+	return s.createReport(s.ctx, req, ReportEventSourceManual)
 }
 
 func (s *Service) validateReportRunPaths(u UserSettings, req CreateReportRequest) ([]string, *ApiError) {
@@ -181,7 +185,7 @@ func nextReportOutputPath(root string) (string, *ApiError) {
 	}
 }
 
-func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (ReportSummary, *ApiError) {
+func (s *Service) createReport(ctx context.Context, req CreateReportRequest, source string) (ReportSummary, *ApiError) {
 	u := s.userSettings()
 	paths, apiErr := s.validateReportRunPaths(u, req)
 	if apiErr != nil {
@@ -212,7 +216,11 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest) (Re
 		return ReportSummary{}, Err("internal_error")
 	}
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
-	s.Bus.Publish("report.created", map[string]any{"report": r})
+	payload := map[string]any{"report": r}
+	if source != "" {
+		payload["source"] = source
+	}
+	s.Bus.Publish("report.created", payload)
 	return r, nil
 }
 

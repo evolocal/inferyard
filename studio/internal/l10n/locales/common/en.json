@@ -9,6 +9,7 @@
   "nav.models": "Models",
   "nav.engines": "Engines",
   "nav.engines.installing": "{count} installing",
+  "nav.engines.updates_available": "{count, plural, one {{count} engine update available} other {{count} engine updates available}}",
   "nav.settings": "Settings",
   "workspace.inference": "Inference",
   "workspace.inference.aria": "Inference workspace",

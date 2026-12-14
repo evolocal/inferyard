@@ -52,7 +52,7 @@ lody_session_create:
   operationId: "<run_id>-<node>-dispatch"
 ```
 
-节点用 `lody_automation run` 托管 `inferyard matrix run`，进程退出时 Lody 自动唤醒节点会话并附带退出码；不需要协调者定时轮询。本机单机 Agent 驱动测评优先走 **Studio MCP Server**（若当前会话未挂载，先搜索 `mcp-endpoint.json` 发现并接入）；远端无头节点正式批测仍以 `lody_automation run` 托管 `inferyard matrix run` 为准，且 CLI 会自动将 `report/studio.json` 同步到 Studio 共享 `reports/` 目录（模型与引擎统一放在 `<workspace>/{models,engines}`，默认 `~/.inferyard/`）。
+节点用 `lody_automation run` 托管 `inferyard matrix run`，进程退出时 Lody 自动唤醒节点会话并附带退出码；不需要协调者定时轮询。本机单机 Agent 驱动测评优先走 **Studio MCP Server**（若当前会话未挂载，先搜索 `mcp-endpoint.json` 发现并接入，或无头使用 `inferyardd mcp`）；远端无头节点正式批测仍以 `lody_automation run` 托管 `inferyard matrix run` 为准，且 CLI 会自动将 `report/studio.json` 同步到 Studio 共享 `reports/` 目录（模型与引擎统一放在 `<workspace>/{models,engines}`，未配置 `workspace_root` 时默认 `~/.inferyard/workspace/`）。
 
 ### 2. 等待与读取
 

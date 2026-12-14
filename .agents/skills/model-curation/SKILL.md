@@ -52,11 +52,11 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 
 1. **Agent 驱动的本机测评优先走 Studio MCP Server**：
    - 本机执行下载、服务拉起、测评与报告生成时，优先使用已挂载的 **InferYard Studio MCP Server** 工具（如 `assets_list`、`download_start`、`service_start`、`benchmark_start`、`reports_list`、`report_create`）。
-   - **若当前会话未挂载 Studio MCP，必须先执行搜索**：检查环境变量 `INFERYARD_STUDIO_MCP_ENDPOINT` 与 OS 默认配置目录中的发现文件 `mcp-endpoint.json`（macOS `~/Library/Application Support/InferYard Studio/mcp-endpoint.json`、Linux `~/.config/InferYard Studio/mcp-endpoint.json`、Windows `%AppData%\InferYard Studio\mcp-endpoint.json`），以及本机是否运行 `inferyard-studio` / `inferyardd mcp`。找到后直接通过该本地 Streamable HTTP 端点（`POST /mcp` + `Authorization: Bearer <token>`）或 `inferyard-studio mcp` 桥接执行。
+   - **若当前会话未挂载 Studio MCP，必须先执行搜索**：检查环境变量 `INFERYARD_STUDIO_MCP_ENDPOINT` 与 OS 默认配置目录中的发现文件 `mcp-endpoint.json`（macOS `~/Library/Application Support/InferYard Studio/mcp-endpoint.json`、Linux `~/.config/InferYard Studio/mcp-endpoint.json`、Windows `%AppData%\InferYard Studio\mcp-endpoint.json`）。找到后可直接通过该本地 Streamable HTTP 端点（`POST /mcp` + `Authorization: Bearer <token>`）或桌面桥接 `inferyard-studio mcp` 接入；若桌面端未启动但本机安装了 `inferyardd`，也可按需使用无头直接 stdio 入口 `inferyardd mcp`（该模式不读写 `mcp-endpoint.json`）。
    - 仅在跨机多端无头批测或本机 Studio 未运行 / 版本未包含所需修复时，才回退到 CLI `inferyard matrix run`。
 2. **CLI 与 Studio 共享同一套目录**：
-   - 无论通过 Studio MCP 还是回退 CLI，模型下载一律写入 Studio 工作区 `<workspace>/models/<artifact_id>`（默认 `~/.inferyard/models/`），受管引擎一律安装到 `<workspace>/engines/`（默认 `~/.inferyard/engines/`）。
-   - CLI `inferyard matrix run` 完成后会自动将 `<out>/report/studio.json` 镜像发布到 `<workspace>/reports/<run_id>/studio.json`（默认 `~/.inferyard/reports/`，可用 `--reports-root` 覆盖），确保模型、引擎和报告在 Studio 中直接可见。
+   - 无论通过 Studio MCP 还是回退 CLI，均以 Studio `settings.json` 中的 `workspace_root` 为准（未配置时默认 `~/.inferyard/workspace/`）：模型下载写入 `<workspace>/models/<artifact_id>`，受管引擎安装到 `<workspace>/engines/`。
+   - CLI `inferyard matrix run` 完成后会自动将 `<out>/report/studio.json` 镜像发布到 `<workspace>/reports/<run_id>/studio.json`（可用 `--reports-root` 显式覆盖；`--out` 位于系统临时目录且未显式指定 `--reports-root` 时默认跳过镜像），确保模型、引擎和报告在 Studio 中直接可见。
 
 ## Phase 1：节点备货与资产盘点（Studio MCP / Lody 探索通道）
 

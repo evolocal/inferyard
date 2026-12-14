@@ -365,8 +365,7 @@ func (s *viewState) stopStandaloneService() {
 	if s.service == nil {
 		return
 	}
-	s.enqueueStatusToast(l10n.TR("models.serve.toast.stopping"))
-	s.work(func() (string, *core.ApiError) {
+	s.workWithRefresh(refreshCore, func() (string, *core.ApiError) {
 		state, apiErr := s.service.StopEngine()
 		if apiErr == nil {
 			s.updateViewIfActive(func() { s.engineState = state })

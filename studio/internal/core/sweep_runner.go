@@ -311,12 +311,29 @@ func (s *Service) waitSweepDone() {
 	}
 }
 
+func sweepNotificationLabel(rec *SweepRecord) string {
+	if rec == nil {
+		return ""
+	}
+	if rec.Combo != nil {
+		if len(rec.Combo.Models) == 1 {
+			return strings.TrimSpace(rec.Combo.Models[0])
+		}
+		return ""
+	}
+	return strings.TrimSpace(rec.Base.Model)
+}
+
 func (s *Service) persistSweep(rec *SweepRecord) bool {
 	if apiErr := s.saveSweep(rec); apiErr != nil {
 		log.Printf("sweep %s: save failed: %s", rec.ID, apiErr.Code)
 		return false
 	}
-	_ = s.Bus.Publish("sweep.updated", map[string]any{"id": rec.ID, "state": rec.State})
+	payload := map[string]any{"id": rec.ID, "state": rec.State}
+	if label := sweepNotificationLabel(rec); label != "" {
+		payload["label"] = label
+	}
+	_ = s.Bus.Publish("sweep.updated", payload)
 	return true
 }
 

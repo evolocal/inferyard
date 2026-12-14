@@ -237,7 +237,11 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 		"trials":        counts,
 	}
 	if sr := asString(summary["studio_report"]); sr != "" && strings.TrimSpace(opts.PublishReportsRoot) != "" {
-		if pubPath, pubErr := publishStudioReport(sr, asString(summary["run_id"]), opts.PublishReportsRoot); pubErr == nil && pubPath != "" {
+		pubPath, pubErr := publishStudioReport(sr, asString(summary["run_id"]), opts.PublishReportsRoot)
+		if pubErr != nil {
+			logMatrix(stderr, fmt.Sprintf("report publish failed (%s): %v", opts.PublishReportsRoot, pubErr))
+			lims = append(lims, "report_publish_failed")
+		} else if pubPath != "" {
 			details["published_studio_report"] = pubPath
 		}
 	}

@@ -3,11 +3,16 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
+
+func (s *viewState) onAnyPage(pages ...string) bool {
+	return slices.Contains(pages, canonicalPageID(s.selected))
+}
 
 func decodeEventData[T any](raw json.RawMessage) (T, bool) {
 	var v T
@@ -138,6 +143,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 	case "report.created":
 		p, ok := decodeEventData[struct {
+			Source string `json:"source"`
 			Report struct {
 				ReportId string `json:"report_id"`
 			} `json:"report"`
@@ -145,9 +151,11 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if !ok {
 			return
 		}
+		if p.Source == core.ReportEventSourceSweep || p.Source == core.ReportEventSourceManual {
+			return
+		}
 		reportID := strings.TrimSpace(p.Report.ReportId)
-		if reportID != "" && s.lastManualReportID == reportID {
-			s.lastManualReportID = ""
+		if s.onAnyPage("reports", "benchmarks") {
 			return
 		}
 		body := pick(reportID != "", l10n.TRf("notif.report_created.body_id", "id", reportID), l10n.TR("notif.report_created.body"))
@@ -161,16 +169,30 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 	case "run.state":
 		p, ok := decodeEventData[struct {
 			Task struct {
-				TaskId string  `json:"task_id"`
-				Kind   string  `json:"kind"`
-				State  string  `json:"state"`
-				Bundle *string `json:"bundle"`
+				TaskId     string         `json:"task_id"`
+				Kind       string         `json:"kind"`
+				State      string         `json:"state"`
+				Bundle     *string        `json:"bundle"`
+				SweepID    string         `json:"sweep_id"`
+				AutoReport bool           `json:"auto_report"`
+				Exit       *core.RunExit  `json:"exit"`
+				Error      *core.ApiError `json:"error"`
 			} `json:"task"`
 		}](event.Data)
 		if !ok || !terminal(p.Task.State) {
 			return
 		}
 		task := p.Task
+		if strings.TrimSpace(task.SweepID) != "" || task.State == "cancelled" {
+			return
+		}
+		cleanDone := runTaskCompletedCleanly(task.Error, task.Exit)
+		if task.State == "done" && task.AutoReport && cleanDone {
+			return
+		}
+		if s.onAnyPage("benchmarks") {
+			return
+		}
 		name := l10n.TR("desktop.notif.run.name_default")
 		if task.Kind == "context_speed" {
 			name = l10n.TR("common.context_speed")
@@ -179,6 +201,15 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}
 		switch task.State {
 		case "done":
+			if !cleanDone {
+				s.pushActionNotification("run:"+task.TaskId+":incomplete", l10n.TRf("desktop.notif.run.failed.title", "name", name), l10n.TR("notif.run.failed.body"), stateDanger, true, l10n.TR("notif.action.troubleshoot"), func() {
+					s.navigateTo("benchmarks", "")
+					if task.Kind != "context_speed" {
+						s.selectTask(task.TaskId)
+					}
+				})
+				return
+			}
 			s.pushActionNotification("run:"+task.TaskId+":done", l10n.TRf("desktop.notif.run.done.title", "name", name), l10n.TR("notif.run.done.body"), stateSuccess, false, l10n.TR("notif.action.view_details"), func() {
 				if task.Kind == "context_speed" {
 					s.openSpeed(task.TaskId)
@@ -194,8 +225,37 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 					s.selectTask(task.TaskId)
 				}
 			})
-		case "cancelled":
-			s.pushActionNotification("run:"+task.TaskId+":cancelled", l10n.TRf("desktop.notif.run.cancelled.title", "name", name), l10n.TR("notif.run.cancelled.body"), stateInfo, false, "", nil)
+		}
+	case "sweep.updated":
+		p, ok := decodeEventData[struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+			Label string `json:"label"`
+		}](event.Data)
+		if !ok || strings.TrimSpace(p.ID) == "" {
+			return
+		}
+		sweepID, label := strings.TrimSpace(p.ID), strings.TrimSpace(p.Label)
+		switch p.State {
+		case core.SweepStateRunning, core.SweepStateCompleted, core.SweepStateCancelled:
+			s.dismissNotificationByKey("sweep:" + sweepID + ":interrupted")
+		}
+		if s.onAnyPage("benchmarks") {
+			return
+		}
+		switch p.State {
+		case core.SweepStateCompleted:
+			body := pick(label != "", l10n.TRf("notif.sweep.done.body_label", "label", label), l10n.TR("notif.sweep.done.body"))
+			s.pushActionNotification("sweep:"+sweepID+":done", l10n.TR("desktop.notif.sweep.done.title"), body, stateSuccess, false, l10n.TR("notif.action.view_details"), func() {
+				s.navigateTo("benchmarks", "")
+				s.openSweep(sweepID)
+			})
+		case core.SweepStateInterrupted:
+			body := pick(label != "", l10n.TRf("notif.sweep.interrupted.body_label", "label", label), l10n.TR("notif.sweep.interrupted.body"))
+			s.pushActionNotification("sweep:"+sweepID+":interrupted", l10n.TR("desktop.notif.sweep.interrupted.title"), body, stateWarning, true, l10n.TR("notif.action.troubleshoot"), func() {
+				s.navigateTo("benchmarks", "")
+				s.openSweep(sweepID)
+			})
 		}
 	case "download.state":
 		if p, ok := decodeEventData[struct {
@@ -206,29 +266,48 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 	case "engine.state":
 		p, ok := decodeEventData[struct {
 			Engine struct {
-				State  string `json:"state"`
-				Origin string `json:"origin"`
+				ServiceID string `json:"service_id"`
+				SweepID   string `json:"sweep_id"`
+				State     string `json:"state"`
+				Origin    string `json:"origin"`
 			} `json:"engine"`
 		}](event.Data)
 		if !ok {
 			return
 		}
+		svcKey := cmp.Or(strings.TrimSpace(p.Engine.ServiceID), "default")
+		failedKey, orphanKey := "engine:failed:"+svcKey, "engine:orphaned:"+svcKey
 		switch p.Engine.State {
 		case "running":
 			if s.engineStartToastID != "" {
 				s.resolveProgressToast(s.engineStartToastID, l10n.TR("common.engine_ready"), "", nil)
 				s.engineStartToastID = ""
 			}
-		case "failed":
+			s.dismissNotificationByKey(failedKey)
+			s.dismissNotificationByKey(orphanKey)
+		case "stopped":
 			if s.engineStartToastID != "" {
+				s.enqueueToast(toastSpec{ID: s.engineStartToastID, CloseOnly: true})
+				s.engineStartToastID = ""
+			}
+			s.dismissNotificationByKey(orphanKey)
+		case "failed":
+			hadStartToast := s.engineStartToastID != ""
+			if hadStartToast {
 				s.failProgressToast(s.engineStartToastID, l10n.TR("engine.toast.start_failed"))
 				s.engineStartToastID = ""
 			}
+			if hadStartToast || strings.TrimSpace(p.Engine.SweepID) != "" || s.onAnyPage("services") {
+				return
+			}
 			toModels := p.Engine.Origin == core.EngineOriginStandalone && s.engineState.State != "failed" && len(s.exitedNotices) == 0 && len(s.standalone.lastErrors) > 0
-			s.pushNavNotification("engine:failed", l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), stateDanger, true,
+			s.pushNavNotification(failedKey, l10n.TR("desktop.notif.engine.failed.title"), l10n.TR("notif.engine.failed.body"), stateDanger, true,
 				l10n.TR(pick(toModels, "common.action.open_models", "sidebar.status.open_services")), pick(toModels, "models", "services"))
 		case "orphaned":
-			s.pushNavNotification("engine:orphaned", l10n.TR("desktop.notif.engine.orphaned.title"), l10n.TR("notif.engine.orphaned.body"), stateWarning, true, l10n.TR("notif.action.resolve"), "services")
+			if s.onAnyPage("services") {
+				return
+			}
+			s.pushNavNotification(orphanKey, l10n.TR("desktop.notif.engine.orphaned.title"), l10n.TR("notif.engine.orphaned.body"), stateWarning, true, l10n.TR("notif.action.resolve"), "services")
 		}
 	case "update.state":
 		if p, ok := decodeEventData[struct {
@@ -254,9 +333,30 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			Engine      string                 `json:"engine"`
 			Eligibility core.EngineEligibility `json:"eligibility"`
 		}](event.Data)
-		if ok && p.Engine != "" && p.Engine == s.engine && p.Eligibility.State == core.EngineCheckIneligible {
-			s.pushNavNotification("engine-check:"+p.Engine, l10n.TR("notif.engine_check.ineligible.title"), l10n.TRf("notif.engine_check.ineligible.body", "engine", p.Engine, "reason", human(p.Eligibility.Reason)), stateWarning, true, l10n.TR("notif.action.view_engines"), "engines")
+		if !ok || p.Engine == "" {
+			return
 		}
+		nc := s.notifications()
+		if nc.notifiedIneligible == nil {
+			nc.notifiedIneligible = map[string]string{}
+		}
+		if p.Eligibility.State == core.EngineCheckEligible {
+			delete(nc.notifiedIneligible, p.Engine)
+			s.dismissNotificationByKey("engine-check:" + p.Engine)
+			return
+		}
+		if p.Engine != s.engine || p.Eligibility.State != core.EngineCheckIneligible {
+			return
+		}
+		reasonKey := cmp.Or(strings.TrimSpace(p.Eligibility.Reason), "ineligible")
+		if nc.notifiedIneligible[p.Engine] == reasonKey {
+			return
+		}
+		nc.notifiedIneligible[p.Engine] = reasonKey
+		if s.onAnyPage("engines") {
+			return
+		}
+		s.pushNavNotification("engine-check:"+p.Engine, l10n.TR("notif.engine_check.ineligible.title"), l10n.TRf("notif.engine_check.ineligible.body", "engine", p.Engine, "reason", human(p.Eligibility.Reason)), stateWarning, true, l10n.TR("notif.action.view_engines"), "engines")
 	}
 }
 
@@ -265,6 +365,10 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 		return
 	}
 	failed := task.State == "failed"
+	isEngine := core.IsEngineDownloadKind(task.Kind)
+	if (isEngine && s.onAnyPage("engines")) || (!isEngine && s.onAnyPage("models")) || (!failed && s.onAnyPage("overview")) {
+		return
+	}
 	kind, key := pick(failed, stateDanger, stateSuccess), "dl:"+task.TaskId+":"+task.State
 	switch task.Kind {
 	case "engine_update":
@@ -280,7 +384,6 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 			s.pushActionNotification(key, l10n.TR("desktop.notif.download.polystrata.done.title"), l10n.TRf("notif.download.polystrata.done.body", "label", label), kind, false, l10n.TR("notif.action.go_benchmark"), func() { s.startBenchmarkFromPolystrataTask(task) })
 		}
 	default:
-		isEngine := isEngineDownloadKind(task.Kind) || task.Kind == "engine_install"
 		kindLabel, targetPage := l10n.TR(pick(isEngine, "common.engine", "common.model")), pick(isEngine, "engines", "models")
 		target := kindLabel
 		if strings.TrimSpace(task.OutName) != "" {

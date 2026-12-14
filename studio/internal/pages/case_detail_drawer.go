@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -27,6 +27,7 @@ type caseDetailItem struct {
 	ExpectedAnswer  string
 	ShowExpected    bool
 	IsReport        bool
+	IsLiveStreaming bool
 	Index           int
 	Total           int
 	OnPrev          func()
@@ -75,7 +76,8 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 		winH = 800
 	}
 
-	hasPrompt, hasResponse := strings.TrimSpace(item.Prompt) != "", strings.TrimSpace(item.Response) != ""
+	hasPrompt := strings.TrimSpace(item.Prompt) != ""
+	hasResponse := strings.TrimSpace(item.Response) != "" || item.IsLiveStreaming
 	showExpected := item.ShowExpected && strings.TrimSpace(item.ExpectedAnswer) != ""
 	split := hasPrompt && (hasResponse || showExpected) && winW >= 860
 
@@ -200,6 +202,8 @@ type casePaneSpec struct {
 	body      string
 	muted     bool
 	scrollKey string
+	streamKey string
+	streamBuf *design.StreamBuffer
 	padL      float32
 	padR      float32
 	padB      float32
@@ -236,6 +240,7 @@ func (s *viewState) caseModalBody(c *ui.Context, spec caseModalBodySpec) {
 func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 	t := tokens(c)
 	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
+	respBuf := s.syncCaseResponseBuffer(c, spec.item)
 	bodyRow := ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0)
 	bodyH := bodyRow.LayoutBounds().H
 	if bodyH <= 0 {
@@ -258,29 +263,21 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 		ui.Column(c).Grow(58).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Surface).Children(func() {
 			showResponse := spec.hasResponse || spec.showExpected
 			if showResponse {
-				respBody, respCopy, respMuted := spec.item.Response, "detail.case_drawer.copy_response", false
-				if !spec.hasResponse {
-					respBody, respCopy, respMuted = tr(c, "detail.case_drawer.response_empty"), "", true
-				}
+				respBody, respMuted, respBufVal := caseResponseDisplay(c, spec, respBuf)
 				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: respCopy,
+						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: respBody, muted: respMuted, scrollKey: "case-response-scroll-" + spec.item.Key,
+						streamKey: spec.item.Key, streamBuf: respBufVal,
 						padL: t.Density.Section, padR: t.Density.Page, padB: t.Density.Section,
 					})
 				})
 			}
-			if showResponse && spec.showExpected {
-				cardDivider(c).Shrink(0)
-			}
 			if spec.showExpected {
-				expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken)
-				if showResponse {
-					expectedBox.MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
-				} else {
-					expectedBox.Grow(1)
-				}
+				cardDivider(c).Shrink(0)
+				expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken).
+					MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
 				expectedBox.Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: remixicon.CircleCheck, color: expectedColor,
@@ -297,7 +294,8 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 	t := tokens(c)
 	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
-	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(func() {
+	respBuf := s.syncCaseResponseBuffer(c, spec.item)
+	body := func() {
 		vStack(c, 0, func() {
 			if spec.hasPrompt {
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
@@ -317,22 +315,18 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 				if spec.hasPrompt {
 					cardDivider(c)
 				}
-				respBody, respCopy, respMuted := spec.item.Response, "detail.case_drawer.copy_response", false
-				if !spec.hasResponse {
-					respBody, respCopy, respMuted = tr(c, "detail.case_drawer.response_empty"), "", true
-				}
+				respBody, respMuted, respBufVal := caseResponseDisplay(c, spec, respBuf)
 				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: respCopy,
-						body: respBody, muted: respMuted, padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
+						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
+						body: respBody, muted: respMuted, streamKey: spec.item.Key, streamBuf: respBufVal,
+						padL: t.Density.Page, padR: t.Density.Page, padB: t.Density.Page,
 					})
 				})
 			}
 			if spec.showExpected {
-				if spec.hasPrompt || showResponse {
-					cardDivider(c)
-				}
+				cardDivider(c)
 				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
 					s.renderCasePane(c, casePaneSpec{
 						icon: remixicon.CircleCheck, color: expectedColor,
@@ -342,23 +336,54 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 				})
 			}
 		})
-	})
+	}
+	if respBuf != nil {
+		renderStreamedScrollWrap(c, "case-single-scroll-"+spec.item.Key, respBuf, body)
+		return
+	}
+	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(body)
+}
+
+func caseResponseDisplay(c *ui.Context, spec caseModalBodySpec, respBuf *design.StreamBuffer) (string, bool, *design.StreamBuffer) {
+	if spec.hasResponse || (respBuf != nil && respBuf.Streaming()) {
+		return spec.item.Response, false, respBuf
+	}
+	return tr(c, "detail.case_drawer.response_empty"), true, nil
 }
 
 func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 	t := tokens(c)
 	s.casePaneHeader(c, spec)
 	content := func() {
-		bodyColor := t.Color.FgPrimary
-		if spec.muted {
-			bodyColor = t.Color.FgTertiary
+		col := ui.Column(c).FillWidth().Padding(0, spec.padR, spec.padB, spec.padL)
+		if spec.streamBuf != nil {
+			col.Busy(spec.streamBuf.Streaming() || !spec.streamBuf.Settled())
 		}
-		ui.Column(c).FillWidth().Padding(0, spec.padR, spec.padB, spec.padL).Children(func() {
-			ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(bodyColor).Selectable()
+		col.Children(func() {
+			if spec.streamBuf == nil {
+				bodyColor := t.Color.FgPrimary
+				if spec.muted {
+					bodyColor = t.Color.FgTertiary
+				}
+				ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(bodyColor).Selectable()
+				return
+			}
+			renderStreamedBodyWithWait(
+				c,
+				"case-resp-"+cmp.Or(spec.streamKey, spec.scrollKey),
+				spec.streamBuf,
+				ui.Font{Family: geistFontFamily, Size: t.Type.Body, Lang: uiLang(c)},
+				t.Color.FgPrimary,
+				tr(c, "chat.wait.thinking"),
+			)
 		})
 	}
 	if spec.scrollKey != "" {
-		ui.Scroll(c.Key(spec.scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
+		if spec.streamBuf == nil {
+			ui.Scroll(c.Key(spec.scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
+			return
+		}
+		renderStreamedScrollWrap(c, spec.scrollKey, spec.streamBuf, content)
 		return
 	}
 	content()
@@ -369,105 +394,7 @@ func (s *viewState) casePaneHeader(c *ui.Context, spec casePaneSpec) {
 	hRow(c, t.Density.Tight+2, func() {
 		components.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
 		truncText(c, tr(c, spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
-		if spec.copyKey != "" {
-			caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), false).OnClick(func() { s.copyCaseText(c, spec.body) })
-		}
+		copyDisabled := spec.muted || strings.TrimSpace(spec.body) == "" || (spec.streamBuf != nil && spec.streamBuf.Streaming())
+		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), copyDisabled).OnClick(func() { s.copyCaseText(c, spec.body) })
 	}).Padding(t.Density.Stack+2, spec.padR, t.Density.Stack, spec.padL)
-}
-
-func isFailedQuality(quality *string) bool {
-	q := emptyText(quality)
-	return q == "fail" || q == "failed"
-}
-
-func bindCaseItemNavigation(item *caseDetailItem, idx, total int, selectIdx func(int)) {
-	item.Index, item.Total = idx, total
-	if idx > 0 {
-		prev := idx - 1
-		item.OnPrev = func() { selectIdx(prev) }
-	}
-	if idx+1 < total {
-		next := idx + 1
-		item.OnNext = func() { selectIdx(next) }
-	}
-}
-
-func detailCaseItem(c *ui.Context, item core.CaseProgress) caseDetailItem {
-	qKind, hasQBadge := reportQualityBadgeKind(item.QualityState)
-	cat, dur := "", ""
-	if item.Category != nil && *item.Category != "" {
-		cat = categoryLabelFor(c, *item.Category)
-	}
-	if item.DurationMs != nil {
-		dur = formatDurationMs(item.DurationMs)
-	}
-	return caseDetailItem{
-		Key: "detail-" + item.CaseId, CaseID: item.CaseId, Category: cat,
-		StateLabel: stateLabel(item.State), StateKind: caseStateKind(item.State),
-		QualityText: caseQuality(item), QualityKind: qKind, HasQualityBadge: hasQBadge,
-		DurationText: dur, ErrorCategory: emptyText(item.ErrorCategory),
-		Prompt: emptyText(item.Prompt), Response: emptyText(item.Response),
-		ExpectedAnswer: emptyText(item.ReferenceAnswer), ShowExpected: isFailedQuality(item.QualityState),
-	}
-}
-
-func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest) caseDetailItem {
-	qKind, hasQBadge := reportQualityBadgeKind(req.Quality)
-	dur := ""
-	if req.LatencyMS != nil {
-		dur = reportScaled(req.LatencyMS, 1000, "s")
-	}
-	return caseDetailItem{
-		Key: fmt.Sprintf("report-%s-%d-%s", runID, idx, req.CaseID), CaseID: reportText(req.CaseID),
-		Category:   reportText(categoryLabelFor(c, req.CategoryLabel)),
-		StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State),
-		QualityText: reportQualityFor(c, req.Quality), QualityKind: qKind, HasQualityBadge: hasQBadge,
-		DurationText: dur, Prompt: emptyText(req.Prompt), Response: emptyText(req.Response),
-		ExpectedAnswer: emptyText(req.ReferenceAnswer), ShowExpected: isFailedQuality(req.Quality), IsReport: true,
-	}
-}
-
-func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
-	open := s.detailCaseID != "" && d != nil && d.Progress != nil
-	var item caseDetailItem
-	if open {
-		cases := d.Progress.Cases
-		idx := -1
-		for i := range cases {
-			if cases[i].CaseId == s.detailCaseID {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			open, s.detailCaseID = false, ""
-		} else {
-			s.casesTable.selectedKey = cases[idx].CaseId
-			item = detailCaseItem(c, cases[idx])
-			bindCaseItemNavigation(&item, idx, len(cases), func(next int) {
-				s.detailCaseID, s.casesTable.selectedKey, s.casesTablePage = cases[next].CaseId, cases[next].CaseId, next/50
-			})
-		}
-	}
-	s.caseDetailDrawer(c, "detail-case-drawer", &open, item)
-	if !open {
-		s.detailCaseID = ""
-	}
-}
-
-func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run core.ReportRun) {
-	open := report != nil && report.detailCaseOpen && report.detailCaseIndex >= 0 && report.detailCaseIndex < len(run.Requests)
-	var item caseDetailItem
-	if open {
-		idx := report.detailCaseIndex
-		report.requests.selectedKey = idx
-		item = reportCaseItem(c, run.Source.RunID, idx, run.Requests[idx])
-		bindCaseItemNavigation(&item, idx, len(run.Requests), func(next int) {
-			report.detailCaseIndex, report.requests.selectedKey, report.requestsPage = next, next, next/reportRequestPageSize
-		})
-	}
-	s.caseDetailDrawer(c, "report-case-drawer", &open, item)
-	if !open && report != nil {
-		report.detailCaseOpen, report.detailCaseIndex = false, -1
-	}
 }

@@ -219,6 +219,9 @@ func startupOMLX(inst map[string]any, model string, network []string, opts Local
 		args = []string{"serve"}
 	}
 	args = append(args, "--model-dir", model)
+	if strings.TrimSpace(model) != "" {
+		args = append(args, "--no-hf-cache")
+	}
 	args = append(args, network...)
 	if opts.OMLXBasePath != "" {
 		args = append(args, "--base-path", opts.OMLXBasePath)
@@ -326,7 +329,7 @@ func startupMLXLM(network []string, opts LocalLaunchOptions) ([]string, error) {
 }
 
 func startupVLLM(network []string, system string, opts LocalLaunchOptions) []string {
-	useEager := opts.Backend == "cpu" || (opts.Standalone && opts.Backend == "" && darwinConfirmedNoMetal(context.Background(), system, opts.DarwinNoMetal))
+	useEager := opts.Backend == "cpu" || system == "Darwin"
 	args := []string{"-m", "vllm.entrypoints.openai.api_server", "--model", opts.ModelPath, "--max-model-len", strconv.Itoa(opts.ContextSize)}
 	if !opts.Standalone {
 		args = append(args, "--max-num-seqs", "1")

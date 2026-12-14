@@ -197,7 +197,8 @@ func (s *Service) Settings() SettingsResponse {
 		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: u.UseHFMirror,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
-		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u), ReportsRoot: s.reportsRoot(u),
+		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u),
+		NotificationMode: NormalizeNotificationMode(u.NotificationMode), ReportsRoot: s.reportsRoot(u),
 	}}
 }
 
@@ -239,7 +240,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 		s.settingsMu.Unlock()
 		return SettingsResponse{}, apiErr
 	}
-	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit"} {
+	for _, k := range []string{"extra_models_roots", "download_source", "download_proxy", "use_hf_mirror", "theme", "accent", "font_size", "language", "reasoning_mode", "minimize_to_tray", "keep_services_on_quit", "notification_mode"} {
 		if v, ok := patch[k]; ok {
 			if _, apiErr := s.applySettingsPatchExtra(&u, k, v); apiErr != nil {
 				s.settingsMu.Unlock()

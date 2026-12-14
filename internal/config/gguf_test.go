@@ -1,8 +1,12 @@
 package config
 
 import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +103,116 @@ func TestReadGGUFMetadataSplitNoAndSecondaryDetection(t *testing.T) {
 	}
 	if IsSecondarySplitGGUFMetadata(nil) || IsSecondarySplitGGUFMetadata(map[string]any{"split.no": int64(1), "split.count": int64(1)}) {
 		t.Fatal("expected false for nil or split.count <= 1")
+	}
+}
+
+func writeSyntheticLargeGGUF(path string, numTokens int, scalarArrayLen int, mediumSkipLen int) error {
+	var buf bytes.Buffer
+	buf.WriteString("GGUF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(32))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(7))
+
+	writeStr := func(s string) {
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
+		buf.WriteString(s)
+	}
+
+	// 1. general.architecture (kept)
+	writeStr("general.architecture")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+	writeStr("qwen3")
+
+	// 2. tokenizer.ggml.tokens (large string array spanning many 64 KiB buffers)
+	writeStr("tokenizer.ggml.tokens")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(9))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(numTokens))
+	for i := 0; i < numTokens; i++ {
+		tok := fmt.Sprintf("tok_%06d", i)
+		writeStr(tok)
+	}
+
+	// 3. tokenizer.ggml.scores (large float32 scalar array > 64 KiB -> SeekStart + Reset path)
+	writeStr("tokenizer.ggml.scores")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(9))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(6))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(scalarArrayLen))
+	buf.Write(make([]byte, scalarArrayLen*4))
+
+	// 4. ignored.medium_blob (skipped string <= 64 KiB crossing buffer refill boundary)
+	writeStr("ignored.medium_blob")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+	writeStr(strings.Repeat("x", mediumSkipLen))
+
+	// 5. ignored.large_blob (skipped string > 64 KiB -> SeekStart + Reset path)
+	writeStr("ignored.large_blob")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+	writeStr(strings.Repeat("y", ggufReadBufferSize+12345))
+
+	// 6. qwen3.context_length (kept after all skips)
+	writeStr("qwen3.context_length")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(131072))
+
+	// 7. tokenizer.chat_template (kept string after all skips)
+	writeStr("tokenizer.chat_template")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+	writeStr("{% for m in messages %}{{ m.content }}{% endfor %}")
+
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+func TestReadGGUFMetadataBufferedLargeSkipsAndBounds(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "large-vocab.gguf")
+	if err := writeSyntheticLargeGGUF(p, 50_000, 40_000, 48*1024); err != nil {
+		t.Fatalf("writeSyntheticLargeGGUF: %v", err)
+	}
+	md, err := ReadGGUFMetadata(p)
+	if err != nil {
+		t.Fatalf("ReadGGUFMetadata large: %v", err)
+	}
+	if md["general.architecture"] != "qwen3" {
+		t.Fatalf("architecture = %v, want qwen3", md["general.architecture"])
+	}
+	if md["qwen3.context_length"] != int64(131072) {
+		t.Fatalf("context_length = %#v, want 131072", md["qwen3.context_length"])
+	}
+	if md["tokenizer.chat_template"] != "{% for m in messages %}{{ m.content }}{% endfor %}" {
+		t.Fatalf("chat_template mismatch: %q", md["tokenizer.chat_template"])
+	}
+	for _, skipped := range []string{"tokenizer.ggml.tokens", "tokenizer.ggml.scores", "ignored.medium_blob", "ignored.large_blob"} {
+		if _, exists := md[skipped]; exists {
+			t.Fatalf("skipped key %q unexpectedly present", skipped)
+		}
+	}
+
+	// Truncated file triggers gguf_metadata_bounds.
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncPath := filepath.Join(tmp, "truncated.gguf")
+	if err := os.WriteFile(truncPath, raw[:len(raw)-20], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadGGUFMetadata(truncPath); err == nil || err.Error() != "gguf_metadata_bounds" {
+		t.Fatalf("truncated ReadGGUFMetadata err = %v, want gguf_metadata_bounds", err)
+	}
+}
+
+func BenchmarkReadGGUFMetadataLargeVocab(b *testing.B) {
+	p := filepath.Join(b.TempDir(), "bench-150k.gguf")
+	if err := writeSyntheticLargeGGUF(p, 150_000, 150_000, 32*1024); err != nil {
+		b.Fatalf("writeSyntheticLargeGGUF: %v", err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		md, err := ReadGGUFMetadata(p)
+		if err != nil || md["qwen3.context_length"] != int64(131072) {
+			b.Fatalf("ReadGGUFMetadata failed: md=%v err=%v", md, err)
+		}
 	}
 }

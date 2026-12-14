@@ -398,12 +398,21 @@ func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, eng
 	if ctx.Err() != nil {
 		return SweepHardware{}, sweepContextError(ctx)
 	}
+	wake, unsub := s.subscribeBusWake()
+	defer unsub()
 	device, apiErr := s.RefreshNodeDevice(ctx, nodeID)
-	for isRefreshInProgress(apiErr) {
-		if !sleepContext(ctx, 200*time.Millisecond) {
-			return SweepHardware{}, sweepContextError(ctx)
+	if isRefreshInProgress(apiErr) {
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		for isRefreshInProgress(apiErr) {
+			select {
+			case <-ctx.Done():
+				return SweepHardware{}, sweepContextError(ctx)
+			case <-wake:
+			case <-ticker.C:
+			}
+			device, apiErr = s.RefreshNodeDevice(ctx, nodeID)
 		}
-		device, apiErr = s.RefreshNodeDevice(ctx, nodeID)
 	}
 	if apiErr != nil {
 		return SweepHardware{}, apiErr

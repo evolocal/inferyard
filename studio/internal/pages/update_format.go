@@ -244,9 +244,7 @@ func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
 	c.OpenURLThen(rawURL, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("update.toast.release_open_failed"))
-			return
 		}
-		s.enqueueStatusToast(l10n.TR("update.toast.release_opened"))
 	})
 }
 
@@ -256,7 +254,5 @@ func (s *viewState) openUpdatePath(path string) {
 	}
 	if err := openUpdatePathFunc(path); err != nil {
 		s.enqueueErrorToast(l10n.TR("update.toast.package_open_failed"))
-		return
 	}
-	s.enqueueStatusToast(l10n.TR("update.toast.package_opened"))
 }

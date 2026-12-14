@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core/proctree"
 )
 
@@ -133,10 +134,11 @@ func waitUntilGone(ops ProcessOps, pid, expectedTicks int64, reaped <-chan struc
 		if ticks != expectedTicks {
 			return true, nil
 		}
-		if time.Now().After(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
 			return false, nil
 		}
-		sleepOrReaped(reaped, 20*time.Millisecond)
+		sleepOrReaped(reaped, min(10*time.Millisecond, remaining))
 	}
 }
 
@@ -157,9 +159,11 @@ func sleepOrReaped(reaped <-chan struct{}, d time.Duration) {
 		time.Sleep(d)
 		return
 	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
 	select {
 	case <-reaped:
-	case <-time.After(d):
+	case <-timer.C:
 	}
 }
 
@@ -180,9 +184,16 @@ func cleanupOrphanChild(ops ProcessOps, cmd *exec.Cmd, pid, ticks int64) {
 // scrubbedChildEnv mirrors Studio core's engine_process_tree child env filtering so
 // secrets, tokens, URL credentials, and unsafe loader hooks never leak into spawned services.
 func scrubbedChildEnv(extra []string) []string {
+	return scrubbedChildEnvForFamily(extra, "")
+}
+
+func scrubbedChildEnvForFamily(extra []string, family string) []string {
 	environment := make(map[string]string)
 	applyScrubbedEnvPairs(environment, os.Environ(), false)
 	applyScrubbedEnvPairs(environment, extra, true)
+	if strings.TrimSpace(family) != "" {
+		environment = preparation.ApplyFastStartEnvDefaults(family, environment)
+	}
 
 	keys := make([]string, 0, len(environment))
 	for key := range environment {

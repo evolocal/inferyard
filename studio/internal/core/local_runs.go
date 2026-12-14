@@ -14,6 +14,7 @@ type CandidateRunsRequest struct {
 	AllowSingleBundle          bool
 	ExistingService            *EngineState
 	SweepID                    string               `json:"-"`
+	AutoReport                 bool                 `json:"-"`
 	InitialExclusivity         string               `json:"initial_exclusivity,omitempty"`
 	InitialExclusivityEvidence *ExclusivityEvidence `json:"-"`
 }
@@ -156,6 +157,8 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 		if failure != nil {
 			return nil, failure
 		}
+		entry.Task.SweepID = req.SweepID
+		entry.Task.AutoReport = req.AutoReport
 		entries = append(entries, entry)
 	}
 	s.mu.Lock()

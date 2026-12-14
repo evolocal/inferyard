@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -191,7 +192,7 @@ func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 }
 
 func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
-	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}})
+	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
 	if apiErr != nil {
 		return sweepReport{}, apiErr
 	}
@@ -249,6 +250,10 @@ func findRemoteService(snap NodeSnapshot, serviceID string) (EngineState, bool) 
 }
 
 func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError) {
+	wake, unsub := t.s.subscribeBusWake()
+	defer unsub()
+	ticker := time.NewTicker(remoteSweepPoll)
+	defer ticker.Stop()
 	missingSince := time.Now()
 	for {
 		snap, apiErr := t.s.onlineNode(t.nodeID)
@@ -265,8 +270,11 @@ func (t remoteSweepTarget) WaitReady(ctx context.Context, serviceID string) (Eng
 		} else {
 			missingSince = time.Now()
 		}
-		if !sleepContext(ctx, remoteSweepPoll) {
+		select {
+		case <-ctx.Done():
 			return st, Err("cancelled")
+		case <-wake:
+		case <-ticker.C:
 		}
 	}
 }
@@ -345,24 +353,36 @@ func (t remoteSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 	return ok && remoteJobComplete(j) && j.RemoteReportID != "", nil
 }
 
-func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+func (t remoteSweepTarget) waitRemoteReportJob(ctx context.Context, runPath string) (RemoteNodeJob, *ApiError) {
+	wake, unsub := t.s.subscribeBusWake()
+	defer unsub()
+	ticker := time.NewTicker(remoteSweepPoll)
+	defer ticker.Stop()
 	deadline := time.Now().Add(remoteSweepReportGrace)
-	var j RemoteNodeJob
 	for {
 		found, ok, apiErr := t.job(byRunPath(runPath))
 		if apiErr != nil {
-			return sweepReport{}, apiErr
+			return RemoteNodeJob{}, apiErr
 		}
 		if ok && found.RemoteReportID != "" {
-			j = found
-			break
+			return found, nil
 		}
 		if time.Now().After(deadline) {
-			return sweepReport{}, reportUnreadable()
+			return RemoteNodeJob{}, reportUnreadable()
 		}
-		if !sleepContext(ctx, remoteSweepPoll) {
-			return sweepReport{}, Err("cancelled")
+		select {
+		case <-ctx.Done():
+			return RemoteNodeJob{}, Err("cancelled")
+		case <-wake:
+		case <-ticker.C:
 		}
+	}
+}
+
+func (t remoteSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
+	j, apiErr := t.waitRemoteReportJob(ctx, runPath)
+	if apiErr != nil {
+		return sweepReport{}, apiErr
 	}
 	out := sweepReport{ReportPath: RemoteReportReference(t.nodeID, j.RemoteReportID), Exclusivity: j.Task.Exclusivity}
 	if !t.s.hasCachedRemoteReport(t.nodeID, j.RemoteReportID) {
@@ -378,6 +398,10 @@ func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID s
 	if _, apiErr := t.s.StopNodeService(withSweepCaller(ctx, sweepID), t.nodeID, serviceID); apiErr != nil && apiErr.Code != "not_found" {
 		return apiErr
 	}
+	wake, unsub := t.s.subscribeBusWake()
+	defer unsub()
+	ticker := time.NewTicker(remoteSweepPoll)
+	defer ticker.Stop()
 	for {
 		snap, apiErr := t.s.onlineNode(t.nodeID)
 		if apiErr != nil {
@@ -386,8 +410,11 @@ func (t remoteSweepTarget) StopService(ctx context.Context, sweepID, serviceID s
 		if st, ok := findRemoteService(snap, serviceID); !ok || !isActiveServiceState(st.State) {
 			return nil
 		}
-		if !sleepContext(ctx, remoteSweepPoll) {
+		select {
+		case <-ctx.Done():
 			return Err("engine_stop_failed")
+		case <-wake:
+		case <-ticker.C:
 		}
 	}
 }
@@ -397,12 +424,29 @@ func (s *Service) stopRemoteServicesForSweep(ctx context.Context, nodeID, sweepI
 	if apiErr != nil {
 		return apiErr
 	}
-	t := remoteSweepTarget{s: s, nodeID: nodeID}
+	var activeIDs []string
 	for _, svc := range snap.Services {
 		if isActiveServiceState(svc.State) {
-			if apiErr := t.StopService(ctx, sweepID, svc.ServiceID); apiErr != nil {
-				return apiErr
-			}
+			activeIDs = append(activeIDs, svc.ServiceID)
+		}
+	}
+	if len(activeIDs) == 0 {
+		return nil
+	}
+	t := remoteSweepTarget{s: s, nodeID: nodeID}
+	errs := make([]*ApiError, len(activeIDs))
+	var wg sync.WaitGroup
+	for i, serviceID := range activeIDs {
+		wg.Add(1)
+		go func(idx int, id string) {
+			defer wg.Done()
+			errs[idx] = t.StopService(ctx, sweepID, id)
+		}(i, serviceID)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
 		}
 	}
 	return nil

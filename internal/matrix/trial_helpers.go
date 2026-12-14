@@ -76,9 +76,13 @@ func resolveEngineFamily(params map[string]any) string {
 
 // UnsupportedTrialReason reports pre-execution unsupported engine/parameter combinations.
 func UnsupportedTrialReason(params map[string]any) string {
-	if resolveEngineFamily(params) == "mlx-lm" {
-		if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
+	fam := resolveEngineFamily(params)
+	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
+		switch fam {
+		case "mlx-lm":
 			return "mlx_lm_extra_args_unsupported"
+		case "omlx":
+			return "omlx_extra_args_unsupported"
 		}
 	}
 	return ""

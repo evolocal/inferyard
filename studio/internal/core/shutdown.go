@@ -99,16 +99,24 @@ func (s *Service) drainAndStopEnginesOnShutdown() {
 	s.mu.Unlock()
 	s.execWG.Wait()
 	waitEntries, orphanDones, keepStandalone := s.stopManagedEnginesForShutdown()
+	var discDone chan error
+	if s.localOwner != nil {
+		discDone = make(chan error, 1)
+		go func() {
+			discCtx, discCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer discCancel()
+			discDone <- s.localOwner.disconnect(discCtx, !keepStandalone)
+		}()
+	}
 	for _, e := range waitEntries {
 		<-e.done
 	}
 	for _, done := range orphanDones {
 		<-done
 	}
-	discCtx, discCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	discErr := s.localOwner.disconnect(discCtx, !keepStandalone)
-	discCancel()
-	s.recordShutdownError(discErr)
+	if discDone != nil {
+		s.recordShutdownError(<-discDone)
+	}
 	s.cleanupUpdateStagingOnShutdown()
 	close(s.shutdownDone)
 }

@@ -81,7 +81,6 @@ type assetsViewState struct {
 	engineCatalog              *core.EngineCatalogRegistry
 	engineUpdates              map[string]core.EngineUpdateInfo
 	engineUpdateStatus         core.EngineUpdatesStatus
-	engineUpdateNotifiedSig    string
 	engineUpdateCheckFn        func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
 	engineUpdateRunFn          func(string) (core.DownloadTask, *core.ApiError)
 	setDefaultEngineFn         func(string) (core.SettingsResponse, *core.ApiError)
@@ -379,6 +378,7 @@ type refreshRuntimeState struct {
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64
 	updateWindow          func(func())
+	workRefreshHook       func(refreshMask)
 	runtimeRead           runtimeReadState
 	lastAutoDeviceRefresh time.Time
 }

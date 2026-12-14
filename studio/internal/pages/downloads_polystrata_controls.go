@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,15 +9,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath string) {
+func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath string, running bool) {
 	t := tokens(c)
 	container := ui.Column(c.Key("polystrata-live-log-" + taskID)).FillWidth().Gap(t.Density.Tight)
 	open := ui.Local(container, "open", func() bool { return false })
-	scroll := ui.Local(container, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	follow := ui.Local(container, "follow", func() streamFollowState { return streamFollowState{} })
 	container.Children(func() {
 		toggle := ui.ButtonBase(c.Key("polystrata-log-toggle-"+taskID)).AlignSelf(ui.Start).MinHeight(24).
 			Padding(t.Density.Hairline, t.Density.Tight, t.Density.Hairline, 0).
@@ -26,7 +26,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 		if toggle.Clicked() {
 			*open = !*open
 			if *open {
-				scroll.Y = math.MaxFloat32
+				follow.jumpToLatest()
 			}
 		}
 		toggleFg := hoverPressColor(toggle, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
@@ -36,11 +36,13 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				ui.Text(c, tr(c, "downloads.polystrata.log.title")).FontWeight(500).FontSize(t.Type.Caption).TextColor(toggleFg).SingleLine()
 			})
 		})
-		if *open && scroll.MaxY > 0 && scroll.Y >= scroll.MaxY {
-			scroll.Y = math.MaxFloat32 // follow the newest lines unless the user scrolled up
-		}
 		collapseReveal(c, "polystrata-live-log-body-"+taskID, *open, 0, func() {
 			snippet := s.readDownloadLogSnippet(taskID, logPath)
+			logBuf := s.streams.Sync(c, "log-polystrata-"+taskID, design.StreamConfig{
+				Effect: design.StreamEffectPixelTrail,
+				Unit:   design.StreamUnitLetter,
+			}, snippet, running)
+			follow.sync(logBuf.Streaming() || !logBuf.Settled())
 			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
 				ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
 					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
@@ -58,12 +60,26 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
 					}
 				})
-				ui.Scroll(c).TrackScroll(scroll).FillWidth().Height(168).Padding(0, scrollbarGutter, 0, 0).Children(func() {
-					if snippet == "" {
-						prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
-						return
+				ui.Box(c).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
+					ui.Scroll(c).TrackScroll(&follow.scroll).Fill().Padding(0, scrollbarGutter, 0, 0).Children(func() {
+						if snippet == "" {
+							prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+							return
+						}
+						visible := logBuf.VisibleText()
+						design.StreamText(c, visible, design.StreamTextOptions{
+							Key:        "polystrata-log-" + taskID,
+							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang(c)},
+							Color:      t.Color.FgSecondary,
+							Dark:       c.Theme().Dark,
+							Reduced:    !motionAnimated(c),
+							Selectable: true,
+							Buffer:     logBuf,
+						})
+					})
+					if follow.showJumpButton() {
+						renderJumpToLatestPill(c, "jump-polystrata-log-"+taskID, follow.jumpToLatest)
 					}
-					ui.Text(c, snippet).Selectable().Font("monospace").FontSize(max(11, t.Type.Caption-0.5)).TextColor(t.Color.FgSecondary)
 				})
 			})
 		})

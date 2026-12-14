@@ -98,15 +98,27 @@ func waitWinProcessGone(
 	exitedCh <-chan struct{},
 	timeout time.Duration,
 ) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		if exitedCh != nil {
+	if exitedCh != nil {
+		if timeout <= 0 {
 			select {
 			case <-exitedCh:
 				return true
 			default:
+				return false
 			}
-		} else if !processIdentityMatches(pid, startTicks) {
+		}
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case <-exitedCh:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if !processIdentityMatches(pid, startTicks) {
 			return true
 		}
 		if !time.Now().Before(deadline) {

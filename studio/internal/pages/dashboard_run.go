@@ -320,7 +320,7 @@ func (w *viewState) activeRunViewWithBar(c *ui.Context, task *core.RunTask, embe
 	}
 	w.guideWork(func() (string, *core.ApiError) {
 		_, e := w.cancelRunTask(id)
-		return l10n.TR("dashboard.toast.cancel_requested"), e
+		return "", e
 	})
 }
 

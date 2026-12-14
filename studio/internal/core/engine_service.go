@@ -35,6 +35,7 @@ func normalizeEngineOrigin(origin string) string {
 
 type EngineState struct {
 	ServiceID         string    `json:"service_id,omitempty"`
+	SweepID           string    `json:"sweep_id,omitempty"`
 	StartTicks        int64     `json:"start_ticks"`
 	Local             bool      `json:"local"`
 	Adopted           bool      `json:"adopted,omitempty"`
@@ -220,7 +221,7 @@ func (s *Service) launchEngineProcess(workspace string, startup Startup, origin,
 		family: startup.Family, processPort: ownedProcessPort, cmd: cmd, logFile: logFile,
 		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
 		state: EngineState{
-			ServiceID: serviceID, State: "starting", Local: startup.Local, Origin: origin,
+			ServiceID: serviceID, SweepID: startup.SweepID, State: "starting", Local: startup.Local, Origin: origin,
 			Family: startup.Family, Adapter: startup.Adapter, Executable: executable,
 			EngineName: startup.EngineName, Model: startup.ModelPath, ModelName: startup.ModelName,
 			PresetName: startup.PresetName, ModelKind: startup.ModelKind, ServedModel: startup.ServedModel,
@@ -385,7 +386,7 @@ func (s *Service) publishEngineLocked(e *engineEntry) {
 	}
 }
 
-func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
+func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) *ApiError {
 	s.mu.Lock()
 	canUnload, endpoint := inferyard.IsStrataServerFamily(e.family) && e.wasHealthy && e.state.Endpoint != "", e.state.Endpoint
 	s.mu.Unlock()
@@ -393,13 +394,14 @@ func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 		_ = unloadPolystrata(endpoint)
 	}
 	if e.state.Local {
-		if s.terminateOwnedTreeMode(&e.owner, e.ownerPath, true) == nil {
+		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerPath, true, waitCh)
+		if apiErr == nil && !reaped && waitCh != nil {
 			<-waitCh
 		}
-		return
+		return apiErr
 	}
 	signalEngine(e, syscall.SIGTERM)
-	timer := time.NewTimer(10 * time.Second)
+	timer := time.NewTimer(cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout))
 	defer timer.Stop()
 	select {
 	case <-waitCh:
@@ -407,6 +409,7 @@ func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) {
 		signalEngine(e, os.Kill)
 		<-waitCh
 	}
+	return nil
 }
 
 func signalEngine(e *engineEntry, sig os.Signal) {

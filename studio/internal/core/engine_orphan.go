@@ -193,7 +193,7 @@ func (s *Service) terminateOwnerProcess(owner *engineOwner, path string) *ApiErr
 			}
 			return &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.orphan_stop_failed")}
 		}
-		same, err = s.waitOwnerExit(owner, path)
+		same, err = s.waitOwnerExit(owner, path, sig)
 		if err != nil {
 			return orphanIdentityError()
 		}
@@ -207,9 +207,12 @@ func (s *Service) terminateOwnerProcess(owner *engineOwner, path string) *ApiErr
 	return nil
 }
 
-func (s *Service) waitOwnerExit(owner *engineOwner, path string) (bool, error) {
-	timeout := cmp.Or(s.orphanStopTimeout, 10*time.Second)
-	timer, ticker := time.NewTimer(timeout), time.NewTicker(25*time.Millisecond)
+func (s *Service) waitOwnerExit(owner *engineOwner, path string, sig os.Signal) (bool, error) {
+	timeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
+	if sig == os.Kill {
+		timeout = min(timeout, maxKillStopTimeout)
+	}
+	timer, ticker := time.NewTimer(timeout), time.NewTicker(treeStopPollInterval)
 	defer timer.Stop()
 	defer ticker.Stop()
 	for {

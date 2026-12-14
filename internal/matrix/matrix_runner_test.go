@@ -259,4 +259,40 @@ func TestExecuteMatrixRunPublishesStudioReport(t *testing.T) {
 	if _, err := os.Stat(wantPublished); err != nil {
 		t.Fatalf("expected published studio.json at %q: %v", wantPublished, err)
 	}
+
+	// Publish failure on an unusable reports root (regular file) must surface report_publish_failed.
+	badRoot := filepath.Join(tmp, "not-a-dir")
+	if err := os.WriteFile(badRoot, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var errBuf bytes.Buffer
+	deps.Stderr = &errBuf
+	code2, env2, err2 := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+		PlanPath:           planPath,
+		OutDir:             outDir,
+		Version:            "0.0.56",
+		Stderr:             &errBuf,
+		PublishReportsRoot: badRoot,
+		Deps:               &deps,
+	})
+	if err2 != nil || code2 != ExitComplete {
+		t.Fatalf("ExecuteMatrixRun badRoot code=%d err=%v", code2, err2)
+	}
+	if len(env2.Limitations) != 1 || env2.Limitations[0] != "report_publish_failed" {
+		t.Fatalf("expected report_publish_failed limitation, got %v", env2.Limitations)
+	}
+	if !strings.Contains(errBuf.String(), "report publish failed") {
+		t.Fatalf("expected stderr warning on report publish failure, got %q", errBuf.String())
+	}
+}
+
+func TestUnsupportedTrialReasonRejectsOMLXExtraArgs(t *testing.T) {
+	tmp := t.TempDir()
+	inst := writeJSONTestFile(t, filepath.Join(tmp, "installation.json"), map[string]any{"family": "omlx"})
+	if got := UnsupportedTrialReason(map[string]any{"engine_path": inst, "extra_args": []string{"--memory-guard-gb", "32"}}); got != "omlx_extra_args_unsupported" {
+		t.Fatalf("UnsupportedTrialReason(omlx extra_args) = %q, want omlx_extra_args_unsupported", got)
+	}
+	if got := UnsupportedTrialReason(map[string]any{"engine_path": inst, "extra_args": []string{}}); got != "" {
+		t.Fatalf("UnsupportedTrialReason(omlx empty args) = %q, want empty", got)
+	}
 }

@@ -68,11 +68,12 @@ func (s *viewState) finishBenchmarkRunUI(e *core.ApiError) {
 	s.task.failure = e
 	if e != nil {
 		s.failedBundle = s.task.bindings.failedBundle
+		if e.Code != "cancelled" && s.task.stage == "report" && !s.onAnyPage("benchmarks") {
+			s.pushNavNotification("benchmark:report-failed", l10n.TR("reports.toast.create_failed"), l10n.TR("notif.run.failed.body"), stateDanger, true, l10n.TR("notif.action.troubleshoot"), "benchmarks")
+		}
 		return
 	}
-	s.resolveProgressToast("benchmark-report-toast", l10n.TR("models.benchmark.report_ready"), l10n.TR("common.action.view_report"), func() {
-		s.navigateTo("reports", "")
-	})
+	s.dismissNotificationByKey("benchmark:report-failed")
 }
 
 func (s *viewState) canStartLocalBenchmark(names []string) bool {

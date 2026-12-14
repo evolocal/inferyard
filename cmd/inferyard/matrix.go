@@ -135,7 +135,7 @@ func defaultStudioReportsRoot() string {
 		}
 	}
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		return filepath.Join(home, ".inferyard", "reports")
+		return filepath.Join(home, ".inferyard", "workspace", "reports")
 	}
 	return ""
 }

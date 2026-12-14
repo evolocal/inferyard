@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -137,6 +138,38 @@ func runWizardCommand(ctx context.Context, execute func(context.Context, core.Wi
 	return nil
 }
 
+func waitForEngineStart(ctx context.Context, svc *core.Service, state core.EngineState) (core.EngineState, *core.ApiError) {
+	var bus *core.EventBus
+	if svc != nil {
+		bus = svc.Bus
+	}
+	return waitForEngineState(ctx, bus, state, svc.Engine)
+}
+
+func waitForEngineState(ctx context.Context, bus *core.EventBus, state core.EngineState, readState func() core.EngineState) (core.EngineState, *core.ApiError) {
+	var wake <-chan struct{}
+	if bus != nil {
+		var unsub func()
+		wake, unsub, _ = bus.Subscribe()
+		defer unsub()
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for state.State == "starting" || state.State == "stopping" {
+		state = readState()
+		if state.State != "starting" && state.State != "stopping" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return state, core.Err("cancelled")
+		case <-wake:
+		case <-ticker.C:
+		}
+	}
+	return state, nil
+}
+
 func (w *viewState) startEngine() {
 	if w.task.stage == "bind" && w.task.start.candidate != "" {
 		w.retryBenchmark()
@@ -154,11 +187,11 @@ func (w *viewState) startEngine() {
 		if e != nil {
 			return "", e
 		}
-		for state.State == "starting" || state.State == "stopping" {
-			if !taskWait(ctx) {
-				return "", core.Err("cancelled")
+		if state.State == "starting" || state.State == "stopping" {
+			state, e = waitForEngineStart(ctx, w.service, state)
+			if e != nil {
+				return "", e
 			}
-			state = w.service.Engine()
 		}
 		if state.State != "running" {
 			if state.Error != nil {
@@ -184,9 +217,9 @@ func (w *viewState) startEngine() {
 }
 
 func (w *viewState) stopEngine() {
-	w.guideWork(func() (string, *core.ApiError) {
+	w.guideWorkWithRefresh(refreshCore, func() (string, *core.ApiError) {
 		_, e := w.stopEngineCall()
-		return l10n.TR("dashboard.toast.stop_requested"), e
+		return "", e
 	})
 }
 

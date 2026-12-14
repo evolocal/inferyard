@@ -3,11 +3,12 @@ package pages
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/dots"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -76,35 +77,96 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 
 func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMessage, isLast bool) {
 	t := tokens(c)
-	msgTr := sizeHeightTransition(c)
-	if motionAnimated(c) {
-		msgTr.Position = true
-	}
-	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(10).Transition(msgTr).Children(func() {
-		showStatus := msg.Status == core.ChatStatusThinking || msg.Status == core.ChatStatusStreaming || msg.Status == core.ChatStatusStopped
-		collapseReveal(c, "chat-status-"+msg.ID, showStatus, 0, func() {
-			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-				switch msg.Status {
-				case core.ChatStatusThinking:
-					dotStatusMorph(c, "chat-msg-dot-"+msg.ID, dots.PatternOrbit, 13, t.Color.Accent, tr(c, "chat.status.thinking"))
-					ui.Text(c, tr(c, "chat.status.thinking")).FontSize(t.Type.Caption).TextColor(t.Color.Accent).SingleLine()
-				case core.ChatStatusStreaming:
-					dotStatusMorph(c, "chat-msg-dot-"+msg.ID, dots.PatternTyping, 13, t.Color.Accent, tr(c, "chat.status.streaming"))
-					ui.Text(c, tr(c, "chat.status.streaming")).FontSize(t.Type.Caption).TextColor(t.Color.Accent).SingleLine()
-				case core.ChatStatusStopped:
-					smBadge(c, tr(c, "chat.status.stopped"), stateNeutral, badgeSoft)
-				}
-			})
-		})
+	isThinking := msg.Status == core.ChatStatusThinking
+	isStreamingBody := msg.Status == core.ChatStatusStreaming
+	isActive := isThinking || isStreamingBody
+	reduced := !motionAnimated(c)
 
-		if msg.Thinking != "" || msg.Status == core.ChatStatusThinking {
-			s.renderChatThinkingBlock(c, msg)
+	var thinkBuf *design.StreamBuffer
+	if msg.Thinking != "" || isThinking {
+		thinkBuf = s.streams.Sync(c, "chat-think-"+msg.ID, design.StreamConfig{
+			Effect: design.StreamEffectDecode,
+			Unit:   design.StreamUnitLetter,
+		}, msg.Thinking, isThinking)
+	} else {
+		// Finish any previously created wait/thinking buffer so it never leaks IsActive.
+		thinkBuf = s.streams.FinishIfExists(c, "chat-think-"+msg.ID)
+	}
+
+	var bodyBuf *design.StreamBuffer
+	if msg.Content != "" || isStreamingBody {
+		bodyBuf = s.streams.Sync(c, "chat-body-"+msg.ID, design.StreamConfig{
+			Effect: design.StreamEffectBlurIn,
+			Unit:   design.StreamUnitWord,
+		}, msg.Content, isStreamingBody)
+	} else {
+		bodyBuf = s.streams.FinishIfExists(c, "chat-body-"+msg.ID)
+	}
+
+	if msg.Status == core.ChatStatusDone && bodyBuf != nil && bodyBuf.ConsumeCompletionAnnouncement() {
+		c.Announce(tr(c, "chat.status.response_ready"))
+	}
+
+	msgBusy := isActive || (thinkBuf != nil && !thinkBuf.Settled()) || (bodyBuf != nil && !bodyBuf.Settled())
+	now := c.Now()
+	visibleBody := ""
+	if bodyBuf != nil {
+		visibleBody = bodyBuf.VisibleText()
+	}
+	hasVisibleBody := strings.TrimSpace(visibleBody) != ""
+	hasThinkBlock := thinkBuf != nil && msg.Thinking != ""
+
+	// Choose a single wait buffer anchored at the top-left of the message content
+	// so the rose never teleports when transitioning from thinking wait to text.
+	var waitBuf *design.StreamBuffer
+	var waitKey string
+	if thinkBuf != nil && thinkBuf.WaitActive(now) {
+		waitBuf, waitKey = thinkBuf, "chat-think-"+msg.ID
+	} else if bodyBuf != nil && bodyBuf.WaitActive(now) && !isThinking {
+		waitBuf, waitKey = bodyBuf, "chat-body-"+msg.ID
+	}
+
+	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(10).Busy(msgBusy).Children(func() {
+		if msg.Status == core.ChatStatusStopped {
+			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				smBadge(c, tr(c, "chat.status.stopped"), stateNeutral, badgeSoft)
+			})
 		}
 
-		if strings.TrimSpace(msg.Content) != "" {
-			ui.Column(c.Key("chat-content-"+msg.ID)).FillWidth().MinWidth(0).Gap(10).
-				Transition(siblingPositionTransition(c)).Children(func() {
-				s.renderChatMarkdownBlocks(c, msg.ID, msg.Content)
+		hasAnyContent := hasThinkBlock || hasVisibleBody
+		if hasAnyContent || waitBuf != nil {
+			ui.Box(c.Key("chat-stage-" + msg.ID)).FillWidth().MinWidth(0).Children(func() {
+				if hasAnyContent {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+						if hasThinkBlock {
+							s.renderChatThinkingBlock(c, msg, thinkBuf, reduced)
+						}
+						if hasVisibleBody {
+							ui.Column(c.Key("chat-content-" + msg.ID)).FillWidth().MinWidth(0).Gap(10).Children(func() {
+								s.renderChatMarkdownBlocks(c, msg.ID, visibleBody, bodyBuf)
+							})
+						}
+					})
+				}
+				if waitBuf != nil {
+					waitOpts := design.StreamWaitOptions{
+						Key:       waitKey,
+						Label:     tr(c, "chat.wait.thinking"),
+						Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500, Lang: uiLang(c)},
+						Ink:       t.Color.FgPrimary,
+						Dark:      c.Theme().Dark,
+						Reduced:   reduced,
+						Buffer:    waitBuf,
+						Overlayed: hasAnyContent,
+					}
+					if hasAnyContent {
+						ui.Box(c).Absolute().Top(0).Left(0).PassThrough().Children(func() {
+							design.StreamWaitIndicator(c, waitOpts)
+						})
+					} else {
+						design.StreamWaitIndicator(c, waitOpts)
+					}
+				}
 			})
 		}
 
@@ -123,49 +185,58 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 		})
 
 		if msg.Status != core.ChatStatusError {
-			s.renderChatMessageFooter(c, msg, isLast)
+			s.renderChatMessageFooter(c, msg, isLast, isActive)
 		}
 	})
 }
 
-func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage) {
+func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage, thinkBuf *design.StreamBuffer, reduced bool) {
 	t := tokens(c)
-	expanded := s.chatThinkingExpanded(msg.ID) || msg.Status == core.ChatStatusThinking
+	isThinking := msg.Status == core.ChatStatusThinking
+	visibleThink := thinkBuf.VisibleText()
+	hasVisibleThink := strings.TrimSpace(visibleThink) != ""
+
+	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !thinkBuf.Settled()
 	title := tr(c, "chat.thinking.header")
 	if msg.Metrics.ThinkingMs > 0 {
 		title = trf(c, "chat.thinking.header_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 	}
-	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(4).Transition(siblingPositionTransition(c)).Children(func() {
+	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(4).Children(func() {
 		toggle := ui.Row(c.Key("chat-think-toggle-"+msg.ID)).AlignSelf(ui.Start).MinHeight(26).AlignItems(ui.Center).
 			Gap(5).Padding(0, 6, 0, 2).Radius(t.Radius.SM).
 			Role(ui.RoleButton).Focusable().Label(title)
-		hovered := msg.Status != core.ChatStatusThinking && toggle.Hovered()
+		hovered := !isThinking && toggle.Hovered()
 		if hovered {
 			toggle.Background(t.Color.SurfaceHover)
 		}
-		if toggle.Clicked() && msg.Status != core.ChatStatusThinking {
+		if toggle.Clicked() && !isThinking {
 			s.toggleChatThinkingExpanded(msg.ID)
 		}
 		fg := pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)
 		toggle.Children(func() {
 			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if msg.Status == core.ChatStatusThinking {
-					dotStatusMorph(c, "chat-think-dot-"+msg.ID, dots.PatternOrbit, 12, t.Color.Accent, "")
-				} else {
-					icon := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
-					components.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(fg).Role(ui.RoleNone)
-				}
+				icon := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
+				components.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 			})
 			ui.Text(c, title).FontWeight(500).FontSize(t.Type.Caption).FontFeatures("tnum").
 				TextColor(fg).SingleLine()
 		})
 
-		collapseReveal(c, "chat-think-body-"+msg.ID, expanded && strings.TrimSpace(msg.Thinking) != "", 4, func() {
-			railCol := pick(msg.Status == core.ChatStatusThinking, t.Color.Accent, t.Color.BorderDefault)
+		collapseReveal(c, "chat-think-body-"+msg.ID, expanded && hasVisibleThink, 4, func() {
+			railCol := pick(isThinking, t.Color.Accent, t.Color.BorderDefault)
 			ui.Row(c).FillWidth().Gap(10).Padding(2, 4, 4, 8).Children(func() {
 				ui.Box(c).Width(2).FillHeight().Shrink(0).Radius(1).Background(railCol)
-				ui.Text(c, msg.Thinking).FontSize(t.Type.Caption).LineHeight(1.6).
-					TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).Selectable()
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
+					design.StreamText(c, visibleThink, design.StreamTextOptions{
+						Key:        "think-" + msg.ID,
+						Font:       ui.Font{Family: geistFontFamily, Size: t.Type.Caption, LineHeight: 1.6, Lang: uiLang(c)},
+						Color:      t.Color.FgSecondary,
+						Dark:       c.Theme().Dark,
+						Reduced:    reduced,
+						Selectable: true,
+						Buffer:     thinkBuf,
+					})
+				})
 			})
 		})
 	})
@@ -197,7 +268,7 @@ func (s *viewState) renderChatCopyAction(c *ui.Context, copyKey, label, text str
 	}
 }
 
-func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage, isLast bool) {
+func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage, isLast, isActive bool) {
 	t := tokens(c)
 	parts := make([]string, 0, 3)
 	if msg.Metrics.TTFTMs != nil {
@@ -212,22 +283,35 @@ func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage
 		parts = append(parts, trf(c, "chat.metric.tokens", "count", msg.Metrics.CompletionTokens))
 	}
 	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().MinWidth(0).MinHeight(26).
-		AlignItems(ui.Center).Gap(4).Padding(2, 0, 0, 0).
-		Transition(siblingPositionTransition(c))
+		AlignItems(ui.Center).Gap(4).Padding(2, 0, 0, 0)
 	studioTooltipGroup(c, footer, func() {
-		if msg.Content != "" {
-			s.renderChatCopyAction(c, "msg-"+msg.ID, tr(c, "chat.action.copy"), msg.Content, true)
-		}
-		if isLast && !s.chatIsStreaming() {
-			transparent := ui.RGBA(0, 0, 0, 0)
-			if cardSquareIconButtonR(c, remixicon.RotateCw, tr(c, "chat.action.regenerate"), cardSquareButtonStyle{
-				size: 24, rad: t.Radius.SM, iconSize: 13,
-				bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
-				border: transparent, hoverBorder: transparent, pressedBorder: transparent,
-				fg: t.Color.FgTertiary, hoverFg: t.Color.FgPrimary,
-			}).Clicked() {
-				s.chatRegenerateLast()
+		// Copy and Regenerate fade in once the answer ends.
+		showActions := !isActive && !s.chatIsStreaming()
+		if showActions && (msg.Content != "" || isLast) {
+			actionRow := ui.Row(c.Key("chat-footer-actions-" + msg.ID)).AlignItems(ui.Center).Gap(4)
+			if motionAnimated(c) {
+				actionRow.Transition(ui.ElementTransition{
+					Duration: 220 * time.Millisecond,
+					Ease:     ui.EaseOut,
+					Enter:    &ui.Motion{Opacity: 0},
+				})
 			}
+			actionRow.Children(func() {
+				if msg.Content != "" {
+					s.renderChatCopyAction(c, "msg-"+msg.ID, tr(c, "chat.action.copy"), msg.Content, true)
+				}
+				if isLast {
+					transparent := ui.RGBA(0, 0, 0, 0)
+					if cardSquareIconButtonR(c, remixicon.RotateCw, tr(c, "chat.action.regenerate"), cardSquareButtonStyle{
+						size: 24, rad: t.Radius.SM, iconSize: 13,
+						bg: transparent, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
+						border: transparent, hoverBorder: transparent, pressedBorder: transparent,
+						fg: t.Color.FgTertiary, hoverFg: t.Color.FgPrimary,
+					}).Clicked() {
+						s.chatRegenerateLast()
+					}
+				}
+			})
 		}
 		ui.Spacer(c)
 		if len(parts) > 0 {

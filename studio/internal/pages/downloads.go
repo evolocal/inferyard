@@ -155,16 +155,14 @@ func (s *viewState) copyDownloadTextThen(c *ui.Context, label, value string, onC
 	s.copyToClipboard(c, value, l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), onCopied)
 }
 
-func (s *viewState) openDownloadURL(c *ui.Context, label, rawURL string) {
+func (s *viewState) openDownloadURL(c *ui.Context, _, rawURL string) {
 	if !strings.HasPrefix(rawURL, "https://") {
 		return
 	}
 	c.OpenURLThen(rawURL, func(err error) {
 		if err != nil {
 			s.enqueueErrorToast(l10n.TR("downloads.toast.open_url_failed"))
-			return
 		}
-		s.enqueueStatusToast(l10n.TRf("downloads.toast.opened_url", "label", label))
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -113,16 +114,7 @@ func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, st
 	if !owned {
 		return res, nil
 	}
-	for _, target := range targets {
-		if _, err := d.executeStop(target); err == nil {
-			res.StoppedServiceIDs = append(res.StoppedServiceIDs, target.serviceID)
-		} else {
-			if res.FailedServices == nil {
-				res.FailedServices = make(map[string]string)
-			}
-			res.FailedServices[target.serviceID] = err.Error()
-		}
-	}
+	res.StoppedServiceIDs, res.FailedServices = d.stopTargetsParallel(targets)
 	if leasesChanged && len(targets) == 0 {
 		d.bumpRevision()
 	}
@@ -175,6 +167,39 @@ func (d *Daemon) collectDisconnectStops(connID uint64, clientID string, stopOwne
 
 	sort.Slice(targets, func(i, j int) bool { return targets[i].serviceID < targets[j].serviceID })
 	return targets, true, leasesChanged
+}
+
+func (d *Daemon) stopTargetsParallel(targets []stopTarget) ([]string, map[string]string) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	errs := make([]error, len(targets))
+	if len(targets) == 1 {
+		_, errs[0] = d.executeStop(targets[0])
+	} else {
+		var wg sync.WaitGroup
+		for i, target := range targets {
+			wg.Add(1)
+			go func(idx int, t stopTarget) {
+				defer wg.Done()
+				_, errs[idx] = d.executeStop(t)
+			}(i, target)
+		}
+		wg.Wait()
+	}
+	var stopped []string
+	var failed map[string]string
+	for i, target := range targets {
+		if errs[i] == nil {
+			stopped = append(stopped, target.serviceID)
+		} else {
+			if failed == nil {
+				failed = make(map[string]string)
+			}
+			failed[target.serviceID] = errs[i].Error()
+		}
+	}
+	return stopped, failed
 }
 
 func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {

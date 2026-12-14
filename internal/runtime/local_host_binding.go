@@ -23,7 +23,7 @@ func verifyLocalEnginePreflight(
 	system string,
 	opts PreflightOptions,
 ) (map[string]any, []config.FileIdentity, map[string]any, error) {
-	runtimeDoc, runtimeFiles, assetFiles, err := config.InspectLocalAssets(ctx, cfg)
+	runtimeDoc, runtimeFiles, assetFiles, err := config.InspectLocalAssetsCached(ctx, cfg)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -129,7 +129,7 @@ func VerifyBoundService(
 		return nil, err
 	}
 
-	exeID, err := config.HashFile(ctx, snapBefore.Executable, "")
+	exeSHA, err := platforms.HashFileCached(ctx, snapBefore.Executable)
 	if err != nil {
 		return nil, mapLocalServiceErr(err)
 	}
@@ -171,7 +171,7 @@ func VerifyBoundService(
 		"origin":            origin,
 		"address":           address,
 		"port":              int64(port),
-		"executable_sha256": exeID.SHA256,
+		"executable_sha256": exeSHA,
 		"argv_sha256":       engines.CanonicalArgvSHA256(canonicalArgv),
 		"cwd_sha256":        engines.CanonicalPathSHA256(snapBefore.CWD),
 		"listener_inode":    nil,

@@ -142,6 +142,16 @@ func (s *viewState) sidebarNavActivity(c *ui.Context, id string) string {
 	return ""
 }
 
+func (s *viewState) sidebarNavUpdateHint(c *ui.Context, id string) string {
+	if id != "engines" || s.remoteView() || s.activeEngineInstallCount() > 0 {
+		return ""
+	}
+	if n := s.engineUpdateStatus.UpdatableCount; n > 0 {
+		return trf(c, "nav.engines.updates_available", "count", n)
+	}
+	return ""
+}
+
 func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	activeWS := s.activeWorkspace()

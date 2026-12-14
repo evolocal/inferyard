@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -30,7 +31,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	}
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
-	initHFMirror := service.UseHFMirror()
+	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
 	syncNativeTheme(initTheme)
 	setActiveAccent(initAccent)
 	setActiveFontSize(initFont)
@@ -49,10 +50,10 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 		settingsViewState: settingsViewState{
 			downloadSource: initSource, useHFMirror: initHFMirror, themeMode: initTheme, appliedThemeMode: initTheme,
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
-			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep,
+			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep, notificationMode: initNotifMode,
 			settings: core.SettingsResponse{
-				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray},
-				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep},
+				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
+				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep, NotificationMode: initNotifMode},
 			},
 		},
 	}
@@ -91,6 +92,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 		cancel()
 		s.waitMinimizeToTrayPersist()
 		s.waitKeepServicesPersist()
+		s.waitNotificationModePersist()
 	})
 }
 
@@ -199,7 +201,8 @@ type viewState struct {
 	settingsViewState
 	community communityUIState
 	nodes     nodeViewState
-	chat  chatViewState
+	chat      chatViewState
+	streams   design.StreamRegistry
 	servicesViewState
 	assetsViewState
 	benchmarksViewState
@@ -209,16 +212,26 @@ type viewState struct {
 	refreshRuntimeState
 }
 
-func (s *viewState) work(fn func() (string, *core.ApiError)) { s.startWork("", "", false, fn) }
+func (s *viewState) work(fn func() (string, *core.ApiError)) {
+	s.startWork("", "", false, refreshAll, fn)
+}
+func (s *viewState) workWithRefresh(mask refreshMask, fn func() (string, *core.ApiError)) {
+	s.startWork("", "", false, mask, fn)
+}
 func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
-	s.startWork(action, "", false, fn)
+	s.startWork(action, "", false, refreshAll, fn)
+}
+func (s *viewState) workAsWithRefresh(action string, mask refreshMask, fn func() (string, *core.ApiError)) {
+	s.startWork(action, "", false, mask, fn)
 }
 func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, *core.ApiError)) {
-	s.startWork(action, targetNode, false, fn)
+	s.startWork(action, targetNode, false, refreshAll, fn)
 }
-func (s *viewState) workDownload(fn func() (string, *core.ApiError)) { s.startWork("", "", true, fn) }
+func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
+	s.startWork("", "", true, refreshAll, fn)
+}
 
-func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn func() (string, *core.ApiError)) {
+func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mask refreshMask, fn func() (string, *core.ApiError)) {
 	if s.busy {
 		return
 	}
@@ -243,8 +256,10 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn 
 			}
 			s.finishWorkOnTarget(originPage, targetNode, message, e)
 		})
-		if s.win != nil {
-			s.refresh(true)
+		if s.workRefreshHook != nil {
+			s.workRefreshHook(mask)
+		} else if s.win != nil {
+			s.refreshMask(mask)
 		}
 	}()
 }

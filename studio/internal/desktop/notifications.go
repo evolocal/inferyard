@@ -51,9 +51,11 @@ func SubscribeWithFilter(ctx context.Context, bus *core.EventBus, suppress func(
 func messageFor(event core.Event) (Message, bool) {
 	switch event.Type {
 	case "report.created":
-		return reportCreatedMessage(event.Data), true
+		return reportCreatedMessage(event.Data)
 	case "run.state":
 		return runStateMessage(event.Data)
+	case "sweep.updated":
+		return sweepStateMessage(event.Data)
 	case "download.state":
 		return downloadStateMessage(event.Data)
 	case "engine.state":
@@ -63,33 +65,63 @@ func messageFor(event core.Event) (Message, bool) {
 	}
 }
 
-func reportCreatedMessage(data json.RawMessage) Message {
+func reportCreatedMessage(data json.RawMessage) (Message, bool) {
 	var payload struct {
+		Source string `json:"source"`
 		Report struct {
 			ReportId string `json:"report_id"`
 		} `json:"report"`
 	}
-	if json.Unmarshal(data, &payload) == nil && strings.TrimSpace(payload.Report.ReportId) != "" {
-		return Message{
-			Title: l10n.TR("desktop.notif.report_created.title"),
-			Body:  l10n.TRf("desktop.notif.report_created.body_id", "id", payload.Report.ReportId),
+	if json.Unmarshal(data, &payload) == nil {
+		if payload.Source == core.ReportEventSourceSweep || payload.Source == core.ReportEventSourceManual {
+			return Message{}, false
+		}
+		if strings.TrimSpace(payload.Report.ReportId) != "" {
+			return Message{
+				Title: l10n.TR("desktop.notif.report_created.title"),
+				Body:  l10n.TRf("desktop.notif.report_created.body_id", "id", payload.Report.ReportId),
+			}, true
 		}
 	}
 	return Message{
 		Title: l10n.TR("desktop.notif.report_created.title"),
 		Body:  l10n.TR("desktop.notif.report_created.body"),
+	}, true
+}
+
+func runTaskCompletedCleanly(errVal *core.ApiError, exit *core.RunExit) bool {
+	if errVal != nil {
+		return false
 	}
+	if exit == nil {
+		return true
+	}
+	if exit.ExitCode != 0 {
+		return false
+	}
+	return exit.Completeness == nil || *exit.Completeness == "complete"
 }
 
 func runStateMessage(data json.RawMessage) (Message, bool) {
 	var payload struct {
 		Task struct {
-			Kind   string  `json:"kind"`
-			State  string  `json:"state"`
-			Bundle *string `json:"bundle"`
+			Kind       string         `json:"kind"`
+			State      string         `json:"state"`
+			Bundle     *string        `json:"bundle"`
+			SweepID    string         `json:"sweep_id"`
+			AutoReport bool           `json:"auto_report"`
+			Exit       *core.RunExit  `json:"exit"`
+			Error      *core.ApiError `json:"error"`
 		} `json:"task"`
 	}
 	if json.Unmarshal(data, &payload) != nil {
+		return Message{}, false
+	}
+	if strings.TrimSpace(payload.Task.SweepID) != "" {
+		return Message{}, false
+	}
+	cleanDone := runTaskCompletedCleanly(payload.Task.Error, payload.Task.Exit)
+	if payload.Task.State == "done" && payload.Task.AutoReport && cleanDone {
 		return Message{}, false
 	}
 	name := l10n.TR("desktop.notif.run.name_default")
@@ -100,6 +132,12 @@ func runStateMessage(data json.RawMessage) (Message, bool) {
 	}
 	switch payload.Task.State {
 	case "done":
+		if !cleanDone {
+			return Message{
+				Title: l10n.TRf("desktop.notif.run.failed.title", "name", name),
+				Body:  l10n.TR("desktop.notif.run.failed.body"),
+			}, true
+		}
 		return Message{
 			Title: l10n.TRf("desktop.notif.run.done.title", "name", name),
 			Body:  l10n.TR("desktop.notif.run.done.body"),
@@ -109,10 +147,39 @@ func runStateMessage(data json.RawMessage) (Message, bool) {
 			Title: l10n.TRf("desktop.notif.run.failed.title", "name", name),
 			Body:  l10n.TR("desktop.notif.run.failed.body"),
 		}, true
-	case "cancelled":
+	default:
+		return Message{}, false
+	}
+}
+
+func sweepStateMessage(data json.RawMessage) (Message, bool) {
+	var payload struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+		Label string `json:"label"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return Message{}, false
+	}
+	label := strings.TrimSpace(payload.Label)
+	switch payload.State {
+	case core.SweepStateCompleted:
+		body := l10n.TR("desktop.notif.sweep.done.body")
+		if label != "" {
+			body = l10n.TRf("desktop.notif.sweep.done.body_label", "label", label)
+		}
 		return Message{
-			Title: l10n.TRf("desktop.notif.run.cancelled.title", "name", name),
-			Body:  l10n.TR("desktop.notif.run.cancelled.body"),
+			Title: l10n.TR("desktop.notif.sweep.done.title"),
+			Body:  body,
+		}, true
+	case core.SweepStateInterrupted:
+		body := l10n.TR("desktop.notif.sweep.interrupted.body")
+		if label != "" {
+			body = l10n.TRf("desktop.notif.sweep.interrupted.body_label", "label", label)
+		}
+		return Message{
+			Title: l10n.TR("desktop.notif.sweep.interrupted.title"),
+			Body:  body,
 		}, true
 	default:
 		return Message{}, false
@@ -131,6 +198,29 @@ func downloadStateMessage(data json.RawMessage) (Message, bool) {
 	if json.Unmarshal(data, &payload) != nil {
 		return Message{}, false
 	}
+	if payload.Task.Kind == "engine_update" {
+		target := strings.TrimSpace(payload.Task.DisplayName)
+		if target == "" {
+			target = strings.TrimSpace(payload.Task.OutName)
+		}
+		if target == "" {
+			target = l10n.TR("desktop.notif.download.kind_engine")
+		}
+		switch payload.Task.State {
+		case "done":
+			return Message{
+				Title: l10n.TR("notif.engine_update.done.title"),
+				Body:  l10n.TRf("notif.engine_update.done.body", "target", target),
+			}, true
+		case "failed":
+			return Message{
+				Title: l10n.TR("notif.engine_update.failed.title"),
+				Body:  l10n.TRf("notif.engine_update.failed.body", "target", target),
+			}, true
+		default:
+			return Message{}, false
+		}
+	}
 	if payload.Task.Kind == "polystrata" {
 		label := strings.TrimSpace(payload.Task.DisplayName)
 		if label == "" {
@@ -147,17 +237,12 @@ func downloadStateMessage(data json.RawMessage) (Message, bool) {
 				Title: l10n.TR("desktop.notif.download.polystrata.failed.title"),
 				Body:  l10n.TRf("desktop.notif.download.polystrata.failed.body", "label", label),
 			}, true
-		case "cancelled":
-			return Message{
-				Title: l10n.TR("desktop.notif.download.polystrata.cancelled.title"),
-				Body:  l10n.TRf("desktop.notif.download.polystrata.cancelled.body", "label", label),
-			}, true
 		default:
 			return Message{}, false
 		}
 	}
 	kind := l10n.TR("desktop.notif.download.kind_model")
-	if payload.Task.Kind == "engine" {
+	if core.IsEngineDownloadKind(payload.Task.Kind) {
 		kind = l10n.TR("desktop.notif.download.kind_engine")
 	}
 	target := kind
@@ -175,11 +260,6 @@ func downloadStateMessage(data json.RawMessage) (Message, bool) {
 			Title: l10n.TRf("desktop.notif.download.failed.title", "kind", kind),
 			Body:  l10n.TRf("desktop.notif.download.failed.body", "target", target),
 		}, true
-	case "cancelled":
-		return Message{
-			Title: l10n.TRf("desktop.notif.download.cancelled.title", "kind", kind),
-			Body:  l10n.TRf("desktop.notif.download.cancelled.body", "target", target),
-		}, true
 	default:
 		return Message{}, false
 	}
@@ -188,7 +268,8 @@ func downloadStateMessage(data json.RawMessage) (Message, bool) {
 func engineStateMessage(data json.RawMessage) (Message, bool) {
 	var payload struct {
 		Engine struct {
-			State string `json:"state"`
+			State   string `json:"state"`
+			SweepID string `json:"sweep_id"`
 		} `json:"engine"`
 	}
 	if json.Unmarshal(data, &payload) != nil {
@@ -196,6 +277,9 @@ func engineStateMessage(data json.RawMessage) (Message, bool) {
 	}
 	switch payload.Engine.State {
 	case "failed":
+		if strings.TrimSpace(payload.Engine.SweepID) != "" {
+			return Message{}, false
+		}
 		return Message{
 			Title: l10n.TR("desktop.notif.engine.failed.title"),
 			Body:  l10n.TR("desktop.notif.engine.failed.body"),

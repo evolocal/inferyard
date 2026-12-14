@@ -115,6 +115,14 @@ func TestResolveMLXStandaloneServer(t *testing.T) {
 			t.Fatalf("expected mlx_vlm.server plan for inkling2_loop, got %+v", plan)
 		}
 	})
+
+	t.Run("no venv still detects inkling2_loop metadata for preview", func(t *testing.T) {
+		modelDir := makeFakeModelConfig(t, `{"model_type":"inkling2_loop"}`)
+		plan := ResolveMLXStandaloneServer(modelDir, "")
+		if plan.Module != "mlx_vlm.server" || !plan.NeedsVLM {
+			t.Fatalf("expected preview mlx_vlm.server plan for inkling2_loop, got %+v", plan)
+		}
+	})
 }
 
 func TestModelNeedsTiktokenAndResolveMLXPlan(t *testing.T) {
