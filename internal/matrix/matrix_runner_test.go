@@ -216,3 +216,47 @@ func TestMatrixCompleteRunSmokeOnceAndSpeedFallback(t *testing.T) {
 		t.Fatalf("expected output_tokens_per_second fallback below floor, got %+v", t0)
 	}
 }
+
+func TestExecuteMatrixRunPublishesStudioReport(t *testing.T) {
+	tmp := t.TempDir()
+	planDoc := sampleMatrixPlan(map[string]any{"run_id": "cli-studio-share-test", "expected_version": "0.0.56"})
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), planDoc)
+	outDir := filepath.Join(tmp, "out")
+	reportsRoot := filepath.Join(tmp, "studio-reports")
+	deps := MatrixDeps{
+		Executor: TrialFunc(func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
+			runDir := filepath.Join(jobDir, "run-1")
+			return TrialOutcome{
+				State:   "done",
+				RunPath: runDir,
+				Metrics: map[string]any{
+					"passed":                   24,
+					"total":                    24,
+					"decode_tokens_per_second": 30.0,
+					"output_tokens_per_second": 25.0,
+				},
+			}, nil
+		}),
+		ExportReport:   fakeExporter(t),
+		Probes:         okProbes(64),
+		SettleDuration: zeroDurationPtr(),
+		Version:        "0.0.56",
+	}
+	code, env, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+		PlanPath:           planPath,
+		OutDir:             outDir,
+		Version:            "0.0.56",
+		PublishReportsRoot: reportsRoot,
+		Deps:               &deps,
+	})
+	if err != nil || code != ExitComplete {
+		t.Fatalf("ExecuteMatrixRun code=%d err=%v", code, err)
+	}
+	wantPublished := filepath.Join(reportsRoot, "cli-studio-share-test", "studio.json")
+	if env.Details["published_studio_report"] != wantPublished {
+		t.Fatalf("published_studio_report = %v, want %q", env.Details["published_studio_report"], wantPublished)
+	}
+	if _, err := os.Stat(wantPublished); err != nil {
+		t.Fatalf("expected published studio.json at %q: %v", wantPublished, err)
+	}
+}

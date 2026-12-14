@@ -48,7 +48,17 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 3. **补齐目录元数据**：检查 `models/catalog.json` 新条目的 `intents`、`capabilities`、`platforms`、中英 `summary` 与估算内存；运行 `inferyard catalog verify --models-dir models/` 确认通过。
 4. **锁定本轮下载源**：记录最终选定的下载链接（自动/显式命中时取 `preferred_source.pinned_url`，跨组织补录时取候选镜像 `model resolve` 返回的 `pinned_url`）——有已核验 ModelScope 镜像时**一律走 ModelScope**，仅无镜像时走 HF。
 
-## Phase 1：节点备货与资产盘点（Lody 探索通道）
+## 执行通道与目录共享铁律
+
+1. **Agent 驱动的本机测评优先走 Studio MCP Server**：
+   - 本机执行下载、服务拉起、测评与报告生成时，优先使用已挂载的 **InferYard Studio MCP Server** 工具（如 `assets_list`、`download_start`、`service_start`、`benchmark_start`、`reports_list`、`report_create`）。
+   - **若当前会话未挂载 Studio MCP，必须先执行搜索**：检查环境变量 `INFERYARD_STUDIO_MCP_ENDPOINT` 与 OS 默认配置目录中的发现文件 `mcp-endpoint.json`（macOS `~/Library/Application Support/InferYard Studio/mcp-endpoint.json`、Linux `~/.config/InferYard Studio/mcp-endpoint.json`、Windows `%AppData%\InferYard Studio\mcp-endpoint.json`），以及本机是否运行 `inferyard-studio` / `inferyardd mcp`。找到后直接通过该本地 Streamable HTTP 端点（`POST /mcp` + `Authorization: Bearer <token>`）或 `inferyard-studio mcp` 桥接执行。
+   - 仅在跨机多端无头批测或本机 Studio 未运行 / 版本未包含所需修复时，才回退到 CLI `inferyard matrix run`。
+2. **CLI 与 Studio 共享同一套目录**：
+   - 无论通过 Studio MCP 还是回退 CLI，模型下载一律写入 Studio 工作区 `<workspace>/models/<artifact_id>`（默认 `~/.inferyard/models/`），受管引擎一律安装到 `<workspace>/engines/`（默认 `~/.inferyard/engines/`）。
+   - CLI `inferyard matrix run` 完成后会自动将 `<out>/report/studio.json` 镜像发布到 `<workspace>/reports/<run_id>/studio.json`（默认 `~/.inferyard/reports/`，可用 `--reports-root` 覆盖），确保模型、引擎和报告在 Studio 中直接可见。
+
+## Phase 1：节点备货与资产盘点（Studio MCP / Lody 探索通道）
 
 准备工作与正式批测严格拆分，不把升级、下载、排错混进正式批测会话：
 

@@ -3784,16 +3784,16 @@
           "platform": "darwin/arm64",
           "profiles": [
             {
-              "engine": "mlx-lm",
-              "estimated_mem_bytes": 21322315640,
+              "engine": "omlx",
+              "estimated_mem_bytes": 17390616576,
               "min_disk_bytes": 20478625065,
-              "min_ram_bytes": 21322315640,
+              "min_ram_bytes": 25769803776,
               "platforms": {
                 "Darwin": [
                   "metal"
                 ]
               },
-              "quality_rank": 50,
+              "quality_rank": 80,
               "recommended_context": 8192
             }
           ],
@@ -3806,16 +3806,16 @@
             }
           },
           "summary": {
-            "en": "mlx-community oQ4e-mtp mixed-precision MLX build (16.9 GB) with bundled DSpark MTP draft weights; pending benchmark verification.",
-            "zh-Hans": "mlx-community oQ4e-mtp 混合精度 MLX 版（16.9 GB，含 DSpark MTP 推测解码权重）；待批量测评验证。"
+            "en": "mlx-community oQ4e-mtp mixed-precision MLX build (16.9 GB) with DSpark MTP: 112/120 (thinking mode on, 8K context) at 60.0 tok/s decode and 16.2 GiB RSS on oMLX 0.8.5.",
+            "zh-Hans": "mlx-community oQ4e-mtp 混合精度 MLX 版（16.9 GB，含 DSpark MTP）：开启思考模式（8K 上下文）在 oMLX 0.8.5 上取得 112/120、60.0 tok/s 解码与 16.2 GiB 进程内存。"
           },
           "title": {
             "en": "Inkling-2-Mini-oQ4e-mtp (MLX)",
             "zh-Hans": "Inkling-2-Mini-oQ4e-mtp（MLX）"
           },
           "note": {
-            "en": "Requires Apple Silicon managed mlx-lm runtime with mlx-vlm (inkling2_loop) and DSpark MTP support.",
-            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 inkling2_loop 与 DSpark MTP）。"
+            "en": "Requires Apple Silicon oMLX 0.8.5+ runtime (supports inkling2_loop fused weights and DSpark MTP).",
+            "zh-Hans": "需 Apple Silicon oMLX 0.8.5+ 运行时（支持 inkling2_loop 融合权重与 DSpark MTP）。"
           }
         }
       ],
@@ -3839,8 +3839,8 @@
       "publisher": "Thinking Machines Lab",
       "status": "active",
       "summary": {
-        "en": "Thinking Machines Lab 26.4B-A3.4B Looped MoE multimodal model (24 physical / 48 logical layers, 1M context): 115/120 (95.8%, thinking mode on) on llama.cpp UD-Q4_K_XL at 21.3 tok/s decode and 25.5 GiB RSS.",
-        "zh-Hans": "Thinking Machines Lab 26.4B-A3.4B 循环 MoE 多模态模型（24 物理层 / 48 逻辑层，1M 上下文）：llama.cpp UD-Q4_K_XL 开启思考模式达 115/120（95.8%），解码速度 21.3 tok/s，进程内存 25.5 GiB。"
+        "en": "Thinking Machines Lab 26.4B-A3.4B Looped MoE multimodal model (24 physical / 48 logical layers, 1M context): 115/120 (95.8%) on llama.cpp UD-Q4_K_XL (21.3 tok/s, 25.5 GiB RSS) and 112/120 (93.3%) on oMLX oQ4e-mtp with DSpark MTP (60.0 tok/s, 16.2 GiB RSS).",
+        "zh-Hans": "Thinking Machines Lab 26.4B-A3.4B 循环 MoE 多模态模型（24 物理层 / 48 逻辑层，1M 上下文）：开启思考模式下，llama.cpp UD-Q4_K_XL 达 115/120（21.3 tok/s、25.5 GiB），oMLX oQ4e-mtp（含 DSpark MTP）达 112/120（60.0 tok/s、16.2 GiB）。"
       },
       "title": "Inkling-2-Mini",
       "license": "Apache-2.0"

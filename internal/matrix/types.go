@@ -164,13 +164,14 @@ type MatrixDeps struct {
 
 // ExecuteOptions configures ExecuteMatrixRun (the application-level `matrix run` entrypoint).
 type ExecuteOptions struct {
-	PlanPath      string
-	OutDir        string
-	Version       string
-	Stderr        io.Writer
-	HostLockPath  string
-	HostStatePath string
-	Deps          *MatrixDeps
+	PlanPath           string
+	OutDir             string
+	Version            string
+	Stderr             io.Writer
+	HostLockPath       string
+	HostStatePath      string
+	PublishReportsRoot string
+	Deps               *MatrixDeps
 }
 
 // CommandEnvelope mirrors InferYard's structured CLI CommandResult for `matrix run`.

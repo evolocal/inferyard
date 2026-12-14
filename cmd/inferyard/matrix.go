@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -33,6 +35,7 @@ func runMatrixRun(args []string) int {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	planFlag := fs.String("plan", "", "path to matrix_plan JSON file (required)")
 	outFlag := fs.String("out", "", "new directory, or the same one to resume (required)")
+	reportsRootFlag := fs.String("reports-root", "", "optional Studio shared reports root to mirror report/studio.json into")
 	jsonFlag := fs.Bool("json", false, "emit JSON result")
 	if code, ok := parseFlagSet(fs, cmd, args); !ok {
 		return code
@@ -59,15 +62,29 @@ func runMatrixRun(args []string) int {
 		return emitExecIOError(cmd)
 	}
 
+	publishReportsRoot := ""
+	if flagWasSet(fs, "reports-root") {
+		if trimmed := strings.TrimSpace(*reportsRootFlag); trimmed != "" {
+			resolvedReports, rErr := resolveExecPath(trimmed)
+			if rErr != nil {
+				return emitExecIOError(cmd)
+			}
+			publishReportsRoot = resolvedReports
+		}
+	} else if !isUnderTempDir(resolvedOut) {
+		publishReportsRoot = defaultStudioReportsRoot()
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	code, env, err := matrix.ExecuteMatrixRun(ctx, matrix.ExecuteOptions{
-		PlanPath: resolvedPlan,
-		OutDir:   resolvedOut,
-		Version:  ver,
-		Stderr:   os.Stderr,
+		PlanPath:           resolvedPlan,
+		OutDir:             resolvedOut,
+		Version:            ver,
+		Stderr:             os.Stderr,
+		PublishReportsRoot: publishReportsRoot,
 	})
 	if err != nil {
 		return handleExecutionError(cmd, err)
@@ -84,4 +101,41 @@ func runMatrixRun(args []string) int {
 		Limitations:  env.Limitations,
 		Details:      det,
 	})
+}
+
+func isUnderTempDir(p string) bool {
+	tmpDir := filepath.Clean(os.TempDir())
+	if resolved, err := filepath.EvalSymlinks(tmpDir); err == nil {
+		tmpDir = filepath.Clean(resolved)
+	}
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = filepath.Clean(resolved)
+	}
+	rel, err := filepath.Rel(tmpDir, clean)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func defaultStudioReportsRoot() string {
+	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		settingsPath := filepath.Join(cfgDir, "InferYard Studio", "settings.json")
+		if raw, rErr := os.ReadFile(settingsPath); rErr == nil {
+			var settings struct {
+				WorkspaceRoot string `json:"workspace_root"`
+				ReportsRoot   string `json:"reports_root"`
+			}
+			if json.Unmarshal(raw, &settings) == nil {
+				if r := strings.TrimSpace(settings.ReportsRoot); r != "" {
+					return canonicalPath(r)
+				}
+				if ws := strings.TrimSpace(settings.WorkspaceRoot); ws != "" {
+					return filepath.Join(canonicalPath(ws), "reports")
+				}
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		return filepath.Join(home, ".inferyard", "reports")
+	}
+	return ""
 }
