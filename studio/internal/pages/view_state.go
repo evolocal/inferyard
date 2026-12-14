@@ -369,8 +369,7 @@ type refreshRuntimeState struct {
 	busy               bool
 	busyAction         string
 	refreshing         bool
-	refreshFailure     string
-	refreshFailureCode string
+	refreshFailure     *core.ApiError
 	refreshMu          sync.Mutex
 	bgRefresh          bgRefreshCache
 	snapshotMu         sync.Mutex

@@ -237,7 +237,7 @@ func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap 
 			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Density.Section).
 				Transition(siblingPositionTransition(c))
 			loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
-			hasFailure := loading && (s.failure != nil || s.refreshFailure != "")
+			hasFailure := loading && (s.failure != nil || s.showsRefreshFailure())
 			showSkeleton := delayedVisible(c, pageBodyHost, "page-load", loading && !hasFailure)
 			pageBodyHost.Children(func() {
 				if loading || showSkeleton {

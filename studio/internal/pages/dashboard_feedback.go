@@ -63,21 +63,30 @@ func (s *viewState) feedback(c *ui.Context) {
 			})
 		})
 	})
-	collapseReveal(c, "feedback-refresh-failure", s.failure == nil && s.refreshFailure != "", t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{
-			Key: "feedback-refresh-failure-notice", Kind: stateDanger, Size: bannerCompact, Message: s.refreshFailure, NoTransition: true,
-			Actions: func() {
-				if s.refreshFailureCode == "workspace_artifact_unreadable" {
-					s.cleanWorkspaceArtifactsButton(c)
-				}
-				refreshIconButton(c, tr(c, "common.retry"), s.refreshing).OnClick(s.refreshAction)
-				outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
-					s.refreshFailure, s.refreshFailureCode = "", ""
-				})
-			},
+	collapseReveal(c, "feedback-refresh-failure", s.showsRefreshFailure(), t.Density.Tight, func() {
+		errorRecoveryBannerInReveal(c, s.refreshFailure, func() {
+			if refreshFailureCanCleanWorkspace(s.refreshFailure) {
+				s.cleanWorkspaceArtifactsButton(c)
+			}
+			refreshIconButton(c, tr(c, "common.retry"), s.refreshing).OnClick(s.refreshAction)
+			outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
+				s.refreshFailure = nil
+			})
 		})
 	})
 	s.environmentStrip(c)
+}
+
+func (s *viewState) showsRefreshFailure() bool {
+	return s.failure == nil &&
+		s.refreshFailure != nil &&
+		!s.remoteView() &&
+		canonicalPageID(s.selected) == "benchmarks" &&
+		s.detailID == ""
+}
+
+func refreshFailureCanCleanWorkspace(e *core.ApiError) bool {
+	return e != nil && (e.Code == "workspace_artifact_unreadable" || e.Code == "cli_blocked")
 }
 
 func (s *viewState) engineFailureKey() string {
@@ -228,13 +237,10 @@ func (s *viewState) ensureManualProcesses() {
 }
 
 func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
-	s.refreshFailure, s.refreshFailureCode = "", ""
 	if e == nil {
 		e = v.failure
 	}
-	if e != nil {
-		s.refreshFailure, s.refreshFailureCode = human(e.Code), e.Code
-	}
+	s.refreshFailure = e
 	if s.initDir == "" {
 		s.initDir = emptyText(s.ready.Workspace.Path)
 	}

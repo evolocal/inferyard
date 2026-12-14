@@ -308,7 +308,7 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 func (s *viewState) clearCleanedWorkspaceState() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
-	s.failure, s.failurePage, s.refreshFailure, s.refreshFailureCode = nil, "", "", ""
+	s.failure, s.failurePage, s.refreshFailure = nil, "", nil
 	s.cleanArtifactsSeq.Add(1)
 	s.bumpSettingsEpoch()
 	s.progress, s.candidate, s.bindingStale = nil, "", false
