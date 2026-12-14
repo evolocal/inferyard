@@ -146,7 +146,7 @@ func (s *viewState) renderSidebarQueuePopover(c *ui.Context, rt core.NodeRuntime
 			heading(c, queueTitle, 3).Grow(1).MinWidth(0)
 			smBadge(c, label, stateActive, badgeSoft).MinWidth(sidebarQueueBadgeMinWidth(c, label))
 		})
-		verticalFadeScroll(c, "sidebar-queue-list", 320, queueTitle, func() {
+		verticalFadeScrollBleed(c, "sidebar-queue-list", 320, queueTitle, t.Card.Padding, func() {
 			queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
 			qItems := beginStaggerList(c, queueList, 0)
 			queueList.Children(func() {

@@ -70,7 +70,7 @@ type hardwarePopoverSpec struct {
 func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePopoverSpec) {
 	t := tokens(c)
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(spec.snapshot.object("hardware")), spec.summary)
-	verticalFadeScroll(c, "library-hw-popover-scroll", 420, tr(c, "library.hw.title"), func() {
+	verticalFadeScrollBleed(c, "library-hw-popover-scroll", 420, tr(c, "library.hw.title"), t.Card.Padding, func() {
 		ui.Column(c.Key("library-hw-popover")).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
 			hRow(c, t.Density.Row, func() {
 				renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))

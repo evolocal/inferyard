@@ -338,7 +338,8 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
 		})
 		applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).Height(logH).MinHeight(logH), materialSunken).Children(func() {
-			ui.Column(c).Padding(t.Density.Stack).Children(func() {
+			logPad := max(t.Density.Stack, scrollbarGutter)
+			ui.Column(c).Padding(t.Density.Stack, logPad, logPad, t.Density.Stack).Children(func() {
 				ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 			})
 		})

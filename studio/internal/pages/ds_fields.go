@@ -37,9 +37,15 @@ func studioTextBox(c *ui.Context, value *string, opts ...components.TextBoxOptio
 		o = opts[0]
 	}
 	el := components.TextBox(c, value, o).Radius(t.Radius.Control)
-	if !o.Multiline && o.LeadingIcon == nil && o.LeadingText == "" {
+	if o.Multiline {
+		if o.LeadingIcon == nil && o.LeadingText == "" {
+			el.Padding(c.Theme().Space(1.5), max(t.Density.Stack, scrollbarGutter), c.Theme().Space(1.5), c.Theme().Space(2.5))
+		}
+		return el
+	}
+	if o.LeadingIcon == nil && o.LeadingText == "" {
 		el.Padding(c.Theme().Space(1.75), t.Density.Stack).MinHeight(t.Control.MD)
-	} else if !o.Multiline {
+	} else {
 		el.MinHeight(t.Control.MD)
 	}
 	return el

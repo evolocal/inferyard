@@ -14,6 +14,9 @@ type pageTableViewportSpec struct {
 	least      float32
 	winW, winH float32
 	effectiveW float32
+	contentW   float32
+	padR       float32
+	padB       float32
 	scrollBoth bool
 	canLeft    bool
 	canRight   bool
@@ -64,10 +67,19 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 	least := pageTableLeastWidth(c, s, normCols)
 	winW, winH := c.Size()
 	effectiveW := resolvePageTableEffectiveWidth(c, s, host, winW)
-	scrollBoth := effectiveW > 0 && effectiveW < least
+	var padR float32
+	if s.scroll.MaxY > 0.5 {
+		padR = scrollbarGutter
+	}
+	contentW := max(float32(0), effectiveW-padR)
+	scrollBoth := contentW > 0 && contentW < least
+	var padB float32
+	if scrollBoth || s.scroll.MaxX > 0.5 {
+		padB = scrollbarGutter
+	}
 	fadeFrac := float32(0.06)
-	if effectiveW > 0 {
-		fadeFrac = min(0.12, max(0.03, 24/effectiveW))
+	if contentW > 0 {
+		fadeFrac = min(0.12, max(0.03, 24/contentW))
 	}
 	return pageTableViewportSpec{
 		normCols:   normCols,
@@ -75,6 +87,9 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 		winW:       winW,
 		winH:       winH,
 		effectiveW: effectiveW,
+		contentW:   contentW,
+		padR:       padR,
+		padB:       padB,
 		scrollBoth: scrollBoth,
 		canLeft:    scrollBoth && s.scroll.X > 1,
 		canRight:   scrollBoth && s.scroll.MaxX > 1 && s.scroll.X < s.scroll.MaxX-1,
@@ -84,8 +99,8 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 
 func syncPageTableViewportBounds(c *ui.Context, s *pageTableState, viewport ui.Element, spec pageTableViewportSpec) {
 	if w := viewport.LayoutBounds().W; w > 0 {
-		prevNeedsH := s.lastViewportW > 0 && s.lastViewportW < spec.least
-		nextNeedsH := w < spec.least
+		prevNeedsH := s.lastViewportW > 0 && max(float32(0), s.lastViewportW-spec.padR) < spec.least
+		nextNeedsH := max(float32(0), w-spec.padR) < spec.least
 		s.lastViewportW = w
 		s.lastWinW, s.lastWinH = spec.winW, spec.winH
 		s.zeroWidthProbed = false
@@ -108,8 +123,8 @@ func renderPageTableContent(c *ui.Context, s *pageTableState, label string, spec
 			rows[i] = renderPageTableRow(c, s, i, cell)
 		}
 	}).Shrink(0).Label(label)
-	if spec.scrollBoth && spec.effectiveW > 0 {
-		tbl.Width(max(spec.effectiveW, spec.least))
+	if spec.scrollBoth && spec.contentW > 0 {
+		tbl.Width(max(spec.contentW, spec.least))
 	}
 	if i := selectedRow(s, count); i >= 0 {
 		rows[i].Bind(&s.focus)
@@ -147,16 +162,16 @@ func renderPageTableRow(c *ui.Context, s *pageTableState, i int, cell func(int, 
 }
 
 func renderPageTableScrollButtons(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec) {
-	step := max(float32(120), spec.effectiveW*0.6)
+	step := max(float32(120), spec.contentW*0.6)
 	if spec.canLeft {
-		renderPageTableScrollButton(c, s, "tbl-left-"+label, true, max(0, s.scroll.X-step))
+		renderPageTableScrollButton(c, s, "tbl-left-"+label, true, 0, max(0, s.scroll.X-step))
 	}
 	if spec.canRight {
-		renderPageTableScrollButton(c, s, "tbl-right-"+label, false, min(s.scroll.MaxX, s.scroll.X+step))
+		renderPageTableScrollButton(c, s, "tbl-right-"+label, false, spec.padR, min(s.scroll.MaxX, s.scroll.X+step))
 	}
 }
 
-func renderPageTableScrollButton(c *ui.Context, s *pageTableState, key string, left bool, targetX float32) {
+func renderPageTableScrollButton(c *ui.Context, s *pageTableState, key string, left bool, rightInset, targetX float32) {
 	t := tokens(c)
 	ariaKey := "common.scroll_right"
 	if left {
@@ -167,7 +182,7 @@ func renderPageTableScrollButton(c *ui.Context, s *pageTableState, key string, l
 	if left {
 		btn.Left(0)
 	} else {
-		btn.Right(0)
+		btn.Right(rightInset)
 	}
 	btn.Children(func() { drawQuietChevron(c, left, t.Color.FgSecondary) })
 	if btn.Clicked() {

@@ -91,6 +91,9 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 	var viewport ui.Element
 	host.Children(func() {
 		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
+		if spec.padR > 0 || spec.padB > 0 {
+			viewport.Padding(0, spec.padR, spec.padB, 0)
+		}
 		if g, ok := horizontalFadeMask(spec.canLeft, spec.canRight, spec.fadeFrac); ok {
 			viewport.MaskLinearGradient(g)
 		}

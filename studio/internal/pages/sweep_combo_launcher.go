@@ -272,7 +272,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 				if matched == 0 {
 					studioSelectNoMatch(c, search.query, len(spec.items))
 				}
-			}).Padding(t.Density.Row)
+			}).Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Row)
 		})
 	})
 }

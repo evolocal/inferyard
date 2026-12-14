@@ -403,7 +403,8 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 	collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
 		componentFoldKeyed(c, "svg-source-"+runID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
 			applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260), materialSunken).Children(func() {
-				ui.Column(c).Padding(t.Density.Stack).Children(func() {
+				srcPad := max(t.Density.Stack, scrollbarGutter)
+				ui.Column(c).Padding(t.Density.Stack, srcPad, srcPad, t.Density.Stack).Children(func() {
 					ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 				})
 			})

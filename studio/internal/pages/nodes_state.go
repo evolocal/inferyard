@@ -361,7 +361,7 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 			title := tr(c, "nodes.tunnels.title")
 			vStack(c, tokens(c).Density.Row, func() {
 				heading(c, title, 3)
-				verticalFadeScroll(c, "sidebar-tunnels", 320, title, func() {
+				verticalFadeScrollBleed(c, "sidebar-tunnels", 320, title, tokens(c).Card.Padding, func() {
 					vStack(c, tokens(c).Density.Row, func() {
 						for _, tunnel := range tunnels {
 							s.tunnelRow(c, tunnel)

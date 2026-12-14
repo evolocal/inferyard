@@ -257,7 +257,7 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 			cardDivider(c)
 		}
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(180).Children(func() {
-			ui.Box(c).FillWidth().Padding(t.Density.Row+2, t.Density.Stack).Children(func() {
+			ui.Box(c).FillWidth().Padding(t.Density.Row+2, max(t.Density.Stack, scrollbarGutter), t.Density.Row+2, t.Density.Stack).Children(func() {
 				ui.Text(c, body).
 					Font("monospace").
 					FontSize(c.Theme().Rem(0.86)).

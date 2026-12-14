@@ -3,12 +3,15 @@ package pages
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
+
+const scrollbarGutter = design.ScrollbarGutter
 
 func fontScaleFactor(c *ui.Context) float32       { return design.FontScaleFactor(c) }
 func estimatedContentWidth(c *ui.Context) float32 { return design.EstimatedContentWidth(c) }
@@ -210,12 +213,32 @@ func horizontalFadeStrip(c *ui.Context, key string, opts fadeStripOptions, build
 }
 
 // verticalFadeScroll wraps a vertical scroll list/menu with dynamic top/bottom edge fades
-// that appear ONLY while more items sit past that edge.
+// that appear ONLY while more items sit past that edge, reserving a clean right gutter
+// whenever vertical scrolling is active so the scrollbar never covers items or trailing icons.
 func verticalFadeScroll(c *ui.Context, key string, maxH float32, label string, build func()) ui.Element {
-	host := ui.Box(c.Key("vfade-host-" + key)).FillWidth().MinWidth(0)
+	return verticalFadeScrollBleed(c, key, maxH, label, 0, build)
+}
+
+// verticalFadeScrollBleed expands a vertical fade scroll container into its parent's right
+// padding (when bleed >= scrollbarGutter) while keeping content aligned via matching inner
+// right padding, so the scrollbar glides in the parent's margin gutter.
+func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label string, bleed float32, build func()) ui.Element {
+	host := ui.Box(c.Key("vfade-host-" + key)).MinWidth(0)
+	bleeding := bleed >= scrollbarGutter
+	if bleeding {
+		host.AlignSelf(ui.Stretch).Margin(0, -bleed, 0, 0)
+	} else {
+		host.FillWidth()
+	}
 	st := ui.Local(host, "vscroll", func() ui.ScrollState { return ui.ScrollState{} })
+	probed := ui.Local(host, "vfade-probed", func() bool { return false })
+	if !*probed {
+		*probed = true
+		c.After(time.Millisecond)
+	}
 	canTop := st.Y > 1
 	canBottom := st.MaxY > 1 && st.Y < st.MaxY-1
+	overflows := st.MaxY > 0.5
 	hostH := host.LayoutBounds().H
 	if hostH <= 0 {
 		hostH = maxH
@@ -227,6 +250,11 @@ func verticalFadeScroll(c *ui.Context, key string, maxH float32, label string, b
 	host.Children(func() {
 		sv := components.ScrollView(c.Key("vfade-sv-"+key), components.ScrollViewOptions{}).
 			FillWidth().MinWidth(0).TrackScroll(st)
+		if bleeding {
+			sv.Padding(0, bleed, 0, 0)
+		} else if overflows {
+			sv.Padding(0, scrollbarGutter, 0, 0)
+		}
 		if label != "" {
 			sv.Label(label)
 		}

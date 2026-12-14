@@ -411,7 +411,7 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 				OnClick(func() { s.copyUsageText(c, cmdLine) })
 		})
 		ui.Scroll(c.Key("service-params-cmd-scroll")).FillWidth().MinWidth(0).MinHeight(64).MaxHeight(104).
-			Transition(sizeHeightTransition(c)).Children(func() {
+			Padding(0, scrollbarGutter, 0, 0).Transition(sizeHeightTransition(c)).Children(func() {
 			ui.Column(c).FillWidth().MinWidth(0).Children(func() {
 				ui.Text(c, cmdLine).Font("monospace").FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})

@@ -426,7 +426,7 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 				for i := range count {
 					rowFn(i)
 				}
-			}).Padding(t.Density.Tight, t.Density.Row)
+			}).Padding(t.Density.Tight, max(t.Density.Stack, scrollbarGutter), t.Density.Tight, t.Density.Row)
 		})
 	})
 }
