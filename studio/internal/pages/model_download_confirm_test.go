@@ -293,6 +293,7 @@ func TestModelDownloadConfirmLocalMLXVLMRepairAndSatisfied(t *testing.T) {
 	case <-time.After(4 * time.Second):
 		t.Fatal("timed out waiting for RepairMLXVLM ExecUpgrade")
 	}
+	waitCoreDownloadDone(t, svc, "engine_update")
 	waitCoreDownloadDone(t, svc, "model")
 	mu.Lock()
 	gotRepairArgs := slices.Clone(repairArgs)

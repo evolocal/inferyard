@@ -67,6 +67,7 @@ func (s *Service) finalizeVenvEngineUpgrade(entry registryEntry, info EngineUpda
 }
 
 func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, entry registryEntry, info EngineUpdateInfo, venvPython, pkg string) {
+	defer s.postSetupWG.Done()
 	defer d.cancel()
 	out, execErr := s.executeVenvUpgrade(ctx, venvPython, venvUpgradeTargetSpecs(info, pkg)...)
 	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled

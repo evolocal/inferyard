@@ -2,12 +2,14 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"inferyard/internal/engines"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -75,5 +77,88 @@ func TestVerifyEnginesSurfacesSanitizedErrorDetailInEligibility(t *testing.T) {
 	el := s.EngineChecks().Engines[engine]
 	if el.Reason != "engine_version_query_failed" || !strings.Contains(el.Detail, "libggml-metal.dylib") || strings.Contains(el.Detail, "sk-secret99999") || strings.Contains(el.Detail, "\n") {
 		t.Fatalf("unexpected eligibility detail: %+v", el)
+	}
+}
+
+func TestShutdownWaitsForVenvRepairAndEngineChecks(t *testing.T) {
+	dir := t.TempDir()
+	mlxRoot := filepath.Join(dir, "engines", "mlx-lm-0.32.2")
+	pyPath := filepath.Join(mlxRoot, "venv", "bin", "python")
+	mustWriteFile(t, pyPath, []byte("#!/bin/sh\n"), 0o755)
+	siteDir := filepath.Join(mlxRoot, "venv", "lib", "python3.12", "site-packages")
+	mustWriteFile(t, filepath.Join(siteDir, "mlx_lm-0.32.2.dist-info", "METADATA"), []byte("Name: mlx-lm\nVersion: 0.32.2\n"), 0o644)
+	instPath := filepath.Join(mlxRoot, "installation.json")
+	mustWriteFile(t, instPath, []byte(`{"schema_version":3,"definition":"local-engine-installation.v1","family":"mlx-lm","executable":"`+filepath.ToSlash(pyPath)+`","working_directory":"`+filepath.ToSlash(mlxRoot)+`"}`), 0o644)
+	rawSettings, err := json.Marshal(UserSettings{WorkspaceRoot: &dir})
+	must(t, err)
+	settingsPath := filepath.Join(dir, "settings.json")
+	mustWriteFile(t, settingsPath, rawSettings, 0o600)
+
+	checkStarted := make(chan struct{})
+	releaseCheck := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseCheck) }) }
+	t.Cleanup(release)
+	var checkFinished atomic.Bool
+	var checkCalled atomic.Bool
+	t.Cleanup(SetTestCheckEngine(func(_ context.Context, _ engines.CheckOptions) (*engines.CheckExecution, error) {
+		if checkCalled.CompareAndSwap(false, true) {
+			close(checkStarted)
+		}
+		<-releaseCheck
+		checkFinished.Store(true)
+		return &engines.CheckExecution{
+			ExitCode: 0, Status: "checked", Completeness: "complete",
+			Details: map[string]any{"eligible": true, "family": "mlx-lm", "verification_scope": "installation_runtime_closure_only"},
+		}, nil
+	}))
+
+	s, err := New(t.Context(), Options{
+		SettingsPath: settingsPath,
+		EngineUpdate: EngineUpdateOptions{
+			Platform: "darwin/arm64",
+			ExecUpgrade: func(_ context.Context, _ string, _ ...string) (CommandOutput, error) {
+				return CommandOutput{ExitCode: 0}, nil
+			},
+		},
+	})
+	must(t, err)
+
+	reg := s.Registry()
+	if len(reg.Engines) != 1 || reg.Engines[0].Family != "mlx-lm" {
+		t.Fatalf("expected 1 local mlx-lm engine, got %+v", reg.Engines)
+	}
+	if _, apiErr := s.RepairMLXVLM(reg.Engines[0].Name); apiErr != nil {
+		t.Fatalf("RepairMLXVLM failed: %+v", apiErr)
+	}
+	select {
+	case <-checkStarted:
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for post-repair VerifyEngines check to start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- s.Shutdown(context.Background())
+	}()
+
+	select {
+	case err := <-shutdownDone:
+		release()
+		t.Fatalf("Shutdown returned early (%v) while in-flight engine check was still running (finished=%v)", err, checkFinished.Load())
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			t.Fatalf("Shutdown failed: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("timed out waiting for Shutdown after releasing engine check")
+	}
+	if !checkFinished.Load() {
+		t.Fatal("Shutdown returned before in-flight engine check finished")
 	}
 }
