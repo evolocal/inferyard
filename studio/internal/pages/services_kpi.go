@@ -290,4 +290,5 @@ func (s *viewState) serviceDrawersAndDialogs(c *ui.Context) {
 	s.quitServiceDialog(c)
 	s.extConnCheckDialog(c)
 	s.processCloseDialog(c)
+	s.magpieConnectDialog(c)
 }

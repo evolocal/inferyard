@@ -63,6 +63,9 @@ type servicesViewState struct {
 	probeServiceConnFunc        func(context.Context, string) core.ExternalConnProbe
 	probeEndpointConnFunc       func(context.Context, string) core.ExternalConnProbe
 	stopEngineAPI               func() (core.EngineState, *core.ApiError)
+	magpie                      magpieConnectState
+	detectMagpieFn              func(context.Context) core.MagpieStatus
+	openExternalFn              func(string) error
 	probingReuse                bool
 	stoppingForHandoff          bool
 	probeReuseSeq               uint64

@@ -34,6 +34,7 @@ const (
 //go:embed locales/notifications/*.json
 //go:embed locales/reports/*.json
 //go:embed locales/services/*.json
+//go:embed locales/services_magpie/*.json
 //go:embed locales/services_recent/*.json
 //go:embed locales/settings/*.json
 //go:embed locales/share_card/*.json

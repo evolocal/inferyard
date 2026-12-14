@@ -77,6 +77,7 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 				})
 			})
 			s.usageConnectivitySection(c)
+			s.usageMagpieSection(c)
 		}, nil)
 	})
 }
