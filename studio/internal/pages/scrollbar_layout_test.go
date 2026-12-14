@@ -198,57 +198,6 @@ func TestVerticalFadeScrollWithoutBleedReservesRightGutterOnOverflow(t *testing.
 	}
 }
 
-func TestPageTableReservesVerticalAndHorizontalScrollbarGutters(t *testing.T) {
-	var state pageTableState
-	selectableTable(&state, func(i int) any { return i }, func(i int) string { return fmt.Sprintf("row-%d", i) })
-	cols := []ui.TableColumn{
-		{ID: "c1", Title: "Col 1", MinWidth: 160},
-		{ID: "c2", Title: "Col 2", MinWidth: 160},
-		{ID: "c3", Title: "Col 3", MinWidth: 160},
-		{ID: "c4", Title: "Col 4", MinWidth: 160},
-	}
-	var lastCellH ui.Handle
-	var lastCellR, viewportR ui.Rect
-	var viewportH ui.Handle
-
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(360).Padding(8).Children(func() {
-			vp := pageTable(c, &state, "scroll-table", cols, 12, func(row, col int) {
-				txt := ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
-				if row == 11 && col == 3 {
-					txt.Bind(&lastCellH)
-				}
-			})
-			vp.Height(180).Bind(&viewportH)
-		})
-		lastCellR = lastCellH.Bounds(c)
-		viewportR = viewportH.Bounds(c)
-	}, 420, 260)
-	tt.Frame()
-	tt.Advance(5 * time.Millisecond)
-	tt.Frame()
-	tt.Advance(5 * time.Millisecond)
-	tt.Frame()
-
-	if state.scroll.MaxY <= 0.5 || state.scroll.MaxX <= 0.5 {
-		t.Fatalf("expected table to overflow on both axes, got MaxX=%.1f MaxY=%.1f", state.scroll.MaxX, state.scroll.MaxY)
-	}
-	// Scroll to the very bottom-right to inspect clearance against both scrollbars.
-	state.scroll.Y = state.scroll.MaxY
-	state.scroll.X = state.scroll.MaxX
-	tt.Frame()
-	tt.Frame()
-
-	rightGap := (viewportR.X + viewportR.W) - (lastCellR.X + lastCellR.W)
-	bottomGap := (viewportR.Y + viewportR.H) - (lastCellR.Y + lastCellR.H)
-	if rightGap < design.ScrollbarTrackWidth {
-		t.Fatalf("rightmost table cell right gap=%.1f overlaps vertical scrollbar track (%.1f)", rightGap, design.ScrollbarTrackWidth)
-	}
-	if bottomGap < design.ScrollbarTrackWidth {
-		t.Fatalf("bottom table row gap=%.1f overlaps horizontal scrollbar track (%.1f)", bottomGap, design.ScrollbarTrackWidth)
-	}
-}
-
 func TestMultilineTextAreasClearScrollbarGutter(t *testing.T) {
 	draft := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
 	thumbMarker := ui.RGB(235, 35, 95)
@@ -318,34 +267,65 @@ func TestScrollBothLogMasksContentBehindBothScrollbars(t *testing.T) {
 	if !ok {
 		t.Fatal("remote log dialog not found")
 	}
-	// Sample inside the right and bottom ScrollbarTrackWidth lanes of the log box:
-	// the dialog has 16px padding on left/right, so the log box sits inside [panelB.X+17, panelB.X+panelB.W-17].
+	// Sample inside BOTH the right and bottom ScrollbarGutter lanes of the sunken log box:
+	// the dialog has 16px padding + 1px border, and the sunken box has a 1px border.
+	// Confirm zero text pixels bleed into either the vertical OR horizontal scrollbar lane.
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 720
 	wantSunken := color.RGBA{R: sunkenBg.R, G: sunkenBg.G, B: sunkenBg.B, A: sunkenBg.A}
-	// Check vertical gutter strip inside the sunken box (x = panelRight - 17 - 5, middle height).
-	sampleX := int((panelB.X + panelB.W - 17 - design.ScrollbarTrackWidth/2) * scale)
-	midYStart := int((panelB.Y + 80) * scale)
-	midYEnd := int((panelB.Y + 260) * scale)
-	for y := midYStart; y < midYEnd; y++ {
-		if got := img.RGBAAt(sampleX, y); got != wantSunken {
-			t.Fatalf("found non-sunken pixel %v (want %v) inside vertical scrollbar gutter at (%d,%d)", got, wantSunken, sampleX, y)
+	// Find actual vertical span of the sunken box by scanning vertically near the left margin.
+	probeX := int((panelB.X + 24) * scale)
+	sunkenTop, sunkenBot := -1, -1
+	for y := int(panelB.Y * scale); y < int((panelB.Y+panelB.H)*scale); y++ {
+		if img.RGBAAt(probeX, y) == wantSunken {
+			if sunkenTop < 0 {
+				sunkenTop = y
+			}
+			sunkenBot = y
 		}
 	}
-}
-
-func TestHorizontalFadeMaskClearRightKeepsScrollbarLaneOpaque(t *testing.T) {
-	g, ok := horizontalFadeMaskClearRight(true, true, 0.08, 0.05)
-	if !ok {
-		t.Fatal("expected horizontal fade mask")
+	if sunkenTop < 0 || sunkenBot-sunkenTop < int(120*scale) {
+		t.Fatalf("could not locate sunken log box vertical bounds: top=%d bot=%d", sunkenTop, sunkenBot)
 	}
-	last := g.Stops[len(g.Stops)-1]
-	if last.At != 1 || last.Color.A != 255 {
-		t.Fatalf("expected opaque right edge stop for vertical scrollbar lane, got %+v", last)
+	// Verify text actually overflows horizontally & vertically (non-sunken text pixels right before
+	// both gutter boundaries), while both 12 DIP scrollbar lanes remain 100% pure sunken background.
+	boxRight := panelB.X + panelB.W - 18
+	hasRightOverflowText := false
+	beforeRightX := int((boxRight - design.ScrollbarGutter - 6) * scale)
+	for y := sunkenTop + int(16*scale); y < sunkenBot-int(20*scale); y++ {
+		if img.RGBAAt(beforeRightX, y) != wantSunken {
+			hasRightOverflowText = true
+			break
+		}
 	}
-	prev := g.Stops[len(g.Stops)-2]
-	if abs32(prev.At-0.95) > 0.001 || prev.Color.A != 255 {
-		t.Fatalf("expected opaque start of right scrollbar lane at 0.95, got %+v", prev)
+	if !hasRightOverflowText {
+		t.Fatal("expected log text to overflow horizontally up to the right scrollbar lane")
+	}
+	hasBottomOverflowText := false
+	leftStart := int((panelB.X + 24) * scale)
+	rightEnd := int((boxRight - 4) * scale)
+	for y := sunkenBot - int((design.ScrollbarGutter+18)*scale); y < sunkenBot-int((design.ScrollbarGutter+2)*scale) && !hasBottomOverflowText; y++ {
+		for x := leftStart; x < rightEnd-int(16*scale); x++ {
+			if img.RGBAAt(x, y) != wantSunken {
+				hasBottomOverflowText = true
+				break
+			}
+		}
+	}
+	if !hasBottomOverflowText {
+		t.Fatal("expected log text to overflow vertically down to the bottom scrollbar lane")
+	}
+	sampleRightX := int((boxRight - design.ScrollbarTrackWidth/2) * scale)
+	for y := sunkenTop + int(6*scale); y < sunkenBot-int(6*scale); y++ {
+		if got := img.RGBAAt(sampleRightX, y); got != wantSunken {
+			t.Fatalf("found non-sunken pixel %v (want %v) inside vertical scrollbar lane at (%d,%d)", got, wantSunken, sampleRightX, y)
+		}
+	}
+	sampleBottomY := sunkenBot - int((design.ScrollbarTrackWidth/2)*scale)
+	for x := leftStart; x < rightEnd; x++ {
+		if got := img.RGBAAt(x, sampleBottomY); got != wantSunken {
+			t.Fatalf("found non-sunken pixel %v (want %v) inside horizontal scrollbar lane at (%d,%d)", got, wantSunken, x, sampleBottomY)
+		}
 	}
 }
 

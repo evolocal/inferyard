@@ -337,20 +337,12 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 			titleEl := heading(c, s.nodes.logTitle, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
 		})
-		logHost := ui.Box(c.Key("remote-log-scroll-host")).FillWidth().Grow(1).Height(logH).MinHeight(logH)
-		logScroll := ui.Local(logHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-		logProbed := ui.Local(logHost, "probed", func() bool { return false })
-		if !*logProbed {
-			*logProbed = true
-			c.After(time.Millisecond)
-		}
-		logHost.Children(func() {
-			applyMaterial(c, ui.ScrollBoth(c.Key("remote-log-scroll")).Fill().TrackScroll(logScroll), materialSunken).Children(func() {
-				logPad := max(t.Density.Stack, scrollbarGutter)
-				ui.Column(c).Padding(t.Density.Stack, logPad, logPad, t.Density.Stack).Children(func() {
+		applyMaterial(c, ui.Box(c.Key("remote-log-scroll-frame")).FillWidth().Grow(1).Height(logH).MinHeight(logH).Clip(), materialSunken).Children(func() {
+			ui.ScrollBoth(c.Key("remote-log-scroll")).Fill().
+				BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
+				ui.Column(c).Padding(t.Density.Stack, 2, 2, t.Density.Stack).Children(func() {
 					ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 				})
-				renderScrollGutterMasks(c, t.Color.Sunken, logScroll.MaxY > 0.5, logScroll.MaxX > 0.5)
 			})
 		})
 		cardDivider(c)

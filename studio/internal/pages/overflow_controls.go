@@ -13,10 +13,6 @@ import (
 
 const scrollbarGutter = design.ScrollbarGutter
 
-func renderScrollGutterMasks(c *ui.Context, bg ui.Color, right, bottom bool) {
-	design.RenderScrollGutterMasks(c, bg, right, bottom)
-}
-
 func fontScaleFactor(c *ui.Context) float32       { return design.FontScaleFactor(c) }
 func estimatedContentWidth(c *ui.Context) float32 { return design.EstimatedContentWidth(c) }
 func setContentWidthHint(c *ui.Context, width float32) {

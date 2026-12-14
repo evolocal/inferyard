@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -403,20 +402,12 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 	t := tokens(c)
 	collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
 		componentFoldKeyed(c, "svg-source-"+runID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
-			svgHost := ui.Box(c.Key("svg-src-host-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0)
-			svgScroll := ui.Local(svgHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-			svgProbed := ui.Local(svgHost, "probed", func() bool { return false })
-			if !*svgProbed {
-				*svgProbed = true
-				c.After(time.Millisecond)
-			}
-			svgHost.Children(func() {
-				applyMaterial(c, components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260).TrackScroll(svgScroll), materialSunken).Children(func() {
-					srcPad := max(t.Density.Stack, scrollbarGutter)
-					ui.Column(c).Padding(t.Density.Stack, srcPad, srcPad, t.Density.Stack).Children(func() {
+			applyMaterial(c, ui.Box(c.Key("svg-src-frame-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0).Clip(), materialSunken).Children(func() {
+				components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260).
+					BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
+					ui.Column(c).Padding(t.Density.Stack, 2, 2, t.Density.Stack).Children(func() {
 						ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 					})
-					renderScrollGutterMasks(c, t.Color.Sunken, svgScroll.MaxY > 0.5, svgScroll.MaxX > 0.5)
 				})
 			})
 		})
