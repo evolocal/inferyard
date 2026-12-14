@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import macos_sign  # noqa: E402
@@ -101,13 +103,17 @@ class MacOSSignTests(unittest.TestCase):
                     )
                 return _ok()
 
-            out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
+            with mock.patch("macos_sign.os.chmod", wraps=os.chmod) as chmod_mock:
+                out = macos_sign.setup_signing_env(_full_env(), Path(td), runner=fake_runner)
             self.assertEqual(out["enabled"], "true")
             self.assertEqual(out["identity"], SAMPLE_SHA1)
             state_dir = Path(out["state_dir"])
             p8_path = Path(out["p8_path"])
             self.assertTrue(p8_path.is_file())
-            self.assertEqual(stat.S_IMODE(p8_path.stat().st_mode), 0o600)
+            chmod_mock.assert_any_call(state_dir, 0o700)
+            chmod_mock.assert_any_call(p8_path, 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(p8_path.stat().st_mode), 0o600)
             self.assertFalse((state_dir / "cert.p12").exists())
 
             g2_imports = [c for c in commands if c[:2] == ["security", "import"] and str(g2_cer) in c]
