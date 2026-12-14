@@ -251,9 +251,17 @@ func (s *viewState) settleChatAutoFollow(c *ui.Context, activeStreaming, changed
 	s.chat.followSettleUntil = time.Time{}
 }
 
+func (s *viewState) chatActiveSessionAnimating(sess *core.ChatSession) bool {
+	if sess == nil || len(sess.Messages) == 0 {
+		return false
+	}
+	last := sess.Messages[len(sess.Messages)-1]
+	return s.streams.IsActive("chat-body-"+last.ID) || s.streams.IsActive("chat-think-"+last.ID)
+}
+
 func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
 	s.resetChatFollowOnSessionSwitch()
-	activeStreaming := s.chatActiveSessionStreaming()
+	activeStreaming := s.chatActiveSessionStreaming() || s.chatActiveSessionAnimating(sess)
 	maxYChanged := s.updateChatAutoFollowOnScroll(activeStreaming)
 	statusChanged := s.pollChatStreamStatusChange(sess)
 	if !s.chat.autoFollow {
@@ -303,10 +311,12 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 
 		awayFromBottom := !s.chat.autoFollow && s.chat.scroll.MaxY > 72 && (s.chat.scroll.MaxY-s.chat.scroll.Y) > 72
 		if awayFromBottom {
+			jumpLabel := tr(c, "chat.action.scroll_bottom")
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).Size(32, 32).AlignItems(ui.Center).Justify(ui.Center).
+				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).MinHeight(30).Padding(0, 12, 0, 10).
+					AlignItems(ui.Center).Justify(ui.Center).
 					Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-					Label(tr(c, "chat.action.scroll_bottom"))
+					Label(jumpLabel)
 				applyShadow(btn, t.Elevation.XS)
 				if btn.Hovered() {
 					btn.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
@@ -315,9 +325,11 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 					s.chatScrollToBottom()
 				}
 				btn.Children(func() {
-					components.Icon(c, remixicon.ChevronDown).Size(15, 15).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						components.Icon(c, remixicon.ChevronDown).Size(14, 14).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+						ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
+					})
 				})
-				studioTooltip(c, btn, tr(c, "chat.action.scroll_bottom"))
 			})
 		}
 	})

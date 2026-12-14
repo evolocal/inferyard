@@ -39,6 +39,8 @@ type chatStore struct {
 	streamCancel       context.CancelFunc
 	seq                uint64
 	lastEmit           time.Time
+	flushTimer         *time.Timer
+	pendingEmit        bool
 	loaded             bool
 }
 
@@ -54,10 +56,19 @@ func newChatStore(s *Service, settingsPath string) *chatStore {
 	}
 }
 
+func (c *chatStore) stopFlushTimerLocked() {
+	if c.flushTimer != nil {
+		c.flushTimer.Stop()
+		c.flushTimer = nil
+	}
+	c.pendingEmit = false
+}
+
 func (c *chatStore) stopActiveStreamLocked() (context.CancelFunc, uint64, bool) {
 	if c.streamingMessageID == "" {
 		return nil, 0, false
 	}
+	c.stopFlushTimerLocked()
 	cancel := c.streamCancel
 	c.streamCancel = nil
 	c.streamSeq++
@@ -265,6 +276,7 @@ func (s *Service) DeleteChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
 		s.chat.streamSeq++
@@ -295,6 +307,7 @@ func (s *Service) ClearChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
 		s.chat.streamSeq++

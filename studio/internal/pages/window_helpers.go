@@ -219,6 +219,7 @@ func (s *viewState) contentView(c *ui.Context) {
 	})
 	s.renderContentOverlays(c, page)
 	applyRecede(c, root)
+	s.streams.FlushFrame(c)
 }
 
 func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap viewSwap) {
