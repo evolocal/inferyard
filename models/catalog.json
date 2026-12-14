@@ -818,10 +818,13 @@
               "engine": "llama-cpp",
               "estimated_mem_bytes": 34874310656,
               "min_disk_bytes": 36507222016,
-              "min_ram_bytes": 40802189312,
+              "min_ram_bytes": 36507222016,
               "platforms": {
                 "Darwin": [
                   "metal"
+                ],
+                "Linux": [
+                  "cpu"
                 ]
               },
               "quality_rank": 91,
@@ -847,8 +850,8 @@
             }
           },
           "summary": {
-            "en": "Unsloth Dynamic 3-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 118/120 (thinking mode on, 32K context) at 55.5 tok/s decode and 32.5 GiB RSS on 64 GiB Apple Silicon.",
-            "zh-Hans": "Unsloth 动态 3 位 XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式（32K 上下文）在 64 GiB Apple Silicon 上取得 118/120、55.5 tok/s 解码与 32.5 GiB 内存。"
+            "en": "Unsloth Dynamic 3-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 118/120 (55.5 tok/s, 32.5 GiB) on 64 GiB Apple Silicon and 117/120 (5.8 tok/s, 29.8 GiB) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "Unsloth 动态 3 位 XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 64 GiB Apple Silicon 取得 118/120（55.5 tok/s，32.5 GiB），在 39 GiB Linux 纯 CPU 取得 117/120（5.8 tok/s，29.8 GiB）。"
           },
           "title": {
             "en": "Qwen4-35B-A3B-UD-Q3_K_XL (GGUF)",
@@ -869,10 +872,13 @@
               "engine": "llama-cpp",
               "estimated_mem_bytes": 30473453568,
               "min_disk_bytes": 40802189312,
-              "min_ram_bytes": 38654705664,
+              "min_ram_bytes": 32212254720,
               "platforms": {
                 "Darwin": [
                   "metal"
+                ],
+                "Linux": [
+                  "cpu"
                 ]
               },
               "quality_rank": 89,
@@ -898,8 +904,8 @@
             }
           },
           "summary": {
-            "en": "ISTA-DASLab GSQ-RCO Q2_K_XL Qwen4-35B-A3B MoE GGUF (paired with shared ngram Q8_0 shard 2): 116/120 (thinking mode on, 32K context) at 64.1 tok/s decode and 28.4 GiB RSS on 64 GiB Apple Silicon.",
-            "zh-Hans": "ISTA-DASLab 原厂 GSQ-RCO Q2_K_XL Qwen4-35B-A3B MoE GGUF（配对共享 ngram Q8_0 第二分片）：开启思考模式（32K 上下文）在 64 GiB Apple Silicon 上取得 116/120、64.1 tok/s 解码与 28.4 GiB 内存。"
+            "en": "ISTA-DASLab GSQ-RCO Q2_K_XL Qwen4-35B-A3B MoE GGUF (paired with shared ngram Q8_0 shard 2): 117/120 (6.4 tok/s, 22.7 GiB, valid pelican SVG) on 39 GiB Linux CPU and 116/120 (64.1 tok/s, 28.4 GiB) on 64 GiB Apple Silicon.",
+            "zh-Hans": "ISTA-DASLab 原厂 GSQ-RCO Q2_K_XL Qwen4-35B-A3B MoE GGUF（配对共享 ngram Q8_0 第二分片）：开启思考模式在 39 GiB Linux 纯 CPU 取得 117/120（6.4 tok/s，22.7 GiB），在 64 GiB Apple Silicon 取得 116/120（64.1 tok/s，28.4 GiB）。"
           },
           "title": {
             "en": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL (GGUF)",
@@ -1045,6 +1051,210 @@
           "title": {
             "en": "Qwen4-35B-A3B-oQ6e-mtp (MLX)",
             "zh-Hans": "Qwen4-35B-A3B-oQ6e-mtp（MLX）"
+          }
+        },
+        {
+          "download_bytes": 28735000000,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-ud-iq3xxs",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 28586893312,
+              "min_disk_bytes": 34359738368,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 88,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "platforms": {
+                "Linux": [
+                  "cpu"
+                ]
+              }
+            }
+          ],
+          "publisher": "Unsloth",
+          "quantization": "UD-IQ3_XXS",
+          "sources": {
+            "hf": {
+              "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+            },
+            "modelscope": {
+              "path": "UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "62aed25b4c758efef4eebcfdb49754d5abe5516d"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Dynamic IQ3_XXS 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 115/120 (5.89 tok/s decode, 26.6 GiB RSS) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "Unsloth 动态 IQ3_XXS 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 39 GiB Linux 纯 CPU 取得 115/120、5.89 tok/s 解码与 26.6 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-UD-IQ3_XXS (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-UD-IQ3_XXS（GGUF）"
+          },
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          }
+        },
+        {
+          "download_bytes": 27681000000,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-ud-q2kxl",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 27102019584,
+              "min_disk_bytes": 32212254720,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 93,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "platforms": {
+                "Linux": [
+                  "cpu"
+                ]
+              }
+            }
+          ],
+          "publisher": "Unsloth",
+          "quantization": "UD-Q2_K_XL",
+          "sources": {
+            "hf": {
+              "path": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad"
+            },
+            "modelscope": {
+              "path": "UD-Q2_K_XL/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "4ce9a4d3da7e56c3ebb577d707db47f9830db3f8"
+            }
+          },
+          "summary": {
+            "en": "Unsloth Dynamic 2-bit XL 2-shard Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 119/120 (5.98 tok/s decode, 25.2 GiB RSS, valid pelican SVG) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "Unsloth 动态 2 位 XL 双分片 Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像）：开启思考模式在 39 GiB Linux 纯 CPU 取得 119/120、5.98 tok/s 解码与 25.2 GiB 内存，且生成有效鹈鹕 SVG。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-UD-Q2_K_XL (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-UD-Q2_K_XL（GGUF）"
+          },
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          }
+        },
+        {
+          "download_bytes": 13386391840,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-gsq-rco-iq2s",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 23202611200,
+              "min_disk_bytes": 38654705664,
+              "min_ram_bytes": 32212254720,
+              "quality_rank": 86,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "platforms": {
+                "Linux": [
+                  "cpu"
+                ]
+              }
+            }
+          ],
+          "publisher": "ISTA-DASLab",
+          "quantization": "GSQ-RCO-IQ2_S",
+          "sources": {
+            "hf": {
+              "path": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+              "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed"
+            },
+            "modelscope": {
+              "path": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
+              "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+              "revision": "c78b263ef2adee37f34631c82c7f52c3ad13e930"
+            }
+          },
+          "summary": {
+            "en": "ISTA-DASLab GSQ-RCO IQ2_S Qwen4-35B-A3B MoE GGUF (paired with shared ngram Q8_0 shard 2): 113/120 (6.34 tok/s decode, 21.6 GiB RSS) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "ISTA-DASLab 原厂 GSQ-RCO IQ2_S Qwen4-35B-A3B MoE GGUF（配对共享 ngram Q8_0 第二分片）：开启思考模式在 39 GiB Linux 纯 CPU 取得 113/120、6.34 tok/s 解码与最低 21.6 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S（GGUF）"
+          },
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
+            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+          }
+        },
+        {
+          "download_bytes": 29715747104,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-bartowski-q3km",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 28849418240,
+              "min_disk_bytes": 34359738368,
+              "min_ram_bytes": 34359738368,
+              "quality_rank": 89,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "platforms": {
+                "Linux": [
+                  "cpu"
+                ]
+              }
+            }
+          ],
+          "publisher": "bartowski",
+          "quantization": "Q3_K_M",
+          "sources": {
+            "hf": {
+              "path": "Qwen4-35B-A3B-Q3_K_M.gguf",
+              "repo": "bartowski/Qwen4-35B-A3B-GGUF",
+              "revision": "beca70cfdea28322e3ed11e224848936fb0ccfc6"
+            },
+            "modelscope": {
+              "path": "Qwen4-35B-A3B-Q3_K_M.gguf",
+              "repo": "bartowski/Qwen4-35B-A3B-GGUF",
+              "revision": "8eeb8d439564a7a6e98e238d0e70c1a29e5bfe70"
+            }
+          },
+          "summary": {
+            "en": "bartowski single-file imatrix Q3_K_M Qwen4-35B-A3B MoE GGUF with ModelScope mirror: 116/120 (6.37 tok/s decode, 26.9 GiB RSS) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "bartowski 单文件 imatrix Q3_K_M Qwen4-35B-A3B MoE GGUF（含 ModelScope 镜像，免分片）：开启思考模式在 39 GiB Linux 纯 CPU 取得 116/120、6.37 tok/s 解码与 26.9 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-Q3_K_M (bartowski GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Q3_K_M（bartowski 单文件 GGUF）"
+          },
+          "note": {
+            "en": "Single-file GGUF requiring official llama.cpp b12969+ with -fa on.",
+            "zh-Hans": "单文件 GGUF，无需手动拼分片；需官方 llama.cpp b12969+（推荐 -fa on）。"
           }
         }
       ],
@@ -3693,6 +3903,10 @@
           "download_bytes": 17629760736,
           "format": "gguf",
           "id": "model-inkling-2-mini-ud-q4kxl",
+          "note": {
+            "en": "Requires llama.cpp b12612+ with Inkling-2 looped MoE support (recommended -fa on).",
+            "zh-Hans": "需 llama.cpp b12612+（支持 Inkling-2 循环 MoE 架构，推荐开启 -fa on）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -3701,15 +3915,16 @@
               "min_disk_bytes": 21347966670,
               "min_ram_bytes": 34359738368,
               "quality_rank": 82,
-              "recommended_context": 8192,
               "recommended_args": [
                 "-fa",
                 "on"
-              ]
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "unsloth",
           "quantization": "UD-Q4_K_XL",
+          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
           "sources": {
             "hf": {
               "path": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
@@ -3729,17 +3944,16 @@
           "title": {
             "en": "Inkling-2-Mini-UD-Q4_K_XL (GGUF)",
             "zh-Hans": "Inkling-2-Mini-UD-Q4_K_XL（GGUF）"
-          },
-          "note": {
-            "en": "Requires llama.cpp b12612+ with Inkling-2 looped MoE support (recommended -fa on).",
-            "zh-Hans": "需 llama.cpp b12612+（支持 Inkling-2 循环 MoE 架构，推荐开启 -fa on）。"
-          },
-          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+          }
         },
         {
           "download_bytes": 17712325024,
           "format": "directory",
           "id": "model-inkling-2-mini-mlx-optiq-4bit",
+          "note": {
+            "en": "Requires Apple Silicon managed mlx-lm runtime with mlx-vlm (inkling2_loop) support.",
+            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 inkling2_loop）。"
+          },
           "platform": "darwin/arm64",
           "profiles": [
             {
@@ -3771,16 +3985,16 @@
           "title": {
             "en": "Inkling-2-Mini-OptiQ-4bit (MLX)",
             "zh-Hans": "Inkling-2-Mini-OptiQ-4bit（MLX）"
-          },
-          "note": {
-            "en": "Requires Apple Silicon managed mlx-lm runtime with mlx-vlm (inkling2_loop) support.",
-            "zh-Hans": "需 Apple Silicon 托管 mlx-lm 运行环境内置 mlx-vlm（支持 inkling2_loop）。"
           }
         },
         {
           "download_bytes": 16873811514,
           "format": "directory",
           "id": "model-inkling-2-mini-mlx-oq4e-mtp",
+          "note": {
+            "en": "Requires Apple Silicon oMLX 0.8.5+ runtime (supports inkling2_loop fused weights and DSpark MTP).",
+            "zh-Hans": "需 Apple Silicon oMLX 0.8.5+ 运行时（支持 inkling2_loop 融合权重与 DSpark MTP）。"
+          },
           "platform": "darwin/arm64",
           "profiles": [
             {
@@ -3812,10 +4026,6 @@
           "title": {
             "en": "Inkling-2-Mini-oQ4e-mtp (MLX)",
             "zh-Hans": "Inkling-2-Mini-oQ4e-mtp（MLX）"
-          },
-          "note": {
-            "en": "Requires Apple Silicon oMLX 0.8.5+ runtime (supports inkling2_loop fused weights and DSpark MTP).",
-            "zh-Hans": "需 Apple Silicon oMLX 0.8.5+ 运行时（支持 inkling2_loop 融合权重与 DSpark MTP）。"
           }
         }
       ],
@@ -3834,6 +4044,7 @@
         "quality",
         "long_context"
       ],
+      "license": "Apache-2.0",
       "max_context": 1048576,
       "params": "26.4B-A3.4B",
       "publisher": "Thinking Machines Lab",
@@ -3842,8 +4053,82 @@
         "en": "Thinking Machines Lab 26.4B-A3.4B Looped MoE multimodal model (24 physical / 48 logical layers, 1M context): 115/120 (95.8%) on llama.cpp UD-Q4_K_XL (21.3 tok/s, 25.5 GiB RSS) and 112/120 (93.3%) on oMLX oQ4e-mtp with DSpark MTP (60.0 tok/s, 16.2 GiB RSS).",
         "zh-Hans": "Thinking Machines Lab 26.4B-A3.4B 循环 MoE 多模态模型（24 物理层 / 48 逻辑层，1M 上下文）：开启思考模式下，llama.cpp UD-Q4_K_XL 达 115/120（21.3 tok/s、25.5 GiB），oMLX oQ4e-mtp（含 DSpark MTP）达 112/120（60.0 tok/s、16.2 GiB）。"
       },
-      "title": "Inkling-2-Mini",
-      "license": "Apache-2.0"
+      "title": "Inkling-2-Mini"
+    },
+    {
+      "architecture": "Qwen4-MoE",
+      "artifacts": [
+        {
+          "download_bytes": 27346078944,
+          "format": "gguf",
+          "id": "model-qwen4-27b-a3b-heretic-reap-iq4xs",
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 25216397312,
+              "min_disk_bytes": 32212254720,
+              "min_ram_bytes": 32212254720,
+              "quality_rank": 87,
+              "recommended_context": 8192,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "platforms": {
+                "Linux": [
+                  "cpu"
+                ]
+              }
+            }
+          ],
+          "publisher": "Yanauto",
+          "quantization": "IQ4_XS",
+          "sources": {
+            "hf": {
+              "path": "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS.gguf",
+              "repo": "yanauto/Qwen4-27B-A3B-Heretic-REAP-GGUF",
+              "revision": "3fa999904fb0989ccf8a5b50c4b73eae36bd0050"
+            }
+          },
+          "summary": {
+            "en": "Single-file IQ4_XS GGUF of REAP-pruned Qwen4-27B-A3B-Heretic: 114/120 (5.98 tok/s decode, 23.5 GiB RSS) on 39 GiB Linux CPU (thinking mode on).",
+            "zh-Hans": "REAP 剪枝版 Qwen4-27B-A3B-Heretic 单文件 IQ4_XS GGUF：开启思考模式在 39 GiB Linux 纯 CPU 取得 114/120、5.98 tok/s 解码与 23.5 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS (GGUF)",
+            "zh-Hans": "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS（GGUF）"
+          },
+          "note": {
+            "en": "Single-file GGUF (HuggingFace only) requiring official llama.cpp b12969+ with -fa on.",
+            "zh-Hans": "单文件 GGUF（仅 HuggingFace 源），需官方 llama.cpp b12969+（推荐 -fa on）。"
+          }
+        }
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "multilingual",
+        "long_context"
+      ],
+      "featured_rank": 50,
+      "id": "qwen4-27b-a3b-heretic-reap",
+      "intents": [
+        "balanced",
+        "coding",
+        "quality",
+        "long_context"
+      ],
+      "max_context": 1048576,
+      "params": "27B (3B active, REAP pruned)",
+      "publisher": "Yanauto",
+      "status": "active",
+      "summary": {
+        "en": "REAP expert-pruned 27B-A3B derivative of Qwen4-35B-A3B (Heretic, single-file IQ4_XS): 114/120 at 5.98 tok/s and 23.5 GiB RSS on 39 GiB Linux CPU (thinking mode on).",
+        "zh-Hans": "基于 Qwen4-35B-A3B 的 REAP 专家剪枝 27B-A3B 衍生版（Heretic 单文件 IQ4_XS）：开启思考模式在 39 GiB Linux 纯 CPU 取得 114/120、5.98 tok/s 与 23.5 GiB 内存。"
+      },
+      "title": "Qwen4-27B-A3B-Heretic-REAP"
     }
   ],
   "schema_version": 1
