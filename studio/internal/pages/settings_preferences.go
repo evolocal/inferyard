@@ -450,7 +450,6 @@ type settingsViewState struct {
 	sidebarEnvOpen                        bool
 	updateDialogOpen                      bool
 	updateRPCBusy                         bool
-	updateReadyPromptDismissedVersion     string
 	updateCheckFn                         func(context.Context) (core.UpdateState, error)
 	updateStartFn                         func()
 	updateCancelFn                        func() core.UpdateState

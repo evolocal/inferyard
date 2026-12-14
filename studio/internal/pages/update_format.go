@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -33,11 +32,6 @@ func updateBadgePresentationFor(locale string, st core.UpdateState) (label strin
 		return l10n.T(locale, "update.badge.downloading"), stateActive, remixicon.Download, true
 	case core.UpdateVerifying:
 		return l10n.T(locale, "update.badge.verifying"), stateActive, remixicon.RefreshCw, true
-	case core.UpdateReadyToApply:
-		if ver == "" {
-			return l10n.T(locale, "update.badge.ready"), stateSuccess, remixicon.Download, false
-		}
-		return l10n.Tf(locale, "update.badge.ready_version", "version", ver), stateSuccess, remixicon.Download, false
 	case core.UpdateApplying:
 		return l10n.T(locale, "update.badge.applying"), stateActive, remixicon.RefreshCw, true
 	case core.UpdateError:
@@ -69,7 +63,7 @@ func updateSettingsStatusFor(locale string, st core.UpdateState) (string, stateK
 		if st.Release != nil {
 			return l10n.Tf(locale, "update.status.ready_version", "version", st.Release.Version), stateSuccess
 		}
-		return l10n.T(locale, "update.badge.ready"), stateSuccess
+		return l10n.T(locale, "update.status.ready"), stateSuccess
 	case core.UpdateApplying:
 		return l10n.T(locale, "update.status.applying"), stateActive
 	case core.UpdateError:
@@ -132,74 +126,27 @@ func formatReleasePublishedDate(raw string) string {
 	return ""
 }
 
-func (s *viewState) updateReadyPrompt(c *ui.Context) {
-	st, ver := s.currentUpdateState(), ""
+func updateRestartTooltipFor(locale string, st core.UpdateState) string {
 	if st.Release != nil {
-		ver = strings.TrimPrefix(st.Release.Version, "v")
-	}
-	if st.State != core.UpdateReadyToApply || st.Release == nil || s.updateDialogOpen ||
-		ver == "" || s.updateReadyPromptDismissedVersion == ver {
-		ui.Overlay(c, func() {
-			ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough()
-		})
-		return
-	}
-	t := tokens(c)
-	promptPad := t.Density.Section
-	promptBtnRadius := concentricRadius(t.Radius.Modal, promptPad)
-	ui.Overlay(c, func() {
-		ui.Box(c.Key("update-ready-prompt-overlay")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
-			AlignItems(ui.End).Justify(ui.End).Padding(promptPad).Children(func() {
-			card := applyShadow(
-				ui.Column(c.Key("update-ready-prompt")).Lang(uiLang(c)).
-					Width(340).MaxWidthPercent(90).Padding(promptPad).Gap(t.Density.Stack).
-					Radius(t.Radius.Modal).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
-				t.Elevation.LG,
-			)
-			card.TransformOrigin(1, 1).Transition(exitTransition(c, motionToast, ui.Motion{Y: 8, Scale: .96, Opacity: 0}))
-			edgeEntrance(c, card, 1)
-			if card.OverlayShortcut(0, ui.KeyEscape) {
-				s.dismissUpdateReadyPrompt(st)
-			}
-			card.Children(func() {
-				balancedText(c, tr(c, "update.badge.available")).Bold().FontSize(t.Type.CardTitle).TextColor(t.Color.FgPrimary)
-				prettyText(c, trf(c, "update.prompt.ready_body", "version", ver)).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-				if releaseURL := updateReleaseURL(st.Release); releaseURL != "" {
-					notesLabel := tr(c, "update.prompt.view_changelog")
-					notesBtn := components.Button(c, "", components.ButtonGhost).
-						Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).
-						Radius(promptBtnRadius).AlignSelf(ui.Start).Cursor(ui.CursorPointer).Label(notesLabel)
-					notesBtn.Children(func() {
-						hCenter(c, t.Density.Hairline, func() {
-							ui.Text(c, notesLabel).FontSize(t.Type.Body).TextColor(t.Color.Info.Fg).Underline().UnderlineOffset(2).SingleLine()
-							components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.Info.Fg).Role(ui.RoleNone)
-						})
-					})
-					notesBtn.OnClick(func() { s.openUpdateURL(c, releaseURL) })
-				}
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, 0, 0, 0).Children(func() {
-					ghostButton(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
-					primaryButton(c, tr(c, "update.action.update_and_restart")).
-						Disabled(s.updateRPCBusy).OnClick(func() {
-						if s.effectiveUpdateWorkloads().Any() {
-							s.updateDialogOpen = true
-						} else {
-							s.triggerUpdateApply(false)
-						}
-					})
-				})
-			})
-		})
-	})
-}
-
-func (s *viewState) dismissUpdateReadyPrompt(st core.UpdateState) {
-	if st.Release != nil {
-		if ver := strings.TrimPrefix(st.Release.Version, "v"); ver != "" {
-			s.updateReadyPromptDismissedVersion = ver
+		if ver := strings.TrimPrefix(strings.TrimSpace(st.Release.Version), "v"); ver != "" {
+			return l10n.Tf(locale, "update.tooltip.restart_to_update_version", "version", ver)
 		}
 	}
-	s.updateDialogOpen = false
+	return l10n.T(locale, "update.tooltip.restart_to_update")
+}
+
+func (s *viewState) activateReadyUpdateRestart() {
+	if s.updateRPCBusy {
+		return
+	}
+	if s.service != nil {
+		s.updateState.Workloads = s.service.ActiveUpdateWorkloads()
+	}
+	if s.effectiveUpdateWorkloads().Any() {
+		s.updateDialogOpen = true
+		return
+	}
+	s.triggerUpdateApply(false)
 }
 
 var openUpdatePathFunc = core.OpenPathInOS
@@ -214,7 +161,6 @@ func (s *viewState) triggerUpdateCheck() {
 	if s.updateRPCBusy {
 		return
 	}
-	s.updateReadyPromptDismissedVersion = ""
 	checkFn := s.updateCheckFn
 	if checkFn == nil && s.service != nil {
 		checkFn = s.service.CheckForUpdate
@@ -234,7 +180,6 @@ func (s *viewState) triggerUpdateCheck() {
 }
 
 func (s *viewState) triggerUpdateStart() {
-	s.updateReadyPromptDismissedVersion = ""
 	startFn := s.updateStartFn
 	if startFn == nil && s.service != nil {
 		startFn = s.service.StartOneClickUpdate

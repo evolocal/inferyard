@@ -53,69 +53,6 @@ func (s *viewState) effectiveUpdateWorkloads() core.UpdateActiveWorkloads {
 	return w
 }
 
-func (s *viewState) updateHeaderBadge(c *ui.Context) {
-	s.updateHeaderBadgeCompact(c, false)
-}
-
-func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact bool) {
-	st := s.currentUpdateState()
-	label, kind, icon, animated := updateBadgePresentationFor(contextLocale(c), st)
-	if label == "" {
-		return
-	}
-	t, color, iconSlot := tokens(c), stateColor(c, kind), c.Theme().Space(4)
-	if compact {
-		sz := headerControlSize(c)
-		b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
-			Size(sz, sz).Padding(0).Radius(max(t.Radius.SM, t.Radius.Control-1)).
-			AlignItems(ui.Center).Justify(ui.Center).
-			Transition(collapseTransition(c)).Label(label)
-		b.Children(func() {
-			if animated {
-				if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
-					dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
-				}
-			} else {
-				components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
-			}
-		})
-		studioTooltip(c, b, label)
-		b.OnClick(func() { s.updateDialogOpen = true })
-		return
-	}
-	var maxLabelW float32
-	for _, sample := range []string{
-		label,
-		tr(c, "update.badge.downloading"),
-		trf(c, "update.badge.downloading_pct", "pct", 100),
-		tr(c, "update.badge.verifying"),
-		tr(c, "update.badge.applying"),
-		tr(c, "update.badge.ready"),
-		trf(c, "update.badge.ready_version", "version", "0.0.00"),
-	} {
-		maxLabelW = max(maxLabelW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
-	}
-	b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
-		Height(headerControlSize(c)).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(max(t.Radius.SM, t.Radius.Control-1)).
-		MinWidth(maxLabelW + iconSlot + t.Density.Tight + t.Density.Row*2).
-		Transition(collapseTransition(c)).Label(label)
-	b.Children(func() {
-		hCenter(c, t.Density.Tight, func() {
-			ui.Box(c).Size(iconSlot, iconSlot).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if animated {
-					if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
-						dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
-					}
-				} else {
-					components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
-				}
-			})
-			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TextColor(color)
-		})
-	})
-	b.OnClick(func() { s.updateDialogOpen = true })
-}
-
 func (s *viewState) updateSettingCLIStatus(c *ui.Context) (string, stateKind, bool) {
 	if ver := strings.TrimPrefix(strings.TrimSpace(emptyText(s.ready.CLI.Version)), "v"); ver != "" {
 		outdated := s.ready.CLI.Status == "outdated"
@@ -253,7 +190,7 @@ func (s *viewState) renderUpdateDialogFooter(c *ui.Context, st core.UpdateState,
 		})
 	case core.UpdateReadyToApply:
 		ui.Box(c.Key("update-footer-dismiss")).Shrink(0).Children(func() {
-			button(c, tr(c, "update.action.later")).OnClick(func() { s.dismissUpdateReadyPrompt(st) })
+			button(c, tr(c, "update.action.later")).OnClick(func() { s.updateDialogOpen = false })
 		})
 	}
 	ui.Box(c).Grow(1).MinHeight(t.Control.MD)
@@ -338,6 +275,11 @@ func renderUpdateDialogStateBody(c *ui.Context, st core.UpdateState) {
 	case core.UpdateVerifying:
 		progressBar(c, -1, tr(c, "update.progress.verifying"))
 		secondaryCaption(c, tr(c, "update.dialog.verifying_msg"))
+	case core.UpdateReadyToApply:
+		progressBar(c, 1, tr(c, "update.progress.downloading"))
+		if statusText, statusKind := updateSettingsStatusFor(contextLocale(c), st); statusText != "" {
+			ui.Text(c, statusText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, statusKind))
+		}
 	case core.UpdateApplying:
 		progressBar(c, -1, tr(c, "update.progress.applying"))
 		secondaryCaption(c, tr(c, "update.status.applying"))

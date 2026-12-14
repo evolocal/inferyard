@@ -39,6 +39,9 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 	if syncDownloads {
 		s.downloads = s.service.Downloads()
 	}
+	if syncRuns || syncDownloads {
+		s.updateState.Workloads = s.service.ActiveUpdateWorkloads()
+	}
 	if syncChecks {
 		s.checks = s.service.EngineChecks()
 	}
