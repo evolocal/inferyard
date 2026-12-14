@@ -10,11 +10,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
 const (
 	benchmarkInterferenceMaxShown    = 4
 	deviceDetailInterferenceMaxShown = 5
+	sidebarInterferenceMaxShown      = 3
 	autoDeviceRefreshMinInterval     = 20 * time.Second
 )
 
@@ -32,6 +35,19 @@ type interferenceProcessReport struct {
 	Processes    []interferenceProcessItem
 	TotalMatched int
 	Truncated    bool
+}
+
+func (item interferenceProcessItem) isHighImpact() bool {
+	return slices.Contains(item.Reasons, "ai_runtime") || slices.Contains(item.Reasons, "gpu_memory")
+}
+
+func (report interferenceProcessReport) hasHighImpact() bool {
+	for _, item := range report.Processes {
+		if item.isHighImpact() {
+			return true
+		}
+	}
+	return false
 }
 
 func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) interferenceProcessReport {
@@ -174,59 +190,47 @@ func formatInterferenceBytesCompact(bytes int64) string {
 	return fmt.Sprintf("%.0f MiB", float64(bytes)/float64(mib))
 }
 
-func formatInterferenceItemDetail(c *ui.Context, item interferenceProcessItem) string {
+func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (compact string, tooltip string) {
 	hasAI := slices.Contains(item.Reasons, "ai_runtime")
 	hasGPU := slices.Contains(item.Reasons, "gpu_memory")
 	hasMem := slices.Contains(item.Reasons, "high_memory")
 	hasCPU := slices.Contains(item.Reasons, "high_cpu")
 
-	var parts []string
+	var shortParts, fullParts []string
 	if hasAI {
-		parts = append(parts, tr(c, "device.interference.reason.ai_runtime"))
+		lbl := tr(c, "device.interference.reason.ai_runtime")
+		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	if item.GPUMemoryBytes > 0 {
-		parts = append(parts, trf(c, "device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes)))
+		vram := trf(c, "device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes))
+		shortParts, fullParts = append(shortParts, vram), append(fullParts, vram)
 	} else if hasGPU {
-		parts = append(parts, tr(c, "device.interference.reason.gpu_memory"))
+		lbl := tr(c, "device.interference.reason.gpu_memory")
+		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
-	if item.RSSBytes > 0 && (hasMem || (!hasAI && !hasGPU && !hasCPU) || (hasAI && item.RSSBytes >= 512<<20)) {
-		parts = append(parts, trf(c, "device.interference.metric.memory", "size", formatInterferenceBytesCompact(item.RSSBytes)))
+	if item.RSSBytes > 0 && (hasMem || (!hasAI && !hasGPU && !hasCPU) || (hasAI && item.GPUMemoryBytes == 0 && item.RSSBytes >= 512<<20)) {
+		sz := formatInterferenceBytesCompact(item.RSSBytes)
+		shortParts = append(shortParts, sz)
+		fullParts = append(fullParts, trf(c, "device.interference.metric.memory", "size", sz))
 	} else if hasMem {
-		parts = append(parts, tr(c, "device.interference.reason.high_memory"))
+		lbl := tr(c, "device.interference.reason.high_memory")
+		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	if item.CPUPercent >= 1 && (hasCPU || item.CPUPercent >= 5) {
-		parts = append(parts, trf(c, "device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent)))))
+		cpu := trf(c, "device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent))))
+		shortParts, fullParts = append(shortParts, cpu), append(fullParts, cpu)
 	} else if hasCPU {
-		parts = append(parts, tr(c, "device.interference.reason.high_cpu"))
+		lbl := tr(c, "device.interference.reason.high_cpu")
+		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
-	return strings.Join(parts, " · ")
-}
-
-func formatInterferenceSummary(c *ui.Context, report interferenceProcessReport, maxShown int) string {
-	if len(report.Processes) == 0 {
-		return ""
+	compact = strings.Join(shortParts, " · ")
+	fullDetail := strings.Join(fullParts, " · ")
+	if fullDetail != "" {
+		tooltip = item.Name + " · " + fullDetail
+	} else {
+		tooltip = item.Name
 	}
-	if maxShown <= 0 {
-		maxShown = benchmarkInterferenceMaxShown
-	}
-	limit := min(len(report.Processes), maxShown)
-	sep := tr(c, "device.interference.list_sep")
-	formatted := make([]string, 0, limit)
-	for _, item := range report.Processes[:limit] {
-		detail := formatInterferenceItemDetail(c, item)
-		if detail != "" {
-			formatted = append(formatted, trf(c, "device.interference.item", "name", item.Name, "detail", detail))
-		} else {
-			formatted = append(formatted, item.Name)
-		}
-	}
-	joined := strings.Join(formatted, sep)
-	total := max(report.TotalMatched, len(report.Processes))
-	if report.Truncated || total > limit {
-		more := trf(c, "device.interference.more", "count", strconv.Itoa(total))
-		return trf(c, "device.interference.summary_truncated", "items", joined, "more", more)
-	}
-	return trf(c, "device.interference.summary", "items", joined)
+	return compact, tooltip
 }
 
 func (s *viewState) reusableStandalonePIDForBenchmark() int {
@@ -253,6 +257,29 @@ func (s *viewState) maybeRefreshBenchmarkDeviceSnapshot() {
 	_ = s.service.RefreshDevice()
 }
 
+func renderInterferenceProcessChip(c *ui.Context, item interferenceProcessItem, warnScale stateColorScale) {
+	t := tokens(c)
+	metric, tip := formatInterferenceChipMetric(c, item)
+	highImpact := item.isHighImpact()
+	chipBg := pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
+	chipBorder := pick(highImpact, warnScale.Border, t.Color.BorderSubtle)
+	metricColor := pick(highImpact, warnScale.Fg, t.Color.FgSecondary)
+
+	chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).
+		Gap(t.Density.Tight).Padding(2, t.Density.Row).Radius(t.Radius.SM).
+		Background(chipBg).Border(1, chipBorder).Label(tip)
+	chip.Children(func() {
+		ui.Text(c, item.Name).FontSize(c.Theme().Rem(.88)).FontWeight(500).
+			TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		if metric != "" {
+			ui.Text(c, "·").FontSize(c.Theme().Rem(.84)).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+			ui.Text(c, metric).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").
+				TextColor(metricColor).Shrink(0).SingleLine()
+		}
+	})
+	studioTooltip(c, chip, tip)
+}
+
 func (s *viewState) renderProcessInterferenceNotice(
 	c *ui.Context,
 	key string,
@@ -265,26 +292,55 @@ func (s *viewState) renderProcessInterferenceNotice(
 	t := tokens(c)
 	report := extractProcessInterference(snapshot, excludePIDs...)
 	visible := show && len(report.Processes) > 0
-	summary := ""
-	if visible {
-		summary = formatInterferenceSummary(c, report, maxShown)
+	if maxShown <= 0 {
+		maxShown = benchmarkInterferenceMaxShown
 	}
-	var actions func()
-	if showRecheck && !s.remoteView() && s.service != nil {
-		actions = func() {
-			refreshIconButton(c, tr(c, "device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).
-				Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
-		}
-	}
+	compactHeader := maxShown <= sidebarInterferenceMaxShown
+	warnScale := stateScale(c, stateWarning)
+	elevated := report.hasHighImpact()
+
 	collapseReveal(c, key, visible, t.Density.Tight, func() {
-		noticeBanner(c, noticeBannerOptions{
-			Key:          key + "-notice",
-			Kind:         stateWarning,
-			Size:         bannerCompact,
-			Title:        tr(c, "device.interference.title"),
-			Message:      summary,
-			Actions:      actions,
-			NoTransition: true,
+		row := ui.Row(c.Key(key+"-card")).FillWidth().MinWidth(0).AlignItems(ui.Center).
+			Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
+		switch {
+		case c.Preferences().HighContrast:
+			borderColor := pick(elevated, warnScale.Solid, t.Color.BorderStrong)
+			design.ApplyBorderOverlay(row.Background(t.Color.Surface), 1.5, borderColor, t.Radius.Control)
+		case elevated:
+			row.Background(warnScale.SubtleBg).Border(1, warnScale.Border)
+		default:
+			row.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+		}
+
+		row.Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight + 2).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					components.Icon(c, defaultStateIcon(stateWarning)).Size(14, 14).Shrink(0).
+						TextColor(semanticAccentColor(c, warnScale)).Role(ui.RoleNone)
+					ui.Text(c, tr(c, "device.interference.title")).FontWeight(600).
+						FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Role(ui.RoleStatus)
+					if !compactHeader {
+						ui.Text(c, "· "+tr(c, "device.interference.hint")).
+							FontSize(c.Theme().Rem(.86)).TextColor(t.Color.FgSecondary)
+					}
+				})
+
+				limit := min(len(report.Processes), maxShown)
+				total := max(report.TotalMatched, len(report.Processes))
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+					for _, item := range report.Processes[:limit] {
+						renderInterferenceProcessChip(c, item, warnScale)
+					}
+					if remaining := total - limit; remaining > 0 {
+						ui.Text(c, trf(c, "device.interference.more_count", "count", strconv.Itoa(remaining))).
+							FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Padding(2, 4)
+					}
+				})
+			})
+			if showRecheck && !s.remoteView() && s.service != nil {
+				refreshIconButton(c, tr(c, "device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).
+					Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
+			}
 		})
 	})
 }
