@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
@@ -269,6 +270,31 @@ func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStart
 	}, EngineState{}, nil, false
 }
 
+func parsePreparedServePlanDoc(doc map[string]any) (inferyard.ServePlan, bool, error) {
+	if len(doc) == 0 {
+		return inferyard.ServePlan{}, false, nil
+	}
+	clean := make(map[string]any, len(doc))
+	for k, v := range doc {
+		if k == "plan_path" {
+			continue
+		}
+		clean[k] = v
+	}
+	if len(clean) == 0 {
+		return inferyard.ServePlan{}, false, nil
+	}
+	raw, err := json.Marshal(clean)
+	if err != nil {
+		return inferyard.ServePlan{}, true, err
+	}
+	plan, err := inferyard.ParseServePlan(raw)
+	if err != nil {
+		return inferyard.ServePlan{}, true, err
+	}
+	return plan, true, nil
+}
+
 func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir string, port int) (Startup, *ApiError) {
 	opts := preparation.ServePrepareOptions{
 		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir,
@@ -284,7 +310,7 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	default:
 		opts.EnginePath = target.engEntry.path
 	}
-	_, prepErr := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+	planDoc, prepErr := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return prepareServePlan(callCtx, opts)
 	})
 	if isPreparationCancelled(ctx, prepErr) {
@@ -292,6 +318,12 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	}
 	if prepErr != nil {
 		return Startup{}, servePrepareErrorToAPI(ctx, prepErr)
+	}
+	if plan, ok, parseErr := parsePreparedServePlanDoc(planDoc); ok {
+		if parseErr != nil {
+			return Startup{}, Err("cli_error")
+		}
+		return servePlanToStartup(plan), nil
 	}
 	planPath := filepath.Join(serveDir, "serve-plan.json")
 	if !isRegularNonSymlink(planPath) {

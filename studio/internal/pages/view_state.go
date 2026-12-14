@@ -378,6 +378,7 @@ type refreshRuntimeState struct {
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64
 	updateWindow          func(func())
+	workRefreshHook       func(refreshMask)
 	runtimeRead           runtimeReadState
 	lastAutoDeviceRefresh time.Time
 }

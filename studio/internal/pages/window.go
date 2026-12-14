@@ -212,16 +212,26 @@ type viewState struct {
 	refreshRuntimeState
 }
 
-func (s *viewState) work(fn func() (string, *core.ApiError)) { s.startWork("", "", false, fn) }
+func (s *viewState) work(fn func() (string, *core.ApiError)) {
+	s.startWork("", "", false, refreshAll, fn)
+}
+func (s *viewState) workWithRefresh(mask refreshMask, fn func() (string, *core.ApiError)) {
+	s.startWork("", "", false, mask, fn)
+}
 func (s *viewState) workAs(action string, fn func() (string, *core.ApiError)) {
-	s.startWork(action, "", false, fn)
+	s.startWork(action, "", false, refreshAll, fn)
+}
+func (s *viewState) workAsWithRefresh(action string, mask refreshMask, fn func() (string, *core.ApiError)) {
+	s.startWork(action, "", false, mask, fn)
 }
 func (s *viewState) workAsForNode(action, targetNode string, fn func() (string, *core.ApiError)) {
-	s.startWork(action, targetNode, false, fn)
+	s.startWork(action, targetNode, false, refreshAll, fn)
 }
-func (s *viewState) workDownload(fn func() (string, *core.ApiError)) { s.startWork("", "", true, fn) }
+func (s *viewState) workDownload(fn func() (string, *core.ApiError)) {
+	s.startWork("", "", true, refreshAll, fn)
+}
 
-func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn func() (string, *core.ApiError)) {
+func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mask refreshMask, fn func() (string, *core.ApiError)) {
 	if s.busy {
 		return
 	}
@@ -246,8 +256,10 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, fn 
 			}
 			s.finishWorkOnTarget(originPage, targetNode, message, e)
 		})
-		if s.win != nil {
-			s.refresh(true)
+		if s.workRefreshHook != nil {
+			s.workRefreshHook(mask)
+		} else if s.win != nil {
+			s.refreshMask(mask)
 		}
 	}()
 }

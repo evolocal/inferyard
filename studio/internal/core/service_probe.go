@@ -117,9 +117,10 @@ func extractEndpointReply(raw []byte) string {
 }
 
 type engineHealthProbeResult struct {
-	ready       bool
-	loadedModel string
-	fatalErr    string
+	ready             bool
+	loadedModel       string
+	fatalErr          string
+	useModelsFallback bool
 }
 
 func checkMLXVLMHealthContext(ctx context.Context, client *http.Client, endpoint string) engineHealthProbeResult {
@@ -157,10 +158,15 @@ func checkMLXVLMHealthContext(ctx context.Context, client *http.Client, endpoint
 }
 
 func probeEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM bool) engineHealthProbeResult {
+	return probeEngineHealthContextWithFallback(ctx, client, endpoint, local, family, useMLXVLM, false)
+}
+
+func probeEngineHealthContextWithFallback(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM, useModelsFallback bool) engineHealthProbeResult {
 	if useMLXVLM {
 		return checkMLXVLMHealthContext(ctx, client, endpoint)
 	}
-	return engineHealthProbeResult{ready: checkEngineHealthContext(ctx, client, endpoint, local, family)}
+	ready, fallback := checkEngineHealthStateContext(ctx, client, endpoint, local, family, useModelsFallback)
+	return engineHealthProbeResult{ready: ready, useModelsFallback: fallback}
 }
 
 func checkEngineHealth(client *http.Client, endpoint string, local bool, family string) bool {
@@ -185,27 +191,36 @@ func checkHTTPHealthStatus(ctx context.Context, client *http.Client, endpointURL
 }
 
 func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string) bool {
+	ready, _ := checkEngineHealthStateContext(ctx, client, endpoint, local, family, false)
+	return ready
+}
+
+func checkEngineHealthStateContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useModelsFallback bool) (bool, bool) {
 	endpoint = localHealthEndpoint(endpoint)
 	if inferyard.IsStrataServerFamily(family) {
 		status, raw, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
 		if !ok || status < 200 || status >= 300 {
-			return false
+			return false, false
 		}
 		var payload struct {
 			Service string `json:"service"`
 			Loaded  *bool  `json:"loaded"`
 		}
-		return json.Unmarshal(raw, &payload) == nil && payload.Service == "strata" && payload.Loaded != nil && *payload.Loaded
+		return json.Unmarshal(raw, &payload) == nil && payload.Service == "strata" && payload.Loaded != nil && *payload.Loaded, false
+	}
+	if local && useModelsFallback {
+		mStatus, _, mOK := checkHTTPHealthStatus(ctx, client, endpoint+"/v1/models")
+		return mOK && mStatus >= 200 && mStatus < 300, true
 	}
 	status, _, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
 	if ok && status >= 200 && status < 300 {
-		return true
+		return true, false
 	}
 	if !local || !ok || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed) {
-		return false
+		return false, false
 	}
 	mStatus, _, mOK := checkHTTPHealthStatus(ctx, client, endpoint+"/v1/models")
-	return mOK && mStatus >= 200 && mStatus < 300
+	return mOK && mStatus >= 200 && mStatus < 300, true
 }
 
 func startingProbeInterval(elapsed time.Duration) time.Duration {
@@ -215,15 +230,13 @@ func startingProbeInterval(elapsed time.Duration) time.Duration {
 	case elapsed < 100*time.Millisecond:
 		return 5 * time.Millisecond
 	case elapsed < 300*time.Millisecond:
-		return 25 * time.Millisecond
+		return 15 * time.Millisecond
 	case elapsed < time.Second:
-		return 50 * time.Millisecond
+		return 35 * time.Millisecond
 	case elapsed < 5*time.Second:
-		return 150 * time.Millisecond
-	case elapsed < 15*time.Second:
-		return 250 * time.Millisecond
+		return 65 * time.Millisecond
 	default:
-		return 500 * time.Millisecond
+		return 100 * time.Millisecond
 	}
 }
 

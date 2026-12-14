@@ -12,22 +12,24 @@ import (
 )
 
 type engineMonitorLoop struct {
-	service       *Service
-	entry         *engineEntry
-	endpoint      string
-	releaseOnce   sync.Once
-	waitCh        chan error
-	health        *http.Client
-	probeCtx      context.Context
-	cancelProbe   context.CancelFunc
-	probeCh       chan engineHealthProbeResult
-	probeInFlight bool
-	startedAt     time.Time
-	deadline      time.Time
-	probeInterval time.Duration
-	ticker        *time.Ticker
-	treeTicker    *time.Ticker
-	lastMemSample time.Time
+	service           *Service
+	entry             *engineEntry
+	endpoint          string
+	releaseOnce       sync.Once
+	waitCh            chan error
+	health            *http.Client
+	probeCtx          context.Context
+	cancelProbe       context.CancelFunc
+	probeCh           chan engineHealthProbeResult
+	probeInFlight     bool
+	useModelsFallback bool
+	startedAt         time.Time
+	deadline          time.Time
+	probeInterval     time.Duration
+	ticker            *time.Ticker
+	treeInterval      time.Duration
+	treeTicker        *time.Ticker
+	lastMemSample     time.Time
 }
 
 func newEngineMonitorLoop(s *Service, e *engineEntry, endpoint string) *engineMonitorLoop {
@@ -36,6 +38,7 @@ func newEngineMonitorLoop(s *Service, e *engineEntry, endpoint string) *engineMo
 	probeCtx, cancelProbe := context.WithCancel(context.Background())
 	startedAt := time.Now()
 	probeInterval := time.Millisecond
+	treeInterval := 2 * time.Second
 	return &engineMonitorLoop{
 		service:       s,
 		entry:         e,
@@ -49,7 +52,8 @@ func newEngineMonitorLoop(s *Service, e *engineEntry, endpoint string) *engineMo
 		deadline:      startedAt.Add(s.engineStartTimeout()),
 		probeInterval: probeInterval,
 		ticker:        time.NewTicker(probeInterval),
-		treeTicker:    time.NewTicker(500 * time.Millisecond),
+		treeInterval:  treeInterval,
+		treeTicker:    time.NewTicker(treeInterval),
 	}
 }
 
@@ -73,15 +77,29 @@ func (m *engineMonitorLoop) setProbeInterval(next time.Duration) {
 	}
 }
 
+func (m *engineMonitorLoop) setTreeInterval(next time.Duration) {
+	if m.treeInterval != next {
+		m.treeInterval = next
+		m.treeTicker.Reset(next)
+	}
+}
+
 func (m *engineMonitorLoop) launchProbe(local bool, family string, useMLXVLM bool) {
 	m.probeInFlight = true
+	useModelsFallback := m.useModelsFallback
 	go func() {
-		m.probeCh <- probeEngineHealthContext(m.probeCtx, m.health, m.endpoint, local, family, useMLXVLM)
+		m.probeCh <- probeEngineHealthContextWithFallback(m.probeCtx, m.health, m.endpoint, local, family, useMLXVLM, useModelsFallback)
 	}()
 }
 
 func (m *engineMonitorLoop) finish(state string, err *ApiError) {
-	treeErr := m.service.finishEngineTree(m.entry)
+	m.finishWithTreeErr(state, err, nil, false)
+}
+
+func (m *engineMonitorLoop) finishWithTreeErr(state string, err, treeErr *ApiError, skipTreeCheck bool) {
+	if !skipTreeCheck {
+		treeErr = m.service.finishEngineTree(m.entry)
+	}
 	var removeErr error
 	if treeErr == nil {
 		removeErr = removeEngineOwner(m.entry.ownerPath, m.entry.owner)
@@ -110,8 +128,8 @@ func (m *engineMonitorLoop) handlePreloadFailure(fatalErr string) bool {
 	m.service.stopEngineLocked(m.entry)
 	m.service.mu.Unlock()
 	m.cancelProbe()
-	m.service.terminateEngine(m.entry, m.waitCh)
-	m.finish("failed", mlxVLMPreloadFailureError(fatalErr, logPath))
+	termErr := m.service.terminateEngine(m.entry, m.waitCh)
+	m.finishWithTreeErr("failed", mlxVLMPreloadFailureError(fatalErr, logPath), termErr, true)
 	return true
 }
 
@@ -143,8 +161,8 @@ func (m *engineMonitorLoop) handleTimeout() bool {
 		return false
 	}
 	m.cancelProbe()
-	m.service.terminateEngine(m.entry, m.waitCh)
-	m.finish("failed", engineStartTimeoutError(logPath))
+	termErr := m.service.terminateEngine(m.entry, m.waitCh)
+	m.finishWithTreeErr("failed", engineStartTimeoutError(logPath), termErr, true)
 	return true
 }
 
@@ -196,6 +214,9 @@ func (m *engineMonitorLoop) handleProcessExit(waitErr error) {
 
 func (m *engineMonitorLoop) handleProbeResult(probeRes engineHealthProbeResult) bool {
 	m.probeInFlight = false
+	if probeRes.useModelsFallback {
+		m.useModelsFallback = true
+	}
 	if probeRes.fatalErr != "" {
 		return m.handlePreloadFailure(probeRes.fatalErr)
 	}
@@ -212,6 +233,10 @@ func (m *engineMonitorLoop) handleProbeResult(probeRes engineHealthProbeResult) 
 		m.service.publishEngineLocked(m.entry)
 		m.service.mu.Unlock()
 		m.setProbeInterval(time.Second)
+		m.setTreeInterval(500 * time.Millisecond)
+		if m.entry.state.Local {
+			_ = m.service.refreshEntryTree(m.entry)
+		}
 		m.service.maybeSampleRuntimeMemory(m.entry, &m.lastMemSample, true)
 		return false
 	}
@@ -229,6 +254,7 @@ func (m *engineMonitorLoop) handleTick() {
 	m.service.mu.Unlock()
 	if !starting {
 		m.setProbeInterval(time.Second)
+		m.setTreeInterval(500 * time.Millisecond)
 		m.service.maybeSampleRuntimeMemory(m.entry, &m.lastMemSample, false)
 		return
 	}
@@ -250,8 +276,8 @@ func (m *engineMonitorLoop) run() {
 			return
 		case <-m.entry.stop:
 			m.cancelProbe()
-			m.service.terminateEngine(m.entry, m.waitCh)
-			m.finish("stopped", nil)
+			termErr := m.service.terminateEngine(m.entry, m.waitCh)
+			m.finishWithTreeErr("stopped", nil, termErr, true)
 			return
 		case waitErr := <-m.waitCh:
 			m.handleProcessExit(waitErr)

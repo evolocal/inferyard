@@ -333,6 +333,18 @@ func lsofRecordMatches(rec map[string]string, targetAddr netip.Addr, port int) b
 	return listenerAddrMatches(local, targetAddr)
 }
 
+type procTreeSnapshot struct{}
+
+func snapshotProcTreePlatform() (*procTreeSnapshot, error) { return nil, nil }
+
+func (*procTreeSnapshot) directChildren(pid int) (map[int]struct{}, error) {
+	return listDirectChildrenPlatform(pid)
+}
+
+func (*procTreeSnapshot) parentPID(pid int) (int, error) {
+	return processParentPIDPlatform(pid)
+}
+
 func listDirectChildrenPlatform(pid int) (map[int]struct{}, error) {
 	if _, _, _, err := darwinReadBSDInfo(pid); err != nil {
 		return nil, err

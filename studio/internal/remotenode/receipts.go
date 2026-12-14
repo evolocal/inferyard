@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"inferyard/studio/internal/core/proctree"
@@ -21,7 +20,7 @@ const (
 	servicesDirName      = "services"
 	receiptFileName      = "receipt.json"
 	defaultStopTimeout   = 5 * time.Second
-	stopPollInterval     = 25 * time.Millisecond
+	stopPollInterval     = 10 * time.Millisecond
 	forceKillWaitTimeout = 2 * time.Second
 )
 
@@ -201,122 +200,13 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 	if timeout <= 0 {
 		timeout = s.stopTimeout
 	}
+	if rec.Status == "running" && rec.Port > 0 && isStrataServiceFamily(rec.Family) {
+		unloadStrataService(ctx, rec.Port)
+	}
 	if err := s.terminateVerifiedProcess(ctx, rec.PID, rec.StartTicks, timeout); err != nil {
 		return ServiceRecord{}, err
 	}
 	return s.persistStoppedReceipt(receiptPath, rec)
-}
-
-func (s *ReceiptStore) verifiedProcessGroup(pid int64) int64 {
-	if pgid, err := proctree.ReadGroup(pid); err == nil && pgid == pid {
-		return pgid
-	}
-	return 0
-}
-
-func (s *ReceiptStore) terminateVerifiedProcess(ctx context.Context, pid, ticks int64, timeout time.Duration) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if !s.isLiveIdentity(pid, ticks) {
-		return nil
-	}
-	root := proctree.Identity{PID: pid, StartTicks: ticks}
-	pgid := s.verifiedProcessGroup(pid)
-	beforeWorkers, _ := s.ops.DiscoverWorkers(root, pgid, nil, false)
-	forced, err := s.terminateRootProcess(ctx, pid, ticks, timeout)
-	if err != nil {
-		return err
-	}
-	s.terminateVerifiedDescendants(ctx, root, pgid, beforeWorkers, forced)
-	return nil
-}
-
-func (s *ReceiptStore) terminateRootProcess(ctx context.Context, pid, ticks int64, timeout time.Duration) (bool, error) {
-	if err := s.signalPID(pid, syscall.SIGTERM); err != nil {
-		if !s.isLiveIdentity(pid, ticks) {
-			return false, nil
-		}
-		return false, fmt.Errorf("signal service pid %d: %w", pid, err)
-	}
-	if s.waitUntilExited(ctx, pid, ticks, timeout) {
-		return false, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if !s.isLiveIdentity(pid, ticks) {
-		return false, nil
-	}
-	if err := s.signalPID(pid, os.Kill); err != nil && s.isLiveIdentity(pid, ticks) {
-		return true, fmt.Errorf("kill service pid %d: %w", pid, err)
-	}
-	if !s.waitUntilExited(ctx, pid, ticks, forceKillWaitTimeout) {
-		return true, errors.New("service_stop_timeout")
-	}
-	return true, nil
-}
-
-func (s *ReceiptStore) collectLiveDescendants(
-	root proctree.Identity, pgid int64, snapshot []proctree.Identity,
-) []proctree.Identity {
-	afterWorkers, _ := s.ops.DiscoverWorkers(root, pgid, snapshot, true)
-	seen := make(map[int64]proctree.Identity, len(snapshot)+len(afterWorkers))
-	for _, w := range append(snapshot, afterWorkers...) {
-		if w.PID != root.PID && w.PID > 0 && w.StartTicks > 0 {
-			seen[w.PID] = w
-		}
-	}
-	survivors := make([]proctree.Identity, 0, len(seen))
-	for _, w := range seen {
-		if s.isLiveIdentity(w.PID, w.StartTicks) {
-			survivors = append(survivors, w)
-		}
-	}
-	return survivors
-}
-
-func (s *ReceiptStore) terminateVerifiedDescendants(
-	ctx context.Context, root proctree.Identity, pgid int64, snapshot []proctree.Identity, forced bool,
-) {
-	survivors := s.collectLiveDescendants(root, pgid, snapshot)
-	if len(survivors) == 0 {
-		return
-	}
-	sig := os.Signal(syscall.SIGTERM)
-	waitLimit := time.Second
-	if forced {
-		sig = os.Kill
-		waitLimit = forceKillWaitTimeout
-	}
-	for _, w := range survivors {
-		_ = s.signalPID(w.PID, sig)
-	}
-	for _, w := range survivors {
-		if !s.waitUntilExited(ctx, w.PID, w.StartTicks, waitLimit) && s.isLiveIdentity(w.PID, w.StartTicks) {
-			_ = s.signalPID(w.PID, os.Kill)
-			_ = s.waitUntilExited(ctx, w.PID, w.StartTicks, time.Second)
-		}
-	}
-}
-
-func (s *ReceiptStore) waitUntilExited(ctx context.Context, pid, ticks int64, limit time.Duration) bool {
-	deadline := time.NewTimer(limit)
-	defer deadline.Stop()
-	ticker := time.NewTicker(stopPollInterval)
-	defer ticker.Stop()
-	for {
-		if !s.isLiveIdentity(pid, ticks) {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-deadline.C:
-			return !s.isLiveIdentity(pid, ticks)
-		case <-ticker.C:
-		}
-	}
 }
 
 func (s *ReceiptStore) persistStoppedReceipt(path string, rec ServiceRecord) (ServiceRecord, error) {

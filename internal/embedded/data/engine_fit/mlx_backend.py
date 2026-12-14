@@ -19,6 +19,24 @@ _TOKENIZER_CONFIG_FILES = (
     "video_preprocessor_config.json",
 )
 _MAX_LOCAL_MODULES = 32
+_KNOWN_VLM_MODEL_TYPES = frozenset({
+    "florence2",
+    "idefics2",
+    "idefics3",
+    "internvl_chat",
+    "llava",
+    "llava_next",
+    "mllama",
+    "molmo",
+    "paligemma",
+    "pixtral",
+    "qwen2_5_vl",
+    "qwen2_vl",
+    "qwen3_vl",
+    "qwen3_vl_moe",
+    "qwen4_moe",
+    "smolvlm",
+})
 
 
 class _Chunk(Protocol):
@@ -113,6 +131,27 @@ def _verify_local_module_tree(root: Path, entry_mod: str) -> bool:
                             return False
                         stack.append(alias.name)
     return True
+
+
+def _is_vlm_config(root: Path) -> bool:
+    """Return True when root/config.json indicates a VLM model so mlx_vlm can be loaded directly."""
+    cfg_data = _read_local_json_dict(root / "config.json", root)
+    if cfg_data is None:
+        return False
+    if isinstance(cfg_data.get("vision_config"), dict):
+        return True
+    raw_mt = cfg_data.get("model_type")
+    if not isinstance(raw_mt, str) or not raw_mt.strip():
+        text_cfg = cfg_data.get("text_config")
+        raw_mt = text_cfg.get("model_type") if isinstance(text_cfg, dict) else None
+    if not isinstance(raw_mt, str):
+        return False
+    mt = raw_mt.strip().lower()
+    if not mt:
+        return False
+    if "qwen4" in mt or "qwen-4" in mt:
+        return True
+    return mt in _KNOWN_VLM_MODEL_TYPES or mt.endswith(("_vl", "-vl", "_vl_moe", "-vl-moe"))
 
 
 def _has_local_auto_map(root: Path) -> bool:
@@ -213,12 +252,23 @@ class MLXBackend:
         trust_local = _has_local_auto_map(root)
         local_only = offline or trust_local
         tok_cfg = {"trust_remote_code": trust_local, **({"local_files_only": True} if local_only else {})}
+        prefer_vlm = _is_vlm_config(root)
         with mx.stream(self.stream), _scoped_local_imports(root, trust_local):
-            try:
-                self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=False, lazy=False)
-            except (ValueError, ModuleNotFoundError):
-                if not self._try_load_vlm(root, local_only, trust_local):
-                    raise
+            loaded = False
+            vlm_err: Exception | None = None
+            if prefer_vlm:
+                try:
+                    loaded = self._try_load_vlm(root, local_only, trust_local)
+                except (ValueError, ModuleNotFoundError) as exc:
+                    vlm_err = exc
+            if not loaded:
+                try:
+                    self.model, self.tokenizer = load(str(root), tokenizer_config=tok_cfg, trust_remote_code=False, lazy=False)
+                except (ValueError, ModuleNotFoundError):
+                    if vlm_err is not None:
+                        raise vlm_err
+                    if prefer_vlm or not self._try_load_vlm(root, local_only, trust_local):
+                        raise
         self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
         self.synchronize()
 
