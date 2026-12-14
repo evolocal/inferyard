@@ -47,6 +47,7 @@ type rawProcSample struct {
 	CPUTimeNS  int64
 	HasCPU     bool
 	SystemPath bool
+	SameUser   bool
 }
 
 var (
@@ -174,6 +175,7 @@ type procGroupAcc struct {
 	key            string
 	name           string
 	pids           map[int]struct{}
+	members        []rawProcSample
 	aiRuntime      bool
 	allSystemPath  bool
 	rssBytes       int64
@@ -258,6 +260,7 @@ func analyzeProcessInterference(
 			groups[key] = acc
 		}
 		acc.pids[sample.PID] = struct{}{}
+		acc.members = append(acc.members, sample)
 		if isAI {
 			acc.aiRuntime = true
 		}
@@ -329,6 +332,7 @@ func analyzeProcessInterference(
 		return strings.ToLower(a.name) < strings.ToLower(b.name)
 	})
 
+	ancestors := collectSampleAncestors(os.Getpid(), p1ByPID)
 	totalMatched := len(matched)
 	truncated := totalMatched > processInterferenceMaxItems
 	limit := min(totalMatched, processInterferenceMaxItems)
@@ -339,12 +343,17 @@ func analyzeProcessInterference(
 			pids = append(pids, pid)
 		}
 		sort.Ints(pids)
+		targets := buildClosableGroupTargets(acc, ancestors)
 		item := map[string]any{
 			"name":          acc.name,
 			"group_key":     acc.key,
 			"pids":          pids,
 			"process_count": len(pids),
 			"reasons":       acc.reasons,
+			"closable":      len(targets) > 0,
+		}
+		if len(targets) > 0 {
+			item["targets"] = targets
 		}
 		if acc.rssBytes > 0 {
 			item["rss_bytes"] = acc.rssBytes
@@ -408,4 +417,63 @@ func sameProcessIdentity(a, b rawProcSample) bool {
 		return a.StartTicks == b.StartTicks
 	}
 	return a.Name == b.Name && a.Executable == b.Executable
+}
+
+func collectSampleAncestors(selfPID int, byPID map[int]rawProcSample) map[int]bool {
+	out := map[int]bool{}
+	pid := selfPID
+	for range 64 {
+		if pid <= 1 || out[pid] {
+			break
+		}
+		out[pid] = true
+		s, ok := byPID[pid]
+		if !ok || s.PPID <= 1 || s.PPID == pid {
+			break
+		}
+		pid = s.PPID
+	}
+	return out
+}
+
+func buildClosableGroupTargets(acc *procGroupAcc, ancestors map[int]bool) []map[string]any {
+	if acc.allSystemPath || len(acc.members) == 0 {
+		return nil
+	}
+	var closable []rawProcSample
+	for _, m := range acc.members {
+		if ancestors[m.PID] {
+			// If ANY member of this app/group is an ancestor of InferYard, never offer closing the group.
+			return nil
+		}
+		if m.SystemPath || !m.SameUser || m.StartTicks <= 0 || m.PID <= 1 {
+			continue
+		}
+		closable = append(closable, m)
+	}
+	if len(closable) == 0 {
+		return nil
+	}
+	closablePIDs := make(map[int]bool, len(closable))
+	for _, m := range closable {
+		closablePIDs[m.PID] = true
+	}
+	roots := make([]rawProcSample, 0, len(closable))
+	for _, m := range closable {
+		if !closablePIDs[m.PPID] {
+			roots = append(roots, m)
+		}
+	}
+	if len(roots) == 0 {
+		roots = closable
+	}
+	sort.Slice(roots, func(i, j int) bool { return roots[i].PID < roots[j].PID })
+	out := make([]map[string]any, 0, len(roots))
+	for _, r := range roots {
+		out = append(out, map[string]any{
+			"pid":         r.PID,
+			"start_ticks": r.StartTicks,
+		})
+	}
+	return out
 }

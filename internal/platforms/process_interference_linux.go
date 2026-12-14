@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const linuxInterferenceMaxPIDs = 4096
@@ -30,6 +31,7 @@ func sampleProcessesLinuxFrom(ctx context.Context, procRoot string, clkTck, page
 		pageSize = 4096
 	}
 
+	myUID := uint32(os.Getuid())
 	out := make([]rawProcSample, 0, min(len(entries), linuxInterferenceMaxPIDs))
 	for _, entry := range entries {
 		if ctx != nil && ctx.Err() != nil {
@@ -46,7 +48,7 @@ func sampleProcessesLinuxFrom(ctx context.Context, procRoot string, clkTck, page
 			continue
 		}
 		pidDir := filepath.Join(procRoot, entry.Name())
-		sample, ok := readLinuxProcSample(pid, pidDir, clkTck, pageSize, withArgv)
+		sample, ok := readLinuxProcSample(pid, pidDir, clkTck, pageSize, myUID, withArgv)
 		if !ok {
 			continue
 		}
@@ -55,7 +57,7 @@ func sampleProcessesLinuxFrom(ctx context.Context, procRoot string, clkTck, page
 	return out, nil
 }
 
-func readLinuxProcSample(pid int, pidDir string, clkTck, pageSize int64, withArgv bool) (rawProcSample, bool) {
+func readLinuxProcSample(pid int, pidDir string, clkTck, pageSize int64, myUID uint32, withArgv bool) (rawProcSample, bool) {
 	rawStat, err := os.ReadFile(filepath.Join(pidDir, "stat"))
 	if err != nil {
 		return rawProcSample{}, false
@@ -88,6 +90,13 @@ func readLinuxProcSample(pid int, pidDir string, clkTck, pageSize int64, withArg
 	exe, _ := os.Readlink(filepath.Join(pidDir, "exe"))
 	exe = strings.TrimSuffix(exe, " (deleted)")
 
+	sameUser := false
+	if info, sErr := os.Stat(pidDir); sErr == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			sameUser = st.Uid == myUID
+		}
+	}
+
 	sample := rawProcSample{
 		PID:        pid,
 		PPID:       ppid,
@@ -96,6 +105,7 @@ func readLinuxProcSample(pid int, pidDir string, clkTck, pageSize int64, withArg
 		Executable: exe,
 		RSSBytes:   rssBytes,
 		SystemPath: isLinuxSystemDaemonPath(exe),
+		SameUser:   sameUser,
 	}
 	if uErr == nil && sErr == nil && utime >= 0 && stime >= 0 {
 		totalTicks := utime + stime
@@ -125,6 +135,10 @@ func parseLinuxNullDelimitedArgs(raw []byte) []string {
 		}
 	}
 	return out
+}
+
+func isSystemDaemonPathPlatform(exe string) bool {
+	return isLinuxSystemDaemonPath(exe)
 }
 
 func isLinuxSystemDaemonPath(exe string) bool {

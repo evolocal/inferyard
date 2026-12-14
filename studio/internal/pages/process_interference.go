@@ -11,7 +11,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/design"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 const (
@@ -28,6 +30,8 @@ type interferenceProcessItem struct {
 	RSSBytes       int64
 	GPUMemoryBytes int64
 	CPUPercent     float64
+	Closable       bool
+	Targets        []platforms.ProcessCloseTarget
 }
 
 type interferenceProcessReport struct {
@@ -82,6 +86,7 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 			filteredCount++
 			continue
 		}
+		targets := deviceCloseTargets(m.list("targets"), excluded)
 		items = append(items, interferenceProcessItem{
 			Name:           name,
 			PIDs:           pids,
@@ -89,6 +94,8 @@ func extractProcessInterference(snapshot deviceObject, excludePIDs ...int) inter
 			RSSBytes:       deviceInt64Value(m["rss_bytes"]),
 			GPUMemoryBytes: deviceInt64Value(m["gpu_memory_bytes"]),
 			CPUPercent:     deviceFloat64Value(m["cpu_percent"]),
+			Closable:       m.flag("closable") && len(targets) > 0,
+			Targets:        targets,
 		})
 	}
 
@@ -125,6 +132,26 @@ func deviceIntSlice(list []any) []int {
 		if v := deviceInt64Value(item); v > 0 {
 			out = append(out, int(v))
 		}
+	}
+	return out
+}
+
+func deviceCloseTargets(list []any, excluded map[int]bool) []platforms.ProcessCloseTarget {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]platforms.ProcessCloseTarget, 0, len(list))
+	for _, entry := range list {
+		m := deviceItem(entry)
+		if len(m) == 0 {
+			continue
+		}
+		pid := int(deviceInt64Value(m["pid"]))
+		ticks := deviceInt64Value(m["start_ticks"])
+		if pid <= 1 || ticks <= 0 || excluded[pid] {
+			continue
+		}
+		out = append(out, platforms.ProcessCloseTarget{PID: pid, StartTicks: ticks})
 	}
 	return out
 }
@@ -190,7 +217,7 @@ func formatInterferenceBytesCompact(bytes int64) string {
 	return fmt.Sprintf("%.0f MiB", float64(bytes)/float64(mib))
 }
 
-func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (compact string, tooltip string) {
+func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (compact string, fullDetail string, tooltip string) {
 	hasAI := slices.Contains(item.Reasons, "ai_runtime")
 	hasGPU := slices.Contains(item.Reasons, "gpu_memory")
 	hasMem := slices.Contains(item.Reasons, "high_memory")
@@ -224,13 +251,13 @@ func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (
 		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	compact = strings.Join(shortParts, " · ")
-	fullDetail := strings.Join(fullParts, " · ")
+	fullDetail = strings.Join(fullParts, " · ")
 	if fullDetail != "" {
 		tooltip = item.Name + " · " + fullDetail
 	} else {
 		tooltip = item.Name
 	}
-	return compact, tooltip
+	return compact, fullDetail, tooltip
 }
 
 func (s *viewState) reusableStandalonePIDForBenchmark() int {
@@ -257,16 +284,21 @@ func (s *viewState) maybeRefreshBenchmarkDeviceSnapshot() {
 	_ = s.service.RefreshDevice()
 }
 
-func renderInterferenceProcessChip(c *ui.Context, item interferenceProcessItem, warnScale stateColorScale) {
+func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferenceProcessItem, warnScale stateColorScale, allowClose bool) {
 	t := tokens(c)
-	metric, tip := formatInterferenceChipMetric(c, item)
+	metric, fullDetail, tip := formatInterferenceChipMetric(c, item)
 	highImpact := item.isHighImpact()
+	canClose := allowClose && item.Closable && len(item.Targets) > 0
 	chipBg := pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
 	chipBorder := pick(highImpact, warnScale.Border, t.Color.BorderSubtle)
 	metricColor := pick(highImpact, warnScale.Fg, t.Color.FgSecondary)
 
+	padRight := t.Density.Row
+	if canClose {
+		padRight = t.Density.Tight
+	}
 	chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).
-		Gap(t.Density.Tight).Padding(2, t.Density.Row).Radius(t.Radius.SM).
+		Gap(t.Density.Tight).Padding(2, padRight, 2, t.Density.Row).Radius(t.Radius.SM).
 		Background(chipBg).Border(1, chipBorder).Label(tip)
 	chip.Children(func() {
 		ui.Text(c, item.Name).FontSize(c.Theme().Rem(.88)).FontWeight(500).
@@ -275,6 +307,25 @@ func renderInterferenceProcessChip(c *ui.Context, item interferenceProcessItem, 
 			ui.Text(c, "·").FontSize(c.Theme().Rem(.84)).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 			ui.Text(c, metric).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").
 				TextColor(metricColor).Shrink(0).SingleLine()
+		}
+		if canClose {
+			closeLabel := trf(c, "device.interference.close.action", "name", item.Name)
+			dangerScale := stateScale(c, stateDanger)
+			btn := ui.ButtonBase(c).Role(ui.RoleButton).Size(16, 16).Shrink(0).Radius(t.Radius.Full).
+				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+				Label(closeLabel).Disabled(s.busy)
+			iconColor := t.Color.FgTertiary
+			if btn.Hovered() && !s.busy {
+				btn.Background(dangerScale.SubtleBg)
+				iconColor = dangerScale.Fg
+			}
+			btn.Children(func() {
+				components.Icon(c, remixicon.X).Size(10, 10).TextColor(iconColor).Role(ui.RoleNone)
+			})
+			studioTooltip(c, btn, closeLabel)
+			if btn.Clicked() {
+				s.requestCloseInterferenceProcess(item, fullDetail)
+			}
 		}
 	})
 	studioTooltip(c, chip, tip)
@@ -325,11 +376,12 @@ func (s *viewState) renderProcessInterferenceNotice(
 					}
 				})
 
+				allowClose := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil)
 				limit := min(len(report.Processes), maxShown)
 				total := max(report.TotalMatched, len(report.Processes))
 				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 					for _, item := range report.Processes[:limit] {
-						renderInterferenceProcessChip(c, item, warnScale)
+						s.renderInterferenceProcessChip(c, item, warnScale, allowClose)
 					}
 					if remaining := total - limit; remaining > 0 {
 						ui.Text(c, trf(c, "device.interference.more_count", "count", strconv.Itoa(remaining))).

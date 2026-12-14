@@ -1,10 +1,12 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -219,4 +221,68 @@ func TestOverviewAndSidebarHardwareShowProcessInterferenceHint(t *testing.T) {
 	s.libraryHwExpanded = true
 	settleFrames(tt)
 	requireTexts(t, tt, l10n.TR("device.interference.title"), "Docker")
+}
+
+func TestProcessInterferenceCloseConfirmFlow(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	snap := testDeviceSnapshotWithInterference(t, []map[string]any{
+		{
+			"name":             "Ollama",
+			"pids":             []int{101},
+			"reasons":          []string{"ai_runtime", "gpu_memory"},
+			"gpu_memory_bytes": int64(6 << 30),
+			"closable":         true,
+			"targets":          []map[string]any{{"pid": 101, "start_ticks": int64(9001)}},
+		},
+		{
+			"name":        "corespotlightd",
+			"pids":        []int{202},
+			"reasons":     []string{"high_cpu"},
+			"cpu_percent": 32.0,
+			"closable":    false,
+		},
+	}, 2, false)
+
+	s := readyState("overview")
+	s.device.Snapshot = snap
+	s.overviewHwExpanded = true
+	var gotReq platforms.ProcessCloseRequest
+	closeCalls := 0
+	s.closeInterferenceProcessFn = func(_ context.Context, req platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError) {
+		closeCalls++
+		gotReq = req
+		return platforms.ProcessCloseResult{Status: "closed", ClosedPIDs: []int{101}}, nil
+	}
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	// Closable app has a close button; non-closable system daemon does not.
+	closeOllama := l10n.TRf("device.interference.close.action", "name", "Ollama")
+	closeSpot := l10n.TRf("device.interference.close.action", "name", "corespotlightd")
+	requireFind(t, tt, closeOllama)
+	if _, found := tt.Find(closeSpot); found {
+		t.Fatalf("did not expect close button for non-closable system process corespotlightd")
+	}
+
+	// Click close -> opens confirmation dialog; Cancel does not close.
+	click(t, tt, closeOllama)
+	settleFrames(tt)
+	dialogTitle := l10n.TRf("device.interference.close.dialog_title", "name", "Ollama")
+	requireTexts(t, tt, dialogTitle)
+	click(t, tt, l10n.TR("common.cancel"))
+	settleFrames(tt)
+	if closeCalls != 0 {
+		t.Fatalf("expected 0 close calls on cancel, got %d", closeCalls)
+	}
+
+	// Click close again -> Confirm invokes close callback with verified PID + start_ticks.
+	click(t, tt, closeOllama)
+	settleFrames(tt)
+	click(t, tt, l10n.TR("device.interference.close.confirm"))
+	settleFrames(tt)
+	if closeCalls != 1 || gotReq.Name != "Ollama" || len(gotReq.Targets) != 1 || gotReq.Targets[0].PID != 101 || gotReq.Targets[0].StartTicks != 9001 {
+		t.Fatalf("unexpected close request: calls=%d req=%+v", closeCalls, gotReq)
+	}
 }

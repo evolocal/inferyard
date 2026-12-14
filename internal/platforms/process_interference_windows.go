@@ -19,6 +19,7 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 		return nil, err
 	}
 	sysRoot := strings.ToLower(strings.TrimRight(os.Getenv("SystemRoot"), `\/`))
+	myOwner, _, myOwnerErr := memWinOwnerSession(os.Getpid())
 	limit := len(pids)
 	if limit > windowsInterferenceMaxPIDs {
 		limit = windowsInterferenceMaxPIDs
@@ -63,6 +64,11 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 		}
 
 		sample.SystemPath = isWindowsSystemDaemonPath(sample.Executable, sysRoot)
+		if myOwnerErr == nil && myOwner != "" {
+			if owner, _, oErr := memWinOwnerSession(pid); oErr == nil && owner == myOwner {
+				sample.SameUser = true
+			}
+		}
 		if withArgv && isScriptInterpreter(sample.Name, sample.Executable) {
 			if argv, _, pErr := windowsReadProcessParams(pid); pErr == nil && len(argv) > 0 {
 				sample.Argv = argv

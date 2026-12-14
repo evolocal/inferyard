@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"os"
 	"strings"
 	"unsafe"
 )
@@ -23,6 +24,7 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 		return nil, err
 	}
 	tb, tbErr := loadDarwinTimebase()
+	myUID := os.Getuid()
 	limit := len(pids)
 	if limit > darwinInterferenceMaxPIDs {
 		limit = darwinInterferenceMaxPIDs
@@ -66,6 +68,7 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 			Name:       name,
 			Executable: exe,
 			SystemPath: isDarwinSystemDaemonPath(exe),
+			SameUser:   int(bsd.UID) == myUID,
 		}
 
 		var taskBuf [darwinProcTaskInfoSize]byte
@@ -101,6 +104,10 @@ func darwinCString(raw []byte) string {
 		raw = raw[:idx]
 	}
 	return strings.TrimSpace(string(raw))
+}
+
+func isSystemDaemonPathPlatform(exe string) bool {
+	return isDarwinSystemDaemonPath(exe)
 }
 
 func isDarwinSystemDaemonPath(exe string) bool {
