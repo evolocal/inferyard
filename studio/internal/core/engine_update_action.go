@@ -318,6 +318,7 @@ func (s *Service) startVenvEngineUpgradeWithDisplayName(engineName string, entry
 	}
 	s.downloads = append(s.downloads, d)
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
+	s.postSetupWG.Add(1)
 	go s.runVenvEngineUpgrade(ctx, d, entry, info, venvPython, pkg)
 	return clone(d.Task), nil
 }

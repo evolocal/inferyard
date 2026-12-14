@@ -224,6 +224,9 @@ func (s *Service) selectPendingEngineChecksLocked(targets []engineCheckTarget) [
 }
 
 func (s *Service) VerifyEngines() {
+	if s.Closing() {
+		return
+	}
 	data := s.registry()
 	targets := collectEngineCheckTargets(data.engines, checkEngine)
 	s.checkMu.Lock()
@@ -238,7 +241,16 @@ func (s *Service) VerifyEngines() {
 	todo := s.selectPendingEngineChecksLocked(targets)
 	s.checkMu.Unlock()
 	for _, t := range todo {
-		go s.runEngineCheck(t)
+		if !s.beginExec() {
+			s.checkMu.Lock()
+			delete(s.checkInflight, t.path)
+			s.checkMu.Unlock()
+			continue
+		}
+		go func(target engineCheckTarget) {
+			defer s.execWG.Done()
+			s.runEngineCheck(target)
+		}(t)
 	}
 }
 

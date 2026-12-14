@@ -1,17 +1,22 @@
 package runtime
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"inferyard/internal/adapters"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -19,7 +24,83 @@ import (
 	"inferyard/internal/reporting"
 )
 
-func setupOverheadMultiChunkServer(env *prismTestEnv, armDelay func() time.Duration) {
+type sseStepReadCloser struct {
+	rc      io.ReadCloser
+	br      *bufio.Reader
+	pending []byte
+	onFrame func()
+}
+
+func (r *sseStepReadCloser) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		var frame []byte
+		for {
+			line, err := r.br.ReadBytes('\n')
+			if len(line) > 0 {
+				frame = append(frame, line...)
+				if bytes.HasSuffix(frame, []byte("\n\n")) {
+					break
+				}
+			}
+			if err != nil {
+				if len(frame) > 0 {
+					break
+				}
+				return 0, err
+			}
+		}
+		if r.onFrame != nil {
+			r.onFrame()
+		}
+		r.pending = frame
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+func (r *sseStepReadCloser) Close() error {
+	return r.rc.Close()
+}
+
+type deterministicOverheadTransport struct {
+	base      http.RoundTripper
+	ttfb      time.Duration
+	chunkStep time.Duration
+	advance   func(time.Duration)
+}
+
+func (t *deterministicOverheadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if req.URL.Path == "/v1/chat/completions" {
+		if t.advance != nil && t.ttfb > 0 {
+			t.advance(t.ttfb)
+		}
+		if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			resp.Body = &sseStepReadCloser{
+				rc: resp.Body,
+				br: bufio.NewReader(resp.Body),
+				onFrame: func() {
+					if t.advance != nil && t.chunkStep > 0 {
+						t.advance(t.chunkStep)
+					}
+				},
+			}
+		}
+	}
+	return resp, nil
+}
+
+func (t *deterministicOverheadTransport) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func setupOverheadMultiChunkServer(env *prismTestEnv, armDelay func() time.Duration, chunkDelay time.Duration) {
 	env.server.onChat = func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
 		if armDelay != nil {
 			if d := armDelay(); d > 0 {
@@ -79,7 +160,9 @@ func setupOverheadMultiChunkServer(env *prismTestEnv, armDelay func() time.Durat
 			if fl != nil {
 				fl.Flush()
 			}
-			time.Sleep(150 * time.Microsecond)
+			if chunkDelay > 0 {
+				time.Sleep(chunkDelay)
+			}
 		}
 		fin := map[string]any{
 			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
@@ -115,7 +198,7 @@ func firstTrialIDFromPlan(t *testing.T, planDir string) string {
 
 func TestOverheadABBAv1v2v3AndParity(t *testing.T) {
 	env := setupPrismTestEnv(t, 0)
-	setupOverheadMultiChunkServer(env, func() time.Duration { return 25 * time.Millisecond })
+	setupOverheadMultiChunkServer(env, nil, 0)
 	planDir := writeTestBatchPlanFromEnv(t, env, 1, false)
 	trialID := firstTrialIDFromPlan(t, planDir)
 	lockPath := filepath.Join(env.lockDir, hostlock.LockFileName)
@@ -139,6 +222,10 @@ func TestOverheadABBAv1v2v3AndParity(t *testing.T) {
 	for _, tc := range modes {
 		t.Run(tc.name, func(t *testing.T) {
 			outRoot := filepath.Join(t.TempDir(), "overhead-"+tc.name)
+			var virtualClockNS atomic.Int64
+			virtualClockNS.Store(1_000_000_000_000)
+			clockNS := func() int64 { return virtualClockNS.Add(1) }
+			advanceClock := func(d time.Duration) { virtualClockNS.Add(d.Nanoseconds()) }
 			opts := OverheadOptions{
 				PlanPath:          planDir,
 				TrialID:           trialID,
@@ -150,6 +237,16 @@ func TestOverheadABBAv1v2v3AndParity(t *testing.T) {
 				LockPath:          lockPath,
 				StatePath:         statePath,
 				PreflightFn:       env.mockPreflight(),
+				ClockNS:           clockNS,
+				AdapterFactory: func(cfg map[string]any, aopts adapters.Options) (adapters.Adapter, error) {
+					aopts.Transport = &deterministicOverheadTransport{
+						base:      env.server.srv.Client().Transport,
+						ttfb:      25 * time.Millisecond,
+						chunkStep: 1 * time.Millisecond,
+						advance:   advanceClock,
+					}
+					return adapters.BuildAdapter(cfg, aopts)
+				},
 				ResourceCollector: overheadTestCollector,
 				ProcRoot:          env.fakeLinuxProcRoot(t),
 				EnvironmentFn:     mockEnvSnapshot,
