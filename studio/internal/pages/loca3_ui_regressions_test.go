@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -136,23 +137,38 @@ func TestMLXRepairDoesNotLeakOrTargetAnotherNodeAcrossNodeSwitch(t *testing.T) {
 		Name: "mlx-lm · other", Family: "mlx-lm", Version: provisioning.MLXLMVersion,
 		Path: instPath, Kind: "local_installation", InstallMode: "managed_venv", Managed: true, Deletable: true,
 	}
-	remoteEng := core.EngineAsset{
-		Name: "mlx-lm · 0.32.2", Family: "mlx-lm", Version: provisioning.MLXLMVersion,
-		Path: "/opt/remote/engines/mlx-lm-0.32.2/installation.json", InstallMode: "managed_venv", Deletable: true,
-	}
 	s.registry = core.Registry{Engines: []core.EngineAsset{localEng}}
+	deletable := true
 	s.nodes.snapshots = []core.NodeSnapshot{{
-		Record:         core.NodeRecord{NodeID: "node-a", DisplayName: "Node A", Platform: "darwin/arm64"},
-		Online:         true,
-		AssetsSnapshot: core.AssetsState{},
+		Record: core.NodeRecord{NodeID: "node-a", DisplayName: "Node A", Platform: "darwin/arm64"},
+		Online: true,
+		AssetsSnapshot: core.AssetsState{
+			Parsed: &inferyard.AssetScan{
+				Engines: []inferyard.ScannedEngine{{
+					Family:      "mlx-lm",
+					Version:     provisioning.MLXLMVersion,
+					Path:        "/opt/remote/engines/mlx-lm-0.32.2/installation.json",
+					InstallMode: "managed_venv",
+					Deletable:   &deletable,
+				}},
+			},
+		},
 	}}
+	remoteProj := core.ProjectNodeRegistry(s.nodes.snapshots[0])
+	if len(remoteProj.Engines) != 1 {
+		t.Fatalf("expected 1 projected remote mlx-lm engine, got %+v", remoteProj.Engines)
+	}
+	remoteEngName := remoteProj.Engines[0].Name
+	localEng.Name = remoteEngName
+	s.registry = core.Registry{Engines: []core.EngineAsset{localEng}}
 
 	apiErr := &core.ApiError{Code: "mlx_vlm_required", Limitations: []string{"mlx_vlm_required"}}
 	s.failure, s.failurePage = apiErr, "models"
 	s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: core.LocalNodeID, model: "Qwen4-MLX", engine: localEng.Name}
 	s.standalone.setLastErrorForTarget("Qwen4-MLX", core.LocalNodeID, localEng.Name, apiErr)
 
-	// 1. Even if active node switches directly without reset, local failure must not resolve or dispatch to remote node-a.
+	// 1. Even if active node switches directly without reset to a remote node having a same-named repairable engine,
+	// local failure must not resolve or dispatch to remote node-a.
 	s.nodes.activeID = "node-a"
 	if _, _, ok := s.resolveMLXRepairTarget("", apiErr); ok {
 		t.Fatal("expected local failure repair target rejected when remote node-a is active")
@@ -160,7 +176,11 @@ func TestMLXRepairDoesNotLeakOrTargetAnotherNodeAcrossNodeSwitch(t *testing.T) {
 	if _, _, ok := s.resolveMLXRepairTarget("Qwen4-MLX", apiErr); ok {
 		t.Fatal("expected local card repair target rejected when remote node-a is active")
 	}
-	_ = remoteEng
+	// A genuine remote failure originating on node-a still resolves the remote repairable engine.
+	s.standalone.bannerRepairTarget = standaloneRepairTarget{nodeID: "node-a", model: "Qwen4-MLX", engine: remoteEngName}
+	if tgt, eng, ok := s.resolveMLXRepairTarget("", apiErr); !ok || tgt.nodeID != "node-a" || eng.Name != remoteEngName {
+		t.Fatalf("expected remote-origin failure to resolve node-a engine %q, got ok=%v tgt=%+v eng=%+v", remoteEngName, ok, tgt, eng)
+	}
 
 	// 2. Switching nodes via resetTargetTransientSelections clears stale failure & standalone error state.
 	s.nodes.activeID = ""

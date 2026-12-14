@@ -357,8 +357,7 @@ func (s *Service) RepairMLXVLM(engineName string) (DownloadTask, *ApiError) {
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
-	vlmVer := cmp.Or(readVenvPackageVersion(entry, "mlx-vlm"), DetectLocalEngineMLXVLMVersion(pub))
-	if engines.MLXVLMVersionSatisfied(vlmVer) {
+	if engines.MLXVLMVersionSatisfied(DetectLocalEngineMLXVLMVersion(pub)) {
 		return DownloadTask{}, &ApiError{Code: "engine_up_to_date", Message: l10n.TR("core.engine_update.err.up_to_date")}
 	}
 	installedVer := cmp.Or(readVenvPackageVersion(entry, "mlx-lm"), strings.TrimSpace(pub.Version), provisioning.MLXLMVersion)
