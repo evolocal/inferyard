@@ -52,20 +52,31 @@ func detailWaitingProgressRow(c *ui.Context, key string, isRunning bool) {
 	})
 }
 
-func detailOutcomeBadges(c *ui.Context, passCount, failCount int, total *int64) {
+type caseOutcomes struct {
+	pass     int
+	fail     int
+	execFail int
+}
+
+func detailOutcomeBadges(c *ui.Context, outcomes caseOutcomes, total *int64) {
 	t := tokens(c)
 	badgeFont := c.Theme().Rem(.86)
 	sampleMax := 999
 	if total != nil && int(*total) > sampleMax {
 		sampleMax = int(*total)
 	}
-	passKey := "pass"
-	passPrefix, failPrefix := reportQualityFor(c, &passKey), stateLabelFor(contextLocale(c), "failed")
+	passKey, failKey := "pass", "fail"
+	passPrefix, failPrefix := reportQualityFor(c, &passKey), reportQualityFor(c, &failKey)
 	padX := t.Density.Row*2 + 2
 	passMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
 	failMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
-	smBadge(c, fmt.Sprintf("%s %d", passPrefix, passCount), pick(passCount > 0, stateSuccess, stateNeutral), badgeSoft).MinWidth(passMinW)
-	smBadge(c, fmt.Sprintf("%s %d", failPrefix, failCount), pick(failCount > 0, stateDanger, stateNeutral), badgeSoft).MinWidth(failMinW)
+	smBadge(c, fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, stateSuccess, stateNeutral), badgeSoft).MinWidth(passMinW)
+	smBadge(c, fmt.Sprintf("%s %d", failPrefix, outcomes.fail), pick(outcomes.fail > 0, stateDanger, stateNeutral), badgeSoft).MinWidth(failMinW)
+	if outcomes.execFail > 0 {
+		execFailPrefix := tr(c, "detail.outcome.exec_failed")
+		execFailMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", execFailPrefix, sampleMax), badgeFont, 400) + padX
+		smBadge(c, fmt.Sprintf("%s %d", execFailPrefix, outcomes.execFail), stateDanger, badgeSoft).MinWidth(execFailMinW)
+	}
 }
 
 func caseStateKind(state string) stateKind {
@@ -83,15 +94,21 @@ func caseStateKind(state string) stateKind {
 	}
 }
 
-func countCaseOutcomes(cases []core.CaseProgress) (passCount, failCount int) {
+func countCaseOutcomes(cases []core.CaseProgress) caseOutcomes {
+	var out caseOutcomes
 	for _, item := range cases {
 		if item.State == "failed" {
-			failCount++
-		} else if q := emptyText(item.QualityState); q == "pass" || q == "passed" {
-			passCount++
+			out.execFail++
+			continue
+		}
+		switch emptyText(item.QualityState) {
+		case "pass", "passed":
+			out.pass++
+		case "fail", "failed":
+			out.fail++
 		}
 	}
-	return passCount, failCount
+	return out
 }
 
 func progressHeadline(p *core.RunProgress) string {

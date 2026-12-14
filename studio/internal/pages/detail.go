@@ -176,8 +176,7 @@ func (s *viewState) inlineDetailCasesCard(c *ui.Context, d *core.RunTaskDetail) 
 			heading(c, tr(c, "common.loading.live_progress_title"), 2)
 			ui.Box(c).Grow(1)
 			if d.Progress != nil {
-				passCount, failCount := countCaseOutcomes(d.Progress.Cases)
-				detailOutcomeBadges(c, passCount, failCount, d.Progress.Total)
+				detailOutcomeBadges(c, countCaseOutcomes(d.Progress.Cases), d.Progress.Total)
 			}
 		}).MinHeight(badgeRowMinHeight(c))
 		detailRunPathRow(c, "inline-detail-run-path-"+d.Task.TaskId, emptyText(d.Task.RunPath))
@@ -243,7 +242,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 	})
 	progressBar(c, val, tr(c, "detail.progress_bar_label")).Height(10)
 
-	passCount, failCount := countCaseOutcomes(p.Cases)
+	outcomes := countCaseOutcomes(p.Cases)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).
 		Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -254,7 +253,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 			}
 		})
 		truncTextMiddle(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId))), tok.Type.Caption, 400, tok.Color.FgPrimary, true).Grow(1).MaxWidthPercent(100)
-		detailOutcomeBadges(c, passCount, failCount, p.Total)
+		detailOutcomeBadges(c, outcomes, p.Total)
 	})
 
 	s.detailCasesTable(c, p, isRunning)
