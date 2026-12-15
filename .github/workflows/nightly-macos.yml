@@ -17,10 +17,14 @@ permissions:
 jobs:
   # Run all macOS Nightly suites on the selected Apple Silicon runner
   # (self-hosted when online, otherwise a single consolidated macos-15 VM).
+  # When a self-hosted Mac's desktop is locked (e.g. unattended overnight runs),
+  # fall back only the native XCUITest suites to macos-15 so all UI checks still run.
   macos-suite:
     name: macos full suite (${{ inputs.is_self_hosted && 'self-hosted' || 'macos-15' }})
     runs-on: ${{ fromJSON(inputs.runner_json || '"macos-15"') }}
     timeout-minutes: 45
+    outputs:
+      need_ui_fallback: ${{ steps.ui_desktop.outputs.need_ui_fallback }}
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
@@ -47,18 +51,6 @@ jobs:
         with:
           path: e2e-assets
           key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
-      - name: Cache baseline engines and SmolLM2-135M models
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: studio/build/engines-ui-cache
-          key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
-      - name: Cache Xcode UI DerivedData
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: studio/build/ui-derived-data
-          key: ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
-          restore-keys: |
-            ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-
       - name: Run Go core and CLI test suite
         shell: bash
         run: |
@@ -130,6 +122,172 @@ jobs:
           path: e2e-output
           if-no-files-found: warn
           retention-days: 7
+      - name: Check macOS desktop availability for native UI E2E
+        id: ui_desktop
+        working-directory: studio
+        shell: bash
+        run: |
+          if [ "${{ inputs.is_self_hosted }}" != "true" ]; then
+            echo "run_ui_here=true" >> "$GITHUB_OUTPUT"
+            echo "need_ui_fallback=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          set +e
+          reason="$(mise exec -- python tests/ui/ui_runner_common.py --check-desktop 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Self-hosted macOS desktop is unlocked: running native UI E2E on self-hosted runner."
+            echo "run_ui_here=true" >> "$GITHUB_OUTPUT"
+            echo "need_ui_fallback=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 75 ]; then
+            reason="${reason//$'\n'/ }"
+            echo "::notice::Self-hosted macOS desktop is unavailable for native UI E2E ($reason); falling back to macos-15."
+            echo "run_ui_here=false" >> "$GITHUB_OUTPUT"
+            echo "need_ui_fallback=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unexpected desktop availability check failure (exit $status): $reason" >&2
+            exit "$status"
+          fi
+      - name: Cache baseline engines and SmolLM2-135M models
+        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: studio/build/engines-ui-cache
+          key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
+      - name: Cache Xcode UI DerivedData
+        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: studio/build/ui-derived-data
+          key: ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
+          restore-keys: |
+            ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-
+      - name: Build Xcode UI test bundle once
+        id: ui_build
+        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --build-only"
+          mise exec -- python tests/ui/run_release.py --build-only
+      - name: Run production release app UI smoke
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e>"
+          release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
+          rm -rf "$RUNNER_TEMP/release-app"
+          mkdir -p "$release_app/Contents/MacOS"
+          mise exec -- go build -tags release -o "$release_app/Contents/MacOS/InferYard Studio" .
+          set +e
+          "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected release --debug-ui exit 2, got $status"
+            exit 1
+          fi
+          cat > "$release_app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>InferYard Studio</string>
+            <key>CFBundleExecutable</key><string>InferYard Studio</string>
+            <key>CFBundleIdentifier</key><string>local.inferyard.studio-release-ui</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+            <key>CFBundleName</key><string>InferYard Studio</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.0.0-nightly</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSMinimumSystemVersion</key><string>14.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict>
+          </plist>
+          PLIST
+          mise exec -- python tests/ui/run_release.py \
+            --app "$release_app" \
+            --e2e-root "$RUNNER_TEMP/release-e2e" \
+            --test-without-building
+      - name: Upload production UI smoke results
+        if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-release-ui-results
+          path: |
+            studio/build/release-ui-e2e/run-*/run.json
+            studio/build/release-ui-e2e/run-*/xcodebuild.log
+            studio/build/release-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Run lightweight 3-engine real upgrade & run UI E2E
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio-ui:engines:ci"
+          mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
+      - name: Upload real engines UI E2E results
+        if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-engines-ui-results
+          path: |
+            studio/build/engines-ui-e2e/run-*/run.json
+            studio/build/engines-ui-e2e/run-*/xcodebuild.log
+            studio/build/engines-ui-e2e/run-*/studio.json
+            studio/build/engines-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  macos-ui-fallback:
+    name: macos UI E2E fallback (macos-15)
+    needs: macos-suite
+    if: ${{ needs.macos-suite.outputs.need_ui_fallback == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CGO_ENABLED: "0"
+      GOPROXY: "https://proxy.golang.org,direct"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/Library/Caches/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Cache baseline engines and SmolLM2-135M models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: studio/build/engines-ui-cache
+          key: engines-ui-cache-${{ runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
+      - name: Cache Xcode UI DerivedData
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: studio/build/ui-derived-data
+          key: ui-derived-${{ runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
+          restore-keys: |
+            ui-derived-${{ runner.os }}-
+      - name: Generate real E2E report for release UI smoke
+        id: studio_e2e
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: cd studio && INFERYARD_E2E_ROOT=/tmp/release-e2e mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1"
+          rm -rf "$RUNNER_TEMP/release-e2e"
+          INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
       - name: Build Xcode UI test bundle once
         id: ui_build
         working-directory: studio
