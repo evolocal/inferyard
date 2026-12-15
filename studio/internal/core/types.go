@@ -202,39 +202,41 @@ type UserSettings struct {
 	EngineInstallations []string          `json:"engine_installations,omitempty"`
 	DefaultEngines      map[string]string `json:"default_engines,omitempty"`
 	DownloadSource      string            `json:"download_source,omitempty"`
-	DownloadProxy       *string  `json:"download_proxy,omitempty"`
-	UseHFMirror         bool     `json:"use_hf_mirror,omitempty"`
-	Theme               string   `json:"theme,omitempty"`
-	Accent              string   `json:"accent,omitempty"`
-	FontSize            string   `json:"font_size,omitempty"`
-	Language            string   `json:"language,omitempty"`
-	ReasoningMode       string   `json:"reasoning_mode,omitempty"`
-	MinimizeToTray      bool     `json:"minimize_to_tray,omitempty"`
-	KeepServicesOnQuit  *bool    `json:"keep_services_on_quit,omitempty"`
-	NotificationMode    string   `json:"notification_mode,omitempty"`
-	WorkspaceRoot       *string  `json:"workspace_root"`
-	ExtraModelsRoots    []string `json:"extra_models_roots,omitempty"`
+	DownloadProxy       *string           `json:"download_proxy,omitempty"`
+	UseHFMirror         bool              `json:"use_hf_mirror,omitempty"`
+	Theme               string            `json:"theme,omitempty"`
+	Accent              string            `json:"accent,omitempty"`
+	FontSize            string            `json:"font_size,omitempty"`
+	Language            string            `json:"language,omitempty"`
+	ReasoningMode       string            `json:"reasoning_mode,omitempty"`
+	MinimizeToTray      bool              `json:"minimize_to_tray,omitempty"`
+	KeepServicesOnQuit  *bool             `json:"keep_services_on_quit,omitempty"`
+	NotificationMode    string            `json:"notification_mode,omitempty"`
+	WorkspaceRoot       *string           `json:"workspace_root"`
+	ExtraModelsRoots    []string          `json:"extra_models_roots,omitempty"`
 }
 
 type EffectiveSettings struct {
-	WorkspaceRoot      *string  `json:"workspace_root"`
-	InferyardVersion   *string  `json:"inferyard_version"`
-	InferyardStatus    string   `json:"inferyard_status"`
-	ResultsRoot        *string  `json:"results_root"`
-	ModelsRoot         *string  `json:"models_root"`
-	ExtraModelsRoots   []string `json:"extra_models_roots,omitempty"`
-	DownloadSource     string   `json:"download_source"`
-	DownloadProxy      *string  `json:"download_proxy,omitempty"`
-	UseHFMirror        bool     `json:"use_hf_mirror"`
-	Theme              string   `json:"theme"`
-	Accent             string   `json:"accent"`
-	FontSize           string   `json:"font_size"`
-	Language           string   `json:"language"`
-	ReasoningMode      string   `json:"reasoning_mode"`
-	MinimizeToTray     bool     `json:"minimize_to_tray"`
-	KeepServicesOnQuit bool     `json:"keep_services_on_quit"`
-	NotificationMode   string   `json:"notification_mode"`
-	ReportsRoot        *string  `json:"reports_root"`
+	WorkspaceRoot       *string  `json:"workspace_root"`
+	InferyardVersion    *string  `json:"inferyard_version"`
+	InferyardStatus     string   `json:"inferyard_status"`
+	ResultsRoot         *string  `json:"results_root"`
+	ModelsRoot          *string  `json:"models_root"`
+	ExtraModelsRoots    []string `json:"extra_models_roots,omitempty"`
+	DownloadSource      string   `json:"download_source"`
+	DownloadProxy       *string  `json:"download_proxy,omitempty"`
+	UseHFMirror         bool     `json:"use_hf_mirror"`
+	EffectiveHFEndpoint string   `json:"effective_hf_endpoint"`
+	HFEndpointSource    string   `json:"hf_endpoint_source"`
+	Theme               string   `json:"theme"`
+	Accent              string   `json:"accent"`
+	FontSize            string   `json:"font_size"`
+	Language            string   `json:"language"`
+	ReasoningMode       string   `json:"reasoning_mode"`
+	MinimizeToTray      bool     `json:"minimize_to_tray"`
+	KeepServicesOnQuit  bool     `json:"keep_services_on_quit"`
+	NotificationMode    string   `json:"notification_mode"`
+	ReportsRoot         *string  `json:"reports_root"`
 }
 
 type SettingsResponse struct {
@@ -251,13 +253,13 @@ type DeviceResponse struct {
 }
 
 type ReportListRun struct {
-	RunID        string   `json:"run_id"`
-	Model        string   `json:"model"`
-	Engine       string   `json:"engine,omitempty"`
-	BundleLabel  string   `json:"bundle_label"`
-	Backend      string   `json:"backend,omitempty"`
-	ContextSize  *int64   `json:"context_size,omitempty"`
-	Title        *string  `json:"title"`
+	RunID        string  `json:"run_id"`
+	Model        string  `json:"model"`
+	Engine       string  `json:"engine,omitempty"`
+	BundleLabel  string  `json:"bundle_label"`
+	Backend      string  `json:"backend,omitempty"`
+	ContextSize  *int64  `json:"context_size,omitempty"`
+	Title        *string `json:"title"`
 	Quality      ReportQuality
 	DecodeTPS    *float64 `json:"decode_tps,omitempty"`
 	OutputTPS    *float64 `json:"output_tps,omitempty"`
@@ -280,8 +282,9 @@ type CreateReportRequest struct {
 }
 
 type DownloadResult struct {
-	Bytes  int64  `json:"bytes"`
-	Sha256 string `json:"sha256"`
+	Bytes          int64  `json:"bytes"`
+	Sha256         string `json:"sha256"`
+	MirrorBypassed bool   `json:"mirror_bypassed,omitempty"`
 }
 
 type DownloadTask struct {

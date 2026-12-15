@@ -230,6 +230,19 @@ func newHTTPClientWithDeps(
 
 type authOriginCtxKey struct{}
 
+type redirectObserverCtxKey struct{}
+
+// WithRedirectObserver attaches a read-only callback invoked on each HTTP redirect hop.
+func WithRedirectObserver(ctx context.Context, fn func(req *http.Request, via []*http.Request)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, redirectObserverCtxKey{}, fn)
+}
+
 func (c *HTTPClient) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxHTTPRedirects {
 		return errors.New("stopped after 20 redirects")
@@ -240,6 +253,9 @@ func (c *HTTPClient) checkRedirect(req *http.Request, via []*http.Request) error
 	}
 	if OriginOfURL(req.URL) != allowed {
 		deleteAuthorizationHeader(req.Header)
+	}
+	if observer, ok := req.Context().Value(redirectObserverCtxKey{}).(func(*http.Request, []*http.Request)); ok && observer != nil {
+		observer(req, via)
 	}
 	return nil
 }

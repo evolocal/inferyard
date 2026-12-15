@@ -465,6 +465,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 		}
 		defer client.CloseIdleConnections()
 	}
+	ctx, mirrorBypassed := withMirrorBypassTracker(ctx, opts.HFEndpoint)
 	if !opts.RequirePinned {
 		resolvedURL, resolvedKind, err := maybeResolveUnpinnedURL(ctx, sourceURL, kind, opts, client)
 		if err != nil {
@@ -474,7 +475,8 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	}
 	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
 	if isDirectoryAcquireTarget(kind, sourceURL) {
-		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
+		res, err := acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
+		return attachMirrorBypassDetail(res, err, mirrorBypassed)
 	}
 	source, err := parseSourceWithEndpoint(sourceURL, opts.HFEndpoint)
 	if err != nil {
@@ -484,7 +486,9 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 		return nil, err
 	}
 	if _, _, _, isShard := platforms.ParseGGUFShardFilename(sourceFilename(source.Path)); isShard {
-		return acquireShardedGGUF(ctx, source, opts, token, client, emitter)
+		res, err := acquireShardedGGUF(ctx, source, opts, token, client, emitter)
+		return attachMirrorBypassDetail(res, err, mirrorBypassed)
 	}
-	return acquireSingleFileModel(ctx, source, opts, token, client, emitter)
+	res, err := acquireSingleFileModel(ctx, source, opts, token, client, emitter)
+	return attachMirrorBypassDetail(res, err, mirrorBypassed)
 }

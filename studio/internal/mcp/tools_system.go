@@ -70,6 +70,17 @@ func systemReadTools() []Tool {
 				return svc.Settings(), nil
 			},
 		},
+		{
+			Meta: ToolMeta{
+				Name:        "hf_mirror_probe",
+				Description: "Probe whether the configured Hugging Face mirror endpoint is directly active or redirected to huggingface.co.",
+				InputSchema: objSchema(nil),
+				Annotations: readOnlyAnnotations("Probe Hugging Face Mirror", false),
+			},
+			Handler: func(ctx context.Context, svc *core.Service, _ json.RawMessage) (any, error) {
+				return apiResult(svc.ProbeHFMirror(ctx))
+			},
+		},
 	}
 }
 
@@ -78,7 +89,7 @@ func systemWriteTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "studio_settings_update",
-				Description: "Update Studio settings via patch keys (download_source, download_proxy, theme, accent, font_size, language, reasoning_mode, minimize_to_tray, keep_services_on_quit, workspace_root, extra_models_roots) or add/remove an extra models root.",
+				Description: "Update Studio settings via patch keys (download_source, download_proxy, use_hf_mirror, theme, accent, font_size, language, reasoning_mode, minimize_to_tray, keep_services_on_quit, workspace_root, extra_models_roots) or add/remove an extra models root.",
 				InputSchema: objSchema(map[string]any{
 					"patch":                    objProp("Partial settings object passed to UpdateSettings."),
 					"add_extra_models_root":    strProp("Optional absolute directory path to add as an extra models root."),

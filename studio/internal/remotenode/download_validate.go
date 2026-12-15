@@ -79,6 +79,11 @@ func isValidProxyPort(portStr string) bool {
 	if portStr == "" {
 		return true
 	}
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return false
+		}
+	}
 	p, err := strconv.Atoi(portStr)
 	return err == nil && p >= 1 && p <= 65535
 }
@@ -108,6 +113,31 @@ func validateProxyOrigin(raw any) *remote.RPCError {
 	parsed, err := url.Parse(s)
 	if err != nil || !isValidProxyURL(parsed) {
 		return &remote.RPCError{Code: "invalid_params", Message: "invalid_proxy_origin"}
+	}
+	return nil
+}
+
+func isValidHFEndpointURL(parsed *url.URL) bool {
+	if parsed.User != nil || parsed.Host == "" || strings.HasSuffix(parsed.Host, ":") || strings.Contains(parsed.Host, "@") || parsed.Hostname() == "" {
+		return false
+	}
+	if strings.ToLower(parsed.Scheme) != "https" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	return isValidProxyPort(parsed.Port())
+}
+
+func validateHFEndpoint(raw any) *remote.RPCError {
+	if raw == nil {
+		return nil
+	}
+	s, ok := raw.(string)
+	if !ok || s == "" || hasControlOrNonASCII(s) || strings.ContainsAny(s, "?#") {
+		return &remote.RPCError{Code: "invalid_params", Message: "invalid_hf_endpoint"}
+	}
+	parsed, err := url.Parse(s)
+	if err != nil || !isValidHFEndpointURL(parsed) {
+		return &remote.RPCError{Code: "invalid_params", Message: "invalid_hf_endpoint"}
 	}
 	return nil
 }

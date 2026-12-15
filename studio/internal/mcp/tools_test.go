@@ -3,7 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+
+	"inferyard/internal/provisioning"
+	"inferyard/studio/internal/core"
 )
 
 func callTool(t *testing.T, h *Handler, name string, args map[string]any) (map[string]any, bool) {
@@ -109,5 +113,75 @@ func TestServicePresetsAndDestructiveConfirmationGuards(t *testing.T) {
 		if !isErr || res["code"] != "confirmation_required" {
 			t.Fatalf("%s without confirm=true must fail with confirmation_required, got isErr=%v res=%v", tc.name, isErr, res)
 		}
+	}
+}
+
+func TestMCPHFMirrorProbeAndSettingsUpdate(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc := newTestCoreService(t)
+	h := NewHandler(svc)
+
+	// Verify tool list exposes hf_mirror_probe as read-only and studio_settings_update documents use_hf_mirror.
+	listReq, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": map[string]any{}})
+	rawList, _, _ := h.HandlePayload(context.Background(), listReq)
+	var listEnv struct {
+		Result struct {
+			Tools []ToolMeta `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(rawList, &listEnv); err != nil {
+		t.Fatalf("unmarshal tools/list: %v", err)
+	}
+	var sawProbe, sawSettingsUpdate bool
+	for _, tool := range listEnv.Result.Tools {
+		switch tool.Name {
+		case "hf_mirror_probe":
+			sawProbe = true
+			if tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint {
+				t.Fatalf("hf_mirror_probe must be annotated read-only: %+v", tool.Annotations)
+			}
+		case "studio_settings_update":
+			sawSettingsUpdate = true
+			if !strings.Contains(tool.Description, "use_hf_mirror") {
+				t.Fatalf("studio_settings_update description missing use_hf_mirror: %q", tool.Description)
+			}
+		}
+	}
+	if !sawProbe || !sawSettingsUpdate {
+		t.Fatalf("missing expected tools: probe=%v settingsUpdate=%v", sawProbe, sawSettingsUpdate)
+	}
+
+	// Update use_hf_mirror via studio_settings_update.
+	updated, isErr := callTool(t, h, "studio_settings_update", map[string]any{
+		"patch": map[string]any{"use_hf_mirror": true},
+	})
+	if isErr {
+		t.Fatalf("studio_settings_update(use_hf_mirror=true) failed: %+v", updated)
+	}
+	eff, _ := updated["effective"].(map[string]any)
+	if eff["use_hf_mirror"] != true || eff["effective_hf_endpoint"] != core.HFMirrorEndpoint || eff["hf_endpoint_source"] != core.HFEndpointSourceMirrorSetting {
+		t.Fatalf("unexpected effective settings after use_hf_mirror update: %+v", eff)
+	}
+
+	// Call hf_mirror_probe with mocked probe response.
+	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		return provisioning.HFMirrorProbeResult{
+			Endpoint:       opts.Endpoint,
+			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
+			HTTPStatus:     302,
+			RedirectTarget: "https://huggingface.co/api/models/demo",
+		}
+	})
+	defer restore()
+
+	probed, isErr := callTool(t, h, "hf_mirror_probe", map[string]any{})
+	if isErr {
+		t.Fatalf("hf_mirror_probe failed: %+v", probed)
+	}
+	if probed["status"] != provisioning.HFMirrorProbeRedirectedToOrigin ||
+		probed["endpoint"] != core.HFMirrorEndpoint ||
+		probed["use_hf_mirror"] != true ||
+		probed["hf_endpoint_source"] != core.HFEndpointSourceMirrorSetting {
+		t.Fatalf("unexpected hf_mirror_probe output: %+v", probed)
 	}
 }

@@ -96,11 +96,19 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		cardDivider(c)
 		s.languageSettingRow(c)
 		cardDivider(c)
-		s.downloadSourceSettingRow(c)
-		cardDivider(c)
-		s.hfMirrorSettingRow(c)
-		cardDivider(c)
 		s.reasoningModeSettingRow(c)
+	})
+
+	ui.Column(c.Key("settings-network-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+		groupedSection(c, tr(c, "settings.group.network"), nil, func() {
+			s.downloadSourceSettingRow(c)
+			cardDivider(c)
+			s.hfMirrorSettingRow(c)
+			cardDivider(c)
+			ui.Column(c.Key("settings-network-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+				s.proxySettingRows(c)
+			})
+		})
 	})
 
 	s.settingsCommunitySection(c)
@@ -116,12 +124,6 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 	ui.Column(c.Key("settings-storage-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
 		groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
 			s.storageSettingSection(c)
-			ui.Box(c.Key("settings-storage-divider")).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
-				cardDivider(c)
-			})
-			ui.Column(c.Key("settings-storage-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-				s.proxySettingRows(c)
-			})
 		})
 	})
 

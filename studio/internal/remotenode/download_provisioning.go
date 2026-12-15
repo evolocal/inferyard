@@ -26,11 +26,12 @@ func (m *DownloadManager) runModelDownload(
 		return 0, mapModelDownloadError(err)
 	}
 	proxyOrigin := strings.TrimSpace(stringField(params, "proxy_origin"))
+	hfEndpoint := strings.TrimSpace(stringField(params, "hf_endpoint"))
 	tokenEnv := strings.TrimSpace(stringField(params, "token_env"))
 	timeout := parseTimeoutSeconds(params["timeout_seconds"])
 	pinnedURL, err := m.resolvePinnedModelURL(ctx, source, provisioning.ModelResolveOptions{
 		URL: trimmed, Kind: source.Kind, TokenEnv: tokenEnv, Timeout: timeout,
-		ProxyOrigin: proxyOrigin, Client: m.httpClient,
+		ProxyOrigin: proxyOrigin, HFEndpoint: hfEndpoint, Client: m.httpClient,
 	})
 	if err != nil {
 		return 0, mapModelDownloadError(err)
@@ -43,6 +44,7 @@ func (m *DownloadManager) runModelDownload(
 		TokenEnv:      tokenEnv,
 		Timeout:       timeout,
 		ProxyOrigin:   proxyOrigin,
+		HFEndpoint:    hfEndpoint,
 		Resume:        resume,
 		RequirePinned: true,
 		OnProgress:    progressCB,
