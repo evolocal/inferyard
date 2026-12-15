@@ -152,7 +152,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 			turnBeforeSend = beforeSend
 		} else {
 			if err := ctx.Err(); err != nil {
-				r.handleCancelled(phase, key, startedNS, episodeSendNS, admissionDeadlineNS != nil, nil)
+				r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, nil, turn)
 				return nil, err
 			}
 			idleWait := 10.0
@@ -163,6 +163,10 @@ func (r *TrialRequests) runOSOpsEpisode(
 			// native_observed/idle_observed events while active == key.
 			idle, idleErr := ObserveService(ctx, r.Adapter, idleWait, nil, phase, key)
 			if idleErr != nil {
+				if ctx.Err() != nil {
+					r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, nil, turn)
+					return nil, ctx.Err()
+				}
 				return nil, idleErr
 			}
 			if !idle {
@@ -179,10 +183,13 @@ func (r *TrialRequests) runOSOpsEpisode(
 		}
 
 		prevState := r.Adapter.LastState()
-		term, gErr := r.awaitGeneration(
-			ctx, phase, key, turnBody, emitter.turnEmit(turn), turnBeforeSend,
-			&startedNS, admissionDeadlineNS != nil && turn == 1, prevState,
-		)
+		term, gErr := r.awaitGenerationWithCancel(ctx, turnBody, emitter.turnEmit(turn), turnBeforeSend, func(dispatchNS int64) {
+			sendNS := episodeSendNS
+			if sendNS == 0 {
+				sendNS = dispatchNS
+			}
+			r.handleOSOpsCancelled(phase, key, startedNS, sendNS, emitter, prevState, turn)
+		})
 		if startErr != nil {
 			return nil, startErr
 		}
@@ -202,30 +209,8 @@ func (r *TrialRequests) runOSOpsEpisode(
 		emitter.commitTurn(term)
 
 		if asString(term["execution_state"]) != "completed" {
-			if episodeSendNS == 0 && startedNS != nil {
-				episodeSendNS = *startedNS
-			}
-			errCat := term["error_category"]
-			if turn > 1 && emitter.emittedHTTP && emitter.httpStatusCode == 200 && asString(errCat) == "http_error" {
-				errCat = "turn_http_error"
-			}
-			failTS, failContent, emitUsage, fErr := emitter.emitFailedClose(
-				r.clockNS(), episodeSendNS, asString(term["content"]), term["raw_finish_reason"],
-			)
-			if fErr != nil {
-				return nil, fErr
-			}
-			rawFinish := term["raw_finish_reason"]
-			if emitter.emittedHTTP && emitter.httpStatusCode != 200 {
-				rawFinish = nil
-			}
-			failedTerm := buildEpisodeTerminal(
-				nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
-				failTS, emitter.totalCompTokens, emitUsage, emitter.usageSource, emitter.usageScope,
-				emitter.reasoning.String(), failContent,
-				asString(term["execution_state"]), rawFinish, errCat, false,
-			)
-			return r.finalizeTerminal(ctx, phase, key, caseDoc, failedTerm)
+			return r.finalizeOSOpsFailed(ctx, phase, key, caseDoc, startedNS, episodeSendNS, emitter, turn,
+				asString(term["execution_state"]), asString(term["content"]), term["raw_finish_reason"], term["error_category"])
 		}
 
 		contentText := asString(term["content"])
@@ -240,6 +225,10 @@ func (r *TrialRequests) runOSOpsEpisode(
 			break
 		}
 		if len(calls) == 0 {
+			if rawFR == "tool_calls" {
+				return r.finalizeOSOpsFailed(ctx, phase, key, caseDoc, startedNS, episodeSendNS, emitter, turn,
+					"failed", contentText, rawFR, "empty_tool_calls")
+			}
 			stopReason = "completed"
 			if rawFR == "stop" {
 				lastFinishReason = rawFR
@@ -283,21 +272,108 @@ func (r *TrialRequests) runOSOpsEpisode(
 	if err != nil {
 		return nil, err
 	}
-	var usageSource, usageScope any
-	if emitter.hasUsage {
-		usageSource = emitter.usageSource
-		if asString(usageSource) == "" {
-			usageSource = "response_usage"
-		}
-		usageScope = emitter.usageScope
-	}
+	compTokens, hasUsage, usageSource, usageScope := emitter.effectiveUsage()
 	finalTerm := buildEpisodeTerminal(
 		nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
-		closeTS, emitter.totalCompTokens, emitter.hasUsage, usageSource, usageScope,
+		closeTS, compTokens, hasUsage, usageSource, usageScope,
 		emitter.reasoning.String(), snapJSON,
 		"completed", lastFinishReason, nil, true,
 	)
 	return r.finalizeTerminal(ctx, phase, key, caseDoc, finalTerm)
+}
+
+func (r *TrialRequests) finalizeOSOpsFailed(
+	ctx context.Context,
+	phase, key string,
+	caseDoc map[string]any,
+	startedNS *int64,
+	episodeSendNS int64,
+	emitter *osOpsEpisodeEmitter,
+	turn int,
+	execState, content string,
+	rawFinish, errCat any,
+) (map[string]any, error) {
+	if episodeSendNS == 0 && startedNS != nil {
+		episodeSendNS = *startedNS
+	}
+	if turn > 1 && emitter.emittedHTTP && emitter.httpStatusCode == 200 && asString(errCat) == "http_error" {
+		errCat = "turn_http_error"
+	}
+	failTS, failContent, emitUsage, fErr := emitter.emitFailedClose(r.clockNS(), episodeSendNS, content, rawFinish)
+	if fErr != nil {
+		return nil, fErr
+	}
+	if emitter.emittedHTTP && emitter.httpStatusCode != 200 {
+		rawFinish = nil
+	}
+	compTokens, _, usageSource, usageScope := emitter.effectiveUsage()
+	failedTerm := buildEpisodeTerminal(
+		nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
+		failTS, compTokens, emitUsage, usageSource, usageScope,
+		emitter.reasoning.String(), failContent,
+		execState, rawFinish, errCat, false,
+	)
+	return r.finalizeTerminal(ctx, phase, key, caseDoc, failedTerm)
+}
+
+func (r *TrialRequests) handleOSOpsCancelled(
+	phase, key string,
+	startedNS *int64,
+	episodeSendNS int64,
+	emitter *osOpsEpisodeEmitter,
+	prevState *adapters.ResponseState,
+	turn int,
+) {
+	curState := r.Adapter.LastState()
+	if curState == prevState {
+		curState = nil
+	}
+	if curState != nil && !adapterSelfCancels(r.Adapter) {
+		if ca, ok := r.Adapter.(cancellableAdapter); ok {
+			_, _ = ca.Cancel(context.Background(), curState.RequestID)
+		}
+	}
+	if startedNS != nil {
+		sendNS := episodeSendNS
+		if sendNS == 0 {
+			sendNS = *startedNS
+		}
+		cancelTS := emitter.clampTS(r.clockNS(), sendNS)
+		errCat := r.CancellationReason()
+		if turn == 1 && curState == nil {
+			errCat += "_before_send"
+		}
+		term := buildEpisodeTerminal(
+			nil, sendNS, emitter.firstContentNS, emitter.firstAnswerNS,
+			cancelTS, 0, false, nil, nil,
+			emitter.reasoning.String(), "",
+			"cancelled", nil, errCat, false,
+		)
+		_ = appendJournalEvent(r.Store, "request_finished", phase, key, term, &cancelTS)
+		r.boundary("request_end", key, phase)
+	}
+	residualKey := ""
+	if startedNS != nil {
+		residualKey = key
+	}
+	if r.Sampler != nil {
+		r.Sampler.SetPhase("residual", residualKey)
+	}
+	if IsNative(r.Adapter) && startedNS != nil && curState == nil && !adapterNativeUncertain(r.Adapter) {
+		// Cancellation occurred cleanly between completed turns; avoid emitting a
+		// non-uncertain native_observed event after request_finished(cancelled).
+		if idle, err := ObserveService(context.Background(), r.Adapter, 5.0, nil, "residual", residualKey); err == nil && idle {
+			_ = r.Lock.MarkClean()
+		}
+		return
+	}
+	if idle, err := r.Idle(context.Background(), "residual", residualKey); err == nil && idle {
+		if curState == nil && !adapterNativeUncertain(r.Adapter) {
+			_ = r.Lock.MarkClean()
+		} else {
+			_, _ = CleanObserved(r.Lock, r.Adapter, r.Store, r.Store.RunID(), residualKey, nil)
+		}
+	}
 }
 
 func sanitizeHistoryToolCalls(calls []adapters.ToolCall) []adapters.ToolCall {

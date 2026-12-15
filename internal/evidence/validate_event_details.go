@@ -25,8 +25,8 @@ func validateEngineTimingsData(data map[string]any) error {
 	}
 	allowed := map[string]bool{
 		"definition": true, "final": true, "speculative": true, "missing_reason": true,
-		"cache_n": true, "prompt_n": true, "predicted_n": true, "prompt_ms": true,
-		"predicted_ms": true, "prompt_per_second": true, "predicted_per_second": true,
+		"cache_n": true, "prompt_n": true, "predicted_n": true, "decode_steps": true,
+		"prompt_ms": true, "predicted_ms": true, "prompt_per_second": true, "predicted_per_second": true,
 	}
 	for k := range data {
 		if !allowed[k] {
@@ -46,6 +46,14 @@ func validateEngineTimingsData(data map[string]any) error {
 		}
 		if _, ok := asNonNegInt(data[k]); !ok {
 			return NewEvidenceError("invalid_event")
+		}
+	}
+	if dsRaw, exists := data["decode_steps"]; exists && dsRaw != nil {
+		ds, ok := asNonNegInt(dsRaw)
+		if !ok {
+			countsOK = false
+		} else if predN, pOk := asNonNegInt(data["predicted_n"]); pOk && ds > predN {
+			countsOK = false
 		}
 	}
 	dursOK := true

@@ -19,6 +19,18 @@ func (r *TrialRequests) awaitGeneration(
 	useStarted bool,
 	prevState *adapters.ResponseState,
 ) (map[string]any, error) {
+	return r.awaitGenerationWithCancel(ctx, body, emit, beforeSend, func(dispatchNS int64) {
+		r.handleCancelled(phase, key, *startedRef, dispatchNS, useStarted, prevState)
+	})
+}
+
+func (r *TrialRequests) awaitGenerationWithCancel(
+	ctx context.Context,
+	body map[string]any,
+	emit adapters.EmitFunc,
+	beforeSend adapters.BeforeSendFunc,
+	onCancel func(dispatchNS int64),
+) (map[string]any, error) {
 	dispatchNS := r.clockNS()
 	timeoutSec, _ := asFloat64(asMap(r.Config["execution"])["timeout_seconds"])
 	genCtx, genCancel := context.WithCancel(ctx)
@@ -48,7 +60,9 @@ waitLoop:
 			if res.err != nil && !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, context.DeadlineExceeded) {
 				return nil, res.err
 			}
-			r.handleCancelled(phase, key, *startedRef, dispatchNS, useStarted, prevState)
+			if onCancel != nil {
+				onCancel(dispatchNS)
+			}
 			return nil, ctx.Err()
 		case <-ticker.C:
 			if r.Sampler != nil && !r.Sampler.Alive() {
@@ -60,7 +74,9 @@ waitLoop:
 	}
 	if res.err != nil {
 		if ctx.Err() != nil && (errors.Is(res.err, context.Canceled) || errors.Is(res.err, context.DeadlineExceeded)) {
-			r.handleCancelled(phase, key, *startedRef, dispatchNS, useStarted, prevState)
+			if onCancel != nil {
+				onCancel(dispatchNS)
+			}
 			return nil, ctx.Err()
 		}
 		return nil, res.err

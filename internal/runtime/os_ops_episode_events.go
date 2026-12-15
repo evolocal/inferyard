@@ -29,6 +29,7 @@ type osOpsEpisodeEmitter struct {
 	reasoning strings.Builder
 
 	hasUsage          bool
+	usageMissingTurn  bool
 	turnHasUsage      bool
 	turnHasPrompt     bool
 	turnPromptTokens  int64
@@ -39,9 +40,19 @@ type osOpsEpisodeEmitter struct {
 	usageSource       any
 	usageScope        any
 
+	turnLabUsage         map[string]any
+	labUsageStarted      bool
+	labUsageMissingTurn  bool
+	labUsageTotals       [4]int64
+	labUsageFieldMissing [4]bool
+	labUsageFieldReason  [4]string
+
 	turnHasTimings     bool
 	turnTimingsData    map[string]any
 	hasTimings         bool
+	timingsMissingTurn bool
+	timingsTurnCount   int
+	timingsDecodeSteps int64
 	timingsInvalid     bool
 	timingsRawInvalid  map[string]any
 	timingsDef         string
@@ -75,6 +86,7 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 	e.turnHasPrompt = false
 	e.turnPromptTokens = 0
 	e.turnCompTokens = 0
+	e.turnLabUsage = nil
 	e.turnHasTimings = false
 	e.turnTimingsData = nil
 	return func(kind string, data map[string]any, ts int64) error {
@@ -124,6 +136,9 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 		case "usage":
 			e.observeUsage(data)
 			return nil
+		case "lab_usage":
+			e.observeLabUsage(data)
+			return nil
 		case "engine_timings":
 			e.observeEngineTimings(data)
 			return nil
@@ -156,6 +171,19 @@ func (e *osOpsEpisodeEmitter) observeUsage(data map[string]any) {
 	}
 }
 
+var labUsageFieldKeys = [4]string{"prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens"}
+
+func (e *osOpsEpisodeEmitter) observeLabUsage(data map[string]any) {
+	if data == nil {
+		return
+	}
+	cp := make(map[string]any, len(data))
+	for k, v := range data {
+		cp[k] = v
+	}
+	e.turnLabUsage = cp
+}
+
 func (e *osOpsEpisodeEmitter) observeEngineTimings(data map[string]any) {
 	if data == nil {
 		return
@@ -172,8 +200,9 @@ func (e *osOpsEpisodeEmitter) observeEngineTimings(data map[string]any) {
 	e.turnTimingsData = cp
 }
 
-// commitTurn folds the current turn's final usage and engine_timings into the
-// episode totals exactly once, preventing duplicate per-turn emissions from doubling counts.
+// commitTurn folds the current turn's final usage, lab_usage, and engine_timings into the
+// episode totals exactly once. If any completed turn omits usage or timings, the corresponding
+// episode-level metric stays null rather than publishing a partial total.
 func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any) {
 	if !e.turnHasUsage && term != nil {
 		if ct, ok := strictInt64(term["completion_tokens"]); ok {
@@ -187,21 +216,77 @@ func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any) {
 	if e.turnHasUsage {
 		e.totalCompTokens += e.turnCompTokens
 		e.hasUsage = true
-	}
-	if e.turnHasPrompt {
-		e.totalPromptTokens += e.turnPromptTokens
-		e.hasPromptTokens = true
+		if e.turnHasPrompt {
+			e.totalPromptTokens += e.turnPromptTokens
+			e.hasPromptTokens = true
+		} else {
+			e.hasPromptTokens = false
+		}
+	} else {
+		e.usageMissingTurn = true
 	}
 	e.turnHasUsage = false
 	e.turnHasPrompt = false
 	e.turnPromptTokens = 0
 	e.turnCompTokens = 0
 
+	if e.turnLabUsage != nil {
+		e.mergeTurnLabUsage(e.turnLabUsage)
+	} else {
+		e.labUsageMissingTurn = true
+	}
+	e.turnLabUsage = nil
+
 	if e.turnHasTimings && e.turnTimingsData != nil {
 		e.mergeTurnTimings(e.turnTimingsData)
+	} else {
+		e.timingsMissingTurn = true
 	}
 	e.turnHasTimings = false
 	e.turnTimingsData = nil
+}
+
+func (e *osOpsEpisodeEmitter) mergeTurnLabUsage(data map[string]any) {
+	e.labUsageStarted = true
+	reasons, _ := data["usage_missing_reasons"].(map[string]any)
+	for i, k := range labUsageFieldKeys {
+		raw := data[k]
+		if raw == nil {
+			e.labUsageFieldMissing[i] = true
+			if r := asString(reasons[k]); r != "" && e.labUsageFieldReason[i] == "" {
+				e.labUsageFieldReason[i] = r
+			}
+			continue
+		}
+		if v, ok := strictInt64(raw); ok {
+			e.labUsageTotals[i] += v
+		} else {
+			e.labUsageFieldMissing[i] = true
+		}
+	}
+}
+
+func (e *osOpsEpisodeEmitter) buildLabUsagePayload() map[string]any {
+	if !e.labUsageStarted || e.labUsageMissingTurn {
+		return nil
+	}
+	out := make(map[string]any, 5)
+	reasons := make(map[string]any, 4)
+	for i, k := range labUsageFieldKeys {
+		if e.labUsageFieldMissing[i] {
+			out[k] = nil
+			reason := e.labUsageFieldReason[i]
+			if reason == "" {
+				reason = "not_reported"
+			}
+			reasons[k] = reason
+		} else {
+			out[k] = e.labUsageTotals[i]
+			reasons[k] = nil
+		}
+	}
+	out["usage_missing_reasons"] = reasons
+	return out
 }
 
 func (e *osOpsEpisodeEmitter) mergeTurnTimings(data map[string]any) {
@@ -211,6 +296,7 @@ func (e *osOpsEpisodeEmitter) mergeTurnTimings(data map[string]any) {
 		e.timingsRawInvalid = data
 		return
 	}
+	e.timingsTurnCount++
 	if e.timingsDef == "" {
 		e.timingsDef = asString(data["definition"])
 	}
@@ -225,6 +311,9 @@ func (e *osOpsEpisodeEmitter) mergeTurnTimings(data map[string]any) {
 	}
 	if v, ok := strictInt64(data["predicted_n"]); ok {
 		e.timingsPredN += v
+		if v > 1 {
+			e.timingsDecodeSteps += v - 1
+		}
 	}
 	if f, ok := toFloat64(data["prompt_ms"]); ok {
 		e.timingsPromptMS += f
@@ -241,7 +330,7 @@ func (e *osOpsEpisodeEmitter) mergeTurnTimings(data map[string]any) {
 }
 
 func (e *osOpsEpisodeEmitter) buildAggregatedTimings() map[string]any {
-	if !e.hasTimings || !e.emittedArrival {
+	if !e.hasTimings || !e.emittedArrival || e.timingsMissingTurn {
 		return nil
 	}
 	if e.timingsInvalid && e.timingsRawInvalid != nil {
@@ -262,6 +351,9 @@ func (e *osOpsEpisodeEmitter) buildAggregatedTimings() map[string]any {
 		"prompt_ms":      e.timingsPromptMS,
 		"predicted_ms":   e.timingsPredMS,
 	}
+	if e.timingsTurnCount > 1 && def != timing.StrataDefinition && def != timing.OMLXDefinition {
+		rec["decode_steps"] = e.timingsDecodeSteps
+	}
 	if e.timingsHasPredPS || def == timing.StrataDefinition || def == timing.OMLXDefinition {
 		if e.timingsPredMS > 0 {
 			rec["predicted_per_second"] = float64(e.timingsPredN) / (e.timingsPredMS / 1000.0)
@@ -279,23 +371,31 @@ func (e *osOpsEpisodeEmitter) buildAggregatedTimings() map[string]any {
 	return rec
 }
 
-func (e *osOpsEpisodeEmitter) buildUsagePayload() map[string]any {
-	if !e.hasUsage {
-		return nil
+func (e *osOpsEpisodeEmitter) effectiveUsage() (int64, bool, any, any) {
+	if !e.hasUsage || e.usageMissingTurn {
+		return 0, false, nil, nil
 	}
 	src := e.usageSource
 	if asString(src) == "" {
 		src = "response_usage"
+	}
+	return e.totalCompTokens, true, src, e.usageScope
+}
+
+func (e *osOpsEpisodeEmitter) buildUsagePayload() map[string]any {
+	comp, ok, src, scope := e.effectiveUsage()
+	if !ok {
+		return nil
 	}
 	var pt any
 	if e.hasPromptTokens {
 		pt = e.totalPromptTokens
 	}
 	return map[string]any{
-		"completion_tokens": e.totalCompTokens,
+		"completion_tokens": comp,
 		"prompt_tokens":     pt,
 		"source":            src,
-		"scope":             e.usageScope,
+		"scope":             scope,
 	}
 }
 
@@ -321,6 +421,11 @@ func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, content, raw
 	}
 	if usage := e.buildUsagePayload(); usage != nil {
 		if err := appendJournalEvent(e.store, "usage", e.phase, e.key, usage, &ts); err != nil {
+			return ts, err
+		}
+	}
+	if lu := e.buildLabUsagePayload(); lu != nil {
+		if err := appendJournalEvent(e.store, "lab_usage", e.phase, e.key, lu, &ts); err != nil {
 			return ts, err
 		}
 	}
@@ -353,16 +458,22 @@ func (e *osOpsEpisodeEmitter) emitFailedClose(now, sendNS int64, content string,
 	}
 	if usage := e.buildUsagePayload(); usage != nil {
 		if err := appendJournalEvent(e.store, "usage", e.phase, e.key, usage, &ts); err != nil {
-			return ts, content, e.hasUsage, err
+			return ts, content, false, err
+		}
+	}
+	if lu := e.buildLabUsagePayload(); lu != nil {
+		if err := appendJournalEvent(e.store, "lab_usage", e.phase, e.key, lu, &ts); err != nil {
+			return ts, content, false, err
 		}
 	}
 	if fr := asString(rawFinish); fr != "" {
 		if err := appendJournalEvent(e.store, "finish", e.phase, e.key, map[string]any{"raw_finish_reason": fr}, &ts); err != nil {
-			return ts, content, e.hasUsage, err
+			return ts, content, false, err
 		}
 	}
 	e.noteTS(ts)
-	return ts, content, e.hasUsage, nil
+	_, ok, _, _ := e.effectiveUsage()
+	return ts, content, ok, nil
 }
 
 func toFloat64(v any) (float64, bool) {

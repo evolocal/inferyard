@@ -116,6 +116,9 @@ func (p *PrismStreamProtocol) Accept(data string, ts int64) error {
 		if calls := p.toolCalls.Calls(); len(calls) > 0 {
 			p.state.ToolCalls = calls
 		}
+		if p.state.FinishReason == "tool_calls" && len(p.state.ToolCalls) == 0 {
+			return &ProtocolError{Reason: "empty_tool_calls"}
+		}
 		if err := p.Flush(ts); err != nil {
 			return err
 		}

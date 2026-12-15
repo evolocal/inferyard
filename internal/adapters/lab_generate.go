@@ -319,6 +319,9 @@ func (a *LabAdapter) streamLabCompletion(
 	if reqCtx.Err() != nil {
 		return 0, reqCtx.Err()
 	}
+	if state.FinishReason == "tool_calls" && len(state.ToolCalls) == 0 {
+		return 0, &evidence.LabProtocolError{Reason: "empty_tool_calls"}
+	}
 	state.Done = true
 	if native {
 		a.nativeUncertain = false
