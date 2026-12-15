@@ -140,6 +140,9 @@ func TestMCPHFMirrorProbeAndSettingsUpdate(t *testing.T) {
 			if tool.Annotations.ReadOnlyHint == nil || !*tool.Annotations.ReadOnlyHint {
 				t.Fatalf("hf_mirror_probe must be annotated read-only: %+v", tool.Annotations)
 			}
+			if tool.Annotations.OpenWorldHint == nil || !*tool.Annotations.OpenWorldHint {
+				t.Fatalf("hf_mirror_probe must be annotated openWorldHint=true: %+v", tool.Annotations)
+			}
 		case "studio_settings_update":
 			sawSettingsUpdate = true
 			if !strings.Contains(tool.Description, "use_hf_mirror") {

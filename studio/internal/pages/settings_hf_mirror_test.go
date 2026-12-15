@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"testing"
@@ -295,4 +296,146 @@ func TestSettingsDisableHFMirrorCancelsAndDropsStaleProbe(t *testing.T) {
 		t.Fatalf("expected stale probe result dropped after disable, got %+v", snap)
 	}
 	requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
+}
+
+func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: false})
+
+	probeEntered := make(chan struct{}, 1)
+	releaseProbe := make(chan struct{})
+	var canceled bool
+	var mu sync.Mutex
+	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		select {
+		case probeEntered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			mu.Lock()
+			canceled = true
+			mu.Unlock()
+		case <-releaseProbe:
+		}
+		return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+	})
+	defer restore()
+
+	tt := renderThemed(s.generalSettingsView, 980, 1100)
+	settleFrames(tt)
+	click(t, tt, l10n.TR("settings.hf_mirror.probe_action"))
+	<-probeEntered
+
+	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"theme": json.RawMessage(`"dark"`)})
+	if apiErr != nil {
+		t.Fatalf("UpdateSettings(theme) failed: %+v", apiErr)
+	}
+	s.applySettings(updated)
+	close(releaseProbe)
+	drain(t, 1)
+	settleFrames(tt)
+
+	mu.Lock()
+	wasCanceled := canceled
+	mu.Unlock()
+	snap := s.hfMirrorProbe.snapshot()
+	if wasCanceled || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+		t.Fatalf("unrelated refresh should preserve manual probe: canceled=%v snap=%+v", wasCanceled, snap)
+	}
+}
+
+func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+
+	firstEntered := make(chan struct{}, 1)
+	secondDone := make(chan string, 1)
+	var firstCanceled bool
+	var mu sync.Mutex
+	var calls int
+	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		mu.Lock()
+		calls++
+		callNum := calls
+		mu.Unlock()
+		if callNum == 1 {
+			firstEntered <- struct{}{}
+			<-ctx.Done()
+			mu.Lock()
+			firstCanceled = true
+			mu.Unlock()
+			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, Cause: "cancelled"}
+		}
+		secondDone <- opts.ProxyOrigin
+		return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+	})
+	defer restore()
+
+	s.startHFMirrorProbe(true)
+	<-firstEntered
+
+	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_proxy": json.RawMessage(`"http://127.0.0.1:7890"`)})
+	if apiErr != nil {
+		t.Fatalf("UpdateSettings(download_proxy) failed: %+v", apiErr)
+	}
+	s.applySettings(updated)
+
+	select {
+	case gotProxy := <-secondDone:
+		if gotProxy != "http://127.0.0.1:7890" {
+			t.Fatalf("expected reprobe with new proxy, got %q", gotProxy)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for reprobe after external proxy update")
+	}
+	drain(t, 1)
+
+	mu.Lock()
+	wasCanceled := firstCanceled
+	mu.Unlock()
+	snap := s.hfMirrorProbe.snapshot()
+	if !wasCanceled || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+		t.Fatalf("expected stale probe canceled and new proxy probe applied: canceled=%v snap=%+v", wasCanceled, snap)
+	}
+}
+
+func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "https://mirror.example.org")
+	svc, s, _ := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+
+	firstEntered := make(chan struct{}, 1)
+	var firstCanceled bool
+	var mu sync.Mutex
+	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		select {
+		case firstEntered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		mu.Lock()
+		firstCanceled = true
+		mu.Unlock()
+		return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+	})
+	defer restore()
+
+	s.startHFMirrorProbe(true)
+	<-firstEntered
+
+	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	if apiErr != nil {
+		t.Fatalf("UpdateSettings(use_hf_mirror=false) failed: %+v", apiErr)
+	}
+	s.applySettings(updated)
+
+	waitForCondition(t, 2*time.Second, "old endpoint probe canceled", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return firstCanceled
+	})
+	snap := s.hfMirrorProbe.snapshot()
+	if snap.probing || snap.hasResult {
+		t.Fatalf("expected old hf-mirror.com probe cleared after switch off with env override, got %+v", snap)
+	}
 }

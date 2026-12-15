@@ -141,9 +141,7 @@ func (s *viewState) syncSavedProxy(patch map[string]json.RawMessage, submitted s
 		if strings.TrimSpace(s.downloadProxy) == strings.TrimSpace(submitted.downloadProxy) {
 			s.loadProxySettings(value)
 		}
-		if s.shouldProbeHFMirrorOnProxyChange(value) {
-			s.startHFMirrorProbe(false)
-		}
+		s.syncHFMirrorNetworkConfig(value)
 	}
 }
 

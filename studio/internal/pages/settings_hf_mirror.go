@@ -15,6 +15,11 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
+type hfMirrorProbeConfig struct {
+	endpoint string
+	proxy    string
+}
+
 type hfMirrorProbeSnapshot struct {
 	probing   bool
 	hasResult bool
@@ -22,12 +27,26 @@ type hfMirrorProbeSnapshot struct {
 }
 
 type hfMirrorProbeState struct {
-	mu        sync.Mutex
-	seq       uint64
-	probing   bool
-	hasResult bool
-	result    core.HFMirrorProbeResponse
-	cancel    context.CancelFunc
+	mu           sync.Mutex
+	seq          uint64
+	probing      bool
+	hasResult    bool
+	result       core.HFMirrorProbeResponse
+	config       hfMirrorProbeConfig
+	lastNet      hfMirrorProbeConfig
+	lastNetKnown bool
+	cancel       context.CancelFunc
+}
+
+func hfMirrorProbeTarget(useMirror bool, eff core.EffectiveSettings) hfMirrorProbeConfig {
+	endpoint := core.HFMirrorEndpoint
+	if !useMirror && eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != "" {
+		endpoint = strings.TrimSpace(eff.EffectiveHFEndpoint)
+	}
+	return hfMirrorProbeConfig{
+		endpoint: endpoint,
+		proxy:    strings.TrimSpace(emptyText(eff.DownloadProxy)),
+	}
 }
 
 func (p *hfMirrorProbeState) snapshot() hfMirrorProbeSnapshot {
@@ -40,6 +59,13 @@ func (p *hfMirrorProbeState) snapshot() hfMirrorProbeSnapshot {
 	}
 }
 
+func (p *hfMirrorProbeState) setLastNet(cfg hfMirrorProbeConfig) {
+	p.mu.Lock()
+	p.lastNet = cfg
+	p.lastNetKnown = true
+	p.mu.Unlock()
+}
+
 func (s *viewState) clearHFMirrorProbe() {
 	s.hfMirrorProbe.mu.Lock()
 	if s.hfMirrorProbe.cancel != nil {
@@ -50,6 +76,7 @@ func (s *viewState) clearHFMirrorProbe() {
 	s.hfMirrorProbe.probing = false
 	s.hfMirrorProbe.hasResult = false
 	s.hfMirrorProbe.result = core.HFMirrorProbeResponse{}
+	s.hfMirrorProbe.config = hfMirrorProbeConfig{}
 	s.hfMirrorProbe.mu.Unlock()
 }
 
@@ -57,11 +84,8 @@ func (s *viewState) waitHFMirrorPersist() {
 	s.hfMirrorPersist.wait()
 }
 
-func (s *viewState) shouldProbeHFMirrorOnProxyChange(v core.SettingsResponse) bool {
-	return s.useHFMirror || v.Effective.UseHFMirror || v.Effective.HFEndpointSource == core.HFEndpointSourceEnv
-}
-
 func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
+	target := hfMirrorProbeTarget(s.useHFMirror, s.settings.Effective)
 	s.hfMirrorProbe.mu.Lock()
 	if s.hfMirrorProbe.cancel != nil {
 		s.hfMirrorProbe.cancel()
@@ -72,6 +96,7 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 		s.hfMirrorProbe.probing = false
 		s.hfMirrorProbe.hasResult = false
 		s.hfMirrorProbe.result = core.HFMirrorProbeResponse{}
+		s.hfMirrorProbe.config = hfMirrorProbeConfig{}
 		s.hfMirrorProbe.mu.Unlock()
 		return
 	}
@@ -83,6 +108,9 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 	s.hfMirrorProbe.probing = true
 	s.hfMirrorProbe.hasResult = false
 	s.hfMirrorProbe.result = core.HFMirrorProbeResponse{}
+	s.hfMirrorProbe.config = target
+	s.hfMirrorProbe.lastNet = target
+	s.hfMirrorProbe.lastNetKnown = true
 	s.hfMirrorProbe.mu.Unlock()
 
 	go func() {
@@ -121,13 +149,42 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 	}()
 }
 
-func (s *viewState) loadHFMirrorSettings(v core.SettingsResponse) {
+func (s *viewState) syncHFMirrorNetworkConfig(v core.SettingsResponse) {
+	prevUseMirror := s.useHFMirror
+	nextUseMirror := v.Effective.UseHFMirror || v.Settings.UseHFMirror
+	nextNet := hfMirrorProbeTarget(nextUseMirror, v.Effective)
 	if !s.hfMirrorPersist.saving {
-		s.useHFMirror = v.Effective.UseHFMirror || v.Settings.UseHFMirror
-		if !s.useHFMirror && v.Effective.HFEndpointSource != core.HFEndpointSourceEnv {
-			s.clearHFMirrorProbe()
-		}
+		s.useHFMirror = nextUseMirror
 	}
+
+	s.hfMirrorProbe.mu.Lock()
+	prevNetKnown := s.hfMirrorProbe.lastNetKnown
+	prevNet := s.hfMirrorProbe.lastNet
+	probeActiveOrDone := s.hfMirrorProbe.probing || s.hfMirrorProbe.hasResult
+	probeMismatch := probeActiveOrDone && s.hfMirrorProbe.config != nextNet
+	s.hfMirrorProbe.lastNet = nextNet
+	s.hfMirrorProbe.lastNetKnown = true
+	s.hfMirrorProbe.mu.Unlock()
+
+	netChanged := prevNetKnown && prevNet != nextNet
+	if !netChanged && !probeMismatch {
+		if !s.hfMirrorPersist.saving && prevUseMirror && !nextUseMirror {
+			s.clearHFMirrorProbe()
+		} else if !s.hfMirrorPersist.saving && prevNetKnown && !prevUseMirror && nextUseMirror {
+			s.startHFMirrorProbe(true)
+		}
+		return
+	}
+
+	s.clearHFMirrorProbe()
+	shouldReprobe := nextUseMirror || (v.Effective.HFEndpointSource == core.HFEndpointSourceEnv && prevNetKnown && prevNet.proxy != nextNet.proxy)
+	if shouldReprobe {
+		s.startHFMirrorProbe(nextUseMirror)
+	}
+}
+
+func (s *viewState) loadHFMirrorSettings(v core.SettingsResponse) {
+	s.syncHFMirrorNetworkConfig(v)
 }
 
 func (s *viewState) changeHFMirror(enabled bool) {
@@ -137,6 +194,7 @@ func (s *viewState) changeHFMirror(enabled bool) {
 	s.useHFMirror = enabled
 	if !enabled {
 		s.clearHFMirrorProbe()
+		s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(false, s.settings.Effective))
 	}
 	s.hfMirrorPersist.persist(s, settingPersistSpec[bool]{
 		key: "use_hf_mirror", value: enabled, flushOnCancel: true, clearSettings: true,
@@ -145,15 +203,14 @@ func (s *viewState) changeHFMirror(enabled bool) {
 			s.settings.Effective.UseHFMirror = saved.Effective.UseHFMirror
 			s.settings.Effective.EffectiveHFEndpoint = saved.Effective.EffectiveHFEndpoint
 			s.settings.Effective.HFEndpointSource = saved.Effective.HFEndpointSource
+			s.settings.Effective.DownloadProxy = saved.Effective.DownloadProxy
 		},
 		apply: func(resp core.SettingsResponse) {
-			s.useHFMirror = resp.Effective.UseHFMirror
-			if !s.useHFMirror && resp.Effective.HFEndpointSource != core.HFEndpointSourceEnv {
-				s.clearHFMirrorProbe()
-			}
+			s.syncHFMirrorNetworkConfig(resp)
 		},
 		rollback: func(*core.SettingsResponse, bool) {
 			s.useHFMirror = s.settings.Effective.UseHFMirror
+			s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(s.useHFMirror, s.settings.Effective))
 			if !s.useHFMirror {
 				s.clearHFMirrorProbe()
 			}

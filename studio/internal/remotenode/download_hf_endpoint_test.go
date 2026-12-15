@@ -105,7 +105,7 @@ func TestDownloadManagerModelRoutesThroughHFEndpoint(t *testing.T) {
 
 	doneCh := make(chan struct{}, 1)
 	mgr := newDownloadManager(stateDir, NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir}), nil, func(frame remote.ControlV2Frame) {
-		if frame.Method == remote.EventDownloadUpdated {
+		if frame.Event == remote.EventDownloadUpdated {
 			select {
 			case doneCh <- struct{}{}:
 			default:

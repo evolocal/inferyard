@@ -43,6 +43,27 @@ func TestProbeHFMirrorOutcomes(t *testing.T) {
 		}
 	})
 
+	t.Run("unreachable on 200 html login page", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("<!doctype html><html><body>Sign in</body></html>"))
+		}))
+		defer srv.Close()
+
+		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{
+			Endpoint: srv.URL,
+			Client:   client,
+		})
+		if res.Status != HFMirrorProbeUnreachable || res.HTTPStatus != http.StatusOK || res.Cause != "unexpected_content" {
+			t.Fatalf("expected unreachable unexpected_content on HTML 200, got %+v", res)
+		}
+	})
+
 	t.Run("redirected_to_origin sanitizes target", func(t *testing.T) {
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Location", "https://user:secret@HUGGINGFACE.CO/api/models/unsloth/demo?token=xyz#section")

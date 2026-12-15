@@ -75,7 +75,7 @@ func systemReadTools() []Tool {
 				Name:        "hf_mirror_probe",
 				Description: "Probe whether the configured Hugging Face mirror endpoint is directly active or redirected to huggingface.co.",
 				InputSchema: objSchema(nil),
-				Annotations: readOnlyAnnotations("Probe Hugging Face Mirror", false),
+				Annotations: readOnlyAnnotations("Probe Hugging Face Mirror", true),
 			},
 			Handler: func(ctx context.Context, svc *core.Service, _ json.RawMessage) (any, error) {
 				return apiResult(svc.ProbeHFMirror(ctx))

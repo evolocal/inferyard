@@ -139,6 +139,15 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 		return classifyHFMirrorRedirect(endpoint, req.URL, resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if looksLikeHTMLResponse(resp.Header.Get("Content-Type"), snippet) {
+			return HFMirrorProbeResult{
+				Endpoint:   endpoint,
+				Status:     HFMirrorProbeUnreachable,
+				HTTPStatus: resp.StatusCode,
+				Cause:      "unexpected_content",
+			}
+		}
 		return HFMirrorProbeResult{
 			Endpoint:   endpoint,
 			Status:     HFMirrorProbeActive,
@@ -151,6 +160,14 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 		HTTPStatus: resp.StatusCode,
 		Cause:      ClassifyHTTPStatus(resp.StatusCode),
 	}
+}
+
+func looksLikeHTMLResponse(contentType string, body []byte) bool {
+	if strings.Contains(strings.ToLower(contentType), "text/html") {
+		return true
+	}
+	trimmed := strings.TrimSpace(string(body))
+	return strings.HasPrefix(trimmed, "<")
 }
 
 func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, location string) HFMirrorProbeResult {
