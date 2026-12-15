@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.57
+
+- feat(studio): add one-click Connect to Magpie integration (#572)
+- ci(nightly): prefer self-hosted macOS ARM64 runner with macos-15 fallback (#571)
+- chore(models): import Linux 39GB CPU Qwen4 batch benchmark results (#570)
+- test(studio): fix Windows standalone plan receipt and macOS sidebar nav matching (#569)
+- feat: curate Inkling-2-Mini, fix oMLX matrix & Studio report sharing, show empty response state (#568)
+- perf(core,studio,engines): accelerate model start and stop lifecycle (#567)
+- feat(studio): pace and animate streamed AI text, wait rose, and live logs (#566)
+- refactor(studio): quiet noisy notifications across stack, toast, and OS channels (#565)
+- fix(studio): refine scrollbar styling and keep scrollbars clear of UI elements (#563)
+- feat(studio): turn header update progress into restart button without popup (#564)
+
 ## 0.0.56
 
 - feat(device-check,studio): detect local interfering processes and allow safe closing (#561)
