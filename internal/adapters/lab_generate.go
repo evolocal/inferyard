@@ -95,6 +95,9 @@ func (s *labGenerationSyncer) sync(now int64, final bool) error {
 			return err
 		}
 	}
+	if calls := s.genDec.ToolCalls(); len(calls) > 0 {
+		s.state.ToolCalls = calls
+	}
 	changed := !s.hasPrevUsage || !sameOptInt64(s.prevPrompt, s.state.PromptTokens) || !sameOptInt64(s.prevComp, s.state.CompletionTokens)
 	if changed && (s.state.PromptTokens != nil || s.state.CompletionTokens != nil) {
 		if err := SafeEmit(s.emit, "usage", UsagePayload(s.state.PromptTokens, s.state.CompletionTokens), now); err != nil {
@@ -183,10 +186,12 @@ func (a *LabAdapter) Generate(
 			return nil, err
 		}
 	}
+	allowTools := BodyHasTools(body)
+	genDec.SetAllowTools(allowTools)
 	if beforeSend != nil && !beforeSend(sendNS) {
 		return nil, nil
 	}
-	state := &ResponseState{TSendNS: sendNS, RequestID: requestID}
+	state := &ResponseState{TSendNS: sendNS, RequestID: requestID, AllowToolCalls: allowTools}
 	a.lastState = state
 	a.pendingRequest = requestID
 	if native {
@@ -313,6 +318,9 @@ func (a *LabAdapter) streamLabCompletion(
 	}
 	if reqCtx.Err() != nil {
 		return 0, reqCtx.Err()
+	}
+	if state.FinishReason == "tool_calls" && len(state.ToolCalls) == 0 {
+		return 0, &evidence.LabProtocolError{Reason: "empty_tool_calls"}
 	}
 	state.Done = true
 	if native {

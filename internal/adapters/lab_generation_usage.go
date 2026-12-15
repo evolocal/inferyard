@@ -24,10 +24,21 @@ func (d *GenerationDecoder) acceptChunkChoice(choice map[string]any, observedNS 
 		if err := d.acceptText(delta["reasoning"], observedNS, false); err != nil {
 			return err
 		}
+		if d.allowTools && delta["tool_calls"] != nil {
+			if d.finishReason != "" {
+				return &evidence.LabProtocolError{Reason: LabGenFinishReason}
+			}
+			if err := d.toolCalls.AcceptDelta(delta["tool_calls"]); err != nil {
+				return &evidence.LabProtocolError{Reason: LabGenDeltaReason}
+			}
+			if d.tFirstContentNS == nil {
+				d.tFirstContentNS = int64Ptr(observedNS)
+			}
+		}
 	}
 	if rawFinish := choice["finish_reason"]; rawFinish != nil {
 		fr, _ := rawFinish.(string)
-		if (fr != "stop" && fr != "length") || d.finishReason != "" {
+		if !AllowedFinishReason(fr, d.allowTools) || d.finishReason != "" {
 			return &evidence.LabProtocolError{Reason: LabGenFinishReason}
 		}
 		d.finishReason = fr
@@ -84,6 +95,14 @@ func (d *GenerationDecoder) acceptMessage(msg map[string]any, observedNS int64) 
 	}
 	d.content.WriteString(content)
 	d.reasoning.WriteString(reasoning)
+	if d.allowTools && msg["tool_calls"] != nil {
+		if err := d.toolCalls.AcceptMessage(msg["tool_calls"]); err != nil {
+			return &evidence.LabProtocolError{Reason: LabGenDeltaReason}
+		}
+		if d.tFirstContentNS == nil {
+			d.tFirstContentNS = int64Ptr(observedNS)
+		}
+	}
 	if strings.TrimSpace(content) != "" || strings.TrimSpace(reasoning) != "" {
 		d.tFirstContentNS = int64Ptr(observedNS)
 	}

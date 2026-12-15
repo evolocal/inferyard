@@ -135,7 +135,7 @@ type StudioSVGOutput struct {
 var (
 	studioIdentifier  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 	studioBackends    = []string{"cpu", "cuda", "hip", "metal"}
-	studioCategoryIDs = []string{"instruction", "extraction", "qa", "math", "classification", "structured"}
+	studioCategoryIDs = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"}
 	studioStates      = []string{"completed", "failed", "cancelled", "invalid", "not_executed"}
 	studioQualities   = []string{"pass", "fail", "unscorable", "not_applicable", "not_scored"}
 	studioSVGStatuses = []string{"ok", "not_found", "malformed", "too_large"}
@@ -262,7 +262,7 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 }
 
 func validateStudioCategories(d StudioDashboard) error {
-	if len(d.Categories) > 6 {
+	if len(d.Categories) > len(studioCategoryIDs) {
 		return errors.New("invalid studio report categories")
 	}
 	ids := make(map[string]bool, len(d.Categories))

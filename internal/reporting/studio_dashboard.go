@@ -18,6 +18,9 @@ var studioCategories = []categoryEntry{
 	{id: "math", label: "数学计算"},
 	{id: "classification", label: "文本分类"},
 	{id: "structured", label: "结构化输出"},
+	{id: "os_windows", label: "Windows 操作"},
+	{id: "os_linux", label: "Linux 操作"},
+	{id: "os_macos", label: "macOS 操作"},
 }
 
 var studioCategoryLabels = map[string]string{
@@ -27,6 +30,9 @@ var studioCategoryLabels = map[string]string{
 	"math":           "数学计算",
 	"classification": "文本分类",
 	"structured":     "结构化输出",
+	"os_windows":     "Windows 操作",
+	"os_linux":       "Linux 操作",
+	"os_macos":       "macOS 操作",
 }
 
 func categoryLabel(id string) string {

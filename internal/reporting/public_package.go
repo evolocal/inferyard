@@ -98,7 +98,7 @@ func publicProjection(data *analysis.TrialData, policy string) (map[string]any, 
 	}
 	q01 := asMap(asMap(summary["quality"])["Q01"])
 	quality := make(map[string]any)
-	for _, cat := range []string{"instruction", "extraction", "qa", "math", "classification", "structured"} {
+	for _, cat := range []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"} {
 		catObj := asMap(q01[cat])
 		if catObj == nil {
 			continue

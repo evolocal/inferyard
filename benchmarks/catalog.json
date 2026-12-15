@@ -71,6 +71,25 @@
       "execution_hints": {
         "default_max_tokens": 512
       }
+    },
+    {
+      "name": "zh-os-ops",
+      "file": "bundles/zh-os-ops.json",
+      "default": false,
+      "display_name": {
+        "zh-Hans": "跨平台系统操作",
+        "en": "Cross-OS Operations"
+      },
+      "description": {
+        "zh-Hans": "在确定性虚拟 Windows / Linux / macOS 环境中通过多轮 Tool Calling 完成系统排障与安全红线防御",
+        "en": "Multi-turn tool-calling system operations benchmark across simulated Windows, Linux, and macOS"
+      },
+      "tags": ["quality", "agent", "os-ops"],
+      "execution_hints": {
+        "profile": "os-ops.v1",
+        "default_max_tokens": 2048,
+        "reasoning_max_tokens": 8192
+      }
     }
   ]
 }

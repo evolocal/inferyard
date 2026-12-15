@@ -54,6 +54,8 @@ type GenerationDecoder struct {
 	finishReason       string
 	content            strings.Builder
 	reasoning          strings.Builder
+	allowTools         bool
+	toolCalls          ToolCallAccumulator
 	usage              map[string]int64
 	tFirstContentNS    *int64
 	tFirstAnswerNS     *int64
@@ -81,6 +83,16 @@ func NewGenerationDecoder(requestID, instanceID string, streaming bool, tSendNS 
 	}
 	d.checkIDsFn = d.defaultCheckIDs
 	return d, nil
+}
+
+// SetAllowTools enables OpenAI tool_calls decoding and finish_reason="tool_calls".
+func (d *GenerationDecoder) SetAllowTools(allow bool) {
+	d.allowTools = allow
+}
+
+// ToolCalls returns the assembled OpenAI tool calls, if any.
+func (d *GenerationDecoder) ToolCalls() []ToolCall {
+	return d.toolCalls.Calls()
 }
 
 func (d *GenerationDecoder) defaultCheckIDs(payload map[string]any) error {
@@ -219,7 +231,7 @@ func (d *GenerationDecoder) finishNonStreaming(observedNS int64) error {
 		return err
 	}
 	fr, _ := choice["finish_reason"].(string)
-	if fr != "stop" && fr != "length" {
+	if !AllowedFinishReason(fr, d.allowTools) {
 		return &evidence.LabProtocolError{Reason: LabGenFinishReason}
 	}
 	d.finishReason = fr

@@ -16,6 +16,9 @@ var scoredCategories = map[string]bool{
 	"math":           true,
 	"classification": true,
 	"structured":     true,
+	"os_windows":     true,
+	"os_linux":       true,
+	"os_macos":       true,
 }
 
 type layout2Run struct {
@@ -60,6 +63,7 @@ type reducedTimingRecord struct {
 	Speculative        bool     `json:"speculative"`
 	MissingReason      string   `json:"missing_reason"`
 	PredictedN         *int64   `json:"predicted_n"`
+	DecodeSteps        *int64   `json:"decode_steps"`
 	PredictedMS        *float64 `json:"predicted_ms"`
 	PredictedPerSecond *float64 `json:"predicted_per_second"`
 }
@@ -369,6 +373,9 @@ func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {
 		return 0, false
 	}
 	count := *rec.PredictedN - 1
+	if rec.DecodeSteps != nil {
+		count = *rec.DecodeSteps
+	}
 	if count <= 0 {
 		return 0, false
 	}

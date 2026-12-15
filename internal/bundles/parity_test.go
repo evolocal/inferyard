@@ -23,8 +23,8 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(\"\") failed: %v", err)
 	}
-	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 4 {
-		t.Fatalf("Verify(\"\") = %#v, want verified=true and 4 items", gotAll)
+	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 5 {
+		t.Fatalf("Verify(\"\") = %#v, want verified=true and 5 items", gotAll)
 	}
 
 	singlePath := filepath.Join(repoRoot(t), "benchmarks", "bundles", "zh-smoke.json")
@@ -41,8 +41,8 @@ func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(%s) failed: %v", dirPath, err)
 	}
-	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 4 {
-		t.Fatalf("Verify(dir) = %#v, want verified=true and 4 items", gotDir)
+	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 5 {
+		t.Fatalf("Verify(dir) = %#v, want verified=true and 5 items", gotDir)
 	}
 }
 

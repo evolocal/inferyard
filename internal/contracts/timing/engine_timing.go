@@ -204,7 +204,9 @@ func computeStandardRate(code string, rec map[string]any, countKey string, secon
 	rawCount := mustInt64(rec[countKey])
 	count := rawCount
 	if code == "L07" {
-		if rawCount > 0 {
+		if ds, ok := strictNonNegInt(rec["decode_steps"], math.MaxInt64); ok {
+			count = ds
+		} else if rawCount > 0 {
 			count = rawCount - 1
 		} else {
 			count = 0

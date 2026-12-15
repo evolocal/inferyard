@@ -88,10 +88,10 @@ func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
 		t.Fatalf("schema drift detected: stale=%v err=%v", stale, err)
 	}
 
-	// 2. Verify all 4 built-in bundles parse cleanly and match their recorded review content_sha256.
+	// 2. Verify all 5 built-in bundles parse cleanly and match their recorded review content_sha256.
 	bundleEntries, err := fs.Glob(embedded.BenchmarksFS(), "benchmarks/bundles/*.json")
-	if err != nil || len(bundleEntries) != 4 {
-		t.Fatalf("expected 4 embedded bundles, got %v (err=%v)", bundleEntries, err)
+	if err != nil || len(bundleEntries) != 5 {
+		t.Fatalf("expected 5 embedded bundles, got %v (err=%v)", bundleEntries, err)
 	}
 	for _, entry := range bundleEntries {
 		raw, err := fs.ReadFile(embedded.BenchmarksFS(), entry)

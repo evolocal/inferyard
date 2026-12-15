@@ -60,5 +60,8 @@
   "share_card.category.qa": "Grounded Q&A",
   "share_card.category.math": "Math & Logic",
   "share_card.category.classification": "Text Classification",
-  "share_card.category.structured": "Structured Output"
+  "share_card.category.structured": "Structured Output",
+  "share_card.category.os_windows": "Windows Operations",
+  "share_card.category.os_linux": "Linux Operations",
+  "share_card.category.os_macos": "macOS Operations"
 }

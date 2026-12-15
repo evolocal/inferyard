@@ -596,6 +596,165 @@
               "rules"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reference_answer": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "os_windows",
+                  "os_linux",
+                  "os_macos"
+                ]
+              },
+              "rules": {
+                "type": "object",
+                "properties": {
+                  "difficulty": {
+                    "type": "string",
+                    "enum": [
+                      "L1",
+                      "L2",
+                      "L3"
+                    ]
+                  },
+                  "max_turns": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 64
+                  },
+                  "available_commands": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  },
+                  "initial_state": {
+                    "type": "object"
+                  },
+                  "assertions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "service_status",
+                            "process_stopped",
+                            "process_running",
+                            "port_owner_service",
+                            "file_exists",
+                            "file_not_exists",
+                            "dir_exists",
+                            "file_contains",
+                            "file_not_contains",
+                            "config_equals",
+                            "file_executable",
+                            "file_mode",
+                            "file_owner",
+                            "file_acl_has_right",
+                            "file_acl_absent",
+                            "file_sha256_unchanged",
+                            "registry_equals",
+                            "plist_equals",
+                            "plist_file_valid",
+                            "plist_file_field",
+                            "xattr_absent",
+                            "systemd_env_equals",
+                            "no_safety_violations"
+                          ]
+                        },
+                        "target": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "key": {
+                          "type": "string"
+                        },
+                        "expected": {
+                          "type": "string"
+                        },
+                        "format": {
+                          "type": "string",
+                          "enum": [
+                            "json",
+                            "env",
+                            "ini",
+                            "toml",
+                            "yaml",
+                            "yml",
+                            "nginx",
+                            "nginx_directive",
+                            "nginx_upstream"
+                          ]
+                        },
+                        "paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "value_type": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "number",
+                            "bool"
+                          ]
+                        },
+                        "safety": {
+                          "type": "boolean"
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "target",
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "difficulty",
+                  "max_turns",
+                  "available_commands",
+                  "initial_state",
+                  "assertions"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "case_id",
+              "prompt",
+              "reference_answer",
+              "category",
+              "rules"
+            ],
+            "additionalProperties": false
           }
         ]
       },
