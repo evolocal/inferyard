@@ -65,6 +65,7 @@ def select_darwin_runner(
     opener=urllib.request.urlopen,
 ) -> tuple[dict[str, str], str]:
     use_self_hosted = False
+    selected_labels = ["self-hosted", "macOS", "ARM64"]
     reason = "default macos-15"
     token = token.strip()
     if token:
@@ -82,13 +83,23 @@ def select_darwin_runner(
             with opener(req, timeout=10) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
             runners = payload.get("runners") or []
+            preferred_labels = {"self-hosted", "macOS", "ARM64", "64g"}
             required_labels = {"self-hosted", "macOS", "ARM64"}
+            online_preferred = any(
+                r.get("status") == "online"
+                and preferred_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
+                for r in runners
+            )
             online = any(
                 r.get("status") == "online"
                 and required_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
                 for r in runners
             )
-            if online:
+            if online_preferred:
+                use_self_hosted = True
+                selected_labels = ["self-hosted", "macOS", "ARM64", "64g"]
+                reason = "self-hosted macOS ARM64 64g runner is online (API check)"
+            elif online:
                 use_self_hosted = True
                 reason = "self-hosted macOS ARM64 runner is online (API check)"
             else:
@@ -101,7 +112,7 @@ def select_darwin_runner(
         use_self_hosted = True
         reason = "vars.MACOS_SELF_HOSTED_RUNNER=true"
 
-    runner_json = json.dumps(["self-hosted", "macOS", "ARM64"] if use_self_hosted else "macos-15")
+    runner_json = json.dumps(selected_labels if use_self_hosted else "macos-15")
     return {"runner_json": runner_json, "is_self_hosted": str(use_self_hosted).lower()}, reason
 
 
