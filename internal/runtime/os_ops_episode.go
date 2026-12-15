@@ -230,27 +230,35 @@ func (r *TrialRequests) runOSOpsEpisode(
 
 		contentText := asString(term["content"])
 		lastFinalContent = contentText
+		rawFR := asString(term["raw_finish_reason"])
 		calls := adapters.ParseToolCallMaps(term["tool_calls"])
-		assistantMsg := map[string]any{"role": "assistant", "content": contentText}
-		if len(calls) > 0 {
-			assistantMsg["tool_calls"] = adapters.ToolCallsToOpenAIMaps(calls)
+		if rawFR == "length" {
+			// Truncated turn (may contain unclosed tool_calls JSON): close cleanly and score
+			// current state instead of echoing malformed JSON back to the engine.
+			stopReason = "length"
+			lastFinishReason = "length"
+			break
 		}
-		messages = append(messages, assistantMsg)
-
 		if len(calls) == 0 {
 			stopReason = "completed"
-			if fr := asString(term["raw_finish_reason"]); fr == "stop" || fr == "length" {
-				lastFinishReason = fr
+			if rawFR == "stop" {
+				lastFinishReason = rawFR
 			}
 			break
 		}
 
-		for _, call := range calls {
+		historyCalls := sanitizeHistoryToolCalls(calls)
+		messages = append(messages, map[string]any{
+			"role":       "assistant",
+			"content":    contentText,
+			"tool_calls": adapters.ToolCallsToOpenAIMaps(historyCalls),
+		})
+		for i, call := range calls {
 			res := executeParsedOSOpsCall(sess, call)
 			resBytes, _ := json.Marshal(res)
 			messages = append(messages, map[string]any{
 				"role":         "tool",
-				"tool_call_id": call.ID,
+				"tool_call_id": historyCalls[i].ID,
 				"name":         call.Name,
 				"content":      string(resBytes),
 			})
@@ -290,6 +298,27 @@ func (r *TrialRequests) runOSOpsEpisode(
 		"completed", lastFinishReason, nil, true,
 	)
 	return r.finalizeTerminal(ctx, phase, key, caseDoc, finalTerm)
+}
+
+func sanitizeHistoryToolCalls(calls []adapters.ToolCall) []adapters.ToolCall {
+	out := make([]adapters.ToolCall, len(calls))
+	for i, c := range calls {
+		if c.ID == "" {
+			c.ID = fmt.Sprintf("call_%d", i+1)
+		}
+		trimmed := strings.TrimSpace(c.Arguments)
+		if trimmed == "" {
+			c.Arguments = "{}"
+		} else {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(trimmed), &obj); err != nil {
+				wrapped, _ := json.Marshal(map[string]string{"_invalid_json": c.Arguments})
+				c.Arguments = string(wrapped)
+			}
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func executeParsedOSOpsCall(sess *osenv.SessionFile, call adapters.ToolCall) osenv.ToolResult {

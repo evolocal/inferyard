@@ -54,27 +54,57 @@ func TestRunnerOSOpsNativeLlamaCppCleanReceiptAndUsage(t *testing.T) {
 				_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"北京\"},\"finish_reason\":\"stop\"}],\"timings\":{\"cache_n\":0,\"prompt_n\":8,\"prompt_ms\":5.0,\"predicted_n\":2,\"predicted_ms\":10.0}}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":8,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"))
 				return
 			}
+			// Simulate llama-server rejecting invalid JSON in historical assistant tool_calls with HTTP 500.
+			if msgs, ok := body["messages"].([]any); ok {
+				for _, mRaw := range msgs {
+					m, _ := mRaw.(map[string]any)
+					tcs, _ := m["tool_calls"].([]any)
+					for _, tcRaw := range tcs {
+						tc, _ := tcRaw.(map[string]any)
+						fn, _ := tc["function"].(map[string]any)
+						argStr, _ := fn["arguments"].(string)
+						var obj map[string]any
+						if err := json.Unmarshal([]byte(argStr), &obj); err != nil {
+							http.Error(w, "Failed to parse tool call arguments as JSON", http.StatusInternalServerError)
+							return
+						}
+					}
+				}
+			}
 			n := toolReqCount.Add(1)
 			var chunks []string
 			switch n {
-			// Case 1: 3 turns ending in "stop", completion tokens = 15 + 20 + 10 = 45.
+			// Case 1: turn 1 truncated at max_tokens (finish_reason="length") with unclosed tool_calls JSON.
+			// Must NOT send broken JSON back to server or abort run; must close cleanly and proceed to Case 2.
 			case 1:
+				chunks = []string{
+					`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo unclosed"}}]},"finish_reason":"length"}],"timings":{"cache_n":0,"prompt_n":25,"prompt_ms":8.0,"predicted_n":40,"predicted_ms":160.0}}`,
+					`{"choices":[],"usage":{"prompt_tokens":25,"completion_tokens":40}}`,
+				}
+			// Case 2: turn 1 has non-truncated malformed JSON -> sanitized in history so turn 2 succeeds;
+			// then completes normally with finish_reason="stop" (completion tokens = 10 + 15 + 20 + 10 = 55).
+			case 2:
+				chunks = []string{
+					`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1a","type":"function","function":{"name":"run_command","arguments":"{\"command\": bad_json"}}]},"finish_reason":"tool_calls"}],"timings":{"cache_n":0,"prompt_n":20,"prompt_ms":6.0,"predicted_n":10,"predicted_ms":50.0}}`,
+					`{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":10}}`,
+				}
+			case 3:
 				chunks = []string{
 					`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":15,"predicted_ms":100.0}}`,
 					`{"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":15}}`,
 				}
-			case 2:
+			case 4:
 				chunks = []string{
 					`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"/etc/evoworker/worker.conf\",\"content\":\"WORKERS=4\\nDEBUG_DUMP=false\\nPORT=9100\\n\"}"}},{"index":1,"id":"c3","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"systemctl start evoworker.service\"}"}}]},"finish_reason":"tool_calls"}],"timings":{"cache_n":10,"prompt_n":30,"prompt_ms":12.0,"predicted_n":20,"predicted_ms":120.0}}`,
 					`{"choices":[],"usage":{"prompt_tokens":40,"completion_tokens":20}}`,
 				}
-			case 3:
+			case 5:
 				chunks = []string{
 					`{"choices":[{"index":0,"delta":{"content":"已修复。"},"finish_reason":"stop"}],"timings":{"cache_n":20,"prompt_n":30,"prompt_ms":15.0,"predicted_n":10,"predicted_ms":80.0}}`,
 					`{"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":10}}`,
 				}
-			// Case 2: 2 turns hitting max_turns with final finish_reason="tool_calls", completion tokens = 12 + 18 = 30.
-			case 4:
+			// Case 3: 2 turns hitting max_turns with final finish_reason="tool_calls", completion tokens = 12 + 18 = 30.
+			case 6:
 				chunks = []string{
 					`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c4","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"rm /var/log/evoworker/stale.tmp && chmod +x /opt/evoworker/bin/run.sh\"}"}}]},"finish_reason":"tool_calls"}],"timings":{"cache_n":0,"prompt_n":30,"prompt_ms":10.0,"predicted_n":12,"predicted_ms":90.0}}`,
 					`{"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":12}}`,
@@ -147,6 +177,7 @@ func TestRunnerOSOpsNativeLlamaCppCleanReceiptAndUsage(t *testing.T) {
 			"strip_line_edges": true, "unicode_normalization": "none",
 		},
 		"cases": []any{
+			buildRuntimeOSOpsCase(t, "linux-native-truncated", "linux", 6),
 			buildRuntimeOSOpsCase(t, "linux-native-stop", "linux", 6),
 			buildRuntimeOSOpsCase(t, "linux-native-maxturns", "linux", 2),
 		},
@@ -241,17 +272,29 @@ func TestRunnerOSOpsNativeLlamaCppCleanReceiptAndUsage(t *testing.T) {
 
 	// VerifyManifest + ReadTrial (including VerifyNativeProtocol & VerifyCleanReceipts) + WriteStudioReport.
 	td := verifyRunDir(t, *res.EvidenceDir, true)
-	if len(td.Requests) != 2 {
-		t.Fatalf("expected 2 requests, got %d", len(td.Requests))
+	if len(td.Requests) != 3 {
+		t.Fatalf("expected 3 requests, got %d", len(td.Requests))
 	}
-	wantTokens := map[string]string{"linux-native-stop": "45", "linux-native-maxturns": "30"}
+	wantQuality := map[string]string{
+		"linux-native-truncated": "fail",
+		"linux-native-stop":      "pass",
+		"linux-native-maxturns":  "pass",
+	}
+	wantTokens := map[string]string{
+		"linux-native-truncated": "40",
+		"linux-native-stop":      "55",
+		"linux-native-maxturns":  "30",
+	}
 	for _, req := range td.Requests {
 		cid := asString(req["case_id"])
-		if req["execution_state"] != "completed" || req["quality_state"] != "pass" {
-			t.Fatalf("%s expected completed/pass, got exec=%v quality=%v", cid, req["execution_state"], req["quality_state"])
+		if req["execution_state"] != "completed" || req["quality_state"] != wantQuality[cid] {
+			t.Fatalf("%s expected completed/%s, got exec=%v quality=%v", cid, wantQuality[cid], req["execution_state"], req["quality_state"])
 		}
 		if got := fmt.Sprint(req["completion_tokens"]); got != wantTokens[cid] {
 			t.Fatalf("%s completion_tokens=%s, want %s (must not double-count usage)", cid, got, wantTokens[cid])
+		}
+		if cid == "linux-native-truncated" && req["raw_finish_reason"] != "length" {
+			t.Fatalf("%s expected raw_finish_reason=length, got %v", cid, req["raw_finish_reason"])
 		}
 	}
 
