@@ -135,12 +135,20 @@ func TestSyncWorkspaceBundlesStagesMissingWorkspaceBundles(t *testing.T) {
 		t.Fatal("custom zh-os-ops.json was overwritten")
 	}
 
-	// Explicit smoke-only workspaces stay scoped to their own bundles.
+	// Explicit smoke-only and single zh-core workspaces stay scoped to their own bundles.
 	smokeWS := filepath.Join(tmp, "smoke-ws")
 	if _, err := InitWorkspace(t.Context(), InitWorkspaceOptions{OutDir: smokeWS, Bundles: []string{"zh-smoke"}}); err != nil {
 		t.Fatal(err)
 	}
 	if SyncWorkspaceBundles(smokeWS) || slices.Contains(readPrepBundleNames(t, smokeWS), "zh-os-ops") {
 		t.Fatalf("explicit smoke workspace should not gain zh-os-ops: %v", readPrepBundleNames(t, smokeWS))
+	}
+
+	coreOnlyWS := filepath.Join(tmp, "core-only-ws")
+	if _, err := InitWorkspace(t.Context(), InitWorkspaceOptions{OutDir: coreOnlyWS, Bundles: []string{"zh-core"}}); err != nil {
+		t.Fatal(err)
+	}
+	if SyncWorkspaceBundles(coreOnlyWS) || !slices.Equal(readPrepBundleNames(t, coreOnlyWS), []string{"zh-core"}) {
+		t.Fatalf("explicit zh-core workspace was expanded: %v", readPrepBundleNames(t, coreOnlyWS))
 	}
 }

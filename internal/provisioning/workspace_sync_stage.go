@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
@@ -20,7 +19,7 @@ func stageMissingWorkspaceBundles(prep map[string]any, bundlesDir string) (bool,
 		return false, false, err
 	}
 	rawEntries, ok := prep["bundles"].([]any)
-	if !ok || !isStandardManagedWorkspace(prep, rawEntries, wsBundles, defBundles) {
+	if !ok || !isStandardManagedWorkspace(prep, rawEntries, defBundles) {
 		return false, false, nil
 	}
 	present := make(map[string]bool, len(rawEntries))
@@ -55,7 +54,7 @@ func stageMissingWorkspaceBundles(prep map[string]any, bundlesDir string) (bool,
 	return stagedAny, dirty, nil
 }
 
-func isStandardManagedWorkspace(prep map[string]any, rawEntries []any, wsBundles, defBundles []string) bool {
+func isStandardManagedWorkspace(prep map[string]any, rawEntries []any, defBundles []string) bool {
 	if len(rawEntries) == 0 {
 		return false
 	}
@@ -64,20 +63,19 @@ func isStandardManagedWorkspace(prep map[string]any, rawEntries []any, wsBundles
 			return false
 		}
 	}
+	names := make([]string, 0, len(rawEntries))
 	for _, rawItem := range rawEntries {
 		item, ok := rawItem.(map[string]any)
 		if !ok {
 			return false
 		}
 		name, okName := item["bundle"].(string)
-		if !okName || !slices.Contains(wsBundles, name) {
+		if !okName || !isBuiltinEntrySource(prep, item, name) {
 			return false
 		}
-		if !isBuiltinEntrySource(prep, item, name) {
-			return false
-		}
+		names = append(names, name)
 	}
-	return true
+	return bundles.IsStandardWorkspaceBundleSet(names)
 }
 
 func matchesStringList(raw any, want []string) bool {

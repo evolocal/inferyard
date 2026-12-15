@@ -229,6 +229,28 @@ func WorkspaceBundles() ([]string, error) {
 	return out, nil
 }
 
+var historicalWorkspaceBundleSets = [][]string{
+	{"zh-core", "zh-svg-pelican"},
+}
+
+// IsStandardWorkspaceBundleSet reports whether names matches either the current
+// WorkspaceBundles() set or a previously released standard workspace bundle set.
+func IsStandardWorkspaceBundleSet(names []string) bool {
+	ws, err := WorkspaceBundles()
+	if err != nil {
+		return false
+	}
+	if slices.Equal(names, ws) {
+		return true
+	}
+	for _, prev := range historicalWorkspaceBundleSets {
+		if slices.Equal(names, prev) {
+			return true
+		}
+	}
+	return false
+}
+
 func loadBundleIDIndex() map[string]map[string]any {
 	bundleIDOnce.Do(func() {
 		bundleIDIndex = map[string]map[string]any{}

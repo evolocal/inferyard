@@ -71,3 +71,53 @@ func TestRemoteBenchmarkUIIncludesOSOpsFromCatalog(t *testing.T) {
 		t.Fatalf("captured remote benchmark bundles = %v, want [zh-core zh-os-ops]", captured)
 	}
 }
+
+func TestRemoteBenchmarkReuseRespectsOSOpsThinkingContextFloor(t *testing.T) {
+	runCase := func(t *testing.T, ctxSize int64, reasoning string) string {
+		t.Helper()
+		s := seedHeadlessNodesState("benchmarks", true)
+		updates := make(chan func(), 32)
+		s.updateWindow = func(fn func()) { updates <- fn }
+		s.settings = core.SettingsResponse{Effective: core.EffectiveSettings{ReasoningMode: reasoning}}
+		s.nodes.snapshots[1].AssetsSnapshot.Snapshot = testNodeAssetsJSON(`D:\InferYard\workspace\models`,
+			[]inferyard.ScannedModel{{Name: "Qwen3-32B-Q4_K_M", Format: "gguf", Architecture: ptr("qwen35moe"), Available: true, SizeBytes: ptr(int64(12 << 30)), ContextLength: ptr(int64(32768)), Path: `D:\InferYard\workspace\models\Qwen3-32B-Q4_K_M.gguf`}},
+			[]inferyard.ScannedEngine{{Path: `D:\InferYard\workspace\engines\polystrata\polystrata.exe`, Family: "polystrata", Version: "1.0", Distribution: "1.0-cuda", InstallMode: "binary", Managed: ptr(true)}},
+		)
+		s.openRemoteNewBenchmark()
+		reg := s.activeRegistry()
+		if len(reg.Engines) == 0 {
+			t.Fatalf("expected polystrata engine in remote registry, got %+v", reg)
+		}
+		engName := reg.Engines[0].Name
+		s.nodes.snapshots[1].Services = []core.EngineState{{
+			ServiceID: "svc-poly", State: "running", ModelName: "Qwen3-32B-Q4_K_M",
+			EngineName: engName, Family: "polystrata", ContextSize: ctxSize, Port: 48857,
+		}}
+		s.model, s.engine = "Qwen3-32B-Q4_K_M", engName
+		s.selectedBundles = map[string]bool{
+			inferyard.DefaultBundleCore:    false,
+			inferyard.DefaultBundlePelican: false,
+			inferyard.DefaultBundleOSOps:   true,
+		}
+		var captured *core.RemoteCandidateBenchmarkRequest
+		s.nodes.startCandidateBenchmarkFn = func(_ context.Context, _ string, req core.RemoteCandidateBenchmarkRequest) (core.RunTask, *core.ApiError) {
+			cp := req
+			captured = &cp
+			return core.RunTask{TaskId: "rem-poly-1", Kind: "run", State: "running", Bundle: ptr(inferyard.DefaultBundleOSOps)}, nil
+		}
+		tt := renderThemed(s.view, 1280, 1200)
+		click(t, tt, l10n.TR("dashboard.candidate.start"))
+		drainNodeUpdates(t, updates, "remote polystrata benchmark started", func() bool { return !s.busy && captured != nil })
+		return captured.ReuseServiceID
+	}
+
+	if got := runCase(t, 4096, core.ReasoningModeOn); got != "" {
+		t.Fatalf("4096 PolyStrata with zh-os-ops + reasoning on must not be reused, got %q", got)
+	}
+	if got := runCase(t, 4096, core.ReasoningModeOff); got != "svc-poly" {
+		t.Fatalf("4096 PolyStrata with zh-os-ops + reasoning off should be reused, got %q", got)
+	}
+	if got := runCase(t, 8192, core.ReasoningModeOn); got != "svc-poly" {
+		t.Fatalf("8192 PolyStrata with zh-os-ops + reasoning on should be reused, got %q", got)
+	}
+}

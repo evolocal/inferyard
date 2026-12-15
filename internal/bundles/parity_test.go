@@ -102,4 +102,10 @@ func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmokeAndContextSpeed(t *testing
 	if !slices.Equal(defs, wantDef) {
 		t.Fatalf("DefaultBundles() = %v, want %v", defs, wantDef)
 	}
+	if !IsStandardWorkspaceBundleSet([]string{"zh-core", "zh-svg-pelican"}) || !IsStandardWorkspaceBundleSet(wantWS) {
+		t.Fatal("expected current and historical standard workspace sets to match")
+	}
+	if IsStandardWorkspaceBundleSet([]string{"zh-core"}) || IsStandardWorkspaceBundleSet([]string{"zh-smoke"}) {
+		t.Fatal("explicit single-bundle sets must not match standard workspace sets")
+	}
 }

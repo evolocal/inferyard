@@ -92,4 +92,31 @@ func TestProgressAndCandidatePrepAutoSyncMissingOSOpsBundle(t *testing.T) {
 	if _, statErr := os.Stat(targets[0].bundlePath); statErr != nil {
 		t.Fatalf("expected synced zh-os-ops bundle file on disk: %v", statErr)
 	}
+
+	// Explicit single-bundle zh-core workspace must stay untouched through ProgressCached.
+	coreWS, err := canonical(filepath.Join(t.TempDir(), "core-only-ws"))
+	must(t, err)
+	_, err = provisioning.InitWorkspace(context.Background(), provisioning.InitWorkspaceOptions{
+		OutDir: coreWS, Bundles: []string{inferyard.DefaultBundleCore},
+	})
+	must(t, err)
+	prepBefore, err := os.ReadFile(filepath.Join(coreWS, "preparation.json"))
+	must(t, err)
+
+	sCore := newNoCLICandidateService(t, coreWS)
+	coreResp, coreErr := sCore.ProgressCached(context.Background())
+	mustAPI(t, coreErr)
+	if coreResp.Progress == nil || len(coreResp.Progress.Bundles) != 1 || coreResp.Progress.Bundles[0].Bundle != inferyard.DefaultBundleCore {
+		t.Fatalf("explicit zh-core workspace was expanded: %+v", coreResp.Progress)
+	}
+	prepAfter, err := os.ReadFile(filepath.Join(coreWS, "preparation.json"))
+	must(t, err)
+	if string(prepAfter) != string(prepBefore) {
+		t.Fatal("explicit zh-core preparation.json was mutated by ProgressCached")
+	}
+	entries, err := os.ReadDir(filepath.Join(coreWS, "bundles"))
+	must(t, err)
+	if len(entries) != 1 || entries[0].Name() != "zh-core.json" {
+		t.Fatalf("explicit zh-core bundles dir mutated: %d entries", len(entries))
+	}
 }

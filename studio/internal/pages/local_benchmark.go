@@ -215,24 +215,14 @@ const (
 	polystrataMinReusableContextSize int64 = 4096
 )
 
-func (s *viewState) svgBundleSelected() bool {
-	return s != nil && slices.Contains(s.checkedBundles(), inferyard.DefaultBundlePelican)
-}
-
-func (s *viewState) reasoningSVGBundleSelected() bool {
-	return s.svgBundleSelected() && s.effectiveReasoningMode() == core.ReasoningModeOn
-}
-
-func (s *viewState) reasoningOSOpsBundleSelected() bool {
-	return s != nil && slices.Contains(s.checkedBundles(), inferyard.DefaultBundleOSOps) && s.effectiveReasoningMode() == core.ReasoningModeOn
-}
-
-func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
+func (s *viewState) benchmarkDefaultContextForBundles(bundles []string, modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
+	hasSVG := slices.Contains(bundles, inferyard.DefaultBundlePelican)
+	reasoningOn := s != nil && s.effectiveReasoningMode() == core.ReasoningModeOn
 	var target int64
 	switch {
-	case s.reasoningSVGBundleSelected():
+	case hasSVG && reasoningOn:
 		target = reasoningSVGDefaultContextSize
-	case s.svgBundleSelected() || s.reasoningOSOpsBundleSelected():
+	case hasSVG || (slices.Contains(bundles, inferyard.DefaultBundleOSOps) && reasoningOn):
 		target = defaultBenchmarkContextSize
 	default:
 		return floor
@@ -244,6 +234,13 @@ func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel
 		return max(floor, *modelAsset.ContextLength)
 	}
 	return target
+}
+
+func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
+	if s == nil {
+		return floor
+	}
+	return s.benchmarkDefaultContextForBundles(s.checkedBundles(), modelAsset, hasModel, floor)
 }
 
 func (s *viewState) minReusableStandaloneContext(family string, modelAsset core.ModelAsset, hasModel bool) int64 {
