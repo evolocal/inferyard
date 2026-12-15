@@ -47,7 +47,8 @@ func (s *State) posixLsof(args []string) ToolResult {
 			for _, fp := range filterPaths {
 				if strings.Contains(p.Command, fp) {
 					found = true
-					lines = append(lines, fmt.Sprintf("%-15s %4d %-6s 8r   REG  1,18     4096 1024 %s", p.Name, p.PID, p.User, fp))
+					shown := extractMatchedPathToken(p.Command, fp)
+					lines = append(lines, fmt.Sprintf("%-15s %4d %-6s 8r   REG  1,18     4096 1024 %s", p.Name, p.PID, p.User, shown))
 				}
 			}
 		}
@@ -305,4 +306,17 @@ func (s *State) posixStat(args []string) ToolResult {
 		out = append(out, fmt.Sprintf("  File: %s\n  Size: %d\nAccess: (%s)  Owner: %s  Xattr: %v", key, len(entry.Content), entry.Mode, entry.Owner, entry.Xattr))
 	}
 	return okCmd(strings.Join(out, "\n"))
+}
+
+func extractMatchedPathToken(command, filterPath string) string {
+	for _, tok := range strings.Fields(command) {
+		clean := strings.Trim(tok, `"'`)
+		if eq := strings.IndexByte(clean, '='); eq > 0 && strings.Contains(clean[eq+1:], filterPath) {
+			clean = clean[eq+1:]
+		}
+		if strings.Contains(clean, filterPath) {
+			return clean
+		}
+	}
+	return filterPath
 }

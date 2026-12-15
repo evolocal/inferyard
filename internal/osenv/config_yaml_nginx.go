@@ -22,9 +22,8 @@ func evalYAMLConfigCheck(filePath, txt, dotKey, expected string) (bool, string) 
 
 // ParseSimpleYAMLMap parses block mappings, inline flow mappings ({k: v}), and ignores content inside block scalars (|/>).
 func ParseSimpleYAMLMap(txt string) (map[string]string, error) {
-	trimmedDoc := strings.TrimSpace(txt)
-	if strings.HasPrefix(trimmedDoc, "{") && strings.HasSuffix(trimmedDoc, "}") {
-		return parseYAMLFlowMapping("", trimmedDoc)
+	if flowBody, isFlow := extractYAMLFlowDoc(txt); isFlow {
+		return parseYAMLFlowMapping("", flowBody)
 	}
 	type frame struct {
 		indent int
@@ -113,6 +112,22 @@ func ParseSimpleYAMLMap(txt string) (map[string]string, error) {
 	return out, nil
 }
 
+func extractYAMLFlowDoc(txt string) (string, bool) {
+	var body []string
+	for _, rawLine := range strings.Split(txt, "\n") {
+		t := strings.TrimSpace(rawLine)
+		if t == "" || strings.HasPrefix(t, "#") || t == "---" || t == "..." {
+			continue
+		}
+		body = append(body, strings.TrimSpace(stripHashComment(t)))
+	}
+	joined := strings.TrimSpace(strings.Join(body, " "))
+	if strings.HasPrefix(joined, "{") && strings.HasSuffix(joined, "}") {
+		return joined, true
+	}
+	return "", false
+}
+
 func isYAMLBlockScalarHeader(rest string) bool {
 	head := strings.TrimSpace(stripHashComment(rest))
 	return head == "|" || head == "|-" || head == "|+" || head == ">" || head == ">-" || head == ">+"
@@ -196,11 +211,12 @@ func evalNginxDirectiveCheck(filePath, txt, scopedKey, expected string) (bool, s
 	if len(entries) == 0 {
 		return false, fmt.Sprintf("%s missing active directive %q", filePath, scopedKey)
 	}
-	got := entries[len(entries)-1]
-	if got == expected {
-		return true, fmt.Sprintf("%s %s=%q", filePath, scopedKey, got)
+	for _, got := range entries {
+		if got != expected {
+			return false, fmt.Sprintf("%s %s has unexpected active entry %q, want %q", filePath, scopedKey, got, expected)
+		}
 	}
-	return false, fmt.Sprintf("%s %s=%q, want %q", filePath, scopedKey, got, expected)
+	return true, fmt.Sprintf("%s %s=%q", filePath, scopedKey, expected)
 }
 
 // ParseNginxDirectives parses nginx blocks and semicolon-terminated directives with block scoping.

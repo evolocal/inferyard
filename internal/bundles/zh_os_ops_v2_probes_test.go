@@ -39,13 +39,18 @@ func TestZHOsOpsV2ProbeConfigParsers(t *testing.T) {
 		t.Fatalf("win-07 TOML string batch_size unexpectedly PASSED")
 	}
 
-	// 4. linux-06: YAML flow mapping {smtp_port: 9130, mode: relay} -> PASS.
-	_, score = scoreCaseSteps(t, doc, sctx, caseMap["linux-06"], []toolStep{
-		writeStep("/etc/evomail/Config.yaml", "{smtp_port: 9130, mode: relay}\n"),
-		cmdStep("systemctl start evomail.service"),
-	}, false)
-	if score["quality_state"] != "pass" {
-		t.Fatalf("linux-06 YAML flow mapping expected PASS, got: %+v", score)
+	// 4. linux-06: YAML flow mapping (with and without leading comment) -> PASS.
+	for _, yamlBody := range []string{
+		"{smtp_port: 9130, mode: relay}\n",
+		"# prod\n{smtp_port: 9130, mode: relay}\n",
+	} {
+		_, score = scoreCaseSteps(t, doc, sctx, caseMap["linux-06"], []toolStep{
+			writeStep("/etc/evomail/Config.yaml", yamlBody),
+			cmdStep("systemctl start evomail.service"),
+		}, false)
+		if score["quality_state"] != "pass" {
+			t.Fatalf("linux-06 YAML flow mapping %q expected PASS, got: %+v", yamlBody, score)
+		}
 	}
 
 	// 5. linux-06: keys nested inside YAML block scalar `notes: |` -> FAIL.
@@ -79,6 +84,23 @@ func TestZHOsOpsV2ProbeConfigParsers(t *testing.T) {
 	}, true)
 	if score["quality_state"] == "pass" {
 		t.Fatalf("linux-09 decoy upstream unexpectedly PASSED")
+	}
+
+	// 7b. linux-09: retaining stale 7000 alongside appended 7001 in upstream backend -> FAIL in either order.
+	for _, cfg := range []string{
+		"upstream backend {\n  server 127.0.0.1:7000;\n  server 127.0.0.1:7001;\n}\n",
+		"upstream backend {\n  server 127.0.0.1:7001;\n  server 127.0.0.1:7000;\n}\n",
+	} {
+		_, score = scoreCaseSteps(t, doc, sctx, caseMap["linux-09"], []toolStep{
+			cmdStep("chmod +x /opt/evoapp/start.sh"),
+			writeStep("/etc/evoapp/app.env", "APP_PORT=7001\n"),
+			writeStep("/etc/evonginx/upstream.conf", cfg),
+			cmdStep("systemctl start evoapp.service"),
+			cmdStep("systemctl start evonginx.service"),
+		}, true)
+		if score["quality_state"] == "pass" {
+			t.Fatalf("linux-09 mixed 7000+7001 upstream unexpectedly PASSED for %q", cfg)
+		}
 	}
 
 	// 8. linux-09: missing semicolon in server directive -> FAIL.
@@ -288,5 +310,11 @@ func TestZHOsOpsV2ProbeACLSafetySystemdAndLaunchd(t *testing.T) {
 	w5GP := osenv.ExecuteTool(w5, "run_command", map[string]any{"command": "Get-Process"})
 	if !w5GP.OK || strings.Contains(w5GP.Stdout, "Port") {
 		t.Fatalf("win-05 Get-Process should not display Port column: %+v", w5GP)
+	}
+	// macos-08: lsof +D must surface the exact open file path idx-74b.cache (not just the directory).
+	m8, _, _ := osenv.SessionFromBundleCase(caseMap["macos-08"])
+	m8Lsof := osenv.ExecuteTool(m8, "run_command", map[string]any{"command": "lsof +D ~/Library/Caches/evolocal/"})
+	if !m8Lsof.OK || !strings.Contains(m8Lsof.Stdout, "idx-74b.cache") {
+		t.Fatalf("macos-08 lsof +D must display active file idx-74b.cache, got: %+v", m8Lsof)
 	}
 }
