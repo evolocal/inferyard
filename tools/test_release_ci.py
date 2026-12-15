@@ -109,6 +109,38 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(out["is_self_hosted"], "true")
         self.assertEqual(json.loads(out["runner_json"]), ["self-hosted", "macOS", "ARM64"])
 
+        preferred_payload = json.dumps(
+            {
+                "runners": [
+                    {
+                        "status": "online",
+                        "labels": [{"name": "self-hosted"}, {"name": "macOS"}, {"name": "ARM64"}],
+                    },
+                    {
+                        "status": "online",
+                        "labels": [
+                            {"name": "self-hosted"},
+                            {"name": "macOS"},
+                            {"name": "ARM64"},
+                            {"name": "64g"},
+                        ],
+                    },
+                ]
+            }
+        ).encode("utf-8")
+        preferred_out, preferred_reason = release_ci.select_darwin_runner(
+            token="tok",
+            repo="owner/repo",
+            self_hosted_var="",
+            opener=lambda _req, timeout=10: _FakeResp(preferred_payload),
+        )
+        self.assertEqual(preferred_out["is_self_hosted"], "true")
+        self.assertEqual(
+            json.loads(preferred_out["runner_json"]),
+            ["self-hosted", "macOS", "ARM64", "64g"],
+        )
+        self.assertIn("64g", preferred_reason)
+
         offline_payload = json.dumps(
             {
                 "runners": [
