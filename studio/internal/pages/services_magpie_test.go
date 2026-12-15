@@ -102,6 +102,21 @@ func TestServicesMagpieGuideInstallAndRecheckFlow(t *testing.T) {
 	if !s.magpie.dialogOpen || !s.magpie.openFailed {
 		t.Fatalf("expected dialog open with openFailed=true after open error, got open=%v failed=%v", s.magpie.dialogOpen, s.magpie.openFailed)
 	}
+	if !tt.HasText(l10n.TR("services.magpie.dialog.open_failed_hint")) {
+		t.Fatal("expected inline open-failed hint after deep link launch failure")
+	}
+
+	// Re-checking clears stale openFailed state and removes the inline warning hint.
+	click(t, tt, l10n.TR("services.magpie.action.recheck"))
+	drainNodeUpdates(t, updates, "magpie recheck clears openFailed", func() bool { return !s.magpie.detecting })
+	tt.Frame()
+	settleFrames(tt)
+	if s.magpie.openFailed {
+		t.Fatal("expected openFailed=false after re-check completes")
+	}
+	if tt.HasText(l10n.TR("services.magpie.dialog.open_failed_hint")) {
+		t.Fatal("expected stale open-failed hint to disappear after re-check")
+	}
 }
 
 func TestServicesMagpieGuideNotDetectedFlow(t *testing.T) {
@@ -188,6 +203,17 @@ func TestServiceUsageDrawerMagpieSection(t *testing.T) {
 	settleFrames(tt)
 	if s.magpie.dialogOpen || !s.serviceUsage.open {
 		t.Fatalf("expected closing guided dialog to keep usage drawer open, got dialog=%v drawer=%v", s.magpie.dialogOpen, s.serviceUsage.open)
+	}
+}
+
+func TestExternalServiceUsageDrawerHidesMagpieSection(t *testing.T) {
+	s, _ := newMagpieTestState(t)
+	s.openExternalServiceUsageDrawer("http://127.0.0.1:11434", "qwen3:8b", "Ollama")
+	tt := renderThemed(s.view, 1200, 1000)
+	settleFrames(tt)
+
+	if tt.HasText(l10n.TR("services.magpie.drawer.action")) || tt.HasText(core.MagpieInstallCommand) {
+		t.Fatal("expected external discovered service usage drawer to hide Magpie integration section")
 	}
 }
 

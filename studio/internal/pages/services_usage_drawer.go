@@ -19,6 +19,7 @@ const serviceUsageDefaultAPIKey = "not-needed"
 
 type serviceUsageDrawerState struct {
 	open        bool
+	external    bool
 	baseURL     string
 	model       string
 	engine      string
@@ -39,12 +40,18 @@ func normalizeOpenAIBaseURL(endpoint string) string {
 
 func (s *viewState) openServiceUsageDrawer(endpoint, model, engine string) {
 	s.serviceUsage.open = true
+	s.serviceUsage.external = false
 	s.serviceUsage.baseURL = normalizeOpenAIBaseURL(endpoint)
 	s.serviceUsage.model = strings.TrimSpace(model)
 	s.serviceUsage.engine = strings.TrimSpace(engine)
 	s.serviceUsage.tab = cmp.Or(s.serviceUsage.tab, "curl")
 	s.serviceUsage.testing, s.serviceUsage.testResult = false, nil
 	s.serviceUsage.testSeq++
+}
+
+func (s *viewState) openExternalServiceUsageDrawer(endpoint, model, engine string) {
+	s.openServiceUsageDrawer(endpoint, model, engine)
+	s.serviceUsage.external = true
 }
 
 func (s *viewState) serviceUsageDrawer(c *ui.Context) {
@@ -77,7 +84,9 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 				})
 			})
 			s.usageConnectivitySection(c)
-			s.usageMagpieSection(c)
+			if !st.external {
+				s.usageMagpieSection(c)
+			}
 		}, nil)
 	})
 }

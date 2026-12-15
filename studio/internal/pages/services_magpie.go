@@ -53,9 +53,7 @@ func (s *viewState) probeMagpieStatus(openDialog bool) {
 	}
 	s.magpie.detecting = true
 	s.magpie.seq++
-	if openDialog {
-		s.magpie.openFailed = false
-	}
+	s.magpie.openFailed = false
 	seq := s.magpie.seq
 	detect := s.detectMagpieFunc()
 	ctx := s.ctx

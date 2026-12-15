@@ -226,7 +226,7 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 						if len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
 							targetModel = endpoint.Models[0]
 						}
-						s.openServiceUsageDrawer(validURL, targetModel, name)
+						s.openExternalServiceUsageDrawer(validURL, targetModel, name)
 					})
 				}
 				tactileLabeledButton(c, labeledActionSecondary, remixicon.Gauge, tr(c, "services.discovered.benchmark")).
