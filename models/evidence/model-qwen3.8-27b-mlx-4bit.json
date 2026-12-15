@@ -1,26 +1,30 @@
 {
-  "schema_version": 1,
-  "definition": "model-evidence.v1",
   "artifact_id": "model-qwen3.8-27b-mlx-4bit",
+  "definition": "model-evidence.v1",
   "entries": [
     {
-      "engine": "mlx-lm",
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
-      "reasoning_mode": "on",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "output_tps",
-      "peak_mem_bytes": 15545745408,
+      "context_size": 8192,
+      "engine": "mlx-lm",
       "hardware_label": "Apple M5 Pro 64GB",
-      "source_run_id": "zhcore-v31-thinking-20261209-mac-1b",
-      "passed": 113,
-      "total": 120,
+      "latency_p50_ms": 16373.13,
+      "latency_p95_ms": 194068.77,
+      "measured_at": "2026-12-14T21:41:50.006104+00:00",
+      "output_tps": 17.45,
       "pass_rate": 0.9417,
-      "speed_tps": 17.64,
-      "measured_at": "2026-12-10T01:07:19.004084+00:00"
+      "passed": 113,
+      "peak_mem_bytes": 15548694528,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261214T202755Z-b8d446c91d34e5c93eedbb53ff1f6b3f",
+      "speed_metric": "output_tps",
+      "speed_tps": 17.45,
+      "suite": "zh-core",
+      "total": 120
     }
-  ]
+  ],
+  "schema_version": 1
 }
