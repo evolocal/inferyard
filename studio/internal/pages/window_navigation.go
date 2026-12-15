@@ -37,12 +37,15 @@ func (s *viewState) resolvePageRedirect(page string) string {
 }
 
 func (s *viewState) navigateToNow(page, detail string) {
-	if prev := canonicalPageID(s.selected); prev != "" && prev != "settings" {
+	if prev := canonicalPageID(s.selected); prev != "" && !isGlobalShellPage(prev) {
 		s.rememberPageForWorkspace(prev)
 	}
 	resolved := s.resolvePageRedirect(page)
 	if resolved != "reports" && s.openedReport != nil {
 		s.openedReport.releaseSVGStage()
+	}
+	if resolved != "leaderboard" {
+		s.releasePelicanSVGStage()
 	}
 	s.pendingDestructive = destructiveRequest{}
 	s.pendingModelDownload = nil
@@ -138,6 +141,14 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.resetInferenceAssetPage()
 	case "overview", "engines":
 		s.resetInferenceAssetPage()
+	case "leaderboard":
+		s.community.publicUser.login = ""
+		s.community.leaderboard.page = 0
+	case "space":
+		s.community.publicUser.login = ""
+		s.community.space.editingProfile = false
+		s.community.space.editSubID = 0
+		s.community.space.highlightTicketID = 0
 	case "settings":
 		s.settingsTab = settingsTabGeneral
 	}
@@ -189,9 +200,6 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					if n.id == "overview" && activeWS == workspaceInference {
 						s.renderChatNavRow(c)
 					}
-				}
-				if activeWS == workspaceBenchmark {
-					s.sidebarLeaderboardRow(c)
 				}
 			})
 		}).Padding(t.Density.Tight, rightPad, t.Density.Tight, t.Density.Row)

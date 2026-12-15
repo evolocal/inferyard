@@ -44,7 +44,10 @@ type communityUIState struct {
 	aggregatesFetching bool
 	aggregates         []community.AggregateEntry
 
-	shares map[shareKey]*shareState
+	shares      map[shareKey]*shareState
+	leaderboard leaderboardUIState
+	space       spaceUIState
+	publicUser  publicUserUIState
 }
 
 func currentAuthDiskStamp() string {
@@ -130,6 +133,7 @@ func (s *viewState) signOutCommunity(c *ui.Context) {
 	s.community.authStamp = currentAuthDiskStamp()
 	s.community.authLoaded = true
 	s.resetAvatarState()
+	s.resetSpaceState()
 	s.enqueueStatusToast(tr(c, "settings.community.toast.signed_out"))
 }
 
@@ -160,7 +164,7 @@ func (s *viewState) settingsCommunityButtons(c *ui.Context, status community.Aut
 			return
 		}
 		if inlineButton(c, components.ButtonSecondary, tr(c, "settings.community.open_workspace")).Clicked() {
-			c.OpenURLThen(status.WorkspaceURL, nil)
+			s.openMySpace(spaceTabSubmissions, 0)
 		}
 		if inlineButton(c, components.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
 			s.signOutCommunity(c)
@@ -370,13 +374,18 @@ func (s *viewState) sidebarSignedInRow(c *ui.Context, status community.AuthStatu
 	t := tokens(c)
 	handle := "@" + status.GitHubLogin
 	wsHint := tr(c, "shell.account.workspace_hint")
+	active := canonicalPageID(s.selected) == "space"
 	ui.Row(c.Key("sidebar-account-signed-in")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 		btn := ui.Row(c.Key("sidebar-account-profile")).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
 			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
-			Role(ui.RoleButton).Focusable().Label(handle + " · " + wsHint)
-		applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(handle + " · " + wsHint)
+		if active {
+			btn.Background(t.Color.AccentSelection)
+		} else {
+			applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+		}
 		if btn.Clicked() {
-			c.OpenURLThen(status.WorkspaceURL, nil)
+			s.openMySpace(spaceTabSubmissions, 0)
 		}
 		btn.Children(func() {
 			s.renderAccountAvatar(c, status)
@@ -401,26 +410,6 @@ func (s *viewState) sidebarSignedInRow(c *ui.Context, status community.AuthStatu
 	})
 }
 
-func (s *viewState) sidebarLeaderboardRow(c *ui.Context) {
-	t := tokens(c)
-	lbl := tr(c, "shell.nav.leaderboard")
-	fg := t.Color.FgSecondary
-	row := ui.Row(c.Key("nav-community-leaderboard")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
-		Transition(siblingPositionTransition(c)).
-		Role(ui.RoleButton).Focusable().Label(lbl)
-	applyHoverPressBg(row, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-	fg = hoverPressColor(row, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
-	if row.Clicked() {
-		c.OpenURLThen(community.WebsiteURL()+"/benchmarks", nil)
-	}
-	row.Children(func() {
-		sidebarIconSlot(c, func() { remixicon.Icon(c, remixicon.Globe, 15, fg, row) })
-		ui.Text(c, lbl).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-		remixicon.Icon(c, remixicon.ArrowUpRight, 13, t.Color.FgTertiary, row)
-	})
-}
-
 func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, preferredHW string) {
 	all := s.ensureCommunityAggregatesLoaded()
 	matched := community.AggregatesForArtifact(all, artifactID, preferredHW)
@@ -433,7 +422,11 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 			heading(c, tr(c, "models.catalog.community.heading"), 3)
 			ui.Box(c).Grow(1)
 			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.community.open_board")).Clicked() {
-				c.OpenURLThen(community.WebsiteURL()+"/benchmarks", nil)
+				s.modelCatalog.drawerOpen = false
+				if s.downloadsUI != nil {
+					s.downloadsUI.modelDrawerOpen = false
+				}
+				s.openLeaderboardForArtifact(artifactID)
 			}
 		})
 		ui.Column(c.Key("catalog-drawer-community-body")).FillWidth().MinWidth(0).MinHeight(minBodyH).Gap(t.Density.Tight).

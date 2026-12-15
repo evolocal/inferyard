@@ -198,8 +198,10 @@ func (s *viewState) renderFeedbackDialogFooter(c *ui.Context, st *feedbackDialog
 		if outlineButton(c, tr(c, "common.close")).Clicked() {
 			*dialogOpen = false
 		}
-		if trailingIconButton(c, components.ButtonPrimary, tr(c, "feedback.receipt.open_website"), remixicon.ArrowUpRight).Clicked() {
-			c.OpenURLThen(st.result.WorkspaceURL, nil)
+		if primaryButton(c, tr(c, "feedback.receipt.open_space")).Clicked() {
+			ticketID := st.result.TicketID
+			*dialogOpen = false
+			s.openMySpace(spaceTabFeedback, ticketID)
 		}
 		return
 	}

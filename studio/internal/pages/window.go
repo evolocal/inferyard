@@ -73,6 +73,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 		if s.openedReport != nil {
 			s.openedReport.releaseSVGStage()
 		}
+		s.releasePelicanSVGStage()
 	})
 	offShow := w.OnShow(func() {
 		if s.selected == "reports" && s.openedReport != nil {
@@ -181,8 +182,10 @@ func firstOpen(page string, _ bool) string {
 
 func canonicalPageID(page string) string {
 	switch page = strings.TrimPrefix(strings.TrimSpace(page), "/"); page {
-	case "overview", "chat", "services", "models", "engines", "benchmarks", "reports", "settings":
+	case "overview", "chat", "services", "models", "engines", "benchmarks", "reports", "leaderboard", "space", "settings":
 		return page
+	case "me":
+		return "space"
 	case "dashboard":
 		return "benchmarks"
 	case "library", "downloads":

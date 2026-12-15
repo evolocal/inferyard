@@ -150,7 +150,7 @@
   "update.toast.package_opened": "已打开安装包",
   "settings.group.community": "账号",
   "settings.community.row_title": "InferYard 账号（GitHub）",
-  "settings.community.signed_out_desc": "使用 GitHub 登录以分享已封存的测评结果，并在网页空间查看管理。",
+  "settings.community.signed_out_desc": "使用 GitHub 登录以分享已封存的测评结果，并在我的空间查看管理。",
   "settings.community.signed_in_desc": "当前账号 @{login}，与 InferYard CLI 共用登录状态。",
   "settings.community.sign_in": "使用 GitHub 登录",
   "settings.community.signing_in": "登录中…",

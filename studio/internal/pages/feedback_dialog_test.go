@@ -146,7 +146,7 @@ func TestFeedbackDialogSubmitToggleDiagnosticsAndReceipt(t *testing.T) {
 	waitShareUpdate(t, pending)
 	settleFrames(tt)
 
-	requireTexts(t, tt, l10n.TR("feedback.receipt.title"), "#42", l10n.TR("feedback.receipt.open_website"))
+	requireTexts(t, tt, l10n.TR("feedback.receipt.title"), "#42", l10n.TR("feedback.receipt.open_space"))
 	if len(requests) != 1 {
 		t.Fatalf("expected 1 request, got %d", len(requests))
 	}

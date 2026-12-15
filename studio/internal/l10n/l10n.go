@@ -19,6 +19,7 @@ const (
 
 //go:embed locales/chat/*.json
 //go:embed locales/common/*.json
+//go:embed locales/community/*.json
 //go:embed locales/core/*.json
 //go:embed locales/core_catalog/*.json
 //go:embed locales/core_update/*.json
