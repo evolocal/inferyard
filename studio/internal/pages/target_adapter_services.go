@@ -302,12 +302,14 @@ type serviceCardEndpointInfo struct {
 }
 
 type serviceCardActionContext struct {
-	rt          core.NodeRuntimeSlice
-	state       core.EngineState
-	modelName   string
-	engineTitle string
-	multi       bool
-	endpoints   serviceCardEndpointInfo
+	rt               core.NodeRuntimeSlice
+	state            core.EngineState
+	modelName        string
+	engineTitle      string
+	multi            bool
+	endpoints        serviceCardEndpointInfo
+	gatewayTargetKey string
+	canSetCurrent    bool
 }
 
 func (a serviceCardActionContext) aria(base string) string {
@@ -371,6 +373,12 @@ func (s *viewState) renderServiceCardPrimaryActions(c *ui.Context, act serviceCa
 	if act.endpoints.hasLocal && usageBtn.Clicked() {
 		s.openServiceUsageDrawer(act.endpoints.localURL, cmp.Or(strings.TrimSpace(act.state.ServedModel), act.modelName), act.engineTitle)
 	}
+	if act.canSetCurrent {
+		setCurrentLabel := tr(c, "services.magpie.action.set_current")
+		tactileLabeledButton(c.Key("svc-act-current-"+serviceKey(act.state)), labeledActionSecondary, remixicon.Star, setCurrentLabel).
+			Label(act.aria(setCurrentLabel)).
+			OnClick(func() { s.setCurrentGatewayTarget(act.gatewayTargetKey) })
+	}
 }
 
 func (s *viewState) canEditServiceParams(rt core.NodeRuntimeSlice, state core.EngineState) bool {
@@ -420,9 +428,14 @@ func (s *viewState) renderServiceCardManageActions(c *ui.Context, act serviceCar
 func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.EngineState, modelName, engineTitle string, multi bool) {
 	t := tokens(c)
 	rt := s.activeRuntimeSlice()
+	gwStatus := s.gatewayStatusSnapshot()
+	targetKey := s.serviceGatewayTargetKey(rt, state)
+	canSetCurrent := targetKey != "" && len(gwStatus.Routes) > 1 && gatewayHasRoute(gwStatus, targetKey) && !isCurrentGatewayTarget(gwStatus, targetKey)
 	act := serviceCardActionContext{
 		rt: rt, state: state, modelName: modelName, engineTitle: engineTitle, multi: multi,
-		endpoints: s.resolveServiceCardEndpoints(c, rt, state),
+		endpoints:        s.resolveServiceCardEndpoints(c, rt, state),
+		gatewayTargetKey: targetKey,
+		canSetCurrent:    canSetCurrent,
 	}
 	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
 		s.renderServiceCardPrimaryActions(c, act)

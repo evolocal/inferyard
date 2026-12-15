@@ -66,6 +66,9 @@ type servicesViewState struct {
 	magpie                      magpieConnectState
 	detectMagpieFn              func(context.Context) core.MagpieStatus
 	openExternalFn              func(string) error
+	gatewayStatus               core.GatewayStatus
+	gatewayStatusFn             func() core.GatewayStatus
+	setCurrentGatewayFn         func(string) bool
 	probingReuse                bool
 	stoppingForHandoff          bool
 	probeReuseSeq               uint64
