@@ -13,6 +13,7 @@ from typing import TextIO
 from unittest.mock import Mock, patch
 
 import run_release
+import ui_runner_common
 
 RELEASE_PASS = "Test Case '-[PreviewUITests.ReleaseUITests testProductionPagesAndRealReport]' passed"
 
@@ -99,10 +100,38 @@ class TestReleaseRunner(unittest.TestCase):
             ], log_text="")
             self.assertEqual(result, 65)
 
+    def test_check_desktop_cli_reports_unlocked_and_locked_states(self) -> None:
+        with patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None):
+            self.assertEqual(ui_runner_common.main(["--check-desktop"]), 0)
+
+        stderr = io.StringIO()
+        with (
+            patch.object(
+                ui_runner_common,
+                "require_unlocked_desktop",
+                side_effect=ValueError("unlock the macOS desktop"),
+            ),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = ui_runner_common.main(["--check-desktop"])
+        self.assertEqual(code, ui_runner_common.DESKTOP_UNAVAILABLE_EXIT_CODE)
+        self.assertIn("unlock the macOS desktop", stderr.getvalue())
+
+        with (
+            patch.object(
+                ui_runner_common,
+                "require_unlocked_desktop",
+                side_effect=RuntimeError("unexpected probe bug"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            ui_runner_common.main(["--check-desktop"])
+
 
 _TEST_METHODS = (
     TestReleaseRunner.test_release_runner_isolates_home_and_binds_e2e_report,
     TestReleaseRunner.test_missing_pass_receipt_is_rejected,
+    TestReleaseRunner.test_check_desktop_cli_reports_unlocked_and_locked_states,
 )
 
 

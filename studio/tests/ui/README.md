@@ -53,7 +53,7 @@ mise run test:studio-ui:engines:ci  # Lightweight CI tier: llama-cpp, mlx-lm, vl
 | `vllm` | `0.31.0+cpu` + `vllm-metal 0.31.0` | Paired macOS arm64 GitHub Release wheels (`EngineUpdateActionVenv`) | `HuggingFaceTB/SmolLM2-135M-Instruct` (~260 MiB) | **Services** (`/v1/chat/completions` HTTP 200) |
 | `polystrata` | Local install downgraded to `v0.2.20-poly.4` | Managed 4-stage `prepare-polystrata` reusing CoW `polystrata-data` | Smallest existing local PolyStrata Pack (`strata-*.json`) | **Services** (`/v1/chat/completions` HTTP 200) |
 
-Additional catalog entries (`oMLX`) are verified in the **Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) preferring the online self-hosted macOS ARM64 runner and falling back to `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements.
+Additional catalog entries (`oMLX`) are verified in the **Engines** catalog view. `test:studio-ui:engines:ci` runs daily in [nightly.yml](../../../.github/workflows/nightly.yml) preferring the online self-hosted macOS ARM64 runner when its desktop is unlocked and falling back to `macos-15`, while full `test:studio-ui:engines` (`polystrata` included) stays local-only due to unified memory requirements.
 
 ## Local real-machine 5-minute idle pairing expiry UI E2E (not in CI)
 

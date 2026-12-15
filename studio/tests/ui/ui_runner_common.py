@@ -20,6 +20,7 @@ UI_DIR = Path(__file__).resolve().parent
 STUDIO_DIR = UI_DIR.parents[1]
 REPO_ROOT = UI_DIR.parents[2]
 _DESKTOP_ERRORS = (OSError, TypeError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError)
+DESKTOP_UNAVAILABLE_EXIT_CODE = 75
 
 
 def require_unlocked_desktop() -> None:
@@ -36,11 +37,18 @@ def require_unlocked_desktop() -> None:
         raise ValueError("unlock the macOS desktop and keep it unlocked during native UI e2e")
 
 
-def preflight_desktop(parser: argparse.ArgumentParser, check_fn: Callable[[], None] = require_unlocked_desktop) -> None:
+def desktop_preflight_error(check_fn: Callable[[], None] | None = None) -> str | None:
+    fn = require_unlocked_desktop if check_fn is None else check_fn
     try:
-        check_fn()
+        fn()
     except _DESKTOP_ERRORS as exc:
-        parser.error(f"desktop preflight failed: {exc}")
+        return str(exc)
+    return None
+
+
+def preflight_desktop(parser: argparse.ArgumentParser, check_fn: Callable[[], None] | None = None) -> None:
+    if (reason := desktop_preflight_error(check_fn)) is not None:
+        parser.error(f"desktop preflight failed: {reason}")
 
 
 def resolve_derived_data(output_root: Path, override: Path | None) -> Path:
@@ -382,3 +390,23 @@ def run_stage_cli(
         )
     print(json.dumps(payload))
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Shared macOS native UI runner helpers.")
+    parser.add_argument(
+        "--check-desktop",
+        action="store_true",
+        help="exit 0 when an unlocked macOS console desktop is active, or 75 when unavailable",
+    )
+    args = parser.parse_args(argv)
+    if not args.check_desktop:
+        parser.error("specify --check-desktop")
+    if (reason := desktop_preflight_error()) is not None:
+        print(reason, file=sys.stderr)
+        return DESKTOP_UNAVAILABLE_EXIT_CODE
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
