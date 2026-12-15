@@ -223,12 +223,16 @@ func (s *viewState) reasoningSVGBundleSelected() bool {
 	return s.svgBundleSelected() && s.effectiveReasoningMode() == core.ReasoningModeOn
 }
 
+func (s *viewState) reasoningOSOpsBundleSelected() bool {
+	return s != nil && slices.Contains(s.checkedBundles(), inferyard.DefaultBundleOSOps) && s.effectiveReasoningMode() == core.ReasoningModeOn
+}
+
 func (s *viewState) benchmarkDefaultContext(modelAsset core.ModelAsset, hasModel bool, floor int64) int64 {
 	var target int64
 	switch {
 	case s.reasoningSVGBundleSelected():
 		target = reasoningSVGDefaultContextSize
-	case s.svgBundleSelected():
+	case s.svgBundleSelected() || s.reasoningOSOpsBundleSelected():
 		target = defaultBenchmarkContextSize
 	default:
 		return floor

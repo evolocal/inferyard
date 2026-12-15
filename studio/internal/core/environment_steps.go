@@ -233,6 +233,9 @@ func (s *Service) envStepWorkspace(runID uint64, ctx context.Context) *ApiError 
 	}
 	r := s.Readiness()
 	if r.Workspace.Initialized {
+		if ws := strings.TrimSpace(str(r.Workspace.Path)); ws != "" {
+			syncWorkspaceBundles(ws)
+		}
 		s.updateEnvironmentStep(runID, StepWorkspace, func(st *SetupStep) {
 			st.Status, st.Detail, st.Error = StepDone, "", nil
 		})

@@ -1,11 +1,13 @@
 package pages
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -52,21 +54,39 @@ func (s *viewState) ensureSpeedWorkspace() *speedWorkspace {
 	return s.speed
 }
 
+func remoteWorkspaceBundles() []inferyard.BundleProgress {
+	names, err := bundles.WorkspaceBundles()
+	if err != nil || len(names) == 0 {
+		names = []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican, inferyard.DefaultBundleOSOps}
+	}
+	out := make([]inferyard.BundleProgress, 0, len(names))
+	for _, name := range names {
+		item := inferyard.BundleProgress{Bundle: name}
+		if entry := bundles.CatalogEntry(name); entry != nil {
+			if raw, mErr := json.Marshal(entry["display_name"]); mErr == nil && string(raw) != "null" {
+				item.DisplayName = raw
+			}
+			if raw, mErr := json.Marshal(entry["description"]); mErr == nil && string(raw) != "null" {
+				item.Description = raw
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func (s *viewState) ensureRemoteDefaultBundles() {
 	if s.selectedBundles == nil {
-		s.selectedBundles = map[string]bool{
-			inferyard.DefaultBundleCore:    true,
-			inferyard.DefaultBundlePelican: false,
-		}
+		s.selectedBundles = defaultSelectedBundles(remoteWorkspaceBundles())
 	}
 }
 
 func (s *viewState) remoteSelectedBundleIDs() []string {
 	s.ensureRemoteDefaultBundles()
 	var out []string
-	for _, bid := range []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican} {
-		if s.selectedBundles[bid] {
-			out = append(out, bid)
+	for _, b := range remoteWorkspaceBundles() {
+		if s.selectedBundles[b.Bundle] {
+			out = append(out, b.Bundle)
 		}
 	}
 	return out
@@ -280,7 +300,7 @@ func formatGiB(bytes int64) string {
 
 func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.NodeSnapshot, _ core.ModelAsset, hasModel bool) {
 	selectedBundles := s.remoteSelectedBundleIDs()
-	bundles := []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundleCore}, {Bundle: inferyard.DefaultBundlePelican}}
+	bundles := remoteWorkspaceBundles()
 	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", bundles, false, len(selectedBundles))
 	s.benchmarkReasoningView(c)
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0

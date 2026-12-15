@@ -2,6 +2,7 @@
   "dashboard.assets.missing_body": "Download a model and install an engine in Overview, Models, or Engines before starting a benchmark.",
   "dashboard.assets.missing_title": "No Available Models or Engines",
   "dashboard.bundle.desc_core": "Chinese Core",
+  "dashboard.bundle.desc_os_ops": "Multi-turn tool-calling system operations benchmark across simulated Windows, Linux, and macOS",
   "dashboard.bundle.desc_pelican": "Animated SVG drawing task set",
   "dashboard.bundle.failed_badge": "{bundle} · Failed",
   "dashboard.cancelling.body": "Waiting for safe shutdown before preparing the new task…",

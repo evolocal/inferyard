@@ -136,6 +136,7 @@ func resolveCandidatePort(servicePID int64, endpoint string) (int, *ApiError) {
 }
 
 func resolvePreparedBundleTargets(ctx context.Context, workspace string, bundles []string) ([]preparedBundleTarget, *ApiError) {
+	syncWorkspaceBundles(workspace)
 	seen := map[string]bool{}
 	targets := make([]preparedBundleTarget, 0, len(bundles))
 	for _, bundle := range bundles {

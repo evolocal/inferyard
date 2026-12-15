@@ -9,6 +9,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	iyprogress "inferyard/internal/progress"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"io"
 	"io/fs"
@@ -28,7 +29,10 @@ type cachedProgressEntry struct {
 	response  ProgressResponse
 }
 
-var inspectWorkspace = iyprogress.InspectWorkspace
+var (
+	inspectWorkspace     = iyprogress.InspectWorkspace
+	syncWorkspaceBundles = provisioning.SyncWorkspaceBundles
+)
 
 func normalizeProgressCtx(ctx context.Context) context.Context {
 	if ctx == nil {
@@ -58,7 +62,12 @@ func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
 	if w == nil {
 		return ProgressResponse{}, Conflict("settings_incomplete")
 	}
-	doc, err := inspectWorkspace(ctx, s.progressInspectOptions(u, *w))
+	syncWorkspaceBundles(*w)
+	return s.inspectProgress(ctx, u, *w)
+}
+
+func (s *Service) inspectProgress(ctx context.Context, u UserSettings, workspace string) (ProgressResponse, *ApiError) {
+	doc, err := inspectWorkspace(ctx, s.progressInspectOptions(u, workspace))
 	if isContextCancelled(ctx, err) {
 		return ProgressResponse{}, Err("cancelled")
 	}
@@ -274,11 +283,17 @@ func (s *Service) ProgressCached(ctx context.Context) (ProgressResponse, *ApiErr
 	if ctx.Err() != nil {
 		return ProgressResponse{}, Err("cancelled")
 	}
-	preSig, preOK, resp, hit := s.progressCacheLookup(s.userSettings())
+	u := s.userSettings()
+	w := workspaceRoot(u)
+	if w == nil {
+		return ProgressResponse{}, Conflict("settings_incomplete")
+	}
+	syncWorkspaceBundles(*w)
+	preSig, preOK, resp, hit := s.progressCacheLookup(u)
 	if hit {
 		return resp, nil
 	}
-	resp, apiErr := s.Progress(ctx)
+	resp, apiErr := s.inspectProgress(ctx, u, *w)
 	if !progressCacheable(resp, apiErr) {
 		return resp, apiErr
 	}

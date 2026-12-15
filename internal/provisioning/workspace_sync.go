@@ -115,6 +115,14 @@ func syncWorkspaceBundles(workspace string, names []string) bool {
 		updatedBundle = updatedBundle || refreshed
 		prepDirty = prepDirty || dirty
 	}
+	if selected == nil {
+		staged, stageDirty, sErr := stageMissingWorkspaceBundles(prep, bundlesDir)
+		if sErr != nil {
+			return false
+		}
+		updatedBundle = updatedBundle || staged
+		prepDirty = prepDirty || stageDirty
+	}
 	if prepDirty {
 		rawPrep, err := marshalIndentedJSON(prep)
 		if err != nil || atomicWriteFile(prepPath, rawPrep, ".preparation.json.") != nil {

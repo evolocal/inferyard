@@ -2,6 +2,7 @@
   "dashboard.assets.missing_body": "请先在总览、模型或引擎页下载模型并安装引擎，再开始测评。",
   "dashboard.assets.missing_title": "暂无可用模型或引擎",
   "dashboard.bundle.desc_core": "中文综合能力",
+  "dashboard.bundle.desc_os_ops": "在确定性虚拟 Windows / Linux / macOS 环境中通过多轮 Tool Calling 完成系统排障与安全红线防御",
   "dashboard.bundle.desc_pelican": "SVG 动画绘图测评题集",
   "dashboard.bundle.failed_badge": "{bundle} · 失败",
   "dashboard.cancelling.body": "正在等待安全收尾，完成后将进入新任务准备…",
