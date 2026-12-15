@@ -26,7 +26,8 @@ func (a *cancelAfterFirstToolTurnAdapter) Generate(
 ) (map[string]any, error) {
 	term, err := a.LocalEngineAdapter.Generate(ctx, body, timeout, emit, beforeSend)
 	if err == nil && body["tools"] != nil && a.onToolDone != nil {
-		a.onToolDone()
+		// Fire parent cancel only after awaitGenerationWithCancel returns and defers genCancel().
+		context.AfterFunc(ctx, a.onToolDone)
 	}
 	return term, err
 }
