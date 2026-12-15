@@ -232,8 +232,12 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	if mask&refreshProgress != 0 {
 		s.progress = b.progress.Progress
 		s.applyDashboard(b.dashboard, b.progressError)
-	} else if s.progress != nil && b.dashboard.failure == nil {
-		s.startup, s.bindingStale = b.dashboard.startup, b.dashboard.stale
+	} else if s.progress != nil {
+		if b.dashboard.failure == nil {
+			s.startup, s.bindingStale, s.candidateInvalid = b.dashboard.startup, b.dashboard.stale, false
+		} else if b.dashboard.candidateInvalid && b.dashboard.candidate == s.candidate {
+			s.startup, s.bindingStale, s.candidateInvalid, s.refreshFailure = b.dashboard.startup, b.dashboard.stale, true, b.dashboard.failure
+		}
 	}
 	if b.hasChecks {
 		s.checks = b.checks

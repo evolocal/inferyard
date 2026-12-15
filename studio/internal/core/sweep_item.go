@@ -115,7 +115,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	if task.State != "done" || task.Error != nil || task.Exit == nil || task.Exit.ExitCode != 0 || str(task.Exit.Completeness) != "complete" || it.RunPath == "" {
 		failure := task.Error
 		if failure == nil {
-			failure = Err("run_incomplete")
+			failure = IncompleteRunError(task)
 		}
 		it.LogTail = redactLogTail(t.LogTail(svc.ServiceID))
 		failSweepItem(it, failure)

@@ -9,6 +9,7 @@ import (
 	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -232,6 +233,38 @@ func runtimeResultError(res iyruntime.RunResult) *ApiError {
 		Limitations: slices.Clone(res.Limitations),
 		Details:     rawDetails,
 	}, []byte(res.Stderr))
+	return e
+}
+
+// IncompleteRunError preserves structured exit metadata (stop_reason, limitations,
+// exit_code, cli_status, completeness) when a terminal run task stops incomplete
+// without an explicit task.Error.
+func IncompleteRunError(task RunTask) *ApiError {
+	e := Err("run_incomplete")
+	details := map[string]any{}
+	if state := strings.TrimSpace(task.State); state != "" && state != "done" {
+		details["task_state"] = state
+	}
+	if task.Exit != nil {
+		if len(task.Exit.Limitations) > 0 {
+			e.Limitations = slices.Clone(task.Exit.Limitations)
+		}
+		if stop := strings.TrimSpace(str(task.Exit.StopReason)); stop != "" {
+			details["stop_reason"] = stop
+		}
+		if task.Exit.ExitCode != 0 {
+			details["exit_code"] = task.Exit.ExitCode
+		}
+		if status := strings.TrimSpace(str(task.Exit.CliStatus)); status != "" {
+			details["cli_status"] = status
+		}
+		if comp := strings.TrimSpace(str(task.Exit.Completeness)); comp != "" {
+			details["completeness"] = comp
+		}
+	}
+	if len(details) > 0 {
+		e.Details = details
+	}
 	return e
 }
 

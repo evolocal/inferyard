@@ -65,3 +65,89 @@ func TestDescribeCandidateErrorsAndEviction(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupCachedEvictsWhenLocalEngineExecutableOrModelRemoved(t *testing.T) {
+	if _, _, err := iyconfig.CheckFamilyPlatform("llama-cpp"); err != nil {
+		t.Skipf("llama-cpp not supported on host: %v", err)
+	}
+
+	writeLocalCand := func(t *testing.T, workspace, name string, assets localQueueAssets) string {
+		t.Helper()
+		bundlePath := filepath.Join(workspace, "bundles", "zh-core.json")
+		writeTestV3Bundle(t, bundlePath, "zh-core-v3")
+		localPath := filepath.Join(workspace, "candidates", name, "candidate.toml")
+		body := fmt.Sprintf(
+			localCandidateTOMLTemplate,
+			assets.modelKind, assets.modelPath, assets.templatePath, assets.tplSHA,
+			"llama-cpp", assets.backend, assets.runtimePath, assets.runtimeSHA,
+			"", formatTOMLStringSlice([]string{"--host", "127.0.0.1", "--port", "48857"}), assets.workDir,
+			"http://127.0.0.1:48857", bundlePath, filepath.Join(workspace, "results"),
+		)
+		mustWriteFile(t, localPath, []byte(body), 0o600)
+		return localPath
+	}
+
+	t.Run("missing_engine_executable", func(t *testing.T) {
+		workspace, err := canonical(t.TempDir())
+		must(t, err)
+		s := newNoCLICandidateService(t, workspace)
+		assets := prepareLocalQueueAssets(t, workspace, "llama-cpp")
+		candPath := writeLocalCand(t, workspace, "stale-engine", assets)
+
+		startup, apiErr := s.StartupCached(candPath)
+		mustAPI(t, apiErr)
+		if startup.Path == "" {
+			t.Fatalf("expected non-empty startup executable path, got %+v", startup)
+		}
+
+		// Removing the local engine executable must invalidate StartupCached immediately.
+		must(t, os.Remove(startup.Path))
+		_, staleErr := s.StartupCached(candPath)
+		if staleErr == nil || staleErr.Code != "cli_blocked" || !slices.Equal(staleErr.Limitations, []string{"local_engine_locator_missing"}) {
+			t.Fatalf("expected cli_blocked/local_engine_locator_missing after engine removal, got %+v", staleErr)
+		}
+	})
+
+	t.Run("missing_model_file", func(t *testing.T) {
+		workspace, err := canonical(t.TempDir())
+		must(t, err)
+		s := newNoCLICandidateService(t, workspace)
+		assets := prepareLocalQueueAssets(t, workspace, "llama-cpp")
+		candPath := writeLocalCand(t, workspace, "stale-model", assets)
+
+		_, apiErr := s.StartupCached(candPath)
+		mustAPI(t, apiErr)
+
+		must(t, os.Remove(assets.modelPath))
+		_, staleErr := s.StartupCached(candPath)
+		if staleErr == nil || staleErr.Code != "cli_blocked" || !slices.Equal(staleErr.Limitations, []string{"local_engine_model_unreadable"}) {
+			t.Fatalf("expected cli_blocked/local_engine_model_unreadable after model removal, got %+v", staleErr)
+		}
+	})
+}
+
+func TestIncompleteRunErrorPreservesExitDiagnostics(t *testing.T) {
+	task := RunTask{
+		State: "done",
+		Exit: &RunExit{
+			ExitCode:     3,
+			CliStatus:    ptr("stopped"),
+			Completeness: ptr("incomplete"),
+			StopReason:   ptr("memory_safety_threshold_reached"),
+			Limitations:  []string{"memory_safety_threshold_reached"},
+		},
+	}
+	err := IncompleteRunError(task)
+	if err == nil || err.Code != "run_incomplete" {
+		t.Fatalf("expected run_incomplete error, got %+v", err)
+	}
+	if !slices.Equal(err.Limitations, []string{"memory_safety_threshold_reached"}) {
+		t.Fatalf("expected limitations preserved, got %+v", err.Limitations)
+	}
+	if err.Details["stop_reason"] != "memory_safety_threshold_reached" ||
+		err.Details["exit_code"] != int64(3) ||
+		err.Details["cli_status"] != "stopped" ||
+		err.Details["completeness"] != "incomplete" {
+		t.Fatalf("expected exit diagnostics in Details, got %+v", err.Details)
+	}
+}

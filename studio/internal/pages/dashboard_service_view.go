@@ -125,7 +125,7 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 		w.stopOrphanButton(c)
 	})
 	w.renderDashboardServiceStarting(c, embedBar)
-	candidateReady := w.candidate != "" || w.task.start.candidate != ""
+	candidateReady := w.managedEngineCandidate() != ""
 	collapseReveal(c, "service-need-candidate", !candidateReady, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.need_candidate")) })
 	collapseReveal(c, "service-locked-run", w.running() != nil, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.locked_during_run")) })
 	collapseReveal(c, "service-binding-bundle", w.binding, t.Density.Tight, func() {

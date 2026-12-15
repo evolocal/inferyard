@@ -312,7 +312,13 @@ func (s *viewState) openEngineCardLog(logPath string) {
 }
 
 func (s *viewState) managedEngineCandidate() string {
-	return cmp.Or(s.task.start.candidate, s.candidate)
+	if s.task.start.candidate != "" {
+		return s.task.start.candidate
+	}
+	if s.candidateInvalid {
+		return ""
+	}
+	return s.candidate
 }
 
 func (s *viewState) canStartManagedEngine() bool {

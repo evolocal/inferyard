@@ -159,3 +159,70 @@ func TestReadDashboardStaleCandidatePreservesDetailsAndRecoversViaCleanup(t *tes
 	}
 	requireNoTexts(t, tt, l10n.TR("err.cli_blocked"))
 }
+
+func TestStaleCandidateDoesNotExposeBrokenStartServiceOnServicesOrBenchmarks(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	candDir := filepath.Join(t.TempDir(), "candidates", "zh-core-1")
+	blockedErr := &core.ApiError{
+		Code:        "cli_blocked",
+		Limitations: []string{"local_engine_locator_missing"},
+	}
+
+	s := readyState("services")
+	s.progress = &inferyard.WorkspaceProgress{
+		Workspace: filepath.Dir(filepath.Dir(candDir)),
+		Bundles: []inferyard.BundleProgress{{
+			Bundle:        "zh-core",
+			Phase:         "bound_missing",
+			CandidatePath: &candDir,
+		}},
+	}
+	s.applyDashboard(dashboardSnapshot{
+		candidate:        candDir,
+		candidateInvalid: true,
+		failure:          blockedErr,
+	}, nil)
+
+	if s.managedEngineCandidate() != "" || s.canStartManagedEngine() {
+		t.Fatalf("expected stale invalid candidate to block startManagedEngine, got cand=%q canStart=%v",
+			s.managedEngineCandidate(), s.canStartManagedEngine())
+	}
+
+	// Services idle card must not render a broken Start Service button that immediately errors.
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+	requireTexts(t, tt, l10n.TR("services.empty.title"))
+	requireNoTexts(t, tt, l10n.TR("common.action.start_service"), l10n.TR("err.cli_blocked"))
+
+	// Mid-session asset deletion refresh (mask without refreshProgress) must also mark candidate invalid.
+	s2 := readyState("services")
+	s2.progress = s.progress
+	s2.applyDashboard(dashboardSnapshot{
+		candidate: candDir,
+		startup:   core.Startup{Kind: "direct_process", Path: "/engines/llama-server"},
+	}, nil)
+	if !s2.canStartManagedEngine() {
+		t.Fatal("expected valid candidate to allow canStartManagedEngine before asset removal")
+	}
+	s2.applyRefreshNodeAndProgress(refreshBatch{
+		ready: s2.ready,
+		dashboard: dashboardSnapshot{
+			candidate:        candDir,
+			candidateInvalid: true,
+			failure:          blockedErr,
+		},
+	}, refreshCore|refreshRegistry|refreshEngineVfy)
+	if s2.canStartManagedEngine() || !s2.candidateInvalid || s2.refreshFailure != blockedErr {
+		t.Fatalf("expected non-progress refresh with failed StartupCached to invalidate candidate, got canStart=%v invalid=%v err=%+v",
+			s2.canStartManagedEngine(), s2.candidateInvalid, s2.refreshFailure)
+	}
+	tt2 := renderThemed(s2.view, 1120, 820)
+	settleFrames(tt2)
+	requireNoTexts(t, tt2, l10n.TR("common.action.start_service"))
+
+	// Benchmarks Step 3 must also refuse to start when candidateInvalid is true.
+	if s2.beginStart() {
+		t.Fatal("expected beginStart to reject invalid candidate")
+	}
+}

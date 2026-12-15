@@ -300,7 +300,7 @@ func (w *viewState) updateViewIfActive(fn func()) {
 func (w *viewState) stepConnection() { w.bindFailure, w.failedBundle = nil, "" }
 
 func (w *viewState) beginStart() bool {
-	if w.busy || w.running() != nil || w.candidate == "" || w.active() == nil {
+	if w.busy || w.running() != nil || w.candidate == "" || w.candidateInvalid || w.active() == nil {
 		return false
 	}
 	w.beginAttempt()
