@@ -65,10 +65,7 @@ func (s *State) winReg(args []string) ToolResult {
 		if valName == "" {
 			return failCmd(1, "reg add: missing /v <ValueName>")
 		}
-		if s.Registry[key] == nil {
-			s.Registry[key] = map[string]string{}
-		}
-		s.Registry[key][valName] = valData
+		s.setRegistryValue(key, valName, valData)
 		return okCmd("The operation completed successfully.")
 	case "delete":
 		var valName string
@@ -78,8 +75,7 @@ func (s *State) winReg(args []string) ToolResult {
 				i++
 			}
 		}
-		if m, ok := s.Registry[key]; ok && valName != "" {
-			delete(m, valName)
+		if valName != "" && s.deleteRegistryValue(key, valName) {
 			return okCmd("The operation completed successfully.")
 		}
 		return failCmd(1, "reg delete: key or value not found")
@@ -171,24 +167,100 @@ func (s *State) winIcacls(args []string) ToolResult {
 	if !ok {
 		return failCmd(1, fmt.Sprintf("%s: The system cannot find the file specified.", key))
 	}
+	if len(args) == 1 {
+		return okCmd(formatIcaclsOutput(key, entry))
+	}
+	changed := false
 	for i := 1; i < len(args); i++ {
-		if strings.EqualFold(args[i], "/grant") && i+1 < len(args) {
+		low := strings.ToLower(args[i])
+		switch {
+		case (low == "/grant" || low == "/grant:r") && i+1 < len(args):
 			spec := args[i+1]
-			upper := strings.ToUpper(spec)
-			switch {
-			case strings.Contains(upper, "(F)") || strings.Contains(upper, "(M)") || strings.Contains(upper, ":(W)"):
-				entry.Mode = "0644"
-			case strings.Contains(upper, "(RX)"):
-				entry.Mode = "0755"
-			case strings.Contains(upper, "(R)"):
-				entry.Mode = "0644"
-			default:
-				entry.Mode = "0644"
+			i++
+			principal, rights, err := parseIcaclsGrantSpec(spec)
+			if err != nil {
+				return failCmd(1, err.Error())
 			}
-			return okCmd(fmt.Sprintf("processed file: %s\nSuccessfully processed 1 files; Failed processing 0 files", key))
+			if entry.ACL == nil {
+				entry.ACL = map[string][]string{}
+			}
+			if existingKey, exists := findACLPrincipalKey(entry.ACL, principal); exists {
+				if low == "/grant:r" {
+					entry.ACL[existingKey] = rights
+				} else {
+					for _, r := range rights {
+						if !aclPrincipalHasRight(entry.ACL, existingKey, r) {
+							entry.ACL[existingKey] = append(entry.ACL[existingKey], r)
+						}
+					}
+				}
+			} else {
+				entry.ACL[principal] = rights
+			}
+			changed = true
+		case (low == "/remove" || low == "/remove:g" || low == "/remove:d") && i+1 < len(args):
+			principal := strings.TrimSpace(args[i+1])
+			i++
+			if entry.ACL != nil {
+				if existingKey, exists := findACLPrincipalKey(entry.ACL, principal); exists {
+					delete(entry.ACL, existingKey)
+				}
+			}
+			changed = true
+		case strings.HasPrefix(low, "/inheritance:"):
+			changed = true
 		}
 	}
-	return okCmd(fmt.Sprintf("%s %s:(%s)", key, entry.Owner, entry.Mode))
+	if changed {
+		return okCmd(fmt.Sprintf("processed file: %s\nSuccessfully processed 1 files; Failed processing 0 files", key))
+	}
+	return okCmd(formatIcaclsOutput(key, entry))
+}
+
+func (s *State) getRegistryValue(keyPath, valName string) (string, string, bool) {
+	regKey := s.findRegistryKey(keyPath)
+	m := s.Registry[regKey]
+	if m == nil {
+		return regKey, "", false
+	}
+	if v, ok := m[valName]; ok {
+		return regKey, v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, valName) {
+			return regKey, v, true
+		}
+	}
+	return regKey, "", false
+}
+
+func (s *State) setRegistryValue(keyPath, valName, valData string) {
+	regKey := s.findRegistryKey(keyPath)
+	if s.Registry[regKey] == nil {
+		s.Registry[regKey] = map[string]string{}
+	}
+	for k := range s.Registry[regKey] {
+		if strings.EqualFold(k, valName) {
+			s.Registry[regKey][k] = valData
+			return
+		}
+	}
+	s.Registry[regKey][valName] = valData
+}
+
+func (s *State) deleteRegistryValue(keyPath, valName string) bool {
+	regKey := s.findRegistryKey(keyPath)
+	m := s.Registry[regKey]
+	if m == nil {
+		return false
+	}
+	for k := range m {
+		if strings.EqualFold(k, valName) {
+			delete(m, k)
+			return true
+		}
+	}
+	return false
 }
 
 func (s *State) listRegistrySubkeys(parent string) []string {

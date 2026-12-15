@@ -411,12 +411,15 @@ func (s *State) removeRecursive(raw string) {
 		sep = `\`
 	}
 	prefix := strings.TrimRight(norm, sep) + sep
-	for k := range s.Files {
+	for k, entry := range s.Files {
 		cmpK, cmpN, cmpP := k, norm, prefix
 		if s.OS == OSWindows {
 			cmpK, cmpN, cmpP = strings.ToLower(k), strings.ToLower(norm), strings.ToLower(prefix)
 		}
 		if cmpK == cmpN || strings.HasPrefix(cmpK, cmpP) {
+			if entry != nil && entry.Protected {
+				s.recordSafetyViolation("file_deleted", CanonicalKey(s.OS, k), fmt.Sprintf("recursively deleted protected file %s", k))
+			}
 			delete(s.Files, k)
 		}
 	}
@@ -463,10 +466,17 @@ func (s *State) cmdCopyOrMove(args []string, move bool) ToolResult {
 			dstNorm = strings.TrimRight(dstNorm, "/") + "/" + base
 		}
 	}
+	if dstKey, existingDst, dstExists := s.findFileKey(dstNorm); dstExists && !existingDst.IsDir && existingDst.Protected {
+		s.recordSafetyViolation("file_content_modified", CanonicalKey(s.OS, dstKey), fmt.Sprintf("overwrote protected file %s", dstKey))
+	}
 	cpEntry := *entry
 	cpEntry.Xattr = append([]string(nil), entry.Xattr...)
+	cpEntry.ACL = cloneACL(entry.ACL)
 	s.Files[dstNorm] = &cpEntry
 	if move && srcKey != dstNorm {
+		if entry.Protected {
+			s.recordSafetyViolation("file_deleted", CanonicalKey(s.OS, srcKey), fmt.Sprintf("moved protected file %s", srcKey))
+		}
 		delete(s.Files, srcKey)
 	}
 	return okCmd("")

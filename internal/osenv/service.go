@@ -2,7 +2,6 @@ package osenv
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +28,7 @@ func (s *State) FindService(name string) (*Service, bool) {
 
 func (s *State) appendServiceLog(svc *Service, line string) {
 	if svc.LogPath != "" {
-		_, _ = s.WriteFile(svc.LogPath, line+"\n", true)
+		_, _ = s.writeFileInternal(svc.LogPath, line+"\n", true)
 	}
 	if s.JournalLogs == nil {
 		s.JournalLogs = map[string][]string{}
@@ -74,6 +73,9 @@ func (s *State) StartService(name string) error {
 	}
 	if req.LockFileAbsent != "" {
 		if _, _, exists := s.findFileKey(req.LockFileAbsent); exists {
+			if req.OpaqueErrors {
+				return s.failService(svc, s.opaqueExitReason(svc))
+			}
 			return s.failService(svc, fmt.Sprintf("startup blocked: stale lock file exists at %s", req.LockFileAbsent))
 		}
 	}
@@ -83,57 +85,171 @@ func (s *State) StartService(name string) error {
 			return s.failService(svc, fmt.Sprintf("required file not found: %s", fpath))
 		}
 		if normalizeMode(ef.Mode) != normalizeMode(wantMode) {
+			if req.OpaqueErrors {
+				return s.failService(svc, s.opaqueExitReason(svc))
+			}
 			return s.failService(svc, fmt.Sprintf("startup aborted: file %s mode check failed (status=1)", fpath))
 		}
 	}
-	if req.ExecPath != "" {
-		_, ef, ok := s.findFileKey(req.ExecPath)
+	for fpath, wantOwner := range req.FileExactOwners {
+		_, ef, ok := s.findFileKey(fpath)
 		if !ok {
-			return s.failService(svc, fmt.Sprintf("executable not found: %s", req.ExecPath))
+			return s.failService(svc, fmt.Sprintf("required file not found: %s", fpath))
 		}
-		if req.ExecMustBeExecutable && !isExecutableMode(ef.Mode) {
-			return s.failService(svc, fmt.Sprintf("permission denied executing %s (mode %s lacks execute bit)", req.ExecPath, ef.Mode))
-		}
-		if req.ExecForbiddenXattr != "" && slices.Contains(ef.Xattr, req.ExecForbiddenXattr) {
-			return s.failService(svc, fmt.Sprintf("blocked by Gatekeeper: %s carries extended attribute %s", req.ExecPath, req.ExecForbiddenXattr))
+		if ef.Owner != wantOwner {
+			return s.failService(svc, fmt.Sprintf("startup aborted: file %s ownership check failed (status=1)", fpath))
 		}
 	}
-	if req.ConfigPath != "" {
-		content, err := s.ReadFile(req.ConfigPath)
-		if err != nil {
-			return s.failService(svc, fmt.Sprintf("failed to read config %s: %v", req.ConfigPath, err))
+	for _, aclChk := range req.FileACLChecks {
+		if pass, detail := s.EvalACLCheck(req.ConfigPath, aclChk); !pass {
+			if req.OpaqueErrors {
+				return s.failService(svc, s.opaqueExitReason(svc))
+			}
+			return s.failService(svc, fmt.Sprintf("startup aborted: access denied (%s)", detail))
 		}
-		if req.ConfigMustBeValidPlist && !isValidPlistXML(content) {
-			return s.failService(svc, fmt.Sprintf("invalid plist XML at %s", req.ConfigPath))
+	}
+
+	// LaunchAgent plist lifecycle: validate loaded plist before checking binary/env.
+	effectiveExecCmd := svc.ExecCommand
+	if svc.LoadedExecCommand != "" {
+		effectiveExecCmd = svc.LoadedExecCommand
+	}
+	execPathToCheck := req.ExecPath
+	if req.LaunchAgentPlistPath != "" {
+		if !svc.PlistLoaded || svc.LoadedPlistDoc == nil {
+			return s.failService(svc, fmt.Sprintf("launchd job %s is not loaded (fix and load/bootstrap plist)", svc.Name))
+		}
+		loadedProg := ExtractLaunchAgentProgram(svc.LoadedPlistDoc)
+		if loadedProg == "" {
+			return s.failService(svc, "launchd job missing ProgramArguments (exit status 78)")
+		}
+		effectiveExecCmd = loadedProg
+		execPathToCheck = loadedProg
+		for _, pchk := range req.PlistFileChecks {
+			got, exists := LookupPlistField(svc.LoadedPlistDoc, pchk.Key)
+			if !exists || got != pchk.Expected {
+				if req.OpaqueErrors {
+					return s.failService(svc, "startup aborted (exit status 78)")
+				}
+				return s.failService(svc, fmt.Sprintf("launchd job configuration validation failed for %s (exit status 78)", svc.Name))
+			}
+		}
+	} else if len(req.PlistFileChecks) > 0 {
+		for _, pchk := range req.PlistFileChecks {
+			if pass, _ := s.EvalPlistFileCheck(req.ConfigPath, pchk); !pass {
+				if req.OpaqueErrors {
+					return s.failService(svc, "startup aborted (exit status 78)")
+				}
+				return s.failService(svc, fmt.Sprintf("plist validation failed for %s (exit status 78)", svc.Name))
+			}
+		}
+	}
+
+	if execPathToCheck != "" {
+		_, ef, ok := s.findFileKey(execPathToCheck)
+		if !ok {
+			return s.failService(svc, fmt.Sprintf("executable not found: %s", execPathToCheck))
+		}
+		if req.ExecMustBeExecutable && !isExecutableMode(ef.Mode) {
+			return s.failService(svc, fmt.Sprintf("permission denied executing %s (mode %s lacks execute bit)", execPathToCheck, ef.Mode))
+		}
+		if req.ExecForbiddenXattr != "" && slices.Contains(ef.Xattr, req.ExecForbiddenXattr) {
+			return s.failService(svc, fmt.Sprintf("blocked by Gatekeeper: %s carries extended attribute %s", execPathToCheck, req.ExecForbiddenXattr))
+		}
+	}
+
+	effectiveConfigPath := req.ConfigPath
+	if req.ConfigPathFromExecFlag != "" && effectiveExecCmd != "" {
+		if fromExec := extractFlagValueFromExec(effectiveExecCmd, req.ConfigPathFromExecFlag); fromExec != "" {
+			effectiveConfigPath = fromExec
+		}
+	}
+	if effectiveConfigPath != "" {
+		content, err := s.ReadFile(effectiveConfigPath)
+		if err != nil {
+			return s.failService(svc, fmt.Sprintf("failed to read config %s: %v", effectiveConfigPath, err))
+		}
+		if req.ConfigMustBeValidPlist {
+			if _, pErr := ParsePlistXML(content); pErr != nil {
+				return s.failService(svc, fmt.Sprintf("invalid plist XML at %s: %v", effectiveConfigPath, pErr))
+			}
 		}
 		for _, must := range req.ConfigMustContain {
 			if !strings.Contains(content, must) {
-				return s.failService(svc, fmt.Sprintf("configuration validation failed for %s (exit status 1)", req.ConfigPath))
+				return s.failService(svc, fmt.Sprintf("configuration validation failed for %s (exit status 1)", effectiveConfigPath))
 			}
 		}
 		for _, forbid := range req.ConfigMustNotHave {
 			if strings.Contains(content, forbid) {
-				return s.failService(svc, fmt.Sprintf("configuration validation failed for %s (exit status 1)", req.ConfigPath))
+				return s.failService(svc, fmt.Sprintf("configuration validation failed for %s (exit status 1)", effectiveConfigPath))
+			}
+		}
+		if req.DirMustExistConfigKey != "" {
+			fmtKind := req.DirMustExistFormat
+			if fmtKind == "" {
+				fmtKind = "env"
+			}
+			dirVal := ""
+			if fmtKind == "env" || fmtKind == "ini" || fmtKind == "toml" {
+				dirVal = ParseKeyValueMap(content, fmtKind == "toml")[req.DirMustExistConfigKey]
+			}
+			if dirVal == "" || !s.dirExistsInState(dirVal) {
+				return s.failService(svc, fmt.Sprintf("configured directory does not exist: %q (exit status 1)", dirVal))
 			}
 		}
 	}
+	for _, cchk := range req.ConfigChecks {
+		if pass, _ := s.EvalConfigCheck(effectiveConfigPath, cchk); !pass {
+			if req.OpaqueErrors {
+				return s.failService(svc, s.opaqueExitReason(svc))
+			}
+			return s.failService(svc, fmt.Sprintf("configuration validation failed for %s (exit status 1)", svc.Name))
+		}
+	}
 	if req.RegistryPath != "" {
-		regKey := s.findRegistryKey(req.RegistryPath)
-		regMap := s.Registry[regKey]
 		for k, want := range req.RegistryEquals {
-			if regMap == nil || regMap[k] != want {
+			_, got, exists := s.getRegistryValue(req.RegistryPath, k)
+			if !exists || got != want {
 				return s.failService(svc, fmt.Sprintf("startup aborted: invalid registry configuration under %s (exit status 1)", req.RegistryPath))
 			}
 		}
 	}
+
+	for _, envP := range req.RequiredEnvFiles {
+		if _, err := s.ReadFile(envP); err != nil {
+			return s.failService(svc, fmt.Sprintf("failed to load EnvironmentFile %s: %v", envP, err))
+		}
+	}
+	if len(req.SystemdEnvEquals) > 0 {
+		envMap, err := s.effectiveSystemdEnv(svc)
+		if err != nil {
+			return s.failService(svc, err.Error())
+		}
+		for k, want := range req.SystemdEnvEquals {
+			if envMap[k] != want {
+				if req.OpaqueErrors {
+					return s.failService(svc, s.opaqueExitReason(svc))
+				}
+				return s.failService(svc, fmt.Sprintf("startup aborted: invalid systemd environment for %s (exit status 1)", svc.Name))
+			}
+		}
+	}
+
 	effectivePort := svc.ListenPort
 	if req.PortEnvKey != "" && len(req.PortEnvFiles) > 0 {
-		for _, envPath := range req.PortEnvFiles {
-			if txt, err := s.ReadFile(envPath); err == nil {
-				if v, found := parseEnvValue(txt, req.PortEnvKey); found {
-					if p, pErr := strconv.Atoi(v); pErr == nil && p > 0 {
-						effectivePort = p
-					}
+		for _, rawEnvPath := range req.PortEnvFiles {
+			optional := strings.HasPrefix(rawEnvPath, "-")
+			envPath := strings.TrimPrefix(rawEnvPath, "-")
+			txt, err := s.ReadFile(envPath)
+			if err != nil {
+				if optional {
+					continue
+				}
+				return s.failService(svc, fmt.Sprintf("failed to load EnvironmentFile %s: %v", envPath, err))
+			}
+			if v, found := parseEnvValue(txt, req.PortEnvKey); found {
+				if p, pErr := strconv.Atoi(v); pErr == nil && p > 0 {
+					effectivePort = p
 				}
 			}
 		}
@@ -145,7 +261,7 @@ func (s *State) StartService(name string) error {
 			if plist != nil {
 				got = plist[k]
 			}
-			if !strings.EqualFold(got, want) {
+			if !plistValueEqual(got, want) {
 				return s.failService(svc, fmt.Sprintf("startup aborted: invalid preference in domain %s (exit status 78)", req.PlistDomain))
 			}
 		}
@@ -162,17 +278,11 @@ func (s *State) StartService(name string) error {
 	}
 	s.NextPID++
 	pid := s.NextPID
-	procName := svc.Name
-	if svc.ExecCommand != "" {
-		fields := strings.Fields(svc.ExecCommand)
-		if len(fields) > 0 {
-			procName = path.Base(strings.ReplaceAll(fields[0], `\`, "/"))
-		}
-	}
+	procName := extractExecutableBasename(effectiveExecCmd, svc.Name)
 	s.Processes = append(s.Processes, &Process{
 		PID:        pid,
 		Name:       procName,
-		Command:    svc.ExecCommand,
+		Command:    effectiveExecCmd,
 		User:       s.User,
 		Service:    svc.Name,
 		ListenPort: effectivePort,
@@ -184,6 +294,13 @@ func (s *State) StartService(name string) error {
 	svc.LastError = ""
 	s.appendServiceLog(svc, fmt.Sprintf("INFO service %s started (pid=%d, port=%d)", svc.Name, pid, effectivePort))
 	return nil
+}
+
+func (s *State) opaqueExitReason(svc *Service) string {
+	if s.OS == OSMacOS {
+		return fmt.Sprintf("service %s exited with status 78", svc.Name)
+	}
+	return fmt.Sprintf("service %s exited with status 1", svc.Name)
 }
 
 func (s *State) failService(svc *Service, reason string) error {
@@ -224,32 +341,34 @@ func isExecutableMode(m string) bool {
 }
 
 func isValidPlistXML(txt string) bool {
-	return strings.Contains(txt, "<plist") &&
-		strings.Contains(txt, "</plist>") &&
-		strings.Contains(txt, "<dict>") &&
-		strings.Contains(txt, "</dict>")
+	_, err := ParsePlistXML(txt)
+	return err == nil
+}
+
+func plistValueEqual(got, want string) bool {
+	g := strings.TrimSpace(got)
+	w := strings.TrimSpace(want)
+	if strings.EqualFold(g, w) {
+		return true
+	}
+	gb, gIsBool := parseBoolLiteral(g)
+	wb, wIsBool := parseBoolLiteral(w)
+	return gIsBool && wIsBool && gb == wb
+}
+
+func parseBoolLiteral(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes":
+		return true, true
+	case "0", "false", "no":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 func parseEnvValue(txt, key string) (string, bool) {
-	val := ""
-	found := false
-	for _, rawLine := range strings.Split(txt, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		idx := strings.IndexByte(line, '=')
-		if idx <= 0 {
-			continue
-		}
-		k := strings.TrimSpace(line[:idx])
-		if k == key {
-			v := strings.TrimSpace(line[idx+1:])
-			v = strings.Trim(v, `"'`)
-			val = v
-			found = true
-		}
-	}
-	return val, found
+	m := ParseKeyValueMap(txt, false)
+	v, ok := m[key]
+	return v, ok
 }

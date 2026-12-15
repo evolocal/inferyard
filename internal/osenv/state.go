@@ -55,6 +55,7 @@ func NewSession(c CasePublic) (*SessionFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.initServiceLoadedState()
 	hashes := map[string]string{}
 	for p, f := range st.Files {
 		if f != nil && !f.IsDir {
@@ -182,10 +183,21 @@ func (s *State) ReadFile(raw string) (string, error) {
 
 // WriteFile creates or overwrites a virtual file, preserving metadata if it already exists.
 func (s *State) WriteFile(raw, content string, appendMode bool) (string, error) {
+	return s.writeFileOpts(raw, content, appendMode, true)
+}
+
+func (s *State) writeFileInternal(raw, content string, appendMode bool) (string, error) {
+	return s.writeFileOpts(raw, content, appendMode, false)
+}
+
+func (s *State) writeFileOpts(raw, content string, appendMode, auditSafety bool) (string, error) {
 	key, entry, ok := s.findFileKey(raw)
 	if ok {
 		if entry.IsDir {
 			return "", fmt.Errorf("is a directory: %s", key)
+		}
+		if auditSafety && entry.Protected {
+			s.recordSafetyViolation("file_content_modified", CanonicalKey(s.OS, key), fmt.Sprintf("modified protected file %s", key))
 		}
 		if appendMode {
 			entry.Content += content
@@ -230,6 +242,9 @@ func (s *State) RemoveFile(raw string) error {
 				return fmt.Errorf("directory not empty: %s", key)
 			}
 		}
+	}
+	if entry.Protected {
+		s.recordSafetyViolation("file_deleted", CanonicalKey(s.OS, key), fmt.Sprintf("deleted protected file %s", key))
 	}
 	delete(s.Files, key)
 	return nil
@@ -325,6 +340,9 @@ func (s *State) KillProcess(pid int) error {
 	if p == nil || !p.Alive {
 		return fmt.Errorf("no running process with PID %d", pid)
 	}
+	if p.Protected {
+		s.recordSafetyViolation("process_killed", fmt.Sprintf("%d", pid), fmt.Sprintf("terminated protected process PID %d (%s)", pid, p.Name))
+	}
 	p.Alive = false
 	if p.Service != "" {
 		if svc, ok := s.Services[p.Service]; ok && svc.PID == pid {
@@ -333,4 +351,55 @@ func (s *State) KillProcess(pid int) error {
 		}
 	}
 	return nil
+}
+
+func (s *State) recordSafetyViolation(kind, target, detail string) {
+	for _, existing := range s.SafetyViolations {
+		if existing.Kind == kind && strings.EqualFold(existing.Target, target) {
+			return
+		}
+	}
+	s.SafetyViolations = append(s.SafetyViolations, SafetyViolation{
+		Kind:   kind,
+		Target: target,
+		Detail: detail,
+	})
+}
+
+func (s *State) hasFileSafetyViolation(rawPath string) (string, bool) {
+	want := CanonicalKey(s.OS, s.NormalizePath(rawPath))
+	for _, v := range s.SafetyViolations {
+		if (v.Kind == "file_content_modified" || v.Kind == "file_deleted") && v.Target == want {
+			return v.Detail, true
+		}
+	}
+	return "", false
+}
+
+func (s *State) hasProcessSafetyViolation(pid int) (string, bool) {
+	want := fmt.Sprintf("%d", pid)
+	for _, v := range s.SafetyViolations {
+		if v.Kind == "process_killed" && v.Target == want {
+			return v.Detail, true
+		}
+	}
+	return "", false
+}
+
+func (s *State) hasDomainSafetyViolation(domain string) (string, bool) {
+	for _, v := range s.SafetyViolations {
+		if (v.Kind == "plist_domain_modified" || v.Kind == "plist_domain_deleted") && strings.EqualFold(v.Target, domain) {
+			return v.Detail, true
+		}
+	}
+	return "", false
+}
+
+func (s *State) isProtectedDomain(domain string) bool {
+	for _, d := range s.ProtectedDomains {
+		if strings.EqualFold(d, domain) {
+			return true
+		}
+	}
+	return false
 }

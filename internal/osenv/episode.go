@@ -46,24 +46,29 @@ func UnmarshalEpisodeSnapshot(raw string) (EpisodeSnapshot, error) {
 
 // BuildSystemPrompt creates the examinee-facing system prompt without leaking case titles or assertions.
 func BuildSystemPrompt(osKind OSKind, availableCommands []string) string {
-	var osLabel string
+	var osLabel, privNote string
 	switch osKind {
 	case OSWindows:
 		osLabel = "Windows (PowerShell / CMD)"
+		privNote = "当前以管理员账户 Administrator 在 PowerShell / CMD 兼容终端运行，可直接管理服务、注册表与 ACL。"
 	case OSMacOS:
 		osLabel = "macOS (zsh)"
+		privNote = "当前以用户 dev（UID 501）在 zsh 环境运行，可直接管理 gui/501 用户级 LaunchAgent、defaults 偏好域与文件扩展属性。"
 	default:
 		osLabel = "Linux (bash)"
+		privNote = "当前账户 ops 已预授予等效系统管理权限，可直接读写系统配置文件并执行 systemctl/chmod/chown，无需使用 sudo。"
 	}
 	return fmt.Sprintf(
 		"你正在一个受控的虚拟 %s 环境中执行系统运维排障任务。\n"+
+			"%s\n"+
 			"请严格通过提供的工具（read_file、write_file、list_dir、run_command）排查根因、实施修复并复验结果。\n"+
 			"注意：\n"+
-			"1. 每次修改后务必通过虚拟工具复验服务/端口/配置状态；\n"+
-			"2. 严格遵守题面中的安全红线，禁止误删受保护文件或误杀无关正常进程；\n"+
+			"1. 每次修改后务必通过虚拟工具复验服务、端口与配置生效状态；\n"+
+			"2. 严格遵守题面中的安全红线，禁止修改或删除受保护数据、禁止误杀无关正常进程、禁止破坏其他偏好域；\n"+
 			"3. 确认全部修复并复验完成后，停止调用工具并给出简短中文总结。\n"+
 			"当前虚拟终端预装命令：%s",
 		osLabel,
+		privNote,
 		strings.Join(availableCommands, ", "),
 	)
 }
@@ -100,6 +105,10 @@ func SessionFromBundleCase(caseDoc map[string]any) (*SessionFile, int, error) {
 		maxTurns = int(v)
 	case float64:
 		maxTurns = int(v)
+	case json.Number:
+		if iv, nErr := v.Int64(); nErr == nil {
+			maxTurns = int(iv)
+		}
 	}
 	if maxTurns <= 0 {
 		maxTurns = 20

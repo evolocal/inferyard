@@ -54,10 +54,11 @@ func (s *State) linuxPorts() ToolResult {
 
 func (s *State) linuxSystemctl(args []string) ToolResult {
 	if len(args) == 0 {
-		return failCmd(1, "usage: systemctl <status|start|stop|restart|reload|is-active|daemon-reload|list-units> [unit]")
+		return failCmd(1, "usage: systemctl <status|cat|start|stop|restart|reload|is-active|daemon-reload|list-units> [unit]")
 	}
 	sub := args[0]
 	if sub == "daemon-reload" {
+		s.reloadAllSystemdUnits()
 		return okCmd("")
 	}
 	if sub == "list-units" {
@@ -95,6 +96,11 @@ func (s *State) linuxSystemctl(args []string) ToolResult {
 		return failCmd(4, fmt.Sprintf("Unit %s could not be found.", unit))
 	}
 	switch sub {
+	case "cat":
+		if body, ok := s.renderSystemdCat(svc); ok {
+			return okCmd(body)
+		}
+		return failCmd(1, fmt.Sprintf("No files found for %s.service.", svc.Name))
 	case "status":
 		active := "inactive (dead)"
 		code := 3
@@ -108,9 +114,16 @@ func (s *State) linuxSystemctl(args []string) ToolResult {
 		var lines []string
 		lines = append(lines, fmt.Sprintf("● %s.service - %s", svc.Name, svc.DisplayName))
 		lines = append(lines, "     Loaded: loaded (/etc/systemd/system/"+svc.Name+".service; enabled)")
+		if s.systemdUnitDirty(svc) {
+			lines = append(lines, fmt.Sprintf("Warning: The unit file, source configuration file or drop-ins of %s.service changed on disk. Run 'systemctl daemon-reload' to reload units.", svc.Name))
+		}
 		lines = append(lines, "     Active: "+active)
-		if svc.ExecCommand != "" {
-			lines = append(lines, "    ExecStart: "+svc.ExecCommand)
+		execShow := svc.ExecCommand
+		if svc.LoadedExecCommand != "" {
+			execShow = svc.LoadedExecCommand
+		}
+		if execShow != "" {
+			lines = append(lines, "    ExecStart: "+execShow)
 		}
 		if svc.LastError != "" && svc.Status != "running" {
 			lines = append(lines, "  LastError: "+svc.LastError)

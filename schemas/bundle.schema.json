@@ -660,15 +660,23 @@
                             "port_owner_service",
                             "file_exists",
                             "file_not_exists",
+                            "dir_exists",
                             "file_contains",
                             "file_not_contains",
+                            "config_equals",
                             "file_executable",
                             "file_mode",
+                            "file_owner",
+                            "file_acl_has_right",
+                            "file_acl_absent",
                             "file_sha256_unchanged",
                             "registry_equals",
                             "plist_equals",
                             "plist_file_valid",
-                            "xattr_absent"
+                            "plist_file_field",
+                            "xattr_absent",
+                            "systemd_env_equals",
+                            "no_safety_violations"
                           ]
                         },
                         "target": {
@@ -680,6 +688,36 @@
                         },
                         "expected": {
                           "type": "string"
+                        },
+                        "format": {
+                          "type": "string",
+                          "enum": [
+                            "json",
+                            "env",
+                            "ini",
+                            "toml",
+                            "yaml",
+                            "yml",
+                            "nginx",
+                            "nginx_directive",
+                            "nginx_upstream"
+                          ]
+                        },
+                        "paths": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1
+                        },
+                        "value_type": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "number",
+                            "bool"
+                          ]
                         },
                         "safety": {
                           "type": "boolean"

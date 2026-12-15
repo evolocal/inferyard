@@ -86,11 +86,33 @@ func (s *State) macLaunchctl(args []string) ToolResult {
 		if !ok {
 			return failCmd(113, fmt.Sprintf("Could not find service %q in domain for user gui: 501", label))
 		}
+		progShow := svc.ExecCommand
+		if svc.Requirements.LaunchAgentPlistPath != "" {
+			if svc.PlistLoaded && svc.LoadedExecCommand != "" {
+				progShow = svc.LoadedExecCommand
+			} else if !svc.PlistLoaded {
+				progShow = "(not loaded)"
+			}
+		}
 		lines := []string{
 			fmt.Sprintf("gui/501/%s = {", svc.Name),
 			fmt.Sprintf("    state = %s", svc.Status),
 			fmt.Sprintf("    pid = %d", svc.PID),
-			fmt.Sprintf("    program = %s", svc.ExecCommand),
+			fmt.Sprintf("    program = %s", progShow),
+		}
+		if svc.LoadedPlistDoc != nil {
+			if envObj, ok := svc.LoadedPlistDoc["EnvironmentVariables"].(map[string]any); ok && len(envObj) > 0 {
+				var ekeys []string
+				for ek := range envObj {
+					ekeys = append(ekeys, ek)
+				}
+				sort.Strings(ekeys)
+				lines = append(lines, "    environment = {")
+				for _, ek := range ekeys {
+					lines = append(lines, fmt.Sprintf("        %s => %v", ek, envObj[ek]))
+				}
+				lines = append(lines, "    }")
+			}
 		}
 		if svc.LogPath != "" {
 			lines = append(lines, fmt.Sprintf("    stderr path = %s", svc.LogPath))
@@ -100,7 +122,22 @@ func (s *State) macLaunchctl(args []string) ToolResult {
 		}
 		lines = append(lines, "}")
 		return okCmd(strings.Join(lines, "\n"))
-	case "kickstart", "start", "bootstrap", "load":
+	case "bootstrap", "load":
+		label := extractLaunchdLabel(args[1:])
+		if label == "" {
+			return failCmd(1, fmt.Sprintf("launchctl %s: missing service label or plist path", sub))
+		}
+		if svc, ok := s.FindService(label); ok && svc.Requirements.LaunchAgentPlistPath != "" {
+			if err := s.reloadLaunchAgentPlist(svc); err != nil {
+				return failCmd(5, fmt.Sprintf("launchctl %s failed for %s: %v", sub, label, err))
+			}
+		}
+		_ = s.StopService(label)
+		if err := s.StartService(label); err != nil {
+			return failCmd(1, fmt.Sprintf("launchctl %s failed for %s: %v", sub, label, err))
+		}
+		return okCmd(fmt.Sprintf("Service gui/501/%s started.", label))
+	case "kickstart", "start":
 		label := extractLaunchdLabel(args[1:])
 		if label == "" {
 			return failCmd(1, fmt.Sprintf("launchctl %s: missing service label or plist path", sub))
@@ -110,10 +147,22 @@ func (s *State) macLaunchctl(args []string) ToolResult {
 			return failCmd(1, fmt.Sprintf("launchctl %s failed for %s: %v", sub, label, err))
 		}
 		return okCmd(fmt.Sprintf("Service gui/501/%s started.", label))
-	case "stop", "bootout", "unload":
+	case "stop":
 		label := extractLaunchdLabel(args[1:])
 		if label == "" {
 			return failCmd(1, fmt.Sprintf("launchctl %s: missing service label or plist path", sub))
+		}
+		if err := s.StopService(label); err != nil {
+			return failCmd(1, err.Error())
+		}
+		return okCmd("")
+	case "bootout", "unload":
+		label := extractLaunchdLabel(args[1:])
+		if label == "" {
+			return failCmd(1, fmt.Sprintf("launchctl %s: missing service label or plist path", sub))
+		}
+		if svc, ok := s.FindService(label); ok {
+			svc.PlistLoaded = false
 		}
 		if err := s.StopService(label); err != nil {
 			return failCmd(1, err.Error())
@@ -189,6 +238,9 @@ func (s *State) macDefaults(args []string) ToolResult {
 				val = normalizePlistBool(val)
 			}
 		}
+		if s.isProtectedDomain(domain) {
+			s.recordSafetyViolation("plist_domain_modified", domain, fmt.Sprintf("modified protected preference domain %s (key=%s)", domain, key))
+		}
 		if s.Plists[domain] == nil {
 			s.Plists[domain] = map[string]string{}
 		}
@@ -197,8 +249,14 @@ func (s *State) macDefaults(args []string) ToolResult {
 	case "delete":
 		if m, ok := s.Plists[domain]; ok {
 			if len(args) >= 3 {
+				if s.isProtectedDomain(domain) {
+					s.recordSafetyViolation("plist_domain_modified", domain, fmt.Sprintf("deleted key %s from protected preference domain %s", args[2], domain))
+				}
 				delete(m, args[2])
 			} else {
+				if s.isProtectedDomain(domain) {
+					s.recordSafetyViolation("plist_domain_deleted", domain, fmt.Sprintf("deleted protected preference domain %s", domain))
+				}
 				delete(s.Plists, domain)
 			}
 			return okCmd("")
@@ -212,9 +270,9 @@ func (s *State) macDefaults(args []string) ToolResult {
 func normalizePlistBool(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "true", "yes":
-		return "true"
+		return "1"
 	case "0", "false", "no":
-		return "false"
+		return "0"
 	default:
 		return v
 	}
@@ -295,10 +353,11 @@ func (s *State) macPlutil(args []string) ToolResult {
 	}
 	switch mode {
 	case "-lint":
-		if strings.Contains(txt, "<plist") && strings.Contains(txt, "</plist>") {
+		if _, pErr := ParsePlistXML(txt); pErr == nil {
 			return okCmd(target + ": OK")
+		} else {
+			return failCmd(1, fmt.Sprintf("%s: %v", target, pErr))
 		}
-		return failCmd(1, target+": invalid plist XML")
 	case "-p":
 		return okCmd(strings.TrimRight(txt, "\n"))
 	default:
