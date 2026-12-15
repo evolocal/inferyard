@@ -223,13 +223,23 @@ func waitCoreDownloadDone(t *testing.T, svc *core.Service, kind string) {
 	t.Helper()
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
+		matched := false
+		pending := false
 		for _, d := range svc.Downloads() {
-			if d.Kind == kind && d.State != "downloading" {
-				if d.State != "done" {
-					t.Fatalf("download kind=%q ended in state=%q err=%+v", kind, d.State, d.Error)
-				}
-				return
+			if d.Kind != kind {
+				continue
 			}
+			matched = true
+			if d.State == "downloading" || d.State == "queued" {
+				pending = true
+				continue
+			}
+			if d.State != "done" {
+				t.Fatalf("download kind=%q ended in state=%q err=%+v", kind, d.State, d.Error)
+			}
+		}
+		if matched && !pending {
+			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -338,4 +348,5 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	if !slices.Contains(directArgs, "--engine-only") {
 		t.Fatalf("direct PolyStrata CTA must request --engine-only, got %v", directArgs)
 	}
+	waitCoreDownloadDone(t, svc, "polystrata")
 }
