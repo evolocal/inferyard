@@ -15,8 +15,8 @@ import (
 //     mu, checkMu, or caches.mu, but must never be acquired while holding mu.
 //   - mu is the primary runtime coordination lock guarding serviceLifecycle
 //     flags (closing, updateApplying), settingsState.settings, engineRuntime
-//     mutable maps/entries, sweepRuntime coordination fields, workspaceRuntime
-//     mutable state, and execRuntime.execClosed.
+//     mutable maps/entries, gatewayRuntime fields, sweepRuntime coordination
+//     fields, workspaceRuntime mutable state, and execRuntime.execClosed.
 //   - checkMu, envMu, execMu, and caches.mu are leaf or narrow-scope
 //     locks that guard only their owning domain struct and never acquire
 //     settingsMu or outer serialization locks.
@@ -188,4 +188,11 @@ type execRuntime struct {
 	execWG          sync.WaitGroup
 	speedPreparing  sync.WaitGroup
 	postSetupWG     sync.WaitGroup
+}
+
+// gatewayRuntime owns the built-in loopback OpenAI gateway attachment and
+// user-selected current route preference. Both fields are guarded by Service.mu.
+type gatewayRuntime struct {
+	preferredCurrentTarget string
+	localGateway           *LocalGateway
 }

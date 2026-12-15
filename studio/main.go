@@ -108,7 +108,14 @@ func runInternalSampleMemory(args []string, stdout, stderr io.Writer) int {
 	return platforms.RunSampleMemoryWorker(stdout, *maxProcs)
 }
 
-func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, status devStatusReporter) bool {
+func shutdownStudio(service *core.Service, mcpServer *mcp.LocalServer, localGateway *core.LocalGateway, status devStatusReporter) bool {
+	if localGateway != nil {
+		gwCloseCtx, gwStop := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := localGateway.Close(gwCloseCtx); err != nil {
+			log.Printf("Studio local gateway shutdown: %v", err)
+		}
+		gwStop()
+	}
 	if mcpServer != nil {
 		mcpCloseCtx, mcpStop := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := mcpServer.Close(mcpCloseCtx); err != nil {
@@ -223,9 +230,13 @@ func runMain() (exitCode int) {
 	if mcpErr != nil {
 		log.Printf("Studio MCP server disabled: %v", mcpErr)
 	}
+	localGateway, gwErr := core.StartLocalGateway(service, core.LocalGatewayOptions{})
+	if gwErr != nil {
+		log.Printf("Studio local gateway disabled: %v", gwErr)
+	}
 	service.StartAutoEnvironmentSetup()
 	defer func() {
-		if !shutdownStudio(service, mcpServer, status) {
+		if !shutdownStudio(service, mcpServer, localGateway, status) {
 			exitCode = 1
 		}
 	}()
