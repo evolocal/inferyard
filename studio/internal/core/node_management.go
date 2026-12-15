@@ -241,10 +241,15 @@ func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req Node
 	if strings.TrimSpace(req.Source) == "" && !(req.Kind == "engine" && req.InstallMode == "managed_venv") {
 		req.Source = settings.DownloadSource
 	}
+	hfEndpoint := ""
+	if req.Kind == "model" {
+		hfEndpoint = s.hfEndpointOverride()
+	}
 	params := struct {
 		NodeDownloadStartRequest
 		ProxyOrigin string `json:"proxy_origin,omitempty"`
-	}{req, str(settings.DownloadProxy)}
+		HFEndpoint  string `json:"hf_endpoint,omitempty"`
+	}{req, str(settings.DownloadProxy), hfEndpoint}
 	return s.nodes.callNodeDownload(ctx, nodeID, remote.MethodNodeDownloadStart, params)
 }
 

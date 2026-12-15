@@ -192,10 +192,12 @@ func (s *Service) userSettings() UserSettings {
 func (s *Service) Settings() SettingsResponse {
 	u := s.userSettings()
 	p := builtinCLIProbe()
+	effHFEndpoint, hfEndpointSource := EffectiveHFEndpointInfo(u.UseHFMirror)
 	return SettingsResponse{u, EffectiveSettings{
 		WorkspaceRoot: workspaceRoot(u), InferyardVersion: p.Version, InferyardStatus: p.Status,
 		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
 		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: u.UseHFMirror,
+		EffectiveHFEndpoint: effHFEndpoint, HFEndpointSource: hfEndpointSource,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
 		MinimizeToTray: u.MinimizeToTray, KeepServicesOnQuit: EffectiveKeepServicesOnQuitValue(u),

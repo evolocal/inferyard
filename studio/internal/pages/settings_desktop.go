@@ -137,8 +137,11 @@ func downloadProxyErrorFor(locale, raw string) string {
 }
 
 func (s *viewState) syncSavedProxy(patch map[string]json.RawMessage, submitted settingDraft, value core.SettingsResponse) {
-	if _, ok := patch["download_proxy"]; ok && strings.TrimSpace(s.downloadProxy) == strings.TrimSpace(submitted.downloadProxy) {
-		s.loadProxySettings(value)
+	if _, ok := patch["download_proxy"]; ok {
+		if strings.TrimSpace(s.downloadProxy) == strings.TrimSpace(submitted.downloadProxy) {
+			s.loadProxySettings(value)
+		}
+		s.syncHFMirrorNetworkConfig(value)
 	}
 }
 

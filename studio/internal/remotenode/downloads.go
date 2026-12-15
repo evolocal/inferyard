@@ -328,6 +328,9 @@ func validateDownloadModifiers(params map[string]any, kind, sourceURL string, ma
 	if rpcErr := validateProxyOrigin(params["proxy_origin"]); rpcErr != nil {
 		return rpcErr
 	}
+	if rpcErr := validateHFEndpoint(params["hf_endpoint"]); rpcErr != nil {
+		return rpcErr
+	}
 	if kind != "engine" {
 		return validateNonEngineUpgradeFlags(params)
 	}
