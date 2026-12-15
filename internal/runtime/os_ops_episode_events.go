@@ -29,13 +29,18 @@ type osOpsEpisodeEmitter struct {
 	reasoning strings.Builder
 
 	hasUsage          bool
-	turnSawUsage      bool
+	turnHasUsage      bool
+	turnHasPrompt     bool
+	turnPromptTokens  int64
+	turnCompTokens    int64
 	totalPromptTokens int64
 	hasPromptTokens   bool
 	totalCompTokens   int64
 	usageSource       any
 	usageScope        any
 
+	turnHasTimings     bool
+	turnTimingsData    map[string]any
 	hasTimings         bool
 	timingsInvalid     bool
 	timingsRawInvalid  map[string]any
@@ -66,7 +71,12 @@ func (e *osOpsEpisodeEmitter) noteTS(ts int64) {
 }
 
 func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
-	e.turnSawUsage = false
+	e.turnHasUsage = false
+	e.turnHasPrompt = false
+	e.turnPromptTokens = 0
+	e.turnCompTokens = 0
+	e.turnHasTimings = false
+	e.turnTimingsData = nil
 	return func(kind string, data map[string]any, ts int64) error {
 		switch kind {
 		case "finish", "protocol_end", "content":
@@ -112,7 +122,6 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 			e.noteTS(ts)
 			return appendJournalEvent(e.store, kind, e.phase, e.key, map[string]any{"text": txt}, &ts)
 		case "usage":
-			e.turnSawUsage = true
 			e.observeUsage(data)
 			return nil
 		case "engine_timings":
@@ -129,13 +138,15 @@ func (e *osOpsEpisodeEmitter) observeUsage(data map[string]any) {
 	if data == nil {
 		return
 	}
+	// Adapters may emit usage more than once per turn (chunk update + stream close);
+	// overwrite within the turn and commit once at turn end to avoid double-counting.
 	if ct, ok := strictInt64(data["completion_tokens"]); ok {
-		e.totalCompTokens += ct
-		e.hasUsage = true
+		e.turnCompTokens = ct
+		e.turnHasUsage = true
 	}
 	if pt, ok := strictInt64(data["prompt_tokens"]); ok {
-		e.totalPromptTokens += pt
-		e.hasPromptTokens = true
+		e.turnPromptTokens = pt
+		e.turnHasPrompt = true
 	}
 	if src := data["source"]; src != nil {
 		e.usageSource = src
@@ -153,14 +164,51 @@ func (e *osOpsEpisodeEmitter) observeEngineTimings(data map[string]any) {
 	if !isFinal {
 		return
 	}
+	cp := make(map[string]any, len(data))
+	for k, v := range data {
+		cp[k] = v
+	}
+	e.turnHasTimings = true
+	e.turnTimingsData = cp
+}
+
+// commitTurn folds the current turn's final usage and engine_timings into the
+// episode totals exactly once, preventing duplicate per-turn emissions from doubling counts.
+func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any) {
+	if !e.turnHasUsage && term != nil {
+		if ct, ok := strictInt64(term["completion_tokens"]); ok {
+			e.observeUsage(map[string]any{
+				"completion_tokens": ct,
+				"source":            term["token_source"],
+				"scope":             term["token_scope"],
+			})
+		}
+	}
+	if e.turnHasUsage {
+		e.totalCompTokens += e.turnCompTokens
+		e.hasUsage = true
+	}
+	if e.turnHasPrompt {
+		e.totalPromptTokens += e.turnPromptTokens
+		e.hasPromptTokens = true
+	}
+	e.turnHasUsage = false
+	e.turnHasPrompt = false
+	e.turnPromptTokens = 0
+	e.turnCompTokens = 0
+
+	if e.turnHasTimings && e.turnTimingsData != nil {
+		e.mergeTurnTimings(e.turnTimingsData)
+	}
+	e.turnHasTimings = false
+	e.turnTimingsData = nil
+}
+
+func (e *osOpsEpisodeEmitter) mergeTurnTimings(data map[string]any) {
 	e.hasTimings = true
 	if data["missing_reason"] != nil {
 		e.timingsInvalid = true
-		cp := make(map[string]any, len(data))
-		for k, v := range data {
-			cp[k] = v
-		}
-		e.timingsRawInvalid = cp
+		e.timingsRawInvalid = data
 		return
 	}
 	if e.timingsDef == "" {

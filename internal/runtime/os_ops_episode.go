@@ -155,7 +155,13 @@ func (r *TrialRequests) runOSOpsEpisode(
 				r.handleCancelled(phase, key, startedNS, episodeSendNS, admissionDeadlineNS != nil, nil)
 				return nil, err
 			}
-			idle, idleErr := r.Idle(ctx, phase, key)
+			idleWait := 10.0
+			if v, ok := toFloat64(asMap(r.Config["execution"])["idle_wait_seconds"]); ok && v > 0 {
+				idleWait = v
+			}
+			// Wait for engine queue readiness between episode turns without emitting mid-request
+			// native_observed/idle_observed events while active == key.
+			idle, idleErr := ObserveService(ctx, r.Adapter, idleWait, nil, phase, key)
 			if idleErr != nil {
 				return nil, idleErr
 			}
@@ -193,15 +199,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 				episodeSendNS = v
 			}
 		}
-		if !emitter.turnSawUsage {
-			if ct, ok := strictInt64(term["completion_tokens"]); ok {
-				emitter.observeUsage(map[string]any{
-					"completion_tokens": ct,
-					"source":            term["token_source"],
-					"scope":             term["token_scope"],
-				})
-			}
-		}
+		emitter.commitTurn(term)
 
 		if asString(term["execution_state"]) != "completed" {
 			if episodeSendNS == 0 && startedNS != nil {

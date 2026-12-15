@@ -103,7 +103,7 @@ func VerifyCleanReceipts(
 			"dirty_token":       receipt["dirty_token"],
 			"completion_scope":  "client_http",
 			"basis":             "validated_http_response_and_closed_context",
-			"finish_reason":     data["raw_finish_reason"],
+			"finish_reason":     expectedCleanReceiptFinishReason(data, receipt),
 			"missing_reason":    "native_lifecycle_unavailable",
 		}
 		if !ValuesEqual(receipt, expected) || !isHex(receipt["dirty_token"], 32) {
@@ -342,9 +342,7 @@ func VerifyNative(
 					return false, NewEvidenceError("native_client_id_reused")
 				}
 				seenIDs[cid] = reqID
-				if _, has := clientIDs[reqID]; !has {
-					clientIDs[reqID] = cid
-				}
+				clientIDs[reqID] = cid
 				continue
 			}
 			dec, started := decoders[reqID]
@@ -424,6 +422,30 @@ func verifyOSOpsNativeRequestBody(config, body map[string]any, prompt string, st
 		return NewEvidenceError("native_request_differs_from_plan")
 	}
 	return nil
+}
+
+func expectedCleanReceiptFinishReason(data, receipt map[string]any) any {
+	if data["raw_finish_reason"] == "stop" && receipt["finish_reason"] == "tool_calls" {
+		if osOpsSnapshotStopReason(data["content"]) == "max_turns" {
+			return "tool_calls"
+		}
+	}
+	return data["raw_finish_reason"]
+}
+
+func osOpsSnapshotStopReason(content any) string {
+	raw, ok := content.(string)
+	if !ok || raw == "" {
+		return ""
+	}
+	var snap struct {
+		Kind       string `json:"kind"`
+		StopReason string `json:"stop_reason"`
+	}
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil || snap.Kind != "osenv_episode.v1" {
+		return ""
+	}
+	return snap.StopReason
 }
 
 func verifyOSOpsEpisodeFinished(caseDoc, data map[string]any) error {
