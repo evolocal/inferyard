@@ -13,13 +13,15 @@ const (
 
 // FileEntry represents a file or directory in the virtual filesystem.
 type FileEntry struct {
-	Content   string              `json:"content,omitempty"`
-	Mode      string              `json:"mode,omitempty"`
-	Owner     string              `json:"owner,omitempty"`
-	IsDir     bool                `json:"is_dir,omitempty"`
-	Protected bool                `json:"protected,omitempty"`
-	Xattr     []string            `json:"xattr,omitempty"`
-	ACL       map[string][]string `json:"acl,omitempty"`
+	Content                string              `json:"content,omitempty"`
+	Mode                   string              `json:"mode,omitempty"`
+	Owner                  string              `json:"owner,omitempty"`
+	IsDir                  bool                `json:"is_dir,omitempty"`
+	Protected              bool                `json:"protected,omitempty"`
+	ProtectedOwner         bool                `json:"protected_owner,omitempty"`
+	ForbiddenACLPrincipals []string            `json:"forbidden_acl_principals,omitempty"`
+	Xattr                  []string            `json:"xattr,omitempty"`
+	ACL                    map[string][]string `json:"acl,omitempty"`
 }
 
 // Process represents a process running in the virtual OS.

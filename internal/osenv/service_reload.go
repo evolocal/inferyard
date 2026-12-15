@@ -177,8 +177,13 @@ func (s *State) renderSystemdCat(svc *Service) (string, bool) {
 	return strings.Join(blocks, "\n\n"), true
 }
 
+// effectiveSystemdEnv merges loaded systemd environment per systemd.exec(5):
+// Environment= entries apply first, then EnvironmentFile= entries override them in declaration order.
 func (s *State) effectiveSystemdEnv(svc *Service) (map[string]string, error) {
 	merged := map[string]string{}
+	for k, v := range svc.LoadedEnv {
+		merged[k] = v
+	}
 	envFiles := svc.LoadedEnvFiles
 	if len(envFiles) == 0 {
 		envFiles = svc.Requirements.PortEnvFiles
@@ -193,14 +198,33 @@ func (s *State) effectiveSystemdEnv(svc *Service) (map[string]string, error) {
 			}
 			return nil, fmt.Errorf("failed to load EnvironmentFile %s: %v", cleanP, err)
 		}
-		for k, v := range ParseKeyValueMap(txt, false) {
+		parsed, pErr := parseKeyValueStrict(txt, true)
+		if pErr != nil {
+			return nil, fmt.Errorf("invalid EnvironmentFile %s: %v", cleanP, pErr)
+		}
+		for k, v := range parsed {
 			merged[k] = v
 		}
 	}
-	for k, v := range svc.LoadedEnv {
-		merged[k] = v
-	}
 	return merged, nil
+}
+
+func (s *State) validateLoadedSystemdEnvFiles(svc *Service) error {
+	for _, rawP := range svc.LoadedEnvFiles {
+		optional := strings.HasPrefix(rawP, "-")
+		cleanP := strings.TrimPrefix(rawP, "-")
+		txt, err := s.ReadFile(cleanP)
+		if err != nil {
+			if optional {
+				continue
+			}
+			return fmt.Errorf("failed to load EnvironmentFile %s: %v", cleanP, err)
+		}
+		if _, pErr := parseKeyValueStrict(txt, true); pErr != nil {
+			return fmt.Errorf("invalid EnvironmentFile %s: %v", cleanP, pErr)
+		}
+	}
+	return nil
 }
 
 func (s *State) reloadLaunchAgentPlist(svc *Service) error {

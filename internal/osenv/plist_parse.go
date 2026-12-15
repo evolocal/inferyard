@@ -267,26 +267,33 @@ func consumeEmptyElement(dec *xml.Decoder, name string) error {
 	}
 }
 
-// LookupPlistField resolves dot-separated paths inside a parsed plist dict (supporting array indices like ProgramArguments.0).
+// LookupPlistField resolves dot-separated paths inside a parsed plist dict.
+// Special key "@program" resolves the effective launchd executable (Program > ProgramArguments[0]).
+// Numeric path segments only index <array> values and never match <dict> keys such as <key>0</key>.
 func LookupPlistField(doc map[string]any, dotPath string) (string, bool) {
+	if dotPath == "@program" {
+		p := ExtractLaunchAgentProgram(doc)
+		return p, p != ""
+	}
 	var cur any = doc
 	for _, seg := range strings.Split(dotPath, ".") {
-		switch node := cur.(type) {
-		case map[string]any:
-			next, ok := node[seg]
-			if !ok {
+		if idx, err := strconv.Atoi(seg); err == nil {
+			arr, ok := cur.([]any)
+			if !ok || idx < 0 || idx >= len(arr) {
 				return "", false
 			}
-			cur = next
-		case []any:
-			idx, err := strconv.Atoi(seg)
-			if err != nil || idx < 0 || idx >= len(node) {
-				return "", false
-			}
-			cur = node[idx]
-		default:
+			cur = arr[idx]
+			continue
+		}
+		obj, ok := cur.(map[string]any)
+		if !ok {
 			return "", false
 		}
+		next, exists := obj[seg]
+		if !exists {
+			return "", false
+		}
+		cur = next
 	}
 	switch v := cur.(type) {
 	case string:
@@ -298,15 +305,30 @@ func LookupPlistField(doc map[string]any, dotPath string) (string, bool) {
 	}
 }
 
-// ExtractLaunchAgentProgram returns ProgramArguments[0] (or Program) from a parsed LaunchAgent plist.
+// ExtractLaunchAgentProgram returns the effective executable per launchd.plist(5):
+// Program takes precedence if present (must be a non-empty string); otherwise ProgramArguments[0]
+// from a real <array> of strings is used.
 func ExtractLaunchAgentProgram(doc map[string]any) string {
-	if p, ok := LookupPlistField(doc, "ProgramArguments.0"); ok && strings.TrimSpace(p) != "" {
-		return strings.TrimSpace(p)
+	if rawProg, hasProgram := doc["Program"]; hasProgram {
+		s, ok := rawProg.(string)
+		if !ok {
+			return ""
+		}
+		return strings.TrimSpace(s)
 	}
-	if p, ok := LookupPlistField(doc, "Program"); ok && strings.TrimSpace(p) != "" {
-		return strings.TrimSpace(p)
+	rawArgs, hasArgs := doc["ProgramArguments"]
+	if !hasArgs {
+		return ""
 	}
-	return ""
+	arr, ok := rawArgs.([]any)
+	if !ok || len(arr) == 0 {
+		return ""
+	}
+	first, ok := arr[0].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(first)
 }
 
 // EvalPlistFileCheck parses an XML plist file and verifies Key == Expected.

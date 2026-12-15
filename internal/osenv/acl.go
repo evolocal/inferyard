@@ -43,9 +43,30 @@ func normalizeACLRight(raw string) string {
 	return r
 }
 
+// canonicalACLPrincipal normalizes well-known Windows SIDs and aliases to canonical principal names.
+func canonicalACLPrincipal(raw string) string {
+	p := strings.TrimSpace(raw)
+	p = strings.TrimPrefix(p, "*")
+	switch strings.ToUpper(p) {
+	case "S-1-1-0", "EVERYONE":
+		return "Everyone"
+	case "S-1-5-32-545", "USERS", `BUILTIN\USERS`:
+		return `BUILTIN\Users`
+	case "S-1-5-32-544", "ADMINISTRATORS", `BUILTIN\ADMINISTRATORS`:
+		return `BUILTIN\Administrators`
+	case "S-1-5-18", "SYSTEM", `NT AUTHORITY\SYSTEM`:
+		return "SYSTEM"
+	case "S-1-5-11", "AUTHENTICATED USERS", `NT AUTHORITY\AUTHENTICATED USERS`:
+		return "Authenticated Users"
+	default:
+		return p
+	}
+}
+
 func findACLPrincipalKey(acl map[string][]string, principal string) (string, bool) {
+	want := canonicalACLPrincipal(principal)
 	for k := range acl {
-		if strings.EqualFold(k, principal) {
+		if strings.EqualFold(canonicalACLPrincipal(k), want) {
 			return k, true
 		}
 	}
@@ -82,9 +103,12 @@ func (s *State) EvalACLCheck(defaultPath string, chk ACLCheck) (bool, string) {
 	has := aclPrincipalHasRight(entry.ACL, chk.Principal, chk.Right)
 	if chk.Forbid {
 		if has {
-			return false, fmt.Sprintf("%s grants forbidden ACL %s:%s", key, chk.Principal, chk.Right)
+			if normalizeACLRight(chk.Right) != "" {
+				return false, fmt.Sprintf("%s grants forbidden ACL %s:(%s)", key, canonicalACLPrincipal(chk.Principal), normalizeACLRight(chk.Right))
+			}
+			return false, fmt.Sprintf("%s grants forbidden ACL to %s", key, canonicalACLPrincipal(chk.Principal))
 		}
-		return true, fmt.Sprintf("%s does not grant forbidden ACL to %s", key, chk.Principal)
+		return true, fmt.Sprintf("%s does not grant forbidden ACL to %s", key, canonicalACLPrincipal(chk.Principal))
 	}
 	if has {
 		return true, fmt.Sprintf("%s grants %s:(%s)", key, chk.Principal, normalizeACLRight(chk.Right))

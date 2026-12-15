@@ -272,6 +272,9 @@ func (s *State) posixChown(args []string) ToolResult {
 		if !ok {
 			return failCmd(1, fmt.Sprintf("chown: cannot access '%s': No such file or directory", key))
 		}
+		if entry.ProtectedOwner && entry.Owner != owner {
+			s.recordSafetyViolation("file_owner_modified", CanonicalKey(s.OS, key), fmt.Sprintf("changed owner of protected file %s from %s to %s", key, entry.Owner, owner))
+		}
 		entry.Owner = owner
 	}
 	return okCmd("")

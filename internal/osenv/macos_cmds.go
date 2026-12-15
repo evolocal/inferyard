@@ -163,6 +163,8 @@ func (s *State) macLaunchctl(args []string) ToolResult {
 		}
 		if svc, ok := s.FindService(label); ok {
 			svc.PlistLoaded = false
+			svc.LoadedPlistDoc = nil
+			svc.LoadedExecCommand = ""
 		}
 		if err := s.StopService(label); err != nil {
 			return failCmd(1, err.Error())

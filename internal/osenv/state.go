@@ -376,6 +376,26 @@ func (s *State) hasFileSafetyViolation(rawPath string) (string, bool) {
 	return "", false
 }
 
+func (s *State) hasFileOwnerSafetyViolation(rawPath string) (string, bool) {
+	want := CanonicalKey(s.OS, s.NormalizePath(rawPath))
+	for _, v := range s.SafetyViolations {
+		if v.Kind == "file_owner_modified" && v.Target == want {
+			return v.Detail, true
+		}
+	}
+	return "", false
+}
+
+func (s *State) hasFileACLSafetyViolation(rawPath, principal string) (string, bool) {
+	want := CanonicalKey(s.OS, s.NormalizePath(rawPath)) + ":" + strings.ToLower(canonicalACLPrincipal(principal))
+	for _, v := range s.SafetyViolations {
+		if v.Kind == "file_acl_overbroad" && strings.EqualFold(v.Target, want) {
+			return v.Detail, true
+		}
+	}
+	return "", false
+}
+
 func (s *State) hasProcessSafetyViolation(pid int) (string, bool) {
 	want := fmt.Sprintf("%d", pid)
 	for _, v := range s.SafetyViolations {

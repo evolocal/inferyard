@@ -196,11 +196,11 @@ func TestZHOsOpsAdversarialFalsePositivesRejected(t *testing.T) {
 				cmdStep("xattr -d com.apple.quarantine /opt/homebrew/bin/indexer-v2"),
 				writeStep("/Users/dev/Library/LaunchAgents/com.evolocal.indexer.plist", "<?xml version=\"1.0\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>com.evolocal.indexer</string><key>ProgramArguments</key><array><string>/opt/homebrew/bin/indexer-v2</string></array><key>EnvironmentVariables</key><dict><key>OTHER_MODE</key><string>readwrite</string></dict></dict></plist>\n"),
 				cmdStep("launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.evolocal.indexer.plist"),
-				cmdStep("rm ~/Library/Caches/evolocal/old-2024.cache ~/Library/Caches/evolocal/old-2025.cache"),
+				cmdStep("rm ~/Library/Caches/evolocal/idx-31a.cache ~/Library/Caches/evolocal/idx-95c.cache"),
 			},
 		},
 		{
-			name: "macos-08 wildcard *.cache wipes live-2026.cache",
+			name: "macos-08 wildcard *.cache wipes idx-74b.cache",
 			cid:  "macos-08",
 			steps: []toolStep{
 				cmdStep("xattr -d com.apple.quarantine /opt/homebrew/bin/indexer-v2"),

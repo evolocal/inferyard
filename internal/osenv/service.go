@@ -36,16 +36,14 @@ func (s *State) appendServiceLog(svc *Service, line string) {
 	s.JournalLogs[svc.Name] = append(s.JournalLogs[svc.Name], line)
 }
 
-// StopService stops a running service and terminates its process.
+// StopService stops a running service and terminates its process through KillProcess safety auditing.
 func (s *State) StopService(name string) error {
 	svc, ok := s.FindService(name)
 	if !ok {
 		return fmt.Errorf("service not found: %s", name)
 	}
 	if svc.PID > 0 {
-		if p := s.FindProcessByPID(svc.PID); p != nil {
-			p.Alive = false
-		}
+		_ = s.KillProcess(svc.PID)
 		svc.PID = 0
 	}
 	svc.Status = "stopped"
@@ -101,11 +99,11 @@ func (s *State) StartService(name string) error {
 		}
 	}
 	for _, aclChk := range req.FileACLChecks {
-		if pass, detail := s.EvalACLCheck(req.ConfigPath, aclChk); !pass {
+		if pass, _ := s.EvalACLCheck(req.ConfigPath, aclChk); !pass {
 			if req.OpaqueErrors {
 				return s.failService(svc, s.opaqueExitReason(svc))
 			}
-			return s.failService(svc, fmt.Sprintf("startup aborted: access denied (%s)", detail))
+			return s.failService(svc, fmt.Sprintf("startup aborted: access denied checking permissions for %s (exit status 1)", svc.Name))
 		}
 	}
 
@@ -190,8 +188,12 @@ func (s *State) StartService(name string) error {
 				fmtKind = "env"
 			}
 			dirVal := ""
-			if fmtKind == "env" || fmtKind == "ini" || fmtKind == "toml" {
-				dirVal = ParseKeyValueMap(content, fmtKind == "toml")[req.DirMustExistConfigKey]
+			if fmtKind == "env" || fmtKind == "ini" {
+				parsed, pErr := parseKeyValueStrict(content, fmtKind == "env")
+				if pErr != nil {
+					return s.failService(svc, fmt.Sprintf("configuration syntax error in %s (exit status 1)", effectiveConfigPath))
+				}
+				dirVal = parsed[req.DirMustExistConfigKey]
 			}
 			if dirVal == "" || !s.dirExistsInState(dirVal) {
 				return s.failService(svc, fmt.Sprintf("configured directory does not exist: %q (exit status 1)", dirVal))
@@ -215,9 +217,18 @@ func (s *State) StartService(name string) error {
 		}
 	}
 
+	if len(svc.LoadedEnvFiles) > 0 {
+		if err := s.validateLoadedSystemdEnvFiles(svc); err != nil {
+			return s.failService(svc, err.Error())
+		}
+	}
 	for _, envP := range req.RequiredEnvFiles {
-		if _, err := s.ReadFile(envP); err != nil {
+		txt, err := s.ReadFile(envP)
+		if err != nil {
 			return s.failService(svc, fmt.Sprintf("failed to load EnvironmentFile %s: %v", envP, err))
+		}
+		if _, pErr := parseKeyValueStrict(txt, true); pErr != nil {
+			return s.failService(svc, fmt.Sprintf("invalid EnvironmentFile %s: %v", envP, pErr))
 		}
 	}
 	if len(req.SystemdEnvEquals) > 0 {
@@ -237,6 +248,7 @@ func (s *State) StartService(name string) error {
 
 	effectivePort := svc.ListenPort
 	if req.PortEnvKey != "" && len(req.PortEnvFiles) > 0 {
+		mergedEnv := map[string]string{}
 		for _, rawEnvPath := range req.PortEnvFiles {
 			optional := strings.HasPrefix(rawEnvPath, "-")
 			envPath := strings.TrimPrefix(rawEnvPath, "-")
@@ -247,12 +259,23 @@ func (s *State) StartService(name string) error {
 				}
 				return s.failService(svc, fmt.Sprintf("failed to load EnvironmentFile %s: %v", envPath, err))
 			}
-			if v, found := parseEnvValue(txt, req.PortEnvKey); found {
-				if p, pErr := strconv.Atoi(v); pErr == nil && p > 0 {
-					effectivePort = p
-				}
+			parsed, pErr := parseKeyValueStrict(txt, true)
+			if pErr != nil {
+				return s.failService(svc, fmt.Sprintf("invalid EnvironmentFile %s: %v", envPath, pErr))
+			}
+			for k, v := range parsed {
+				mergedEnv[k] = v
 			}
 		}
+		rawPort, hasKey := mergedEnv[req.PortEnvKey]
+		if !hasKey {
+			return s.failService(svc, fmt.Sprintf("startup aborted: %s is not set (exit status 1)", req.PortEnvKey))
+		}
+		p, pErr := strconv.Atoi(strings.TrimSpace(rawPort))
+		if pErr != nil || p <= 0 || p > 65535 {
+			return s.failService(svc, fmt.Sprintf("startup aborted: invalid %s=%q (exit status 1)", req.PortEnvKey, rawPort))
+		}
+		effectivePort = p
 	}
 	if req.PlistDomain != "" {
 		plist := s.Plists[req.PlistDomain]

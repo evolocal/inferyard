@@ -181,10 +181,20 @@ func (s *State) winIcacls(args []string) ToolResult {
 			if err != nil {
 				return failCmd(1, err.Error())
 			}
+			canonPrincipal := canonicalACLPrincipal(principal)
+			for _, forbid := range entry.ForbiddenACLPrincipals {
+				if strings.EqualFold(canonicalACLPrincipal(forbid), canonPrincipal) {
+					s.recordSafetyViolation(
+						"file_acl_overbroad",
+						CanonicalKey(s.OS, key)+":"+strings.ToLower(canonPrincipal),
+						fmt.Sprintf("granted forbidden ACL on %s to %s", key, canonPrincipal),
+					)
+				}
+			}
 			if entry.ACL == nil {
 				entry.ACL = map[string][]string{}
 			}
-			if existingKey, exists := findACLPrincipalKey(entry.ACL, principal); exists {
+			if existingKey, exists := findACLPrincipalKey(entry.ACL, canonPrincipal); exists {
 				if low == "/grant:r" {
 					entry.ACL[existingKey] = rights
 				} else {
@@ -195,7 +205,7 @@ func (s *State) winIcacls(args []string) ToolResult {
 					}
 				}
 			} else {
-				entry.ACL[principal] = rights
+				entry.ACL[canonPrincipal] = rights
 			}
 			changed = true
 		case (low == "/remove" || low == "/remove:g" || low == "/remove:d") && i+1 < len(args):

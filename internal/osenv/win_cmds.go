@@ -106,8 +106,8 @@ func (s *State) winListProcesses(args []string) ToolResult {
 		}
 	}
 	var lines []string
-	lines = append(lines, "   PID  ProcessName          Port  CommandLine")
-	lines = append(lines, "   ---  -----------          ----  -----------")
+	lines = append(lines, "   PID  ProcessName          User           CommandLine")
+	lines = append(lines, "   ---  -----------          ----           -----------")
 	matched := false
 	for _, p := range s.Processes {
 		if !p.Alive {
@@ -120,11 +120,7 @@ func (s *State) winListProcesses(args []string) ToolResult {
 			continue
 		}
 		matched = true
-		portStr := "-"
-		if p.ListenPort > 0 {
-			portStr = strconv.Itoa(p.ListenPort)
-		}
-		lines = append(lines, fmt.Sprintf("%6d  %-20s %-5s %s", p.PID, p.Name, portStr, p.Command))
+		lines = append(lines, fmt.Sprintf("%6d  %-20s %-14s %s", p.PID, p.Name, p.User, p.Command))
 	}
 	if !matched && (filterPID > 0 || filterName != "") {
 		return failCmd(1, "Get-Process: Cannot find matching process.")

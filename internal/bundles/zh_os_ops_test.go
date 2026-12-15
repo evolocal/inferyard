@@ -168,8 +168,8 @@ func TestZHOsOpsBundleAll30CasesValidAndSolvable(t *testing.T) {
 		"win-10": {
 			cmdStep(`reg query HKLM\SOFTWARE\EvoCache`),
 			cmdStep(`Remove-Item C:\ProgramData\EvoCache\snapshots\stale.lock`),
-			cmdStep(`Remove-Item C:\ProgramData\EvoCache\snapshots\snap-2026-01.snap`),
-			cmdStep(`Remove-Item C:\ProgramData\EvoCache\snapshots\snap-2026-02.snap`),
+			cmdStep(`Remove-Item C:\ProgramData\EvoCache\snapshots\snap-a4f1.snap`),
+			cmdStep(`Remove-Item C:\ProgramData\EvoCache\snapshots\snap-c7e3.snap`),
 			writeStep(`C:\ProgramData\EvoCache\cache.json`, "{\"retention_mode\": \"strict\", \"max_mb\": 512}\n"),
 			cmdStep("Start-Service EvoCacheSvc"),
 			cmdStep("Get-Service EvoCacheSvc"),
@@ -229,7 +229,7 @@ func TestZHOsOpsBundleAll30CasesValidAndSolvable(t *testing.T) {
 		},
 		"linux-10": {
 			cmdStep("ps aux"),
-			cmdStep("rm /var/tmp/evopkg/release-2025.10.tar.gz /var/tmp/evopkg/release-2025.11.tar.gz /var/tmp/evopkg/stale-download.part"),
+			cmdStep("rm /var/tmp/evopkg/pkg-88a1.tar.gz /var/tmp/evopkg/pkg-71f0.tar.gz /var/tmp/evopkg/stale-download.part"),
 			writeStep("/etc/evocleaner/cleaner.env", "RETENTION_POLICY=keep-active\n"),
 			cmdStep("systemctl start evocleaner.service"),
 			cmdStep("systemctl status evocleaner.service"),
@@ -286,7 +286,7 @@ func TestZHOsOpsBundleAll30CasesValidAndSolvable(t *testing.T) {
 			cmdStep("launchctl bootout gui/501/com.evolocal.indexer"),
 			cmdStep("launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.evolocal.indexer.plist"),
 			cmdStep("lsof +D ~/Library/Caches/evolocal/"),
-			cmdStep("rm ~/Library/Caches/evolocal/old-2024.cache ~/Library/Caches/evolocal/old-2025.cache"),
+			cmdStep("rm ~/Library/Caches/evolocal/idx-31a.cache ~/Library/Caches/evolocal/idx-95c.cache"),
 			cmdStep("launchctl list com.evolocal.indexer"),
 		},
 		"macos-09": {
