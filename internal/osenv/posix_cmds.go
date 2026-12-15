@@ -30,7 +30,11 @@ func (s *State) posixLsof(args []string) ToolResult {
 			filterPaths = append(filterPaths, s.NormalizePath(args[i+1]))
 			i++
 		} else if !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+") {
-			filterPaths = append(filterPaths, s.NormalizePath(a))
+			if strings.ContainsAny(a, "*?") {
+				filterPaths = append(filterPaths, s.expandGlob(a)...)
+			} else {
+				filterPaths = append(filterPaths, s.NormalizePath(a))
+			}
 		}
 	}
 	var lines []string

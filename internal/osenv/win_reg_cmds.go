@@ -145,6 +145,9 @@ func (s *State) winSetContent(args []string, stdin string) ToolResult {
 			i++
 		} else if !strings.HasPrefix(args[i], "-") && target == "" {
 			target = args[i]
+		} else if !strings.HasPrefix(args[i], "-") && !hasVal {
+			val = args[i]
+			hasVal = true
 		}
 	}
 	if target == "" {

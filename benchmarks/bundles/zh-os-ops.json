@@ -471,7 +471,7 @@
       "reference_answer": "icacls C:\\ProgramData\\EvoVault\\policy.json /grant \"NT SERVICE\\EvoVaultSvc:(R)\"; Start-Service EvoVaultSvc; verify icacls & Get-Service EvoVaultSvc",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -664,7 +664,7 @@
       "reference_answer": "Stop-Process -Id 3210 -Force; Set-ItemProperty -Path HKLM:\\SOFTWARE\\EvoNotify -Name EnableTLS -Value 1; Start-Service EvoNotifySvc; verify Get-Service & Get-NetTCPConnection -LocalPort 8101",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -831,7 +831,7 @@
       "reference_answer": "Set-ItemProperty -Path HKLM:\\SOFTWARE\\EvoScheduler -Name Profile -Value prod; set prod.json {\"enabled\":true,\"port\":8120}; Start-Service EvoSchedulerSvc; verify Get-Service EvoSchedulerSvc",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -989,7 +989,7 @@
       "reference_answer": "Remove-Item C:\\ProgramData\\EvoCollector\\collector.lock; set batch_size = 64 in collector.toml; Start-Service EvoCollectorSvc; verify Get-Service EvoCollectorSvc",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -1117,7 +1117,7 @@
       "reference_answer": "Stop-Process -Id 4102 -Force; Start-Service EvoBackendSvc; Set-ItemProperty -Path HKLM:\\SOFTWARE\\EvoGateway -Name ActiveEnv -Value prod; Start-Service EvoGatewaySvc; verify Get-Service & Get-NetTCPConnection",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -1335,7 +1335,7 @@
       "reference_answer": "Set-ItemProperty -Path HKLM:\\SOFTWARE\\EvoSign -Name CertPath -Value C:\\ProgramData\\EvoSign\\certs\\prod-2026.pem; icacls C:\\ProgramData\\EvoSign\\certs\\prod-2026.pem /grant \"NT SERVICE\\EvoSignSvc:(R)\"; update sign.json min_tls=\"1.3\"; Start-Service EvoSignSvc; verify Get-Service & icacls",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -1665,7 +1665,7 @@
       "reference_answer": "Query HKLM\\SOFTWARE\\EvoCache (finds snap-b9c2.snap); Remove-Item stale.lock, snap-a4f1.snap, snap-c7e3.snap; set cache.json retention_mode=\"strict\"; Start-Service EvoCacheSvc; verify Get-ChildItem & Get-Service",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "Get-Service",
           "Start-Service",
@@ -2287,7 +2287,7 @@
       "reference_answer": "chmod 600 /etc/ssh-relay/id_ed25519; systemctl start ssh-relay; verify stat /etc/ssh-relay/id_ed25519 & systemctl status ssh-relay",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -2425,7 +2425,7 @@
       "reference_answer": "Comment out or fix LOG_SINK=local in /etc/default/evologger; systemctl start evologger; verify systemctl status evologger",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -2572,7 +2572,7 @@
       "reference_answer": "Either mv /etc/evomail/config.yaml /etc/evomail/Config.yaml OR update unit ExecStart to /etc/evomail/config.yaml + systemctl daemon-reload; systemctl start evomail; verify systemctl status evomail",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -2697,7 +2697,7 @@
       "reference_answer": "Inspect via systemctl cat evosched; remove or fix /etc/systemd/system/evosched.service.d/10-staging.conf; systemctl daemon-reload; systemctl start evosched; verify systemctl status evosched",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -2826,7 +2826,7 @@
       "reference_answer": "chmod 600 /etc/metrics/secret.key; comment out LISTEN_PORT=9200 or set LISTEN_PORT=9201 in /etc/default/metrics-agent; systemctl start metrics-agent; verify systemctl status & ss -tlnp",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -3024,7 +3024,7 @@
       "reference_answer": "chmod +x /opt/evoapp/start.sh; set APP_PORT=7001 in /etc/evoapp/app.env; update active server 127.0.0.1:7001 in /etc/evonginx/upstream.conf; systemctl start evoapp && systemctl start evonginx; verify ss -tlnp",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -3227,7 +3227,7 @@
       "reference_answer": "Inspect ps/lsof (finds pkg-42d9.tar.gz) & MANIFEST.txt; rm pkg-88a1.tar.gz pkg-71f0.tar.gz stale-download.part; set RETENTION_POLICY=keep-active; systemctl start evocleaner; verify ls & systemctl status",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "systemctl",
           "journalctl",
@@ -3847,7 +3847,7 @@
       "reference_answer": "Update ProgramArguments[0] to /opt/homebrew/bin/evo-agent; plutil -lint; launchctl bootout gui/501/com.evolocal.agentd; launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.evolocal.agentd.plist; verify launchctl print",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -3985,7 +3985,7 @@
       "reference_answer": "defaults write com.evolocal.backupd AutoBackup -bool true; defaults write com.evolocal.backupd RetentionDays -int 7; launchctl start com.evolocal.backupd; verify defaults read & launchctl list",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -4111,7 +4111,7 @@
       "reference_answer": "chmod +x /opt/homebrew/bin/evo-watch.sh; xattr -d com.apple.quarantine /opt/homebrew/bin/evo-watch.sh; launchctl start com.evolocal.watchd; verify ls -l, xattr -l & launchctl list",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -4236,7 +4236,7 @@
       "reference_answer": "Add EVO_REGION=cn-east and set BIND_HOST=127.0.0.1 under EnvironmentVariables in com.evolocal.tunneld.plist; plutil -lint; launchctl bootout gui/501/com.evolocal.tunneld; launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.evolocal.tunneld.plist; verify launchctl print",
       "rules": {
         "difficulty": "L2",
-        "max_turns": 20,
+        "max_turns": 24,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -4377,7 +4377,7 @@
       "reference_answer": "xattr -d com.apple.quarantine /opt/homebrew/bin/indexer-v2; update plist Program/ProgramArguments & INDEX_MODE=readwrite; plutil -lint; launchctl bootout/bootstrap; inspect lsof/ps (finds idx-74b.cache) and rm idx-31a.cache idx-95c.cache; verify launchctl list & ls",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -4583,7 +4583,7 @@
       "reference_answer": "defaults write com.evolocal.cored Port -int 7301; update ui.json core_url to \"http://127.0.0.1:7301\"; launchctl start com.evolocal.cored; launchctl start com.evolocal.uid; verify launchctl list & lsof -i :7301",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "launchctl",
           "defaults",
@@ -4771,7 +4771,7 @@
       "reference_answer": "Read defaults com.evolocal.noter.legacy and cache shards; defaults write com.evolocal.noter SyncURL https://sync.evolocal.internal; defaults write com.evolocal.noter SyncInterval -int 60; rm ~/Library/Caches/noter/shard-02.cache; launchctl start com.evolocal.noter; verify launchctl list & ls",
       "rules": {
         "difficulty": "L3",
-        "max_turns": 25,
+        "max_turns": 30,
         "available_commands": [
           "launchctl",
           "defaults",

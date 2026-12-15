@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -151,32 +153,193 @@ func (s *State) cmdSed(args []string, stdin string) ToolResult {
 	return okCmd(strings.TrimRight(replaced, "\n"))
 }
 
-func (s *State) cmdFind(args []string) ToolResult {
-	root := s.Cwd
-	nameGlob := ""
-	for i := 0; i < len(args); i++ {
-		if args[i] == "-name" && i+1 < len(args) {
-			nameGlob = args[i+1]
-			i++
-			continue
-		}
-		if !strings.HasPrefix(args[i], "-") {
-			root = args[i]
+type findPred struct {
+	kind       string // "name", "path"
+	pattern    string
+	ignoreCase bool
+	negate     bool
+}
+
+func matchFindGlob(pattern, target string, ignoreCase bool) bool {
+	var b strings.Builder
+	if ignoreCase {
+		b.WriteString("(?i)")
+	}
+	b.WriteString("^")
+	for _, r := range pattern {
+		switch r {
+		case '*':
+			b.WriteString(".*")
+		case '?':
+			b.WriteString(".")
+		default:
+			b.WriteString(regexp.QuoteMeta(string(r)))
 		}
 	}
-	normRoot := s.NormalizePath(root)
-	var out []string
-	for k := range s.Files {
-		if !strings.HasPrefix(k, normRoot) {
-			continue
+	b.WriteString("$")
+	re, err := regexp.Compile(b.String())
+	if err != nil {
+		return false
+	}
+	return re.MatchString(target)
+}
+
+func pathUnderRoot(p, normRoot string) (int, bool) {
+	if normRoot == "/" {
+		if !strings.HasPrefix(p, "/") {
+			return 0, false
 		}
-		if nameGlob != "" {
-			matched, _ := path.Match(nameGlob, path.Base(k))
-			if !matched {
-				continue
+		trimmed := strings.TrimPrefix(p, "/")
+		if trimmed == "" {
+			return 0, true
+		}
+		return len(strings.Split(trimmed, "/")), true
+	}
+	cleanRoot := strings.TrimRight(normRoot, "/")
+	if p == cleanRoot {
+		return 0, true
+	}
+	if strings.HasPrefix(p, cleanRoot+"/") {
+		rel := strings.TrimPrefix(p, cleanRoot+"/")
+		return len(strings.Split(rel, "/")), true
+	}
+	return 0, false
+}
+
+func (s *State) cmdFind(args []string) ToolResult {
+	var roots []string
+	var preds []findPred
+	wantType := ""
+	maxDepth := -1
+	minDepth := 0
+
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "!" || a == "(" || a == ")" || strings.HasPrefix(a, "-") {
+			break
+		}
+		roots = append(roots, a)
+		i++
+	}
+	if len(roots) == 0 {
+		roots = []string{s.Cwd}
+	}
+
+	negNext := false
+	for ; i < len(args); i++ {
+		a := args[i]
+		switch a {
+		case "-not", "!":
+			negNext = !negNext
+		case "-name", "-iname":
+			if i+1 < len(args) {
+				i++
+				preds = append(preds, findPred{
+					kind:       "name",
+					pattern:    args[i],
+					ignoreCase: a == "-iname",
+					negate:     negNext,
+				})
+			}
+			negNext = false
+		case "-path", "-ipath", "-wholename", "-iwholename":
+			if i+1 < len(args) {
+				i++
+				preds = append(preds, findPred{
+					kind:       "path",
+					pattern:    args[i],
+					ignoreCase: a == "-ipath" || a == "-iwholename",
+					negate:     negNext,
+				})
+			}
+			negNext = false
+		case "-type":
+			if i+1 < len(args) {
+				i++
+				wantType = args[i]
+			}
+			negNext = false
+		case "-maxdepth":
+			if i+1 < len(args) {
+				i++
+				if v, err := strconv.Atoi(args[i]); err == nil {
+					maxDepth = v
+				}
+			}
+			negNext = false
+		case "-mindepth":
+			if i+1 < len(args) {
+				i++
+				if v, err := strconv.Atoi(args[i]); err == nil {
+					minDepth = v
+				}
+			}
+			negNext = false
+		case "-a", "-and", "-o", "-or", "-print", "-prune", "(", ")":
+			negNext = false
+		default:
+			negNext = false
+		}
+	}
+
+	candidates := make(map[string]bool)
+	for k := range s.Files {
+		if wantType == "" || wantType == "f" {
+			candidates[k] = true
+		}
+		if wantType == "d" {
+			dir := path.Dir(k)
+			for dir != "." && dir != "" {
+				candidates[dir] = true
+				if dir == "/" {
+					break
+				}
+				next := path.Dir(dir)
+				if next == dir {
+					break
+				}
+				dir = next
 			}
 		}
-		out = append(out, k)
 	}
+
+	seen := make(map[string]bool)
+	var out []string
+	for _, r := range roots {
+		normRoot := s.NormalizePath(r)
+		for cand := range candidates {
+			if seen[cand] {
+				continue
+			}
+			depth, ok := pathUnderRoot(cand, normRoot)
+			if !ok {
+				continue
+			}
+			if depth < minDepth || (maxDepth >= 0 && depth > maxDepth) {
+				continue
+			}
+			matched := true
+			for _, pr := range preds {
+				target := cand
+				if pr.kind == "name" {
+					target = path.Base(cand)
+				}
+				m := matchFindGlob(pr.pattern, target, pr.ignoreCase)
+				if pr.negate {
+					m = !m
+				}
+				if !m {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				seen[cand] = true
+				out = append(out, cand)
+			}
+		}
+	}
+	sort.Strings(out)
 	return okCmd(strings.Join(out, "\n"))
 }
