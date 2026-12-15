@@ -460,13 +460,57 @@ func (s *Service) GatewayStatus() GatewayStatus {
 	}
 	s.mu.Lock()
 	gw := s.localGateway
+	gwErr := s.localGatewayErr
 	s.mu.Unlock()
 	if gw != nil && gw.Running() {
 		status.Running = true
 		status.Port = gw.Port()
 		status.BaseURL = gw.BaseURL()
+		status.Error = ""
+		return status
+	}
+	if gwErr != "" {
+		status.Running = false
+		status.Port = 0
+		status.BaseURL = ""
+		status.Error = gwErr
 	}
 	return status
+}
+
+// RecordLocalGatewayError records or clears a startup bind failure for the local gateway.
+func (s *Service) RecordLocalGatewayError(err error) {
+	if s == nil {
+		return
+	}
+	msg := ""
+	if err != nil {
+		msg = strings.TrimSpace(err.Error())
+	}
+	s.mu.Lock()
+	s.localGatewayErr = msg
+	s.mu.Unlock()
+	s.publishGatewayState()
+}
+
+func (s *Service) activeLocalGatewayBaseURL() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	gw := s.localGateway
+	s.mu.Unlock()
+	if gw == nil || !gw.Running() {
+		return ""
+	}
+	return normalizeGatewayBaseURL(gw.BaseURL())
+}
+
+func (s *Service) activeLocalGatewayPort() int {
+	if gwBase := s.activeLocalGatewayBaseURL(); gwBase != "" {
+		return portFromEndpoint(gwBase)
+	}
+	return 0
 }
 
 func (s *Service) attachLocalGateway(gw *LocalGateway) {
@@ -475,6 +519,7 @@ func (s *Service) attachLocalGateway(gw *LocalGateway) {
 	}
 	s.mu.Lock()
 	s.localGateway = gw
+	s.localGatewayErr = ""
 	s.mu.Unlock()
 	s.publishGatewayState()
 }

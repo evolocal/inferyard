@@ -232,6 +232,7 @@ func runMain() (exitCode int) {
 	}
 	localGateway, gwErr := core.StartLocalGateway(service, core.LocalGatewayOptions{})
 	if gwErr != nil {
+		service.RecordLocalGatewayError(gwErr)
 		log.Printf("Studio local gateway disabled: %v", gwErr)
 	}
 	service.StartAutoEnvironmentSetup()

@@ -49,15 +49,15 @@ func TestMagpieConstantsAndBuilders(t *testing.T) {
 		t.Fatalf("expected normalized custom gateway chat URL, got %q (err=%v)", customLink, err)
 	}
 
-	addCmd := MagpieCLICommand("", false)
-	wantAdd := "magpie provider add InferYard id=inferyard url=http://127.0.0.1:11435/v1 models=current icon=" + MagpieProviderIconURL
-	if addCmd != wantAdd {
-		t.Fatalf("unexpected add CLI command:\n got: %q\nwant: %q", addCmd, wantAdd)
+	cmd := MagpieCLICommand("")
+	wantCmd := `magpie import "` + MagpieImportDeepLink("") + `"`
+	if cmd != wantCmd {
+		t.Fatalf("unexpected CLI command:\n got: %q\nwant: %q", cmd, wantCmd)
 	}
-	setCmd := MagpieCLICommand("http://127.0.0.1:11436/v1", true)
-	wantSet := "magpie provider set inferyard url=http://127.0.0.1:11436/v1"
-	if setCmd != wantSet {
-		t.Fatalf("unexpected update CLI command:\n got: %q\nwant: %q", setCmd, wantSet)
+	customCmd := MagpieCLICommand("http://127.0.0.1:11436/v1")
+	wantCustomCmd := `magpie import "` + MagpieImportDeepLink("http://127.0.0.1:11436/v1") + `"`
+	if customCmd != wantCustomCmd {
+		t.Fatalf("unexpected custom CLI command:\n got: %q\nwant: %q", customCmd, wantCustomCmd)
 	}
 }
 
@@ -324,119 +324,5 @@ func TestDetectMagpieNotInstalledIsReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config")); !os.IsNotExist(err) {
 		t.Fatalf("DetectMagpie must not create config directories, stat err=%v", err)
-	}
-}
-
-func TestDetectMagpieProviderState(t *testing.T) {
-	cases := []struct {
-		name           string
-		providersJSON  string
-		gatewayBaseURL string
-		wantConfigured bool
-		wantEnabled    bool
-		wantMatches    bool
-		wantUpdateCLI  bool
-	}{
-		{
-			name:           "configured_enabled_exact_match",
-			providersJSON:  `{"providers":[{"id":"inferyard","name":"InferYard","chat":"http://127.0.0.1:11435/v1/"}]}`,
-			gatewayBaseURL: "http://127.0.0.1:11435/v1",
-			wantConfigured: true,
-			wantEnabled:    true,
-			wantMatches:    true,
-			wantUpdateCLI:  true,
-		},
-		{
-			name:           "configured_top_level_array_without_v1",
-			providersJSON:  `[{"id":"InferYard","chat":"http://127.0.0.1:11435","off":false}]`,
-			gatewayBaseURL: "http://127.0.0.1:11435/v1",
-			wantConfigured: true,
-			wantEnabled:    true,
-			wantMatches:    true,
-			wantUpdateCLI:  true,
-		},
-		{
-			name:           "configured_but_disabled",
-			providersJSON:  `{"providers":[{"id":"inferyard","chat":"http://127.0.0.1:11435/v1","off":true}]}`,
-			gatewayBaseURL: "http://127.0.0.1:11435/v1",
-			wantConfigured: true,
-			wantEnabled:    false,
-			wantMatches:    true,
-			wantUpdateCLI:  true,
-		},
-		{
-			name:           "configured_port_mismatch",
-			providersJSON:  `{"providers":[{"id":"inferyard","chat":"http://127.0.0.1:11435/v1"}]}`,
-			gatewayBaseURL: "http://127.0.0.1:11436/v1",
-			wantConfigured: true,
-			wantEnabled:    true,
-			wantMatches:    false,
-			wantUpdateCLI:  true,
-		},
-		{
-			name:           "matched_by_chat_url_with_custom_id",
-			providersJSON:  `{"providers":[{"id":"local-gw","chat":"http://127.0.0.1:11436/v1"}]}`,
-			gatewayBaseURL: "http://127.0.0.1:11436/v1",
-			wantConfigured: true,
-			wantEnabled:    true,
-			wantMatches:    true,
-			wantUpdateCLI:  true,
-		},
-		{
-			name:           "other_providers_only",
-			providersJSON:  `{"providers":[{"id":"openai","chat":"https://api.openai.com/v1"}]}`,
-			gatewayBaseURL: "http://127.0.0.1:11435/v1",
-			wantConfigured: false,
-			wantEnabled:    false,
-			wantMatches:    false,
-			wantUpdateCLI:  false,
-		},
-		{
-			name:           "corrupt_providers_json",
-			providersJSON:  `{not-json`,
-			gatewayBaseURL: "http://127.0.0.1:11435/v1",
-			wantConfigured: false,
-			wantEnabled:    false,
-			wantMatches:    false,
-			wantUpdateCLI:  false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			providersPath := filepath.Join(home, ".config", "magpie", "providers.json")
-			if err := os.MkdirAll(filepath.Dir(providersPath), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(providersPath, []byte(tc.providersJSON), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			deps := offlineMagpieDeps(t, home)
-			deps.gatewayBaseURL = tc.gatewayBaseURL
-			got := detectMagpieWithDeps(context.Background(), deps)
-			if got.ProviderConfigured != tc.wantConfigured || got.ProviderEnabled != tc.wantEnabled || got.ProviderURLMatches != tc.wantMatches {
-				t.Fatalf("unexpected provider state: got configured=%v enabled=%v matches=%v, want configured=%v enabled=%v matches=%v",
-					got.ProviderConfigured, got.ProviderEnabled, got.ProviderURLMatches,
-					tc.wantConfigured, tc.wantEnabled, tc.wantMatches)
-			}
-			wantCLI := MagpieCLICommand(tc.gatewayBaseURL, tc.wantUpdateCLI)
-			if got.CLICommand != wantCLI {
-				t.Fatalf("unexpected CLICommand: got %q, want %q", got.CLICommand, wantCLI)
-			}
-		})
-	}
-}
-
-func TestServiceDetectMagpieUsesLiveGatewayURL(t *testing.T) {
-	svc, _ := newGatewayTestService(t)
-	gw := startTestLocalGateway(t, svc)
-
-	got := svc.DetectMagpie(context.Background())
-	if !got.GatewayRunning || got.GatewayBaseURL != gw.BaseURL() {
-		t.Fatalf("expected DetectMagpie to reflect live gateway %q, got %+v", gw.BaseURL(), got)
-	}
-	if got.ImportDeepLink != MagpieImportDeepLink(gw.BaseURL()) {
-		t.Fatalf("expected ImportDeepLink for live gateway, got %q", got.ImportDeepLink)
 	}
 }

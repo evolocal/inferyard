@@ -210,7 +210,9 @@ func (s *Service) Discover(ctx context.Context) (inferyard.ServiceDiscovery, *Ap
 	if err != nil || execRes == nil {
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_error")
 	}
-	return parseServiceDiscoveryExecution(execRes)
+	res, apiErr := parseServiceDiscoveryExecution(execRes)
+	res.Services = s.filterSelfLocalGatewayDiscoveredServices(res.Services)
+	return res, apiErr
 }
 
 func discoverExitError(exitCode int, limitations []string) *ApiError {
@@ -247,6 +249,43 @@ func filterExcludedDiscoveredServices(services []inferyard.DiscoveredService) []
 		if isExcludedLocalServiceName(svc.ProcessName) {
 			continue
 		}
+		kept = append(kept, svc)
+	}
+	return kept
+}
+
+func isLoopbackGatewayEndpoint(rawURL string, gatewayPort int) bool {
+	if gatewayPort <= 0 {
+		return false
+	}
+	base, ok := normalizeLoopbackHTTPBaseURL(rawURL, true)
+	if !ok {
+		return false
+	}
+	return portFromEndpoint(base) == gatewayPort
+}
+
+func (s *Service) filterSelfLocalGatewayDiscoveredServices(services []inferyard.DiscoveredService) []inferyard.DiscoveredService {
+	if len(services) == 0 {
+		return services
+	}
+	gwPort := s.activeLocalGatewayPort()
+	if gwPort <= 0 {
+		return services
+	}
+	kept := make([]inferyard.DiscoveredService, 0, len(services))
+	for _, svc := range services {
+		endpoints := make([]inferyard.DiscoveredEndpoint, 0, len(svc.Endpoints))
+		for _, ep := range svc.Endpoints {
+			if isLoopbackGatewayEndpoint(ep.URL, gwPort) {
+				continue
+			}
+			endpoints = append(endpoints, ep)
+		}
+		if len(endpoints) == 0 {
+			continue
+		}
+		svc.Endpoints = endpoints
 		kept = append(kept, svc)
 	}
 	return kept

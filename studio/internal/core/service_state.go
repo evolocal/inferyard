@@ -190,9 +190,11 @@ type execRuntime struct {
 	postSetupWG     sync.WaitGroup
 }
 
-// gatewayRuntime owns the built-in loopback OpenAI gateway attachment and
-// user-selected current route preference. Both fields are guarded by Service.mu.
+// gatewayRuntime owns the built-in loopback OpenAI gateway attachment,
+// startup bind failure state, and user-selected current route preference.
+// All fields are guarded by Service.mu.
 type gatewayRuntime struct {
 	preferredCurrentTarget string
 	localGateway           *LocalGateway
+	localGatewayErr        string
 }

@@ -29,18 +29,20 @@ const (
 // MagpieStatus reports whether Magpie is installed locally and whether the
 // InferYard unified local gateway provider is configured in Magpie.
 type MagpieStatus struct {
-	Installed          bool   `json:"installed"`
-	Running            bool   `json:"running"`
-	Version            string `json:"version,omitempty"`
-	Port               int    `json:"port"`
-	ProviderConfigured bool   `json:"provider_configured"`
-	ProviderEnabled    bool   `json:"provider_enabled"`
-	ProviderChatURL    string `json:"provider_chat_url,omitempty"`
-	ProviderURLMatches bool   `json:"provider_url_matches"`
-	GatewayBaseURL     string `json:"gateway_base_url"`
-	GatewayRunning     bool   `json:"gateway_running"`
-	ImportDeepLink     string `json:"import_deep_link"`
-	CLICommand         string `json:"cli_command"`
+	Installed              bool   `json:"installed"`
+	Running                bool   `json:"running"`
+	Version                string `json:"version,omitempty"`
+	Port                   int    `json:"port"`
+	ProviderConfigured     bool   `json:"provider_configured"`
+	ProviderEnabled        bool   `json:"provider_enabled"`
+	ProviderChatURL        string `json:"provider_chat_url,omitempty"`
+	ProviderURLMatches     bool   `json:"provider_url_matches"`
+	ProviderCurrentExposed bool   `json:"provider_current_exposed"`
+	GatewayBaseURL         string `json:"gateway_base_url"`
+	GatewayRunning         bool   `json:"gateway_running"`
+	GatewayError           string `json:"gateway_error,omitempty"`
+	ImportDeepLink         string `json:"import_deep_link"`
+	CLICommand             string `json:"cli_command"`
 }
 
 // MagpieImportDeepLink builds the keyless magpie://import deep link for Studio's local gateway.
@@ -56,14 +58,9 @@ func MagpieImportDeepLink(gatewayBaseURL string) string {
 	return "magpie://import?" + params.Encode()
 }
 
-// MagpieCLICommand returns the CLI command to add or update the InferYard provider in Magpie.
-func MagpieCLICommand(gatewayBaseURL string, updateExisting bool) string {
-	baseURL := defaultGatewayBaseURL(gatewayBaseURL)
-	if updateExisting {
-		return fmt.Sprintf("magpie provider set %s url=%s", MagpieProviderID, baseURL)
-	}
-	return fmt.Sprintf("magpie provider add %s id=%s url=%s models=%s icon=%s",
-		MagpieProviderName, MagpieProviderID, baseURL, LocalGatewayCurrentModel, MagpieProviderIconURL)
+// MagpieCLICommand returns the idempotent CLI command to import or update the InferYard provider in Magpie.
+func MagpieCLICommand(gatewayBaseURL string) string {
+	return fmt.Sprintf("magpie import %q", MagpieImportDeepLink(gatewayBaseURL))
 }
 
 type magpieProbeDeps struct {
@@ -77,6 +74,7 @@ type magpieProbeDeps struct {
 	helloURL       func(port int) string
 	gatewayBaseURL string
 	gatewayRunning bool
+	gatewayError   string
 }
 
 var magpieProbeHTTPClient = &http.Client{
@@ -92,7 +90,7 @@ func noMagpieRedirects(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-func defaultMagpieProbeDeps(gatewayBaseURL string, gatewayRunning bool) magpieProbeDeps {
+func defaultMagpieProbeDeps(gatewayBaseURL string, gatewayRunning bool, gatewayError string) magpieProbeDeps {
 	return magpieProbeDeps{
 		goos:           runtime.GOOS,
 		getenv:         os.Getenv,
@@ -101,8 +99,9 @@ func defaultMagpieProbeDeps(gatewayBaseURL string, gatewayRunning bool) magpiePr
 		stat:           os.Stat,
 		lookPath:       exec.LookPath,
 		httpClient:     magpieProbeHTTPClient,
-		gatewayBaseURL: defaultGatewayBaseURL(gatewayBaseURL),
+		gatewayBaseURL: gatewayBaseURL,
 		gatewayRunning: gatewayRunning,
+		gatewayError:   strings.TrimSpace(gatewayError),
 		helloURL: func(port int) string {
 			return fmt.Sprintf("http://127.0.0.1:%d/api/hello", port)
 		},
@@ -117,34 +116,44 @@ func (s *Service) DetectMagpie(ctx context.Context) MagpieStatus {
 		return DetectMagpie(ctx)
 	}
 	gw := s.GatewayStatus()
-	return detectMagpieWithDeps(ctx, defaultMagpieProbeDeps(gw.BaseURL, gw.Running))
+	return detectMagpieWithDeps(ctx, defaultMagpieProbeDeps(gw.BaseURL, gw.Running, gw.Error))
 }
 
 // DetectMagpie probes whether Magpie is running or installed locally using the default gateway URL.
 // All checks are strictly read-only and never create files or directories.
 func DetectMagpie(ctx context.Context) MagpieStatus {
-	return detectMagpieWithDeps(ctx, defaultMagpieProbeDeps("", false))
+	return detectMagpieWithDeps(ctx, defaultMagpieProbeDeps("", false, ""))
 }
 
 func detectMagpieWithDeps(ctx context.Context, deps magpieProbeDeps) MagpieStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	gatewayBaseURL := defaultGatewayBaseURL(deps.gatewayBaseURL)
+	gwErr := strings.TrimSpace(deps.gatewayError)
+	gatewayBaseURL := ""
+	importDeepLink := ""
+	cliCommand := ""
+	if gwErr == "" {
+		gatewayBaseURL = defaultGatewayBaseURL(deps.gatewayBaseURL)
+		importDeepLink = MagpieImportDeepLink(gatewayBaseURL)
+		cliCommand = MagpieCLICommand(gatewayBaseURL)
+	}
 	settingsPath := magpieSettingsPath(deps.getenv, deps.userHomeDir)
 	port, settingsExists := readMagpieSettings(settingsPath, deps.readFile)
 	prov := readMagpieProviderState(magpieProvidersPath(settingsPath), gatewayBaseURL, deps.readFile)
 
 	status := MagpieStatus{
-		Port:               port,
-		ProviderConfigured: prov.configured,
-		ProviderEnabled:    prov.enabled,
-		ProviderChatURL:    prov.chatURL,
-		ProviderURLMatches: prov.urlMatches,
-		GatewayBaseURL:     gatewayBaseURL,
-		GatewayRunning:     deps.gatewayRunning,
-		ImportDeepLink:     MagpieImportDeepLink(gatewayBaseURL),
-		CLICommand:         MagpieCLICommand(gatewayBaseURL, prov.configured),
+		Port:                   port,
+		ProviderConfigured:     prov.configured,
+		ProviderEnabled:        prov.enabled,
+		ProviderChatURL:        prov.chatURL,
+		ProviderURLMatches:     gwErr == "" && prov.urlMatches,
+		ProviderCurrentExposed: prov.currentExposed,
+		GatewayBaseURL:         gatewayBaseURL,
+		GatewayRunning:         gwErr == "" && deps.gatewayRunning,
+		GatewayError:           gwErr,
+		ImportDeepLink:         importDeepLink,
+		CLICommand:             cliCommand,
 	}
 
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/hello", port)
@@ -220,17 +229,35 @@ func magpieProvidersPath(settingsPath string) string {
 }
 
 type magpieProviderEntry struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Chat string `json:"chat"`
-	Off  bool   `json:"off"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Chat     string   `json:"chat"`
+	Off      bool     `json:"off"`
+	Models   []string `json:"models"`
+	NoModels bool     `json:"noModels"`
 }
 
 type magpieProviderState struct {
-	configured bool
-	enabled    bool
-	chatURL    string
-	urlMatches bool
+	configured     bool
+	enabled        bool
+	chatURL        string
+	urlMatches     bool
+	currentExposed bool
+}
+
+func magpieEntryExposesCurrent(entry *magpieProviderEntry) bool {
+	if entry == nil || entry.NoModels {
+		return false
+	}
+	if len(entry.Models) == 0 {
+		return true
+	}
+	for _, m := range entry.Models {
+		if strings.TrimSpace(m) == LocalGatewayCurrentModel {
+			return true
+		}
+	}
+	return false
 }
 
 func parseMagpieProvidersJSON(raw []byte) []magpieProviderEntry {
@@ -260,31 +287,24 @@ func readMagpieProviderState(providersPath, gatewayBaseURL string, readFile func
 		return magpieProviderState{}
 	}
 	normGateway := normalizeGatewayBaseURL(gatewayBaseURL)
-	var byID *magpieProviderEntry
-	var byURL *magpieProviderEntry
+	var matched *magpieProviderEntry
 	for i := range entries {
 		entry := &entries[i]
 		if strings.EqualFold(strings.TrimSpace(entry.ID), MagpieProviderID) {
-			byID = entry
+			matched = entry
 			break
 		}
-		if byURL == nil && normGateway != "" && normalizeGatewayBaseURL(entry.Chat) == normGateway {
-			byURL = entry
-		}
-	}
-	matched := byID
-	if matched == nil {
-		matched = byURL
 	}
 	if matched == nil {
 		return magpieProviderState{}
 	}
 	chatURL := strings.TrimSpace(matched.Chat)
 	return magpieProviderState{
-		configured: true,
-		enabled:    !matched.Off,
-		chatURL:    chatURL,
-		urlMatches: normGateway != "" && normalizeGatewayBaseURL(chatURL) == normGateway,
+		configured:     true,
+		enabled:        !matched.Off,
+		chatURL:        chatURL,
+		urlMatches:     normGateway != "" && normalizeGatewayBaseURL(chatURL) == normGateway,
+		currentExposed: magpieEntryExposesCurrent(matched),
 	}
 }
 

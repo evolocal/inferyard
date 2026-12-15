@@ -407,6 +407,9 @@ func (g *LocalGateway) handleProxy(upstreamSuffix string) http.HandlerFunc {
 				}
 			}
 			if readErr != nil {
+				if !errors.Is(readErr, io.EOF) && r.Context().Err() == nil {
+					panic(http.ErrAbortHandler)
+				}
 				return
 			}
 		}

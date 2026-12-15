@@ -421,3 +421,56 @@ func TestLocalGatewayDefaultPortFallbackScan(t *testing.T) {
 		t.Fatalf("expected GatewayStatus to reflect fallback port, got %+v", st)
 	}
 }
+
+func TestLocalGatewayPropagatesUpstreamMidStreamAbort(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"part\"}}]}\n\n")
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		panic(http.ErrAbortHandler)
+	}))
+	defer upstream.Close()
+
+	u, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(u.Port())
+
+	svc, _ := newGatewayTestService(t)
+	setTestLocalServices(svc, EngineState{
+		ServiceID:   "svc-abort",
+		State:       "running",
+		EngineName:  "llama.cpp",
+		ModelName:   "Qwen3-8B",
+		ServedModel: "qwen3-8b",
+		Port:        port,
+		Endpoint:    upstream.URL,
+	})
+	gw := startTestLocalGateway(t, svc)
+
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Post(
+		gw.BaseURL()+"/chat/completions",
+		"application/json",
+		strings.NewReader(`{"model":"current","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+	)
+	if err != nil {
+		t.Fatalf("POST /v1/chat/completions: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 before upstream mid-stream abort, got %d", resp.StatusCode)
+	}
+
+	partial, readErr := io.ReadAll(resp.Body)
+	if !strings.Contains(string(partial), `"part"`) {
+		t.Fatalf("expected partial SSE chunk containing %q, got %q", "part", string(partial))
+	}
+	if readErr == nil {
+		t.Fatalf("expected non-nil read error on upstream mid-stream abort, got nil (body=%q)", string(partial))
+	}
+}

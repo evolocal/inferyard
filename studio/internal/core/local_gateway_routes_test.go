@@ -1,13 +1,18 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"inferyard/internal/platforms"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 )
 
@@ -141,5 +146,169 @@ func TestLocalGatewayCurrentSelectionDisambiguationAndRemoteTunnels(t *testing.T
 	_ = resp.Body.Close()
 	if len(list.Data) != 2 || list.Data[0].ID != LocalGatewayCurrentModel || list.Data[1].ID != "qwen3-8b" {
 		t.Fatalf("unexpected /v1/models list: %+v", list.Data)
+	}
+}
+
+func TestDiscoverExcludesAttachedLocalGateway(t *testing.T) {
+	svc, _ := newGatewayTestService(t)
+	gw := startTestLocalGateway(t, svc)
+	gwPort := gw.Port()
+	extPort := gwPort + 1
+	if extPort > 65535 {
+		extPort = gwPort - 1
+	}
+
+	makeExec := func(services []map[string]any) *platforms.ServiceDiscoveryExecution {
+		return &platforms.ServiceDiscoveryExecution{
+			ExitCode:     0,
+			Status:       "discovered",
+			Completeness: "complete",
+			Limitations:  []string{},
+			Details: map[string]any{
+				"services":            services,
+				"model_requests_sent": 0,
+			},
+		}
+	}
+
+	t.Run("only_gateway_endpoints_excluded", func(t *testing.T) {
+		restore := SetTestDiscoverServices(func(context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+			return makeExec([]map[string]any{
+				{
+					"pid":                 1001,
+					"process_name":        "inferyard-studio",
+					"process_start_ticks": 12345,
+					"endpoints": []map[string]any{
+						{
+							"url":                fmt.Sprintf("http://127.0.0.1:%d", gwPort),
+							"health":             "2xx",
+							"models":             []string{LocalGatewayCurrentModel},
+							"reason":             nil,
+							"ambiguous_listener": false,
+						},
+						{
+							"url":                fmt.Sprintf("http://[::1]:%d", gwPort),
+							"health":             "2xx",
+							"models":             []string{LocalGatewayCurrentModel},
+							"reason":             nil,
+							"ambiguous_listener": false,
+						},
+					},
+				},
+			}), nil
+		})
+		defer restore()
+
+		res, apiErr := svc.Discover(context.Background())
+		if apiErr != nil {
+			t.Fatalf("unexpected Discover error: %+v", apiErr)
+		}
+		if len(res.Services) != 0 {
+			t.Fatalf("expected 0 external services when only Studio gateway is discovered, got %+v", res.Services)
+		}
+	})
+
+	t.Run("preserves_unrelated_external_service", func(t *testing.T) {
+		extURL := fmt.Sprintf("http://127.0.0.1:%d", extPort)
+		restore := SetTestDiscoverServices(func(context.Context) (*platforms.ServiceDiscoveryExecution, error) {
+			return makeExec([]map[string]any{
+				{
+					"pid":                 1001,
+					"process_name":        "inferyard-studio",
+					"process_start_ticks": 12345,
+					"endpoints": []map[string]any{
+						{
+							"url":                fmt.Sprintf("http://127.0.0.1:%d", gwPort),
+							"health":             "2xx",
+							"models":             []string{LocalGatewayCurrentModel},
+							"reason":             nil,
+							"ambiguous_listener": false,
+						},
+					},
+				},
+				{
+					"pid":                 2002,
+					"process_name":        "ollama",
+					"process_start_ticks": 54321,
+					"endpoints": []map[string]any{
+						{
+							"url":                extURL,
+							"health":             "2xx",
+							"models":             []string{"qwen3:8b"},
+							"reason":             nil,
+							"ambiguous_listener": false,
+						},
+					},
+				},
+			}), nil
+		})
+		defer restore()
+
+		res, apiErr := svc.Discover(context.Background())
+		if apiErr != nil {
+			t.Fatalf("unexpected Discover error: %+v", apiErr)
+		}
+		if len(res.Services) != 1 || res.Services[0].ProcessName != "ollama" || len(res.Services[0].Endpoints) != 1 || res.Services[0].Endpoints[0].URL != extURL {
+			t.Fatalf("expected only external ollama service on %s, got %+v", extURL, res.Services)
+		}
+	})
+
+	t.Run("localhost_and_wildcard_loopback_aliases_excluded", func(t *testing.T) {
+		extURL := fmt.Sprintf("http://localhost:%d", extPort)
+		filtered := svc.filterSelfLocalGatewayDiscoveredServices([]inferyard.DiscoveredService{
+			{
+				PID:               1001,
+				ProcessName:       "inferyard-studio",
+				ProcessStartTicks: 12345,
+				Endpoints: []inferyard.DiscoveredEndpoint{
+					{URL: fmt.Sprintf("http://localhost:%d", gwPort)},
+					{URL: fmt.Sprintf("http://127.0.0.1:%d", gwPort)},
+					{URL: fmt.Sprintf("http://[::1]:%d", gwPort)},
+					{URL: fmt.Sprintf("http://0.0.0.0:%d", gwPort)},
+				},
+			},
+			{
+				PID:               2002,
+				ProcessName:       "llama-server",
+				ProcessStartTicks: 54321,
+				Endpoints: []inferyard.DiscoveredEndpoint{
+					{URL: fmt.Sprintf("http://localhost:%d", gwPort)},
+					{URL: extURL},
+				},
+			},
+		})
+		if len(filtered) != 1 || filtered[0].ProcessName != "llama-server" || len(filtered[0].Endpoints) != 1 || filtered[0].Endpoints[0].URL != extURL {
+			t.Fatalf("expected localhost/loopback aliases on gateway port %d dropped and %s kept, got %+v", gwPort, extURL, filtered)
+		}
+	})
+}
+
+func TestLocalGatewayRecordErrorAndClearOnAttach(t *testing.T) {
+	svc, _ := newGatewayTestService(t)
+	wake, unsub, seq := svc.Bus.Subscribe()
+	defer unsub()
+
+	bindErr := errors.New("listen local gateway: ports 11435-11445 unavailable")
+	svc.RecordLocalGatewayError(bindErr)
+
+	select {
+	case <-wake:
+		events, _, _ := svc.Bus.After(seq)
+		if !slices.ContainsFunc(events, func(e Event) bool { return e.Type == "gateway.state" }) {
+			t.Fatalf("expected gateway.state event after RecordLocalGatewayError, got %+v", events)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for gateway.state event")
+	}
+
+	st := svc.GatewayStatus()
+	if st.Running || st.Port != 0 || st.BaseURL != "" || st.Error != bindErr.Error() {
+		t.Fatalf("expected failed GatewayStatus with empty endpoint and error, got %+v", st)
+	}
+
+	gw := startTestLocalGateway(t, svc)
+	st = svc.GatewayStatus()
+	if !st.Running || st.Port != gw.Port() || st.BaseURL != gw.BaseURL() || st.Error != "" {
+		t.Fatalf("expected attaching running gateway to clear recorded error, got %+v", st)
 	}
 }
