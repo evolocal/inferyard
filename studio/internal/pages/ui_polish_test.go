@@ -2,6 +2,8 @@ package pages
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -90,4 +92,102 @@ func TestTrayQuitAndWindowClosePolicies(t *testing.T) {
 	if sDown.quitDialog.open {
 		t.Fatal("closing service must bypass quit dialog")
 	}
+}
+
+func TestBindWindowHooksSyncsInitialMinimizeToTray(t *testing.T) {
+	newStartupState := func(t *testing.T, persisted bool) (*core.Service, *viewState, bool) {
+		t.Helper()
+		svc, _ := newTestService(t, core.UserSettings{MinimizeToTray: persisted})
+		initTray := svc.MinimizeToTray()
+		if initTray != persisted {
+			t.Fatalf("expected MinimizeToTray()=%v from persisted settings, got %v", persisted, initTray)
+		}
+		s := &viewState{
+			service:           svc,
+			settingsViewState: settingsViewState{minimizeToTray: initTray},
+		}
+		return svc, s, initTray
+	}
+
+	t.Run("persisted enabled syncs tray controller on startup", func(t *testing.T) {
+		_, s, initTray := newStartupState(t, true)
+		var applied []bool
+		off := s.bindWindowHooks(nil, []WindowHooks{{
+			BindTray: func(*mygo.Window) func(bool) error {
+				return func(enabled bool) error {
+					applied = append(applied, enabled)
+					return nil
+				}
+			},
+		}}, initTray)
+		defer off()
+
+		if !slices.Equal(applied, []bool{true}) {
+			t.Fatalf("expected startup BindTray to apply [true], got %v", applied)
+		}
+		if !s.minimizeToTray || !s.appliedMinimizeToTray || s.trayUnavailable {
+			t.Fatalf("unexpected tray state after startup sync: minimize=%v applied=%v unavailable=%v",
+				s.minimizeToTray, s.appliedMinimizeToTray, s.trayUnavailable)
+		}
+	})
+
+	t.Run("persisted enabled falls back when tray is unavailable", func(t *testing.T) {
+		svc, s, initTray := newStartupState(t, true)
+		var applied []bool
+		off := s.bindWindowHooks(nil, []WindowHooks{{
+			BindTray: func(*mygo.Window) func(bool) error {
+				return func(enabled bool) error {
+					applied = append(applied, enabled)
+					return errors.New("tray unavailable")
+				}
+			},
+		}}, initTray)
+		defer off()
+
+		if !slices.Equal(applied, []bool{true}) {
+			t.Fatalf("expected startup BindTray to attempt [true], got %v", applied)
+		}
+		if s.minimizeToTray || s.appliedMinimizeToTray || !s.trayUnavailable {
+			t.Fatalf("expected fallback to disabled unavailable tray: minimize=%v applied=%v unavailable=%v",
+				s.minimizeToTray, s.appliedMinimizeToTray, s.trayUnavailable)
+		}
+		s.loadTraySettings(svc.Settings())
+		if s.minimizeToTray || !s.trayUnavailable {
+			t.Fatalf("expected unavailable tray to stay disabled after settings reload: minimize=%v unavailable=%v",
+				s.minimizeToTray, s.trayUnavailable)
+		}
+	})
+
+	t.Run("persisted disabled does not enable tray on startup", func(t *testing.T) {
+		_, s, initTray := newStartupState(t, false)
+		var applied []bool
+		off := s.bindWindowHooks(nil, []WindowHooks{{
+			BindTray: func(*mygo.Window) func(bool) error {
+				return func(enabled bool) error {
+					applied = append(applied, enabled)
+					return nil
+				}
+			},
+		}}, initTray)
+		defer off()
+
+		if len(applied) != 0 {
+			t.Fatalf("expected no tray apply calls when disabled, got %v", applied)
+		}
+		if s.minimizeToTray || s.appliedMinimizeToTray || s.trayUnavailable {
+			t.Fatalf("unexpected disabled tray state: minimize=%v applied=%v unavailable=%v",
+				s.minimizeToTray, s.appliedMinimizeToTray, s.trayUnavailable)
+		}
+	})
+
+	t.Run("without BindTray hook marks initial state as applied", func(t *testing.T) {
+		_, s, initTray := newStartupState(t, true)
+		off := s.bindWindowHooks(nil, nil, initTray)
+		defer off()
+
+		if !s.minimizeToTray || !s.appliedMinimizeToTray || s.trayUnavailable {
+			t.Fatalf("expected headless state applied: minimize=%v applied=%v unavailable=%v",
+				s.minimizeToTray, s.appliedMinimizeToTray, s.trayUnavailable)
+		}
+	})
 }

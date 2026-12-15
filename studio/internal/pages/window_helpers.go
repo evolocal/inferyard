@@ -341,18 +341,23 @@ type WindowHooks struct {
 }
 
 func (s *viewState) bindWindowHooks(w *mygo.Window, hooks []WindowHooks, initialMinimizeToTray bool) func() {
-	var localeHook func(string)
-	s.appliedMinimizeToTray = initialMinimizeToTray
+	var (
+		localeHook func(string)
+		bindTray   func(*mygo.Window) func(bool) error
+	)
 	if len(hooks) > 0 {
 		h := hooks[0]
-		s.minimizeToTrayNow, s.restoreFromTray, localeHook = h.MinimizeToTray, h.RestoreFromTray, h.OnLocaleChanged
+		s.minimizeToTrayNow, s.restoreFromTray, localeHook, bindTray = h.MinimizeToTray, h.RestoreFromTray, h.OnLocaleChanged, h.BindTray
 		if h.BindTrayControls != nil {
 			h.BindTrayControls(s.navigateFromTray, s.requestTrayQuit)
 		}
-		if h.BindTray != nil {
-			s.applyMinimizeToTray = h.BindTray(w)
-			_ = s.syncMinimizeToTrayIfNeeded()
-		}
+	}
+	if bindTray != nil {
+		s.appliedMinimizeToTray = false
+		s.applyMinimizeToTray = bindTray(w)
+		_ = s.syncMinimizeToTrayIfNeeded()
+	} else {
+		s.appliedMinimizeToTray = initialMinimizeToTray
 	}
 	return mygo.App.OnLocaleChanged(func(locale string) {
 		if localeHook != nil {
