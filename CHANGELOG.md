@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.59
+
+- fix(studio): show progress bar and live stages during venv engine upgrades (#583)
+- ci(nightly): fall back macOS UI E2E to macos-15 when self-hosted desktop is locked (#584)
+- feat(benchmarks): add zh-os-ops cross-OS tool-calling benchmark suite (#580)
+- feat(provisioning,studio): probe HF mirror effectiveness and propagate hf_endpoint (#582)
+- chore(models): backfill Apple M5 Pro 64GB latency evidence via Studio MCP (#581)
+
 ## 0.0.58
 
 - feat(studio): add local OpenAI gateway and keyless Magpie import (#578)
