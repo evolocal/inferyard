@@ -16,6 +16,7 @@ type nodeStateSnapshot struct {
 	recentServices  map[string][]core.ServicePreset
 	activeID        string
 	tunnels         []remote.TunnelInfo
+	gateway         core.GatewayStatus
 	pairingRequests []remote.PairingRequest
 	pairing         *remote.PairingSession
 	catalogNodeID   string
@@ -72,6 +73,7 @@ func (s *viewState) captureNodeStateSnapshotFor(includeReports bool, selNode str
 		recentServices:  recent,
 		activeID:        targetNode,
 		tunnels:         s.service.Tunnels(),
+		gateway:         s.service.GatewayStatus(),
 		pairingRequests: s.service.PendingPairingRequests(),
 	}
 	if session, ok := s.service.ActiveNodePairing(); ok {
@@ -149,6 +151,7 @@ func (s *viewState) applyNodeSnapshotFields(snap nodeStateSnapshot) {
 	s.nodes.snapshots = snap.snapshots
 	s.nodes.recentServices = snap.recentServices
 	s.nodes.tunnels = snap.tunnels
+	s.gatewayStatus = snap.gateway
 	s.nodes.pairingRequests = snap.pairingRequests
 	s.nodes.pairing = snap.pairing
 	guardActive, guardGen := s.runtimeRead.guard.CurrentSelection()

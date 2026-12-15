@@ -83,6 +83,7 @@ type runningServiceCardInfo struct {
 	engineTitle string
 	ctxStr      string
 	innerR      float32
+	isCurrent   bool
 }
 
 func (s *viewState) runningServiceContextLabel(rt core.NodeRuntimeSlice, state core.EngineState, multi bool) string {
@@ -130,6 +131,9 @@ func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningSer
 				transitioning := info.state.State == "starting" || info.state.State == "stopping"
 				inlineBadge(c, stateLabelFor(contextLocale(c), info.state.State), engineStateKind(info.state.State), badgeOptions{Size: sizeSM, Style: badgeDot, Live: transitioning}).
 					MinWidth(serviceStateBadgeMinWidth(c))
+				if info.isCurrent {
+					smBadge(c, tr(c, "services.magpie.badge.current"), stateInfo, badgeSoft)
+				}
 				if info.state.LANAccess {
 					smBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeSoft)
 				}
@@ -191,6 +195,8 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 	rt := s.activeRuntimeSlice()
 	outerR, innerR := t.Radius.Surface, concentricRadius(t.Radius.Surface, t.Card.Padding)
 	svcKey := serviceKey(state)
+	gwStatus := s.gatewayStatusSnapshot()
+	targetKey := s.serviceGatewayTargetKey(rt, state)
 	info := runningServiceCardInfo{
 		state:       state,
 		svcKey:      svcKey,
@@ -200,6 +206,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 		engineTitle: serviceEngineTitle(state),
 		ctxStr:      s.runningServiceContextLabel(rt, state, multi),
 		innerR:      innerR,
+		isCurrent:   targetKey != "" && isCurrentGatewayTarget(gwStatus, targetKey),
 	}
 
 	cardBox := applyMaterial(c, ui.Column(c.Key("managed-service-card-"+svcKey)).FillWidth().Padding(14, t.Card.PaddingX).Gap(t.Density.Stack), materialCard).Radius(outerR)

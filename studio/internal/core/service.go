@@ -45,6 +45,7 @@ type Service struct {
 	serviceLifecycle // Lifecycle context, closing flag, shutdown/queue coordination.
 	settingsState    // User settings, settingsMu, and settings file path.
 	engineRuntime    // Local primary engine, managed services, orphans, and process hooks.
+	gatewayRuntime   // Built-in loopback OpenAI gateway and current route preference.
 	engineCheckState // Engine eligibility verification cache and concurrency gate.
 	envSetupState    // Environment provisioning orchestration.
 	sweepRuntime     // Active Config Sweep coordination and sweep store I/O lock.

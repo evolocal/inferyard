@@ -1,8 +1,11 @@
 package pages
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -27,6 +30,125 @@ func isAllowedMagpieExternalURL(rawURL string) bool {
 		return false
 	}
 	return u.Scheme == "magpie" || (u.Scheme == "https" && u.Host != "")
+}
+
+func (s *viewState) gatewayStatusSnapshot() core.GatewayStatus {
+	if s.gatewayStatusFn != nil {
+		return s.gatewayStatusFn()
+	}
+	if s.gatewayStatus.BaseURL != "" || s.gatewayStatus.Error != "" || len(s.gatewayStatus.Routes) > 0 || s.gatewayStatus.CurrentTarget != nil {
+		return s.gatewayStatus
+	}
+	if s.service != nil {
+		return s.service.GatewayStatus()
+	}
+	return core.GatewayStatus{
+		Port:         core.LocalGatewayDefaultPort,
+		BaseURL:      fmt.Sprintf("http://127.0.0.1:%d/v1", core.LocalGatewayDefaultPort),
+		CurrentModel: core.LocalGatewayCurrentModel,
+	}
+}
+
+func (s *viewState) serviceGatewayTargetKey(rt core.NodeRuntimeSlice, state core.EngineState) string {
+	if state.State != "running" {
+		return ""
+	}
+	if !rt.IsRemote {
+		port := state.Port
+		if port <= 0 {
+			if raw, ok := serviceLocalURL(state); ok {
+				if u, err := url.Parse(raw); err == nil {
+					if p, err := strconv.Atoi(u.Port()); err == nil && p > 0 {
+						port = p
+					}
+				}
+			}
+		}
+		return core.GatewayTargetKeyLocal(state.ServiceID, port)
+	}
+	if tunnel := s.tunnelForService(rt.NodeID, state.ServiceID); tunnel != nil {
+		return core.GatewayTargetKeyTunnel(rt.NodeID, state.ServiceID)
+	}
+	return ""
+}
+
+func isCurrentGatewayTarget(status core.GatewayStatus, targetKey string) bool {
+	return targetKey != "" && status.CurrentTarget != nil && status.CurrentTarget.TargetKey == targetKey
+}
+
+func gatewayHasRoute(status core.GatewayStatus, targetKey string) bool {
+	if targetKey == "" {
+		return false
+	}
+	for _, route := range status.Routes {
+		if route.TargetKey == targetKey {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *viewState) setCurrentGatewayTarget(targetKey string) {
+	trimmed := strings.TrimSpace(targetKey)
+	if trimmed == "" {
+		return
+	}
+	if s.setCurrentGatewayFn != nil {
+		if s.setCurrentGatewayFn(trimmed) {
+			s.enqueueStatusToast(l10n.TR("services.magpie.toast.current_updated"))
+		}
+		return
+	}
+	if s.service == nil {
+		return
+	}
+	if s.service.SetCurrentGatewayTarget(trimmed) {
+		s.gatewayStatus = s.service.GatewayStatus()
+		s.enqueueStatusToast(l10n.TR("services.magpie.toast.current_updated"))
+	}
+}
+
+func (s *viewState) effectiveMagpieGatewayURL(st core.MagpieStatus) string {
+	if strings.TrimSpace(st.GatewayError) != "" {
+		return ""
+	}
+	gw := s.gatewayStatusSnapshot()
+	if strings.TrimSpace(gw.Error) != "" {
+		return ""
+	}
+	return cmp.Or(
+		strings.TrimSpace(st.GatewayBaseURL),
+		strings.TrimSpace(gw.BaseURL),
+		fmt.Sprintf("http://127.0.0.1:%d/v1", core.LocalGatewayDefaultPort),
+	)
+}
+
+func (s *viewState) effectiveMagpieImportLink(st core.MagpieStatus) string {
+	if strings.TrimSpace(st.GatewayError) != "" {
+		return ""
+	}
+	if link := strings.TrimSpace(st.ImportDeepLink); link != "" {
+		return link
+	}
+	gwURL := s.effectiveMagpieGatewayURL(st)
+	if gwURL == "" {
+		return ""
+	}
+	return core.MagpieImportDeepLink(gwURL)
+}
+
+func (s *viewState) effectiveMagpieCLICommand(st core.MagpieStatus) string {
+	if strings.TrimSpace(st.GatewayError) != "" {
+		return ""
+	}
+	if cmd := strings.TrimSpace(st.CLICommand); cmd != "" {
+		return cmd
+	}
+	gwURL := s.effectiveMagpieGatewayURL(st)
+	if gwURL == "" {
+		return ""
+	}
+	return core.MagpieCLICommand(gwURL)
 }
 
 func (s *viewState) detectMagpieFunc() func(context.Context) core.MagpieStatus {
@@ -104,8 +226,20 @@ func (s *viewState) openMagpieExternalURL(c *ui.Context, rawURL string, onDone f
 	c.OpenURLThen(rawURL, onDone)
 }
 
-func (s *viewState) copyMagpieInstallCommand(c *ui.Context) {
-	s.copyToClipboardKeys(c, core.MagpieInstallCommand, "services.magpie.toast.cmd_copied", "services.usage.toast.copy_failed")
+func (s *viewState) copyMagpieGatewayURL(c *ui.Context) {
+	gwURL := s.effectiveMagpieGatewayURL(s.magpie.lastStatus)
+	if gwURL == "" {
+		return
+	}
+	s.copyToClipboardKeys(c, gwURL, "services.magpie.toast.gateway_copied", "services.usage.toast.copy_failed")
+}
+
+func (s *viewState) copyMagpieCLICommand(c *ui.Context) {
+	cmd := s.effectiveMagpieCLICommand(s.magpie.lastStatus)
+	if cmd == "" {
+		return
+	}
+	s.copyToClipboardKeys(c, cmd, "services.magpie.toast.cmd_copied", "services.usage.toast.copy_failed")
 }
 
 func (s *viewState) renderServicesMagpieButton(c *ui.Context) {
@@ -121,15 +255,25 @@ func (s *viewState) renderServicesMagpieButton(c *ui.Context) {
 
 func (s *viewState) usageMagpieSection(c *ui.Context) {
 	t := tokens(c)
+	gw := s.gatewayStatusSnapshot()
+	gwUnavailable := strings.TrimSpace(gw.Error) != "" || strings.TrimSpace(s.magpie.lastStatus.GatewayError) != ""
+	gatewaySummary := tr(c, "services.magpie.status.gateway_unavailable")
+	if !gwUnavailable {
+		gatewaySummary = s.effectiveMagpieGatewayURL(s.magpie.lastStatus) + " · " + core.LocalGatewayCurrentModel
+	}
 	applyMaterial(c, ui.Column(c.Key("service-usage-magpie")).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Stack), materialInset).Children(func() {
 		hRow(c, t.Density.Row, func() {
 			vGrow(c, 2, func() {
 				balancedText(c, tr(c, "services.magpie.drawer.title")).Bold().FontSize(t.Type.Section).MinWidth(0)
-				ui.Text(c, core.MagpieInstallCommand).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).Selectable()
+				caption := ui.Text(c, gatewaySummary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
+				if !gwUnavailable {
+					caption.Font("monospace").Selectable()
+				}
 			}).MinWidth(0)
 			hShrink(c, t.Density.Row, func() {
 				outlineIconButton(c.Key("usage-magpie-copy-cmd"), remixicon.Copy, tr(c, "services.magpie.copy_cmd")).
-					OnClick(func() { s.copyMagpieInstallCommand(c) })
+					Disabled(gwUnavailable).
+					OnClick(func() { s.copyMagpieCLICommand(c) })
 				actionLabel := tr(c, "services.magpie.drawer.action")
 				if s.magpie.detecting && !s.magpie.dialogOpen {
 					secondaryActionButton(c.Key("usage-magpie-connect"), actionLabel, true).
@@ -156,16 +300,28 @@ func (s *viewState) magpieConnectDialog(c *ui.Context) {
 	})
 }
 
+func magpieProviderReady(st core.MagpieStatus) bool {
+	return strings.TrimSpace(st.GatewayError) == "" &&
+		st.ProviderConfigured &&
+		st.ProviderEnabled &&
+		st.ProviderURLMatches &&
+		st.ProviderCurrentExposed
+}
+
 func magpieStatusBadgeInfo(c *ui.Context, st core.MagpieStatus) (string, stateKind) {
 	switch {
+	case strings.TrimSpace(st.GatewayError) != "":
+		return tr(c, "services.magpie.status.gateway_unavailable"), stateWarning
 	case !st.Installed && !st.Running:
 		return tr(c, "services.magpie.status.not_found"), stateWarning
-	case st.PluginInstalled && st.PluginEnabled:
+	case magpieProviderReady(st):
 		return tr(c, "services.magpie.status.ready"), stateSuccess
-	case st.PluginInstalled:
-		return tr(c, "services.magpie.status.plugin_disabled"), stateWarning
+	case st.ProviderConfigured && !st.ProviderEnabled:
+		return tr(c, "services.magpie.status.provider_disabled"), stateWarning
+	case st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
+		return tr(c, "services.magpie.status.needs_update"), stateWarning
 	default:
-		return tr(c, "services.magpie.status.needs_plugin"), stateInfo
+		return tr(c, "services.magpie.status.needs_connect"), stateInfo
 	}
 }
 
@@ -209,8 +365,9 @@ func (s *viewState) renderMagpieStepRow(c *ui.Context, stepNum string, done bool
 
 func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 	t, st := tokens(c), s.magpie.lastStatus
+	gwErr := strings.TrimSpace(st.GatewayError)
 	hasMagpie := st.Installed || st.Running
-	pluginReady := st.PluginInstalled && st.PluginEnabled
+	providerReady := magpieProviderReady(st)
 
 	step1Text := tr(c, "services.magpie.step1.missing")
 	if hasMagpie {
@@ -221,30 +378,53 @@ func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 		}
 	}
 
-	step2Text := tr(c, "services.magpie.step2.install")
+	step2Text := tr(c, "services.magpie.step2.connect")
 	switch {
-	case pluginReady:
+	case gwErr != "":
+		step2Text = tr(c, "services.magpie.step2.gateway_unavailable")
+	case providerReady:
 		step2Text = tr(c, "services.magpie.step2.ready")
-	case st.PluginInstalled:
+	case st.ProviderConfigured && !st.ProviderEnabled:
 		step2Text = tr(c, "services.magpie.step2.disabled")
+	case st.ProviderConfigured && !st.ProviderURLMatches:
+		step2Text = tr(c, "services.magpie.step2.update")
+	case st.ProviderConfigured && !st.ProviderCurrentExposed:
+		step2Text = tr(c, "services.magpie.step2.missing_current")
 	case !hasMagpie:
 		step2Text = tr(c, "services.magpie.step2.after_download")
 	}
 
 	vStack(c.Key("magpie-guide-steps"), t.Density.Row, func() {
 		s.renderMagpieStepRow(c, "1", hasMagpie, step1Text)
-		s.renderMagpieStepRow(c, "2", pluginReady, step2Text)
-		s.renderMagpieStepRow(c, "3", false, tr(c, "services.magpie.step3.enable"))
+		s.renderMagpieStepRow(c, "2", providerReady, step2Text)
+		s.renderMagpieStepRow(c, "3", false, tr(c, "services.magpie.step3.use_current"))
 	})
 
-	sunkenColumn(c.Key("magpie-dialog-cli-box"), t.Density.Row, t.Density.Stack, t.Density.Hairline, func() {
+	if gwErr != "" {
+		compactNotice(c, stateWarning, trf(c, "services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
+		return
+	}
+
+	gatewayURL := s.effectiveMagpieGatewayURL(st)
+	gatewaySummary := gatewayURL + " · " + core.LocalGatewayCurrentModel
+	cliCmd := s.effectiveMagpieCLICommand(st)
+	sunkenColumn(c.Key("magpie-dialog-cli-box"), t.Density.Row, t.Density.Stack, t.Density.Row, func() {
+		hRow(c, t.Density.Row, func() {
+			vGrow(c, 2, func() {
+				ui.Text(c, tr(c, "services.magpie.gateway_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				ui.Text(c, gatewaySummary).Font("monospace").FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
+			}).MinWidth(0)
+			outlineIconButton(c.Key("magpie-dialog-copy-gateway"), remixicon.Copy, tr(c, "services.magpie.action.copy_gateway")).
+				OnClick(func() { s.copyMagpieGatewayURL(c) })
+		})
+		cardDivider(c)
 		hRow(c, t.Density.Row, func() {
 			vGrow(c, 2, func() {
 				ui.Text(c, tr(c, "services.magpie.cli_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				ui.Text(c, core.MagpieInstallCommand).Font("monospace").FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
+				ui.Text(c, cliCmd).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			}).MinWidth(0)
 			outlineIconButton(c.Key("magpie-dialog-copy-cmd"), remixicon.Copy, tr(c, "services.magpie.action.copy_cmd")).
-				OnClick(func() { s.copyMagpieInstallCommand(c) })
+				OnClick(func() { s.copyMagpieCLICommand(c) })
 		})
 	})
 
@@ -256,15 +436,19 @@ func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
 	st := s.magpie.lastStatus
 	hasMagpie := st.Installed || st.Running
-	pluginReady := st.PluginInstalled && st.PluginEnabled
+	importLink := s.effectiveMagpieImportLink(st)
 
 	button(c.Key("magpie-dialog-close"), tr(c, "common.close")).OnClick(func() {
 		s.magpie.dialogOpen = false
 	})
 
+	if strings.TrimSpace(st.GatewayError) != "" || importLink == "" {
+		return
+	}
+
 	if !hasMagpie {
 		outlineButton(c.Key("magpie-dialog-try-open"), tr(c, "services.magpie.action.try_open")).OnClick(func() {
-			s.openMagpieExternalURL(c, core.MagpiePluginDeepLink, s.handleMagpieDeepLinkResult)
+			s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
 		})
 		trailingIconButton(c.Key("magpie-dialog-download"), components.ButtonPrimary, tr(c, "services.magpie.action.download"), remixicon.ArrowUpRight).OnClick(func() {
 			s.openMagpieExternalURL(c, core.MagpieWebsiteURL, func(err error) {
@@ -278,11 +462,14 @@ func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
 		return
 	}
 
-	primaryLabel := tr(c, "services.magpie.action.install_plugin")
-	if pluginReady || st.PluginInstalled {
-		primaryLabel = tr(c, "services.magpie.action.open_plugin")
+	primaryLabel := tr(c, "services.magpie.action.connect")
+	switch {
+	case st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
+		primaryLabel = tr(c, "services.magpie.action.update")
+	case st.ProviderConfigured:
+		primaryLabel = tr(c, "services.magpie.action.reopen")
 	}
-	leadingIconButton(c.Key("magpie-dialog-open-plugin"), components.ButtonPrimary, magpieBrandIcon, primaryLabel).OnClick(func() {
-		s.openMagpieExternalURL(c, core.MagpiePluginDeepLink, s.handleMagpieDeepLinkResult)
+	leadingIconButton(c.Key("magpie-dialog-open-import"), components.ButtonPrimary, magpieBrandIcon, primaryLabel).OnClick(func() {
+		s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
 	})
 }

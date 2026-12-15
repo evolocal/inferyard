@@ -21,6 +21,7 @@ type serviceStateSnapshot struct {
 	managed []core.EngineState
 	summary core.ServiceMemoryBudget
 	engine  core.EngineState
+	gateway core.GatewayStatus
 }
 
 func (s *viewState) captureServiceStateSnapshot() serviceStateSnapshot {
@@ -33,6 +34,7 @@ func (s *viewState) captureServiceStateSnapshot() serviceStateSnapshot {
 		managed: s.service.ManagedServices(),
 		summary: s.service.CurrentServiceMemorySummary(),
 		engine:  s.service.Engine(),
+		gateway: s.service.GatewayStatus(),
 	}
 }
 
@@ -48,6 +50,7 @@ func (s *viewState) applyServiceStateSnapshot(snap serviceStateSnapshot) {
 	s.pruneStoppedManagedDiscovery(prev, snap.managed)
 	s.memorySummary = snap.summary
 	s.engineState = snap.engine
+	s.gatewayStatus = snap.gateway
 }
 
 func (s *viewState) bumpServiceSnapshotSeq() {

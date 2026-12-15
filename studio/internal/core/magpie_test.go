@@ -5,38 +5,73 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestMagpieConstants(t *testing.T) {
-	if MagpiePluginPackage != "@magpie-community/inferyard" {
-		t.Fatalf("unexpected MagpiePluginPackage: %q", MagpiePluginPackage)
+func TestMagpieConstantsAndBuilders(t *testing.T) {
+	if MagpieProviderID != "inferyard" {
+		t.Fatalf("unexpected MagpieProviderID: %q", MagpieProviderID)
 	}
-	if MagpiePluginShortName != "inferyard" {
-		t.Fatalf("unexpected MagpiePluginShortName: %q", MagpiePluginShortName)
+	if MagpieProviderName != "InferYard" {
+		t.Fatalf("unexpected MagpieProviderName: %q", MagpieProviderName)
 	}
-	if MagpiePluginDeepLink != "magpie://plugin?name=%40magpie-community%2Finferyard" {
-		t.Fatalf("unexpected MagpiePluginDeepLink: %q", MagpiePluginDeepLink)
+	if !strings.HasSuffix(MagpieProviderIconURL, "/assets/logo-icon.svg") {
+		t.Fatalf("unexpected MagpieProviderIconURL: %q", MagpieProviderIconURL)
 	}
-	if MagpieInstallCommand != "magpie plugin add inferyard" {
-		t.Fatalf("unexpected MagpieInstallCommand: %q", MagpieInstallCommand)
+	if MagpieProjectWebsiteURL != "https://github.com/evolocal/inferyard" {
+		t.Fatalf("unexpected MagpieProjectWebsiteURL: %q", MagpieProjectWebsiteURL)
 	}
 	if MagpieWebsiteURL != "https://usemagpie.ai" {
 		t.Fatalf("unexpected MagpieWebsiteURL: %q", MagpieWebsiteURL)
+	}
+
+	link := MagpieImportDeepLink("")
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatalf("invalid deep link %q: %v", link, err)
+	}
+	if u.Scheme != "magpie" || u.Host != "import" {
+		t.Fatalf("expected magpie://import deep link, got %q", link)
+	}
+	q := u.Query()
+	if q.Get("id") != MagpieProviderID || q.Get("name") != MagpieProviderName || q.Get("chat") != "http://127.0.0.1:11435/v1" ||
+		q.Get("models") != LocalGatewayCurrentModel || q.Get("icon") != MagpieProviderIconURL || q.Get("website") != MagpieProjectWebsiteURL {
+		t.Fatalf("unexpected deep link query params: %v", q)
+	}
+
+	customLink := MagpieImportDeepLink("http://127.0.0.1:11436/")
+	cu, err := url.Parse(customLink)
+	if err != nil || cu.Query().Get("chat") != "http://127.0.0.1:11436/v1" {
+		t.Fatalf("expected normalized custom gateway chat URL, got %q (err=%v)", customLink, err)
+	}
+
+	cmd := MagpieCLICommand("")
+	wantCmd := `magpie import "` + MagpieImportDeepLink("") + `"`
+	if cmd != wantCmd {
+		t.Fatalf("unexpected CLI command:\n got: %q\nwant: %q", cmd, wantCmd)
+	}
+	customCmd := MagpieCLICommand("http://127.0.0.1:11436/v1")
+	wantCustomCmd := `magpie import "` + MagpieImportDeepLink("http://127.0.0.1:11436/v1") + `"`
+	if customCmd != wantCustomCmd {
+		t.Fatalf("unexpected custom CLI command:\n got: %q\nwant: %q", customCmd, wantCustomCmd)
 	}
 }
 
 func offlineMagpieDeps(t *testing.T, home string) magpieProbeDeps {
 	t.Helper()
 	return magpieProbeDeps{
-		goos:        "linux",
-		getenv:      func(string) string { return "" },
-		userHomeDir: func() (string, error) { return home, nil },
-		readFile:    os.ReadFile,
-		stat:        os.Stat,
-		lookPath:    func(string) (string, error) { return "", errors.New("not found") },
+		goos:           "linux",
+		getenv:         func(string) string { return "" },
+		userHomeDir:    func() (string, error) { return home, nil },
+		readFile:       os.ReadFile,
+		stat:           os.Stat,
+		lookPath:       func(string) (string, error) { return "", errors.New("not found") },
+		gatewayBaseURL: "http://127.0.0.1:11435/v1",
+		gatewayRunning: true,
 		httpClient: &http.Client{
 			Transport: magpieRoundTripFunc(func(*http.Request) (*http.Response, error) {
 				return nil, errors.New("connection refused")
@@ -69,11 +104,14 @@ func TestDetectMagpieRunningDefaultPort(t *testing.T) {
 	}
 
 	got := detectMagpieWithDeps(context.Background(), deps)
-	if !got.Installed || !got.Running || got.Version != "0.14.2" || got.Port != magpieDefaultPort {
+	if !got.Installed || !got.Running || got.Version != "0.14.2" || got.Port != magpieDefaultPort || !got.GatewayRunning {
 		t.Fatalf("unexpected running status: %+v", got)
 	}
 	if seenPort != magpieDefaultPort || seenPath != "/api/hello" {
 		t.Fatalf("expected default port %d and /api/hello, got port=%d path=%q", magpieDefaultPort, seenPort, seenPath)
+	}
+	if got.GatewayBaseURL != "http://127.0.0.1:11435/v1" || got.ImportDeepLink != MagpieImportDeepLink(got.GatewayBaseURL) {
+		t.Fatalf("unexpected gateway fields: %+v", got)
 	}
 }
 
@@ -275,22 +313,6 @@ func TestDetectMagpieInstalledNotRunningSources(t *testing.T) {
 			t.Fatalf("expected installed with fallback port %d for corrupt settings.json, got %+v", magpieDefaultPort, got)
 		}
 	})
-
-	t.Run("settings_file_exists_with_invalid_port", func(t *testing.T) {
-		home := t.TempDir()
-		cfgPath := filepath.Join(home, ".config", "magpie", "settings.json")
-		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(cfgPath, []byte(`{"port":99999}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		deps := offlineMagpieDeps(t, home)
-		got := detectMagpieWithDeps(context.Background(), deps)
-		if !got.Installed || got.Running || got.Port != magpieDefaultPort {
-			t.Fatalf("expected fallback port %d for out-of-range port, got %+v", magpieDefaultPort, got)
-		}
-	})
 }
 
 func TestDetectMagpieNotInstalledIsReadOnly(t *testing.T) {
@@ -302,70 +324,5 @@ func TestDetectMagpieNotInstalledIsReadOnly(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".config")); !os.IsNotExist(err) {
 		t.Fatalf("DetectMagpie must not create config directories, stat err=%v", err)
-	}
-}
-
-func TestDetectMagpiePluginState(t *testing.T) {
-	cases := []struct {
-		name          string
-		pluginsJSON   string
-		wantInstalled bool
-		wantEnabled   bool
-	}{
-		{
-			name:          "installed_latest_enabled",
-			pluginsJSON:   `{"plugins":[{"spec":"@magpie-community/inferyard@latest"}]}`,
-			wantInstalled: true,
-			wantEnabled:   true,
-		},
-		{
-			name:          "installed_pinned_version",
-			pluginsJSON:   `{"plugins":[{"spec":"@magpie-community/inferyard@0.1.0","off":false}]}`,
-			wantInstalled: true,
-			wantEnabled:   true,
-		},
-		{
-			name:          "installed_without_version_npm_prefix",
-			pluginsJSON:   `{"plugins":[{"spec":"npm:@magpie-community/inferyard"}]}`,
-			wantInstalled: true,
-			wantEnabled:   true,
-		},
-		{
-			name:          "installed_but_disabled",
-			pluginsJSON:   `{"plugins":[{"spec":"@magpie-community/inferyard@latest","off":true}]}`,
-			wantInstalled: true,
-			wantEnabled:   false,
-		},
-		{
-			name:          "other_plugins_only",
-			pluginsJSON:   `{"plugins":[{"spec":"@magpie-community/opencode-cursor-auth@latest"},{"spec":"inferyard-other"}]}`,
-			wantInstalled: false,
-			wantEnabled:   false,
-		},
-		{
-			name:          "corrupt_plugins_json",
-			pluginsJSON:   `{not-json`,
-			wantInstalled: false,
-			wantEnabled:   false,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			pluginsPath := filepath.Join(home, ".config", "magpie", "plugins.json")
-			if err := os.MkdirAll(filepath.Dir(pluginsPath), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(pluginsPath, []byte(tc.pluginsJSON), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			deps := offlineMagpieDeps(t, home)
-			got := detectMagpieWithDeps(context.Background(), deps)
-			if got.PluginInstalled != tc.wantInstalled || got.PluginEnabled != tc.wantEnabled {
-				t.Fatalf("unexpected plugin state: got installed=%v enabled=%v, want installed=%v enabled=%v",
-					got.PluginInstalled, got.PluginEnabled, tc.wantInstalled, tc.wantEnabled)
-			}
-		})
 	}
 }

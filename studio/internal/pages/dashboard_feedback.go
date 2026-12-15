@@ -316,6 +316,7 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"chat.updated":              refreshNone,
 	"settings.updated":          refreshCore,
 	"services.state":            refreshCore,
+	"gateway.state":             refreshCore,
 	"engine.state":              refreshCore,
 	"service.exited":            refreshCore,
 	"service.exit_notice_cleared": refreshCore,
