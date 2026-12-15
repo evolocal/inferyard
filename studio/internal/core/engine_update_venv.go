@@ -9,6 +9,7 @@ import (
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,14 +70,22 @@ func (s *Service) finalizeVenvEngineUpgrade(entry registryEntry, info EngineUpda
 func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, entry registryEntry, info EngineUpdateInfo, venvPython, pkg string) {
 	defer s.postSetupWG.Done()
 	defer d.cancel()
-	out, execErr := s.executeVenvUpgrade(ctx, venvPython, venvUpgradeTargetSpecs(info, pkg)...)
+	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
+	cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, venvUpgradeTargetSpecs(info, pkg))
+	if ctx.Err() == nil {
+		s.setManagedEngineStage(d, "installing_packages", 2)
+	}
+	installCtx := withInstallLineSink(ctx, s.managedInstallerSink(d))
+	out, execErr := s.runVenvUpgradeCommand(installCtx, hasMockExec, cmdName, args)
 	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled
 	failed := !cancelled && (execErr != nil || out.ExitCode != 0)
 	if !cancelled && !failed {
+		s.setManagedEngineStage(d, "verifying_installation", 3)
 		s.finalizeVenvEngineUpgrade(entry, info)
 	}
 
 	s.mu.Lock()
+	prev := d.Task
 	d.Task.FinishedAt = ptr(now())
 	d.Task.Stage = ""
 	switch {
@@ -87,6 +96,8 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 		d.Task.Error = venvUpgradeError(out, execErr)
 	default:
 		d.Task.State = "done"
+		d.Task.Percent = ptr(100.0)
+		advanceDownloadProgress(&d.Task, prev)
 	}
 	doneOK, taskSnap := d.Task.State == "done", clone(d.Task)
 	s.mu.Unlock()
@@ -129,9 +140,7 @@ func (s *Service) resolveVenvUpgradeCommand(ctx context.Context, venvPython stri
 	return venvPython, append([]string{"-m", "pip", "install", "--upgrade"}, targetSpecs...)
 }
 
-func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, targetSpecs ...string) (CommandOutput, error) {
-	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
-	cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, targetSpecs)
+func (s *Service) runVenvUpgradeCommand(ctx context.Context, hasMockExec bool, cmdName string, args []string) (CommandOutput, error) {
 	if !s.beginExec() {
 		return CommandOutput{ExitCode: inferyard.ExitCancelled}, context.Canceled
 	}
@@ -141,10 +150,23 @@ func (s *Service) executeVenvUpgrade(ctx context.Context, venvPython string, tar
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
 	proctree.ConfigureSubprocessGroup(cmd)
-	cmd.Env = sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(s.downloadProxy()))
+	cmd.Env = append(
+		sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(s.downloadProxy())),
+		"PYTHONUNBUFFERED=1",
+	)
 	var stdout, stderr strings.Builder
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	var err error
+	if sink := installLineSinkFromContext(ctx); sink != nil {
+		splits := provisioning.NewLineSplitWriters(2, sink)
+		cmd.Stdout = io.MultiWriter(&stdout, splits[0])
+		cmd.Stderr = io.MultiWriter(&stderr, splits[1])
+		err = cmd.Run()
+		splits[0].Flush()
+		splits[1].Flush()
+	} else {
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err = cmd.Run()
+	}
 	exitCode := 0
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {

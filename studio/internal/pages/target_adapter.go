@@ -94,7 +94,7 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 			TaskID: dl.TaskId, Kind: dl.Kind, Title: cmp.Or(dl.DisplayName, dl.OutName),
 			Source: dl.ModelSource, SourceURL: dl.SourceUrl, State: dl.State,
 			DownloadedBytes: dl.DownloadedBytes, TotalBytes: total, BytesPerSecond: speed,
-			Percent: dl.Percent, StartedAt: dl.StartedAt, FinishedAt: dl.FinishedAt,
+			Percent: cmp.Or(dl.OverallPercent, dl.Percent), StartedAt: dl.StartedAt, FinishedAt: dl.FinishedAt,
 		})
 	}
 	return out

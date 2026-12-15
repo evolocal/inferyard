@@ -315,12 +315,13 @@ func (s *Service) startVenvEngineUpgradeWithDisplayName(engineName string, entry
 	ctx, cancel := context.WithCancel(s.ctx)
 	d := &downloadEntry{
 		Task: DownloadTask{
-			Kind: "engine_update", DisplayName: displayName, TaskId: uuid(), State: "downloading", Stage: "upgrading",
+			Kind: "engine_update", DisplayName: displayName, TaskId: uuid(), State: "downloading", Stage: "preparing_uv",
 			SourceUrl: info.ReleaseURL, OutName: engineName, OutDir: venvRootFromEntry(entry),
-			StartedAt: now(), ProgressReason: ptr("engine_upgrade_in_progress"),
+			Step: ptr(1), StepTotal: ptr(len(VenvEngineUpdateStages)), StartedAt: now(),
 		},
 		cancel: cancel,
 	}
+	advanceDownloadProgress(&d.Task, d.Task)
 	s.downloads = append(s.downloads, d)
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 	s.postSetupWG.Add(1)

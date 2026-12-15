@@ -11,6 +11,7 @@ var (
 	strataPhaseWeights          = []float64{5, 45, 40, 10}  // preflight, terminal download, engine component, verify
 	polystrataModelPhaseWeights = []float64{5, 85, 10}      // preflight, model download, verify
 	managedEnginePhaseWeights   = []float64{10, 10, 70, 10} // uv, venv, pip install, register
+	venvEngineUpdateWeights     = []float64{5, 80, 15}      // uv, pip upgrade, verify
 )
 
 // overallProgressCap keeps non-terminal tasks below 100 so only done reports completion.
@@ -28,6 +29,8 @@ func downloadPhaseWeights(task DownloadTask) []float64 {
 		if _, managed := managedEngineRequestFromTask(task); managed {
 			return managedEnginePhaseWeights
 		}
+	case "engine_update":
+		return venvEngineUpdateWeights
 	}
 	return nil
 }
@@ -42,7 +45,13 @@ func downloadPhaseIndex(task DownloadTask, n int) int {
 	case "downloading_runtime", "extracting", "creating_venv":
 		idx = 1
 	case "setup_engine", "installing_packages":
-		idx = 2
+		if task.Kind == "engine_update" {
+			idx = 1
+		} else {
+			idx = 2
+		}
+	case "upgrading":
+		idx = 1
 	case "downloading_model":
 		if task.Kind == "polystrata_model" {
 			idx = 1
@@ -147,6 +156,9 @@ func advanceStageClock(task *DownloadTask, prev DownloadTask) {
 
 // ManagedEngineInstallStages are the managed venv install stages in UI phase order (Step = index+1).
 var ManagedEngineInstallStages = []string{"preparing_uv", "creating_venv", "installing_packages", "registering_engine"}
+
+// VenvEngineUpdateStages are the in-place venv upgrade stages in UI phase order (Step = index+1).
+var VenvEngineUpdateStages = []string{"preparing_uv", "installing_packages", "verifying_installation"}
 
 // IsManagedEngineInstallTask reports whether task is a managed venv engine install (kind=engine with a
 // family:release:build identity) rather than a plain engine archive download.

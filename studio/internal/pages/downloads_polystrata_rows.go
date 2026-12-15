@@ -16,6 +16,9 @@ func polystrataActionSlotWidth(c *ui.Context, taskKind string) float32 {
 	t := tokens(c)
 	dismissW := squareIconButtonSize(c)
 	cancelW := measuredMDButtonWidth(c, tr(c, "downloads.polystrata.cancel_install"))
+	if taskKind == "engine_update" {
+		return max(cancelW, dismissW)
+	}
 	retryW := max(
 		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.resume_install")),
 		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.retry_install")),
@@ -70,7 +73,7 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 		collapseReveal(c, "polystrata-log-"+task.TaskId, hasLog, 0, func() {
 			s.polystrataInstallLogSection(c, task.TaskId, logPath, running)
 		})
-		if task.Kind != core.ManagedStrataInstallMode {
+		if task.Kind != core.ManagedStrataInstallMode && task.Kind != "engine_update" {
 			s.polystrataRuntimeProxyGuidance(c, task)
 		}
 	})
@@ -189,22 +192,24 @@ func (s *viewState) polystrataDownloadActions(c *ui.Context, task core.DownloadT
 	}
 	switch task.State {
 	case "done":
-		// Benchmark preselection resolves PolyStrata/Strata installs; managed engines only dismiss.
-		if task.Kind != "engine" {
+		// Benchmark preselection resolves PolyStrata/Strata installs; managed engines and updates only dismiss.
+		if task.Kind != "engine" && task.Kind != "engine_update" {
 			button(c, tr(c, "downloads.polystrata.go_benchmark")).Disabled(s.busy).OnClick(func() {
 				s.startBenchmarkFromPolystrataTask(task)
 			})
 		}
 	case "failed", "cancelled":
-		cancelled := task.State == "cancelled"
-		retryLabel := tr(c, pick(cancelled, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install"))
-		retryDoneKey := pick(cancelled, "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
-		button(c, retryLabel).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
-			s.workDownload(func() (string, *core.ApiError) {
-				_, e := s.service.RetryDownload(task.TaskId)
-				return l10n.TR(retryDoneKey), e
+		if task.Kind != "engine_update" {
+			cancelled := task.State == "cancelled"
+			retryLabel := tr(c, pick(cancelled, "downloads.polystrata.resume_install", "downloads.polystrata.retry_install"))
+			retryDoneKey := pick(cancelled, "downloads.polystrata.toast.resumed", "downloads.polystrata.toast.retried")
+			button(c, retryLabel).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
+				s.workDownload(func() (string, *core.ApiError) {
+					_, e := s.service.RetryDownload(task.TaskId)
+					return l10n.TR(retryDoneKey), e
+				})
 			})
-		})
+		}
 	default:
 		return
 	}
