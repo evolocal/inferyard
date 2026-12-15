@@ -350,8 +350,8 @@ func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
 
 	firstEntered := make(chan struct{}, 1)
+	firstCanceled := make(chan struct{}, 1)
 	secondDone := make(chan string, 1)
-	var firstCanceled bool
 	var mu sync.Mutex
 	var calls int
 	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
@@ -362,9 +362,7 @@ func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 		if callNum == 1 {
 			firstEntered <- struct{}{}
 			<-ctx.Done()
-			mu.Lock()
-			firstCanceled = true
-			mu.Unlock()
+			firstCanceled <- struct{}{}
 			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, Cause: "cancelled"}
 		}
 		secondDone <- opts.ProxyOrigin
@@ -382,6 +380,11 @@ func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 	s.applySettings(updated)
 
 	select {
+	case <-firstCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stale probe cancellation")
+	}
+	select {
 	case gotProxy := <-secondDone:
 		if gotProxy != "http://127.0.0.1:7890" {
 			t.Fatalf("expected reprobe with new proxy, got %q", gotProxy)
@@ -391,12 +394,9 @@ func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 	}
 	drain(t, 1)
 
-	mu.Lock()
-	wasCanceled := firstCanceled
-	mu.Unlock()
 	snap := s.hfMirrorProbe.snapshot()
-	if !wasCanceled || !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
-		t.Fatalf("expected stale probe canceled and new proxy probe applied: canceled=%v snap=%+v", wasCanceled, snap)
+	if !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+		t.Fatalf("expected new proxy probe applied: snap=%+v", snap)
 	}
 }
 
