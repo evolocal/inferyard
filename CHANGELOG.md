@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.58
+
+- feat(studio): add local OpenAI gateway and keyless Magpie import (#578)
+- fix(studio): guard stale benchmark candidate start and preserve incomplete run diagnostics (#577)
+- fix(studio): sync persisted minimize-to-tray setting on startup (#576)
+
 ## 0.0.57
 
 - feat(studio): add one-click Connect to Magpie integration (#572)
