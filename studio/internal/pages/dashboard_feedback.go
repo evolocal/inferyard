@@ -190,11 +190,12 @@ func (s *viewState) supersededTask(task core.RunTask) bool {
 }
 
 type dashboardSnapshot struct {
-	candidate string
-	stale     bool
-	unknown   bool
-	startup   core.Startup
-	failure   *core.ApiError
+	candidate        string
+	candidateInvalid bool
+	stale            bool
+	unknown          bool
+	startup          core.Startup
+	failure          *core.ApiError
 }
 
 func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) dashboardSnapshot {
@@ -214,6 +215,9 @@ func (s *viewState) readDashboard(p *inferyard.WorkspaceProgress) dashboardSnaps
 			break
 		}
 		result.startup, result.failure = s.service.StartupCached(result.candidate)
+		if result.failure != nil {
+			result.candidateInvalid = true
+		}
 		if b.BoundPath != nil && result.failure == nil {
 			alive, e := s.service.BindingAlive(*b.BoundPath)
 			result.stale, result.unknown, result.failure = !alive && e == nil, e != nil, e
@@ -270,6 +274,7 @@ func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
 		}
 	}
 	s.startup, s.bindingStale = v.startup, v.stale
+	s.candidateInvalid = v.candidateInvalid
 }
 
 type refreshMask uint16

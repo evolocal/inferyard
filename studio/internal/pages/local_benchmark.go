@@ -107,7 +107,7 @@ func inspectLocalCandidateTasks(tasks []core.RunTask, bindings *benchmarkBinding
 		}
 		e := task.Error
 		if e == nil {
-			e = core.Err("run_incomplete")
+			e = core.IncompleteRunError(task)
 		}
 		if isHigherPriorityFailure(e, stopped, order[bundle], stoppedOrder) {
 			stopped, stoppedBundle, stoppedOrder = e, bundle, order[bundle]

@@ -134,6 +134,17 @@ func contextLimitLine(e *core.ApiError) string {
 	return l10n.TRf("err.model_context_unsupported_detail", "requested", strconv.FormatInt(reqCtx, 10), "max", strconv.FormatInt(maxCtx, 10))
 }
 
+func stopReasonBannerLine(e *core.ApiError) string {
+	if e == nil || e.Code != "run_incomplete" {
+		return ""
+	}
+	stop := strings.TrimSpace(stringDetail(e.Details, "stop_reason"))
+	if stop == "" {
+		return ""
+	}
+	return l10n.TR("common.stop_reason") + ": " + stopReasonLabelFor(nil, stop)
+}
+
 func isBoilerplateErrorMessage(code, rawMsg string, details map[string]any) bool {
 	msg := strings.TrimSpace(rawMsg)
 	if msg == "" || msg == code {
@@ -209,6 +220,9 @@ func resolveErrorBannerParts(e *core.ApiError) (headline string, extraLines []st
 	seen := map[string]bool{headline: true}
 	if ctxLine := contextLimitLine(e); ctxLine != "" && !seen[ctxLine] {
 		seen[ctxLine], extraLines = true, append(extraLines, ctxLine)
+	}
+	if stopLine := stopReasonBannerLine(e); stopLine != "" && !seen[stopLine] {
+		seen[stopLine], extraLines = true, append(extraLines, stopLine)
 	}
 	for _, v := range e.Limitations {
 		if v == e.Code {

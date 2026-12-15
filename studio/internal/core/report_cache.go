@@ -53,13 +53,16 @@ type cachedSpeedResult struct {
 }
 
 type cachedCandidateDesc struct {
-	size, modTime           int64
-	cliKey, installsKey     string
-	enginePath              string
-	engineSize, engineMTime int64
-	modelPath               string
-	modelSize, modelMTime   int64
-	desc                    inferyard.CandidateDescription
+	size, modTime             int64
+	cliKey, installsKey       string
+	enginePath                string
+	engineSize, engineMTime   int64
+	installPath               string
+	installSize, installMTime int64
+	workDir                   string
+	modelPath                 string
+	modelSize, modelMTime     int64
+	desc                      inferyard.CandidateDescription
 }
 
 type fileStatSig struct {

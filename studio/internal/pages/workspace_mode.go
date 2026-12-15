@@ -205,7 +205,7 @@ func (s *viewState) resetWorkspace() {
 	s.sweeps, s.sweepResult, s.deviceChecked = nil, nil, ""
 	s.model, s.registry = "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
-	s.bindingStale, s.cleanArtifactsConfirm = false, false
+	s.candidateInvalid, s.bindingStale, s.cleanArtifactsConfirm = false, false, false
 	s.engineState, s.startup, s.processes = core.EngineState{}, core.Startup{}, nil
 	s.refreshFailure = nil
 	s.runProgress, s.progress, s.resumeSource, s.detail = nil, nil, nil, nil

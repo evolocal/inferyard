@@ -113,6 +113,7 @@ type benchmarksViewState struct {
 	failedBundle                                         string
 	installationPath                                     string
 	initDir, engine, process, bindEndpoint, candidate    string
+	candidateInvalid                                     bool
 	endpoint, pid                                        string
 	model                                                string
 	lastCandidateEngine                                  string

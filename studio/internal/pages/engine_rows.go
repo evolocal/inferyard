@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -311,8 +312,25 @@ func (s *viewState) openEngineCardLog(logPath string) {
 	s.openEngineLogFile(logPath)
 }
 
+func sameCandidatePath(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	return filepath.Clean(core.CandidateFile(a)) == filepath.Clean(core.CandidateFile(b))
+}
+
 func (s *viewState) managedEngineCandidate() string {
-	return cmp.Or(s.task.start.candidate, s.candidate)
+	if s.task.start.candidate != "" {
+		if s.candidateInvalid && sameCandidatePath(s.task.start.candidate, s.candidate) {
+			return ""
+		}
+		return s.task.start.candidate
+	}
+	if s.candidateInvalid {
+		return ""
+	}
+	return s.candidate
 }
 
 func (s *viewState) canStartManagedEngine() bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -197,5 +198,61 @@ func TestExtConnCheckDialogAndLocalBenchmarkForwardInitialEvidence(t *testing.T)
 	s2.model, s2.engine = "Qwen", "llama.cpp"
 	if s2.pendingExclusivityMatchesService(nil) || s2.pendingExclusivityMatchesService(&otherSvc) {
 		t.Fatal("discovered service exclusivity must not carry over to a new instance or a different service")
+	}
+}
+
+func TestIncompleteCandidateRunPreservesStopReasonAndDiagnostics(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	root := t.TempDir()
+	candPath := filepath.Join(root, "candidates", "zh-core-1", "candidate.toml")
+	f := &taskBackendFixture{
+		p: &inferyard.WorkspaceProgress{Workspace: root, NextAction: "prepare_candidate"},
+		tasks: []core.RunTask{{
+			TaskId: "inc-task",
+			State:  "done",
+			Bundle: ptr("zh-core"),
+			Exit: &core.RunExit{
+				ExitCode:     3,
+				CliStatus:    ptr("stopped"),
+				Completeness: ptr("incomplete"),
+				StopReason:   ptr("service_stop_unconfirmed"),
+				Limitations:  []string{"service_stop_unconfirmed"},
+			},
+		}},
+	}
+	res := startChainResult{
+		workspace:       root,
+		candidate:       candPath,
+		localCandidates: []core.CandidateRun{{CandidatePath: candPath, Bundle: "zh-core", Family: "llama-cpp"}},
+	}
+	e := runBenchmarkFlow(context.Background(), benchmarkFlowRequest{
+		backend:  f,
+		result:   res,
+		names:    []string{"zh-core"},
+		bindings: &benchmarkBindings{},
+		announce: func(string) {},
+		queued:   func([]string) {},
+		report:   func([]string, string) { t.Fatal("incomplete run must not generate report") },
+	})
+	if e == nil || e.Code != "run_incomplete" {
+		t.Fatalf("expected run_incomplete error, got %+v", e)
+	}
+	if !slices.Equal(e.Limitations, []string{"service_stop_unconfirmed"}) || e.Details["stop_reason"] != "service_stop_unconfirmed" {
+		t.Fatalf("expected stop_reason and limitations preserved on run_incomplete, got %+v", e)
+	}
+
+	_, extraLines, _, _ := resolveErrorBannerParts(e)
+	wantStopLine := l10n.TR("common.stop_reason") + ": " + l10n.TR("reports.stop_reason.service_stop_unconfirmed")
+	if !slices.Contains(extraLines, wantStopLine) {
+		t.Fatalf("expected error banner extraLines to contain %q, got %v", wantStopLine, extraLines)
+	}
+
+	s := readyState("benchmarks")
+	diag := s.buildStudioFeedbackDiagnostics("", e, "")
+	if diag == nil || diag.ErrorCode != "run_incomplete" ||
+		!slices.Equal(diag.Limitations, []string{"service_stop_unconfirmed"}) ||
+		diag.ErrorDetails["stop_reason"] != "service_stop_unconfirmed" {
+		t.Fatalf("expected feedback diagnostics to preserve stop_reason and limitations, got %+v", diag)
 	}
 }

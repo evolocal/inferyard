@@ -153,6 +153,24 @@ func statMatches(path string, wantSize, wantModTime int64) bool {
 	return ok && sz == wantSize && mt == wantModTime
 }
 
+func dirExists(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return true
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
+func candidateEngineExecPath(desc inferyard.CandidateDescription) string {
+	if desc.Assets.Engine != nil && strings.TrimSpace(desc.Assets.Engine.Path) != "" {
+		return desc.Assets.Engine.Path
+	}
+	if desc.Launch.Kind == "direct_process" && len(desc.Launch.Argv) > 0 {
+		return strings.TrimSpace(desc.Launch.Argv[0])
+	}
+	return ""
+}
+
 func candidateDescribeCacheKey() string {
 	return "go|" + strings.TrimSpace(os.Getenv("INFERYARD_NODE_STATE_DIR"))
 }
@@ -240,7 +258,10 @@ func (s *Service) lookupCachedCandidate(path string, u UserSettings) (inferyard.
 	if !ok || entry.size != st.Size() || entry.modTime != st.ModTime().UnixNano() || entry.cliKey != cliKey || entry.installsKey != instKey {
 		return inferyard.CandidateDescription{}, false
 	}
-	if !statMatches(entry.enginePath, entry.engineSize, entry.engineMTime) || !statMatches(entry.modelPath, entry.modelSize, entry.modelMTime) {
+	if !statMatches(entry.enginePath, entry.engineSize, entry.engineMTime) ||
+		!statMatches(entry.installPath, entry.installSize, entry.installMTime) ||
+		!dirExists(entry.workDir) ||
+		!statMatches(entry.modelPath, entry.modelSize, entry.modelMTime) {
 		return inferyard.CandidateDescription{}, false
 	}
 	return cloneCandidateDescription(entry.desc), true
@@ -302,20 +323,25 @@ func (s *Service) cacheCandidateDescription(path string, _ InferyardProbe, u Use
 	if statErr != nil {
 		return
 	}
-	engPath := ""
-	if result.Assets.Engine != nil {
-		engPath = result.Assets.Engine.Path
+	engPath := candidateEngineExecPath(result)
+	instPath := ""
+	if result.Assets.Installation != nil {
+		instPath = strings.TrimSpace(result.Assets.Installation.Path)
 	}
+	workDir := strings.TrimSpace(str(result.Launch.WorkingDirectory))
 	modPath := result.Assets.Model.Path
 	engSz, engMT, engOK := statPair(engPath)
+	instSz, instMT, instOK := statPair(instPath)
 	modSz, modMT, modOK := statPair(modPath)
-	if !engOK || !modOK {
+	if !engOK || !instOK || !modOK || !dirExists(workDir) {
 		return
 	}
 	stored := cachedCandidateDesc{
 		size: st.Size(), modTime: st.ModTime().UnixNano(),
 		cliKey: candidateDescribeCacheKey(), installsKey: installationsFingerprint(u.EngineInstallations),
 		enginePath: engPath, engineSize: engSz, engineMTime: engMT,
+		installPath: instPath, installSize: instSz, installMTime: instMT,
+		workDir: workDir,
 		modelPath: modPath, modelSize: modSz, modelMTime: modMT, desc: cloneCandidateDescription(result),
 	}
 	s.caches.mu.Lock()

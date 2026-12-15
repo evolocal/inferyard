@@ -314,7 +314,7 @@ func (s *viewState) clearCleanedWorkspaceState() {
 	s.failure, s.failurePage, s.refreshFailure = nil, "", nil
 	s.cleanArtifactsSeq.Add(1)
 	s.bumpSettingsEpoch()
-	s.progress, s.candidate, s.bindingStale = nil, "", false
+	s.progress, s.candidate, s.candidateInvalid, s.bindingStale = nil, "", false, false
 	s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
 	s.dropLocalUnifiedReports()
 	s.detail, s.detailError, s.detailID = nil, nil, ""
