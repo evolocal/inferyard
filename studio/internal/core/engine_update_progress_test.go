@@ -76,9 +76,9 @@ func TestVenvEngineUpdateStreamsUVProgressAndPhases(t *testing.T) {
 set -e
 printf 'Resolved 4 packages in 10ms\n' >&2
 printf 'Downloaded mlx-lm\n' >&2
-printf 'Prepared 2 packages in 20ms\n' >&2
-printf '+ mlx-lm==0.32.2\n' >&2
-printf 'Installed 2 packages in 5ms\n' >&2
+printf 'Prepared 2 packages in 20ms\n'
+printf '+ mlx-lm==0.32.2\n'
+printf 'Installed 2 packages in 5ms\n'
 cat <<'EOF' > %q
 Name: mlx-lm
 Version: 0.32.2
@@ -142,7 +142,7 @@ EOF
 				t.Fatalf("OverallPercent regressed from %v to %v", lastOverall, *snap.OverallPercent)
 			}
 			lastOverall = *snap.OverallPercent
-			if snap.Stage == "installing_packages" && *snap.OverallPercent > 5 && *snap.OverallPercent <= 85 {
+			if snap.Stage == "installing_packages" && *snap.OverallPercent > 5 && *snap.OverallPercent < 85 {
 				sawMidProgress = true
 			}
 		}
@@ -150,13 +150,11 @@ EOF
 			sawLiveDetail = true
 		}
 	}
-	for _, wantStage := range VenvEngineUpdateStages {
-		if !slices.Contains(stages, wantStage) {
-			t.Fatalf("expected stage %q in emitted sequence %v", wantStage, stages)
-		}
+	if !slices.Equal(stages, VenvEngineUpdateStages) {
+		t.Fatalf("emitted stages = %v, want exact order %v", stages, VenvEngineUpdateStages)
 	}
 	if !sawMidProgress {
-		t.Fatalf("expected intermediate installing_packages progress events, stages=%v", stages)
+		t.Fatalf("expected strictly intermediate installing_packages progress (5 < overall < 85), stages=%v", stages)
 	}
 	if !sawLiveDetail {
 		t.Fatal("expected live uv output detail on engine_update progress events")
