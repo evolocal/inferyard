@@ -51,6 +51,9 @@ var (
 		"structured",
 		"performance",
 		"svg",
+		"os_windows",
+		"os_linux",
+		"os_macos",
 	}
 
 	staticComponents = []staticComponent{

@@ -258,6 +258,9 @@ func (r *TrialRequests) One(
 	if err != nil {
 		return nil, err
 	}
+	if caseDoc != nil && scoring.IsOSOpsCategory(asString(caseDoc["category"])) {
+		return r.runOSOpsEpisode(ctx, phase, caseDoc, index, stream, admissionDeadlineNS)
+	}
 	admit, err := r.checkPreconditions(ctx, phase, admissionDeadlineNS)
 	if err != nil || !admit {
 		return nil, err

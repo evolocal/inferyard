@@ -1,6 +1,9 @@
 package evidence
 
-import "errors"
+import (
+	"encoding/json"
+	"errors"
+)
 
 var (
 	observationEndpointPaths = []string{
@@ -287,9 +290,10 @@ func VerifyNative(
 ) (bool, error) {
 	cases := bundleCasesMap(bundle)
 	decoders := map[string]*GenerationDecoder{}
+	osOpsCases := map[string]map[string]any{}
 	usages := map[string]map[string]any{}
 	clientIDs := map[string]string{}
-	seenIDs := map[string]bool{}
+	seenIDs := map[string]string{}
 	var manifestFiles map[string]any
 	if trial.manifest != nil {
 		manifestFiles, _ = asMap(trial.manifest["files"])
@@ -311,6 +315,14 @@ func VerifyNative(
 			}
 			evBody, _ := asMap(data["body"])
 			stream, _ := evBody["stream"].(bool)
+			cid, _ := data["case_id"].(string)
+			if caseDoc := cases[cid]; isOSOpsCaseDoc(caseDoc) {
+				if err := verifyOSOpsNativeRequestBody(config, body, prompt, stream); err != nil {
+					return false, err
+				}
+				osOpsCases[reqID] = caseDoc
+				continue
+			}
 			expected, err := RequestBodyForAdapter(config, prompt, stream)
 			if err != nil {
 				return false, err
@@ -325,15 +337,25 @@ func VerifyNative(
 			decoders[reqID] = dec
 		case "native_wire":
 			cid, _ := data["client_request_id"].(string)
+			if _, isOSOps := osOpsCases[reqID]; isOSOps {
+				if owner, seen := seenIDs[cid]; seen && owner != reqID {
+					return false, NewEvidenceError("native_client_id_reused")
+				}
+				seenIDs[cid] = reqID
+				if _, has := clientIDs[reqID]; !has {
+					clientIDs[reqID] = cid
+				}
+				continue
+			}
 			dec, started := decoders[reqID]
 			if !started {
 				return false, NewEvidenceError("native_wire_without_start")
 			}
 			if prev, has := clientIDs[reqID]; !has {
-				if seenIDs[cid] {
+				if _, used := seenIDs[cid]; used {
 					return false, NewEvidenceError("native_client_id_reused")
 				}
-				seenIDs[cid] = true
+				seenIDs[cid] = reqID
 				clientIDs[reqID] = cid
 			} else if prev != cid {
 				return false, NewEvidenceError("native_wire_client_id_changed")
@@ -348,6 +370,12 @@ func VerifyNative(
 			usages[reqID] = data
 		case "request_finished":
 			if data["execution_state"] == "completed" {
+				if caseDoc, isOSOps := osOpsCases[reqID]; isOSOps {
+					if err := verifyOSOpsEpisodeFinished(caseDoc, data); err != nil {
+						return false, err
+					}
+					continue
+				}
 				if err := VerifyCompletedWire(
 					decoders[reqID], ev, data, usages[reqID],
 					"native_completed_invalid_wire", "native_wire_terminal_mismatch", "native_usage_evidence_mismatch", true,
@@ -363,4 +391,54 @@ func VerifyNative(
 		return false, err
 	}
 	return false, nil
+}
+
+func isOSOpsCaseDoc(caseDoc map[string]any) bool {
+	if caseDoc == nil {
+		return false
+	}
+	cat, _ := caseDoc["category"].(string)
+	return cat == "os_windows" || cat == "os_linux" || cat == "os_macos"
+}
+
+func verifyOSOpsNativeRequestBody(config, body map[string]any, prompt string, stream bool) error {
+	expected, err := RequestBodyForAdapter(config, prompt, stream)
+	if err != nil {
+		return err
+	}
+	for _, key := range []string{"model", "stream", "temperature", "max_tokens"} {
+		if !ValuesEqual(body[key], expected[key]) {
+			return NewEvidenceError("native_request_differs_from_plan")
+		}
+	}
+	tools, ok := asSlice(body["tools"])
+	if !ok || len(tools) == 0 {
+		return NewEvidenceError("native_request_differs_from_plan")
+	}
+	msgs, ok := asSlice(body["messages"])
+	if !ok || len(msgs) == 0 {
+		return NewEvidenceError("native_request_differs_from_plan")
+	}
+	lastMsg, _ := asMap(msgs[len(msgs)-1])
+	if lastMsg["role"] != "user" || lastMsg["content"] != prompt {
+		return NewEvidenceError("native_request_differs_from_plan")
+	}
+	return nil
+}
+
+func verifyOSOpsEpisodeFinished(caseDoc, data map[string]any) error {
+	raw, _ := data["content"].(string)
+	var snap struct {
+		Kind    string `json:"kind"`
+		Session *struct {
+			CaseID string `json:"case_id"`
+		} `json:"session"`
+	}
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil ||
+		snap.Kind != "osenv_episode.v1" ||
+		snap.Session == nil ||
+		snap.Session.CaseID != caseDoc["case_id"] {
+		return NewEvidenceError("native_wire_terminal_mismatch")
+	}
+	return nil
 }

@@ -345,6 +345,8 @@ func scorePrepared(pc preparedCase, answer string, policy map[string]any, identi
 	case "structured":
 		scoreStructured(pc, answer, res)
 		finalizeStandardCategory(res)
+	case "os_windows", "os_linux", "os_macos":
+		scoreOSOps(pc.data, answer, res)
 	default:
 		return nil, fmt.Errorf("unsupported category %q", cat)
 	}

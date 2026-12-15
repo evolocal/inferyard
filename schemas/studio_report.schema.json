@@ -182,7 +182,10 @@
                         "qa",
                         "math",
                         "classification",
-                        "structured"
+                        "structured",
+                        "os_windows",
+                        "os_linux",
+                        "os_macos"
                       ]
                     },
                     "label": {
@@ -201,7 +204,7 @@
                   "additionalProperties": false
                 },
                 "minItems": 0,
-                "maxItems": 6
+                "maxItems": 9
               },
               "latency": {
                 "type": "object",

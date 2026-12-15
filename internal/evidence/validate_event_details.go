@@ -11,6 +11,7 @@ var (
 	}
 	validScoreCategories = []string{
 		"instruction", "extraction", "qa", "math", "classification", "structured", "performance", "svg",
+		"os_windows", "os_linux", "os_macos",
 	}
 	validScoreQuality = []string{"pass", "fail", "unscorable", "not_applicable"}
 )

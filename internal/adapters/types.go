@@ -128,6 +128,8 @@ type ResponseState struct {
 	PromptTokens      *int64
 	Content           []string
 	Reasoning         []string
+	AllowToolCalls    bool
+	ToolCalls         []ToolCall
 	Done              bool
 	Redacted          bool
 	RequestID         string
@@ -136,7 +138,7 @@ type ResponseState struct {
 
 // Terminal returns the canonical terminal request summary matching http_stream.py:ResponseState.terminal.
 func (s *ResponseState) Terminal(now int64, errCategory string, overrideState string) map[string]any {
-	success := s.Done && (s.FinishReason == "stop" || s.FinishReason == "length") && errCategory == ""
+	success := s.Done && AllowedFinishReason(s.FinishReason, s.AllowToolCalls) && errCategory == ""
 	execState := overrideState
 	if execState == "" {
 		if success {
@@ -158,7 +160,7 @@ func (s *ResponseState) Terminal(now int64, errCategory string, overrideState st
 		tokenSource = "endpoint.usage"
 		tokenScope = "completion_tokens"
 	}
-	return map[string]any{
+	out := map[string]any{
 		"execution_state":    execState,
 		"raw_finish_reason":  rawFinish,
 		"budget_exhausted":   s.HasFinishReason && s.FinishReason == "length",
@@ -174,6 +176,10 @@ func (s *ResponseState) Terminal(now int64, errCategory string, overrideState st
 		"token_source":       tokenSource,
 		"token_scope":        tokenScope,
 	}
+	if len(s.ToolCalls) > 0 {
+		out["tool_calls"] = ToolCallsToOpenAIMaps(s.ToolCalls)
+	}
+	return out
 }
 
 var (

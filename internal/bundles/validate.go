@@ -1,6 +1,7 @@
 package bundles
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/osenv"
 	"inferyard/internal/scoring"
 )
 
@@ -158,9 +160,38 @@ func validateCaseSemantics(cm map[string]any, path string) error {
 		return validateClassificationCase(rules)
 	case "structured":
 		return validateStructuredCase(rules)
+	case "os_windows", "os_linux", "os_macos":
+		return validateOSOpsCase(path, cat, rules)
 	default:
 		return &ContractError{Field: path + ".category", Reason: "unsupported enum value"}
 	}
+}
+
+func validateOSOpsCase(path, cat string, rules map[string]any) error {
+	wantOS := map[string]osenv.OSKind{
+		"os_windows": osenv.OSWindows,
+		"os_linux":   osenv.OSLinux,
+		"os_macos":   osenv.OSMacOS,
+	}[cat]
+	rawState, err := json.Marshal(rules["initial_state"])
+	if err != nil {
+		return &ContractError{Field: path + ".rules.initial_state", Reason: "invalid initial_state object"}
+	}
+	var st osenv.State
+	if err := json.Unmarshal(rawState, &st); err != nil {
+		return &ContractError{Field: path + ".rules.initial_state", Reason: "cannot decode virtual OS state"}
+	}
+	if st.OS != wantOS {
+		return &ContractError{Field: path + ".rules.initial_state.os", Reason: fmt.Sprintf("expected os %q for category %q", wantOS, cat)}
+	}
+	if strings.TrimSpace(st.Cwd) == "" || strings.TrimSpace(st.HomeDir) == "" {
+		return &ContractError{Field: path + ".rules.initial_state", Reason: "cwd and home_dir must be non-empty"}
+	}
+	assertions, ok := asSlice(rules["assertions"])
+	if !ok || len(assertions) == 0 {
+		return &ContractError{Field: path + ".rules.assertions", Reason: "at least one assertion is required"}
+	}
+	return nil
 }
 
 func validateInstructionCase(path string, rules map[string]any) error {

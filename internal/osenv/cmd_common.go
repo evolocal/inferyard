@@ -174,6 +174,16 @@ func (s *State) dispatchCommon(name string, args []string, stdin string) (ToolRe
 			return ToolResult{}, false
 		}
 		return s.cmdMkdir(args), true
+	case "cp", "copy", "copy-item":
+		if s.OS != OSWindows && (low == "copy" || low == "copy-item") {
+			return ToolResult{}, false
+		}
+		return s.cmdCopyOrMove(args, false), true
+	case "mv", "move", "move-item", "ren", "rename-item":
+		if s.OS != OSWindows && (low == "move" || low == "move-item" || low == "ren" || low == "rename-item") {
+			return ToolResult{}, false
+		}
+		return s.cmdCopyOrMove(args, true), true
 	case "sed":
 		if s.OS == OSWindows {
 			return ToolResult{}, false
@@ -419,6 +429,45 @@ func (s *State) cmdMkdir(args []string) ToolResult {
 		}
 		norm := s.NormalizePath(a)
 		s.Files[norm] = &FileEntry{IsDir: true, Mode: "0755", Owner: s.User}
+	}
+	return okCmd("")
+}
+
+func (s *State) cmdCopyOrMove(args []string, move bool) ToolResult {
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		low := strings.ToLower(args[i])
+		if (low == "-path" || low == "-destination") && i+1 < len(args) {
+			i++
+			pos = append(pos, args[i])
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") || (s.OS == OSWindows && strings.HasPrefix(args[i], "/")) {
+			continue
+		}
+		pos = append(pos, args[i])
+	}
+	if len(pos) < 2 {
+		return failCmd(1, "missing source or destination operand")
+	}
+	srcKey, entry, ok := s.findFileKey(pos[0])
+	if !ok {
+		return failCmd(1, fmt.Sprintf("no such file: %s", srcKey))
+	}
+	dstNorm := s.NormalizePath(pos[1])
+	if _, dstEntry, dstExists := s.findFileKey(dstNorm); dstExists && dstEntry.IsDir {
+		base := path.Base(strings.ReplaceAll(srcKey, `\`, "/"))
+		if s.OS == OSWindows {
+			dstNorm = strings.TrimRight(dstNorm, `\`) + `\` + base
+		} else {
+			dstNorm = strings.TrimRight(dstNorm, "/") + "/" + base
+		}
+	}
+	cpEntry := *entry
+	cpEntry.Xattr = append([]string(nil), entry.Xattr...)
+	s.Files[dstNorm] = &cpEntry
+	if move && srcKey != dstNorm {
+		delete(s.Files, srcKey)
 	}
 	return okCmd("")
 }

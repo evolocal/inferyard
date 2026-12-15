@@ -16,6 +16,9 @@ var scoredCategories = map[string]bool{
 	"math":           true,
 	"classification": true,
 	"structured":     true,
+	"os_windows":     true,
+	"os_linux":       true,
+	"os_macos":       true,
 }
 
 type layout2Run struct {

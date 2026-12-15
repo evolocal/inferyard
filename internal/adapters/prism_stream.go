@@ -21,6 +21,7 @@ type PrismStreamProtocol struct {
 	arrivalIndex    int
 	contentStream   *redaction.StreamRedactor
 	reasoningStream *redaction.StreamRedactor
+	toolCalls       ToolCallAccumulator
 }
 
 // NewPrismStreamProtocol constructs a PrismStreamProtocol matching prism.py:StreamProtocol.
@@ -109,8 +110,11 @@ func (p *PrismStreamProtocol) Accept(data string, ts int64) error {
 		return &ProtocolError{Reason: "event_after_done"}
 	}
 	if data == "[DONE]" {
-		if !p.state.HasFinishReason || (p.state.FinishReason != "stop" && p.state.FinishReason != "length") {
+		if !p.state.HasFinishReason || !AllowedFinishReason(p.state.FinishReason, p.state.AllowToolCalls) {
 			return &ProtocolError{Reason: "missing_or_unexpected_finish_reason"}
+		}
+		if calls := p.toolCalls.Calls(); len(calls) > 0 {
+			p.state.ToolCalls = calls
 		}
 		if err := p.Flush(ts); err != nil {
 			return err
@@ -209,6 +213,17 @@ func (p *PrismStreamProtocol) acceptChoices(event map[string]any, ts int64) erro
 			return err
 		}
 	}
+	if p.state.AllowToolCalls && delta["tool_calls"] != nil {
+		if p.state.HasFinishReason {
+			return &ProtocolError{Reason: "content_after_finish"}
+		}
+		if err := p.toolCalls.AcceptDelta(delta["tool_calls"]); err != nil {
+			return &ProtocolError{Reason: "invalid_delta"}
+		}
+		if p.state.TFirstContentNS == nil {
+			p.state.TFirstContentNS = int64Ptr(ts)
+		}
+	}
 	if rawReason := choice["finish_reason"]; rawReason != nil {
 		reason, isStr := rawReason.(string)
 		if !isStr || p.state.HasFinishReason {
@@ -219,7 +234,7 @@ func (p *PrismStreamProtocol) acceptChoices(event map[string]any, ts int64) erro
 		if err := SafeEmit(p.emit, "finish", map[string]any{"raw_finish_reason": reason}, ts); err != nil {
 			return err
 		}
-		if reason != "stop" && reason != "length" {
+		if !AllowedFinishReason(reason, p.state.AllowToolCalls) {
 			return &ProtocolError{Reason: "unexpected_finish_reason"}
 		}
 	}
@@ -236,7 +251,7 @@ func choicesHaveFinalFinish(raw any) bool {
 		if !cOK {
 			continue
 		}
-		if fr, _ := c["finish_reason"].(string); fr == "stop" || fr == "length" {
+		if fr, _ := c["finish_reason"].(string); fr == "stop" || fr == "length" || fr == "tool_calls" {
 			return true
 		}
 	}
@@ -347,7 +362,9 @@ func consumePrismOrdinaryResponse(
 	if !ok {
 		return 0, &ProtocolError{Reason: "invalid_ordinary_message"}
 	}
-	if _, isStr := msg["content"].(string); !isStr {
+	_, isStr := msg["content"].(string)
+	hasToolCalls := protocol.state.AllowToolCalls && msg["tool_calls"] != nil
+	if !isStr && !(hasToolCalls && msg["content"] == nil) {
 		return 0, &ProtocolError{Reason: "invalid_ordinary_message"}
 	}
 	now := clock()

@@ -17,6 +17,8 @@ var canonicalCategoryKeys = [][2]string{
 	{"instruction", "common.category.instruction"}, {"extraction", "common.category.extraction"},
 	{"qa", "common.category.qa"}, {"math", "common.category.math"},
 	{"classification", "common.category.classification"}, {"structured", "common.category.structured"},
+	{"os_windows", "common.category.os_windows"}, {"os_linux", "common.category.os_linux"},
+	{"os_macos", "common.category.os_macos"},
 	{"svg", "common.category.svg"},
 }
 

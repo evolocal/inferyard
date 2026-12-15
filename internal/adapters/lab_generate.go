@@ -95,6 +95,9 @@ func (s *labGenerationSyncer) sync(now int64, final bool) error {
 			return err
 		}
 	}
+	if calls := s.genDec.ToolCalls(); len(calls) > 0 {
+		s.state.ToolCalls = calls
+	}
 	changed := !s.hasPrevUsage || !sameOptInt64(s.prevPrompt, s.state.PromptTokens) || !sameOptInt64(s.prevComp, s.state.CompletionTokens)
 	if changed && (s.state.PromptTokens != nil || s.state.CompletionTokens != nil) {
 		if err := SafeEmit(s.emit, "usage", UsagePayload(s.state.PromptTokens, s.state.CompletionTokens), now); err != nil {
@@ -183,10 +186,12 @@ func (a *LabAdapter) Generate(
 			return nil, err
 		}
 	}
+	allowTools := BodyHasTools(body)
+	genDec.SetAllowTools(allowTools)
 	if beforeSend != nil && !beforeSend(sendNS) {
 		return nil, nil
 	}
-	state := &ResponseState{TSendNS: sendNS, RequestID: requestID}
+	state := &ResponseState{TSendNS: sendNS, RequestID: requestID, AllowToolCalls: allowTools}
 	a.lastState = state
 	a.pendingRequest = requestID
 	if native {
