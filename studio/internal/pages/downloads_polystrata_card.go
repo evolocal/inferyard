@@ -30,7 +30,7 @@ var (
 )
 
 func isGuidedInstallTask(task core.DownloadTask) bool {
-	return task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode || core.IsManagedEngineInstallTask(task)
+	return task.Kind == "polystrata" || task.Kind == "polystrata_model" || task.Kind == core.ManagedStrataInstallMode || task.Kind == "engine_update" || core.IsManagedEngineInstallTask(task)
 }
 
 func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
@@ -38,6 +38,12 @@ func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
 	case "engine":
 		keys := make([]string, len(core.ManagedEngineInstallStages))
 		for i, stage := range core.ManagedEngineInstallStages {
+			keys[i] = "downloads.stage." + stage
+		}
+		return keys
+	case "engine_update":
+		keys := make([]string, len(core.VenvEngineUpdateStages))
+		for i, stage := range core.VenvEngineUpdateStages {
 			keys[i] = "downloads.stage." + stage
 		}
 		return keys
@@ -59,6 +65,13 @@ func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
 func polystrataStageIndex(kind, stage string) (int, bool) {
 	if kind == "engine" {
 		i := slices.Index(core.ManagedEngineInstallStages, stage)
+		return i, i >= 0
+	}
+	if kind == "engine_update" {
+		if stage == "upgrading" {
+			return 1, true
+		}
+		i := slices.Index(core.VenvEngineUpdateStages, stage)
 		return i, i >= 0
 	}
 	if kind == "polystrata_model" {
@@ -261,6 +274,8 @@ func polystrataTaskKindLabel(c *ui.Context, kind string) string {
 		return tr(c, "common.model")
 	case "engine":
 		return tr(c, "common.engine")
+	case "engine_update":
+		return tr(c, "downloads.kind.engine_update")
 	default:
 		return tr(c, "downloads.polystrata.task_kind")
 	}
