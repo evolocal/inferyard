@@ -152,7 +152,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 			turnBeforeSend = beforeSend
 		} else {
 			if err := ctx.Err(); err != nil {
-				r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, nil, turn)
+				r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, r.Adapter.LastState(), turn)
 				return nil, err
 			}
 			idleWait := 10.0
@@ -164,7 +164,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 			idle, idleErr := ObserveService(ctx, r.Adapter, idleWait, nil, phase, key)
 			if idleErr != nil {
 				if ctx.Err() != nil {
-					r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, nil, turn)
+					r.handleOSOpsCancelled(phase, key, startedNS, episodeSendNS, emitter, r.Adapter.LastState(), turn)
 					return nil, ctx.Err()
 				}
 				return nil, idleErr

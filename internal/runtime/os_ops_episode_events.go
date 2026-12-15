@@ -28,9 +28,10 @@ type osOpsEpisodeEmitter struct {
 
 	reasoning strings.Builder
 
-	hasUsage          bool
-	usageMissingTurn  bool
-	turnHasUsage      bool
+	hasUsage                bool
+	usageMissingTurn        bool
+	promptTokensMissingTurn bool
+	turnHasUsage            bool
 	turnHasPrompt     bool
 	turnPromptTokens  int64
 	turnCompTokens    int64
@@ -220,7 +221,7 @@ func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any) {
 			e.totalPromptTokens += e.turnPromptTokens
 			e.hasPromptTokens = true
 		} else {
-			e.hasPromptTokens = false
+			e.promptTokensMissingTurn = true
 		}
 	} else {
 		e.usageMissingTurn = true
@@ -388,7 +389,7 @@ func (e *osOpsEpisodeEmitter) buildUsagePayload() map[string]any {
 		return nil
 	}
 	var pt any
-	if e.hasPromptTokens {
+	if e.hasPromptTokens && !e.promptTokensMissingTurn {
 		pt = e.totalPromptTokens
 	}
 	return map[string]any{
