@@ -135,7 +135,7 @@ func CleanObserved(
 		st.RequestID == key &&
 		state != nil &&
 		state.Done &&
-		(state.FinishReason == "stop" || state.FinishReason == "length") &&
+		(state.FinishReason == "stop" || state.FinishReason == "length" || state.FinishReason == "tool_calls") &&
 		!adapterNativeUncertain(adapter) &&
 		(!adapter.LocalProfile() || adapterQueueReady(adapter)) {
 		if store != nil {

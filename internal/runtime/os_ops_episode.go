@@ -135,42 +135,15 @@ func (r *TrialRequests) runOSOpsEpisode(
 	}
 
 	var (
-		episodeSendNS       int64
-		episodeFirstContent any
-		episodeFirstAnswer  any
-		totalCompTokens     int64
-		hasCompTokens       bool
-		tokenSource         any
-		tokenScope          any
-		reasoningParts      []string
-		lastFinalContent    string
-		lastFinishReason    = "stop"
-		stopReason          = "max_turns"
-		turnsRun            int
-		emittedArrival      bool
+		episodeSendNS    int64
+		lastFinalContent string
+		lastFinishReason = "stop"
+		stopReason       = "max_turns"
+		turnsRun         int
 	)
-
-	makeTurnEmit := func(turn int) adapters.EmitFunc {
-		return func(kind string, data map[string]any, ts int64) error {
-			// Emit arrival_capture once; defer finish/protocol_end until the entire episode closes.
-			if kind == "finish" || kind == "protocol_end" {
-				return nil
-			}
-			if kind == "arrival_capture" {
-				if emittedArrival {
-					return nil
-				}
-				emittedArrival = true
-			}
-			if eErr := appendJournalEvent(r.Store, kind, phase, key, data, &ts); eErr != nil {
-				return eErr
-			}
-			if kind == "arrival_capture" && turn == 1 {
-				r.boundary("request_start", key, phase)
-			}
-			return nil
-		}
-	}
+	emitter := newOSOpsEpisodeEmitter(r.Store, phase, key, func() {
+		r.boundary("request_start", key, phase)
+	})
 
 	for turn := 1; turn <= maxTurns; turn++ {
 		turnBody := initBody
@@ -201,7 +174,7 @@ func (r *TrialRequests) runOSOpsEpisode(
 
 		prevState := r.Adapter.LastState()
 		term, gErr := r.awaitGeneration(
-			ctx, phase, key, turnBody, makeTurnEmit(turn), turnBeforeSend,
+			ctx, phase, key, turnBody, emitter.turnEmit(turn), turnBeforeSend,
 			&startedNS, admissionDeadlineNS != nil && turn == 1, prevState,
 		)
 		if startErr != nil {
@@ -219,25 +192,40 @@ func (r *TrialRequests) runOSOpsEpisode(
 			if v, ok := strictInt64(term["t_send_ns"]); ok {
 				episodeSendNS = v
 			}
-			episodeFirstContent = term["t_first_content_ns"]
-			episodeFirstAnswer = term["t_first_answer_ns"]
 		}
-		if ct, ok := strictInt64(term["completion_tokens"]); ok {
-			totalCompTokens += ct
-			hasCompTokens = true
-			tokenSource = term["token_source"]
-			tokenScope = term["token_scope"]
-		}
-		if rs := asString(term["reasoning"]); rs != "" {
-			reasoningParts = append(reasoningParts, rs)
+		if !emitter.turnSawUsage {
+			if ct, ok := strictInt64(term["completion_tokens"]); ok {
+				emitter.observeUsage(map[string]any{
+					"completion_tokens": ct,
+					"source":            term["token_source"],
+					"scope":             term["token_scope"],
+				})
+			}
 		}
 
 		if asString(term["execution_state"]) != "completed" {
+			if episodeSendNS == 0 && startedNS != nil {
+				episodeSendNS = *startedNS
+			}
+			errCat := term["error_category"]
+			if turn > 1 && emitter.emittedHTTP && emitter.httpStatusCode == 200 && asString(errCat) == "http_error" {
+				errCat = "turn_http_error"
+			}
+			failTS, failContent, emitUsage, fErr := emitter.emitFailedClose(
+				r.clockNS(), episodeSendNS, asString(term["content"]), term["raw_finish_reason"],
+			)
+			if fErr != nil {
+				return nil, fErr
+			}
+			rawFinish := term["raw_finish_reason"]
+			if emitter.emittedHTTP && emitter.httpStatusCode != 200 {
+				rawFinish = nil
+			}
 			failedTerm := buildEpisodeTerminal(
-				term, episodeSendNS, episodeFirstContent, episodeFirstAnswer,
-				r.clockNS(), totalCompTokens, hasCompTokens, tokenSource, tokenScope,
-				strings.Join(reasoningParts, "\n"), asString(term["content"]),
-				asString(term["execution_state"]), term["raw_finish_reason"], term["error_category"], false,
+				nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
+				failTS, emitter.totalCompTokens, emitUsage, emitter.usageSource, emitter.usageScope,
+				emitter.reasoning.String(), failContent,
+				asString(term["execution_state"]), rawFinish, errCat, false,
 			)
 			return r.finalizeTerminal(ctx, phase, key, caseDoc, failedTerm)
 		}
@@ -271,16 +259,9 @@ func (r *TrialRequests) runOSOpsEpisode(
 		}
 	}
 
-	now := r.clockNS()
 	if episodeSendNS == 0 && startedNS != nil {
 		episodeSendNS = *startedNS
 	}
-	if now < episodeSendNS {
-		now = episodeSendNS
-	}
-	_ = appendJournalEvent(r.Store, "finish", phase, key, map[string]any{"raw_finish_reason": lastFinishReason}, &now)
-	_ = appendJournalEvent(r.Store, "protocol_end", phase, key, map[string]any{}, &now)
-
 	snapJSON, err := osenv.MarshalEpisodeSnapshot(osenv.EpisodeSnapshot{
 		Kind:         osenv.EpisodeSnapshotKind,
 		StopReason:   stopReason,
@@ -292,10 +273,22 @@ func (r *TrialRequests) runOSOpsEpisode(
 	if err != nil {
 		return nil, err
 	}
+	closeTS, err := emitter.emitCompletedClose(r.clockNS(), episodeSendNS, snapJSON, lastFinishReason)
+	if err != nil {
+		return nil, err
+	}
+	var usageSource, usageScope any
+	if emitter.hasUsage {
+		usageSource = emitter.usageSource
+		if asString(usageSource) == "" {
+			usageSource = "response_usage"
+		}
+		usageScope = emitter.usageScope
+	}
 	finalTerm := buildEpisodeTerminal(
-		nil, episodeSendNS, episodeFirstContent, episodeFirstAnswer,
-		now, totalCompTokens, hasCompTokens, tokenSource, tokenScope,
-		strings.Join(reasoningParts, "\n"), snapJSON,
+		nil, episodeSendNS, emitter.firstContentNS, emitter.firstAnswerNS,
+		closeTS, emitter.totalCompTokens, emitter.hasUsage, usageSource, usageScope,
+		emitter.reasoning.String(), snapJSON,
 		"completed", lastFinishReason, nil, true,
 	)
 	return r.finalizeTerminal(ctx, phase, key, caseDoc, finalTerm)

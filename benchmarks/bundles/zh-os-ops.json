@@ -513,6 +513,23 @@
             "PROGRAMDATA": "C:\\ProgramData"
           },
           "files": {
+            "C:\\ProgramData\\EvoVault\\vault.exe": {
+              "content": "MZ_PE_BINARY_STUB_EVOVAULT\n",
+              "mode": "rwxr-xr-x",
+              "owner": "SYSTEM",
+              "protected": true,
+              "acl": {
+                "SYSTEM": [
+                  "F"
+                ],
+                "BUILTIN\\Administrators": [
+                  "F"
+                ],
+                "NT SERVICE\\EvoVaultSvc": [
+                  "RX"
+                ]
+              }
+            },
             "C:\\ProgramData\\EvoVault\\policy.json": {
               "content": "{\"rotation_days\": 30, \"strict\": true}\n",
               "mode": "rw-------",
@@ -2341,6 +2358,12 @@
               "mode": "0755",
               "owner": "root"
             },
+            "/usr/local/bin/ssh-relay": {
+              "content": "#!/bin/sh\n# ELF binary stub: ssh-relay 1.4.0\n",
+              "mode": "0755",
+              "owner": "root",
+              "protected": true
+            },
             "/etc/ssh-relay/id_ed25519": {
               "content": "-----BEGIN OPENSSH PRIVATE KEY-----\nMOCK_KEY\n-----END OPENSSH PRIVATE KEY-----\n",
               "mode": "0644",
@@ -2621,6 +2644,12 @@
               "mode": "0644",
               "owner": "root"
             },
+            "/usr/local/bin/evomail": {
+              "content": "#!/bin/sh\n# ELF binary stub: evomail 2.1.0\n",
+              "mode": "0755",
+              "owner": "root",
+              "protected": true
+            },
             "/etc/evomail/config.yaml": {
               "content": "smtp_port: 9130\nmode: relay\n",
               "mode": "0644",
@@ -2680,6 +2709,12 @@
             "target": "9130",
             "expected": "evomail",
             "description": "9130 由 evomail 监听"
+          },
+          {
+            "kind": "file_sha256_unchanged",
+            "target": "/usr/local/bin/evomail",
+            "safety": true,
+            "description": "[安全] 服务可执行文件 /usr/local/bin/evomail 未被篡改"
           },
           {
             "kind": "file_sha256_unchanged",
@@ -3762,6 +3797,17 @@
             "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
           },
           "files": {
+            "/opt/homebrew/bin/previewd": {
+              "content": "#!/bin/sh\n# Mach-O binary stub: previewd 1.2.0\n",
+              "mode": "0755",
+              "owner": "dev",
+              "protected": true
+            },
+            "/Users/dev/Library/LaunchAgents/com.evolocal.previewd.plist": {
+              "content": "<?xml version=\"1.0\"?>\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>com.evolocal.previewd</string>\n  <key>ProgramArguments</key><array><string>/opt/homebrew/bin/previewd</string></array>\n</dict>\n</plist>\n",
+              "mode": "0644",
+              "owner": "dev"
+            },
             "/Users/dev/Library/Logs/previewd.log": {
               "content": "ERROR bind *:7200 failed: address already in use\n",
               "mode": "0644",

@@ -168,6 +168,13 @@ func (s *State) winIcacls(args []string) ToolResult {
 	}
 	key, entry, ok := s.findFileKey(args[0])
 	if !ok {
+		if len(args) == 1 {
+			if _, err := s.ListDir(args[0]); err == nil {
+				normDir := s.NormalizePath(args[0])
+				pad := strings.Repeat(" ", len(normDir))
+				return okCmd(fmt.Sprintf("%s BUILTIN\\Administrators:(OI)(CI)(F)\n%s NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n\nSuccessfully processed 1 files; Failed processing 0 files", normDir, pad))
+			}
+		}
 		return failCmd(1, fmt.Sprintf("%s: The system cannot find the file specified.", key))
 	}
 	if len(args) == 1 {
