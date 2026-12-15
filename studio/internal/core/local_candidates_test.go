@@ -99,6 +99,12 @@ func TestStartupCachedEvictsWhenLocalEngineExecutableOrModelRemoved(t *testing.T
 		if startup.Path == "" {
 			t.Fatalf("expected non-empty startup executable path, got %+v", startup)
 		}
+		s.caches.mu.Lock()
+		_, cached := s.caches.candidates[candPath]
+		s.caches.mu.Unlock()
+		if !cached {
+			t.Fatal("expected StartupCached to populate candidate cache before engine removal")
+		}
 
 		// Removing the local engine executable must invalidate StartupCached immediately.
 		must(t, os.Remove(startup.Path))
@@ -117,6 +123,12 @@ func TestStartupCachedEvictsWhenLocalEngineExecutableOrModelRemoved(t *testing.T
 
 		_, apiErr := s.StartupCached(candPath)
 		mustAPI(t, apiErr)
+		s.caches.mu.Lock()
+		_, cached := s.caches.candidates[candPath]
+		s.caches.mu.Unlock()
+		if !cached {
+			t.Fatal("expected StartupCached to populate candidate cache before model removal")
+		}
 
 		must(t, os.Remove(assets.modelPath))
 		_, staleErr := s.StartupCached(candPath)

@@ -189,18 +189,29 @@ func TestStaleCandidateDoesNotExposeBrokenStartServiceOnServicesOrBenchmarks(t *
 			s.managedEngineCandidate(), s.canStartManagedEngine())
 	}
 
-	// Services idle card must not render a broken Start Service button that immediately errors.
+	// Services idle card must not render a broken Start Service button that immediately errors,
+	// even when a finished/failed benchmark still retains task.start.candidate (file path vs dir path).
+	s.task = benchmarkTask{
+		stage: "run",
+		start: startChainResult{candidate: filepath.Join(candDir, "candidate.toml")},
+	}
+	if s.managedEngineCandidate() != "" || s.canStartManagedEngine() {
+		t.Fatalf("expected retained task.start.candidate matching invalid candidate dir to be blocked, got cand=%q canStart=%v",
+			s.managedEngineCandidate(), s.canStartManagedEngine())
+	}
 	tt := renderThemed(s.view, 1120, 820)
 	settleFrames(tt)
 	requireTexts(t, tt, l10n.TR("services.empty.title"))
 	requireNoTexts(t, tt, l10n.TR("common.action.start_service"), l10n.TR("err.cli_blocked"))
 
-	// Mid-session asset deletion refresh (mask without refreshProgress) must also mark candidate invalid.
+	// Mid-session asset deletion refresh (mask without refreshProgress) must mark candidate invalid,
+	// and restoring the asset on a subsequent non-progress refresh must clear the stale refreshFailure banner.
 	s2 := readyState("services")
 	s2.progress = s.progress
+	validStartup := core.Startup{Kind: "direct_process", Path: "/engines/llama-server"}
 	s2.applyDashboard(dashboardSnapshot{
 		candidate: candDir,
-		startup:   core.Startup{Kind: "direct_process", Path: "/engines/llama-server"},
+		startup:   validStartup,
 	}, nil)
 	if !s2.canStartManagedEngine() {
 		t.Fatal("expected valid candidate to allow canStartManagedEngine before asset removal")
@@ -224,5 +235,36 @@ func TestStaleCandidateDoesNotExposeBrokenStartServiceOnServicesOrBenchmarks(t *
 	// Benchmarks Step 3 must also refuse to start when candidateInvalid is true.
 	if s2.beginStart() {
 		t.Fatal("expected beginStart to reject invalid candidate")
+	}
+
+	// Restoring the deleted asset (e.g. re-download event without refreshProgress) clears both invalid state and banner.
+	s2.selected = "benchmarks"
+	s2.applyRefreshNodeAndProgress(refreshBatch{
+		ready: s2.ready,
+		dashboard: dashboardSnapshot{
+			candidate: candDir,
+			startup:   validStartup,
+		},
+	}, refreshCore|refreshRegistry|refreshEngineVfy)
+	if !s2.canStartManagedEngine() || s2.candidateInvalid || s2.refreshFailure != nil {
+		t.Fatalf("expected restored candidate on non-progress refresh to clear candidateInvalid and refreshFailure, got canStart=%v invalid=%v err=%+v",
+			s2.canStartManagedEngine(), s2.candidateInvalid, s2.refreshFailure)
+	}
+	ttBench := renderThemed(s2.view, 1120, 820)
+	settleFrames(ttBench)
+	requireNoTexts(t, ttBench, l10n.TR("err.cli_blocked"))
+
+	// Non-candidate refreshFailure must not be cleared when candidateInvalid was already false.
+	otherErr := core.Err("service_identity_unreadable")
+	s2.refreshFailure = otherErr
+	s2.applyRefreshNodeAndProgress(refreshBatch{
+		ready: s2.ready,
+		dashboard: dashboardSnapshot{
+			candidate: candDir,
+			startup:   validStartup,
+		},
+	}, refreshCore|refreshRegistry|refreshEngineVfy)
+	if s2.refreshFailure != otherErr {
+		t.Fatalf("expected non-candidate refreshFailure preserved, got %+v", s2.refreshFailure)
 	}
 }

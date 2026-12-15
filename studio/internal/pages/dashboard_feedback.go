@@ -274,7 +274,7 @@ func (s *viewState) applyDashboard(v dashboardSnapshot, e *core.ApiError) {
 		}
 	}
 	s.startup, s.bindingStale = v.startup, v.stale
-	s.candidateInvalid = v.candidateInvalid || (v.candidate != "" && v.failure != nil && v.startup.Kind == "" && v.startup.Path == "")
+	s.candidateInvalid = v.candidateInvalid
 }
 
 type refreshMask uint16
