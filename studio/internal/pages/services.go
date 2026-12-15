@@ -22,7 +22,13 @@ func (s *viewState) servicesView(c *ui.Context) {
 
 	s.renderServicesKPIStrip(c)
 	s.renderExitedServiceCard(c)
-	section(c, tr(c, "services.section.managed"), func() { s.managedServiceSection(c) })
+	vStack(c, t.Density.CardGap, func() {
+		hRow(c, t.Density.Row, func() {
+			heading(c, tr(c, "services.section.managed"), 3).Grow(1).MinWidth(0)
+			s.renderServicesMagpieButton(c)
+		}).Padding(0, 2)
+		s.managedServiceSection(c)
+	})
 
 	if !rt.IsRemote {
 		vStack(c, t.Density.Row, func() {

@@ -31,6 +31,7 @@ var (
 	svgBrandOMLX        = mustBrandSVG("omlx.svg")
 	svgBrandVLLM        = mustBrandSVG("vllm-color.svg")
 	svgBrandOllama      = mustBrandSVG("ollama.svg")
+	svgBrandMagpie      = mustBrandSVG("magpie.svg")
 
 	svgBrandQwen        = mustBrandSVG("qwen-color.svg")
 	svgBrandGemma       = mustBrandSVG("gemma-color.svg")
@@ -75,6 +76,8 @@ type brandIconRule struct {
 	subs       []string
 	tokens     []string
 }
+
+func magpieBrandIcon() *ui.SVG { return svgBrandMagpie }
 
 func isBrandTokenRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
