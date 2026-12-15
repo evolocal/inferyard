@@ -1,26 +1,30 @@
 {
-  "schema_version": 1,
-  "definition": "model-evidence.v1",
   "artifact_id": "model-gpt-oss-20b-mxfp4-q8",
+  "definition": "model-evidence.v1",
   "entries": [
     {
-      "engine": "vllm",
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
-      "reasoning_mode": "on",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "output_tps",
-      "peak_mem_bytes": 14520745984,
+      "context_size": 8192,
+      "engine": "vllm",
       "hardware_label": "Apple M5 Pro 64GB",
-      "source_run_id": "zhcore-v31-thinking-20261209-mac-1a",
-      "passed": 111,
-      "total": 120,
+      "latency_p50_ms": 2799.45,
+      "latency_p95_ms": 32403.51,
+      "measured_at": "2026-12-14T20:24:42.943126+00:00",
+      "output_tps": 76.59,
       "pass_rate": 0.925,
-      "speed_tps": 80.34,
-      "measured_at": "2026-12-10T01:07:18.720395+00:00"
+      "passed": 111,
+      "peak_mem_bytes": 14927626240,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "20261214T200803Z-fc3c9d19283ff5828cddf02fef5d821e",
+      "speed_metric": "output_tps",
+      "speed_tps": 76.59,
+      "suite": "zh-core",
+      "total": 120
     }
-  ]
+  ],
+  "schema_version": 1
 }
