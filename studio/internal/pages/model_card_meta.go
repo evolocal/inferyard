@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 var (
@@ -119,32 +118,7 @@ func modelCatalogHomepages(entry core.CatalogEntry, preferredSource string) []mo
 }
 
 func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEntry, bool) {
-	normalize := func(v string) string {
-		for _, key := range []string{"downloads.model.title_suffix.gguf", "downloads.model.title_suffix.directory", "downloads.model.title_suffix.ninfer"} {
-			v = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(v, l10n.TR(key)), l10n.T(l10n.LanguageZhHans, key)), l10n.T(l10n.LanguageEn, key))
-		}
-		v = strings.ToLower(strings.TrimSpace(v))
-		for _, suf := range []string{".gguf", ".ninfer", " (directory model)", " (ninfer container)"} {
-			v = strings.TrimSuffix(v, suf)
-		}
-		return strings.TrimSpace(v)
-	}
-	candidates := []string{normalize(m.Name), normalize(remotePathBase(m.Path))}
-	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel || (m.Format != "" && m.Format != modelCatalogFormat(entry)) {
-			continue
-		}
-		entryTitle, entryFile := normalize(modelCatalogTitle(entry)), ""
-		if u, err := url.Parse(entry.URL); err == nil && u.Path != "" {
-			entryFile = normalize(path.Base(u.Path))
-		}
-		for _, cand := range candidates {
-			if cand != "" && (cand == entryTitle || (entryFile != "" && cand == entryFile)) {
-				return entry, true
-			}
-		}
-	}
-	return core.CatalogEntry{}, false
+	return s.cachedMatchCatalogEntryForModel(m)
 }
 
 func appendModelSourceLink(links []modelHomepageLink, matched **core.CatalogEntry, rawURL string) []modelHomepageLink {

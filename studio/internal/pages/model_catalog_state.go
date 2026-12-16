@@ -125,6 +125,7 @@ func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, h
 			if err == nil && len(snap.Families) > 0 {
 				cur.snapshots[nodeKey] = catalogForTarget(nodeKey, snap)
 				cur.snapshotHashes[nodeKey] = hwHash
+				s.bumpCatalogSnapshotVersion()
 			}
 		})
 	}()
@@ -142,6 +143,7 @@ func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey
 	st.snapshots[nodeKey] = snap
 	st.snapshotHashes[nodeKey] = hwHash
 	delete(st.loadingHashes, nodeKey)
+	s.bumpCatalogSnapshotVersion()
 	return snap, true
 }
 
@@ -173,6 +175,7 @@ func (s *viewState) maybeStartBackgroundCatalogRefresh(st *modelCatalogUIState) 
 			clear(cur.snapshots)
 			clear(cur.snapshotHashes)
 			cur.fingerprintCheckedAt = time.Time{}
+			s.bumpCatalogSnapshotVersion()
 		})
 	}()
 }
@@ -192,10 +195,21 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	s.maybeStartBackgroundCatalogRefresh(st)
 	trimmed := bytes.TrimSpace(rawDeviceJSON)
 	isRemoteNode := nodeKey != "" && nodeKey != "local"
-	hwHash := hardwareSnapshotHash(trimmed, st.catalogCacheFingerprint())
+	cacheFP := st.catalogCacheFingerprint()
+
+	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
+		if st.snapshotHashes[nodeKey] == "" && s.service == nil {
+			return snap
+		}
+		if fastSnap, hit := s.cachedCatalogSnapshotLookup(nodeKey, trimmed, cacheFP); hit {
+			return fastSnap
+		}
+	}
+	hwHash := hardwareSnapshotHash(trimmed, cacheFP)
 
 	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
 		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && s.service == nil) {
+			s.storeCatalogSnapshotFast(nodeKey, trimmed, cacheFP, snap)
 			return snap
 		}
 	}
@@ -204,6 +218,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 		return inferyard.ModelCatalogSnapshot{}
 	}
 	if snap, ok := s.tryCacheBundledModelCatalog(st, nodeKey, hwHash, trimmed); ok {
+		s.storeCatalogSnapshotFast(nodeKey, trimmed, cacheFP, snap)
 		return snap
 	}
 	s.requestAsyncModelCatalog(st, nodeKey, hwHash, trimmed)

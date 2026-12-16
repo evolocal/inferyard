@@ -98,6 +98,7 @@ type assetsViewState struct {
 	modelsTab                  int
 	modelLibrary               modelLibraryUIState
 	modelCatalog               modelCatalogUIState
+	modelsCache                modelsViewDerivedCache
 	modelEvidence              map[string]core.ModelEvidenceSummary
 	modelEvidenceLoading       bool
 	pendingPolystrataSelection *polystrataSelectionTarget

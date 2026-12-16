@@ -46,6 +46,10 @@ func (s *viewState) modelNinferBuildID() string {
 
 // Resolve builds once per grid, using the target machine's catalog and GPU.
 func (s *viewState) modelEngineInventory(engines []core.EngineAsset) modelEngineInventory {
+	keyHash := s.hashEngineInventoryKey(engines)
+	if ic := &s.modelsCache.engineInv; ic.valid && ic.keyHash == keyHash {
+		return ic.inventory
+	}
 	inv := modelEngineInventory{releases: map[string]string{}}
 	inv.ready, inv.pending = s.checkedStandaloneEngines(engines)
 	remote, node := s.remoteView(), s.activeNode()
@@ -83,6 +87,7 @@ func (s *viewState) modelEngineInventory(engines []core.EngineAsset) modelEngine
 			inv.releases[build.ID] = rel.ID
 		}
 	}
+	s.modelsCache.engineInv = engineInventoryCache{valid: true, keyHash: keyHash, inventory: inv}
 	return inv
 }
 

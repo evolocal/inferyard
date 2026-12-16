@@ -27,6 +27,7 @@ type InspectDeviceOptions struct {
 	DiskPath      string
 	ModelPath     string
 	OutDir        string
+	OnPreliminary func(details map[string]any)
 }
 
 // DeviceCheckExecution holds the structured command result for device-check.

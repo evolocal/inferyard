@@ -155,8 +155,13 @@ func (s *viewState) renderCatalogModelDrawerFooter(c *ui.Context, open *bool, op
 
 func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 	st := s.ensureDownloadsUI()
+	if !st.modelDrawerOpen {
+		drawerTitle := tr(c, "downloads.model_drawer.title")
+		drawer(c.Key("downloads-model-detail-drawer"), &st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		return
+	}
 	entry, ok := core.CatalogEntryByID(st.modelDrawerID)
-	if !st.modelDrawerOpen || !ok || entry.Kind != core.CatalogModel {
+	if !ok || entry.Kind != core.CatalogModel {
 		st.modelDrawerOpen = false
 		drawerTitle := tr(c, "downloads.model_drawer.title")
 		drawer(c.Key("downloads-model-detail-drawer"), &st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)

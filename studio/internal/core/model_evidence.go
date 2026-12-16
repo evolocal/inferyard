@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"hash/fnv"
 	"math"
 	"os"
 	"path/filepath"
@@ -425,4 +426,46 @@ func (s *Service) BestSpeedFor(model, engine string) (*EngineSpeedRecord, bool) 
 		return bestSpeedFromEvidence(s.ModelBenchmarkEvidence(), modelKey, engine)
 	}
 	return nil, false
+}
+
+// RecommendationFingerprint returns a content hash over all recommendation-relevant
+// evidence records (including every sample used by RecommendationRecord, not just
+// the per-engine fastest summary in ByEngine).
+func (e ModelEvidenceSummary) RecommendationFingerprint() uint64 {
+	h := fnv.New64a()
+	fnvWriteStr(h, e.Model)
+	fnvWriteU64(h, uint64(e.targetContext))
+	hashRec := func(rec EngineSpeedRecord) {
+		fnvWriteStr(h, rec.Engine)
+		fnvWriteStr(h, rec.binaryPath)
+		fnvWriteStr(h, rec.ReportRef)
+		fnvWriteStr(h, rec.Exclusivity)
+		fnvWriteStr(h, rec.CreatedAt)
+		fnvWriteU64(h, math.Float64bits(rec.TokensPerSecond))
+		if rec.Measurement != nil {
+			fnvWriteStr(h, rec.Measurement.Suite)
+			fnvWriteStr(h, rec.Measurement.MeasuredAt)
+			for _, b := range rec.Measurement.Backends {
+				fnvWriteStr(h, b)
+			}
+			if rec.Measurement.ContextSize != nil {
+				fnvWriteU64(h, uint64(*rec.Measurement.ContextSize))
+			}
+			if rec.Measurement.SpeedTPS != nil {
+				fnvWriteU64(h, math.Float64bits(*rec.Measurement.SpeedTPS))
+			}
+			if rec.Measurement.PassRate != nil {
+				fnvWriteU64(h, math.Float64bits(*rec.Measurement.PassRate))
+			}
+		}
+	}
+	fnvWriteU64(h, uint64(len(e.samples)))
+	for _, rec := range e.samples {
+		hashRec(rec)
+	}
+	fnvWriteU64(h, uint64(len(e.ByEngine)))
+	for _, rec := range e.ByEngine {
+		hashRec(rec)
+	}
+	return h.Sum64()
 }

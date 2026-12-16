@@ -2,6 +2,7 @@ package pages
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -68,6 +69,9 @@ func (s *viewState) selectPageNow(id string) {
 	resolved := s.resolvePageRedirect(id)
 	s.navigateToNow(resolved, pick(resolved == "benchmarks", s.detailID, ""))
 	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil {
+		return
+	}
+	if !s.shouldVerifyEngines(false, true, time.Now()) {
 		return
 	}
 	svc, ctx := s.service, s.nodeContext()

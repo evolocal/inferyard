@@ -77,7 +77,7 @@ func (ch modelEngineChoices) renderSpeeds(c *ui.Context, engine core.EngineAsset
 func modelEngineLaunchSlotWidth(c *ui.Context, engineLabel string) float32 {
 	m := tactileButtonMetricsFor(c, sizeMD)
 	text := trf(c, "models.card.launch", "engine", engineLabel)
-	tw, _ := c.MeasureText(0, ui.Span{Text: text, Size: m.LabelSize, Weight: 600})
+	tw := cachedMeasureTextWidth(c, text, m.LabelSize, 600, false)
 	chrome := m.PaddingX + m.IconPaddingX + m.Border*2
 	return max(squareIconButtonSize(c), float32(math.Ceil(float64(tw)))+m.IconSize+m.IconGap+chrome)
 }

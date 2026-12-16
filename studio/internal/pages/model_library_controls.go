@@ -154,7 +154,7 @@ func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildC
 
 func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) ui.Element {
 	t := tokens(c)
-	phW, _ := c.MeasureText(0, ui.Span{Text: placeholder, Size: t.Type.Body})
+	phW := cachedMeasureTextWidth(c, placeholder, t.Type.Body, 0, false)
 	targetW := max(float32(236), min(float32(340), phW+72))
 	host := ui.Box(c.Key(key)).Width(targetW).MaxWidthPercent(100).Shrink(0)
 	availW := estimatedContentWidth(c)

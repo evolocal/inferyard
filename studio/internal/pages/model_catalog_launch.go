@@ -28,6 +28,25 @@ type catalogLaunch struct {
 }
 
 func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant) catalogLaunch {
+	return s.catalogLaunchForWithProj(fam, v, s.hashCatalogProjectionState())
+}
+
+func (s *viewState) catalogLaunchForWithProj(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, projHash uint64) catalogLaunch {
+	lc := &s.modelsCache.launches
+	if lc.entries == nil || lc.projHash != projHash {
+		lc.projHash = projHash
+		if lc.entries == nil {
+			lc.entries = make(map[catalogLaunchCacheKey]catalogLaunch, 96)
+		} else {
+			clear(lc.entries)
+		}
+	}
+	key := catalogLaunchCacheKey{
+		famID: fam.ID, varID: v.ID, engine: v.Engine, backend: string(v.Fit.Backend), ctx: v.RecommendedContext,
+	}
+	if cached, ok := lc.entries[key]; ok {
+		return cached
+	}
 	if !v.Evidence.UsableForRecommendation() {
 		v = v.ForRun(v.Engine, v.Fit.Backend, v.RecommendedContext)
 	}
@@ -61,6 +80,7 @@ func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferya
 		plan.missingSource = remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""
 	}
 	plan.fit = s.catalogLaunchFit(plan, v, entry)
+	lc.entries[key] = plan
 	return plan
 }
 
@@ -219,7 +239,7 @@ func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 					components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
 				})
 			}
-			w, _ := c.MeasureText(0, ui.Span{Text: text, Size: t.Type.Caption, Weight: 600})
+			w := cachedMeasureTextWidth(c, text, t.Type.Caption, 600, false)
 			ui.Box(c).MinWidth(float32(math.Ceil(float64(w)))).Shrink(0).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color).SingleLine()
 			})

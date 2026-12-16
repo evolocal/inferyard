@@ -149,7 +149,7 @@ func renderDownloadIconAndDot(c *ui.Context, dotKey, kind, iconHint, stage, stat
 
 func measuredMDButtonWidth(c *ui.Context, label string) float32 {
 	m := tactileButtonMetricsFor(c, sizeMD)
-	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+	w := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
 	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonOutline, m) + 2
 }
 

@@ -301,7 +301,7 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 	}
 }
 
-func (s *Service) Registry() Registry { return s.buildRegistryFromData(s.registry()) }
+func (s *Service) Registry() Registry { return s.registryCached() }
 
 func (e registryEntry) publicModel() ModelAsset { m := e.model; m.Path = e.path; return m }
 

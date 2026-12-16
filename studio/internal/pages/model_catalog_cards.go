@@ -73,7 +73,7 @@ func catalogEngineSelectWidth(c *ui.Context) float32 {
 	}
 	var maxOptW float32
 	for _, lbl := range labels {
-		if w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: t.Type.Body}); w > maxOptW {
+		if w := cachedMeasureTextWidth(c, lbl, t.Type.Body, 0, false); w > maxOptW {
 			maxOptW = w
 		}
 	}

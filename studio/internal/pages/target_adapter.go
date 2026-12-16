@@ -23,7 +23,7 @@ func (s *viewState) activeRegistry() core.Registry {
 	if !s.remoteView() {
 		return s.registry
 	}
-	return core.ProjectNodeRegistry(s.activeNode())
+	return s.cachedRemoteRegistry(s.activeNode())
 }
 
 func (s *viewState) activeDevice() core.DeviceResponse {

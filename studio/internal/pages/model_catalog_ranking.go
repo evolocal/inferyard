@@ -1,14 +1,41 @@
 package pages
 
 import (
+	"hash/fnv"
+	"unsafe"
+
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
+func hashCatalogFilterArgs(st *modelCatalogUIState, query, locale string) uint64 {
+	h := fnv.New64a()
+	if st != nil {
+		fnvStr(h, st.engineFilter)
+		fnvStr(h, st.engineName)
+		fnvStr(h, st.intentFilter)
+		fnvStr(h, st.curationFilter)
+	}
+	fnvStr(h, query)
+	fnvStr(h, locale)
+	return h.Sum64()
+}
+
 // Project every variant before ranking. Only the returned slices belong to the
 // current view. A service starting or stopping must not change the cached data.
 func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compatible, excluded []inferyard.ModelCatalogFamily) {
+	projHash := s.hashCatalogProjectionState()
+	return s.filterCatalogFamiliesWithProj(families, st, query, locale, projHash)
+}
+
+func (s *viewState) filterCatalogFamiliesWithProj(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string, projHash uint64) (compatible, excluded []inferyard.ModelCatalogFamily) {
+	famPtr := unsafe.SliceData(families)
+	filterHash := hashCatalogFilterArgs(st, query, locale)
+	fc := &s.modelsCache.filtered
+	if fc.valid && fc.projHash == projHash && fc.famPtr == famPtr && fc.famLen == len(families) && fc.filterHash == filterHash {
+		return fc.compatible, fc.excluded
+	}
 	engines := s.catalogFilterEngines(st)
 	var candidates []inferyard.ModelCatalogFamily
 	for _, fam := range families {
@@ -16,7 +43,7 @@ func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamil
 		if !ok {
 			continue
 		}
-		projected.Variants = s.liveCatalogVariants(projected, st)
+		projected.Variants = s.liveCatalogVariantsWithProj(projected, st, projHash)
 		if len(projected.Variants) == 0 {
 			continue
 		}
@@ -33,10 +60,14 @@ func (s *viewState) filterCatalogFamilies(families []inferyard.ModelCatalogFamil
 			compatible = append(compatible, fam)
 		}
 	}
+	*fc = catalogFilteredCache{
+		valid: true, projHash: projHash, famPtr: famPtr, famLen: len(families),
+		filterHash: filterHash, compatible: compatible, excluded: excluded,
+	}
 	return compatible, excluded
 }
 
-func (s *viewState) liveCatalogVariants(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState) []inferyard.ModelCatalogVariant {
+func (s *viewState) liveCatalogVariantsWithProj(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState, projHash uint64) []inferyard.ModelCatalogVariant {
 	variants := fam.Variants
 	if len(variants) == 0 && fam.BestVariant.ID != "" {
 		variants = []inferyard.ModelCatalogVariant{fam.BestVariant}
@@ -46,7 +77,7 @@ func (s *viewState) liveCatalogVariants(fam inferyard.ModelCatalogFamily, st *mo
 		if st.intentFilter == "long_context" {
 			v = v.ForRun(v.Engine, v.Fit.Backend, catalog.LongContext)
 		}
-		plan := s.catalogLaunchFor(fam, v)
+		plan := s.catalogLaunchForWithProj(fam, v, projHash)
 		if plan.missingSource {
 			continue
 		}
@@ -77,9 +108,19 @@ func defaultCatalogFilter() *modelCatalogUIState {
 }
 
 func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
-	snap.Families, _ = s.filterCatalogFamilies(snap.Families, defaultCatalogFilter(), "", "")
-	snap.Spotlight = catalog.BuildSpotlight(snap.Families)
-	return snap
+	projHash := s.hashCatalogProjectionState()
+	snapPtr := unsafe.SliceData(snap.Families)
+	sc := &s.modelsCache.spotlight
+	if sc.valid && sc.projHash == projHash && sc.snapPtr == snapPtr && sc.snapLen == len(snap.Families) {
+		return sc.snap
+	}
+	out := snap
+	out.Families, _ = s.filterCatalogFamiliesWithProj(snap.Families, defaultCatalogFilter(), "", "", projHash)
+	out.Spotlight = catalog.BuildSpotlight(out.Families)
+	*sc = catalogSpotlightCache{
+		valid: true, projHash: projHash, snapPtr: snapPtr, snapLen: len(snap.Families), snap: out,
+	}
+	return out
 }
 
 type catalogDisplayOrderState struct {

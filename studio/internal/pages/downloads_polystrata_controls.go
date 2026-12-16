@@ -163,11 +163,7 @@ func nodePrefersCUDA(node core.NodeSnapshot) bool {
 }
 
 func (s *viewState) localPrefersCUDA() bool {
-	if rec, ok := core.ParseStarterRecommendation(s.device.Snapshot); ok && rec.Backend == "cuda" {
-		return true
-	}
-	snap, err := parseDeviceSnapshot(s.device.Snapshot)
-	return err == nil && snap != nil && hardwareHasNVIDIAGPU(nodeHardware(snap))
+	return s.cachedLocalPrefersCUDA()
 }
 
 func (s *viewState) isCatalogEngineBuildInstalled(famID string, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) bool {
