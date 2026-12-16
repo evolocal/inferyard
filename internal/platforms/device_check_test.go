@@ -30,9 +30,17 @@ func writeTestGGUF(t *testing.T, path string, kvs map[string]any, tensors uint64
 		case string:
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
 			writeStr(val)
+		case uint16:
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(2))
+			_ = binary.Write(&buf, binary.LittleEndian, val)
 		case uint32:
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
 			_ = binary.Write(&buf, binary.LittleEndian, val)
+		case int32:
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(5))
+			_ = binary.Write(&buf, binary.LittleEndian, val)
+		default:
+			t.Fatalf("unsupported gguf test value type %T for key %q", v, k)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

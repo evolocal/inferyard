@@ -130,6 +130,8 @@ func buildSyntheticGGUF(t *testing.T, version uint32, tensors uint64, kvs []gguf
 		switch kv.kind {
 		case 0:
 			buf.WriteByte(kv.val.(uint8))
+		case 2:
+			_ = binary.Write(&buf, binary.LittleEndian, kv.val.(uint16))
 		case 4:
 			_ = binary.Write(&buf, binary.LittleEndian, kv.val.(uint32))
 		case 5:

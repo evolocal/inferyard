@@ -57,8 +57,14 @@ func writeTestGGUF(t *testing.T, p string, tensors uint64, kvs ...ggufKV) string
 		case string:
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
 			appendGGUFString(&buf, v)
+		case uint16:
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(2))
+			_ = binary.Write(&buf, binary.LittleEndian, v)
 		case uint32:
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+			_ = binary.Write(&buf, binary.LittleEndian, v)
+		case int32:
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(5))
 			_ = binary.Write(&buf, binary.LittleEndian, v)
 		case int64:
 			_ = binary.Write(&buf, binary.LittleEndian, uint32(11))
