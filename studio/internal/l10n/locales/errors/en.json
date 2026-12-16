@@ -152,6 +152,7 @@
   "err.vram_unobservable": "Unable to query available VRAM on the machine. Check GPU driver status.",
   "err.free_vram_below_threshold": "Available VRAM is below the safety threshold.",
   "err.auxiliary_gguf_not_standalone": "Selected GGUF is an auxiliary MTP weight file and cannot run as a standalone model.",
+  "err.split_gguf_incomplete": "Split GGUF model shards are incomplete or inconsistent. Download all shards before starting.",
   "err.directory_quant_incompatible": "Selected directory model quantization format is not compatible with this engine.",
   "err.python_runtime_unavailable": "This action requires the inferyard Python CLI on the target machine. Install it on that machine and retry.",
   "err.mlx_vlm_required": "This model architecture requires mlx-vlm (>= 0.8.4) in the mlx-lm virtual environment. Repair or update the mlx-lm engine and retry.",

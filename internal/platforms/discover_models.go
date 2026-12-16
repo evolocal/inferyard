@@ -3,12 +3,9 @@ package platforms
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"inferyard/internal/config"
@@ -27,8 +24,6 @@ var (
 		"__pycache__":   true,
 	}
 
-	ggufShardRE = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})\.gguf$`)
-
 	ggufStringKeys = []string{
 		"general.name",
 		"general.architecture",
@@ -36,20 +31,6 @@ var (
 		"tokenizer.chat_template.default",
 	}
 )
-
-// ParseGGUFShardFilename parses *-NNNNN-of-MMMMM.gguf filenames (1-based index, total >= 2).
-func ParseGGUFShardFilename(name string) (prefix string, index int, total int, ok bool) {
-	m := ggufShardRE.FindStringSubmatch(name)
-	if len(m) != 4 {
-		return "", 0, 0, false
-	}
-	idx, err1 := strconv.Atoi(m[2])
-	tot, err2 := strconv.Atoi(m[3])
-	if err1 != nil || err2 != nil || tot < 2 || idx < 1 || idx > tot {
-		return "", 0, 0, false
-	}
-	return m[1], idx, tot, true
-}
 
 func isPolystrataMTPDirName(name string) bool {
 	return name == "mtp" || strings.HasPrefix(name, "mtp-")
@@ -140,10 +121,22 @@ func parseGGUFMetadataFields(meta map[string]any) (arch any, ctxLen any, fileTyp
 	return arch, ctxLen, fileType, nil
 }
 
+type ggufFileInspect struct {
+	info          map[string]any
+	splitCount    int64
+	hasSplitCount bool
+	secondary     bool
+}
+
+func markSplitGGUFIncomplete(info map[string]any) {
+	info["status"] = "unavailable"
+	info["reason"] = "split_gguf_incomplete"
+	delete(info, "chat_template_available")
+}
+
 // InspectGGUFFile inspects one GGUF file without loading tensors, matching asset_scan.py:inspect_gguf_file.
 func InspectGGUFFile(path string, fallbackName string) map[string]any {
-	info, _ := inspectGGUFFile(path, fallbackName)
-	return info
+	return inspectGGUFFile(path, fallbackName).info
 }
 
 func resolveGGUFDisplayName(meta map[string]any, fallbackName, path string) string {
@@ -161,14 +154,16 @@ func isAuxiliaryGGUFPath(path, resolved string, meta map[string]any, tensorPtr *
 		(resolved != path && config.IsAuxiliaryGGUF(resolved, meta, tensorPtr))
 }
 
-func inspectGGUFFile(path string, fallbackName string) (map[string]any, bool) {
+func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
 	resolved := safeResolveText(path)
-	fail := func() (map[string]any, bool) {
-		return map[string]any{
-			"path":   resolved,
-			"status": "unavailable",
-			"reason": "invalid_or_unreadable_gguf",
-		}, false
+	fail := func() ggufFileInspect {
+		return ggufFileInspect{
+			info: map[string]any{
+				"path":   resolved,
+				"status": "unavailable",
+				"reason": "invalid_or_unreadable_gguf",
+			},
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -182,6 +177,7 @@ func inspectGGUFFile(path string, fallbackName string) (map[string]any, bool) {
 	if err != nil {
 		return fail()
 	}
+	splitCount, hasSplitCount := strictInt(meta["split.count"])
 	var tensorPtr *int64
 	if tc, ok := config.ReadGGUFTensorCount(path); ok {
 		tensorPtr = &tc
@@ -197,28 +193,22 @@ func inspectGGUFFile(path string, fallbackName string) (map[string]any, bool) {
 	if isAuxiliaryGGUFPath(path, resolved, meta, tensorPtr) {
 		base["status"] = "unavailable"
 		base["reason"] = "auxiliary_gguf_not_standalone"
-		return base, false
+		return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount}
 	}
 	if config.IsSecondarySplitGGUFMetadata(meta) {
-		base["status"] = "unavailable"
-		base["reason"] = "split_gguf_incomplete"
-		return base, true
+		markSplitGGUFIncomplete(base)
+		return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount, secondary: true}
 	}
 	chatOK := asString(meta["tokenizer.chat_template"]) != "" || asString(meta["tokenizer.chat_template.default"]) != ""
 	base["status"] = "available"
 	base["chat_template_available"] = chatOK
-	return base, false
+	return ggufFileInspect{info: base, splitCount: splitCount, hasSplitCount: hasSplitCount}
 }
 
 type ggufShardGroupKey struct {
 	dirKey string
 	prefix string
 	total  int
-}
-
-type ggufFileSize struct {
-	path string
-	size int64
 }
 
 type ggufInspectedEntry struct {
@@ -289,27 +279,6 @@ func primaryGGUFShardPath(shards map[int]string) string {
 	return shards[primaryIdx]
 }
 
-func collectGGUFShardFiles(total int, shards map[int]string) ([]ggufFileSize, int64, bool) {
-	var totalSize int64
-	var files []ggufFileSize
-	allReadable := true
-	for idx := 1; idx <= total; idx++ {
-		sp, exists := shards[idx]
-		if !exists {
-			allReadable = false
-			continue
-		}
-		st, err := os.Stat(sp)
-		if err != nil || !st.Mode().IsRegular() {
-			allReadable = false
-			continue
-		}
-		totalSize += st.Size()
-		files = append(files, ggufFileSize{path: safeResolveText(sp), size: st.Size()})
-	}
-	return files, totalSize, allReadable
-}
-
 func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufInspectedEntry {
 	primary := primaryGGUFShardPath(shards)
 	shardFiles, totalSize, allReadable := collectGGUFShardFiles(key.total, shards)
@@ -329,9 +298,13 @@ func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufIns
 			files: shardFiles,
 		}
 	}
-	info := InspectGGUFFile(primary, key.prefix)
+	res := inspectGGUFFile(primary, key.prefix)
+	info := res.info
 	if asString(info["status"]) == "available" {
 		info["size_bytes"] = totalSize
+		if res.hasSplitCount && res.splitCount != int64(key.total) {
+			markSplitGGUFIncomplete(info)
+		}
 		return ggufInspectedEntry{info: info, files: shardFiles}
 	}
 	info["name"] = key.prefix
@@ -350,9 +323,13 @@ func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufI
 		if shardTargets[resolved] {
 			continue
 		}
-		info, secondary := inspectGGUFFile(p, "")
-		if skipSecondarySplit && secondary {
+		res := inspectGGUFFile(p, "")
+		if skipSecondarySplit && res.secondary {
 			continue
+		}
+		info := res.info
+		if asString(info["status"]) == "available" && res.hasSplitCount && res.splitCount > 1 {
+			markSplitGGUFIncomplete(info)
 		}
 		var files []ggufFileSize
 		if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
@@ -415,24 +392,6 @@ func walkBoundedGGUFs(ctx context.Context, root string, maxDepth int, found map[
 		}
 	}
 	return nil
-}
-
-func matchingGGUFShardSiblings(parent, prefix string, total int) []string {
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return nil
-	}
-	suffix := fmt.Sprintf("-of-%05d.gguf", total)
-	var matched []string
-	for _, ent := range entries {
-		name := ent.Name()
-		p, _, t, pok := ParseGGUFShardFilename(name)
-		if pok && p == prefix && t == total && strings.HasSuffix(strings.ToLower(name), suffix) {
-			matched = append(matched, evidence.JoinRaw(parent, name))
-		}
-	}
-	sort.Strings(matched)
-	return matched
 }
 
 func discoverSingleModelPath(modelPath string) []map[string]any {

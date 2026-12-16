@@ -29,6 +29,7 @@ var ggufKeepKeys = map[string]bool{
 	"general.file_type":               true,
 	"split.no":                        true,
 	"split.count":                     true,
+	"split.tensors.count":             true,
 	"tokenizer.chat_template":         true,
 	"tokenizer.chat_template.default": true,
 }
@@ -278,7 +279,7 @@ func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...stri
 	if err != nil {
 		return nil, err
 	}
-	if tensors == 0 || count > ggufMaxKVCount {
+	if count > ggufMaxKVCount {
 		return nil, errors.New("invalid_gguf_header")
 	}
 
@@ -322,7 +323,27 @@ func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...stri
 			metadata[key] = val
 		}
 	}
+	if tensors == 0 && !isMetadataOnlyPrimarySplitGGUF(metadata) {
+		return nil, errors.New("invalid_gguf_header")
+	}
 	return metadata, nil
+}
+
+func isMetadataOnlyPrimarySplitGGUF(metadata map[string]any) bool {
+	scVal, hasCount := metadata["split.count"]
+	sc, okCount := asInt64(scVal)
+	if !hasCount || !isStrictInt(scVal) || !okCount || sc <= 1 {
+		return false
+	}
+	if snVal, hasNo := metadata["split.no"]; hasNo {
+		sn, okNo := asInt64(snVal)
+		if !isStrictInt(snVal) || !okNo || sn != 0 {
+			return false
+		}
+	}
+	stcVal, hasTotal := metadata["split.tensors.count"]
+	stc, okTotal := asInt64(stcVal)
+	return hasTotal && isStrictInt(stcVal) && okTotal && stc > 0
 }
 
 // ReadGGUFTensorCount reads the 16-byte GGUF header prefix to obtain declared tensor count.

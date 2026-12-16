@@ -106,6 +106,133 @@ func TestReadGGUFMetadataSplitNoAndSecondaryDetection(t *testing.T) {
 	}
 }
 
+func TestReadGGUFMetadataZeroTensorPrimarySplitValidation(t *testing.T) {
+	tmp := t.TempDir()
+
+	// Valid metadata-only primary shard (llama-gguf-split --no-tensor-first-split).
+	validPrimary := buildSyntheticGGUF(t, 3, 0, []ggufKV{
+		{key: "general.name", kind: 8, val: "DeepSeek-V4.1-Flash-1214"},
+		{key: "general.architecture", kind: 8, val: "deepseek2"},
+		{key: "general.file_type", kind: 4, val: uint32(31)},
+		{key: "deepseek2.context_length", kind: 4, val: uint32(163840)},
+		{key: "deepseek2.block_count", kind: 4, val: uint32(60)},
+		{key: "split.no", kind: 2, val: uint16(0)},
+		{key: "split.count", kind: 2, val: uint16(5)},
+		{key: "split.tensors.count", kind: 5, val: int32(1043)},
+		{key: "tokenizer.chat_template", kind: 8, val: "{{ messages }}"},
+	})
+	validPath := filepath.Join(tmp, "DeepSeek-00001-of-00005.gguf")
+	if err := os.WriteFile(validPath, validPrimary, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	md, err := ReadGGUFMetadata(validPath)
+	if err != nil {
+		t.Fatalf("ReadGGUFMetadata metadata-only primary shard: %v", err)
+	}
+	if md["general.architecture"] != "deepseek2" ||
+		md["deepseek2.context_length"] != int64(163840) ||
+		md["split.no"] != int64(0) ||
+		md["split.count"] != int64(5) ||
+		md["split.tensors.count"] != int64(1043) ||
+		md["tokenizer.chat_template"] != "{{ messages }}" {
+		t.Fatalf("unexpected metadata for metadata-only primary shard: %+v", md)
+	}
+	if IsSecondarySplitGGUFMetadata(md) {
+		t.Fatalf("metadata-only primary shard must not be secondary: %+v", md)
+	}
+	if IsAuxiliaryGGUF(validPath, md, nil) {
+		t.Fatalf("metadata-only primary shard must not be auxiliary: %+v", md)
+	}
+
+	// Omitted split.no defaults to primary shard (0) when split.count > 1 and split.tensors.count > 0.
+	omittedNoPath := filepath.Join(tmp, "omitted-no.gguf")
+	omittedNo := buildSyntheticGGUF(t, 3, 0, []ggufKV{
+		{key: "general.architecture", kind: 8, val: "deepseek2"},
+		{key: "split.count", kind: 2, val: uint16(5)},
+		{key: "split.tensors.count", kind: 5, val: int32(1043)},
+	})
+	if err := os.WriteFile(omittedNoPath, omittedNo, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if mdOmit, err := ReadGGUFMetadata(omittedNoPath); err != nil || mdOmit["split.tensors.count"] != int64(1043) {
+		t.Fatalf("omitted split.no metadata-only shard = (%+v, %v), want valid metadata", mdOmit, err)
+	}
+
+	invalidCases := []struct {
+		name string
+		kvs  []ggufKV
+	}{
+		{
+			name: "empty header no kvs",
+			kvs:  nil,
+		},
+		{
+			name: "standalone single file without split metadata",
+			kvs: []ggufKV{
+				{key: "general.architecture", kind: 8, val: "llama"},
+			},
+		},
+		{
+			name: "split.count equals 1",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(0)},
+				{key: "split.count", kind: 2, val: uint16(1)},
+				{key: "split.tensors.count", kind: 5, val: int32(100)},
+			},
+		},
+		{
+			name: "secondary shard with zero tensors",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(1)},
+				{key: "split.count", kind: 2, val: uint16(5)},
+				{key: "split.tensors.count", kind: 5, val: int32(1043)},
+			},
+		},
+		{
+			name: "missing split.tensors.count",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(0)},
+				{key: "split.count", kind: 2, val: uint16(5)},
+			},
+		},
+		{
+			name: "zero split.tensors.count",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(0)},
+				{key: "split.count", kind: 2, val: uint16(5)},
+				{key: "split.tensors.count", kind: 5, val: int32(0)},
+			},
+		},
+		{
+			name: "negative split.tensors.count",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(0)},
+				{key: "split.count", kind: 2, val: uint16(5)},
+				{key: "split.tensors.count", kind: 5, val: int32(-1)},
+			},
+		},
+		{
+			name: "non-int split.count",
+			kvs: []ggufKV{
+				{key: "split.no", kind: 2, val: uint16(0)},
+				{key: "split.count", kind: 8, val: "5"},
+				{key: "split.tensors.count", kind: 5, val: int32(1043)},
+			},
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "_")+".gguf")
+			if err := os.WriteFile(p, buildSyntheticGGUF(t, 3, 0, tc.kvs), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReadGGUFMetadata(p); err == nil || err.Error() != "invalid_gguf_header" {
+				t.Fatalf("ReadGGUFMetadata(%s) err = %v, want invalid_gguf_header", tc.name, err)
+			}
+		})
+	}
+}
+
 func writeSyntheticLargeGGUF(path string, numTokens int, scalarArrayLen int, mediumSkipLen int) error {
 	var buf bytes.Buffer
 	buf.WriteString("GGUF")
