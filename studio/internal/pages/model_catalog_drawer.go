@@ -41,7 +41,7 @@ func (s *viewState) renderCatalogPendingBatchPanel(c *ui.Context, snap inferyard
 		}
 		vStack(c, t.Space.Rel.Atomic, func() {
 			for _, item := range snap.PendingForHardware {
-				titleNatW, _ := c.MeasureText(0, ui.Span{Text: item.FamilyTitle, Size: t.Type.Caption, Weight: 600})
+				titleNatW := cachedMeasureTextWidth(c, item.FamilyTitle, t.Type.Caption, 600, false)
 				ui.Row(c.Key("batch-item-"+item.ArtifactID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 					Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
 					truncTextMiddle(c, item.FamilyTitle, t.Type.Caption, 600, t.Color.FgPrimary, false).
@@ -96,7 +96,7 @@ func compactCatalogCTASlotWidth(c *ui.Context) float32 {
 	t := tokens(c)
 	m := tactileButtonMetricsFor(c, sizeSM)
 	measureSM := func(label string) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+		w := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
 		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 2
 	}
 	dlW := measureSM(tr(c, "downloads.action.download"))

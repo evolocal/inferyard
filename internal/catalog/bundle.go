@@ -136,11 +136,7 @@ func extractBundleEvidenceDocs(rawEv any) (map[string]map[string]any, error) {
 
 // LoadBundleFile reads and validates a catalog.bundle.json file from disk.
 func LoadBundleFile(path string) (*RawCatalog, map[string][]RawEvidence, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	return ParseBundle(raw)
+	return loadBundleFileCached(path)
 }
 
 func isRegularFile(path string) bool {

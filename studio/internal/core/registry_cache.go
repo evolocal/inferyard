@@ -316,8 +316,8 @@ func nameEntries(entries []registryEntry, engine bool) {
 }
 
 func (s *Service) RegistryAndEvidence(summaries []ReportSummary, history RunHistoryResponse) (Registry, map[string]ModelEvidenceSummary) {
-	data := s.registry()
-	return s.buildRegistryFromData(data), s.modelBenchmarkEvidenceFromData(summaries, history, data)
+	reg, data := s.registryAndDataCached()
+	return reg, s.modelBenchmarkEvidenceFromData(summaries, history, data)
 }
 
 func appendDownloadedModelEntries(outDir string, modelsRoot *string, models map[string]int, dest *[]registryEntry) {

@@ -16,7 +16,7 @@ import (
 
 const (
 	authDiskCheckInterval = 250 * time.Millisecond
-	maxTextMeasureEntries = 512
+	maxTextMeasureEntries = 2048
 	maxTimestampEntries   = 512
 )
 

@@ -1,8 +1,8 @@
 package pages
 
 import (
+	"bytes"
 	"cmp"
-	"crypto/sha256"
 	"fmt"
 	"math"
 	"strings"
@@ -20,8 +20,7 @@ type uiHardwareMemoryInfo = catalog.MemoryPool
 
 type uiHardwareMemoryCache struct {
 	valid      bool
-	hash       [32]byte
-	rawLen     int
+	rawCopy    []byte
 	host       uiHardwareMemoryInfo
 	discrete   uiHardwareMemoryInfo
 	parseCount int
@@ -72,11 +71,10 @@ func parseUIHardwareMemory(raw []byte) (uiHardwareMemoryInfo, uiHardwareMemoryIn
 
 func (s *viewState) localHardwareMemoryBudget(forceHostMemory bool) uiHardwareMemoryInfo {
 	snap := s.activeDevice().Snapshot
-	rawLen, hash := len(snap), sha256.Sum256(snap)
-	if !s.hwMemoryCache.valid || s.hwMemoryCache.rawLen != rawLen || s.hwMemoryCache.hash != hash {
+	if !s.hwMemoryCache.valid || !bytes.Equal(s.hwMemoryCache.rawCopy, snap) {
 		hostInfo, discreteInfo := parseUIHardwareMemory(snap)
 		s.hwMemoryCache = uiHardwareMemoryCache{
-			valid: true, hash: hash, rawLen: rawLen, host: hostInfo, discrete: discreteInfo,
+			valid: true, rawCopy: append(s.hwMemoryCache.rawCopy[:0], snap...), host: hostInfo, discrete: discreteInfo,
 			parseCount: s.hwMemoryCache.parseCount + 1,
 		}
 	}

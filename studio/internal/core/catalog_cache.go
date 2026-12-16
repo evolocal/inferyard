@@ -37,6 +37,10 @@ func bumpLiveCatalogGen() {
 	liveCatalogGen.Add(1)
 }
 
+func CatalogGeneration() uint64 {
+	return liveCatalogGen.Load()
+}
+
 func buildCatalogSnapshot() *catalogSnapshot {
 	engines := catalogEngineEntries()
 	models := catalogModelEntries()

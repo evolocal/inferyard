@@ -175,14 +175,24 @@ func runDeviceRefresh(
 	ctx context.Context,
 	roots []string,
 	fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error),
+	onPreliminary func(json.RawMessage),
 ) (json.RawMessage, *ApiError) {
 	ctx = normalizeProgressCtx(ctx)
 	if ctx.Err() != nil {
 		return nil, Err("cancelled")
 	}
+	var hook func(map[string]any)
+	if onPreliminary != nil {
+		hook = func(details map[string]any) {
+			if raw, err := canonicaljson.MarshalCompact(details); err == nil && len(raw) > 0 {
+				onPreliminary(raw)
+			}
+		}
+	}
 	execRes, err := fn(ctx, platforms.InspectDeviceOptions{
 		ModelsRoots:   roots,
 		NoModelsRoots: len(roots) == 0,
+		OnPreliminary: hook,
 	})
 	if isContextCancelled(ctx, err) {
 		return nil, Err("cancelled")
@@ -276,11 +286,23 @@ func (s *Service) RefreshDevice() *ApiError {
 		s.mu.Unlock()
 		return apiErr
 	}
-	gen, capturedAt, ctx, fn := s.deviceGeneration, now(), s.ctx, inspectDevice
+	gen, capturedAt, ctx, fn, needsPrelim := s.deviceGeneration, now(), s.ctx, inspectDevice, len(s.device.Snapshot) == 0
 	s.mu.Unlock()
+	var onPreliminary func(json.RawMessage)
+	if needsPrelim {
+		onPreliminary = func(prelim json.RawMessage) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if gen != s.deviceGeneration || len(s.device.Snapshot) > 0 {
+				return
+			}
+			s.device.Snapshot, s.device.CapturedAt = prelim, ptr(capturedAt)
+			s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": nil})
+		}
+	}
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, failure := runDeviceRefresh(ctx, roots, fn)
+		snapshot, failure := runDeviceRefresh(ctx, roots, fn, onPreliminary)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if gen != s.deviceGeneration {

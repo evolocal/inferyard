@@ -319,7 +319,7 @@ func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, titl
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-			titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
+			titleNatW := cachedMeasureTextWidth(c, title, t.Type.Body, 700, false)
 			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 					Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()

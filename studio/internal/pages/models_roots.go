@@ -39,10 +39,7 @@ func (s *viewState) isExtraModelRootDir(dir, primaryRoot string) bool {
 }
 
 func (s *viewState) suggestedModelDirs() []core.SuggestedModelDir {
-	if s.service == nil {
-		return nil
-	}
-	return core.SuggestLocalModelDirs(s.registry.ModelRoots)
+	return s.cachedSuggestedModelDirs()
 }
 
 func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
@@ -55,6 +52,7 @@ func (s *viewState) mutateExtraModelsRoot(dir string, remove bool) {
 		} else if !slices.ContainsFunc(s.registry.ModelRoots, func(r string) bool { return sameModelRoot(r, dir) }) {
 			s.registry.ModelRoots = append(s.registry.ModelRoots, dir)
 		}
+		s.invalidateModelRootsCache()
 	}
 	if s.service == nil {
 		return
@@ -123,12 +121,7 @@ func (s *viewState) pickExtraModelsRoot(defaultPath string) {
 
 func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 	t, primaryRoot := tokens(c), emptyText(s.settings.Effective.ModelsRoot)
-	var extraRoots []string
-	for _, rawDir := range s.registry.ModelRoots {
-		if s.isExtraModelRootDir(rawDir, primaryRoot) {
-			extraRoots = append(extraRoots, rawDir)
-		}
-	}
+	extraRoots := s.cachedExtraModelRoots(primaryRoot)
 	vStack(c, t.Space.Rel.Tight, func() {
 		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)

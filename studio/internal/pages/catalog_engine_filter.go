@@ -74,7 +74,7 @@ func (s *viewState) catalogVersionFilterWidth(c *ui.Context, st *modelCatalogUIS
 		return 0
 	}
 	m := tactileButtonMetricsFor(c, sizeSM)
-	tw, _ := c.MeasureText(0, ui.Span{Text: s.catalogVersionFilterLabel(st), Size: m.LabelSize, Weight: 600})
+	tw := cachedMeasureTextWidth(c, s.catalogVersionFilterLabel(st), m.LabelSize, 600, false)
 	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 4
 	return min(c.Theme().Rem(16), w)
 }

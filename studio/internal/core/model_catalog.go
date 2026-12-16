@@ -15,12 +15,21 @@ import (
 var (
 	liveCatalogMu       sync.RWMutex
 	liveCatalogSnapshot *inferyard.ModelCatalogSnapshot
-	cachedCatalogMu     sync.RWMutex
-	cachedCatalogKey    string
-	cachedCatalogRaw    *catalog.RawCatalog
-	cachedEvidenceRaw   map[string][]catalog.RawEvidence
-	cachedCatalogSource string
+	cachedCatalogMu       sync.RWMutex
+	cachedCatalogKey      string
+	cachedCatalogRaw      *catalog.RawCatalog
+	cachedEvidenceRaw     map[string][]catalog.RawEvidence
+	cachedCatalogSource   string
+	bundledBundleFileOnce sync.Once
+	bundledBundleFilePath string
 )
+
+func cachedBundledBundleFile() string {
+	bundledBundleFileOnce.Do(func() {
+		bundledBundleFilePath = catalog.FindBundledBundleFile()
+	})
+	return bundledBundleFilePath
+}
 
 func SetLiveModelCatalogSnapshot(snap *inferyard.ModelCatalogSnapshot) {
 	liveCatalogMu.Lock()
@@ -45,7 +54,7 @@ func LiveModelCatalogSnapshot() *inferyard.ModelCatalogSnapshot {
 }
 
 func loadBestCatalogCached() (*catalog.RawCatalog, map[string][]catalog.RawEvidence, string) {
-	key := catalog.CachedBundleFingerprint() + "|" + catalog.FindBundledBundleFile()
+	key := catalog.CachedBundleFingerprint() + "|" + cachedBundledBundleFile()
 	cachedCatalogMu.RLock()
 	if cachedCatalogRaw != nil && cachedCatalogKey == key {
 		doc, ev, src := cachedCatalogRaw, cachedEvidenceRaw, cachedCatalogSource

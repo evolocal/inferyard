@@ -16,8 +16,12 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 	st := s.ensureDownloadsUI()
 	c.Key("downloads-engine-detail-drawer")
 	drawerTitle := tr(c, "downloads.engine_drawer.title")
+	if !st.engineDrawerOpen {
+		drawer(c, &st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		return
+	}
 	family, ok := s.engineCatalogRegistry().FamilyByID(st.engineDrawerFamilyID)
-	if !st.engineDrawerOpen || !ok || len(family.Releases) == 0 {
+	if !ok || len(family.Releases) == 0 {
 		st.engineDrawerOpen = false
 		drawer(c, &st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
 		return

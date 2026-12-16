@@ -126,6 +126,10 @@ func deviceNextSteps(recommendation map[string]any) []map[string]any {
 
 // InspectDeviceReport builds the device_preflight.v1 JSON document matching device_preflight.py:inspect_device.
 func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, diskPath string) (map[string]any, error) {
+	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil)
+}
+
+func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any)) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -167,6 +171,22 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 	if platformVal == "" {
 		platformVal = PlatformName()
 	}
+	caps := PlatformCapabilities(platformVal)
+	nextSteps := deviceNextSteps(recommendation)
+	if onPreliminary != nil && ctx.Err() == nil {
+		onPreliminary(map[string]any{
+			"kind":                   PreflightKind,
+			"hardware":               hardware,
+			"models":                 models,
+			"recommendation":         recommendation,
+			"starter_recommendation": starterRecommendation,
+			"process_interference":   nil,
+			"model_requests_sent":    0,
+			"platform_capabilities":  caps,
+			"ready_to_run":           false,
+			"next_steps":             nextSteps,
+		})
+	}
 	interfOpts := ProcessInterferenceOptions{
 		TotalMemoryBytes:     asInt64Default(hardware["memory_total_bytes"], 0),
 		AvailableMemoryBytes: asInt64Default(hardware["memory_available_bytes"], 0),
@@ -189,9 +209,9 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 		"starter_recommendation": starterRecommendation,
 		"process_interference":   interference,
 		"model_requests_sent":    0,
-		"platform_capabilities":  PlatformCapabilities(platformVal),
+		"platform_capabilities":  caps,
 		"ready_to_run":           false,
-		"next_steps":             deviceNextSteps(recommendation),
+		"next_steps":             nextSteps,
 	}, nil
 }
 
@@ -244,7 +264,7 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 		return nil, err
 	}
 	roots, diskPath := deviceScanInputs(opts)
-	report, err := InspectDeviceReport(ctx, roots, opts.ModelPath, diskPath)
+	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary)
 	if err != nil {
 		return nil, err
 	}

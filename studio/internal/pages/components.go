@@ -233,11 +233,7 @@ func applySegmentedItemBg(c *ui.Context, item ui.Element, active, disabled bool)
 func styleSegmentedItem(c *ui.Context, item ui.Element, label string, active, disabled bool, segHeight, itemRadius float32) {
 	t := tokens(c)
 	numOpt := hasDigit(label)
-	span := ui.Span{Text: label, Size: t.Type.Body, Weight: 600}
-	if numOpt {
-		span.Features = "tnum"
-	}
-	boldW, _ := c.MeasureText(0, span)
+	boldW := cachedMeasureTextWidth(c, label, t.Type.Body, 600, numOpt)
 	item.Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 		MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlX*2+2).
 		MinHeight(segHeight).Padding(0, t.Space.Inset.ControlX).Radius(itemRadius).
