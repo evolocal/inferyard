@@ -1057,6 +1057,10 @@
           "download_bytes": 28735000000,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-ud-iq3xxs",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -1064,17 +1068,17 @@
               "estimated_mem_bytes": 28586893312,
               "min_disk_bytes": 34359738368,
               "min_ram_bytes": 34359738368,
-              "quality_rank": 88,
-              "recommended_context": 8192,
-              "recommended_args": [
-                "-fa",
-                "on"
-              ],
               "platforms": {
                 "Linux": [
                   "cpu"
                 ]
-              }
+              },
+              "quality_rank": 88,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "Unsloth",
@@ -1098,16 +1102,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-UD-IQ3_XXS (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-UD-IQ3_XXS（GGUF）"
-          },
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
           }
         },
         {
           "download_bytes": 27681000000,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-ud-q2kxl",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
+            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -1115,17 +1119,17 @@
               "estimated_mem_bytes": 27102019584,
               "min_disk_bytes": 32212254720,
               "min_ram_bytes": 34359738368,
-              "quality_rank": 93,
-              "recommended_context": 8192,
-              "recommended_args": [
-                "-fa",
-                "on"
-              ],
               "platforms": {
                 "Linux": [
                   "cpu"
                 ]
-              }
+              },
+              "quality_rank": 93,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "Unsloth",
@@ -1149,16 +1153,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-UD-Q2_K_XL (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-UD-Q2_K_XL（GGUF）"
-          },
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading for the 2nd PLE shard).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载第 2 分片词表）。"
           }
         },
         {
           "download_bytes": 13386391840,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-iq2s",
+          "note": {
+            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
+            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -1166,17 +1170,17 @@
               "estimated_mem_bytes": 23202611200,
               "min_disk_bytes": 38654705664,
               "min_ram_bytes": 32212254720,
-              "quality_rank": 86,
-              "recommended_context": 8192,
-              "recommended_args": [
-                "-fa",
-                "on"
-              ],
               "platforms": {
                 "Linux": [
                   "cpu"
                 ]
-              }
+              },
+              "quality_rank": 86,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "ISTA-DASLab",
@@ -1200,16 +1204,16 @@
           "title": {
             "en": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S (GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S（GGUF）"
-          },
-          "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
           }
         },
         {
           "download_bytes": 29715747104,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-bartowski-q3km",
+          "note": {
+            "en": "Single-file GGUF requiring official llama.cpp b12969+ with -fa on.",
+            "zh-Hans": "单文件 GGUF，无需手动拼分片；需官方 llama.cpp b12969+（推荐 -fa on）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -1217,17 +1221,17 @@
               "estimated_mem_bytes": 28849418240,
               "min_disk_bytes": 34359738368,
               "min_ram_bytes": 34359738368,
-              "quality_rank": 89,
-              "recommended_context": 8192,
-              "recommended_args": [
-                "-fa",
-                "on"
-              ],
               "platforms": {
                 "Linux": [
                   "cpu"
                 ]
-              }
+              },
+              "quality_rank": 89,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "bartowski",
@@ -1251,10 +1255,6 @@
           "title": {
             "en": "Qwen4-35B-A3B-Q3_K_M (bartowski GGUF)",
             "zh-Hans": "Qwen4-35B-A3B-Q3_K_M（bartowski 单文件 GGUF）"
-          },
-          "note": {
-            "en": "Single-file GGUF requiring official llama.cpp b12969+ with -fa on.",
-            "zh-Hans": "单文件 GGUF，无需手动拼分片；需官方 llama.cpp b12969+（推荐 -fa on）。"
           }
         }
       ],
@@ -4062,6 +4062,10 @@
           "download_bytes": 27346078944,
           "format": "gguf",
           "id": "model-qwen4-27b-a3b-heretic-reap-iq4xs",
+          "note": {
+            "en": "Single-file GGUF (HuggingFace only) requiring official llama.cpp b12969+ with -fa on.",
+            "zh-Hans": "单文件 GGUF（仅 HuggingFace 源），需官方 llama.cpp b12969+（推荐 -fa on）。"
+          },
           "platform": "any",
           "profiles": [
             {
@@ -4069,17 +4073,17 @@
               "estimated_mem_bytes": 25216397312,
               "min_disk_bytes": 32212254720,
               "min_ram_bytes": 32212254720,
-              "quality_rank": 87,
-              "recommended_context": 8192,
-              "recommended_args": [
-                "-fa",
-                "on"
-              ],
               "platforms": {
                 "Linux": [
                   "cpu"
                 ]
-              }
+              },
+              "quality_rank": 87,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 8192
             }
           ],
           "publisher": "Yanauto",
@@ -4098,10 +4102,6 @@
           "title": {
             "en": "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS (GGUF)",
             "zh-Hans": "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS（GGUF）"
-          },
-          "note": {
-            "en": "Single-file GGUF (HuggingFace only) requiring official llama.cpp b12969+ with -fa on.",
-            "zh-Hans": "单文件 GGUF（仅 HuggingFace 源），需官方 llama.cpp b12969+（推荐 -fa on）。"
           }
         }
       ],
@@ -4129,6 +4129,86 @@
         "zh-Hans": "基于 Qwen4-35B-A3B 的 REAP 专家剪枝 27B-A3B 衍生版（Heretic 单文件 IQ4_XS）：开启思考模式在 39 GiB Linux 纯 CPU 取得 114/120、5.98 tok/s 与 23.5 GiB 内存。"
       },
       "title": "Qwen4-27B-A3B-Heretic-REAP"
+    },
+    {
+      "architecture": "Qwen4-MoE",
+      "artifacts": [
+        {
+          "download_bytes": 21997876448,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-fable5-coding-q4km",
+          "note": {
+            "en": "Omits the Qwen4 per-layer engram table (~21.8 GiB Q8_0 or ~11.5 GiB IQ4_NL). Requires llama.cpp with --ple <engram.gguf> (e.g. banyohavlusu23/Qwen4-35B-A3B-PLE-Q8_0-GGUF or Unsloth engram IQ4_NL) and -fa on.",
+            "zh-Hans": "不含 Qwen4 逐层词表（PLE/engram），运行前须通过 llama.cpp 的 --ple <engram.gguf> 挂载配套词表（推荐 Q8_0 约 21.8 GB 或 Unsloth IQ4_NL 约 11.5 GB），推荐附加 -fa on。"
+          },
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 37707874304,
+              "min_disk_bytes": 48318382080,
+              "min_ram_bytes": 47244640256,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 80,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 32768
+            }
+          ],
+          "publisher": "banyohavlusu23",
+          "quantization": "Q4_K_M",
+          "sha256": "a4190e24de5923275d6521e2587f9408b363cafb4348f3d8f4f2ab4f203cf00d",
+          "sources": {
+            "hf": {
+              "path": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf",
+              "repo": "banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF",
+              "revision": "d08636e859248c83d79e0e66c6d08d1d73f89e2f"
+            },
+            "modelscope": {
+              "path": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf",
+              "repo": "banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF",
+              "revision": "39ee083dfd963f40bf9aebc684c7e56407d6309d"
+            }
+          },
+          "summary": {
+            "en": "Fable-5 coding & debugging distilled Qwen4-35B-A3B MoE (Q4_K_M GGUF, paired with Q8_0 --ple engram table): 115/120 on zh-core and 23/30 on zh-os-ops (thinking mode on, 32K context) at 68.1 tok/s decode and 35.1 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "基于 Qwen4-35B-A3B 的 Fable-5 编程与调试蒸馏版 MoE（Q4_K_M GGUF，配对 Q8_0 --ple 词表）：开启思考模式（32K 上下文）在 64 GiB Apple Silicon 上取得 zh-core 115/120、zh-os-ops 23/30、68.1 tok/s 解码与 35.1 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-Q4_K_M（GGUF）"
+          }
+        }
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context"
+      ],
+      "featured_rank": 60,
+      "id": "qwen4-35b-a3b-fable-5-coding",
+      "intents": [
+        "balanced",
+        "coding",
+        "quality"
+      ],
+      "max_context": 1048576,
+      "params": "35B-A3B",
+      "publisher": "banyohavlusu23",
+      "status": "active",
+      "summary": {
+        "en": "Fable-5 coding & debugging distilled LoRA fine-tune of Qwen4-35B-A3B MoE (requires external --ple engram table): Q4_K_M reaches 115/120 on zh-core and 23/30 on zh-os-ops at 68.1 tok/s decode and 35.1 GiB RSS on 64 GiB Apple Silicon.",
+        "zh-Hans": "基于 Qwen4-35B-A3B 的 Fable-5 编程与调试蒸馏微调 MoE（需挂载 --ple 词表）：Q4_K_M 在 64 GiB Apple Silicon 上取得 zh-core 115/120、zh-os-ops 23/30、68.1 tok/s 解码与 35.1 GiB 内存。"
+      },
+      "title": "Qwen4-35B-A3B-Fable-5-Coding-Distilled"
     }
   ],
   "schema_version": 1
