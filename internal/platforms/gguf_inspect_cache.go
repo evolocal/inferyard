@@ -50,7 +50,12 @@ func readCachedGGUFMetadata(path, resolved string, info os.FileInfo) (map[string
 	ggufMetaCacheMu.Lock()
 	if cached, ok := ggufMetaCache[key]; ok {
 		ggufMetaCacheMu.Unlock()
-		return cloneMap(cached.meta), cached.tensorCount, cached.hasTensor, cached.err
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, 0, false, err
+		}
+		_ = f.Close()
+		return cloneMap(cached.meta), cached.tensorCount, cached.hasTensor, nil
 	}
 	if flight, ok := ggufMetaCacheInflight[key]; ok {
 		ggufMetaCacheMu.Unlock()
@@ -72,10 +77,12 @@ func readCachedGGUFMetadata(path, resolved string, info os.FileInfo) (map[string
 
 	ggufMetaCacheMu.Lock()
 	delete(ggufMetaCacheInflight, key)
-	if len(ggufMetaCache) >= ggufMetaCacheLimit {
-		clear(ggufMetaCache)
+	if err == nil {
+		if len(ggufMetaCache) >= ggufMetaCacheLimit {
+			clear(ggufMetaCache)
+		}
+		ggufMetaCache[key] = val
 	}
-	ggufMetaCache[key] = val
 	ggufMetaCacheMu.Unlock()
 	close(flight.done)
 

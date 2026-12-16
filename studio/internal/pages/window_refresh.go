@@ -158,7 +158,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	// Stage 1 (sync): settings/status, bgRefresh invalidation, live core & detail snapshots.
 	s.collectRefreshSettingsAndStatus(&batch)
-	batch.device, batch.tasks, batch.downloads = s.service.Device(), s.service.RunTasks(), s.service.Downloads()
+	batch.tasks, batch.downloads = s.service.RunTasks(), s.service.Downloads()
 	s.detailMu.Lock()
 	batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID
 	s.detailMu.Unlock()

@@ -70,6 +70,24 @@ func assertValidDeviceSnapshot(tb testing.TB, raw []byte) {
 	}
 }
 
+func assertAvailableModelsCount(tb testing.TB, raw []byte, want int) {
+	tb.Helper()
+	snap, err := parseDeviceSnapshot(raw)
+	if err != nil || snap == nil {
+		tb.Fatalf("invalid device snapshot: err=%v", err)
+	}
+	models := snap.list("models")
+	avail := 0
+	for _, entry := range models {
+		if m, ok := entry.(map[string]any); ok && m["status"] == "available" {
+			avail++
+		}
+	}
+	if len(models) != want || avail != want {
+		tb.Fatalf("models=%d available=%d, want %d/%d", len(models), avail, want, want)
+	}
+}
+
 func waitStudioDeviceInUI(tb testing.TB, ctx context.Context, s *viewState, wake <-chan struct{}, cursor uint64) uint64 {
 	tb.Helper()
 	deadline := time.After(5 * time.Second)
@@ -150,6 +168,10 @@ func BenchmarkMachineInfoStudioColdStart(b *testing.B) {
 	}
 }
 
+// BenchmarkMachineInfoStudioColdStartMultiGGUF measures repeated Service rebuilds
+// against a populated 8-GGUF models directory (same process; process-level GGUF
+// metadata cache is warm after initial setup, while every iteration re-verifies
+// live file readability and full device/UI refresh).
 func BenchmarkMachineInfoStudioColdStartMultiGGUF(b *testing.B) {
 	ws := buildPerfWorkspace(b)
 	modelsDir := filepath.Join(ws.root, "models")
@@ -170,6 +192,7 @@ func BenchmarkMachineInfoStudioColdStartMultiGGUF(b *testing.B) {
 		s.refreshMask(refreshAll)
 		_ = waitStudioDeviceInUI(b, ctx, s, wake, cursor)
 		assertValidDeviceSnapshot(b, s.device.Snapshot)
+		assertAvailableModelsCount(b, s.device.Snapshot, 8)
 		b.StopTimer()
 		off()
 		cancel()

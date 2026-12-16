@@ -2,9 +2,11 @@ package platforms
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -78,5 +80,57 @@ func TestGGUFInspectCacheInvalidatesOnChangeAndSourceJSON(t *testing.T) {
 	res3 := InspectGGUFFile(modelPath, "")
 	if res3["status"] != "unavailable" || res3["reason"] != "auxiliary_gguf_not_standalone" {
 		t.Fatalf("auxiliary inspect = %+v, want unavailable/auxiliary_gguf_not_standalone", res3)
+	}
+}
+
+func TestGGUFInspectCacheRespectsPermissionChanges(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX chmod(0000) readability test requires non-root Unix")
+	}
+
+	dir := t.TempDir()
+	modelPath := filepath.Join(dir, "perm-test.gguf")
+	writeSimpleTestGGUF(t, modelPath, "Perm-Model", "llama", 16)
+	t.Cleanup(func() { _ = os.Chmod(modelPath, 0o600) })
+
+	statusOf := func() string {
+		t.Helper()
+		models, err := DiscoverModels(context.Background(), []string{dir}, "")
+		if err != nil {
+			t.Fatalf("DiscoverModels: %v", err)
+		}
+		if len(models) != 1 {
+			t.Fatalf("DiscoverModels returned %d models, want 1", len(models))
+		}
+		got, _ := models[0]["status"].(string)
+		return got
+	}
+
+	// 0000 -> 0600: initial permission error must not be persistently cached.
+	if err := os.Chmod(modelPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(); got != "unavailable" {
+		t.Fatalf("status under 0000 = %q, want unavailable", got)
+	}
+	if err := os.Chmod(modelPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(); got != "available" {
+		t.Fatalf("status after 0000->0600 = %q, want available", got)
+	}
+
+	// 0600 -> 0000 -> 0600: cached success must still enforce live readability.
+	if err := os.Chmod(modelPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(); got != "unavailable" {
+		t.Fatalf("status after 0600->0000 = %q, want unavailable", got)
+	}
+	if err := os.Chmod(modelPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(); got != "available" {
+		t.Fatalf("status after 0000->0600 recovery = %q, want available", got)
 	}
 }

@@ -112,11 +112,17 @@ func BenchmarkRemotePeerSyncSingleNode(b *testing.B) {
 }
 
 func BenchmarkRemoteResyncThreeNodes(b *testing.B) {
-	svc, _, _, cleanup := setupRemoteBenchHub(b, 3, 20*time.Millisecond)
+	svc, _, ids, cleanup := setupRemoteBenchHub(b, 3, 20*time.Millisecond)
 	defer cleanup()
 	b.ResetTimer()
 	for b.Loop() {
 		svc.nodes.resyncNodes("")
+		for _, id := range ids {
+			snap, err := svc.Node(id)
+			if err != nil || len(snap.DeviceSnapshot.Snapshot) == 0 || len(snap.AssetsSnapshot.Snapshot) == 0 {
+				b.Fatalf("node %s missing snapshot after resync: err=%+v", id, err)
+			}
+		}
 	}
 }
 

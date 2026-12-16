@@ -1,6 +1,9 @@
 package core
 
 import (
+	"context"
+	"inferyard/studio/internal/remote"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -64,4 +67,54 @@ func TestSyncPeerRuntimeAndResyncNodesParallel(t *testing.T) {
 			t.Fatalf("node %s missing device snapshot after resync: err=%+v", id, err)
 		}
 	}
+}
+
+func TestSyncNodeLibraryConcurrentDoneDownloadTriggersFollowUpScan(t *testing.T) {
+	svc, hub, ids, cleanup := setupRemoteBenchHub(t, 1, 0)
+	defer cleanup()
+
+	nodeID := ids[0]
+	peer := hub.peers[nodeID]
+	var assetsCalls atomic.Int32
+	peer.responses[remote.MethodNodeDownloadList] = map[string]any{
+		"downloads": []map[string]any{
+			{"task_id": "dl-done-1", "state": "done", "kind": "model"},
+		},
+	}
+	// Make assets.scan return before download.list so assetsScanSeq bumps first,
+	// deterministically exercising the concurrent follow-up refresh path.
+	peer.beforeCall = func(callCtx context.Context, method string) error {
+		switch method {
+		case remote.MethodNodeAssetsScan:
+			assetsCalls.Add(1)
+		case remote.MethodNodeDownloadList:
+			timer := time.NewTimer(25 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-callCtx.Done():
+				return callCtx.Err()
+			case <-timer.C:
+			}
+		}
+		return nil
+	}
+
+	if _, apiErr := svc.ProbeNode(context.Background(), nodeID); apiErr != nil {
+		t.Fatalf("ProbeNode: %+v", apiErr)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snap, err := svc.Node(nodeID)
+		if err == nil && assetsCalls.Load() >= 2 && len(snap.AssetsSnapshot.Snapshot) > 0 {
+			for _, dl := range snap.Downloads {
+				if dl.TaskID == "dl-done-1" && dl.State == "done" {
+					return
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	snap, _ := svc.Node(nodeID)
+	t.Fatalf("timed out waiting for follow-up scan to publish completed download: assetsCalls=%d downloads=%+v", assetsCalls.Load(), snap.Downloads)
 }
