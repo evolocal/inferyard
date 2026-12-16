@@ -74,7 +74,7 @@ func QualifyBoundaryEnvironment(
 	if err != nil {
 		return nil, err
 	}
-	_, reqEnvSealed := sealed["request-environment.jsonl"]
+	_, reqEnvSealed := evidence.HasManifestFile(sealed, "request-environment.jsonl")
 	if !boSealed || !reqEnvSealed {
 		return map[string]any{
 			"eligible":      false,

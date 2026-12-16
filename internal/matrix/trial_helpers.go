@@ -333,3 +333,38 @@ func urlParsePort(rawURL string) (int, error) {
 	}
 	return port, nil
 }
+
+func removeMatrixDirectChild(parentDir, targetDir string) error {
+	parent := strings.TrimSpace(parentDir)
+	target := strings.TrimSpace(targetDir)
+	if parent == "" || target == "" {
+		return nil
+	}
+	cleanParent := filepath.Clean(parent)
+	cleanTarget := filepath.Clean(target)
+	base := filepath.Base(cleanTarget)
+	if base == "" || base == "." || base == ".." || filepath.Dir(cleanTarget) != cleanParent {
+		return fmt.Errorf("refusing to remove path outside %s", cleanParent)
+	}
+	parentInfo, err := os.Lstat(cleanParent)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return fmt.Errorf("refusing to remove child under invalid parent %s", cleanParent)
+	}
+	targetInfo, err := os.Lstat(cleanTarget)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
+		return fmt.Errorf("refusing to remove non-directory or symlink %s", cleanTarget)
+	}
+	return os.RemoveAll(cleanTarget)
+}

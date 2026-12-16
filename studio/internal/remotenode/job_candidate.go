@@ -57,8 +57,10 @@ func (m *JobManager) runCandidateJob(
 		return
 	}
 	defer func() {
-		st.stopWatch()
-		if reason := stopTempService(st.svcMgr, st.tempServiceID, st.record); reason != "" {
+		st.recordMu.Lock()
+		succeeded := stringField(st.record, "state") == "done"
+		st.recordMu.Unlock()
+		if reason := st.cleanupEphemeral(succeeded); reason != "" {
 			st.recordMu.Lock()
 			_ = m.saveJobRecord(st.jobID, st.record)
 			snap := cloneMapShallow(st.record)
@@ -71,6 +73,7 @@ func (m *JobManager) runCandidateJob(
 	if err == nil {
 		return
 	}
+	st.cleanupEphemeral(false)
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 		m.setCandidateStage(st, "", map[string]any{
 			"state":       "cancelled",
@@ -87,6 +90,21 @@ func (m *JobManager) runCandidateJob(
 		"finished_at": time.Now().UTC().Format(time.RFC3339),
 		"error":       formatJobError(err),
 	})
+}
+
+func (st *candidateRunState) cleanupEphemeral(succeeded bool) string {
+	st.stopWatch()
+	st.stopWatch = func() {}
+	sid := st.tempServiceID
+	st.tempServiceID = ""
+	reason := cleanupTempService(st.svcMgr, sid, nil, succeeded)
+	if reason != "" {
+		st.recordMu.Lock()
+		st.record["temp_service_stop_error"] = reason
+		st.recordMu.Unlock()
+	}
+	removeJobOpsDir(st.jobDir, st.opsDir)
+	return reason
 }
 
 func (m *JobManager) executeCandidateJobBody(
@@ -321,6 +339,7 @@ func (m *JobManager) recordCandidateBundleResult(st *candidateRunState, res rt.R
 				"limitations": append([]string(nil), res.Limitations...),
 			}
 		}
+		st.cleanupEphemeral(false)
 		m.setCandidateStage(st, "", extra)
 		return true
 	}
@@ -356,6 +375,7 @@ func (m *JobManager) finalizeCandidateReport(ctx context.Context, st *candidateR
 	if err := writeAtomicPrivateJSON(filepath.Join(reportDir, "provenance.json"), prov); err != nil {
 		return err
 	}
+	st.cleanupEphemeral(true)
 	m.setCandidateStage(st, "", map[string]any{
 		"state":            "done",
 		"status":           "done",

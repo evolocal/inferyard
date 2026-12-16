@@ -225,9 +225,9 @@ func TestOSOpsEpisodeMultiTurnPassAndOfflineRescore(t *testing.T) {
 	if _, err := store.Seal(evidence.TrialSealOptions{}); err != nil {
 		t.Fatalf("store.Seal: %v", err)
 	}
-	events, _, err := evidence.ReadJSONL(filepath.Join(store.Dir(), "events.jsonl"), false)
+	events, _, err := evidence.ReadLogJSONL(store.Dir(), "events.jsonl", false)
 	if err != nil {
-		t.Fatalf("ReadJSONL(events.jsonl): %v", err)
+		t.Fatalf("ReadLogJSONL(events.jsonl): %v", err)
 	}
 	reduced, err := evidence.ReduceEvents(events, evidence.ReduceOptions{
 		Selection: map[string]any{"case_ids": []any{caseDoc["case_id"].(string)}, "scorer_sha256": scorerSHA},
@@ -301,9 +301,9 @@ func TestOSOpsEpisodeMaxTurnsToolCallsCleanObservedAndReduce(t *testing.T) {
 	if _, err := store.Seal(evidence.TrialSealOptions{}); err != nil {
 		t.Fatalf("store.Seal: %v", err)
 	}
-	events, _, err := evidence.ReadJSONL(filepath.Join(store.Dir(), "events.jsonl"), false)
+	events, _, err := evidence.ReadLogJSONL(store.Dir(), "events.jsonl", false)
 	if err != nil {
-		t.Fatalf("ReadJSONL: %v", err)
+		t.Fatalf("ReadLogJSONL: %v", err)
 	}
 	reduced, err := evidence.ReduceEvents(events, evidence.ReduceOptions{
 		Selection: map[string]any{"case_ids": []any{caseDoc["case_id"].(string)}, "scorer_sha256": scorerSHA},

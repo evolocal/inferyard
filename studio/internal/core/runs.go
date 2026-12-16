@@ -200,6 +200,12 @@ func (s *Service) RunDetail(id string) (RunTaskDetail, *ApiError) {
 }
 
 func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
+	var cleanupOps *runEntry
+	defer func() {
+		if cleanupOps != nil {
+			s.cleanupContextSpeedOps(cleanupOps)
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.runs {
@@ -211,6 +217,9 @@ func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
 		}
 		if t.Task.Queued {
 			t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
+			if t.Task.ContextSpeed != nil {
+				cleanupOps = t
+			}
 		} else {
 			t.Task.State = "cancelling"
 			if t.cancel != nil {

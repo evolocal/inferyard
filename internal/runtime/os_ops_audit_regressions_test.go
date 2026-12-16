@@ -13,7 +13,6 @@ import (
 	"inferyard/internal/community"
 	"inferyard/internal/contracts/timing"
 	"inferyard/internal/evidence"
-	"path/filepath"
 )
 
 type cancelAfterFirstToolTurnAdapter struct {
@@ -263,7 +262,7 @@ func TestOSOpsNativeMultiTurnMetricsDecodeStepsMissingAndLabUsage(t *testing.T) 
 		if fmt.Sprint(td.Requests[0]["completion_tokens"]) != "45" {
 			t.Fatalf("expected completion_tokens=45, got %v", td.Requests[0]["completion_tokens"])
 		}
-		events, _, err := evidence.ReadJSONL(filepath.Join(*res.EvidenceDir, "events.jsonl"), false)
+		events, _, err := evidence.ReadLogJSONL(*res.EvidenceDir, "events.jsonl", false)
 		if err != nil {
 			t.Fatalf("ReadJSONL: %v", err)
 		}

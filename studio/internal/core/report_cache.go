@@ -66,8 +66,8 @@ type cachedCandidateDesc struct {
 }
 
 type fileStatSig struct {
-	exists, regular bool
-	size, modTime   int64
+	exists, regular, compressed bool
+	size, modTime               int64
 }
 
 type cachedRunScan struct {
@@ -261,6 +261,22 @@ func lstatSig(path string) (fileStatSig, error) {
 	return fileStatSig{exists: true, regular: info.Mode().IsRegular(), size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
 }
 
+func lstatLogSig(dir, logicalName string) (fileStatSig, error) {
+	phys, compressed, exists, err := evidence.ResolveLogName(dir, logicalName)
+	if err != nil {
+		return fileStatSig{}, err
+	}
+	if !exists {
+		return fileStatSig{}, nil
+	}
+	sig, err := lstatSig(filepath.Join(dir, phys))
+	if err != nil {
+		return fileStatSig{}, err
+	}
+	sig.compressed = compressed
+	return sig, nil
+}
+
 func readHostDirtyRunID(path string) (string, error) { return evidence.ReadDirtyRunID(path) }
 
 func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
@@ -272,7 +288,7 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 	if manErr != nil || (manSig.exists && !manSig.regular) {
 		return cachedRunScan{}, false
 	}
-	evSig, evErr := lstatSig(filepath.Join(dir, "events.jsonl"))
+	evSig, evErr := lstatLogSig(dir, "events.jsonl")
 	if evErr != nil || (evSig.exists && !evSig.regular) {
 		return cachedRunScan{}, false
 	}
@@ -294,7 +310,7 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 	}
 
 	a := newAggregate(r.Inputs)
-	rows, _, tailErr := evidence.Tail(filepath.Join(r.Path, "events.jsonl"), evidence.Cursor{})
+	rows, _, tailErr := evidence.TailLog(r.Path, "events.jsonl", evidence.Cursor{})
 	if tailErr != nil && !os.IsNotExist(tailErr) {
 		return cachedRunScan{}, false
 	}

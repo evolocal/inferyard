@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"inferyard/internal/evidence"
 )
 
 func writeFinishedRun(t *testing.T, root, reason string) {
@@ -66,5 +68,38 @@ func TestHistoryTreatsAbnormalStopAfterLastCaseAsIncomplete(t *testing.T) {
 		if (run.Score.Rate != nil) != (v.completeness == "complete") {
 			t.Errorf("%s: rate = %v, want rate only for complete run", reason, run.Score.Rate)
 		}
+	}
+}
+
+func TestHistoryScansCompressedSealedRuns(t *testing.T) {
+	s := testService(t)
+	ws, err := canonical(t.TempDir())
+	must(t, err)
+	root := filepath.Join(ws, "results")
+	s.settings.WorkspaceRoot = &ws
+
+	writeFinishedRun(t, root, "plan_finished")
+	runDir := filepath.Join(root, "plan_finished")
+
+	// Prime cache on plain events.jsonl first, then compress to events.jsonl.gz and re-scan.
+	before, apiErr := s.History()
+	mustAPI(t, apiErr)
+	if len(before.StandaloneRuns) != 1 || before.StandaloneRuns[0].Status != "complete" {
+		t.Fatalf("unexpected pre-compression history: %+v", before.StandaloneRuns)
+	}
+	if err := evidence.CompressTopLevelJSONL(runDir); err != nil {
+		t.Fatalf("CompressTopLevelJSONL: %v", err)
+	}
+	after, apiErr := s.History()
+	mustAPI(t, apiErr)
+	if len(after.StandaloneRuns) != 1 {
+		t.Fatalf("compressed history runs = %d, want 1", len(after.StandaloneRuns))
+	}
+	got := after.StandaloneRuns[0]
+	if !got.Sealed || got.Status != "complete" || str(got.Completeness) != "complete" || str(got.StopReason) != "plan_finished" {
+		t.Fatalf("unexpected compressed run summary: %+v", got)
+	}
+	if got.Score == nil || got.Score.Passed != 2 || got.Score.Valid != 2 || got.Score.Rate == nil {
+		t.Fatalf("unexpected compressed run score: %+v", got.Score)
 	}
 }

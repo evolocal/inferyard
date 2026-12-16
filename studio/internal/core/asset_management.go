@@ -199,7 +199,7 @@ func (s *Service) assetWorkspaceBusyLocked() bool {
 }
 
 func isSealedEvidenceMarker(name string) bool {
-	return name == "manifest.json" || name == "events.jsonl" || name == "studio.json" || name == "run-result.json"
+	return name == "manifest.json" || name == "events.jsonl" || name == "events.jsonl.gz" || name == "studio.json" || name == "run-result.json"
 }
 
 func canRemoveSingleGGUFDir(parent, matchedRoot, ggufName string) bool {

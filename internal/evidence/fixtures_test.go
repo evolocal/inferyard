@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -256,7 +257,12 @@ func generateRealV1RunFromV2(t *testing.T, v2Dir, v1Dir string) string {
 		writeCanonical(InputFiles[kind], doc)
 	}
 	for _, copyName := range []string{"events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl"} {
-		raw, err := os.ReadFile(filepath.Join(v2Dir, copyName))
+		rc, _, err := OpenLog(v2Dir, copyName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
 		if err != nil {
 			t.Fatal(err)
 		}

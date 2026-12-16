@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"io"
 	"os"
 	"slices"
 
@@ -52,27 +53,64 @@ func checkProjectionManifestSizes(root string, manifest map[string]any) error {
 }
 
 func memoryTailLimit(root string) ([]string, error) {
-	p, err := evidence.LocalFile(root, "memory.jsonl")
+	phys, compressed, exists, err := evidence.ResolveLogName(root, "memory.jsonl")
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
-	if err != nil {
+	if !exists {
 		return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
-	}
-	if st.Size() > 0 {
-		var b [1]byte
-		if _, err := f.ReadAt(b[:], st.Size()-1); err != nil {
+	if !compressed {
+		p, err := evidence.LocalFile(root, phys)
+		if err != nil {
+			return nil, err
+		}
+		f, err := os.Open(p)
+		if err != nil {
 			return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
 		}
-		if b[0] != '\n' {
-			return []string{"memory_truncated_tail"}, nil
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil {
+			return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
 		}
+		if st.Size() > 0 {
+			var b [1]byte
+			if _, err := f.ReadAt(b[:], st.Size()-1); err != nil {
+				return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
+			}
+			if b[0] != '\n' {
+				return []string{"memory_truncated_tail"}, nil
+			}
+		}
+		return nil, nil
+	}
+	rc, _, err := evidence.OpenLog(root, phys)
+	if err != nil {
+		return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
+	}
+	var lastByte byte
+	sawAny := false
+	buf := make([]byte, 32*1024)
+	for {
+		n, rErr := rc.Read(buf)
+		if n > 0 {
+			lastByte = buf[n-1]
+			sawAny = true
+		}
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			_ = rc.Close()
+			return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
+		}
+	}
+	if err := rc.Close(); err != nil {
+		return nil, evidence.NewEvidenceError("corrupt_jsonl_evidence")
+	}
+	if sawAny && lastByte != '\n' {
+		return []string{"memory_truncated_tail"}, nil
 	}
 	return nil, nil
 }
@@ -133,8 +171,8 @@ func ReadRunProjection(root string) (*TrialData, error) {
 		return nil, err
 	}
 	manifestFiles := asMap(asMap(ev.Manifest())["files"])
-	_, sealedEvents := manifestFiles["events.jsonl"]
-	eventsSHA, hasEvSHA := ev.Reads().Hashes()["events.jsonl"]
+	_, sealedEvents := evidence.HasManifestFile(manifestFiles, "events.jsonl")
+	eventsSHA, hasEvSHA := ev.LogSHA256("events.jsonl")
 	return &TrialData{
 		Root:            ev.Root(),
 		Run:             inputs.run,

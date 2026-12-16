@@ -48,9 +48,9 @@ func CurrentBuildInfo() BuildInfo {
 }
 
 type BoundPaths struct {
-	Workspace, Results, Models, Engines, Settings string
-	ReadOnlyModels, ReadOnlyEngines               []string
-	Source, WindowTitle, SourceLabel              string
+	Workspace, Results, Models, Engines, Reports, Settings string
+	ReadOnlyModels, ReadOnlyEngines                        []string
+	Source, WindowTitle, SourceLabel                       string
 }
 
 func (p *BoundPaths) clone() *BoundPaths {
@@ -76,6 +76,11 @@ func validateCanonicalBoundPath(path string) error {
 func (p *BoundPaths) validate() error {
 	for _, path := range []string{p.Workspace, p.Results, p.Models, p.Engines, p.Settings} {
 		if err := validateCanonicalBoundPath(path); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(p.Reports) != "" {
+		if err := validateCanonicalBoundPath(p.Reports); err != nil {
 			return err
 		}
 	}

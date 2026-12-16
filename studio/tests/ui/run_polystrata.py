@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import os
 import shutil
@@ -54,10 +55,18 @@ def _collect_run_summaries(workspace: Path) -> list[dict[str, object]]:
     for mf in sorted(workspace.glob("results/*/manifest.json")):
         try:
             mdoc = json.loads(mf.read_text(encoding="utf-8"))
+            ev_gz = mf.parent / "events.jsonl.gz"
             ev_path = mf.parent / "events.jsonl"
+            if ev_gz.is_file():
+                with gzip.open(ev_gz, "rt", encoding="utf-8", errors="replace") as fh:
+                    raw_lines = fh.read().splitlines()[-8:]
+            elif ev_path.is_file():
+                raw_lines = ev_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:]
+            else:
+                raw_lines = []
             last_events = [
                 {"kind": ev.get("kind"), "phase": ev.get("phase"), "data": ev.get("data")}
-                for line in (ev_path.read_text(encoding="utf-8", errors="replace").splitlines()[-8:] if ev_path.is_file() else [])
+                for line in raw_lines
                 for ev in (json.loads(line),)
             ]
             summaries.append({

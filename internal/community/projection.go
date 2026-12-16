@@ -239,7 +239,7 @@ func readRunReasoningMode(runDir, fallback string) string {
 }
 
 func scorerVersionFromEvents(runDir string) string {
-	f, err := os.Open(filepath.Join(runDir, "events.jsonl"))
+	f, err := openRunLog(runDir, "events.jsonl")
 	if err != nil {
 		return ""
 	}

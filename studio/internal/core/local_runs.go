@@ -21,6 +21,7 @@ type CandidateRunsRequest struct {
 
 type candidateRunState struct {
 	candidate, family, group string
+	boundDir                 string
 	reused, bound            *EngineState
 	description              inferyard.CandidateDescription
 	size, modTime            int64
@@ -291,6 +292,9 @@ func (s *Service) bindCandidateRunConfig(ctx context.Context, t *runEntry, state
 	if failure != nil {
 		return "", failure
 	}
+	s.mu.Lock()
+	t.local.boundDir = output
+	s.mu.Unlock()
 	opts, failure := buildBindServiceOptions(t.local.candidate, output, state.Pid, state.Endpoint)
 	if failure != nil {
 		return "", failure

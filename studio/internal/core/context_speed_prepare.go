@@ -185,11 +185,15 @@ func (s *Service) planContextSpeed(ctx context.Context, t *runEntry, ops, bound 
 
 func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req StartContextSpeedRequest) (failure *ApiError) {
 	ownedStarted := false
+	opsCreated := false
 	defer func() {
 		if failure != nil && ownedStarted {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			_ = s.stopEngineForHandoff(cleanup)
+		}
+		if failure != nil && opsCreated {
+			s.cleanupContextSpeedOps(t)
 		}
 	}()
 	model, e := s.resourcePath(req.Model, false)
@@ -200,6 +204,7 @@ func (s *Service) prepareContextSpeed(ctx context.Context, t *runEntry, req Star
 	if _, err := os.Lstat(ops); !os.IsNotExist(err) {
 		return Conflict("output_exists")
 	}
+	opsCreated = true
 	candidate, bound := filepath.Join(ops, "candidates", "selected"), filepath.Join(ops, "bound", "selected")
 	for _, dir := range []string{filepath.Dir(candidate), filepath.Dir(bound)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

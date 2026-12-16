@@ -81,7 +81,7 @@ func ReadTrial(root string, opts ReadTrialOptions) (*TrialData, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, sealedEvents := manifestFiles["events.jsonl"]
+	_, sealedEvents := evidence.HasManifestFile(manifestFiles, "events.jsonl")
 	drain := evidence.ServiceDrain(events, sealedEvents, len(eventTails) > 0, engineObs)
 	if err := evidence.ValidateCapacityStop(asMap(inputs.plan["experiment"]), reduced.Requests, reduced.StopReason); err != nil {
 		return nil, err
@@ -136,7 +136,7 @@ func ReadTrial(root string, opts ReadTrialOptions) (*TrialData, error) {
 		}
 	}
 	manifestSHA, hasManifestSHA := ev.Reads().Hashes()["manifest.json"]
-	eventsSHA, hasEventsSHA := ev.Reads().Hashes()["events.jsonl"]
+	eventsSHA, hasEventsSHA := ev.LogSHA256("events.jsonl")
 	return &TrialData{
 		Root:                 ev.Root(),
 		Run:                  inputs.run,

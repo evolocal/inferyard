@@ -126,7 +126,7 @@ func VerifyReference(root string, ref map[string]any, trial *TrialEvidence) erro
 		"observation": "observations.jsonl",
 		"request":     "request-bodies.jsonl",
 	}[kind]
-	if filepath.Base(targetPath) != expectedContainer {
+	if CanonicalLogName(filepath.Base(targetPath)) != expectedContainer {
 		return NewEvidenceError("evidence_reference_member_container_mismatch")
 	}
 	parentDir := filepath.Dir(targetPath)
@@ -189,6 +189,9 @@ func VerifyReference(root string, ref map[string]any, trial *TrialEvidence) erro
 	}
 	if actual == nil || !ValuesEqual(actual["member"], member) {
 		return NewEvidenceError("evidence_reference_member_mismatch")
+	}
+	if actual["path"] != filepath.Base(targetPath) {
+		return NewEvidenceError("evidence_reference_member_container_mismatch")
 	}
 	if actual["sha256"] != ref["sha256"] {
 		return NewEvidenceError("evidence_reference_hash_mismatch")

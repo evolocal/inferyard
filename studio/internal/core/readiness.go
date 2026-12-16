@@ -65,6 +65,9 @@ func derivedModelsRoot(u UserSettings, paths *BoundPaths) *string {
 }
 
 func derivedReportsRoot(u UserSettings, paths *BoundPaths) *string {
+	if paths != nil && strings.TrimSpace(paths.Reports) != "" {
+		return ptr(filepath.Clean(paths.Reports))
+	}
 	if paths != nil && strings.TrimSpace(paths.Workspace) != "" {
 		return ptr(filepath.Join(filepath.Clean(paths.Workspace), "reports"))
 	}

@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"bufio"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -244,51 +243,9 @@ func ReadJSONObject(path string) (map[string]any, error) {
 	return obj, nil
 }
 
-// ReadJSONL reads newline-delimited JSON objects from path.
+// ReadJSONL reads newline-delimited JSON objects from path, transparently handling *.jsonl.gz.
 func ReadJSONL(path string, allowTruncated bool) ([]map[string]any, bool, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, false, NewEvidenceError("corrupt_jsonl_evidence")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false, NewEvidenceError("corrupt_jsonl_evidence")
-	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
-	records := []map[string]any{}
-	truncated := false
-	for {
-		line, rErr := reader.ReadBytes('\n')
-		if len(line) > 0 {
-			if line[len(line)-1] != '\n' {
-				truncated = true
-				if !allowTruncated {
-					return records, true, NewEvidenceError("sealed_jsonl_truncated")
-				}
-				break
-			}
-			if !utf8.Valid(line) {
-				return records, truncated, NewEvidenceError("corrupt_jsonl_evidence")
-			}
-			parsed, pErr := canonicaljson.ParseStrict(line)
-			if pErr != nil {
-				return records, truncated, NewEvidenceError("corrupt_jsonl_evidence")
-			}
-			obj, ok := asMap(parsed)
-			if !ok {
-				return records, truncated, NewEvidenceError("invalid_jsonl_record")
-			}
-			records = append(records, obj)
-		}
-		if rErr == io.EOF {
-			break
-		}
-		if rErr != nil {
-			return records, truncated, NewEvidenceError("corrupt_jsonl_evidence")
-		}
-	}
-	return records, truncated, nil
+	return readJSONLPath(path, strings.HasSuffix(path, ".jsonl.gz"), allowTruncated)
 }
 
 // RelativeSource returns a POSIX relative path from out to path, or an absolute fallback.

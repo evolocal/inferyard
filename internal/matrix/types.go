@@ -171,6 +171,7 @@ type ExecuteOptions struct {
 	HostLockPath       string
 	HostStatePath      string
 	PublishReportsRoot string
+	PruneRaw           bool
 	Deps               *MatrixDeps
 }
 
@@ -201,7 +202,7 @@ func RunMatrixWorker(ctx context.Context, args []string, version string, stdout,
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	planPath, outDir, code, ok := parseMatrixWorkerFlags(args, stdout, stderr)
+	planPath, outDir, pruneRaw, code, ok := parseMatrixWorkerFlags(args, stdout, stderr)
 	if !ok {
 		return code
 	}
@@ -211,6 +212,7 @@ func RunMatrixWorker(ctx context.Context, args []string, version string, stdout,
 		OutDir:   outDir,
 		Version:  ver,
 		Stderr:   stderr,
+		PruneRaw: pruneRaw,
 	})
 	if err != nil {
 		return handleMatrixWorkerError(stdout, stderr, err)
@@ -218,38 +220,42 @@ func RunMatrixWorker(ctx context.Context, args []string, version string, stdout,
 	return writeMatrixWorkerEnvelope(stdout, stderr, exitCode, env)
 }
 
-func parseMatrixWorkerFlags(args []string, stdout, stderr io.Writer) (string, string, int, bool) {
+func parseMatrixWorkerFlags(args []string, stdout, stderr io.Writer) (string, string, bool, int, bool) {
 	fs := flag.NewFlagSet("_internal matrix-run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	planFlag := fs.String("plan", "", "path to matrix_plan JSON file (required)")
 	outFlag := fs.String("out", "", "matrix output directory (required)")
+	pruneRawFlag := fs.Bool("prune-raw", false, "prune raw smoke/, trials/, and .node-state/ after a complete run")
 	jsonFlag := fs.Bool("json", false, "emit JSON result")
 	if err := fs.Parse(args); err != nil {
-		return "", "", emitMatrixWorkerArgError(stdout, stderr, err.Error()), false
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, err.Error()), false
 	}
 	if fs.NArg() > 0 {
-		return "", "", emitMatrixWorkerArgError(stdout, stderr, "unexpected positional arguments"), false
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, "unexpected positional arguments"), false
 	}
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
 	if setFlags["json"] && !*jsonFlag {
-		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--json does not accept false"), false
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, "--json does not accept false"), false
+	}
+	if setFlags["prune-raw"] && !*pruneRawFlag {
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, "--prune-raw does not accept false"), false
 	}
 	if !setFlags["plan"] || *planFlag == "" {
-		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--plan is required"), false
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, "--plan is required"), false
 	}
 	if !setFlags["out"] || *outFlag == "" {
-		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--out is required"), false
+		return "", "", false, emitMatrixWorkerArgError(stdout, stderr, "--out is required"), false
 	}
 	planPath, err := evidence.ResolvePath(*planFlag)
 	if err != nil {
-		return "", "", emitMatrixWorkerIOError(stdout, stderr), false
+		return "", "", false, emitMatrixWorkerIOError(stdout, stderr), false
 	}
 	outDir, err := evidence.ResolvePath(*outFlag)
 	if err != nil {
-		return "", "", emitMatrixWorkerIOError(stdout, stderr), false
+		return "", "", false, emitMatrixWorkerIOError(stdout, stderr), false
 	}
-	return planPath, outDir, ExitComplete, true
+	return planPath, outDir, *pruneRawFlag, ExitComplete, true
 }
 
 func writeMatrixWorkerEnvelope(stdout, stderr io.Writer, code int, env CommandEnvelope) int {

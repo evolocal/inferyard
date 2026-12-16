@@ -23,19 +23,11 @@ func ClockSpan(root string) (map[string]any, error) {
 	if err != nil {
 		return nil, evidence.NewEvidenceError("unsafe_evidence_path")
 	}
-	reqEnvPath, err := evidence.LocalFile(resolved, "request-environment.jsonl")
+	records, trunc1, err := evidence.ReadLogJSONL(resolved, "request-environment.jsonl", true)
 	if err != nil {
 		return nil, err
 	}
-	eventsPath, err := evidence.LocalFile(resolved, "events.jsonl")
-	if err != nil {
-		return nil, err
-	}
-	records, trunc1, err := evidence.ReadJSONL(reqEnvPath, true)
-	if err != nil {
-		return nil, err
-	}
-	events, trunc2, err := evidence.ReadJSONL(eventsPath, true)
+	events, trunc2, err := evidence.ReadLogJSONL(resolved, "events.jsonl", true)
 	if err != nil {
 		return nil, err
 	}

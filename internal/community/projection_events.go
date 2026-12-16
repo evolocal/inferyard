@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -123,7 +122,7 @@ func tryExtractFromEventsFallback(runDir string) (projectedRunFields, bool, erro
 	for _, c := range bundle.Cases {
 		caseCat[c.CaseID] = c.Category
 	}
-	requests, stopped, truncated, err := reduceEventsFile(filepath.Join(runDir, "events.jsonl"), selection.CaseIDs, caseCat, isDuration)
+	requests, stopped, truncated, err := reduceEventsFile(runDir, selection.CaseIDs, caseCat, isDuration)
 	if err != nil {
 		return projectedRunFields{}, true, err
 	}
@@ -146,7 +145,7 @@ func tryExtractFromEventsFallback(runDir string) (projectedRunFields, bool, erro
 		QualityNumerator:        qNum,
 		QualityDenominator:      qDen,
 	}
-	in.SampledPeakRSSBytes, in.SampledPeakGPUBytes = reduceFallbackMemoryPeaks(filepath.Join(runDir, "memory.jsonl"))
+	in.SampledPeakRSSBytes, in.SampledPeakGPUBytes = reduceFallbackMemoryPeaks(runDir)
 	in.LatencyP50Ms, in.LatencyP95Ms = reduceFallbackLatency(requests)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	return fields, true, err
@@ -168,8 +167,8 @@ func isDurationWorkload(plan layout2Plan, trialID string) bool {
 	return false
 }
 
-func reduceEventsFile(path string, selected []string, caseCat map[string]string, isDuration bool) ([]reducedRequest, string, bool, error) {
-	lines, truncated, err := readJSONLLines(path)
+func reduceEventsFile(runDir string, selected []string, caseCat map[string]string, isDuration bool) ([]reducedRequest, string, bool, error) {
+	lines, truncated, err := readJSONLLines(runDir, "events.jsonl")
 	if err != nil {
 		return nil, "", false, err
 	}

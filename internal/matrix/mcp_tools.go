@@ -109,6 +109,10 @@ func (t *MCPTools) defs() []mcpToolDef {
 				"properties": map[string]any{
 					"plan_path": planInput["plan_path"],
 					"out":       outProp,
+					"prune_raw": map[string]any{
+						"type":        "boolean",
+						"description": "prune raw smoke/, trials/, and .node-state/ after a complete matrix run",
+					},
 				},
 				"required": []string{"plan_path", "out"},
 			},
@@ -252,6 +256,14 @@ func (t *MCPTools) handleStart(arguments map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	pruneRaw := false
+	if rawPrune, exists := arguments["prune_raw"]; exists && rawPrune != nil {
+		b, ok := rawPrune.(bool)
+		if !ok {
+			return nil, &ToolError{Message: "prune_raw must be a boolean"}
+		}
+		pruneRaw = b
+	}
 	valRaw, err := t.handleValidate(map[string]any{"plan_path": planPath})
 	if err != nil {
 		return nil, err
@@ -276,6 +288,9 @@ func (t *MCPTools) handleStart(arguments map[string]any) (any, error) {
 		return nil, err
 	}
 	argv := []string{exePath, "matrix", "run", "--plan", planPath, "--out", outDir}
+	if pruneRaw {
+		argv = append(argv, "--prune-raw")
+	}
 	logPath := filepath.Join(outDir, MatrixLogFile)
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {

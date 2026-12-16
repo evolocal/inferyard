@@ -1,6 +1,7 @@
 package reporting
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,7 +31,12 @@ func convertV2ToV1(t *testing.T, v2Dir, v1Dir string) string {
 		writeCanonicalFile(t, filepath.Join(v1Dir, fname), doc)
 	}
 	for _, logName := range []string{"events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl"} {
-		raw, err := os.ReadFile(filepath.Join(v2Dir, logName))
+		rc, _, err := evidence.OpenLog(v2Dir, logName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(rc)
+		_ = rc.Close()
 		if err != nil {
 			t.Fatal(err)
 		}

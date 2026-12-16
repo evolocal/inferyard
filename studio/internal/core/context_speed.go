@@ -102,8 +102,14 @@ func (s *Service) runContextSpeedPrepareAsync(ctx context.Context, cancel contex
 	defer cancel()
 	failure := s.prepareContextSpeed(ctx, t, req)
 	s.mu.Lock()
+	failed := failure != nil || ctx.Err() != nil || s.closing
+	if failed && failure == nil {
+		s.mu.Unlock()
+		s.cleanupContextSpeedOps(t)
+		s.mu.Lock()
+	}
 	defer s.mu.Unlock()
-	if failure != nil || ctx.Err() != nil || s.closing {
+	if failed {
 		t.Task.State = "failed"
 		if ctx.Err() != nil {
 			t.Task.State = "cancelled"
@@ -263,10 +269,13 @@ func (s *Service) readAndApplySpeedResult(t *runEntry, state *string, failure **
 	s.mu.Lock()
 	t.cancel, t.Task.ContextSpeed.Stage = stop, "reading"
 	s.state(t)
-	readingTask := clone(t.Task.ContextSpeed)
+	readingTask, recordRoot, taskID := clone(t.Task.ContextSpeed), t.recordRoot, t.Task.TaskId
 	s.mu.Unlock()
-	result, e := s.readContextSpeed(readCtx, "", readingTask)
+	result, e := s.readContextSpeed(readCtx, taskID, readingTask)
 	stop()
+	if e == nil && result.ReadState == "readable" && recordRoot != "" {
+		_ = saveSpeedResult(recordRoot, taskID, result)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e != nil {
@@ -311,6 +320,7 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	state, failure := classifySpeedExecOutcome(ctx, outcome)
 	s.readAndApplySpeedResult(t, &state, &failure)
 	exclusivity.finish(t)
+	s.cleanupContextSpeedOps(t)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.Task.State, t.Task.Error, t.Task.FinishedAt, t.Task.ContextSpeed.Stage = state, failure, ptr(now()), state

@@ -36,6 +36,7 @@ func runMatrixRun(args []string) int {
 	planFlag := fs.String("plan", "", "path to matrix_plan JSON file (required)")
 	outFlag := fs.String("out", "", "new directory, or the same one to resume (required)")
 	reportsRootFlag := fs.String("reports-root", "", "optional Studio shared reports root to mirror report/studio.json into")
+	pruneRawFlag := fs.Bool("prune-raw", false, "prune raw smoke/, trials/, and .node-state/ after a complete matrix run")
 	jsonFlag := fs.Bool("json", false, "emit JSON result")
 	if code, ok := parseFlagSet(fs, cmd, args); !ok {
 		return code
@@ -43,7 +44,7 @@ func runMatrixRun(args []string) int {
 	if fs.NArg() > 0 {
 		return emitArgumentError(cmd, "unexpected positional arguments")
 	}
-	if code, ok := rejectExplicitFalseFlags(fs, cmd, boolFlagCheck{"json", jsonFlag}); !ok {
+	if code, ok := rejectExplicitFalseFlags(fs, cmd, boolFlagCheck{"json", jsonFlag}, boolFlagCheck{"prune-raw", pruneRawFlag}); !ok {
 		return code
 	}
 	if !flagWasSet(fs, "plan") {
@@ -85,6 +86,7 @@ func runMatrixRun(args []string) int {
 		Version:            ver,
 		Stderr:             os.Stderr,
 		PublishReportsRoot: publishReportsRoot,
+		PruneRaw:           *pruneRawFlag,
 	})
 	if err != nil {
 		return handleExecutionError(cmd, err)

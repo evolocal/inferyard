@@ -90,11 +90,12 @@ var (
 )
 
 func isLegacyUnsupportedSource(name string) bool {
-	leaf := name
-	if idx := strings.LastIndex(name, "/"); idx >= 0 {
-		leaf = name[idx+1:]
+	canonical := CanonicalLogName(name)
+	leaf := canonical
+	if idx := strings.LastIndex(canonical, "/"); idx >= 0 {
+		leaf = canonical[idx+1:]
 	}
-	if name == "migration.json" || name == "requests.jsonl" || name == "token-budgets.json" || name == "request-files" {
+	if canonical == "migration.json" || canonical == "requests.jsonl" || canonical == "token-budgets.json" || canonical == "request-files" {
 		return true
 	}
 	return strings.HasSuffix(leaf, ".request.json") && !validRequestSnapshotRe.MatchString(leaf)
@@ -179,6 +180,11 @@ func IdentifyLayout(reads *TrialReads) (int, error) {
 	if err := requireCurrentSourcesInRoot(reads.root, names); err != nil {
 		return 0, err
 	}
+	for name := range nameSet {
+		if strings.HasSuffix(name, ".jsonl.gz") && nameSet[strings.TrimSuffix(name, ".gz")] {
+			return 0, NewEvidenceError("mixed_evidence_layout")
+		}
+	}
 	var declared any
 	hasDeclared := false
 	if reads.manifest != nil {
@@ -219,7 +225,7 @@ func IdentifyLayout(reads *TrialReads) (int, error) {
 		}
 		if reads.manifest != nil {
 			for reqFile := range BaseFiles {
-				if _, ok := manifestFiles[reqFile]; !ok {
+				if _, ok := HasManifestFile(manifestFiles, reqFile); !ok {
 					return 0, NewEvidenceError("incomplete_layout_manifest")
 				}
 			}
@@ -241,7 +247,8 @@ func IdentifyLayout(reads *TrialReads) (int, error) {
 		}
 		return 0, NewEvidenceError("evidence_layout_conflict")
 	}
-	if nameSet["observations.jsonl"] || nameSet["request-bodies.jsonl"] {
+	if nameSet["observations.jsonl"] || nameSet["observations.jsonl.gz"] ||
+		nameSet["request-bodies.jsonl"] || nameSet["request-bodies.jsonl.gz"] {
 		return 0, NewEvidenceError("mixed_evidence_layout")
 	}
 	if !nameSet["run.json"] {
@@ -265,7 +272,7 @@ func HasRunInventory(root string) (bool, error) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if runInventoryFiles[name] || strings.HasSuffix(name, ".request.json") {
+		if runInventoryFiles[CanonicalLogName(name)] || strings.HasSuffix(name, ".request.json") {
 			return true, nil
 		}
 	}
@@ -322,10 +329,11 @@ func (b *BaselineEvidence) Observation(kind, stage, key string) (map[string]any,
 }
 
 func (b *BaselineEvidence) CheckedJSONL(name string) ([]map[string]any, []string, error) {
-	if !baselineLogs[name] {
+	logical := CanonicalLogName(name)
+	if !baselineLogs[logical] {
 		return nil, nil, NewEvidenceError("invalid_baseline_log_query")
 	}
-	return b.reads.CheckedJSONL(name)
+	return b.reads.CheckedJSONL(logical)
 }
 
 func (b *BaselineEvidence) Root() string { return filepath.Clean(b.root) }

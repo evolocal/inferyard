@@ -160,7 +160,19 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 	}
 	_, _ = fmt.Fprintf(stderr, "%s token=%s pid=%d\n", StartedMarker, token, os.Getpid())
 
-	var deps MatrixDeps
+	var (
+		deps        MatrixDeps
+		managedExec *NodeTrialExecutor
+		execClosed  bool
+	)
+	closeManagedExec := func() {
+		if managedExec != nil && !execClosed {
+			execClosed = true
+			managedExec.Close()
+		}
+	}
+	defer closeManagedExec()
+
 	if opts.Deps != nil {
 		deps = *opts.Deps
 	} else {
@@ -174,7 +186,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 		if err := exec.Open(); err != nil {
 			return 0, CommandEnvelope{}, err
 		}
-		defer exec.Close()
+		managedExec = exec
 		probes := DefaultProbesWithStatePath(opts.HostStatePath)
 		deps = MatrixDeps{
 			Executor:     exec,
@@ -190,6 +202,7 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 	}
 
 	code, summary, err := RunMatrix(ctx, opts.PlanPath, opts.OutDir, deps)
+	closeManagedExec()
 	if err != nil {
 		if reason, ok := IsBlocked(err); ok {
 			_, _ = fmt.Fprintf(stderr, "matrix blocked: %s\n", reason)
@@ -243,6 +256,15 @@ func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnv
 			lims = append(lims, "report_publish_failed")
 		} else if pubPath != "" {
 			details["published_studio_report"] = pubPath
+		}
+	}
+	if opts.PruneRaw {
+		pr := pruneMatrixRawArtifacts(opts.OutDir, summary)
+		details["pruned_raw"] = pr.PrunedRaw
+		details["pruned_paths"] = pr.PrunedPaths
+		details["reclaimed_bytes"] = pr.ReclaimedBytes
+		if pr.SkippedReason != "" {
+			details["prune_skipped_reason"] = pr.SkippedReason
 		}
 	}
 	return code, CommandEnvelope{

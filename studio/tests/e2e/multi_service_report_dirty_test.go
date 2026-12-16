@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/evidence"
 	"inferyard/studio/internal/core"
 )
 
@@ -253,8 +255,13 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 
 func assertRecoveryObservationRecorded(t *testing.T, runPath, wantToken, wantOldRunID string) {
 	t.Helper()
-	obsPath := filepath.Join(runPath, "observations.jsonl")
-	raw, err := os.ReadFile(obsPath)
+	rc, physName, err := evidence.OpenLog(runPath, "observations.jsonl")
+	if err != nil {
+		t.Fatalf("open recovery observations under %s: %v", runPath, err)
+	}
+	defer rc.Close()
+	obsPath := filepath.Join(runPath, physName)
+	raw, err := io.ReadAll(rc)
 	if err != nil {
 		t.Fatalf("read recovery observations %s: %v", obsPath, err)
 	}

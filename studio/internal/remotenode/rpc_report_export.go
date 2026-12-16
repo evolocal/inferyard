@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
@@ -173,9 +174,12 @@ func executeReportExportIO(
 	if !verifiedFromRaw && req.out == "" {
 		return readExistingStudioReport(resolvedReport)
 	}
-	destination, rpcErr := resolveExportDestination(req)
+	destination, ephemeral, rpcErr := resolveExportDestination(req)
 	if rpcErr != nil {
 		return nil, "", rpcErr
+	}
+	if ephemeral {
+		defer removeEphemeralExportDir(req.stateDir, destination)
 	}
 	if verifiedFromRaw {
 		doc, err := writeVerifiedRawReport(ctx, rawInputs, destination)
@@ -191,11 +195,23 @@ func executeReportExportIO(
 	return doc, filepath.Join(destination, "studio.json"), nil
 }
 
-func resolveExportDestination(req reportExportRequest) (string, *remote.RPCError) {
+func resolveExportDestination(req reportExportRequest) (string, bool, *remote.RPCError) {
 	if req.out != "" {
-		return requireWithinAllowedRoots(req.out, req.allowedOutputRoots, "out")
+		dest, rpcErr := requireWithinAllowedRoots(req.out, req.allowedOutputRoots, "out")
+		return dest, false, rpcErr
 	}
-	return filepath.Join(req.stateDir, "reports", "export-"+randomHexID()), nil
+	return filepath.Join(req.stateDir, "reports", "export-"+randomHexID()), true, nil
+}
+
+func removeEphemeralExportDir(stateDir, target string) {
+	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(target) == "" {
+		return
+	}
+	base := filepath.Base(filepath.Clean(target))
+	if !strings.HasPrefix(base, "export-") {
+		return
+	}
+	_ = removeDirectChildDir(filepath.Join(stateDir, "reports"), target)
 }
 
 func readExistingStudioReport(resolvedReport string) (map[string]any, string, *remote.RPCError) {
