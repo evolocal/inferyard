@@ -155,6 +155,14 @@ var guardrailSpacingMethods = map[string]bool{
 	"Gap": true, "RowGap": true, "ColumnGap": true, "AttachEdgeMargin": true,
 }
 
+var guardrailSpacingFields = map[string]bool{
+	"Padding": true, "PaddingX": true, "PaddingY": true,
+	"PaddingTop": true, "PaddingRight": true, "PaddingBottom": true, "PaddingLeft": true,
+	"Margin": true, "MarginX": true, "MarginY": true,
+	"Gap": true, "RowGap": true, "ColumnGap": true,
+	"IconPaddingX": true, "IconGap": true, "ArrowGap": true,
+}
+
 var guardrailLayoutHelpers = map[string][]int{
 	"vStack":           {1},
 	"vGrow":            {1},
@@ -242,8 +250,16 @@ func scanGoFileSpacing(root, full string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	src, err := os.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	return scanGoSourceSpacing(rel, src)
+}
+
+func scanGoSourceSpacing(rel string, src []byte) ([]string, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, full, nil, 0)
+	file, err := parser.ParseFile(fset, rel, src, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -261,6 +277,13 @@ func scanGoFileSpacing(root, full string) ([]string, error) {
 			if node.Sel.Name == "Density" {
 				pos := fset.Position(node.Pos())
 				violations = append(violations, fmt.Sprintf("%s:%d: forbidden legacy .Density reference", rel, pos.Line))
+			}
+		case *ast.KeyValueExpr:
+			if key, ok := node.Key.(*ast.Ident); ok && guardrailSpacingFields[key.Name] {
+				if v, ok := evalNumericLiteral(node.Value); ok && !isMultipleOf4(v) {
+					pos := fset.Position(node.Pos())
+					violations = append(violations, fmt.Sprintf("%s:%d: non-4px literal %v in field %s", rel, pos.Line, v, key.Name))
+				}
 			}
 		case *ast.CallExpr:
 			if sel, ok := node.Fun.(*ast.SelectorExpr); ok {
@@ -351,26 +374,65 @@ func TestStudioNoNon4pxSpacingGuardrail(t *testing.T) {
 		"studio/cmd/design-tokens/utility_css.go",
 		"studio/cmd/design-tokens/demo.go",
 	}
-	cssPropRe := regexp.MustCompile(`(?i)\b(padding|padding-top|padding-right|padding-bottom|padding-left|margin|margin-top|margin-right|margin-bottom|margin-left|gap|row-gap|column-gap)\s*:\s*([^;}\n]+)`)
-	pxRe := regexp.MustCompile(`(-?\d+(?:\.\d+)?)px`)
 	for _, relPath := range cssFiles {
 		src, err := os.ReadFile(filepath.Join(repoRoot, relPath))
 		if err != nil {
 			t.Fatalf("read %s: %v", relPath, err)
 		}
-		for lineIdx, line := range strings.Split(string(src), "\n") {
-			for _, m := range cssPropRe.FindAllStringSubmatch(line, -1) {
-				for _, pm := range pxRe.FindAllStringSubmatch(m[2], -1) {
-					v, err := strconv.ParseFloat(pm[1], 64)
-					if err == nil && !isMultipleOf4(v) {
-						violations = append(violations, fmt.Sprintf("%s:%d: non-4px CSS spacing %q", relPath, lineIdx+1, strings.TrimSpace(m[0])))
-					}
-				}
-			}
-		}
+		violations = append(violations, scanCSSSpacing(relPath, string(src))...)
 	}
 
 	if len(violations) > 0 {
 		t.Fatalf("found %d non-4px spacing guardrail violation(s):\n%s", len(violations), strings.Join(violations, "\n"))
+	}
+}
+
+var (
+	cssSpacingDeclRe = regexp.MustCompile(`(?i)(?:^|[;\s{"])((?:padding|padding-top|padding-right|padding-bottom|padding-left|margin|margin-top|margin-right|margin-bottom|margin-left|gap|row-gap|column-gap|--space-[a-z0-9-]+|--card-padding[a-z-]*|--metric-(?:padding-[xy]|gap)|--btn-[a-z-]+-(?:padding-x|icon-padding-x|gap|arrow-gap)))\s*:\s*([^;}\n]+)`)
+	cssSpacingPxRe   = regexp.MustCompile(`(-?\d+(?:\.\d+)?)px`)
+)
+
+func scanCSSSpacing(relPath, src string) []string {
+	var violations []string
+	for lineIdx, line := range strings.Split(src, "\n") {
+		for _, m := range cssSpacingDeclRe.FindAllStringSubmatch(line, -1) {
+			for _, pm := range cssSpacingPxRe.FindAllStringSubmatch(m[2], -1) {
+				v, err := strconv.ParseFloat(pm[1], 64)
+				if err == nil && !isMultipleOf4(v) {
+					violations = append(violations, fmt.Sprintf("%s:%d: non-4px CSS spacing %q", relPath, lineIdx+1, strings.TrimSpace(m[1])+": "+strings.TrimSpace(m[2])))
+				}
+			}
+		}
+	}
+	return violations
+}
+
+func TestSpacingGuardrailsRejectViolations(t *testing.T) {
+	goSample := []byte(`package sample
+type S struct { PaddingX, PaddingY float32 }
+func f(x any) {
+	_ = S{PaddingX: 4, PaddingY: 1}
+	_ = x.(interface{ Padding(float32) }).Padding(6)
+}
+`)
+	goHits, err := scanGoSourceSpacing("sample.go", goSample)
+	if err != nil {
+		t.Fatalf("scanGoSourceSpacing failed: %v", err)
+	}
+	if len(goHits) != 2 {
+		t.Fatalf("expected 2 Go spacing violations, got %d: %v", len(goHits), goHits)
+	}
+
+	cssSample := `:root {
+  --space-rel-tight: 7px;
+  --metric-padding-y: 13px;
+  --btn-md-padding-x: 13px;
+  --btn-md-icon-padding-x: 9px;
+}
+.card { padding: 10px 16px; }
+`
+	cssHits := scanCSSSpacing("sample.css", cssSample)
+	if len(cssHits) != 5 {
+		t.Fatalf("expected 5 CSS spacing violations, got %d: %v", len(cssHits), cssHits)
 	}
 }

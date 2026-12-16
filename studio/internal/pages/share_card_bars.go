@@ -165,11 +165,12 @@ func fitCanvasBarValue(p *ui.Painter, span ui.Span, rawVal float64, maxW float32
 }
 
 type qwenMetricDrawSpec struct {
-	pal     shareCardPalette
-	panel   qwenMetricPanel
-	entries []shareCardEntry
-	loc     string
-	compact bool
+	pal                       shareCardPalette
+	panel                     qwenMetricPanel
+	entries                   []shareCardEntry
+	loc                       string
+	compact                   bool
+	axisGap, barGap, barInset float32
 }
 
 type qwenBarGeom struct {
@@ -179,7 +180,10 @@ type qwenBarGeom struct {
 
 func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPanel, entries []shareCardEntry, loc string, compact bool) {
 	t := tokens(c)
-	spec := qwenMetricDrawSpec{pal: pal, panel: panel, entries: entries, loc: loc, compact: compact}
+	spec := qwenMetricDrawSpec{
+		pal: pal, panel: panel, entries: entries, loc: loc, compact: compact,
+		axisGap: t.Space.Rel.Tight, barGap: pick(compact, t.Space.Rel.Tight, t.Space.Rel.Group), barInset: t.Space.Rel.Atomic,
+	}
 	vStack(c, t.Space.Rel.Atomic, func() {
 		if !compact {
 			ui.Text(c, panel.Title).FontWeight(700).FontSize(15).TextColor(pal.ink).SingleLine().TruncateMiddle()
@@ -203,11 +207,11 @@ func paintQwenMetricPanel(p *ui.Painter, r ui.Rect, spec qwenMetricDrawSpec) {
 	if r.W <= 36 || r.H <= 40 || len(spec.entries) == 0 || spec.panel.Max <= 0 {
 		return
 	}
-	plotX, plotW, barAreaH, baseY := r.X, r.W, r.H-28, r.Y+r.H-4
+	plotX, plotW, barAreaH, baseY := r.X, r.W, r.H-28, r.Y+r.H-spec.barInset
 	if !spec.compact {
-		plotX, plotW, barAreaH, baseY = drawShareCardYAxis(p, r, spec.pal, spec.panel.Ticks, spec.panel.Max, spec.loc, 11, 24, 56, 8, 24, 4)
+		plotX, plotW, barAreaH, baseY = drawShareCardYAxis(p, r, spec.pal, spec.panel.Ticks, spec.panel.Max, spec.loc, 11, 24, 56, spec.axisGap, 24, spec.barInset)
 	}
-	n, gap := len(spec.entries), pick(spec.compact, float32(8), float32(12))
+	n, gap := len(spec.entries), spec.barGap
 	slotW := (plotW - gap*float32(n-1)) / float32(n)
 	barW := min(pick(spec.compact, float32(42), float32(78)), slotW)
 	geom := qwenBarGeom{
@@ -256,13 +260,14 @@ func paintQwenMetricBar(p *ui.Painter, geom qwenBarGeom, spec qwenMetricDrawSpec
 }
 
 func drawShareCardBarLogo(p *ui.Painter, bar ui.Rect, brand string, pal shareCardPalette) {
-	const size, inset = 20, 4
+	const size, iconSize, inset = 20, 14, 4
 	if bar.W < size+inset || bar.H < size+2*inset {
 		return
 	}
 	box := ui.Rect{X: bar.X + (bar.W-size)/2, Y: bar.Y + inset, W: size, H: size}
 	p.Fill(box, pal.logoBg, 5)
-	drawShareCardBrandIcon(p, ui.Rect{X: box.X + 4, Y: box.Y + 4, W: 12, H: 12}, brand, ui.Hex("#18181b"))
+	off := float32(size-iconSize) / 2
+	drawShareCardBrandIcon(p, ui.Rect{X: box.X + off, Y: box.Y + off, W: iconSize, H: iconSize}, brand, ui.Hex("#18181b"))
 }
 
 type leaderboardRowLayout struct {
@@ -328,7 +333,7 @@ func renderShareCardLeaderboardRow(c *ui.Context, pal shareCardPalette, r shareC
 func renderLeaderboardRowIdentity(c *ui.Context, pal shareCardPalette, r shareCardLeaderboardRow) {
 	t := tokens(c)
 	hCenter(c, t.Space.Rel.Group, func() {
-		shareCardBrandBox(c, 36, 8, t.Space.Inset.NestedY, r.entry.BrandHint, pal)
+		shareCardBrandBox(c, 36, 8, 22, r.entry.BrandHint, pal)
 		ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 			balancedText(c, r.entry.Name).FontWeight(pick(r.isLead, 750, 650)).FontSize(15).TextColor(pal.ink).MaxLines(2).TruncateMiddle()
 			if r.entry.Subtitle != "" {

@@ -52,7 +52,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	titleBlock := func() {
 		hCenter(c, t.Space.Rel.Group, func() {
 			if showBrand {
-				shareCardBrandBox(c, 44, 11, t.Space.Inset.NestedY, spec.Entries[0].BrandHint, pal)
+				shareCardBrandBox(c, 44, 11, 26, spec.Entries[0].BrandHint, pal)
 			}
 			ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 				if spec.Kicker != "" {
@@ -277,9 +277,11 @@ func drawShareCardBrandIcon(p *ui.Painter, iconRect ui.Rect, brandHint string, m
 	p.Image(svg, iconRect, ui.Contain)
 }
 
-func shareCardBrandBox(c *ui.Context, size, radius, pad float32, brandHint string, pal shareCardPalette) {
+func shareCardBrandBox(c *ui.Context, size, radius, iconSize float32, brandHint string, pal shareCardPalette) {
 	ui.Box(c).Size(size, size).Radius(radius).Background(pal.soft).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
-		drawShareCardBrandIcon(p, ui.Rect{X: r.X + pad, Y: r.Y + pad, W: r.W - 2*pad, H: r.H - 2*pad}, brandHint, pal.ink)
+		ox := (r.W - iconSize) / 2
+		oy := (r.H - iconSize) / 2
+		drawShareCardBrandIcon(p, ui.Rect{X: r.X + ox, Y: r.Y + oy, W: iconSize, H: iconSize}, brandHint, pal.ink)
 	})
 }

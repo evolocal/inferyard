@@ -67,18 +67,44 @@ func TestGenerateCSSGestaltSpaceTokens(t *testing.T) {
 		}
 	}
 
-	spacingPropRe := regexp.MustCompile(`(?i)\b(padding|padding-top|padding-right|padding-bottom|padding-left|margin|margin-top|margin-right|margin-bottom|margin-left|gap|row-gap|column-gap|--space-[a-z0-9-]+|--card-padding[a-z-]*|--metric-(?:padding-[xy]|gap)|--btn-[a-z-]+-(?:px|icon-px|icon-gap|arrow-gap))\s*:\s*([^;}\n]+)`)
-	pxRe := regexp.MustCompile(`(-?\d+(?:\.\d+)?)px`)
-	for _, m := range spacingPropRe.FindAllStringSubmatch(css, -1) {
-		for _, pm := range pxRe.FindAllStringSubmatch(m[2], -1) {
+	if violations := findNon4pxCSSSpacing(css); len(violations) > 0 {
+		t.Errorf("generated CSS contains non-4px spacing:\n%s", strings.Join(violations, "\n"))
+	}
+}
+
+var (
+	generatedSpacingPropRe = regexp.MustCompile(`(?i)(?:^|[;\s{])((?:padding|padding-top|padding-right|padding-bottom|padding-left|margin|margin-top|margin-right|margin-bottom|margin-left|gap|row-gap|column-gap|--space-[a-z0-9-]+|--card-padding[a-z-]*|--metric-(?:padding-[xy]|gap)|--btn-[a-z-]+-(?:padding-x|icon-padding-x|gap|arrow-gap)))\s*:\s*([^;}\n]+)`)
+	generatedSpacingPxRe   = regexp.MustCompile(`(-?\d+(?:\.\d+)?)px`)
+)
+
+func findNon4pxCSSSpacing(css string) []string {
+	var violations []string
+	for _, m := range generatedSpacingPropRe.FindAllStringSubmatch(css, -1) {
+		for _, pm := range generatedSpacingPxRe.FindAllStringSubmatch(m[2], -1) {
 			v, parseErr := strconv.ParseFloat(pm[1], 64)
 			if parseErr != nil {
-				t.Fatalf("parse px value %q in %q: %v", pm[1], m[0], parseErr)
+				continue
 			}
 			rem := math.Mod(math.Abs(v), 4.0)
 			if rem > 1e-6 && math.Abs(rem-4.0) > 1e-6 {
-				t.Errorf("generated CSS contains non-4px spacing %q", strings.TrimSpace(m[0]))
+				violations = append(violations, strings.TrimSpace(m[1])+": "+strings.TrimSpace(m[2]))
 			}
 		}
+	}
+	return violations
+}
+
+func TestFindNon4pxCSSSpacingRejectsViolations(t *testing.T) {
+	sample := `:root {
+  --metric-padding-y: 13px;
+  --btn-md-padding-x: 13px;
+  --btn-md-icon-padding-x: 9px;
+  --space-rel-tight: 7px;
+  --card-padding-x: 16px;
+}
+`
+	hits := findNon4pxCSSSpacing(sample)
+	if len(hits) != 4 {
+		t.Fatalf("expected 4 violations from mutated CSS sample, got %d: %v", len(hits), hits)
 	}
 }

@@ -59,7 +59,7 @@ func renderNoticeBannerContent(c *ui.Context, opts noticeBannerOptions, icon fun
 		gap = t.Space.Rel.Tight
 	}
 	ui.Row(c).FillWidth().AlignItems(headerAlign).Wrap().Gap(gap).Children(func() {
-		renderNoticeHeaderIcon(c, boxedIcon, headerAlign, icon, scale)
+		renderNoticeHeaderIcon(c, boxedIcon, icon, scale)
 		ui.Column(c).Grow(1).MinWidth(140).Gap(t.Space.Rel.Atomic).Children(func() {
 			renderNoticeBodyText(c, opts, compact, false)
 		})
@@ -72,8 +72,7 @@ func renderNoticeBannerContent(c *ui.Context, opts noticeBannerOptions, icon fun
 	}
 }
 
-func renderNoticeHeaderIcon(c *ui.Context, boxed bool, headerAlign ui.Align, icon func() *ui.SVG, scale stateColorScale) {
-	_ = headerAlign
+func renderNoticeHeaderIcon(c *ui.Context, boxed bool, icon func() *ui.SVG, scale stateColorScale) {
 	if boxed {
 		noticeIconBadge(c, icon, scale)
 		return

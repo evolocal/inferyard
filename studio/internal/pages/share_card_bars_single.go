@@ -125,7 +125,8 @@ func renderShareCardCategories(c *ui.Context, pal shareCardPalette, entry shareC
 	if !slices.ContainsFunc(cats, func(cat shareCardCategory) bool { return cat.Passed > 0 }) {
 		height = 0
 	}
-	const axisWidth, axisGap, labelHeight = 28, 8, 28
+	const axisWidth, labelHeight = 28, 28
+	axisGap := t.Space.Rel.Tight
 	vStack(c, t.Space.Rel.Section, func() {
 		hRow(c, t.Space.Rel.Group, func() {
 			ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(16).TextColor(pal.ink)

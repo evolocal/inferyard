@@ -441,14 +441,20 @@ func matchDelimitedInline(raw string, i int, delim string) (string, int, bool) {
 	return inner, start + end + len(delim), true
 }
 
+func chatInlineCodeSpan(c *ui.Context, text string) ui.Span {
+	t := tokens(c)
+	codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
+	return ui.Span{
+		Text: text, Font: "monospace", Size: t.Type.Caption,
+		Color: t.Color.FgPrimary, Background: codeBg, Radius: t.Radius.XS,
+		PaddingX: t.Space.Rel.Atomic, PaddingY: t.Space.Scale.Zero,
+	}
+}
+
 func matchChatInlineSpan(c *ui.Context, raw string, i int) (ui.Span, int, bool) {
 	t := tokens(c)
 	if code, next, ok := matchDelimitedInline(raw, i, "`"); ok {
-		codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
-		return ui.Span{
-			Text: code, Font: "monospace", Size: t.Type.Caption,
-			Color: t.Color.FgPrimary, Background: codeBg, Radius: 4, PaddingX: 4, PaddingY: 1,
-		}, next, true
+		return chatInlineCodeSpan(c, code), next, true
 	}
 	if inner, next, ok := matchDelimitedInline(raw, i, "**"); ok {
 		return ui.Span{Text: inner, Weight: 600}, next, true

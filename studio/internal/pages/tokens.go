@@ -6,14 +6,10 @@ import (
 )
 
 type (
-	controlSize        = design.ControlSize
-	designTokens       = design.Tokens
-	controlTokens      = design.ControlTokens
-	spaceTokens        = design.SpaceTokens
-	spaceScale         = design.SpaceScale
-	relationshipTokens = design.RelationshipTokens
-	insetTokens        = design.InsetTokens
-	typeTokens         = design.TypeTokens
+	controlSize     = design.ControlSize
+	designTokens    = design.Tokens
+	controlTokens   = design.ControlTokens
+	typeTokens      = design.TypeTokens
 	radiusTokens       = design.RadiusTokens
 	shadowSpec         = design.ShadowSpec
 	elevationTokens    = design.ElevationTokens

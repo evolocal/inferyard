@@ -355,12 +355,7 @@ func matchUnclosedStreamingInline(c *ui.Context, t designTokens, raw string, i i
 		inner := strings.TrimSuffix(rest[2:], "~")
 		return ui.Span{Text: inner, Strikethrough: true, Color: t.Color.FgSecondary}, len(raw), 2, true
 	case strings.HasPrefix(rest, "`"):
-		inner := rest[1:]
-		codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
-		return ui.Span{
-			Text: inner, Font: "monospace", Size: t.Type.Caption,
-			Color: t.Color.FgPrimary, Background: codeBg, Radius: 4, PaddingX: 4, PaddingY: 1,
-		}, len(raw), 1, true
+		return chatInlineCodeSpan(c, rest[1:]), len(raw), 1, true
 	case strings.HasPrefix(rest, "*") && (len(rest) == 1 || rest[1] != '*'):
 		if len(rest) >= 2 && rest[1] == ' ' {
 			return ui.Span{}, i, 0, false
