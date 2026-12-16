@@ -48,7 +48,7 @@ func renderJumpToLatestPill(c *ui.Context, key string, onClick func()) {
 	t := tokens(c)
 	jumpLabel := tr(c, "chat.action.scroll_bottom")
 	ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-		btn := ui.ButtonBase(c.Key(key)).MinHeight(28).Padding(0, 11, 0, 9).
+		btn := ui.ButtonBase(c.Key(key)).MinHeight(28).Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact).
 			AlignItems(ui.Center).Justify(ui.Center).
 			Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 			Label(jumpLabel)
@@ -60,7 +60,7 @@ func renderJumpToLatestPill(c *ui.Context, key string, onClick func()) {
 			onClick()
 		}
 		btn.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				components.Icon(c, remixicon.ChevronDown).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 				ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
 			})

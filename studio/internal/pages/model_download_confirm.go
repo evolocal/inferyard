@@ -377,7 +377,7 @@ func (s *viewState) modelDownloadConfirmDialog(c *ui.Context) {
 		Body: func() {
 			t := tokens(c)
 			prettyText(c, body).TextColor(t.Color.FgSecondary)
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 				keyValueRow(c, tr(c, "downloads.confirm.field.model"), pending.plan.ModelTitle, false)
 				if pending.plan.Kind == modelDownloadRepairMLXVLM {
 					keyValueRow(c, tr(c, "downloads.confirm.field.component"), "mlx-vlm "+engines.MinMLXVLMVersion, true)
@@ -472,7 +472,7 @@ func (s *viewState) renderActiveEngineInstallsBanner(c *ui.Context) {
 		default:
 			msg = trf(c, "downloads.banner.installing_engines", "count", len(tasks), "names", joined)
 		}
-		applyNeutralNoticeStrip(c, ui.Row(c.Key("models-active-engine-strip-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), scale, false).Children(func() {
+		applyNeutralNoticeStrip(c, ui.Row(c.Key("models-active-engine-strip-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), scale, false).Children(func() {
 			dotLoader(c, dots.PatternSpinner, 13, semanticAccentColor(c, scale), "").Shrink(0)
 			ui.Text(c, msg).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(180)
 			outlineButton(c, tr(c, "downloads.banner.view_engines")).OnClick(func() { s.selectPage("engines") })

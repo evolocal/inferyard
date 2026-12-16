@@ -80,8 +80,8 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 		}
 	}
 
-	vStack(c, t.Density.CardGap, func() {
-		hRow(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Group, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			ui.Text(c, tr(c, "common.appearance")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			if selected == core.ThemeSystem {
 				secondaryCaption(c, tr(c, pick(c.Theme().Dark, "settings.appearance.current_dark", "settings.appearance.current_light"))).SingleLine()
@@ -90,8 +90,8 @@ func (s *viewState) appearanceSettingRows(c *ui.Context) {
 
 		seg := ui.SegmentedBase(c, &idx, len(appearanceOptions))
 		trackW := containerWidth(c, seg.Track, 0)
-		estTileW := max(float32(80), (trackW-t.Density.CardGap*float32(max(0, len(appearanceOptions)-1)))/float32(max(1, len(appearanceOptions))))
-		seg.Track.FillWidth().Gap(t.Density.CardGap).AlignItems(ui.Stretch).Label(tr(c, "settings.appearance.mode_label")).
+		estTileW := max(float32(80), (trackW-t.Space.Rel.Group*float32(max(0, len(appearanceOptions)-1)))/float32(max(1, len(appearanceOptions))))
+		seg.Track.FillWidth().Gap(t.Space.Rel.Group).AlignItems(ui.Stretch).Label(tr(c, "settings.appearance.mode_label")).
 			Children(func() {
 				for i, opt := range appearanceOptions {
 					s.appearanceOptionTile(c, seg.Segment(i), opt, i == idx, estTileW)
@@ -118,7 +118,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 		bg, border = t.Color.SurfaceHover, t.Color.BorderStrong
 	}
 
-	item.MinWidth(0).Padding(t.Density.Row).Radius(t.Radius.Floating).Background(bg).Label(optLabel)
+	item.MinWidth(0).Padding(t.Space.Inset.NestedY).Radius(t.Radius.Floating).Background(bg).Label(optLabel)
 	if active {
 		applyAccentBorderOverlay(item, t.Color.Accent, t.Radius.Floating)
 		applyShadow(item, t.Elevation.XS)
@@ -127,13 +127,13 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 	}
 
 	tileW := containerWidth(c, item, fallbackW)
-	innerW := tileW - t.Density.Row*2
+	innerW := tileW - t.Space.Rel.Tight*2
 	tightTile := innerW > 0 && innerW < 115
 	var labelEl ui.Element
 	item.Children(func() {
-		vStack(c, t.Density.Row, func() {
+		vStack(c, t.Space.Rel.Tight, func() {
 			appearancePreviewThumb(c, opt.value, t.Color.BorderDefault)
-			hRow(c, 6, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				if !tightTile {
 					components.Icon(c, opt.icon).Size(14, 14).Shrink(0).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
 				}
@@ -149,7 +149,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)
 				}
-			}).MinWidth(0).Padding(0, 2)
+			}).MinWidth(0)
 		}).MinWidth(0)
 	})
 	tooltipOnParentIfTruncated(c, item, labelEl, optLabel, t.Type.Body, pick(active, 700, 400))
@@ -243,8 +243,8 @@ func (s *viewState) accentColorRow(c *ui.Context) {
 	spec, dark := studioAccentSpecFor(selected), c.Theme().Dark
 	rim := t.Color.FgPrimary.Alpha(pick(dark, float32(.20), float32(.12)))
 
-	hWrap(c, t.Density.Row, func() {
-		ui.Column(c).Grow(1).MinWidth(140).Gap(2).Children(func() {
+	hWrap(c, t.Space.Rel.Tight, func() {
+		ui.Column(c).Grow(1).MinWidth(140).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Text(c, tr(c, "settings.appearance.accent_label")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			secondaryCaption(c, tr(c, spec.LabelKey))
 		})
@@ -270,12 +270,12 @@ func (s *viewState) accentColorRow(c *ui.Context) {
 					})
 					studioTooltip(c, ring, label)
 				}
-			}).Row().AlignItems(ui.Center).Gap(6).Label(tr(c, "settings.appearance.accent_label"))
+			}).Row().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Label(tr(c, "settings.appearance.accent_label"))
 		})
 		if chosen != selected {
 			s.changeAccentMode(chosen)
 		}
-	}).Padding(t.Density.Tight, 0, 0, 0)
+	}).Padding(t.Space.Inset.ControlY, 0, 0, 0)
 }
 
 func (s *viewState) changeThemeMode(mode string) {

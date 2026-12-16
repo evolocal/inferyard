@@ -166,7 +166,7 @@ func (s *viewState) settingsCommunitySection(c *ui.Context) {
 
 func (s *viewState) settingsCommunityButtons(c *ui.Context, status community.AuthStatus) {
 	t := tokens(c)
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		if !status.Authenticated {
 			btn := primaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).
 				Disabled(s.community.signingIn)
@@ -349,21 +349,21 @@ func (s *viewState) renderAccountAvatar(c *ui.Context, status community.AuthStat
 func sidebarAccountWrapMinHeight(c *ui.Context) float32 {
 	t := tokens(c)
 	textColH := singleLineTextHeight(c, t.Type.Caption) + 1 + singleLineTextHeight(c, t.Type.ShellDetail)
-	signedInRowH := max(float32(26), max(float32(24), textColH)+t.Density.Tight*2)
-	signedOutRowH := max(float32(16), singleLineTextHeight(c, t.Type.Body)) + t.Density.Inset*2
-	return float32(math.Ceil(float64(max(signedInRowH, signedOutRowH) + t.Density.Tight*2)))
+	signedInRowH := max(float32(26), max(float32(24), textColH)+t.Space.Rel.Atomic*2)
+	signedOutRowH := max(float32(16), singleLineTextHeight(c, t.Type.Body)) + t.Space.Rel.Tight*2
+	return float32(math.Ceil(float64(max(signedInRowH, signedOutRowH) + t.Space.Rel.Atomic*2)))
 }
 
 func (s *viewState) sidebarAccountBar(c *ui.Context) {
 	t := tokens(c)
 	status := s.ensureCommunityAuthLoaded()
 	ui.Box(c.Key("sidebar-account-wrap")).FillWidth().MinHeight(sidebarAccountWrapMinHeight(c)).
-		Justify(ui.Center).Padding(t.Density.Tight, t.Density.Row).Children(func() {
+		Justify(ui.Center).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Children(func() {
 		if !status.Authenticated {
 			lbl := tr(c, pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in"))
 			fg := t.Color.FgSecondary
-			btn := ui.Row(c.Key("sidebar-account-sign-in")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+			btn := ui.Row(c.Key("sidebar-account-sign-in")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
 				Role(ui.RoleButton).Focusable().Label(lbl)
 			if !s.community.signingIn {
 				applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
@@ -387,9 +387,9 @@ func (s *viewState) sidebarSignedInRow(c *ui.Context, status community.AuthStatu
 	handle := "@" + status.GitHubLogin
 	wsHint := tr(c, "shell.account.workspace_hint")
 	active := canonicalPageID(s.selected) == "space"
-	ui.Row(c.Key("sidebar-account-signed-in")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
-		btn := ui.Row(c.Key("sidebar-account-profile")).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).
+	ui.Row(c.Key("sidebar-account-signed-in")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+		btn := ui.Row(c.Key("sidebar-account-profile")).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+			Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
 			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(handle + " · " + wsHint)
 		if active {
 			btn.Background(t.Color.AccentSelection)
@@ -401,7 +401,7 @@ func (s *viewState) sidebarSignedInRow(c *ui.Context, status community.AuthStatu
 		}
 		btn.Children(func() {
 			s.renderAccountAvatar(c, status)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 				ui.Text(c, handle).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 				ui.Text(c, wsHint).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 			})
@@ -427,10 +427,10 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 	matched := community.AggregatesForArtifact(all, artifactID, preferredHW)
 	t := tokens(c)
 	limit := min(len(matched), 4)
-	minBodyH := max(float32(52), captionLineHeight(c)*2+t.Density.Tight*2+5)
-	ui.Column(c.Key("catalog-drawer-community")).FillWidth().MinWidth(0).Gap(t.Density.Tight).
+	minBodyH := max(float32(52), captionLineHeight(c)*2+t.Space.Rel.Atomic*2+5)
+	ui.Column(c.Key("catalog-drawer-community")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
 		Transition(sizeHeightTransition(c)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			heading(c, tr(c, "models.catalog.community.heading"), 3)
 			ui.Box(c).Grow(1)
 			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.community.open_board")).Clicked() {
@@ -441,16 +441,16 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 				s.openLeaderboardForArtifact(artifactID)
 			}
 		})
-		ui.Column(c.Key("catalog-drawer-community-body")).FillWidth().MinWidth(0).MinHeight(minBodyH).Gap(t.Density.Tight).
+		ui.Column(c.Key("catalog-drawer-community-body")).FillWidth().MinWidth(0).MinHeight(minBodyH).Gap(t.Space.Rel.Atomic).
 			Transition(sizeHeightTransition(c)).Children(func() {
 			if len(matched) == 0 {
 				if s.community.aggregatesFetching {
-					sunkenColumn(c.Key("catalog-drawer-community-loading"), t.Density.Tight, t.Density.Row, 0, func() {
+					sunkenColumn(c.Key("catalog-drawer-community-loading"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
 						components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: tr(c, "common.loading.detail_content")})
 					}).MinHeight(minBodyH).Justify(ui.Center)
 					return
 				}
-				sunkenColumn(c.Key("catalog-drawer-community-empty"), t.Density.Tight, t.Density.Row, 0, func() {
+				sunkenColumn(c.Key("catalog-drawer-community-empty"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
 					tertiaryCaption(c, tr(c, "models.catalog.community.empty"))
 				}).MinHeight(minBodyH).Justify(ui.Center)
 				return
@@ -473,8 +473,8 @@ func renderCommunityAggregateRow(c *ui.Context, row community.AggregateEntry) {
 		rateText = fmt.Sprintf(" · %.1f%%", *row.MedianPassRate*100)
 	}
 	key := fmt.Sprintf("comm-agg-%s-%s-%s-%s", row.ArtifactID, row.HardwareClass, row.Engine, row.ReasoningMode)
-	sunkenColumn(c.Key(key), t.Density.Tight, t.Density.Row, 3, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	sunkenColumn(c.Key(key), t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Text(c, row.HardwareClass).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 			smBadge(c, row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
 			ui.Box(c).Grow(1)

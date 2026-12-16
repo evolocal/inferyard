@@ -20,9 +20,9 @@ func (s *viewState) renderChatComposer(c *ui.Context) {
 	canSend := target.ready() && strings.TrimSpace(s.chat.draft) != "" && !s.chatIsStreaming()
 	inputDisabled := !target.ready()
 
-	ui.Box(c).FillWidth().Shrink(0).Padding(4, t.Density.Page, 16, t.Density.Page).Children(func() {
+	ui.Box(c).FillWidth().Shrink(0).Padding(t.Space.Inset.ControlY, t.Space.Inset.Page, t.Space.Inset.Surface, t.Space.Inset.Page).Children(func() {
 		composer := ui.Column(c.Key("chat-composer")).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-			Gap(8).Padding(12, 12, 10, 16).Radius(20).Background(t.Color.Surface)
+			Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX, t.Space.Inset.NestedX, t.Space.Inset.NestedX, t.Space.Inset.Surface).Radius(20).Background(t.Color.Surface)
 		focused := !inputDisabled && composer.FocusWithin()
 		borderCol := pick(focused, t.Color.Accent.Alpha(.58), t.Color.BorderDefault)
 		if c.Preferences().HighContrast {
@@ -41,7 +41,7 @@ func (s *viewState) renderChatComposerInput(c *ui.Context, inputDisabled, canSen
 	box := studioTextBox(c.Key("chat-composer-input"), &s.chat.draft, components.TextBoxOptions{
 		Multiline: true,
 	}).FillWidth().MinHeight(36).MaxHeight(160).Disabled(inputDisabled).
-		Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, scrollbarGutter, 0, 2).
+		Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, scrollbarGutter, 0, 0).
 		Placeholder(tr(c, "chat.composer.placeholder")).
 		Label(tr(c, "chat.composer.placeholder"))
 	box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
@@ -52,7 +52,7 @@ func (s *viewState) renderChatComposerInput(c *ui.Context, inputDisabled, canSen
 }
 
 func (s *viewState) renderChatComposerToolbar(c *ui.Context, sess *core.ChatSession, canSend bool) {
-	toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(8)
+	toolbar := ui.Row(c.Key("chat-composer-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Tight)
 	studioTooltipGroup(c, toolbar, func() {
 		if sess != nil {
 			s.renderChatComposerLeadingControls(c, sess)
@@ -93,8 +93,8 @@ func (s *viewState) renderChatComposerParamsChip(c *ui.Context, sess *core.ChatS
 	summary := trf(c, "chat.composer.params_chip",
 		"temp", fmt.Sprintf("%.2g", sess.Params.Temperature),
 		"max", sess.Params.MaxTokens)
-	chip := ui.Row(c.Key("chat-composer-params")).MinHeight(26).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(5).
-		Padding(2, 8).Radius(t.Radius.Full).
+	chip := ui.Row(c.Key("chat-composer-params")).MinHeight(26).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Full).
 		Role(ui.RoleButton).Focusable().Label(tr(c, "chat.action.params"))
 	if chip.Pressed() {
 		chip.Background(t.Color.SurfacePressed)

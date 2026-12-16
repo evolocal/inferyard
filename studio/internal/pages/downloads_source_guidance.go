@@ -121,10 +121,10 @@ func (s *viewState) renderDownloadPreflightBlockers(
 		seenBlockers[dedupKey], shownLines[text] = true, true
 		idx := renderIdx
 		renderIdx++
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			prettyText(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
 			if item.fixCommand != "" {
-				hWrapCenter(c, t.Density.Tight, func() {
+				hWrapCenter(c, t.Space.Rel.Atomic, func() {
 					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
 					outlineButton(c, tr(c, "downloads.error.copy_fix_cmd")).Label(trf(c, "downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx))).OnClick(func() {
 						s.copyDownloadText(c, tr(c, "downloads.copy_subject.fix_cmd"), item.fixCommand)
@@ -260,7 +260,7 @@ func (s *viewState) modelDownloadSourceGuidance(c *ui.Context, task core.Downloa
 	hint := modelDownloadSourceHint(task, strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != "")
 	collapseReveal(c, "model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
 		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("model-source-guidance-"+task.TaskId)).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Column(c.Key("model-source-guidance-"+task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			secondaryCaption(c, hint)
 			outlineButton(c, tr(c, "downloads.polystrata.proxy_hint.action")).
 				Label(trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).

@@ -100,7 +100,7 @@ func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
 			return
 		}
-		hCenter(c, t.Density.Tight+2, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
 			ui.Text(c, value).Grow(1).MinWidth(0).FontFeatures("tnum").Selectable().Label(ariaLabel)
 		}).Grow(1).MinWidth(0)
@@ -109,14 +109,14 @@ func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 	stacked := compactForWidth(c, containerWidth(c, host, 0), 420)
 	host.Children(func() {
 		if stacked {
-			vStack(c, t.Density.Tight, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				secondaryCaption(c, label)
 				renderValue()
 			})
 			return
 		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Section).Padding(t.Density.Hairline, 0).Children(func() {
-			ui.Box(c).Width(c.Theme().Rem(10)).Shrink(0).Padding(2, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Section).Padding(t.Space.Inset.ControlY, 0).Children(func() {
+			ui.Box(c).Width(c.Theme().Rem(10)).Shrink(0).Children(func() { secondaryCaption(c, label) })
 			renderValue()
 		})
 	})
@@ -336,9 +336,9 @@ func deviceHardwareSpecGrid(c *ui.Context, hw deviceObject) {
 		return
 	}
 	host := ui.Box(c).FillWidth().MinWidth(0)
-	cols := gridColumnsForWidth(c, containerWidth(c, host, 0), 220, t.Density.Stack, 2)
+	cols := gridColumnsForWidth(c, containerWidth(c, host, 0), 220, t.Space.Rel.Group, 2)
 	host.Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Stack).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 			for _, item := range items {
 				deviceHardwareSpecCell(c, item)
 			}
@@ -349,7 +349,7 @@ func deviceHardwareSpecGrid(c *ui.Context, hw deviceObject) {
 func deviceHardwareSpecCell(c *ui.Context, item hardwareSpecItem) {
 	t := tokens(c)
 	ariaLabel := trf(c, "device.row.aria_label", "label", item.label, "value", item.value)
-	ui.Column(c).MinWidth(0).Gap(3).Children(func() {
+	ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 		lblSize := c.Theme().Rem(.86)
 		lblEl := ui.Text(c, item.label).FontSize(lblSize).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 		studioTooltipIfTruncated(c, lblEl, item.label, item.label, lblSize, false)
@@ -358,7 +358,7 @@ func deviceHardwareSpecCell(c *ui.Context, item hardwareSpecItem) {
 				TextColor(t.Color.FgPrimary).MinWidth(0).Selectable().Label(ariaLabel)
 			return
 		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(item.icon)
 			ui.Text(c, item.value).Grow(1).MinWidth(0).FontSize(t.Type.Body).FontWeight(500).FontFeatures("tnum").
 				TextColor(t.Color.FgPrimary).Selectable().Label(ariaLabel)

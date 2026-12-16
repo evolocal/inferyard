@@ -27,12 +27,12 @@ type sweepTableLayout struct {
 
 func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 	t := tokens(c)
-	padX, colGap, rem := t.Card.Padding, t.Density.Row, c.Theme().Rem(1)
+	padX, colGap, rem := t.Card.Padding, t.Space.Rel.Tight, c.Theme().Rem(1)
 	roundW := func(floor, mult float32) float32 { return max(floor, float32(math.Round(float64(rem*mult)))) }
 	idxW := max(roundW(42, 3.4), tabularSampleWidth(c, "#999", t.Type.Caption, 700)+18)
 
 	badgeFont := c.Theme().Rem(.86)
-	statusExtra := max(t.Density.Row*2+6, 12+t.Density.Tight+4)
+	statusExtra := max(t.Space.Rel.Tight*2+6, 12+t.Space.Rel.Atomic+4)
 	var maxStatusSample float32
 	for _, sample := range []string{
 		sweepItemStatusLabelFor(c, core.SweepItemRunning),
@@ -61,7 +61,7 @@ func (s *viewState) computeSweepTableLayout(c *ui.Context) sweepTableLayout {
 		if s.shell != nil && s.shell.LeftExpanded() {
 			availW -= reportTableSidebarW
 		}
-		availW -= 2*t.Density.Page + 2*padX
+		availW -= 2*t.Space.Inset.Page + 2*padX
 	}
 	fixedW := idxW + statusW + passW + speedW + memW + toggleW + 6*colGap
 	compact := c.Preferences().TextScale > 1 || (availW > 0 && availW-fixedW < 220*fontScaleFactor(c))
@@ -140,9 +140,9 @@ func (s *viewState) renderSweepTableSection(c *ui.Context, spec sweepTableSectio
 	t, r, layout := tokens(c), s.sweepResultUI(), s.computeSweepTableLayout(c)
 	resolveSweepTableSelection(spec, r)
 
-	vStack(c.Key(fmt.Sprintf("sweep-section-%s-%d", spec.rec.ID, spec.kind)), t.Density.Row, func() {
-		hWrap(c, t.Density.Row, func() {
-			ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	vStack(c.Key(fmt.Sprintf("sweep-section-%s-%d", spec.rec.ID, spec.kind)), t.Space.Rel.Tight, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
+			ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				if spec.icon != nil {
 					components.Icon(c, spec.icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0).Role(ui.RoleNone)
 				}
@@ -157,7 +157,7 @@ func (s *viewState) renderSweepTableSection(c *ui.Context, spec sweepTableSectio
 				ui.Spacer(c)
 				ui.Text(c, sweepSpeedTitleFor(c, core.SweepDisplayMetric(spec.rec))).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 			}
-		}).Padding(0, 2)
+		})
 
 		tableCard := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0).Clip(), materialCard)
 		if !layout.compact {
@@ -215,7 +215,7 @@ func (s *viewState) renderSweepRowMainButton(c *ui.Context, rc sweepRowCtx, rowB
 	rowKey := fmt.Sprintf("sweep-row-%s-%d", rc.rec.ID, it.Index)
 	var mainBtn ui.Element
 	if rc.layout.compact {
-		mainBtn = ui.Column(c.Key(rowKey)).Grow(1).MinWidth(0).Gap(6).Role(ui.RoleButton)
+		mainBtn = ui.Column(c.Key(rowKey)).Grow(1).MinWidth(0).Gap(tokens(c).Space.Rel.Tight).Role(ui.RoleButton)
 	} else {
 		mainBtn = ui.Row(c.Key(rowKey)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(rc.layout.colGap).Role(ui.RoleRow)
 	}
@@ -282,7 +282,7 @@ func (s *viewState) renderSweepTableRow(c *ui.Context, rc sweepRowCtx, it core.S
 	vStack(c.Key(fmt.Sprintf("sweep-row-wrap-%s-%d", rc.rec.ID, it.Index)), 0, func() {
 		rowMinH := max(float32(48), captionLineHeight(c)+28)
 		rowBox := ui.Row(c).FillWidth().MinHeight(rowMinH).AlignItems(pick(rc.layout.compact, ui.Start, ui.Center)).
-			Gap(rc.layout.colGap).Padding(10, rc.layout.padX).Transition(sizeHeightTransition(c))
+			Gap(rc.layout.colGap).Padding(tokens(c).Space.Inset.NestedX, rc.layout.padX).Transition(sizeHeightTransition(c))
 		rowBox.Children(func() {
 			rowFocusEl = s.renderSweepRowMainButton(c, rc, rowBox, it, rowIdx, &selected)
 			renderSweepRowToggle(c, rc, it, rowIdx, &selected)
@@ -298,24 +298,24 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rc sweepRowCtx, it
 	t, excluded := tokens(c), it.Status == core.SweepItemExcluded
 	titleFg, subFg := pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary), pick(excluded, t.Color.FgTertiary, t.Color.FgSecondary)
 	if rc.kind != sweepTableRound1 && rc.kind != sweepTableRound2 {
-		cell := ui.Column(c).Grow(1).MinWidth(0).Gap(4)
+		cell := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic)
 		if asCell {
 			cell.Role(ui.RoleCell)
 		}
 		cell.Children(func() {
-			hWrap(c, 6, func() { renderSweepParamChipsOn(c, rc.rec, it, excluded, selected) })
+			hWrap(c, t.Space.Rel.Tight, func() { renderSweepParamChipsOn(c, rc.rec, it, excluded, selected) })
 			renderSweepExcludeReason(c, it, rowTips)
 		})
 		return
 	}
-	cell := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row)
+	cell := ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 	if asCell {
 		cell.Role(ui.RoleCell)
 	}
 	cell.Children(func() {
 		modelIconBox(c, s.modelIconHint(it.Request.Model), 28, t.Radius.SM)
-		vGrow(c, 3, func() {
-			hRow(c, 6, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				mdl := ui.Text(c, it.Request.Model).FontWeight(600).FontSize(t.Type.Body).TextColor(titleFg).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 				appendTruncatedTip(c, rowTips, mdl, it.Request.Model, t.Type.Body, 600)
 				if rc.kind == sweepTableRound1 && slices.Contains(rc.promoted, it.Index) {
@@ -323,11 +323,11 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rc sweepRowCtx, it
 				}
 			}).MinWidth(0)
 			if rc.kind == sweepTableRound2 {
-				hWrap(c, 5, func() { renderSweepParamChipsOn(c, rc.rec, it, excluded, selected) })
+				hWrap(c, t.Space.Rel.Atomic, func() { renderSweepParamChipsOn(c, rc.rec, it, excluded, selected) })
 			}
 			isR2 := rc.kind == sweepTableRound2
-			iconSz, engSz, engFg, gap := pick(isR2, float32(11), float32(12)), pick(isR2, t.Type.ShellLabel, t.Type.Caption), pick(isR2, t.Color.FgTertiary, subFg), pick(isR2, float32(4), float32(5))
-			hRow(c, gap, func() {
+			iconSz, engSz, engFg := pick(isR2, float32(11), float32(12)), pick(isR2, t.Type.ShellLabel, t.Type.Caption), pick(isR2, t.Color.FgTertiary, subFg)
+			hRow(c, t.Space.Rel.Atomic, func() {
 				renderBrandEngineIcon(c, s.engineIconHint(it.Request.Engine), iconSz, engFg)
 				eng := ui.Text(c, it.Request.Engine).FontSize(engSz).TextColor(engFg).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 				appendTruncatedTip(c, rowTips, eng, it.Request.Engine, engSz, 400)
@@ -338,13 +338,14 @@ func (s *viewState) renderSweepRowIdentityCell(c *ui.Context, rc sweepRowCtx, it
 }
 
 func renderSweepCompactMetrics(c *ui.Context, rec core.SweepRecord, it core.SweepItem, winner bool) {
+	t := tokens(c)
 	pass := summarizeSweepPassRate(c, it.Metrics)
 	speedStr, memStr := formatSweepSpeed(it.Metrics, core.SweepDisplayMetric(rec)), formatSweepPeakMemory(it.Metrics)
 	hasMetrics := pass.hasValue || speedStr != "—" || memStr != "—"
 	collapseReveal(c, fmt.Sprintf("sweep-compact-metrics-%s-%d", rec.ID, it.Index), hasMetrics, 0, func() {
-		hWrap(c, 10, func() {
+		hWrap(c, t.Space.Rel.Group, func() {
 			if pass.hasValue {
-				hCenter(c, 5, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					renderSweepPassRateValue(c, pass)
 					if pass.complete {
 						reportRatioBar(c, pass.ratio, 44, 4, pass.dot)

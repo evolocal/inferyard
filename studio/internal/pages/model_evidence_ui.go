@@ -201,7 +201,7 @@ func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset)
 		badgeKind = stateWarning
 		tooltipText = strings.Join(upd.MissingComponents, ", ")
 	}
-	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, availLabel, sampleAvail, updatingLabel)
+	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, availLabel, sampleAvail, updatingLabel)
 	ui.Box(c.Key("eng-update-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
 		if s.activeEngineUpdateTaskActive(eng, upd) {
 			inlineBadge(c, updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).MinWidth(minW)

@@ -22,9 +22,9 @@ func (s *viewState) openModelFamilyDrawer(nodeKey, familyID, variantID string) {
 
 func (s *viewState) renderCatalogPendingBatchPanel(c *ui.Context, snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	sunkenColumn(c, t.Density.Stack, t.Density.Stack, t.Density.Row, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(220).Gap(2).Children(func() {
+	sunkenColumn(c, t.Space.Inset.NestedX, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
 				heading(c, trf(c, "models.catalog.batch.heading", "target", opts.targetLabel), 3)
 				secondaryCaption(c, tr(c, "models.catalog.batch.sub"))
 			})
@@ -39,11 +39,11 @@ func (s *viewState) renderCatalogPendingBatchPanel(c *ui.Context, snap inferyard
 			tertiaryCaption(c, tr(c, "models.catalog.batch.empty"))
 			return
 		}
-		vStack(c, t.Density.Tight, func() {
+		vStack(c, t.Space.Rel.Atomic, func() {
 			for _, item := range snap.PendingForHardware {
 				titleNatW, _ := c.MeasureText(0, ui.Span{Text: item.FamilyTitle, Size: t.Type.Caption, Weight: 600})
-				ui.Row(c.Key("batch-item-"+item.ArtifactID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-					Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
+				ui.Row(c.Key("batch-item-"+item.ArtifactID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+					Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
 					truncTextMiddle(c, item.FamilyTitle, t.Type.Caption, 600, t.Color.FgPrimary, false).
 						MinWidth(min(float32(120), titleNatW+2)).MaxWidthPercent(100)
 					smBadge(c, item.Quantization, stateNeutral, badgeSoft)
@@ -60,9 +60,9 @@ func (s *viewState) renderCatalogPendingBatchPanel(c *ui.Context, snap inferyard
 func (s *viewState) renderCatalogUnsupportedRow(c *ui.Context, fam inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	v := fam.BestVariant
-	ui.Row(c.Key("cat-unsup-"+opts.nodeKey+"-"+fam.ID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Control).Background(t.Color.Sunken).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
+	ui.Row(c.Key("cat-unsup-"+opts.nodeKey+"-"+fam.ID)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(t.Color.Sunken).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(140).Gap(t.Space.Rel.Atomic).Children(func() {
 			truncTextMiddle(c, fam.Title, t.Type.Caption, 600, t.Color.FgPrimary, false)
 			sub := strings.Join(nonEmptyStrings(fam.Params, v.Quantization), " / ")
 			subEl := tertiaryCaption(c, sub).FontFeatures("tnum").MinWidth(0).SingleLine()
@@ -101,7 +101,7 @@ func compactCatalogCTASlotWidth(c *ui.Context) float32 {
 	}
 	dlW := measureSM(tr(c, "downloads.action.download"))
 	ingW := measureSM(tr(c, "downloads.action.downloading"))
-	instW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2, tr(c, "downloads.badge.installed"))
+	instW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, tr(c, "downloads.badge.installed"))
 	return max(dlW, max(ingW, instW))
 }
 
@@ -110,7 +110,7 @@ func (s *viewState) renderRemoteCatalogVariantCTAWithKey(c *ui.Context, fam infe
 	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
 	req := remoteCatalogModelRequest(entry, catalogSourcePref(opts))
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
-	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row)
+	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight)
 	if compact {
 		row.MinWidth(compactCatalogCTASlotWidth(c))
 	}
@@ -185,7 +185,7 @@ func (s *viewState) renderCatalogVariantCTAWithKey(c *ui.Context, fam inferyard.
 	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
 	sourcePref := catalogSourcePref(opts)
 	downloading := s.isModelEntryDownloading(entry)
-	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row)
+	row := ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight)
 	if compact {
 		row.MinWidth(compactCatalogCTASlotWidth(c))
 	}
@@ -285,8 +285,8 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCa
 	plan := s.catalogLaunchFor(fam, v)
 	v.Fit = plan.fit
 	isBest := v.ID == fam.BestVariant.ID && plan.canRecommend()
-	row := ui.Column(c.Key("fam-dw-var-"+v.ID)).FillWidth().Gap(4).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
+	row := ui.Column(c.Key("fam-dw-var-"+v.ID)).FillWidth().Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Role(ui.RoleButton).Focusable().Label(v.Quantization + " " + v.Engine)
 	if isSel {
 		row.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
@@ -301,7 +301,7 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCa
 	var quantEl, detailEl ui.Element
 	var detailText string
 	row.Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			quantEl = truncTextMiddleNoFocus(c, v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), stateNeutral, badgeSoft)
 			if isBest {
@@ -313,8 +313,8 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCa
 			ui.Box(c).Grow(1)
 			inlineBadge(c, catalogFitLabel(c, v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
 		})
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(detailSize).SingleLine()
 				if v.RecommendedContext > 0 {
 					mutedNum(c, starterContextShort(v.RecommendedContext)).FontSize(detailSize).SingleLine()
@@ -343,9 +343,9 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCa
 func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, sel inferyard.ModelCatalogVariant, preferredHW string) {
 	t := tokens(c)
 	locale := contextLocale(c)
-	vStack(c, t.Density.Section, func() {
-		vStack(c, t.Density.Tight, func() {
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	vStack(c, t.Space.Rel.Section, func() {
+		vStack(c, t.Space.Rel.Atomic, func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				renderCatalogCurationBadge(c, sel.CurationTier)
 				tertiaryCaption(c, strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")).MinWidth(0).FontFeatures("tnum")
 			})
@@ -355,17 +355,17 @@ func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogU
 				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
 			})
 		})
-		vStack(c.Key("catalog-drawer-variants"), t.Density.Row, func() {
+		vStack(c.Key("catalog-drawer-variants"), t.Space.Rel.Tight, func() {
 			heading(c, tr(c, "models.catalog.drawer.variants_heading"), 3)
-			vStack(c, t.Density.Tight, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				for _, v := range fam.Variants {
 					s.renderModelFamilyDrawerVariantRow(c, st, fam, v, sel)
 				}
 			})
 		}).Transition(siblingPositionTransition(c))
-		collapseReveal(c, "catalog-drawer-args", len(sel.RecommendedArgs) > 0, t.Density.Tight, func() {
+		collapseReveal(c, "catalog-drawer-args", len(sel.RecommendedArgs) > 0, t.Space.Rel.Atomic, func() {
 			heading(c, tr(c, "models.catalog.drawer.args_heading"), 3)
-			sunkenColumn(c, t.Density.Row, t.Density.Stack, 2, func() {
+			sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 				ui.Text(c, sel.Engine+" "+strings.Join(sel.RecommendedArgs, " ")).Font("monospace").FontSize(t.Type.ShellDetail).
 					TextColor(t.Color.FgSecondary).FontFeatures("tnum").MinWidth(0).Selectable()
 			})

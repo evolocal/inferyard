@@ -210,7 +210,7 @@ func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCa
 
 func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 	t := tokens(c)
-	hCenter(c, t.Density.Tight, func() {
+	hCenter(c, t.Space.Rel.Atomic, func() {
 		step := func(text string, done, active bool) {
 			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgSecondary)
 			if done {

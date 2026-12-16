@@ -15,7 +15,7 @@ import (
 func buildEnvStripHost(c *ui.Context, st core.EnvironmentState, kind stateKind) ui.Element {
 	t := tokens(c)
 	sc := stateScale(c, kind)
-	host := ui.Column(c.Key("env-strip-card")).FillWidth().Padding(12, t.Card.PaddingX).Gap(t.Density.Row).
+	host := ui.Column(c.Key("env-strip-card")).FillWidth().Padding(t.Space.Inset.NestedX, t.Card.PaddingX).Gap(t.Space.Rel.Tight).
 		Radius(t.Radius.Surface).Background(t.Color.Surface).Transition(sizeHeightTransition(c))
 	if st.Phase == core.EnvPhaseFailed {
 		if c.Preferences().HighContrast {
@@ -32,8 +32,8 @@ func buildEnvStripHost(c *ui.Context, st core.EnvironmentState, kind stateKind) 
 
 func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState, inSettings, bound bool) {
 	t := tokens(c)
-	hWrapCenter(c, t.Density.Row, func() {
-		hRow(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				switch st.Phase {
 				case core.EnvPhaseRunning:
@@ -47,7 +47,7 @@ func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState
 			ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		}).Grow(1).MinWidth(200)
 
-		studioTooltipGroup(c, ui.Row(c.Key("env-strip-actions")).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).
+		studioTooltipGroup(c, ui.Row(c.Key("env-strip-actions")).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 			Transition(siblingPositionTransition(c)), func() {
 			if !inSettings && !bound {
 				cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
@@ -68,7 +68,7 @@ func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState
 
 func renderEnvStripRunningProgress(c *ui.Context, st core.EnvironmentState, running bool, elapsed time.Duration) {
 	t := tokens(c)
-	collapseReveal(c, "env-strip-running-progress", running, t.Density.Tight, func() {
+	collapseReveal(c, "env-strip-running-progress", running, t.Space.Rel.Atomic, func() {
 		active := envActiveStep(st.Steps)
 		progressVal := -1.0
 		detail := tr(c, "env.status.preparing")

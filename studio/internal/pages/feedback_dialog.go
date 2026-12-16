@@ -46,7 +46,7 @@ func (s *viewState) renderFeedbackDialog(c *ui.Context) {
 
 func renderFeedbackDialogHeader(c *ui.Context, st *feedbackDialogState, auth community.AuthStatus, signedIn bool, title string) {
 	t := tokens(c)
-	hRow(c, t.Density.Row, func() {
+	hRow(c, t.Space.Rel.Tight, func() {
 		heading(c, title, 2).Grow(1).MinWidth(0)
 		if signedIn && st.result.TicketID == 0 {
 			secondaryCaption(c, "@"+auth.GitHubLogin).Shrink(0).SingleLine()
@@ -61,9 +61,9 @@ func (s *viewState) renderFeedbackDialogBody(c *ui.Context, st *feedbackDialogSt
 		return
 	}
 	if !signedIn {
-		vStack(c, t.Density.Stack, func() {
+		vStack(c, t.Space.Rel.Group, func() {
 			prettyText(c, tr(c, "feedback.auth.prompt")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-			hRow(c, t.Density.Row, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				lbl := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
 				btn := primaryActionButton(c, lbl, s.community.signingIn).Disabled(s.community.signingIn)
 				if !s.community.signingIn && btn.Clicked() {
@@ -78,8 +78,8 @@ func (s *viewState) renderFeedbackDialogBody(c *ui.Context, st *feedbackDialogSt
 
 func renderFeedbackReceiptBody(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
-	vStack(c, t.Density.Stack, func() {
-		hWrapCenter(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Group, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			components.Icon(c, remixicon.CircleCheck).Size(18, 18).TextColor(stateScale(c, stateSuccess).Fg).Shrink(0)
 			ui.Text(c, tr(c, "feedback.receipt.title")).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary)
 			smBadge(c, fmt.Sprintf("#%d", st.result.TicketID), stateSuccess, badgeSoft)
@@ -91,7 +91,7 @@ func renderFeedbackReceiptBody(c *ui.Context, st *feedbackDialogState) {
 
 func (s *viewState) renderFeedbackFormBody(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
-	vStack(c, t.Density.CardGap, func() {
+	vStack(c, t.Space.Rel.Group, func() {
 		renderFeedbackCategoryField(c, st)
 		renderFeedbackTitleField(c, st)
 		renderFeedbackDescriptionField(c, st)
@@ -102,7 +102,7 @@ func (s *viewState) renderFeedbackFormBody(c *ui.Context, st *feedbackDialogStat
 
 func renderFeedbackCategoryField(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
-	vStack(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
 		secondaryCaption(c, tr(c, "feedback.category.label")).FontWeight(600).SingleLine()
 		segmentedControl(c, tr(c, "feedback.category.label"), &st.category, []components.NativeSelectOption[string]{
 			{Value: community.FeedbackCategoryBug, Label: tr(c, "feedback.category.bug"), Disabled: st.submitting},
@@ -116,8 +116,8 @@ func renderFeedbackCategoryField(c *ui.Context, st *feedbackDialogState) {
 func renderFeedbackTitleField(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
-	vStack(c, t.Density.Tight, func() {
-		hRow(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "feedback.field.title")).FontWeight(600).Grow(1).SingleLine()
 			counter := captionNum(c, fmt.Sprintf("%d / %d", titleRunes, community.MaxFeedbackTitleRunes)).Shrink(0)
 			if titleRunes > community.MaxFeedbackTitleRunes {
@@ -135,8 +135,8 @@ func renderFeedbackTitleField(c *ui.Context, st *feedbackDialogState) {
 func renderFeedbackDescriptionField(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
-	vStack(c, t.Density.Tight, func() {
-		hRow(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "feedback.field.description")).FontWeight(600).Grow(1).SingleLine()
 			counter := captionNum(c, fmt.Sprintf("%d / %d", descRunes, community.MaxFeedbackDescriptionRunes)).Shrink(0)
 			if descRunes > community.MaxFeedbackDescriptionRunes {
@@ -154,7 +154,7 @@ func renderFeedbackDescriptionField(c *ui.Context, st *feedbackDialogState) {
 
 func renderFeedbackDiagnosticsSection(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		components.Checkbox(c.Key("feedback-include-diagnostics"), &st.includeDiagnostics, tr(c, "feedback.field.include_diagnostics")).
 			Disabled(st.submitting)
 		if !st.includeDiagnostics || st.diagnostics == nil {

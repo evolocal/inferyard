@@ -30,7 +30,7 @@ func (s *viewState) renderSpaceSubmissionsList(c *ui.Context, sp *spaceUIState) 
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	ui.Column(c.Key("space-submissions-list")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+	ui.Column(c.Key("space-submissions-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
 		for _, sub := range sp.submissions {
 			s.renderMySubmissionCard(c, sp, sub, lb.metaIdx)
 		}
@@ -66,10 +66,10 @@ func (s *viewState) renderMySubmissionCard(
 	editing := sp.editSubID == sub.ID
 	busy := sp.busySubID == sub.ID || sp.savingSubID == sub.ID
 
-	cardColumn(c.Key(cardKey), t.Density.Row, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(220).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	cardColumn(c.Key(cardKey), t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 					if meta.Quantization != "" {
 						smBadge(c, meta.Quantization, stateNeutral, badgeSoft)
@@ -84,7 +84,7 @@ func (s *viewState) renderMySubmissionCard(
 				tertiaryCaption(c, metaText).MinWidth(0).SingleLine().TruncateMiddle()
 			})
 
-			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(rowProxy), 96)
 				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.speed"), formatLeaderboardSpeed(rowProxy), 104)
 				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.memory"), formatLeaderboardMem(rowProxy), 72)
@@ -95,7 +95,7 @@ func (s *viewState) renderMySubmissionCard(
 			compactNotice(c, stateWarning, trf(c, "community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
 		}
 		if !editing && strings.TrimSpace(sub.Note) != "" {
-			sunkenColumn(c.Key(cardKey+"-note"), t.Density.Tight, t.Density.Row, 0, func() {
+			sunkenColumn(c.Key(cardKey+"-note"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
 				secondaryCaption(c, strings.TrimSpace(sub.Note))
 			})
 		}
@@ -105,7 +105,7 @@ func (s *viewState) renderMySubmissionCard(
 			return
 		}
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			if sub.Status != "withdrawn" {
 				if inlineButton(c.Key(cardKey+"-edit"), components.ButtonSecondary, tr(c, "community.space.submissions.edit")).Disabled(busy).Clicked() && !busy {
 					sp.editSubID = sub.ID
@@ -140,15 +140,15 @@ func (s *viewState) renderMySubmissionEditor(c *ui.Context, sp *spaceUIState, su
 	units := community.NoteUnits(sp.draftSubNote)
 	tooLong := units > community.MaxNoteUnits
 
-	sunkenColumn(c.Key(key), t.Density.Row, t.Density.Stack, t.Density.Row, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	sunkenColumn(c.Key(key), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			secondaryCaption(c, tr(c, "community.space.submissions.visibility_label"))
 			segmentedControl(c.Key(key+"-vis"), tr(c, "community.space.submissions.visibility_label"), &sp.draftSubVis, []components.NativeSelectOption[string]{
 				{Value: "public", Label: tr(c, "reports.community.visibility_public")},
 				{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
 			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			studioTextBox(c.Key(key+"-note"), &sp.draftSubNote).
 				Grow(1).MinWidth(0).
 				Placeholder(tr(c, "reports.community.note_placeholder")).
@@ -158,7 +158,7 @@ func (s *viewState) renderMySubmissionEditor(c *ui.Context, sp *spaceUIState, su
 				cnt.TextColor(stateScale(c, stateDanger).Fg)
 			}
 		})
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			if outlineButton(c.Key(key+"-cancel"), tr(c, "common.cancel")).Disabled(saving).Clicked() && !saving {
 				sp.editSubID = 0
 			}

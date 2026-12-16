@@ -15,23 +15,23 @@ const demoHTMLTemplate = `<!doctype html>
 <style>
 __STUDIO_TOKENS_CSS__
 
-.shell { max-width: 1120px; margin: 0 auto; padding: var(--space-page); display: flex; flex-direction: column; gap: var(--space-section); }
-.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.shell { max-width: 1120px; margin: 0 auto; padding: var(--space-inset-page); display: flex; flex-direction: column; gap: var(--space-rel-section); }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-rel-group); }
 .topbar-title { font-size: var(--type-header-title); font-weight: 600; margin: 0; }
-.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.seg { display: inline-flex; padding: 2px; border-radius: var(--radius-control); background: var(--color-sunken); border: 1px solid var(--color-border-subtle); gap: 2px; }
-.seg button { border: 0; background: transparent; color: var(--color-fg-secondary); font: inherit; font-size: var(--type-caption); font-weight: 600; padding: 4px 9px; border-radius: var(--radius-sm); cursor: pointer; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-rel-tight); }
+.seg { display: inline-flex; padding: var(--space-inset-control-y); border-radius: var(--radius-control); background: var(--color-sunken); border: 1px solid var(--color-border-subtle); gap: var(--space-rel-atomic); }
+.seg button { border: 0; background: transparent; color: var(--color-fg-secondary); font: inherit; font-size: var(--type-caption); font-weight: 600; padding: var(--space-inset-control-y) var(--space-inset-control-compact); border-radius: var(--radius-sm); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--color-surface); color: var(--color-fg-primary); box-shadow: var(--shadow-xs); }
-.sec-label { font-size: var(--type-caption); font-weight: 600; color: var(--color-fg-secondary); margin: 0 0 8px 2px; }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.stack { display: flex; flex-direction: column; gap: var(--space-card-gap); }
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-card-gap); }
-.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-card-gap); }
-.surface-box { padding: 14px; min-height: 76px; display: flex; flex-direction: column; justify-content: space-between; }
+.sec-label { font-size: var(--type-caption); font-weight: 600; color: var(--color-fg-secondary); margin: 0 0 var(--space-rel-tight) 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-rel-tight); }
+.stack { display: flex; flex-direction: column; gap: var(--space-rel-group); }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-rel-group); }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-rel-group); }
+.surface-box { padding: var(--space-inset-surface); min-height: 76px; display: flex; flex-direction: column; justify-content: space-between; }
 .muted { color: var(--color-fg-secondary); font-size: var(--type-caption); }
 .tertiary { color: var(--color-fg-tertiary); font-size: var(--type-shell-detail); }
 .kpi-val { font-size: var(--type-metric-large); font-weight: 700; line-height: 1.15; }
-.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-rel-tight); }
 .swatch { height: 28px; border-radius: var(--radius-sm); border: 1px solid var(--color-border-subtle); }
 @media (max-width: 820px) { .grid-3, .grid-4 { grid-template-columns: 1fr; } }
 </style>

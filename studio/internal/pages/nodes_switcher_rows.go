@@ -80,8 +80,8 @@ func (s *viewState) renderNodeSwitcherRow(c *ui.Context, node core.NodeSnapshot,
 	dotKind := nodeDotKind(checking, node.Online)
 	statusText, statusColor, subParts := s.nodeSwitcherRowMeta(c, node, name, isLocal, checking)
 
-	row := ui.Row(c.Key("switcher-row-"+nodeID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control).
+	row := ui.Row(c.Key("switcher-row-"+nodeID)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(0, t.Space.Inset.NestedY, 0, 0).Radius(t.Radius.Control).
 		Transition(siblingPositionTransition(c))
 	row.Children(func() {
 		s.renderNodeSwitcherSelectBtn(c, row, node, nodeSwitcherSelectSpec{
@@ -103,8 +103,8 @@ type nodeSwitcherSelectSpec struct {
 
 func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, node core.NodeSnapshot, spec nodeSwitcherSelectSpec) {
 	t, nodeID := tokens(c), node.Record.NodeID
-	selectBtn := ui.Row(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).
+	selectBtn := ui.Row(c.Key("switcher-sel-"+nodeID)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.NestedY).
 		Radius(t.Radius.Control).FocusRingOffset(-2).
 		Role(ui.RoleButton).Focusable().AccessSelected(spec.selected).Label(tr(c, "nodes.action.switch") + " · " + spec.name)
 	if spec.selected {
@@ -119,13 +119,13 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 	hwText := strings.Join(spec.subParts, " · ")
 	selectBtn.Children(func() {
 		s.renderNodeSwitcherAvatar(c, node, spec.selected, spec.dotKind)
-		vGrow(c, 2, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
 			outdatedVer := ""
 			if ver := s.nodeCLIVersion(node); s.nodeCLIOutdated(node) && ver != "" {
 				outdatedVer = "v" + ver
 			}
 			statusSlotW := nodeSwitcherStatusMinWidth(c)
-			hRow(c, t.Density.Tight+2, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				ui.Box(c).Basis(boldStableWidth(c, spec.name, t.Type.Body)).Shrink(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
 					nameEl = ui.Text(c, spec.name).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 						MinWidth(0).SingleLine().TruncateMiddle()
@@ -150,7 +150,7 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 					}
 				})
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
-			hRow(c, t.Density.Tight, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				if hwText != "" {
 					hwEl = renderHardwareCaptionLine(c, distinctNodeGPUHint(node, hwText), hwText, false)
 				}
@@ -165,7 +165,7 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 
 func (s *viewState) renderNodeSwitcherActions(c *ui.Context, node core.NodeSnapshot, name string, isLocal, checking bool, slots switcherRowSlots) {
 	t, nodeID := tokens(c), node.Record.NodeID
-	studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(2), func() {
+	studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 		if slots.hasUpgrade {
 			ui.Box(c.Key("node-upgrade-slot-"+nodeID)).Size(28, 28).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 				Transition(collapseTransition(c)).Children(func() {
@@ -174,7 +174,7 @@ func (s *viewState) renderNodeSwitcherActions(c *ui.Context, node core.NodeSnaps
 				}
 			})
 		}
-		ui.Row(c.Key("node-actions-trailing-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(2).
+		ui.Row(c.Key("node-actions-trailing-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			nodeSwitcherGhostBtn(c, tr(c, "nodes.action.check"), name, checking || s.busy, func(b ui.Element) {
 				if checking {

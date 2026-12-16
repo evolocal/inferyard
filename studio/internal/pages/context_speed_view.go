@@ -209,7 +209,7 @@ func applySpeedResult(task *speedTask, result inferyard.ContextSpeedResult) {
 
 func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embedBar bool) {
 	t := tokens(c)
-	ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("speed-elapsed-" + r.id)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if r.active() && r.stage != speedQueued && r.stage != speedCancelling {
 				dotLoader(c, pick(r.stage == speedMeasuring, dots.PatternEqualizer, dots.PatternOrbit), 14, t.Color.Active.Solid, "")
@@ -234,7 +234,7 @@ func speedElapsedRow(c *ui.Context, r *speedTask, elapsed string, pct int, embed
 
 func speedSampleSlots(c *ui.Context, r *speedTask) {
 	t := tokens(c)
-	ui.Grid(c).FillWidth().Columns(5).Gap(t.Density.Row).Children(func() {
+	ui.Grid(c).FillWidth().Columns(5).Gap(t.Space.Rel.Tight).Children(func() {
 		for idx := range 5 {
 			slotLabel := fmt.Sprintf("#%d", idx+1)
 			done, active := idx < r.completed, idx == r.completed && r.stage == speedMeasuring
@@ -244,8 +244,8 @@ func speedSampleSlots(c *ui.Context, r *speedTask) {
 			} else if active {
 				bg, border, fg = t.Color.Active.SubtleBg, t.Color.Active.Border, t.Color.Active.Fg
 			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight).
-				Padding(t.Density.Row).Radius(t.Radius.Control).Background(bg).Border(1, border).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Atomic).
+				Padding(t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(bg).Border(1, border).Children(func() {
 				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if done || active {
 						dotStatusMorph(c, fmt.Sprintf("speed-slot-%s-%d", r.id, idx), pick(done, dots.PatternCheck, dots.PatternEqualizer), 14, pick(done, fg, t.Color.Active.Solid), "")
@@ -266,16 +266,16 @@ func (s *viewState) speedResultView(c *ui.Context) {
 	t, w, r := tokens(c), s.speed, s.speed.opened
 	stageLabel := tr(c, speedStageKeys[r.stage])
 	metaText := r.id + " · " + stageLabel
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
 		modelIconBox(c, s.modelIconHint(r.model), 32, t.Radius.SM)
-		vGrow(c, 2, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
 			truncTextMiddle(c, r.model+" · "+r.engine+" · "+inferyard.ContextSpeedBundleID, t.Type.Body, 700, t.Color.FgPrimary, false).Selectable()
 			truncText(c, metaText, t.Type.Caption, 400, t.Color.FgSecondary, true)
 		})
 		computeBackendBadge(c, s.speedTaskBackend(r))
 		smBadge(c, stageLabel, speedStageKind(r.stage), badgeSoft)
 	})
-	ui.Column(c.Key("speed-result-body-" + r.id)).FillWidth().MinWidth(0).MinHeight(260).Gap(t.Density.Section).Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column(c.Key("speed-result-body-" + r.id)).FillWidth().MinWidth(0).MinHeight(260).Gap(t.Space.Rel.Section).Transition(sizeHeightTransition(c)).Children(func() {
 		if w.reading {
 			host := ui.Column(c.Key("speed-result-loading-" + r.id)).FillWidth().MinHeight(260)
 			show := delayedVisible(c, host, "speed-read", true)
@@ -317,7 +317,7 @@ func speedResultSummaryCard(c *ui.Context, w *speedWorkspace, r *speedTask) {
 			prettyText(c, tr(c, "speed.result.valid_median")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			if r.result != nil && r.result.Summary != nil {
 				v := r.result.Summary.Columns
-				applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+				applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
 					prettyText(c, trf(c, "speed.result.range",
 						"time_min", fmt.Sprintf("%.2f", v.Time.Min), "time_max", fmt.Sprintf("%.2f", v.Time.Max),
 						"prefill_min", fmt.Sprintf("%.2f", v.Prefill.Min), "prefill_max", fmt.Sprintf("%.2f", v.Prefill.Max),

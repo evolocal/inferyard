@@ -25,7 +25,7 @@ type engineHeaderActionOptions struct {
 }
 
 func engineStatusPillMinWidth(c *ui.Context) float32 {
-	t, theme := tokens(c), c.Theme()
+	t := tokens(c)
 	loc := contextLocale(c)
 	samples := []string{
 		stateLabelFor(loc, "stopped"),
@@ -44,12 +44,12 @@ func engineStatusPillMinWidth(c *ui.Context) float32 {
 			maxTextW = w
 		}
 	}
-	return max(float32(86), float32(math.Ceil(float64(maxTextW+12+theme.Space(1.5)+theme.Space(5.25)+4))))
+	return max(float32(86), float32(math.Ceil(float64(maxTextW+12+t.Space.Rel.Atomic+t.Space.Inset.ControlX+t.Space.Inset.ControlCompact+4))))
 }
 
 func engineCardHeader(c *ui.Context, opts engineHeaderOptions) {
 	t, scale := tokens(c), stateScale(c, opts.kind)
-	hCenter(c.Key("engine-card-header"), t.Density.Row, func() {
+	hCenter(c.Key("engine-card-header"), t.Space.Rel.Tight, func() {
 		ui.Box(c).Size(30, 30).Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Background(scale.SubtleBg).
 			Border(1, pick(c.Preferences().HighContrast, scale.Border, scale.Solid.Alpha(.16))).Children(func() {
 			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(scale.Fg)
@@ -67,8 +67,8 @@ func engineCardHeader(c *ui.Context, opts engineHeaderOptions) {
 
 func engineStatusBadge(c *ui.Context, text string, kind stateKind) {
 	t, scale := tokens(c), stateScale(c, kind)
-	ui.Row(c).MinWidth(engineStatusPillMinWidth(c)).MinHeight(t.Control.SM).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Tight+2).
-		Padding(0, 9).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(text).
+	ui.Row(c).MinWidth(engineStatusPillMinWidth(c)).MinHeight(t.Control.SM).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(0, t.Space.Inset.ControlCompact).Radius(t.Radius.Full).Background(scale.SubtleBg).Label(text).
 		Border(1, pick(c.Preferences().HighContrast, scale.Border, scale.Solid.Alpha(.18))).Children(func() {
 		ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(scale.Solid)
 		ui.Text(c, text).FontSize(t.Type.Caption).TextColor(scale.Fg).SingleLine()
@@ -78,7 +78,7 @@ func engineStatusBadge(c *ui.Context, text string, kind stateKind) {
 func engineInfoKVRow(c *ui.Context, key, value string, tabular bool) {
 	t := tokens(c)
 	labelW := max(float32(64), c.Theme().Rem(5.2))
-	hCenter(c.Key("engine-kv-"+key), t.Density.Row, func() {
+	hCenter(c.Key("engine-kv-"+key), t.Space.Rel.Tight, func() {
 		ui.Box(c).Width(labelW).Shrink(0).Children(func() {
 			lblEl := secondaryCaption(c, key).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, lblEl, key, key, t.Type.Caption, false)
@@ -91,22 +91,22 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 	if state.Endpoint == "" {
 		return
 	}
-	t, theme := tokens(c), c.Theme()
+	t := tokens(c)
 	uiURL, canOpen, disabledReason := engineWebUIInfo(state)
 	validURL, hasLoopback := validLoopbackURL(state.Endpoint)
-	rowMinH := max(t.Control.SM, max(captionLineHeight(c), shellLabelLineHeight(c)+4)+theme.Space(2.5))
-	ui.Row(c.Key("engine-endpoint-bar")).FillWidth().MinHeight(rowMinH+theme.Space(2)+2).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(theme.Space(1), theme.Space(1.5)).
+	rowMinH := max(t.Control.SM, max(captionLineHeight(c), shellLabelLineHeight(c)+t.Space.Rel.Atomic)+t.Space.Inset.NestedY)
+	ui.Row(c.Key("engine-endpoint-bar")).FillWidth().MinHeight(rowMinH+t.Space.Inset.NestedY+2).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).
 		Radius(t.Radius.Inset).Background(t.Color.Surface).Border(1, t.Color.BorderDefault).Children(func() {
 		if canOpen {
 			linkBtn := ui.ButtonBase(c.Key("engine-ep-link")).Grow(1).MinWidth(0).MinHeight(rowMinH).
-				AlignItems(ui.Center).Padding(theme.Space(1.25), theme.Space(1.5)).
-				Radius(concentricRadius(t.Radius.Inset, theme.Space(1))).Cursor(ui.CursorPointer).Label(tr(c, "common.action.open_web_ui"))
+				AlignItems(ui.Center).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).
+				Radius(concentricRadius(t.Radius.Inset, t.Space.Inset.ControlY)).Cursor(ui.CursorPointer).Label(tr(c, "common.action.open_web_ui"))
 			applyHoverPressBg(linkBtn, ui.Color{}, t.Color.Info.SubtleBg, t.Color.SurfacePressed, false).Children(func() {
-				hCenter(c, t.Density.Tight+2, func() {
+				hCenter(c, t.Space.Rel.Tight, func() {
 					components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.Info.Fg)
 					ui.Text(c, uiURL).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.Info.Fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					ui.Row(c.Key("engine-ep-webui-pill")).AlignItems(ui.Center).Gap(3).Padding(2, 7).Radius(t.Radius.XS).
+					ui.Row(c.Key("engine-ep-webui-pill")).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.XS).
 						Background(t.Color.Info.SubtleBg).Shrink(0).Transition(collapseTransition(c)).Children(func() {
 						ui.Text(c, tr(c, "common.action.open_web_ui")).FontSize(t.Type.ShellLabel).Bold().TextColor(t.Color.Info.Fg).SingleLine()
 						components.Icon(c, remixicon.ArrowUpRight).Size(12, 12).TextColor(t.Color.Info.Fg)
@@ -120,7 +120,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 		} else {
 			ep := loopbackEndpoint(state.Endpoint)
 			epRow := ui.Row(c.Key("engine-ep-plain")).Grow(1).MinWidth(0).MinHeight(rowMinH).
-				AlignItems(ui.Center).Gap(t.Density.Tight+2).Padding(theme.Space(1.25), theme.Space(1.5))
+				AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 			epRow.Children(func() {
 				components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.FgTertiary)
 				captionNum(c, ep).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
@@ -236,10 +236,10 @@ func engineActionButtonIcon(c *ui.Context, b ui.Element, opts engineHeaderAction
 
 func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.Element {
 	return withDisabledTooltip(c, opts.tooltip, func() ui.Element {
-		t, theme := tokens(c), c.Theme()
+		t := tokens(c)
 		actionText := tr(c, pick(opts.action == "stop", "common.stop", pick(opts.kind == stateDanger, "common.retry", "common.start")))
 		b := ui.ButtonBase(c).MinWidth(engineStatusPillMinWidth(c)).MinHeight(t.Control.SM).
-			Padding(0, theme.Space(3), 0, theme.Space(2.25)).Radius(t.Radius.Full).
+			Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact).Radius(t.Radius.Full).
 			Label(opts.actionLabel).Disabled(opts.disabled)
 
 		showSpinner := opts.busy
@@ -251,7 +251,7 @@ func engineHeaderActionButton(c *ui.Context, opts engineHeaderActionOptions) ui.
 		fg, iconFg := engineActionButtonColors(c, b, opts, hovered)
 
 		b.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(theme.Space(1.5)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				engineActionButtonIcon(c, b, opts, showSpinner, iconFg)
 				ui.Text(c, labelText).Bold().FontSize(t.Type.Caption).TextColor(fg).SingleLine()
 			})

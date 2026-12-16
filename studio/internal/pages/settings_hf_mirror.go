@@ -235,9 +235,9 @@ func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
 	envOverride := !enabled && s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
 		strings.TrimSpace(s.settings.Effective.EffectiveHFEndpoint) != ""
 
-	vStack(c, t.Density.Tight, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-			labelCol := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Hairline)
+	vStack(c, t.Space.Rel.Atomic, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
+			labelCol := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic)
 			if labelCol.Clicked() {
 				enabled = !enabled
 			}
@@ -245,7 +245,7 @@ func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
 				ui.Text(c, tr(c, "settings.hf_mirror.label")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Pretty()
 				prettyText(c, tr(c, "settings.hf_mirror.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "settings.hf_mirror.probe_action")).
 					Disabled(snap.probing || s.service == nil).
 					OnClick(func() { s.startHFMirrorProbe(false) })
@@ -271,7 +271,7 @@ func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
 func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnapshot) {
 	t := tokens(c)
 	if snap.probing {
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			dotLoader(c, dots.PatternOrbit, 12, t.Color.Active.Solid, "")
 			ui.Text(c, tr(c, "settings.hf_mirror.status.probing")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})
@@ -281,15 +281,15 @@ func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnap
 	switch snap.result.Status {
 	case provisioning.HFMirrorProbeActive:
 		sc := stateScale(c, stateSuccess)
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, remixicon.CircleCheck).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 			ui.Text(c, trf(c, "settings.hf_mirror.status.active", "host", host)).
 				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()
 		})
 	case provisioning.HFMirrorProbeRedirectedToOrigin:
 		sc := stateScale(c, stateWarning)
-		hWrap(c, t.Density.Row, func() {
-			ui.Row(c).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
+			ui.Row(c).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 				ui.Text(c, trf(c, "settings.hf_mirror.status.redirected", "host", host)).
 					FontSize(t.Type.Caption).TextColor(sc.Fg).Grow(1).MinWidth(0).Pretty()
@@ -301,7 +301,7 @@ func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnap
 		}).AlignItems(ui.Center)
 	default:
 		sc := stateScale(c, stateDanger)
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 			ui.Text(c, trf(c, "settings.hf_mirror.status.unreachable", "host", host)).
 				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()

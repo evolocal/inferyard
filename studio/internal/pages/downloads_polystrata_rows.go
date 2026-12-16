@@ -23,10 +23,10 @@ func polystrataActionSlotWidth(c *ui.Context, taskKind string) float32 {
 		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.resume_install")),
 		measuredMDButtonWidth(c, tr(c, "downloads.polystrata.retry_install")),
 	)
-	w := max(cancelW, retryW+t.Density.Row+dismissW)
+	w := max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
 	if taskKind != "engine" {
 		benchW := measuredMDButtonWidth(c, tr(c, "downloads.polystrata.go_benchmark"))
-		w = max(w, benchW+t.Density.Row+dismissW)
+		w = max(w, benchW+t.Space.Rel.Tight+dismissW)
 	}
 	return w
 }
@@ -41,23 +41,23 @@ func (s *viewState) polystrataDownloadTaskCard(c *ui.Context, task core.Download
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	ratio, barLabel := polystrataProgressBarValues(c, task)
 	loc := contextLocale(c)
-	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		tr(c, "downloads.badge.installing"), tr(c, "downloads.badge.installed"),
 		stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
 	actionSlotW := polystrataActionSlotWidth(c, task.Kind)
-	ui.Column(c.Key(task.TaskId)).Label(name).FillWidth().Gap(6).Padding(7, 0).Children(func() {
-		hWrapCenter(c, t.Density.Row, func() {
+	ui.Column(c.Key(task.TaskId)).Label(name).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, running, ratio)
 			truncTextMiddle(c, name, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, polystrataTaskKindLabel(c, task.Kind), stateNeutral, badgeOutline)
 			label, kind := polystrataStateBadge(task.State)
 			smBadge(c, label, kind, badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
-			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				s.polystrataDownloadActions(c, task, running)
 			})
 		}).FillWidth().MinWidth(0)
-		collapseReveal(c, "polystrata-running-"+task.TaskId, running, 6, func() {
+		collapseReveal(c, "polystrata-running-"+task.TaskId, running, t.Space.Rel.Tight, func() {
 			s.polystrataRunningBody(c, task, ratio, barLabel)
 		})
 		collapseReveal(c, "polystrata-failed-phase-"+task.TaskId, !running && task.State == "failed", 0, func() {

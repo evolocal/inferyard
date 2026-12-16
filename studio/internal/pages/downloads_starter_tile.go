@@ -70,7 +70,7 @@ func starterRowCompact(c *ui.Context, rowW float32, onCanvas, showScoreCol, show
 	scale := fontScaleFactor(c)
 	metricsW := starterMetricColumnWidths(c, showScoreCol, showSpeedCol, defaultSpeedKey).total
 	padX := pick(onCanvas, t.Card.PaddingX, float32(14))
-	rowChromeW := padX*2 + 18 + 36 + t.Density.Stack*2 + t.Density.Section + 2
+	rowChromeW := padX*2 + 18 + 36 + t.Space.Rel.Group*2 + t.Space.Rel.Section + 2
 	minIdentityW := float32(250) * scale
 	if scale <= 1.02 {
 		minIdentityW = 240
@@ -169,11 +169,11 @@ func (s *viewState) renderStarterOptionIdentity(c *ui.Context, rowW float32, spe
 	hasFit := opt.FitLevel != "" && opt.FitLevel != "fits"
 	showSummary := starterShowRowSummary(c, rowW, meta.summary, compact, spec.installed, hasFit)
 	var els starterOptionRowEls
-	ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+	ui.Row(c).Grow(1).MinWidth(220).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
 		starterOptionCheckCircle(c, selected)
 		modelIconBox(c, opt.ModelTitle+" "+emptyText(opt.Family)+" "+opt.ModelID, 36, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(3).Children(func() {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).ClipX().Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				els.title = ui.Text(c, meta.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 				inlineBadge(c, starterTierLabel(opt.Tier), starterTierState(opt.Tier), badgeOptions{Style: badgeSoft, Size: sizeSM})
 				if _, running := s.findRunningStarterService(opt); running {
@@ -182,7 +182,7 @@ func (s *viewState) renderStarterOptionIdentity(c *ui.Context, rowW float32, spe
 					starterInlineStatus(c, tr(c, "downloads.badge.installed"), stateSuccess)
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				renderBrandEngineIcon(c, opt.Engine, 12, t.Color.FgSecondary)
 				els.engine = secondaryCaption(c, meta.engineMeta).MinWidth(0).SingleLine().TruncateMiddle()
 				if hasFit {
@@ -217,9 +217,9 @@ func attachStarterOptionTooltips(c *ui.Context, rowCard ui.Element, els starterO
 func (s *viewState) starterOptionRow(c *ui.Context, spec starterOptionRowSpec) {
 	t := tokens(c)
 	selected := spec.selectedIdx != nil && *spec.selectedIdx == spec.idx
-	padY, padX := pick(spec.onCanvas, float32(13), float32(11)), pick(spec.onCanvas, t.Card.PaddingX, float32(14))
+	padY, padX := pick(spec.onCanvas, t.Space.Inset.NestedX, t.Space.Inset.NestedY), pick(spec.onCanvas, t.Space.Inset.Surface, t.Space.Inset.NestedX)
 	meta := buildStarterOptionRowMeta(spec.opt)
-	rowCard := ui.RadioBase(c.Key(spec.key), spec.selectedIdx, spec.idx).Column().FillWidth().MinWidth(0).Gap(t.Density.Row).
+	rowCard := ui.RadioBase(c.Key(spec.key), spec.selectedIdx, spec.idx).Column().FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
 		Padding(padY, padX).Radius(t.Radius.Surface).
 		Label(trf(c, "downloads.starter.select_option_label", "id", spec.opt.ModelID)).Description(meta.title)
 	fallbackW := estimatedContentWidth(c)
@@ -232,7 +232,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, spec starterOptionRowSpec) {
 
 	var els starterOptionRowEls
 	rowCard.Children(func() {
-		hCenter(c, t.Density.Section, func() {
+		hCenter(c, t.Space.Rel.Section, func() {
 			els = s.renderStarterOptionIdentity(c, rowW, spec, selected, compact, meta)
 			if !compact {
 				renderStarterRowMetricColumns(c, spec.opt, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
@@ -248,7 +248,7 @@ func (s *viewState) starterOptionRow(c *ui.Context, spec starterOptionRowSpec) {
 
 func starterInlineStatus(c *ui.Context, label string, kind stateKind) {
 	t, scale := tokens(c), stateScale(c, kind)
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Padding(0, 0, 0, 3).Label(label).Children(func() {
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(0, 0, 0, t.Space.Inset.ControlY).Label(label).Children(func() {
 		ui.Box(c).Size(5, 5).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
 		ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(500).TextColor(scale.Fg).SingleLine()
 	})
@@ -258,7 +258,7 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 	t := tokens(c)
 	widths := starterMetricColumnWidths(c, showScoreCol, showSpeedCol, defaultSpeedKey)
 	cellOrDash := func(w float32, label, val string, valColor ui.Color) {
-		ui.Column(c).Width(w).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
+		ui.Column(c).Width(w).Shrink(0).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			lblEl := ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 			hoverTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellDetail, 400)
 			display := cmp.Or(val, "—")
@@ -270,7 +270,7 @@ func renderStarterRowMetricColumns(c *ui.Context, opt starterOption, showScoreCo
 			hoverTooltipIfTruncated(c, valEl, display, display, t.Type.Caption, weight)
 		})
 	}
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
 		ui.Box(c).Width(1).Height(28).Shrink(0).Background(t.Color.BorderDefault)
 		if showScoreCol {
 			cellOrDash(widths.score, tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
@@ -315,12 +315,12 @@ func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 		if value == "" {
 			return
 		}
-		ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+		ui.Column(c).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
 			ui.Text(c, value).FontSize(t.Type.Caption).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 		})
 	}
-	hWrap(c, t.Density.Stack, func() {
+	hWrap(c, t.Space.Rel.Group, func() {
 		metric(tr(c, "downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark))
 		if speedKey, speedVal := starterBenchmarkSpeedText(opt.Benchmark); speedVal != "" {
 			metric(tr(c, speedKey), speedVal)
@@ -340,7 +340,7 @@ func renderStarterTileMetrics(c *ui.Context, opt starterOption) {
 func (s *viewState) renderStarterRecommendedArgsStrip(c *ui.Context, key string, chosen starterOption) {
 	collapseReveal(c, key+"-reveal", len(chosen.RecommendedArgs) > 0, 0, func() {
 		t, argsText := tokens(c), strings.Join(chosen.RecommendedArgs, " ")
-		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			inlineBadge(c, tr(c, "downloads.starter.recommended_args"), stateInfo, badgeOptions{Style: badgeSoft, Size: sizeSM})
 			ui.Text(c, argsText).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(160)
 			outlineButton(c, tr(c, "common.copy")).Label(tr(c, "downloads.starter.copy_recommended_args_label")).OnClick(func() {

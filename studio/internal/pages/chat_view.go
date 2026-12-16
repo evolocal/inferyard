@@ -22,8 +22,8 @@ func (s *viewState) renderChatNavRow(c *ui.Context) {
 	label := tr(c, "chat.nav.label")
 	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
 	iconFg := pick(active, t.Color.Accent, t.Color.FgSecondary)
-	row := ui.Row(c.Key("nav-chat")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+	row := ui.Row(c.Key("nav-chat")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
 		Transition(collapseTransition(c)).
 		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	if active {
@@ -111,7 +111,7 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 	sel := studioSelect(c.Key("chat-target-select"), &chosen)
 	var triggerTxt ui.Element
 	sel.Trigger.MinHeight(t.Control.SM).MinWidth(0).MaxWidth(pickerMaxW).
-		Padding(4, 26, 4, 10).Radius(t.Radius.Control).
+		Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX).Radius(t.Radius.Control).
 		Transition(siblingPositionTransition(c)).
 		Label(pickerLabel).Value(currentLabel).Children(func() {
 		triggerTxt = ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).
@@ -129,7 +129,7 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 				item := sel.Item(cand.ID).Label(lbl)
 				var overflowed bool
 				item.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 						_, overflowed = fadedMenuText(c, lbl, t.Type.Caption, pick(active, 500, 400), t.Color.FgPrimary)
 						ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							if active {
@@ -167,7 +167,7 @@ func (s *viewState) renderChatContextPill(c *ui.Context, limit int) {
 	pillMinW := tabularSampleWidth(c, sampleText, t.Type.ShellDetail, 400) + 18
 	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(24).MinWidth(pillMinW).
 		AlignItems(ui.Center).Justify(ui.Center).
-		Padding(0, 8).Radius(t.Radius.Full).Background(bg).Border(1, border)
+		Padding(0, t.Space.Inset.MicroX).Radius(t.Radius.Full).Background(bg).Border(1, border)
 	meter.Children(func() {
 		ui.Text(c, text).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(fg).SingleLine()
 	})
@@ -277,20 +277,20 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 		ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
 			chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-				Padding(t.Density.Section, t.Density.Page, t.Density.Section+12, t.Density.Page).Gap(12)
+				Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Scale.S7, t.Space.Inset.Page).Gap(t.Space.Rel.Group)
 			chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))
-			chatInnerW := max(float32(220), chatColW-t.Density.Page*2)
+			chatInnerW := max(float32(220), chatColW-t.Space.Inset.Page*2)
 			chatCol.Children(func() {
 				withContainerWidthHint(c, chatInnerW, func() {
 					s.feedback(c)
 					needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
-					collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Density.Tight, func() {
+					collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Space.Rel.Atomic, func() {
 						if target != nil {
 							s.renderChatRemoteTunnelNotice(c, target)
 						}
 					})
 					compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
-						t.Density.Tight, stateWarning, tr(c, "chat.notice.benchmark_busy"))
+						t.Space.Rel.Atomic, stateWarning, tr(c, "chat.notice.benchmark_busy"))
 
 					if sess == nil || len(sess.Messages) == 0 {
 						s.renderChatReadyEmpty(c, target)
@@ -313,7 +313,7 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 		if awayFromBottom {
 			jumpLabel := tr(c, "chat.action.scroll_bottom")
 			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).MinHeight(30).Padding(0, 12, 0, 10).
+				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).MinHeight(30).Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact).
 					AlignItems(ui.Center).Justify(ui.Center).
 					Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 					Label(jumpLabel)
@@ -325,7 +325,7 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 					s.chatScrollToBottom()
 				}
 				btn.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 						components.Icon(c, remixicon.ChevronDown).Size(14, 14).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 						ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
 					})
@@ -338,8 +338,8 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarget) {
 	t := tokens(c)
 	sc := stateScale(c, stateWarning)
-	ui.Row(c.Key("chat-remote-tunnel-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(12).
+	ui.Row(c.Key("chat-remote-tunnel-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(12).
 		Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
 		components.Icon(c, remixicon.Link).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 		prettyText(c, trf(c, "chat.notice.remote_unmapped", "machine", target.MachineName)).
@@ -351,12 +351,12 @@ func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarg
 
 func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 	t := tokens(c)
-	host := ui.Column(c.Key("chat-empty-ready")).FillWidth().MinWidth(0).Gap(24).Padding(48, 0, 0, 0)
+	host := ui.Column(c.Key("chat-empty-ready")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Chapter).Padding(t.Space.Scale.S12, 0, 0, 0)
 	containerW := containerWidth(c, host, 0)
 	host.Children(func() {
 		if target != nil {
 			headingKey := pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading")
-			vStack(c, 6, func() {
+			vStack(c, t.Space.Rel.Tight, func() {
 				ui.Text(c, trf(c, headingKey, "model", target.ModelName)).FontWeight(600).
 					FontSize(t.Type.PageTitle).TextColor(t.Color.FgPrimary).MinWidth(0)
 				ui.Text(c, trf(c, "chat.empty.ready_meta", "engine", target.EngineName, "ctx", formatContextK(target.ContextLength))).
@@ -369,14 +369,14 @@ func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 			{"chat.starter.json_title", "chat.starter.json_prompt"},
 			{"chat.starter.summary_title", "chat.starter.summary_prompt"},
 		}
-		cols := gridColumnsForWidth(c, containerW, 240, 10, 2)
+		cols := gridColumnsForWidth(c, containerW, 240, t.Space.Rel.Group, 2)
 		disabled := target == nil || !target.ready() || s.chatIsStreaming()
-		ui.Grid(c).FillWidth().Columns(cols).Gap(10).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 			for i, item := range starters {
 				title := tr(c, item.titleKey)
 				prompt := tr(c, item.promptKey)
 				card := ui.Column(c.Key(fmt.Sprintf("chat-starter-%d", i))).FillWidth().MinWidth(0).
-					Gap(4).Padding(13, 15).Radius(14).
+					Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Radius(14).
 					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
 					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(title)
 				if !disabled && card.Pressed() {

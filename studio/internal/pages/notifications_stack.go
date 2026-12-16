@@ -219,14 +219,14 @@ func (s *viewState) renderNotifVisibleCards(c *ui.Context, nc *notificationCente
 
 func (s *viewState) studioNotifications(c *ui.Context) {
 	s.announceNotifications(c)
-	reduced := c.Preferences().ReduceMotion
-	topInset := sidebar.HeaderHeight(c) + 12
+	t, reduced := tokens(c), c.Preferences().ReduceMotion
+	topInset := sidebar.HeaderHeight(c) + t.Space.Rel.Group
 	width, _ := c.Size()
 	cardWidth := min(float32(344), max(240, width-32))
 
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("studio-notif-overlay")).Lang(uiLang(c)).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
-			AlignItems(ui.End).Justify(ui.Start).Padding(topInset, 16, 16, 16).Children(func() {
+			AlignItems(ui.End).Justify(ui.Start).Padding(topInset, t.Space.Inset.Surface, t.Space.Inset.Surface, t.Space.Inset.Surface).Children(func() {
 			s.renderNotifOverlayStack(c, cardWidth, reduced)
 		})
 	})
@@ -237,7 +237,7 @@ func estimateNotificationCardHeight(c *ui.Context, item *studioNotification, car
 		return 84
 	}
 	t := tokens(c)
-	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Density.Row)
+	textW := max(float32(140), cardWidth-t.Card.Padding*2-32-t.Space.Rel.Tight)
 	h := float32(58)
 	if item.Body != "" {
 		h += max(captionLineHeight(c), measureMultiLineHeight(c, item.Body, t.Type.Caption, textW, 3))
@@ -284,7 +284,7 @@ func (s *viewState) notificationStackCard(c *ui.Context, spec notifStackCardSpec
 	}
 
 	root.Children(func() {
-		body := ui.Column(c).FillWidth().Padding(t.Card.Padding).Gap(t.Density.Row)
+		body := ui.Column(c).FillWidth().Padding(t.Card.Padding).Gap(t.Space.Rel.Tight)
 		if spec.canExpand && !spec.expanded && spec.depth == 0 {
 			body.Role(ui.RoleButton).Label(item.Title).Radius(max(4, t.Radius.Surface-1)).FocusRingOffset(-2).Focusable()
 			if body.Clicked() || body.Shortcut(0, ui.KeyEnter) {
@@ -303,10 +303,10 @@ func (s *viewState) notificationStackCard(c *ui.Context, spec notifStackCardSpec
 
 func (s *viewState) renderNotificationCardHeader(c *ui.Context, item *studioNotification) {
 	t := tokens(c)
-	hRow(c, t.Density.Row, func() {
+	hRow(c, t.Space.Rel.Tight, func() {
 		titleEl := ui.Text(c, item.Title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 		studioTooltipIfTruncated(c, titleEl, item.Title, item.Title, t.Type.Body, true)
-		hShrink(c, t.Density.Tight, func() {
+		hShrink(c, t.Space.Rel.Atomic, func() {
 			tsMinW := tabularSampleWidth(c, "12-30 23:59", t.Type.Caption, 400)
 			ui.Row(c).MinWidth(tsMinW).Justify(ui.End).Shrink(0).Children(func() {
 				mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
@@ -325,16 +325,16 @@ func renderNotificationCardBody(c *ui.Context, item *studioNotification, onScree
 		return
 	}
 	t := tokens(c)
-	bodyHost := ui.Column(c.Key("notif-body-" + item.ID)).FillWidth().MinWidth(0).Gap(2).Transition(sizeHeightTransition(c))
+	bodyHost := ui.Column(c.Key("notif-body-" + item.ID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c))
 	expandedBody := ui.Local(bodyHost, "expanded", func() bool { return false })
-	fallbackTextW := max(float32(140), float32(344)-t.Card.Padding*2-32-t.Density.Row)
+	fallbackTextW := max(float32(140), float32(344)-t.Card.Padding*2-32-t.Space.Rel.Tight)
 	if onScreen {
 		if winW, _ := c.Size(); winW > 0 {
 			cardW := min(float32(344), max(240, winW-32))
-			fallbackTextW = max(float32(140), cardW-t.Card.Padding*2-32-t.Density.Row)
+			fallbackTextW = max(float32(140), cardW-t.Card.Padding*2-32-t.Space.Rel.Tight)
 		}
 	} else if estW := estimatedContentWidth(c); estW > 0 {
-		fallbackTextW = max(float32(140), estW-t.Density.Stack*2-32-t.Density.Row)
+		fallbackTextW = max(float32(140), estW-t.Space.Rel.Group*2-32-t.Space.Rel.Tight)
 	}
 	bodyW := containerWidth(c, bodyHost, fallbackTextW)
 	needsToggle := textExceedsMaxLines(c, item.Body, t.Type.Caption, bodyW, 3)
@@ -375,18 +375,18 @@ func (s *viewState) renderNotificationCardActions(c *ui.Context, item *studioNot
 		}
 		renderAction(item.Secondary, false)
 		renderAction(item.Primary, true)
-	}).Padding(t.Density.Tight, 0, 0, 0)
+	}).Padding(t.Space.Inset.ControlY, 0, 0, 0)
 }
 
 func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotification, onScreen bool) {
 	t, scale := tokens(c), stateScale(c, item.Kind)
-	innerRadius := pick(onScreen, concentricRadius(t.Radius.Surface, t.Card.Padding), concentricRadius(concentricRadius(t.Radius.Surface, t.Density.Row), t.Density.Stack))
-	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+	innerRadius := pick(onScreen, concentricRadius(t.Radius.Surface, t.Card.Padding), concentricRadius(concentricRadius(t.Radius.Surface, t.Space.Rel.Tight), t.Space.Rel.Group))
+	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(innerRadius).Shrink(0).Background(scale.SubtleBg).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			components.Icon(c, defaultStateIcon(item.Kind)).Size(16, 16).TextColor(scale.Fg).Role(ui.RoleNone)
 		})
-		vGrow(c, t.Density.Tight, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
 			s.renderNotificationCardHeader(c, item)
 			renderNotificationCardBody(c, item, onScreen)
 			s.renderNotificationCardActions(c, item, onScreen)

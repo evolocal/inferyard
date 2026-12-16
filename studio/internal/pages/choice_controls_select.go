@@ -71,7 +71,7 @@ func renderStudioSelectTrigger[T comparable](c *ui.Context, sel *studioSelectPar
 func renderStudioSelectRichTrigger[T comparable](c *ui.Context, spec studioSelectSpec[T], cur studioSelectCurrent[T]) ui.Element {
 	t := tokens(c)
 	var triggerTxt ui.Element
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		if cur.opt != nil && cur.opt.Leading != nil {
 			cur.opt.Leading()
 		}
@@ -136,7 +136,7 @@ func renderStudioSelectOption[T comparable](c *ui.Context, sel *studioSelectPart
 func renderStudioSelectRichOption[T comparable](c *ui.Context, opt richSelectOption[T], display string, active bool) bool {
 	t := tokens(c)
 	var overflowed bool
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		if opt.Leading != nil {
 			opt.Leading()
 		}

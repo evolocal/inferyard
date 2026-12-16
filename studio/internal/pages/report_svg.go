@@ -318,7 +318,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 	}
 	reportSectionCard(c, remixicon.Layers, tr(c, "reports.svg.title"), trailing, func() {
 		item := outputs[report.svgIndex]
-		sunkenColumn(c, t.Density.Row, t.Density.Stack, t.Density.Tight+1, func() {
+		sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 			svgItemHeader(c, run, outputs, report.svgIndex)
 			ui.Column(c.Key("report-svg-prompt")).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Transition(sizeHeightTransition(c)).Children(func() {
 				if item.Prompt != "" {
@@ -334,7 +334,7 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 
 func reportSVGCasePicker(c *ui.Context, report *reportViewState, outputs []core.ReportSVGOutput) {
 	t, pickerLabel := tokens(c), tr(c, "reports.svg.select_case")
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 		picker := studioSelect(c.Key("report-svg-case-select"), &report.svgIndex)
 		st := ui.Local(picker.Trigger, "svg-search-query", func() selectSearchState { return selectSearchState{} })
@@ -386,7 +386,7 @@ func (s *viewState) reportSVGStage(c *ui.Context, report *reportViewState, item 
 	t := tokens(c)
 	if !validSVG {
 		report.releaseSVGStage()
-		applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Section), materialSunken).Children(func() {
+		applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.Surface), materialSunken).Children(func() {
 			compactNotice(c, stateWarning, svgStatusMessage(c, item.Status))
 		})
 		return
@@ -397,7 +397,7 @@ func (s *viewState) reportSVGStage(c *ui.Context, report *reportViewState, item 
 		})
 		return
 	}
-	applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.Section), materialSunken).Children(func() {
+	applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.Surface), materialSunken).Children(func() {
 		infoBanner(c, tr(c, "reports.svg.webview_unavailable"))
 	})
 }
@@ -409,7 +409,7 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 			applyMaterial(c, ui.Box(c.Key("svg-src-frame-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0).Clip(), materialSunken).Children(func() {
 				components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260).
 					BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
-					ui.Column(c).Padding(t.Density.Stack, 2, 2, t.Density.Stack).Children(func() {
+					ui.Column(c).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 						ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 					})
 				})
@@ -422,7 +422,7 @@ func svgStatusKind(status string) stateKind { return pick(status == "ok", stateS
 
 func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOutput, index int) {
 	t, item := tokens(c), outputs[index]
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		truncText(c, item.CaseID, t.Type.Body, 700, t.Color.FgPrimary, true)
 		smBadge(c, svgStatusLabel(c, item.Status), svgStatusKind(item.Status), badgeSoft)
 		ui.Box(c).Grow(1)

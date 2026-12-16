@@ -54,7 +54,7 @@ func searchableSelectField(c *ui.Context, selected *string, spec searchableSelec
 		t := tokens(c)
 		var msgEl ui.Element
 		f := ui.Field(c, spec.Name, func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 				renderSearchableSelectFieldBody(c, selected, spec)
 				msgEl = stableFieldMessageSlot(c, spec.Description, "")
 			})
@@ -94,7 +94,7 @@ func (sc searchableSelectCtx) renderCombobox() {
 	}
 	applyMaterial(sc.c, cb.Input.FillWidth().Label(sc.spec.Name).Placeholder(sc.spec.Placeholder).
 		MinHeight(t.Control.MD).
-		Padding(sc.c.Theme().Space(1.75), t.Density.Stack), materialControl).Border(1, border)
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), materialControl).Border(1, border)
 
 	visible := sc.spec.Options
 	if cb.Filtering() {
@@ -115,7 +115,7 @@ func (sc searchableSelectCtx) renderCombobox() {
 
 func (sc searchableSelectCtx) renderPopup(cb ui.ComboboxParts, panel ui.Element, visible []string) {
 	t := tokens(sc.c)
-	popupPad := t.Density.Tight
+	popupPad := t.Space.Inset.ControlY
 	itemRadius := concentricRadius(t.Radius.Floating, popupPad)
 	winW, _ := sc.c.Size()
 	maxPopupW := max(float32(280), min(float32(520), winW-32))
@@ -131,13 +131,13 @@ func (sc searchableSelectCtx) renderPopup(cb ui.ComboboxParts, panel ui.Element,
 
 func (sc searchableSelectCtx) renderPopupItems(cb ui.ComboboxParts, visible []string, itemRadius float32) {
 	t := tokens(sc.c)
-	ui.Column(sc.c).FillWidth().Gap(t.Density.Hairline).Children(func() {
+	ui.Column(sc.c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 		if len(visible) == 0 {
 			msg := tr(sc.c, "common.select.empty")
 			if len(sc.spec.Options) > 0 {
 				msg = fmt.Sprintf(sc.spec.EmptyFormat, strings.TrimSpace(sc.state.query))
 			}
-			prettyText(sc.c, msg).TextColor(t.Color.FgSecondary).Padding(t.Density.Inset, t.Density.Row)
+			prettyText(sc.c, msg).TextColor(t.Color.FgSecondary).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY)
 			return
 		}
 		for _, opt := range visible {
@@ -149,7 +149,7 @@ func (sc searchableSelectCtx) renderPopupItems(cb ui.ComboboxParts, visible []st
 func (sc searchableSelectCtx) renderPopupOption(cb ui.ComboboxParts, opt string, itemRadius float32) {
 	t := tokens(sc.c)
 	item := cb.Item(opt).FillWidth().Label(opt).
-		Padding(t.Density.Inset, t.Density.Row).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).
 		Radius(itemRadius)
 	if item.Highlighted() {
 		item.Background(t.Color.SurfaceHover)
@@ -158,7 +158,7 @@ func (sc searchableSelectCtx) renderPopupOption(cb ui.ComboboxParts, opt string,
 	weight := pick(picked, 700, 400)
 	var overflowed bool
 	item.Children(func() {
-		ui.Row(sc.c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(sc.c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			ui.Box(sc.c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if picked {
 					components.Icon(sc.c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)

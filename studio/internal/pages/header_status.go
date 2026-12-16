@@ -118,10 +118,10 @@ func (s *viewState) sidebarServiceRow(c *ui.Context) {
 func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.EngineState, runActive bool, close func()) {
 	t := tokens(c)
 	title := trf(c, "sidebar.popover.title", "count", len(active))
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		heading(c, title, 3)
 		verticalFadeScrollBleed(c, "sidebar-svc-list", 320, title, t.Card.Padding, func() {
-			listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Density.Row)
+			listHost := ui.Column(c.Key("sidebar-svc-list")).FillWidth().Gap(t.Space.Rel.Tight)
 			items := beginStaggerList(c, listHost, 0)
 			listHost.Children(func() {
 				for _, svc := range active {
@@ -129,8 +129,8 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 						modelName := s.serviceModelTitle(c, svc)
 						uiURL, canOpen, _ := serviceWebUIInfo(svc)
 						_, hasEndpoint := serviceEndpointDisplay(svc)
-						applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Density.Row).Gap(t.Density.Tight), materialSunken).Children(func() {
-							hRow(c, t.Density.Tight, func() {
+						applyMaterial(c, ui.Column(c).FillWidth().Padding(t.Space.Inset.NestedY).Gap(t.Space.Rel.Atomic), materialSunken).Children(func() {
+							hRow(c, t.Space.Rel.Atomic, func() {
 								truncTextMiddle(c, modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
 								if svc.LANAccess {
 									smBadge(c, tr(c, "services.card.badge.lan"), stateWarning, badgeSoft)
@@ -139,7 +139,7 @@ func (s *viewState) sidebarManagedServicesPopover(c *ui.Context, active []core.E
 									captionNum(c, fmt.Sprintf(":%d", svc.Port)).SingleLine().Shrink(0)
 								}
 							}).MinWidth(0)
-							studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+							studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 								if canOpen {
 									outlineIconButton(c, remixicon.ExternalLink, tr(c, "common.web_ui")).
 										Label(tr(c, "common.web_ui") + " · " + modelName).OnClick(func() { s.openEngineWebUI(c, uiURL) })
@@ -181,7 +181,7 @@ func sidebarQueueBadgeMinWidth(c *ui.Context, current string) float32 {
 	} {
 		maxW = max(maxW, tabularSampleWidth(c, sample, fontSize, 400))
 	}
-	return maxW + t.Density.Row*2 + 2
+	return maxW + t.Space.Rel.Tight*2 + 2
 }
 
 func sidebarQueueTaskStatusMinWidth(c *ui.Context) float32 {
@@ -302,7 +302,7 @@ func renderSidebarStatusContent(c *ui.Context, sp sidebarStatusSpec, activeHover
 		if badgeBg.A == 0 {
 			badgeBg = stateColor(c, sp.kind)
 		}
-		ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).MinHeight(max(float32(14), theme.Rem(1.1))).Padding(0, 3).Radius(t.Radius.Full).
+		ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).MinHeight(max(float32(14), theme.Rem(1.1))).Padding(0, t.Space.Rel.Atomic).Radius(t.Radius.Full).
 			Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			ui.Text(c, sp.badgeText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 		})
@@ -328,7 +328,7 @@ func renderSidebarStatusPopover(c *ui.Context, anchor ui.Element, sp sidebarStat
 		width = theme.Space(78)
 	}
 	studioPopover(c, anchor, sp.open, popoverMotion{kind: motionSubmenu, width: width}, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).Margin(0, 0, 0, t.Density.Stack).
+		panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).Margin(0, 0, 0, t.Space.Rel.Group).
 			Width(width).MaxWidthPercent(100).Label(trf(c, "shell.header.status_panel_label", "label", aria))
 		popoverBody(c, panel, func() { sp.pop(func() { *sp.open = false }) })
 	})

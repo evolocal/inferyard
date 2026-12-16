@@ -12,7 +12,7 @@ const (
 
 type Tokens struct {
 	Color     ColorTokens
-	Density   SpacingTokens
+	Space     SpaceTokens
 	Type      TypeTokens
 	Control   ControlTokens
 	Radius    RadiusTokens
@@ -27,17 +27,6 @@ type ControlTokens struct {
 	SM float32
 	MD float32
 	LG float32
-}
-
-type SpacingTokens struct {
-	Page     float32
-	Section  float32
-	CardGap  float32
-	Stack    float32
-	Row      float32
-	Inset    float32
-	Tight    float32
-	Hairline float32
 }
 
 type TypeTokens struct {
@@ -149,10 +138,11 @@ func TokensOf(c *ui.Context) Tokens {
 	t := c.Theme()
 	highContrast := c.Preferences().HighContrast
 	colors := ColorTokensFor(t, AccentFor(c), highContrast)
+	space := SpaceTokensFor(t)
 	radius, card, metric := SurfaceTokensFor(t)
 	return Tokens{
 		Color:     colors,
-		Density:   SpacingTokensFor(t),
+		Space:     space,
 		Type:      TypeTokensFor(t),
 		Control:   ControlTokensFor(t),
 		Radius:    radius,
@@ -169,19 +159,6 @@ func ControlTokensFor(t *ui.Theme) ControlTokens {
 		SM: t.Space(7),
 		MD: t.Space(8),
 		LG: t.Space(9),
-	}
-}
-
-func SpacingTokensFor(t *ui.Theme) SpacingTokens {
-	return SpacingTokens{
-		Page:     t.Space(6),
-		Section:  t.Space(4),
-		CardGap:  t.Space(3),
-		Stack:    t.Space(3),
-		Row:      t.Space(2),
-		Inset:    t.Space(2),
-		Tight:    t.Space(1),
-		Hairline: t.Space(1),
 	}
 }
 
@@ -209,7 +186,8 @@ func ConcentricRadius(outer, padding float32) float32 {
 }
 
 func SurfaceTokensFor(t *ui.Theme) (RadiusTokens, CardTokens, MetricTokens) {
-	cardPad := t.Space(4)
+	space := SpaceTokensFor(t)
+	cardPad := space.Inset.Surface
 	cardRadius := t.Space(3)
 	floatingRadius := t.Space(2.5)
 	modalRadius := t.Space(4)
@@ -230,16 +208,16 @@ func SurfaceTokensFor(t *ui.Theme) (RadiusTokens, CardTokens, MetricTokens) {
 	}
 	card := CardTokens{
 		Padding:      cardPad,
-		PaddingX:     t.Space(4.5),
+		PaddingX:     cardPad,
 		PaddingY:     cardPad,
 		Border:       1,
 		Edge:         1,
-		EmptyPadding: t.Space(8),
+		EmptyPadding: space.Inset.Empty,
 	}
 	metric := MetricTokens{
-		PaddingX: t.Space(4),
-		PaddingY: t.Space(3),
-		Gap:      t.Space(1),
+		PaddingX: space.Inset.Surface,
+		PaddingY: space.Inset.NestedX,
+		Gap:      space.Rel.Atomic,
 	}
 	return radius, card, metric
 }

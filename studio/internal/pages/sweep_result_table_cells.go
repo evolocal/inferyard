@@ -24,7 +24,7 @@ func appendTruncatedTip(c *ui.Context, tips *[]string, el ui.Element, text strin
 func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
 	t, label := tokens(c), fmt.Sprintf("#%d", it.Index+1)
 	winner := sweepIsRecommendedItem(rec, it.Index)
-	box := ui.Row(c).AlignItems(ui.Center).Gap(3).Shrink(0)
+	box := ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Shrink(0)
 	if asCell {
 		box.Role(ui.RoleCell)
 	}
@@ -58,7 +58,7 @@ func renderSweepExcludeReason(c *ui.Context, it core.SweepItem, rowTips *[]strin
 }
 
 func renderSweepRowStatusCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
-	col := ui.Column(c).Shrink(0).MinWidth(0).Gap(4).AlignItems(ui.Start)
+	col := ui.Column(c).Shrink(0).MinWidth(0).Gap(tokens(c).Space.Rel.Atomic).AlignItems(ui.Start)
 	if asCell {
 		col.Role(ui.RoleCell)
 	}
@@ -112,10 +112,11 @@ func renderSweepSpeedText(c *ui.Context, rec core.SweepRecord, it core.SweepItem
 }
 
 func renderSweepRowPassCell(c *ui.Context, it core.SweepItem, width float32) {
+	t := tokens(c)
 	pass := summarizeSweepPassRate(c, it.Metrics)
 	lineH := captionLineHeight(c)
-	ui.Column(c).Role(ui.RoleCell).Width(width).MinHeight(lineH + 8).Shrink(0).MinWidth(0).Gap(4).Justify(ui.Center).Children(func() {
-		ui.Row(c).MinHeight(lineH).MinWidth(0).AlignItems(ui.Center).Gap(5).Children(func() {
+	ui.Column(c).Role(ui.RoleCell).Width(width).MinHeight(lineH + 8).Shrink(0).MinWidth(0).Gap(t.Space.Rel.Atomic).Justify(ui.Center).Children(func() {
+		ui.Row(c).MinHeight(lineH).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if !pass.hasValue {
 				tertiaryCaption(c, "—").SingleLine()
 				return

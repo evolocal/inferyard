@@ -89,7 +89,7 @@ func summarizeReportRowMetrics(c *ui.Context, report core.ReportSummary) reportA
 
 func renderReportEngineCell(c *ui.Context, metrics reportAggregateMetrics, width float32) {
 	t := tokens(c)
-	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(2).Children(func() {
+	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 		switch {
 		case metrics.engineCount > 1:
 			engCountText := trf(c, "reports.list.engines_count", "count", metrics.engineCount)
@@ -100,7 +100,7 @@ func renderReportEngineCell(c *ui.Context, metrics reportAggregateMetrics, width
 				studioTooltipIfTruncated(c, backEl, metrics.backend, metrics.backend, t.Type.ShellLabel, false)
 			}
 		case metrics.engine != "":
-			hCenter(c, 5, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				renderBrandEngineIcon(c, metrics.engine, 12, t.Color.FgSecondary)
 				engEl := ui.Text(c, metrics.engine).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 				reportTruncatedTooltip(c, engEl, metrics.engine, metrics.engine, t.Type.Caption, 400)
@@ -126,13 +126,13 @@ func renderReportEngineCell(c *ui.Context, metrics reportAggregateMetrics, width
 
 func renderReportPassCell(c *ui.Context, metrics reportAggregateMetrics, width float32) {
 	t := tokens(c)
-	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(4).Children(func() {
+	ui.Column(c).Width(width).Shrink(0).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 		if !metrics.hasPass {
 			tertiaryCaption(c, "—")
 			return
 		}
 		passLabel := pick(metrics.isBest, trf(c, "reports.list.best_inline", "value", metrics.passText), metrics.passText)
-		hCenter(c, 6, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(metrics.passDot)
 			ui.Text(c, passLabel).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 		}).FillWidth()
@@ -142,7 +142,7 @@ func renderReportPassCell(c *ui.Context, metrics reportAggregateMetrics, width f
 
 func renderReportSpeedCell(c *ui.Context, metrics reportAggregateMetrics, width float32) {
 	t := tokens(c)
-	cell := ui.Column(c).Width(width).Shrink(0).MinWidth(0).AlignItems(ui.End).Gap(2)
+	cell := ui.Column(c).Width(width).Shrink(0).MinWidth(0).AlignItems(ui.End).Gap(t.Space.Rel.Atomic)
 	if metrics.hasSpeed {
 		cell.Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s")
 	}
@@ -151,7 +151,7 @@ func renderReportSpeedCell(c *ui.Context, metrics reportAggregateMetrics, width 
 			tertiaryCaption(c, "—")
 			return
 		}
-		ui.Row(c).Justify(ui.End).AlignItems(ui.Center).Gap(3).Children(func() {
+		ui.Row(c).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Text(c, metrics.speedValue).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			ui.Text(c, "tok/s").FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 		})
@@ -184,9 +184,9 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 	if engineSummary == "" && !metrics.hasPass && !metrics.hasSpeed && !metrics.hasMem {
 		return
 	}
-	hWrapCenter(c, 10, func() {
+	hWrapCenter(c, t.Space.Rel.Group, func() {
 		if engineSummary != "" {
-			hCenter(c, 4, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				if metrics.engineCount <= 1 && metrics.engine != "" {
 					renderBrandEngineIcon(c, metrics.engine, 11, t.Color.FgSecondary)
 				}
@@ -196,14 +196,14 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 		}
 		if metrics.hasPass {
 			passLabel := pick(metrics.isBest, trf(c, "reports.list.best_inline", "value", metrics.passText), metrics.passText)
-			hCenter(c, 5, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(metrics.passDot)
 				ui.Text(c, passLabel).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 				reportRatioBar(c, metrics.passRatio, 44, 4, metrics.passDot)
 			})
 		}
 		if metrics.hasSpeed {
-			hCenter(c, 4, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				ui.Text(c, metrics.speedValue+" tok/s").FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 				ui.Text(c, metrics.speedLabel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
 			}).Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s")
@@ -211,7 +211,7 @@ func renderReportCompactMetrics(c *ui.Context, metrics reportAggregateMetrics) {
 		if metrics.hasMem {
 			captionNum(c, metrics.memText).SingleLine()
 		}
-	}).FillWidth().Padding(3, 0, 0, 0)
+	}).FillWidth().Padding(t.Space.Inset.ControlY, 0, 0, 0)
 }
 
 type reportSubRunRowSpec struct {
@@ -293,17 +293,17 @@ func renderReportSubRunRow(c *ui.Context, spec reportSubRunRowSpec) {
 
 func renderReportSubRunCompactRow(c *ui.Context, spec reportSubRunRowSpec, vis reportSubRunVisual) {
 	t, run := tokens(c), spec.run
-	row := ui.Column(c.Key(vis.key)).FillWidth().Gap(3).Padding(7, spec.layout.padX, 7, vis.leftPad)
+	row := ui.Column(c.Key(vis.key)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, spec.layout.padX, t.Space.Inset.NestedY, vis.leftPad)
 	setupReportSubRunRow(c, row, spec, vis.rowLine)
 	row.Children(func() {
-		hCenter(c, 6, func() {
+		hCenter(c, t.Space.Rel.Tight, func() {
 			mutedNum(c, fmt.Sprintf("#%d", spec.idx+1)).MinWidth(vis.numMinW).Shrink(0).SingleLine()
 			title := reportListRunTitle(run)
 			titleEl := ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			tooltipOnParentIfTruncated(c, row, titleEl, title, t.Type.Caption, 500)
 			components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
 		}).FillWidth().MinWidth(0)
-		hWrapCenter(c, 8, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			if spec.multiBackend {
 				computeBackendBadge(c, run.Backend)
 			}
@@ -311,7 +311,7 @@ func renderReportSubRunCompactRow(c *ui.Context, spec reportSubRunRowSpec, vis r
 				captionNum(c, vis.engMeta).MinWidth(0).SingleLine()
 			}
 			if vis.hasRatio {
-				hCenter(c, 4, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					ui.Box(c).Size(5, 5).Radius(t.Radius.Full).Shrink(0).Background(vis.dotColor)
 					ui.Text(c, reportRate(run.Quality.StudioCounts)).FontSize(t.Type.Caption).FontWeight(500).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 				})
@@ -322,22 +322,22 @@ func renderReportSubRunCompactRow(c *ui.Context, spec reportSubRunRowSpec, vis r
 			if run.PeakRSSBytes != nil {
 				captionNum(c, fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))).Shrink(0).SingleLine()
 			}
-		}).FillWidth().Padding(0, 0, 0, 28)
+		}).FillWidth().Padding(0, 0, 0, t.Space.Scale.S7)
 	})
 }
 
 func renderReportSubRunWideRow(c *ui.Context, spec reportSubRunRowSpec, vis reportSubRunVisual) {
 	t, run, layout := tokens(c), spec.run, spec.layout
-	row := ui.Row(c.Key(vis.key)).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).Padding(7, layout.padX, 7, vis.leftPad)
+	row := ui.Row(c.Key(vis.key)).FillWidth().AlignItems(ui.Center).Gap(layout.colGap).Padding(t.Space.Inset.NestedY, layout.padX, t.Space.Inset.NestedY, vis.leftPad)
 	setupReportSubRunRow(c, row, spec, vis.rowLine)
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			mutedNum(c, fmt.Sprintf("#%d", spec.idx+1)).MinWidth(vis.numMinW).Shrink(0).SingleLine()
 			title := reportListRunTitle(run)
 			titleEl := ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			reportTruncatedTooltip(c, titleEl, title, title, t.Type.Caption, 500)
 		})
-		ui.Row(c).Width(layout.engineW).Shrink(0).MinWidth(0).AlignItems(ui.Center).Gap(4).Children(func() {
+		ui.Row(c).Width(layout.engineW).Shrink(0).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if hasBadge := spec.multiBackend && computeBackendBadge(c, run.Backend); vis.engMeta != "" || !hasBadge {
 				engText := nonEmptyOrMissing(c, vis.engMeta)
 				engEl := captionNum(c, engText).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
@@ -346,7 +346,7 @@ func renderReportSubRunWideRow(c *ui.Context, spec reportSubRunRowSpec, vis repo
 				}
 			}
 		})
-		ui.Row(c).Width(layout.passW).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).Width(layout.passW).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if vis.hasRatio {
 				rateW := max(float32(72), tabularSampleWidth(c, "120 / 120", t.Type.Caption, 600))
 				ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(vis.dotColor)
@@ -356,7 +356,7 @@ func renderReportSubRunWideRow(c *ui.Context, spec reportSubRunRowSpec, vis repo
 				tertiaryCaption(c, "—")
 			}
 		})
-		ui.Row(c).Width(layout.throughputW).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(3).Children(func() {
+		ui.Row(c).Width(layout.throughputW).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if vis.speed != nil {
 				ui.Text(c, reportDecimal(*vis.speed)).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 				ui.Text(c, "tok/s").FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
@@ -371,7 +371,7 @@ func renderReportSubRunWideRow(c *ui.Context, spec reportSubRunRowSpec, vis repo
 				tertiaryCaption(c, "—")
 			}
 		})
-		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Padding(0, 9, 0, 0).Children(func() {
+		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Padding(0, t.Space.Inset.NestedY, 0, 0).Children(func() {
 			components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 		})
 	})

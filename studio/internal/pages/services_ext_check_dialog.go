@@ -237,12 +237,12 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 			prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
 			if len(d.probe.Clients) > 0 {
 				applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
-					vStack(c, t.Density.Hairline, func() {
+					vStack(c, t.Space.Rel.Atomic, func() {
 						balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 						for _, client := range d.probe.Clients {
 							captionNum(c, client)
 						}
-					}).Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Stack)
+					}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 				})
 			}
 			if d.hasBudget {

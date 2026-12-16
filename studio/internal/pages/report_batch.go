@@ -34,7 +34,7 @@ func (r *reportViewState) runPicker(c *ui.Context, facets reportBatchFacets) {
 	t, runs := tokens(c), r.index.Runs
 	pickerLabel := tr(c, "reports.detail.select_run")
 
-	studioTooltipGroup(c, ui.Row(c).Wrap().MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Tight+2), func() {
+	studioTooltipGroup(c, ui.Row(c).Wrap().MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 		chosen := r.run
 		selectRun := studioSelect(c.Key("report-run-select"), &chosen)
@@ -60,7 +60,7 @@ func (r *reportViewState) runPickerTrigger(c *ui.Context, selectRun *studioSelec
 	currentMetric := reportRunCompactMetricFor(c, current, facets.allDecodeSpeed)
 	var triggerTitleEl ui.Element
 	selectRun.Trigger.Width(280).MaxWidthPercent(100).Label(pickerLabel).Value(currentAria).Children(func() {
-		hCenter(c, t.Density.Tight+2, func() {
+		hCenter(c, t.Space.Rel.Tight, func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, current))
 			mutedNum(c, fmt.Sprintf("#%d", r.run+1)).MinWidth(c.Theme().Rem(2.4)).SingleLine().Shrink(0)
 			renderBrandModelIcon(c, reportModel(current), 14)
@@ -81,13 +81,13 @@ func (r *reportViewState) runPickerPopup(c *ui.Context, selectRun *studioSelectP
 		popupMaxW = min(popupMaxW, max(float32(260), winW-32))
 	}
 	panel.MinWidth(min(float32(440), popupMaxW)).MaxWidth(popupMaxW)
-	vStack(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
 		if len(runs) >= 6 {
 			selectRun.SearchField(&r.runQuery).Placeholder(tr(c, "reports.detail.search_runs_placeholder")).Label(tr(c, "reports.detail.search_runs_aria"))
 		}
 		matched := 0
 		verticalFadeScroll(c, "report-run-picker", 320, pickerLabel, func() {
-			vStack(c, t.Density.Hairline, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				for i, run := range runs {
 					if !reportRunMatchesQuery(i, run, r.runQuery) {
 						continue
@@ -98,7 +98,7 @@ func (r *reportViewState) runPickerPopup(c *ui.Context, selectRun *studioSelectP
 			})
 		})
 		if matched == 0 {
-			ui.Box(c).FillWidth().Padding(t.Density.Row, t.Density.Stack).Children(func() {
+			ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
 				prettyText(c, tr(c, "reports.detail.search_runs_empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
 		}
@@ -112,11 +112,11 @@ func (r *reportViewState) runPickerPopupItem(c *ui.Context, selectRun *studioSel
 	item := selectRun.Item(idx).Label(reportRunLabelFor(c, idx, run, facets))
 	var titleEl, subEl ui.Element
 	item.Children(func() {
-		hCenter(c, t.Density.Row, func() {
+		hCenter(c, t.Space.Rel.Tight, func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
 			mutedNum(c, fmt.Sprintf("#%d", idx+1)).MinWidth(c.Theme().Rem(2.4)).Shrink(0).SingleLine()
 			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() { renderBrandModelIcon(c, modelText, 15) })
-			vGrow(c, 1, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				titleEl = ui.Text(c, modelText).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 				if selected {
 					titleEl.Bold()
@@ -125,7 +125,7 @@ func (r *reportViewState) runPickerPopupItem(c *ui.Context, selectRun *studioSel
 					subEl = captionNum(c, sub).MinWidth(0).SingleLine()
 				}
 			})
-			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(1).Children(func() {
+			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 				ui.Text(c, scoreLine).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(pick(scoreLine == "—", t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
 				if perfLine != "" {
 					captionNum(c, perfLine).SingleLine()
@@ -169,7 +169,7 @@ func (r *reportViewState) batchOverviewView(c *ui.Context, facets reportBatchFac
 
 func (r *reportViewState) batchOverviewTrailing(c *ui.Context, runCount int) {
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Row).Shrink(0), func() {
+	studioTooltipGroup(c, ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Shrink(0), func() {
 		ui.Box(c.Key("batch-overview-count")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 			smBadge(c, trf(c, "reports.list.run_count", "count", runCount), stateNeutral, badgeSoft)
 		})
@@ -236,7 +236,7 @@ func (r *reportViewState) renderBatchOverviewCell(c *ui.Context, cols batchOverv
 	t, run := tokens(c), r.index.Runs[idx]
 	switch col {
 	case 0:
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0).Background(reportRunDotColor(c, run))
 			captionNum(c, fmt.Sprintf("#%d", idx+1)).SingleLine()
 		})
@@ -267,7 +267,7 @@ func renderBatchModelCell(c *ui.Context, run core.ReportRun, active bool, facets
 			modelName += " · " + ts
 		}
 	}
-	hCenter(c, t.Density.Tight+2, func() {
+	hCenter(c, t.Space.Rel.Tight, func() {
 		ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() { renderBrandModelIcon(c, baseModel, 14) })
 		el := ui.Text(c, modelName).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 		if active {
@@ -292,7 +292,7 @@ func renderBatchEngineCell(c *ui.Context, run core.ReportRun, multiContext bool)
 		}
 	}
 	if rawEng != "" {
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			renderBrandEngineIcon(c, rawEng, 13, colFg)
 			renderText()
 		}).FillWidth().MinWidth(0)
@@ -317,7 +317,7 @@ func renderBatchQualityCell(c *ui.Context, run core.ReportRun) {
 	}
 	ratio := float64(*q.Numerator) / float64(*q.Denominator)
 	barColor := pick(!q.Complete, t.Color.Active.Solid, pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid))
-	hCenter(c, t.Density.Tight+2, func() {
+	hCenter(c, t.Space.Rel.Tight, func() {
 		ui.Text(c, reportRunScoreSummaryFor(c, run)).FontFeatures("tnum").Shrink(0).SingleLine()
 		reportRatioBar(c, ratio, 34, 4, barColor)
 	})

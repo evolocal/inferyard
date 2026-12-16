@@ -14,7 +14,7 @@ import (
 
 func (s *viewState) renderSpaceFeedbackList(c *ui.Context, sp *spaceUIState) {
 	t := tokens(c)
-	ui.Row(c.Key("space-feedback-toolbar")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("space-feedback-toolbar")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		tertiaryCaption(c, trf(c, "community.space.feedback.count", "count", len(sp.tickets))).Grow(1).MinWidth(0).SingleLine()
 		if leadingIconButton(c.Key("space-feedback-new"), components.ButtonSecondary, remixicon.MessageSquare, tr(c, "community.space.feedback.new")).Clicked() {
 			s.openFeedbackDialogGeneral()
@@ -38,7 +38,7 @@ func (s *viewState) renderSpaceFeedbackList(c *ui.Context, sp *spaceUIState) {
 		return
 	}
 
-	ui.Column(c.Key("space-feedback-list")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+	ui.Column(c.Key("space-feedback-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
 		for _, ticket := range sp.tickets {
 			s.renderMyFeedbackCard(c, sp, ticket)
 		}
@@ -51,7 +51,7 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 	highlighted := sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID
 	busy := sp.busyTicketID == ticket.ID
 
-	box := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	box := ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
 		Padding(t.Card.PaddingY, t.Card.PaddingX).
 		Radius(t.Radius.Surface).
 		Background(t.Color.Surface).
@@ -59,7 +59,7 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 	applyShadow(box, t.Elevation.XS)
 
 	box.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			captionNum(c, fmt.Sprintf("#%d", ticket.ID)).TextColor(t.Color.FgTertiary).SingleLine()
 			ui.Text(c, ticket.Title).FontSize(t.Type.Body).FontWeight(600).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(160)
 			smBadge(c, feedbackCategoryLabel(c, ticket.Category), stateNeutral, badgeSoft)
@@ -95,8 +95,8 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 		}
 
 		if strings.TrimSpace(ticket.AdminReply) != "" {
-			sunkenColumn(c.Key(cardKey+"-reply"), t.Density.Row, t.Density.Stack, t.Density.Tight, func() {
-				hCenter(c, t.Density.Tight, func() {
+			sunkenColumn(c.Key(cardKey+"-reply"), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					ui.Text(c, tr(c, "community.space.feedback.admin_reply")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 					if ticket.AdminRepliedBy != "" {
 						tertiaryCaption(c, "@"+ticket.AdminRepliedBy).SingleLine()
@@ -124,7 +124,7 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 			}
 		}
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if strings.TrimSpace(ticket.GitHubIssueURL) != "" {
 				issueLbl := tr(c, "community.space.feedback.github_issue")
 				if ticket.GitHubIssueNumber != nil && *ticket.GitHubIssueNumber > 0 {

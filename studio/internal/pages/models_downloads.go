@@ -164,7 +164,7 @@ func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {
 		measuredMDButtonWidth(c, tr(c, "downloads.action.resume")),
 		measuredMDButtonWidth(c, tr(c, "downloads.action.recreate")),
 	)
-	return max(cancelW, retryW+t.Density.Row+dismissW)
+	return max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
 }
 
 func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
@@ -177,11 +177,11 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(c, task, indeterminate)
 	loc := contextLocale(c)
-	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	actionSlotW := downloadActionSlotWidth(c, task.Kind == "engine_update")
-	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(6).Padding(7, 0).Children(func() {
-		hWrapCenter(c, t.Density.Row, func() {
+	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			dlName := downloadDisplayName(task)
 			iconHint := pick(task.Kind != "engine" && task.Kind != "engine_update", dlName+" "+task.OutName, dlName)
 			dlProgress := -1.0
@@ -196,7 +196,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			}
 			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
 			ui.Box(c).Grow(1)
-			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				s.downloadActions(c, task)
 			})
 		}).FillWidth().MinWidth(0)

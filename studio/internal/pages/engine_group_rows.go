@@ -15,7 +15,7 @@ func (s *viewState) renderInstalledEngineGroupsList(c *ui.Context, st enginesTab
 	t := tokens(c)
 	groups := s.groupInstalledEngines(st)
 	nodeID := st.node.Record.NodeID
-	applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
+	applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(t.Space.Inset.ControlY, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
 		staggerColumn(c, "library-installed-engines-list", 0, func(items *staggerList) {
 			for i, grp := range groups {
 				idx, group := i, grp
@@ -118,13 +118,13 @@ func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, 
 func (s *viewState) installedEngineRow(c *ui.Context, key string, group engineFamilyGroup, versionName string, details, actions func()) {
 	t := tokens(c)
 	sub := versionName != ""
-	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(pick(sub, float32(9), float32(11)), 0)
+	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Padding(pick(sub, float32(9), float32(11)), 0)
 	stacked := compactForWidth(c, containerWidth(c, row, 0), 690)
 	if stacked {
-		row.Column().AlignItems(ui.Stretch).Gap(t.Density.Row)
+		row.Column().AlignItems(ui.Stretch).Gap(t.Space.Rel.Tight)
 	}
 	row.Children(func() {
-		info := ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack)
+		info := ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group)
 		if !stacked {
 			info.Grow(1)
 		}
@@ -132,14 +132,14 @@ func (s *viewState) installedEngineRow(c *ui.Context, key string, group engineFa
 			if !sub {
 				engineIconBox(c, group.Title+" "+group.FamilyID, 34, t.Radius.Control)
 			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(details)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)).Children(details)
 		})
-		tools := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Stack)
+		tools := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Group)
 		if stacked {
 			tools.Wrap()
 		}
 		tools.Children(func() {
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), actions)
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), actions)
 			s.renderSupportedModelsButton(c, group, versionName)
 		})
 	})
@@ -149,7 +149,7 @@ func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, 
 	t := tokens(c)
 	rowKey := pick(st.isRemote, "remote-inst-eng-"+eng.Path, "local-inst-eng-"+eng.Name)
 	s.installedEngineRow(c, rowKey, group, "", func() {
-		hWrapCenter(c, t.Density.Row, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			if variant := core.EngineVariantLabel(eng); variant != "" {
 				smBadge(c, variant, stateNeutral, badgeSoft)
@@ -218,7 +218,7 @@ func (s *viewState) renderEngineGroupHeaderSubtitle(c *ui.Context, st enginesTab
 func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, group engineFamilyGroup, expanded bool) {
 	t, primary := tokens(c), group.Primary
 	s.installedEngineRow(c, "eng-grp-hdr-"+group.FamilyID, group, "", func() {
-		hWrapCenter(c, t.Density.Row, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			if !expanded {
 				renderEngineVersionBadge(c, primary, "eng-grp-primary-ver-")
@@ -247,10 +247,10 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 
 func (s *viewState) renderEngineGroupSubList(c *ui.Context, st enginesTabState, group engineFamilyGroup) {
 	t := tokens(c)
-	ui.Box(c).FillWidth().Padding(0, 0, 10, 34+t.Density.Stack).Children(func() {
-		sunkenColumn(c, 4, 14, 0, func() {
+	ui.Box(c).FillWidth().Padding(0, 0, t.Space.Inset.NestedX, t.Space.Scale.S12).Children(func() {
+		sunkenColumn(c, t.Space.Inset.ControlY, t.Space.Inset.NestedX, 0, func() {
 			collapseReveal(c, "eng-grp-cleanup-"+group.FamilyID, !st.isRemote && group.CleanableCount > 0, 0, func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(6, 0, 8, 0).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
 					secondaryCaption(c, trf(c, "models.engine.cleanup.bar_summary", "count", group.CleanableCount)).Grow(1).MinWidth(0)
 					cleanLabel := trf(c, "models.engine.action.cleanup_old", "count", strconv.Itoa(group.CleanableCount))
 					cleanAria := trf(c, "models.engine.action.cleanup_old_label", "name", group.Title, "count", strconv.Itoa(group.CleanableCount))
@@ -290,7 +290,7 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 	subKey := pick(st.isRemote, "remote-sub-eng-"+eng.Path, "local-sub-eng-"+eng.Name)
 
 	s.installedEngineRow(c, subKey, group, eng.Name, func() {
-		hWrapCenter(c, t.Density.Row, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			if variant := core.EngineVariantLabel(eng); variant != "" {
 				smBadge(c, variant, stateNeutral, badgeSoft)
 			}

@@ -45,21 +45,21 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 	t, isOpen := tokens(c), expanded != nil && *expanded
 	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(0).
 		Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
-		hRow(c, t.Density.Row, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			components.Icon(c, remixicon.Code).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
 			cmdEl := captionNum(c, cmdLine).SingleLine().Grow(1).MinWidth(0)
 			studioTooltipIfTruncated(c, cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 				if expanded != nil {
 					cardGhostIconButton(c, pick(isOpen, remixicon.ChevronUp, remixicon.ChevronDown), tr(c, pick(isOpen, "sweep.action.hide_command", "sweep.action.show_command"))).
 						Expanded(isOpen).OnClick(func() { *expanded = !isOpen })
 				}
 				cardGhostIconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy")).OnClick(func() { s.copyUsageText(c, cmdLine) })
 			})
-		}).MinWidth(0).Padding(t.Density.Tight, t.Density.Tight, t.Density.Tight, t.Density.Row+2)
+		}).MinWidth(0).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX)
 		collapseReveal(c, key+"-full", isOpen, 0, func() {
 			cardDivider(c)
-			ui.Box(c).FillWidth().Padding(t.Density.Row, t.Density.Row+2).Background(t.Color.Surface).Children(func() {
+			ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Background(t.Color.Surface).Children(func() {
 				ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable()
 			})
 		})
@@ -68,10 +68,10 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 
 func (s *viewState) renderSweepCommandBar(c *ui.Context, key, cmdLine string, onSurface bool) {
 	t := tokens(c)
-	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Row, t.Density.Row, t.Density.Row+2).Radius(t.Radius.Control).
+	ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Background(pick(onSurface, t.Color.Surface, t.Color.Sunken)).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+		ui.Box(c).Shrink(0).Children(func() {
 			components.Icon(c, remixicon.Code).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
 		ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
@@ -90,7 +90,7 @@ func sweepItemDurationText(c *ui.Context, item core.SweepItem) string {
 
 func renderSweepDetailMetaPair(c *ui.Context, label, value string) {
 	t := tokens(c)
-	hCenter(c, 5, func() {
+	hCenter(c, t.Space.Rel.Atomic, func() {
 		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
 		ui.Text(c, value).FontSize(t.Type.Caption).FontWeight(500).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 	})
@@ -100,8 +100,8 @@ func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord,
 	t := tokens(c)
 	hasCmd, hasLog, hasReport, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.Status == core.SweepItemDone
 	cmdExpanded, logExpanded, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
-	hWrap(c, t.Density.Row, func() {
-		ui.Row(c).Grow(1).MinWidth(160).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+	hWrap(c, t.Space.Rel.Tight, func() {
+		ui.Row(c).Grow(1).MinWidth(160).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
 			hasMeta := false
 			if item.Request.ContextSize > 0 {
 				renderSweepDetailMetaPair(c, tr(c, "sweep.axis.context_size"), formatContextTokens(item.Request.ContextSize))
@@ -132,7 +132,7 @@ func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord,
 			sweepCompactLabeledButton(c, icon, tr(c, shortKey), actionLabel(tr(c, pick(open, hideKey, showKey))), open).
 				Expanded(open).OnClick(func() { set(!open) })
 		}
-		ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			if hasCmd {
 				toggleSection(remixicon.Code, "sweep.action.command_short", "sweep.action.show_command", "sweep.action.hide_command", cmdExpanded, func(v bool) { r.expandedCmd[item.Index] = v })
 			}
@@ -215,7 +215,7 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 		Gap(0).Background(t.Color.Sunken).Transition(sizeHeightTransition(c))
 	detailEl.Children(func() {
 		ui.Box(c).FillWidth().Padding(0, layout.padX, 0, leftPad).Children(func() { cardDivider(c) })
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Row).Padding(8, layout.padX, 10, leftPad).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, layout.padX, t.Space.Inset.NestedX, leftPad).Children(func() {
 			s.renderSweepDetailHeader(c, rec, item, r)
 			errorLogTail := renderSweepDetailError(c, item)
 			s.renderSweepDetailPanels(c, rec, item, r, errorLogTail)
@@ -235,8 +235,8 @@ func (s *viewState) renderSweepItemDetail(c *ui.Context, rec core.SweepRecord, i
 
 func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
 	t := tokens(c)
-	ui.Column(c.Key(fmt.Sprintf("sweep-save-preset-%d", item.Index))).FillWidth().Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
+	ui.Column(c.Key(fmt.Sprintf("sweep-save-preset-%d", item.Index))).FillWidth().Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).Children(func() {
 		prevDraft := r.saveNameDraft
 		validatedField(c, validatedFieldOptions{

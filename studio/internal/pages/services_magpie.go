@@ -261,16 +261,16 @@ func (s *viewState) usageMagpieSection(c *ui.Context) {
 	if !gwUnavailable {
 		gatewaySummary = s.effectiveMagpieGatewayURL(s.magpie.lastStatus) + " · " + core.LocalGatewayCurrentModel
 	}
-	applyMaterial(c, ui.Column(c.Key("service-usage-magpie")).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Stack), materialInset).Children(func() {
-		hRow(c, t.Density.Row, func() {
-			vGrow(c, 2, func() {
+	applyMaterial(c, ui.Column(c.Key("service-usage-magpie")).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX), materialInset).Children(func() {
+		hRow(c, t.Space.Rel.Tight, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				balancedText(c, tr(c, "services.magpie.drawer.title")).Bold().FontSize(t.Type.Section).MinWidth(0)
 				caption := ui.Text(c, gatewaySummary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
 				if !gwUnavailable {
 					caption.Font("monospace").Selectable()
 				}
 			}).MinWidth(0)
-			hShrink(c, t.Density.Row, func() {
+			hShrink(c, t.Space.Rel.Tight, func() {
 				outlineIconButton(c.Key("usage-magpie-copy-cmd"), remixicon.Copy, tr(c, "services.magpie.copy_cmd")).
 					Disabled(gwUnavailable).
 					OnClick(func() { s.copyMagpieCLICommand(c) })
@@ -328,11 +328,11 @@ func magpieStatusBadgeInfo(c *ui.Context, st core.MagpieStatus) (string, stateKi
 func (s *viewState) renderMagpieDialogHeader(c *ui.Context, title string) {
 	t := tokens(c)
 	badgeText, badgeKind := magpieStatusBadgeInfo(c, s.magpie.lastStatus)
-	hRow(c, t.Density.Stack, func() {
+	hRow(c, t.Space.Rel.Group, func() {
 		brandIconBox(c, 32, t.Radius.SM, func() {
 			ui.Icon(c, svgBrandMagpie).Size(20, 20).Shrink(0).TextColor(t.Color.FgPrimary)
 		})
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			heading(c, title, 2)
 			inlineBadge(c, badgeText, badgeKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
 		}).Grow(1).MinWidth(0)
@@ -343,7 +343,7 @@ func (s *viewState) renderMagpieDialogHeader(c *ui.Context, title string) {
 
 func (s *viewState) renderMagpieStepRow(c *ui.Context, stepNum string, done bool, text string) {
 	t := tokens(c)
-	hRow(c, t.Density.Row, func() {
+	hRow(c, t.Space.Rel.Tight, func() {
 		badgeSize := float32(20)
 		bg, fg, bdr := brandIconTileBg(c), t.Color.FgSecondary, t.Color.BorderSubtle
 		if done {
@@ -394,7 +394,7 @@ func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 		step2Text = tr(c, "services.magpie.step2.after_download")
 	}
 
-	vStack(c.Key("magpie-guide-steps"), t.Density.Row, func() {
+	vStack(c.Key("magpie-guide-steps"), t.Space.Rel.Tight, func() {
 		s.renderMagpieStepRow(c, "1", hasMagpie, step1Text)
 		s.renderMagpieStepRow(c, "2", providerReady, step2Text)
 		s.renderMagpieStepRow(c, "3", false, tr(c, "services.magpie.step3.use_current"))
@@ -408,9 +408,9 @@ func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 	gatewayURL := s.effectiveMagpieGatewayURL(st)
 	gatewaySummary := gatewayURL + " · " + core.LocalGatewayCurrentModel
 	cliCmd := s.effectiveMagpieCLICommand(st)
-	sunkenColumn(c.Key("magpie-dialog-cli-box"), t.Density.Row, t.Density.Stack, t.Density.Row, func() {
-		hRow(c, t.Density.Row, func() {
-			vGrow(c, 2, func() {
+	sunkenColumn(c.Key("magpie-dialog-cli-box"), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				ui.Text(c, tr(c, "services.magpie.gateway_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				ui.Text(c, gatewaySummary).Font("monospace").FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			}).MinWidth(0)
@@ -418,8 +418,8 @@ func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
 				OnClick(func() { s.copyMagpieGatewayURL(c) })
 		})
 		cardDivider(c)
-		hRow(c, t.Density.Row, func() {
-			vGrow(c, 2, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				ui.Text(c, tr(c, "services.magpie.cli_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				ui.Text(c, cliCmd).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			}).MinWidth(0)

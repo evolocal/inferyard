@@ -26,7 +26,7 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 		Width: c.Theme().Space(94),
 	}, func(_ ui.Element) {
 		t := tokens(c)
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			studioTextBox(c.Key("chat-history-search"), &s.chat.historyQuery, components.TextBoxOptions{
 				LeadingIcon: remixicon.Search(),
 			}).Grow(1).MinWidth(140).Placeholder(tr(c, "chat.history.search_placeholder")).
@@ -38,7 +38,7 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 			query := strings.ToLower(strings.TrimSpace(s.chat.historyQuery))
 			shown := 0
 			studioTooltipGroup(c, ui.Column(c.Key("chat-history-rows-host")).FillWidth(), func() {
-				staggerColumn(c, "chat-history-rows", 2, func(items *staggerList) {
+				staggerColumn(c, "chat-history-rows", t.Space.Rel.Atomic, func(items *staggerList) {
 					for _, sess := range s.chat.sessions {
 						sess := sess
 						title := s.chatSessionTitle(c, sess)
@@ -52,7 +52,7 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 					}
 				})
 				collapseReveal(c, "chat-history-empty", shown == 0, 0, func() {
-					sunkenColumn(c, t.Density.Section, t.Density.Stack, t.Density.Tight, func() {
+					sunkenColumn(c, t.Space.Inset.Surface, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 						ui.Text(c, tr(c, "chat.history.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					})
 				})
@@ -95,7 +95,7 @@ func (s *viewState) chatHistoryRowInfo(c *ui.Context, sess core.ChatSession, tar
 
 func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, info chatHistoryRowInfo) {
 	t := tokens(c)
-	selectBtn := ui.Column(c.Key("chat-sess-open-" + sessID)).Grow(1).MinWidth(0).Gap(3).
+	selectBtn := ui.Column(c.Key("chat-sess-open-" + sessID)).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).
 		Role(ui.RoleButton).Focusable().AccessSelected(info.active).Label(info.title + " · " + info.fullMeta)
 	if selectBtn.Clicked() {
 		s.chatSelectSession(sessID)
@@ -106,7 +106,7 @@ func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, 
 		if info.active {
 			titleEl.FontWeight(600)
 		}
-		hRow(c, t.Density.Tight, func() {
+		hRow(c, t.Space.Rel.Atomic, func() {
 			if info.targetModel != "" {
 				modelEl = ui.Text(c, info.targetModel).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}
@@ -129,8 +129,8 @@ func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, 
 func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget) {
 	t := tokens(c)
 	info := s.chatHistoryRowInfo(c, sess, targets)
-	row := ui.Row(c.Key("chat-sess-row-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
+	row := ui.Row(c.Key("chat-sess-row-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control)
 	if info.active {
 		row.Background(t.Color.AccentSelection)
 	} else if row.Pressed() {
@@ -203,9 +203,9 @@ func (s *viewState) renderChatParamsDrawer(c *ui.Context) {
 func (s *viewState) renderChatParamsBody(c *ui.Context, sess *core.ChatSession, target *chatTarget) {
 	t := tokens(c)
 	if target != nil {
-		sunkenColumn(c.Key("chat-params-target"), t.Density.Row, t.Density.Stack, 3, func() {
+		sunkenColumn(c.Key("chat-params-target"), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 			ui.Text(c, tr(c, "chat.params.active_target")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine()
-			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(120).MaxWidthPercent(100).Children(func() {
 					truncTextMiddle(c, target.ModelName, t.Type.Body, 600, t.Color.FgPrimary, false).FillWidth()
 				})
@@ -214,7 +214,7 @@ func (s *viewState) renderChatParamsBody(c *ui.Context, sess *core.ChatSession, 
 			})
 		})
 	}
-	vStack(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
 		ui.Text(c, tr(c, "chat.params.system_title")).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 		sysBox := studioTextBox(c.Key("chat-system-prompt"), &sess.Params.SystemPrompt, components.TextBoxOptions{
 			Multiline: true,
@@ -248,8 +248,8 @@ func (s *viewState) renderChatSamplingPresets(c *ui.Context, sess *core.ChatSess
 		{Value: chatPresetBalanced, Label: tr(c, "chat.params.preset.balanced")},
 		{Value: chatPresetCreative, Label: tr(c, "chat.params.preset.creative")},
 	}
-	vStack(c, t.Density.Tight, func() {
-		hRow(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "chat.params.preset_label")).FontWeight(600).Shrink(0).SingleLine()
 			if presetVal == chatPresetCustom {
 				smBadge(c, tr(c, "chat.params.custom"), stateNeutral, badgeSoft)
@@ -276,9 +276,9 @@ func (s *viewState) renderChatNumericFields(c *ui.Context, sess *core.ChatSessio
 	t := tokens(c)
 	host := ui.Box(c.Key("chat-param-numeric-host")).FillWidth().MinWidth(0)
 	drawerInnerW := containerWidth(c, host, 0)
-	cols := gridColumnsForWidth(c, drawerInnerW, 136, t.Density.Row, 3)
+	cols := gridColumnsForWidth(c, drawerInnerW, 136, t.Space.Rel.Tight, 3)
 	host.Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).AlignItems(ui.End).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Tight).AlignItems(ui.End).Children(func() {
 			ui.Field(c, tr(c, "chat.params.temperature"), func() {
 				el := studioTextBox(c.Key("chat-param-temp"), &s.chat.tempInput).FillWidth().Label(tr(c, "chat.params.temperature"))
 				if el.Changed() {

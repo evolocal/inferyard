@@ -95,7 +95,7 @@ func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState
 		return
 	}
 	t := tokens(c)
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		showLabel := true
 		for _, eng := range s.activeRegistry().Engines {
 			if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter || eng.Name == st.engineName {

@@ -295,7 +295,7 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 func (s *viewState) serviceMemoryBudgetBarWithOptions(c *ui.Context, budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) {
 	weightsGB, kvGB := opts.WeightsGB, opts.KVGB
 	t := tokens(c)
-	collapseReveal(c, "service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Density.Tight, func() {
+	collapseReveal(c, "service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Space.Rel.Atomic, func() {
 		ratio := max(0.0, min(1.0, (budget.UsedGB+budget.EstimatedGB)/budget.AvailableGB))
 		kvColor, statusKind := t.Color.Success.Solid, stateSuccess
 		statusLabel := trf(c, "services.params.memory.headroom", "free", fmt.Sprintf("%.1f", max(0.0, budget.RemainingGB-budget.EstimatedGB)))
@@ -311,9 +311,9 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(c *ui.Context, budget core
 				tabularSampleWidth(c, tr(c, "services.params.memory.tight"), badgeFont, 400),
 				tabularSampleWidth(c, tr(c, "services.params.memory.over_budget"), badgeFont, 400),
 			),
-		)+t.Density.Row*2+2)
-		sunkenColumn(c.Key("service-memory-budget-bar"), t.Density.Row, t.Density.Row, t.Density.Tight, func() {
-			hRow(c, t.Density.Tight, func() {
+		)+t.Space.Rel.Tight*2+2)
+		sunkenColumn(c.Key("service-memory-budget-bar"), t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				balancedText(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 				if opts.OnRefresh != nil {
 					cardGhostIconButton(c, remixicon.RefreshCw, tr(c, "services.params.memory.refresh")).
@@ -351,7 +351,7 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(c *ui.Context, budget core
 				captionNum(c, summaryText)
 			})
 		}).Transition(sizeHeightTransition(c))
-		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Density.Tight, stateDanger, insufficientMemoryNoticeText(c, budget, opts))
+		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Space.Rel.Atomic, stateDanger, insufficientMemoryNoticeText(c, budget, opts))
 	})
 }
 
@@ -371,7 +371,7 @@ func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, 
 func serviceMetricTileWithIcon(c *ui.Context, spec serviceMetricTileSpec) {
 	radius, label, value, sub, tabular, icon := spec.Radius, spec.Label, spec.Value, spec.Sub, spec.Tabular, spec.Icon
 	t := tokens(c)
-	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(10, 14).Gap(3)).Radius(radius).Children(func() {
+	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Gap(t.Space.Rel.Atomic)).Radius(radius).Children(func() {
 		lblEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
 		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellLabel, false)
 		renderVal := func() {
@@ -381,7 +381,7 @@ func serviceMetricTileWithIcon(c *ui.Context, spec serviceMetricTileSpec) {
 			}
 		}
 		if icon != nil {
-			hRow(c, t.Density.Tight+2, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
 				renderVal()
 			}).MinWidth(0)

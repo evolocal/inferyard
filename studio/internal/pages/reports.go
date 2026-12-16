@@ -40,9 +40,9 @@ func (s *viewState) reportsView(c *ui.Context) {
 		s.reportsTab = reportsTabList
 	}
 	t := tokens(c)
-	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Density.Stack).Children(func() {
+	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
 		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "common.context_speed"), tr(c, "sweep.tab"))
-		tabPanel(c, "reports", s.reportsTab, t.Density.Stack, func() {
+		tabPanel(c, "reports", s.reportsTab, t.Space.Rel.Group, func() {
 			switch s.reportsTab {
 			case reportsTabSpeed:
 				s.speedReportsTabView(c)
@@ -233,7 +233,7 @@ func (s *viewState) reportComparePicker(c *ui.Context) {
 	t := tokens(c)
 	studioDialog(c.Key("report-compare-picker"), &s.nodes.comparePickerOpen, components.DialogOptions{Label: tr(c, "nodes.compare.title")}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92).Children(func() {
-			vStack(c, t.Density.CardGap, func() {
+			vStack(c, t.Space.Rel.Group, func() {
 				heading(c, tr(c, "nodes.compare.title"), 2)
 				s.reportRefSelect(c, "compare-left-select", tr(c, "nodes.compare.left"), &s.nodes.compareLeftRef, s.nodes.compareRightRef)
 				s.reportRefSelect(c, "compare-right-select", tr(c, "nodes.compare.right"), &s.nodes.compareRightRef, s.nodes.compareLeftRef)

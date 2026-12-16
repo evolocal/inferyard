@@ -75,7 +75,7 @@ func ResourceDescribePoint(data chart.Data, seriesIdx []int, idx int) string {
 }
 
 func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *chart.State, data chart.Data, opts ResourcePlotOptions) ui.Element {
-	e := ui.Column(c).FillWidth().MinWidth(0).Gap(c.Theme().Space(3))
+	e := ui.Column(c).FillWidth().MinWidth(0).Gap(TokensOf(c).Space.Rel.Group)
 	if state == nil {
 		state = ui.Local(e, "resource-plot-state", func() chart.State { return chart.State{Index: -1} })
 	}
@@ -135,11 +135,11 @@ func renderResourcePlotBody(rp *resourcePlotSpec) {
 	for i := range rp.xs {
 		rp.xs[i] = x.At(i)
 	}
-	holder := ui.Column(rp.c).FillWidth().MinWidth(0).Height(rp.plotH).Padding(8, 8, 0, 0)
+	holder := ui.Column(rp.c).FillWidth().MinWidth(0).Height(rp.plotH).Padding(rp.tok.Space.Inset.NestedY, rp.tok.Space.Inset.NestedY, 0, 0)
 	width := estimateResourcePlotWidth(rp.c, holder, rp.tok)
 	rp.axes = rp.buildAxes(width)
 	holder.Children(func() {
-		base.Plot(rp.c, rp.axes, rp.renderPlotArea).Fill().MinWidth(0).Gap(10)
+		base.Plot(rp.c, rp.axes, rp.renderPlotArea).Fill().MinWidth(0).Gap(rp.tok.Space.Rel.Tight)
 	})
 }
 
@@ -148,11 +148,11 @@ func estimateResourcePlotWidth(c *ui.Context, holder ui.Element, tok Tokens) flo
 		return width
 	}
 	contentW := EstimatedContentWidth(c)
-	cols := GridColumnsForWidth(c, contentW, 300, tok.Density.Stack, 2)
+	cols := GridColumnsForWidth(c, contentW, 300, tok.Space.Rel.Group, 2)
 	if cols <= 1 {
-		return max(float32(200), contentW-tok.Density.Stack*2-2)
+		return max(float32(200), contentW-tok.Space.Inset.NestedX*2-2)
 	}
-	return max(float32(200), (contentW-tok.Density.Stack)/2-tok.Density.Stack*2-2)
+	return max(float32(200), (contentW-tok.Space.Rel.Group)/2-tok.Space.Inset.NestedX*2-2)
 }
 
 func (rp *resourcePlotSpec) buildAxes(width float32) base.Axes {
@@ -380,8 +380,8 @@ func (rp *resourcePlotSpec) renderPlotOverlay(area ui.Element, st *resourcePlotL
 	}
 	ui.Overlay(rp.c, func() {
 		tip := ui.Column(rp.c.Key("resource-chart-tip-"+rp.opts.ID)).Lang(ContextLocale(rp.c)).Absolute().PassThrough().Role(ui.RoleTooltip).
-			AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).AttachEdgeMargin(rp.tok.Density.Row).MarginStart(rp.theme.Space(3)).
-			MinWidth(rp.theme.Space(30)).MaxWidth(rp.theme.Space(80)).Padding(rp.theme.Space(2), rp.theme.Space(2.5)).Gap(rp.theme.Space(1)).
+			AttachTo(anchor, ui.AnchorEnd, ui.AnchorStart).AttachEdgeMargin(rp.tok.Space.Rel.Tight).MarginStart(rp.tok.Space.Rel.Group).
+			MinWidth(rp.theme.Space(30)).MaxWidth(rp.theme.Space(80)).Padding(rp.tok.Space.Inset.NestedY, rp.tok.Space.Inset.NestedX).Gap(rp.tok.Space.Rel.Atomic).
 			Radius(rp.tok.Radius.Floating).Background(rp.tok.Color.Elevated).Border(1, rp.tok.Color.BorderDefault).TextColor(rp.tok.Color.FgPrimary).
 			Shadow(0, rp.theme.Space(1), rp.theme.Space(4), 0, ui.RGBA(0, 0, 0, .14)).Transition(TooltipTransition(rp.c, rp.c.Preferences().ReduceMotion))
 		tip.Children(func() {

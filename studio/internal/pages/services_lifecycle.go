@@ -199,9 +199,9 @@ func loopbackEndpoint(raw string) string {
 func (s *viewState) renderExitedServiceCard(c *ui.Context) {
 	notices := s.effectiveExitedNotices()
 	t := tokens(c)
-	collapseReveal(c, "services-exited-notices", len(notices) > 0, t.Density.CardGap, func() {
+	collapseReveal(c, "services-exited-notices", len(notices) > 0, t.Space.Rel.Group, func() {
 		multi := len(notices) > 1
-		staggerColumn(c, "services-exited-list", t.Density.CardGap, func(items *staggerList) {
+		staggerColumn(c, "services-exited-list", t.Space.Rel.Group, func(items *staggerList) {
 			for idx, notice := range notices {
 				key := cmp.Or(notice.ID, fmt.Sprintf("idx-%d", idx))
 				items.item("exited-notice-"+key, func() { s.renderSingleExitedNoticeCard(c, notice, key, multi) })
@@ -217,7 +217,7 @@ func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.Serv
 	modelName := cmp.Or(strings.TrimSpace(notice.Model), tr(c, "engine.card.title"))
 
 	cardBox := ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().
-		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(outerR).Gap(t.Density.Stack).
+		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(outerR).Gap(t.Space.Rel.Group).
 		Background(t.Color.Surface)
 	if c.Preferences().HighContrast {
 		cardBox.Border(1.5, scale.Solid)
@@ -254,10 +254,10 @@ func (s *viewState) renderExitedNoticeHeader(c *ui.Context, notice core.ServiceE
 		timeMeta,
 	)
 
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
 		noticeIconBadge(c, remixicon.CircleAlert, stateScale(c, stateDanger))
-		ui.Column(c).Grow(1).MinWidth(180).Gap(2).Children(func() {
-			hWrap(c, t.Density.Row, func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
 				truncText(c, tr(c, "services.exited.title"), t.Type.Body, 600, t.Color.FgPrimary, false)
 				if notice.WhileAway {
 					smBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeSoft)
@@ -266,9 +266,9 @@ func (s *viewState) renderExitedNoticeHeader(c *ui.Context, notice core.ServiceE
 					smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight + 2).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Atomic).Children(func() {
 				if strings.TrimSpace(notice.Model) != "" {
-					ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+					ui.Box(c).Shrink(0).Children(func() {
 						renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
 					})
 				}
@@ -289,7 +289,7 @@ func (s *viewState) renderExitedNoticeActions(c *ui.Context, notice core.Service
 		}
 		btn.OnClick(onClick)
 	}
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		noticeAction(primaryIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !canLaunch || notice.Model == "" || notice.Engine == "", func() { s.restartFromExitNotice(notice) })
 		noticeAction(outlineIconButton, remixicon.SlidersHorizontal, "services.exited.action.adjust_params", !canLaunch, func() { s.openServiceParamsDrawerFromExitNotice(notice) })
 		if !s.remoteView() {

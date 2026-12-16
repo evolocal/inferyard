@@ -50,8 +50,8 @@ func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnaps
 	nodeID := node.Record.NodeID
 	checking := s.nodeChecking(nodeID)
 	statusText, statusKind := s.nodeStatusBadge(c, node)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)), func() {
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)), func() {
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			smBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeSoft)
 			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
 				MinWidth(nodeStatusBadgeMinWidth(c))
@@ -61,7 +61,7 @@ func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnaps
 				smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
 			}
 		})
-		ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+		ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			if visible, _ := s.nodeUpgradeVisible(node); visible {
 				ui.Box(c.Key("node-config-upgrade-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
@@ -82,9 +82,9 @@ func (s *viewState) renderNodeConfigRenameField(c *ui.Context, node core.NodeSna
 	currentName := s.nodeName(c, node)
 	trimmed := strings.TrimSpace(s.nodes.configNameDraft)
 	changed := trimmed != "" && trimmed != currentName
-	vStack(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
 		secondaryCaption(c, tr(c, "nodes.config.rename_label"))
-		hRow(c, t.Density.Row, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			nameBox := studioTextBox(c, &s.nodes.configNameDraft).
 				Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
 				Grow(1).MinWidth(0).Label(tr(c, "nodes.config.rename_label"))
@@ -141,7 +141,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 		hw := nodeHardware(snapshot)
 
 		drawerScrollScaffold(c, "", func() {
-			vStack(c, t.Density.Section, func() {
+			vStack(c, t.Space.Rel.Section, func() {
 				s.renderNodeConfigStatusBar(c, node)
 				s.renderNodeConfigRenameField(c, node)
 				if !isLocal {
@@ -154,7 +154,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				collapseReveal(c, "node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
 					s.renderOfflineReconnectNotice(c)
 				})
-				collapseReveal(c, "node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Density.Section, func() {
+				collapseReveal(c, "node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Section, func() {
 					s.renderConfigMetricTiles(c, hw)
 					ui.Column(c.Key("node-config-hw-card-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
 						card(c, tr(c, "device.hardware.title"), func() { deviceHardwareRows(c, hw) })
@@ -163,7 +163,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 				ui.Column(c.Key("node-config-conn-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
 					s.renderConnectionMetadataCard(c, node)
 				})
-			}).Padding(0, 2, t.Density.Row, 0)
+			}).Padding(0, 0, t.Space.Inset.NestedY, 0)
 		}, func() {
 			s.renderNodeConfigDrawerFooter(c, node, isLocal, isActiveView)
 		})
@@ -171,21 +171,21 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 }
 
 func nodeStatusBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic,
 		tr(c, "nodes.status.checking"), tr(c, "nodes.remote.offline"), tr(c, "nodes.remote.online"), trf(c, "nodes.status.online_ms", "ms", 999))
 }
 
 func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
 	t := tokens(c)
 	scale := stateScale(c, stateWarning)
-	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Row), scale, false).Children(func() {
-		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight), scale, false).Children(func() {
+		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Box(c).Shrink(0).Children(func() {
 				components.Icon(c, remixicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 			})
 			prettyText(c, tr(c, "nodes.config.offline_banner")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
-		s.nodeCopyCommandStrip(c, nodeReconnectCommand, "nodes.config.reconnect_copy", t.Density.Tight, false)
+		s.nodeCopyCommandStrip(c, nodeReconnectCommand, "nodes.config.reconnect_copy", t.Space.Rel.Atomic, false)
 	})
 }
 
@@ -233,9 +233,9 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 		return nil
 	}
 	host := ui.Box(c.Key("node-config-metric-tiles")).FillWidth().MinWidth(0)
-	cols := gridColumnsForWidth(c, containerWidth(c, host, 512), 200, t.Density.Row, 2)
+	cols := gridColumnsForWidth(c, containerWidth(c, host, 512), 200, t.Space.Rel.Tight, 2)
 	host.Children(func() {
-		ui.Grid(c).Columns(cols).Gap(t.Density.Row).Children(func() {
+		ui.Grid(c).Columns(cols).Gap(t.Space.Rel.Tight).Children(func() {
 			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
 			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
 			serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)

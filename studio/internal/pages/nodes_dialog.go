@@ -97,7 +97,7 @@ func (s *viewState) addNodeDialog(c *ui.Context) {
 		hasReq := len(s.nodes.pairingRequests) > 0
 		design.DialogScrollScaffold(c, "add-node-dialog-scroll",
 			func() {
-				hRow(c, t.Density.Row, func() {
+				hRow(c, t.Space.Rel.Tight, func() {
 					titleEl := heading(c, title, 2).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
 					if !hasReq && pairingSessionActive(s.nodes.pairing) && s.nodes.pairing.FormattedCode != "" {
@@ -136,14 +136,14 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	})
 
 	instrText := tr(c, pick(s.nodes.pairMode == 0, "nodes.pairing.cli_instructions", "nodes.pairing.install_instructions"))
-	hWrap(c, t.Density.Row, func() {
+	hWrap(c, t.Space.Rel.Tight, func() {
 		prettyText(c, instrText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(180)
 		if s.nodes.pairMode == 0 && cliCommandNeedsHubPicker(session) {
 			s.pairingNetworkPicker(c, session.Candidates)
 		}
 	}).MinHeight(t.Control.MD)
 	collapseReveal(c, "pairing-os-controls", s.nodes.pairMode != 0, 0, func() {
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "nodes.pairing.os_label")).SingleLine().Role(ui.RoleNone)
 			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []components.NativeSelectOption[int]{
 				{Value: 0, Label: "macOS / Linux"},
@@ -175,13 +175,13 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 	t := tokens(c)
 	idx := max(0, min(s.nodes.pairCandidateIdx, len(candidates)-1))
 	pickerLabel := tr(c, "nodes.pairing.network_label")
-	ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(func() {
+	ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
 		sel := studioSelect(c.Key("pairing-network-select"), &idx)
 		current := pairingCandidateLabel(c, candidates[idx])
 		var curTxt ui.Element
 		sel.Trigger.Width(220).Shrink(1).MinWidth(0).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
-			hRow(c, t.Density.Tight, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}).MinWidth(0)
@@ -216,8 +216,8 @@ func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey stri
 		c.After(remCopy + 10*time.Millisecond)
 	}
 	copyIcon := pick(copied, remixicon.Check, remixicon.Copy)
-	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(padY, t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(padY, t.Space.Inset.NestedX).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
 		cmdDisplay := pick(command != "", command, "—")
 		cmdColor := pick(command != "", t.Color.FgPrimary, t.Color.FgTertiary)
 		val := ui.Text(c, cmdDisplay).FontSize(t.Type.Body).FontFeatures("tnum").
@@ -234,7 +234,7 @@ func (s *viewState) nodeCopyCommandStrip(c *ui.Context, command, copyTipKey stri
 
 func (s *viewState) pairingCommandBar(c *ui.Context, command string) {
 	ui.Box(c.Key("pairing-command-bar")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		s.nodeCopyCommandStrip(c, command, "nodes.pairing.copy", tokens(c).Density.Row, true)
+		s.nodeCopyCommandStrip(c, command, "nodes.pairing.copy", tokens(c).Space.Inset.NestedY, true)
 	})
 }
 
@@ -249,9 +249,9 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 			c.After(min(rem+10*time.Millisecond, wait))
 		}
 	}
-	stripMinH := max(t.Control.MD, max(t.Control.SM, captionLineHeight(c)*2)) + t.Density.Tight*2
-	applyMaterial(c, ui.Row(c.Key("pairing-status-strip")).FillWidth().MinHeight(stripMinH).AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Control).
+	stripMinH := max(t.Control.MD, max(t.Control.SM, captionLineHeight(c)*2)) + t.Space.Rel.Atomic*2
+	applyMaterial(c, ui.Row(c.Key("pairing-status-strip")).FillWidth().MinHeight(stripMinH).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Transition(siblingPositionTransition(c)), materialSunken).Children(func() {
 		if active && session != nil {
 			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -290,9 +290,9 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		sourceText = trf(c, "nodes.pairing.source", "ip", request.SourceIP, "network", request.SourceHint)
 	}
 
-	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).
+	applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX).
 		Radius(t.Radius.Control).Border(1, stateColor(c, stateSuccess)), materialSunken).Children(func() {
-		hRow(c, t.Density.Row, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			dotMatrix(c, dotMatrixOptions{
 				Key: "pairing-confirm-dots-" + request.RequestID, Pattern: dots.PatternCheck,
 				Lattice: dots.LatticeCircle, Size: 18, Grid: dotStatusGrid(18),
@@ -304,7 +304,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 		})
 		if meta != "" {
 			if svg, _ := resolveBrandHardwareIcon(hardware); svg != nil {
-				hRow(c, t.Density.Tight, func() {
+				hRow(c, t.Space.Rel.Atomic, func() {
 					renderBrandHardwareIcon(c, hardware, 13, remixicon.Cpu, t.Color.FgSecondary)
 					ui.Text(c, meta).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0)
 				}).MinWidth(0)
@@ -340,7 +340,7 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 		applyMaterial(c, ui.Box(c.Key("remote-log-scroll-frame")).FillWidth().Grow(1).Height(logH).MinHeight(logH).Clip(), materialSunken).Children(func() {
 			ui.ScrollBoth(c.Key("remote-log-scroll")).Fill().
 				BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
-				ui.Column(c).Padding(t.Density.Stack, 2, 2, t.Density.Stack).Children(func() {
+				ui.Column(c).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 					ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 				})
 			})

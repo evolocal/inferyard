@@ -38,7 +38,7 @@ func (s *viewState) downloadsEngineDrawer(c *ui.Context) {
 			if family.Description != "" {
 				prettyText(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 			}
-			ui.Row(c.Key("engine-drawer-badges-" + family.ID)).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Row(c.Key("engine-drawer-badges-" + family.ID)).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)).Children(func() {
 				smBadge(c, core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOutline)
 				if rel.Version != "" {
 					smBadge(c, rel.Version, stateNeutral, badgeSoft)
@@ -75,7 +75,7 @@ type engineDrawerConfigSpec struct {
 
 func (s *viewState) engineDrawerConfigSection(c *ui.Context, st *downloadsUIState, spec engineDrawerConfigSpec) {
 	t := tokens(c)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		s.engineDrawerSelectors(c, st, spec)
 		s.engineDrawerMetaRows(c, spec)
 	})
@@ -173,12 +173,12 @@ func (s *viewState) engineDrawerMetaRows(c *ui.Context, spec engineDrawerConfigS
 func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.EnginePlatformBuild) {
 	t := tokens(c)
 	sectionTitle := tr(c, pick(len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files"))
-	vStack(c.Key("engine-drawer-artifacts"), t.Density.Row, func() {
+	vStack(c.Key("engine-drawer-artifacts"), t.Space.Rel.Tight, func() {
 		heading(c, sectionTitle, 3)
 		for index, artifact := range build.Artifacts {
 			title := cmp.Or(artifact.Label, artifact.Filename)
-			applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
-				hWrap(c, t.Density.Tight, func() {
+			applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index))).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
+				hWrap(c, t.Space.Rel.Atomic, func() {
 					balancedText(c, title).Bold()
 					if artifact.Bytes > 0 {
 						badge(c, catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
@@ -192,7 +192,7 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 						shaEl.FontFeatures("tnum")
 					}
 				}
-				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+				studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 					indexStr := strconv.Itoa(index)
 					outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).
 						OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), artifact.URL) })
@@ -210,13 +210,13 @@ func (s *viewState) engineDrawerArtifactsSection(c *ui.Context, build core.Engin
 
 func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd string) {
 	t := tokens(c)
-	collapseReveal(c, "engine-drawer-instructions", note != "" || cmd != "", t.Density.Row, func() {
+	collapseReveal(c, "engine-drawer-instructions", note != "" || cmd != "", t.Space.Rel.Tight, func() {
 		heading(c, tr(c, "downloads.engine_drawer.section.instructions"), 3)
 		if note != "" {
 			prettyText(c, note).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if cmd != "" {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
+			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 				ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
 				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() {
 					s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd)
@@ -271,10 +271,10 @@ func (s *viewState) resolveEngineDrawerCTA(c *ui.Context, st *downloadsUIState, 
 
 func (s *viewState) engineDrawerFooter(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	t := tokens(c)
-	vStack(c.Key("downloads-engine-drawer-footer"), t.Density.Row, func() {
+	vStack(c.Key("downloads-engine-drawer-footer"), t.Space.Rel.Tight, func() {
 		cardDivider(c)
-		hWrap(c, t.Density.Row, func() {
-			hWrapCenter(c, t.Density.Tight, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
+			hWrapCenter(c, t.Space.Rel.Atomic, func() {
 				if family.SupportsWizard {
 					ui.Box(c.Key("engine-drawer-register-btn")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 						outlineButton(c, tr(c, "common.action.register_local_engine")).Label(trf(c, "downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {

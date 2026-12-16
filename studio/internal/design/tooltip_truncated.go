@@ -32,14 +32,14 @@ func renderLabelTipOverlayNodeStyled(c *ui.Context, coord *HoverCoordinator, tar
 	}
 	tip := ui.Box(c.Key("studio-label-tip")).Lang(ContextLocale(c)).Absolute().PassThrough().Role(ui.RoleTooltip).
 		MaxWidth(theme.Space(88)).
-		Padding(theme.Space(1.25), theme.Space(2)).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).
 		Radius(t.Radius.Control).
 		Background(t.Color.FgPrimary).
 		TextColor(t.Color.Surface).
 		Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, .18)).
 		AttachTo(target, atAnchor, selfAnchor).
-		AttachEdgeMargin(t.Density.Row).
-		Margin(0, 0, theme.Space(1.5), 0).
+		AttachEdgeMargin(t.Space.Rel.Tight).
+		Margin(0, 0, t.Space.Rel.Tight, 0).
 		Transition(tr)
 	if style.ShowArrow {
 		attachTooltipArrow(tip, target, style.AlignStart, t.Color.FgPrimary)

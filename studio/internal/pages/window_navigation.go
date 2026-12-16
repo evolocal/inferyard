@@ -171,20 +171,20 @@ func (s *viewState) leftNav(c *ui.Context) { s.renderLeftNav(c, true) }
 func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	t := tokens(c)
 	navBody := func(rightPad float32) {
-		vStack(c, t.Density.Row, func() {
+		vStack(c, t.Space.Rel.Tight, func() {
 			s.nodeSwitcher(c)
 			s.workspaceModeSwitcher(c)
 			if s.service != nil {
 				if paths := s.service.BoundPaths(); paths != nil {
-					vStack(c, t.Density.Hairline, func() {
+					vStack(c, t.Space.Rel.Atomic, func() {
 						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
 						srcTxt := components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine().TruncateMiddle()
 						studioTooltipIfTruncated(c, srcTxt, paths.SourceLabel, paths.SourceLabel, t.Type.ShellDetail, false)
-					}).MinWidth(0).Padding(0, t.Density.Row, t.Density.Tight, t.Density.Row)
+					}).MinWidth(0).Padding(0, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 				}
 			}
 			activeWS := s.activeWorkspace()
-			ui.Column(c.Key("nav-list-" + activeWS)).FillWidth().Gap(t.Density.Hairline).
+			ui.Column(c.Key("nav-list-" + activeWS)).FillWidth().Gap(t.Space.Rel.Atomic).
 				Role(ui.RoleNavigation).Label(tr(c, "workspace.switcher.aria")).Children(func() {
 				for _, n := range navigationForWorkspace(activeWS) {
 					var trailing func()
@@ -202,9 +202,9 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 					}
 				}
 			})
-		}).Padding(t.Density.Tight, rightPad, t.Density.Tight, t.Density.Row)
+		}).Padding(t.Space.Inset.ControlY, rightPad, t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 	}
-	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Density.Row, 0)
+	root := ui.Column(c).Lang(uiLang(c)).FillWidth().MinWidth(0).Padding(sidebar.HeaderHeight(c), 0, t.Space.Inset.NestedY, 0)
 	if fillHeight {
 		root.FillHeight()
 	} else {
@@ -213,7 +213,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	navScroll := ui.Local(root, "sidebar-nav-scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	root.Children(func() {
 		if fillHeight {
-			navRightPad := t.Density.Row
+			navRightPad := t.Space.Inset.NestedY
 			if navScroll.MaxY > 0.5 {
 				navRightPad = max(navRightPad, scrollbarGutter)
 			}
@@ -221,7 +221,7 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 				navBody(navRightPad)
 			})
 		} else {
-			navBody(t.Density.Row)
+			navBody(t.Space.Rel.Tight)
 		}
 		cardDivider(c)
 		s.sidebarAccountBar(c)
@@ -233,12 +233,12 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 func (s *viewState) sidebarFooterBar(c *ui.Context) {
 	t := tokens(c)
 	bar := ui.Row(c.Key("sidebar-footer-bar")).FillWidth().AlignItems(ui.Center).
-		Padding(t.Density.Tight, t.Density.Row, 0, t.Density.Row).Gap(t.Density.Tight)
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, t.Space.Inset.NestedY).Gap(t.Space.Rel.Atomic)
 	studioTooltipGroup(c, bar, func() {
 		horizontalFadeStrip(c, "sidebar-status", fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true, ArrowWidth: 16, FadeWidth: 18}, func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(2).Shrink(0).Children(func() { s.sidebarStatusArea(c) })
+			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Shrink(0).Children(func() { s.sidebarStatusArea(c) })
 		}).Grow(1).Shrink(1)
-		hShrink(c, 2, func() {
+		hShrink(c, t.Space.Rel.Atomic, func() {
 			s.sidebarFeedbackIcon(c)
 			s.notificationBell(c, 0)
 			s.sidebarSettingsIcon(c)
@@ -306,9 +306,9 @@ func renderSidebarCountPill(c *ui.Context, countText string, countLive bool) {
 		bg, txtFg = sc.SubtleBg, sc.Fg
 	}
 	pillFont := c.Theme().Rem(.78)
-	pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+12)
+	pillMinW := max(float32(24), tabularSampleWidth(c, "99+", pillFont, 700)+t.Space.Inset.MicroX*2)
 	ui.Box(c.Key("sidebar-count-pill")).Shrink(0).MinWidth(pillMinW).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(1, 6).Radius(t.Radius.Full).Background(bg).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Full).Background(bg).
 		Transition(collapseTransition(c)).Children(func() {
 		el := ui.Text(c, countText).FontSize(pillFont).FontFeatures("tnum").TextColor(txtFg).SingleLine()
 		if countLive {
@@ -369,19 +369,19 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 		ariaLabel += " · " + updateHint
 	}
 	if trailing == nil {
-		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+		row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+			Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
 			Transition(siblingPositionTransition(c)).
 			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		renderButton(row, row)
 		return
 	}
-	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(0, t.Density.Row, 0, 0).Radius(t.Radius.Control).
+	row := ui.Row(c.Key("nav-"+id)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(0, t.Space.Inset.NestedY, 0, 0).Radius(t.Radius.Control).
 		Transition(siblingPositionTransition(c))
 	row.Children(func() {
-		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Tight, t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).
+		btn := ui.Row(c.Key("nav-btn-"+id)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+			Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
 			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(ariaLabel)
 		renderButton(btn, row)
 		trailing()

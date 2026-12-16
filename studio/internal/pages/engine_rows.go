@@ -373,7 +373,7 @@ func (s *viewState) stopOrphanButton(c *ui.Context) {
 			return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), e
 		})
 	}
-	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Density.Tight, func() {
+	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Space.Rel.Atomic, func() {
 		if s.destructiveDialog(c, destructiveOption{
 			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
 			prompt: tr(c, "engine.orphan.discard_prompt"), disabled: disabled,

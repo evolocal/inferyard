@@ -71,7 +71,7 @@ func (r *reportViewState) categoryView(c *ui.Context, run core.ReportRun) {
 					catEl := ui.Text(c, catLabel).Bold().MinWidth(0).SingleLine()
 					hoverTooltipIfTruncated(c, catEl, catLabel, catLabel, t.Type.Body, 700)
 				case 1:
-					hCenter(c, t.Density.Row, func() {
+					hCenter(c, t.Space.Rel.Tight, func() {
 						ui.Text(c, reportRate(category.Rate)).Bold().FontFeatures("tnum").Shrink(0).SingleLine()
 						if run.Dashboard.Quality.Complete && category.Rate.Numerator != nil && category.Rate.Denominator != nil && *category.Rate.Denominator > 0 {
 							ratio := float64(*category.Rate.Numerator) / float64(*category.Rate.Denominator)
@@ -170,10 +170,10 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 
 func (r *reportViewState) requestViewTrailing(c *ui.Context, totalCount, filteredCount, pages int) {
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		totalLabel := trf(c, "reports.tables.requests.total", "count", totalCount)
 		badgeText := pick(filteredCount != totalCount, fmt.Sprintf("%d / %s", filteredCount, totalLabel), totalLabel)
-		badgeMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %s", totalCount, totalLabel), c.Theme().Rem(.86), 400) + t.Density.Row*2
+		badgeMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %s", totalCount, totalLabel), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2
 		smBadge(c, badgeText, stateNeutral, badgeSoft).MinWidth(badgeMinW)
 		maxPages := max(1, (totalCount+reportRequestPageSize-1)/reportRequestPageSize)
 		pageSample := trf(c, "chart.table.page_status", "page", maxPages, "totalPages", maxPages, "count", totalCount)
@@ -192,7 +192,7 @@ func (r *reportViewState) requestFilterToolbar(c *ui.Context, requests []core.Re
 		return false
 	}
 	prevQuery, prevFilter := r.requestsQuery, r.requestsFilter
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		searchQueryBox(c, &r.requestsQuery, tr(c, "reports.tables.requests.search_placeholder"), 220)
 		if hasScored || r.requestsFilter != "" {
 			filterOpts := []components.NativeSelectOption[string]{
@@ -265,7 +265,7 @@ func renderReportRequestCell(c *ui.Context, request core.ReportRequest, col int)
 			tertiaryCaption(c, qText).SingleLine()
 		}
 	case 4:
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).SingleLine()
 			components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 		}).FillWidth()

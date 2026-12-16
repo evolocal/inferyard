@@ -151,7 +151,7 @@ func renderPagerArrows(c *ui.Context, page *int, totalPages int, prevTip, nextTi
 
 func renderPagerBar(c *ui.Context, page *int, totalPages int, statusText, prevTip, nextTip string, minHeight float32) {
 	t := tokens(c)
-	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 	if minHeight > 0 {
 		row.MinHeight(minHeight)
 	}
@@ -195,7 +195,7 @@ type flexTableCol struct {
 
 func flexTableHeader(c *ui.Context, padX, colGap float32, roleRow bool, cols []flexTableCol) {
 	t := tokens(c)
-	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(colGap).Padding(8, padX).Background(t.Color.Sunken)
+	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(colGap).Padding(t.Space.Inset.NestedY, padX).Background(t.Color.Sunken)
 	if roleRow {
 		row.Role(ui.RoleRow)
 	}
@@ -326,8 +326,8 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 		}
 		exp := open[path]
 		p := tree.Item(exp)
-		row := p.Row.MinHeight(theme.Space(7)).Gap(theme.Space(1)).AlignItems(ui.Center).
-			Padding(0, theme.Space(2), 0, theme.Space(1+4*float32(p.Depth()))).Radius(theme.Radius)
+		row := p.Row.MinHeight(t.Control.SM).Gap(t.Space.Rel.Atomic).AlignItems(ui.Center).
+			Padding(0, t.Space.Inset.NestedY, 0, t.Space.Inset.ControlY+t.Space.Scale.S4*float32(p.Depth())).Radius(theme.Radius)
 		if row.Hovered() {
 			row.Background(t.Color.SurfaceHover)
 		}
@@ -353,8 +353,8 @@ func kvNode(c *ui.Context, tree ui.TreeParts, label string, value any, parent st
 		}
 	default:
 		p := tree.Item(nil)
-		row := p.Row.MinHeight(theme.Space(7)).Gap(theme.Space(1.5)).AlignItems(ui.Center).
-			Padding(0, theme.Space(2), 0, theme.Space(1+4*float32(p.Depth()))).Radius(theme.Radius)
+		row := p.Row.MinHeight(t.Control.SM).Gap(t.Space.Rel.Tight).AlignItems(ui.Center).
+			Padding(0, t.Space.Inset.NestedY, 0, t.Space.Inset.ControlY+t.Space.Scale.S4*float32(p.Depth())).Radius(theme.Radius)
 		if row.Hovered() {
 			row.Background(t.Color.SurfaceHover)
 		}

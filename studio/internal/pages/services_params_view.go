@@ -40,7 +40,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 			modelAsset, foundModel := s.findModelAsset(st.model)
 			hasModel := foundModel && modelAsset.Available
-			compactNoticeReveal(c, "service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Density.Tight, stateWarning, tr(c, "services.params.model_missing"))
+			compactNoticeReveal(c, "service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Space.Rel.Atomic, stateWarning, tr(c, "services.params.model_missing"))
 
 			if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
 				s.applyPresetForSelection(st.model, st.engine)
@@ -49,7 +49,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			var validationErr string
 			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
 
-			collapseReveal(c, "service-params-preset-bar", hasModel && st.engine != "", t.Density.Tight, func() {
+			collapseReveal(c, "service-params-preset-bar", hasModel && st.engine != "", t.Space.Rel.Atomic, func() {
 				s.renderServiceParamsPresetBar(c, req, validationErr == "")
 			})
 
@@ -59,8 +59,8 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
 				{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
 			}
-			vStack(c, t.Density.Tight, func() {
-				hRow(c, t.Density.Row, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
+				hRow(c, t.Space.Rel.Tight, func() {
 					secondaryCaption(c, tr(c, "services.params.tier.label")).FontWeight(500).Shrink(0).SingleLine()
 					if st.tier == serviceParamsTierCustom {
 						smBadge(c, tr(c, "common.custom"), stateNeutral, badgeSoft)
@@ -77,7 +77,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
 				ctxHint = trf(c, "models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
 			}
-			ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
+			ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Tight).Children(func() {
 				prevCtx := st.contextPreset
 				selectFieldStableHint(c, tr(c, "common.context_length"), ctxHint, &st.contextPreset, standaloneContextOptions(modelAsset))
 				if st.contextPreset != prevCtx {
@@ -86,13 +86,13 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 				field(c, tr(c, "services.params.port_label"), &st.portText).
 					Placeholder(tr(c, "services.params.port_placeholder")).Description(tr(c, "services.params.port_desc"))
 			})
-			collapseReveal(c, "service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Density.Tight, func() {
+			collapseReveal(c, "service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Space.Rel.Atomic, func() {
 				field(c, tr(c, "models.serve.drawer.context_custom_label"), &st.customContext)
 			})
 
-			vStack(c, t.Density.Tight, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				labeledCheckboxRow(c, tr(c, "services.params.lan_label"), tr(c, "services.params.lan_desc"), &st.lanAccess)
-				compactNoticeReveal(c, "service-params-lan-warn", st.lanAccess, t.Density.Tight, stateWarning, tr(c, "services.params.lan_warning"))
+				compactNoticeReveal(c, "service-params-lan-warn", st.lanAccess, t.Space.Rel.Atomic, stateWarning, tr(c, "services.params.lan_warning"))
 			})
 
 			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
@@ -112,8 +112,8 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 
 			s.renderServiceEngineTuningSection(c)
 			componentFoldKeyed(c, "service-params-advanced", tr(c, "services.params.advanced_fold"), func() {
-				vStack(c, t.Density.CardGap, func() {
-					collapseReveal(c, "service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Density.Tight, func() {
+				vStack(c, t.Space.Rel.Group, func() {
+					collapseReveal(c, "service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Space.Rel.Atomic, func() {
 						field(c, tr(c, "services.params.threads_label"), &st.threadsText).Description(tr(c, "services.params.threads_desc"))
 					})
 					field(c, tr(c, "services.params.extra_args_label"), &st.extraArgsText).
@@ -125,11 +125,11 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			s.renderServiceCommandPreviewBox(c, modelAsset, hasModel, req)
 
 			conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
-			compactNoticeReveal(c, "service-params-conflicts", len(conflicts) > 0, t.Density.Tight, stateWarning, trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")))
-			compactNoticeReveal(c, "service-params-validation", validationErr != "", t.Density.Tight, stateWarning, validationErr)
+			compactNoticeReveal(c, "service-params-conflicts", len(conflicts) > 0, t.Space.Rel.Atomic, stateWarning, trf(c, "services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")))
+			compactNoticeReveal(c, "service-params-validation", validationErr != "", t.Space.Rel.Atomic, stateWarning, validationErr)
 			memErr := pick(hasModel && !budget.Known, s.standaloneMemoryShortfall(modelAsset), "")
-			compactNoticeReveal(c, "service-params-mem-err", memErr != "", t.Density.Tight, stateWarning, memErr)
-			compactNoticeReveal(c, "service-params-save-err", st.saveError != "", t.Density.Tight, stateDanger, st.saveError)
+			compactNoticeReveal(c, "service-params-mem-err", memErr != "", t.Space.Rel.Atomic, stateWarning, memErr)
+			compactNoticeReveal(c, "service-params-save-err", st.saveError != "", t.Space.Rel.Atomic, stateDanger, st.saveError)
 
 			engAsset, hasEng := s.findEngineAsset(st.engine)
 			compatPair := !hasModel || !hasEng || s.compatibleStandaloneEngine(modelAsset, engAsset)
@@ -153,7 +153,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
 	t, st := tokens(c), &s.serviceParams
 	cascade := ui.Column(c.Key("service-params-cascade")).FillWidth().
-		Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
+		Padding(t.Space.Inset.NestedX).Radius(t.Radius.Inset).Gap(t.Space.Rel.Tight).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c))
 	if st.mode != serviceParamsModeRunning {
 		cascade.MinHeight(140)
@@ -249,8 +249,8 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 		st.presetChoice = ""
 	}
 
-	vStack(c.Key("service-params-presets"), t.Density.Tight, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.End).Gap(t.Density.Row).Children(func() {
+	vStack(c.Key("service-params-presets"), t.Space.Rel.Atomic, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
 			prevChoice := st.presetChoice
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 				selectField(c, tr(c, "services.params.preset.label"), "", &st.presetChoice, presetOpts)
@@ -272,13 +272,13 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 					}
 				}
 			}
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 				outlineIconButton(c, remixicon.Plus, tr(c, "services.params.preset.save_as")).OnClick(func() { st.savingNamedPreset = !st.savingNamedPreset })
 				outlineIconButton(c, remixicon.RotateCw, tr(c, "services.params.action.reset_defaults")).OnClick(s.resetServiceParamsToDefault)
 			})
 		})
-		collapseReveal(c, "service-params-save-named", st.savingNamedPreset, t.Density.Tight, func() {
-			hRow(c, t.Density.Row, func() {
+		collapseReveal(c, "service-params-save-named", st.savingNamedPreset, t.Space.Rel.Atomic, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				box := studioTextBox(c, &st.namedPresetDraft).Grow(1).MinWidth(0).
 					Label(tr(c, "common.preset_name")).Placeholder(tr(c, "services.params.preset.name_placeholder"))
 				canSaveNamed := valid && strings.TrimSpace(st.namedPresetDraft) != ""

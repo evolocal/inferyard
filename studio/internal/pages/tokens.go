@@ -6,19 +6,22 @@ import (
 )
 
 type (
-	controlSize     = design.ControlSize
-	designTokens    = design.Tokens
-	controlTokens   = design.ControlTokens
-	spacingTokens   = design.SpacingTokens
-	typeTokens      = design.TypeTokens
-	radiusTokens    = design.RadiusTokens
-	shadowSpec      = design.ShadowSpec
-	elevationTokens = design.ElevationTokens
-	materialKind    = design.MaterialKind
-	cardTokens      = design.CardTokens
-	metricTokens    = design.MetricTokens
-	stateKind       = design.StateKind
-	stateColors     = design.StateColors
+	controlSize        = design.ControlSize
+	designTokens       = design.Tokens
+	controlTokens      = design.ControlTokens
+	spaceTokens        = design.SpaceTokens
+	spaceScale         = design.SpaceScale
+	relationshipTokens = design.RelationshipTokens
+	insetTokens        = design.InsetTokens
+	typeTokens         = design.TypeTokens
+	radiusTokens       = design.RadiusTokens
+	shadowSpec         = design.ShadowSpec
+	elevationTokens    = design.ElevationTokens
+	materialKind       = design.MaterialKind
+	cardTokens         = design.CardTokens
+	metricTokens       = design.MetricTokens
+	stateKind          = design.StateKind
+	stateColors        = design.StateColors
 )
 
 const (

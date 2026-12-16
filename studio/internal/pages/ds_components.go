@@ -74,7 +74,7 @@ func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.But
 	vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 	applyTactileButtonMaterial(c, b, vt, m)
 	if variant == components.ButtonLink {
-		b.Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U).Cursor(ui.CursorPointer)
+		b.Padding(0, tokens(c).Space.Rel.Atomic, 0, 0).Cursor(ui.CursorPointer)
 	}
 	return b
 }
@@ -141,7 +141,7 @@ func dotBadgeSlotSize(size controlSize) float32 {
 }
 
 func dotBadgeChrome(c *ui.Context, size controlSize) float32 {
-	return dotBadgeSlotSize(size) + tokens(c).Density.Tight
+	return dotBadgeSlotSize(size) + tokens(c).Space.Rel.Atomic
 }
 
 func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) float32 {
@@ -189,7 +189,7 @@ func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSi
 		m := tactileButtonMetricsFor(c, size)
 		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
-			Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U)
+			Padding(0, tokens(c).Space.Rel.Atomic, 0, 0)
 		if label != "" {
 			b.Label(label)
 		}
@@ -211,14 +211,14 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	t := tokens(c)
 	scale := stateScale(c, kind)
 	fontSize := t.Type.Caption
-	padY, padX := t.Density.Tight, t.Density.Stack
+	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.NestedX
 	if opts.Size == sizeSM {
 		fontSize = c.Theme().Rem(.86)
-		padY, padX = t.Density.Tight, t.Density.Row
+		padY, padX = t.Space.Inset.MicroY, t.Space.Inset.MicroX
 	}
 	if opts.Style == badgeDot {
 		slotSize := dotBadgeSlotSize(opts.Size)
-		row := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).Label(label)
+		row := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Label(label)
 		var txtEl ui.Element
 		row.Children(func() {
 			ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -282,9 +282,9 @@ func semanticAccentColor(c *ui.Context, scale stateColorScale) ui.Color {
 
 func applyNeutralNoticeStrip(c *ui.Context, el ui.Element, scale stateColorScale, compact bool) ui.Element {
 	t := tokens(c)
-	padY, padX := t.Density.Stack, t.Density.Section
+	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	if compact {
-		padY, padX = t.Density.Row, t.Density.Stack
+		padY, padX = t.Space.Inset.NestedY, t.Space.Inset.NestedX
 	}
 	el.Padding(padY, padX).Radius(t.Radius.Inset)
 	if c.Preferences().HighContrast {
@@ -318,10 +318,10 @@ func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scal
 		}
 		return applyShadow(el.Background(t.Color.Surface).Border(t.Card.Edge, border), t.Elevation.XS)
 	}
-	padY, padX := t.Density.Stack, t.Density.Section
+	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	rad := t.Radius.Inset
 	if compact {
-		padY, padX = t.Density.Row, t.Density.Stack
+		padY, padX = t.Space.Inset.NestedY, t.Space.Inset.NestedX
 		rad = t.Radius.Control
 	}
 	el.Padding(padY, padX).Radius(rad)
@@ -397,9 +397,9 @@ func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
 		renderQuietInlineNotice(c, bannerCtx, opts, icon, scale, hasExplicitKey)
 		return
 	}
-	outerGap := t.Density.Row
+	outerGap := t.Space.Rel.Tight
 	if hasDetails {
-		outerGap = t.Density.Stack
+		outerGap = t.Space.Rel.Group
 	}
 	col := ui.Column(bannerCtx).FillWidth().Gap(outerGap)
 	if !opts.NoTransition {
@@ -425,7 +425,7 @@ func infoBanner(c *ui.Context, message string) {
 func emptyState(c *ui.Context, opts emptyStateOptions) {
 	t := tokens(c)
 	col := ui.Column(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
-		Gap(t.Density.Row).Padding(t.Card.EmptyPadding, t.Density.Section)
+		Gap(t.Space.Rel.Tight).Padding(t.Card.EmptyPadding, t.Space.Inset.Surface)
 	switch opts.Surface {
 	case emptyCard:
 		applyMaterial(c, col, materialCard)
@@ -443,7 +443,7 @@ func emptyState(c *ui.Context, opts emptyStateOptions) {
 			prettyText(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		}
 		if opts.Action != nil {
-			ui.Row(c).Padding(t.Density.Tight, 0, 0, 0).Children(opts.Action)
+			ui.Row(c).Padding(t.Space.Inset.ControlY, 0, 0, 0).Children(opts.Action)
 		}
 	})
 }

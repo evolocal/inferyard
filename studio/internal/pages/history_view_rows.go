@@ -54,7 +54,7 @@ func (s *viewState) renderHistoryTableCell(c *ui.Context, r core.RunSummary, col
 func (s *viewState) renderHistoryModelCell(c *ui.Context, r core.RunSummary) {
 	t := tokens(c)
 	modelTitle := historyModel(r)
-	hCenter(c, t.Density.Row, func() {
+	hCenter(c, t.Space.Rel.Tight, func() {
 		modelIconBox(c, s.modelIconHint(modelTitle), 22, t.Radius.XS)
 		mdlEl := ui.Text(c, modelTitle).Bold().SingleLine().TruncateMiddle().Grow(1).MinWidth(0)
 		studioTooltipIfTruncated(c, mdlEl, modelTitle, modelTitle, t.Type.Body, true)
@@ -74,7 +74,7 @@ func (s *viewState) renderHistoryStatusCell(c *ui.Context, r core.RunSummary, lo
 	t, loc := tokens(c), contextLocale(c)
 	sid, resumable := lookup.sweepIDForRun(r), s.canResumeHistoryRun(r)
 	renderBadges := func() {
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
 			if sid != "" && sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
 				*openedSweep = true
@@ -101,8 +101,8 @@ func renderHistoryScoreCell(c *ui.Context, r core.RunSummary) {
 func renderHistoryStartedCell(c *ui.Context, r core.RunSummary) {
 	t := tokens(c)
 	fullTS := historyStarted(r)
-	tsRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight)
-	colAvailW := max(float32(60), containerWidth(c, tsRow, c.Theme().Rem(12.5))-14-t.Density.Tight)
+	tsRow := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
+	colAvailW := max(float32(60), containerWidth(c, tsRow, c.Theme().Rem(12.5))-14-t.Space.Rel.Atomic)
 	shownTS := compactTimestamp(c, fullTS, t.Type.Caption, colAvailW)
 	tsRow.Children(func() {
 		tsEl := ui.Text(c, shownTS).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
@@ -125,7 +125,7 @@ func (s *viewState) renderHistoryRunDrawerContent(c *ui.Context, run core.RunSum
 func (s *viewState) renderHistoryDrawerBody(c *ui.Context, run core.RunSummary, sweepID string, sweepAmbiguous bool) {
 	t := tokens(c)
 	s.renderHistoryDrawerHero(c, run, sweepID)
-	metrics := ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row)
+	metrics := ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Tight)
 	metrics.Children(func() {
 		metricCard(c, tr(c, "common.metric.score"), runScore(run), "", "")
 		metricCard(c, tr(c, "common.duration"), runDuration(run), "", "")
@@ -141,12 +141,12 @@ func (s *viewState) renderHistoryDrawerHero(c *ui.Context, run core.RunSummary, 
 	sealedLabel := tr(c, pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
 	sealedKind := pick(run.Sealed, stateInfo, stateWarning)
 
-	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialSunken).Children(func() {
 		modelIconBox(c, s.modelIconHint(modelTitle), 36, t.Radius.SM)
-		vGrow(c, t.Density.Tight, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
 			heroEl := ui.Text(c, modelTitle).Bold().FontSize(t.Type.CardTitle).MinWidth(0).MaxLines(2).Selectable()
 			studioTooltipIfTruncated(c, heroEl, modelTitle, modelTitle, t.Type.CardTitle, true)
-			hWrapCenter(c, t.Density.Tight, func() {
+			hWrapCenter(c, t.Space.Rel.Atomic, func() {
 				if bundleLabel != "—" {
 					smBadge(c, bundleLabel, stateNeutral, badgeOutline)
 				}
@@ -168,7 +168,7 @@ func (s *viewState) renderHistoryDrawerHero(c *ui.Context, run core.RunSummary, 
 func (s *viewState) renderHistoryDrawerDetails(c *ui.Context, run core.RunSummary, sweepID string, sweepAmbiguous bool) {
 	t, loc := tokens(c), contextLocale(c)
 	sealedLabel := tr(c, pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
-	applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Density.Row, t.Card.Padding), materialCard).Children(func() {
+	applyMaterial(c, ui.Column(c).FillWidth().Gap(0).Padding(t.Space.Inset.NestedY, t.Card.Padding), materialCard).Children(func() {
 		keyValueRow(c, tr(c, "dashboard.history.col_run_id"), run.RunId, true)
 		reportKVDivider(c)
 		s.renderHistoryModeRow(c, run, sweepID, sweepAmbiguous)
@@ -197,7 +197,7 @@ func (s *viewState) renderHistoryModeRow(c *ui.Context, run core.RunSummary, swe
 	t := tokens(c)
 	if sweepID != "" {
 		modeVal := trf(c, "sweep.history.mode", "id", truncateCodeGroups(sweepID, 1, 1))
-		modeRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Start).Gap(t.Density.Section).Padding(t.Density.Tight, 0)
+		modeRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Start).Gap(t.Space.Rel.Section).Padding(t.Space.Inset.ControlY, 0)
 		labelW := kvLabelWidthFor(c, containerWidth(c, modeRow, 0))
 		modeRow.Children(func() {
 			ui.Box(c).Width(labelW).Shrink(0).Children(func() {

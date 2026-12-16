@@ -31,7 +31,7 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 	}, func(panel ui.Element, requestClose func()) {
 		t := tokens(c)
 		if options.Title != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				heading(c, options.Title, 2).Grow(1).MinWidth(0)
 				closeBtn := components.Button(c, "", components.ButtonGhost).
 					Size(28, 28).Shrink(0).Padding(0).Radius(t.Radius.Control).

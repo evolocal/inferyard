@@ -54,13 +54,13 @@ func (s *viewState) renderBundlePicker(c *ui.Context, keyPrefix, requiredSlotKey
 	t := tokens(c)
 	ui.Field(c, tr(c, "common.task_set"), func() {
 		gridHost := ui.Box(c).FillWidth().MinWidth(0)
-		cols := gridColumnsForWidth(c, containerWidth(c, gridHost, 0), 260, t.Density.Row, min(3, max(1, len(bundles))))
+		cols := gridColumnsForWidth(c, containerWidth(c, gridHost, 0), 260, t.Space.Rel.Tight, min(3, max(1, len(bundles))))
 		gridHost.Children(func() {
-			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Tight).Children(func() {
 				for _, bundle := range bundles {
 					checked := s.selectedBundles[bundle.Bundle]
 					tile := ui.Column(c.Key(keyPrefix + bundle.Bundle)).FillWidth().MinWidth(0).
-						Gap(t.Density.Tight).Padding(t.Density.Stack).Radius(t.Radius.Control)
+						Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX).Radius(t.Radius.Control)
 					bg, border := t.Color.Sunken, t.Color.BorderSubtle
 					if checked {
 						bg = pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
@@ -74,7 +74,7 @@ func (s *viewState) renderBundlePicker(c *ui.Context, keyPrefix, requiredSlotKey
 					tile.Background(bg)
 					var cbChanged bool
 					tile.Children(func() {
-						hWrap(c, t.Density.Row, func() {
+						hWrap(c, t.Space.Rel.Tight, func() {
 							if components.Checkbox(c, &checked, bundle.Bundle).Changed() {
 								cbChanged = true
 								s.selectedBundles[bundle.Bundle] = checked
@@ -111,7 +111,7 @@ func (s *viewState) bundleSelection(c *ui.Context) {
 
 func bundleStatusBadgeMinWidth(c *ui.Context, bundle string) float32 {
 	t, loc := tokens(c), contextLocale(c)
-	raw := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Density.Tight,
+	raw := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Space.Rel.Atomic,
 		bundle+" · "+stateLabelFor(loc, "run_complete"), bundle+" · "+stateLabelFor(loc, "run_incomplete"),
 		bundle+" · "+stateLabelFor(loc, "bound_missing"), bundle+" · "+stateLabelFor(loc, "running"),
 		bundle+" · "+stateLabelFor(loc, "starting"), bundle+" · "+stateLabelFor(loc, "cancelling"),

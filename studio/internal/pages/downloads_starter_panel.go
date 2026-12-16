@@ -21,7 +21,7 @@ type starterPanelMeta struct {
 
 func wrapStarterPanelCard(c *ui.Context, onCanvas bool, minH float32, pad []float32, body func()) {
 	t := tokens(c)
-	col := ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
+	col := ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
 	if onCanvas {
 		col.Children(body)
 		return
@@ -45,7 +45,7 @@ func renderStarterDetectingPanel(c *ui.Context, onCanvas bool) {
 	t := tokens(c)
 	wrapStarterPanelCard(c, onCanvas, 340, []float32{t.Card.Padding}, func() {
 		detecting := tr(c, "downloads.starter.badge.detecting")
-		hWrapCenter(c, t.Density.Tight, func() {
+		hWrapCenter(c, t.Space.Rel.Atomic, func() {
 			heading(c, tr(c, "downloads.starter.heading"), 3)
 			smBadge(c, detecting, stateActive, badgeSoft)
 		}).FillWidth()
@@ -59,14 +59,14 @@ func renderStarterDetectingPanel(c *ui.Context, onCanvas bool) {
 
 func renderStarterDetectingCanvasSkeleton(c *ui.Context, detecting string) {
 	t := tokens(c)
-	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Density.Stack).Children(func() {
+	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
 		for i := range 3 {
-			applyMaterial(c, ui.Column(c.Key("starter-skel-row-"+string(rune('0'+i)))).FillWidth().MinHeight(68).Justify(ui.Center).Padding(13, t.Card.PaddingX), materialCard).Children(func() {
+			applyMaterial(c, ui.Column(c.Key("starter-skel-row-"+string(rune('0'+i)))).FillWidth().MinHeight(68).Justify(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})
-	applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().MinHeight(t.Control.MD+24).AlignItems(ui.Center).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
+	applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().MinHeight(t.Control.MD+24).AlignItems(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
 		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: detecting})
 	})
 }
@@ -74,13 +74,13 @@ func renderStarterDetectingCanvasSkeleton(c *ui.Context, detecting string) {
 func renderStarterDetectingCardSkeleton(c *ui.Context, detecting string) {
 	t := tokens(c)
 	prettyText(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	sunkenColumn(c, t.Density.Inset, t.Density.Stack, 0, func() {
+	sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, 0, func() {
 		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
 	})
-	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Density.Row).Children(func() {
+	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
 		for i := range 3 {
 			applyMaterial(c, ui.Column(c.Key("starter-card-skel-row-"+string(rune('0'+i)))).FillWidth().MinWidth(0).MinHeight(68).
-				Justify(ui.Center).Padding(11, 14), materialSunken).Radius(t.Radius.Surface).Children(func() {
+				Justify(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Radius(t.Radius.Surface).Children(func() {
 				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
@@ -93,10 +93,10 @@ func renderStarterDetectingCardSkeleton(c *ui.Context, detecting string) {
 
 func (s *viewState) renderStarterBlockedPanel(c *ui.Context, rec core.StarterRecommendation, meta starterPanelMeta) {
 	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
-		hWrapCenter(c, t.Density.Row, func() {
-			vGrow(c, t.Density.Hairline, func() {
-				hWrapCenter(c, t.Density.Tight, func() {
+	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
+				hWrapCenter(c, t.Space.Rel.Atomic, func() {
 					heading(c, tr(c, "downloads.starter.heading"), 3)
 					smBadge(c, tr(c, "downloads.starter.badge.unavailable"), stateWarning, badgeSoft)
 				})
@@ -108,7 +108,7 @@ func (s *viewState) renderStarterBlockedPanel(c *ui.Context, rec core.StarterRec
 					prettyText(c, strings.Join(notes, tr(c, "common.semicolon_separator"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 				}
 			})
-			hWrapCenter(c, t.Density.Tight, func() {
+			hWrapCenter(c, t.Space.Rel.Atomic, func() {
 				outlineButton(c, tr(c, "downloads.starter.redetect")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
 				button(c, tr(c, "downloads.starter.view_device")).OnClick(meta.openHwPopover)
 				if meta.showCollapse {
@@ -121,8 +121,8 @@ func (s *viewState) renderStarterBlockedPanel(c *ui.Context, rec core.StarterRec
 
 func (s *viewState) renderStarterPanelHeader(c *ui.Context, meta starterPanelMeta, optCount int) {
 	t := tokens(c)
-	hWrapCenter(c, t.Density.Row, func() {
-		hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			countText := trf(c, "downloads.starter.options_count_badge", "count", optCount)
 			if meta.onCanvas {
 				heading(c, tr(c, "downloads.starter.heading"), 2)
@@ -132,7 +132,7 @@ func (s *viewState) renderStarterPanelHeader(c *ui.Context, meta starterPanelMet
 				smBadge(c, countText, stateNeutral, badgeSoft)
 			}
 		}).Grow(1).MinWidth(0)
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 			if meta.contextMode == "overview" {
 				inlineButton(c, components.ButtonGhost, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
 			} else {
@@ -150,8 +150,8 @@ func renderStarterPanelHardwareStrip(c *ui.Context, meta starterPanelMeta) {
 		return
 	}
 	t := tokens(c)
-	applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset, t.Density.Stack), materialSunken).Children(func() {
-		hWrapCenter(c, t.Density.Tight, func() {
+	applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
+		hWrapCenter(c, t.Space.Rel.Atomic, func() {
 			renderBrandHardwareIcon(c, meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
 			ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", meta.hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
 		}).Grow(1).MinWidth(0)
@@ -163,7 +163,7 @@ func (s *viewState) renderStarterXcodeCLTHint(c *ui.Context, rec core.StarterRec
 	t := tokens(c)
 	needsXcodeCLT := chosen.Engine == "polystrata" && chosen.ModelFormat == "strata_pack" && slices.Contains(rec.Notes, "xcode_clt_missing")
 	collapseReveal(c, "starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
-		applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			smBadge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeSoft)
 			prettyText(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			ui.Text(c, "xcode-select --install").Selectable().FontSize(t.Type.Caption)
@@ -189,7 +189,7 @@ func (s *viewState) renderStarterOptionsPanel(c *ui.Context, st *downloadsUIStat
 					showScoreCol: hasScoreCol, showSpeedCol: hasSpeedCol, defaultSpeedKey: defaultSpeedKey,
 				})
 			}
-		}).FillWidth().Gap(pick(meta.onCanvas, t.Density.Stack, t.Density.Row)).Label(tr(c, "downloads.starter.heading"))
+		}).FillWidth().Gap(pick(meta.onCanvas, t.Space.Rel.Group, t.Space.Rel.Tight)).Label(tr(c, "downloads.starter.heading"))
 
 		chosen := opts[st.starterChoice]
 		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)

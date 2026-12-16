@@ -226,7 +226,8 @@ func headerHeading(c *ui.Context, title string) ui.Element {
 }
 
 func headerActionDivider(c *ui.Context) {
-	ui.Box(c).Width(1).Height(16).Shrink(0).AlignSelf(ui.Center).Background(tokens(c).Color.BorderSubtle).Margin(0, 4, 0, 4)
+	t := tokens(c)
+	ui.Box(c).Width(1).Height(16).Shrink(0).AlignSelf(ui.Center).Background(t.Color.BorderSubtle).Margin(0, t.Space.Rel.Atomic, 0, t.Space.Rel.Atomic)
 }
 
 func headerPlainIconButtonBase(c *ui.Context, label string) (ui.Element, float32) {

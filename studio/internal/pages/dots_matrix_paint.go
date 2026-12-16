@@ -44,11 +44,11 @@ func secondaryActionButton(c *ui.Context, label string, active bool) ui.Element 
 func skeletonCard(c *ui.Context, title string, lines int, label string) {
 	t := tokens(c)
 	lineH := max(float32(20), captionLineHeight(c)+8)
-	minH := float32(lines)*lineH + t.Card.Padding*2 + t.Density.CardGap
+	minH := float32(lines)*lineH + t.Card.Padding*2 + t.Space.Rel.Group
 	if title != "" {
 		minH += max(float32(24), t.Type.Section*1.6)
 	}
-	applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(minH).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard).
+	applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(minH).Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialCard).
 		Children(func() {
 			if title != "" {
 				heading(c, title, 2)
@@ -66,11 +66,11 @@ func pageLoadingSkeletonFor(c *ui.Context, page string) {
 	case "overview":
 		skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
 		if contentW >= 560*fontScaleFactor(c) {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(t.Density.Stack).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(t.Space.Rel.Group).Children(func() {
 				ui.Column(c.Key("ov-skel-primary")).Grow(3).MinWidth(280).Children(func() {
 					skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
 				})
-				ui.Column(c.Key("ov-skel-sides")).Grow(2).MinWidth(240).Gap(t.Density.Row).Children(func() {
+				ui.Column(c.Key("ov-skel-sides")).Grow(2).MinWidth(240).Gap(t.Space.Rel.Tight).Children(func() {
 					for i := range 2 {
 						ui.Box(c.Key("ov-skel-" + string(rune('0'+i)))).FillWidth().Children(func() {
 							skeletonCard(c, "", 2, tr(c, "common.loading.detail_content"))
@@ -87,8 +87,8 @@ func pageLoadingSkeletonFor(c *ui.Context, page string) {
 			}
 		}
 	case "services":
-		cols := gridColumnsForWidth(c, contentW, 158, t.Density.CardGap, 3)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		cols := gridColumnsForWidth(c, contentW, 158, t.Space.Rel.Group, 3)
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 			for range 3 {
 				skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
 			}
@@ -96,7 +96,7 @@ func pageLoadingSkeletonFor(c *ui.Context, page string) {
 		skeletonCard(c, "", 4, tr(c, "common.loading.detail_content"))
 	case "models":
 		cols := modelCardGridColumns(c, 4)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 			for range cols * 2 {
 				skeletonCard(c, "", 3, tr(c, "common.loading.primary_content"))
 			}

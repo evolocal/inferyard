@@ -21,14 +21,14 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 	if !onCanvas {
 		cardDivider(c)
 	}
-	bar := ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c))
+	bar := ui.Row(c.Key("starter-action-bar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Transition(sizeHeightTransition(c))
 	barW := containerWidth(c, bar, estimatedContentWidth(c))
 	availW := max(float32(180), barW-t.Card.PaddingX*2)
 	srcControlMinW := min(starterSourceControlMinWidth(c), availW)
 	srcLabelW := tabularSampleWidth(c, tr(c, "downloads.starter.model_source"), t.Type.Caption, 400)
-	srcRowMinW := min(srcLabelW+t.Density.Row+srcControlMinW, availW)
+	srcRowMinW := min(srcLabelW+t.Space.Rel.Tight+srcControlMinW, availW)
 	actionRow := func() {
-		ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(srcRowMinW).MaxWidthPercent(100).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c.Key("starter-model-source-row")).Grow(1).MinWidth(srcRowMinW).MaxWidthPercent(100).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			secondaryCaption(c, tr(c, "downloads.starter.model_source")).Shrink(0).SingleLine()
 			ui.Box(c).MinWidth(srcControlMinW).MaxWidthPercent(100).AlignItems(ui.Start).Children(func() {
 				if chosen.Engine == "polystrata" {
@@ -56,7 +56,7 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 				}
 			})
 		})
-		hWrapCenter(c, t.Density.Tight, func() {
+		hWrapCenter(c, t.Space.Rel.Atomic, func() {
 			if contextMode == "dashboard" {
 				outlineButton(c, tr(c, "common.action.go_overview")).OnClick(s.openDownloadsWithStarterExpanded)
 			}
@@ -65,7 +65,7 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 	}
 
 	if onCanvas {
-		applyMaterial(c, bar.Padding(12, t.Card.PaddingX), materialCard).Children(actionRow)
+		applyMaterial(c, bar.Padding(t.Space.Inset.NestedX, t.Card.PaddingX), materialCard).Children(actionRow)
 	} else {
 		bar.Children(actionRow)
 	}

@@ -18,10 +18,10 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	st, t, hostPlatform := s.ensureDownloadsUI(), tokens(c), s.downloadsHostPlatform()
 	recommended := s.recommendedEngineFamilies()
 	managed, externalApps, otherPlatform, hasSupportedManaged := s.engineCatalogGroups(st, hostPlatform)
-	vStack(c.Key("downloads-engines-tab"), t.Density.Section, func() {
-		collapseReveal(c, "downloads-catalog-engines-section", len(managed) > 0, t.Density.Row, func() {
-			heading(c, tr(c, "library.section.catalog_engines"), 2).Padding(0, 2)
-			applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(4, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
+	vStack(c.Key("downloads-engines-tab"), t.Space.Rel.Section, func() {
+		collapseReveal(c, "downloads-catalog-engines-section", len(managed) > 0, t.Space.Rel.Tight, func() {
+			heading(c, tr(c, "library.section.catalog_engines"), 2)
+			applyMaterial(c, ui.Column(c).MinWidth(0).FillWidth().Padding(t.Space.Inset.ControlY, t.Card.PaddingX).Gap(0), materialCard).Children(func() {
 				staggerColumn(c, "downloads-catalog-engines-list", 0, func(items *staggerList) {
 					for i, fam := range managed {
 						idx, family := i, fam
@@ -37,7 +37,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 			})
 		})
 		if len(managed) == 0 && !hasSupportedManaged {
-			secondaryCaption(c, tr(c, "downloads.engines.none_available")).Padding(0, 2)
+			secondaryCaption(c, tr(c, "downloads.engines.none_available"))
 		}
 		s.renderExternalEngineApps(c, st, hostPlatform, externalApps, recommended)
 		if len(otherPlatform) > 0 {
@@ -53,7 +53,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 			})
 		}
 		componentFoldKeyed(c, "downloads-custom-engine-url", tr(c, "downloads.engines.custom_url_fold"), func() {
-			vStack(c, t.Density.Row, func() {
+			vStack(c, t.Space.Rel.Tight, func() {
 				trimmed := strings.TrimSpace(st.customEngineURL)
 				canDownload := !s.busy && trimmed != "" && downloadURLError(trimmed) == ""
 				monoFieldWithSubmit(c, tr(c, "downloads.engines.custom_url_label"), "", "", downloadURLError(st.customEngineURL), &st.customEngineURL, func() {
@@ -106,7 +106,7 @@ func (s *viewState) engineCatalogGroups(st *downloadsUIState, hostPlatform strin
 
 func catalogEngineStatusBadgeMinWidth(c *ui.Context) float32 {
 	t := tokens(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Density.Row+2,
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		tr(c, "downloads.badge.installing"),
 		tr(c, "downloads.badge.installed"),
 		tr(c, "common.badge.linked"),
@@ -126,14 +126,14 @@ type catalogEngineRowSpec struct {
 
 func (s *viewState) renderCatalogEngineRow(c *ui.Context, spec catalogEngineRowSpec) {
 	t := tokens(c)
-	row := ui.Row(c.Key(spec.key)).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Stack, t.Density.Tight).Radius(t.Radius.Control)
+	row := ui.Row(c.Key(spec.key)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY).Radius(t.Radius.Control)
 	if spec.selected {
 		row.Background(t.Color.AccentSelection)
 	}
 	row.Children(func() {
 		engineIconBox(c, spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
-		ui.Column(c.Key(spec.key + "-body")).Grow(1).MinWidth(0).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
+		ui.Column(c.Key(spec.key + "-body")).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)).Children(func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				truncText(c, spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
 				if spec.showRec {
 					ui.Box(c.Key(spec.key + "-rec-badge")).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
@@ -155,7 +155,7 @@ func (s *viewState) renderCatalogEngineRow(c *ui.Context, spec catalogEngineRowS
 				prettyText(c, spec.fam.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), spec.actions)
+		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), spec.actions)
 	})
 }
 
@@ -182,7 +182,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, recommended bool, fam core.En
 			}
 		},
 		metaLine: func() {
-			hWrapCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				metaParts := engineReleaseMetaParts(rel, build)
 				if total := build.TotalBytes(); total > 0 {
 					metaParts = append(metaParts, catalogHumanSize(total))

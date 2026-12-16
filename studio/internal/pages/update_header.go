@@ -42,7 +42,7 @@ func (s *viewState) updateHeaderRestartButton(c *ui.Context, st core.UpdateState
 	loc := contextLocale(c)
 	label, tooltip := tr(c, "update.action.restart_to_update"), updateRestartTooltipFor(loc, st)
 	m, vt := tactileButtonMetricsFor(c, sizeMD), updateHeaderRestartButtonTokens(c)
-	ui.Row(c.Key("update-header-slot")).Shrink(0).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).
+	ui.Row(c.Key("update-header-slot")).Shrink(0).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Atomic).
 		Transition(collapseTransition(c)).Children(func() {
 		if compact {
 			b := ui.ButtonBase(c.Key("update-header-restart")).
@@ -88,7 +88,7 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 		return
 	}
 	t, color, iconSlot := tokens(c), stateColor(c, kind), c.Theme().Space(4)
-	ui.Row(c.Key("update-header-slot")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+	ui.Row(c.Key("update-header-slot")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 		Transition(collapseTransition(c)).Children(func() {
 		if compact {
 			sz := headerControlSize(c)
@@ -118,10 +118,10 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 				maxLabelW = max(maxLabelW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
 			}
 			b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
-				Height(headerControlSize(c)).Padding(0, t.Density.Row, 0, max(4, t.Density.Row-2)).Radius(max(t.Radius.SM, t.Radius.Control-1)).
-				MinWidth(maxLabelW + iconSlot + t.Density.Tight + t.Density.Row*2).Label(label)
+				Height(headerControlSize(c)).Padding(0, t.Space.Inset.ControlCompact).Radius(max(t.Radius.SM, t.Radius.Control-1)).
+				MinWidth(maxLabelW + iconSlot + t.Space.Rel.Atomic + t.Space.Inset.ControlCompact*2).Label(label)
 			b.Children(func() {
-				hCenter(c, t.Density.Tight, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					ui.Box(c).Size(iconSlot, iconSlot).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						if animated {
 							if pat, val, dotCol, ok := updateDotSpec(c, st); ok {

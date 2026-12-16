@@ -133,7 +133,7 @@ func (s *viewState) standaloneDialogs(c *ui.Context) {
 }
 
 func standaloneBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic,
 		tr(c, "models.serve.badge.preparing"),
 		tr(c, "models.serve.badge.starting"),
 		tr(c, "models.serve.badge.running"),
@@ -204,7 +204,7 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 	ui.Column(c.Key("standalone-subrow-inner-" + installedModelKey(m))).FillWidth().MinWidth(0).Children(func() {
 		switch sub.rowState {
 		case "preparing", "starting", "running", "stopping":
-			studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+			studioTooltipGroup(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 				if sub.endpoint != "" {
 					epEl := captionNum(c, sub.endpoint).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
@@ -218,7 +218,7 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 				}
 			})
 		case "failed":
-			studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+			studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 				if sub.errSummary != "" {
 					components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
 					txtEl := ui.Text(c, sub.errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()

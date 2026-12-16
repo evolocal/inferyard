@@ -16,7 +16,7 @@ import (
 
 func modelSourceSegmented(c *ui.Context, label string, source *string, mirrorLabel string, onChange func(string)) {
 	t, prev := tokens(c), *source
-	hWrapCenter(c, t.Density.Tight+2, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		secondaryCaption(c, tr(c, "downloads.models.source_label")).Shrink(0).SingleLine().Role(ui.RoleNone)
 		segmentedControl(c, label, source, []components.NativeSelectOption[string]{
 			{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirrorLabel, "ModelScope")},
@@ -70,7 +70,7 @@ func renderCatalogModelDrawerMeta(c *ui.Context, opts catalogModelDrawerOpts, ve
 			keyValueRow(c, tr(c, key), value, mono)
 		}
 	}
-	vStack(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
 		addKV(local && entry.Publisher != "", "downloads.model_drawer.field.publisher", entry.Publisher, false)
 		keyValueRow(c, tr(c, "downloads.model_drawer.field.format"), core.ModelFormatLabel(modelCatalogFormat(entry)), false)
 		addKV(local && entry.Parameters != "", "downloads.model_drawer.field.parameters", entry.Parameters, true)
@@ -93,7 +93,7 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 		cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s",
 			s.polystrataInstalledCLIPath(), entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, *opts.source)
 		heading(c, tr(c, "downloads.model_drawer.cli_acquire"), 3)
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
 			outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd) })
 		})
@@ -107,8 +107,8 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 		boldStableWidth(c, cmp.Or(modelCatalogMirrorLabel(entry), "ModelScope"), t.Type.Body),
 		boldStableWidth(c, activeSourceLabel, t.Type.Body),
 	)
-	applyMaterial(c, ui.Column(c.Key(opts.drawerKey+"-source-inset-"+entry.ID)).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset).Transition(sizeHeightTransition(c)), materialInset).Children(func() {
-		hWrap(c, t.Density.Tight, func() {
+	applyMaterial(c, ui.Column(c.Key(opts.drawerKey+"-source-inset-"+entry.ID)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY).Transition(sizeHeightTransition(c)), materialInset).Children(func() {
+		hWrap(c, t.Space.Rel.Atomic, func() {
 			ui.Box(c).MinWidth(sourceLabelW).AlignItems(ui.Start).Children(func() {
 				balancedText(c, activeSourceLabel).Bold()
 			})
@@ -120,7 +120,7 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 		collapseReveal(c, opts.drawerKey+"-sha-"+entry.ID, hasSHA, 0, func() {
 			captionNum(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).MinWidth(0).Selectable()
 		})
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() { opts.copyURL(activeURL) })
 			if opts.isRemote || entry.SHA256 != "" {
 				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).Disabled(!hasSHA).OnClick(func() { opts.copySHA(entry.SHA256) })
@@ -132,9 +132,9 @@ func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogMo
 
 func (s *viewState) renderCatalogModelDrawerFooter(c *ui.Context, open *bool, opts catalogModelDrawerOpts, activeURL string) {
 	t, entry, title := tokens(c), opts.entry, modelCatalogTitle(opts.entry)
-	vStack(c.Key(opts.drawerKey+"-footer"), t.Density.Row, func() {
+	vStack(c.Key(opts.drawerKey+"-footer"), t.Space.Rel.Tight, func() {
 		cardDivider(c)
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			repoURL := modelCatalogRepoURL(activeURL)
 			if !opts.isRemote && repoURL == "" {
 				repoURL = strings.TrimSpace(entry.HomepageURL)

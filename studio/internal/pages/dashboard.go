@@ -78,7 +78,7 @@ func (s *viewState) dashboardView(c *ui.Context) {
 	}
 	t := tokens(c)
 	s.workflowView(c)
-	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Density.Tight, func() {
+	collapseReveal(c, "dashboard-retry-banner", len(s.task.start.localCandidates) > 0 && s.task.failure != nil && !s.busy, t.Space.Rel.Atomic, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Key: "dashboard-retry-notice", Kind: stateWarning, Message: tr(c, "dashboard.retry.completed_kept"), NoTransition: true,
 			Actions: func() {
@@ -87,9 +87,9 @@ func (s *viewState) dashboardView(c *ui.Context) {
 		})
 	})
 	notices := s.dashboardTaskNotices()
-	collapseReveal(c, "dashboard-task-notices", len(notices) > 0, t.Density.Tight, func() {
+	collapseReveal(c, "dashboard-task-notices", len(notices) > 0, t.Space.Rel.Atomic, func() {
 		for _, task := range notices {
-			ui.Column(c.Key("dashboard-task-notice-" + task.TaskId)).FillWidth().Gap(t.Density.Tight).Children(func() {
+			ui.Column(c.Key("dashboard-task-notice-" + task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 				ui.Text(c, taskLabel(task))
 				errorRecoveryBannerInReveal(c, task.Error, nil)
 			})
@@ -299,10 +299,10 @@ func (s *viewState) isPreparingBenchmark() bool {
 
 func (s *viewState) renderPreparingBenchmarkView(c *ui.Context, embedBar bool) {
 	t := tokens(c)
-	ui.Column(c.Key("preparing-benchmark-card")).FillWidth().Gap(t.Density.Row).Children(func() {
-		hWrap(c, t.Density.Row, func() {
+	ui.Column(c.Key("preparing-benchmark-card")).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			if s.model != "" {
-				ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 					modelIconBox(c, s.modelIconHint(s.model), 26, t.Radius.SM)
 					truncTextMiddle(c, s.model, t.Type.Section, 700, t.Color.FgPrimary, false)
 				})
@@ -376,7 +376,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 	switch action {
 	case "device_check":
 		s.checkWorkspaceDevice()
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			ui.Text(c, tr(c, "dashboard.device_check.running")).Grow(1).MinWidth(0)
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.device_check.open_device")).OnClick(func() {
 				s.openOverviewHardwareDetails()
@@ -388,14 +388,14 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 			s.renderPreparingBenchmarkView(c, embedBar)
 			return
 		}
-		collapseReveal(c, "dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), t.Density.Tight, func() {
+		collapseReveal(c, "dashboard-configure-failure", s.task.failure != nil && (s.speed == nil || (!s.speed.selected && !s.speed.sweep)), t.Space.Rel.Atomic, func() {
 			failureView(c, tr(c, "dashboard.stage.configure_failed"), s.task.failure, tr(c, "dashboard.retry.completed_kept"))
 		})
 		s.candidateFields(c)
 	case "bind":
 		s.serviceViewWithBar(c, embedBar)
 	case "run", "resume":
-		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), t.Density.CardGap, func() {
+		collapseReveal(c, "dashboard-run-service-view", s.serviceCardVisible(), t.Space.Rel.Group, func() {
 			s.serviceViewWithBar(c, embedBar)
 			cardDivider(c)
 		})
@@ -404,7 +404,7 @@ func (s *viewState) renderStageBody(c *ui.Context, action string, embedBar bool)
 		if s.task.stage != "" {
 			ui.Text(c, tr(c, "dashboard.report.generating"))
 		} else {
-			hWrap(c, t.Density.Row, func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
 				ui.Text(c, tr(c, "dashboard.report.open_hint")).Grow(1).MinWidth(0)
 				primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.selected = "reports" })
 			})

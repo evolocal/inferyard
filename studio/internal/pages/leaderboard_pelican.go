@@ -29,8 +29,8 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 		})
 	}
 	if lb.pelicanFetching && len(lb.pelicanRows) == 0 {
-		sunkenColumn(c.Key("pelican-loading"), t.Density.Section, t.Density.Page, t.Density.Row, func() {
-			hCenter(c, t.Density.Row, func() {
+		sunkenColumn(c.Key("pelican-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.pelican.loading"))
 				secondaryCaption(c, tr(c, "community.pelican.loading"))
 			})
@@ -39,7 +39,7 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 		return
 	}
 
-	ui.Row(c.Key("pelican-toolbar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("pelican-toolbar")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		searchQueryBox(c.Key("pelican-search"), &lb.pelicanQuery, tr(c, "community.pelican.search_placeholder"), 260).
 			Grow(1).MinWidth(180)
 		countText := trf(c, "community.pelican.count", "loaded", len(lb.pelicanRows))
@@ -60,9 +60,9 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 	} else {
 		host := ui.Box(c.Key("pelican-grid-host")).FillWidth().MinWidth(0)
 		hostW := containerWidth(c, host, 680)
-		cols := gridColumnsForWidth(c, hostW, 240, t.Density.CardGap, 3)
+		cols := gridColumnsForWidth(c, hostW, 240, t.Space.Rel.Group, 3)
 		host.Children(func() {
-			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 				for _, item := range filtered {
 					s.renderPelicanCard(c, lb, item)
 				}
@@ -75,7 +75,7 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 		hasMore = true
 	}
 	if hasMore {
-		ui.Row(c.Key("pelican-load-more")).FillWidth().Justify(ui.Center).Padding(t.Density.Tight, 0).Children(func() {
+		ui.Row(c.Key("pelican-load-more")).FillWidth().Justify(ui.Center).Padding(t.Space.Inset.ControlY, 0).Children(func() {
 			lbl := tr(c, pick(lb.pelicanFetching, "community.pelican.loading", "community.pelican.load_more"))
 			btn := secondaryActionButton(c, lbl, lb.pelicanFetching).Disabled(lb.pelicanFetching)
 			if !lb.pelicanFetching && btn.Clicked() {
@@ -132,8 +132,8 @@ func (s *viewState) renderPelicanCard(c *ui.Context, lb *leaderboardUIState, ite
 	cardKey := fmt.Sprintf("pelican-%d-%s", item.SubmissionID, item.CaseID)
 	parsedSVG := lb.cachedPelicanSVG(item)
 
-	card := applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Density.Tight).
-		Padding(t.Density.Row), materialCard)
+	card := applyMaterial(c, ui.Column(c.Key(cardKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.NestedY), materialCard)
 	card.Children(func() {
 		preview := ui.Box(c.Key(cardKey+"-preview")).FillWidth().Height(164).
 			Radius(t.Radius.Control).Background(ui.Hex("#ffffff")).Border(1, t.Color.BorderSubtle).
@@ -145,18 +145,18 @@ func (s *viewState) renderPelicanCard(c *ui.Context, lb *leaderboardUIState, ite
 		}
 		preview.Children(func() {
 			if parsedSVG != nil {
-				ui.Box(c).Fill().Padding(t.Density.Tight).Draw(func(p *ui.Painter, r ui.Rect) {
+				ui.Box(c).Fill().Padding(t.Space.Inset.ControlY).Draw(func(p *ui.Painter, r ui.Rect) {
 					p.Image(parsedSVG, r, ui.Contain)
 				})
 				return
 			}
-			ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Column(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				remixicon.Icon(c, remixicon.Layers, 20, t.Color.FgTertiary, preview)
 				tertiaryCaption(c, tr(c, "community.pelican.click_to_inspect")).SingleLine()
 			})
 		})
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			el := ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).
 				Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, el, title, title, t.Type.Caption, false)
@@ -172,7 +172,7 @@ func (s *viewState) renderPelicanCard(c *ui.Context, lb *leaderboardUIState, ite
 		metaLine := fmt.Sprintf("%s/%s · %s", item.Engine, item.Backend, hwLabel)
 		tertiaryCaption(c, metaLine).MinWidth(0).SingleLine().TruncateMiddle()
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if item.SpeedTPS != nil {
 				captionNum(c, fmt.Sprintf("%.1f tok/s", *item.SpeedTPS)).TextColor(t.Color.FgSecondary).SingleLine()
 			}
@@ -208,7 +208,7 @@ func (s *viewState) renderPelicanLightboxDialog(c *ui.Context) {
 			t := tokens(c)
 			design.DialogScrollScaffold(c, "pelican-lightbox-scroll",
 				func() {
-					hCenter(c, t.Density.Tight, func() {
+					hCenter(c, t.Space.Rel.Atomic, func() {
 						truncText(c, title, t.Type.CardTitle, 600, t.Color.FgPrimary, false)
 						if quant != "" {
 							smBadge(c, quant, stateNeutral, badgeSoft)
@@ -250,7 +250,7 @@ func (s *viewState) renderPelicanLightboxStage(c *ui.Context, lb *leaderboardUIS
 			return
 		}
 		if parsed := lb.cachedPelicanSVG(item); parsed != nil {
-			ui.Box(c).Fill().Padding(t.Density.Section).Draw(func(p *ui.Painter, r ui.Rect) {
+			ui.Box(c).Fill().Padding(t.Space.Inset.Surface).Draw(func(p *ui.Painter, r ui.Rect) {
 				p.Image(parsed, r, ui.Contain)
 			})
 			return
@@ -265,8 +265,8 @@ func (s *viewState) renderPelicanLightboxMeta(c *ui.Context, item community.Publ
 	if hwLabel == "" {
 		hwLabel = formatHardwareFallback(item.HardwareClass)
 	}
-	sunkenColumn(c.Key("pelican-lightbox-meta"), t.Density.Row, t.Density.Stack, t.Density.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	sunkenColumn(c.Key("pelican-lightbox-meta"), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			smBadge(c, item.Engine+"/"+item.Backend, stateNeutral, badgeSoft)
 			secondaryCaption(c, hwLabel).SingleLine()
 			if item.SpeedTPS != nil {

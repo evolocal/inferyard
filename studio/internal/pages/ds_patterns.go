@@ -29,8 +29,8 @@ func compactNoticeReveal(c *ui.Context, key string, show bool, gap float32, kind
 
 func compactListRowCard(c *ui.Context, key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
 	t := tokens(c)
-	cardEl, rowR := compactCard(c, ui.Column(c.Key(key)).FillWidth(), t.Density.Tight)
-	iconR := concentricRadius(rowR, t.Density.Row)
+	cardEl, rowR := compactCard(c, ui.Column(c.Key(key)).FillWidth(), t.Space.Inset.ControlY)
+	iconR := concentricRadius(rowR, t.Space.Rel.Tight)
 	cardEl.Children(func() {
 		opts := build(iconR)
 		opts.Radius = rowR
@@ -90,11 +90,11 @@ type filterableTableOptions struct {
 
 func filterableTable(c *ui.Context, opts filterableTableOptions) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Stack).Children(func() {
+	ui.Column(c).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
 		hasQuery := opts.Query != nil && *opts.Query != ""
 		activeFilter := hasQuery || opts.HasActiveFilters
 		if opts.Query != nil || opts.Filters != nil || opts.Actions != nil {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				if opts.Query != nil {
 					searchQueryBox(c, opts.Query, opts.SearchPlaceholder, 240)
 				}
@@ -110,7 +110,7 @@ func filterableTable(c *ui.Context, opts filterableTableOptions) {
 				}
 			})
 		}
-		ui.Column(c).FillWidth().MinHeight(240).Gap(t.Density.Stack).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column(c).FillWidth().MinHeight(240).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c)).Children(func() {
 			switch {
 			case opts.TotalCount == 0:
 				title := opts.EmptyTitle

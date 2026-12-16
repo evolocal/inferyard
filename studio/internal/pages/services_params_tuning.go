@@ -267,7 +267,7 @@ func (s *viewState) serviceParamsKVFactor() float64 {
 
 func renderVllmTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt string) {
 	t := tokens(c)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
 		segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "0.85", Label: "85%"}, {Value: "0.90", Label: "90%"}, {Value: "0.95", Label: "95%"},
@@ -311,7 +311,7 @@ func renderLlamaTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt
 	}
 	offloadMode := prevOffload
 	prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
-	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
+	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Tight).Children(func() {
 		selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
 			{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr(c, "services.params.kv_f16")},
 			{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
@@ -332,14 +332,14 @@ func renderLlamaTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt
 	if offloadMode != prevOffload {
 		applyLlamaOffloadChange(st, offloadMode)
 	}
-	collapseReveal(c, "service-params-gpu-custom", offloadMode == gpuOffloadCustom, t.Density.Tight, func() {
+	collapseReveal(c, "service-params-gpu-custom", offloadMode == gpuOffloadCustom, t.Space.Rel.Atomic, func() {
 		field(c, tr(c, "services.params.gpu_custom_layers_label"), &st.gpuLayersText).Description(tr(c, "services.params.gpu_layers_desc"))
 	})
 }
 
 func renderOMLXTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt string) {
 	t := tokens(c)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		prevConc, prevGuard, prevHot, prevSSD, prevNoCache := st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache
 		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.omlxMaxConc, []components.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "1", Label: "1"}, {Value: "4", Label: "4"}, {Value: "8", Label: "8"}, {Value: "16", Label: "16"},
@@ -366,7 +366,7 @@ func renderOMLXTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt 
 func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 	t, st := tokens(c), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer", t.Density.Row, func() {
+	collapseReveal(c, "service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer", t.Space.Rel.Tight, func() {
 		sectionTitleKey := "services.params.tuning.llama_title"
 		switch family {
 		case "vllm":
@@ -377,7 +377,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 			sectionTitleKey = "services.params.tuning.omlx_title"
 		}
 		ui.Column(c.Key("service-engine-tuning-card")).FillWidth().
-			Padding(t.Density.Stack).Radius(t.Radius.Inset).Gap(t.Density.Row).
+			Padding(t.Space.Inset.NestedX).Radius(t.Radius.Inset).Gap(t.Space.Rel.Tight).
 			Border(1, t.Color.BorderSubtle).Transition(sizeHeightTransition(c)).Children(func() {
 			balancedText(c, tr(c, sectionTitleKey)).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 			defOpt := tr(c, "services.params.opt.engine_default")
@@ -404,8 +404,8 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) {
 	t := tokens(c)
 	cmdLine := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
-	sunkenColumn(c.Key("service-params-cmd-preview"), t.Density.Row, t.Density.Row, t.Density.Tight, func() {
-		hRow(c, t.Density.Row, func() {
+	sunkenColumn(c.Key("service-params-cmd-preview"), t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			balancedText(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 			iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).
 				OnClick(func() { s.copyUsageText(c, cmdLine) })

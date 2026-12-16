@@ -13,10 +13,13 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 	pal, th, portrait := deriveShareCardPalette(opts.Accent, dark), shareCardThemeFor(opts.Accent, dark), opts.Ratio == shareRatioPortrait
 	loc := cmp.Or(opts.Locale, l10n.CurrentLocale())
 	spec, metric := prepareShareCard(spec, opts, loc)
-	padV, padH, gap := pick(portrait, float32(28), float32(34)), pick(portrait, float32(26), float32(38)), float32(24)
-
 	ui.Themed(c, th).FillWidth().Children(func() {
-		root := ui.Column(c).Lang(loc).FillWidth().Background(pal.bg).TextColor(pal.ink).Padding(padV, padH, padV-6, padH).Gap(gap)
+		t := tokens(c)
+		padTop := pick(portrait, t.Space.Scale.S7, t.Space.Scale.S8)
+		padBottom := pick(portrait, t.Space.Inset.Page, t.Space.Scale.S7)
+		padH := pick(portrait, t.Space.Inset.Page, t.Space.Scale.S9)
+		root := ui.Column(c).Lang(loc).FillWidth().Background(pal.bg).TextColor(pal.ink).
+			Padding(padTop, padH, padBottom, padH).Gap(t.Space.Rel.Chapter)
 		if portrait {
 			root.MinHeight(636).Justify(ui.SpaceBetween)
 		}
@@ -43,14 +46,15 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 }
 
 func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSpec, opts shareCardOptions, loc string, portrait bool) {
+	t := tokens(c)
 	titleSize := pick(portrait, float32(22), float32(26))
 	showBrand := opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 	titleBlock := func() {
-		hCenter(c, 14, func() {
+		hCenter(c, t.Space.Rel.Group, func() {
 			if showBrand {
-				shareCardBrandBox(c, 44, 11, 9, spec.Entries[0].BrandHint, pal)
+				shareCardBrandBox(c, 44, 11, t.Space.Inset.NestedY, spec.Entries[0].BrandHint, pal)
 			}
-			ui.Column(c).MinWidth(0).Gap(4).Children(func() {
+			ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 				if spec.Kicker != "" {
 					ui.Text(c, spec.Kicker).FontWeight(700).FontSize(12).LetterSpacing(0.3).TextColor(pal.accent).SingleLine()
 				}
@@ -67,7 +71,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 	}
 	hwText := shareCardHardwareText(spec, opts)
 	if portrait {
-		vStack(c, 8, func() {
+		vStack(c, t.Space.Rel.Tight, func() {
 			titleBlock()
 			if hwText != "" {
 				ui.Text(c, hwText).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
@@ -75,7 +79,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 		})
 		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Gap(16).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.End).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Section).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleBlock)
 		if hwText != "" {
 			ui.Text(c, hwText).FontSize(12.5).FontWeight(500).FontFeatures("tnum").TextColor(pal.muted).MaxWidth(360).MinWidth(0).SingleLine().TruncateMiddle()
@@ -84,10 +88,11 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 }
 
 func renderShareCardFooter(c *ui.Context, pal shareCardPalette, spec shareCardSpec, loc string) {
-	vStack(c, 12, func() {
+	t := tokens(c)
+	vStack(c, t.Space.Rel.Group, func() {
 		ui.Box(c).FillWidth().Height(1).Background(pal.rule)
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-			hCenter(c, 8, func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Group).Children(func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				ui.Box(c).Size(18, 18).Shrink(0).Radius(5).Background(pal.ink).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Text(c, "IY").FontWeight(800).FontSize(9).TextColor(pal.bg).SingleLine()
 				})
@@ -189,6 +194,7 @@ func buildQwenCategoryPanels(entries []shareCardEntry) []qwenMetricPanel {
 }
 
 func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {
+	t := tokens(c)
 	entries := spec.Entries
 	if len(entries) == 0 {
 		return
@@ -205,7 +211,7 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 		if portrait {
 			cols = min(2, cols)
 		}
-		ui.Grid(c).FillWidth().Columns(cols).Gap(24).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Chapter).Children(func() {
 			for _, panel := range metrics {
 				drawQwenMetricPanel(c, pal, panel, entries, loc, false)
 			}
@@ -218,7 +224,7 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 		for _, panel := range categories[1:] {
 			commonMax = commonMax && panel.Subtitle == first.Subtitle
 		}
-		vStack(c, 16, func() {
+		vStack(c, t.Space.Rel.Section, func() {
 			ui.Box(c).FillWidth().Height(1).Background(pal.rule)
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 				ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontSize(16).FontWeight(700).TextColor(pal.ink)
@@ -226,7 +232,7 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 					ui.Text(c, l10n.Tf(loc, "share_card.section.categories_max", "max", int64(first.Max))).FontSize(12).TextColor(pal.muted)
 				}
 			})
-			ui.Grid(c).FillWidth().Columns(cols).Gap(20).Children(func() {
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Scale.S5).Children(func() {
 				for _, panel := range categories {
 					if commonMax {
 						panel.Subtitle = ""
@@ -242,12 +248,13 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 }
 
 func renderShareCardLegend(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, portrait bool) {
+	t := tokens(c)
 	cols := min(len(entries), pick(portrait, 2, 4))
-	ui.Grid(c).FillWidth().Columns(cols).Gap(16).Children(func() {
+	ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Section).Children(func() {
 		for i, e := range entries {
-			ui.Row(c).Gap(8).MinWidth(0).Children(func() {
-				ui.Box(c).Size(18, 9).Margin(5, 0, 0, 0).Radius(3).Shrink(0).Background(pal.bars[i])
-				ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+			ui.Row(c).Gap(t.Space.Rel.Tight).MinWidth(0).Children(func() {
+				ui.Box(c).Size(18, 9).Margin(t.Space.Rel.Atomic, 0, 0, 0).Radius(3).Shrink(0).Background(pal.bars[i])
+				ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 					balancedText(c, e.Name).FontSize(13.5).FontWeight(pick(e.Hero, 700, 600)).TextColor(pal.ink).MaxLines(3).TruncateMiddle()
 					if e.Subtitle != "" {
 						ui.Text(c, e.Subtitle).FontSize(11.5).TextColor(pal.muted).MaxLines(2).TruncateMiddle()

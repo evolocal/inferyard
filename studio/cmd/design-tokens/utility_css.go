@@ -71,8 +71,8 @@ body {
 .iy-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
+  gap: var(--space-rel-atomic);
+  padding: var(--space-inset-micro-y) var(--space-inset-micro-x);
   border-radius: var(--radius-full);
   font-size: var(--type-shell-label);
   font-weight: 600;
@@ -167,7 +167,7 @@ body {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-  padding: 0 2px;
+  padding: 0 var(--space-rel-atomic) 0 0;
   gap: var(--btn-arrow-gap);
   color: var(--btn-link-fg);
   text-decoration: underline;

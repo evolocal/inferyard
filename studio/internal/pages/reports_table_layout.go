@@ -20,7 +20,7 @@ type reportTableLayout struct {
 
 func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.UnifiedReportSummary, sweepByRef map[string]string) reportTableLayout {
 	t, rem := tokens(c), c.Theme().Rem(1)
-	padX, colGap := t.Card.Padding, t.Density.Row
+	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
 	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
 	hdrW := func(key string) float32 { return tabularSampleWidth(c, tr(c, key), t.Type.ShellLabel, 600) }
 	bestPassSample := trf(c, "reports.list.best_inline", "value", "120 / 120")
@@ -42,7 +42,7 @@ func (s *viewState) computeReportTableLayout(c *ui.Context, reports []core.Unifi
 		if s.shell != nil && s.shell.LeftExpanded() {
 			availW -= reportTableSidebarW
 		}
-		availW -= 2*t.Density.Page + 2*padX
+		availW -= 2*t.Space.Inset.Page + 2*padX
 	}
 	fixedW := engineW + passW + throughputW + memoryW + actionsW + 5*colGap
 	return reportTableLayout{
@@ -127,7 +127,7 @@ func renderReportMetaSourcePart(c *ui.Context, spec reportTableRowSpec) {
 	if !spec.sourceOnline {
 		tipParts = append(tipParts, tr(c, "nodes.reports.offline"))
 	}
-	nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(4)
+	nodeCluster := ui.Row(c).MinWidth(0).Shrink(1).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
 	nodeCluster.Children(func() {
 		dot := ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Shrink(0)
 		if spec.sourceOnline {
@@ -151,11 +151,11 @@ func renderReportRowMetaLine(c *ui.Context, spec reportTableRowSpec) {
 	if !spec.showSource && !showExclusive && meta.bundleLabel == "" && meta.runCountText == "" && meta.shortTS == "" {
 		return
 	}
-	hWrapCenter(c, 3, func() {
+	hWrapCenter(c, t.Space.Rel.Atomic, func() {
 		hasPrev := false
 		emitPart := func(fn func()) {
 			if hasPrev {
-				hCenter(c, 3, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					tertiaryCaption(c, "·").Shrink(0).SingleLine()
 					fn()
 				}).MinWidth(0)
