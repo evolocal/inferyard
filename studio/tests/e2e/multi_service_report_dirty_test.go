@@ -63,10 +63,10 @@ func waitTaskTerminal(t *testing.T, svc *core.Service, taskID string, timeout ti
 	return found
 }
 
-func startStandaloneOrFail(t *testing.T, svc *core.Service, model, engine string) core.EngineState {
+func startStandaloneOrFail(t *testing.T, svc *core.Service, model, engine string, port int) core.EngineState {
 	t.Helper()
 	st, apiErr := svc.StartStandalone(context.Background(), core.StandaloneStartRequest{
-		Model: model, Engine: engine, ContextSize: 4096,
+		Model: model, Engine: engine, ContextSize: 4096, Port: port,
 	})
 	if apiErr != nil {
 		t.Fatalf("StartStandalone(%s): %+v", model, apiErr)
@@ -75,7 +75,9 @@ func startStandaloneOrFail(t *testing.T, svc *core.Service, model, engine string
 }
 
 func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
-	allowParallel(t)
+	// Exercises default auto-port allocation (Port: 0, starting at DefaultBenchmarkPort)
+	// and asserts the released endpoint returns connection refused after stop, so keep it
+	// serial to prevent parallel E2E tests from reclaiming the released port mid-assertion.
 	env, svc1, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Multi-A.gguf", "Multi-B.gguf"})
 	updateSettings(t, svc1, map[string]any{"keep_services_on_quit": true})
 
@@ -90,8 +92,8 @@ func TestStandaloneMultiServiceAndAdoption(t *testing.T) {
 		}
 	})
 
-	stA := startStandaloneOrFail(t, svc1, models[0], engineName)
-	stB := startStandaloneOrFail(t, svc1, models[1], engineName)
+	stA := startStandaloneOrFail(t, svc1, models[0], engineName, 0)
+	stB := startStandaloneOrFail(t, svc1, models[1], engineName, 0)
 	trackedPIDs = []int64{stA.Pid, stB.Pid}
 	runA := waitManagedServiceState(t, svc1, stA.ServiceID, "running", 30*time.Second)
 	runB := waitManagedServiceState(t, svc1, stB.ServiceID, "running", 30*time.Second)
@@ -165,7 +167,7 @@ func TestReportCreateAndCompareRealCLI(t *testing.T) {
 	allowParallel(t)
 	_, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Report-Model.gguf"})
 
-	st := startStandaloneOrFail(t, svc, models[0], engineName)
+	st := startStandaloneOrFail(t, svc, models[0], engineName, freePortInt(t))
 	defer func() { _, _ = svc.StopManagedService(st.ServiceID) }()
 	live := waitManagedServiceState(t, svc, st.ServiceID, "running", 30*time.Second)
 
@@ -207,9 +209,14 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	allowParallel(t)
 	env, svc, engineName, models := setupLocalNodeFakeWorkspace(t, []string{"Dirty-A.gguf", "Dirty-B.gguf"})
 
-	stA := startStandaloneOrFail(t, svc, models[0], engineName)
+	portA := freePortInt(t)
+	portB := freePortInt(t)
+	for portB == portA {
+		portB = freePortInt(t)
+	}
+	stA := startStandaloneOrFail(t, svc, models[0], engineName, portA)
 	defer func() { _, _ = svc.StopManagedService(stA.ServiceID) }()
-	stB := startStandaloneOrFail(t, svc, models[1], engineName)
+	stB := startStandaloneOrFail(t, svc, models[1], engineName, portB)
 	defer func() { _, _ = svc.StopManagedService(stB.ServiceID) }()
 	liveA := waitManagedServiceState(t, svc, stA.ServiceID, "running", 30*time.Second)
 	liveB := waitManagedServiceState(t, svc, stB.ServiceID, "running", 30*time.Second)
