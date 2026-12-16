@@ -70,25 +70,50 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 			}
 		}
 		pyCheck := `
-import importlib.util, inspect, sys
+import importlib.util, sys
 spec = importlib.util.spec_from_file_location("mb", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-t = mod.validate_tuning(kv_bits=4, kv_group_size=64, quantized_kv_start=0, prefill_step_size=1024, max_kv_size=4096)
+t = mod.validate_tuning(kv_bits=4, kv_group_size=64, quantized_kv_start=0, prefill_step_size=1024)
 assert t["kv_bits"] == 4 and t["prefill_step_size"] == 1024
-try:
-    mod.validate_tuning(kv_bits=3)
-    raise AssertionError("expected invalid_kv_bits")
-except ValueError as e:
-    assert str(e) == "invalid_kv_bits"
+t2 = mod.validate_tuning(prefill_step_size=2048, max_kv_size=4096)
+assert t2["max_kv_size"] == 4096
+for bad_kw, want in (
+    ({"kv_bits": 3}, "invalid_kv_bits"),
+    ({"kv_group_size": 64}, "kv_bits_required_for_kv_quantization_params"),
+    ({"quantized_kv_start": 0}, "kv_bits_required_for_kv_quantization_params"),
+    ({"kv_bits": 4, "max_kv_size": 4096}, "kv_bits_incompatible_with_max_kv_size"),
+):
+    try:
+        mod.validate_tuning(**bad_kw)
+        raise AssertionError(f"expected {want}")
+    except ValueError as e:
+        assert str(e) == want, f"got {e}, want {want}"
+
+class PlainModel: pass
+class CustomCacheModel:
+    def make_cache(self): return []
+
 def strict_gen(model, tokenizer, *, prompt, max_tokens, kv_bits=None): pass
-sig_params = inspect.signature(strict_gen).parameters
-assert mod._verify_generate_kwargs(sig_params, {"kv_bits": 4, "prefill_step_size": None}) == {"kv_bits": 4}
+active, verified = mod._resolve_tuning_support(strict_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": None})
+assert active == {"kv_bits": 4} and verified == {"kv_bits": 4}
 try:
-    mod._verify_generate_kwargs(sig_params, {"kv_bits": 4, "prefill_step_size": 1024})
+    mod._resolve_tuning_support(strict_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": 1024})
     raise AssertionError("expected unsupported_mlx_tuning_param")
 except ValueError as e:
     assert str(e) == "unsupported_mlx_tuning_param:prefill_step_size"
+
+def kwargs_gen(model, tokenizer, prompt, **kwargs): pass
+def explicit_step(prompt, model, *, kv_bits=None, max_kv_size=None, prefill_step_size=2048): pass
+active, verified = mod._resolve_tuning_support(kwargs_gen, PlainModel(), {"kv_bits": 4})
+assert active == {"kv_bits": 4} and verified == {}, f"kwargs-only must stay unverified: {verified}"
+active, verified = mod._resolve_tuning_support(kwargs_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == active
+try:
+    mod._resolve_tuning_support(kwargs_gen, CustomCacheModel(), {"max_kv_size": 4096}, generate_step_fn=explicit_step)
+    raise AssertionError("expected custom make_cache rejection for max_kv_size")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:max_kv_size"
 `
 		if outCheck, checkErr := exec.Command(py, "-B", "-c", pyCheck, mat.BackendPath).CombinedOutput(); checkErr != nil {
 			t.Fatalf("mlx_backend.py tuning validation check failed: %v\n%s", checkErr, outCheck)

@@ -29,6 +29,10 @@ func TestValidateFormalMLXExtraArgsRejectsInvalid(t *testing.T) {
 		{"--max-kv-size", "-5"},
 		{"--kv-bits"},
 		{"--kv-bits", "4", "--kv-bits", "8"},
+		{"--kv-group-size", "64"},
+		{"--quantized-kv-start", "0"},
+		{"--kv-bits", "4", "--max-kv-size", "4096"},
+		{"--kv-bits", "8", "--max-kv-size", "4096", "--quantized-kv-start", "0"},
 		{"--draft-model", "/tmp/draft"},
 		{"--unknown-flag", "1"},
 	}
@@ -56,5 +60,9 @@ func TestValidateFormalMLXStartupFlagsIgnoresStandardFlags(t *testing.T) {
 	bad := append(append([]string(nil), args...), "--kv-bits", "8")
 	if err := ValidateFormalMLXStartupFlags(bad); err == nil {
 		t.Fatalf("ValidateFormalMLXStartupFlags duplicate --kv-bits = nil, want error")
+	}
+	conflict := append(append([]string(nil), args...), "--max-kv-size", "4096")
+	if err := ValidateFormalMLXStartupFlags(conflict); err == nil {
+		t.Fatalf("ValidateFormalMLXStartupFlags --kv-bits + --max-kv-size = nil, want error")
 	}
 }

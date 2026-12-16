@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -244,7 +245,7 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 			exePath = exeFromReceipt(foundRec)
 		} else if venvRoot := engines.VenvRootFromExecutable(engPath); venvRoot != "" {
 			parentInst := filepath.Join(filepath.Dir(venvRoot), "installation.json")
-			if pInfo, pErr := os.Stat(parentInst); pErr == nil && pInfo.Mode().IsRegular() {
+			if parentInstallationMatchesVenv(parentInst, asString(params["engine_family"]), engPath) {
 				return parentInst, nil
 			}
 			exePath = filepath.Clean(engPath)
@@ -278,6 +279,46 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 		return "", errors.New(reason)
 	}
 	return instFile, nil
+}
+
+func parentInstallationMatchesVenv(instPath, family, engPath string) bool {
+	info, err := os.Stat(instPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	doc, err := evidence.ReadJSONObject(instPath)
+	if err != nil {
+		return false
+	}
+	gotFam := strings.TrimSpace(asString(doc["family"]))
+	if gotFam == "" {
+		return false
+	}
+	if wantFam := strings.TrimSpace(family); wantFam != "" && gotFam != wantFam {
+		return false
+	}
+	declaredExe := strings.TrimSpace(asString(doc["executable"]))
+	if declaredExe == "" {
+		return false
+	}
+	a := canonicalPreserveLeaf(declaredExe)
+	b := canonicalPreserveLeaf(engPath)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func canonicalPreserveLeaf(raw string) string {
+	cleaned := filepath.Clean(strings.TrimSpace(raw))
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
+	dir := filepath.Dir(cleaned)
+	if resolvedDir, err := filepath.EvalSymlinks(dir); err == nil {
+		return filepath.Clean(filepath.Join(resolvedDir, filepath.Base(cleaned)))
+	}
+	return cleaned
 }
 
 func exeFromReceipt(recFile string) string {

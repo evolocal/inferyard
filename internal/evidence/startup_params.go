@@ -32,7 +32,7 @@ var (
 	reLlamaKVBracketV = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
 	reLlamaOffload    = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
 	reLlamaDraftModel = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
-	reMLXFormalLine   = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+effective_tuning=(\{[^\r\n]*\})`)
+	reMLXFormalLine   = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+verified_tuning=(\{[^\r\n]*\})`)
 	reVLLMMaxLen      = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
 	reVLLMGPUUtil     = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
 	reVLLMKVDtype     = regexp.MustCompile(`(?i)\bkv_cache_dtype\s*[=:]\s*['"]?([A-Za-z0-9_.-]+)['"]?`)
@@ -286,9 +286,9 @@ func extractHTTPObservedParams(family string, capabilities map[string]any, out m
 		if ml, ok := asInt64(body["max_model_len"]); ok && ml > 0 {
 			out["context_size"] = observedStartupParam{value: strconv.FormatInt(ml, 10), source: "http_version"}
 		}
-		if et, ok := asMap(body["effective_tuning"]); ok {
+		if vt, ok := asMap(body["verified_tuning"]); ok {
 			for _, k := range []string{"kv_bits", "kv_group_size", "quantized_kv_start", "prefill_step_size", "max_kv_size"} {
-				if n, ok := asInt64(et[k]); ok {
+				if n, ok := asInt64(vt[k]); ok {
 					out[k] = observedStartupParam{value: strconv.FormatInt(n, 10), source: "http_version"}
 				}
 			}
@@ -457,12 +457,11 @@ func startupParamMatches(family, key, req string, obs observedStartupParam) bool
 			if reqInt == 0 {
 				return strings.HasPrefix(obs.value, "0/")
 			}
-			if obs.full {
-				return true
-			}
-			if offStr, _, ok := strings.Cut(obs.value, "/"); ok {
-				if offInt, err2 := strconv.Atoi(offStr); err2 == nil {
-					return offInt == reqInt
+			if offStr, totalStr, ok := strings.Cut(obs.value, "/"); ok {
+				offInt, err2 := strconv.Atoi(offStr)
+				totalInt, err3 := strconv.Atoi(totalStr)
+				if err2 == nil && err3 == nil {
+					return offInt == reqInt || (obs.full && reqInt >= totalInt)
 				}
 			}
 		}

@@ -92,50 +92,8 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 		return &PreflightError{Code: "local_engine_context_argument_mismatch"}
 	}
 	if family == "mlx-lm" {
-		if err := validateFormalMLXStartupArgs(args); err != nil {
+		if err := ValidateFormalMLXStartupFlags(args); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-func validateFormalMLXStartupArgs(args []string) error {
-	seen := make(map[string]bool, 5)
-	for i := 0; i < len(args); i++ {
-		flag, val, hasEq := strings.Cut(strings.TrimSpace(args[i]), "=")
-		switch flag {
-		case "--kv-bits", "--kv-group-size", "--quantized-kv-start", "--prefill-step-size", "--max-kv-size":
-		default:
-			continue
-		}
-		if seen[flag] {
-			return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-		}
-		seen[flag] = true
-		if !hasEq {
-			i++
-			if i >= len(args) {
-				return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-			}
-			val = strings.TrimSpace(args[i])
-		}
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-		}
-		switch flag {
-		case "--kv-bits":
-			if n != 4 && n != 8 {
-				return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-			}
-		case "--quantized-kv-start":
-			if n < 0 {
-				return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-			}
-		default:
-			if n < 1 {
-				return &PreflightError{Code: "mlx_lm_extra_args_unsupported"}
-			}
 		}
 	}
 	return nil

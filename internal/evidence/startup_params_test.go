@@ -57,6 +57,20 @@ func TestVerifyStartupParametersLlamaCppVerifiedAndMismatch(t *testing.T) {
 	if len(mismatches) != 1 || mismatches[0] != "kv_cache_type_k" {
 		t.Fatalf("mismatches = %#v, want [kv_cache_type_k]", badSum["mismatches"])
 	}
+
+	// Simulate partial GPU layers request (10) where engine offloaded all 41/41 layers.
+	nglCfg := map[string]any{
+		"engine": map[string]any{
+			"family":       "llama-cpp",
+			"startup_args": []any{"-m", "/models/qwen.gguf", "-ngl", "10", "-c", "16384"},
+		},
+		"conditions": map[string]any{"context_size": int64(16384)},
+	}
+	nglRes := VerifyStartupParameters(nglCfg, caps, goodLog)
+	nglParams, _ := asMap(nglRes["parameters"])
+	if gl, _ := asMap(nglParams["gpu_layers"]); gl["status"] != "mismatch" {
+		t.Fatalf("partial -ngl 10 vs 41/41 = %#v, want status=mismatch", gl)
+	}
 }
 
 func TestVerifyStartupParametersLlamaB13171RealLogAndDraft(t *testing.T) {
@@ -113,7 +127,7 @@ func TestVerifyStartupParametersMLXVersionAndLog(t *testing.T) {
 		"endpoints": map[string]any{
 			"/version": map[string]any{
 				"available": true,
-				"body":      `{"version":"0.32.2","max_model_len":32768,"effective_tuning":{"kv_bits":4,"kv_group_size":null,"quantized_kv_start":null,"prefill_step_size":1024,"max_kv_size":null}}`,
+				"body":      `{"version":"0.32.2","max_model_len":32768,"verified_tuning":{"kv_bits":4,"prefill_step_size":1024}}`,
 			},
 		},
 	}
@@ -129,6 +143,24 @@ func TestVerifyStartupParametersMLXVersionAndLog(t *testing.T) {
 	kvBits, _ := asMap(params["kv_bits"])
 	if kvBits["source"] != "http_version" || kvBits["status"] != "verified" {
 		t.Fatalf("kv_bits entry = %#v", kvBits)
+	}
+
+	// When backend cannot confirm tuning params (empty verified_tuning), keep them unverified.
+	unverifiedCaps := map[string]any{
+		"endpoints": map[string]any{
+			"/version": map[string]any{
+				"available": true,
+				"body":      `{"version":"0.32.2","max_model_len":32768,"verified_tuning":{}}`,
+			},
+		},
+	}
+	unvRes := VerifyStartupParameters(cfg, unverifiedCaps, "")
+	unvParams, _ := asMap(unvRes["parameters"])
+	if e, _ := asMap(unvParams["kv_bits"]); e["status"] != "unverified" || e["observed"] != nil {
+		t.Fatalf("unverified kv_bits = %#v, want status=unverified observed=nil", e)
+	}
+	if e, _ := asMap(unvParams["context_size"]); e["status"] != "verified" {
+		t.Fatalf("context_size = %#v, want status=verified", e)
 	}
 }
 

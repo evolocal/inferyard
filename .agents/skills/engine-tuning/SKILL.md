@@ -14,9 +14,9 @@ description: "Systematic inference parameter tuning for local LLM engines (macOS
 1. **先冻基线，再调参数**：基线必须记录引擎路径/版本、模型路径/量化、`context_sizes`、`reasoning_mode`、可用内存与默认 `args: []`。
 2. **单变量推进**：每轮只改一个维度（如只扫 KV 精度，或只扫 batch/chunk），不要一轮同时改 3–4 个参数导致无法归因。
 3. **双门验收（速度 + 质量）**：
-   - 速度先用 `zh-smoke`（24 题）快筛，留存候选必须过 `zh-core`（120 题）或目标题集（如 `zh-os-ops`）；
-   - 涉及 64K+ 长上下文或 KV 量化时，必须补跑 `zh-context-speed` 同时看 **prefill** 和 **decode**（KV 量化常省内存但拖慢 prefill）。
-4. **只认日志真实生效**：传了 `extra_args` 不等于引擎生效；每轮收尾抽查 trial 引擎日志，确认目标特性（FA、KV 精度、草稿模型等）真实启用且未被静默忽略。
+   - 速度与质量对比先在 `inferyard matrix` 中用 `zh-smoke`（24 题）快筛，留存候选过 `zh-core`（120 题）或目标题集（如 `zh-os-ops`），以 `matrix-summary.json` 的 `decode_tokens_per_second` / `output_tokens_per_second`、`passed/total` 与 `peak_rss_bytes` 判胜负；
+   - 涉及 64K+ 长上下文或 KV 量化需核验 **prefill + decode** 代价时，改走专用长上下文流程（`inferyard new-plan --profile context-speed.v1` + `inferyard batch run`，遵守该 profile 的正式引擎与生成配方约束），**不要**直接把 `suite: "zh-context-speed"` 塞进 `matrix_plan`（`ExecuteSingleRun` 会以 `context_speed_requires_new_plan_and_batch` 拒绝，且 `matrix-summary.json` 不含 prefill 指标）。
+4. **只认封存证据中的真实生效项**：传了 `extra_args` 不等于引擎生效；成功 trial 结束前会清理临时服务目录及原始 `engine.log`，但已在停服前完成脱敏并把结构化 `startup_parameters`（`startup-parameters.v1`）封存进 `observations.jsonl`。每轮收尾读取各 trial 封存的 `startup_parameters`（核对 `verified` / `observed` / `mismatch` / `unverified`），无法证明生效的参数如实保留 `unverified`，不得宣称已生效。
 5. **噪声带内不宣称胜出**：差异在系统抖动/热降频噪声内只写「未证明差异」；连续两轮无显著提升立即停止当前方向，换下一个瓶颈。
 6. **有损显式分轨**：KV 量化（如 `q8_0` / `q4_0`）与有损投机必须显式标注 `lossy`，不得与默认无损档混榜或默认覆盖推荐。
 
@@ -38,7 +38,7 @@ description: "Systematic inference parameter tuning for local LLM engines (macOS
 - 在本机通过 `lody_catalog(action: "machines")` 查询在线远端节点，定位目标 **64 GiB macOS 节点**（或其他算力节点）。
 - 若节点上引擎/模型路径未知，先派轻量探索会话在远端执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 获取真实路径与版本。
 - 按节点内存档位在计划里写死 `preflight`：64 GiB macOS 常规档 `min_available_ram_gib: 48.0`（超大模型档 `56.0`），独显节点配 `min_free_vram_gib`，并用 `forbid_processes` 排除冲突进程。
-- 若需对同一引擎两档做严格防漂移对比（例如 macOS 热降频敏感场景），复用 InferYard 的 6-block 交错对比（`engine-comparison`），不要拿跨天/不同温度下的两次单跑直接相减。
+- 若需做**跨引擎家族**（如 `llama-cpp` vs `mlx-lm`/`omlx` 或 `mlx-lm` vs `omlx`）的严格防漂移对比，复用 InferYard 的 6-block 交错对比（`engine-comparison`）；**同引擎家族**的参数变体不适用 `engine-comparison`（会因 `engine_family_did_not_change` 被拦截），应在同一次 `matrix` 会话内保留 `baseline` 锚点，并在热降频敏感场景追加反序或基线复测，不要拿跨天/不同温度下的两次单跑直接相减。
 
 ### 1. 本机构造并静态校验 `matrix_plan`（单变量变体）
 - 参考 `references/engine-knobs.md` 确认目标引擎真实支持的 flags，以及 InferYard 正式测评已默认注入的参数。
@@ -48,16 +48,16 @@ description: "Systematic inference parameter tuning for local LLM engines (macOS
 
 ### 2. 经 Lody 派发到远端节点执行
 - 遵循 `multi-node-benchmark/SKILL.md` 通过 `lody_session_create` 将冻结的 `matrix_plan` 派发给远端 64G 节点（角色 `worker-fast` + 目标 `agentRoleMachineId`），节点侧用 `lody_automation run` 托管执行 `inferyard matrix run --plan <plan.json> --out <out_dir>`。
-- 协调端不定时轮询，等待远端回传 `matrix-summary.json` 与 trial 引擎启动日志关键行。
+- 协调端不定时轮询，等待远端回传 `matrix-summary.json` 与各 trial 封存的 `startup_parameters` 观测摘要（失败 trial 可附带错误日志摘录）。
 - 退出码 `2` 表示预检或计划拦截（看 `blocked_reason`），修复远端环境后复用同一 `--out` 续跑；退出码 `3` 表示部分 trial 失败或被冒烟拦截，先排查远端日志再决定是否加测。
 
 ### 3. 协调端核验与决策（是否进入下一轮）
-读取远端回传的 `matrix-summary.json` 及各 trial 日志摘录，按序检查：
-1. **日志生效核验**：确认本轮变体参数在引擎启动日志中真实生效，无 unknown flag 或静默回退。
+读取远端回传的 `matrix-summary.json` 及各 trial 封存的 `startup_parameters`（位于各 trial 证据目录的 `observations.jsonl`），按序检查：
+1. **参数生效核验**：确认本轮变体参数在 `startup_parameters` 中无 `mismatch`、无静默回退；对处于 `unverified` 的项明确标注未实证，不按已生效归因。
 2. **安全与质量门**：`status == "done"`，检查 `passed/total` 与 `peak_rss_bytes`；质量掉点超过容差直接淘汰（或单独归入有损评估）。
 3. **速度与收益判断**：同 `speed_metric`（`decode_tokens_per_second` / `output_tokens_per_second`）比较相对 `baseline` 提升；缺测保持 `null`，不补 `0`。
 4. **晋级或止损**：
-   - 有清晰正收益且过质量门 → 更新新基线，在本机构造下一轮单变量计划并重新派发（或扩大到 `64K/128K` `zh-context-speed` 验证）；
+   - 有清晰正收益且过质量门 → 更新新基线，在本机构造下一轮单变量 `matrix_plan` 并重新派发；涉及 KV 量化需评估 64K/128K 长文 prefill 与 decode 时，另起专用 `context-speed.v1` 批次计划复核；
    - 连续两轮收益在噪声内或质量/内存不达标 → 停止该方向，输出最终推荐参数与边界条件。
 
 ### 4. 收尾与沉淀

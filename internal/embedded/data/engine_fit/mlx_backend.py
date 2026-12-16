@@ -72,6 +72,10 @@ def validate_tuning(
         raise ValueError("invalid_prefill_step_size")
     if max_kv_size is not None and (type(max_kv_size) is not int or max_kv_size < 1):
         raise ValueError("invalid_max_kv_size")
+    if kv_bits is None and (kv_group_size is not None or quantized_kv_start is not None):
+        raise ValueError("kv_bits_required_for_kv_quantization_params")
+    if kv_bits is not None and max_kv_size is not None:
+        raise ValueError("kv_bits_incompatible_with_max_kv_size")
     return {
         "kv_bits": kv_bits,
         "kv_group_size": kv_group_size,
@@ -81,18 +85,70 @@ def validate_tuning(
     }
 
 
-def _verify_generate_kwargs(
-    params: Mapping[str, inspect.Parameter], tuning: Mapping[str, int | None]
-) -> dict[str, int]:
+class _CacheModel(Protocol):
+    """Minimal structural contract for an MLX model inspected for custom cache hooks."""
+
+
+class _InspectableFn(Protocol):
+    """Minimal structural contract for a Python callable inspected via inspect.signature."""
+
+    __name__: str
+
+
+def _explicit_param_names(fn: _InspectableFn) -> tuple[set[str], bool]:
+    params = inspect.signature(fn).parameters
+    names = {
+        name
+        for name, param in params.items()
+        if param.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+    }
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    return names, accepts_var_kw
+
+
+def _model_ignores_max_kv_size(model: _CacheModel) -> bool:
+    for target in (model, getattr(model, "language_model", None)):
+        make_cache = getattr(target, "make_cache", None)
+        if not callable(make_cache):
+            continue
+        names, accepts_var_kw = _explicit_param_names(make_cache)
+        if "max_kv_size" not in names and not accepts_var_kw:
+            return True
+    return False
+
+
+def _resolve_tuning_support(
+    generate_fn: _InspectableFn,
+    model: _CacheModel,
+    tuning: Mapping[str, int | None],
+    *,
+    generate_step_fn: _InspectableFn | None = None,
+) -> tuple[dict[str, int], dict[str, int]]:
     active: dict[str, int] = {k: v for k, v in tuning.items() if v is not None}
     if not active:
-        return active
-    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if not accepts_var_kw:
+        return {}, {}
+    if "max_kv_size" in active and _model_ignores_max_kv_size(model):
+        raise ValueError("unsupported_mlx_tuning_param:max_kv_size")
+    gen_names, gen_var_kw = _explicit_param_names(generate_fn)
+    if not gen_var_kw:
         for key in active:
-            if key not in params:
+            if key not in gen_names:
                 raise ValueError(f"unsupported_mlx_tuning_param:{key}")
-    return active
+        return active, dict(active)
+    step_fn = generate_step_fn
+    if step_fn is None:
+        mod = inspect.getmodule(inspect.unwrap(generate_fn))
+        step_fn = getattr(mod, "generate_step", None) if mod is not None else None
+    explicit = set(gen_names)
+    if callable(step_fn):
+        step_names, step_var_kw = _explicit_param_names(step_fn)
+        explicit |= step_names
+        if not step_var_kw:
+            for key in active:
+                if key not in explicit:
+                    raise ValueError(f"unsupported_mlx_tuning_param:{key}")
+    verified = {k: v for k, v in active.items() if k in explicit}
+    return active, verified
 
 
 class _Chunk(Protocol):
@@ -303,7 +359,7 @@ class MLXBackend:
         if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
             raise ValueError("invalid_max_model_len")
         self.max_model_len = max_model_len
-        self.effective_tuning: dict[str, int | None] = validate_tuning(
+        self.configured_tuning: dict[str, int | None] = validate_tuning(
             kv_bits=kv_bits,
             kv_group_size=kv_group_size,
             quantized_kv_start=quantized_kv_start,
@@ -343,8 +399,8 @@ class MLXBackend:
                     if prefer_vlm or not self._try_load_vlm(root, local_only, trust_local):
                         raise
         self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
-        self._generate_tuning: dict[str, int] = _verify_generate_kwargs(
-            inspect.signature(self.generate).parameters, self.effective_tuning
+        self._generate_tuning, self.verified_tuning = _resolve_tuning_support(
+            self.generate, self.model, self.configured_tuning
         )
         self.synchronize()
 

@@ -300,9 +300,9 @@ class Handler(legacy.Handler):
             "generation_queue_source_sha256": self.server.queue_source_hash,
             "synthetic": b.synthetic, "max_model_len": b.max_model_len,
         }
-        et = getattr(b, "effective_tuning", None)
-        if isinstance(et, Mapping):
-            payload["effective_tuning"] = dict(et)
+        vt = getattr(b, "verified_tuning", None)
+        if isinstance(vt, Mapping):
+            payload["verified_tuning"] = dict(vt)
         return self._reply(200, payload)
 
     def _body(self) -> tuple[str, int, bool, bool | None]:
@@ -469,7 +469,7 @@ def main() -> int:
         )
         print(
             f"[inferyard-mlx-formal] max_model_len={backend.max_model_len} "
-            f"effective_tuning={json.dumps(backend.effective_tuning, sort_keys=True)}",
+            f"verified_tuning={json.dumps(backend.verified_tuning, sort_keys=True)}",
             file=sys.stderr,
             flush=True,
         )
