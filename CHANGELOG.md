@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.0.60
+
+- ci(nightly): harden runner fallback, packaging smoke, and macOS coverage (#592)
+- perf(studio): accelerate benchmarks and reports page loading by 4x-25x (#591)
+- chore(pluvy,ci): calibrate architecture boundaries, expand Python/Go gates, and wire test.deletion (#590)
+- fix(config,platforms): support metadata-only primary split GGUF shards (#589)
+- feat(evidence): compress sealed logs, auto-clean intermediates, and add CLI clean (#588)
+- feat(studio): embed community leaderboard, Pelican gallery, and My Space in-app (#587)
+- feat(studio): expose zh-os-ops in workspace sync and benchmark picker (#586)
+
 ## 0.0.59
 
 - fix(studio): show progress bar and live stages during venv engine upgrades (#583)
