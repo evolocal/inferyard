@@ -29,6 +29,7 @@ type serviceCaches struct {
 	exclusivity        *cachedExclusivityEntry
 	progress           *cachedProgressEntry
 	registry           *cachedRegistryEntry
+	enginesSnap        *cachedEnginesSnapshot
 }
 
 func (c *serviceCaches) clearAll() {
@@ -37,7 +38,7 @@ func (c *serviceCaches) clearAll() {
 	c.reports, c.remoteMetas, c.runInputs, c.speedResults = nil, nil, nil, nil
 	c.candidates, c.runs, c.batchMeta, c.sweeps = nil, nil, nil, nil
 	c.speedTasks, c.speedPlans, c.speedFrozenConfigs = nil, nil, nil
-	c.exclusivity, c.progress, c.registry = nil, nil, nil
+	c.exclusivity, c.progress, c.registry, c.enginesSnap = nil, nil, nil, nil
 }
 
 func (s *Service) evictProgressCache() {

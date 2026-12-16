@@ -98,25 +98,10 @@ func readLlamaPrepareSourceVersion(entry registryEntry) string {
 
 func readVenvPackageVersion(entry registryEntry, familyID string) string {
 	venvRoot := venvRootFromEntry(entry)
-	pkgNames := venvDistributionNames(familyID)
-	if venvRoot == "" || len(pkgNames) == 0 {
+	if venvRoot == "" || len(venvDistributionNames(familyID)) == 0 {
 		return ""
 	}
-	for _, siteDir := range venvSitePackagesDirs(venvRoot) {
-		entries, err := os.ReadDir(siteDir)
-		if err != nil {
-			continue
-		}
-		for _, de := range entries {
-			if !de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".dist-info") || !distInfoMatches(de.Name(), pkgNames) {
-				continue
-			}
-			if ver := parseDistInfoMetadataVersion(filepath.Join(siteDir, de.Name(), "METADATA")); ver != "" {
-				return ver
-			}
-		}
-	}
-	return ""
+	return cachedVenvPackageVersion(venvRoot, familyID)
 }
 
 func venvDistributionNames(familyID string) []string {
@@ -137,16 +122,6 @@ func venvPackageInstallName(familyID string) string {
 		return familyID
 	}
 	return ""
-}
-
-func distInfoMatches(dirName string, names []string) bool {
-	lower := strings.ToLower(dirName)
-	for _, name := range names {
-		if strings.HasPrefix(lower, strings.ToLower(name)+"-") {
-			return true
-		}
-	}
-	return false
 }
 
 func parseDistInfoMetadataVersion(path string) string {
@@ -190,27 +165,6 @@ func venvRootFromExecutablePath(enginePath string) string {
 	return ""
 }
 
-func scanVLLMSiteDir(siteDir string) (hasMetal, hasVLLM bool) {
-	entries, err := os.ReadDir(siteDir)
-	if err != nil {
-		return false, false
-	}
-	for _, de := range entries {
-		if !de.IsDir() {
-			continue
-		}
-		lower := strings.ToLower(de.Name())
-		isDistInfo := strings.HasSuffix(lower, ".dist-info")
-		if lower == "vllm_metal" || (isDistInfo && distInfoMatches(lower, []string{"vllm_metal", "vllm-metal"})) {
-			return true, true
-		}
-		if lower == "vllm" || (isDistInfo && distInfoMatches(lower, []string{"vllm"})) {
-			hasVLLM = true
-		}
-	}
-	return false, hasVLLM
-}
-
 func detectVLLMVenvBackendForPlatform(enginePath, platform string) string {
 	if platform != "darwin/arm64" {
 		return ""
@@ -219,13 +173,9 @@ func detectVLLMVenvBackendForPlatform(enginePath, platform string) string {
 	if venvRoot == "" {
 		return ""
 	}
-	hasVLLM := false
-	for _, siteDir := range venvSitePackagesDirs(venvRoot) {
-		metal, vllm := scanVLLMSiteDir(siteDir)
-		if metal {
-			return "metal"
-		}
-		hasVLLM = hasVLLM || vllm
+	metal, hasVLLM := cachedVenvVLLMFlags(venvRoot)
+	if metal {
+		return "metal"
 	}
 	if hasVLLM {
 		return "cpu"
@@ -266,6 +216,10 @@ func venvPythonPath(entry registryEntry) string {
 }
 
 func venvSitePackagesDirs(venvRoot string) []string {
+	return venvSitePackagesDirsCached(venvRoot)
+}
+
+func venvSitePackagesDirsUncached(venvRoot string) []string {
 	var dirs []string
 	addIfDir := func(p string) {
 		if info, err := os.Stat(p); err == nil && info.IsDir() {
@@ -434,7 +388,7 @@ func readLocalMLXVLMVersion(entry registryEntry) string {
 		engines.VenvRootFromExecutable(entry.installation),
 	)
 	if venvRoot != "" {
-		if v := engines.VenvPackageVersion(venvRoot, "mlx-vlm"); v != "" {
+		if v := cachedVenvPackageVersion(venvRoot, "mlx-vlm"); v != "" {
 			return v
 		}
 	}
@@ -446,7 +400,7 @@ func localMLXEntryMissingTiktoken(entry registryEntry) bool {
 		venvRootFromEntry(entry),
 		engines.VenvRootFromExecutable(entry.installation),
 	)
-	return venvRoot != "" && !engines.HasVenvPackage(venvRoot, "tiktoken")
+	return venvRoot != "" && !cachedVenvHasTiktoken(venvRoot)
 }
 
 // DetectLocalEngineMLXVLMVersion returns the installed mlx-vlm version for a
@@ -463,7 +417,7 @@ func DetectLocalEngineMLXVLMVersion(entry EngineAsset) string {
 	if venvRoot == "" {
 		return ""
 	}
-	return engines.VenvPackageVersion(venvRoot, "mlx-vlm")
+	return cachedVenvPackageVersion(venvRoot, "mlx-vlm")
 }
 
 // EngineMLXVLMVersion returns the recorded mlx-vlm version on entry without

@@ -22,8 +22,9 @@ func skipEngineBinaryScanDir(name string) bool {
 	return strings.HasPrefix(name, ".") || slices.Contains([]string{"venv", "site-packages", "__pycache__", "node_modules", "cmakefiles", "docs"}, strings.ToLower(name))
 }
 
-func scanEngineBinaries(roots ...string) []registryEntry {
+func scanEngineBinariesWithDirs(roots ...string) ([]registryEntry, []string) {
 	entries, seen := []registryEntry{}, map[string]bool{}
+	var visitedDirs []string
 	for _, root := range roots {
 		if root == "" {
 			continue
@@ -36,20 +37,29 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 			if err != nil {
 				return nil
 			}
-			if rel != "." && d.IsDir() && skipEngineBinaryScanDir(d.Name()) {
-				return filepath.SkipDir
-			}
-			if strings.Count(rel, string(filepath.Separator)) > 4 {
-				if d.IsDir() {
+			if d.IsDir() {
+				if rel != "." && skipEngineBinaryScanDir(d.Name()) {
+					return filepath.SkipDir
+				}
+				visitedDirs = append(visitedDirs, path)
+				if strings.Count(rel, string(filepath.Separator)) > 4 {
 					return filepath.SkipDir
 				}
 				return nil
 			}
-			if d.IsDir() || !isLlamaServerBinary(d.Name()) {
+			if strings.Count(rel, string(filepath.Separator)) > 4 {
+				return nil
+			}
+			if !isLlamaServerBinary(d.Name()) {
 				return nil
 			}
 			info, err := d.Info()
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				// Track non-executable binary candidates so chmod +x invalidates engine caches.
+				visitedDirs = append(visitedDirs, path)
 				return nil
 			}
 			identity, err := canonical(path)
@@ -65,7 +75,7 @@ func scanEngineBinaries(roots ...string) []registryEntry {
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].modified.After(entries[j].modified) })
-	return entries
+	return entries, visitedDirs
 }
 
 func engineReadableName(enginePath, folder, sourceURL string) string {

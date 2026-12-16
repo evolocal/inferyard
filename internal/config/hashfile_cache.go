@@ -8,7 +8,7 @@ import (
 	"inferyard/internal/evidence"
 )
 
-const fileHashCacheLimit = 64
+const fileHashCacheLimit = 256
 
 type fileHashCacheKey struct {
 	resolved string

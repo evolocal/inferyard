@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,17 +86,24 @@ func installationKey(path string) string {
 }
 
 func installationEntries(paths []string) []registryEntry {
-	entries := []registryEntry{}
-	var seen []string
+	entries := make([]registryEntry, 0, len(paths))
+	seen := make(map[string]struct{}, len(paths))
 	for _, raw := range paths {
 		if !filepath.IsAbs(raw) || strings.ContainsRune(raw, 0) {
 			continue
 		}
 		path, err := canonical(raw)
-		if err != nil || containsSameDirEntry(seen, path) {
+		if err != nil {
 			continue
 		}
-		seen = append(seen, path)
+		key := path
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+			key = strings.ToLower(path)
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
 		family, displayName := "local", ""
 		if display, ok := readInstallationDecl(path); ok && slices.Contains(validLocalEngineFamilies, display.Family) {
 			family = display.Family
@@ -256,7 +264,9 @@ func (s *Service) InvalidateEngineChecks() {
 	s.checkMu.Lock()
 	s.checkGeneration++
 	s.checks, s.checkInflight, s.checkSupported = map[string]engineCheckEntry{}, map[string]bool{}, true
+	s.checkMutSeq.Add(1)
 	s.checkMu.Unlock()
+	s.evictRegistryCache()
 	s.VerifyEngines()
 }
 

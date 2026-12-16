@@ -25,15 +25,7 @@ type polystrataCfgContext struct {
 }
 
 func readInstallationDecl(path string) (installationDecl, bool) {
-	raw, err := installationBytes(path)
-	if err != nil {
-		return installationDecl{}, false
-	}
-	var decl installationDecl
-	if json.Unmarshal(raw, &decl) != nil {
-		return installationDecl{}, false
-	}
-	return decl, true
+	return readInstallationDeclCached(path)
 }
 
 func (d installationDecl) referencedPaths() []string {
@@ -294,6 +286,9 @@ func survivingPolystrataConfigDependsOnInstallDir(cfgPath, declWorkDir, declData
 		return true
 	}
 	postBases := polystrataPostInstallBases(cwd, declWorkDir, cfgDir, declDataDir, installDir)
+	if slices.Equal(origBases, postBases) {
+		return false
+	}
 	if origValidFiles, origValidDirs, origOK := validatePolystrataAssets(refs, cfgDir, origBases); origOK {
 		postFiles, postDirs, postOK := validatePolystrataAssets(refs, cfgDir, postBases)
 		if !postOK || !sameAssetFileSets(origValidFiles, postFiles) || !samePathSets(origValidDirs, postDirs) {

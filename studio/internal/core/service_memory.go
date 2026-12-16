@@ -337,7 +337,32 @@ func ServiceMemoryUsage(state EngineState) (gb float64, measured bool, known boo
 	return 0, false, false
 }
 
+func (s *Service) hasActiveOrPreparingServicesLocked() bool {
+	if s.engine != nil && (s.engine.state.State == "starting" || s.engine.state.State == "running") {
+		return true
+	}
+	for _, e := range s.services {
+		if e != nil && (e.state.State == "starting" || e.state.State == "running") {
+			return true
+		}
+	}
+	return len(s.preparingServices) > 0
+}
+
 func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
+	s.mu.Lock()
+	if !s.hasActiveOrPreparingServicesLocked() {
+		hw := parseHardwareMemoryBudget(s.device.Snapshot, false)
+		s.mu.Unlock()
+		if !hw.Known {
+			return ServiceMemoryBudget{Enough: true}
+		}
+		availGB := effectiveAvailableMemoryGB(hw, 0, 0)
+		remaining := roundMemoryGB(max(0, availGB))
+		return ServiceMemoryBudget{TotalGB: hw.TotalGB, AvailableGB: availGB, RemainingGB: remaining, Enough: remaining > 0, Known: true}
+	}
+	s.mu.Unlock()
+
 	reg := s.registry()
 	s.mu.Lock()
 	hw := parseHardwareMemoryBudget(s.device.Snapshot, false)

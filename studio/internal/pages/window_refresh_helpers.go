@@ -53,8 +53,6 @@ func (s *viewState) collectRefreshSettingsAndStatus(b *refreshBatch) {
 		s.bgRefresh = bgRefreshCache{rootsKey: rootsKey, cleanSeq: cleanSeq, initialized: true}
 	}
 	b.updateState, b.envState = s.service.UpdateStatus(), s.service.EnvironmentStatus()
-	engineUpdateStatus := s.service.EngineUpdateStatus()
-	b.engineUpdates, b.engineUpdateStatus = engineUpdateStatus.Updates, engineUpdateStatus
 	b.ready = s.service.Readiness()
 }
 

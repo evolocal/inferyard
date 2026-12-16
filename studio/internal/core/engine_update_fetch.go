@@ -61,6 +61,7 @@ func (m *engineUpdateManager) loadCacheOnce() {
 		}
 		if existing, ok := m.remote[k]; !ok || entry.FetchedAt.After(existing.FetchedAt) {
 			m.remote[k] = entry
+			m.remoteVersion.Add(1)
 		}
 	}
 }

@@ -68,12 +68,15 @@ func (s *viewState) openGeneralSettings() {
 func (s *viewState) selectPageNow(id string) {
 	resolved := s.resolvePageRedirect(id)
 	s.navigateToNow(resolved, pick(resolved == "benchmarks", s.detailID, ""))
-	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil {
+	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil || s.remoteView() {
 		return
 	}
-	if !s.shouldVerifyEngines(false, true, time.Now()) {
+	now := time.Now()
+	needEager := hasUnverifiedLocalEngine(s.registry, s.checks)
+	if !needEager && !s.shouldVerifyEngines(false, true, now) {
 		return
 	}
+	s.lastEngineVerification = now
 	svc, ctx := s.service, s.nodeContext()
 	go func() {
 		svc.VerifyEngines()

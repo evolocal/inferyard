@@ -161,27 +161,12 @@ func downloadedEngineEntry(task DownloadTask, root string) (registryEntry, strin
 	}, path, true
 }
 
-func (s *Service) mergeCompletedDownloadTasks(tasks []DownloadTask, u UserSettings, models, engines map[string]int, data *registryData) {
-	engRoot := filepath.Join(str(workspaceRoot(u)), "engines")
-	if s.paths != nil {
-		engRoot = s.paths.Engines
-	}
+func (s *Service) mergeCompletedModelDownloads(tasks []DownloadTask, u UserSettings, models map[string]int, data *registryData) {
 	for _, task := range tasks {
-		if task.State != "done" {
+		if task.State != "done" || task.Kind != "model" {
 			continue
 		}
-		if task.Kind == "engine" {
-			if entry, path, ok := downloadedEngineEntry(task, engRoot); ok {
-				if i, found := engines[path]; found {
-					data.engines[i] = entry
-				} else {
-					engines[path] = len(data.engines)
-					data.engines = append(data.engines, entry)
-				}
-			}
-		} else if task.Kind == "model" {
-			appendDownloadedModelEntries(task.OutDir, s.modelsRoot(u), models, &data.models)
-		}
+		appendDownloadedModelEntries(task.OutDir, s.modelsRoot(u), models, &data.models)
 	}
 }
 

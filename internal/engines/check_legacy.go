@@ -214,7 +214,7 @@ func collectLibraries(ctx context.Context, enginePath string, patterns []string)
 	if err != nil {
 		return nil, err
 	}
-	engineID, err := config.HashFile(ctx, resolvedEngine, "")
+	engineID, err := config.HashFileCached(ctx, resolvedEngine, "")
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +259,7 @@ func collectLibraries(ctx context.Context, enginePath string, patterns []string)
 			return nil, &preparationError{reason: "invalid_library_manifest", code: 2}
 		}
 		names[folded] = true
-		id, err := config.HashFile(ctx, full, "")
+		id, err := config.HashFileCached(ctx, full, "")
 		if err != nil {
 			return nil, err
 		}

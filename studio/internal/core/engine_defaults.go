@@ -317,15 +317,28 @@ func ApplyDefaultEngineFlags(engines []EngineAsset, pinned map[string]string, st
 			}
 		}
 		best := idxs[0]
-		bestState := stateByPath[cleanOrCanonical(engines[best].Path)]
+		bestState := ""
+		if len(stateByPath) > 0 {
+			bestState = lookupEngineStateByPath(stateByPath, engines[best].Path)
+		}
 		for _, idx := range idxs[1:] {
-			candState := stateByPath[cleanOrCanonical(engines[idx].Path)]
+			candState := ""
+			if len(stateByPath) > 0 {
+				candState = lookupEngineStateByPath(stateByPath, engines[idx].Path)
+			}
 			if CompareEnginePreference(engines[idx], engines[best], candState, bestState) < 0 {
 				best, bestState = idx, candState
 			}
 		}
 		engines[best].IsDefault = true
 	}
+}
+
+func lookupEngineStateByPath(stateByPath map[string]string, rawPath string) string {
+	if st, ok := stateByPath[rawPath]; ok {
+		return st
+	}
+	return stateByPath[cleanOrCanonical(rawPath)]
 }
 
 // SetDefaultEngine persists the chosen engine as the default version for its track.

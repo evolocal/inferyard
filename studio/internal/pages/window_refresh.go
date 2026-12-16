@@ -66,13 +66,42 @@ func (s *viewState) bootstrap() {
 	settingsEpoch, envState := s.settingsSequence(), s.service.EnvironmentStatus()
 	ready, settings := s.service.Readiness(), s.service.Settings()
 	tasks, downloads := s.service.RunTasks(), s.service.Downloads()
-	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
-	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
-	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
+	updateState := s.service.UpdateStatus()
 	selNode, selGen := s.selectionForRead()
-	nodeSnap := s.captureNodeStateSnapshotFor(false, selNode, selGen)
-	rtSync := s.captureRuntimeReadLocked(selNode, selGen)
-	chatSnap := s.service.ChatSnapshot()
+
+	var (
+		sweeps             []core.SweepRecord
+		sweepsSkipped      int
+		sweepsErr          *core.ApiError
+		registry           core.Registry
+		engineUpdateStatus core.EngineUpdatesStatus
+		checks             core.EngineCheckOverview
+		svcSnap            serviceStateSnapshot
+		nodeSnap           nodeStateSnapshot
+		rtSync             runtimeReadCommit
+		chatSnap           core.ChatSnapshot
+		wg                 sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		// Populate Registry first so EngineUpdateStatus immediately reuses the cached registry snapshot.
+		registry = s.service.Registry()
+		engineUpdateStatus = s.service.EngineUpdateStatus()
+		checks = s.service.EngineChecks()
+	}()
+	go func() {
+		defer wg.Done()
+		sweeps, sweepsSkipped, sweepsErr = s.service.ListSweepsStatus()
+	}()
+	go func() {
+		defer wg.Done()
+		svcSnap = s.captureServiceStateSnapshot()
+		nodeSnap = s.captureNodeStateSnapshotFor(false, selNode, selGen)
+		rtSync = s.captureRuntimeReadLocked(selNode, selGen)
+		chatSnap = s.service.ChatSnapshot()
+	}()
+	wg.Wait()
 	device := s.service.Device()
 	syncLocalDeviceIntoNodeSnap(&nodeSnap, device)
 	if s.ctx.Err() != nil {
@@ -167,7 +196,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	// Stage 2 (parallel): strictly disjoint fields of batch, zero writes to s.bgRefresh.
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		s.collectRefreshSweepsAndDetails(&batch)
@@ -175,6 +204,16 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	go func() {
 		defer wg.Done()
 		s.collectRefreshProgressAndRuntimeStage(&batch, needProgress, cachedProgress)
+	}()
+	go func() {
+		defer wg.Done()
+		// Pre-warm Registry in parallel with History/AllReports when refreshRegistry is requested,
+		// so Stage 3 RegistryAndEvidence hits the warm cache and EngineUpdateStatus reuses it.
+		if mask&refreshRegistry != 0 {
+			_ = s.service.Registry()
+		}
+		engineUpdateStatus := s.service.EngineUpdateStatus()
+		batch.engineUpdates, batch.engineUpdateStatus = engineUpdateStatus.Updates, engineUpdateStatus
 	}()
 	if mask&refreshHistory != 0 {
 		wg.Add(2)

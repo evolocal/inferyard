@@ -244,8 +244,8 @@ func (s *Service) VerifyEngines() {
 	if s.Closing() {
 		return
 	}
-	data := s.registry()
-	targets := collectEngineCheckTargets(data.engines, currentCheckEngine())
+	engines := s.registryEngines()
+	targets := collectEngineCheckTargets(engines, currentCheckEngine())
 	s.checkMu.Lock()
 	if s.checkCLI != engineCheckCLIKey {
 		s.resetEngineCheckCacheLocked(engineCheckCLIKey)
@@ -337,6 +337,7 @@ func (s *Service) runEngineCheck(t engineCheckTarget) {
 		entry.failedAt = time.Now()
 	}
 	s.checks[t.path] = entry
+	s.checkMutSeq.Add(1)
 	s.checkMu.Unlock()
 	s.Bus.Publish("engine.check", map[string]any{"engine": t.name, "eligibility": eligibility})
 }
@@ -367,6 +368,7 @@ func eligibleFromCheckResult(result inferyard.EngineCheck, installation bool) En
 func (s *Service) resetEngineCheckCacheLocked(cliKey string) {
 	s.checkCLI, s.checks, s.checkInflight, s.checkSupported = cliKey, map[string]engineCheckEntry{}, map[string]bool{}, true
 	s.checkGeneration++
+	s.checkMutSeq.Add(1)
 }
 
 func (s *Service) captureCheckGeneration() (string, uint64) {
@@ -401,6 +403,7 @@ func (s *Service) cacheInstallationCheck(cliKey string, generation uint64, path,
 		s.checks = map[string]engineCheckEntry{}
 	}
 	s.checks[path] = engineCheckEntry{key: key, verified: true, result: eligibility}
+	s.checkMutSeq.Add(1)
 }
 
 func (s *Service) resetEngineChecks() {

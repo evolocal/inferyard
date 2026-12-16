@@ -148,9 +148,9 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 		return nil, err
 	}
 	family := installation["family"]
-	snapshot, _, err := config.FreezeInstallation(ctx, installation)
+	snapshot, _, err := config.FreezeValidatedInstallation(ctx, installation)
 	if err == nil {
-		_, err = config.VerifyInstallation(ctx, snapshot)
+		err = config.VerifyFrozenInstallationSchema(ctx, snapshot)
 	}
 	if err != nil {
 		if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) {

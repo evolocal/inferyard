@@ -325,6 +325,28 @@ func FreezeInstallation(ctx context.Context, value map[string]any) (map[string]a
 	if err != nil {
 		return nil, nil, err
 	}
+	return freezeValidatedInstallationDecl(ctx, decl)
+}
+
+// FreezeValidatedInstallation freezes an installation declaration already validated
+// by ValidateInstallationDeclaration without running JSON Schema validation a second time.
+func FreezeValidatedInstallation(ctx context.Context, decl map[string]any) (map[string]any, []FileIdentity, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+	}
+	family := ""
+	if decl != nil {
+		family = stringVal(decl["family"])
+	}
+	if _, _, err := CheckFamilyPlatform(family); err != nil {
+		return nil, nil, err
+	}
+	return freezeValidatedInstallationDecl(ctx, decl)
+}
+
+func freezeValidatedInstallationDecl(ctx context.Context, decl map[string]any) (map[string]any, []FileIdentity, error) {
 	if isStrataFamily(stringVal(decl["family"])) {
 		if _, err := ValidatePolystrataLayout(stringVal(decl["working_directory"]), stringVal(decl["executable"]), ""); err != nil {
 			return nil, nil, err
@@ -356,11 +378,13 @@ func FreezeInstallation(ctx context.Context, value map[string]any) (map[string]a
 	return snapshot, []FileIdentity{id}, nil
 }
 
-// VerifyInstallation mirrors platforms/local_engines/installation.py:verify_installation.
-func VerifyInstallation(ctx context.Context, snapshot map[string]any) ([]FileIdentity, error) {
+// VerifyFrozenInstallationSchema validates a freshly frozen runtime snapshot's
+// family platform, keys, schema version, and compiled JSON schema without
+// re-running FreezeInstallation.
+func VerifyFrozenInstallationSchema(ctx context.Context, snapshot map[string]any) error {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	family := ""
@@ -370,18 +394,23 @@ func VerifyInstallation(ctx context.Context, snapshot map[string]any) ([]FileIde
 		}
 	}
 	if _, _, err := CheckFamilyPlatform(family); err != nil {
-		return nil, err
+		return err
 	}
 	sv, svOk := asInt64(snapshot["schema_version"])
 	if snapshot == nil || !hasExactKeys(snapshot, runtimeExpectedKeys) ||
 		!svOk || !isStrictInt(snapshot["schema_version"]) || sv != SchemaVersion ||
 		snapshot["definition"] != LocalRuntimeDefinition {
-		return nil, &evidence.PreflightError{Code: "local_engine_runtime_invalid"}
+		return &evidence.PreflightError{Code: "local_engine_runtime_invalid"}
 	}
 	if err := loadLocalEngineSchemas(); err != nil {
-		return nil, err
+		return err
 	}
-	if err := validateWithCompiled(rtCompiled, snapshot, "local_engine_runtime"); err != nil {
+	return validateWithCompiled(rtCompiled, snapshot, "local_engine_runtime")
+}
+
+// VerifyInstallation mirrors platforms/local_engines/installation.py:verify_installation.
+func VerifyInstallation(ctx context.Context, snapshot map[string]any) ([]FileIdentity, error) {
+	if err := VerifyFrozenInstallationSchema(ctx, snapshot); err != nil {
 		return nil, err
 	}
 	inst, _ := asMap(snapshot["installation"])

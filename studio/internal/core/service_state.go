@@ -3,7 +3,9 @@ package core
 import (
 	"context"
 	"os"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -97,17 +99,19 @@ type engineCheckState struct {
 	checkNames      []engineCheckTarget
 	checkCLI        string
 	checkGeneration uint64
+	checkMutSeq     atomic.Uint64
 	checkSupported  bool
 	checkSem        chan struct{}
 	checkRetry      time.Duration
 }
 
 func newEngineCheckState() engineCheckState {
+	workers := min(max(runtime.GOMAXPROCS(0)/2, 4), 8)
 	return engineCheckState{
 		checks:         map[string]engineCheckEntry{},
 		checkInflight:  map[string]bool{},
 		checkSupported: true,
-		checkSem:       make(chan struct{}, 2),
+		checkSem:       make(chan struct{}, workers),
 		checkRetry:     time.Minute,
 	}
 }
