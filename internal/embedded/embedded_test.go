@@ -114,6 +114,33 @@ try:
     raise AssertionError("expected custom make_cache rejection for max_kv_size")
 except ValueError as e:
     assert str(e) == "unsupported_mlx_tuning_param:max_kv_size"
+
+class FakeKVCache:
+    def to_quantized(self, group_size=64, bits=4): return ("quant", group_size, bits)
+class FakeRotatingKVCache:
+    def to_quantized(self, group_size=64, bits=4): raise NotImplementedError("RotatingKVCache Quantization NYI")
+class FakeArraysCache: pass
+class RotatingModel:
+    def make_cache(self): return [FakeRotatingKVCache(), FakeKVCache()]
+class HybridModel:
+    def make_cache(self): return [FakeArraysCache(), FakeKVCache()]
+class PureNonKVModel:
+    def make_cache(self): return [FakeArraysCache()]
+class ParamMakeCacheModel:
+    def make_cache(self, batch_size): return [FakeKVCache()]
+
+try:
+    mod._resolve_tuning_support(kwargs_gen, RotatingModel(), {"kv_bits": 4, "quantized_kv_start": 0}, generate_step_fn=explicit_step)
+    raise AssertionError("expected RotatingKVCache rejection for kv_bits")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:kv_bits"
+
+active, verified = mod._resolve_tuning_support(kwargs_gen, HybridModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert verified == {"kv_bits": 4, "prefill_step_size": 1024}
+active, verified = mod._resolve_tuning_support(kwargs_gen, PureNonKVModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == {"prefill_step_size": 1024}
+active, verified = mod._resolve_tuning_support(kwargs_gen, ParamMakeCacheModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == {"prefill_step_size": 1024}
 `
 		if outCheck, checkErr := exec.Command(py, "-B", "-c", pyCheck, mat.BackendPath).CombinedOutput(); checkErr != nil {
 			t.Fatalf("mlx_backend.py tuning validation check failed: %v\n%s", checkErr, outCheck)

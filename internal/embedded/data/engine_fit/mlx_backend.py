@@ -48,6 +48,7 @@ _KNOWN_VLM_MODEL_TYPES = frozenset({
     "smolvlm",
 })
 _VALID_KV_BITS = frozenset({4, 8})
+_KV_QUANT_KEYS = frozenset({"kv_bits", "kv_group_size", "quantized_kv_start"})
 
 
 def validate_tuning(
@@ -117,6 +118,51 @@ def _model_ignores_max_kv_size(model: _CacheModel) -> bool:
     return False
 
 
+def _has_required_params(fn: _InspectableFn) -> bool:
+    for param in inspect.signature(fn).parameters.values():
+        if (
+            param.default is inspect.Parameter.empty
+            and param.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        ):
+            return True
+    return False
+
+
+def _check_kv_quantization_cache_support(
+    model: _CacheModel, kv_bits: int, kv_group_size: int | None
+) -> str:
+    group_size = 64 if kv_group_size is None else kv_group_size
+    for target in (model, getattr(model, "language_model", None)):
+        make_cache = getattr(target, "make_cache", None)
+        if not callable(make_cache):
+            continue
+        if _has_required_params(make_cache):
+            return "unknown"
+        raw_caches = make_cache()
+        if not isinstance(raw_caches, (list, tuple)) or not raw_caches:
+            return "unknown"
+        pending = list(raw_caches)
+        saw_quantizable = False
+        while pending:
+            entry = pending.pop()
+            nested = getattr(entry, "caches", None)
+            if isinstance(nested, (list, tuple)):
+                pending.extend(nested)
+                continue
+            to_quantized = getattr(entry, "to_quantized", None)
+            if not callable(to_quantized):
+                continue
+            try:
+                to_quantized(group_size=group_size, bits=kv_bits)
+            except NotImplementedError:
+                return "unsupported"
+            except (AttributeError, TypeError, ValueError):
+                return "unknown"
+            saw_quantizable = True
+        return "supported" if saw_quantizable else "unknown"
+    return "supported"
+
+
 def _resolve_tuning_support(
     generate_fn: _InspectableFn,
     model: _CacheModel,
@@ -129,12 +175,22 @@ def _resolve_tuning_support(
         return {}, {}
     if "max_kv_size" in active and _model_ignores_max_kv_size(model):
         raise ValueError("unsupported_mlx_tuning_param:max_kv_size")
+    kv_quant_status = "supported"
+    if "kv_bits" in active:
+        kv_quant_status = _check_kv_quantization_cache_support(
+            model, active["kv_bits"], active.get("kv_group_size")
+        )
+        if kv_quant_status == "unsupported":
+            raise ValueError("unsupported_mlx_tuning_param:kv_bits")
     gen_names, gen_var_kw = _explicit_param_names(generate_fn)
     if not gen_var_kw:
         for key in active:
             if key not in gen_names:
                 raise ValueError(f"unsupported_mlx_tuning_param:{key}")
-        return active, dict(active)
+        verified = {
+            k: v for k, v in active.items() if kv_quant_status == "supported" or k not in _KV_QUANT_KEYS
+        }
+        return active, verified
     step_fn = generate_step_fn
     if step_fn is None:
         mod = inspect.getmodule(inspect.unwrap(generate_fn))
@@ -147,7 +203,11 @@ def _resolve_tuning_support(
             for key in active:
                 if key not in explicit:
                     raise ValueError(f"unsupported_mlx_tuning_param:{key}")
-    verified = {k: v for k, v in active.items() if k in explicit}
+    verified = {
+        k: v
+        for k, v in active.items()
+        if k in explicit and (kv_quant_status == "supported" or k not in _KV_QUANT_KEYS)
+    }
     return active, verified
 
 
