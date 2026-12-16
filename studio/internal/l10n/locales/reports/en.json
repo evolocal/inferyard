@@ -201,7 +201,7 @@
   "reports.community.note_placeholder": "Environment or settings, visible only to you and reviewers",
   "reports.community.submitting": "Submitting…",
   "reports.community.error_size": "This submission exceeds the community size limit.",
-  "reports.community.open_me": "My Workspace",
+  "reports.community.open_me": "My Space",
   "reports.community.status_created": "Submitted to Community",
   "reports.community.status_duplicate": "Already Submitted",
   "reports.community.pending": "Pending Review",

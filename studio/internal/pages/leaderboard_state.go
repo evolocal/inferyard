@@ -79,7 +79,7 @@ func (s *viewState) openLeaderboard(tab int) {
 		lb.tab = tab
 	}
 	lb.page = 0
-	s.community.publicUser.login = ""
+	s.closePublicUserProfile()
 	s.navigateTo("leaderboard", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	if lb.tab == leaderboardTabPelican {
@@ -95,7 +95,7 @@ func (s *viewState) openLeaderboardForArtifact(artifactID string) {
 	lb.filters = defaultLeaderboardFilters()
 	lb.filters.Query = strings.TrimSpace(artifactID)
 	lb.page = 0
-	s.community.publicUser.login = ""
+	s.closePublicUserProfile()
 	s.navigateTo("leaderboard", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	s.ensureLeaderboardPublicLoaded(false)

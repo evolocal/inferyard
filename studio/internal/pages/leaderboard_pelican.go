@@ -57,19 +57,18 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 			Description: tr(c, "community.pelican.empty_desc"),
 			Surface:     emptyCard,
 		})
-		return
-	}
-
-	host := ui.Box(c.Key("pelican-grid-host")).FillWidth().MinWidth(0)
-	hostW := containerWidth(c, host, 680)
-	cols := gridColumnsForWidth(c, hostW, 240, t.Density.CardGap, 3)
-	host.Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
-			for _, item := range filtered {
-				s.renderPelicanCard(c, lb, item)
-			}
+	} else {
+		host := ui.Box(c.Key("pelican-grid-host")).FillWidth().MinWidth(0)
+		hostW := containerWidth(c, host, 680)
+		cols := gridColumnsForWidth(c, hostW, 240, t.Density.CardGap, 3)
+		host.Children(func() {
+			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+				for _, item := range filtered {
+					s.renderPelicanCard(c, lb, item)
+				}
+			})
 		})
-	})
+	}
 
 	hasMore := lb.pelicanHasTotal && len(lb.pelicanRows) < lb.pelicanTotal
 	if !lb.pelicanHasTotal && len(lb.pelicanRows) > 0 && len(lb.pelicanRows)%pelicanPageSize == 0 {
@@ -93,9 +92,13 @@ func filterPelicanEntries(rows []community.PublicSVGEntry, query string) []commu
 	}
 	out := make([]community.PublicSVGEntry, 0, len(rows))
 	for _, r := range rows {
+		if matchesHandleQuery(r.SubmitterLogin, q) {
+			out = append(out, r)
+			continue
+		}
 		fields := []string{
 			r.ModelTitle, r.ArtifactID, r.ModelQuantization, r.Engine, r.Backend,
-			r.HardwareLabel, r.HardwareClass, r.SubmitterLogin, r.CaseID,
+			r.HardwareLabel, r.HardwareClass, r.CaseID,
 		}
 		for _, f := range fields {
 			if strings.Contains(strings.ToLower(f), q) {
@@ -222,9 +225,6 @@ func (s *viewState) renderPelicanLightboxDialog(c *ui.Context) {
 						open = false
 					}
 					ui.Spacer(c)
-					if leadingIconButton(c, components.ButtonGhost, remixicon.ExternalLink, tr(c, "community.action.open_in_browser")).Clicked() {
-						c.OpenURLThen(community.PelicanWebURL(), nil)
-					}
 					if leadingIconButton(c, components.ButtonSecondary, remixicon.Copy, tr(c, "community.pelican.copy_svg")).Clicked() {
 						s.copyToClipboardKeys(c, item.SVG, "community.pelican.copied", "community.pelican.copy_failed")
 					}

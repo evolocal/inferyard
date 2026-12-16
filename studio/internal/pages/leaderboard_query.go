@@ -77,17 +77,49 @@ func filterLeaderboardRows(rows []leaderboardRow, f leaderboardFilters) []leader
 	return out
 }
 
+func reconcileLeaderboardFilters(f *leaderboardFilters, opts leaderboardFilterOptions) {
+	if f.Hardware != "" && opts.HWLabels[f.Hardware] == "" {
+		f.Hardware = ""
+	}
+	if f.Engine != "" && !containsString(opts.Engines, f.Engine) {
+		f.Engine = ""
+	}
+	if f.Quant != "" && !containsString(opts.Quants, f.Quant) {
+		f.Quant = ""
+	}
+	if f.Suite != "" && !containsString(opts.Suites, f.Suite) {
+		f.Suite = ""
+	}
+}
+
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesHandleQuery(login, q string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(login))
+	if trimmed == "" {
+		return false
+	}
+	return strings.Contains(trimmed, q) || strings.Contains("@"+trimmed, q)
+}
+
 func matchesLeaderboardQuery(r leaderboardRow, q string) bool {
 	fields := []string{
 		r.ModelTitle, r.ArtifactID, r.Quantization, r.Publisher,
-		r.HardwareLabel, r.HardwareKey, r.Engine, r.Backend, r.Suite, r.Submitter,
+		r.HardwareLabel, r.HardwareKey, r.Engine, r.Backend, r.Suite,
 	}
 	for _, fld := range fields {
 		if strings.Contains(strings.ToLower(fld), q) {
 			return true
 		}
 	}
-	return false
+	return matchesHandleQuery(r.Submitter, q)
 }
 
 func rowPrimaryMemory(r leaderboardRow) *float64 {

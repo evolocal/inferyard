@@ -99,6 +99,9 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 
 	rawRows := s.activeLeaderboardRows()
 	opts := collectLeaderboardFilterOptions(rawRows)
+	if lb.tab == leaderboardTabOfficial || lb.publicLoaded {
+		reconcileLeaderboardFilters(&lb.filters, opts)
+	}
 	filtered := filterLeaderboardRows(rawRows, lb.filters)
 	sorted := sortLeaderboardRows(filtered, lb.filters.SortKey, lb.filters.SortAsc)
 	summary := computeLeaderboardSummary(sorted)

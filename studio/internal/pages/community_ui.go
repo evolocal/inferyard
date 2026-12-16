@@ -68,11 +68,14 @@ func (s *viewState) resetAvatarState() {
 func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
 	stamp := currentAuthDiskStamp()
 	if !s.community.authLoaded || s.community.authStamp != stamp {
-		s.community.authStatus = community.CurrentStatus()
+		prevAuth := s.community.authStatus
+		nextAuth := community.CurrentStatus()
+		s.community.authStatus = nextAuth
 		s.community.authStamp = stamp
 		s.community.authLoaded = true
-		if !s.community.authStatus.Authenticated {
+		if !nextAuth.Authenticated || (prevAuth.Authenticated && prevAuth.UserID != nextAuth.UserID) {
 			s.resetAvatarState()
+			s.resetSpaceState()
 		}
 	}
 	return s.community.authStatus
@@ -119,9 +122,14 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 				s.enqueueErrorToast(strings.ReplaceAll(authFailedMsg, "{error}", waitErr.Error()))
 				return
 			}
+			prevUID := s.community.authStatus.UserID
 			s.community.authStatus = status
 			s.community.authStamp = currentAuthDiskStamp()
 			s.community.authLoaded = true
+			if prevUID != status.UserID {
+				s.resetAvatarState()
+				s.resetSpaceState()
+			}
 			s.enqueueStatusToast(strings.ReplaceAll(signedInTmpl, "{login}", status.GitHubLogin))
 		})
 	}()

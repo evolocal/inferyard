@@ -136,6 +136,7 @@
   "community.public_user.joined": "Joined {date}",
   "community.public_user.submissions_badge": "{count} verified runs",
   "community.public_user.submissions_heading": "Public Verified Runs ({count})",
+  "community.public_user.search_placeholder": "Search model, quantization, hardware, or engine",
   "community.public_user.empty_subs_title": "No Public Runs",
   "community.public_user.empty_subs_desc": "This user has no matching public verified runs yet.",
   "community.public_user.back_leaderboard": "Back to Leaderboard",

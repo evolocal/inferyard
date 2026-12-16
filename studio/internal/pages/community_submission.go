@@ -88,6 +88,7 @@ func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *
 			if problem == "" {
 				share.result = result
 				share.note, share.noteOpen = "", false
+				s.invalidateSpaceCache(key.userID)
 			}
 		})
 	}()

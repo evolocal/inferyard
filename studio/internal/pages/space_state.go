@@ -3,7 +3,6 @@ package pages
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -25,6 +24,8 @@ const (
 )
 
 type spaceUIState struct {
+	epoch             uint64
+	ownerUserID       string
 	tab               int
 	loadedForUserID   string
 	loading           bool
@@ -54,21 +55,6 @@ type spaceUIState struct {
 	confirmID   int64
 }
 
-type publicUserUIState struct {
-	login       string
-	returnPage  string
-	loading     bool
-	loadedLogin string
-	loadErr     string
-	profile     *community.PublicUserProfile
-	submissions []community.PublicSubmission
-	query       string
-	page        int
-	avatarURL   string
-	avatarBmp   *ui.Bitmap
-	avatarBusy  bool
-}
-
 func (s *viewState) spaceScrollKey() string {
 	if s.isViewingPublicUserFrom("space") {
 		return "space/user"
@@ -80,75 +66,62 @@ func (s *viewState) spaceScrollKey() string {
 }
 
 func (s *viewState) resetSpaceState() {
-	s.community.space = spaceUIState{}
+	nextEpoch := s.community.space.epoch + 1
+	s.community.space = spaceUIState{epoch: nextEpoch}
+}
+
+func (s *viewState) invalidateSpaceCache(userID string) {
+	sp := &s.community.space
+	if userID == "" || sp.ownerUserID == "" || sp.ownerUserID == userID {
+		sp.loadedForUserID = ""
+	}
+}
+
+func (s *viewState) spaceStateMatches(uid string, epoch uint64) bool {
+	auth := s.ensureCommunityAuthLoaded()
+	return auth.Authenticated && auth.UserID == uid && s.community.space.epoch == epoch
 }
 
 func (s *viewState) openMySpace(tab int, highlightTicketID int64) {
 	if tab != spaceTabSubmissions && tab != spaceTabFeedback {
 		tab = spaceTabSubmissions
 	}
+	s.ensureCommunityAuthLoaded()
 	s.community.space.tab = tab
 	s.community.space.highlightTicketID = highlightTicketID
-	s.community.publicUser.login = ""
+	s.closePublicUserProfile()
 	s.navigateTo("space", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	s.ensureSpaceLoaded(highlightTicketID > 0)
 }
 
-func (s *viewState) openPublicUserProfile(login, returnPage string) {
-	trimmed := strings.TrimSpace(login)
-	if trimmed == "" {
-		return
-	}
-	if returnPage == "" {
-		returnPage = canonicalPageID(s.selected)
-	}
-	pu := &s.community.publicUser
-	changed := !strings.EqualFold(pu.login, trimmed)
-	pu.login = trimmed
-	pu.returnPage = returnPage
-	if changed {
-		pu.query = ""
-		pu.page = 0
-		pu.profile = nil
-		pu.submissions = nil
-		pu.loadErr = ""
-		pu.loadedLogin = ""
-		pu.avatarURL = ""
-		pu.avatarBmp = nil
-		pu.avatarBusy = false
-	}
-	if canonicalPageID(s.selected) != returnPage {
-		s.navigateTo(returnPage, "")
-	}
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-	s.ensurePublicUserLoaded(false)
-}
-
-func (s *viewState) closePublicUserProfile() {
-	s.community.publicUser.login = ""
-	s.community.publicUser.returnPage = ""
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-}
-
 func (s *viewState) ensureSpaceLoaded(force bool) {
 	auth := s.ensureCommunityAuthLoaded()
 	sp := &s.community.space
-	if sp.expandedDiag == nil {
-		sp.expandedDiag = map[int64]bool{}
-	}
 	if !auth.Authenticated {
-		if sp.loadedForUserID != "" {
+		if sp.ownerUserID != "" || sp.loadedForUserID != "" || sp.loading {
 			s.resetSpaceState()
 		}
 		return
 	}
-	if sp.loading {
+	if sp.ownerUserID != "" && sp.ownerUserID != auth.UserID {
+		tab := sp.tab
+		highlight := sp.highlightTicketID
+		s.resetSpaceState()
+		sp = &s.community.space
+		sp.tab = tab
+		sp.highlightTicketID = highlight
+	}
+	if sp.expandedDiag == nil {
+		sp.expandedDiag = map[int64]bool{}
+	}
+	if sp.loading && sp.ownerUserID == auth.UserID {
 		return
 	}
 	if sp.loadedForUserID == auth.UserID && !force {
 		return
 	}
+	sp.ownerUserID = auth.UserID
 	if s.communityNetworkDisabled() {
 		sp.loadedForUserID = auth.UserID
 		return
@@ -156,6 +129,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 	sp.loading = true
 	sp.loadErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -193,6 +167,9 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 			firstErr = tktErr
 		}
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.loading = false
 			cur.loadedForUserID = uid
@@ -209,6 +186,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 				cur.loadErr = firstErr.Error()
 				if errors.Is(firstErr, community.ErrNotAuthenticated) || errors.Is(firstErr, community.ErrAccountChanged) {
 					s.community.authLoaded = false
+					s.resetSpaceState()
 				}
 			} else {
 				cur.loadErr = ""
@@ -217,74 +195,16 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 	}()
 }
 
-func (s *viewState) ensurePublicUserLoaded(force bool) {
-	pu := &s.community.publicUser
-	login := strings.TrimSpace(pu.login)
-	if login == "" || pu.loading {
-		return
-	}
-	if strings.EqualFold(pu.loadedLogin, login) && !force {
-		return
-	}
-	if s.communityNetworkDisabled() {
-		pu.loadedLogin = login
-		return
-	}
-	pu.loading = true
-	pu.loadErr = ""
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	go func() {
-		var (
-			prof    *community.PublicUserProfile
-			subs    []community.PublicSubmission
-			profErr error
-			subErr  error
-			wg      sync.WaitGroup
-		)
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			prof, profErr = community.FetchPublicUserProfile(ctx, login, nil)
-		}()
-		go func() {
-			defer wg.Done()
-			subs, subErr = community.FetchPublicUserSubmissions(ctx, login, nil)
-		}()
-		wg.Wait()
-		firstErr := profErr
-		if firstErr == nil {
-			firstErr = subErr
-		}
-		s.updateViewIfActive(func() {
-			cur := &s.community.publicUser
-			if !strings.EqualFold(cur.login, login) {
-				return
-			}
-			cur.loading = false
-			cur.loadedLogin = login
-			if firstErr != nil {
-				cur.loadErr = firstErr.Error()
-				return
-			}
-			cur.loadErr = ""
-			cur.profile = prof
-			cur.submissions = subs
-		})
-	}()
-}
-
 func (s *viewState) saveMyProfile(c *ui.Context) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.savingProfile {
+	if !auth.Authenticated || sp.savingProfile || sp.profile == nil || sp.ownerUserID != auth.UserID {
 		return
 	}
 	sp.savingProfile = true
 	sp.profileErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	displayName, bio := sp.draftDisplayName, sp.draftBio
 	savedMsg := tr(c, "community.space.toast.profile_saved")
 	ctx := s.ctx
@@ -294,6 +214,9 @@ func (s *viewState) saveMyProfile(c *ui.Context) {
 	go func() {
 		prof, err := community.UpdateMyProfile(ctx, uid, displayName, bio, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.savingProfile = false
 			if err != nil {
@@ -311,7 +234,7 @@ func (s *viewState) saveMyProfile(c *ui.Context) {
 func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.editSubID == 0 || sp.savingSubID != 0 {
+	if !auth.Authenticated || sp.editSubID == 0 || sp.savingSubID != 0 || sp.ownerUserID != auth.UserID {
 		return
 	}
 	id := sp.editSubID
@@ -319,6 +242,7 @@ func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 	sp.savingSubID = id
 	sp.subActionErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	savedMsg := tr(c, "community.space.toast.submission_updated")
 	ctx := s.ctx
 	if ctx == nil {
@@ -327,6 +251,9 @@ func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 	go func() {
 		updated, err := community.UpdateMySubmission(ctx, uid, id, vis, note, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.savingSubID = 0
 			if err != nil {
@@ -354,12 +281,13 @@ func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.busySubID != 0 {
+	if !auth.Authenticated || sp.busySubID != 0 || sp.ownerUserID != auth.UserID {
 		return
 	}
 	sp.busySubID = id
 	sp.subActionErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	okMsg := tr(c, "community.space.toast.submission_withdrawn")
 	ctx := s.ctx
 	if ctx == nil {
@@ -368,6 +296,9 @@ func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
 	go func() {
 		err := community.WithdrawMySubmission(ctx, uid, id, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.busySubID = 0
 			if err != nil {
@@ -391,12 +322,13 @@ func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
 func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.busySubID != 0 {
+	if !auth.Authenticated || sp.busySubID != 0 || sp.ownerUserID != auth.UserID {
 		return
 	}
 	sp.busySubID = id
 	sp.subActionErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	okMsg := tr(c, "community.space.toast.submission_deleted")
 	ctx := s.ctx
 	if ctx == nil {
@@ -405,6 +337,9 @@ func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
 	go func() {
 		err := community.DeleteMyWithdrawnSubmission(ctx, uid, id, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.busySubID = 0
 			if err != nil {
@@ -426,12 +361,13 @@ func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
 func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.busyTicketID != 0 {
+	if !auth.Authenticated || sp.busyTicketID != 0 || sp.ownerUserID != auth.UserID {
 		return
 	}
 	sp.busyTicketID = id
 	sp.ticketActionErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	okMsg := tr(c, "community.space.toast.feedback_closed")
 	ctx := s.ctx
 	if ctx == nil {
@@ -440,6 +376,9 @@ func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
 	go func() {
 		err := community.CloseMyFeedbackTicket(ctx, uid, id, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.busyTicketID = 0
 			if err != nil {
@@ -460,12 +399,13 @@ func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
 func (s *viewState) executeDeleteFeedbackTicket(c *ui.Context, id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
-	if !auth.Authenticated || sp.busyTicketID != 0 {
+	if !auth.Authenticated || sp.busyTicketID != 0 || sp.ownerUserID != auth.UserID {
 		return
 	}
 	sp.busyTicketID = id
 	sp.ticketActionErr = ""
 	uid := auth.UserID
+	epoch := sp.epoch
 	okMsg := tr(c, "community.space.toast.feedback_deleted")
 	ctx := s.ctx
 	if ctx == nil {
@@ -474,6 +414,9 @@ func (s *viewState) executeDeleteFeedbackTicket(c *ui.Context, id int64) {
 	go func() {
 		err := community.DeleteMyFeedbackTicket(ctx, uid, id, nil)
 		s.updateViewIfActive(func() {
+			if !s.spaceStateMatches(uid, epoch) {
+				return
+			}
 			cur := &s.community.space
 			cur.busyTicketID = 0
 			if err != nil {

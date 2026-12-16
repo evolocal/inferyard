@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -12,6 +13,125 @@ import (
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
+
+type publicUserUIState struct {
+	reqGen      uint64
+	login       string
+	returnPage  string
+	loading     bool
+	loadedLogin string
+	loadErr     string
+	profile     *community.PublicUserProfile
+	submissions []community.PublicSubmission
+	query       string
+	page        int
+	avatarURL   string
+	avatarBmp   *ui.Bitmap
+	avatarBusy  bool
+}
+
+func (s *viewState) openPublicUserProfile(login, returnPage string) {
+	trimmed := strings.TrimSpace(login)
+	if trimmed == "" {
+		return
+	}
+	if returnPage == "" {
+		returnPage = canonicalPageID(s.selected)
+	}
+	pu := &s.community.publicUser
+	changed := !strings.EqualFold(pu.login, trimmed)
+	pu.login = trimmed
+	pu.returnPage = returnPage
+	if changed {
+		pu.reqGen++
+		pu.loading = false
+		pu.query = ""
+		pu.page = 0
+		pu.profile = nil
+		pu.submissions = nil
+		pu.loadErr = ""
+		pu.loadedLogin = ""
+		pu.avatarURL = ""
+		pu.avatarBmp = nil
+		pu.avatarBusy = false
+	}
+	if canonicalPageID(s.selected) != returnPage {
+		s.navigateTo(returnPage, "")
+	}
+	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+	s.ensurePublicUserLoaded(false)
+}
+
+func (s *viewState) closePublicUserProfile() {
+	pu := &s.community.publicUser
+	pu.reqGen++
+	pu.login = ""
+	pu.returnPage = ""
+	pu.loading = false
+	pu.loadErr = ""
+	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+}
+
+func (s *viewState) ensurePublicUserLoaded(force bool) {
+	pu := &s.community.publicUser
+	login := strings.TrimSpace(pu.login)
+	if login == "" || pu.loading {
+		return
+	}
+	if strings.EqualFold(pu.loadedLogin, login) && !force {
+		return
+	}
+	if s.communityNetworkDisabled() {
+		pu.loadedLogin = login
+		return
+	}
+	pu.reqGen++
+	gen := pu.reqGen
+	pu.loading = true
+	pu.loadErr = ""
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		var (
+			prof    *community.PublicUserProfile
+			subs    []community.PublicSubmission
+			profErr error
+			subErr  error
+			wg      sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			prof, profErr = community.FetchPublicUserProfile(ctx, login, nil)
+		}()
+		go func() {
+			defer wg.Done()
+			subs, subErr = community.FetchPublicUserSubmissions(ctx, login, nil)
+		}()
+		wg.Wait()
+		firstErr := profErr
+		if firstErr == nil {
+			firstErr = subErr
+		}
+		s.updateViewIfActive(func() {
+			cur := &s.community.publicUser
+			if cur.reqGen != gen || !strings.EqualFold(cur.login, login) {
+				return
+			}
+			cur.loading = false
+			cur.loadedLogin = login
+			if firstErr != nil {
+				cur.loadErr = firstErr.Error()
+				return
+			}
+			cur.loadErr = ""
+			cur.profile = prof
+			cur.submissions = subs
+		})
+	}()
+}
 
 func (s *viewState) publicUserBackAction(c *ui.Context, page string) (string, func()) {
 	if !s.isViewingPublicUserFrom(page) {
@@ -120,7 +240,7 @@ func (s *viewState) publicUserView(c *ui.Context) {
 
 	prevQuery := pu.query
 	ui.Row(c.Key("public-user-search-bar")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		searchQueryBox(c.Key("public-user-search"), &pu.query, tr(c, "community.leaderboard.search_placeholder"), 260).
+		searchQueryBox(c.Key("public-user-search"), &pu.query, tr(c, "community.public_user.search_placeholder"), 260).
 			Grow(1).MinWidth(180)
 	})
 	if pu.query != prevQuery {

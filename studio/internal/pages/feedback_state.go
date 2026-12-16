@@ -275,6 +275,7 @@ func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 				return
 			}
 			s.feedbackDialog.result = res
+			s.invalidateSpaceCache(expectedUserID)
 		})
 	}()
 }

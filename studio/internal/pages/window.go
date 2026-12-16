@@ -76,7 +76,8 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 		s.releasePelicanSVGStage()
 	})
 	offShow := w.OnShow(func() {
-		if s.selected == "reports" && s.openedReport != nil {
+		if (s.selected == "reports" && s.openedReport != nil) ||
+			(s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen) {
 			w.Invalidate()
 		}
 	})

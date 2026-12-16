@@ -148,7 +148,8 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 			})
 			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 				if !sp.editingProfile {
-					if inlineButton(c.Key("space-edit-profile"), components.ButtonSecondary, tr(c, "community.space.profile.edit")).Clicked() {
+					canEdit := sp.profile != nil && !sp.loading
+					if inlineButton(c.Key("space-edit-profile"), components.ButtonSecondary, tr(c, "community.space.profile.edit")).Disabled(!canEdit).Clicked() && canEdit {
 						sp.editingProfile = true
 						sp.draftDisplayName = displayName
 						sp.draftBio = bio
