@@ -37,6 +37,10 @@ func (m *DownloadManager) runModelDownload(
 		return 0, mapModelDownloadError(err)
 	}
 	resume, _ := params["resume"].(bool)
+	companions, compErr := parseNodeModelCompanions(params["companions"])
+	if compErr != nil {
+		return 0, mapModelDownloadError(compErr)
+	}
 	details, err := provisioning.AcquireModel(ctx, provisioning.ModelAcquireOptions{
 		Source:        pinnedURL,
 		OutDir:        dest,
@@ -47,6 +51,7 @@ func (m *DownloadManager) runModelDownload(
 		HFEndpoint:    hfEndpoint,
 		Resume:        resume,
 		RequirePinned: true,
+		Companions:    companions,
 		OnProgress:    progressCB,
 		Client:        m.httpClient,
 	})
@@ -55,11 +60,30 @@ func (m *DownloadManager) runModelDownload(
 	}
 	if expectedSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256"))); expectedSHA != "" {
 		actualSHA := strings.ToLower(strings.TrimSpace(stringField(details, "sha256")))
-		if actualSHA != expectedSHA {
+		primarySHA := strings.ToLower(strings.TrimSpace(stringField(details, "primary_sha256")))
+		if actualSHA != expectedSHA && primarySHA != expectedSHA {
 			return 0, mapModelDownloadError(provisioning.NewPrepError("checksum_mismatch", 2, nil))
 		}
 	}
 	return extractBytesField(details), nil
+}
+
+func parseNodeModelCompanions(raw any) ([]provisioning.ModelCompanionSpec, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, provisioning.NewPrepError("invalid_model_source", 2, nil)
+	}
+	var specs []provisioning.ModelCompanionSpec
+	if err := json.Unmarshal(encoded, &specs); err != nil {
+		return nil, provisioning.NewPrepError("invalid_model_source", 2, nil)
+	}
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	return specs, nil
 }
 
 func (m *DownloadManager) resolvePinnedModelURL(

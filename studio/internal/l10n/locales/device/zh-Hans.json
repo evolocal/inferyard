@@ -92,6 +92,7 @@
   "device.label.output_disk_unavailable": "输出位置磁盘容量未检测到",
   "device.label.polystrata": "PolyStrata",
   "device.label.polystrata_config_model_missing": "配置文件引用的模型文件缺失",
+  "device.label.ple_companion_missing": "缺少必需的配套 PLE 词表文件",
   "device.label.polystrata_hardware_fit": "硬件适配 PolyStrata",
   "device.label.powershell_not_found": "未找到 PowerShell，无法检测显卡",
   "device.label.probe_timeout": "系统查询超时",

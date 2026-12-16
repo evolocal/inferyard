@@ -150,9 +150,17 @@ func candResolveTargetLaunch(
 	if bctx.family == "omlx" {
 		spec.omlxBase = filepath.Join(out, "omlx-base")
 	}
+	var plePaths []string
+	if bctx.family == "llama-cpp" {
+		var pleErr error
+		if plePaths, pleErr = resolveLlamaCppPLEPaths(spec.model); pleErr != nil {
+			return candPreparedLaunch{}, cachedAdopted, pleErr
+		}
+	}
 	launch, err := BuildLocalLaunchSpec(LocalLaunchOptions{
 		Installation:     bctx.installation,
 		ModelPath:        spec.model,
+		PLEPaths:         plePaths,
 		ServedModel:      spec.served,
 		ContextSize:      spec.context,
 		Port:             bctx.port,

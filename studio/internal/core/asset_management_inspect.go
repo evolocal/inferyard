@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	iyconfig "inferyard/internal/config"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io/fs"
@@ -242,6 +243,21 @@ func addStandardRegistryModelBytes(entry registryEntry, countedFiles map[string]
 				if !countedFiles[sh.path] {
 					countedFiles[sh.path] = true
 					sum += sh.size
+				}
+			}
+			return sum
+		}
+		if comp := iyconfig.ResolveModelCompanions(entry.path); len(comp.PresentPaths) > 0 {
+			var sum int64
+			paths := append([]string{cleanOrCanonical(entry.path)}, comp.PresentPaths...)
+			for _, p := range paths {
+				key := cleanOrCanonical(p)
+				if countedFiles[key] {
+					continue
+				}
+				countedFiles[key] = true
+				if info, err := os.Stat(key); err == nil && info.Mode().IsRegular() {
+					sum += info.Size()
 				}
 			}
 			return sum

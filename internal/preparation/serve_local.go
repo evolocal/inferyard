@@ -47,6 +47,9 @@ func checkGGUFContext(ctx context.Context, model string, contextSize int, capLim
 	if !platforms.HasCompleteGGUFShards(model, md) {
 		return nil, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
 	}
+	if _, err := resolveLlamaCppPLEPaths(model); err != nil {
+		return nil, err
+	}
 	arch, ok := md["general.architecture"].(string)
 	if !ok || arch == "" {
 		return nil, provisioning.NewPrepError("model_context_unsupported", 2, nil)
@@ -267,10 +270,19 @@ type serveInstallRequest struct {
 
 type preparedServeModel struct {
 	resolvedModel string
+	plePaths      []string
 	polystrataCfg string
 	served        string
 	modelKind     string
 	backend       string
+}
+
+func resolveLlamaCppPLEPaths(modelPath string) ([]string, error) {
+	comp := config.ResolveModelCompanions(modelPath)
+	if comp.HasMissingPLE() {
+		return nil, provisioning.NewPrepError("ple_companion_missing", 2, nil)
+	}
+	return comp.PLEPaths, nil
 }
 
 func loadServeInstallation(instTarget string) (string, map[string]any, error) {
@@ -301,6 +313,10 @@ func prepareLlamaCppServeModel(
 	if err != nil {
 		return preparedServeModel{}, err
 	}
+	plePaths, err := resolveLlamaCppPLEPaths(req.model)
+	if err != nil {
+		return preparedServeModel{}, err
+	}
 	served := strVal(md["general.name"])
 	if served == "" {
 		served = pathStem(req.model)
@@ -309,7 +325,7 @@ func prepareLlamaCppServeModel(
 	if req.system == "Darwin" {
 		backend = defaultLlamaCppBackend(ctx, strVal(installation["executable"]), "Darwin", req.opts)
 	}
-	return preparedServeModel{resolvedModel: req.model, served: served, modelKind: "gguf", backend: backend}, nil
+	return preparedServeModel{resolvedModel: req.model, plePaths: plePaths, served: served, modelKind: "gguf", backend: backend}, nil
 }
 
 func prepareNinferServeModel(model string, contextSize int) (preparedServeModel, error) {
@@ -417,6 +433,7 @@ func prepareInstallation(
 	spec, err := BuildLocalLaunchSpec(LocalLaunchOptions{
 		Installation:     launchInstallation,
 		ModelPath:        prep.resolvedModel,
+		PLEPaths:         prep.plePaths,
 		ServedModel:      prep.served,
 		ContextSize:      opts.ContextSize,
 		Port:             port,

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	iyconfig "inferyard/internal/config"
 	"inferyard/internal/engines"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
@@ -448,4 +449,47 @@ func (s *Service) finalizeStandaloneLaunch(serviceID string, req StandaloneStart
 	s.mu.Lock()
 	s.clearExitNoticesForServiceLocked(serviceID, req.Model, req.Engine)
 	s.mu.Unlock()
+}
+
+func extractLlamaPLEArgs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		tok := args[i]
+		key, val, hasEq := strings.Cut(tok, "=")
+		if key != "--ple" && key != "--shard" {
+			continue
+		}
+		if !hasEq {
+			if i+1 >= len(args) {
+				continue
+			}
+			i++
+			val = args[i]
+		}
+		if trimmed := strings.TrimSpace(val); trimmed != "" {
+			out = append(out, normalizedPath(trimmed))
+		}
+	}
+	return out
+}
+
+func cachedLlamaPLEValid(plan inferyard.ServePlan) bool {
+	comp := iyconfig.ResolveModelCompanions(plan.ModelPath)
+	if comp.HasMissingPLE() {
+		return false
+	}
+	want := make([]string, 0, len(comp.PLEPaths))
+	for _, p := range comp.PLEPaths {
+		want = append(want, normalizedPath(p))
+	}
+	got := extractLlamaPLEArgs(plan.Argv[1:])
+	if !slices.Equal(got, want) {
+		return false
+	}
+	for _, p := range comp.PLEPaths {
+		if info, err := os.Stat(p); err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }

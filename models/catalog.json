@@ -859,12 +859,32 @@
           }
         },
         {
-          "download_bytes": 14462927136,
+          "companion_files": [
+            {
+              "bytes": 21760487616,
+              "filename": "Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL-00002-of-00002.gguf",
+              "role": "ple",
+              "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+              "sources": {
+                "hf": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed"
+                },
+                "modelscope": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "c78b263ef2adee37f34631c82c7f52c3ad13e930"
+                }
+              }
+            }
+          ],
+          "download_bytes": 36223414752,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-q2kxl",
           "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+            "en": "Automatically downloads paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf, 20.3 GiB). Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "自动配对下载第二分片词表（ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf，20.3 GiB）；需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
           },
           "platform": "any",
           "profiles": [
@@ -913,12 +933,32 @@
           }
         },
         {
-          "download_bytes": 16613949728,
+          "companion_files": [
+            {
+              "bytes": 21760487616,
+              "filename": "Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00002-of-00002.gguf",
+              "role": "ple",
+              "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+              "sources": {
+                "hf": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed"
+                },
+                "modelscope": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "c78b263ef2adee37f34631c82c7f52c3ad13e930"
+                }
+              }
+            }
+          ],
+          "download_bytes": 38374437344,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-iq3s",
           "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+            "en": "Automatically downloads paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf, 20.3 GiB). Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "自动配对下载第二分片词表（ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf，20.3 GiB）；需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
           },
           "platform": "any",
           "profiles": [
@@ -1156,7 +1196,27 @@
           }
         },
         {
-          "download_bytes": 13386391840,
+          "companion_files": [
+            {
+              "bytes": 21760487616,
+              "filename": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00002-of-00002.gguf",
+              "role": "ple",
+              "sha256": "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e",
+              "sources": {
+                "hf": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed"
+                },
+                "modelscope": {
+                  "path": "ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf",
+                  "repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+                  "revision": "c78b263ef2adee37f34631c82c7f52c3ad13e930"
+                }
+              }
+            }
+          ],
+          "download_bytes": 35146879456,
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-gsq-rco-iq2s",
           "platform": "any",
@@ -1202,8 +1262,8 @@
             "zh-Hans": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S（GGUF）"
           },
           "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on and paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf or BF16 as -00002-of-00002.gguf).",
-            "zh-Hans": "需官方 llama.cpp b12969+（推荐 -fa on），并配对第二分片（仓库 ngram/ 目录下的 Q8_0 或 BF16 文件作为 -00002-of-00002.gguf）。"
+            "en": "Automatically downloads paired shard 2 (ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf, 20.3 GiB). Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "自动配对下载第二分片词表（ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf，20.3 GiB）；需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
           }
         },
         {
@@ -4129,6 +4189,106 @@
         "zh-Hans": "基于 Qwen4-35B-A3B 的 REAP 专家剪枝 27B-A3B 衍生版（Heretic 单文件 IQ4_XS）：开启思考模式在 39 GiB Linux 纯 CPU 取得 114/120、5.98 tok/s 与 23.5 GiB 内存。"
       },
       "title": "Qwen4-27B-A3B-Heretic-REAP"
+    },
+    {
+      "architecture": "qwen4exp",
+      "artifacts": [
+        {
+          "companion_files": [
+            {
+              "bytes": 21760490304,
+              "filename": "Qwen4-35B-A3B-PLE-Q8_0.gguf",
+              "role": "ple",
+              "sha256": "428090f4daf4b80eaa095e89f07d9c4e34b124d0b5eaf453bec7f1c49ee16222",
+              "sources": {
+                "hf": {
+                  "path": "Qwen4-35B-A3B-PLE-Q8_0.gguf",
+                  "repo": "banyohavlusu23/Qwen4-35B-A3B-PLE-Q8_0-GGUF",
+                  "revision": "6bc7274c734dc24355b5a736b1f9c95510d74975"
+                },
+                "modelscope": {
+                  "path": "Qwen4-35B-A3B-PLE-Q8_0.gguf",
+                  "repo": "banyohavlusu23/Qwen4-35B-A3B-PLE-Q8_0-GGUF",
+                  "revision": "c5652d65b987ccac7095944269d8163931bab3ae"
+                }
+              }
+            }
+          ],
+          "download_bytes": 43758366752,
+          "format": "gguf",
+          "id": "model-qwen4-35b-a3b-fable5-coding-q4km",
+          "note": {
+            "en": "Automatically downloads paired Q8_0 Qwen4 per-layer engram table (20.3 GiB) and passes --ple at launch. Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
+            "zh-Hans": "自动配对下载 Q8_0 逐层词表（20.3 GiB）并在启动时自动附加 --ple；需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+          },
+          "platform": "any",
+          "profiles": [
+            {
+              "engine": "llama-cpp",
+              "estimated_mem_bytes": 37707874304,
+              "min_disk_bytes": 48318382080,
+              "min_ram_bytes": 47244640256,
+              "platforms": {
+                "Darwin": [
+                  "metal"
+                ]
+              },
+              "quality_rank": 80,
+              "recommended_args": [
+                "-fa",
+                "on"
+              ],
+              "recommended_context": 32768
+            }
+          ],
+          "publisher": "banyohavlusu23",
+          "quantization": "Q4_K_M",
+          "sha256": "a4190e24de5923275d6521e2587f9408b363cafb4348f3d8f4f2ab4f203cf00d",
+          "sources": {
+            "hf": {
+              "path": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf",
+              "repo": "banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF",
+              "revision": "d08636e859248c83d79e0e66c6d08d1d73f89e2f"
+            },
+            "modelscope": {
+              "path": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF-Q4_K_M.gguf",
+              "repo": "banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF",
+              "revision": "39ee083dfd963f40bf9aebc684c7e56407d6309d"
+            }
+          },
+          "summary": {
+            "en": "Fable-5 coding & debugging distilled Qwen4-35B-A3B MoE (Q4_K_M GGUF + Q8_0 --ple engram table): 115/120 on zh-core and 23/30 on zh-os-ops (thinking mode on, 32K context) at 68.1 tok/s decode and 35.1 GiB RSS on 64 GiB Apple Silicon.",
+            "zh-Hans": "基于 Qwen4-35B-A3B 的 Fable-5 编程与调试蒸馏版 MoE（Q4_K_M GGUF + Q8_0 --ple 词表）：开启思考模式（32K 上下文）在 64 GiB Apple Silicon 上取得 zh-core 115/120、zh-os-ops 23/30、68.1 tok/s 解码与 35.1 GiB 内存。"
+          },
+          "title": {
+            "en": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-Q4_K_M (GGUF)",
+            "zh-Hans": "Qwen4-35B-A3B-Fable-5-Coding-Distilled-Q4_K_M（GGUF）"
+          }
+        }
+      ],
+      "capabilities": [
+        "moe",
+        "reasoning",
+        "coding",
+        "tool_use",
+        "long_context"
+      ],
+      "featured_rank": 60,
+      "id": "qwen4-35b-a3b-fable-5-coding",
+      "intents": [
+        "balanced",
+        "coding",
+        "quality"
+      ],
+      "max_context": 1048576,
+      "params": "35B-A3B",
+      "publisher": "banyohavlusu23",
+      "status": "active",
+      "summary": {
+        "en": "Fable-5 coding & debugging distilled LoRA fine-tune of Qwen4-35B-A3B MoE (paired with Q8_0 --ple engram table): Q4_K_M reaches 115/120 on zh-core and 23/30 on zh-os-ops at 68.1 tok/s decode and 35.1 GiB RSS on 64 GiB Apple Silicon.",
+        "zh-Hans": "基于 Qwen4-35B-A3B 的 Fable-5 编程与调试蒸馏微调 MoE（自动配对 Q8_0 --ple 词表）：Q4_K_M 在 64 GiB Apple Silicon 上取得 zh-core 115/120、zh-os-ops 23/30、68.1 tok/s 解码与 35.1 GiB 内存。"
+      },
+      "title": "Qwen4-35B-A3B-Fable-5-Coding-Distilled"
     }
   ],
   "schema_version": 1

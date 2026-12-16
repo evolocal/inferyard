@@ -239,7 +239,13 @@ func startupLlamaCpp(model, servedModel string, contextSize int, network []strin
 	} else if opts.Standalone && system != "Darwin" {
 		ngl = "auto"
 	}
-	args := []string{"-m", model, "-ngl", ngl, "-c", strconv.Itoa(contextSize)}
+	args := []string{"-m", model}
+	for _, p := range opts.PLEPaths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			args = append(args, "--ple", trimmed)
+		}
+	}
+	args = append(args, "-ngl", ngl, "-c", strconv.Itoa(contextSize))
 	if opts.Standalone {
 		args = append(args, "--metrics")
 	} else {

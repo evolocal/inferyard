@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/internal/catalog"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
 	"slices"
@@ -244,6 +246,14 @@ func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req Node
 	hfEndpoint := ""
 	if req.Kind == "model" {
 		hfEndpoint = s.hfEndpointOverride()
+		if len(req.Companions) == 0 && strings.TrimSpace(req.SourceURL) != "" {
+			if doc, _ := BundledCatalogData(); doc != nil {
+				if art, ok := catalog.FindArtifactByIDOrURL(doc, req.SourceURL); ok && len(art.CompanionFiles) > 0 {
+					preferMS := strings.Contains(strings.ToLower(req.SourceURL), "://modelscope.cn/")
+					req.Companions = provisioning.CompanionSpecsForCatalogArtifact(*art, preferMS)
+				}
+			}
+		}
 	}
 	params := struct {
 		NodeDownloadStartRequest

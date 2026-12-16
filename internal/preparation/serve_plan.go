@@ -293,14 +293,22 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 			ngl = "auto"
 		}
 	}
+	plePaths, err := resolveLlamaCppPLEPaths(model)
+	if err != nil {
+		return nil, err
+	}
 	alias := strVal(md["general.name"])
 	if alias == "" {
 		alias = pathStem(model)
 	}
-	argv := []string{
-		executable, "-m", model, "-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize),
-		"--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias,
+	argv := []string{executable, "-m", model}
+	for _, p := range plePaths {
+		argv = append(argv, "--ple", p)
 	}
+	argv = append(argv,
+		"-ngl", ngl, "-c", strconv.Itoa(opts.ContextSize),
+		"--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias,
+	)
 	exeDir, _ := splitRawParentBase(executable)
 	return servePlanDoc(
 		argv, map[string]string{}, exeDir, port,

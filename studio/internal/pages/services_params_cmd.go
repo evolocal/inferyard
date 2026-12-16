@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/config"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -154,7 +155,13 @@ func buildLlamaPreviewTokens(p previewTokenArgs) []string {
 	localInst := p.hasEng && p.engAsset.Kind == "local_installation"
 	exe := pick(p.hasEng && !localInst && strings.TrimSpace(p.engAsset.Path) != "", p.engAsset.Path, "llama-server")
 	ngl := pick(p.req.GPULayers != nil, formatOptInt(p.req.GPULayers), "99")
-	tokens := []string{exe, "-m", p.modelArg, "--n-gpu-layers", ngl, "-c", p.ctxVal, "--metrics"}
+	tokens := []string{exe, "-m", p.modelArg}
+	if p.hasModel {
+		for _, plePath := range config.ResolveModelCompanions(p.modelAsset.Path).PLEPaths {
+			tokens = append(tokens, "--ple", plePath)
+		}
+	}
+	tokens = append(tokens, "--n-gpu-layers", ngl, "-c", p.ctxVal, "--metrics")
 	if !localInst {
 		tokens = append(tokens, "--jinja")
 	}

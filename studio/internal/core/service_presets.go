@@ -198,6 +198,7 @@ var llamaReplaceableSpecs = []replaceableExtraFlagSpec{
 	{[]string{"--cache-type-k", "-ctk"}, "-ctk", false},
 	{[]string{"--cache-type-v", "-ctv"}, "-ctv", false},
 	{[]string{"--parallel", "-np"}, "-np", false},
+	{[]string{"--ple", "--shard"}, "--ple", false},
 }
 
 var replaceableSpecsByFamily = map[string][]replaceableExtraFlagSpec{

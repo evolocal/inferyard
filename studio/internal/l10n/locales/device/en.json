@@ -92,6 +92,7 @@
   "device.label.output_disk_unavailable": "Output location disk space missing",
   "device.label.polystrata": "PolyStrata",
   "device.label.polystrata_config_model_missing": "Model file referenced by configuration is missing",
+  "device.label.ple_companion_missing": "Required PLE companion table is missing",
   "device.label.polystrata_hardware_fit": "Hardware supports PolyStrata",
   "device.label.powershell_not_found": "PowerShell not found for GPU detection",
   "device.label.probe_timeout": "System probe timed out",

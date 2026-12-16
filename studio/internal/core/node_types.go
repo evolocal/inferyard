@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/remote"
 	"strings"
 	"sync"
@@ -113,8 +114,9 @@ type NodeDownloadStartRequest struct {
 	BuildID               string               `json:"build_id,omitempty"`
 	TargetPlatform        string               `json:"target_platform,omitempty"`
 	InstallMode           string               `json:"install_mode,omitempty"`
-	ExpectedSHA256        string               `json:"expected_sha256,omitempty"`
-	RuntimeProfile        string               `json:"runtime_profile,omitempty"`
+	ExpectedSHA256        string                            `json:"expected_sha256,omitempty"`
+	Companions            []provisioning.ModelCompanionSpec `json:"companions,omitempty"`
+	RuntimeProfile        string                            `json:"runtime_profile,omitempty"`
 	RuntimeSourceURL      string               `json:"runtime_source_url,omitempty"`
 	RuntimeExpectedSHA256 string               `json:"runtime_expected_sha256,omitempty"`
 	RuntimeSources        []NodeRuntimeArchive `json:"runtime_sources,omitempty"`

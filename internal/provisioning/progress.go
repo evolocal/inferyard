@@ -397,7 +397,7 @@ func openOutputDirectoryChecked(outDir string, resume bool, allowedParts, finalN
 	return resolved, nil
 }
 
-func preflightModelAcquireOutDir(outDir string, resume bool, finalName string) error {
+func preflightModelAcquireOutDir(outDir string, resume bool, finalNames ...string) error {
 	if outDir == "" {
 		return NewPrepError("invalid_input", 2, nil)
 	}
@@ -415,11 +415,12 @@ func preflightModelAcquireOutDir(outDir string, resume bool, finalName string) e
 	if !resume || !isNonSymlinkDir(info) {
 		return NewPrepError("output_exists", 2, nil)
 	}
-	return preflightResumeOutputDir(absOut, finalName)
+	return preflightResumeOutputDir(absOut, finalNames...)
 }
 
-func preflightResumeOutputDir(absOut, finalName string) error {
-	for _, name := range []string{"source.json", finalName} {
+func preflightResumeOutputDir(absOut string, finalNames ...string) error {
+	checks := append([]string{"source.json"}, finalNames...)
+	for _, name := range checks {
 		if name == "" {
 			continue
 		}

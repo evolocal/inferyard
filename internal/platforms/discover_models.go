@@ -331,6 +331,7 @@ func inspectStandaloneGGUFEntry(p, resolved string, skipSecondarySplit bool) (gg
 	if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
 		files = []ggufFileSize{{path: resolved, size: sz}}
 	}
+	applyStandaloneCompanionInfo(p, resolved, info, &files)
 	return ggufInspectedEntry{info: info, files: files}, true
 }
 
@@ -340,10 +341,11 @@ func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufI
 		path     string
 		resolved string
 	}
+	companionTargets := collectStandaloneCompanionTargets(standalone)
 	filteredStandalone := make([]standaloneItem, 0, len(standalone))
 	for _, p := range standalone {
 		resolved := safeResolveText(p)
-		if shardTargets[resolved] {
+		if shardTargets[resolved] || companionTargets[resolved] {
 			continue
 		}
 		filteredStandalone = append(filteredStandalone, standaloneItem{path: p, resolved: resolved})

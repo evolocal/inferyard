@@ -21,6 +21,7 @@ type stagedBundleItem struct {
 	partName       string
 	expectedSize   *int64
 	expectedSHA256 string
+	authOrigin     *URLOrigin
 }
 
 func safeRelPath(rawPath, prefix string) (string, bool) {
@@ -114,6 +115,18 @@ func finalizeBundleDownload(
 	allowedParts map[string]bool, opts ModelAcquireOptions, token string, authOrigin *URLOrigin,
 	emitter *ProgressEmitter, recordFields map[string]any, includeShards bool,
 ) ([]map[string]any, int64, string, error) {
+	return finalizeBundleDownloadWithCompanions(
+		ctx, client, outPath, items, allowedParts, opts, token, authOrigin, emitter,
+		recordFields, includeShards, nil, "",
+	)
+}
+
+func finalizeBundleDownloadWithCompanions(
+	ctx context.Context, client *HTTPClient, outPath string, items []stagedBundleItem,
+	allowedParts map[string]bool, opts ModelAcquireOptions, token string, authOrigin *URLOrigin,
+	emitter *ProgressEmitter, recordFields map[string]any, includeShards bool,
+	companions []resolvedModelCompanion, primaryRelPath string,
+) ([]map[string]any, int64, string, error) {
 	cleanup := func() {
 		if opts.Resume {
 			CleanupParts(outPath, "source.json.part", "model-assets.json.part")
@@ -146,11 +159,15 @@ func finalizeBundleDownload(
 	downloaded := make([]downloadedItem, 0, len(items))
 	var offset int64
 	for _, it := range items {
+		itemAuth := authOrigin
+		if it.authOrigin != nil {
+			itemAuth = it.authOrigin
+		}
 		dlRes, err := DownloadFile(ctx, DownloadFileOptions{
 			URL: it.url, DestPath: filepath.Join(outPath, it.partName),
 			ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256,
 			Token: token, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
-			Emitter: emitter, Client: client, AuthOrigin: authOrigin,
+			Emitter: emitter, Client: client, AuthOrigin: itemAuth,
 			IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch",
 			RequireNonEmpty: true, BaseOffset: offset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal,
 		})
@@ -210,6 +227,14 @@ func finalizeBundleDownload(
 	if includeShards {
 		record["shards"] = entries
 	}
+	if compRecords := companionRecordMaps(companions, entries); len(compRecords) > 0 {
+		record["companions"] = compRecords
+	}
+	if primaryRelPath != "" {
+		if psha := primarySHAFromEntries(entries, primaryRelPath); psha != "" {
+			record["primary_sha256"] = psha
+		}
+	}
 	if err := writeJSONIndentedFile(outPath, "source.json.part", record); err != nil {
 		cleanup()
 		return nil, 0, "", err
@@ -223,7 +248,7 @@ func finalizeBundleDownload(
 }
 
 func acquireShardedGGUF(
-	ctx context.Context, source ModelSource, opts ModelAcquireOptions,
+	ctx context.Context, source ModelSource, companions []resolvedModelCompanion, opts ModelAcquireOptions,
 	token string, client *HTTPClient, emitter *ProgressEmitter,
 ) (map[string]any, error) {
 	filename, remoteDir := source.Path, ""
@@ -234,11 +259,16 @@ func acquireShardedGGUF(
 	if !ok {
 		return nil, NewPrepError("invalid_model_source", 2, nil)
 	}
+	compByName := make(map[string]resolvedModelCompanion, len(companions))
+	for _, c := range companions {
+		compByName[strings.ToLower(c.filename)] = c
+	}
+	usedCompanion := map[string]bool{}
 	shardNames := make([]string, total)
 	usedParts := map[string]bool{}
 	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
 	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
-	items := make([]stagedBundleItem, 0, total)
+	items := make([]stagedBundleItem, 0, total+len(companions))
 	authOrigin := authOriginForHost(source.Host(), token, opts.HFEndpoint)
 
 	for i := 0; i < total; i++ {
@@ -246,12 +276,41 @@ func acquireShardedGGUF(
 		shardNames[i], finalNames[shardName] = shardName, true
 		partName := partNameForRelPath(shardName, i, usedParts)
 		allowedParts[partName] = true
+		if comp, hasOverride := compByName[strings.ToLower(shardName)]; hasOverride {
+			usedCompanion[strings.ToLower(shardName)] = true
+			items = append(items, stagedBundleItem{
+				relPath:        shardName,
+				url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
+				partName:       partName,
+				expectedSize:   comp.expectedSize,
+				expectedSHA256: comp.expectedSHA256,
+				authOrigin:     authOriginForHost(comp.source.Host(), token, opts.HFEndpoint),
+			})
+			continue
+		}
 		remotePath := shardName
 		if remoteDir != "" {
 			remotePath = remoteDir + "/" + shardName
 		}
 		items = append(items, stagedBundleItem{
-			relPath: shardName, url: buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, remotePath, opts.HFEndpoint), partName: partName,
+			relPath: shardName, url: buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, remotePath, opts.HFEndpoint),
+			partName: partName, authOrigin: authOrigin,
+		})
+	}
+	for _, comp := range companions {
+		if usedCompanion[strings.ToLower(comp.filename)] {
+			continue
+		}
+		finalNames[comp.filename] = true
+		partName := partNameForRelPath(comp.filename, len(items), usedParts)
+		allowedParts[partName] = true
+		items = append(items, stagedBundleItem{
+			relPath:        comp.filename,
+			url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
+			partName:       partName,
+			expectedSize:   comp.expectedSize,
+			expectedSHA256: comp.expectedSHA256,
+			authOrigin:     authOriginForHost(comp.source.Host(), token, opts.HFEndpoint),
 		})
 	}
 	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
@@ -262,7 +321,13 @@ func acquireShardedGGUF(
 		if isContextCanceled(ctx, nil) {
 			return nil, context.Canceled
 		}
-		items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, token, authOrigin)
+		if items[i].expectedSize == nil {
+			itemAuth := authOrigin
+			if items[i].authOrigin != nil {
+				itemAuth = items[i].authOrigin
+			}
+			items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, token, itemAuth)
+		}
 	}
 	if isContextCanceled(ctx, nil) {
 		return nil, context.Canceled
@@ -271,17 +336,24 @@ func acquireShardedGGUF(
 	if remoteDir != "" {
 		firstRemote = remoteDir + "/" + shardNames[0]
 	}
-	entries, totalBytes, manifestSHA, err := finalizeBundleDownload(
+	entries, totalBytes, manifestSHA, err := finalizeBundleDownloadWithCompanions(
 		ctx, client, outPath, items, allowedParts, opts, token, authOrigin, emitter,
 		map[string]any{
 			"kind": "gguf_sharded", "platform": source.Platform,
 			"repository": source.Repository, "revision": source.Revision, "path": firstRemote,
-		}, true,
+		}, true, companions, shardNames[0],
 	)
 	if err != nil {
 		return nil, err
 	}
-	return bundleResponse(outPath, filepath.Join(outPath, shardNames[0]), "gguf", totalBytes, manifestSHA, map[string]any{"shards": entries}), nil
+	extra := map[string]any{"shards": entries}
+	if compRecords := companionRecordMaps(companions, entries); len(compRecords) > 0 {
+		extra["companions"] = compRecords
+	}
+	if psha := primarySHAFromEntries(entries, shardNames[0]); psha != "" {
+		extra["primary_sha256"] = psha
+	}
+	return bundleResponse(outPath, filepath.Join(outPath, shardNames[0]), "gguf", totalBytes, manifestSHA, extra), nil
 }
 
 func listingErr(cause string) *PreparationError {
