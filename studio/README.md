@@ -27,7 +27,7 @@ On macOS, open the downloaded `.dmg` from [Releases](https://github.com/evolocal
 | **Reports** *(Benchmark)* | **Benchmark Reports**, **Long-Context Speed**, and **Best Config** tabs: local & auto-synced remote v3 `studio.json` reports, **Batch Overview**, **Cross-Machine Report Comparison**, 2× Retina PNG **Export Benchmark Image**, sandboxed animated SVG showcase, searchable **Per-Case Results**, and **Run with Config** bridge |
 | **Leaderboard** *(Benchmark)* | Built-in **Official Baselines**, **Community Aggregates**, **Community Runs**, and **Pelican Gallery** tabs with multi-dimensional filtering, grouping, sorting, sandboxed SVG lightbox inspection, and in-app `@handle` public profiles |
 | **My Space** *(sidebar account bar)* | Cross-workspace account space for editing display name/bio, managing shared benchmark submissions (attribution, note, withdraw, delete), and tracking feedback tickets with team replies |
-| **Settings** *(sidebar footer)* | **General** (**Appearance**, 5 accent themes, 5 font size presets, **Language**, **System Tray**, **Notifications** (`All` / `Errors Only` / `Muted`), **Workspace Directory**, **Default Download Source**, HTTP(S) proxy, **Software Update**) and **About** (app/core version, build info, diagnostics copy) |
+| **Settings** *(sidebar footer)* | **General** (**Appearance**, 5 accent themes, 5 font size presets, **Language**, **System Tray**, **Command-Line Tool (`inferyard`)** PATH linking & conflict takeover, **Notifications** (`All` / `Errors Only` / `Muted`), **Workspace Directory**, **Default Download Source**, HTTP(S) proxy, **Software Update**) and **About** (app/core version, build info, diagnostics copy) |
 
 ### Match models and engines
 
@@ -118,7 +118,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`, plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## Verification
 

@@ -28,30 +28,39 @@
 - **结果可信且可复现：** 基于人工审核的冻结测评题集按固定规则评分，不靠模型当裁判；质量、速度与实时资源曲线分维度呈现，原始答案完整留存本地可核验。
 - **自动找出本机最佳组合：** 支持常规质量测评、**长上下文速度**（`64K`–`256K`）与 **最佳配置** 对比，帮你快速选出当前硬件下又快又准的配置。
 - **本地运行与对话体验：** 并行运行本地 OpenAI 兼容模型服务，实时查看资源占用，并在内置对话中直接体验（支持 **思考模式**）。
-- **轻量原生，开箱即用：** 提供原生桌面应用（[InferYard Studio](studio/README.md)）与独立 CLI（`inferyard`），下载即可上手，无需先配 Python 环境。
+- **轻量原生，开箱即用：** 原生桌面应用（[InferYard Studio](studio/README.md)）内置同版本 `inferyard` CLI，另提供面向服务器与 CI 的独立无头 CLI，无需先配 Python 环境即可上手。
 - **多机统一管理与跨机对比：** 在同一工作台接入多台 macOS / Windows / Linux 机器，直接本地调用远端模型服务，并同屏对比不同硬件的实测表现。
 - **一键分享与 MCP 自动化：** 一键导出[测评图](studio/README.md#export-a-benchmark-image)，按需将实测结果[推送到社区](studio/README.md#share-results-with-the-community)榜单，并通过内置 [本地 MCP 服务](studio/README.md#local-mcp-server) 让 AI 客户端直接调度。
 
 ## 快速开始
 
-### 桌面端（InferYard Studio）
+### 桌面端（InferYard Studio，内置同版本 CLI）
 
-从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 下载 macOS、Windows 或 Linux 安装包。打开 **模型 → 推荐** 即可快速启动模型，或切换到 **测评** 运行测评题集。
+从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 下载 macOS、Windows 或 Linux 安装包。Studio 安装包已内置同版本 `inferyard` CLI，并随 Studio 自更新自动同步，不会产生同机双版本：
 
-### 终端（`inferyard` CLI）
+- **Windows：** 安装器会自动将 `{app}\bin\inferyard.exe` 加入用户 `PATH`。
+- **macOS 与 Linux：** 打开 **设置 → 通用 → 命令行工具（`inferyard`）** 一键接入 `~/.local/bin/inferyard`（支持自动检测与接管已有独立版）。
+
+打开 **模型 → 推荐** 即可快速启动模型，或切换到 **测评** 运行测评题集。
+
+### 无头服务器 / CI（独立 `inferyard` CLI）
+
+仅在未安装 Studio 的服务器、CI 或纯终端环境使用：
 
 ```sh
-# macOS 与 Linux
+# macOS 与 Linux（自动检测本机 Studio 避免双版本；支持 --link-studio / --force-standalone）
 curl -fsSL https://updates.evolocal.ai/install.sh | sh
 ```
 
 ```powershell
-# Windows x64 (PowerShell)
+# Windows x64（PowerShell；支持 -LinkStudio / -ForceStandalone）
 irm https://updates.evolocal.ai/install.ps1 | iex
 ```
 
 ```sh
 inferyard --version
+inferyard doctor            # 检查当前生效 CLI、Studio 内置版与 PATH 多版本冲突
+inferyard update            # 独立版自动更新（Studio 托管版由 Studio 统一更新）
 inferyard init --out ./ws
 inferyard --help
 

@@ -5,6 +5,8 @@
 .DESCRIPTION
   Downloads the release binary and SHA256SUMS, verifies the SHA-256 checksum,
   and atomically installs inferyard.exe into the target bin directory.
+  Refuses to install a duplicate standalone copy when InferYard Studio is detected
+  unless -LinkStudio or -ForceStandalone is passed.
 
 .EXAMPLE
   irm https://updates.evolocal.ai/install.ps1 | iex
@@ -18,6 +20,9 @@ param(
   [string]$InstallDir = $env:INFERYARD_INSTALL_DIR,
   [string]$DownloadBase = $env:INFERYARD_DOWNLOAD_BASE,
   [string]$Repo = $(if ($env:INFERYARD_REPO) { $env:INFERYARD_REPO } else { 'evolocal/inferyard' }),
+  [string]$StudioCli = $env:INFERYARD_STUDIO_CLI,
+  [switch]$LinkStudio,
+  [switch]$ForceStandalone,
   [switch]$Help
 )
 
@@ -29,7 +34,7 @@ Install the standalone pure-Go InferYard CLI (inferyard.exe) on Windows x64.
 
 Usage:
   irm https://updates.evolocal.ai/install.ps1 | iex
-  .\install.ps1 [-Version <X.Y.Z>] [-InstallDir <path>] [-Repo <owner/repo>] [-DownloadBase <url>]
+  .\install.ps1 [-Version <X.Y.Z>] [-InstallDir <path>] [-Repo <owner/repo>] [-DownloadBase <url>] [-LinkStudio | -ForceStandalone] [-StudioCli <path>]
 
 Parameters:
   -Version <X.Y.Z>      Install a specific release version (leading 'v' optional).
@@ -38,16 +43,26 @@ Parameters:
   -Repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   -DownloadBase <url>   Base URL hosting SHA256SUMS and release binaries
                         (for mirrors or local testing).
+  -LinkStudio           Configure user PATH to use the detected InferYard Studio CLI
+                        instead of downloading a standalone copy.
+  -ForceStandalone      Install a standalone binary even if InferYard Studio is detected.
+  -StudioCli <path>     Explicit path to InferYard Studio's bundled inferyard.exe.
   -Help                 Show this help message and exit.
 
 Environment variables:
-  INFERYARD_VERSION        Same as -Version
-  INFERYARD_INSTALL_DIR    Same as -InstallDir
-  INFERYARD_REPO           Same as -Repo
-  INFERYARD_DOWNLOAD_BASE  Same as -DownloadBase
-  HTTPS_PROXY              Optional HTTPS proxy URL
+  INFERYARD_VERSION               Same as -Version
+  INFERYARD_INSTALL_DIR           Same as -InstallDir
+  INFERYARD_REPO                  Same as -Repo
+  INFERYARD_DOWNLOAD_BASE         Same as -DownloadBase
+  INFERYARD_STUDIO_CLI            Same as -StudioCli
+  INFERYARD_IGNORE_SYSTEM_STUDIO  Set to 1 to skip default Windows Studio path detection
+  HTTPS_PROXY                     Optional HTTPS proxy URL
 '@
   return
+}
+
+if ($LinkStudio -and $ForceStandalone) {
+  throw '-LinkStudio and -ForceStandalone are mutually exclusive'
 }
 
 # Enforce TLS 1.2+ on Windows PowerShell 5.1.
@@ -84,6 +99,10 @@ if ($InstallDir -match '[\r\n\0]') {
   throw "Invalid install directory: $InstallDir"
 }
 
+if (-not [string]::IsNullOrWhiteSpace($StudioCli) -and $StudioCli -match '[\r\n\0]') {
+  throw "Invalid Studio CLI path: $StudioCli"
+}
+
 # Validate optional DownloadBase override.
 $BaseUrl = $null
 if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
@@ -94,7 +113,7 @@ if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
   $BaseUrl = $TrimmedBase.TrimEnd('/')
 }
 
-# Resolve and strictly validate X.Y.Z version.
+# Validate explicit Version before Studio detection or network calls.
 $Ver = $null
 if (-not [string]::IsNullOrWhiteSpace($Version)) {
   $Candidate = $Version.Trim()
@@ -105,7 +124,115 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
     throw "Invalid version: $Version (expected strict X.Y.Z)"
   }
   $Ver = $Candidate
-} else {
+}
+
+# Detect existing InferYard Studio bundled CLI unless -ForceStandalone is set.
+if (-not $ForceStandalone) {
+  $DetectedStudioCli = $null
+  if (-not [string]::IsNullOrWhiteSpace($StudioCli)) {
+    $TrimmedStudio = $StudioCli.Trim()
+    if (Test-Path -LiteralPath $TrimmedStudio -PathType Leaf) {
+      $DetectedStudioCli = (Get-Item -LiteralPath $TrimmedStudio).FullName
+    } elseif ($PSBoundParameters.ContainsKey('StudioCli')) {
+      throw "Specified Studio CLI not found: $TrimmedStudio"
+    }
+  }
+
+  if (-not $DetectedStudioCli -and $env:INFERYARD_IGNORE_SYSTEM_STUDIO -ne '1') {
+    $StudioCandidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+      $StudioCandidates += Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'InferYard Studio') 'bin\inferyard.exe'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:ProgramFiles)) {
+      $StudioCandidates += Join-Path (Join-Path $env:ProgramFiles 'InferYard Studio') 'bin\inferyard.exe'
+    }
+    foreach ($Cand in $StudioCandidates) {
+      if (Test-Path -LiteralPath $Cand -PathType Leaf) {
+        $DetectedStudioCli = (Get-Item -LiteralPath $Cand).FullName
+        break
+      }
+    }
+  }
+
+  if ($LinkStudio) {
+    if (-not $DetectedStudioCli) {
+      throw 'InferYard Studio CLI not found; install InferYard Studio or pass -StudioCli <path>'
+    }
+    $StudioBinDir = (Split-Path -Parent $DetectedStudioCli).TrimEnd('\')
+
+    # Clean up stale standalone inferyard.exe only inside the target $InstallDir
+    # (which defaults to %LOCALAPPDATA%\inferyard\bin when -InstallDir is omitted),
+    # and never delete the Studio CLI binary itself.
+    $TargetBin = Join-Path $InstallDir 'inferyard.exe'
+    if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
+      $ResolvedStale = (Get-Item -LiteralPath $TargetBin).FullName
+      if (-not [string]::Equals($ResolvedStale, $DetectedStudioCli, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath $ResolvedStale -Force
+        Write-Output "Removed stale standalone CLI at $ResolvedStale"
+      }
+    }
+
+    # Ensure Studio's bin directory is on user PATH (HKCU\Environment\Path).
+    $UserPathRaw = [System.Environment]::GetEnvironmentVariable('Path', 'User')
+    $UserEntries = if ($UserPathRaw) {
+      @($UserPathRaw -split ';' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim().TrimEnd('\') })
+    } else {
+      @()
+    }
+    $AlreadyInUserPath = $false
+    foreach ($Entry in $UserEntries) {
+      if ([string]::Equals($Entry, $StudioBinDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $AlreadyInUserPath = $true
+        break
+      }
+    }
+
+    if ($AlreadyInUserPath) {
+      Write-Output "Studio CLI bin directory is already in user PATH: $StudioBinDir"
+    } elseif ($env:INFERYARD_SKIP_USER_PATH_MUTATION -eq '1') {
+      Write-Output "Add Studio CLI bin directory to your user PATH:"
+      Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$StudioBinDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+    } else {
+      try {
+        $UpdatedUserPath = if ([string]::IsNullOrWhiteSpace($UserPathRaw)) { $StudioBinDir } else { "$StudioBinDir;$UserPathRaw" }
+        [System.Environment]::SetEnvironmentVariable('Path', $UpdatedUserPath, 'User')
+        Write-Output "Added Studio CLI bin directory to user PATH: $StudioBinDir"
+      } catch {
+        Write-Output "Unable to update user PATH automatically ($($_.Exception.Message)). Run:"
+        Write-Output "  [Environment]::SetEnvironmentVariable('Path', `"$StudioBinDir;`" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')"
+      }
+    }
+
+    Write-Output "Linked InferYard Studio CLI: $DetectedStudioCli"
+    $SessionEntries = if ($env:PATH) {
+      @($env:PATH -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') })
+    } else {
+      @()
+    }
+    if ($SessionEntries -notcontains $StudioBinDir) {
+      Write-Output ''
+      Write-Output "For the current PowerShell session, run:"
+      Write-Output "  `$env:PATH = `"$StudioBinDir;`$env:PATH`""
+    }
+    return
+  }
+
+  if ($DetectedStudioCli) {
+    throw @"
+InferYard Studio already includes the inferyard CLI at:
+  $DetectedStudioCli
+
+Refusing to install a duplicate standalone binary to avoid PATH conflicts.
+Choose one of:
+  1. Enable CLI integration in InferYard Studio (Settings -> CLI)
+  2. Re-run with -LinkStudio to put Studio's CLI bin directory on your user PATH
+  3. Re-run with -ForceStandalone to install a separate standalone binary
+"@
+  }
+}
+
+# Resolve latest release version if not pinned.
+if (-not $Ver) {
   $LatestEndpoint = "https://github.com/$Repo/releases/latest"
   $Req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($LatestEndpoint)
   $Req.AllowAutoRedirect = $true

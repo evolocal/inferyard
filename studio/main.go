@@ -236,6 +236,7 @@ func runMain() (exitCode int) {
 		log.Printf("Studio local gateway disabled: %v", gwErr)
 	}
 	service.StartAutoEnvironmentSetup()
+	service.StartBackgroundCLILinkRepair()
 	defer func() {
 		if !shutdownStudio(service, mcpServer, localGateway, status) {
 			exitCode = 1

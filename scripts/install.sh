@@ -7,6 +7,7 @@ set -eu
 DEFAULT_REPO="evolocal/inferyard"
 TMP_DIR=""
 TMP_BIN=""
+TMP_LINK_DIR=""
 
 usage() {
   cat <<'EOF'
@@ -24,13 +25,19 @@ Options:
   --repo <owner/repo>    GitHub repository (default: evolocal/inferyard).
   --download-base <url>  Base URL hosting SHA256SUMS and release binaries
                          (for mirrors or local testing).
+  --link-studio          Symlink inferyard to the detected InferYard Studio CLI
+                         instead of downloading a standalone binary.
+  --force-standalone     Install a standalone binary even if InferYard Studio is detected.
+  --studio-cli <path>    Explicit path to InferYard Studio's bundled CLI binary.
   -h, --help             Show this help message and exit.
 
 Environment variables:
-  INFERYARD_VERSION        Same as --version
-  INFERYARD_INSTALL_DIR    Same as --dir
-  INFERYARD_REPO           Same as --repo
-  INFERYARD_DOWNLOAD_BASE  Same as --download-base
+  INFERYARD_VERSION               Same as --version
+  INFERYARD_INSTALL_DIR           Same as --dir
+  INFERYARD_REPO                  Same as --repo
+  INFERYARD_DOWNLOAD_BASE         Same as --download-base
+  INFERYARD_STUDIO_CLI            Same as --studio-cli
+  INFERYARD_IGNORE_SYSTEM_STUDIO  Set to 1 to skip macOS Applications Studio detection
 EOF
 }
 
@@ -43,6 +50,10 @@ cleanup() {
   if [ -n "${TMP_BIN:-}" ]; then
     rm -f "$TMP_BIN" 2>/dev/null || true
     TMP_BIN=""
+  fi
+  if [ -n "${TMP_LINK_DIR:-}" ]; then
+    rm -rf "$TMP_LINK_DIR" 2>/dev/null || true
+    TMP_LINK_DIR=""
   fi
   if [ -n "${TMP_DIR:-}" ]; then
     rm -rf "$TMP_DIR" 2>/dev/null || true
@@ -104,6 +115,102 @@ detect_platform() {
     arm64|aarch64) ARCH="arm64" ;;
     x86_64|amd64) ARCH="amd64" ;;
     *) die "Unsupported architecture: $RAW_ARCH (supported: arm64, amd64)" ;;
+  esac
+}
+
+resolve_link_target() {
+  _p="$1"
+  _hops=0
+  while [ -L "$_p" ] && [ "$_hops" -lt 16 ]; do
+    _dir=$(cd "$(dirname "$_p")" 2>/dev/null && pwd -P) || return 1
+    _target=$(readlink "$_p") || return 1
+    case "$_target" in
+      /*) _p="$_target" ;;
+      *) _p="${_dir}/${_target}" ;;
+    esac
+    _hops=$((_hops + 1))
+  done
+  [ ! -L "$_p" ] && [ -f "$_p" ] || return 1
+  _dir=$(cd "$(dirname "$_p")" 2>/dev/null && pwd -P) || return 1
+  if [ "$_dir" = "/" ]; then
+    printf '/%s\n' "$(basename "$_p")"
+  else
+    printf '%s/%s\n' "$_dir" "$(basename "$_p")"
+  fi
+}
+
+is_studio_cli_path() {
+  _cand="$1"
+  [ -f "$_cand" ] && [ -x "$_cand" ] || return 1
+  case "$_cand" in
+    *"/InferYard Studio.app/Contents/MacOS/"*|*"/InferYard Studio.app/Contents/Resources/bin/"*)
+      return 0
+      ;;
+  esac
+  _dir=$(dirname "$_cand")
+  [ -f "${_dir}/inferyard-studio" ] && [ -x "${_dir}/inferyard-studio" ]
+}
+
+detect_studio_cli() {
+  _target_bin="$1"
+  _override="$2"
+  _override_from_flag="$3"
+
+  DETECTED_STUDIO_CLI=""
+  if [ -n "$_override" ]; then
+    if [ -f "$_override" ] && [ -x "$_override" ]; then
+      _resolved=$(resolve_link_target "$_override" 2>/dev/null || true)
+      if [ -n "$_resolved" ] && [ -f "$_resolved" ] && [ -x "$_resolved" ]; then
+        DETECTED_STUDIO_CLI="$_resolved"
+        return 0
+      fi
+    fi
+    if [ "$_override_from_flag" = "1" ]; then
+      die "Specified Studio CLI is missing or not executable: $_override"
+    fi
+  fi
+
+  if [ "$OS" = "darwin" ] && [ "${INFERYARD_IGNORE_SYSTEM_STUDIO:-0}" != "1" ]; then
+    for _cand in \
+      "/Applications/InferYard Studio.app/Contents/MacOS/inferyard" \
+      "/Applications/InferYard Studio.app/Contents/Resources/bin/inferyard"
+    do
+      if [ -f "$_cand" ] && [ -x "$_cand" ]; then
+        DETECTED_STUDIO_CLI=$(resolve_link_target "$_cand" 2>/dev/null || printf '%s\n' "$_cand")
+        return 0
+      fi
+    done
+    if [ -n "${HOME:-}" ]; then
+      for _cand in \
+        "${HOME}/Applications/InferYard Studio.app/Contents/MacOS/inferyard" \
+        "${HOME}/Applications/InferYard Studio.app/Contents/Resources/bin/inferyard"
+      do
+        if [ -f "$_cand" ] && [ -x "$_cand" ]; then
+          DETECTED_STUDIO_CLI=$(resolve_link_target "$_cand" 2>/dev/null || printf '%s\n' "$_cand")
+          return 0
+        fi
+      done
+    fi
+  fi
+
+  # Detect existing live symlink into Studio or co-located regular file beside inferyard-studio.
+  if [ -f "$_target_bin" ]; then
+    _resolved=$(resolve_link_target "$_target_bin" 2>/dev/null || true)
+    if [ -n "$_resolved" ] && is_studio_cli_path "$_resolved"; then
+      DETECTED_STUDIO_CLI="$_resolved"
+      return 0
+    fi
+  fi
+}
+
+print_path_hint() {
+  _dir="$1"
+  case ":${PATH:-}:" in
+    *":${_dir}:"*|*":${_dir}/:"*) ;;
+    *)
+      printf '\nAdd %s to your PATH to run inferyard directly:\n' "$_dir"
+      printf '  export PATH="%s:$PATH"\n' "$_dir"
+      ;;
   esac
 }
 
@@ -180,6 +287,10 @@ main() {
   INSTALL_DIR="${INFERYARD_INSTALL_DIR:-}"
   REPO="${INFERYARD_REPO:-$DEFAULT_REPO}"
   DOWNLOAD_BASE="${INFERYARD_DOWNLOAD_BASE:-}"
+  STUDIO_CLI_OVERRIDE="${INFERYARD_STUDIO_CLI:-}"
+  STUDIO_CLI_FLAG_SET=0
+  LINK_STUDIO=0
+  FORCE_STANDALONE=0
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -223,6 +334,25 @@ main() {
         DOWNLOAD_BASE="${1#--download-base=}"
         shift
         ;;
+      --studio-cli)
+        [ "$#" -ge 2 ] || die "--studio-cli requires a value"
+        STUDIO_CLI_OVERRIDE="$2"
+        STUDIO_CLI_FLAG_SET=1
+        shift 2
+        ;;
+      --studio-cli=*)
+        STUDIO_CLI_OVERRIDE="${1#--studio-cli=}"
+        STUDIO_CLI_FLAG_SET=1
+        shift
+        ;;
+      --link-studio)
+        LINK_STUDIO=1
+        shift
+        ;;
+      --force-standalone)
+        FORCE_STANDALONE=1
+        shift
+        ;;
       --)
         shift
         [ "$#" -eq 0 ] || die "Unexpected positional argument: $1"
@@ -233,6 +363,9 @@ main() {
     esac
   done
 
+  if [ "$LINK_STUDIO" = "1" ] && [ "$FORCE_STANDALONE" = "1" ]; then
+    die "--link-studio and --force-standalone are mutually exclusive"
+  fi
   if [ -z "$INSTALL_DIR" ]; then
     [ -n "${HOME:-}" ] || die "HOME is not set; pass --dir <path>"
     INSTALL_DIR="${HOME}/.local/bin"
@@ -240,23 +373,75 @@ main() {
   if ! validate_dir "$INSTALL_DIR"; then
     die "Invalid install directory: $INSTALL_DIR"
   fi
+  if [ -n "$STUDIO_CLI_OVERRIDE" ] && ! validate_dir "$STUDIO_CLI_OVERRIDE"; then
+    die "Invalid Studio CLI path: $STUDIO_CLI_OVERRIDE"
+  fi
   if ! validate_repo "$REPO"; then
     die "Invalid repository name: $REPO (expected owner/repo)"
   fi
   if [ -n "$DOWNLOAD_BASE" ] && ! validate_url "$DOWNLOAD_BASE"; then
     die "Invalid download base URL: $DOWNLOAD_BASE"
   fi
-
-  command -v curl >/dev/null 2>&1 || die "curl is required to install inferyard"
-
-  detect_platform
-
   if [ -n "$VERSION" ]; then
     VER="${VERSION#v}"
     if ! validate_semver "$VER"; then
       die "Invalid version: $VERSION (expected strict X.Y.Z)"
     fi
-  else
+  fi
+
+  detect_platform
+
+  TARGET_DIR="${INSTALL_DIR%/}"
+  [ -n "$TARGET_DIR" ] || TARGET_DIR="/"
+  TARGET_BIN="${TARGET_DIR}/inferyard"
+
+  if [ "$FORCE_STANDALONE" != "1" ]; then
+    detect_studio_cli "$TARGET_BIN" "$STUDIO_CLI_OVERRIDE" "$STUDIO_CLI_FLAG_SET"
+    if [ "$LINK_STUDIO" = "1" ]; then
+      if [ -z "$DETECTED_STUDIO_CLI" ]; then
+        die "InferYard Studio CLI not found; install InferYard Studio or pass --studio-cli <path>"
+      fi
+      mkdir -p "$INSTALL_DIR"
+      if [ -d "$TARGET_BIN" ]; then
+        die "Install destination is an existing directory: $TARGET_BIN"
+      fi
+      TARGET_DIR_PHYS=$(cd "$TARGET_DIR" 2>/dev/null && pwd -P) || TARGET_DIR_PHYS="$TARGET_DIR"
+      if [ "$TARGET_DIR_PHYS" = "/" ]; then
+        TARGET_BIN_PHYS="/inferyard"
+      else
+        TARGET_BIN_PHYS="${TARGET_DIR_PHYS}/inferyard"
+      fi
+      if [ "$DETECTED_STUDIO_CLI" = "$TARGET_BIN_PHYS" ] || {
+        [ ! -L "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] && [ "$DETECTED_STUDIO_CLI" -ef "$TARGET_BIN" ] 2>/dev/null
+      }; then
+        printf 'inferyard is already installed at %s (bundled with InferYard Studio)\n' "$TARGET_BIN"
+        print_path_hint "$TARGET_DIR"
+        exit 0
+      fi
+      TMP_LINK_DIR=$(mktemp -d "${TARGET_DIR}/.inferyard.link.XXXXXX")
+      ln -s "$DETECTED_STUDIO_CLI" "${TMP_LINK_DIR}/inferyard"
+      mv -f "${TMP_LINK_DIR}/inferyard" "$TARGET_BIN"
+      rmdir "$TMP_LINK_DIR"
+      TMP_LINK_DIR=""
+      printf 'Linked inferyard -> %s at %s\n' "$DETECTED_STUDIO_CLI" "$TARGET_BIN"
+      print_path_hint "$TARGET_DIR"
+      exit 0
+    fi
+    if [ -n "$DETECTED_STUDIO_CLI" ]; then
+      printf 'Error: InferYard Studio already includes the inferyard CLI at:\n' >&2
+      printf '  %s\n\n' "$DETECTED_STUDIO_CLI" >&2
+      printf 'Refusing to install a duplicate standalone binary to avoid PATH conflicts.\n' >&2
+      printf 'Choose one of:\n' >&2
+      printf '  1. Enable CLI integration in InferYard Studio (Settings -> CLI)\n' >&2
+      printf '  2. Re-run with --link-studio to symlink %s to Studio\n' "$TARGET_BIN" >&2
+      printf '  3. Re-run with --force-standalone to install a separate standalone binary\n' >&2
+      exit 1
+    fi
+  fi
+
+  command -v curl >/dev/null 2>&1 || die "curl is required to install inferyard"
+
+  if [ -z "$VERSION" ]; then
     resolve_latest_version "$REPO"
   fi
 
@@ -286,9 +471,6 @@ main() {
   fi
 
   mkdir -p "$INSTALL_DIR"
-  TARGET_DIR="${INSTALL_DIR%/}"
-  [ -n "$TARGET_DIR" ] || TARGET_DIR="/"
-  TARGET_BIN="${TARGET_DIR}/inferyard"
   if [ -d "$TARGET_BIN" ]; then
     die "Install destination is an existing directory: $TARGET_BIN"
   fi
@@ -302,14 +484,7 @@ main() {
   cleanup
 
   printf 'Installed inferyard v%s to %s\n' "$VER" "$TARGET_BIN"
-
-  case ":${PATH:-}:" in
-    *":${TARGET_DIR}:"*|*":${TARGET_DIR}/:"*) ;;
-    *)
-      printf '\nAdd %s to your PATH to run inferyard directly:\n' "$TARGET_DIR"
-      printf '  export PATH="%s:$PATH"\n' "$TARGET_DIR"
-      ;;
-  esac
+  print_path_hint "$TARGET_DIR"
 }
 
 main "$@"

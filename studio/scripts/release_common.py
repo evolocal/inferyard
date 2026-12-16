@@ -38,6 +38,19 @@ def executable_name(target: str) -> str:
     return "inferyard-studio.exe" if target.startswith("windows") else "inferyard-studio"
 
 
+def cli_executable_name(target: str) -> str:
+    return "inferyard.exe" if target.startswith("windows") else "inferyard"
+
+
+def packaged_cli_relpath(target: str) -> str:
+    executable = cli_executable_name(target)
+    if target.startswith("darwin"):
+        return f"InferYard Studio.app/Contents/MacOS/{executable}"
+    if target.startswith("windows"):
+        return f"bin/{executable}"
+    return executable
+
+
 def distribution_name(version: str, target: str) -> str:
     return f"inferyard-studio-v{version}-{target}"
 
@@ -69,21 +82,32 @@ def _shape_mismatch(info: dict[str, JsonData]) -> bool:
     )
 
 
+def _tags_shape_invalid(tags: JsonData) -> bool:
+    return not isinstance(tags, list) or any(type(tag) is not str for tag in tags)
+
+
 def _tags_invalid(tags: JsonData) -> bool:
-    return (
-        not isinstance(tags, list)
-        or any(type(tag) is not str for tag in tags)
-        or "release" not in tags
-    )
+    return _tags_shape_invalid(tags) or "release" not in tags
+
+
+def _validate_base_build_info(info: dict[str, JsonData], target: str) -> None:
+    if _shape_mismatch(info) or _tags_shape_invalid(info["tags"]):
+        raise ValueError("build_info_invalid")
+    if (info["goos"], info["goarch"]) != GOOS_GOARCH[target]:
+        raise ValueError("build_info_target_mismatch")
 
 
 def validate_build_info(info: dict[str, JsonData], commit: str, target: str) -> None:
     """Require release tags and clean VCS evidence bound to the target platform."""
-    if _shape_mismatch(info):
-        raise ValueError("build_info_invalid")
-    if (info["goos"], info["goarch"]) != GOOS_GOARCH[target]:
-        raise ValueError("build_info_target_mismatch")
+    _validate_base_build_info(info, target)
     if _tags_invalid(info["tags"]):
         raise ValueError("build_info_not_release")
+    if info["vcs_modified"] is not False or info["vcs_revision"] != commit:
+        raise ValueError("build_info_vcs_mismatch")
+
+
+def validate_cli_build_info(info: dict[str, JsonData], commit: str, target: str) -> None:
+    """Require clean VCS evidence bound to the target platform for the standalone CLI."""
+    _validate_base_build_info(info, target)
     if info["vcs_modified"] is not False or info["vcs_revision"] != commit:
         raise ValueError("build_info_vcs_mismatch")

@@ -8,10 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -247,6 +249,114 @@ func TestUpdateCheckPrimaryAndFallback(t *testing.T) {
 			if got, _ := lastPrimaryAccept.Load().(string); got != "application/json" {
 				t.Fatalf("expected Accept=application/json for static manifest, got %q", got)
 			}
+		}
+	}
+}
+
+func TestApplyLinuxExtractedUpdatesBundledCLIAndCompanions(t *testing.T) {
+	tmp := t.TempDir()
+	archive := filepath.Join(tmp, "update.tar.gz")
+	prefix := "inferyard-studio-v0.10.0-linux-amd64/"
+	wantFiles := map[string]string{
+		"inferyard-studio":        "studio-v2",
+		"inferyard":               "cli-v2",
+		"LICENSE":                 "MIT-v2",
+		"THIRD_PARTY_NOTICES.txt": "notices-v2",
+		"README.txt":              "readme-v2",
+		"icon.png":                "png-v2",
+		"catalog.bundle.json":     `{"catalog":{"version":2}}`,
+	}
+	tarEntries := make(map[string][]byte, len(wantFiles))
+	for name, body := range wantFiles {
+		tarEntries[prefix+name] = []byte(body)
+	}
+	mustWriteFile(t, archive, buildTestTarGz(t, tarEntries, nil), 0o600)
+
+	extracted, err := extractUpdateTarGz(archive, filepath.Join(tmp, "extract"))
+	must(t, err)
+
+	installDir := filepath.Join(tmp, "install")
+	studioExe := filepath.Join(installDir, "inferyard-studio")
+	cliExe := filepath.Join(installDir, "inferyard")
+	mustWriteFile(t, studioExe, []byte("studio-v1"), 0o755)
+	mustWriteFile(t, cliExe, []byte("cli-v1"), 0o755)
+	mustWriteFile(t, filepath.Join(installDir, "catalog.bundle.json"), []byte(`{"catalog":{"version":1}}`), 0o644)
+
+	must(t, applyLinuxExtracted(extracted, studioExe))
+
+	for name, want := range wantFiles {
+		got, readErr := os.ReadFile(filepath.Join(installDir, name))
+		must(t, readErr)
+		if string(got) != want {
+			t.Fatalf("%s = %q, want %q", name, string(got), want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		for _, bin := range []string{studioExe, cliExe} {
+			info, statErr := os.Stat(bin)
+			must(t, statErr)
+			if perm := info.Mode().Perm(); perm != 0o755 {
+				t.Fatalf("%s perm = %#o, want 0755", filepath.Base(bin), perm)
+			}
+		}
+	}
+	entries, err := os.ReadDir(installDir)
+	must(t, err)
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".update-") {
+			t.Fatalf("leftover temp update file in install dir: %s", entry.Name())
+		}
+	}
+}
+
+func TestApplyLinuxExtractedLegacyArchiveWithoutCLI(t *testing.T) {
+	tmp := t.TempDir()
+	archive := filepath.Join(tmp, "legacy.tar.gz")
+	mustWriteFile(t, archive, buildTestTarGz(t, map[string][]byte{
+		"inferyard-studio-v0.9.9-linux-amd64/inferyard-studio": []byte("studio-legacy"),
+		"inferyard-studio-v0.9.9-linux-amd64/LICENSE":          []byte("MIT"),
+	}, nil), 0o600)
+
+	extracted, err := extractUpdateTarGz(archive, filepath.Join(tmp, "extract"))
+	must(t, err)
+
+	installDir := filepath.Join(tmp, "install")
+	studioExe := filepath.Join(installDir, "inferyard-studio")
+	mustWriteFile(t, studioExe, []byte("studio-v1"), 0o755)
+
+	must(t, applyLinuxExtracted(extracted, studioExe))
+	got, err := os.ReadFile(studioExe)
+	must(t, err)
+	if string(got) != "studio-legacy" {
+		t.Fatalf("inferyard-studio = %q, want studio-legacy", string(got))
+	}
+	if _, err := os.Stat(filepath.Join(installDir, "inferyard")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected inferyard file in legacy archive install: err=%v", err)
+	}
+}
+
+func TestApplyLinuxExtractedReturnsErrorWhenCLIReplaceFails(t *testing.T) {
+	tmp := t.TempDir()
+	extracted := filepath.Join(tmp, "extract")
+	mustWriteFile(t, filepath.Join(extracted, "inferyard-studio"), []byte("studio-v2"), 0o755)
+	mustWriteFile(t, filepath.Join(extracted, "inferyard"), []byte("cli-v2"), 0o755)
+
+	installDir := filepath.Join(tmp, "install")
+	studioExe := filepath.Join(installDir, "inferyard-studio")
+	mustWriteFile(t, studioExe, []byte("studio-v1"), 0o755)
+	// A directory at targetDir/inferyard blocks atomic rename of the CLI binary.
+	must(t, os.MkdirAll(filepath.Join(installDir, "inferyard"), 0o755))
+
+	err := applyLinuxExtracted(extracted, studioExe)
+	var ce *updateCheckError
+	if !errors.As(err, &ce) || ce.code != "update_apply_failed" {
+		t.Fatalf("expected update_apply_failed error, got %v", err)
+	}
+	entries, readErr := os.ReadDir(installDir)
+	must(t, readErr)
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".update-") {
+			t.Fatalf("leftover temp update file after failed CLI replace: %s", entry.Name())
 		}
 	}
 }

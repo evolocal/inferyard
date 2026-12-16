@@ -323,13 +323,19 @@ jobs:
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           binary="build/${TARGET}/inferyard-studio"
-          if [ "$TARGET" = windows-amd64 ]; then binary="${binary}.exe"; fi
+          cli_binary="build/${TARGET}/inferyard"
+          if [ "$TARGET" = windows-amd64 ]; then
+            binary="${binary}.exe"
+            cli_binary="${cli_binary}.exe"
+          fi
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
+          cli_ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
           mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
           rm -rf "dist/studio-${TARGET}"
-          mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-${TARGET}"
+          mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-${TARGET}" --cli-binary "$cli_binary"
       - name: Verify Linux Studio tar.gz archive
         if: matrix.target == 'linux-amd64'
         working-directory: studio
@@ -345,6 +351,9 @@ jobs:
           test -f "$dist_dir/LICENSE"
           test -f "$dist_dir/THIRD_PARTY_NOTICES.txt"
           test -f "$dist_dir/catalog.bundle.json"
+          test -x "$dist_dir/inferyard"
+          "$dist_dir/inferyard" --version > /dev/null
+          "$dist_dir/inferyard" --versions > /dev/null
           "$dist_dir/inferyard-studio" --help > /dev/null
           set +e
           "$dist_dir/inferyard-studio" --debug-ui > /dev/null 2>&1

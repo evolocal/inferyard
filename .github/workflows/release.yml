@@ -123,6 +123,29 @@ jobs:
           "$binary" --help > /dev/null
           set +e; "$binary" --debug-ui > /dev/null 2>&1; status=$?; set -e
           if [ "$status" -ne 2 ]; then echo "Expected --debug-ui exit 2, got $status"; exit 1; fi
+      - name: Build and smoke-test standalone inferyard CLI binary
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          ext=""
+          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
+          ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
+          binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
+          mkdir -p "$(dirname "$binary")"
+          mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/${binary}" ./cmd/inferyard
+          "$binary" --help > /dev/null
+          "$binary" --versions > "$RUNNER_TEMP/versions.json"
+          "$binary" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
+          mise exec -- python ../tools/release_ci.py verify-cli-smoke
+          if [ "$TARGET" = darwin-arm64 ]; then
+            GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64" ./cmd/inferyard
+          elif [ "$TARGET" = linux-amd64 ]; then
+            GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64" ./cmd/inferyard
+          fi
       - name: Check Windows installer compiler
         if: matrix.target == 'windows-amd64'
         shell: pwsh
@@ -145,12 +168,16 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.metadata.outputs.version }}
           SOURCE_COMMIT: ${{ github.sha }}
           MACOS_SIGN_ENABLED: ${{ steps.macos_sign.outputs.enabled }}
           MACOS_SIGN_IDENTITY: ${{ steps.macos_sign.outputs.identity }}
           MACOS_SIGN_KEYCHAIN: ${{ steps.macos_sign.outputs.keychain }}
         run: |
-          args=(scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET")
+          ext=""
+          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
+          cli_binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
+          args=(scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-$TARGET" --cli-binary "$cli_binary")
           if [ "$TARGET" = darwin-arm64 ] && [ "$MACOS_SIGN_ENABLED" = true ]; then
             args+=(--sign-identity "$MACOS_SIGN_IDENTITY" --sign-keychain "$MACOS_SIGN_KEYCHAIN")
           fi
@@ -175,29 +202,6 @@ jobs:
             GOOS=darwin GOARCH=amd64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-darwin-amd64" ./cmd/inferyardd
           elif [ "$TARGET" = linux-amd64 ]; then
             GOOS=linux GOARCH=arm64 mise exec -- go build -ldflags "$ldflags" -o "dist/studio-${TARGET}/inferyardd-v${VERSION}-linux-arm64" ./cmd/inferyardd
-          fi
-      - name: Build and smoke-test standalone inferyard CLI binary
-        shell: bash
-        env:
-          CGO_ENABLED: "0"
-          TARGET: ${{ matrix.target }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-          EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          ext=""
-          if [ "$TARGET" = windows-amd64 ]; then ext=".exe"; fi
-          ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
-          binary="dist/studio-${TARGET}/inferyard-v${VERSION}-${TARGET}${ext}"
-          mkdir -p "$(dirname "$binary")"
-          mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/${binary}" ./cmd/inferyard
-          "$binary" --help > /dev/null
-          "$binary" --versions > "$RUNNER_TEMP/versions.json"
-          "$binary" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
-          mise exec -- python ../tools/release_ci.py verify-cli-smoke
-          if [ "$TARGET" = darwin-arm64 ]; then
-            GOOS=darwin GOARCH=amd64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-darwin-amd64" ./cmd/inferyard
-          elif [ "$TARGET" = linux-amd64 ]; then
-            GOOS=linux GOARCH=arm64 mise exec -- go -C .. build -ldflags "$ldflags" -o "studio/dist/studio-${TARGET}/inferyard-v${VERSION}-linux-arm64" ./cmd/inferyard
           fi
       - name: Sign and notarize macOS release artifacts
         if: ${{ matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.enabled == 'true' }}
