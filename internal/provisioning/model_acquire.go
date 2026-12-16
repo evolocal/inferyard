@@ -11,9 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/internal/catalog"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 )
 
@@ -34,7 +32,9 @@ type ModelAcquireOptions struct {
 	ProxyOrigin    string
 	HFEndpoint     string
 	Resume         bool
-	RequirePinned  bool // when true, rejects unpinned URLs (matching strict CLI `model acquire`)
+	RequirePinned  bool                 // when true, rejects unpinned URLs (matching strict CLI `model acquire`)
+	ExpectedSHA256 string               // optional expected primary file SHA-256; falls back to catalog SHA-256 when empty
+	Companions     []ModelCompanionSpec // optional explicit companion files; auto-resolved from catalog when nil
 	ProgressStream io.Writer
 	OnProgress     ProgressCallback
 	Client         *HTTPClient
@@ -190,53 +190,6 @@ func bundleResponse(outPath, modelPath, kind string, totalBytes int64, manifestS
 	return res
 }
 
-// ResolveCatalogArtifactURL resolves a catalog artifact ID (with optional mirror="huggingface"|"modelscope")
-// into its pinned download URL, returning a ContractError for PolyStrata-only catalog artifacts.
-func ResolveCatalogArtifactURL(raw, mirror string) (string, error) {
-	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
-		return raw, nil
-	}
-	doc, _, _, err := catalog.LoadBestCatalog()
-	if err != nil || doc == nil {
-		return raw, nil
-	}
-	var found *catalog.RawArtifact
-	for i := range doc.Models {
-		for j := range doc.Models[i].Artifacts {
-			if doc.Models[i].Artifacts[j].ID == raw {
-				found = &doc.Models[i].Artifacts[j]
-				break
-			}
-		}
-		if found != nil {
-			break
-		}
-	}
-	if found == nil {
-		return raw, nil
-	}
-	hfURL, _, msURL, _ := catalog.ArtifactURLs(*found)
-	if mirror == "modelscope" && msURL != "" {
-		return msURL, nil
-	}
-	if hfURL != "" {
-		return hfURL, nil
-	}
-	if msURL != "" {
-		return msURL, nil
-	}
-	if ps := found.Sources.Polystrata; ps != nil && ps.Family != "" && ps.Size != "" {
-		return "", &evidence.ContractError{
-			Field: "model_source",
-			Reason: fmt.Sprintf(
-				"catalog artifact '%s' uses PolyStrata acquisition; run `inferyard model acquire-polystrata --family %s --model %s --installation <path>`",
-				raw, ps.Family, ps.Size,
-			),
-		}
-	}
-	return raw, nil
-}
-
 func maybeResolveUnpinnedURL(
 	ctx context.Context, rawURL, kind string, opts ModelAcquireOptions, client *HTTPClient,
 ) (string, string, error) {
@@ -307,9 +260,10 @@ func acquireSingleFileModel(
 	}
 	dlRes, err := DownloadFile(ctx, DownloadFileOptions{
 		URL: downloadURL, DestPath: filepath.Join(outPath, temporary),
-		Token: token, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
+		ExpectedSHA256: opts.ExpectedSHA256,
+		Token:          token, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
 		Emitter: emitter, Client: client, AuthOrigin: authOrigin,
-		IncompleteReason: modelAcquireIncomplete, RequireNonEmpty: true,
+		IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch", RequireNonEmpty: true,
 	})
 	if err != nil {
 		cleanupOnErr()
@@ -345,7 +299,9 @@ func acquireSingleFileModel(
 
 type modelAcquirePreflight struct {
 	kind, token, sourceURL string
+	primaryExpectedSHA256  string
 	timeout                time.Duration
+	companions             []resolvedModelCompanion
 }
 
 func sourceFilename(sourcePath string) string {
@@ -428,18 +384,41 @@ func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, err
 	if err != nil {
 		return modelAcquirePreflight{}, err
 	}
-	sourceURL, err := ResolveCatalogArtifactURL(opts.Source, opts.Mirror)
+	sourceURL, catalogArt, err := resolveCatalogArtifactForAcquire(opts.Source, opts.Mirror, opts.HFEndpoint)
 	if err != nil {
 		return modelAcquirePreflight{}, err
 	}
 	if err := validateModelAcquireSourceSync(sourceURL, kind, opts); err != nil {
 		return modelAcquirePreflight{}, err
 	}
+	primaryExpectedSHA := strings.ToLower(strings.TrimSpace(opts.ExpectedSHA256))
+	if primaryExpectedSHA != "" && !sha256RE.MatchString(primaryExpectedSHA) {
+		return modelAcquirePreflight{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	if primaryExpectedSHA == "" && catalogArt != nil && !isDirectoryAcquireTarget(kind, sourceURL) {
+		if cand := strings.ToLower(strings.TrimSpace(catalogArt.SHA256)); sha256RE.MatchString(cand) {
+			primaryExpectedSHA = cand
+		}
+	}
 	finalName := preflightSingleFileName(sourceURL, kind, opts.HFEndpoint)
-	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume, finalName); err != nil {
+	companionSpecs := opts.Companions
+	if companionSpecs == nil && catalogArt != nil && len(catalogArt.CompanionFiles) > 0 {
+		companionSpecs = CompanionSpecsForCatalogArtifact(*catalogArt, sourceURLIsModelScope(sourceURL))
+	}
+	if len(companionSpecs) > 0 && isDirectoryAcquireTarget(kind, sourceURL) {
+		return modelAcquirePreflight{}, NewPrepError("invalid_model_source", 2, nil)
+	}
+	companions, err := resolveModelCompanions(finalName, companionSpecs, opts.HFEndpoint)
+	if err != nil {
 		return modelAcquirePreflight{}, err
 	}
-	return modelAcquirePreflight{kind: kind, timeout: timeout, token: token, sourceURL: sourceURL}, nil
+	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume, preflightCompanionFinalNames(finalName, companions)...); err != nil {
+		return modelAcquirePreflight{}, err
+	}
+	return modelAcquirePreflight{
+		kind: kind, timeout: timeout, token: token, sourceURL: sourceURL,
+		primaryExpectedSHA256: primaryExpectedSHA, companions: companions,
+	}, nil
 }
 
 // PreflightModelAcquire validates acquire options, catalog lookup, source/pin format,
@@ -458,6 +437,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	}
 	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
 	opts.Timeout = pre.timeout
+	opts.ExpectedSHA256 = pre.primaryExpectedSHA256
 	client := opts.Client
 	if client == nil {
 		if client, err = NewHTTPClient(opts.ProxyOrigin, pre.timeout); err != nil {
@@ -486,7 +466,11 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 		return nil, err
 	}
 	if _, _, _, isShard := platforms.ParseGGUFShardFilename(sourceFilename(source.Path)); isShard {
-		res, err := acquireShardedGGUF(ctx, source, opts, token, client, emitter)
+		res, err := acquireShardedGGUF(ctx, source, pre.companions, opts, token, client, emitter)
+		return attachMirrorBypassDetail(res, err, mirrorBypassed)
+	}
+	if len(pre.companions) > 0 {
+		res, err := acquireBundledGGUFWithCompanions(ctx, source, pre.companions, opts, token, client, emitter)
 		return attachMirrorBypassDetail(res, err, mirrorBypassed)
 	}
 	res, err := acquireSingleFileModel(ctx, source, opts, token, client, emitter)

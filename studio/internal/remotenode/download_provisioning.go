@@ -37,29 +37,61 @@ func (m *DownloadManager) runModelDownload(
 		return 0, mapModelDownloadError(err)
 	}
 	resume, _ := params["resume"].(bool)
+	companions, compErr := parseNodeModelCompanions(params["companions"])
+	if compErr != nil {
+		return 0, mapModelDownloadError(compErr)
+	}
+	expectedSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256")))
+	acquireExpectedSHA := ""
+	if len(expectedSHA) == 64 {
+		if _, decErr := hex.DecodeString(expectedSHA); decErr == nil {
+			acquireExpectedSHA = expectedSHA
+		}
+	}
 	details, err := provisioning.AcquireModel(ctx, provisioning.ModelAcquireOptions{
-		Source:        pinnedURL,
-		OutDir:        dest,
-		Kind:          source.Kind,
-		TokenEnv:      tokenEnv,
-		Timeout:       timeout,
-		ProxyOrigin:   proxyOrigin,
-		HFEndpoint:    hfEndpoint,
-		Resume:        resume,
-		RequirePinned: true,
-		OnProgress:    progressCB,
-		Client:        m.httpClient,
+		Source:         pinnedURL,
+		OutDir:         dest,
+		Kind:           source.Kind,
+		TokenEnv:       tokenEnv,
+		Timeout:        timeout,
+		ProxyOrigin:    proxyOrigin,
+		HFEndpoint:     hfEndpoint,
+		Resume:         resume,
+		RequirePinned:  true,
+		ExpectedSHA256: acquireExpectedSHA,
+		Companions:     companions,
+		OnProgress:     progressCB,
+		Client:         m.httpClient,
 	})
 	if err != nil {
 		return 0, mapModelDownloadError(err)
 	}
-	if expectedSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256"))); expectedSHA != "" {
+	if expectedSHA != "" {
 		actualSHA := strings.ToLower(strings.TrimSpace(stringField(details, "sha256")))
-		if actualSHA != expectedSHA {
+		primarySHA := strings.ToLower(strings.TrimSpace(stringField(details, "primary_sha256")))
+		if actualSHA != expectedSHA && primarySHA != expectedSHA {
 			return 0, mapModelDownloadError(provisioning.NewPrepError("checksum_mismatch", 2, nil))
 		}
 	}
 	return extractBytesField(details), nil
+}
+
+func parseNodeModelCompanions(raw any) ([]provisioning.ModelCompanionSpec, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, provisioning.NewPrepError("invalid_model_source", 2, nil)
+	}
+	var specs []provisioning.ModelCompanionSpec
+	if err := json.Unmarshal(encoded, &specs); err != nil {
+		return nil, provisioning.NewPrepError("invalid_model_source", 2, nil)
+	}
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	return specs, nil
 }
 
 func (m *DownloadManager) resolvePinnedModelURL(

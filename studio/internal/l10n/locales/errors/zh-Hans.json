@@ -153,6 +153,7 @@
   "err.free_vram_below_threshold": "当前可用显存低于安全阈值。",
   "err.auxiliary_gguf_not_standalone": "所选 GGUF 为 MTP 辅助权重文件，不能作为独立模型启动。",
   "err.split_gguf_incomplete": "分片 GGUF 模型文件不完整或分片信息不一致，请补齐全部分片后再启动。",
+  "err.ple_companion_missing": "缺少必需的配套 PLE 词表文件，请重新下载该模型或恢复配套文件后再启动。",
   "err.directory_quant_incompatible": "所选目录模型的量化格式与当前引擎不兼容。",
   "err.python_runtime_unavailable": "此操作需要目标机器安装 inferyard Python CLI，请在该机器安装后重试。",
   "err.mlx_vlm_required": "该模型架构需要在 mlx-lm 虚拟环境中安装 mlx-vlm（>= 0.8.4）。请修复或更新 mlx-lm 引擎后重试。",

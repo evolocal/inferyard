@@ -363,6 +363,9 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 	if plan.Family == "mlx-lm" {
 		return cachedMLXPlanValid(plan)
 	}
+	if plan.Family == "" || plan.Family == "llama-cpp" {
+		return cachedLlamaPLEValid(plan)
+	}
 	return true
 }
 

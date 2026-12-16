@@ -1,0 +1,55 @@
+{
+  "artifact_id": "model-qwen4-35b-a3b-fable5-coding-q4km",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "3.1.0",
+      "context_size": 32768,
+      "decode_tps": 68.1,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 1703.93,
+      "latency_p95_ms": 22616.08,
+      "measured_at": "2026-12-16T11:45:33.369323+00:00",
+      "output_tps": 63.08,
+      "pass_rate": 0.9583,
+      "passed": 115,
+      "peak_mem_bytes": 37707874304,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "qwen4-fable5-20261216-mac-core",
+      "speed_metric": "decode_tps",
+      "speed_tps": 68.1,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "context_size": 32768,
+      "decode_tps": 66.98,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 17742.41,
+      "latency_p95_ms": 42484.19,
+      "measured_at": "2026-12-16T11:45:33.426865+00:00",
+      "output_tps": 56.56,
+      "pass_rate": 0.7667,
+      "passed": 23,
+      "peak_mem_bytes": 35880370176,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "qwen4-fable5-20261216-mac-os-ops",
+      "speed_metric": "decode_tps",
+      "speed_tps": 66.98,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}

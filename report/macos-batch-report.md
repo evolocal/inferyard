@@ -5,7 +5,7 @@
 - **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 > [!IMPORTANT]
-> **榜单与推荐只采用开启思考的 35 组实测。** 其中 29 组有对应目录条目，另外 6 组为非目录变体（5 组本地 Strata 变体 + 1 组需外置 `--ple` 词表的 `Fable-5-Coding-Distilled`）。
+> **榜单与推荐只采用开启思考的 35 组实测。** 其中 30 组有对应目录条目，另外 5 组为非目录变体（5 组本地 Strata 变体）。
 >
 > - **准确率**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-Balanced + MTP`（解码速度 `72.60 tok/s`），以及 AtomicChat 的 Qwen4-35B-A3B 去拒答版 GGUF AD-Q4_K_M（解码速度 `54.90 tok/s`）和 MLX-AD-6bit（输出吞吐 `48.95 tok/s`）均得 **120/120**。
 > - **内存与速度**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-UD-IQ4_XS` 得 **119/120**，解码速度为 `71.10 tok/s`；`llama.cpp` 下的 `Qwen4-35B-A3B-GSQ-RCO-IQ3_S`（`ISTA-DASLab`）同样得 **119/120**，解码速度为 `62.07 tok/s`，进程内存仅 `29.34 GiB`（`GSQ-RCO-IQ3_XXS-Strata` 为 `119/120`、`63.50 tok/s`、`30.61 GiB`）。原版 MLX 中 `mlx-community` 的 `oQ4e-mtp` 得 **118/120**（`43.54 tok/s`）、`oQ6e-mtp` 得 **117/120**（`48.00 tok/s`）。GPT-OSS-20B 的 MXFP4-Q8 版本得 **111/120**，输出吞吐为 `80.34 tok/s`，进程内存为 `13.52 GiB`。
@@ -142,6 +142,6 @@
   - **`Qwen3.8-27B` 其余三项跳过**：`mxfp4`、`OptiQ-4bit`、`UD-Q4_K_XL` 按本轮范围跳过重测，仅保留 `MLX-6bit` 与 `MLX-4bit` 思考模式实测结果。
   - **Linux 节点待补交**：Linux 节点的新一批 `Qwen4` 纯 CPU 批测仍在后台运行，完成后另行补交报告与证据。
   - **`AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-8bit`（`55.79 GiB`）**：在 64 GB 统一内存默认 Metal 推荐上限（`iogpu.wired_limit_mb=0`，上限 `51.84 GiB`）下于 `zh-smoke` 快速检查受阻，缺测保留 `—`；可下载模型目录已将其最低内存门槛设为 `96 GiB`。
-  - **`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`（`Q4_K_M`，`20.49 GiB`）暂不加入一键下载目录**：该权重省略了 Qwen4 逐层词表（`per_layer_token_embd.weight`），必须额外下载并通过 `llama.cpp` 的 `--ple` 参数挂载配套词表（推荐 `Q8_0` `20.3 GiB` 或 `IQ4_NL` `10.7 GiB`）方可启动；当前可下载目录尚未支持多文件 `--ple` 伴随资产的一键拉取与参数注入，本轮仅收录其完整实测数据至榜单与说明，避免 Studio 一键启动失败。
-  - **`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`（`IQ3_XXS`）**、**`kitaniai/Qwen4-35B-A3B-Uncensored`（BF16）** 与 **`WaveCut/Qwen4-35B-A3B-Q8_0-NInfer-v3`（CUDA `.ninfer`）**：沿用既定处理口径（目录收录开箱即用的双分片整合包 `lethalbeats`、`kitaniai` 官方单文件 `GGUF`，以及新测的 `ISTA-DASLab` 原厂 `IQ3_S` / `Q2_K_XL` 并标注配对共享 `ngram` 第二分片要求；`.ninfer` 跳过 macOS Metal 测评）。
-- **目录与推荐同步**：29 项在册目录模型开启思考模式后的 `zh-core` `v3.1.0` / `phase2.v3` 实测证据见 `models/evidence/*.json`（标注 `reasoning_mode="on"`，其余未重测历史条目显式标注 `reasoning_mode="off"`），并配套 `models/catalog.json` 摘要与排序；2026-12-16 新增的 `Fable-5-Coding-Distilled-Q4_K_M` 因依赖外置 `--ple` 词表暂保留在本文实测榜单，不写入一键目录。同期跨端实测参见 [Windows 8GB 独立显卡笔记本本地推理测评报告](windows-batch-report.md) 与 [Linux 39GB 系统内存纯 CPU 本地推理测评报告](linux-batch-report.md)。
+  - **`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`（`Q4_K_M`，主权重 `20.49 GiB` + 配套 Q8_0 PLE 词表 `20.3 GiB`，总计 `40.75 GiB`）**：该权重省略了 Qwen4 逐层词表（`per_layer_token_embd.weight`），需通过 `llama.cpp` 的 `--ple` 参数挂载配套词表方可启动。现已通过目录 `companion_files` 机制收入 `models/catalog.json` 与 `models/evidence/model-qwen4-35b-a3b-fable5-coding-q4km.json`，下载器与 Studio 启动器会自动拉取配对 Q8_0 词表并注入 `--ple`（同样为现有 `ISTA-DASLab` `GSQ-RCO` 系列补齐了第二分片词表的自动配对下载）。
+  - **`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`（`IQ3_XXS`）**、**`kitaniai/Qwen4-35B-A3B-Uncensored`（BF16）** 与 **`WaveCut/Qwen4-35B-A3B-Q8_0-NInfer-v3`（CUDA `.ninfer`）**：沿用既定处理口径（目录收录开箱即用的双分片整合包 `lethalbeats`、`kitaniai` 官方单文件 `GGUF`，以及新测的 `ISTA-DASLab` 原厂 `IQ3_S` / `Q2_K_XL` 并通过 `companion_files` 自动配对 `ngram` 第二分片；`.ninfer` 跳过 macOS Metal 测评）。
+- **目录与推荐同步**：2026-12-16 新增的 `model-qwen4-35b-a3b-fable5-coding-q4km` 实测证据已写入 `models/evidence/model-qwen4-35b-a3b-fable5-coding-q4km.json` 并同步至 `models/catalog.json`（连同其余在册目录模型的 `zh-core` `v3.1.0` / `phase2.v3` 证据与排序）。同期跨端实测参见 [Windows 8GB 独立显卡笔记本本地推理测评报告](windows-batch-report.md) 与 [Linux 39GB 系统内存纯 CPU 本地推理测评报告](linux-batch-report.md)。

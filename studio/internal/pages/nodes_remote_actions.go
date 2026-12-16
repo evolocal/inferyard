@@ -189,7 +189,7 @@ func remoteCatalogModelRequest(entry core.CatalogEntry, source string) core.Node
 	// A managed pack's homepage is for display only. Nodes need a direct model source.
 	sourceURL := catalogPreferredURL(entry, source)
 	expectedSHA := ""
-	if sourceURL != "" && sourceURL == entry.URL {
+	if sourceURL != "" && (sourceURL == entry.URL || sourceURL == entry.MirrorURL) {
 		expectedSHA = entry.SHA256
 	}
 	if sourceURL == "" && entry.Format == "gguf" && entry.PolystrataFamily != "" && entry.PolystrataModel != "" {

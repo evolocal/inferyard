@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/remote"
 	"slices"
@@ -244,6 +245,11 @@ func (s *Service) StartNodeDownload(ctx context.Context, nodeID string, req Node
 	hfEndpoint := ""
 	if req.Kind == "model" {
 		hfEndpoint = s.hfEndpointOverride()
+		if len(req.Companions) == 0 && strings.TrimSpace(req.SourceURL) != "" {
+			if doc, _ := BundledCatalogData(); doc != nil {
+				req.Companions = provisioning.ResolveCatalogCompanions(doc, req.SourceURL, hfEndpoint)
+			}
+		}
 	}
 	params := struct {
 		NodeDownloadStartRequest

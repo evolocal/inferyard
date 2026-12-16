@@ -116,6 +116,22 @@ type RawSources struct {
 	Polystrata *RawPolystrata `json:"polystrata,omitempty"`
 }
 
+// RawCompanionSources holds pinned HF/ModelScope sources for an external companion file.
+type RawCompanionSources struct {
+	HF         *RawSource `json:"hf,omitempty"`
+	ModelScope *RawSource `json:"modelscope,omitempty"`
+}
+
+// RawCompanionFile declares a required companion asset (such as a PLE/engram GGUF table)
+// downloaded alongside the primary artifact file.
+type RawCompanionFile struct {
+	Role     string              `json:"role"`
+	Filename string              `json:"filename,omitempty"`
+	Bytes    *int64              `json:"bytes,omitempty"`
+	SHA256   string              `json:"sha256,omitempty"`
+	Sources  RawCompanionSources `json:"sources"`
+}
+
 // PolystrataSizing holds hybrid memory sizing overrides for PolyStrata artifacts.
 type PolystrataSizing struct {
 	ArenaBytes            int64    `json:"arena_bytes,omitempty"`
@@ -163,9 +179,10 @@ type RawArtifact struct {
 	Publisher     string         `json:"publisher"`
 	Platform      string         `json:"platform"`
 	DownloadBytes int64          `json:"download_bytes"`
-	SHA256        string         `json:"sha256,omitempty"`
-	Sources       RawSources     `json:"sources"`
-	Profiles      []RawProfile   `json:"profiles"`
+	SHA256         string             `json:"sha256,omitempty"`
+	Sources        RawSources         `json:"sources"`
+	CompanionFiles []RawCompanionFile `json:"companion_files,omitempty"`
+	Profiles       []RawProfile       `json:"profiles"`
 }
 
 // RawEvidenceDoc mirrors one models/evidence/<artifact_id>.json file.

@@ -44,6 +44,7 @@ var (
 			{[]string{"--cache-type-k", "-ctk"}, "-ctk"},
 			{[]string{"--cache-type-v", "-ctv"}, "-ctv"},
 			{[]string{"--parallel", "-np"}, "-np"},
+			{[]string{"--ple", "--shard"}, "--ple"},
 		},
 		"vllm": {
 			{[]string{"--gpu-memory-utilization"}, "--gpu-memory-utilization"},

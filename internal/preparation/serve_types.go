@@ -63,6 +63,7 @@ type ServePrepareOptions struct {
 type LocalLaunchOptions struct {
 	Installation     map[string]any
 	ModelPath        string
+	PLEPaths         []string
 	ServedModel      string
 	ContextSize      int
 	Port             int

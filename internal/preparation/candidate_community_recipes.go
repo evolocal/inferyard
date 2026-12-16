@@ -145,13 +145,17 @@ func candBuildWindowsConfig(inp candCommunityInputs, release, manifestPath strin
 
 func candCommunityStartupArgs(spec candCommunitySpec, port int, threads, ctxSize int64) []any {
 	inp := spec.inputs
-	raw := []string{
-		"-m", inp.model.Path, "-ngl", spec.ngl,
+	raw := []string{"-m", inp.model.Path}
+	for _, p := range config.ResolveModelCompanions(inp.model.Path).PLEPaths {
+		raw = append(raw, "--ple", p)
+	}
+	raw = append(raw,
+		"-ngl", spec.ngl,
 		"-t", strconv.FormatInt(threads, 10), "-tb", strconv.FormatInt(threads, 10),
 		"-c", strconv.FormatInt(ctxSize, 10), "-np", "1",
 		"--host", "127.0.0.1", "--port", strconv.Itoa(port),
 		"--reasoning", inp.reasoningMode, "--jinja",
-	}
+	)
 	raw = append(raw, spec.middleArgs...)
 	raw = append(raw, "--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0", "--slots")
 	raw = append(raw, spec.trailingArgs...)

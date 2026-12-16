@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +31,7 @@ var (
 		"--cache-ram": true, "-cram": true, "-b": true, "--batch-size": true,
 		"-ub": true, "--ubatch-size": true, "-fa": true, "--flash-attn": true,
 		"-ctk": true, "--cache-type-k": true, "-ctv": true, "--cache-type-v": true,
+		"--ple": true,
 	}
 
 	contextSpeedFlagOptions = map[string]bool{
@@ -288,7 +291,8 @@ func validateContextSpeedStartup(cfg map[string]any) error {
 	if !evidence.DisabledStartup(args) {
 		return profileErr("cold_cache_startup_required")
 	}
-	if _, ok := modelArgValue(args); !ok {
+	modelPath, ok := modelArgValue(args)
+	if !ok {
 		return profileErr("startup_model_ambiguous")
 	}
 	ctxVal, _ := asInt64(cond["context_size"])
@@ -342,6 +346,43 @@ func validateContextSpeedStartup(cfg map[string]any) error {
 				return profileErr("startup_recipe_mismatch")
 			}
 		} else if m.value != "4" {
+			return profileErr("startup_recipe_mismatch")
+		}
+	}
+	return validateContextSpeedPLE(args, modelPath)
+}
+
+func validateContextSpeedPLE(args []string, modelPath string) error {
+	matches := scanArgValues(args, map[string]bool{"--ple": true})
+	if len(matches) == 0 {
+		return nil
+	}
+	var allowed []string
+	checkLocal := false
+	if _, err := os.Stat(modelPath); err == nil {
+		checkLocal = true
+		allowed = ResolveModelCompanions(modelPath).PLEPaths
+	}
+	for _, m := range matches {
+		val := strings.TrimSpace(m.value)
+		if val == "" || strings.HasPrefix(val, "-") || !strings.HasSuffix(strings.ToLower(val), ".gguf") {
+			return profileErr("startup_recipe_mismatch")
+		}
+		if !checkLocal {
+			continue
+		}
+		resolved, ok := resolveCompanionFilePath(val)
+		if !ok {
+			return profileErr("startup_recipe_mismatch")
+		}
+		matched := false
+		for _, want := range allowed {
+			if resolved == want || filepath.Clean(val) == filepath.Clean(want) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return profileErr("startup_recipe_mismatch")
 		}
 	}

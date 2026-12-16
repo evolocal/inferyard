@@ -382,6 +382,7 @@ func validateRawArtifact(art map[string]any, seenArtifacts map[string]bool) []st
 			errs = append(errs, fmt.Sprintf("%s.%s: untrusted host in %s", aid, pair[0], pair[1]))
 		}
 	}
+	errs = append(errs, validateRawCompanionFiles(aid, art)...)
 	return errs
 }
 

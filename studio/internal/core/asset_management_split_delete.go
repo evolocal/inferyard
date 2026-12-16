@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	iyconfig "inferyard/internal/config"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,6 +111,38 @@ func planSplitGGUFParentCleanup(plan *splitGGUFDeletePlan, parent string, scope 
 	plan.removeParentDir = parent
 }
 
+func collectDeclaredCompanionSiblings(plan *splitGGUFDeletePlan, parent string, comps []iyconfig.ModelCompanionRecord, scope splitGGUFDeleteScope) {
+	for _, comp := range comps {
+		rel := strings.TrimSpace(comp.Path)
+		if !iyconfig.IsSafeCompanionFilename(rel) {
+			continue
+		}
+		sib := filepath.Join(parent, rel)
+		if sameDirectoryEntry(sib, plan.primaryPath) ||
+			containsSameDirEntry(plan.regularFiles, sib) ||
+			containsSameDirEntry(plan.symlinkShards, sib) {
+			continue
+		}
+		info, err := os.Lstat(sib)
+		if err != nil {
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if !overlapsResultsRoot(sib, scope.resultsRoot) {
+				plan.symlinkShards = append(plan.symlinkShards, filepath.Clean(sib))
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		canonSib := cleanOrCanonical(sib)
+		if !isSplitSiblingProtected(canonSib, scope) {
+			plan.regularFiles = append(plan.regularFiles, canonSib)
+		}
+	}
+}
+
 func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (splitGGUFDeletePlan, bool) {
 	info, err := os.Lstat(target)
 	if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -118,7 +151,21 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 	canonTarget := cleanOrCanonical(target)
 	m := splitGGUFPattern.FindStringSubmatch(filepath.Base(canonTarget))
 	if m == nil {
-		return splitGGUFDeletePlan{}, false
+		comp := iyconfig.ResolveModelCompanions(canonTarget)
+		if len(comp.Declared) == 0 {
+			return splitGGUFDeletePlan{}, false
+		}
+		scope := splitGGUFDeleteScopeFor(u, paths, canonTarget)
+		plan := splitGGUFDeletePlan{
+			primaryPath:  canonTarget,
+			regularFiles: []string{canonTarget},
+		}
+		parent := filepath.Dir(canonTarget)
+		collectDeclaredCompanionSiblings(&plan, parent, comp.Declared, scope)
+		planSplitGGUFParentCleanup(&plan, parent, scope)
+		reclaimFiles := append(slices.Clone(plan.regularFiles), plan.cleanupFiles...)
+		plan.reclaimableBytes = reclaimableDiskBytes(nil, reclaimFiles)
+		return plan, true
 	}
 	index, err1 := strconv.Atoi(m[2])
 	total, err2 := strconv.Atoi(m[3])
@@ -132,6 +179,7 @@ func planSplitGGUFDelete(u UserSettings, paths *BoundPaths, target string) (spli
 	}
 	parent := filepath.Dir(canonTarget)
 	collectSplitGGUFSiblings(&plan, parent, m, total, scope)
+	collectDeclaredCompanionSiblings(&plan, parent, iyconfig.ResolveModelCompanions(canonTarget).Declared, scope)
 	planSplitGGUFParentCleanup(&plan, parent, scope)
 	reclaimFiles := append(slices.Clone(plan.regularFiles), plan.cleanupFiles...)
 	plan.reclaimableBytes = reclaimableDiskBytes(nil, reclaimFiles)

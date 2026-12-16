@@ -281,3 +281,84 @@ func ArtifactURLs(art RawArtifact) (urlStr, mirrorLabel, mirrorURL, homepage str
 	}
 	return hfURL, mirrorLabel, msURL, homepage
 }
+
+// CompanionURLs builds pinned HuggingFace and ModelScope blob URLs for a companion file.
+func CompanionURLs(comp RawCompanionFile) (hfURL, msURL string) {
+	hfURL, _ = buildSourceURL(comp.Sources.HF, "huggingface.co", "/blob/", "")
+	msURL, _ = buildSourceURL(comp.Sources.ModelScope, "modelscope.cn", "/blob/", "models/")
+	return hfURL, msURL
+}
+
+// CompanionFilename returns the local filename for a companion file (explicit filename
+// override or the basename of its primary source path).
+func CompanionFilename(comp RawCompanionFile) string {
+	if name := strings.TrimSpace(comp.Filename); name != "" {
+		return name
+	}
+	for _, src := range []*RawSource{comp.Sources.HF, comp.Sources.ModelScope} {
+		if src == nil || strings.TrimSpace(src.Path) == "" {
+			continue
+		}
+		p := strings.TrimRight(strings.TrimSpace(src.Path), "/")
+		if idx := strings.LastIndexByte(p, '/'); idx >= 0 {
+			return p[idx+1:]
+		}
+		return p
+	}
+	return ""
+}
+
+// FindArtifactBySource matches a catalog artifact by normalized platform, repository, pinned revision, and file path.
+func FindArtifactBySource(doc *RawCatalog, platform, repo, revision, filePath string) (*RawArtifact, bool) {
+	if doc == nil {
+		return nil, false
+	}
+	wantRepo := strings.Trim(strings.TrimSpace(repo), "/")
+	wantRev := strings.TrimSpace(revision)
+	wantPath := strings.Trim(strings.TrimSpace(filePath), "/")
+	if wantRepo == "" || wantRev == "" || wantPath == "" {
+		return nil, false
+	}
+	for i := range doc.Models {
+		for j := range doc.Models[i].Artifacts {
+			art := &doc.Models[i].Artifacts[j]
+			var src *RawSource
+			switch strings.ToLower(strings.TrimSpace(platform)) {
+			case "huggingface":
+				src = art.Sources.HF
+			case "modelscope":
+				src = art.Sources.ModelScope
+			}
+			if src == nil {
+				continue
+			}
+			if strings.EqualFold(strings.Trim(strings.TrimSpace(src.Repo), "/"), wantRepo) &&
+				strings.EqualFold(strings.TrimSpace(src.Revision), wantRev) &&
+				strings.Trim(strings.TrimSpace(src.Path), "/") == wantPath {
+				return art, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// FindArtifactByIDOrURL finds an artifact matching a catalog artifact ID or pinned HF/ModelScope URL.
+func FindArtifactByIDOrURL(doc *RawCatalog, raw string) (*RawArtifact, bool) {
+	target := strings.TrimSpace(raw)
+	if doc == nil || target == "" {
+		return nil, false
+	}
+	for i := range doc.Models {
+		for j := range doc.Models[i].Artifacts {
+			art := &doc.Models[i].Artifacts[j]
+			if art.ID == target {
+				return art, true
+			}
+			hfURL, _, msURL, _ := ArtifactURLs(*art)
+			if (hfURL != "" && target == hfURL) || (msURL != "" && target == msURL) {
+				return art, true
+			}
+		}
+	}
+	return nil, false
+}
