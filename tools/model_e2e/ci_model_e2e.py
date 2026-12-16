@@ -29,6 +29,7 @@ import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import TypedDict
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from linux_candidate import prepare_linux_candidate
@@ -39,6 +40,33 @@ SMOKE_BUNDLE = "zh-smoke"
 SVG_BUNDLE = "zh-svg-pelican"
 DEFAULT_SMOKE_CASES = 6
 _CLI_BIN: Path | None = None
+
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
+type CandidateIdentity = tuple[str, list[str], str, str | None, dict[str, str], str | None]
+
+
+class _RequestScore(TypedDict):
+    quality: str
+    state: str
+
+
+class _QualitySummary(TypedDict):
+    denominator: int
+    numerator: int
+    complete: bool
+
+
+class _RunDashboard(TypedDict):
+    quality: _QualitySummary
+
+
+class _StudioRun(TypedDict):
+    requests: list[_RequestScore]
+    dashboard: _RunDashboard
+
+
+class StudioDocument(TypedDict):
+    runs: list[_StudioRun]
 
 
 def resolve_cli_bin(cli_arg: Path | None, work_root: Path) -> Path:
@@ -73,7 +101,7 @@ def resolve_cli_bin(cli_arg: Path | None, work_root: Path) -> Path:
     return built
 
 
-def cli(args: list[str], *, check: bool = True):
+def cli(args: list[str], *, check: bool = True) -> tuple[int, JsonData]:
     """Run the Go inferyard CLI binary and return (returncode, parsed stdout JSON)."""
     if _CLI_BIN is None:
         raise SystemExit("CLI binary not initialized")
@@ -116,7 +144,7 @@ def extract_engine(archive: Path, destination: Path) -> Path:
     return binary
 
 
-def read_candidate(path: Path):
+def read_candidate(path: Path) -> CandidateIdentity:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     engine = data["engine"]
     binary, cwd, env = engine.get("binary_path"), engine.get("working_directory"), engine.get("environment") or {}
@@ -187,7 +215,7 @@ def prepare_candidate(
     raise SystemExit(f"unsupported platform {system}")
 
 
-def assert_scoring(document: dict, smoke_cases: int) -> dict[str, int]:
+def assert_scoring(document: StudioDocument, smoke_cases: int) -> dict[str, int]:
     """Prove the real scoring pipeline ran on real model output, not just wiring."""
     smoke = next(run for run in document["runs"] if len(run["requests"]) == smoke_cases)
     svg = next(run for run in document["runs"] if len(run["requests"]) == 1)
@@ -208,7 +236,7 @@ def assert_scoring(document: dict, smoke_cases: int) -> dict[str, int]:
     return {"pass": states.count("pass"), "fail": states.count("fail"), "denominator": quality["denominator"]}
 
 
-def _validate_studio_schema(schema: dict, studio_path: Path) -> None:
+def _validate_studio_schema(schema: dict[str, JsonData], studio_path: Path) -> None:
     """Validate studio.json against the full Draft 2020-12 studio_report schema."""
     with tempfile.TemporaryDirectory() as tmp:
         schema_path = Path(tmp) / "studio_report.schema.json"
@@ -239,7 +267,7 @@ def _validate_studio_schema(schema: dict, studio_path: Path) -> None:
             )
 
 
-def validate_studio(report: Path, run_dirs: list[Path]) -> tuple[dict, str]:
+def validate_studio(report: Path, run_dirs: list[Path]) -> tuple[StudioDocument, str]:
     """Verify sealed runs via Go CLI and validate studio.json against the full exported schema."""
     for run_dir in run_dirs:
         _, verified = cli(["verify", "--path", str(run_dir)])

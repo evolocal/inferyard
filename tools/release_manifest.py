@@ -7,7 +7,25 @@ import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypedDict
 from urllib.parse import quote
+
+
+class ReleaseAsset(TypedDict):
+    name: str
+    browser_download_url: str
+    size: int
+
+
+class ReleaseManifest(TypedDict):
+    tag_name: str
+    name: str
+    body: str
+    html_url: str
+    draft: bool
+    prerelease: bool
+    published_at: str
+    assets: list[ReleaseAsset]
 
 
 def build_release_manifest(
@@ -17,7 +35,7 @@ def build_release_manifest(
     notes: str,
     assets_dir: Path,
     published_at: str | None = None,
-) -> dict[str, object]:
+) -> ReleaseManifest:
     """Build a GitHub-Release-compatible JSON manifest for static hosting."""
     clean_tag = tag.strip()
     if not clean_tag:
@@ -44,7 +62,7 @@ def build_release_manifest(
     encoded_tag = quote(clean_tag, safe="")
     download_prefix = f"https://github.com/{clean_repo}/releases/download/{encoded_tag}"
 
-    assets = [
+    assets: list[ReleaseAsset] = [
         {
             "name": path.name,
             "browser_download_url": f"{download_prefix}/{quote(path.name, safe='')}",

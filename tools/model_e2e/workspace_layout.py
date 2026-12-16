@@ -1,6 +1,11 @@
+from __future__ import annotations
+
 import json
 import platform
+from collections.abc import Sequence
 from pathlib import Path
+
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
 
 RUN_FILES = (
     "environment.jsonl.gz",
@@ -24,11 +29,11 @@ def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
         return len(cases)
     if count < 2:
         raise SystemExit(f"--smoke-cases must be >= 2, got {count}")
-    by_cat: dict[str, list[dict]] = {}
+    by_cat: dict[str, list[dict[str, JsonData]]] = {}
     for item in cases:
         by_cat.setdefault(item["category"], []).append(item)
     categories = sorted(by_cat)
-    selected: list[dict] = []
+    selected: list[dict[str, JsonData]] = []
     idx = 0
     while len(selected) < count:
         progressed = False
@@ -45,7 +50,9 @@ def slice_smoke_bundle(bundle_path: Path, count: int) -> int:
     return len(selected)
 
 
-def assert_workspace(bench_work, run_dirs, *, include_safety_checks: bool = False):
+def assert_workspace(
+    bench_work: Path, run_dirs: Sequence[Path], *, include_safety_checks: bool = False
+) -> int:
     resource_files = {
         "Darwin": RESOURCE_FILES,
         "Linux": RESOURCE_FILES,

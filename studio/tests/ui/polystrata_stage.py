@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ui_runner_common import (
+    StagePayload,
+    StageResult,
     clone_tree_cow,
     load_json_dict,
     rewrite_prefixes,
@@ -224,13 +226,13 @@ def stage_local_polystrata(src_inst_path: Path, workspace: Path) -> StagedPolyst
     )
 
 
-def _stage_for_cli(workspace: Path, home: Path | None):
+def _stage_for_cli(workspace: Path, home: Path | None) -> StageResult:
     staged = stage_local_polystrata(resolve_local_installation(None, home=home), workspace)
     dirs = [
         ("host polystrata working_directory", staged.src_work_dir, staged.work_snapshot),
         ("host polystrata data_dir", staged.src_data_dir, staged.data_snapshot),
     ]
-    payload = {
+    payload: StagePayload = {
         "inst_path": str(staged.installation_path),
         "work_dir": str(staged.work_dir),
         "data_dir": str(staged.data_dir),

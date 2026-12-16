@@ -13,8 +13,9 @@ import secrets
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Protocol, TypedDict
 
 REQUIRED_SECRET_ENVS: tuple[str, ...] = (
     "APPLE_TEAM_ID",
@@ -39,7 +40,19 @@ _XCODE_G2_REL = Path(
 )
 _XCODE_G2_FALLBACK = Path("/Applications/Xcode.app/Contents") / _XCODE_G2_REL
 
-Runner = Callable[..., subprocess.CompletedProcess[str]]
+class Runner(Protocol):
+    def __call__(
+        self,
+        cmd: list[str],
+        *,
+        capture_output: bool = ...,
+        text: bool = ...,
+    ) -> subprocess.CompletedProcess[str]: ...
+
+
+class _NotaryPayload(TypedDict, total=False):
+    id: str
+    status: str
 
 
 def locate_developer_id_g2_ca(*, runner: Runner = subprocess.run) -> Path | None:
@@ -292,7 +305,7 @@ def _submit_notary(
         capture_output=True,
         text=True,
     )
-    payload: dict[str, object] = {}
+    payload: _NotaryPayload = {}
     try:
         parsed = json.loads(proc.stdout or "{}")
         if isinstance(parsed, dict):

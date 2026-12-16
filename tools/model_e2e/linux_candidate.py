@@ -5,9 +5,14 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 _BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+type TomlValue = bool | int | float | str | list[TomlValue] | dict[str, TomlValue]
+type CliPayload = str | int | float | bool | None | list[CliPayload] | dict[str, CliPayload]
+type CliFn = Callable[[list[str]], tuple[int, CliPayload]]
 
 
 def _read_trimmed(path: Path) -> str | None:
@@ -18,7 +23,7 @@ def _read_trimmed(path: Path) -> str | None:
     return text or None
 
 
-def _linux_environment_snapshot(sys_root: Path = Path("/sys")) -> dict[str, object]:
+def _linux_environment_snapshot(sys_root: Path = Path("/sys")) -> dict[str, str | bool | None]:
     """Read Linux sysfs power/cpufreq fields matching internal/platforms/linux_env_linux.go."""
     cpufreq = sys_root / "devices/system/cpu/cpu0/cpufreq"
     ac_online: bool | None = None
@@ -46,7 +51,7 @@ def _toml_key(key: str) -> str:
     return key if _BARE_KEY_RE.fullmatch(key) else json.dumps(key, ensure_ascii=False)
 
 
-def _toml_value(value: object) -> str:
+def _toml_value(value: TomlValue) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, (int, float)):
@@ -61,7 +66,7 @@ def _toml_value(value: object) -> str:
     raise TypeError(f"unsupported TOML value: {type(value).__name__}")
 
 
-def _render_toml_table(doc: dict[str, object], prefix: list[str], lines: list[str]) -> None:
+def _render_toml_table(doc: dict[str, TomlValue], prefix: list[str], lines: list[str]) -> None:
     scalars = [(k, v) for k, v in doc.items() if not isinstance(v, dict)]
     tables = [(k, v) for k, v in doc.items() if isinstance(v, dict)]
     if prefix and (scalars or not tables):
@@ -74,7 +79,7 @@ def _render_toml_table(doc: dict[str, object], prefix: list[str], lines: list[st
         _render_toml_table(v, [*prefix, k], lines)
 
 
-def _render_toml(doc: dict[str, object]) -> str:
+def _render_toml(doc: dict[str, TomlValue]) -> str:
     lines: list[str] = []
     _render_toml_table(doc, [], lines)
     return "\n".join(lines) + "\n"
@@ -166,7 +171,14 @@ def fill_linux_template(template: Path, out_dir: Path, *, bundle: str, assets: P
 
 
 def prepare_linux_candidate(
-    cli_fn, root: Path, bench_ops: Path, bundle: str, *, model: Path, engine_binary: Path, source_args
+    cli_fn: CliFn,
+    root: Path,
+    bench_ops: Path,
+    bundle: str,
+    *,
+    model: Path,
+    engine_binary: Path,
+    source_args: Sequence[str],
 ) -> Path:
     """Prepare a Linux candidate via strict template on bare-metal or local-engine installation on VMs."""
     bundle_path = bench_ops / "bundles" / f"{bundle}.json"

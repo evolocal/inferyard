@@ -90,13 +90,26 @@ class SemverAndFileUpdateTests(unittest.TestCase):
 
 
 class ReleaseWorkflowIntegrationTests(unittest.TestCase):
-    def _args(self, target: str | None, **overrides: object) -> argparse.Namespace:
-        defaults: dict[str, object] = {
-            "target": target, "dry_run": False, "prepare_only": False, "notes": None,
-            "no_check": False, "wait_pr_checks": False, "no_watch": False,
-        }
-        defaults.update(overrides)
-        return argparse.Namespace(**defaults)
+    def _args(
+        self,
+        target: str | None,
+        *,
+        dry_run: bool = False,
+        prepare_only: bool = False,
+        notes: list[str] | None = None,
+        no_check: bool = False,
+        wait_pr_checks: bool = False,
+        no_watch: bool = False,
+    ) -> argparse.Namespace:
+        return argparse.Namespace(
+            target=target,
+            dry_run=dry_run,
+            prepare_only=prepare_only,
+            notes=notes,
+            no_check=no_check,
+            wait_pr_checks=wait_pr_checks,
+            no_watch=no_watch,
+        )
 
     def test_no_args_and_dry_run_do_not_mutate_repo(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,7 +155,9 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
             work, origin = _init_repo_with_remote(tmp_path)
             real_run, state = subprocess.run, {}
 
-            def fake_run(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+            def fake_run(
+                args: list[str], **kw: Path | str | int | bool | None
+            ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
                 if args and args[0] == "gh":
                     sub = args[1:3]
                     if sub == ["auth", "status"]:
@@ -206,7 +221,9 @@ class ReleaseWorkflowIntegrationTests(unittest.TestCase):
 
             real_run = subprocess.run
 
-            def bad_merge_gh(args: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+            def bad_merge_gh(
+                args: list[str], **kw: Path | str | int | bool | None
+            ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
                 if args and args[0] == "gh":
                     if args[1:3] in (["auth", "status"], ["pr", "merge"]):
                         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")

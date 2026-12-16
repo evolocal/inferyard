@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ui_runner_common import (
+    StagePayload,
+    StageResult,
     clone_tree_cow,
     load_json_dict,
     run_stage_cli,
@@ -256,14 +258,14 @@ def verify_host_bonsai_unchanged(staged: StagedBonsai) -> None:
         verify_dir_unchanged("host ~/.inferyard", staged.host_inferyard, staged.host_inferyard_snapshot)
 
 
-def _stage_for_cli(workspace: Path, home: Path | None):
+def _stage_for_cli(workspace: Path, home: Path | None) -> StageResult:
     staged = stage_local_bonsai(workspace, home=home)
     dirs = [("host Bonsai engine directory", staged.src_engine_dir, staged.src_engine_snapshot)]
     dirs.extend(("host Bonsai model directory", d, s) for d, s in staged.src_model_snapshots)
     if staged.host_inferyard is not None and staged.host_inferyard_snapshot is not None:
         dirs.append(("host ~/.inferyard", staged.host_inferyard, staged.host_inferyard_snapshot))
     files = [("host Bonsai model", p, sz, mt) for p, sz, mt in staged.src_loose_file_snapshots]
-    payload = {
+    payload: StagePayload = {
         "engine_dir": str(staged.engine_dir),
         "engine_bin": str(staged.engine_bin),
         "chosen_model_path": str(staged.chosen_model_path or ""),

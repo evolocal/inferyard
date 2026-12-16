@@ -11,6 +11,7 @@ import plistlib
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,7 +75,7 @@ def _inside(path: Path, root: Path) -> Path | None:
 
 
 @contextmanager
-def launcher_lock(state_dir: Path):
+def launcher_lock(state_dir: Path) -> Iterator[None]:
     state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = state_dir / "launcher.lock"
     if lock_path.is_symlink():

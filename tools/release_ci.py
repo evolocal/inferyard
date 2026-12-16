@@ -11,6 +11,25 @@ import re
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import TracebackType
+from typing import Protocol
+
+
+class _ResponseStream(Protocol):
+    def read(self) -> bytes: ...
+    def __enter__(self) -> _ResponseStream: ...
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool | None: ...
+
+
+class UrlOpener(Protocol):
+    def __call__(
+        self, req: urllib.request.Request, *, timeout: float = ...
+    ) -> _ResponseStream: ...
 
 
 def _write_github_output(values: dict[str, str], output_path: str | None = None) -> None:
@@ -62,7 +81,7 @@ def select_darwin_runner(
     token: str,
     repo: str,
     self_hosted_var: str,
-    opener=urllib.request.urlopen,
+    opener: UrlOpener = urllib.request.urlopen,
 ) -> tuple[dict[str, str], str]:
     use_self_hosted = False
     selected_labels = ["self-hosted", "macOS", "ARM64"]

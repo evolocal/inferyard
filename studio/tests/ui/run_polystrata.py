@@ -22,6 +22,7 @@ from polystrata_stage import (
     verify_dir_unchanged,
 )
 from ui_runner_common import (
+    JsonData,
     add_real_ui_args,
     bootstrap_cli_workspace,
     build_local_go_cli,
@@ -50,8 +51,8 @@ def prepare_environment(output: Path, cli: Path, installation_path: Path) -> tup
     return home, workspace, host_lock_dir, staged
 
 
-def _collect_run_summaries(workspace: Path) -> list[dict[str, object]]:
-    summaries: list[dict[str, object]] = []
+def _collect_run_summaries(workspace: Path) -> list[dict[str, JsonData]]:
+    summaries: list[dict[str, JsonData]] = []
     for mf in sorted(workspace.glob("results/*/manifest.json")):
         try:
             mdoc = json.loads(mf.read_text(encoding="utf-8"))
@@ -107,7 +108,7 @@ def main() -> int:
             TEST_RUNNER_INFERYARD_POLYSTRATA_UI_MODEL=staged.model_name,
         )
 
-        def _post_check(code: int, _log: str) -> tuple[int, dict[str, object]]:
+        def _post_check(code: int, _log: str) -> tuple[int, dict[str, list[dict[str, JsonData]]]]:
             runs = _collect_run_summaries(workspace)
             if runs:
                 print(f"Run manifests: {json.dumps(runs, ensure_ascii=False)}", flush=True)

@@ -12,8 +12,31 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
+
+type JsonData = str | int | float | bool | None | list[JsonData] | dict[str, JsonData]
+
+
+class SessionRecord(TypedDict, total=False):
+    state: str
+    binary: str
+    profile: str
+    assets: str
+    ro_models: list[str]
+    ro_engines: list[str]
+    status_file: str
+    log: str
+    pid: int
+    start_id: str
+
+
+class StatusPayload(TypedDict, total=False):
+    pid: int
+    state: str
+    error: str
 
 
 class DevError(RuntimeError):
@@ -24,7 +47,7 @@ def is_link(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
-def atomic_write_json(path: Path, value: dict[str, object]) -> None:
+def atomic_write_json(path: Path, value: SessionRecord | Mapping[str, JsonData]) -> None:
     if is_link(path):
         raise DevError(f"Refusing to write through symlink: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -176,7 +199,7 @@ def identity_matches(pid: int, expected_binary: str, expected_start_id: str) -> 
     return exe == normalize_exe_path(expected_binary) and start_id == expected_start_id
 
 
-def verify_clean_shutdown(data: dict[str, object]) -> None:
+def verify_clean_shutdown(data: SessionRecord) -> None:
     pid = int(data["pid"])
     status_path_raw = data.get("status_file")
     if isinstance(status_path_raw, str) and status_path_raw:
@@ -257,7 +280,7 @@ def stop_recorded(state_dir: Path, *, timeout: float = 30.0) -> bool:
     )
 
 
-def _read_status(status_file: Path) -> dict[str, object] | None:
+def _read_status(status_file: Path) -> StatusPayload | None:
     if not status_file.is_file() or status_file.is_symlink():
         return None
     try:
@@ -267,7 +290,7 @@ def _read_status(status_file: Path) -> dict[str, object] | None:
     return data if isinstance(data, dict) else None
 
 
-def _cleanup_exited_session(session_file: Path, record: dict[str, object]) -> None:
+def _cleanup_exited_session(session_file: Path, record: SessionRecord) -> None:
     """Remove session_file only if no shutdown_failed / engine-owner failure remains."""
     try:
         verify_clean_shutdown(record)
@@ -299,7 +322,12 @@ def _terminate_and_wait(proc: subprocess.Popen[bytes], timeout: float) -> bool:
 
 
 def _reclaim_unready_child(
-    proc: subprocess.Popen[bytes], session_file: Path, record: dict[str, object], sync_fn, *, stop_timeout: float
+    proc: subprocess.Popen[bytes],
+    session_file: Path,
+    record: SessionRecord,
+    sync_fn: Callable[[], None],
+    *,
+    stop_timeout: float,
 ) -> None:
     if _terminate_and_wait(proc, stop_timeout):
         _cleanup_exited_session(session_file, record)
@@ -318,7 +346,7 @@ def launch_studio(
     readonly_assets: tuple[list[Path], list[Path]] = ([], []),
     ready_timeout: float = 15.0,
     stop_timeout: float = 30.0,
-) -> dict[str, object]:
+) -> SessionRecord:
     logs_dir = state_dir / "logs"
     logs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -336,12 +364,12 @@ def launch_studio(
         "--dev-label", label,
         "--dev-status", str(status_file),
     ]
-    kwargs: dict[str, object] = {"cwd": root}
+    kwargs: dict[str, Path | int | bool] = {"cwd": root}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
-    pending_record: dict[str, object] = {
+    pending_record: SessionRecord = {
         "state": "pending",
         "binary": normalize_exe_path(str(binary)),
         "profile": str(profile),
@@ -362,7 +390,7 @@ def launch_studio(
         raise
     except BaseException:
         if proc is not None:
-            partial: dict[str, object] = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
+            partial: SessionRecord = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
 
             def _sync_partial() -> None:
                 ident = process_identity(proc.pid)
@@ -375,7 +403,7 @@ def launch_studio(
             except DevError:
                 pass
         raise
-    record: dict[str, object] = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
+    record: SessionRecord = {**pending_record, "state": "starting", "pid": proc.pid, "start_id": ""}
     session_persisted = False
 
     def _sync_starting_session() -> None:

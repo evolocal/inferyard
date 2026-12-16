@@ -14,10 +14,7 @@
   "third_party_modules": [],
   "checkers": {
     "function_size": {"enabled": false},
-    "flow.handling": {"enabled": false},
     "type.contract": {"enabled": false},
-    "type.annotation": {"enabled": false},
-    "type.signature": {"enabled": false},
     "type.broad": {"enabled": false},
     "unused.parameter": {"enabled": false},
     "unused.function": {"enabled": false},
