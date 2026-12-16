@@ -7,6 +7,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
 )
@@ -167,6 +168,18 @@ func candResolveTargetLaunch(
 		return candPreparedLaunch{}, cachedAdopted, err
 	}
 	spec.args = launch.StartupArgs
+	if len(bctx.opts.ExtraArgs) > 0 {
+		cleaned, cleanErr := SanitizeExtraArgsWithLAN(bctx.opts.ExtraArgs, false)
+		if cleanErr != nil {
+			return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError(cleanErr.Error(), 2, nil)
+		}
+		if bctx.family == "mlx-lm" {
+			if vErr := engines.ValidateFormalMLXExtraArgs(cleaned); vErr != nil {
+				return candPreparedLaunch{}, cachedAdopted, provisioning.NewPrepError("mlx_lm_extra_args_unsupported", 2, nil)
+			}
+		}
+		spec.args = MergeExtraServiceFlags(bctx.family, spec.args, cleaned)
+	}
 	spec.cwd = launch.WorkingDirectory
 	return spec, cachedAdopted, nil
 }

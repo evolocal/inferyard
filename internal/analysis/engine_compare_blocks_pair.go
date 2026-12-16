@@ -211,21 +211,24 @@ func pairBlockRequests(
 }
 
 func blockTuningComparison(left, right *TrialData) ([]map[string]any, string, error) {
-	a, err := observeEngineTuning(left.Config)
+	keys := comparisonTuningKeys(left.Config, right.Config)
+	a, err := observeEngineTuningForTrial(left, keys)
 	if err != nil {
 		return nil, "", err
 	}
-	b, err := observeEngineTuning(right.Config)
+	b, err := observeEngineTuningForTrial(right, keys)
 	if err != nil {
 		return nil, "", err
 	}
-	rows := make([]map[string]any, 0, len(engineTuningKeys))
+	rows := make([]map[string]any, 0, len(keys))
 	allSame := true
-	for _, k := range engineTuningKeys {
+	for _, k := range keys {
 		st := "different"
 		if a[k]["value"] == nil || b[k]["value"] == nil {
 			st = "unknown"
-		} else if deepEqualJSON(a[k], b[k]) {
+		} else if asString(a[k]["verification"]) != "mismatch" &&
+			asString(b[k]["verification"]) != "mismatch" &&
+			deepEqualJSON(a[k]["value"], b[k]["value"]) {
 			st = "same"
 		}
 		if st != "same" {

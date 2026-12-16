@@ -69,6 +69,7 @@ type TrialOptions struct {
 	Profile           *SingleProfile
 	LockPath          string
 	StatePath         string
+	EngineLogPath     string
 }
 
 // TrialOutcome captures the sealed domain outcome of RunTrial.

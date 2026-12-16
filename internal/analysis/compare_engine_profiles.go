@@ -32,6 +32,10 @@ var (
 		"flash_attention", "batch_size", "ubatch_size",
 		"kv_cache_type_k", "kv_cache_type_v", "gpu_layers",
 	}
+	mlxTuningKeys = []string{
+		"kv_bits", "kv_group_size", "quantized_kv_start",
+		"prefill_step_size", "max_kv_size",
+	}
 	llamaTuningOptions = map[string][]string{
 		"flash_attention": {"-fa", "--flash-attn"},
 		"batch_size":      {"-b", "--batch-size"},
@@ -157,6 +161,76 @@ func observeEngineTuning(cfg map[string]any) (map[string]map[string]any, error) 
 			out[key] = map[string]any{
 				"value": nil, "source": nil, "missing_reason": family + "_load_parameters_not_exposed",
 			}
+		}
+	}
+	return out, nil
+}
+
+func comparisonTuningKeys(leftCfg, rightCfg map[string]any) []string {
+	keys := append([]string(nil), engineTuningKeys...)
+	lf, rf, _ := engineFamilyPair(leftCfg, rightCfg)
+	if lf == "mlx-lm" || rf == "mlx-lm" {
+		keys = append(keys, mlxTuningKeys...)
+	}
+	return keys
+}
+
+func observeEngineTuningForTrial(td *TrialData, keys []string) (map[string]map[string]any, error) {
+	out, err := observeEngineTuning(td.Config)
+	if err != nil {
+		return out, err
+	}
+	family := asString(asMap(td.Config["engine"])["family"])
+	for _, key := range keys {
+		if _, exists := out[key]; !exists {
+			out[key] = map[string]any{
+				"value": nil, "source": nil, "missing_reason": family + "_load_parameters_not_exposed",
+			}
+		}
+	}
+	if td == nil || td.Evidence == nil {
+		return out, nil
+	}
+	obs, oErr := optionalObservation(td.Evidence, "startup_parameters", "pre_idle")
+	if oErr != nil || len(obs) == 0 {
+		return out, nil
+	}
+	params := asMap(obs["parameters"])
+	if len(params) == 0 {
+		return out, nil
+	}
+	for _, key := range keys {
+		entry := asMap(params[key])
+		if len(entry) == 0 {
+			continue
+		}
+		status := asString(entry["status"])
+		if entry["observed"] != nil {
+			row := map[string]any{
+				"value":          entry["observed"],
+				"source":         entry["source"],
+				"missing_reason": nil,
+			}
+			if status != "" {
+				row["verification"] = status
+				if status == "mismatch" && entry["requested"] != nil {
+					row["requested"] = entry["requested"]
+				}
+			}
+			out[key] = row
+			continue
+		}
+		if entry["requested"] != nil {
+			row := map[string]any{
+				"value":          nil,
+				"source":         nil,
+				"missing_reason": "startup_parameter_unverified",
+				"requested":      entry["requested"],
+			}
+			if status != "" {
+				row["verification"] = status
+			}
+			out[key] = row
 		}
 	}
 	return out, nil

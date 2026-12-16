@@ -20,6 +20,7 @@ var ObservationStages = map[string][]string{
 	"environment":          {"start", "end"},
 	"service_properties":   {"pre_idle", "post_idle"},
 	"engine_capabilities":  {"pre_idle"},
+	"startup_parameters":   {"pre_idle"},
 	"recovery":             {"post_idle"},
 	"effective_parameters": {"ordinary", "stream"},
 	"identity":             {"post_probe", "finalizing"},

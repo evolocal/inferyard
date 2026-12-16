@@ -54,6 +54,9 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
 <!-- model-curation skill pointer -->
 执行模型收录（HF 链接优先探测 ModelScope 镜像）、多端测评、证据入库与报告/推荐更新时，先读取并遵循 `.agents/skills/model-curation/SKILL.md`。
 
+<!-- engine-tuning skill pointer -->
+执行本地推理引擎参数调优（macOS 统一内存或 Windows/Linux 独显单变量寻优、KV 量化与投机解码对比）时，先读取并遵循 `.agents/skills/engine-tuning/SKILL.md`。
+
 ## 发布流程
 
 发版或预演先读取并遵循 `.agents/skills/release/SKILL.md`：在干净且已同步 `origin/main` 的 `main` 分支运行 `mise run release <target>`（`patch` / `minor` / `major` / `X.Y.Z`，支持 `--notes`、`--prepare-only`、`--dry-run`）。收到明确发版指令直接执行，无需先 `--dry-run`（仅在存在阻塞或要求预演时停下）。流程通过仓库所有者 `gh` 账号自动同步 `studio/VERSION` 与 `CHANGELOG.md`、合并发布 PR 并推送 tag，触发 `.github/workflows/release.yml` 发布 GitHub Release（Studio 安装包、5 目标 `inferyard` 与 `inferyardd` 独立二进制及 `SHA256SUMS`）并更新 Cloudflare R2 `latest.json`。

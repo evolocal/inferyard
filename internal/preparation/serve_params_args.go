@@ -53,6 +53,11 @@ var (
 		},
 		"mlx-lm": {
 			{[]string{"--max-tokens"}, "--max-tokens"},
+			{[]string{"--kv-bits"}, "--kv-bits"},
+			{[]string{"--kv-group-size"}, "--kv-group-size"},
+			{[]string{"--quantized-kv-start"}, "--quantized-kv-start"},
+			{[]string{"--prefill-step-size"}, "--prefill-step-size"},
+			{[]string{"--max-kv-size"}, "--max-kv-size"},
 		},
 		"omlx": {
 			{[]string{"--max-concurrent-requests"}, "--max-concurrent-requests"},

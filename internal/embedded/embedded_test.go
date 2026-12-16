@@ -63,6 +63,88 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 		if runErr != nil {
 			t.Fatalf("materialized formal mlx_server.py --help failed: %v\n%s", runErr, out)
 		}
+		helpText := string(out)
+		for _, flag := range []string{"--kv-bits", "--kv-group-size", "--quantized-kv-start", "--prefill-step-size", "--max-kv-size"} {
+			if !strings.Contains(helpText, flag) {
+				t.Fatalf("formal mlx_server.py --help missing %s:\n%s", flag, helpText)
+			}
+		}
+		pyCheck := `
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("mb", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+t = mod.validate_tuning(kv_bits=4, kv_group_size=64, quantized_kv_start=0, prefill_step_size=1024)
+assert t["kv_bits"] == 4 and t["prefill_step_size"] == 1024
+t2 = mod.validate_tuning(prefill_step_size=2048, max_kv_size=4096)
+assert t2["max_kv_size"] == 4096
+for bad_kw, want in (
+    ({"kv_bits": 3}, "invalid_kv_bits"),
+    ({"kv_group_size": 64}, "kv_bits_required_for_kv_quantization_params"),
+    ({"quantized_kv_start": 0}, "kv_bits_required_for_kv_quantization_params"),
+    ({"kv_bits": 4, "max_kv_size": 4096}, "kv_bits_incompatible_with_max_kv_size"),
+):
+    try:
+        mod.validate_tuning(**bad_kw)
+        raise AssertionError(f"expected {want}")
+    except ValueError as e:
+        assert str(e) == want, f"got {e}, want {want}"
+
+class PlainModel: pass
+class CustomCacheModel:
+    def make_cache(self): return []
+
+def strict_gen(model, tokenizer, *, prompt, max_tokens, kv_bits=None): pass
+active, verified = mod._resolve_tuning_support(strict_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": None})
+assert active == {"kv_bits": 4} and verified == {"kv_bits": 4}
+try:
+    mod._resolve_tuning_support(strict_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": 1024})
+    raise AssertionError("expected unsupported_mlx_tuning_param")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:prefill_step_size"
+
+def kwargs_gen(model, tokenizer, prompt, **kwargs): pass
+def explicit_step(prompt, model, *, kv_bits=None, max_kv_size=None, prefill_step_size=2048): pass
+active, verified = mod._resolve_tuning_support(kwargs_gen, PlainModel(), {"kv_bits": 4})
+assert active == {"kv_bits": 4} and verified == {}, f"kwargs-only must stay unverified: {verified}"
+active, verified = mod._resolve_tuning_support(kwargs_gen, PlainModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == active
+try:
+    mod._resolve_tuning_support(kwargs_gen, CustomCacheModel(), {"max_kv_size": 4096}, generate_step_fn=explicit_step)
+    raise AssertionError("expected custom make_cache rejection for max_kv_size")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:max_kv_size"
+
+class FakeKVCache:
+    def to_quantized(self, group_size=64, bits=4): return ("quant", group_size, bits)
+class FakeRotatingKVCache:
+    def to_quantized(self, group_size=64, bits=4): raise NotImplementedError("RotatingKVCache Quantization NYI")
+class FakeArraysCache: pass
+class RotatingModel:
+    def make_cache(self): return [FakeRotatingKVCache(), FakeKVCache()]
+class HybridModel:
+    def make_cache(self): return [FakeArraysCache(), FakeKVCache()]
+class PureNonKVModel:
+    def make_cache(self): return [FakeArraysCache()]
+class ParamMakeCacheModel:
+    def make_cache(self, batch_size): return [FakeKVCache()]
+
+try:
+    mod._resolve_tuning_support(kwargs_gen, RotatingModel(), {"kv_bits": 4, "quantized_kv_start": 0}, generate_step_fn=explicit_step)
+    raise AssertionError("expected RotatingKVCache rejection for kv_bits")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:kv_bits"
+
+active, verified = mod._resolve_tuning_support(kwargs_gen, HybridModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert verified == {"kv_bits": 4, "prefill_step_size": 1024}
+active, verified = mod._resolve_tuning_support(kwargs_gen, PureNonKVModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == {"prefill_step_size": 1024}
+active, verified = mod._resolve_tuning_support(kwargs_gen, ParamMakeCacheModel(), {"kv_bits": 4, "prefill_step_size": 1024}, generate_step_fn=explicit_step)
+assert active == {"kv_bits": 4, "prefill_step_size": 1024} and verified == {"prefill_step_size": 1024}
+`
+		if outCheck, checkErr := exec.Command(py, "-B", "-c", pyCheck, mat.BackendPath).CombinedOutput(); checkErr != nil {
+			t.Fatalf("mlx_backend.py tuning validation check failed: %v\n%s", checkErr, outCheck)
+		}
 		cmdDiag := exec.Command(py, "-B", mat.DiagnosticPath, "--help")
 		outDiag, runDiagErr := cmdDiag.CombinedOutput()
 		if runDiagErr != nil {

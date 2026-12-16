@@ -223,8 +223,26 @@ def _thinking_tags(
 
 
 class MLXBackend(legacy.MLXBackend):
-    def __init__(self, model_path: str | Path, max_model_len: int) -> None:
-        super().__init__(model_path, max_model_len=validate_context(max_model_len))
+    def __init__(
+        self,
+        model_path: str | Path,
+        max_model_len: int,
+        *,
+        kv_bits: int | None = None,
+        kv_group_size: int | None = None,
+        quantized_kv_start: int | None = None,
+        prefill_step_size: int | None = None,
+        max_kv_size: int | None = None,
+    ) -> None:
+        super().__init__(
+            model_path,
+            max_model_len=validate_context(max_model_len),
+            kv_bits=kv_bits,
+            kv_group_size=kv_group_size,
+            quantized_kv_start=quantized_kv_start,
+            prefill_step_size=prefill_step_size,
+            max_kv_size=max_kv_size,
+        )
         self._model_dir = Path(model_path).resolve()
         self._thinking = _thinking_tags(self.tokenizer, self._vlm_processor, self._model_dir)
 
@@ -276,15 +294,16 @@ class Handler(legacy.Handler):
         if not self._authorized():
             return self._reply(401, {"error": "authentication_required"})
         b = self.server.generations.backend
-        return self._reply(
-            200,
-            {
-                "version": b.version, "local_engine_protocol": PROTOCOL,
-                "local_engine_source_sha256": self.server.source_hash,
-                "generation_queue_source_sha256": self.server.queue_source_hash,
-                "synthetic": b.synthetic, "max_model_len": b.max_model_len,
-            },
-        )
+        payload: dict[str, _WireValue] = {
+            "version": b.version, "local_engine_protocol": PROTOCOL,
+            "local_engine_source_sha256": self.server.source_hash,
+            "generation_queue_source_sha256": self.server.queue_source_hash,
+            "synthetic": b.synthetic, "max_model_len": b.max_model_len,
+        }
+        vt = getattr(b, "verified_tuning", None)
+        if isinstance(vt, Mapping):
+            payload["verified_tuning"] = dict(vt)
+        return self._reply(200, payload)
 
     def _body(self) -> tuple[str, int, bool, bool | None]:
         lengths = self.headers.get_all("Content-Length", [])
@@ -420,6 +439,9 @@ def main() -> int:
         ("--model", {"required": True, "type": Path}), ("--host", {"default": "127.0.0.1"}),
         ("--port", {"required": True, "type": int}), ("--served-model-name", {"required": True}),
         ("--api-key-env", {}), ("--max-model-len", {"required": True, "type": int}),
+        ("--kv-bits", {"type": int}), ("--kv-group-size", {"type": int}),
+        ("--quantized-kv-start", {"type": int}), ("--prefill-step-size", {"type": int}),
+        ("--max-kv-size", {"type": int}),
     ):
         p.add_argument(flag, **kw)
     args = p.parse_args()
@@ -436,7 +458,22 @@ def main() -> int:
             key = os.environ.get(args.api_key_env)
             if not key or len(key) > 512 or any(not 33 <= ord(c) <= 126 for c in key):
                 raise ValueError("invalid_api_key_environment")
-        with FormalServer((args.host, args.port), MLXBackend(args.model, max_model_len=args.max_model_len), args.served_model_name, key) as server:
+        backend = MLXBackend(
+            args.model,
+            max_model_len=args.max_model_len,
+            kv_bits=args.kv_bits,
+            kv_group_size=args.kv_group_size,
+            quantized_kv_start=args.quantized_kv_start,
+            prefill_step_size=args.prefill_step_size,
+            max_kv_size=args.max_kv_size,
+        )
+        print(
+            f"[inferyard-mlx-formal] max_model_len={backend.max_model_len} "
+            f"verified_tuning={json.dumps(backend.verified_tuning, sort_keys=True)}",
+            file=sys.stderr,
+            flush=True,
+        )
+        with FormalServer((args.host, args.port), backend, args.served_model_name, key) as server:
             server.serve_forever()
     except KeyboardInterrupt:
         return 130

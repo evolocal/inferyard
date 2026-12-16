@@ -91,6 +91,11 @@ func ValidateLocalStartupArguments(config map[string]any) error {
 	if obsCtx != "" && obsCtx != strconv.FormatInt(expCtx, 10) {
 		return &PreflightError{Code: "local_engine_context_argument_mismatch"}
 	}
+	if family == "mlx-lm" {
+		if err := ValidateFormalMLXStartupFlags(args); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

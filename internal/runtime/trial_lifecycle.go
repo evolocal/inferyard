@@ -41,6 +41,8 @@ type PrepareServiceOptions struct {
 	SingleKind        string
 	IdleState         *InitialIdle
 	ProcessStartTicks func(pid int) (int64, error)
+	EngineLogPath     string
+	Redactor          evidence.JournalRedactor
 }
 
 // PrepareService verifies pre/post-idle service properties, handles dirty lock recovery,
@@ -64,7 +66,20 @@ func PrepareService(
 		if err := store.Observe("service_properties", "pre_idle", "", preIdleProps); err != nil {
 			return err
 		}
-		if err := store.Observe("engine_capabilities", "pre_idle", "", adapter.CapabilityEvidence()); err != nil {
+		capEv := adapter.CapabilityEvidence()
+		if err := store.Observe("engine_capabilities", "pre_idle", "", capEv); err != nil {
+			return err
+		}
+		rawLog := ""
+		if excerpt, ok := evidence.ReadStartupLogExcerpt(opts.EngineLogPath); ok {
+			if opts.Redactor != nil {
+				rawLog = opts.Redactor.Text(excerpt)
+			} else {
+				rawLog = excerpt
+			}
+		}
+		startupEv := evidence.VerifyStartupParameters(cfg, capEv, rawLog)
+		if err := store.Observe("startup_parameters", "pre_idle", "", startupEv); err != nil {
 			return err
 		}
 	}

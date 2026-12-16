@@ -148,6 +148,10 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	for i, b := range bundles {
 		outPaths[i] = filepath.Join(opsDir, "candidates", b)
 	}
+	var candExtraArgs []string
+	if reusedEP == nil {
+		candExtraArgs, _ = asStringSlice(params["extra_args"])
+	}
 	_, err = preparation.CreateCandidate(ctx, preparation.CreateCandidateOptions{
 		Installation:  instFile,
 		Model:         asString(params["model_path"]),
@@ -161,6 +165,7 @@ func (e *NodeTrialExecutor) runCandidateJob(
 		ReasoningMode: asString(params["reasoning_mode"]),
 		ServedModel:   servedModel,
 		ServicePID:    serverPID,
+		ExtraArgs:     candExtraArgs,
 	})
 	if err != nil {
 		return mapJobFailure(ctx, err)
@@ -220,6 +225,7 @@ func (e *NodeTrialExecutor) runCandidateJob(
 			RecoveryNote:  recNote,
 			LockPath:      e.HostLockPath,
 			StatePath:     e.HostStatePath,
+			EngineLogPath: activeEP.LogPath,
 		}
 		if e.SingleRunOptionsHook != nil {
 			e.SingleRunOptionsHook(&runOpts)
