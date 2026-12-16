@@ -25,6 +25,7 @@ const (
 
 type spaceUIState struct {
 	epoch             uint64
+	loadGen           uint64
 	ownerUserID       string
 	tab               int
 	loadedForUserID   string
@@ -74,6 +75,8 @@ func (s *viewState) invalidateSpaceCache(userID string) {
 	sp := &s.community.space
 	if userID == "" || sp.ownerUserID == "" || sp.ownerUserID == userID {
 		sp.loadedForUserID = ""
+		sp.loadGen++
+		sp.loading = false
 	}
 }
 
@@ -89,7 +92,7 @@ func (s *viewState) openMySpace(tab int, highlightTicketID int64) {
 	s.ensureCommunityAuthLoaded()
 	s.community.space.tab = tab
 	s.community.space.highlightTicketID = highlightTicketID
-	s.closePublicUserProfile()
+	s.clearPublicUserState()
 	s.navigateTo("space", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	s.ensureSpaceLoaded(highlightTicketID > 0)
@@ -126,6 +129,8 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 		sp.loadedForUserID = auth.UserID
 		return
 	}
+	sp.loadGen++
+	loadGen := sp.loadGen
 	sp.loading = true
 	sp.loadErr = ""
 	uid := auth.UserID
@@ -167,7 +172,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 			firstErr = tktErr
 		}
 		s.updateViewIfActive(func() {
-			if !s.spaceStateMatches(uid, epoch) {
+			if !s.spaceStateMatches(uid, epoch) || s.community.space.loadGen != loadGen {
 				return
 			}
 			cur := &s.community.space

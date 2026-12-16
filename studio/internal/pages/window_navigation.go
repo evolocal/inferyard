@@ -142,10 +142,10 @@ func (s *viewState) resetActivePage(resolved string) {
 	case "overview", "engines":
 		s.resetInferenceAssetPage()
 	case "leaderboard":
-		s.closePublicUserProfile()
+		s.clearPublicUserState()
 		s.community.leaderboard.page = 0
 	case "space":
-		s.closePublicUserProfile()
+		s.clearPublicUserState()
 		s.community.space.editingProfile = false
 		s.community.space.editSubID = 0
 		s.community.space.highlightTicketID = 0

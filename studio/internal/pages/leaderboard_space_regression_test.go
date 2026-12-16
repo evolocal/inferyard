@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -268,12 +269,94 @@ func TestSearchAtHandleLightboxNoExtraBrowserAndFilterReconcile(t *testing.T) {
 	if _, ok := lightboxTT.Find(l10n.TR("community.action.open_in_browser")); ok {
 		t.Fatal("expected Pelican lightbox footer not to include an extra Open in Browser button")
 	}
+}
 
-	// Invalidating space cache after share forces a fresh load when opening My Space.
-	s.community.space.ownerUserID = "id-alice"
-	s.community.space.loadedForUserID = "id-alice"
+func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	releaseFirstProfile := make(chan struct{})
+	var closeFirstOnce sync.Once
+	closeFirst := func() { closeFirstOnce.Do(func() { close(releaseFirstProfile) }) }
+	var profileCalls, subCalls atomic.Int32
+	var hasNewSub atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest/v1/rpc/ensure_my_profile":
+			if profileCalls.Add(1) == 1 {
+				select {
+				case <-releaseFirstProfile:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 1, "user_id": "id-alice", "github_login": "alice",
+				"display_name": "Alice", "bio": "Bio", "trust_level": "trusted",
+			})
+		case "/rest/v1/benchmark_submissions":
+			subCalls.Add(1)
+			if !hasNewSub.Load() {
+				_, _ = w.Write([]byte(`[]`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]map[string]any{{
+				"id": 99, "artifact_id": "qwen3-8b-q4", "engine": "llama.cpp", "backend": "metal",
+				"suite": "zh-core", "bundle_version": "3.1.0", "scorer_version": "phase2.v3",
+				"reasoning_mode": "on", "speed_metric": "decode_tps",
+				"visibility": "public", "note": "Freshly shared run", "status": "approved",
+			}})
+		case "/rest/v1/feedback_tickets":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	defer closeFirst()
+
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
+	signInSharer(t, "alice")
+
+	s := readyState("reports")
+	s.ctx = t.Context()
+	pending := make(chan func(), 16)
+	s.updateWindow = func(fn func()) { pending <- fn }
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	// Set a non-zero scroll offset on reports right before opening My Space.
+	s.pageScroll().Y = 200
+
+	// Open My Space: first load starts with slow profile RPC and empty submissions.
+	s.openMySpace(spaceTabSubmissions, 0)
+	settleFrames(tt)
+	if s.scrolls["reports"].Y != 200 {
+		t.Fatalf("expected reports scroll offset preserved at 200, got %.1f", s.scrolls["reports"].Y)
+	}
+	if !s.community.space.loading {
+		t.Fatal("expected initial slow My Space load to be in flight")
+	}
+
+	// Simulate report share succeeding while the first My Space load is still in flight.
+	hasNewSub.Store(true)
 	s.invalidateSpaceCache("id-alice")
-	if s.community.space.loadedForUserID != "" {
-		t.Fatalf("expected space cache invalidated, got %q", s.community.space.loadedForUserID)
+	s.openMySpace(spaceTabSubmissions, 0)
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		return len(s.community.space.submissions) == 1 && !s.community.space.loading
+	})
+	requireTexts(t, tt, "Freshly shared run")
+
+	// Release the stale first load and drain its callback; it must not overwrite the new submission.
+	closeFirst()
+	waitShareUpdate(t, pending)
+	settleFrames(tt)
+	if len(s.community.space.submissions) != 1 || s.community.space.submissions[0].Note != "Freshly shared run" {
+		t.Fatalf("expected stale first load ignored, got submissions=%+v", s.community.space.submissions)
+	}
+	if subCalls.Load() < 2 {
+		t.Fatalf("expected at least 2 submissions fetches, got %d", subCalls.Load())
 	}
 }

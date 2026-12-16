@@ -162,7 +162,7 @@
   "settings.community.callback.success_title": "InferYard — Authorization Received",
   "settings.community.callback.success_heading": "Authorization Received",
   "settings.community.callback.success_body": "Return to InferYard to finish signing in. You can close this tab.",
-  "settings.community.callback.open_workspace": "Open My Workspace",
+  "settings.community.callback.open_workspace": "Open My Space",
   "settings.community.callback.error_title": "InferYard — Sign-In Incomplete",
   "settings.community.callback.error_heading": "Sign-in did not complete",
   "settings.community.callback.error_body": "Please return to InferYard and try signing in again."

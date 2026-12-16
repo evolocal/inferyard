@@ -62,13 +62,17 @@ func (s *viewState) openPublicUserProfile(login, returnPage string) {
 	s.ensurePublicUserLoaded(false)
 }
 
-func (s *viewState) closePublicUserProfile() {
+func (s *viewState) clearPublicUserState() {
 	pu := &s.community.publicUser
 	pu.reqGen++
 	pu.login = ""
 	pu.returnPage = ""
 	pu.loading = false
 	pu.loadErr = ""
+}
+
+func (s *viewState) closePublicUserProfile() {
+	s.clearPublicUserState()
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
