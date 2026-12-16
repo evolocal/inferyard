@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
@@ -172,4 +173,85 @@ func TestSafeWorkspaceDirectChildDirGuards(t *testing.T) {
 		}
 		mustExist(t, outsideTarget)
 	}
+}
+
+func TestQueuedManagedCandidatesCleanedOnCancelAndShutdown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("local process isolation is unavailable on Windows")
+	}
+
+	setupQueued := func(t *testing.T) (*localQueueFixture, []RunTask, []string) {
+		t.Helper()
+		f := newLocalQueueFixture(t, "llama-cpp")
+		f.blockRun = true
+		dirs := make([]string, len(f.candidates))
+		for i := range f.candidates {
+			dirs[i] = filepath.Dir(f.candidates[i].CandidatePath)
+			mustExist(t, dirs[i])
+		}
+		tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: f.candidates})
+		mustAPI(t, failure)
+		select {
+		case <-f.runStarted:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for first queued run to start")
+		}
+		return f, tasks, dirs
+	}
+
+	t.Run("whole round cancel cleans queued candidate dirs", func(t *testing.T) {
+		f, tasks, dirs := setupQueued(t)
+		for _, task := range f.s.RunTasks() {
+			_, apiErr := f.s.CancelRun(task.TaskId)
+			mustAPI(t, apiErr)
+		}
+		done := f.done(t, tasks)
+		for _, task := range done {
+			if task.State != "cancelled" {
+				t.Fatalf("expected cancelled state, got %+v", task)
+			}
+		}
+		for _, dir := range dirs {
+			mustNotExist(t, dir)
+		}
+	})
+
+	t.Run("shutdown cleans queued candidate dirs", func(t *testing.T) {
+		f, tasks, dirs := setupQueued(t)
+		must(t, f.s.Shutdown(context.Background()))
+		done := f.done(t, tasks)
+		for _, task := range done {
+			if task.State != "cancelled" {
+				t.Fatalf("expected cancelled state after shutdown, got %+v", task)
+			}
+		}
+		for _, dir := range dirs {
+			mustNotExist(t, dir)
+		}
+	})
+
+	t.Run("cancel queued external StartRuns preserves user config", func(t *testing.T) {
+		f := newLocalQueueFixture(t, "llama-cpp")
+		f.blockRun = true
+		extDir := filepath.Join(t.TempDir(), "user-external")
+		extA := filepath.Join(extDir, "a.toml")
+		extB := filepath.Join(extDir, "b.toml")
+		must(t, f.writeConfig(extA, "zh-core"))
+		must(t, f.writeConfig(extB, "zh-svg-pelican"))
+
+		tasks, failure := f.s.StartRuns(StartRunsRequest{ConfigPaths: []string{extA, extB}})
+		mustAPI(t, failure)
+		select {
+		case <-f.runStarted:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for first external run to start")
+		}
+		for _, task := range f.s.RunTasks() {
+			_, apiErr := f.s.CancelRun(task.TaskId)
+			mustAPI(t, apiErr)
+		}
+		_ = f.done(t, tasks)
+		mustExist(t, extA)
+		mustExist(t, extB)
+	})
 }

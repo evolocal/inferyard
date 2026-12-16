@@ -259,7 +259,6 @@ func (e *NodeTrialExecutor) runCandidateJob(
 		return TrialOutcome{State: "failed", Reason: err.Error(), RunPath: lastRunPath}, nil
 	}
 	metrics := MetricsFromReport(doc)
-	_ = removeMatrixDirectChild(reportsRoot, reportDir)
 	saveJobReceipt(jobDir, jobID, lastRunPath, "done")
 	return TrialOutcome{
 		State:   "done",

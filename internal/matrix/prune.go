@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"inferyard/internal/evidence"
 )
 
 var matrixPruneRawDirs = []string{"smoke", "trials", NodeStateDir}
@@ -130,4 +132,37 @@ func pruneMatrixRawArtifacts(outDir string, summary map[string]any) pruneRawOutc
 		PrunedPaths:    pruned,
 		ReclaimedBytes: reclaimed,
 	}
+}
+
+// loadPreservedCompleteSummary returns an existing valid complete matrix-summary.json
+// when report/studio.json is also intact on disk, so idempotent re-entry with the same
+// plan does not wipe a preserved report or fail after raw trial artifacts were pruned.
+func loadPreservedCompleteSummary(outDir, runID string) (map[string]any, bool) {
+	summaryPath := filepath.Join(outDir, "matrix-summary.json")
+	if !isRegularNoSymlinkFile(summaryPath) {
+		return nil, false
+	}
+	reportDir := filepath.Join(outDir, "report")
+	repInfo, err := os.Lstat(reportDir)
+	if err != nil || repInfo.Mode()&os.ModeSymlink != 0 || !repInfo.IsDir() {
+		return nil, false
+	}
+	reportPath := filepath.Join(reportDir, "studio.json")
+	if !isRegularNoSymlinkFile(reportPath) {
+		return nil, false
+	}
+	if _, err := evidence.ReadJSON(reportPath); err != nil {
+		return nil, false
+	}
+	summary, err := evidence.ReadJSONObject(summaryPath)
+	if err != nil || ValidateSummaryDocument(summary) != nil {
+		return nil, false
+	}
+	if asString(summary["status"]) != "complete" || asString(summary["blocked_reason"]) != "" || asString(summary["studio_report"]) == "" {
+		return nil, false
+	}
+	if runID != "" && asString(summary["run_id"]) != runID {
+		return nil, false
+	}
+	return summary, true
 }

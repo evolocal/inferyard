@@ -184,3 +184,14 @@ func (s *Service) cleanupContextSpeedOps(t *runEntry) {
 	}
 	_ = os.RemoveAll(safeOps)
 }
+
+func (s *Service) cleanupQueuedRun(t *runEntry) {
+	if t == nil {
+		return
+	}
+	if t.Task.ContextSpeed != nil {
+		s.cleanupContextSpeedOps(t)
+		return
+	}
+	s.cleanupManagedRunDirs(t)
+}

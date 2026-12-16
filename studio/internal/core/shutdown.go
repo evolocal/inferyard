@@ -64,6 +64,7 @@ func (s *Service) shutdownError() error {
 
 func (s *Service) beginShutdown() {
 	s.shutdownOnce.Do(func() {
+		var cancelledQueued []*runEntry
 		s.mu.Lock()
 		s.closing = true
 		for _, t := range s.runs {
@@ -72,6 +73,7 @@ func (s *Service) beginShutdown() {
 			}
 			if t.Task.Queued {
 				t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
+				cancelledQueued = append(cancelledQueued, t)
 			} else {
 				t.Task.State = "cancelling"
 			}
@@ -79,6 +81,9 @@ func (s *Service) beginShutdown() {
 		}
 		s.cancel()
 		s.mu.Unlock()
+		for _, t := range cancelledQueued {
+			s.cleanupQueuedRun(t)
+		}
 		s.CancelEnvironmentSetup()
 		if s.chat != nil {
 			s.chat.close()

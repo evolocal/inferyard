@@ -124,13 +124,15 @@ func exportReportDirect(ctx context.Context, req reportExportRequest) (map[strin
 		verification = "raw_evidence"
 	}
 	out := map[string]any{
-		"path":                 reportFile,
 		"report":               doc,
 		"verified_from_raw":    verifiedFromRaw,
 		"verification":         verification,
 		"remote_run_paths":     sourcePaths,
 		"resumable_run_paths":  resumable,
 		"rerunnable_run_paths": rerunnable,
+	}
+	if reportFile != "" {
+		out["path"] = reportFile
 	}
 	if req.reportPath != "" && req.out == "" {
 		overlayReportProvenance(out, req.reportPath)
@@ -186,11 +188,17 @@ func executeReportExportIO(
 		if err != nil {
 			return nil, "", mapReportExportError(ctx, err)
 		}
+		if ephemeral {
+			return doc, "", nil
+		}
 		return doc, filepath.Join(destination, "studio.json"), nil
 	}
 	doc, err := copyExistingStudioReport(resolvedReport, destination)
 	if err != nil {
 		return nil, "", mapReportExportError(ctx, err)
+	}
+	if ephemeral {
+		return doc, "", nil
 	}
 	return doc, filepath.Join(destination, "studio.json"), nil
 }

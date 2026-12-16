@@ -279,3 +279,89 @@ func TestMatrixWorkerAndMCPPruneRawPassthrough(t *testing.T) {
 		t.Fatalf("expected --prune-raw in spawned argv, got %v", spawnedArgv)
 	}
 }
+
+func TestMatrixRerunAfterPruneOrManualCleanPreservesReportAndSummary(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pruneAuto bool
+	}{
+		{name: "after_auto_prune_raw", pruneAuto: true},
+		{name: "after_manual_clean", pruneAuto: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), sampleMatrixPlan(nil))
+			outDir := filepath.Join(tmp, "out")
+			seedExec := TrialFunc(func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+				runPath := filepath.Join(jobDir, "results", "run-1")
+				seedRawMatrixPayload(t, filepath.Join(runPath, "events.jsonl.gz"), 64)
+				return TrialOutcome{
+					State:   "done",
+					RunPath: runPath,
+					Metrics: map[string]any{"passed": 1, "total": 1, "decode_tokens_per_second": 42.0},
+				}, nil
+			})
+			code, env, err := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+				PlanPath: planPath,
+				OutDir:   outDir,
+				PruneRaw: tc.pruneAuto,
+				Deps: &MatrixDeps{
+					Executor:       seedExec,
+					ExportReport:   fakeExporter(t),
+					Probes:         okProbes(32),
+					SettleDuration: zeroDurationPtr(),
+				},
+			})
+			if err != nil || code != ExitComplete || env.Status != "complete" {
+				t.Fatalf("initial ExecuteMatrixRun failed: code=%d env=%+v err=%v", code, env, err)
+			}
+			if !tc.pruneAuto {
+				for _, rel := range []string{"smoke", "trials", NodeStateDir} {
+					_ = os.RemoveAll(filepath.Join(outDir, rel))
+				}
+			}
+			reportPath := filepath.Join(outDir, "report", "studio.json")
+			summaryPath := filepath.Join(outDir, "matrix-summary.json")
+			reportBefore, err := os.ReadFile(reportPath)
+			if err != nil || len(reportBefore) == 0 {
+				t.Fatalf("read initial studio.json: err=%v len=%d", err, len(reportBefore))
+			}
+			summaryBefore, err := os.ReadFile(summaryPath)
+			if err != nil || len(summaryBefore) == 0 {
+				t.Fatalf("read initial matrix-summary.json: err=%v len=%d", err, len(summaryBefore))
+			}
+
+			// Re-entering with the same plan must reuse the completed summary/report without
+			// calling the exporter (raw evidence was pruned) or wiping report/studio.json.
+			exportCalled := false
+			reCode, reEnv, reErr := ExecuteMatrixRun(context.Background(), ExecuteOptions{
+				PlanPath: planPath,
+				OutDir:   outDir,
+				PruneRaw: true,
+				Deps: &MatrixDeps{
+					Executor: seedExec,
+					ExportReport: func(context.Context, []string, string) (string, error) {
+						exportCalled = true
+						return "", os.ErrNotExist
+					},
+					Probes:         okProbes(32),
+					SettleDuration: zeroDurationPtr(),
+				},
+			})
+			if reErr != nil || reCode != ExitComplete || reEnv.Status != "complete" {
+				t.Fatalf("re-entry failed: code=%d env=%+v err=%v", reCode, reEnv, reErr)
+			}
+			if exportCalled {
+				t.Fatal("re-entry on completed pruned matrix must not re-run exporter")
+			}
+			reportAfter, err := os.ReadFile(reportPath)
+			if err != nil || !bytes.Equal(reportBefore, reportAfter) {
+				t.Fatalf("report/studio.json was modified or deleted on re-entry: err=%v", err)
+			}
+			summaryAfter, err := os.ReadFile(summaryPath)
+			if err != nil || !bytes.Equal(summaryBefore, summaryAfter) {
+				t.Fatalf("matrix-summary.json was modified on re-entry: err=%v", err)
+			}
+		})
+	}
+}

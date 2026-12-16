@@ -176,6 +176,9 @@ func TestReportExportCleansEphemeralExportDirAndPreservesPersistent(t *testing.T
 	if inlineOut["verified_from_raw"] != true || inlineOut["report"] == nil {
 		t.Fatalf("expected verified inline report, got %+v", inlineOut)
 	}
+	if _, hasPath := inlineOut["path"]; hasPath {
+		t.Fatalf("ephemeral inline export must omit deleted path, got %q", inlineOut["path"])
+	}
 	if entries, err := os.ReadDir(reportsRoot); err == nil {
 		for _, ent := range entries {
 			if strings.HasPrefix(ent.Name(), "export-") {
@@ -196,11 +199,12 @@ func TestReportExportCleansEphemeralExportDirAndPreservesPersistent(t *testing.T
 	if rpcErr != nil {
 		t.Fatalf("persistent exportReportDirect failed: %+v", rpcErr)
 	}
-	if persistedOut["report"] == nil {
-		t.Fatalf("expected persisted report payload, got %+v", persistedOut)
-	}
-	if _, err := os.Stat(filepath.Join(persistentDir, "studio.json")); err != nil {
-		t.Fatalf("expected persistent studio.json kept at %q: %v", persistentDir, err)
+	persistedPath, _ := persistedOut["path"].(string)
+	wantFile := filepath.Join(persistentDir, "studio.json")
+	gotInfo, gotErr := os.Stat(persistedPath)
+	wantInfo, wantErr := os.Stat(wantFile)
+	if persistedOut["report"] == nil || gotErr != nil || wantErr != nil || !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("expected persisted report payload and valid path %q, got path=%q err=%v", wantFile, persistedPath, gotErr)
 	}
 
 	// 3. Reading existing persistent report without `out`: returns report and preserves report-<jobID>.

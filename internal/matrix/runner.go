@@ -57,6 +57,7 @@ func RunMatrix(
 	}
 
 	blockedReason := ""
+	ranAnyTrial := false
 	for i, trial := range trials {
 		rec := records[i]
 		if terminalStatuses[asString(rec["status"])] {
@@ -65,6 +66,7 @@ func RunMatrix(
 		if ctx != nil && ctx.Err() != nil {
 			return ExitInterrupted, nil, context.Canceled
 		}
+		ranAnyTrial = true
 		logMatrix(deps.Stderr, fmt.Sprintf("%d/%d %s", i+1, len(trials), trial.TrialID))
 		trialErr := runSingleMatrixTrial(ctx, plan, trial, outDir, st, deps, rec)
 		if asString(rec["status"]) == "running" {
@@ -87,6 +89,12 @@ func RunMatrix(
 			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s (%s)", trial.TrialID, asString(rec["status"]), r))
 		} else {
 			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s", trial.TrialID, asString(rec["status"])))
+		}
+	}
+
+	if !ranAnyTrial && blockedReason == "" && !anyTrialNotDone(records) {
+		if preserved, ok := loadPreservedCompleteSummary(outDir, asString(plan["run_id"])); ok {
+			return ExitComplete, preserved, nil
 		}
 	}
 
