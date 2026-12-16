@@ -175,7 +175,7 @@
   "settings.cli.badge.conflict": "存在冲突",
   "settings.cli.status.checking": "正在检测命令行状态…",
   "settings.cli.status.not_bundled": "开发构建未内置命令行工具。",
-  "settings.cli.status.missing_release": "未在 Studio 目录中找到内置命令行工具，请重新解压最新版安装包。",
+  "settings.cli.status.missing_release": "未在 Studio 目录中找到内置命令行工具，请重新安装最新版 Studio。",
   "settings.cli.status.linked": "已接入：{path}",
   "settings.cli.status.linked_not_in_path": "已创建链接（{path}），请将 {dir} 加入 PATH。",
   "settings.cli.status.not_installed": "尚未接入系统 PATH。",

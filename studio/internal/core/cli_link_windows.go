@@ -270,11 +270,11 @@ func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) 
 	if !isWindowsStandaloneFile(standalonePath, bundledPath) {
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
-	if err := os.Remove(standalonePath); err != nil && !os.IsNotExist(err) {
-		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("remove standalone CLI %s: %v", standalonePath, err))
-	}
 	if apiErr := ensureWindowsUserPath(env, filepath.Dir(bundledPath)); apiErr != nil {
 		return inspectPlatformCLILink(env), apiErr
+	}
+	if err := os.Remove(standalonePath); err != nil && !os.IsNotExist(err) {
+		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("remove standalone CLI %s: %v", standalonePath, err))
 	}
 	return inspectPlatformCLILink(env), nil
 }

@@ -175,7 +175,7 @@
   "settings.cli.badge.conflict": "Conflict",
   "settings.cli.status.checking": "Checking CLI status…",
   "settings.cli.status.not_bundled": "Not bundled in development build.",
-  "settings.cli.status.missing_release": "Bundled CLI not found beside Studio. Re-extract the latest Studio archive.",
+  "settings.cli.status.missing_release": "Bundled CLI not found beside Studio. Reinstall the latest InferYard Studio.",
   "settings.cli.status.linked": "Linked at {path}",
   "settings.cli.status.linked_not_in_path": "Linked at {path}. Add {dir} to PATH.",
   "settings.cli.status.not_installed": "Not linked to PATH.",
