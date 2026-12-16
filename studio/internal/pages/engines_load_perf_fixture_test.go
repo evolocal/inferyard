@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -261,20 +262,35 @@ func TestEnginesLoadPerfFixtureValidity(t *testing.T) {
 	if len(reg.Engines) != ws.wantLocalEngines {
 		t.Fatalf("Registry().Engines = %d, want %d: %+v", len(reg.Engines), ws.wantLocalEngines, reg.Engines)
 	}
-	s := ws.newViewState(context.Background(), svc, "engines")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s := ws.newViewState(ctx, svc, "engines")
+	var viewMu sync.Mutex
+	s.updateWindow = func(fn func()) {
+		viewMu.Lock()
+		defer viewMu.Unlock()
+		fn()
+	}
 	s.bootstrap()
 	s.refreshMask(refreshAll)
-	if !s.loaded || s.hydrating || len(s.registry.Engines) != ws.wantLocalEngines {
-		t.Fatalf("engines page load incomplete: loaded=%v hydrating=%v engines=%d", s.loaded, s.hydrating, len(s.registry.Engines))
+	viewMu.Lock()
+	loaded, hydrating, localCount := s.loaded, s.hydrating, len(s.registry.Engines)
+	viewMu.Unlock()
+	if !loaded || hydrating || localCount != ws.wantLocalEngines {
+		t.Fatalf("engines page load incomplete: loaded=%v hydrating=%v engines=%d", loaded, hydrating, localCount)
 	}
+	viewMu.Lock()
 	tt := renderThemed(s.view, 1280, 900)
 	tt.Frame()
 
 	// Also verify remote node view renders all remote engines.
 	s.nodes.activeID = ws.remoteNodeID
 	remoteReg := s.activeRegistry()
+	viewMu.Unlock()
 	if len(remoteReg.Engines) != ws.wantRemoteEngines {
 		t.Fatalf("remote activeRegistry().Engines = %d, want %d", len(remoteReg.Engines), ws.wantRemoteEngines)
 	}
+	viewMu.Lock()
 	tt.Frame()
+	viewMu.Unlock()
 }

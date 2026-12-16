@@ -132,10 +132,18 @@ func TestSelectPageNowThrottlesRedundantVerifyEngines(t *testing.T) {
 		Supported: true,
 		Engines:   map[string]core.EngineEligibility{},
 	}
+	var localInstName string
 	for _, eng := range s.registry.Engines {
 		s.checks.Engines[eng.Name] = core.EngineEligibility{State: core.EngineCheckEligible, Family: eng.Family, Version: eng.Version}
+		if localInstName == "" && eng.Kind == "local_installation" {
+			localInstName = eng.Name
+		}
 	}
-	stamp := time.Now()
+	if localInstName == "" {
+		t.Fatalf("expected at least one local_installation engine in perf workspace")
+	}
+	// Seed stamp inside the 5s cooldown window with margin for coarse system timers (e.g. Windows).
+	stamp := time.Now().Add(-1 * time.Second)
 	s.lastEngineVerification = stamp
 
 	// Already verified within 5s window: selectPageNow should not bump lastEngineVerification.
@@ -144,8 +152,8 @@ func TestSelectPageNowThrottlesRedundantVerifyEngines(t *testing.T) {
 		t.Fatalf("selectPageNow unexpectedly re-triggered VerifyEngines within cooldown")
 	}
 
-	// Unverified engine present: selectPageNow must trigger verification immediately.
-	delete(s.checks.Engines, s.registry.Engines[0].Name)
+	// Unverified local_installation engine present: selectPageNow must trigger verification immediately.
+	delete(s.checks.Engines, localInstName)
 	s.selectPageNow("engines")
 	if !s.lastEngineVerification.After(stamp) {
 		t.Fatalf("selectPageNow did not trigger VerifyEngines when an engine was unverified")
