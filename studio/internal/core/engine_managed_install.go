@@ -315,6 +315,10 @@ func writeManagedEngineReceipt(installDir string, receipt managedEngineReceipt) 
 }
 
 func readManagedEngineReceipt(installDir string) (managedEngineReceipt, bool) {
+	return readManagedEngineReceiptCached(installDir)
+}
+
+func readManagedEngineReceiptUncached(installDir string) (managedEngineReceipt, bool) {
 	if entry, ok := readEngineManifestEntry(installDir); ok {
 		if managedReceiptHasMissingFields(entry) {
 			if legacy, ok := readLegacyEngineFallback(installDir); ok && (legacy.Family == "" || legacy.Family == entry.Family) {

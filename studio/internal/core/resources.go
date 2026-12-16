@@ -162,19 +162,23 @@ func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
 				config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
 				continue
 			}
-			resolved, err := Resolve(root, path)
-			if err != nil {
+			// next.path is already a canonical non-symlink directory within root, and entry is not a symlink.
+			if !withinCanonicalDir(root, path) {
 				safe = false
 				continue
 			}
 			if entry.IsDir() {
 				if next.depth < modelDiscoveryDepth && !skipModelDirectory(entry.Name()) {
-					pending = append(pending, directory{resolved, next.depth + 1})
+					pending = append(pending, directory{path, next.depth + 1})
 				}
 				continue
 			}
-			if info, err := os.Stat(resolved); err == nil && info.Mode().IsRegular() {
+			if entry.Type().IsRegular() {
 				config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
+			} else if entry.Type() == 0 {
+				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+					config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
+				}
 			}
 		}
 		if config && tokenizer && weights && safe {

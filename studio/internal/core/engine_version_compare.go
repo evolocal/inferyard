@@ -161,8 +161,8 @@ func venvPythonMinorFromEntry(entry registryEntry) string {
 	return ""
 }
 
-func (s *Service) detectInstalledVenvPythonMinor(familyID string) string {
-	for _, entry := range s.registry().engines {
+func detectInstalledVenvPythonMinorFromEntries(entries []registryEntry, familyID string) string {
+	for _, entry := range entries {
 		if version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path) != familyID {
 			continue
 		}
@@ -171,6 +171,10 @@ func (s *Service) detectInstalledVenvPythonMinor(familyID string) string {
 		}
 	}
 	return "12"
+}
+
+func (s *Service) detectInstalledVenvPythonMinor(familyID string) string {
+	return detectInstalledVenvPythonMinorFromEntries(s.registryEngines(), familyID)
 }
 
 func matchMacOSVLLMWheel(assets []remoteReleaseAsset, wantMetal bool, pyMinor string) (remoteReleaseAsset, bool) {

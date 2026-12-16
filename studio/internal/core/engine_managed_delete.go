@@ -113,6 +113,7 @@ func (s *Service) finishUninstallManagedDir(stagedDir, installDir, engPath strin
 	for path := range s.checks {
 		if matches(path) {
 			delete(s.checks, path)
+			s.checkMutSeq.Add(1)
 		}
 	}
 	for path := range s.checkInflight {

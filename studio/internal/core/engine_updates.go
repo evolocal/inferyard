@@ -175,11 +175,10 @@ func catalogDirectArtifactFor(family EngineFamilyCatalog, releaseID, platform st
 }
 
 func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
-	checks := s.EngineChecks()
-	_, reg := s.registryAndDataCached()
-	versionByName := make(map[string]string, len(reg.engines))
+	checks, regEngines := s.EngineChecks(), s.registryEngines()
+	versionByName := make(map[string]string, len(regEngines))
 	probeCtx := cmp.Or[context.Context](s.ctx, context.Background())
-	for _, entry := range reg.engines {
+	for _, entry := range regEngines {
 		fam := version.NormalizeCatalogFamilyID(entry.engine.Family, entry.family, entry.engine.Name, entry.path)
 		if ver := s.extractInstalledVersion(probeCtx, entry, fam, false); ver != "" {
 			versionByName[entry.engine.Name] = ver
@@ -192,11 +191,11 @@ func (s *Service) EngineUpdates() map[string]EngineUpdateInfo {
 		platform = cmp.Or(strings.TrimSpace(s.engineUpdater.opts.Platform), platform)
 	}
 	updates := evaluateEngineUpdates(engineUpdateEvalInput{
-		engines: reg.engines, versionByName: versionByName, checks: checks, remote: remote,
-		platform: platform, defaultVLLMPyMinor: s.detectInstalledVenvPythonMinor("vllm"),
+		engines: regEngines, versionByName: versionByName, checks: checks, remote: remote,
+		platform: platform, defaultVLLMPyMinor: detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"),
 	})
 	if s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 {
-		for _, entry := range reg.engines {
+		for _, entry := range regEngines {
 			if !isReadOnlyEnginePath(entry.rawPath, entry.path, s.paths) {
 				continue
 			}

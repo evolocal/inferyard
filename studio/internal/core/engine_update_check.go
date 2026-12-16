@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -87,6 +88,7 @@ type engineUpdateManager struct {
 	checkedAt      *string
 	lastErr        *ApiError
 	remote         map[string]remoteEngineRelease
+	remoteVersion  atomic.Uint64
 	binaryVersions map[string]binaryVersionCacheEntry
 }
 
@@ -235,6 +237,7 @@ func (m *engineUpdateManager) fetchAndMergeTargets(ctx context.Context, targets 
 			res.release.FetchedAt = nowTime
 			prev, hasPrev := m.remote[res.target.key]
 			m.remote[res.target.key] = mergeRemoteEngineRelease(prev, hasPrev, res.release)
+			m.remoteVersion.Add(1)
 			succeeded++
 		}
 	}
@@ -291,7 +294,7 @@ func collectUpstreamTargetFromCheck(col *upstreamTargetCollector, name string, e
 }
 
 func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBinaries bool) []engineCheckUpstreamTarget {
-	reg, checks := s.registry(), s.EngineChecks()
+	regEngines, checks := s.registryEngines(), s.EngineChecks()
 	platform := CurrentPlatform()
 	if s != nil && s.engineUpdater != nil && strings.TrimSpace(s.engineUpdater.opts.Platform) != "" {
 		platform = s.engineUpdater.opts.Platform
@@ -299,17 +302,24 @@ func (s *Service) collectInstalledUpstreamTargets(ctx context.Context, probeBina
 	col := &upstreamTargetCollector{
 		seen: map[string]engineCheckUpstreamTarget{}, checks: checks, platform: platform, probeBinaries: probeBinaries,
 		defaultMinors: map[string]string{
-			"vllm": s.detectInstalledVenvPythonMinor("vllm"),
-			"omlx": s.detectInstalledVenvPythonMinor("omlx"),
+			"vllm": detectInstalledVenvPythonMinorFromEntries(regEngines, "vllm"),
+			"omlx": detectInstalledVenvPythonMinorFromEntries(regEngines, "omlx"),
 		},
 	}
-	for _, entry := range reg.engines {
+	for _, entry := range regEngines {
 		s.collectUpstreamTargetFromEntry(ctx, col, entry)
 	}
 	for name, elig := range checks.Engines {
 		collectUpstreamTargetFromCheck(col, name, elig)
 	}
 	return sortedUpstreamTargets(col.seen)
+}
+
+func (s *Service) EngineUpdatesCacheVersion() uint64 {
+	if s == nil || s.engineUpdater == nil {
+		return 0
+	}
+	return s.engineUpdater.remoteVersion.Load()
 }
 
 func sortedUpstreamTargets(seen map[string]engineCheckUpstreamTarget) []engineCheckUpstreamTarget {

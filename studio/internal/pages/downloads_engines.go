@@ -17,6 +17,7 @@ import (
 func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 	st, t, hostPlatform := s.ensureDownloadsUI(), tokens(c), s.downloadsHostPlatform()
 	recommended := s.recommendedEngineFamilies()
+	prefersCUDA := s.localPrefersCUDA()
 	managed, externalApps, otherPlatform, hasSupportedManaged := s.engineCatalogGroups(st, hostPlatform)
 	vStack(c.Key("downloads-engines-tab"), t.Space.Rel.Section, func() {
 		collapseReveal(c, "downloads-catalog-engines-section", len(managed) > 0, t.Space.Rel.Tight, func() {
@@ -30,7 +31,7 @@ func (s *viewState) downloadsEnginesTab(c *ui.Context) {
 								cardDivider(c)
 							}
 							rel := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.ReleasesForPlatform(hostPlatform, false), hostPlatform)
-							s.engineFamilyRow(c, recommended[family.ID], family, rel, pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, s.localPrefersCUDA()), hostPlatform)
+							s.engineFamilyRow(c, recommended[family.ID], family, rel, pickEngineBuildForPlatformPref(st, family.ID, rel, hostPlatform, prefersCUDA), hostPlatform)
 						})
 					}
 				})

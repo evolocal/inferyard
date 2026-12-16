@@ -157,25 +157,7 @@ func saveEngineManifestLocked(manifestPath string, doc enginesManifestFile) erro
 }
 
 func readEngineManifestEntry(engineDir string) (managedEngineReceipt, bool) {
-	manifestPath, key, ok := engineManifestPathAndKey(engineDir)
-	if !ok {
-		return managedEngineReceipt{}, false
-	}
-	engineManifestMu.Lock()
-	defer engineManifestMu.Unlock()
-	doc, exists, err := loadEngineManifestLocked(manifestPath)
-	if !exists || err != nil {
-		return managedEngineReceipt{}, false
-	}
-	entry, found := doc.Engines[key]
-	if !found {
-		return managedEngineReceipt{}, false
-	}
-	entry.SourceURL = sanitizeReceiptSourceURL(entry.SourceURL)
-	if !isValidManagedReceipt(entry) {
-		return managedEngineReceipt{}, false
-	}
-	return entry, true
+	return readEngineManifestEntryCached(engineDir)
 }
 
 func upsertEngineManifestEntry(engineDir string, receipt managedEngineReceipt) error {
@@ -194,7 +176,12 @@ func upsertEngineManifestEntry(engineDir string, receipt managedEngineReceipt) e
 		return err
 	}
 	doc.Engines[key] = clean
-	return saveEngineManifestLocked(manifestPath, doc)
+	if err := saveEngineManifestLocked(manifestPath, doc); err != nil {
+		evictManifestCache(manifestPath)
+		return err
+	}
+	storeManifestCache(manifestPath, doc)
+	return nil
 }
 
 func removeEngineManifestEntry(engineDir string) error {
@@ -206,13 +193,19 @@ func removeEngineManifestEntry(engineDir string) error {
 	defer engineManifestMu.Unlock()
 	doc, exists, err := loadEngineManifestLocked(manifestPath)
 	if !exists || err != nil {
+		evictManifestCache(manifestPath)
 		return err
 	}
 	if _, present := doc.Engines[key]; !present {
 		return nil
 	}
 	delete(doc.Engines, key)
-	return saveEngineManifestLocked(manifestPath, doc)
+	if err := saveEngineManifestLocked(manifestPath, doc); err != nil {
+		evictManifestCache(manifestPath)
+		return err
+	}
+	storeManifestCache(manifestPath, doc)
+	return nil
 }
 
 func readLegacyEngineFallback(engineDir string) (managedEngineReceipt, bool) {
@@ -362,7 +355,9 @@ func readLegacyInstallationReceipt(engineDir string) (managedEngineReceipt, bool
 	ver := strings.TrimSpace(decl.Version)
 	if family == "vllm" || family == "mlx-lm" || family == "omlx" {
 		mode = managedEngineVenvInstallMode
-		ver = cmp.Or(ver, readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family))
+		if ver == "" {
+			ver = readVenvPackageVersion(registryEntry{path: instPath, installation: instPath, family: family}, family)
+		}
 	}
 	return managedEngineReceipt{
 		Definition:  managedEngineDefinition,

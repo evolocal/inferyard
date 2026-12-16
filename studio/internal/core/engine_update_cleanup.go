@@ -203,6 +203,7 @@ func (s *Service) clearReplacedEngineCheckCache(canonOld, exePath string) {
 	for path := range s.checks {
 		if pathSameOrWithin(canonOld, path) {
 			delete(s.checks, path)
+			s.checkMutSeq.Add(1)
 		}
 	}
 	for path := range s.checkInflight {

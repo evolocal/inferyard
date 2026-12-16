@@ -30,6 +30,7 @@ type registryInputKey struct {
 	deviceHash    uint64
 	downloadsHash uint64
 	checksHash    uint64
+	manifestGen   uint64
 	rootsFnPtr    uintptr
 	sourceLabels  string
 }
@@ -195,6 +196,7 @@ func (s *Service) currentRegistryInputKey() registryInputKey {
 		deviceHash:    deviceHash,
 		downloadsHash: downloadsHash,
 		checksHash:    ch.Sum64(),
+		manifestGen:   manifestCacheGen.Load(),
 		rootsFnPtr:    rootsFnPtr,
 		sourceLabels:  l10n.TR("core.registry.source.workspace_engines_dir") + "|" + l10n.TR("core.registry.source.user_engines_dir"),
 	}
@@ -246,6 +248,7 @@ func collectRegistryWatchedPaths(s *Service, data registryData) []registryWatche
 	engineRoots := rootsFor(str(data.settings.WorkspaceRoot))
 	for _, root := range engineRoots {
 		add(root)
+		add(filepath.Join(root, enginesManifestFilename))
 		if entries, err := os.ReadDir(root); err == nil {
 			for _, ent := range entries {
 				if ent.IsDir() {
@@ -254,8 +257,13 @@ func collectRegistryWatchedPaths(s *Service, data registryData) []registryWatche
 			}
 		}
 	}
+	if data.wsEngines != "" {
+		add(data.wsEngines)
+		add(filepath.Join(data.wsEngines, enginesManifestFilename))
+	}
 	for _, root := range readOnlyEngineRoots(s.paths) {
 		add(root)
+		add(filepath.Join(root, enginesManifestFilename))
 	}
 	for _, root := range data.modelRoots {
 		add(root)
@@ -273,10 +281,21 @@ func collectRegistryWatchedPaths(s *Service, data registryData) []registryWatche
 		add(dir)
 		add(filepath.Join(dir, "runtime-receipt.json"))
 		add(filepath.Join(dir, "engine-prepare.json"))
+		add(filepath.Join(dir, ".inferyard-runtime.json"))
+		add(filepath.Join(dir, managedEngineReceiptName))
 		parent := filepath.Dir(dir)
 		if parent != dir {
 			add(filepath.Join(parent, "runtime-receipt.json"))
 			add(filepath.Join(parent, "engine-prepare.json"))
+			add(filepath.Join(parent, ".inferyard-runtime.json"))
+			add(filepath.Join(parent, managedEngineReceiptName))
+		}
+		if venvRoot := venvRootFromEntry(e); venvRoot != "" {
+			add(filepath.Join(venvRoot, "lib"))
+			add(filepath.Join(venvRoot, "lib64"))
+			for _, siteDir := range venvSitePackagesDirsCached(venvRoot) {
+				add(siteDir)
+			}
 		}
 	}
 	for _, m := range data.models {
@@ -338,6 +357,7 @@ func cloneRegistry(r Registry) Registry {
 func (s *Service) evictRegistryCache() {
 	s.caches.mu.Lock()
 	s.caches.registry = nil
+	s.caches.enginesSnap = nil
 	s.caches.mu.Unlock()
 }
 

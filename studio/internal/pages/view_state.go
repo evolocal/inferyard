@@ -102,6 +102,7 @@ type assetsViewState struct {
 	modelEvidence              map[string]core.ModelEvidenceSummary
 	modelEvidenceLoading       bool
 	pendingPolystrataSelection *polystrataSelectionTarget
+	enginesDerived             enginesDerivedCache
 }
 
 type benchmarksViewState struct {

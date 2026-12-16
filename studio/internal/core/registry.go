@@ -11,8 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -162,6 +162,7 @@ type registryData struct {
 	refreshing      bool
 	scanIncomplete  bool
 	models, engines []registryEntry
+	installations   []string
 	modelRoots      []string
 	resultsRoot     *string
 	wsEngines       string
@@ -185,15 +186,47 @@ func (s *Service) snapshotRegistryInputs() (UserSettings, DeviceResponse, Assets
 
 func (s *Service) registry() registryData {
 	u, device, assets, tasks := s.snapshotRegistryInputs()
+	customRoots := s.getRegistryRoots()
+	useCache := customRoots == nil
 	data := registryData{
 		settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing,
 		modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths),
 	}
-	data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines)
 	models := map[string]int{}
 	scanned, snapErr := parseAssetsSnapshot(assets)
 	if snapErr != nil {
 		data.modelError = snapErr
+	}
+
+	rootsFor := customRoots
+	if rootsFor == nil {
+		rootsFor = EngineRoots
+	}
+	roots := rootsFor(str(u.WorkspaceRoot))
+	engKey := s.makeEnginesCacheKey(u, tasks)
+	enginesCached := false
+	var visitedDirs []string
+	if useCache {
+		if cachedEng, cachedInst, ok := s.lookupEnginesSnapCache(engKey); ok {
+			data.engines = cachedEng
+			data.installations = cachedInst
+			enginesCached = true
+		}
+	}
+
+	// Run independent model discovery and cold engine discovery in parallel.
+	var scanWG sync.WaitGroup
+	scanWG.Add(1)
+	go func() {
+		defer scanWG.Done()
+		data.psScope = polystrataManagedScopeFor(u, s.paths, data.wsEngines)
+	}()
+	if !enginesCached {
+		scanWG.Add(1)
+		go func() {
+			defer scanWG.Done()
+			data.engines, data.installations, roots, visitedDirs = s.scanRegistryEnginesUncached(u, tasks, customRoots, data.wsEngines)
+		}()
 	}
 	if scanned != nil {
 		data.modelError, data.scanIncomplete = assets.AssetsError, assets.AssetsError != nil
@@ -201,17 +234,11 @@ func (s *Service) registry() registryData {
 	} else {
 		populateFallbackRegistryModels(device, assets, models, &data)
 	}
-	rootsFor := s.getRegistryRoots()
-	if rootsFor == nil {
-		rootsFor = EngineRoots
-	}
-	roots := rootsFor(str(u.WorkspaceRoot))
-	data.engines = scanEngineBinaries(roots...)
-	engines := indexScannedEngines(data.engines, roots, u)
-	s.mergeCompletedDownloadTasks(tasks, u, models, engines, &data)
+	scanWG.Wait()
 
-	installations := allKnownEngineInstallations(u, data.wsEngines, readOnlyEngineRoots(s.paths)...)
-	psModels, psScope := scanPolystrataModelConfigs(installations, polystrataScanDataDirs(u, s.paths, data.wsEngines))
+	s.mergeCompletedModelDownloads(tasks, u, models, &data)
+
+	psModels, psScope := scanPolystrataModelConfigs(data.installations, polystrataScanDataDirs(u, s.paths, data.wsEngines))
 	for _, entry := range psModels {
 		if _, found := models[entry.path]; !found {
 			models[entry.path] = len(data.models)
@@ -220,22 +247,12 @@ func (s *Service) registry() registryData {
 	}
 	data.models = deduplicatePolystrataModels(data.models, psScope)
 	applyModelSourceReceipts(data.models)
-	data.engines = dropInstalledBareBinaries(append(data.engines, installationEntries(installations)...), installations)
-	sort.SliceStable(data.engines, func(i, j int) bool {
-		a, b := data.engines[i], data.engines[j]
-		if !a.downloaded.Equal(b.downloaded) {
-			return a.downloaded.After(b.downloaded)
-		}
-		return a.modified.After(b.modified)
-	})
 	nameEntries(data.models, false)
-	nameEntries(data.engines, true)
-	applyManagedEngineMetadata(data.engines, data.wsEngines)
-	s.applyVerifiedEngineChecks(data.engines)
-	if len(data.engines) > 0 && !data.engines[0].downloaded.IsZero() {
-		data.engines[0].engine.LatestDownload = true
-	}
 	data.totalModelBytes, data.diskFreeBytes = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
+	if useCache && !enginesCached {
+		watched := collectEngineOnlyWatched(roots, visitedDirs, data.wsEngines, s.paths, data.installations, data.engines)
+		s.storeEnginesSnapCache(engKey, watched, data.engines, data.installations)
+	}
 	return data
 }
 
@@ -361,20 +378,37 @@ func (s *Service) buildRegistryFromData(data registryData) Registry {
 		Refreshing: data.refreshing, ScanIncomplete: data.scanIncomplete,
 		TotalModelBytes: data.totalModelBytes, DiskFreeBytes: data.diskFreeBytes, ModelRoots: data.modelRoots,
 	}
+	var (
+		prot        protectedPolystrataRefs
+		symlinkRefs []modelSymlinkRef
+		builtEng    []EngineAsset
+		wg          sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		prot = collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
+	}()
+	go func() {
+		defer wg.Done()
+		delCtx := newRegistryDeletableContext(data.settings, s.paths, data.wsEngines, data.engines, data.installations)
+		builtEng = make([]EngineAsset, 0, len(data.engines))
+		for _, e := range data.engines {
+			eng := e.publicEngine()
+			eng.Deletable = delCtx.isEngineAssetDeletable(e.rawPath, e.path, eng.Kind, eng.Family, data.resultsRoot) &&
+				!isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
+			builtEng = append(builtEng, eng)
+		}
+		ApplyDefaultEngineFlags(builtEng, data.settings.DefaultEngines, s.engineCheckStatesByPath())
+	}()
 	protectedDataDirs := protectedPolystrataDataDirs(data.settings, s.paths, data.wsEngines)
-	prot := collectOtherPolystrataProtectedRefs(data.settings, s.paths, data.wsEngines, "")
 	deletableModels := deletableModelRoots(data.settings, s.paths)
-	symlinkRefs := collectModelSymlinkRefs(data.modelRoots)
+	symlinkRefs = collectModelSymlinkRefs(data.modelRoots)
+	wg.Wait()
 	for _, e := range data.models {
 		result.Models = append(result.Models, s.publicModelWithDeletable(e, data, deletableModels, protectedDataDirs, prot, symlinkRefs))
 	}
-	for _, e := range data.engines {
-		eng := e.publicEngine()
-		eng.Deletable = isEngineAssetDeletable(data.settings, s.paths, e.rawPath, e.path, eng.Kind, eng.Family, data.wsEngines, data.resultsRoot, data.engines) &&
-			!isReadOnlyEnginePath(e.rawPath, e.path, s.paths)
-		result.Engines = append(result.Engines, eng)
-	}
-	ApplyDefaultEngineFlags(result.Engines, data.settings.DefaultEngines, s.engineCheckStatesByPath())
+	result.Engines = builtEng
 	result.DefaultEngine = firstDefaultEngineName(result.Engines)
 	return result
 }

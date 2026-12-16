@@ -217,23 +217,6 @@ func isManagedPolystrataModelDeletable(rawPath, canonPath string, scope polystra
 	return pathStrictlyInsideAnySameFS(canonPath, scope.installDirs) || pathStrictlyInsideAnySameFS(canonPath, scope.dataDirs)
 }
 
-func isEngineAssetDeletable(u UserSettings, paths *BoundPaths, rawPath, canonPath, kind, family, wsEnginesRoot string, resultsRoot *string, engines []registryEntry) bool {
-	if kind != "local_installation" {
-		return isEngineDeletable(rawPath, canonPath, kind, wsEnginesRoot, resultsRoot)
-	}
-	switch family {
-	case "strata":
-		installDir, ok := managedStrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
-		return ok && !managedVenvHasExternalDependents(installDir, canonPath, engines)
-	case "polystrata":
-		installDir, ok := managedPolystrataInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
-		return ok && !polystrataInstallHasExternalDependents(u, paths, wsEnginesRoot, canonPath, installDir, engines)
-	default:
-		installDir, _, ok := managedVenvInstallDir(rawPath, canonPath, wsEnginesRoot, resultsRoot)
-		return ok && !managedVenvHasExternalDependents(installDir, canonPath, engines)
-	}
-}
-
 func otherEngineSharesInstallDir(installDir, selfCanonPath string, engines []registryEntry) bool {
 	return slices.ContainsFunc(engines, func(other registryEntry) bool {
 		if other.path == "" || sameDirectoryEntry(other.path, selfCanonPath) {

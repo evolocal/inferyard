@@ -42,14 +42,7 @@ func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamil
 	opts := s.modelsCatalogOpts(c, s.remoteView(), s.activeNode())
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	if len(snap.Families) > 0 {
-		filter := modelCatalogUIState{engineFilter: group.FamilyID, engineName: name}
-		engines := s.catalogFilterEngines(&filter)
-		count := 0
-		for _, fam := range snap.Families {
-			if _, ok := catalogFamilyForEngine(fam, group.FamilyID, engines); ok {
-				count++
-			}
-		}
+		count := s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
 		label = trf(c, "models.engine.action.supported_count", "count", count)
 	}
 	width := boldStableWidth(c, trf(c, "models.engine.action.supported_count", "count", 99), tokens(c).Type.Caption) + 54

@@ -45,14 +45,7 @@ func (s *viewState) activeEngineUpdatesStatus() core.EngineUpdatesStatus {
 	if !s.remoteView() {
 		return s.engineUpdateStatus
 	}
-	nodeID := s.activeNodeID()
-	if s.service != nil {
-		return s.service.NodeEngineUpdates(nodeID)
-	}
-	if st, ok := s.nodes.engineUpdates[nodeID]; ok {
-		return st
-	}
-	return core.EngineUpdatesStatus{State: core.EngineUpdateCheckIdle, Updates: map[string]core.EngineUpdateInfo{}}
+	return s.cachedRemoteEngineUpdates(s.activeNode())
 }
 
 func (s *viewState) activeEngineUpdateMap() map[string]core.EngineUpdateInfo {

@@ -69,8 +69,57 @@ type EngineCatalogProvider interface {
 
 type StaticEngineProvider struct{ Family EngineFamilyCatalog }
 
+func cloneEngineManagedVenvSpec(spec *EngineManagedVenvSpec) *EngineManagedVenvSpec {
+	if spec == nil {
+		return nil
+	}
+	cp := *spec
+	if spec.Packages != nil {
+		cp.Packages = slices.Clone(spec.Packages)
+	}
+	if spec.WheelURLs != nil {
+		cp.WheelURLs = slices.Clone(spec.WheelURLs)
+	}
+	return &cp
+}
+
+func cloneEnginePlatformBuild(b EnginePlatformBuild) EnginePlatformBuild {
+	if b.Artifacts != nil {
+		b.Artifacts = slices.Clone(b.Artifacts)
+	}
+	b.ManagedSpec = cloneEngineManagedVenvSpec(b.ManagedSpec)
+	return b
+}
+
+func cloneEngineRelease(r EngineRelease) EngineRelease {
+	if r.Builds != nil {
+		builds := make([]EnginePlatformBuild, len(r.Builds))
+		for i, b := range r.Builds {
+			builds[i] = cloneEnginePlatformBuild(b)
+		}
+		r.Builds = builds
+	}
+	return r
+}
+
+func cloneEngineReleases(releases []EngineRelease) []EngineRelease {
+	if releases == nil {
+		return nil
+	}
+	out := make([]EngineRelease, len(releases))
+	for i, r := range releases {
+		out[i] = cloneEngineRelease(r)
+	}
+	return out
+}
+
+func cloneEngineFamilyCatalog(f EngineFamilyCatalog) EngineFamilyCatalog {
+	f.Releases = cloneEngineReleases(f.Releases)
+	return f
+}
+
 func (p StaticEngineProvider) FamilyID() string             { return p.Family.ID }
-func (p StaticEngineProvider) Catalog() EngineFamilyCatalog { return clone(p.Family) }
+func (p StaticEngineProvider) Catalog() EngineFamilyCatalog { return cloneEngineFamilyCatalog(p.Family) }
 
 type EngineCatalogRegistry struct {
 	order    []string
@@ -92,13 +141,14 @@ func (r *EngineCatalogRegistry) Register(provider EngineCatalogProvider) {
 	if r.families == nil {
 		r.families = map[string]EngineFamilyCatalog{}
 	}
-	incoming := clone(provider.Catalog())
+	incoming := cloneEngineFamilyCatalog(provider.Catalog())
 	incoming.ID = cmp.Or(incoming.ID, provider.FamilyID())
 	if incoming.ID == "" {
 		return
 	}
 	existing, ok := r.families[incoming.ID]
 	if !ok {
+		incoming.Releases = SortEngineReleases(incoming.Releases)
 		r.order = append(r.order, incoming.ID)
 		r.families[incoming.ID] = incoming
 		return
@@ -110,7 +160,7 @@ func (r *EngineCatalogRegistry) Register(provider EngineCatalogProvider) {
 	existing.ReleasesURL = cmp.Or(existing.ReleasesURL, incoming.ReleasesURL)
 	existing.SupportsWizard = existing.SupportsWizard || incoming.SupportsWizard
 	existing.ExternalApp = existing.ExternalApp || incoming.ExternalApp
-	existing.Releases = mergeEngineReleases(existing.Releases, incoming.Releases)
+	existing.Releases = SortEngineReleases(mergeEngineReleases(existing.Releases, incoming.Releases))
 	r.families[incoming.ID] = existing
 }
 
@@ -137,9 +187,7 @@ func (r *EngineCatalogRegistry) Families() []EngineFamilyCatalog {
 	}
 	out := make([]EngineFamilyCatalog, 0, len(r.order))
 	for _, id := range r.order {
-		fam := clone(r.families[id])
-		fam.Releases = SortEngineReleases(fam.Releases)
-		out = append(out, fam)
+		out = append(out, cloneEngineFamilyCatalog(r.families[id]))
 	}
 	return out
 }
@@ -152,20 +200,26 @@ func (r *EngineCatalogRegistry) FamilyByID(id string) (EngineFamilyCatalog, bool
 	if !ok {
 		return EngineFamilyCatalog{}, false
 	}
-	out := clone(fam)
-	out.Releases = SortEngineReleases(out.Releases)
-	return out, true
+	return cloneEngineFamilyCatalog(fam), true
 }
 
 func ReleaseChannelRank(ch ReleaseChannel) int {
-	if rank, ok := map[ReleaseChannel]int{ReleaseStable: 0, ReleaseLatest: 1, ReleasePreRelease: 2, ReleaseSnapshot: 3}[ch]; ok {
-		return rank
+	switch ch {
+	case ReleaseStable:
+		return 0
+	case ReleaseLatest:
+		return 1
+	case ReleasePreRelease:
+		return 2
+	case ReleaseSnapshot:
+		return 3
+	default:
+		return 4
 	}
-	return 4
 }
 
 func SortEngineReleases(releases []EngineRelease) []EngineRelease {
-	out := clone(releases)
+	out := cloneEngineReleases(releases)
 	sort.SliceStable(out, func(i, j int) bool {
 		if ri, rj := ReleaseChannelRank(out[i].Channel), ReleaseChannelRank(out[j].Channel); ri != rj {
 			return ri < rj
@@ -186,12 +240,18 @@ func (f EngineFamilyCatalog) ReleasesForPlatform(platform string, stableOnly boo
 			continue
 		}
 		if builds := rel.BuildsForPlatform(platform); len(builds) > 0 {
-			copied := clone(rel)
+			copied := rel
 			copied.Builds = builds
 			filtered = append(filtered, copied)
 		}
 	}
-	return SortEngineReleases(filtered)
+	sort.SliceStable(filtered, func(i, j int) bool {
+		if ri, rj := ReleaseChannelRank(filtered[i].Channel), ReleaseChannelRank(filtered[j].Channel); ri != rj {
+			return ri < rj
+		}
+		return filtered[i].Recommended && !filtered[j].Recommended
+	})
+	return filtered
 }
 
 func (r EngineRelease) Platforms() []string {
@@ -210,7 +270,7 @@ func (r EngineRelease) BuildsForPlatform(platform string) []EnginePlatformBuild 
 	var builds []EnginePlatformBuild
 	for _, build := range r.Builds {
 		if matchesCatalogPlatform(build.Platform, platform) {
-			builds = append(builds, clone(build))
+			builds = append(builds, cloneEnginePlatformBuild(build))
 		}
 	}
 	return builds
