@@ -80,7 +80,9 @@ func UnsupportedTrialReason(params map[string]any) string {
 	if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
 		switch fam {
 		case "mlx-lm":
-			return "mlx_lm_extra_args_unsupported"
+			if err := engines.ValidateFormalMLXExtraArgs(args); err != nil {
+				return "mlx_lm_extra_args_unsupported"
+			}
 		case "omlx":
 			return "omlx_extra_args_unsupported"
 		}

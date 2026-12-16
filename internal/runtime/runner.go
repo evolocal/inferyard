@@ -44,6 +44,7 @@ type SingleRunOptions struct {
 	LiveEvents      *evidence.LiveEventEmitter
 	LockPath        string
 	StatePath       string
+	EngineLogPath   string
 
 	// Optional test hooks / dependency injection.
 	AdapterFactory      AdapterFactoryFunc
@@ -170,6 +171,7 @@ func runSingle(ctx context.Context, opts SingleRunOptions) (TrialOutcome, error)
 		RecoveryToken: opts.RecoveryToken, RecoveryNote: opts.RecoveryNote,
 		Dependencies: deps, ScoringContext: scoringCtx, SourceIdentity: sourceID,
 		LiveEvents: opts.LiveEvents, LockPath: opts.LockPath, StatePath: opts.StatePath,
+		EngineLogPath: opts.EngineLogPath,
 		Profile: &SingleProfile{
 			Store: opened.journal, Kind: opts.Kind, Secret: secret, StartedAt: startedAt,
 			AllowedSeconds: allowedSeconds, Review: config.RequireBundleReview,

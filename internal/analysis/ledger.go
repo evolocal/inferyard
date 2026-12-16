@@ -108,6 +108,11 @@ func ReadTrial(root string, opts ReadTrialOptions) (*TrialData, error) {
 	}
 	coreSummary := TrialSummary(inputs.run, reduced.Requests, reduced.StopReason, limits, window, duration)
 	limits = appendRunLimitations(limits, inputs.run, reduced.StopReason, engineObs)
+	if startupObs, sErr := optionalObservation(ev, "startup_parameters", "pre_idle"); sErr == nil && len(startupObs) > 0 {
+		if n, ok := strictInt(asMap(startupObs["summary"])["mismatch_count"]); ok && n > 0 {
+			limits = append(limits, "startup_parameters_mismatch")
+		}
+	}
 
 	summary, err := buildTrialSummaryDoc(trialSummaryParams{
 		ev: ev, manifestFiles: manifestFiles, inputs: inputs, selected: selected,

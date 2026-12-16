@@ -161,3 +161,37 @@ func observeEngineTuning(cfg map[string]any) (map[string]map[string]any, error) 
 	}
 	return out, nil
 }
+
+func observeEngineTuningForTrial(td *TrialData) (map[string]map[string]any, error) {
+	out, err := observeEngineTuning(td.Config)
+	if err != nil || td == nil || td.Evidence == nil {
+		return out, err
+	}
+	obs, oErr := optionalObservation(td.Evidence, "startup_parameters", "pre_idle")
+	if oErr != nil || len(obs) == 0 {
+		return out, nil
+	}
+	params := asMap(obs["parameters"])
+	if len(params) == 0 {
+		return out, nil
+	}
+	for _, key := range engineTuningKeys {
+		entry := asMap(params[key])
+		if len(entry) == 0 || entry["observed"] == nil {
+			continue
+		}
+		row := map[string]any{
+			"value":          entry["observed"],
+			"source":         entry["source"],
+			"missing_reason": nil,
+		}
+		if status := asString(entry["status"]); status != "" {
+			row["verification"] = status
+		}
+		if status := asString(entry["status"]); status == "mismatch" && entry["requested"] != nil {
+			row["requested"] = entry["requested"]
+		}
+		out[key] = row
+	}
+	return out, nil
+}

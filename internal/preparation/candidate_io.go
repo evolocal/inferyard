@@ -46,6 +46,7 @@ type CreateCandidateOptions struct {
 	PromptCache       string
 	ServicePID        *int
 	Endpoint          string
+	ExtraArgs         []string
 	ModelRepo         string
 	ModelRevision     string
 	ModelSourceRecord string

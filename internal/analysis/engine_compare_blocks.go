@@ -107,11 +107,59 @@ func buildBlockVerdicts(blockRows []map[string]any, crossFormat, eligible bool, 
 	return out
 }
 
-func blockComparisonLimitations(scope string, crossFormat bool) []string {
+func summarizeStartupVerification(ordered []*TrialData) (map[string]any, bool) {
+	trialsWithObs := 0
+	var verifiedTotal, observedTotal, mismatchTotal, unverifiedTotal int64
+	mismatchKeys := map[string]struct{}{}
+	for _, td := range ordered {
+		if td == nil || td.Evidence == nil {
+			continue
+		}
+		obs, err := optionalObservation(td.Evidence, "startup_parameters", "pre_idle")
+		if err != nil || len(obs) == 0 {
+			continue
+		}
+		trialsWithObs++
+		sum := asMap(obs["summary"])
+		if n, ok := strictInt(sum["verified_count"]); ok {
+			verifiedTotal += n
+		}
+		if n, ok := strictInt(sum["observed_count"]); ok {
+			observedTotal += n
+		}
+		if n, ok := strictInt(sum["mismatch_count"]); ok {
+			mismatchTotal += n
+		}
+		if n, ok := strictInt(sum["unverified_count"]); ok {
+			unverifiedTotal += n
+		}
+		for _, k := range stringSlice(sum["mismatches"]) {
+			mismatchKeys[k] = struct{}{}
+		}
+	}
+	if trialsWithObs == 0 {
+		return nil, false
+	}
+	mismatches := sortedKeys(mismatchKeys)
+	sort.Strings(mismatches)
+	return map[string]any{
+		"trials_verified":  trialsWithObs,
+		"verified_count":   verifiedTotal,
+		"observed_count":   observedTotal,
+		"mismatch_count":   mismatchTotal,
+		"unverified_count": unverifiedTotal,
+		"mismatches":       mismatches,
+	}, mismatchTotal > 0
+}
+
+func blockComparisonLimitations(scope string, crossFormat bool, hasStartupMismatch bool) []string {
 	lims := []string{
 		"client_timings_include_measurement_overhead",
 		"effective_parameters_not_verified_native",
 		"engine_reported_timings_not_used_for_verdict",
+	}
+	if hasStartupMismatch {
+		lims = append(lims, "startup_parameters_mismatch")
 	}
 	if scope != "engine_implementation" {
 		lims = append(lims, "engine_defaults_not_controlled")
@@ -223,7 +271,8 @@ func compareOrderedBlocks(ordered []*TrialData, blockers []string) (map[string]a
 	leftCache, rightCache := sortedKeys(cacheEvidence["left"]), sortedKeys(cacheEvidence["right"])
 	sort.Strings(leftCache)
 	sort.Strings(rightCache)
-	return map[string]any{
+	startupVerif, hasStartupMismatch := summarizeStartupVerification(ordered)
+	result := map[string]any{
 		"definition":              EngineComparisonV1Definition,
 		"families":                []string{famL, famR},
 		"difference_direction":    "right_minus_left",
@@ -237,6 +286,10 @@ func compareOrderedBlocks(ordered []*TrialData, blockers []string) (map[string]a
 		"verdicts":                buildBlockVerdicts(blockRows, crossFormat, eligible, families),
 		"eligible":                eligible,
 		"blockers":                blockers,
-		"limitations":             blockComparisonLimitations(scope, crossFormat),
-	}, nil
+		"limitations":             blockComparisonLimitations(scope, crossFormat, hasStartupMismatch),
+	}
+	if startupVerif != nil {
+		result["startup_parameters_verification"] = startupVerif
+	}
+	return result, nil
 }

@@ -63,6 +63,36 @@ func TestMaterializeMLXLayoutAndLegacyRemap(t *testing.T) {
 		if runErr != nil {
 			t.Fatalf("materialized formal mlx_server.py --help failed: %v\n%s", runErr, out)
 		}
+		helpText := string(out)
+		for _, flag := range []string{"--kv-bits", "--kv-group-size", "--quantized-kv-start", "--prefill-step-size", "--max-kv-size"} {
+			if !strings.Contains(helpText, flag) {
+				t.Fatalf("formal mlx_server.py --help missing %s:\n%s", flag, helpText)
+			}
+		}
+		pyCheck := `
+import importlib.util, inspect, sys
+spec = importlib.util.spec_from_file_location("mb", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+t = mod.validate_tuning(kv_bits=4, kv_group_size=64, quantized_kv_start=0, prefill_step_size=1024, max_kv_size=4096)
+assert t["kv_bits"] == 4 and t["prefill_step_size"] == 1024
+try:
+    mod.validate_tuning(kv_bits=3)
+    raise AssertionError("expected invalid_kv_bits")
+except ValueError as e:
+    assert str(e) == "invalid_kv_bits"
+def strict_gen(model, tokenizer, *, prompt, max_tokens, kv_bits=None): pass
+sig_params = inspect.signature(strict_gen).parameters
+assert mod._verify_generate_kwargs(sig_params, {"kv_bits": 4, "prefill_step_size": None}) == {"kv_bits": 4}
+try:
+    mod._verify_generate_kwargs(sig_params, {"kv_bits": 4, "prefill_step_size": 1024})
+    raise AssertionError("expected unsupported_mlx_tuning_param")
+except ValueError as e:
+    assert str(e) == "unsupported_mlx_tuning_param:prefill_step_size"
+`
+		if outCheck, checkErr := exec.Command(py, "-B", "-c", pyCheck, mat.BackendPath).CombinedOutput(); checkErr != nil {
+			t.Fatalf("mlx_backend.py tuning validation check failed: %v\n%s", checkErr, outCheck)
+		}
 		cmdDiag := exec.Command(py, "-B", mat.DiagnosticPath, "--help")
 		outDiag, runDiagErr := cmdDiag.CombinedOutput()
 		if runDiagErr != nil {

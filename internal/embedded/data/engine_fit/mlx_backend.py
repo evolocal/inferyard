@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import inspect
 import json
 import os
 import re
@@ -46,6 +47,52 @@ _KNOWN_VLM_MODEL_TYPES = frozenset({
     "qwen4_moe",
     "smolvlm",
 })
+_VALID_KV_BITS = frozenset({4, 8})
+
+
+def validate_tuning(
+    *,
+    kv_bits: int | None = None,
+    kv_group_size: int | None = None,
+    quantized_kv_start: int | None = None,
+    prefill_step_size: int | None = None,
+    max_kv_size: int | None = None,
+) -> dict[str, int | None]:
+    if kv_bits is not None and (type(kv_bits) is not int or kv_bits not in _VALID_KV_BITS):
+        raise ValueError("invalid_kv_bits")
+    if kv_group_size is not None and (type(kv_group_size) is not int or kv_group_size < 1):
+        raise ValueError("invalid_kv_group_size")
+    if quantized_kv_start is not None and (
+        type(quantized_kv_start) is not int or quantized_kv_start < 0
+    ):
+        raise ValueError("invalid_quantized_kv_start")
+    if prefill_step_size is not None and (
+        type(prefill_step_size) is not int or prefill_step_size < 1
+    ):
+        raise ValueError("invalid_prefill_step_size")
+    if max_kv_size is not None and (type(max_kv_size) is not int or max_kv_size < 1):
+        raise ValueError("invalid_max_kv_size")
+    return {
+        "kv_bits": kv_bits,
+        "kv_group_size": kv_group_size,
+        "quantized_kv_start": quantized_kv_start,
+        "prefill_step_size": prefill_step_size,
+        "max_kv_size": max_kv_size,
+    }
+
+
+def _verify_generate_kwargs(
+    params: Mapping[str, inspect.Parameter], tuning: Mapping[str, int | None]
+) -> dict[str, int]:
+    active: dict[str, int] = {k: v for k, v in tuning.items() if v is not None}
+    if not active:
+        return active
+    accepts_var_kw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if not accepts_var_kw:
+        for key in active:
+            if key not in params:
+                raise ValueError(f"unsupported_mlx_tuning_param:{key}")
+    return active
 
 
 class _Chunk(Protocol):
@@ -242,10 +289,27 @@ class MLXBackend:
 
     synthetic = False
 
-    def __init__(self, model_path: str | Path, max_model_len: int | None = None) -> None:
+    def __init__(
+        self,
+        model_path: str | Path,
+        max_model_len: int | None = None,
+        *,
+        kv_bits: int | None = None,
+        kv_group_size: int | None = None,
+        quantized_kv_start: int | None = None,
+        prefill_step_size: int | None = None,
+        max_kv_size: int | None = None,
+    ) -> None:
         if max_model_len is not None and (type(max_model_len) is not int or not 1 <= max_model_len <= 32768):
             raise ValueError("invalid_max_model_len")
         self.max_model_len = max_model_len
+        self.effective_tuning: dict[str, int | None] = validate_tuning(
+            kv_bits=kv_bits,
+            kv_group_size=kv_group_size,
+            quantized_kv_start=quantized_kv_start,
+            prefill_step_size=prefill_step_size,
+            max_kv_size=max_kv_size,
+        )
         root = Path(model_path)
         if root.is_symlink() or not root.is_dir():
             raise ValueError("local_model_directory_required")
@@ -279,6 +343,9 @@ class MLXBackend:
                     if prefer_vlm or not self._try_load_vlm(root, local_only, trust_local):
                         raise
         self.sampler = make_sampler(temp=0) if self.sampler is None else self.sampler
+        self._generate_tuning: dict[str, int] = _verify_generate_kwargs(
+            inspect.signature(self.generate).parameters, self.effective_tuning
+        )
         self.synchronize()
 
     def _try_load_vlm(self, root: Path, local_only: bool, trust_local: bool = False) -> bool:
@@ -311,12 +378,32 @@ class MLXBackend:
 
     def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[_Chunk]:
         tokens = self.prepare_prompt(prompt, max_tokens)
-        return self._vlm_responses(tokens, max_tokens) if self._vlm_processor is not None else self.generate(self.model, self.tokenizer, prompt=tokens, max_tokens=max_tokens, sampler=self.sampler, stream=self.stream)
+        if self._vlm_processor is not None:
+            return self._vlm_responses(tokens, max_tokens)
+        return self.generate(
+            self.model,
+            self.tokenizer,
+            prompt=tokens,
+            max_tokens=max_tokens,
+            sampler=self.sampler,
+            stream=self.stream,
+            **self._generate_tuning,
+        )
 
     def _vlm_responses(self, tokens: list[int], max_tokens: int) -> Iterator[_Chunk]:
         input_ids = self.mx.array([tokens])
         mask = self.mx.ones(input_ids.shape, dtype=self.mx.int32)
-        gen = self.generate(self.model, self._vlm_processor, prompt="", input_ids=input_ids, mask=mask, max_tokens=max_tokens, temperature=0.0, sampler=self.sampler)
+        gen = self.generate(
+            self.model,
+            self._vlm_processor,
+            prompt="",
+            input_ids=input_ids,
+            mask=mask,
+            max_tokens=max_tokens,
+            temperature=0.0,
+            sampler=self.sampler,
+            **self._generate_tuning,
+        )
         pending = None
         try:
             for resp in gen:

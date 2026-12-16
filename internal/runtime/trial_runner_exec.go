@@ -293,6 +293,7 @@ func (tr *trialRun) prepareAdapterAndBudgets(runCtx context.Context) (map[string
 		RecoveryConfirm: tr.opts.RecoveryConfirm, RecoveryToken: tr.opts.RecoveryToken,
 		RecoveryNote: tr.opts.RecoveryNote, SingleKind: singleKind,
 		IdleState: tr.idleState, ProcessStartTicks: tr.deps.ProcessStartTicks,
+		EngineLogPath: tr.opts.EngineLogPath, Redactor: tr.redactor,
 	}); err != nil {
 		return nil, nil, err
 	}

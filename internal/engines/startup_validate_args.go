@@ -117,6 +117,9 @@ func validateLocalParameters(family string, args []string, contextSize int) erro
 	if found && obsCtx != strconv.Itoa(contextSize) {
 		return &evidence.PreflightError{Code: "local_engine_context_argument_mismatch"}
 	}
+	if family == "mlx-lm" {
+		return ValidateFormalMLXStartupFlags(args)
+	}
 	return nil
 }
 

@@ -34,6 +34,7 @@ type ServiceEndpoint struct {
 	ServerPID   int
 	StartTicks  int64
 	ServedModel string
+	LogPath     string
 }
 
 type managedService struct {
@@ -127,6 +128,7 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 		ServerPID:   svc.pid,
 		StartTicks:  svc.startTicks,
 		ServedModel: svc.served,
+		LogPath:     svc.logPath,
 	}
 	s.mu.Unlock()
 	return ep, nil
