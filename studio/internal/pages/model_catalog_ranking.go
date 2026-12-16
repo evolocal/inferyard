@@ -175,11 +175,9 @@ func stabilizeCatalogFamilyOrder(st *catalogDisplayOrderState, scopeKey string, 
 
 // Resolve badges once for the entire engine list, including the alternatives.
 func (s *viewState) recommendedEngineFamilies() map[string]bool {
-	return s.cachedRecommendedEngineFamilies()
-}
-
-func (s *viewState) computeRecommendedEngineFamilies(raw []byte, snap inferyard.ModelCatalogSnapshot) map[string]bool {
 	ids := map[string]bool{}
+	raw := s.activeDevice().Snapshot
+	snap := s.modelCatalogSnapshotFor(s.activeNodeID(), raw)
 	if snap.Hardware.RAMTotalBytes == 0 && snap.Hardware.VRAMBytes == 0 {
 		if rec, ok := core.ParseStarterRecommendation(raw); ok {
 			for _, opt := range starterOptions(rec) {

@@ -97,6 +97,7 @@ func (s *Service) RefreshAssets() *ApiError {
 	}
 	gen, ctx, fn := s.assetsGen, s.ctx, scanAssets
 	s.mu.Unlock()
+	s.evictRegistryCache()
 	go func() {
 		defer s.postSetupWG.Done()
 		snapshot, parsed, failure := runAssetRefresh(ctx, roots, fn)
@@ -111,6 +112,7 @@ func (s *Service) RefreshAssets() *ApiError {
 		} else {
 			s.assets.AssetsError = failure
 		}
+		s.evictRegistryCache()
 		s.Bus.Publish("assets.updated", map[string]any{"snapshot": s.assets.Snapshot, "captured_at": s.assets.CapturedAt, "error": s.assets.AssetsError})
 	}()
 	return nil
@@ -161,9 +163,10 @@ type registryData struct {
 	modelError      *ApiError
 	refreshing      bool
 	scanIncomplete  bool
-	models, engines []registryEntry
-	installations   []string
-	modelRoots      []string
+	models, engines    []registryEntry
+	installations      []string
+	watchedEnginePaths []string
+	modelRoots         []string
 	resultsRoot     *string
 	wsEngines       string
 	psScope         polystrataManagedScope
@@ -207,9 +210,10 @@ func (s *Service) registry() registryData {
 	enginesCached := false
 	var visitedDirs []string
 	if useCache {
-		if cachedEng, cachedInst, ok := s.lookupEnginesSnapCache(engKey); ok {
+		if cachedEng, cachedInst, cachedWatched, ok := s.lookupEnginesSnapCache(engKey); ok {
 			data.engines = cachedEng
 			data.installations = cachedInst
+			data.watchedEnginePaths = cachedWatched
 			enginesCached = true
 		}
 	}
@@ -226,6 +230,7 @@ func (s *Service) registry() registryData {
 		go func() {
 			defer scanWG.Done()
 			data.engines, data.installations, roots, visitedDirs = s.scanRegistryEnginesUncached(u, tasks, customRoots, data.wsEngines)
+			data.watchedEnginePaths = visitedDirs
 		}()
 	}
 	if scanned != nil {
@@ -251,7 +256,7 @@ func (s *Service) registry() registryData {
 	data.totalModelBytes, data.diskFreeBytes = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
 	if useCache && !enginesCached {
 		watched := collectEngineOnlyWatched(roots, visitedDirs, data.wsEngines, s.paths, data.installations, data.engines)
-		s.storeEnginesSnapCache(engKey, watched, data.engines, data.installations)
+		s.storeEnginesSnapCache(engKey, watched, data.engines, data.installations, visitedDirs)
 	}
 	return data
 }

@@ -77,6 +77,47 @@ func TestEnginesDerivedCacheSupportedModelsAndRecommendationsInvalidate(t *testi
 	if cMLX <= 0 {
 		t.Fatalf("expected mlx-lm supported models > 0 after registry mutation, got %d", cMLX)
 	}
+
+	// I3: Non-first catalog family mutation + bumpCatalogSnapshotVersion() must invalidate cachedSupportedModelsCount.
+	if len(snap.Families) >= 2 {
+		mutSnap := snap
+		mutSnap.Families = append([]inferyard.ModelCatalogFamily(nil), snap.Families...)
+		// Drop all variants from the last family that matched llama-cpp (keeping len & first family identical).
+		changed := false
+		for i := len(mutSnap.Families) - 1; i >= 1; i-- {
+			if _, ok := catalogFamilyForEngine(mutSnap.Families[i], "llama-cpp", s.registry.Engines); ok {
+				mutSnap.Families[i].Variants = nil
+				mutSnap.Families[i].BestVariant = inferyard.ModelCatalogVariant{}
+				changed = true
+				break
+			}
+		}
+		if changed {
+			s.bumpCatalogSnapshotVersion()
+			cAfter := s.cachedSupportedModelsCount("local", mutSnap, "llama-cpp", "llama.cpp · b8600")
+			if cAfter != c1-1 {
+				t.Fatalf("supported models count did not invalidate after catalogVersion bump: got %d want %d", cAfter, c1-1)
+			}
+		}
+	}
+
+	// B2: Starting a memory-consuming service must update recommendedEngineFamilies() immediately.
+	s.applyServiceStateSnapshot(serviceStateSnapshot{
+		seq: 1,
+		managed: []core.EngineState{{
+			ServiceID:         "svc-heavy",
+			State:             "running",
+			Model:             "Heavy-Model",
+			EstimatedMemoryGB: 35.9,
+		}},
+		summary: core.ServiceMemoryBudget{
+			Known: true, TotalGB: 48, AvailableGB: 36, UsedGB: 35.9, RemainingGB: 0.1, Enough: true,
+		},
+	})
+	recAfterSvc := s.recommendedEngineFamilies()
+	if len(recAfterSvc) != 0 {
+		t.Fatalf("recommendedEngineFamilies remained stale after heavy service consumed memory budget: %+v", recAfterSvc)
+	}
 }
 
 func TestSelectPageNowThrottlesRedundantVerifyEngines(t *testing.T) {
@@ -109,5 +150,5 @@ func TestSelectPageNowThrottlesRedundantVerifyEngines(t *testing.T) {
 	if !s.lastEngineVerification.After(stamp) {
 		t.Fatalf("selectPageNow did not trigger VerifyEngines when an engine was unverified")
 	}
-	waitEngineChecksIdle(svc)
+	waitEngineChecksIdle(t, svc)
 }

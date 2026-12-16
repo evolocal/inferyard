@@ -72,7 +72,7 @@ func BenchmarkEnginesPageWarmSwitch(b *testing.B) {
 	defer cleanup()
 	waitWarmServiceSettled(svc)
 	svc.VerifyEngines()
-	waitEngineChecksIdle(svc)
+	waitEngineChecksIdle(b, svc)
 	s := ws.newViewState(context.Background(), svc, "overview")
 	s.bootstrap()
 	s.refreshMask(refreshAll)
@@ -84,7 +84,7 @@ func BenchmarkEnginesPageWarmSwitch(b *testing.B) {
 		s.selected = "overview"
 		s.selectPageNow("engines")
 		tt.Frame()
-		waitEngineChecksIdle(svc)
+		waitEngineChecksIdle(b, svc)
 	}
 }
 
@@ -176,7 +176,7 @@ func BenchmarkEnginesCoreVerifyCold(b *testing.B) {
 	for b.Loop() {
 		svc, cleanup := ws.newService(b)
 		svc.VerifyEngines()
-		waitEngineChecksIdle(svc)
+		waitEngineChecksIdle(b, svc)
 		checks := svc.EngineChecks()
 		if len(checks.Engines) != ws.wantLocalEngines {
 			b.Fatalf("VerifyEngines checks=%d want %d", len(checks.Engines), ws.wantLocalEngines)
@@ -187,7 +187,8 @@ func BenchmarkEnginesCoreVerifyCold(b *testing.B) {
 	}
 }
 
-func waitEngineChecksIdle(svc *core.Service) {
+func waitEngineChecksIdle(tb testing.TB, svc *core.Service) {
+	tb.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if svc.EngineChecks().Checking == 0 {
@@ -195,4 +196,5 @@ func waitEngineChecksIdle(svc *core.Service) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+	tb.Fatalf("timed out waiting for engine checks to become idle")
 }

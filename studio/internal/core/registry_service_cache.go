@@ -3,6 +3,7 @@ package core
 import (
 	"hash"
 	"hash/fnv"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,6 +21,7 @@ type registryWatchedPath struct {
 	path      string
 	exists    bool
 	isDir     bool
+	mode      fs.FileMode
 	size      int64
 	modTimeNs int64
 }
@@ -211,6 +213,7 @@ func statWatchedPath(path string) registryWatchedPath {
 		path:      path,
 		exists:    true,
 		isDir:     info.IsDir(),
+		mode:      info.Mode(),
 		size:      info.Size(),
 		modTimeNs: info.ModTime().UnixNano(),
 	}
@@ -260,6 +263,9 @@ func collectRegistryWatchedPaths(s *Service, data registryData) []registryWatche
 	if data.wsEngines != "" {
 		add(data.wsEngines)
 		add(filepath.Join(data.wsEngines, enginesManifestFilename))
+	}
+	for _, p := range data.watchedEnginePaths {
+		add(p)
 	}
 	for _, root := range readOnlyEngineRoots(s.paths) {
 		add(root)

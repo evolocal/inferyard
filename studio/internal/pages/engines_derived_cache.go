@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"hash/fnv"
 	"strings"
+	"unsafe"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -22,26 +23,13 @@ type remoteEngineUpdatesCacheKey struct {
 	updaterVer      uint64
 }
 
-type recommendedEnginesCacheKey struct {
-	nodeID              string
-	rawDeviceLen        int
-	rawDeviceHash       uint64
-	catalogSnapFamilies int
-	catalogSnapFirstID  string
-	catalogHWTotalRAM   int64
-	catalogHWVRAM       int64
-	registryEnginesSig  uint64
-	registryModelsSig   uint64
-	checksSig           uint64
-}
-
 type supportedModelsBaseKey struct {
-	nodeKey             string
-	catalogSnapFamilies int
-	catalogSnapFirstID  string
-	catalogSnapFirstVer int
-	registryEnginesSig  uint64
-	checksSig           uint64
+	nodeKey            string
+	catalogVersion     uint64
+	snapPtr            *inferyard.ModelCatalogFamily
+	snapLen            int
+	registryEnginesSig uint64
+	checksSig          uint64
 }
 
 type supportedModelsEntryKey struct {
@@ -53,10 +41,6 @@ type enginesDerivedCache struct {
 	remoteUpdValid bool
 	remoteUpdKey   remoteEngineUpdatesCacheKey
 	remoteUpd      core.EngineUpdatesStatus
-
-	recValid bool
-	recKey   recommendedEnginesCacheKey
-	rec      map[string]bool
 
 	supportedBaseValid bool
 	supportedBaseKey   supportedModelsBaseKey
@@ -93,24 +77,6 @@ func hashRegistryEngines(engines []core.EngineAsset) uint64 {
 		hashWriteString(h, e.Path)
 		hashWriteString(h, e.Distribution)
 		if e.IsDefault {
-			_, _ = h.Write([]byte{1})
-		} else {
-			_, _ = h.Write([]byte{0})
-		}
-	}
-	return h.Sum64()
-}
-
-func hashRegistryModels(models []core.ModelAsset) uint64 {
-	h := fnv.New64a()
-	var lenBuf [8]byte
-	binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(models)))
-	_, _ = h.Write(lenBuf[:])
-	for _, m := range models {
-		hashWriteString(h, m.Name)
-		hashWriteString(h, m.Path)
-		hashWriteString(h, m.SourceURL)
-		if m.Available {
 			_, _ = h.Write([]byte{1})
 		} else {
 			_, _ = h.Write([]byte{0})
@@ -167,50 +133,15 @@ func (s *viewState) cachedRemoteEngineUpdates(node core.NodeSnapshot) core.Engin
 	return st
 }
 
-func (s *viewState) cachedRecommendedEngineFamilies() map[string]bool {
-	raw := s.activeDevice().Snapshot
-	nodeID := s.activeNodeID()
-	snap := s.modelCatalogSnapshotFor(nodeID, raw)
-	reg := s.activeRegistry()
-	firstID := ""
-	if len(snap.Families) > 0 {
-		firstID = snap.Families[0].ID
-	}
-	key := recommendedEnginesCacheKey{
-		nodeID:              nodeID,
-		rawDeviceLen:        len(raw),
-		rawDeviceHash:       hashSliceBytesFNV(raw),
-		catalogSnapFamilies: len(snap.Families),
-		catalogSnapFirstID:  firstID,
-		catalogHWTotalRAM:   snap.Hardware.RAMTotalBytes,
-		catalogHWVRAM:       snap.Hardware.VRAMBytes,
-		registryEnginesSig:  hashRegistryEngines(reg.Engines),
-		registryModelsSig:   hashRegistryModels(reg.Models),
-		checksSig:           hashEngineChecks(s.checks, reg.Engines),
-	}
-	d := &s.enginesDerived
-	if d.recValid && d.recKey == key {
-		return d.rec
-	}
-	ids := s.computeRecommendedEngineFamilies(raw, snap)
-	d.rec, d.recKey, d.recValid = ids, key, true
-	return ids
-}
-
 func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.ModelCatalogSnapshot, familyID, engineName string) int {
 	reg := s.activeRegistry()
-	firstID, firstVariants := "", 0
-	if len(snap.Families) > 0 {
-		firstID = snap.Families[0].ID
-		firstVariants = len(snap.Families[0].Variants)
-	}
 	baseKey := supportedModelsBaseKey{
-		nodeKey:             cmp.Or(nodeKey, "local"),
-		catalogSnapFamilies: len(snap.Families),
-		catalogSnapFirstID:  firstID,
-		catalogSnapFirstVer: firstVariants,
-		registryEnginesSig:  hashRegistryEngines(reg.Engines),
-		checksSig:           hashEngineChecks(s.checks, reg.Engines),
+		nodeKey:            cmp.Or(nodeKey, "local"),
+		catalogVersion:     s.modelsCache.catalogVersion,
+		snapPtr:            unsafe.SliceData(snap.Families),
+		snapLen:            len(snap.Families),
+		registryEnginesSig: hashRegistryEngines(reg.Engines),
+		checksSig:          hashEngineChecks(s.checks, reg.Engines),
 	}
 	d := &s.enginesDerived
 	if !d.supportedBaseValid || d.supportedBaseKey != baseKey {

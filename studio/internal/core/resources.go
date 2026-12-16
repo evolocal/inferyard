@@ -175,10 +175,6 @@ func scanDirectoryModels(root string) ([]registryEntry, *ApiError) {
 			}
 			if entry.Type().IsRegular() {
 				config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
-			} else if entry.Type() == 0 {
-				if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-					config, tokenizer, weights = markModelEntry(entry.Name(), config, tokenizer, weights)
-				}
 			}
 		}
 		if config && tokenizer && weights && safe {

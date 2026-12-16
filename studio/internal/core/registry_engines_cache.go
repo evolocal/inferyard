@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 type enginesCacheKey struct {
@@ -18,10 +19,12 @@ type enginesCacheKey struct {
 }
 
 type cachedEnginesSnapshot struct {
-	key           enginesCacheKey
-	watched       []registryWatchedPath
-	engines       []registryEntry
+	key          enginesCacheKey
+	watched      []registryWatchedPath
+	builtAt      time.Time
+	engines      []registryEntry
 	installations []string
+	watchedPaths []string
 }
 
 func cloneUserSettingsLight(u UserSettings) UserSettings {
@@ -189,22 +192,24 @@ func collectEngineOnlyWatched(engineRoots, visitedDirs []string, wsEngines strin
 	return watched
 }
 
-func (s *Service) lookupEnginesSnapCache(key enginesCacheKey) ([]registryEntry, []string, bool) {
+func (s *Service) lookupEnginesSnapCache(key enginesCacheKey) ([]registryEntry, []string, []string, bool) {
 	s.caches.mu.Lock()
 	snap := s.caches.enginesSnap
 	s.caches.mu.Unlock()
-	if snap == nil || snap.key != key || !watchedPathsUnchanged(snap.watched) {
-		return nil, nil, false
+	if snap == nil || snap.key != key || time.Since(snap.builtAt) >= registryCacheTTL || !watchedPathsUnchanged(snap.watched) {
+		return nil, nil, nil, false
 	}
-	return cloneRegistryEntries(snap.engines), append([]string(nil), snap.installations...), true
+	return cloneRegistryEntries(snap.engines), append([]string(nil), snap.installations...), append([]string(nil), snap.watchedPaths...), true
 }
 
-func (s *Service) storeEnginesSnapCache(key enginesCacheKey, watched []registryWatchedPath, engines []registryEntry, installations []string) {
+func (s *Service) storeEnginesSnapCache(key enginesCacheKey, watched []registryWatchedPath, engines []registryEntry, installations, watchedPaths []string) {
 	entry := &cachedEnginesSnapshot{
 		key:           key,
 		watched:       watched,
+		builtAt:       time.Now(),
 		engines:       cloneRegistryEntries(engines),
 		installations: append([]string(nil), installations...),
+		watchedPaths:  append([]string(nil), watchedPaths...),
 	}
 	s.caches.mu.Lock()
 	s.caches.enginesSnap = entry
@@ -270,7 +275,7 @@ func (s *Service) registryEngines() []registryEntry {
 	var key enginesCacheKey
 	if useCache {
 		key = s.makeEnginesCacheKey(u, tasks)
-		if engines, _, ok := s.lookupEnginesSnapCache(key); ok {
+		if engines, _, _, ok := s.lookupEnginesSnapCache(key); ok {
 			return engines
 		}
 	}
@@ -278,7 +283,7 @@ func (s *Service) registryEngines() []registryEntry {
 	entries, installations, roots, visitedDirs := s.scanRegistryEnginesUncached(u, tasks, customRoots, wsEngines)
 	if useCache {
 		watched := collectEngineOnlyWatched(roots, visitedDirs, wsEngines, s.paths, installations, entries)
-		s.storeEnginesSnapCache(key, watched, entries, installations)
+		s.storeEnginesSnapCache(key, watched, entries, installations, visitedDirs)
 	}
 	return entries
 }

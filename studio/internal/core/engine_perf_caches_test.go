@@ -71,6 +71,58 @@ func TestEngineMetaCachesInvalidateOnDiskMutations(t *testing.T) {
 	if r, ok := readManagedEngineReceipt(installDir); !ok || r.Version != "0.32.0" {
 		t.Fatalf("updated receipt = (%+v, %v), want 0.32.0", r, ok)
 	}
+
+	// I1: In-place METADATA edit (without changing site-packages dir mtime) must invalidate sitePackagesIndex.
+	metaFile := filepath.Join(sitePkg, "mlx_lm-0.31.0.dist-info", "METADATA")
+	mustWriteFile(t, metaFile, []byte("Metadata-Version: 2.1\nName: mlx_lm\nVersion: 0.31.0+local\n"), 0o600)
+	metaFuture := time.Now().Add(4 * time.Second)
+	_ = os.Chtimes(metaFile, metaFuture, metaFuture)
+	if got := readVenvPackageVersion(entry, "mlx-lm"); got != "0.31.0+local" {
+		t.Fatalf("in-place METADATA edit not observed: got %q, want 0.31.0+local", got)
+	}
+}
+
+func TestEngineCacheDetectsChmodAndMissingManifestGenStability(t *testing.T) {
+	_, workspace := isolatedHomeAndBase(t)
+	s := testService(t)
+	enginesRoot := filepath.Join(workspace, "engines")
+	dir := filepath.Join(enginesRoot, "llama-cpp-b8700")
+	bin := filepath.Join(dir, "llama-server")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	// B1: Start with a non-executable llama-server binary (0600).
+	mustWriteFile(t, bin, []byte("#!/bin/sh\necho version: 8700\n"), 0o600)
+	configureTestService(s, workspace)
+
+	if runtime.GOOS != "windows" {
+		if got := len(s.Registry().Engines); got != 0 {
+			t.Fatalf("non-executable llama-server should not be listed yet, got %d", got)
+		}
+		if got := len(s.registryEngines()); got != 0 {
+			t.Fatalf("non-executable llama-server should not be in registryEngines yet, got %d", got)
+		}
+		// chmod +x without modifying directory mtime must invalidate both caches immediately.
+		if err := os.Chmod(bin, 0o755); err != nil {
+			t.Fatalf("chmod +x: %v", err)
+		}
+		if got := len(s.registryEngines()); got != 1 {
+			t.Fatalf("registryEngines after chmod +x = %d, want 1", got)
+		}
+		if got := len(s.Registry().Engines); got != 1 {
+			t.Fatalf("Registry after chmod +x = %d, want 1", got)
+		}
+	}
+
+	// I2: Repeated Registry() calls with bare llama-server (no engines.manifest.json) must not drift manifestCacheGen.
+	_ = s.Registry()
+	genBefore := manifestCacheGen.Load()
+	for range 3 {
+		_ = s.Registry()
+	}
+	if genAfter := manifestCacheGen.Load(); genAfter != genBefore {
+		t.Fatalf("manifestCacheGen drifted without manifest changes: %d -> %d", genBefore, genAfter)
+	}
 }
 
 func TestRegistryAndEnginesCacheInvalidationAndConcurrency(t *testing.T) {

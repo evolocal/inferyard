@@ -264,7 +264,9 @@ func (s *Service) InvalidateEngineChecks() {
 	s.checkMu.Lock()
 	s.checkGeneration++
 	s.checks, s.checkInflight, s.checkSupported = map[string]engineCheckEntry{}, map[string]bool{}, true
+	s.checkMutSeq.Add(1)
 	s.checkMu.Unlock()
+	s.evictRegistryCache()
 	s.VerifyEngines()
 }
 

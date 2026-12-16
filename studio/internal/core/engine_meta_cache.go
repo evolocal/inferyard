@@ -32,9 +32,16 @@ type sitePackagesIndex struct {
 	hasTiktoken  bool
 }
 
+type sitePkgTrackedFile struct {
+	path   string
+	exists bool
+	sig    fileStatSig
+}
+
 type cachedSitePackages struct {
-	modNS int64
-	index sitePackagesIndex
+	modNS        int64
+	trackedFiles []sitePkgTrackedFile
+	index        sitePackagesIndex
 }
 
 type cachedVenvSiteDirs struct {
@@ -70,10 +77,16 @@ var (
 )
 
 func evictManifestCache(manifestPath string) {
-	manifestCacheGen.Add(1)
+	clean := filepath.Clean(manifestPath)
 	manifestCacheMu.Lock()
-	delete(manifestCache, filepath.Clean(manifestPath))
+	_, existed := manifestCache[clean]
+	if existed {
+		delete(manifestCache, clean)
+	}
 	manifestCacheMu.Unlock()
+	if existed {
+		manifestCacheGen.Add(1)
+	}
 }
 
 func storeManifestCache(manifestPath string, doc enginesManifestFile) {
@@ -134,12 +147,15 @@ func readEngineManifestEntryCached(engineDir string) (managedEngineReceipt, bool
 
 	engineManifestMu.Lock()
 	doc, exists, loadErr := loadEngineManifestLocked(clean)
+	if exists && loadErr == nil {
+		storeManifestCache(clean, doc)
+	} else {
+		evictManifestCache(clean)
+	}
 	engineManifestMu.Unlock()
 	if !exists || loadErr != nil {
-		evictManifestCache(clean)
 		return managedEngineReceipt{}, false
 	}
-	storeManifestCache(clean, doc)
 	entry, found := doc.Engines[key]
 	return validateManifestReceiptEntry(entry, found)
 }
@@ -223,6 +239,16 @@ func trackedDistInfoPkg(dirName string) (string, string, bool) {
 	return pkg, strings.TrimSpace(base[idx+1:]), true
 }
 
+func sitePkgTrackedFilesValid(files []sitePkgTrackedFile) bool {
+	for _, f := range files {
+		sig, err := lstatSig(f.path)
+		if (err == nil) != f.exists || (f.exists && sig != f.sig) {
+			return false
+		}
+	}
+	return true
+}
+
 func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 	clean := filepath.Clean(strings.TrimSpace(siteDir))
 	if clean == "" || clean == "." {
@@ -236,7 +262,7 @@ func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 	sitePkgCacheMu.RLock()
 	cached, hit := sitePkgCache[clean]
 	sitePkgCacheMu.RUnlock()
-	if hit && cached.modNS == modNS {
+	if hit && cached.modNS == modNS && sitePkgTrackedFilesValid(cached.trackedFiles) {
 		return cached.index, true
 	}
 	entries, err := os.ReadDir(clean)
@@ -244,12 +270,18 @@ func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 		return sitePackagesIndex{}, false
 	}
 	idx := sitePackagesIndex{versions: map[string]string{}}
+	var tracked []sitePkgTrackedFile
+	trackFile := func(p string) {
+		sig, serr := lstatSig(p)
+		tracked = append(tracked, sitePkgTrackedFile{path: p, exists: serr == nil, sig: sig})
+	}
 	for _, de := range entries {
 		name := de.Name()
 		lower := strings.ToLower(name)
 		if !de.IsDir() {
 			if lower == "tiktoken.py" {
 				idx.hasTiktoken = true
+				trackFile(filepath.Join(clean, name))
 			}
 			continue
 		}
@@ -261,7 +293,9 @@ func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 			idx.hasVLLM = true
 			continue
 		case "tiktoken":
-			if st, serr := os.Stat(filepath.Join(clean, name, "__init__.py")); serr == nil && st.Mode().IsRegular() {
+			initPath := filepath.Join(clean, name, "__init__.py")
+			trackFile(initPath)
+			if st, serr := os.Stat(initPath); serr == nil && st.Mode().IsRegular() {
 				idx.hasTiktoken = true
 			}
 			continue
@@ -277,7 +311,9 @@ func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 		} else if pkg == "tiktoken" {
 			idx.hasTiktoken = true
 		}
-		ver := parseDistInfoMetadataVersion(filepath.Join(clean, name, "METADATA"))
+		metaPath := filepath.Join(clean, name, "METADATA")
+		trackFile(metaPath)
+		ver := parseDistInfoMetadataVersion(metaPath)
 		if ver == "" {
 			ver = suffixVer
 		}
@@ -291,7 +327,7 @@ func loadSitePackagesIndex(siteDir string) (sitePackagesIndex, bool) {
 	if len(sitePkgCache) >= 256 {
 		clear(sitePkgCache)
 	}
-	sitePkgCache[clean] = cachedSitePackages{modNS: modNS, index: idx}
+	sitePkgCache[clean] = cachedSitePackages{modNS: modNS, trackedFiles: tracked, index: idx}
 	sitePkgCacheMu.Unlock()
 	return idx, true
 }

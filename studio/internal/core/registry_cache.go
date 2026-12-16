@@ -54,7 +54,12 @@ func scanEngineBinariesWithDirs(roots ...string) ([]registryEntry, []string) {
 				return nil
 			}
 			info, err := d.Info()
-			if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode()&0o111 == 0) {
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
+			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				// Track non-executable binary candidates so chmod +x invalidates engine caches.
+				visitedDirs = append(visitedDirs, path)
 				return nil
 			}
 			identity, err := canonical(path)
