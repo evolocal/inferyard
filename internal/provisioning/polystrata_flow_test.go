@@ -190,8 +190,8 @@ if "--output" in args:
 	if err != nil {
 		t.Fatalf("PreparePolystrata failed: %v", err)
 	}
-	if _, mutated := callerEnv["STRATA_SOURCE"]; mutated {
-		t.Fatalf("PreparePolystrata mutated caller Env map: %+v", callerEnv)
+	if val, mutated := callerEnv["STRATA_SOURCE"]; mutated {
+		t.Fatalf("PreparePolystrata mutated caller Env map: unexpected STRATA_SOURCE=%q", val)
 	}
 
 	instFile := prepRes["installation_path"].(string)
@@ -203,8 +203,8 @@ if "--output" in args:
 	if err != nil {
 		t.Fatalf("AcquirePolystrataModel failed: %v", err)
 	}
-	if _, mutated := callerEnv["STRATA_SOURCE"]; mutated {
-		t.Fatalf("AcquirePolystrataModel mutated caller Env map: %+v", callerEnv)
+	if val, mutated := callerEnv["STRATA_SOURCE"]; mutated {
+		t.Fatalf("AcquirePolystrataModel mutated caller Env map: unexpected STRATA_SOURCE=%q", val)
 	}
 
 	raw, err := os.ReadFile(envLog)
