@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release  # noqa: E402
+import release
 
 
 def _git(cwd: Path, *args: str) -> str:

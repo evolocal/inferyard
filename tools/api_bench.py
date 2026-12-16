@@ -156,13 +156,13 @@ def request_once(args: argparse.Namespace, key: str, prompt: str, budget: int) -
         "stream": False,
     }
     body.update(json.loads(args.extra_body))
-    req = urllib.request.Request(  # noqa: S310 - user-supplied API root is the point of this tool
+    req = urllib.request.Request(
         args.base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=args.timeout) as resp:  # noqa: S310
+    with urllib.request.urlopen(req, timeout=args.timeout) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     choice = payload["choices"][0]
     content = choice.get("message", {}).get("content") or ""

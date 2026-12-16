@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ensure_r2_cors import ensure_r2_cors, merge_public_read_cors  # noqa: E402
+from ensure_r2_cors import ensure_r2_cors, merge_public_read_cors
 
 
 def _cp(rc: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess[str]:

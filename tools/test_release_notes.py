@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release_notes  # noqa: E402
+import release_notes
 
 
 class ReleaseNotesTests(unittest.TestCase):

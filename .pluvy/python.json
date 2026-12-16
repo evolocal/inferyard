@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "include": [
+    "internal/embedded/data/*.py",
+    "scripts/*.py",
+    "studio/scripts/*.py",
+    "studio/tests/*.py",
+    "tools/*.py"
+  ],
+  "exclude": [
+    "studio/build/*",
+    "studio/dist/*"
+  ],
+  "third_party_modules": [],
+  "checkers": {
+    "function_size": {"enabled": false},
+    "flow.handling": {"enabled": false},
+    "type.contract": {"enabled": false},
+    "type.annotation": {"enabled": false},
+    "type.signature": {"enabled": false},
+    "type.broad": {"enabled": false},
+    "unused.parameter": {"enabled": false},
+    "unused.function": {"enabled": false},
+    "unused.field": {"enabled": false},
+    "unused.return": {"enabled": false},
+    "architecture.owner": {"enabled": false},
+    "architecture.structure": {"enabled": false},
+    "architecture.import": {"enabled": false},
+    "architecture.dispatch": {"enabled": false},
+    "architecture.object_model": {"enabled": false}
+  }
+}

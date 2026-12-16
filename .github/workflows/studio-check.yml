@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
       - name: Studio packaging script tests
         run: python3 -m unittest discover -s studio/scripts -p 'test_*.py'
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
@@ -69,8 +70,47 @@ jobs:
           key: uv-pluvy-${{ runner.os }}-0.0.5
           restore-keys: |
             uv-pluvy-${{ runner.os }}-
-      - name: Architecture and test integrity gate (Pluvy)
-        run: mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
+      - name: Architecture, suppression, and test-deletion gates (Pluvy)
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          run_parallel() {
+            local pids=() logs=() rc=0
+            for cmd in "$@"; do
+              local log
+              log=$(mktemp)
+              logs+=("$log")
+              bash -euo pipefail -c "$cmd" >"$log" 2>&1 &
+              pids+=($!)
+            done
+            for i in "${!pids[@]}"; do
+              if ! wait "${pids[$i]}"; then rc=1; fi
+              cat "${logs[$i]}"
+              rm -f "${logs[$i]}"
+            done
+            return "$rc"
+          }
+
+          run_parallel \
+            "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all" \
+            "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --all"
+
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [ -n "$base_sha" ]; then
+            git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
+            run_parallel \
+              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --base '$base_sha'" \
+              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --base '$base_sha'"
+          fi
       - name: Go core vet, schema export, and unit tests
         run: |
           mise exec -- go vet ./internal/... ./cmd/...

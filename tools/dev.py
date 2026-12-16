@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dev_process import (  # noqa: E402
+from dev_process import (
     DevError,
     atomic_write_json,
     is_link,
@@ -24,7 +24,7 @@ from dev_process import (  # noqa: E402
     process_identity,
     stop_recorded,
 )
-from dev_prod_assets import discover_prod_readonly_assets  # noqa: E402
+from dev_prod_assets import discover_prod_readonly_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE_DIR_NAME = ".inferyard-dev"

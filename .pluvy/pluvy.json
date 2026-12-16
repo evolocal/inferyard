@@ -2,15 +2,9 @@
   "version": 2,
   "include": [
     "assets_embed.go",
-    "cmd/*",
-    "internal/*",
-    "scripts/*",
-    "studio/*.go",
-    "studio/cmd/*",
-    "studio/internal/*",
-    "studio/scripts/*",
-    "studio/tests/*",
-    "tools/*"
+    "cmd/*.go",
+    "internal/*.go",
+    "studio/*.go"
   ],
   "exclude": [
     "studio/build/*",
@@ -20,7 +14,6 @@
   "checkers": {
     "structure.guarded_projection": {"enabled": false},
     "function_size": {"enabled": false},
-    "test.deletion": {"enabled": false},
     "flow.handling": {"enabled": false},
     "type.contract": {"enabled": false},
     "type.annotation": {"enabled": false},
@@ -32,7 +25,6 @@
     "unused.field": {"enabled": false},
     "unused.return": {"enabled": false},
     "type.assertion": {"enabled": false},
-    "type.suppression": {"enabled": false},
     "imports.wildcard": {"enabled": false},
     "architecture.owner": {"enabled": false},
     "architecture.structure": {"enabled": false},

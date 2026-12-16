@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release_ci  # noqa: E402
+import release_ci
 
 
 class _FakeResp(io.BytesIO):

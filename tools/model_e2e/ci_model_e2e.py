@@ -31,8 +31,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from linux_candidate import prepare_linux_candidate  # noqa: E402
-from workspace_layout import assert_workspace, slice_smoke_bundle  # noqa: E402
+from linux_candidate import prepare_linux_candidate
+from workspace_layout import assert_workspace, slice_smoke_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SMOKE_BUNDLE = "zh-smoke"

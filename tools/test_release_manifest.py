@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release_manifest  # noqa: E402
+import release_manifest
 
 
 class ReleaseManifestTest(unittest.TestCase):
