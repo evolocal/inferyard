@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.0.61
+
+- test(studio/e2e): isolate default-port multi-service test from parallel port contention (#606)
+- test(studio/scripts): normalize codesign path separators in macOS packaging test (#609)
+- fix(tools/model_e2e): allocate free loopback port and fail fast if server exits during health wait (#608)
+- test(studio/pages): fix Windows clock/ordering flake and discovery data race in engines perf tests (#607)
+- fix(cli): use POSIX path helpers for non-Windows target GOOS in install ownership detection (#605)
+- feat(studio/cli): unify Studio and CLI installation under Studio ownership (#604)
+- feat(catalog,provisioning,studio): support external --ple companion GGUF files and curate Fable-5 (#603)
+- fix(provisioning,studio): detect HF mirror file redirects to origin CDN and disable Xet on mirror env (#602)
+- docs(report): add macOS benchmark results for Qwen4-35B-A3B-Fable-5-Coding-Distilled-Q4_K_M (#601)
+- perf(studio): accelerate engines page loading by 2x-20x (#600)
+- perf(studio): accelerate models page loading and rendering by 2.3x-88x (#599)
+- docs(skills): sanitize repository skills and remove environment-specific references (#598)
+- perf(studio,platforms): speed up machine info loading by 2.5x-25x (#597)
+- feat: add engine-tuning skill, startup parameter verification, and formal MLX tuning args (#595)
+- refactor(studio): establish strict 4px Gestalt spacing token system (#596)
+
 ## 0.0.60
 
 - ci(nightly): harden runner fallback, packaging smoke, and macOS coverage (#592)
