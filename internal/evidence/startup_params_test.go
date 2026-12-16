@@ -53,9 +53,48 @@ func TestVerifyStartupParametersLlamaCppVerifiedAndMismatch(t *testing.T) {
 	if got, _ := asInt64(badSum["mismatch_count"]); got != 1 {
 		t.Fatalf("bad mismatch_count = %d, want 1 (%#v)", got, badRes)
 	}
-	mismatches, _ := badSum["mismatches"].([]string)
+	mismatches, _ := badSum["mismatches"].([]any)
 	if len(mismatches) != 1 || mismatches[0] != "kv_cache_type_k" {
 		t.Fatalf("mismatches = %#v, want [kv_cache_type_k]", badSum["mismatches"])
+	}
+}
+
+func TestVerifyStartupParametersLlamaB13171RealLogAndDraft(t *testing.T) {
+	cfg := map[string]any{
+		"engine": map[string]any{
+			"family": "llama-cpp",
+			"startup_args": []any{
+				"-m", "/models/Qwen4-35B-A3B-UD-IQ4_XS.gguf", "-ngl", "99", "-c", "32768",
+				"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0",
+				"-md", "/models/mtp-Qwen4-35B-A3B-Q8_0.gguf", "--spec-draft-n-max", "4", "--spec-type", "draft-mtp",
+			},
+		},
+		"conditions": map[string]any{"context_size": int64(32768)},
+	}
+	b13171Log := strings.Join([]string{
+		"0.00.929.329 I load_tensors: offloaded 42/42 layers to GPU",
+		"0.00.931.367 I llama_context: flash_attn            = enabled",
+		"0.00.947.311 I llama_kv_cache: size =  340.00 MiB ( 32768 cells,  10 layers,  4/1 seqs), K (q8_0):  170.00 MiB, V (q8_0):  170.00 MiB",
+		"0.00.964.756 W resolve_fused_ops: Flash Attention over K/V rows not supported, set to disabled",
+		"0.01.044.217 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 32768, kv_unified = 'true'",
+		"0.03.805.711 I common_speculative_init_result: loading draft model '/models/mtp-Qwen4-35B-A3B-Q8_0.gguf'",
+	}, "\n")
+
+	res := VerifyStartupParameters(cfg, nil, b13171Log)
+	sum, _ := asMap(res["summary"])
+	if got, _ := asInt64(sum["mismatch_count"]); got != 0 {
+		t.Fatalf("b13171 mismatch_count = %d, want 0 (%#v)", got, res["parameters"])
+	}
+	params, _ := asMap(res["parameters"])
+	for _, key := range []string{"context_size", "gpu_layers", "flash_attention", "kv_cache_type_k", "kv_cache_type_v", "draft_model"} {
+		entry, _ := asMap(params[key])
+		if entry["status"] != "verified" {
+			t.Fatalf("b13171 param %s = %#v, want status=verified", key, entry)
+		}
+	}
+	dm, _ := asMap(params["draft_model"])
+	if dm["observed"] != "mtp-Qwen4-35B-A3B-Q8_0.gguf" {
+		t.Fatalf("draft_model observed = %#v, want basename only", dm["observed"])
 	}
 }
 

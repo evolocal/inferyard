@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -20,15 +21,17 @@ const (
 )
 
 var (
-	reLlamaNCtx       = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq)?\s*=\s*(\d+)`)
+	reLlamaNCtx       = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq|_slot)?\s*=\s*(\d+)`)
+	reLlamaNSlots     = regexp.MustCompile(`(?i)\bn_slots\s*=\s*(\d+)`)
 	reLlamaNBatch     = regexp.MustCompile(`(?i)\bn_batch\s*=\s*(\d+)`)
 	reLlamaNUbatch    = regexp.MustCompile(`(?i)\bn_ubatch\s*=\s*(\d+)`)
 	reLlamaFlashAttn  = regexp.MustCompile(`(?i)\bflash_attn\s*=\s*([A-Za-z0-9_]+)`)
 	reLlamaTypeK      = regexp.MustCompile(`(?i)\b(?:type_k|cache_type_k|k_type)\s*=\s*([A-Za-z0-9_]+)`)
 	reLlamaTypeV      = regexp.MustCompile(`(?i)\b(?:type_v|cache_type_v|v_type)\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaKVBracketK = regexp.MustCompile(`(?i)KV self size\s*=.*?\bK\s*\(([A-Za-z0-9_]+)\)`)
-	reLlamaKVBracketV = regexp.MustCompile(`(?i)KV self size\s*=.*?\bV\s*\(([A-Za-z0-9_]+)\)`)
+	reLlamaKVBracketK = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bK\s*\(([A-Za-z0-9_]+)\)`)
+	reLlamaKVBracketV = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
 	reLlamaOffload    = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
+	reLlamaDraftModel = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
 	reMLXFormalLine   = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+effective_tuning=(\{[^\r\n]*\})`)
 	reVLLMMaxLen      = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
 	reVLLMGPUUtil     = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -109,7 +112,7 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 
 	paramsOut := make(map[string]any, len(keys))
 	verifiedCount, observedCount, mismatchCount, unverifiedCount := 0, 0, 0, 0
-	mismatches := make([]string, 0)
+	mismatches := make([]any, 0)
 
 	for _, key := range keys {
 		reqVal, hasReq := requested[key]
@@ -178,7 +181,13 @@ func extractRequestedStartupParams(family string, args []string, expectedCtx int
 			"ubatch_size":     {"-ub", "--ubatch-size"},
 			"gpu_layers":      {"-ngl", "--gpu-layers", "--n-gpu-layers"},
 			"parallel":        {"-np", "--parallel"},
+			"draft_model":     {"-md", "--model-draft", "--spec-draft-model"},
+			"draft_max":       {"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"},
+			"spec_type":       {"--spec-type"},
 		}, map[string]bool{"-fa": true, "--flash-attn": true}, out)
+		if dm, ok := out["draft_model"]; ok {
+			out["draft_model"] = filepath.Base(strings.ReplaceAll(dm, `\`, "/"))
+		}
 	case "mlx-lm":
 		extractFlagTable(args, map[string][]string{
 			"context_size":       {"--max-model-len"},
@@ -328,6 +337,9 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 		if m := lastSubmatch(reLlamaNCtx, rawLog); m != "" {
 			setLog("context_size", m)
 		}
+		if m := lastSubmatch(reLlamaNSlots, rawLog); m != "" {
+			setLog("parallel", m)
+		}
 		if m := lastSubmatch(reLlamaNBatch, rawLog); m != "" {
 			setLog("batch_size", m)
 		}
@@ -346,6 +358,9 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 			setLog("kv_cache_type_v", strings.ToLower(m))
 		} else if m := lastSubmatch(reLlamaKVBracketV, rawLog); m != "" {
 			setLog("kv_cache_type_v", strings.ToLower(m))
+		}
+		if m := lastSubmatch(reLlamaDraftModel, rawLog); m != "" {
+			setLog("draft_model", filepath.Base(strings.ReplaceAll(m, `\`, "/")))
 		}
 		if matches := reLlamaOffload.FindAllStringSubmatch(rawLog, -1); len(matches) > 0 {
 			last := matches[len(matches)-1]

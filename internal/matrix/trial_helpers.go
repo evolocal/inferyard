@@ -232,6 +232,7 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 	engPath := strings.TrimSpace(asString(params["engine_path"]))
 	receiptRaw := strings.TrimSpace(asString(params["runtime_receipt"]))
 	var exePath string
+	var runtimeRoots []string
 	if receiptRaw != "" {
 		exePath = exeFromReceipt(receiptRaw)
 	} else if info, err := os.Stat(engPath); err == nil && info.IsDir() {
@@ -241,6 +242,13 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 			exePath = exeFromReceipt(engPath)
 		} else if foundRec := preparation.FindBinaryRuntimeReceipt(engPath); foundRec != "" {
 			exePath = exeFromReceipt(foundRec)
+		} else if venvRoot := engines.VenvRootFromExecutable(engPath); venvRoot != "" {
+			parentInst := filepath.Join(filepath.Dir(venvRoot), "installation.json")
+			if pInfo, pErr := os.Stat(parentInst); pErr == nil && pInfo.Mode().IsRegular() {
+				return parentInst, nil
+			}
+			exePath = filepath.Clean(engPath)
+			runtimeRoots = []string{venvRoot}
 		} else if resolved, rErr := evidence.ResolvePathStrict(engPath); rErr == nil {
 			exePath = resolved
 		}
@@ -254,9 +262,10 @@ func resolveInstallationForCandidate(ctx context.Context, params map[string]any,
 	}
 	instFile := filepath.Join(opsDir, "auto-installation", "installation.json")
 	execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
-		Family:     family,
-		Executable: exePath,
-		OutPath:    instFile,
+		Family:       family,
+		Executable:   exePath,
+		OutPath:      instFile,
+		RuntimeRoots: runtimeRoots,
 	})
 	if err != nil {
 		return "", err
