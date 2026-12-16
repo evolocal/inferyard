@@ -31,7 +31,7 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).
 		Transition(sizeHeightTransition(c)).Children(func() {
 		if share.result.Outcome != "" {
-			renderShareReceipt(c, share.result, auth)
+			s.renderShareReceipt(c, share.result, auth)
 			return
 		}
 		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Stack)
@@ -45,7 +45,7 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 						s.startCommunityGitHubSignIn(c)
 					}
 				case share.problem == "reports.community.error_withdrawn", share.problem == "reports.community.error_account":
-					shareWorkspaceButton(c, auth.WorkspaceURL)
+					s.shareWorkspaceButton(c)
 				case share.problem == "reports.community.error_changed", share.problem == "reports.community.error_suite", share.problem == "reports.community.error_size":
 					return
 				default:
@@ -61,7 +61,7 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 				noticeBanner(c, noticeBannerOptions{
 					Key: "community-share-err-" + key.manifest, Kind: stateWarning, Size: bannerCompact,
 					Message: tr(c, share.problem), NoTransition: true,
-					Actions: func() { shareWorkspaceButton(c, auth.WorkspaceURL) },
+					Actions: func() { s.shareWorkspaceButton(c) },
 				})
 				return
 			}
@@ -214,7 +214,7 @@ func renderShareNote(c *ui.Context, share *shareState) {
 	})
 }
 
-func renderShareReceipt(c *ui.Context, res community.SubmitResult, auth community.AuthStatus) {
+func (s *viewState) renderShareReceipt(c *ui.Context, res community.SubmitResult, auth community.AuthStatus) {
 	t := tokens(c)
 	title := tr(c, pick(res.Outcome == "duplicate", "reports.community.status_duplicate", "reports.community.status_created"))
 	kind, icon := stateSuccess, remixicon.CircleCheck
@@ -241,12 +241,12 @@ func renderShareReceipt(c *ui.Context, res community.SubmitResult, auth communit
 			secondaryCaption(c, "@"+auth.GitHubLogin)
 		}
 		ui.Box(c).Grow(1)
-		shareWorkspaceButton(c, auth.WorkspaceURL)
+		s.shareWorkspaceButton(c)
 	}).FillWidth()
 }
 
-func shareWorkspaceButton(c *ui.Context, url string) {
-	if trailingIconButton(c, components.ButtonSecondary, tr(c, "reports.community.open_me"), remixicon.ArrowUpRight).Clicked() {
-		c.OpenURLThen(url, nil)
+func (s *viewState) shareWorkspaceButton(c *ui.Context) {
+	if inlineButton(c, components.ButtonSecondary, tr(c, "reports.community.open_me")).Clicked() {
+		s.openMySpace(spaceTabSubmissions, 0)
 	}
 }

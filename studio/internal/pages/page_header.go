@@ -86,6 +86,10 @@ func (s *viewState) activePageHeader(c *ui.Context) pageHeaderSpec {
 		return s.benchmarksPageHeader(c)
 	case "reports":
 		return s.reportsPageHeader(c)
+	case "leaderboard":
+		return s.leaderboardPageHeader(c)
+	case "space":
+		return s.spacePageHeader(c)
 	case "settings":
 		return pageHeaderSpec{title: tr(c, "nav.settings")}
 	default:
@@ -99,6 +103,8 @@ func (s *viewState) loadingPageTitle(c *ui.Context) string {
 		return tr(c, pick(s.detailID != "", "shell.page.run_detail", "nav.benchmarks"))
 	case "chat":
 		return tr(c, "chat.nav.label")
+	case "space":
+		return tr(c, "community.space.title")
 	case "settings":
 		return tr(c, "nav.settings")
 	default:

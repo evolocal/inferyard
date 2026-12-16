@@ -72,6 +72,12 @@ func loadRepoModelsOnce() (*catalog.RawCatalog, map[string][]catalog.RawEvidence
 	return doc, ev
 }
 
+// BundledCatalogData returns the cached catalog definition and official evidence entries.
+func BundledCatalogData() (*catalog.RawCatalog, map[string][]catalog.RawEvidence) {
+	doc, ev, _ := loadBestCatalogCached()
+	return doc, ev
+}
+
 // RefreshModelCatalogRemote fetches the remote catalog.bundle.json with ETag validation.
 func RefreshModelCatalogRemote(ctx context.Context) catalog.RefreshResult {
 	res := catalog.RefreshRemote(ctx, "", nil)

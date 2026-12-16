@@ -201,7 +201,7 @@
   "reports.community.note_placeholder": "Environment or settings, visible only to you and reviewers",
   "reports.community.submitting": "Submitting…",
   "reports.community.error_size": "This submission exceeds the community size limit.",
-  "reports.community.open_me": "My Workspace",
+  "reports.community.open_me": "My Space",
   "reports.community.status_created": "Submitted to Community",
   "reports.community.status_duplicate": "Already Submitted",
   "reports.community.pending": "Pending Review",
@@ -213,9 +213,9 @@
   "reports.community.error_suite": "The leaderboard does not support this task set version.",
   "reports.community.error_limit": "Hourly submission limit reached. Try again later.",
   "reports.community.error_withdrawn": "This submission was withdrawn and cannot be shared again.",
-  "reports.community.error_account": "Check your account status in My Workspace before sharing.",
+  "reports.community.error_account": "Check your account status in My Space before sharing.",
   "reports.community.error_auth": "Your session has changed. Sign in again.",
   "reports.community.error_rejected": "The submission was declined. Check the benchmark data.",
-  "reports.community.error_response": "The receipt was invalid. Check My Workspace before retrying.",
+  "reports.community.error_response": "The receipt was invalid. Check My Space before retrying.",
   "reports.community.error_network": "No confirmation received. Check your connection and try again."
 }

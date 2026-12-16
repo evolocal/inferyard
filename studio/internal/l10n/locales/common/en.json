@@ -190,7 +190,7 @@
   "shell.nav.leaderboard": "Leaderboard",
   "shell.account.sign_in": "Sign In",
   "shell.account.signing_in": "Signing In…",
-  "shell.account.workspace_hint": "My Workspace",
+  "shell.account.workspace_hint": "My Space",
   "shell.account.sign_out": "Sign Out",
   "shell.nav.new_task": "New Task",
   "shell.nav.new_task_hint.env_missing": "Complete environment setup before starting a benchmark.",

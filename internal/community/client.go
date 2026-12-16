@@ -25,22 +25,25 @@ const (
 
 // AggregateEntry mirrors public_community_aggregates from Supabase.
 type AggregateEntry struct {
-	ArtifactID       string   `json:"artifact_id"`
-	HardwareClass    string   `json:"hardware_class"`
-	Engine           string   `json:"engine"`
-	Backend          string   `json:"backend"`
-	Suite            string   `json:"suite"`
-	BundleVersion    string   `json:"bundle_version"`
-	ScorerVersion    string   `json:"scorer_version"`
-	ReasoningMode    string   `json:"reasoning_mode"`
-	SpeedMetric      string   `json:"speed_metric"`
-	MedianTPS        *float64 `json:"median_tps"`
-	P25TPS           *float64 `json:"p25_tps"`
-	P75TPS           *float64 `json:"p75_tps"`
-	MedianPassRate   *float64 `json:"median_pass_rate"`
-	SampleCount      int      `json:"sample_count"`
-	ContributorCount int      `json:"contributor_count"`
-	UpdatedAt        string   `json:"updated_at"`
+	ArtifactID            string   `json:"artifact_id"`
+	HardwareClass         string   `json:"hardware_class"`
+	Engine                string   `json:"engine"`
+	Backend               string   `json:"backend"`
+	Suite                 string   `json:"suite"`
+	BundleVersion         string   `json:"bundle_version"`
+	ScorerVersion         string   `json:"scorer_version"`
+	ReasoningMode         string   `json:"reasoning_mode"`
+	SpeedMetric           string   `json:"speed_metric"`
+	MedianTPS             *float64 `json:"median_tps"`
+	P25TPS                *float64 `json:"p25_tps"`
+	P75TPS                *float64 `json:"p75_tps"`
+	MedianPassRate        *float64 `json:"median_pass_rate"`
+	SampleCount           int      `json:"sample_count"`
+	ContributorCount      int      `json:"contributor_count"`
+	UpdatedAt             string   `json:"updated_at"`
+	MedianPeakMemBytes    *int64   `json:"median_peak_mem_bytes,omitempty"`
+	MedianPeakGPUMemBytes *int64   `json:"median_peak_gpu_mem_bytes,omitempty"`
+	MedianLatencyP50Ms    *float64 `json:"median_latency_p50_ms,omitempty"`
 }
 
 // SubmissionPayload matches community-submission.v1 accepted by inferyard-submit.

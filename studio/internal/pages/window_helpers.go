@@ -151,6 +151,10 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 		}
 	case "reports":
 		key = s.reportsScrollKey()
+	case "leaderboard":
+		key = s.leaderboardScrollKey()
+	case "space":
+		key = s.spaceScrollKey()
 	case "settings":
 		if s.settingsTab == settingsTabAbout {
 			key = "settings/about"
@@ -208,6 +212,9 @@ func (s *viewState) contentView(c *ui.Context) {
 	}
 	if page != "reports" && s.openedReport != nil && s.openedReport.svgStage != nil {
 		s.openedReport.releaseSVGStage()
+	}
+	if page != "leaderboard" && s.community.leaderboard.lightboxStage != nil {
+		s.releasePelicanSVGStage()
 	}
 	s.consumeFeedback(c)
 	s.dropStaleStopPrompt()
@@ -276,6 +283,10 @@ func (s *viewState) renderScrolledPageBody(c *ui.Context, page string) {
 		})
 	case "reports":
 		s.reportsView(c)
+	case "leaderboard":
+		s.leaderboardView(c)
+	case "space":
+		s.spaceView(c)
 	case "settings":
 		s.settingsView(c)
 	default:
@@ -315,6 +326,8 @@ func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
 	s.modelDownloadConfirmDialog(c)
 	s.nodesDialogs(c)
 	s.renderFeedbackDialog(c)
+	s.renderPelicanLightboxDialog(c)
+	s.renderSpaceConfirmDialogs(c)
 	s.studioNotifications(c)
 	studioToasts(c)
 }
@@ -470,6 +483,8 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 				s.reportsTab = reportsTabList
 			}
 		}
+	case "leaderboard", "space":
+		return s.publicUserBackAction(c, page)
 	}
 	return "", nil
 }

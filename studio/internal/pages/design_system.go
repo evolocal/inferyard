@@ -226,9 +226,12 @@ func (s *viewState) announceChanges(c *ui.Context) {
 	if page != s.announcedPage {
 		title := tr(c, "shell.page.run_detail")
 		if s.detailID == "" || cur != "benchmarks" {
-			if cur == "settings" {
+			switch cur {
+			case "settings":
 				title = tr(c, "nav.settings")
-			} else {
+			case "space":
+				title = tr(c, "community.space.title")
+			default:
 				for _, n := range navigation {
 					if n.id == cur {
 						title = tr(c, n.labelKey)

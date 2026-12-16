@@ -30,14 +30,20 @@ var (
 		{"engines", "nav.engines", remixicon.Cpu},
 		{"benchmarks", "nav.benchmarks", remixicon.Play},
 		{"reports", "nav.reports", remixicon.FileText},
+		{"leaderboard", "shell.nav.leaderboard", remixicon.Globe},
 	}
 	inferenceNavigation = navigation[:4]
 	benchmarkNavigation = navigation[4:]
 )
 
+func isGlobalShellPage(page string) bool {
+	p := canonicalPageID(page)
+	return p == "settings" || p == "space"
+}
+
 func workspaceForPage(page string) string {
 	switch canonicalPageID(page) {
-	case "benchmarks", "reports":
+	case "benchmarks", "reports", "leaderboard":
 		return workspaceBenchmark
 	default:
 		return workspaceInference
@@ -49,7 +55,7 @@ func navigationForWorkspace(ws string) []navItem {
 }
 
 func (s *viewState) activeWorkspace() string {
-	if page := canonicalPageID(s.selected); page != "settings" {
+	if page := canonicalPageID(s.selected); !isGlobalShellPage(page) {
 		return workspaceForPage(page)
 	}
 	return pick(s.uiWorkspace == workspaceBenchmark, workspaceBenchmark, workspaceInference)
@@ -57,7 +63,7 @@ func (s *viewState) activeWorkspace() string {
 
 func (s *viewState) rememberPageForWorkspace(page string) {
 	resolved := canonicalPageID(page)
-	if resolved == "settings" {
+	if isGlobalShellPage(resolved) {
 		return
 	}
 	s.uiWorkspace = workspaceForPage(resolved)
@@ -70,7 +76,7 @@ func (s *viewState) rememberPageForWorkspace(page string) {
 
 func (s *viewState) defaultPageForWorkspace(ws string) string {
 	if ws == workspaceBenchmark {
-		if p := canonicalPageID(s.lastBenchmarkPage); p == "benchmarks" || p == "reports" {
+		if p := canonicalPageID(s.lastBenchmarkPage); p == "benchmarks" || p == "reports" || p == "leaderboard" {
 			return p
 		}
 		return "benchmarks"
@@ -91,7 +97,7 @@ func (s *viewState) defaultPageForWorkspace(ws string) string {
 func (s *viewState) switchWorkspace(ws string) {
 	ws = pick(ws == workspaceBenchmark, workspaceBenchmark, workspaceInference)
 	target := s.defaultPageForWorkspace(ws)
-	if canonicalPageID(s.selected) != "settings" && s.activeWorkspace() == ws {
+	if !isGlobalShellPage(s.selected) && s.activeWorkspace() == ws {
 		s.resetActivePage(canonicalPageID(s.selected))
 		return
 	}
@@ -155,7 +161,7 @@ func (s *viewState) sidebarNavUpdateHint(c *ui.Context, id string) string {
 func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	t := tokens(c)
 	activeWS := s.activeWorkspace()
-	inSettings := canonicalPageID(s.selected) == "settings"
+	inSettings := isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
 	chosenWS := initialWS
 	modes := s.workspaceModeOptions(c, activeWS, inSettings)
