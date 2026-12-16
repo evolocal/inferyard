@@ -43,6 +43,8 @@ func bundleDescription(bundle inferyard.BundleProgress) string {
 		return l10n.TR("dashboard.bundle.desc_core")
 	case inferyard.DefaultBundlePelican:
 		return l10n.TR("dashboard.bundle.desc_pelican")
+	case inferyard.DefaultBundleOSOps:
+		return l10n.TR("dashboard.bundle.desc_os_ops")
 	default:
 		return ""
 	}
@@ -52,7 +54,7 @@ func (s *viewState) renderBundlePicker(c *ui.Context, keyPrefix, requiredSlotKey
 	t := tokens(c)
 	ui.Field(c, tr(c, "common.task_set"), func() {
 		gridHost := ui.Box(c).FillWidth().MinWidth(0)
-		cols := gridColumnsForWidth(c, containerWidth(c, gridHost, 0), 260, t.Density.Row, min(2, max(1, len(bundles))))
+		cols := gridColumnsForWidth(c, containerWidth(c, gridHost, 0), 260, t.Density.Row, min(3, max(1, len(bundles))))
 		gridHost.Children(func() {
 			ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.Row).Children(func() {
 				for _, bundle := range bundles {

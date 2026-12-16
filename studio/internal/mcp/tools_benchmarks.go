@@ -43,7 +43,7 @@ func benchmarkTools() []Tool {
 					"node_id":             strProp("Target node ID; omit or 'local' for this machine."),
 					"model_name":          strProp("Model name for candidate benchmark mode."),
 					"engine_name":         strProp("Engine name for candidate benchmark mode."),
-					"bundles":             strArrayProp("Benchmark bundle names (e.g. ['zh-core', 'zh-svg-pelican'])."),
+					"bundles":             strArrayProp("Benchmark bundle names (e.g. ['zh-core', 'zh-svg-pelican', 'zh-os-ops'])."),
 					"context_size":        intProp("Optional context window override (remote candidate mode)."),
 					"reasoning_mode":      enumProp("Optional reasoning/thinking mode.", "off", "on"),
 					"service_id":          strProp("Optional running service ID to reuse for benchmarking."),

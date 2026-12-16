@@ -66,6 +66,7 @@ Prebuilt binaries are also available on [GitHub Releases](https://github.com/evo
 | `zh-context-speed` | Long-context prefill and decode speed at `64K`, `128K`, and `256K` |
 | `zh-smoke` | 24-task quick check across all 6 quality categories |
 | `zh-svg-pelican` | Animated SVG drawing preview in Studio (unscored) |
+| `zh-os-ops` | 30 multi-turn tool-calling system operations tasks across simulated Windows, Linux, and macOS |
 
 See [benchmarks/README.md](benchmarks/README.md) for details and custom task sets.
 

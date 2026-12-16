@@ -1,11 +1,14 @@
 package pages
 
 import (
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -52,24 +55,49 @@ func (s *viewState) ensureSpeedWorkspace() *speedWorkspace {
 	return s.speed
 }
 
-func (s *viewState) ensureRemoteDefaultBundles() {
-	if s.selectedBundles == nil {
-		s.selectedBundles = map[string]bool{
-			inferyard.DefaultBundleCore:    true,
-			inferyard.DefaultBundlePelican: false,
+func remoteWorkspaceBundles() []inferyard.BundleProgress {
+	names, err := bundles.WorkspaceBundles()
+	if err != nil || len(names) == 0 {
+		names = []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican, inferyard.DefaultBundleOSOps}
+	}
+	out := make([]inferyard.BundleProgress, 0, len(names))
+	for _, name := range names {
+		item := inferyard.BundleProgress{Bundle: name}
+		if entry := bundles.CatalogEntry(name); entry != nil {
+			if raw, mErr := json.Marshal(entry["description"]); mErr == nil && string(raw) != "null" {
+				item.Description = raw
+			}
 		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func (s *viewState) ensureRemoteDefaultBundlesFor(available []inferyard.BundleProgress) {
+	if s.selectedBundles == nil {
+		s.selectedBundles = defaultSelectedBundles(available)
 	}
 }
 
-func (s *viewState) remoteSelectedBundleIDs() []string {
-	s.ensureRemoteDefaultBundles()
+func (s *viewState) ensureRemoteDefaultBundles() {
+	if s.selectedBundles == nil {
+		s.selectedBundles = defaultSelectedBundles(remoteWorkspaceBundles())
+	}
+}
+
+func (s *viewState) selectedBundleIDsFrom(available []inferyard.BundleProgress) []string {
+	s.ensureRemoteDefaultBundlesFor(available)
 	var out []string
-	for _, bid := range []string{inferyard.DefaultBundleCore, inferyard.DefaultBundlePelican} {
-		if s.selectedBundles[bid] {
-			out = append(out, bid)
+	for _, b := range available {
+		if s.selectedBundles[b.Bundle] {
+			out = append(out, b.Bundle)
 		}
 	}
 	return out
+}
+
+func (s *viewState) remoteSelectedBundleIDs() []string {
+	return s.selectedBundleIDsFrom(remoteWorkspaceBundles())
 }
 
 func (s *viewState) openRemoteNewBenchmark() {
@@ -279,9 +307,9 @@ func formatGiB(bytes int64) string {
 }
 
 func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.NodeSnapshot, _ core.ModelAsset, hasModel bool) {
-	selectedBundles := s.remoteSelectedBundleIDs()
-	bundles := []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundleCore}, {Bundle: inferyard.DefaultBundlePelican}}
-	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", bundles, false, len(selectedBundles))
+	available := remoteWorkspaceBundles()
+	selectedBundles := s.selectedBundleIDsFrom(available)
+	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", available, false, len(selectedBundles))
 	s.benchmarkReasoningView(c)
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
 	s.renderBenchmarkProcessInterference(c, "remote-candidate-process-interference", true)
@@ -331,6 +359,30 @@ func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSna
 	})
 }
 
+func (s *viewState) remoteReusableServiceID(bundles []string) string {
+	existing, ok := s.findRunningServiceByModelEngine(s.model, s.engine)
+	if !ok || existing.State != "running" {
+		return ""
+	}
+	eng, hasEng := s.findEngineAsset(s.engine)
+	family := cmp.Or(existing.Family, eng.Family)
+	if hasEng && family == "" && eng.Kind != "local_installation" {
+		family = "llama-cpp"
+	}
+	effectiveCtx := existing.ContextSize
+	if inferyard.IsStrataServerFamily(family) && effectiveCtx <= 0 {
+		effectiveCtx = polystrataMinReusableContextSize
+	}
+	if effectiveCtx > 0 {
+		modelAsset, hasModel := s.findModelAsset(s.model)
+		floor := pick(inferyard.IsStrataServerFamily(family), polystrataMinReusableContextSize, defaultBenchmarkContextSize)
+		if effectiveCtx < s.benchmarkDefaultContextForBundles(bundles, modelAsset, hasModel, floor) {
+			return ""
+		}
+	}
+	return existing.ServiceID
+}
+
 func (s *viewState) startRemoteCandidateBenchmark() {
 	node := s.activeNode()
 	nodeID := node.Record.NodeID
@@ -338,10 +390,7 @@ func (s *viewState) startRemoteCandidateBenchmark() {
 	if !node.Online || s.busy || nodeID == "" || s.model == "" || s.engine == "" || len(bundles) == 0 {
 		return
 	}
-	reuseID := ""
-	if existing, ok := s.findRunningServiceByModelEngine(s.model, s.engine); ok && existing.State == "running" {
-		reuseID = existing.ServiceID
-	}
+	reuseID := s.remoteReusableServiceID(bundles)
 	req := core.RemoteCandidateBenchmarkRequest{
 		ModelName: s.model, EngineName: s.engine, Bundles: bundles,
 		ReasoningMode: s.effectiveReasoningMode(), ReuseServiceID: reuseID, InitialExclusivity: s.pendingExclusivity,

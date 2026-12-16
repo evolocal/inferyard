@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"regexp"
-	"slices"
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
@@ -223,11 +222,7 @@ func scopeBundleNames(initialized map[string]any, bundleNames []string) (map[str
 		}
 		return parsed, nil
 	}
-	wsBundles, err := bundles.WorkspaceBundles()
-	if err != nil {
-		return nil, err
-	}
-	if slices.Equal(bundleNames, wsBundles) {
+	if bundles.IsStandardWorkspaceBundleSet(bundleNames) {
 		defBundles, err := bundles.DefaultBundles()
 		if err != nil {
 			return nil, err

@@ -197,7 +197,20 @@ func DefaultBundles() ([]string, error) {
 	return out, nil
 }
 
-// WorkspaceBundles returns default plus optional visual bundles staged into a new workspace.
+func isWorkspaceBundleEntry(e map[string]any) bool {
+	if def, _ := e["default"].(bool); def {
+		return true
+	}
+	tags, _ := optionalStringSlice(e, "tags", "catalog.tags")
+	if slices.Contains(tags, "smoke") || slices.Contains(tags, "performance") || slices.Contains(tags, "context-speed") {
+		return false
+	}
+	return slices.Contains(tags, "visual") || slices.Contains(tags, "agent") || slices.Contains(tags, "quality")
+}
+
+// WorkspaceBundles returns default plus optional standard benchmark bundles
+// (quality, visual, and agent — excluding smoke and dedicated performance suites)
+// staged into a new or managed workspace.
 func WorkspaceBundles() ([]string, error) {
 	_, entries, err := loadCatalogOnce()
 	if err != nil {
@@ -205,9 +218,7 @@ func WorkspaceBundles() ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		def, _ := e["default"].(bool)
-		tags, _ := optionalStringSlice(e, "tags", "catalog.tags")
-		if def || slices.Contains(tags, "visual") {
+		if isWorkspaceBundleEntry(e) {
 			name, _ := e["name"].(string)
 			out = append(out, name)
 		}
@@ -216,6 +227,28 @@ func WorkspaceBundles() ([]string, error) {
 		return DefaultBundles()
 	}
 	return out, nil
+}
+
+var historicalWorkspaceBundleSets = [][]string{
+	{"zh-core", "zh-svg-pelican"},
+}
+
+// IsStandardWorkspaceBundleSet reports whether names matches either the current
+// WorkspaceBundles() set or a previously released standard workspace bundle set.
+func IsStandardWorkspaceBundleSet(names []string) bool {
+	ws, err := WorkspaceBundles()
+	if err != nil {
+		return false
+	}
+	if slices.Equal(names, ws) {
+		return true
+	}
+	for _, prev := range historicalWorkspaceBundleSets {
+		if slices.Equal(names, prev) {
+			return true
+		}
+	}
+	return false
 }
 
 func loadBundleIDIndex() map[string]map[string]any {

@@ -74,6 +74,7 @@ const (
 const (
 	DefaultBundleCore    = "zh-core"
 	DefaultBundlePelican = "zh-svg-pelican"
+	DefaultBundleOSOps   = "zh-os-ops"
 )
 
 var DefaultBundles = []string{DefaultBundleCore}
@@ -86,6 +87,10 @@ func CanonicalBundleName(id string) string {
 	switch id {
 	case "zh-core-v3":
 		return DefaultBundleCore
+	case "zh-svg-pelican-v1":
+		return DefaultBundlePelican
+	case "zh-os-ops-v1":
+		return DefaultBundleOSOps
 	default:
 		return id
 	}

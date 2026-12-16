@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -81,5 +82,30 @@ func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	}
 	if IsContextSpeedBundle(doc, "") {
 		t.Fatalf("custom bundle must not be classified as context-speed")
+	}
+}
+
+func TestWorkspaceBundlesIncludesOSOpsAndExcludesSmokeAndContextSpeed(t *testing.T) {
+	ws, err := WorkspaceBundles()
+	if err != nil {
+		t.Fatalf("WorkspaceBundles: %v", err)
+	}
+	wantWS := []string{"zh-core", "zh-svg-pelican", "zh-os-ops"}
+	if !slices.Equal(ws, wantWS) {
+		t.Fatalf("WorkspaceBundles() = %v, want %v", ws, wantWS)
+	}
+	defs, err := DefaultBundles()
+	if err != nil {
+		t.Fatalf("DefaultBundles: %v", err)
+	}
+	wantDef := []string{"zh-core"}
+	if !slices.Equal(defs, wantDef) {
+		t.Fatalf("DefaultBundles() = %v, want %v", defs, wantDef)
+	}
+	if !IsStandardWorkspaceBundleSet([]string{"zh-core", "zh-svg-pelican"}) || !IsStandardWorkspaceBundleSet(wantWS) {
+		t.Fatal("expected current and historical standard workspace sets to match")
+	}
+	if IsStandardWorkspaceBundleSet([]string{"zh-core"}) || IsStandardWorkspaceBundleSet([]string{"zh-smoke"}) {
+		t.Fatal("explicit single-bundle sets must not match standard workspace sets")
 	}
 }
