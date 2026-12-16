@@ -15,21 +15,25 @@ const (
 	HFMirrorProbeActive             = "active"
 	HFMirrorProbeRedirectedToOrigin = "redirected_to_origin"
 	HFMirrorProbeUnreachable        = "unreachable"
+	HFMirrorCauseFileRedirected     = "file_redirected_to_origin"
 	DefaultHFMirrorProbePath        = "/api/models/unsloth/SmolLM2-135M-Instruct-GGUF/revision/main"
-	defaultHFMirrorProbeTimeout     = 5 * time.Second
+	DefaultHFMirrorFileProbePath    = "/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf"
+	defaultHFMirrorProbeTimeout     = 8 * time.Second
+	maxFileProbeSameHostHops        = 2
 )
 
 // HFMirrorProbeOptions configures ProbeHFMirror.
 type HFMirrorProbeOptions struct {
-	Endpoint    string
-	ProxyOrigin string
-	Timeout     time.Duration
-	ProbePath   string
-	Client      *HTTPClient
+	Endpoint      string
+	ProxyOrigin   string
+	Timeout       time.Duration
+	ProbePath     string
+	FileProbePath string
+	Client        *HTTPClient
 }
 
-// HFMirrorProbeResult reports whether an HF mirror endpoint serves requests directly
-// or redirects back to huggingface.co.
+// HFMirrorProbeResult reports whether an HF mirror endpoint serves metadata and
+// file downloads directly or redirects back to Hugging Face origin hosts.
 type HFMirrorProbeResult struct {
 	Endpoint       string `json:"endpoint"`
 	Status         string `json:"status"`
@@ -46,6 +50,21 @@ func endpointHostname(rawURL string) string {
 	return strings.ToLower(u.Hostname())
 }
 
+// isHFOriginHost reports whether host belongs to Hugging Face's official hub or
+// storage/CDN origin domains (huggingface.co, *.huggingface.co, hf.co, *.hf.co).
+func isHFOriginHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "huggingface.co" || strings.HasSuffix(h, ".huggingface.co") ||
+		h == "hf.co" || strings.HasSuffix(h, ".hf.co")
+}
+
+func ensureLeadingSlash(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		return "/" + p
+	}
+	return p
+}
+
 func isHTTPRedirectStatus(code int) bool {
 	switch code {
 	case http.StatusMovedPermanently,
@@ -59,8 +78,9 @@ func isHTTPRedirectStatus(code int) bool {
 	}
 }
 
-// ProbeHFMirror sends a single non-redirect-following GET request to the mirror endpoint
-// to verify whether requests are served directly or redirected to huggingface.co.
+// ProbeHFMirror verifies whether a Hugging Face mirror endpoint serves both
+// metadata API requests and model weight downloads directly, or redirects back
+// to Hugging Face origin hosts (e.g. huggingface.co or *.hf.co).
 func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbeResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -75,10 +95,16 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 		timeout = defaultHFMirrorProbeTimeout
 	}
 	probePath := strings.TrimSpace(opts.ProbePath)
+	fileProbePath := strings.TrimSpace(opts.FileProbePath)
 	if probePath == "" {
 		probePath = DefaultHFMirrorProbePath
-	} else if !strings.HasPrefix(probePath, "/") {
-		probePath = "/" + probePath
+		if fileProbePath == "" {
+			fileProbePath = DefaultHFMirrorFileProbePath
+		}
+	}
+	probePath = ensureLeadingSlash(probePath)
+	if fileProbePath != "" {
+		fileProbePath = ensureLeadingSlash(fileProbePath)
 	}
 
 	hc := opts.Client
@@ -106,7 +132,22 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint+probePath, nil)
+	rawClient := &http.Client{
+		Transport: hc.transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	apiRes := probeHFMirrorAPI(reqCtx, rawClient, endpoint, probePath)
+	if apiRes.Status != HFMirrorProbeActive || fileProbePath == "" {
+		return apiRes
+	}
+	return probeHFMirrorFile(reqCtx, rawClient, endpoint, fileProbePath, apiRes.HTTPStatus)
+}
+
+func probeHFMirrorAPI(ctx context.Context, client *http.Client, endpoint, probePath string) HFMirrorProbeResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+probePath, nil)
 	if err != nil {
 		return HFMirrorProbeResult{
 			Endpoint: endpoint,
@@ -116,13 +157,7 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 	}
 	req.Header.Set("Accept", "application/json")
 
-	rawClient := &http.Client{
-		Transport: hc.transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := rawClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return HFMirrorProbeResult{
 			Endpoint: endpoint,
@@ -136,7 +171,7 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 	}()
 
 	if isHTTPRedirectStatus(resp.StatusCode) {
-		return classifyHFMirrorRedirect(endpoint, req.URL, resp.StatusCode, resp.Header.Get("Location"))
+		return classifyHFMirrorRedirect(endpoint, req.URL, resp.StatusCode, resp.Header.Get("Location"), false)
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -162,6 +197,117 @@ func ProbeHFMirror(ctx context.Context, opts HFMirrorProbeOptions) HFMirrorProbe
 	}
 }
 
+func probeHFMirrorFile(ctx context.Context, client *http.Client, endpoint, fileProbePath string, apiStatus int) HFMirrorProbeResult {
+	endpointHost := endpointHostname(endpoint)
+	currentURL := endpoint + fileProbePath
+	for hop := 0; hop <= maxFileProbeSameHostHops; hop++ {
+		resp, reqURL, err := doHFMirrorFileProbeRequest(ctx, client, currentURL)
+		if err != nil {
+			return HFMirrorProbeResult{
+				Endpoint: endpoint,
+				Status:   HFMirrorProbeUnreachable,
+				Cause:    ClassifyNetError(err),
+			}
+		}
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+
+		if isHTTPRedirectStatus(resp.StatusCode) {
+			resolved, ok := resolveProbeRedirect(reqURL, resp.Header.Get("Location"))
+			if !ok {
+				return HFMirrorProbeResult{
+					Endpoint:   endpoint,
+					Status:     HFMirrorProbeUnreachable,
+					HTTPStatus: resp.StatusCode,
+					Cause:      "unexpected_redirect",
+				}
+			}
+			targetHost := strings.ToLower(resolved.Hostname())
+			if targetHost == endpointHost {
+				if hop == maxFileProbeSameHostHops {
+					return HFMirrorProbeResult{
+						Endpoint:   endpoint,
+						Status:     HFMirrorProbeUnreachable,
+						HTTPStatus: resp.StatusCode,
+						Cause:      "unexpected_redirect",
+					}
+				}
+				currentURL = resolved.String()
+				continue
+			}
+			if isHFOriginHost(targetHost) && !isHFOriginHost(endpointHost) {
+				return HFMirrorProbeResult{
+					Endpoint:       endpoint,
+					Status:         HFMirrorProbeRedirectedToOrigin,
+					HTTPStatus:     resp.StatusCode,
+					RedirectTarget: SanitizeURL(resolved.String()),
+					Cause:          HFMirrorCauseFileRedirected,
+				}
+			}
+			return HFMirrorProbeResult{
+				Endpoint:   endpoint,
+				Status:     HFMirrorProbeActive,
+				HTTPStatus: apiStatus,
+			}
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if looksLikeHTMLResponse(resp.Header.Get("Content-Type"), snippet) {
+				return HFMirrorProbeResult{
+					Endpoint:   endpoint,
+					Status:     HFMirrorProbeUnreachable,
+					HTTPStatus: resp.StatusCode,
+					Cause:      "unexpected_content",
+				}
+			}
+			return HFMirrorProbeResult{
+				Endpoint:   endpoint,
+				Status:     HFMirrorProbeActive,
+				HTTPStatus: apiStatus,
+			}
+		}
+		return HFMirrorProbeResult{
+			Endpoint:   endpoint,
+			Status:     HFMirrorProbeUnreachable,
+			HTTPStatus: resp.StatusCode,
+			Cause:      ClassifyHTTPStatus(resp.StatusCode),
+		}
+	}
+	return HFMirrorProbeResult{
+		Endpoint: endpoint,
+		Status:   HFMirrorProbeUnreachable,
+		Cause:    "unexpected_redirect",
+	}
+}
+
+func doHFMirrorFileProbeRequest(ctx context.Context, client *http.Client, targetURL string) (*http.Response, *url.URL, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, targetURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp.StatusCode != http.StatusMethodNotAllowed && resp.StatusCode != http.StatusNotImplemented {
+		return resp, req.URL, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+
+	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	getReq.Header.Set("Range", "bytes=0-0")
+	getReq.Header.Set("Accept-Encoding", "identity")
+	getResp, err := client.Do(getReq)
+	if err != nil {
+		return nil, nil, err
+	}
+	return getResp, getReq.URL, nil
+}
+
 func looksLikeHTMLResponse(contentType string, body []byte) bool {
 	if strings.Contains(strings.ToLower(contentType), "text/html") {
 		return true
@@ -170,20 +316,37 @@ func looksLikeHTMLResponse(contentType string, body []byte) bool {
 	return strings.HasPrefix(trimmed, "<")
 }
 
-func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, location string) HFMirrorProbeResult {
+func resolveProbeRedirect(reqURL *url.URL, location string) (*url.URL, bool) {
 	loc := strings.TrimSpace(location)
-	if loc != "" && reqURL != nil {
-		if parsedLoc, err := url.Parse(loc); err == nil {
-			resolved := reqURL.ResolveReference(parsedLoc)
-			targetHost := strings.ToLower(resolved.Hostname())
-			endpointHost := endpointHostname(endpoint)
-			if targetHost == "huggingface.co" && targetHost != endpointHost {
-				return HFMirrorProbeResult{
-					Endpoint:       endpoint,
-					Status:         HFMirrorProbeRedirectedToOrigin,
-					HTTPStatus:     statusCode,
-					RedirectTarget: SanitizeURL(resolved.String()),
-				}
+	if loc == "" || reqURL == nil {
+		return nil, false
+	}
+	parsedLoc, err := url.Parse(loc)
+	if err != nil {
+		return nil, false
+	}
+	resolved := reqURL.ResolveReference(parsedLoc)
+	if resolved == nil || strings.TrimSpace(resolved.Hostname()) == "" {
+		return nil, false
+	}
+	return resolved, true
+}
+
+func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, location string, fileStage bool) HFMirrorProbeResult {
+	if resolved, ok := resolveProbeRedirect(reqURL, location); ok {
+		targetHost := strings.ToLower(resolved.Hostname())
+		endpointHost := endpointHostname(endpoint)
+		if isHFOriginHost(targetHost) && !isHFOriginHost(endpointHost) {
+			cause := ""
+			if fileStage {
+				cause = HFMirrorCauseFileRedirected
+			}
+			return HFMirrorProbeResult{
+				Endpoint:       endpoint,
+				Status:         HFMirrorProbeRedirectedToOrigin,
+				HTTPStatus:     statusCode,
+				RedirectTarget: SanitizeURL(resolved.String()),
+				Cause:          cause,
 			}
 		}
 	}
@@ -197,7 +360,7 @@ func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, 
 
 func withMirrorBypassTracker(ctx context.Context, hfEndpoint string) (context.Context, *atomic.Bool) {
 	mirrorHost := endpointHostname(effectiveHFEndpoint(hfEndpoint))
-	if mirrorHost == "" || mirrorHost == "huggingface.co" {
+	if mirrorHost == "" || isHFOriginHost(mirrorHost) {
 		return ctx, nil
 	}
 	var bypassed atomic.Bool
@@ -205,7 +368,7 @@ func withMirrorBypassTracker(ctx context.Context, hfEndpoint string) (context.Co
 		if req == nil || req.URL == nil || len(via) == 0 {
 			return
 		}
-		if !strings.EqualFold(req.URL.Hostname(), "huggingface.co") {
+		if !isHFOriginHost(req.URL.Hostname()) {
 			return
 		}
 		for _, prev := range via {

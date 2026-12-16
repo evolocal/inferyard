@@ -439,3 +439,41 @@ func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.
 		t.Fatalf("expected old hf-mirror.com probe cleared after switch off with env override, got %+v", snap)
 	}
 }
+
+func TestSettingsHFMirrorFileRedirectWarningShowsOriginHost(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
+
+	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		return provisioning.HFMirrorProbeResult{
+			Endpoint:       opts.Endpoint,
+			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
+			HTTPStatus:     302,
+			RedirectTarget: "https://cas-bridge.xethub.hf.co/xet-bridge-us/demo/blob",
+			Cause:          provisioning.HFMirrorCauseFileRedirected,
+		}
+	})
+	defer restore()
+
+	tt := renderThemed(s.generalSettingsView, 980, 1100)
+	settleFrames(tt)
+
+	click(t, tt, l10n.TR("settings.hf_mirror.switch_label"))
+	drain(t, 2)
+	settleFrames(tt)
+
+	if !hasTextContaining(tt, "cas-bridge.xethub.hf.co") {
+		t.Fatalf("expected file-redirect warning mentioning cas-bridge.xethub.hf.co, texts=%v", tt.Texts())
+	}
+	if !hasTextContaining(tt, "ModelScope") {
+		t.Fatalf("expected file-redirect warning suggesting ModelScope, texts=%v", tt.Texts())
+	}
+	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
+
+	click(t, tt, l10n.TR("settings.hf_mirror.action.disable"))
+	drain(t, 1)
+	settleFrames(tt)
+	if svc.UseHFMirror() || s.useHFMirror {
+		t.Fatalf("expected use_hf_mirror disabled after inline action, svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
+	}
+}

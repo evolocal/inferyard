@@ -199,3 +199,40 @@ func TestStartNodeDownloadPassesHFEndpointForModel(t *testing.T) {
 		t.Fatalf("expected hf_endpoint omitted for remote engine download, got %+v", p3)
 	}
 }
+
+func TestPolystrataProvisionEnvHFMirrorAndDisableXet(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	t.Setenv("HF_HUB_DISABLE_XET", "")
+	s := newNoCLIW3aService(t, t.TempDir())
+
+	// 1. Default without mirror or uvDir returns nil.
+	if env := s.polystrataProvisionEnv(""); env != nil {
+		t.Fatalf("expected nil env without mirror/uvDir, got %+v", env)
+	}
+
+	// 2. Enabling use_hf_mirror overrides HF_ENDPOINT env and disables Xet by default.
+	t.Setenv("HF_ENDPOINT", "https://custom-mirror.example")
+	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("true")})
+	mustAPI(t, apiErr)
+	env := s.polystrataProvisionEnv("")
+	if env["HF_ENDPOINT"] != HFMirrorEndpoint || env["HF_HUB_DISABLE_XET"] != "1" {
+		t.Fatalf("expected mirror HF_ENDPOINT=%q and HF_HUB_DISABLE_XET=1, got endpoint=%q xet=%q",
+			HFMirrorEndpoint, env["HF_ENDPOINT"], env["HF_HUB_DISABLE_XET"])
+	}
+
+	// 3. Explicit user HF_HUB_DISABLE_XET is preserved.
+	t.Setenv("HF_HUB_DISABLE_XET", "0")
+	env = s.polystrataProvisionEnv("")
+	if env["HF_HUB_DISABLE_XET"] != "0" {
+		t.Fatalf("expected explicit HF_HUB_DISABLE_XET=0 preserved, got %q", env["HF_HUB_DISABLE_XET"])
+	}
+
+	// 4. Mirror setting disabled but HF_ENDPOINT env points to a custom mirror still disables Xet.
+	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	mustAPI(t, apiErr)
+	t.Setenv("HF_HUB_DISABLE_XET", "")
+	env = s.polystrataProvisionEnv("")
+	if env == nil || env["HF_HUB_DISABLE_XET"] != "1" {
+		t.Fatalf("expected HF_HUB_DISABLE_XET=1 for HF_ENDPOINT env mirror, got %+v", env)
+	}
+}

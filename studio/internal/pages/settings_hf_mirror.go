@@ -228,6 +228,13 @@ func hfMirrorDisplayHost(endpoint string) string {
 	return provisioning.HFMirrorHost
 }
 
+func hfMirrorRedirectTargetHost(target string) string {
+	if u, err := url.Parse(strings.TrimSpace(target)); err == nil && u.Host != "" {
+		return strings.ToLower(u.Host)
+	}
+	return "huggingface.co"
+}
+
 func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
 	t := tokens(c)
 	enabled := s.useHFMirror
@@ -288,10 +295,15 @@ func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnap
 		})
 	case provisioning.HFMirrorProbeRedirectedToOrigin:
 		sc := stateScale(c, stateWarning)
+		target := hfMirrorRedirectTargetHost(snap.result.RedirectTarget)
+		msgKey := "settings.hf_mirror.status.redirected"
+		if snap.result.Cause == provisioning.HFMirrorCauseFileRedirected {
+			msgKey = "settings.hf_mirror.status.file_redirected"
+		}
 		hWrap(c, t.Space.Rel.Tight, func() {
 			ui.Row(c).Grow(1).MinWidth(180).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
-				ui.Text(c, trf(c, "settings.hf_mirror.status.redirected", "host", host)).
+				ui.Text(c, trf(c, msgKey, "host", host, "target", target)).
 					FontSize(t.Type.Caption).TextColor(sc.Fg).Grow(1).MinWidth(0).Pretty()
 			})
 			if s.useHFMirror {
