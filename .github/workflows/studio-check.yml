@@ -78,26 +78,8 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          run_parallel() {
-            local pids=() logs=() rc=0
-            for cmd in "$@"; do
-              local log
-              log=$(mktemp)
-              logs+=("$log")
-              bash -euo pipefail -c "$cmd" >"$log" 2>&1 &
-              pids+=($!)
-            done
-            for i in "${!pids[@]}"; do
-              if ! wait "${pids[$i]}"; then rc=1; fi
-              cat "${logs[$i]}"
-              rm -f "${logs[$i]}"
-            done
-            return "$rc"
-          }
-
-          run_parallel \
-            "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all" \
-            "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --all"
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
+          mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --all
 
           base_sha=""
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
@@ -107,9 +89,8 @@ jobs:
           fi
           if [ -n "$base_sha" ]; then
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
-            run_parallel \
-              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --base '$base_sha'" \
-              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --base '$base_sha'"
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --base "$base_sha"
+            mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --base "$base_sha"
           fi
       - name: Go core vet, schema export, and unit tests
         run: |
