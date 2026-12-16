@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	seenEntries := map[string]bool{}
 	seenConflicts := map[string]bool{}
 	addConflict := func(entry CLIConflictEntry) {
-		key := canonicalPathKey(entry.Path, env.goos)
+		key := linkLocationKey(entry.Path, env.goos)
 		if key == "" || seenConflicts[key] {
 			return
 		}
@@ -67,7 +68,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	for _, rawDir := range splitPathList(pathEnv, env.goos) {
 		dir := expandPathDir(rawDir, env.goos, homeDir)
 		cand := filepath.Clean(filepath.Join(dir, "inferyard"))
-		entryKey := canonicalPathKey(cand, env.goos)
+		entryKey := linkLocationKey(cand, env.goos)
 		if entryKey == "" || seenEntries[entryKey] {
 			continue
 		}
@@ -81,10 +82,10 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 			status.ActivePath = cand
 			activeResolved = resolved
 		}
-		if sameCanonicalPath(resolved, bundledPath, env.goos) {
+		if sameCLITarget(cand, bundledPath, env.goos) {
 			continue
 		}
-		isCanonical := linkPath != "" && sameCanonicalPath(cand, linkPath, env.goos)
+		isCanonical := linkPath != "" && sameLinkLocation(cand, linkPath, env.goos)
 		if isCanonical && kind == unixLinkStale {
 			continue
 		}
@@ -99,7 +100,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 			Path:         cand,
 			ResolvedPath: resolved,
 			Kind:         conflictKind,
-			CanTakeover:  isCanonical,
+			CanTakeover:  isCanonical && kind == unixLinkStandalone,
 		})
 	}
 
@@ -112,20 +113,20 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 				Kind:         "standalone",
 				CanTakeover:  true,
 			})
-		case unixLinkCustom:
+		case unixLinkCustom, unixLinkDir:
 			addConflict(CLIConflictEntry{
 				Path:         linkPath,
 				ResolvedPath: linkResolved,
 				Kind:         "custom",
-				CanTakeover:  true,
+				CanTakeover:  false,
 			})
 		}
 	}
 
 	shadowed := status.ActivePath != "" &&
-		!sameCanonicalPath(activeResolved, bundledPath, env.goos) &&
-		!(kind == unixLinkStale && linkPath != "" && sameCanonicalPath(status.ActivePath, linkPath, env.goos))
-	hasCanonicalConflict := kind == unixLinkStandalone || kind == unixLinkCustom
+		!sameCLITarget(activeResolved, bundledPath, env.goos) &&
+		!(kind == unixLinkStale && linkPath != "" && sameLinkLocation(status.ActivePath, linkPath, env.goos))
+	hasCanonicalConflict := kind == unixLinkStandalone || kind == unixLinkCustom || kind == unixLinkDir
 
 	switch {
 	case shadowed || hasCanonicalConflict:
@@ -138,7 +139,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		} else {
 			status.State = CLILinkLinkedNotInPATH
 		}
-	case status.ActivePath != "" && sameCanonicalPath(activeResolved, bundledPath, env.goos):
+	case status.ActivePath != "" && sameCLITarget(activeResolved, bundledPath, env.goos):
 		status.InPATH = true
 		status.State = CLILinkLinked
 	default:
@@ -148,10 +149,39 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	if !status.InPATH {
 		status.PathExportHint = unixDefaultPathExportHint
 	}
-	if status.ActivePath != "" && !sameCanonicalPath(activeResolved, bundledPath, env.goos) && env.probeVersion != nil {
+	if status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, env.goos) && env.probeVersion != nil {
 		status.ActiveVersion = env.probeVersion(context.Background(), status.ActivePath)
 	}
 	return status
+}
+
+func resolveLinkTarget(rawTarget, linkDir string) string {
+	trimmed := strings.TrimSpace(rawTarget)
+	if trimmed == "" {
+		return ""
+	}
+	if !filepath.IsAbs(trimmed) && strings.TrimSpace(linkDir) != "" {
+		return filepath.Clean(filepath.Join(linkDir, trimmed))
+	}
+	return filepath.Clean(trimmed)
+}
+
+func looksLikeStudioCLITarget(rawTarget, linkDir string) bool {
+	targetPath := resolveLinkTarget(rawTarget, linkDir)
+	if targetPath == "" || !strings.EqualFold(filepath.Base(targetPath), "inferyard") {
+		return false
+	}
+	lower := strings.ToLower(filepath.ToSlash(targetPath))
+	if strings.HasSuffix(lower, "/inferyard studio.app/contents/macos/inferyard") ||
+		lower == "inferyard studio.app/contents/macos/inferyard" ||
+		strings.HasSuffix(lower, "/inferyard studio.app/contents/resources/bin/inferyard") ||
+		lower == "inferyard studio.app/contents/resources/bin/inferyard" {
+		return true
+	}
+	if strings.Contains(lower, "/inferyard-studio-v") || strings.HasPrefix(lower, "inferyard-studio-v") {
+		return true
+	}
+	return regularFileExists(filepath.Join(filepath.Dir(targetPath), "inferyard-studio"))
 }
 
 func classifyUnixCanonicalLink(linkPath, bundledPath, goos string) (unixLinkKind, string) {
@@ -160,33 +190,42 @@ func classifyUnixCanonicalLink(linkPath, bundledPath, goos string) (unixLinkKind
 	}
 	linfo, err := os.Lstat(linkPath)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return unixLinkAbsent, ""
 		}
-		return unixLinkAbsent, ""
+		return unixLinkCustom, ""
 	}
-	if linfo.Mode()&os.ModeSymlink != 0 {
-		st, statErr := os.Stat(linkPath)
-		if statErr != nil {
-			// Dangling symlink at canonical location -> stale link, safe to auto-repair.
-			return unixLinkStale, ""
-		}
-		if st.IsDir() {
+	if linfo.Mode()&os.ModeSymlink == 0 {
+		if linfo.IsDir() {
 			return unixLinkDir, evalSymlinksBestEffort(linkPath)
 		}
-		resolved := evalSymlinksBestEffort(linkPath)
-		if st.Mode()&0o111 != 0 && sameCanonicalPath(resolved, bundledPath, goos) {
-			return unixLinkBundled, resolved
+		if sameCLITarget(linkPath, bundledPath, goos) {
+			return unixLinkBundled, evalSymlinksBestEffort(linkPath)
 		}
-		if isStudioBundledTarget(resolved, goos) {
-			return unixLinkStale, resolved
-		}
-		return unixLinkCustom, resolved
+		return unixLinkStandalone, evalSymlinksBestEffort(linkPath)
 	}
-	if linfo.IsDir() {
+
+	rawTarget, readErr := os.Readlink(linkPath)
+	resolvedTarget := resolveLinkTarget(rawTarget, filepath.Dir(linkPath))
+	st, statErr := os.Stat(linkPath)
+	if statErr != nil {
+		if errors.Is(statErr, os.ErrNotExist) && readErr == nil &&
+			looksLikeStudioCLITarget(rawTarget, filepath.Dir(linkPath)) {
+			return unixLinkStale, resolvedTarget
+		}
+		return unixLinkCustom, resolvedTarget
+	}
+	if st.IsDir() {
 		return unixLinkDir, evalSymlinksBestEffort(linkPath)
 	}
-	return unixLinkStandalone, evalSymlinksBestEffort(linkPath)
+	resolved := evalSymlinksBestEffort(linkPath)
+	if st.Mode()&0o111 != 0 && sameCLITarget(linkPath, bundledPath, goos) {
+		return unixLinkBundled, resolved
+	}
+	if isStudioBundledTarget(resolved, goos) || (readErr == nil && looksLikeStudioCLITarget(rawTarget, filepath.Dir(linkPath))) {
+		return unixLinkStale, resolved
+	}
+	return unixLinkCustom, resolved
 }
 
 func inspectUnixRunnableBinary(path string) (string, bool) {
@@ -207,34 +246,96 @@ func inspectUnixRunnableBinary(path string) (string, bool) {
 	return evalSymlinksBestEffort(path), true
 }
 
-func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
+func unixCanonicalLinkPath(env resolvedCLILinkEnv) (string, string, *ApiError) {
 	bundledPath := findBundledCLI(env)
 	if bundledPath == "" {
-		return CLILinkStatus{State: CLILinkNotBundled}, apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
+		return "", "", apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
 	}
 	homeDir, err := env.homeDir()
 	if err != nil || strings.TrimSpace(homeDir) == "" {
-		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", "cannot determine user home directory")
+		return bundledPath, "", apiErrorWithDetail("internal_error", "cannot determine user home directory")
 	}
-	linkPath := filepath.Join(strings.TrimSpace(homeDir), ".local", "bin", "inferyard")
-	if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
-		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
+	return bundledPath, filepath.Join(strings.TrimSpace(homeDir), ".local", "bin", "inferyard"), nil
+}
+
+func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
+	bundledPath, linkPath, apiErr := unixCanonicalLinkPath(env)
+	if apiErr != nil {
+		if bundledPath == "" {
+			return CLILinkStatus{State: CLILinkNotBundled}, apiErr
+		}
+		return inspectPlatformCLILink(env), apiErr
 	}
-	return inspectPlatformCLILink(env), nil
+	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
+	switch kind {
+	case unixLinkBundled:
+		return inspectPlatformCLILink(env), nil
+	case unixLinkAbsent, unixLinkStale:
+		if sameCLITarget(linkPath, bundledPath, env.goos) {
+			return inspectPlatformCLILink(env), nil
+		}
+		if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
+			return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
+		}
+		return inspectPlatformCLILink(env), nil
+	default:
+		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
+	}
+}
+
+func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
+	bundledPath, linkPath, apiErr := unixCanonicalLinkPath(env)
+	if apiErr != nil {
+		if bundledPath == "" {
+			return CLILinkStatus{State: CLILinkNotBundled}, apiErr
+		}
+		return inspectPlatformCLILink(env), apiErr
+	}
+	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
+	switch kind {
+	case unixLinkBundled:
+		return inspectPlatformCLILink(env), nil
+	case unixLinkStandalone:
+		if sameCLITarget(linkPath, bundledPath, env.goos) {
+			return inspectPlatformCLILink(env), nil
+		}
+		if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
+			return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
+		}
+		return inspectPlatformCLILink(env), nil
+	default:
+		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
+	}
 }
 
 func repairPlatformCLILinkIfNeeded(env resolvedCLILinkEnv) (bool, CLILinkStatus) {
-	status := inspectPlatformCLILink(env)
-	if status.State != CLILinkStaleLink || status.BundledPath == "" || status.LinkPath == "" {
-		return false, status
+	bundledPath := findBundledCLI(env)
+	if bundledPath == "" {
+		return false, CLILinkStatus{State: CLILinkNotBundled}
 	}
-	if err := atomicReplaceSymlink(status.BundledPath, status.LinkPath); err != nil {
-		return false, status
+	homeDir, err := env.homeDir()
+	if err != nil || strings.TrimSpace(homeDir) == "" {
+		return false, CLILinkStatus{}
 	}
-	return true, inspectPlatformCLILink(env)
+	linkPath := filepath.Join(strings.TrimSpace(homeDir), ".local", "bin", "inferyard")
+	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
+	if kind != unixLinkStale || sameCLITarget(linkPath, bundledPath, env.goos) {
+		return false, CLILinkStatus{}
+	}
+	if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
+		return false, CLILinkStatus{}
+	}
+	noProbeEnv := env
+	noProbeEnv.probeVersion = nil
+	return true, inspectPlatformCLILink(noProbeEnv)
 }
 
 func atomicReplaceSymlink(target, linkPath string) error {
+	if stT, errT := os.Stat(target); errT == nil {
+		if stL, errL := os.Stat(linkPath); errL == nil && os.SameFile(stT, stL) {
+			return nil
+		}
+	}
 	linkDir := filepath.Dir(linkPath)
 	if err := os.MkdirAll(linkDir, 0o755); err != nil {
 		return fmt.Errorf("create link directory %s: %w", linkDir, err)

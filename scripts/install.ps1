@@ -160,22 +160,15 @@ if (-not $ForceStandalone) {
     }
     $StudioBinDir = (Split-Path -Parent $DetectedStudioCli).TrimEnd('\')
 
-    # Clean up stale standalone inferyard.exe when it is not the Studio binary itself.
-    $StaleTargets = @()
-    $StaleTargets += Join-Path $InstallDir 'inferyard.exe'
-    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
-      $DefaultStandalone = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA 'inferyard') 'bin') 'inferyard.exe'
-      if ($StaleTargets -notcontains $DefaultStandalone) {
-        $StaleTargets += $DefaultStandalone
-      }
-    }
-    foreach ($StaleBin in $StaleTargets) {
-      if (Test-Path -LiteralPath $StaleBin -PathType Leaf) {
-        $ResolvedStale = (Get-Item -LiteralPath $StaleBin).FullName
-        if (-not [string]::Equals($ResolvedStale, $DetectedStudioCli, [System.StringComparison]::OrdinalIgnoreCase)) {
-          Remove-Item -LiteralPath $ResolvedStale -Force
-          Write-Output "Removed stale standalone CLI at $ResolvedStale"
-        }
+    # Clean up stale standalone inferyard.exe only inside the target $InstallDir
+    # (which defaults to %LOCALAPPDATA%\inferyard\bin when -InstallDir is omitted),
+    # and never delete the Studio CLI binary itself.
+    $TargetBin = Join-Path $InstallDir 'inferyard.exe'
+    if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
+      $ResolvedStale = (Get-Item -LiteralPath $TargetBin).FullName
+      if (-not [string]::Equals($ResolvedStale, $DetectedStudioCli, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Remove-Item -LiteralPath $ResolvedStale -Force
+        Write-Output "Removed stale standalone CLI at $ResolvedStale"
       }
     }
 

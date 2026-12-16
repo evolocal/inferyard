@@ -122,7 +122,7 @@ resolve_link_target() {
   _p="$1"
   _hops=0
   while [ -L "$_p" ] && [ "$_hops" -lt 16 ]; do
-    _dir=$(dirname "$_p")
+    _dir=$(cd "$(dirname "$_p")" 2>/dev/null && pwd -P) || return 1
     _target=$(readlink "$_p") || return 1
     case "$_target" in
       /*) _p="$_target" ;;
@@ -130,9 +130,13 @@ resolve_link_target() {
     esac
     _hops=$((_hops + 1))
   done
-  [ -f "$_p" ] || return 1
+  [ ! -L "$_p" ] && [ -f "$_p" ] || return 1
   _dir=$(cd "$(dirname "$_p")" 2>/dev/null && pwd -P) || return 1
-  printf '%s/%s\n' "$_dir" "$(basename "$_p")"
+  if [ "$_dir" = "/" ]; then
+    printf '/%s\n' "$(basename "$_p")"
+  else
+    printf '%s/%s\n' "$_dir" "$(basename "$_p")"
+  fi
 }
 
 is_studio_cli_path() {
@@ -144,7 +148,7 @@ is_studio_cli_path() {
       ;;
   esac
   _dir=$(dirname "$_cand")
-  [ -f "${_dir}/inferyard-studio" ]
+  [ -f "${_dir}/inferyard-studio" ] && [ -x "${_dir}/inferyard-studio" ]
 }
 
 detect_studio_cli() {
@@ -155,8 +159,11 @@ detect_studio_cli() {
   DETECTED_STUDIO_CLI=""
   if [ -n "$_override" ]; then
     if [ -f "$_override" ] && [ -x "$_override" ]; then
-      DETECTED_STUDIO_CLI="$_override"
-      return 0
+      _resolved=$(resolve_link_target "$_override" 2>/dev/null || true)
+      if [ -n "$_resolved" ] && [ -f "$_resolved" ] && [ -x "$_resolved" ]; then
+        DETECTED_STUDIO_CLI="$_resolved"
+        return 0
+      fi
     fi
     if [ "$_override_from_flag" = "1" ]; then
       die "Specified Studio CLI is missing or not executable: $_override"
@@ -169,7 +176,7 @@ detect_studio_cli() {
       "/Applications/InferYard Studio.app/Contents/Resources/bin/inferyard"
     do
       if [ -f "$_cand" ] && [ -x "$_cand" ]; then
-        DETECTED_STUDIO_CLI="$_cand"
+        DETECTED_STUDIO_CLI=$(resolve_link_target "$_cand" 2>/dev/null || printf '%s\n' "$_cand")
         return 0
       fi
     done
@@ -179,15 +186,15 @@ detect_studio_cli() {
         "${HOME}/Applications/InferYard Studio.app/Contents/Resources/bin/inferyard"
       do
         if [ -f "$_cand" ] && [ -x "$_cand" ]; then
-          DETECTED_STUDIO_CLI="$_cand"
+          DETECTED_STUDIO_CLI=$(resolve_link_target "$_cand" 2>/dev/null || printf '%s\n' "$_cand")
           return 0
         fi
       done
     fi
   fi
 
-  # Detect existing live symlink pointing into a Studio installation; ignore dangling symlinks.
-  if [ -L "$_target_bin" ] && [ -f "$_target_bin" ]; then
+  # Detect existing live symlink into Studio or co-located regular file beside inferyard-studio.
+  if [ -f "$_target_bin" ]; then
     _resolved=$(resolve_link_target "$_target_bin" 2>/dev/null || true)
     if [ -n "$_resolved" ] && is_studio_cli_path "$_resolved"; then
       DETECTED_STUDIO_CLI="$_resolved"
@@ -397,6 +404,19 @@ main() {
       mkdir -p "$INSTALL_DIR"
       if [ -d "$TARGET_BIN" ]; then
         die "Install destination is an existing directory: $TARGET_BIN"
+      fi
+      TARGET_DIR_PHYS=$(cd "$TARGET_DIR" 2>/dev/null && pwd -P) || TARGET_DIR_PHYS="$TARGET_DIR"
+      if [ "$TARGET_DIR_PHYS" = "/" ]; then
+        TARGET_BIN_PHYS="/inferyard"
+      else
+        TARGET_BIN_PHYS="${TARGET_DIR_PHYS}/inferyard"
+      fi
+      if [ "$DETECTED_STUDIO_CLI" = "$TARGET_BIN_PHYS" ] || {
+        [ ! -L "$TARGET_BIN" ] && [ -f "$TARGET_BIN" ] && [ "$DETECTED_STUDIO_CLI" -ef "$TARGET_BIN" ] 2>/dev/null
+      }; then
+        printf 'inferyard is already installed at %s (bundled with InferYard Studio)\n' "$TARGET_BIN"
+        print_path_hint "$TARGET_DIR"
+        exit 0
       fi
       TMP_LINK_DIR=$(mktemp -d "${TARGET_DIR}/.inferyard.link.XXXXXX")
       ln -s "$DETECTED_STUDIO_CLI" "${TMP_LINK_DIR}/inferyard"

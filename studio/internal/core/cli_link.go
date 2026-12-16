@@ -142,7 +142,7 @@ func (s *Service) CLILinkStatus() CLILinkStatus {
 }
 
 // InstallCLILink links Studio's bundled CLI into the canonical PATH location
-// (or safely takes over a canonical standalone installation).
+// when no conflicting file occupies the canonical target.
 func (s *Service) InstallCLILink() (CLILinkStatus, *ApiError) {
 	status, apiErr := installPlatformCLILink(currentCLILinkEnv())
 	if apiErr == nil && s != nil && s.Bus != nil {
@@ -151,8 +151,18 @@ func (s *Service) InstallCLILink() (CLILinkStatus, *ApiError) {
 	return status, apiErr
 }
 
+// TakeoverStandaloneCLI replaces a confirmed canonical standalone inferyard binary
+// with Studio's bundled CLI link.
+func (s *Service) TakeoverStandaloneCLI() (CLILinkStatus, *ApiError) {
+	status, apiErr := takeoverPlatformCLILink(currentCLILinkEnv())
+	if apiErr == nil && s != nil && s.Bus != nil {
+		_ = s.Bus.Publish("cli_link.updated", status)
+	}
+	return status, apiErr
+}
+
 // RepairCLILinkIfNeeded safely repairs a moved or dangling canonical symlink
-// that already pointed to a Studio bundle. It never overwrites standalone binaries.
+// that already pointed to a Studio bundle without executing external PATH binaries.
 func (s *Service) RepairCLILinkIfNeeded() bool {
 	repaired, status := repairPlatformCLILinkIfNeeded(currentCLILinkEnv())
 	if repaired && s != nil && s.Bus != nil {
@@ -223,7 +233,8 @@ func isStudioBundledTarget(resolvedPath, goos string) bool {
 		if base != "inferyard" {
 			return false
 		}
-		if strings.Contains(lower, ".app/contents/macos/") || strings.Contains(lower, ".app/contents/resources/bin/") {
+		if strings.HasSuffix(lower, "/inferyard studio.app/contents/macos/inferyard") ||
+			strings.HasSuffix(lower, "/inferyard studio.app/contents/resources/bin/inferyard") {
 			return true
 		}
 		return regularFileExists(filepath.Join(dir, "inferyard-studio"))
@@ -304,6 +315,39 @@ func canonicalPathKey(p, goos string) string {
 
 func sameCanonicalPath(a, b, goos string) bool {
 	ka, kb := canonicalPathKey(a, goos), canonicalPathKey(b, goos)
+	return ka != "" && ka == kb
+}
+
+func sameCLITarget(a, b, goos string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	if stA, errA := os.Stat(a); errA == nil {
+		if stB, errB := os.Stat(b); errB == nil && os.SameFile(stA, stB) {
+			return true
+		}
+	}
+	return sameCanonicalPath(a, b, goos)
+}
+
+func linkLocationKey(p, goos string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	dirKey := canonicalPathKey(filepath.Dir(trimmed), goos)
+	if dirKey == "" {
+		return ""
+	}
+	base := filepath.Base(trimmed)
+	if goos == "windows" || goos == "darwin" {
+		base = strings.ToLower(base)
+	}
+	return dirKey + "/" + base
+}
+
+func sameLinkLocation(a, b, goos string) bool {
+	ka, kb := linkLocationKey(a, goos), linkLocationKey(b, goos)
 	return ka != "" && ka == kb
 }
 

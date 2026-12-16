@@ -53,6 +53,14 @@ func (s *viewState) refreshCLILinkAsync() {
 }
 
 func (s *viewState) installCLILink(c *ui.Context) {
+	s.runCLILinkAction(c, (*core.Service).InstallCLILink)
+}
+
+func (s *viewState) takeoverCLILink(c *ui.Context) {
+	s.runCLILinkAction(c, (*core.Service).TakeoverStandaloneCLI)
+}
+
+func (s *viewState) runCLILinkAction(c *ui.Context, action func(*core.Service) (core.CLILinkStatus, *core.ApiError)) {
 	if s.service == nil || s.cliLink.busy {
 		return
 	}
@@ -60,32 +68,44 @@ func (s *viewState) installCLILink(c *ui.Context) {
 	s.cliLink.busy = true
 	svc := s.service
 	go func() {
-		st, apiErr := svc.InstallCLILink()
+		st, apiErr := action(svc)
 		s.updateViewIfActive(func() {
 			s.cliLink.busy = false
 			s.cliLink.status = st
 			s.cliLink.loaded = true
-			if apiErr != nil {
-				detail := cmp.Or(stringDetail(apiErr.Details, "detail"), apiErr.Error())
-				s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", detail))
-				return
-			}
-			if st.State == core.CLILinkLinkedNotInPATH {
-				s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_not_in_path", "dir", cliLinkDisplayDir(st.LinkPath)))
-				return
-			}
-			s.enqueueStatusToast(l10n.T(loc, "settings.cli.toast.linked"))
+			s.notifyCLILinkActionResult(loc, st, apiErr)
 		})
 	}()
 }
 
-func cliLinkCanTakeover(st core.CLILinkStatus) bool {
-	for _, entry := range st.Conflicts {
-		if entry.CanTakeover {
-			return true
-		}
+func (s *viewState) notifyCLILinkActionResult(loc string, st core.CLILinkStatus, apiErr *core.ApiError) {
+	if apiErr != nil {
+		detail := cmp.Or(stringDetail(apiErr.Details, "detail"), apiErr.Error())
+		s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", detail))
+		return
 	}
-	return false
+	switch st.State {
+	case core.CLILinkLinked:
+		s.enqueueStatusToast(l10n.T(loc, "settings.cli.toast.linked"))
+	case core.CLILinkLinkedNotInPATH:
+		s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_not_in_path", "dir", cliLinkDisplayDir(st.LinkPath)))
+	case core.CLILinkConflict:
+		s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.conflict_remains", "path", cliLinkConflictPath(st)))
+	default:
+		s.enqueueErrorToast(l10n.Tf(loc, "settings.cli.toast.install_failed", "error", string(st.State)))
+	}
+}
+
+func (s *viewState) isCLIDevBuild() bool {
+	ver := strings.TrimSpace(core.Version)
+	if ver == "" || strings.EqualFold(ver, "dev") {
+		return true
+	}
+	return s.service != nil && s.service.BoundPaths() != nil
+}
+
+func cliLinkCanTakeover(st core.CLILinkStatus) bool {
+	return len(st.Conflicts) > 0 && st.Conflicts[0].CanTakeover
 }
 
 func cliLinkConflictPath(st core.CLILinkStatus) string {
@@ -102,7 +122,7 @@ func cliLinkDisplayDir(linkPath string) string {
 	return "~/.local/bin"
 }
 
-func cliSettingCopy(c *ui.Context, st core.CLILinkStatus, loading bool) (badgeLabel string, badgeKind stateKind, desc string, descState stateKind) {
+func cliSettingCopy(c *ui.Context, st core.CLILinkStatus, loading, isDevBuild bool) (badgeLabel string, badgeKind stateKind, desc string, descState stateKind) {
 	if loading {
 		return "", stateNeutral, tr(c, "settings.cli.status.checking"), stateNeutral
 	}
@@ -127,14 +147,17 @@ func cliSettingCopy(c *ui.Context, st core.CLILinkStatus, loading bool) (badgeLa
 		return tr(c, "settings.cli.badge.conflict"), stateWarning,
 			trf(c, "settings.cli.status.conflict", "path", path), stateWarning
 	default:
-		return "", stateNeutral, tr(c, "settings.cli.status.not_bundled"), stateNeutral
+		if isDevBuild {
+			return "", stateNeutral, tr(c, "settings.cli.status.not_bundled"), stateNeutral
+		}
+		return "", stateNeutral, tr(c, "settings.cli.status.missing_release"), stateWarning
 	}
 }
 
 func (s *viewState) cliSettingRow(c *ui.Context) {
 	t := tokens(c)
 	st, loading := s.ensureCLILinkStatus()
-	badgeLabel, badgeKind, desc, descState := cliSettingCopy(c, st, loading)
+	badgeLabel, badgeKind, desc, descState := cliSettingCopy(c, st, loading, s.isCLIDevBuild())
 	showActions := s.service != nil && !loading && st.State != core.CLILinkNotBundled
 
 	ui.Row(c.Key("settings-cli-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
@@ -171,7 +194,7 @@ func (s *viewState) cliSettingActions(c *ui.Context, st core.CLILinkStatus) {
 		if cliLinkCanTakeover(st) {
 			primaryActionButton(c, tr(c, "settings.cli.action.takeover"), s.cliLink.busy).
 				Disabled(s.cliLink.busy).
-				OnClick(func() { s.installCLILink(c) })
+				OnClick(func() { s.takeoverCLILink(c) })
 		}
 	case core.CLILinkLinkedNotInPATH:
 		if strings.TrimSpace(st.PathExportHint) != "" {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -247,4 +248,152 @@ func TestSettingsCLILinkedNotInPATHShowsCopyButton(t *testing.T) {
 	}
 	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.copy_path"))
 	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.refresh"))
+}
+
+func TestSettingsCLIStaleCacheInstallRefusesStandaloneOverwrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlink UI test")
+	}
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	localBin := filepath.Join(home, ".local", "bin")
+	standalonePath := filepath.Join(localBin, "inferyard")
+	studioExe, _ := makePagesStudioBundle(t, tmp)
+
+	t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+		ExecutablePath: func() (string, error) { return studioExe, nil },
+		HomeDir:        func() (string, error) { return home, nil },
+		PathEnv:        func() string { return localBin + ":/usr/bin" },
+		ProbeVersion:   func(context.Context, string) string { return "0.20.0" },
+	}))
+
+	_, s, drain := newSettingsTestState(t, core.UserSettings{})
+	tt := renderThemed(s.generalSettingsView, 980, 1400)
+	settleFrames(tt)
+	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.install"))
+
+	// Create standalone CLI AFTER Settings cached not_installed.
+	writeExecFixture(t, standalonePath, "#!/bin/sh\necho 'inferyard v0.20.0'\n")
+	s.pendingToasts = nil
+
+	click(t, tt, l10n.TR("settings.cli.action.install"))
+	drain(t, 1)
+	settleFrames(tt)
+
+	if linfo, err := os.Lstat(standalonePath); err != nil || linfo.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("standalone binary must NOT be overwritten by stale Install click: err=%v mode=%v", err, linfo.Mode())
+	}
+	if s.cliLink.status.State != core.CLILinkConflict {
+		t.Fatalf("expected refreshed CLILinkConflict, got %+v", s.cliLink.status)
+	}
+	if !hasTextContaining(tt, l10n.TR("settings.cli.badge.conflict")) {
+		t.Fatalf("expected conflict badge after refused install, texts=%v", tt.Texts())
+	}
+	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.takeover"))
+	if len(s.pendingToasts) == 0 || s.pendingToasts[len(s.pendingToasts)-1].Kind != toastKindDanger {
+		t.Fatalf("expected error toast on refused install, got %+v", s.pendingToasts)
+	}
+	if strings.Contains(s.pendingToasts[len(s.pendingToasts)-1].Title, l10n.TR("settings.cli.toast.linked")) {
+		t.Fatalf("must never show linked toast on conflict refusal: %+v", s.pendingToasts)
+	}
+}
+
+func TestSettingsCLIMultiConflictAndConflictRemainsToast(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlink UI test")
+	}
+
+	t.Run("custom_shadows_standalone_hides_takeover", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		localBin := filepath.Join(home, ".local", "bin")
+		customBin := filepath.Join(tmp, "usr-local-bin")
+		customCLI := filepath.Join(customBin, "inferyard")
+		writeExecFixture(t, customCLI, "#!/bin/sh\necho 'inferyard v0.19.0'\n")
+		writeExecFixture(t, filepath.Join(localBin, "inferyard"), "#!/bin/sh\necho 'inferyard v0.20.0'\n")
+		studioExe, _ := makePagesStudioBundle(t, tmp)
+
+		t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return customBin + ":" + localBin },
+			ProbeVersion:   func(context.Context, string) string { return "0.19.0" },
+		}))
+
+		_, s, _ := newSettingsTestState(t, core.UserSettings{})
+		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		settleFrames(tt)
+
+		if !hasTextContaining(tt, customCLI) {
+			t.Fatalf("expected primary custom conflict path %q, texts=%v", customCLI, tt.Texts())
+		}
+		requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.takeover"))
+	})
+
+	t.Run("install_while_shadowed_toasts_conflict_remains", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		localBin := filepath.Join(home, ".local", "bin")
+		customBin := filepath.Join(tmp, "usr-local-bin")
+		customCLI := filepath.Join(customBin, "inferyard")
+		studioExe, _ := makePagesStudioBundle(t, tmp)
+
+		t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return customBin + ":" + localBin },
+			ProbeVersion:   func(context.Context, string) string { return "0.19.0" },
+		}))
+
+		_, s, drain := newSettingsTestState(t, core.UserSettings{})
+		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		settleFrames(tt)
+		requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.install"))
+
+		// Custom shadowing binary appears earlier in PATH before clicking Install.
+		writeExecFixture(t, customCLI, "#!/bin/sh\necho 'inferyard v0.19.0'\n")
+		s.pendingToasts = nil
+
+		click(t, tt, l10n.TR("settings.cli.action.install"))
+		drain(t, 1)
+		settleFrames(tt)
+
+		if s.cliLink.status.State != core.CLILinkConflict {
+			t.Fatalf("expected CLILinkConflict while shadowed, got %+v", s.cliLink.status)
+		}
+		wantToast := l10n.TRf("settings.cli.toast.conflict_remains", "path", customCLI)
+		if len(s.pendingToasts) == 0 || s.pendingToasts[len(s.pendingToasts)-1].Title != wantToast {
+			t.Fatalf("toast = %+v, want %q", s.pendingToasts, wantToast)
+		}
+		if strings.Contains(s.pendingToasts[len(s.pendingToasts)-1].Title, l10n.TR("settings.cli.toast.linked")) {
+			t.Fatalf("must never show linked toast while conflict remains: %+v", s.pendingToasts)
+		}
+	})
+}
+
+func TestSettingsCLIReleaseBuildMissingBundledCLICopy(t *testing.T) {
+	prevVer := core.Version
+	t.Cleanup(func() { core.Version = prevVer })
+
+	tmp := t.TempDir()
+	studioExe := filepath.Join(tmp, "inferyard-studio")
+	writeExecFixture(t, studioExe, "#!/bin/sh\nexit 0\n")
+	t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+		ExecutablePath: func() (string, error) { return studioExe, nil },
+		HomeDir:        func() (string, error) { return filepath.Join(tmp, "home"), nil },
+		PathEnv:        func() string { return "/usr/bin:/bin" },
+		ProbeVersion:   func(context.Context, string) string { return "" },
+	}))
+
+	core.Version = "0.0.61"
+	_, s, _ := newSettingsTestState(t, core.UserSettings{})
+	tt := renderThemed(s.generalSettingsView, 980, 1400)
+	settleFrames(tt)
+
+	if !hasTextContaining(tt, l10n.TR("settings.cli.status.missing_release")) {
+		t.Fatalf("expected release missing CLI copy, texts=%v", tt.Texts())
+	}
+	if hasTextContaining(tt, l10n.TR("settings.cli.status.not_bundled")) {
+		t.Fatalf("release build must not show dev-build not_bundled copy, texts=%v", tt.Texts())
+	}
 }

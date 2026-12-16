@@ -91,8 +91,18 @@ class _FixtureServer:
         self._thread.join(timeout=5)
 
 
+def _write_exec(path: Path, payload: bytes) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    path.chmod(0o755)
+    return path
+
+
 def _run_install_sh(
-    args: list[str], *, env_overrides: dict[str, str] | None = None
+    args: list[str],
+    *,
+    env_overrides: dict[str, str] | None = None,
+    cwd: Path | str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -103,6 +113,7 @@ def _run_install_sh(
         env.update(env_overrides)
     return subprocess.run(
         ["sh", str(INSTALL_SH), *args],
+        cwd=str(cwd) if cwd is not None else None,
         env=env,
         text=True,
         capture_output=True,
@@ -289,7 +300,7 @@ class TestInstallSh(unittest.TestCase):
                 },
             )
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn(str(studio_cli), res.stderr)
+            self.assertIn(str(studio_cli.resolve()), res.stderr)
             self.assertIn("--link-studio", res.stderr)
             self.assertIn("--force-standalone", res.stderr)
             self.assertFalse((bin_dir / "inferyard").exists())
@@ -327,9 +338,80 @@ class TestInstallSh(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
             self.assertTrue(target.is_symlink())
-            self.assertEqual(os.readlink(target), str(studio_cli))
+            self.assertEqual(os.readlink(target), str(studio_cli.resolve()))
             self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard"])
             self.assertIn(f'export PATH="{bin_dir}:$PATH"', res.stdout)
+            self.assertEqual(srv.requests, [])
+
+    def test_link_studio_canonicalizes_relative_studio_cli_path(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            studio_cli = _write_exec(
+                Path(tmp) / "probe" / "studio" / "inferyard", b"#!/bin/sh\necho studio-rel\n"
+            )
+            other_dir = Path(tmp) / "other bin"
+            res = _run_install_sh(
+                ["--dir", str(other_dir), "--link-studio", "--studio-cli", "./probe/studio/inferyard"],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+                cwd=tmp,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            target = other_dir / "inferyard"
+            self.assertTrue(target.is_symlink())
+            link_target = os.readlink(target)
+            self.assertTrue(os.path.isabs(link_target), msg=f"expected absolute link: {link_target}")
+            self.assertEqual(link_target, str(studio_cli.resolve()))
+            self.assertTrue(os.access(target, os.X_OK))
+            run = subprocess.run([str(target)], cwd=str(other_dir), text=True, capture_output=True, check=False)
+            self.assertEqual((run.returncode, run.stdout.strip()), (0, "studio-rel"), msg=run.stderr)
+
+            env_dir = Path(tmp) / "env-bin"
+            res2 = _run_install_sh(
+                ["--dir", str(env_dir), "--link-studio"],
+                env_overrides={
+                    "INFERYARD_DOWNLOAD_BASE": srv.base_url,
+                    "INFERYARD_STUDIO_CLI": "./probe/studio/inferyard",
+                },
+                cwd=tmp,
+            )
+            self.assertEqual(res2.returncode, 0, msg=f"stderr={res2.stderr}\nstdout={res2.stdout}")
+            self.assertEqual(os.readlink(env_dir / "inferyard"), str(studio_cli.resolve()))
+            self.assertEqual(srv.requests, [])
+
+    def test_link_studio_preserves_colocated_binary_without_self_symlink(self) -> None:
+        payload = b"#!/bin/sh\necho colocated-studio\n"
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "colocated"
+            target = _write_exec(bin_dir / "inferyard", payload)
+            _write_exec(bin_dir / "inferyard-studio", b"#!/bin/sh\necho gui\n")
+            cases = [
+                ("explicit-relative", ["--dir", str(bin_dir), "--link-studio", "--studio-cli", "./colocated/inferyard"]),
+                ("auto-detected", ["--dir", str(bin_dir), "--link-studio"]),
+            ]
+            for label, args in cases:
+                with self.subTest(mode=label):
+                    res = _run_install_sh(args, env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url}, cwd=tmp)
+                    self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+                    self.assertIn("already installed", res.stdout.lower())
+                    self.assertTrue(target.is_file() and not target.is_symlink())
+                    self.assertEqual(target.read_bytes(), payload)
+                    run = subprocess.run([str(target)], text=True, capture_output=True, check=False)
+                    self.assertEqual((run.returncode, run.stdout.strip()), (0, "colocated-studio"), msg=run.stderr)
+            self.assertEqual(srv.requests, [])
+
+    def test_colocated_studio_binary_refuses_overwrite_without_force(self) -> None:
+        payload = b"#!/bin/sh\necho studio-colocated\n"
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "local-bin"
+            target = _write_exec(bin_dir / "inferyard", payload)
+            _write_exec(bin_dir / "inferyard-studio", b"#!/bin/sh\necho studio-gui\n")
+            res = _run_install_sh(
+                ["--version", "0.0.60", "--dir", str(bin_dir)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("--force-standalone", res.stderr)
+            self.assertFalse(target.is_symlink())
+            self.assertEqual(target.read_bytes(), payload)
             self.assertEqual(srv.requests, [])
 
     def test_force_standalone_overrides_detected_studio(self) -> None:

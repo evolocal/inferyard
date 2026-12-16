@@ -175,6 +175,7 @@
   "settings.cli.badge.conflict": "Conflict",
   "settings.cli.status.checking": "Checking CLI status…",
   "settings.cli.status.not_bundled": "Not bundled in development build.",
+  "settings.cli.status.missing_release": "Bundled CLI not found beside Studio. Re-extract the latest Studio archive.",
   "settings.cli.status.linked": "Linked at {path}",
   "settings.cli.status.linked_not_in_path": "Linked at {path}. Add {dir} to PATH.",
   "settings.cli.status.not_installed": "Not linked to PATH.",
@@ -187,6 +188,7 @@
   "settings.cli.action.refresh": "Refresh CLI Status",
   "settings.cli.toast.linked": "Command-line tool linked.",
   "settings.cli.toast.linked_not_in_path": "Linked. Add {dir} to PATH to run inferyard.",
+  "settings.cli.toast.conflict_remains": "Another inferyard still takes precedence in PATH: {path}",
   "settings.cli.toast.install_failed": "Failed to link command-line tool: {error}",
   "settings.cli.toast.path_copied": "Copied PATH command.",
   "settings.cli.toast.path_copy_failed": "Failed to copy PATH command."

@@ -115,6 +115,14 @@ func windowsCanonicalStandalonePath(env resolvedCLILinkEnv) string {
 	return filepath.Join(localAppData, "inferyard", "bin", "inferyard.exe")
 }
 
+func isWindowsStandaloneFile(path, bundledPath string) bool {
+	if strings.TrimSpace(path) == "" || sameCLITarget(path, bundledPath, "windows") {
+		return false
+	}
+	linfo, err := os.Lstat(path)
+	return err == nil && linfo.Mode().IsRegular()
+}
+
 func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	bundledPath := findBundledCLI(env)
 	if bundledPath == "" {
@@ -140,7 +148,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	seenEntries := map[string]bool{}
 	seenConflicts := map[string]bool{}
 	addConflict := func(entry CLIConflictEntry) {
-		key := canonicalPathKey(entry.Path, "windows")
+		key := linkLocationKey(entry.Path, "windows")
 		if key == "" || seenConflicts[key] {
 			return
 		}
@@ -152,7 +160,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		for _, rawDir := range splitPathList(rawList, "windows") {
 			dir := expandWindowsPathEntry(rawDir)
 			cand := filepath.Clean(filepath.Join(dir, "inferyard.exe"))
-			entryKey := canonicalPathKey(cand, "windows")
+			entryKey := linkLocationKey(cand, "windows")
 			if entryKey == "" || seenEntries[entryKey] {
 				continue
 			}
@@ -165,10 +173,12 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 				status.ActivePath = cand
 				activeResolved = resolved
 			}
-			if sameCanonicalPath(resolved, bundledPath, "windows") {
+			if sameCLITarget(cand, bundledPath, "windows") {
 				continue
 			}
-			isStandalone := standalonePath != "" && sameCanonicalPath(cand, standalonePath, "windows")
+			isStandalone := standalonePath != "" &&
+				sameLinkLocation(cand, standalonePath, "windows") &&
+				isWindowsStandaloneFile(cand, bundledPath)
 			conflictKind := "custom"
 			switch {
 			case isStandalone:
@@ -189,7 +199,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	scanPathList(userPath)
 
 	hasCanonicalStandalone := false
-	if standalonePath != "" && regularFileExists(standalonePath) && !sameCanonicalPath(standalonePath, bundledPath, "windows") {
+	if isWindowsStandaloneFile(standalonePath, bundledPath) {
 		hasCanonicalStandalone = true
 		addConflict(CLIConflictEntry{
 			Path:         standalonePath,
@@ -199,7 +209,7 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		})
 	}
 
-	shadowed := status.ActivePath != "" && !sameCanonicalPath(activeResolved, bundledPath, "windows")
+	shadowed := status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, "windows")
 	switch {
 	case shadowed || hasCanonicalStandalone:
 		status.State = CLILinkConflict
@@ -213,10 +223,28 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		status.PathExportHint = fmt.Sprintf(`$env:PATH = "%s;$env:PATH"`, linkDir)
 	}
 
-	if status.ActivePath != "" && !sameCanonicalPath(activeResolved, bundledPath, "windows") && env.probeVersion != nil {
+	if status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, "windows") && env.probeVersion != nil {
 		status.ActiveVersion = env.probeVersion(context.Background(), status.ActivePath)
 	}
 	return status
+}
+
+func ensureWindowsUserPath(env resolvedCLILinkEnv, linkDir string) *ApiError {
+	userPath, _, err := env.readUserPath()
+	if err != nil {
+		return apiErrorWithDetail("internal_error", fmt.Sprintf("read user PATH: %v", err))
+	}
+	if isDirInWindowsPath(linkDir, userPath) {
+		return nil
+	}
+	updated, changed := mergeWindowsUserPath(userPath, linkDir)
+	if !changed {
+		return nil
+	}
+	if err := env.writeUserPath(updated); err != nil {
+		return apiErrorWithDetail("internal_error", fmt.Sprintf("update user PATH: %v", err))
+	}
+	return nil
 }
 
 func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
@@ -224,32 +252,33 @@ func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
 	if bundledPath == "" {
 		return CLILinkStatus{State: CLILinkNotBundled}, apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
 	}
-	linkDir := filepath.Dir(bundledPath)
-
-	userPath, _, err := env.readUserPath()
-	if err != nil {
-		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("read user PATH: %v", err))
+	if isWindowsStandaloneFile(windowsCanonicalStandalonePath(env), bundledPath) {
+		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
-	if !isDirInWindowsPath(linkDir, userPath) {
-		updated, changed := mergeWindowsUserPath(userPath, linkDir)
-		if changed {
-			if err := env.writeUserPath(updated); err != nil {
-				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("update user PATH: %v", err))
-			}
-		}
+	if apiErr := ensureWindowsUserPath(env, filepath.Dir(bundledPath)); apiErr != nil {
+		return inspectPlatformCLILink(env), apiErr
 	}
-
-	if standalonePath := windowsCanonicalStandalonePath(env); standalonePath != "" &&
-		regularFileExists(standalonePath) &&
-		!sameCanonicalPath(standalonePath, bundledPath, "windows") {
-		if err := os.Remove(standalonePath); err != nil && !os.IsNotExist(err) {
-			return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("remove standalone CLI %s: %v", standalonePath, err))
-		}
-	}
-
 	return inspectPlatformCLILink(env), nil
 }
 
-func repairPlatformCLILinkIfNeeded(env resolvedCLILinkEnv) (bool, CLILinkStatus) {
-	return false, inspectPlatformCLILink(env)
+func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
+	bundledPath := findBundledCLI(env)
+	if bundledPath == "" {
+		return CLILinkStatus{State: CLILinkNotBundled}, apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
+	}
+	standalonePath := windowsCanonicalStandalonePath(env)
+	if !isWindowsStandaloneFile(standalonePath, bundledPath) {
+		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
+	}
+	if err := os.Remove(standalonePath); err != nil && !os.IsNotExist(err) {
+		return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", fmt.Sprintf("remove standalone CLI %s: %v", standalonePath, err))
+	}
+	if apiErr := ensureWindowsUserPath(env, filepath.Dir(bundledPath)); apiErr != nil {
+		return inspectPlatformCLILink(env), apiErr
+	}
+	return inspectPlatformCLILink(env), nil
+}
+
+func repairPlatformCLILinkIfNeeded(resolvedCLILinkEnv) (bool, CLILinkStatus) {
+	return false, CLILinkStatus{}
 }
