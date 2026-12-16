@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -227,7 +228,7 @@ func joinSlashPrefix(orig string, segments []string, goos string) string {
 
 func osDirName(p, goos string) string {
 	if goos != "windows" {
-		return filepath.Dir(p)
+		return path.Dir(p)
 	}
 	clean := strings.TrimRight(strings.ReplaceAll(p, "/", `\`), `\`)
 	idx := strings.LastIndex(clean, `\`)
@@ -245,7 +246,7 @@ func osDirName(p, goos string) string {
 
 func osBaseName(p, goos string) string {
 	if goos != "windows" {
-		return filepath.Base(p)
+		return path.Base(p)
 	}
 	clean := strings.TrimRight(strings.ReplaceAll(p, "/", `\`), `\`)
 	if idx := strings.LastIndex(clean, `\`); idx >= 0 {
@@ -256,7 +257,7 @@ func osBaseName(p, goos string) string {
 
 func joinOSPath(dir, elem, goos string) string {
 	if goos != "windows" {
-		return filepath.Join(dir, elem)
+		return path.Join(dir, elem)
 	}
 	if dir == "" || dir == "." {
 		return elem
