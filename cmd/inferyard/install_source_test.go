@@ -152,6 +152,30 @@ func TestDetectInstallOwnershipMatrix(t *testing.T) {
 	}
 }
 
+func TestOSPathHelpersRespectTargetGOOS(t *testing.T) {
+	if got := osDirName("/opt/studio/inferyard", "darwin"); got != "/opt/studio" {
+		t.Fatalf("osDirName(darwin) = %q, want /opt/studio", got)
+	}
+	if got := osBaseName("/opt/studio/inferyard", "linux"); got != "inferyard" {
+		t.Fatalf("osBaseName(linux) = %q, want inferyard", got)
+	}
+	if got := joinOSPath("/opt/studio", "inferyard-studio", "darwin"); got != "/opt/studio/inferyard-studio" {
+		t.Fatalf("joinOSPath(darwin) = %q, want /opt/studio/inferyard-studio", got)
+	}
+	if got := joinOSPath("/src/inferyard", "go.mod", "linux"); got != "/src/inferyard/go.mod" {
+		t.Fatalf("joinOSPath(linux) = %q, want /src/inferyard/go.mod", got)
+	}
+	if got := osDirName(`C:\Program Files\InferYard Studio\bin\inferyard.exe`, "windows"); got != `C:\Program Files\InferYard Studio\bin` {
+		t.Fatalf("osDirName(windows) = %q", got)
+	}
+	if got := osBaseName(`C:\Program Files\InferYard Studio\bin`, "windows"); got != "bin" {
+		t.Fatalf("osBaseName(windows) = %q, want bin", got)
+	}
+	if got := joinOSPath(`C:\Program Files\InferYard Studio`, "inferyard-studio.exe", "windows"); got != `C:\Program Files\InferYard Studio\inferyard-studio.exe` {
+		t.Fatalf("joinOSPath(windows) = %q", got)
+	}
+}
+
 func TestVersionAndVersionsExposeInstallSourceAndPaths(t *testing.T) {
 	bin := buildW4cCLI(t)
 	tmp := t.TempDir()
