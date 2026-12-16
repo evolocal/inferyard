@@ -119,7 +119,7 @@ func ValidateManifestDocument(manifest map[string]any) error {
 			return err
 		}
 		derived, _ := entry["derived"].(bool)
-		wantDerived := name == "summary.json" || name == "report.html" || name == "requests.jsonl"
+		wantDerived := name == "summary.json" || name == "report.html" || CanonicalLogName(name) == "requests.jsonl"
 		if derived != wantDerived {
 			return &ContractError{Field: "manifest.files.derived", Reason: "artifact classification is code-owned"}
 		}
@@ -184,9 +184,9 @@ func verifyManifestWith(root string, preloaded map[string]any, observed map[stri
 		return nil, NewEvidenceError("invalid_manifest")
 	}
 	files, _ := asMap(manifest["files"])
-	if _, hasLegacy := files["requests.jsonl"]; hasLegacy {
+	if legacyName, hasLegacy := HasManifestFile(files, "requests.jsonl"); hasLegacy {
 		return nil, &UnsupportedFormatError{
-			Artifact: "run.source", SavedVersion: "requests.jsonl",
+			Artifact: "run.source", SavedVersion: legacyName,
 			SupportedLabels: []string{"events.jsonl"}, Message: "unsupported_format",
 		}
 	}

@@ -37,12 +37,14 @@ type managedService struct {
 	receiptPath   string
 	cmd           *exec.Cmd
 	exited        chan struct{}
+	monitorDone   chan struct{}
 	settled       chan struct{}
 	settledClosed bool
 	exitCode      *int
 	probeCancel   context.CancelFunc
 	stopping      bool
 	timingOut     bool
+	removed       bool
 }
 
 func (ms *managedService) markSettledLocked() {
@@ -379,6 +381,7 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 		receiptPath: receiptPath,
 		cmd:         spec.cmd,
 		exited:      make(chan struct{}),
+		monitorDone: make(chan struct{}),
 		settled:     make(chan struct{}),
 		probeCancel: probeCancel,
 	}

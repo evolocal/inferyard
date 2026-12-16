@@ -3,16 +3,16 @@ import platform
 from pathlib import Path
 
 RUN_FILES = (
-    "environment.jsonl",
-    "events.jsonl",
+    "environment.jsonl.gz",
+    "events.jsonl.gz",
     "inputs.json",
     "manifest.json",
-    "memory.jsonl",
-    "observations.jsonl",
-    "request-bodies.jsonl",
-    "schedule.jsonl",
+    "memory.jsonl.gz",
+    "observations.jsonl.gz",
+    "request-bodies.jsonl.gz",
+    "schedule.jsonl.gz",
 )
-RESOURCE_FILES = ("external-cpu.jsonl", "request-environment.jsonl")
+RESOURCE_FILES = ("external-cpu.jsonl.gz", "request-environment.jsonl.gz")
 REPORT_FILES = ("studio.json",)
 
 
@@ -51,7 +51,7 @@ def assert_workspace(bench_work, run_dirs, *, include_safety_checks: bool = Fals
         "Linux": RESOURCE_FILES,
         "Windows": (),
     }[platform.system()]
-    safety_files = ("safety-checks.jsonl",) if include_safety_checks else ()
+    safety_files = ("safety-checks.jsonl.gz",) if include_safety_checks else ()
     run_files = RUN_FILES + resource_files + safety_files
     files = sorted(
         path.relative_to(bench_work).as_posix() for path in bench_work.rglob("*") if path.is_file()

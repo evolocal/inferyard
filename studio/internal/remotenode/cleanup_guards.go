@@ -13,6 +13,7 @@ import (
 var sealedEvidenceMarkers = map[string]struct{}{
 	"manifest.json":   {},
 	"events.jsonl":    {},
+	"events.jsonl.gz": {},
 	"studio.json":     {},
 	"run-result.json": {},
 }
@@ -107,14 +108,14 @@ func hasActiveJobsOnDisk(stateDir string) bool {
 		if state == "" {
 			state, _ = doc["status"].(string)
 		}
-		if state == "starting" || state == "running" || state == "queued" {
+		if isActiveJobState(state) {
 			return true
 		}
 	}
 	return false
 }
 
-func finishedJobResultDir(jobsDir, dirName string) (string, bool, *remote.RPCError) {
+func finishedJobID(jobsDir, dirName string) (string, bool, *remote.RPCError) {
 	doc, readErr := readExistingJSONMap(filepath.Join(jobsDir, dirName, "job.json"))
 	if readErr != nil || doc == nil {
 		return "", false, nil
@@ -123,7 +124,7 @@ func finishedJobResultDir(jobsDir, dirName string) (string, bool, *remote.RPCErr
 	if state == "" {
 		state, _ = doc["status"].(string)
 	}
-	if state == "running" || state == "starting" {
+	if isActiveJobState(state) {
 		return "", false, nil
 	}
 	jobID, _ := doc["job_id"].(string)
@@ -135,6 +136,14 @@ func finishedJobResultDir(jobsDir, dirName string) (string, bool, *remote.RPCErr
 	}
 	if !validServiceID(jobID) {
 		return "", false, &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
+	}
+	return jobID, true, nil
+}
+
+func finishedJobResultDir(jobsDir, dirName string) (string, bool, *remote.RPCError) {
+	jobID, ok, rpcErr := finishedJobID(jobsDir, dirName)
+	if rpcErr != nil || !ok {
+		return "", false, rpcErr
 	}
 	return filepath.Join(jobsDir, jobID, "results"), true, nil
 }
@@ -160,6 +169,37 @@ func listFinishedJobResultDirs(stateDir string) ([]string, *remote.RPCError) {
 		if ok {
 			targets = append(targets, target)
 		}
+	}
+	return targets, nil
+}
+
+func listFinishedJobCleanupTargets(stateDir string) ([]string, *remote.RPCError) {
+	jobsDir := filepath.Join(stateDir, "jobs")
+	entries, err := os.ReadDir(jobsDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	reportsDir := filepath.Join(stateDir, "reports")
+	targets := make([]string, 0, len(entries)*3)
+	for _, ent := range entries {
+		if !ent.IsDir() {
+			continue
+		}
+		jobID, ok, rpcErr := finishedJobID(jobsDir, ent.Name())
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		if !ok {
+			continue
+		}
+		targets = append(targets,
+			filepath.Join(jobsDir, jobID, "results"),
+			filepath.Join(jobsDir, jobID, "ops"),
+			filepath.Join(reportsDir, "report-"+jobID),
+		)
 	}
 	return targets, nil
 }

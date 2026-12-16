@@ -53,15 +53,27 @@ func (j *ExtensionJournal) flushLocked(syncNow bool) error {
 	return nil
 }
 
-// Seal flushes logs, hashes every top-level regular file, validates and publishes manifest.json.
+// Seal flushes and closes logs, compresses top-level JSONL files, hashes every top-level regular file,
+// validates and publishes manifest.json.
 func (j *ExtensionJournal) Seal(extra map[string]any) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := j.flushLocked(true); err != nil {
 		return err
 	}
+	if err := j.closeLogHandlesLocked(); err != nil {
+		j.closed = true
+		j.writeErr = evidence.NewEvidenceError("evidence_flush_failed")
+		return j.writeErr
+	}
+	if err := evidence.CompressTopLevelJSONL(j.path); err != nil {
+		j.closed = true
+		j.writeErr = err
+		return err
+	}
 	entries, err := os.ReadDir(j.path)
 	if err != nil {
+		j.closed = true
 		return evidence.NewEvidenceError("evidence_flush_failed")
 	}
 	sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
@@ -73,13 +85,16 @@ func (j *ExtensionJournal) Seal(extra map[string]any) error {
 		}
 		full, lErr := evidence.LocalFile(j.path, name)
 		if lErr != nil {
+			j.closed = true
 			return lErr
 		}
 		info, sErr := os.Lstat(full)
 		if sErr != nil {
+			j.closed = true
 			return evidence.NewEvidenceError("evidence_flush_failed")
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
+			j.closed = true
 			return evidence.NewEvidenceError("unsafe_evidence_symlink")
 		}
 		if !info.Mode().IsRegular() {
@@ -87,12 +102,13 @@ func (j *ExtensionJournal) Seal(extra map[string]any) error {
 		}
 		sha, size, hErr := evidence.SHA256File(full)
 		if hErr != nil {
+			j.closed = true
 			return evidence.NewEvidenceError("evidence_flush_failed")
 		}
 		files[name] = map[string]any{
 			"sha256":  sha,
 			"bytes":   size,
-			"derived": name == "summary.json" || name == "report.html" || name == "requests.jsonl",
+			"derived": name == "summary.json" || name == "report.html" || evidence.CanonicalLogName(name) == "requests.jsonl",
 		}
 	}
 	manifest := map[string]any{}
@@ -104,13 +120,30 @@ func (j *ExtensionJournal) Seal(extra map[string]any) error {
 	manifest["sealed"] = true
 	manifest["files"] = files
 	if err := evidence.ValidateManifestDocument(manifest); err != nil {
+		j.closed = true
 		return err
 	}
 	if err := j.snapshotLocked("manifest.json", manifest); err != nil {
+		j.closed = true
 		return err
 	}
 	j.sealed = true
+	j.closed = true
 	return nil
+}
+
+func (j *ExtensionJournal) closeLogHandlesLocked() error {
+	var firstCloseErr error
+	for name, f := range j.logs {
+		if f == nil {
+			continue
+		}
+		if err := f.Close(); err != nil && firstCloseErr == nil {
+			firstCloseErr = err
+		}
+		j.logs[name] = nil
+	}
+	return firstCloseErr
 }
 
 // Close flushes (if unsealed and unwounded) and closes every open log handle.

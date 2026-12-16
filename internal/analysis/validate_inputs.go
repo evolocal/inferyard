@@ -214,7 +214,7 @@ func isSubsequenceOrder(selected, order []string) bool {
 
 func hasAllFiles(files map[string]any, required []string) bool {
 	for _, name := range required {
-		if _, ok := files[name]; !ok {
+		if _, ok := evidence.HasManifestFile(files, name); !ok {
 			return false
 		}
 	}

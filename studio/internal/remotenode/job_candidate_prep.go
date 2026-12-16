@@ -383,7 +383,7 @@ func bindCandidateAndReadBackend(
 }
 
 func discoverLatestRunDir(resultsRoot string, known map[string]struct{}) string {
-	dirs := iterJobRunDirsWithMarkers(resultsRoot, 0, []string{"inputs.json", "events.jsonl"})
+	dirs := iterJobRunDirsWithMarkers(resultsRoot, 0, []string{"inputs.json", "events.jsonl", "events.jsonl.gz"})
 	best := ""
 	var bestMod time.Time
 	for _, dir := range dirs {

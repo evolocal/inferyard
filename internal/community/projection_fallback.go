@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"inferyard/internal/evidence"
 )
 
 const (
@@ -131,7 +133,7 @@ func extractRunFields(runDir string) (projectedRunFields, error) {
 	if fields, ok, err := tryExtractFromStudioJSON(runDir); ok || err != nil {
 		return fields, err
 	}
-	if isRegularFile(filepath.Join(runDir, "inputs.json")) && isRegularFile(filepath.Join(runDir, "events.jsonl")) {
+	if isRegularFile(filepath.Join(runDir, "inputs.json")) && hasRegularLogFile(runDir, "events.jsonl") {
 		if fields, ok, err := tryExtractFromEventsFallback(runDir); ok || err != nil {
 			return fields, err
 		}
@@ -208,13 +210,25 @@ func extractFromSummaryFile(runDir string) (projectedRunFields, error) {
 	}, nil
 }
 
-func readJSONLLines(path string) ([][]byte, bool, error) {
-	f, err := os.Open(path)
+func openRunLog(runDir, logicalName string) (io.ReadCloser, error) {
+	rc, _, err := evidence.OpenLog(runDir, logicalName)
+	return rc, err
+}
+
+func hasRegularLogFile(runDir, logicalName string) bool {
+	phys, _, exists, err := evidence.ResolveLogName(runDir, logicalName)
+	if err != nil || !exists {
+		return false
+	}
+	return isRegularFile(filepath.Join(runDir, phys))
+}
+
+func readJSONLLines(runDir, logicalName string) ([][]byte, bool, error) {
+	rc, _, err := evidence.OpenLog(runDir, logicalName)
 	if err != nil {
 		return nil, false, err
 	}
-	defer f.Close()
-	reader := bufio.NewReaderSize(f, 64*1024)
+	reader := bufio.NewReaderSize(rc, 64*1024)
 	var lines [][]byte
 	truncated := false
 	for {
@@ -230,8 +244,12 @@ func readJSONLLines(path string) ([][]byte, bool, error) {
 			break
 		}
 		if readErr != nil {
+			_ = rc.Close()
 			return nil, false, readErr
 		}
+	}
+	if err := rc.Close(); err != nil {
+		return nil, false, err
 	}
 	return lines, truncated, nil
 }
@@ -242,12 +260,12 @@ func manifestHasFile(runDir, name string) bool {
 		return false
 	}
 	var m struct {
-		Files map[string]json.RawMessage `json:"files"`
+		Files map[string]any `json:"files"`
 	}
 	if json.Unmarshal(raw, &m) != nil {
 		return false
 	}
-	_, ok := m.Files[name]
+	_, ok := evidence.HasManifestFile(m.Files, name)
 	return ok
 }
 
@@ -275,7 +293,7 @@ func isPrismBuildMatch(adapter, release, buildInfo string) bool {
 
 func readFallbackObservations(runDir, adapter, release string) (cpu string, mem *int64, gpu, ram string, buildVerified bool) {
 	obsSealed := manifestHasFile(runDir, "observations.jsonl")
-	if obsLines, _, err := readJSONLLines(filepath.Join(runDir, "observations.jsonl")); err == nil {
+	if obsLines, _, err := readJSONLLines(runDir, "observations.jsonl"); err == nil {
 		for _, line := range obsLines {
 			var obs struct {
 				Kind    string          `json:"kind"`
@@ -320,7 +338,7 @@ func readFallbackObservations(runDir, adapter, release string) (cpu string, mem 
 			return env.CPUModel, env.MemoryTotalBytes, env.GPU, env.RAMLabel, buildVerified
 		}
 	}
-	if envLines, _, err := readJSONLLines(filepath.Join(runDir, "environment.jsonl")); err == nil && len(envLines) > 0 {
+	if envLines, _, err := readJSONLLines(runDir, "environment.jsonl"); err == nil && len(envLines) > 0 {
 		var env struct {
 			CPUModel         string `json:"cpu_model"`
 			MemoryTotalBytes *int64 `json:"memory_total_bytes"`

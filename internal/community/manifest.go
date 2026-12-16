@@ -182,6 +182,9 @@ func VerifyManifestAndHash(runDir string) (string, error) {
 	if _, hasLegacy := m.Files["requests.jsonl"]; hasLegacy {
 		return "", fmt.Errorf("unsupported_format: requests.jsonl")
 	}
+	if _, hasLegacyGZ := m.Files["requests.jsonl.gz"]; hasLegacyGZ {
+		return "", fmt.Errorf("unsupported_format: requests.jsonl.gz")
+	}
 	for name, info := range m.Files {
 		if err := verifyManifestEntry(runDir, rootReal, name, info); err != nil {
 			return "", err

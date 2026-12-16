@@ -1,7 +1,10 @@
 package evidence
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,11 +24,11 @@ func TestNegativeIntegrityAndLayoutErrors(t *testing.T) {
 	if err != nil || len(lims) != 1 || lims[0] != "derived_evidence_damaged:summary.json" {
 		t.Fatalf("VerifyManifest damaged summary = %v, %v", lims, err)
 	}
-	if err := os.WriteFile(filepath.Join(v2Dir, "events.jsonl"), []byte(`{"bad":1}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(v2Dir, "events.jsonl.gz"), []byte(`{"bad":1}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := VerifyManifest(v2Dir); !IsEvidenceCode(err, "original_evidence_hash_mismatch") {
-		t.Fatalf("tampered events.jsonl got %v, want original_evidence_hash_mismatch", err)
+		t.Fatalf("tampered events.jsonl.gz got %v, want original_evidence_hash_mismatch", err)
 	}
 	if _, err := LoadTrialEvidence(v2Dir, LoadOptions{}); !IsEvidenceCode(err, "original_evidence_hash_mismatch") {
 		t.Fatalf("LoadTrialEvidence tampered got %v, want original_evidence_hash_mismatch", err)
@@ -80,17 +83,35 @@ func TestNegativeIntegrityAndLayoutErrors(t *testing.T) {
 
 	// 5. Truncated sealed layout-2 JSONL -> sealed_jsonl_truncated
 	truncDir := generateRealV2Run(t, tmp, "neg-trunc", false)
-	evPath := filepath.Join(truncDir, "events.jsonl")
-	rawEv, _ := os.ReadFile(evPath)
-	truncBytes := append(rawEv, []byte(`{"partial":1`)...)
-	_ = os.WriteFile(evPath, truncBytes, 0o600)
+	rc, _, err := OpenLog(truncDir, "events.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEv, err := io.ReadAll(rc)
+	_ = rc.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncPlain := append(rawEv, []byte(`{"partial":1`)...)
+	var gzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&gzBuf)
+	if _, err := gzw.Write(truncPlain); err != nil {
+		t.Fatal(err)
+	}
+	if err := gzw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	truncBytes := gzBuf.Bytes()
+	if err := os.WriteFile(filepath.Join(truncDir, "events.jsonl.gz"), truncBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	manPath := filepath.Join(truncDir, "manifest.json")
 	manObj, err := ReadJSONObject(manPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	files := manObj["files"].(map[string]any)
-	files["events.jsonl"] = map[string]any{"sha256": SHA256Bytes(truncBytes), "bytes": int64(len(truncBytes)), "derived": false}
+	files["events.jsonl.gz"] = map[string]any{"sha256": SHA256Bytes(truncBytes), "bytes": int64(len(truncBytes)), "derived": false}
 	newMan, _ := canonicaljson.MarshalCompact(manObj)
 	_ = os.WriteFile(manPath, newMan, 0o600)
 	evTrunc, err := LoadTrialEvidence(truncDir, LoadOptions{})

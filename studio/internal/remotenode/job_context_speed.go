@@ -126,7 +126,10 @@ func (m *JobManager) runContextSpeedJob(
 		record:       record,
 	}
 	defer func() {
-		if reason := stopTempService(st.svcMgr, st.tempServiceID, st.record); reason != "" {
+		st.recordMu.Lock()
+		succeeded := stringField(st.record, "state") == "done"
+		st.recordMu.Unlock()
+		if reason := st.cleanupEphemeral(succeeded); reason != "" {
 			st.recordMu.Lock()
 			_ = m.saveJobRecord(st.jobID, st.record)
 			snap := cloneMapShallow(st.record)
@@ -139,6 +142,7 @@ func (m *JobManager) runContextSpeedJob(
 	if err == nil {
 		return
 	}
+	st.cleanupEphemeral(false)
 	if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 		m.setSpeedStage(st, "cancelled", "cancelled", nil, map[string]any{
 			"code":        130,
@@ -151,6 +155,19 @@ func (m *JobManager) runContextSpeedJob(
 		"finished_at": time.Now().UTC().Format(time.RFC3339),
 		"error":       formatJobError(err),
 	})
+}
+
+func (st *speedRunState) cleanupEphemeral(succeeded bool) string {
+	sid := st.tempServiceID
+	st.tempServiceID = ""
+	reason := cleanupTempService(st.svcMgr, sid, nil, succeeded)
+	if reason != "" {
+		st.recordMu.Lock()
+		st.record["temp_service_stop_error"] = reason
+		st.recordMu.Unlock()
+	}
+	removeJobOpsDir(st.jobDir, st.opsDir)
+	return reason
 }
 
 func (m *JobManager) executeContextSpeedBody(
@@ -275,7 +292,9 @@ func (m *JobManager) finalizeSpeedResults(
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	if res.ExitCode == 0 && speedExec.ExitCode == 0 {
+	succeeded := res.ExitCode == 0 && speedExec.ExitCode == 0
+	st.cleanupEphemeral(succeeded)
+	if succeeded {
 		m.setSpeedStage(st, "done", "done", &doneCount, map[string]any{"finished_at": now})
 		return nil
 	}

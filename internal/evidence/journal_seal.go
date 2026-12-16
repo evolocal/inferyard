@@ -37,6 +37,10 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 		j.writeErr = NewEvidenceError("evidence_flush_failed")
 		return nil, j.writeErr
 	}
+	if err := CompressTopLevelJSONL(j.dir); err != nil {
+		j.writeErr = err
+		return nil, err
+	}
 	files, err := hashRunFiles(j.dir)
 	if err != nil {
 		j.writeErr = err
@@ -121,7 +125,7 @@ func hashRunFiles(dir string) (map[string]any, error) {
 		files[name] = map[string]any{
 			"sha256":  sha,
 			"bytes":   size,
-			"derived": name == "summary.json" || name == "report.html" || name == "requests.jsonl",
+			"derived": name == "summary.json" || name == "report.html" || CanonicalLogName(name) == "requests.jsonl",
 		}
 	}
 	return files, nil

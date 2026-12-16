@@ -34,11 +34,7 @@ func verifyControlRows(
 	if trialPlan["plan_sha256"] != spec["trial_plan_sha256"] {
 		return evidence.NewEvidenceError("total_control_saved_plan_mismatch")
 	}
-	guardPath, err := evidence.LocalFile(root, "guardian.jsonl")
-	if err != nil {
-		return err
-	}
-	samples, truncated, err := evidence.ReadJSONL(guardPath, true)
+	samples, truncated, err := evidence.ReadLogJSONL(root, "guardian.jsonl", true)
 	if err != nil {
 		return err
 	}

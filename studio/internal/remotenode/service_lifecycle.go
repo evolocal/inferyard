@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -77,6 +78,9 @@ func processExitCode(cmd *exec.Cmd) int {
 }
 
 func (m *ServiceManager) monitorManagedExit(ms *managedService) {
+	if ms.monitorDone != nil {
+		defer close(ms.monitorDone)
+	}
 	_ = ms.cmd.Wait()
 	code := processExitCode(ms.cmd)
 	close(ms.exited)
@@ -85,7 +89,9 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.exitCode = &code
 	ms.record.ExitCode = &code
 	if ms.timingOut || ms.stopping || ms.record.Status == "exited" || ms.record.Status == "stopped" {
-		_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+		if !ms.removed {
+			_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+		}
 		ms.markSettledLocked()
 		ms.mu.Unlock()
 		return
@@ -379,6 +385,94 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 	return snap, nil
+}
+
+// RemoveStopped deletes a stopped or exited service entry and removes its state directory.
+func (m *ServiceManager) RemoveStopped(serviceID string) error {
+	if m == nil {
+		return nil
+	}
+	id := strings.TrimSpace(serviceID)
+	if !validServiceID(id) {
+		return errors.New("invalid service_id")
+	}
+	m.mu.Lock()
+	ms := m.managed[id]
+	m.mu.Unlock()
+	if ms != nil {
+		if err := m.detachStoppedManaged(id, ms); err != nil {
+			return err
+		}
+	} else {
+		if err := m.detachStoppedReceipt(id); err != nil {
+			return err
+		}
+	}
+	servicesRoot := filepath.Join(m.stateDir, servicesDirName)
+	return removeDirectChildDir(servicesRoot, filepath.Join(servicesRoot, id))
+}
+
+func (m *ServiceManager) detachStoppedManaged(id string, ms *managedService) error {
+	ms.mu.Lock()
+	status, exited, monitorDone, cancelProbe := ms.record.Status, ms.exited, ms.monitorDone, ms.probeCancel
+	ms.mu.Unlock()
+	if status != "stopped" && status != "exited" {
+		return errors.New("service_still_active")
+	}
+	if exited != nil {
+		select {
+		case <-exited:
+		default:
+			return errors.New("service_still_running")
+		}
+	}
+	if cancelProbe != nil {
+		cancelProbe()
+	}
+	if monitorDone != nil {
+		select {
+		case <-monitorDone:
+		case <-time.After(time.Second):
+			return errors.New("service_exit_pending")
+		}
+	}
+	m.mu.Lock()
+	if m.managed[id] == ms {
+		ms.mu.Lock()
+		if ms.record.Status != "stopped" && ms.record.Status != "exited" {
+			ms.mu.Unlock()
+			m.mu.Unlock()
+			return errors.New("service_still_active")
+		}
+		ms.removed = true
+		ms.mu.Unlock()
+		delete(m.managed, id)
+	}
+	adoptedCancel := m.adopted[id]
+	delete(m.adopted, id)
+	m.mu.Unlock()
+	if adoptedCancel != nil {
+		adoptedCancel()
+	}
+	return nil
+}
+
+func (m *ServiceManager) detachStoppedReceipt(id string) error {
+	if m.receipts != nil {
+		if rec, err := m.receipts.GetService(id); err == nil {
+			if (rec.Status != "stopped" && rec.Status != "exited") || m.receipts.isLiveIdentity(rec.PID, rec.StartTicks) {
+				return errors.New("service_still_active")
+			}
+		}
+	}
+	m.mu.Lock()
+	adoptedCancel := m.adopted[id]
+	delete(m.adopted, id)
+	m.mu.Unlock()
+	if adoptedCancel != nil {
+		adoptedCancel()
+	}
+	return nil
 }
 
 func (m *ServiceManager) emitServiceEvent(eventName string, rec ServiceRecord) {

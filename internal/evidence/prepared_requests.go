@@ -2,8 +2,7 @@ package evidence
 
 import (
 	"bufio"
-	"crypto/sha256"
-	"encoding/hex"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
@@ -91,14 +90,16 @@ func validatePreparedRequestRecord(rec map[string]any) (PreparedRequestRecord, e
 	}, nil
 }
 
-// PreparedRequests maintains a single-pass byte-range index over request-bodies.jsonl.
+// PreparedRequests maintains a single-pass byte-range index over request-bodies.jsonl(.gz).
 type PreparedRequests struct {
-	evidence *TrialEvidence
-	scanned  bool
-	entries  map[string]preparedEntry
-	order    []string
-	tails    []string
-	rows     map[string]PreparedRequestRecord
+	evidence     *TrialEvidence
+	scanned      bool
+	physicalName string
+	compressed   bool
+	entries      map[string]preparedEntry
+	order        []string
+	tails        []string
+	rows         map[string]PreparedRequestRecord
 }
 
 func newPreparedRequests(ev *TrialEvidence) *PreparedRequests {
@@ -108,23 +109,24 @@ func newPreparedRequests(ev *TrialEvidence) *PreparedRequests {
 	}
 }
 
-// Scan reads request-bodies.jsonl once, validating schema, identity, monotonic ordinal, and digests.
+// Scan reads request-bodies.jsonl(.gz) once, validating schema, identity, monotonic ordinal, and digests.
 func (p *PreparedRequests) Scan() error {
 	if p.scanned {
 		return nil
 	}
-	if p.evidence.manifest == nil {
-		exists, err := p.evidence.Exists("request-bodies.jsonl")
-		if err != nil {
-			return err
-		}
-		if !exists {
+	phys, compressed, exists, err := ResolveLogName(p.evidence.root, "request-bodies.jsonl")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if p.evidence.manifest == nil {
 			p.entries = map[string]preparedEntry{}
 			p.scanned = true
 			return nil
 		}
+		return NewEvidenceError("invalid_prepared_request")
 	}
-	path, err := LocalFile(p.evidence.root, "request-bodies.jsonl")
+	path, err := LocalFile(p.evidence.root, phys)
 	if err != nil {
 		return err
 	}
@@ -138,16 +140,26 @@ func (p *PreparedRequests) Scan() error {
 	}
 	defer f.Close()
 
+	rawCounter := newCountingHashReader(f)
+	var stream io.Reader = rawCounter
+	var gzr *gzip.Reader
+	if compressed {
+		gzr, err = gzip.NewReader(rawCounter)
+		if err != nil {
+			return NewEvidenceError("invalid_prepared_request")
+		}
+		defer gzr.Close()
+		stream = gzr
+	}
+
 	entries := map[string]preparedEntry{}
 	var order []string
 	var tails []string
-	h := sha256.New()
 	var size, prevOrdinal int64
-	reader := bufio.NewReader(f)
+	reader := bufio.NewReader(stream)
 	for {
 		line, rErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			_, _ = h.Write(line)
 			length := int64(len(line))
 			if line[len(line)-1] != '\n' {
 				tails = append(tails, fmt.Sprintf("truncated_tail_at_byte:%d", size))
@@ -193,10 +205,21 @@ func (p *PreparedRequests) Scan() error {
 			return NewEvidenceError("invalid_prepared_request")
 		}
 	}
+	if gzr != nil {
+		if err := gzr.Close(); err != nil {
+			return NewEvidenceError("invalid_prepared_request")
+		}
+	}
+	if err := rawCounter.Drain(); err != nil {
+		return NewEvidenceError("invalid_prepared_request")
+	}
+	p.physicalName = phys
+	p.compressed = compressed
 	p.tails = tails
 	p.evidence.containerTails["request-bodies.jsonl"] = append([]string(nil), tails...)
-	p.evidence.reads.hashes["request-bodies.jsonl"] = hex.EncodeToString(h.Sum(nil))
-	p.evidence.reads.sizes["request-bodies.jsonl"] = size
+	p.evidence.reads.physical["request-bodies.jsonl"] = phys
+	p.evidence.reads.hashes[phys] = rawCounter.Digest()
+	p.evidence.reads.sizes[phys] = rawCounter.Size()
 	if len(tails) > 0 && p.evidence.manifest != nil {
 		return NewEvidenceError("sealed_jsonl_truncated")
 	}
@@ -209,7 +232,7 @@ func (p *PreparedRequests) Scan() error {
 	return nil
 }
 
-// RecordByID re-reads and verifies the exact byte range of reqID from request-bodies.jsonl.
+// RecordByID re-reads and verifies the exact byte range of reqID from request-bodies.jsonl(.gz).
 func (p *PreparedRequests) RecordByID(reqID string) (*PreparedRequestRecord, error) {
 	if err := p.Scan(); err != nil {
 		return nil, err
@@ -222,25 +245,17 @@ func (p *PreparedRequests) RecordByID(reqID string) (*PreparedRequestRecord, err
 	if !ok {
 		return nil, NewEvidenceError("request_snapshot_missing")
 	}
-	path, err := LocalFile(p.evidence.root, "request-bodies.jsonl")
+	phys := p.physicalName
+	if phys == "" {
+		phys = "request-bodies.jsonl"
+	}
+	path, err := LocalFile(p.evidence.root, phys)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	buf, err := p.readVerifiedLine(path, phys, entry)
 	if err != nil {
-		return nil, NewEvidenceError("request_body_changed")
-	}
-	defer f.Close()
-	totalSize, err := f.Seek(0, io.SeekEnd)
-	if err != nil || totalSize != p.evidence.reads.sizes["request-bodies.jsonl"] {
-		return nil, NewEvidenceError("request_body_changed")
-	}
-	if _, err := f.Seek(entry.offset, io.SeekStart); err != nil {
-		return nil, NewEvidenceError("request_body_changed")
-	}
-	buf := make([]byte, entry.length)
-	if _, err := io.ReadFull(f, buf); err != nil {
-		return nil, NewEvidenceError("request_body_changed")
+		return nil, err
 	}
 	if SHA256Bytes(buf) != entry.lineSHA256 {
 		return nil, NewEvidenceError("request_body_changed")
@@ -259,6 +274,59 @@ func (p *PreparedRequests) RecordByID(reqID string) (*PreparedRequestRecord, err
 	}
 	p.rows[reqID] = rec
 	return &rec, nil
+}
+
+func (p *PreparedRequests) readVerifiedLine(path, phys string, entry preparedEntry) ([]byte, error) {
+	if !p.compressed {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, NewEvidenceError("request_body_changed")
+		}
+		defer f.Close()
+		totalSize, err := f.Seek(0, io.SeekEnd)
+		if err != nil || totalSize != p.evidence.reads.sizes[phys] {
+			return nil, NewEvidenceError("request_body_changed")
+		}
+		if _, err := f.Seek(entry.offset, io.SeekStart); err != nil {
+			return nil, NewEvidenceError("request_body_changed")
+		}
+		buf := make([]byte, entry.length)
+		if _, err := io.ReadFull(f, buf); err != nil {
+			return nil, NewEvidenceError("request_body_changed")
+		}
+		return buf, nil
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != p.evidence.reads.sizes[phys] {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	defer f.Close()
+	rawCounter := newCountingHashReader(f)
+	gzr, err := gzip.NewReader(rawCounter)
+	if err != nil {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	defer gzr.Close()
+	if entry.offset > 0 {
+		if _, err := io.CopyN(io.Discard, gzr, entry.offset); err != nil {
+			return nil, NewEvidenceError("request_body_changed")
+		}
+	}
+	buf := make([]byte, entry.length)
+	if _, err := io.ReadFull(gzr, buf); err != nil {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	if err := rawCounter.Drain(); err != nil {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	if rawCounter.Size() != p.evidence.reads.sizes[phys] || rawCounter.Digest() != p.evidence.reads.hashes[phys] {
+		return nil, NewEvidenceError("request_body_changed")
+	}
+	return buf, nil
 }
 
 // Row validates event identity and phase against the verified prepared request record.

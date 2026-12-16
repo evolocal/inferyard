@@ -274,8 +274,11 @@ func (m *liveRunMonitor) processLive(force bool) {
 	m.flushUpdates(force)
 }
 
-func (m *liveRunMonitor) tailRows(filePath string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
-	rows, c, e := evidence.Tail(filePath, *cursor)
+func (m *liveRunMonitor) tailRows(dir, name string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
+	rows, c, e := evidence.Tail(filepath.Join(dir, name), *cursor)
+	if os.IsNotExist(e) {
+		rows, c, e = evidence.TailLog(dir, name, *cursor)
+	}
 	if e != nil && !os.IsNotExist(e) {
 		m.tailErr = e
 		m.cancel()
@@ -304,7 +307,7 @@ func (m *liveRunMonitor) pollFallback(force bool) {
 		return
 	}
 	if !m.streamedEvents {
-		rows, ok := m.tailRows(filepath.Join(path, "events.jsonl"), &m.ec, &m.lastEventSeq)
+		rows, ok := m.tailRows(path, "events.jsonl", &m.ec, &m.lastEventSeq)
 		if !ok {
 			return
 		}
@@ -314,7 +317,7 @@ func (m *liveRunMonitor) pollFallback(force bool) {
 		}
 	}
 	if !m.streamedMemory {
-		rows, ok := m.tailRows(filepath.Join(path, "memory.jsonl"), &m.mc, &m.lastMemSeq)
+		rows, ok := m.tailRows(path, "memory.jsonl", &m.mc, &m.lastMemSeq)
 		if !ok {
 			return
 		}
@@ -370,6 +373,7 @@ func (s *Service) executeStandardRun(t *runEntry) {
 	if t.local != nil {
 		defer s.cleanupCancelledCandidate(ctx, t)
 		if failure := s.prepareCandidateRun(ctx, t); failure != nil {
+			s.cleanupManagedRunDirs(t)
 			s.finishCandidatePreparation(t, ctx, failure)
 			return
 		}
@@ -389,5 +393,8 @@ func (s *Service) executeStandardRun(t *runEntry) {
 
 	outcome := mon.waitForDone(ctx, done, exclusivity)
 	exclusivity.finish(t)
+	if t.local != nil {
+		s.cleanupManagedRunDirs(t)
+	}
 	s.finalizeStandardRun(ctx, t, mon.agg, mon.tailErr, outcome)
 }

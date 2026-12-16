@@ -116,7 +116,9 @@ func (t *TrialEvidence) PreparedRequestIDs() ([]string, error) {
 }
 
 func (t *TrialEvidence) reference(name string, member map[string]any) map[string]any {
-	ref := map[string]any{"path": name, "sha256": t.reads.hashes[name]}
+	phys := t.reads.PhysicalName(name)
+	sha, _ := t.reads.FileHash(phys)
+	ref := map[string]any{"path": phys, "sha256": sha}
 	if member != nil {
 		ref["member"] = member
 	}
@@ -211,19 +213,20 @@ func (t *TrialEvidence) PreparedRequestRef(reqID string) (map[string]any, error)
 
 // LogRef returns the verifiable evidence reference for a JSONL log file.
 func (t *TrialEvidence) LogRef(name string) (map[string]any, error) {
-	if !strings.HasSuffix(name, ".jsonl") {
+	logical := CanonicalLogName(name)
+	if !strings.HasSuffix(logical, ".jsonl") {
 		return nil, NewEvidenceError("invalid_log_reference")
 	}
-	if name == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
 		if err := t.prepared.Scan(); err != nil {
 			return nil, err
 		}
 	} else {
-		if _, _, err := t.CheckedJSONL(name); err != nil {
+		if _, _, err := t.CheckedJSONL(logical); err != nil {
 			return nil, err
 		}
 	}
-	return t.reference(name, nil), nil
+	return t.reference(logical, nil), nil
 }
 
 func (t *TrialEvidence) checkIdentity(row map[string]any) error {
@@ -242,12 +245,15 @@ func (t *TrialEvidence) checkSealed(name string) error {
 		return nil
 	}
 	files, _ := asMap(t.manifest["files"])
-	info, ok := asMap(files[name])
+	phys := t.reads.PhysicalName(name)
+	info, ok := asMap(files[phys])
 	if !ok {
 		return NewEvidenceError("original_evidence_unsealed")
 	}
 	expectedBytes, bOk := asNonNegInt(info["bytes"])
-	if info["sha256"] != t.reads.hashes[name] || !bOk || expectedBytes != t.reads.sizes[name] {
+	gotSHA, hasSHA := t.reads.FileHash(phys)
+	gotBytes, hasBytes := t.reads.FileSize(phys)
+	if !hasSHA || !hasBytes || info["sha256"] != gotSHA || !bOk || expectedBytes != gotBytes {
 		return NewEvidenceError("original_evidence_hash_mismatch")
 	}
 	return nil

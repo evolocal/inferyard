@@ -2,8 +2,7 @@ package evidence
 
 import (
 	"bufio"
-	"crypto/sha256"
-	"encoding/hex"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +24,7 @@ type TrialReads struct {
 	documents    map[string]any
 	hashes       map[string]string
 	sizes        map[string]int64
+	physical     map[string]string
 	errors       map[string]error
 	recordErrors map[string]error
 	logs         map[string]jsonlCacheEntry
@@ -41,6 +41,7 @@ func NewTrialReads(root string) (*TrialReads, error) {
 		documents:    map[string]any{},
 		hashes:       map[string]string{},
 		sizes:        map[string]int64{},
+		physical:     map[string]string{},
 		errors:       map[string]error{},
 		recordErrors: map[string]error{},
 		logs:         map[string]jsonlCacheEntry{},
@@ -64,8 +65,53 @@ func (r *TrialReads) Hashes() map[string]string { return r.hashes }
 func (r *TrialReads) Sizes() map[string]int64   { return r.sizes }
 func (r *TrialReads) Errors() map[string]error  { return r.errors }
 
+// PhysicalName returns the resolved physical filename for name (e.g. "events.jsonl.gz" for "events.jsonl").
+func (r *TrialReads) PhysicalName(name string) string {
+	logical := CanonicalLogName(name)
+	if phys, ok := r.physical[logical]; ok && phys != "" {
+		return phys
+	}
+	if isJSONLName(name) {
+		if phys, _, exists, err := ResolveLogName(r.root, logical); err == nil && exists {
+			return phys
+		}
+		if r.manifest != nil {
+			if files, ok := asMap(r.manifest["files"]); ok {
+				if phys, ok := HasManifestFile(files, logical); ok {
+					return phys
+				}
+			}
+		}
+	}
+	return name
+}
+
+// FileHash looks up the cached physical SHA-256 digest by physical or logical name.
+func (r *TrialReads) FileHash(name string) (string, bool) {
+	if h, ok := r.hashes[name]; ok {
+		return h, true
+	}
+	phys := r.PhysicalName(name)
+	h, ok := r.hashes[phys]
+	return h, ok
+}
+
+// FileSize looks up the cached physical byte size by physical or logical name.
+func (r *TrialReads) FileSize(name string) (int64, bool) {
+	if sz, ok := r.sizes[name]; ok {
+		return sz, true
+	}
+	phys := r.PhysicalName(name)
+	sz, ok := r.sizes[phys]
+	return sz, ok
+}
+
 // Exists reports whether name exists under root (rejecting unsafe paths and symlinks).
 func (r *TrialReads) Exists(name string) (bool, error) {
+	if isJSONLName(name) {
+		_, _, exists, err := ResolveLogName(r.root, name)
+		return exists, err
+	}
 	p, err := LocalFile(r.root, name)
 	if err != nil {
 		return false, err
@@ -158,78 +204,111 @@ func (r *TrialReads) CheckedJSONObject(name string) (map[string]any, error) {
 	return obj, nil
 }
 
-// JSONL reads and caches newline-delimited JSON objects while computing exact file digest and size.
+// JSONL reads and caches newline-delimited JSON objects while computing exact physical digest and size.
 func (r *TrialReads) JSONL(name string) ([]map[string]any, []string) {
-	if entry, cached := r.logs[name]; cached {
+	logical := CanonicalLogName(name)
+	if entry, cached := r.logs[logical]; cached {
 		return entry.records, append([]string(nil), entry.tails...)
 	}
-	p, err := LocalFile(r.root, name)
+	phys, compressed, exists, err := ResolveLogName(r.root, logical)
 	if err != nil {
-		r.errors[name] = err
+		r.errors[logical] = err
+		return nil, nil
+	}
+	if !exists {
+		r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
+		return nil, nil
+	}
+	p, err := LocalFile(r.root, phys)
+	if err != nil {
+		r.errors[logical] = err
 		return nil, nil
 	}
 	info, err := os.Lstat(p)
 	if err != nil || !info.Mode().IsRegular() {
-		r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+		r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 		return nil, nil
 	}
 	f, err := os.Open(p)
 	if err != nil {
-		r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+		r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 		return nil, nil
 	}
 	defer f.Close()
 
+	rawCounter := newCountingHashReader(f)
+	var stream io.Reader = rawCounter
+	var gzr *gzip.Reader
+	if compressed {
+		gzr, err = gzip.NewReader(rawCounter)
+		if err != nil {
+			r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
+			return nil, nil
+		}
+		defer gzr.Close()
+		stream = gzr
+	}
+
 	records := []map[string]any{}
 	var tails []string
-	h := sha256.New()
-	var size int64
-	reader := bufio.NewReader(f)
+	var uncompressedSize int64
+	reader := bufio.NewReader(stream)
 	for {
 		line, rErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
-			_, _ = h.Write(line)
 			if line[len(line)-1] != '\n' {
-				tails = append(tails, fmt.Sprintf("truncated_tail_at_byte:%d", size))
+				tails = append(tails, fmt.Sprintf("truncated_tail_at_byte:%d", uncompressedSize))
 			} else if !utf8.Valid(line) {
-				if r.recordErrors[name] == nil {
-					r.recordErrors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				if r.recordErrors[logical] == nil {
+					r.recordErrors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 				}
-				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 			} else if parsed, pErr := canonicaljson.ParseStrict(line); pErr != nil {
-				if r.recordErrors[name] == nil {
-					r.recordErrors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				if r.recordErrors[logical] == nil {
+					r.recordErrors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 				}
-				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 			} else if obj, ok := asMap(parsed); !ok {
-				if r.recordErrors[name] == nil {
-					r.recordErrors[name] = NewEvidenceError("invalid_jsonl_record")
+				if r.recordErrors[logical] == nil {
+					r.recordErrors[logical] = NewEvidenceError("invalid_jsonl_record")
 				}
-				r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+				r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 			} else {
 				records = append(records, obj)
 			}
-			size += int64(len(line))
+			uncompressedSize += int64(len(line))
 		}
 		if rErr == io.EOF {
 			break
 		}
 		if rErr != nil {
-			r.errors[name] = NewEvidenceError("corrupt_jsonl_evidence")
+			r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
 			return records, tails
 		}
 	}
-	r.hashes[name] = hex.EncodeToString(h.Sum(nil))
-	r.sizes[name] = size
-	r.logs[name] = jsonlCacheEntry{records: records, tails: tails}
+	if gzr != nil {
+		if err := gzr.Close(); err != nil {
+			r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
+			return records, tails
+		}
+	}
+	if err := rawCounter.Drain(); err != nil {
+		r.errors[logical] = NewEvidenceError("corrupt_jsonl_evidence")
+		return records, tails
+	}
+	r.physical[logical] = phys
+	r.hashes[phys] = rawCounter.Digest()
+	r.sizes[phys] = rawCounter.Size()
+	r.logs[logical] = jsonlCacheEntry{records: records, tails: tails}
 	return records, append([]string(nil), tails...)
 }
 
 // CheckedJSONL returns parsed JSONL records and tail notes, or the first recorded error.
 func (r *TrialReads) CheckedJSONL(name string) ([]map[string]any, []string, error) {
-	records, tails := r.JSONL(name)
-	if err := r.errors[name]; err != nil {
-		if recErr := r.recordErrors[name]; recErr != nil {
+	logical := CanonicalLogName(name)
+	records, tails := r.JSONL(logical)
+	if err := r.errors[logical]; err != nil {
+		if recErr := r.recordErrors[logical]; recErr != nil {
 			return nil, nil, recErr
 		}
 		return nil, nil, err
@@ -253,7 +332,7 @@ func (r *TrialReads) CheckInputErrors() error {
 	}
 	sort.Strings(keys)
 	for _, name := range keys {
-		if !Sidecars[name] {
+		if !Sidecars[CanonicalLogName(name)] {
 			return r.errors[name]
 		}
 	}
@@ -271,7 +350,7 @@ func (r *TrialReads) Preload(manifestFiles map[string]any) {
 		}
 	}
 	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {
-		if _, ok := manifestFiles[name]; ok {
+		if _, ok := HasManifestFile(manifestFiles, name); ok {
 			r.JSONL(name)
 		}
 	}

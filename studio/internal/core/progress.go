@@ -182,7 +182,7 @@ func appendPreparationDirSigs(h io.Writer, label, dir string, refKeys ...string)
 }
 
 func appendResultsProgressSigs(h io.Writer, resultsDir string) bool {
-	runMarkers := []string{"inputs.json", "manifest.json", "events.jsonl", "run.json"}
+	runMarkers := []string{"inputs.json", "manifest.json", "events.jsonl", "events.jsonl.gz", "run.json"}
 	extraMarkers := []string{"batch.json", "plan.json", "config.json", "frozen-plan/plan.json", "frozen-plan/config.json"}
 	return walkDirChildrenSigs(h, "results", resultsDir, func(name, child string) {
 		for _, m := range append(runMarkers, extraMarkers...) {

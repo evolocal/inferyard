@@ -154,6 +154,12 @@ func readSpeedPlan(path string) (SpeedPlanRef, *ApiError) {
 	return ref, nil
 }
 
+const speedResultFileSuffix = ".result.json"
+
+func isSpeedTaskRecordFile(name string) bool {
+	return strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, speedResultFileSuffix)
+}
+
 func saveSpeedTask(root string, task RunTask) error {
 	if root == "" || task.TaskId == "" || strings.ContainsAny(task.TaskId, `/\:.`) {
 		return os.ErrInvalid
@@ -175,6 +181,57 @@ func saveSpeedTask(root string, task RunTask) error {
 	return writeFileTempCommit(root, target, raw, 0, terminal(task.State), false)
 }
 
+func saveSpeedResult(root, taskID string, result inferyard.ContextSpeedResult) error {
+	if root == "" || taskID == "" || strings.ContainsAny(taskID, `/\:.`) || result.ReadState != "readable" || result.ReadError != nil {
+		return os.ErrInvalid
+	}
+	if resolved, err := Resolve(filepath.Dir(filepath.Dir(root)), root); err != nil || resolved != root {
+		return os.ErrInvalid
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return err
+	}
+	target := filepath.Join(root, taskID+speedResultFileSuffix)
+	if st, err := os.Lstat(target); err == nil && !st.Mode().IsRegular() {
+		return os.ErrInvalid
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return writeFileTempCommit(root, target, raw, 0600, true, false)
+}
+
+func loadPersistedSpeedResult(workspace, taskID string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, bool) {
+	if workspace == "" || taskID == "" || strings.ContainsAny(taskID, `/\:.`) || task == nil {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	root, err := Resolve(workspace, filepath.Join(workspace, "logs", "context-speed-tasks"))
+	if err != nil {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	target, err := Resolve(root, filepath.Join(root, taskID+speedResultFileSuffix))
+	if err != nil {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	st, err := os.Lstat(target)
+	if err != nil || !st.Mode().IsRegular() {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	raw, err := os.ReadFile(target)
+	if err != nil {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	var res inferyard.ContextSpeedResult
+	if json.Unmarshal(raw, &res) != nil || res.ReadState != "readable" {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	if validateContextSpeedPlanBindings(task, res) != nil {
+		return inferyard.ContextSpeedResult{}, false
+	}
+	return res, true
+}
+
 func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	u := s.userSettings()
 	w, results := workspaceRoot(u), s.resultsRoot(u)
@@ -191,7 +248,7 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 		return nil, Err("task_history_unreadable")
 	}
 	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
+		if !isSpeedTaskRecordFile(entry.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
@@ -285,19 +342,20 @@ func (s *Service) ReadContextSpeed(ctx context.Context, id string) (inferyard.Co
 		if !terminal(t.State) {
 			return inferyard.ContextSpeedResult{}, Conflict("run_active")
 		}
-		return s.readContextSpeed(ctx, "", t.ContextSpeed)
+		return s.readContextSpeed(ctx, t.TaskId, t.ContextSpeed)
 	}
 	return inferyard.ContextSpeedResult{}, Err("not_found")
 }
 
-func (s *Service) readContextSpeed(ctx context.Context, _ string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, *ApiError) {
+func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *ContextSpeedTask) (inferyard.ContextSpeedResult, *ApiError) {
 	fail := func(code string) (inferyard.ContextSpeedResult, *ApiError) {
 		return inferyard.ContextSpeedResult{}, Err(code)
 	}
 	if task == nil || task.Batch == nil {
 		return fail("batch_not_created")
 	}
-	results := s.resultsRoot(s.userSettings())
+	u := s.userSettings()
+	w, results := workspaceRoot(u), s.resultsRoot(u)
 	if results == nil {
 		return fail("settings_incomplete")
 	}
@@ -307,6 +365,11 @@ func (s *Service) readContextSpeed(ctx context.Context, _ string, task *ContextS
 	}
 	if ctx.Err() != nil {
 		return fail("cancelled")
+	}
+	if _, statErr := os.Lstat(path); os.IsNotExist(statErr) && w != nil && taskID != "" {
+		if persisted, ok := loadPersistedSpeedResult(*w, taskID, task); ok {
+			return persisted, nil
+		}
 	}
 	planSHA := ""
 	if task.Plan != nil {
@@ -371,19 +434,27 @@ func contextSpeedReadError(exitCode int, reason string) *ApiError {
 	return e
 }
 
+func validateContextSpeedPlanBindings(task *ContextSpeedTask, r inferyard.ContextSpeedResult) *ApiError {
+	if task.Plan == nil {
+		return nil
+	}
+	if r.Source.PlanSHA256 != task.Plan.SHA256 || len(task.Plan.TrialIDs) != 5 || len(r.Samples) != len(task.Plan.TrialIDs) {
+		return Err("plan_identity_mismatch")
+	}
+	for i, sample := range r.Samples {
+		if sample.TrialID != task.Plan.TrialIDs[i] {
+			return Err("trial_identity_mismatch")
+		}
+	}
+	return nil
+}
+
 func validateContextSpeedBindings(resultsRoot, path, evidenceDir string, task *ContextSpeedTask, r inferyard.ContextSpeedResult) *ApiError {
 	if returned, err := Resolve(resultsRoot, evidenceDir); err != nil || returned != path {
 		return Err("batch_identity_mismatch")
 	}
-	if task.Plan != nil {
-		if r.Source.PlanSHA256 != task.Plan.SHA256 || len(task.Plan.TrialIDs) != 5 {
-			return Err("plan_identity_mismatch")
-		}
-		for i, sample := range r.Samples {
-			if sample.TrialID != task.Plan.TrialIDs[i] {
-				return Err("trial_identity_mismatch")
-			}
-		}
+	if planErr := validateContextSpeedPlanBindings(task, r); planErr != nil {
+		return planErr
 	}
 	for _, sample := range r.Samples {
 		if sample.Run != nil {

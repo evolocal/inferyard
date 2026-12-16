@@ -351,6 +351,42 @@ func (s *ServiceSupervisor) StopOwned() {
 	wg.Wait()
 }
 
+// RemoveStopped removes a stopped or exited service from tracking and deletes its state directory.
+func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
+	if s == nil || serviceID == "" {
+		return nil
+	}
+	s.mu.Lock()
+	svc := s.services[serviceID]
+	if svc == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	if svc.status != "stopped" && svc.status != "exited" {
+		s.mu.Unlock()
+		return fmt.Errorf("service %s is still %s", serviceID, svc.status)
+	}
+	if svc.exitedCh != nil {
+		select {
+		case <-svc.exitedCh:
+		default:
+			s.mu.Unlock()
+			return fmt.Errorf("service %s process has not exited", serviceID)
+		}
+	}
+	if processIdentityMatches(svc.pid, svc.startTicks) {
+		s.mu.Unlock()
+		return fmt.Errorf("service %s process is still live", serviceID)
+	}
+	dir := svc.dir
+	delete(s.services, serviceID)
+	s.mu.Unlock()
+	if dir == "" {
+		return nil
+	}
+	return removeMatrixDirectChild(s.root, dir)
+}
+
 func isStrataFamily(family string) bool {
 	switch strings.ToLower(strings.TrimSpace(family)) {
 	case "strata", "polystrata", "polystrata-server":

@@ -30,7 +30,7 @@ func ContextSpeedBatchPaths(root string) ([]string, error) {
 			return nil
 		}
 		if path != resolvedRoot {
-			for _, runMarker := range []string{"inputs.json", "run.json", "events.jsonl"} {
+			for _, runMarker := range []string{"inputs.json", "run.json", "events.jsonl", "events.jsonl.gz"} {
 				if _, mErr := os.Lstat(filepath.Join(path, runMarker)); mErr == nil {
 					return filepath.SkipDir
 				}

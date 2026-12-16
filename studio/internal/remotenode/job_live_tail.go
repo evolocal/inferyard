@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"inferyard/internal/evidence"
 )
 
 const (
@@ -60,8 +62,8 @@ func newLiveRunTailer(runDir string) *liveRunTailer {
 func (t *liveRunTailer) poll() (bool, map[string]any, []map[string]any) {
 	t.tryLoadInputs()
 	var evRows, memRows []map[string]any
-	evRows, t.eventsOffset = readJSONLLinesOffset(filepath.Join(t.runDir, "events.jsonl"), t.eventsOffset)
-	memRows, t.memoryOffset = readJSONLLinesOffset(filepath.Join(t.runDir, "memory.jsonl"), t.memoryOffset)
+	evRows, t.eventsOffset = readJSONLLinesOffset(t.runDir, "events.jsonl", t.eventsOffset)
+	memRows, t.memoryOffset = readJSONLLinesOffset(t.runDir, "memory.jsonl", t.memoryOffset)
 	if len(evRows) == 0 && len(memRows) == 0 {
 		return false, t.snapshotProgress(), nil
 	}
@@ -311,17 +313,36 @@ func inputsDocPayload(doc map[string]any, name string) map[string]any {
 	return inner
 }
 
-func readJSONLLinesOffset(path string, offset int64) ([]map[string]any, int64) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, offset
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, offset
-	}
-	chunk, err := io.ReadAll(f)
-	if err != nil || len(chunk) == 0 {
+func readJSONLLinesOffset(dir, logicalName string, offset int64) ([]map[string]any, int64) {
+	var chunk []byte
+	f, err := os.Open(filepath.Join(dir, logicalName))
+	if err == nil {
+		defer func() { _ = f.Close() }()
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, offset
+		}
+		chunk, err = io.ReadAll(f)
+		if err != nil || len(chunk) == 0 {
+			return nil, offset
+		}
+	} else if os.IsNotExist(err) {
+		rc, _, oErr := evidence.OpenLog(dir, logicalName)
+		if oErr != nil {
+			return nil, offset
+		}
+		if offset > 0 {
+			if _, sErr := io.CopyN(io.Discard, rc, offset); sErr != nil {
+				_ = rc.Close()
+				return nil, offset
+			}
+		}
+		var rErr error
+		chunk, rErr = io.ReadAll(rc)
+		cErr := rc.Close()
+		if rErr != nil || cErr != nil || len(chunk) == 0 {
+			return nil, offset
+		}
+	} else {
 		return nil, offset
 	}
 	lastNL := bytes.LastIndexByte(chunk, '\n')

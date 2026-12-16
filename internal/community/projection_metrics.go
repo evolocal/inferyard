@@ -140,8 +140,8 @@ func (t fallbackPeakTracker) singleSourcePeak() *float64 {
 }
 
 // reduceFallbackMemoryPeaks mirrors reporting.MemoryView + dashboardMemory for service_rss and service_gpu_memory.
-func reduceFallbackMemoryPeaks(path string) (*float64, *float64) {
-	lines, _, err := readJSONLLines(path)
+func reduceFallbackMemoryPeaks(runDir string) (*float64, *float64) {
+	lines, _, err := readJSONLLines(runDir, "memory.jsonl")
 	if err != nil || len(lines) == 0 {
 		return nil, nil
 	}

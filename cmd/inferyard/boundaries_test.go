@@ -27,6 +27,7 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./internal/bundles",
 		"./internal/catalogue",
 		"./internal/catalog",
+		"./internal/cleanup",
 		"./internal/config",
 		"./internal/community",
 		"./internal/contracts/...",

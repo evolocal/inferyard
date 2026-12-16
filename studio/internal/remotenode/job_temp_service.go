@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -279,6 +280,49 @@ func stopTempService(svcMgr *ServiceManager, serviceID string, record map[string
 		return reason
 	}
 	return ""
+}
+
+func cleanupTempService(svcMgr *ServiceManager, serviceID string, record map[string]any, removeStopped bool) string {
+	reason := stopTempService(svcMgr, serviceID, record)
+	if reason == "" && removeStopped && svcMgr != nil && serviceID != "" {
+		_ = svcMgr.RemoveStopped(serviceID)
+	}
+	return reason
+}
+
+func removeDirectChildDir(parentDir, targetDir string) error {
+	parent := strings.TrimSpace(parentDir)
+	target := strings.TrimSpace(targetDir)
+	if parent == "" || target == "" {
+		return nil
+	}
+	cleanParent := filepath.Clean(parent)
+	cleanTarget := filepath.Clean(target)
+	base := filepath.Base(cleanTarget)
+	if base == "" || base == "." || base == ".." || filepath.Dir(cleanTarget) != cleanParent {
+		return errors.New("path_outside_parent")
+	}
+	if isSymlinkPath(cleanParent) || isSymlinkPath(cleanTarget) {
+		return errors.New("symlink_refused")
+	}
+	info, err := os.Lstat(cleanTarget)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("not_a_directory")
+	}
+	return os.RemoveAll(cleanTarget)
+}
+
+func removeJobOpsDir(jobDir, opsDir string) {
+	if strings.TrimSpace(opsDir) == "" || filepath.Base(filepath.Clean(opsDir)) != "ops" {
+		return
+	}
+	_ = removeDirectChildDir(jobDir, opsDir)
 }
 
 func sameRecordedEndpoint(ep jobServiceEndpoint, state *hostlock.State) bool {

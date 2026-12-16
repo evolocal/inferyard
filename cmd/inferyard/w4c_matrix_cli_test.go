@@ -162,4 +162,22 @@ func TestW4cMatrixCLIContractErrorsAndPaths(t *testing.T) {
 	if !strings.HasSuffix(env["evidence_dir"].(string), " out") {
 		t.Fatalf("path whitespace was trimmed: %q", env["evidence_dir"])
 	}
+
+	code, _, _ = runCLICmd(t, bin, nil, "matrix", "run", "--plan", planPath, "--out", outDir, "--prune-raw=false")
+	if code != 2 {
+		t.Fatalf("explicit --prune-raw=false: expected exit 2, got %d", code)
+	}
+
+	code, stdout, stderr = runCLICmd(t, bin, nil, "matrix", "run", "--plan", planPath, "--out", outDir, "--prune-raw", "--json")
+	if code != 3 {
+		t.Fatalf("resumed partial matrix with --prune-raw: expected exit 3, got %d\nstdout=%s\nstderr=%s", code, stdout, stderr)
+	}
+	var pruneEnv map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &pruneEnv); err != nil {
+		t.Fatalf("decode prune stdout: %v\n%s", err, stdout)
+	}
+	details, _ := pruneEnv["details"].(map[string]any)
+	if details["pruned_raw"] != false || details["prune_skipped_reason"] != "matrix_incomplete" {
+		t.Fatalf("expected prune skipped with matrix_incomplete, got details=%+v", details)
+	}
 }

@@ -59,7 +59,7 @@ func (e *NodeTrialExecutor) RunTrial(
 	ctx context.Context,
 	jobDir string,
 	params map[string]any,
-) (TrialOutcome, error) {
+) (outcome TrialOutcome, retErr error) {
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		return TrialOutcome{State: "failed", Reason: reason}, nil
 	}
@@ -100,7 +100,9 @@ func (e *NodeTrialExecutor) RunTrial(
 	}
 	defer func() {
 		if ownedSvcID != "" {
-			_ = e.Supervisor.Stop(ownedSvcID)
+			if stopErr := e.Supervisor.Stop(ownedSvcID); stopErr == nil && retErr == nil && outcome.State == "done" {
+				_ = e.Supervisor.RemoveStopped(ownedSvcID)
+			}
 		} else {
 			e.Supervisor.StopOwned()
 		}
@@ -114,8 +116,9 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	jobDir string,
 	params map[string]any,
 	reusedEP *ServiceEndpoint,
-) (TrialOutcome, error) {
+) (outcome TrialOutcome, retErr error) {
 	opsDir := filepath.Join(jobDir, "ops")
+	defer func() { _ = removeMatrixDirectChild(jobDir, opsDir) }()
 	resultsRoot := filepath.Join(jobDir, "results")
 	for _, dir := range []string{
 		filepath.Join(opsDir, "candidates"),
@@ -180,7 +183,11 @@ func (e *NodeTrialExecutor) runCandidateJob(
 		}
 		activeEP = &ep
 		tempSvcID := ep.ServiceID
-		defer func() { _ = e.Supervisor.Stop(tempSvcID) }()
+		defer func() {
+			if stopErr := e.Supervisor.Stop(tempSvcID); stopErr == nil && retErr == nil && outcome.State == "done" {
+				_ = e.Supervisor.RemoveStopped(tempSvcID)
+			}
+		}()
 	}
 
 	completedRuns := make([]string, 0, len(bundles))
@@ -237,10 +244,12 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	}
 
 	jobID := fmt.Sprintf("%s-%s", filepath.Base(filepath.Dir(jobDir)), randomHex16()[:8])
-	reportDir := filepath.Join(e.StateDir, "reports", "report-"+jobID)
-	if err := os.MkdirAll(filepath.Dir(reportDir), 0o755); err != nil {
+	reportsRoot := filepath.Join(e.StateDir, "reports")
+	reportDir := filepath.Join(reportsRoot, "report-"+jobID)
+	if err := os.MkdirAll(reportsRoot, 0o755); err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error(), RunPath: lastRunPath}, nil
 	}
+	defer func() { _ = removeMatrixDirectChild(reportsRoot, reportDir) }()
 	reportPath, err := ExportVerifiedReport(ctx, completedRuns, reportDir)
 	if err != nil {
 		return mapJobFailure(ctx, err)
@@ -249,10 +258,11 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	if err != nil {
 		return TrialOutcome{State: "failed", Reason: err.Error(), RunPath: lastRunPath}, nil
 	}
+	metrics := MetricsFromReport(doc)
 	saveJobReceipt(jobDir, jobID, lastRunPath, "done")
 	return TrialOutcome{
 		State:   "done",
 		RunPath: lastRunPath,
-		Metrics: MetricsFromReport(doc),
+		Metrics: metrics,
 	}, nil
 }

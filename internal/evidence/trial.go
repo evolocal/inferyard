@@ -161,6 +161,9 @@ func (t *TrialEvidence) ContainerTails() map[string][]string {
 
 func (t *TrialEvidence) Exists(name string) (bool, error) { return t.reads.Exists(name) }
 
+// LogSHA256 returns the cached physical SHA-256 digest of a log by physical or logical name.
+func (t *TrialEvidence) LogSHA256(name string) (string, bool) { return t.reads.FileHash(name) }
+
 // Input returns one of the 5 frozen input documents ("run", "plan", "selection", "config", "bundle").
 func (t *TrialEvidence) Input(kind string) (map[string]any, error) {
 	fileName, ok := InputFiles[kind]
@@ -198,11 +201,12 @@ func (t *TrialEvidence) Bundle() (map[string]any, error)    { return t.Input("bu
 
 // JSONL reads a JSONL stream under the trial directory.
 func (t *TrialEvidence) JSONL(name string) ([]map[string]any, []string, error) {
-	if name == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	logical := CanonicalLogName(name)
+	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
 		return nil, nil, NewEvidenceError("prepared_requests_require_identity_query")
 	}
 	if t.layoutVersion == LayoutVersionV2 && t.manifest == nil {
-		ok, err := t.Exists(name)
+		ok, err := t.Exists(logical)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -210,17 +214,18 @@ func (t *TrialEvidence) JSONL(name string) ([]map[string]any, []string, error) {
 			return []map[string]any{}, nil, nil
 		}
 	}
-	recs, tails := t.reads.JSONL(name)
+	recs, tails := t.reads.JSONL(logical)
 	return recs, tails, nil
 }
 
 // CheckedJSONL reads a JSONL stream, rejecting corrupt records and truncated sealed layout-2 logs.
 func (t *TrialEvidence) CheckedJSONL(name string) ([]map[string]any, []string, error) {
-	if name == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	logical := CanonicalLogName(name)
+	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
 		return nil, nil, NewEvidenceError("prepared_requests_require_identity_query")
 	}
 	if t.layoutVersion == LayoutVersionV2 && t.manifest == nil {
-		ok, err := t.Exists(name)
+		ok, err := t.Exists(logical)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -228,7 +233,7 @@ func (t *TrialEvidence) CheckedJSONL(name string) ([]map[string]any, []string, e
 			return []map[string]any{}, nil, nil
 		}
 	}
-	recs, tails, err := t.reads.CheckedJSONL(name)
+	recs, tails, err := t.reads.CheckedJSONL(logical)
 	if err != nil {
 		return nil, nil, err
 	}

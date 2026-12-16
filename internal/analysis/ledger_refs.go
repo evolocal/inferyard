@@ -95,7 +95,7 @@ func buildMeasurementContextInput(
 		}, nil
 	}
 	loadLog := func(name string) (SealedArtifact, error) {
-		if _, ok := manifestFiles[name]; !ok {
+		if _, ok := evidence.HasManifestFile(manifestFiles, name); !ok {
 			return SealedArtifact{}, nil
 		}
 		recs, trunc, err := ev.CheckedJSONL(name)
@@ -147,7 +147,7 @@ func preloadEvidence(ev *evidence.TrialEvidence, manifestFiles map[string]any) {
 	_, _ = ev.AllObservations()
 	_, _ = ev.PreparedRequestIDs()
 	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {
-		if _, ok := manifestFiles[name]; ok {
+		if _, ok := evidence.HasManifestFile(manifestFiles, name); ok {
 			_, _, _ = ev.JSONL(name)
 		}
 	}

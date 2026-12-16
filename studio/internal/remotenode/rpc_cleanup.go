@@ -82,11 +82,15 @@ func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RP
 }
 
 func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
-	jobTargets, rpcErr := listFinishedJobResultDirs(a.creds.StateDir)
+	jobTargets, rpcErr := listFinishedJobCleanupTargets(a.creds.StateDir)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	wsTargets, rpcErr := collectWorkspaceCleanupTargets(a.creds.StateDir)
+	wsTargets, rpcErr := collectWorkspaceCleanupTargets(a.creds.StateDir, a.receipts)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	stoppedServices, rpcErr := collectStoppedServiceCleanupTargets(a.creds.StateDir, a.receipts)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -96,7 +100,12 @@ func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
 			return nil, rpcErr
 		}
 	}
-	removed := make([]string, 0, len(unique))
+	for _, svc := range stoppedServices {
+		if rpcErr := checkCleanupTree(svc.dir); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
+	removed := make([]string, 0, len(unique)+len(stoppedServices))
 	for _, target := range unique {
 		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
 			continue
@@ -106,47 +115,24 @@ func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
 		}
 		removed = append(removed, target)
 	}
-	return map[string]any{"removed": removed}, nil
-}
-
-func collectWorkspaceCleanupTargets(stateDir string) ([]string, *remote.RPCError) {
-	var targets []string
-	reportsDir := filepath.Join(stateDir, "reports")
-	if rpcErr := checkCleanupTree(reportsDir); rpcErr != nil {
-		return nil, rpcErr
-	}
-	if entries, err := os.ReadDir(reportsDir); err == nil {
-		for _, ent := range entries {
-			if strings.HasPrefix(ent.Name(), "export-") {
-				targets = append(targets, filepath.Join(reportsDir, ent.Name()))
+	servicesRoot := filepath.Join(a.creds.StateDir, servicesDirName)
+	for _, svc := range stoppedServices {
+		if a.services != nil {
+			if err := a.services.RemoveStopped(svc.id); err != nil {
+				if isActiveServiceRemoveErr(err) {
+					continue
+				}
+				return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 			}
-		}
-	}
-	baseWS := defaultWorkspaceDir(stateDir)
-	for _, name := range []string{"candidates", "bound", "results", "reports"} {
-		root := filepath.Join(baseWS, name)
-		if rpcErr := checkCleanupTree(root); rpcErr != nil {
-			return nil, rpcErr
-		}
-		info, err := os.Stat(root)
-		if errors.Is(err, os.ErrNotExist) {
+			removed = append(removed, svc.dir)
 			continue
 		}
-		if err != nil {
+		if err := removeDirectChildDir(servicesRoot, svc.dir); err != nil {
 			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 		}
-		if !info.IsDir() {
-			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_invalid_root"}
-		}
-		children, err := os.ReadDir(root)
-		if err != nil {
-			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
-		}
-		for _, child := range children {
-			targets = append(targets, filepath.Join(root, child.Name()))
-		}
+		removed = append(removed, svc.dir)
 	}
-	return targets, nil
+	return map[string]any{"removed": removed}, nil
 }
 
 func collectCleanCheckTargets(absTarget, rawTarget, stateDir string) []string {

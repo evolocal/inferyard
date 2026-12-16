@@ -138,17 +138,12 @@ func readRunScorerVersion(runPathRaw any, baseDir string) string {
 	if err != nil || !info.IsDir() {
 		return ""
 	}
-	eventsFile := filepath.Join(runDir, "events.jsonl")
-	eInfo, err := os.Stat(eventsFile)
-	if err != nil || !eInfo.Mode().IsRegular() {
-		return ""
-	}
-	f, err := os.Open(eventsFile)
+	rc, _, err := evidence.OpenLog(runDir, "events.jsonl")
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
+	defer rc.Close()
+	reader := bufio.NewReader(rc)
 	for {
 		line, rErr := reader.ReadString('\n')
 		if line != "" {

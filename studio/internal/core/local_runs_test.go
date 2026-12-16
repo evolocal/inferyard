@@ -3,6 +3,7 @@ package core
 import (
 	"inferyard/studio/internal/core/proctree"
 	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
@@ -30,7 +31,10 @@ func TestLocalQueueReusesOwnedEngineWithinGroupAndHandoffsAcrossGroups(t *testin
 				t.Fatalf("expected same owned engine pid reused across group bundles, got pids=%v bundles=%v eng=%+v", pids, bundles, f.s.Engine())
 			}
 
-			nextTasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: []CandidateRun{f.candidates[0]}, AllowSingleBundle: true})
+			nextPath := filepath.Join(f.workspace, "candidates", "zh-core-next", "candidate.toml")
+			must(t, f.writeConfig(nextPath, "zh-core"))
+			nextCand := CandidateRun{CandidatePath: nextPath, Bundle: "zh-core", Family: family}
+			nextTasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: []CandidateRun{nextCand}, AllowSingleBundle: true})
 			mustAPI(t, failure)
 			for _, task := range f.done(t, nextTasks) {
 				if task.State != "done" || task.Exit.ExitCode != 0 {

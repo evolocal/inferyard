@@ -54,7 +54,15 @@ irm https://updates.evolocal.ai/install.ps1 | iex
 inferyard --version
 inferyard init --out ./ws
 inferyard --help
+
+# Preview or clean workspace intermediates / completed matrix raw artifacts
+inferyard clean --workspace ./ws --dry-run
+inferyard clean --workspace ./ws --scope all --yes
+inferyard clean --matrix-dir ./mx-out --scope all --yes
+inferyard matrix run --plan ./matrix-plan.json --out ./mx-out --prune-raw
 ```
+
+`inferyard clean` defaults to `--scope intermediates` (removing temporary configs, scratch dirs, and stopped engine logs while keeping results, reports, models, and engines); `--scope all --yes` clears benchmark artifacts from an initialized workspace or removes `smoke/`, `trials/`, and `.node-state/` from a completed matrix directory while keeping `matrix-summary.json` and `report/studio.json`. Passing `--prune-raw` to `inferyard matrix run` prunes those raw directories automatically after a complete run (incomplete runs keep raw files for resume).
 
 Prebuilt binaries are also available on [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) (see [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) for options), or build from source with Go `1.27+` (`go build -o inferyard ./cmd/inferyard`).
 
