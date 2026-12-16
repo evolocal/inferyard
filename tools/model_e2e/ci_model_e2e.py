@@ -20,6 +20,7 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -115,12 +116,32 @@ def cli(args: list[str], *, check: bool = True) -> tuple[int, JsonData]:
     return completed.returncode, payload
 
 
-def wait_health(url: str, timeout_seconds: float = 120.0) -> None:
+def pick_free_port(host: str = "127.0.0.1") -> int:
+    """Allocate an ephemeral free loopback TCP port to avoid colliding with host services."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind((host, 0))
+        return int(sock.getsockname()[1])
+
+
+def wait_health(
+    url: str,
+    timeout_seconds: float = 120.0,
+    *,
+    process: subprocess.Popen[bytes] | subprocess.Popen[str] | None = None,
+) -> None:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
+        if process is not None and process.poll() is not None:
+            raise SystemExit(
+                f"service at {url} exited before becoming healthy (exit {process.returncode})"
+            )
         try:
             with urllib.request.urlopen(f"{url}/health", timeout=5) as response:
                 if json.load(response).get("status") == "ok":
+                    if process is not None and process.poll() is not None:
+                        raise SystemExit(
+                            f"service at {url} exited before becoming healthy (exit {process.returncode})"
+                        )
                     return
         except (OSError, ValueError):
             pass
@@ -190,6 +211,7 @@ def prepare_candidate(
     model: Path,
     engine_binary: Path | None,
     model_source: Path | None,
+    port: int,
 ) -> Path:
     bundle_path = bench_ops / "bundles" / f"{bundle}.json"
     results, system, out = root / "bench-work" / "results", platform.system(), bench_ops / "candidate"
@@ -197,20 +219,23 @@ def prepare_candidate(
     if system == "Darwin":
         cli([
             "config", "create", "--preflight", str(preflight), "--engine", str(engine_binary),
-            "--bundle", str(bundle_path), "--results", str(results), "--out", str(out), *source_args,
+            "--bundle", str(bundle_path), "--results", str(results), "--port", str(port),
+            "--out", str(out), *source_args,
         ])
         return out / "candidate.toml"
     if system == "Windows":
         receipt = root / "assets" / "runtime" / "runtime-receipt.json"
         cli([
             "config", "create", "--preflight", str(preflight), "--runtime-receipt", str(receipt),
-            "--bundle", str(bundle_path), "--results", str(results), "--out", str(out), *source_args,
+            "--bundle", str(bundle_path), "--results", str(results), "--port", str(port),
+            "--out", str(out), *source_args,
         ])
         return out / "candidate.toml"
     if system == "Linux":
         assert engine_binary is not None
         return prepare_linux_candidate(
-            cli, root, bench_ops, bundle, model=model, engine_binary=engine_binary, source_args=source_args,
+            cli, root, bench_ops, bundle, model=model, engine_binary=engine_binary,
+            source_args=source_args, port=port,
         )
     raise SystemExit(f"unsupported platform {system}")
 
@@ -336,13 +361,16 @@ def main() -> int:
     engine_binary = extract_engine(args.engine_archive, root / "assets" / "engine") if platform.system() != "Windows" else None
     if platform.system() == "Windows":
         prepare_runtime(root, preflight, args.engine_archive, args.runtime_archive)
+    service_port = pick_free_port()
     smoke_candidate = prepare_candidate(
         root, bench_ops_smoke, SMOKE_BUNDLE, preflight=preflight,
         model=args.model, engine_binary=engine_binary, model_source=args.model_source,
+        port=service_port,
     )
     svg_candidate = prepare_candidate(
         root, bench_ops_svg, SVG_BUNDLE, preflight=preflight,
         model=args.model, engine_binary=engine_binary, model_source=args.model_source,
+        port=service_port,
     )
     identity = read_candidate(smoke_candidate)
     if identity != read_candidate(svg_candidate):
@@ -357,7 +385,7 @@ def main() -> int:
             stdout=server_log, stderr=subprocess.STDOUT,
         )
         try:
-            wait_health(url)
+            wait_health(url, process=service)
             smoke_dir = run_leg(bench_ops_smoke, smoke_candidate, pid=service.pid, url=url)
             svg_dir = run_leg(bench_ops_svg, svg_candidate, pid=service.pid, url=url)
             cli(["report", "--runs", str(smoke_dir), str(svg_dir), "--out", str(bench_work / "report")])

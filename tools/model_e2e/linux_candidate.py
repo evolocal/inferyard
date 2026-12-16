@@ -85,7 +85,9 @@ def _render_toml(doc: dict[str, TomlValue]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def fill_linux_template(template: Path, out_dir: Path, *, bundle: str, assets: Path, results: Path) -> Path:
+def fill_linux_template(
+    template: Path, out_dir: Path, *, bundle: str, assets: Path, results: Path, port: int = 48857
+) -> Path:
     details = json.loads((assets / "assets.json").read_text(encoding="utf-8"))
     startup_args = [
         "-m",
@@ -103,7 +105,7 @@ def fill_linux_template(template: Path, out_dir: Path, *, bundle: str, assets: P
         "--host",
         "127.0.0.1",
         "--port",
-        "48857",
+        str(port),
         "--no-webui",
         "--reasoning",
         "off",
@@ -139,6 +141,7 @@ def fill_linux_template(template: Path, out_dir: Path, *, bundle: str, assets: P
         "REPLACE_ENGINE_PATH": str(details["engine"]["path"]),
         "REPLACE_ENGINE_SHA256": details["engine"]["sha256"],
         '"REPLACE_EXACT_STARTUP_ARGUMENTS"': ", ".join(json.dumps(item) for item in startup_args),
+        'url = "http://127.0.0.1:48857"': f'url = "http://127.0.0.1:{port}"',
         "REPLACE_SELECTED_BUNDLE": bundle,
         "REPLACE_BUNDLE_VERSION": json.loads(
             (out_dir / "bundles" / f"{bundle}.json").read_text(encoding="utf-8")
@@ -179,6 +182,7 @@ def prepare_linux_candidate(
     model: Path,
     engine_binary: Path,
     source_args: Sequence[str],
+    port: int = 48857,
 ) -> Path:
     """Prepare a Linux candidate via strict template on bare-metal or local-engine installation on VMs."""
     bundle_path = bench_ops / "bundles" / f"{bundle}.json"
@@ -214,6 +218,8 @@ def prepare_linux_candidate(
                 str(bundle_path),
                 "--results",
                 str(results),
+                "--port",
+                str(port),
                 "--out",
                 str(out),
                 *source_args,
@@ -246,4 +252,5 @@ def prepare_linux_candidate(
         bundle=bundle,
         assets=assets,
         results=results,
+        port=port,
     )

@@ -1,0 +1,200 @@
+"""Unit tests for model E2E port allocation, health checking, and Linux template wiring."""
+
+from __future__ import annotations
+
+import http.server
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import tomllib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TOOLS_DIR = Path(__file__).resolve().parent
+MODEL_E2E_DIR = TOOLS_DIR / "model_e2e"
+REPO_ROOT = TOOLS_DIR.parent
+sys.path.insert(0, str(MODEL_E2E_DIR))
+
+import ci_model_e2e
+import linux_candidate
+
+
+class _HealthHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path == "/health":
+            payload = json.dumps({"status": "ok"}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, fmt: str, *args: str) -> None:
+        del fmt, args
+
+
+class _CLIRecorder:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(
+        self, args: list[str], *, check: bool = True
+    ) -> tuple[int, ci_model_e2e.JsonData]:
+        del check
+        self.calls.append(list(args))
+        return 0, None
+
+
+class ModelE2ETests(unittest.TestCase):
+    def test_pick_free_port_avoids_bound_socket(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen(1)
+            occupied_port = int(occupied.getsockname()[1])
+            chosen = ci_model_e2e.pick_free_port()
+            self.assertGreater(chosen, 0)
+            self.assertLessEqual(chosen, 65535)
+            self.assertNotEqual(chosen, occupied_port)
+
+    def test_wait_health_fails_fast_when_owned_process_exited(self) -> None:
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler)
+        port = int(server.server_address[1])
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            exited = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(1)"])
+            exited.wait(timeout=10)
+            with self.assertRaises(SystemExit) as ctx:
+                ci_model_e2e.wait_health(
+                    f"http://127.0.0.1:{port}", timeout_seconds=5.0, process=exited
+                )
+            self.assertIn("exited before becoming healthy", str(ctx.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_prepare_candidate_forwards_explicit_port_on_darwin_and_windows(self) -> None:
+        for system_name in ("Darwin", "Windows"):
+            recorder = _CLIRecorder()
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                bench_ops = root / "bench-ops"
+                with (
+                    mock.patch.object(ci_model_e2e.platform, "system", return_value=system_name),
+                    mock.patch.object(ci_model_e2e, "cli", side_effect=recorder),
+                ):
+                    ci_model_e2e.prepare_candidate(
+                        root,
+                        bench_ops,
+                        "zh-smoke",
+                        preflight=root / "preflight.json",
+                        model=root / "model.gguf",
+                        engine_binary=root / "llama-server",
+                        model_source=None,
+                        port=51234,
+                    )
+            self.assertEqual(len(recorder.calls), 1)
+            cmd = recorder.calls[0]
+            port_idx = cmd.index("--port")
+            self.assertEqual(cmd[port_idx + 1], "51234")
+
+    def test_fill_linux_template_replaces_port_in_startup_args_and_endpoint(self) -> None:
+        template = (
+            REPO_ROOT
+            / "internal"
+            / "embedded"
+            / "data"
+            / "community"
+            / "configs"
+            / "linux.example.toml"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td)
+            (out_dir / "bundles").mkdir(parents=True)
+            (out_dir / "bundles" / "zh-smoke.json").write_text(
+                json.dumps({"version": "1.0.0"}), encoding="utf-8"
+            )
+            assets = out_dir / "assets" / "local-model"
+            assets.mkdir(parents=True)
+            (assets / "assets.json").write_text(
+                json.dumps(
+                    {
+                        "model": {"path": "/tmp/model.gguf"},
+                        "template": {"sha256": "a" * 64},
+                        "engine": {"path": "/tmp/llama-server", "sha256": "b" * 64},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            fake_env = {
+                "profile": "performance",
+                "governor": "performance",
+                "epp": "performance",
+                "ac_online": True,
+            }
+            with mock.patch.object(
+                linux_candidate, "_linux_environment_snapshot", return_value=fake_env
+            ):
+                candidate = linux_candidate.fill_linux_template(
+                    template,
+                    out_dir,
+                    bundle="zh-smoke",
+                    assets=assets,
+                    results=out_dir / "results",
+                    port=54321,
+                )
+            doc = tomllib.loads(candidate.read_text(encoding="utf-8"))
+            self.assertEqual(doc["endpoint"]["url"], "http://127.0.0.1:54321")
+            startup_args = doc["engine"]["startup_args"]
+            self.assertEqual(startup_args[startup_args.index("--port") + 1], "54321")
+
+    def test_prepare_linux_candidate_vm_forwards_explicit_port(self) -> None:
+        recorded: list[list[str]] = []
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bench_ops = root / "bench-ops"
+
+            def fake_cli(args: list[str]) -> tuple[int, linux_candidate.CliPayload]:
+                recorded.append(list(args))
+                if args[:2] == ["engine", "init-installation"]:
+                    out_path = Path(args[args.index("--out") + 1])
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    out_path.write_text("{}", encoding="utf-8")
+                elif args[:2] == ["config", "create"]:
+                    out_dir = Path(args[args.index("--out") + 1])
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "candidate.toml").write_text(
+                        "[conditions]\ncontext_size = 4096\n", encoding="utf-8"
+                    )
+                return 0, None
+
+            fake_env = {"profile": None, "governor": None, "epp": None, "ac_online": None}
+            with mock.patch.object(
+                linux_candidate, "_linux_environment_snapshot", return_value=fake_env
+            ):
+                linux_candidate.prepare_linux_candidate(
+                    fake_cli,
+                    root,
+                    bench_ops,
+                    "zh-smoke",
+                    model=root / "model.gguf",
+                    engine_binary=root / "llama-server",
+                    source_args=[],
+                    port=52345,
+                )
+        create_cmds = [cmd for cmd in recorded if cmd[:2] == ["config", "create"]]
+        self.assertEqual(len(create_cmds), 1)
+        cmd = create_cmds[0]
+        self.assertEqual(cmd[cmd.index("--port") + 1], "52345")
+
+
+if __name__ == "__main__":
+    unittest.main()
