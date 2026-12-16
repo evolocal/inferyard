@@ -89,13 +89,18 @@ func (s *viewState) openMySpace(tab int, highlightTicketID int64) {
 	if tab != spaceTabSubmissions && tab != spaceTabFeedback {
 		tab = spaceTabSubmissions
 	}
-	s.ensureCommunityAuthLoaded()
-	s.community.space.tab = tab
-	s.community.space.highlightTicketID = highlightTicketID
-	s.clearPublicUserState()
-	s.navigateTo("space", "")
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-	s.ensureSpaceLoaded(highlightTicketID > 0)
+	enter := func() {
+		s.ensureCommunityAuthLoaded()
+		s.community.space.tab = tab
+		s.community.space.highlightTicketID = highlightTicketID
+		s.clearPublicUserState()
+		s.navigateToNow("space", "")
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+		s.ensureSpaceLoaded(highlightTicketID > 0)
+	}
+	if !s.guardLeaveSettings("space", enter) {
+		enter()
+	}
 }
 
 func (s *viewState) ensureSpaceLoaded(force bool) {

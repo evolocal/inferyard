@@ -300,20 +300,25 @@ func TestMySpaceSignedOutAndSignedInManagementInApp(t *testing.T) {
 	settleFrames(tt)
 	click(t, tt, l10n.TR("community.space.profile.save"))
 	waitAsyncUpdates(t, pending, tt, func() bool { return s.community.space.editSubID == 0 && s.community.space.savingSubID == 0 })
-	if st.subVis != "anonymous" || st.subNote != "Edited note" {
-		t.Fatalf("expected submission patch applied, got vis=%q note=%q", st.subVis, st.subNote)
+	st.mu.Lock()
+	gotVis, gotNote := st.subVis, st.subNote
+	st.mu.Unlock()
+	if gotVis != "anonymous" || gotNote != "Edited note" {
+		t.Fatalf("expected submission patch applied, got vis=%q note=%q", gotVis, gotNote)
 	}
 
 	// Withdraw submission via confirmation modal, then delete withdrawn record.
 	click(t, tt, l10n.TR("community.space.submissions.withdraw"))
 	settleFrames(tt)
 	click(t, tt, l10n.TR("community.space.submissions.withdraw"))
-	waitAsyncUpdates(t, pending, tt, func() bool { return st.subStatus == "withdrawn" && s.community.space.busySubID == 0 })
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		return len(s.community.space.submissions) == 1 && s.community.space.submissions[0].Status == "withdrawn" && s.community.space.busySubID == 0
+	})
 
 	click(t, tt, l10n.TR("community.space.submissions.delete"))
 	settleFrames(tt)
 	click(t, tt, l10n.TR("community.space.submissions.delete"))
-	waitAsyncUpdates(t, pending, tt, func() bool { return st.subDeleted && len(s.community.space.submissions) == 0 })
+	waitAsyncUpdates(t, pending, tt, func() bool { return len(s.community.space.submissions) == 0 && s.community.space.busySubID == 0 })
 
 	// Switch to My Feedback tab, verify admin reply, close, and delete ticket.
 	click(t, tt, l10n.TRf("community.space.tab.feedback", "count", 1))
@@ -321,12 +326,21 @@ func TestMySpaceSignedOutAndSignedInManagementInApp(t *testing.T) {
 	requireTexts(t, tt, "Built-in leaderboard request", "Shipped in this build!")
 
 	click(t, tt, l10n.TR("community.space.feedback.close"))
-	waitAsyncUpdates(t, pending, tt, func() bool { return st.fbStatus == "closed" && s.community.space.busyTicketID == 0 })
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		return len(s.community.space.tickets) == 1 && s.community.space.tickets[0].Status == "closed" && s.community.space.busyTicketID == 0
+	})
 
 	click(t, tt, l10n.TR("community.space.feedback.delete"))
 	settleFrames(tt)
 	click(t, tt, l10n.TR("community.space.feedback.delete"))
-	waitAsyncUpdates(t, pending, tt, func() bool { return st.fbDeleted && len(s.community.space.tickets) == 0 })
+	waitAsyncUpdates(t, pending, tt, func() bool { return len(s.community.space.tickets) == 0 && s.community.space.busyTicketID == 0 })
+
+	st.mu.Lock()
+	subDeleted, fbDeleted := st.subDeleted, st.fbDeleted
+	st.mu.Unlock()
+	if !subDeleted || !fbDeleted {
+		t.Fatalf("expected server deletions recorded, subDeleted=%v fbDeleted=%v", subDeleted, fbDeleted)
+	}
 }
 
 func TestFeedbackReceiptNavigatesToInAppMySpace(t *testing.T) {

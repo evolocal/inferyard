@@ -74,31 +74,41 @@ func (s *viewState) ensureLeaderboardInited() *leaderboardUIState {
 }
 
 func (s *viewState) openLeaderboard(tab int) {
-	lb := s.ensureLeaderboardInited()
-	if tab >= leaderboardTabOfficial && tab <= leaderboardTabPelican {
-		lb.tab = tab
+	enter := func() {
+		lb := s.ensureLeaderboardInited()
+		if tab >= leaderboardTabOfficial && tab <= leaderboardTabPelican {
+			lb.tab = tab
+		}
+		lb.page = 0
+		s.clearPublicUserState()
+		s.navigateToNow("leaderboard", "")
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+		if lb.tab == leaderboardTabPelican {
+			s.ensurePelicanLoaded(false)
+		} else if lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions {
+			s.ensureLeaderboardPublicLoaded(false)
+		}
 	}
-	lb.page = 0
-	s.clearPublicUserState()
-	s.navigateTo("leaderboard", "")
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-	if lb.tab == leaderboardTabPelican {
-		s.ensurePelicanLoaded(false)
-	} else if lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions {
-		s.ensureLeaderboardPublicLoaded(false)
+	if !s.guardLeaveSettings("leaderboard", enter) {
+		enter()
 	}
 }
 
 func (s *viewState) openLeaderboardForArtifact(artifactID string) {
-	lb := s.ensureLeaderboardInited()
-	lb.tab = leaderboardTabAggregates
-	lb.filters = defaultLeaderboardFilters()
-	lb.filters.Query = strings.TrimSpace(artifactID)
-	lb.page = 0
-	s.clearPublicUserState()
-	s.navigateTo("leaderboard", "")
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
-	s.ensureLeaderboardPublicLoaded(false)
+	enter := func() {
+		lb := s.ensureLeaderboardInited()
+		lb.tab = leaderboardTabAggregates
+		lb.filters = defaultLeaderboardFilters()
+		lb.filters.Query = strings.TrimSpace(artifactID)
+		lb.page = 0
+		s.clearPublicUserState()
+		s.navigateToNow("leaderboard", "")
+		s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+		s.ensureLeaderboardPublicLoaded(false)
+	}
+	if !s.guardLeaveSettings("leaderboard", enter) {
+		enter()
+	}
 }
 
 func (s *viewState) ensureLeaderboardPublicLoaded(force bool) {
