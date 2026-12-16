@@ -1,5 +1,5 @@
 name: Nightly CI
-# Triggered solely via workflow_dispatch (scheduled externally by Lody at 03:15 Asia/Shanghai)
+# Triggered solely via workflow_dispatch (driven by an external scheduler)
 # so GitHub's drifting cron queue does not run a duplicate suite during daytime benchmarks.
 on:
   workflow_dispatch:

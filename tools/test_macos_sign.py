@@ -101,7 +101,7 @@ class MacOSSignTests(unittest.TestCase):
                     return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
                 if cmd[:3] == ["security", "find-identity", "-v"]:
                     return _ok(
-                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Xudong Guo ({SAMPLE_TEAM})"\n'
+                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Developer ({SAMPLE_TEAM})"\n'
                     )
                 return _ok()
 
@@ -153,7 +153,7 @@ class MacOSSignTests(unittest.TestCase):
                     )
                 if cmd[:3] == ["security", "find-identity", "-v"]:
                     return _ok(
-                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Xudong Guo ({SAMPLE_TEAM})"\n'
+                        stdout=f'  1) {SAMPLE_SHA1} "Developer ID Application: Example Developer ({SAMPLE_TEAM})"\n'
                     )
                 return _ok()
 

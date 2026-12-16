@@ -14,8 +14,8 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
 用户给出任务时，先核对以下最小输入（缺省按默认值推进，不反复打断）：
 
 - **模型来源**：HuggingFace URL（最常见）、ModelScope URL，或 `models/catalog.json` 中已有 `artifact_id`
-- **目标引擎与节点**：`llama-cpp`（跨三端）、`mlx-lm`（macOS Apple Silicon）、`vllm`（目录引擎 ID 为 `vllm`，Apple Silicon 专用版传 `--engine vllm-metal` 或手动补 `platforms: {"Darwin": ["metal"]}`）、`strata`（PolyStrata）；未指定节点时按硬件适配矩阵自动选择
-- **测评口径（默认）**：`zh-smoke` 门禁 + `zh-core` 主测、`reasoning_mode=on`、上下文 `8192`（Windows 8 GiB VRAM 混合模型可按需降为 `4096`）
+- **目标引擎与平台**：`llama-cpp`（跨三端）、`mlx-lm`（macOS Apple Silicon）、`vllm`（目录引擎 ID 为 `vllm`，Apple Silicon 专用版传 `--engine vllm-metal` 或手动补 `platforms: {"Darwin": ["metal"]}`）、`strata`（PolyStrata）；未指定节点时按硬件适配矩阵自动选择
+- **测评口径（默认）**：`zh-smoke` 门禁 + `zh-core` 主测、`reasoning_mode=on`、上下文 `8192`（低显存混合卸载场景可按需降为 `4096`）
 
 ## Phase 0：切分支与 HF → ModelScope 镜像优先入册（本机）
 
@@ -58,13 +58,13 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
    - 无论通过 Studio MCP 还是回退 CLI，均以 Studio `settings.json` 中的 `workspace_root` 为准（未配置时默认 `~/.inferyard/workspace/`）：模型下载写入 `<workspace>/models/<artifact_id>`，受管引擎安装到 `<workspace>/engines/`。
    - CLI `inferyard matrix run` 完成后会自动将 `<out>/report/studio.json` 镜像发布到 `<workspace>/reports/<run_id>/studio.json`（可用 `--reports-root` 显式覆盖；`--out` 位于系统临时目录且未显式指定 `--reports-root` 时默认跳过镜像），确保模型、引擎和报告在 Studio 中直接可见。
 
-## Phase 1：节点备货与资产盘点（Studio MCP / Lody 探索通道）
+## Phase 1：节点备货与资产盘点（Studio MCP / 远端准备）
 
 准备工作与正式批测严格拆分，不把升级、下载、排错混进正式批测会话：
 
-1. 用 `lody_catalog(action="machines")` 核对在线节点（`<mac-node>` / `<win-node>` / `<linux-node>`）；派发优先用 `worker-fast`，若模型路由不可用则切 `worker`。
-2. 向参测节点派发探索会话完成备货：
-   - 对齐 `inferyard` CLI 版本（三端与本机一致）；
+1. 确认目标参测节点（macOS / Windows / Linux）在线且工作区环境干净。
+2. 在各参测节点完成备货：
+   - 对齐 `inferyard` CLI 版本（各端与本机一致）；
    - 缺引擎时**必须使用受管安装命令**：`inferyard engine prepare` / `prepare-venv` / `prepare-polystrata`（禁止手搓 `uv venv`、手动解压或放外部二进制清单进 `engines/`）；
    - 缺模型时**直接传 Phase 0 锁定的 pinned URL**（远端节点已装 CLI 尚不含本地未发版的新 `artifact_id`）：
 
@@ -75,7 +75,7 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
      PolyStrata 模型走 `inferyard model acquire-polystrata --model-source modelscope ...`（无 MS 镜像时改用 `huggingface`）；
    - 执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 回传真实引擎与模型绝对路径（`--models-root` 指向父目录 `<models_dir>`）。
 
-## Phase 2：生成计划与三端并发正式批测
+## Phase 2：生成计划与多端并发正式批测
 
 按 `.agents/skills/multi-node-benchmark/SKILL.md` 与 `references/` 执行正式轨道：
 
@@ -83,13 +83,13 @@ description: "End-to-end model onboarding, ModelScope mirror-first lookup, multi
    - **关键约束**：计划中 `models[].name` **必须严格等于 `models/catalog.json` 中的 `artifact_id`**，后续 `catalog import-evidence` 才能直接匹配入库。
    - 计划统一落盘 `<run_root>/<run_id>/plans/<node>.matrix.json` 并维护 `ledger.json`。
    - 派发前通过 `matrix_validate` 校验计划合法且版本一致。
-2. **并行派发与托管**：用 `references/node-payloads.md` 正式模板派发，各端由 `lody_automation` 托管 `inferyard matrix run --plan <PLAN_PATH> --out <OUT_DIR>`，进程退出自动唤醒。
+2. **并行执行与托管**：用 `references/node-payloads.md` 正式模板分发，各端非交互托管执行 `inferyard matrix run --plan <PLAN_PATH> --out <OUT_DIR>` 并等待完成。
 3. **跨平台注意事项**：
-   - macOS 56 GiB+ 大模型组测前执行 `sudo sysctl iogpu.wired_limit_mb=57344`，测后必须恢复 `0`；
-   - Windows 16 GB RAM 节点带 `--no-mmap`，在可观测 `nvidia-smi` 的壳环境启动，遇旧 `HostLock` 先核验无残留进程再清理；
+   - macOS 超大模型组若测前临时调高了 `iogpu.wired_limit_mb`，测后必须立即执行 `sudo sysctl iogpu.wired_limit_mb=0` 恢复；
+   - Windows 低内存环境按需带 `--no-mmap`，在可观测 `nvidia-smi` 的壳环境启动，遇旧 `HostLock` 先核验无残留进程再清理；
    - 退出码 `2`（预检或环境阻塞）修复后用**同一计划、同一 `--out`** 续跑，不要清空目录；
-   - 若慢节点（如 Linux CPU 跑大模型）耗时远长于其他端，可在用户同意下**先收割已完成节点提 PR**，慢节点完成后再补交。
-4. **回收产物**：各端回传 `matrix-summary.json` 以及伴随的 `report/studio.json`，在本机保持同节点相对布局存放（`<run_root>/<run_id>/<node>/matrix-summary.json` 与 `<run_root>/<run_id>/<node>/report/studio.json`），不修改节点原始证据。
+   - 若慢节点（如纯 CPU 跑大模型）耗时远长于其他端，可在用户同意下**先收割已完成节点提 PR**，慢节点完成后再补交。
+4. **回收产物**：各端回传 `matrix-summary.json` 以及伴随的 `report/studio.json`，在汇总端保持同节点相对布局存放（`<run_root>/<run_id>/<node>/matrix-summary.json` 与 `<run_root>/<run_id>/<node>/report/studio.json`），不修改节点原始证据。
 
 ## Phase 3：证据入库、校准推荐与更新报告（本机）
 
@@ -124,4 +124,4 @@ mise run test:studio:all   # Studio 目录解析与单测
 ```
 
 - 全部通过后保留本地提交，向用户汇报改动内容、已执行检查与未验证/进行中节点；
-- 未经用户明确同意不执行 `git push` 或创建 PR；获准开 PR 后使用 `lody_session_manage(action="pr_link")` 将 PR 关联到当前会话。
+- 未经用户明确同意不执行 `git push` 或创建 PR。

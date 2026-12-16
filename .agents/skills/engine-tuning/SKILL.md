@@ -1,13 +1,13 @@
 ---
 name: engine-tuning
-description: "Systematic inference parameter tuning for local LLM engines (macOS Apple Silicon first, plus Windows/Linux) driven by InferYard CLI/MCP (`matrix_plan` variants and `zh-core` / `zh-context-speed` gates). Use when the user asks to tune model/engine speed, reduce memory pressure on macOS/Windows/Linux, compare KV quantization or speculative decoding variants, or find the best runtime arguments for a model."
+description: "Systematic inference parameter tuning for local LLM engines (Apple Silicon macOS, Windows, and Linux) driven by InferYard CLI/MCP (`matrix_plan` variants and `zh-core` / `zh-context-speed` gates). Use when the user asks to tune model/engine speed, reduce memory pressure on macOS/Windows/Linux, compare KV quantization or speculative decoding variants, or find the best runtime arguments for a model."
 ---
 
 # Engine Tuning (InferYard-Driven)
 
-面向 InferYard 的推理参数寻优闭环：**本机只做方案设计、静态校验与结果决策，严禁在本机跑模型**；所有模型运行与测评统一经 **Lody 派发到远端算力节点**（默认 64 GiB macOS 节点，按需扩展到 Windows / Linux 节点）。
+面向 InferYard 的推理参数寻优闭环：以冻结基线、单变量推进、双门验收（速度 + 质量）与封存证据核验为核心，适用于在目标机器直接执行，或由协调端生成/校验计划并派发到远端算力节点执行。
 
-> 跨机派发、节点托管与主机锁规则直接复用 `.agents/skills/multi-node-benchmark/SKILL.md`；本 Skill 聚焦「怎么选参数、怎么判胜负、何时停手」。
+> 跨机多端派发、节点托管与主机锁规则直接复用 `.agents/skills/multi-node-benchmark/SKILL.md`；本 Skill 聚焦「怎么选参数、怎么判胜负、何时停手」。
 
 ## 核心纪律（不得放宽）
 
@@ -26,46 +26,45 @@ description: "Systematic inference parameter tuning for local LLM engines (macOS
 
 | 场景 / 瓶颈 | Apple Silicon（macOS 统一内存） | Windows / Linux（独显 / CPU） |
 |---|---|---|
-| **内存撞墙 / 触发 Swap 或 OOM** | 1. 算统一内存账（权重 + KV + Metal 工作区 + 系统留白），绝不撞上 macOS 内存压缩/Swap<br>2. `llama-cpp` 启 `-fa on` + `-ctk/-ctv q8_0`（或 `q4_0`）<br>3. `vllm` 调 `--gpu-memory-utilization`（默认仅 `0.40`）<br>4. 大模型仅在必要时临时调 `iogpu.wired_limit_mb`（测后必归 `0`） | 1. 算显存账（权重 + KV + workspace + 桌面余量）<br>2. `llama-cpp` 调 `-fa on`、`-ctk/-ctv`、`-ngl`、16 GB RAM 用 `--no-mmap`<br>3. `ninfer` 按显存预算分层（KV / 专家缓存 / 缩 chunk） |
+| **内存撞墙 / 触发 Swap 或 OOM** | 1. 算统一内存账（权重 + KV + Metal 工作区 + 系统留白），绝不撞上 macOS 内存压缩/Swap<br>2. `llama-cpp` 启 `-fa on` + `-ctk/-ctv q8_0`（或 `q4_0`）<br>3. `vllm` 调 `--gpu-memory-utilization`（默认仅 `0.40`）<br>4. 大模型仅在必要时临时调 `iogpu.wired_limit_mb`（测后必归 `0`） | 1. 算显存账（权重 + KV + workspace + 桌面余量）<br>2. `llama-cpp` 调 `-fa on`、`-ctk/-ctv`、`-ngl`；低内存主机按需启用 `--no-mmap`<br>3. `ninfer` 按显存预算分层（KV / 专家缓存 / 缩 chunk） |
 | **单流 decode 慢** | 1. 确认未发生 Swap / 热降频 / 后台抢占<br>2. 先对比引擎家族（`mlx-lm` / `omlx` / `llama-cpp` / `vllm`）<br>3. 代码/结构化负载评估投机解码（先算接受率，长思考通常关闭） | 1. 确认全层上 GPU（`-ngl`）与 FA 开启<br>2. 对比引擎（`llama-cpp` / `vllm` / `ninfer`）<br>3. 按负载测投机解码（MTP / draft 模型）与草稿长度 K |
 | **长上下文 prefill / TTFT 慢** | 1. `llama-cpp` 扫 `-b` / `-ub` 与 `-fa on`<br>2. 多轮长会话冷启慢时，改用支持磁盘前缀缓存的引擎（如 `omlx` 探索轨） | 1. 扫 batch/chunk 大小（注意 workspace 显存增长）<br>2. 检查是否被 KV 量化反量化拖慢 prefill |
 
 > **macOS 反模式提醒**：不要把独显的「PCIe 显存↔内存分层 / CPU 跑冷专家」照搬到 Apple Silicon 统一内存；Mac 真正的隐形杀手是 **Swap 悬崖** 与 **持续满载热降频**。
 
-## 执行工作流（本机协调 + Lody 远端 64G 节点）
+## 执行工作流
 
-### 0. 确认远端节点与资产（本机不跑模型）
-- 在本机通过 `lody_catalog(action: "machines")` 查询在线远端节点，定位目标 **64 GiB macOS 节点**（或其他算力节点）。
-- 若节点上引擎/模型路径未知，先派轻量探索会话在远端执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 获取真实路径与版本。
-- 按节点内存档位在计划里写死 `preflight`：64 GiB macOS 常规档 `min_available_ram_gib: 48.0`（超大模型档 `56.0`），独显节点配 `min_free_vram_gib`，并用 `forbid_processes` 排除冲突进程。
+### 0. 确认目标环境与资产
+- 明确待测目标机（本机或远端算力节点）的平台、内存/显存规格与后台环境。
+- 若引擎/模型路径未知，先在目标机执行 `inferyard assets scan --engine-root <engines_dir> --models-root <models_dir> --include-engine-meta` 获取真实路径与版本。
+- 按目标机实际容量在计划中设置 `preflight`：统一内存/CPU 节点配置合适的 `min_available_ram_gib`，独显节点补充 `min_free_vram_gib`，并用 `forbid_processes` 排除冲突推理进程。
 - 若需做**跨引擎家族**（如 `llama-cpp` vs `mlx-lm`/`omlx` 或 `mlx-lm` vs `omlx`）的严格防漂移对比，复用 InferYard 的 6-block 交错对比（`engine-comparison`）；**同引擎家族**的参数变体不适用 `engine-comparison`（会因 `engine_family_did_not_change` 被拦截），应在同一次 `matrix` 会话内保留 `baseline` 锚点，并在热降频敏感场景追加反序或基线复测，不要拿跨天/不同温度下的两次单跑直接相减。
 
-### 1. 本机构造并静态校验 `matrix_plan`（单变量变体）
+### 1. 构造并静态校验 `matrix_plan`（单变量变体）
 - 参考 `references/engine-knobs.md` 确认目标引擎真实支持的 flags，以及 InferYard 正式测评已默认注入的参数。
 - **硬约束**：`variants[].args` 最多 32 个 token；禁止传 `--port` / `-p` / `-c` / `--ctx-size` / `--context-length` / `--max-model-len`（上下文必须放 `groups[].context_sizes`）、凭证 flag 或非 `127.0.0.1` 的 `--host`。
 - 始终包含一个 `label: "baseline"`（`args: []`）作为同会话锚点。
-- 在本机仅做静态校验（`matrix_validate`，不启动任何模型服务），确认 `trial_count` 与 schema 合法。
+- 执行前先用 `matrix_validate` 做静态校验（不启动任何模型服务），确认 `trial_count` 与 schema 合法。
 
-### 2. 经 Lody 派发到远端节点执行
-- 遵循 `multi-node-benchmark/SKILL.md` 通过 `lody_session_create` 将冻结的 `matrix_plan` 派发给远端 64G 节点（角色 `worker-fast` + 目标 `agentRoleMachineId`），节点侧用 `lody_automation run` 托管执行 `inferyard matrix run --plan <plan.json> --out <out_dir>`。
-- 协调端不定时轮询，等待远端回传 `matrix-summary.json` 与各 trial 封存的 `startup_parameters` 观测摘要（失败 trial 可附带错误日志摘录）。
-- 退出码 `2` 表示预检或计划拦截（看 `blocked_reason`），修复远端环境后复用同一 `--out` 续跑；退出码 `3` 表示部分 trial 失败或被冒烟拦截，先排查远端日志再决定是否加测。
+### 2. 执行冻结计划
+- 在目标节点运行 `inferyard matrix run --plan <plan.json> --out <out_dir>`（跨机派发与长任务托管遵循 `.agents/skills/multi-node-benchmark/SKILL.md`）。
+- 退出码 `2` 表示预检或计划拦截（看 `blocked_reason`），修复环境后复用同一 `--out` 续跑；退出码 `3` 表示部分 trial 失败或被冒烟拦截，先排查日志再决定是否加测。
 
-### 3. 协调端核验与决策（是否进入下一轮）
-读取远端回传的 `matrix-summary.json` 及各 trial 封存的 `startup_parameters`（位于各 trial 证据目录的 `observations.jsonl`），按序检查：
+### 3. 核验与决策（是否进入下一轮）
+读取产出的 `matrix-summary.json` 及各 trial 封存的 `startup_parameters`（位于各 trial 证据目录的 `observations.jsonl`），按序检查：
 1. **参数生效核验**：确认本轮变体参数在 `startup_parameters` 中无 `mismatch`、无静默回退；对处于 `unverified` 的项明确标注未实证，不按已生效归因。
 2. **安全与质量门**：`status == "done"`，检查 `passed/total` 与 `peak_rss_bytes`；质量掉点超过容差直接淘汰（或单独归入有损评估）。
 3. **速度与收益判断**：同 `speed_metric`（`decode_tokens_per_second` / `output_tokens_per_second`）比较相对 `baseline` 提升；缺测保持 `null`，不补 `0`。
 4. **晋级或止损**：
-   - 有清晰正收益且过质量门 → 更新新基线，在本机构造下一轮单变量 `matrix_plan` 并重新派发；涉及 KV 量化需评估 64K/128K 长文 prefill 与 decode 时，另走 `inferyard plan --preset context-speed --config <config> --out <plan_dir>` 与 `inferyard run --plan <plan_dir> --output-root <results_dir>` 复核；
+   - 有清晰正收益且过质量门 → 更新新基线，构造下一轮单变量 `matrix_plan` 并重新运行；涉及 KV 量化需评估 64K/128K 长文 prefill 与 decode 时，另走 `inferyard plan --preset context-speed --config <config> --out <plan_dir>` 与 `inferyard run --plan <plan_dir> --output-root <results_dir>` 复核；
    - 连续两轮收益在噪声内或质量/内存不达标 → 停止该方向，输出最终推荐参数与边界条件。
 
 ### 4. 收尾与沉淀
-- 远端 64G macOS 节点若临时修改过 `iogpu.wired_limit_mb`，必须在远端立即执行 `sudo sysctl iogpu.wired_limit_mb=0` 恢复。
-- 汇报时明确写出：**目标节点、基线 vs 冠军参数、通过率、速度指标（含 prefill/decode 口径）、峰值内存、是否属有损档、未验证范围**。
+- macOS 节点若临时修改过 `iogpu.wired_limit_mb`，测后必须立即执行 `sudo sysctl iogpu.wired_limit_mb=0` 恢复。
+- 汇报时明确写出：**目标硬件档位/平台、基线 vs 冠军参数、通过率、速度指标（含 prefill/decode 口径）、峰值内存、是否属有损档、未验证范围**。
 
 ## 参考
 
 - `references/engine-knobs.md`：各引擎在 InferYard 中的默认参数、可调项、暗坑与 `matrix_plan` 变体示例
 - `inferyard --schema matrix_plan` / `inferyard --schema matrix_summary`：权威 JSON Schema
-- `.agents/skills/multi-node-benchmark/SKILL.md`：跨机 Lody 派发与多端矩阵规范
+- `.agents/skills/multi-node-benchmark/SKILL.md`：多端矩阵编排与执行规范

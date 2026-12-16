@@ -1,4 +1,4 @@
-"""Offline halves of a delegated-agent benchmark run (e.g. one Lody session per model).
+"""Offline halves of a delegated-agent benchmark run (e.g. one isolated agent session per model).
 
     export  write a prompts-only file (no rules, no reference answers) and print the session prompt
     score   score answers harvested from a session transcript with the real Go scorer
