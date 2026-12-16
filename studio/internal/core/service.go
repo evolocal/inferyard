@@ -136,7 +136,6 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		return nil, err
 	}
 	s.nodes = nodes
-	s.detectEngineOwner()
 	go s.runQueue()
 	go func() {
 		select {
@@ -146,9 +145,10 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}()
 	if s.modelsRoot(s.settings) != nil {
-		s.RefreshAssets()
 		s.RefreshDevice()
+		s.RefreshAssets()
 	}
+	s.detectEngineOwner()
 	return s, nil
 }
 

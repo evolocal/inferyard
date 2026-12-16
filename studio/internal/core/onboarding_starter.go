@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"sync"
 )
 
 const StarterRecommendationDefinition = "starter-recommendation.v1"
@@ -93,11 +94,67 @@ func (b *StarterBenchmark) thinkingOnly() *StarterBenchmark {
 	return b
 }
 
-func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
-	trimmed := bytes.TrimSpace(snapshot)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return StarterRecommendation{}, false
+const (
+	starterRecCacheLimit    = 32
+	starterRecCacheMaxBytes = 512 << 10
+)
+
+type starterRecCacheEntry struct {
+	rec StarterRecommendation
+	ok  bool
+}
+
+var (
+	starterRecCacheMu    sync.RWMutex
+	starterRecCache      = map[string]starterRecCacheEntry{}
+	starterRecCacheOrder []string
+)
+
+func cloneStarterBenchmark(b *StarterBenchmark) *StarterBenchmark {
+	if b == nil {
+		return nil
 	}
+	cp := *b
+	cp.PeakMemBytes = cloneValPtr(b.PeakMemBytes)
+	return &cp
+}
+
+func cloneStarterAlternatives(items []StarterAlternative) []StarterAlternative {
+	if items == nil {
+		return nil
+	}
+	out := make([]StarterAlternative, len(items))
+	for i, item := range items {
+		item.Family = cloneValPtr(item.Family)
+		item.Size = cloneValPtr(item.Size)
+		item.EngineCore = cloneValPtr(item.EngineCore)
+		item.Benchmark = cloneStarterBenchmark(item.Benchmark)
+		item.RecommendedArgs = append([]string(nil), item.RecommendedArgs...)
+		out[i] = item
+	}
+	return out
+}
+
+func cloneStarterRecommendation(rec StarterRecommendation) StarterRecommendation {
+	rec.Family = cloneValPtr(rec.Family)
+	rec.Size = cloneValPtr(rec.Size)
+	rec.EngineCore = cloneValPtr(rec.EngineCore)
+	rec.Benchmark = cloneStarterBenchmark(rec.Benchmark)
+	rec.RecommendedArgs = append([]string(nil), rec.RecommendedArgs...)
+	rec.DiskFreeBytes = cloneValPtr(rec.DiskFreeBytes)
+	if rec.GPU != nil {
+		g := *rec.GPU
+		g.VRAMBytes = cloneValPtr(g.VRAMBytes)
+		g.UnifiedMemoryBytes = cloneValPtr(g.UnifiedMemoryBytes)
+		rec.GPU = &g
+	}
+	rec.Notes = append([]string(nil), rec.Notes...)
+	rec.Alternatives = cloneStarterAlternatives(rec.Alternatives)
+	rec.PolystrataModels = cloneStarterAlternatives(rec.PolystrataModels)
+	return rec
+}
+
+func parseStarterRecommendationUncached(trimmed []byte) (StarterRecommendation, bool) {
 	var wrapper struct {
 		StarterRecommendation json.RawMessage `json:"starter_recommendation"`
 	}
@@ -119,6 +176,42 @@ func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation
 		}
 	}
 	rec.FromSnapshot = true
+	return rec, true
+}
+
+func ParseStarterRecommendation(snapshot json.RawMessage) (StarterRecommendation, bool) {
+	trimmed := bytes.TrimSpace(snapshot)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return StarterRecommendation{}, false
+	}
+	if len(trimmed) > starterRecCacheMaxBytes {
+		return parseStarterRecommendationUncached(trimmed)
+	}
+	key := string(trimmed)
+	starterRecCacheMu.RLock()
+	if entry, found := starterRecCache[key]; found {
+		starterRecCacheMu.RUnlock()
+		if !entry.ok {
+			return StarterRecommendation{}, false
+		}
+		return cloneStarterRecommendation(entry.rec), true
+	}
+	starterRecCacheMu.RUnlock()
+
+	rec, ok := parseStarterRecommendationUncached(trimmed)
+	starterRecCacheMu.Lock()
+	if _, exists := starterRecCache[key]; !exists {
+		if len(starterRecCacheOrder) >= starterRecCacheLimit {
+			delete(starterRecCache, starterRecCacheOrder[0])
+			starterRecCacheOrder = starterRecCacheOrder[1:]
+		}
+		starterRecCache[key] = starterRecCacheEntry{rec: cloneStarterRecommendation(rec), ok: ok}
+		starterRecCacheOrder = append(starterRecCacheOrder, key)
+	}
+	starterRecCacheMu.Unlock()
+	if !ok {
+		return StarterRecommendation{}, false
+	}
 	return rec, true
 }
 

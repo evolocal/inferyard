@@ -110,8 +110,34 @@ func (s *viewState) syncLiveRunState() {
 	}
 }
 
+func (s *viewState) syncLocalNodeDeviceSnapshot() {
+	for i := range s.nodes.snapshots {
+		if s.nodes.snapshots[i].Record.NodeID == core.LocalNodeID {
+			s.nodes.snapshots[i].DeviceSnapshot = s.device
+			s.nodes.snapshots[i].Refreshing = s.device.Refreshing || s.nodes.snapshots[i].AssetsSnapshot.AssetsRefreshing
+			return
+		}
+	}
+}
+
 func (s *viewState) ingestCoreEvent(event core.Event) {
 	switch event.Type {
+	case "device.updated":
+		if p, ok := decodeEventData[struct {
+			Snapshot   json.RawMessage `json:"snapshot"`
+			CapturedAt *string         `json:"captured_at"`
+			Error      *core.ApiError  `json:"error"`
+		}](event.Data); ok {
+			s.device.Refreshing = false
+			if p.Error == nil && len(p.Snapshot) > 0 {
+				s.device.Snapshot = p.Snapshot
+				s.device.CapturedAt = p.CapturedAt
+				s.device.HostMemoryCapturedAt = nil
+			}
+			s.device.LastError = p.Error
+			s.syncLocalNodeDeviceSnapshot()
+			s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+		}
 	case "device.memory":
 		if p, ok := decodeEventData[struct {
 			Snapshot             json.RawMessage `json:"snapshot"`
@@ -119,6 +145,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		}](event.Data); ok && len(p.Snapshot) > 0 {
 			s.device.Snapshot = p.Snapshot
 			s.device.HostMemoryCapturedAt = p.HostMemoryCapturedAt
+			s.syncLocalNodeDeviceSnapshot()
 			s.memorySummary = s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
 		}
 	case "services.state", "services.memory":

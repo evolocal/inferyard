@@ -87,13 +87,15 @@ func readLinuxProcSample(pid int, pidDir string, clkTck, pageSize int64, myUID u
 		rssBytes = rssPages * pageSize
 	}
 
-	exe, _ := os.Readlink(filepath.Join(pidDir, "exe"))
-	exe = strings.TrimSuffix(exe, " (deleted)")
-
+	exe := ""
 	sameUser := false
-	if info, sErr := os.Stat(pidDir); sErr == nil {
-		if st, ok := info.Sys().(*syscall.Stat_t); ok {
-			sameUser = st.Uid == myUID
+	if withArgv || startTicks <= 0 {
+		exe, _ = os.Readlink(filepath.Join(pidDir, "exe"))
+		exe = strings.TrimSuffix(exe, " (deleted)")
+		if info, sErr := os.Stat(pidDir); sErr == nil {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				sameUser = st.Uid == myUID
+			}
 		}
 	}
 

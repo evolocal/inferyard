@@ -181,78 +181,106 @@ func (m *NodeManager) syncPeerRuntimeWithHandle(nodeID string, rt *RemoteNodeRun
 	assetsErr = m.syncPeerRuntime(nodeID)
 }
 
-func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
+func (m *NodeManager) syncPeerServices(ctx context.Context, nodeID string) {
 	var raw json.RawMessage
-	if m.call(m.service.ctx, nodeID, remote.MethodServiceList, map[string]any{}, &raw) == nil {
-		if services, err := decodeRemoteServices(raw); err == nil {
-			if rt := m.runtime(nodeID); rt != nil {
-				rt.mu.Lock()
-				online := rt.Online
-				if online {
-					rt.Services = services
+	if m.call(ctx, nodeID, remote.MethodServiceList, map[string]any{}, &raw) != nil {
+		return
+	}
+	services, err := decodeRemoteServices(raw)
+	if err != nil {
+		return
+	}
+	rt := m.runtime(nodeID)
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	online := rt.Online
+	if online {
+		rt.Services = services
+	}
+	rt.mu.Unlock()
+	if online {
+		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "services": services})
+	}
+}
+
+func (m *NodeManager) syncPeerJobs(ctx context.Context, nodeID string) {
+	var raw json.RawMessage
+	if m.call(ctx, nodeID, remote.MethodJobList, map[string]any{}, &raw) != nil {
+		return
+	}
+	listed, err := decodeRemoteJobs(raw)
+	if err != nil {
+		return
+	}
+	rt := m.runtime(nodeID)
+	if rt == nil {
+		return
+	}
+	var activeIDs, reportsToSync []string
+	rt.mu.Lock()
+	online := rt.Online
+	if online {
+		existingByID := make(map[string]RemoteNodeJob, len(rt.Jobs))
+		for _, prev := range rt.Jobs {
+			existingByID[prev.Task.TaskId] = prev
+		}
+		merged := make([]RemoteNodeJob, 0, len(listed))
+		for _, job := range listed {
+			if prev, ok := existingByID[job.Task.TaskId]; ok {
+				if job.Progress == nil {
+					job.Progress = prev.Progress
 				}
-				rt.mu.Unlock()
-				if online {
-					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "services": services})
+				if len(job.Resources) == 0 {
+					job.Resources = prev.Resources
+				}
+				job.RemoteReportID = cmp.Or(job.RemoteReportID, prev.RemoteReportID)
+			}
+			normalizeRemoteLiveJobState(&job)
+			if !terminal(job.Task.State) {
+				activeIDs = append(activeIDs, job.Task.TaskId)
+			} else if job.Task.State == "done" && job.RemoteReportID != "" && !m.service.hasCachedRemoteReport(nodeID, job.RemoteReportID) {
+				reportsToSync = append(reportsToSync, job.RemoteReportID)
+			}
+			merged = append(merged, job)
+		}
+		rt.Jobs = merged
+	}
+	rt.mu.Unlock()
+	if !online {
+		return
+	}
+	var progWG sync.WaitGroup
+	for _, activeID := range activeIDs {
+		activeID := activeID
+		progWG.Go(func() {
+			var progRaw json.RawMessage
+			if m.call(ctx, nodeID, remote.MethodJobProgress, map[string]any{"job_id": activeID}, &progRaw) == nil {
+				if fullJob, err := decodeRemoteJob(progRaw); err == nil && fullJob.Task.TaskId != "" {
+					rt.mu.Lock()
+					upsertRemoteJob(rt, fullJob)
+					rt.mu.Unlock()
 				}
 			}
-		}
+		})
 	}
-	raw = nil
-	if m.call(m.service.ctx, nodeID, remote.MethodJobList, map[string]any{}, &raw) == nil {
-		if listed, err := decodeRemoteJobs(raw); err == nil {
-			if rt := m.runtime(nodeID); rt != nil {
-				var activeIDs, reportsToSync []string
-				rt.mu.Lock()
-				online := rt.Online
-				if online {
-					existingByID := make(map[string]RemoteNodeJob, len(rt.Jobs))
-					for _, prev := range rt.Jobs {
-						existingByID[prev.Task.TaskId] = prev
-					}
-					merged := make([]RemoteNodeJob, 0, len(listed))
-					for _, job := range listed {
-						if prev, ok := existingByID[job.Task.TaskId]; ok {
-							if job.Progress == nil {
-								job.Progress = prev.Progress
-							}
-							if len(job.Resources) == 0 {
-								job.Resources = prev.Resources
-							}
-							job.RemoteReportID = cmp.Or(job.RemoteReportID, prev.RemoteReportID)
-						}
-						normalizeRemoteLiveJobState(&job)
-						if !terminal(job.Task.State) {
-							activeIDs = append(activeIDs, job.Task.TaskId)
-						} else if job.Task.State == "done" && job.RemoteReportID != "" && !m.service.hasCachedRemoteReport(nodeID, job.RemoteReportID) {
-							reportsToSync = append(reportsToSync, job.RemoteReportID)
-						}
-						merged = append(merged, job)
-					}
-					rt.Jobs = merged
-				}
-				rt.mu.Unlock()
-				if online {
-					for _, activeID := range activeIDs {
-						var progRaw json.RawMessage
-						if m.call(m.service.ctx, nodeID, remote.MethodJobProgress, map[string]any{"job_id": activeID}, &progRaw) == nil {
-							if fullJob, err := decodeRemoteJob(progRaw); err == nil && fullJob.Task.TaskId != "" {
-								rt.mu.Lock()
-								upsertRemoteJob(rt, fullJob)
-								rt.mu.Unlock()
-							}
-						}
-					}
-					for _, repID := range reportsToSync {
-						repID := repID
-						m.goBackground(func() { m.autoSyncJobReport(nodeID, repID) })
-					}
-					m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "jobs": listed})
-				}
-			}
-		}
+	progWG.Wait()
+	for _, repID := range reportsToSync {
+		repID := repID
+		m.goBackground(func() { m.autoSyncJobReport(nodeID, repID) })
 	}
-	return m.syncNodeLibrary(m.service.ctx, nodeID)
+	m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID, "jobs": listed})
+}
+
+func (m *NodeManager) syncPeerRuntime(nodeID string) *ApiError {
+	ctx := m.service.ctx
+	var wg sync.WaitGroup
+	wg.Go(func() { m.syncPeerServices(ctx, nodeID) })
+	wg.Go(func() { m.syncPeerJobs(ctx, nodeID) })
+	assetsErr := m.syncNodeLibrary(ctx, nodeID)
+	wg.Wait()
+	return assetsErr
 }
 
 func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID string) {
@@ -265,10 +293,15 @@ func (m *NodeManager) refreshNodeLibraryAssets(ctx context.Context, nodeID strin
 func (m *NodeManager) syncNodeLibrary(ctx context.Context, nodeID string) *ApiError {
 	var wg sync.WaitGroup
 	wg.Go(func() { _, _ = m.getNodeModelRoots(ctx, nodeID) })
-	m.syncNodeDownloadsWithRefresh(ctx, nodeID, false)
 	wg.Go(func() { _, _ = m.refreshNodeDevice(ctx, nodeID, false) })
+	wg.Go(func() { m.syncNodeDownloadsWithRefresh(ctx, nodeID, false) })
 	_, assetsErr := m.refreshNodeAssets(ctx, nodeID, false)
 	wg.Wait()
+	if assetsErr == nil {
+		if rt := m.runtime(nodeID); rt != nil {
+			m.ensureDownloadAssetRefresh(nodeID, rt)
+		}
+	}
 	return assetsErr
 }
 

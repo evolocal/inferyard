@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
@@ -131,18 +132,36 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 	var pendingInterference *pendingInterferenceSample
 	if inspectProcessInterferenceFunc == nil {
 		pendingInterference = beginProcessInterferenceSample(ctx, processInterferenceDefaultWindow)
+		defer pendingInterference.cancel()
 	}
+
+	var (
+		models    []map[string]any
+		modelsErr error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		models, modelsErr = DiscoverModels(ctx, roots, modelPath)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = loadStarterCatalog()
+	}()
+
 	hardware, err := HardwareSnapshot(ctx, diskPath)
+	wg.Wait()
 	if err != nil {
 		return nil, err
 	}
-	models, err := DiscoverModels(ctx, roots, modelPath)
-	if err != nil {
-		return nil, err
+	if modelsErr != nil {
+		return nil, modelsErr
 	}
 	recommendation := Recommend(hardware, models, false)
 	selectedPath := asString(asMap(recommendation["selected"])["model_path"])
 	attachModelsDisk(hardware, roots, modelPath, selectedPath, diskFreeWithReason, statDeviceID)
+	starterRecommendation := RecommendStarter(hardware, models)
 
 	platformVal := asString(hardware["platform"])
 	if platformVal == "" {
@@ -167,7 +186,7 @@ func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, 
 		"hardware":               hardware,
 		"models":                 models,
 		"recommendation":         recommendation,
-		"starter_recommendation": RecommendStarter(hardware, models),
+		"starter_recommendation": starterRecommendation,
 		"process_interference":   interference,
 		"model_requests_sent":    0,
 		"platform_capabilities":  PlatformCapabilities(platformVal),

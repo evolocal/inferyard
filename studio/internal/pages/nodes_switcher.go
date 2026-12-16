@@ -2,7 +2,6 @@ package pages
 
 import (
 	"cmp"
-	"encoding/json"
 	"strings"
 	"time"
 
@@ -41,11 +40,6 @@ func (s *viewState) nodeHardwareLabel(c *ui.Context, node core.NodeSnapshot) str
 		return summary
 	}
 	if snapshot, err := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot); snapshot != nil && err == nil {
-		if raw, err := json.Marshal(nodeHardware(snapshot)); err == nil {
-			if summary := core.FormatNodeHardwareSummary("", raw); summary != "" {
-				return summary
-			}
-		}
 		if summary := s.hardwareCompactSummary(c, snapshot, nil); summary != "" {
 			return summary
 		}

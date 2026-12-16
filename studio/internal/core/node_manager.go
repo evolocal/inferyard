@@ -232,20 +232,71 @@ func (m *NodeManager) close() {
 	})
 }
 
+const (
+	hardwareSummaryCacheLimit    = 64
+	hardwareSummaryCacheMaxBytes = 512 << 10
+)
+
+type hardwareSummaryCacheKey struct {
+	raw      string
+	snapshot string
+}
+
+var (
+	hardwareSummaryCacheMu    sync.RWMutex
+	hardwareSummaryCache      = map[hardwareSummaryCacheKey]string{}
+	hardwareSummaryCacheOrder []hardwareSummaryCacheKey
+)
+
 func FormatNodeHardwareSummary(raw string, snapshot json.RawMessage) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed != "" && !strings.HasPrefix(trimmed, "{") {
 		return trimmed
 	}
+	snapTrimmed := strings.TrimSpace(string(snapshot))
+	if trimmed == "" && snapTrimmed == "" {
+		return ""
+	}
+	cacheable := len(trimmed)+len(snapTrimmed) <= hardwareSummaryCacheMaxBytes
+	var cacheKey hardwareSummaryCacheKey
+	if cacheable {
+		cacheKey = hardwareSummaryCacheKey{raw: trimmed, snapshot: snapTrimmed}
+		hardwareSummaryCacheMu.RLock()
+		if cached, ok := hardwareSummaryCache[cacheKey]; ok {
+			hardwareSummaryCacheMu.RUnlock()
+			return cached
+		}
+		hardwareSummaryCacheMu.RUnlock()
+	}
+	summary := formatNodeHardwareSummaryUncached(trimmed, snapTrimmed)
+	if cacheable {
+		hardwareSummaryCacheMu.Lock()
+		if _, exists := hardwareSummaryCache[cacheKey]; !exists {
+			if len(hardwareSummaryCacheOrder) >= hardwareSummaryCacheLimit {
+				delete(hardwareSummaryCache, hardwareSummaryCacheOrder[0])
+				hardwareSummaryCacheOrder = hardwareSummaryCacheOrder[1:]
+			}
+			hardwareSummaryCache[cacheKey] = summary
+			hardwareSummaryCacheOrder = append(hardwareSummaryCacheOrder, cacheKey)
+		}
+		hardwareSummaryCacheMu.Unlock()
+	}
+	return summary
+}
+
+func formatNodeHardwareSummaryUncached(trimmed, snapTrimmed string) string {
 	var parsed map[string]any
 	if strings.HasPrefix(trimmed, "{") {
 		_ = json.Unmarshal([]byte(trimmed), &parsed)
 	}
-	if len(parsed) == 0 && len(snapshot) > 0 {
-		_ = json.Unmarshal(snapshot, &parsed)
+	if len(parsed) == 0 && len(snapTrimmed) > 0 {
+		_ = json.Unmarshal([]byte(snapTrimmed), &parsed)
 	}
 	if len(parsed) == 0 {
 		return ""
+	}
+	if hw, ok := parsed["hardware"].(map[string]any); ok && len(hw) > 0 {
+		parsed = hw
 	}
 	strField := func(m map[string]any, k string) string { s, _ := m[k].(string); return strings.TrimSpace(s) }
 	var parts []string

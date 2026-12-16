@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	processInterferenceDefaultWindow      = 120 * time.Millisecond
+	processInterferenceDefaultWindow      = 45 * time.Millisecond
 	processInterferenceMaxItems           = 8
 	processInterferenceMinMemBytes        = 1 * GIB
 	processInterferenceMaxMemBytes        = 4 * GIB

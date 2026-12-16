@@ -41,6 +41,19 @@ func (s *viewState) applyEngineUpdateStatus(updates map[string]core.EngineUpdate
 	}
 }
 
+func syncLocalDeviceIntoNodeSnap(snap *nodeStateSnapshot, device core.DeviceResponse) {
+	if !snap.valid || !snap.hasNodeState {
+		return
+	}
+	for i := range snap.snapshots {
+		if snap.snapshots[i].Record.NodeID == core.LocalNodeID {
+			snap.snapshots[i].DeviceSnapshot = device
+			snap.snapshots[i].Refreshing = device.Refreshing || snap.snapshots[i].AssetsSnapshot.AssetsRefreshing
+			return
+		}
+	}
+}
+
 func (s *viewState) bootstrap() {
 	if s.service == nil {
 		return
@@ -52,7 +65,7 @@ func (s *viewState) bootstrap() {
 	}
 	settingsEpoch, envState := s.settingsSequence(), s.service.EnvironmentStatus()
 	ready, settings := s.service.Readiness(), s.service.Settings()
-	device, tasks, downloads := s.service.Device(), s.service.RunTasks(), s.service.Downloads()
+	tasks, downloads := s.service.RunTasks(), s.service.Downloads()
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	updateState, engineUpdateStatus := s.service.UpdateStatus(), s.service.EngineUpdateStatus()
 	registry, checks, svcSnap := s.service.Registry(), s.service.EngineChecks(), s.captureServiceStateSnapshot()
@@ -60,6 +73,8 @@ func (s *viewState) bootstrap() {
 	nodeSnap := s.captureNodeStateSnapshotFor(false, selNode, selGen)
 	rtSync := s.captureRuntimeReadLocked(selNode, selGen)
 	chatSnap := s.service.ChatSnapshot()
+	device := s.service.Device()
+	syncLocalDeviceIntoNodeSnap(&nodeSnap, device)
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -143,7 +158,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	// Stage 1 (sync): settings/status, bgRefresh invalidation, live core & detail snapshots.
 	s.collectRefreshSettingsAndStatus(&batch)
-	batch.device, batch.tasks, batch.downloads = s.service.Device(), s.service.RunTasks(), s.service.Downloads()
+	batch.tasks, batch.downloads = s.service.RunTasks(), s.service.Downloads()
 	s.detailMu.Lock()
 	batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID
 	s.detailMu.Unlock()
@@ -188,6 +203,8 @@ func (s *viewState) refreshMask(mask refreshMask) {
 	if s.ctx.Err() != nil {
 		return
 	}
+	batch.device = s.service.Device()
+	syncLocalDeviceIntoNodeSnap(&batch.nodeSnap, batch.device)
 	svc := s.service
 	s.updateView(func() { s.commitRefreshBatch(batch, svc) })
 }

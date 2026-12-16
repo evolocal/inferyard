@@ -11,17 +11,22 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
+const catalogFingerprintStatInterval = 500 * time.Millisecond
+
 type modelCatalogUIState struct {
-	snapshots            map[string]inferyard.ModelCatalogSnapshot
-	snapshotHashes       map[string]string
-	loadingHashes        map[string]string
-	remoteRefreshStarted bool
+	snapshots              map[string]inferyard.ModelCatalogSnapshot
+	snapshotHashes         map[string]string
+	loadingHashes          map[string]string
+	cachedFingerprint      string
+	fingerprintCheckedAt   time.Time
+	remoteRefreshStarted   bool
 	curationFilter       string // "all", "verified", "pending"
 	intentFilter         string // "all", "balanced", "coding", "fast", "quality", "long_context"
 	engineFilter         string // "all" or an engine family
@@ -167,8 +172,19 @@ func (s *viewState) maybeStartBackgroundCatalogRefresh(st *modelCatalogUIState) 
 			cur := s.ensureModelCatalogUI()
 			clear(cur.snapshots)
 			clear(cur.snapshotHashes)
+			cur.fingerprintCheckedAt = time.Time{}
 		})
 	}()
+}
+
+func (st *modelCatalogUIState) catalogCacheFingerprint() string {
+	now := time.Now()
+	if !st.fingerprintCheckedAt.IsZero() && now.Sub(st.fingerprintCheckedAt) < catalogFingerprintStatInterval {
+		return st.cachedFingerprint
+	}
+	st.cachedFingerprint = core.CatalogCacheFingerprint()
+	st.fingerprintCheckedAt = now
+	return st.cachedFingerprint
 }
 
 func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.RawMessage) inferyard.ModelCatalogSnapshot {
@@ -176,7 +192,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	s.maybeStartBackgroundCatalogRefresh(st)
 	trimmed := bytes.TrimSpace(rawDeviceJSON)
 	isRemoteNode := nodeKey != "" && nodeKey != "local"
-	hwHash := hardwareSnapshotHash(trimmed, core.CatalogCacheFingerprint())
+	hwHash := hardwareSnapshotHash(trimmed, st.catalogCacheFingerprint())
 
 	if snap, ok := st.snapshots[nodeKey]; ok && len(snap.Families) > 0 {
 		if st.snapshotHashes[nodeKey] == hwHash || (st.snapshotHashes[nodeKey] == "" && s.service == nil) {
