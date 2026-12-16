@@ -66,10 +66,10 @@ func (s *viewState) spaceView(c *ui.Context) {
 	subTabLabel := trf(c, "community.space.tab.submissions", "count", len(sp.submissions))
 	fbTabLabel := trf(c, "community.space.tab.feedback", "count", len(sp.tickets))
 	s.pageUnderlineTabs(c, &sp.tab, subTabLabel, fbTabLabel)
-	tabPanel(c, "space", sp.tab, t.Density.Section, func() {
+	tabPanel(c, "space", sp.tab, t.Space.Rel.Section, func() {
 		if sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0 {
-			sunkenColumn(c.Key("space-loading"), t.Density.Section, t.Density.Page, t.Density.Row, func() {
-				hCenter(c, t.Density.Row, func() {
+			sunkenColumn(c.Key("space-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+				hCenter(c, t.Space.Rel.Tight, func() {
 					dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.space.loading"))
 					secondaryCaption(c, tr(c, "community.space.loading"))
 				})
@@ -123,11 +123,11 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 		displayName = login
 	}
 
-	cardColumn(c.Key("space-profile-card"), t.Density.Row, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+	cardColumn(c.Key("space-profile-card"), t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
 			s.renderLargeAvatar(c, "space-avatar", avatarURL, login, 44)
-			ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					ui.Text(c, displayName).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 					secondaryCaption(c, "@"+login).SingleLine()
 					if trustLevel != "" && trustLevel != "normal" {
@@ -146,7 +146,7 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 					tertiaryCaption(c, tr(c, "community.space.profile.no_bio"))
 				}
 			})
-			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				if !sp.editingProfile {
 					canEdit := sp.profile != nil && !sp.loading
 					if inlineButton(c.Key("space-edit-profile"), components.ButtonSecondary, tr(c, "community.space.profile.edit")).Disabled(!canEdit).Clicked() && canEdit {
@@ -176,7 +176,7 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 
 func (s *viewState) renderSpaceProfileEditor(c *ui.Context, sp *spaceUIState) {
 	t := tokens(c)
-	ui.Column(c.Key("space-profile-editor")).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
+	ui.Column(c.Key("space-profile-editor")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
 		if sp.profileErr != "" {
 			compactNotice(c, stateDanger, trf(c, "community.space.profile.save_failed", "error", sp.profileErr))
 		}
@@ -201,7 +201,7 @@ func (s *viewState) renderSpaceProfileEditor(c *ui.Context, sp *spaceUIState) {
 					Label(tr(c, "community.space.profile.bio"))
 			},
 		})
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			if outlineButton(c.Key("space-profile-cancel"), tr(c, "common.cancel")).Disabled(sp.savingProfile).Clicked() && !sp.savingProfile {
 				sp.editingProfile = false
 				sp.profileErr = ""

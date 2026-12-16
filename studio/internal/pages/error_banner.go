@@ -108,7 +108,7 @@ func buildErrorBannerDetails(c *ui.Context, e *core.ApiError, extraLines []strin
 		t := tokens(c)
 		scale := stateScale(c, stateDanger)
 		if len(extraLines) > 0 {
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 				for _, msg := range extraLines {
 					prettyText(c, msg).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(scale.Fg)
 				}
@@ -223,7 +223,7 @@ func diagnosticCalloutLine(c *ui.Context, text string, kind stateKind) {
 	if c.Preferences().HighContrast {
 		accent = scale.Solid
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(t.Density.Row).Padding(1, 0).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0).Children(func() {
 		ui.Box(c).Width(2).Shrink(0).Radius(t.Radius.Full).Background(accent)
 		ui.Text(c, text).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
 	})
@@ -249,15 +249,15 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 		Border(1, border)
 	box.Children(func() {
 		if title != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight+2).
-				Padding(t.Density.Tight+2, t.Density.Stack).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
 				components.Icon(c, remixicon.Code).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				ui.Text(c, title).FontSize(t.Type.ShellLabel).FontWeight(500).TextColor(t.Color.FgSecondary).SingleLine()
 			})
 			cardDivider(c)
 		}
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(180).Children(func() {
-			ui.Box(c).FillWidth().Padding(t.Density.Row+2, max(t.Density.Stack, scrollbarGutter), t.Density.Row+2, t.Density.Stack).Children(func() {
+			ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
 				ui.Text(c, body).
 					Font("monospace").
 					FontSize(c.Theme().Rem(0.86)).
@@ -275,7 +275,7 @@ func diagnosticCodeChip(c *ui.Context, code string) {
 	if c.Theme().Dark && !c.Preferences().HighContrast {
 		border = t.Color.BorderSubtle
 	}
-	ui.Box(c).Shrink(0).Padding(2, 7).Radius(t.Radius.XS).
+	ui.Box(c).Shrink(0).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.XS).
 		Background(t.Color.Sunken).Border(1, border).Children(func() {
 		ui.Text(c, code).
 			Font("monospace").
@@ -300,9 +300,9 @@ func diagnosticMetaLabelMinWidth(c *ui.Context) float32 {
 
 func diagnosticMetaRow(c *ui.Context, label string, content func()) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(diagnosticMetaLabelMinWidth(c)).SingleLine()
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight + 2).Children(content)
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(content)
 	})
 }
 

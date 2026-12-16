@@ -152,8 +152,8 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 	outerR, pad := t.Radius.Surface, t.Card.Padding
 	innerR := concentricRadius(outerR, pad)
 	ctxStr := formatContextTokens(prep.contextSize)
-	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine))).FillWidth().MinHeight(140).Padding(pad).Gap(t.Density.Row), materialCard).Radius(outerR).Children(func() {
-		hWrap(c, t.Density.Row, func() {
+	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine))).FillWidth().MinHeight(140).Padding(pad).Gap(t.Space.Rel.Tight), materialCard).Radius(outerR).Children(func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			modelIconBox(c, s.modelIconHint(prep.model), 28, innerR)
 			truncTextMiddle(c, prep.model, t.Type.CardTitle, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			if prep.engine != "" {
@@ -162,7 +162,7 @@ func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServic
 			if ctxStr != "" {
 				smBadge(c, ctxStr, stateNeutral, badgeOutline)
 			}
-			hCenter(c, t.Density.Tight, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				smBadge(c, tr(c, "models.serve.badge.preparing"), stateActive, badgeSoft)
 			})
@@ -177,7 +177,7 @@ func applyAccentBorderOverlay(el ui.Element, accent ui.Color, radius float32) {
 
 func serviceStateBadgeMinWidth(c *ui.Context) float32 {
 	loc := contextLocale(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
+	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic,
 		stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"),
 		stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed"))
 }

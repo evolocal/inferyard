@@ -346,11 +346,12 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 }
 
 func (s *viewState) view(c *ui.Context) {
+	t := tokens(c)
 	ui.Row(c).Lang(uiLang(c)).Fill().AlignItems(ui.Stretch).Children(func() {
 		ui.Box(c).Width(232).Shrink(0).FillHeight().Children(func() {
 			s.leftNav(c)
 			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(6, 8, 6, 16).Children(func() {
+				AlignItems(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface).Children(func() {
 				ui.Spacer(c)
 				s.shellLeftHeader(c)
 			})
@@ -358,7 +359,7 @@ func (s *viewState) view(c *ui.Context) {
 		ui.Box(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
 			s.contentView(c)
 			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(6, 16, 6, 16).Children(func() { s.shellContentTitle(c, nil) })
+				AlignItems(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface).Children(func() { s.shellContentTitle(c, nil) })
 		})
 	})
 }

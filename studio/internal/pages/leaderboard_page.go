@@ -72,7 +72,7 @@ func (s *viewState) leaderboardView(c *ui.Context) {
 		s.ensurePelicanLoaded(false)
 	}
 
-	tabPanel(c, "leaderboard", lb.tab, t.Density.Section, func() {
+	tabPanel(c, "leaderboard", lb.tab, t.Space.Rel.Section, func() {
 		if lb.tab == leaderboardTabPelican {
 			s.renderPelicanGallery(c)
 			return
@@ -110,8 +110,8 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 	s.renderLeaderboardFilterBar(c, lb, opts)
 
 	if lb.tab != leaderboardTabOfficial && lb.publicFetching && len(rawRows) == 0 {
-		sunkenColumn(c.Key("leaderboard-loading"), t.Density.Section, t.Density.Page, t.Density.Row, func() {
-			hCenter(c, t.Density.Row, func() {
+		sunkenColumn(c.Key("leaderboard-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.leaderboard.loading"))
 				secondaryCaption(c, tr(c, "community.leaderboard.loading"))
 			})
@@ -130,7 +130,7 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 	pageGroups, curPage, totalPages := paginateSlice(groups, &lb.page, leaderboardPageSize)
 
 	groupedSection(c, trf(c, "community.leaderboard.results_heading", "rows", len(sorted), "groups", len(groups)), nil, func() {
-		ui.Column(c.Key("leaderboard-list")).FillWidth().MinWidth(0).Gap(t.Density.Tight).Children(func() {
+		ui.Column(c.Key("leaderboard-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 			for i, grp := range pageGroups {
 				if i > 0 {
 					cardDivider(c)
@@ -186,8 +186,8 @@ func (s *viewState) renderLeaderboardKPIStrip(c *ui.Context, sum leaderboardSumm
 func (s *viewState) renderLeaderboardFilterBar(c *ui.Context, lb *leaderboardUIState, opts leaderboardFilterOptions) {
 	t := tokens(c)
 	before := lb.filters
-	cardColumn(c.Key("leaderboard-filters"), t.Density.Row, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	cardColumn(c.Key("leaderboard-filters"), t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			searchQueryBox(c.Key("lb-search"), &lb.filters.Query, tr(c, "community.leaderboard.search_placeholder"), 240).
 				Grow(1).MinWidth(180)
 			segmentedControl(c.Key("lb-reasoning"), tr(c, "community.leaderboard.filter.reasoning"), &lb.filters.Reasoning, []components.NativeSelectOption[string]{
@@ -196,7 +196,7 @@ func (s *viewState) renderLeaderboardFilterBar(c *ui.Context, lb *leaderboardUIS
 				{Value: leaderboardReasonOff, Label: tr(c, "community.leaderboard.reasoning.off")},
 			})
 		})
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			renderLeaderboardSelect(c, "lb-hw", tr(c, "community.leaderboard.filter.hardware"), &lb.filters.Hardware,
 				tr(c, "community.leaderboard.filter.all_hardware"), opts.Hardwares, opts.HWLabels, 155)
 			renderLeaderboardSelect(c, "lb-engine", tr(c, "community.leaderboard.filter.engine"), &lb.filters.Engine,
@@ -303,12 +303,12 @@ func (s *viewState) renderLeaderboardEmpty(c *ui.Context, lb *leaderboardUIState
 func (s *viewState) renderLeaderboardGroup(c *ui.Context, lb *leaderboardUIState, grp leaderboardGroup, grouped bool) {
 	t := tokens(c)
 	expanded := lb.expandedGroups[grp.Key]
-	ui.Column(c.Key("lb-grp-" + grp.Key)).FillWidth().MinWidth(0).Gap(t.Density.Tight).Children(func() {
+	ui.Column(c.Key("lb-grp-" + grp.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 		s.renderLeaderboardRow(c, grp.Lead, len(grp.Rest), grouped, &expanded, func() {
 			lb.expandedGroups[grp.Key] = !lb.expandedGroups[grp.Key]
 		})
 		if expanded && len(grp.Rest) > 0 {
-			sunkenColumn(c.Key("lb-grp-rest-"+grp.Key), t.Density.Tight, t.Density.Row, t.Density.Tight, func() {
+			sunkenColumn(c.Key("lb-grp-rest-"+grp.Key), t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
 				for idx, subRow := range grp.Rest {
 					if idx > 0 {
 						cardDivider(c)
@@ -330,9 +330,9 @@ func (s *viewState) renderLeaderboardRow(
 ) {
 	t := tokens(c)
 	ui.Row(c.Key("lb-row-" + row.Key)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).
-		Padding(t.Density.Tight, 0).Gap(t.Density.Row).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(220).Gap(3).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		Padding(t.Space.Inset.ControlY, 0).Gap(t.Space.Rel.Tight).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				ui.Text(c, row.ModelTitle).FontSize(t.Type.Body).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 				if row.Quantization != "" {
 					smBadge(c, row.Quantization, stateNeutral, badgeSoft)
@@ -342,7 +342,7 @@ func (s *viewState) renderLeaderboardRow(
 				reasonKind := pick(row.ReasoningMode == leaderboardReasonOn, stateInfo, stateNeutral)
 				smBadge(c, tr(c, reasonKey), reasonKind, badgeSoft)
 			})
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				secondaryCaption(c, row.HardwareLabel).SingleLine()
 				meta := row.Suite
 				if row.BundleVersion != "" {
@@ -361,7 +361,7 @@ func (s *viewState) renderLeaderboardRow(
 				}
 			})
 		})
-		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(row), 102)
 			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.speed"), formatLeaderboardSpeed(row), 116)
 			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.memory"), formatLeaderboardMem(row), 76)
@@ -381,7 +381,7 @@ func (s *viewState) renderLeaderboardRow(
 
 func renderLeaderboardMetricCell(c *ui.Context, label, value string, minW float32) {
 	t := tokens(c)
-	ui.Column(c).MinWidth(minW).AlignItems(ui.End).Gap(1).Shrink(0).Children(func() {
+	ui.Column(c).MinWidth(minW).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Shrink(0).Children(func() {
 		ui.Text(c, value).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").
 			TextColor(pick(value == "—", t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
 		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()

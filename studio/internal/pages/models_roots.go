@@ -129,16 +129,16 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 			extraRoots = append(extraRoots, rawDir)
 		}
 	}
-	vStack(c, t.Density.Row, func() {
-		hCenter(c, t.Density.Tight, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
 			captionNum(c, modelsStorageSummaryText(s.registry))
 		})
 		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
-			ui.Row(c.Key("model-extra-roots-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Row(c.Key("model-extra-roots-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)).Children(func() {
 				for _, dir := range extraRoots {
-					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(2, 6, 2, 8).
-						AlignItems(ui.Center).Gap(6).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).
+						AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 					chip.Children(func() {
 						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
 						dirEl := ui.Text(c, dir).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
@@ -160,7 +160,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 		})
 		suggestions := s.suggestedModelDirs()
 		collapseReveal(c, "model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
-			ui.Row(c.Key("model-suggested-dirs-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Row(c.Key("model-suggested-dirs-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				secondaryCaption(c, tr(c, "models.roots.suggested"))
 				for _, dir := range suggestions {
 					btn := sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).

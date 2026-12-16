@@ -12,7 +12,7 @@ import (
 
 func card(c *ui.Context, title string, fn func()) {
 	t := tokens(c)
-	col := applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
+	col := applyMaterial(c, ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
 	innerW := max(float32(200), containerWidth(c, col, 0)-t.Card.PaddingX*2-2)
 	col.Children(func() {
 		heading(c, title, 2)
@@ -30,7 +30,7 @@ func statusBadge(c *ui.Context, label string, color ui.Color) ui.Element {
 		borderColor = color
 	}
 	el := ui.Box(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Full).
 		Background(background).Border(1, borderColor).Label(label)
 	var txtEl ui.Element
 	el.Children(func() {
@@ -61,7 +61,7 @@ type phaseProgressOptions struct {
 
 func phaseProgress(c *ui.Context, o phaseProgressOptions) {
 	t := tokens(c)
-	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Label(o.RowLabel)
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Label(o.RowLabel)
 	showConnectors := !compactForWidth(c, containerWidth(c, row, 0), 500)
 	row.Children(func() {
 		for i, label := range o.Labels {
@@ -98,8 +98,8 @@ func renderPhaseStep(c *ui.Context, o phaseProgressOptions, i int, label string)
 
 func renderCompletedPhaseStep(c *ui.Context, label string, labelW float32) {
 	t := tokens(c)
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
 		ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 			Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -118,8 +118,8 @@ func renderActivePhaseStep(c *ui.Context, failed bool, stepNum, label string, la
 	if failed {
 		scale = t.Color.Danger
 	}
-	pill := ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).
+	pill := ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY).Radius(t.Radius.Full).
 		Background(scale.SubtleBg).Border(1, scale.Border).
 		Description(trf(c, "common.phase.current", "label", label))
 	pill.Children(func() {
@@ -145,8 +145,8 @@ func renderActivePhaseStep(c *ui.Context, failed bool, stepNum, label string, la
 func renderPendingPhaseStep(c *ui.Context, stepNum, label string, labelW float32) {
 	t := tokens(c)
 	stepFontSize := c.Theme().Rem(.86)
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(3, t.Density.Row, 3, 4).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX, t.Space.Inset.MicroY, t.Space.Inset.MicroY).Radius(t.Radius.Full).Border(1, ui.Color{}).Children(func() {
 		ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -207,7 +207,7 @@ func disabledSelectFieldStableHint(c *ui.Context, name, description, placeholder
 	t := tokens(c)
 	var msgEl ui.Element
 	f := ui.Field(c, name, func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 			renderDisabledSelectControl(c, name, placeholder)
 			msgEl = stableFieldMessageSlot(c, description, "")
 		})
@@ -239,8 +239,8 @@ func styleSegmentedItem(c *ui.Context, item ui.Element, label string, active, di
 	}
 	boldW, _ := c.MeasureText(0, span)
 	item.Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
-		MinWidth(float32(math.Ceil(float64(boldW)))+t.Density.Stack*2+2).
-		MinHeight(segHeight).Padding(0, t.Density.Stack).Radius(itemRadius).
+		MinWidth(float32(math.Ceil(float64(boldW)))+t.Space.Inset.ControlX*2+2).
+		MinHeight(segHeight).Padding(0, t.Space.Inset.ControlX).Radius(itemRadius).
 		Label(label).Disabled(disabled)
 	applySegmentedItemBg(c, item, active, disabled)
 	item.Children(func() {
@@ -272,10 +272,10 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 	stripHost := horizontalFadeStrip(c, "seg-"+name, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 		seg := ui.SegmentedBase(c, &idx, len(options))
 		trackEl = seg.Track
-		trackRadius, trackPad := t.Radius.Floating, c.Theme().Space(0.75)
+		trackRadius, trackPad := t.Radius.Floating, t.Space.Inset.ControlY
 		itemRadius := concentricRadius(trackRadius, trackPad)
 		segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
-		seg.Track.Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+		seg.Track.Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 			MinHeight(t.Control.MD).Padding(trackPad).Radius(trackRadius).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(name).
 			Children(func() {
@@ -314,7 +314,7 @@ func segmentedFieldStableHint[T comparable](c *ui.Context, name, description str
 	t := tokens(c)
 	var msgEl ui.Element
 	f := ui.Field(c, name, func() {
-		ui.Column(c).FillWidth().Gap(t.Density.Tight).Children(func() {
+		ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 			segmentedControl(c, name, selected, options).AlignSelf(ui.Start)
 			msgEl = stableFieldMessageSlot(c, description, "")
 		})
@@ -335,9 +335,9 @@ func studioPopover(c *ui.Context, anchor ui.Element, open *bool, motion popoverM
 		suppressTooltipFor(c, anchor)
 	}
 	return ui.PopoverBase(c, anchor, open, func(panel ui.Element) {
-		applyMaterial(c, panel.Lang(uiLang(c)).Column().Padding(t.Card.Padding).Gap(t.Density.Stack).
-			Margin(t.Density.Row, 0, 0, 0).TextColor(t.Color.FgPrimary).Clip().
-			AttachEdgeMargin(t.Density.Stack), materialFloating).
+		applyMaterial(c, panel.Lang(uiLang(c)).Column().Padding(t.Card.Padding).Gap(t.Space.Rel.Group).
+			Margin(t.Space.Rel.Tight, 0, 0, 0).TextColor(t.Color.FgPrimary).Clip().
+			AttachEdgeMargin(t.Space.Rel.Group), materialFloating).
 			Radius(t.Radius.Surface)
 		if k := ui.Local(panel, "motion.kind", func() motionKind { return motion.kind }); k != nil {
 			*k = motion.kind
@@ -376,7 +376,7 @@ func popoverBody(c *ui.Context, panel ui.Element, fn func()) {
 		y = -side.DY * 6
 	}
 	panel.Children(func() {
-		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)
+		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Space.Rel.Group)
 		contentEntrance(c, body, kind, x, y)
 		body.Children(func() {
 			withContainerWidthHint(c, innerW, fn)

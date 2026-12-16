@@ -8,7 +8,7 @@ import (
 
 func (s *viewState) renderInstalledEnginesHeader(c *ui.Context, isRemote bool, reg core.Registry, wizardOpen *bool) {
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2), func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		heading(c, tr(c, "models.section.installed_engines"), 2)
 		if !isRemote && len(reg.Engines) > 0 {
 			fitText := s.engineFit()
@@ -27,8 +27,8 @@ func (s *viewState) renderInstalledEnginesHeader(c *ui.Context, isRemote bool, r
 
 func (s *viewState) renderLocalEngineWizardCard(c *ui.Context, wizardOpen *bool) {
 	t := tokens(c)
-	cardColumn(c, t.Density.CardGap, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	cardColumn(c, t.Space.Rel.Group, func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 			ui.Row(c).Grow(1).MinWidth(0).Children(func() { heading(c, tr(c, "common.action.register_local_engine"), 3) })
 			outlineIconButton(c, remixicon.ChevronUp, tr(c, "common.collapse")).OnClick(func() { *wizardOpen = false })
 		})
@@ -48,7 +48,7 @@ type enginesTabState struct {
 
 func (s *viewState) libraryEnginesTab(c *ui.Context, st enginesTabState) {
 	t := tokens(c)
-	ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Density.Row).Children(func() {
+	ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
 		s.renderInstalledEnginesHeader(c, st.isRemote, st.reg, st.wizardOpen)
 		collapseReveal(c, "library-local-engine-wizard", !st.isRemote && *st.wizardOpen, 0, func() {
 			s.renderLocalEngineWizardCard(c, st.wizardOpen)
@@ -58,7 +58,7 @@ func (s *viewState) libraryEnginesTab(c *ui.Context, st enginesTabState) {
 				var action func()
 				if !st.isRemote {
 					action = func() {
-						hWrapCenter(c, t.Density.Row, func() {
+						hWrapCenter(c, t.Space.Rel.Tight, func() {
 							button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
 							button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *st.wizardOpen = true })
 						})

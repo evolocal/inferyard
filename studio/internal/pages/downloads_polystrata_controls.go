@@ -16,12 +16,12 @@ import (
 
 func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath string, running bool) {
 	t := tokens(c)
-	container := ui.Column(c.Key("polystrata-live-log-" + taskID)).FillWidth().Gap(t.Density.Tight)
+	container := ui.Column(c.Key("polystrata-live-log-" + taskID)).FillWidth().Gap(t.Space.Rel.Atomic)
 	open := ui.Local(container, "open", func() bool { return false })
 	follow := ui.Local(container, "follow", func() streamFollowState { return streamFollowState{} })
 	container.Children(func() {
 		toggle := ui.ButtonBase(c.Key("polystrata-log-toggle-"+taskID)).AlignSelf(ui.Start).MinHeight(24).
-			Padding(t.Density.Hairline, t.Density.Tight, t.Density.Hairline, 0).
+			Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, 0).
 			Label(tr(c, pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view")))
 		if toggle.Clicked() {
 			*open = !*open
@@ -31,7 +31,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 		}
 		toggleFg := hoverPressColor(toggle, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 		toggle.Children(func() {
-			hCenter(c, t.Density.Tight, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				components.Icon(c, pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Size(13, 13).Shrink(0).TextColor(toggleFg).Role(ui.RoleNone)
 				ui.Text(c, tr(c, "downloads.polystrata.log.title")).FontWeight(500).FontSize(t.Type.Caption).TextColor(toggleFg).SingleLine()
 			})
@@ -43,17 +43,17 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				Unit:   design.StreamUnitLetter,
 			}, snippet, running)
 			follow.sync(logBuf.Streaming() || !logBuf.Settled())
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-				ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
+				ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Tight).Children(func() {
 					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
 					logEl := ui.Text(c, logBase).FontSize(sz).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					studioTooltipIfTruncated(c, logEl, logBase, logPath, sz, false)
 					if snippet != "" {
-						copyBtn := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Density.Hairline, t.Density.Tight).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
+						copyBtn := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
 						applyHoverPressBg(copyBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 						copyFg := hoverPressColor(copyBtn, t.Color.FgTertiary, t.Color.FgSecondary, t.Color.FgSecondary, false)
 						copyBtn.Children(func() {
-							hCenter(c, t.Density.Tight, func() {
+							hCenter(c, t.Space.Rel.Atomic, func() {
 								components.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
 								ui.Text(c, tr(c, "common.copy")).FontSize(sz).TextColor(copyFg).SingleLine()
 							})
@@ -122,7 +122,7 @@ func (s *viewState) polystrataRuntimeProxyGuidance(c *ui.Context, task core.Down
 	hint := polystrataRuntimeProxyHint(task, strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != "")
 	collapseReveal(c, "polystrata-proxy-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
 		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("polystrata-proxy-guidance-"+task.TaskId)).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+		applyMaterial(c, ui.Column(c.Key("polystrata-proxy-guidance-"+task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			secondaryCaption(c, hint)
 			outlineButton(c, tr(c, "downloads.polystrata.proxy_hint.action")).Label(trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).OnClick(s.openGeneralSettings)
 		})

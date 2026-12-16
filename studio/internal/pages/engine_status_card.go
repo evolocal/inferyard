@@ -208,21 +208,21 @@ func (s *viewState) engineStatusHeaderOptions(c *ui.Context, state core.EngineSt
 
 func (s *viewState) engineStatusActiveSections(c *ui.Context, state core.EngineState, isActive, runActive bool) {
 	t := tokens(c)
-	collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Density.Tight, func() { s.engineEndpointBar(c, state) })
-	collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Density.Tight, func() {
+	collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Space.Rel.Atomic, func() { s.engineEndpointBar(c, state) })
+	collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Space.Rel.Atomic, func() {
 		progressBar(c, -1, tr(c, "engine.status.transitioning"))
 	})
-	collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Density.Tight, func() {
+	collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Space.Rel.Atomic, func() {
 		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 	})
-	collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Density.Tight, func() {
+	collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Space.Rel.Atomic, func() {
 		secondaryCaption(c, tr(c, "engine.notice.stop_after_run"))
 	})
 }
 
 func (s *viewState) engineStatusIdleSections(c *ui.Context, state core.EngineState, isIdle bool, close func()) {
 	t := tokens(c)
-	collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Density.Stack, func() {
+	collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Space.Rel.Group, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Key: "engine-status-orphan-notice", Kind: stateWarning, Size: bannerCompact,
 			Message: tr(c, "engine.notice.orphan_unconfirmed"), NoTransition: true,
@@ -232,11 +232,11 @@ func (s *viewState) engineStatusIdleSections(c *ui.Context, state core.EngineSta
 			close()
 		})
 	})
-	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Density.Tight, func() { errorRecoveryBannerInReveal(c, state.Error, nil) })
-	collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Density.Tight, func() {
+	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Space.Rel.Atomic, func() { errorRecoveryBannerInReveal(c, state.Error, nil) })
+	collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Space.Rel.Atomic, func() {
 		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 	})
-	collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Density.Row, func() {
+	collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Space.Rel.Tight, func() {
 		secondaryCaption(c, tr(c, "engine.notice.need_candidate"))
 		button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
 			s.openBenchmarksFlow()
@@ -251,14 +251,14 @@ func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func(
 	headerOpts := s.engineStatusHeaderOptions(c, state, runActive, close)
 	isActive := state.State == "starting" || state.State == "running" || state.State == "stopping"
 	isIdle := !isActive && state.State != "orphaned"
-	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Density.Stack).Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c)).Children(func() {
 		engineCardHeader(c, headerOpts)
-		collapseReveal(c, "engine-status-kv", len(rows) > 0, t.Density.Tight, func() {
+		collapseReveal(c, "engine-status-kv", len(rows) > 0, t.Space.Rel.Atomic, func() {
 			kvTr := sizeHeightTransition(c)
 			if motionAnimated(c) {
 				kvTr.Position = true
 			}
-			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack).Transition(kvTr), materialSunken).Children(func() {
+			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX).Transition(kvTr), materialSunken).Children(func() {
 				for _, row := range rows {
 					engineInfoKVRow(c, row.label, row.value, row.tabular)
 				}

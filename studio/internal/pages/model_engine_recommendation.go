@@ -123,14 +123,14 @@ func (s *viewState) modelEngineStart(c *ui.Context, m core.ModelAsset, e core.En
 func modelEngineWellMinHeight(c *ui.Context, title, engLabel string) float32 {
 	t := tokens(c)
 	headerRow := max(squareIconButtonSize(c), t.Type.Body)
-	singleH := max(float32(72), t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+2)
+	singleH := max(float32(72), t.Space.Rel.Tight*2+headerRow+t.Space.Rel.Atomic+captionLineHeight(c)+2)
 	if engLabel == "" {
 		return singleH
 	}
 	leftMinW := max(float32(178), 22+boldStableWidth(c, title, t.Type.Body))
-	needW := leftMinW + t.Density.Row + modelEngineLaunchSlotWidth(c, engLabel) + t.Density.Stack*2
+	needW := leftMinW + t.Space.Rel.Tight + modelEngineLaunchSlotWidth(c, engLabel) + t.Space.Rel.Group*2
 	if innerW := estimatedContentWidth(c); innerW > 0 && innerW < needW {
-		return max(singleH, t.Density.Row*2+headerRow+t.Density.Tight+captionLineHeight(c)+t.Density.Row+t.Control.MD+2)
+		return max(singleH, t.Space.Rel.Tight*2+headerRow+t.Space.Rel.Atomic+captionLineHeight(c)+t.Space.Rel.Tight+t.Control.MD+2)
 	}
 	return singleH
 }
@@ -141,7 +141,7 @@ func (s *viewState) renderModelEngines(c *ui.Context, m core.ModelAsset, ch mode
 	}
 	t := tokens(c)
 	modelKey := installedModelKey(m)
-	ui.Column(c.Key("model-engine-section-" + modelKey)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(func() {
+	ui.Column(c.Key("model-engine-section-" + modelKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
 		if len(ch.ready)+len(ch.install) == 0 {
 			s.renderModelEngineEmptyWell(c, m, ch)
 			return
@@ -162,9 +162,9 @@ func (s *viewState) renderModelEngineEmptyWell(c *ui.Context, m core.ModelAsset,
 		candTitle = trf(c, "models.card.recommended_engine", "engine", candLabel)
 	}
 	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c, candTitle, candLabel)).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(wellBg).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight).Children(func() {
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Inset).Background(wellBg).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Atomic).Children(func() {
 			if ch.checking {
 				inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
 			} else {
@@ -197,10 +197,10 @@ func (s *viewState) renderModelEngineReadyWell(c *ui.Context, m core.ModelAsset,
 	singleEngine := len(ch.ready)+len(ch.install) < 2
 	rec := ch.speed(e)
 	ui.Row(c.Key("model-engine-well-"+modelKey)).FillWidth().MinWidth(0).MinHeight(modelEngineWellMinHeight(c, title, pick(installed, engLabel, ""))).
-		AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Density.Row).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(max(178, titleWidth)).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
-			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6)
+		AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(max(178, titleWidth)).MaxWidthPercent(100).Gap(t.Space.Rel.Atomic).Children(func() {
+			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 			row.Children(func() {
 				renderBrandEngineIcon(c, e.Family, 16, stateScale(c, stateInfo).Fg)
 				ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
@@ -240,7 +240,7 @@ func (s *viewState) renderOtherEngines(c *ui.Context, m core.ModelAsset, ch mode
 	if len(ch.ready)+len(ch.install) < 2 {
 		return
 	}
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 		for _, alt := range ch.ready {
 			if alt.Name != e.Name {
 				engineBadge(c, modelEngineLabel(alt), alt.Family, stateNeutral, 400)

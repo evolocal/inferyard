@@ -30,7 +30,7 @@ func captionLineHeight(c *ui.Context) float32 {
 	return cachedMeasuredLineHeight(c, tokens(c).Type.Caption, 16)
 }
 func badgeRowMinHeight(c *ui.Context) float32 {
-	return max(float32(28), captionLineHeight(c)+tokens(c).Density.Tight*2+2)
+	return max(float32(28), captionLineHeight(c)+tokens(c).Space.Rel.Atomic*2+2)
 }
 func shellLabelLineHeight(c *ui.Context) float32 {
 	return cachedMeasuredLineHeight(c, tokens(c).Type.ShellLabel, 13)

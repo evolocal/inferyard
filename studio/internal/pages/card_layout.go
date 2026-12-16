@@ -22,24 +22,24 @@ func cardInsetWell(c *ui.Context, el ui.Element) ui.Element { return design.Inse
 
 func cardSettingRow(c *ui.Context, title, description string, control func()) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
 			balancedText(c, title).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			if description != "" {
 				prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
 		if control != nil {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(control)
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(control)
 		}
 	})
 }
 
 func groupedSection(c *ui.Context, title string, headerRight func(), body func()) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+	ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
 		if title != "" || headerRight != nil {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(0, 2).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				if title != "" {
 					el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
 					studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
@@ -49,7 +49,7 @@ func groupedSection(c *ui.Context, title string, headerRight func(), body func()
 				}
 			})
 		}
-		cardEl := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
+		cardEl := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
 		innerW := max(float32(200), containerWidth(c, cardEl, 0)-t.Card.PaddingX*2-2)
 		cardEl.Children(func() { withContainerWidthHint(c, innerW, body) })
 	})
@@ -57,12 +57,12 @@ func groupedSection(c *ui.Context, title string, headerRight func(), body func()
 
 func dangerSection(c *ui.Context, title string, body func()) {
 	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Density.Row).Children(func() {
+	ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
 		if title != "" {
-			el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.Danger.Fg).Padding(0, 2).MinWidth(0).SingleLine()
+			el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.Danger.Fg).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
 		}
-		box := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).
+		box := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).
 			Padding(t.Card.PaddingY, t.Card.PaddingX).
 			Radius(t.Radius.Surface).
 			Background(t.Color.Surface).
@@ -98,8 +98,8 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	t := tokens(c)
 	host := ui.Box(c).FillWidth().MinWidth(0)
 	hostW := containerWidth(c, host, 0)
-	cols := gridColumnsForWidth(c, hostW, 158, t.Density.CardGap, len(items))
-	perTileInner := max(float32(110), (hostW-t.Density.CardGap*float32(max(0, cols-1)))/float32(cols)-34)
+	cols := gridColumnsForWidth(c, hostW, 158, t.Space.Rel.Group, len(items))
+	perTileInner := max(float32(110), (hostW-t.Space.Rel.Group*float32(max(0, cols-1)))/float32(cols)-t.Space.Inset.Surface*2-2)
 	valSamples := make([]string, 0, len(items)*2)
 	for _, it := range items {
 		sample := it.Value
@@ -118,7 +118,7 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 	metricSize := fitMetricScale(c, valSamples, t.Type.Metric, 600, perTileInner)
 	valRowMinH := max(captionLineHeight(c), float32(math.Ceil(float64(t.Type.Metric*1.25))))
 	host.Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 			for _, item := range items {
 				renderKPIStripTile(c, item, metricSize, valRowMinH)
 			}
@@ -128,8 +128,8 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 
 func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH float32) {
 	t := tokens(c)
-	tile := ui.Column(c).FillWidth().MinWidth(0).Gap(6).
-		Padding(12, 16).
+	tile := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).
 		Radius(t.Radius.Floating).
 		Background(t.Color.Surface).
 		Border(t.Card.Edge, t.Color.BorderSubtle)
@@ -137,7 +137,7 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH
 		design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating)
 	}
 	tile.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if item.Icon != nil {
 				components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 			}
@@ -145,7 +145,7 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH
 			studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
 		})
 		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
-		valRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(valRowMinH).AlignItems(ui.Center).Gap(6).Label(fullVal)
+		valRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(valRowMinH).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Label(fullVal)
 		var valEl ui.Element
 		valRow.Children(func() {
 			if item.ShowDot {
@@ -336,7 +336,7 @@ func hWrapCenter(c *ui.Context, gap float32, fn func()) ui.Element {
 }
 
 func dialogActionsRow(c *ui.Context, fn func()) ui.Element {
-	return ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(tokens(c).Density.Row).Children(fn)
+	return ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Tight).Children(fn)
 }
 
 func staggerColumn(c *ui.Context, key string, gap float32, fn func(*staggerList)) {

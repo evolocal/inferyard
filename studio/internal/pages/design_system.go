@@ -19,7 +19,7 @@ func heading(c *ui.Context, title string, level int) ui.Element {
 }
 
 func section(c *ui.Context, title string, fn func()) {
-	ui.Column(c).Gap(tokens(c).Density.CardGap).Children(func() { heading(c, title, 3); fn() })
+	ui.Column(c).Gap(tokens(c).Space.Rel.Group).Children(func() { heading(c, title, 3); fn() })
 }
 
 type buttonIconSide int
@@ -46,7 +46,7 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 	if variant == components.ButtonLink {
 		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
-			Padding(0, m.ArrowNudgeX+2*m.U, 0, 2*m.U).Label(label)
+			Padding(0, tokens(c).Space.Rel.Atomic, 0, 0).Label(label)
 		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
 		renderTactileTextButtonContent(c, b, m, tactileTextButtonSpec{
 			label: label, leadingIcon: pick(side == buttonIconLeading, icon, nil),

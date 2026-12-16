@@ -59,21 +59,22 @@ func buildShareCardSingleKPIs(spec shareCardSpec, entry shareCardEntry, loc stri
 }
 
 func renderShareCardKPIGrid(c *ui.Context, pal shareCardPalette, kpis []shareCardKPIItem, portrait bool) {
+	t := tokens(c)
 	cols, valSize := pick(portrait && len(kpis) == 4, 2, len(kpis)), pick(portrait, float32(27), float32(34))
 	if portrait && cols == 3 {
 		valSize = 23
 	}
 	vStack(c, 0, func() {
 		ui.Box(c).FillWidth().Height(1).Background(pal.rule)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(18).Padding(18, 0).Children(func() {
+		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Section).Padding(t.Space.Inset.Surface, 0).Children(func() {
 			for _, k := range kpis {
-				ui.Column(c).MinWidth(0).Gap(3).Children(func() {
+				ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 					ui.Text(c, k.label).FontSize(13).FontWeight(500).TextColor(pal.muted).SingleLine()
-					ui.Row(c).AlignItems(ui.End).Gap(4).Children(func() {
+					ui.Row(c).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 						vc := pick(k.value == "—", pal.faint, pick(k.accent, pal.accent, pal.ink))
 						ui.Text(c, k.value).FontWeight(800).FontSize(valSize).FontFeatures("tnum").TextColor(vc).SingleLine()
 						if k.unit != "" && k.value != "—" {
-							ui.Text(c, k.unit).FontWeight(600).FontSize(13).TextColor(pal.muted).Padding(0, 0, 3, 0).Shrink(0).SingleLine()
+							ui.Text(c, k.unit).FontWeight(600).FontSize(13).TextColor(pal.muted).Padding(0, 0, t.Space.Inset.ControlY, 0).Shrink(0).SingleLine()
 						}
 					})
 					if k.sub != "" {
@@ -87,6 +88,7 @@ func renderShareCardKPIGrid(c *ui.Context, pal shareCardPalette, kpis []shareCar
 }
 
 func renderShareCardSpeedSamples(c *ui.Context, pal shareCardPalette, entry shareCardEntry, loc string, portrait bool) {
+	t := tokens(c)
 	bars, maxV := make([]singleBarItem, 0, len(entry.SpeedSamples)), 0.0
 	useDecode := slices.ContainsFunc(entry.SpeedSamples, func(s shareCardSpeedSample) bool { return s.Decode != nil })
 	for _, smp := range entry.SpeedSamples {
@@ -98,7 +100,7 @@ func renderShareCardSpeedSamples(c *ui.Context, pal shareCardPalette, entry shar
 		}
 	}
 	ceil, ticks := niceAxisScale(maxV, 10)
-	vStack(c, 8, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		metric := l10n.T(loc, pick(useDecode, "common.metric.decode_speed", "share_card.metric.prefill_speed"))
 		balancedText(c, l10n.Tf(loc, "share_card.section.speed_samples", "metric", metric)).FontWeight(700).FontSize(14).TextColor(pal.ink)
 		drawSingleVerticalBars(c, singleVerticalBarsSpec{
@@ -109,6 +111,7 @@ func renderShareCardSpeedSamples(c *ui.Context, pal shareCardPalette, entry shar
 }
 
 func renderShareCardCategories(c *ui.Context, pal shareCardPalette, entry shareCardEntry, loc string, portrait bool) {
+	t := tokens(c)
 	cats := entry.Categories
 	total := cats[0].Total
 	scale := float64(total)
@@ -122,9 +125,10 @@ func renderShareCardCategories(c *ui.Context, pal shareCardPalette, entry shareC
 	if !slices.ContainsFunc(cats, func(cat shareCardCategory) bool { return cat.Passed > 0 }) {
 		height = 0
 	}
-	const axisWidth, axisGap, labelHeight = 28, 10, 26
-	vStack(c, 14, func() {
-		hRow(c, 12, func() {
+	const axisWidth, labelHeight = 28, 28
+	axisGap := t.Space.Rel.Tight
+	vStack(c, t.Space.Rel.Section, func() {
+		hRow(c, t.Space.Rel.Group, func() {
 			ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(16).TextColor(pal.ink)
 			ui.Text(c, note).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
 		}).Justify(ui.SpaceBetween)
@@ -149,11 +153,12 @@ func renderShareCardCategoryColumn(c *ui.Context, pal shareCardPalette, cat shar
 	if cat.Total <= 0 {
 		return
 	}
+	t := tokens(c)
 	ratio := min(1, float32(cat.Passed)/float32(cat.Total))
-	ui.Column(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Height(height + labelHeight).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+	ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Tight).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Height(height + labelHeight).Gap(t.Space.Rel.Tight).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 			ui.Text(c, fmt.Sprintf("%d / %d", cat.Passed, cat.Total)).FontSize(14).FontWeight(650).FontFeatures("tnum").
-				TextColor(pal.ink).Background(pal.bg).PaddingX(4).SingleLine()
+				TextColor(pal.ink).Background(pal.bg).PaddingX(t.Space.Inset.ControlY).SingleLine()
 			ui.Box(c).Width(72).Height(height * ratio).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawShareCardColumn(p, r, 6, pal.accent, pal.bg)
 			})
@@ -206,7 +211,7 @@ func computeSingleBarLayout(p *ui.Painter, r ui.Rect, spec singleVerticalBarsSpe
 	if r.W <= 84 || r.H <= 94 {
 		return singleBarLayout{}, false
 	}
-	plotX, plotW, barAreaH, baseY := drawShareCardYAxis(p, r, spec.pal, spec.ticks, spec.maxVal, spec.loc, 11, 34, 60, 10, 28, 26)
+	plotX, plotW, barAreaH, baseY := drawShareCardYAxis(p, r, spec.pal, spec.ticks, spec.maxVal, spec.loc, 11, 32, 60, 8, 28, 28)
 	if plotW <= 40 || barAreaH <= 40 {
 		return singleBarLayout{}, false
 	}
@@ -256,7 +261,7 @@ func paintSingleBarTick(p *ui.Painter, lay singleBarLayout, spec singleVerticalB
 	}
 	fitSpan, lw := fitCanvasMiddleLine(p, lblSpan, max(16, lay.slotW*float32(lay.labelStep)-4))
 	lx := max(lay.plotX, min(lay.plotX+lay.plotW-lw, cx-lw/2))
-	p.RichText(lx, lay.baseY+9, 0, fitSpan)
+	p.RichText(lx, lay.baseY+8, 0, fitSpan)
 }
 
 func paintSingleBarItem(p *ui.Painter, lay singleBarLayout, spec singleVerticalBarsSpec, idx int, lastValRight *float32) {
@@ -266,7 +271,7 @@ func paintSingleBarItem(p *ui.Painter, lay singleBarLayout, spec singleVerticalB
 		if lay.labelStep == 1 || idx%lay.labelStep == 0 {
 			dash := ui.Span{Text: "—", Size: 12, Weight: 500, Color: spec.pal.faint}
 			dw, dh := p.MeasureText(0, dash)
-			p.RichText(cx-dw/2, lay.baseY-dh-6, 0, dash)
+			p.RichText(cx-dw/2, lay.baseY-dh-4, 0, dash)
 		}
 		return
 	}
@@ -275,8 +280,8 @@ func paintSingleBarItem(p *ui.Painter, lay singleBarLayout, spec singleVerticalB
 	valSpan, vw, vh := fitCanvasBarValue(p, valSpan, item.Value, max(14, lay.slotW-2))
 	vx := max(lay.plotX, min(lay.plotX+lay.plotW-vw, cx-vw/2))
 	if item.Value <= 0 {
-		if vx >= *lastValRight+3 {
-			p.RichText(vx, lay.baseY-vh-6, 0, valSpan)
+		if vx >= *lastValRight+4 {
+			p.RichText(vx, lay.baseY-vh-4, 0, valSpan)
 			*lastValRight = vx + vw
 		}
 		return
@@ -284,8 +289,8 @@ func paintSingleBarItem(p *ui.Painter, lay singleBarLayout, spec singleVerticalB
 	hPx := max(float32(1), float32(math.Round(max(0, min(1, item.Value/spec.maxVal))*float64(lay.barAreaH))))
 	barRect := ui.Rect{X: cx - lay.barW/2, Y: lay.baseY - hPx, W: lay.barW, H: hPx}
 	drawShareCardColumn(p, barRect, 6, spec.pal.accent, spec.pal.bg)
-	if vx >= *lastValRight+3 {
-		p.RichText(vx, barRect.Y-vh-6, 0, valSpan)
+	if vx >= *lastValRight+4 {
+		p.RichText(vx, barRect.Y-vh-4, 0, valSpan)
 		*lastValRight = vx + vw
 	}
 }

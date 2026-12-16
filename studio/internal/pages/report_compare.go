@@ -35,7 +35,7 @@ func (s *viewState) loadReportComparison() {
 
 func (s *viewState) reportCompareView(c *ui.Context) {
 	defer s.reportComparePicker(c)
-	host := ui.Column(c.Key("report-compare-host")).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	host := ui.Column(c.Key("report-compare-host")).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
 	showLoading := delayedVisible(c, host, "report-compare-load", s.nodes.compareLoading)
 	host.Children(func() {
 		if s.nodes.compareLoading {
@@ -67,7 +67,7 @@ func compareColumnWidth(c *ui.Context) float32 {
 
 func compareThreeColRow(c *ui.Context, leading, left, right func()) {
 	t, colW := tokens(c), compareColumnWidth(c)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY, 0).Children(func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(leading)
 		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(left)
 		ui.Box(c).Width(colW).Shrink(0).AlignItems(ui.End).Children(right)
@@ -81,11 +81,11 @@ func compareHeaderStrip(c *ui.Context, titleEl func(), leftHeader, rightHeader s
 func compareHeaderStripWithBackends(c *ui.Context, titleEl func(), leftHeader, rightHeader string, leftBackends, rightBackends []string) {
 	t, colW := tokens(c), compareColumnWidth(c)
 	renderSide := func(header string, backends []string) {
-		ui.Column(c).Width(colW).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
+		ui.Column(c).Width(colW).Shrink(0).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			el := ui.Text(c, header).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MaxWidth(colW).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, el, header, header, t.Type.Caption, true)
 			if len(backends) > 0 {
-				ui.Row(c).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					for _, b := range backends {
 						computeBackendBadge(c, b)
 					}
@@ -93,7 +93,7 @@ func compareHeaderStripWithBackends(c *ui.Context, titleEl func(), leftHeader, r
 			}
 		})
 	}
-	hCenter(c, t.Density.Stack, func() {
+	hCenter(c, t.Space.Rel.Group, func() {
 		ui.Box(c).Grow(1).MinWidth(0).Children(titleEl)
 		renderSide(leftHeader, leftBackends)
 		renderSide(rightHeader, rightBackends)
@@ -117,7 +117,7 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 	if len(rightBackends) == 0 {
 		rightBackends = singleBackendSlice(comparison.RightBackend)
 	}
-	cardColumn(c, t.Density.Row, func() {
+	cardColumn(c, t.Space.Rel.Tight, func() {
 		compareHeaderStripWithBackends(c, func() { heading(c, tr(c, "nodes.compare.quality"), 2) }, leftHeader, rightHeader, leftBackends, rightBackends)
 		reportKVDivider(c)
 		colW := compareColumnWidth(c)
@@ -133,7 +133,7 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 		renderQuality := func(rateStr, countsStr, full string) func() {
 			return func() {
 				if splitSubLine && countsStr != "" {
-					ui.Column(c).AlignItems(ui.End).Gap(1).Children(func() {
+					ui.Column(c).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 						ui.Text(c, rateStr).Bold().FontSize(metricSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 						captionNum(c, countsStr).SingleLine()
 					})
@@ -152,9 +152,9 @@ func (s *viewState) compareQualitySummary(c *ui.Context, comparison *core.Report
 
 func (s *viewState) compareRunCard(c *ui.Context, run core.ReportCompareRun, leftHeader, rightHeader string) {
 	t := tokens(c)
-	cardColumn(c, t.Density.Tight, func() {
+	cardColumn(c, t.Space.Rel.Atomic, func() {
 		compareHeaderStripWithBackends(c, func() {
-			hCenter(c, t.Density.Row, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				modelIconBox(c, s.modelIconHint(run.Model), 28, t.Radius.Inset)
 				modelEl := ui.Text(c, run.Model).Bold().FontSize(t.Type.CardTitle).MinWidth(0).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, modelEl, run.Model, run.Model, t.Type.CardTitle, true)
@@ -209,9 +209,9 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 		return
 	}
 	t := tokens(c)
-	cardColumn(c, t.Density.Tight, func() {
+	cardColumn(c, t.Space.Rel.Atomic, func() {
 		compareHeaderStrip(c, func() {
-			hCenter(c, t.Density.Row, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				components.Icon(c, remixicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
 				heading(c, tr(c, "nodes.compare.cases"), 2)
 			})

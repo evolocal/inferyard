@@ -200,8 +200,8 @@ type catalogModelsBrowserSpec struct {
 
 func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModelsBrowserSpec) {
 	t := tokens(c)
-	vStack(c.Key(spec.keyPrefix+"-section"), t.Density.CardGap, func() {
-		hWrap(c, t.Density.Row, func() {
+	vStack(c.Key(spec.keyPrefix+"-section"), t.Space.Rel.Group, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			ui.Row(c).Grow(1).MinWidth(0).Children(func() { heading(c, spec.headingText, 2) })
 			if len(spec.supported) > 0 {
 				modelCardSearchControl(c, spec.keyPrefix+"-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
@@ -214,14 +214,14 @@ func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModels
 			return
 		}
 		filtered := filterCatalogModels(spec.supported, s.modelLibrary.catalogQuery)
-		vStack(c.Key(spec.resultsKey), t.Density.CardGap, func() {
+		vStack(c.Key(spec.resultsKey), t.Space.Rel.Group, func() {
 			if len(filtered) == 0 {
 				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
 				return
 			}
 			cols := modelCardGridColumns(c, len(filtered))
 			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-			ui.Grid(c.Key(spec.keyPrefix + "-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap).Children(func() {
+			ui.Grid(c.Key(spec.keyPrefix + "-grid")).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
 				for _, entry := range pageItems {
 					spec.renderCard(entry)
 				}
@@ -232,7 +232,7 @@ func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModels
 
 	if len(spec.otherPlatform) > 0 {
 		componentFoldKeyed(c, spec.keyPrefix+"-other-platform", trf(c, "downloads.models.other_platform_fold", "count", strconv.Itoa(len(spec.otherPlatform))), func() {
-			ui.Grid(c.Key(spec.keyPrefix + "-other-grid")).FillWidth().Columns(modelCardGridColumns(c, len(spec.otherPlatform))).Gap(t.Density.Row).Children(func() {
+			ui.Grid(c.Key(spec.keyPrefix + "-other-grid")).FillWidth().Columns(modelCardGridColumns(c, len(spec.otherPlatform))).Gap(t.Space.Rel.Tight).Children(func() {
 				for _, entry := range spec.otherPlatform {
 					spec.renderOtherCard(entry)
 				}
@@ -243,7 +243,7 @@ func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModels
 
 func (s *viewState) downloadsModelsTab(c *ui.Context) {
 	st, t := s.ensureDownloadsUI(), tokens(c)
-	vStack(c.Key("downloads-models-tab"), t.Density.Section, func() {
+	vStack(c.Key("downloads-models-tab"), t.Space.Rel.Section, func() {
 		s.renderLocalUnifiedModelCatalog(c, st)
 		s.customModelURLFold(c, st)
 	})
@@ -264,7 +264,7 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 			resState.resolving, resState.resolved, resState.errText = false, pending.resolved, pending.errText
 		}
 
-		vStack(c, t.Density.Row, func() {
+		vStack(c, t.Space.Rel.Tight, func() {
 			urlValid := trimmed != "" && customModelURLError(trimmed) == "" && tokenNameError(s.tokenEnv) == ""
 			submitCustomModel := func() {
 				if s.busy || !urlValid {
@@ -299,10 +299,10 @@ func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
 						if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
 							sizeText = catalogHumanSize(*resState.resolved.Bytes)
 						}
-						applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Inset), materialInset).Children(func() {
+						applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 							ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum")
 							captionNum(c, trf(c, "downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText))
-							hRow(c, t.Density.Tight, func() {
+							hRow(c, t.Space.Rel.Atomic, func() {
 								secondaryCaption(c, trf(c, "downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Grow(1).MinWidth(0).Selectable()
 								outlineIconButton(c, remixicon.Copy, tr(c, "downloads.models.copy_pinned_url")).Shrink(0).OnClick(func() {
 									s.copyDownloadText(c, tr(c, "downloads.copy_subject.pinned_url"), resState.resolved.PinnedURL)

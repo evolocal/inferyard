@@ -61,7 +61,7 @@ func (s *viewState) feedback(c *ui.Context) {
 		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 	}
 	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
-	collapseReveal(c, "feedback-failure-banner", showFailure, t.Density.Tight, func() {
+	collapseReveal(c, "feedback-failure-banner", showFailure, t.Space.Rel.Atomic, func() {
 		errorRecoveryBannerInReveal(c, s.failure, func() {
 			if s.failure.Code == "workspace_artifact_unreadable" {
 				s.cleanWorkspaceArtifactsButton(c)
@@ -73,7 +73,7 @@ func (s *viewState) feedback(c *ui.Context) {
 			})
 		})
 	})
-	collapseReveal(c, "feedback-refresh-failure", s.showsRefreshFailure(), t.Density.Tight, func() {
+	collapseReveal(c, "feedback-refresh-failure", s.showsRefreshFailure(), t.Space.Rel.Atomic, func() {
 		errorRecoveryBannerInReveal(c, s.refreshFailure, func() {
 			if refreshFailureCanCleanWorkspace(s.refreshFailure) {
 				s.cleanWorkspaceArtifactsButton(c)
@@ -397,7 +397,7 @@ func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, boo
 }
 
 func (s *viewState) benchmarkReasoningView(c *ui.Context) {
-	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Density.Tight, func() {
+	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Space.Rel.Atomic, func() {
 		s.reasoningModeView(c)
 	})
 }

@@ -22,7 +22,7 @@ func (s *viewState) renderChatMessage(c *ui.Context, msg *core.ChatMessage, idx 
 
 func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, idx int) {
 	t := tokens(c)
-	topPad := pick(idx > 0, float32(14), float32(0))
+	topPad := pick(idx > 0, t.Space.Inset.Surface, float32(0))
 	msgTr := sizeHeightTransition(c)
 	if motionAnimated(c) {
 		msgTr.Position = true
@@ -30,14 +30,14 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().MinWidth(0).Padding(topPad, 0, 0, 0).
 		Transition(msgTr).Children(func() {
 		if s.chat.editingMsgID == msg.ID {
-			card := ui.Column(c.Key("chat-edit-"+msg.ID)).FillWidth().Gap(t.Density.Row).Padding(10, 12).Radius(16).
+			card := ui.Column(c.Key("chat-edit-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX, t.Space.Inset.NestedX).Radius(16).
 				Background(t.Color.Surface).Border(1, t.Color.Accent.Alpha(.55))
 			applyShadow(card, t.Elevation.XS)
 			card.Children(func() {
 				studioTextBox(c.Key("chat-edit-input-"+msg.ID), &s.chat.editingDraft, components.TextBoxOptions{Multiline: true}).
 					FillWidth().MinHeight(48).MaxHeight(140).Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).
 					Label(tr(c, "chat.action.edit"))
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
 					outlineButton(c, tr(c, "common.cancel")).OnClick(s.chatCancelEdit)
 					primaryButton(c, tr(c, "chat.action.save_send")).
 						Disabled(strings.TrimSpace(s.chat.editingDraft) == "").OnClick(s.chatCommitEdit)
@@ -47,11 +47,11 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 		}
 
 		bubbleBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
-		row := ui.Row(c.Key("chat-user-row-"+msg.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Gap(6)
+		row := ui.Row(c.Key("chat-user-row-"+msg.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight)
 		studioTooltipGroup(c, row, func() {
 			streaming := s.chatIsStreaming()
-			actions := ui.Row(c.Key("chat-user-actions-"+msg.ID)).Width(50).MinHeight(24).Shrink(0).
-				AlignItems(ui.Center).Justify(ui.End).Gap(2)
+			actions := ui.Row(c.Key("chat-user-actions-"+msg.ID)).Width(52).MinHeight(24).Shrink(0).
+				AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic)
 			if streaming {
 				actions.Opacity(0).PassThrough()
 			} else {
@@ -68,7 +68,7 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 					}
 				})
 			}
-			ui.Column(c).MinWidth(0).Shrink(1).MaxWidth(560).Padding(10, 16).Radius(18).Background(bubbleBg).Children(func() {
+			ui.Column(c).MinWidth(0).Shrink(1).MaxWidth(560).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Radius(18).Background(bubbleBg).Children(func() {
 				ui.Text(c, msg.Content).FontSize(t.Type.Body).LineHeight(1.55).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})
 		})
@@ -126,9 +126,9 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 		waitBuf, waitKey = bodyBuf, "chat-body-"+msg.ID
 	}
 
-	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(10).Busy(msgBusy).Children(func() {
+	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Group).Busy(msgBusy).Children(func() {
 		if msg.Status == core.ChatStatusStopped {
-			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				smBadge(c, tr(c, "chat.status.stopped"), stateNeutral, badgeSoft)
 			})
 		}
@@ -137,12 +137,12 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 		if hasAnyContent || waitBuf != nil {
 			ui.Box(c.Key("chat-stage-" + msg.ID)).FillWidth().MinWidth(0).Children(func() {
 				if hasAnyContent {
-					ui.Column(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
+					ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
 						if hasThinkBlock {
 							s.renderChatThinkingBlock(c, msg, thinkBuf, reduced)
 						}
 						if hasVisibleBody {
-							ui.Column(c.Key("chat-content-" + msg.ID)).FillWidth().MinWidth(0).Gap(10).Children(func() {
+							ui.Column(c.Key("chat-content-" + msg.ID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
 								s.renderChatMarkdownBlocks(c, msg.ID, visibleBody, bodyBuf)
 							})
 						}
@@ -172,8 +172,8 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 
 		collapseReveal(c, "chat-err-reveal-"+msg.ID, msg.Status == core.ChatStatusError, 0, func() {
 			sc := stateScale(c, stateDanger)
-			ui.Row(c.Key("chat-err-"+msg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
-				Padding(t.Density.Row, t.Density.Stack).Radius(10).
+			ui.Row(c.Key("chat-err-"+msg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(10).
 				Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
 				components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 				ui.Text(c, msg.ErrorText).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(sc.Fg).Grow(1).MinWidth(160).Selectable()
@@ -201,9 +201,9 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 	if msg.Metrics.ThinkingMs > 0 {
 		title = trf(c, "chat.thinking.header_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 	}
-	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(4).Children(func() {
+	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 		toggle := ui.Row(c.Key("chat-think-toggle-"+msg.ID)).AlignSelf(ui.Start).MinHeight(26).AlignItems(ui.Center).
-			Gap(5).Padding(0, 6, 0, 2).Radius(t.Radius.SM).
+			Gap(t.Space.Rel.Atomic).Padding(0, t.Space.Inset.ControlCompact, 0, t.Space.Inset.ControlY).Radius(t.Radius.SM).
 			Role(ui.RoleButton).Focusable().Label(title)
 		hovered := !isThinking && toggle.Hovered()
 		if hovered {
@@ -222,9 +222,9 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 				TextColor(fg).SingleLine()
 		})
 
-		collapseReveal(c, "chat-think-body-"+msg.ID, expanded && hasVisibleThink, 4, func() {
+		collapseReveal(c, "chat-think-body-"+msg.ID, expanded && hasVisibleThink, t.Space.Rel.Atomic, func() {
 			railCol := pick(isThinking, t.Color.Accent, t.Color.BorderDefault)
-			ui.Row(c).FillWidth().Gap(10).Padding(2, 4, 4, 8).Children(func() {
+			ui.Row(c).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedY).Children(func() {
 				ui.Box(c).Width(2).FillHeight().Shrink(0).Radius(1).Background(railCol)
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() {
 					design.StreamText(c, visibleThink, design.StreamTextOptions{
@@ -283,12 +283,12 @@ func (s *viewState) renderChatMessageFooter(c *ui.Context, msg *core.ChatMessage
 		parts = append(parts, trf(c, "chat.metric.tokens", "count", msg.Metrics.CompletionTokens))
 	}
 	footer := ui.Row(c.Key("chat-footer-"+msg.ID)).FillWidth().MinWidth(0).MinHeight(26).
-		AlignItems(ui.Center).Gap(4).Padding(2, 0, 0, 0)
+		AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY, 0, 0, 0)
 	studioTooltipGroup(c, footer, func() {
 		// Copy and Regenerate fade in once the answer ends.
 		showActions := !isActive && !s.chatIsStreaming()
 		if showActions && (msg.Content != "" || isLast) {
-			actionRow := ui.Row(c.Key("chat-footer-actions-" + msg.ID)).AlignItems(ui.Center).Gap(4)
+			actionRow := ui.Row(c.Key("chat-footer-actions-" + msg.ID)).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
 			if motionAnimated(c) {
 				actionRow.Transition(ui.ElementTransition{
 					Duration: 220 * time.Millisecond,

@@ -158,7 +158,7 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 	scrollKey := pick(st.zoomed, "share-card-zoom-scroll", "share-card-dialog-scroll")
 	design.DialogScrollScaffold(c, scrollKey,
 		func() {
-			hCenter(c, t.Density.Row, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				truncText(c, title, t.Type.CardTitle, 650, t.Color.FgPrimary, false)
 				if st.rendering || st.exporting {
 					dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
@@ -192,7 +192,7 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 				s.renderShareCardControls(c, st)
 				return
 			}
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Section).Children(func() {
+			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Section).Children(func() {
 				ui.Box(c).Grow(1).MinWidth(0).Children(func() { s.renderShareCardStage(c, st, metrics.previewH) })
 				ui.Box(c).Width(224).Shrink(0).Children(func() { s.renderShareCardControls(c, st) })
 			})
@@ -217,7 +217,7 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 func (s *viewState) renderShareCardStage(c *ui.Context, st *shareCardDialogState, previewH float32) {
 	t := tokens(c)
 	applyMaterial(c, ui.Box(c).FillWidth().Height(previewH).Radius(t.Radius.Control).
-		AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.CardGap).Gap(t.Density.Row), materialSunken).Children(func() {
+		AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.NestedX).Gap(t.Space.Rel.Tight), materialSunken).Children(func() {
 		switch {
 		case st.preview != nil:
 			renderShareCardPreview(c, st, false)
@@ -259,12 +259,12 @@ func (s *viewState) renderShareCardControls(c *ui.Context, st *shareCardDialogSt
 	t, prev := tokens(c), st.opts
 	rankMetrics := shareCardRankMetrics(st.spec.Entries)
 	showRankBy := st.opts.Template == shareTemplateLeaderboard && len(rankMetrics) > 1
-	vStack(c, t.Density.CardGap, func() {
+	vStack(c, t.Space.Rel.Group, func() {
 		if len(st.spec.AllowedTemplates) > 1 {
 			renderShareCardTemplatePicker(c, st)
 		}
 		ui.Column(c.Key("share-card-rank-and-ratio")).FillWidth().Gap(0).Children(func() {
-			collapseRevealPadded(c, "share-card-rank-by", showRankBy, collapseSpacing{Bottom: t.Density.CardGap}, func() {
+			collapseRevealPadded(c, "share-card-rank-by", showRankBy, collapseSpacing{Bottom: t.Space.Inset.NestedX}, func() {
 				shareCardSegmented(c, tr(c, "share_card.field.rank_by"), &st.opts.RankByScore, []shareCardSegOpt[bool]{
 					{Label: tr(c, shareCardMetricKey(rankMetrics[0])), Value: false},
 					{Label: tr(c, "common.metric.score"), Value: true},
@@ -296,13 +296,13 @@ func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) {
 		shareTemplateQwenGrid: remixicon.Layers, shareTemplatePareto: remixicon.Activity,
 		shareTemplateSingle: remixicon.FileText, shareTemplateLeaderboard: remixicon.List,
 	}
-	vStack(c, t.Density.Tight+2, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		balancedText(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 		ui.RadioGroup(c.Key("share-card-template"), func() {
 			for _, tpl := range st.spec.AllowedTemplates {
 				active, label := st.opts.Template == tpl, tr(c, shareCardTemplateLabelKey(tpl))
 				item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().MinWidth(0).Height(t.Control.SM).Radius(t.Radius.Control).
-					Padding(0, 10).Gap(t.Density.Row).AlignItems(ui.Center).Justify(ui.Start).Label(label)
+					Padding(0, t.Space.Inset.ControlX).Gap(t.Space.Rel.Tight).AlignItems(ui.Center).Justify(ui.Start).Label(label)
 				switch {
 				case active:
 					item.Background(t.Color.AccentSelection).Border(1, pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.Accent.Alpha(0.45)))
@@ -329,7 +329,7 @@ func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) {
 				})
 				tooltipOnParentIfTruncated(c, item, txt, label, t.Type.Caption, pick(active, 650, 400))
 			}
-		}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
+		}).FillWidth().Gap(t.Space.Rel.Atomic).Label(tr(c, "share_card.field.template"))
 	})
 }
 
@@ -346,15 +346,16 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 			break
 		}
 	}
-	vStack(c, t.Density.Tight+2, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		balancedText(c, title).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 		seg := ui.SegmentedBase(c, &idx, len(options))
-		itemR := concentricRadius(t.Radius.Control, 2)
-		seg.Track.FillWidth().AlignItems(ui.Center).Gap(2).Padding(2).Radius(t.Radius.Control).
+		itemR := concentricRadius(t.Radius.Control, t.Space.Inset.ControlY)
+		seg.Track.FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY).Radius(t.Radius.Control).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(title).Children(func() {
 			for i, opt := range options {
 				active := i == idx
-				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)+12).AlignItems(ui.Center).Justify(ui.Center).Padding(5, 6).Radius(itemR).Label(opt.Label)
+				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)+t.Space.Inset.ControlCompact*2).
+					AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact).Radius(itemR).Label(opt.Label)
 				applySegmentedItemBg(c, item, active, false)
 				item.Children(func() {
 					lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))

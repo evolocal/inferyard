@@ -214,8 +214,8 @@ func renderSweepParamChipsOn(c *ui.Context, rec core.SweepRecord, it core.SweepI
 	chipSz := c.Theme().Rem(.84)
 	for _, pair := range pairs {
 		fullText := pair.label + " " + pair.value
-		chip := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(4).
-			Padding(2, 7).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Label(fullText)
+		chip := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+			Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Label(fullText)
 		var lblEl, valEl ui.Element
 		chip.Children(func() {
 			lblEl = ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
@@ -251,7 +251,7 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	if hasRecommend && rec.Recommendation.Index != nil {
 		_, hasRecommend = rec.ItemByIndex(*rec.Recommendation.Index)
 	}
-	vStack(c.Key("sweep-result-"+rec.ID), t.Density.Section, func() {
+	vStack(c.Key("sweep-result-"+rec.ID), t.Space.Rel.Section, func() {
 		collapseReveal(c, "sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
 			noticeBanner(c, noticeBannerOptions{
 				Key: "sweep-continue-confirm-notice-" + rec.ID, Kind: stateWarning, Size: bannerCompact, NoTransition: true,
@@ -289,9 +289,9 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		fullHW = machineHW
 	}
 
-	vStack(c.Key("sweep-summary-"+rec.ID), t.Density.CardGap, func() {
-		vStack(c, 5, func() {
-			hWrap(c, t.Density.Row, func() {
+	vStack(c.Key("sweep-summary-"+rec.ID), t.Space.Rel.Group, func() {
+		vStack(c, t.Space.Rel.Atomic, func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
 				ui.Text(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID))).
 					FontWeight(600).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
 				if !rec.IsCombo() && strings.TrimSpace(rec.Base.Engine) != "" {
@@ -308,12 +308,12 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 					smBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeSoft)
 				}
 			})
-			hRow(c, 6, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				renderBrandHardwareIcon(c, fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
 				hwEl := captionNum(c, machineHW).Grow(1).MinWidth(0).SingleLine().Selectable()
 				reportTruncatedTooltip(c, hwEl, machineHW, fullHW, t.Type.Caption, 400)
 			}).MinWidth(0)
-		}).MinWidth(0).Padding(0, 2)
+		}).MinWidth(0)
 
 		kpiStrip(c, []kpiStripItem{
 			{Icon: remixicon.CircleCheck, Label: tr(c, "sweep.kpi.progress"), Value: fmt.Sprintf("%d / %d", done, total), Sub: breakdown},
@@ -324,8 +324,8 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		collapseReveal(c, "sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
 			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(12, t.Card.PaddingX), materialCard).Children(func() {
-				hRow(c, t.Density.Row, func() {
+			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX, t.Card.PaddingX), materialCard).Children(func() {
+				hRow(c, t.Space.Rel.Tight, func() {
 					dotMatrix(c, dotMatrixOptions{
 						Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded,
 						Size: 16, Grid: 5, Color: stateColor(c, stateActive), Decorative: true,

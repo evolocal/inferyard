@@ -102,7 +102,7 @@ func (s *viewState) envStripPrimaryAction(c *ui.Context, st core.EnvironmentStat
 func (s *viewState) environmentStrip(c *ui.Context) {
 	t := tokens(c)
 	visible := s.envStripVisible()
-	collapseReveal(c, "environment-setup-strip", visible, t.Density.Tight, func() {
+	collapseReveal(c, "environment-setup-strip", visible, t.Space.Rel.Atomic, func() {
 		st := s.effectiveEnvState()
 		kind := s.envStripStateKind(st)
 		inSettings := canonicalPageID(s.selected) == "settings"
@@ -131,7 +131,7 @@ func (s *viewState) environmentStrip(c *ui.Context) {
 
 func (s *viewState) renderEnvStepsRow(c *ui.Context, steps []core.SetupStep) {
 	t := tokens(c)
-	row := ui.Row(c.Key("env-steps-row")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight)
+	row := ui.Row(c.Key("env-steps-row")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
 	showChevrons := !compactForWidth(c, containerWidth(c, row, 0), 560)
 	row.Children(func() {
 		for i, step := range steps {
@@ -162,8 +162,8 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 	label := envStepLabel(c, step.ID)
 	weight := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)
 	var labelEl ui.Element
-	pill := ui.Row(c.Key("env-step-"+string(step.ID))).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(5).
-		Padding(4, 9).Radius(t.Radius.Control).Background(bg).Border(1, border).
+	pill := ui.Row(c.Key("env-step-"+string(step.ID))).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Control).Background(bg).Border(1, border).
 		Transition(siblingPositionTransition(c))
 	pill.Children(func() {
 		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
@@ -201,8 +201,8 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 		}
 	}
 	hasDiagMeta := apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0
-	cardInsetWell(c, ui.Column(c.Key("env-error-well")).FillWidth().Padding(t.Density.Row, t.Density.Stack).Gap(t.Density.Tight)).Children(func() {
-		hRow(c, t.Density.Row, func() {
+	cardInsetWell(c, ui.Column(c.Key("env-error-well")).FillWidth().Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Gap(t.Space.Rel.Atomic)).Children(func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			ui.Text(c, headline).FontSize(t.Type.Caption).FontWeight(500).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0)
 			if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
 				outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).OnClick(func() {
@@ -228,20 +228,20 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 
 func (s *viewState) renderEnvInlineConfig(c *ui.Context) {
 	t := tokens(c)
-	cardInsetWell(c, ui.Column(c.Key("env-inline-config-well")).FillWidth().Padding(t.Density.Stack, t.Density.Section).Gap(t.Density.Stack)).Children(func() {
+	cardInsetWell(c, ui.Column(c.Key("env-inline-config-well")).FillWidth().Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Gap(t.Space.Rel.Group)).Children(func() {
 		// 1. Workspace directory
 		effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
 		wsLabel := tr(c, "settings.workspace.label")
 		wsErr := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
-		vStack(c, t.Density.Tight, func() {
-			hWrap(c, t.Density.Row, func() {
+		vStack(c, t.Space.Rel.Atomic, func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
 				lblEl := ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 				studioTooltipIfTruncated(c, lblEl, wsLabel, wsLabel, t.Type.Caption, true)
 				if s.workspaceEdited() {
 					smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
 				}
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
-			hWrap(c, t.Density.Row, func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
 				if studioTextBox(c, &s.workspace).Grow(1).MinWidth(200).Label(wsLabel).Submitted() {
 					s.saveWorkspaceSettings(c)
 				}
@@ -291,17 +291,17 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 		},
 		open: &s.sidebarEnvOpen,
 		pop: func(close func()) {
-			vStack(c, t.Density.Row, func() {
+			vStack(c, t.Space.Rel.Tight, func() {
 				heading(c, label, 3)
 				for _, step := range st.Steps {
-					hRow(c, t.Density.Tight, func() {
+					hRow(c, t.Space.Rel.Atomic, func() {
 						s.renderEnvStepChip(c, step)
 						if step.Detail != "" {
 							truncText(c, step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
 						}
 					}).MinWidth(0)
 				}
-				hWrap(c, t.Density.Tight, func() {
+				hWrap(c, t.Space.Rel.Atomic, func() {
 					primaryMinW := buttonMinWidthForLabels(c, sizeMD, tr(c, "common.cancel"), tr(c, "common.retry"), tr(c, "env.action.resume_setup"))
 					var primaryLabel string
 					var primaryVariant components.ButtonVariant

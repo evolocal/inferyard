@@ -181,8 +181,8 @@ func (s *viewState) publicUserView(c *ui.Context) {
 	}
 
 	if pu.loading && pu.profile == nil && len(pu.submissions) == 0 {
-		sunkenColumn(c.Key("public-user-loading"), t.Density.Section, t.Density.Page, t.Density.Row, func() {
-			hCenter(c, t.Density.Row, func() {
+		sunkenColumn(c.Key("public-user-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.public_user.loading"))
 				secondaryCaption(c, tr(c, "community.public_user.loading"))
 			})
@@ -214,11 +214,11 @@ func (s *viewState) publicUserView(c *ui.Context) {
 		joined = formatShortISODate(pu.profile.CreatedAt)
 	}
 
-	cardColumn(c.Key("public-user-card"), t.Density.Row, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Children(func() {
+	cardColumn(c.Key("public-user-card"), t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
 			s.renderLargeAvatar(c, "public-user-avatar", avatarURL, pu.login, 44)
-			ui.Column(c).Grow(1).MinWidth(180).Gap(3).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					ui.Text(c, displayName).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
 					secondaryCaption(c, "@"+pu.login).SingleLine()
 					if joined != "" && joined != "—" {
@@ -243,7 +243,7 @@ func (s *viewState) publicUserView(c *ui.Context) {
 	}
 
 	prevQuery := pu.query
-	ui.Row(c.Key("public-user-search-bar")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c.Key("public-user-search-bar")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		searchQueryBox(c.Key("public-user-search"), &pu.query, tr(c, "community.public_user.search_placeholder"), 260).
 			Grow(1).MinWidth(180)
 	})
@@ -264,7 +264,7 @@ func (s *viewState) publicUserView(c *ui.Context) {
 
 	pageRows, curPage, totalPages := paginateSlice(filtered, &pu.page, leaderboardPageSize)
 	groupedSection(c, trf(c, "community.public_user.submissions_heading", "count", len(filtered)), nil, func() {
-		ui.Column(c.Key("public-user-sub-list")).FillWidth().MinWidth(0).Gap(t.Density.Tight).Children(func() {
+		ui.Column(c.Key("public-user-sub-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 			for i, row := range pageRows {
 				if i > 0 {
 					cardDivider(c)

@@ -186,7 +186,7 @@ func (s *viewState) reportView(c *ui.Context) {
 	if report == nil {
 		return
 	}
-	host := ui.Column(c.Key("report-view-" + report.reference)).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	host := ui.Column(c.Key("report-view-" + report.reference)).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
 	showLoading := delayedVisible(c, host, "report-load", report.loading)
 	host.Children(func() {
 		if report.loading {
@@ -238,11 +238,11 @@ func (s *viewState) reportView(c *ui.Context) {
 
 func (s *viewState) reportHeaderCard(c *ui.Context, report *reportViewState, facets reportBatchFacets, sweepID string) {
 	t, run := tokens(c), report.index.Runs[report.run]
-	cardColumn(c, t.Density.CardGap, func() {
-		header := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack)
+	cardColumn(c, t.Space.Rel.Group, func() {
+		header := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group)
 		header.Children(func() {
 			modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
-			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
 				s.reportHeaderBadges(c, report, run, sweepID)
 				reportHeaderMeta(c, report, run)
 			})
@@ -256,7 +256,7 @@ func (s *viewState) reportHeaderCard(c *ui.Context, report *reportViewState, fac
 
 func (s *viewState) reportHeaderBadges(c *ui.Context, report *reportViewState, run core.ReportRun, sweepID string) {
 	t, engineName := tokens(c), reportRunEngine(run)
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		if run.Facets.BundleLabel != "" {
 			ui.Box(c.Key("report-hdr-bundle")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 				smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
@@ -305,18 +305,18 @@ func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun
 		}
 	}
 	cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
-	hWrapCenter(c, 4, func() {
+	hWrapCenter(c, t.Space.Rel.Atomic, func() {
 		idEl := captionNum(c, id).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
 		studioTooltipIfTruncated(c, idEl, id, id, t.Type.Caption, false)
 		if rid != "" {
-			hCenter(c, 4, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				tertiaryCaption(c, "·").Shrink(0)
 				ridEl := captionNum(c, rid).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(c, ridEl, rid, rid, t.Type.Caption, false)
 			}).MinWidth(0).MaxWidthPercent(100)
 		}
 		if cpu != "" {
-			hCenter(c, 4, func() {
+			hCenter(c, t.Space.Rel.Atomic, func() {
 				tertiaryCaption(c, "·").Shrink(0)
 				captionNum(c, cpu).MinWidth(0).Selectable()
 			}).MinWidth(0)
@@ -326,8 +326,8 @@ func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun
 
 func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailing func(), body func()) {
 	t := tokens(c)
-	cardColumn(c, t.Density.CardGap, func() {
-		hWrapCenter(c, t.Density.Row, func() {
+	cardColumn(c, t.Space.Rel.Group, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			if icon != nil {
 				components.Icon(c, icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
 			}
@@ -370,22 +370,22 @@ func reportKVRowStyled(c *ui.Context, label, value string, opts reportKVRowOptio
 			renderText()
 			return
 		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Tight + 2).Children(func() {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).Padding(2, 0, 0, 0).Children(opts.icon)
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(opts.icon)
 			renderText()
 		})
 	}
 	if compactLayout(c) {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Tight, 0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY, 0).Children(func() {
 			secondaryCaption(c, label)
 			renderVal()
 		})
 		return
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Stack).Padding(t.Density.Tight+1, 0)
+	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY, 0)
 	labelW := kvLabelWidthFor(c, containerWidth(c, row, 0))
 	row.Children(func() {
-		ui.Box(c).Width(labelW).Shrink(0).Padding(1, 0, 0, 0).Children(func() { secondaryCaption(c, label) })
+		ui.Box(c).Width(labelW).Shrink(0).Children(func() { secondaryCaption(c, label) })
 		ui.Box(c).Grow(1).MinWidth(0).Children(renderVal)
 	})
 }
@@ -412,7 +412,7 @@ func reportSummaryGrid(c *ui.Context, cards ...func(*ui.Context)) {
 		}
 		return
 	}
-	ui.Grid(c).Columns(2).Gap(tokens(c).Density.Stack).Children(func() {
+	ui.Grid(c).Columns(2).Gap(tokens(c).Space.Rel.Group).Children(func() {
 		for _, build := range cards {
 			build(c)
 		}

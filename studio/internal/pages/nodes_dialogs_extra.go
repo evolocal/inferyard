@@ -82,10 +82,10 @@ func (s *viewState) nodeCachedReportCount(nodeID string) int {
 
 func (s *viewState) renderRemoveNodeSummaryCard(c *ui.Context, node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
 	t := tokens(c)
-	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Stack).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedX).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
 		renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
-		vGrow(c, 2, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
 			truncTextMiddle(c, name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
 			if hw := s.nodeHardwareLabel(c, node); hw != "" {
 				hwPlatform := hw + " · " + nodeTargetPlatform(node)
@@ -102,12 +102,12 @@ func renderRemoveNodeImpactNotice(c *ui.Context, tunnelCount int, isActiveView b
 	}
 	t, scale := tokens(c), stateScale(c, stateWarning)
 	impactRow := func(icon func() *ui.SVG, text string) {
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 			prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		}).FillWidth().MinWidth(0)
 	}
-	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Density.Tight), scale, false).Children(func() {
+	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic), scale, false).Children(func() {
 		if tunnelCount > 0 {
 			impactRow(remixicon.Link, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount))
 		}

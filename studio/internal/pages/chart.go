@@ -135,21 +135,21 @@ func latestResourceReading(c *ui.Context, series resourceSeries) string {
 
 func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, samples []core.ResourceSample) {
 	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, tokens(c)
-	cardBox := applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.Padding), materialCard)
+	cardBox := applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialCard)
 	cardInnerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2-2)
 	cardBox.Children(func() {
 		withContainerWidthHint(c, cardInnerW, func() {
 			series, selected := s.cachedResourceSeries(task.TaskId, samples)
 			sampleCount := pick(len(series) == 0, len(samples), len(selected))
-			sampleBadgeMinW := tabularSampleWidth(c, trf(c, "chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2
-			hWrapCenter(c, t.Density.Row, func() {
+			sampleBadgeMinW := tabularSampleWidth(c, trf(c, "chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				heading(c, tr(c, "common.loading.resource_chart_title"), 2)
 				ui.Box(c).Grow(1)
 				smBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft).MinWidth(sampleBadgeMinW)
 			}).FillWidth()
 			visibleMetrics := visibleResourceMetrics(c, series)
-			chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Density.CardGap).Transition(sizeHeightTransition(c))
-			chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Density.Stack, 2)
+			chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
+			chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Space.Rel.Group, 2)
 			chartHost.Children(func() {
 				if len(visibleMetrics) == 0 {
 					renderResourceEmptyState(c, task.TaskId, active, len(samples) > 0)
@@ -175,8 +175,8 @@ func visibleResourceMetrics(c *ui.Context, series []resourceSeries) []resourceMe
 func renderResourceEmptyState(c *ui.Context, taskID string, active, hasSamples bool) {
 	t := tokens(c)
 	emptyMsg := tr(c, pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
-	applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Stack, t.Density.Section), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialSunken).Children(func() {
 		if active && !hasSamples {
 			dotMatrix(c, dotMatrixOptions{
 				Key: "resource-waiting-dots-" + taskID, Pattern: dots.PatternHeartbeat,
@@ -192,7 +192,7 @@ func renderResourceEmptyState(c *ui.Context, taskID string, active, hasSamples b
 func renderResourceMetricGrid(c *ui.Context, visibleMetrics []resourceMetric, series []resourceSeries, chartCols int) {
 	t := tokens(c)
 	subLineH := shellLabelLineHeight(c)
-	grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Density.Stack)
+	grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Space.Rel.Group)
 	grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
 	grp.AnyOverInPass = false
 	grid.Children(func() {
@@ -217,14 +217,14 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 		return
 	}
 	t := tokens(c)
-	container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken)
+	container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialSunken)
 	state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: chart.State{Index: -1}} })
 	container.Children(func() {
 		chosen, data := defaultResourceSeries(options, metric.color)
 		if state.source != chosen.id {
 			state.source, state.chart.Index = chosen.id, -1
 		}
-		hCenter(c, t.Density.Tight, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
 			truncText(c, metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
 			latestMinW := tabularSampleWidth(c, "999.99 GiB", t.Type.Caption, 700)
@@ -321,7 +321,7 @@ func (s *viewState) resourceSampleFold(c *ui.Context, selected []core.ResourceSa
 func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) {
 	t := tokens(c)
 	pageSamples, page, pages := paginateSlice(samples, &s.resourceTablePage, 50)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		renderPagerBar(c, &s.resourceTablePage, pages,
 			trf(c, "chart.table.page_status", "page", page+1, "totalPages", pages, "count", len(samples)),
 			tr(c, "chart.table.prev_page"), tr(c, "chart.table.next_page"), 0)

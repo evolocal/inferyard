@@ -78,9 +78,9 @@ func (s *viewState) settingsView(c *ui.Context) {
 	if s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout {
 		s.settingsTab = settingsTabGeneral
 	}
-	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Density.Section).Children(func() {
+	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Space.Rel.Section).Children(func() {
 		s.pageUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
-		tabPanel(c, "settings", s.settingsTab, tokens(c).Density.Section, func() {
+		tabPanel(c, "settings", s.settingsTab, tokens(c).Space.Rel.Section, func() {
 			if s.settingsTab == settingsTabAbout {
 				s.aboutSettingsView(c)
 				return
@@ -149,7 +149,7 @@ func (s *viewState) storageSettingSection(c *ui.Context) {
 
 func (s *viewState) boundPathsSection(c *ui.Context) {
 	t, p := tokens(c), s.service.BoundPaths()
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 		for _, row := range [][2]string{
 			{tr(c, "common.source"), p.Source},
@@ -169,8 +169,8 @@ func (s *viewState) workspaceStorageSection(c *ui.Context) {
 	dirState := directoryStateFor(contextLocale(c), s.workspace, s.ready.Workspace, effRoot)
 	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
 	wsLabel := tr(c, "settings.workspace.label")
-	vStack(c, t.Density.Row, func() {
-		hRow(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			lblEl := ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, lblEl, wsLabel, wsLabel, t.Type.Body, true)
 			if s.workspaceEdited() {
@@ -181,7 +181,7 @@ func (s *viewState) workspaceStorageSection(c *ui.Context) {
 			}
 		}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
 		secondaryCaption(c, tr(c, "settings.workspace.description"))
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {
 				s.saveWorkspaceSettings(c)
 			}

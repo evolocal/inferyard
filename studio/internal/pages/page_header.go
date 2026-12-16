@@ -21,14 +21,14 @@ func (s *viewState) shellContentTitle(c *ui.Context, trailingMeta func(*ui.Conte
 func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, trailingMeta func(*ui.Context)) {
 	t := tokens(c)
 	collapsed := s.shell != nil && !s.shell.LeftExpanded()
-	sidePad := max(float32(0), t.Density.Page-16)
+	sidePad := max(float32(0), t.Space.Inset.Page-t.Space.Inset.Surface)
 	row := ui.Row(c.Key("content-title-bar")).Lang(uiLang(c)).Fill().AlignItems(ui.Center).
-		Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)).Gap(t.Density.Row)
+		Padding(0, sidePad, 0, pick(collapsed, float32(0), sidePad)).Gap(t.Space.Rel.Tight)
 	headerFallback := max(float32(280), s.shellContentAreaWidth(c)-sidePad-pick(collapsed, float32(0), sidePad))
 	headerW := containerWidth(c, row, headerFallback)
 	compactHeader := compactForWidth(c, headerW, 560)
 	studioTooltipGroup(c, row, func() {
-		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Clip().Children(func() {
+		ui.Row(c).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Clip().Children(func() {
 			if collapsed {
 				if label, onBack := s.activeBackAction(c); label != "" && onBack != nil {
 					ui.Box(c.Key("content-title-back")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
@@ -36,7 +36,7 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 					})
 				}
 			}
-			ui.Row(c.Key("content-title-main")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			ui.Row(c.Key("content-title-main")).Shrink(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 				Transition(siblingPositionTransition(c)).Children(func() {
 				if spec.title != "" {
 					headerHeading(c, spec.title)
@@ -46,9 +46,9 @@ func (s *viewState) renderShellContentTitle(c *ui.Context, spec pageHeaderSpec, 
 				}
 			})
 		})
-		ui.Row(c.Key("content-title-actions")).Grow(1).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Tight).Children(func() {
+		ui.Row(c.Key("content-title-actions")).Grow(1).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			if trailingMeta != nil {
-				ui.Row(c.Key("content-title-trailing-meta")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Tight).
+				ui.Row(c.Key("content-title-trailing-meta")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 					Transition(siblingPositionTransition(c)).Children(func() {
 					trailingMeta(c)
 				})
@@ -240,7 +240,7 @@ func (s *viewState) benchmarksListPageHeader(c *ui.Context) pageHeaderSpec {
 	}
 	spec.actions = func() {
 		if s.hasActiveBenchmarkFlow() {
-			ui.Row(c.Key("bench-open-flow-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).Transition(collapseTransition(c)).Children(func() {
+			ui.Row(c.Key("bench-open-flow-action")).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Atomic).Transition(collapseTransition(c)).Children(func() {
 				headerPlainIconButton(c, remixicon.Play, tr(c, "benchmarks.action.open_flow")).OnClick(func() {
 					s.benchFlowOpen, s.benchmarksTab = true, benchmarksTabTasks
 				})
@@ -278,14 +278,14 @@ func (s *viewState) sweepResultPageHeader(c *ui.Context) pageHeaderSpec {
 			s.headerShareCardButton(c, hasDoneItem, func() shareCardSpec { return buildSweepShareCard(contextLocale(c), rec) })
 			switch {
 			case rec.State == core.SweepStateRunning || r.continuingID == rec.ID:
-				ui.Row(c.Key("sweep-header-cancel-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).
+				ui.Row(c.Key("sweep-header-cancel-action")).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Atomic).
 					Transition(collapseTransition(c)).Children(func() {
 					headerActionDivider(c)
 					headerDangerIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == rec.ID).
 						OnClick(func() { s.cancelSweep(rec.ID) })
 				})
 			case rec.State == core.SweepStateInterrupted:
-				ui.Row(c.Key("sweep-header-continue-action")).AlignItems(ui.Center).Gap(tokens(c).Density.Tight).
+				ui.Row(c.Key("sweep-header-continue-action")).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Atomic).
 					Transition(collapseTransition(c)).Children(func() {
 					headerActionDivider(c)
 					headerPrimaryCTAButton(c, remixicon.Play, tr(c, "sweep.action.continue"), "").

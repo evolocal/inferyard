@@ -66,8 +66,8 @@ func (s *viewState) compareEngineRow(c *ui.Context, ch modelEngineChoices, e cor
 	if recommended {
 		text = trf(c, pick(install, "models.card.recommend_install", "models.card.recommended_engine"), "engine", label)
 	}
-	row := ui.Column(c.Key("compare-"+e.Name)).FillWidth().MinWidth(0).Gap(t.Density.Tight).
-		Padding(t.Density.Stack).Radius(t.Radius.Inset).Border(1, t.Color.BorderDefault).
+	row := ui.Column(c.Key("compare-"+e.Name)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.NestedX).Radius(t.Radius.Inset).Border(1, t.Color.BorderDefault).
 		Role(ui.RoleButton).Focusable().Label(trf(c, pick(install, "models.card.install_engine", "models.card.select_engine"), "engine", label))
 	if selected {
 		row.Background(t.Color.AccentSubtleBg).Border(1, stateScale(c, stateInfo).Fg)
@@ -80,7 +80,7 @@ func (s *viewState) compareEngineRow(c *ui.Context, ch modelEngineChoices, e cor
 		row.Checked(selected)
 	}
 	row.Children(func() {
-		hCenter(c, t.Density.Row, func() {
+		hCenter(c, t.Space.Rel.Tight, func() {
 			renderBrandEngineIcon(c, e.Family, 16, t.Color.FgSecondary)
 			ui.Text(c, text).Grow(1).MinWidth(0).FontSize(t.Type.Body).FontWeight(600).TextColor(pick(recommended, stateScale(c, stateInfo).Fg, t.Color.FgPrimary))
 			compareEngineAction(c, selected, install)
@@ -89,7 +89,7 @@ func (s *viewState) compareEngineRow(c *ui.Context, ch modelEngineChoices, e cor
 		if !install {
 			details = append(details, tr(c, "downloads.badge.installed"))
 		}
-		hWrapCenter(c, t.Density.Tight, func() {
+		hWrapCenter(c, t.Space.Rel.Atomic, func() {
 			secondaryCaption(c, strings.Join(nonEmptyStrings(details...), " · ")).Grow(1).FontFeatures("tnum")
 			if rec := ch.speed(e); !install && rec.TokensPerSecond > 0 {
 				captionNum(c, trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", rec.TokensPerSecond))).FontWeight(600)
@@ -114,7 +114,7 @@ func compareEngineAction(c *ui.Context, selected, install bool) {
 	} else if install {
 		key = "models.card.needs_install"
 	}
-	hCenter(c, t.Density.Tight, func() {
+	hCenter(c, t.Space.Rel.Atomic, func() {
 		if selected || install {
 			components.Icon(c, pick(selected, remixicon.Check, remixicon.Download)).Size(14, 14).TextColor(color)
 		}

@@ -47,7 +47,7 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 			return
 		}
 		panel.Width(c.Theme().Space(115)).MaxWidthPercent(90).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(tokens(c).Density.CardGap).Children(func() {
+			ui.Column(c).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Group).Children(func() {
 				heading(c, trf(c, "dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
 				pathText := s.resumeSource.Path
 				pathEl := ui.Text(c, pathText).MinWidth(0).SingleLine().TruncateMiddle().Selectable().TextColor(c.Theme().TextMuted)

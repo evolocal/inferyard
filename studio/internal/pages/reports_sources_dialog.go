@@ -26,7 +26,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 
 func (s *viewState) reportSourcesDialogBody(c *ui.Context) {
 	t := tokens(c)
-	body := ui.Column(c.Key("report-sources-body")).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.Stack)
+	body := ui.Column(c.Key("report-sources-body")).FillWidth().Grow(1).MinHeight(0).Gap(t.Space.Rel.Group)
 	hydrating := !s.loaded || s.hydrating
 	showHydrating := delayedVisible(c, body, "report-sources-load", hydrating)
 	body.Children(func() {
@@ -57,13 +57,13 @@ func (s *viewState) reportSourcesStatusView(c *ui.Context, runs []core.RunSummar
 		}
 	case len(runs) > 0:
 		collapseReveal(c, "report-sources-hydrating", showHydrating, 0, func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				activitySpinner(c, tr(c, "reports.dialog.loading"))
 				secondaryCaption(c, tr(c, "reports.dialog.loading"))
 			})
 		})
 	case hydrating:
-		ui.Row(c.Key("report-sources-empty-loading")).FillWidth().Grow(1).MinHeight(220).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c.Key("report-sources-empty-loading")).FillWidth().Grow(1).MinHeight(220).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			if showHydrating {
 				activitySpinner(c, tr(c, "reports.dialog.loading"))
 				secondaryCaption(c, tr(c, "reports.dialog.loading"))
@@ -98,8 +98,8 @@ func (s *viewState) pruneReportChoices(runs []core.RunSummary) {
 
 func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
 	t := tokens(c)
-	itemRadius := concentricRadius(t.Radius.Inset, t.Density.Tight)
-	srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Density.Tight).Transition(siblingPositionTransition(c))
+	itemRadius := concentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
+	srcWrap := ui.Column(c.Key("report-sources-wrap")).FillWidth().Grow(1).MinHeight(220).Gap(t.Space.Rel.Atomic).Transition(siblingPositionTransition(c))
 	srcSearch := ui.Local(srcWrap, "report-sources-search", func() selectSearchState { return selectSearchState{} })
 	srcWrap.Children(func() {
 		multiSelectFilterToolbar(c, "report-sources-bar", tr(c, "reports.dialog.sources_list_aria"), &srcSearch.query, len(runs),
@@ -110,8 +110,8 @@ func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
 		matched := 0
 		applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(200), materialSunken).
 			Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Density.Tight).
-				Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Row).Children(func() {
+			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).
+				Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY).Children(func() {
 				for _, r := range runs {
 					primary, meta := historySourceTitle(r), historySourceMeta(r)
 					if !selectQueryMatches(srcSearch.query, primary, meta) {
@@ -142,7 +142,7 @@ func (s *viewState) selectMatchingReportSources(runs []core.RunSummary, query st
 func (s *viewState) reportSourceChoiceRow(c *ui.Context, path, primary, meta string, itemRadius float32) {
 	t := tokens(c)
 	checked := s.reportChoices.Has(path)
-	row := ui.Column(c.Key(path)).FillWidth().MinWidth(0).Gap(2).Padding(t.Density.Row, t.Density.Stack).Radius(itemRadius)
+	row := ui.Column(c.Key(path)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(itemRadius)
 	if checked {
 		row.Background(t.Color.AccentSelection)
 	} else if row.Hovered() {
@@ -173,7 +173,7 @@ func (s *viewState) reportSourcesFooter(c *ui.Context, runs []core.RunSummary) {
 	count := s.reportChoices.Len()
 	createReason := pick(count < 1 || count > 100, tr(c, "reports.dialog.selection_range_hint"), "")
 	cardDivider(c)
-	hWrapCenter(c, t.Density.Row, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		ui.Text(c, trf(c, "reports.dialog.selected_count", "count", count)).FontSize(t.Type.Caption).FontFeatures("tnum").
 			TextColor(pick(count > 100, t.Color.Danger.Fg, t.Color.FgSecondary)).Grow(1)
 		button(c, tr(c, "common.close")).OnClick(func() {

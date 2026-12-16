@@ -59,14 +59,14 @@ func (s *viewState) benchmarksListView(c *ui.Context) {
 		return
 	}
 
-	ui.Column(c.Key("benchmarks-tabs")).FillWidth().Gap(t.Density.Section).Children(func() {
+	ui.Column(c.Key("benchmarks-tabs")).FillWidth().Gap(t.Space.Rel.Section).Children(func() {
 		s.pageUnderlineTabs(c, &s.benchmarksTab, tr(c, "benchmarks.tab.tasks"), tr(c, "reports.tab.history"))
 		if s.benchmarksTab != benchmarksTabHistory {
 			s.historyFromFlow = false
 		}
-		tabPanel(c, "benchmarks", s.benchmarksTab, t.Density.Section, func() {
+		tabPanel(c, "benchmarks", s.benchmarksTab, t.Space.Rel.Section, func() {
 			if s.benchmarksTab == benchmarksTabHistory {
-				vStack(c, t.Density.Row, func() {
+				vStack(c, t.Space.Rel.Tight, func() {
 					errorView(c, s.historyError)
 					errorView(c, s.sweepsError)
 					s.historyView(c)
@@ -110,8 +110,8 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 			}
 			if !found {
 				items.item("running-empty", func() {
-					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-						Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+						Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
 						components.Icon(c, remixicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
 						secondaryCaption(c, tr(c, "benchmarks.group.running_empty"))
 					})
@@ -237,7 +237,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.Ru
 		}
 	}, func(_ float32) {
 		collapseReveal(c, "bench-task-progress-"+task.TaskId, isLive, 0, func() {
-			ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
+			ui.Box(c).FillWidth().Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 				progressBar(c, liveProgress, title).Height(4)
 			})
 		})
@@ -406,7 +406,7 @@ func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 	}
 	collapseReveal(c, "benchmarks-interrupted-section", len(interrupted) > 0, 0, func() {
 		section(c, tr(c, "sweep.list.interrupted_group"), func() {
-			staggerColumn(c, "benchmarks-interrupted-list", tokens(c).Density.CardGap, func(items *staggerList) {
+			staggerColumn(c, "benchmarks-interrupted-list", tokens(c).Space.Rel.Group, func(items *staggerList) {
 				for _, rec := range interrupted {
 					recCopy := rec
 					items.item("sweep-int-"+recCopy.ID, func() { s.renderSweepListRow(c, recCopy) })
@@ -417,7 +417,7 @@ func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
 }
 
 func (s *viewState) taskRows(c *ui.Context, key string, lookup sweepRunLookup, build func(items *staggerList, row func(core.RunTask))) {
-	staggerColumn(c, key, tokens(c).Density.CardGap, func(items *staggerList) {
+	staggerColumn(c, key, tokens(c).Space.Rel.Group, func(items *staggerList) {
 		build(items, func(task core.RunTask) {
 			items.item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, task, lookup) })
 		})

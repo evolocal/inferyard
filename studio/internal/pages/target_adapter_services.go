@@ -437,11 +437,11 @@ func (s *viewState) renderServiceCardActionsAndTunnel(c *ui.Context, state core.
 		gatewayTargetKey: targetKey,
 		canSetCurrent:    canSetCurrent,
 	}
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		s.renderServiceCardPrimaryActions(c, act)
 		s.renderServiceCardManageActions(c, act)
 	})
-	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, rt.IsRemote && state.Port > 0, t.Density.Tight, func() {
+	collapseReveal(c, "remote-tunnel-bar-"+state.ServiceID, rt.IsRemote && state.Port > 0, t.Space.Rel.Atomic, func() {
 		s.remoteTunnelBar(c, rt.NodeID, state.ServiceID, state.Port)
 	})
 }

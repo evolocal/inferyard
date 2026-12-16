@@ -350,12 +350,12 @@ func renderFoldTrigger(c *ui.Context, open *bool, title string, compact, instant
 	p := ui.CollapsibleBase(c, open)
 	trigger := p.Trigger.AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Label(title)
 	if compact {
-		trigger.Gap(t.Density.Tight).Padding(3, 6, 3, 2).Radius(t.Radius.SM)
+		trigger.Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, t.Space.Inset.ControlY).Radius(t.Radius.SM)
 		if trigger.Hovered() {
 			trigger.Background(t.Color.SurfaceHover)
 		}
 	} else {
-		trigger.Gap(theme.Space(1)).Padding(theme.Space(1), theme.Space(2), theme.Space(1), theme.Space(0.5)).Radius(theme.Radius)
+		trigger.Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, t.Space.Inset.ControlY).Radius(theme.Radius)
 	}
 	turn := float32(0)
 	if *open {
@@ -386,14 +386,14 @@ func renderFoldTrigger(c *ui.Context, open *bool, title string, compact, instant
 }
 
 func renderFoldPanel(c *ui.Context, compact, withDivider, instant bool, fn func()) {
-	theme, t := c.Theme(), TokensOf(c)
+	t := TokensOf(c)
 	k := MotionAccordion
 	tk := k.Tokens(c)
 	panel := ui.Column(c.Key("fold-panel")).FillWidth()
 	if compact {
-		panel.Padding(t.Density.Tight, 0, 0, 0).Gap(t.Density.Tight + 2)
+		panel.Padding(t.Space.Inset.ControlY, 0, 0, 0).Gap(t.Space.Rel.Tight)
 	} else {
-		panel.Padding(theme.Space(1), 0, theme.Space(1), theme.Space(0.5)).Gap(theme.Space(2))
+		panel.Padding(t.Space.Inset.ControlY, 0, t.Space.Inset.ControlY, t.Space.Inset.ControlY).Gap(t.Space.Rel.Tight)
 	}
 	if !instant {
 		panel.Transition(ui.ElementTransition{
@@ -407,12 +407,7 @@ func renderFoldPanel(c *ui.Context, compact, withDivider, instant bool, fn func(
 		if withDivider {
 			Divider(c)
 		}
-		body := ui.Column(c).FillWidth()
-		if compact {
-			body.Gap(t.Density.Tight+2).Padding(2, 0, 0, 0)
-		} else {
-			body.Gap(theme.Space(2))
-		}
+		body := ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight)
 		Entrance{
 			Kind: k, Y: -float32(tk.Offset), Delay: tk.Lag,
 			Move: k.Curve(c, tk.Duration-tk.Lag, MotionEaseOut), Fade: k.Curve(c, tk.Fade, ui.EaseOut),

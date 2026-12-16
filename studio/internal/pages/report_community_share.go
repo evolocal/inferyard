@@ -28,17 +28,17 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 		share.problem = ""
 	}
 	signedIn := auth.Authenticated && key.userID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
-	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).
+	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
 		Transition(sizeHeightTransition(c)).Children(func() {
 		if share.result.Outcome != "" {
 			s.renderShareReceipt(c, share.result, auth)
 			return
 		}
-		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Stack)
+		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Group)
 		compact := compactForWidth(c, containerWidth(c, row, 0), 548)
 		row.Children(func() {
 			renderShareSummary(c, src, auth, signedIn, share.visibility == "anonymous")
-			ui.Row(c).Shrink(0).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+			ui.Row(c).Shrink(0).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
 				switch {
 				case !signedIn, share.problem == "reports.community.error_auth":
 					if secondaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).Disabled(s.community.signingIn).Clicked() && !s.community.signingIn {
@@ -86,11 +86,11 @@ func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStat
 	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
 	attribution := trf(c, "reports.community.public_attribution", "login", auth.GitHubLogin)
 	nameWidth := cachedMeasureTextWidth(c, attribution, t.Type.Caption, 0, false)
-	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Density.Stack)
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Stack).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
+	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Space.Rel.Group)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
 		shareIcon(c, remixicon.Globe, t.Color.FgSecondary)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				heading(c, tr(c, "reports.community.heading"), 3).Shrink(0)
 				if signedIn && !anonymous {
 					secondaryCaption(c, attribution).MaxWidthPercent(100)
@@ -199,7 +199,7 @@ func shareNoteToggle(c *ui.Context, share *shareState, compact, tooLong bool) {
 func renderShareNote(c *ui.Context, share *shareState) {
 	t := tokens(c)
 	counterMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), t.Type.Caption, 400)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
 		field := studioTextBox(c, &share.note).Label(tr(c, "reports.community.note_label")).
 			Placeholder(tr(c, "reports.community.note_placeholder")).Grow(1).MinWidth(0).AutoFocus()
 		units := community.NoteUnits(share.note)
@@ -227,8 +227,8 @@ func (s *viewState) renderShareReceipt(c *ui.Context, res community.SubmitResult
 	case "rejected":
 		status, kind, icon = tr(c, "reports.community.rejected"), stateWarning, remixicon.CircleAlert
 	}
-	hWrapCenter(c, t.Density.Row, func() {
-		hCenter(c, t.Density.Stack, func() {
+	hWrapCenter(c, t.Space.Rel.Tight, func() {
+		hCenter(c, t.Space.Rel.Group, func() {
 			shareIcon(c, icon, stateScale(c, kind).Fg)
 			ui.Text(c, title).FontWeight(600).TextColor(t.Color.FgPrimary)
 		})

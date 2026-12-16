@@ -71,15 +71,15 @@ func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePo
 	t := tokens(c)
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(spec.snapshot.object("hardware")), spec.summary)
 	verticalFadeScrollBleed(c, "library-hw-popover-scroll", 420, tr(c, "library.hw.title"), t.Card.Padding, func() {
-		ui.Column(c.Key("library-hw-popover")).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
-			hRow(c, t.Density.Row, func() {
+		ui.Column(c.Key("library-hw-popover")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
 				truncTextMiddle(c, spec.summary, t.Type.Body, 700, t.Color.FgPrimary, true).Grow(1)
 				if !spec.isRemote {
 					s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
 				}
 			}).MinWidth(0)
-			ui.Row(c.Key("library-hw-badges")).FillWidth().MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c.Key("library-hw-badges")).FillWidth().MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				for _, b := range spec.badges {
 					smBadge(c, tr(c, b.key), b.kind, badgeSoft)
 					if b.action != "" {
@@ -88,12 +88,12 @@ func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePo
 					}
 				}
 			})
-			ui.Column(c.Key("library-hw-details")).FillWidth().MinWidth(0).MinHeight(180).Gap(t.Density.Row).
+			ui.Column(c.Key("library-hw-details")).FillWidth().MinWidth(0).MinHeight(180).Gap(t.Space.Rel.Tight).
 				Transition(sizeHeightTransition(c)).Children(func() {
 				if spec.isRemote {
 					if hw := nodeHardware(spec.snapshot); len(hw) > 0 && spec.parseError == nil {
 						s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-remote", true, spec.snapshot, sidebarInterferenceMaxShown, false)
-						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
 							deviceHardwareRows(c, hw)
 						})
 					}
@@ -124,7 +124,7 @@ func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject,
 	if snapshot != nil && parseError == nil {
 		t := tokens(c)
 		s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-local", true, snapshot, sidebarInterferenceMaxShown, false)
-		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Density.Tight).Padding(t.Density.Row, t.Density.Stack), materialSunken).Children(func() {
+		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
 			deviceHardwareRows(c, snapshot.object("hardware"))
 		})
 	}

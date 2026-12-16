@@ -96,7 +96,7 @@ func CaptionLineHeight(c *ui.Context) float32 {
 
 func BadgeRowMinHeight(c *ui.Context) float32 {
 	t := TokensOf(c)
-	return max(float32(28), CaptionLineHeight(c)+t.Density.Tight*2+2)
+	return max(float32(28), CaptionLineHeight(c)+t.Space.Inset.MicroY*2+2)
 }
 
 func ShellLabelLineHeight(c *ui.Context) float32 {

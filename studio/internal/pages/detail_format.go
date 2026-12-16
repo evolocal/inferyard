@@ -28,8 +28,8 @@ func runTaskIcon(kind stateKind) func() *ui.SVG {
 func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
 	tok := tokens(c)
 	collapseReveal(c, key, runPathRaw != "", 0, func() {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Density.Row).
-			Padding(tok.Density.Row, tok.Density.Stack), materialSunken).Children(func() {
+		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Space.Rel.Tight).
+			Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX), materialSunken).Children(func() {
 			components.Icon(c, kubai.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
 			disp := trf(c, "detail.run_dir", "path", runPathRaw)
 			pathEl := ui.Text(c, disp).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
@@ -40,7 +40,7 @@ func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
 
 func detailWaitingProgressRow(c *ui.Context, key string, isRunning bool) {
 	tok := tokens(c)
-	ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Density.Row).Children(func() {
+	ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Space.Rel.Tight).Children(func() {
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if isRunning {
 				dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
@@ -67,7 +67,7 @@ func detailOutcomeBadges(c *ui.Context, outcomes caseOutcomes, total *int64) {
 	}
 	passKey, failKey := "pass", "fail"
 	passPrefix, failPrefix := reportQualityFor(c, &passKey), reportQualityFor(c, &failKey)
-	padX := t.Density.Row*2 + 2
+	padX := t.Space.Inset.NestedY*2 + 2
 	passMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
 	failMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
 	smBadge(c, fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, stateSuccess, stateNeutral), badgeSoft).MinWidth(passMinW)

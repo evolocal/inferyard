@@ -135,18 +135,23 @@ func renderOAuthCallbackPage(acceptLang string, success bool, workspaceURL, errD
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>%s</title>
 <style>
-  :root { color-scheme: light dark; --bg: #f6f7f9; --card: #ffffff; --border: #e5e7eb; --fg: #111827; --muted: #6b7280; --btn-bg: #111827; --btn-fg: #ffffff; }
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #ffffff; --border: #e5e7eb; --fg: #111827; --muted: #6b7280; --btn-bg: #111827; --btn-fg: #ffffff;
+    --space-rel-tight: 8px; --space-rel-group: 12px; --space-rel-section: 16px; --space-rel-chapter: 24px;
+    --space-inset-page: 24px; --space-inset-nested-y: 8px; --space-inset-control-large-x: 16px; --space-inset-empty: 32px;
+  }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #0f1115; --card: #171a21; --border: #262b36; --fg: #f3f4f6; --muted: #9ca3af; --btn-bg: #f3f4f6; --btn-fg: #111827; }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
-  .card { width: 100%%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 34px 28px; text-align: center; box-shadow: 0 12px 32px rgba(0, 0, 0, .06); }
-  .badge { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 999px; display: grid; place-items: center; color: %s; background: color-mix(in srgb, %s 12%%, transparent); }
-  h1 { margin: 0 0 10px; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: var(--space-inset-page); background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  .card { width: 100%%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: var(--space-inset-empty) var(--space-inset-page); text-align: center; box-shadow: 0 12px 32px rgba(0, 0, 0, .06); }
+  .badge { width: 52px; height: 52px; margin: 0 auto var(--space-rel-section); border-radius: 999px; display: grid; place-items: center; color: %s; background: color-mix(in srgb, %s 12%%, transparent); }
+  h1 { margin: 0 0 var(--space-rel-tight); font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
   p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
-  .detail { margin-top: 10px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; opacity: .85; word-break: break-word; }
-  .btn { display: inline-block; margin-top: 22px; padding: 9px 18px; border-radius: 8px; background: var(--btn-bg); color: var(--btn-fg); text-decoration: none; font-size: 13px; font-weight: 500; }
+  .detail { margin-top: var(--space-rel-group); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; opacity: .85; word-break: break-word; }
+  .btn { display: inline-block; margin-top: var(--space-rel-chapter); padding: var(--space-inset-nested-y) var(--space-inset-control-large-x); border-radius: 8px; background: var(--btn-bg); color: var(--btn-fg); text-decoration: none; font-size: 13px; font-weight: 500; }
   .btn:hover { opacity: .88; }
 </style>
 </head>

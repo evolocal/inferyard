@@ -33,8 +33,8 @@ func (s *viewState) notificationModeSettingRow(c *ui.Context) {
 		options[i] = components.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
 	}
 	prev, t := idx, tokens(c)
-	hWrap(c, t.Density.Section, func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
+	hWrap(c, t.Space.Rel.Section, func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
 			balancedText(c, tr(c, "settings.notifications.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			balancedText(c, tr(c, "settings.notifications.desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 		})

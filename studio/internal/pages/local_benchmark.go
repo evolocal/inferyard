@@ -364,7 +364,7 @@ var localEngineFamilyOptions = []components.NativeSelectOption[string]{
 
 func (s *viewState) localEngineWizardView(c *ui.Context) {
 	t := tokens(c)
-	container := ui.Column(c.Key("local-engine-wizard")).FillWidth().Gap(t.Density.CardGap)
+	container := ui.Column(c.Key("local-engine-wizard")).FillWidth().Gap(t.Space.Rel.Group)
 	w := ui.Local(container, "wizard-state", func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
 	if s.wizardPresetFamily != "" {
 		if hasSelectOption(localEngineFamilyOptions, s.wizardPresetFamily) {
@@ -374,19 +374,19 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 	}
 	w.family = cmp.Or(w.family, "llama-cpp")
 	container.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
 			ui.Box(c).Grow(1).MinWidth(220).Children(func() {
 				selectField(c, tr(c, "engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions)
 			})
 			secondaryActionButton(c, tr(c, "engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).OnClick(func() { s.detectWizardEngines(w) })
 		})
-		collapseReveal(c, "wizard-detect-error", w.detectError != nil, t.Density.Tight, func() { errorView(c, w.detectError) })
-		collapseReveal(c, "wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Density.Tight, func() {
+		collapseReveal(c, "wizard-detect-error", w.detectError != nil, t.Space.Rel.Atomic, func() { errorView(c, w.detectError) })
+		collapseReveal(c, "wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Space.Rel.Atomic, func() {
 			secondaryCaption(c, tr(c, "engine.wizard.detect_empty"))
 		})
-		collapseReveal(c, "wizard-detect-found", len(w.candidates) > 0, t.Density.Row, func() {
+		collapseReveal(c, "wizard-detect-found", len(w.candidates) > 0, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "engine.wizard.detect_found"))
-			hWrapCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				for _, cand := range w.candidates {
 					selected := w.family == cand.Family && strings.TrimSpace(w.executable) == cand.Executable
 					pick(selected, primaryButton, outlineButton)(c, cand.Label).AccessSelected(selected).Disabled(s.busy).OnClick(func() { applyDetectedEngine(w, cand) })
@@ -400,11 +400,11 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
 		validatedPathField(c, s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
-		collapseReveal(c, "wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Density.Tight, func() {
+		collapseReveal(c, "wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Space.Rel.Atomic, func() {
 			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		})
 		monoFieldWithSubmit(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
-		hWrapCenter(c, t.Density.Row, func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			secondaryActionButton(c, tr(c, "engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).OnClick(func() { s.changeInstallation("recheck", "") })
 			ui.Box(c).Grow(1)
 			busyHoldButton(c, components.ButtonPrimary, tr(c, "engine.wizard.submit_visible"), s.actionBusy("install-init")).

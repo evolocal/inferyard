@@ -140,7 +140,7 @@ func cachedMeasuredLineHeight(c *ui.Context, size, floor float32) float32 {
 
 func cachedTaskStatusBadgeMinWidth(c *ui.Context) float32 {
 	loc, fontSize, rem := contextLocale(c), c.Theme().Rem(.86), c.Theme().Rem(1)
-	extra, scale := 12+tokens(c).Density.Tight, fontScaleFactor(c)
+	extra, scale := 12+tokens(c).Space.Rel.Atomic, fontScaleFactor(c)
 	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra, scale: scale}
 	cache := textMeasureCacheFor(c)
 	if cache != nil && cache.taskStatusOK && cache.taskStatusKey == key {
@@ -161,7 +161,7 @@ func cachedTaskStatusBadgeMinWidth(c *ui.Context) float32 {
 
 func cachedSweepStateBadgeMinWidth(c *ui.Context) float32 {
 	loc, fontSize, rem := contextLocale(c), c.Theme().Rem(.86), c.Theme().Rem(1)
-	extra := 12 + tokens(c).Density.Tight
+	extra := 12 + tokens(c).Space.Rel.Atomic
 	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra}
 	cache := textMeasureCacheFor(c)
 	if cache != nil && cache.sweepStateOK && cache.sweepStateKey == key {

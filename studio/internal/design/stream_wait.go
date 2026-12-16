@@ -54,7 +54,7 @@ func StreamWaitIndicator(c *ui.Context, opts StreamWaitOptions) bool {
 	}
 
 	row := ui.Row(c.Key("stream-wait-"+opts.Key)).
-		AlignItems(ui.Center).Gap(7).
+		AlignItems(ui.Center).Gap(TokensOf(c).Space.Rel.Tight).
 		Opacity(opacity).
 		Role(ui.RoleStatus).
 		Label(opts.Label).

@@ -15,7 +15,7 @@ func modelCardGridColumns(c *ui.Context, count int) int {
 		return 1
 	}
 	contentW := estimatedContentWidth(c)
-	return gridColumnsForWidth(c, contentW, 360, tokens(c).Density.CardGap, 3)
+	return gridColumnsForWidth(c, contentW, 360, tokens(c).Space.Rel.Group, 3)
 }
 
 func modelCardInnerRadius(t designTokens) float32 { return t.Radius.Inset }
@@ -27,7 +27,7 @@ func modelCardShell(c *ui.Context, key string, selected bool, body func()) {
 func modelCardShellLabeled(c *ui.Context, key, ariaLabel string, selected bool, body func()) ui.Element {
 	t := tokens(c)
 	rad := t.Radius.Surface
-	cardBox := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(rad)
+	cardBox := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(rad)
 	if ariaLabel != "" {
 		cardBox.Role(ui.RoleGroup).Label(ariaLabel)
 	}
@@ -61,7 +61,7 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 		label = trf(c, "models.card.local_badge_dir", "dir", dir)
 	}
 	tip := cmp.Or(strings.TrimSpace(fullPath), label)
-	row := ui.Row(c).MinWidth(0).MaxWidthPercent(100).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight + 2)
+	row := ui.Row(c).MinWidth(0).MaxWidthPercent(100).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
 	var el ui.Element
 	row.Children(func() {
 		components.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
@@ -75,7 +75,7 @@ func (s *viewState) modelCardHomepageButtons(c *ui.Context, title string, links 
 		return
 	}
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+	studioTooltipGroup(c, ui.Row(c).Shrink(0).Height(t.Control.SM).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 		for _, link := range links {
 			s.modelCardHomepageIconButton(c, title, link.URL, link.SourceLabel)
 		}
@@ -123,7 +123,7 @@ func modelCardSummarySlot(c *ui.Context, text string, warn bool) {
 }
 
 func renderModelCardSpecRow(c *ui.Context, formatBadge string, specs []string) {
-	hWrapCenter(c, 8, func() {
+	hWrapCenter(c, tokens(c).Space.Rel.Tight, func() {
 		if formatBadge != "" {
 			inlineBadge(c, formatBadge, stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 		}
@@ -152,8 +152,8 @@ func installedModelKey(m core.ModelAsset) string {
 
 func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
 	t := tokens(c)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 				Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			if opts.summaryText != "" && !opts.summaryWarn && opts.model.Available {
@@ -191,9 +191,9 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 	}
 
 	modelCardShellLabeled(c, opts.key, opts.title, opts.selected, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 			modelIconBox(c, opts.iconHint, installedModelIconSize, modelCardInnerRadius(t))
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 				renderInstalledModelTitle(c, opts)
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
@@ -207,16 +207,16 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 		if opts.summaryText != "" && (opts.summaryWarn || !m.Available) {
 			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
 		}
-		ui.Column(c.Key("installed-card-footer-" + opts.key)).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+		ui.Column(c.Key("installed-card-footer-" + opts.key)).FillWidth().Grow(1).Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
 			cardDivider(c)
-			hCenter(c, t.Density.Row, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				if len(opts.homepages) > 0 {
 					s.modelCardHomepageButtons(c, opts.title, opts.homepages)
 					ui.Box(c).Grow(1)
 				} else {
 					ui.Box(c).Grow(1).MinWidth(0).Children(func() { modelCardLocalSourcePill(c, m.Path) })
 				}
-				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), opts.footerActions)
+				studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), opts.footerActions)
 			}).FillWidth().MinWidth(0)
 		})
 	})
@@ -248,7 +248,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, invento
 		headerBadge: func() { s.renderModelStandaloneBadge(c, m) },
 		middleBody: func() {
 			standaloneSub := s.prepareModelStandaloneSubrow(m)
-			collapseRevealPadded(c, "installed-model-standalone-subrow-"+modelKey, standaloneSub.visible(), collapseSpacing{Top: t.Density.CardGap}, func() {
+			collapseRevealPadded(c, "installed-model-standalone-subrow-"+modelKey, standaloneSub.visible(), collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
 				s.renderModelStandaloneSubrow(c, m, standaloneSub)
 			})
 		},
@@ -316,11 +316,11 @@ type catalogModelCardOpts struct {
 
 func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, title, sizeText string) {
 	t, entry := tokens(c), opts.entry
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 		modelIconBox(c, title+" "+entry.ID+" "+entry.URL, 36, modelCardInnerRadius(t))
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
 			titleNatW, _ := c.MeasureText(0, ui.Span{Text: title, Size: t.Type.Body, Weight: 700})
-			hWrapCenter(c, 6, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				titleEl := ui.Text(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 					Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
 				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.Body, true)
@@ -346,23 +346,23 @@ func renderCatalogModelCardHeader(c *ui.Context, opts catalogModelCardOpts, titl
 			renderModelCardSpecRow(c, core.ModelFormatLabel(modelCatalogFormat(entry)), specParts)
 		})
 		ui.Text(c, sizeText).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-			TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+			TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 	})
 }
 
 func (s *viewState) renderCatalogModelCardFooter(c *ui.Context, opts catalogModelCardOpts, title, repoSlug string) {
 	t, entry := tokens(c), opts.entry
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		cardDivider(c)
-		hWrapCenter(c, t.Density.Row, func() {
-			ui.Row(c).Grow(1).MinWidth(140).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		hWrapCenter(c, t.Space.Rel.Tight, func() {
+			ui.Row(c).Grow(1).MinWidth(140).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				s.modelCardHomepageButtons(c, title, opts.homepages)
 				if opts.otherHost {
 					platText := core.PlatformLabel(entry.Platform)
 					platEl := tertiaryCaption(c, platText).MinWidth(0).SingleLine()
 					studioTooltipIfTruncated(c, platEl, platText, platText, t.Type.Caption, false)
 				} else {
-					hCenter(c, 5, func() {
+					hCenter(c, t.Space.Rel.Atomic, func() {
 						renderBrandEngineIcon(c, entry.Family, 12, t.Color.FgSecondary)
 						engText := modelCatalogEngineLabel(entry)
 						engEl := secondaryCaption(c, engText).MinWidth(0).SingleLine()
@@ -374,7 +374,7 @@ func (s *viewState) renderCatalogModelCardFooter(c *ui.Context, opts catalogMode
 					studioTooltipIfTruncated(c, slugEl, repoSlug, repoSlug, t.Type.ShellDetail, false)
 				}
 			})
-			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4), func() {
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 				cardGhostIconButton(c, remixicon.Info, tr(c, "downloads.models.details_urls")).
 					Label(trf(c, "downloads.models.details_label", "id", entry.ID)).OnClick(opts.onDetails)
 				if opts.renderDownloadAction != nil {

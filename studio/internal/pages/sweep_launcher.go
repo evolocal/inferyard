@@ -51,7 +51,7 @@ func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPrevi
 			func() { components.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
 			func() { s.renderSweepFixedSlotBadge(c, family) })
 		cardDivider(c)
-		vStack(c, t.Density.Stack, func() {
+		vStack(c, t.Space.Rel.Group, func() {
 			prevTier := l.tier
 			segmentedField(c, tr(c, "sweep.tier.label"), "", &l.tier, []components.NativeSelectOption[string]{
 				{Value: "", Label: tr(c, "sweep.tier.none")},
@@ -65,7 +65,7 @@ func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPrevi
 			s.renderSweepBaseFields(c)
 			cardDivider(c)
 			s.sweepReasoningModeView(c)
-		}).Padding(t.Density.Stack)
+		}).Padding(t.Space.Inset.NestedX)
 	})
 	return previewCache
 }
@@ -74,7 +74,7 @@ func (s *viewState) sweepReasoningModeView(c *ui.Context) {
 	t := tokens(c)
 	ui.Column(c.Key("sweep-reasoning-mode")).FillWidth().Gap(0).Children(func() {
 		s.reasoningModeView(c)
-		collapseRevealPadded(c, "sweep-reasoning-measure-only", s.effectiveReasoningMode() != core.ReasoningModeOn, collapseSpacing{Top: t.Density.Tight}, func() {
+		collapseRevealPadded(c, "sweep-reasoning-measure-only", s.effectiveReasoningMode() != core.ReasoningModeOn, collapseSpacing{Top: t.Space.Inset.ControlY}, func() {
 			secondaryCaption(c, tr(c, pick(s.sweepState().mode == sweepModeCombo, "sweep.combo.measure_only", "sweep.measure_only")))
 		})
 	})
@@ -86,7 +86,7 @@ func (s *viewState) renderSweepFixedSlotBadge(c *ui.Context, family string) {
 	if !ok {
 		return
 	}
-	hWrapCenter(c.Key("sweep-fixed-slot"), t.Density.Tight, func() {
+	hWrapCenter(c.Key("sweep-fixed-slot"), t.Space.Rel.Atomic, func() {
 		fixedText := tr(c, labelKey) + ": " + fixedVal
 		fixedEl := captionNum(c, fixedText).MinWidth(0).SingleLine()
 		studioTooltipIfTruncated(c, fixedEl, fixedText, fixedText, t.Type.Caption, false)
@@ -103,7 +103,7 @@ func (s *viewState) renderSweepBaseFields(c *ui.Context) {
 		}
 	}
 	prevPreset := l.presetChoice
-	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
+	ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Group).Children(func() {
 		selectField(c, tr(c, "sweep.base.label"), "", &l.presetChoice, presetOpts)
 		monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 		monoField(c, tr(c, "sweep.base.context_label"), "", tr(c, "sweep.base.context_placeholder"), "", &l.baseContext)
@@ -198,7 +198,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 		})
 	})
 	s.renderBenchmarkProcessInterference(c, "sweep-process-interference", !showActive && !showConfirm)
-	collapseReveal(c, "sweep-start-submit", !showActive && !showConfirm, t.Density.CardGap, func() {
+	collapseReveal(c, "sweep-start-submit", !showActive && !showConfirm, t.Space.Rel.Group, func() {
 		cardDivider(c)
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
 			leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").OnClick(func() { s.startSweep(false) })
@@ -277,7 +277,7 @@ type sweepAssetCheckSpec struct {
 func sweepAssetCheckRow(c *ui.Context, spec sweepAssetCheckSpec) {
 	t := tokens(c)
 	row := ui.CheckboxBase(c.Key(spec.key), spec.checked).Label(spec.a11yLabel).FillWidth().AlignItems(ui.Center).
-		Gap(t.Density.Row).Padding(t.Density.Tight+2, t.Density.Row).Radius(t.Radius.Control)
+		Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control)
 	applySweepSelectableStyle(c, row, *spec.checked, t.Color.BorderDefault, t.Color.BorderSubtle)
 	var txt ui.Element
 	row.Children(func() {
@@ -313,19 +313,19 @@ func renderSweepPreviewBlock(c *ui.Context, spec sweepPreviewBlockSpec) {
 			renderSweepPlanPreview(c, spec.previewKey, spec.summary, len(spec.items), func(i int) {
 				it := spec.items[i]
 				excluded := it.Status == core.SweepItemExcluded
-				hWrap(c.Key(fmt.Sprintf("%s%d", spec.rowKeyPrefix, it.Index)), t.Density.Row, func() {
+				hWrap(c.Key(fmt.Sprintf("%s%d", spec.rowKeyPrefix, it.Index)), t.Space.Rel.Tight, func() {
 					ui.Box(c).Width(28).Shrink(0).Children(func() { mutedNum(c, fmt.Sprintf("#%d", it.Index+1)).SingleLine() })
 					spec.bodyFn(it, pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary))
 					if excluded {
 						detail := sweepPlanExcludeDetail(c, it.Status, it.Reason, it.EstimatedGB, it.AvailableGB)
-						ui.Box(c).MaxWidthPercent(100).MinWidth(0).Padding(t.Density.Tight, t.Density.Row).
+						ui.Box(c).MaxWidthPercent(100).MinWidth(0).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).
 							Radius(t.Radius.Control).Background(t.Color.Surface).Border(1, t.Color.BorderDefault).Children(func() {
 							prettyText(c, detail).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0)
 						})
 					} else {
 						smBadge(c, tr(c, "sweep.item.status.pending"), stateActive, badgeDot)
 					}
-				}).Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.SM)
+				}).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.SM)
 			})
 		}
 		if spec.stale {
@@ -373,7 +373,7 @@ func renderSweepAxisRow(c *ui.Context, spec sweepAxisSectionSpec, field core.Run
 	axisTitle := sweepAxisLabelFor(c, field)
 	renderOptions := func() {
 		ui.Row(c.Key(spec.keyPrefix + "sweep-axis-" + string(field))).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).
-			Gap(t.Density.Tight + 2).Role(ui.RoleGroup).Label(axisTitle).Children(func() {
+			Gap(t.Space.Rel.Tight).Role(ui.RoleGroup).Label(axisTitle).Children(func() {
 			for _, opt := range sweepAxisOptionsFor(contextLocale(c), field, spec.model, spec.hasModel) {
 				if spec.values[field] == nil {
 					spec.values[field] = map[string]bool{}
@@ -385,7 +385,7 @@ func renderSweepAxisRow(c *ui.Context, spec sweepAxisSectionSpec, field core.Run
 			if isNumericSweepAxis(field) {
 				v, placeholder := spec.custom[field], trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))
 				components.TextBox(c.Key(spec.keyPrefix+"sweep-custom-"+string(field)), &v, components.TextBoxOptions{}).
-					Radius(t.Radius.Control).MinHeight(28).Padding(t.Density.Tight, t.Density.Row).
+					Radius(t.Radius.Control).MinHeight(28).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).
 					FontSize(t.Type.Caption).Width(240).MaxWidthPercent(100).
 					Placeholder(placeholder).Label(axisTitle + " · " + placeholder)
 				spec.custom[field] = v
@@ -393,18 +393,18 @@ func renderSweepAxisRow(c *ui.Context, spec sweepAxisSectionSpec, field core.Run
 		})
 	}
 	if compact {
-		vStack(c, t.Density.Tight, func() {
+		vStack(c, t.Space.Rel.Atomic, func() {
 			balancedText(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 			renderOptions()
-		}).Padding(t.Density.Row, t.Density.Stack)
+		}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 		return
 	}
-	hRow(c, t.Density.Stack, func() {
+	hRow(c, t.Space.Rel.Group, func() {
 		ui.Box(c).Width(c.Theme().Rem(9.2)).Shrink(0).Children(func() {
 			balancedText(c, axisTitle).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 		})
 		renderOptions()
-	}).Padding(t.Density.Row, t.Density.Stack)
+	}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 }
 
 func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn func(i int)) {
@@ -414,19 +414,19 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 	t := tokens(c)
 	ui.Column(c.Key(key)).FillWidth().MinHeight(120).Transition(sizeHeightTransition(c)).
 		Radius(t.Radius.Inset).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			components.Icon(c, remixicon.List).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			ui.Text(c, tr(c, "sweep.section.preview")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			ui.Box(c).Grow(1)
 			prettyText(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		}).Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface)
+		}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Background(t.Color.Surface)
 		cardDivider(c)
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(220).Children(func() {
-			vStack(c, 2, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				for i := range count {
 					rowFn(i)
 				}
-			}).Padding(t.Density.Tight, max(t.Density.Stack, scrollbarGutter), t.Density.Tight, t.Density.Row)
+			}).Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 		})
 	})
 }

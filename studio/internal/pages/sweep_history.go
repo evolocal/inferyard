@@ -276,7 +276,7 @@ func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
 func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {
 	t, scale, label := tokens(c), stateScale(c, stateInfo), tr(c, "sweep.history.badge")
 	btn := ui.ButtonBase(c).Key(key).Label(label).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(t.Color.Surface).Border(1, scale.Border)
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Full).Background(t.Color.Surface).Border(1, scale.Border)
 	if btn.Hovered() {
 		btn.Background(t.Color.SurfaceHover)
 	}
@@ -290,7 +290,7 @@ func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {
 func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
 	resultsRoot := cmp.Or(strings.TrimSpace(emptyText(s.history.ResultsRoot)), strings.TrimSpace(emptyText(s.settings.Effective.ResultsRoot)))
 	scannedAt, t := strings.TrimSpace(formatTimestamp(s.history.ScannedAt)), tokens(c)
-	hWrap(c.Key("history-metadata-footer"), t.Density.Row, func() {
+	hWrap(c.Key("history-metadata-footer"), t.Space.Rel.Tight, func() {
 		if resultsRoot == "" && scannedAt == "" {
 			return
 		}

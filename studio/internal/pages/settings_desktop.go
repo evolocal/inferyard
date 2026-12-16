@@ -160,15 +160,17 @@ func (s *viewState) saveProxySettings(c *ui.Context) {
 func (s *viewState) proxySettingRows(c *ui.Context) {
 	t := tokens(c)
 	errMsg := downloadProxyErrorFor(contextLocale(c), s.downloadProxy)
-	vStack(c, t.Density.Row, func() {
-		hWrap(c, t.Density.Row, func() {
-			balancedText(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-			if s.proxyEdited() {
-				smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
-			}
-		}).MinHeight(badgeRowMinHeight(c))
-		prettyText(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-		hWrap(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
+		vStack(c, t.Space.Scale.Zero, func() {
+			hWrap(c, t.Space.Rel.Tight, func() {
+				balancedText(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+				if s.proxyEdited() {
+					smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
+				}
+			}).MinHeight(badgeRowMinHeight(c))
+			prettyText(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		})
+		hWrap(c, t.Space.Rel.Tight, func() {
 			if studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).Placeholder("http://127.0.0.1:7890").Label(tr(c, "settings.proxy.url_label")).Submitted() {
 				s.saveProxySettings(c)
 			}
@@ -186,10 +188,10 @@ func (s *viewState) proxySettingRows(c *ui.Context) {
 
 func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	collapseReveal(c, "settings-node-cleanup", visible, tokens(c).Density.CardGap, func() {
+	collapseReveal(c, "settings-node-cleanup", visible, tokens(c).Space.Rel.Group, func() {
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		ui.Column(c.Key("settings-node-cleanup-rows")).FillWidth().MinWidth(0).Gap(tokens(c).Density.CardGap).
+		ui.Column(c.Key("settings-node-cleanup-rows")).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Group).
 			Transition(sizeHeightTransition(c)).Children(func() {
 			cardDivider(c)
 			ui.Column(c.Key("settings-node-cleanup-current")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
@@ -407,8 +409,8 @@ func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo, cli core.I
 func (s *viewState) aboutSettingsView(c *ui.Context) {
 	info, cli := s.aboutBuildInfo(), s.ready.CLI
 	rows, t := aboutInfoRows(contextLocale(c), info, cli), tokens(c)
-	cardColumn(c, t.Density.CardGap, func() {
-		hRow(c, t.Density.Row, func() {
+	cardColumn(c, t.Space.Rel.Group, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
 			leadingIconButton(c, components.ButtonOutline, remixicon.MessageSquare, tr(c, "feedback.action.send")).OnClick(func() {
 				s.openFeedbackDialogGeneral()
@@ -423,11 +425,11 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 					disp += "-dirty"
 				}
 				if disp != row.value {
-					kvRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Section).Padding(t.Density.Tight, 0)
+					kvRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Padding(t.Space.Inset.ControlY, 0)
 					labelW := kvLabelWidthFor(c, containerWidth(c, kvRow, 0))
 					kvRow.Children(func() {
 						ui.Box(c).Width(labelW).Shrink(0).Children(func() { secondaryCaption(c, row.label) })
-						hCenter(c, t.Density.Tight, func() {
+						hCenter(c, t.Space.Rel.Atomic, func() {
 							valEl := ui.Text(c, disp).Font("monospace").FontSize(t.Type.Body).FontFeatures("tnum").
 								TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
 							design.TooltipIfTruncatedStyled(c, valEl, disp, row.value, design.TooltipStyleOptions{

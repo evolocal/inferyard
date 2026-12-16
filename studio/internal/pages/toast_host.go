@@ -172,7 +172,7 @@ func studioToasts(c *ui.Context) {
 	resizeDuration := motionDuration(c, pick(reduced, toastReducedDuration, toastResizeDuration))
 
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.AlignItems(ui.Center).Justify(ui.Start).Padding(8, 16, 16, 16)
+		viewport.AlignItems(ui.Center).Justify(ui.Start).Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface, t.Space.Inset.Surface, t.Space.Inset.Surface)
 		if len(toasts) == 0 {
 			return
 		}
@@ -183,10 +183,10 @@ func studioToasts(c *ui.Context) {
 		}
 		parts := ui.ToastBase(c, toast)
 		paused := viewport.Hovered() || viewport.FocusWithin()
-		padRight := pick(data.ShowClose || toast.Action != "", t.Density.Row, t.Density.Stack)
+		padRight := pick(data.ShowClose || toast.Action != "", t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 		pill := applyShadow(
 			parts.Root.MinHeight(t.Control.MD+4).MaxWidth(560).
-				Padding(t.Density.Row, padRight, t.Density.Row, t.Density.Row).
+				Padding(t.Space.Inset.NestedY, padRight, t.Space.Inset.NestedY, t.Space.Inset.NestedY).
 				Radius(t.Radius.Floating).Clip().Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
 			t.Elevation.MD,
 		).Transition(ui.ElementTransition{
@@ -195,7 +195,7 @@ func studioToasts(c *ui.Context) {
 		})
 		edgeEntrance(c, pill.TransformOrigin(.5, 0), -1)
 		pill.Children(func() {
-			hCenter(c, t.Density.Row, func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				studioToastIcon(c, pill, data, paused, reduced)
 				studioToastBody(c, parts, toast, data, reduced)
 			}).MinWidth(0)
@@ -227,7 +227,7 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 		}
 	}
 
-	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
+	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
 	slotSize := max(float32(24), c.Theme().Rem(1.9))
 	ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
@@ -262,16 +262,16 @@ func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data to
 		ExitDuration: motionDuration(c, motionToast.Tokens(c).Exit), ExitEase: motionEaseIn,
 		Exit: pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -5, Blur: 4, Opacity: 0}),
 	}
-	innerRadius := concentricRadius(t.Radius.Floating, t.Density.Row)
-	body := ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).AlignItems(ui.Center).Gap(t.Density.Row).MinWidth(0).Transition(contentTransition)
+	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
+	body := ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).MinWidth(0).Transition(contentTransition)
 	contentEntrance(c, body, motionToast, 0, 6)
 	body.Children(func() {
 		titleEl := ui.Text(c, toast.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MaxWidth(420).MinWidth(0).MaxLines(2)
 		studioTooltipIfTruncated(c, titleEl, toast.Title, toast.Title, t.Type.Body, false)
 		if toast.Action != "" || data.ShowClose {
-			hShrink(c, t.Density.Tight, func() {
+			hShrink(c, t.Space.Rel.Atomic, func() {
 				if toast.Action != "" {
-					btn := parts.ActionButton().MinHeight(t.Control.SM).Padding(0, t.Density.Stack).Radius(innerRadius).
+					btn := parts.ActionButton().MinHeight(t.Control.SM).Padding(0, t.Space.Inset.NestedX).Radius(innerRadius).
 						AlignItems(ui.Center).Justify(ui.Center).Label(toast.Action)
 					applyHoverPressBg(btn, ui.Color{}, t.Color.AccentSubtleBg, t.Color.AccentSelection, false)
 					btn.Children(func() {

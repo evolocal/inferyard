@@ -62,8 +62,8 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 			s.usageCopyRow(c, "base-url", tr(c, "services.usage.base_url"), st.baseURL, "")
 			s.usageCopyRow(c, "model", tr(c, "services.usage.model"), st.model, "")
 			s.usageCopyRow(c, "api-key", tr(c, "services.usage.api_key"), serviceUsageDefaultAPIKey, tr(c, "services.usage.api_key_hint"))
-			vStack(c, t.Density.Row, func() {
-				hWrap(c, t.Density.Row, func() {
+			vStack(c, t.Space.Rel.Tight, func() {
+				hWrap(c, t.Space.Rel.Tight, func() {
 					segmentedControl(c, tr(c, "services.usage.snippet_label"), &st.tab, []components.NativeSelectOption[string]{
 						{Value: "curl", Label: tr(c, "services.usage.tab.curl")},
 						{Value: "python", Label: tr(c, "services.usage.tab.python")},
@@ -76,7 +76,7 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 				snippet := buildUsageSnippet(st.tab, st.baseURL, st.model)
 				tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
 				tabPanel(c, "usage-snippet", tabIdx, 0, func() {
-					sunkenColumn(c, t.Density.Stack, t.Density.Stack, 0, func() {
+					sunkenColumn(c, t.Space.Inset.NestedX, t.Space.Inset.NestedX, 0, func() {
 						horizontalFadeStrip(c, "usage-snippet-"+st.tab, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 							ui.Text(c, snippet).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 						})
@@ -93,9 +93,9 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 
 func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) {
 	t := tokens(c)
-	sunkenColumn(c.Key("usage-row-"+key), t.Density.Row, t.Density.Stack, t.Density.Hairline, func() {
-		hRow(c, t.Density.Row, func() {
-			vGrow(c, 2, func() {
+	sunkenColumn(c.Key("usage-row-"+key), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
 			})
@@ -111,13 +111,13 @@ func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) 
 
 func (s *viewState) usageConnectivitySection(c *ui.Context) {
 	t, st := tokens(c), &s.serviceUsage
-	applyMaterial(c, ui.Column(c.Key("service-usage-test")).FillWidth().Gap(t.Density.Row).Padding(t.Density.Stack), materialInset).Children(func() {
-		hRow(c, t.Density.Row, func() {
+	applyMaterial(c, ui.Column(c.Key("service-usage-test")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialInset).Children(func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			balancedText(c, tr(c, "services.usage.test.title")).Bold().FontSize(t.Type.Section).Grow(1).MinWidth(0)
 			primaryActionButton(c, tr(c, "services.usage.test.action"), st.testing).
 				Disabled(st.testing || strings.TrimSpace(st.baseURL) == "").OnClick(s.runServiceConnectivityTest)
 		})
-		vStack(c.Key("service-usage-test-result"), t.Density.Tight, func() {
+		vStack(c.Key("service-usage-test-result"), t.Space.Rel.Atomic, func() {
 			if !st.testing && st.testResult == nil {
 				return
 			}
@@ -137,9 +137,9 @@ func (s *viewState) usageConnectivitySection(c *ui.Context) {
 					}
 				}
 			}
-			ui.Column(c.Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq))).FillWidth().Gap(t.Density.Hairline).
-				Padding(t.Density.Row).Radius(t.Radius.Control).Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-				hRow(c, t.Density.Row, func() {
+			ui.Column(c.Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq))).FillWidth().Gap(t.Space.Rel.Atomic).
+				Padding(t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
+				hRow(c, t.Space.Rel.Tight, func() {
 					dotStatusMorph(c, fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
 					txt := ui.Text(c.Key("service-usage-probe-status"), headline).Pretty().Role(ui.RoleStatus).FontSize(t.Type.Caption).TextColor(scale.Fg).Grow(1).MinWidth(0)
 					if hasDigit(headline) {

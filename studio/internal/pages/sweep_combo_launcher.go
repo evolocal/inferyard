@@ -195,8 +195,8 @@ func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) 
 	}
 	l, t := s.sweepState(), tokens(c)
 	vStack(c.Key("sweep-mode-wrap"), 0, func() {
-		hWrap(c.Key("sweep-mode-bar"), t.Density.Stack, func() {
-			hWrapCenter(c, t.Density.Row, func() {
+		hWrap(c.Key("sweep-mode-bar"), t.Space.Rel.Group, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				secondaryCaption(c, tr(c, "sweep.mode.label")).Bold().SingleLine()
 				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
 					{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
@@ -211,11 +211,11 @@ func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) 
 		swap := beginViewSwap(c, host, fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
-				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
+				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX, 0, 0, 0)
 				swap.Enter(c, panel)
 				panel.Children(func() { s.sweepComboSelection(c) })
 			} else if paramsBody != nil {
-				panel := ui.Column(c.Key("sweep-mode-panel-1")).FillWidth().Gap(t.Density.CardGap).Padding(t.Density.CardGap, 0, 0, 0)
+				panel := ui.Column(c.Key("sweep-mode-panel-1")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX, 0, 0, 0)
 				swap.Enter(c, panel)
 				panel.Children(paramsBody)
 			}
@@ -239,7 +239,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 	t := tokens(c)
 	card := sweepSectionFrame(c, spec.cardKey).Role(ui.RoleGroup).Label(spec.title)
 	search := ui.Local(card, spec.searchKey, func() selectSearchState { return selectSearchState{} })
-	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), c.Theme().Rem(.86), 400) + t.Density.Row*2 + 2
+	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
 	card.Children(func() {
 		sweepSectionHeader(c, spec.title,
 			func() { components.Icon(c, spec.icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
@@ -258,7 +258,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 			func() { clear(spec.sel) })
 		matched := 0
 		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().Height(196).Children(func() {
-			vStack(c, t.Density.Tight, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				for _, item := range spec.items {
 					if !spec.matchFn(item, search.query) {
 						continue
@@ -272,7 +272,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 				if matched == 0 {
 					studioSelectNoMatch(c, search.query, len(spec.items))
 				}
-			}).Padding(t.Density.Row, max(t.Density.Stack, scrollbarGutter), t.Density.Row, t.Density.Row)
+			}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY)
 		})
 	})
 }
@@ -302,7 +302,7 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 			pickedModels++
 		}
 	}
-	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Stack).Children(func() {
+	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Group).Children(func() {
 		renderSweepComboPickerCard(c, sweepComboPickerSpec[core.EngineAsset]{
 			cardKey: "sweep-combo-engines", searchKey: "combo-eng-search", barKey: "combo-eng-bar",
 			title: tr(c, "sweep.combo.engines"), icon: remixicon.Server,
@@ -346,12 +346,12 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 func (s *viewState) renderSweepComboRound1Settings(c *ui.Context) *sweepComboPreviewCache {
 	l, t := s.sweepState(), tokens(c)
 	cl := &l.combo
-	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Density.Stack).Gap(t.Density.Stack).Transition(sizeHeightTransition(c))
+	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Space.Inset.NestedX).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
 	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
 	round1Box.Children(func() {
 		thinking, compact := s.effectiveReasoningMode() == core.ReasoningModeOn, compactLayout(c)
 		ui.Column(c.Key("sweep-combo-r1-fields")).FillWidth().Gap(0).Children(func() {
-			ui.Grid(c).FillWidth().Columns(pick(compact, 1, 3)).Gap(t.Density.Stack).Children(func() {
+			ui.Grid(c).FillWidth().Columns(pick(compact, 1, 3)).Gap(t.Space.Rel.Group).Children(func() {
 				monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
 				monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 				if !compact {
@@ -362,7 +362,7 @@ func (s *viewState) renderSweepComboRound1Settings(c *ui.Context) *sweepComboPre
 					})
 				}
 			})
-			collapseRevealPadded(c, "sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Density.Stack}, func() {
+			collapseRevealPadded(c, "sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
 				monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
 			})
 		})

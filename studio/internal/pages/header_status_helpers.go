@@ -89,7 +89,7 @@ func renderSidebarServiceLeading(c *ui.Context, sum sidebarServiceSummary, hover
 
 func (s *viewState) renderSidebarServicePopover(c *ui.Context, active []core.EngineState, runActive bool, close func()) {
 	t := tokens(c)
-	ui.Column(c.Key("sidebar-service-pop-body")).FillWidth().MinWidth(0).Gap(t.Density.Stack).
+	ui.Column(c.Key("sidebar-service-pop-body")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).
 		Transition(sizeHeightTransition(c)).Children(func() {
 		if len(active) > 1 || (len(active) == 1 && active[0].Origin == core.EngineOriginStandalone) {
 			s.sidebarManagedServicesPopover(c, active, runActive, close)
@@ -125,8 +125,8 @@ func (s *viewState) renderSidebarQueueItem(c *ui.Context, rt core.NodeRuntimeSli
 	} else {
 		title = tr(c, "common.context_speed")
 	}
-	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).
-		Padding(t.Density.Inset, t.Density.Row), materialSunken).Children(func() {
+	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY), materialSunken).Children(func() {
 		queueTaskIndicator(c, isRunning)
 		truncTextMiddle(c, title, t.Type.Caption, 400, t.Color.FgPrimary, false).Grow(1)
 		statusLabel := taskLabelFor(contextLocale(c), task)
@@ -140,14 +140,14 @@ func (s *viewState) renderSidebarQueueItem(c *ui.Context, rt core.NodeRuntimeSli
 func (s *viewState) renderSidebarQueuePopover(c *ui.Context, rt core.NodeRuntimeSlice, activeTasks []core.RunTask, label string, close func()) {
 	t := tokens(c)
 	statusMinW := sidebarQueueTaskStatusMinWidth(c)
-	vStack(c, t.Density.Row, func() {
+	vStack(c, t.Space.Rel.Tight, func() {
 		queueTitle := tr(c, "shell.header.task_queue")
-		hRow(c, t.Density.Row, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			heading(c, queueTitle, 3).Grow(1).MinWidth(0)
 			smBadge(c, label, stateActive, badgeSoft).MinWidth(sidebarQueueBadgeMinWidth(c, label))
 		})
 		verticalFadeScrollBleed(c, "sidebar-queue-list", 320, queueTitle, t.Card.Padding, func() {
-			queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Density.Tight)
+			queueList := ui.Column(c.Key("sidebar-queue-list")).FillWidth().Gap(t.Space.Rel.Atomic)
 			qItems := beginStaggerList(c, queueList, 0)
 			queueList.Children(func() {
 				for _, raw := range activeTasks {

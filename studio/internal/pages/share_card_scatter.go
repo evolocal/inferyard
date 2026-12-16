@@ -65,7 +65,7 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 }
 
 func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts []paretoPoint, loc, metric string) {
-	const padL, padR, padT, padB float32 = 52, 34, 30, 46
+	const padL, padR, padT, padB float32 = 52, 32, 32, 48
 	plotW, plotH := r.W-padL-padR, r.H-padT-padB
 	if plotW <= 80 || plotH <= 80 {
 		return
@@ -102,14 +102,14 @@ func (f *paretoPlotFrame) overlapArea(cand ui.Rect) float32 {
 }
 
 func (f *paretoPlotFrame) inPlot(cand ui.Rect) bool {
-	return cand.X >= f.plotX+2 && cand.X+cand.W <= f.r.X+f.r.W-4 && cand.Y >= f.plotY && cand.Y+cand.H <= f.plotY+f.plotH
+	return cand.X >= f.plotX+4 && cand.X+cand.W <= f.r.X+f.r.W-4 && cand.Y >= f.plotY && cand.Y+cand.H <= f.plotY+f.plotH
 }
 
 func (f *paretoPlotFrame) reservePointCircles(pts []paretoPoint) {
 	for _, pt := range pts {
 		cx, cy := f.sx(pt.speed), f.sy(pt.score)
 		rad := pick(pt.entry.Hero, float32(17), pick(pt.pareto, float32(15.5), float32(14)))
-		f.placed = append(f.placed, ui.Rect{X: cx - rad - 3, Y: cy - rad - 3, W: rad*2 + 6, H: rad*2 + 6})
+		f.placed = append(f.placed, ui.Rect{X: cx - rad - 4, Y: cy - rad - 4, W: rad*2 + 8, H: rad*2 + 8})
 	}
 }
 
@@ -121,11 +121,11 @@ func (f *paretoPlotFrame) drawGridAndAxes(p *ui.Painter, pal shareCardPalette, l
 		p.Line(f.plotX, y, f.plotX+f.plotW, y, 1, pal.grid)
 		lbl := ui.Span{Text: fmt.Sprintf("%.0f%%", v), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum"}
 		lw, lh := p.MeasureText(0, lbl)
-		p.RichText(f.plotX-lw-10, y-lh/2, 0, lbl)
+		p.RichText(f.plotX-lw-8, y-lh/2, 0, lbl)
 		p.StrokePath((&ui.Path{}).MoveTo(x, f.plotY).LineTo(x, f.plotY+f.plotH).Dash(0, 3, 4), 1, pal.grid)
 		xlbl := ui.Span{Text: formatAxisTick(xv), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum"}
 		xlw, _ := p.MeasureText(0, xlbl)
-		p.RichText(x-xlw/2, f.plotY+f.plotH+10, 0, xlbl)
+		p.RichText(x-xlw/2, f.plotY+f.plotH+8, 0, xlbl)
 	}
 	p.RichText(f.plotX+4, f.r.Y+4, 0, ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc})
 	xAxisCap := ui.Span{Text: l10n.Tf(loc, "share_card.axis.speed", "metric", l10n.T(loc, shareCardMetricKey(metric))), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
@@ -168,16 +168,16 @@ func (f *paretoPlotFrame) drawFrontierTag(p *ui.Painter, pal shareCardPalette, f
 	tag := ui.Span{Text: l10n.T(loc, "share_card.frontier"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
 	tw, th := p.MeasureText(0, tag)
 	baseTX := max(f.plotX+4, min(f.plotX+f.plotW-tw-4, (f.sx(midA.speed)+f.sx(midB.speed))/2-tw/2))
-	baseTY := max(f.plotY+4, min(f.sy(midA.score), f.sy(midB.score))-22)
+	baseTY := max(f.plotY+4, min(f.sy(midA.score), f.sy(midB.score))-24)
 	tagRect := ui.Rect{X: baseTX, Y: baseTY, W: tw, H: th}
-	for _, dy := range []float32{0, -18, 18, -34, 34} {
-		cand := ui.Rect{X: baseTX, Y: max(f.plotY+2, min(f.plotY+f.plotH-th-2, baseTY+dy)), W: tw, H: th}
-		if f.overlapArea(ui.Rect{X: cand.X - 4, Y: cand.Y - 2, W: cand.W + 8, H: cand.H + 4}) == 0 {
+	for _, dy := range []float32{0, -16, 16, -32, 32} {
+		cand := ui.Rect{X: baseTX, Y: max(f.plotY+4, min(f.plotY+f.plotH-th-4, baseTY+dy)), W: tw, H: th}
+		if f.overlapArea(ui.Rect{X: cand.X - 4, Y: cand.Y - 4, W: cand.W + 8, H: cand.H + 8}) == 0 {
 			tagRect = cand
 			break
 		}
 	}
-	f.placed = append(f.placed, ui.Rect{X: tagRect.X - 4, Y: tagRect.Y - 2, W: tagRect.W + 8, H: tagRect.H + 4})
+	f.placed = append(f.placed, ui.Rect{X: tagRect.X - 4, Y: tagRect.Y - 4, W: tagRect.W + 8, H: tagRect.H + 8})
 	p.RichText(tagRect.X, tagRect.Y, 0, tag)
 }
 
@@ -214,32 +214,32 @@ func (f *paretoPlotFrame) drawSinglePointLabel(p *ui.Painter, pal shareCardPalet
 	subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
 	nw, nh := p.MeasureText(maxLblW, nameSpan)
 	sw, sh := p.MeasureText(maxLblW, subSpan)
-	chosen := f.choosePointLabelRect(cx, cy, rad, max(nw, sw), nh+sh+2)
-	bgRect := ui.Rect{X: chosen.X - 3, Y: chosen.Y - 2, W: chosen.W + 6, H: chosen.H + 4}
+	chosen := f.choosePointLabelRect(cx, cy, rad, max(nw, sw), nh+sh+4)
+	bgRect := ui.Rect{X: chosen.X - 4, Y: chosen.Y - 4, W: chosen.W + 8, H: chosen.H + 8}
 	nearX, nearY := max(bgRect.X, min(cx, bgRect.X+bgRect.W)), max(bgRect.Y, min(cy, bgRect.Y+bgRect.H))
 	dx, dy := nearX-cx, nearY-cy
 	if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > rad+12 {
-		p.Line(cx+dx/dist*(rad+2), cy+dy/dist*(rad+2), nearX, nearY, 1, pal.faint.Alpha(0.65))
+		p.Line(cx+dx/dist*(rad+4), cy+dy/dist*(rad+4), nearX, nearY, 1, pal.faint.Alpha(0.65))
 	}
 	f.placed = append(f.placed, bgRect)
 	p.Fill(bgRect, pal.bg.Alpha(0.86), 4)
 	p.RichText(chosen.X, chosen.Y, maxLblW, nameSpan)
-	p.RichText(chosen.X, chosen.Y+nh+1, maxLblW, subSpan)
+	p.RichText(chosen.X, chosen.Y+nh+4, maxLblW, subSpan)
 }
 
 func (f *paretoPlotFrame) choosePointLabelRect(cx, cy, rad, lw, lh float32) ui.Rect {
 	var candidates []ui.Rect
-	for _, step := range []float32{0, 18, 36} {
-		g, v := rad+8+step, rad+6+step
+	for _, step := range []float32{0, 16, 32} {
+		g, v := rad+8+step, rad+8+step
 		for _, off := range [][2]float32{
 			{g, -lh / 2}, {-g - lw, -lh / 2}, {-lw / 2, -v - lh}, {-lw / 2, v},
-			{g - 2, -v - lh}, {-g + 2 - lw, -v - lh}, {g - 2, v}, {-g + 2 - lw, v},
+			{g, -v - lh}, {-g - lw, -v - lh}, {g, v}, {-g - lw, v},
 		} {
 			candidates = append(candidates, ui.Rect{X: cx + off[0], Y: cy + off[1], W: lw, H: lh})
 		}
 	}
 	chosen := ui.Rect{
-		X: max(f.plotX+2, min(f.r.X+f.r.W-lw-4, cx+rad+8)),
+		X: max(f.plotX+4, min(f.r.X+f.r.W-lw-4, cx+rad+8)),
 		Y: max(f.plotY, min(f.plotY+f.plotH-lh, cy-lh/2)),
 		W: lw, H: lh,
 	}
@@ -248,7 +248,7 @@ func (f *paretoPlotFrame) choosePointLabelRect(cx, cy, rad, lw, lh float32) ui.R
 		if !f.inPlot(cand) {
 			continue
 		}
-		area := f.overlapArea(ui.Rect{X: cand.X - 3, Y: cand.Y - 2, W: cand.W + 6, H: cand.H + 4})
+		area := f.overlapArea(ui.Rect{X: cand.X - 4, Y: cand.Y - 4, W: cand.W + 8, H: cand.H + 8})
 		if area == 0 {
 			return cand
 		}

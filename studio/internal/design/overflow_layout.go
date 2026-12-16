@@ -104,7 +104,7 @@ func EstimatedContentWidth(c *ui.Context) float32 {
 	if winW <= 0 {
 		return 520
 	}
-	return max(float32(280), winW-232-TokensOf(c).Density.Page*2)
+	return max(float32(280), winW-232-TokensOf(c).Space.Inset.Page*2)
 }
 
 // ContainerWidth returns el's measured width from layout, falling back to fallback

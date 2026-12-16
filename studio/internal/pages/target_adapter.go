@@ -111,8 +111,8 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context, scope downloadsScop
 	}
 	collapseReveal(c, "active-downloads-card-local", len(downloads) > 0, 0, func() {
 		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(t.Density.Row).Padding(14, t.Card.PaddingX), materialCard).Children(func() {
-			hRow(c, t.Density.Tight, func() {
+		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
 				smBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
 			})

@@ -143,7 +143,7 @@ func renderHardwareCaptionLine(c *ui.Context, gpuHint, text string, withTooltip 
 		}
 	}
 	if svg, _ := resolveBrandHardwareIcon(gpuHint); gpuHint != "" && svg != nil {
-		hRow(c, t.Density.Tight, func() {
+		hRow(c, t.Space.Rel.Atomic, func() {
 			renderBrandHardwareIcon(c, gpuHint, 12, remixicon.Cpu, t.Color.FgSecondary)
 			renderText(true)
 		}).MinWidth(0)
@@ -197,8 +197,8 @@ func (s *viewState) renderNodeSwitcherTrigger(c *ui.Context, active core.NodeSna
 	dotKind := nodeDotKind(activeChecking, active.Online)
 	activeName := s.nodeName(c, active)
 	activeHW := s.nodeHardwareLabel(c, active)
-	trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
+	trigger := ui.Row(c.Key("node-switcher-trigger")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Background(t.Color.Surface).Border(1, t.Color.BorderDefault).
 		Role(ui.RolePopUpButton).Focusable().Expanded(s.nodes.switcherOpen).
 		Label(tr(c, "nodes.switcher.list_aria")).Value(activeName)
@@ -214,8 +214,8 @@ func (s *viewState) renderNodeSwitcherTrigger(c *ui.Context, active core.NodeSna
 	}
 	var nameEl, hwEl ui.Element
 	trigger.Children(func() {
-		vGrow(c, 2, func() {
-			hRow(c, t.Density.Tight, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
+			hRow(c, t.Space.Rel.Atomic, func() {
 				ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if activeChecking {
 						dotLoader(c, dots.PatternRadar, 12, stateColor(c, stateActive), "")
@@ -250,8 +250,8 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	if len(nodes) == 0 {
 		nodes = []core.NodeSnapshot{active}
 	}
-	vStack(c, t.Density.Hairline, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Density.Tight).Gap(t.Density.Tight), func() {
+	vStack(c, t.Space.Rel.Atomic, func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Space.Inset.ControlY).Gap(t.Space.Rel.Atomic), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
 			iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0).
 				OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(active.Record.NodeID) })
@@ -262,7 +262,7 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 		popWidth := c.Theme().Space(112)
 		studioPopover(c, trigger, &s.nodes.switcherOpen, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(trigger, ui.AnchorBottomLeft, ui.AnchorTopLeft).
-				Margin(t.Density.Tight, 0, 0, 0).Width(popWidth).MaxWidthPercent(96).
+				Margin(t.Space.Rel.Atomic, 0, 0, 0).Width(popWidth).MaxWidthPercent(96).
 				Label(tr(c, "nodes.switcher.list_aria"))
 			popoverBody(c, panel, func() { s.renderNodeSwitcherPopoverBody(c, nodes, active.Record.NodeID) })
 		})
@@ -289,10 +289,10 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 			slots.hasUpgrade = true
 		}
 	}
-	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Density.Row).Transition(sizeHeightTransition(c))
+	col := ui.Column(c.Key("node-switcher-popover-body")).FillWidth().Gap(t.Space.Rel.Tight).Transition(sizeHeightTransition(c))
 	searchSt := ui.Local(col, "node-switcher-search", func() selectSearchState { return selectSearchState{} })
 	col.Children(func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Tight), func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 			ui.Text(c, tr(c, "nodes.popover.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			popSummary := trf(c, "nodes.popover.summary", "online", online, "total", len(nodes))
 			truncText(c, popSummary, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
@@ -310,7 +310,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 
 		matched := 0
 		verticalFadeScrollBleed(c, "node-switcher-list", 310, tr(c, "nodes.switcher.list_aria"), t.Card.Padding, func() {
-			vStack(c, t.Density.Hairline, func() {
+			vStack(c, t.Space.Rel.Atomic, func() {
 				for _, node := range nodes {
 					if selectQueryMatches(searchSt.query, s.nodeName(c, node), s.nodeHardwareLabel(c, node)) {
 						matched++
@@ -325,8 +325,8 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 
 		cardDivider(c)
 		addLabel := tr(c, "nodes.switcher.add")
-		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).
-			Padding(t.Density.Inset, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(addLabel)
+		addRow := ui.Row(c.Key("popover-add-node")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
+			Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(addLabel)
 		applyHoverPressBg(addRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		addRow.OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		addRow.Children(func() {

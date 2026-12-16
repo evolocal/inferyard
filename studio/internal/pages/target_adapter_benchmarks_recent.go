@@ -15,8 +15,8 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 	if !isRemote {
 		historyRuns = s.historyRuns()
 	}
-	vStack(c, t.Density.CardGap, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	vStack(c, t.Space.Rel.Group, func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 			heading(c, tr(c, "benchmarks.group.recent"), 3).Grow(1)
 			if !isRemote && len(historyRuns) > 0 {
 				outlineIconButton(c, remixicon.History, tr(c, "benchmarks.recent.view_all_history")).OnClick(func() {
@@ -24,7 +24,7 @@ func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, t
 				})
 			}
 		})
-		staggerColumn(c, "benchmarks-recent-list", t.Density.CardGap, func(items *staggerList) {
+		staggerColumn(c, "benchmarks-recent-list", t.Space.Rel.Group, func(items *staggerList) {
 			s.renderBenchmarkRecentItems(c, items, isRemote, tasks, historyRuns, lookup)
 		})
 	})

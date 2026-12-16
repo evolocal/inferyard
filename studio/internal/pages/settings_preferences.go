@@ -62,14 +62,14 @@ func (s *viewState) fontSizeRow(c *ui.Context) {
 	for i, spec := range specs {
 		options[i] = components.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
 	}
-	hWrap(c, t.Density.Row, func() {
+	hWrap(c, t.Space.Rel.Tight, func() {
 		lblEl := ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
 		studioTooltipIfTruncated(c, lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
 		segmentedControl(c, fieldLabel, &chosen, options)
 		if chosen != selected {
 			s.changeFontSizeMode(chosen)
 		}
-	}).MinWidth(0).Padding(t.Density.Tight, 0, 0, 0)
+	}).MinWidth(0).Padding(t.Space.Inset.ControlY, 0, 0, 0)
 }
 
 func (s *viewState) changeFontSizeMode(size string) {
@@ -142,8 +142,8 @@ func (s *viewState) languageSettingRow(c *ui.Context) {
 		desc = trf(c, "settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale(c)))
 	}
 	prev, t := idx, tokens(c)
-	hWrap(c, t.Density.Section, func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Density.Hairline).Children(func() {
+	hWrap(c, t.Space.Rel.Section, func() {
+		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
 			balancedText(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Children(func() {
 				if desc != "" {

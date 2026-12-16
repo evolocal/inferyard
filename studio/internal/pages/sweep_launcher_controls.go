@@ -28,8 +28,8 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 func (s *viewState) renderSweepBundlePill(c *ui.Context) {
 	t := tokens(c)
 	text := trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)
-	pill := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Tight).
-		Padding(t.Density.Tight, t.Density.Stack).Radius(t.Radius.Full).
+	pill := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
+		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX).Radius(t.Radius.Full).
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(text)
 	var txtEl ui.Element
 	pill.Children(func() {
@@ -73,7 +73,7 @@ func applySweepSelectableStyle(c *ui.Context, el ui.Element, selected bool, hove
 func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 	t, scale := tokens(c), stateScale(c, stateActive)
 	chip := ui.CheckboxBase(c.Key(key), checked).Label(label).Shrink(0).AlignItems(ui.Center).
-		Gap(t.Density.Tight).MinHeight(28).Padding(t.Density.Tight, t.Density.Row+2).Radius(t.Radius.Control)
+		Gap(t.Space.Rel.Atomic).MinHeight(28).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlX).Radius(t.Radius.Control)
 	applySweepSelectableStyle(c, chip, *checked, t.Color.BorderStrong, t.Color.BorderDefault)
 	labelW := boldStableWidth(c, label, t.Type.Caption)
 	chip.Children(func() {
@@ -90,17 +90,17 @@ func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
 
 func sweepSectionHeader(c *ui.Context, title string, leading, trailing func()) {
 	t := tokens(c)
-	hWrap(c, t.Density.Row, func() {
-		ui.Row(c).Grow(1).MinWidth(120).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	hWrap(c, t.Space.Rel.Tight, func() {
+		ui.Row(c).Grow(1).MinWidth(120).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			if leading != nil {
 				leading()
 			}
 			balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})
 		if trailing != nil {
-			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(trailing)
+			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(trailing)
 		}
-	}).Padding(t.Density.Row, t.Density.Stack).Background(t.Color.Surface.Alpha(.65))
+	}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Background(t.Color.Surface.Alpha(.65))
 }
 
 func sweepSectionFrame(c *ui.Context, key string) ui.Element {

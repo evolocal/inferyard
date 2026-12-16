@@ -294,12 +294,12 @@ func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferen
 	chipBorder := pick(highImpact, warnScale.Border, t.Color.BorderSubtle)
 	metricColor := pick(highImpact, warnScale.Fg, t.Color.FgSecondary)
 
-	padRight := t.Density.Row
+	padRight := t.Space.Inset.MicroX
 	if canClose {
-		padRight = t.Density.Tight
+		padRight = t.Space.Inset.MicroY
 	}
 	chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).
-		Gap(t.Density.Tight).Padding(2, padRight, 2, t.Density.Row).Radius(t.Radius.SM).
+		Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.MicroY, padRight, t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.SM).
 		Background(chipBg).Border(1, chipBorder).Label(tip)
 	chip.Children(func() {
 		ui.Text(c, item.Name).FontSize(c.Theme().Rem(.88)).FontWeight(500).
@@ -368,9 +368,9 @@ func (s *viewState) renderProcessInterferenceNotice(
 	warnScale := stateScale(c, stateWarning)
 	elevated := report.hasHighImpact()
 
-	collapseReveal(c, key, visible, t.Density.Tight, func() {
+	collapseReveal(c, key, visible, t.Space.Rel.Atomic, func() {
 		row := ui.Row(c.Key(key+"-card")).FillWidth().MinWidth(0).AlignItems(ui.Center).
-			Gap(t.Density.Row).Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control)
+			Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control)
 		switch {
 		case c.Preferences().HighContrast:
 			borderColor := pick(elevated, warnScale.Solid, t.Color.BorderStrong)
@@ -382,8 +382,8 @@ func (s *viewState) renderProcessInterferenceNotice(
 		}
 
 		row.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Tight + 2).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					components.Icon(c, defaultStateIcon(stateWarning)).Size(14, 14).Shrink(0).
 						TextColor(semanticAccentColor(c, warnScale)).Role(ui.RoleNone)
 					ui.Text(c, tr(c, "device.interference.title")).FontWeight(600).
@@ -397,13 +397,13 @@ func (s *viewState) renderProcessInterferenceNotice(
 				allowClose := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil)
 				limit := min(len(report.Processes), maxShown)
 				total := max(report.TotalMatched, len(report.Processes))
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 					for _, item := range report.Processes[:limit] {
 						s.renderInterferenceProcessChip(c, item, warnScale, allowClose)
 					}
 					if remaining := total - limit; remaining > 0 {
 						ui.Text(c, trf(c, "device.interference.more_count", "count", strconv.Itoa(remaining))).
-							FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Padding(2, 4)
+							FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic)
 					}
 				})
 			})

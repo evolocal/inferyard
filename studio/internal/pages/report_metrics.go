@@ -68,14 +68,14 @@ type reportMetricSpec struct {
 func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 	t := tokens(c)
 	missing := spec.value == "—" || spec.value == "— / —"
-	ui.Column(c).Grow(1).MinWidth(0).Gap(6).Padding(14, 18).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(6).Children(func() {
+	ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.Surface).Children(func() {
+		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Atomic).Children(func() {
 			if spec.icon != nil {
 				iconFg := t.Color.FgTertiary
 				if !missing && spec.accentKind != stateNeutral {
 					iconFg = semanticAccentColor(c, stateScale(c, spec.accentKind))
 				}
-				ui.Box(c).Padding(1, 0, 0, 0).Shrink(0).Children(func() {
+				ui.Box(c).Shrink(0).Children(func() {
 					components.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
 				})
 			}
@@ -97,7 +97,7 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 			})
 		}
 		if spec.detail != "" || spec.subDetail != "" || spec.note != "" {
-			hWrapCenter(c, t.Density.Tight, func() {
+			hWrapCenter(c, t.Space.Rel.Atomic, func() {
 				renderDetail := func(text string) {
 					el := prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 					if hasDigit(text) {
@@ -254,7 +254,7 @@ func reportStatRow(c *ui.Context, label, value string, muted bool) {
 	isMuted := muted || value == "" || value == "—"
 	lblNatW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Caption})
 	lblMinW := min(float32(160), float32(math.Ceil(float64(lblNatW)))+2)
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight+1, 0).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0).Children(func() {
 		lblEl := secondaryCaption(c, label).Grow(1).MinWidth(lblMinW).SingleLine()
 		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.Caption, false)
 		el := ui.Text(c, value).FontFeatures("tnum").TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).MinWidth(0).Selectable().
@@ -268,8 +268,8 @@ func reportStatRow(c *ui.Context, label, value string, muted bool) {
 func reportTelemetryBand(c *ui.Context, run core.ReportRun) {
 	t := tokens(c)
 	renderPane := func(icon func() *ui.SVG, title string, body func()) {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Density.Row).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
-			hCenter(c, t.Density.Row, func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0)
 				heading(c, title, 3)
 			}).FillWidth()

@@ -165,7 +165,7 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 	initialWS := pick(inSettings, "", activeWS)
 	chosenWS := initialWS
 	modes := s.workspaceModeOptions(c, activeWS, inSettings)
-	trackR, trackPad := t.Radius.Control+1, float32(3)
+	trackR, trackPad := t.Radius.Control+1, t.Space.Inset.ControlY
 	style := workspaceModeItemStyle{
 		minH:       max(float32(28), c.Theme().Rem(2.1)),
 		itemR:      concentricRadius(trackR, trackPad),
@@ -178,7 +178,7 @@ func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
 				switched = true
 			}
 		}
-	}).Row().FillWidth().AlignItems(ui.Center).Gap(3).Padding(trackPad).Radius(trackR).
+	}).Row().FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(trackPad).Radius(trackR).
 		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).Label(tr(c, "workspace.switcher.aria"))
 	if !switched && chosenWS != initialWS && chosenWS != "" {
 		s.closeSidebarPopoversExcept(nil)

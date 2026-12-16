@@ -151,7 +151,7 @@ func (s *viewState) localSelectionView(c *ui.Context) {
 	t := tokens(c)
 	s.benchmarkReasoningView(c)
 	reason := s.localSelectionError()
-	compactNoticeReveal(c, "local-selection-error", reason != "", t.Density.Tight, stateWarning, reason)
+	compactNoticeReveal(c, "local-selection-error", reason != "", t.Space.Rel.Atomic, stateWarning, reason)
 }
 
 func (s *viewState) localEngineRegistrationView(c *ui.Context) {
@@ -166,16 +166,16 @@ func (s *viewState) localEngineRegistrationView(c *ui.Context) {
 				OnClick(func() { s.changeInstallation("register", s.installationPath) })
 		})
 	})
-	collapseReveal(c, "engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Density.Tight, func() {
-		list := applyMaterial(c, ui.Column(c.Key("engine-installations-box")).FillWidth().BorderWidth(1).BorderColor(t.Color.BorderSubtle).Padding(t.Density.Tight).Gap(t.Density.Tight), materialSunken)
-		items := beginStaggerList(c, list, t.Density.Tight)
+	collapseReveal(c, "engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Space.Rel.Atomic, func() {
+		list := applyMaterial(c, ui.Column(c.Key("engine-installations-box")).FillWidth().BorderWidth(1).BorderColor(t.Color.BorderSubtle).Padding(t.Space.Inset.ControlY).Gap(t.Space.Rel.Atomic), materialSunken)
+		items := beginStaggerList(c, list, t.Space.Rel.Atomic)
 		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
 				items.item("inst-"+path, func() {
 					if i > 0 {
 						cardDivider(c)
 					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Tight).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY).Children(func() {
 						components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
 						pathText := ui.Text(c, path).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 						studioTooltipIfTruncated(c, pathText, path, path, c.Theme().FontSize, false)

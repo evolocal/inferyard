@@ -44,7 +44,7 @@ func (s *viewState) bindFrameViewState(c *ui.Context) func() {
 }
 
 func (s *viewState) loadingView(c *ui.Context, hasFailure, showSkeleton bool) {
-	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Density.Section).Transition(sizeHeightTransition(c))
+	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
 	if hasFailure {
 		host.Children(func() {
 			button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
@@ -68,7 +68,7 @@ func validatedPathField(c *ui.Context, s *viewState, label, description, errMsg 
 	return validatedField(c, validatedFieldOptions{
 		Label: label, Description: description, Error: errMsg,
 		Input: func() {
-			hRow(c, tokens(c).Density.Row, func() {
+			hRow(c, tokens(c).Space.Rel.Tight, func() {
 				if el := studioTextBox(c, value).Grow(1).MinWidth(0); onSubmit != nil && el.Submitted() {
 					onSubmit()
 				}
@@ -204,7 +204,7 @@ func (s *viewState) shellContentAreaWidth(c *ui.Context) float32 {
 func (s *viewState) contentView(c *ui.Context) {
 	defer s.bindFrameViewState(c)()
 	if areaW := s.shellContentAreaWidth(c); areaW > 0 {
-		setContentWidthHint(c, max(float32(280), areaW-tokens(c).Density.Page*2))
+		setContentWidthHint(c, max(float32(280), areaW-tokens(c).Space.Inset.Page*2))
 	}
 	page := canonicalPageID(s.selected)
 	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
@@ -237,12 +237,12 @@ func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap 
 		return
 	}
 	t := tokens(c)
-	scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Density.Row, t.Density.Page, t.Density.Page, t.Density.Page)
+	scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Space.Inset.NestedY, t.Space.Inset.Page, t.Space.Inset.Page, t.Space.Inset.Page)
 	swap.Enter(c, scroll)
 	scroll.Children(func() {
-		ui.Column(c).Gap(t.Density.Section).Children(func() {
+		ui.Column(c).Gap(t.Space.Rel.Section).Children(func() {
 			s.feedback(c)
-			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Density.Section).
+			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Section).
 				Transition(siblingPositionTransition(c))
 			loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
 			hasFailure := loading && (s.failure != nil || s.showsRefreshFailure())
@@ -268,10 +268,10 @@ func (s *viewState) renderScrolledPageBody(c *ui.Context, page string) {
 	case "engines":
 		s.enginesPageView(c)
 	case "benchmarks":
-		host := ui.Column(c).FillWidth().Gap(t.Density.Section)
+		host := ui.Column(c).FillWidth().Gap(t.Space.Rel.Section)
 		detail := beginViewSwap(c, host, s.detailID, pick(s.detailID != "", 1, 0), true)
 		host.Children(func() {
-			view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Density.Section)
+			view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Space.Rel.Section)
 			detail.Enter(c, view)
 			view.Children(func() {
 				if s.detailID != "" {

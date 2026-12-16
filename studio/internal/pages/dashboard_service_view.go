@@ -35,7 +35,7 @@ func (w *viewState) openEngineLogFile(logPath string) {
 func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 	t := tokens(c)
 	logPath := w.engineState.LogPath
-	ui.Column(c.Key("engine-log-diagnostics")).FillWidth().Gap(t.Density.Tight).Children(func() {
+	ui.Column(c.Key("engine-log-diagnostics")).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 		componentFoldKeyed(c, "engine-log-tail", tr(c, "dashboard.engine_log.tail_fold"), func() {
 			body := ui.Column(c.Key("engine-log-tail-body")).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c))
 			if strings.TrimSpace(logPath) == "" {
@@ -84,7 +84,7 @@ func (w *viewState) engineLogDiagnosticsView(c *ui.Context) {
 				ui.Box(c).FillWidth().MaxHeight(260).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
 					applyMaterial(c, ui.Scroll(c.Key("engine-log-tail-scroll")).TrackScroll(&follow.scroll).FillWidth().MaxHeight(260), materialSunken).
 						Label(tr(c, "dashboard.engine_log.tail_label")).Children(func() {
-						ui.Column(c).FillWidth().Padding(t.Density.Inset, max(t.Density.Stack, scrollbarGutter), t.Density.Inset, t.Density.Inset).Children(func() {
+						ui.Column(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY).Children(func() {
 							design.StreamText(c, visible, design.StreamTextOptions{
 								Key:        "engine-log-" + logPath,
 								Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang(c)},
@@ -110,13 +110,13 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	showLogIcon := (w.stepFailed() || w.engineState.State == "failed") && w.engineState.LogPath != ""
 	showStopIcon := w.engineState.State == "starting" || w.engineState.State == "running"
 	w.renderDashboardServiceHeader(c, showLogIcon, showStopIcon)
-	compactNoticeReveal(c, "service-binding-stale", w.bindingStale, t.Density.Tight, stateDanger, tr(c, "dashboard.service.binding_stale"))
-	collapseReveal(c, "service-step-failed", w.stepFailed(), t.Density.Tight, func() {
+	compactNoticeReveal(c, "service-binding-stale", w.bindingStale, t.Space.Rel.Atomic, stateDanger, tr(c, "dashboard.service.binding_stale"))
+	collapseReveal(c, "service-step-failed", w.stepFailed(), t.Space.Rel.Atomic, func() {
 		title := tr(c, pick(w.step() == 3, "dashboard.service.bind_failed_title", "dashboard.service.failed_title"))
 		failureView(c, title, w.activeTaskFailure(), tr(c, "dashboard.service.failed_hint"))
 	})
-	collapseReveal(c, "service-log-diag", showLogIcon, t.Density.Tight, func() { w.engineLogDiagnosticsView(c) })
-	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Density.Tight, func() {
+	collapseReveal(c, "service-log-diag", showLogIcon, t.Space.Rel.Atomic, func() { w.engineLogDiagnosticsView(c) })
+	collapseReveal(c, "service-orphaned-block", w.engineState.State == "orphaned", t.Space.Rel.Atomic, func() {
 		noticeBanner(c, noticeBannerOptions{
 			Key: "service-orphaned-notice", Kind: stateWarning, Size: bannerCompact,
 			Message: tr(c, "dashboard.service.orphaned_notice"), NoTransition: true,
@@ -126,9 +126,9 @@ func (w *viewState) serviceViewWithBar(c *ui.Context, embedBar bool) {
 	})
 	w.renderDashboardServiceStarting(c, embedBar)
 	candidateReady := w.managedEngineCandidate() != ""
-	collapseReveal(c, "service-need-candidate", !candidateReady, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.need_candidate")) })
-	collapseReveal(c, "service-locked-run", w.running() != nil, t.Density.Tight, func() { ui.Text(c, tr(c, "dashboard.service.locked_during_run")) })
-	collapseReveal(c, "service-binding-bundle", w.binding, t.Density.Tight, func() {
+	collapseReveal(c, "service-need-candidate", !candidateReady, t.Space.Rel.Atomic, func() { ui.Text(c, tr(c, "dashboard.service.need_candidate")) })
+	collapseReveal(c, "service-locked-run", w.running() != nil, t.Space.Rel.Atomic, func() { ui.Text(c, tr(c, "dashboard.service.locked_during_run")) })
+	collapseReveal(c, "service-binding-bundle", w.binding, t.Space.Rel.Atomic, func() {
 		ui.Text(c, trf(c, "dashboard.service.binding_bundle", "bundle", displayName(w.bindingBundle)))
 	})
 	componentFoldKeyed(c, "bind-discovered-services", tr(c, "dashboard.service.connect_existing_fold"), func() { w.discoveryBody(c, true) })
@@ -140,8 +140,8 @@ func (w *viewState) renderDashboardServiceHeader(c *ui.Context, showLogIcon, sho
 	t, sz := tokens(c), squareIconButtonSize(c)
 	runningText := trf(c, "dashboard.service.running_badge", "pid", w.engineState.Pid, "endpoint", w.engineState.Endpoint)
 	stoppingText := tr(c, "dashboard.service.stopping_badge")
-	statusMinW := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Density.Tight, runningText, stoppingText)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	statusMinW := dotBadgeMinWidth(c, t.Type.Caption, 14+t.Space.Rel.Atomic, runningText, stoppingText)
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		heading(c, tr(c, "dashboard.service.heading"), 3)
 		if w.engineState.State == "running" || w.engineState.State == "stopping" {
 			ui.Box(c.Key("dashboard-service-status-badge")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
@@ -168,18 +168,18 @@ func (w *viewState) renderDashboardServiceHeader(c *ui.Context, showLogIcon, sho
 
 func (w *viewState) renderDashboardServiceStarting(c *ui.Context, embedBar bool) {
 	t := tokens(c)
-	collapseReveal(c, "service-starting-block", w.engineState.State == "starting", t.Density.Tight, func() {
-		host := ui.Column(c.Key("engine-starting")).FillWidth().Gap(t.Density.Tight)
+	collapseReveal(c, "service-starting-block", w.engineState.State == "starting", t.Space.Rel.Atomic, func() {
+		host := ui.Column(c.Key("engine-starting")).FillWidth().Gap(t.Space.Rel.Atomic)
 		showBar, elapsed := delayedElapsed(c, host, "engine-starting", true)
 		host.Children(func() {
-			hRow(c, t.Density.Row, func() {
+			hRow(c, t.Space.Rel.Tight, func() {
 				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				ui.Text(c, trf(c, "dashboard.service.starting", "pid", w.engineState.Pid)).FontFeatures("tnum")
 			})
-			collapseReveal(c, "service-starting-bar", showBar && embedBar, t.Density.Tight, func() {
+			collapseReveal(c, "service-starting-bar", showBar && embedBar, t.Space.Rel.Atomic, func() {
 				progressBar(c, -1, tr(c, "dashboard.service.starting_progress"))
 			})
-			collapseReveal(c, "service-starting-slow", showBar && elapsed >= loadingSlowThreshold, t.Density.Tight, func() {
+			collapseReveal(c, "service-starting-slow", showBar && elapsed >= loadingSlowThreshold, t.Space.Rel.Atomic, func() {
 				ui.Text(c, tr(c, "dashboard.service.starting_slow")).TextColor(t.Color.FgSecondary)
 			})
 		})

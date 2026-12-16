@@ -458,7 +458,7 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 				if badgeBg.A == 0 {
 					badgeBg = t.Color.Danger.Solid
 				}
-				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, 3).Radius(t.Radius.Full).
+				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, t.Space.Rel.Atomic).Radius(t.Radius.Full).
 					Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
 				})
@@ -482,7 +482,7 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 		}
 		studioPopover(c, anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
 			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
-				Margin(0, 0, 0, t.Density.Stack).Padding(0).Gap(0).
+				Margin(0, 0, 0, t.Space.Rel.Group).Padding(0).Gap(0).
 				Width(popWidth).MaxWidthPercent(100).Label(tr(c, "notif.list_label"))
 			popoverBody(c, panel, func() { s.notificationInboxPanel(c) })
 		})
@@ -492,18 +492,18 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 func (s *viewState) notificationInboxPanel(c *ui.Context) {
 	t, inbox := tokens(c), s.notifications().inboxItems()
 	ui.Column(c.Key("notif-inbox-panel")).FillWidth().MinHeight(140).Transition(sizeHeightTransition(c)).Children(func() {
-		hRow(c, t.Density.Row, func() {
+		hRow(c, t.Space.Rel.Tight, func() {
 			titleText := tr(c, "notif.title")
 			titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
 			if len(inbox) > 0 {
 				inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
 			}
-		}).MinHeight(t.Control.SM).Padding(t.Density.Stack, t.Density.Section)
+		}).MinHeight(t.Control.SM).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)
 		cardDivider(c)
 		if len(inbox) == 0 {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
-				Padding(t.Density.Page, t.Density.Section).Gap(t.Density.Row).Children(func() {
+				Padding(t.Space.Inset.Page, t.Space.Inset.Surface).Gap(t.Space.Rel.Tight).Children(func() {
 				ui.Box(c).Size(36, 36).Radius(t.Radius.Full).Background(t.Color.Sunken).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					components.Icon(c, remixicon.Bell).Size(16, 16).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
@@ -513,9 +513,9 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 			return
 		}
 		ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).Children(func() {
-			inboxCardRadius := concentricRadius(t.Radius.Surface, t.Density.Row)
+			inboxCardRadius := concentricRadius(t.Radius.Surface, t.Space.Rel.Tight)
 			listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().
-				Padding(t.Density.Row, max(t.Density.Section, scrollbarGutter)).Gap(t.Density.Row)
+				Padding(t.Space.Inset.NestedY, max(t.Space.Inset.Surface, scrollbarGutter)).Gap(t.Space.Rel.Tight)
 			items := beginStaggerList(c, listHost, 0)
 			listHost.Children(func() {
 				for _, item := range inbox {
@@ -523,7 +523,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 						isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
 						cardBg := pick(isAttention, t.Color.Surface, t.Color.Sunken)
 						cardBorder := pick(isAttention, t.Color.BorderDefault, t.Color.BorderSubtle)
-						ui.Box(c).FillWidth().Padding(t.Density.Stack).Radius(inboxCardRadius).
+						ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedX).Radius(inboxCardRadius).
 							Background(cardBg).Border(1, cardBorder).Children(func() {
 							s.notificationCardInner(c, item, false)
 						})

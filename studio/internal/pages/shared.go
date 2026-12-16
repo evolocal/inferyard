@@ -27,12 +27,12 @@ func stateBannerKeyed(c *ui.Context, key string, kind stateKind, icon func() *ui
 		ctx = c.Key(key)
 		tr = collapseTransition(c)
 	}
-	applyNeutralNoticeStrip(c, ui.Column(ctx).FillWidth().Gap(t.Density.Tight).Transition(tr), scale, false).Children(func() {
-		ui.Row(c).AlignItems(ui.Start).Gap(t.Density.Stack).Children(func() {
-			ui.Box(c).Padding(2, 0, 0, 0).Shrink(0).Children(func() {
+	applyNeutralNoticeStrip(c, ui.Column(ctx).FillWidth().Gap(t.Space.Rel.Atomic).Transition(tr), scale, false).Children(func() {
+		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Group).Children(func() {
+			ui.Box(c).Shrink(0).Children(func() {
 				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
 			})
-			vGrow(c, t.Density.Tight, func() { fn(t.Color.FgPrimary) })
+			vGrow(c, t.Space.Rel.Atomic, func() { fn(t.Color.FgPrimary) })
 		})
 	})
 }
@@ -207,9 +207,9 @@ func computeBackendBadgeWithSize(c *ui.Context, backend string, compact bool) bo
 		return false
 	}
 	t, kind := tokens(c), computeBackendStateKind(backend)
-	padY, padX := t.Density.Tight, t.Density.Row
+	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.MicroX
 	if compact {
-		padY, padX = 1, max(float32(6), t.Density.Row-2)
+		padY, padX = 0, t.Space.Inset.MicroX
 	}
 	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
 		b := inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
@@ -220,7 +220,7 @@ func computeBackendBadgeWithSize(c *ui.Context, backend string, compact bool) bo
 	}
 	scale := stateScale(c, kind)
 	fontSize := c.Theme().Rem(.86)
-	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Density.Tight).
+	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
 		Padding(padY, padX).Radius(t.Radius.Full).Label(label)
 	if c.Preferences().HighContrast {
 		pill.Background(t.Color.Surface).Border(1, scale.Border)

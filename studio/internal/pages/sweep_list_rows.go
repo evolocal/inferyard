@@ -20,7 +20,7 @@ func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
 			Leading: func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
 			Title:   tr(c, "sweep.tab"), Subtitle: tr(c, "sweep.state.preparing"),
 			Trailing: func() {
-				hCenter(c, t.Density.Tight, func() {
+				hCenter(c, t.Space.Rel.Atomic, func() {
 					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
 					outlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == activeID).OnClick(func() { s.cancelSweep(activeID) })
 				})
@@ -96,11 +96,11 @@ func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepReco
 	}, func(rowR float32) {
 		collapseReveal(c, "bench-sweep-live-"+rec.ID, rec.State == core.SweepStateRunning, 0, func() {
 			if total > 0 {
-				ui.Box(c).FillWidth().Padding(0, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
+				ui.Box(c).FillWidth().Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 					progressBar(c, float64(finished)/float64(total), title).Height(4)
 				})
 			}
-			s.renderSweepActiveTrialStrip(c, rec, liveTask, concentricRadius(rowR, t.Density.Tight))
+			s.renderSweepActiveTrialStrip(c, rec, liveTask, concentricRadius(rowR, t.Space.Rel.Atomic))
 		})
 	})
 }
@@ -191,10 +191,10 @@ func (s *viewState) sweepLiveTaskProgress(effTask core.RunTask) float64 {
 func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
 	t := tokens(c)
 	info := s.buildSweepActiveTrialInfo(c, rec, liveTask)
-	iconR := concentricRadius(radius, t.Density.Tight)
-	ui.Box(c).FillWidth().Padding(t.Density.Tight, t.Density.Stack, t.Density.Tight, t.Density.Stack).Children(func() {
-		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Density.Tight).
-			Padding(t.Density.Row, t.Density.Stack).Radius(radius).Label(info.headingText).
+	iconR := concentricRadius(radius, t.Space.Rel.Atomic)
+	ui.Box(c).FillWidth().Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
+		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
+			Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(radius).Label(info.headingText).
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Role(ui.RoleButton).Focusable().OnClick(func() {
 			if liveTask != nil {
 				s.selectTask(liveTask.TaskId)
@@ -218,11 +218,11 @@ func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRec
 func renderSweepActiveTrialRow(c *ui.Context, recID string, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
 	t := tokens(c)
 	var headEl, subEl ui.Element
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		engineIconBox(c, info.engHint, 24, iconR)
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			minTitleW := pick(wrapTrailing, float32(180), float32(140))
-			ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(2).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Space.Rel.Atomic).Children(func() {
 				headEl = ui.Text(c, info.headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
 				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
 					if info.sub != "" {
@@ -230,7 +230,7 @@ func renderSweepActiveTrialRow(c *ui.Context, recID string, info sweepActiveTria
 					}
 				})
 			})
-			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				if core.ComputeBackendLabel(info.taskBackend) != "" {
 					ui.Box(c.Key("sweep-trial-backend-" + recID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 						computeBackendBadge(c, info.taskBackend)

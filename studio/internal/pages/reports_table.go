@@ -88,14 +88,14 @@ func (s *viewState) reportsTableView(c *ui.Context) {
 		})
 		return
 	}
-	host := ui.Column(c.Key("reports-table-host")).FillWidth().MinWidth(0).MinHeight(240).Gap(t.Density.Stack).Transition(sizeHeightTransition(c))
+	host := ui.Column(c.Key("reports-table-host")).FillWidth().MinWidth(0).MinHeight(240).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
 	loading := !s.loaded || s.hydrating
 	showLoading := delayedVisible(c, host, "reports-table-load", loading)
 	host.Children(func() {
 		if loading {
 			if showLoading {
 				applyMaterial(c, ui.Row(c.Key("reports-table-loading")).FillWidth().MinHeight(240).AlignItems(ui.Center).Justify(ui.Center).
-					Gap(t.Density.Row).Padding(t.Card.Padding), materialCard).Children(func() {
+					Gap(t.Space.Rel.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
 					activitySpinner(c, tr(c, "reports.list.loading"))
 					secondaryCaption(c, tr(c, "reports.list.loading"))
 				})
@@ -125,7 +125,7 @@ func (s *viewState) renderReportsEmptyState(c *ui.Context) {
 		Icon: remixicon.FileText, Title: tr(c, "reports.list.empty_title"),
 		Description: tr(c, "reports.list.empty_description"), Surface: emptyCard,
 		Action: func() {
-			hWrapCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				primaryButton(c, tr(c, "shell.nav.new_task")).OnClick(s.newBenchmark)
 				if len(s.sweeps) > 0 {
 					outlineButton(c, tr(c, "reports.action.view_batches")).OnClick(func() { s.reportsTab = reportsTabSweeps })
@@ -138,7 +138,7 @@ func (s *viewState) renderReportsEmptyState(c *ui.Context) {
 func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filteredCount int, hasSweepReports bool) {
 	t := tokens(c)
 	activeFilter := strings.TrimSpace(s.reportsUI.query) != "" || s.reportsUI.sourceFilter != ""
-	toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+	toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 	toolbarW := containerWidth(c, toolbar, 0)
 	fullPH := tr(c, "reports.list.search_placeholder")
 	phW := cachedMeasureTextWidth(c, fullPH, t.Type.Body, 0, false)
@@ -202,11 +202,11 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 	metrics, headingText := summarizeReportRowMetrics(c, report), reportHeadingFor(c, report)
 
 	ui.Column(c.Key(spec.rowKey)).FillWidth().MinWidth(0).Gap(0).Children(func() {
-		rowBox := ui.Row(c).FillWidth().AlignItems(pick(layout.compact, ui.Start, ui.Center)).Gap(layout.colGap).Padding(10, layout.padX)
+		rowBox := ui.Row(c).FillWidth().AlignItems(pick(layout.compact, ui.Start, ui.Center)).Gap(layout.colGap).Padding(t.Space.Inset.NestedX, layout.padX)
 		rowBox.Children(func() {
 			var mainBtn ui.Element
 			if layout.compact {
-				mainBtn = ui.Column(c.Key("open-" + spec.rowKey)).Grow(1).MinWidth(0).Gap(4)
+				mainBtn = ui.Column(c.Key("open-" + spec.rowKey)).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic)
 			} else {
 				mainBtn = ui.Row(c.Key("open-" + spec.rowKey)).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(layout.colGap)
 			}
@@ -222,7 +222,7 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 				renderReportIdentityCell(c, spec, headingText)
 				if !report.Unreadable {
 					if layout.compact {
-						ui.Box(c).FillWidth().Padding(0, 0, 0, 38).Children(func() { renderReportCompactMetrics(c, metrics) })
+						ui.Box(c).FillWidth().Padding(0, 0, 0, t.Space.Scale.S10).Children(func() { renderReportCompactMetrics(c, metrics) })
 					} else {
 						renderReportEngineCell(c, metrics, layout.engineW)
 						renderReportPassCell(c, metrics, layout.passW)
@@ -232,7 +232,7 @@ func renderReportTableRow(c *ui.Context, spec reportTableRowSpec, layout reportT
 				}
 			})
 
-			actionsRow := ui.Row(c).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(6)
+			actionsRow := ui.Row(c).Shrink(0).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 			if !layout.compact {
 				actionsRow.Width(layout.actionsW)
 			}
@@ -275,7 +275,7 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 	t, report := tokens(c), spec.report
 	distinctModels := pick(report.Unreadable, 0, reportDistinctModelCount(report))
 
-	ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+	ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		if report.Unreadable {
 			scale := t.Color.Danger
 			ui.Box(c).Size(30, 30).Radius(t.Radius.SM).Shrink(0).Background(scale.SubtleBg).Border(1, scale.Border).
@@ -285,8 +285,8 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 		} else {
 			modelIconBox(c, spec.modelHint, 30, t.Radius.SM)
 		}
-		vGrow(c, 3, func() {
-			hWrapCenter(c, 6, func() {
+		vGrow(c, t.Space.Rel.Atomic, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				if distinctModels > 1 && len(report.RunSummaries) > 0 {
 					primary := reportListRunTitle(report.RunSummaries[0])
 					titleEl := ui.Text(c, primary).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()

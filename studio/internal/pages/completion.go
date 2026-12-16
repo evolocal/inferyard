@@ -15,21 +15,21 @@ func (s *viewState) completionView(c *ui.Context) {
 	t := tokens(c)
 	runs, path := s.completionRuns(), s.completedReportPath()
 	ui.Column(c.Key("completion-body")).FillWidth().MinWidth(0).MinHeight(120).
-		Gap(t.Density.CardGap).Transition(sizeHeightTransition(c)).Children(func() {
+		Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c)).Children(func() {
 		if len(runs) == 0 {
 			ui.Text(c, tr(c, "dashboard.completion.empty")).TextColor(t.Color.FgSecondary)
 			return
 		}
 		for _, r := range runs {
-			host := applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken)
+			host := applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX), materialSunken)
 			host.Children(func() {
-				hWrap(c, t.Density.Row, func() {
+				hWrap(c, t.Space.Rel.Tight, func() {
 					ui.Box(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Children(func() {
 						truncTextMiddle(c, completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false)
 					})
 					smBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
-				ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Density.Stack).Children(func() {
+				ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Space.Rel.Group).Children(func() {
 					for _, cell := range []struct {
 						label, value string
 						tnum         bool
@@ -38,7 +38,7 @@ func (s *viewState) completionView(c *ui.Context) {
 						{tr(c, "common.duration"), runDuration(r), true},
 						{tr(c, "common.status"), stateLabel(r.Status), false},
 					} {
-						ui.Column(c).Gap(t.Density.Hairline).Children(func() {
+						ui.Column(c).Gap(t.Space.Rel.Atomic).Children(func() {
 							secondaryCaption(c, cell.label)
 							val := ui.Text(c, cell.value).Bold()
 							if cell.tnum {
@@ -56,7 +56,7 @@ func (s *viewState) completionView(c *ui.Context) {
 
 func (s *viewState) completionActions(c *ui.Context, path string) {
 	cardDivider(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Density.Row), func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Tight), func() {
 		outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.completion.run_again")).OnClick(s.newBenchmark)
 		if path != "" {
 			primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.openReport(path) })
@@ -226,7 +226,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 	assets, rec, t := s.availableTaskAssets(), s.starterRecommendation(), tokens(c)
 	hasStarter := s.hasStarterContent(rec)
 	card(c, tr(c, "onboarding.assets.title"), func() {
-		hWrap(c, t.Density.Row, func() {
+		hWrap(c, t.Space.Rel.Tight, func() {
 			for _, asset := range []struct {
 				kind, label string
 				available   bool
@@ -258,7 +258,7 @@ func (s *viewState) taskAssetsView(c *ui.Context) {
 		}
 		collapseReveal(c, "onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton(c) })
 		cardDivider(c)
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 			outlineIconButton(c, remixicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")

@@ -18,7 +18,7 @@ const (
 
 func (s *viewState) renderInstalledModelsHeader(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
 	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 		ui.Box(c.Key("installed-models-heading")).Shrink(0).MinWidth(0).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			heading(c, tr(c, "models.section.installed_models"), 2)
@@ -44,12 +44,12 @@ func (s *viewState) renderInstalledModelsHeader(c *ui.Context, isRemote bool, no
 
 func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
-	ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Density.CardGap).Transition(siblingPositionTransition(c)).Children(func() {
+	ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Space.Rel.Group).Transition(siblingPositionTransition(c)).Children(func() {
 		if len(reg.Models) == 0 {
 			emptyGuideCard(c, emptyGuideOptions{
 				Icon: remixicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken,
 				Action: func() {
-					hWrapCenter(c, t.Density.Row, func() {
+					hWrapCenter(c, t.Space.Rel.Tight, func() {
 						button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.modelsTab = modelsTabRecommended })
 						outlineButton(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
 					})
@@ -121,7 +121,7 @@ func (s *viewState) renderModelsRecommendedEmpty(c *ui.Context, isRemote bool, n
 	emptyGuideCard(c, emptyGuideOptions{
 		Icon: remixicon.Star, Title: title, Description: desc, Surface: emptySunken,
 		Action: func() {
-			hWrapCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				button(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
 				if !isRemote && !s.deviceCollectionBlocked() {
 					outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
@@ -133,9 +133,9 @@ func (s *viewState) renderModelsRecommendedEmpty(c *ui.Context, isRemote bool, n
 
 func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
 	t := tokens(c)
-	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Density.Row, func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-			hCenter(c, t.Density.Row, func() {
+	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Space.Rel.Tight, func() {
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Tight).Children(func() {
+			hCenter(c, t.Space.Rel.Tight, func() {
 				heading(c, tr(c, "models.recommended.more_heading"), 2)
 				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
 			}).MinWidth(0)
@@ -187,7 +187,7 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 
 func (s *viewState) renderModelsInstalledTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens(c)
-	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Density.CardGap).Children(func() {
+	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
 		s.renderInstalledModelsHeader(c, isRemote, node, reg)
 		s.modelLibrary.syncInstalledQuery()
 		modelErr := reg.ModelError
@@ -219,7 +219,7 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 	if s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable {
 		s.modelsTab = modelsTabRecommended
 	}
-	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Density.Section).Transition(siblingPositionTransition(c)).Children(func() {
+	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Space.Rel.Section).Transition(siblingPositionTransition(c)).Children(func() {
 		ui.Row(c.Key("models-tabs-header")).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
 			s.pageUnderlineTabs(c, &s.modelsTab,
 				tr(c, "models.tab.recommended"),
@@ -227,7 +227,7 @@ func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.Nod
 				tr(c, "models.tab.downloadable"),
 			)
 		})
-		tabPanel(c, "models", s.modelsTab, t.Density.Section, func() {
+		tabPanel(c, "models", s.modelsTab, t.Space.Rel.Section, func() {
 			switch s.modelsTab {
 			case modelsTabInstalled:
 				s.renderModelsInstalledTab(c, isRemote, node, reg, pending)

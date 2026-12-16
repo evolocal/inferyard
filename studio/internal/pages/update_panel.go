@@ -74,15 +74,15 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 		st.State == core.UpdateVerifying || st.State == core.UpdateApplying
 	hasUpdateDetail := st.Release != nil || st.State == core.UpdateReadyToApply || st.State == core.UpdateError
 
-	outerRow := ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
+	outerRow := ui.Row(c.Key("update-setting-row")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).
 		Transition(sizeHeightTransition(c))
 	outerW := containerWidth(c, outerRow, 0)
-	subFallback := pick(outerW >= 480, max(float32(180), outerW-260-t.Density.Section), outerW)
+	subFallback := pick(outerW >= 480, max(float32(180), outerW-260-t.Space.Rel.Section), outerW)
 	outerRow.Children(func() {
 		lineH := captionLineHeight(c)
-		ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(t.Density.Hairline).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(t.Space.Rel.Atomic).Children(func() {
 			balancedText(c, tr(c, "update.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			subRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
+			subRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
 			sep := pick(compactForWidth(c, containerWidth(c, subRow, subFallback), 420), "", "· ")
 			subRow.Children(func() {
 				verEl := captionNum(c, versionText).MinWidth(0).SingleLine()
@@ -103,7 +103,7 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 				}
 			})
 		})
-		ui.Row(c.Key("update-setting-actions")).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-setting-actions")).MaxWidthPercent(100).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Children(func() {
 				if hasUpdateDetail {
 					ui.Box(c.Key("update-setting-view-btn")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
@@ -143,10 +143,10 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 		subtitle = trf(c, "update.changelog.subtitle_dated", "date", published)
 	}
 	applyMaterial(c, ui.Row(c.Key("update-changelog-card")).FillWidth().Wrap().
-		AlignItems(ui.Center).Gap(t.Density.Row).Padding(t.Density.Stack), materialSunken).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialSunken).Children(func() {
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
-			vGrow(c, t.Density.Hairline, func() {
+			vGrow(c, t.Space.Rel.Atomic, func() {
 				balancedText(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 				prettyText(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
@@ -196,35 +196,35 @@ func (s *viewState) renderUpdateDialogFooter(c *ui.Context, st core.UpdateState,
 	ui.Box(c).Grow(1).MinHeight(t.Control.MD)
 	switch st.State {
 	case core.UpdateIdle, core.UpdateUpToDate:
-		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			updateExternalButton(c, tr(c, "update.prompt.view_changelog")).OnClick(func() { s.openUpdateURL(c, core.DefaultReleasesURL) })
 			primaryButton(c, tr(c, "update.action.check")).Disabled(s.updateRPCBusy).OnClick(s.triggerUpdateCheck)
 		})
 	case core.UpdateAvailable:
 		if updateCanSelfUpdateRelease(st) {
-			ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+			ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 				Transition(siblingPositionTransition(c)).Children(func() {
 				primaryButton(c, tr(c, "update.action.update_now")).OnClick(s.triggerUpdateStart)
 			})
 		}
 	case core.UpdateDownloading:
-		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			button(c, tr(c, "common.action.cancel_download")).OnClick(s.triggerUpdateCancel)
 		})
 	case core.UpdateVerifying:
-		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			button(c, tr(c, "common.cancel")).OnClick(s.triggerUpdateCancel)
 		})
 	case core.UpdateReadyToApply:
-		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			s.renderUpdateReadyApplyButton(c, workloads.Any())
 		})
 	case core.UpdateError:
-		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row).
+		ui.Row(c.Key("update-footer-actions")).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 			Transition(siblingPositionTransition(c)).Children(func() {
 			if st.FallbackPath != "" {
 				outlineButton(c, tr(c, "update.action.open_package")).OnClick(func() { s.openUpdatePath(st.FallbackPath) })
@@ -236,7 +236,7 @@ func (s *viewState) renderUpdateDialogFooter(c *ui.Context, st core.UpdateState,
 
 func renderUpdateDialogHeader(c *ui.Context, st core.UpdateState, title string) {
 	t := tokens(c)
-	hRow(c, t.Density.Row, func() {
+	hRow(c, t.Space.Rel.Tight, func() {
 		ui.Box(c).Size(18, 18).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if pat, val, dotCol, ok := updateDotSpec(c, st); ok {
 				dotMatrix(c, dotMatrixOptions{
@@ -307,7 +307,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 				})
 				compactNoticeReveal(c, "update-workloads-wrap", updateStateShowsWorkloads(st, workloads), 0, stateWarning, formatUpdateWorkloadWarningFor(loc, workloads))
 				ui.Column(c.Key("update-dialog-state-body")).FillWidth().MinWidth(0).
-					MinHeight(max(float32(80), captionLineHeight(c)*4)).Gap(t.Density.Stack).
+					MinHeight(max(float32(80), captionLineHeight(c)*4)).Gap(t.Space.Rel.Group).
 					Transition(sizeHeightTransition(c)).Children(func() {
 					renderUpdateDialogStateBody(c, st)
 				})

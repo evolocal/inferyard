@@ -72,7 +72,7 @@ func renderDefaultStepBadge(c *ui.Context, label string, kind StateKind) {
 	t := TokensOf(c)
 	scale := StateScale(c, kind)
 	el := ui.Box(c).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Label(label)
+		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Full).Label(label)
 	if c.Preferences().HighContrast {
 		el.Background(t.Color.Surface).Border(1, scale.Border)
 	} else {
@@ -89,18 +89,18 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 	if spec.Key != "" {
 		outer = ui.Column(c.Key(spec.Key))
 	}
-	outer.FillWidth().MinWidth(0).Gap(t.Density.Section).Children(func() {
+	outer.FillWidth().MinWidth(0).Gap(t.Space.Rel.Section).Children(func() {
 		CollapseReveal(c, "pipeline-mode-wrap-"+spec.Key, spec.ModeSwitch != nil, 0, func() {
 			if spec.ModeSwitch != nil {
 				spec.ModeSwitch()
 			}
 		})
-		ApplyMaterial(c, ui.Column(c.Key("pipeline-card-"+spec.Key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(SizeHeightTransition(c)), MaterialCard).Children(func() {
+		ApplyMaterial(c, ui.Column(c.Key("pipeline-card-"+spec.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(SizeHeightTransition(c)), MaterialCard).Children(func() {
 			if spec.Header != nil {
 				spec.Header()
 			}
 			CollapseReveal(c, "pipeline-stepcount-"+spec.Key, spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0, 0, func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 					rowEl := ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
 					TooltipIfTruncated(c, rowEl, spec.RowLabel, spec.RowLabel, t.Type.Caption, false)
 					if spec.StepBadge != nil {
@@ -114,8 +114,8 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 				PipelineRail(c, spec)
 			})
 			CollapseReveal(c, "pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
-				InsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Section).
-					Padding(t.Density.Row, t.Density.Stack)).Children(spec.SubHeader)
+				InsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).
+					Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(spec.SubHeader)
 			})
 			if spec.Body != nil {
 				embedBar := !spec.Progress.Active || len(spec.Steps) == 0
@@ -123,7 +123,7 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 				if MotionAnimated(c) {
 					bodyTr.Position = true
 				}
-				ui.Column(c.Key("pipeline-body-" + spec.Key)).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Transition(bodyTr).Children(func() {
+				ui.Column(c.Key("pipeline-body-" + spec.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Transition(bodyTr).Children(func() {
 					spec.Body(embedBar)
 				})
 			}
@@ -159,7 +159,7 @@ func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
 	if hostKey == "" {
 		hostKey = spec.RowLabel
 	}
-	host := ui.Column(c.Key("pipeline-rail-" + hostKey)).FillWidth().MinWidth(0).Gap(t.Density.Tight).Label(spec.RowLabel)
+	host := ui.Column(c.Key("pipeline-rail-" + hostKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Label(spec.RowLabel)
 	anim := syncPipelineAnimState(c, host, n, targetWeights, spec.Progress.Value, reduced)
 	r := &pipelineRailRender{
 		c: c, spec: spec, t: t,
@@ -222,8 +222,8 @@ func (r *pipelineRailRender) renderStepsRow(host ui.Element) {
 		}
 		totalW += w
 	}
-	availRowW := max(float32(0), hostW-4*float32(max(0, n-1)))
-	TooltipGroup(r.c, ui.Row(r.c).FillWidth().AlignItems(ui.Center).Gap(4), func() {
+	availRowW := max(float32(0), hostW-r.t.Space.Rel.Atomic*float32(max(0, n-1)))
+	TooltipGroup(r.c, ui.Row(r.c).FillWidth().AlignItems(ui.Center).Gap(r.t.Space.Rel.Atomic), func() {
 		for i, st := range r.spec.Steps {
 			r.renderStepItem(i, st, compactSteps, pctMinW, availRowW, totalW)
 		}
@@ -243,7 +243,7 @@ func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactS
 	if st.Summary != "" && st.Summary != st.Label {
 		tipText = st.Label + " · " + st.Summary
 	}
-	stepRow := ui.Row(r.c.Key(fmt.Sprintf("pipe-step-%d", i))).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(4).Label(tipText)
+	stepRow := ui.Row(r.c.Key(fmt.Sprintf("pipe-step-%d", i))).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(r.t.Space.Rel.Atomic).Label(tipText)
 	var labelEl ui.Element
 	stepRow.Children(func() {
 		r.renderStepIcon(i)

@@ -78,14 +78,14 @@ func workspaceModeTextThreshold(c *ui.Context) float32 {
 			maxLabelW = w
 		}
 	}
-	return float32(math.Ceil(float64(maxLabelW))) + 13 + 3 + t.Density.Tight*2 + 2
+	return float32(math.Ceil(float64(maxLabelW))) + 13 + t.Space.Rel.Atomic + t.Space.Inset.ControlY*2 + 2
 }
 
 func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mode workspaceModeOption, style workspaceModeItemStyle) bool {
 	t := tokens(c)
 	selected := !style.inSettings && *chosenWS == mode.id
 	item := ui.RadioBase(c, chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).MinHeight(style.minH).
-		AlignItems(ui.Center).Justify(ui.Center).Padding(2, t.Density.Tight).Radius(style.itemR).Label(mode.aria)
+		AlignItems(ui.Center).Justify(ui.Center).Padding(0, t.Space.Inset.ControlY).Radius(style.itemR).Label(mode.aria)
 	fg := styleWorkspaceModeItem(c, item, selected)
 	itemW := item.LayoutBounds().W
 	if itemW <= 0 {
@@ -93,12 +93,12 @@ func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mod
 		if winW, _ := c.Size(); winW > 0 && winW < sw {
 			sw = winW
 		}
-		itemW = max(float32(0), (sw-t.Density.Row*2-11)/2)
+		itemW = max(float32(0), (sw-t.Space.Rel.Tight*2-11)/2)
 	}
 	iconOnly := itemW > 0 && itemW < workspaceModeTextThreshold(c)
 	var txt ui.Element
 	item.Children(func() {
-		hCenter(c, 3, func() {
+		hCenter(c, t.Space.Rel.Atomic, func() {
 			components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
 			if !iconOnly {
 				ui.Box(c).Basis(boldStableWidth(c, mode.label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {

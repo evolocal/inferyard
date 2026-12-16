@@ -38,10 +38,10 @@ func DialogDepth(c *ui.Context) int {
 	return 0
 }
 
-func dialogFrameMetrics(options DialogFrameOptions, h float32) (inset, drag float32) {
+func dialogFrameMetrics(options DialogFrameOptions, defaultInset, h float32) (inset, drag float32) {
 	inset = options.Inset
 	if inset <= 0 {
-		inset = 20
+		inset = defaultInset
 	}
 	drag = options.WindowDragHeight
 	if options.DisableWindowDrag {
@@ -86,7 +86,7 @@ func buildDialogPanel(c *ui.Context, options DialogFrameOptions, inset float32, 
 	panel := ApplyShadow(
 		ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
 			Width(defaultW).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
-			Padding(t.Density.Section).Gap(t.Density.Stack).Radius(t.Radius.Modal).
+			Padding(t.Space.Inset.Surface).Gap(t.Space.Rel.Group).Radius(t.Radius.Modal).
 			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 			TextColor(t.Color.FgPrimary),
 		t.Elevation.LG,
@@ -99,7 +99,7 @@ func buildDialogPanel(c *ui.Context, options DialogFrameOptions, inset float32, 
 			panelW = min(panelW, max(0, w-2*inset))
 		}
 	}
-	innerW := max(float32(200), panelW-t.Density.Section*2-2)
+	innerW := max(float32(200), panelW-t.Space.Inset.Surface*2-2)
 	panel.Children(func() {
 		if build != nil {
 			if depth != nil {
@@ -130,7 +130,7 @@ func DialogFrame(c *ui.Context, open *bool, options DialogFrameOptions, build fu
 	}
 	t := TokensOf(c)
 	_, h := c.Size()
-	inset, drag := dialogFrameMetrics(options, h)
+	inset, drag := dialogFrameMetrics(options, t.Space.Scale.S5, h)
 
 	depth := dialogDepthSlot(c)
 	nested := depth != nil && *depth > 0
@@ -165,7 +165,7 @@ func buildDrawerPanel(c *ui.Context, options DrawerFrameOptions, panelWidth floa
 	panel := ApplyShadow(
 		ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
 			Width(panelWidth).MaxWidthPercent(92).FillHeight().Shrink(0).
-			Padding(t.Card.Padding).Gap(t.Density.CardGap).
+			Padding(t.Space.Inset.Surface).Gap(t.Space.Rel.Group).
 			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
 			TextColor(t.Color.FgPrimary),
 		t.Elevation.LG,
@@ -179,9 +179,9 @@ func buildDrawerPanel(c *ui.Context, options DrawerFrameOptions, panelWidth floa
 			effPanelW = min(effPanelW, w*0.92)
 		}
 	}
-	drawerInnerW := max(float32(240), effPanelW-t.Card.Padding*2-2)
+	drawerInnerW := max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
 	panel.Children(func() {
-		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Density.CardGap)
+		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Space.Rel.Group)
 		ContentEntrance(c, body, MotionSheet, 8, 0)
 		body.Children(func() {
 			if build != nil {
@@ -237,12 +237,12 @@ func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build fu
 
 func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
 	t := TokensOf(c)
-	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Card.Padding).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.CardGap).Children(body)
+	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Space.Inset.Surface).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
 	})
 	if footer != nil {
 		Divider(c)
-		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row), footer)
+		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
 	}
 }
 
@@ -251,13 +251,13 @@ func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer f
 func DialogScrollScaffold(c *ui.Context, scrollKey string, header func(), body func(), footer func()) {
 	t := TokensOf(c)
 	if header != nil {
-		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Density.Row).Children(header)
+		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Space.Rel.Tight).Children(header)
 	}
-	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Density.Section).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Density.Stack).Children(body)
+	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Space.Inset.Surface).Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
 	})
 	if footer != nil {
 		Divider(c)
-		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row), footer)
+		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
 	}
 }
