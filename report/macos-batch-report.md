@@ -5,7 +5,7 @@
 - **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 > [!IMPORTANT]
-> **榜单与推荐只采用开启思考的 35 组实测。** 其中 29 组有对应目录条目，另外 6 组为非目录变体（5 组本地 Strata 变体 + 1 组需外置 `--ple` 词表的 `Fable-5-Coding-Distilled`）。
+> **榜单与推荐只采用开启思考的 35 组实测。** 其中 30 组有对应目录条目，另外 5 组为非目录变体（5 组本地 Strata 变体）。
 >
 > - **准确率**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-Balanced + MTP`（解码速度 `72.60 tok/s`），以及 AtomicChat 的 Qwen4-35B-A3B 去拒答版 GGUF AD-Q4_K_M（解码速度 `54.90 tok/s`）和 MLX-AD-6bit（输出吞吐 `48.95 tok/s`）均得 **120/120**。
 > - **内存与速度**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-UD-IQ4_XS` 得 **119/120**，解码速度为 `71.10 tok/s`；`llama.cpp` 下的 `Qwen4-35B-A3B-GSQ-RCO-IQ3_S`（`ISTA-DASLab`）同样得 **119/120**，解码速度为 `62.07 tok/s`，进程内存仅 `29.34 GiB`（`GSQ-RCO-IQ3_XXS-Strata` 为 `119/120`、`63.50 tok/s`、`30.61 GiB`）。原版 MLX 中 `mlx-community` 的 `oQ4e-mtp` 得 **118/120**（`43.54 tok/s`）、`oQ6e-mtp` 得 **117/120**（`48.00 tok/s`）。GPT-OSS-20B 的 MXFP4-Q8 版本得 **111/120**，输出吞吐为 `80.34 tok/s`，进程内存为 `13.52 GiB`。

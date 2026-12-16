@@ -41,24 +41,32 @@ func (m *DownloadManager) runModelDownload(
 	if compErr != nil {
 		return 0, mapModelDownloadError(compErr)
 	}
+	expectedSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256")))
+	acquireExpectedSHA := ""
+	if len(expectedSHA) == 64 {
+		if _, decErr := hex.DecodeString(expectedSHA); decErr == nil {
+			acquireExpectedSHA = expectedSHA
+		}
+	}
 	details, err := provisioning.AcquireModel(ctx, provisioning.ModelAcquireOptions{
-		Source:        pinnedURL,
-		OutDir:        dest,
-		Kind:          source.Kind,
-		TokenEnv:      tokenEnv,
-		Timeout:       timeout,
-		ProxyOrigin:   proxyOrigin,
-		HFEndpoint:    hfEndpoint,
-		Resume:        resume,
-		RequirePinned: true,
-		Companions:    companions,
-		OnProgress:    progressCB,
-		Client:        m.httpClient,
+		Source:         pinnedURL,
+		OutDir:         dest,
+		Kind:           source.Kind,
+		TokenEnv:       tokenEnv,
+		Timeout:        timeout,
+		ProxyOrigin:    proxyOrigin,
+		HFEndpoint:     hfEndpoint,
+		Resume:         resume,
+		RequirePinned:  true,
+		ExpectedSHA256: acquireExpectedSHA,
+		Companions:     companions,
+		OnProgress:     progressCB,
+		Client:         m.httpClient,
 	})
 	if err != nil {
 		return 0, mapModelDownloadError(err)
 	}
-	if expectedSHA := strings.ToLower(strings.TrimSpace(stringField(params, "expected_sha256"))); expectedSHA != "" {
+	if expectedSHA != "" {
 		actualSHA := strings.ToLower(strings.TrimSpace(stringField(details, "sha256")))
 		primarySHA := strings.ToLower(strings.TrimSpace(stringField(details, "primary_sha256")))
 		if actualSHA != expectedSHA && primarySHA != expectedSHA {

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"inferyard/internal/catalog"
+	"inferyard/internal/config"
 	"inferyard/internal/evidence"
 )
 
@@ -33,16 +34,50 @@ var validCompanionRoles = map[string]bool{"ple": true}
 // ResolveCatalogArtifactURL resolves a catalog artifact ID (with optional mirror="huggingface"|"modelscope")
 // into its pinned download URL, returning a ContractError for PolyStrata-only catalog artifacts.
 func ResolveCatalogArtifactURL(raw, mirror string) (string, error) {
-	urlStr, _, err := resolveCatalogArtifactForAcquire(raw, mirror)
+	urlStr, _, err := resolveCatalogArtifactForAcquire(raw, mirror, "")
 	return urlStr, err
 }
 
-func resolveCatalogArtifactForAcquire(raw, mirror string) (string, *catalog.RawArtifact, error) {
+// FindCatalogArtifactByURLOrID matches a catalog artifact by ID, exact canonical URL, or
+// normalized pinned source (including hf-mirror.com, custom HF_ENDPOINT, /resolve/, and legacy ModelScope URLs).
+func FindCatalogArtifactByURLOrID(doc *catalog.RawCatalog, raw, hfEndpoint string) (*catalog.RawArtifact, bool) {
+	if doc == nil {
+		return nil, false
+	}
+	if found, ok := catalog.FindArtifactByIDOrURL(doc, raw); ok && found != nil {
+		return found, true
+	}
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "https://") {
+		return nil, false
+	}
+	rewritten := RewriteModelScopeLegacyURL(trimmed)
+	if src, err := parseSourceWithEndpoint(rewritten, hfEndpoint); err == nil {
+		return catalog.FindArtifactBySource(doc, src.Platform, src.Repository, src.Revision, src.Path)
+	}
+	if res, err := parseResolvableSourceWithEndpoint(strings.TrimRight(rewritten, "/"), "auto", hfEndpoint); err == nil &&
+		res.Kind != "directory" && revisionRE.MatchString(res.Ref) {
+		return catalog.FindArtifactBySource(doc, res.Platform, res.Repository, res.Ref, res.Path)
+	}
+	return nil, false
+}
+
+// ResolveCatalogCompanions resolves catalog companion specs for a pinned model URL or catalog ID,
+// preferring ModelScope companion URLs when rawURL targets ModelScope.
+func ResolveCatalogCompanions(doc *catalog.RawCatalog, rawURL, hfEndpoint string) []ModelCompanionSpec {
+	art, ok := FindCatalogArtifactByURLOrID(doc, rawURL, hfEndpoint)
+	if !ok || art == nil || len(art.CompanionFiles) == 0 {
+		return nil
+	}
+	return CompanionSpecsForCatalogArtifact(*art, sourceURLIsModelScope(rawURL))
+}
+
+func resolveCatalogArtifactForAcquire(raw, mirror, hfEndpoint string) (string, *catalog.RawArtifact, error) {
 	doc, _, _, err := catalog.LoadBestCatalog()
 	if err != nil || doc == nil {
 		return raw, nil, nil
 	}
-	found, ok := catalog.FindArtifactByIDOrURL(doc, raw)
+	found, ok := FindCatalogArtifactByURLOrID(doc, raw, hfEndpoint)
 	if !ok || found == nil {
 		return raw, nil, nil
 	}
@@ -105,11 +140,21 @@ func CompanionSpecsForCatalogArtifact(art catalog.RawArtifact, preferModelScope 
 	return specs
 }
 
-func isSafeCompanionFilename(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
-		return false
+func companionItemAuth(primaryPlatform string, comp resolvedModelCompanion, primaryAuth *URLOrigin) (bool, *URLOrigin) {
+	if comp.source.Platform == primaryPlatform {
+		return false, primaryAuth
 	}
-	return !strings.ContainsAny(name, `/\:`+"\x00")
+	return true, nil
+}
+
+func itemTokenAndAuth(it stagedBundleItem, token string, defaultAuth *URLOrigin) (string, *URLOrigin) {
+	if it.omitToken {
+		return "", nil
+	}
+	if it.authOrigin != nil {
+		return token, it.authOrigin
+	}
+	return token, defaultAuth
 }
 
 func resolveModelCompanions(primaryName string, specs []ModelCompanionSpec, hfEndpoint string) ([]resolvedModelCompanion, error) {
@@ -136,7 +181,7 @@ func resolveModelCompanions(primaryName string, specs []ModelCompanionSpec, hfEn
 		if fname == "" {
 			fname = sourceFilename(src.Path)
 		}
-		if !isSafeCompanionFilename(fname) || !strings.HasSuffix(strings.ToLower(fname), ".gguf") {
+		if !config.IsSafeCompanionFilename(fname) || !strings.HasSuffix(strings.ToLower(fname), ".gguf") {
 			return nil, NewPrepError("invalid_model_source", 2, nil)
 		}
 		lower := strings.ToLower(fname)
@@ -222,22 +267,25 @@ func acquireBundledGGUFWithCompanions(
 	allowedParts[mainPart] = true
 	mainAuth := authOriginForHost(source.Host(), token, opts.HFEndpoint)
 	items = append(items, stagedBundleItem{
-		relPath:    mainName,
-		url:        buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, source.Path, opts.HFEndpoint),
-		partName:   mainPart,
-		authOrigin: mainAuth,
+		relPath:        mainName,
+		url:            buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, source.Path, opts.HFEndpoint),
+		partName:       mainPart,
+		expectedSHA256: opts.ExpectedSHA256,
+		authOrigin:     mainAuth,
 	})
 	for i, comp := range companions {
 		finalNames[comp.filename] = true
 		compPart := partNameForRelPath(comp.filename, i+1, usedParts)
 		allowedParts[compPart] = true
+		omitTok, compAuth := companionItemAuth(source.Platform, comp, mainAuth)
 		items = append(items, stagedBundleItem{
 			relPath:        comp.filename,
 			url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
 			partName:       compPart,
 			expectedSize:   comp.expectedSize,
 			expectedSHA256: comp.expectedSHA256,
-			authOrigin:     authOriginForHost(comp.source.Host(), token, opts.HFEndpoint),
+			authOrigin:     compAuth,
+			omitToken:      omitTok,
 		})
 	}
 	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
@@ -249,7 +297,8 @@ func acquireBundledGGUFWithCompanions(
 			return nil, context.Canceled
 		}
 		if items[i].expectedSize == nil {
-			items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, token, items[i].authOrigin)
+			itemTok, itemAuth := itemTokenAndAuth(items[i], token, mainAuth)
+			items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, itemTok, itemAuth)
 		}
 	}
 	if isContextCanceled(ctx, nil) {

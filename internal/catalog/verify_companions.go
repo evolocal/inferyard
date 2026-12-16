@@ -4,14 +4,9 @@ import (
 	"fmt"
 	"path"
 	"strings"
-)
 
-func isSafeCompanionFilename(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
-		return false
-	}
-	return !strings.ContainsAny(name, `/\:`+"\x00")
-}
+	"inferyard/internal/config"
+)
 
 func primaryArtifactFilename(art map[string]any) string {
 	sources := asMap(art["sources"])
@@ -74,7 +69,7 @@ func validateRawCompanionFiles(aid string, art map[string]any) []string {
 			errs = append(errs, fmt.Sprintf("%s.sources: at least one of hf or modelscope is required", prefix))
 		}
 		fname := companionDerivedFilename(comp)
-		if !isSafeCompanionFilename(fname) {
+		if !config.IsSafeCompanionFilename(fname) {
 			errs = append(errs, fmt.Sprintf("%s.filename: invalid companion filename %q", prefix, fname))
 			continue
 		}

@@ -114,7 +114,7 @@ func planSplitGGUFParentCleanup(plan *splitGGUFDeletePlan, parent string, scope 
 func collectDeclaredCompanionSiblings(plan *splitGGUFDeletePlan, parent string, comps []iyconfig.ModelCompanionRecord, scope splitGGUFDeleteScope) {
 	for _, comp := range comps {
 		rel := strings.TrimSpace(comp.Path)
-		if rel == "" || rel == "." || rel == ".." || strings.ContainsAny(rel, `/\:`+"\x00") {
+		if !iyconfig.IsSafeCompanionFilename(rel) {
 			continue
 		}
 		sib := filepath.Join(parent, rel)

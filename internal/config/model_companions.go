@@ -37,8 +37,10 @@ type sourceJSONCompanionsDoc struct {
 	Companions []ModelCompanionRecord `json:"companions"`
 }
 
-func isSafeCompanionRelName(name string) bool {
-	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+// IsSafeCompanionFilename reports whether name is a single safe, non-hidden basename
+// suitable for a sibling companion asset inside a model directory.
+func IsSafeCompanionFilename(name string) bool {
+	if name == "" || name != strings.TrimSpace(name) || name == "." || name == ".." || strings.HasPrefix(name, ".") {
 		return false
 	}
 	return !strings.ContainsAny(name, `/\:`+"\x00")
@@ -120,7 +122,7 @@ func ResolveModelCompanions(modelPath string) ResolvedModelCompanions {
 	for _, comp := range doc.Companions {
 		role := strings.ToLower(strings.TrimSpace(comp.Role))
 		rel := strings.TrimSpace(comp.Path)
-		if !isSafeCompanionRelName(rel) {
+		if !IsSafeCompanionFilename(rel) {
 			if role != "" && !seenMissingRole[role] {
 				seenMissingRole[role] = true
 				out.MissingRoles = append(out.MissingRoles, role)
