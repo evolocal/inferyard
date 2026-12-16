@@ -3,10 +3,12 @@ package provisioning
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -127,5 +129,99 @@ print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg)})
 	}
 	if !foundDL {
 		t.Fatalf("expected downloading_model progress event, got %+v", acqEvents)
+	}
+}
+
+func TestPolystrataSetupAndAcquirePropagateMirrorEnvToSubprocess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake venv wrapper")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required for fake setup.py")
+	}
+	t.Setenv("HF_ENDPOINT", "https://inherited-parent.example")
+	t.Setenv("HF_HUB_DISABLE_XET", "")
+
+	tmp := t.TempDir()
+	diskOK := func(string) (int64, error) { return 500 * 1024 * 1024 * 1024, nil }
+	linGPU := func(context.Context, string) map[string]any {
+		return map[string]any{"devices": []map[string]any{{"vendor": "nvidia", "driver_version": "580.65"}}}
+	}
+	lin := [2]string{"Linux", "x64"}
+	envLog := filepath.Join(tmp, "child-env.jsonl")
+	fakeSetup := `import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open(` + fmt.Sprintf("%q", envLog) + `, "a", encoding="utf-8") as f:
+    f.write(json.dumps({
+        "hf_endpoint": os.environ.get("HF_ENDPOINT", ""),
+        "disable_xet": os.environ.get("HF_HUB_DISABLE_XET", ""),
+        "strata_source": os.environ.get("STRATA_SOURCE", ""),
+    }) + "\n")
+data_dir = Path(args[args.index("--data-dir") + 1])
+root = Path(__file__).resolve().parent.parent
+eng = root / "engine" / "build-metal"
+eng.mkdir(parents=True, exist_ok=True)
+exe = eng / "strata"
+exe.write_text("#!/bin/sh\nexit 0\n")
+exe.chmod(0o755)
+pack = data_dir / "packs" / "q2_0"
+pack.mkdir(parents=True, exist_ok=True)
+cfg = root / "terminal" / "strata-q2_0.json"
+cfg.write_text(json.dumps({"exe": str(exe), "cwd": str(root / "engine"), "args": ["--pack", str(pack), "--max-context", "8192"], "model_name": "qwen-q2_0"}))
+if "--output" in args:
+    print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg)}), flush=True)
+`
+	srcTar := makePolystrataSourceTar(t, filepath.Join(tmp, "src.tar.gz"), fakeSetup)
+	outDir := filepath.Join(tmp, "engines", "ps-mirror")
+	_ = os.MkdirAll(filepath.Dir(outDir), 0o755)
+	dataDir := filepath.Join(tmp, "data")
+	callerEnv := psEnvMap(nil)
+	delete(callerEnv, "STRATA_SOURCE")
+	callerEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
+	callerEnv["HF_HUB_DISABLE_XET"] = "1"
+
+	prepRes, err := PreparePolystrata(context.Background(), PolystrataPrepareOptions{
+		OutDir: outDir, DataDir: dataDir, Source: srcTar,
+		Family: "qwen", ModelSize: "Q2_0", Backend: "cuda", ModelSource: "huggingface",
+		PlatformInfo: &lin, GPUProbe: linGPU, DiskFreeFn: diskOK, Env: callerEnv,
+		VenvCreatorFn: func(o string) (string, error) { return makeFakePolystrataVenv(t, o, "Linux"), nil },
+	})
+	if err != nil {
+		t.Fatalf("PreparePolystrata failed: %v", err)
+	}
+	if val, mutated := callerEnv["STRATA_SOURCE"]; mutated {
+		t.Fatalf("PreparePolystrata mutated caller Env map: unexpected STRATA_SOURCE=%q", val)
+	}
+
+	instFile := prepRes["installation_path"].(string)
+	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
+		InstallationPath: instFile, Family: "qwen", ModelSize: "Q2_0",
+		Backend: "cuda", ModelSource: "huggingface",
+		PlatformInfo: &lin, DiskFreeFn: diskOK, Env: callerEnv,
+	})
+	if err != nil {
+		t.Fatalf("AcquirePolystrataModel failed: %v", err)
+	}
+	if val, mutated := callerEnv["STRATA_SOURCE"]; mutated {
+		t.Fatalf("AcquirePolystrataModel mutated caller Env map: unexpected STRATA_SOURCE=%q", val)
+	}
+
+	raw, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatalf("read child env log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 child setup.py runs (prepare + acquire), got %d: %s", len(lines), string(raw))
+	}
+	for i, line := range lines {
+		var got map[string]string
+		if err := json.Unmarshal([]byte(line), &got); err != nil {
+			t.Fatalf("line %d invalid json %q: %v", i, line, err)
+		}
+		if got["hf_endpoint"] != "https://hf-mirror.com" || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
+			t.Fatalf("child run %d received unexpected env: %+v", i, got)
+		}
 	}
 }

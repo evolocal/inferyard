@@ -15,7 +15,7 @@ const (
 	HFEndpointSourceMirrorSetting = "mirror_setting"
 	HFEndpointSourceEnv           = "env"
 	HFEndpointSourceDefault       = "default"
-	defaultHFMirrorProbeTimeout   = 5 * time.Second
+	defaultHFMirrorProbeTimeout   = 8 * time.Second
 )
 
 // HFMirrorProbeResponse reports the live probe outcome together with Studio's

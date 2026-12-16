@@ -325,7 +325,7 @@ func AcquirePolystrataModel(ctx context.Context, opts PolystrataModelAcquireOpti
 	reportedCfg, err := psRunSetupProcess(ctx, psSetupRequest{
 		root: instRoot, venvPy: venvPy, dataDir: dataPath, logPath: logPath, mode: "jsonl", system: sys,
 		family: fam, model: mod, contextSize: opts.ContextSize, backend: opts.Backend,
-		modelSource: opts.ModelSource, gguf: ggufResolved, proxyOrigin: opts.ProxyOrigin, timeout: timeout, emitter: opts.Emitter,
+		modelSource: opts.ModelSource, gguf: ggufResolved, proxyOrigin: opts.ProxyOrigin, env: opts.Env, timeout: timeout, emitter: opts.Emitter,
 	})
 	if err != nil {
 		return nil, err

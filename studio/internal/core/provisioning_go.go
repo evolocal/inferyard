@@ -283,7 +283,9 @@ func (s *Service) hfEndpointOverride() string {
 
 func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 	useMirror := s.UseHFMirror()
-	if uvDir == "" && !useMirror {
+	effEndpoint, effSource := EffectiveHFEndpointInfo(useMirror)
+	hasMirrorEndpoint := useMirror || (effSource == HFEndpointSourceEnv && effEndpoint != provisioning.DefaultHFEndpoint)
+	if uvDir == "" && !hasMirrorEndpoint {
 		return nil
 	}
 	env := currentProcessEnvMap()
@@ -296,8 +298,12 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 		}
 	}
 	if useMirror {
-		if k, ok := findEnvKey(env, "HF_ENDPOINT"); !ok || strings.TrimSpace(env[k]) == "" {
-			env[k] = HFMirrorEndpoint
+		k, _ := findEnvKey(env, "HF_ENDPOINT")
+		env[k] = HFMirrorEndpoint
+	}
+	if hasMirrorEndpoint {
+		if k, ok := findEnvKey(env, "HF_HUB_DISABLE_XET"); !ok || strings.TrimSpace(env[k]) == "" {
+			env[k] = "1"
 		}
 	}
 	return env
