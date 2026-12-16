@@ -9,7 +9,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) openBenchmarksFlow() {
@@ -220,7 +219,7 @@ func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 
 func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
 	t := tokens(c)
-	task = s.effectiveLiveTask(s.enrichTaskForDisplay(task))
+	task = s.effectiveLiveTask(lookup.enrichTaskForDisplay(task))
 	title, sub := benchmarkTaskTitle(c, task), s.benchmarkTaskSubtitle(c, task)
 	engName := benchmarkTaskEngineName(task)
 	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
@@ -391,20 +390,11 @@ func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {
 }
 
 func taskStatusBadgeMinWidth(c *ui.Context) float32 {
-	loc := contextLocale(c)
-	raw := dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
-		stateLabelFor(loc, "starting"), stateLabelFor(loc, "running"), stateLabelFor(loc, "cancelling"),
-		stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"),
-		l10n.T(loc, "common.task.queued"), l10n.T(loc, "common.task.exit.complete"),
-		l10n.T(loc, "common.task.exit.blocked"), l10n.T(loc, "common.task.exit.incomplete"), l10n.T(loc, "common.task.exit.tool_error"),
-		l10n.T(loc, "common.task.prep.switching_service"), l10n.T(loc, "common.task.prep.starting_engine"), l10n.T(loc, "common.task.prep.binding"))
-	return min(raw, float32(168)*fontScaleFactor(c))
+	return cachedTaskStatusBadgeMinWidth(c)
 }
 
 func sweepStateBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Density.Tight,
-		sweepStateLabelFor(c, core.SweepStateRunning), sweepStateLabelFor(c, core.SweepStateCompleted),
-		sweepStateLabelFor(c, core.SweepStateInterrupted), sweepStateLabelFor(c, core.SweepStateCancelled), sweepStateLabelFor(c, "preparing"))
+	return cachedSweepStateBadgeMinWidth(c)
 }
 
 func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {

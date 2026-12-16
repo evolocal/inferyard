@@ -24,6 +24,7 @@ type sweepResultState struct {
 	loadError               *core.ApiError
 	table, table2           pageTableState
 	staleIDs                map[string]bool
+	staleCache              map[string]sweepStaleCacheEntry
 	expandedCmd             map[int]bool
 	expandedLog             map[int]bool
 	dismissedAutoExpand     map[sweepTableKind]bool
@@ -99,7 +100,7 @@ func (s *viewState) openSweep(id string) {
 		_, wasCached := s.findSweepRecord(id)
 		if rec, apiErr := s.service.LoadSweep(id); apiErr == nil {
 			r.loadError = nil
-			setMap(&r.staleIDs, id, rec.State != core.SweepStateRunning && s.service.SweepHardwareStale(rec))
+			setMap(&r.staleIDs, id, s.cachedSweepHardwareStale(r, rec))
 			s.upsertSweepRecord(rec)
 		} else {
 			r.loadError = apiErr
@@ -113,6 +114,7 @@ func (s *viewState) openSweep(id string) {
 
 func (s *viewState) removeSweepRecord(id string) {
 	s.sweeps = slices.DeleteFunc(s.sweeps, func(rec core.SweepRecord) bool { return rec.ID == id })
+	s.markSweepsChanged()
 }
 
 func (s *viewState) openSweepReport(sweepID, reportPath string) {
@@ -175,12 +177,14 @@ func (s *viewState) upsertSweepRecord(rec core.SweepRecord) {
 	for i := range s.sweeps {
 		if s.sweeps[i].ID == rec.ID {
 			s.sweeps[i] = rec
+			s.markSweepsChanged()
 			return
 		}
 	}
 	s.sweeps = append(s.sweeps, rec)
 	created := func(r core.SweepRecord) time.Time { t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt); return t }
 	sort.SliceStable(s.sweeps, func(i, j int) bool { return created(s.sweeps[i]).After(created(s.sweeps[j])) })
+	s.markSweepsChanged()
 }
 
 func (s *viewState) findSweepRecord(id string) (core.SweepRecord, bool) {

@@ -169,21 +169,40 @@ func (s *Service) modelBenchmarkEvidenceFromData(summaries []ReportSummary, hist
 		return map[string]ModelEvidenceSummary{}
 	}
 	runAliases, regAliases := buildRunModelKeyAliasesFromHistory(history), buildRegistryModelKeyAliases(reg)
-	exclPath := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	exclStore := readExclusivityStore(exclPath)
-	s.exclusivityMu.Unlock()
+	exclStore := s.loadExclusivityStore()
+	var canonReportsRoot string
+	if root := s.reportsRoot(s.userSettings()); root != nil {
+		if resolved, err := canonical(*root); err == nil {
+			canonReportsRoot = resolved
+		}
+	}
 
 	buckets := map[string]*modelEvidenceBucket{}
 	for _, summary := range summaries {
 		if summary.Unreadable || summary.ReportId == "" {
 			continue
 		}
-		report, err := s.ReportIndex(summary.ReportId)
-		if err != nil || report == nil {
-			continue
+		var meta cachedStudioReportMeta
+		loaded := false
+		if canonReportsRoot != "" && !strings.ContainsAny(summary.ReportId, `/\`) && !strings.ContainsRune(summary.ReportId, 0) && summary.ReportId != "." && summary.ReportId != ".." {
+			dir := filepath.Join(canonReportsRoot, summary.ReportId)
+			studioPath := filepath.Join(dir, "studio.json")
+			if isNonSymlinkDir(dir) {
+				if st, err := os.Lstat(studioPath); err == nil && st.Mode().IsRegular() {
+					if m, _, loadErr := s.loadStudioReportMeta(studioPath, st, true, true); loadErr == nil {
+						meta, loaded = m, true
+					}
+				}
+			}
 		}
-		for _, run := range report.Runs {
+		if !loaded {
+			m, err := s.reportMeta(summary.ReportId)
+			if err != nil {
+				continue
+			}
+			meta = m
+		}
+		for _, run := range meta.evidenceRuns {
 			if !completeMeasurement(run) {
 				continue
 			}
@@ -331,6 +350,45 @@ func readRunInputsConfig(path string) cachedRunInputs {
 	if err != nil {
 		return inputs
 	}
+	var doc struct {
+		Documents struct {
+			Config struct {
+				Payload struct {
+					Engine struct {
+						Family optString `json:"family"`
+					} `json:"engine"`
+					Generation struct {
+						ReasoningMode optString `json:"reasoning_mode"`
+					} `json:"generation"`
+					Conditions struct {
+						ContextSize *float64 `json:"context_size"`
+					} `json:"conditions"`
+					Model struct {
+						LocalPath   optString `json:"local_path"`
+						DisplayName optString `json:"display_name"`
+					} `json:"model"`
+				} `json:"payload"`
+			} `json:"config"`
+		} `json:"documents"`
+		ModelPath string `json:"model_path"`
+		Model     struct {
+			Path string `json:"path"`
+			Name string `json:"name"`
+		} `json:"model"`
+	}
+	if json.Unmarshal(raw, &doc) == nil {
+		cfg := doc.Documents.Config.Payload
+		inputs.engineFamily = strings.TrimSpace(cfg.Engine.Family.s)
+		inputs.reasoningMode = strings.TrimSpace(cfg.Generation.ReasoningMode.s)
+		if cfg.Conditions.ContextSize != nil && int64(*cfg.Conditions.ContextSize) > 0 {
+			inputs.contextSize = int64(*cfg.Conditions.ContextSize)
+		}
+		inputs.modelPath = cmp.Or(strings.TrimSpace(cfg.Model.LocalPath.s), strings.TrimSpace(cfg.Model.DisplayName.s))
+		if inputs.modelPath == "" {
+			inputs.modelPath = cmp.Or(strings.TrimSpace(doc.ModelPath), strings.TrimSpace(doc.Model.Path), doc.Model.Name)
+		}
+		return inputs
+	}
 	if cfg := payload(raw, "config"); cfg != nil {
 		inputs.engineFamily = strings.TrimSpace(str(text(obj(cfg["engine"])["family"])))
 		inputs.reasoningMode = strings.TrimSpace(str(text(obj(cfg["generation"])["reasoning_mode"])))
@@ -339,18 +397,6 @@ func readRunInputsConfig(path string) cachedRunInputs {
 		}
 		model := obj(cfg["model"])
 		inputs.modelPath = cmp.Or(strings.TrimSpace(str(text(model["local_path"]))), strings.TrimSpace(str(text(model["display_name"]))))
-	}
-	if inputs.modelPath == "" {
-		var doc struct {
-			ModelPath string `json:"model_path"`
-			Model     struct {
-				Path string `json:"path"`
-				Name string `json:"name"`
-			} `json:"model"`
-		}
-		if json.Unmarshal(raw, &doc) == nil {
-			inputs.modelPath = cmp.Or(strings.TrimSpace(doc.ModelPath), strings.TrimSpace(doc.Model.Path), doc.Model.Name)
-		}
 	}
 	return inputs
 }

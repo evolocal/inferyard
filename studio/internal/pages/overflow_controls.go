@@ -31,10 +31,10 @@ func gridColumnsForWidth(c *ui.Context, containerW, minColW, gap float32, maxCol
 	return design.GridColumnsForWidth(c, containerW, minColW, gap, maxCols)
 }
 func fitMetricScale(c *ui.Context, samples []string, baseSize float32, weight int, availW float32) float32 {
-	return design.FitMetricScale(c, samples, baseSize, weight, availW)
+	return cachedFitMetricScale(c, samples, baseSize, weight, availW)
 }
 func compactTimestamp(c *ui.Context, full string, fontSize, availW float32) string {
-	return design.CompactTimestamp(c, full, fontSize, availW)
+	return cachedCompactTimestamp(c, full, fontSize, availW)
 }
 func truncateCodeGroups(s string, keepHead, keepTail int) string {
 	return design.TruncateCodeGroups(s, keepHead, keepTail)
@@ -289,8 +289,7 @@ func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label stri
 // the text element and whether it overflowed its row box.
 func fadedMenuText(c *ui.Context, text string, size float32, weight int, fg ui.Color) (ui.Element, bool) {
 	box := ui.Box(c).Grow(1).MinWidth(0).ClipX()
-	span := ui.Span{Text: text, Size: size, Weight: weight}
-	natW, _ := c.MeasureText(0, span)
+	natW := cachedMeasureTextWidth(c, text, size, weight, false)
 	boxW := box.LayoutBounds().W
 	if boxW <= 0 {
 		boxW = box.Bounds().W
@@ -396,7 +395,7 @@ func fitCanvasMiddleLine(p *ui.Painter, span ui.Span, maxW float32) (ui.Span, fl
 }
 
 func singleLineTextHeight(c *ui.Context, size float32) float32 {
-	return design.SingleLineHeight(c, size)
+	return cachedSingleLineHeight(c, size)
 }
 
 func measureMultiLineHeight(c *ui.Context, text string, size, maxW float32, maxLines int) float32 {

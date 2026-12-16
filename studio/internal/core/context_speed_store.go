@@ -53,48 +53,7 @@ type speedTaskWire struct {
 }
 
 func (s *Service) speedFrozenIdentity(batch string, task *ContextSpeedTask) {
-	path, err := Resolve(batch, filepath.Join(batch, "frozen-plan", "config.json"))
-	if err != nil {
-		return
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	var cfg struct {
-		Model struct {
-			Name string `json:"display_name"`
-			Path string `json:"local_path"`
-		} `json:"model"`
-		Engine struct {
-			Release string `json:"release"`
-			Path    string `json:"binary_path"`
-		} `json:"engine"`
-		Conditions struct {
-			Context int `json:"context_size"`
-		} `json:"conditions"`
-	}
-	if json.Unmarshal(raw, &cfg) != nil {
-		return
-	}
-	task.DisplayModel, task.DisplayEngine, task.Context = cfg.Model.Name, cfg.Engine.Release, cfg.Conditions.Context
-	reg := s.registry()
-	if want, err := canonical(cfg.Model.Path); err == nil {
-		for _, entry := range reg.models {
-			if got, err := canonical(entry.path); err == nil && got == want {
-				task.Model = entry.model.Name
-				break
-			}
-		}
-	}
-	if want, err := canonical(cfg.Engine.Path); err == nil {
-		for _, entry := range reg.engines {
-			if got, err := canonical(entry.path); err == nil && got == want {
-				task.Engine = entry.engine.Name
-				break
-			}
-		}
-	}
+	s.speedFrozenIdentityWith(batch, task, nil)
 }
 
 func (s *Service) speedExecutionBoundary(t *runEntry) error {
@@ -239,7 +198,15 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	if w == nil || results == nil {
 		return rows, nil
 	}
-	root, err := Resolve(*w, filepath.Join(*w, "logs", "context-speed-tasks"))
+	canonW, err := canonical(*w)
+	if err != nil {
+		return nil, Err("task_history_unreadable")
+	}
+	canonResults, err := canonical(*results)
+	if err != nil {
+		return nil, Err("task_history_unreadable")
+	}
+	root, err := resolveUnderCanonical(canonW, filepath.Join(*w, "logs", "context-speed-tasks"))
 	if err != nil {
 		return nil, Err("task_history_unreadable")
 	}
@@ -247,31 +214,43 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	if err != nil && !os.IsNotExist(err) {
 		return nil, Err("task_history_unreadable")
 	}
+	knownBatches := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if !isSpeedTaskRecordFile(entry.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		row := RunTask{TaskId: id, Kind: "context_speed", State: "failed", Error: Err("task_record_invalid"), ContextSpeed: &ContextSpeedTask{Stage: "failed"}}
-		if path, e := Resolve(root, filepath.Join(root, entry.Name())); e == nil && !entry.IsDir() {
-			var wire speedTaskWire
-			if raw, e := os.ReadFile(path); e == nil && json.Unmarshal(raw, &wire) == nil && wire.Version == 1 && wire.Task.TaskId == id && wire.Task.Kind == "context_speed" && wire.Task.ContextSpeed != nil {
-				v, valid := wire.Task, true
-				if v.ContextSpeed.Batch != nil {
-					_, e = Resolve(*results, v.ContextSpeed.Batch.Path)
-					valid = e == nil
-				}
-				if valid && v.ContextSpeed.Plan != nil {
-					_, e = Resolve(*w, v.ContextSpeed.Plan.Path)
-					valid = e == nil
-				}
-				if valid {
-					row = v
-					if !terminal(row.State) {
-						row.State, row.Error = "failed", Err("task_interrupted")
+		if !entry.IsDir() {
+			var path string
+			var pathErr error
+			if entry.Type()&os.ModeSymlink == 0 {
+				path = filepath.Join(root, entry.Name())
+			} else {
+				path, pathErr = resolveUnderCanonical(root, filepath.Join(root, entry.Name()))
+			}
+			if pathErr == nil {
+				if v, ok := s.readSpeedTaskWireCached(path, id); ok {
+					valid := true
+					if v.ContextSpeed.Batch != nil {
+						_, e := resolveUnderCanonical(canonResults, v.ContextSpeed.Batch.Path)
+						valid = e == nil
+					}
+					if valid && v.ContextSpeed.Plan != nil {
+						_, e := resolveUnderCanonical(canonW, v.ContextSpeed.Plan.Path)
+						valid = e == nil
+					}
+					if valid {
+						row = v
+						if !terminal(row.State) {
+							row.State, row.Error = "failed", Err("task_interrupted")
+						}
 					}
 				}
 			}
+		}
+		if row.ContextSpeed != nil && row.ContextSpeed.Batch != nil {
+			knownBatches[row.ContextSpeed.Batch.Path] = true
 		}
 		rows = append(rows, row)
 	}
@@ -279,25 +258,21 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	if scanErr != nil {
 		return rows, Err("task_history_unreadable")
 	}
+	var regIdx speedRegistryIndex
 	for _, path := range paths {
-		path, err = Resolve(*results, path)
-		if err != nil {
-			continue
-		}
-		found := false
-		for _, row := range rows {
-			if row.ContextSpeed != nil && row.ContextSpeed.Batch != nil && row.ContextSpeed.Batch.Path == path {
-				found = true
-				break
+		if !withinCanonicalDir(canonResults, path) || !isNonSymlinkDir(path) {
+			path, err = resolveUnderCanonical(canonResults, path)
+			if err != nil {
+				continue
 			}
 		}
-		if found {
+		if knownBatches[path] {
 			continue
 		}
 		var plan SpeedPlanRef
 		planErr := Err("plan_unreadable")
-		if planPath, pathErr := Resolve(path, filepath.Join(path, "frozen-plan", "plan.json")); pathErr == nil {
-			plan, planErr = readSpeedPlan(planPath)
+		if planPath, pathErr := resolveFrozenPlanFile(path, "plan.json"); pathErr == nil {
+			plan, planErr = s.readSpeedPlanCached(planPath)
 		}
 		hash := sha256.Sum256([]byte(path))
 		task := RunTask{TaskId: fmt.Sprintf("batch%x", hash[:16]), Kind: "context_speed", State: "done", ContextSpeed: &ContextSpeedTask{Stage: "done", Batch: &SpeedBatchRef{Path: path}}}
@@ -306,7 +281,8 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 		} else {
 			task.ContextSpeed.Plan = &plan
 		}
-		s.speedFrozenIdentity(path, task.ContextSpeed)
+		s.speedFrozenIdentityWith(path, task.ContextSpeed, &regIdx)
+		knownBatches[path] = true
 		rows = append(rows, task)
 	}
 	for _, t := range s.RunTasks() {

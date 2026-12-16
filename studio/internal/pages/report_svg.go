@@ -270,6 +270,9 @@ func (s *viewState) ensureSVGStage(report *reportViewState, item core.ReportSVGO
 	if report.svgStage != nil && report.svgLoadedKey == key {
 		return true
 	}
+	if report.svgStage == nil && report.svgStageErr && report.svgLoadedKey == key {
+		return false
+	}
 	doc, ok := buildSVGPreviewHTML(key)
 	if !ok {
 		report.releaseSVGStage()
@@ -278,12 +281,13 @@ func (s *viewState) ensureSVGStage(report *reportViewState, item core.ReportSVGO
 	if report.svgStage == nil && !report.svgStageErr {
 		stage, err := s.createSVGStage()
 		if err != nil {
-			report.svgStageErr = true
+			report.svgStageErr, report.svgLoadedKey = true, key
 			return false
 		}
 		report.svgStage, report.svgLoadedKey = stage, ""
 	}
 	if report.svgStage == nil {
+		report.svgLoadedKey = key
 		return false
 	}
 	if report.svgLoadedKey != key {

@@ -5,7 +5,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -111,22 +110,7 @@ func stateLabelFor(locale, v string) string {
 }
 
 func (s *viewState) historyRuns() []core.RunSummary {
-	runs, seen := []core.RunSummary{}, map[string]bool{}
-	add := func(r core.RunSummary) {
-		if !seen[r.Path] {
-			seen[r.Path] = true
-			runs = append(runs, r)
-		}
-	}
-	for _, b := range s.history.Batches {
-		for _, r := range b.Runs {
-			add(r)
-		}
-	}
-	for _, r := range s.history.StandaloneRuns {
-		add(r)
-	}
-	return runs
+	return s.cachedHistoryRuns()
 }
 
 func formatRate(v float64) string {
@@ -195,10 +179,7 @@ func formatDurationMs(value *float64) string {
 }
 
 func formatTimestamp(raw string) string {
-	if parsed, err := time.Parse(time.RFC3339Nano, raw); raw != "" && err == nil {
-		return parsed.Local().Format("2006-01-02 15:04:05")
-	}
-	return raw
+	return cachedFormatTimestamp(raw)
 }
 
 func computeBackendStateKind(backend string) stateKind {

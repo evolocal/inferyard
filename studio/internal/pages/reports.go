@@ -21,6 +21,7 @@ const (
 
 type reportsListUIState struct {
 	query, sourceFilter string
+	sweepMapCache       reportSweepMapCache
 }
 
 func (s *viewState) reportsView(c *ui.Context) {

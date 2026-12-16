@@ -366,6 +366,7 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 	if os.RemoveAll(target) != nil {
 		return WorkspaceCleanupResult{}, Err("io_error")
 	}
+	s.evictRemoteCachesUnder(target)
 	return WorkspaceCleanupResult{Removed: []string{target}}, nil
 }
 

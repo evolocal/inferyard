@@ -85,7 +85,7 @@ func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStat
 	t := tokens(c)
 	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
 	attribution := trf(c, "reports.community.public_attribution", "login", auth.GitHubLogin)
-	nameWidth, _ := c.MeasureText(0, ui.Span{Text: attribution, Size: t.Type.Caption})
+	nameWidth := cachedMeasureTextWidth(c, attribution, t.Type.Caption, 0, false)
 	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Density.Stack)
 	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Stack).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
 		shareIcon(c, remixicon.Globe, t.Color.FgSecondary)
@@ -115,7 +115,7 @@ func leadingIconButtonMinWidth(c *ui.Context, labels ...string) float32 {
 	chrome := m.IconPaddingX + m.PaddingX + m.Border*2 + m.IconSize + m.IconGap + 2
 	var maxW float32
 	for _, lbl := range labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: m.LabelSize, Weight: 600})
+		w := cachedMeasureTextWidth(c, lbl, m.LabelSize, 600, false)
 		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
 			maxW = cand
 		}
@@ -128,7 +128,7 @@ func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) 
 	chrome := tactileButtonHorizontalChrome(components.ButtonPrimary, m) + 2
 	var maxW float32
 	for _, lbl := range labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: lbl, Size: m.LabelSize, Weight: 600})
+		w := cachedMeasureTextWidth(c, lbl, m.LabelSize, 600, false)
 		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
 			maxW = cand
 		}

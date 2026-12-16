@@ -2,6 +2,7 @@ package pages
 
 import (
 	"slices"
+	"sync"
 	"time"
 
 	"inferyard/studio/internal/core"
@@ -76,6 +77,7 @@ func (s *viewState) bootstrap() {
 		s.device, s.tasks, s.downloads = device, tasks, downloads
 		s.sweepsError, s.sweepsPartial = sweepsErr, sweepsErr == nil && sweepsSkipped > 0
 		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
+		s.markSweepsChanged()
 		s.registry, s.checks = registry, checks
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyChatSnapshot(chatSnap)
@@ -138,12 +140,51 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		selectionGen:  selGen,
 	}
 	s.updateView(func() { s.refreshing = true })
-	s.collectRefreshCoreAndDetails(&batch)
+
+	// Stage 1 (sync): settings/status, bgRefresh invalidation, live core & detail snapshots.
 	s.collectRefreshSettingsAndStatus(&batch)
-	s.collectRefreshHistory(&batch)
-	s.collectRefreshReports(&batch)
-	s.collectRefreshRegistryEvidence(&batch)
-	s.collectRefreshProgressAndRuntime(&batch)
+	batch.device, batch.tasks, batch.downloads = s.service.Device(), s.service.RunTasks(), s.service.Downloads()
+	s.detailMu.Lock()
+	batch.id, batch.openedSweepID = s.requestedDetail, s.requestedSweepID
+	s.detailMu.Unlock()
+	cachedProgress := s.bgRefresh.progress
+	needProgress := mask&refreshProgress != 0 && (activeRunTask(batch.tasks) == nil || cachedProgress == nil)
+
+	// Stage 2 (parallel): strictly disjoint fields of batch, zero writes to s.bgRefresh.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		s.collectRefreshSweepsAndDetails(&batch)
+	}()
+	go func() {
+		defer wg.Done()
+		s.collectRefreshProgressAndRuntimeStage(&batch, needProgress, cachedProgress)
+	}()
+	if mask&refreshHistory != 0 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory()
+		}()
+		go func() {
+			defer wg.Done()
+			batch.history, batch.historyError = s.service.History()
+		}()
+	}
+	if mask&refreshReports != 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.collectRefreshReportsStage(&batch)
+		}()
+	}
+	wg.Wait()
+
+	// Stage 3: sequential bgRefresh commit, then registry/evidence + dashboard.
+	s.commitBgRefreshStage(&batch, needProgress)
+	s.collectRefreshRegistryAndDashboard(&batch)
+
 	if s.ctx.Err() != nil {
 		return
 	}
@@ -218,6 +259,7 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 		prevOpened, hadPrevOpened = s.findSweepRecord(oid)
 	}
 	s.sweeps = b.sweeps
+	s.markSweepsChanged()
 	if oid == "" || s.service == nil {
 		return
 	}

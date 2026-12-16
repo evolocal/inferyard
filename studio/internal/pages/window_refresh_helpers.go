@@ -2,19 +2,16 @@ package pages
 
 import (
 	"slices"
+	"sync"
 	"time"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
-func (s *viewState) collectRefreshCoreAndDetails(b *refreshBatch) {
-	b.device, b.tasks, b.downloads = s.service.Device(), s.service.RunTasks(), s.service.Downloads()
+func (s *viewState) collectRefreshSweepsAndDetails(b *refreshBatch) {
 	sweeps, sweepsSkipped, sweepsErr := s.service.ListSweepsStatus()
 	b.sweeps, b.sweepsPartial, b.sweepsError = sweeps, sweepsErr == nil && sweepsSkipped > 0, sweepsErr
-	s.detailMu.Lock()
-	b.id, b.openedSweepID = s.requestedDetail, s.requestedSweepID
-	s.detailMu.Unlock()
 	s.collectRefreshOpenedSweep(b)
 	s.collectRefreshTaskDetails(b)
 }
@@ -61,31 +58,45 @@ func (s *viewState) collectRefreshSettingsAndStatus(b *refreshBatch) {
 	b.ready = s.service.Readiness()
 }
 
-func (s *viewState) collectRefreshHistory(b *refreshBatch) {
-	if b.mask&refreshHistory == 0 {
-		return
-	}
-	b.speedTasks, b.speedHistoryError = s.service.ContextSpeedHistory()
-	b.history, b.historyError = s.service.History()
-	s.bgRefresh.history = pick(b.historyError == nil, b.history, core.RunHistoryResponse{})
-}
-
-func (s *viewState) collectRefreshReports(b *refreshBatch) {
-	if b.mask&refreshReports == 0 {
-		return
-	}
+func (s *viewState) collectRefreshReportsStage(b *refreshBatch) {
 	b.unifiedReports, b.reportsError = s.service.AllReports()
 	b.reports = localReportSummaries(b.unifiedReports)
 	if b.reportsError == nil {
-		s.bgRefresh.reports = b.reports
 		b.reportExclusivities = s.service.ReportExclusivities(b.reports)
-	} else {
-		s.bgRefresh.reports = nil
 	}
 }
 
-func (s *viewState) collectRefreshRegistryEvidence(b *refreshBatch) {
-	effHistory, effReports := s.bgRefresh.history, s.bgRefresh.reports
+func (s *viewState) collectRefreshProgressAndRuntimeStage(b *refreshBatch, needProgress bool, cachedProgress *inferyard.WorkspaceProgress) {
+	if needProgress {
+		if b.ready.CLI.Status == "ok" && b.ready.Workspace.Initialized {
+			b.progress, b.progressError = s.service.ProgressCached(s.ctx)
+		}
+	} else {
+		b.progress.Progress = cachedProgress
+	}
+	b.serveSupported, b.serviceSnap = s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
+	selNode, selGen := b.selectionNode, b.selectionGen
+	b.nodeSnap, b.checks = s.captureNodeStateSnapshotFor(false, selNode, selGen), s.service.EngineChecks()
+	b.runtimeRead = s.captureRuntimeReadLocked(selNode, selGen)
+}
+
+func (s *viewState) commitBgRefreshStage(b *refreshBatch, needProgress bool) {
+	if b.mask&refreshHistory != 0 {
+		s.bgRefresh.history = pick(b.historyError == nil, b.history, core.RunHistoryResponse{})
+	}
+	if b.mask&refreshReports != 0 {
+		if b.reportsError == nil {
+			s.bgRefresh.reports = b.reports
+		} else {
+			s.bgRefresh.reports = nil
+		}
+	}
+	if needProgress {
+		s.bgRefresh.progress = pick[*inferyard.WorkspaceProgress](b.progressError == nil, b.progress.Progress, nil)
+	}
+}
+
+func (s *viewState) collectRefreshRegistryEvidenceWith(b *refreshBatch, effHistory core.RunHistoryResponse, effReports []core.ReportSummary) {
 	if b.mask&refreshRegistry != 0 {
 		b.registry, b.modelEvidence = s.service.RegistryAndEvidence(effReports, effHistory)
 		b.hasEvidence = true
@@ -96,24 +107,25 @@ func (s *viewState) collectRefreshRegistryEvidence(b *refreshBatch) {
 	}
 }
 
-func (s *viewState) collectRefreshProgressAndRuntime(b *refreshBatch) {
-	if b.mask&refreshProgress != 0 && (activeRunTask(b.tasks) == nil || s.bgRefresh.progress == nil) {
-		if b.ready.CLI.Status == "ok" && b.ready.Workspace.Initialized {
-			b.progress, b.progressError = s.service.ProgressCached(s.ctx)
-		}
-		s.bgRefresh.progress = pick[*inferyard.WorkspaceProgress](b.progressError == nil, b.progress.Progress, nil)
-	} else {
-		b.progress.Progress = s.bgRefresh.progress
+func (s *viewState) collectRefreshRegistryAndDashboard(b *refreshBatch) {
+	effHistory, effReports := s.bgRefresh.history, s.bgRefresh.reports
+	prog := b.progress.Progress
+	if b.mask&refreshRegistry != 0 && prog != nil {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			s.collectRefreshRegistryEvidenceWith(b, effHistory, effReports)
+		}()
+		go func() {
+			defer wg.Done()
+			b.dashboard = s.readDashboard(prog)
+		}()
+		wg.Wait()
+		return
 	}
-	b.dashboard = s.readDashboard(b.progress.Progress)
-	b.serveSupported, b.serviceSnap = s.service.ServeSupported(s.ctx), s.captureServiceStateSnapshot()
-	selNode, selGen := b.selectionNode, b.selectionGen
-	if selGen == 0 {
-		selNode, selGen = s.selectionForRead()
-		b.selectionNode, b.selectionGen = selNode, selGen
-	}
-	b.nodeSnap, b.checks = s.captureNodeStateSnapshotFor(false, selNode, selGen), s.service.EngineChecks()
-	b.runtimeRead = s.captureRuntimeReadLocked(selNode, selGen)
+	s.collectRefreshRegistryEvidenceWith(b, effHistory, effReports)
+	b.dashboard = s.readDashboard(prog)
 }
 
 func (s *viewState) commitRefreshBatch(batch refreshBatch, svc *core.Service) {
@@ -160,6 +172,7 @@ func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
 		s.reconcileOpenedSweeps(b)
 	} else {
 		s.sweeps = nil
+		s.markSweepsChanged()
 	}
 	prevActiveID := runTaskDetailID(s.activeRunDetail)
 	s.runProgress, s.activeRunDetail = b.runProgress, b.activeRunDetail

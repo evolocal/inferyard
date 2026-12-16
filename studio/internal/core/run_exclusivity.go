@@ -98,12 +98,13 @@ func (s *Service) updateExclusivityStore(fn func(*exclusivityStore) bool) {
 	}
 	s.exclusivityMu.Lock()
 	defer s.exclusivityMu.Unlock()
-	store := readExclusivityStore(path)
+	store := s.readExclusivityStoreCachedLocked(path)
 	if !fn(&store) {
 		return
 	}
 	if raw, err := json.MarshalIndent(store, "", "  "); err == nil {
 		_ = writeFileAtomicPath(path, raw, 0o700, 0)
+		s.evictExclusivityCache()
 	}
 }
 
@@ -211,7 +212,7 @@ func (s *Service) loadExclusivityStore() exclusivityStore {
 	path := s.exclusivityFilePath()
 	s.exclusivityMu.Lock()
 	defer s.exclusivityMu.Unlock()
-	return readExclusivityStore(path)
+	return s.readExclusivityStoreCachedLocked(path)
 }
 
 func (s *Service) ReportExclusivity(reportRef string) string {
@@ -225,11 +226,11 @@ func (s *Service) ReportExclusivity(reportRef string) string {
 			return st
 		}
 	}
-	if report, err := s.ReportIndex(ref); err == nil && report != nil && len(report.Runs) > 0 {
-		ids := make([]string, 0, len(report.Runs))
-		for _, r := range report.Runs {
-			if r.Source.RunID != "" {
-				ids = append(ids, r.Source.RunID)
+	if meta, err := s.reportMeta(ref); err == nil && len(meta.runIDs) > 0 {
+		ids := make([]string, 0, len(meta.runIDs))
+		for _, id := range meta.runIDs {
+			if id != "" {
+				ids = append(ids, id)
 			}
 		}
 		return aggregateRunExclusivity(store.Runs, ids)

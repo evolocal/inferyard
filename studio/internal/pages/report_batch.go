@@ -214,7 +214,7 @@ func batchOverviewColumns(c *ui.Context, facets reportBatchFacets) ([]ui.TableCo
 
 func (r *reportViewState) batchOverviewTable(c *ui.Context, facets reportBatchFacets) {
 	runs := r.index.Runs
-	ordered := orderedBatchRunIndices(runs, r.overviewSort, facets.allDecodeSpeed)
+	ordered := r.orderedRunIndices(facets)
 	columns, cols := batchOverviewColumns(c, facets)
 	r.overview.selectedKey = r.run
 	selectableTable(&r.overview, func(row int) any { return ordered[row] }, func(row int) string {

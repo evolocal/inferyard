@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -194,6 +195,38 @@ func elemStrictFlags(f strictFlags) strictFlags {
 	return strictFlags{empty: f.empty, trim: f.trim, pos: f.pos}
 }
 
+type strictStructField struct {
+	name      string
+	optional  bool
+	flags     strictFlags
+	fieldType reflect.Type
+}
+
+var strictStructFieldsCache sync.Map
+
+func cachedStructFields(typ reflect.Type) []strictStructField {
+	if cached, ok := strictStructFieldsCache.Load(typ); ok {
+		return cached.([]strictStructField)
+	}
+	rawFields := collectStructFields(typ)
+	fields := make([]strictStructField, 0, len(rawFields))
+	for _, f := range rawFields {
+		name, opt, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" || name == "" {
+			continue
+		}
+		ff := parseStrictFlags(f.Tag.Get("strict"))
+		fields = append(fields, strictStructField{
+			name:      name,
+			optional:  opt == "omitempty" || ff.opt,
+			flags:     ff,
+			fieldType: f.Type,
+		})
+	}
+	actual, _ := strictStructFieldsCache.LoadOrStore(typ, fields)
+	return actual.([]strictStructField)
+}
+
 func collectStructFields(typ reflect.Type) []reflect.StructField {
 	var out []reflect.StructField
 	for i := range typ.NumField() {
@@ -230,23 +263,18 @@ func strictShape(raw json.RawMessage, typ reflect.Type, flags strictFlags) bool 
 		if json.Unmarshal(trimmed, &obj) != nil || obj == nil {
 			return false
 		}
-		for _, f := range collectStructFields(typ) {
-			name, opt, _ := strings.Cut(f.Tag.Get("json"), ",")
-			if name == "-" || name == "" {
-				continue
-			}
-			ff := parseStrictFlags(f.Tag.Get("strict"))
-			v, ok := obj[name]
+		for _, f := range cachedStructFields(typ) {
+			v, ok := obj[f.name]
 			if !ok {
-				if opt == "omitempty" || ff.opt {
+				if f.optional {
 					continue
 				}
 				return false
 			}
-			if !strictShape(v, f.Type, ff) {
+			if !strictShape(v, f.fieldType, f.flags) {
 				return false
 			}
-			delete(obj, name)
+			delete(obj, f.name)
 		}
 		return len(obj) == 0
 	case reflect.Slice:

@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,6 +43,7 @@ const maxLiveCaseResponseBytes = 512 * 1024
 
 type aggregate struct {
 	Progress          RunProgress
+	caseIndex         map[string]int
 	requests          map[string]int
 	casePrompts       map[string]string
 	caseRefAnswers    map[string]string
@@ -78,7 +78,7 @@ func bundleCaseMetadata(raw []byte) (map[string]string, map[string]string) {
 func newAggregate(raw []byte) *aggregate {
 	prompts, refAnswers := bundleCaseMetadata(raw)
 	a := &aggregate{
-		Progress: RunProgress{Cases: []CaseProgress{}}, requests: map[string]int{},
+		Progress: RunProgress{Cases: []CaseProgress{}}, caseIndex: map[string]int{}, requests: map[string]int{},
 		casePrompts: prompts, caseRefAnswers: refAnswers, partials: map[string]*strings.Builder{},
 		cpuPrevious: map[ResourceSource]object{}, resourceGap: 2 * time.Second,
 	}
@@ -96,6 +96,9 @@ func newAggregate(raw []byte) *aggregate {
 				if ref := refAnswers[cid]; ref != "" {
 					item.ReferenceAnswer = ptr(ref)
 				}
+				if _, exists := a.caseIndex[cid]; !exists {
+					a.caseIndex[cid] = len(a.Progress.Cases)
+				}
 				a.Progress.Cases = append(a.Progress.Cases, item)
 			}
 		}
@@ -104,6 +107,7 @@ func newAggregate(raw []byte) *aggregate {
 }
 
 func (a *aggregate) events(records []evidence.Record) {
+	var dirtyPartials map[string]int
 	for _, record := range records {
 		m := document(record.Raw)
 		utc := text(m["utc"])
@@ -121,13 +125,15 @@ func (a *aggregate) events(records []evidence.Record) {
 			if id == "" {
 				continue
 			}
-			i := slices.IndexFunc(a.Progress.Cases, func(c CaseProgress) bool { return c.CaseId == id })
-			if i < 0 {
+			i, ok := a.caseIndex[id]
+			if !ok {
 				i = len(a.Progress.Cases)
 				a.Progress.Cases = append(a.Progress.Cases, CaseProgress{CaseId: id})
+				a.caseIndex[id] = i
 			}
 			a.requests[request] = i
 			delete(a.partials, request)
+			delete(dirtyPartials, request)
 			c := &a.Progress.Cases[i]
 			c.State, c.StartedAt, c.PlanIndex = "running", utc, integer(d["plan_index"])
 			if c.Prompt == nil && a.casePrompts[id] != "" {
@@ -155,7 +161,10 @@ func (a *aggregate) events(records []evidence.Record) {
 				buf.WriteString(chunk)
 			}
 			if buf.Len() > 0 {
-				a.Progress.Cases[i].Response = ptr(buf.String())
+				if dirtyPartials == nil {
+					dirtyPartials = map[string]int{}
+				}
+				dirtyPartials[request] = i
 			}
 		case "request_finished":
 			i, ok := a.requests[request]
@@ -172,6 +181,7 @@ func (a *aggregate) events(records []evidence.Record) {
 				c.Response = nil
 			}
 			delete(a.partials, request)
+			delete(dirtyPartials, request)
 			if start, end := number(d["t_send_ns"]), number(d["t_terminal_ns"]); start != nil && end != nil && *end >= *start {
 				c.DurationMs = ptr((*end - *start) / 1e6)
 			}
@@ -182,6 +192,11 @@ func (a *aggregate) events(records []evidence.Record) {
 			}
 		case "run_stopped":
 			a.stop, a.finished = text(d["reason"]), utc
+		}
+	}
+	for req, idx := range dirtyPartials {
+		if buf := a.partials[req]; buf != nil && buf.Len() > 0 {
+			a.Progress.Cases[idx].Response = ptr(buf.String())
 		}
 	}
 	a.Progress.Done = 0
@@ -221,12 +236,15 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		return h, Err("internal_error")
 	}
 
-	type scannedBatch struct {
-		path string
-		runs []cachedRunScan
+	type discoveredRun struct {
+		dir, batch string
 	}
-	var allRuns []cachedRunScan
-	var batches []scannedBatch
+	type discoveredBatch struct {
+		path       string
+		start, end int
+	}
+	var discoveredRuns []discoveredRun
+	var discoveredBatches []discoveredBatch
 	skipped := 0
 	var walkErr error
 	var walk func(string, string)
@@ -240,21 +258,17 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			return
 		}
 		if _, err := os.Lstat(filepath.Join(dir, "inputs.json")); !os.IsNotExist(err) {
-			if entry, ok := s.scanRunCached(dir, batch); ok {
-				allRuns = append(allRuns, entry)
-			} else {
-				skipped++
-			}
+			discoveredRuns = append(discoveredRuns, discoveredRun{dir: dir, batch: batch})
 			return
 		}
 		if _, err := os.Lstat(filepath.Join(dir, "batch.json")); !os.IsNotExist(err) {
-			if _, err := evidence.ReadRegularJSONObject(filepath.Join(dir, "batch.json")); err != nil {
+			if !s.checkBatchValidCached(dir) {
 				skipped++
 				return
 			}
-			start := len(allRuns)
+			start := len(discoveredRuns)
 			walk(filepath.Join(dir, "runs"), dir)
-			batches = append(batches, scannedBatch{path: dir, runs: slices.Clone(allRuns[start:])})
+			discoveredBatches = append(discoveredBatches, discoveredBatch{path: dir, start: start, end: len(discoveredRuns)})
 			return
 		}
 		entries, err := os.ReadDir(dir)
@@ -282,6 +296,49 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 	if walkErr != nil {
 		return h, Err("internal_error")
 	}
+
+	type scanSlot struct {
+		entry cachedRunScan
+		sigs  runScanSigs
+		ok    bool
+	}
+	slots := make([]scanSlot, len(discoveredRuns))
+	var missIdx []int
+	for i, dr := range discoveredRuns {
+		entry, sigs, hit, valid := s.lookupCachedRunScan(dr.dir, dr.batch)
+		if !valid {
+			continue
+		}
+		if hit {
+			slots[i] = scanSlot{entry: entry, ok: true}
+		} else {
+			slots[i].sigs = sigs
+			missIdx = append(missIdx, i)
+		}
+	}
+	scanMissAt := func(k int) {
+		i := missIdx[k]
+		dr := discoveredRuns[i]
+		if entry, ok := s.scanRunMiss(dr.dir, dr.batch, slots[i].sigs); ok {
+			slots[i].entry, slots[i].ok = entry, true
+		}
+	}
+	if len(missIdx) >= 4 {
+		runParallelBounded(len(missIdx), 6, scanMissAt)
+	} else {
+		for k := range missIdx {
+			scanMissAt(k)
+		}
+	}
+
+	allRuns := make([]cachedRunScan, 0, len(slots))
+	for _, sl := range slots {
+		if sl.ok {
+			allRuns = append(allRuns, sl.entry)
+		} else {
+			skipped++
+		}
+	}
 	defer func() {
 		if skipped > 0 {
 			log.Printf("history scan: skipped %d entries", skipped)
@@ -300,19 +357,24 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			h.StandaloneRuns = append(h.StandaloneRuns, v)
 		}
 	}
-	for _, b := range batches {
-		if evidence.IsContextSpeedBatch(b.path) {
+	for _, b := range discoveredBatches {
+		if s.isContextSpeedBatchCached(b.path) {
 			continue
 		}
 		bs := BatchSummary{BatchId: filepath.Base(b.path), Path: b.path, Runs: []RunSummary{}}
 		var validRuns []cachedRunScan
-		for _, r := range b.runs {
-			if summary, ok := summaries[r.path]; ok {
+		okInBatch := 0
+		for _, sl := range slots[b.start:b.end] {
+			if !sl.ok {
+				continue
+			}
+			okInBatch++
+			if summary, ok := summaries[sl.entry.path]; ok {
 				bs.Runs = append(bs.Runs, summary)
-				validRuns = append(validRuns, r)
+				validRuns = append(validRuns, sl.entry)
 			}
 		}
-		if len(bs.Runs) == 0 && len(b.runs) > 0 {
+		if len(bs.Runs) == 0 && okInBatch > 0 {
 			continue
 		}
 		markResumableCached(bs.Runs, validRuns)

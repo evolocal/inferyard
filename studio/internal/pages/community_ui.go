@@ -35,6 +35,10 @@ type communityUIState struct {
 	authLoaded         bool
 	authStamp          string
 	authStatus         community.AuthStatus
+	authCheckedAt      time.Time
+	authCheckedPath    string
+	authCheckedURL     string
+	authCheckedRev     uint64
 	signingIn          bool
 	avatarURL          string
 	avatarLoading      bool
@@ -50,13 +54,13 @@ type communityUIState struct {
 	publicUser  publicUserUIState
 }
 
-func currentAuthDiskStamp() string {
-	path := community.AuthCredentialsPath()
-	info, err := os.Stat(path)
-	if err != nil {
-		return community.SupabaseURL() + "|missing"
-	}
-	return fmt.Sprintf("%s|%s|%d|%d", community.SupabaseURL(), path, info.Size(), info.ModTime().UnixNano())
+func (s *viewState) recordCommunityAuthStatus(status community.AuthStatus) {
+	path, supaURL := community.AuthCredentialsPath(), community.SupabaseURL()
+	s.community.authStatus = status
+	s.community.authStamp = currentAuthDiskStampFor(path, supaURL)
+	s.community.authLoaded = true
+	s.community.authCheckedAt, s.community.authCheckedPath, s.community.authCheckedURL = time.Now(), path, supaURL
+	s.community.authCheckedRev = communityAuthDiskRev.Load()
 }
 
 func (s *viewState) resetAvatarState() {
@@ -66,13 +70,17 @@ func (s *viewState) resetAvatarState() {
 }
 
 func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
-	stamp := currentAuthDiskStamp()
+	path, supaURL, rev := community.AuthCredentialsPath(), community.SupabaseURL(), communityAuthDiskRev.Load()
+	if s.community.authLoaded && path == s.community.authCheckedPath && supaURL == s.community.authCheckedURL &&
+		rev == s.community.authCheckedRev && time.Since(s.community.authCheckedAt) < authDiskCheckInterval {
+		return s.community.authStatus
+	}
+	stamp := currentAuthDiskStampFor(path, supaURL)
+	s.community.authCheckedAt, s.community.authCheckedPath, s.community.authCheckedURL, s.community.authCheckedRev = time.Now(), path, supaURL, rev
 	if !s.community.authLoaded || s.community.authStamp != stamp {
 		prevAuth := s.community.authStatus
 		nextAuth := community.CurrentStatus()
-		s.community.authStatus = nextAuth
-		s.community.authStamp = stamp
-		s.community.authLoaded = true
+		s.community.authStatus, s.community.authStamp, s.community.authLoaded = nextAuth, stamp, true
 		if !nextAuth.Authenticated || (prevAuth.Authenticated && prevAuth.UserID != nextAuth.UserID) {
 			s.resetAvatarState()
 			s.resetSpaceState()
@@ -123,9 +131,7 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 				return
 			}
 			prevUID := s.community.authStatus.UserID
-			s.community.authStatus = status
-			s.community.authStamp = currentAuthDiskStamp()
-			s.community.authLoaded = true
+			s.recordCommunityAuthStatus(status)
 			if prevUID != status.UserID {
 				s.resetAvatarState()
 				s.resetSpaceState()
@@ -137,9 +143,7 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 
 func (s *viewState) signOutCommunity(c *ui.Context) {
 	_ = community.Logout()
-	s.community.authStatus = community.CurrentStatus()
-	s.community.authStamp = currentAuthDiskStamp()
-	s.community.authLoaded = true
+	s.recordCommunityAuthStatus(community.CurrentStatus())
 	s.resetAvatarState()
 	s.resetSpaceState()
 	s.enqueueStatusToast(tr(c, "settings.community.toast.signed_out"))

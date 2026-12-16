@@ -1,11 +1,6 @@
 package inferyard
 
-import (
-	"encoding/json"
-	"errors"
-	"regexp"
-	"slices"
-)
+import "errors"
 
 const (
 	StudioReportKind          = "studio-report.v1"
@@ -132,43 +127,99 @@ type StudioSVGOutput struct {
 	Bytes  int64   `json:"bytes"`
 }
 
-var (
-	studioIdentifier  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
-	studioBackends    = []string{"cpu", "cuda", "hip", "metal"}
-	studioCategoryIDs = []string{"instruction", "extraction", "qa", "math", "classification", "structured", "os_windows", "os_linux", "os_macos"}
-	studioStates      = []string{"completed", "failed", "cancelled", "invalid", "not_executed"}
-	studioQualities   = []string{"pass", "fail", "unscorable", "not_applicable", "not_scored"}
-	studioSVGStatuses = []string{"ok", "not_found", "malformed", "too_large"}
-)
+const studioCategoryCount = 9
+
+func isStudioIdentifier(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	c := s[0]
+	if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c = s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '_' || c == '.' || c == ':' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isStudioBackend(s string) bool {
+	switch s {
+	case "cpu", "cuda", "hip", "metal":
+		return true
+	default:
+		return false
+	}
+}
+
+func studioCategoryBit(id string) uint16 {
+	switch id {
+	case "instruction":
+		return 1 << 0
+	case "extraction":
+		return 1 << 1
+	case "qa":
+		return 1 << 2
+	case "math":
+		return 1 << 3
+	case "classification":
+		return 1 << 4
+	case "structured":
+		return 1 << 5
+	case "os_windows":
+		return 1 << 6
+	case "os_linux":
+		return 1 << 7
+	case "os_macos":
+		return 1 << 8
+	default:
+		return 0
+	}
+}
+
+func isStudioState(s string) bool {
+	switch s {
+	case "completed", "failed", "cancelled", "invalid", "not_executed":
+		return true
+	default:
+		return false
+	}
+}
+
+func isStudioQuality(s string) bool {
+	switch s {
+	case "pass", "fail", "unscorable", "not_applicable", "not_scored":
+		return true
+	default:
+		return false
+	}
+}
+
+func isStudioSVGStatus(s string) bool {
+	switch s {
+	case "ok", "not_found", "malformed", "too_large":
+		return true
+	default:
+		return false
+	}
+}
 
 func ParseStudioReport(raw []byte) (StudioReport, error) {
-	data, err := validateUniqueJSONObject(raw)
+	report, tpMeta, err := parseStudioReportBytes(raw)
 	if err != nil {
 		return StudioReport{}, err
 	}
-	var report StudioReport
-	if err := decodeStrictShape(data, &report); err != nil {
-		return StudioReport{}, errors.New("invalid studio report")
-	}
-	var rawMeta struct {
-		Runs []struct {
-			Dashboard struct {
-				Throughput map[string]json.RawMessage `json:"throughput"`
-			} `json:"dashboard"`
-		} `json:"runs"`
-	}
-	_ = json.Unmarshal(data, &rawMeta)
-	if err := validateStudioReportSemantics(report, rawMeta.Runs); err != nil {
+	if err := validateStudioReportSemantics(report, tpMeta); err != nil {
 		return StudioReport{}, err
 	}
 	return report, nil
 }
 
-func validateStudioReportSemantics(report StudioReport, rawRuns []struct {
-	Dashboard struct {
-		Throughput map[string]json.RawMessage `json:"throughput"`
-	} `json:"dashboard"`
-}) error {
+func validateStudioReportSemantics(report StudioReport, tpMeta []studioThroughputPresence) error {
 	if report.SchemaVersion != StudioReportSchemaVersion {
 		return errors.New("unsupported studio report version")
 	}
@@ -178,45 +229,59 @@ func validateStudioReportSemantics(report StudioReport, rawRuns []struct {
 	if len(report.Runs) < 1 || len(report.Runs) > 100 {
 		return errors.New("invalid studio report runs")
 	}
-	seen := make(map[string]bool, len(report.Runs))
-	for i, run := range report.Runs {
-		if !studioIdentifier.MatchString(run.Source.RunID) {
+	var seen map[string]bool
+	if len(report.Runs) > 8 {
+		seen = make(map[string]bool, len(report.Runs))
+	}
+	for i := range report.Runs {
+		run := &report.Runs[i]
+		if !isStudioIdentifier(run.Source.RunID) {
 			return errors.New("invalid studio report run id")
 		}
-		if seen[run.Source.RunID] {
-			return errors.New("duplicate studio report run")
+		if seen != nil {
+			if seen[run.Source.RunID] {
+				return errors.New("duplicate studio report run")
+			}
+			seen[run.Source.RunID] = true
+		} else {
+			for j := range i {
+				if report.Runs[j].Source.RunID == run.Source.RunID {
+					return errors.New("duplicate studio report run")
+				}
+			}
 		}
-		seen[run.Source.RunID] = true
-		var rawTP map[string]json.RawMessage
-		if i < len(rawRuns) {
-			rawTP = rawRuns[i].Dashboard.Throughput
+		var meta studioThroughputPresence
+		if i < len(tpMeta) {
+			meta = tpMeta[i]
 		}
-		if err := validateStudioRunSemantics(run, rawTP); err != nil {
+		if err := validateStudioRunSemantics(run, meta); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateStudioRunSemantics(run StudioRun, rawTP map[string]json.RawMessage) error {
-	if !slices.Contains(studioBackends, run.Profile.Engine.Backend) {
+func validateStudioRunSemantics(run *StudioRun, tpMeta studioThroughputPresence) error {
+	if !isStudioBackend(run.Profile.Engine.Backend) {
 		return errors.New("invalid studio report backend")
 	}
 	if *run.Summary.CompletionRate.Numerator > *run.Summary.CompletionRate.Denominator {
 		return errors.New("studio report numerator exceeds denominator")
 	}
-	for _, req := range run.Requests {
-		if !studioIdentifier.MatchString(req.CaseID) ||
-			!slices.Contains(studioStates, req.State) ||
-			(req.Quality != nil && !slices.Contains(studioQualities, *req.Quality)) {
+	for i := range run.Requests {
+		req := &run.Requests[i]
+		if !isStudioIdentifier(req.CaseID) ||
+			!isStudioState(req.State) ||
+			(req.Quality != nil && !isStudioQuality(*req.Quality)) {
 			return errors.New("invalid studio report request")
 		}
 	}
-	if err := validateStudioDashboardSemantics(run.Dashboard, len(run.Requests), rawTP); err != nil {
+	if err := validateStudioDashboardSemantics(&run.Dashboard, len(run.Requests), tpMeta); err != nil {
 		return err
 	}
-	for _, item := range run.SVGOutputs {
-		if !studioIdentifier.MatchString(item.CaseID) || !slices.Contains(studioSVGStatuses, item.Status) {
+	for i := range run.SVGOutputs {
+		item := &run.SVGOutputs[i]
+		if !isStudioIdentifier(item.CaseID) || !isStudioSVGStatus(item.Status) {
 			return errors.New("invalid studio report svg output")
 		}
 		if (item.Status == "ok") != (item.SVG != nil) ||
@@ -229,7 +294,7 @@ func validateStudioRunSemantics(run StudioRun, rawTP map[string]json.RawMessage)
 	return nil
 }
 
-func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map[string]json.RawMessage) error {
+func validateStudioDashboardSemantics(d *StudioDashboard, requests int, tpMeta studioThroughputPresence) error {
 	if *d.Quality.Numerator > *d.Quality.Denominator {
 		return errors.New("studio report numerator exceeds denominator")
 	}
@@ -249,7 +314,7 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 		return errors.New("studio report resource reason must appear exactly when the value is missing")
 	}
 	if d.Throughput != nil {
-		if err := validateStudioThroughput(d.Throughput, rawTP); err != nil {
+		if err := validateStudioThroughput(d.Throughput, tpMeta); err != nil {
 			return err
 		}
 	}
@@ -261,20 +326,22 @@ func validateStudioDashboardSemantics(d StudioDashboard, requests int, rawTP map
 	return nil
 }
 
-func validateStudioCategories(d StudioDashboard) error {
-	if len(d.Categories) > len(studioCategoryIDs) {
+func validateStudioCategories(d *StudioDashboard) error {
+	if len(d.Categories) > studioCategoryCount {
 		return errors.New("invalid studio report categories")
 	}
-	ids := make(map[string]bool, len(d.Categories))
+	var seenMask uint16
 	var sumNum, sumDen, sumExcl int64
-	for _, cat := range d.Categories {
-		if !slices.Contains(studioCategoryIDs, cat.ID) || ids[cat.ID] {
+	for i := range d.Categories {
+		cat := &d.Categories[i]
+		bit := studioCategoryBit(cat.ID)
+		if bit == 0 || seenMask&bit != 0 {
 			return errors.New("invalid studio report category")
 		}
 		if *cat.Rate.Numerator > *cat.Rate.Denominator {
 			return errors.New("studio report numerator exceeds denominator")
 		}
-		ids[cat.ID] = true
+		seenMask |= bit
 		sumNum += *cat.Rate.Numerator
 		sumDen += *cat.Rate.Denominator
 		sumExcl += *cat.Rate.Excluded
@@ -285,22 +352,20 @@ func validateStudioCategories(d StudioDashboard) error {
 	return nil
 }
 
-func studioResourceReasonsConsistent(d StudioDashboard) bool {
+func studioResourceReasonsConsistent(d *StudioDashboard) bool {
 	return (d.SampledPeakRSSBytes == nil) == (d.SampledPeakRSSReason != nil) &&
 		(d.SampledMinimumAvailableBytes == nil) == (d.MinimumAvailableReason != nil) &&
 		(d.SampledPeakGPUMemoryBytes == nil || d.SampledPeakGPUMemoryReason == nil)
 }
 
-func validateStudioThroughput(tp *StudioThroughput, rawTP map[string]json.RawMessage) error {
-	_, hasVal := rawTP["decode_tokens_per_second"]
-	_, hasReason := rawTP["decode_tokens_per_second_reason"]
-	if hasVal != hasReason {
+func validateStudioThroughput(tp *StudioThroughput, tpMeta studioThroughputPresence) error {
+	if tpMeta.hasDecodeVal != tpMeta.hasDecodeReason {
 		return errors.New("studio report decode speed and reason must appear together")
 	}
 	if (tp.RequestsPerSecond == nil) != (tp.RequestsPerSecondReason != nil) ||
 		(tp.OutputTokensPerSecond == nil) != (tp.OutputTokensPerSecondReason != nil) ||
 		(tp.GoodputPerSecond == nil) != (tp.GoodputPerSecondReason != nil) ||
-		(hasVal && (tp.DecodeTokensPerSecond == nil) != (tp.DecodeTokensPerSecondReason != nil)) {
+		(tpMeta.hasDecodeVal && (tp.DecodeTokensPerSecond == nil) != (tp.DecodeTokensPerSecondReason != nil)) {
 		return errors.New("studio report throughput reason must appear exactly when the value is missing")
 	}
 	return nil

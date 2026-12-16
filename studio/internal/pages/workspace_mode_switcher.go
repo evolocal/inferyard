@@ -73,7 +73,7 @@ func workspaceModeTextThreshold(c *ui.Context) float32 {
 	t := tokens(c)
 	var maxLabelW float32
 	for _, key := range []string{"workspace.inference", "workspace.benchmark"} {
-		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: t.Type.Caption, Weight: 700})
+		w := cachedMeasureTextWidth(c, tr(c, key), t.Type.Caption, 700, false)
 		if w > maxLabelW {
 			maxLabelW = w
 		}

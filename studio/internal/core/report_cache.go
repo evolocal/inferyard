@@ -14,19 +14,29 @@ import (
 // Invariant: cached payloads are deep-cloned before insertion and treated as
 // strictly immutable while stored, allowing readers to clone outside mu.
 type serviceCaches struct {
-	mu           sync.Mutex
-	reports      map[string]cachedStudioReport
-	runInputs    map[string]cachedRunInputs
-	speedResults map[string]cachedSpeedResult
-	candidates   map[string]cachedCandidateDesc
-	runs         map[string]cachedRunScan
-	progress     *cachedProgressEntry
+	mu                 sync.Mutex
+	reports            map[string]cachedStudioReport
+	remoteMetas        map[string]cachedRemoteMeta
+	runInputs          map[string]cachedRunInputs
+	speedResults       map[string]cachedSpeedResult
+	candidates         map[string]cachedCandidateDesc
+	runs               map[string]cachedRunScan
+	batchMeta          map[string]cachedBatchMeta
+	sweeps             map[string]cachedSweepEntry
+	speedTasks         map[string]cachedSpeedTask
+	speedPlans         map[string]cachedSpeedPlan
+	speedFrozenConfigs map[string]cachedSpeedFrozenConfig
+	exclusivity        *cachedExclusivityEntry
+	progress           *cachedProgressEntry
 }
 
 func (c *serviceCaches) clearAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reports, c.runInputs, c.speedResults, c.candidates, c.runs, c.progress = nil, nil, nil, nil, nil, nil
+	c.reports, c.remoteMetas, c.runInputs, c.speedResults = nil, nil, nil, nil
+	c.candidates, c.runs, c.batchMeta, c.sweeps = nil, nil, nil, nil
+	c.speedTasks, c.speedPlans, c.speedFrozenConfigs = nil, nil, nil
+	c.exclusivity, c.progress = nil, nil
 }
 
 func (s *Service) evictProgressCache() {
@@ -35,9 +45,34 @@ func (s *Service) evictProgressCache() {
 	s.caches.mu.Unlock()
 }
 
+type cachedStudioReportMeta struct {
+	summaryRuns    []ReportListRun
+	runIDs         []string
+	runSourcePaths []string
+	evidenceRuns   []inferyard.StudioRun
+}
+
 type cachedStudioReport struct {
 	size, modTime int64
 	report        inferyard.StudioReport
+	meta          cachedStudioReportMeta
+}
+
+func buildStudioReportMeta(report inferyard.StudioReport) cachedStudioReportMeta {
+	n := len(report.Runs)
+	meta := cachedStudioReportMeta{
+		summaryRuns:    make([]ReportListRun, n),
+		runIDs:         make([]string, n),
+		runSourcePaths: make([]string, n),
+		evidenceRuns:   make([]inferyard.StudioRun, n),
+	}
+	for i, run := range report.Runs {
+		meta.summaryRuns[i] = ReportListRunFromStudioRun(run)
+		meta.runIDs[i] = run.Source.RunID
+		meta.runSourcePaths[i] = run.Source.Path
+		meta.evidenceRuns[i] = cloneStudioRunLight(run)
+	}
+	return meta
 }
 
 type cachedRunInputs struct {
@@ -93,64 +128,150 @@ func reportCacheKey(p string) string {
 	return filepath.Clean(p)
 }
 
-func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioReport, os.FileInfo, error) {
-	cleanPath := reportCacheKey(studioJSONPath)
-	st, err := os.Stat(cleanPath)
-	if err != nil {
-		s.evictStudioReportCache(cleanPath)
-		return inferyard.StudioReport{}, nil, err
+func (s *Service) loadStudioReportEntry(
+	studioJSONPath string,
+	knownInfo os.FileInfo,
+	pathIsCanonical bool,
+	enrichFromInputs bool,
+) (cachedStudioReport, os.FileInfo, error) {
+	cleanPath := studioJSONPath
+	if !pathIsCanonical {
+		cleanPath = reportCacheKey(studioJSONPath)
+	}
+	st := knownInfo
+	if st == nil {
+		var err error
+		st, err = os.Stat(cleanPath)
+		if err != nil {
+			s.evictStudioReportCache(cleanPath)
+			return cachedStudioReport{}, nil, err
+		}
 	}
 	if !st.Mode().IsRegular() {
 		s.evictStudioReportCache(cleanPath)
-		return inferyard.StudioReport{}, nil, os.ErrInvalid
+		return cachedStudioReport{}, nil, os.ErrInvalid
 	}
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
 	entry, hit := s.caches.reports[cleanPath]
 	s.caches.mu.Unlock()
 	if hit && entry.size == size && entry.modTime == modTime {
-		return cloneStudioReport(entry.report), st, nil
+		return entry, st, nil
 	}
 
 	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
 		s.evictStudioReportCache(cleanPath)
-		return inferyard.StudioReport{}, st, err
+		return cachedStudioReport{}, st, err
 	}
 	report, err := inferyard.ParseStudioReport(raw)
 	if err != nil {
 		s.evictStudioReportCache(cleanPath)
-		return inferyard.StudioReport{}, st, err
+		return cachedStudioReport{}, st, err
 	}
-	s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
-	stored := cachedStudioReport{size: size, modTime: modTime, report: cloneStudioReport(report)}
+	if enrichFromInputs {
+		s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
+	}
+	stored := cachedStudioReport{
+		size:    size,
+		modTime: modTime,
+		report:  report,
+		meta:    buildStudioReportMeta(report),
+	}
 	s.caches.mu.Lock()
 	if s.caches.reports == nil {
 		s.caches.reports = map[string]cachedStudioReport{}
-	} else if len(s.caches.reports) >= 512 {
+	} else if len(s.caches.reports) >= 1024 {
 		clear(s.caches.reports)
 	}
 	s.caches.reports[cleanPath] = stored
 	s.caches.mu.Unlock()
-	return report, st, nil
+	return stored, st, nil
+}
+
+func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioReport, os.FileInfo, error) {
+	return s.loadStudioReportWithOptions(studioJSONPath, nil, false, true)
+}
+
+func (s *Service) loadStudioReportWithOptions(
+	studioJSONPath string,
+	knownInfo os.FileInfo,
+	pathIsCanonical bool,
+	enrichFromInputs bool,
+) (inferyard.StudioReport, os.FileInfo, error) {
+	entry, st, err := s.loadStudioReportEntry(studioJSONPath, knownInfo, pathIsCanonical, enrichFromInputs)
+	if err != nil {
+		return inferyard.StudioReport{}, st, err
+	}
+	return cloneStudioReport(entry.report), st, nil
+}
+
+func (s *Service) loadStudioReportMeta(
+	studioJSONPath string,
+	knownInfo os.FileInfo,
+	pathIsCanonical bool,
+	enrichFromInputs bool,
+) (cachedStudioReportMeta, os.FileInfo, error) {
+	entry, st, err := s.loadStudioReportEntry(studioJSONPath, knownInfo, pathIsCanonical, enrichFromInputs)
+	if err != nil {
+		return cachedStudioReportMeta{}, st, err
+	}
+	return cloneStudioReportMeta(entry.meta), st, nil
+}
+
+func (s *Service) reportMeta(reference string) (cachedStudioReportMeta, *ApiError) {
+	path, e := s.resolveReportStudioJSON(reference)
+	if e != nil {
+		return cachedStudioReportMeta{}, e
+	}
+	meta, _, err := s.loadStudioReportMeta(path, nil, false, true)
+	if err != nil {
+		return cachedStudioReportMeta{}, reportUnreadable()
+	}
+	return meta, nil
 }
 
 func (s *Service) evictStudioReportCache(cleanPath string) {
 	key := reportCacheKey(cleanPath)
 	s.caches.mu.Lock()
 	delete(s.caches.reports, key)
+	delete(s.caches.reports, filepath.Clean(cleanPath))
 	s.caches.mu.Unlock()
 }
 
 func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
-	path, e := s.resolveReportStudioJSON(reference)
-	if e != nil {
-		return nil, false
+	var path string
+	var st os.FileInfo
+	if strings.HasPrefix(reference, remoteReportRefPrefix) {
+		parts := strings.Split(strings.TrimPrefix(reference, remoteReportRefPrefix), "/")
+		if len(parts) != 2 {
+			return nil, false
+		}
+		dir, apiErr := s.remoteReportDir(parts[0], parts[1], false)
+		if apiErr != nil {
+			return nil, false
+		}
+		path = filepath.Join(dir, "studio.json")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			s.evictStudioReportCache(path)
+			return nil, false
+		}
+		st = info
+	} else {
+		var e *ApiError
+		path, e = s.resolveReportStudioJSON(reference)
+		if e != nil {
+			return nil, false
+		}
 	}
 	cleanPath := reportCacheKey(path)
-	st, err := os.Stat(cleanPath)
-	if err != nil || !st.Mode().IsRegular() {
-		return nil, false
+	if st == nil {
+		var err error
+		st, err = os.Stat(cleanPath)
+		if err != nil || !st.Mode().IsRegular() {
+			return nil, false
+		}
 	}
 	s.caches.mu.Lock()
 	entry, ok := s.caches.reports[cleanPath]
@@ -184,6 +305,22 @@ func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, r
 	}
 }
 
+func (s *Service) primeRunInputsConfigCache(inputsPath string, sig fileStatSig, entry cachedRunInputs) {
+	if !sig.exists || !sig.regular {
+		return
+	}
+	entry.size, entry.modTime = sig.size, sig.modTime
+	clean := filepath.Clean(inputsPath)
+	s.caches.mu.Lock()
+	if s.caches.runInputs == nil {
+		s.caches.runInputs = map[string]cachedRunInputs{}
+	} else if len(s.caches.runInputs) >= 1024 {
+		clear(s.caches.runInputs)
+	}
+	s.caches.runInputs[clean] = entry
+	s.caches.mu.Unlock()
+}
+
 func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cachedRunInputs {
 	p := strings.TrimSpace(sourcePath)
 	if p == "" {
@@ -204,6 +341,19 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cached
 		return entry
 	}
 	s.caches.mu.Unlock()
+
+	if canonPath := reportCacheKey(inputsPath); canonPath != inputsPath {
+		s.caches.mu.Lock()
+		if entry, ok := s.caches.runInputs[canonPath]; ok && entry.size == size && entry.modTime == modTime {
+			if len(s.caches.runInputs) >= 1024 {
+				clear(s.caches.runInputs)
+			}
+			s.caches.runInputs[inputsPath] = entry
+			s.caches.mu.Unlock()
+			return entry
+		}
+		s.caches.mu.Unlock()
+	}
 
 	entry := readRunInputsConfig(inputsPath)
 	entry.size, entry.modTime = size, modTime
@@ -261,124 +411,4 @@ func lstatSig(path string) (fileStatSig, error) {
 	return fileStatSig{exists: true, regular: info.Mode().IsRegular(), size: info.Size(), modTime: info.ModTime().UnixNano()}, nil
 }
 
-func lstatLogSig(dir, logicalName string) (fileStatSig, error) {
-	phys, compressed, exists, err := evidence.ResolveLogName(dir, logicalName)
-	if err != nil {
-		return fileStatSig{}, err
-	}
-	if !exists {
-		return fileStatSig{}, nil
-	}
-	sig, err := lstatSig(filepath.Join(dir, phys))
-	if err != nil {
-		return fileStatSig{}, err
-	}
-	sig.compressed = compressed
-	return sig, nil
-}
-
 func readHostDirtyRunID(path string) (string, error) { return evidence.ReadDirtyRunID(path) }
-
-func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
-	inSig, inErr := lstatSig(filepath.Join(dir, "inputs.json"))
-	if inErr != nil || !inSig.exists || !inSig.regular {
-		return cachedRunScan{}, false
-	}
-	manSig, manErr := lstatSig(filepath.Join(dir, "manifest.json"))
-	if manErr != nil || (manSig.exists && !manSig.regular) {
-		return cachedRunScan{}, false
-	}
-	evSig, evErr := lstatLogSig(dir, "events.jsonl")
-	if evErr != nil || (evSig.exists && !evSig.regular) {
-		return cachedRunScan{}, false
-	}
-	s.caches.mu.Lock()
-	entry, hit := s.caches.runs[dir]
-	s.caches.mu.Unlock()
-	if hit && entry.batchPath == batch && entry.inputsSig == inSig && entry.manifestSig == manSig && entry.eventsSig == evSig {
-		return cloneCachedRunScan(entry), true
-	}
-
-	r, err := evidence.ReadRun(dir, batch)
-	if err != nil {
-		return cachedRunScan{}, false
-	}
-	if evidence.IsContextSpeedRun(r.Inputs) {
-		entry := cachedRunScan{batchPath: batch, inputsSig: inSig, manifestSig: manSig, eventsSig: evSig, isContextSpeed: true, id: r.ID, path: dir}
-		s.storeCachedRunScan(dir, entry)
-		return entry, true
-	}
-
-	a := newAggregate(r.Inputs)
-	rows, _, tailErr := evidence.TailLog(r.Path, "events.jsonl", evidence.Cursor{})
-	if tailErr != nil && !os.IsNotExist(tailErr) {
-		return cachedRunScan{}, false
-	}
-	a.events(rows)
-
-	resumableByEvents := a.Progress.Total != nil && a.Progress.Done < *a.Progress.Total
-	if !resumableByEvents {
-		durationStarted, durationComplete := false, false
-		for _, rec := range rows {
-			if rec.EventType == "duration_started" {
-				durationStarted = true
-			} else if rec.EventType == "duration_closed" {
-				durationComplete = str(text(obj(document(rec.Raw)["data"])["reason"])) == "duration_elapsed"
-			}
-		}
-		resumableByEvents = durationStarted && !durationComplete
-	}
-
-	docs := obj(document(r.Inputs)["documents"])
-	runDoc, configDoc, bundleDoc, planDoc := obj(obj(docs["run"])["payload"]), obj(obj(docs["config"])["payload"]), obj(obj(docs["bundle"])["payload"]), obj(obj(docs["plan"])["payload"])
-	var planTrials []string
-	if rawTrials, ok := planDoc["trials"].([]any); ok {
-		planTrials = make([]string, 0, len(rawTrials))
-		for _, tr := range rawTrials {
-			planTrials = append(planTrials, str(text(obj(tr)["trial_id"])))
-		}
-	}
-
-	modelDoc, engineDoc := obj(configDoc["model"]), obj(configDoc["engine"])
-	v := RunSummary{
-		RunId: r.ID, Path: r.Path, Status: "partial", Sealed: r.State == evidence.Sealed,
-		StopReason: a.stop, StartedAt: a.started, FinishedAt: a.finished,
-		Relation: text(runDoc["relation"]), ParentRunId: text(runDoc["parent_run_id"]),
-		ModelName: text(modelDoc["display_name"]), ModelPath: text(modelDoc["local_path"]),
-		Engine: text(engineDoc["adapter"]), EngineFamily: text(engineDoc["family"]),
-		Backend: text(engineDoc["backend"]), ServedModel: text(engineDoc["served_model"]),
-		Bundle: text(bundleDoc["bundle_id"]),
-	}
-	if r.BatchPath != "" {
-		v.BatchId = ptr(filepath.Base(r.BatchPath))
-	}
-	if a.stop != nil {
-		if runComplete(a.Progress, r, runDoc, a.stop) {
-			v.Completeness = ptr("complete")
-		} else {
-			v.Completeness = ptr("incomplete")
-		}
-	}
-	if score, ok := runScore(a.Progress.Cases, caseCategories(r.Inputs), str(v.Completeness) == "complete"); ok {
-		v.Score = &score
-	}
-	entry = cachedRunScan{
-		batchPath: batch, inputsSig: inSig, manifestSig: manSig, eventsSig: evSig, id: r.ID, path: r.Path, sealed: v.Sealed,
-		trialID: str(text(runDoc["trial_id"])), relation: str(text(runDoc["relation"])), parentRunID: str(text(runDoc["parent_run_id"])),
-		planTrialIDs: planTrials, baseSummary: v, resumableByEvents: resumableByEvents,
-	}
-	s.storeCachedRunScan(dir, entry)
-	return entry, true
-}
-
-func (s *Service) storeCachedRunScan(dir string, entry cachedRunScan) {
-	copied := cloneCachedRunScan(entry)
-	s.caches.mu.Lock()
-	defer s.caches.mu.Unlock()
-	if s.caches.runs == nil {
-		s.caches.runs = map[string]cachedRunScan{}
-	} else if len(s.caches.runs) >= 2048 {
-		clear(s.caches.runs)
-	}
-	s.caches.runs[dir] = copied
-}
