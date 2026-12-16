@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // Cached metadata entries stored in serviceCaches (guarded by serviceCaches.mu).
@@ -25,7 +24,6 @@ type cachedRemoteMeta struct {
 type cachedSweepEntry struct {
 	size, modTime int64
 	rec           SweepRecord
-	createdAt     time.Time
 }
 
 type cachedBatchMeta struct {
@@ -75,18 +73,18 @@ func runParallelBounded(n, maxWorkers int, fn func(i int)) {
 }
 
 func (s *Service) readRemoteMetaCached(metaPath, nodeID, remoteReportID string, isCanonical bool) (RemoteReportImportMeta, *ApiError) {
-	cleanPath := metaPath
-	if !isCanonical {
-		cleanPath = reportCacheKey(metaPath)
-	}
-	st, err := os.Lstat(cleanPath)
+	st, err := os.Lstat(metaPath)
 	if err != nil {
-		s.evictRemoteMetaCache(cleanPath)
+		s.evictRemoteMetaCache(metaPath)
 		return RemoteReportImportMeta{}, Err("not_found")
 	}
 	if !st.Mode().IsRegular() {
-		s.evictRemoteMetaCache(cleanPath)
+		s.evictRemoteMetaCache(metaPath)
 		return RemoteReportImportMeta{}, Err("report_unreadable")
+	}
+	cleanPath := metaPath
+	if !isCanonical {
+		cleanPath = reportCacheKey(metaPath)
 	}
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
@@ -123,8 +121,10 @@ func (s *Service) readRemoteMetaCached(metaPath, nodeID, remoteReportID string, 
 
 func (s *Service) evictRemoteMetaCache(path string) {
 	key := reportCacheKey(path)
+	parentKey := filepath.Join(reportCacheKey(filepath.Dir(path)), filepath.Base(path))
 	s.caches.mu.Lock()
 	delete(s.caches.remoteMetas, key)
+	delete(s.caches.remoteMetas, parentKey)
 	delete(s.caches.remoteMetas, filepath.Clean(path))
 	s.caches.mu.Unlock()
 }
@@ -192,8 +192,7 @@ func (s *Service) readSweepRecordCached(path, id string) (SweepRecord, *ApiError
 		rec.Recommendation = nil
 	}
 	if st.Mode().IsRegular() {
-		createdAt, _ := time.Parse(time.RFC3339Nano, rec.CreatedAt)
-		stored := cachedSweepEntry{size: size, modTime: modTime, rec: cloneSweepRecord(rec), createdAt: createdAt}
+		stored := cachedSweepEntry{size: size, modTime: modTime, rec: cloneSweepRecord(rec)}
 		s.caches.mu.Lock()
 		if s.caches.sweeps == nil {
 			s.caches.sweeps = map[string]cachedSweepEntry{}

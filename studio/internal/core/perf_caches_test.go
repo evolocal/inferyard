@@ -87,6 +87,43 @@ func TestRemoteReportCachingInvalidationAndCachedIndex(t *testing.T) {
 	}
 }
 
+func TestRemoteReportMetadataRejectsLeafSymlink(t *testing.T) {
+	ctx := context.Background()
+	hub := newMockRemoteHub()
+	peer := newMockNodePeer("node-symlink", "linux/amd64")
+	hub.peers[peer.info.NodeID] = peer
+	svc, workspace := newNodeTestService(t, hub)
+
+	const repID = "rep-symlink-1"
+	setRemoteReportResponse(peer, makeRemoteReportRaw(t, "run-sym", "Qwen3-32B.gguf", 51.0))
+	_, apiErr := svc.SyncNodeReport(ctx, "node-symlink", repID)
+	mustAPI(t, apiErr)
+
+	// Warm metadata and list caches first.
+	if _, err := svc.RemoteReportMetadata("node-symlink", repID); err != nil {
+		t.Fatalf("expected initial RemoteReportMetadata success, got %+v", err)
+	}
+	if all, err := svc.AllReports(); err != nil || len(all) != 1 {
+		t.Fatalf("expected 1 report before symlink replacement, got len=%d err=%+v", len(all), err)
+	}
+
+	// Replace import_meta.json with a symlink pointing outside the managed dir.
+	metaPath := filepath.Join(workspace, "remote_reports", "node-symlink", repID, "import_meta.json")
+	outsidePath := filepath.Join(t.TempDir(), "outside_import_meta.json")
+	raw, err := os.ReadFile(metaPath)
+	must(t, err)
+	mustWriteFile(t, outsidePath, raw, 0o600)
+	must(t, os.Remove(metaPath))
+	must(t, os.Symlink(outsidePath, metaPath))
+
+	if _, metaErr := svc.RemoteReportMetadata("node-symlink", repID); metaErr == nil || metaErr.Code != "report_unreadable" {
+		t.Fatalf("expected report_unreadable for symlinked import_meta.json, got %+v", metaErr)
+	}
+	if all, listErr := svc.AllReports(); listErr != nil || len(all) != 0 {
+		t.Fatalf("expected 0 reports when import_meta.json is symlinked, got len=%d err=%+v", len(all), listErr)
+	}
+}
+
 func writeParityRunFixture(t *testing.T, dir, runID string, sealed, compress bool, durationOnly bool) {
 	t.Helper()
 	inputs := map[string]any{
@@ -196,15 +233,27 @@ func TestFastHistoryScanMatchesLegacyScanPlainAndGzip(t *testing.T) {
 		})
 	}
 
-	// Verify corrupt JSONL and non-increasing seq are still rejected.
-	badDir := filepath.Join(root, "bad_seq")
-	writeParityRunFixture(t, badDir, "run-bad-seq", true, false, false)
-	mustWriteFile(t, filepath.Join(badDir, "events.jsonl"), []byte(
-		`{"seq":2,"utc":"2026-12-01T00:00:01Z","phase":"run","event_type":"request_started","request_id":"r1","data":{"case_id":"c1"}}`+"\n"+
-			`{"seq":2,"utc":"2026-12-01T00:00:02Z","phase":"run","event_type":"content","request_id":"r1","data":{"text":"dup"}}`+"\n",
-	), 0o600)
-	if _, ok := s.scanRunCached(badDir, ""); ok {
-		t.Fatal("expected non-increasing seq content event to be rejected")
+	// Verify corrupt JSONL, non-increasing seq, bad phase type, and escaped duplicate seq are rejected.
+	badCases := []struct {
+		name string
+		line string
+	}{
+		{"bad_seq", `{"seq":2,"utc":"2026-12-01T00:00:02Z","phase":"run","event_type":"content","request_id":"r1","data":{"text":"dup"}}`},
+		{"bad_phase_type", `{"seq":3,"phase":3,"event_type":"content"}`},
+		{"escaped_duplicate_seq", `{"seq":3,"s\u0065q":1,"event_type":"content"}`},
+	}
+	for _, bc := range badCases {
+		t.Run(bc.name, func(t *testing.T) {
+			badDir := filepath.Join(root, bc.name)
+			writeParityRunFixture(t, badDir, "run-"+bc.name, true, false, false)
+			mustWriteFile(t, filepath.Join(badDir, "events.jsonl"), []byte(
+				`{"seq":2,"utc":"2026-12-01T00:00:01Z","phase":"run","event_type":"request_started","request_id":"r1","data":{"case_id":"c1"}}`+"\n"+
+					bc.line+"\n",
+			), 0o600)
+			if _, ok := s.scanRunCached(badDir, ""); ok {
+				t.Fatalf("expected %s event line to be rejected", bc.name)
+			}
+		})
 	}
 }
 

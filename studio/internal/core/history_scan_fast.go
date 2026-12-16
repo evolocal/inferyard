@@ -180,57 +180,6 @@ func parseRunInputsFast(raw []byte) (parsedRunInputs, bool) {
 	return out, true
 }
 
-var (
-	seqPrefixBytes     = []byte(`{"seq":`)
-	seqKeyBytes        = []byte(`"seq"`)
-	contentEventMarker = []byte(`,"event_type":"content"`)
-	eventTypeKeyBytes  = []byte(`"event_type"`)
-)
-
-// fastTrySkipContentEvent validates and skips a standard top-level "content"
-// streaming event without reflection or heap allocation.
-// When handled is false, callers fall back to full typed JSON unmarshaling.
-func fastTrySkipContentEvent(trimmed []byte, prevSeq int64) (seq int64, handled bool, err error) {
-	if !bytes.HasPrefix(trimmed, seqPrefixBytes) {
-		return 0, false, nil
-	}
-	i := len(seqPrefixBytes)
-	start := i
-	var parsedSeq int64
-	for i < len(trimmed) && trimmed[i] >= '0' && trimmed[i] <= '9' {
-		if i-start >= 18 {
-			return 0, false, nil
-		}
-		parsedSeq = parsedSeq*10 + int64(trimmed[i]-'0')
-		i++
-	}
-	if i == start || i >= len(trimmed) || trimmed[i] != ',' {
-		return 0, false, nil
-	}
-	relIdx := bytes.Index(trimmed[i:], contentEventMarker)
-	if relIdx < 0 {
-		return 0, false, nil
-	}
-	etIdx := i + relIdx
-	afterET := etIdx + len(contentEventMarker)
-	if afterET >= len(trimmed) || (trimmed[afterET] != ',' && trimmed[afterET] != '}') {
-		return 0, false, nil
-	}
-	if bytes.IndexByte(trimmed[i:etIdx], '{') >= 0 || bytes.IndexByte(trimmed[i:etIdx], '[') >= 0 {
-		return 0, false, nil
-	}
-	if bytes.Index(trimmed[i:], seqKeyBytes) >= 0 || bytes.Index(trimmed[afterET:], eventTypeKeyBytes) >= 0 {
-		return 0, false, nil
-	}
-	if !json.Valid(trimmed) {
-		return 0, true, fmt.Errorf("invalid JSONL")
-	}
-	if parsedSeq <= prevSeq {
-		return 0, true, fmt.Errorf("non-increasing seq %d", parsedSeq)
-	}
-	return parsedSeq, true, nil
-}
-
 func readLineReusable(br *bufio.Reader, scratch *[]byte) ([]byte, error) {
 	chunk, err := br.ReadSlice('\n')
 	if err != bufio.ErrBufferFull {
@@ -296,16 +245,6 @@ func scanRunEventsFast(dir string, in parsedRunInputs) (fastEventsOutcome, error
 		if !utf8.Valid(trimmed) || len(trimmed) == 0 || trimmed[0] != '{' {
 			readErr = fmt.Errorf("invalid JSONL")
 			break
-		}
-		if out.started != nil {
-			if seq, handled, skipErr := fastTrySkipContentEvent(trimmed, prevSeq); handled {
-				if skipErr != nil {
-					readErr = skipErr
-					break
-				}
-				prevSeq = seq
-				continue
-			}
 		}
 		var row fastEventRow
 		if uErr := json.Unmarshal(trimmed, &row); uErr != nil {

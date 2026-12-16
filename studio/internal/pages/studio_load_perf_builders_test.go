@@ -165,22 +165,22 @@ func writeSyntheticRunDir(tb testing.TB, dir, runID, trialID string, sealed bool
 	seq, startTS := int64(1), time.Date(2026, 12, 1, 7, idx, 0, 0, time.UTC)
 	for k := range numCases {
 		reqID, cid, ts := fmt.Sprintf("req-%03d", k+1), caseIDs[k], startTS.Add(time.Duration(k)*time.Second).Format(time.RFC3339Nano)
-		fmt.Fprintf(&buf, `{"seq":%d,"utc":%q,"phase":"run","event_type":"request_started","request_id":%q,"data":{"case_id":%q,"plan_index":%d}}`+"\n", seq, ts, reqID, cid, k)
+		fmt.Fprintf(&buf, `{"data":{"case_id":%q,"plan_index":%d},"event_type":"request_started","phase":"run","request_id":%q,"seq":%d,"utc":%q}`+"\n", cid, k, reqID, seq, ts)
 		seq++
 		for tok := range 50 {
-			fmt.Fprintf(&buf, `{"seq":%d,"utc":%q,"phase":"run","event_type":"content","request_id":%q,"data":{"text":"推理输出片段-%02d-中文内容测试 "}}`+"\n", seq, ts, reqID, tok)
+			fmt.Fprintf(&buf, `{"data":{"text":"推理输出片段-%02d-中文内容测试 "},"event_type":"content","phase":"run","request_id":%q,"seq":%d,"utc":%q}`+"\n", tok, reqID, seq, ts)
 			seq++
 		}
-		fmt.Fprintf(&buf, `{"seq":%d,"utc":%q,"phase":"run","event_type":"request_finished","request_id":%q,"data":{"execution_state":"completed","t_send_ns":1000000000,"t_terminal_ns":1850000000}}`+"\n", seq, ts, reqID)
+		fmt.Fprintf(&buf, `{"data":{"execution_state":"completed","t_send_ns":1000000000,"t_terminal_ns":1850000000},"event_type":"request_finished","phase":"run","request_id":%q,"seq":%d,"utc":%q}`+"\n", reqID, seq, ts)
 		seq++
 		q := "pass"
 		if k%7 == 0 {
 			q = "fail"
 		}
-		fmt.Fprintf(&buf, `{"seq":%d,"utc":%q,"phase":"score","event_type":"score","request_id":%q,"data":{"category":%q,"quality_state":%q}}`+"\n", seq, ts, reqID, cats[k%len(cats)], q)
+		fmt.Fprintf(&buf, `{"data":{"category":%q,"quality_state":%q},"event_type":"score","phase":"score","request_id":%q,"seq":%d,"utc":%q}`+"\n", cats[k%len(cats)], q, reqID, seq, ts)
 		seq++
 	}
-	fmt.Fprintf(&buf, `{"seq":%d,"utc":%q,"phase":"run","event_type":"run_stopped","data":{"reason":"completed"}}`+"\n", seq, startTS.Add(5*time.Minute).Format(time.RFC3339Nano))
+	fmt.Fprintf(&buf, `{"data":{"reason":"completed"},"event_type":"run_stopped","phase":"run","seq":%d,"utc":%q}`+"\n", seq, startTS.Add(5*time.Minute).Format(time.RFC3339Nano))
 	if sealed {
 		var gzBuf bytes.Buffer
 		zw := gzip.NewWriter(&gzBuf)

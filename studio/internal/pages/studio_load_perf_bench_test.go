@@ -82,25 +82,32 @@ func BenchmarkReportsPageWarmRefresh(b *testing.B) {
 	}
 }
 
-func openReportAndWait(b *testing.B, s *viewState, ref string) {
-	b.Helper()
-	done := make(chan struct{}, 4)
-	prev := s.updateWindow
-	s.updateWindow = func(fn func()) {
-		fn()
-		if s.openedReport != nil && !s.openedReport.loading {
-			select {
-			case done <- struct{}{}:
-			default:
-			}
+func attachQueuedUpdates(s *viewState) chan func() {
+	updates := make(chan func(), 16)
+	s.updateWindow = func(fn func()) { updates <- fn }
+	return updates
+}
+
+func drainQueuedUpdates(updates chan func()) {
+	for {
+		select {
+		case fn := <-updates:
+			fn()
+		default:
+			return
 		}
 	}
-	defer func() { s.updateWindow = prev }()
+}
+
+func openReportAndWait(b *testing.B, s *viewState, updates chan func(), ref string) {
+	b.Helper()
+	drainQueuedUpdates(updates)
 	s.openReportAtRun(ref, 0)
-	if s.openedReport != nil && !s.openedReport.loading {
-		return
+	for s.openedReport != nil && s.openedReport.loading {
+		fn := <-updates
+		fn()
 	}
-	<-done
+	drainQueuedUpdates(updates)
 }
 
 func BenchmarkReportDetailOpenLocalCold(b *testing.B) {
@@ -109,8 +116,9 @@ func BenchmarkReportDetailOpenLocalCold(b *testing.B) {
 	for b.Loop() {
 		svc, cleanup := ws.newService(b)
 		s := ws.newViewState(context.Background(), svc, "reports")
+		updates := attachQueuedUpdates(s)
 		s.loaded, s.hydrating = true, false
-		openReportAndWait(b, s, ws.multiReportID)
+		openReportAndWait(b, s, updates, ws.multiReportID)
 		if s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 3 {
 			b.Fatalf("local report open failed: %+v", s.openedReport)
 		}
@@ -130,12 +138,13 @@ func BenchmarkReportDetailOpenLocalWarm(b *testing.B) {
 	s := ws.newViewState(context.Background(), svc, "reports")
 	s.bootstrap()
 	s.refreshMask(refreshAll)
+	updates := attachQueuedUpdates(s)
 	tt := renderThemed(s.view, 1280, 900)
 	tt.Frame()
 
 	b.ResetTimer()
 	for b.Loop() {
-		openReportAndWait(b, s, ws.multiReportID)
+		openReportAndWait(b, s, updates, ws.multiReportID)
 		if s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 3 {
 			b.Fatalf("warm local report open failed: %+v", s.openedReport)
 		}
@@ -151,12 +160,13 @@ func BenchmarkReportDetailOpenRemoteWarm(b *testing.B) {
 	s := ws.newViewState(context.Background(), svc, "reports")
 	s.bootstrap()
 	s.refreshMask(refreshAll)
+	updates := attachQueuedUpdates(s)
 	tt := renderThemed(s.view, 1280, 900)
 	tt.Frame()
 
 	b.ResetTimer()
 	for b.Loop() {
-		openReportAndWait(b, s, ws.remoteReportRef)
+		openReportAndWait(b, s, updates, ws.remoteReportRef)
 		if s.openedReport == nil || s.openedReport.index == nil || len(s.openedReport.index.Runs) != 2 {
 			b.Fatalf("remote report open failed: %+v", s.openedReport)
 		}
