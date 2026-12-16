@@ -171,7 +171,7 @@ func probeHFMirrorAPI(ctx context.Context, client *http.Client, endpoint, probeP
 	}()
 
 	if isHTTPRedirectStatus(resp.StatusCode) {
-		return classifyHFMirrorRedirect(endpoint, req.URL, resp.StatusCode, resp.Header.Get("Location"), false)
+		return classifyHFMirrorRedirect(endpoint, req.URL, resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -332,21 +332,16 @@ func resolveProbeRedirect(reqURL *url.URL, location string) (*url.URL, bool) {
 	return resolved, true
 }
 
-func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, location string, fileStage bool) HFMirrorProbeResult {
+func classifyHFMirrorRedirect(endpoint string, reqURL *url.URL, statusCode int, location string) HFMirrorProbeResult {
 	if resolved, ok := resolveProbeRedirect(reqURL, location); ok {
 		targetHost := strings.ToLower(resolved.Hostname())
 		endpointHost := endpointHostname(endpoint)
 		if isHFOriginHost(targetHost) && !isHFOriginHost(endpointHost) {
-			cause := ""
-			if fileStage {
-				cause = HFMirrorCauseFileRedirected
-			}
 			return HFMirrorProbeResult{
 				Endpoint:       endpoint,
 				Status:         HFMirrorProbeRedirectedToOrigin,
 				HTTPStatus:     statusCode,
 				RedirectTarget: SanitizeURL(resolved.String()),
-				Cause:          cause,
 			}
 		}
 	}

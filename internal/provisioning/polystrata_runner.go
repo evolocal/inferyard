@@ -24,6 +24,7 @@ type psSetupRequest struct {
 	family, model, backend, modelSource, gguf    string
 	contextSize                                  *int
 	proxyOrigin                                  string
+	env                                          map[string]string
 	timeout                                      time.Duration
 	emitter                                      *ProgressEmitter
 }
@@ -62,7 +63,7 @@ func psSetupErr(reason, stage, cause, logPath string, code int, extra map[string
 	return NewPrepError(reason, code, d)
 }
 
-func psPrepareSetupEnv(root, modelSource, proxyOrigin string) ([]string, error) {
+func psPrepareSetupEnv(root, modelSource, proxyOrigin string, overrideEnv map[string]string) ([]string, error) {
 	cfgDir := filepath.Join(root, ConfigDirName)
 	if psExistsLstat(cfgDir) && (psIsLinkedPath(cfgDir) || !psIsDirPath(cfgDir)) {
 		return nil, NewPrepError("output_exists", 2, nil)
@@ -70,7 +71,15 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin string) ([]string, error) 
 	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
 		return nil, diskErr(err)
 	}
-	envMap := psEnvMap(nil)
+	var envMap map[string]string
+	if overrideEnv != nil {
+		envMap = make(map[string]string, len(overrideEnv)+6)
+		for k, v := range overrideEnv {
+			envMap[k] = v
+		}
+	} else {
+		envMap = psEnvMap(nil)
+	}
 	envMap["PYTHONUNBUFFERED"], envMap["PYTHONUTF8"] = "1", "1"
 	psSetConfigEnv(envMap, cfgDir)
 	if modelSource != "" {
@@ -104,7 +113,7 @@ func psRunSetupProcess(ctx context.Context, req psSetupRequest) (string, error) 
 	if isJSONL && req.system != "Darwin" {
 		cmdArgs = append(cmdArgs, "--output", "jsonl")
 	}
-	runEnv, err := psPrepareSetupEnv(req.root, req.modelSource, req.proxyOrigin)
+	runEnv, err := psPrepareSetupEnv(req.root, req.modelSource, req.proxyOrigin, req.env)
 	if err != nil {
 		return "", err
 	}

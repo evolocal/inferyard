@@ -3,6 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -234,5 +239,86 @@ func TestPolystrataProvisionEnvHFMirrorAndDisableXet(t *testing.T) {
 	env = s.polystrataProvisionEnv("")
 	if env == nil || env["HF_HUB_DISABLE_XET"] != "1" {
 		t.Fatalf("expected HF_HUB_DISABLE_XET=1 for HF_ENDPOINT env mirror, got %+v", env)
+	}
+}
+
+func TestStudioPolystrataModelAcquireReachesChildWithMirrorEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake venv wrapper")
+	}
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 required for fake setup.py")
+	}
+	t.Setenv("HF_ENDPOINT", "https://inherited-parent.example")
+	t.Setenv("HF_HUB_DISABLE_XET", "")
+
+	tmp := t.TempDir()
+	s := newNoCLIW3aService(t, tmp)
+	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("true")})
+	mustAPI(t, apiErr)
+
+	instRoot := filepath.Join(tmp, "ps-inst")
+	dataDir := filepath.Join(tmp, "ps-data")
+	envOut := filepath.Join(tmp, "child-env.json")
+	for _, dir := range []string{
+		filepath.Join(instRoot, ".venv", "bin"),
+		filepath.Join(instRoot, "terminal"),
+		filepath.Join(instRoot, "engine", "build-metal"),
+		dataDir,
+	} {
+		must(t, os.MkdirAll(dir, 0o755))
+	}
+	venvPy := filepath.Join(instRoot, ".venv", "bin", "python")
+	must(t, os.WriteFile(venvPy, []byte("#!/bin/sh\nexec \""+py+"\" \"$@\"\n"), 0o755))
+	setupPy := `import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+Path(` + fmt.Sprintf("%q", envOut) + `).write_text(json.dumps({
+    "hf_endpoint": os.environ.get("HF_ENDPOINT", ""),
+    "disable_xet": os.environ.get("HF_HUB_DISABLE_XET", ""),
+    "strata_source": os.environ.get("STRATA_SOURCE", ""),
+}), encoding="utf-8")
+data_dir = Path(args[args.index("--data-dir") + 1])
+root = Path(__file__).resolve().parent.parent
+exe = root / "engine" / "build-metal" / "strata"
+exe.write_text("#!/bin/sh\nexit 0\n")
+exe.chmod(0o755)
+pack = data_dir / "packs" / "q2_0"
+pack.mkdir(parents=True, exist_ok=True)
+cfg = root / "terminal" / "strata-q2_0.json"
+cfg.write_text(json.dumps({"exe": str(exe), "cwd": str(root / "engine"), "args": ["--pack", str(pack), "--max-context", "8192"], "model_name": "qwen-q2_0"}))
+print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg)}), flush=True)
+`
+	must(t, os.WriteFile(filepath.Join(instRoot, "terminal", "setup.py"), []byte(setupPy), 0o644))
+	must(t, os.WriteFile(filepath.Join(instRoot, "terminal", "server.py"), []byte("# fake server\n"), 0o644))
+	instFile := filepath.Join(instRoot, "installation.json")
+	instRaw, _ := json.Marshal(map[string]any{
+		"schema_version":    3,
+		"definition":        "local-engine-installation.v1",
+		"family":            "polystrata",
+		"executable":        venvPy,
+		"working_directory": filepath.Join(instRoot, "terminal"),
+		"runtime_roots":     []string{instRoot, dataDir},
+		"environment":       map[string]string{},
+	})
+	must(t, os.WriteFile(instFile, instRaw, 0o600))
+
+	lin := [2]string{"Linux", "x64"}
+	opts := polystrataModelAcquireOptions(&PolystrataModelRequest{
+		Installation: instFile, Family: "qwen", Model: "Q2_0", Backend: "cuda", ModelSource: "huggingface",
+	}, dataDir, "", s.polystrataProvisionEnv(""), provisioning.NewProgressEmitter(nil, nil))
+	opts.PlatformInfo = &lin
+	opts.DiskFreeFn = func(string) (int64, error) { return 500 * 1024 * 1024 * 1024, nil }
+
+	if _, err := provisioning.AcquirePolystrataModel(context.Background(), opts); err != nil {
+		t.Fatalf("AcquirePolystrataModel failed: %v", err)
+	}
+	raw, err := os.ReadFile(envOut)
+	must(t, err)
+	var got map[string]string
+	must(t, json.Unmarshal(raw, &got))
+	if got["hf_endpoint"] != HFMirrorEndpoint || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
+		t.Fatalf("child setup.py received unexpected env: %+v", got)
 	}
 }

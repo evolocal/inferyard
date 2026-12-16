@@ -350,7 +350,7 @@ func PreparePolystrata(ctx context.Context, opts PolystrataPrepareOptions) (map[
 		root: outPath, venvPy: venvPy, dataDir: dataPath, logPath: logPath, mode: "text", system: pf.Platform,
 		family: firstNonEmpty(pf.ResolvedFamily, opts.Family), model: firstNonEmpty(pf.ResolvedModel, opts.ModelSize),
 		contextSize: opts.ContextSize, backend: opts.Backend, modelSource: opts.ModelSource, gguf: ggufResolved,
-		proxyOrigin: opts.ProxyOrigin, timeout: timeout, emitter: opts.Emitter,
+		proxyOrigin: opts.ProxyOrigin, env: opts.Env, timeout: timeout, emitter: opts.Emitter,
 	}); err != nil {
 		return nil, err
 	}
