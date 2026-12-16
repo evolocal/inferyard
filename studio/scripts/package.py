@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 import release_common as common
+import windows_installer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LICENSE_SOURCE = REPO_ROOT / "LICENSE"
@@ -58,11 +60,23 @@ def require_verified_build(executable: Path, source_commit: str, target: str) ->
     return info
 
 
+def require_verified_cli_build(
+    executable: Path, source_commit: str, target: str
+) -> dict[str, common.JsonData]:
+    info = build_info(executable)
+    common.validate_cli_build_info(info, source_commit, target)
+    return info
+
+
 def packaged_binary_relpath(target: str) -> str:
     executable = common.executable_name(target)
     if target.startswith("darwin"):
         return f"InferYard Studio.app/Contents/MacOS/{executable}"
     return executable
+
+
+def packaged_cli_relpath(target: str) -> str:
+    return common.packaged_cli_relpath(target)
 
 
 def third_party_notices_text() -> str:
@@ -91,10 +105,18 @@ def build_bundled_catalog_bytes() -> bytes:
     return (json.dumps({"catalog": catalog, "evidence": evidence}, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def assemble_distribution(directory: Path, version: str, target: str, binary: Path) -> None:
+def assemble_distribution(
+    directory: Path,
+    version: str,
+    target: str,
+    binary: Path,
+    cli_binary: Path | None = None,
+) -> None:
     executable = common.executable_name(target)
     if not LICENSE_SOURCE.is_file():
         raise ValueError("license_missing")
+    if cli_binary is not None and not cli_binary.is_file():
+        raise ValueError(f"cli build output missing: {cli_binary}")
     notices = third_party_notices_text()
     bundled_catalog = build_bundled_catalog_bytes()
     directory.mkdir(parents=True)
@@ -107,6 +129,10 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         for loc in ("en", "zh-Hans"):
             (bundle / "Resources" / f"{loc}.lproj").mkdir(parents=True, exist_ok=True)
         shutil.copy2(binary, bundle / "MacOS" / executable)
+        if cli_binary is not None:
+            cli_dest = directory / packaged_cli_relpath(target)
+            shutil.copy2(cli_binary, cli_dest)
+            os.chmod(cli_dest, 0o755)
         shutil.copy2(ICON_ICNS_SOURCE, bundle / "Resources" / "AppIcon.icns")
         shutil.copy2(LICENSE_SOURCE, bundle / "Resources" / "LICENSE")
         (bundle / "Resources" / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
@@ -122,6 +148,12 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
                                NSHighResolutionCapable=True, NSPrincipalClass="NSApplication"), output)
         return
     shutil.copy2(binary, directory / executable)
+    if cli_binary is not None:
+        cli_dest = directory / packaged_cli_relpath(target)
+        cli_dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cli_binary, cli_dest)
+        if target.startswith("linux"):
+            os.chmod(cli_dest, 0o755)
     shutil.copy2(LICENSE_SOURCE, directory / "LICENSE")
     (directory / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
     (directory / "catalog.bundle.json").write_bytes(bundled_catalog)
@@ -130,14 +162,23 @@ def assemble_distribution(directory: Path, version: str, target: str, binary: Pa
         if not ICON_PNG_SOURCE.is_file():
             raise ValueError("icon_png_missing")
         shutil.copy2(ICON_PNG_SOURCE, directory / "icon.png")
-        instructions += "Run: ./inferyard-studio\nNative UI: GTK 3 with OpenGL rendering. Desktop notifications need a notification service.\n"
+        instructions += (
+            "Run: ./inferyard-studio\n"
+            "CLI: ./inferyard\n"
+            "Native UI: GTK 3 with OpenGL rendering. Desktop notifications need a notification service.\n"
+        )
     else:
         if not ICON_ICO_SOURCE.is_file():
             raise ValueError("icon_ico_missing")
         shutil.copy2(ICON_ICO_SOURCE, directory / "icon.ico")
-        instructions += "Run: inferyard-studio.exe\nRequires Windows 10/11; native UI uses Direct3D 11.\n"
+        instructions += (
+            "Run: inferyard-studio.exe\n"
+            "CLI: bin\\inferyard.exe (added to user PATH by installer)\n"
+            "Requires Windows 10/11; native UI uses Direct3D 11.\n"
+        )
     instructions += (
-        "\nOn launch, Studio automatically prepares the local runtime environment (uv, inferyard CLI, workspace directories, and hardware check) in a non-blocking top strip.\n"
+        "\nStudio uses its built-in benchmark core and bundles the matching inferyard CLI. "
+        "On launch, it checks hardware and prepares the workspace directories.\n"
         "Adjust the unified Workspace Directory, download source, or HTTP(S) proxy inline or in Settings.\n"
         "Desktop application with MyGo native UI and reports rendered from studio.json in the main window.\n"
         "Studio starts and manages the model engine, stops its owned engine on shutdown (unless keep-running is enabled), and never restarts it automatically.\n"
@@ -160,61 +201,13 @@ def make_dmg(archive: Path, distribution: Path) -> None:
         ], check=True)
 
 
-def inno_path(path: Path) -> str:
-    return str(path.resolve()).replace("/", "\\")
+inno_path = windows_installer.inno_path
 
 
 def make_windows_installer(archive: Path, distribution: Path) -> None:
-    version = common.studio_version()
-    executable = common.executable_name("windows-amd64")
-    script = f"""[Setup]
-AppName=InferYard Studio
-AppVersion={version}
-AppVerName=InferYard Studio {version}
-AppPublisher=Xudong Guo
-DefaultDirName={{autopf}}\\InferYard Studio
-DefaultGroupName=InferYard Studio
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
-OutputDir={inno_path(archive.parent)}
-OutputBaseFilename={archive.stem}
-LicenseFile={inno_path(distribution / "LICENSE")}
-InfoBeforeFile={inno_path(distribution / "README.txt")}
-SetupIconFile={inno_path(distribution / "icon.ico")}
-UninstallDisplayName=InferYard Studio
-UninstallDisplayIcon={{app}}\\icon.ico
-VersionInfoVersion={version}.0
-VersionInfoCompany=Xudong Guo
-VersionInfoDescription=InferYard Studio Installer
-VersionInfoProductName=InferYard Studio
-VersionInfoProductVersion={version}.0
-DisableProgramGroupPage=yes
-WizardStyle=modern
-Compression=lzma2
-SolidCompression=yes
-
-[Files]
-Source: "{inno_path(distribution / executable)}"; DestDir: "{{app}}"; Flags: ignoreversion
-Source: "{inno_path(distribution / "LICENSE")}"; DestDir: "{{app}}"; Flags: ignoreversion
-Source: "{inno_path(distribution / "THIRD_PARTY_NOTICES.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
-Source: "{inno_path(distribution / "README.txt")}"; DestDir: "{{app}}"; Flags: ignoreversion
-Source: "{inno_path(distribution / "icon.ico")}"; DestDir: "{{app}}"; Flags: ignoreversion
-Source: "{inno_path(distribution / "catalog.bundle.json")}"; DestDir: "{{app}}"; Flags: ignoreversion
-
-[Icons]
-Name: "{{group}}\\InferYard Studio"; Filename: "{{app}}\\inferyard-studio.exe"; IconFilename: "{{app}}\\icon.ico"
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{{app}}"
-"""
-    with tempfile.TemporaryDirectory() as directory:
-        script_path = Path(directory) / "installer.iss"
-        script_path.write_text(script, encoding="utf-8-sig")
-        subprocess.run([
-            r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "/Qp", str(script_path)
-        ], check=True)
+    windows_installer.compile_windows_installer(
+        archive, distribution, common.studio_version(), run=subprocess.run
+    )
 
 
 def sign_macos_artifact(
@@ -249,6 +242,9 @@ def package(root: Path) -> None:
     root = Path(root)
     for target in common.TARGETS:
         require_release_build(root / "build" / target / common.executable_name(target))
+        cli_binary = root / "build" / target / common.cli_executable_name(target)
+        if not cli_binary.is_file():
+            raise ValueError(f"cli build output missing: {cli_binary}")
     version = common.studio_version()
     directories = [
         root / "dist" / common.distribution_name(version, target) for target in common.TARGETS
@@ -260,7 +256,11 @@ def package(root: Path) -> None:
         )
     for target, directory in zip(common.TARGETS, directories):
         assemble_distribution(
-            directory, version, target, root / "build" / target / common.executable_name(target)
+            directory,
+            version,
+            target,
+            root / "build" / target / common.executable_name(target),
+            root / "build" / target / common.cli_executable_name(target),
         )
         print(f"{directory.relative_to(root)}: packaged")
 
@@ -271,10 +271,11 @@ def package_target(
     out: Path,
     root: Path = common.STUDIO_ROOT,
     *,
+    cli_binary: Path | None = None,
     sign_identity: str | None = None,
     sign_keychain: str | None = None,
 ) -> dict[str, common.JsonData]:
-    """Package one verified release target into a new output directory with a receipt."""
+    """Package one verified release target into an output directory with a receipt."""
     if target not in common.TARGETS:
         raise ValueError(f"unknown target: {target}")
     if sign_keychain and not sign_identity:
@@ -283,21 +284,41 @@ def package_target(
     binary = Path(root) / "build" / target / common.executable_name(target)
     if not binary.is_file():
         raise ValueError(f"build output missing: {binary}")
+    resolved_cli = (
+        Path(cli_binary)
+        if cli_binary is not None
+        else Path(root) / "build" / target / common.cli_executable_name(target)
+    )
+    if not resolved_cli.is_file():
+        raise ValueError(f"cli build output missing: {resolved_cli}")
     info = require_verified_build(binary, source_commit, target)
+    require_verified_cli_build(resolved_cli, source_commit, target)
     version = common.studio_version()
-    out.mkdir(parents=True)
+    distribution = common.distribution_name(version, target)
+    dist_dir = out / distribution
+    archive = out / common.archive_name(version, target)
+    receipt_path = out / f"studio-package-{target}.json"
+    existing = [str(path) for path in (dist_dir, archive, receipt_path) if path.exists()]
+    if existing:
+        raise FileExistsError("package outputs already exist: " + ", ".join(existing))
+    out_existed = out.exists()
+    out.mkdir(parents=True, exist_ok=True)
     try:
-        distribution = common.distribution_name(version, target)
-        assemble_distribution(out / distribution, version, target, binary)
+        assemble_distribution(dist_dir, version, target, binary, resolved_cli)
         if sign_identity and target.startswith("darwin"):
             sign_macos_artifact(
-                out / distribution / "InferYard Studio.app",
+                dist_dir / packaged_cli_relpath(target),
                 sign_identity,
                 sign_keychain,
                 hardened_runtime=True,
             )
-        archive = out / common.archive_name(version, target)
-        make_archive(archive, out / distribution)
+            sign_macos_artifact(
+                dist_dir / "InferYard Studio.app",
+                sign_identity,
+                sign_keychain,
+                hardened_runtime=True,
+            )
+        make_archive(archive, dist_dir)
         if sign_identity and target.startswith("darwin"):
             sign_macos_artifact(
                 archive,
@@ -307,7 +328,9 @@ def package_target(
             )
         archive_raw = archive.read_bytes()
         binary_relpath = packaged_binary_relpath(target)
-        binary_raw = (out / distribution / binary_relpath).read_bytes()
+        binary_raw = (dist_dir / binary_relpath).read_bytes()
+        cli_relpath = packaged_cli_relpath(target)
+        cli_raw = (dist_dir / cli_relpath).read_bytes()
         receipt = {
             "kind": common.PACKAGE_KIND,
             "version": version,
@@ -318,13 +341,21 @@ def package_target(
             "binary": common.file_record(
                 f"{distribution}/{binary_relpath}", binary_raw
             ),
+            "cli_binary": common.file_record(
+                f"{distribution}/{cli_relpath}", cli_raw
+            ),
             "build_info": info,
         }
-        with (out / f"studio-package-{target}.json").open("x", encoding="utf-8") as stream:
+        with receipt_path.open("x", encoding="utf-8") as stream:
             json.dump(receipt, stream, indent=2)
             stream.write("\n")
     except BaseException:
-        shutil.rmtree(out, ignore_errors=True)
+        if not out_existed:
+            shutil.rmtree(out, ignore_errors=True)
+        else:
+            shutil.rmtree(dist_dir, ignore_errors=True)
+            archive.unlink(missing_ok=True)
+            receipt_path.unlink(missing_ok=True)
         raise
     return receipt
 
@@ -333,7 +364,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", choices=common.TARGETS)
     parser.add_argument("--source-commit", help="full source SHA the build must match")
-    parser.add_argument("--out", type=Path, help="new output directory for the package")
+    parser.add_argument("--out", type=Path, help="output directory for the package")
+    parser.add_argument(
+        "--cli-binary",
+        type=Path,
+        help="path to standalone inferyard CLI binary (defaults to build/<target>/inferyard[.exe])",
+    )
     parser.add_argument("--sign-identity", help="macOS codesign identity (SHA-1 or Common Name)")
     parser.add_argument("--sign-keychain", help="optional macOS keychain path for codesign")
     args = parser.parse_args()
@@ -346,6 +382,7 @@ def main() -> None:
         args.target,
         args.source_commit,
         args.out,
+        cli_binary=args.cli_binary,
         sign_identity=args.sign_identity,
         sign_keychain=args.sign_keychain,
     )

@@ -392,7 +392,13 @@ func applyLinuxExtracted(extractedRoot, exePath string) error {
 	if err := atomicCopyFile(filepath.Join(extractedRoot, "inferyard-studio"), exePath, 0o755); err != nil {
 		return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
 	}
-	for _, companion := range []string{"LICENSE", "README.txt", "icon.png"} {
+	cliSrc := filepath.Join(extractedRoot, "inferyard")
+	if info, err := os.Stat(cliSrc); err == nil && info.Mode().IsRegular() {
+		if err := atomicCopyFile(cliSrc, filepath.Join(targetDir, "inferyard"), 0o755); err != nil {
+			return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
+		}
+	}
+	for _, companion := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "README.txt", "icon.png", "catalog.bundle.json"} {
 		src := filepath.Join(extractedRoot, companion)
 		if info, err := os.Stat(src); err == nil && info.Mode().IsRegular() {
 			_ = atomicCopyFile(src, filepath.Join(targetDir, companion), 0o644)

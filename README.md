@@ -28,30 +28,39 @@
 - **Trustworthy, reproducible benchmarks:** Evaluates local models on frozen, human-reviewed task sets with deterministic rules—never another model's opinion. Quality, speed, and live resource curves stay separate, and every raw answer stays on disk for verification.
 - **Find the best setup automatically:** Runs standard quality tests, **Long-Context Speed** (`64K`–`256K`), and **Best Config** comparisons so you can quickly find the fastest, most accurate combination for your hardware.
 - **Run and chat in one workbench:** Launches local OpenAI-compatible model services side by side with live resource monitoring and a built-in **Chat** supporting **Thinking Mode**.
-- **Native and ready out of the box:** Ships as a lightweight native desktop app ([InferYard Studio](studio/README.md)) and standalone CLI (`inferyard`)—no Python setup needed to get started.
+- **Native and ready out of the box:** Ships as a lightweight native desktop app ([InferYard Studio](studio/README.md)) bundled with the matching `inferyard` CLI, plus a standalone headless CLI for servers and CI—no Python setup needed to get started.
 - **Scale across multiple machines:** Pairs remote macOS, Windows, and Linux machines in one workspace, exposes remote model services locally, and compares reports across hardware.
 - **Share results and automate:** Exports clean [benchmark images](studio/README.md#export-a-benchmark-image), lets you opt in to [share verified runs](studio/README.md#share-results-with-the-community) to the community leaderboard, and connects AI clients through a built-in [local MCP server](studio/README.md#local-mcp-server).
 
 ## Quick start
 
-### Desktop (InferYard Studio)
+### Desktop (InferYard Studio + built-in CLI)
 
-Download the installer for macOS, Windows, or Linux from [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Open **Models → Recommended** to get a model running, or switch to **Benchmark** to run a task set.
+Download the installer for macOS, Windows, or Linux from [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Every Studio package bundles the matching `inferyard` CLI and keeps it synchronized automatically when Studio updates:
 
-### Terminal (`inferyard` CLI)
+- **Windows:** the installer places `inferyard.exe` in `{app}\bin` and adds it to your user `PATH` automatically.
+- **macOS & Linux:** link the bundled CLI to `~/.local/bin/inferyard` in one click from **Settings → General → Command-Line Tool (`inferyard`)**.
+
+Open **Models → Recommended** to get a model running, or switch to **Benchmark** to run a task set.
+
+### Headless / Server (`inferyard` standalone CLI)
+
+For headless Linux servers, CI, or CLI-only machines without Studio:
 
 ```sh
-# macOS & Linux
+# macOS & Linux (auto-detects Studio to avoid duplicate installs; supports --link-studio / --force-standalone)
 curl -fsSL https://updates.evolocal.ai/install.sh | sh
 ```
 
 ```powershell
-# Windows x64 (PowerShell)
+# Windows x64 (PowerShell; supports -LinkStudio / -ForceStandalone)
 irm https://updates.evolocal.ai/install.ps1 | iex
 ```
 
 ```sh
 inferyard --version
+inferyard doctor            # Check active CLI, Studio bundle, and PATH conflicts
+inferyard update            # Self-update standalone CLI (Studio-managed CLI updates via Studio)
 inferyard init --out ./ws
 inferyard --help
 

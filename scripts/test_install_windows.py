@@ -12,6 +12,10 @@ import time
 import unittest
 from pathlib import Path
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
 from test_install import INSTALL_PS1, _FixtureServer
 
 
@@ -41,10 +45,14 @@ def _clean_ps_env(env_overrides: dict[str, str] | None = None) -> dict[str, str]
         "INFERYARD_INSTALL_DIR",
         "INFERYARD_REPO",
         "INFERYARD_DOWNLOAD_BASE",
+        "INFERYARD_STUDIO_CLI",
+        "INFERYARD_IGNORE_SYSTEM_STUDIO",
+        "INFERYARD_SKIP_USER_PATH_MUTATION",
         "HTTP_PROXY",
         "HTTPS_PROXY",
     ):
         env.pop(key, None)
+    env["INFERYARD_IGNORE_SYSTEM_STUDIO"] = "1"
     if env_overrides:
         env.update(env_overrides)
     return env
@@ -64,6 +72,23 @@ def _run_install_ps1(
         timeout=60,
         check=False,
     )
+
+
+class TestInstallPs1Contract(unittest.TestCase):
+    def test_studio_conflict_options_and_detection_paths_present(self) -> None:
+        text = INSTALL_PS1.read_text(encoding="utf-8")
+        for token in (
+            "[switch]$LinkStudio",
+            "[switch]$ForceStandalone",
+            "[string]$StudioCli",
+            "INFERYARD_STUDIO_CLI",
+            "INFERYARD_IGNORE_SYSTEM_STUDIO",
+            "InferYard Studio",
+            r"bin\inferyard.exe",
+            "GetEnvironmentVariable('Path', 'User')",
+            "SetEnvironmentVariable('Path'",
+        ):
+            self.assertIn(token, text, msg=f"install.ps1 missing expected token: {token}")
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows PowerShell installer tests run on Windows")
@@ -234,6 +259,85 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
                     self.assertTrue(target.is_file())
                     self.assertEqual(target.read_bytes(), payload2)
                     self.assertEqual([p.name for p in (workdir / "bin").iterdir()], ["inferyard.exe"])
+
+    def test_studio_detected_refuses_duplicate_standalone_without_network(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            studio_bin = Path(tmp) / "Programs" / "InferYard Studio" / "bin"
+            studio_bin.mkdir(parents=True)
+            studio_cli = studio_bin / "inferyard.exe"
+            studio_cli.write_bytes(b"MZ-studio-cli")
+
+            install_dir = Path(tmp) / "standalone" / "bin"
+            res = _run_install_ps1(
+                ["-Version", "0.0.60", "-InstallDir", str(install_dir), "-DownloadBase", srv.base_url],
+                env_overrides={"INFERYARD_STUDIO_CLI": str(studio_cli)},
+            )
+            self.assertNotEqual(res.returncode, 0)
+            combined = res.stdout + "\n" + res.stderr
+            self.assertIn("-LinkStudio", combined)
+            self.assertIn("-ForceStandalone", combined)
+            self.assertFalse((install_dir / "inferyard.exe").exists())
+            self.assertEqual(srv.requests, [])
+
+    def test_link_studio_removes_stale_standalone_without_network(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            studio_bin = Path(tmp) / "Programs" / "InferYard Studio" / "bin"
+            studio_bin.mkdir(parents=True)
+            studio_cli = studio_bin / "inferyard.exe"
+            studio_cli.write_bytes(b"MZ-studio-cli")
+
+            install_dir = Path(tmp) / "standalone" / "bin"
+            install_dir.mkdir(parents=True)
+            stale_cli = install_dir / "inferyard.exe"
+            stale_cli.write_bytes(b"MZ-stale-standalone")
+
+            res = _run_install_ps1(
+                [
+                    "-InstallDir", str(install_dir),
+                    "-DownloadBase", srv.base_url,
+                    "-LinkStudio",
+                    "-StudioCli", str(studio_cli),
+                ],
+                env_overrides={"INFERYARD_SKIP_USER_PATH_MUTATION": "1"},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertFalse(stale_cli.exists())
+            self.assertTrue(studio_cli.is_file())
+            self.assertEqual(studio_cli.read_bytes(), b"MZ-studio-cli")
+            self.assertEqual(srv.requests, [])
+
+    def test_force_standalone_overrides_detected_studio(self) -> None:
+        version = "0.0.60"
+        asset = f"inferyard-v{version}-windows-amd64.exe"
+        payload = b"MZ-forced-standalone"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            studio_cli = Path(tmp) / "Studio" / "bin" / "inferyard.exe"
+            studio_cli.parent.mkdir(parents=True)
+            studio_cli.write_bytes(b"MZ-studio")
+            install_dir = Path(tmp) / "bin"
+
+            res = _run_install_ps1(
+                [
+                    "-Version", version,
+                    "-InstallDir", str(install_dir),
+                    "-DownloadBase", srv.base_url,
+                    "-ForceStandalone",
+                ],
+                env_overrides={"INFERYARD_STUDIO_CLI": str(studio_cli)},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertEqual((install_dir / "inferyard.exe").read_bytes(), payload)
+
+    def test_mutually_exclusive_link_and_force_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            res = _run_install_ps1(["-InstallDir", tmp, "-LinkStudio", "-ForceStandalone"])
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("mutually exclusive", (res.stdout + res.stderr).lower())
 
 
 if __name__ == "__main__":

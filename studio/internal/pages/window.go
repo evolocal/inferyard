@@ -206,6 +206,7 @@ type viewState struct {
 
 	navigationViewState
 	settingsViewState
+	cliLink   cliLinkUIState
 	community communityUIState
 	nodes     nodeViewState
 	chat      chatViewState

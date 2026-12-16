@@ -97,6 +97,7 @@ def _run_install_sh(
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", "/tmp"),
+        "INFERYARD_IGNORE_SYSTEM_STUDIO": "1",
     }
     if env_overrides:
         env.update(env_overrides)
@@ -269,6 +270,132 @@ class TestInstallSh(unittest.TestCase):
             self.assertIn("existing directory", res.stderr.lower())
             self.assertTrue(blocking_dir.is_dir())
             self.assertEqual(list(blocking_dir.iterdir()), [])
+
+    def test_studio_detected_refuses_duplicate_standalone_without_network(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            studio_dir = Path(tmp) / "InferYard Studio.app" / "Contents" / "MacOS"
+            studio_dir.mkdir(parents=True)
+            studio_cli = studio_dir / "inferyard"
+            studio_cli.write_bytes(b"#!/bin/sh\necho studio\n")
+            studio_cli.chmod(0o755)
+            (studio_dir / "inferyard-studio").write_bytes(b"stub")
+
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                ["--version", "0.0.60", "--dir", str(bin_dir)],
+                env_overrides={
+                    "INFERYARD_DOWNLOAD_BASE": srv.base_url,
+                    "INFERYARD_STUDIO_CLI": str(studio_cli),
+                },
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn(str(studio_cli), res.stderr)
+            self.assertIn("--link-studio", res.stderr)
+            self.assertIn("--force-standalone", res.stderr)
+            self.assertFalse((bin_dir / "inferyard").exists())
+            self.assertEqual(srv.requests, [])
+
+            # Also detect existing live symlink pointing to a Studio binary (Linux/macOS layout).
+            bin_dir.mkdir(parents=True)
+            existing_link = bin_dir / "inferyard"
+            existing_link.symlink_to(studio_cli)
+            res2 = _run_install_sh(
+                ["--version", "0.0.60", "--dir", str(bin_dir)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertNotEqual(res2.returncode, 0)
+            self.assertIn("--link-studio", res2.stderr)
+            self.assertEqual(srv.requests, [])
+
+    def test_link_studio_creates_atomic_symlink_without_network(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            studio_dir = Path(tmp) / "Studio Dir"
+            studio_dir.mkdir(parents=True)
+            studio_cli = studio_dir / "inferyard"
+            studio_cli.write_bytes(b"#!/bin/sh\necho studio\n")
+            studio_cli.chmod(0o755)
+
+            bin_dir = Path(tmp) / "local bin"
+            bin_dir.mkdir(parents=True)
+            # Pre-seed a stale standalone binary that --link-studio replaces atomically.
+            target = bin_dir / "inferyard"
+            target.write_bytes(b"old-standalone")
+
+            res = _run_install_sh(
+                ["--dir", str(bin_dir), "--link-studio", "--studio-cli", str(studio_cli)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertTrue(target.is_symlink())
+            self.assertEqual(os.readlink(target), str(studio_cli))
+            self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard"])
+            self.assertIn(f'export PATH="{bin_dir}:$PATH"', res.stdout)
+            self.assertEqual(srv.requests, [])
+
+    def test_force_standalone_overrides_detected_studio(self) -> None:
+        version = "0.0.60"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho standalone\n"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            studio_cli = Path(tmp) / "studio" / "inferyard"
+            studio_cli.parent.mkdir(parents=True)
+            studio_cli.write_bytes(b"#!/bin/sh\necho studio\n")
+            studio_cli.chmod(0o755)
+
+            bin_dir = Path(tmp) / "bin"
+            res = _run_install_sh(
+                ["--version", version, "--dir", str(bin_dir), "--force-standalone"],
+                env_overrides={
+                    "INFERYARD_DOWNLOAD_BASE": srv.base_url,
+                    "INFERYARD_STUDIO_CLI": str(studio_cli),
+                },
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            installed = bin_dir / "inferyard"
+            self.assertTrue(installed.is_file() and not installed.is_symlink())
+            self.assertEqual(installed.read_bytes(), payload)
+
+    def test_dangling_symlink_recovery_replaces_stale_link(self) -> None:
+        version = "0.0.60"
+        asset = _host_asset_name(version)
+        payload = b"#!/bin/sh\necho recovered\n"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {asset}\n".encode()
+
+        with (
+            _FixtureServer({f"/{asset}": payload, "/SHA256SUMS": sums}) as srv,
+            tempfile.TemporaryDirectory() as tmp,
+        ):
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir(parents=True)
+            dangling = bin_dir / "inferyard"
+            dangling.symlink_to(Path(tmp) / "Uninstalled Studio.app" / "Contents" / "MacOS" / "inferyard")
+            self.assertTrue(dangling.is_symlink())
+            self.assertFalse(dangling.exists())
+
+            res = _run_install_sh(
+                ["--version", version, "--dir", str(bin_dir)],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stderr={res.stderr}\nstdout={res.stdout}")
+            self.assertFalse(dangling.is_symlink())
+            self.assertTrue(dangling.is_file())
+            self.assertEqual(dangling.read_bytes(), payload)
+            self.assertEqual(stat.S_IMODE(dangling.stat().st_mode), 0o755)
+
+    def test_mutually_exclusive_studio_flags_rejected_before_network(self) -> None:
+        with _FixtureServer({}) as srv, tempfile.TemporaryDirectory() as tmp:
+            res = _run_install_sh(
+                ["--dir", tmp, "--link-studio", "--force-standalone"],
+                env_overrides={"INFERYARD_DOWNLOAD_BASE": srv.base_url},
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("mutually exclusive", res.stderr.lower())
+            self.assertEqual(srv.requests, [])
 
 
 if __name__ == "__main__":

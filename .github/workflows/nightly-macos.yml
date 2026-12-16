@@ -87,12 +87,15 @@ jobs:
           version="$(tr -d '\r\n' < VERSION)"
           export VERSION="$version"
           binary="build/darwin-arm64/inferyard-studio"
+          cli_binary="build/darwin-arm64/inferyard"
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${version}"
+          cli_ldflags="-X main.version=${version} -X inferyard/internal/embedded.VersionOverride=${version}"
           mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
           rm -rf dist/studio-darwin-arm64
-          mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64
+          mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64 --cli-binary "$cli_binary"
           bash ../tools/verify_macos_dmg.sh
       - name: Clean up macOS DMG packaging smoke
         if: always()

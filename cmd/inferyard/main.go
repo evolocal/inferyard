@@ -76,6 +76,8 @@ var commandHandlers = map[string]func([]string) int{
 	"engine-fit":        runEngineFit,
 	"matrix":            runMatrix,
 	"clean":             cmdClean,
+	"doctor":            runDoctor,
+	"update":            runUpdate,
 	"mcp":               runMCP,
 	"_internal":         runInternal,
 }
@@ -96,21 +98,26 @@ func run(args []string) int {
 
 func runVersion(_ []string) int {
 	v := effectiveVersion()
-	_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, installSource)
+	info := detectCurrentInstallInfo()
+	_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, info.ManagedBy)
 	return exitOK
 }
 
 func runVersions(_ []string) int {
 	v := effectiveVersion()
+	info := detectCurrentInstallInfo()
 	payload := map[string]any{
 		"tool_version":              v,
-		"source":                    installSource,
+		"source":                    info.ManagedBy,
 		"schema_version":            3,
 		"supported_schema_versions": []int{3},
 		"runtime":                   "go",
 		"go_version":                runtime.Version(),
 		"os":                        runtime.GOOS,
 		"arch":                      runtime.GOARCH,
+		"executable_path":           info.ExecutablePath,
+		"resolved_path":             info.ResolvedPath,
+		"managed_by":                info.ManagedBy,
 	}
 	if err := writeJSONLine(os.Stdout, payload); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "encode versions: %v\n", err)
@@ -136,5 +143,5 @@ func runSchema(args []string) int {
 func printUsage() {
 	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
 	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
-	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit, matrix, clean, mcp")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, feedback, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit, matrix, clean, doctor, update, mcp")
 }

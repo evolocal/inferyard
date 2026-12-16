@@ -314,6 +314,7 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"download.progress":         refreshNone,
 	"engine.check":              refreshNone,
 	"chat.updated":              refreshNone,
+	"cli_link.updated":          refreshNone,
 	"settings.updated":          refreshCore,
 	"services.state":            refreshCore,
 	"gateway.state":             refreshCore,

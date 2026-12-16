@@ -117,6 +117,8 @@ func (s *viewState) generalSettingsView(c *ui.Context) {
 		groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
 			s.traySettingRows(c)
 			cardDivider(c)
+			s.cliSettingRow(c)
+			cardDivider(c)
 			s.updateSettingRow(c)
 		})
 	})
