@@ -14,7 +14,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol, TextIO
+from typing import Protocol, TextIO, Union
 
 UI_DIR = Path(__file__).resolve().parent
 STUDIO_DIR = UI_DIR.parents[1]
@@ -22,11 +22,11 @@ REPO_ROOT = UI_DIR.parents[2]
 _DESKTOP_ERRORS = (OSError, TypeError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError)
 DESKTOP_UNAVAILABLE_EXIT_CODE = 75
 
-JsonScalar = str | int | float | bool | None
-JsonData = JsonScalar | Sequence["JsonData"] | Mapping[str, "JsonData"]
+JsonScalar = Union[str, int, float, bool, None]
+JsonData = Union[JsonScalar, Sequence["JsonData"], Mapping[str, "JsonData"]]
 StageDirSnapshot = tuple[str, Path, dict[str, str]]
 StageFileSnapshot = tuple[str, Path, int, int]
-StagePayload = dict[str, str | list[str]]
+StagePayload = dict[str, Union[str, list[str]]]
 StageResult = tuple[StagePayload, list[StageDirSnapshot], list[StageFileSnapshot]]
 
 
