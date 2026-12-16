@@ -85,57 +85,81 @@ func cloneStudioDashboard(d inferyard.StudioDashboard) inferyard.StudioDashboard
 }
 
 func cloneStudioRun(run inferyard.StudioRun) inferyard.StudioRun {
-	out := inferyard.StudioRun{
-		Source:      run.Source,
-		Model:       run.Model,
-		Threads:     cloneValPtr(run.Threads),
-		ContextSize: cloneValPtr(run.ContextSize),
-		Diagnostic:  run.Diagnostic,
-		Facets:      run.Facets,
-		Profile: inferyard.StudioProfile{
-			Title: cloneValPtr(run.Profile.Title),
-			Engine: inferyard.StudioEngine{
-				BinaryPath: cloneValPtr(run.Profile.Engine.BinaryPath),
-				Adapter:    run.Profile.Engine.Adapter,
-				Backend:    run.Profile.Engine.Backend,
-				Family:     cloneValPtr(run.Profile.Engine.Family),
-			},
-			Machine: inferyard.StudioMachine{
-				CPU:              cloneValPtr(run.Profile.Machine.CPU),
-				LogicalCPUs:      cloneValPtr(run.Profile.Machine.LogicalCPUs),
-				MemoryTotalBytes: cloneValPtr(run.Profile.Machine.MemoryTotalBytes),
-			},
-		},
-		Summary: inferyard.StudioSummary{
-			CompletionRate: cloneStudioCounts(run.Summary.CompletionRate),
-			StopReason:     run.Summary.StopReason,
-		},
-		Dashboard: cloneStudioDashboard(run.Dashboard),
-	}
+	out := cloneStudioRunLight(run)
 	if run.Requests != nil {
+		nStr, nF64 := 0, 0
+		for _, req := range run.Requests {
+			if req.Quality != nil {
+				nStr++
+			}
+			if req.Prompt != nil {
+				nStr++
+			}
+			if req.Response != nil {
+				nStr++
+			}
+			if req.ReferenceAnswer != nil {
+				nStr++
+			}
+			if req.LatencyMS != nil {
+				nF64++
+			}
+		}
+		strPool := make([]string, nStr)
+		f64Pool := make([]float64, nF64)
+		si, fi := 0, 0
+		copyStr := func(p *string) *string {
+			if p == nil {
+				return nil
+			}
+			strPool[si] = *p
+			ptrVal := &strPool[si]
+			si++
+			return ptrVal
+		}
 		reqs := make([]inferyard.StudioRequest, len(run.Requests))
 		for i, req := range run.Requests {
+			var lat *float64
+			if req.LatencyMS != nil {
+				f64Pool[fi] = *req.LatencyMS
+				lat = &f64Pool[fi]
+				fi++
+			}
 			reqs[i] = inferyard.StudioRequest{
 				CaseID:          req.CaseID,
 				CategoryLabel:   req.CategoryLabel,
 				State:           req.State,
-				Quality:         cloneValPtr(req.Quality),
-				LatencyMS:       cloneValPtr(req.LatencyMS),
-				Prompt:          cloneValPtr(req.Prompt),
-				Response:        cloneValPtr(req.Response),
-				ReferenceAnswer: cloneValPtr(req.ReferenceAnswer),
+				Quality:         copyStr(req.Quality),
+				LatencyMS:       lat,
+				Prompt:          copyStr(req.Prompt),
+				Response:        copyStr(req.Response),
+				ReferenceAnswer: copyStr(req.ReferenceAnswer),
 			}
 		}
 		out.Requests = reqs
 	}
 	if run.SVGOutputs != nil {
+		nSVG := 0
+		for _, item := range run.SVGOutputs {
+			if item.SVG != nil {
+				nSVG++
+			}
+		}
+		svgPool := make([]string, nSVG)
+		si := 0
 		svgs := make([]inferyard.StudioSVGOutput, len(run.SVGOutputs))
 		for i, item := range run.SVGOutputs {
+			var svgPtr *string
+			if item.SVG != nil {
+				svgPool[si] = *item.SVG
+				svgPtr = &svgPool[si]
+				si++
+			}
 			svgs[i] = inferyard.StudioSVGOutput{
 				CaseID: item.CaseID,
 				Prompt: item.Prompt,
 				Status: item.Status,
-				SVG:    cloneValPtr(item.SVG),
+				SVG:    svgPtr,
 				Bytes:  item.Bytes,
 			}
 		}

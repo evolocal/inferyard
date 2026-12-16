@@ -46,7 +46,7 @@ func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
 		RunID: run.Source.RunID, Model: run.Model, Engine: ReportEngineDisplay(run.Profile.Engine),
 		BundleLabel: run.Facets.BundleLabel, Backend: run.Profile.Engine.Backend,
 		ContextSize: cloneValPtr(run.ContextSize), Title: cloneValPtr(run.Profile.Title),
-		Quality: run.Dashboard.Quality, DecodeTPS: decodeTPS, OutputTPS: outputTPS,
+		Quality: cloneStudioQuality(run.Dashboard.Quality), DecodeTPS: decodeTPS, OutputTPS: outputTPS,
 		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50), PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
 	}
 }
@@ -63,29 +63,48 @@ func (s *Service) reportSummary(path string) (ReportSummary, error) {
 		r.Unreadable = true
 		return r, e
 	}
-	r.ModifiedAt = ptr(file.ModTime().UTC().Format(time.RFC3339Nano))
-	report, _, e := s.loadStudioReport(studioPath)
+	return s.reportSummaryWithInfo(path, studioPath, file, false)
+}
+
+func (s *Service) reportSummaryWithInfo(path, studioPath string, file os.FileInfo, pathIsCanonical bool) (ReportSummary, error) {
+	r := ReportSummary{
+		ReportId:   filepath.Base(path),
+		Path:       path,
+		ModifiedAt: ptr(file.ModTime().UTC().Format(time.RFC3339Nano)),
+		RunIds:     []string{},
+		RunPaths:   []*string{},
+	}
+	meta, _, e := s.loadStudioReportMeta(studioPath, file, pathIsCanonical, true)
 	if e != nil {
 		r.Unreadable = true
 		return r, e
 	}
-	for _, run := range report.Runs {
-		r.RunSummaries = append(r.RunSummaries, ReportListRunFromStudioRun(run))
-		r.RunIds = append(r.RunIds, run.Source.RunID)
-		var p *string
-		if run.Source.Path != "" {
-			v := run.Source.Path
-			if !filepath.IsAbs(v) {
-				v = filepath.Join(path, v)
-			}
-			if st, err := os.Stat(filepath.Join(v, "inputs.json")); err == nil && st.Mode().IsRegular() {
-				v, _ = filepath.Abs(v)
-				p = &v
-			}
+	r.RunSummaries = meta.summaryRuns
+	if len(meta.runIDs) > 0 {
+		r.RunIds = meta.runIDs
+	}
+	r.RunPaths = make([]*string, len(meta.runSourcePaths))
+	for i, srcPath := range meta.runSourcePaths {
+		if srcPath == "" {
+			continue
 		}
-		r.RunPaths = append(r.RunPaths, p)
+		v := srcPath
+		if !filepath.IsAbs(v) {
+			v = filepath.Join(path, v)
+		}
+		if st, err := os.Stat(filepath.Join(v, "inputs.json")); err == nil && st.Mode().IsRegular() {
+			v, _ = filepath.Abs(v)
+			r.RunPaths[i] = &v
+		}
 	}
 	return r, nil
+}
+
+type localReportCandidate struct {
+	path        string
+	studioPath  string
+	file        os.FileInfo
+	isCanonical bool
 }
 
 func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
@@ -101,17 +120,50 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	if e != nil {
 		return root, nil, Err("internal_error")
 	}
+	canonRoot, canonErr := canonical(*root)
+	candidates := make([]localReportCandidate, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
 		path := filepath.Join(*root, entry.Name())
-		if _, err := os.Stat(filepath.Join(path, "studio.json")); err == nil {
-			r, _ := s.reportSummary(path)
-			out = append(out, r)
+		studioPath := filepath.Join(path, "studio.json")
+		linfo, lerr := os.Lstat(studioPath)
+		if lerr != nil {
+			continue
+		}
+		if linfo.Mode().IsRegular() && entry.Type()&os.ModeSymlink == 0 && canonErr == nil {
+			candidates = append(candidates, localReportCandidate{
+				path:        path,
+				studioPath:  filepath.Join(canonRoot, entry.Name(), "studio.json"),
+				file:        linfo,
+				isCanonical: true,
+			})
+			continue
+		}
+		if info, err := os.Stat(studioPath); err == nil {
+			candidates = append(candidates, localReportCandidate{
+				path:        path,
+				studioPath:  studioPath,
+				file:        info,
+				isCanonical: false,
+			})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return str(out[i].ModifiedAt) > str(out[j].ModifiedAt) })
+	out = make([]ReportSummary, len(candidates))
+	loadOne := func(i int) {
+		c := candidates[i]
+		r, _ := s.reportSummaryWithInfo(c.path, c.studioPath, c.file, c.isCanonical)
+		out[i] = r
+	}
+	if len(candidates) >= 4 {
+		runParallelBounded(len(candidates), 6, loadOne)
+	} else {
+		for i := range candidates {
+			loadOne(i)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return str(out[i].ModifiedAt) > str(out[j].ModifiedAt) })
 	return root, out, nil
 }
 

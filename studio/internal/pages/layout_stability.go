@@ -26,14 +26,20 @@ type collapseSpacing = design.CollapseSpacing
 func collapseRevealPadded(c *ui.Context, key string, visible bool, sp collapseSpacing, fn func()) {
 	design.CollapseRevealPadded(c, key, visible, sp, fn)
 }
-func captionLineHeight(c *ui.Context) float32    { return design.CaptionLineHeight(c) }
-func badgeRowMinHeight(c *ui.Context) float32    { return design.BadgeRowMinHeight(c) }
-func shellLabelLineHeight(c *ui.Context) float32 { return design.ShellLabelLineHeight(c) }
+func captionLineHeight(c *ui.Context) float32 {
+	return cachedMeasuredLineHeight(c, tokens(c).Type.Caption, 16)
+}
+func badgeRowMinHeight(c *ui.Context) float32 {
+	return max(float32(28), captionLineHeight(c)+tokens(c).Density.Tight*2+2)
+}
+func shellLabelLineHeight(c *ui.Context) float32 {
+	return cachedMeasuredLineHeight(c, tokens(c).Type.ShellLabel, 13)
+}
 func boldStableWidth(c *ui.Context, label string, size float32) float32 {
-	return design.BoldStableWidth(c, label, size)
+	return float32(math.Ceil(float64(cachedMeasureTextWidth(c, label, size, 700, hasDigit(label))))) + 2
 }
 func tabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
-	return design.TabularSampleWidth(c, sample, size, weight)
+	return float32(math.Ceil(float64(cachedMeasureTextWidth(c, sample, size, weight, true)))) + 2
 }
 func kvLabelWidth(c *ui.Context) float32 { return design.KVLabelWidth(c) }
 
@@ -62,7 +68,7 @@ func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label strin
 		st.idleWidth = 0
 		st.prevIdle = false
 	}
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600})
+	textW := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
 	naturalW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m)
 	if !showSpinner && st.prevIdle && (!active || st.idleWidth <= 0) {
 		if measured := b.LayoutBounds().W; measured > 0 {
@@ -101,7 +107,7 @@ func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVar
 	m := tactileButtonMetricsFor(c, size)
 	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
 	labelFeat := pick(hasDigit(label), "tnum", "")
-	textW, _ := c.MeasureText(0, ui.Span{Text: label, Size: m.LabelSize, Weight: 600, Features: labelFeat})
+	textW := cachedMeasureTextWidth(c, label, m.LabelSize, 600, labelFeat != "")
 	targetW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
 
 	st := ui.Local(b, "morph-label", func() morphingButtonState {

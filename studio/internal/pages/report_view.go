@@ -27,6 +27,7 @@ type reportViewState struct {
 	svgLoadedKey                         string
 	detailCaseOpen                       bool
 	detailCaseIndex                      int
+	derived                              reportViewDerivedCache
 }
 
 func (s *viewState) readReport(reference string) (*core.ReportIndex, *core.ApiError) {
@@ -89,7 +90,16 @@ func (s *viewState) openReportSync(reference string, runIndex int, remoteRef boo
 	s.openedReport = &reportViewState{reference: reference, index: index, failure: e, run: clampReportRunIndex(index, runIndex)}
 }
 
-func (s *viewState) tryOpenCachedReport(reference string, runIndex int) bool {
+func (s *viewState) hasSummaryRemoteExclusivity(reference string) bool {
+	for _, rep := range s.reportSummaries() {
+		if rep.ReportRef == reference && strings.TrimSpace(rep.Exclusivity) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *viewState) tryOpenCachedReport(reference, nodeID, remoteReportID string, remoteRef bool, runIndex int) bool {
 	if s.service == nil {
 		return false
 	}
@@ -98,8 +108,22 @@ func (s *viewState) tryOpenCachedReport(reference string, runIndex int) bool {
 		return false
 	}
 	s.openedReport = &reportViewState{reference: reference, index: cached, run: clampReportRunIndex(cached, runIndex)}
+	svc := s.service
+	if remoteRef {
+		_, hasRemoteExcl := s.nodes.remoteReportExclusivities[reference]
+		if !hasRemoteExcl && !s.hasSummaryRemoteExclusivity(reference) && !s.nodes.remoteReportExclLoading[reference] {
+			setMap(&s.nodes.remoteReportExclLoading, reference, true)
+			go func() {
+				remoteExcl := fetchRemoteReportExclusivity(svc, nodeID, remoteReportID)
+				s.updateViewIfActive(func() {
+					delete(s.nodes.remoteReportExclLoading, reference)
+					setMap(&s.nodes.remoteReportExclusivities, reference, remoteExcl)
+				})
+			}()
+		}
+		return true
+	}
 	if reference != "" && !s.hasCachedReportExclusivity(reference) {
-		svc := s.service
 		go func() {
 			excl := svc.ReportExclusivity(reference)
 			s.updateViewIfActive(func() { s.storeReportExclusivity(reference, excl) })
@@ -151,7 +175,7 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 		s.openReportSync(reference, runIndex, remoteRef)
 		return
 	}
-	if !remoteRef && s.tryOpenCachedReport(reference, runIndex) {
+	if s.tryOpenCachedReport(reference, nodeID, remoteReportID, remoteRef, runIndex) {
 		return
 	}
 	s.startAsyncReportLoad(reference, nodeID, remoteReportID, remoteRef, runIndex)
@@ -182,18 +206,18 @@ func (s *viewState) reportView(c *ui.Context) {
 			return
 		}
 		report.run = clampReportRunIndex(report.index, report.run)
-		var facets reportBatchFacets
-		if len(report.index.Runs) > 1 {
-			facets = analyzeReportBatch(report.index.Runs)
-		}
+		facets := report.batchFacets()
 		sweepID := s.findSweepIDForOpenedReport()
 		s.reportHeaderCard(c, report, facets, sweepID)
 		if s.openedReport == nil {
 			return
 		}
 		if len(report.index.Runs) > 1 {
+			prevRun := report.run
 			report.batchOverviewView(c, facets)
-			sweepID = s.findSweepIDForOpenedReport()
+			if report.run != prevRun || s.openedReport != report {
+				sweepID = s.findSweepIDForOpenedReport()
+			}
 		}
 		run := report.index.Runs[report.run]
 		reportMetrics(c, run)

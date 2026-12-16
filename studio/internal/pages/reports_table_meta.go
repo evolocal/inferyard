@@ -2,7 +2,6 @@ package pages
 
 import (
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
@@ -134,15 +133,5 @@ func reportQualityDotColor(c *ui.Context, q core.ReportQuality, ratio float64) u
 }
 
 func formatReportListTimestamp(raw string) (short, full string) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", ""
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, trimmed)
-	if err != nil {
-		d := displayValue(trimmed)
-		return d, d
-	}
-	local := parsed.Local()
-	return local.Format(pick(local.Year() == time.Now().Year(), "01-02 15:04", "2006-01-02")), local.Format("2006-01-02 15:04:05")
+	return cachedFormatReportListTimestamp(raw)
 }

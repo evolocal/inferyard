@@ -209,6 +209,7 @@ func (s *viewState) resetWorkspace() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
 	s.sweeps, s.sweepResult, s.deviceChecked = nil, nil, ""
+	s.markSweepsChanged()
 	s.model, s.registry = "", core.Registry{}
 	s.initDir, s.engine, s.process, s.bindEndpoint, s.candidate = "", "", "", "", ""
 	s.candidateInvalid, s.bindingStale, s.cleanArtifactsConfirm = false, false, false

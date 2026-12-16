@@ -32,9 +32,17 @@ func (idx sweepUniqueIndex) get(key string) string {
 	return pick(key == "" || idx.ambiguous[key], "", idx.values[key])
 }
 
+type sweepItemDisplay struct {
+	order  int
+	model  string
+	engine string
+	family string
+}
+
 type sweepRunLookup struct {
 	partial                                             bool
 	byPath, byRunID, byTaskID, byReportPath, byReportID sweepUniqueIndex
+	displayByTaskID, displayByPath, displayByRunID      map[string]sweepItemDisplay
 }
 
 func normalizeReportLookupKey(raw string) string {
@@ -51,23 +59,57 @@ func (s *viewState) buildSweepRunLookup() sweepRunLookup {
 
 func (s *viewState) buildSweepRunLookupForNode(nodeID string) sweepRunLookup {
 	targetNode := cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID)
+	fp := s.currentSweepFingerprint()
+	if !s.sweepLookupCache.valid || s.sweepLookupCache.fp != fp {
+		s.sweepLookupCache = sweepLookupCache{valid: true, fp: fp, byNode: make(map[string]sweepRunLookup, 2)}
+	} else if cached, ok := s.sweepLookupCache.byNode[targetNode]; ok {
+		return cached
+	}
 	lookup := sweepRunLookup{partial: s.sweepsPartial || s.sweepsError != nil}
+	itemOrder := 0
 	for _, rec := range s.sweeps {
 		if rec.ID == "" || cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != targetNode {
 			continue
 		}
 		for _, it := range rec.Items {
-			lookup.byPath.add(cleanMatchPath(it.RunPath), rec.ID)
+			itemOrder++
+			runPath := cleanMatchPath(it.RunPath)
+			runID := strings.TrimSpace(it.RunID)
+			taskID := strings.TrimSpace(it.TaskID)
+			lookup.byPath.add(runPath, rec.ID)
 			for _, p := range it.PriorRunPaths {
 				lookup.byPath.add(cleanMatchPath(p), rec.ID)
 			}
-			lookup.byRunID.add(strings.TrimSpace(it.RunID), rec.ID)
+			lookup.byRunID.add(runID, rec.ID)
 			for _, rid := range it.PriorRunIDs {
 				lookup.byRunID.add(strings.TrimSpace(rid), rec.ID)
 			}
-			lookup.byTaskID.add(strings.TrimSpace(it.TaskID), rec.ID)
+			lookup.byTaskID.add(taskID, rec.ID)
 			for _, tid := range it.PriorTaskIDs {
 				lookup.byTaskID.add(strings.TrimSpace(tid), rec.ID)
+			}
+			if taskID != "" || runPath != "" || runID != "" {
+				disp := sweepItemDisplay{
+					order:  itemOrder,
+					model:  strings.TrimSpace(it.Request.Model),
+					engine: strings.TrimSpace(it.Request.Engine),
+					family: cmp.Or(it.Family, rec.Family),
+				}
+				if taskID != "" {
+					if _, exists := lookup.displayByTaskID[taskID]; !exists {
+						setMap(&lookup.displayByTaskID, taskID, disp)
+					}
+				}
+				if runPath != "" {
+					if _, exists := lookup.displayByPath[runPath]; !exists {
+						setMap(&lookup.displayByPath, runPath, disp)
+					}
+				}
+				if runID != "" {
+					if _, exists := lookup.displayByRunID[runID]; !exists {
+						setMap(&lookup.displayByRunID, runID, disp)
+					}
+				}
 			}
 			repKey := normalizeReportLookupKey(it.ReportPath)
 			lookup.byReportPath.add(repKey, rec.ID)
@@ -78,6 +120,7 @@ func (s *viewState) buildSweepRunLookupForNode(nodeID string) sweepRunLookup {
 			}
 		}
 	}
+	s.sweepLookupCache.byNode[targetNode] = lookup
 	return lookup
 }
 
@@ -171,25 +214,37 @@ func (l sweepRunLookup) sweepIDForUnifiedReport(urep core.UnifiedReportSummary) 
 	return l.sweepIDForReport(urep.ReportSummary)
 }
 
+func (l sweepRunLookup) enrichTaskForDisplay(task core.RunTask) core.RunTask {
+	if strings.TrimSpace(task.ModelName) != "" && strings.TrimSpace(task.EngineName) != "" {
+		return task
+	}
+	var best sweepItemDisplay
+	found := false
+	consider := func(m map[string]sweepItemDisplay, key string) {
+		if key == "" || len(m) == 0 {
+			return
+		}
+		if d, ok := m[key]; ok && (!found || d.order < best.order) {
+			best, found = d, true
+		}
+	}
+	consider(l.displayByTaskID, strings.TrimSpace(task.TaskId))
+	consider(l.displayByPath, cleanMatchPath(emptyText(task.RunPath)))
+	consider(l.displayByRunID, strings.TrimSpace(emptyText(task.RunId)))
+	if !found {
+		return task
+	}
+	task.ModelName = cmp.Or(strings.TrimSpace(task.ModelName), best.model)
+	task.EngineName = cmp.Or(strings.TrimSpace(task.EngineName), best.engine)
+	task.EngineFamily = cmp.Or(strings.TrimSpace(task.EngineFamily), best.family)
+	return task
+}
+
 func (s *viewState) enrichTaskForDisplay(task core.RunTask) core.RunTask {
 	if strings.TrimSpace(task.ModelName) != "" && strings.TrimSpace(task.EngineName) != "" {
 		return task
 	}
-	taskID, runID, runPath := strings.TrimSpace(task.TaskId), strings.TrimSpace(emptyText(task.RunId)), cleanMatchPath(emptyText(task.RunPath))
-	for _, rec := range s.sweeps {
-		if !s.sweepOnActiveNode(rec) {
-			continue
-		}
-		for _, it := range rec.Items {
-			if (taskID != "" && strings.TrimSpace(it.TaskID) == taskID) || (runPath != "" && cleanMatchPath(it.RunPath) == runPath) || (runID != "" && strings.TrimSpace(it.RunID) == runID) {
-				task.ModelName = cmp.Or(strings.TrimSpace(task.ModelName), strings.TrimSpace(it.Request.Model))
-				task.EngineName = cmp.Or(strings.TrimSpace(task.EngineName), strings.TrimSpace(it.Request.Engine))
-				task.EngineFamily = cmp.Or(strings.TrimSpace(task.EngineFamily), it.Family, rec.Family)
-				return task
-			}
-		}
-	}
-	return task
+	return s.buildSweepRunLookup().enrichTaskForDisplay(task)
 }
 
 func (s *viewState) sweepAttributionForRun(r core.RunSummary) (string, bool) {

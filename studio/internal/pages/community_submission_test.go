@@ -49,6 +49,7 @@ func signInSharer(t *testing.T, login string) {
 	if err := os.WriteFile(community.AuthCredentialsPath(), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	invalidateCommunityAuthDiskCache()
 }
 
 func shareUpdates(s *viewState) <-chan func() {

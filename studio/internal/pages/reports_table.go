@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"strings"
+	"unsafe"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -60,11 +61,21 @@ func filterUnifiedReports(c *ui.Context, reports []core.UnifiedReportSummary, sw
 }
 
 func (s *viewState) collectReportSweepMap(reports []core.UnifiedReportSummary) (map[string]string, bool) {
+	reportsPtr := unsafe.SliceData(reports)
+	sweepFP := s.currentSweepFingerprint()
+	cache := &s.reportsUI.sweepMapCache
+	if cache.valid && cache.reportsPtr == reportsPtr && cache.reportsLen == len(reports) && cache.sweepFP == sweepFP {
+		return cache.sweepByRef, cache.hasSweeps
+	}
 	lookupCache, sweepByRef, hasSweepReports := map[string]sweepRunLookup{}, make(map[string]string, len(reports)), false
 	for _, rep := range reports {
 		if sid := s.lookupSweepForUnifiedReport(lookupCache, rep); sid != "" {
 			sweepByRef[rep.ReportRef], hasSweepReports = sid, true
 		}
+	}
+	*cache = reportSweepMapCache{
+		valid: true, reportsPtr: reportsPtr, reportsLen: len(reports),
+		sweepFP: sweepFP, sweepByRef: sweepByRef, hasSweeps: hasSweepReports,
 	}
 	return sweepByRef, hasSweepReports
 }
@@ -130,7 +141,7 @@ func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filtere
 	toolbar := ui.Row(c.Key("reports-table-toolbar")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 	toolbarW := containerWidth(c, toolbar, 0)
 	fullPH := tr(c, "reports.list.search_placeholder")
-	phW, _ := c.MeasureText(0, ui.Span{Text: fullPH, Size: t.Type.Body})
+	phW := cachedMeasureTextWidth(c, fullPH, t.Type.Body, 0, false)
 	wantW := min(float32(300), max(float32(240), float32(math.Ceil(float64(phW)))+28))
 	searchW := min(wantW, max(float32(180), toolbarW-32))
 	placeholder := pick(phW+24 > searchW, tr(c, "common.select.search_placeholder"), fullPH)

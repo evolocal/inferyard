@@ -31,7 +31,7 @@ type pageTableState struct {
 func pageTableMinColWidth(c *ui.Context, col ui.TableColumn, minFlex float32) float32 {
 	w := max(col.MinWidth, minFlex)
 	if col.Title != "" {
-		tw, _ := c.MeasureText(0, ui.Span{Text: col.Title, Size: tokens(c).Type.Body, Weight: 600})
+		tw := cachedMeasureTextWidth(c, col.Title, tokens(c).Type.Body, 600, false)
 		need := tw + c.Theme().Space(5) + 8
 		if col.Sortable {
 			need += 14

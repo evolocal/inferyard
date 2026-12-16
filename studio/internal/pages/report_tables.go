@@ -145,7 +145,7 @@ func reportRequestQualityFlags(requests []core.ReportRequest) (hasScored, hasUns
 func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 	requests := run.Requests
 	totalCount := len(requests)
-	filtered := filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
+	filtered := r.filteredRequests(c, requests)
 	filteredCount := len(filtered)
 	pages := max(1, (filteredCount+reportRequestPageSize-1)/reportRequestPageSize)
 	r.requestsPage = min(max(0, r.requestsPage), pages-1)
@@ -162,7 +162,7 @@ func (r *reportViewState) requestView(c *ui.Context, run core.ReportRun) {
 		}
 		if r.requestFilterToolbar(c, requests) {
 			r.requestsPage = 0
-			filtered = filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
+			filtered = r.filteredRequests(c, requests)
 		}
 		r.requestTableBody(c, filtered)
 	})
@@ -186,7 +186,7 @@ func (r *reportViewState) requestViewTrailing(c *ui.Context, totalCount, filtere
 
 func (r *reportViewState) requestFilterToolbar(c *ui.Context, requests []core.ReportRequest) bool {
 	t := tokens(c)
-	hasScored, hasUnscorable := reportRequestQualityFlags(requests)
+	hasScored, hasUnscorable := r.requestQualityFlags(requests)
 	activeFilter := strings.TrimSpace(r.requestsQuery) != "" || r.requestsFilter != ""
 	if len(requests) < 5 && !hasScored && !activeFilter {
 		return false

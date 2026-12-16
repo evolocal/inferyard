@@ -151,27 +151,12 @@ func (s *Service) writeSweepFile(dir, path string, raw []byte) *ApiError {
 	if err := writeFileAtomic(dir, path, raw, 0o644); err != nil {
 		return Err("io_error")
 	}
+	s.evictSweepCache(path)
 	return nil
 }
 
 func (s *Service) readSweepRecord(path, id string) (SweepRecord, *ApiError) {
-	s.sweepIOMu.RLock()
-	raw, err := readFileRetryWindows(path)
-	s.sweepIOMu.RUnlock()
-	if errors.Is(err, os.ErrNotExist) {
-		return SweepRecord{}, Err("not_found")
-	}
-	if err != nil {
-		return SweepRecord{}, Err("io_error")
-	}
-	var rec SweepRecord
-	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
-		return SweepRecord{}, Err("sweep_corrupt")
-	}
-	if !rec.CanRecommend() {
-		rec.Recommendation = nil
-	}
-	return rec, nil
+	return s.readSweepRecordCached(path, id)
 }
 
 func (s *Service) sweepsWorkspace() (string, *ApiError) {
@@ -321,6 +306,10 @@ func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interlea
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
+	return s.loadSweepAtPath(path, id, backfillMetrics, interleave)
+}
+
+func (s *Service) loadSweepAtPath(path, id string, backfillMetrics bool, interleave func()) (SweepRecord, *ApiError) {
 	wasActive := s.ActiveSweepID() == id
 	rec, apiErr := s.readSweepRecord(path, id)
 	if apiErr != nil {
@@ -351,20 +340,20 @@ func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
 		if it.Metrics == nil || it.Metrics.QualityComplete != nil || strings.TrimSpace(it.ReportPath) == "" {
 			continue
 		}
-		rep, apiErr := s.ReportIndex(it.ReportPath)
-		if apiErr != nil || rep == nil || len(rep.Runs) == 0 {
+		meta, apiErr := s.reportMeta(it.ReportPath)
+		if apiErr != nil || len(meta.evidenceRuns) == 0 {
 			continue
 		}
 		var matched *ReportRun
 		if id := strings.TrimSpace(it.RunID); id != "" {
-			for j := range rep.Runs {
-				if rep.Runs[j].Source.RunID == id {
-					matched = &rep.Runs[j]
+			for j := range meta.evidenceRuns {
+				if meta.evidenceRuns[j].Source.RunID == id {
+					matched = &meta.evidenceRuns[j]
 					break
 				}
 			}
-		} else if len(rep.Runs) == 1 {
-			matched = &rep.Runs[0]
+		} else if len(meta.evidenceRuns) == 1 {
+			matched = &meta.evidenceRuns[0]
 		}
 		if matched == nil {
 			continue
@@ -391,21 +380,36 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	if err != nil {
 		return nil, 0, Err("io_error")
 	}
-	out, skipped := []SweepRecord{}, 0
+	type listedSweep struct {
+		rec     SweepRecord
+		created time.Time
+	}
+	listed, skipped := make([]listedSweep, 0, len(entries)), 0
 	for _, e := range entries {
 		if !e.IsDir() || !validSweepID(e.Name()) {
 			continue
 		}
-		rec, apiErr := s.loadSweep(e.Name(), false)
+		dir := filepath.Join(root, e.Name())
+		path := filepath.Join(dir, "sweep.json")
+		if !realEntry(dir, true) || !realEntry(path, false) {
+			skipped++
+			log.Printf("sweep list: skip %s: invalid_input", e.Name())
+			continue
+		}
+		rec, apiErr := s.loadSweepAtPath(path, e.Name(), false, nil)
 		if apiErr != nil {
 			skipped++
 			log.Printf("sweep list: skip %s: %s", e.Name(), apiErr.Code)
 			continue
 		}
-		out = append(out, rec)
+		t, _ := time.Parse(time.RFC3339Nano, rec.CreatedAt)
+		listed = append(listed, listedSweep{rec: rec, created: t})
 	}
-	created := func(r SweepRecord) time.Time { t, _ := time.Parse(time.RFC3339Nano, r.CreatedAt); return t }
-	sort.SliceStable(out, func(i, j int) bool { return created(out[i]).After(created(out[j])) })
+	sort.SliceStable(listed, func(i, j int) bool { return listed[i].created.After(listed[j].created) })
+	out := make([]SweepRecord, len(listed))
+	for i, item := range listed {
+		out[i] = item.rec
+	}
 	return out, skipped, nil
 }
 

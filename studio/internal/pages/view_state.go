@@ -132,6 +132,7 @@ type benchmarksViewState struct {
 	activeRunDetail                                      *core.RunTaskDetail
 	tasks                                                []core.RunTask
 	history                                              core.RunHistoryResponse
+	historyRunsCache                                     historyRunsCache
 	historyError                                         *core.ApiError
 	historyTable                                         pageTableState
 	historyQuery, historyStatusFilter, historyDetailPath string
@@ -153,8 +154,10 @@ type benchmarksViewState struct {
 type sweepsViewState struct {
 	sweep               *sweepLauncher
 	sweeps              []core.SweepRecord
+	sweepsVersion       uint64
 	sweepsError         *core.ApiError
 	sweepsPartial       bool
+	sweepLookupCache    sweepLookupCache
 	sweepResult         *sweepResultState
 	requestedSweepID    string
 	reportReturnSweepID string
