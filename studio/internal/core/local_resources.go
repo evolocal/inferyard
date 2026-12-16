@@ -207,7 +207,7 @@ func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (
 	cliKey, checkGen := s.captureCheckGeneration()
 	ctx, cancel := context.WithTimeout(ctx, installationCheckTimeout)
 	defer cancel()
-	result, failure := checkInstallationDirect(ctx, checkEngine, path)
+	result, failure := checkInstallationDirect(ctx, currentCheckEngine(), path)
 	if failure != nil {
 		return SettingsResponse{}, failure
 	}

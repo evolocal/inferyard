@@ -416,11 +416,13 @@ class ReleaseCITests(unittest.TestCase):
             "if: ${{ !inputs.is_self_hosted }}",
             "key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-",
             "key: ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-",
+            "need_model_fallback: ${{ steps.host_lock.outputs.need_model_fallback }}",
             "need_ui_fallback: ${{ steps.ui_desktop.outputs.need_ui_fallback }}",
+            "python3 tools/release_ci.py check-host-lock",
             "python tests/ui/ui_runner_common.py --check-desktop",
             'elif [ "$status" -eq 75 ]; then',
             "macos-ui-fallback:",
-            "if: ${{ needs.macos-suite.outputs.need_ui_fallback == 'true' }}",
+            "needs.macos-suite.outputs.need_ui_fallback == 'true' || needs.macos-suite.outputs.need_model_fallback == 'true'",
             "runs-on: macos-15",
         ):
             self.assertIn(snippet, macos_text)

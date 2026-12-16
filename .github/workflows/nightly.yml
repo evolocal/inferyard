@@ -1,7 +1,7 @@
 name: Nightly CI
+# Triggered solely via workflow_dispatch (scheduled externally by Lody at 03:15 Asia/Shanghai)
+# so GitHub's drifting cron queue does not run a duplicate suite during daytime benchmarks.
 on:
-  schedule:
-    - cron: "0 20 * * *"
   workflow_dispatch:
     inputs:
       force_all:
@@ -74,7 +74,7 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     env:
       CGO_ENABLED: "0"
-      MISE_DISABLE_TOOLS: python,uv
+      MISE_DISABLE_TOOLS: uv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -97,17 +97,23 @@ jobs:
           mise exec -- go vet ./internal/... ./cmd/...
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
-      - name: Build and smoke-test standalone Go inferyard binary
+      - name: Build and smoke-test standalone Go inferyard & inferyardd binaries
+        shell: bash
+        run: bash tools/ci_cli_smoke.sh
+      - name: Run POSIX CLI installer tests (Linux)
+        if: runner.os == 'Linux'
         shell: bash
         run: |
-          bin="$RUNNER_TEMP/inferyard"
-          if [ "${{ runner.os }}" = "Windows" ]; then bin="$bin.exe"; fi
-          mise exec -- go build -o "$bin" ./cmd/inferyard
-          "$bin" --help > /dev/null
-          "$bin" --versions > /dev/null
-          "$bin" --schema studio_report > /dev/null
-          "$bin" bundles verify > /dev/null
-          "$bin" catalog verify > /dev/null
+          echo "Repro: sh -n scripts/install.sh && bash -n scripts/install.sh && mise exec -- python -m unittest discover -s scripts -p 'test_*.py'"
+          sh -n scripts/install.sh
+          bash -n scripts/install.sh
+          mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Run Windows PowerShell CLI installer tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Write-Host "Repro: python -m unittest discover -s scripts -p 'test_*.py' -v"
+          python -m unittest discover -s scripts -p 'test_*.py' -v
 
   studio-tests:
     name: studio unit & preview (${{ matrix.os }})
@@ -272,7 +278,91 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # Prefer the self-hosted macOS ARM64 runner when online; fall back to one
+  packaging-smoke:
+    name: release packaging smoke (${{ matrix.target }})
+    needs: gate
+    if: needs.gate.outputs.should_run == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-amd64
+          - os: windows-2025
+            target: windows-amd64
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/AppData/Local/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Read Studio version
+        id: version
+        shell: bash
+        run: echo "value=$(tr -d '\r\n' < studio/VERSION)" >> "$GITHUB_OUTPUT"
+      - name: Build release Studio binary and assemble unsigned package
+        working-directory: studio
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ steps.version.outputs.value }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          binary="build/${TARGET}/inferyard-studio"
+          if [ "$TARGET" = windows-amd64 ]; then binary="${binary}.exe"; fi
+          mkdir -p "$(dirname "$binary")"
+          build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
+          mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          rm -rf "dist/studio-${TARGET}"
+          mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-${TARGET}"
+      - name: Verify Linux Studio tar.gz archive
+        if: matrix.target == 'linux-amd64'
+        working-directory: studio
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          unpack="$RUNNER_TEMP/studio-linux-unpack"
+          rm -rf "$unpack"
+          mkdir -p "$unpack"
+          tar -xzf "dist/studio-linux-amd64/inferyard-studio-v${VERSION}-linux-amd64.tar.gz" -C "$unpack"
+          dist_dir="$unpack/inferyard-studio-v${VERSION}-linux-amd64"
+          test -f "$dist_dir/LICENSE"
+          test -f "$dist_dir/THIRD_PARTY_NOTICES.txt"
+          test -f "$dist_dir/catalog.bundle.json"
+          "$dist_dir/inferyard-studio" --help > /dev/null
+          set +e
+          "$dist_dir/inferyard-studio" --debug-ui > /dev/null 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 2 ]; then
+            echo "Expected packaged Linux --debug-ui exit 2, got $status" >&2
+            exit 1
+          fi
+      - name: Verify Windows Inno Setup installer (install, smoke, uninstall)
+        if: matrix.target == 'windows-amd64'
+        working-directory: studio
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: '& ../tools/verify_windows_installer.ps1'
+
+  # Prefer the self-hosted macOS ARM64 runner when online and idle; fall back to one
   # consolidated macos-15 VM acquisition so peak-hour Apple Silicon pool
   # contention does not cancel parallel queued jobs at GitHub's 15-minute
   # hosted-runner acquisition timeout.

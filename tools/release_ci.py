@@ -4,15 +4,30 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
+import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from types import TracebackType
+from types import ModuleType, TracebackType
 from typing import Protocol
+
+_FCNTL: ModuleType | None
+try:
+    import fcntl as _fcntl_mod
+
+    _FCNTL = _fcntl_mod
+except ImportError:
+    _FCNTL = None
+
+HOST_LOCK_UNAVAILABLE_EXIT_CODE = 75
+_DEFAULT_UNIX_HOST_LOCK_DIR = Path("/var/tmp")
+_HOST_LOCK_FILENAME = "inferyard-host.lock"
+_HOST_STATE_FILENAME = "inferyard-host.state.json"
 
 
 class _ResponseStream(Protocol):
@@ -104,23 +119,28 @@ def select_darwin_runner(
             runners = payload.get("runners") or []
             preferred_labels = {"self-hosted", "macOS", "ARM64", "64g"}
             required_labels = {"self-hosted", "macOS", "ARM64"}
-            online_preferred = any(
-                r.get("status") == "online"
-                and preferred_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
+            matching_online = [
+                r
                 for r in runners
-            )
-            online = any(
-                r.get("status") == "online"
+                if r.get("status") == "online"
                 and required_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
-                for r in runners
+            ]
+            idle_runners = [r for r in matching_online if not r.get("busy", False)]
+            online_preferred = any(
+                preferred_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
+                for r in idle_runners
             )
             if online_preferred:
                 use_self_hosted = True
                 selected_labels = ["self-hosted", "macOS", "ARM64", "64g"]
-                reason = "self-hosted macOS ARM64 64g runner is online (API check)"
-            elif online:
+                reason = "self-hosted macOS ARM64 64g runner is online and idle (API check)"
+            elif idle_runners:
                 use_self_hosted = True
-                reason = "self-hosted macOS ARM64 runner is online (API check)"
+                reason = "self-hosted macOS ARM64 runner is online and idle (API check)"
+            elif matching_online:
+                reason = (
+                    "self-hosted macOS ARM64 runner is busy (API check); falling back to macos-15"
+                )
             else:
                 reason = (
                     "self-hosted macOS ARM64 runner is offline (API check); falling back to macos-15"
@@ -133,6 +153,69 @@ def select_darwin_runner(
 
     runner_json = json.dumps(selected_labels if use_self_hosted else "macos-15")
     return {"runner_json": runner_json, "is_self_hosted": str(use_self_hosted).lower()}, reason
+
+
+def _describe_host_state(state_path: Path) -> tuple[bool, str]:
+    try:
+        raw = state_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False, ""
+    except OSError as exc:
+        return True, f"state unreadable ({exc})"
+    try:
+        doc = json.loads(raw)
+    except ValueError as exc:
+        return True, f"state invalid JSON ({exc})"
+    if not isinstance(doc, dict):
+        return True, "state is not a JSON object"
+    parts: list[str] = []
+    if run_id := doc.get("run_id"):
+        parts.append(f"run_id={run_id}")
+    if pid := doc.get("pid"):
+        parts.append(f"pid={pid}")
+    if phase := doc.get("phase"):
+        parts.append(f"phase={phase}")
+    summary = ", ".join(parts)
+    if doc.get("dirty") is True:
+        return True, f"dirty host state ({summary or 'no metadata'})"
+    return False, summary
+
+
+def check_host_lock(lock_dir: Path | None = None) -> str | None:
+    """Return a non-empty busy reason when InferYard's host lock is held or dirty on Unix."""
+    if _FCNTL is None:
+        return None
+    env_dir = os.environ.get("INFERYARD_HOST_LOCK_DIR", "").strip()
+    target_dir = lock_dir if lock_dir is not None else (
+        Path(env_dir) if env_dir else _DEFAULT_UNIX_HOST_LOCK_DIR
+    )
+    lock_path = target_dir / _HOST_LOCK_FILENAME
+    state_path = target_dir / _HOST_STATE_FILENAME
+    state_dirty, state_summary = _describe_host_state(state_path)
+
+    open_flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(lock_path, open_flags)
+    except FileNotFoundError:
+        return state_summary if state_dirty else None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return f"unsafe host lock symlink at {lock_path}"
+        raise
+
+    try:
+        try:
+            _FCNTL.flock(fd, _FCNTL.LOCK_EX | _FCNTL.LOCK_NB)
+        except OSError as exc:
+            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                detail = f" ({state_summary})" if state_summary else ""
+                return f"host lock held by active benchmark{detail}"
+            raise
+        _FCNTL.flock(fd, _FCNTL.LOCK_UN)
+    finally:
+        os.close(fd)
+
+    return state_summary if state_dirty else None
 
 
 def verify_cli_smoke(runner_temp: Path, expected_version: str) -> None:
@@ -236,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("validate-version")
     sub.add_parser("select-darwin-runner")
+    lock_p = sub.add_parser("check-host-lock")
+    lock_p.add_argument("--lock-dir", type=Path, default=None)
     sub.add_parser("verify-cli-smoke")
     sub.add_parser("verify-dmg-entries")
     sha_p = sub.add_parser("generate-sha256sums")
@@ -260,6 +345,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"Selected darwin-arm64 runner: {outputs['runner_json']} ({reason})")
         _write_github_output(outputs)
+        return 0
+    if args.cmd == "check-host-lock":
+        if (reason := check_host_lock(args.lock_dir)) is not None:
+            print(reason, file=sys.stderr)
+            return HOST_LOCK_UNAVAILABLE_EXIT_CODE
         return 0
     if args.cmd == "verify-cli-smoke":
         verify_cli_smoke(Path(os.environ["RUNNER_TEMP"]), os.environ["EXPECTED_VERSION"])

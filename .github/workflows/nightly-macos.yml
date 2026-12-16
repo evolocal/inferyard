@@ -15,15 +15,14 @@ on:
 permissions:
   contents: read
 jobs:
-  # Run all macOS Nightly suites on the selected Apple Silicon runner
-  # (self-hosted when online, otherwise a single consolidated macos-15 VM).
-  # When a self-hosted Mac's desktop is locked (e.g. unattended overnight runs),
-  # fall back only the native XCUITest suites to macos-15 so all UI checks still run.
+  # Prefer the online and idle self-hosted Apple Silicon runner; fall back only
+  # suites blocked by a busy host lock or locked desktop to one macos-15 VM.
   macos-suite:
     name: macos full suite (${{ inputs.is_self_hosted && 'self-hosted' || 'macos-15' }})
     runs-on: ${{ fromJSON(inputs.runner_json || '"macos-15"') }}
     timeout-minutes: 45
     outputs:
+      need_model_fallback: ${{ steps.host_lock.outputs.need_model_fallback }}
       need_ui_fallback: ${{ steps.ui_desktop.outputs.need_ui_fallback }}
     env:
       CGO_ENABLED: "0"
@@ -46,11 +45,6 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Cache model e2e assets
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: e2e-assets
-          key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
       - name: Run Go core and CLI test suite
         shell: bash
         run: |
@@ -58,15 +52,57 @@ jobs:
           mise exec -- go vet ./internal/... ./cmd/...
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
-      - name: Run macOS-specific Studio unit & release boundary checks
+      - name: Build and smoke-test standalone Go inferyard & inferyardd binaries
+        shell: bash
+        run: bash tools/ci_cli_smoke.sh
+      - name: Studio full unit, headless UI, installer, and Python tooling tests
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: cd studio && mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM|TestEnvSetup|TestEnsureEnvironment' ./internal/core -count=1 && mise exec -- go test ./internal/mcp -count=1"
-          mise exec -- go test -run 'Darwin|ProcessIdentity|UpdateApply|IsolatesLocalVLLM|TestEnvSetup|TestEnsureEnvironment' ./internal/core -count=1
-          mise exec -- go test ./internal/mcp -count=1
-          mise exec -- go test . -count=1
+          echo "Repro: mise run test:studio:all && mise run test:tools"
+          mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
           mise exec -- go test -tags release . -count=1
+          sh -n ../scripts/install.sh
+          bash -n ../scripts/install.sh
+          mise exec -- python -m unittest discover -s ../scripts -p 'test_*.py'
+          mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
+          mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
+          mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
+      - name: Run macOS core Go race-detector tests
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          echo "Repro: CGO_ENABLED=1 mise exec -- go test -race ./internal/hostlock ./internal/runtime -count=1"
+          mise exec -- go test -race ./internal/hostlock ./internal/runtime -count=1 -timeout 5m
+          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp -count=1 -timeout 10m
+      - name: Unsigned macOS DMG packaging smoke
+        working-directory: studio
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ github.sha }}
+          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-nightly-dmg
+          MACOS_SIGNED: "false"
+        run: |
+          version="$(tr -d '\r\n' < VERSION)"
+          export VERSION="$version"
+          binary="build/darwin-arm64/inferyard-studio"
+          mkdir -p "$(dirname "$binary")"
+          build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${version}"
+          mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          rm -rf dist/studio-darwin-arm64
+          mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64
+          bash ../tools/verify_macos_dmg.sh
+      - name: Clean up macOS DMG packaging smoke
+        if: always()
+        working-directory: studio
+        shell: bash
+        run: |
+          if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-nightly-dmg"; then
+            hdiutil detach "$RUNNER_TEMP/inferyard-studio-nightly-dmg"
+          fi
+          rm -rf build/darwin-arm64 dist/studio-darwin-arm64
       - name: Run Studio boundary e2e
         id: studio_e2e
         working-directory: studio
@@ -76,46 +112,45 @@ jobs:
           mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
           rm -rf "$RUNNER_TEMP/release-e2e"
           INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
-      - name: Download model e2e assets
-        id: model_assets
+      - name: Check macOS host lock for model e2e
+        id: host_lock
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
-          mkdir -p e2e-assets
-          if [ ! -f "e2e-assets/model.gguf" ]; then
-            curl -sSL --fail -o e2e-assets/model.gguf "$MODEL_URL"
+          if [ "${{ inputs.is_self_hosted }}" != "true" ]; then
+            echo "run_model_here=true" >> "$GITHUB_OUTPUT"
+            echo "need_model_fallback=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          if [ ! -f "e2e-assets/engine.tar.gz" ]; then
-            curl -sSL --fail -o e2e-assets/engine.tar.gz "$ENGINE_BASE/$ENGINE_NAME"
+          set +e
+          reason="$(python3 tools/release_ci.py check-host-lock 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            echo "Self-hosted macOS host lock is idle: running model e2e on self-hosted runner."
+            echo "run_model_here=true" >> "$GITHUB_OUTPUT"
+            echo "need_model_fallback=false" >> "$GITHUB_OUTPUT"
+          elif [ "$status" -eq 75 ]; then
+            reason="${reason//$'\n'/ }"
+            echo "::notice::Self-hosted macOS host lock is busy ($reason); falling back model e2e to macos-15."
+            echo "run_model_here=false" >> "$GITHUB_OUTPUT"
+            echo "need_model_fallback=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Unexpected host lock check failure (exit $status): $reason" >&2
+            exit "$status"
           fi
-      - name: Build standalone Go inferyard binary and run model e2e
-        if: ${{ !cancelled() && steps.model_assets.conclusion == 'success' }}
+      - name: Cache model e2e assets
+        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: e2e-assets
+          key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+      - name: Run model e2e
+        if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' }}
         shell: bash
-        run: |
-          cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
-          rm -rf "$RUNNER_TEMP/inferyard-e2e"
-          mkdir -p "$(dirname "$cli_bin")"
-          mise exec -- go build -o "$cli_bin" ./cmd/inferyard
-          echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
-          mise exec -- python tools/model_e2e/ci_model_e2e.py \
-            --cli "$cli_bin" \
-            --model e2e-assets/model.gguf \
-            --engine-archive "e2e-assets/engine.tar.gz" \
-            --smoke-cases 6 \
-            --out "$RUNNER_TEMP/inferyard-e2e"
-      - name: Collect model e2e output
-        if: ${{ always() && steps.model_assets.conclusion == 'success' }}
-        shell: bash
-        run: |
-          rm -rf e2e-output
-          mkdir -p e2e-output
-          if [ -d "$RUNNER_TEMP/inferyard-e2e/bench-work/report" ]; then
-            cp -r "$RUNNER_TEMP/inferyard-e2e/bench-work/report" e2e-output/report
-          fi
-          if [ -f "$RUNNER_TEMP/inferyard-e2e/server.log" ]; then
-            cp "$RUNNER_TEMP/inferyard-e2e/server.log" e2e-output/
-          fi
+        run: bash tools/ci_macos_model_e2e.sh
       - name: Upload model e2e results
-        if: ${{ always() && steps.model_assets.conclusion == 'success' }}
+        if: ${{ always() && steps.host_lock.outputs.run_model_here == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: model-e2e-${{ inputs.is_self_hosted && 'macos-self-hosted' || 'macos-15' }}
@@ -124,6 +159,7 @@ jobs:
           retention-days: 7
       - name: Check macOS desktop availability for native UI E2E
         id: ui_desktop
+        if: ${{ !cancelled() }}
         working-directory: studio
         shell: bash
         run: |
@@ -150,13 +186,13 @@ jobs:
             exit "$status"
           fi
       - name: Cache baseline engines and SmolLM2-135M models
-        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/engines-ui-cache
           key: engines-ui-cache-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
       - name: Cache Xcode UI DerivedData
-        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/ui-derived-data
@@ -165,55 +201,15 @@ jobs:
             ui-derived-${{ inputs.is_self_hosted && 'self-hosted' || runner.os }}-
       - name: Build Xcode UI test bundle once
         id: ui_build
-        if: ${{ steps.ui_desktop.outputs.run_ui_here == 'true' }}
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --build-only"
-          mise exec -- python tests/ui/run_release.py --build-only
+        run: mise exec -- python tests/ui/run_release.py --build-only
       - name: Run production release app UI smoke
         if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e>"
-          release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
-          rm -rf "$RUNNER_TEMP/release-app"
-          mkdir -p "$release_app/Contents/MacOS"
-          mise exec -- go build -tags release -o "$release_app/Contents/MacOS/InferYard Studio" .
-          set +e
-          "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1
-          status=$?
-          set -e
-          if [ "$status" -ne 2 ]; then
-            echo "Expected release --debug-ui exit 2, got $status"
-            exit 1
-          fi
-          cat > "$release_app/Contents/Info.plist" <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDevelopmentRegion</key><string>en</string>
-            <key>CFBundleDisplayName</key><string>InferYard Studio</string>
-            <key>CFBundleExecutable</key><string>InferYard Studio</string>
-            <key>CFBundleIdentifier</key><string>local.inferyard.studio-release-ui</string>
-            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
-            <key>CFBundleName</key><string>InferYard Studio</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.0.0-nightly</string>
-            <key>CFBundleVersion</key><string>1</string>
-            <key>LSMinimumSystemVersion</key><string>14.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>NSPrincipalClass</key><string>NSApplication</string>
-          </dict>
-          </plist>
-          PLIST
-          mise exec -- python tests/ui/run_release.py \
-            --app "$release_app" \
-            --e2e-root "$RUNNER_TEMP/release-e2e" \
-            --test-without-building
+        run: bash ../tools/ci_macos_release_ui.sh
       - name: Upload production UI smoke results
         if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -229,9 +225,7 @@ jobs:
         if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: mise run test:studio-ui:engines:ci"
-          mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
+        run: mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
       - name: Upload real engines UI E2E results
         if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -246,14 +240,17 @@ jobs:
           retention-days: 7
 
   macos-ui-fallback:
-    name: macos UI E2E fallback (macos-15)
+    name: macos fallback (macos-15)
     needs: macos-suite
-    if: ${{ needs.macos-suite.outputs.need_ui_fallback == 'true' }}
+    if: ${{ always() && !cancelled() && (needs.macos-suite.outputs.need_ui_fallback == 'true' || needs.macos-suite.outputs.need_model_fallback == 'true') }}
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 45
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
+      MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
+      ENGINE_BASE: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12232-f702476
+      ENGINE_NAME: llama-prism-b12232-f702476-bin-macos-arm64.tar.gz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -268,12 +265,32 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
+      - name: Cache model e2e assets
+        if: ${{ needs.macos-suite.outputs.need_model_fallback == 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: e2e-assets
+          key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
+      - name: Run model e2e
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
+        shell: bash
+        run: bash tools/ci_macos_model_e2e.sh
+      - name: Upload model e2e results
+        if: ${{ always() && needs.macos-suite.outputs.need_model_fallback == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: model-e2e-macos-15
+          path: e2e-output
+          if-no-files-found: warn
+          retention-days: 7
       - name: Cache baseline engines and SmolLM2-135M models
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/engines-ui-cache
           key: engines-ui-cache-${{ runner.os }}-${{ hashFiles('studio/tests/ui/engines_stage.py') }}
       - name: Cache Xcode UI DerivedData
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: studio/build/ui-derived-data
@@ -282,64 +299,25 @@ jobs:
             ui-derived-${{ runner.os }}-
       - name: Generate real E2E report for release UI smoke
         id: studio_e2e
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' }}
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: cd studio && INFERYARD_E2E_ROOT=/tmp/release-e2e mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1"
           rm -rf "$RUNNER_TEMP/release-e2e"
           INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
       - name: Build Xcode UI test bundle once
         id: ui_build
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --build-only"
-          mise exec -- python tests/ui/run_release.py --build-only
+        run: mise exec -- python tests/ui/run_release.py --build-only
       - name: Run production release app UI smoke
-        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e>"
-          release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
-          rm -rf "$RUNNER_TEMP/release-app"
-          mkdir -p "$release_app/Contents/MacOS"
-          mise exec -- go build -tags release -o "$release_app/Contents/MacOS/InferYard Studio" .
-          set +e
-          "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1
-          status=$?
-          set -e
-          if [ "$status" -ne 2 ]; then
-            echo "Expected release --debug-ui exit 2, got $status"
-            exit 1
-          fi
-          cat > "$release_app/Contents/Info.plist" <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleDevelopmentRegion</key><string>en</string>
-            <key>CFBundleDisplayName</key><string>InferYard Studio</string>
-            <key>CFBundleExecutable</key><string>InferYard Studio</string>
-            <key>CFBundleIdentifier</key><string>local.inferyard.studio-release-ui</string>
-            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
-            <key>CFBundleName</key><string>InferYard Studio</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.0.0-nightly</string>
-            <key>CFBundleVersion</key><string>1</string>
-            <key>LSMinimumSystemVersion</key><string>14.0</string>
-            <key>NSHighResolutionCapable</key><true/>
-            <key>NSPrincipalClass</key><string>NSApplication</string>
-          </dict>
-          </plist>
-          PLIST
-          mise exec -- python tests/ui/run_release.py \
-            --app "$release_app" \
-            --e2e-root "$RUNNER_TEMP/release-e2e" \
-            --test-without-building
+        run: bash ../tools/ci_macos_release_ui.sh
       - name: Upload production UI smoke results
-        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
+        if: ${{ always() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: studio-release-ui-results
@@ -350,14 +328,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Run lightweight 3-engine real upgrade & run UI E2E
-        if: ${{ !cancelled() && steps.ui_build.conclusion == 'success' }}
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
         working-directory: studio
         shell: bash
-        run: |
-          echo "Repro: mise run test:studio-ui:engines:ci"
-          mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
+        run: mise exec -- python tests/ui/run_engines.py --lightweight --test-without-building
       - name: Upload real engines UI E2E results
-        if: ${{ always() && steps.ui_build.conclusion == 'success' }}
+        if: ${{ always() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: studio-engines-ui-results

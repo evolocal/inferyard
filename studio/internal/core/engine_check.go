@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,12 +24,28 @@ const (
 	engineCheckCLIKey     = "go"
 )
 
-var checkEngine = engines.Check
+var (
+	checkEngineMu sync.RWMutex
+	checkEngine   = engines.Check
+)
+
+func currentCheckEngine() func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error) {
+	checkEngineMu.RLock()
+	fn := checkEngine
+	checkEngineMu.RUnlock()
+	return fn
+}
 
 func SetTestCheckEngine(fn func(context.Context, engines.CheckOptions) (*engines.CheckExecution, error)) func() {
+	checkEngineMu.Lock()
 	prev := checkEngine
 	checkEngine = fn
-	return func() { checkEngine = prev }
+	checkEngineMu.Unlock()
+	return func() {
+		checkEngineMu.Lock()
+		checkEngine = prev
+		checkEngineMu.Unlock()
+	}
 }
 
 type EngineEligibility struct {
@@ -228,7 +245,7 @@ func (s *Service) VerifyEngines() {
 		return
 	}
 	data := s.registry()
-	targets := collectEngineCheckTargets(data.engines, checkEngine)
+	targets := collectEngineCheckTargets(data.engines, currentCheckEngine())
 	s.checkMu.Lock()
 	if s.checkCLI != engineCheckCLIKey {
 		s.resetEngineCheckCacheLocked(engineCheckCLIKey)
@@ -274,7 +291,7 @@ func evaluateEngineCheckTarget(parentCtx context.Context, t engineCheckTarget) (
 	defer cancel()
 	fn := t.checkFn
 	if fn == nil {
-		fn = checkEngine
+		fn = currentCheckEngine()
 	}
 	var result inferyard.EngineCheck
 	var e *ApiError
