@@ -44,6 +44,9 @@ func checkGGUFContext(ctx context.Context, model string, contextSize int, capLim
 	if config.IsAuxiliaryGGUF(model, md, tcPtr) {
 		return nil, provisioning.NewPrepError("auxiliary_gguf_not_standalone", 2, nil)
 	}
+	if !platforms.HasCompleteGGUFShards(model, md) {
+		return nil, provisioning.NewPrepError("split_gguf_incomplete", 2, nil)
+	}
 	arch, ok := md["general.architecture"].(string)
 	if !ok || arch == "" {
 		return nil, provisioning.NewPrepError("model_context_unsupported", 2, nil)

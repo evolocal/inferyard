@@ -27,12 +27,16 @@ func TestMetadataOnlyPrimarySplitGGUFDiscoveryAndManifest(t *testing.T) {
 	}, 0)
 	wantSize += mustStat(t, shard1).Size()
 	for idx := 2; idx <= 5; idx++ {
+		tensors := uint64(260)
+		if idx == 5 {
+			tensors = 263
+		}
 		sp := filepath.Join(dsDir, fmt.Sprintf("DeepSeek-V4.1-Flash-1214-UD-IQ1_M-%05d-of-00005.gguf", idx))
 		writeTestGGUF(t, sp, map[string]any{
 			"split.no":            uint16(idx - 1),
 			"split.count":         uint16(5),
 			"split.tensors.count": int32(1043),
-		}, 260)
+		}, tensors)
 		wantSize += mustStat(t, sp).Size()
 	}
 

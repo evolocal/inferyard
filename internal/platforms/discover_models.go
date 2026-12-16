@@ -3,12 +3,9 @@ package platforms
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 
 	"inferyard/internal/config"
@@ -27,8 +24,6 @@ var (
 		"__pycache__":   true,
 	}
 
-	ggufShardRE = regexp.MustCompile(`(?i)^(.+)-(\d{5})-of-(\d{5})\.gguf$`)
-
 	ggufStringKeys = []string{
 		"general.name",
 		"general.architecture",
@@ -36,20 +31,6 @@ var (
 		"tokenizer.chat_template.default",
 	}
 )
-
-// ParseGGUFShardFilename parses *-NNNNN-of-MMMMM.gguf filenames (1-based index, total >= 2).
-func ParseGGUFShardFilename(name string) (prefix string, index int, total int, ok bool) {
-	m := ggufShardRE.FindStringSubmatch(name)
-	if len(m) != 4 {
-		return "", 0, 0, false
-	}
-	idx, err1 := strconv.Atoi(m[2])
-	tot, err2 := strconv.Atoi(m[3])
-	if err1 != nil || err2 != nil || tot < 2 || idx < 1 || idx > tot {
-		return "", 0, 0, false
-	}
-	return m[1], idx, tot, true
-}
 
 func isPolystrataMTPDirName(name string) bool {
 	return name == "mtp" || strings.HasPrefix(name, "mtp-")
@@ -230,11 +211,6 @@ type ggufShardGroupKey struct {
 	total  int
 }
 
-type ggufFileSize struct {
-	path string
-	size int64
-}
-
 type ggufInspectedEntry struct {
 	info  map[string]any
 	files []ggufFileSize
@@ -301,27 +277,6 @@ func primaryGGUFShardPath(shards map[int]string) string {
 		}
 	}
 	return shards[primaryIdx]
-}
-
-func collectGGUFShardFiles(total int, shards map[int]string) ([]ggufFileSize, int64, bool) {
-	var totalSize int64
-	var files []ggufFileSize
-	allReadable := true
-	for idx := 1; idx <= total; idx++ {
-		sp, exists := shards[idx]
-		if !exists {
-			allReadable = false
-			continue
-		}
-		st, err := os.Stat(sp)
-		if err != nil || !st.Mode().IsRegular() {
-			allReadable = false
-			continue
-		}
-		totalSize += st.Size()
-		files = append(files, ggufFileSize{path: safeResolveText(sp), size: st.Size()})
-	}
-	return files, totalSize, allReadable
 }
 
 func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufInspectedEntry {
@@ -437,24 +392,6 @@ func walkBoundedGGUFs(ctx context.Context, root string, maxDepth int, found map[
 		}
 	}
 	return nil
-}
-
-func matchingGGUFShardSiblings(parent, prefix string, total int) []string {
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return nil
-	}
-	suffix := fmt.Sprintf("-of-%05d.gguf", total)
-	var matched []string
-	for _, ent := range entries {
-		name := ent.Name()
-		p, _, t, pok := ParseGGUFShardFilename(name)
-		if pok && p == prefix && t == total && strings.HasSuffix(strings.ToLower(name), suffix) {
-			matched = append(matched, evidence.JoinRaw(parent, name))
-		}
-	}
-	sort.Strings(matched)
-	return matched
 }
 
 func discoverSingleModelPath(modelPath string) []map[string]any {
