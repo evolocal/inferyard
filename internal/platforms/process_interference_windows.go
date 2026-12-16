@@ -42,10 +42,6 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 
 		h, openErr := windows.OpenProcess(memWinProcessQueryLimitedInf, false, uint32(pid))
 		if openErr == nil {
-			sample.Executable = memWinQueryExe(h)
-			if rss, _, _, mErr := memWinQueryMemory(h); mErr == nil && rss > 0 {
-				sample.RSSBytes = rss
-			}
 			var ctime, etime, ktime, utime windows.Filetime
 			if tErr := windows.GetProcessTimes(h, &ctime, &etime, &ktime, &utime); tErr == nil {
 				created := (uint64(ctime.HighDateTime) << 32) | uint64(ctime.LowDateTime)
@@ -60,13 +56,21 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 					sample.HasCPU = true
 				}
 			}
+			if withArgv || sample.StartTicks <= 0 {
+				sample.Executable = memWinQueryExe(h)
+			}
+			if rss, _, _, mErr := memWinQueryMemory(h); mErr == nil && rss > 0 {
+				sample.RSSBytes = rss
+			}
 			_ = windows.CloseHandle(h)
 		}
 
-		sample.SystemPath = isWindowsSystemDaemonPath(sample.Executable, sysRoot)
-		if myOwnerErr == nil && myOwner != "" {
-			if owner, _, oErr := memWinOwnerSession(pid); oErr == nil && owner == myOwner {
-				sample.SameUser = true
+		if withArgv || sample.StartTicks <= 0 {
+			sample.SystemPath = isWindowsSystemDaemonPath(sample.Executable, sysRoot)
+			if myOwnerErr == nil && myOwner != "" {
+				if owner, _, oErr := memWinOwnerSession(pid); oErr == nil && owner == myOwner {
+					sample.SameUser = true
+				}
 			}
 		}
 		if withArgv && isScriptInterpreter(sample.Name, sample.Executable) {

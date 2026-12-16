@@ -6,6 +6,7 @@ import (
 	"inferyard/studio/internal/remote"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 )
 
@@ -81,24 +82,29 @@ func (m *NodeManager) resyncNodes(targetNodeID string) {
 	for _, id := range offlineIDs {
 		m.peerDisconnected(id)
 	}
+	var wg sync.WaitGroup
 	for id, info := range connected {
-		if rt := m.runtime(id); rt == nil {
-			m.peerConnected(info)
-		} else {
-			rt.mu.Lock()
-			wasOnline := rt.Online
-			if wasOnline {
-				rt.librarySyncPending++
-			}
-			rt.mu.Unlock()
-			if !wasOnline {
+		id, info := id, info
+		wg.Go(func() {
+			if rt := m.runtime(id); rt == nil {
 				m.peerConnected(info)
 			} else {
-				m.syncPeerRuntimeWithHandle(id, rt)
+				rt.mu.Lock()
+				wasOnline := rt.Online
+				if wasOnline {
+					rt.librarySyncPending++
+				}
+				rt.mu.Unlock()
+				if !wasOnline {
+					m.peerConnected(info)
+				} else {
+					m.syncPeerRuntimeWithHandle(id, rt)
+				}
 			}
-		}
-		m.refreshTunnels(id, nil)
+			m.refreshTunnels(id, nil)
+		})
 	}
+	wg.Wait()
 }
 
 func (m *NodeManager) peerConnected(info remote.NodePeerInfo) {

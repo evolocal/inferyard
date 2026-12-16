@@ -5,8 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"inferyard/internal/config"
 	"inferyard/internal/evidence"
@@ -169,7 +172,7 @@ func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
 	if err != nil || !info.Mode().IsRegular() {
 		return fail()
 	}
-	meta, err := config.ReadGGUFMetadata(path)
+	meta, tc, hasTC, err := readCachedGGUFMetadata(path, resolved, info)
 	if err != nil {
 		return fail()
 	}
@@ -179,7 +182,7 @@ func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
 	}
 	splitCount, hasSplitCount := strictInt(meta["split.count"])
 	var tensorPtr *int64
-	if tc, ok := config.ReadGGUFTensorCount(path); ok {
+	if hasTC {
 		tensorPtr = &tc
 	}
 	base := map[string]any{
@@ -315,30 +318,81 @@ func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufIns
 	return ggufInspectedEntry{info: info, files: files}
 }
 
+func inspectStandaloneGGUFEntry(p, resolved string, skipSecondarySplit bool) (ggufInspectedEntry, bool) {
+	res := inspectGGUFFile(p, "")
+	if skipSecondarySplit && res.secondary {
+		return ggufInspectedEntry{}, false
+	}
+	info := res.info
+	if asString(info["status"]) == "available" && res.hasSplitCount && res.splitCount > 1 {
+		markSplitGGUFIncomplete(info)
+	}
+	var files []ggufFileSize
+	if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
+		files = []ggufFileSize{{path: resolved, size: sz}}
+	}
+	return ggufInspectedEntry{info: info, files: files}, true
+}
+
 func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufInspectedEntry {
 	standalone, groups, shardTargets := partitionGGUFEntries(paths)
-	results := make([]ggufInspectedEntry, 0, len(standalone)+len(groups))
+	type standaloneItem struct {
+		path     string
+		resolved string
+	}
+	filteredStandalone := make([]standaloneItem, 0, len(standalone))
 	for _, p := range standalone {
 		resolved := safeResolveText(p)
 		if shardTargets[resolved] {
 			continue
 		}
-		res := inspectGGUFFile(p, "")
-		if skipSecondarySplit && res.secondary {
-			continue
-		}
-		info := res.info
-		if asString(info["status"]) == "available" && res.hasSplitCount && res.splitCount > 1 {
-			markSplitGGUFIncomplete(info)
-		}
-		var files []ggufFileSize
-		if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
-			files = []ggufFileSize{{path: resolved, size: sz}}
-		}
-		results = append(results, ggufInspectedEntry{info: info, files: files})
+		filteredStandalone = append(filteredStandalone, standaloneItem{path: p, resolved: resolved})
 	}
-	for _, key := range sortedGGUFShardGroupKeys(groups) {
-		results = append(results, inspectGGUFShardGroup(key, groups[key]))
+	groupKeys := sortedGGUFShardGroupKeys(groups)
+	totalWork := len(filteredStandalone) + len(groupKeys)
+	if totalWork == 0 {
+		return []ggufInspectedEntry{}
+	}
+	slots := make([]ggufInspectedEntry, totalWork)
+	keep := make([]bool, totalWork)
+	workItem := func(idx int) {
+		if idx < len(filteredStandalone) {
+			item := filteredStandalone[idx]
+			entry, ok := inspectStandaloneGGUFEntry(item.path, item.resolved, skipSecondarySplit)
+			slots[idx], keep[idx] = entry, ok
+			return
+		}
+		key := groupKeys[idx-len(filteredStandalone)]
+		slots[idx], keep[idx] = inspectGGUFShardGroup(key, groups[key]), true
+	}
+	workers := min(totalWork, min(max(runtime.GOMAXPROCS(0), 1), 8))
+	if workers <= 1 {
+		for idx := range totalWork {
+			workItem(idx)
+		}
+	} else {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					idx := int(next.Add(1) - 1)
+					if idx >= totalWork {
+						return
+					}
+					workItem(idx)
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	results := make([]ggufInspectedEntry, 0, totalWork)
+	for i := range totalWork {
+		if keep[i] {
+			results = append(results, slots[i])
+		}
 	}
 	return results
 }

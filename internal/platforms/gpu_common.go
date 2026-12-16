@@ -308,15 +308,29 @@ func NVIDIASnapshot(ctx context.Context) map[string]any {
 
 // DetectGPUs probes NVIDIA and platform AMD GPUs matching device_gpu.py:detect_gpus.
 func DetectGPUs(ctx context.Context, system string) map[string]any {
-	nv := NVIDIASnapshot(ctx)
+	var (
+		nv  map[string]any
+		amd map[string]any
+	)
+	if system == "Linux" || system == "Windows" {
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// On Linux, allowPowerShell is ignored; on Windows, probe registry first without PowerShell.
+			amd = amdSnapshotPlatform(ctx, system == "Linux")
+		}()
+		nv = NVIDIASnapshot(ctx)
+		wg.Wait()
+	} else {
+		nv = NVIDIASnapshot(ctx)
+		amd = unavailGPU("unsupported_platform")
+	}
 	nvDevs := asMapSlice(nv["devices"])
 	nvOK := asString(nv["status"]) == "observed" && len(nvDevs) > 0
 
-	var amd map[string]any
-	if system == "Linux" || system == "Windows" {
-		amd = amdSnapshotPlatform(ctx, !nvOK)
-	} else {
-		amd = unavailGPU("unsupported_platform")
+	if system == "Windows" && !nvOK && asString(amd["status"]) != "observed" {
+		amd = amdSnapshotPlatform(ctx, true)
 	}
 	amdDevs := asMapSlice(amd["devices"])
 	amdOK := asString(amd["status"]) == "observed" && len(amdDevs) > 0

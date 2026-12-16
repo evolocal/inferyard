@@ -54,11 +54,13 @@ func sampleProcessesPlatform(ctx context.Context, withArgv bool) ([]rawProcSampl
 		startTicks := int64(math.RoundToEven((float64(bsd.Seconds) + float64(bsd.Microseconds)/1e6) * 1e6))
 
 		exe := ""
-		if n := fn.pidpath(int32(pid), unsafe.Pointer(&pathBuf[0]), darwinProcPIDPathMaxSize); n > 0 {
-			if int(n) > len(pathBuf) {
-				n = int32(len(pathBuf))
+		if withArgv || startTicks <= 0 {
+			if n := fn.pidpath(int32(pid), unsafe.Pointer(&pathBuf[0]), darwinProcPIDPathMaxSize); n > 0 {
+				if int(n) > len(pathBuf) {
+					n = int32(len(pathBuf))
+				}
+				exe = string(pathBuf[:n])
 			}
-			exe = string(pathBuf[:n])
 		}
 
 		sample := rawProcSample{

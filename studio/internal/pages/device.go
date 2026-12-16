@@ -123,7 +123,17 @@ func deviceRowWithIcon(c *ui.Context, label, value string, icon func()) {
 }
 
 func (s *viewState) refreshDevice() {
-	s.workAs("refresh-device", func() (string, *core.ApiError) { return l10n.TR("device.action.refreshed"), s.service.RefreshDevice() })
+	s.workAsWithRefresh("refresh-device", refreshNone, func() (string, *core.ApiError) {
+		apiErr := s.service.RefreshDevice()
+		if apiErr == nil && s.service != nil {
+			dev := s.service.Device()
+			s.updateViewIfActive(func() {
+				s.device = dev
+				s.syncLocalNodeDeviceSnapshot()
+			})
+		}
+		return l10n.TR("device.action.refreshed"), apiErr
+	})
 }
 
 func (s *viewState) deviceCollectionBlocked() bool { return s.busy || s.device.Refreshing }

@@ -129,21 +129,33 @@ func deviceCheckEnvelope(execRes *platforms.DeviceCheckExecution) ([]byte, error
 }
 
 func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.RawMessage, *ApiError) {
-	raw, err := deviceCheckEnvelope(execRes)
-	if err != nil {
+	if execRes == nil {
 		return nil, Err("internal_error")
 	}
 	if execRes.ExitCode != 0 && execRes.ExitCode != 2 {
+		raw, err := deviceCheckEnvelope(execRes)
+		if err != nil {
+			return nil, Err("internal_error")
+		}
 		return nil, cmp.Or(exitError(CommandOutput{ExitCode: execRes.ExitCode, Stdout: raw}, nil), Err("cli_error"))
 	}
-	r, err := inferyard.Parse(raw)
+	if execRes.Status == "" || execRes.Completeness == "" || execRes.Details == nil {
+		return nil, Err("internal_error")
+	}
+	detailsRaw, err := canonicaljson.MarshalCompact(execRes.Details)
 	if err != nil {
 		return nil, Err("internal_error")
 	}
-	if _, err = inferyard.ParseDeviceCheck(r); err != nil {
+	res := inferyard.CommandResult{
+		Command:      "device-check",
+		Status:       execRes.Status,
+		Completeness: execRes.Completeness,
+		Details:      detailsRaw,
+	}
+	if _, err = inferyard.ParseDeviceCheck(res); err != nil {
 		return nil, Err("internal_error")
 	}
-	return r.Details, nil
+	return detailsRaw, nil
 }
 
 var inspectDeviceStubbed bool

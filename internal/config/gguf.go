@@ -4,12 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 )
@@ -215,21 +213,69 @@ func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
 			return nil, r.skipBytes(count * elemSize)
 		}
 		if itemKind == 8 {
-			for i := uint64(0); i < count; i++ {
-				if i&255 == 0 {
-					if err := r.checkCanceled(); err != nil {
-						return nil, err
-					}
-				}
-				if _, err := r.readString(false); err != nil {
-					return nil, err
-				}
-			}
-			return nil, nil
+			return nil, r.skipStringArray(count)
 		}
 		return nil, errors.New("unsupported_gguf_value_type")
 	}
 	return nil, errors.New("unsupported_gguf_value_type")
+}
+
+func (r *ggufReader) skipStringArray(count uint64) error {
+	for i := uint64(0); i < count; i++ {
+		if i&255 == 0 {
+			if err := r.checkCanceled(); err != nil {
+				return err
+			}
+		}
+		// Fast path: consume consecutive length-prefixed strings directly from bufio's buffer.
+		if buffered := r.br.Buffered(); buffered >= 8 {
+			peek, err := r.br.Peek(buffered)
+			if err == nil {
+				consumed := 0
+				for i < count && len(peek)-consumed >= 8 {
+					if i&255 == 0 && consumed > 0 {
+						if err := r.checkCanceled(); err != nil {
+							return err
+						}
+					}
+					if 8 > uint64(r.bound) || r.pos+int64(consumed) > r.bound-8 {
+						r.pos += int64(consumed)
+						_, _ = r.br.Discard(consumed)
+						return errors.New("gguf_metadata_bounds")
+					}
+					strLen := binary.LittleEndian.Uint64(peek[consumed : consumed+8])
+					if strLen > ggufMaxStringBytes {
+						r.pos += int64(consumed + 8)
+						_, _ = r.br.Discard(consumed + 8)
+						return errors.New("gguf_string_too_large")
+					}
+					if strLen > uint64(r.bound) || r.pos+int64(consumed)+8 > r.bound-int64(strLen) {
+						r.pos += int64(consumed + 8)
+						_, _ = r.br.Discard(consumed + 8)
+						return errors.New("gguf_metadata_bounds")
+					}
+					step := uint64(8) + strLen
+					if step > uint64(len(peek)-consumed) {
+						break
+					}
+					consumed += int(step)
+					i++
+				}
+				if consumed > 0 {
+					if _, err := r.br.Discard(consumed); err != nil {
+						return errors.New("truncated_gguf_metadata")
+					}
+					r.pos += int64(consumed)
+					i-- // loop increment will advance i
+					continue
+				}
+			}
+		}
+		if _, err := r.readString(false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ReadGGUFMetadata reads bounded GGUF v2/v3 metadata matching platforms/gguf_metadata.py.
@@ -239,19 +285,25 @@ func ReadGGUFMetadata(path string, extraKeys ...string) (map[string]any, error) 
 
 // ReadGGUFMetadataContext reads bounded GGUF v2/v3 metadata while honoring ctx cancellation.
 func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...string) (map[string]any, error) {
+	meta, _, _, err := ReadGGUFMetadataWithTensorCount(ctx, path, extraKeys...)
+	return meta, err
+}
+
+// ReadGGUFMetadataWithTensorCount reads bounded GGUF v2/v3 metadata and the header tensor count in one open.
+func ReadGGUFMetadataWithTensorCount(ctx context.Context, path string, extraKeys ...string) (map[string]any, int64, bool, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	bound := info.Size()
 	if bound > ggufMetadataLimit {
@@ -261,26 +313,26 @@ func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...stri
 
 	magic := r.scratch[:4]
 	if err := r.readInto(magic); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	isGGUF := magic[0] == 'G' && magic[1] == 'G' && magic[2] == 'U' && magic[3] == 'F'
 	version, err := r.readU32()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	if !isGGUF || (version != 2 && version != 3) {
-		return nil, errors.New("unsupported_gguf_header")
+		return nil, 0, false, errors.New("unsupported_gguf_header")
 	}
 	tensors, err := r.readU64()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	count, err := r.readU64()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	if count > ggufMaxKVCount {
-		return nil, errors.New("invalid_gguf_header")
+		return nil, 0, false, errors.New("invalid_gguf_header")
 	}
 
 	extraSet := make(map[string]bool, len(extraKeys))
@@ -297,36 +349,39 @@ func ReadGGUFMetadataContext(ctx context.Context, path string, extraKeys ...stri
 	seen := make(map[string]bool, int(min(count, 1024)))
 	for i := uint64(0); i < count; i++ {
 		if err := r.checkCanceled(); err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		key, err := r.readString(true)
 		if err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		kind, err := r.readU32()
 		if err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		if seen[key] {
-			return nil, errors.New("duplicate_gguf_metadata_key")
+			return nil, 0, false, errors.New("duplicate_gguf_metadata_key")
 		}
 		seen[key] = true
 		if extraSet[key] && kind == 9 {
-			return nil, errors.New("unsupported_gguf_metadata_array")
+			return nil, 0, false, errors.New("unsupported_gguf_metadata_array")
 		}
 		keep := wanted[key] || strings.HasSuffix(key, ".context_length") || strings.HasSuffix(key, ".block_count")
 		val, err := r.readValue(kind, keep)
 		if err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		if keep {
 			metadata[key] = val
 		}
 	}
 	if tensors == 0 && !isMetadataOnlyPrimarySplitGGUF(metadata) {
-		return nil, errors.New("invalid_gguf_header")
+		return nil, 0, false, errors.New("invalid_gguf_header")
 	}
-	return metadata, nil
+	if tensors > 0 && tensors <= math.MaxInt64 {
+		return metadata, int64(tensors), true, nil
+	}
+	return metadata, 0, false, nil
 }
 
 func isMetadataOnlyPrimarySplitGGUF(metadata map[string]any) bool {
@@ -366,85 +421,4 @@ func ReadGGUFTensorCount(path string) (int64, bool) {
 		return 0, false
 	}
 	return int64(tensors), true
-}
-
-// IsPrismGGUFFileType reports whether fileType is a PrismML-specific GGUF type (141 or 143).
-func IsPrismGGUFFileType(fileType any) bool {
-	if !isStrictInt(fileType) {
-		return false
-	}
-	iv, ok := asInt64(fileType)
-	return ok && (iv == 141 || iv == 143)
-}
-
-func sourceJSONHasMTPPath(ggufPath string) bool {
-	sourcePath := filepath.Join(filepath.Dir(ggufPath), "source.json")
-	info, err := os.Lstat(sourcePath)
-	if err != nil || info.Size() > ggufMaxSourceBytes {
-		return false
-	}
-	raw, err := os.ReadFile(sourcePath)
-	if err != nil {
-		return false
-	}
-	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return false
-	}
-	rawPath, ok := data["path"].(string)
-	if !ok {
-		return false
-	}
-	var parts []string
-	for _, seg := range strings.Split(strings.ReplaceAll(rawPath, `\`, "/"), "/") {
-		if seg != "" {
-			parts = append(parts, strings.ToLower(seg))
-		}
-	}
-	if len(parts) == 0 {
-		return false
-	}
-	for _, p := range parts[:len(parts)-1] {
-		if p == "mtp" {
-			return true
-		}
-	}
-	return strings.HasPrefix(parts[len(parts)-1], "mtp-")
-}
-
-// IsAuxiliaryGGUF reports whether ggufPath is an MTP draft/sidecar weight rather than a standalone model.
-func IsAuxiliaryGGUF(ggufPath string, metadata map[string]any, tensorCount *int64) bool {
-	if strings.HasPrefix(strings.ToLower(filepath.Base(ggufPath)), "mtp-") || sourceJSONHasMTPPath(ggufPath) {
-		return true
-	}
-	if metadata == nil {
-		return false
-	}
-	arch, _ := metadata["general.architecture"].(string)
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(arch)), "-mtp") {
-		return true
-	}
-	if sc, ok := asInt64(metadata["split.count"]); ok && isStrictInt(metadata["split.count"]) && sc > 1 {
-		return false
-	}
-	if arch == "" || tensorCount == nil {
-		return false
-	}
-	bcVal, exists := metadata[arch+".block_count"]
-	bc, ok := asInt64(bcVal)
-	return exists && ok && isStrictInt(bcVal) && bc >= 4 && *tensorCount > 0 && *tensorCount < bc
-}
-
-// IsSecondarySplitGGUFMetadata reports whether GGUF metadata indicates a non-primary split shard
-// (0-indexed split.no > 0 with split.count > 1).
-func IsSecondarySplitGGUFMetadata(metadata map[string]any) bool {
-	if metadata == nil {
-		return false
-	}
-	sc, okCount := asInt64(metadata["split.count"])
-	if !okCount || !isStrictInt(metadata["split.count"]) || sc <= 1 {
-		return false
-	}
-	sn, okNo := asInt64(metadata["split.no"])
-	return okNo && isStrictInt(metadata["split.no"]) && sn > 0
 }

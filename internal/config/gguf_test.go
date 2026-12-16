@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -326,6 +327,45 @@ func TestReadGGUFMetadataBufferedLargeSkipsAndBounds(t *testing.T) {
 	}
 	if _, err := ReadGGUFMetadata(truncPath); err == nil || err.Error() != "gguf_metadata_bounds" {
 		t.Fatalf("truncated ReadGGUFMetadata err = %v, want gguf_metadata_bounds", err)
+	}
+}
+
+func TestReadGGUFMetadataWithTensorCountAndFastSkipErrors(t *testing.T) {
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "large-with-tensors.gguf")
+	if err := writeSyntheticLargeGGUF(p, 20_000, 10_000, 8*1024); err != nil {
+		t.Fatalf("writeSyntheticLargeGGUF: %v", err)
+	}
+	md, tc, ok, err := ReadGGUFMetadataWithTensorCount(context.Background(), p)
+	if err != nil {
+		t.Fatalf("ReadGGUFMetadataWithTensorCount failed: %v", err)
+	}
+	if !ok || tc != 32 {
+		t.Fatalf("tensor count = (%d, %v), want (32, true)", tc, ok)
+	}
+	if md["general.architecture"] != "qwen3" || md["qwen3.context_length"] != int64(131072) {
+		t.Fatalf("unexpected metadata: %+v", md)
+	}
+
+	// Oversized string length inside string array must return gguf_string_too_large.
+	var bad bytes.Buffer
+	bad.WriteString("GGUF")
+	_ = binary.Write(&bad, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&bad, binary.LittleEndian, uint64(4))
+	_ = binary.Write(&bad, binary.LittleEndian, uint64(1))
+	k := "tokenizer.ggml.tokens"
+	_ = binary.Write(&bad, binary.LittleEndian, uint64(len(k)))
+	bad.WriteString(k)
+	_ = binary.Write(&bad, binary.LittleEndian, uint32(9))
+	_ = binary.Write(&bad, binary.LittleEndian, uint32(8))
+	_ = binary.Write(&bad, binary.LittleEndian, uint64(1))
+	_ = binary.Write(&bad, binary.LittleEndian, ggufMaxStringBytes+1)
+	badPath := filepath.Join(tmp, "bad-str-len.gguf")
+	if err := os.WriteFile(badPath, bad.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := ReadGGUFMetadataWithTensorCount(context.Background(), badPath); err == nil || err.Error() != "gguf_string_too_large" {
+		t.Fatalf("oversized string array err = %v, want gguf_string_too_large", err)
 	}
 }
 
