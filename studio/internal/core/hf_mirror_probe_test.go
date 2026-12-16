@@ -246,6 +246,7 @@ func TestStudioPolystrataModelAcquireReachesChildWithMirrorEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake venv wrapper")
 	}
+	origPATH := os.Getenv("PATH")
 	py, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 required for fake setup.py")
@@ -255,6 +256,7 @@ func TestStudioPolystrataModelAcquireReachesChildWithMirrorEnv(t *testing.T) {
 
 	tmp := t.TempDir()
 	s := newNoCLIW3aService(t, tmp)
+	t.Setenv("PATH", origPATH)
 	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("true")})
 	mustAPI(t, apiErr)
 
@@ -312,6 +314,9 @@ print(json.dumps({"schema_version": 1, "event": "done", "run_config": str(cfg)})
 	opts.DiskFreeFn = func(string) (int64, error) { return 500 * 1024 * 1024 * 1024, nil }
 
 	if _, err := provisioning.AcquirePolystrataModel(context.Background(), opts); err != nil {
+		if prepErr, ok := err.(*provisioning.PreparationError); ok {
+			t.Fatalf("AcquirePolystrataModel failed: %v (details=%+v)", err, prepErr.Details)
+		}
 		t.Fatalf("AcquirePolystrataModel failed: %v", err)
 	}
 	raw, err := os.ReadFile(envOut)

@@ -176,11 +176,10 @@ if "--output" in args:
 	outDir := filepath.Join(tmp, "engines", "ps-mirror")
 	_ = os.MkdirAll(filepath.Dir(outDir), 0o755)
 	dataDir := filepath.Join(tmp, "data")
-	callerEnv := map[string]string{
-		"PATH":               os.Getenv("PATH"),
-		"HF_ENDPOINT":        "https://hf-mirror.com",
-		"HF_HUB_DISABLE_XET": "1",
-	}
+	callerEnv := psEnvMap(nil)
+	delete(callerEnv, "STRATA_SOURCE")
+	callerEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
+	callerEnv["HF_HUB_DISABLE_XET"] = "1"
 
 	prepRes, err := PreparePolystrata(context.Background(), PolystrataPrepareOptions{
 		OutDir: outDir, DataDir: dataDir, Source: srcTar,
