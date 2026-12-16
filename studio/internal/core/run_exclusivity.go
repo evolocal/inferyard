@@ -70,30 +70,23 @@ func (s *Service) exclusivityFilePath() string {
 }
 
 func readExclusivityStore(path string) exclusivityStore {
-	store := exclusivityStore{
-		Runs:    map[string]string{},
-		Reports: map[string]string{},
-		Details: map[string]ExclusivityEvidence{},
+	var store exclusivityStore
+	if path != "" {
+		if raw, err := os.ReadFile(path); err == nil {
+			var parsed exclusivityStore
+			if json.Unmarshal(raw, &parsed) == nil {
+				store = parsed
+			}
+		}
 	}
-	if path == "" {
-		return store
+	if store.Runs == nil {
+		store.Runs = map[string]string{}
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return store
+	if store.Reports == nil {
+		store.Reports = map[string]string{}
 	}
-	var parsed exclusivityStore
-	if json.Unmarshal(raw, &parsed) != nil {
-		return store
-	}
-	if parsed.Runs != nil {
-		store.Runs = parsed.Runs
-	}
-	if parsed.Reports != nil {
-		store.Reports = parsed.Reports
-	}
-	if parsed.Details != nil {
-		store.Details = parsed.Details
+	if store.Details == nil {
+		store.Details = map[string]ExclusivityEvidence{}
 	}
 	return store
 }

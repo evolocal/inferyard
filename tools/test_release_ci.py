@@ -9,17 +9,24 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.request
 from pathlib import Path
+from types import TracebackType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import release_ci  # noqa: E402
+import release_ci
 
 
 class _FakeResp(io.BytesIO):
     def __enter__(self) -> _FakeResp:
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self.close()
 
 
@@ -168,7 +175,7 @@ class ReleaseCITests(unittest.TestCase):
         var_only, _ = release_ci.select_darwin_runner(token="", repo="owner/repo", self_hosted_var="true")
         self.assertEqual(var_only["is_self_hosted"], "true")
 
-        def broken_opener(_req: object, timeout: int = 10) -> object:
+        def broken_opener(_req: urllib.request.Request, timeout: float = 10) -> _FakeResp:
             raise OSError("network down")
 
         err_fallback, reason = release_ci.select_darwin_runner(

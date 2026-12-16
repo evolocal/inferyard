@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import macos_sign  # noqa: E402
+import macos_sign
 
 SAMPLE_TEAM = "AB12CD34EF"
 SAMPLE_KEY_ID = "V2CJN37XG6"
@@ -91,7 +91,9 @@ class MacOSSignTests(unittest.TestCase):
             g2_cer.parent.mkdir(parents=True)
             g2_cer.write_bytes(b"fake-g2-der")
 
-            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            def fake_runner(
+                cmd: list[str], *, capture_output: bool = False, text: bool = False
+            ) -> subprocess.CompletedProcess[str]:
                 commands.append(cmd)
                 if cmd == ["xcode-select", "-p"]:
                     return _ok(stdout=f"{xcode_dev}\n")
@@ -137,7 +139,9 @@ class MacOSSignTests(unittest.TestCase):
             g2_cer.parent.mkdir(parents=True)
             g2_cer.write_bytes(b"fake-g2-der")
 
-            def duplicate_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            def duplicate_runner(
+                cmd: list[str], *, capture_output: bool = False, text: bool = False
+            ) -> subprocess.CompletedProcess[str]:
                 if cmd == ["xcode-select", "-p"]:
                     return _ok(stdout=f"{xcode_dev}\n")
                 if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
@@ -157,7 +161,9 @@ class MacOSSignTests(unittest.TestCase):
             self.assertEqual(out["enabled"], "true")
             self.assertEqual(out["identity"], SAMPLE_SHA1)
 
-            def error_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            def error_runner(
+                cmd: list[str], *, capture_output: bool = False, text: bool = False
+            ) -> subprocess.CompletedProcess[str]:
                 if cmd == ["xcode-select", "-p"]:
                     return _ok(stdout=f"{xcode_dev}\n")
                 if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
@@ -172,7 +178,9 @@ class MacOSSignTests(unittest.TestCase):
     def test_setup_cleans_up_and_redacts_password_on_import_failure(self) -> None:
         commands: list[list[str]] = []
 
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        def fake_runner(
+            cmd: list[str], *, capture_output: bool = False, text: bool = False
+        ) -> subprocess.CompletedProcess[str]:
             commands.append(cmd)
             if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
                 return _ok(stdout='    "/Users/runner/Library/Keychains/login.keychain-db"\n')
@@ -192,7 +200,9 @@ class MacOSSignTests(unittest.TestCase):
     def test_sign_and_notarize_dmg_and_cli_binaries(self) -> None:
         commands: list[list[str]] = []
 
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        def fake_runner(
+            cmd: list[str], *, capture_output: bool = False, text: bool = False
+        ) -> subprocess.CompletedProcess[str]:
             commands.append(cmd)
             if cmd[:3] == ["xcrun", "notarytool", "submit"]:
                 return _ok(stdout=json.dumps({"id": "sub-123", "status": "Accepted"}))
@@ -245,7 +255,9 @@ class MacOSSignTests(unittest.TestCase):
             self.assertFalse((state_dir / "cli-notary-stage").exists())
 
     def test_notarize_fetches_apple_log_on_rejection(self) -> None:
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        def fake_runner(
+            cmd: list[str], *, capture_output: bool = False, text: bool = False
+        ) -> subprocess.CompletedProcess[str]:
             if cmd[:3] == ["xcrun", "notarytool", "submit"]:
                 return _ok(stdout=json.dumps({"id": "bad-sub-9", "status": "Invalid"}))
             if cmd[:3] == ["xcrun", "notarytool", "log"]:
@@ -278,7 +290,9 @@ class MacOSSignTests(unittest.TestCase):
         )
         valid_dmg_dvv = f"TeamIdentifier={SAMPLE_TEAM}\nTimestamp=Dec 13, 2026 at 19:30:00\n"
 
-        def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        def fake_runner(
+            cmd: list[str], *, capture_output: bool = False, text: bool = False
+        ) -> subprocess.CompletedProcess[str]:
             if cmd[:2] == ["codesign", "-dvv"]:
                 return _ok(stderr=valid_dmg_dvv if cmd[-1].endswith(".dmg") else valid_app_dvv)
             return _ok()
@@ -318,7 +332,9 @@ class MacOSSignTests(unittest.TestCase):
             (state_dir / "AuthKey.p8").write_text("secret", encoding="utf-8")
             kc = state_dir / "signing.keychain-db"
 
-            def fake_runner(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            def fake_runner(
+                cmd: list[str], *, capture_output: bool = False, text: bool = False
+            ) -> subprocess.CompletedProcess[str]:
                 commands.append(cmd)
                 if cmd[:3] == ["security", "list-keychains", "-d"] and "-s" not in cmd:
                     return _ok(stdout=f'    "{kc}"\n    "/Users/runner/Library/Keychains/login.keychain-db"\n')

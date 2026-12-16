@@ -12,15 +12,39 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TextIO, Union
 
 UI_DIR = Path(__file__).resolve().parent
 STUDIO_DIR = UI_DIR.parents[1]
 REPO_ROOT = UI_DIR.parents[2]
 _DESKTOP_ERRORS = (OSError, TypeError, ValueError, plistlib.InvalidFileException, subprocess.SubprocessError)
 DESKTOP_UNAVAILABLE_EXIT_CODE = 75
+
+JsonScalar = Union[str, int, float, bool, None]
+JsonData = Union[JsonScalar, Sequence["JsonData"], Mapping[str, "JsonData"]]
+StageDirSnapshot = tuple[str, Path, dict[str, str]]
+StageFileSnapshot = tuple[str, Path, int, int]
+StagePayload = dict[str, Union[str, list[str]]]
+StageResult = tuple[StagePayload, list[StageDirSnapshot], list[StageFileSnapshot]]
+
+
+class CommandResult(Protocol):
+    returncode: int
+
+
+class CommandRunner(Protocol):
+    def __call__(
+        self,
+        command: list[str],
+        /,
+        *,
+        stdout: TextIO,
+        stderr: int,
+        check: bool,
+        env: dict[str, str],
+    ) -> CommandResult: ...
 
 
 def require_unlocked_desktop() -> None:
@@ -96,7 +120,7 @@ def studio_settings_path(user_home: Path) -> Path:
     return base / "InferYard Studio/settings.json"
 
 
-def load_json_dict(path: Path) -> dict[str, Any]:
+def load_json_dict(path: Path) -> dict[str, JsonData]:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -154,7 +178,7 @@ def write_studio_settings(
     settings_dir = home / "Library/Application Support/InferYard Studio"
     settings_dir.mkdir(parents=True, exist_ok=True)
     settings_dir.chmod(0o700)
-    settings: dict[str, Any] = {"workspace_root": str(workspace)}
+    settings: dict[str, str | bool | list[str]] = {"workspace_root": str(workspace)}
     if keep_services_on_quit is not None:
         settings["keep_services_on_quit"] = keep_services_on_quit
     if engine_installations is not None:
@@ -258,10 +282,10 @@ def execute_xcode_suite(
     pass_marker: str | None = None,
     test_name: str = "",
     tail_lines: int = 200,
-    extra_manifest: dict[str, Any] | None = None,
-    runner: Callable[..., Any] = subprocess.run,
+    extra_manifest: Mapping[str, JsonData] | None = None,
+    runner: CommandRunner = subprocess.run,
     workspace_for_report: Path | None = None,
-    post_check: Callable[[int, str], tuple[int, dict[str, Any]]] | None = None,
+    post_check: Callable[[int, str], tuple[int, Mapping[str, JsonData]]] | None = None,
     on_failure: Callable[[str], None] | None = None,
     elapsed_label: str = "build and test",
 ) -> int:
@@ -276,7 +300,7 @@ def execute_xcode_suite(
         exit_code = 65
         print(f"{test_name or suite} did not report a passing result", flush=True)
 
-    manifest: dict[str, Any] = {"suite": suite, "elapsed_seconds": elapsed, **(extra_manifest or {})}
+    manifest: dict[str, JsonData] = {"suite": suite, "elapsed_seconds": elapsed, **(extra_manifest or {})}
     if post_check is not None:
         exit_code, extra = post_check(exit_code, log_text)
         manifest.update(extra)
@@ -360,7 +384,7 @@ def rewrite_prefixes(path: Path, replacements: list[tuple[str, str]]) -> None:
 
 def run_stage_cli(
     description: str,
-    stage_fn: Callable[[Path, Path | None], tuple[dict[str, Any], list[tuple[str, Path, dict[str, str]]], list[tuple[str, Path, int, int]]]],
+    stage_fn: Callable[[Path, Path | None], StageResult],
 ) -> int:
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--verify", type=Path, default=None)

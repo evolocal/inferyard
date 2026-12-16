@@ -79,7 +79,7 @@ def build_bundled_catalog_bytes() -> bytes:
     if not catalog_path.is_file():
         raise ValueError("catalog_missing")
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
-    evidence: dict[str, list[dict[str, object]]] = {}
+    evidence: dict[str, list[dict[str, common.JsonData]]] = {}
     evidence_dir = MODELS_SOURCE_DIR / "evidence"
     if evidence_dir.is_dir():
         for path in sorted(evidence_dir.glob("*.json")):

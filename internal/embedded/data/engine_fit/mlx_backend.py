@@ -1,5 +1,7 @@
 """MLX model backend loader with verified local-only custom tokenizer support."""
 
+from __future__ import annotations
+
 import ast
 import contextlib
 import json
@@ -9,7 +11,14 @@ from collections.abc import Iterator, Mapping
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from typing import TypeAlias
+
+    _ConfigScalar: TypeAlias = str | int | float | bool | None
+    _ConfigValue: TypeAlias = _ConfigScalar | list["_ConfigValue"] | dict[str, "_ConfigValue"]
+    _ConfigDict: TypeAlias = dict[str, _ConfigValue]
 
 _AUTO_MAP_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
 _TOKENIZER_CONFIG_FILES = (
@@ -67,7 +76,7 @@ def _merge_vlm_final(pending: _Chunk | None, resp: _Chunk) -> _Chunk | None:
     )
 
 
-def _read_local_json_dict(path: Path, root: Path) -> dict | None:
+def _read_local_json_dict(path: Path, root: Path) -> _ConfigDict | None:
     try:
         resolved = path.resolve(strict=True)
         if not resolved.is_file() or not resolved.is_relative_to(root):
@@ -78,7 +87,7 @@ def _read_local_json_dict(path: Path, root: Path) -> dict | None:
         return None
 
 
-def _extract_auto_map_specs(auto_map: object) -> list[str] | None:
+def _extract_auto_map_specs(auto_map: _ConfigValue) -> list[str] | None:
     if auto_map is None:
         return []
     if isinstance(auto_map, dict):
@@ -180,7 +189,7 @@ def _has_local_auto_map(root: Path) -> bool:
     return found
 
 
-def _module_level_imports(filename: str | os.PathLike) -> list[str]:
+def _module_level_imports(filename: str | os.PathLike[str]) -> list[str]:
     """Return top-level external imports only, ignoring lazy method-local imports (e.g. init_xgrammar)."""
     tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
     found: set[str] = set()
@@ -203,7 +212,7 @@ def _module_level_imports(filename: str | os.PathLike) -> list[str]:
 
 
 @contextlib.contextmanager
-def _scoped_local_imports(root: Path, enabled: bool):
+def _scoped_local_imports(root: Path, enabled: bool) -> Iterator[None]:
     if not enabled:
         yield
         return
@@ -214,7 +223,7 @@ def _scoped_local_imports(root: Path, enabled: bool):
         return
     orig = dmu.get_imports
 
-    def patched(filename):
+    def patched(filename: str | os.PathLike[str]) -> list[str]:
         try:
             resolved = Path(filename).resolve(strict=True)
             return _module_level_imports(resolved) if resolved.is_relative_to(root) else orig(filename)

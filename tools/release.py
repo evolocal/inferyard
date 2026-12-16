@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_files import (  # noqa: E402
+from release_files import (
     CHANGELOG,
     SEMVER_RE,
     STUDIO_VERSION,

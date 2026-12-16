@@ -7,9 +7,19 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import TypedDict
 
-PUBLIC_CATALOG_CORS_RULE: dict[str, Any] = {
+
+class CorsRule(TypedDict, total=False):
+    ID: str
+    AllowedOrigins: list[str]
+    AllowedMethods: list[str]
+    AllowedHeaders: list[str]
+    ExposeHeaders: list[str]
+    MaxAgeSeconds: int
+
+
+PUBLIC_CATALOG_CORS_RULE: CorsRule = {
     "AllowedOrigins": ["*"],
     "AllowedMethods": ["GET", "HEAD"],
     "AllowedHeaders": ["Accept", "Cache-Control", "If-None-Match"],
@@ -29,7 +39,7 @@ def _is_access_denied(stderr: str) -> bool:
     return "accessdenied" in lowered or "access denied" in lowered or "(403)" in lowered
 
 
-def _rule_covers_public_read(rule: dict[str, Any], origin: str) -> bool:
+def _rule_covers_public_read(rule: CorsRule, origin: str) -> bool:
     origins = rule.get("AllowedOrigins")
     methods = rule.get("AllowedMethods")
     if not isinstance(origins, list) or not isinstance(methods, list):
@@ -40,13 +50,13 @@ def _rule_covers_public_read(rule: dict[str, Any], origin: str) -> bool:
 
 
 def merge_public_read_cors(
-    existing_rules: list[dict[str, Any]],
+    existing_rules: list[CorsRule],
     *,
     origin: str = "*",
-) -> tuple[list[dict[str, Any]], bool]:
+) -> tuple[list[CorsRule], bool]:
     if any(_rule_covers_public_read(rule, origin) for rule in existing_rules):
         return list(existing_rules), False
-    rule = {**PUBLIC_CATALOG_CORS_RULE, "AllowedOrigins": [origin]}
+    rule: CorsRule = {**PUBLIC_CATALOG_CORS_RULE, "AllowedOrigins": [origin]}
     return [*existing_rules, rule], True
 
 

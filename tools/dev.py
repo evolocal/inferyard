@@ -11,12 +11,13 @@ import plistlib
 import re
 import subprocess
 import sys
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dev_process import (  # noqa: E402
+from dev_process import (
     DevError,
     atomic_write_json,
     is_link,
@@ -24,7 +25,7 @@ from dev_process import (  # noqa: E402
     process_identity,
     stop_recorded,
 )
-from dev_prod_assets import discover_prod_readonly_assets  # noqa: E402
+from dev_prod_assets import discover_prod_readonly_assets
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE_DIR_NAME = ".inferyard-dev"
@@ -74,7 +75,7 @@ def _inside(path: Path, root: Path) -> Path | None:
 
 
 @contextmanager
-def launcher_lock(state_dir: Path):
+def launcher_lock(state_dir: Path) -> Iterator[None]:
     state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = state_dir / "launcher.lock"
     if lock_path.is_symlink():

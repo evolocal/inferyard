@@ -6,10 +6,16 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import TypedDict
 
 from dev_process import is_link
 
 _STUDIO_CONFIG_DIR_NAME = "InferYard Studio"
+
+
+class _ProdSettings(TypedDict, total=False):
+    workspace_root: str
+    extra_models_roots: list[str]
 
 
 def prod_settings_path() -> Path | None:
@@ -26,7 +32,7 @@ def prod_settings_path() -> Path | None:
     return base / _STUDIO_CONFIG_DIR_NAME / "settings.json"
 
 
-def _read_prod_settings(path: Path | None) -> dict[str, object]:
+def _read_prod_settings(path: Path | None) -> _ProdSettings:
     if path is None or is_link(path) or not path.is_file():
         return {}
     try:
@@ -50,7 +56,7 @@ def _valid_real_dir(candidate: Path, exclude: Path, seen: set[Path]) -> Path | N
     return resolved
 
 
-def _extract_extra_model_dirs(data: dict[str, object]) -> list[Path]:
+def _extract_extra_model_dirs(data: _ProdSettings) -> list[Path]:
     raw = data.get("extra_models_roots")
     if not isinstance(raw, list):
         return []

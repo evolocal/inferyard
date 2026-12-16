@@ -151,7 +151,7 @@ def main() -> int:
             if val := os.environ.get(api_key, "").strip():
                 env[f"TEST_RUNNER_{api_key}"] = val
 
-        def _post_check(code: int, _log: str) -> tuple[int, dict[str, object]]:
+        def _post_check(code: int, _log: str) -> tuple[int, dict[str, dict[str, str] | list[str]]]:
             upgraded_versions, upgrade_errors = verify_post_upgrade_disk_state(staged.workspace, engines)
             if code == 0 and upgrade_errors:
                 code = 67

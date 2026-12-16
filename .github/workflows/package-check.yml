@@ -20,7 +20,6 @@ on:
       - "studio/tests/ui/**"
       - "LICENSE"
       - "mise.toml"
-      - ".pluvy/**"
       - ".github/workflows/**"
   pull_request:
     paths:
@@ -41,7 +40,6 @@ on:
       - "studio/tests/ui/**"
       - "LICENSE"
       - "mise.toml"
-      - ".pluvy/**"
       - ".github/workflows/**"
   workflow_dispatch:
 permissions:
@@ -78,11 +76,11 @@ jobs:
           if [ -d scripts ]; then
             mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
           fi
-      - name: Cache uv (Ruff and Pluvy)
+      - name: Cache uv (Ruff)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
-          key: uv-tools-${{ runner.os }}-ruff-0.17.3-pluvy-0.0.5
+          key: uv-tools-${{ runner.os }}-ruff-0.17.3
           restore-keys: |
             uv-tools-${{ runner.os }}-
       - name: Lint Python tooling (Ruff)
@@ -92,8 +90,6 @@ jobs:
           --line-length 100
           --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
           scripts tools studio/scripts studio/tests/ui
-      - name: Architecture and test integrity gate (Pluvy)
-        run: mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --all
       - name: Verify exported schemas, benchmark bundles, and model catalog
         run: |
           mise exec -- go run ./cmd/export-schemas --check

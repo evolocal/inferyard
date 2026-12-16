@@ -1,5 +1,7 @@
 """Operator-started local MLX formal server, standalone on Python 3.12+."""
 
+from __future__ import annotations
+
 import argparse
 import hashlib
 import importlib.util
@@ -13,8 +15,15 @@ import socket
 import sys
 import time
 import uuid
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from typing import TypeAlias
+
+    _WireScalar: TypeAlias = str | int | float | bool | None
+    _WireValue: TypeAlias = _WireScalar | Sequence["_WireValue"] | Mapping[str, "_WireValue"]
 
 PROTOCOL = "mlx-lm-formal.v1"
 DEPENDENCY = Path(__file__).resolve().parent.parent / "engine_fit" / "mlx_server.py"
@@ -24,7 +33,19 @@ _spec.loader.exec_module(legacy)
 GenerationQueue = legacy.GenerationQueue
 
 
-def validate_request(body, model):
+class _FormalBackend(Protocol):
+    version: str
+    synthetic: bool
+    max_model_len: int | None
+
+    def prepare_prompt(
+        self, prompt: str | list[int], max_tokens: int, *, enable_thinking: bool | None = None
+    ) -> list[int]: ...
+    def responses(self, prompt: str | list[int], max_tokens: int) -> Iterator[legacy._Chunk]: ...
+    def synchronize(self) -> None: ...
+
+
+def validate_request(body: _WireValue, model: str) -> tuple[str, int, bool, bool | None]:
     if type(body) is not dict or type(body.get("stream")) is not bool:
         raise ValueError("invalid_request")
     enable_thinking, cleaned = None, body
@@ -43,7 +64,7 @@ def validate_request(body, model):
     return prompt, tokens, stream, enable_thinking
 
 
-def validate_context(value):
+def validate_context(value: int | None) -> int:
     if type(value) is not int or not 1 <= value <= 32768:
         raise ValueError("invalid_max_model_len")
     return value
@@ -238,7 +259,7 @@ class MLXBackend(legacy.MLXBackend):
 
 
 class FormalServer(legacy.DiagnosticServer):
-    def __init__(self, address, backend, served_model, api_key=None):
+    def __init__(self, address: tuple[str, int], backend: _FormalBackend, served_model: str, api_key: str | None = None) -> None:
         validate_context(getattr(backend, "max_model_len", None))
         super().__init__(address, backend, served_model, api_key)
         self.RequestHandlerClass = Handler
@@ -247,7 +268,9 @@ class FormalServer(legacy.DiagnosticServer):
 
 
 class Handler(legacy.Handler):
-    def do_GET(self):
+    server: FormalServer
+
+    def do_GET(self) -> None:
         if self.path != "/version":
             return super().do_GET()
         if not self._authorized():
@@ -263,7 +286,7 @@ class Handler(legacy.Handler):
             },
         )
 
-    def _body(self):
+    def _body(self) -> tuple[str, int, bool, bool | None]:
         lengths = self.headers.get_all("Content-Length", [])
         if (
             self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1 or not lengths[0].isdigit()
@@ -277,12 +300,12 @@ class Handler(legacy.Handler):
         body = json.loads(raw.decode(), object_pairs_hook=legacy._object, parse_constant=legacy._constant)
         return validate_request(body, self.server.served_model)
 
-    def _check_connected(self):
+    def _check_connected(self) -> None:
         readable, _, _ = select.select([self.connection], [], [], 0)
         if readable and not self.connection.recv(1, socket.MSG_PEEK):
             raise ConnectionError("client_disconnected")
 
-    def do_POST(self):
+    def do_POST(self) -> None:
         if not self._authorized():
             return self._reply(401, {"error": "authentication_required"})
         if self.path != "/v1/chat/completions":
@@ -391,7 +414,7 @@ class Handler(legacy.Handler):
             return True
 
 
-def main():
+def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     for flag, kw in (
         ("--model", {"required": True, "type": Path}), ("--host", {"default": "127.0.0.1"}),
@@ -417,6 +440,7 @@ def main():
             server.serve_forever()
     except KeyboardInterrupt:
         return 130
+    # pluvy: ignore-next-line flow.swallow -- top-level CLI main logs startup or runtime failures to stderr and exits with code 2
     except Exception as exc:
         detail = " ".join(str(exc).splitlines())[:240]
         print(f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}: {detail}" if detail else f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}", file=sys.stderr)
