@@ -363,7 +363,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertIn("runtime", cmd)
             self.assertIn("--timestamp", cmd)
             self.assertIn("--keychain", cmd)
-            self.assertTrue(cmd[-1].endswith(suffix), cmd[-1])
+            self.assertTrue(Path(cmd[-1]).as_posix().endswith(suffix), cmd[-1])
         self.assertNotIn("--options", codesign_cmds[2])
         self.assertIn("--timestamp", codesign_cmds[2])
         self.assertTrue(codesign_cmds[2][-1].endswith(".dmg"))
