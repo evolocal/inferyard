@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -294,6 +295,9 @@ func TestCleanWorkspaceArtifactsCleansExternalReportsRootAndGuardsProtected(t *t
 		t.Fatalf("expected io_error when external reportsRoot overlaps protected model root, got %+v", err)
 	}
 	mustExist(t, protectedFile)
+	// Drain svcProtected's startup RefreshAssets scan on ReadOnlyModels (extReports)
+	// before removing extReports; Windows rejects RemoveAll while a scan holds it open.
+	must(t, svcProtected.Shutdown(context.Background()))
 
 	// Symlink escape on external reports root must be rejected.
 	outside := filepath.Join(root, "outside-reports")
