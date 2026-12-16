@@ -1,41 +1,46 @@
 {
   "schema_version": 3,
-  "run_id": "multi-node-20261202-win",
-  "node": "win-node",
-  "expected_version": "0.0.31",
+  "run_id": "multi-node-example-gpu",
+  "node": "example-gpu-node",
+  "expected_version": "0.1.0",
   "suite": "zh-core",
   "reasoning_mode": "on",
   "smoke": { "suite": "zh-smoke", "min_pass_rate": 0.5 },
   "preflight": {
-    "min_available_ram_gib": 8.5,
-    "min_free_vram_gib": 7.0,
+    "min_available_ram_gib": 12.0,
+    "min_free_vram_gib": 6.0,
     "forbid_processes": ["llama-server", "mlx_server", "strata-poly"]
   },
   "groups": [
     {
-      "id": "W-1-r1",
+      "id": "gpu-fit-8k",
       "engines": [
-        { "name": "Prism CUDA 12.4", "path": "D:/inferyard/engines/prism-cuda-12.4/runtime-receipt.json", "family": "llama-cpp" },
-        { "name": "llama.cpp CUDA 12.4", "path": "D:/inferyard/engines/llama-cpp-cuda-12.4/llama-server.exe", "family": "llama-cpp" }
+        { "name": "llama.cpp CUDA", "path": "/path/to/engines/llama-cpp-cuda/llama-server", "family": "llama-cpp" }
       ],
       "models": [
-        { "name": "Qwen3-8B-Q4_K_M", "path": "D:/inferyard/models/Qwen3-8B-Q4_K_M.gguf" },
-        { "name": "Qwen3.5-9B-UD-Q4_K_XL", "path": "D:/inferyard/models/Qwen3.5-9B-UD-Q4_K_XL.gguf" }
+        { "name": "Qwen3-8B-Q4_K_M", "path": "/path/to/models/Qwen3-8B-Q4_K_M.gguf" }
       ],
       "context_sizes": [8192],
-      "variants": [{ "label": "fa-q8", "args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"] }],
-      "min_speed_tps": 25
+      "variants": [
+        { "label": "baseline", "args": [] },
+        { "label": "fa-q8", "args": ["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"] }
+      ],
+      "min_speed_tps": 20
     },
     {
-      "id": "W-2",
+      "id": "gpu-hybrid-4k",
       "engines": [
-        { "name": "Prism CUDA 12.4", "path": "D:/inferyard/engines/prism-cuda-12.4/runtime-receipt.json", "family": "llama-cpp" }
+        { "name": "llama.cpp CUDA", "path": "/path/to/engines/llama-cpp-cuda/llama-server", "family": "llama-cpp" }
       ],
-      "models": [{ "name": "Qwen3-14B-Q4_K_M", "path": "D:/inferyard/models/Qwen3-14B-Q4_K_M.gguf" }],
+      "models": [
+        { "name": "Qwen3-14B-Q4_K_M", "path": "/path/to/models/Qwen3-14B-Q4_K_M.gguf" }
+      ],
       "context_sizes": [4096],
-      "variants": [{ "label": "fa-q8-auto", "args": ["-ngl", "auto", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"] }],
-      "min_speed_tps": 12,
-      "preflight": { "min_free_vram_gib": 7.0, "min_available_ram_gib": 8.5 }
+      "variants": [
+        { "label": "fa-q8-auto", "args": ["-ngl", "auto", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "--no-mmap"] }
+      ],
+      "min_speed_tps": 10,
+      "preflight": { "min_free_vram_gib": 6.0, "min_available_ram_gib": 12.0 }
     }
   ]
 }
