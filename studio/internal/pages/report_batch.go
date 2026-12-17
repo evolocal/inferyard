@@ -290,11 +290,11 @@ func (r *reportViewState) renderBatchOverviewCell(cols batchOverviewCols, facets
 	case cols.quality:
 		renderBatchQualityCell(run, facets.multiBundle && facets.hasOSOps && !facets.allOSOps)
 	case cols.osWin:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[0])
+		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[0], run.Dashboard.Quality.Complete)
 	case cols.osLin:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[1])
+		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[1], run.Dashboard.Quality.Complete)
 	case cols.osMac:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[2])
+		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[2], run.Dashboard.Quality.Complete)
 	case cols.speed:
 		renderBatchSpeedCell(run, facets.allDecodeSpeed)
 	case cols.latency:
@@ -378,9 +378,9 @@ func renderBatchQualityCell(run core.ReportRun, showInlineOSOps bool) {
 	}).Style(s.Width(s.Fill), s.MinWidth(0))
 }
 
-func renderBatchOSOpsCell(item osOpsScoreItem) {
+func renderBatchOSOpsCell(item osOpsScoreItem, complete bool) {
 	t := tokens()
-	val := formatOSOpsMetricCell(item)
+	val := formatBatchOSOpsCell(item, complete)
 	ui.Text(val).Style(
 		s.FontFeatures("tnum"),
 		s.TextColor(pick(!item.HasValue || val == "—", t.Color.FgTertiary, t.Color.FgPrimary)),

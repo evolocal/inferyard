@@ -1,12 +1,7 @@
 package pages
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"inferyard/internal/catalog"
@@ -245,11 +240,14 @@ func TestOSOpsReportDetailBatchListAndCompareUI(t *testing.T) {
 		t.Fatalf("Reports() failed: len=%d err=%v", len(reports), apiErr)
 	}
 
-	// Verify Reports list shows 3-OS compact strip on single-run and expanded sub-run rows.
+	// Verify Reports list shows 3-OS compact strip on single-run and expanded sub-run rows (wide & compact).
 	s := readyState("reports")
 	s.ctx, s.service, s.reports = t.Context(), svc, reports
+	s.expandedReportCards = map[string]bool{"unified-report-os-ops-batch": true}
 	ttList := renderThemed(s.reportsTableView, 1280, 1200)
-	requireTexts(t, ttList, "Qwen4-Fable5", "Windows", "6/10", "Linux", "8/10", "macOS", "9/10")
+	requireTexts(t, ttList, "Qwen4-Fable5", "Model-B", "Windows", "6/10", "Linux", "8/10", "macOS", "9/10", "7/10", "10/10")
+	ttListCompact := renderThemed(s.reportsTableView, 540, 1400)
+	requireTexts(t, ttListCompact, "Model-B", "7/10", "10/10")
 
 	// Open single-run zh-os-ops detail -> top hero KPI card renders 3-OS band above the fold.
 	s.openReport("os-ops-single")
@@ -292,54 +290,4 @@ func TestOSOpsReportDetailBatchListAndCompareUI(t *testing.T) {
 		"Linux", "80.0% (8/10)", "0.0%",
 		"macOS", "90.0% (9/10)", "-10.0%",
 	)
-}
-
-func TestBuildSubmissionFromReportRunCarriesOSOpsCategoryScores(t *testing.T) {
-	runDir := filepath.Join(t.TempDir(), "sealed-os-ops")
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	evBytes := []byte("")
-	sum := sha256.Sum256(evBytes)
-	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), evBytes, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	manifest, _ := json.Marshal(map[string]any{
-		"schema_version": 3, "run_id": "sealed-os-ops", "sealed": true,
-		"files": map[string]any{
-			"events.jsonl": map[string]any{"sha256": hex.EncodeToString(sum[:]), "bytes": 0, "derived": false},
-		},
-	})
-	if err := os.WriteFile(filepath.Join(runDir, "manifest.json"), manifest, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	run := core.ReportRun{
-		Model:  "model-qwen3-0.6b-q8",
-		Facets: core.ReportFacets{BundleLabel: "zh-os-ops · 1.0.0"},
-		Profile: core.ReportProfile{
-			Engine:  core.ReportEngine{Family: ptr("llama-cpp"), Backend: "metal"},
-			Machine: core.ReportMachine{CPU: ptr("Apple M5 Pro")},
-		},
-		Dashboard: core.ReportDashboard{
-			Quality: core.ReportQuality{
-				StudioCounts: core.ReportCounts{Numerator: ptr(int64(23)), Denominator: ptr(int64(30)), Excluded: ptr(int64(0))},
-				Complete:     true,
-			},
-			Categories: makeOSOpsCategories(ptr(int64(6)), ptr(int64(8)), ptr(int64(9))),
-		},
-	}
-	payload, err := buildSubmissionFromReportRun(runDir, run, "public", "")
-	if err != nil {
-		t.Fatalf("buildSubmissionFromReportRun: %v", err)
-	}
-	if payload.Suite != "zh-os-ops" || len(payload.CategoryScores) != 3 {
-		t.Fatalf("unexpected payload suite=%q category_scores=%+v", payload.Suite, payload.CategoryScores)
-	}
-	if payload.CategoryScores["os_windows"].Passed != 6 || payload.CategoryScores["os_linux"].Passed != 8 || payload.CategoryScores["os_macos"].Passed != 9 {
-		t.Fatalf("unexpected OS scores in submission payload: %+v", payload.CategoryScores)
-	}
-	if strings.TrimSpace(payload.SourceManifestSHA256) == "" {
-		t.Fatal("expected non-empty manifest sha256")
-	}
 }

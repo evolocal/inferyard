@@ -212,8 +212,20 @@ func compareDeltaColumnWidth() float32 {
 	return c.Theme().Space(pick(compactLayout(), float32(16), float32(20)))
 }
 
+func compareMetricsQualityComplete(m *core.ReportCompareMetrics) bool {
+	if m == nil {
+		return false
+	}
+	if m.QualityComplete != nil {
+		return *m.QualityComplete
+	}
+	return m.Rate != nil
+}
+
 func (s *viewState) compareRunCategoriesCard(idx int, run core.ReportCompareRun, leftHeader, rightHeader string) {
 	var leftCats, rightCats []core.ReportCategory
+	leftComplete := compareMetricsQualityComplete(run.Left)
+	rightComplete := compareMetricsQualityComplete(run.Right)
 	if run.Left != nil {
 		leftCats = run.Left.Categories
 	}
@@ -251,9 +263,9 @@ func (s *viewState) compareRunCategoriesCard(idx int, run core.ReportCompareRun,
 
 		for _, row := range catRows {
 			reportKVDivider()
-			leftVal := formatCompareCategoryCell(row.Left)
-			rightVal := formatCompareCategoryCell(row.Right)
-			deltaVal, deltaSign := formatCompareCategoryDelta(row.Left, row.Right)
+			leftVal := formatCompareCategoryCell(row.Left, leftComplete)
+			rightVal := formatCompareCategoryCell(row.Right, rightComplete)
+			deltaVal, deltaSign := formatCompareCategoryDelta(row.Left, row.Right, leftComplete, rightComplete)
 			deltaColor := t.Color.FgSecondary
 			if deltaVal == compareMissing {
 				deltaColor = t.Color.FgTertiary

@@ -161,6 +161,16 @@ func formatOSOpsMetricCell(item osOpsScoreItem) string {
 	return fmt.Sprintf("%.1f%%", *item.PassRate*100)
 }
 
+func formatBatchOSOpsCell(item osOpsScoreItem, complete bool) string {
+	if !item.HasValue || item.PassRate == nil {
+		return "—"
+	}
+	if !complete {
+		return formatOSOpsCompactValue(item)
+	}
+	return formatOSOpsMetricCell(item)
+}
+
 func formatOSOpsCompactValue(item osOpsScoreItem) string {
 	if !item.HasValue || item.PassRate == nil {
 		return "—"
@@ -383,15 +393,21 @@ func categoryRateValue(c *core.ReportCategory) (rate float64, passed, total int6
 	return float64(*c.Rate.Numerator) / float64(*c.Rate.Denominator), *c.Rate.Numerator, *c.Rate.Denominator, true
 }
 
-func formatCompareCategoryCell(c *core.ReportCategory) string {
+func formatCompareCategoryCell(c *core.ReportCategory, complete bool) string {
 	rate, passed, total, ok := categoryRateValue(c)
 	if !ok {
 		return compareMissing
 	}
+	if !complete {
+		return fmt.Sprintf("%d/%d", passed, total)
+	}
 	return fmt.Sprintf("%.1f%% (%d/%d)", rate*100, passed, total)
 }
 
-func formatCompareCategoryDelta(left, right *core.ReportCategory) (text string, sign int) {
+func formatCompareCategoryDelta(left, right *core.ReportCategory, leftComplete, rightComplete bool) (text string, sign int) {
+	if !leftComplete || !rightComplete {
+		return compareMissing, 0
+	}
 	lr, _, _, lok := categoryRateValue(left)
 	rr, _, _, rok := categoryRateValue(right)
 	if !lok || !rok {
