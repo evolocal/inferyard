@@ -11,18 +11,16 @@ const (
 	ExternalCPUMacOSSource         = "macos.psutil.host_minus_bound_pid.v1"
 	ExternalCPUMacOSTicksPerSecond = 1_000_000
 
-	// minExternalCPUTicks is the preferred tick accumulation (<= 5% per-tick
-	// quantization step on Linux USER_HZ=100) when coalescing adjacent samples.
-	minExternalCPUTicks int64 = 20
-	// minExternalCPUStandaloneTicks is the minimum tick count required before an
-	// uncoalescible Linux interval emits a standalone percentage (<= 10% step),
-	// preventing 1..9-tick windows from tripping 25%/50% noise gates while
-	// preserving normal 1-vCPU intervals.
-	minExternalCPUStandaloneTicks int64 = 10
-	// minExternalCPUSpanCapNS caps the minimum coalesced wall-time window at 100ms
-	// (or intervalMS/2 for shorter intervals) so rapid request_end bursts average
-	// across a meaningful host window while staying within 2*intervalMS.
-	minExternalCPUSpanCapNS int64 = 100_000_000
+	// minExternalCPUTicks requires Linux tick-quantized counters (USER_HZ=100)
+	// to accumulate at least 10 host ticks (<= 10% per-tick quantization step)
+	// before emitting a standalone interval, preventing 1-tick request_end bursts
+	// from spiking to 100% while keeping 1-vCPU 100ms intervals standalone-resolved.
+	minExternalCPUTicks int64 = 10
+	// defaultCoalesceSpanCapNS bounds multi-sample sub-resolution coalescing to at
+	// least 1s when no smaller frozen policy window is provided, so short valid
+	// telemetry intervals (e.g. intervalMS=20) still accumulate enough ticks to
+	// detect sustained external load while adjacent raw gaps remain strictly checked.
+	defaultCoalesceSpanCapNS int64 = 1_000_000_000
 )
 
 type externalCPUSample struct {
@@ -148,11 +146,38 @@ func computeExternalCPUSpan(a, b externalCPUSample, macos bool) (total int64, pc
 	return total, float64(busy-serviceDelta) / float64(total) * 100.0, ""
 }
 
-func externalCPUSpanBelowResolution(anchor, cur externalCPUSample, total int64, macos bool, minSpanNS int64) bool {
-	if !macos && total < minExternalCPUTicks {
-		return true
+func isCoalescibleSubResolutionReason(reason string) bool {
+	return reason == "" || reason == "zero_host_interval" || reason == "host_process_counter_skew"
+}
+
+func canCoalesceExternalCPUForward(
+	samples []externalCPUSample,
+	i int,
+	anchor externalCPUSample,
+	rawGapNS int64,
+	maxCoalesceNS float64,
+	macos bool,
+) bool {
+	if i+1 >= len(samples) {
+		return false
 	}
-	return minSpanNS > 0 && cur.at-anchor.at < minSpanNS
+	cur, next := samples[i], samples[i+1]
+	if !next.known || next.bootID != anchor.bootID || next.hz != anchor.hz {
+		return false
+	}
+	if next.at <= cur.at || next.at-cur.at > rawGapNS {
+		return false
+	}
+	if float64(next.at-anchor.at) > maxCoalesceNS {
+		return false
+	}
+	// Never merge a sub-resolution prefix into an adjacent full-resolution step;
+	// doing so can dilute genuine high load or mask full-window counter skew.
+	nextTotal, _, nextReason := computeExternalCPUSpan(cur, next, macos)
+	if nextTotal >= minExternalCPUTicks {
+		return false
+	}
+	return isCoalescibleSubResolutionReason(nextReason)
 }
 
 func externalCPUIntervalRow(startNS any, cur externalCPUSample, val any, reason string) map[string]any {
@@ -166,116 +191,138 @@ func externalCPUIntervalRow(startNS any, cur externalCPUSample, val any, reason 
 	}
 }
 
+func policyMaxExternalIntervalNS(policy map[string]any) (float64, bool) {
+	if policy == nil {
+		return 0, false
+	}
+	sec, ok := strictFiniteFloat(policy["max_external_interval_seconds"])
+	if !ok {
+		return 0, false
+	}
+	return sec * 1e9, true
+}
+
 // ReduceExternalCPU validates external-cpu.jsonl records and computes interval host-minus-service CPU%.
 func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, intervalMS int64) (map[string]any, error) {
+	return reduceExternalCPU(records, endpoint, intervalMS, 0, false)
+}
+
+func reduceExternalCPU(
+	records []map[string]any,
+	endpoint map[string]any,
+	intervalMS int64,
+	policyMaxNS float64,
+	hasPolicyMax bool,
+) (map[string]any, error) {
 	samples, source, macos, err := parseExternalCPURecords(records, endpoint)
 	if err != nil {
 		return nil, err
 	}
-	maxSpanNS := intervalMS * 2_000_000
-	minSpanNS := int64(0)
-	if intervalMS > 0 {
-		minSpanNS = min(intervalMS*500_000, minExternalCPUSpanCapNS)
+	rawGapNS := intervalMS * 2_000_000
+	maxCoalesceNS := float64(max(rawGapNS, defaultCoalesceSpanCapNS))
+	if hasPolicyMax {
+		if policyMaxNS <= 0 {
+			maxCoalesceNS = 0
+		} else if policyMaxNS < maxCoalesceNS {
+			maxCoalesceNS = policyMaxNS
+		}
 	}
 
 	intervals := make([]map[string]any, 0, len(samples))
 	var (
-		hasPrev         bool
-		prev            externalCPUSample
-		hasAnchor       bool
-		anchor          externalCPUSample
-		hasLastValid    bool
-		lastValidIdx    int
-		lastValidAnchor externalCPUSample
+		hasPrev            bool
+		prev               externalCPUSample
+		anchor             externalCPUSample
+		anchorCoalesced    bool
+		lastValidCoalesced bool
+		lastValidIdx       int
+		lastValidAnchor    externalCPUSample
 	)
 
 	for i, cur := range samples {
 		if !cur.known {
 			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, cur.missingReason))
-			hasAnchor, hasLastValid = false, false
+			anchorCoalesced, lastValidCoalesced = false, false
 			prev, hasPrev = cur, true
 			continue
 		}
 		if !hasPrev {
 			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, "baseline_only"))
-			anchor, hasAnchor, hasLastValid = cur, true, false
+			anchor, anchorCoalesced, lastValidCoalesced = cur, false, false
 			prev, hasPrev = cur, true
 			continue
 		}
-		if !prev.known || !hasAnchor {
+		if !prev.known {
 			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "previous_sample_missing"))
-			anchor, hasAnchor, hasLastValid = cur, true, false
-			prev = cur
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
 		if cur.bootID != anchor.bootID || cur.hz != anchor.hz {
 			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "counter_identity_changed"))
-			anchor, hasLastValid, prev = cur, false, cur
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
 		if cur.at <= prev.at || cur.at <= anchor.at {
 			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "nonpositive_interval"))
-			anchor, hasLastValid, prev = cur, false, cur
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
-		if cur.at-anchor.at > maxSpanNS {
-			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "sampling_gap"))
-			anchor, hasLastValid, prev = cur, false, cur
+		if cur.at-prev.at > rawGapNS {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "sampling_gap"))
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
 		if externalCPUCounterRegressed(prev, cur) {
-			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "counter_regression"))
-			anchor, hasLastValid, prev = cur, false, cur
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "counter_regression"))
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
 
 		total, pct, reason := computeExternalCPUSpan(anchor, cur, macos)
-		coalescible := (reason == "" || reason == "zero_host_interval" || reason == "host_process_counter_skew") &&
-			externalCPUSpanBelowResolution(anchor, cur, total, macos, minSpanNS)
-		if coalescible {
-			canCoalesceForward := i+1 < len(samples) &&
-				samples[i+1].known &&
-				samples[i+1].bootID == anchor.bootID &&
-				samples[i+1].hz == anchor.hz &&
-				samples[i+1].at > cur.at &&
-				samples[i+1].at-anchor.at <= maxSpanNS
-			if canCoalesceForward {
+		if !macos && total < minExternalCPUTicks && isCoalescibleSubResolutionReason(reason) {
+			if canCoalesceExternalCPUForward(samples, i, anchor, rawGapNS, maxCoalesceNS, macos) {
 				intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "coalesced_sub_resolution"))
+				anchorCoalesced = true
 				prev = cur
 				continue
 			}
-			canMergeBackward := hasLastValid &&
-				cur.at-lastValidAnchor.at <= maxSpanNS &&
+			// Fold a trailing sub-resolution remainder only into an immediately
+			// preceding coalesced bin (never into a standalone full-resolution window),
+			// staying within maxCoalesceNS so frozen interval width limits remain satisfied.
+			canFoldTail := lastValidCoalesced &&
+				float64(cur.at-lastValidAnchor.at) <= maxCoalesceNS &&
 				cur.bootID == lastValidAnchor.bootID &&
 				cur.hz == lastValidAnchor.hz
-			if canMergeBackward {
+			if canFoldTail {
 				mergedTotal, mergedPct, mergedReason := computeExternalCPUSpan(lastValidAnchor, cur, macos)
-				if mergedReason == "" && (macos || mergedTotal >= minExternalCPUStandaloneTicks) {
+				if mergedReason == "" && mergedTotal >= minExternalCPUTicks {
 					intervals[lastValidIdx]["value_percent"] = nil
 					intervals[lastValidIdx]["missing_reason"] = "coalesced_sub_resolution"
 					intervals = append(intervals, externalCPUIntervalRow(lastValidAnchor.at, cur, mergedPct, ""))
 					lastValidIdx = len(intervals) - 1
-					anchor, prev = cur, cur
+					anchor, anchorCoalesced, prev = cur, false, cur
 					continue
 				}
 			}
-			if reason == "" && !macos && total < minExternalCPUStandaloneTicks {
+			if reason == "" {
 				intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "below_resolution_interval"))
-				anchor, hasLastValid, prev = cur, false, cur
+				anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 				continue
 			}
 		}
 
 		if reason != "" {
 			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, reason))
-			anchor, hasLastValid, prev = cur, false, cur
+			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
 			continue
 		}
 		intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, pct, ""))
-		hasLastValid = true
-		lastValidIdx = len(intervals) - 1
-		lastValidAnchor = anchor
-		anchor, prev = cur, cur
+		lastValidCoalesced = anchorCoalesced
+		if lastValidCoalesced {
+			lastValidIdx = len(intervals) - 1
+			lastValidAnchor = anchor
+		}
+		anchor, anchorCoalesced, prev = cur, false, cur
 	}
 
 	validCount := 0
