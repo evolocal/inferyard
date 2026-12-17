@@ -228,22 +228,26 @@ func horizontalFadeStrip(c *ui.Context, key string, opts fadeStripOptions, build
 }
 
 // verticalFadeScroll wraps a vertical scroll list/menu with dynamic top/bottom edge fades
-// that appear ONLY while more items sit past that edge, reserving a clean right gutter
-// whenever vertical scrolling is active so the scrollbar never covers items or trailing icons.
+// that appear ONLY while more items sit past that edge, reserving a consistent right lane
+// so items and trailing icons never shift horizontally between frames or while filtering.
 func verticalFadeScroll(c *ui.Context, key string, maxH float32, label string, build func()) ui.Element {
 	return verticalFadeScrollBleed(c, key, maxH, label, 0, build)
 }
 
 // verticalFadeScrollBleed expands a vertical fade scroll container into its parent's right
 // padding (when bleed >= scrollbarGutter) while keeping content aligned via matching inner
-// right padding, so the scrollbar glides in the parent's margin gutter.
+// right padding, so the overlay scrollbar glides in the parent's margin gutter without being
+// dimmed by the top/bottom content fade mask.
 func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label string, bleed float32, build func()) ui.Element {
-	host := ui.Box(c.Key("vfade-host-" + key)).MinWidth(0)
+	host := ui.Column(c.Key("vfade-host-" + key)).MinWidth(0)
 	bleeding := bleed >= scrollbarGutter
 	if bleeding {
 		host.AlignSelf(ui.Stretch).Margin(0, -bleed, 0, 0)
 	} else {
 		host.FillWidth()
+	}
+	if maxH > 0 {
+		host.MaxHeight(maxH)
 	}
 	st := ui.Local(host, "vscroll", func() ui.ScrollState { return ui.ScrollState{} })
 	probed := ui.Local(host, "vfade-probed", func() bool { return false })
@@ -253,7 +257,6 @@ func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label stri
 	}
 	canTop := st.Y > 1
 	canBottom := st.MaxY > 1 && st.Y < st.MaxY-1
-	overflows := st.MaxY > 0.5
 	hostH := host.LayoutBounds().H
 	if hostH <= 0 {
 		hostH = maxH
@@ -262,24 +265,33 @@ func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label stri
 	if hostH > 0 {
 		fadeFrac = min(0.14, max(0.04, 18/hostH))
 	}
+	rightPad := scrollbarGutter
+	if bleeding {
+		rightPad = bleed
+	}
 	host.Children(func() {
 		sv := components.ScrollView(c.Key("vfade-sv-"+key), components.ScrollViewOptions{}).
-			FillWidth().MinWidth(0).TrackScroll(st)
-		if bleeding {
-			sv.Padding(0, bleed, 0, 0)
-		} else if overflows {
-			sv.Padding(0, scrollbarGutter, 0, 0)
-		}
+			FillWidth().MinWidth(0).MinHeight(0).Padding(0, rightPad, 0, 0).
+			TrackScroll(st).Scrollbars(false)
 		if label != "" {
 			sv.Label(label)
 		}
 		if maxH > 0 {
 			sv.MaxHeight(maxH)
 		}
+		// Scrollbars(false) hides built-in bars so the fade mask affects ONLY content,
+		// while the overlay scrollbar sibling rendered below stays 100% crisp at both ends.
 		if g, ok := verticalFadeMask(canTop, canBottom, fadeFrac); ok {
 			sv.MaskLinearGradient(g)
 		}
 		sv.Children(build)
+		design.RenderOverlayScrollbars(c, host, sv, design.OverlayScrollbarOptions{
+			Key:          "vfade-" + key,
+			Scroll:       st,
+			Vertical:     true,
+			HitZoneWidth: min(design.ScrollbarHitZoneWidth, rightPad),
+			SurfaceColor: tokens(c).Color.Elevated,
+		})
 	})
 	return host
 }

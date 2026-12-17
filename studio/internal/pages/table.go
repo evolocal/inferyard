@@ -9,23 +9,28 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 type pageTableState struct {
-	layout          components.TableState
-	scroll          ui.ScrollState
-	lastViewportW   float32
-	lastWinW        float32
-	lastWinH        float32
-	zeroWidthProbed bool
-	Selected        *int
-	Key             func(int) any
-	Label           func(int) string
-	selectedKey     any
-	focus           ui.Handle
-	clicked         bool
-	submitted       bool
+	layout            components.TableState
+	scroll            ui.ScrollState
+	lastViewportW     float32
+	lastViewportH     float32
+	lastPadR          float32
+	lastPadB          float32
+	lastWinW          float32
+	lastWinH          float32
+	zeroWidthProbed   bool
+	unboundedVertical bool
+	Selected          *int
+	Key               func(int) any
+	Label             func(int) string
+	selectedKey       any
+	focus             ui.Handle
+	clicked           bool
+	submitted         bool
 }
 
 func pageTableMinColWidth(c *ui.Context, col ui.TableColumn, minFlex float32) float32 {
@@ -83,14 +88,15 @@ func (s *pageTableState) Focus(c *ui.Context) { s.focus.Focus(c) }
 func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.TableColumn, count int, cell func(int, int)) ui.Element {
 	syncPageTableSelection(s, count)
 	host := ui.Box(c).FillWidth().MinWidth(0)
-	spec := computePageTableViewportSpec(c, s, host, columns)
+	spec := computePageTableViewportSpec(c, s, host, columns, count)
 	axes := components.ScrollVertical
 	if spec.scrollBoth {
 		axes = components.ScrollBoth
 	}
 	var viewport ui.Element
 	host.Children(func() {
-		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).TrackScroll(&s.scroll)
+		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).
+			TrackScroll(&s.scroll).Scrollbars(false)
 		if spec.padR > 0 || spec.padB > 0 {
 			// Reserve scrollbar lanes via transparent borders so MyGo natively clips content,
 			// blocks clicks in the gutter, and aligns ScrollIntoView with the visible viewport.
@@ -106,6 +112,15 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 		syncPageTableViewportBounds(c, s, viewport, spec)
 		viewport.Children(func() {
 			renderPageTableContent(c, s, label, spec, count, cell)
+		})
+		design.RenderOverlayScrollbars(c, host, viewport, design.OverlayScrollbarOptions{
+			Key:              "tbl-" + label,
+			Scroll:           &s.scroll,
+			Vertical:         true,
+			Horizontal:       spec.scrollBoth || s.scroll.MaxX > 0.5,
+			HitZoneWidth:     scrollbarGutter,
+			StickyHorizontal: s.unboundedVertical || s.scroll.MaxY <= 0.5,
+			SurfaceColor:     tokens(c).Color.Surface,
 		})
 		renderPageTableScrollButtons(c, s, label, spec)
 	})

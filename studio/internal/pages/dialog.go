@@ -55,6 +55,10 @@ func drawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer f
 	design.DrawerScrollScaffold(c, scrollKey, body, footer)
 }
 
+func drawerScrollScaffoldWithOptions(c *ui.Context, scrollKey string, opts design.DrawerScrollOptions, body func(), footer func()) {
+	design.DrawerScrollScaffoldWithOptions(c, scrollKey, opts, body, footer)
+}
+
 func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, build func(panel ui.Element)) ui.Element {
 	return studioDialogWidth(c, open, options, 0, build)
 }

@@ -202,4 +202,47 @@ body {
 .iy-btn-solid-danger { --iy-btn-from: var(--btn-solid-danger-from); --iy-btn-to: var(--btn-solid-danger-to); border-color: var(--btn-solid-danger-border); color: var(--btn-solid-danger-fg); box-shadow: var(--btn-solid-danger-shadow); text-shadow: var(--btn-solid-danger-text-shadow); }
 .iy-btn-solid-danger:hover { --iy-btn-from: var(--btn-solid-danger-hover-from); --iy-btn-to: var(--btn-solid-danger-hover-to); border-color: var(--btn-solid-danger-hover-border); color: var(--btn-solid-danger-hover-fg); box-shadow: var(--btn-solid-danger-hover-shadow); }
 .iy-btn-solid-danger:active { --iy-btn-from: var(--btn-solid-danger-active-from); --iy-btn-to: var(--btn-solid-danger-active-to); border-color: var(--btn-solid-danger-active-border); color: var(--btn-solid-danger-active-fg); box-shadow: var(--btn-solid-danger-active-shadow); transform: translateY(1px); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-btn-transform: 0ms;
+    --motion-btn-shadow: 0ms;
+    --motion-btn-color: 0ms;
+    --motion-page-duration: 0ms;
+    --motion-sheet-duration: 0ms;
+    --motion-panel-duration: 0ms;
+    --motion-tooltip-duration: 0ms;
+  }
+  .iy-btn,
+  .iy-btn-link::after {
+    transition: none !important;
+  }
+  .iy-btn:active,
+  .iy-btn-link:hover::after,
+  .iy-btn-link:active::after {
+    transform: none;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --scrollbar-thumb-width: 5px;
+    --scrollbar-thumb: CanvasText;
+    --scrollbar-hover: Highlight;
+    --scrollbar-active: Highlight;
+  }
+  .iy-card,
+  .iy-inset,
+  .iy-sunken,
+  .iy-floating,
+  .iy-modal,
+  .iy-badge,
+  .iy-btn {
+    forced-color-adjust: auto;
+    border-color: CanvasText;
+  }
+  .iy-btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+}
 `

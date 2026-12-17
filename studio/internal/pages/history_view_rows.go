@@ -73,23 +73,18 @@ func renderHistoryBundleCell(c *ui.Context, r core.RunSummary) {
 func (s *viewState) renderHistoryStatusCell(c *ui.Context, r core.RunSummary, lookup sweepRunLookup, openedSweep *bool) {
 	t, loc := tokens(c), contextLocale(c)
 	sid, resumable := lookup.sweepIDForRun(r), s.canResumeHistoryRun(r)
-	renderBadges := func() {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
-			if sid != "" && sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
-				*openedSweep = true
-				s.openSweepFromHistory(sid, true)
-			}
-			if resumable {
-				smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
-			}
-		}).Shrink(0)
-	}
-	if sid != "" || resumable {
-		horizontalFadeStrip(c, "hist-status-"+r.Path, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, renderBadges)
-		return
-	}
-	renderBadges()
+	// Avoid nesting a horizontal scroll container inside historyTable's dual-axis scroll viewport;
+	// keep badges inline in a clipped row so horizontal trackpad gestures scroll the table cleanly.
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).ClipX().Children(func() {
+		smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
+		if sid != "" && sweepHistoryBadgeClicked(c, "history-sweep-"+r.Path) {
+			*openedSweep = true
+			s.openSweepFromHistory(sid, true)
+		}
+		if resumable {
+			smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
+		}
+	})
 }
 
 func renderHistoryScoreCell(c *ui.Context, r core.RunSummary) {

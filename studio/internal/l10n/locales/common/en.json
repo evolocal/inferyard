@@ -283,5 +283,7 @@
   "common.show_more": "Show more",
   "common.show_less": "Show less",
   "common.scroll_left": "Scroll left",
-  "common.scroll_right": "Scroll right"
+  "common.scroll_right": "Scroll right",
+  "common.date.today": "Today",
+  "common.date.yesterday": "Yesterday"
 }

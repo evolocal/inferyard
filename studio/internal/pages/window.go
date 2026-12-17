@@ -81,6 +81,10 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 			w.Invalidate()
 		}
 	})
+	design.RefreshSystemScrollbarVisibilityModeAsync(w.Invalidate)
+	offFocus := w.OnFocus(func() {
+		design.RefreshSystemScrollbarVisibilityModeAsync(w.Invalidate)
+	})
 	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true })
 	offQuitCanceled := mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false })
 	offClose := w.OnClose(s.handleWindowClose)
@@ -88,6 +92,7 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 		offBeforeQuit()
 		offQuitCanceled()
 		offClose()
+		offFocus()
 		offHide()
 		offShow()
 		s.closeOpenedReport()

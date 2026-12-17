@@ -140,7 +140,7 @@ func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
-		drawerScrollScaffold(c, "", func() {
+		drawerScrollScaffold(c, "node-config-drawer-scroll-"+nodeID, func() {
 			vStack(c, t.Space.Rel.Section, func() {
 				s.renderNodeConfigStatusBar(c, node)
 				s.renderNodeConfigRenameField(c, node)

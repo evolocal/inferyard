@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -256,14 +257,27 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 			})
 			cardDivider(c)
 		}
-		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(180).Children(func() {
-			ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-				ui.Text(c, body).
-					Font("monospace").
-					FontSize(c.Theme().Rem(0.86)).
-					LineHeight(1.5).
-					TextColor(t.Color.FgPrimary).
-					Selectable()
+		scrollHost := ui.Column(c.Key("err-diag-scroll-host-" + key)).FillWidth().MaxHeight(180)
+		scrollSt := ui.Local(scrollHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+		scrollHost.Children(func() {
+			sc := components.ScrollView(c.Key("err-diag-scroll-"+key), components.ScrollViewOptions{}).
+				FillWidth().MaxHeight(180).TrackScroll(scrollSt).Scrollbars(false)
+			sc.Children(func() {
+				ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
+					ui.Text(c, body).
+						Font("monospace").
+						FontSize(c.Theme().Rem(0.86)).
+						LineHeight(1.5).
+						TextColor(t.Color.FgPrimary).
+						Selectable()
+				})
+			})
+			design.RenderOverlayScrollbars(c, scrollHost, sc, design.OverlayScrollbarOptions{
+				Key:          "err-diag-" + key,
+				Scroll:       scrollSt,
+				Vertical:     true,
+				HitZoneWidth: scrollbarGutter,
+				SurfaceColor: bg,
 			})
 		})
 	})

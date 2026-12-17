@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -421,12 +422,25 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 			prettyText(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
 		}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Background(t.Color.Surface)
 		cardDivider(c)
-		components.ScrollView(c, components.ScrollViewOptions{}).FillWidth().MaxHeight(220).Children(func() {
-			vStack(c, t.Space.Rel.Atomic, func() {
-				for i := range count {
-					rowFn(i)
-				}
-			}).Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY)
+		previewHost := ui.Column(c.Key("sweep-preview-scroll-host-" + key)).FillWidth().MaxHeight(220)
+		previewScroll := ui.Local(previewHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+		previewHost.Children(func() {
+			sc := components.ScrollView(c.Key("sweep-preview-scroll-"+key), components.ScrollViewOptions{}).
+				FillWidth().MaxHeight(220).TrackScroll(previewScroll).Scrollbars(false)
+			sc.Children(func() {
+				vStack(c, t.Space.Rel.Atomic, func() {
+					for i := range count {
+						rowFn(i)
+					}
+				}).Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY)
+			})
+			design.RenderOverlayScrollbars(c, previewHost, sc, design.OverlayScrollbarOptions{
+				Key:          "sweep-preview-" + key,
+				Scroll:       previewScroll,
+				Vertical:     true,
+				HitZoneWidth: scrollbarGutter,
+				SurfaceColor: t.Color.Sunken,
+			})
 		})
 	})
 }

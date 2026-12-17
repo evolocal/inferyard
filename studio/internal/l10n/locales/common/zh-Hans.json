@@ -283,5 +283,7 @@
   "common.show_more": "展开全部",
   "common.show_less": "收起",
   "common.scroll_left": "向左滚动",
-  "common.scroll_right": "向右滚动"
+  "common.scroll_right": "向右滚动",
+  "common.date.today": "今天",
+  "common.date.yesterday": "昨天"
 }

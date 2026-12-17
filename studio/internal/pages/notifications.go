@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -512,24 +513,59 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 			})
 			return
 		}
-		ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).Children(func() {
-			inboxCardRadius := concentricRadius(t.Radius.Surface, t.Space.Rel.Tight)
-			listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().
-				Padding(t.Space.Inset.NestedY, max(t.Space.Inset.Surface, scrollbarGutter)).Gap(t.Space.Rel.Tight)
-			items := beginStaggerList(c, listHost, 0)
-			listHost.Children(func() {
-				for _, item := range inbox {
-					items.item("inbox-"+item.ID, func() {
-						isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
-						cardBg := pick(isAttention, t.Color.Surface, t.Color.Sunken)
-						cardBorder := pick(isAttention, t.Color.BorderDefault, t.Color.BorderSubtle)
-						ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedX).Radius(inboxCardRadius).
-							Background(cardBg).Border(1, cardBorder).Children(func() {
-							s.notificationCardInner(c, item, false)
+		scrollHost := ui.Column(c.Key("notif-inbox-scroll-host")).FillWidth().MaxHeight(380)
+		scrollSt := ui.Local(scrollHost, "notif-scroll", func() ui.ScrollState { return ui.ScrollState{} })
+		itemHandles := ui.Local(scrollHost, "notif-item-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+		canTop := scrollSt.Y > 1
+		canBottom := scrollSt.MaxY > 1 && scrollSt.Y < scrollSt.MaxY-1
+		hostH := scrollHost.LayoutBounds().H
+		if hostH <= 0 {
+			hostH = 380
+		}
+		fadeFrac := min(float32(0.14), max(float32(0.04), 18/hostH))
+		scrollHost.Children(func() {
+			sc := ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).
+				TrackScroll(scrollSt).Scrollbars(false)
+			if g, ok := verticalFadeMask(canTop, canBottom, fadeFrac); ok {
+				sc.MaskLinearGradient(g)
+			}
+			now := time.Now()
+			anchors := make([]scrollGroupAnchor, 0, len(inbox))
+			sc.Children(func() {
+				inboxCardRadius := concentricRadius(t.Radius.Surface, t.Space.Rel.Tight)
+				listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().
+					Padding(t.Space.Inset.NestedY, max(t.Space.Inset.Surface, scrollbarGutter)).Gap(t.Space.Rel.Tight)
+				items := beginStaggerList(c, listHost, 0)
+				listHost.Children(func() {
+					for _, item := range inbox {
+						item := item
+						h := (*itemHandles)[item.ID]
+						if h == nil {
+							h = &ui.Handle{}
+							(*itemHandles)[item.ID] = h
+						}
+						if lbl := recencyGroupLabel(c, now, item.CreatedAt); lbl != "" {
+							anchors = append(anchors, scrollGroupAnchor{label: lbl, handle: h})
+						}
+						items.item("inbox-"+item.ID, func() {
+							isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
+							cardBg := pick(isAttention, t.Color.Surface, t.Color.Sunken)
+							cardBorder := pick(isAttention, t.Color.BorderDefault, t.Color.BorderSubtle)
+							ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedX).Radius(inboxCardRadius).
+								Background(cardBg).Border(1, cardBorder).Bind(h).Children(func() {
+								s.notificationCardInner(c, item, false)
+							})
 						})
-					})
-				}
-				items.end()
+					}
+					items.end()
+				})
+			})
+			design.RenderOverlayScrollbars(c, scrollHost, sc, design.OverlayScrollbarOptions{
+				Key:          "notif-inbox",
+				Scroll:       scrollSt,
+				Vertical:     true,
+				SurfaceColor: t.Color.Elevated,
+				GroupLabel:   buildGroupLabelLookup(c, sc, scrollSt.Y, anchors),
 			})
 		})
 	})

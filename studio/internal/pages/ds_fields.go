@@ -38,8 +38,20 @@ func studioTextBox(c *ui.Context, value *string, opts ...components.TextBoxOptio
 	}
 	el := components.TextBox(c, value, o).Radius(t.Radius.Control)
 	if o.Multiline {
+		rightPad := max(t.Space.Inset.ControlX, scrollbarGutter)
 		if o.LeadingIcon == nil && o.LeadingText == "" {
-			el.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.ControlX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.ControlX)
+			el.Padding(t.Space.Inset.NestedY, rightPad, t.Space.Inset.NestedY, t.Space.Inset.ControlX)
+		} else {
+			left := t.Space.Inset.ControlX
+			if o.LeadingIcon != nil {
+				left = t.Space.Scale.S8
+			}
+			leftInset := left
+			if o.LeadingText != "" {
+				w, _ := c.MeasureText(0, ui.Span{Text: o.LeadingText, Color: c.Theme().TextMuted})
+				leftInset += w + t.Space.Scale.S2
+			}
+			el.Padding(t.Space.Inset.NestedY, rightPad, t.Space.Inset.NestedY, leftInset)
 		}
 		return el
 	}

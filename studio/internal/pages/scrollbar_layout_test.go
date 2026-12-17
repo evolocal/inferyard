@@ -186,15 +186,18 @@ func TestVerticalFadeScrollWithoutBleedReservesRightGutterOnOverflow(t *testing.
 		t.Fatal("long-list scroll viewport not found")
 	}
 
-	// Short non-scrolling list keeps full width with no asymmetric right gap.
-	if abs32((shortHostR.X+shortHostR.W)-(shortItemR.X+shortItemR.W)) > 1 {
-		t.Fatalf("short list should stay full-width: host=%.1f..%.1f item=%.1f..%.1f",
-			shortHostR.X, shortHostR.X+shortHostR.W, shortItemR.X, shortItemR.X+shortItemR.W)
+	// Both short and overflowing non-bleeding lists reserve a consistent right gutter
+	// so options and trailing checkmarks never shift horizontally by 12px on Frame 1 or search filtering.
+	shortGap := (shortHostR.X + shortHostR.W) - (shortItemR.X + shortItemR.W)
+	if shortGap < design.ScrollbarGutter-0.5 {
+		t.Fatalf("short verticalFadeScroll right clearance=%.1f, want >= %.1f for stable lane", shortGap, design.ScrollbarGutter)
 	}
-	// Overflowing list reserves at least ScrollbarGutter on the right.
 	longGap := (longScrollR.X + longScrollR.W) - (longItemR.X + longItemR.W)
 	if longGap < design.ScrollbarGutter-0.5 {
 		t.Fatalf("overflowing verticalFadeScroll right clearance=%.1f, want >= %.1f", longGap, design.ScrollbarGutter)
+	}
+	if abs32(shortGap-longGap) > 1 {
+		t.Fatalf("verticalFadeScroll width jumped across overflow boundary: shortGap=%.1f longGap=%.1f", shortGap, longGap)
 	}
 }
 
@@ -327,11 +330,4 @@ func TestScrollBothLogMasksContentBehindBothScrollbars(t *testing.T) {
 			t.Fatalf("found non-sunken pixel %v (want %v) inside horizontal scrollbar lane at (%d,%d)", got, wantSunken, x, sampleBottomY)
 		}
 	}
-}
-
-func abs32(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }

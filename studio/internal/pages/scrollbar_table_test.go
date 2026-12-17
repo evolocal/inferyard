@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/l10n"
 )
 
 func TestPageTableReservesVerticalAndHorizontalScrollbarGutters(t *testing.T) {
@@ -139,5 +140,63 @@ func TestHorizontalFadeMaskClearRightKeepsScrollbarLaneOpaque(t *testing.T) {
 	prev := g.Stops[len(g.Stops)-2]
 	if abs32(prev.At-0.95) > 0.001 || prev.Color.A != 255 {
 		t.Fatalf("expected opaque start of right scrollbar lane at 0.95, got %+v", prev)
+	}
+}
+
+func TestPageTableScrollChevronsHiddenWhenScrolledVertically(t *testing.T) {
+	var state pageTableState
+	selectableTable(&state, func(i int) any { return i }, func(i int) string { return fmt.Sprintf("row-%d", i) })
+	cols := []ui.TableColumn{
+		{ID: "c1", Title: "Col 1", MinWidth: 180},
+		{ID: "c2", Title: "Col 2", MinWidth: 180},
+		{ID: "c3", Title: "Col 3", MinWidth: 180},
+		{ID: "c4", Title: "Col 4", MinWidth: 180},
+	}
+	tt := renderThemed(func(c *ui.Context) {
+		ui.Box(c).Width(360).Padding(8).Children(func() {
+			pageTable(c, &state, "chev-table", cols, 14, func(row, col int) {
+				ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
+			}).Height(180)
+		})
+	}, 420, 260)
+	settleFrames(tt)
+
+	if _, ok := tt.Find(l10n.TR("common.scroll_right")); !ok {
+		t.Fatal("expected header scroll-right chevron at scroll.Y == 0")
+	}
+
+	state.scroll.Y = 80
+	settleFrames(tt)
+	if _, ok := tt.Find(l10n.TR("common.scroll_right")); ok {
+		t.Fatal("header scroll-right chevron must hide once table scrolls vertically so it does not overlap data rows")
+	}
+}
+
+func TestPageTableFrame1PreReservesRightGutterWithoutJitter(t *testing.T) {
+	var state pageTableState
+	selectableTable(&state, func(i int) any { return i }, func(i int) string { return fmt.Sprintf("row-%d", i) })
+	cols := []ui.TableColumn{
+		{ID: "c1", Title: "Model", MinWidth: 120},
+		{ID: "c2", Title: "Score", MinWidth: 100},
+	}
+	var cellH ui.Handle
+	var cellR ui.Rect
+	tt := renderThemed(func(c *ui.Context) {
+		ui.Box(c).Width(360).Padding(8).Children(func() {
+			pageTable(c, &state, "no-jitter-table", cols, 12, func(row, col int) {
+				el := ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
+				if row == 0 && col == 1 {
+					el.Bind(&cellH)
+				}
+			}).Height(180)
+		})
+		cellR = cellH.Bounds(c)
+	}, 420, 260)
+	tt.Frame()
+	frame1Right := cellR.X + cellR.W
+	settleFrames(tt)
+	settledRight := cellR.X + cellR.W
+	if frame1Right > 0 && abs32(frame1Right-settledRight) > 1 {
+		t.Fatalf("pageTable cell shifted horizontally between Frame 1 (%.1f) and settled frame (%.1f)", frame1Right, settledRight)
 	}
 }

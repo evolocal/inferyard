@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -236,13 +237,26 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 			t := tokens(c)
 			prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
 			if len(d.probe.Clients) > 0 {
-				applyMaterial(c, ui.Scroll(c).FillWidth().MaxHeight(160), materialSunken).Children(func() {
-					vStack(c, t.Space.Rel.Atomic, func() {
-						balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
-						for _, client := range d.probe.Clients {
-							captionNum(c, client)
-						}
-					}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+				clientsHost := applyMaterial(c, ui.Column(c.Key("ext-check-clients-host")).FillWidth().MaxHeight(160).Clip(), materialSunken)
+				clientsScroll := ui.Local(clientsHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+				clientsHost.Children(func() {
+					sc := ui.Scroll(c.Key("ext-check-clients-scroll")).FillWidth().MaxHeight(160).
+						TrackScroll(clientsScroll).Scrollbars(false)
+					sc.Children(func() {
+						vStack(c, t.Space.Rel.Atomic, func() {
+							balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+							for _, client := range d.probe.Clients {
+								captionNum(c, client)
+							}
+						}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+					})
+					design.RenderOverlayScrollbars(c, clientsHost, sc, design.OverlayScrollbarOptions{
+						Key:          "ext-check-clients",
+						Scroll:       clientsScroll,
+						Vertical:     true,
+						HitZoneWidth: scrollbarGutter,
+						SurfaceColor: t.Color.Sunken,
+					})
 				})
 			}
 			if d.hasBudget {

@@ -12,23 +12,27 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderChatMessage(c *ui.Context, msg *core.ChatMessage, idx int, isLast bool) {
+func (s *viewState) renderChatMessage(c *ui.Context, msg *core.ChatMessage, idx int, isLast bool, handle *ui.Handle) {
 	if msg.Role == "user" {
-		s.renderChatUserMessage(c, msg, idx)
+		s.renderChatUserMessage(c, msg, idx, handle)
 		return
 	}
-	s.renderChatAssistantMessage(c, msg, isLast)
+	s.renderChatAssistantMessage(c, msg, isLast, handle)
 }
 
-func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, idx int) {
+func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, idx int, handle *ui.Handle) {
 	t := tokens(c)
 	topPad := pick(idx > 0, t.Space.Inset.Surface, float32(0))
 	msgTr := sizeHeightTransition(c)
 	if motionAnimated(c) {
 		msgTr.Position = true
 	}
-	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().MinWidth(0).Padding(topPad, 0, 0, 0).
-		Transition(msgTr).Children(func() {
+	col := ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().MinWidth(0).Padding(topPad, 0, 0, 0).
+		Transition(msgTr)
+	if handle != nil {
+		col.Bind(handle)
+	}
+	col.Children(func() {
 		if s.chat.editingMsgID == msg.ID {
 			card := ui.Column(c.Key("chat-edit-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX, t.Space.Inset.NestedX).Radius(16).
 				Background(t.Color.Surface).Border(1, t.Color.Accent.Alpha(.55))
@@ -75,7 +79,7 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 	})
 }
 
-func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMessage, isLast bool) {
+func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMessage, isLast bool, handle *ui.Handle) {
 	t := tokens(c)
 	isThinking := msg.Status == core.ChatStatusThinking
 	isStreamingBody := msg.Status == core.ChatStatusStreaming
@@ -126,7 +130,11 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 		waitBuf, waitKey = bodyBuf, "chat-body-"+msg.ID
 	}
 
-	ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Group).Busy(msgBusy).Children(func() {
+	col := ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Group).Busy(msgBusy)
+	if handle != nil {
+		col.Bind(handle)
+	}
+	col.Children(func() {
 		if msg.Status == core.ChatStatusStopped {
 			ui.Row(c).FillWidth().MinHeight(badgeRowMinHeight(c)).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				smBadge(c, tr(c, "chat.status.stopped"), stateNeutral, badgeSoft)

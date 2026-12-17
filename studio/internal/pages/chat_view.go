@@ -274,40 +274,69 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 	t := tokens(c)
 	sess, target := s.activeChatSession(), s.activeChatTarget()
 	s.syncChatAutoFollow(c, sess)
-	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Fill().TrackScroll(&s.chat.scroll).Children(func() {
-			chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-				Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Scale.S7, t.Space.Inset.Page).Gap(t.Space.Rel.Group)
-			chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))
-			chatInnerW := max(float32(220), chatColW-t.Space.Inset.Page*2)
-			chatCol.Children(func() {
-				withContainerWidthHint(c, chatInnerW, func() {
-					s.feedback(c)
-					needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
-					collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Space.Rel.Atomic, func() {
-						if target != nil {
-							s.renderChatRemoteTunnelNotice(c, target)
+	stageHost := ui.Column(c.Key("chat-messages-stage")).Grow(1).MinHeight(0).FillWidth()
+	msgHandles := ui.Local(stageHost, "chat-msg-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+	stageHost.Children(func() {
+		sc := ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Grow(1).MinHeight(0).FillWidth().
+			TrackScroll(&s.chat.scroll).Scrollbars(false)
+		scRect := sc.Bounds()
+		if scRect.W <= 0 || scRect.H <= 0 {
+			scRect = sc.LayoutBounds()
+		}
+		sc.Children(func() {
+			design.WithParentScrollViewport(c, scRect, s.chat.scroll.Y, func() {
+				chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
+					Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Scale.S7, t.Space.Inset.Page).Gap(t.Space.Rel.Group)
+				chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))
+				chatInnerW := max(float32(220), chatColW-t.Space.Inset.Page*2)
+				chatCol.Children(func() {
+					withContainerWidthHint(c, chatInnerW, func() {
+						s.feedback(c)
+						needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
+						collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Space.Rel.Atomic, func() {
+							if target != nil {
+								s.renderChatRemoteTunnelNotice(c, target)
+							}
+						})
+						compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
+							t.Space.Rel.Atomic, stateWarning, tr(c, "chat.notice.benchmark_busy"))
+
+						if sess == nil || len(sess.Messages) == 0 {
+							s.renderChatReadyEmpty(c, target)
+							return
+						}
+						for idx := range sess.Messages {
+							msg := &sess.Messages[idx]
+							h := (*msgHandles)[msg.ID]
+							if h == nil {
+								h = &ui.Handle{}
+								(*msgHandles)[msg.ID] = h
+							}
+							isLast := idx == len(sess.Messages)-1
+							s.renderChatMessage(c, msg, idx, isLast, h)
 						}
 					})
-					compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
-						t.Space.Rel.Atomic, stateWarning, tr(c, "chat.notice.benchmark_busy"))
-
-					if sess == nil || len(sess.Messages) == 0 {
-						s.renderChatReadyEmpty(c, target)
-						return
-					}
-					for idx := range sess.Messages {
-						isLast := idx == len(sess.Messages)-1
-						s.renderChatMessage(c, &sess.Messages[idx], idx, isLast)
-					}
 				})
 			})
 		})
 
 		if s.chat.scroll.Y > 4 {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(14).Height(18).PassThrough().
+			ui.Box(c).Absolute().Top(0).Left(0).Right(16).Height(18).PassThrough().
 				Gradient(t.Color.Canvas, t.Color.Canvas.Alpha(0), 180)
 		}
+
+		var landmarks []design.ScrollbarLandmark
+		if sess != nil && len(sess.Messages) > 0 {
+			landmarks = buildChatTurnLandmarks(c, sess.Messages, *msgHandles)
+		}
+		design.RenderOverlayScrollbars(c, stageHost, sc, design.OverlayScrollbarOptions{
+			Key:          "chat-" + s.chat.activeSessionID,
+			Scroll:       &s.chat.scroll,
+			Vertical:     true,
+			SurfaceColor: t.Color.Canvas,
+			Landmarks:    landmarks,
+			OnUserScroll: func() { s.chat.autoFollow = false },
+		})
 
 		awayFromBottom := !s.chat.autoFollow && s.chat.scroll.MaxY > 72 && (s.chat.scroll.MaxY-s.chat.scroll.Y) > 72
 		if awayFromBottom {

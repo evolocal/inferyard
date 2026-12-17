@@ -8,6 +8,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -220,12 +221,21 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 	navScroll := ui.Local(root, "sidebar-nav-scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	root.Children(func() {
 		if fillHeight {
-			navRightPad := t.Space.Inset.NestedY
-			if navScroll.MaxY > 0.5 {
-				navRightPad = max(navRightPad, scrollbarGutter)
-			}
-			ui.Scroll(c.Key("sidebar-nav-scroll")).Grow(1).FillWidth().TrackScroll(navScroll).Children(func() {
-				navBody(navRightPad)
+			navRightPad := max(t.Space.Inset.NestedY, scrollbarGutter)
+			navHost := ui.Column(c.Key("sidebar-nav-scroll-host")).Grow(1).MinHeight(0).FillWidth()
+			navHost.Children(func() {
+				sc := ui.Scroll(c.Key("sidebar-nav-scroll")).Grow(1).MinHeight(0).FillWidth().
+					TrackScroll(navScroll).Scrollbars(false)
+				sc.Children(func() {
+					navBody(navRightPad)
+				})
+				design.RenderOverlayScrollbars(c, navHost, sc, design.OverlayScrollbarOptions{
+					Key:          "sidebar-nav",
+					Scroll:       navScroll,
+					Vertical:     true,
+					HitZoneWidth: scrollbarGutter,
+					SurfaceColor: t.Color.Canvas,
+				})
 			})
 		} else {
 			navBody(t.Space.Rel.Tight)
