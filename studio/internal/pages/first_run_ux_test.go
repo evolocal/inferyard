@@ -103,7 +103,11 @@ func TestFirstRunUXChatEntriesOverviewInstalledAndFreshSession(t *testing.T) {
 func TestFirstRunUXSidebarPreservesPendingExternalTargetDuringAsyncDiscovery(t *testing.T) {
 	var hitA, hitB atomic.Int32
 	sseOK := func(counter *atomic.Int32) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+				http.NotFound(w, r)
+				return
+			}
 			counter.Add(1)
 			w.Header().Set("Content-Type", "text/event-stream")
 			_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
@@ -278,6 +282,10 @@ func TestChatComposerEnterSendsShiftEnterNewlineIMESafeAndVisibleHint(t *testing
 	var hits atomic.Int32
 	var received atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
 		hits.Add(1)
 		buf := make([]byte, 4096)
 		n, _ := r.Body.Read(buf)
