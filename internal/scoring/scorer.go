@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -23,6 +22,12 @@ const (
 var (
 	SupportedVersions = []string{ScorerVersion, RevisionVersion, LegacyVersion}
 	ErrUnsupportedVer = errors.New("unsupported_rescore_version")
+
+	supportedIdentities = map[string]string{
+		ScorerVersion:   ScorerHash(ScorerVersion),
+		RevisionVersion: ScorerHash(RevisionVersion),
+		LegacyVersion:   ScorerHash(LegacyVersion),
+	}
 )
 
 // ScorerHash computes sha256("inferyard.scorer:" + version) matching scoring.scorer_hash.
@@ -45,16 +50,15 @@ type preparedCase struct {
 	fieldOrder []string
 }
 
-// Context holds prepared cases and scorer identities for one command run.
+// Context holds prepared cases for one command run.
+// After Prepare completes, Identity, Score, and Missing are safe for concurrent use.
 type Context struct {
-	identities map[string]string
-	cases      map[string]preparedCase
+	cases map[string]preparedCase
 }
 
 func NewContext() *Context {
 	return &Context{
-		identities: map[string]string{},
-		cases:      map[string]preparedCase{},
+		cases: map[string]preparedCase{},
 	}
 }
 
@@ -62,14 +66,10 @@ func (c *Context) Identity(version string) (string, error) {
 	if version == "" {
 		version = ScorerVersion
 	}
-	if id, ok := c.identities[version]; ok {
-		return id, nil
-	}
-	if !slices.Contains(SupportedVersions, version) {
+	id, ok := supportedIdentities[version]
+	if !ok {
 		return "", ErrUnsupportedVer
 	}
-	id := ScorerHash(version)
-	c.identities[version] = id
 	return id, nil
 }
 

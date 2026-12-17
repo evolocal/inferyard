@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"strings"
+	"sync"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -228,5 +229,69 @@ func TestReviewRegressionsFloatOrderASCIIStructuredAndSVG(t *testing.T) {
 	goodNS := "```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><use xlink:href=\"#a\"/></svg>\n```"
 	if got := InspectSVGContent(goodNS); got.Status != "ok" {
 		t.Errorf("InspectSVGContent(valid xlink ns) = %q, want ok", got.Status)
+	}
+}
+
+func TestContextConcurrentScoreAndIdentity(t *testing.T) {
+	rawBundle, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/zh-core.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := NewContext()
+	bundleDoc, err := ctx.PrepareBundleBytes(rawBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := mapField(bundleDoc, "answer_policy")
+	rawCases, _ := bundleDoc["cases"].([]any)
+	type sample struct {
+		id, ref string
+	}
+	var samples []sample
+	for _, rc := range rawCases {
+		cm, ok := rc.(map[string]any)
+		if !ok {
+			continue
+		}
+		cat := stringField(cm, "category")
+		if cat == "structured" || cat == "instruction" || cat == "extraction" {
+			if ref := stringField(cm, "reference_answer"); ref != "" {
+				samples = append(samples, sample{id: stringField(cm, "case_id"), ref: ref})
+			}
+		}
+	}
+	if len(samples) == 0 {
+		t.Fatal("expected prepared scoring cases")
+	}
+
+	const workers = 16
+	start := make(chan struct{})
+	errCh := make(chan error, workers*3)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func(worker int) {
+			defer wg.Done()
+			<-start
+			ver := SupportedVersions[worker%len(SupportedVersions)]
+			if _, idErr := ctx.Identity(ver); idErr != nil {
+				errCh <- idErr
+				return
+			}
+			s := samples[worker%len(samples)]
+			if _, scoreErr := ctx.Score(s.id, s.ref, policy, ver, "stop"); scoreErr != nil {
+				errCh <- scoreErr
+				return
+			}
+			if _, missErr := ctx.Missing("qa", "empty", ver); missErr != nil {
+				errCh <- missErr
+			}
+		}(w)
+	}
+	close(start)
+	wg.Wait()
+	close(errCh)
+	for e := range errCh {
+		t.Fatalf("concurrent scoring failed: %v", e)
 	}
 }
