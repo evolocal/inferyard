@@ -14,18 +14,20 @@ import (
 )
 
 type tuningTrialFixtureSpec struct {
-	runID       string
-	cfg         map[string]any
-	runtimeDoc  map[string]any
-	bindingDoc  map[string]any
-	decodeTPS   float64 // <= 0 omits engine_timings to test output_tokens_per_second fallback
-	outputTPS   float64
-	passMap     map[string]bool // case_id -> pass/fail; defaults true
-	rssBytes    int64
-	swapEnd     int64 // > 0 triggers system_swap_activity (noisy)
-	unstableEnv bool  // changes governor at end
-	highExtCPU  bool  // >= 50% external CPU (with unstableEnv -> paused)
-	startupObs  map[string]any
+	runID         string
+	cfg           map[string]any
+	runtimeDoc    map[string]any
+	bindingDoc    map[string]any
+	caseIDs       []string           // optional subset of bundle cases to select/execute
+	caseDecodeTPS map[string]float64 // optional per-case L07 decode speed override
+	decodeTPS     float64            // <= 0 omits engine_timings to test output_tokens_per_second fallback
+	outputTPS     float64
+	passMap       map[string]bool // case_id -> pass/fail; defaults true
+	rssBytes      int64
+	swapEnd       int64 // > 0 triggers system_swap_activity (noisy)
+	unstableEnv   bool  // changes governor at end
+	highExtCPU    bool  // >= 50% external CPU (with unstableEnv -> paused)
+	startupObs    map[string]any
 }
 
 type frozenTuningFixtureEnv struct {

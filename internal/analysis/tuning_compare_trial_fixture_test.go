@@ -18,7 +18,22 @@ func sealTuningTrialFixture(t *testing.T, root string, bundle map[string]any, sp
 
 	cfgBytes, _ := canonicaljson.MarshalCompact(spec.cfg)
 	bndBytes, _ := canonicaljson.MarshalCompact(bundle)
-	cases := asMapSlice(bundle["cases"])
+	allCases := asMapSlice(bundle["cases"])
+	cases := allCases
+	if len(spec.caseIDs) > 0 {
+		byID := make(map[string]map[string]any, len(allCases))
+		for _, cm := range allCases {
+			byID[asString(cm["case_id"])] = cm
+		}
+		cases = make([]map[string]any, 0, len(spec.caseIDs))
+		for _, cid := range spec.caseIDs {
+			cm, ok := byID[cid]
+			if !ok {
+				t.Fatalf("unknown case_id %q in tuning fixture", cid)
+			}
+			cases = append(cases, cm)
+		}
+	}
 	caseIDs := make([]any, len(cases))
 	for i, cm := range cases {
 		caseIDs[i] = cm["case_id"]
@@ -160,7 +175,7 @@ func sealTuningTrialFixture(t *testing.T, root string, bundle map[string]any, sp
 			"read_started_ns": rs, "read_finished_ns": rf,
 			"server_pid": epCfg["server_pid"], "process_start_ticks": epCfg["process_start_ticks"],
 			"boot_id": bootID, "clock_ticks_per_second": int64(100),
-			"host_ticks": []any{hostBusy, int64(0), int64(0), hostIdle, int64(0), int64(0), int64(0), int64(0)},
+			"host_ticks":    []any{hostBusy, int64(0), int64(0), hostIdle, int64(0), int64(0), int64(0), int64(0)},
 			"service_ticks": svcTicks, "missing_reason": nil,
 		}
 	}

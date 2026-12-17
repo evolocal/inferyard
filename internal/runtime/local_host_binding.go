@@ -196,11 +196,7 @@ func VerifyBoundService(
 }
 
 func formatLocalListenerIdentity(system, family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	isStrata := family == "polystrata" || family == "strata"
-	if system == "Darwin" || (!isStrata && family != "llama-cpp") {
-		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
-	}
-	return "psutil:TCP:LISTEN:pid", rawListenerID
+	return evidence.FormatLocalListenerIdentity(system, family, address, port, ownerPID, rawListenerID)
 }
 
 func buildLocalModelBinding(family, rawModelPath string) (map[string]any, error) {

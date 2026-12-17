@@ -196,3 +196,103 @@ func TestSweepLedgerAppendDeduplicatesAndPreservesLegacySweepJSON(t *testing.T) 
 		t.Fatal("legacy json invalid")
 	}
 }
+
+func TestSweepLedgerMergesBaselineNoiseAndParamMismatch(t *testing.T) {
+	t.Run("paused baseline blocks faster clean candidate", func(t *testing.T) {
+		rec := sweepFixture("probe-paused-base", "2026-12-17T09:00:00Z")
+		rec.Items = []SweepItem{
+			doneSweepItem(0, 100, 40.0, 8.0, func(it *SweepItem) {
+				it.NoiseStatus = tuning.NoisePaused
+				it.NoiseReasons = []string{"port_interference"}
+			}),
+			doneSweepItem(1, 100, 60.0, 8.0, func(it *SweepItem) {
+				it.Request.ExtraArgs = []string{"-fa", "on"}
+				it.NoiseStatus = tuning.NoiseClean
+			}),
+		}
+
+		entries := buildSweepLedgerEntries(rec)
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(entries))
+		}
+		for idx, e := range entries {
+			if e.Verdict != tuning.VerdictBlocked || !slices.Equal(e.VerdictReasons, []string{"noise_paused"}) {
+				t.Fatalf("entry[%d] = verdict=%q reasons=%v, want blocked [noise_paused]", idx, e.Verdict, e.VerdictReasons)
+			}
+		}
+	})
+
+	t.Run("param-mismatch baseline blocks faster clean candidate", func(t *testing.T) {
+		rec := sweepFixture("probe-mismatch-base", "2026-12-17T09:00:00Z")
+		rec.Items = []SweepItem{
+			doneSweepItem(0, 100, 40.0, 8.0, func(it *SweepItem) {
+				it.ParamMismatchCount = 1
+				it.NoiseStatus = tuning.NoiseClean
+			}),
+			doneSweepItem(1, 100, 60.0, 8.0, func(it *SweepItem) {
+				it.Request.ExtraArgs = []string{"-fa", "on"}
+				it.NoiseStatus = tuning.NoiseClean
+			}),
+		}
+
+		entries := buildSweepLedgerEntries(rec)
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(entries))
+		}
+		for idx, e := range entries {
+			if e.Verdict != tuning.VerdictBlocked || !slices.Equal(e.VerdictReasons, []string{"startup_parameter_mismatch"}) {
+				t.Fatalf("entry[%d] = verdict=%q reasons=%v, want blocked [startup_parameter_mismatch]", idx, e.Verdict, e.VerdictReasons)
+			}
+		}
+	})
+
+	t.Run("noisy baseline downgrades faster clean candidate to leaning", func(t *testing.T) {
+		rec := sweepFixture("probe-noisy-base", "2026-12-17T09:00:00Z")
+		rec.Items = []SweepItem{
+			doneSweepItem(0, 100, 40.0, 8.0, func(it *SweepItem) {
+				it.NoiseStatus = tuning.NoiseNoisy
+				it.NoiseReasons = []string{"swap_activity"}
+			}),
+			doneSweepItem(1, 100, 60.0, 8.0, func(it *SweepItem) {
+				it.Request.ExtraArgs = []string{"-fa", "on"}
+				it.NoiseStatus = tuning.NoiseClean
+			}),
+		}
+
+		entries := buildSweepLedgerEntries(rec)
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(entries))
+		}
+		if entries[1].Verdict != tuning.VerdictLeaning || !slices.Equal(entries[1].VerdictReasons, []string{"noisy_environment"}) {
+			t.Fatalf("candidate = verdict=%q reasons=%v, want leaning [noisy_environment]", entries[1].Verdict, entries[1].VerdictReasons)
+		}
+	})
+
+	t.Run("combo paused parent blocks faster child candidate", func(t *testing.T) {
+		rec := sweepFixture("probe-combo-paused", "2026-12-17T09:00:00Z")
+		rec.Mode = SweepModeCombo
+		rec.Combo = &SweepCombo{Engines: []string{"llama"}, Models: []string{"qwen3-8b"}, ContextSize: 8192, PromoteK: 1}
+		rec.Items = []SweepItem{
+			doneSweepItem(0, 100, 40.0, 8.0, func(it *SweepItem) {
+				it.Round = sweepComboRound
+				it.NoiseStatus = tuning.NoisePaused
+			}),
+			doneSweepItem(1, 100, 60.0, 8.0, func(it *SweepItem) {
+				it.Round = sweepParamRound
+				it.Parent = ptr(0)
+				it.Request.ExtraArgs = []string{"-fa", "on"}
+				it.NoiseStatus = tuning.NoiseClean
+			}),
+		}
+
+		entries := buildSweepLedgerEntries(rec)
+		if len(entries) != 2 {
+			t.Fatalf("expected 2 entries, got %d", len(entries))
+		}
+		for idx, e := range entries {
+			if e.Verdict != tuning.VerdictBlocked || !slices.Equal(e.VerdictReasons, []string{"noise_paused"}) {
+				t.Fatalf("combo entry[%d] = verdict=%q reasons=%v, want blocked [noise_paused]", idx, e.Verdict, e.VerdictReasons)
+			}
+		}
+	})
+}

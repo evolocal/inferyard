@@ -185,6 +185,28 @@ func TestAssessNoiseAndMeasurementContext(t *testing.T) {
 			t.Fatalf("missing fields must remain nil/false, got %+v", emptySig)
 		}
 	})
+
+	t.Run("CombineNoiseStatus picks worst severity", func(t *testing.T) {
+		cases := []struct {
+			in   []string
+			want string
+		}{
+			{nil, ""},
+			{[]string{"", "   ", "unknown"}, ""},
+			{[]string{"", NoiseClean}, NoiseClean},
+			{[]string{NoiseClean, ""}, NoiseClean},
+			{[]string{NoiseClean, NoiseNoisy}, NoiseNoisy},
+			{[]string{NoiseNoisy, NoiseClean}, NoiseNoisy},
+			{[]string{NoiseClean, NoisePaused}, NoisePaused},
+			{[]string{NoisePaused, NoiseNoisy, NoiseClean}, NoisePaused},
+			{[]string{" paused ", NoiseClean}, NoisePaused},
+		}
+		for _, tc := range cases {
+			if got := CombineNoiseStatus(tc.in...); got != tc.want {
+				t.Fatalf("CombineNoiseStatus(%v) = %q, want %q", tc.in, got, tc.want)
+			}
+		}
+	})
 }
 
 func TestEvaluateTrialVerdictAndSpeedNoiseBand(t *testing.T) {

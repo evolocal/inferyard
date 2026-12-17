@@ -10,7 +10,7 @@ import (
 
 const (
 	ggufMetaCacheLimit   = 512
-	ggufMetaCacheVersion = 2
+	ggufMetaCacheVersion = 3
 )
 
 type ggufMetaCacheKey struct {

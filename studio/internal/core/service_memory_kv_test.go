@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"inferyard/internal/catalog"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
@@ -94,14 +96,15 @@ func TestKVArchEndToEndScanRegistryBudgetAndRemoteSweep(t *testing.T) {
 	// Verify cloneRegistry deep-copies KV arch pointers so mutating returned Registry does not corrupt cache.
 	regIn := Registry{
 		Models: []ModelAsset{{
-			Name: "m", BlockCount: ptr(int64(64)), HeadCountKV: ptr(int64(8)), HeadDim: ptr(int64(128)),
+			Name: "m", BlockCount: ptr(int64(64)), HeadCountKV: ptr(int64(8)), HeadDim: ptr(int64(128)), KVElementsPerToken: ptr(int64(131072)),
 		}},
 	}
 	regCloned := cloneRegistry(regIn)
 	*regCloned.Models[0].BlockCount = 999
 	*regCloned.Models[0].HeadCountKV = 999
 	*regCloned.Models[0].HeadDim = 999
-	if *regIn.Models[0].BlockCount != 64 || *regIn.Models[0].HeadCountKV != 8 || *regIn.Models[0].HeadDim != 128 {
+	*regCloned.Models[0].KVElementsPerToken = 999
+	if *regIn.Models[0].BlockCount != 64 || *regIn.Models[0].HeadCountKV != 8 || *regIn.Models[0].HeadDim != 128 || *regIn.Models[0].KVElementsPerToken != 131072 {
 		t.Fatalf("cloneRegistry aliased KV arch pointers: %+v", regIn.Models[0])
 	}
 
@@ -203,6 +206,124 @@ func TestSweepEngineRunnableVLLMLinuxSupport(t *testing.T) {
 	for _, tc := range cases {
 		if got := sweepEngineRunnable(tc.family, tc.platform); got != tc.want {
 			t.Fatalf("sweepEngineRunnable(%q, %q) = %v, want %v", tc.family, tc.platform, got, tc.want)
+		}
+	}
+}
+
+func writeHybridKVTestGGUF(t *testing.T, path, arch string, blocks uint32, kvHeads []uint32, keyLen, valLen uint32) {
+	t.Helper()
+	var buf bytes.Buffer
+	writeStr := func(s string) {
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(s)))
+		buf.WriteString(s)
+	}
+	writeKVStr := func(k, v string) {
+		writeStr(k)
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
+		writeStr(v)
+	}
+	writeKVU32 := func(k string, v uint32) {
+		writeStr(k)
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+		_ = binary.Write(&buf, binary.LittleEndian, v)
+	}
+	writeKVU32Arr := func(k string, vs []uint32) {
+		writeStr(k)
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(9))
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(4))
+		_ = binary.Write(&buf, binary.LittleEndian, uint64(len(vs)))
+		for _, v := range vs {
+			_ = binary.Write(&buf, binary.LittleEndian, v)
+		}
+	}
+	buf.WriteString("GGUF")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(48))
+	_ = binary.Write(&buf, binary.LittleEndian, uint64(8))
+	writeKVStr("general.name", "Qwen3.5-0.8B")
+	writeKVStr("general.architecture", arch)
+	writeKVU32(arch+".context_length", 32768)
+	writeKVU32(arch+".block_count", blocks)
+	writeKVU32Arr(arch+".attention.head_count_kv", kvHeads)
+	writeKVU32(arch+".attention.key_length", keyLen)
+	writeKVU32(arch+".attention.value_length", valLen)
+	writeKVStr("tokenizer.chat_template", "{{ messages }}")
+	must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	must(t, os.WriteFile(path, buf.Bytes(), 0o600))
+}
+
+func TestHybridAttentionQwen35ExactKVEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	modelsRoot := filepath.Join(dir, "models")
+
+	// 1. GGUF: 24 layers, 6 active full-attention layers with 2 KV heads (rest 0), head_dim=256.
+	kvHeads := make([]uint32, 24)
+	layerTypes := make([]string, 24)
+	for i := range 24 {
+		if (i+1)%4 == 0 {
+			kvHeads[i] = 2
+			layerTypes[i] = "full_attention"
+		} else {
+			layerTypes[i] = "linear_attention"
+		}
+	}
+	writeHybridKVTestGGUF(t, filepath.Join(modelsRoot, "qwen35-0.8b.gguf"), "qwen35", 24, kvHeads, 256, 256)
+
+	// 2. HF/MLX directory: text_config.layer_types with 6 full_attention + 18 linear_attention, head_dim=256.
+	hfDir := filepath.Join(modelsRoot, "qwen35-0.8b-mlx")
+	must(t, os.MkdirAll(hfDir, 0o755))
+	cfgRaw, err := json.Marshal(map[string]any{
+		"model_type": "qwen3_5",
+		"text_config": map[string]any{
+			"num_hidden_layers":   24,
+			"num_attention_heads": 8,
+			"num_key_value_heads": 2,
+			"head_dim":            256,
+			"layer_types":         layerTypes,
+		},
+	})
+	must(t, err)
+	must(t, os.WriteFile(filepath.Join(hfDir, "config.json"), cfgRaw, 0o600))
+	must(t, os.WriteFile(filepath.Join(hfDir, "tokenizer.json"), []byte(`{}`), 0o600))
+	must(t, os.WriteFile(filepath.Join(hfDir, "chat_template.jinja"), []byte("{{ messages }}"), 0o600))
+	must(t, os.WriteFile(filepath.Join(hfDir, "model.safetensors"), []byte("WEIGHTS"), 0o600))
+
+	execRes, err := platforms.ScanAssets(context.Background(), platforms.ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
+	if err != nil || execRes.ExitCode != 0 {
+		t.Fatalf("ScanAssets failed: res=%+v err=%v", execRes, err)
+	}
+	raw, err := canonicaljson.MarshalCompact(execRes.Details)
+	must(t, err)
+	parsed, err := inferyard.ParseAssetScan(raw)
+	if err != nil {
+		t.Fatalf("ParseAssetScan failed: %v", err)
+	}
+	if len(parsed.Models) != 2 {
+		t.Fatalf("expected 2 models, got %d", len(parsed.Models))
+	}
+	const wantElems int64 = 6 * 2 * (256 + 256) // 6144 elements/token -> 0.375 GiB exact at ctx=32768 FP16
+	for _, sm := range parsed.Models {
+		if sm.BlockCount == nil || *sm.BlockCount != 24 ||
+			sm.HeadCountKV == nil || *sm.HeadCountKV != 2 ||
+			sm.HeadDim == nil || *sm.HeadDim != 256 ||
+			sm.KVElementsPerToken == nil || *sm.KVElementsPerToken != wantElems {
+			t.Fatalf("model %s unexpected hybrid KV arch: %+v", sm.Path, sm)
+		}
+		exactGB := float64(*sm.KVElementsPerToken) * 32768.0 * 2.0 / float64(catalog.GiB)
+		if math.Abs(exactGB-0.375) > 1e-9 {
+			t.Fatalf("model %s exact 32K FP16 KV = %v GiB, want 0.375", sm.Path, exactGB)
+		}
+		asset := ModelAsset{
+			BlockCount: sm.BlockCount, HeadCountKV: sm.HeadCountKV,
+			HeadDim: sm.HeadDim, KVElementsPerToken: sm.KVElementsPerToken,
+		}
+		_, kv32k := catalog.EstimateModelWeightsAndKVGBWithArch(0.8, 32768, 1.0, asset.KVArch())
+		if kv32k != 0.38 {
+			t.Fatalf("model %s EstimateModelWeightsAndKVGBWithArch(32K) = %.2f GiB, want 0.38 (rounded from 0.375)", sm.Path, kv32k)
+		}
+		_, kv64k := catalog.EstimateModelWeightsAndKVGBWithArch(0.8, 65536, 1.0, asset.KVArch())
+		if kv64k != 0.75 {
+			t.Fatalf("model %s EstimateModelWeightsAndKVGBWithArch(64K) = %.2f GiB, want 0.75", sm.Path, kv64k)
 		}
 	}
 }

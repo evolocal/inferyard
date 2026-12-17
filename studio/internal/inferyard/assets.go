@@ -15,9 +15,10 @@ type ScannedModel struct {
 	SizeBytes     *int64  `json:"size_bytes" strict:"opt"`
 	Architecture  *string `json:"architecture" strict:"opt,empty"`
 	ContextLength *int64  `json:"context_length" strict:"opt,pos"`
-	BlockCount    *int64  `json:"block_count,omitempty" strict:"opt,pos"`
-	HeadCountKV   *int64  `json:"head_count_kv,omitempty" strict:"opt,pos"`
-	HeadDim       *int64  `json:"head_dim,omitempty" strict:"opt,pos"`
+	BlockCount         *int64  `json:"block_count,omitempty" strict:"opt,pos"`
+	HeadCountKV        *int64  `json:"head_count_kv,omitempty" strict:"opt,pos"`
+	HeadDim            *int64  `json:"head_dim,omitempty" strict:"opt,pos"`
+	KVElementsPerToken *int64  `json:"kv_elements_per_token,omitempty" strict:"opt,pos"`
 	FileType      *int64  `json:"file_type,omitempty" strict:"opt"`
 	QuantFormat   string  `json:"quant_format,omitempty" strict:"empty"`
 	Available     bool    `json:"available"`

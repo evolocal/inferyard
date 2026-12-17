@@ -78,7 +78,8 @@ func TestInspectGGUFAndAssetScanKVArchExtraction(t *testing.T) {
 		"tokenizer.chat_template":       "{{ messages }}",
 	}, 64)
 
-	// 3. Hybrid per-layer array head_count_kv ([0,0,0,8] -> mean 2) and single-side key_length ([0,0,0,128] -> pos mean 128).
+	// 3. Hybrid per-layer array head_count_kv ([0,0,0,8] -> active mean 8, exact kv_elements_per_token=2048)
+	// and single-side key_length ([0,0,0,128] -> pos mean 128).
 	hybridGGUF := filepath.Join(modelsRoot, "hybrid.gguf")
 	writeTestGGUFWithArrays(t, hybridGGUF, map[string]any{
 		"general.name":                   "Hybrid-SSM",
@@ -89,6 +90,24 @@ func TestInspectGGUFAndAssetScanKVArchExtraction(t *testing.T) {
 		"qwen35.attention.key_length":    []uint32{0, 0, 0, 128},
 		"tokenizer.chat_template":        "{{ messages }}",
 	}, 24)
+
+	// 3b. Qwen3.5-0.8B hybrid GGUF: 24 layers, only 6 layers with 2 KV heads (rest 0), head_dim=256 -> kv_elements_per_token=6144.
+	qwen35KV := make([]uint32, 24)
+	for i := 3; i < 24; i += 4 {
+		qwen35KV[i] = 2
+	}
+	qwen35GGUF := filepath.Join(modelsRoot, "qwen35-0.8b.gguf")
+	writeTestGGUFWithArrays(t, qwen35GGUF, map[string]any{
+		"general.name":                   "Qwen3.5-0.8B",
+		"general.architecture":           "qwen35",
+		"qwen35.context_length":          uint32(32768),
+		"qwen35.block_count":             uint32(24),
+		"qwen35.attention.head_count":    uint32(8),
+		"qwen35.attention.head_count_kv": qwen35KV,
+		"qwen35.attention.key_length":    uint32(256),
+		"qwen35.attention.value_length":  uint32(256),
+		"tokenizer.chat_template":        "{{ messages }}",
+	}, 48)
 
 	// 4. Legacy GGUF without KV arch fields -> keys must be omitted (not 0).
 	legacyGGUF := filepath.Join(modelsRoot, "legacy.gguf")
@@ -133,6 +152,30 @@ func TestInspectGGUFAndAssetScanKVArchExtraction(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dirBare, "chat_template.jinja"), []byte("{{ messages }}"), 0o600)
 	_ = os.WriteFile(filepath.Join(dirBare, "model.safetensors"), []byte("W"), 0o600)
 
+	// 8. Qwen3.5-0.8B HF/MLX directory with text_config.layer_types (6 full_attention + 18 linear_attention).
+	layerTypes := make([]string, 24)
+	for i := range layerTypes {
+		if (i+1)%4 == 0 {
+			layerTypes[i] = "full_attention"
+		} else {
+			layerTypes[i] = "linear_attention"
+		}
+	}
+	dirQwen35 := filepath.Join(modelsRoot, "qwen35-0.8b-hf")
+	writeTestJSON(t, filepath.Join(dirQwen35, "config.json"), map[string]any{
+		"model_type": "qwen3_5",
+		"text_config": map[string]any{
+			"num_hidden_layers":   24,
+			"num_attention_heads": 8,
+			"num_key_value_heads": 2,
+			"head_dim":            256,
+			"layer_types":         layerTypes,
+		},
+	})
+	writeTestJSON(t, filepath.Join(dirQwen35, "tokenizer.json"), map[string]any{})
+	_ = os.WriteFile(filepath.Join(dirQwen35, "chat_template.jinja"), []byte("{{ messages }}"), 0o600)
+	_ = os.WriteFile(filepath.Join(dirQwen35, "model.safetensors"), []byte("W"), 0o600)
+
 	res, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{modelsRoot}})
 	if err != nil || res.ExitCode != 0 {
 		t.Fatalf("ScanAssets failed: res=%+v err=%v", res, err)
@@ -142,15 +185,15 @@ func TestInspectGGUFAndAssetScanKVArchExtraction(t *testing.T) {
 		byPath[asString(m["path"])] = m
 	}
 
-	assertArch := func(p string, wantBC, wantKV, wantHD int64) {
+	assertArch := func(p string, wantBC, wantKV, wantHD, wantElems int64) {
 		t.Helper()
 		m := byPath[safeResolveText(p)]
 		if m == nil {
 			t.Fatalf("missing model entry for %s", p)
 		}
-		if m["block_count"] != wantBC || m["head_count_kv"] != wantKV || m["head_dim"] != wantHD {
-			t.Fatalf("%s kv arch = (bc=%v, kv=%v, hd=%v), want (%d, %d, %d)",
-				filepath.Base(p), m["block_count"], m["head_count_kv"], m["head_dim"], wantBC, wantKV, wantHD)
+		if m["block_count"] != wantBC || m["head_count_kv"] != wantKV || m["head_dim"] != wantHD || m["kv_elements_per_token"] != wantElems {
+			t.Fatalf("%s kv arch = (bc=%v, kv=%v, hd=%v, elems=%v), want (%d, %d, %d, %d)",
+				filepath.Base(p), m["block_count"], m["head_count_kv"], m["head_dim"], m["kv_elements_per_token"], wantBC, wantKV, wantHD, wantElems)
 		}
 	}
 	assertOmitted := func(p string) {
@@ -159,31 +202,44 @@ func TestInspectGGUFAndAssetScanKVArchExtraction(t *testing.T) {
 		if m == nil {
 			t.Fatalf("missing model entry for %s", p)
 		}
-		for _, k := range []string{"block_count", "head_count_kv", "head_dim"} {
+		for _, k := range []string{"block_count", "head_count_kv", "head_dim", "kv_elements_per_token"} {
 			if _, exists := m[k]; exists {
 				t.Fatalf("%s unexpectedly has %q=%v", filepath.Base(p), k, m[k])
 			}
 		}
 	}
 
-	assertArch(mlaGGUF, 60, 128, 160)
-	assertArch(fallbackGGUF, 32, 32, 128)
-	assertArch(hybridGGUF, 4, 2, 128)
+	assertArch(mlaGGUF, 60, 128, 160, 60*128*(192+128))
+	assertArch(fallbackGGUF, 32, 32, 128, 32*32*2*128)
+	assertArch(hybridGGUF, 4, 8, 128, 8*2*128)
+	assertArch(qwen35GGUF, 24, 2, 256, 6*2*2*256)
 	assertOmitted(legacyGGUF)
-	assertArch(dirTop, 64, 8, 128)
-	assertArch(dirNested, 48, 32, 128)
+	assertArch(dirTop, 64, 8, 128, 64*8*2*128)
+	assertArch(dirNested, 48, 32, 128, 48*32*2*128)
+	assertArch(dirQwen35, 24, 2, 256, 6*2*2*256)
 	assertOmitted(dirBare)
 }
 
 func TestParseGGUFKVArchEdgeCases(t *testing.T) {
-	// Variable GQA slice: [8, 4, 8, 4] -> mean 6; value_length only -> 96.
+	// Variable GQA slice: [8, 4, 8, 4] -> mean 6; value_length only -> 96; exact sum = 24 * 192 = 4608.
 	kv := parseGGUFKVArch(map[string]any{
 		"llama.block_count":             int64(4),
 		"llama.attention.head_count_kv": []any{int64(8), int64(4), int64(8), int64(4)},
 		"llama.attention.value_length":  int64(96),
 	}, "llama")
-	if kv.blockCount != int64(4) || kv.headCountKV != int64(6) || kv.headDim != int64(96) {
+	if kv.blockCount != int64(4) || kv.headCountKV != int64(6) || kv.headDim != int64(96) || kv.kvElementsPerToken != int64(4608) {
 		t.Fatalf("unexpected variable GQA kv = %+v", kv)
+	}
+
+	// Per-layer heterogeneous key/value lengths sum exact per active layer without averaging loss.
+	kvHet := parseGGUFKVArch(map[string]any{
+		"hybrid.block_count":             int64(4),
+		"hybrid.attention.head_count_kv": []any{int64(0), int64(2), int64(0), int64(4)},
+		"hybrid.attention.key_length":    []any{int64(0), int64(128), int64(0), int64(256)},
+		"hybrid.attention.value_length":  []any{int64(0), int64(128), int64(0), int64(128)},
+	}, "hybrid")
+	if kvHet.blockCount != int64(4) || kvHet.headCountKV != int64(3) || kvHet.kvElementsPerToken != int64(2*(128+128)+4*(256+128)) {
+		t.Fatalf("heterogeneous per-layer kv = %+v", kvHet)
 	}
 
 	// All-zero head_count_kv slice falls back to head_count.
@@ -192,7 +248,21 @@ func TestParseGGUFKVArchEdgeCases(t *testing.T) {
 		"llama.attention.head_count_kv": []any{int64(0), int64(0)},
 		"llama.attention.head_count":    int64(16),
 	}, "llama")
-	if kvZero.headCountKV != int64(16) || kvZero.headDim != nil {
-		t.Fatalf("all-zero kv fallback = %+v, want headCountKV=16 headDim=nil", kvZero)
+	if kvZero.headCountKV != int64(16) || kvZero.headDim != nil || kvZero.kvElementsPerToken != nil {
+		t.Fatalf("all-zero kv fallback = %+v, want headCountKV=16 headDim=nil kvElementsPerToken=nil", kvZero)
+	}
+
+	// HF config layer_types skips mamba/ssm/deltanet/conv/rwkv/recurrent and counts sliding/full attention.
+	cfgHybrid := extractConfigKVArch(map[string]any{
+		"num_hidden_layers":   9,
+		"num_key_value_heads": 4,
+		"head_dim":            128,
+		"layer_types": []any{
+			"full_attention", "linear_attention", "mamba", "sliding_attention",
+			"deltanet", "delta_net", "ssm", "conv", "recurrent",
+		},
+	})
+	if cfgHybrid.blockCount != int64(9) || cfgHybrid.kvElementsPerToken != int64(2*4*2*128) {
+		t.Fatalf("mixed layer_types kv = %+v, want bc=9 elems=%d", cfgHybrid, 2*4*2*128)
 	}
 }

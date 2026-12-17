@@ -127,8 +127,8 @@ func buildSweepLedgerEntries(rec SweepRecord) []tuning.LedgerEntry {
 				CandPassed:          entry.Passed,
 				QualityTieTolerance: SweepTieQuestions,
 				NoiseBandPct:        tuning.DefaultNoiseBandPct,
-				NoiseStatus:         it.NoiseStatus,
-				ParamMismatchCount:  it.ParamMismatchCount,
+				NoiseStatus:         tuning.CombineNoiseStatus(base.NoiseStatus, it.NoiseStatus),
+				ParamMismatchCount:  base.ParamMismatchCount + it.ParamMismatchCount,
 				Lossy:               it.Lossy,
 				Flips:               it.PairedFlips,
 			})

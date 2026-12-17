@@ -64,7 +64,7 @@ func TestAnalyzeTuningComparisonABBAAndABAB(t *testing.T) {
 		if res.Verdict != tuning.VerdictPassed || !res.ABBA.Stable || !res.ABBA.RobustWin {
 			t.Fatalf("expected passed stable robust win, got verdict=%q reasons=%v abba=%+v", res.Verdict, res.Reasons, res.ABBA)
 		}
-		if len(res.PairedDeltas) != 2 || res.ABBA.PairedSignRate == nil || *res.ABBA.PairedSignRate != 1.0 {
+		if len(res.PairedDeltas) != 10 || res.ABBA.PairedSignRate == nil || *res.ABBA.PairedSignRate != 1.0 {
 			t.Fatalf("paired deltas=%v sign_rate=%v", res.PairedDeltas, res.ABBA.PairedSignRate)
 		}
 		if res.SideA.BlockCount != 2 || res.SideB.BlockCount != 2 {
@@ -106,8 +106,8 @@ func TestAnalyzeTuningComparisonABBAAndABAB(t *testing.T) {
 		if res.Verdict != tuning.VerdictPassed || !res.ABBA.Stable || !res.ABBA.RobustWin {
 			t.Fatalf("expected passed abab, got verdict=%q reasons=%v abba=%+v", res.Verdict, res.Reasons, res.ABBA)
 		}
-		if len(res.PairedDeltas) != 3 {
-			t.Fatalf("len(PairedDeltas) = %d, want 3", len(res.PairedDeltas))
+		if len(res.PairedDeltas) != 15 {
+			t.Fatalf("len(PairedDeltas) = %d, want 15", len(res.PairedDeltas))
 		}
 		if res.ABBA.BaseMedian == nil || math.Abs(*res.ABBA.BaseMedian-50.5) > 1e-6 {
 			got := math.NaN()

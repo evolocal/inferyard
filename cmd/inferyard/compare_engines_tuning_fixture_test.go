@@ -20,11 +20,38 @@ func sealCLITuningBlock(
 	decodeTPS float64,
 ) string {
 	t.Helper()
+	return sealCLITuningBlockCases(t, runsDir, runID, cfg, runtimeDoc, bindDoc, bundle, nil, nil, decodeTPS)
+}
+
+func sealCLITuningBlockCases(
+	t *testing.T,
+	runsDir, runID string,
+	cfg, runtimeDoc, bindDoc, bundle map[string]any,
+	selectedCaseIDs []string,
+	caseDecodeTPS map[string]float64,
+	decodeTPS float64,
+) string {
+	t.Helper()
 	const bootID = "boot-cli"
 	const clockID = bootID + ":CLOCK_MONOTONIC"
 	cfgBytes, _ := canonicaljson.MarshalCompact(cfg)
 	bndBytes, _ := canonicaljson.MarshalCompact(bundle)
-	rawCases := bundle["cases"].([]any)
+	allRawCases := bundle["cases"].([]any)
+	rawCases := allRawCases
+	if len(selectedCaseIDs) > 0 {
+		byID := make(map[string]any, len(allRawCases))
+		for _, rc := range allRawCases {
+			byID[rc.(map[string]any)["case_id"].(string)] = rc
+		}
+		rawCases = make([]any, 0, len(selectedCaseIDs))
+		for _, cid := range selectedCaseIDs {
+			rc, ok := byID[cid]
+			if !ok {
+				t.Fatalf("unknown case_id %q in CLI tuning fixture", cid)
+			}
+			rawCases = append(rawCases, rc)
+		}
+	}
 	caseIDs := make([]any, len(rawCases))
 	for i, rc := range rawCases {
 		caseIDs[i] = rc.(map[string]any)["case_id"]
@@ -36,8 +63,8 @@ func sealCLITuningBlock(
 		"budget":     map[string]any{"max_requests": int64(50), "max_wall_seconds": int64(3600), "min_disk_bytes": int64(1024), "min_available_memory_bytes": int64(1024)},
 		"workloads": []any{map[string]any{
 			"workload_id": "w1", "purpose": "quality",
-			"config": map[string]any{"path": "config.frozen.json", "sha256": evidence.SHA256Bytes(cfgBytes)},
-			"bundle": map[string]any{"path": "bundle.json", "sha256": evidence.SHA256Bytes(bndBytes)},
+			"config":   map[string]any{"path": "config.frozen.json", "sha256": evidence.SHA256Bytes(cfgBytes)},
+			"bundle":   map[string]any{"path": "bundle.json", "sha256": evidence.SHA256Bytes(bndBytes)},
 			"protocol": map[string]any{"kind": "fixed", "case_ids": caseIDs}, "repeats": int64(1),
 			"input_target_tokens": nil, "output_budget_tokens": int64(128), "timeout_seconds": int64(180), "overhead_budget_seconds": 10.0,
 		}},
@@ -105,10 +132,10 @@ func sealCLITuningBlock(
 			"source": "linux.sysfs.cpufreq.policy.v1", "online_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
 			"policies": []any{map[string]any{
 				"policy_id": "policy0", "affected_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
-				"related_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
+				"related_cpus":   []any{int64(0), int64(1), int64(2), int64(3)},
 				"scaling_driver": "acpi-cpufreq", "scaling_governor": "powersave",
 				"energy_performance_preference": "balance_performance",
-				"scaling_min_freq": int64(2000000), "scaling_max_freq": int64(4000000),
+				"scaling_min_freq":              int64(2000000), "scaling_max_freq": int64(4000000),
 			}},
 		},
 	}
@@ -151,7 +178,13 @@ func sealCLITuningBlock(
 		_ = j.AppendEvent(map[string]any{"event_type": "lab_usage", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 250_000, "data": map[string]any{"prompt_tokens": int64(20), "completion_tokens": int64(20), "cached_tokens": nil, "reasoning_tokens": nil, "usage_missing_reasons": map[string]any{"prompt_tokens": nil, "completion_tokens": nil, "cached_tokens": "not_reported", "reasoning_tokens": "not_reported"}}})
 		_ = j.AppendEvent(map[string]any{"event_type": "usage", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 200_000, "data": map[string]any{"completion_tokens": int64(20), "prompt_tokens": int64(20), "source": "endpoint.usage", "scope": "completion_tokens"}})
 		_ = j.AppendEvent(map[string]any{"event_type": "finish", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 150_000, "data": map[string]any{"raw_finish_reason": "stop"}})
-		predMS := 19.0 * 1000.0 / decodeTPS
+		caseTPS := decodeTPS
+		if caseDecodeTPS != nil {
+			if v, ok := caseDecodeTPS[cid]; ok {
+				caseTPS = v
+			}
+		}
+		predMS := 19.0 * 1000.0 / caseTPS
 		_ = j.AppendEvent(map[string]any{"event_type": "engine_timings", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 100_000, "data": timing.CaptureTimings(map[string]any{"cache_n": int64(0), "prompt_n": int64(20), "predicted_n": int64(20), "prompt_ms": 10.0, "predicted_ms": predMS}, true, timing.ServerDefinition)})
 		_ = j.AppendEvent(map[string]any{"event_type": "protocol_end", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{}})
 		_ = j.AppendEvent(map[string]any{"event_type": "request_finished", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": false, "error_category": nil, "protocol_complete": true, "t_send_ns": start, "t_first_content_ns": start + 1_000_000, "t_first_answer_ns": start + 1_000_000, "t_terminal_ns": end, "content": ans, "reasoning": "", "completion_tokens": int64(20), "token_source": "endpoint.usage", "token_scope": "completion_tokens"}})

@@ -14,6 +14,9 @@ import (
 
 type extractedTuningBlock struct {
 	summary        TuningBlockSummary
+	caseIDs        map[string]struct{}
+	caseDecodeTPS  map[string]float64
+	caseOutputTPS  map[string]float64
 	caseQualities  map[string]string
 	observedParams map[string]any
 	hasStartupObs  bool
@@ -44,7 +47,9 @@ func extractTuningBlock(
 
 	decodeTPS := extractTrialDecodeTPS(td.Requests)
 	outputTPS := extractTrialOutputTPS(td.Summary, td.Requests)
+	caseDecodeTPS, caseOutputTPS := extractTrialCaseSpeeds(td.Requests)
 	passed, total, caseQualities := extractTrialQuality(td.Summary, td.Requests)
+	caseIDs := extractTrialCaseIDs(td.Requests, caseQualities)
 	peakRSS, peakGPU := extractTrialPeakMemory(td.Samples)
 
 	noiseSig := tuning.NoiseSignalsFromMeasurementContext(asMap(td.Summary["measurement_context"]))
@@ -76,6 +81,9 @@ func extractTuningBlock(
 			ParamUnverifiedCount:  uCnt,
 			ParamMismatches:       mismatches,
 		},
+		caseIDs:        caseIDs,
+		caseDecodeTPS:  caseDecodeTPS,
+		caseOutputTPS:  caseOutputTPS,
 		caseQualities:  caseQualities,
 		observedParams: obsParams,
 		hasStartupObs:  hasStartup,
@@ -332,4 +340,136 @@ func aggregateBlockStartupParams(blocks []*extractedTuningBlock) (TuningStartupS
 	sum.Mismatches = sortedKeys(mismatchSet)
 	sum.Status = classifyStartupParamStatus(sum.VerifiedCount, sum.ObservedCount, sum.MismatchCount, sum.UnverifiedCount)
 	return sum, candObs
+}
+
+func extractTrialCaseIDs(requests []map[string]any, caseQualities map[string]string) map[string]struct{} {
+	caseIDs := make(map[string]struct{}, len(requests))
+	for _, row := range requests {
+		if asString(row["execution_state"]) == "not_executed" {
+			continue
+		}
+		if cid := strings.TrimSpace(asString(row["case_id"])); cid != "" {
+			caseIDs[cid] = struct{}{}
+		}
+	}
+	if len(caseIDs) == 0 {
+		for cid := range caseQualities {
+			if trimmed := strings.TrimSpace(cid); trimmed != "" {
+				caseIDs[trimmed] = struct{}{}
+			}
+		}
+	}
+	return caseIDs
+}
+
+func extractTrialCaseSpeeds(requests []map[string]any) (map[string]float64, map[string]float64) {
+	decodeByCase := map[string][]float64{}
+	outputByCase := map[string][]float64{}
+	for _, row := range requests {
+		if asString(row["execution_state"]) != "completed" {
+			continue
+		}
+		cid := strings.TrimSpace(asString(row["case_id"]))
+		if cid == "" {
+			continue
+		}
+		tm := RequestTiming(row)
+		if v, ok := strictFiniteFloat(asMap(tm["L07"])["value"]); ok && v > 0 {
+			decodeByCase[cid] = append(decodeByCase[cid], v)
+		}
+		if v, ok := strictFiniteFloat(asMap(tm["L04"])["value"]); ok && v > 0 {
+			outputByCase[cid] = append(outputByCase[cid], v)
+		}
+	}
+	return medianSpeedByCase(decodeByCase), medianSpeedByCase(outputByCase)
+}
+
+func medianSpeedByCase(byCase map[string][]float64) map[string]float64 {
+	if len(byCase) == 0 {
+		return nil
+	}
+	out := make(map[string]float64, len(byCase))
+	for cid, vals := range byCase {
+		out[cid] = tuning.Percentile(vals, 0.50)
+	}
+	return out
+}
+
+func validateTuningBlockCaseSets(blocks []*extractedTuningBlock) error {
+	if len(blocks) == 0 {
+		return nil
+	}
+	baseSet := blocks[0].caseIDs
+	if len(baseSet) == 0 {
+		return &ContractError{
+			Field:  fmt.Sprintf("tuning_compare.blocks[%d].case_ids", blocks[0].summary.Block-1),
+			Reason: fmt.Sprintf("tuning_compare_case_set_mismatch: block %d (%s) has no executed cases", blocks[0].summary.Block, blocks[0].summary.Side),
+		}
+	}
+	for _, blk := range blocks[1:] {
+		if len(blk.caseIDs) == 0 {
+			return &ContractError{
+				Field:  fmt.Sprintf("tuning_compare.blocks[%d].case_ids", blk.summary.Block-1),
+				Reason: fmt.Sprintf("tuning_compare_case_set_mismatch: block %d (%s) has no executed cases", blk.summary.Block, blk.summary.Side),
+			}
+		}
+		if !equalStringSet(baseSet, blk.caseIDs) {
+			return &ContractError{
+				Field: fmt.Sprintf("tuning_compare.blocks[%d].case_ids", blk.summary.Block-1),
+				Reason: fmt.Sprintf(
+					"tuning_compare_case_set_mismatch: block %d (%s) case set (%d cases) differs from block %d (%d cases)",
+					blk.summary.Block, blk.summary.Side, len(blk.caseIDs), blocks[0].summary.Block, len(baseSet),
+				),
+			}
+		}
+	}
+	return nil
+}
+
+func equalStringSet(a, b map[string]struct{}) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func blockCaseSpeeds(blk *extractedTuningBlock, speedMetric string) map[string]float64 {
+	if blk == nil {
+		return nil
+	}
+	if speedMetric == "decode_tokens_per_second" {
+		return blk.caseDecodeTPS
+	}
+	return blk.caseOutputTPS
+}
+
+func appendPerCasePairDeltas(dst []float64, baseMap, candMap map[string]float64) []float64 {
+	if len(baseMap) == 0 || len(candMap) == 0 {
+		return dst
+	}
+	common := make([]string, 0, min(len(baseMap), len(candMap)))
+	for cid := range baseMap {
+		if _, ok := candMap[cid]; ok {
+			common = append(common, cid)
+		}
+	}
+	sort.Strings(common)
+	for _, cid := range common {
+		baseV := baseMap[cid]
+		candV := candMap[cid]
+		if !isValidPositiveSpeed(baseV) || !isValidPositiveSpeed(candV) {
+			continue
+		}
+		dst = append(dst, (candV-baseV)/baseV)
+	}
+	return dst
+}
+
+func isValidPositiveSpeed(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0
 }

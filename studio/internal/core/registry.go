@@ -136,6 +136,7 @@ type ModelAsset struct {
 	BlockCount                                        *int64   `json:"block_count,omitempty"`
 	HeadCountKV                                       *int64   `json:"head_count_kv,omitempty"`
 	HeadDim                                           *int64   `json:"head_dim,omitempty"`
+	KVElementsPerToken                                *int64   `json:"kv_elements_per_token,omitempty"`
 	QuantFormat                                       string   `json:"quant_format,omitempty"`
 	PackFamily                                        string   `json:"pack_family,omitempty"`
 	SourceURL                                         string   `json:"source_url,omitempty"`

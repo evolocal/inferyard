@@ -314,3 +314,42 @@ func TestAnchorBaselinePrecedenceAndSchemaRejectsInvalidTuningFields(t *testing.
 		t.Fatal("expected ValidateSummaryDocument to reject unexpected case_qualities property")
 	}
 }
+
+func anchorRec(variant string, args []string, status string, speed float64) map[string]any {
+	r := map[string]any{
+		"trial_id": "g1--e0m0--c4096--" + variant, "group": "g1", "engine": "E", "model": "M",
+		"context_size": 4096, "variant": variant, "extra_args": args, "status": status,
+	}
+	if status == "done" {
+		r["passed"], r["total"] = int64(20), int64(20)
+		r["decode_tokens_per_second"], r["speed_metric"] = speed, "decode_tokens_per_second"
+	}
+	return r
+}
+
+func TestAnchorDoesNotFallbackWhenExplicitBaselineNotDone(t *testing.T) {
+	for _, st := range []string{"pending", "running", "failed", "smoke_blocked"} {
+		records := []map[string]any{
+			anchorRec("default", []string{}, "done", 40),
+			anchorRec("fast", []string{"--x"}, "done", 48),
+			anchorRec("baseline", []string{}, st, 0),
+		}
+		enrichSummaryTuningVerdicts(nil, records, nil, "")
+		for _, idx := range []int{0, 1} {
+			for _, f := range []string{"verdict", "verdict_reasons", "speed_delta_pct", "paired_flips"} {
+				if _, ok := records[idx][f]; ok {
+					t.Fatalf("status=%s rec[%d] must omit %s, got %+v", st, idx, f, records[idx])
+				}
+			}
+		}
+	}
+
+	records := []map[string]any{
+		anchorRec("default", []string{}, "done", 40),
+		anchorRec("fast", []string{"--x"}, "done", 48),
+	}
+	enrichSummaryTuningVerdicts(nil, records, nil, "")
+	if _, ok := records[0]["verdict"]; ok || records[1]["verdict"] != tuning.VerdictPassed {
+		t.Fatalf("without explicit baseline expected empty-args anchor + fast=passed, got %+v", records)
+	}
+}

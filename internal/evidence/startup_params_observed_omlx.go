@@ -8,7 +8,7 @@ import (
 )
 
 var (
-	reOMLXMemoryGuardCLI    = regexp.MustCompile(`(?i)\bmemory guard:\s*(?:on\s*\(\s*tier:\s*([A-Za-z0-9_-]+)\s*\)|(off))\b`)
+	reOMLXMemoryGuardCLI    = regexp.MustCompile(`(?i)\bmemory guard:\s*(?:on\s*\(\s*tier:\s*([A-Za-z0-9_-]+)\s*\)|(off)\b)`)
 	reOMLXMemoryGuardServer = regexp.MustCompile(`(?i)\bmemory guard tier:\s*([A-Za-z0-9_-]+)\s*\(\s*guard\s+(on|off)\s*\)`)
 	reOMLXEnforcerStarted   = regexp.MustCompile(`(?i)process memory enforcer started\s*\([^)\r\n]*\btier\s*=\s*([A-Za-z0-9_-]+)[^)\r\n]*\bceiling\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*(?:Gi?B)\b`)
 	reOMLXCacheMode         = regexp.MustCompile(`(?i)(?:(no omlx cache|continuous batching,\s*no cache|omlx cache disabled)|(continuous batching\s*\+\s*paged ssd cache|paged ssd cache enabled:|hot-cache-only mode enabled:))`)

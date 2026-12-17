@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,4 +108,90 @@ func TestCLIComparePlanAndCompareEnginesTuningE2E(t *testing.T) {
 	if code != exitBlocked || !strings.Contains(stderr, "--ledger") {
 		t.Fatalf("expected blocked --ledger for non-tuning plan, code=%d stderr=%q", code, stderr)
 	}
+}
+
+func TestCLICompareEnginesTuningCaseSetAndPerCaseSign(t *testing.T) {
+	bin := buildW4cCLI(t)
+	leftCfg, rightCfg, runtimeDoc, bindA, bindB, bundleDoc := buildCLITuningFixtures(t)
+
+	planDir := filepath.Join(t.TempDir(), "frozen-tuning-plan")
+	code, stdout, stderr := runCLICmd(t, bin, nil,
+		"compare-plan", "--mode", "tuning", "--schedule", "abba",
+		"--left-config", leftCfg, "--right-config", rightCfg, "--out", planDir,
+	)
+	if code != exitOK {
+		t.Fatalf("compare-plan failed: code=%d stderr=%q stdout=%q", code, stderr, stdout)
+	}
+	frozen, err := config.ReadFrozenTuningPlan(planDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("rejects mismatched case sets across blocks with non-zero exit", func(t *testing.T) {
+		batchDir := filepath.Join(t.TempDir(), "batch-mismatch")
+		runsDir := filepath.Join(batchDir, "runs")
+		if err := os.MkdirAll(runsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, slot := range frozen.Slots {
+			cfg, bind := frozen.ConfigA, bindA
+			cids := []string{"qa-01", "qa-02", "qa-03"}
+			if slot.Side == "b" {
+				cfg, bind = frozen.ConfigB, bindB
+				cids = []string{"qa-01"}
+			}
+			sealCLITuningBlockCases(t, runsDir, slot.WorkloadID, cfg, runtimeDoc, bind, bundleDoc, cids, nil, 60.0)
+		}
+		code, _, stderr := runCLICmd(t, bin, nil,
+			"compare-engines", "--plan", planDir, "--batch", batchDir, "--out", filepath.Join(t.TempDir(), "out"),
+		)
+		if code == exitOK || !strings.Contains(stderr, "tuning_compare_case_set_mismatch") {
+			t.Fatalf("expected non-zero exit with tuning_compare_case_set_mismatch, code=%d stderr=%q", code, stderr)
+		}
+	})
+
+	t.Run("per-case paired sign rate downgrades median win to leaning", func(t *testing.T) {
+		batchDir := filepath.Join(t.TempDir(), "batch-sign")
+		runsDir := filepath.Join(batchDir, "runs")
+		if err := os.MkdirAll(runsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		speedsA := map[string]float64{"qa-01": 130.0, "qa-02": 150.0, "qa-03": 180.0}
+		speedsB := map[string]float64{"qa-01": 129.0, "qa-02": 165.0, "qa-03": 179.0}
+		for _, slot := range frozen.Slots {
+			cfg, bind, perCase := frozen.ConfigA, bindA, speedsA
+			if slot.Side == "b" {
+				cfg, bind, perCase = frozen.ConfigB, bindB, speedsB
+			}
+			sealCLITuningBlockCases(t, runsDir, slot.WorkloadID, cfg, runtimeDoc, bind, bundleDoc, nil, perCase, 150.0)
+		}
+		outDir := filepath.Join(t.TempDir(), "out-sign")
+		code, stdout, stderr := runCLICmd(t, bin, nil,
+			"compare-engines", "--plan", planDir, "--batch", batchDir, "--out", outDir,
+		)
+		if code != exitOK {
+			t.Fatalf("compare-engines failed: code=%d stderr=%q stdout=%q", code, stderr, stdout)
+		}
+		raw, err := os.ReadFile(filepath.Join(outDir, "tuning-comparison.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		abba := doc["abba"].(map[string]any)
+		rate := abba["paired_sign_rate"].(float64)
+		if math.Abs(rate-1.0/3.0) > 1e-6 {
+			t.Fatalf("paired_sign_rate = %v, want 1/3", rate)
+		}
+		reasonsAny := doc["reasons"].([]any)
+		reasons := make([]string, len(reasonsAny))
+		for i, r := range reasonsAny {
+			reasons[i] = r.(string)
+		}
+		if doc["verdict"] != tuning.VerdictLeaning || !slices.Contains(reasons, "sign_near_half") {
+			t.Fatalf("verdict=%v reasons=%v, want leaning with sign_near_half", doc["verdict"], reasons)
+		}
+	})
 }

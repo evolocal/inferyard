@@ -9,12 +9,16 @@ func TestModelKVArchComplete(t *testing.T) {
 	if !(ModelKVArch{BlockCount: 32, KVHeadCount: 8, HeadDim: 128}).Complete() {
 		t.Fatal("expected all-positive arch to be complete")
 	}
+	if !(ModelKVArch{KVElementsPerToken: 6144}).Complete() {
+		t.Fatal("expected KVElementsPerToken-only arch to be complete")
+	}
 	for _, arch := range []ModelKVArch{
 		{},
 		{BlockCount: 0, KVHeadCount: 8, HeadDim: 128},
 		{BlockCount: 32, KVHeadCount: 0, HeadDim: 128},
 		{BlockCount: 32, KVHeadCount: 8, HeadDim: 0},
 		{BlockCount: -1, KVHeadCount: 8, HeadDim: 128},
+		{KVElementsPerToken: -1},
 	} {
 		if arch.Complete() {
 			t.Fatalf("expected incomplete arch for %+v", arch)
@@ -62,6 +66,18 @@ func TestEstimateModelWeightsAndKVGBWithArch(t *testing.T) {
 	// Non-positive modelGB returns (0, 0).
 	if zW, zKV := EstimateModelWeightsAndKVGBWithArch(0, 8192, 1.0, qwen32B); zW != 0 || zKV != 0 {
 		t.Fatalf("modelGB<=0 = (%.2f, %.2f), want (0, 0)", zW, zKV)
+	}
+
+	// Hybrid model (Qwen3.5-0.8B: 24 total layers, 6 full_attention layers * 2 KV heads * 2 * 256 = 6144 elems/tok).
+	// KVElementsPerToken takes precedence over BlockCount*KVHeadCount*HeadDim (which would overestimate 4x).
+	qwen35Hybrid := ModelKVArch{BlockCount: 24, KVHeadCount: 2, HeadDim: 256, KVElementsPerToken: 6144}
+	_, kv32k := EstimateModelWeightsAndKVGBWithArch(0.8, 32768, 1.0, qwen35Hybrid)
+	if kv32k != 0.38 {
+		t.Fatalf("Qwen3.5-0.8B 32K FP16 KV = %.2f, want 0.38 (roundMemoryGB(0.375))", kv32k)
+	}
+	_, kv64k := EstimateModelWeightsAndKVGBWithArch(0.8, 65536, 1.0, qwen35Hybrid)
+	if kv64k != 0.75 {
+		t.Fatalf("Qwen3.5-0.8B 64K FP16 KV = %.2f, want 0.75", kv64k)
 	}
 }
 

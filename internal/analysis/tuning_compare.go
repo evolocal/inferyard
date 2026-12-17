@@ -2,7 +2,6 @@ package analysis
 
 import (
 	"fmt"
-	"math"
 	"strings"
 
 	"inferyard/internal/config"
@@ -184,6 +183,9 @@ func AnalyzeTuningComparison(
 		}
 		extracted[i] = blk
 	}
+	if err := validateTuningBlockCaseSets(extracted); err != nil {
+		return nil, err
+	}
 
 	return evaluateExtractedTuningBlocks(frozen, extracted, opts), nil
 }
@@ -207,7 +209,7 @@ func evaluateExtractedTuningBlocks(
 
 	noiseAssess := aggregateBlockNoise(blocks)
 	startupSummary, candObsParams := aggregateBlockStartupParams(extracted)
-	base1, cand, base2, pairedDeltas := buildABBASeriesInputs(frozen.Schedule, blocks)
+	base1, cand, base2, pairedDeltas := buildABBASeriesInputs(frozen.Schedule, speedMetric, extracted, blocks)
 
 	abbaRes := tuning.EvaluateABBA(tuning.ABBASeries{
 		Base1:          base1,
@@ -272,46 +274,57 @@ func selectUnifiedSpeedMetric(blocks []*extractedTuningBlock) string {
 }
 
 func buildABBASeriesInputs(
-	schedule string,
+	schedule, speedMetric string,
+	extracted []*extractedTuningBlock,
 	blocks []TuningBlockSummary,
 ) (base1, cand, base2, pairedDeltas []float64) {
 	appendSpeed := func(dst []float64, v *float64) []float64 {
-		if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v > 0 {
+		if v != nil && isValidPositiveSpeed(*v) {
 			return append(dst, *v)
 		}
 		return dst
 	}
 	appendPairDelta := func(dst []float64, candV, baseV *float64) []float64 {
-		if candV == nil || baseV == nil || *baseV <= 0 {
-			return dst
-		}
-		if math.IsNaN(*candV) || math.IsInf(*candV, 0) || math.IsNaN(*baseV) || math.IsInf(*baseV, 0) {
+		if candV == nil || baseV == nil || !isValidPositiveSpeed(*candV) || !isValidPositiveSpeed(*baseV) {
 			return dst
 		}
 		return append(dst, (*candV-*baseV)/(*baseV))
 	}
 
+	var pairs [][2]int
 	switch schedule {
 	case config.TuningScheduleABAB:
-		if len(blocks) == 6 {
+		if len(blocks) == 6 && len(extracted) == 6 {
 			base1 = appendSpeed(base1, blocks[0].SpeedTPS)
 			base1 = appendSpeed(base1, blocks[2].SpeedTPS)
 			base2 = appendSpeed(base2, blocks[4].SpeedTPS)
 			cand = appendSpeed(cand, blocks[1].SpeedTPS)
 			cand = appendSpeed(cand, blocks[3].SpeedTPS)
 			cand = appendSpeed(cand, blocks[5].SpeedTPS)
-			pairedDeltas = appendPairDelta(pairedDeltas, blocks[1].SpeedTPS, blocks[0].SpeedTPS)
-			pairedDeltas = appendPairDelta(pairedDeltas, blocks[3].SpeedTPS, blocks[2].SpeedTPS)
-			pairedDeltas = appendPairDelta(pairedDeltas, blocks[5].SpeedTPS, blocks[4].SpeedTPS)
+			pairs = [][2]int{{0, 1}, {2, 3}, {4, 5}}
 		}
 	default:
-		if len(blocks) == 4 {
+		if len(blocks) == 4 && len(extracted) == 4 {
 			base1 = appendSpeed(base1, blocks[0].SpeedTPS)
 			cand = appendSpeed(cand, blocks[1].SpeedTPS)
 			cand = appendSpeed(cand, blocks[2].SpeedTPS)
 			base2 = appendSpeed(base2, blocks[3].SpeedTPS)
-			pairedDeltas = appendPairDelta(pairedDeltas, blocks[1].SpeedTPS, blocks[0].SpeedTPS)
-			pairedDeltas = appendPairDelta(pairedDeltas, blocks[2].SpeedTPS, blocks[3].SpeedTPS)
+			pairs = [][2]int{{0, 1}, {3, 2}}
+		}
+	}
+
+	anyPerCase := false
+	for _, pair := range pairs {
+		baseMap := blockCaseSpeeds(extracted[pair[0]], speedMetric)
+		candMap := blockCaseSpeeds(extracted[pair[1]], speedMetric)
+		if len(baseMap) > 0 || len(candMap) > 0 {
+			anyPerCase = true
+		}
+		pairedDeltas = appendPerCasePairDeltas(pairedDeltas, baseMap, candMap)
+	}
+	if !anyPerCase {
+		for _, pair := range pairs {
+			pairedDeltas = appendPairDelta(pairedDeltas, blocks[pair[1]].SpeedTPS, blocks[pair[0]].SpeedTPS)
 		}
 	}
 	return base1, cand, base2, pairedDeltas

@@ -44,7 +44,7 @@ func appendScannedRegistryModels(scanned *inferyard.AssetScan, models map[string
 			path: path, rawPath: model.Path, source: source,
 			model: ModelAsset{
 				Name: filepath.Base(path), Format: model.Format, SizeBytes: model.SizeBytes, FileType: model.FileType, QuantFormat: model.QuantFormat,
-				BlockCount: model.BlockCount, HeadCountKV: model.HeadCountKV, HeadDim: model.HeadDim,
+				BlockCount: model.BlockCount, HeadCountKV: model.HeadCountKV, HeadDim: model.HeadDim, KVElementsPerToken: model.KVElementsPerToken,
 				Architecture: str(model.Architecture), ContextLength: model.ContextLength, Available: model.Available, Reason: str(model.Reason),
 			},
 		})
@@ -69,6 +69,7 @@ func appendDeviceSnapshotModels(raw []byte, models map[string]int, data *registr
 			BlockCount            *int64 `json:"block_count"`
 			HeadCountKV           *int64 `json:"head_count_kv"`
 			HeadDim               *int64 `json:"head_dim"`
+			KVElementsPerToken    *int64 `json:"kv_elements_per_token"`
 			Status, Reason        string
 			ChatTemplateAvailable *bool `json:"chat_template_available"`
 		}
@@ -94,6 +95,7 @@ func appendDeviceSnapshotModels(raw []byte, models map[string]int, data *registr
 			model: ModelAsset{
 				Name: filepath.Base(path), Format: "gguf", SizeBytes: model.SizeBytes,
 				BlockCount: positiveInt64Ptr(model.BlockCount), HeadCountKV: positiveInt64Ptr(model.HeadCountKV), HeadDim: positiveInt64Ptr(model.HeadDim),
+				KVElementsPerToken: positiveInt64Ptr(model.KVElementsPerToken),
 				Architecture: model.Architecture, ContextLength: model.ContextLength, Available: available, Reason: reason,
 			},
 		})

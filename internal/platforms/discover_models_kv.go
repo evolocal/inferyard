@@ -1,11 +1,15 @@
 package platforms
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 type ggufKVArch struct {
-	blockCount  any
-	headCountKV any
-	headDim     any
+	blockCount         any
+	headCountKV        any
+	headDim            any
+	kvElementsPerToken any
 }
 
 func positiveStrictInt(v any) (int64, bool) {
@@ -61,36 +65,142 @@ func sliceInt64Values(v any) ([]int64, bool) {
 	}
 }
 
-// extractPositiveIntOrMean accepts either a positive integer scalar or a non-negative
-// integer slice (e.g. per-layer head_count_kv arrays on hybrid/heterogeneous GGUF models).
-// When skipZeros is false, zero entries participate in the mean (appropriate for KV head
-// counts so block_count * mean == total KV heads across layers); when skipZeros is true,
-// zero entries are excluded (appropriate for per-layer key/value head dims).
-func extractPositiveIntOrMean(v any, skipZeros bool) (int64, bool) {
+type kvIntField struct {
+	scalar   int64
+	isScalar bool
+	slice    []int64
+	isSlice  bool
+}
+
+func parseKVIntField(v any) kvIntField {
 	if n, ok := positiveStrictInt(v); ok {
-		return n, true
+		return kvIntField{scalar: n, isScalar: true}
 	}
-	vals, ok := sliceInt64Values(v)
-	if !ok || len(vals) == 0 {
+	if vals, ok := sliceInt64Values(v); ok && len(vals) > 0 {
+		for _, n := range vals {
+			if n > 0 {
+				return kvIntField{slice: vals, isSlice: true}
+			}
+		}
+	}
+	return kvIntField{}
+}
+
+func (f kvIntField) present() bool { return f.isScalar || f.isSlice }
+
+func (f kvIntField) at(i int) (int64, bool) {
+	if f.isScalar {
+		return f.scalar, true
+	}
+	if f.isSlice && i >= 0 && i < len(f.slice) {
+		return f.slice[i], true
+	}
+	return 0, false
+}
+
+// positiveMean averages strictly positive entries (active attention layers).
+func (f kvIntField) positiveMean() (int64, bool) {
+	if f.isScalar {
+		return f.scalar, true
+	}
+	if !f.isSlice {
 		return 0, false
 	}
-	var sum int64
-	var denom int64
-	for _, n := range vals {
-		if skipZeros && n == 0 {
-			continue
+	var sum, denom int64
+	for _, n := range f.slice {
+		if n > 0 {
+			sum += n
+			denom++
 		}
-		sum += n
-		denom++
 	}
 	if sum <= 0 || denom <= 0 {
 		return 0, false
 	}
-	mean := int64(math.Round(float64(sum) / float64(denom)))
-	if mean < 1 {
-		mean = 1
+	return max(int64(1), int64(math.Round(float64(sum)/float64(denom)))), true
+}
+
+func ggufLayerKVDimSum(i int, keyField, valField, attnField kvIntField, embLen int64, hasEmb bool, fallbackDim int64) int64 {
+	hasKey, hasVal := keyField.present(), valField.present()
+	switch {
+	case hasKey && hasVal:
+		k, okK := keyField.at(i)
+		v, okV := valField.at(i)
+		if !okK || !okV || (k <= 0 && v <= 0) {
+			return 0
+		}
+		return k + v
+	case hasKey:
+		if k, ok := keyField.at(i); ok && k > 0 {
+			return 2 * k
+		}
+		return 0
+	case hasVal:
+		if v, ok := valField.at(i); ok && v > 0 {
+			return 2 * v
+		}
+		return 0
+	default:
+		if hasEmb {
+			if h, ok := attnField.at(i); ok && h > 0 {
+				if dim := embLen / h; dim > 0 {
+					return 2 * dim
+				}
+			}
+		}
+		if fallbackDim > 0 {
+			return 2 * fallbackDim
+		}
+		return 0
 	}
-	return mean, true
+}
+
+func computeGGUFKVElementsPerToken(
+	bc int64, hasBC bool,
+	kvField, keyField, valField, attnField kvIntField,
+	embLen int64, hasEmb bool, fallbackDim int64,
+) int64 {
+	if !kvField.present() {
+		return 0
+	}
+	if kvField.isScalar && !keyField.isSlice && !valField.isSlice && (keyField.present() || valField.present() || !attnField.isSlice) {
+		if !hasBC {
+			return 0
+		}
+		dimSum := ggufLayerKVDimSum(0, keyField, valField, attnField, embLen, hasEmb, fallbackDim)
+		if dimSum <= 0 {
+			return 0
+		}
+		return bc * kvField.scalar * dimSum
+	}
+	numLayers := 0
+	switch {
+	case kvField.isSlice:
+		numLayers = len(kvField.slice)
+	case keyField.isSlice:
+		numLayers = len(keyField.slice)
+	case valField.isSlice:
+		numLayers = len(valField.slice)
+	case attnField.isSlice:
+		numLayers = len(attnField.slice)
+	case hasBC:
+		numLayers = int(bc)
+	}
+	if numLayers <= 0 {
+		return 0
+	}
+	var total int64
+	for i := 0; i < numLayers; i++ {
+		heads, ok := kvField.at(i)
+		if !ok || heads <= 0 {
+			continue
+		}
+		dimSum := ggufLayerKVDimSum(i, keyField, valField, attnField, embLen, hasEmb, fallbackDim)
+		if dimSum <= 0 {
+			continue
+		}
+		total += heads * dimSum
+	}
+	return total
 }
 
 func parseGGUFKVArch(meta map[string]any, archStr string) ggufKVArch {
@@ -98,33 +208,44 @@ func parseGGUFKVArch(meta map[string]any, archStr string) ggufKVArch {
 		return ggufKVArch{}
 	}
 	var out ggufKVArch
-	if bc, ok := positiveStrictInt(meta[archStr+".block_count"]); ok {
+	bc, hasBC := positiveStrictInt(meta[archStr+".block_count"])
+	if hasBC {
 		out.blockCount = bc
 	}
-	kvHeads, hasKV := extractPositiveIntOrMean(meta[archStr+".attention.head_count_kv"], false)
-	attnHeads, hasAttn := extractPositiveIntOrMean(meta[archStr+".attention.head_count"], false)
-	if hasKV {
-		out.headCountKV = kvHeads
-	} else if hasAttn {
-		out.headCountKV = attnHeads
+	kvField := parseKVIntField(meta[archStr+".attention.head_count_kv"])
+	attnField := parseKVIntField(meta[archStr+".attention.head_count"])
+	if !kvField.present() {
+		kvField = attnField
+	}
+	if kvMean, ok := kvField.positiveMean(); ok {
+		out.headCountKV = kvMean
 	}
 
-	keyLen, hasKey := extractPositiveIntOrMean(meta[archStr+".attention.key_length"], true)
-	valLen, hasVal := extractPositiveIntOrMean(meta[archStr+".attention.value_length"], true)
+	keyField := parseKVIntField(meta[archStr+".attention.key_length"])
+	valField := parseKVIntField(meta[archStr+".attention.value_length"])
+	embLen, hasEmb := positiveStrictInt(meta[archStr+".embedding_length"])
+
+	keyMean, hasKey := keyField.positiveMean()
+	valMean, hasVal := valField.positiveMean()
+	var fallbackDim int64
 	switch {
 	case hasKey && hasVal:
-		out.headDim = (keyLen + valLen) / 2
+		out.headDim = (keyMean + valMean) / 2
 	case hasKey:
-		out.headDim = keyLen
+		out.headDim = keyMean
 	case hasVal:
-		out.headDim = valLen
+		out.headDim = valMean
 	default:
-		attnHeadsPos, hasAttnPos := extractPositiveIntOrMean(meta[archStr+".attention.head_count"], true)
-		if embLen, hasEmb := positiveStrictInt(meta[archStr+".embedding_length"]); hasEmb && hasAttnPos {
-			if dim := embLen / attnHeadsPos; dim > 0 {
+		if attnMean, hasAttn := attnField.positiveMean(); hasEmb && hasAttn {
+			if dim := embLen / attnMean; dim > 0 {
+				fallbackDim = dim
 				out.headDim = dim
 			}
 		}
+	}
+
+	if totalElems := computeGGUFKVElementsPerToken(bc, hasBC, kvField, keyField, valField, attnField, embLen, hasEmb, fallbackDim); totalElems > 0 {
+		out.kvElementsPerToken = totalElems
 	}
 	return out
 }
@@ -143,6 +264,49 @@ func firstConfigKVField(m, textCfg map[string]any, key string) any {
 	return nil
 }
 
+func extractStringSlice(v any) ([]string, bool) {
+	switch xs := v.(type) {
+	case []string:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		for _, s := range xs {
+			if strings.TrimSpace(s) == "" {
+				return nil, false
+			}
+		}
+		return xs, true
+	case []any:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]string, 0, len(xs))
+		for _, item := range xs {
+			s, ok := item.(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func isKVAttentionLayerType(layerType string) bool {
+	lt := strings.ToLower(strings.TrimSpace(layerType))
+	if lt == "" {
+		return false
+	}
+	for _, nonKV := range []string{"linear", "mamba", "deltanet", "delta_net", "ssm", "conv", "rwkv", "recurrent"} {
+		if strings.Contains(lt, nonKV) {
+			return false
+		}
+	}
+	return strings.Contains(lt, "attention")
+}
+
 func extractConfigKVArch(data any) ggufKVArch {
 	m := asMap(data)
 	if m == nil {
@@ -150,23 +314,81 @@ func extractConfigKVArch(data any) ggufKVArch {
 	}
 	textCfg := asMap(m["text_config"])
 	var out ggufKVArch
-	if bc, ok := positiveStrictInt(firstConfigKVField(m, textCfg, "num_hidden_layers")); ok {
+	bc, hasBC := positiveStrictInt(firstConfigKVField(m, textCfg, "num_hidden_layers"))
+	if hasBC {
 		out.blockCount = bc
 	}
-	kvHeads, hasKV := extractPositiveIntOrMean(firstConfigKVField(m, textCfg, "num_key_value_heads"), false)
-	attnHeads, hasAttn := extractPositiveIntOrMean(firstConfigKVField(m, textCfg, "num_attention_heads"), false)
-	if hasKV {
-		out.headCountKV = kvHeads
-	} else if hasAttn {
-		out.headCountKV = attnHeads
+	kvField := parseKVIntField(firstConfigKVField(m, textCfg, "num_key_value_heads"))
+	attnField := parseKVIntField(firstConfigKVField(m, textCfg, "num_attention_heads"))
+	if !kvField.present() {
+		kvField = attnField
 	}
-	if hd, ok := extractPositiveIntOrMean(firstConfigKVField(m, textCfg, "head_dim"), true); ok {
+	kvMean, hasKV := kvField.positiveMean()
+	if hasKV {
+		out.headCountKV = kvMean
+	}
+	var headDim int64
+	var hasHD bool
+	hdField := parseKVIntField(firstConfigKVField(m, textCfg, "head_dim"))
+	if hd, ok := hdField.positiveMean(); ok {
+		headDim, hasHD = hd, true
 		out.headDim = hd
 	} else if hs, hasHS := positiveStrictInt(firstConfigKVField(m, textCfg, "hidden_size")); hasHS {
-		if attnPos, hasAttnPos := extractPositiveIntOrMean(firstConfigKVField(m, textCfg, "num_attention_heads"), true); hasAttnPos {
+		if attnPos, hasAttnPos := attnField.positiveMean(); hasAttnPos {
 			if dim := hs / attnPos; dim > 0 {
+				headDim, hasHD = dim, true
 				out.headDim = dim
 			}
+		}
+	}
+
+	layerTypes, hasLayerTypes := extractStringSlice(firstConfigKVField(m, textCfg, "layer_types"))
+	if hasLayerTypes && hasBC && int64(len(layerTypes)) != bc {
+		hasLayerTypes = false
+	}
+
+	if hasKV && hasHD {
+		switch {
+		case hasLayerTypes:
+			var total int64
+			for i, lt := range layerTypes {
+				if !isKVAttentionLayerType(lt) {
+					continue
+				}
+				heads, ok := kvField.at(i)
+				if !ok || heads <= 0 {
+					continue
+				}
+				dim := headDim
+				if hdField.isSlice {
+					if d, ok := hdField.at(i); ok && d > 0 {
+						dim = d
+					}
+				}
+				total += heads * 2 * dim
+			}
+			if total > 0 {
+				out.kvElementsPerToken = total
+			}
+		case kvField.isSlice:
+			var total int64
+			for i, heads := range kvField.slice {
+				if heads <= 0 {
+					continue
+				}
+				dim := headDim
+				if hdField.isSlice {
+					if d, ok := hdField.at(i); ok && d > 0 {
+						dim = d
+					}
+				}
+				total += heads * 2 * dim
+			}
+			if total > 0 {
+				out.kvElementsPerToken = total
+			}
+		case hasBC:
+			out.kvElementsPerToken = bc * kvMean * 2 * headDim
 		}
 	}
 	return out
@@ -185,6 +407,9 @@ func applyKVArchFields(dst map[string]any, kv ggufKVArch) {
 	if hd, ok := positiveStrictInt(kv.headDim); ok {
 		dst["head_dim"] = hd
 	}
+	if ke, ok := positiveStrictInt(kv.kvElementsPerToken); ok {
+		dst["kv_elements_per_token"] = ke
+	}
 }
 
 func copyKVArchFields(dst, src map[string]any) {
@@ -192,8 +417,9 @@ func copyKVArchFields(dst, src map[string]any) {
 		return
 	}
 	applyKVArchFields(dst, ggufKVArch{
-		blockCount:  src["block_count"],
-		headCountKV: src["head_count_kv"],
-		headDim:     src["head_dim"],
+		blockCount:         src["block_count"],
+		headCountKV:        src["head_count_kv"],
+		headDim:            src["head_dim"],
+		kvElementsPerToken: src["kv_elements_per_token"],
 	})
 }

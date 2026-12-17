@@ -179,6 +179,25 @@ func TestVerifyStartupParametersOMLXLogHTTPAndUnverifiedBoundaries(t *testing.T)
 	if e, _ := asMap(cfParams["no_cache"]); e["status"] != "verified" || e["observed"] != "on" {
 		t.Fatalf("cache-init-failed fallback no_cache = %#v, want verified on", e)
 	}
+
+	// 5. Single-line CLI banner "Memory guard: on (tier: balanced)" and "Memory guard: off" without server/HTTP lines.
+	balancedOnlyCfg := map[string]any{
+		"engine": map[string]any{
+			"family":       "omlx",
+			"startup_args": []any{"serve", "--model-dir", "/models/qwen4-mlx", "--memory-guard", "balanced"},
+		},
+	}
+	balRes := VerifyStartupParameters(balancedOnlyCfg, nil, "Memory guard: on (tier: balanced)\n")
+	balParams, _ := asMap(balRes["parameters"])
+	if e, _ := asMap(balParams["memory_guard"]); e["status"] != "verified" || e["observed"] != "balanced" || e["source"] != "startup_log" {
+		t.Fatalf("single-line balanced memory_guard = %#v, want verified balanced from startup_log", e)
+	}
+
+	offOnlyRes := VerifyStartupParameters(offCfg, nil, "Memory guard: off\n")
+	offOnlyParams, _ := asMap(offOnlyRes["parameters"])
+	if e, _ := asMap(offOnlyParams["memory_guard"]); e["status"] != "verified" || e["observed"] != "off" || e["source"] != "startup_log" {
+		t.Fatalf("single-line off memory_guard = %#v, want verified off from startup_log", e)
+	}
 }
 
 func TestVerifyStartupParametersPolystrataConfigReadOnlyAndFallback(t *testing.T) {

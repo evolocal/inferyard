@@ -53,6 +53,7 @@ func appendMatrixTuningLedger(
 	pending := make([]tuning.LedgerEntry, 0, len(trials))
 	pendingTrialIDs := make([]string, 0, len(trials))
 	matchedTrialIDs := make([]string, 0, len(trials))
+	awaitingBaseline := groupsAwaitingExplicitBaseline(records)
 
 	limit := min(len(trials), len(records))
 	for i := 0; i < limit; i++ {
@@ -61,6 +62,11 @@ func appendMatrixTuningLedger(
 		status := asString(rec["status"])
 		if status != "done" && status != "failed" {
 			continue
+		}
+		if asString(rec["variant"]) != "baseline" {
+			if anchorKey, ok := recordAnchorKey(rec); ok && awaitingBaseline[anchorKey] {
+				continue
+			}
 		}
 		entry := buildMatrixLedgerEntry(runID, recordedAt, trial, rec)
 		key := ledgerDedupKey(entry)

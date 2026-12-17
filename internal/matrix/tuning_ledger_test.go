@@ -3,8 +3,11 @@ package matrix
 import (
 	"bytes"
 	"context"
+	"errors"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,5 +192,174 @@ func TestMatrixTuningLedgerWriteFailureLogsWithoutBlockingSummary(t *testing.T) 
 	}
 	if !strings.Contains(stderr.String(), "tuning ledger") {
 		t.Fatalf("expected warning logged to stderr when ledger path is a directory, got %q", stderr.String())
+	}
+}
+
+func explicitBaselinePlan(runID string, preflight map[string]any) map[string]any {
+	p := map[string]any{
+		"schema_version": 3, "run_id": runID, "node": "test-node",
+		"suite": "zh-core", "reasoning_mode": "off",
+		"groups": []any{map[string]any{
+			"id":            "g1",
+			"engines":       []any{map[string]any{"name": "Llama", "path": "/e/llama-server", "family": "llama-cpp"}},
+			"models":        []any{map[string]any{"name": "M", "path": "/m/m.gguf"}},
+			"context_sizes": []any{4096},
+			"variants": []any{
+				map[string]any{"label": "default", "args": []any{}},
+				map[string]any{"label": "fast", "args": []any{"--x"}},
+				map[string]any{"label": "baseline", "args": []any{}},
+			},
+		}},
+	}
+	if preflight != nil {
+		p["preflight"] = preflight
+	}
+	return p
+}
+
+func TestMatrixResumeDefersVerdictAndLedgerUntilExplicitBaseline(t *testing.T) {
+	tmp := t.TempDir()
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), explicitBaselinePlan("mx-probe-resume", map[string]any{"min_available_ram_gib": 4}))
+	outDir := filepath.Join(tmp, "out")
+
+	ramGiB := 16.0
+	probes := okProbes(16)
+	probes.AvailableRAM = func(context.Context) int64 { return int64(ramGiB * float64(GiB)) }
+
+	clean := tuning.NoiseClean
+	execCalls := map[string]int{}
+	exec := TrialFunc(func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+		tid := filepath.Base(filepath.Dir(jobDir))
+		execCalls[tid]++
+		runDir := filepath.Join(jobDir, "run")
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return TrialOutcome{}, err
+		}
+		speed := 60.0
+		switch {
+		case strings.HasSuffix(tid, "--default"):
+			speed = 40.0
+		case strings.HasSuffix(tid, "--fast"):
+			ramGiB, speed = 1.0, 48.0 // trigger preflight block before baseline on pass 1
+		}
+		return TrialOutcome{
+			State: "done", RunPath: runDir,
+			Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": speed},
+			Tuning:  &TrialTuningEvidence{NoiseStatus: &clean},
+		}, nil
+	})
+	deps := MatrixDeps{
+		Executor: exec, ExportReport: fakeExporter(t), Probes: probes,
+		SettleDuration: zeroDurationPtr(),
+		Now:            func() time.Time { return time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC) },
+	}
+
+	// Pass 1: blocked before explicit baseline -> defer verdicts and ledger rows.
+	code1, sum1, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code1 != ExitBlocked || sum1["status"] != "blocked" {
+		t.Fatalf("pass 1: code=%d err=%v sum=%v", code1, err, sum1)
+	}
+	rows1 := sum1["trials"].([]map[string]any)
+	for _, idx := range []int{0, 1} {
+		for _, f := range []string{"verdict", "verdict_reasons", "speed_delta_pct"} {
+			if _, ok := rows1[idx][f]; ok {
+				t.Fatalf("pass 1 trial[%d] must defer %s while baseline pending, got %+v", idx, f, rows1[idx])
+			}
+		}
+	}
+	if rows1[2]["status"] != "pending" {
+		t.Fatalf("expected baseline pending after pass 1, got %+v", rows1[2])
+	}
+	ledgerPath := filepath.Join(outDir, "tuning-ledger.jsonl")
+	if _, statErr := os.Stat(ledgerPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("pass 1 must not write premature ledger file, statErr=%v", statErr)
+	}
+
+	// Pass 2: restore RAM and resume -> baseline completes; fast is failed (-20%) in summary & ledger.
+	ramGiB = 16.0
+	code2, sum2, err := RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code2 != ExitComplete || sum2["status"] != "complete" {
+		t.Fatalf("pass 2: code=%d err=%v sum=%v", code2, err, sum2)
+	}
+	byVar := map[string]map[string]any{}
+	for _, row := range sum2["trials"].([]map[string]any) {
+		byVar[asString(row["variant"])] = row
+	}
+	fastSum := byVar["fast"]
+	delta, ok := asFloat64(fastSum["speed_delta_pct"])
+	reasons, _ := asStringSlice(fastSum["verdict_reasons"])
+	if fastSum["verdict"] != tuning.VerdictFailed || !ok || math.Abs(delta+20.0) > 1e-6 || !slices.Contains(reasons, "speed_regression") {
+		t.Fatalf("pass 2 summary fast = %+v, want failed -20%% speed_regression", fastSum)
+	}
+	if _, ok := byVar["baseline"]["verdict"]; ok {
+		t.Fatalf("pass 2 baseline must omit verdict, got %+v", byVar["baseline"])
+	}
+
+	entries, err := tuning.ReadLedger(ledgerPath)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("pass 2 ledger: len=%d err=%v entries=%+v", len(entries), err, entries)
+	}
+	ledgerByVar := map[string]tuning.LedgerEntry{}
+	for _, e := range entries {
+		if _, dup := ledgerByVar[e.Variant]; dup {
+			t.Fatalf("duplicate ledger row for %q: %+v", e.Variant, entries)
+		}
+		ledgerByVar[e.Variant] = e
+	}
+	fl := ledgerByVar["fast"]
+	if fl.Verdict != tuning.VerdictFailed || fl.SpeedDeltaPct == nil || math.Abs(*fl.SpeedDeltaPct+20.0) > 1e-6 || !slices.Contains(fl.VerdictReasons, "speed_regression") {
+		t.Fatalf("ledger fast = %+v, want failed -20%% speed_regression", fl)
+	}
+	if dl := ledgerByVar["default"]; dl.Verdict != tuning.VerdictFailed || dl.SpeedDeltaPct == nil || math.Abs(*dl.SpeedDeltaPct+100.0/3.0) > 1e-6 {
+		t.Fatalf("ledger default = %+v, want failed -33.33%%", dl)
+	}
+	if bl := ledgerByVar["baseline"]; bl.Verdict != "" || bl.SpeedDeltaPct != nil || bl.SpeedTPS == nil || *bl.SpeedTPS != 60.0 {
+		t.Fatalf("ledger baseline = %+v", bl)
+	}
+
+	// Pass 3: idempotent re-run adds 0 rows and re-executes 0 trials.
+	if code3, _, err := RunMatrix(context.Background(), planPath, outDir, deps); err != nil || code3 != ExitComplete {
+		t.Fatalf("pass 3: code=%d err=%v", code3, err)
+	}
+	if entries3, err := tuning.ReadLedger(ledgerPath); err != nil || len(entries3) != 3 {
+		t.Fatalf("pass 3 ledger: len=%d err=%v", len(entries3), err)
+	}
+	for tid, n := range execCalls {
+		if n != 1 {
+			t.Fatalf("trial %s ran %d times, want 1", tid, n)
+		}
+	}
+}
+
+func TestMatrixLedgerFlushesCandidatesWhenExplicitBaselineFails(t *testing.T) {
+	tmp := t.TempDir()
+	planPath := writeJSONTestFile(t, filepath.Join(tmp, "plan.json"), explicitBaselinePlan("mx-failed-base", nil))
+	outDir := filepath.Join(tmp, "out")
+
+	exec := TrialFunc(func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+		tid := filepath.Base(filepath.Dir(jobDir))
+		if strings.HasSuffix(tid, "--baseline") {
+			return TrialOutcome{State: "failed", Reason: "engine_crash"}, nil
+		}
+		runDir := filepath.Join(jobDir, "run")
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return TrialOutcome{}, err
+		}
+		speed := 40.0
+		if strings.HasSuffix(tid, "--fast") {
+			speed = 48.0
+		}
+		return TrialOutcome{State: "done", RunPath: runDir, Metrics: map[string]any{"passed": 10, "total": 10, "decode_tokens_per_second": speed}}, nil
+	})
+
+	code, sum, err := RunMatrix(context.Background(), planPath, outDir, MatrixDeps{
+		Executor: exec, ExportReport: fakeExporter(t), Probes: okProbes(16), SettleDuration: zeroDurationPtr(),
+	})
+	if err != nil || code != ExitPartial || sum["status"] != "partial" {
+		t.Fatalf("unexpected result: code=%d err=%v sum=%v", code, err, sum)
+	}
+	entries, err := tuning.ReadLedger(filepath.Join(outDir, "tuning-ledger.jsonl"))
+	if err != nil || len(entries) != 3 || entries[0].Verdict != "" || entries[1].Verdict != "" || entries[2].Verdict != tuning.VerdictFailed {
+		t.Fatalf("unexpected ledger after terminal failed baseline: err=%v entries=%+v", err, entries)
 	}
 }

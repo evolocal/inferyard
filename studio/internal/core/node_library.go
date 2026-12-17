@@ -84,7 +84,7 @@ func projectScannedModels(scanned *inferyard.AssetScan, primaryRoot string, reg 
 		}
 		reg.Models = append(reg.Models, ModelAsset{
 			Name: name, Format: m.Format, SizeBytes: m.SizeBytes, FileType: m.FileType, QuantFormat: m.QuantFormat,
-			BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim,
+			BlockCount: m.BlockCount, HeadCountKV: m.HeadCountKV, HeadDim: m.HeadDim, KVElementsPerToken: m.KVElementsPerToken,
 			Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
 			Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: remoteModelDeletable(m, primaryRoot),
 		})

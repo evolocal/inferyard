@@ -3,7 +3,6 @@ package preparation
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -342,11 +341,7 @@ func bindFormatListenerIdentity(family, address string, port, ownerPID int, rawL
 }
 
 func bindFormatListenerIdentityForOS(goos, family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	useDarwin := goos == "darwin" || (!bindIsStrataFamily(family) && family != "llama-cpp" && family != "vllm")
-	if useDarwin {
-		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
-	}
-	return "psutil:TCP:LISTEN:pid", rawListenerID
+	return evidence.FormatLocalListenerIdentity(goos, family, address, port, ownerPID, rawListenerID)
 }
 
 func bindBuildModelBinding(family, rawModelPath string) (map[string]any, error) {

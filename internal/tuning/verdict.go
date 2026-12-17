@@ -137,6 +137,30 @@ type NoiseAssessment struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+// CombineNoiseStatus returns the most severe recognized noise status among
+// statuses (paused > noisy > clean), or "" when none is set.
+func CombineNoiseStatus(statuses ...string) string {
+	best := ""
+	bestRank := 0
+	for _, raw := range statuses {
+		s := strings.TrimSpace(raw)
+		rank := 0
+		switch s {
+		case NoisePaused:
+			return NoisePaused
+		case NoiseNoisy:
+			rank = 2
+		case NoiseClean:
+			rank = 1
+		}
+		if rank > bestRank {
+			bestRank = rank
+			best = s
+		}
+	}
+	return best
+}
+
 // AssessNoise classifies interference signals into clean, noisy, or paused.
 func AssessNoise(s NoiseSignals) NoiseAssessment {
 	unstableEnv := s.StableEnvironment != nil && !*s.StableEnvironment

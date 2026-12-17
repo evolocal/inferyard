@@ -208,6 +208,9 @@ func (m ModelAsset) KVArch() catalog.ModelKVArch {
 	if m.HeadDim != nil && *m.HeadDim > 0 {
 		arch.HeadDim = *m.HeadDim
 	}
+	if m.KVElementsPerToken != nil && *m.KVElementsPerToken > 0 {
+		arch.KVElementsPerToken = *m.KVElementsPerToken
+	}
 	return arch
 }
 

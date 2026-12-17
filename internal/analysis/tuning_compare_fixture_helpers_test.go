@@ -25,10 +25,10 @@ func tuningEnvSnapshot(swapIn int64, governor string) map[string]any {
 			"source": "linux.sysfs.cpufreq.policy.v1", "online_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
 			"policies": []any{map[string]any{
 				"policy_id": "policy0", "affected_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
-				"related_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
+				"related_cpus":   []any{int64(0), int64(1), int64(2), int64(3)},
 				"scaling_driver": "acpi-cpufreq", "scaling_governor": governor,
 				"energy_performance_preference": "balance_performance",
-				"scaling_min_freq": int64(2000000), "scaling_max_freq": int64(4000000),
+				"scaling_min_freq":              int64(2000000), "scaling_max_freq": int64(4000000),
 			}},
 		},
 	}
@@ -87,8 +87,14 @@ func appendTuningTrialCaseRecord(
 	}}))
 	mustOK("usage", j.AppendEvent(map[string]any{"event_type": "usage", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 200_000, "data": map[string]any{"completion_tokens": compToks, "prompt_tokens": int64(30), "source": "endpoint.usage", "scope": "completion_tokens"}}))
 	mustOK("finish", j.AppendEvent(map[string]any{"event_type": "finish", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 150_000, "data": map[string]any{"raw_finish_reason": "stop"}}))
-	if spec.decodeTPS > 0 {
-		predMS := float64(compToks-1) * 1000.0 / spec.decodeTPS
+	decodeTPS := spec.decodeTPS
+	if spec.caseDecodeTPS != nil {
+		if v, ok := spec.caseDecodeTPS[cid]; ok {
+			decodeTPS = v
+		}
+	}
+	if decodeTPS > 0 {
+		predMS := float64(compToks-1) * 1000.0 / decodeTPS
 		timings := timing.CaptureTimings(map[string]any{"cache_n": int64(0), "prompt_n": int64(30), "predicted_n": compToks, "prompt_ms": 15.0, "predicted_ms": predMS}, true, timing.ServerDefinition)
 		mustOK("engine_timings", j.AppendEvent(map[string]any{"event_type": "engine_timings", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 100_000, "data": timings}))
 	}

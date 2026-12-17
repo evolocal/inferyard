@@ -23,13 +23,14 @@ func roundMemoryGB(v float64) float64 {
 }
 
 type ModelKVArch struct {
-	BlockCount  int64
-	KVHeadCount int64
-	HeadDim     int64
+	BlockCount         int64
+	KVHeadCount        int64
+	HeadDim            int64
+	KVElementsPerToken int64
 }
 
 func (a ModelKVArch) Complete() bool {
-	return a.BlockCount > 0 && a.KVHeadCount > 0 && a.HeadDim > 0
+	return a.KVElementsPerToken > 0 || (a.BlockCount > 0 && a.KVHeadCount > 0 && a.HeadDim > 0)
 }
 
 func EstimateModelWeightsAndKVGBWithArch(modelGB float64, contextSize int64, kvFactor float64, arch ModelKVArch) (weightsGB, kvGB float64) {
@@ -41,8 +42,15 @@ func EstimateModelWeightsAndKVGBWithArch(modelGB float64, contextSize int64, kvF
 	}
 	weights := roundMemoryGB(modelGB * 1.15)
 	if arch.Complete() && contextSize > 0 {
-		// 2 = K and V tensors, 2.0 = FP16/BF16 baseline bytes per element.
-		kvBytes := 2.0 * float64(arch.BlockCount) * float64(arch.KVHeadCount) * float64(arch.HeadDim) * float64(contextSize) * 2.0 * kvFactor
+		var kvElems float64
+		if arch.KVElementsPerToken > 0 {
+			kvElems = float64(arch.KVElementsPerToken)
+		} else {
+			// 2 = K and V tensors.
+			kvElems = 2.0 * float64(arch.BlockCount) * float64(arch.KVHeadCount) * float64(arch.HeadDim)
+		}
+		// 2.0 = FP16/BF16 baseline bytes per element.
+		kvBytes := kvElems * float64(contextSize) * 2.0 * kvFactor
 		return weights, roundMemoryGB(kvBytes / float64(GiB))
 	}
 	if contextSize <= 0 {

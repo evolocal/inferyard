@@ -11,7 +11,7 @@
 ### 1.1 防热漂移与会话内交错（ABBA）
 
 - **跨引擎家族对比**（如 `llama-cpp` vs `mlx-lm` / `oMLX`）：直接使用 InferYard 6-block 交错方案（`inferyard compare-plan` + `inferyard compare-engines`，协议 `engine-comparison.v1`），在相邻时间块内配对消去温升与系统漂移。
-- **同引擎参数变体对比**：`engine-comparison` 仅支持跨引擎家族（同家族会以 `engine_family_did_not_change` 拦截），因此必须在**同一次 `matrix` 会话**内置 `label: "baseline"`（`args: []`）锚点；在热降频敏感硬件（轻薄本 Mac、高功耗独显）或收益接近噪声带时，执行 **ABBA 交错顺序**（先 `A→B`，再 `B→A`，或把 `baseline` 放在会话首尾复测），抵消单调温升漂移。
+- **同引擎参数变体对比**：快筛阶段在**同一次 `matrix` 会话**内保留 `label: "baseline"`（`args: []`）锚点；严格防漂移复核（热降频敏感硬件如轻薄本 Mac、高功耗独显，或收益接近噪声带时）直接走 `inferyard compare-plan --mode tuning --schedule abba|abab`（冻结 4-block ABBA 或 6-block ABABAB `tuning-comparison-plan.v1`）+ `inferyard compare-engines --plan <plan_dir> --batch <batch_dir> --out <out_dir> [--ledger <tuning-ledger.jsonl>]`（输出 `tuning-comparison.v1` 与 `report.md`，可选追加 `tuning-ledger.v1`），在相邻时间块内交错配对消去单调温升漂移（默认 `engine-comparison.v1` 仍仅支持跨引擎家族）。
 - **严禁跨天 / 跨温态单跑直减**：前一天冷机跑的 `A` 与次日热机跑的 `B` 之间差值混入了环境温度、后台索引与电源策略漂移，不得直接做差裁决。
 
 ### 1.2 冷启剔除、分位统计与稳健胜判定

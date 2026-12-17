@@ -64,7 +64,7 @@ func enrichSummaryTuningVerdicts(
 		baseSpeed, candSpeed := matchedSpeedValues(baseRec, rec)
 		basePassed := optionalInt64Ptr(baseRec["passed"])
 		candPassed := optionalInt64Ptr(rec["passed"])
-		noiseStatus := worstNoiseStatus(asString(baseRec["noise_status"]), asString(rec["noise_status"]))
+		noiseStatus := tuning.CombineNoiseStatus(asString(baseRec["noise_status"]), asString(rec["noise_status"]))
 		mismatchCount := maxInt64(
 			optionalInt64Val(baseRec["startup_params_mismatch_count"]),
 			optionalInt64Val(rec["startup_params_mismatch_count"]),
@@ -98,20 +98,26 @@ func enrichSummaryTuningVerdicts(
 }
 
 func selectTuningAnchors(records []map[string]any) map[tuningAnchorKey]int {
+	hasExplicitBaseline := make(map[tuningAnchorKey]bool)
 	baselineAnchors := make(map[tuningAnchorKey]int)
 	emptyArgsAnchors := make(map[tuningAnchorKey]int)
 	for i, rec := range records {
-		if asString(rec["status"]) != "done" {
-			continue
-		}
 		key, ok := recordAnchorKey(rec)
 		if !ok {
 			continue
 		}
-		if asString(rec["variant"]) == "baseline" {
+		isBaseline := asString(rec["variant"]) == "baseline"
+		if isBaseline {
+			hasExplicitBaseline[key] = true
+		}
+		if asString(rec["status"]) != "done" {
+			continue
+		}
+		if isBaseline {
 			if _, exists := baselineAnchors[key]; !exists {
 				baselineAnchors[key] = i
 			}
+			continue
 		}
 		if extra, okArgs := asStringSlice(rec["extra_args"]); okArgs && len(extra) == 0 {
 			if _, exists := emptyArgsAnchors[key]; !exists {
@@ -121,12 +127,30 @@ func selectTuningAnchors(records []map[string]any) map[tuningAnchorKey]int {
 	}
 	anchors := make(map[tuningAnchorKey]int, len(baselineAnchors)+len(emptyArgsAnchors))
 	for k, idx := range emptyArgsAnchors {
-		anchors[k] = idx
+		if !hasExplicitBaseline[k] {
+			anchors[k] = idx
+		}
 	}
 	for k, idx := range baselineAnchors {
 		anchors[k] = idx
 	}
 	return anchors
+}
+
+func groupsAwaitingExplicitBaseline(records []map[string]any) map[tuningAnchorKey]bool {
+	awaiting := make(map[tuningAnchorKey]bool)
+	for _, rec := range records {
+		if asString(rec["variant"]) != "baseline" {
+			continue
+		}
+		if terminalStatuses[asString(rec["status"])] {
+			continue
+		}
+		if key, ok := recordAnchorKey(rec); ok {
+			awaiting[key] = true
+		}
+	}
+	return awaiting
 }
 
 func mergeCaseQualitiesFromReport(
@@ -205,25 +229,6 @@ func matchedSpeedValues(baseRec, candRec map[string]any) (*float64, *float64) {
 		return nil, nil
 	}
 	return &bv, &cv
-}
-
-func worstNoiseStatus(a, b string) string {
-	rank := func(s string) int {
-		switch s {
-		case tuning.NoisePaused:
-			return 3
-		case tuning.NoiseNoisy:
-			return 2
-		case tuning.NoiseClean:
-			return 1
-		default:
-			return 0
-		}
-	}
-	if rank(b) > rank(a) {
-		return b
-	}
-	return a
 }
 
 func pairedFlipsToMap(pf *tuning.PairedFlips) map[string]any {

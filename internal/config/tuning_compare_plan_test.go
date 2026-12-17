@@ -52,12 +52,73 @@ func TestValidateTuningConfigPair(t *testing.T) {
 		}
 	})
 
-	t.Run("valid same repo and changed context_size", func(t *testing.T) {
-		cand := deepCopyMap(base)
-		cand["model"].(map[string]any)["local_path"] = "/other/qwen.gguf"
+	t.Run("valid same repo without local_path and changed context_size", func(t *testing.T) {
+		noPathBase := deepCopyMap(base)
+		noPathBase["model"].(map[string]any)["local_path"] = ""
+		noPathBase["model"].(map[string]any)["revision"] = "rev-1"
+		noPathBase["model"].(map[string]any)["packing"] = "Q4_K_M"
+		cand := deepCopyMap(noPathBase)
 		cand["conditions"].(map[string]any)["context_size"] = int64(65536)
-		if got := ValidateTuningConfigPair(base, cand); len(got) != 0 {
-			t.Fatalf("expected no blockers when repo matches and context_size changes, got %v", got)
+		if got := ValidateTuningConfigPair(noPathBase, cand); len(got) != 0 {
+			t.Fatalf("expected no blockers when repo/revision/packing match without local_path and context_size changes, got %v", got)
+		}
+	})
+
+	t.Run("valid symlink to same local model file", func(t *testing.T) {
+		dir := t.TempDir()
+		realPath := filepath.Join(dir, "qwen-Q4_K_M.gguf")
+		linkPath := filepath.Join(dir, "alias.gguf")
+		if err := os.WriteFile(realPath, []byte("gguf"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realPath, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		left := makeUnitLocalTuningConfig("llama-cpp", realPath, "local", "off", 32768, []string{"-m", realPath, "--port", "8080"})
+		right := makeUnitLocalTuningConfig("llama-cpp", linkPath, "local", "off", 32768, []string{"-m", linkPath, "--port", "8081", "-fa", "on"})
+		if got := ValidateTuningConfigPair(left, right); len(got) != 0 {
+			t.Fatalf("expected symlink to same model file to pass, got %v", got)
+		}
+	})
+
+	t.Run("rejects local placeholder repo with different local_path", func(t *testing.T) {
+		left := makeUnitLocalTuningConfig("llama-cpp", "/models/a.gguf", "local", "off", 32768, []string{"-m", "/models/a.gguf"})
+		right := makeUnitLocalTuningConfig("llama-cpp", "/models/b.gguf", "local", "off", 32768, []string{"-m", "/models/b.gguf", "-fa", "on"})
+		got := ValidateTuningConfigPair(left, right)
+		if !slices.Contains(got, "tuning_mode_requires_same_model") {
+			t.Fatalf("blockers = %v, want tuning_mode_requires_same_model", got)
+		}
+	})
+
+	t.Run("rejects same HF repo with different local quantization files", func(t *testing.T) {
+		left := makeUnitLocalTuningConfig("llama-cpp", "/models/qwen-Q4_K_M.gguf", "Qwen/Qwen4-35B", "off", 32768, []string{"-m", "/models/qwen-Q4_K_M.gguf"})
+		right := makeUnitLocalTuningConfig("llama-cpp", "/models/qwen-Q8_0.gguf", "Qwen/Qwen4-35B", "off", 32768, []string{"-m", "/models/qwen-Q8_0.gguf", "-fa", "on"})
+		got := ValidateTuningConfigPair(left, right)
+		if !slices.Contains(got, "tuning_mode_requires_same_model") {
+			t.Fatalf("blockers = %v, want tuning_mode_requires_same_model", got)
+		}
+	})
+
+	t.Run("rejects local_path present on only one side or placeholder repo without local_path", func(t *testing.T) {
+		oneMissing := deepCopyMap(base)
+		oneMissing["model"].(map[string]any)["local_path"] = ""
+		oneMissing["engine"].(map[string]any)["startup_args"] = stringSliceToAny([]string{"-fa", "on"})
+		if got := ValidateTuningConfigPair(base, oneMissing); !slices.Contains(got, "tuning_mode_requires_same_model") {
+			t.Fatalf("one-sided local_path blockers = %v, want tuning_mode_requires_same_model", got)
+		}
+
+		leftPlaceholder := makeUnitLocalTuningConfig("llama-cpp", "", "local", "off", 32768, nil)
+		rightPlaceholder := makeUnitLocalTuningConfig("llama-cpp", "", "local", "off", 32768, []string{"-fa", "on"})
+		if got := ValidateTuningConfigPair(leftPlaceholder, rightPlaceholder); !slices.Contains(got, "tuning_mode_requires_same_model") {
+			t.Fatalf("placeholder repo blockers = %v, want tuning_mode_requires_same_model", got)
+		}
+
+		leftPack := makeUnitLocalTuningConfig("llama-cpp", "", "Qwen/Qwen4-35B", "off", 32768, nil)
+		rightPack := makeUnitLocalTuningConfig("llama-cpp", "", "Qwen/Qwen4-35B", "off", 32768, []string{"-fa", "on"})
+		leftPack["model"].(map[string]any)["packing"] = "Q4_K_M"
+		rightPack["model"].(map[string]any)["packing"] = "Q8_0"
+		if got := ValidateTuningConfigPair(leftPack, rightPack); !slices.Contains(got, "tuning_mode_requires_same_model") {
+			t.Fatalf("different packing blockers = %v, want tuning_mode_requires_same_model", got)
 		}
 	})
 
@@ -115,6 +176,20 @@ func TestValidateTuningConfigPair(t *testing.T) {
 		cand := deepCopyMap(base)
 		cand["engine"].(map[string]any)["startup_args"] = stringSliceToAny([]string{"--port", "9090"})
 		got := ValidateTuningConfigPair(base, cand)
+		if !slices.Equal(got, []string{"tuning_did_not_change"}) {
+			t.Fatalf("blockers = %v, want [tuning_did_not_change]", got)
+		}
+	})
+
+	t.Run("rejects unchanged tuning when only model path or endpoint flags differ", func(t *testing.T) {
+		left := makeUnitLocalTuningConfig("llama-cpp", "/models/qwen.gguf", "local", "off", 32768, []string{
+			"-m", "/models/qwen.gguf", "--host", "127.0.0.1", "-p", "8080", "--served-model-name", "qwen-a", "-fa", "on",
+		})
+		right := makeUnitLocalTuningConfig("llama-cpp", "/models/./qwen.gguf", "local", "off", 32768, []string{
+			"--model=./qwen.gguf", "-H=127.0.0.1", "--port=9090", "--model-dir", "/models", "--model-path=/models/qwen.gguf",
+			"--hf-repo=org/qwen", "--served-model-name=qwen-b", "-fa", "on",
+		})
+		got := ValidateTuningConfigPair(left, right)
 		if !slices.Equal(got, []string{"tuning_did_not_change"}) {
 			t.Fatalf("blockers = %v, want [tuning_did_not_change]", got)
 		}
