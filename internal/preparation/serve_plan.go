@@ -360,7 +360,11 @@ func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string
 	if err := validateServePlanSchema(plan); err != nil {
 		return nil, err
 	}
-	planPath, err := writeAtomicJSON(ctx, outDir, "serve-plan.json", plan)
+	planFile := "serve-plan.json"
+	if opts.Formal {
+		planFile = "serve-plan-formal.json"
+	}
+	planPath, err := writeAtomicJSON(ctx, outDir, planFile, plan)
 	if err != nil {
 		return nil, err
 	}

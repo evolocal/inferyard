@@ -1,13 +1,16 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -184,13 +187,20 @@ func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core
 	if rec.NodeID != "" && rec.NodeID != s.activeNodeID() {
 		s.selectViewNode(rec.NodeID)
 	}
+	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family), s.serviceParamsEngineFamily(it.Request.Engine))
+	formal := it.Request.Formal && family == "mlx-lm"
+	extraArgs := append([]string(nil), it.Request.ExtraArgs...)
+	if formal {
+		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
+	}
 	preset := core.ServicePreset{
 		Model:       it.Request.Model,
 		Engine:      it.Request.Engine,
 		ContextSize: it.Request.ContextSize,
 		GPULayers:   cloneIntPtrUI(it.Request.GPULayers),
 		Threads:     cloneIntPtrUI(it.Request.Threads),
-		ExtraArgs:   append([]string(nil), it.Request.ExtraArgs...),
+		ExtraArgs:   extraArgs,
+		Formal:      formal,
 	}
 	if preset.ContextSize <= 0 {
 		preset.ContextSize = 8192

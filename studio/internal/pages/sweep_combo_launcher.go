@@ -181,6 +181,9 @@ func (s *viewState) sweepComboBlockReason() string {
 	if _, ok := parseSweepSpeedFloor(l.speedFloor); !ok {
 		return l10n.TR("sweep.block.speed_floor")
 	}
+	if _, _, ok := s.sweepSmokeStartConfig(); !ok {
+		return l10n.TR("sweep.block.smoke_min_pass_rate")
+	}
 	return ""
 }
 
@@ -320,6 +323,8 @@ func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
 			})
 		})
 		cardDivider()
+		s.renderSweepSmokeSettings()
+		cardDivider()
 		s.sweepReasoningModeView()
 	})
 	return previewCache
@@ -414,8 +419,13 @@ func (s *viewState) sweepComboPreview(cache *sweepComboPreviewCache, hasPicks bo
 func (s *viewState) startSweepCombo(floor float64, confirmed []string, stopRunning bool) {
 	req, _, _, reason := s.sweepComboRequest()
 	cl := &s.sweepState().combo
-	if reason != "" || cl.plan == nil || cl.planErr != nil {
+	smokeEnabled, smokeMin, smokeOK := s.sweepSmokeStartConfig()
+	if reason != "" || cl.plan == nil || cl.planErr != nil || !smokeOK {
 		return
 	}
-	s.submitSweep(core.SweepStartRequest{Combo: &req, ReasoningMode: s.effectiveReasoningMode(), SpeedFloorTPS: floor, StopRunningServices: stopRunning, ConfirmedStopServices: confirmed})
+	s.submitSweep(core.SweepStartRequest{
+		Combo: &req, ReasoningMode: s.effectiveReasoningMode(), SpeedFloorTPS: floor,
+		SmokeEnabled: smokeEnabled, SmokeMinPassRate: smokeMin,
+		StopRunningServices: stopRunning, ConfirmedStopServices: confirmed,
+	})
 }

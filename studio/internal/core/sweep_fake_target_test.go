@@ -14,12 +14,19 @@ type fakeSweepTarget struct {
 	readyErr          map[int64]*ApiError
 	runFail           map[int64]bool
 	runErr            map[int64]*ApiError
+	smokeStartErr     map[int64]*ApiError
+	smokeRunFail      map[int64]bool
+	smokeRunErr       map[int64]*ApiError
+	smokeReportErr    map[int64]*ApiError
+	smokeBlock        bool
 	stopErr           map[int64]*ApiError
 	completeErr       *ApiError
 	block             bool
 	active, maxActive int
 	started, stopped  []string
 	fresh             []string
+	smokeRuns         []string
+	fullRuns          []string
 	tasks             map[string]*RunTask
 	runStarted        chan string
 	complete          map[string]bool
@@ -31,6 +38,7 @@ type fakeSweepTarget struct {
 	reportEntered     chan struct{}
 	keyFor            func(StandaloneStartRequest) int64
 	metrics           map[int64]ReportCompareMetrics
+	smokeMetrics      map[int64]ReportCompareMetrics
 	offline           bool
 }
 
@@ -42,8 +50,14 @@ func (f *fakeSweepTarget) key(req StandaloneStartRequest) int64 {
 }
 
 func newFakeSweepTarget() *fakeSweepTarget {
-	return &fakeSweepTarget{startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{}, runFail: map[int64]bool{}, runErr: map[int64]*ApiError{},
-		stopErr: map[int64]*ApiError{}, tasks: map[string]*RunTask{}, runStarted: make(chan string, 16), complete: map[string]bool{}, logLine: "oom"}
+	return &fakeSweepTarget{
+		startErr: map[int64]*ApiError{}, readyErr: map[int64]*ApiError{},
+		runFail: map[int64]bool{}, runErr: map[int64]*ApiError{},
+		smokeStartErr: map[int64]*ApiError{}, smokeRunFail: map[int64]bool{},
+		smokeRunErr: map[int64]*ApiError{}, smokeReportErr: map[int64]*ApiError{},
+		stopErr: map[int64]*ApiError{}, tasks: map[string]*RunTask{},
+		runStarted: make(chan string, 32), complete: map[string]bool{}, logLine: "oom",
+	}
 }
 
 func fakeServiceID(ctx int64) string { return fmt.Sprintf("svc-%d", ctx) }
@@ -85,30 +99,55 @@ func (f *fakeSweepTarget) WaitReady(_ context.Context, serviceID string) (Engine
 
 func (f *fakeSweepTarget) LogTail(string) []string { return []string{f.logLine} }
 
-func (f *fakeSweepTarget) newTask(svc EngineState) string {
+func (f *fakeSweepTarget) newTask(svc EngineState, bundle string) string {
 	ctx := fakeContext(svc.ServiceID)
-	id := "task-" + svc.ServiceID
-	task := &RunTask{TaskId: id, State: "done", RunPath: ptr("/runs/" + svc.ServiceID), RunId: ptr("run-" + svc.ServiceID),
+	isSmoke := bundle == SweepSmokeBundle
+	prefix := ""
+	if isSmoke {
+		prefix = "smoke-"
+	}
+	id := prefix + "task-" + svc.ServiceID
+	task := &RunTask{TaskId: id, State: "done", RunPath: ptr("/runs/" + prefix + svc.ServiceID), RunId: ptr(prefix + "run-" + svc.ServiceID),
 		Exit: &RunExit{ExitCode: 0, Completeness: ptr("complete")}, Exclusivity: "exclusive"}
-	if f.block {
+	if (isSmoke && f.smokeBlock) || (!isSmoke && f.block) {
 		task.State = "running"
 	}
-	if f.runFail[ctx] {
-		task.State, task.Error = "failed", Err("cli_error")
-	}
-	if e := f.runErr[ctx]; e != nil {
-		task.State, task.Error = "failed", e
+	if isSmoke {
+		if f.smokeRunFail[ctx] {
+			task.State, task.Error = "failed", Err("cli_error")
+		}
+		if e := f.smokeRunErr[ctx]; e != nil {
+			task.State, task.Error = "failed", e
+		}
+	} else {
+		if f.runFail[ctx] {
+			task.State, task.Error = "failed", Err("cli_error")
+		}
+		if e := f.runErr[ctx]; e != nil {
+			task.State, task.Error = "failed", e
+		}
 	}
 	f.tasks[id] = task
 	f.runStarted <- id
 	return id
 }
 
-func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, svc EngineState, _ StandaloneStartRequest, _ string) (string, *ApiError) {
+func (f *fakeSweepTarget) StartRun(_ context.Context, _ string, svc EngineState, _ StandaloneStartRequest, bundle, _ string) (string, *ApiError) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.fresh = append(f.fresh, svc.ServiceID)
-	return f.newTask(svc), nil
+	if bundle == "" {
+		bundle = SweepBundle
+	}
+	if bundle == SweepSmokeBundle {
+		if err := f.smokeStartErr[fakeContext(svc.ServiceID)]; err != nil {
+			return "", err
+		}
+		f.smokeRuns = append(f.smokeRuns, svc.ServiceID)
+	} else {
+		f.fullRuns = append(f.fullRuns, svc.ServiceID)
+		f.fresh = append(f.fresh, svc.ServiceID)
+	}
+	return f.newTask(svc, bundle), nil
 }
 
 func (f *fakeSweepTarget) RunTask(id string) (RunTask, bool) {
@@ -149,12 +188,33 @@ func (f *fakeSweepTarget) Report(ctx context.Context, runPath string) (sweepRepo
 	}
 	f.mu.Lock()
 	f.reports = append(f.reports, runPath)
-	metrics, ok := f.metrics[fakeContext(strings.TrimPrefix(runPath, "/runs/"))]
-	f.mu.Unlock()
-	if !ok {
-		metrics = ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0), OutputTokensPerSecond: ptr(40.0), PeakMemoryBytes: ptr(float64(1 << 30))}
+	isSmoke := strings.HasPrefix(runPath, "/runs/smoke-")
+	var metrics ReportCompareMetrics
+	var ok bool
+	var repErr *ApiError
+	if isSmoke {
+		ctxKey := fakeContext(strings.TrimPrefix(runPath, "/runs/smoke-"))
+		repErr = f.smokeReportErr[ctxKey]
+		metrics, ok = f.smokeMetrics[ctxKey]
+	} else {
+		metrics, ok = f.metrics[fakeContext(strings.TrimPrefix(runPath, "/runs/"))]
 	}
-	return sweepReport{ReportPath: "/reports" + runPath, RunID: "report-run", Exclusivity: "exclusive", Metrics: metrics}, nil
+	f.mu.Unlock()
+	if repErr != nil {
+		return sweepReport{ReportPath: "/reports" + runPath, RunID: "smoke-report-run", Exclusivity: "exclusive"}, repErr
+	}
+	if !ok {
+		if isSmoke {
+			metrics = ReportCompareMetrics{Passed: ptr(int64(20)), Valid: ptr(int64(24)), QualityComplete: ptr(true), DecodeTokensPerSecond: ptr(40.0), OutputTokensPerSecond: ptr(40.0), PeakMemoryBytes: ptr(float64(1 << 30))}
+		} else {
+			metrics = ReportCompareMetrics{Passed: ptr(int64(97)), DecodeTokensPerSecond: ptr(40.0), OutputTokensPerSecond: ptr(40.0), PeakMemoryBytes: ptr(float64(1 << 30))}
+		}
+	}
+	runID := "report-run"
+	if isSmoke {
+		runID = "smoke-report-run"
+	}
+	return sweepReport{ReportPath: "/reports" + runPath, RunID: runID, Exclusivity: "exclusive", Metrics: metrics}, nil
 }
 
 func (f *fakeSweepTarget) StopService(_ context.Context, _, serviceID string) *ApiError {

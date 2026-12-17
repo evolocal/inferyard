@@ -49,6 +49,8 @@ type ServePrepareOptions struct {
 	InstallationPath   string
 	EnginePath         string
 	RuntimeReceiptPath string
+	Formal             bool
+	ExtraArgs          []string
 
 	// Optional environment/test overrides (zero values use live host probes).
 	System        string
@@ -113,6 +115,7 @@ type PolystrataResolvedModel struct {
 // ServiceApplyParams configures runtime parameter overrides for ApplyServiceParams.
 type ServiceApplyParams struct {
 	Family    string
+	Formal    bool
 	LANAccess bool
 	GPULayers *int
 	Threads   *int

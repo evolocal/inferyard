@@ -164,6 +164,9 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 	if len(cleanedArgs) > 0 {
 		params["extra_args"] = cleanedArgs
 	}
+	if req.Formal {
+		params["formal"] = true
+	}
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodServiceStart, params, &raw); err != nil {
 		return EngineState{}, err
@@ -187,7 +190,7 @@ func (s *Service) startRemoteService(ctx context.Context, nodeID string, req Sta
 		_ = s.SaveNodeServicePreset(nodeID, ServicePreset{
 			PresetName: service.PresetName, Model: modelName, Engine: engineName, Port: req.Port, LANAccess: req.LANAccess,
 			ContextSize: req.ContextSize, GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads),
-			ExtraArgs: cleanedArgs, LastStartedAt: now(),
+			ExtraArgs: cleanedArgs, Formal: req.Formal && strings.TrimSpace(cmp.Or(family, service.Family, "mlx-lm")) == "mlx-lm", LastStartedAt: now(),
 		})
 	}
 	return service, nil

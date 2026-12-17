@@ -37,7 +37,7 @@ func sweepItemStateKind(status string) stateKind {
 		return stateSuccess
 	case core.SweepItemFailed:
 		return stateDanger
-	case core.SweepItemExcluded, core.SweepItemSkipped:
+	case core.SweepItemExcluded, core.SweepItemSkipped, core.SweepItemSmokeBlocked:
 		return stateWarning
 	default:
 		return stateNeutral
@@ -49,6 +49,9 @@ func sweepStateLabelFor(state string) string {
 }
 
 func sweepItemStatusLabelFor(status string) string {
+	if status == core.SweepItemSmokeBlocked {
+		return l10n.T(contextLocale(), "sweep.item.status.smoke_blocked")
+	}
 	return l10n.T(contextLocale(), "sweep.item.status."+status)
 }
 
@@ -276,11 +279,18 @@ func (s *viewState) sweepResultView() {
 
 func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
 	t, loc := tokens(), contextLocale()
-	done, failed, excluded, skipped, active := sweepProgressCounts(rec)
-	total, finished := len(rec.Items), done+failed+excluded+skipped
-	breakdown := trf("sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
-	if skipped > 0 {
+	done, failed, blocked, excluded, skipped, active := sweepDetailedCounts(rec)
+	total, finished := len(rec.Items), done+failed+blocked+excluded+skipped
+	var breakdown string
+	switch {
+	case blocked > 0 && skipped > 0:
+		breakdown = trf("sweep.kpi.breakdown_blocked_skipped", "failed", failed, "blocked", blocked, "excluded", excluded, "skipped", skipped)
+	case blocked > 0:
+		breakdown = trf("sweep.kpi.breakdown_blocked", "failed", failed, "blocked", blocked, "excluded", excluded)
+	case skipped > 0:
 		breakdown = trf("sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
+	default:
+		breakdown = trf("sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
 	}
 	machineHW := sweepMachineHardwareSummaryForRecord(loc, rec)
 	fullHW := sweepHardwareSummaryFor(loc, rec.Hardware)
@@ -298,6 +308,9 @@ func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
 				}
 				if strings.TrimSpace(rec.Bundle) != "" {
 					smBadge(trf("sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOutline)
+				}
+				if rec.SmokeEnabled {
+					smBadge(trf("sweep.smoke.summary_badge", "threshold", formatSweepSmokeThresholdPct(rec)), stateInfo, badgeOutline)
 				}
 				if rec.ReasoningMode != "" {
 					thinkKind := pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, stateInfo, stateNeutral)

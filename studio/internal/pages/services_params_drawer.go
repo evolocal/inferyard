@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"errors"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -47,6 +48,7 @@ type serviceParamsDrawerState struct {
 	omlxHotCache      string
 	omlxSSDCache      string
 	omlxNoCache       bool
+	formal            bool
 	extraArgsText     string
 	saveError         string
 }
@@ -101,11 +103,12 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 			}
 		}
 	}
+	formal := strings.TrimSpace(st.Family) == "mlx-lm" && preparation.IsFormalMLXArgv(st.Command)
 	preset := core.ServicePreset{
 		PresetName: presetName, Model: modelName, Engine: engineName, Port: requestedPort,
 		LANAccess: st.LANAccess, ContextSize: defaultServiceContextSize(st.ContextSize),
 		GPULayers: cloneIntPtrUI(st.GPULayers), Threads: cloneIntPtrUI(st.Threads),
-		ExtraArgs: append([]string(nil), st.ExtraArgs...),
+		ExtraArgs: append([]string(nil), st.ExtraArgs...), Formal: formal,
 	}
 	s.serviceParams = serviceParamsDrawerState{
 		open: true, mode: serviceParamsModeRunning, serviceID: st.ServiceID,
@@ -116,11 +119,21 @@ func (s *viewState) openServiceParamsDrawerForService(st core.EngineState) {
 }
 
 func (s *viewState) openServiceParamsDrawerFromExitNotice(notice core.ServiceExitNotice) {
+	presetName := s.resolveExitNoticePresetName(notice)
+	formal := false
+	if s.serviceParamsEngineFamily(notice.Engine) == "mlx-lm" {
+		for _, p := range s.lookupServicePresets(notice.Model, notice.Engine) {
+			if strings.TrimSpace(p.PresetName) == presetName {
+				formal = p.Formal
+				break
+			}
+		}
+	}
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{
-		PresetName: s.resolveExitNoticePresetName(notice), Model: notice.Model, Engine: notice.Engine,
+		PresetName: presetName, Model: notice.Model, Engine: notice.Engine,
 		Port: notice.RequestedPort, LANAccess: notice.LANAccess, ContextSize: notice.ContextSize,
 		GPULayers: cloneIntPtrUI(notice.GPULayers), Threads: cloneIntPtrUI(notice.Threads),
-		ExtraArgs: append([]string(nil), notice.ExtraArgs...),
+		ExtraArgs: append([]string(nil), notice.ExtraArgs...), Formal: formal,
 	})
 }
 
@@ -206,7 +219,12 @@ func (s *viewState) populateServiceParamsFromPreset(preset core.ServicePreset) {
 	st.gpuOffloadMode = gpuOffloadPresetFromText(st.gpuLayersText)
 	st.threadsText = formatOptInt(preset.Threads)
 	family := s.serviceParamsEngineFamily(preset.Engine)
-	st.extraArgsText = extractStructuredTuningFromExtraArgs(st, family, preset.ExtraArgs)
+	st.formal = preset.Formal && family == "mlx-lm"
+	extraArgs := preset.ExtraArgs
+	if st.formal {
+		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
+	}
+	st.extraArgsText = extractStructuredTuningFromExtraArgs(st, family, extraArgs)
 	st.tier = inferServiceParamsTier(st, family)
 }
 
@@ -282,19 +300,29 @@ func (s *viewState) parseServiceParamsRequest(model core.ModelAsset, hasModel bo
 		return core.StandaloneStartRequest{}, l10n.TR("services.params.err.extra_network_flags")
 	}
 	family := s.serviceParamsEngineFamily(st.engine)
+	formal := st.formal && family == "mlx-lm"
+	extraArgs := composeStructuredExtraArgs(st, family, userExtraArgs)
+	if formal {
+		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
+	}
 	return core.StandaloneStartRequest{
 		PresetName: strings.TrimSpace(st.presetChoice), Model: st.model, Engine: st.engine,
 		ContextSize: ctxVal, Port: port, LANAccess: st.lanAccess,
-		GPULayers: gpuLayers, Threads: threads, ExtraArgs: composeStructuredExtraArgs(st, family, userExtraArgs),
+		GPULayers: gpuLayers, Threads: threads, ExtraArgs: extraArgs, Formal: formal,
 	}, ""
 }
 
 func (s *viewState) saveServicePresetWithName(req core.StandaloneStartRequest, presetName string) bool {
+	formal := req.Formal && s.serviceParamsEngineFamily(req.Engine) == "mlx-lm"
+	extraArgs := append([]string(nil), req.ExtraArgs...)
+	if formal {
+		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
+	}
 	preset := core.ServicePreset{
 		PresetName: strings.TrimSpace(presetName), Model: req.Model, Engine: req.Engine,
 		Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
 		GPULayers: cloneIntPtrUI(req.GPULayers), Threads: cloneIntPtrUI(req.Threads),
-		ExtraArgs: append([]string(nil), req.ExtraArgs...),
+		ExtraArgs: extraArgs, Formal: formal,
 	}
 	finish := func() bool {
 		s.serviceParams.saveError, s.serviceParams.presetChoice = "", preset.PresetName

@@ -28,7 +28,7 @@ type sweepTarget interface {
 	StartService(ctx context.Context, sweepID string, req StandaloneStartRequest) (EngineState, []string, *ApiError)
 	WaitReady(ctx context.Context, serviceID string) (EngineState, *ApiError)
 	LogTail(serviceID string) []string
-	StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, reasoning string) (string, *ApiError)
+	StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError)
 	RunTask(taskID string) (RunTask, bool)
 	CancelRun(taskID string)
 	RunComplete(runPath string) (bool, *ApiError)
@@ -141,9 +141,10 @@ func (t localSweepTarget) LogTail(serviceID string) []string {
 	return tail
 }
 
-func (t localSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, reasoning string) (string, *ApiError) {
+func (t localSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
+	bundle = cmp.Or(strings.TrimSpace(bundle), SweepBundle)
 	candidates, apiErr := t.s.PrepareLocalCandidates(ctx, LocalCandidateRequest{
-		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{SweepBundle},
+		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{bundle},
 		ServicePID: svc.Pid, Endpoint: svc.Endpoint, ReasoningMode: reasoning,
 	})
 	if apiErr != nil {
@@ -289,9 +290,10 @@ func (t remoteSweepTarget) LogTail(serviceID string) []string {
 	return strings.Split(strings.TrimRight(text, "\n"), "\n")
 }
 
-func (t remoteSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, reasoning string) (string, *ApiError) {
+func (t remoteSweepTarget) StartRun(ctx context.Context, sweepID string, svc EngineState, req StandaloneStartRequest, bundle, reasoning string) (string, *ApiError) {
+	bundle = cmp.Or(strings.TrimSpace(bundle), SweepBundle)
 	task, apiErr := t.s.StartNodeCandidateBenchmark(withSweepCaller(ctx, sweepID), t.nodeID, RemoteCandidateBenchmarkRequest{
-		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{SweepBundle}, ContextSize: req.ContextSize,
+		ModelName: req.Model, EngineName: req.Engine, Bundles: []string{bundle}, ContextSize: req.ContextSize,
 		ReasoningMode: reasoning, ReuseServiceID: svc.ServiceID,
 	})
 	return task.TaskId, apiErr
@@ -457,7 +459,7 @@ func (s *Service) cancelOwnLeftoverRuns(t sweepTarget, rec SweepRecord) {
 		return
 	}
 	for _, it := range rec.Items {
-		for _, id := range append([]string{it.TaskID}, it.PriorTaskIDs...) {
+		for _, id := range append([]string{it.TaskID, it.SmokeTaskID}, it.PriorTaskIDs...) {
 			if task, ok := t.RunTask(id); id != "" && ok && !terminal(task.State) {
 				t.CancelRun(id)
 				s.awaitSweepRunTerminal(t, id)

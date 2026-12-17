@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/preparation"
+	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -78,5 +82,91 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	}
 	if lanBytes, _ := os.ReadFile(lanCfgPath); !strings.Contains(string(lanBytes), `"0.0.0.0"`) {
 		t.Fatalf("expected copied polystrata config host 0.0.0.0, got %s", string(lanBytes))
+	}
+}
+
+func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
+	var calls atomic.Int32
+	s, ws, model, engine := setupStandaloneTestService(t, true, &calls, nil)
+
+	// 1. Formal=true preset persists cleanly, survives strict reload, and strips --max-tokens.
+	must(t, s.SaveServicePreset(ServicePreset{
+		PresetName: "best-mlx", Model: model, Engine: engine, ContextSize: 8192,
+		ExtraArgs: []string{"--max-tokens", "4096", "--kv-bits", "8"}, Formal: true,
+	}))
+	rawBytes, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
+	must(t, err)
+	if !strings.Contains(string(rawBytes), `"formal": true`) {
+		t.Fatalf("expected formal: true in persisted JSON, got %s", string(rawBytes))
+	}
+	reloaded := s.NodeServicePresetsFor(LocalNodeID, model, engine)
+	if len(reloaded) != 1 || !reloaded[0].Formal || !slices.Equal(reloaded[0].ExtraArgs, []string{"--kv-bits", "8"}) {
+		t.Fatalf("unexpected reloaded formal preset: %+v", reloaded)
+	}
+
+	// 2. Non-formal preset omits "formal" in JSON via omitempty.
+	must(t, s.SaveServicePreset(ServicePreset{
+		PresetName: "std-mlx", Model: model, Engine: engine, ContextSize: 8192,
+		ExtraArgs: []string{"--max-tokens", "4096"}, Formal: false,
+	}))
+	rawBytes2, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
+	must(t, err)
+	if strings.Contains(string(rawBytes2), `"formal": false`) {
+		t.Fatalf("expected formal=false omitted via omitempty, got %s", string(rawBytes2))
+	}
+
+	// 3. StartStandalone write-back preserves Formal=true for mlx-lm instead of overwriting it to false.
+	reg := s.Registry()
+	engBin := reg.Engines[0].Path
+	formalScript := filepath.Join(t.TempDir(), "mlx_server.py")
+	mustWriteFile(t, formalScript, []byte("# formal mlx\n"), 0o600)
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+		port := preparation.DefaultServePort
+		if opts.Port != nil {
+			port = *opts.Port
+		}
+		portArg := strconv.Itoa(port)
+		plan := inferyard.ServePlan{
+			SchemaVersion: 3, Argv: []string{engBin, "--host", "127.0.0.1", "--port", portArg},
+			Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engBin),
+			Endpoint: "http://127.0.0.1:" + portArg, ModelPath: opts.ModelPath, ModelKind: "directory",
+			ContextSize: int64(opts.ContextSize), Family: "mlx-lm", Adapter: "local_openai_v1", Local: true,
+		}
+		if opts.Formal {
+			plan.Argv = []string{engBin, formalScript, "--max-model-len", strconv.Itoa(opts.ContextSize), "--host", "127.0.0.1", "--port", portArg}
+		}
+		rawPlan, _ := json.Marshal(plan)
+		planPath := filepath.Join(opts.OutDir, standalonePlanFilename(opts.Formal))
+		mustWriteFile(t, planPath, rawPlan, 0o600)
+		return map[string]any{"plan_path": planPath}, nil
+	}))
+
+	st, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{
+		PresetName: "best-mlx", Model: model, Engine: engine, ContextSize: 8192,
+		ExtraArgs: []string{"--kv-bits", "8"}, Formal: true,
+	})
+	mustAPI(t, apiErr)
+	waitManagedServiceState(t, s, st.ServiceID, "running")
+	liveRT, _, rtErr := s.ReadNodeRuntime(LocalNodeID)
+	must(t, rtErr)
+	var liveSvc *EngineState
+	for i := range liveRT.Services {
+		if liveRT.Services[i].ServiceID == st.ServiceID {
+			liveSvc = &liveRT.Services[i]
+			break
+		}
+	}
+	if liveSvc == nil || !preparation.IsFormalMLXArgv(liveSvc.Command) {
+		t.Fatalf("expected ReadNodeRuntime local service Command to preserve formal mlx_server.py argv, got %+v", liveSvc)
+	}
+	var afterBest *ServicePreset
+	for _, p := range s.NodeServicePresetsFor(LocalNodeID, model, engine) {
+		if p.PresetName == "best-mlx" {
+			cp := p
+			afterBest = &cp
+		}
+	}
+	if afterBest == nil || !afterBest.Formal || !slices.Equal(afterBest.ExtraArgs, []string{"--kv-bits", "8"}) {
+		t.Fatalf("expected StartStandalone write-back to keep Formal=true and --kv-bits 8, got %+v", afterBest)
 	}
 }

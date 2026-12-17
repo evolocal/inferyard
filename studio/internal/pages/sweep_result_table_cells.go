@@ -2,7 +2,9 @@ package pages
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -56,6 +58,62 @@ func renderSweepExcludeReason(it core.SweepItem, rowTips *[]string) {
 		rEl := tertiaryCaption(reason).Style(s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 		appendTruncatedTip(rowTips, rEl, reason, t.Type.Caption, 400)
 	}
+}
+
+func formatSweepSmokeThresholdPct(rec core.SweepRecord) string {
+	rate := rec.SmokeMinPassRate
+	if rate <= 0 {
+		rate = core.SweepDefaultSmokeMinPassRate
+	}
+	pct := math.Round(rate*1000) / 10
+	return strconv.FormatFloat(pct, 'f', -1, 64)
+}
+
+func sweepSmokeSummaryText(rec core.SweepRecord, it core.SweepItem) string {
+	threshold := formatSweepSmokeThresholdPct(rec)
+	if it.Status == core.SweepItemSmokeBlocked {
+		if it.SmokeReason == core.SweepSmokeReasonBelowThreshold &&
+			it.SmokeMetrics != nil && it.SmokeMetrics.Passed != nil && it.SmokeMetrics.Valid != nil && *it.SmokeMetrics.Valid > 0 {
+			rate := fmt.Sprintf("%.1f", float64(*it.SmokeMetrics.Passed)*100/float64(*it.SmokeMetrics.Valid))
+			return trf("sweep.smoke.reason.below_threshold", "passed", *it.SmokeMetrics.Passed, "valid", *it.SmokeMetrics.Valid, "rate", rate, "threshold", threshold)
+		}
+		if it.SmokeReason == core.SweepSmokeReasonRunFailed {
+			return tr("sweep.smoke.reason.run_failed")
+		}
+		return tr("sweep.smoke.reason.quality_missing")
+	}
+	if it.SmokePassed && it.SmokeMetrics != nil && it.SmokeMetrics.Passed != nil && it.SmokeMetrics.Valid != nil && *it.SmokeMetrics.Valid > 0 {
+		rate := fmt.Sprintf("%.1f", float64(*it.SmokeMetrics.Passed)*100/float64(*it.SmokeMetrics.Valid))
+		return trf("sweep.smoke.reason.passed", "passed", *it.SmokeMetrics.Passed, "valid", *it.SmokeMetrics.Valid, "rate", rate, "threshold", threshold)
+	}
+	return ""
+}
+
+func renderSweepSmokeRowReason(rec core.SweepRecord, it core.SweepItem, rowTips *[]string) {
+	if it.Status != core.SweepItemSmokeBlocked {
+		return
+	}
+	if reason := sweepSmokeSummaryText(rec, it); reason != "" {
+		t := tokens()
+		rEl := tertiaryCaption(reason).Style(s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
+		appendTruncatedTip(rowTips, rEl, reason, t.Type.Caption, 400)
+	}
+}
+
+func renderSweepDetailSmokeSummary(rec core.SweepRecord, it core.SweepItem) bool {
+	summary := sweepSmokeSummaryText(rec, it)
+	if it.Status == core.SweepItemSmokeBlocked {
+		smBadge(sweepItemStatusLabelFor(it.Status), stateWarning, badgeDot)
+		if summary != "" {
+			captionNum(summary).Style(s.SingleLine(true))
+		}
+		return true
+	}
+	if summary != "" {
+		captionNum(summary).Style(s.SingleLine(true))
+		return true
+	}
+	return false
 }
 
 func formatSweepPairedFlips(pf *tuning.PairedFlips) string {

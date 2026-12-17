@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -245,13 +246,22 @@ func (s *viewState) recentLaunchDisabledReason(entry recentServiceEntry, canLaun
 	}
 }
 
-func (s *viewState) startFromPresetWithRestart(preset core.ServicePreset, restartServiceID string) {
-	s.launchOrRestartService(core.StandaloneStartRequest{
+func (s *viewState) startRequestFromPreset(preset core.ServicePreset) core.StandaloneStartRequest {
+	formal := preset.Formal && s.serviceParamsEngineFamily(preset.Engine) == "mlx-lm"
+	extraArgs := append([]string(nil), preset.ExtraArgs...)
+	if formal {
+		extraArgs = preparation.StripFormalMLXStandaloneArgs(extraArgs)
+	}
+	return core.StandaloneStartRequest{
 		PresetName: strings.TrimSpace(preset.PresetName), Model: preset.Model, Engine: preset.Engine,
 		ContextSize: defaultServiceContextSize(preset.ContextSize), Port: preset.Port, LANAccess: preset.LANAccess,
 		GPULayers: cloneIntPtrUI(preset.GPULayers), Threads: cloneIntPtrUI(preset.Threads),
-		ExtraArgs: append([]string(nil), preset.ExtraArgs...),
-	}, restartServiceID)
+		ExtraArgs: extraArgs, Formal: formal,
+	}
+}
+
+func (s *viewState) startFromPresetWithRestart(preset core.ServicePreset, restartServiceID string) {
+	s.launchOrRestartService(s.startRequestFromPreset(preset), restartServiceID)
 }
 
 func (s *viewState) requestDeleteRecentPreset(preset core.ServicePreset) {

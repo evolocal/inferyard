@@ -75,6 +75,8 @@ func (s *viewState) renderSweepBaseBox(family string) *sweepPreviewCache {
 			})
 			s.renderSweepBaseFields()
 			cardDivider()
+			s.renderSweepSmokeSettings()
+			cardDivider()
 			s.sweepReasoningModeView()
 		}).Style(style.Padding(t.Space.Inset.NestedX))
 	})
@@ -239,9 +241,14 @@ func (s *viewState) startSweep(stopRunning bool) {
 	if axisErr != "" || len(axes) == 0 {
 		return
 	}
+	smokeEnabled, smokeMin, smokeOK := s.sweepSmokeStartConfig()
+	if !smokeOK {
+		return
+	}
 	s.submitSweep(core.SweepStartRequest{
 		Base: s.sweepBaseRequest(), Axes: axes, ReasoningMode: s.effectiveReasoningMode(),
-		SpeedFloorTPS: floor, StopRunningServices: stopRunning, ConfirmedStopServices: confirmed,
+		SpeedFloorTPS: floor, SmokeEnabled: smokeEnabled, SmokeMinPassRate: smokeMin,
+		StopRunningServices: stopRunning, ConfirmedStopServices: confirmed,
 	})
 }
 

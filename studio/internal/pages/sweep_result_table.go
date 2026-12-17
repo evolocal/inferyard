@@ -42,6 +42,7 @@ func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 		sweepItemStatusLabelFor(core.SweepItemFailed),
 		sweepItemStatusLabelFor(core.SweepItemExcluded),
 		sweepItemStatusLabelFor(core.SweepItemSkipped),
+		sweepItemStatusLabelFor(core.SweepItemSmokeBlocked),
 		sweepItemStatusLabelFor(core.SweepItemPending),
 		tr("sweep.result.below_floor"),
 		tr("sweep.result.unranked"),
@@ -316,6 +317,7 @@ func (s *viewState) renderSweepRowIdentityCell(rc sweepRowCtx, it core.SweepItem
 		cell.Children(func() {
 			hWrap(t.Space.Rel.Tight, func() { renderSweepParamChipsOn(rc.rec, it, excluded, selected) })
 			renderSweepExcludeReason(it, rowTips)
+			renderSweepSmokeRowReason(rc.rec, it, rowTips)
 		})
 		return
 	}
@@ -344,6 +346,7 @@ func (s *viewState) renderSweepRowIdentityCell(rc sweepRowCtx, it core.SweepItem
 				appendTruncatedTip(rowTips, eng, it.Request.Engine, engSz, 400)
 			}).Style(style.MinWidth(0))
 			renderSweepExcludeReason(it, rowTips)
+			renderSweepSmokeRowReason(rc.rec, it, rowTips)
 		})
 	})
 }

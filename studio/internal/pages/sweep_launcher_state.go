@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"runtime"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -18,6 +20,8 @@ type sweepLauncher struct {
 	combo                          sweepComboLauncher
 	selectionKey                   string
 	presetChoice, tier, speedFloor string
+	smokeEnabled                   bool
+	smokeMinPassRate               string
 	baseContext, baseExtraArgs     string
 	values                         map[core.RunParamField]map[string]bool
 	customValues                   map[core.RunParamField]string
@@ -30,10 +34,11 @@ type sweepLauncher struct {
 func (s *viewState) sweepState() *sweepLauncher {
 	if s.sweep == nil {
 		s.sweep = &sweepLauncher{
-			values:       map[core.RunParamField]map[string]bool{},
-			customValues: map[core.RunParamField]string{},
-			speedFloor:   strconv.Itoa(core.SweepDefaultSpeedFloorTPS),
-			mode:         sweepModeCombo,
+			values:           map[core.RunParamField]map[string]bool{},
+			customValues:     map[core.RunParamField]string{},
+			speedFloor:       strconv.Itoa(core.SweepDefaultSpeedFloorTPS),
+			smokeMinPassRate: strconv.Itoa(int(math.Round(core.SweepDefaultSmokeMinPassRate * 100))),
+			mode:             sweepModeCombo,
 		}
 	}
 	if s.sweep.values == nil {
@@ -43,6 +48,40 @@ func (s *viewState) sweepState() *sweepLauncher {
 		s.sweep.customValues = map[core.RunParamField]string{}
 	}
 	return s.sweep
+}
+
+func parseSweepSmokeMinPassRate(raw string) (float64, bool) {
+	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "%"))
+	if raw == "" {
+		return core.SweepDefaultSmokeMinPassRate, true
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 || f > 100 {
+		return 0, false
+	}
+	return f / 100, true
+}
+
+func (s *viewState) sweepSmokeStartConfig() (bool, float64, bool) {
+	l := s.sweepState()
+	if !l.smokeEnabled {
+		return false, 0, true
+	}
+	rate, ok := parseSweepSmokeMinPassRate(l.smokeMinPassRate)
+	return true, rate, ok
+}
+
+func (s *viewState) renderSweepSmokeSettings() {
+	l, t := s.sweepState(), tokens()
+	keyPrefix := pick(l.mode == sweepModeCombo, "sweep-combo-smoke", "sweep-params-smoke")
+	ui.Column().Key(keyPrefix).Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+		labeledSwitchRow(tr("sweep.smoke.label"), "", tr("sweep.smoke.label"), &l.smokeEnabled)
+		collapseRevealPadded(keyPrefix+"-threshold", l.smokeEnabled, collapseSpacing{Top: t.Space.Inset.NestedY}, func() {
+			ui.Box().Style(style.Width(style.Fill), style.MaxWidth(240)).Children(func() {
+				monoField(tr("sweep.smoke.min_pass_rate"), "", "75", "", &l.smokeMinPassRate)
+			})
+		})
+	})
 }
 
 func (s *viewState) syncSweepSelection() {
@@ -112,40 +151,6 @@ func (s *viewState) sweepAxesAndError() ([]core.SweepAxis, string) {
 	l := s.sweepState()
 	model, hasModel := s.findModelAsset(s.model)
 	return collectSweepAxes(s.serviceParamsEngineFamily(s.engine), l.values, l.customValues, model, hasModel)
-}
-
-func collectSweepAxes(family string, values map[core.RunParamField]map[string]bool, custom map[core.RunParamField]string, model core.ModelAsset, hasModel bool) ([]core.SweepAxis, string) {
-	var axes []core.SweepAxis
-	for _, field := range core.SweepAxesForFamily(family) {
-		seen := map[string]bool{}
-		var picked []string
-		add := func(v string) {
-			if k := core.SweepValueKey(field, v); !seen[k] {
-				seen[k] = true
-				picked = append(picked, v)
-			}
-		}
-		for _, opt := range sweepAxisOptions(field, model, hasModel) {
-			if values[field][opt.value] {
-				add(opt.value)
-			}
-		}
-		if isNumericSweepAxis(field) {
-			if raw := strings.TrimSpace(custom[field]); raw != "" {
-				tokens, ok := parseSweepCustomValues(field, raw)
-				if !ok {
-					return nil, l10n.TRf("sweep.block.custom_axis", "axis", sweepAxisLabel(field))
-				}
-				for _, tok := range tokens {
-					add(core.SweepValueKey(field, tok))
-				}
-			}
-		}
-		if len(picked) > 0 {
-			axes = append(axes, core.SweepAxis{Field: field, Values: picked})
-		}
-	}
-	return axes, ""
 }
 
 func (s *viewState) sweepAxes() []core.SweepAxis { axes, _ := s.sweepAxesAndError(); return axes }
@@ -345,105 +350,8 @@ func (s *viewState) sweepStartBlockReason() string {
 	if _, ok := parseSweepSpeedFloor(l.speedFloor); !ok {
 		return l10n.TR("sweep.block.speed_floor")
 	}
-	return ""
-}
-
-type sweepAxisOption struct{ value, label string }
-
-var sweepContextPresets = []int64{1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072}
-
-func isNumericSweepAxis(field core.RunParamField) bool {
-	return field == core.SweepAxisContextSize || field == core.RunParamGPULayers || field == core.RunParamThreads || field == core.RunParamGPUMemoryUtil || field == core.RunParamOMLXMaxConc
-}
-
-func parseSweepCustomValues(field core.RunParamField, raw string) ([]string, bool) {
-	parts := strings.FieldsFunc(raw, func(r rune) bool {
-		return r == ',' || r == '\uff0c' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-	})
-	for _, tok := range parts {
-		if !core.ValidSweepValue(field, tok) {
-			return nil, false
-		}
-	}
-	return parts, true
-}
-
-func sweepCustomPlaceholder(field core.RunParamField) string {
-	switch field {
-	case core.SweepAxisContextSize:
-		return "2048, 6144"
-	case core.RunParamGPULayers:
-		return "24, 48"
-	case core.RunParamThreads:
-		return "1, 2"
-	case core.RunParamGPUMemoryUtil:
-		return "0.75, 0.80"
-	case core.RunParamOMLXMaxConc:
-		return "2, 6"
+	if _, _, ok := s.sweepSmokeStartConfig(); !ok {
+		return l10n.TR("sweep.block.smoke_min_pass_rate")
 	}
 	return ""
-}
-
-func sweepAxisOptions(field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
-	return sweepAxisOptionsFor(l10n.CurrentLocale(), field, model, hasModel)
-}
-
-func sweepAxisOptionsFor(loc string, field core.RunParamField, model core.ModelAsset, hasModel bool) []sweepAxisOption {
-	switch field {
-	case core.SweepAxisContextSize:
-		return sweepContextOptions(model, hasModel)
-	case core.RunParamGPULayers:
-		return []sweepAxisOption{{"-1", l10n.T(loc, "services.params.gpu_all")}, {"0", l10n.T(loc, "services.params.gpu_cpu")}, {"16", "16"}, {"32", "32"}, {"64", "64"}}
-	case core.RunParamThreads:
-		if n := runtime.NumCPU(); n <= 1 {
-			return []sweepAxisOption{{"1", "1"}}
-		} else {
-			half := strconv.Itoa(max(1, n/2))
-			return []sweepAxisOption{{half, half}, {strconv.Itoa(n), strconv.Itoa(n)}}
-		}
-	case core.RunParamFlashAttn:
-		return []sweepAxisOption{{"on", l10n.T(loc, "sweep.value.on")}, {"off", l10n.T(loc, "sweep.value.off")}}
-	case core.RunParamKVCacheType:
-		return []sweepAxisOption{{"f16", "f16"}, {"q8_0", "q8_0"}, {"q4_0", "q4_0"}}
-	case core.RunParamGPUMemoryUtil:
-		return []sweepAxisOption{{"0.85", "85%"}, {"0.90", "90%"}, {"0.95", "95%"}}
-	case core.RunParamKVCacheDtype:
-		return []sweepAxisOption{{"auto", "auto"}, {"fp8", "fp8"}, {"fp8_e4m3", "fp8_e4m3"}, {"fp8_e5m2", "fp8_e5m2"}}
-	case core.RunParamOMLXMaxConc:
-		return []sweepAxisOption{{"1", "1"}, {"4", "4"}, {"8", "8"}, {"16", "16"}}
-	case core.RunParamOMLXMemGuard:
-		return []sweepAxisOption{
-			{"safe", l10n.T(loc, "services.params.omlx_mem_guard_safe")},
-			{"balanced", l10n.T(loc, "services.params.omlx_mem_guard_balanced")},
-			{"aggressive", l10n.T(loc, "services.params.omlx_mem_guard_aggressive")},
-		}
-	}
-	return nil
-}
-
-func sweepContextOptions(model core.ModelAsset, hasModel bool) []sweepAxisOption {
-	var limit int64
-	if hasModel && model.ContextLength != nil && *model.ContextLength > 0 {
-		limit = *model.ContextLength
-	}
-	var vals []int64
-	for _, v := range sweepContextPresets {
-		if limit == 0 || v <= limit {
-			vals = append(vals, v)
-		}
-	}
-	if limit > 0 {
-		if !slices.Contains(vals, limit) {
-			vals = append(vals, limit)
-		}
-		if len(vals) < 2 && limit/2 >= 256 && !slices.Contains(vals, limit/2) {
-			vals = append(vals, limit/2)
-		}
-		slices.Sort(vals)
-	}
-	out := make([]sweepAxisOption, 0, len(vals))
-	for _, v := range vals {
-		out = append(out, sweepAxisOption{strconv.FormatInt(v, 10), formatContextTokens(v)})
-	}
-	return out
 }

@@ -1,7 +1,10 @@
 package matrix
 
 import (
+	"context"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"inferyard/internal/analysis"
@@ -133,6 +136,9 @@ func readTrialEvidenceForTuning(runPath string) (
 	if err != nil || !info.IsDir() {
 		return nil, "", nil, ""
 	}
+	if isRegularNoSymlinkFile(filepath.Join(trimmed, "batch.json")) {
+		return readBatchEvidenceForTuning(trimmed)
+	}
 
 	td, rErr := analysis.ReadTrial(trimmed, analysis.ReadTrialOptions{})
 	if rErr != nil && evidence.IsEvidenceCode(rErr, "manifest_missing_unsealed_run") {
@@ -159,6 +165,150 @@ func readTrialEvidenceForTuning(runPath string) (
 	return startupPayload, noiseStatus, noiseReasons, observedFamily
 }
 
+func readBatchEvidenceForTuning(batchDir string) (
+	startupPayload map[string]any,
+	noiseStatus string,
+	noiseReasons []string,
+	observedFamily string,
+) {
+	ctx := context.Background()
+	var (
+		runs []*analysis.BatchRun
+	)
+	if inputs, err := analysis.ReadContextSpeedInputs(ctx, batchDir); err == nil && inputs != nil && len(inputs.Runs) > 0 {
+		runs = selectBatchRunsForTuning(ctx, inputs)
+	}
+
+	var (
+		noiseStatuses   []string
+		noiseReasonSet  = make(map[string]struct{})
+		totalMismatch   int64
+		totalUnverified int64
+		totalVerified   int64
+		hasStartupObs   bool
+		firstParams     map[string]any
+		firstObsFamily  string
+	)
+	recordObs := func(obs map[string]any) {
+		if obs == nil {
+			return
+		}
+		hasStartupObs = true
+		m, u, v, params := extractStartupParamsCounts(obs)
+		totalMismatch += m
+		totalUnverified += u
+		totalVerified += v
+		if firstObsFamily == "" {
+			firstObsFamily = strings.TrimSpace(asString(obs["family"]))
+		}
+		if len(firstParams) == 0 && params != nil {
+			firstParams = params
+		}
+	}
+	recordTrial := func(td *analysis.TrialData, subPath string) {
+		if td != nil {
+			if mc := asMap(td.Summary["measurement_context"]); mc != nil {
+				assessed := tuning.AssessNoise(tuning.NoiseSignalsFromMeasurementContext(mc))
+				if assessed.Status != "" {
+					noiseStatuses = append(noiseStatuses, assessed.Status)
+				}
+				for _, r := range assessed.Reasons {
+					if r != "" {
+						noiseReasonSet[r] = struct{}{}
+					}
+				}
+			}
+			if observedFamily == "" {
+				if eng := asMap(td.Config["engine"]); eng != nil {
+					observedFamily = strings.TrimSpace(asString(eng["family"]))
+					if observedFamily == "" && asString(eng["adapter"]) == "prism_llama_server_v1" {
+						observedFamily = "llama-cpp"
+					}
+				}
+			}
+			if td.Evidence != nil {
+				if obs, oErr := td.Evidence.Observation("startup_parameters", "pre_idle", ""); oErr == nil && len(obs) > 0 {
+					recordObs(obs)
+					return
+				}
+			}
+		}
+		if subPath != "" {
+			recordObs(scanStartupParamsObservation(subPath))
+		}
+	}
+
+	if len(runs) > 0 {
+		for _, run := range runs {
+			if run == nil {
+				continue
+			}
+			recordTrial(run.Trial, run.Path)
+		}
+	} else if entries, err := os.ReadDir(filepath.Join(batchDir, "runs")); err == nil {
+		names := make([]string, 0, len(entries))
+		for _, ent := range entries {
+			if ent.IsDir() {
+				names = append(names, ent.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			subPath := filepath.Join(batchDir, "runs", name)
+			td, rErr := analysis.ReadTrial(subPath, analysis.ReadTrialOptions{AllowUnsealed: true})
+			if rErr != nil {
+				td = nil
+			}
+			recordTrial(td, subPath)
+		}
+	}
+
+	noiseStatus = tuning.CombineNoiseStatus(noiseStatuses...)
+	if len(noiseReasonSet) > 0 {
+		noiseReasons = make([]string, 0, len(noiseReasonSet))
+		for r := range noiseReasonSet {
+			noiseReasons = append(noiseReasons, r)
+		}
+		sort.Strings(noiseReasons)
+	}
+	if hasStartupObs {
+		startupPayload = map[string]any{
+			"family":     firstObsFamily,
+			"parameters": firstParams,
+			"summary": map[string]any{
+				"mismatch_count":   totalMismatch,
+				"unverified_count": totalUnverified,
+				"verified_count":   totalVerified,
+			},
+		}
+	}
+	return startupPayload, noiseStatus, noiseReasons, observedFamily
+}
+
+func selectBatchRunsForTuning(ctx context.Context, inputs *analysis.ContextSpeedInputs) []*analysis.BatchRun {
+	if inputs == nil || len(inputs.Runs) == 0 {
+		return nil
+	}
+	projected, err := analysis.ProjectContextSpeed(ctx, inputs)
+	if err != nil {
+		return inputs.Runs
+	}
+	validIDs := validContextSpeedTrialIDs(projected)
+	if len(validIDs) == 0 {
+		return inputs.Runs
+	}
+	filtered := make([]*analysis.BatchRun, 0, len(validIDs))
+	for _, run := range inputs.Runs {
+		if run != nil && run.Trial != nil && validIDs[asString(run.Trial.Run["trial_id"])] {
+			filtered = append(filtered, run)
+		}
+	}
+	if len(filtered) == 0 {
+		return inputs.Runs
+	}
+	return filtered
+}
+
 func scanStartupParamsObservation(runPath string) map[string]any {
 	_, _, exists, err := evidence.ResolveLogName(runPath, "observations.jsonl")
 	if err != nil || !exists {
@@ -180,9 +330,9 @@ func scanStartupParamsObservation(runPath string) map[string]any {
 	return payload
 }
 
-func extractStartupParamsSummary(payload map[string]any) (*string, *int64, map[string]any) {
+func extractStartupParamsCounts(payload map[string]any) (int64, int64, int64, map[string]any) {
 	if payload == nil {
-		return nil, nil, nil
+		return 0, 0, 0, nil
 	}
 	params := asMap(payload["parameters"])
 	summary := asMap(payload["summary"])
@@ -217,6 +367,14 @@ func extractStartupParamsSummary(payload map[string]any) (*string, *int64, map[s
 			verifiedCount = pv
 		}
 	}
+	return mismatchCount, unverifiedCount, verifiedCount, params
+}
+
+func extractStartupParamsSummary(payload map[string]any) (*string, *int64, map[string]any) {
+	if payload == nil {
+		return nil, nil, nil
+	}
+	mismatchCount, unverifiedCount, verifiedCount, params := extractStartupParamsCounts(payload)
 
 	mc := mismatchCount
 	var statusPtr *string

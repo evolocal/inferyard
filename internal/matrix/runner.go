@@ -98,7 +98,7 @@ func RunMatrix(
 		}
 	}
 
-	studioReport, exportProblem := exportMatrixReport(ctx, records, outDir, deps)
+	studioReport, exportProblem := exportMatrixReport(ctx, asString(plan["suite"]), records, outDir, deps)
 	enrichSummaryTuningVerdicts(trials, records, st.CaseQualities, studioReport)
 	status := "complete"
 	exitCode := ExitComplete
@@ -113,10 +113,7 @@ func RunMatrix(
 	if finalReason == "" {
 		finalReason = exportProblem
 	}
-	reasoning := asString(plan["reasoning_mode"])
-	if reasoning == "" {
-		reasoning = "on"
-	}
+	reasoning := effectiveReasoningMode(plan)
 	summary := map[string]any{
 		"schema_version":    SchemaVersion,
 		"run_id":            asString(plan["run_id"]),

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"net"
@@ -214,8 +215,10 @@ func (s *Service) launchEngineProcess(workspace string, startup Startup, origin,
 		return nil, nil, apiErr
 	}
 	executable := ""
+	var command []string
 	if startup.Path != "" {
 		executable = filepath.Base(startup.Path)
+		command = preparation.DisplayCommand(append([]string{startup.Path}, startup.Args...))
 	}
 	entry := &engineEntry{
 		family: startup.Family, processPort: ownedProcessPort, cmd: cmd, logFile: logFile,
@@ -228,7 +231,7 @@ func (s *Service) launchEngineProcess(workspace string, startup Startup, origin,
 			Port: port, RequestedPort: startup.RequestedPort, LANAccess: startup.LANAccess,
 			EstimatedMemoryGB: startup.EstimatedMemoryGB, ContextSize: startup.ContextSize,
 			GPULayers: cloneValPtr(startup.GPULayers), Threads: cloneValPtr(startup.Threads),
-			ExtraArgs: append([]string(nil), startup.ExtraArgs...), StartedAt: now(),
+			ExtraArgs: append([]string(nil), startup.ExtraArgs...), Command: command, StartedAt: now(),
 			WebUIDisabled: startup.WebUIDisabled, Pid: int64(cmd.Process.Pid),
 			Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
 		},

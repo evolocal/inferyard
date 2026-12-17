@@ -21,8 +21,10 @@ type NodeTrialExecutor struct {
 	StateDir             string
 	HostLockPath         string
 	HostStatePath        string
-	ReadyTimeout         time.Duration
-	SingleRunOptionsHook func(*rt.SingleRunOptions)
+	ReadyTimeout                     time.Duration
+	SingleRunOptionsHook             func(*rt.SingleRunOptions)
+	BatchRunOptionsHook              func(*rt.BatchRunOptions)
+	ContextSpeedCandidateOptionsHook func(*preparation.ContextSpeedCandidateOptions)
 
 	Supervisor *ServiceSupervisor
 	execMu     sync.Mutex
@@ -77,6 +79,10 @@ func (e *NodeTrialExecutor) RunTrial(
 
 	e.execMu.Lock()
 	defer e.execMu.Unlock()
+
+	if isContextSpeedTrialParams(params) {
+		return e.runContextSpeedTrial(ctx, jobDir, params)
+	}
 
 	var (
 		reusedEP   *ServiceEndpoint

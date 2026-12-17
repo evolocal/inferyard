@@ -76,9 +76,7 @@ func openOutput(plan map[string]any, outDir string, nowFn func() time.Time) (*ma
 	for k, v := range plan {
 		effective[k] = v
 	}
-	if asString(effective["reasoning_mode"]) == "" {
-		effective["reasoning_mode"] = "on"
-	}
+	effective["reasoning_mode"] = effectiveReasoningMode(plan)
 
 	frozenPath := filepath.Join(outDir, "matrix-plan.json")
 	if info, err := os.Stat(frozenPath); err == nil && info.Mode().IsRegular() {
@@ -146,6 +144,16 @@ func loadMatrixState(path string) (*matrixState, error) {
 	}
 	for k, v := range asMap(doc["trials"]) {
 		if m := asMap(v); m != nil {
+			if isContextSpeedSuite(asString(m["suite"])) {
+				for _, ck := range []string{
+					"prefill_tokens_per_second", "prefill_time_seconds",
+					"prompt_tokens", "valid_samples",
+				} {
+					if _, exists := m[ck]; !exists {
+						m[ck] = nil
+					}
+				}
+			}
 			st.Trials[k] = m
 		}
 	}
@@ -176,10 +184,7 @@ func loadMatrixState(path string) (*matrixState, error) {
 }
 
 func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string]any {
-	reasoning := asString(plan["reasoning_mode"])
-	if reasoning == "" {
-		reasoning = "on"
-	}
+	reasoning := effectiveReasoningMode(plan)
 	params := map[string]any{
 		"model_path":     trial.Model.Path,
 		"model_name":     trial.Model.Name,
@@ -288,7 +293,8 @@ func evalSpeed(trial Trial, metrics map[string]any) (any, any) {
 func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
 	extra := make([]string, len(trial.ExtraArgs))
 	copy(extra, trial.ExtraArgs)
-	return map[string]any{
+	suite := asString(plan["suite"])
+	rec := map[string]any{
 		"trial_id":                 trial.TrialID,
 		"group":                    trial.Group,
 		"engine":                   trial.Engine.Name,
@@ -296,7 +302,7 @@ func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
 		"context_size":             trial.ContextSize,
 		"variant":                  trial.Variant,
 		"extra_args":               extra,
-		"suite":                    asString(plan["suite"]),
+		"suite":                    suite,
 		"status":                   "pending",
 		"reason":                   nil,
 		"passed":                   nil,
@@ -308,4 +314,11 @@ func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
 		"peak_rss_bytes":           nil,
 		"run_path":                 nil,
 	}
+	if isContextSpeedSuite(suite) {
+		rec["prefill_tokens_per_second"] = nil
+		rec["prefill_time_seconds"] = nil
+		rec["prompt_tokens"] = nil
+		rec["valid_samples"] = nil
+	}
+	return rec
 }

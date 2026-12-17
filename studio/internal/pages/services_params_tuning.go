@@ -250,7 +250,7 @@ func (s *viewState) applyServiceParamsTier(tier string) {
 
 func (s *viewState) resetServiceParamsToDefault() {
 	st := &s.serviceParams
-	st.portText, st.lanAccess = "", false
+	st.portText, st.lanAccess, st.formal = "", false, false
 	st.gpuLayersText, st.gpuOffloadMode, st.threadsText, st.extraArgsText = "", gpuOffloadDefault, "", ""
 	st.savingNamedPreset, st.namedPresetDraft, st.saveError = false, "", ""
 	if st.mode != serviceParamsModePreset {
@@ -368,7 +368,7 @@ func renderOMLXTuningFields(st *serviceParamsDrawerState, defOpt string) {
 func (s *viewState) renderServiceEngineTuningSection() {
 	t, st := tokens(), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal("service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer", t.Space.Rel.Tight, func() {
+	collapseReveal("service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer" && !(family == "mlx-lm" && st.formal), t.Space.Rel.Tight, func() {
 		sectionTitleKey := "services.params.tuning.llama_title"
 		switch family {
 		case "vllm":
