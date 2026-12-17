@@ -79,12 +79,12 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	offShow := w.OnShow(func() {
 		if (s.selected == "reports" && s.openedReport != nil) ||
 			(s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen) {
-			w.Update(s.notify)
+			w.Update(s.notifyAsync)
 		}
 	})
-	design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notify) })
+	design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notifyAsync) })
 	offFocus := w.OnFocus(func() {
-		design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notify) })
+		design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notifyAsync) })
 	})
 	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true })
 	offQuitCanceled := mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false })
@@ -254,6 +254,7 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mas
 	originPage := s.selected
 	s.busy, s.busyAction = true, action
 	s.failure, s.failurePage, s.pendingToast = nil, "", ""
+	s.notify()
 	go func() {
 		message, e := fn()
 		if s.ctx != nil && s.ctx.Err() != nil {
@@ -363,8 +364,11 @@ func (s *viewState) reactiveSection(fn func()) func() {
 		delayedTick := design.DelayedTick()
 		if hub != nil {
 			hub.hasSection = true
+			hub.installPressGuard(c)
 			s.attachWindowHub(hub)
 		}
+		var lastKey reactiveSectionKey
+		hasLast := false
 		ui.DynamicOn(func() reactiveSectionKey {
 			k := reactiveSectionKey{
 				rev:        s.revSig().Get(),
@@ -381,6 +385,12 @@ func (s *viewState) reactiveSection(fn func()) func() {
 				k.prefs = c.Preferences()
 				k.size = c.Size().Get()
 			}
+			if hasLast && hub != nil && hub.pressHeld {
+				hub.pendingAsync = true
+				return lastKey
+			}
+			lastKey = k
+			hasLast = true
 			return k
 		}, func(_ reactiveSectionKey) {
 			defer s.bindFrameViewState()()

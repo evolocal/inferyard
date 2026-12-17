@@ -55,6 +55,7 @@ func (s *viewState) copyToClipboard(text, copiedMsg, failedMsg string, onCopied 
 		}
 		if onCopied != nil {
 			onCopied()
+			s.notify()
 		}
 		s.enqueueStatusToast(copiedMsg)
 	})

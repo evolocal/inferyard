@@ -71,6 +71,9 @@ func statusToastDuration(title string) time.Duration {
 func (s *viewState) enqueueToast(spec toastSpec) {
 	if strings.TrimSpace(spec.Title) != "" || spec.CloseOnly {
 		s.pendingToasts = append(s.pendingToasts, spec)
+		if !s.flushingToasts && safeCurrentContext() != nil && activeFrameViewState() == nil {
+			s.flushToasts()
+		}
 	}
 }
 
@@ -152,6 +155,11 @@ func deleteToastRenderDataIfPhase(id string, phase int) {
 }
 
 func (s *viewState) flushToasts() {
+	if s.flushingToasts {
+		return
+	}
+	s.flushingToasts = true
+	defer func() { s.flushingToasts = false }()
 	c := ui.Current()
 	if s.pendingToast != "" {
 		message := s.pendingToast

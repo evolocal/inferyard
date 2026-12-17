@@ -275,7 +275,7 @@ func (w *viewState) updateView(fn func()) {
 		if fn != nil {
 			fn()
 		}
-		w.notify()
+		w.notifyAsync()
 	}
 	if w.updateWindow != nil {
 		w.updateWindow(run)

@@ -216,6 +216,7 @@ type reportsViewState struct {
 type overlaysViewState struct {
 	pendingToast               string
 	pendingToasts              []toastSpec
+	flushingToasts             bool
 	activeToastID              string
 	toastPhase                 int
 	notifs                     *notificationCenter

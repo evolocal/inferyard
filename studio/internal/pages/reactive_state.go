@@ -2,9 +2,12 @@ package pages
 
 import (
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+const pressHoldTimeout = 250 * time.Millisecond
 
 type pageCtxKey struct {
 	ctx *ui.Context
@@ -70,9 +73,78 @@ type boundSignalEntry struct {
 }
 
 type windowSignalHub struct {
-	rev        *ui.Signal[uint64]
-	hasSection bool
-	entries    map[any]*boundSignalEntry
+	rev          *ui.Signal[uint64]
+	hasSection   bool
+	entries      map[any]*boundSignalEntry
+	pressHooked  bool
+	pressHeld    bool
+	pendingAsync bool
+	pressGen     uint64
+	pressCancel  func()
+}
+
+func (h *windowSignalHub) installPressGuard(c *ui.Context) {
+	if h == nil || c == nil || h.pressHooked {
+		return
+	}
+	h.pressHooked = true
+	c.Root().OnPressInside(func() {
+		h.beginPressHold(c)
+	})
+}
+
+func (h *windowSignalHub) beginPressHold(c *ui.Context) {
+	if h == nil || c == nil {
+		return
+	}
+	h.pressGen++
+	gen := h.pressGen
+	h.pressHeld = true
+	if h.pressCancel != nil {
+		h.pressCancel()
+		h.pressCancel = nil
+	}
+	h.pressCancel = c.After(pressHoldTimeout, func() {
+		h.endPressHoldGen(gen)
+	})
+}
+
+func (h *windowSignalHub) clearPressHold() {
+	if h == nil {
+		return
+	}
+	h.pressGen++
+	h.pressHeld = false
+	h.pendingAsync = false
+	if h.pressCancel != nil {
+		h.pressCancel()
+		h.pressCancel = nil
+	}
+}
+
+func (h *windowSignalHub) endPressHoldGen(gen uint64) {
+	if h == nil || h.pressGen != gen {
+		return
+	}
+	if h.pressCancel != nil {
+		h.pressCancel()
+		h.pressCancel = nil
+	}
+	h.pressHeld = false
+	if h.pendingAsync {
+		h.pendingAsync = false
+		h.bump()
+	}
+}
+
+func (h *windowSignalHub) scheduleReleasePressHold(c *ui.Context) {
+	if h == nil || c == nil || !h.pressHeld {
+		return
+	}
+	gen := h.pressGen
+	c.Post(func() {
+		h.endPressHoldGen(gen)
+	})
 }
 
 func activeWindowHub() *windowSignalHub {
@@ -107,6 +179,9 @@ func (h *windowSignalHub) bump() {
 // revision signal so reactive page regions re-evaluate after an interaction
 // or asynchronous update. Call only from event handlers, updateView, or tests.
 func notifyActiveView() {
+	if hub := activeWindowHub(); hub != nil {
+		hub.clearPressHold()
+	}
 	if s := activeFrameViewState(); s != nil {
 		s.notify()
 	}
@@ -232,15 +307,48 @@ func (s *viewState) revSig() *ui.Signal[uint64] {
 	return s.uiRev
 }
 
+func (s *viewState) deferIfPressHeld() bool {
+	if s == nil {
+		return false
+	}
+	held := false
+	if hub := activeWindowHub(); hub != nil && hub.pressHeld {
+		hub.pendingAsync = true
+		held = true
+	}
+	for _, hub := range s.boundHubs {
+		if hub != nil && hub.pressHeld {
+			hub.pendingAsync = true
+			held = true
+		}
+	}
+	return held
+}
+
+// notifyAsync applies a background/timer refresh without tearing down an
+// active pointer press; if a press is in progress, the rebuild flushes as soon
+// as the click completes or the press-hold safety timer expires.
+func (s *viewState) notifyAsync() {
+	if s == nil {
+		return
+	}
+	if s.deferIfPressHeld() {
+		return
+	}
+	s.notify()
+}
+
 func (s *viewState) notify() {
 	if s == nil {
 		return
 	}
 	if hub := activeWindowHub(); hub != nil {
+		hub.clearPressHold()
 		hub.syncAll()
 	}
 	for _, hub := range s.boundHubs {
 		if hub != nil {
+			hub.clearPressHold()
 			hub.syncAll()
 		}
 	}
