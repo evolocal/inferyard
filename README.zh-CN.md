@@ -39,7 +39,7 @@
 从 [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest) 下载 macOS、Windows 或 Linux 安装包。Studio 安装包已内置同版本 `inferyard` CLI，并随 Studio 自更新自动同步，不会产生同机双版本：
 
 - **Windows：** 安装器会自动将 `{app}\bin\inferyard.exe` 加入用户 `PATH`。
-- **macOS 与 Linux：** 打开 **设置 → 通用 → 命令行工具（`inferyard`）** 一键接入 `~/.local/bin/inferyard`（支持自动检测与接管已有独立版）。
+- **macOS 与 Linux：** 打开 **设置 → 通用 → 命令行工具（`inferyard`）** 一键接入 `~/.local/bin/inferyard` 并自动配置 shell `PATH`（支持自动检测与接管已有独立版）。
 
 打开 **模型 → 推荐** 即可快速启动模型，或切换到 **测评** 运行测评题集。
 

@@ -39,7 +39,7 @@
 Download the installer for macOS, Windows, or Linux from [GitHub Releases](https://github.com/evolocal/inferyard/releases/latest). Every Studio package bundles the matching `inferyard` CLI and keeps it synchronized automatically when Studio updates:
 
 - **Windows:** the installer places `inferyard.exe` in `{app}\bin` and adds it to your user `PATH` automatically.
-- **macOS & Linux:** link the bundled CLI to `~/.local/bin/inferyard` in one click from **Settings → General → Command-Line Tool (`inferyard`)**.
+- **macOS & Linux:** link the bundled CLI to `~/.local/bin/inferyard` and configure your shell `PATH` in one click from **Settings → General → Command-Line Tool (`inferyard`)**.
 
 Open **Models → Recommended** to get a model running, or switch to **Benchmark** to run a task set.
 

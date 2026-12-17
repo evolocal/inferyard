@@ -43,7 +43,13 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		linkPath = filepath.Join(linkDir, "inferyard")
 	}
 
-	pathEnv := env.pathEnv()
+	shell, _, canAutoConfig := unixShellProfileTarget(env, homeDir)
+	procPath := env.pathEnv()
+	var shellPath string
+	if env.probeShellPath != nil {
+		shellPath = env.probeShellPath(context.Background())
+	}
+	pathEnv := mergeUnixPathLists(env.goos, homeDir, shellPath, procPath)
 	inPATH := linkDir != "" && isDirInPath(linkDir, pathEnv, env.goos, homeDir)
 	kind, linkResolved := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
 
@@ -147,7 +153,8 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 	}
 
 	if !status.InPATH {
-		status.PathExportHint = unixDefaultPathExportHint
+		status.PathExportHint = unixPathExportHint(shell.Kind)
+		status.CanAutoConfigurePATH = canAutoConfig
 	}
 	if status.ActivePath != "" && !sameCLITarget(activeResolved, bundledPath, env.goos) && env.probeVersion != nil {
 		status.ActiveVersion = env.probeVersion(context.Background(), status.ActivePath)
@@ -246,20 +253,37 @@ func inspectUnixRunnableBinary(path string) (string, bool) {
 	return evalSymlinksBestEffort(path), true
 }
 
-func unixCanonicalLinkPath(env resolvedCLILinkEnv) (string, string, *ApiError) {
+func unixCanonicalLinkPath(env resolvedCLILinkEnv) (string, string, string, *ApiError) {
 	bundledPath := findBundledCLI(env)
 	if bundledPath == "" {
-		return "", "", apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
+		return "", "", "", apiErrorWithDetail("cli_unavailable", "bundled inferyard CLI not found")
 	}
 	homeDir, err := env.homeDir()
-	if err != nil || strings.TrimSpace(homeDir) == "" {
-		return bundledPath, "", apiErrorWithDetail("internal_error", "cannot determine user home directory")
+	homeDir = strings.TrimSpace(homeDir)
+	if err != nil || homeDir == "" {
+		return bundledPath, "", "", apiErrorWithDetail("internal_error", "cannot determine user home directory")
 	}
-	return bundledPath, filepath.Join(strings.TrimSpace(homeDir), ".local", "bin", "inferyard"), nil
+	return bundledPath, homeDir, filepath.Join(homeDir, ".local", "bin", "inferyard"), nil
+}
+
+func finalizeUnixInstallPATH(env resolvedCLILinkEnv, homeDir, linkDir string) CLILinkStatus {
+	st := inspectPlatformCLILink(env)
+	if st.State != CLILinkLinkedNotInPATH || st.InPATH || !st.CanAutoConfigurePATH {
+		return st
+	}
+	profilePath, updated, err := ensureUnixShellProfilePath(env, homeDir, linkDir)
+	if err != nil {
+		return st
+	}
+	after := inspectPlatformCLILink(env)
+	if updated && after.State == CLILinkLinked {
+		after.PathConfigFile = profilePath
+	}
+	return after
 }
 
 func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
-	bundledPath, linkPath, apiErr := unixCanonicalLinkPath(env)
+	bundledPath, homeDir, linkPath, apiErr := unixCanonicalLinkPath(env)
 	if apiErr != nil {
 		if bundledPath == "" {
 			return CLILinkStatus{State: CLILinkNotBundled}, apiErr
@@ -269,22 +293,33 @@ func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
 	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
 	switch kind {
 	case unixLinkBundled:
-		return inspectPlatformCLILink(env), nil
+		st := inspectPlatformCLILink(env)
+		if st.State == CLILinkLinkedNotInPATH && !st.InPATH && st.CanAutoConfigurePATH {
+			profilePath, updated, err := ensureUnixShellProfilePath(env, homeDir, filepath.Dir(linkPath))
+			if err != nil {
+				return st, apiErrorWithDetail("internal_error", err.Error())
+			}
+			after := inspectPlatformCLILink(env)
+			if updated && after.State == CLILinkLinked {
+				after.PathConfigFile = profilePath
+			}
+			return after, nil
+		}
+		return st, nil
 	case unixLinkAbsent, unixLinkStale:
-		if sameCLITarget(linkPath, bundledPath, env.goos) {
-			return inspectPlatformCLILink(env), nil
+		if !sameCLITarget(linkPath, bundledPath, env.goos) {
+			if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
+				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
+			}
 		}
-		if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
-			return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
-		}
-		return inspectPlatformCLILink(env), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
 	default:
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
 }
 
 func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
-	bundledPath, linkPath, apiErr := unixCanonicalLinkPath(env)
+	bundledPath, homeDir, linkPath, apiErr := unixCanonicalLinkPath(env)
 	if apiErr != nil {
 		if bundledPath == "" {
 			return CLILinkStatus{State: CLILinkNotBundled}, apiErr
@@ -294,15 +329,14 @@ func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) 
 	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
 	switch kind {
 	case unixLinkBundled:
-		return inspectPlatformCLILink(env), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
 	case unixLinkStandalone:
-		if sameCLITarget(linkPath, bundledPath, env.goos) {
-			return inspectPlatformCLILink(env), nil
+		if !sameCLITarget(linkPath, bundledPath, env.goos) {
+			if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
+				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
+			}
 		}
-		if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
-			return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
-		}
-		return inspectPlatformCLILink(env), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
 	default:
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
@@ -327,6 +361,7 @@ func repairPlatformCLILinkIfNeeded(env resolvedCLILinkEnv) (bool, CLILinkStatus)
 	}
 	noProbeEnv := env
 	noProbeEnv.probeVersion = nil
+	noProbeEnv.probeShellPath = nil
 	return true, inspectPlatformCLILink(noProbeEnv)
 }
 

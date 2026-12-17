@@ -119,10 +119,22 @@ func TestCLILinkNotInstalledAndInstallToPATH(t *testing.T) {
 }
 
 func TestCLILinkLinkedNotInPATH(t *testing.T) {
-	setupUnixCLIFixture(t, func(string) string { return "/usr/bin:/bin" }, "")
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlink test")
+	}
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	studioExe, _ := makeStudioBundleFixture(t, tmp, "InferYard Studio")
+	t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
+		ExecutablePath: func() (string, error) { return studioExe, nil },
+		HomeDir:        func() (string, error) { return home, nil },
+		PathEnv:        func() string { return "/usr/bin:/bin" },
+		ShellEnv:       func() string { return "/opt/bin/nu" },
+		ProbeVersion:   func(context.Context, string) string { return "" },
+	}))
 	var svc *Service
 	after, apiErr := svc.InstallCLILink()
-	if apiErr != nil || after.State != CLILinkLinkedNotInPATH || after.InPATH || !strings.Contains(after.PathExportHint, `$HOME/.local/bin`) {
+	if apiErr != nil || after.State != CLILinkLinkedNotInPATH || after.InPATH || after.CanAutoConfigurePATH || !strings.Contains(after.PathExportHint, `$HOME/.local/bin`) {
 		t.Fatalf("unexpected status=(%+v, %+v)", after, apiErr)
 	}
 }

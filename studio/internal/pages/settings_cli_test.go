@@ -397,3 +397,86 @@ func TestSettingsCLIReleaseBuildMissingBundledCLICopy(t *testing.T) {
 		t.Fatalf("release build must not show dev-build not_bundled copy, texts=%v", tt.Texts())
 	}
 }
+
+func TestSettingsCLILinkedNotInPATHConfigureAndFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlink UI test")
+	}
+
+	t.Run("configure_path_button_updates_profile_and_links", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		localBin := filepath.Join(home, ".local", "bin")
+		studioExe, bundledCLI := makePagesStudioBundle(t, tmp)
+		if err := os.MkdirAll(localBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(bundledCLI, filepath.Join(localBin, "inferyard")); err != nil {
+			t.Fatal(err)
+		}
+		zshrc := filepath.Join(home, ".zshrc")
+
+		t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return "/usr/bin:/bin" },
+			ShellEnv:       func() string { return "/bin/zsh" },
+			ProbeVersion:   func(context.Context, string) string { return "" },
+			ProbeShellPath: func(context.Context) string {
+				if raw, err := os.ReadFile(zshrc); err == nil && strings.Contains(string(raw), ".local/bin") {
+					return localBin + ":/usr/bin:/bin"
+				}
+				return "/usr/bin:/bin"
+			},
+		}))
+
+		_, s, drain := newSettingsTestState(t, core.UserSettings{})
+		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		settleFrames(tt)
+
+		requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.configure_path"))
+		requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.copy_path"))
+
+		s.pendingToasts = nil
+		click(t, tt, l10n.TR("settings.cli.action.configure_path"))
+		drain(t, 1)
+		settleFrames(tt)
+
+		if s.cliLink.status.State != core.CLILinkLinked {
+			t.Fatalf("expected CLILinkLinked after Configure PATH, got %+v", s.cliLink.status)
+		}
+		requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.configure_path"))
+		wantToast := l10n.TRf("settings.cli.toast.linked_profile_updated", "file", "~/.zshrc")
+		if len(s.pendingToasts) == 0 || s.pendingToasts[len(s.pendingToasts)-1].Title != wantToast {
+			t.Fatalf("toast = %+v, want %q", s.pendingToasts, wantToast)
+		}
+	})
+
+	t.Run("unsupported_shell_hides_configure_path_keeps_copy", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		localBin := filepath.Join(home, ".local", "bin")
+		studioExe, bundledCLI := makePagesStudioBundle(t, tmp)
+		if err := os.MkdirAll(localBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(bundledCLI, filepath.Join(localBin, "inferyard")); err != nil {
+			t.Fatal(err)
+		}
+
+		t.Cleanup(core.SetTestCLILinkEnv(&core.CLILinkEnv{
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return "/usr/bin:/bin" },
+			ShellEnv:       func() string { return "/opt/bin/nu" },
+			ProbeVersion:   func(context.Context, string) string { return "" },
+		}))
+
+		_, s, _ := newSettingsTestState(t, core.UserSettings{})
+		tt := renderThemed(s.generalSettingsView, 980, 1400)
+		settleFrames(tt)
+
+		requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.configure_path"))
+		requireRole(t, tt, ui.RoleButton, l10n.TR("settings.cli.action.copy_path"))
+	})
+}

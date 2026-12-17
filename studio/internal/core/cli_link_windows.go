@@ -30,6 +30,8 @@ var (
 	sendMessageTimeoutW = user32DLL.NewProc("SendMessageTimeoutW")
 )
 
+func probePlatformShellPath(context.Context, resolvedCLILinkEnv) string { return "" }
+
 func readPlatformUserPath() (string, bool, error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, windowsEnvRegKey, registry.QUERY_VALUE)
 	if err != nil {
