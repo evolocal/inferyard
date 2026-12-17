@@ -14,16 +14,20 @@ import (
 
 func (s *viewState) renderFeedbackDialog() {
 	st := &s.feedbackDialog
+	if st.capturingWindow {
+		return
+	}
 	title := tr("feedback.dialog.title")
 	openSig := bindSignal(&st.open, true, func(cur bool) {
 		if !cur && !st.submitting {
 			s.closeFeedbackDialog()
 		}
 	})
+	blockDismiss := st.submitting || s.imageLightbox.open
 	studioDialogSig(openSig, design.DialogOptions{
 		Label:                title,
-		DisableBackdropClose: st.submitting,
-		DisableEscapeClose:   st.submitting,
+		DisableBackdropClose: blockDismiss,
+		DisableEscapeClose:   blockDismiss,
 	}, currentTheme().Space(135), func(panel ui.Element) {
 		if !st.open {
 			return
@@ -34,6 +38,7 @@ func (s *viewState) renderFeedbackDialog() {
 			st.problem = ""
 		}
 		panel.Key("feedback-dialog").Style(style.MaxWidth(style.Percent(92)))
+		s.bindFeedbackDropHandlers(panel, signedIn && st.result.TicketID == 0 && !st.submitting && !st.capturingWindow)
 		design.DialogScrollScaffold("feedback-dialog-scroll",
 			func() { renderFeedbackDialogHeader(st, auth, signedIn, title) },
 			func() { s.renderFeedbackDialogBody(st, auth, signedIn) },
@@ -93,8 +98,9 @@ func (s *viewState) renderFeedbackFormBody(st *feedbackDialogState) {
 	t := tokens()
 	vStack(t.Space.Rel.Group, func() {
 		renderFeedbackCategoryField(st)
-		renderFeedbackTitleField(st)
-		renderFeedbackDescriptionField(st)
+		s.renderFeedbackTitleField(st)
+		s.renderFeedbackDescriptionField(st)
+		s.renderFeedbackAttachmentsSection(st)
 		renderFeedbackDiagnosticsSection(st)
 		s.renderFeedbackProblemBanner(st)
 	})
@@ -113,7 +119,7 @@ func renderFeedbackCategoryField(st *feedbackDialogState) {
 	})
 }
 
-func renderFeedbackTitleField(st *feedbackDialogState) {
+func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState) {
 	t := tokens()
 	bindSignal(&st.title, true)
 	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
@@ -128,6 +134,7 @@ func renderFeedbackTitleField(st *feedbackDialogState) {
 		})
 		studioTextBox(&st.title, design.TextBoxOptions{
 			Placeholder: tr("feedback.field.title_placeholder"),
+			OnPaste:     s.handleFeedbackTextPaste,
 		}).Key("feedback-title").
 			Style(style.Width(style.Fill)).
 			Label(tr("feedback.field.title")).
@@ -135,7 +142,7 @@ func renderFeedbackTitleField(st *feedbackDialogState) {
 	})
 }
 
-func renderFeedbackDescriptionField(st *feedbackDialogState) {
+func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState) {
 	t := tokens()
 	bindSignal(&st.description, true)
 	descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
@@ -151,6 +158,7 @@ func renderFeedbackDescriptionField(st *feedbackDialogState) {
 		studioTextBox(&st.description, design.TextBoxOptions{
 			Multiline:   true,
 			Placeholder: tr("feedback.field.description_placeholder"),
+			OnPaste:     s.handleFeedbackTextPaste,
 		}).Key("feedback-description").
 			Style(style.Width(style.Fill), style.MinHeight(96), style.MaxHeight(180)).
 			Label(tr("feedback.field.description")).

@@ -47,10 +47,12 @@ type spaceUIState struct {
 	draftSubNote    string
 	savingSubID     int64
 	subActionErr    string
-	busySubID       int64
-	busyTicketID    int64
-	ticketActionErr string
-	expandedDiag    map[int64]bool
+	busySubID            int64
+	busyTicketID         int64
+	ticketActionErr      string
+	expandedDiag         map[int64]bool
+	attachmentCache      map[string]*spaceAttachmentCacheEntry
+	attachmentCacheOrder []string
 
 	confirmKind spaceConfirmAction
 	confirmID   int64
@@ -69,6 +71,9 @@ func (s *viewState) spaceScrollKey() string {
 func (s *viewState) resetSpaceState() {
 	nextEpoch := s.community.space.epoch + 1
 	s.community.space = spaceUIState{epoch: nextEpoch}
+	if s.imageLightbox.open && !s.imageLightbox.fromDraft {
+		s.closeImageLightbox()
+	}
 }
 
 func (s *viewState) invalidateSpaceCache(userID string) {
@@ -437,6 +442,10 @@ func (s *viewState) executeDeleteFeedbackTicket(id int64) {
 			for _, item := range cur.tickets {
 				if item.ID != id {
 					filtered = append(filtered, item)
+				} else if cur.attachmentCache != nil {
+					for _, att := range item.Attachments {
+						delete(cur.attachmentCache, att.Path)
+					}
 				}
 			}
 			cur.tickets = filtered

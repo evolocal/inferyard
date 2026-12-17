@@ -321,6 +321,7 @@ func (s *viewState) renderContentOverlays(page string) {
 	s.renderFeedbackDialog()
 	s.renderPelicanLightboxDialog()
 	s.renderSpaceConfirmDialogs()
+	s.renderImageLightboxDialog()
 	s.studioNotifications()
 	studioToasts()
 }

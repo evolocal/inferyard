@@ -25,6 +25,12 @@ type feedbackDialogState struct {
 	includeDiagnostics bool
 	diagnostics        *community.FeedbackDiagnostics
 	diagnosticsJSON    string
+	attachments        []feedbackDraftAttachment
+	attachSeq          uint64
+	attachErr          string
+	dragOver           bool
+	capturingWindow    bool
+	captureSeq         uint64
 	submitting         bool
 	submitSeq          uint64
 	problem            string
@@ -34,13 +40,19 @@ type feedbackDialogState struct {
 
 func (s *viewState) openFeedbackDialogGeneral() {
 	diag := s.buildStudioFeedbackDiagnostics("", nil, "")
+	prev := s.feedbackDialog
 	s.feedbackDialog = feedbackDialogState{
 		open:               true,
 		category:           community.FeedbackCategoryBug,
 		includeDiagnostics: true,
 		diagnostics:        diag,
 		diagnosticsJSON:    formatFeedbackDiagnosticsJSON(diag),
-		submitSeq:          s.feedbackDialog.submitSeq + 1,
+		attachSeq:          prev.attachSeq,
+		captureSeq:         prev.captureSeq + 1,
+		submitSeq:          prev.submitSeq + 1,
+	}
+	if s.imageLightbox.open && s.imageLightbox.fromDraft {
+		s.closeImageLightbox()
 	}
 }
 
@@ -58,6 +70,7 @@ func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *c
 		errCode = strings.TrimSpace(e.Code)
 	}
 	diag := s.buildStudioFeedbackDiagnostics(targetNodeID, e, headline)
+	prev := s.feedbackDialog
 	s.feedbackDialog = feedbackDialogState{
 		open:               true,
 		category:           community.FeedbackCategoryBug,
@@ -66,14 +79,27 @@ func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *c
 		includeDiagnostics: true,
 		diagnostics:        diag,
 		diagnosticsJSON:    formatFeedbackDiagnosticsJSON(diag),
-		submitSeq:          s.feedbackDialog.submitSeq + 1,
+		attachSeq:          prev.attachSeq,
+		captureSeq:         prev.captureSeq + 1,
+		submitSeq:          prev.submitSeq + 1,
+	}
+	if s.imageLightbox.open && s.imageLightbox.fromDraft {
+		s.closeImageLightbox()
 	}
 }
 
 func (s *viewState) closeFeedbackDialog() {
 	s.feedbackDialog.open = false
 	s.feedbackDialog.submitting = false
+	s.feedbackDialog.capturingWindow = false
+	s.feedbackDialog.dragOver = false
+	s.feedbackDialog.attachments = nil
+	s.feedbackDialog.attachErr = ""
+	s.feedbackDialog.captureSeq++
 	s.feedbackDialog.submitSeq++
+	if s.imageLightbox.open && s.imageLightbox.fromDraft {
+		s.closeImageLightbox()
+	}
 }
 
 func (s *viewState) feedbackTargetNode(targetNodeID string) (core.NodeSnapshot, bool) {
@@ -230,7 +256,7 @@ func (st *feedbackDialogState) buildPayload() community.FeedbackPayload {
 }
 
 func (st *feedbackDialogState) canSubmit(signedIn bool) bool {
-	if st.submitting || !signedIn || st.result.TicketID > 0 {
+	if st.submitting || st.capturingWindow || !signedIn || st.result.TicketID > 0 {
 		return false
 	}
 	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
@@ -240,7 +266,7 @@ func (st *feedbackDialogState) canSubmit(signedIn bool) bool {
 
 func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 	st := &s.feedbackDialog
-	if st.submitting || !st.open || auth.UserID == "" {
+	if st.submitting || st.capturingWindow || !st.open || auth.UserID == "" {
 		return
 	}
 	payload := st.buildPayload()
@@ -248,22 +274,32 @@ func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 		st.problem = feedbackProblemKey(err)
 		return
 	}
+	uploads := make([]community.FeedbackAttachmentUpload, 0, len(st.attachments))
+	for _, att := range st.attachments {
+		uploads = append(uploads, att.upload)
+	}
 	st.submitting = true
 	st.problem = ""
+	st.attachErr = ""
 	st.authStamp = s.community.authStamp
 	st.submitSeq++
 	seq := st.submitSeq
 	expectedUserID := auth.UserID
+	timeout := 30 * time.Second
+	if len(uploads) > 0 {
+		timeout = 60 * time.Second
+	}
 
 	baseCtx := s.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	go func() {
-		reqCtx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+		reqCtx, cancel := context.WithTimeout(baseCtx, timeout)
 		defer cancel()
 		res, err := community.SubmitFeedback(reqCtx, payload, community.SubmitFeedbackOptions{
 			ExpectedUserID: expectedUserID,
+			Attachments:    uploads,
 		})
 		s.updateViewIfActive(func() {
 			if s.feedbackDialog.submitSeq != seq {
@@ -275,6 +311,7 @@ func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 				return
 			}
 			s.feedbackDialog.result = res
+			s.feedbackDialog.attachments = nil
 			s.invalidateSpaceCache(expectedUserID)
 		})
 	}()
@@ -292,6 +329,14 @@ func feedbackProblemKey(err error) string {
 		return "feedback.error.account_blocked"
 	case errors.Is(err, community.ErrRateLimited):
 		return "feedback.error.rate_limit"
+	case errors.Is(err, community.ErrTooManyScreenshots):
+		return "feedback.error.too_many_screenshots"
+	case errors.Is(err, community.ErrScreenshotTooLarge):
+		return "feedback.error.screenshot_too_large"
+	case errors.Is(err, community.ErrInvalidScreenshot):
+		return "feedback.error.invalid_screenshot"
+	case errors.Is(err, community.ErrScreenshotUploadFailed):
+		return "feedback.error.screenshot_upload_failed"
 	case errors.Is(err, community.ErrPayloadTooLarge):
 		return "feedback.error.payload_too_large"
 	case errors.Is(err, community.ErrInvalidFeedbackPayload):

@@ -94,6 +94,10 @@ func (s *viewState) renderMyFeedbackCard(sp *spaceUIState, ticket community.MyFe
 			prettyText(strings.TrimSpace(ticket.Description)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		}
 
+		if len(ticket.Attachments) > 0 {
+			s.renderSpaceFeedbackAttachments(sp, cardKey, ticket.Attachments)
+		}
+
 		if strings.TrimSpace(ticket.AdminReply) != "" {
 			sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 				hCenter(t.Space.Rel.Atomic, func() {

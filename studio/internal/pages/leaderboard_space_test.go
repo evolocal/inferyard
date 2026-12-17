@@ -159,9 +159,14 @@ func newMockCommunityServer(t *testing.T) (*httptest.Server, *mockCommunityServe
 		case "/rest/v1/rpc/close_my_feedback_ticket":
 			st.fbStatus = "closed"
 			w.WriteHeader(http.StatusNoContent)
-		case "/rest/v1/rpc/delete_my_feedback_ticket":
-			st.fbDeleted = true
-			_, _ = w.Write([]byte(`true`))
+		case "/functions/v1/inferyard-feedback":
+			if r.Method == http.MethodDelete && r.URL.Query().Get("id") == "42" {
+				st.fbDeleted = true
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"outcome":"deleted","ticket_id":42}`))
+				return
+			}
+			http.NotFound(w, r)
 		default:
 			http.NotFound(w, r)
 		}
