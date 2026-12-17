@@ -337,7 +337,7 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return preparePolystrata(provisioning.WithInstallerEmitter(callCtx, emitter), opts)
 	})
-	if prepErr != nil && s.polystrataMirrorRetryEligible(ctx, prepErr) {
+	if prepErr != nil && s.polystrataMirrorRetryEligible(ctx, prepErr, opts.ModelSource, opts.EngineOnly) {
 		// One-shot retry of the same model against the official endpoint. The upstream
 		// setup.py owns its own resume logic, so this restarts the model download there.
 		cause := mirrorFallbackCauseOf(prepErr)

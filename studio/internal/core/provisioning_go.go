@@ -283,11 +283,18 @@ func (s *Service) hfEndpointOverride() string {
 }
 
 // hfCredentialEnvKeys are the environment variables huggingface_hub reads a token from.
-var hfCredentialEnvKeys = []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN"}
+// HF_TOKEN_PATH points at the token file written by `huggingface-cli login`, so leaving it
+// in place would let the child process read the same credential straight from disk.
+var hfCredentialEnvKeys = []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN", "HF_TOKEN_PATH"}
 
-// scrubHFCredentials removes Hugging Face credentials from a child-process environment.
-// A mirror cannot serve gated or private repositories, and sending the official token to a
-// third-party host would leak it, so mirror runs stay anonymous.
+// hfImplicitTokenDisableKey stops huggingface_hub from falling back to the token cached on
+// disk when no token environment variable is set.
+const hfImplicitTokenDisableKey = "HF_HUB_DISABLE_IMPLICIT_TOKEN"
+
+// scrubHFCredentials removes Hugging Face credentials from a child-process environment and
+// blocks the implicit on-disk token fallback. A mirror cannot serve gated or private
+// repositories, and sending the official token to a third-party host would leak it, so
+// mirror runs stay anonymous even on machines that ran `huggingface-cli login`.
 func scrubHFCredentials(env map[string]string) {
 	for k := range env {
 		for _, key := range hfCredentialEnvKeys {
@@ -297,6 +304,8 @@ func scrubHFCredentials(env map[string]string) {
 			}
 		}
 	}
+	k, _ := findEnvKey(env, hfImplicitTokenDisableKey)
+	env[k] = "1"
 }
 
 // hfEndpointIsMirrorHost reports whether endpoint points at a non-official Hugging Face host.
@@ -359,12 +368,23 @@ func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
 	return env
 }
 
+// isModelScopeSource reports whether a task explicitly selected ModelScope, which must never
+// be silently retried against the Hugging Face mirror fallback.
+func isModelScopeSource(source string) bool {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case DownloadSourceModelScope, "ms":
+		return true
+	}
+	return false
+}
+
 // polystrataMirrorRetryEligible reports whether a failed PolyStrata attempt may be retried
 // once against the official Hugging Face endpoint. Only the bundled hf-mirror endpoint
 // qualifies — a custom HF_ENDPOINT was chosen deliberately — and only when the failure
-// happened while downloading the model, never for cancellation, blockers, or engine setup.
-func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error) bool {
-	if err == nil || isProvisioningCancelled(ctx, err) {
+// happened while downloading the model, never for cancellation, blockers, engine-only
+// setup, or a task that explicitly asked for ModelScope.
+func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, modelSource string, engineOnly bool) bool {
+	if err == nil || isProvisioningCancelled(ctx, err) || engineOnly || isModelScopeSource(modelSource) {
 		return false
 	}
 	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
