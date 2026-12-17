@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/remote"
 )
 
@@ -199,7 +200,27 @@ func escapeURLPath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-func validateModelSourceOrigin(trimmed string) (string, *url.URL, *remote.RPCError) {
+func allowedHFEndpointHost(hfEndpoint string) string {
+	if hfEndpoint == "" || hasControlOrNonASCII(hfEndpoint) || strings.ContainsAny(hfEndpoint, "?#") {
+		return ""
+	}
+	parsed, err := url.Parse(hfEndpoint)
+	if err != nil || !isValidHFEndpointURL(parsed) {
+		return ""
+	}
+	return strings.ToLower(parsed.Host)
+}
+
+func isAllowedModelSourceHost(host, hfEndpoint string) bool {
+	switch host {
+	case "huggingface.co", provisioning.HFMirrorHost, "modelscope.cn":
+		return true
+	}
+	allowed := allowedHFEndpointHost(hfEndpoint)
+	return allowed != "" && host == allowed
+}
+
+func validateModelSourceOrigin(trimmed, hfEndpoint string) (string, *url.URL, *remote.RPCError) {
 	if trimmed == "" || hasControlOrNonASCII(trimmed) || strings.Contains(trimmed, "#") {
 		return "", nil, &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
 	}
@@ -208,7 +229,7 @@ func validateModelSourceOrigin(trimmed string) (string, *url.URL, *remote.RPCErr
 		return "", nil, &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
 	}
 	host := strings.ToLower(parsed.Host)
-	if host != "huggingface.co" && host != "modelscope.cn" {
+	if !isAllowedModelSourceHost(host, hfEndpoint) {
 		return "", nil, &remote.RPCError{Code: "invalid_params", Message: "invalid_model_source"}
 	}
 	if strings.Contains(trimmed, "?") && parsed.RawQuery != "download=true" && parsed.RawQuery != "download=1" {
@@ -217,12 +238,12 @@ func validateModelSourceOrigin(trimmed string) (string, *url.URL, *remote.RPCErr
 	return host, parsed, nil
 }
 
-func parseModelSourceDefaultName(rawURL string) (string, *remote.RPCError) {
+func parseModelSourceDefaultName(rawURL, hfEndpoint string) (string, *remote.RPCError) {
 	rewritten, _, rpcErr := rewriteModelScopeRepoAPIURL(rawURL)
 	if rpcErr != nil {
 		return "", rpcErr
 	}
-	host, parsed, rpcErr := validateModelSourceOrigin(strings.TrimRight(rewritten, "/"))
+	host, parsed, rpcErr := validateModelSourceOrigin(strings.TrimRight(rewritten, "/"), hfEndpoint)
 	if rpcErr != nil {
 		return "", rpcErr
 	}

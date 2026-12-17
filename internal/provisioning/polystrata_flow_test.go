@@ -277,3 +277,130 @@ if "--output" in args:
 		}
 	}
 }
+
+func envListLookup(env []string, key string) (string, bool, int) {
+	count := 0
+	var last string
+	var found bool
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(k, key) {
+			count++
+			last = v
+			found = true
+		}
+	}
+	return last, found, count
+}
+
+func TestPolystrataPrepareSetupEnvDisableXetForHFMirror(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. Both jsonl and text modes inject HF_HUB_DISABLE_XET=1 when HF mirror is active and unset/blank.
+	for _, mode := range []string{"jsonl", "text"} {
+		for _, tc := range []struct {
+			name string
+			env  map[string]string
+		}{
+			{
+				name: "unset",
+				env:  map[string]string{"HF_ENDPOINT": "https://hf-mirror.com"},
+			},
+			{
+				name: "whitespace",
+				env:  map[string]string{"HF_ENDPOINT": "https://hf-mirror.com", "HF_HUB_DISABLE_XET": "   "},
+			},
+			{
+				name: "lowercase_empty",
+				env:  map[string]string{"HF_ENDPOINT": "https://mirror.corp.example/hf", "hf_hub_disable_xet": ""},
+			},
+		} {
+			t.Run(mode+"_"+tc.name, func(t *testing.T) {
+				got, err := psPrepareSetupEnv(root, "huggingface", "http://127.0.0.1:7890", mode, tc.env)
+				if err != nil {
+					t.Fatalf("psPrepareSetupEnv: %v", err)
+				}
+				val, ok, count := envListLookup(got, "HF_HUB_DISABLE_XET")
+				if !ok || val != "1" || count != 1 {
+					t.Fatalf("expected single HF_HUB_DISABLE_XET=1, got val=%q ok=%v count=%d env=%v", val, ok, count, got)
+				}
+				if _, mutated := tc.env["HF_HUB_DISABLE_XET"]; tc.name == "unset" && mutated {
+					t.Fatal("psPrepareSetupEnv must not mutate caller env map")
+				}
+			})
+		}
+	}
+
+	// 2. Explicit caller value (including case-insensitive key) is preserved.
+	for _, mode := range []string{"jsonl", "text"} {
+		for _, key := range []string{"HF_HUB_DISABLE_XET", "hf_hub_disable_xet"} {
+			got, err := psPrepareSetupEnv(root, "huggingface", "", mode, map[string]string{
+				"HF_ENDPOINT": "https://hf-mirror.com",
+				key:           "0",
+			})
+			if err != nil {
+				t.Fatalf("psPrepareSetupEnv(%s, %s=0): %v", mode, key, err)
+			}
+			val, ok, count := envListLookup(got, "HF_HUB_DISABLE_XET")
+			if !ok || val != "0" || count != 1 {
+				t.Fatalf("expected explicit %s=0 preserved in %s mode, got val=%q ok=%v count=%d", key, mode, val, ok, count)
+			}
+		}
+	}
+
+	// 3. Non-mirror HF and ModelScope sources must not inject HF_HUB_DISABLE_XET.
+	noInjectCases := []struct {
+		name        string
+		modelSource string
+		mode        string
+		env         map[string]string
+	}{
+		{
+			name:        "modelscope_arg",
+			modelSource: "modelscope",
+			mode:        "jsonl",
+			env:         map[string]string{"HF_ENDPOINT": "https://hf-mirror.com"},
+		},
+		{
+			name:        "modelscope_inherited",
+			modelSource: "",
+			mode:        "text",
+			env:         map[string]string{"HF_ENDPOINT": "https://hf-mirror.com", "STRATA_SOURCE": "modelscope"},
+		},
+		{
+			name:        "ms_alias_inherited",
+			modelSource: "",
+			mode:        "jsonl",
+			env:         map[string]string{"HF_ENDPOINT": "https://hf-mirror.com", "STRATA_SOURCE": "ms"},
+		},
+		{
+			name:        "canonical_hf_unset",
+			modelSource: "huggingface",
+			mode:        "jsonl",
+			env:         map[string]string{},
+		},
+		{
+			name:        "canonical_hf_origin",
+			modelSource: "huggingface",
+			mode:        "text",
+			env:         map[string]string{"HF_ENDPOINT": "https://huggingface.co"},
+		},
+		{
+			name:        "canonical_hf_co",
+			modelSource: "huggingface",
+			mode:        "jsonl",
+			env:         map[string]string{"HF_ENDPOINT": "https://hf.co"},
+		},
+	}
+	for _, tc := range noInjectCases {
+		t.Run("no_inject_"+tc.name, func(t *testing.T) {
+			got, err := psPrepareSetupEnv(root, tc.modelSource, "", tc.mode, tc.env)
+			if err != nil {
+				t.Fatalf("psPrepareSetupEnv(%s): %v", tc.name, err)
+			}
+			if val, ok, _ := envListLookup(got, "HF_HUB_DISABLE_XET"); ok {
+				t.Fatalf("expected HF_HUB_DISABLE_XET not injected for %s, got %q", tc.name, val)
+			}
+		})
+	}
+}

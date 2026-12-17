@@ -21,12 +21,12 @@ func (m *DownloadManager) runModelDownload(
 	rewritten := provisioning.RewriteModelScopeLegacyURL(rawURL)
 	trimmed := strings.TrimRight(rewritten, "/")
 	modelKind := strings.TrimSpace(stringField(params, "model_kind"))
-	source, err := provisioning.ParseResolvableSource(trimmed, modelKind)
+	hfEndpoint := strings.TrimSpace(stringField(params, "hf_endpoint"))
+	source, err := provisioning.ParseResolvableSourceWithEndpoint(trimmed, modelKind, hfEndpoint)
 	if err != nil {
 		return 0, mapModelDownloadError(err)
 	}
 	proxyOrigin := strings.TrimSpace(stringField(params, "proxy_origin"))
-	hfEndpoint := strings.TrimSpace(stringField(params, "hf_endpoint"))
 	tokenEnv := strings.TrimSpace(stringField(params, "token_env"))
 	timeout := parseTimeoutSeconds(params["timeout_seconds"])
 	pinnedURL, err := m.resolvePinnedModelURL(ctx, source, provisioning.ModelResolveOptions{

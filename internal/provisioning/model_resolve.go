@@ -67,6 +67,12 @@ func ParseResolvableSource(rawURL, kind string) (ResolvableModelSource, error) {
 	return parseResolvableSourceWithEndpoint(rawURL, kind, "")
 }
 
+// ParseResolvableSourceWithEndpoint parses an HF or ModelScope GGUF, NInfer, or directory URL,
+// also accepting the host of hfEndpoint as a Hugging Face source.
+func ParseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) {
+	return parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint)
+}
+
 func parseResolvableSourceWithEndpoint(rawURL, kind, hfEndpoint string) (ResolvableModelSource, error) {
 	kind = firstNonEmpty(kind, "auto")
 	if (kind != "auto" && kind != "gguf" && kind != "ninfer" && kind != "directory") ||

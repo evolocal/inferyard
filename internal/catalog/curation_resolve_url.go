@@ -108,6 +108,21 @@ func effectiveCurationHFEndpoint(override string) string {
 	return normalizeCurationHFEndpoint(os.Getenv("HF_ENDPOINT"), false)
 }
 
+func isCurationHFOriginHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "huggingface.co" || strings.HasSuffix(h, ".huggingface.co") ||
+		h == "hf.co" || strings.HasSuffix(h, ".hf.co")
+}
+
+func isCurationHFMirrorEndpoint(hfBase string) bool {
+	u, err := url.Parse(strings.TrimSpace(hfBase))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host != "" && !isCurationHFOriginHost(host)
+}
+
 func effectiveCurationMSEndpoint(override string) string {
 	cleaned := strings.TrimRight(strings.TrimSpace(override), "/")
 	if cleaned == "" || !isCleanASCIIURL(cleaned) {

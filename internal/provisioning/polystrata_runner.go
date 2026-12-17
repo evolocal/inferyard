@@ -75,6 +75,18 @@ func psLookupEnvValue(envMap map[string]string, target string) string {
 	return ""
 }
 
+func psSetDefaultEnv(envMap map[string]string, target, value string) {
+	if strings.TrimSpace(psLookupEnvValue(envMap, target)) != "" {
+		return
+	}
+	for k := range envMap {
+		if strings.EqualFold(k, target) && k != target {
+			delete(envMap, k)
+		}
+	}
+	envMap[target] = value
+}
+
 func psReplaceNoProxyEnv(env []string, value string) []string {
 	filtered := make([]string, 0, len(env)+2)
 	for _, entry := range env {
@@ -108,16 +120,19 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv 
 	if modelSource != "" {
 		envMap["STRATA_SOURCE"] = modelSource
 	}
-	baseEnv := make([]string, 0, len(envMap))
-	for k, v := range envMap {
-		baseEnv = append(baseEnv, k+"="+v)
-	}
 	effectiveSource := strings.ToLower(strings.TrimSpace(psLookupEnvValue(envMap, "STRATA_SOURCE")))
 	isModelScopeSource := effectiveSource == "modelscope" || effectiveSource == "ms"
 	hfEndpointRaw := strings.TrimSpace(psLookupEnvValue(envMap, "HF_ENDPOINT"))
 	effHFEndpoint := normalizeHFEndpoint(hfEndpointRaw)
 	isHFMirror := !isModelScopeSource &&
 		hfEndpointRaw != "" && !isHFOriginHost(endpointHostname(effHFEndpoint))
+	if isHFMirror {
+		psSetDefaultEnv(envMap, "HF_HUB_DISABLE_XET", "1")
+	}
+	baseEnv := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		baseEnv = append(baseEnv, k+"="+v)
+	}
 	if isHFMirror && mode == "jsonl" {
 		// Force direct connections for HF mirror model downloads, bypassing explicit,
 		// environment, and OS system proxies (including macOS _scproxy via NO_PROXY=*).

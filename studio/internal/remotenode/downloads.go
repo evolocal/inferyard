@@ -360,7 +360,11 @@ func (m *DownloadManager) planDownload(kind, sourceURL string, managed bool, par
 	keepPartial := resumeFlag && !managed
 
 	if kind == "model" {
-		defaultName, rpcErr := parseModelSourceDefaultName(sourceURL)
+		if rpcErr := validateHFEndpoint(params["hf_endpoint"]); rpcErr != nil {
+			return downloadPlan{}, rpcErr
+		}
+		hfEndpoint, _ := params["hf_endpoint"].(string)
+		defaultName, rpcErr := parseModelSourceDefaultName(sourceURL, hfEndpoint)
 		if rpcErr != nil {
 			return downloadPlan{}, rpcErr
 		}
