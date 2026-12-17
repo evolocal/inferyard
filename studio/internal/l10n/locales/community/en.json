@@ -109,6 +109,8 @@
   "community.space.feedback.empty_title": "No Feedback Tickets",
   "community.space.feedback.empty_desc": "Tickets you submit from Studio or CLI will appear here with status updates and replies.",
   "community.space.feedback.admin_reply": "Team Reply",
+  "community.space.feedback.show_attachment_one": "Show 1 screenshot",
+  "community.space.feedback.show_attachments": "Show {count} screenshots",
   "community.space.feedback.show_diag": "Show Diagnostics",
   "community.space.feedback.hide_diag": "Hide Diagnostics",
   "community.space.feedback.github_issue": "GitHub Issue",

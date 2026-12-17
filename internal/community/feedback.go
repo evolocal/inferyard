@@ -1,12 +1,15 @@
 package community
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -84,11 +87,12 @@ type FeedbackPayload struct {
 
 // FeedbackSubmitResult captures the receipt from POST /functions/v1/inferyard-feedback.
 type FeedbackSubmitResult struct {
-	Outcome      string `json:"outcome"`
-	TicketID     int64  `json:"ticket_id"`
-	Status       string `json:"status"`
-	WorkspaceURL string `json:"workspace_url"`
-	Error        string `json:"error,omitempty"`
+	Outcome          string `json:"outcome"`
+	TicketID         int64  `json:"ticket_id"`
+	Status           string `json:"status"`
+	WorkspaceURL     string `json:"workspace_url"`
+	AttachmentsCount int    `json:"attachments_count,omitempty"`
+	Error            string `json:"error,omitempty"`
 }
 
 // FeedbackDiagnosticsInput collects raw local metadata before redaction and bounding.
@@ -112,10 +116,11 @@ type FeedbackDiagnosticsInput struct {
 	LogTail       string
 }
 
-// SubmitFeedbackOptions configures optional user guard and HTTP client for SubmitFeedback.
+// SubmitFeedbackOptions configures optional user guard, HTTP client, and screenshots for SubmitFeedback.
 type SubmitFeedbackOptions struct {
 	ExpectedUserID string
 	Client         *http.Client
+	Attachments    []FeedbackAttachmentUpload
 }
 
 // IsValidFeedbackSource reports whether s is an accepted feedback source.
@@ -236,7 +241,19 @@ func SubmitFeedback(ctx context.Context, payload FeedbackPayload, opts SubmitFee
 	if err := ValidateFeedbackPayload(&payload); err != nil {
 		return FeedbackSubmitResult{}, err
 	}
-	status, raw, err := postFeedbackWithRefresh(ctx, payload, opts)
+	attachments, err := ValidateFeedbackAttachments(opts.Attachments)
+	if err != nil {
+		return FeedbackSubmitResult{}, err
+	}
+	var multipartBody []byte
+	var multipartContentType string
+	if len(attachments) > 0 {
+		multipartBody, multipartContentType, err = buildFeedbackMultipartBody(payload, attachments)
+		if err != nil {
+			return FeedbackSubmitResult{}, err
+		}
+	}
+	status, raw, err := postFeedbackWithRefresh(ctx, payload, multipartBody, multipartContentType, opts)
 	if err != nil {
 		return FeedbackSubmitResult{}, err
 	}
@@ -250,13 +267,19 @@ func feedbackUserAgent(source string) string {
 	return cliUserAgent
 }
 
-func postFeedbackWithRefresh(ctx context.Context, payload FeedbackPayload, opts SubmitFeedbackOptions) (int, []byte, error) {
+func postFeedbackWithRefresh(
+	ctx context.Context,
+	payload FeedbackPayload,
+	multipartBody []byte,
+	multipartContentType string,
+	opts SubmitFeedbackOptions,
+) (int, []byte, error) {
 	userAgent := feedbackUserAgent(payload.Source)
 	token, err := loadAccessTokenForUser(opts.ExpectedUserID)
 	if err != nil {
 		return 0, nil, wrapFeedbackAuthLoadError(err)
 	}
-	status, raw, err := postFeedback(ctx, opts.Client, token, userAgent, payload)
+	status, raw, err := postFeedback(ctx, opts.Client, token, userAgent, payload, multipartBody, multipartContentType)
 	if err != nil || status != http.StatusUnauthorized {
 		return status, raw, err
 	}
@@ -267,7 +290,7 @@ func postFeedbackWithRefresh(ctx context.Context, payload FeedbackPayload, opts 
 	if opts.ExpectedUserID != "" && refreshed.UserID != opts.ExpectedUserID {
 		return 0, nil, ErrAccountChanged
 	}
-	return postFeedback(ctx, opts.Client, refreshed.AccessToken, userAgent, payload)
+	return postFeedback(ctx, opts.Client, refreshed.AccessToken, userAgent, payload, multipartBody, multipartContentType)
 }
 
 func decodeFeedbackResponse(status int, raw []byte) (FeedbackSubmitResult, error) {
@@ -304,13 +327,41 @@ func isValidFeedbackCreatedResponse(status int, out FeedbackSubmitResult, decode
 	return decodeErr == nil && out.Outcome == "created" && out.TicketID > 0 && out.Error == ""
 }
 
-func postFeedback(ctx context.Context, client *http.Client, token, userAgent string, payload FeedbackPayload) (int, []byte, error) {
-	return httpJSON(ctx, client, http.MethodPost, SupabaseURL()+"/functions/v1/inferyard-feedback", map[string]string{
-		"Authorization": "Bearer " + token,
-		"apikey":        SupabasePublishableKey(),
-		"Content-Type":  "application/json",
-		"User-Agent":    userAgent,
-	}, payload)
+func postFeedback(
+	ctx context.Context,
+	client *http.Client,
+	token, userAgent string,
+	payload FeedbackPayload,
+	multipartBody []byte,
+	multipartContentType string,
+) (int, []byte, error) {
+	endpoint := SupabaseURL() + "/functions/v1/inferyard-feedback"
+	if len(multipartBody) == 0 {
+		return httpJSON(ctx, client, http.MethodPost, endpoint, map[string]string{
+			"Authorization": "Bearer " + token,
+			"apikey":        SupabasePublishableKey(),
+			"Content-Type":  "application/json",
+			"User-Agent":    userAgent,
+		}, payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(multipartBody))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("apikey", SupabasePublishableKey())
+	req.Header.Set("Content-Type", multipartContentType)
+	req.Header.Set("User-Agent", userAgent)
+	if client == nil {
+		client = &http.Client{Timeout: 60 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	return resp.StatusCode, out, err
 }
 
 func wrapFeedbackAuthLoadError(err error) error {
@@ -334,6 +385,16 @@ func mapFeedbackHTTPError(status int, errMsg string) error {
 		return fmt.Errorf("%w: %s", ErrRateLimited, errMsg)
 	case "payload_too_large":
 		return fmt.Errorf("%w: %s", ErrPayloadTooLarge, errMsg)
+	case "too_many_screenshots":
+		return fmt.Errorf("%w: %s", ErrTooManyScreenshots, errMsg)
+	case "screenshot_too_large":
+		return fmt.Errorf("%w: %s", ErrScreenshotTooLarge, errMsg)
+	case "invalid_screenshot_type", "empty_screenshot":
+		return fmt.Errorf("%w: %s", ErrInvalidScreenshot, errMsg)
+	case "screenshot_upload_failed":
+		return fmt.Errorf("%w: %s", ErrScreenshotUploadFailed, errMsg)
+	case "screenshot_upload_incomplete":
+		return fmt.Errorf("%w: %s", ErrScreenshotUploadIncomplete, errMsg)
 	}
 	switch status {
 	case http.StatusUnauthorized:

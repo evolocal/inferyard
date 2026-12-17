@@ -147,12 +147,16 @@ func TestSpaceAPIsAndTokenRefreshRetry(t *testing.T) {
 			_, _ = w.Write([]byte(`true`))
 		case "/rest/v1/feedback_tickets":
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`[{"id":42,"schema_version":"feedback-ticket.v1","source":"studio","category":"bug","title":"Crash","description":"Details","status":"open","diagnostics":{"os":"darwin"},"created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}]`))
+			_, _ = w.Write([]byte(`[{"id":42,"schema_version":"feedback-ticket.v1","source":"studio","category":"bug","title":"Crash","description":"Details","status":"open","diagnostics":{"os":"darwin"},"attachments":[{"path":"uid-1/42/shot.png","filename":"shot.png","content_type":"image/png","size_bytes":1234,"width":800,"height":600}],"created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}]`))
 		case "/rest/v1/rpc/close_my_feedback_ticket":
 			w.WriteHeader(http.StatusNoContent)
-		case "/rest/v1/rpc/delete_my_feedback_ticket":
+		case "/functions/v1/inferyard-feedback":
+			if r.Method != http.MethodDelete || r.URL.Query().Get("id") != "42" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`true`))
+			_, _ = w.Write([]byte(`{"outcome":"deleted","ticket_id":42}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -192,7 +196,7 @@ func TestSpaceAPIsAndTokenRefreshRetry(t *testing.T) {
 	}
 
 	tickets, err := FetchMyFeedbackTickets(context.Background(), "uid-1", srv.Client())
-	if err != nil || len(tickets) != 1 || tickets[0].ID != 42 {
+	if err != nil || len(tickets) != 1 || tickets[0].ID != 42 || len(tickets[0].Attachments) != 1 || tickets[0].Attachments[0].Filename != "shot.png" {
 		t.Fatalf("FetchMyFeedbackTickets failed: %+v err=%v", tickets, err)
 	}
 	if err := CloseMyFeedbackTicket(context.Background(), "uid-1", 42, srv.Client()); err != nil {

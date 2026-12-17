@@ -42,13 +42,13 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 	}
 
 	ui.Column().Key("space-feedback-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(func() {
-		for _, ticket := range sp.tickets {
-			s.renderMyFeedbackCard(sp, ticket)
+		for i, ticket := range sp.tickets {
+			s.renderMyFeedbackCard(sp, ticket, i)
 		}
 	})
 }
 
-func (s *viewState) renderMyFeedbackCard(sp *spaceUIState, ticket community.MyFeedbackTicket) {
+func (s *viewState) renderMyFeedbackCard(sp *spaceUIState, ticket community.MyFeedbackTicket, ticketIdx int) {
 	c := ui.Current()
 	t := tokens()
 	cardKey := fmt.Sprintf("my-fb-%d", ticket.ID)
@@ -92,6 +92,24 @@ func (s *viewState) renderMyFeedbackCard(sp *spaceUIState, ticket community.MyFe
 
 		if strings.TrimSpace(ticket.Description) != "" {
 			prettyText(strings.TrimSpace(ticket.Description)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+		}
+
+		if len(ticket.Attachments) > 0 {
+			autoLoad := ticketIdx < spaceAttachmentAutoLoadTicketLimit ||
+				(sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID) ||
+				(sp.loadedAttachments != nil && sp.loadedAttachments[ticket.ID])
+			if autoLoad {
+				s.renderSpaceFeedbackAttachments(sp, cardKey, ticket.Attachments)
+			} else {
+				lbl := trf("community.space.feedback.show_attachments", "count", len(ticket.Attachments))
+				if len(ticket.Attachments) == 1 {
+					lbl = tr("community.space.feedback.show_attachment_one")
+				}
+				inlineButton(design.ButtonSecondary, lbl).Key(cardKey + "-attachments-load").Style(style.AlignSelf(style.Start)).OnClick(func() {
+					markSpaceTicketAttachmentsLoaded(sp, ticket.ID)
+					s.notify()
+				})
+			}
 		}
 
 		if strings.TrimSpace(ticket.AdminReply) != "" {
