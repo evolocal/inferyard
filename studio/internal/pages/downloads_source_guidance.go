@@ -375,17 +375,28 @@ func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
 	if task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
 		return
 	}
-	cause := strings.TrimSpace(task.Result.MirrorFallbackCause)
-	if line, ok := humanKnown(cause); ok && strings.TrimSpace(line) != "" {
-		cause = strings.TrimSpace(line)
-	}
-	hint := trf("downloads.model.mirror_fallback_hint", "cause", pick(cause == "", "-", cause))
+	hint := trf("downloads.model.mirror_fallback_hint", "cause", mirrorFallbackCauseLabel(task.Result.MirrorFallbackCause))
 	collapseReveal("model-mirror-fallback-"+task.TaskId, hint != "", 0, func() {
 		t := tokens()
 		applyMaterial(ui.Column().Key("model-mirror-fallback-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
 			secondaryCaption(hint)
 		})
 	})
+}
+
+// mirrorFallbackCauseLabel renders a short phrase for the fallback cause on a completed
+// task. A full failure sentence would tell the user to retry a download that already
+// succeeded, so known causes use phrase-level copy and unknown ones fall back to the code.
+func mirrorFallbackCauseLabel(cause string) string {
+	code := strings.TrimSpace(cause)
+	if code == "" {
+		return "-"
+	}
+	key := "downloads.model.mirror_fallback_cause." + code
+	if label := tr(key); label != key {
+		return label
+	}
+	return code
 }
 
 func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
