@@ -99,6 +99,7 @@ func RunMatrix(
 	}
 
 	studioReport, exportProblem := exportMatrixReport(ctx, records, outDir, deps)
+	enrichSummaryTuningVerdicts(trials, records, st.CaseQualities, studioReport)
 	status := "complete"
 	exitCode := ExitComplete
 	if blockedReason != "" {
@@ -137,6 +138,7 @@ func RunMatrix(
 	if err := writePrettyJSON(filepath.Join(outDir, "matrix-summary.json"), summary); err != nil {
 		return 0, nil, err
 	}
+	appendMatrixTuningLedger(outDir, summary, trials, records, st, deps)
 	return exitCode, summary, nil
 }
 

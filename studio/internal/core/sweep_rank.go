@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"inferyard/internal/catalog"
+	"inferyard/internal/tuning"
 	"math"
 	"slices"
 	"strings"
@@ -14,10 +15,12 @@ const (
 	SweepDefaultPromoteK = 3
 	sweepNearestCount    = 3
 
-	SweepReasonOnlyQualified  = "only_qualified"
-	SweepReasonBestQuality    = "best_quality"
-	SweepReasonTieFaster      = "tie_faster"
-	SweepReasonTieLowerMemory = "tie_lower_memory"
+	SweepReasonOnlyQualified     = "only_qualified"
+	SweepReasonBestQuality       = "best_quality"
+	SweepReasonTieFaster         = "tie_faster"
+	SweepReasonTieLowerMemory    = "tie_lower_memory"
+	SweepReasonTieWithinNoise    = "tie_within_noise"
+	SweepReasonLosslessPreferred = "lossless_preferred"
 
 	SweepSpeedDecode = CompareSpeedDecode
 	SweepSpeedOutput = CompareSpeedOutput
@@ -28,6 +31,7 @@ type SweepRecommendation struct {
 	Reason      string `json:"reason,omitempty"`
 	Nearest     []int  `json:"nearest,omitempty"`
 	SpeedMetric string `json:"speed_metric,omitempty"`
+	Lossy       bool   `json:"lossy,omitempty"`
 }
 
 type SweepRanking struct {
@@ -66,15 +70,25 @@ type sweepRankEntry struct {
 	index         int
 	passed        int64
 	speed, memory float64
+	lossy         bool
 }
 
 func sweepEntry(it SweepItem, metric string) (sweepRankEntry, bool) {
+	if it.ParamMismatchCount > 0 || it.NoiseStatus == tuning.NoisePaused {
+		return sweepRankEntry{}, false
+	}
 	passed, okPassed := sweepPassed(it.Metrics)
 	speed := SweepSpeedTPS(it.Metrics, metric)
 	if !okPassed || speed == nil || math.IsNaN(*speed) || it.Metrics.PeakMemoryBytes == nil {
 		return sweepRankEntry{}, false
 	}
-	return sweepRankEntry{index: it.Index, passed: passed, speed: *speed, memory: *it.Metrics.PeakMemoryBytes}, true
+	return sweepRankEntry{
+		index:  it.Index,
+		passed: passed,
+		speed:  *speed,
+		memory: *it.Metrics.PeakMemoryBytes,
+		lossy:  it.Lossy,
+	}, true
 }
 
 func SweepUnranked(it SweepItem, metric string) bool {
@@ -82,14 +96,48 @@ func SweepUnranked(it SweepItem, metric string) bool {
 	return it.Status == SweepItemDone && !ok
 }
 
-func fasterOrLighter(a, b sweepRankEntry) bool {
-	if a.speed != b.speed {
-		return a.speed > b.speed
-	}
+func lighterOrEarlier(a, b sweepRankEntry) bool {
 	if a.memory != b.memory {
 		return a.memory < b.memory
 	}
 	return a.index < b.index
+}
+
+func speedTiedToMax(speed, maxSpeed float64) bool {
+	return speed == maxSpeed || tuning.SpeedWithinNoiseBand(speed, maxSpeed, tuning.DefaultNoiseBandPct)
+}
+
+func pickFastest(es []sweepRankEntry) (int, int, bool) {
+	maxSpeed := es[0].speed
+	for _, e := range es[1:] {
+		maxSpeed = max(maxSpeed, e.speed)
+	}
+	best, speedTied := -1, 0
+	allSameSpeed := true
+	for i, e := range es {
+		if !speedTiedToMax(e.speed, maxSpeed) {
+			continue
+		}
+		speedTied++
+		if e.speed != maxSpeed {
+			allSameSpeed = false
+		}
+		if best < 0 || lighterOrEarlier(e, es[best]) {
+			best = i
+		}
+	}
+	return best, speedTied, allSameSpeed
+}
+
+func splitLossyTrack(entries []sweepRankEntry) (lossless, lossy []sweepRankEntry) {
+	for _, e := range entries {
+		if e.lossy {
+			lossy = append(lossy, e)
+		} else {
+			lossless = append(lossless, e)
+		}
+	}
+	return lossless, lossy
 }
 
 func pickBest(es []sweepRankEntry) (int, string) {
@@ -97,28 +145,30 @@ func pickBest(es []sweepRankEntry) (int, string) {
 	for _, e := range es[1:] {
 		maxPassed = max(maxPassed, e.passed)
 	}
-	best, tied := -1, 0
+	qTiedIdx := make([]int, 0, len(es))
+	qTied := make([]sweepRankEntry, 0, len(es))
 	for i, e := range es {
-		if e.passed < maxPassed-SweepTieQuestions {
-			continue
-		}
-		tied++
-		if best < 0 || fasterOrLighter(e, es[best]) {
-			best = i
+		if e.passed >= maxPassed-SweepTieQuestions {
+			qTiedIdx = append(qTiedIdx, i)
+			qTied = append(qTied, e)
 		}
 	}
+	bestLocal, speedTied, allSameSpeed := pickFastest(qTied)
+	best := qTiedIdx[bestLocal]
+
 	if len(es) == 1 {
 		return best, SweepReasonOnlyQualified
 	}
-	if tied == 1 {
+	if len(qTied) == 1 {
 		return best, SweepReasonBestQuality
 	}
-	for i, e := range es {
-		if i != best && e.passed >= maxPassed-SweepTieQuestions && e.speed == es[best].speed {
-			return best, SweepReasonTieLowerMemory
-		}
+	if speedTied == 1 {
+		return best, SweepReasonTieFaster
 	}
-	return best, SweepReasonTieFaster
+	if !allSameSpeed {
+		return best, SweepReasonTieWithinNoise
+	}
+	return best, SweepReasonTieLowerMemory
 }
 
 func SweepDisplayMetric(rec SweepRecord) string {
@@ -152,19 +202,21 @@ func RankSweepItemsBy(items []SweepItem, floor float64, metric string, include f
 			below = append(below, e)
 		}
 	}
-	for len(qualified) > 0 {
-		i, _ := pickBest(qualified)
-		r.Qualified = append(r.Qualified, qualified[i].index)
-		qualified = slices.Delete(qualified, i, i+1)
+	lossless, lossy := splitLossyTrack(qualified)
+	for len(lossless) > 0 {
+		i, _ := pickBest(lossless)
+		r.Qualified = append(r.Qualified, lossless[i].index)
+		lossless = slices.Delete(lossless, i, i+1)
 	}
-	slices.SortStableFunc(below, func(a, b sweepRankEntry) int {
-		if fasterOrLighter(a, b) {
-			return -1
-		}
-		return 1
-	})
-	for _, e := range below {
-		r.BelowFloor = append(r.BelowFloor, e.index)
+	for len(lossy) > 0 {
+		i, _ := pickBest(lossy)
+		r.Qualified = append(r.Qualified, lossy[i].index)
+		lossy = slices.Delete(lossy, i, i+1)
+	}
+	for len(below) > 0 {
+		i, _, _ := pickFastest(below)
+		r.BelowFloor = append(r.BelowFloor, below[i].index)
+		below = slices.Delete(below, i, i+1)
 	}
 	return r
 }
@@ -204,8 +256,25 @@ func recommendSweep(items []SweepItem, floor float64) SweepRecommendation {
 		}
 	}
 	if len(qualified) > 0 {
-		i, reason := pickBest(qualified)
-		return SweepRecommendation{Index: ptr(qualified[i].index), Reason: reason, SpeedMetric: metric}
+		lossless, lossy := splitLossyTrack(qualified)
+		if len(lossless) == 0 {
+			i, reason := pickBest(lossy)
+			return SweepRecommendation{Index: ptr(lossy[i].index), Reason: reason, SpeedMetric: metric, Lossy: true}
+		}
+		i, reason := pickBest(lossless)
+		win := lossless[i]
+		if len(lossy) > 0 {
+			allBest, allReason := pickBest(qualified)
+			switch {
+			case qualified[allBest].lossy:
+				reason = SweepReasonLosslessPreferred
+			case qualified[allBest].index == win.index:
+				reason = allReason
+			case reason == SweepReasonOnlyQualified:
+				reason = SweepReasonLosslessPreferred
+			}
+		}
+		return SweepRecommendation{Index: ptr(win.index), Reason: reason, SpeedMetric: metric}
 	}
 	below := RankSweepItems(items, floor, nil).BelowFloor
 	return SweepRecommendation{Nearest: slices.Clone(below[:min(sweepNearestCount, len(below))]), SpeedMetric: metric}

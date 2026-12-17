@@ -58,7 +58,9 @@ func (s *Service) resolveSweepReasoning(raw string) (string, *ApiError) {
 func sweepItemsFromPlan(plan SweepPlan) ([]SweepItem, *ApiError) {
 	items, pending := make([]SweepItem, 0, len(plan.Items)), 0
 	for _, item := range plan.Items {
-		items = append(items, SweepItem{SweepPlanItem: item, Round: sweepParamRound})
+		si := SweepItem{SweepPlanItem: item, Round: sweepParamRound}
+		annotateSweepItemArgs(plan.Family, &si)
+		items = append(items, si)
 		if item.Status == SweepItemPending {
 			pending++
 		}
@@ -378,13 +380,8 @@ func (s *Service) runSweep(ctx context.Context, rec *SweepRecord) {
 			return
 		}
 	}
-	completeSweep(rec)
+	s.completeSweep(rec)
 	s.persistSweep(rec)
-}
-
-func completeSweep(rec *SweepRecord) {
-	rec.State = SweepStateCompleted
-	rec.Recommendation = rec.EffectiveRecommendation()
 }
 
 func (rec SweepRecord) awaitingPromotion() bool {
@@ -406,7 +403,7 @@ func hasOpenSweepItems(rec *SweepRecord) bool {
 func (s *Service) finishCancelledSweep(rec *SweepRecord, from int) {
 	if !s.sweepCancelledByUser() {
 		if !hasOpenSweepItems(rec) {
-			completeSweep(rec)
+			s.completeSweep(rec)
 		}
 		log.Printf("sweep %s: stopped by shutdown in state %s", rec.ID, rec.State)
 		s.persistSweep(rec)
@@ -452,7 +449,9 @@ func (s *Service) promoteSweep(t sweepTarget, rec *SweepRecord) bool {
 			}
 			pi.Index, pi.Family = next, parent.Family
 			next++
-			rec.Items = append(rec.Items, SweepItem{SweepPlanItem: pi, Round: sweepParamRound, Parent: ptr(idx)})
+			si := SweepItem{SweepPlanItem: pi, Round: sweepParamRound, Parent: ptr(idx)}
+			annotateSweepItemArgs(pi.Family, &si)
+			rec.Items = append(rec.Items, si)
 			added = true
 		}
 	}
@@ -491,7 +490,9 @@ func (s *Service) sweepPrepFor(req SweepStartRequest, rec *SweepRecord) (sweepPr
 		}
 		items := make([]SweepItem, 0, len(plan.Items))
 		for _, it := range plan.Items {
-			items = append(items, SweepItem{SweepPlanItem: it, Round: sweepComboRound})
+			si := SweepItem{SweepPlanItem: it, Round: sweepComboRound}
+			annotateSweepItemArgs(it.Family, &si)
+			items = append(items, si)
 		}
 		return "", items, nil
 	}}, nil

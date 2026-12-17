@@ -17,9 +17,11 @@ import (
 )
 
 type matrixState struct {
-	StartedAt string
-	Trials    map[string]map[string]any
-	Smoke     map[string]map[string]any
+	StartedAt      string
+	Trials         map[string]map[string]any
+	Smoke          map[string]map[string]any
+	CaseQualities  map[string]map[string]string
+	LedgerRecorded map[string]bool
 }
 
 func nowISO(nowFn func() time.Time) string {
@@ -59,6 +61,12 @@ func saveMatrixState(outDir string, st *matrixState) error {
 		"started_at": st.StartedAt,
 		"trials":     st.Trials,
 		"smoke":      st.Smoke,
+	}
+	if len(st.CaseQualities) > 0 {
+		doc["case_qualities"] = st.CaseQualities
+	}
+	if len(st.LedgerRecorded) > 0 {
+		doc["ledger_recorded"] = st.LedgerRecorded
 	}
 	return writePrettyJSON(filepath.Join(outDir, "state.json"), doc)
 }
@@ -104,9 +112,11 @@ func openOutput(plan map[string]any, outDir string, nowFn func() time.Time) (*ma
 		return nil, err
 	}
 	st := &matrixState{
-		StartedAt: nowISO(nowFn),
-		Trials:    map[string]map[string]any{},
-		Smoke:     map[string]map[string]any{},
+		StartedAt:      nowISO(nowFn),
+		Trials:         map[string]map[string]any{},
+		Smoke:          map[string]map[string]any{},
+		CaseQualities:  map[string]map[string]string{},
+		LedgerRecorded: map[string]bool{},
 	}
 	if err := saveMatrixState(outDir, st); err != nil {
 		return nil, err
@@ -128,9 +138,11 @@ func loadMatrixState(path string) (*matrixState, error) {
 		return nil, errors.New("invalid state.json")
 	}
 	st := &matrixState{
-		StartedAt: asString(doc["started_at"]),
-		Trials:    map[string]map[string]any{},
-		Smoke:     map[string]map[string]any{},
+		StartedAt:      asString(doc["started_at"]),
+		Trials:         map[string]map[string]any{},
+		Smoke:          map[string]map[string]any{},
+		CaseQualities:  map[string]map[string]string{},
+		LedgerRecorded: map[string]bool{},
 	}
 	for k, v := range asMap(doc["trials"]) {
 		if m := asMap(v); m != nil {
@@ -140,6 +152,24 @@ func loadMatrixState(path string) (*matrixState, error) {
 	for k, v := range asMap(doc["smoke"]) {
 		if m := asMap(v); m != nil {
 			st.Smoke[k] = m
+		}
+	}
+	for tid, rawMap := range asMap(doc["case_qualities"]) {
+		if cm := asMap(rawMap); len(cm) > 0 {
+			qual := make(map[string]string, len(cm))
+			for cid, qv := range cm {
+				if qs := asString(qv); qs != "" {
+					qual[cid] = qs
+				}
+			}
+			if len(qual) > 0 {
+				st.CaseQualities[tid] = qual
+			}
+		}
+	}
+	for tid, rawVal := range asMap(doc["ledger_recorded"]) {
+		if asBool(rawVal) {
+			st.LedgerRecorded[tid] = true
 		}
 	}
 	return st, nil

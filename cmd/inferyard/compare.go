@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 
+	"inferyard/internal/config"
 	"inferyard/internal/reporting"
 )
 
@@ -75,9 +76,12 @@ func runCompare(args []string) int {
 
 func runCompareEngines(args []string) int {
 	fs := flag.NewFlagSet("compare-engines", flag.ContinueOnError)
-	planFlag := fs.String("plan", "", "frozen engine comparison plan JSON path (required)")
-	batchFlag := fs.String("batch", "", "frozen batch directory (required)")
+	planFlag := fs.String("plan", "", "frozen engine or tuning comparison plan JSON path (required)")
+	batchFlag := fs.String("batch", "", "frozen batch directory (required unless --block is set for tuning plans)")
+	var blockFlags stringSliceFlag
+	fs.Var(&blockFlags, "block", "ordered block trial directory for tuning-comparison-plan.v1 (repeatable)")
 	outFlag := fs.String("out", "", "new output directory (required)")
+	ledgerFlag := fs.String("ledger", "", "optional tuning-ledger.jsonl path to append one tuning-ledger.v1 entry (tuning plans only)")
 	if code, ok := parseFlagSet(fs, "compare-engines", args); !ok {
 		return code
 	}
@@ -87,10 +91,50 @@ func runCompareEngines(args []string) int {
 	plan := canonicalPath(*planFlag)
 	batch := canonicalPath(*batchFlag)
 	out := canonicalPath(*outFlag)
+	ledger := canonicalPath(*ledgerFlag)
+	producer := map[string]any{"tool_source_sha256": reporting.ToolSourceSHA256(cliToolVersion())}
+
+	if config.IsTuningComparisonPlanFile(plan) {
+		if plan == "" || out == "" || (batch == "" && len(blockFlags) == 0) {
+			return emitArgumentError("compare-engines", "tuning comparison requires --plan, --out, and either --batch or --block")
+		}
+		if batch != "" && len(blockFlags) > 0 {
+			return emitArgumentError("compare-engines", "arguments --batch and --block are mutually exclusive")
+		}
+		blockDirs := make([]string, len(blockFlags))
+		for i, raw := range blockFlags {
+			blockDirs[i] = canonicalPath(raw)
+		}
+		result, err := reporting.WriteTuningComparison(context.Background(), reporting.TuningComparisonReportOptions{
+			PlanPath:   plan,
+			BatchRoot:  batch,
+			BlockDirs:  blockDirs,
+			OutDir:     out,
+			LedgerPath: ledger,
+			Producer:   producer,
+		})
+		if err != nil {
+			return handleContractOrIOError("compare-engines", err)
+		}
+		return emitResult(exitOK, commandResult{
+			Command:      "compare-engines",
+			Status:       "derived",
+			Completeness: "complete",
+			EvidenceDir:  &out,
+			Limitations:  stringSliceFromAny(result["limitations"]),
+			Details:      result,
+		})
+	}
+
+	if len(blockFlags) > 0 {
+		return emitArgumentError("compare-engines", "--block is only supported for tuning-comparison-plan.v1")
+	}
+	if flagWasSet(fs, "ledger") {
+		return emitArgumentError("compare-engines", "--ledger is only supported for tuning-comparison-plan.v1")
+	}
 	if plan == "" || batch == "" || out == "" {
 		return emitArgumentError("compare-engines", "--plan, --batch, and --out are required")
 	}
-	producer := map[string]any{"tool_source_sha256": reporting.ToolSourceSHA256(cliToolVersion())}
 	result, err := reporting.WriteEngineComparisonV2WithProducer(
 		context.Background(), plan, batch, out, producer,
 	)

@@ -111,6 +111,10 @@ func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord,
 				renderSweepDetailMetaPair(c, tr(c, "common.duration"), dur)
 				hasMeta = true
 			}
+			if flips := formatSweepPairedFlips(item.PairedFlips); flips != "" {
+				renderSweepDetailMetaPair(c, tr(c, "sweep.result.paired_flips"), flips)
+				hasMeta = true
+			}
 			if item.Status == core.SweepItemExcluded {
 				if reason := sweepExcludeSummary(c, item); reason != "" {
 					prettyText(c, reason).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -123,6 +127,7 @@ func (s *viewState) renderSweepDetailHeader(c *ui.Context, rec core.SweepRecord,
 			if item.Exclusivity == core.ExclusivityExternal {
 				smBadge(c, tr(c, "sweep.result.interfered"), stateWarning, badgeSoft)
 			}
+			renderSweepTuningBadges(c, item)
 		})
 		if !(hasCmd || hasLog || hasReport || canSave) {
 			return

@@ -195,6 +195,94 @@
           },
           "run_path": {
             "$ref": "#/$defs/nullable_non_empty_string"
+          },
+          "lossy": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lossy_reasons": {
+            "$ref": "#/$defs/nullable_string_array"
+          },
+          "startup_params_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "verified",
+                  "unverified",
+                  "mismatch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startup_params_mismatch_count": {
+            "$ref": "#/$defs/nullable_non_negative_integer"
+          },
+          "noise_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "clean",
+                  "noisy",
+                  "paused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "noise_reasons": {
+            "$ref": "#/$defs/nullable_string_array"
+          },
+          "paired_flips": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/paired_flips"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "speed_delta_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "passed",
+                  "leaning",
+                  "failed",
+                  "blocked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict_reasons": {
+            "$ref": "#/$defs/nullable_string_array"
           }
         },
         "required": [
@@ -274,6 +362,56 @@
           "type": "null"
         }
       ]
+    },
+    "nullable_string_array": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "paired_flips": {
+      "type": "object",
+      "properties": {
+        "compared_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "new_fail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "net_delta": {
+          "type": "integer"
+        },
+        "new_fail_cases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "compared_cases",
+        "new_pass",
+        "new_fail",
+        "net_delta"
+      ],
+      "additionalProperties": false
     }
   }
 }
