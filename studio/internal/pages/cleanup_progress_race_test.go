@@ -19,6 +19,30 @@ func initTestWorkspaceDir(t *testing.T, dir string) {
 	}
 }
 
+func newInitializedTestWorkspace(t *testing.T) (*core.Service, string) {
+	t.Helper()
+	ws := filepath.Join(t.TempDir(), "ws")
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(ws)); err == nil {
+		ws = filepath.Join(resolved, filepath.Base(ws))
+	}
+	initTestWorkspaceDir(t, ws)
+	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &ws})
+	return svc, ws
+}
+
+func newQueuedRefreshTestState(t *testing.T, page string, svc *core.Service) (*viewState, chan func()) {
+	t.Helper()
+	s := readyState(page)
+	s.ctx = t.Context()
+	s.service = svc
+	// Suppress host-wide local service port discovery during unit tests so parallel
+	// test processes' httptest servers are never probed by syncDiscoveryForReadyCLI.
+	s.discovering, s.discoveryLoaded = true, true
+	updates := make(chan func(), 32)
+	s.updateWindow = func(fn func()) { updates <- fn }
+	return s, updates
+}
+
 func requireDefaultBundlesPresent(t *testing.T, progress *inferyard.WorkspaceProgress) {
 	t.Helper()
 	if progress == nil {
@@ -35,58 +59,50 @@ func requireDefaultBundlesPresent(t *testing.T, progress *inferyard.WorkspacePro
 	}
 }
 
-func drainBufferedUIUpdates(t *testing.T, updates <-chan func(), minCount int, quiet time.Duration) {
+func drainExactUIUpdates(t *testing.T, updates <-chan func(), count int) {
 	t.Helper()
-	for i := range minCount {
+	deadline := time.After(3 * time.Second)
+	for i := range count {
 		select {
 		case fn := <-updates:
 			fn()
-		case <-time.After(3 * time.Second):
-			t.Fatalf("timed out waiting for queued update %d/%d", i+1, minCount)
-		}
-	}
-	timer := time.NewTimer(quiet)
-	defer timer.Stop()
-	for {
-		select {
-		case fn := <-updates:
-			fn()
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(quiet)
-		case <-timer.C:
-			return
+		case <-deadline:
+			t.Fatalf("timed out waiting for queued update %d/%d", i+1, count)
 		}
 	}
 }
 
-func newInitializedTestWorkspace(t *testing.T) (*core.Service, string) {
+func drainUIUpdatesUntil(t *testing.T, updates <-chan func(), timeout time.Duration, done func() bool) {
 	t.Helper()
-	ws := filepath.Join(t.TempDir(), "ws")
-	if resolved, err := filepath.EvalSymlinks(filepath.Dir(ws)); err == nil {
-		ws = filepath.Join(resolved, filepath.Base(ws))
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for !done() {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline.C:
+			t.Fatalf("timed out after %v waiting for expected UI state", timeout)
+		}
 	}
-	initTestWorkspaceDir(t, ws)
-	svc, _ := newTestService(t, core.UserSettings{WorkspaceRoot: &ws})
-	return svc, ws
+}
+
+func requireNoStaleRetryScheduled(t *testing.T, s *viewState) {
+	t.Helper()
+	s.staleRetryMu.Lock()
+	running, mask := s.staleRetryRunning, s.staleRetryMask
+	s.staleRetryMu.Unlock()
+	if running || mask != refreshNone {
+		t.Fatalf("expected first refresh to commit without stale retry, got running=%v mask=%v", running, mask)
+	}
 }
 
 func TestCleanWorkspaceArtifactsRestoresProgressWithQueuedUIUpdates(t *testing.T) {
 	svc, ws := newInitializedTestWorkspace(t)
 	writeTestFile(t, filepath.Join(ws, "candidates", "zh-core-1", "candidate.toml"), []byte("schema_version = 3\n"))
 
-	s := readyState("benchmarks")
-	s.ctx = t.Context()
-	s.service = svc
-	updates := make(chan func(), 32)
-	s.updateWindow = func(fn func()) { updates <- fn }
-
+	s, updates := newQueuedRefreshTestState(t, "benchmarks", svc)
 	s.refreshMask(refreshAll)
-	drainBufferedUIUpdates(t, updates, 2, 20*time.Millisecond)
+	drainExactUIUpdates(t, updates, 2)
 	requireDefaultBundlesPresent(t, s.progress)
 
 	refreshDone := make(chan struct{}, 1)
@@ -95,6 +111,7 @@ func TestCleanWorkspaceArtifactsRestoresProgressWithQueuedUIUpdates(t *testing.T
 		refreshDone <- struct{}{}
 	}
 
+	epochBefore := s.settingsSequence()
 	s.cleanWorkspaceArtifacts()
 
 	// Wait until startWork's refreshMask(refreshAll) has finished while clearCleanedWorkspaceState
@@ -105,7 +122,14 @@ func TestCleanWorkspaceArtifactsRestoresProgressWithQueuedUIUpdates(t *testing.T
 		t.Fatal("timed out waiting for post-cleanup refreshMask")
 	}
 
-	drainBufferedUIUpdates(t, updates, 4, 80*time.Millisecond)
+	if got := s.settingsSequence(); got <= epochBefore {
+		t.Fatalf("expected settingsEpoch to advance before post-cleanup refreshMask (before=%d, got=%d)", epochBefore, got)
+	}
+
+	// Drain only the 4 updates from this single cleanup + refreshMask cycle:
+	// clearCleanedWorkspaceState, finishWorkOnTarget, refreshing=true, commitRefreshBatch.
+	drainExactUIUpdates(t, updates, 4)
+	requireNoStaleRetryScheduled(t, s)
 	requireDefaultBundlesPresent(t, s.progress)
 	if len(s.checkedBundles()) == 0 {
 		t.Fatal("expected default bundle to remain selectable after workspace cleanup")
@@ -123,14 +147,9 @@ func TestPersistWorkspaceSettingsRestoresProgressWithQueuedUIUpdates(t *testing.
 	}
 	initTestWorkspaceDir(t, ws2)
 
-	s := readyState("settings")
-	s.ctx = t.Context()
-	s.service = svc
-	updates := make(chan func(), 32)
-	s.updateWindow = func(fn func()) { updates <- fn }
-
+	s, updates := newQueuedRefreshTestState(t, "settings", svc)
 	s.refreshMask(refreshAll)
-	drainBufferedUIUpdates(t, updates, 2, 20*time.Millisecond)
+	drainExactUIUpdates(t, updates, 2)
 	requireDefaultBundlesPresent(t, s.progress)
 
 	refreshDone := make(chan struct{}, 1)
@@ -143,6 +162,7 @@ func TestPersistWorkspaceSettingsRestoresProgressWithQueuedUIUpdates(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	epochBefore := s.settingsSequence()
 	s.applySettingsPatch("save-workspace", map[string]json.RawMessage{"workspace_root": rawWS2}, "saved")
 
 	select {
@@ -151,7 +171,14 @@ func TestPersistWorkspaceSettingsRestoresProgressWithQueuedUIUpdates(t *testing.
 		t.Fatal("timed out waiting for post-settings refreshMask")
 	}
 
-	drainBufferedUIUpdates(t, updates, 4, 80*time.Millisecond)
+	if got := s.settingsSequence(); got <= epochBefore {
+		t.Fatalf("expected settingsEpoch to advance before post-settings refreshMask (before=%d, got=%d)", epochBefore, got)
+	}
+
+	// Drain only the 4 updates from this single settings save + refreshMask cycle:
+	// syncSavedGroups, finishWorkOnTarget, refreshing=true, commitRefreshBatch.
+	drainExactUIUpdates(t, updates, 4)
+	requireNoStaleRetryScheduled(t, s)
 	requireDefaultBundlesPresent(t, s.progress)
 	if filepath.Clean(s.progress.Workspace) != filepath.Clean(ws2) {
 		t.Fatalf("expected progress workspace %q, got %q", ws2, s.progress.Workspace)
@@ -161,21 +188,22 @@ func TestPersistWorkspaceSettingsRestoresProgressWithQueuedUIUpdates(t *testing.
 func TestStaleRefreshRejectedByConcurrentSettingsBumpRetriesAndRestoresProgress(t *testing.T) {
 	svc, _ := newInitializedTestWorkspace(t)
 
-	s := readyState("benchmarks")
-	s.ctx = t.Context()
-	s.service = svc
+	s, updates := newQueuedRefreshTestState(t, "benchmarks", svc)
 	s.progress = nil
 	s.hydrating = true
-	updates := make(chan func(), 32)
-	s.updateWindow = func(fn func()) { updates <- fn }
 
 	s.refreshMask(refreshAll)
 	// Simulate a concurrent instant setting toggle bumping settingsEpoch before commitRefreshBatch runs on UI thread.
 	s.bumpSettingsEpoch()
 
-	drainBufferedUIUpdates(t, updates, 2, 120*time.Millisecond)
-	requireDefaultBundlesPresent(t, s.progress)
-	if s.hydrating {
-		t.Fatal("expected hydrating to clear once retried refreshAll commits")
+	// First 2 updates belong to the stale refresh (refreshing=true, rejected commitRefreshBatch),
+	// which schedules a coalesced retry; wait deterministically for the retry commit.
+	drainExactUIUpdates(t, updates, 2)
+	if s.progress != nil {
+		t.Fatal("expected stale batch to be rejected before retry commits")
 	}
+	drainUIUpdatesUntil(t, updates, 3*time.Second, func() bool {
+		return s.progress != nil && !s.hydrating
+	})
+	requireDefaultBundlesPresent(t, s.progress)
 }
