@@ -70,7 +70,17 @@ func urlOriginTuple(u *url.URL) string {
 	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
 }
 
-func buildResolveHTTPClient(req ModelResolveRequest, authBase string) (*http.Client, error) {
+func cloneResolveBaseTransport(base http.RoundTripper) *http.Transport {
+	if tr, ok := base.(*http.Transport); ok && tr != nil {
+		return tr.Clone()
+	}
+	if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
+		return def.Clone()
+	}
+	return &http.Transport{}
+}
+
+func buildResolveHTTPClient(req ModelResolveRequest, platform, authBase string) (*http.Client, error) {
 	timeout := req.Timeout
 	if timeout == 0 {
 		timeout = defaultCurationResolveTimeout
@@ -106,15 +116,15 @@ func buildResolveHTTPClient(req ModelResolveRequest, authBase string) (*http.Cli
 	if req.HTTPClient != nil {
 		transport = req.HTTPClient.Transport
 	}
-	if proxyURL != nil {
-		var tr *http.Transport
-		if base, ok := transport.(*http.Transport); ok && base != nil {
-			tr = base.Clone()
-		} else if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
-			tr = def.Clone()
-		} else {
-			tr = &http.Transport{}
+	bypassProxy := platform == "huggingface" && isCurationHFMirrorEndpoint(authBase)
+	if bypassProxy {
+		if req.HTTPClient == nil {
+			tr := cloneResolveBaseTransport(nil)
+			tr.Proxy = nil
+			transport = tr
 		}
+	} else if proxyURL != nil {
+		tr := cloneResolveBaseTransport(transport)
 		tr.Proxy = http.ProxyURL(proxyURL)
 		transport = tr
 	}
@@ -261,9 +271,12 @@ func ResolveModelURL(ctx context.Context, req ModelResolveRequest) (map[string]a
 	if parsed.Platform != "huggingface" {
 		authBase = msBase
 	}
-	client, err := buildResolveHTTPClient(req, authBase)
+	client, err := buildResolveHTTPClient(req, parsed.Platform, authBase)
 	if err != nil {
 		return nil, err
+	}
+	if req.HTTPClient == nil && client.Transport != nil {
+		defer client.CloseIdleConnections()
 	}
 	apiHdrs := http.Header{"Accept": []string{"application/json"}}
 	headHdrs := http.Header{"Accept-Encoding": []string{"identity"}}

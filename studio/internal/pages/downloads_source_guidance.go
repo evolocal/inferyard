@@ -8,18 +8,26 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
-func firstKnownLimitationCopy(e *core.ApiError, blockerCodes map[string]bool) (string, bool) {
+func downloadErrorCauseCopy(code string, directMirror bool) (string, bool) {
+	if directMirror && code == "connection_error" {
+		return l10n.TR("downloads.error.connection_error_direct"), true
+	}
+	return humanKnown(code)
+}
+
+func firstKnownLimitationCopy(e *core.ApiError, blockerCodes map[string]bool, directMirror bool) (string, bool) {
 	for _, raw := range e.Limitations {
 		v := strings.TrimSpace(raw)
 		if v == "" || v == e.Code || blockerCodes[v] {
 			continue
 		}
-		if line, ok := humanKnown(v); ok {
+		if line, ok := downloadErrorCauseCopy(v, directMirror); ok {
 			if trimmed := strings.TrimSpace(line); trimmed != "" {
 				return trimmed, true
 			}
@@ -28,12 +36,12 @@ func firstKnownLimitationCopy(e *core.ApiError, blockerCodes map[string]bool) (s
 	return "", false
 }
 
-func firstKnownFailureCauseCopy(e *core.ApiError, blockerCodes map[string]bool) (string, bool) {
+func firstKnownFailureCauseCopy(e *core.ApiError, blockerCodes map[string]bool, directMirror bool) (string, bool) {
 	cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause"))
 	if cause == "" || blockerCodes[cause] {
 		return "", false
 	}
-	if line, ok := humanKnown(cause); ok {
+	if line, ok := downloadErrorCauseCopy(cause, directMirror); ok {
 		if trimmed := strings.TrimSpace(line); trimmed != "" {
 			return trimmed, true
 		}
@@ -42,7 +50,7 @@ func firstKnownFailureCauseCopy(e *core.ApiError, blockerCodes map[string]bool) 
 }
 
 func resolveDownloadErrorHeadline(
-	e *core.ApiError, blockers []preflightBlockerItem, blockerCodes map[string]bool, failureStage string,
+	e *core.ApiError, blockers []preflightBlockerItem, blockerCodes map[string]bool, failureStage string, directMirror bool,
 ) (string, bool) {
 	if e == nil {
 		return "", false
@@ -51,12 +59,15 @@ func resolveDownloadErrorHeadline(
 		if len(blockers) > 0 && failureStage == "preflight" {
 			return human("polystrata_preflight_blocked"), true
 		}
-		if line, ok := firstKnownLimitationCopy(e, blockerCodes); ok {
+		if line, ok := firstKnownLimitationCopy(e, blockerCodes, directMirror); ok {
 			return line, true
 		}
-		if line, ok := firstKnownFailureCauseCopy(e, blockerCodes); ok {
+		if line, ok := firstKnownFailureCauseCopy(e, blockerCodes, directMirror); ok {
 			return line, true
 		}
+	}
+	if directMirror && e.Code == "connection_error" {
+		return l10n.TR("downloads.error.connection_error_direct"), true
 	}
 	return resolveErrorHeadline(e)
 }
@@ -78,7 +89,7 @@ func buildPreflightBlockerIndex(blockers []preflightBlockerItem) (codes, lines m
 }
 
 func collectDownloadErrorLines(
-	e *core.ApiError, headline string, blockerCodes, blockerLines map[string]bool,
+	e *core.ApiError, headline string, blockerCodes, blockerLines map[string]bool, directMirror bool,
 ) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -95,13 +106,17 @@ func collectDownloadErrorLines(
 		if v == "" || v == e.Code || blockerCodes[v] {
 			continue
 		}
-		if line, ok := humanKnown(v); ok && !blockerLines[strings.TrimSpace(line)] {
+		if line, ok := downloadErrorCauseCopy(v, directMirror); ok && !blockerLines[strings.TrimSpace(line)] {
 			add(strings.TrimSpace(line))
 		}
 	}
 	if cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause")); cause != "" && !blockerCodes[cause] {
-		if line := strings.TrimSpace(human(cause)); !blockerLines[line] {
-			add(line)
+		line, ok := downloadErrorCauseCopy(cause, directMirror)
+		if !ok {
+			line = human(cause)
+		}
+		if trimmed := strings.TrimSpace(line); !blockerLines[trimmed] {
+			add(trimmed)
 		}
 	}
 	return out
@@ -154,16 +169,69 @@ func renderDownloadErrorSnippets(c *ui.Context, e *core.ApiError, matchedKnown b
 	}
 }
 
+func isHFOriginHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "huggingface.co" || strings.HasSuffix(h, ".huggingface.co") ||
+		h == "hf.co" || strings.HasSuffix(h, ".hf.co")
+}
+
+type hfMirrorMode int
+
+const (
+	hfMirrorOff hfMirrorMode = iota
+	hfMirrorBySetting
+	hfMirrorByEnv
+)
+
+func effectiveHFMirrorMode(settings core.SettingsResponse) hfMirrorMode {
+	if settings.Settings.UseHFMirror || settings.Effective.UseHFMirror ||
+		settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting {
+		return hfMirrorBySetting
+	}
+	if settings.Effective.HFEndpointSource != core.HFEndpointSourceEnv {
+		return hfMirrorOff
+	}
+	u, err := url.Parse(strings.TrimSpace(settings.Effective.EffectiveHFEndpoint))
+	if err != nil {
+		return hfMirrorOff
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "" && !isHFOriginHost(host) {
+		return hfMirrorByEnv
+	}
+	return hfMirrorOff
+}
+
+func isHFMirrorURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || isHFOriginHost(host) {
+		return false
+	}
+	return host == provisioning.HFMirrorHost || provisioning.PlatformForHost(u.Host) == "huggingface"
+}
+
 func isHuggingFaceURL(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return false
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil {
+	if err != nil || u.Host == "" {
 		return false
 	}
-	return strings.EqualFold(u.Hostname(), "huggingface.co")
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "huggingface.co" || host == "hf.co" || host == provisioning.HFMirrorHost {
+		return true
+	}
+	return provisioning.PlatformForHost(u.Host) == "huggingface"
 }
 
 func isHuggingFaceOnlyCatalogEntry(entry core.CatalogEntry) bool {
@@ -183,6 +251,15 @@ func lookupCatalogModelEntry(urls ...string) (core.CatalogEntry, bool) {
 	for _, raw := range urls {
 		if entry, ok := core.CatalogEntryByURL(raw); ok {
 			return entry, true
+		}
+		if isHFMirrorURL(raw) {
+			if u, err := url.Parse(strings.TrimSpace(raw)); err == nil {
+				clone := *u
+				clone.Host = "huggingface.co"
+				if entry, ok := core.CatalogEntryByURL(clone.String()); ok {
+					return entry, true
+				}
+			}
 		}
 	}
 	return core.CatalogEntry{}, false
@@ -216,17 +293,41 @@ func isModelNetworkFailure(e *core.ApiError) bool {
 	if e.Code == "network_timeout" || e.Code == "connection_error" {
 		return true
 	}
+	for _, raw := range e.Limitations {
+		v := strings.TrimSpace(raw)
+		if v == "network_timeout" || v == "connection_error" {
+			return true
+		}
+	}
 	combined := strings.ToLower(e.Message + " " + stringDetail(e.Details, "detail"))
 	return strings.Contains(combined, "network_timeout") || strings.Contains(combined, "connection_error")
 }
 
-func modelDownloadSourceHint(task core.DownloadTask, proxyConfigured bool) string {
+func modelDownloadSourceHint(task core.DownloadTask, proxyConfigured bool, mirrorMode hfMirrorMode) string {
 	if task.Kind != "model" || task.State != "failed" || task.Error == nil {
 		return ""
 	}
 	fromHF, hfOnly, hasMirror := modelDownloadSourceState(task)
 	if !fromHF || !isModelNetworkFailure(task.Error) {
 		return ""
+	}
+	switch mirrorMode {
+	case hfMirrorBySetting:
+		if hfOnly {
+			return l10n.TR("downloads.model.hf_only_mirror_active_hint")
+		}
+		if hasMirror {
+			return l10n.TR("downloads.model.hf_mirror_active_ms_hint")
+		}
+		return l10n.TR("downloads.model.hf_mirror_active_hint")
+	case hfMirrorByEnv:
+		if hfOnly {
+			return l10n.TR("downloads.model.hf_only_mirror_env_hint")
+		}
+		if hasMirror {
+			return l10n.TR("downloads.model.hf_mirror_env_ms_hint")
+		}
+		return l10n.TR("downloads.model.hf_mirror_env_hint")
 	}
 	if hfOnly {
 		return l10n.TR(pick(proxyConfigured, "downloads.model.hf_only_proxy_hint.configured", "downloads.model.hf_only_proxy_hint.unconfigured"))
@@ -237,16 +338,19 @@ func modelDownloadSourceHint(task core.DownloadTask, proxyConfigured bool) strin
 	return l10n.TR(pick(proxyConfigured, "downloads.model.hf_proxy_hint.configured", "downloads.model.hf_proxy_hint.unconfigured"))
 }
 
-func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask) string {
+func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask, directMirror bool) string {
 	if dl.Kind != "model" || dl.State != "failed" || dl.Error == nil || !isModelNetworkFailure(dl.Error) {
 		return ""
 	}
 	if dl.Source != core.DownloadSourceHuggingFace && !isHuggingFaceURL(dl.SourceURL) {
 		return ""
 	}
-	entry, ok := core.CatalogEntryByURL(dl.SourceURL)
+	entry, ok := lookupCatalogModelEntry(dl.SourceURL)
 	if !ok || !isHuggingFaceOnlyCatalogEntry(entry) {
 		return ""
+	}
+	if directMirror {
+		return l10n.TR("downloads.model.hf_only_remote_mirror_hint")
 	}
 	return l10n.TR("downloads.model.hf_only_remote_hint")
 }
@@ -257,13 +361,21 @@ func renderHuggingFaceOnlyBadge(c *ui.Context) {
 }
 
 func (s *viewState) modelDownloadSourceGuidance(c *ui.Context, task core.DownloadTask) {
-	hint := modelDownloadSourceHint(task, strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != "")
+	proxyConfigured := strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != ""
+	mirrorMode := effectiveHFMirrorMode(s.settings)
+	hint := modelDownloadSourceHint(task, proxyConfigured, mirrorMode)
 	collapseReveal(c, "model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
 		t := tokens(c)
+		actionText := tr(c, "downloads.polystrata.proxy_hint.action")
+		actionLabel := trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)
+		if mirrorMode != hfMirrorOff {
+			actionText = tr(c, "downloads.model.hf_mirror_active.action")
+			actionLabel = trf(c, "downloads.model.hf_mirror_active.action_label", "taskId", task.TaskId)
+		}
 		applyMaterial(c, ui.Column(c.Key("model-source-guidance-"+task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
 			secondaryCaption(c, hint)
-			outlineButton(c, tr(c, "downloads.polystrata.proxy_hint.action")).
-				Label(trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).
+			outlineButton(c, actionText).
+				Label(actionLabel).
 				OnClick(s.openGeneralSettings)
 		})
 	})
