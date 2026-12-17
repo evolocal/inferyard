@@ -289,6 +289,7 @@ func (s *viewState) sidebarSettingsIcon() {
 		s.selectPage("settings")
 		s.notify()
 	})
+	guardElementPress(btn)
 	btn.Children(func() { remixicon.Icon(remixicon.Settings, 15, fg, btn) })
 	studioTooltip(btn, label)
 }
@@ -302,6 +303,7 @@ func (s *viewState) sidebarFeedbackIcon() {
 		style.Hover(style.Background(t.Color.SurfaceHover)),
 		style.Pressed(style.Background(t.Color.SurfacePressed)),
 	).Role(ui.RoleButton).Focusable().Label(label)
+	guardElementPress(btn)
 	btn.OnClick(func() {
 		s.closeSidebarPopoversExcept(nil)
 		s.openFeedbackDialogGeneral()

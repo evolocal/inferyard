@@ -36,6 +36,12 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 	})
 }
 
+func (sel *studioSelectParts[T]) Item(value T) ui.Element {
+	el := sel.SelectParts.Item(value)
+	guardElementPress(el)
+	return el
+}
+
 func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement {
 	return sel.SelectParts.SearchField(bindSignal(query, true))
 }

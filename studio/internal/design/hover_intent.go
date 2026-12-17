@@ -44,6 +44,7 @@ type HoverCoordinator struct {
 	dismissedKey   *ui.Signal[string]
 	touchID        uint64
 	inputListeners []func(ui.InputEvent)
+	leaveListeners []func()
 }
 
 func FrameNow() time.Time {
@@ -101,6 +102,11 @@ func SyncHoverCoordinator() *HoverCoordinator {
 	root.OnHover(func(in bool) {
 		if !in {
 			coord.recordPointer(0, 0, false, FrameNow())
+			for _, fn := range coord.leaveListeners {
+				if fn != nil {
+					fn()
+				}
+			}
 		}
 	})
 	root.OnPointerMove(func(x, y float32) {
@@ -126,6 +132,9 @@ func SyncHoverCoordinator() *HoverCoordinator {
 	})
 	ui.OnCleanup(func() {
 		coord.attached = false
+		clear(coord.suppressed)
+		coord.inputListeners = nil
+		coord.leaveListeners = nil
 		if coord.cancelSlowCheck != nil {
 			coord.cancelSlowCheck()
 			coord.cancelSlowCheck = nil
@@ -142,6 +151,16 @@ func AddWindowInputObserver(fn func(ui.InputEvent)) {
 	}
 	coord := SyncHoverCoordinator()
 	coord.inputListeners = append(coord.inputListeners, fn)
+}
+
+// AddWindowLeaveObserver registers a callback fired when the pointer leaves
+// the window root, shared on HoverCoordinator's single OnHover slot.
+func AddWindowLeaveObserver(fn func()) {
+	if fn == nil {
+		return
+	}
+	coord := SyncHoverCoordinator()
+	coord.leaveListeners = append(coord.leaveListeners, fn)
 }
 
 func (h *HoverCoordinator) recordPointer(px, py float32, inWin bool, now time.Time) {

@@ -214,12 +214,11 @@ type (
 )
 
 type viewSwapState struct {
-	key     string
-	order   int
-	dir     float32
-	animate string
-	epoch   int
-	inited  bool
+	key    string
+	order  int
+	dir    float32
+	epoch  int
+	inited bool
 }
 
 func BeginViewSwap(host ui.Element, key string, order int, horizontal bool) ViewSwap {
@@ -242,6 +241,7 @@ func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, h
 	}
 	fresh := !st.inited
 	st.inited = true
+	animate := false
 	if st.key != key {
 		st.dir = 1
 		if order < st.order {
@@ -249,12 +249,12 @@ func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, h
 		}
 		st.key, st.order = key, order
 		if !fresh {
-			st.animate = key
+			animate = true
 		}
 	}
 	if st.epoch != cfg.Epochs[MotionPage] {
 		st.epoch = cfg.Epochs[MotionPage]
-		st.animate = key
+		animate = true
 	}
 	off := float32(cfg.Tokens[MotionPage].Offset)
 	if horizontal {
@@ -262,7 +262,7 @@ func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, h
 	} else {
 		host.ChildExit(style.Opacity(0), style.Y(-st.dir*off))
 	}
-	return ViewSwap{dir: st.dir, horizontal: horizontal, animate: st.animate == key}
+	return ViewSwap{dir: st.dir, horizontal: horizontal, animate: animate}
 }
 
 func (s ViewSwap) Enter(el ui.Element) ui.Element {

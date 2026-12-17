@@ -148,6 +148,11 @@ func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap viewSwap,
 			reg.scrollEl = scroll
 			reg.scrollSt = pageSt
 			reg.building = true
+			ui.OnCleanup(func() {
+				if reg.scrollEl == scroll {
+					reg.scrollEl = ui.Element{}
+				}
+			})
 		}
 		scroll.Children(func() {
 			design.WithParentScrollViewport(scrollRect, ui.Untrack(pageSt.Y), body)
