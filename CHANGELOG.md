@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.62
+
+- test(studio/ui): verify task sets remain available after workspace cleanup (#614)
+- fix(provisioning,studio): bypass proxies directly for HF mirror and ignore 302 targets in probe (#611)
+- feat(studio/cli): probe real Unix shell PATH and auto-configure shell profile (#612)
+- fix(studio): prevent stale epoch race from dropping workspace progress after cleanup (#613)
+
 ## 0.0.61
 
 - test(studio/e2e): isolate default-port multi-service test from parallel port contention (#606)
