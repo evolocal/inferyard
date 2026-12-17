@@ -194,4 +194,39 @@ func TestCLICompareEnginesTuningCaseSetAndPerCaseSign(t *testing.T) {
 			t.Fatalf("verdict=%v reasons=%v, want leaning with sign_near_half", doc["verdict"], reasons)
 		}
 	})
+
+	t.Run("rejects block cancelled before first case without writing ledger", func(t *testing.T) {
+		batchDir := filepath.Join(t.TempDir(), "batch-cancelled")
+		runsDir := filepath.Join(batchDir, "runs")
+		if err := os.MkdirAll(runsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		speeds := []float64{50.0, 62.0, 64.0, 50.2}
+		blockDirs := make([]string, 4)
+		for i, slot := range frozen.Slots {
+			cfg, bind := frozen.ConfigA, bindA
+			if slot.Side == "b" {
+				cfg, bind = frozen.ConfigB, bindB
+			}
+			blockDirs[i] = sealCLITuningBlockWithCancel(t, runsDir, slot.WorkloadID, cfg, runtimeDoc, bind, bundleDoc, nil, nil, speeds[i], i == 1)
+		}
+		ledgerPath := filepath.Join(t.TempDir(), "ledger", "tuning-ledger.jsonl")
+		code, _, stderr := runCLICmd(t, bin, nil,
+			"compare-engines", "--plan", planDir, "--batch", batchDir, "--out", filepath.Join(t.TempDir(), "out"), "--ledger", ledgerPath,
+		)
+		if code == exitOK || !strings.Contains(stderr, "tuning_compare_case_set_mismatch") {
+			t.Fatalf("expected --batch rejection with tuning_compare_case_set_mismatch, code=%d stderr=%q", code, stderr)
+		}
+		if _, err := os.Stat(ledgerPath); !os.IsNotExist(err) {
+			t.Fatalf("expected ledger not written on rejected cancelled block, stat err=%v", err)
+		}
+		code, _, stderr = runCLICmd(t, bin, nil,
+			"compare-engines", "--plan", planDir,
+			"--block", blockDirs[0], "--block", blockDirs[1], "--block", blockDirs[2], "--block", blockDirs[3],
+			"--out", filepath.Join(t.TempDir(), "out-blocks"),
+		)
+		if code == exitOK || !strings.Contains(stderr, "tuning_compare_case_set_mismatch") {
+			t.Fatalf("expected --block rejection with tuning_compare_case_set_mismatch, code=%d stderr=%q", code, stderr)
+		}
+	})
 }

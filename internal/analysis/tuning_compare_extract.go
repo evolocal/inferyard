@@ -49,7 +49,7 @@ func extractTuningBlock(
 	outputTPS := extractTrialOutputTPS(td.Summary, td.Requests)
 	caseDecodeTPS, caseOutputTPS := extractTrialCaseSpeeds(td.Requests)
 	passed, total, caseQualities := extractTrialQuality(td.Summary, td.Requests)
-	caseIDs := extractTrialCaseIDs(td.Requests, caseQualities)
+	caseIDs := extractTrialCaseIDs(td.Requests)
 	peakRSS, peakGPU := extractTrialPeakMemory(td.Samples)
 
 	noiseSig := tuning.NoiseSignalsFromMeasurementContext(asMap(td.Summary["measurement_context"]))
@@ -342,7 +342,7 @@ func aggregateBlockStartupParams(blocks []*extractedTuningBlock) (TuningStartupS
 	return sum, candObs
 }
 
-func extractTrialCaseIDs(requests []map[string]any, caseQualities map[string]string) map[string]struct{} {
+func extractTrialCaseIDs(requests []map[string]any) map[string]struct{} {
 	caseIDs := make(map[string]struct{}, len(requests))
 	for _, row := range requests {
 		if asString(row["execution_state"]) == "not_executed" {
@@ -350,13 +350,6 @@ func extractTrialCaseIDs(requests []map[string]any, caseQualities map[string]str
 		}
 		if cid := strings.TrimSpace(asString(row["case_id"])); cid != "" {
 			caseIDs[cid] = struct{}{}
-		}
-	}
-	if len(caseIDs) == 0 {
-		for cid := range caseQualities {
-			if trimmed := strings.TrimSpace(cid); trimmed != "" {
-				caseIDs[trimmed] = struct{}{}
-			}
 		}
 	}
 	return caseIDs

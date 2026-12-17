@@ -32,6 +32,19 @@ func sealCLITuningBlockCases(
 	decodeTPS float64,
 ) string {
 	t.Helper()
+	return sealCLITuningBlockWithCancel(t, runsDir, runID, cfg, runtimeDoc, bindDoc, bundle, selectedCaseIDs, caseDecodeTPS, decodeTPS, false)
+}
+
+func sealCLITuningBlockWithCancel(
+	t *testing.T,
+	runsDir, runID string,
+	cfg, runtimeDoc, bindDoc, bundle map[string]any,
+	selectedCaseIDs []string,
+	caseDecodeTPS map[string]float64,
+	decodeTPS float64,
+	cancelBeforeFirst bool,
+) string {
+	t.Helper()
 	const bootID = "boot-cli"
 	const clockID = bootID + ":CLOCK_MONOTONIC"
 	cfgBytes, _ := canonicaljson.MarshalCompact(cfg)
@@ -157,7 +170,11 @@ func sealCLITuningBlockCases(
 	_ = j.AppendEnvironment(map[string]any{"monotonic_ns": cur - 5_000_000, "phase": "formal", "snapshot": envSnap})
 	_ = j.AppendSchedule(map[string]any{"scheduled_ns": cur - 5_000_000, "actual_ns": cur - 4_900_000, "late_ns": int64(100_000), "collector_work_ns": int64(50_000)})
 	policy := bundle["answer_policy"].(map[string]any)
-	for idx, rc := range rawCases {
+	execCases, stopReason := rawCases, "plan_finished"
+	if cancelBeforeFirst {
+		execCases, stopReason = nil, "user_cancelled"
+	}
+	for idx, rc := range execCases {
 		cm := rc.(map[string]any)
 		cid, ans := cm["case_id"].(string), cm["reference_answer"].(string)
 		reqID, clientID := fmt.Sprintf("%s:formal:%d", runID, idx+1), fmt.Sprintf("%032x", idx+1)
@@ -195,7 +212,7 @@ func sealCLITuningBlockCases(
 		_ = j.AppendEvent(map[string]any{"event_type": "score", "phase": "scoring", "request_id": reqID, "monotonic_ns": end + 100_000, "data": scRes})
 		cur = end + 10_000_000
 	}
-	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cur, "data": map[string]any{"reason": "plan_finished"}})
+	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cur, "data": map[string]any{"reason": stopReason}})
 	if _, err := j.Seal(evidence.TrialSealOptions{EngineObservation: capObs}); err != nil {
 		t.Fatal(err)
 	}
