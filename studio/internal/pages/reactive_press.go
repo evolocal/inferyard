@@ -31,6 +31,9 @@ func (h *windowSignalHub) installPressGuard(c *ui.Context) {
 	design.AddWindowLeaveObserver(func() {
 		h.scheduleEndRootPressHold(wp.Value())
 	})
+	ui.OnCleanup(func() {
+		h.pressHooked = false
+	})
 }
 
 func (h *windowSignalHub) beginRootPressHold() {
@@ -59,6 +62,7 @@ func (h *windowSignalHub) clearPressHold() {
 	h.elPressCount = 0
 	h.pressHeld = false
 	h.pendingAsync = false
+	h.pendingFlushPending = false
 }
 
 func (h *windowSignalHub) flushPendingAfterRelease() {
@@ -66,7 +70,28 @@ func (h *windowSignalHub) flushPendingAfterRelease() {
 		return
 	}
 	h.pendingAsync = false
-	h.bump()
+	if safeCurrentContext() == nil {
+		h.bump()
+		return
+	}
+	h.pendingFlushPending = true
+	if h.pendingFlushScheduled {
+		return
+	}
+	h.pendingFlushScheduled = true
+	ui.OnFrame(func(ui.Frame) bool {
+		h.pendingFlushScheduled = false
+		if !h.pendingFlushPending {
+			return false
+		}
+		h.pendingFlushPending = false
+		if h.pressHeld {
+			h.pendingAsync = true
+			return false
+		}
+		h.bump()
+		return false
+	})
 }
 
 func (h *windowSignalHub) endRootPressHoldGen(gen uint64) {

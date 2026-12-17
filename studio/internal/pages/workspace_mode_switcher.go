@@ -83,6 +83,7 @@ func (s *viewState) renderWorkspaceModeItem(chosenSig *ui.Signal[string], initia
 	t := tokens()
 	selected := !itemStyle.inSettings && initialWS == mode.id
 	item := ui.RadioBase(chosenSig, mode.id).Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.MinHeight(itemStyle.minH), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Padding(0, t.Space.Inset.ControlY), mygostyle.Radius(itemStyle.itemR)).Label(mode.aria)
+	guardElementPress(item)
 	fg := styleWorkspaceModeItem(item, selected)
 	item.OnClick(func() {
 		chosenSig.Set(mode.id)

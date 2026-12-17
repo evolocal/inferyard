@@ -2,6 +2,7 @@ package pages
 
 import (
 	"runtime"
+	"slices"
 	"sync"
 	"weak"
 
@@ -79,6 +80,20 @@ func pageWindowState[T any](key any, init func() T) *T {
 	return val
 }
 
+type boundSignalListener[T comparable] struct {
+	onChange     []func(T)
+	firedForSync bool
+	syncedVal    T
+}
+
+type boundSignalState[T comparable] struct {
+	sig         *ui.Signal[T]
+	lastSynced  T
+	goPushed    bool
+	goPushedVal T
+	listeners   []*boundSignalListener[T]
+}
+
 type boundSignalEntry struct {
 	sig  any
 	refs int
@@ -92,17 +107,21 @@ type persistedSelectState struct {
 }
 
 type windowSignalHub struct {
-	ctxWeak       weak.Pointer[ui.Context]
-	rev           *ui.Signal[uint64]
-	hasSection    bool
-	entries       map[any]*boundSignalEntry
-	selects       map[any]*persistedSelectState
-	pressHooked   bool
-	pressHeld     bool
-	rootPressHeld bool
-	elPressCount  int
-	pendingAsync  bool
-	rootPressGen  uint64
+	ctxWeak               weak.Pointer[ui.Context]
+	rev                   *ui.Signal[uint64]
+	hasSection            bool
+	entries               map[any]*boundSignalEntry
+	selects               map[any]*persistedSelectState
+	pressHooked           bool
+	pressHeld             bool
+	rootPressHeld         bool
+	elPressCount          int
+	pendingAsync          bool
+	rootPressGen          uint64
+	asyncFramePending     bool
+	asyncFrameScheduled   bool
+	pendingFlushPending   bool
+	pendingFlushScheduled bool
 }
 
 func (h *windowSignalHub) context() *ui.Context {
@@ -190,27 +209,62 @@ func bindSignal[T comparable](ptr *T, notifyOnChange bool, onChange ...func(T)) 
 		return ui.NewSignal(*ptr)
 	}
 	var (
-		sig   *ui.Signal[T]
+		state *boundSignalState[T]
 		entry *boundSignalEntry
 	)
 	if existing, ok := hub.entries[ptr]; ok {
 		entry = existing
 		entry.refs++
-		sig = existing.sig.(*ui.Signal[T])
+		state = existing.sig.(*boundSignalState[T])
 	} else {
-		sig = ui.NewSignal(*ptr)
+		initVal := *ptr
+		state = &boundSignalState[T]{
+			sig:        ui.NewSignal(initVal),
+			lastSynced: initVal,
+		}
 		entry = &boundSignalEntry{
-			sig:  sig,
+			sig:  state,
 			refs: 1,
 			sync: func() {
-				if sig.Peek() != *ptr {
-					sig.Set(*ptr)
+				goVal := *ptr
+				if goVal != state.lastSynced {
+					state.lastSynced = goVal
+					if state.sig.Peek() != goVal {
+						state.goPushed = true
+						state.goPushedVal = goVal
+						state.sig.Set(goVal)
+					} else {
+						state.goPushed = false
+					}
+					return
+				}
+				if sigVal := state.sig.Peek(); sigVal != state.lastSynced {
+					*ptr = sigVal
+					state.lastSynced = sigVal
+					state.goPushed = false
+					for _, l := range slices.Clone(state.listeners) {
+						if l == nil {
+							continue
+						}
+						l.firedForSync = true
+						l.syncedVal = sigVal
+						for _, fn := range l.onChange {
+							if fn != nil {
+								fn(sigVal)
+							}
+						}
+					}
 				}
 			},
 		}
 		hub.entries[ptr] = entry
 	}
+	listener := &boundSignalListener[T]{onChange: onChange}
+	state.listeners = append(state.listeners, listener)
 	ui.OnCleanup(func() {
+		if idx := slices.Index(state.listeners, listener); idx >= 0 {
+			state.listeners = slices.Delete(state.listeners, idx, idx+1)
+		}
 		if cur, ok := hub.entries[ptr]; ok && cur == entry {
 			cur.refs--
 			if cur.refs <= 0 {
@@ -218,21 +272,28 @@ func bindSignal[T comparable](ptr *T, notifyOnChange bool, onChange ...func(T)) 
 			}
 		}
 	})
-	watchChanges(sig.Get, func(v, _ T) {
-		changed := *ptr != v
+	watchChanges(state.sig.Get, func(v, _ T) {
+		if state.goPushed && v == state.goPushedVal {
+			return
+		}
+		if listener.firedForSync && v == listener.syncedVal {
+			listener.firedForSync = false
+			return
+		}
+		listener.firedForSync = false
 		*ptr = v
-		if changed {
-			for _, fn := range onChange {
-				if fn != nil {
-					fn(v)
-				}
-			}
-			if notifyOnChange {
-				notifyActiveView()
+		state.lastSynced = v
+		state.goPushed = false
+		for _, fn := range onChange {
+			if fn != nil {
+				fn(v)
 			}
 		}
+		if notifyOnChange {
+			notifyActiveView()
+		}
 	})
-	return sig
+	return state.sig
 }
 
 // bindLocalSignal creates a component-local signal initialized from *ptr that
@@ -358,6 +419,34 @@ func (s *viewState) applyNotifyAsyncOnUI(hub *windowSignalHub) {
 		hub.pendingAsync = true
 		return
 	}
+	if safeCurrentContext() == nil {
+		s.commitNotifyAsyncOnFrame(hub)
+		return
+	}
+	hub.asyncFramePending = true
+	if hub.asyncFrameScheduled {
+		return
+	}
+	hub.asyncFrameScheduled = true
+	ui.OnFrame(func(ui.Frame) bool {
+		hub.asyncFrameScheduled = false
+		if !hub.asyncFramePending {
+			return false
+		}
+		hub.asyncFramePending = false
+		s.commitNotifyAsyncOnFrame(hub)
+		return false
+	})
+}
+
+func (s *viewState) commitNotifyAsyncOnFrame(hub *windowSignalHub) {
+	if s == nil || hub == nil {
+		return
+	}
+	if hub.pressHeld {
+		hub.pendingAsync = true
+		return
+	}
 	hub.clearPressHold()
 	hub.syncAll()
 	s.bumpUIRev()
@@ -373,6 +462,7 @@ func (s *viewState) notify() {
 	hubs := s.snapshotBoundHubs()
 	for _, hub := range hubs {
 		if hub != nil {
+			hub.asyncFramePending = false
 			hub.clearPressHold()
 			hub.syncAll()
 		}
