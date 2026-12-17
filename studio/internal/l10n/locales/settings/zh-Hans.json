@@ -67,7 +67,7 @@
   "settings.download_source.label": "模型默认下载源",
   "settings.download_source.description": "用于可下载模型、首装推荐与 PolyStrata 模型下载，下载时仍可单独切换。",
   "settings.hf_mirror.label": "Hugging Face 镜像（hf-mirror）",
-  "settings.hf_mirror.description": "通过 hf-mirror.com（HF_ENDPOINT）直连下载 Hugging Face 模型，绕过下载代理与系统代理。",
+  "settings.hf_mirror.description": "通过 hf-mirror.com（HF_ENDPOINT）直连下载 Hugging Face 模型，绕过下载代理与系统代理。默认开启；关闭后改用 Hugging Face 官方源下载。镜像下载失败时会自动回退官方源重试一次。",
   "settings.hf_mirror.switch_label": "启用 Hugging Face 镜像",
   "settings.hf_mirror.probe_action": "检测",
   "settings.hf_mirror.status.probing": "正在检测镜像…",

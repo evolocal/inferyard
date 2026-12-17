@@ -172,6 +172,9 @@ func starterOptionFromVariant(v inferyard.ModelCatalogVariant, locale string) st
 }
 
 func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
+	if entry.ModelScopeOnly() {
+		return entry.MirrorURL
+	}
 	if sourcePref == "modelscope" && entry.MirrorURL != "" {
 		return entry.MirrorURL
 	}

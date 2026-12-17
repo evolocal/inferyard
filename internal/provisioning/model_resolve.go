@@ -359,6 +359,7 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 	}
 	apiHdrs := http.Header{"Accept": []string{"application/json"}}
 	headHdrs := http.Header{"Accept-Encoding": []string{"identity"}}
+	token = tokenForPlatform(parsed.Platform, token, opts.HFEndpoint)
 	authOrigin := authOriginForHost(parsed.Host(), token, opts.HFEndpoint)
 	if token != "" {
 		apiHdrs.Set("Authorization", "Bearer "+token)

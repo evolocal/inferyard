@@ -34,7 +34,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
 	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
-	initHFEndpoint, initHFSource := core.EffectiveHFEndpointInfo(initHFMirror)
+	initHFEndpoint, initHFSource := core.EffectiveHFEndpointInfo(service.HFMirrorSetting())
 	syncNativeTheme(initTheme)
 	setActiveAccent(initAccent)
 	setActiveFontSize(initFont)
@@ -55,7 +55,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
 			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep, notificationMode: initNotifMode,
 			settings: core.SettingsResponse{
-				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
+				Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
 				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, EffectiveHFEndpoint: initHFEndpoint, HFEndpointSource: initHFSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep, NotificationMode: initNotifMode},
 			},
 		},

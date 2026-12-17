@@ -12,10 +12,12 @@ import (
 )
 
 const (
-	HFEndpointSourceMirrorSetting = "mirror_setting"
-	HFEndpointSourceEnv           = "env"
-	HFEndpointSourceDefault       = "default"
-	defaultHFMirrorProbeTimeout   = 8 * time.Second
+	HFEndpointSourceMirrorSetting   = "mirror_setting"
+	HFEndpointSourceEnv             = "env"
+	HFEndpointSourceDefault         = "default"
+	HFEndpointSourceDefaultMirror   = "default_mirror"
+	HFEndpointSourceOfficialSetting = "official_setting"
+	defaultHFMirrorProbeTimeout     = 8 * time.Second
 )
 
 // HFMirrorProbeResponse reports the live probe outcome together with Studio's
@@ -51,16 +53,23 @@ func SetTestProbeHFMirror(fn func(context.Context, provisioning.HFMirrorProbeOpt
 }
 
 // EffectiveHFEndpointInfo returns the effective Hugging Face endpoint URL and its source.
-func EffectiveHFEndpointInfo(useMirror bool) (endpoint, source string) {
-	if useMirror {
-		return HFMirrorEndpoint, HFEndpointSourceMirrorSetting
+//
+//   - explicitly enabled  -> hf-mirror
+//   - explicitly disabled -> the official endpoint, pinning it even when HF_ENDPOINT is set
+//   - unset (never chosen) -> HF_ENDPOINT when it points at a non-official endpoint, else hf-mirror
+func EffectiveHFEndpointInfo(setting *bool) (endpoint, source string) {
+	if setting != nil {
+		if *setting {
+			return HFMirrorEndpoint, HFEndpointSourceMirrorSetting
+		}
+		return provisioning.DefaultHFEndpoint, HFEndpointSourceOfficialSetting
 	}
 	if strings.TrimSpace(os.Getenv("HF_ENDPOINT")) != "" {
 		if base := provisioning.HFEndpointBase(); base != provisioning.DefaultHFEndpoint {
 			return base, HFEndpointSourceEnv
 		}
 	}
-	return provisioning.DefaultHFEndpoint, HFEndpointSourceDefault
+	return HFMirrorEndpoint, HFEndpointSourceDefaultMirror
 }
 
 // ProbeHFMirror checks direct connectivity to the configured Hugging Face mirror
@@ -70,9 +79,9 @@ func (s *Service) ProbeHFMirror(ctx context.Context) (HFMirrorProbeResponse, *Ap
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
 	}
 	useMirror := s.UseHFMirror()
-	effEndpoint, source := EffectiveHFEndpointInfo(useMirror)
+	effEndpoint, source := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
 	target := HFMirrorEndpoint
-	if !useMirror && source == HFEndpointSourceEnv {
+	if source == HFEndpointSourceEnv {
 		target = effEndpoint
 	}
 	probeHFMirrorMu.RLock()

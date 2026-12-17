@@ -67,7 +67,7 @@
   "settings.download_source.label": "Default Model Download Source",
   "settings.download_source.description": "Used for downloadable models, starter recommendations, and PolyStrata downloads. You can still override it per download.",
   "settings.hf_mirror.label": "Hugging Face Mirror (hf-mirror)",
-  "settings.hf_mirror.description": "Route Hugging Face model downloads directly through hf-mirror.com (HF_ENDPOINT), bypassing download and system proxies.",
+  "settings.hf_mirror.description": "Route Hugging Face model downloads directly through hf-mirror.com (HF_ENDPOINT), bypassing download and system proxies. Enabled by default; turn it off to download from the official Hugging Face source. A failed mirror download is retried once against the official source.",
   "settings.hf_mirror.switch_label": "Use Hugging Face mirror",
   "settings.hf_mirror.probe_action": "Test",
   "settings.hf_mirror.status.probing": "Checking mirror…",

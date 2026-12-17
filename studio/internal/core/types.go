@@ -208,7 +208,7 @@ type UserSettings struct {
 	DefaultEngines      map[string]string `json:"default_engines,omitempty"`
 	DownloadSource      string            `json:"download_source,omitempty"`
 	DownloadProxy       *string           `json:"download_proxy,omitempty"`
-	UseHFMirror         bool              `json:"use_hf_mirror,omitempty"`
+	UseHFMirror         *bool             `json:"use_hf_mirror,omitempty"`
 	Theme               string            `json:"theme,omitempty"`
 	Accent              string            `json:"accent,omitempty"`
 	FontSize            string            `json:"font_size,omitempty"`
@@ -290,6 +290,11 @@ type CreateReportRequest struct {
 type DownloadResult struct {
 	Bytes  int64  `json:"bytes"`
 	Sha256 string `json:"sha256"`
+	// MirrorFallback reports that the mirror attempt failed and the same pinned revision
+	// was retried once against the official Hugging Face endpoint.
+	MirrorFallback       bool   `json:"mirror_fallback,omitempty"`
+	MirrorFallbackCause  string `json:"mirror_fallback_cause,omitempty"`
+	MirrorFallbackFrom   string `json:"mirror_fallback_from,omitempty"`
 }
 
 type DownloadTask struct {

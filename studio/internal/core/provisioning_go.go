@@ -274,18 +274,18 @@ func findEnvKey(env map[string]string, target string) (string, bool) {
 	return target, false
 }
 
+// hfEndpointOverride pins the resolved Hugging Face endpoint for every download call so an
+// ambient HF_ENDPOINT cannot silently override an explicit "use the official source" choice.
 func (s *Service) hfEndpointOverride() string {
-	if s.UseHFMirror() {
-		return HFMirrorEndpoint
-	}
-	return ""
+	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	return endpoint
 }
 
 func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
-	useMirror := s.UseHFMirror()
-	effEndpoint, effSource := EffectiveHFEndpointInfo(useMirror)
-	hasMirrorEndpoint := useMirror || (effSource == HFEndpointSourceEnv && effEndpoint != provisioning.DefaultHFEndpoint)
-	if uvDir == "" && !hasMirrorEndpoint {
+	effEndpoint, effSource := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	pinEndpoint := effSource != HFEndpointSourceEnv
+	hasMirrorEndpoint := effSource != HFEndpointSourceOfficialSetting
+	if uvDir == "" && !pinEndpoint && !hasMirrorEndpoint {
 		return nil
 	}
 	env := currentProcessEnvMap()
@@ -297,9 +297,9 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 			env[pathKey] = uvDir
 		}
 	}
-	if useMirror {
+	if pinEndpoint {
 		k, _ := findEnvKey(env, "HF_ENDPOINT")
-		env[k] = HFMirrorEndpoint
+		env[k] = effEndpoint
 	}
 	if hasMirrorEndpoint {
 		if k, ok := findEnvKey(env, "HF_HUB_DISABLE_XET"); !ok || strings.TrimSpace(env[k]) == "" {

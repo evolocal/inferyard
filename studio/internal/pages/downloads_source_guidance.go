@@ -185,8 +185,10 @@ const (
 )
 
 func effectiveHFMirrorMode(settings core.SettingsResponse) hfMirrorMode {
-	if settings.Settings.UseHFMirror || settings.Effective.UseHFMirror ||
-		settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting {
+	if settings.Effective.UseHFMirror ||
+		(settings.Settings.UseHFMirror != nil && *settings.Settings.UseHFMirror) ||
+		settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting ||
+		settings.Effective.HFEndpointSource == core.HFEndpointSourceDefaultMirror {
 		return hfMirrorBySetting
 	}
 	if settings.Effective.HFEndpointSource != core.HFEndpointSourceEnv {
@@ -361,7 +363,27 @@ func renderHuggingFaceOnlyBadge() {
 	studioTooltip(el, tr("models.catalog.hf_only_tooltip"))
 }
 
+// modelMirrorFallbackNotice reports a completed download that had to be retried against
+// the official Hugging Face source after the mirror attempt failed.
+func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
+	if task.Kind != "model" || task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
+		return
+	}
+	cause := strings.TrimSpace(task.Result.MirrorFallbackCause)
+	if line, ok := humanKnown(cause); ok && strings.TrimSpace(line) != "" {
+		cause = strings.TrimSpace(line)
+	}
+	hint := trf("downloads.model.mirror_fallback_hint", "cause", pick(cause == "", "-", cause))
+	collapseReveal("model-mirror-fallback-"+task.TaskId, hint != "", 0, func() {
+		t := tokens()
+		applyMaterial(ui.Column().Key("model-mirror-fallback-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			secondaryCaption(hint)
+		})
+	})
+}
+
 func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
+	s.modelMirrorFallbackNotice(task)
 	proxyConfigured := strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != ""
 	mirrorMode := effectiveHFMirrorMode(s.settings)
 	hint := modelDownloadSourceHint(task, proxyConfigured, mirrorMode)

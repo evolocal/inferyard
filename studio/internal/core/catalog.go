@@ -46,6 +46,14 @@ func (e CatalogEntry) AllRuntimeArchives() []CatalogRuntimeArchive {
 	return nil
 }
 
+// ModelScopeOnly reports a catalog model with no Hugging Face source, so it can only be
+// downloaded from ModelScope. Exclusivity is decided from the catalog alone — a mirror 404
+// never implies a model is ModelScope-only.
+func (e CatalogEntry) ModelScopeOnly() bool {
+	return e.Kind == CatalogModel && e.Format != "strata_pack" &&
+		strings.TrimSpace(e.URL) == "" && strings.TrimSpace(e.MirrorURL) != ""
+}
+
 func (e CatalogEntry) Downloadable() bool {
 	if e.Reason != "" {
 		return false
@@ -56,6 +64,9 @@ func (e CatalogEntry) Downloadable() bool {
 	case CatalogModel:
 		if e.Format == "strata_pack" {
 			return strings.TrimSpace(e.PolystrataFamily) != "" && strings.TrimSpace(e.PolystrataModel) != ""
+		}
+		if e.ModelScopeOnly() {
+			return validSource(e.MirrorURL) || (e.Format == "directory" && validDirectorySource(e.MirrorURL))
 		}
 		return validSource(e.URL) || (e.Format == "directory" && validDirectorySource(e.URL))
 	}

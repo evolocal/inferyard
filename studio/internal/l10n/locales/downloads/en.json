@@ -100,6 +100,7 @@
   "downloads.model.hf_only_remote_mirror_hint": "This model is only available from Hugging Face (no ModelScope mirror). Check the remote machine's network connectivity to the mirror and retry.",
   "downloads.model.hf_proxy_hint.configured": "Connection failed or timed out while downloading from Hugging Face. Check your proxy configuration and connectivity in Settings > Download Proxy and retry.",
   "downloads.model.hf_proxy_hint.unconfigured": "Connection failed or timed out while downloading from Hugging Face. If your network cannot reach Hugging Face directly, configure a proxy in Settings > Download Proxy and retry.",
+  "downloads.model.mirror_fallback_hint": "The mirror download failed ({cause}), so the same model revision was retried once from the official Hugging Face source and completed there.",
   "downloads.model.title_suffix.directory": " (Directory Model)",
   "downloads.model.title_suffix.gguf": " (GGUF)",
   "downloads.model.title_suffix.ninfer": " (NInfer Container)",

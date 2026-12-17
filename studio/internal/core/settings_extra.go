@@ -94,7 +94,25 @@ func NormalizeDownloadSource(raw string) string {
 	return normalizeSettingEnum(raw, DownloadSourceModelScope, ParseDownloadSource)
 }
 func (s *Service) DownloadSource() string { return NormalizeDownloadSource(s.userSettings().DownloadSource) }
-func (s *Service) UseHFMirror() bool      { return s.userSettings().UseHFMirror }
+
+// EffectiveUseHFMirrorValue resolves the tri-state mirror setting: an unset value means
+// "never chosen", which defaults to routing Hugging Face downloads through hf-mirror.
+// An explicit false keeps the official source and is persisted as such.
+func EffectiveUseHFMirrorValue(u UserSettings) bool {
+	return u.UseHFMirror == nil || *u.UseHFMirror
+}
+
+func (s *Service) UseHFMirror() bool { return EffectiveUseHFMirrorValue(s.userSettings()) }
+
+// HFMirrorSetting exposes the raw tri-state value (nil = never chosen).
+func (s *Service) HFMirrorSetting() *bool { return s.userSettings().UseHFMirror }
+
+func boolPtrEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
 
 func NormalizeLanguage(mode string) string { return l10n.NormalizeLanguage(mode) }
 func (s *Service) Language() string        { return NormalizeLanguage(s.userSettings().Language) }
@@ -199,7 +217,7 @@ func (s *Service) applySettingsPatchExtra(u *UserSettings, key string, raw json.
 	case "download_proxy":
 		return true, patchDownloadProxy(u, raw)
 	case "use_hf_mirror":
-		return true, patchBoolValue(raw, &u.UseHFMirror)
+		return true, patchBoolPtr(raw, &u.UseHFMirror)
 	case "minimize_to_tray":
 		return true, patchBoolValue(raw, &u.MinimizeToTray)
 	case "keep_services_on_quit":

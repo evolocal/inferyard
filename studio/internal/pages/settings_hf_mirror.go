@@ -148,7 +148,7 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 
 func (s *viewState) syncHFMirrorNetworkConfig(v core.SettingsResponse) {
 	prevUseMirror := s.useHFMirror
-	nextUseMirror := v.Effective.UseHFMirror || v.Settings.UseHFMirror
+	nextUseMirror := v.Effective.UseHFMirror
 	nextNet := hfMirrorProbeTarget(nextUseMirror, v.Effective)
 	if !s.hfMirrorPersist.saving {
 		s.useHFMirror = nextUseMirror
@@ -232,7 +232,7 @@ func (s *viewState) hfMirrorSettingRow() {
 		s.notify()
 	})
 	snap := s.hfMirrorProbe.snapshot()
-	envOverride := !s.useHFMirror && s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
+	envOverride := s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
 		strings.TrimSpace(s.settings.Effective.EffectiveHFEndpoint) != ""
 
 	vStack(t.Space.Rel.Atomic, func() {
