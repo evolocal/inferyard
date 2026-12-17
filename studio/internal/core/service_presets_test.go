@@ -147,6 +147,18 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 	})
 	mustAPI(t, apiErr)
 	waitManagedServiceState(t, s, st.ServiceID, "running")
+	liveRT, _, rtErr := s.ReadNodeRuntime(LocalNodeID)
+	must(t, rtErr)
+	var liveSvc *EngineState
+	for i := range liveRT.Services {
+		if liveRT.Services[i].ServiceID == st.ServiceID {
+			liveSvc = &liveRT.Services[i]
+			break
+		}
+	}
+	if liveSvc == nil || !preparation.IsFormalMLXArgv(liveSvc.Command) {
+		t.Fatalf("expected ReadNodeRuntime local service Command to preserve formal mlx_server.py argv, got %+v", liveSvc)
+	}
 	var afterBest *ServicePreset
 	for _, p := range s.NodeServicePresetsFor(LocalNodeID, model, engine) {
 		if p.PresetName == "best-mlx" {
