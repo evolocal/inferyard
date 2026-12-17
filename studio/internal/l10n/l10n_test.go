@@ -194,7 +194,7 @@ func TestAllReferencedKeysExistInCatalog(t *testing.T) {
 		switch fn := fun.(type) {
 		case *ast.Ident:
 			if fn.Name == "tr" || fn.Name == "trf" {
-				return 1, true
+				return 0, true
 			}
 		case *ast.SelectorExpr:
 			pkg, ok := fn.X.(*ast.Ident)

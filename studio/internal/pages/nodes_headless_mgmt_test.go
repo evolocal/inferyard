@@ -61,6 +61,7 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))
 	tt.Frame()
 	s.nodes.addDirDraft = `E:\LLM-Models`
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.lib.add_dir_confirm"))
 	drainNodeUpdates(t, updates, "remote model dir added", func() bool {
@@ -83,6 +84,7 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	tt.Frame()
 	requireTexts(t, tt, "2× NVIDIA H100 PCIe", "inferyardd node connect")
 	s.nodes.configNameDraft = "Cluster-H100"
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, l10n.TR("nodes.config.rename_save"))
@@ -93,6 +95,7 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	tt.Frame()
 	requireTexts(t, tt, l10n.TRf("nodes.config.title", "node", "Cluster-H100"))
 	s.nodes.configOpen = false
+	s.notify()
 	tt.Frame()
 
 	// Probe Cluster-H100 online -> 4/4 online; remove active Win-RTX4090 -> fallback to local.
@@ -122,6 +125,7 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	click(t, tt, l10n.TR("nodes.action.config_current"))
 	tt.Frame()
 	s.nodes.configNameDraft = "Office-Mac"
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, l10n.TR("nodes.config.rename_save"))
@@ -240,10 +244,12 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 		return st, nil
 	}
 	s.selected = "services"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("common.action.start_model"))
 	tt.Frame()
 	s.serviceParams.model, s.serviceParams.engine, s.serviceParams.gpuLayersText = "Qwen3-14B-Q4_K_M", "llama-cpp · b9000-cuda", "0"
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	click(t, tt, l10n.TR("common.action.start_service"))
@@ -264,6 +270,7 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 		}, nil
 	}
 	s.selected = "benchmarks"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("benchmarks.action.new"))
 	tt.Frame()
@@ -275,6 +282,7 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 	s.nodes.snapshots[1].Jobs = nil
 	s.openRemoteNewBenchmark()
 	s.speed.selected, s.speed.typeTab, s.speed.typeTabSeen, s.engine = true, 1, 1, "llama-cpp · b9000-cuda"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("speed.action.start"))
 	drainNodeUpdates(t, updates, "remote speed started", func() bool { return !s.busy && s.speed.current != nil })

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -27,7 +28,7 @@ type shareCardLeaderboardRow struct {
 	entry                       shareCardEntry
 	ratio                       float32
 	isLead                      bool
-	color                       ui.Color
+	color                       s.Color
 	mainText, unitText, subText string
 }
 
@@ -66,29 +67,37 @@ func buildShareCardLeaderboardRow(pal shareCardPalette, entry shareCardEntry, id
 	}
 }
 
-func prepareShareCardLeaderboardRows(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, useSpeed bool, valueOf func(shareCardEntry) *float64, maxVal float64) (rows []shareCardLeaderboardRow, numColW, mainSize, subSize float32) {
+func measureCanvasText(p *ui.Painter, text string, st s.Attr, maxW float32) (float32, float32) {
+	if l := p.ShapeText(text, st, maxW); l != nil {
+		return l.Width, l.Height
+	}
+	return 0, 0
+}
+
+func prepareShareCardLeaderboardRows(pal shareCardPalette, entries []shareCardEntry, useSpeed bool, valueOf func(shareCardEntry) *float64, maxVal float64) (rows []shareCardLeaderboardRow, numColW, mainSize, subSize float32) {
+	c := ui.Current()
 	rows = make([]shareCardLeaderboardRow, len(entries))
 	mainSamples, subSamples := make([]string, 0, len(entries)), make([]string, 0, len(entries))
 	var maxMainW, maxSubW, unitPad float32
 	if useSpeed {
-		uw, _ := c.MeasureText(0, ui.Span{Text: "tok/s", Size: 11.5, Weight: 550})
+		uw := c.ShapeText("tok/s", s.Of(s.FontSize(11.5), s.FontWeight(550)), 0).Width
 		unitPad = uw + 4
 	}
 	cfg := leaderboardScaleConfig{useSpeed: useSpeed, maxVal: maxVal}
 	for i, entry := range entries {
 		row := buildShareCardLeaderboardRow(pal, entry, i, valueOf(entry), cfg)
-		mw, _ := c.MeasureText(0, ui.Span{Text: row.mainText, Size: 16, Weight: 750, Features: "tnum"})
+		mw := c.ShapeText(row.mainText, s.Of(s.FontSize(16), s.FontWeight(750), s.FontFeatures("tnum")), 0).Width
 		maxMainW = max(maxMainW, mw+pick(row.unitText != "", unitPad, 0))
 		if row.subText != "" {
-			sw, _ := c.MeasureText(0, ui.Span{Text: row.subText, Size: 11, Features: "tnum"})
+			sw := c.ShapeText(row.subText, s.Of(s.FontSize(11), s.FontFeatures("tnum")), 0).Width
 			maxSubW, subSamples = max(maxSubW, sw), append(subSamples, row.subText)
 		}
 		mainSamples = append(mainSamples, row.mainText)
 		rows[i] = row
 	}
 	numColW = max(float32(132), min(float32(216), max(maxMainW, maxSubW)+6))
-	mainSize = fitMetricScale(c, mainSamples, 16, 750, max(60, numColW-unitPad))
-	subSize = fitMetricScale(c, subSamples, 11, 400, numColW)
+	mainSize = fitMetricScale(mainSamples, 16, 750, max(60, numColW-unitPad))
+	subSize = fitMetricScale(subSamples, 11, 400, numColW)
 	return rows, numColW, mainSize, subSize
 }
 
@@ -110,17 +119,17 @@ func topRoundedBarPath(r ui.Rect, radius float32) *ui.Path {
 	return p
 }
 
-func drawShareCardColumn(p *ui.Painter, r ui.Rect, radius float32, color, bg ui.Color) {
+func drawShareCardColumn(p *ui.Painter, r ui.Rect, radius float32, color, bg s.Color) {
 	p.FillPathGradient(topRoundedBarPath(r, radius), ui.LinearGradient{
 		From: color, To: color.Mix(bg, .4), Angle: 180, Oklab: true,
 	})
 }
 
-func drawShareCardYAxis(p *ui.Painter, r ui.Rect, pal shareCardPalette, ticks []float64, maxVal float64, loc string, fontSize, minAxisW, maxAxisW, axisGap, topPad, botPad float32) (plotX, plotW, barAreaH, baseY float32) {
+func drawShareCardYAxis(p *ui.Painter, r ui.Rect, pal shareCardPalette, ticks []float64, maxVal float64, _ string, fontSize, minAxisW, maxAxisW, axisGap, topPad, botPad float32) (plotX, plotW, barAreaH, baseY float32) {
 	axisW := minAxisW
+	tickStyle := s.Of(s.FontSize(fontSize), s.FontWeight(500), s.TextColor(pal.faint), s.FontFeatures("tnum"))
 	for _, tk := range ticks {
-		lbl := ui.Span{Text: formatAxisTick(tk), Size: fontSize, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-		if lw, _ := p.MeasureText(0, lbl); lw > axisW {
+		if lw, _ := measureCanvasText(p, formatAxisTick(tk), tickStyle, 0); lw > axisW {
 			axisW = min(maxAxisW, lw)
 		}
 	}
@@ -129,39 +138,37 @@ func drawShareCardYAxis(p *ui.Painter, r ui.Rect, pal shareCardPalette, ticks []
 	for _, tk := range ticks {
 		y := baseY - float32(max(0, min(1, tk/maxVal)))*barAreaH
 		p.Line(plotX, y, plotX+plotW, y, 1, pal.grid)
-		lbl := ui.Span{Text: formatAxisTick(tk), Size: fontSize, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-		lw, lh := p.MeasureText(0, lbl)
-		p.RichText(r.X+axisW-lw, y-lh/2, 0, lbl)
+		txt := formatAxisTick(tk)
+		lw, lh := measureCanvasText(p, txt, tickStyle, 0)
+		p.RichText(r.X+axisW-lw, y-lh/2, 0, ui.Span{Text: txt, Style: tickStyle})
 	}
 	return plotX, plotW, barAreaH, baseY
 }
 
-func fitCanvasBarValue(p *ui.Painter, span ui.Span, rawVal float64, maxW float32) (ui.Span, float32, float32) {
-	w, h := p.MeasureText(0, span)
+func fitCanvasBarValue(p *ui.Painter, text string, rawVal float64, origSize float32, styleAt func(float32) s.Attr, maxW float32) (ui.Span, float32, float32) {
+	baseSt := styleAt(origSize)
+	w, h := measureCanvasText(p, text, baseSt, 0)
 	if maxW <= 0 || w <= maxW {
-		return span, w, h
+		return ui.Span{Text: text, Style: baseSt}, w, h
 	}
-	origSize := span.Size
-	scaled := span
-	scaled.Size = max(origSize*0.85, origSize*(maxW/w))
-	sw, sh := p.MeasureText(0, scaled)
+	scaledSt := styleAt(max(origSize*0.85, origSize*(maxW/w)))
+	sw, sh := measureCanvasText(p, text, scaledSt, 0)
 	if sw <= maxW {
-		return scaled, sw, sh
+		return ui.Span{Text: text, Style: scaledSt}, sw, sh
 	}
 	if math.Abs(rawVal) >= 1000 {
-		compact := span
-		compact.Text = design.CompactNumber(rawVal)
-		cw, ch := p.MeasureText(0, compact)
+		compactText := design.CompactNumber(rawVal)
+		cw, ch := measureCanvasText(p, compactText, baseSt, 0)
 		if cw <= maxW {
-			return compact, cw, ch
+			return ui.Span{Text: compactText, Style: baseSt}, cw, ch
 		}
-		compact.Size = max(origSize*0.85, origSize*(maxW/cw))
-		cw, ch = p.MeasureText(0, compact)
+		compactSt := styleAt(max(origSize*0.85, origSize*(maxW/cw)))
+		cw, ch = measureCanvasText(p, compactText, compactSt, 0)
 		if cw < sw {
-			return compact, cw, ch
+			return ui.Span{Text: compactText, Style: compactSt}, cw, ch
 		}
 	}
-	return scaled, sw, sh
+	return ui.Span{Text: text, Style: scaledSt}, sw, sh
 }
 
 type qwenMetricDrawSpec struct {
@@ -178,29 +185,29 @@ type qwenBarGeom struct {
 	startX, barW, gap, maxValW    float32
 }
 
-func drawQwenMetricPanel(c *ui.Context, pal shareCardPalette, panel qwenMetricPanel, entries []shareCardEntry, loc string, compact bool) {
-	t := tokens(c)
+func drawQwenMetricPanel(pal shareCardPalette, panel qwenMetricPanel, entries []shareCardEntry, loc string, compact bool) {
+	t := tokens()
 	spec := qwenMetricDrawSpec{
 		pal: pal, panel: panel, entries: entries, loc: loc, compact: compact,
 		axisGap: t.Space.Rel.Tight, barGap: pick(compact, t.Space.Rel.Tight, t.Space.Rel.Group), barInset: t.Space.Rel.Atomic,
 	}
-	vStack(c, t.Space.Rel.Atomic, func() {
+	vStack(t.Space.Rel.Atomic, func() {
 		if !compact {
-			ui.Text(c, panel.Title).FontWeight(700).FontSize(15).TextColor(pal.ink).SingleLine().TruncateMiddle()
-			ui.Text(c, panel.Subtitle).FontSize(12).TextColor(pal.muted).SingleLine().TruncateMiddle()
+			ui.Text(panel.Title).Style(s.FontWeight(700), s.FontSize(15), s.TextColor(pal.ink), s.SingleLine(true)).TruncateMiddle()
+			ui.Text(panel.Subtitle).Style(s.FontSize(12), s.TextColor(pal.muted), s.SingleLine(true)).TruncateMiddle()
 		}
-		ui.Box(c).FillWidth().Height(pick(compact, float32(116), float32(168))).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Style(s.Width(s.Fill), s.Height(pick(compact, float32(116), float32(168)))).Draw(func(p *ui.Painter, r ui.Rect) {
 			paintQwenMetricPanel(p, r, spec)
 		})
 		if compact {
-			hCenter(c, t.Space.Rel.Atomic, func() {
-				ui.Text(c, panel.Title).FontWeight(600).FontSize(12).TextColor(pal.ink).MinWidth(0).SingleLine().TruncateMiddle()
+			hCenter(t.Space.Rel.Atomic, func() {
+				ui.Text(panel.Title).Style(s.FontWeight(600), s.FontSize(12), s.TextColor(pal.ink), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 				if panel.Subtitle != "" {
-					ui.Text(c, panel.Subtitle).FontSize(11.5).TextColor(pal.muted).Shrink(0).SingleLine()
+					ui.Text(panel.Subtitle).Style(s.FontSize(11.5), s.TextColor(pal.muted), s.NoShrink(true), s.SingleLine(true))
 				}
-			}).FillWidth().Justify(ui.Center)
+			}).Style(s.Width(s.Fill), s.Justify(s.Center))
 		}
-	}).MinWidth(0)
+	}).Style(s.MinWidth(0))
 }
 
 func paintQwenMetricPanel(p *ui.Painter, r ui.Rect, spec qwenMetricDrawSpec) {
@@ -233,17 +240,18 @@ func paintQwenMetricBar(p *ui.Painter, geom qwenBarGeom, spec qwenMetricDrawSpec
 		valPtr = spec.panel.Values[idx]
 	}
 	if valPtr == nil {
-		dash := ui.Span{Text: "—", Size: 11.5, Weight: 500, Color: spec.pal.faint}
-		dw, dh := p.MeasureText(0, dash)
-		p.RichText(bx+(geom.barW-dw)/2, geom.baseY-dh-4, 0, dash)
+		dashStyle := s.Of(s.FontSize(11.5), s.FontWeight(500), s.TextColor(spec.pal.faint))
+		dw, dh := measureCanvasText(p, "—", dashStyle, 0)
+		p.RichText(bx+(geom.barW-dw)/2, geom.baseY-dh-4, 0, ui.Span{Text: "—", Style: dashStyle})
 		return
 	}
 	val := *valPtr
-	valSpan := ui.Span{
-		Text: spec.panel.Format(val), Size: pick(spec.compact, float32(12), float32(13)),
-		Weight: pick(entry.Hero, 700, 600), Color: pick(entry.Hero, spec.pal.ink, spec.pal.muted), Features: "tnum",
-	}
-	valSpan, vw, vh := fitCanvasBarValue(p, valSpan, val, geom.maxValW)
+	baseSize := pick(spec.compact, float32(12), float32(13))
+	weight := s.Weight(pick(entry.Hero, 700, 600))
+	fg := pick(entry.Hero, spec.pal.ink, spec.pal.muted)
+	valSpan, vw, vh := fitCanvasBarValue(p, spec.panel.Format(val), val, baseSize, func(sz float32) s.Attr {
+		return s.Of(s.FontSize(sz), s.FontWeight(weight), s.TextColor(fg), s.FontFeatures("tnum"))
+	}, geom.maxValW)
 	vx := max(geom.plotX, min(geom.plotX+geom.plotW-vw, bx+(geom.barW-vw)/2))
 	if val <= 0 {
 		p.Line(bx, geom.baseY, bx+geom.barW, geom.baseY, 2, spec.pal.rule)
@@ -267,7 +275,7 @@ func drawShareCardBarLogo(p *ui.Painter, bar ui.Rect, brand string, pal shareCar
 	box := ui.Rect{X: bar.X + (bar.W-size)/2, Y: bar.Y + inset, W: size, H: size}
 	p.Fill(box, pal.logoBg, 5)
 	off := float32(size-iconSize) / 2
-	drawShareCardBrandIcon(p, ui.Rect{X: box.X + off, Y: box.Y + off, W: iconSize, H: iconSize}, brand, ui.Hex("#18181b"))
+	drawShareCardBrandIcon(p, ui.Rect{X: box.X + off, Y: box.Y + off, W: iconSize, H: iconSize}, brand, s.Hex("#18181b"))
 }
 
 type leaderboardRowLayout struct {
@@ -275,7 +283,7 @@ type leaderboardRowLayout struct {
 	portrait                   bool
 }
 
-func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareCardSpec, metric string, portrait bool) {
+func renderShareCardLeaderboard(pal shareCardPalette, spec shareCardSpec, metric string, portrait bool) {
 	if len(spec.Entries) == 0 {
 		return
 	}
@@ -294,66 +302,66 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 		maxVal = 1
 	}
 
-	rows, numColW, mainSize, subSize := prepareShareCardLeaderboardRows(c, pal, entries, useSpeed, valueOf, maxVal)
+	rows, numColW, mainSize, subSize := prepareShareCardLeaderboardRows(pal, entries, useSpeed, valueOf, maxVal)
 	lay := leaderboardRowLayout{numColW: numColW, mainSize: mainSize, subSize: subSize, portrait: portrait}
 	for _, r := range rows {
-		renderShareCardLeaderboardRow(c, pal, r, lay)
+		renderShareCardLeaderboardRow(pal, r, lay)
 	}
 }
 
-func renderShareCardLeaderboardRow(c *ui.Context, pal shareCardPalette, r shareCardLeaderboardRow, lay leaderboardRowLayout) {
-	t := tokens(c)
-	identity := func() { renderLeaderboardRowIdentity(c, pal, r) }
+func renderShareCardLeaderboardRow(pal shareCardPalette, r shareCardLeaderboardRow, lay leaderboardRowLayout) {
+	t := tokens()
+	identity := func() { renderLeaderboardRowIdentity(pal, r) }
 	barBox := func() {
-		ui.Box(c).FillWidth().Height(20).Radius(5).Background(pal.soft).Draw(func(p *ui.Painter, rect ui.Rect) {
+		ui.Box().Style(s.Width(s.Fill), s.Height(20), s.Radius(5), s.Background(pal.soft)).Draw(func(p *ui.Painter, rect ui.Rect) {
 			if r.ratio > 0 && rect.W > 0 {
 				rect.W *= r.ratio
 				p.FillGradient(rect, ui.LinearGradient{From: r.color.Mix(pal.bg, .46), To: r.color, Angle: 90, Oklab: true}, min(5, rect.W/2))
 			}
 		})
 	}
-	numCol := func() { renderLeaderboardRowNumbers(c, pal, r, lay) }
+	numCol := func() { renderLeaderboardRowNumbers(pal, r, lay) }
 	if lay.portrait {
-		vStack(c, t.Space.Rel.Tight, func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Group).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(identity)
+		vStack(t.Space.Rel.Tight, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(t.Space.Rel.Group)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(identity)
 				numCol()
 			})
 			barBox()
 		})
 		return
 	}
-	hCenter(c, t.Space.Rel.Section, func() {
-		ui.Box(c).Width(296).Shrink(0).MinWidth(0).Children(identity)
-		ui.Box(c).Grow(1).MinWidth(0).Children(barBox)
-		ui.Box(c).Width(lay.numColW).Shrink(0).AlignItems(ui.End).Children(numCol)
-	}).FillWidth()
+	hCenter(t.Space.Rel.Section, func() {
+		ui.Box().Style(s.Width(296), s.NoShrink(true), s.MinWidth(0)).Children(identity)
+		ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(barBox)
+		ui.Box().Style(s.Width(lay.numColW), s.NoShrink(true), s.Align(s.End)).Children(numCol)
+	}).Style(s.Width(s.Fill))
 }
 
-func renderLeaderboardRowIdentity(c *ui.Context, pal shareCardPalette, r shareCardLeaderboardRow) {
-	t := tokens(c)
-	hCenter(c, t.Space.Rel.Group, func() {
-		shareCardBrandBox(c, 36, 8, 22, r.entry.BrandHint, pal)
-		ui.Column(c).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-			balancedText(c, r.entry.Name).FontWeight(pick(r.isLead, 750, 650)).FontSize(15).TextColor(pal.ink).MaxLines(2).TruncateMiddle()
+func renderLeaderboardRowIdentity(pal shareCardPalette, r shareCardLeaderboardRow) {
+	t := tokens()
+	hCenter(t.Space.Rel.Group, func() {
+		shareCardBrandBox(36, 8, 22, r.entry.BrandHint, pal)
+		ui.Column().Style(s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+			balancedText(r.entry.Name).Style(s.FontWeight(s.Weight(pick(r.isLead, 750, 650))), s.FontSize(15), s.TextColor(pal.ink), s.MaxLines(2)).TruncateMiddle()
 			if r.entry.Subtitle != "" {
-				ui.Text(c, r.entry.Subtitle).FontSize(12).FontFeatures("tnum").TextColor(pal.muted).MaxLines(2).TruncateMiddle()
+				ui.Text(r.entry.Subtitle).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(pal.muted), s.MaxLines(2)).TruncateMiddle()
 			}
 		})
-	}).MinWidth(0)
+	}).Style(s.MinWidth(0))
 }
 
-func renderLeaderboardRowNumbers(c *ui.Context, pal shareCardPalette, r shareCardLeaderboardRow, lay leaderboardRowLayout) {
-	t := tokens(c)
-	ui.Column(c).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Shrink(0).Children(func() {
-		ui.Row(c).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
-			ui.Text(c, r.mainText).FontWeight(750).FontSize(lay.mainSize).FontFeatures("tnum").TextColor(pick(r.isLead, pal.accent, pal.ink)).SingleLine()
+func renderLeaderboardRowNumbers(pal shareCardPalette, r shareCardLeaderboardRow, lay leaderboardRowLayout) {
+	t := tokens()
+	ui.Column().Style(s.Align(s.End), s.Gap(t.Space.Rel.Atomic), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Align(s.End), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+			ui.Text(r.mainText).Style(s.FontWeight(750), s.FontSize(lay.mainSize), s.FontFeatures("tnum"), s.TextColor(pick(r.isLead, pal.accent, pal.ink)), s.SingleLine(true))
 			if r.unitText != "" {
-				ui.Text(c, r.unitText).FontWeight(550).FontSize(11.5).TextColor(pal.muted).Shrink(0).SingleLine()
+				ui.Text(r.unitText).Style(s.FontWeight(550), s.FontSize(11.5), s.TextColor(pal.muted), s.NoShrink(true), s.SingleLine(true))
 			}
 		})
 		if r.subText != "" {
-			ui.Text(c, r.subText).FontSize(lay.subSize).FontFeatures("tnum").TextColor(pal.muted).SingleLine()
+			ui.Text(r.subText).Style(s.FontSize(lay.subSize), s.FontFeatures("tnum"), s.TextColor(pal.muted), s.SingleLine(true))
 		}
 	})
 }

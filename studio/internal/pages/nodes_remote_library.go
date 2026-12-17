@@ -3,11 +3,13 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -36,102 +38,102 @@ func remoteDownloadProgressInfo(dl core.RemoteDownloadTask) (ratio, dlProgress f
 	return ratio, dlProgress, progressText
 }
 
-func (s *viewState) renderRemoteDownloadRowActions(c *ui.Context, node core.NodeSnapshot, dl core.RemoteDownloadTask) {
-	t := tokens(c)
-	slotW := max(measuredMDButtonWidth(c, tr(c, "common.action.cancel_download")), squareIconButtonSize(c))
-	studioTooltipGroup(c, ui.Row(c).Shrink(0).MinWidth(slotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
+func (s *viewState) renderRemoteDownloadRowActions(node core.NodeSnapshot, dl core.RemoteDownloadTask) {
+	t := tokens()
+	slotW := max(measuredMDButtonWidth(tr("common.action.cancel_download")), squareIconButtonSize())
+	studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.MinWidth(slotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 		if dl.State == "failed" {
 			updEng := s.nodes.engineUpdateTargets[node.Record.NodeID][dl.TaskID]
 			req, canRetry := s.nodeDownloadRetryRequest(node, dl)
-			outlineIconButton(c, remixicon.RefreshCw, tr(c, "nodes.lib.dl_retry")).
+			outlineIconButton(remixicon.RefreshCw, tr("nodes.lib.dl_retry")).
 				Disabled((updEng == "" && !canRetry) || !node.Online || s.busy).OnClick(func() {
 				if canRetry {
 					s.requestNodeDownloadWithTarget(node, req, updEng, nil)
 				} else if updEng != "" {
 					s.startRemoteEngineUpdateByName(node, updEng)
 				}
+				s.notify()
 			})
 			return
 		}
-		if s.destructiveAction(c, destructiveOption{
+		s.destructiveAction(destructiveOption{
 			kind: destructiveCancelDownload, id: node.Record.NodeID + ":" + dl.TaskID,
-			label: tr(c, "common.action.cancel_download"), confirmLabel: tr(c, "downloads.action.cancel_confirm"),
-			prompt: tr(c, "downloads.action.cancel_prompt"), disabled: !node.Online || s.busy,
-		}) {
+			label: tr("common.action.cancel_download"), confirmLabel: tr("downloads.action.cancel_confirm"),
+			prompt: tr("downloads.action.cancel_prompt"), disabled: !node.Online || s.busy,
+		}, func() {
 			s.cancelRemoteDownload(node, dl.TaskID)
-		}
+		})
 	})
 }
 
-func (s *viewState) renderRemoteDownloadRow(c *ui.Context, node core.NodeSnapshot, dl core.RemoteDownloadTask) {
-	t := tokens(c)
+func (s *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.RemoteDownloadTask) {
+	t := tokens()
 	ratio, dlProgress, progressText := remoteDownloadProgressInfo(dl)
 	srcLabel := remoteDownloadSourceLabel(dl.Source)
-	ui.Column(c.Key("remote-dl-row-"+dl.TaskID)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
-		hWrap(c, t.Space.Rel.Tight, func() {
-			renderDownloadIconAndDot(c, "remote-dl-dots-"+dl.TaskID, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dl.State == "downloading", dlProgress)
-			truncTextMiddle(c, dl.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
+	ui.Column().Key("remote-dl-row-"+dl.TaskID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			renderDownloadIconAndDot("remote-dl-dots-"+dl.TaskID, dl.Kind, dl.Title, dl.Stage, dl.State, node.Online && dl.State == "downloading", dlProgress)
+			truncTextMiddle(dl.Title, t.Type.Body, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if srcLabel != "" {
-				smBadge(c, srcLabel, stateNeutral, badgeSoft)
+				smBadge(srcLabel, stateNeutral, badgeSoft)
 			}
-			smBadge(c, tr(c, "nodes.lib.dl_direct_badge"), stateInfo, badgeSoft)
-			failLabel := tr(c, "common.state.failed")
-			failBadgeW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, failLabel)
-			ui.Box(c.Key("remote-dl-failed-slot-" + dl.TaskID)).MinWidth(failBadgeW).MinHeight(badgeRowMinHeight(c)).
-				Shrink(0).AlignItems(ui.Start).Justify(ui.Center).Children(func() {
+			smBadge(tr("nodes.lib.dl_direct_badge"), stateInfo, badgeSoft)
+			failLabel := tr("common.state.failed")
+			failBadgeW := dotBadgeMinWidth(currentTheme().Rem(.86), 2*t.Space.Rel.Tight+2, failLabel)
+			ui.Box().Key("remote-dl-failed-slot-"+dl.TaskID).Style(style.MinWidth(failBadgeW), style.MinHeight(badgeRowMinHeight()), style.NoShrink(true), style.Align(style.Start), style.Justify(style.Center)).Children(func() {
 				if dl.State == "failed" {
-					smBadge(c, failLabel, stateDanger, badgeSoft).MinWidth(failBadgeW)
+					smBadge(failLabel, stateDanger, badgeSoft).Style(style.MinWidth(failBadgeW))
 				}
 			})
-			ui.Box(c).Grow(1)
-			progMinW := tabularSampleWidth(c, "999.99 MiB / 9.99 GiB  999.9 MiB/s", t.Type.Caption, 400)
-			ui.Box(c).MaxWidthPercent(100).MinWidth(progMinW).MinHeight(captionLineHeight(c)).AlignItems(ui.End).Justify(ui.Center).Children(func() {
-				progEl := captionNum(c, progressText).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, progEl, progressText, progressText, t.Type.Caption, false)
+			ui.Box().Style(style.Grow(1))
+			progMinW := tabularSampleWidth("999.99 MiB / 9.99 GiB  999.9 MiB/s", t.Type.Caption, 400)
+			ui.Box().Style(style.MaxWidth(style.Percent(100)), style.MinWidth(progMinW), style.MinHeight(captionLineHeight()), style.Align(style.End), style.Justify(style.Center)).Children(func() {
+				progEl := captionNum(progressText).Style(style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(progEl, progressText, progressText, t.Type.Caption, false)
 			})
-			s.renderRemoteDownloadRowActions(c, node, dl)
-		}).MinWidth(0)
+			s.renderRemoteDownloadRowActions(node, dl)
+		}).Style(style.MinWidth(0))
 		remoteDirectMirror := dl.Kind == "model" &&
 			(dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) &&
 			effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
-		collapseReveal(c, "remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
-			verticalFadeScroll(c, "remote-dl-err-scroll-"+dl.TaskID, 160, tr(c, "common.error.details"), func() {
-				ui.Text(c, remoteDownloadErrorText(dl.Error, remoteDirectMirror)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).MinWidth(0).Selectable()
+		collapseReveal("remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
+			verticalFadeScroll("remote-dl-err-scroll-"+dl.TaskID, 160, tr("common.error.details"), func() {
+				ui.Text(remoteDownloadErrorText(dl.Error, remoteDirectMirror)).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)), style.MinWidth(0)).Selectable()
 			})
 			if hfHint := remoteModelDownloadHFOnlyHint(dl, remoteDirectMirror); hfHint != "" {
-				secondaryCaption(c, hfHint)
+				secondaryCaption(hfHint)
 			}
 		})
-		progressBar(c.Key("remote-dl-progbar-"+dl.TaskID), ratio, dl.Title).Transition(siblingPositionTransition(c))
+		progressBar(ratio, dl.Title).Key("remote-dl-progress-" + dl.TaskID).Style(siblingPositionTransition())
 	})
 }
 
-func (s *viewState) renderRemoteDownloadsCard(c *ui.Context, node core.NodeSnapshot, downloads []core.RemoteDownloadTask) {
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("remote-downloads-card-"+node.Record.NodeID)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Card.Padding), materialCard).Children(func() {
-		hRow(c, t.Space.Rel.Atomic, func() {
-			truncTextMiddle(c, trf(c, "nodes.lib.dl_section", "node", s.nodeName(c, node)), t.Type.Section, 700, t.Color.FgPrimary, false).Grow(1)
-		}).MinWidth(0).Padding(0, 0, t.Space.Inset.ControlY, 0)
-		cardDivider(c)
-		staggerColumn(c, "remote-dl-list-"+node.Record.NodeID, 0, func(items *staggerList) {
+func (s *viewState) renderRemoteDownloadsCard(node core.NodeSnapshot, downloads []core.RemoteDownloadTask) {
+	t := tokens()
+	applyMaterial(ui.Column().Key("remote-downloads-card-"+node.Record.NodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Card.Padding)), materialCard).Children(func() {
+		hRow(t.Space.Rel.Atomic, func() {
+			truncTextMiddle(trf("nodes.lib.dl_section", "node", s.nodeName(node)), t.Type.Section, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
+		}).Style(style.MinWidth(0), style.Padding(0, 0, t.Space.Inset.ControlY, 0))
+		cardDivider()
+		staggerColumn("remote-dl-list-"+node.Record.NodeID, 0, func(items *staggerList) {
 			for i, dl := range downloads {
 				idx, item := i, dl
 				itemKey := cmp.Or(item.TaskID, strconv.Itoa(idx)+"-"+item.Title)
 				items.item("remote-dl-item-"+itemKey, func() {
 					if idx > 0 {
-						cardDivider(c)
+						cardDivider()
 					}
-					s.renderRemoteDownloadRow(c, node, item)
+					s.renderRemoteDownloadRow(node, item)
 				})
 			}
 		})
 	})
 }
 
-func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, opts []starterOption) {
-	t := tokens(c)
+func (s *viewState) renderRemoteRecommendedTab(node core.NodeSnapshot, assets inferyard.AssetScan, opts []starterOption) {
+	t := tokens()
 	if len(opts) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.Star, Title: tr(c, "nodes.lib.rec_unavailable"), Surface: emptyCard})
+		emptyGuideCard(emptyGuideOptions{Icon: remixicon.Star, Title: tr("nodes.lib.rec_unavailable"), Surface: emptyCard})
 		return
 	}
 	nodeID := node.Record.NodeID
@@ -139,27 +141,29 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 	if selected < 0 || selected >= len(opts) {
 		selected = 0
 	}
-	chosen, name := opts[selected], s.nodeName(c, node)
+	chosen, name := opts[selected], s.nodeName(node)
 	hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
 
-	ui.Column(c.Key("remote-starter-card")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
-		hWrap(c, t.Space.Rel.Tight, func() {
-			ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				heading(c, tr(c, "downloads.starter.heading"), 2)
-				mutedNum(c, trf(c, "downloads.starter.options_count_badge", "count", len(opts)))
+	ui.Column().Key("remote-starter-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				heading(tr("downloads.starter.heading"), 2)
+				mutedNum(trf("downloads.starter.options_count_badge", "count", len(opts)))
 			})
-			ghostButton(c, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
-			remoteModelSourceControl(c, tr(c, "nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
+			ghostButton(tr("overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark); s.notify() })
+			remoteModelSourceControl(tr("nodes.lib.rec_source_label"), &s.nodes.remoteModelSource)
 		})
 
-		chosenIdx := selected
-		ui.RadioGroup(c.Key("remote-starter-options-grid"), func() {
+		chosenIdx := bindSettingDraft(selected, func(next int) {
+			setMap(&s.nodes.remoteStarterSelected, nodeID, next)
+		})
+		ui.RadioGroup(func() {
 			for i, opt := range opts {
 				installed := s.isRemoteStarterOptionReady(assets, opt, "", "")
-				s.starterOptionRow(c, starterOptionRowSpec{
+				s.starterOptionRow(starterOptionRowSpec{
 					key:             "remote-starter-opt-" + opt.ModelID,
 					opt:             opt,
-					selectedIdx:     &chosenIdx,
+					selectedIdx:     chosenIdx,
 					idx:             i,
 					installed:       installed,
 					onCanvas:        true,
@@ -168,52 +172,56 @@ func (s *viewState) renderRemoteRecommendedTab(c *ui.Context, node core.NodeSnap
 					defaultSpeedKey: defaultSpeedKey,
 				})
 			}
-		}).FillWidth().Gap(t.Space.Rel.Group).Label(tr(c, "downloads.starter.heading"))
-		if chosenIdx != selected {
-			setMap(&s.nodes.remoteStarterSelected, nodeID, chosenIdx)
-		}
+		}).Key("remote-starter-options-grid").
+			Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Label(tr("downloads.starter.heading"))
 
-		s.renderStarterRecommendedArgsStrip(c, "remote-starter-recommended-args", chosen)
+		s.renderStarterRecommendedArgsStrip("remote-starter-recommended-args", chosen)
 
-		s.renderRemoteStarterActionBar(c, node, assets, chosen, name)
+		s.renderRemoteStarterActionBar(node, assets, chosen, name)
 	})
 }
 
-func (s *viewState) renderRemoteStarterActionBar(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, chosen starterOption, name string) {
-	t, nodeID := tokens(c), node.Record.NodeID
-	barTr := sizeHeightTransition(c)
-	if barTr.Duration > 0 {
-		barTr.Position = true
+func (s *viewState) renderRemoteStarterActionBar(node core.NodeSnapshot, assets inferyard.AssetScan, chosen starterOption, name string) {
+	t, nodeID := tokens(), node.Record.NodeID
+	var barTr style.Attr
+	if motionAnimated() {
+		k := motionAccordion
+		tk := k.Tokens()
+		barTr = ui.Animate(&ui.Transition{
+			Animation: ui.Animation{Duration: max(k.Dur(tk.Duration), time.Millisecond), Ease: motionEaseOut},
+			Position:  true,
+			Height:    true,
+		})
 	}
-	applyMaterial(c, ui.Row(c.Key("remote-starter-action-bar-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX, t.Card.PaddingX).Transition(barTr), materialCard).Children(func() {
+	applyMaterial(ui.Row().Key("remote-starter-action-bar-"+nodeID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX), barTr), materialCard).Children(func() {
 		req := remoteStarterRequest(chosen, s.nodes.remoteModelSource, nodeTargetPlatform(node))
 		_, hasMatchedModel := s.matchStarterInstalledModel(chosen)
 		modelReady := s.isRemoteStarterOptionReady(assets, chosen, req.Title, req.SourceURL)
 		_, hasMatchedEngine := s.matchStarterInstalledEngine(chosen)
 		if !node.Online {
-			secondaryCaption(c, tr(c, "nodes.lib.rec_offline_hint")).Grow(1).MinWidth(180)
+			secondaryCaption(tr("nodes.lib.rec_offline_hint")).Style(style.Grow(1), style.MinWidth(180))
 		} else if !modelReady && req.SourceURL == "" {
-			secondaryCaption(c, tr(c, "nodes.lib.rec_source_unavailable")).Grow(1).MinWidth(180)
+			secondaryCaption(tr("nodes.lib.rec_source_unavailable")).Style(style.Grow(1), style.MinWidth(180))
 		} else {
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
 		}
 		inFlight := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 		if !inFlight && modelReady && hasMatchedModel && hasMatchedEngine {
-			s.renderStarterInstalledCTAs(c, chosen)
+			s.renderStarterInstalledCTAs(chosen)
 			return
 		}
-		ctaLabel := pick(inFlight, tr(c, "downloads.action.downloading"), trf(c, "nodes.lib.rec_cta", "node", name))
-		ctaVariant := pick(inFlight, components.ButtonSecondary, components.ButtonPrimary)
+		ctaLabel := pick(inFlight, tr("downloads.action.downloading"), trf("nodes.lib.rec_cta", "node", name))
+		ctaVariant := pick(inFlight, design.ButtonSecondary, design.ButtonPrimary)
 		ctaDisabled := inFlight || !node.Online || s.busy || req.SourceURL == "" || modelReady
-		morphingLabelButton(c, "starter-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled).
-			OnClick(func() { s.requestModelDownload(remoteStarterModelDownloadIntent(node, chosen, req)) })
+		morphingLabelButton("starter-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled).
+			OnClick(func() { s.requestModelDownload(remoteStarterModelDownloadIntent(node, chosen, req)); s.notify() })
 	})
 }
 
-func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	t := tokens(c)
+func (s *viewState) renderRemoteStorageSummary(node core.NodeSnapshot, assets inferyard.AssetScan) {
+	t := tokens()
 	hwSnapshot, _ := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
-	hw, missing := nodeHardware(hwSnapshot), tr(c, "common.unknown")
+	hw, missing := nodeHardware(hwSnapshot), tr("common.unknown")
 	root, used, free := cmp.Or(nodeModelRoot(node, assets), missing), missing, missing
 	if assets.TotalModelBytes != nil {
 		used = formatDownloadBytes(*assets.TotalModelBytes)
@@ -234,31 +242,32 @@ func (s *viewState) renderRemoteStorageSummary(c *ui.Context, node core.NodeSnap
 	if capacity := nodeDiskFree(node, assets, hw); capacity != nil {
 		free = formatDownloadBytes(*capacity)
 	}
-	applyMaterial(c, ui.Column(c.Key("remote-storage-summary-"+node.Record.NodeID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Transition(sizeHeightTransition(c)), materialSunken).Radius(t.Radius.Control).Children(func() {
-		captionNum(c, trf(c, "nodes.lib.storage_line", "root", root, "used", used, "free", free)).MinWidth(0)
-		collapseReveal(c, "remote-extra-roots-"+node.Record.NodeID, len(node.Record.ExtraModelsRoots) > 0, t.Space.Rel.Atomic, func() {
-			tertiaryCaption(c, tr(c, "nodes.lib.extra_roots_label"))
+	applyMaterial(ui.Column().Key("remote-storage-summary-"+node.Record.NodeID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), sizeHeightTransition()), materialSunken).Style(style.Radius(t.Radius.Control)).Children(func() {
+		captionNum(trf("nodes.lib.storage_line", "root", root, "used", used, "free", free)).Style(style.MinWidth(0))
+		collapseReveal("remote-extra-roots-"+node.Record.NodeID, len(node.Record.ExtraModelsRoots) > 0, t.Space.Rel.Atomic, func() {
+			tertiaryCaption(tr("nodes.lib.extra_roots_label"))
 			for _, extra := range node.Record.ExtraModelsRoots {
-				studioTooltipGroup(c, ui.Row(c.Key("extra-root-"+extra)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-					truncTextMiddle(c, extra, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
-					label := tr(c, "nodes.lib.remove_dir")
-					outlineIconButton(c, remixicon.X, label).Label(label + " · " + extra).
-						Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true) })
+				studioTooltipGroup(ui.Row().Key("extra-root-"+extra).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+					truncTextMiddle(extra, t.Type.Caption, 400, t.Color.FgSecondary, true).Style(style.Grow(1))
+					label := tr("nodes.lib.remove_dir")
+					outlineIconButton(remixicon.X, label).Label(label + " · " + extra).
+						Disabled(!node.Online || s.busy).OnClick(func() { s.changeNodeModelRoot(node, extra, true); s.notify() })
 				})
 			}
 		})
 	})
 }
 
-func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	t := tokens(c)
-	nodeID, name := node.Record.NodeID, s.nodeName(c, node)
-	s.renderRemoteUnifiedModelCatalog(c, node, assets)
+func (s *viewState) renderRemoteModelsCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
+	t := tokens()
+	nodeID, name := node.Record.NodeID, s.nodeName(node)
+	s.renderRemoteUnifiedModelCatalog(node, assets)
 
-	componentFoldKeyed(c, "remote-custom-model-url-"+nodeID, trf(c, "nodes.lib.custom_url_fold", "node", name), func() {
+	componentFoldKeyed("remote-custom-model-url-"+nodeID, trf("nodes.lib.custom_url_fold", "node", name), func() {
+		bindSignal(&s.nodes.remoteCustomURL, true)
 		trimmed := strings.TrimSpace(s.nodes.remoteCustomURL)
 		req, valid := remoteCustomModelRequest(trimmed, s.nodes.remoteModelSource)
-		validation := pick(trimmed != "" && !valid, tr(c, "nodes.lib.model_url_invalid"), "")
+		validation := pick(trimmed != "" && !valid, tr("nodes.lib.model_url_invalid"), "")
 		canSubmit := node.Online && !s.busy && valid && !remoteDownloadInFlight(node, req.Title, req.SourceURL)
 		submit := func() {
 			if canSubmit {
@@ -267,40 +276,41 @@ func (s *viewState) renderRemoteModelsCatalog(c *ui.Context, node core.NodeSnaps
 						s.nodes.remoteCustomURL = ""
 					}
 				}))
+				s.notify()
 			}
 		}
-		vStack(c, t.Space.Rel.Tight, func() {
-			monoFieldWithSubmit(c, tr(c, "nodes.lib.custom_url_label"), "", "", validation, &s.nodes.remoteCustomURL, submit)
-			dialogActionsRow(c, func() {
-				primaryButton(c, trf(c, "nodes.lib.custom_url_submit", "node", name)).Disabled(!canSubmit).OnClick(submit)
+		vStack(t.Space.Rel.Tight, func() {
+			monoFieldWithSubmit(tr("nodes.lib.custom_url_label"), "", "", validation, &s.nodes.remoteCustomURL, submit)
+			dialogActionsRow(func() {
+				primaryButton(trf("nodes.lib.custom_url_submit", "node", name)).Disabled(!canSubmit).OnClick(submit)
 			})
 		})
 	})
 }
 
-func (s *viewState) renderRemoteEnginesCatalog(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	t := tokens(c)
+func (s *viewState) renderRemoteEnginesCatalog(node core.NodeSnapshot, assets inferyard.AssetScan) {
+	t := tokens()
 	platform := nodeTargetPlatform(node)
 	families := s.remoteEngineFamilies(node)
 	recommended := s.recommendedEngineFamilies()
-	applyMaterial(c, ui.Column(c.Key("remote-catalog-engines")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialCard).Children(func() {
-		heading(c, trf(c, "nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(platform)), 2)
-		ui.Column(c.Key("remote-catalog-engines-body-" + node.Record.NodeID)).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
+	applyMaterial(ui.Column().Key("remote-catalog-engines").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialCard).Children(func() {
+		heading(trf("nodes.lib.catalog_engines_title", "platform", core.PlatformLabel(platform)), 2)
+		ui.Column().Key("remote-catalog-engines-body-"+node.Record.NodeID).Style(style.Width(style.Fill), style.MinWidth(0), sizeHeightTransition()).Children(func() {
 			if len(families) == 0 {
-				secondaryCaption(c, tr(c, "nodes.remote.library_empty"))
+				secondaryCaption(tr("nodes.remote.library_empty"))
 				return
 			}
-			vStack(c, 0, func() {
+			vStack(0, func() {
 				for _, family := range families {
-					cardDivider(c)
-					s.renderRemoteCatalogEngineRow(c, node, assets, family, recommended[family.ID])
+					cardDivider()
+					s.renderRemoteCatalogEngineRow(node, assets, family, recommended[family.ID])
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan, family core.EngineFamilyCatalog, recommended bool) {
+func (s *viewState) renderRemoteCatalogEngineRow(node core.NodeSnapshot, assets inferyard.AssetScan, family core.EngineFamilyCatalog, recommended bool) {
 	st, platform := s.remoteEngineUI(), nodeTargetPlatform(node)
 	release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], family.Releases, platform)
 	build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
@@ -311,42 +321,43 @@ func (s *viewState) renderRemoteCatalogEngineRow(c *ui.Context, node core.NodeSn
 	installable := remoteEngineBuildInstallable(build, platform)
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
-	s.renderCatalogEngineRow(c, catalogEngineRowSpec{
+	s.renderCatalogEngineRow(catalogEngineRowSpec{
 		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: recommended, fam: family, variant: build.Variant,
 		statusBadges: func() {
 			if downloading || showInstalled || !installable {
-				minW := catalogEngineStatusBadgeMinWidth(c)
-				ui.Box(c.Key("remote-cat-eng-status-" + family.ID)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+				minW := catalogEngineStatusBadgeMinWidth()
+				ui.Box().Key("remote-cat-eng-status-"+family.ID).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
 					switch {
 					case downloading:
-						smBadge(c, tr(c, "downloads.badge.installing"), stateActive, badgeSoft).MinWidth(minW)
+						smBadge(tr("downloads.badge.installing"), stateActive, badgeSoft).Style(style.MinWidth(minW))
 					case showInstalled:
-						smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft).MinWidth(minW)
+						smBadge(tr("downloads.badge.installed"), stateSuccess, badgeSoft).Style(style.MinWidth(minW))
 					default:
-						smBadge(c, remoteNonInstallableBadge(c, build.AcquireMode), stateNeutral, badgeSoft)
+						smBadge(remoteNonInstallableBadge(build.AcquireMode), stateNeutral, badgeSoft)
 					}
 				})
 			}
 		},
 		metaLine: func() {
-			captionNum(c, joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant}))
+			captionNum(joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant}))
 		},
 		actions: func() {
-			outlineIconButton(c, remixicon.Info, trf(c, "downloads.engines.versions_urls_label", "id", family.ID)).OnClick(func() {
+			outlineIconButton(remixicon.Info, trf("downloads.engines.versions_urls_label", "id", family.ID)).OnClick(func() {
 				s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = family.ID, false, ""
 				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
+				s.notify()
 			})
 			if installable {
-				label := remoteEngineActionLabel(c, isUpgrade)
-				primaryIconButton(c, remixicon.Download, label).Label(label + " · " + family.Name).
+				label := remoteEngineActionLabel(isUpgrade)
+				primaryIconButton(remixicon.Download, label).Label(label + " · " + family.Name).
 					Disabled(!node.Online || s.busy || downloading || exactInstalled).
-					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil) })
+					OnClick(func() { s.requestNodeDownloadWithTarget(node, req, targetName, nil); s.notify() })
 			}
 		},
 	})
 }
 
-func remoteModelFitBadge(c *ui.Context, hw deviceObject, bytes int64) (string, stateKind) {
+func remoteModelFitBadge(hw deviceObject, bytes int64) (string, stateKind) {
 	if bytes <= 0 || len(hw) == 0 {
 		return "", stateNeutral
 	}
@@ -357,13 +368,13 @@ func remoteModelFitBadge(c *ui.Context, hw deviceObject, bytes int64) (string, s
 	profile := catalog.ExtractHardwareProfile(raw)
 	switch catalog.ClassifyArtifactFit(profile, bytes) {
 	case catalog.FitOptimal, catalog.FitFits:
-		return tr(c, "nodes.lib.fit.vram"), stateSuccess
+		return tr("nodes.lib.fit.vram"), stateSuccess
 	case catalog.FitTight:
-		return tr(c, "nodes.lib.fit.tight"), stateWarning
+		return tr("nodes.lib.fit.tight"), stateWarning
 	case catalog.FitHybrid:
-		return tr(c, "nodes.lib.fit.hybrid"), stateInfo
+		return tr("nodes.lib.fit.hybrid"), stateInfo
 	case catalog.FitIncompatible:
-		return tr(c, "nodes.lib.fit.oom"), stateDanger
+		return tr("nodes.lib.fit.oom"), stateDanger
 	default:
 		return "", stateNeutral
 	}

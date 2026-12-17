@@ -285,10 +285,22 @@ type StreamRegistry struct {
 	buffers map[string]*StreamBuffer
 	order   []string
 	active  bool
+	tick    *ui.Signal[uint64]
+	cancel  func()
+}
+
+// Tick returns the reactive tick signal incremented when active streams advance.
+func (r *StreamRegistry) Tick() *ui.Signal[uint64] {
+	if r.tick == nil {
+		r.tick = ui.NewSignal(uint64(0))
+	}
+	return r.tick
 }
 
 // Sync looks up or creates the StreamBuffer for key and advances it once for c.Now().
-func (r *StreamRegistry) Sync(c *ui.Context, key string, cfg StreamConfig, raw string, streaming bool) *StreamBuffer {
+func (r *StreamRegistry) Sync(key string, cfg StreamConfig, raw string, streaming bool) *StreamBuffer {
+	r.Tick().Get()
+	c := ui.Current()
 	if r.buffers == nil {
 		r.buffers = make(map[string]*StreamBuffer)
 	}
@@ -303,7 +315,7 @@ func (r *StreamRegistry) Sync(c *ui.Context, key string, cfg StreamConfig, raw s
 		buf.Cfg = cfg.normalized()
 		buf.Sync(raw, streaming, now)
 	}
-	_, active := buf.Advance(now, !MotionAnimated(c))
+	_, active := buf.Advance(now, !MotionAnimated())
 	if active {
 		r.active = true
 	}
@@ -312,7 +324,9 @@ func (r *StreamRegistry) Sync(c *ui.Context, key string, cfg StreamConfig, raw s
 
 // FinishIfExists transitions an existing buffer to streaming=false and advances
 // it once so abandoned streams settle and release auto-follow/wait indicators.
-func (r *StreamRegistry) FinishIfExists(c *ui.Context, key string) *StreamBuffer {
+func (r *StreamRegistry) FinishIfExists(key string) *StreamBuffer {
+	r.Tick().Get()
+	c := ui.Current()
 	if r.buffers == nil {
 		return nil
 	}
@@ -322,7 +336,7 @@ func (r *StreamRegistry) FinishIfExists(c *ui.Context, key string) *StreamBuffer
 	}
 	now := c.Now()
 	buf.Sync(buf.raw, false, now)
-	_, active := buf.Advance(now, !MotionAnimated(c))
+	_, active := buf.Advance(now, !MotionAnimated())
 	if active {
 		r.active = true
 	}
@@ -331,12 +345,24 @@ func (r *StreamRegistry) FinishIfExists(c *ui.Context, key string) *StreamBuffer
 
 // FlushFrame schedules at most one animation frame for the page if any stream
 // is still revealing or animating, and stops once everything has settled.
-func (r *StreamRegistry) FlushFrame(c *ui.Context) {
+func (r *StreamRegistry) FlushFrame() {
+	c := ui.Current()
 	if !r.active {
+		if r.cancel != nil {
+			r.cancel()
+			r.cancel = nil
+		}
 		return
 	}
 	r.active = false
-	c.After(16 * time.Millisecond)
+	if c == nil || r.cancel != nil {
+		return
+	}
+	tick := r.Tick()
+	r.cancel = c.After(16*time.Millisecond, func() {
+		r.cancel = nil
+		tick.Update(func(n uint64) uint64 { return n + 1 })
+	})
 }
 
 // IsActive reports whether the buffer for key exists and has not yet settled.

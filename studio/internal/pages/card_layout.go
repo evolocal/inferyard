@@ -6,75 +6,75 @@ import (
 	"strings"
 	"unicode"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
 )
 
-func cardDivider(c *ui.Context) ui.Element { return design.Divider(c) }
+func cardDivider() ui.Element { return design.Divider() }
 
-func cardVerticalDivider(c *ui.Context) ui.Element {
-	return ui.Box(c).Width(1).FillHeight().Shrink(0).Background(tokens(c).Color.BorderSubtle)
+func cardVerticalDivider() ui.Element {
+	return ui.Box().Style(mygostyle.Width(1), mygostyle.Height(mygostyle.Fill), mygostyle.NoShrink(true), mygostyle.Background(tokens().Color.BorderSubtle))
 }
 
-func cardInsetWell(c *ui.Context, el ui.Element) ui.Element { return design.InsetWell(c, el) }
+func cardInsetWell(el ui.Element) ui.Element { return design.InsetWell(el) }
 
-func cardSettingRow(c *ui.Context, title, description string, control func()) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-			balancedText(c, title).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+func cardSettingRow(title, description string, control func()) {
+	t := tokens()
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Section)).Children(func() {
+		ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(180), mygostyle.Gap(t.Space.Rel.Atomic)).Children(func() {
+			balancedText(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Body), mygostyle.TextColor(t.Color.FgPrimary))
 			if description != "" {
-				prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(description).Style(mygostyle.FontSize(t.Type.Caption), mygostyle.TextColor(t.Color.FgSecondary))
 			}
 		})
 		if control != nil {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(control)
+			ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Tight)).Children(control)
 		}
 	})
 }
 
-func groupedSection(c *ui.Context, title string, headerRight func(), body func()) {
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
+func groupedSection(title string, headerRight func(), body func()) {
+	t := tokens()
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 		if title != "" || headerRight != nil {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+			ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 				if title != "" {
-					el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
+					el := ui.Text(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Section), mygostyle.TextColor(t.Color.FgSecondary), mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+					studioTooltipIfTruncated(el, title, title, t.Type.Section, true)
 				}
 				if headerRight != nil {
 					headerRight()
 				}
 			})
 		}
-		cardEl := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX), materialCard)
-		innerW := max(float32(200), containerWidth(c, cardEl, 0)-t.Card.PaddingX*2-2)
-		cardEl.Children(func() { withContainerWidthHint(c, innerW, body) })
+		cardEl := applyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Group), mygostyle.Padding(t.Card.PaddingY, t.Card.PaddingX)), materialCard)
+		innerW := max(float32(200), containerWidth(cardEl, 0)-t.Card.PaddingX*2-2)
+		cardEl.Children(func() { withContainerWidthHint(innerW, body) })
 	})
 }
 
-func dangerSection(c *ui.Context, title string, body func()) {
-	t := tokens(c)
-	ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
+func dangerSection(title string, body func()) {
+	t := tokens()
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(t.Space.Rel.Tight)).Children(func() {
 		if title != "" {
-			el := ui.Text(c, title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.Danger.Fg).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, el, title, title, t.Type.Section, true)
+			el := ui.Text(title).Style(mygostyle.FontWeight(600), mygostyle.FontSize(t.Type.Section), mygostyle.TextColor(t.Color.Danger.Fg), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+			studioTooltipIfTruncated(el, title, title, t.Type.Section, true)
 		}
-		box := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).
-			Padding(t.Card.PaddingY, t.Card.PaddingX).
-			Radius(t.Radius.Surface).
-			Background(t.Color.Surface).
-			Border(t.Card.Edge, t.Color.Danger.Border).
-			Transition(sizeHeightTransition(c))
-		if c.Preferences().HighContrast {
+		box := ui.Column().Style(
+			mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Group),
+			mygostyle.Padding(t.Card.PaddingY, t.Card.PaddingX), mygostyle.Radius(t.Radius.Surface),
+			mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(t.Card.Edge), mygostyle.BorderColor(t.Color.Danger.Border),
+			sizeHeightTransition(),
+		)
+		if currentPreferences().HighContrast {
 			design.ApplyBorderOverlay(box, 1.5, t.Color.Danger.Solid, t.Radius.Surface)
 		} else {
 			applyShadow(box, t.Elevation.XS)
 		}
-		innerW := max(float32(200), containerWidth(c, box, 0)-t.Card.PaddingX*2-2)
-		box.Children(func() { withContainerWidthHint(c, innerW, body) })
+		innerW := max(float32(200), containerWidth(box, 0)-t.Card.PaddingX*2-2)
+		box.Children(func() { withContainerWidthHint(innerW, body) })
 	})
 }
 
@@ -91,14 +91,14 @@ type kpiStripItem struct {
 	BarKind  stateKind
 }
 
-func kpiStrip(c *ui.Context, items []kpiStripItem) {
+func kpiStrip(items []kpiStripItem) {
 	if len(items) == 0 {
 		return
 	}
-	t := tokens(c)
-	host := ui.Box(c).FillWidth().MinWidth(0)
-	hostW := containerWidth(c, host, 0)
-	cols := gridColumnsForWidth(c, hostW, 158, t.Space.Rel.Group, len(items))
+	t := tokens()
+	host := ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0))
+	hostW := containerWidth(host, 0)
+	cols := gridColumnsForWidth(hostW, 158, t.Space.Rel.Group, len(items))
 	perTileInner := max(float32(110), (hostW-t.Space.Rel.Group*float32(max(0, cols-1)))/float32(cols)-t.Space.Inset.Surface*2-2)
 	valSamples := make([]string, 0, len(items)*2)
 	for _, it := range items {
@@ -115,63 +115,55 @@ func kpiStrip(c *ui.Context, items []kpiStripItem) {
 			valSamples = append(valSamples, worst)
 		}
 	}
-	metricSize := fitMetricScale(c, valSamples, t.Type.Metric, 600, perTileInner)
-	valRowMinH := max(captionLineHeight(c), float32(math.Ceil(float64(t.Type.Metric*1.25))))
+	metricSize := fitMetricScale(valSamples, t.Type.Metric, 600, perTileInner)
+	valRowMinH := max(captionLineHeight(), float32(math.Ceil(float64(t.Type.Metric*1.25))))
 	host.Children(func() {
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Columns(mygostyle.Repeat(cols, mygostyle.Fr(1))), mygostyle.Gap(t.Space.Rel.Group)).Children(func() {
 			for _, item := range items {
-				renderKPIStripTile(c, item, metricSize, valRowMinH)
+				renderKPIStripTile(item, metricSize, valRowMinH)
 			}
 		})
 	})
 }
 
-func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH float32) {
-	t := tokens(c)
-	tile := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).
-		Radius(t.Radius.Floating).
-		Background(t.Color.Surface).
-		Border(t.Card.Edge, t.Color.BorderSubtle)
-	if c.Preferences().HighContrast {
+func renderKPIStripTile(item kpiStripItem, metricSize, valRowMinH float32) {
+	t := tokens()
+	tile := ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(t.Space.Rel.Tight), mygostyle.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), mygostyle.Radius(t.Radius.Floating), mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(t.Card.Edge), mygostyle.BorderColor(t.Color.BorderSubtle))
+	if currentPreferences().HighContrast {
 		design.ApplyBorderOverlay(tile, 1.5, t.Color.BorderDefault, t.Radius.Floating)
 	}
 	tile.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Atomic)).Children(func() {
 			if item.Icon != nil {
-				components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+				design.Icon(item.Icon).Style(mygostyle.Width(13), mygostyle.Height(13), mygostyle.NoShrink(true), mygostyle.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 			}
-			lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
+			lbl := ui.Text(item.Label).Style(mygostyle.FontSize(t.Type.Caption), mygostyle.TextColor(t.Color.FgSecondary), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
+			studioTooltipIfTruncated(lbl, item.Label, item.Label, t.Type.Caption, false)
 		})
 		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
-		valRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(valRowMinH).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Label(fullVal)
+		valRow := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.MinHeight(valRowMinH), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Atomic)).Label(fullVal)
 		var valEl ui.Element
 		valRow.Children(func() {
 			if item.ShowDot {
-				ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(stateScale(c, item.DotKind).Solid)
+				ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(t.Radius.Full), mygostyle.NoShrink(true), mygostyle.Background(stateScale(item.DotKind).Solid))
 			}
-			valEl = ui.Text(c, item.Value).FontWeight(600).FontSize(metricSize).FontFeatures("tnum").
-				TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			valEl = ui.Text(item.Value).Style(mygostyle.FontWeight(600), mygostyle.FontSize(metricSize), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Color.FgPrimary), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			if item.Unit != "" {
-				ui.Text(c, item.Unit).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
+				ui.Text(item.Unit).Style(mygostyle.FontSize(t.Type.Caption), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Color.FgTertiary), mygostyle.NoShrink(true), mygostyle.SingleLine(true))
 			}
 		})
-		if design.ElementTextTruncated(c, valEl, item.Value, item.Value, metricSize, 600) {
-			design.TooltipIfTruncatedStyled(c, valEl, item.Value, fullVal, design.TooltipStyleOptions{
-				FontSize:   metricSize,
-				FontWeight: 600,
-				AlignStart: true,
-				ShowArrow:  true,
-			})
-		}
-		ui.Row(c).FillWidth().MinHeight(captionLineHeight(c)).AlignItems(ui.Center).Children(func() {
+		design.TooltipIfTruncatedStyled(valEl, item.Value, fullVal, design.TooltipStyleOptions{
+			FontSize:   metricSize,
+			FontWeight: 600,
+			AlignStart: true,
+			ShowArrow:  true,
+		})
+		ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(captionLineHeight()), mygostyle.Align(mygostyle.Center)).Children(func() {
 			if item.ShowBar {
-				barColor := pick(item.BarKind != stateNeutral, stateScale(c, item.BarKind).Solid, t.Color.Accent)
-				miniProgressBar(c, item.BarRatio, barColor, 0)
+				barColor := pick(item.BarKind != stateNeutral, stateScale(item.BarKind).Solid, t.Color.Accent)
+				miniProgressBar(item.BarRatio, barColor, 0)
 			} else if item.Sub != "" {
-				truncText(c, item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
+				truncText(item.Sub, t.Type.Caption, 400, t.Color.FgTertiary, true)
 			}
 		})
 	})
@@ -185,28 +177,29 @@ const (
 	labeledActionQuietDanger
 )
 
-func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	variant, vt := components.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
+func tactileLabeledButton(tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
+	c := ui.Current()
+	m := tactileButtonMetricsFor(sizeMD)
+	variant, vt := design.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
 	switch tone {
 	case labeledActionPrimary:
-		variant, vt = components.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
+		variant, vt = design.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
 	case labeledActionQuietDanger:
-		variant, vt = components.ButtonOutline, quietDangerButtonTokens(c, .08, .16, .42, .58)
+		variant, vt = design.ButtonOutline, quietDangerButtonTokens(.08, .16, .42, .58)
 	}
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD)
+	b := styleButtonSize(design.Button("", variant), sizeMD)
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
-	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
+	fg, _, _, _ := applyTactileButtonMaterial(b, vt, m)
 	var lblEl ui.Element
 	b.Label(text).Children(func() {
-		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(m.IconGap).Children(func() {
+		ui.Row().Style(mygostyle.MinWidth(0), mygostyle.Align(mygostyle.Center), mygostyle.Gap(m.IconGap)).Children(func() {
 			if icon != nil {
-				kubai.Icon(c, icon, m.IconSize, fg, b)
+				kubai.Icon(icon, m.IconSize, fg, b)
 			}
-			lblEl = ui.Text(c, text).FontSize(m.LabelSize).FontWeight(600).TextColor(fg).MinWidth(0).SingleLine().Role(ui.RoleNone)
+			lblEl = ui.Text(text).Style(mygostyle.FontSize(m.LabelSize), mygostyle.FontWeight(600), mygostyle.TextColor(fg), mygostyle.MinWidth(0), mygostyle.SingleLine(true)).Role(ui.RoleNone)
 		})
 	})
-	tooltipOnParentIfTruncated(c, b, lblEl, text, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(b, lblEl, text, m.LabelSize, 600)
 	return b
 }
 
@@ -215,7 +208,7 @@ var (
 	reNoBreakEmDash = regexp.MustCompile(`—\s+(\S)`)
 )
 
-func uiLang(c *ui.Context) string { return contextLocale(c) }
+func uiLang() string { return contextLocale() }
 
 func bindNoBreakPairs(s string) string {
 	if s == "" || !strings.ContainsRune(s, ' ') {
@@ -225,16 +218,16 @@ func bindNoBreakPairs(s string) string {
 	return reNoBreakEmDash.ReplaceAllString(out, "—\u00a0$1")
 }
 
-func prettyText(c *ui.Context, s string) ui.Element {
+func prettyText(s string) ui.Element {
 	bound := bindNoBreakPairs(s)
-	el := ui.Text(c, bound).Pretty()
+	el := ui.Text(bound).Style(mygostyle.Pretty(true))
 	if bound != s {
 		el.Label(s)
 	}
 	return el
 }
 
-func balancedText(c *ui.Context, s string) ui.Element { return ui.Text(c, s).Balance() }
+func balancedText(s string) ui.Element { return ui.Text(s).Style(mygostyle.Balance(true)) }
 
 func hasDigit(s string) bool {
 	for _, r := range s {
@@ -245,8 +238,8 @@ func hasDigit(s string) bool {
 	return false
 }
 
-func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, fullText string, fontSize float32, weight int) {
-	design.TooltipOnParentIfTruncated(c, parent, textEl, fullText, fullText, design.TooltipStyleOptions{
+func tooltipOnParentIfTruncated(parent, textEl ui.Element, fullText string, fontSize float32, weight int) {
+	design.TooltipOnParentIfTruncated(parent, textEl, fullText, fullText, design.TooltipStyleOptions{
 		FontSize:   fontSize,
 		FontWeight: weight,
 		AlignStart: true,
@@ -254,8 +247,8 @@ func tooltipOnParentIfTruncated(c *ui.Context, parent, textEl ui.Element, fullTe
 	})
 }
 
-func tooltipOnParentIfCut(c *ui.Context, parent, textEl ui.Element, displayedText, fullText string, fontSize float32) {
-	design.TooltipOnParentIfTruncated(c, parent, textEl, displayedText, fullText, design.TooltipStyleOptions{
+func tooltipOnParentIfCut(parent, textEl ui.Element, displayedText, fullText string, fontSize float32) {
+	design.TooltipOnParentIfTruncated(parent, textEl, displayedText, fullText, design.TooltipStyleOptions{
 		FontSize:   fontSize,
 		FontWeight: 400,
 		AlignStart: true,
@@ -263,8 +256,8 @@ func tooltipOnParentIfCut(c *ui.Context, parent, textEl ui.Element, displayedTex
 	})
 }
 
-func hoverTooltipIfTruncated(c *ui.Context, el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
-	design.TooltipOnParentIfTruncated(c, el, el, displayedText, fullText, design.TooltipStyleOptions{
+func hoverTooltipIfTruncated(el ui.Element, displayedText, fullText string, fontSize float32, weight int) {
+	design.TooltipOnParentIfTruncated(el, el, displayedText, fullText, design.TooltipStyleOptions{
 		FontSize:   fontSize,
 		FontWeight: weight,
 		AlignStart: true,
@@ -307,90 +300,90 @@ func setMap[K comparable, V any](m *map[K]V, k K, v V) {
 	(*m)[k] = v
 }
 
-func vStack(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Column(c).FillWidth().Gap(gap).Children(fn)
+func vStack(gap float32, fn func()) ui.Element {
+	return ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap)).Children(fn)
 }
 
-func vGrow(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Column(c).Grow(1).MinWidth(0).Gap(gap).Children(fn)
+func vGrow(gap float32, fn func()) ui.Element {
+	return ui.Column().Style(mygostyle.Grow(1), mygostyle.MinWidth(0), mygostyle.Gap(gap)).Children(fn)
 }
 
-func hRow(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(gap).Children(fn)
+func hRow(gap float32, fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(gap)).Children(fn)
 }
 
-func hWrap(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(gap).Children(fn)
+func hWrap(gap float32, fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(gap)).Children(fn)
 }
 
-func hCenter(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Row(c).AlignItems(ui.Center).Gap(gap).Children(fn)
+func hCenter(gap float32, fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.Align(mygostyle.Center), mygostyle.Gap(gap)).Children(fn)
 }
 
-func hShrink(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(gap).Children(fn)
+func hShrink(gap float32, fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(gap)).Children(fn)
 }
 
-func hWrapCenter(c *ui.Context, gap float32, fn func()) ui.Element {
-	return ui.Row(c).Wrap().AlignItems(ui.Center).Gap(gap).Children(fn)
+func hWrapCenter(gap float32, fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.Wrap(true), mygostyle.Align(mygostyle.Center), mygostyle.Gap(gap)).Children(fn)
 }
 
-func dialogActionsRow(c *ui.Context, fn func()) ui.Element {
-	return ui.Row(c).FillWidth().Wrap().Justify(ui.End).AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Tight).Children(fn)
+func dialogActionsRow(fn func()) ui.Element {
+	return ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Wrap(true), mygostyle.Justify(mygostyle.End), mygostyle.Align(mygostyle.Center), mygostyle.Gap(tokens().Space.Rel.Tight)).Children(fn)
 }
 
-func staggerColumn(c *ui.Context, key string, gap float32, fn func(*staggerList)) {
-	list := ui.Column(c.Key(key)).FillWidth().Gap(gap)
-	items := beginStaggerList(c, list, gap)
+func staggerColumn(key string, gap float32, fn func(*staggerList)) {
+	list := ui.Column().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap))
+	items := beginStaggerList(list, gap)
 	list.Children(func() { fn(items) })
 	items.end()
 }
 
-func cardColumn(c *ui.Context, gap float32, fn func()) ui.Element {
-	t := tokens(c)
-	col := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(gap).Padding(t.Card.Padding), materialCard)
-	innerW := max(float32(200), containerWidth(c, col, 0)-t.Card.Padding*2-2)
-	return col.Children(func() { withContainerWidthHint(c, innerW, fn) })
+func cardColumn(gap float32, fn func()) ui.Element {
+	t := tokens()
+	col := applyMaterial(ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.Gap(gap), mygostyle.Padding(t.Card.Padding)), materialCard)
+	innerW := max(float32(200), containerWidth(col, 0)-t.Card.Padding*2-2)
+	return col.Children(func() { withContainerWidthHint(innerW, fn) })
 }
 
-func sunkenColumn(c *ui.Context, padY, padX, gap float32, fn func()) ui.Element {
-	t := tokens(c)
-	return ui.Column(c).FillWidth().Gap(gap).Padding(padY, padX).Radius(t.Radius.Control).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(fn)
+func sunkenColumn(padY, padX, gap float32, fn func()) ui.Element {
+	t := tokens()
+	return ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap), mygostyle.Padding(padY, padX), mygostyle.Radius(t.Radius.Control), mygostyle.Background(t.Color.Sunken), mygostyle.BorderWidth(1), mygostyle.BorderColor(t.Color.BorderSubtle)).Children(fn)
 }
 
-func smBadge(c *ui.Context, label string, kind stateKind, style badgeStyle) ui.Element {
-	return inlineBadge(c, label, kind, badgeOptions{Size: sizeSM, Style: style})
+func smBadge(label string, kind stateKind, style badgeStyle) ui.Element {
+	return inlineBadge(label, kind, badgeOptions{Size: sizeSM, Style: style})
 }
 
-func captionNum(c *ui.Context, text string) ui.Element {
-	return secondaryCaption(c, text).FontFeatures("tnum")
+func captionNum(text string) ui.Element {
+	return secondaryCaption(text).Style(mygostyle.FontFeatures("tnum"))
 }
 
-func mutedNum(c *ui.Context, text string) ui.Element {
-	return tertiaryCaption(c, text).FontFeatures("tnum")
+func mutedNum(text string) ui.Element {
+	return tertiaryCaption(text).Style(mygostyle.FontFeatures("tnum"))
 }
 
-func truncText(c *ui.Context, text string, size float32, weight int, color ui.Color, tabular bool) ui.Element {
-	el := ui.Text(c, text).FontSize(size).TextColor(color).MinWidth(0).SingleLine()
+func truncText(text string, size float32, weight int, color mygostyle.Color, tabular bool) ui.Element {
+	attrs := []mygostyle.Attr{mygostyle.FontSize(size), mygostyle.TextColor(color), mygostyle.MinWidth(0), mygostyle.SingleLine(true)}
 	if weight >= 700 {
-		el.Bold()
+		attrs = append(attrs, mygostyle.FontWeight(mygostyle.Bold))
 	} else if weight > 0 && weight != 400 {
-		el.FontWeight(weight)
+		attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)))
 	}
 	if tabular {
-		el.FontFeatures("tnum")
+		attrs = append(attrs, mygostyle.FontFeatures("tnum"))
 	}
-	studioTooltipIfTruncated(c, el, text, text, size, weight >= 600)
+	el := ui.Text(text).Style(attrs...)
+	studioTooltipIfTruncated(el, text, text, size, weight >= 600)
 	return el
 }
 
-func miniProgressBar(c *ui.Context, ratio float64, barColor ui.Color, maxW float32) ui.Element {
-	t := tokens(c)
+func miniProgressBar(ratio float64, barColor mygostyle.Color, maxW float32) ui.Element {
+	t := tokens()
 	clamped := max(0, min(1, ratio))
-	box := ui.Box(c).FillWidth().Height(4)
+	box := ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(4))
 	if maxW > 0 {
-		box.MaxWidth(maxW)
+		box.Style(mygostyle.MaxWidth(maxW))
 	}
 	return box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if r.W <= 0 || r.H <= 0 {

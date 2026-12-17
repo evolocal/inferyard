@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -59,29 +60,30 @@ func markdownAnchorSnippet(s string) string {
 	return string(runes)
 }
 
-func (m *mdStreamCursor) renderInline(c *ui.Context, key, raw string, font ui.Font, color ui.Color) ui.Element {
+func (m *mdStreamCursor) renderInline(key, raw string, font ui.Font, lineHeight float32, color style.Color) ui.Element {
 	if font.Lang == "" {
-		font.Lang = uiLang(c)
+		font.Lang = uiLang()
 	}
 	streaming := m != nil && m.streaming
 	var off int
 	if m != nil && m.buf != nil && !m.buf.Settled() {
 		off = m.nextBlockOffset(raw)
 	}
-	spans, spanOffsets := parseChatInlineSpansWithOffsets(c, raw, streaming, off)
+	spans, spanOffsets := parseChatInlineSpansWithOffsets(raw, streaming, off)
 	var buf *design.StreamBuffer
 	if m != nil {
 		buf = m.buf
 	}
-	return design.StreamRichText(c, design.StreamTextOptions{
+	return design.StreamRichText(design.StreamTextOptions{
 		Key:             "md-" + key,
 		Spans:           spans,
 		RuneOffset:      off,
 		SpanRuneOffsets: spanOffsets,
 		Font:            font,
+		LineHeight:      lineHeight,
 		Color:           color,
-		Dark:            c.Theme().Dark,
-		Reduced:         !motionAnimated(c),
+		Dark:            currentTheme().Dark,
+		Reduced:         !motionAnimated(),
 		Selectable:      true,
 		Buffer:          buf,
 	})
@@ -119,7 +121,7 @@ func mapCodeSpanOffsets(rawCode string, spans []ui.Span, baseRuneOff int) []int 
 // never flash raw half-written markers, empty code fences, or pipe-text headers:
 //   - Code blocks show starting from their first complete line.
 //   - Tables show as soon as their header row is complete.
-//   - Trailing half-written block markers (`#`, `-`, `*`, `>`, `--`, `` ` ``) are hidden.
+//   - Trailing half-written block markers (`#`, `-`, `*`, `>`, `--`, “ ` “) are hidden.
 //
 // Once streaming ends and all text is revealed (!streaming), raw is returned untouched.
 func normalizeStreamingMarkdown(raw string, streaming bool) string {
@@ -268,13 +270,13 @@ func buildSyntheticTableSeparator(headerLine string) string {
 // parseChatInlineSpansStreaming parses inline Markdown spans while treating
 // unclosed **bold**, *italic*, `code`, and ~~strike~~ runs as closed and hiding
 // half-written markers during streaming.
-func parseChatInlineSpansStreaming(c *ui.Context, raw string, streaming bool) []ui.Span {
-	spans, _ := parseChatInlineSpansWithOffsets(c, raw, streaming, 0)
+func parseChatInlineSpansStreaming(raw string, streaming bool) []ui.Span {
+	spans, _ := parseChatInlineSpansWithOffsets(raw, streaming, 0)
 	return spans
 }
 
-func parseChatInlineSpansWithOffsets(c *ui.Context, raw string, streaming bool, baseRuneOff int) ([]ui.Span, []int) {
-	t := tokens(c)
+func parseChatInlineSpansWithOffsets(raw string, streaming bool, baseRuneOff int) ([]ui.Span, []int) {
+	t := tokens()
 	var spans []ui.Span
 	var offs []int
 	var plain strings.Builder
@@ -291,7 +293,7 @@ func parseChatInlineSpansWithOffsets(c *ui.Context, raw string, streaming bool, 
 	}
 
 	for i := 0; i < len(raw); {
-		if sp, next, ok := matchChatInlineSpan(c, raw, i); ok {
+		if sp, next, ok := matchChatInlineSpan(raw, i); ok {
 			flush()
 			markerRunes := markerPrefixRunes(raw[i:])
 			spans = append(spans, sp)
@@ -301,7 +303,7 @@ func parseChatInlineSpansWithOffsets(c *ui.Context, raw string, streaming bool, 
 			continue
 		}
 		if streaming {
-			if sp, next, markerRunes, ok := matchUnclosedStreamingInline(c, t, raw, i); ok {
+			if sp, next, markerRunes, ok := matchUnclosedStreamingInline(t, raw, i); ok {
 				flush()
 				if sp.Text != "" {
 					spans = append(spans, sp)
@@ -338,7 +340,7 @@ func markerPrefixRunes(rest string) int {
 	}
 }
 
-func matchUnclosedStreamingInline(c *ui.Context, t designTokens, raw string, i int) (ui.Span, int, int, bool) {
+func matchUnclosedStreamingInline(t designTokens, raw string, i int) (ui.Span, int, int, bool) {
 	rest := raw[i:]
 	if strings.ContainsRune(rest, '\n') {
 		return ui.Span{}, i, 0, false
@@ -350,17 +352,17 @@ func matchUnclosedStreamingInline(c *ui.Context, t designTokens, raw string, i i
 		return ui.Span{}, len(raw), 2, true
 	case strings.HasPrefix(rest, "**"):
 		inner := strings.TrimSuffix(rest[2:], "*")
-		return ui.Span{Text: inner, Weight: 600}, len(raw), 2, true
+		return ui.Span{Text: inner, Style: style.FontWeight(600)}, len(raw), 2, true
 	case strings.HasPrefix(rest, "~~"):
 		inner := strings.TrimSuffix(rest[2:], "~")
-		return ui.Span{Text: inner, Strikethrough: true, Color: t.Color.FgSecondary}, len(raw), 2, true
+		return ui.Span{Text: inner, Style: style.Of(style.Strikethrough(true), style.TextColor(t.Color.FgSecondary))}, len(raw), 2, true
 	case strings.HasPrefix(rest, "`"):
-		return chatInlineCodeSpan(c, rest[1:]), len(raw), 1, true
+		return chatInlineCodeSpan(rest[1:]), len(raw), 1, true
 	case strings.HasPrefix(rest, "*") && (len(rest) == 1 || rest[1] != '*'):
 		if len(rest) >= 2 && rest[1] == ' ' {
 			return ui.Span{}, i, 0, false
 		}
-		return ui.Span{Text: rest[1:], Italic: true}, len(raw), 1, true
+		return ui.Span{Text: rest[1:], Style: style.Italic(true)}, len(raw), 1, true
 	case rest == "~":
 		return ui.Span{}, len(raw), 1, true
 	}

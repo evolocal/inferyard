@@ -50,8 +50,10 @@ def build_info(executable: Path) -> dict[str, common.JsonData]:
 
 def require_release_build(executable: Path) -> None:
     info = build_info(executable)
-    if "release" not in info["tags"]:
-        raise ValueError(f"Refusing to package {executable}: rebuild with -tags release")
+    if "release" not in info["tags"] or "mygo_noinspector" not in info["tags"]:
+        raise ValueError(
+            f"Refusing to package {executable}: rebuild with -tags release,mygo_noinspector"
+        )
 
 
 def require_verified_build(executable: Path, source_commit: str, target: str) -> dict[str, common.JsonData]:

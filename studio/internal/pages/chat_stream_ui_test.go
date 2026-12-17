@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -71,18 +72,18 @@ func TestNormalizeStreamingMarkdownProgressive(t *testing.T) {
 
 func TestParseChatInlineSpansStreamingClosesUnclosedMarkers(t *testing.T) {
 	var boldSpans, codeSpans, partialSpans, doubleTickSpans []ui.Span
-	tt := ui.NewTester(func(c *ui.Context) {
-		boldSpans = parseChatInlineSpansStreaming(c, "hello **streaming bold", true)
-		codeSpans = parseChatInlineSpansStreaming(c, "run `go test", true)
-		partialSpans = parseChatInlineSpansStreaming(c, "hello **", true)
-		doubleTickSpans = parseChatInlineSpansStreaming(c, "hello ``", true)
+	tt := ui.NewTester(func() {
+		boldSpans = parseChatInlineSpansStreaming("hello **streaming bold", true)
+		codeSpans = parseChatInlineSpansStreaming("run `go test", true)
+		partialSpans = parseChatInlineSpansStreaming("hello **", true)
+		doubleTickSpans = parseChatInlineSpansStreaming("hello ``", true)
 	}, 400, 120)
 	tt.Frame()
 
-	if len(boldSpans) != 2 || boldSpans[1].Weight != 600 || boldSpans[1].Text != "streaming bold" {
+	if len(boldSpans) != 2 || style.Resolve(boldSpans[1].Style).FontWeight() != 600 || boldSpans[1].Text != "streaming bold" {
 		t.Fatalf("expected unclosed bold treated as closed, got %+v", boldSpans)
 	}
-	if len(codeSpans) != 2 || codeSpans[1].Font != "monospace" || codeSpans[1].Text != "go test" {
+	if len(codeSpans) != 2 || style.Resolve(codeSpans[1].Style).Font() != "monospace" || codeSpans[1].Text != "go test" {
 		t.Fatalf("expected unclosed inline code treated as closed, got %+v", codeSpans)
 	}
 	if len(partialSpans) != 1 || partialSpans[0].Text != "hello " {
@@ -155,9 +156,9 @@ func TestLiveCaseDrawerKeepsSplitLayoutBeforeFirstToken(t *testing.T) {
 		},
 	}
 
-	tt := testUI(func(c *ui.Context) {
-		s.detailCaseDrawer(c, detail)
-		s.streams.FlushFrame(c)
+	tt := testUI(func() {
+		s.detailCaseDrawer(detail)
+		s.streams.FlushFrame()
 	}, 1120, 760)
 	tt.Frame()
 	// Advance past 300ms wait skip threshold so the rose wait figure fades in inside the response pane.
@@ -172,9 +173,11 @@ func TestLiveCaseDrawerKeepsSplitLayoutBeforeFirstToken(t *testing.T) {
 	// Now stream response chunks and finish; verify Decode stream renders cleanly without panic.
 	resp := "func add(a, b int) int { return a + b }"
 	detail.Progress.Cases[0].Response = &resp
+	bumpTestTester(tt)
 	tt.Advance(100 * time.Millisecond)
 	detail.Progress.Cases[0].State = "completed"
 	detail.Task.State = "completed"
+	bumpTestTester(tt)
 	tt.Advance(400 * time.Millisecond)
 
 	if img := tt.Image(); img == nil || img.Bounds().Dx() == 0 {

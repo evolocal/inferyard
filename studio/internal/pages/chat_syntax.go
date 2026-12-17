@@ -4,23 +4,24 @@ import (
 	"strings"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 type syntaxPalette struct {
-	keyword, str, number, typ, comment, key ui.Color
+	keyword, str, number, typ, comment, key s.Color
 }
 
 func codeSyntaxPalette(dark bool) syntaxPalette {
 	if dark {
 		return syntaxPalette{
-			keyword: ui.Hex("#c4b5fd"), str: ui.Hex("#6ee7b7"), number: ui.Hex("#fcd34d"),
-			typ: ui.Hex("#93c5fd"), comment: ui.Hex("#6c7789"), key: ui.Hex("#93c5fd"),
+			keyword: s.Hex("#c4b5fd"), str: s.Hex("#6ee7b7"), number: s.Hex("#fcd34d"),
+			typ: s.Hex("#93c5fd"), comment: s.Hex("#6c7789"), key: s.Hex("#93c5fd"),
 		}
 	}
 	return syntaxPalette{
-		keyword: ui.Hex("#6d28d9"), str: ui.Hex("#0f766e"), number: ui.Hex("#b45309"),
-		typ: ui.Hex("#1d4ed8"), comment: ui.Hex("#64748b"), key: ui.Hex("#1d4ed8"),
+		keyword: s.Hex("#6d28d9"), str: s.Hex("#0f766e"), number: s.Hex("#b45309"),
+		typ: s.Hex("#1d4ed8"), comment: s.Hex("#64748b"), key: s.Hex("#1d4ed8"),
 	}
 }
 
@@ -54,13 +55,13 @@ func newSyntaxMode(lang string, dark bool) syntaxMode {
 	}
 }
 
-func highlightCodeSpans(code, lang string, dark bool, baseFg ui.Color) []ui.Span {
+func highlightCodeSpans(code, lang string, dark bool, baseFg s.Color) []ui.Span {
 	mode := newSyntaxMode(lang, dark)
 	var spans []ui.Span
 	var plain strings.Builder
 	flush := func() {
 		if plain.Len() > 0 {
-			spans = append(spans, ui.Span{Text: plain.String(), Color: baseFg})
+			spans = append(spans, ui.Span{Text: plain.String(), Style: s.TextColor(baseFg)})
 			plain.Reset()
 		}
 	}
@@ -76,7 +77,7 @@ func highlightCodeSpans(code, lang string, dark bool, baseFg ui.Color) []ui.Span
 	}
 	flush()
 	if len(spans) == 0 {
-		return []ui.Span{{Text: code, Color: baseFg}}
+		return []ui.Span{{Text: code, Style: s.TextColor(baseFg)}}
 	}
 	return spans
 }
@@ -106,7 +107,7 @@ func (m syntaxMode) scanComment(code string, i int) (ui.Span, int, bool) {
 	if end < 0 {
 		end = len(code) - i
 	}
-	return ui.Span{Text: code[i : i+end], Color: m.pal.comment, Italic: true}, i + end, true
+	return ui.Span{Text: code[i : i+end], Style: s.Of(s.TextColor(m.pal.comment), s.Italic(true))}, i + end, true
 }
 
 func (m syntaxMode) scanQuoted(code string, i int) (ui.Span, int, bool) {
@@ -130,7 +131,7 @@ func (m syntaxMode) scanQuoted(code string, i int) (ui.Span, int, bool) {
 	if m.isJSON && quote == '"' && strings.HasPrefix(strings.TrimLeft(code[j:], " \t"), ":") {
 		col = m.pal.key
 	}
-	return ui.Span{Text: code[i:j], Color: col}, j, true
+	return ui.Span{Text: code[i:j], Style: s.TextColor(col)}, j, true
 }
 
 func (m syntaxMode) scanNumber(code string, i int) (ui.Span, int, bool) {
@@ -138,7 +139,7 @@ func (m syntaxMode) scanNumber(code string, i int) (ui.Span, int, bool) {
 	for j < len(code) && ((code[j] >= '0' && code[j] <= '9') || code[j] == '.' || code[j] == '_') {
 		j++
 	}
-	return ui.Span{Text: code[i:j], Color: m.pal.number}, j, true
+	return ui.Span{Text: code[i:j], Style: s.TextColor(m.pal.number)}, j, true
 }
 
 func (m syntaxMode) scanIdent(code string, i int) (ui.Span, int, bool) {
@@ -148,10 +149,10 @@ func (m syntaxMode) scanIdent(code string, i int) (ui.Span, int, bool) {
 	}
 	word := code[i:j]
 	if syntaxKeywords[word] {
-		return ui.Span{Text: word, Color: m.pal.keyword, Weight: 500}, j, true
+		return ui.Span{Text: word, Style: s.Of(s.TextColor(m.pal.keyword), s.FontWeight(500))}, j, true
 	}
 	if syntaxTypes[word] || (len(word) > 1 && unicode.IsUpper(rune(word[0])) && !m.isJSON) {
-		return ui.Span{Text: word, Color: m.pal.typ}, j, true
+		return ui.Span{Text: word, Style: s.TextColor(m.pal.typ)}, j, true
 	}
 	return ui.Span{}, i, false
 }

@@ -19,7 +19,7 @@ OTHER_SHA = "b" * 40
 
 
 def fake_run(
-    tags: str = "release",
+    tags: str = "release,mygo_noinspector",
     revision: str = SHA,
     modified: str = "false",
     goos: str = "darwin",
@@ -206,6 +206,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertEqual(receipt["build_info"]["vcs_revision"], SHA)
             self.assertEqual(receipt["build_info"]["vcs_modified"], False)
             self.assertIn("release", receipt["build_info"]["tags"])
+            self.assertIn("mygo_noinspector", receipt["build_info"]["tags"])
 
     def run_installer_package(
         self, target: str, root: Path, binary: Path, out: Path, scripts: list[str]
@@ -311,7 +312,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             self.assertNotIn("uv, inferyard CLI", readme)
 
     def test_rejects_non_release_dirty_or_mismatched_build(self) -> None:
-        for info in [dict(tags="ui_debug"), dict(modified="true"), dict(revision=OTHER_SHA)]:
+        for info in [dict(tags="ui_debug"), dict(tags="release"), dict(modified="true"), dict(revision=OTHER_SHA)]:
             with self.subTest(kind="studio", info=info):
                 self.assert_rejected_build(studio_info=info)
         for info in [
@@ -423,7 +424,7 @@ class SingleTargetPackageTests(unittest.TestCase):
             dev_root = Path(directory) / "dev"
             for target in common.TARGETS:
                 self.seed_target_binaries(dev_root, target)
-            with patch("package.subprocess.run", return_value=fake_run(tags="release")):
+            with patch("package.subprocess.run", return_value=fake_run(tags="release,mygo_noinspector")):
                 package(dev_root)
             version = common.studio_version()
             for target in common.TARGETS:

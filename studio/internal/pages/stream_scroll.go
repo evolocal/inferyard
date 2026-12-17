@@ -4,116 +4,188 @@ import (
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 type streamFollowState struct {
-	scroll      ui.ScrollState
-	autoFollow  bool
-	initialized bool
-	lastY       float32
-	lastMaxY    float32
+	scroll        *ui.ScrollState
+	autoFollow    bool
+	autoFollowSig *ui.Signal[bool]
+	initialized   bool
+	lastY         float32
+	lastMaxY      float32
+}
+
+func newStreamFollowState() streamFollowState {
+	return streamFollowState{
+		scroll:        ui.NewScrollState(),
+		autoFollow:    true,
+		autoFollowSig: ui.NewSignal(true).OwnedWrite(),
+		initialized:   true,
+	}
+}
+
+func (f *streamFollowState) scrollState() *ui.ScrollState {
+	if f.scroll == nil {
+		f.scroll = ui.NewScrollState()
+	}
+	return f.scroll
+}
+
+func (f *streamFollowState) followSignal() *ui.Signal[bool] {
+	if f.autoFollowSig == nil {
+		initVal := f.autoFollow
+		if !f.initialized {
+			initVal = true
+		}
+		f.autoFollowSig = ui.NewSignal(initVal).OwnedWrite()
+	}
+	return f.autoFollowSig
+}
+
+func (f *streamFollowState) setAutoFollow(on bool) {
+	f.autoFollow = on
+	sig := f.followSignal()
+	if sig.Peek() != on {
+		sig.Set(on)
+	}
 }
 
 func (f *streamFollowState) sync(active bool) {
+	sc := f.scrollState()
 	if !f.initialized {
 		f.initialized = true
-		f.autoFollow = true
+		f.setAutoFollow(true)
 	}
-	curY, curMaxY := f.scroll.Y, f.scroll.MaxY
+	curY, curMaxY := ui.Untrack(sc.Y), ui.Untrack(sc.MaxY)
 	if curY < f.lastY-1 && curY < curMaxY-1 {
-		f.autoFollow = false
+		f.setAutoFollow(false)
 	} else if curY > f.lastY+1 && curMaxY-curY <= 4 {
-		f.autoFollow = true
+		f.setAutoFollow(true)
 	}
 	f.lastY, f.lastMaxY = curY, curMaxY
 	if active && f.autoFollow {
-		f.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+		sc.ScrollTo(0, math.MaxFloat32)
 	}
 }
 
+func (f *streamFollowState) watchScroll(active func() bool) {
+	sc := f.scrollState()
+	ui.Watch(func() [2]float32 { return [2]float32{sc.Y(), sc.MaxY()} }, func(cur, _ [2]float32) {
+		curY, curMaxY := cur[0], cur[1]
+		if curY < f.lastY-1 && curY < curMaxY-1 {
+			f.setAutoFollow(false)
+		} else if curY > f.lastY+1 && curMaxY-curY <= 4 {
+			f.setAutoFollow(true)
+		}
+		f.lastY, f.lastMaxY = curY, curMaxY
+		if active != nil && active() && f.autoFollow && curMaxY > curY+1 {
+			sc.ScrollTo(0, math.MaxFloat32)
+		}
+	})
+}
+
 func (f *streamFollowState) jumpToLatest() {
-	f.autoFollow = true
-	f.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+	f.setAutoFollow(true)
+	f.scrollState().ScrollTo(0, math.MaxFloat32)
 }
 
 func (f *streamFollowState) showJumpButton() bool {
-	return !f.autoFollow && f.scroll.MaxY > 48 && (f.scroll.MaxY-f.scroll.Y) > 48
+	sc := f.scrollState()
+	af := f.followSignal()
+	maxY, y := sc.MaxY(), sc.Y()
+	return !af.Get() && maxY > 48 && (maxY-y) > 48
 }
 
-func renderJumpToLatestPill(c *ui.Context, key string, onClick func()) {
-	t := tokens(c)
-	jumpLabel := tr(c, "chat.action.scroll_bottom")
-	ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-		btn := ui.ButtonBase(c.Key(key)).MinHeight(28).Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact).
-			AlignItems(ui.Center).Justify(ui.Center).
-			Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-			Label(jumpLabel)
+func renderJumpToLatestPill(key string, onClick func()) {
+	t := tokens()
+	jumpLabel := tr("chat.action.scroll_bottom")
+	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).Children(func() {
+		btn := ui.ButtonBase().Key(key).Style(
+			style.MinHeight(28),
+			style.Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Radius(t.Radius.Full),
+			style.Background(t.Color.Elevated),
+			style.BorderWidth(1),
+			style.BorderColor(t.Color.BorderDefault),
+			style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
+		).Label(jumpLabel)
 		applyShadow(btn, t.Elevation.XS)
-		if btn.Hovered() {
-			btn.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
-		}
-		if btn.Clicked() && onClick != nil {
-			onClick()
+		if onClick != nil {
+			btn.OnClick(onClick)
 		}
 		btn.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-				components.Icon(c, remixicon.ChevronDown).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
-				ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
+			ui.Row().Style(style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				design.Icon(remixicon.ChevronDown).Style(style.Width(13), style.Height(13), style.TextColor(t.Color.FgPrimary)).Role(ui.RoleNone)
+				ui.Text(jumpLabel).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 			})
 		})
 	})
 }
 
-func (s *viewState) syncCaseResponseBuffer(c *ui.Context, item caseDetailItem) *design.StreamBuffer {
+func (s *viewState) syncCaseResponseBuffer(item caseDetailItem) *design.StreamBuffer {
+	c := ui.Current()
 	if item.IsReport {
 		return nil
 	}
-	buf := s.streams.Sync(c, "case-resp-"+item.Key, design.StreamConfig{
+	buf := s.streams.Sync("case-resp-"+item.Key, design.StreamConfig{
 		Effect: design.StreamEffectDecode,
 		Unit:   design.StreamUnitLetter,
 	}, item.Response, item.IsLiveStreaming)
 	if item.StateKind != stateDanger && buf.ConsumeCompletionAnnouncement() {
-		c.Announce(tr(c, "chat.status.response_ready"))
+		c.Announce(tr("chat.status.response_ready"))
 	}
 	return buf
 }
 
-func renderStreamedScrollWrap(c *ui.Context, scrollKey string, buf *design.StreamBuffer, content func()) {
-	wrap := ui.Box(c.Key("wrap-" + scrollKey)).FillWidth().Grow(1).MinHeight(0)
-	follow := ui.Local(wrap, "follow", func() streamFollowState { return streamFollowState{} })
-	follow.sync(buf.Streaming() || !buf.Settled())
+type streamFollowKey struct {
+	key string
+}
+
+func renderStreamedScrollWrap(scrollKey string, buf *design.StreamBuffer, content func()) {
+	wrap := ui.Box().Key("wrap-"+scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0))
+	follow := pageWindowState(streamFollowKey{key: scrollKey}, newStreamFollowState)
+	if follow == nil {
+		st := newStreamFollowState()
+		follow = &st
+	}
+	activeFn := func() bool { return buf != nil && (buf.Streaming() || !buf.Settled()) }
+	follow.sync(activeFn())
+	follow.watchScroll(activeFn)
 	wrap.Children(func() {
-		ui.Scroll(c.Key(scrollKey)).Fill().TrackScroll(&follow.scroll).Children(content)
-		if follow.showJumpButton() {
-			renderJumpToLatestPill(c, "jump-"+scrollKey, follow.jumpToLatest)
-		}
+		ui.ScrollView().Key(scrollKey).Style(style.Width(style.Fill), style.Height(style.Fill)).TrackScroll(follow.scrollState()).Children(content)
+		ui.Show(follow.showJumpButton, func() {
+			renderJumpToLatestPill("jump-"+scrollKey, follow.jumpToLatest)
+		})
 	})
 }
 
 func renderStreamedBodyWithWait(
-	c *ui.Context,
 	key string,
 	buf *design.StreamBuffer,
 	font ui.Font,
-	color ui.Color,
+	color style.Color,
 	waitLabel string,
 ) {
-	t := tokens(c)
-	reduced := !motionAnimated(c)
+	c := ui.Current()
+	t := tokens()
+	dark := c != nil && ui.Untrack(c.Theme).Dark
+	reduced := !motionAnimated()
 	visible := buf.VisibleText()
 	hasVisible := strings.TrimSpace(visible) != ""
 	showWait := buf.WaitActive(c.Now())
-	ui.Box(c).FillWidth().MinWidth(0).Children(func() {
+	ui.Box().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 		if hasVisible {
-			design.StreamText(c, visible, design.StreamTextOptions{
+			design.StreamText(visible, design.StreamTextOptions{
 				Key:        key,
 				Font:       font,
 				Color:      color,
-				Dark:       c.Theme().Dark,
+				Dark:       dark,
 				Reduced:    reduced,
 				Selectable: true,
 				Buffer:     buf,
@@ -125,17 +197,17 @@ func renderStreamedBodyWithWait(
 				Label:     waitLabel,
 				Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500},
 				Ink:       t.Color.FgPrimary,
-				Dark:      c.Theme().Dark,
+				Dark:      dark,
 				Reduced:   reduced,
 				Buffer:    buf,
 				Overlayed: hasVisible,
 			}
 			if hasVisible {
-				ui.Box(c).Absolute().Top(0).Left(0).PassThrough().Children(func() {
-					design.StreamWaitIndicator(c, waitOpts)
+				ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0)).PassThrough(true).Children(func() {
+					design.StreamWaitIndicator(waitOpts)
 				})
 			} else {
-				design.StreamWaitIndicator(c, waitOpts)
+				design.StreamWaitIndicator(waitOpts)
 			}
 		}
 	})

@@ -8,9 +8,11 @@ import (
 	"path"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -314,103 +316,116 @@ func (s *viewState) requestModelDownload(intent modelDownloadIntent) {
 		return
 	}
 	s.pendingModelDownload = &pendingModelDownloadConfirm{intent: intent, plan: plan}
+	s.notify()
 }
 
-func (s *viewState) modelDownloadConfirmTexts(c *ui.Context, pending *pendingModelDownloadConfirm) (title, body, primaryLabel string) {
+func (s *viewState) modelDownloadConfirmTexts(pending *pendingModelDownloadConfirm) (title, body, primaryLabel string) {
 	plan, intent := pending.plan, pending.intent
 	machine := ""
 	if intent.Remote {
-		machine = s.nodeName(c, intent.Node)
+		machine = s.nodeName(intent.Node)
 	}
 	switch plan.Kind {
 	case modelDownloadRepairMLXVLM:
-		title = tr(c, "downloads.confirm.title.repair_mlx_vlm")
-		primaryLabel = tr(c, "downloads.confirm.action.repair_and_download")
+		title = tr("downloads.confirm.title.repair_mlx_vlm")
+		primaryLabel = tr("downloads.confirm.action.repair_and_download")
 		if intent.Remote {
-			body = trf(c, "downloads.confirm.body.repair_mlx_vlm_remote",
+			body = trf("downloads.confirm.body.repair_mlx_vlm_remote",
 				"machine", machine, "engineName", plan.RepairEngine.Name,
 				"model", plan.ModelTitle, "version", engines.MinMLXVLMVersion)
 		} else {
-			body = trf(c, "downloads.confirm.body.repair_mlx_vlm",
+			body = trf("downloads.confirm.body.repair_mlx_vlm",
 				"engineName", plan.RepairEngine.Name, "model", plan.ModelTitle, "version", engines.MinMLXVLMVersion)
 		}
 	case modelDownloadManualEngine:
-		title = tr(c, "downloads.confirm.title.manual_engine")
-		primaryLabel = tr(c, "downloads.confirm.action.download_anyway")
+		title = tr("downloads.confirm.title.manual_engine")
+		primaryLabel = tr("downloads.confirm.action.download_anyway")
 		if intent.Remote {
-			body = trf(c, "downloads.confirm.body.manual_engine_remote",
+			body = trf("downloads.confirm.body.manual_engine_remote",
 				"machine", machine, "model", plan.ModelTitle, "engine", plan.EngineLabel)
 		} else {
-			body = trf(c, "downloads.confirm.body.manual_engine",
+			body = trf("downloads.confirm.body.manual_engine",
 				"model", plan.ModelTitle, "engine", plan.EngineLabel)
 		}
 	default:
-		title = tr(c, "downloads.confirm.title.install_engine")
-		primaryLabel = tr(c, "downloads.confirm.action.install_and_download")
+		title = tr("downloads.confirm.title.install_engine")
+		primaryLabel = tr("downloads.confirm.action.install_and_download")
 		switch {
 		case !plan.AllowModelOnly:
-			body = trf(c, "downloads.confirm.body.install_polystrata_required",
+			body = trf("downloads.confirm.body.install_polystrata_required",
 				"model", plan.ModelTitle, "engine", plan.EngineLabel)
 		case intent.Remote:
-			body = trf(c, "downloads.confirm.body.install_engine_remote",
+			body = trf("downloads.confirm.body.install_engine_remote",
 				"machine", machine, "model", plan.ModelTitle, "engine", plan.EngineLabel)
 		default:
-			body = trf(c, "downloads.confirm.body.install_engine",
+			body = trf("downloads.confirm.body.install_engine",
 				"model", plan.ModelTitle, "engine", plan.EngineLabel)
 		}
 	}
 	return title, body, primaryLabel
 }
 
-func (s *viewState) modelDownloadConfirmDialog(c *ui.Context) {
+func (s *viewState) modelDownloadConfirmDialog() {
+	c := ui.Current()
 	pending := s.pendingModelDownload
-	open := pending != nil
-	title := tr(c, "downloads.confirm.title.install_engine")
-	var body, primaryLabel string
-	if open {
-		title, body, primaryLabel = s.modelDownloadConfirmTexts(c, pending)
-	}
-	alertDialogScaffold(c, &open, alertDialogSpec{
-		Key:         "model-download-engine-confirm-dialog",
-		Title:       title,
-		WidthSpaces: 140,
-		Body: func() {
-			t := tokens(c)
-			prettyText(c, body).TextColor(t.Color.FgSecondary)
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-				keyValueRow(c, tr(c, "downloads.confirm.field.model"), pending.plan.ModelTitle, false)
-				if pending.plan.Kind == modelDownloadRepairMLXVLM {
-					keyValueRow(c, tr(c, "downloads.confirm.field.component"), "mlx-vlm "+engines.MinMLXVLMVersion, true)
-				} else if pending.plan.EngineLabel != "" {
-					keyValueRow(c, tr(c, "downloads.confirm.field.engine"), pending.plan.EngineLabel, false)
-				}
-			})
-		},
-		Actions: func() {
-			if button(c, tr(c, "common.cancel")).Clicked() {
-				s.pendingModelDownload = nil
-				open = false
-			}
-			if pending.plan.Kind != modelDownloadManualEngine && pending.plan.AllowModelOnly {
-				if outlineButton(c, tr(c, "downloads.confirm.action.model_only")).Disabled(s.busy).Clicked() {
-					chosen := *pending
-					s.pendingModelDownload = nil
-					open = false
-					s.executeModelDownloadPlan(chosen.intent, chosen.plan, false)
-				}
-			}
-			if primaryButton(c, primaryLabel).Disabled(s.busy).Clicked() {
-				chosen := *pending
-				s.pendingModelDownload = nil
-				open = false
-				includeEngine := chosen.plan.Kind == modelDownloadInstallEngine || chosen.plan.Kind == modelDownloadRepairMLXVLM
-				s.executeModelDownloadPlan(chosen.intent, chosen.plan, includeEngine)
-			}
-		},
+	openSig := ui.NewSignal(pending != nil)
+	ui.Watch(openSig.Get, func(open, prev bool) {
+		if prev && !open && s.pendingModelDownload != nil {
+			s.pendingModelDownload = nil
+			s.notify()
+		}
 	})
-	if !open && s.pendingModelDownload != nil {
-		s.pendingModelDownload = nil
+	title := tr("downloads.confirm.title.install_engine")
+	var body, primaryLabel string
+	if pending != nil {
+		title, body, primaryLabel = s.modelDownloadConfirmTexts(pending)
 	}
+	width := ui.Untrack(func() float32 { return c.Theme().Space(140) })
+	studioDialogSig(openSig, design.DialogOptions{Label: title}, width, func(panel ui.Element) {
+		panel.Key("alert-dlg-model-download-engine-confirm-dialog").Role(ui.RoleAlertDialog)
+		dismiss := func() {
+			s.pendingModelDownload = nil
+			openSig.Set(false)
+			s.notify()
+		}
+		design.DialogScrollScaffold("dlg-scroll-model-download-engine-confirm-dialog",
+			func() { heading(title, 2) },
+			func() {
+				if pending == nil {
+					return
+				}
+				t := tokens()
+				prettyText(body).Style(style.TextColor(t.Color.FgSecondary))
+				applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+					keyValueRow(tr("downloads.confirm.field.model"), pending.plan.ModelTitle, false)
+					if pending.plan.Kind == modelDownloadRepairMLXVLM {
+						keyValueRow(tr("downloads.confirm.field.component"), "mlx-vlm "+engines.MinMLXVLMVersion, true)
+					} else if pending.plan.EngineLabel != "" {
+						keyValueRow(tr("downloads.confirm.field.engine"), pending.plan.EngineLabel, false)
+					}
+				})
+			},
+			func() {
+				if pending == nil {
+					return
+				}
+				button(tr("common.cancel")).OnClick(dismiss)
+				if pending.plan.Kind != modelDownloadManualEngine && pending.plan.AllowModelOnly {
+					outlineButton(tr("downloads.confirm.action.model_only")).Disabled(s.busy).OnClick(func() {
+						chosen := *pending
+						dismiss()
+						s.executeModelDownloadPlan(chosen.intent, chosen.plan, false)
+					})
+				}
+				primaryButton(primaryLabel).Disabled(s.busy).OnClick(func() {
+					chosen := *pending
+					dismiss()
+					includeEngine := chosen.plan.Kind == modelDownloadInstallEngine || chosen.plan.Kind == modelDownloadRepairMLXVLM
+					s.executeModelDownloadPlan(chosen.intent, chosen.plan, includeEngine)
+				})
+			},
+		)
+	})
 }
 
 func (s *viewState) activeEngineInstallTasks() []core.RemoteDownloadTask {
@@ -450,32 +465,35 @@ func activeEngineInstallPercent(tasks []core.RemoteDownloadTask) int {
 	return -1
 }
 
-func (s *viewState) renderActiveEngineInstallsBanner(c *ui.Context) {
+func (s *viewState) renderActiveEngineInstallsBanner() {
 	tasks := s.activeEngineInstallTasks()
 	nodeID := s.activeNodeID()
-	collapseReveal(c, "models-active-engine-banner-"+nodeID, len(tasks) > 0, 0, func() {
-		t, scale := tokens(c), stateScale(c, stateActive)
+	collapseReveal("models-active-engine-banner-"+nodeID, len(tasks) > 0, 0, func() {
+		t, scale := tokens(), stateScale(stateActive)
 		names := make([]string, 0, len(tasks))
 		for _, task := range tasks {
-			names = append(names, cmp.Or(strings.TrimSpace(task.Title), tr(c, "common.engine")))
+			names = append(names, cmp.Or(strings.TrimSpace(task.Title), tr("common.engine")))
 		}
 		joined := strings.Join(names, l10n.TR("common.list_separator"))
 		pct := activeEngineInstallPercent(tasks)
 		var msg string
 		switch {
 		case len(tasks) == 1 && pct >= 0:
-			msg = trf(c, "downloads.banner.installing_engine_pct", "names", joined, "percent", fmt.Sprintf("%d", pct))
+			msg = trf("downloads.banner.installing_engine_pct", "names", joined, "percent", fmt.Sprintf("%d", pct))
 		case len(tasks) == 1:
-			msg = trf(c, "downloads.banner.installing_engine", "names", joined)
+			msg = trf("downloads.banner.installing_engine", "names", joined)
 		case pct >= 0:
-			msg = trf(c, "downloads.banner.installing_engines_pct", "count", len(tasks), "names", joined, "percent", fmt.Sprintf("%d", pct))
+			msg = trf("downloads.banner.installing_engines_pct", "count", len(tasks), "names", joined, "percent", fmt.Sprintf("%d", pct))
 		default:
-			msg = trf(c, "downloads.banner.installing_engines", "count", len(tasks), "names", joined)
+			msg = trf("downloads.banner.installing_engines", "count", len(tasks), "names", joined)
 		}
-		applyNeutralNoticeStrip(c, ui.Row(c.Key("models-active-engine-strip-"+nodeID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), scale, false).Children(func() {
-			dotLoader(c, dots.PatternSpinner, 13, semanticAccentColor(c, scale), "").Shrink(0)
-			ui.Text(c, msg).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(180)
-			outlineButton(c, tr(c, "downloads.banner.view_engines")).OnClick(func() { s.selectPage("engines") })
+		applyNeutralNoticeStrip(ui.Row().Key("models-active-engine-strip-"+nodeID).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
+			dotLoader(dots.PatternSpinner, 13, semanticAccentColor(scale), "").Style(style.NoShrink(true))
+			ui.Text(msg).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(180))
+			outlineButton(tr("downloads.banner.view_engines")).OnClick(func() {
+				s.selectPage("engines")
+				s.notify()
+			})
 		})
 	})
 }

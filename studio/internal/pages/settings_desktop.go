@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -51,21 +51,19 @@ func (s *viewState) loadTraySettings(v core.SettingsResponse) {
 	_ = s.syncMinimizeToTrayIfNeeded()
 }
 
-func (s *viewState) traySettingRows(c *ui.Context) {
-	enabled := s.minimizeToTray
-	trayDisabledReason := pick(s.trayUnavailable, tr(c, "settings.tray.unavailable"), "")
-	labeledSwitchRowDisabled(c, tr(c, "settings.tray.minimize_label"), tr(c, "settings.tray.minimize_desc"), tr(c, "settings.tray.switch_label"), trayDisabledReason, &enabled, s.trayUnavailable)
-	if !s.trayUnavailable && enabled != s.minimizeToTray {
-		s.changeMinimizeToTray(enabled)
-	}
-	cardDivider(c)
-	keep := s.keepServicesOnQuit
-	labeledSwitchRow(c, tr(c, "settings.keep_services.label"), tr(c, "settings.keep_services.desc"), tr(c, "settings.keep_services.switch_label"), &keep)
-	if keep != s.keepServicesOnQuit {
-		s.changeKeepServicesOnQuit(keep)
-	}
-	cardDivider(c)
-	s.notificationModeSettingRow(c)
+func (s *viewState) traySettingRows() {
+	enabled := bindSettingDraft(s.minimizeToTray, func(next bool) {
+		if !s.trayUnavailable {
+			s.changeMinimizeToTray(next)
+		}
+	})
+	trayDisabledReason := pick(s.trayUnavailable, tr("settings.tray.unavailable"), "")
+	labeledSwitchRowDisabled(tr("settings.tray.minimize_label"), tr("settings.tray.minimize_desc"), tr("settings.tray.switch_label"), trayDisabledReason, enabled, s.trayUnavailable)
+	cardDivider()
+	keep := bindSettingDraft(s.keepServicesOnQuit, s.changeKeepServicesOnQuit)
+	labeledSwitchRow(tr("settings.keep_services.label"), tr("settings.keep_services.desc"), tr("settings.keep_services.switch_label"), keep)
+	cardDivider()
+	s.notificationModeSettingRow()
 }
 
 func (s *viewState) changeMinimizeToTray(enabled bool) {
@@ -145,7 +143,7 @@ func (s *viewState) syncSavedProxy(patch map[string]json.RawMessage, submitted s
 	}
 }
 
-func (s *viewState) saveProxySettings(c *ui.Context) {
+func (s *viewState) saveProxySettings() {
 	if !s.canSaveProxy() {
 		return
 	}
@@ -154,75 +152,77 @@ func (s *viewState) saveProxySettings(c *ui.Context) {
 		value = strings.TrimRight(trimmed, "/")
 	}
 	raw, _ := json.Marshal(value)
-	s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": raw}, tr(c, "settings.proxy.saved"))
+	s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": raw}, tr("settings.proxy.saved"))
 }
 
-func (s *viewState) proxySettingRows(c *ui.Context) {
-	t := tokens(c)
-	errMsg := downloadProxyErrorFor(contextLocale(c), s.downloadProxy)
-	vStack(c, t.Space.Rel.Tight, func() {
-		vStack(c, t.Space.Scale.Zero, func() {
-			hWrap(c, t.Space.Rel.Tight, func() {
-				balancedText(c, tr(c, "settings.proxy.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+func (s *viewState) proxySettingRows() {
+	t := tokens()
+	bindSignal(&s.downloadProxy, true)
+	errMsg := downloadProxyErrorFor(contextLocale(), s.downloadProxy)
+	vStack(t.Space.Rel.Tight, func() {
+		vStack(t.Space.Scale.Zero, func() {
+			hWrap(t.Space.Rel.Tight, func() {
+				balancedText(tr("settings.proxy.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
 				if s.proxyEdited() {
-					smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
+					smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
 				}
-			}).MinHeight(badgeRowMinHeight(c))
-			prettyText(c, tr(c, "settings.proxy.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			}).Style(style.MinHeight(badgeRowMinHeight()))
+			prettyText(tr("settings.proxy.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
-		hWrap(c, t.Space.Rel.Tight, func() {
-			if studioTextBox(c, &s.downloadProxy).Grow(1).MinWidth(220).Placeholder("http://127.0.0.1:7890").Label(tr(c, "settings.proxy.url_label")).Submitted() {
-				s.saveProxySettings(c)
-			}
-			button(c, tr(c, "settings.proxy.clear")).Shrink(0).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			studioTextBox(&s.downloadProxy, design.TextBoxOptions{
+				Placeholder: "http://127.0.0.1:7890",
+				OnSubmit: func() {
+					s.saveProxySettings()
+					s.notify()
+				},
+			}).Style(style.Grow(1), style.MinWidth(220)).Label(tr("settings.proxy.url_label"))
+			button(tr("settings.proxy.clear")).Style(style.NoShrink(true)).Disabled(s.busy || (strings.TrimSpace(s.downloadProxy) == "" && s.settings.Settings.DownloadProxy == nil)).OnClick(func() {
 				s.downloadProxy = ""
 				if s.settings.Settings.DownloadProxy != nil {
-					s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr(c, "settings.proxy.cleared"))
+					s.applySettingsPatch("save-proxy", map[string]json.RawMessage{"download_proxy": json.RawMessage("null")}, tr("settings.proxy.cleared"))
 				}
+				s.notify()
 			})
-			primaryActionButton(c, tr(c, "settings.proxy.save"), s.actionBusy("save-proxy")).Shrink(0).Disabled(!s.canSaveProxy()).OnClick(func() { s.saveProxySettings(c) })
+			primaryActionButton(tr("settings.proxy.save"), s.actionBusy("save-proxy")).Style(style.NoShrink(true)).Disabled(!s.canSaveProxy()).OnClick(func() { s.saveProxySettings(); s.notify() })
 		})
-		stableFieldMessageSlot(c, "", errMsg)
+		stableFieldMessageSlot("", errMsg)
 	})
 }
 
-func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
+func (s *viewState) nodeCleanupDangerRows() {
 	visible := s.remoteView() || len(s.nodes.snapshots) > 1 || s.hasCachedRemoteReports()
-	collapseReveal(c, "settings-node-cleanup", visible, tokens(c).Space.Rel.Group, func() {
+	collapseReveal("settings-node-cleanup", visible, tokens().Space.Rel.Group, func() {
 		node := s.activeNode()
 		cleanCurrentDisabled := s.busy || !node.Online || (node.Record.NodeID == core.LocalNodeID && !s.canCleanWorkspaceArtifacts())
-		ui.Column(c.Key("settings-node-cleanup-rows")).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Group).
-			Transition(sizeHeightTransition(c)).Children(func() {
-			cardDivider(c)
-			ui.Column(c.Key("settings-node-cleanup-current")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-				cardSettingRow(c, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
-					quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).OnClick(func() {
+		ui.Column().Key("settings-node-cleanup-rows").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tokens().Space.Rel.Group), sizeHeightTransition()).Children(func() {
+			cardDivider()
+			ui.Column().Key("settings-node-cleanup-current").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+				cardSettingRow(tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_current_desc", "node", nodeDisplayName(node)), func() {
+					quietDangerButton(tr("nodes.settings.clean_current")).Disabled(cleanCurrentDisabled).OnClick(func() {
 						if node.Record.NodeID == core.LocalNodeID {
 							s.cleanArtifactsConfirm = true
 						} else {
 							s.nodes.cleanNodeConfirm = true
 						}
+						s.notify()
 					})
 				})
 			})
-			cardDivider(c)
-			ui.Column(c.Key("settings-node-cleanup-cache")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-				cardSettingRow(c, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_desc"), func() {
-					quietDangerButton(c, tr(c, "nodes.settings.clean_cache")).Disabled(s.busy).OnClick(func() { s.nodes.cleanCacheConfirm = true })
+			cardDivider()
+			ui.Column().Key("settings-node-cleanup-cache").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+				cardSettingRow(tr("nodes.settings.clean_cache_title"), tr("nodes.settings.clean_cache_desc"), func() {
+					quietDangerButton(tr("nodes.settings.clean_cache")).Disabled(s.busy).OnClick(func() { s.nodes.cleanCacheConfirm = true; s.notify() })
 				})
 			})
 		})
 	})
 }
 
-func (s *viewState) nodeCleanupDialogs(c *ui.Context) {
+func (s *viewState) nodeCleanupDialogs() {
 	nodeName := nodeDisplayName(s.activeNode())
-	if confirmAlertDialog(c, &s.nodes.cleanNodeConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", nodeName), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) == components.DialogConfirmed {
-		s.cleanCurrentRemoteNode()
-	}
-	if confirmAlertDialog(c, &s.nodes.cleanCacheConfirm, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_message"), tr(c, "nodes.settings.clean_cache"), "", true) == components.DialogConfirmed {
-		s.cleanRemoteReportCache()
-	}
+	confirmAlertDialog(&s.nodes.cleanNodeConfirm, tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_node_title", "node", nodeName), tr("nodes.settings.clean_node_message"), tr("nodes.settings.clean_current"), "", true, s.cleanCurrentRemoteNode)
+	confirmAlertDialog(&s.nodes.cleanCacheConfirm, tr("nodes.settings.clean_cache_title"), tr("nodes.settings.clean_cache_title"), tr("nodes.settings.clean_cache_message"), tr("nodes.settings.clean_cache"), "", true, s.cleanRemoteReportCache)
 }
 
 func (s *viewState) cleanCurrentRemoteNode() {
@@ -280,17 +280,14 @@ func (s *viewState) canCleanWorkspaceArtifacts() bool {
 	return s.service.BoundPaths() != nil || (emptyText(s.settings.Effective.WorkspaceRoot) != "" && s.ready.Workspace.Initialized)
 }
 
-func (s *viewState) cleanWorkspaceArtifactsButton(c *ui.Context) {
-	quietDangerButton(c, tr(c, "settings.workspace.cleanup.action")).Disabled(!s.canCleanWorkspaceArtifacts()).
-		OnClick(func() { s.cleanArtifactsConfirm = true })
+func (s *viewState) cleanWorkspaceArtifactsButton() {
+	quietDangerButton(tr("settings.workspace.cleanup.action")).Disabled(!s.canCleanWorkspaceArtifacts()).
+		OnClick(func() { s.cleanArtifactsConfirm = true; s.notify() })
 }
 
-func (s *viewState) cleanWorkspaceArtifactsDialog(c *ui.Context) {
-	c.Key("clean-workspace-artifacts-dialog")
-	title := tr(c, "settings.workspace.cleanup.title")
-	if confirmAlertDialog(c, &s.cleanArtifactsConfirm, title, title, tr(c, "settings.workspace.cleanup.message"), tr(c, "settings.workspace.cleanup.confirm"), "", true) == components.DialogConfirmed {
-		s.cleanWorkspaceArtifacts()
-	}
+func (s *viewState) cleanWorkspaceArtifactsDialog() {
+	title := tr("settings.workspace.cleanup.title")
+	confirmAlertDialog(&s.cleanArtifactsConfirm, title, title, tr("settings.workspace.cleanup.message"), tr("settings.workspace.cleanup.confirm"), "", true, s.cleanWorkspaceArtifacts)
 }
 
 func (s *viewState) cleanWorkspaceArtifacts() {
@@ -402,20 +399,21 @@ func formatAboutCopyText(locale string, info core.BuildInfo, cli core.InferyardP
 	return strings.Join(lines, "\n")
 }
 
-func (s *viewState) copyAboutInfo(c *ui.Context, info core.BuildInfo, cli core.InferyardProbe) {
-	s.copyToClipboardKeys(c, formatAboutCopyText(contextLocale(c), info, cli), "settings.about.toast.copied", "settings.about.toast.copy_failed")
+func (s *viewState) copyAboutInfo(info core.BuildInfo, cli core.InferyardProbe) {
+	s.copyToClipboardKeys(formatAboutCopyText(contextLocale(), info, cli), "settings.about.toast.copied", "settings.about.toast.copy_failed")
 }
 
-func (s *viewState) aboutSettingsView(c *ui.Context) {
+func (s *viewState) aboutSettingsView() {
 	info, cli := s.aboutBuildInfo(), s.ready.CLI
-	rows, t := aboutInfoRows(contextLocale(c), info, cli), tokens(c)
-	cardColumn(c, t.Space.Rel.Group, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
-			leadingIconButton(c, components.ButtonOutline, remixicon.MessageSquare, tr(c, "feedback.action.send")).OnClick(func() {
+	rows, t := aboutInfoRows(contextLocale(), info, cli), tokens()
+	cardColumn(t.Space.Rel.Group, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			heading(tr("settings.about.title"), 2).Style(style.Grow(1))
+			leadingIconButton(design.ButtonOutline, remixicon.MessageSquare, tr("feedback.action.send")).OnClick(func() {
 				s.openFeedbackDialogGeneral()
+				s.notify()
 			})
-			outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).OnClick(func() { s.copyAboutInfo(c, info, cli) })
+			outlineIconButton(remixicon.Copy, tr("settings.about.copy")).OnClick(func() { s.copyAboutInfo(info, cli) })
 		})
 		for _, row := range rows {
 			if row.codeGroup {
@@ -425,25 +423,24 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 					disp += "-dirty"
 				}
 				if disp != row.value {
-					kvRow := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Padding(t.Space.Inset.ControlY, 0)
-					labelW := kvLabelWidthFor(c, containerWidth(c, kvRow, 0))
+					kvRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
+					labelW := kvLabelWidthFor(containerWidth(kvRow, 0))
 					kvRow.Children(func() {
-						ui.Box(c).Width(labelW).Shrink(0).Children(func() { secondaryCaption(c, row.label) })
-						hCenter(c, t.Space.Rel.Atomic, func() {
-							valEl := ui.Text(c, disp).Font("monospace").FontSize(t.Type.Body).FontFeatures("tnum").
-								TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().Selectable()
-							design.TooltipIfTruncatedStyled(c, valEl, disp, row.value, design.TooltipStyleOptions{
+						ui.Box().Style(style.Width(labelW), style.NoShrink(true)).Children(func() { secondaryCaption(row.label) })
+						hCenter(t.Space.Rel.Atomic, func() {
+							valEl := ui.Text(disp).Style(style.Font("monospace"), style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)).Selectable()
+							design.TooltipIfTruncatedStyled(valEl, disp, row.value, design.TooltipStyleOptions{
 								FontSize: t.Type.Body, Monospace: true, AlignStart: true, ShowArrow: true,
 							})
-							outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).OnClick(func() {
-								s.copyToClipboardKeys(c, row.value, "settings.about.toast.copied", "settings.about.toast.copy_failed")
+							outlineIconButton(remixicon.Copy, tr("common.copy")).OnClick(func() {
+								s.copyToClipboardKeys(row.value, "settings.about.toast.copied", "settings.about.toast.copy_failed")
 							})
-						}).Grow(1).MinWidth(0)
+						}).Style(style.Grow(1), style.MinWidth(0))
 					})
 					continue
 				}
 			}
-			keyValueRow(c, row.label, row.value, true)
+			keyValueRow(row.label, row.value, true)
 		}
 	})
 }

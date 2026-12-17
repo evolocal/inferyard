@@ -266,7 +266,7 @@ func BenchmarkMachineInfoUIHardwareQueries(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		lbl := s.nodeHardwareLabel(nil, localNode)
+		lbl := s.nodeHardwareLabel(localNode)
 		if lbl == "" {
 			b.Fatal("empty nodeHardwareLabel")
 		}

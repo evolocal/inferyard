@@ -2,13 +2,14 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -316,136 +317,50 @@ func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog
 	return req
 }
 
-func sidebarQueueLeading(c *ui.Context, running bool) {
-	col := stateColor(c, stateActive)
+func sidebarQueueLeading(running bool) {
+	col := stateColor(stateActive)
 	if running {
-		dotMatrix(c, dotMatrixOptions{
+		dotMatrix(dotMatrixOptions{
 			Key: "sidebar-queue-equalizer", Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
 			Size: 15, Grid: 5, Color: col, Decorative: true,
 		})
 		return
 	}
-	components.Icon(c, remixicon.Activity).Size(15, 15).TextColor(col).Role(ui.RoleNone)
+	design.Icon(remixicon.Activity).Style(style.Width(15), style.Height(15), style.TextColor(col)).Role(ui.RoleNone)
 }
 
-func queueTaskIndicator(c *ui.Context, running bool) {
-	ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+func queueTaskIndicator(running bool) {
+	ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if running {
-			dotLoader(c, dots.PatternOrbit, 12, stateColor(c, stateActive), "")
+			dotLoader(dots.PatternOrbit, 12, stateColor(stateActive), "")
 			return
 		}
-		staticStatusDot(c, stateColor(c, stateNeutral))
+		staticStatusDot(stateColor(stateNeutral))
 	})
 }
 
-func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
+func (s *viewState) sidebarRemoteServiceRow() {
 	running := 0
 	for _, service := range s.activeNode().Services {
 		if service.State == "running" || service.State == "starting" {
 			running++
 		}
 	}
-	label, kind, badgeText, dot := tr(c, "sidebar.status.service_idle"), stateNeutral, "", false
+	label, kind, badgeText, dot := tr("sidebar.status.service_idle"), stateNeutral, "", false
 	if running > 0 {
-		label, kind, dot = trf(c, "sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
+		label, kind, dot = trf("sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
 		if running > 1 {
 			badgeText = fmt.Sprintf("%d", running)
 		}
 	}
-	s.sidebarStatusRow(c, sidebarStatusSpec{
+	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-remote-engine-status", label: label, ariaLabel: label,
 		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
-		onClick: func() { s.navigateTo("services", "") },
+		onClick: func() { s.navigateTo("services", ""); s.notify() },
 		leading: func() {
-			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+			design.Icon(remixicon.Server).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(kind))).Role(ui.RoleNone)
 		},
 	})
-}
-
-func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
-	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
-	open := ok && entry.Kind == core.CatalogModel
-	title := modelCatalogTitle(entry)
-	s.renderCatalogModelDrawer(c, &open, catalogModelDrawerOpts{
-		drawerKey: "remote-model-detail-drawer", scrollKey: "remote-model-drawer-scroll",
-		entry: entry, source: &s.nodes.remoteModelSource, hostPlatform: nodeTargetPlatform(node), isRemote: true,
-		copyURL: func(u string) { s.copyNodeText(c, u) }, copySHA: func(sha string) { s.copyNodeText(c, sha) },
-		renderCTA: func(activeURL string) {
-			if entry.Platform == "any" || entry.Platform == nodeTargetPlatform(node) {
-				primaryButton(c, tr(c, "nodes.lib.download_to_node")).
-					Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).
-					OnClick(func() {
-						s.nodes.remoteModelDetails = ""
-						s.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, s.nodes.remoteModelSource))
-					})
-			}
-		},
-	})
-	if !open {
-		s.nodes.remoteModelDetails = ""
-	}
-}
-
-func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
-	var family core.EngineFamilyCatalog
-	if s.nodes.remoteEngineDetails != "" {
-		for _, cand := range s.remoteEngineFamilies(node) {
-			if cand.ID == s.nodes.remoteEngineDetails {
-				family = cand
-				break
-			}
-		}
-	}
-	open := family.ID != ""
-	drawer(c.Key("remote-engine-detail-drawer"), &open, drawerOptions{
-		Label: tr(c, "downloads.engine_drawer.title"), Title: family.Name, Width: c.Theme().Space(145),
-	}, func(ui.Element) {
-		t, st, platform := tokens(c), s.remoteEngineUI(), nodeTargetPlatform(node)
-		hasStable, hasNonStable := engineChannelMix(family.Releases)
-		releases := filterEngineReleases(family.Releases, st.drawerStableOnly)
-		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
-		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
-		drawerScrollScaffold(c, "remote-engine-drawer-scroll", func() {
-			if family.Description != "" {
-				ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-			}
-			s.engineDrawerConfigSection(c, st, engineDrawerConfigSpec{
-				family: family, releases: releases, rel: release, platforms: []string{platform},
-				activePlatform: platform, builds: release.BuildsForPlatform(platform), build: build,
-				hostPlatform: platform, showStableToggle: hasStable && hasNonStable,
-			})
-			s.engineDrawerArtifactsSection(c, build)
-			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
-		}, func() {
-			if button(c, tr(c, "common.close")).Clicked() {
-				open = false
-			}
-			ui.Box(c).Grow(1)
-			installable := remoteEngineBuildInstallable(build, platform)
-			req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
-			ctaLabel := pick(installable, remoteEngineActionLabel(c, isUpgrade), remoteNonInstallableBadge(c, build.AcquireMode))
-			ctaDisabled := !installable || !node.Online || s.busy || remoteEngineExactBuildInstalled(node, family, release, build) || remoteDownloadInFlight(node, req.Title, req.SourceURL)
-			btn := morphingLabelButton(c, "remote-engine-drawer-cta", components.ButtonPrimary, sizeMD, ctaLabel).Disabled(ctaDisabled)
-			if installable && btn.Clicked() {
-				s.requestNodeDownloadWithTarget(node, req, targetName, nil)
-			}
-		})
-	})
-	if !open {
-		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
-	}
-}
-
-func remoteModelSourceControl(c *ui.Context, label string, source *string) {
-	modelSourceSegmented(c, label, source, remoteDownloadSourceLabel(core.DownloadSourceModelScope), nil)
-}
-
-func (s *viewState) remoteEngineUI() *downloadsUIState {
-	st := &s.nodes.remoteEngineSelection
-	if st.selectedRelease == nil {
-		st.selectedRelease, st.selectedBuild, st.selectedPlatform = map[string]string{}, map[string]string{}, map[string]string{}
-	}
-	return st
 }
 
 func remoteNodeHasActiveJob(node core.NodeSnapshot) bool {
@@ -455,8 +370,8 @@ func remoteNodeHasActiveJob(node core.NodeSnapshot) bool {
 func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState) {
 	s.nodes.logReqSeq++
 	seq := s.nodes.logReqSeq
-	s.nodes.logTitle = s.serviceModelTitle(nil, service)
-	s.nodes.logText = tr(nil, "reports.list.loading")
+	s.nodes.logTitle = s.serviceModelTitle(service)
+	s.nodes.logText = tr("reports.list.loading")
 	s.nodes.logOpen = true
 	fetch := s.nodes.fetchRemoteServiceLogs
 	if fetch == nil && s.service != nil {

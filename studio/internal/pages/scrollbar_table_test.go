@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -19,22 +20,18 @@ func TestPageTableReservesVerticalAndHorizontalScrollbarGutters(t *testing.T) {
 		{ID: "c3", Title: "Col 3", MinWidth: 160},
 		{ID: "c4", Title: "Col 4", MinWidth: 160},
 	}
-	var lastCellH ui.Handle
-	var lastCellR, viewportR ui.Rect
-	var viewportH ui.Handle
+	var lastCellEl, viewportEl ui.Element
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(360).Padding(8).Children(func() {
-			vp := pageTable(c, &state, "scroll-table", cols, 12, func(row, col int) {
-				txt := ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
+	tt := renderThemed(func() {
+		ui.Box().Style(s.Width(360), s.Padding(8)).Children(func() {
+			vp := pageTable(&state, "scroll-table", cols, 12, func(row, col int) {
+				txt := ui.Textf("R%d-C%d", row, col)
 				if row == 11 && col == 3 {
-					txt.Bind(&lastCellH)
+					txt.Ref(&lastCellEl)
 				}
 			})
-			vp.Height(180).Bind(&viewportH)
+			vp.Style(s.Height(180)).Ref(&viewportEl)
 		})
-		lastCellR = lastCellH.Bounds(c)
-		viewportR = viewportH.Bounds(c)
 	}, 420, 260)
 	tt.Frame()
 	tt.Advance(5 * time.Millisecond)
@@ -42,15 +39,17 @@ func TestPageTableReservesVerticalAndHorizontalScrollbarGutters(t *testing.T) {
 	tt.Advance(5 * time.Millisecond)
 	tt.Frame()
 
-	if state.scroll.MaxY <= 0.5 || state.scroll.MaxX <= 0.5 {
-		t.Fatalf("expected table to overflow on both axes, got MaxX=%.1f MaxY=%.1f", state.scroll.MaxX, state.scroll.MaxY)
+	sc := state.scrollState()
+	if sc.MaxY() <= 0.5 || sc.MaxX() <= 0.5 {
+		t.Fatalf("expected table to overflow on both axes, got MaxX=%.1f MaxY=%.1f", sc.MaxX(), sc.MaxY())
 	}
 	// Scroll to the very bottom-right to inspect clearance against both scrollbars.
-	state.scroll.Y = state.scroll.MaxY
-	state.scroll.X = state.scroll.MaxX
+	sc.ScrollTo(sc.MaxX(), sc.MaxY(), ui.Animation{})
 	tt.Frame()
 	tt.Frame()
 
+	lastCellR := lastCellEl.Bounds()
+	viewportR := viewportEl.Bounds()
 	rightGap := (viewportR.X + viewportR.W) - (lastCellR.X + lastCellR.W)
 	bottomGap := (viewportR.Y + viewportR.H) - (lastCellR.Y + lastCellR.H)
 	if rightGap < design.ScrollbarTrackWidth {
@@ -70,25 +69,22 @@ func TestPageTableKeyboardEndAndGutterClicks(t *testing.T) {
 		{ID: "c3", Title: "Speed", MinWidth: 180},
 		{ID: "c4", Title: "Status", MinWidth: 180},
 	}
-	var lastRowH, viewportH ui.Handle
-	var lastRowR, viewportR ui.Rect
+	var lastRowEl, viewportEl ui.Element
 	clickedAny := false
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(420).Padding(8).Children(func() {
-			vp := pageTable(c, &state, "kbd-table", cols, 20, func(row, col int) {
-				el := ui.Text(c, fmt.Sprintf("Model-%02d-Col-%d", row, col))
+	tt := renderThemed(func() {
+		ui.Box().Style(s.Width(420), s.Padding(8)).Children(func() {
+			vp := pageTable(&state, "kbd-table", cols, 20, func(row, col int) {
+				el := ui.Textf("Model-%02d-Col-%d", row, col)
 				if row == 19 && col == 0 {
-					el.Bind(&lastRowH)
+					el.Ref(&lastRowEl)
 				}
 			})
-			vp.Height(200).Bind(&viewportH)
+			vp.Style(s.Height(200)).Ref(&viewportEl)
 		})
 		if state.clicked {
 			clickedAny = true
 		}
-		lastRowR = lastRowH.Bounds(c)
-		viewportR = viewportH.Bounds(c)
 	}, 460, 260)
 	tt.Frame()
 	tt.Advance(5 * time.Millisecond)
@@ -96,20 +92,23 @@ func TestPageTableKeyboardEndAndGutterClicks(t *testing.T) {
 	tt.Advance(5 * time.Millisecond)
 	tt.Frame()
 
-	if state.scroll.MaxY <= 0.5 || state.scroll.MaxX <= 0.5 {
-		t.Fatalf("expected dual-axis overflow, got MaxX=%.1f MaxY=%.1f", state.scroll.MaxX, state.scroll.MaxY)
+	sc := state.scrollState()
+	if sc.MaxY() <= 0.5 || sc.MaxX() <= 0.5 {
+		t.Fatalf("expected dual-axis overflow, got MaxX=%.1f MaxY=%.1f", sc.MaxX(), sc.MaxY())
 	}
 
 	// Clicking 11 DIP inside the right or bottom gutter must NOT click through to rows underneath.
+	viewportR := viewportEl.Bounds()
 	clickedAny = false
-	tt.ClickAt(viewportR.X+viewportR.W-11, viewportR.Y+70)
+	state.clicked = false
+	tt.ClickAt(ui.Point{X: viewportR.X + viewportR.W - 11, Y: viewportR.Y + 70})
 	tt.Frame()
-	if clickedAny {
+	if clickedAny || state.clicked {
 		t.Fatal("click in right scrollbar gutter unexpectedly clicked a table row")
 	}
-	tt.ClickAt(viewportR.X+80, viewportR.Y+viewportR.H-11)
+	tt.ClickAt(ui.Point{X: viewportR.X + 80, Y: viewportR.Y + viewportR.H - 11})
 	tt.Frame()
-	if clickedAny {
+	if clickedAny || state.clicked {
 		t.Fatal("click in bottom scrollbar gutter unexpectedly clicked a table row")
 	}
 
@@ -119,9 +118,11 @@ func TestPageTableKeyboardEndAndGutterClicks(t *testing.T) {
 	tt.Key(0, ui.KeyEnd)
 	tt.Frame()
 	tt.Frame()
-	if abs32(state.scroll.Y-state.scroll.MaxY) > 1 {
-		t.Fatalf("KeyEnd did not scroll last row fully into view: Y=%.1f MaxY=%.1f", state.scroll.Y, state.scroll.MaxY)
+	if abs32(sc.Y()-sc.MaxY()) > 1 {
+		t.Fatalf("KeyEnd did not scroll last row fully into view: Y=%.1f MaxY=%.1f", sc.Y(), sc.MaxY())
 	}
+	lastRowR := lastRowEl.Bounds()
+	viewportR = viewportEl.Bounds()
 	bottomClearance := (viewportR.Y + viewportR.H) - (lastRowR.Y + lastRowR.H)
 	if bottomClearance < design.ScrollbarGutter-0.5 {
 		t.Fatalf("last row after KeyEnd bottom clearance=%.1f, want >= %.1f", bottomClearance, design.ScrollbarGutter)
@@ -152,11 +153,11 @@ func TestPageTableScrollChevronsHiddenWhenScrolledVertically(t *testing.T) {
 		{ID: "c3", Title: "Col 3", MinWidth: 180},
 		{ID: "c4", Title: "Col 4", MinWidth: 180},
 	}
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(360).Padding(8).Children(func() {
-			pageTable(c, &state, "chev-table", cols, 14, func(row, col int) {
-				ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
-			}).Height(180)
+	tt := renderThemed(func() {
+		ui.Box().Style(s.Width(360), s.Padding(8)).Children(func() {
+			pageTable(&state, "chev-table", cols, 14, func(row, col int) {
+				ui.Textf("R%d-C%d", row, col)
+			}).Style(s.Height(180))
 		})
 	}, 420, 260)
 	settleFrames(tt)
@@ -165,7 +166,7 @@ func TestPageTableScrollChevronsHiddenWhenScrolledVertically(t *testing.T) {
 		t.Fatal("expected header scroll-right chevron at scroll.Y == 0")
 	}
 
-	state.scroll.Y = 80
+	state.scrollState().ScrollTo(0, 80, ui.Animation{})
 	settleFrames(tt)
 	if _, ok := tt.Find(l10n.TR("common.scroll_right")); ok {
 		t.Fatal("header scroll-right chevron must hide once table scrolls vertically so it does not overlap data rows")
@@ -179,22 +180,22 @@ func TestPageTableFrame1PreReservesRightGutterWithoutJitter(t *testing.T) {
 		{ID: "c1", Title: "Model", MinWidth: 120},
 		{ID: "c2", Title: "Score", MinWidth: 100},
 	}
-	var cellH ui.Handle
-	var cellR ui.Rect
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(360).Padding(8).Children(func() {
-			pageTable(c, &state, "no-jitter-table", cols, 12, func(row, col int) {
-				el := ui.Text(c, fmt.Sprintf("R%d-C%d", row, col))
+	var cellEl ui.Element
+	tt := renderThemed(func() {
+		ui.Box().Style(s.Width(360), s.Padding(8)).Children(func() {
+			pageTable(&state, "no-jitter-table", cols, 12, func(row, col int) {
+				el := ui.Textf("R%d-C%d", row, col)
 				if row == 0 && col == 1 {
-					el.Bind(&cellH)
+					el.Ref(&cellEl)
 				}
-			}).Height(180)
+			}).Style(s.Height(180))
 		})
-		cellR = cellH.Bounds(c)
 	}, 420, 260)
 	tt.Frame()
+	cellR := cellEl.Bounds()
 	frame1Right := cellR.X + cellR.W
 	settleFrames(tt)
+	cellR = cellEl.Bounds()
 	settledRight := cellR.X + cellR.W
 	if frame1Right > 0 && abs32(frame1Right-settledRight) > 1 {
 		t.Fatalf("pageTable cell shifted horizontally between Frame 1 (%.1f) and settled frame (%.1f)", frame1Right, settledRight)

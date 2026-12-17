@@ -2,11 +2,12 @@ package pages
 
 import (
 	"embed"
+	"inferyard/studio/internal/design"
 	"runtime"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -189,14 +190,14 @@ func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
 	return svgBrandHuggingFace, false
 }
 
-func renderBrandModelIcon(c *ui.Context, modelName string, size float32) {
-	t := tokens(c)
+func renderBrandModelIcon(modelName string, size float32) {
 	svg, monochrome := resolveBrandModelIcon(modelName)
+	fg := func() style.Color { return tokens().Color.FgPrimary }
 	if monochrome {
-		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(t.Color.FgPrimary)
+		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fg))
 		return
 	}
-	ui.Image(c, svg).Size(size, size).Shrink(0).TextColor(t.Color.FgPrimary)
+	ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fg))
 }
 
 func resolveBrandEngineIcon(engineName string, dark bool) (*ui.SVG, bool) {
@@ -224,26 +225,37 @@ func resolveBrandEngineIcon(engineName string, dark bool) (*ui.SVG, bool) {
 	}
 }
 
-func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint ui.Color) {
-	svg, colorImage := resolveBrandEngineIcon(engineName, c.Theme().Dark)
+func renderBrandEngineIcon(engineName string, size float32, tint style.Color) {
+	c := ui.Current()
+	lower := strings.ToLower(strings.TrimSpace(engineName))
+	if !strings.Contains(lower, "polystrata") && strings.Contains(lower, "strata") {
+		ui.Image(func() ui.ImageSource {
+			if c != nil && c.Theme().Dark {
+				return svgBrandStrataDark
+			}
+			return svgBrandStrataLight
+		}).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
+		return
+	}
+	svg, colorImage := resolveBrandEngineIcon(engineName, false)
 	switch {
 	case svg == nil:
-		components.Icon(c, remixicon.Server).Size(size, size).Shrink(0).TextColor(tint)
+		design.Icon(remixicon.Server).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 	case colorImage:
-		ui.Image(c, svg).Size(size, size).Shrink(0).TextColor(tint)
+		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 	default:
-		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(tint)
+		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 	}
 }
 
-func renderBrandIconWithFallback(c *ui.Context, svg *ui.SVG, monochrome bool, size float32, fallback func() *ui.SVG, tint ui.Color) {
+func renderBrandIconWithFallback(svg *ui.SVG, monochrome bool, size float32, fallback func() *ui.SVG, tint style.Color) {
 	switch {
 	case svg == nil:
-		components.Icon(c, fallback).Size(size, size).Shrink(0).TextColor(tint)
+		design.Icon(fallback).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 	case monochrome:
-		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(tint)
+		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 	default:
-		ui.Image(c, svg).Size(size, size).Shrink(0)
+		ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	}
 }
 
@@ -252,9 +264,9 @@ func resolveBrandOSIcon(osHint string) (*ui.SVG, bool) {
 	return svg, mono
 }
 
-func renderBrandOSIcon(c *ui.Context, osHint string, size float32, tint ui.Color) {
+func renderBrandOSIcon(osHint string, size float32, tint style.Color) {
 	svg, mono := resolveBrandOSIcon(osHint)
-	renderBrandIconWithFallback(c, svg, mono, size, remixicon.Monitor, tint)
+	renderBrandIconWithFallback(svg, mono, size, remixicon.Monitor, tint)
 }
 
 func resolveBrandHardwareIcon(hwHint string) (*ui.SVG, bool) {
@@ -262,9 +274,9 @@ func resolveBrandHardwareIcon(hwHint string) (*ui.SVG, bool) {
 	return svg, mono
 }
 
-func renderBrandHardwareIcon(c *ui.Context, hwHint string, size float32, fallback func() *ui.SVG, tint ui.Color) {
+func renderBrandHardwareIcon(hwHint string, size float32, fallback func() *ui.SVG, tint style.Color) {
 	svg, mono := resolveBrandHardwareIcon(hwHint)
-	renderBrandIconWithFallback(c, svg, mono, size, fallback, tint)
+	renderBrandIconWithFallback(svg, mono, size, fallback, tint)
 }
 
 func resolveBrandBackendIcon(backend string) (*ui.SVG, bool) {
@@ -272,16 +284,16 @@ func resolveBrandBackendIcon(backend string) (*ui.SVG, bool) {
 	return entry.svg, entry.monochrome
 }
 
-func renderBrandBackendIcon(c *ui.Context, backend string, size float32, tint ui.Color) bool {
+func renderBrandBackendIcon(backend string, size float32, tint style.Color) bool {
 	svg, mono := resolveBrandBackendIcon(backend)
 	if svg == nil {
 		return false
 	}
 	if mono {
-		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(tint)
+		ui.Icon(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 		return true
 	}
-	ui.Image(c, svg).Size(size, size).Shrink(0)
+	ui.Image(svg).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	return true
 }
 

@@ -5,101 +5,186 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 )
 
+type pageOverlayLandmarkEntry struct {
+	id uint64
+	lm design.ScrollbarLandmark
+}
+
 type pageOverlayRegistry struct {
-	landmarks  []design.ScrollbarLandmark
+	rev        *ui.Signal[uint64]
+	generation uint64
+	nextID     uint64
+	building   bool
+	scrollEl   ui.Element
+	scrollSt   *ui.ScrollState
+	landmarks  []pageOverlayLandmarkEntry
 	groupLabel func(scrollY float32) string
 }
 
-func pageOverlaySlot(c *ui.Context) *pageOverlayRegistry {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "pages.page_overlay_registry", func() pageOverlayRegistry { return pageOverlayRegistry{} })
+func pageOverlaySlot() *pageOverlayRegistry {
+	return pageWindowState("pages.page_overlay_registry", func() pageOverlayRegistry {
+		return pageOverlayRegistry{rev: ui.NewSignal(uint64(0))}
+	})
 }
 
-func resetPageOverlayRegistry(c *ui.Context) *pageOverlayRegistry {
-	reg := pageOverlaySlot(c)
+func notifyOverlayRegistry(reg *pageOverlayRegistry) {
+	if reg == nil || reg.building || reg.rev == nil {
+		return
+	}
+	rev := reg.rev
+	if c := ui.Current(); c != nil {
+		c.Post(func() { rev.Update(func(n uint64) uint64 { return n + 1 }) })
+		return
+	}
+	rev.Update(func(n uint64) uint64 { return n + 1 })
+}
+
+func resetPageOverlayRegistry() *pageOverlayRegistry {
+	reg := pageOverlaySlot()
 	if reg != nil {
+		reg.generation++
 		reg.landmarks = reg.landmarks[:0]
 		reg.groupLabel = nil
+		reg.scrollEl = ui.Element{}
+		reg.scrollSt = nil
 	}
 	return reg
 }
 
-func registerPageLandmark(c *ui.Context, label, preview, tag string, handle *ui.Handle) {
+func (r *pageOverlayRegistry) snapshotLandmarks() []design.ScrollbarLandmark {
+	if r == nil || len(r.landmarks) == 0 {
+		return nil
+	}
+	out := make([]design.ScrollbarLandmark, len(r.landmarks))
+	for i, entry := range r.landmarks {
+		out[i] = entry.lm
+	}
+	return out
+}
+
+func registerPageLandmark(label, preview, tag string, target ui.Element) {
 	if label == "" {
 		return
 	}
-	if reg := pageOverlaySlot(c); reg != nil {
-		reg.landmarks = append(reg.landmarks, design.ScrollbarLandmark{
+	reg := pageOverlaySlot()
+	if reg == nil {
+		return
+	}
+	reg.nextID++
+	id := reg.nextID
+	gen := reg.generation
+	reg.landmarks = append(reg.landmarks, pageOverlayLandmarkEntry{
+		id: id,
+		lm: design.ScrollbarLandmark{
 			Label:   label,
 			Preview: preview,
 			Tag:     tag,
-			Handle:  handle,
-		})
-	}
+			Target:  target,
+		},
+	})
+	notifyOverlayRegistry(reg)
+	c := ui.Current()
+	ui.OnCleanup(func() {
+		if reg.generation != gen {
+			return
+		}
+		for i, entry := range reg.landmarks {
+			if entry.id == id {
+				reg.landmarks = append(reg.landmarks[:i], reg.landmarks[i+1:]...)
+				if !reg.building && reg.rev != nil {
+					rev := reg.rev
+					if c != nil {
+						c.Post(func() { rev.Update(func(n uint64) uint64 { return n + 1 }) })
+					}
+				}
+				break
+			}
+		}
+	})
 }
 
-func registerPageGroupLabel(c *ui.Context, fn func(scrollY float32) string) {
-	if reg := pageOverlaySlot(c); reg != nil {
+func registerPageGroupLabel(fn func(scrollY float32) string) {
+	if reg := pageOverlaySlot(); reg != nil {
 		reg.groupLabel = fn
+		notifyOverlayRegistry(reg)
 	}
 }
 
-func renderPageLandmarkSection(c *ui.Context, handles map[string]*ui.Handle, key, label string, body func()) {
-	h := handles[key]
-	if h == nil {
-		h = &ui.Handle{}
-		handles[key] = h
-	}
-	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Bind(h).Children(body)
-	registerPageLandmark(c, label, "", "", h)
+func renderPageLandmarkSection(key, label string, body func()) {
+	el := ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0))
+	el.Children(body)
+	registerPageLandmark(label, "", "", el)
 }
 
-func renderPageScrollOverlay(c *ui.Context, page string, pageSt *ui.ScrollState, swap viewSwap, body func()) {
-	t := tokens(c)
-	host := ui.Column(c.Key("page-scroll-host-" + page)).Grow(1).MinHeight(0).FillWidth()
-	swap.Enter(c, host)
-	reg := resetPageOverlayRegistry(c)
+func renderPageScrollOverlay(page string, pageSt *ui.ScrollState, swap viewSwap, body func()) {
+	if pageSt == nil {
+		pageSt = ui.NewScrollState()
+	}
+	host := ui.Column().Key("page-scroll-host-"+page).Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
+	swap.Enter(host)
+	reg := resetPageOverlayRegistry()
 	host.Children(func() {
-		scroll := ui.Scroll(c.Key(page)).Grow(1).MinHeight(0).FillWidth().TrackScroll(pageSt).Scrollbars(false).
-			Padding(t.Space.Inset.NestedY, t.Space.Inset.Page, t.Space.Inset.Page, t.Space.Inset.Page)
+		scroll := ui.ScrollView().Key(page).Style(
+			style.Grow(1),
+			style.MinHeight(0),
+			style.Width(style.Fill),
+			style.Padding(func() style.Edges {
+				t := tokens()
+				return style.Pad(t.Space.Inset.NestedY, t.Space.Inset.Page, t.Space.Inset.Page, t.Space.Inset.Page)
+			}),
+		).TrackScroll(pageSt).Scrollbars(false)
+
 		scrollRect := scroll.Bounds()
 		if scrollRect.W <= 0 || scrollRect.H <= 0 {
 			scrollRect = scroll.LayoutBounds()
 		}
-		scroll.Children(func() {
-			design.WithParentScrollViewport(c, scrollRect, pageSt.Y, body)
-		})
-		var landmarks []design.ScrollbarLandmark
-		var groupLabel func(float32) string
 		if reg != nil {
-			landmarks = reg.landmarks
-			groupLabel = reg.groupLabel
+			reg.scrollEl = scroll
+			reg.scrollSt = pageSt
+			reg.building = true
+			ui.OnCleanup(func() {
+				if reg.scrollEl == scroll {
+					reg.scrollEl = ui.Element{}
+				}
+			})
 		}
-		design.RenderOverlayScrollbars(c, host, scroll, design.OverlayScrollbarOptions{
-			Key:          "page-" + page,
-			Scroll:       pageSt,
-			Vertical:     true,
-			SurfaceColor: t.Color.Canvas,
-			Landmarks:    landmarks,
-			GroupLabel:   groupLabel,
+		scroll.Children(func() {
+			design.WithParentScrollViewport(scrollRect, ui.Untrack(pageSt.Y), body)
+		})
+		if reg != nil {
+			reg.building = false
+		}
+		ui.Dynamic(func() {
+			var landmarks []design.ScrollbarLandmark
+			var groupLabel func(float32) string
+			if reg != nil {
+				if reg.rev != nil {
+					_ = reg.rev.Get()
+				}
+				landmarks = reg.snapshotLandmarks()
+				groupLabel = reg.groupLabel
+			}
+			design.RenderOverlayScrollbars(host, scroll, design.OverlayScrollbarOptions{
+				Key:          "page-" + page,
+				Scroll:       pageSt,
+				Vertical:     true,
+				SurfaceColor: tokens().Color.Canvas,
+				Landmarks:    landmarks,
+				GroupLabel:   groupLabel,
+			})
 		})
 	})
 }
 
 type scrollGroupAnchor struct {
 	label  string
-	handle *ui.Handle
+	target ui.Element
 }
 
 type resolvedGroupSpan struct {
@@ -107,37 +192,73 @@ type resolvedGroupSpan struct {
 	topY  float32
 }
 
-// buildGroupLabelLookup converts per-item layout handles into a fast content-space lookup
-// that stays accurate mid-drag before the next frame builds.
-func buildGroupLabelLookup(c *ui.Context, sc ui.Element, curScrollY float32, anchors []scrollGroupAnchor) func(float32) string {
+// buildGroupLabelLookup converts per-item layout targets into a content-space lookup
+// resolved against live element bounds during drag.
+func buildGroupLabelLookup(sc ui.Element, scrollY func() float32, anchors []scrollGroupAnchor) func(float32) string {
 	if len(anchors) == 0 || !sc.Valid() {
 		return nil
 	}
-	scRect := sc.Bounds()
-	if scRect.H <= 0 {
-		scRect = sc.LayoutBounds()
+	copied := append([]scrollGroupAnchor(nil), anchors...)
+	return func(contentY float32) string {
+		if !sc.Valid() {
+			return ""
+		}
+		scRect := sc.Bounds()
+		if scRect.H <= 0 {
+			scRect = sc.LayoutBounds()
+		}
+		var curScrollY float32
+		if scrollY != nil {
+			curScrollY = ui.Untrack(scrollY)
+		}
+		return lookupGroupLabelRect(scRect, curScrollY, copied, contentY)
 	}
-	return buildGroupLabelLookupRect(c, scRect, curScrollY, anchors)
 }
 
-func buildGroupLabelLookupFromParent(c *ui.Context, anchors []scrollGroupAnchor) func(float32) string {
-	vp, curScrollY, ok := design.ParentScrollViewport(c)
+func buildGroupLabelLookupFromParent(anchors []scrollGroupAnchor) func(float32) string {
+	if len(anchors) == 0 {
+		return nil
+	}
+	if reg := pageOverlaySlot(); reg != nil && reg.scrollEl.Valid() {
+		var scrollY func() float32
+		if reg.scrollSt != nil {
+			scrollY = reg.scrollSt.Y
+		}
+		return buildGroupLabelLookup(reg.scrollEl, scrollY, anchors)
+	}
+	vp, curScrollY, ok := design.ParentScrollViewport()
 	if !ok {
 		return nil
 	}
-	return buildGroupLabelLookupRect(c, vp, curScrollY, anchors)
+	return buildGroupLabelLookupRect(vp, curScrollY, anchors)
 }
 
-func buildGroupLabelLookupRect(c *ui.Context, scRect ui.Rect, curScrollY float32, anchors []scrollGroupAnchor) func(float32) string {
+func buildGroupLabelLookupRect(scRect ui.Rect, curScrollY float32, anchors []scrollGroupAnchor) func(float32) string {
 	if len(anchors) == 0 || scRect.H <= 0 {
 		return nil
 	}
+	copied := append([]scrollGroupAnchor(nil), anchors...)
+	if lookupGroupLabelRect(scRect, curScrollY, copied, 0) == "" {
+		return nil
+	}
+	return func(contentY float32) string {
+		return lookupGroupLabelRect(scRect, curScrollY, copied, contentY)
+	}
+}
+
+func lookupGroupLabelRect(scRect ui.Rect, curScrollY float32, anchors []scrollGroupAnchor, contentY float32) string {
+	if len(anchors) == 0 || scRect.H <= 0 {
+		return ""
+	}
 	spans := make([]resolvedGroupSpan, 0, len(anchors))
 	for _, a := range anchors {
-		if a.label == "" || a.handle == nil {
+		if a.label == "" || !a.target.Valid() {
 			continue
 		}
-		b := a.handle.Bounds(c)
+		b := a.target.Bounds()
+		if b.W <= 0 && b.H <= 0 {
+			b = a.target.LayoutBounds()
+		}
 		if b.W <= 0 && b.H <= 0 {
 			continue
 		}
@@ -148,73 +269,92 @@ func buildGroupLabelLookupRect(c *ui.Context, scRect ui.Rect, curScrollY float32
 		spans = append(spans, resolvedGroupSpan{label: a.label, topY: topY})
 	}
 	if len(spans) == 0 {
-		return nil
+		return ""
 	}
-	return func(contentY float32) string {
-		best := spans[0].label
-		for _, sp := range spans {
-			if sp.topY <= contentY {
-				best = sp.label
-			} else {
-				break
-			}
+	best := spans[0].label
+	for _, sp := range spans {
+		if sp.topY <= contentY {
+			best = sp.label
+		} else {
+			break
 		}
-		return best
 	}
+	return best
 }
 
 type horizontalOverlayOptions struct {
-	SurfaceColor     ui.Color
+	SurfaceColor     style.Color
 	FadeWidth        float32
 	StickyHorizontal bool
 	ReserveBottomPad bool
 }
 
+type hscrollStateKey struct {
+	key string
+}
+
 // studioHorizontalOverlayScroll renders a horizontally scrollable code/table block with
 // subtle edge fades (no text-blocking edge arrows) and a thin capped horizontal overlay
 // scrollbar that sticks to the visible bottom edge when the block is taller than its parent viewport.
-func studioHorizontalOverlayScroll(c *ui.Context, key string, opts horizontalOverlayOptions, build func()) ui.Element {
-	t := tokens(c)
-	host := ui.Column(c.Key("hscroll-host-" + key)).FillWidth().MinWidth(0)
-	st := ui.Local(host, "hscroll", func() ui.ScrollState { return ui.ScrollState{} })
-	probed := ui.Local(host, "hscroll-probed", func() bool { return false })
-	if !*probed {
-		*probed = true
-		c.After(time.Millisecond)
+func studioHorizontalOverlayScroll(key string, opts horizontalOverlayOptions, build func()) ui.Element {
+	t := tokens()
+	host := ui.Column().Key("hscroll-host-"+key).Style(style.Width(style.Fill), style.MinWidth(0))
+	var st *ui.ScrollState
+	if slot := pageWindowState(hscrollStateKey{key: key}, ui.NewScrollState); slot != nil {
+		st = *slot
+	}
+	if st == nil {
+		st = ui.NewScrollState()
 	}
 	fadeW := opts.FadeWidth
 	if fadeW <= 0 {
 		fadeW = 24
 	}
-	hostW := host.LayoutBounds().W
-	if hostW <= 0 {
-		hostW = host.Bounds().W
-	}
-	fadeFrac := float32(0.08)
-	if hostW > 0 {
-		fadeFrac = min(0.16, max(0.04, fadeW/hostW))
-	}
-	canLeft := st.X > 1
-	canRight := st.MaxX > 1 && st.X < st.MaxX-1
 	surfaceColor := opts.SurfaceColor
-	if surfaceColor.A == 0 {
+	if !surfaceColor.IsSet() || surfaceColor.A == 0 {
 		surfaceColor = t.Color.Surface
 	}
 
 	host.Children(func() {
-		sc := ui.ScrollHorizontal(c.Key("hscroll-sc-" + key)).FillWidth().MinWidth(0).
-			TrackScroll(st).Scrollbars(false)
-		if g, ok := horizontalFadeMask(canLeft, canRight, fadeFrac); ok {
-			sc.MaskLinearGradient(g)
-		}
+		sc := ui.ScrollView().Style(
+			style.Direction(style.Horizontal),
+			style.Overflow(style.ScrollX),
+			style.Width(style.Fill),
+			style.MinWidth(0),
+		).Key("hscroll-sc-" + key).TrackScroll(st).Scrollbars(false)
+
+		ui.Effect(func() {
+			x, maxX := st.X(), st.MaxX()
+			hostW := host.Size().Get().Width
+			fadeFrac := float32(0.08)
+			if hostW > 0 {
+				fadeFrac = min(0.16, max(0.04, fadeW/hostW))
+			}
+			canLeft := x > 1
+			canRight := maxX > 1 && x < maxX-1
+			if g, ok := horizontalFadeMask(canLeft, canRight, fadeFrac); ok {
+				sc.Mask(ui.Mask{Image: g})
+			} else {
+				sc.Mask()
+			}
+		})
+
 		sc.Children(func() {
-			if opts.ReserveBottomPad && st.MaxX > 0.5 {
-				ui.Box(c).Shrink(0).Padding(0, 0, scrollbarGutter, 0).Children(build)
+			if opts.ReserveBottomPad {
+				ui.Box().Style(
+					style.NoShrink(true),
+					style.Padding(func() style.Edges {
+						if st.MaxX() > 0.5 {
+							return style.Pad(0, 0, scrollbarGutter, 0)
+						}
+						return style.Edges{}
+					}),
+				).Children(build)
 			} else {
 				build()
 			}
 		})
-		design.RenderOverlayScrollbars(c, host, sc, design.OverlayScrollbarOptions{
+		design.RenderOverlayScrollbars(host, sc, design.OverlayScrollbarOptions{
 			Key:              "h-" + key,
 			Scroll:           st,
 			Horizontal:       true,
@@ -226,7 +366,7 @@ func studioHorizontalOverlayScroll(c *ui.Context, key string, opts horizontalOve
 }
 
 // buildChatTurnLandmarks converts conversation messages into Section 6 landmarks.
-func buildChatTurnLandmarks(c *ui.Context, messages []core.ChatMessage, handles map[string]*ui.Handle) []design.ScrollbarLandmark {
+func buildChatTurnLandmarks(messages []core.ChatMessage, targets map[string]ui.Element) []design.ScrollbarLandmark {
 	if len(messages) == 0 {
 		return nil
 	}
@@ -236,20 +376,20 @@ func buildChatTurnLandmarks(c *ui.Context, messages []core.ChatMessage, handles 
 		if msg.Role != "user" {
 			continue
 		}
-		h := handles[msg.ID]
+		target := targets[msg.ID]
 		label := truncateLandmarkText(firstNonEmptyLine(msg.Content), 52)
 		if label == "" {
 			continue
 		}
 		var preview, tag string
 		if i+1 < len(messages) && messages[i+1].Role != "user" {
-			preview, tag = summarizeChatMarkdownReply(c, messages[i+1].Content, 110)
+			preview, tag = summarizeChatMarkdownReply(messages[i+1].Content, 110)
 		}
 		out = append(out, design.ScrollbarLandmark{
 			Label:   label,
 			Preview: preview,
 			Tag:     tag,
-			Handle:  h,
+			Target:  target,
 		})
 	}
 	return out
@@ -273,7 +413,7 @@ func truncateLandmarkText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
-func summarizeChatMarkdownReply(c *ui.Context, raw string, maxRunes int) (preview, tag string) {
+func summarizeChatMarkdownReply(raw string, maxRunes int) (preview, tag string) {
 	if strings.TrimSpace(raw) == "" {
 		return "", ""
 	}
@@ -306,11 +446,11 @@ func summarizeChatMarkdownReply(c *ui.Context, raw string, maxRunes int) (previe
 	}
 	switch {
 	case hasCode && hasTable:
-		tag = tr(c, "chat.landmark.tag.code_table")
+		tag = tr("chat.landmark.tag.code_table")
 	case hasCode:
-		tag = tr(c, "chat.landmark.tag.code")
+		tag = tr("chat.landmark.tag.code")
 	case hasTable:
-		tag = tr(c, "chat.landmark.tag.table")
+		tag = tr("chat.landmark.tag.table")
 	}
 	return truncateLandmarkText(strings.Join(parts, " "), maxRunes), tag
 }
@@ -322,7 +462,7 @@ func cleanInlineMarkdown(s string) string {
 	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
 
-func recencyGroupLabel(c *ui.Context, now, at time.Time) string {
+func recencyGroupLabel(now, at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
@@ -330,15 +470,15 @@ func recencyGroupLabel(c *ui.Context, now, at time.Time) string {
 	y1, m1, d1 := now.Date()
 	y2, m2, d2 := at.Date()
 	if y1 == y2 && m1 == m2 && d1 == d2 {
-		return tr(c, "common.date.today")
+		return tr("common.date.today")
 	}
 	yest := now.AddDate(0, 0, -1)
 	yy, ym, yd := yest.Date()
 	if yy == y2 && ym == m2 && yd == d2 {
-		return tr(c, "common.date.yesterday")
+		return tr("common.date.yesterday")
 	}
 	if y1 == y2 {
-		return at.Format(tr(c, "common.date.month_day"))
+		return at.Format(tr("common.date.month_day"))
 	}
-	return at.Format(tr(c, "common.date.year_month_day"))
+	return at.Format(tr("common.date.year_month_day"))
 }

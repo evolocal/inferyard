@@ -1,9 +1,10 @@
 package pages
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 )
 
 var notificationModeOptions = []struct{ value, labelKey string }{
@@ -23,26 +24,28 @@ func (s *viewState) loadNotificationSettings(v core.SettingsResponse) {
 	}
 }
 
-func (s *viewState) notificationModeSettingRow(c *ui.Context) {
+func (s *viewState) notificationModeSettingRow() {
 	selected, idx := core.NormalizeNotificationMode(s.notificationMode), 0
-	options := make([]components.NativeSelectOption[int], len(notificationModeOptions))
+	options := make([]design.NativeSelectOption[int], len(notificationModeOptions))
 	for i, opt := range notificationModeOptions {
 		if opt.value == selected {
 			idx = i
 		}
-		options[i] = components.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
+		options[i] = design.NativeSelectOption[int]{Label: tr(opt.labelKey), Value: i}
 	}
-	prev, t := idx, tokens(c)
-	hWrap(c, t.Space.Rel.Section, func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-			balancedText(c, tr(c, "settings.notifications.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			balancedText(c, tr(c, "settings.notifications.desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	idxDraft := bindSettingDraft(idx, func(next int) {
+		if next >= 0 && next < len(notificationModeOptions) {
+			s.changeNotificationMode(notificationModeOptions[next].value)
+		}
+	})
+	t := tokens()
+	hWrap(t.Space.Rel.Section, func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			balancedText(tr("settings.notifications.heading")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
+			balancedText(tr("settings.notifications.desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
-		segmentedControl(c, tr(c, "settings.notifications.label"), &idx, options)
-	}).MinWidth(0)
-	if idx != prev && idx >= 0 && idx < len(notificationModeOptions) {
-		s.changeNotificationMode(notificationModeOptions[idx].value)
-	}
+		segmentedControl(tr("settings.notifications.label"), idxDraft, options)
+	}).Style(style.MinWidth(0))
 }
 
 func (s *viewState) changeNotificationMode(mode string) {

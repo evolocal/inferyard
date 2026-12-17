@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -18,9 +18,9 @@ import (
 func TestSidebarNavScrollNoHorizontalJumpAcrossOverflow(t *testing.T) {
 	measureNavRight := func(height int) float32 {
 		s := readyState("overview")
-		tt := renderThemed(func(c *ui.Context) {
-			ui.Box(c).Width(232).Height(float32(height)).Children(func() {
-				s.leftNav(c)
+		tt := renderThemed(func() {
+			ui.Box().Style(style.Width(232), style.Height(float32(height))).Children(func() {
+				s.leftNav()
 			})
 		}, 260, height)
 		settleFrames(tt)
@@ -39,28 +39,28 @@ func TestSidebarNavScrollNoHorizontalJumpAcrossOverflow(t *testing.T) {
 
 func TestSelectMenuFilterNoHorizontalJump(t *testing.T) {
 	itemCount := 18
-	var itemH ui.Handle
-	var itemR ui.Rect
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Width(260).Padding(8).Children(func() {
-			verticalFadeScroll(c, "filter-menu", 160, "filter-menu", func() {
-				ui.Column(c).FillWidth().Children(func() {
+	var itemEl ui.Element
+	tt := renderThemed(func() {
+		ui.Box().Style(style.Width(260), style.Padding(8)).Children(func() {
+			verticalFadeScroll("filter-menu", 160, "filter-menu", func() {
+				ui.Column().Style(style.Width(style.Fill)).Children(func() {
 					for i := range itemCount {
-						row := ui.Box(c.Key(fmt.Sprintf("opt-%d", i))).FillWidth().Height(28)
+						row := ui.Box().Key(fmt.Sprintf("opt-%d", i)).Style(style.Width(style.Fill), style.Height(28))
 						if i == 0 {
-							row.Bind(&itemH)
+							row.Ref(&itemEl)
 						}
 					}
 				})
 			})
 		})
-		itemR = itemH.Bounds(c)
 	}, 320, 260)
 	settleFrames(tt)
+	itemR := itemEl.Bounds()
 	wideRight := itemR.X + itemR.W
 
 	itemCount = 2
 	settleFrames(tt)
+	itemR = itemEl.Bounds()
 	narrowRight := itemR.X + itemR.W
 	if abs32(wideRight-narrowRight) > 1 {
 		t.Fatalf("select menu option width jumped on filter: overflowRight=%.1f filteredRight=%.1f", wideRight, narrowRight)
@@ -70,9 +70,9 @@ func TestSelectMenuFilterNoHorizontalJump(t *testing.T) {
 func TestChatMarkdownHorizontalOverlayNoTextBlockingArrows(t *testing.T) {
 	s := readyState("chat")
 	md := "```go\n" + strings.Repeat("const veryLongIdentifierName = 1234567890; ", 8) + "\n```\n\n| ColA | ColB | ColC | ColD | ColE | ColF |\n| --- | --- | --- | --- | --- | --- |\n| alpha | beta | gamma | delta | epsilon | zeta |\n"
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Column(c).Width(360).Padding(8).Children(func() {
-			s.renderChatMarkdownBlocks(c, "msg-1", md, nil)
+	tt := renderThemed(func() {
+		ui.Column().Style(style.Width(360), style.Padding(8)).Children(func() {
+			s.renderChatMarkdownBlocks("msg-1", md, nil)
 		})
 	}, 400, 360)
 	settleFrames(tt)
@@ -89,8 +89,8 @@ func TestNodesConfigDrawerAndDialogScrollScaffolds(t *testing.T) {
 	t.Run("nodes-config-drawer-stable-key", func(t *testing.T) {
 		s := readyState("nodes")
 		s.nodes.configOpen, s.nodes.configNodeID = true, core.LocalNodeID
-		tt := testUI(func(c *ui.Context) {
-			ui.Themed(c, studioThemeFor(c, false)).Fill().Children(func() { s.renderNodeConfigDrawer(c) })
+		tt := testUI(func() {
+			ui.Themed(studioThemeFor(false)).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { s.renderNodeConfigDrawer() })
 		}, 960, 560)
 		settleFrames(tt)
 		if _, ok := tt.Find(l10n.TR("common.close")); !ok {
@@ -100,8 +100,8 @@ func TestNodesConfigDrawerAndDialogScrollScaffolds(t *testing.T) {
 	t.Run("resume-dialog-scroll-scaffold-pins-footer", func(t *testing.T) {
 		s := readyState("benchmarks")
 		s.resumeSource = &core.RunSummary{RunId: "run-42", Path: "/tmp/inferyard/runs/run-42"}
-		tt := testUI(func(c *ui.Context) {
-			ui.Themed(c, studioThemeFor(c, false)).Fill().Children(func() { s.resumeDialog(c) })
+		tt := testUI(func() {
+			ui.Themed(studioThemeFor(false)).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { s.resumeDialog() })
 		}, 640, 300)
 		settleFrames(tt)
 		dlgR, ok := tt.Find(l10n.TR("dashboard.resume.dialog_label"))
@@ -118,8 +118,8 @@ func TestNodesConfigDrawerAndDialogScrollScaffolds(t *testing.T) {
 		s.nodes.comparePickerOpen = true
 		s.reports = []core.ReportSummary{{ReportId: "r1"}, {ReportId: "r2"}}
 		s.nodes.compareLeftRef, s.nodes.compareRightRef = "r1", "r2"
-		tt := testUI(func(c *ui.Context) {
-			ui.Themed(c, studioThemeFor(c, false)).Fill().Children(func() { s.reportComparePicker(c) })
+		tt := testUI(func() {
+			ui.Themed(studioThemeFor(false)).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { s.reportComparePicker() })
 		}, 640, 260)
 		settleFrames(tt)
 		dlgR, ok := tt.Find(l10n.TR("nodes.compare.title"))
@@ -135,25 +135,24 @@ func TestNodesConfigDrawerAndDialogScrollScaffolds(t *testing.T) {
 
 func TestMultilineTextBoxWithLeadingIconPreservesScrollbarGutter(t *testing.T) {
 	draft := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
-	thumbMarker := ui.RGB(235, 35, 95)
-	var tbH ui.Handle
-	var tbR ui.Rect
-	tt := testUI(func(c *ui.Context) {
-		th := studioThemeFor(c, false)
+	thumbMarker := style.RGB(235, 35, 95)
+	var tbEl ui.Element
+	tt := testUI(func() {
+		th := studioThemeFor(false)
 		th.Scrollbar = thumbMarker
 		th.ScrollbarStyle.Thumb = thumbMarker
 		th.ScrollbarStyle.Hover = thumbMarker
 		th.ScrollbarStyle.Active = thumbMarker
-		ui.Themed(c, th).Fill().Padding(16).Children(func() {
-			studioTextBox(c.Key("multi-icon-test"), &draft, components.TextBoxOptions{
+		ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+			studioTextBox(&draft, design.TextBoxOptions{
 				Multiline:   true,
 				LeadingIcon: remixicon.Search(),
-			}).FillWidth().Height(80).Bind(&tbH)
+			}).Style(style.Width(style.Fill), style.Height(80)).Ref(&tbEl)
 		})
-		tbR = tbH.Bounds(c)
 	}, 320, 200)
 	tt.Frame()
-	tt.Move(tbR.X+tbR.W/2, tbR.Y+tbR.H/2)
+	tbR := tbEl.Bounds()
+	tt.MoveTo(ui.Point{X: tbR.X + tbR.W/2, Y: tbR.Y + tbR.H/2})
 	tt.Frame()
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 320
@@ -199,9 +198,9 @@ func TestStickyHorizontalBarTracksParentVerticalScroll(t *testing.T) {
 		},
 	}}
 	s.chat.activeSessionID = "s-sticky"
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Box(c).Fill().Children(func() {
-			s.renderChatMessagesStage(c)
+	tt := renderThemed(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			s.renderChatMessagesStage()
 		})
 	}, 640, 360)
 	settleFrames(tt)
@@ -231,14 +230,14 @@ func TestStickyHorizontalBarTracksParentVerticalScroll(t *testing.T) {
 		t.Fatalf("initial sticky horizontal bar not pinned near bottom: ok=%v y=%d", ok, y0)
 	}
 
-	tt.Scroll(320, 180, 0, 80)
+	tt.Scroll(ui.Point{X: 320, Y: 180}, 0, 80)
 	tt.Advance(time.Second)
 	y1, ok := findStuckRow()
 	if !ok || abs32(float32(y1-y0)) > 2 {
 		t.Fatalf("sticky bar shifted after downward scroll: initial=%d afterDown=%d ok=%v", y0, y1, ok)
 	}
 
-	tt.Scroll(320, 180, 0, -50)
+	tt.Scroll(ui.Point{X: 320, Y: 180}, 0, -50)
 	tt.Advance(time.Second)
 	y2, ok := findStuckRow()
 	if !ok || abs32(float32(y2-y0)) > 2 {
@@ -259,9 +258,9 @@ func TestShortHistoryTableNoHorizontalShiftOnHover(t *testing.T) {
 					StartedAt: &ts,
 				}
 			}
-			tt := renderThemed(func(c *ui.Context) {
-				ui.Box(c).Fill().Padding(16).Children(func() {
-					s.renderHistoryTable(c, runs)
+			tt := renderThemed(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+					s.renderHistoryTable(runs)
 				})
 			}, 1400, 820)
 			settleFrames(tt)
@@ -269,7 +268,7 @@ func TestShortHistoryTableNoHorizontalShiftOnHover(t *testing.T) {
 			if !ok {
 				t.Fatal("started column header not found")
 			}
-			tt.Move(180, 54)
+			tt.MoveTo(ui.Point{X: 180, Y: 54})
 			settleFrames(tt)
 			after, ok := tt.Find(l10n.TR("dashboard.history.col_started"))
 			if !ok {
@@ -292,13 +291,13 @@ func TestChatLandmarkSummaryAndRecencyGroupLabel(t *testing.T) {
 
 	var lms []design.ScrollbarLandmark
 	var lblToday, lblOlder string
-	tt := renderThemed(func(c *ui.Context) {
-		lms = buildChatTurnLandmarks(c, []core.ChatMessage{
+	tt := renderThemed(func() {
+		lms = buildChatTurnLandmarks([]core.ChatMessage{
 			{ID: "u1", Role: "user", Content: "对比表格"},
 			{ID: "a1", Role: "assistant", Content: md},
 		}, nil)
-		lblToday = recencyGroupLabel(c, nowLocal, sameDayUTC)
-		lblOlder = recencyGroupLabel(c, nowLocal, olderUTC)
+		lblToday = recencyGroupLabel(nowLocal, sameDayUTC)
+		lblOlder = recencyGroupLabel(nowLocal, olderUTC)
 	}, 400, 200)
 	tt.Frame()
 

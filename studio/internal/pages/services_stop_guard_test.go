@@ -17,7 +17,7 @@ func TestStopConfirmationAndRemoteDestructiveGuards(t *testing.T) {
 		stops++
 		return s.engineState, nil
 	}
-	tt := testUI(func(c *ui.Context) { ui.Column(c).Children(func() { s.serviceViewWithBar(c, true) }) }, 1120, 1200)
+	tt := testUI(func() { ui.Column().Children(func() { s.serviceViewWithBar(true) }) }, 1120, 1200)
 	click(t, tt, "停止服务")
 	tt.Frame()
 	s.engineState = core.EngineState{State: "running", Pid: 43, StartTicks: 222}

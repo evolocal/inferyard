@@ -2,9 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -16,42 +17,40 @@ const (
 	modelsTabDownloadable
 )
 
-func (s *viewState) renderInstalledModelsHeader(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry) {
-	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-		ui.Box(c.Key("installed-models-heading")).Shrink(0).MinWidth(0).
-			Transition(siblingPositionTransition(c)).Children(func() {
-			heading(c, tr(c, "models.section.installed_models"), 2)
+func (s *viewState) renderInstalledModelsHeader(isRemote bool, node core.NodeSnapshot, reg core.Registry) {
+	t := tokens()
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		ui.Box().Key("installed-models-heading").Style(style.NoShrink(true), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+			heading(tr("models.section.installed_models"), 2)
 		})
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
 		if len(reg.Models) > 0 {
-			ui.Box(c.Key("installed-models-search-wrap")).Shrink(0).MaxWidthPercent(100).
-				Transition(collapseTransition(c)).Children(func() {
-				modelCardSearchControl(c, "installed-models-search", &s.modelLibrary.installedQuery, tr(c, "models.search.installed_placeholder"))
+			ui.Box().Key("installed-models-search-wrap").Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), collapseTransition()).Children(func() {
+				modelCardSearchControl("installed-models-search", &s.modelLibrary.installedQuery, tr("models.search.installed_placeholder"))
 			})
 		}
-		ui.Box(c.Key("installed-models-add-dir")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+		ui.Box().Key("installed-models-add-dir").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
 			if isRemote {
-				outlineIconButton(c, remixicon.FolderPlus, tr(c, "nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).
-					OnClick(func() { s.openAddRemoteModelDir(node.Record.NodeID) })
+				outlineIconButton(remixicon.FolderPlus, tr("nodes.lib.add_model_dir")).Disabled(!node.Online || s.busy).
+					OnClick(func() { s.openAddRemoteModelDir(node.Record.NodeID); s.notify() })
 			} else {
-				outlineIconButton(c, remixicon.FolderPlus, tr(c, "models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).
-					OnClick(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)) })
+				outlineIconButton(remixicon.FolderPlus, tr("models.action.add_model_dir")).Disabled(s.busy || !s.canBrowse()).
+					OnClick(func() { s.pickExtraModelsRoot(emptyText(s.settings.Effective.ModelsRoot)); s.notify() })
 			}
 		})
 	})
 }
 
-func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens(c)
-	ui.Column(c.Key("library-installed-models-results-" + node.Record.NodeID)).FillWidth().MinHeight(220).Gap(t.Space.Rel.Group).Transition(siblingPositionTransition(c)).Children(func() {
+func (s *viewState) renderInstalledModelsResults(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
+	t := tokens()
+	ui.Column().Key("library-installed-models-results-"+node.Record.NodeID).Style(style.Width(style.Fill), style.MinHeight(220), style.Gap(t.Space.Rel.Group), siblingPositionTransition()).Children(func() {
 		if len(reg.Models) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{
-				Icon: remixicon.Layers, Title: tr(c, "models.empty.no_models"), Surface: emptySunken,
+			emptyGuideCard(emptyGuideOptions{
+				Icon: remixicon.Layers, Title: tr("models.empty.no_models"), Surface: emptySunken,
 				Action: func() {
-					hWrapCenter(c, t.Space.Rel.Tight, func() {
-						button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.modelsTab = modelsTabRecommended })
-						outlineButton(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
+					hWrapCenter(t.Space.Rel.Tight, func() {
+						button(tr("overview.action.view_recommendations")).OnClick(func() { s.modelsTab = modelsTabRecommended; s.notify() })
+						outlineButton(tr("models.catalog.browse_all")).OnClick(func() { s.browseModels("all", ""); s.notify() })
 					})
 				},
 			})
@@ -59,27 +58,27 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 		}
 		filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
 		if len(filtered) == 0 {
-			modelCardSearchNoMatch(c, func() { s.modelLibrary.installedQuery = "" })
+			modelCardSearchNoMatch(func() { s.modelLibrary.installedQuery = ""; s.notify() })
 			return
 		}
-		cols := modelCardGridColumns(c, len(filtered))
+		cols := modelCardGridColumns(len(filtered))
 		pageSize := modelCardPageSize(cols)
 		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
 		engines := s.modelEngineInventory(reg.Engines)
-		renderPaginatedModelGrid(c, paginatedModelGridOpts{
+		renderPaginatedModelGrid(paginatedModelGridOpts{
 			key: "library-installed-models-grid", cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
 		}, func() {
 			if isRemote {
 				for _, m := range pageItems {
-					s.remoteInstalledModelCard(c, node, engines, m, pending)
+					s.remoteInstalledModelCard(node, engines, m, pending)
 				}
 				return
 			}
 			for _, model := range pageItems {
-				s.installedModelCard(c, model, engines, pending)
+				s.installedModelCard(model, engines, pending)
 			}
 		})
-		modelCardPaginationBar(c, "installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
+		modelCardPaginationBar("installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 	})
 }
 
@@ -108,57 +107,58 @@ func recommendedExtraFamilies(snap inferyard.ModelCatalogSnapshot) []inferyard.M
 	return fallback
 }
 
-func (s *viewState) renderModelsRecommendedEmpty(c *ui.Context, isRemote bool, node core.NodeSnapshot, opts unifiedCatalogOpts) {
+func (s *viewState) renderModelsRecommendedEmpty(isRemote bool, node core.NodeSnapshot, opts unifiedCatalogOpts) {
 	if s.isCatalogSpotlightPending(opts) {
-		renderCatalogSpotlightSkeleton(c, opts)
+		renderCatalogSpotlightSkeleton(opts)
 		return
 	}
-	t := tokens(c)
-	title, desc := tr(c, "models.recommended.empty_title"), tr(c, "models.recommended.empty_desc")
+	t := tokens()
+	title, desc := tr("models.recommended.empty_title"), tr("models.recommended.empty_desc")
 	if isRemote && !node.Online {
-		title, desc = tr(c, "nodes.lib.rec_unavailable"), ""
+		title, desc = tr("nodes.lib.rec_unavailable"), ""
 	}
-	emptyGuideCard(c, emptyGuideOptions{
+	emptyGuideCard(emptyGuideOptions{
 		Icon: remixicon.Star, Title: title, Description: desc, Surface: emptySunken,
 		Action: func() {
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				button(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				button(tr("models.catalog.browse_all")).OnClick(func() { s.browseModels("all", ""); s.notify() })
 				if !isRemote && !s.deviceCollectionBlocked() {
-					outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
+					outlineButton(tr("downloads.starter.redetect")).OnClick(func() { s.refreshDevice(); s.notify() })
 				}
 			})
 		},
 	})
 }
 
-func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
-	t := tokens(c)
-	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Tight).Children(func() {
-			hCenter(c, t.Space.Rel.Tight, func() {
-				heading(c, tr(c, "models.recommended.more_heading"), 2)
-				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
-			}).MinWidth(0)
-			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+func (s *viewState) renderRecommendedMoreSection(more []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts) {
+	t := tokens()
+	vStack(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			hCenter(t.Space.Rel.Tight, func() {
+				heading(tr("models.recommended.more_heading"), 2)
+				smBadge(fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
+			}).Style(style.MinWidth(0))
+			inlineButton(design.ButtonGhost, tr("models.catalog.browse_all")+" →").Style(style.NoShrink(true)).OnClick(func() {
 				s.browseModels("all", "")
-			}
+				s.notify()
+			})
 		})
-		cols := modelCardGridColumns(c, len(more))
+		cols := modelCardGridColumns(len(more))
 		pageSize := modelCardPageSize(cols)
 		pageItems, _, totalPages := paginateModelSlice(more, &s.modelLibrary.recommendedPage, pageSize)
-		renderPaginatedModelGrid(c, paginatedModelGridOpts{
+		renderPaginatedModelGrid(paginatedModelGridOpts{
 			key: "models-recommended-grid-" + opts.nodeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
 		}, func() {
 			for _, fam := range pageItems {
-				s.renderCatalogFamilyCard(c, fam, opts)
+				s.renderCatalogFamilyCard(fam, opts)
 			}
 		})
-		modelCardPaginationBar(c, "models-recommended-pager-"+opts.nodeKey, &s.modelLibrary.recommendedPage, totalPages, len(more))
-	})
+		modelCardPaginationBar("models-recommended-pager-"+opts.nodeKey, &s.modelLibrary.recommendedPage, totalPages, len(more))
+	}).Key("models-recommended-more-" + opts.nodeKey)
 }
 
-func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
-	opts := s.modelsCatalogOpts(c, isRemote, node)
+func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnapshot) {
+	opts := s.modelsCatalogOpts(isRemote, node)
 	opts.keyPrefix = "models-rec"
 	opts.hideHeading = true
 	snap := s.launchableSpotlight(s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON))
@@ -169,72 +169,72 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 	}
 	more := recommendedExtraFamilies(snap)
 	if !hasPrimary && len(more) == 0 {
-		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
+		s.renderModelsRecommendedEmpty(isRemote, node, opts)
 		return
 	}
 	if opts.source != nil {
-		ui.Row(c.Key("models-rec-source-bar-" + opts.nodeKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Children(func() {
-			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
+		ui.Row().Key("models-rec-source-bar-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.End)).Children(func() {
+			modelSourceSegmented(tr("downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
 		})
 	}
 	if hasPrimary {
-		s.renderCatalogSpotlight(c, snap, opts)
+		s.renderCatalogSpotlight(snap, opts)
 	}
 	if len(more) > 0 {
-		s.renderRecommendedMoreSection(c, more, opts)
+		s.renderRecommendedMoreSection(more, opts)
 	}
 }
 
-func (s *viewState) renderModelsInstalledTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens(c)
-	ui.Column(c.Key("library-installed-models")).MinWidth(0).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
-		s.renderInstalledModelsHeader(c, isRemote, node, reg)
+func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
+	t := tokens()
+	ui.Column().Key("library-installed-models").Style(style.MinWidth(0), style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
+		s.renderInstalledModelsHeader(isRemote, node, reg)
 		s.modelLibrary.syncInstalledQuery()
 		modelErr := reg.ModelError
 		if s.suppressOutdatedCLIError(modelErr) {
 			modelErr = nil
 		}
-		collapseReveal(c, "installed-models-error-"+node.Record.NodeID, modelErr != nil, 0, func() {
-			errorView(c, modelErr)
+		collapseReveal("installed-models-error-"+node.Record.NodeID, modelErr != nil, 0, func() {
+			errorView(modelErr)
 		})
 		if isRemote {
-			s.renderRemoteStorageSummary(c, node, nodeAssetScan(node))
+			s.renderRemoteStorageSummary(node, nodeAssetScan(node))
 		} else {
-			s.modelStorageAndRootsView(c)
+			s.modelStorageAndRootsView()
 		}
-		s.renderInstalledModelsResults(c, isRemote, node, reg, pending)
+		s.renderInstalledModelsResults(isRemote, node, reg, pending)
 	})
 }
 
-func (s *viewState) renderModelsDownloadableTab(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
+func (s *viewState) renderModelsDownloadableTab(isRemote bool, node core.NodeSnapshot) {
 	if isRemote {
-		s.renderRemoteModelsCatalog(c, node, nodeAssetScan(node))
+		s.renderRemoteModelsCatalog(node, nodeAssetScan(node))
 		return
 	}
-	s.downloadsModelsTab(c)
+	s.downloadsModelsTab()
 }
 
-func (s *viewState) libraryModelsTab(c *ui.Context, isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
-	t := tokens(c)
+func (s *viewState) libraryModelsTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
+	t := tokens()
 	if s.modelsTab < modelsTabRecommended || s.modelsTab > modelsTabDownloadable {
 		s.modelsTab = modelsTabRecommended
 	}
-	ui.Column(c.Key("models-tabs")).FillWidth().Gap(t.Space.Rel.Section).Transition(siblingPositionTransition(c)).Children(func() {
-		ui.Row(c.Key("models-tabs-header")).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-			s.pageUnderlineTabs(c, &s.modelsTab,
-				tr(c, "models.tab.recommended"),
-				tr(c, "models.tab.installed"),
-				tr(c, "models.tab.downloadable"),
+	ui.Column().Key("models-tabs").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section), siblingPositionTransition()).Children(func() {
+		ui.Row().Key("models-tabs-header").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+			s.pageUnderlineTabs(&s.modelsTab,
+				tr("models.tab.recommended"),
+				tr("models.tab.installed"),
+				tr("models.tab.downloadable"),
 			)
 		})
-		tabPanel(c, "models", s.modelsTab, t.Space.Rel.Section, func() {
+		tabPanel("models", s.modelsTab, t.Space.Rel.Section, func() {
 			switch s.modelsTab {
 			case modelsTabInstalled:
-				s.renderModelsInstalledTab(c, isRemote, node, reg, pending)
+				s.renderModelsInstalledTab(isRemote, node, reg, pending)
 			case modelsTabDownloadable:
-				s.renderModelsDownloadableTab(c, isRemote, node)
+				s.renderModelsDownloadableTab(isRemote, node)
 			default:
-				s.renderModelsRecommendedTab(c, isRemote, node)
+				s.renderModelsRecommendedTab(isRemote, node)
 			}
 		})
 	})

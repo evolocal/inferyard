@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/l10n"
 )
@@ -54,12 +55,12 @@ func computeParetoBounds(pts []paretoPoint) paretoPlotBounds {
 	return paretoPlotBounds{xMax: xMax, yMin: yMin, yMax: yMax}
 }
 
-func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, loc, metric string, portrait bool) {
+func drawParetoScatterChart(pal shareCardPalette, entries []shareCardEntry, loc, metric string, portrait bool) {
 	if len(entries) < 2 {
 		return
 	}
 	pts := computeParetoPoints(entries, metric)
-	ui.Box(c).FillWidth().Height(pick(portrait, float32(380), float32(430))).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(pick(portrait, float32(380), float32(430)))).Draw(func(p *ui.Painter, r ui.Rect) {
 		paintParetoScatterChart(p, r, pal, pts, loc, metric)
 	})
 }
@@ -114,23 +115,25 @@ func (f *paretoPlotFrame) reservePointCircles(pts []paretoPoint) {
 }
 
 func (f *paretoPlotFrame) drawGridAndAxes(p *ui.Painter, pal shareCardPalette, loc, metric string) {
+	tickStyle := s.Of(s.FontSize(11), s.FontWeight(500), s.TextColor(pal.faint), s.FontFeatures("tnum"))
 	for i := range 6 {
 		v := f.bounds.yMin + (f.bounds.yMax-f.bounds.yMin)*float64(i)/5
 		xv := f.bounds.xMax * float64(i) / 5
 		y, x := f.sy(v), f.sx(xv)
 		p.Line(f.plotX, y, f.plotX+f.plotW, y, 1, pal.grid)
-		lbl := ui.Span{Text: fmt.Sprintf("%.0f%%", v), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum"}
-		lw, lh := p.MeasureText(0, lbl)
-		p.RichText(f.plotX-lw-8, y-lh/2, 0, lbl)
+		lblText := fmt.Sprintf("%.0f%%", v)
+		lw, lh := measureCanvasText(p, lblText, tickStyle, 0)
+		p.RichText(f.plotX-lw-8, y-lh/2, 0, ui.Span{Text: lblText, Style: tickStyle})
 		p.StrokePath((&ui.Path{}).MoveTo(x, f.plotY).LineTo(x, f.plotY+f.plotH).Dash(0, 3, 4), 1, pal.grid)
-		xlbl := ui.Span{Text: formatAxisTick(xv), Size: 11, Weight: 500, Color: pal.faint, Features: "tnum"}
-		xlw, _ := p.MeasureText(0, xlbl)
-		p.RichText(x-xlw/2, f.plotY+f.plotH+8, 0, xlbl)
+		xlblText := formatAxisTick(xv)
+		xlw, _ := measureCanvasText(p, xlblText, tickStyle, 0)
+		p.RichText(x-xlw/2, f.plotY+f.plotH+8, 0, ui.Span{Text: xlblText, Style: tickStyle})
 	}
-	p.RichText(f.plotX+4, f.r.Y+4, 0, ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc})
-	xAxisCap := ui.Span{Text: l10n.Tf(loc, "share_card.axis.speed", "metric", l10n.T(loc, shareCardMetricKey(metric))), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
-	xw, _ := p.MeasureText(0, xAxisCap)
-	p.RichText(f.plotX+(f.plotW-xw)/2, f.r.Y+f.r.H-16, 0, xAxisCap)
+	capStyle := s.Of(s.FontSize(11.5), s.FontWeight(600), s.TextColor(pal.muted))
+	p.RichText(f.plotX+4, f.r.Y+4, 0, ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Style: capStyle})
+	xAxisCapText := l10n.Tf(loc, "share_card.axis.speed", "metric", l10n.T(loc, shareCardMetricKey(metric)))
+	xw, _ := measureCanvasText(p, xAxisCapText, capStyle, 0)
+	p.RichText(f.plotX+(f.plotW-xw)/2, f.r.Y+f.r.H-16, 0, ui.Span{Text: xAxisCapText, Style: capStyle})
 }
 
 func (f *paretoPlotFrame) drawFrontier(p *ui.Painter, pal shareCardPalette, pts []paretoPoint, loc string) {
@@ -165,8 +168,9 @@ func (f *paretoPlotFrame) drawFrontier(p *ui.Painter, pal shareCardPalette, pts 
 
 func (f *paretoPlotFrame) drawFrontierTag(p *ui.Painter, pal shareCardPalette, frontier []paretoPoint, loc string) {
 	midA, midB := frontier[len(frontier)/2-1], frontier[len(frontier)/2]
-	tag := ui.Span{Text: l10n.T(loc, "share_card.frontier"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
-	tw, th := p.MeasureText(0, tag)
+	tagStyle := s.Of(s.FontSize(11), s.FontWeight(700), s.TextColor(pal.accent))
+	tag := ui.Span{Text: l10n.T(loc, "share_card.frontier"), Style: tagStyle}
+	tw, th := measureCanvasText(p, tag.Text, tagStyle, 0)
 	baseTX := max(f.plotX+4, min(f.plotX+f.plotW-tw-4, (f.sx(midA.speed)+f.sx(midB.speed))/2-tw/2))
 	baseTY := max(f.plotY+4, min(f.sy(midA.score), f.sy(midB.score))-24)
 	tagRect := ui.Rect{X: baseTX, Y: baseTY, W: tw, H: th}
@@ -189,9 +193,9 @@ func (f *paretoPlotFrame) drawPointNodes(p *ui.Painter, pal shareCardPalette, pt
 		ringW := pick(pt.entry.Hero, float32(2.5), pick(pt.pareto, float32(1.8), float32(1.3)))
 		circle := ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}
 		p.Fill(circle, pal.logoBg, rad)
-		p.Stroke(circle, ringCol, rad, ringW)
+		p.Border(circle, ringCol, ringW, rad)
 		iconSz := rad * 1.1
-		drawShareCardBrandIcon(p, ui.Rect{X: cx - iconSz/2, Y: cy - iconSz/2, W: iconSz, H: iconSz}, pt.entry.BrandHint, ui.Hex("#18181b"))
+		drawShareCardBrandIcon(p, ui.Rect{X: cx - iconSz/2, Y: cy - iconSz/2, W: iconSz, H: iconSz}, pt.entry.BrandHint, s.Hex("#18181b"))
 	}
 }
 
@@ -210,10 +214,12 @@ func (f *paretoPlotFrame) drawSinglePointLabel(p *ui.Painter, pal shareCardPalet
 	if pt.entry.PeakMemGiB != nil {
 		subText += fmt.Sprintf(" · %.1f\u00a0GiB", *pt.entry.PeakMemGiB)
 	}
-	nameSpan := ui.Span{Text: pt.entry.Name, Size: 11.5, Weight: nameW, Color: nameCol, Lang: loc}
-	subSpan := ui.Span{Text: subText, Size: 10, Weight: 500, Color: pal.faint, Features: "tnum", Lang: loc}
-	nw, nh := p.MeasureText(maxLblW, nameSpan)
-	sw, sh := p.MeasureText(maxLblW, subSpan)
+	nameStyle := s.Of(s.FontSize(11.5), s.FontWeight(s.Weight(nameW)), s.TextColor(nameCol))
+	subStyle := s.Of(s.FontSize(10), s.FontWeight(500), s.TextColor(pal.faint), s.FontFeatures("tnum"))
+	nameSpan := ui.Span{Text: pt.entry.Name, Style: nameStyle}
+	subSpan := ui.Span{Text: subText, Style: subStyle}
+	nw, nh := measureCanvasText(p, nameSpan.Text, nameStyle, maxLblW)
+	sw, sh := measureCanvasText(p, subSpan.Text, subStyle, maxLblW)
 	chosen := f.choosePointLabelRect(cx, cy, rad, max(nw, sw), nh+sh+4)
 	bgRect := ui.Rect{X: chosen.X - 4, Y: chosen.Y - 4, W: chosen.W + 8, H: chosen.H + 8}
 	nearX, nearY := max(bgRect.X, min(cx, bgRect.X+bgRect.W)), max(bgRect.Y, min(cy, bgRect.Y+bgRect.H))

@@ -2,42 +2,43 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
-func stateBanner(c *ui.Context, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
-	stateBannerKeyed(c, "", kind, icon, fn)
+func stateBanner(kind stateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
+	stateBannerKeyed("", kind, icon, fn)
 }
 
-func stateBannerKeyed(c *ui.Context, key string, kind stateKind, icon func() *ui.SVG, fn func(foreground ui.Color)) {
-	t := tokens(c)
-	scale := stateScale(c, kind)
-	ctx := c
-	tr := sizeHeightTransition(c)
+func stateBannerKeyed(key string, kind stateKind, icon func() *ui.SVG, fn func(foreground style.Color)) {
+	t := tokens()
+	scale := stateScale(kind)
+	trans := sizeHeightTransition()
+	col := ui.Column()
 	if key != "" {
-		ctx = c.Key(key)
-		tr = collapseTransition(c)
+		col = col.Key(key)
+		trans = collapseTransition()
 	}
-	applyNeutralNoticeStrip(c, ui.Column(ctx).FillWidth().Gap(t.Space.Rel.Atomic).Transition(tr), scale, false).Children(func() {
-		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Group).Children(func() {
-			ui.Box(c).Shrink(0).Children(func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
+	applyNeutralNoticeStrip(col.Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), trans), scale, false).Children(func() {
+		ui.Row().Style(style.Align(style.Start), style.Gap(t.Space.Rel.Group)).Children(func() {
+			ui.Box().Style(style.NoShrink(true)).Children(func() {
+				design.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(semanticAccentColor(scale)))
 			})
-			vGrow(c, t.Space.Rel.Atomic, func() { fn(t.Color.FgPrimary) })
+			vGrow(t.Space.Rel.Atomic, func() { fn(t.Color.FgPrimary) })
 		})
 	})
 }
 
-func errorView(c *ui.Context, e *core.ApiError) { errorRecoveryBanner(c, e, nil) }
+func errorView(e *core.ApiError) { errorRecoveryBanner(e, nil) }
 
 var conflictReasonAliases = map[string]string{
 	"run_active":             "common.conflict.run_or_engine_active",
@@ -60,12 +61,12 @@ func conflictReasonLabelFor(locale, reason string) string {
 	return ""
 }
 
-func warningBanner(c *ui.Context, message string) {
+func warningBanner(message string) {
 	if message == "" {
 		return
 	}
-	stateBannerKeyed(c, "", stateWarning, remixicon.TriangleAlert, func(foreground ui.Color) {
-		prettyText(c, message).Role(ui.RoleStatus).TextColor(foreground)
+	stateBannerKeyed("", stateWarning, remixicon.TriangleAlert, func(foreground style.Color) {
+		prettyText(message).Role(ui.RoleStatus).Style(style.TextColor(foreground))
 	})
 }
 
@@ -193,52 +194,52 @@ func computeBackendStateKind(backend string) stateKind {
 	}
 }
 
-func computeBackendBadge(c *ui.Context, backend string) bool {
-	return computeBackendBadgeWithSize(c, backend, false)
+func computeBackendBadge(backend string) bool {
+	return computeBackendBadgeWithSize(backend, false)
 }
 
-func computeBackendBadgeCompact(c *ui.Context, backend string) bool {
-	return computeBackendBadgeWithSize(c, backend, true)
+func computeBackendBadgeCompact(backend string) bool {
+	return computeBackendBadgeWithSize(backend, true)
 }
 
-func computeBackendBadgeWithSize(c *ui.Context, backend string, compact bool) bool {
+func computeBackendBadgeWithSize(backend string, compact bool) bool {
+	c := ui.Current()
 	label := core.ComputeBackendLabel(backend)
 	if label == "" {
 		return false
 	}
-	t, kind := tokens(c), computeBackendStateKind(backend)
+	t, kind := tokens(), computeBackendStateKind(backend)
 	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.MicroX
 	if compact {
 		padY, padX = 0, t.Space.Inset.MicroX
 	}
 	if svg, _ := resolveBrandBackendIcon(backend); svg == nil {
-		b := inlineBadge(c, label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
+		b := inlineBadge(label, kind, badgeOptions{Style: badgeSoft, Size: sizeSM})
 		if compact {
-			b.Padding(padY, padX)
+			b.Style(style.Padding(padY, padX))
 		}
 		return true
 	}
-	scale := stateScale(c, kind)
+	scale := stateScale(kind)
 	fontSize := c.Theme().Rem(.86)
-	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-		Padding(padY, padX).Radius(t.Radius.Full).Label(label)
+	pill := ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.AlignSelf(style.Center), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(padY, padX), style.Radius(t.Radius.Full)).Label(label)
 	if c.Preferences().HighContrast {
-		pill.Background(t.Color.Surface).Border(1, scale.Border)
+		pill.Style(style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(scale.Border))
 	} else {
-		pill.Background(scale.SubtleBg).Border(1, ui.Color{})
+		pill.Style(style.Background(scale.SubtleBg), style.BorderWidth(1), style.BorderColor(style.Transparent))
 	}
 	var txtEl ui.Element
 	pill.Children(func() {
-		renderBrandBackendIcon(c, backend, 12, scale.Fg)
-		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
+		renderBrandBackendIcon(backend, 12, scale.Fg)
+		txtEl = ui.Text(label).Style(style.FontSize(fontSize), style.FontFeatures("tnum"), style.TextColor(scale.Fg), style.MinWidth(0), style.SingleLine(true))
 	})
-	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, 400)
+	tooltipOnParentIfTruncated(pill, txtEl, label, fontSize, 400)
 	return true
 }
 
-func computeBackendBadges(c *ui.Context, raw string) {
+func computeBackendBadges(raw string) {
 	for _, b := range core.ComputeBackendList(raw) {
-		computeBackendBadge(c, b)
+		computeBackendBadge(b)
 	}
 }
 

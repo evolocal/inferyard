@@ -287,6 +287,7 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 
 	// Strata Pack variant drawer (Q2_0 strata) triggers model acquire-polystrata.
 	s.selected, s.modelsTab, s.modelLibrary.catalogQuery = "models", modelsTabDownloadable, "Qwen3.8-Flash-Next"
+	s.notify()
 	tt.Frame()
 	strataEntry, ok := core.CatalogEntryByID("polystrata-qwen38-q2-0")
 	if !ok {
@@ -307,6 +308,7 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	// GGUF variant drawer (Q8_0 llama-cpp) triggers model acquire.
 	s.modelLibrary.catalogQuery = "Qwen3-0.6B"
 	s.ensureDownloadsUI().modelSource = core.DownloadSourceHuggingFace
+	s.notify()
 	tt.Frame()
 	qwen06, ok := core.CatalogEntryByID("model-qwen3-0.6b-q8")
 	if !ok {
@@ -336,6 +338,7 @@ func TestLibraryHeadlessPolystrataAndVariantDrawers(t *testing.T) {
 	*calls = nil
 	mu.Unlock()
 	s.downloads, s.registry.Engines, s.registry.Models, s.selected = nil, nil, nil, "engines"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TRf("downloads.engines.install_label", "id", "polystrata"))
 	drainBusy()

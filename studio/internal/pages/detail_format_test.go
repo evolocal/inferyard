@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -34,9 +35,9 @@ func TestCountCaseOutcomes(t *testing.T) {
 func TestDetailOutcomeBadgesPlanA(t *testing.T) {
 	total := ptr(int64(120))
 	outcomes := caseOutcomes{pass: 60, fail: 10, execFail: 0}
-	tt := testUI(func(c *ui.Context) {
-		ui.Row(c).Gap(6).Children(func() {
-			detailOutcomeBadges(c, outcomes, total)
+	tt := testUI(func() {
+		ui.Row().Style(style.Gap(6)).Children(func() {
+			detailOutcomeBadges(outcomes, total)
 		})
 	}, 640, 80)
 	tt.Frame()
@@ -50,6 +51,7 @@ func TestDetailOutcomeBadgesPlanA(t *testing.T) {
 	requireNoTexts(t, tt, fmt.Sprintf("%s 0", execFailLabel))
 
 	outcomes.execFail = 2
+	bumpTestTester(tt)
 	tt.Frame()
 	requireFind(t, tt, fmt.Sprintf("%s 60", passLabel))
 	requireFind(t, tt, fmt.Sprintf("%s 10", failLabel))
@@ -79,9 +81,9 @@ func TestDetailPagesRenderOutcomeBadges(t *testing.T) {
 
 	assertBothPages := func(want []string, unwanted []string) {
 		t.Helper()
-		for _, render := range []func(*ui.Context){
-			func(c *ui.Context) { s.inlineDetailCasesCard(c, detail) },
-			func(c *ui.Context) { s.detailProgress(c, detail) },
+		for _, render := range []func(){
+			func() { s.inlineDetailCasesCard(detail) },
+			func() { s.detailProgress(detail) },
 		} {
 			tt := testUI(render, 960, 560)
 			tt.Frame()
@@ -104,10 +106,10 @@ func TestDetailPagesRenderOutcomeBadges(t *testing.T) {
 func TestDetailOutcomeBadgesWidthStable(t *testing.T) {
 	var total *int64
 	outcomes := caseOutcomes{pass: 3, fail: 1}
-	tt := testUI(func(c *ui.Context) {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			detailOutcomeBadges(c, outcomes, total)
-			ui.Box(c).Size(20, 20).Label("outcome-tail")
+	tt := testUI(func() {
+		ui.Row().Style(style.Align(style.Center), style.Gap(6)).Children(func() {
+			detailOutcomeBadges(outcomes, total)
+			ui.Box().Style(style.Width(20), style.Height(20)).Label("outcome-tail")
 		})
 	}, 640, 100)
 	tt.Frame()

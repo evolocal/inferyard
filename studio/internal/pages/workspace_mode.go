@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -138,52 +139,45 @@ func (s *viewState) sidebarNavCount(id string) (text string, live bool) {
 }
 
 // sidebarNavActivity describes live work for a nav row, such as running engine installs.
-func (s *viewState) sidebarNavActivity(c *ui.Context, id string) string {
+func (s *viewState) sidebarNavActivity(id string) string {
 	if id != "engines" {
 		return ""
 	}
 	if n := s.activeEngineInstallCount(); n > 0 {
-		return trf(c, "nav.engines.installing", "count", n)
+		return trf("nav.engines.installing", "count", n)
 	}
 	return ""
 }
 
-func (s *viewState) sidebarNavUpdateHint(c *ui.Context, id string) string {
+func (s *viewState) sidebarNavUpdateHint(id string) string {
 	if id != "engines" || s.remoteView() || s.activeEngineInstallCount() > 0 {
 		return ""
 	}
 	if n := s.engineUpdateStatus.UpdatableCount; n > 0 {
-		return trf(c, "nav.engines.updates_available", "count", n)
+		return trf("nav.engines.updates_available", "count", n)
 	}
 	return ""
 }
 
-func (s *viewState) workspaceModeSwitcher(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) workspaceModeSwitcher() {
+	t := tokens()
 	activeWS := s.activeWorkspace()
 	inSettings := isGlobalShellPage(s.selected)
 	initialWS := pick(inSettings, "", activeWS)
-	chosenWS := initialWS
-	modes := s.workspaceModeOptions(c, activeWS, inSettings)
+	chosenSig := ui.NewSignal(initialWS)
+	modes := s.workspaceModeOptions(activeWS, inSettings)
 	trackR, trackPad := t.Radius.Control+1, t.Space.Inset.ControlY
-	style := workspaceModeItemStyle{
-		minH:       max(float32(28), c.Theme().Rem(2.1)),
+	itemStyle := workspaceModeItemStyle{
+		minH:       max(float32(28), currentTheme().Rem(2.1)),
 		itemR:      concentricRadius(trackR, trackPad),
 		inSettings: inSettings,
 	}
-	switched := false
-	ui.RadioGroup(c.Key("workspace-mode-switcher"), func() {
+	ui.RadioGroup(func() {
 		for _, mode := range modes {
-			if s.renderWorkspaceModeItem(c, &chosenWS, mode, style) {
-				switched = true
-			}
+			s.renderWorkspaceModeItem(chosenSig, initialWS, mode, itemStyle)
 		}
-	}).Row().FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(trackPad).Radius(trackR).
-		Background(t.Color.Canvas).Border(1, t.Color.BorderDefault).Label(tr(c, "workspace.switcher.aria"))
-	if !switched && chosenWS != initialWS && chosenWS != "" {
-		s.closeSidebarPopoversExcept(nil)
-		s.switchWorkspace(chosenWS)
-	}
+	}).Key("workspace-mode-switcher").
+		Style(mygostyle.Direction(mygostyle.Horizontal), mygostyle.Width(mygostyle.Fill), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Atomic), mygostyle.Padding(trackPad), mygostyle.Radius(trackR), mygostyle.Background(t.Color.Canvas), mygostyle.BorderWidth(1), mygostyle.BorderColor(t.Color.BorderDefault)).Label(tr("workspace.switcher.aria"))
 }
 
 func (s *viewState) openServiceParamsFromSweepItem(rec core.SweepRecord, it core.SweepItem) {

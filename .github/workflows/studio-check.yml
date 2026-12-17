@@ -104,7 +104,7 @@ jobs:
         run: |
           mise exec -- go vet ./...
           mise exec -- go test ./internal/l10n -count=1
-          mise exec -- go test -tags release . -count=1
+          mise exec -- go test -tags release,mygo_noinspector . -count=1
       - name: Studio Go race-detector tests (core and services)
         working-directory: studio
         env:
@@ -126,7 +126,7 @@ jobs:
             (
               echo "Building $goos/$goarch (default and release)..."
               GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
-              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release -o /dev/null .
+              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release,mygo_noinspector -o /dev/null .
             ) >"$log" 2>&1 &
             pids+=($!)
           done

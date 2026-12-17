@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -50,7 +50,7 @@ func TestTrayQuitAndWindowClosePolicies(t *testing.T) {
 			if rest != 1 || !s.quitDialog.open || !s.quitDialog.quitApp {
 				t.Fatalf("expected restored window and quitApp dialog: rest=%d open=%v quitApp=%v", rest, s.quitDialog.open, s.quitDialog.quitApp)
 			}
-			tt := testUI(func(c *ui.Context) { s.quitServiceDialog(c) }, 900, 600)
+			tt := testUI(func() { s.quitServiceDialog() }, 900, 600)
 			click(t, tt, l10n.TR(keepKey))
 			tt.Frame()
 			if quitApp != 1 || closeWin != 0 || s.quitDialog.open {

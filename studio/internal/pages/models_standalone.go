@@ -5,13 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/l10n"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 const standaloneCustomContext = "custom"
@@ -132,23 +131,23 @@ func (s *viewState) modelEngineEvidence(model core.ModelAsset) core.ModelEvidenc
 	return evidence.AtContext(s.recommendedStandaloneContext(model))
 }
 
-func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
+func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []design.NativeSelectOption[string] {
 	return s.standaloneEngineOptionsFor(model, s.modelEngineEvidence(model))
 }
 
-func (s *viewState) standaloneEngineOptionsFor(model core.ModelAsset, evidence core.ModelEvidenceSummary) []components.NativeSelectOption[string] {
+func (s *viewState) standaloneEngineOptionsFor(model core.ModelAsset, evidence core.ModelEvidenceSummary) []design.NativeSelectOption[string] {
 	ready, _ := s.checkedStandaloneEngines(s.activeRegistry().Engines)
 	engines := core.RankedModelEngines(model, ready, evidence)
-	options := make([]components.NativeSelectOption[string], 0, len(engines))
+	options := make([]design.NativeSelectOption[string], 0, len(engines))
 	for _, eng := range engines {
-		options = append(options, components.NativeSelectOption[string]{
+		options = append(options, design.NativeSelectOption[string]{
 			Value: eng.Name, Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)),
 		})
 	}
 	return options
 }
 
-func firstStandaloneEngine(options []components.NativeSelectOption[string]) string {
+func firstStandaloneEngine(options []design.NativeSelectOption[string]) string {
 	if len(options) == 0 {
 		return ""
 	}
@@ -192,15 +191,15 @@ func (s *viewState) recommendedStandaloneContext(model core.ModelAsset) int64 {
 	return rec
 }
 
-func standaloneContextOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
-	options := []components.NativeSelectOption[string]{}
+func standaloneContextOptions(model core.ModelAsset) []design.NativeSelectOption[string] {
+	options := []design.NativeSelectOption[string]{}
 	for _, v := range standaloneContextPresets {
 		if model.ContextLength != nil && *model.ContextLength > 0 && v > *model.ContextLength {
 			continue
 		}
-		options = append(options, components.NativeSelectOption[string]{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)})
+		options = append(options, design.NativeSelectOption[string]{Value: strconv.FormatInt(v, 10), Label: formatContextTokens(v)})
 	}
-	return append(options, components.NativeSelectOption[string]{Value: standaloneCustomContext, Label: l10n.TR("common.custom")})
+	return append(options, design.NativeSelectOption[string]{Value: standaloneCustomContext, Label: l10n.TR("common.custom")})
 }
 
 func (s *viewState) standaloneMemoryShortfall(model core.ModelAsset) string {

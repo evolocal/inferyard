@@ -2,11 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -19,15 +20,21 @@ type starterPanelMeta struct {
 	openHwPopover func()
 }
 
-func wrapStarterPanelCard(c *ui.Context, onCanvas bool, minH float32, pad []float32, body func()) {
-	t := tokens(c)
-	col := ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
+func wrapStarterPanelCard(onCanvas bool, minH float32, pad []float32, body func()) {
+	t := tokens()
+	colAttrs := []style.Attr{style.Width(style.Fill), style.Gap(t.Space.Rel.Group), sizeHeightTransition()}
+	if !onCanvas {
+		if minH > 0 {
+			colAttrs = append(colAttrs, style.MinHeight(minH))
+		}
+		if len(pad) > 0 {
+			colAttrs = append(colAttrs, style.Padding(pad[0], pad[1:]...))
+		}
+	}
+	col := ui.Column().Key("downloads-starter-card").Style(colAttrs...)
 	if onCanvas {
 		col.Children(body)
 		return
-	}
-	if minH > 0 {
-		col.MinHeight(minH)
 	}
 	padX := t.Card.PaddingX
 	if len(pad) == 1 {
@@ -35,170 +42,186 @@ func wrapStarterPanelCard(c *ui.Context, onCanvas bool, minH float32, pad []floa
 	} else if len(pad) >= 2 {
 		padX = pad[1]
 	}
-	innerW := max(float32(200), containerWidth(c, col, 0)-padX*2-2)
-	applyMaterial(c, col.Padding(pad...), materialCard).Children(func() {
-		withContainerWidthHint(c, innerW, body)
+	innerW := max(float32(200), containerWidth(col, 0)-padX*2-2)
+	applyMaterial(col, materialCard).Children(func() {
+		withContainerWidthHint(innerW, body)
 	})
 }
 
-func renderStarterDetectingPanel(c *ui.Context, onCanvas bool) {
-	t := tokens(c)
-	wrapStarterPanelCard(c, onCanvas, 340, []float32{t.Card.Padding}, func() {
-		detecting := tr(c, "downloads.starter.badge.detecting")
-		hWrapCenter(c, t.Space.Rel.Atomic, func() {
-			heading(c, tr(c, "downloads.starter.heading"), 3)
-			smBadge(c, detecting, stateActive, badgeSoft)
-		}).FillWidth()
+func renderStarterDetectingPanel(onCanvas bool) {
+	t := tokens()
+	wrapStarterPanelCard(onCanvas, 340, []float32{t.Card.Padding}, func() {
+		detecting := tr("downloads.starter.badge.detecting")
+		hWrapCenter(t.Space.Rel.Atomic, func() {
+			heading(tr("downloads.starter.heading"), 3)
+			smBadge(detecting, stateActive, badgeSoft)
+		}).Style(style.Width(style.Fill))
 		if onCanvas {
-			renderStarterDetectingCanvasSkeleton(c, detecting)
+			renderStarterDetectingCanvasSkeleton(detecting)
 			return
 		}
-		renderStarterDetectingCardSkeleton(c, detecting)
+		renderStarterDetectingCardSkeleton(detecting)
 	})
 }
 
-func renderStarterDetectingCanvasSkeleton(c *ui.Context, detecting string) {
-	t := tokens(c)
-	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
+func renderStarterDetectingCanvasSkeleton(detecting string) {
+	t := tokens()
+	ui.Column().Key("starter-detecting-skeleton-rows").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
 		for i := range 3 {
-			applyMaterial(c, ui.Column(c.Key("starter-skel-row-"+string(rune('0'+i)))).FillWidth().MinHeight(68).Justify(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
-				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
+			applyMaterial(ui.Column().Key("starter-skel-row-"+string(rune('0'+i))).Style(style.Width(style.Fill), style.MinHeight(68), style.Justify(style.Center), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), materialCard).Children(func() {
+				design.Skeleton(design.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})
-	applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().MinHeight(t.Control.MD+24).AlignItems(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: detecting})
+	applyMaterial(ui.Row().Key("starter-action-bar").Style(style.Width(style.Fill), style.MinHeight(t.Control.MD+24), style.Align(style.Center), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), materialCard).Children(func() {
+		design.Skeleton(design.SkeletonOptions{Lines: 1, Label: detecting})
 	})
 }
 
-func renderStarterDetectingCardSkeleton(c *ui.Context, detecting string) {
-	t := tokens(c)
-	prettyText(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-	sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, 0, func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
+func renderStarterDetectingCardSkeleton(detecting string) {
+	t := tokens()
+	prettyText(tr("downloads.starter.detecting_desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, 0, func() {
+		design.Skeleton(design.SkeletonOptions{Lines: 1, Label: tr("downloads.starter.detecting_desc")})
 	})
-	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
+	ui.Column().Key("starter-detecting-skeleton-rows").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		for i := range 3 {
-			applyMaterial(c, ui.Column(c.Key("starter-card-skel-row-"+string(rune('0'+i)))).FillWidth().MinWidth(0).MinHeight(68).
-				Justify(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Radius(t.Radius.Surface).Children(func() {
-				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
+			applyMaterial(ui.Column().Key("starter-card-skel-row-"+string(rune('0'+i))).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(68), style.Justify(style.Center), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Style(style.Radius(t.Radius.Surface)).Children(func() {
+				design.Skeleton(design.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})
-	cardDivider(c)
-	ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Children(func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: detecting})
+	cardDivider()
+	ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Control.MD), style.Align(style.Center)).Children(func() {
+		design.Skeleton(design.SkeletonOptions{Lines: 1, Label: detecting})
 	})
 }
 
-func (s *viewState) renderStarterBlockedPanel(c *ui.Context, rec core.StarterRecommendation, meta starterPanelMeta) {
-	t := tokens(c)
-	applyMaterial(c, ui.Column(c.Key("downloads-starter-card")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(sizeHeightTransition(c)), materialCard).Children(func() {
-		hWrapCenter(c, t.Space.Rel.Tight, func() {
-			vGrow(c, t.Space.Rel.Atomic, func() {
-				hWrapCenter(c, t.Space.Rel.Atomic, func() {
-					heading(c, tr(c, "downloads.starter.heading"), 3)
-					smBadge(c, tr(c, "downloads.starter.badge.unavailable"), stateWarning, badgeSoft)
+func (s *viewState) renderStarterBlockedPanel(rec core.StarterRecommendation, meta starterPanelMeta) {
+	t := tokens()
+	applyMaterial(ui.Column().Key("downloads-starter-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.PaddingY, t.Card.PaddingX), sizeHeightTransition()), materialCard).Children(func() {
+		hWrapCenter(t.Space.Rel.Tight, func() {
+			vGrow(t.Space.Rel.Atomic, func() {
+				hWrapCenter(t.Space.Rel.Atomic, func() {
+					heading(tr("downloads.starter.heading"), 3)
+					smBadge(tr("downloads.starter.badge.unavailable"), stateWarning, badgeSoft)
 				})
 				if meta.hwSummary != "" {
-					prettyText(c, trf(c, "downloads.starter.hw_line", "summary", meta.hwSummary)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
+					prettyText(trf("downloads.starter.hw_line", "summary", meta.hwSummary)).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
 				}
-				prettyText(c, cmp.Or(deviceLabel(rec.Reason), tr(c, "downloads.starter.blocked_default"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(cmp.Or(deviceLabel(rec.Reason), tr("downloads.starter.blocked_default"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				if notes := localizedDeviceNotes(rec.Notes); len(notes) > 0 {
-					prettyText(c, strings.Join(notes, tr(c, "common.semicolon_separator"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(strings.Join(notes, tr("common.semicolon_separator"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				}
 			})
-			hWrapCenter(c, t.Space.Rel.Atomic, func() {
-				outlineButton(c, tr(c, "downloads.starter.redetect")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
-				button(c, tr(c, "downloads.starter.view_device")).OnClick(meta.openHwPopover)
+			hWrapCenter(t.Space.Rel.Atomic, func() {
+				outlineButton(tr("downloads.starter.redetect")).Disabled(s.deviceCollectionBlocked()).OnClick(func() {
+					s.refreshDevice()
+					s.notify()
+				})
+				button(tr("downloads.starter.view_device")).OnClick(meta.openHwPopover)
 				if meta.showCollapse {
-					ghostButton(c, tr(c, "common.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
+					ghostButton(tr("common.collapse")).OnClick(func() {
+						s.setStarterPanelExpanded(false)
+						s.notify()
+					})
 				}
 			})
-		}).FillWidth()
+		}).Style(style.Width(style.Fill))
 	})
 }
 
-func (s *viewState) renderStarterPanelHeader(c *ui.Context, meta starterPanelMeta, optCount int) {
-	t := tokens(c)
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		hWrapCenter(c, t.Space.Rel.Tight, func() {
-			countText := trf(c, "downloads.starter.options_count_badge", "count", optCount)
+func (s *viewState) renderStarterPanelHeader(meta starterPanelMeta, optCount int) {
+	t := tokens()
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		hWrapCenter(t.Space.Rel.Tight, func() {
+			countText := trf("downloads.starter.options_count_badge", "count", optCount)
 			if meta.onCanvas {
-				heading(c, tr(c, "downloads.starter.heading"), 2)
-				mutedNum(c, countText).Shrink(0).SingleLine()
+				heading(tr("downloads.starter.heading"), 2)
+				mutedNum(countText).Style(style.NoShrink(true), style.SingleLine(true))
 			} else {
-				heading(c, tr(c, "downloads.starter.heading"), 3)
-				smBadge(c, countText, stateNeutral, badgeSoft)
+				heading(tr("downloads.starter.heading"), 3)
+				smBadge(countText, stateNeutral, badgeSoft)
 			}
-		}).Grow(1).MinWidth(0)
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
+		}).Style(style.Grow(1), style.MinWidth(0))
+		studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			if meta.contextMode == "overview" {
-				inlineButton(c, components.ButtonGhost, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
+				inlineButton(design.ButtonGhost, tr("overview.rec.go_benchmarks")).OnClick(func() {
+					s.switchWorkspace(workspaceBenchmark)
+					s.notify()
+				})
 			} else {
-				refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
+				refreshIconButton(tr("downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() {
+					s.refreshDevice()
+					s.notify()
+				})
 			}
 			if meta.showCollapse {
-				outlineButton(c, tr(c, "common.collapse")).OnClick(func() { s.setStarterPanelExpanded(false) })
+				outlineButton(tr("common.collapse")).OnClick(func() {
+					s.setStarterPanelExpanded(false)
+					s.notify()
+				})
 			}
 		})
-	}).FillWidth()
+	}).Style(style.Width(style.Fill))
 }
 
-func renderStarterPanelHardwareStrip(c *ui.Context, meta starterPanelMeta) {
+func renderStarterPanelHardwareStrip(meta starterPanelMeta) {
 	if meta.hwSummary == "" || meta.onCanvas {
 		return
 	}
-	t := tokens(c)
-	applyMaterial(c, ui.Row(c.Key("starter-hardware-strip")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-		hWrapCenter(c, t.Space.Rel.Atomic, func() {
-			renderBrandHardwareIcon(c, meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
-			ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", meta.hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
-		}).Grow(1).MinWidth(0)
-		inlineButton(c, components.ButtonGhost, tr(c, "downloads.starter.device_details")).OnClick(meta.openHwPopover)
+	t := tokens()
+	applyMaterial(ui.Row().Key("starter-hardware-strip").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+		hWrapCenter(t.Space.Rel.Atomic, func() {
+			renderBrandHardwareIcon(meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
+			ui.Text(trf("downloads.starter.hw_line", "summary", meta.hwSummary)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.FontFeatures("tnum"))
+		}).Style(style.Grow(1), style.MinWidth(0))
+		inlineButton(design.ButtonGhost, tr("downloads.starter.device_details")).OnClick(meta.openHwPopover)
 	})
 }
 
-func (s *viewState) renderStarterXcodeCLTHint(c *ui.Context, rec core.StarterRecommendation, chosen starterOption) {
-	t := tokens(c)
+func (s *viewState) renderStarterXcodeCLTHint(rec core.StarterRecommendation, chosen starterOption) {
+	t := tokens()
 	needsXcodeCLT := chosen.Engine == "polystrata" && chosen.ModelFormat == "strata_pack" && slices.Contains(rec.Notes, "xcode_clt_missing")
-	collapseReveal(c, "starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
-		applyMaterial(c, ui.Row(c.Key("starter-xcode-clt-hint")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-			smBadge(c, tr(c, "downloads.starter.xcode_badge"), stateWarning, badgeSoft)
-			prettyText(c, tr(c, "downloads.starter.xcode_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			ui.Text(c, "xcode-select --install").Selectable().FontSize(t.Type.Caption)
-			outlineButton(c, tr(c, "downloads.action.copy_cmd")).Label(tr(c, "downloads.starter.copy_xcode_cmd_label")).OnClick(func() {
-				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), "xcode-select --install")
+	collapseReveal("starter-xcode-clt-reveal", needsXcodeCLT, 0, func() {
+		applyMaterial(ui.Row().Key("starter-xcode-clt-hint").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			smBadge(tr("downloads.starter.xcode_badge"), stateWarning, badgeSoft)
+			prettyText(tr("downloads.starter.xcode_desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+			ui.Text("xcode-select --install").Selectable().Style(style.FontSize(t.Type.Caption))
+			outlineButton(tr("downloads.action.copy_cmd")).Label(tr("downloads.starter.copy_xcode_cmd_label")).OnClick(func() {
+				s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), "xcode-select --install")
+				s.notify()
 			})
 		})
 	})
 }
 
-func (s *viewState) renderStarterOptionsPanel(c *ui.Context, st *downloadsUIState, rec core.StarterRecommendation, opts []starterOption, meta starterPanelMeta) {
-	t := tokens(c)
-	wrapStarterPanelCard(c, meta.onCanvas, 0, []float32{t.Card.PaddingY, t.Card.PaddingX}, func() {
-		s.renderStarterPanelHeader(c, meta, len(opts))
-		renderStarterPanelHardwareStrip(c, meta)
-		compactNoticeReveal(c, "starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, stateInfo, deviceLabel(rec.Reason))
+func (s *viewState) renderStarterOptionsPanel(st *downloadsUIState, rec core.StarterRecommendation, opts []starterOption, meta starterPanelMeta) {
+	t := tokens()
+	wrapStarterPanelCard(meta.onCanvas, 0, []float32{t.Card.PaddingY, t.Card.PaddingX}, func() {
+		s.renderStarterPanelHeader(meta, len(opts))
+		renderStarterPanelHardwareStrip(meta)
+		compactNoticeReveal("starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, stateInfo, deviceLabel(rec.Reason))
 
 		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
-		ui.RadioGroup(c.Key("starter-options-grid"), func() {
+		ui.RadioGroup(func() {
 			for i, opt := range opts {
-				s.starterOptionTile(c, starterOptionTileSpec{
+				s.starterOptionTile(starterOptionTileSpec{
 					st: st, idx: i, opt: opt, onCanvas: meta.onCanvas,
 					showScoreCol: hasScoreCol, showSpeedCol: hasSpeedCol, defaultSpeedKey: defaultSpeedKey,
 				})
 			}
-		}).FillWidth().Gap(pick(meta.onCanvas, t.Space.Rel.Group, t.Space.Rel.Tight)).Label(tr(c, "downloads.starter.heading"))
+		}).Key("starter-options-grid").
+			Style(style.Width(style.Fill), style.Gap(pick(meta.onCanvas, t.Space.Rel.Group, t.Space.Rel.Tight))).Label(tr("downloads.starter.heading"))
 
 		chosen := opts[st.starterChoice]
-		s.renderStarterRecommendedArgsStrip(c, "starter-recommended-args", chosen)
-		s.renderStarterXcodeCLTHint(c, rec, chosen)
+		s.renderStarterRecommendedArgsStrip("starter-recommended-args", chosen)
+		s.renderStarterXcodeCLTHint(rec, chosen)
 
 		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
-		collapseReveal(c, "starter-notes-reveal", len(notes) > 0, 0, func() {
-			prettyText(c, trf(c, "downloads.starter.notes_line", "notes", strings.Join(notes, tr(c, "common.semicolon_separator")))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		collapseReveal("starter-notes-reveal", len(notes) > 0, 0, func() {
+			prettyText(trf("downloads.starter.notes_line", "notes", strings.Join(notes, tr("common.semicolon_separator")))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
-		s.renderStarterActionBar(c, st, chosen, meta.contextMode, meta.onCanvas)
+		s.renderStarterActionBar(st, chosen, meta.contextMode, meta.onCanvas)
 	})
 }

@@ -3,7 +3,7 @@ package pages
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -115,28 +115,34 @@ func (s *viewState) startMLXComponentRepair(target standaloneRepairTarget, eng c
 	})
 }
 
-func (s *viewState) mlxRepairErrorBannerAction(c *ui.Context, e *core.ApiError) {
+func (s *viewState) mlxRepairErrorBannerAction(e *core.ApiError) {
 	target, eng, ok := s.resolveMLXRepairTarget("", e)
 	if !ok {
 		return
 	}
 	active := s.mlxRepairTaskActive(eng)
-	label := tr(c, pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
-	primaryButton(c, label).
+	label := tr(pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
+	primaryButton(label).
 		Disabled(s.busy || active || !s.activeNodeOnline()).
-		OnClick(func() { s.startMLXComponentRepair(target, eng, e.Code) })
+		OnClick(func() {
+			s.startMLXComponentRepair(target, eng, e.Code)
+			s.notify()
+		})
 }
 
-func (s *viewState) mlxRepairModelCardAction(c *ui.Context, m core.ModelAsset, e *core.ApiError) {
+func (s *viewState) mlxRepairModelCardAction(m core.ModelAsset, e *core.ApiError) {
 	target, eng, ok := s.resolveMLXRepairTarget(m.Name, e)
 	if !ok {
 		return
 	}
 	active := s.mlxRepairTaskActive(eng)
-	label := tr(c, pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
-	outlineButton(c, label).
-		Shrink(0).
+	label := tr(pick(active, "models.engine.action.repairing", "models.engine.action.repair_mlx"))
+	outlineButton(label).
+		Style(style.NoShrink(true)).
 		Label(label + " · " + eng.Name).
 		Disabled(s.busy || active || !s.activeNodeOnline()).
-		OnClick(func() { s.startMLXComponentRepair(target, eng, e.Code) })
+		OnClick(func() {
+			s.startMLXComponentRepair(target, eng, e.Code)
+			s.notify()
+		})
 }

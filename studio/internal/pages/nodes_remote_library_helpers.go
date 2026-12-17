@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -183,6 +182,6 @@ func remoteEngineBuildInstallable(build core.EnginePlatformBuild, platform strin
 	return build.CanDirectDownloadOn(platform) || build.CanManagedVenvInstallOn(platform)
 }
 
-func remoteEngineActionLabel(c *ui.Context, installed bool) string {
-	return tr(c, pick(installed, "nodes.lib.upgrade_engine", "nodes.remote.install_engine"))
+func remoteEngineActionLabel(installed bool) string {
+	return tr(pick(installed, "nodes.lib.upgrade_engine", "nodes.remote.install_engine"))
 }

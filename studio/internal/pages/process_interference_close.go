@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -32,26 +32,28 @@ func (s *viewState) requestCloseInterferenceProcess(item interferenceProcessItem
 	}
 }
 
-func (s *viewState) processCloseDialog(c *ui.Context) {
+func (s *viewState) processCloseDialog() {
 	d := s.pendingProcessClose
-	title := trf(c, "device.interference.close.dialog_title", "name", d.name)
-	msg := trf(c, "device.interference.close.dialog_message_plain", "name", d.name)
+	title := trf("device.interference.close.dialog_title", "name", d.name)
+	msg := trf("device.interference.close.dialog_message_plain", "name", d.name)
 	if d.detail != "" {
-		msg = trf(c, "device.interference.close.dialog_message", "name", d.name, "detail", d.detail)
+		msg = trf("device.interference.close.dialog_message", "name", d.name, "detail", d.detail)
 	}
-	alertDialogScaffold(c, &s.pendingProcessClose.open, alertDialogSpec{
+	alertDialogScaffold(&s.pendingProcessClose.open, alertDialogSpec{
 		Key:         "process-interference-close-dialog",
 		Title:       title,
 		WidthSpaces: 120,
 		Body: func() {
-			prettyText(c, msg).TextColor(tokens(c).Color.FgSecondary)
+			prettyText(msg).Style(style.TextColor(tokens().Color.FgSecondary))
 		},
 		Actions: func() {
-			button(c, tr(c, "common.cancel")).OnClick(func() {
+			button(tr("common.cancel")).OnClick(func() {
 				s.pendingProcessClose = pendingProcessCloseState{}
+				s.notify()
 			})
-			dangerButton(c, tr(c, "device.interference.close.confirm")).Disabled(s.busy).OnClick(func() {
+			dangerButton(tr("device.interference.close.confirm")).Disabled(s.busy).OnClick(func() {
 				s.confirmCloseInterferenceProcess()
+				s.notify()
 			})
 		},
 	})

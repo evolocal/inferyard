@@ -3,7 +3,6 @@ package pages
 import (
 	"fmt"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 )
 
@@ -24,11 +23,11 @@ func bindCaseItemNavigation(item *caseDetailItem, idx, total int, selectIdx func
 	}
 }
 
-func detailCaseItem(c *ui.Context, taskID string, item core.CaseProgress, taskRunning bool) caseDetailItem {
+func detailCaseItem(taskID string, item core.CaseProgress, taskRunning bool) caseDetailItem {
 	qKind, hasQBadge := reportQualityBadgeKind(item.QualityState)
 	cat, dur := "", ""
 	if item.Category != nil && *item.Category != "" {
-		cat = categoryLabelFor(c, *item.Category)
+		cat = categoryLabelFor(*item.Category)
 	}
 	if item.DurationMs != nil {
 		dur = formatDurationMs(item.DurationMs)
@@ -45,7 +44,7 @@ func detailCaseItem(c *ui.Context, taskID string, item core.CaseProgress, taskRu
 	}
 }
 
-func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest) caseDetailItem {
+func reportCaseItem(runID string, idx int, req core.ReportRequest) caseDetailItem {
 	qKind, hasQBadge := reportQualityBadgeKind(req.Quality)
 	dur := ""
 	if req.LatencyMS != nil {
@@ -53,15 +52,15 @@ func reportCaseItem(c *ui.Context, runID string, idx int, req core.ReportRequest
 	}
 	return caseDetailItem{
 		Key: fmt.Sprintf("report-%s-%d-%s", runID, idx, req.CaseID), CaseID: reportText(req.CaseID),
-		Category:   reportText(categoryLabelFor(c, req.CategoryLabel)),
+		Category:   reportText(categoryLabelFor(req.CategoryLabel)),
 		StateLabel: reportText(stateLabel(req.State)), StateKind: caseStateKind(req.State),
-		QualityText: reportQualityFor(c, req.Quality), QualityKind: qKind, HasQualityBadge: hasQBadge,
+		QualityText: reportQualityFor(req.Quality), QualityKind: qKind, HasQualityBadge: hasQBadge,
 		DurationText: dur, Prompt: emptyText(req.Prompt), Response: emptyText(req.Response),
 		ExpectedAnswer: emptyText(req.ReferenceAnswer), ShowExpected: isFailedQuality(req.Quality), IsReport: true,
 	}
 }
 
-func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
+func (s *viewState) detailCaseDrawer(d *core.RunTaskDetail) {
 	open := s.detailCaseID != "" && d != nil && d.Progress != nil
 	var item caseDetailItem
 	if open {
@@ -78,31 +77,31 @@ func (s *viewState) detailCaseDrawer(c *ui.Context, d *core.RunTaskDetail) {
 		} else {
 			s.casesTable.selectedKey = cases[idx].CaseId
 			taskRunning := d.Task.State != "" && !terminal(d.Task.State)
-			item = detailCaseItem(c, d.Task.TaskId, cases[idx], taskRunning)
+			item = detailCaseItem(d.Task.TaskId, cases[idx], taskRunning)
 			bindCaseItemNavigation(&item, idx, len(cases), func(next int) {
 				s.detailCaseID, s.casesTable.selectedKey, s.casesTablePage = cases[next].CaseId, cases[next].CaseId, next/50
 			})
 		}
 	}
-	s.caseDetailDrawer(c, "detail-case-drawer", &open, item)
-	if !open {
+	s.caseDetailDrawer("detail-case-drawer", open, item, func() {
 		s.detailCaseID = ""
-	}
+	})
 }
 
-func (s *viewState) reportCaseDrawer(c *ui.Context, report *reportViewState, run core.ReportRun) {
+func (s *viewState) reportCaseDrawer(report *reportViewState, run core.ReportRun) {
 	open := report != nil && report.detailCaseOpen && report.detailCaseIndex >= 0 && report.detailCaseIndex < len(run.Requests)
 	var item caseDetailItem
 	if open {
 		idx := report.detailCaseIndex
 		report.requests.selectedKey = idx
-		item = reportCaseItem(c, run.Source.RunID, idx, run.Requests[idx])
+		item = reportCaseItem(run.Source.RunID, idx, run.Requests[idx])
 		bindCaseItemNavigation(&item, idx, len(run.Requests), func(next int) {
 			report.detailCaseIndex, report.requests.selectedKey, report.requestsPage = next, next, next/reportRequestPageSize
 		})
 	}
-	s.caseDetailDrawer(c, "report-case-drawer", &open, item)
-	if !open && report != nil {
-		report.detailCaseOpen, report.detailCaseIndex = false, -1
-	}
+	s.caseDetailDrawer("report-case-drawer", open, item, func() {
+		if report != nil {
+			report.detailCaseOpen, report.detailCaseIndex = false, -1
+		}
+	})
 }

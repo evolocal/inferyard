@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/l10n"
@@ -25,8 +26,8 @@ type DotMatrixOptions struct {
 	Size        float32
 	Grid        int
 	Dot         dots.DotShape
-	Color       ui.Color
-	Palette     []ui.Color
+	Color       s.Color
+	Palette     []s.Color
 	Glow        *float64
 	Floor       *float64
 	Speed       float64
@@ -44,7 +45,7 @@ type dotMatrixState struct {
 	patternKey  string
 	latticeKey  string
 	active      bool
-	color       ui.Color
+	color       s.Color
 	lookSig     string
 	outcome     dots.Outcome
 
@@ -52,7 +53,7 @@ type dotMatrixState struct {
 	display    *dots.Track
 	morphing   bool
 	morphEndMs float64
-	fromColor  ui.Color
+	fromColor  s.Color
 
 	hasStart bool
 	startMs  float64
@@ -79,8 +80,8 @@ func DotStatusGrid(size float32) int {
 	return 5
 }
 
-func DotLoader(c *ui.Context, pattern dots.PatternName, size float32, color ui.Color, label string) ui.Element {
-	return DotMatrix(c, DotMatrixOptions{
+func DotLoader(pattern dots.PatternName, size float32, color s.Color, label string) ui.Element {
+	return DotMatrix(DotMatrixOptions{
 		Pattern:    pattern,
 		Lattice:    dots.LatticeCircle,
 		Size:       size,
@@ -91,12 +92,12 @@ func DotLoader(c *ui.Context, pattern dots.PatternName, size float32, color ui.C
 	})
 }
 
-func DotStatusMorph(c *ui.Context, key string, pattern dots.PatternName, size float32, color ui.Color, label string) ui.Element {
-	return DotProgressMorph(c, key, pattern, 0, size, color, label)
+func DotStatusMorph(key string, pattern dots.PatternName, size float32, color s.Color, label string) ui.Element {
+	return DotProgressMorph(key, pattern, 0, size, color, label)
 }
 
-func DotProgressMorph(c *ui.Context, key string, pattern dots.PatternName, value float64, size float32, color ui.Color, label string) ui.Element {
-	return DotMatrix(c, DotMatrixOptions{
+func DotProgressMorph(key string, pattern dots.PatternName, value float64, size float32, color s.Color, label string) ui.Element {
+	return DotMatrix(DotMatrixOptions{
 		Key:        key,
 		Pattern:    pattern,
 		Lattice:    dots.LatticeCircle,
@@ -110,11 +111,11 @@ func DotProgressMorph(c *ui.Context, key string, pattern dots.PatternName, value
 	})
 }
 
-func DotProgressRing(c *ui.Context, key string, value float64, size float32, color ui.Color, label string) ui.Element {
+func DotProgressRing(key string, value float64, size float32, color s.Color, label string) ui.Element {
 	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
-		return DotProgressMorph(c, key, dots.PatternOrbit, 0, size, color, label)
+		return DotProgressMorph(key, dots.PatternOrbit, 0, size, color, label)
 	}
-	return DotProgressMorph(c, key, dots.PatternProgressRing, dots.Clamp01(value), size, color, label)
+	return DotProgressMorph(key, dots.PatternProgressRing, dots.Clamp01(value), size, color, label)
 }
 
 func resolveDotScene(opts DotMatrixOptions) (string, *dots.ScenePattern) {
@@ -152,8 +153,8 @@ func resolveDotLattice(opts DotMatrixOptions, scene *dots.ScenePattern, size flo
 	return dots.LatticeFor(layout, density)
 }
 
-func dotDefaultLabel(c *ui.Context, outcome dots.Outcome) string {
-	loc := ContextLocale(c)
+func dotDefaultLabel(outcome dots.Outcome) string {
+	loc := ContextLocale()
 	switch outcome {
 	case dots.OutcomeSuccess:
 		return l10n.T(loc, "common.dots.success")
@@ -179,11 +180,15 @@ func dotTrackProgress(tr *dots.Track, hasStart bool, startMs, nowMs, speed float
 	return dots.Clamp01(((nowMs - startMs) * speed) / tr.DurationMs)
 }
 
-func DotMatrix(c *ui.Context, opts DotMatrixOptions) ui.Element {
-	t := TokensOf(c)
-	reduced := c.Preferences().ReduceMotion
-	highContrast := c.Preferences().HighContrast
-	dark := c.Theme().Dark
+type dotMatrixStateKey string
+
+func DotMatrix(opts DotMatrixOptions) ui.Element {
+	c := ui.Current()
+	t := TokensOf()
+	prefs := ui.Untrack(c.Preferences)
+	reduced := prefs.ReduceMotion
+	highContrast := prefs.HighContrast
+	dark := ui.Untrack(c.Theme).Dark
 
 	size := opts.Size
 	if size < 8 {
@@ -225,23 +230,22 @@ func DotMatrix(c *ui.Context, opts DotMatrixOptions) ui.Element {
 			color = t.Color.FgPrimary
 		}
 	}
-	var palette []ui.Color
+	var palette []s.Color
 	if len(opts.Palette) > 1 {
 		limit := min(8, len(opts.Palette))
-		palette = append([]ui.Color(nil), opts.Palette[:limit]...)
+		palette = append([]s.Color(nil), opts.Palette[:limit]...)
 	}
 
-	ctx := c
+	el := ui.Box().Style(s.Width(float32(box.Width)), s.Height(float32(box.Height)), s.NoShrink(true))
 	if opts.Key != "" {
-		ctx = c.Key(opts.Key)
+		el.Key(opts.Key)
 	}
-	el := ui.Box(ctx).Size(float32(box.Width), float32(box.Height)).Shrink(0)
 	if opts.Decorative {
 		el.Role(ui.RoleNone)
 	} else {
 		label := opts.Label
 		if label == "" {
-			label = dotDefaultLabel(c, scene.Outcome)
+			label = dotDefaultLabel(scene.Outcome)
 		}
 		if scene.Outcome != dots.OutcomeNone {
 			el.Role(ui.RoleStatus).Label(label)
@@ -254,7 +258,13 @@ func DotMatrix(c *ui.Context, opts DotMatrixOptions) ui.Element {
 		}
 	}
 
-	st := ui.Local(el, "dots-state", func() dotMatrixState { return dotMatrixState{} })
+	var st *dotMatrixState
+	if opts.Key != "" {
+		st = windowState(dotMatrixStateKey(opts.Key), func() dotMatrixState { return dotMatrixState{} })
+	}
+	if st == nil {
+		st = &dotMatrixState{}
+	}
 	nowMs := dotTimeMs(c.Now())
 	lookSig := fmt.Sprintf("%.2f:%s:%.2f:%.2f", size, shape, glow, floorScale)
 
@@ -265,7 +275,7 @@ func DotMatrix(c *ui.Context, opts DotMatrixOptions) ui.Element {
 		target = dots.DarkTrack(lattice, scene.DurationMs)
 	}
 
-	updateDotMatrixState(c, st, dotStateUpdate{
+	updateDotMatrixState(st, dotStateUpdate{
 		patternKey: patternKey,
 		latticeKey: lattice.Key,
 		active:     active,
@@ -315,7 +325,7 @@ type dotStateUpdate struct {
 	paused     bool
 	reduced    bool
 	decorative bool
-	color      ui.Color
+	color      s.Color
 	lookSig    string
 	outcome    dots.Outcome
 	target     *dots.Track
@@ -326,7 +336,8 @@ type dotStateUpdate struct {
 	durationMs float64
 }
 
-func updateDotMatrixState(c *ui.Context, st *dotMatrixState, u dotStateUpdate) {
+func updateDotMatrixState(st *dotMatrixState, u dotStateUpdate) {
+	c := ui.Current()
 	if !st.initialized {
 		st.initialized = true
 		st.patternKey = u.patternKey
@@ -360,14 +371,14 @@ func updateDotMatrixState(c *ui.Context, st *dotMatrixState, u dotStateUpdate) {
 			st.display = st.target
 			st.morphing = false
 			st.hasStart = false
-			st.fromColor = ui.Color{}
+			st.fromColor = s.Color{}
 		}
 		contentChanged := st.patternKey != u.patternKey || st.latticeKey != u.latticeKey || st.active != u.active
 		colorChanged := st.color != u.color
 		lookChanged := st.lookSig != u.lookSig
 		if contentChanged || colorChanged || lookChanged {
-			if !u.decorative && st.patternKey != u.patternKey && u.outcome != dots.OutcomeNone {
-				c.Announce(dotDefaultLabel(c, u.outcome))
+			if !u.decorative && st.patternKey != u.patternKey && u.outcome != dots.OutcomeNone && c != nil {
+				c.Announce(dotDefaultLabel(u.outcome))
 			}
 			canMorph := !u.reduced && !u.paused && u.morphKind != dots.MorphNone && !lookChanged && st.display != nil
 			if canMorph {
@@ -377,7 +388,7 @@ func updateDotMatrixState(c *ui.Context, st *dotMatrixState, u dotStateUpdate) {
 					StartMs:  st.startMs,
 					Input:    st.lastIn,
 				}
-				fromCol := ui.Color{}
+				fromCol := s.Color{}
 				if colorChanged {
 					fromCol = st.color
 				}
@@ -399,7 +410,7 @@ func updateDotMatrixState(c *ui.Context, st *dotMatrixState, u dotStateUpdate) {
 				st.morphing = false
 				st.hasStart = u.target.Once
 				st.startMs = u.nowMs
-				st.fromColor = ui.Color{}
+				st.fromColor = s.Color{}
 			}
 			st.patternKey = u.patternKey
 			st.latticeKey = u.latticeKey

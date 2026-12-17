@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -93,42 +94,42 @@ func (s *viewState) activeDownloads() []core.RemoteDownloadTask {
 	return out
 }
 
-func (s *viewState) renderActiveDownloadsCard(c *ui.Context, scope downloadsScope) {
+func (s *viewState) renderActiveDownloadsCard(scope downloadsScope) {
 	downloads := scopedRemoteDownloads(s.activeDownloads(), scope)
 	if s.remoteView() {
 		node := s.activeNode()
-		collapseReveal(c, "active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() {
-			s.renderRemoteDownloadsCard(c, node, downloads)
+		collapseReveal("active-downloads-card-"+node.Record.NodeID, len(downloads) > 0, 0, func() {
+			s.renderRemoteDownloadsCard(node, downloads)
 		})
 		return
 	}
-	collapseReveal(c, "active-downloads-card-local", len(downloads) > 0, 0, func() {
-		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("library-downloads-card")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Card.Padding), materialCard).Children(func() {
-			hRow(c, t.Space.Rel.Atomic, func() {
-				ui.Text(c, tr(c, "downloads.section.tasks")).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).SingleLine()
-				smBadge(c, strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
+	collapseReveal("active-downloads-card-local", len(downloads) > 0, 0, func() {
+		t := tokens()
+		applyMaterial(ui.Column().Key("library-downloads-card").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.Padding)), materialCard).Children(func() {
+			hRow(t.Space.Rel.Atomic, func() {
+				ui.Text(tr("downloads.section.tasks")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+				smBadge(strconv.Itoa(len(downloads)), stateNeutral, badgeSoft)
 			})
-			cardDivider(c)
-			vStack(c, 0, func() { s.downloadsView(c, scope) })
+			cardDivider()
+			vStack(0, func() { s.downloadsView(scope) })
 		})
 	})
 }
 
-func (s *viewState) renderActiveLibraryDrawers(c *ui.Context) {
-	s.modelEngineDialog(c)
+func (s *viewState) renderActiveLibraryDrawers() {
+	s.modelEngineDialog()
 	if s.remoteView() {
 		node := s.activeNode()
-		s.remoteModelDrawer(c, node, nodeAssetScan(node))
-		s.remoteEngineDrawer(c, node)
-		s.renderModelFamilyDrawer(c)
+		s.remoteModelDrawer(node, nodeAssetScan(node))
+		s.remoteEngineDrawer(node)
+		s.renderModelFamilyDrawer()
 		return
 	}
-	s.standaloneDrawer(c)
-	s.standaloneStopDialog(c)
-	s.downloadsEngineDrawer(c)
-	s.downloadsModelDrawer(c)
-	s.renderModelFamilyDrawer(c)
+	s.standaloneDrawer()
+	s.standaloneStopDialog()
+	s.downloadsEngineDrawer()
+	s.downloadsModelDrawer()
+	s.renderModelFamilyDrawer()
 }
 
 func (s *viewState) activeEngineUpdateTaskActive(eng core.EngineAsset, upd core.EngineUpdateInfo) bool {

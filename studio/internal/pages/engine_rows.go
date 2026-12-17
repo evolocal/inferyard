@@ -210,10 +210,10 @@ func orderEnginesWithinTracks(engines []core.EngineAsset) []core.EngineAsset {
 	return out
 }
 
-func (s *viewState) engineHomepageButton(c *ui.Context, eng core.EngineAsset) {
+func (s *viewState) engineHomepageButton(eng core.EngineAsset) {
 	if homepage := core.EngineFamilyHomepageURL(eng.Family, eng.Name, eng.Version, eng.Distribution); homepage != "" {
-		label := trf(c, "models.engine.action.homepage_label", "name", eng.Name)
-		outlineIconButton(c, remixicon.Globe, label).Label(label).OnClick(func() { s.openDownloadURL(c, eng.Name, homepage) })
+		label := trf("models.engine.action.homepage_label", "name", eng.Name)
+		outlineIconButton(remixicon.Globe, label).Label(label).OnClick(func() { s.openDownloadURL(eng.Name, homepage) })
 	}
 }
 
@@ -284,13 +284,14 @@ func (s *viewState) startOneClickEngineUpdate(eng core.EngineAsset, upd core.Eng
 	})
 }
 
-func (s *viewState) renderEngineUpdateCheckButton(c *ui.Context) {
+func (s *viewState) renderEngineUpdateCheckButton() {
 	checking := s.activeEngineUpdateChecking()
-	refreshIconButton(c, tr(c, "models.engine.action.check_updates"), checking).
+	refreshIconButton(tr("models.engine.action.check_updates"), checking).
 		Disabled(s.busy || checking || !s.activeNodeOnline()).OnClick(s.checkActiveEngineUpdates)
 }
 
-func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
+func (s *viewState) openEngineWebUI(rawURL string) {
+	c := ui.Current()
 	u, ok := validLoopbackURL(rawURL)
 	if !ok {
 		return
@@ -302,9 +303,9 @@ func (s *viewState) openEngineWebUI(c *ui.Context, rawURL string) {
 	})
 }
 
-func (s *viewState) copyEngineEndpoint(c *ui.Context, rawURL string) {
+func (s *viewState) copyEngineEndpoint(rawURL string) {
 	if u, ok := validLoopbackURL(rawURL); ok {
-		s.copyToClipboardKeys(c, u, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
+		s.copyToClipboardKeys(u, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
 }
 
@@ -362,27 +363,27 @@ func (s *viewState) startManagedEngine() {
 	})
 }
 
-func (s *viewState) stopOrphanButton(c *ui.Context) {
+func (s *viewState) stopOrphanButton() {
 	disabled := s.busy || s.running() != nil
-	if s.destructiveDialog(c, destructiveOption{
-		kind: destructiveStopOrphan, label: tr(c, "engine.orphan.stop"), confirmLabel: tr(c, "engine.orphan.stop_confirm"),
-		prompt: tr(c, "engine.orphan.stop_prompt"), disabled: disabled,
-	}) {
+	s.destructiveDialog(destructiveOption{
+		kind: destructiveStopOrphan, label: tr("engine.orphan.stop"), confirmLabel: tr("engine.orphan.stop_confirm"),
+		prompt: tr("engine.orphan.stop_prompt"), disabled: disabled,
+	}, func() {
 		s.work(func() (string, *core.ApiError) {
 			state, e := s.service.StopOrphanEngine()
 			return l10n.TR(pick(state.State == "stopped", "engine.orphan.stopped_cleared", "engine.orphan.stop_requested")), e
 		})
-	}
-	collapseReveal(c, "engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens(c).Space.Rel.Atomic, func() {
-		if s.destructiveDialog(c, destructiveOption{
-			kind: destructiveDiscardOrphan, label: tr(c, "engine.orphan.discard"), confirmLabel: tr(c, "engine.orphan.discard_confirm"),
-			prompt: tr(c, "engine.orphan.discard_prompt"), disabled: disabled,
-		}) {
+	})
+	collapseReveal("engine-orphan-discard", orphanRecordRecoverable(s.engineState), tokens().Space.Rel.Atomic, func() {
+		s.destructiveDialog(destructiveOption{
+			kind: destructiveDiscardOrphan, label: tr("engine.orphan.discard"), confirmLabel: tr("engine.orphan.discard_confirm"),
+			prompt: tr("engine.orphan.discard_prompt"), disabled: disabled,
+		}, func() {
 			s.work(func() (string, *core.ApiError) {
 				_, e := s.service.DiscardOrphanRecord()
 				return l10n.TR("engine.orphan.discarded"), e
 			})
-		}
+		})
 	})
 }
 

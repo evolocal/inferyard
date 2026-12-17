@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
@@ -66,15 +67,8 @@ type textMeasureCache struct {
 	sweepStateOK  bool
 }
 
-func textMeasureCacheFor(c *ui.Context) *textMeasureCache {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "pages.text_measure_cache", func() textMeasureCache {
+func textMeasureCacheFor() *textMeasureCache {
+	return pageWindowState("pages.text_measure_cache", func() textMeasureCache {
 		return textMeasureCache{
 			widths:  make(map[textMeasureKey]float32, 64),
 			heights: make(map[textHeightKey]float32, 8),
@@ -82,41 +76,45 @@ func textMeasureCacheFor(c *ui.Context) *textMeasureCache {
 	})
 }
 
-func cachedMeasureTextWidth(c *ui.Context, text string, size float32, weight int, tabular bool) float32 {
+func textMeasureStyle(size float32, weight int, tabular bool) style.Attr {
+	attrs := []style.Attr{style.FontSize(size)}
+	if weight > 0 {
+		attrs = append(attrs, style.FontWeight(style.Weight(weight)))
+	}
+	if tabular {
+		attrs = append(attrs, style.FontFeatures("tnum"))
+	}
+	return style.Of(attrs...)
+}
+
+func cachedMeasureTextWidth(text string, size float32, weight int, tabular bool) float32 {
+	c := ui.Current()
 	if text == "" || c == nil {
 		return 0
 	}
-	cache := textMeasureCacheFor(c)
+	cache := textMeasureCacheFor()
 	if cache == nil {
-		span := ui.Span{Text: text, Size: size, Weight: weight}
-		if tabular {
-			span.Features = "tnum"
-		}
-		w, _ := c.MeasureText(0, span)
-		return w
+		return c.ShapeText(text, textMeasureStyle(size, weight, tabular), 0).Width
 	}
-	key := textMeasureKey{text: text, size: size, weight: weight, tabular: tabular, lang: uiLang(c), rem: c.Theme().Rem(1)}
+	key := textMeasureKey{text: text, size: size, weight: weight, tabular: tabular, lang: uiLang(), rem: c.Theme().Rem(1)}
 	if w, ok := cache.widths[key]; ok {
 		return w
 	}
 	if len(cache.widths) >= maxTextMeasureEntries {
 		clear(cache.widths)
 	}
-	span := ui.Span{Text: text, Size: size, Weight: weight}
-	if tabular {
-		span.Features = "tnum"
-	}
-	w, _ := c.MeasureText(0, span)
+	w := c.ShapeText(text, textMeasureStyle(size, weight, tabular), 0).Width
 	cache.widths[key] = w
 	return w
 }
 
-func cachedSingleLineHeight(c *ui.Context, size float32) float32 {
+func cachedSingleLineHeight(size float32) float32 {
+	c := ui.Current()
 	if c == nil {
 		return 0
 	}
-	cache := textMeasureCacheFor(c)
-	key := textHeightKey{size: size, lang: uiLang(c), rem: c.Theme().Rem(1)}
+	cache := textMeasureCacheFor()
+	key := textHeightKey{size: size, lang: uiLang(), rem: c.Theme().Rem(1)}
 	if cache != nil {
 		if h, ok := cache.heights[key]; ok {
 			return h
@@ -125,8 +123,8 @@ func cachedSingleLineHeight(c *ui.Context, size float32) float32 {
 			clear(cache.heights)
 		}
 	}
-	_, latinH := c.MeasureText(0, ui.Span{Text: "Ag", Size: size})
-	_, cjkH := c.MeasureText(0, ui.Span{Text: l10n.T(l10n.LanguageZhHans, "common.save"), Size: size})
+	latinH := c.ShapeText("Ag", style.FontSize(size), 0).Height
+	cjkH := c.ShapeText(l10n.T(l10n.LanguageZhHans, "common.save"), style.FontSize(size), 0).Height
 	h := max(latinH, cjkH)
 	if cache != nil {
 		cache.heights[key] = h
@@ -134,19 +132,19 @@ func cachedSingleLineHeight(c *ui.Context, size float32) float32 {
 	return h
 }
 
-func cachedMeasuredLineHeight(c *ui.Context, size, floor float32) float32 {
-	return max(floor, float32(math.Ceil(float64(cachedSingleLineHeight(c, size)))))
+func cachedMeasuredLineHeight(size, floor float32) float32 {
+	return max(floor, float32(math.Ceil(float64(cachedSingleLineHeight(size)))))
 }
 
-func cachedTaskStatusBadgeMinWidth(c *ui.Context) float32 {
-	loc, fontSize, rem := contextLocale(c), c.Theme().Rem(.86), c.Theme().Rem(1)
-	extra, scale := 12+tokens(c).Space.Rel.Atomic, fontScaleFactor(c)
+func cachedTaskStatusBadgeMinWidth() float32 {
+	loc, fontSize, rem := contextLocale(), currentTheme().Rem(.86), currentTheme().Rem(1)
+	extra, scale := 12+tokens().Space.Rel.Atomic, fontScaleFactor()
 	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra, scale: scale}
-	cache := textMeasureCacheFor(c)
+	cache := textMeasureCacheFor()
 	if cache != nil && cache.taskStatusOK && cache.taskStatusKey == key {
 		return cache.taskStatusVal
 	}
-	raw := dotBadgeMinWidth(c, fontSize, extra,
+	raw := dotBadgeMinWidth(fontSize, extra,
 		stateLabelFor(loc, "starting"), stateLabelFor(loc, "running"), stateLabelFor(loc, "cancelling"),
 		stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"),
 		l10n.T(loc, "common.task.queued"), l10n.T(loc, "common.task.exit.complete"),
@@ -159,24 +157,26 @@ func cachedTaskStatusBadgeMinWidth(c *ui.Context) float32 {
 	return w
 }
 
-func cachedSweepStateBadgeMinWidth(c *ui.Context) float32 {
-	loc, fontSize, rem := contextLocale(c), c.Theme().Rem(.86), c.Theme().Rem(1)
-	extra := 12 + tokens(c).Space.Rel.Atomic
+func cachedSweepStateBadgeMinWidth() float32 {
+	c := ui.Current()
+	loc, fontSize, rem := contextLocale(), c.Theme().Rem(.86), c.Theme().Rem(1)
+	extra := 12 + tokens().Space.Rel.Atomic
 	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra}
-	cache := textMeasureCacheFor(c)
+	cache := textMeasureCacheFor()
 	if cache != nil && cache.sweepStateOK && cache.sweepStateKey == key {
 		return cache.sweepStateVal
 	}
-	w := dotBadgeMinWidth(c, fontSize, extra,
-		sweepStateLabelFor(c, core.SweepStateRunning), sweepStateLabelFor(c, core.SweepStateCompleted),
-		sweepStateLabelFor(c, core.SweepStateInterrupted), sweepStateLabelFor(c, core.SweepStateCancelled), sweepStateLabelFor(c, "preparing"))
+	w := dotBadgeMinWidth(fontSize, extra,
+		sweepStateLabelFor(core.SweepStateRunning), sweepStateLabelFor(core.SweepStateCompleted),
+		sweepStateLabelFor(core.SweepStateInterrupted), sweepStateLabelFor(core.SweepStateCancelled), sweepStateLabelFor("preparing"))
 	if cache != nil {
 		cache.sweepStateKey, cache.sweepStateVal, cache.sweepStateOK = key, w, true
 	}
 	return w
 }
 
-func cachedFitMetricScale(c *ui.Context, samples []string, baseSize float32, weight int, availW float32) float32 {
+func cachedFitMetricScale(samples []string, baseSize float32, weight int, availW float32) float32 {
+	c := ui.Current()
 	if c == nil || availW <= 0 || baseSize <= 0 || len(samples) == 0 {
 		return baseSize
 	}
@@ -185,7 +185,7 @@ func cachedFitMetricScale(c *ui.Context, samples []string, baseSize float32, wei
 		if s == "" {
 			continue
 		}
-		if w := cachedMeasureTextWidth(c, s, baseSize, weight, true); w > maxW {
+		if w := cachedMeasureTextWidth(s, baseSize, weight, true); w > maxW {
 			maxW = w
 		}
 	}
@@ -195,12 +195,13 @@ func cachedFitMetricScale(c *ui.Context, samples []string, baseSize float32, wei
 	return baseSize * max(float32(0.85), availW/maxW)
 }
 
-func cachedCompactTimestamp(c *ui.Context, full string, fontSize, availW float32) string {
+func cachedCompactTimestamp(full string, fontSize, availW float32) string {
+	c := ui.Current()
 	trimmed := strings.TrimSpace(full)
 	if trimmed == "" || c == nil || availW <= 0 {
 		return trimmed
 	}
-	fits := func(s string) bool { return cachedMeasureTextWidth(c, s, fontSize, 0, true) <= availW }
+	fits := func(s string) bool { return cachedMeasureTextWidth(s, fontSize, 0, true) <= availW }
 	if fits(trimmed) {
 		return trimmed
 	}

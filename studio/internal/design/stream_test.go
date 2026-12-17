@@ -1,11 +1,13 @@
 package design
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -202,17 +204,20 @@ func TestPixelTrailRendersPast4096DevicePixels(t *testing.T) {
 	}
 	longLog := b.String()
 	var reg StreamRegistry
-	tt := ui.NewTester(func(c *ui.Context) {
-		buf := reg.Sync(c, "tall-log", StreamConfig{Effect: StreamEffectPixelTrail, Unit: StreamUnitLetter}, longLog, true)
-		ui.Scroll(c).Fill().Children(func() {
-			StreamText(c, buf.VisibleText(), StreamTextOptions{
-				Key:   "tall-log",
-				Font:  ui.Font{Family: "monospace", Size: 13, LineHeight: 1.5},
-				Color: ui.RGB(0x11, 0x18, 0x27),
-				Buffer: buf,
+	tt := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			buf := reg.Sync("tall-log", StreamConfig{Effect: StreamEffectPixelTrail, Unit: StreamUnitLetter}, longLog, true)
+			ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				StreamText(buf.VisibleText(), StreamTextOptions{
+					Key:        "tall-log",
+					Font:       ui.Font{Family: "monospace", Size: 13},
+					LineHeight: 1.5,
+					Color:      style.RGB(0x11, 0x18, 0x27),
+					Buffer:     buf,
+				})
 			})
+			reg.FlushFrame()
 		})
-		reg.FlushFrame(c)
 	}, 480, 320)
 	tt.SetScale(2)
 	tt.Frame()
@@ -221,6 +226,15 @@ func TestPixelTrailRendersPast4096DevicePixels(t *testing.T) {
 	}
 	if img := tt.Image(); img == nil || img.Bounds().Dx() == 0 {
 		t.Fatal("expected tall >4096px Pixel Trail log to render cleanly via tight sub-rect canvas")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects: %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("unexpected owned writes: %v", ow)
 	}
 }
 
@@ -233,20 +247,37 @@ func TestBlurInDropsShadowBeforeOpacitySettles(t *testing.T) {
 		t.Fatal("expected unit 0 stamped")
 	}
 	spans := []ui.Span{{Text: "Hello "}}
-	ink := ui.RGB(0x11, 0x18, 0x27)
+	ink := style.RGB(0x11, 0x18, 0x27)
 
 	// At 100ms (< 240ms clear threshold): blur shadow is active.
 	midBlur := styleSpansBlurIn(spans, 0, nil, 16, ink, buf, birth.Add(100*time.Millisecond))
-	if len(midBlur) == 0 || midBlur[0].Shadow == (ui.TextShadow{}) {
-		t.Fatalf("expected active blur shadow at 100ms, got %+v", midBlur)
+	if len(midBlur) == 0 {
+		t.Fatalf("expected non-empty styled spans at 100ms")
+	}
+	renderSpans := func(sp []ui.Span) []byte {
+		return ui.Render(func() {
+			ui.Box().Style(style.Width(120), style.Height(36), style.Background(style.RGB(255, 255, 255))).Children(func() {
+				ui.Spans(sp).Style(style.FontSize(16))
+			})
+		}, 120, 36, 1).Pix
+	}
+	midRes := style.Resolve(midBlur[0].Style)
+	midPlain := []ui.Span{{Text: midBlur[0].Text, Style: style.TextColor(midRes.TextColor())}}
+	if bytes.Equal(renderSpans(midBlur), renderSpans(midPlain)) {
+		t.Fatalf("expected active blur shadow at 100ms to affect rendered pixels")
 	}
 	// At 260ms (>= 240ms, < 400ms): blur shadow MUST be dropped while opacity is still fading in.
 	postBlur := styleSpansBlurIn(spans, 0, nil, 16, ink, buf, birth.Add(260*time.Millisecond))
-	if len(postBlur) == 0 || postBlur[0].Shadow != (ui.TextShadow{}) {
-		t.Fatalf("expected blur filter dropped after 60%% duration, got %+v", postBlur)
+	if len(postBlur) == 0 {
+		t.Fatalf("expected non-empty styled spans at 260ms")
 	}
-	if postBlur[0].Color.A == 0 || postBlur[0].Color.A == 255 {
-		t.Fatalf("expected unit still fading in at 260ms, got alpha=%d", postBlur[0].Color.A)
+	postRes := style.Resolve(postBlur[0].Style)
+	postPlain := []ui.Span{{Text: postBlur[0].Text, Style: style.TextColor(postRes.TextColor())}}
+	if !bytes.Equal(renderSpans(postBlur), renderSpans(postPlain)) {
+		t.Fatalf("expected blur shadow dropped after 60%% duration")
+	}
+	if a := postRes.TextColor().A; a == 0 || a == 255 {
+		t.Fatalf("expected unit still fading in at 260ms, got alpha=%d", a)
 	}
 }
 
@@ -281,34 +312,37 @@ func TestAllEffectsAndWaitRenderHeadlessLightDarkAndScaled(t *testing.T) {
 		for _, scale := range []float32{1, 2} {
 			for _, dark := range []bool{false, true} {
 				var reg StreamRegistry
-				tt := ui.NewTester(func(c *ui.Context) {
-					ink := ui.RGB(0x11, 0x18, 0x27)
-					if dark {
-						ink = ui.RGB(0xf1, 0xf5, 0xf9)
-					}
-					buf := reg.Sync(c, tc.name, StreamConfig{
-						Effect: tc.effect,
-						Unit:   tc.unit,
-					}, "Hello world, 你好世界。12345!", true)
-					ui.Column(c).Padding(12).Gap(8).Children(func() {
-						StreamWaitIndicator(c, StreamWaitOptions{
-							Key:    tc.name,
-							Label:  "Thinking",
-							Font:   ui.Font{Size: 13, Weight: 500},
-							Ink:    ink,
-							Dark:   dark,
-							Buffer: buf,
+				tt := ui.NewTester(func() {
+					ui.Dynamic(func() {
+						ink := style.RGB(0x11, 0x18, 0x27)
+						if dark {
+							ink = style.RGB(0xf1, 0xf5, 0xf9)
+						}
+						buf := reg.Sync(tc.name, StreamConfig{
+							Effect: tc.effect,
+							Unit:   tc.unit,
+						}, "Hello world, 你好世界。12345!", true)
+						ui.Column().Style(style.Padding(12), style.Gap(8)).Children(func() {
+							StreamWaitIndicator(StreamWaitOptions{
+								Key:    tc.name,
+								Label:  "Thinking",
+								Font:   ui.Font{Size: 13, Weight: 500},
+								Ink:    ink,
+								Dark:   dark,
+								Buffer: buf,
+							})
+							StreamText(buf.VisibleText(), StreamTextOptions{
+								Key:        tc.name,
+								Font:       ui.Font{Size: 14},
+								LineHeight: 1.5,
+								Color:      ink,
+								Dark:       dark,
+								Selectable: true,
+								Buffer:     buf,
+							})
 						})
-						StreamText(c, buf.VisibleText(), StreamTextOptions{
-							Key:        tc.name,
-							Font:       ui.Font{Size: 14, LineHeight: 1.5},
-							Color:      ink,
-							Dark:       dark,
-							Selectable: true,
-							Buffer:     buf,
-						})
+						reg.FlushFrame()
 					})
-					reg.FlushFrame(c)
 				}, 320, 140)
 				tt.SetDark(dark)
 				tt.SetScale(scale)
@@ -318,7 +352,46 @@ func TestAllEffectsAndWaitRenderHeadlessLightDarkAndScaled(t *testing.T) {
 				if img == nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
 					t.Fatalf("%s (scale=%v dark=%v) rendered empty image", tc.name, scale, dark)
 				}
+				if u := tt.Untracked(); len(u) > 0 {
+					t.Fatalf("%s (scale=%v dark=%v) untracked signal reads: %v", tc.name, scale, dark, u)
+				}
+				if se := tt.StaticEffects(); len(se) > 0 {
+					t.Fatalf("%s (scale=%v dark=%v) static effects: %v", tc.name, scale, dark, se)
+				}
+				if ow := tt.OwnedWrites(); len(ow) > 0 {
+					t.Fatalf("%s (scale=%v dark=%v) owned writes: %v", tc.name, scale, dark, ow)
+				}
 			}
 		}
+	}
+}
+
+func TestRuneIndexedEmojiBoundariesAndOverlaySelection(t *testing.T) {
+	// Non-BMP emoji occupies 2 UTF-16 code units but 1 rune (and ZWJ sequences span multiple runes).
+	sample := "A🚀B👨‍👩‍👧‍👦C"
+	offs := GraphemeByteOffsets(sample)
+	var clusters []string
+	for i := 1; i < len(offs); i++ {
+		clusters = append(clusters, sample[offs[i-1]:offs[i]])
+	}
+	want := []string{"A", "🚀", "B", "👨‍👩‍👧‍👦", "C"}
+	if len(clusters) != len(want) {
+		t.Fatalf("GraphemeByteOffsets(%q) clusters = %q, want %q", sample, clusters, want)
+	}
+	for i := range want {
+		if clusters[i] != want[i] {
+			t.Fatalf("cluster[%d] = %q, want %q", i, clusters[i], want[i])
+		}
+	}
+
+	// Verify runeBoxAndBaseline resolves every rune after a non-BMP emoji via rune indices.
+	layout := ui.ShapeRichText([]ui.Span{{Text: "A🚀Z"}}, style.FontSize(14), 0)
+	if layout == nil {
+		t.Fatal("expected non-nil TextLayout")
+	}
+	boxA, _, okA := runeBoxAndBaseline(layout, 0, 1)
+	boxZ, _, okZ := runeBoxAndBaseline(layout, 2, 3)
+	if !okA || !okZ || boxZ.X <= boxA.X {
+		t.Fatalf("expected valid rune boxes after non-BMP emoji, got A=(%v,%v) Z=(%v,%v)", boxA, okA, boxZ, okZ)
 	}
 }

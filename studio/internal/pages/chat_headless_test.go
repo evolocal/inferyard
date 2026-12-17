@@ -94,7 +94,7 @@ func TestChatHeadlessRemoteTunnelOfflineBusyAndThemes(t *testing.T) {
 	if s.hasRunningChatTargets() {
 		t.Fatal("expected offline remote node to produce zero chat targets")
 	}
-	if _, ok := tt.Access(l10n.TR("chat.nav.label")); ok {
+	if _, ok := tt.AccessNamed(l10n.TR("chat.nav.label")); ok {
 		t.Fatal("expected Chat nav hidden when only offline remote node exists")
 	}
 
@@ -102,13 +102,14 @@ func TestChatHeadlessRemoteTunnelOfflineBusyAndThemes(t *testing.T) {
 	s.nodes.snapshots[0].Online = true
 	s.nodes.snapshots[0].Jobs = []core.RemoteNodeJob{{Task: core.RunTask{TaskId: "job-1", State: "running"}}}
 	s.selected = "chat"
+	bumpTestTester(tt)
 	tt.Frame()
 	settleMotion(tt)
 	if tgt := s.activeChatTarget(); tgt == nil || tgt.ready() || !tgt.BusyBenchmark {
 		t.Fatalf("expected unmapped busy remote target, got %+v", tgt)
 	}
 	requireTexts(t, tt, l10n.TR("chat.action.open_tunnel"), l10n.TR("chat.notice.benchmark_busy"))
-	if starter, ok := tt.Access(l10n.TR("chat.starter.code_title")); !ok || !starter.Disabled {
+	if starter, ok := tt.AccessNamed(l10n.TR("chat.starter.code_title")); !ok || !starter.Disabled {
 		t.Fatalf("expected starter card disabled before tunnel opens: ok=%v info=%+v", ok, starter)
 	}
 
@@ -138,13 +139,16 @@ func TestChatHeadlessRemoteTunnelOfflineBusyAndThemes(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		tt.SetDark(dark)
 		s.chat.historyOpen, s.chat.paramsOpen = false, false
+		bumpTestTester(tt)
 		tt.Frame()
 		if img := tt.Image(); img == nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
 			t.Fatalf("empty workspace render (dark=%v)", dark)
 		}
 		s.chat.historyOpen = true
+		bumpTestTester(tt)
 		tt.Frame()
 		s.chat.historyOpen, s.chat.paramsOpen = false, true
+		bumpTestTester(tt)
 		tt.Frame()
 		if img := tt.Image(); img == nil || img.Bounds().Dx() == 0 || img.Bounds().Dy() == 0 {
 			t.Fatalf("empty params drawer render (dark=%v)", dark)

@@ -70,7 +70,7 @@ run = "uvx ruff==0.17.3 check --target-version py315 --line-length 100 --select 
 [tasks."lint:studio"]
 description = "Run fast Studio Go vet and i18n/release boundary gates"
 dir = "studio"
-run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags release . -count=1"
+run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags release,mygo_noinspector . -count=1"
 
 [tasks."lint:arch"]
 description = "Run Pluvy Go and Python architecture, suppression, boundary, and test-integrity gates"

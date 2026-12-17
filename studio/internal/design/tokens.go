@@ -1,6 +1,9 @@
 package design
 
-import "github.com/egoist/mygo/ui"
+import (
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type ControlSize int
 
@@ -60,7 +63,7 @@ type RadiusTokens struct {
 
 type ShadowSpec struct {
 	X, Y, Blur, Spread float32
-	Color              ui.Color
+	Color              style.Color
 }
 
 type ElevationTokens struct {
@@ -109,15 +112,15 @@ const (
 )
 
 type StateColors struct {
-	Neutral ui.Color
-	Active  ui.Color
-	Info    ui.Color
-	Success ui.Color
-	Warning ui.Color
-	Danger  ui.Color
+	Neutral style.Color
+	Active  style.Color
+	Info    style.Color
+	Success style.Color
+	Warning style.Color
+	Danger  style.Color
 }
 
-func (s StateColors) ForKind(kind StateKind) ui.Color {
+func (s StateColors) ForKind(kind StateKind) style.Color {
 	switch kind {
 	case StateActive:
 		return s.Active
@@ -134,10 +137,11 @@ func (s StateColors) ForKind(kind StateKind) ui.Color {
 	}
 }
 
-func TokensOf(c *ui.Context) Tokens {
+func TokensOf() Tokens {
+	c := ui.Current()
 	t := c.Theme()
 	highContrast := c.Preferences().HighContrast
-	colors := ColorTokensFor(t, AccentFor(c), highContrast)
+	colors := ColorTokensFor(t, AccentFor(), highContrast)
 	space := SpaceTokensFor(t)
 	radius, card, metric := SurfaceTokensFor(t)
 	return Tokens{
@@ -225,42 +229,42 @@ func SurfaceTokensFor(t *ui.Theme) (RadiusTokens, CardTokens, MetricTokens) {
 func ElevationTokensFor(dark bool) ElevationTokens {
 	if dark {
 		return ElevationTokens{
-			XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: ui.RGBA(0, 0, 0, .26)},
-			MD: ShadowSpec{X: 0, Y: 6, Blur: 16, Spread: -2, Color: ui.RGBA(0, 0, 0, .36)},
-			LG: ShadowSpec{X: 0, Y: 12, Blur: 30, Spread: -4, Color: ui.RGBA(0, 0, 0, .48)},
+			XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(0, 0, 0, .26)},
+			MD: ShadowSpec{X: 0, Y: 6, Blur: 16, Spread: -2, Color: style.RGBA(0, 0, 0, .36)},
+			LG: ShadowSpec{X: 0, Y: 12, Blur: 30, Spread: -4, Color: style.RGBA(0, 0, 0, .48)},
 		}
 	}
 	return ElevationTokens{
-		XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: ui.RGBA(15, 23, 42, .06)},
-		MD: ShadowSpec{X: 0, Y: 4, Blur: 14, Spread: -2, Color: ui.RGBA(15, 23, 42, .10)},
-		LG: ShadowSpec{X: 0, Y: 12, Blur: 28, Spread: -4, Color: ui.RGBA(15, 23, 42, .16)},
+		XS: ShadowSpec{X: 0, Y: 1, Blur: 3, Spread: 0, Color: style.RGBA(15, 23, 42, .06)},
+		MD: ShadowSpec{X: 0, Y: 4, Blur: 14, Spread: -2, Color: style.RGBA(15, 23, 42, .10)},
+		LG: ShadowSpec{X: 0, Y: 12, Blur: 28, Spread: -4, Color: style.RGBA(15, 23, 42, .16)},
 	}
 }
 
 func ApplyShadow(el ui.Element, s ShadowSpec) ui.Element {
-	if s.Color.A == 0 || (s.Blur == 0 && s.Spread == 0 && s.X == 0 && s.Y == 0) {
-		return el.NoShadow()
+	if !s.Color.IsSet() || s.Color.A == 0 || (s.Blur == 0 && s.Spread == 0 && s.X == 0 && s.Y == 0) {
+		return el.Style(style.Shadow(style.BoxShadow{}))
 	}
-	return el.Shadow(s.X, s.Y, s.Blur, s.Spread, s.Color)
+	return el.Style(style.Shadow(style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color}))
 }
 
-func ApplyMaterial(c *ui.Context, el ui.Element, kind MaterialKind) ui.Element {
-	t := TokensOf(c)
+func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
+	t := TokensOf()
 	switch kind {
 	case MaterialCanvas:
-		return el.Background(t.Color.Canvas).Radius(t.Radius.None).NoShadow()
+		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
 	case MaterialSunken:
-		return el.Background(t.Color.Sunken).Radius(t.Radius.Inset).Border(1, t.Color.BorderSubtle).NoShadow()
+		return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case MaterialCard:
-		return ApplyShadow(el.Background(t.Color.Surface).Radius(t.Radius.Surface).Border(t.Card.Edge, t.Color.BorderDefault), t.Elevation.XS)
+		return ApplyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
 	case MaterialInset:
-		return el.Background(t.Color.Surface).Radius(t.Radius.Inset).Border(t.Card.Border, t.Color.BorderSubtle).NoShadow()
+		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.BorderWidth(t.Card.Border), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case MaterialControl:
-		return el.Background(t.Color.Surface).Radius(t.Radius.Control).Border(1, t.Color.BorderDefault).NoShadow()
+		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case MaterialFloating:
-		return ApplyShadow(el.Background(t.Color.Elevated).Radius(t.Radius.Floating).Border(1, t.Color.BorderDefault), t.Elevation.MD)
+		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Floating), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.MD)
 	case MaterialModal:
-		return ApplyShadow(el.Background(t.Color.Elevated).Radius(t.Radius.Modal).Border(1, t.Color.BorderDefault), t.Elevation.LG)
+		return ApplyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Modal), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.LG)
 	default:
 		return el
 	}
@@ -277,12 +281,12 @@ func StateColorsFor(colors ColorTokens) StateColors {
 	}
 }
 
-func StateColor(c *ui.Context, kind StateKind) ui.Color {
-	return TokensOf(c).State.ForKind(kind)
+func StateColor(kind StateKind) style.Color {
+	return TokensOf().State.ForKind(kind)
 }
 
-func StateScale(c *ui.Context, kind StateKind) StateColorScale {
-	colors := TokensOf(c).Color
+func StateScale(kind StateKind) StateColorScale {
+	colors := TokensOf().Color
 	switch kind {
 	case StateActive:
 		return colors.Active
@@ -299,15 +303,15 @@ func StateScale(c *ui.Context, kind StateKind) StateColorScale {
 	}
 }
 
-func Divider(c *ui.Context) ui.Element {
-	return ui.Box(c).FillWidth().Height(1).Background(TokensOf(c).Color.BorderSubtle)
+func Divider() ui.Element {
+	return ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(TokensOf().Color.BorderSubtle))
 }
 
 // ApplyBorderOverlay keeps layout border width fixed at 1px while drawing a
 // thicker emphasis stroke in DrawOver so HighContrast or active emphasis never
 // shifts element bounds.
-func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color ui.Color, radius float32) ui.Element {
-	el.Border(1, color)
+func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color style.Color, radius float32) ui.Element {
+	el.Style(style.BorderWidth(1), style.BorderColor(color))
 	if strokeWidth <= 1 || color.A == 0 {
 		return el
 	}
@@ -317,28 +321,29 @@ func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color ui.Color, radi
 			return
 		}
 		effRad := min(radius, min(r.W, r.H)/2)
-		p.Stroke(
+		p.Border(
 			ui.Rect{X: r.X + half, Y: r.Y + half, W: max(0, r.W-strokeWidth), H: max(0, r.H-strokeWidth)},
 			color,
-			max(0, effRad-half),
-			strokeWidth,
+			strokeWidth, max(0, effRad-half),
 		)
 	})
 }
 
-func InsetWell(c *ui.Context, el ui.Element) ui.Element {
-	t := TokensOf(c)
-	border := ui.Color{}
-	if c.Preferences().HighContrast {
+func InsetWell(el ui.Element) ui.Element {
+	c := ui.Current()
+	t := TokensOf()
+	border := style.Transparent
+	if ui.Untrack(c.Preferences).HighContrast {
 		border = t.Color.BorderSubtle
 	}
-	return el.Background(t.Color.Sunken).Radius(t.Radius.Inset).Border(1, border).NoShadow()
+	return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(border), style.Shadow(style.BoxShadow{}))
 }
 
-func CompactLayout(c *ui.Context) bool {
-	width, _ := c.Size()
+func CompactLayout() bool {
+	c := ui.Current()
+	width := c.Size().Get().Width
 	threshold := float32(1050)
-	if FontScaleFactor(c) > 1.05 {
+	if FontScaleFactor() > 1.05 {
 		threshold = 1080
 	}
 	return width < threshold || c.Preferences().TextScale > 1

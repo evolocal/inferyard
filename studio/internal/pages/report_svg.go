@@ -8,11 +8,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -299,15 +298,15 @@ func (s *viewState) ensureSVGStage(report *reportViewState, item core.ReportSVGO
 	return true
 }
 
-func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run core.ReportRun) {
-	t, outputs := tokens(c), run.SVGOutputs
+func (s *viewState) reportSVGSection(report *reportViewState, run core.ReportRun) {
+	t, outputs := tokens(), run.SVGOutputs
 	if len(outputs) == 0 {
 		report.releaseSVGStage()
 		if !runHasSVGCases(run) {
 			return
 		}
-		reportSectionCard(c, remixicon.Layers, tr(c, "reports.svg.title"), nil, func() {
-			infoBanner(c, tr(c, "reports.svg.regenerate_hint"))
+		reportSectionCard(remixicon.Layers, tr("reports.svg.title"), nil, func() {
+			infoBanner(tr("reports.svg.regenerate_hint"))
 		})
 		return
 	}
@@ -316,120 +315,136 @@ func (s *viewState) reportSVGSection(c *ui.Context, report *reportViewState, run
 	}
 	var trailing func()
 	if len(outputs) > 1 {
-		trailing = func() { reportSVGCasePicker(c, report, outputs) }
+		trailing = func() { reportSVGCasePicker(report, outputs) }
 	}
-	reportSectionCard(c, remixicon.Layers, tr(c, "reports.svg.title"), trailing, func() {
+	reportSectionCard(remixicon.Layers, tr("reports.svg.title"), trailing, func() {
 		item := outputs[report.svgIndex]
-		sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
-			svgItemHeader(c, run, outputs, report.svgIndex)
-			ui.Column(c.Key("report-svg-prompt")).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Transition(sizeHeightTransition(c)).Children(func() {
+		sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+			svgItemHeader(run, outputs, report.svgIndex)
+			ui.Column().Key("report-svg-prompt").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(captionLineHeight()), sizeHeightTransition()).Children(func() {
 				if item.Prompt != "" {
-					prettyText(c, item.Prompt).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Selectable()
+					prettyText(item.Prompt).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary)).Selectable()
 				}
 			})
 		})
 		validSVG := item.Status == "ok" && item.SVG != nil
-		s.reportSVGStage(c, report, item, validSVG)
-		reportSVGSourceFold(c, run.Source.RunID, item, validSVG)
+		s.reportSVGStage(report, item, validSVG)
+		reportSVGSourceFold(run.Source.RunID, item, validSVG)
 	})
 }
 
-func reportSVGCasePicker(c *ui.Context, report *reportViewState, outputs []core.ReportSVGOutput) {
-	t, pickerLabel := tokens(c), tr(c, "reports.svg.select_case")
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		secondaryCaption(c, pickerLabel).SingleLine().Shrink(0).Role(ui.RoleNone)
-		picker := studioSelect(c.Key("report-svg-case-select"), &report.svgIndex)
-		st := ui.Local(picker.Trigger, "svg-search-query", func() selectSearchState { return selectSearchState{} })
-		if !picker.Open() && st.query != "" {
-			st.query = ""
-		}
+func reportSVGCasePicker(report *reportViewState, outputs []core.ReportSVGOutput) {
+	t, pickerLabel := tokens(), tr("reports.svg.select_case")
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		secondaryCaption(pickerLabel).Style(style.SingleLine(true), style.NoShrink(true)).Role(ui.RoleNone)
+		picker := studioSelect(&report.svgIndex)
+		picker.Trigger.Key("report-svg-picker")
+		querySig := ui.NewSignal("")
+		ui.Watch(picker.Open, func(open, prev bool) {
+			if prev && !open && querySig.Peek() != "" {
+				querySig.Set("")
+			}
+		})
 		current := outputs[report.svgIndex].CaseID
 		var curEl ui.Element
-		picker.Trigger.Width(220).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
-			curEl = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+		picker.Trigger.Style(style.Width(220), style.MaxWidth(style.Percent(100))).Label(pickerLabel).Value(current).Children(func() {
+			curEl = ui.Text(current).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 		})
-		tooltipOnParentIfTruncated(c, picker.Trigger, curEl, current, t.Type.Caption, 400)
+		tooltipOnParentIfTruncated(picker.Trigger, curEl, current, t.Type.Caption, 400)
 		picker.Popup(func(ui.Element) {
-			reportSVGCasePickerPopup(c, picker, report, outputs, &st.query)
+			reportSVGCasePickerPopup(picker, report, outputs, querySig)
 		})
-	}).MinWidth(0).MaxWidthPercent(100)
+	}).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)))
 }
 
-func reportSVGCasePickerPopup(c *ui.Context, picker *studioSelectParts[int], report *reportViewState, outputs []core.ReportSVGOutput, query *string) {
-	t, pickerLabel := tokens(c), tr(c, "reports.svg.select_case")
+func reportSVGCasePickerPopup(picker *studioSelectParts[int], report *reportViewState, outputs []core.ReportSVGOutput, querySig *ui.Signal[string]) {
+	t, pickerLabel := tokens(), tr("reports.svg.select_case")
 	if len(outputs) >= selectSearchThreshold {
-		ph := tr(c, "common.select.search_placeholder")
-		picker.SearchField(query).Placeholder(ph).Label(pickerLabel + " · " + ph)
+		ph := tr("common.select.search_placeholder")
+		picker.SelectParts.SearchField(querySig).Placeholder(ph).Label(pickerLabel + " · " + ph)
 	}
-	matched := 0
-	verticalFadeScroll(c, "report-svg-case-list", 260, pickerLabel, func() {
-		for i, item := range outputs {
-			if !selectQueryMatches(*query, item.CaseID) {
-				continue
+	verticalFadeScroll("report-svg-case-list", 260, pickerLabel, func() {
+		ui.Dynamic(func() {
+			q := querySig.Get()
+			matched := 0
+			for i, item := range outputs {
+				if !selectQueryMatches(q, item.CaseID) {
+					continue
+				}
+				matched++
+				itemEl := picker.Item(i).Label(item.CaseID)
+				var txtEl ui.Element
+				var overflowed bool
+				itemEl.Children(func() { txtEl, overflowed = studioSelectItemRowFaded(item.CaseID, i == report.svgIndex, false) })
+				if overflowed {
+					studioTooltipVisual(itemEl, item.CaseID)
+				} else {
+					tooltipOnParentIfTruncated(itemEl, txtEl, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
+				}
 			}
-			matched++
-			itemEl := picker.Item(i).Label(item.CaseID)
-			var txtEl ui.Element
-			var overflowed bool
-			itemEl.Children(func() { txtEl, overflowed = studioSelectItemRowFaded(c, item.CaseID, i == report.svgIndex, false) })
-			if overflowed {
-				studioTooltipVisual(c, itemEl, item.CaseID)
-			} else {
-				tooltipOnParentIfTruncated(c, itemEl, txtEl, item.CaseID, t.Type.Body, pick(i == report.svgIndex, 500, 400))
+			if matched == 0 {
+				studioSelectNoMatch(q, len(outputs))
 			}
-		}
+		})
 	})
-	if matched == 0 {
-		studioSelectNoMatch(c, *query, len(outputs))
-	}
 }
 
-func (s *viewState) reportSVGStage(c *ui.Context, report *reportViewState, item core.ReportSVGOutput, validSVG bool) {
-	t := tokens(c)
+func (s *viewState) reportSVGStage(report *reportViewState, item core.ReportSVGOutput, validSVG bool) {
+	t := tokens()
 	if !validSVG {
 		report.releaseSVGStage()
-		applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.Surface), materialSunken).Children(func() {
-			compactNotice(c, stateWarning, svgStatusMessage(c, item.Status))
+		applyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), materialSunken).Children(func() {
+			compactNotice(stateWarning, svgStatusMessage(item.Status))
 		})
 		return
 	}
 	if s.ensureSVGStage(report, item) {
-		ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).Background(ui.Hex("#ffffff")).Border(1, t.Color.BorderDefault).Radius(t.Radius.Inset).Clip().Children(func() {
-			ui.WebView(c.Key("report-svg-webview"), report.svgStage.native()).FillWidth().Height(svgStageHeight).Radius(t.Radius.Inset).Label(trf(c, "reports.svg.stage_aria", "case_id", item.CaseID))
+		ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Background(style.Hex("#ffffff")), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Radius(t.Radius.Inset), style.Overflow(style.Clip)).Children(func() {
+			ui.WebView(report.svgStage.native()).Key("report-svg-webview").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Radius(t.Radius.Inset)).Label(trf("reports.svg.stage_aria", "case_id", item.CaseID))
 		})
 		return
 	}
-	applyMaterial(c, ui.Box(c.Key("report-svg-stage")).FillWidth().Height(svgStageHeight).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.Surface), materialSunken).Children(func() {
-		infoBanner(c, tr(c, "reports.svg.webview_unavailable"))
+	applyMaterial(ui.Box().Key("report-svg-stage").Style(style.Width(style.Fill), style.Height(svgStageHeight), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Surface)), materialSunken).Children(func() {
+		infoBanner(tr("reports.svg.webview_unavailable"))
 	})
 }
 
-func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput, validSVG bool) {
-	t := tokens(c)
-	collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
-		componentFoldKeyed(c, "svg-source-"+runID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
+type svgSourceScrollKey struct {
+	key string
+}
+
+func reportSVGSourceFold(runID string, item core.ReportSVGOutput, validSVG bool) {
+	t := tokens()
+	collapseReveal("report-svg-source-wrap", validSVG, 0, func() {
+		componentFoldKeyed("svg-source-"+runID+"-"+item.CaseID, tr("reports.svg.source_fold"), func() {
 			scrollKey := "report-svg-source-scroll-" + runID + "-" + item.CaseID
-			frame := applyMaterial(c, ui.Column(c.Key("svg-src-frame-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0).MaxHeight(260).Clip(), materialSunken)
-			st := ui.Local(frame, "svg-src-scroll", func() ui.ScrollState { return ui.ScrollState{} })
-			probed := ui.Local(frame, "svg-src-probed", func() bool { return false })
-			if !*probed {
-				*probed = true
-				c.After(time.Millisecond)
+			frame := applyMaterial(ui.Column().Key("svg-src-frame-"+runID+"-"+item.CaseID).Style(style.Width(style.Fill), style.MinWidth(0), style.MaxHeight(260), style.Overflow(style.Clip)), materialSunken)
+			var st *ui.ScrollState
+			if slot := pageWindowState(svgSourceScrollKey{key: scrollKey}, ui.NewScrollState); slot != nil {
+				st = *slot
 			}
-			padR := pick(st.MaxY > 0.5, scrollbarGutter, float32(0))
-			padB := pick(st.MaxX > 0.5, scrollbarGutter, float32(0))
+			if st == nil {
+				st = ui.NewScrollState()
+			}
 			frame.Children(func() {
-				sc := components.ScrollView(c.Key(scrollKey), components.ScrollViewOptions{Axes: components.ScrollBoth}).
-					FillWidth().MinWidth(0).MaxHeight(260).TrackScroll(st).Scrollbars(false)
-				if padR > 0 || padB > 0 {
-					sc.BorderWidth(0, padR, padB, 0).BorderColor(ui.Transparent)
-				}
+				sc := design.ScrollView(design.ScrollViewOptions{Axes: design.ScrollBoth}).Key(scrollKey).Style(
+					style.Width(style.Fill),
+					style.MinWidth(0),
+					style.MaxHeight(260),
+					style.Dynamic(func() style.Attr {
+						_ = frame.Size().Get()
+						padR := pick(st.MaxY() > 0.5, scrollbarGutter, float32(0))
+						padB := pick(st.MaxX() > 0.5, scrollbarGutter, float32(0))
+						return style.BorderWidth(style.Pad(0, padR, padB, 0))
+					}),
+					style.BorderColor(style.Transparent),
+				).TrackScroll(st).Scrollbars(false)
 				sc.Children(func() {
-					ui.Column(c).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
-						ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+					ui.Column().Style(style.Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+						ui.Text(*item.SVG).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.NoWrap(true)).Selectable()
 					})
 				})
-				design.RenderOverlayScrollbars(c, frame, sc, design.OverlayScrollbarOptions{
+				design.RenderOverlayScrollbars(frame, sc, design.OverlayScrollbarOptions{
 					Key:          scrollKey,
 					Scroll:       st,
 					Vertical:     true,
@@ -444,30 +459,30 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 
 func svgStatusKind(status string) stateKind { return pick(status == "ok", stateSuccess, stateWarning) }
 
-func svgItemHeader(c *ui.Context, run core.ReportRun, outputs []core.ReportSVGOutput, index int) {
-	t, item := tokens(c), outputs[index]
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		truncText(c, item.CaseID, t.Type.Body, 700, t.Color.FgPrimary, true)
-		smBadge(c, svgStatusLabel(c, item.Status), svgStatusKind(item.Status), badgeSoft)
-		ui.Box(c).Grow(1)
-		meta := trf(c, "reports.svg.meta_bytes", "bytes", item.Bytes)
+func svgItemHeader(run core.ReportRun, outputs []core.ReportSVGOutput, index int) {
+	t, item := tokens(), outputs[index]
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		truncText(item.CaseID, t.Type.Body, 700, t.Color.FgPrimary, true)
+		smBadge(svgStatusLabel(item.Status), svgStatusKind(item.Status), badgeSoft)
+		ui.Box().Style(style.Grow(1))
+		meta := trf("reports.svg.meta_bytes", "bytes", item.Bytes)
 		if latency := svgCaseLatencyMS(run, outputs, index); latency != nil {
-			meta += " · " + trf(c, "reports.svg.meta_latency", "latency", reportScaled(latency, 1000, "s"))
+			meta += " · " + trf("reports.svg.meta_latency", "latency", reportScaled(latency, 1000, "s"))
 		}
-		captionNum(c, meta).SingleLine()
-	}).FillWidth()
+		captionNum(meta).Style(style.SingleLine(true))
+	}).Style(style.Width(style.Fill))
 }
 
-func svgStatusLabel(c *ui.Context, status string) string {
-	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.svg.status.", status); ok {
+func svgStatusLabel(status string) string {
+	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.svg.status.", status); ok {
 		return msg
 	}
 	return reportText(status)
 }
 
-func svgStatusMessage(c *ui.Context, status string) string {
-	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.svg.message.", status); ok {
+func svgStatusMessage(status string) string {
+	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.svg.message.", status); ok {
 		return msg
 	}
-	return tr(c, "reports.svg.message.not_found")
+	return tr("reports.svg.message.not_found")
 }

@@ -236,7 +236,8 @@ func (s *viewState) triggerUpdateRetry() {
 	s.triggerUpdateCheck()
 }
 
-func (s *viewState) openUpdateURL(c *ui.Context, rawURL string) {
+func (s *viewState) openUpdateURL(rawURL string) {
+	c := ui.Current()
 	rawURL = strings.TrimSpace(rawURL)
 	if !strings.HasPrefix(rawURL, "https://") {
 		return

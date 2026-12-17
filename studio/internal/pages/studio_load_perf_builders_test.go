@@ -115,9 +115,9 @@ func buildSyntheticStudioReportJSON(tb testing.TB, prefix string, runCount, reqC
 				StopReason:     "completed",
 			},
 			Dashboard: inferyard.StudioDashboard{
-				Quality:    inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: ptr(totalPass), Denominator: ptr(totalValid), Excluded: ptr(int64(0))}, Complete: true},
-				Categories: catMetrics,
-				Latency:    inferyard.StudioLatency{SampleCount: ptr(int64(reqCount)), Excluded: ptr(int64(0)), Min: ptr(650.0), P50: ptr(990.0), P95: ptr(1290.0), Max: ptr(650.0 + float64((reqCount-1)*17))},
+				Quality:             inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: ptr(totalPass), Denominator: ptr(totalValid), Excluded: ptr(int64(0))}, Complete: true},
+				Categories:          catMetrics,
+				Latency:             inferyard.StudioLatency{SampleCount: ptr(int64(reqCount)), Excluded: ptr(int64(0)), Min: ptr(650.0), P50: ptr(990.0), P95: ptr(1290.0), Max: ptr(650.0 + float64((reqCount-1)*17))},
 				SampledPeakRSSBytes: ptr(float64(21 << 30)), SampledMinimumAvailableBytes: ptr(float64(38 << 30)),
 				Throughput:           &inferyard.StudioThroughput{RequestsPerSecond: ptr(1.12), OutputTokensPerSecond: ptr(44.8 + float64(r)), GoodputPerSecond: ptr(39.4), DecodeTokensPerSecond: ptr(51.2 + float64(r))},
 				OutputBlockIntervals: &inferyard.StudioOutputBlockIntervals{IntervalCount: 40, RequestCount: int64(reqCount), Min: ptr(12.0), P50: ptr(19.5), P95: ptr(34.0), Max: ptr(48.0)},

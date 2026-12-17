@@ -2,11 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -273,43 +274,70 @@ func (s *viewState) openSweepFromHistory(sweepID string, returnToHistory bool) {
 	r.returnToHistory, r.returnToReports, r.returnReportRef, r.returnReportRun = returnToHistory, false, "", 0
 }
 
-func sweepHistoryBadgeClicked(c *ui.Context, key string) bool {
-	t, scale, label := tokens(c), stateScale(c, stateInfo), tr(c, "sweep.history.badge")
-	btn := ui.ButtonBase(c).Key(key).Label(label).Shrink(0).AlignSelf(ui.Center).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Full).Background(t.Color.Surface).Border(1, scale.Border)
-	if btn.Hovered() {
-		btn.Background(t.Color.SurfaceHover)
-	}
+type sweepBadgeClickKey struct{ key string }
+
+func sweepHistoryBadge(key string, onClick func()) ui.Element {
+	t, scale, label := tokens(), stateScale(stateInfo), tr("sweep.history.badge")
+	btn := ui.ButtonBase().Key(key).Label(label).Style(
+		style.NoShrink(true),
+		style.AlignSelf(style.Center),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+		style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
+		style.Radius(t.Radius.Full),
+		style.Background(t.Color.Surface),
+		style.Hover(style.Background(t.Color.SurfaceHover)),
+		style.BorderWidth(1),
+		style.BorderColor(scale.Border),
+	)
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+		ui.Text(label).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(scale.Fg), style.SingleLine(true))
 	})
-	enter := btn.Shortcut(0, ui.KeyEnter)
-	return btn.Clicked() || enter
+	if onClick != nil {
+		btn.OnClick(onClick).OnShortcut(0, ui.KeyEnter, onClick)
+	}
+	return btn
 }
 
-func (s *viewState) renderHistoryMetadataFooter(c *ui.Context) {
+func sweepHistoryBadgeClicked(key string) bool {
+	pending := pageWindowState(sweepBadgeClickKey{key: key}, func() bool { return false })
+	clicked := false
+	if pending != nil && *pending {
+		*pending = false
+		clicked = true
+	}
+	sweepHistoryBadge(key, func() {
+		if pending != nil {
+			*pending = true
+		}
+		notifyActiveView()
+	})
+	return clicked
+}
+
+func (s *viewState) renderHistoryMetadataFooter() {
 	resultsRoot := cmp.Or(strings.TrimSpace(emptyText(s.history.ResultsRoot)), strings.TrimSpace(emptyText(s.settings.Effective.ResultsRoot)))
-	scannedAt, t := strings.TrimSpace(formatTimestamp(s.history.ScannedAt)), tokens(c)
-	hWrap(c.Key("history-metadata-footer"), t.Space.Rel.Tight, func() {
+	scannedAt, t := strings.TrimSpace(formatTimestamp(s.history.ScannedAt)), tokens()
+	hWrap(t.Space.Rel.Tight, func() {
 		if resultsRoot == "" && scannedAt == "" {
 			return
 		}
 		if resultsRoot != "" {
-			disp := trf(c, "dashboard.history.results_root", "path", resultsRoot)
-			pathTxt := tertiaryCaption(c, disp).MinWidth(0).MaxWidth(460).SingleLine().TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(c, pathTxt, disp, resultsRoot, t.Type.Caption, false)
+			disp := trf("dashboard.history.results_root", "path", resultsRoot)
+			pathTxt := tertiaryCaption(disp).Style(style.MinWidth(0), style.MaxWidth(460), style.SingleLine(true)).TruncateMiddle().Selectable()
+			studioTooltipIfTruncated(pathTxt, disp, resultsRoot, t.Type.Caption, false)
 		}
 		if resultsRoot != "" && scannedAt != "" {
-			tertiaryCaption(c, "·").Shrink(0).SingleLine()
+			tertiaryCaption("·").Style(style.NoShrink(true), style.SingleLine(true))
 		}
 		if scannedAt != "" {
-			mutedNum(c, trf(c, "dashboard.history.meta_scanned", "time", scannedAt)).SingleLine()
+			mutedNum(trf("dashboard.history.meta_scanned", "time", scannedAt)).Style(style.SingleLine(true))
 		}
-	}).MinHeight(captionLineHeight(c)).Transition(sizeHeightTransition(c))
+	}).Style(style.MinHeight(captionLineHeight()), sizeHeightTransition())
 }
 
-func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.RunSummary, lookup sweepRunLookup) {
-	loc := contextLocale(c)
+func (s *viewState) renderRecentHistoryRunRowWithLookup(r core.RunSummary, lookup sweepRunLookup) {
+	loc := contextLocale()
 	modelTitle := historyModel(r)
 	title := modelTitle
 	if b := strings.TrimSpace(emptyText(r.Bundle)); b != "" {
@@ -320,58 +348,65 @@ func (s *viewState) renderRecentHistoryRunRowWithLookup(c *ui.Context, r core.Ru
 		subParts = append(subParts, started)
 	}
 	runPath, sweepID, openedSweep := r.Path, lookup.sweepIDForRun(r), false
-	compactListRowCard(c, "bench-recent-run-"+runPath, func(iconR float32) listRowOptions {
+	compactListRowCard("bench-recent-run-"+runPath, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Selected:       s.historyDetailPath != "" && s.historyDetailPath == runPath,
-			Leading:        func() { modelIconBox(c, s.modelIconHint(modelTitle), 32, iconR) },
+			Leading:        func() { modelIconBox(s.modelIconHint(modelTitle), 32, iconR) },
 			Title:          title,
 			Subtitle:       strings.Join(subParts, " · "),
 			MiddleTruncate: true,
 			Trailing: func() {
-				if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-sweep-"+runPath) {
-					openedSweep = true
-					s.openSweepFromHistory(sweepID, false)
+				if sweepID != "" {
+					sweepHistoryBadge("bench-recent-sweep-"+runPath, func() {
+						openedSweep = true
+						s.openSweepFromHistory(sweepID, false)
+						s.notify()
+					})
 				}
 				if s.canResumeHistoryRun(r) {
-					smBadge(c, tr(c, "dashboard.history.badge_resumable"), stateWarning, badgeSoft)
+					smBadge(tr("dashboard.history.badge_resumable"), stateWarning, badgeSoft)
 				}
-				smBadge(c, stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
+				smBadge(stateLabelFor(loc, r.Status), historyStatusKind(r.Status), badgeDot)
 			},
 			OnClick: func() {
 				if !openedSweep && s.openedSweepID() == "" {
 					s.openHistoryRunDetail(runPath)
+					s.notify()
 				}
 			},
 		}
 	}, nil)
 }
 
-func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.ReportSummary, lookup sweepRunLookup) {
-	t, sweepID, openedSweep := tokens(c), lookup.sweepIDForReport(rep), false
-	compactListRowCard(c, "bench-recent-rep-"+rep.ReportId, func(iconR float32) listRowOptions {
+func (s *viewState) renderRecentReportRowWithLookup(rep core.ReportSummary, lookup sweepRunLookup) {
+	t, sweepID, openedSweep := tokens(), lookup.sweepIDForReport(rep), false
+	compactListRowCard("bench-recent-rep-"+rep.ReportId, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading: func() {
-				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
+				ui.Box().Style(style.Width(32), style.Height(32), style.Radius(iconR), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					design.Icon(remixicon.FileText).Style(style.Width(16), style.Height(16), style.TextColor(t.Color.FgSecondary))
 				})
 			},
-			Title:          reportHeadingFor(c, rep),
-			Subtitle:       reportSubheadingFor(c, rep),
+			Title:          reportHeadingFor(rep),
+			Subtitle:       reportSubheadingFor(rep),
 			MiddleTruncate: true,
 			Trailing: func() {
-				if sweepID != "" && sweepHistoryBadgeClicked(c, "bench-recent-rep-sweep-"+rep.ReportId) {
-					openedSweep = true
-					s.openSweepFromHistory(sweepID, false)
+				if sweepID != "" {
+					sweepHistoryBadge("bench-recent-rep-sweep-"+rep.ReportId, func() {
+						openedSweep = true
+						s.openSweepFromHistory(sweepID, false)
+						s.notify()
+					})
 				}
 				if !rep.Unreadable {
-					exclusivityBadge(c, s.reportExclusivity(rep.ReportId))
+					exclusivityBadge(s.reportExclusivity(rep.ReportId))
 				}
-				smBadge(c, tr(c, "common.report"), stateSuccess, badgeSoft)
+				smBadge(tr("common.report"), stateSuccess, badgeSoft)
 			},
 			OnClick: func() {
 				if !openedSweep && s.openedSweepID() == "" {
 					s.openReport(rep.ReportId)
+					s.notify()
 				}
 			},
 		}

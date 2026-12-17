@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -225,32 +226,38 @@ func (s *viewState) handleExtConnProbeResult(serviceID, modelName, engineName, e
 	}
 }
 
-func (s *viewState) extConnCheckDialog(c *ui.Context) {
+func (s *viewState) extConnCheckDialog() {
 	d := s.extCheckDialog
-	title := tr(c, "services.ext_check.title")
+	title := tr("services.ext_check.title")
 	canDedicated := !d.hasBudget || d.memoryBudget.Enough
-	alertDialogScaffold(c, &s.extCheckDialog.open, alertDialogSpec{
+	alertDialogScaffold(&s.extCheckDialog.open, alertDialogSpec{
 		Key:         "ext-conn-check-dialog",
 		Title:       title,
 		WidthSpaces: 135,
 		Body: func() {
-			t := tokens(c)
-			prettyText(c, trf(c, "services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).TextColor(t.Color.FgSecondary)
+			t := tokens()
+			prettyText(trf("services.ext_check.desc", "port", strconv.Itoa(d.probe.Port))).Style(style.TextColor(t.Color.FgSecondary))
 			if len(d.probe.Clients) > 0 {
-				clientsHost := applyMaterial(c, ui.Column(c.Key("ext-check-clients-host")).FillWidth().MaxHeight(160).Clip(), materialSunken)
-				clientsScroll := ui.Local(clientsHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+				clientsHost := applyMaterial(ui.Column().Key("ext-check-clients-host").Style(style.Width(style.Fill), style.MaxHeight(160), style.Overflow(style.Clip)), materialSunken)
+				var clientsScroll *ui.ScrollState
+				if slot := pageWindowState("ext-check-clients-scroll", ui.NewScrollState); slot != nil {
+					clientsScroll = *slot
+				}
+				if clientsScroll == nil {
+					clientsScroll = ui.NewScrollState()
+				}
 				clientsHost.Children(func() {
-					sc := ui.Scroll(c.Key("ext-check-clients-scroll")).FillWidth().MaxHeight(160).
+					sc := ui.ScrollView().Key("ext-check-clients-scroll").Style(style.Width(style.Fill), style.MaxHeight(160)).
 						TrackScroll(clientsScroll).Scrollbars(false)
 					sc.Children(func() {
-						vStack(c, t.Space.Rel.Atomic, func() {
-							balancedText(c, tr(c, "services.ext_check.clients_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+						vStack(t.Space.Rel.Atomic, func() {
+							balancedText(tr("services.ext_check.clients_label")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
 							for _, client := range d.probe.Clients {
-								captionNum(c, client)
+								captionNum(client)
 							}
-						}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+						}).Style(style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX))
 					})
-					design.RenderOverlayScrollbars(c, clientsHost, sc, design.OverlayScrollbarOptions{
+					design.RenderOverlayScrollbars(clientsHost, sc, design.OverlayScrollbarOptions{
 						Key:          "ext-check-clients",
 						Scroll:       clientsScroll,
 						Vertical:     true,
@@ -262,9 +269,9 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 			if d.hasBudget {
 				rem, est := fmt.Sprintf("%.1f", d.memoryBudget.RemainingGB), fmt.Sprintf("%.1f", d.memoryBudget.EstimatedGB)
 				if canDedicated {
-					prettyText(c, trf(c, "services.ext_check.memory_enough", "remaining", rem, "est", est)).TextColor(t.Color.FgSecondary)
+					prettyText(trf("services.ext_check.memory_enough", "remaining", rem, "est", est)).Style(style.TextColor(t.Color.FgSecondary))
 				} else {
-					compactNotice(c, stateWarning, trf(c, "services.ext_check.memory_insufficient", "remaining", rem, "est", est))
+					compactNotice(stateWarning, trf("services.ext_check.memory_insufficient", "remaining", rem, "est", est))
 				}
 			}
 		},
@@ -282,13 +289,17 @@ func (s *viewState) extConnCheckDialog(c *ui.Context) {
 				} else {
 					s.openBenchmarksFlow()
 				}
+				s.notify()
 			}
-			button(c, tr(c, "common.cancel")).OnClick(func() { s.extCheckDialog.open = false })
-			outlineButton(c, tr(c, "services.ext_check.action.benchmark_anyway")).OnClick(func() {
+			button(tr("common.cancel")).OnClick(func() {
+				s.extCheckDialog.open = false
+				s.notify()
+			})
+			outlineButton(tr("services.ext_check.action.benchmark_anyway")).OnClick(func() {
 				applyTarget("reuse", core.ExclusivityExternal, core.InitialExclusivityEvidenceFromProbe(d.probe))
 			})
 			if canDedicated {
-				primaryButton(c, tr(c, "services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "", nil) })
+				primaryButton(tr("services.ext_check.action.dedicated_instance")).OnClick(func() { applyTarget("isolated", "", nil) })
 			}
 		},
 	})

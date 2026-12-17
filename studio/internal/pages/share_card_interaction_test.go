@@ -12,14 +12,14 @@ func TestShareCardBlocksStaleExportAndRetries(t *testing.T) {
 	s := readyState("reports")
 	sink := &stubShareCardSink{}
 	s.shareCardSink = sink
-	s.openShareCard(nil, buildSingleRunShareCard(l10n.CurrentLocale(), sampleBatchRuns()[0], ""))
+	s.openShareCard(buildSingleRunShareCard(l10n.CurrentLocale(), sampleBatchRuns()[0], ""))
 	st := s.shareCard
 	updates := make(chan func(), 1)
 	s.updateWindow = func(cb func()) { updates <- cb }
 	st.opts.ThemeMode = core.ThemeDark
 	s.triggerShareCardRender()
-	s.copyShareCardImage(nil)
-	s.saveShareCardImage(nil)
+	s.copyShareCardImage()
+	s.saveShareCardImage()
 	if st.canExport() || len(sink.copied) != 0 || len(sink.saved) != 0 {
 		t.Fatal("cannot export the previous image while rendering")
 	}

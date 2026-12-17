@@ -1,6 +1,12 @@
 package design
 
-import "github.com/egoist/mygo/ui"
+import (
+	"math"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 const (
 	landmarkStripWidth    float32 = 44
@@ -18,7 +24,7 @@ type resolvedLandmark struct {
 	Active  bool
 }
 
-func resolveLandmarks(c *ui.Context, raw []ScrollbarLandmark, scRect ui.Rect, scrollY, viewH, contentH, trackLen float32) []resolvedLandmark {
+func resolveLandmarks(raw []ScrollbarLandmark, scRect ui.Rect, scrollY, viewH, contentH, trackLen float32) []resolvedLandmark {
 	if len(raw) == 0 || contentH <= viewH+0.5 || trackLen <= 2*ScrollbarEndInset {
 		return nil
 	}
@@ -29,8 +35,8 @@ func resolveLandmarks(c *ui.Context, raw []ScrollbarLandmark, scRect ui.Rect, sc
 
 	for _, lm := range raw {
 		offY := lm.OffsetY
-		if lm.Handle != nil {
-			if b := lm.Handle.Bounds(c); b.H > 0 || b.W > 0 {
+		if lm.Target.Valid() {
+			if b := elementRect(lm.Target); b.H > 0 || b.W > 0 {
 				offY = max(0, (b.Y-scRect.Y)+scrollY)
 			}
 		}
@@ -97,20 +103,29 @@ func paintOverlayLandmarks(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 	}
 }
 
+func measureSpan(p *ui.Painter, maxW float32, span ui.Span) (float32, float32) {
+	layout := p.ShapeText(span.Text, span.Style, maxW)
+	if layout == nil {
+		return 0, 0
+	}
+	return layout.Width, layout.Height
+}
+
 func fitSpanHeight(p *ui.Painter, maxW, maxH float32, span ui.Span) (ui.Span, float32, float32) {
-	w, h := p.MeasureText(maxW, span)
+	w, h := measureSpan(p, maxW, span)
 	if maxH <= 0 || h <= maxH+0.5 || span.Text == "" {
 		return span, w, h
 	}
 	runes := []rune(span.Text)
 	lo, hi := 1, len(runes)
-	best := ui.Span{Text: "…", Size: span.Size, Weight: span.Weight, Color: span.Color}
-	bestW, bestH := p.MeasureText(maxW, best)
+	best := span
+	best.Text = "…"
+	bestW, bestH := measureSpan(p, maxW, best)
 	for lo <= hi {
 		mid := (lo + hi) / 2
 		cand := span
 		cand.Text = string(runes[:mid]) + "…"
-		cw, ch := p.MeasureText(maxW, cand)
+		cw, ch := measureSpan(p, maxW, cand)
 		if ch <= maxH+0.5 {
 			best, bestW, bestH = cand, cw, ch
 			lo = mid + 1
@@ -136,12 +151,12 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	var tagSpan ui.Span
 	if lm.Tag != "" {
 		tagSpan = ui.Span{
-			Text:   lm.Tag,
-			Size:   max(10, t.Type.ShellDetail),
-			Weight: 600,
-			Color:  t.Color.Accent.Alpha(alpha),
+			Text: lm.Tag,
+			Style: s.Of(s.FontSize(max(10, t.Type.ShellDetail)),
+				s.FontWeight(600),
+				s.TextColor(t.Color.Accent.Alpha(alpha))),
 		}
-		tagW, tagH = p.MeasureText(112, tagSpan)
+		tagW, tagH = measureSpan(p, 112, tagSpan)
 		pillW = tagW + 12
 		pillH = max(float32(18), tagH+4)
 	}
@@ -154,10 +169,10 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	prevMaxH := t.Type.ShellDetail * 3.4
 
 	titleSpan := ui.Span{
-		Text:   lm.Label,
-		Size:   t.Type.Caption,
-		Weight: 600,
-		Color:  t.Color.FgPrimary.Alpha(alpha),
+		Text: lm.Label,
+		Style: s.Of(s.FontSize(t.Type.Caption),
+			s.FontWeight(600),
+			s.TextColor(t.Color.FgPrimary.Alpha(alpha))),
 	}
 	titleSpan, titleW, titleH := fitSpanHeight(p, titleAvailW, titleMaxH, titleSpan)
 
@@ -165,9 +180,9 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	var prevSpan ui.Span
 	if lm.Preview != "" {
 		prevSpan = ui.Span{
-			Text:  lm.Preview,
-			Size:  t.Type.ShellDetail,
-			Color: t.Color.FgSecondary.Alpha(alpha),
+			Text: lm.Preview,
+			Style: s.Of(s.FontSize(t.Type.ShellDetail),
+				s.TextColor(t.Color.FgSecondary.Alpha(alpha))),
 		}
 		prevSpan, prevW, prevH = fitSpanHeight(p, innerMaxW, prevMaxH, prevSpan)
 	}
@@ -202,9 +217,9 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	border := t.Color.BorderDefault
 	border.A = uint8(float32(border.A) * alpha)
 
-	p.Shadow(cardRect, t.Radius.Control, 0, 4, 14, 0, ui.RGBA(0, 0, 0, 0.16*alpha))
+	p.Shadow(cardRect, t.Radius.Control, 0, 4, 14, 0, s.RGBA(0, 0, 0, 0.16*alpha))
 	p.Fill(cardRect, bg, t.Radius.Control)
-	p.Stroke(cardRect, border, t.Radius.Control, 1)
+	p.Border(cardRect, border, 1, t.Radius.Control)
 
 	if pillW > 0 {
 		pillX := cardX + cardW - padX - pillW
@@ -221,5 +236,101 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 		p.Clip(ui.Rect{X: cardX + padX, Y: cardY + padY + titleH + gap, W: cardW - padX*2, H: prevH + 2}, 0, func() {
 			p.RichText(cardX+padX, cardY+padY+titleH+gap, cardW-padX*2, prevSpan)
 		})
+	}
+}
+
+func thumbStartForLen(trackLen, thumbLen, offset, maxOff, endInset float32) float32 {
+	inner := max(trackLen-2*endInset, 0)
+	travel := max(inner-thumbLen, 0)
+	frac := float32(0)
+	if maxOff > 0 {
+		frac = max(0, min(offset/maxOff, 1))
+	}
+	return endInset + travel*frac
+}
+
+func computeVisibilityAlpha(mode ScrollbarVisibilityMode, active bool, lastActivity, now time.Time, reduced bool) (alpha float32, animating bool) {
+	if mode == ScrollbarModeAlways {
+		return 1, false
+	}
+	if active {
+		return 1, false
+	}
+	if lastActivity.IsZero() {
+		return 0, false
+	}
+	elapsed := now.Sub(lastActivity)
+	if elapsed < ScrollbarFadeDelay {
+		return 1, false
+	}
+	if reduced {
+		return 0, false
+	}
+	fadeElapsed := elapsed - ScrollbarFadeDelay
+	if fadeElapsed >= ScrollbarFadeDuration {
+		return 0, false
+	}
+	return 1 - float32(fadeElapsed)/float32(ScrollbarFadeDuration), true
+}
+
+func frameDeltaSeconds(st *overlayAxisState, now time.Time) float32 {
+	if st.lastFrameTime.IsZero() {
+		st.lastFrameTime = now
+		return 0.016
+	}
+	dt := float32(now.Sub(st.lastFrameTime).Seconds())
+	st.lastFrameTime = now
+	if dt <= 0 {
+		return 0.001
+	}
+	if dt > 0.1 {
+		return 0.1
+	}
+	return dt
+}
+
+func stepToward(current, target, dt, rate float32, reduced bool) (float32, bool) {
+	if reduced {
+		return target, false
+	}
+	if absDiff(current, target) < 0.01 {
+		return target, false
+	}
+	alpha := float32(1 - math.Exp(float64(-rate*dt)))
+	next := current + (target-current)*alpha
+	if absDiff(next, target) < 0.01 {
+		return target, false
+	}
+	return next, true
+}
+
+func elementRect(el ui.Element) ui.Rect {
+	if r := el.Bounds(); r.W > 0 && r.H > 0 {
+		return r
+	}
+	return el.LayoutBounds()
+}
+
+func absDiff(a, b float32) float32 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+func overlayTokensForTheme(th *ui.Theme, accent string, highContrast bool) Tokens {
+	colors := ColorTokensFor(th, accent, highContrast)
+	space := SpaceTokensFor(th)
+	radius, card, metric := SurfaceTokensFor(th)
+	return Tokens{
+		Color:     colors,
+		Space:     space,
+		Type:      TypeTokensFor(th),
+		Control:   ControlTokensFor(th),
+		Radius:    radius,
+		Elevation: ElevationTokensFor(th.Dark),
+		Card:      card,
+		Metric:    metric,
+		State:     StateColorsFor(colors),
 	}
 }

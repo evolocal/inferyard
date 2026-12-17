@@ -5,19 +5,20 @@ import (
 	"math"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // FontScaleFactor returns how much larger the active font size is relative to
 // Studio's default font tier across platforms (in-app FontSize + OS TextScale).
-func FontScaleFactor(c *ui.Context) float32 {
+func FontScaleFactor() float32 {
+	c := ui.Current()
 	if c == nil {
 		return 1
 	}
-	scale := FontSizeSpecFor(FontSizeFor(c)).Scale
+	scale := FontSizeSpecFor(FontSizeFor()).Scale
 	if ts := c.Preferences().TextScale; ts > 1 {
 		scale *= ts
 	}
@@ -32,34 +33,27 @@ type contentWidthHintState struct {
 	stack      []float32
 }
 
-func contentWidthHintSlot(c *ui.Context) *contentWidthHintState {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "design.content.width.hint", func() contentWidthHintState {
+func contentWidthHintSlot() *contentWidthHintState {
+	return windowState("design.content.width.hint", func() contentWidthHintState {
 		return contentWidthHintState{}
 	})
 }
 
 // SetContentWidthHint records the active shell content area width for Frame-1
 // responsive layout fallbacks before containers have measured LayoutBounds.
-func SetContentWidthHint(c *ui.Context, width float32) {
-	if st := contentWidthHintSlot(c); st != nil {
+func SetContentWidthHint(width float32) {
+	if st := contentWidthHintSlot(); st != nil {
 		st.shellWidth = width
 	}
 }
 
 // WithContainerWidthHint temporarily overrides EstimatedContentWidth for nested
 // containers (dialogs, drawers, cards, split columns) during Frame-1 layout.
-func WithContainerWidthHint(c *ui.Context, width float32, fn func()) {
+func WithContainerWidthHint(width float32, fn func()) {
 	if fn == nil {
 		return
 	}
-	st := contentWidthHintSlot(c)
+	st := contentWidthHintSlot()
 	if st == nil || width <= 0 {
 		fn()
 		return
@@ -75,8 +69,8 @@ func WithContainerWidthHint(c *ui.Context, width float32, fn func()) {
 
 // HasContainerWidthHint reports whether a shell or scoped container width hint
 // is active on the current root context.
-func HasContainerWidthHint(c *ui.Context) bool {
-	st := contentWidthHintSlot(c)
+func HasContainerWidthHint() bool {
+	st := contentWidthHintSlot()
 	if st == nil {
 		return false
 	}
@@ -88,11 +82,12 @@ func HasContainerWidthHint(c *ui.Context) bool {
 
 // EstimatedContentWidth returns an approximate page content width when a container
 // has not completed its first layout pass yet.
-func EstimatedContentWidth(c *ui.Context) float32 {
+func EstimatedContentWidth() float32 {
+	c := ui.Current()
 	if c == nil {
 		return 520
 	}
-	if st := contentWidthHintSlot(c); st != nil {
+	if st := contentWidthHintSlot(); st != nil {
 		if n := len(st.stack); n > 0 && st.stack[n-1] > 0 {
 			return st.stack[n-1]
 		}
@@ -100,16 +95,16 @@ func EstimatedContentWidth(c *ui.Context) float32 {
 			return st.shellWidth
 		}
 	}
-	winW, _ := c.Size()
+	winW := c.Size().Get().Width
 	if winW <= 0 {
 		return 520
 	}
-	return max(float32(280), winW-232-TokensOf(c).Space.Inset.Page*2)
+	return max(float32(280), winW-232-TokensOf().Space.Inset.Page*2)
 }
 
 // ContainerWidth returns el's measured width from layout, falling back to fallback
 // (or EstimatedContentWidth when fallback <= 0) before the first layout pass.
-func ContainerWidth(c *ui.Context, el ui.Element, fallback float32) float32 {
+func ContainerWidth(el ui.Element, fallback float32) float32 {
 	if el.Valid() {
 		if w := el.LayoutBounds().W; w > 0 {
 			return w
@@ -121,21 +116,21 @@ func ContainerWidth(c *ui.Context, el ui.Element, fallback float32) float32 {
 	if fallback > 0 {
 		return fallback
 	}
-	return EstimatedContentWidth(c)
+	return EstimatedContentWidth()
 }
 
 // CompactForWidth evaluates a container-width breakpoint scaled by the active font size.
-func CompactForWidth(c *ui.Context, containerW, thresholdAtDefault float32) bool {
-	return containerW > 0 && containerW < thresholdAtDefault*FontScaleFactor(c)
+func CompactForWidth(containerW, thresholdAtDefault float32) bool {
+	return containerW > 0 && containerW < thresholdAtDefault*FontScaleFactor()
 }
 
 // GridColumnsForWidth chooses between 1 and maxCols columns so each column keeps at
 // least minColWidth (scaled by FontScaleFactor) inside containerW.
-func GridColumnsForWidth(c *ui.Context, containerW, minColWidth, gap float32, maxCols int) int {
+func GridColumnsForWidth(containerW, minColWidth, gap float32, maxCols int) int {
 	if maxCols <= 1 || containerW <= 0 || minColWidth <= 0 {
 		return 1
 	}
-	need := minColWidth * FontScaleFactor(c)
+	need := minColWidth * FontScaleFactor()
 	for cols := maxCols; cols >= 1; cols-- {
 		perCol := (containerW - gap*float32(cols-1)) / float32(cols)
 		if perCol >= need {
@@ -147,18 +142,19 @@ func GridColumnsForWidth(c *ui.Context, containerW, minColWidth, gap float32, ma
 
 // FitMetricScale returns a shared font size (between 85% and 100% of baseSize) so
 // every comparable number in samples fits availW without truncating digits.
-func FitMetricScale(c *ui.Context, samples []string, baseSize float32, weight int, availW float32) float32 {
+func FitMetricScale(samples []string, baseSize float32, weight int, availW float32) float32 {
+	c := ui.Current()
 	if c == nil || availW <= 0 || baseSize <= 0 || len(samples) == 0 {
 		return baseSize
 	}
 	var maxW float32
+	attrs := style.Of(style.FontSize(baseSize), style.FontWeight(style.Weight(weight)), style.FontFeatures("tnum"))
 	for _, s := range samples {
 		if s == "" {
 			continue
 		}
-		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: baseSize, Weight: weight, Features: "tnum"})
-		if w > maxW {
-			maxW = w
+		if layout := c.ShapeText(s, attrs, 0); layout != nil && layout.Width > maxW {
+			maxW = layout.Width
 		}
 	}
 	if maxW <= availW || maxW <= 0 {
@@ -190,13 +186,18 @@ func CompactNumber(v float64) string {
 
 // CompactTimestamp shortens an ISO/Studio timestamp ("2026-12-09 14:30:22") by format
 // rather than cutting characters mid-digit.
-func CompactTimestamp(c *ui.Context, full string, fontSize float32, availW float32) string {
+func CompactTimestamp(full string, fontSize float32, availW float32) string {
+	c := ui.Current()
 	trimmed := strings.TrimSpace(full)
 	if trimmed == "" || c == nil || availW <= 0 {
 		return trimmed
 	}
+	attrs := style.Of(style.FontSize(fontSize), style.FontFeatures("tnum"))
 	fits := func(s string) bool {
-		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: fontSize, Features: "tnum"})
+		var w float32
+		if layout := c.ShapeText(s, attrs, 0); layout != nil {
+			w = layout.Width
+		}
 		return w <= availW
 	}
 	if fits(trimmed) {
@@ -255,27 +256,22 @@ func GraphemeByteOffsets(s string) []int {
 	if s == "" {
 		return []int{0}
 	}
-	layout := ui.ShapeText(s, ui.Font{}, 0)
+	layout := ui.ShapeText(s, style.Attr{}, 0)
 	if layout == nil {
 		return runeByteOffsets(s)
 	}
-	// Map UTF-16 code-unit index -> UTF-8 byte offset.
-	utf16ToByte := make(map[int]int, len(s)+1)
-	u16 := 0
-	for bi, r := range s {
-		utf16ToByte[u16] = bi
-		u16 += utf16.RuneLen(r)
-	}
-	utf16ToByte[u16] = len(s)
+	// NextBoundary operates on rune indices in MyGo 1.0; map rune index -> UTF-8 byte offset.
+	runeToByte := runeByteOffsets(s)
+	runeCount := len(runeToByte) - 1
 
 	offsets := []int{0}
 	pos := 0
-	for pos < u16 {
+	for pos < runeCount {
 		next := layout.NextBoundary(pos)
-		if next <= pos {
+		if next <= pos || next > runeCount {
 			break
 		}
-		if bi, ok := utf16ToByte[next]; ok && bi > offsets[len(offsets)-1] {
+		if bi := runeToByte[next]; bi > offsets[len(offsets)-1] {
 			offsets = append(offsets, bi)
 		}
 		pos = next
@@ -303,23 +299,38 @@ func isOpeningPunct(r rune) bool {
 	return false
 }
 
-// FitCanvasSingleLine measures span with p.MeasureText and truncates on whole
+func measureCanvasSpanWidth(p *ui.Painter, span ui.Span) float32 {
+	if span.Text == "" {
+		return 0
+	}
+	var layout *ui.TextLayout
+	if p != nil {
+		layout = p.ShapeText(span.Text, span.Style, 0)
+	} else {
+		layout = ui.ShapeText(span.Text, span.Style, 0)
+	}
+	if layout == nil {
+		return 0
+	}
+	return layout.Width
+}
+
+// FitCanvasSingleLine measures span with p.ShapeText and truncates on whole
 // Unicode grapheme cluster boundaries (never splitting emoji sequences).
 // When middle is true, it keeps both leading and trailing clusters (preserving
 // distinguishing suffixes such as quantization tags or engine names).
 func FitCanvasSingleLine(p *ui.Painter, span ui.Span, maxW float32, middle bool) (ui.Span, float32) {
 	if maxW <= 0 || span.Text == "" {
-		w, _ := p.MeasureText(0, span)
-		return span, w
+		return span, measureCanvasSpanWidth(p, span)
 	}
-	w, _ := p.MeasureText(0, span)
+	w := measureCanvasSpanWidth(p, span)
 	if w <= maxW {
 		return span, w
 	}
 	offsets := GraphemeByteOffsets(span.Text)
 	best := span
 	best.Text = "…"
-	bestW, _ := p.MeasureText(0, best)
+	bestW := measureCanvasSpanWidth(p, best)
 	if len(offsets)-1 <= 0 {
 		return best, bestW
 	}
@@ -336,7 +347,7 @@ func fitCanvasEndTruncated(p *ui.Painter, span ui.Span, offsets []int, maxW floa
 		end := trimEndBeforeSpaceOrOpenPunct(span.Text, offsets, mid)
 		cand := span
 		cand.Text = span.Text[:offsets[end]] + "…"
-		cw, _ := p.MeasureText(0, cand)
+		cw := measureCanvasSpanWidth(p, cand)
 		if cw <= maxW {
 			lo, best, bestW = mid, cand, cw
 		} else {
@@ -373,7 +384,7 @@ func fitCanvasMiddleTruncated(p *ui.Painter, span ui.Span, offsets []int, maxW f
 		tailStart := offsets[n-tailCount]
 		cand := span
 		cand.Text = strings.TrimRightFunc(span.Text[:headEnd], unicode.IsSpace) + "…" + strings.TrimLeftFunc(span.Text[tailStart:], unicode.IsSpace)
-		cw, _ := p.MeasureText(0, cand)
+		cw := measureCanvasSpanWidth(p, cand)
 		if cw <= maxW {
 			best, bestW = cand, cw
 			lo = keep + 1

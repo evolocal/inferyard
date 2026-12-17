@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -34,41 +34,61 @@ type caseDetailItem struct {
 	OnNext          func()
 }
 
-func (s *viewState) copyCaseText(c *ui.Context, content string) {
-	s.copyToClipboardKeys(c, content, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
+func (s *viewState) copyCaseText(content string) {
+	s.copyToClipboardKeys(content, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
 }
 
-func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
-	return withDisabledTooltip(c, label, func() ui.Element {
-		t := tokens(c)
-		b := components.Button(c, "", variant).Size(28, 28).Padding(0).Radius(t.Radius.Control).Label(label).Disabled(disabled)
+func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
+	return withDisabledTooltip(label, func() ui.Element {
+		t := tokens()
+		attrs := []style.Attr{
+			style.Width(28),
+			style.Height(28),
+			style.Padding(0),
+			style.Radius(t.Radius.Control),
+		}
 		iconColor := t.Color.FgSecondary
-		if variant == components.ButtonOutline {
-			bg := hoverPressColor(b, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, disabled)
-			iconColor = t.Color.FgPrimary
+		if variant == design.ButtonOutline {
 			if disabled {
-				bg, iconColor = t.Color.Sunken, t.Color.FgTertiary
+				iconColor = t.Color.FgTertiary
+				attrs = append(attrs,
+					style.Background(t.Color.Sunken),
+					style.BorderWidth(1),
+					style.BorderColor(t.Color.BorderDefault),
+				)
+			} else {
+				iconColor = t.Color.FgPrimary
+				attrs = append(attrs,
+					style.Background(t.Color.Surface),
+					style.Hover(style.Background(t.Color.SurfaceHover)),
+					style.Pressed(style.Background(t.Color.SurfacePressed)),
+					style.BorderWidth(1),
+					style.BorderColor(t.Color.BorderDefault),
+				)
 			}
-			b.Background(bg).Border(1, t.Color.BorderDefault)
 		} else if disabled {
 			iconColor = t.Color.FgTertiary
-		} else if b.Pressed() || b.Hovered() {
-			iconColor = t.Color.FgPrimary
+		} else {
+			attrs = append(attrs,
+				style.TextColor(t.Color.FgSecondary),
+				style.Hover(style.TextColor(t.Color.FgPrimary)),
+				style.Pressed(style.TextColor(t.Color.FgPrimary)),
+			)
 		}
-		b.Children(func() { remixicon.Icon(c, icon, iconSize, iconColor, b) })
+		b := design.Button("", variant).Style(attrs...).Label(label).Disabled(disabled)
+		b.Children(func() { remixicon.Icon(icon, iconSize, iconColor, b) })
 		return b
 	})
 }
 
-func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool, item caseDetailItem) {
-	c.Key(modalKey)
-	if !*open {
-		ui.Overlay(c, func() {})
+func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetailItem, onClose func()) {
+	if !open {
 		return
 	}
 
-	t := tokens(c)
-	winW, winH := c.Size()
+	t := tokens()
+	sz := currentWindowSize()
+	winW, winH := sz.Width, sz.Height
 	if winW <= 0 {
 		winW = 1120
 	}
@@ -84,98 +104,119 @@ func (s *viewState) caseDetailDrawer(c *ui.Context, modalKey string, open *bool,
 	modalW := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80)))
 	maxModalH := min(float32(680), max(float32(340), winH-96))
 
-	ariaTitle := tr(c, "detail.case_drawer.title")
+	ariaTitle := tr("detail.case_drawer.title")
 	headerTitle := cmp.Or(item.CaseID, ariaTitle)
-	requestRecede(c)
+	requestRecede()
 
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(t.Color.Backdrop).Transition(scrimTransition(c, motionPreview))
-		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space.Inset.Page).Modal()
-		if back.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {
-			*open = false
+	closeModal := func() {
+		if onClose != nil {
+			onClose()
 		}
-		if item.OnPrev != nil && back.OverlayShortcut(ui.Alt, ui.KeyLeft) {
-			item.OnPrev()
+		s.notify()
+	}
+
+	ui.Overlay(func() {
+		ui.Box().Key(modalKey+"-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Background(t.Color.Backdrop), scrimTransition(motionPreview))
+		back := ui.Row().Key(modalKey).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Page)).Modal()
+		back.OnClick(closeModal).OverlayShortcut(0, ui.KeyEscape, closeModal)
+		if item.OnPrev != nil {
+			onPrev := item.OnPrev
+			back.OverlayShortcut(ui.Alt, ui.KeyLeft, func() {
+				onPrev()
+				s.notify()
+			})
 		}
-		if item.OnNext != nil && back.OverlayShortcut(ui.Alt, ui.KeyRight) {
-			item.OnNext()
+		if item.OnNext != nil {
+			onNext := item.OnNext
+			back.OverlayShortcut(ui.Alt, ui.KeyRight, func() {
+				onNext()
+				s.notify()
+			})
 		}
 		back.Children(func() {
 			panel := applyShadow(
-				ui.Column(c).Lang(uiLang(c)).Role(ui.RoleDialog).Label(ariaTitle).
-					Width(modalW).MaxWidthPercent(94).Height(maxModalH).Padding(0).Gap(0).
-					Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).Radius(t.Radius.Modal).Clip().TextColor(t.Color.FgPrimary),
+				ui.Column().Lang(uiLang()).Role(ui.RoleDialog).Label(ariaTitle).
+					Style(style.Width(modalW), style.MaxWidth(style.Percent(94)), style.Height(maxModalH), style.Padding(0), style.Gap(0), style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Radius(t.Radius.Modal), style.Overflow(style.Clip), style.TextColor(t.Color.FgPrimary)),
 				t.Elevation.LG,
 			)
-			panel.Clicked()
+			panel.OnClick(func() {})
 			panel.Children(func() {
-				s.caseModalHeader(c, headerTitle, item, func() { *open = false })
-				cardDivider(c).Shrink(0)
-				s.caseModalBody(c, caseModalBodySpec{
+				s.caseModalHeader(headerTitle, item, closeModal)
+				cardDivider().Style(style.NoShrink(true))
+				s.caseModalBody(caseModalBodySpec{
 					item: item, hasPrompt: hasPrompt, hasResponse: hasResponse,
 					showExpected: showExpected, split: split, maxModalH: maxModalH,
 				})
 			})
-			previewEntrance(c, panel)
+			previewEntrance(panel)
 		})
 	})
 }
 
-func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item caseDetailItem, onClose func()) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().MinWidth(0).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group).
-		Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Inset.Surface, t.Space.Inset.Page).
-		Background(t.Color.Elevated).Children(func() {
-		vGrow(c, t.Space.Rel.Tight, func() {
-			rowMinH := badgeRowMinHeight(c)
-			hWrap(c, t.Space.Rel.Tight, func() {
-				truncTextMiddle(c, headerTitle, c.Theme().Rem(1.25), 700, t.Color.FgPrimary, true).MaxWidthPercent(100).Selectable()
+func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, onClose func()) {
+	t := tokens()
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Inset.Surface, t.Space.Inset.Page), style.Background(t.Color.Elevated)).Children(func() {
+		vGrow(t.Space.Rel.Tight, func() {
+			rowMinH := badgeRowMinHeight()
+			hWrap(t.Space.Rel.Tight, func() {
+				truncTextMiddle(headerTitle, currentTheme().Rem(1.25), 700, t.Color.FgPrimary, true).Style(style.MaxWidth(style.Percent(100))).Selectable()
 				if item.StateLabel != "" {
-					smBadge(c, item.StateLabel, item.StateKind, badgeDot)
+					smBadge(item.StateLabel, item.StateKind, badgeDot)
 				}
 				if item.HasQualityBadge && item.QualityText != "" {
-					smBadge(c, item.QualityText, item.QualityKind, badgeSoft)
+					smBadge(item.QualityText, item.QualityKind, badgeSoft)
 				} else if item.QualityText != "" && item.QualityText != "—" {
-					smBadge(c, item.QualityText, stateNeutral, badgeSoft)
+					smBadge(item.QualityText, stateNeutral, badgeSoft)
 				}
-			}).MinHeight(rowMinH)
-			hWrap(c, t.Space.Rel.Group, func() {
+			}).Style(style.MinHeight(rowMinH))
+			hWrap(t.Space.Rel.Group, func() {
 				if item.Category != "" && item.Category != "—" {
-					hCenter(c, t.Space.Rel.Atomic, func() {
-						components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						secondaryCaption(c, item.Category).SingleLine()
+					hCenter(t.Space.Rel.Atomic, func() {
+						design.Icon(remixicon.Layers).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+						secondaryCaption(item.Category).Style(style.SingleLine(true))
 					})
 				}
 				if item.DurationText != "" && item.DurationText != "—" {
-					hCenter(c, t.Space.Rel.Atomic, func() {
-						components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-						captionNum(c, item.DurationText).SingleLine()
+					hCenter(t.Space.Rel.Atomic, func() {
+						design.Icon(remixicon.Clock).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+						captionNum(item.DurationText).Style(style.SingleLine(true))
 					})
 				}
 				if item.ErrorCategory != "" {
-					smBadge(c, item.ErrorCategory, stateDanger, badgeSoft)
+					smBadge(item.ErrorCategory, stateDanger, badgeSoft)
 				}
-			}).MinHeight(rowMinH)
+			}).Style(style.MinHeight(rowMinH))
 		})
 
-		studioTooltipGroup(c, previewControlsEntrance(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight)), func() {
+		studioTooltipGroup(previewControlsEntrance(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))), func() {
 			if item.Total > 1 {
-				counterW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
-				hCenter(c, t.Space.Rel.Tight, func() {
-					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {
-						item.OnPrev()
+				counterW := tabularSampleWidth(fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
+				hCenter(t.Space.Rel.Tight, func() {
+					prevBtn := caseModalIconButton(design.ButtonOutline, remixicon.ArrowLeft, 13, tr("detail.case_drawer.prev_case"), item.OnPrev == nil)
+					if item.OnPrev != nil {
+						onPrev := item.OnPrev
+						prevBtn.OnClick(func() {
+							onPrev()
+							s.notify()
+						})
 					}
-					ui.Box(c).MinWidth(counterW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						captionNum(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).SingleLine()
+					ui.Box().Style(style.MinWidth(counterW), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						captionNum(fmt.Sprintf("%d / %d", item.Index+1, item.Total)).Style(style.SingleLine(true))
 					})
-					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowRight, 13, tr(c, "detail.case_drawer.next_case"), item.OnNext == nil).Clicked() && item.OnNext != nil {
-						item.OnNext()
+					nextBtn := caseModalIconButton(design.ButtonOutline, remixicon.ArrowRight, 13, tr("detail.case_drawer.next_case"), item.OnNext == nil)
+					if item.OnNext != nil {
+						onNext := item.OnNext
+						nextBtn.OnClick(func() {
+							onNext()
+							s.notify()
+						})
 					}
 				})
-				ui.Box(c).Width(1).Height(18).Shrink(0).Background(t.Color.BorderSubtle)
+				ui.Box().Style(style.Width(1), style.Height(18), style.NoShrink(true), style.Background(t.Color.BorderSubtle))
 			}
-			if caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).Clicked() && onClose != nil {
-				onClose()
+			closeBtn := caseModalIconButton(design.ButtonGhost, remixicon.X, 15, tr("common.close"), false)
+			if onClose != nil {
+				closeBtn.OnClick(onClose)
 			}
 		})
 	})
@@ -196,7 +237,7 @@ type caseModalBodySpec struct {
 
 type casePaneSpec struct {
 	icon      func() *ui.SVG
-	color     ui.Color
+	color     style.Color
 	titleKey  string
 	copyKey   string
 	body      string
@@ -209,7 +250,7 @@ type casePaneSpec struct {
 	padB      float32
 }
 
-func caseResponseStyle(c *ui.Context, item caseDetailItem) (func() *ui.SVG, ui.Color, ui.Color) {
+func caseResponseStyle(item caseDetailItem) (func() *ui.SVG, style.Color, style.Color) {
 	accentKind, responseIcon := stateActive, remixicon.CircleCheck
 	if item.HasQualityBadge {
 		accentKind = item.QualityKind
@@ -217,55 +258,55 @@ func caseResponseStyle(c *ui.Context, item caseDetailItem) (func() *ui.SVG, ui.C
 			responseIcon = remixicon.CircleAlert
 		}
 	}
-	expectedColor := semanticAccentColor(c, stateScale(c, stateSuccess))
-	responseColor := semanticAccentColor(c, stateScale(c, accentKind))
+	expectedColor := semanticAccentColor(stateScale(stateSuccess))
+	responseColor := semanticAccentColor(stateScale(accentKind))
 	return responseIcon, responseColor, expectedColor
 }
 
-func (s *viewState) caseModalBody(c *ui.Context, spec caseModalBodySpec) {
-	t := tokens(c)
+func (s *viewState) caseModalBody(spec caseModalBodySpec) {
+	t := tokens()
 	if !spec.hasPrompt && !spec.hasResponse && !spec.showExpected {
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(t.Space.Inset.Page).Children(func() {
-			infoBanner(c, tr(c, casePromptMissingKey(spec.item.IsReport)))
+		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space.Inset.Page)).Children(func() {
+			infoBanner(tr(casePromptMissingKey(spec.item.IsReport)))
 		})
 		return
 	}
 	if spec.split {
-		s.caseModalSplitBody(c, spec)
+		s.caseModalSplitBody(spec)
 		return
 	}
-	s.caseModalSingleBody(c, spec)
+	s.caseModalSingleBody(spec)
 }
 
-func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
-	t := tokens(c)
-	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
-	respBuf := s.syncCaseResponseBuffer(c, spec.item)
-	bodyRow := ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Gap(0)
+func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
+	t := tokens()
+	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
+	respBuf := s.syncCaseResponseBuffer(spec.item)
+	bodyRow := ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch), style.Gap(0))
 	bodyH := bodyRow.LayoutBounds().H
 	if bodyH <= 0 {
 		bodyH = bodyRow.Bounds().H
 	}
 	if bodyH <= 0 {
-		headerChrome := t.Space.Rel.Section*2 + badgeRowMinHeight(c)*2 + t.Space.Rel.Atomic + 3
+		headerChrome := t.Space.Rel.Section*2 + badgeRowMinHeight()*2 + t.Space.Rel.Atomic + 3
 		bodyH = max(float32(200), spec.maxModalH-headerChrome)
 	}
 	bodyRow.Children(func() {
-		ui.Column(c).Grow(42).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Sunken).Children(func() {
-			s.renderCasePane(c, casePaneSpec{
+		ui.Column().Style(style.Grow(42), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(t.Color.Sunken)).Children(func() {
+			s.renderCasePane(casePaneSpec{
 				icon: remixicon.FileText, color: t.Color.FgTertiary,
 				titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
 				body: spec.item.Prompt, scrollKey: "case-prompt-scroll-" + spec.item.Key,
 				padL: t.Space.Inset.Page, padR: t.Space.Inset.Surface, padB: t.Space.Inset.Surface,
 			})
 		})
-		cardVerticalDivider(c)
-		ui.Column(c).Grow(58).MinWidth(0).FillHeight().MinHeight(0).Background(t.Color.Surface).Children(func() {
+		cardVerticalDivider()
+		ui.Column().Style(style.Grow(58), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(t.Color.Surface)).Children(func() {
 			showResponse := spec.hasResponse || spec.showExpected
 			if showResponse {
-				respBody, respMuted, respBufVal := caseResponseDisplay(c, spec, respBuf)
-				ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-					s.renderCasePane(c, casePaneSpec{
+				respBody, respMuted, respBufVal := caseResponseDisplay(spec, respBuf)
+				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+					s.renderCasePane(casePaneSpec{
 						icon: responseIcon, color: responseColor,
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: respBody, muted: respMuted, scrollKey: "case-response-scroll-" + spec.item.Key,
@@ -275,11 +316,10 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 				})
 			}
 			if spec.showExpected {
-				cardDivider(c).Shrink(0)
-				expectedBox := ui.Column(c).FillWidth().MinHeight(0).Background(t.Color.Sunken).
-					MaxHeight(max(float32(96), bodyH*0.42)).Shrink(1)
+				cardDivider().Style(style.NoShrink(true))
+				expectedBox := ui.Column().Style(style.Width(style.Fill), style.MinHeight(0), style.Background(t.Color.Sunken), style.MaxHeight(max(float32(96), bodyH*0.42)), style.Shrink(1))
 				expectedBox.Children(func() {
-					s.renderCasePane(c, casePaneSpec{
+					s.renderCasePane(casePaneSpec{
 						icon: remixicon.CircleCheck, color: expectedColor,
 						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
 						body: spec.item.ExpectedAnswer, scrollKey: "case-expected-scroll-" + spec.item.Key,
@@ -291,33 +331,33 @@ func (s *viewState) caseModalSplitBody(c *ui.Context, spec caseModalBodySpec) {
 	})
 }
 
-func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
-	t := tokens(c)
-	responseIcon, responseColor, expectedColor := caseResponseStyle(c, spec.item)
-	respBuf := s.syncCaseResponseBuffer(c, spec.item)
+func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
+	t := tokens()
+	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
+	respBuf := s.syncCaseResponseBuffer(spec.item)
 	body := func() {
-		vStack(c, 0, func() {
+		vStack(0, func() {
 			if spec.hasPrompt {
-				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Sunken).Children(func() {
-					s.renderCasePane(c, casePaneSpec{
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(124), style.Background(t.Color.Sunken)).Children(func() {
+					s.renderCasePane(casePaneSpec{
 						icon: remixicon.FileText, color: t.Color.FgTertiary,
 						titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
 						body: spec.item.Prompt, padL: t.Space.Inset.Page, padR: t.Space.Inset.Page, padB: t.Space.Inset.Page,
 					})
 				})
 			} else {
-				ui.Column(c).FillWidth().Padding(t.Space.Inset.Surface, t.Space.Inset.Page).Children(func() {
-					infoBanner(c, tr(c, casePromptMissingKey(spec.item.IsReport)))
+				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page)).Children(func() {
+					infoBanner(tr(casePromptMissingKey(spec.item.IsReport)))
 				})
 			}
 			showResponse := spec.hasResponse || spec.showExpected
 			if showResponse {
 				if spec.hasPrompt {
-					cardDivider(c)
+					cardDivider()
 				}
-				respBody, respMuted, respBufVal := caseResponseDisplay(c, spec, respBuf)
-				ui.Column(c).FillWidth().MinHeight(124).Background(t.Color.Surface).Children(func() {
-					s.renderCasePane(c, casePaneSpec{
+				respBody, respMuted, respBufVal := caseResponseDisplay(spec, respBuf)
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(124), style.Background(t.Color.Surface)).Children(func() {
+					s.renderCasePane(casePaneSpec{
 						icon: responseIcon, color: responseColor,
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: respBody, muted: respMuted, streamKey: spec.item.Key, streamBuf: respBufVal,
@@ -326,9 +366,9 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 				})
 			}
 			if spec.showExpected {
-				cardDivider(c)
-				ui.Column(c).FillWidth().MinHeight(104).Background(t.Color.Sunken).Children(func() {
-					s.renderCasePane(c, casePaneSpec{
+				cardDivider()
+				ui.Column().Style(style.Width(style.Fill), style.MinHeight(104), style.Background(t.Color.Sunken)).Children(func() {
+					s.renderCasePane(casePaneSpec{
 						icon: remixicon.CircleCheck, color: expectedColor,
 						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
 						body: spec.item.ExpectedAnswer, padL: t.Space.Inset.Page, padR: t.Space.Inset.Page, padB: t.Space.Inset.Page,
@@ -338,24 +378,24 @@ func (s *viewState) caseModalSingleBody(c *ui.Context, spec caseModalBodySpec) {
 		})
 	}
 	if respBuf != nil {
-		renderStreamedScrollWrap(c, "case-single-scroll-"+spec.item.Key, respBuf, body)
+		renderStreamedScrollWrap("case-single-scroll-"+spec.item.Key, respBuf, body)
 		return
 	}
-	ui.Scroll(c.Key("case-single-scroll-" + spec.item.Key)).FillWidth().Grow(1).MinHeight(0).Children(body)
+	ui.ScrollView().Key("case-single-scroll-"+spec.item.Key).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(body)
 }
 
-func caseResponseDisplay(c *ui.Context, spec caseModalBodySpec, respBuf *design.StreamBuffer) (string, bool, *design.StreamBuffer) {
+func caseResponseDisplay(spec caseModalBodySpec, respBuf *design.StreamBuffer) (string, bool, *design.StreamBuffer) {
 	if spec.hasResponse || (respBuf != nil && respBuf.Streaming()) {
 		return spec.item.Response, false, respBuf
 	}
-	return tr(c, "detail.case_drawer.response_empty"), true, nil
+	return tr("detail.case_drawer.response_empty"), true, nil
 }
 
-func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
-	t := tokens(c)
-	s.casePaneHeader(c, spec)
+func (s *viewState) renderCasePane(spec casePaneSpec) {
+	t := tokens()
+	s.casePaneHeader(spec)
 	content := func() {
-		col := ui.Column(c).FillWidth().Padding(0, spec.padR, spec.padB, spec.padL)
+		col := ui.Column().Style(style.Width(style.Fill), style.Padding(0, spec.padR, spec.padB, spec.padL))
 		if spec.streamBuf != nil {
 			col.Busy(spec.streamBuf.Streaming() || !spec.streamBuf.Settled())
 		}
@@ -365,36 +405,38 @@ func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 				if spec.muted {
 					bodyColor = t.Color.FgTertiary
 				}
-				ui.Text(c, spec.body).FontSize(t.Type.Body).TextColor(bodyColor).Selectable()
+				ui.Text(spec.body).Style(style.FontSize(t.Type.Body), style.TextColor(bodyColor)).Selectable()
 				return
 			}
 			renderStreamedBodyWithWait(
-				c,
 				"case-resp-"+cmp.Or(spec.streamKey, spec.scrollKey),
 				spec.streamBuf,
-				ui.Font{Family: geistFontFamily, Size: t.Type.Body, Lang: uiLang(c)},
+				ui.Font{Family: geistFontFamily, Size: t.Type.Body, Lang: uiLang()},
 				t.Color.FgPrimary,
-				tr(c, "chat.wait.thinking"),
+				tr("chat.wait.thinking"),
 			)
 		})
 	}
 	if spec.scrollKey != "" {
 		if spec.streamBuf == nil {
-			ui.Scroll(c.Key(spec.scrollKey)).FillWidth().Grow(1).MinHeight(0).Children(content)
+			ui.ScrollView().Key(spec.scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(content)
 			return
 		}
-		renderStreamedScrollWrap(c, spec.scrollKey, spec.streamBuf, content)
+		renderStreamedScrollWrap(spec.scrollKey, spec.streamBuf, content)
 		return
 	}
 	content()
 }
 
-func (s *viewState) casePaneHeader(c *ui.Context, spec casePaneSpec) {
-	t := tokens(c)
-	hRow(c, t.Space.Rel.Tight, func() {
-		components.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
-		truncText(c, tr(c, spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
+func (s *viewState) casePaneHeader(spec casePaneSpec) {
+	t := tokens()
+	hRow(t.Space.Rel.Tight, func() {
+		design.Icon(spec.icon).Style(style.Width(13), style.Height(13), style.TextColor(spec.color), style.NoShrink(true)).Role(ui.RoleNone)
+		truncText(tr(spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Style(style.Grow(1))
 		copyDisabled := spec.muted || strings.TrimSpace(spec.body) == "" || (spec.streamBuf != nil && spec.streamBuf.Streaming())
-		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), copyDisabled).OnClick(func() { s.copyCaseText(c, spec.body) })
-	}).Padding(t.Space.Inset.Surface, spec.padR, t.Space.Inset.NestedX, spec.padL)
+		caseModalIconButton(design.ButtonGhost, remixicon.Copy, 14, tr(spec.copyKey), copyDisabled).OnClick(func() {
+			s.copyCaseText(spec.body)
+			s.notify()
+		})
+	}).Style(style.Padding(t.Space.Inset.Surface, spec.padR, t.Space.Inset.NestedX, spec.padL))
 }

@@ -74,7 +74,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	}
 
 	s := readyState("reports")
-	tt := testUI(func(c *ui.Context) { s.renderReportCommunityShare(c, ui.Column(c), runDir, &run) }, 700, 300)
+	tt := testUI(func() { s.renderReportCommunityShare(ui.Column(), runDir, &run) }, 700, 300)
 	tt.Frame()
 	requireFind(t, tt, l10n.TR("reports.community.share_button"))
 
@@ -115,7 +115,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 
 	// Remote report hides Share button.
 	sRem := readyState("reports")
-	ttRem := testUI(func(c *ui.Context) { sRem.renderReportCommunityShare(c, ui.Column(c), "remote://node-1/rep-1", &run) }, 700, 300)
+	ttRem := testUI(func() { sRem.renderReportCommunityShare(ui.Column(), "remote://node-1/rep-1", &run) }, 700, 300)
 	ttRem.Frame()
 	if _, ok := ttRem.Find(l10n.TR("reports.community.share_button")); ok {
 		t.Fatalf("remote report should not show Share to Community button")
@@ -125,7 +125,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	diagRun := run
 	diagRun.Diagnostic = true
 	sDiag := readyState("reports")
-	ttDiag := testUI(func(c *ui.Context) { sDiag.renderReportCommunityShare(c, ui.Column(c), runDir, &diagRun) }, 700, 300)
+	ttDiag := testUI(func() { sDiag.renderReportCommunityShare(ui.Column(), runDir, &diagRun) }, 700, 300)
 	ttDiag.Frame()
 	if _, ok := ttDiag.Find(l10n.TR("reports.community.share_button")); ok {
 		t.Fatalf("diagnostic run should not show Share to Community button")

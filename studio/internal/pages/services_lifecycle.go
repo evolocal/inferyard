@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -196,113 +197,122 @@ func loopbackEndpoint(raw string) string {
 	return pick(isLoopbackURL(raw), raw, l10n.TR("engine.endpoint.non_local"))
 }
 
-func (s *viewState) renderExitedServiceCard(c *ui.Context) {
+func (s *viewState) renderExitedServiceCard() {
 	notices := s.effectiveExitedNotices()
-	t := tokens(c)
-	collapseReveal(c, "services-exited-notices", len(notices) > 0, t.Space.Rel.Group, func() {
+	t := tokens()
+	collapseReveal("services-exited-notices", len(notices) > 0, t.Space.Rel.Group, func() {
 		multi := len(notices) > 1
-		staggerColumn(c, "services-exited-list", t.Space.Rel.Group, func(items *staggerList) {
+		staggerColumn("services-exited-list", t.Space.Rel.Group, func(items *staggerList) {
 			for idx, notice := range notices {
 				key := cmp.Or(notice.ID, fmt.Sprintf("idx-%d", idx))
-				items.item("exited-notice-"+key, func() { s.renderSingleExitedNoticeCard(c, notice, key, multi) })
+				items.item("exited-notice-"+key, func() { s.renderSingleExitedNoticeCard(notice, key, multi) })
 			}
 		})
 	})
 }
 
-func (s *viewState) renderSingleExitedNoticeCard(c *ui.Context, notice core.ServiceExitNotice, cardKey string, multi bool) {
-	t := tokens(c)
-	scale := stateScale(c, stateDanger)
+func (s *viewState) renderSingleExitedNoticeCard(notice core.ServiceExitNotice, cardKey string, multi bool) {
+	c := ui.Current()
+	t := tokens()
+	scale := stateScale(stateDanger)
 	outerR := t.Radius.Surface
-	modelName := cmp.Or(strings.TrimSpace(notice.Model), tr(c, "engine.card.title"))
+	modelName := cmp.Or(strings.TrimSpace(notice.Model), tr("engine.card.title"))
 
-	cardBox := ui.Column(c.Key("service-exited-notice-card-"+cardKey)).FillWidth().
-		Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(outerR).Gap(t.Space.Rel.Group).
-		Background(t.Color.Surface)
+	cardAttrs := []style.Attr{
+		style.Width(style.Fill), style.Padding(t.Card.PaddingY, t.Card.PaddingX),
+		style.Radius(outerR), style.Gap(t.Space.Rel.Group), style.Background(t.Color.Surface),
+	}
 	if c.Preferences().HighContrast {
-		cardBox.Border(1.5, scale.Solid)
+		cardAttrs = append(cardAttrs, style.BorderWidth(1.5), style.BorderColor(scale.Solid))
 	} else {
-		applyShadow(cardBox.Border(t.Card.Edge, scale.Border), t.Elevation.XS)
+		cardAttrs = append(cardAttrs, style.BorderWidth(t.Card.Edge), style.BorderColor(scale.Border))
+	}
+	cardBox := ui.Column().Key("service-exited-notice-card-" + cardKey).Style(cardAttrs...)
+	if !c.Preferences().HighContrast {
+		applyShadow(cardBox, t.Elevation.XS)
 	}
 	cardBox.Children(func() {
-		s.renderExitedNoticeHeader(c, notice, modelName)
+		s.renderExitedNoticeHeader(notice, modelName)
 		if notice.WhileAway {
-			prettyText(c, tr(c, "services.exited.while_away_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(tr("services.exited.while_away_desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		}
-		if hintText := serviceExitHintText(c, notice.Hint); hintText != "" {
-			diagnosticCalloutLine(c, hintText, stateDanger)
+		if hintText := serviceExitHintText(notice.Hint); hintText != "" {
+			diagnosticCalloutLine(hintText, stateDanger)
 		}
 		if len(notice.LogTail) > 0 {
-			diagnosticLogBlock(c, "exited-log-"+cardKey, tr(c, "services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), false)
+			diagnosticLogBlock("exited-log-"+cardKey, tr("services.exited.log_tail"), strings.Join(notice.LogTail, "\n"), false)
 		}
-		cardDivider(c)
-		s.renderExitedNoticeActions(c, notice, modelName, multi)
+		cardDivider()
+		s.renderExitedNoticeActions(notice, modelName, multi)
 	})
 }
 
-func (s *viewState) renderExitedNoticeHeader(c *ui.Context, notice core.ServiceExitNotice, modelName string) {
-	t := tokens(c)
+func (s *viewState) renderExitedNoticeHeader(notice core.ServiceExitNotice, modelName string) {
+	t := tokens()
 	timeMeta := ""
 	if notice.ExitedAt != "" {
-		timeMeta = trf(c, "services.exited.exited_at", "time", formatTimestampShort(notice.ExitedAt))
+		timeMeta = trf("services.exited.exited_at", "time", formatTimestampShort(notice.ExitedAt))
 	} else if notice.DetectedAt != "" {
-		timeMeta = trf(c, "services.exited.detected_at", "time", formatTimestampShort(notice.DetectedAt))
+		timeMeta = trf("services.exited.detected_at", "time", formatTimestampShort(notice.DetectedAt))
 	}
 	metaParts := appendNonEmpty([]string{modelName},
 		strings.TrimSpace(notice.Engine),
-		pick(notice.Port > 0, trf(c, "services.recent.port_fixed", "port", fmt.Sprintf("%d", notice.Port)), ""),
+		pick(notice.Port > 0, trf("services.recent.port_fixed", "port", fmt.Sprintf("%d", notice.Port)), ""),
 		timeMeta,
 	)
 
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
-		noticeIconBadge(c, remixicon.CircleAlert, stateScale(c, stateDanger))
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-			hWrap(c, t.Space.Rel.Tight, func() {
-				truncText(c, tr(c, "services.exited.title"), t.Type.Body, 600, t.Color.FgPrimary, false)
+	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
+		noticeIconBadge(remixicon.CircleAlert, stateScale(stateDanger))
+		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			hWrap(t.Space.Rel.Tight, func() {
+				truncText(tr("services.exited.title"), t.Type.Body, 600, t.Color.FgPrimary, false)
 				if notice.WhileAway {
-					smBadge(c, tr(c, "services.exited.while_away_badge"), stateDanger, badgeSoft)
+					smBadge(tr("services.exited.while_away_badge"), stateDanger, badgeSoft)
 				}
 				if notice.ExitCode != nil {
-					smBadge(c, trf(c, "services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
+					smBadge(trf("services.exited.exit_code", "code", fmt.Sprintf("%d", *notice.ExitCode)), stateDanger, badgeOutline)
 				}
 			})
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				if strings.TrimSpace(notice.Model) != "" {
-					ui.Box(c).Shrink(0).Children(func() {
-						renderBrandModelIcon(c, s.modelIconHint(notice.Model), 14)
+					ui.Box().Style(style.NoShrink(true)).Children(func() {
+						renderBrandModelIcon(s.modelIconHint(notice.Model), 14)
 					})
 				}
-				ui.Text(c, joinParts(metaParts)).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
+				ui.Text(joinParts(metaParts)).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0))
 			})
 		})
 	})
 }
 
-func (s *viewState) renderExitedNoticeActions(c *ui.Context, notice core.ServiceExitNotice, modelName string, multi bool) {
-	t := tokens(c)
+func (s *viewState) renderExitedNoticeActions(notice core.ServiceExitNotice, modelName string, multi bool) {
+	t := tokens()
 	canLaunch := !s.standalone.isPreparing(notice.Model) && s.activeCanLaunchService()
-	noticeAction := func(render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, labelKey string, disabled bool, onClick func()) {
-		lbl := tr(c, labelKey)
-		btn := render(c, icon, lbl).Disabled(disabled)
+	noticeAction := func(render func(func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, labelKey string, disabled bool, onClick func()) {
+		lbl := tr(labelKey)
+		btn := render(icon, lbl).Disabled(disabled)
 		if multi {
 			btn.Label(lbl + " · " + modelName)
 		}
-		btn.OnClick(onClick)
+		btn.OnClick(func() {
+			onClick()
+			s.notify()
+		})
 	}
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 		noticeAction(primaryIconButton, remixicon.RotateCw, "services.exited.action.restart_same", !canLaunch || notice.Model == "" || notice.Engine == "", func() { s.restartFromExitNotice(notice) })
 		noticeAction(outlineIconButton, remixicon.SlidersHorizontal, "services.exited.action.adjust_params", !canLaunch, func() { s.openServiceParamsDrawerFromExitNotice(notice) })
 		if !s.remoteView() {
 			noticeAction(outlineIconButton, remixicon.FileText, "services.exited.action.view_log", strings.TrimSpace(notice.LogPath) == "", func() { s.openEngineCardLog(notice.LogPath) })
 		}
-		ui.Box(c).Grow(1)
+		ui.Box().Style(style.Grow(1))
 		noticeAction(outlineIconButton, remixicon.X, "services.exited.action.dismiss", false, func() { s.dismissExitedServiceNoticeByID(notice.ID) })
 	})
 }
 
-func serviceExitHintText(c *ui.Context, hint string) string {
+func serviceExitHintText(hint string) string {
 	trimmed := strings.TrimSpace(hint)
-	return pick(trimmed == core.ExitHintOOM, tr(c, "core.service.exit_hint.oom"), trimmed)
+	return pick(trimmed == core.ExitHintOOM, tr("core.service.exit_hint.oom"), trimmed)
 }
 
 func (s *viewState) resolveExitNoticePresetName(notice core.ServiceExitNotice) string {

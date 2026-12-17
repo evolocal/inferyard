@@ -287,5 +287,12 @@
   "common.date.today": "Today",
   "common.date.yesterday": "Yesterday",
   "common.date.month_day": "Jan 2",
-  "common.date.year_month_day": "Jan 2, 2006"
+  "common.date.year_month_day": "Jan 2, 2006",
+  "common.loading_content": "Loading content",
+  "common.shell.toggle_sidebar": "Toggle sidebar",
+  "common.shell.resize_sidebar": "Resize sidebar",
+  "common.shell.minimize_window": "Minimize window",
+  "common.shell.maximize_window": "Maximize window",
+  "common.shell.restore_window": "Restore window",
+  "common.shell.close_window": "Close window"
 }

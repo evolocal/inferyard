@@ -1,13 +1,14 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -119,48 +120,53 @@ func (s *viewState) pickExtraModelsRoot(defaultPath string) {
 	}()
 }
 
-func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
-	t, primaryRoot := tokens(c), emptyText(s.settings.Effective.ModelsRoot)
+func (s *viewState) modelStorageAndRootsView() {
+	t, primaryRoot := tokens(), emptyText(s.settings.Effective.ModelsRoot)
 	extraRoots := s.cachedExtraModelRoots(primaryRoot)
-	vStack(c, t.Space.Rel.Tight, func() {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
-			captionNum(c, modelsStorageSummaryText(s.registry))
+	vStack(t.Space.Rel.Tight, func() {
+		hCenter(t.Space.Rel.Atomic, func() {
+			design.Icon(remixicon.HardDrive).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary))
+			captionNum(modelsStorageSummaryText(s.registry))
 		})
-		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
-			ui.Row(c.Key("model-extra-roots-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)).Children(func() {
+		collapseReveal("model-extra-roots-row", len(extraRoots) > 0, 0, func() {
+			ui.Row().Key("model-extra-roots-chips").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 				for _, dir := range extraRoots {
-					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).
-						AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+					chip := ui.Row().Key("extra-model-root-"+dir).Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.MinHeight(26), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle))
 					chip.Children(func() {
-						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
-						dirEl := ui.Text(c, dir).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-						studioTooltipIfTruncated(c, dirEl, dir, dir, t.Type.ShellLabel, false)
-						rmBtn := ui.Box(c.Key("remove-extra-root-"+dir)).Size(18, 18).Radius(t.Radius.Full).Shrink(0).
-							AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleButton).Focusable().
-							Label(trf(c, "models.roots.remove_label", "dir", dir)).Disabled(s.busy)
-						tint := hoverPressColor(rmBtn, t.Color.FgTertiary, t.Color.FgPrimary, t.Color.FgPrimary, false)
-						applyHoverPressBg(rmBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-							components.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
+						design.Icon(remixicon.Folder).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
+						dirEl := ui.Text(dir).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+						studioTooltipIfTruncated(dirEl, dir, dir, t.Type.ShellLabel, false)
+						rmBtn := ui.Box().Key("remove-extra-root-"+dir).Style(style.Width(18), style.Height(18), style.Radius(t.Radius.Full), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Group().Role(ui.RoleButton).Focusable().
+							Label(trf("models.roots.remove_label", "dir", dir)).Disabled(s.busy)
+						applyHoverPressBg(rmBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
+							design.Icon(remixicon.X).Style(
+								style.Width(11), style.Height(11), style.TextColor(t.Color.FgTertiary),
+								style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+								style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+							)
 						})
-						studioTooltipVisual(c, rmBtn, tr(c, "models.roots.remove"))
-						if rmBtn.Clicked() {
+						studioTooltipVisual(rmBtn, tr("models.roots.remove"))
+						rmBtn.OnClick(func() {
 							s.removeExtraModelsRoot(dir)
-						}
+							s.notify()
+						})
 					})
 				}
 			})
 		})
 		suggestions := s.suggestedModelDirs()
-		collapseReveal(c, "model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
-			ui.Row(c.Key("model-suggested-dirs-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Transition(sizeHeightTransition(c)).Children(func() {
-				secondaryCaption(c, tr(c, "models.roots.suggested"))
+		collapseReveal("model-suggested-dirs-row", len(suggestions) > 0, 0, func() {
+			ui.Row().Key("model-suggested-dirs-chips").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
+				secondaryCaption(tr("models.roots.suggested"))
 				for _, dir := range suggestions {
-					btn := sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).
-						Label(trf(c, "models.roots.add_suggested_label", "label", dir.Label)).
+					btn := sizedButton(design.ButtonOutline, sizeSM, "+ "+dir.Label).
+						Label(trf("models.roots.add_suggested_label", "label", dir.Label)).
 						Description(dir.Path).Disabled(s.busy)
-					studioTooltip(c, btn, dir.Path)
-					btn.OnClick(func() { s.addExtraModelsRoot(dir.Path) })
+					studioTooltip(btn, dir.Path)
+					btn.OnClick(func() {
+						s.addExtraModelsRoot(dir.Path)
+						s.notify()
+					})
 				}
 			})
 		})

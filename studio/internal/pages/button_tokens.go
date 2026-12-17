@@ -1,8 +1,7 @@
 package pages
 
 import (
-	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	s "github.com/egoist/mygo/style"
 	"inferyard/studio/internal/design"
 )
 
@@ -23,15 +22,15 @@ func tactileTertiaryTokens(dark bool) tactileVariantTokens {
 }
 func tactileGhostTokens(dark bool) tactileVariantTokens { return design.TactileGhostTokens(dark) }
 func tactileTextTokens(dark bool) tactileVariantTokens  { return design.TactileTextTokens(dark) }
-func tactileButtonTokensFor(variant components.ButtonVariant, dark bool) tactileVariantTokens {
+func tactileButtonTokensFor(variant design.ButtonVariant, dark bool) tactileVariantTokens {
 	return design.TactileButtonTokensFor(variant, dark)
 }
-func tactileSolidVariantTokens(restBg, hoverBg, pressedBg, fg ui.Color, dark bool) tactileVariantTokens {
+func tactileSolidVariantTokens(restBg, hoverBg, pressedBg, fg s.Color, dark bool) tactileVariantTokens {
 	return design.TactileSolidVariantTokens(restBg, hoverBg, pressedBg, fg, dark)
 }
-func tactileLightTintedTokens(restBg, hoverBg, pressedBg, restEdge, hoverEdge, pressedEdge, fg ui.Color, dark bool) tactileVariantTokens {
+func tactileLightTintedTokens(restBg, hoverBg, pressedBg, restEdge, hoverEdge, pressedEdge, fg s.Color, dark bool) tactileVariantTokens {
 	return design.TactileLightTintedTokens(restBg, hoverBg, pressedBg, restEdge, hoverEdge, pressedEdge, fg, dark)
 }
-func highContrastVariantTokens(c *ui.Context, vt tactileVariantTokens) tactileVariantTokens {
-	return design.HighContrastVariantTokens(c, vt)
+func highContrastVariantTokens(vt tactileVariantTokens) tactileVariantTokens {
+	return design.HighContrastVariantTokens(vt)
 }
