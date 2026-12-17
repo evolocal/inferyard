@@ -225,7 +225,10 @@ body {
 }
 
 @media (forced-colors: active) {
-  :root {
+  :root,
+  :root[data-theme],
+  :root[data-accent],
+  :root[data-accent][data-theme] {
     --scrollbar-thumb-width: 5px;
     --scrollbar-thumb: CanvasText;
     --scrollbar-hover: Highlight;

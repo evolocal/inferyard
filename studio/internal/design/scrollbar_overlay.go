@@ -77,9 +77,12 @@ func ParentScrollViewport(c *ui.Context) (ui.Rect, float32, bool) {
 }
 
 type overlayAxisState struct {
-	lastOffset      float32
-	lastParentY     float32
-	offsetInited    bool
+	lastOffset           float32
+	committedParentY     float32
+	lastBuiltParentY     float32
+	lastSeenHostY        float32
+	parentInited         bool
+	offsetInited         bool
 	lastActivity    time.Time
 	easedThumbLen   float32
 	lastFrameTime   time.Time
@@ -160,26 +163,52 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 		trackLen = max(0, hostRect.H-opts.TopInset-opts.BottomInset-corner)
 	}
 	contentLen := viewLen + maxOff
-	if viewLen <= 0 || maxOff <= 0.5 || trackLen <= 0 {
-		return
-	}
-
 	// Section 4: Sticky horizontal positioning inside parent vertical scroller.
 	stuck := false
 	bottomOffset := opts.BottomInset
 	parentRect := opts.ParentViewport
 	var parentScrollY float32
-	if horizontal && opts.StickyHorizontal && (parentRect.W <= 0 || parentRect.H <= 0) {
-		if pr, py, ok := ParentScrollViewport(c); ok {
-			parentRect, parentScrollY = pr, py
+	hasParent := false
+	if horizontal && opts.StickyHorizontal {
+		if parentRect.W <= 0 || parentRect.H <= 0 {
+			if pr, py, ok := ParentScrollViewport(c); ok {
+				parentRect, parentScrollY, hasParent = pr, py, true
+			}
+		} else {
+			hasParent = true
 		}
 	}
-	if horizontal && opts.StickyHorizontal && parentRect.W > 0 && parentRect.H > 0 && hostRect.H > 0 {
-		visTop := max(hostRect.Y, parentRect.Y)
-		visBot := min(hostRect.Y+hostRect.H, parentRect.Y+parentRect.H)
-		if hostRect.Y+hostRect.H > visBot+1 && visBot-visTop >= 32 {
+	parentDelta := float32(0)
+	if hasParent {
+		if !st.parentInited {
+			st.committedParentY = parentScrollY
+			st.lastBuiltParentY = parentScrollY
+			st.lastSeenHostY = hostRect.Y
+			st.parentInited = true
+		} else if absDiff(hostRect.Y, st.lastSeenHostY) > 0.25 {
+			// hostRect.Y only changes after layout commits a prior frame; advance committedParentY
+			// once per committed frame so multi-pass builds in the same frame keep the same delta.
+			st.committedParentY = st.lastBuiltParentY
+			st.lastSeenHostY = hostRect.Y
+		}
+		parentDelta = parentScrollY - st.committedParentY
+		st.lastBuiltParentY = parentScrollY
+	}
+	parentMoved := absDiff(parentDelta, 0) > 0.25
+
+	if viewLen <= 0 || maxOff <= 0.5 || trackLen <= 0 {
+		return
+	}
+
+	if horizontal && opts.StickyHorizontal && hasParent && parentRect.W > 0 && parentRect.H > 0 && hostRect.H > 0 {
+		// hostRect.Y was committed at committedParentY; compensate by -parentDelta so the
+		// sticky bar tracks the visible bottom edge on the very same frame without lagging.
+		effectiveHostY := hostRect.Y - parentDelta
+		visTop := max(effectiveHostY, parentRect.Y)
+		visBot := min(effectiveHostY+hostRect.H, parentRect.Y+parentRect.H)
+		if effectiveHostY+hostRect.H > visBot+1 && visBot-visTop >= 32 {
 			stuck = true
-			bottomOffset = (hostRect.Y + hostRect.H) - visBot
+			bottomOffset = (effectiveHostY + hostRect.H) - visBot
 		}
 	}
 
@@ -187,10 +216,8 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 	if !st.offsetInited {
 		st.offsetInited = true
 		st.lastOffset = curOff
-		st.lastParentY = parentScrollY
-	} else if absDiff(curOff, st.lastOffset) > 0.25 || (stuck && absDiff(parentScrollY, st.lastParentY) > 0.25) {
+	} else if absDiff(curOff, st.lastOffset) > 0.25 || (stuck && parentMoved) {
 		st.lastOffset = curOff
-		st.lastParentY = parentScrollY
 		st.lastActivity = now
 	}
 
@@ -316,7 +343,6 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 		thumbLen:     thumbLen,
 		reduced:      reduced,
 		landmarks:    landmarks,
-		groupLabel:   opts.GroupLabel,
 		onUserScroll: opts.OnUserScroll,
 	}))
 
@@ -326,6 +352,11 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 		surfaceColor = t.Color.Surface
 	}
 	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		if hasParent {
+			// Draw runs strictly after layout & commit for this frame, so host's committed Y
+			// now matches this frame's parentScrollY.
+			st.committedParentY = parentScrollY
+		}
 		if visAlpha <= 0.005 && bubbleAlpha <= 0.005 && st.landmarkAlpha <= 0.005 {
 			return
 		}

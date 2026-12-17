@@ -285,5 +285,7 @@
   "common.scroll_left": "向左滚动",
   "common.scroll_right": "向右滚动",
   "common.date.today": "今天",
-  "common.date.yesterday": "昨天"
+  "common.date.yesterday": "昨天",
+  "common.date.month_day": "1月2日",
+  "common.date.year_month_day": "2006年1月2日"
 }

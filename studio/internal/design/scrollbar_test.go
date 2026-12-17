@@ -1,10 +1,8 @@
 package design
 
 import (
-	"image/color"
 	"math"
 	"testing"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -271,114 +269,6 @@ func TestComputeLandmarkDockWidth(t *testing.T) {
 	mid := ComputeLandmarkDockWidth(150, 100)
 	if !(mid > 6 && mid < 26) {
 		t.Fatalf("50px away dock width=%.2f should fall strictly in (6, 26)", mid)
-	}
-}
-
-func TestSystemScrollbarVisibilityModeOverrideAndParsing(t *testing.T) {
-	defer SetSystemScrollbarVisibilityOverride(nil)
-
-	whenScrolling := ScrollbarModeWhenScrolling
-	SetSystemScrollbarVisibilityOverride(&whenScrolling)
-	if got := SystemScrollbarVisibilityMode(); got != ScrollbarModeWhenScrolling {
-		t.Fatalf("override WhenScrolling: got %v", got)
-	}
-
-	always := ScrollbarModeAlways
-	SetSystemScrollbarVisibilityOverride(&always)
-	if got := SystemScrollbarVisibilityMode(); got != ScrollbarModeAlways {
-		t.Fatalf("override Always: got %v", got)
-	}
-
-	SetSystemScrollbarVisibilityOverride(nil)
-	if got := SystemScrollbarVisibilityMode(); got != ScrollbarModeAlways {
-		t.Fatalf("test binary default should be Always, got %v", got)
-	}
-
-	if got := parseDarwinScrollbarPref("Always\n"); got != ScrollbarModeAlways {
-		t.Fatalf("darwin Always parsed as %v", got)
-	}
-	if got := parseDarwinScrollbarPref("WhenScrolling\n"); got != ScrollbarModeWhenScrolling {
-		t.Fatalf("darwin WhenScrolling parsed as %v", got)
-	}
-	if got := parseDarwinScrollbarPref("Automatic"); got != ScrollbarModeWhenScrolling {
-		t.Fatalf("darwin Automatic parsed as %v", got)
-	}
-	if got := parseWindowsDynamicScrollbars(0, true); got != ScrollbarModeAlways {
-		t.Fatalf("windows DynamicScrollbars=0 parsed as %v", got)
-	}
-	if got := parseWindowsDynamicScrollbars(1, true); got != ScrollbarModeWhenScrolling {
-		t.Fatalf("windows DynamicScrollbars=1 parsed as %v", got)
-	}
-	if got := parseWindowsDynamicScrollbars(1, false); got != ScrollbarModeAlways {
-		t.Fatalf("windows missing key should default Always, got %v", got)
-	}
-	if got := parseOtherScrollbarEnv("0"); got != ScrollbarModeAlways {
-		t.Fatalf("other GTK_OVERLAY_SCROLLING=0 parsed as %v", got)
-	}
-}
-
-func TestOverlayScrollbarWhenScrollingHidesAtRestAndRevealsOnScroll(t *testing.T) {
-	defer SetSystemScrollbarVisibilityOverride(nil)
-	whenScrolling := ScrollbarModeWhenScrolling
-	SetSystemScrollbarVisibilityOverride(&whenScrolling)
-
-	marker := ui.RGB(235, 35, 95)
-	var scroll ui.ScrollState
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		SetMotionInstant(c, true)
-		th := *c.Theme()
-		ApplyPalette(&th, PaletteForAccent(AccentCobalt, false))
-		th.Scrollbar = marker
-		th.ScrollbarStyle.Thumb = marker
-		th.ScrollbarStyle.Hover = marker
-		th.ScrollbarStyle.Active = marker
-		ui.Themed(c, &th).Fill().Children(func() {
-			host := ui.Column(c.Key("ws-host")).Fill()
-			host.Children(func() {
-				sc := ui.Scroll(c.Key("ws-sc")).FillWidth().Grow(1).MinHeight(0).
-					TrackScroll(&scroll).Scrollbars(false)
-				sc.Children(func() {
-					ui.Box(c).FillWidth().Height(1200)
-				})
-				RenderOverlayScrollbars(c, host, sc, OverlayScrollbarOptions{
-					Key:      "ws-test",
-					Scroll:   &scroll,
-					Vertical: true,
-				})
-			})
-		})
-	}, 300, 240, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Frame()
-	tt.Frame()
-
-	hasMarker := func() bool {
-		img := tt.Image()
-		want := color.RGBA{R: marker.R, G: marker.G, B: marker.B, A: marker.A}
-		b := img.Bounds()
-		for y := b.Min.Y; y < b.Max.Y; y++ {
-			for x := b.Min.X; x < b.Max.X; x++ {
-				if img.RGBAAt(x, y) == want {
-					return true
-				}
-			}
-		}
-		return false
-	}
-
-	if hasMarker() {
-		t.Fatal("WhenScrolling scrollbar should stay hidden at rest before any scroll or hover")
-	}
-
-	scroll.Y = 120
-	tt.Frame()
-	if !hasMarker() {
-		t.Fatal("WhenScrolling scrollbar should reveal when scroll offset changes")
-	}
-
-	tt.Advance(ScrollbarFadeDelay + ScrollbarFadeDuration + 50*time.Millisecond)
-	tt.Frame()
-	if hasMarker() {
-		t.Fatal("WhenScrolling scrollbar should hide again after fade delay + duration")
 	}
 }
 

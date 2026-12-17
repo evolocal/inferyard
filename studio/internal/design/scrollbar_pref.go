@@ -132,8 +132,8 @@ func parseWindowsDynamicScrollbars(val uint32, ok bool) ScrollbarVisibilityMode 
 }
 
 func parseOtherScrollbarEnv(gtkOverlay string) ScrollbarVisibilityMode {
-	if strings.TrimSpace(gtkOverlay) == "0" {
-		return ScrollbarModeAlways
+	if strings.TrimSpace(gtkOverlay) == "1" {
+		return ScrollbarModeWhenScrolling
 	}
 	return ScrollbarModeAlways
 }

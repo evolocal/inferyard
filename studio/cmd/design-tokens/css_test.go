@@ -135,4 +135,11 @@ func TestGenerateCSSScrollbarTokensAndMediaGuards(t *testing.T) {
 	if strings.Count(css, "--scrollbar-thumb:") < 2 {
 		t.Fatalf("expected --scrollbar-thumb in both light and dark themes, got %d occurrences", strings.Count(css, "--scrollbar-thumb:"))
 	}
+	// Verify forced-colors selector matches palette specificity (:root[data-accent][data-theme]) and appears after palettes.
+	paletteIdx := strings.LastIndex(css, `:root[data-accent="cobalt"][data-theme="light"]`)
+	fcIdx := strings.Index(css, "@media (forced-colors: active)")
+	fcSelIdx := strings.Index(css, ":root[data-accent][data-theme]")
+	if paletteIdx < 0 || fcIdx < paletteIdx || fcSelIdx < fcIdx {
+		t.Fatalf("forced-colors block must override themed :root[data-accent][data-theme] rules: palette=%d fc=%d sel=%d", paletteIdx, fcIdx, fcSelIdx)
+	}
 }

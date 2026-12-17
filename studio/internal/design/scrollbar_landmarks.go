@@ -97,6 +97,30 @@ func paintOverlayLandmarks(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 	}
 }
 
+func fitSpanHeight(p *ui.Painter, maxW, maxH float32, span ui.Span) (ui.Span, float32, float32) {
+	w, h := p.MeasureText(maxW, span)
+	if maxH <= 0 || h <= maxH+0.5 || span.Text == "" {
+		return span, w, h
+	}
+	runes := []rune(span.Text)
+	lo, hi := 1, len(runes)
+	best := ui.Span{Text: "…", Size: span.Size, Weight: span.Weight, Color: span.Color}
+	bestW, bestH := p.MeasureText(maxW, best)
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		cand := span
+		cand.Text = string(runes[:mid]) + "…"
+		cw, ch := p.MeasureText(maxW, cand)
+		if ch <= maxH+0.5 {
+			best, bestW, bestH = cand, cw, ch
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best, bestW, bestH
+}
+
 func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm resolvedLandmark) {
 	alpha := sp.landmarkAlpha
 	t := sp.tokens
@@ -126,14 +150,16 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	if pillW > 0 {
 		titleAvailW = max(80, innerMaxW-pillW-8)
 	}
+	titleMaxH := t.Type.Caption * 3.4
+	prevMaxH := t.Type.ShellDetail * 3.4
+
 	titleSpan := ui.Span{
 		Text:   lm.Label,
 		Size:   t.Type.Caption,
 		Weight: 600,
 		Color:  t.Color.FgPrimary.Alpha(alpha),
 	}
-	titleW, titleH := p.MeasureText(titleAvailW, titleSpan)
-	titleH = min(titleH, t.Type.Caption*3.2)
+	titleSpan, titleW, titleH := fitSpanHeight(p, titleAvailW, titleMaxH, titleSpan)
 
 	var prevW, prevH float32
 	var prevSpan ui.Span
@@ -143,8 +169,7 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 			Size:  t.Type.ShellDetail,
 			Color: t.Color.FgSecondary.Alpha(alpha),
 		}
-		prevW, prevH = p.MeasureText(innerMaxW, prevSpan)
-		prevH = min(prevH, t.Type.ShellDetail*3.2)
+		prevSpan, prevW, prevH = fitSpanHeight(p, innerMaxW, prevMaxH, prevSpan)
 	}
 
 	headW := titleW
@@ -156,12 +181,11 @@ func paintLandmarkHoverCard(p *ui.Painter, r ui.Rect, sp overlayPaintSpec, lm re
 	if pillW > 0 {
 		titleBoxW = max(80, titleBoxW-pillW-8)
 	}
-	// Re-measure title height against final card width so multi-line titles never clip.
-	_, titleH = p.MeasureText(titleBoxW, titleSpan)
-	titleH = max(pillH, min(titleH, t.Type.Caption*3.2))
-	if prevH > 0 {
-		_, prevH = p.MeasureText(cardW-padX*2, prevSpan)
-		prevH = min(prevH, t.Type.ShellDetail*3.2)
+	// Fit and measure against final card width so rendered text never overflows its clip box.
+	titleSpan, _, titleH = fitSpanHeight(p, titleBoxW, titleMaxH, titleSpan)
+	titleH = max(pillH, titleH)
+	if lm.Preview != "" {
+		prevSpan, _, prevH = fitSpanHeight(p, cardW-padX*2, prevMaxH, prevSpan)
 	}
 
 	cardH := padY*2 + titleH

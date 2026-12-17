@@ -20,7 +20,6 @@ type overlayInputSpec struct {
 	thumbLen     float32
 	reduced      bool
 	landmarks    []resolvedLandmark
-	groupLabel   func(float32) string
 	onUserScroll func()
 }
 
@@ -43,12 +42,6 @@ func makeOverlayInputHandler(sp overlayInputSpec) func(ev ui.InputEvent) bool {
 					sp.scroll.X = nextOff
 				} else {
 					sp.scroll.Y = nextOff
-					if sp.groupLabel != nil {
-						clampedStart := max(ScrollbarEndInset, min(st.dragTrackLen-ScrollbarEndInset-st.dragThumbLen, nextStart))
-						if lbl := sp.groupLabel(nextOff + clampedStart + st.dragThumbLen/2); lbl != "" {
-							st.bubbleLabel = lbl
-						}
-					}
 				}
 				st.lastActivity = ev.Time
 				return true
@@ -95,11 +88,6 @@ func makeOverlayInputHandler(sp overlayInputSpec) func(ev ui.InputEvent) bool {
 				st.dragViewLen = sp.viewLen
 				st.dragContent = sp.contentLen
 				st.dragEndTime = time.Time{}
-				if !sp.horizontal && sp.groupLabel != nil {
-					if lbl := sp.groupLabel(curOff + sp.thumbStart + sp.thumbLen/2); lbl != "" {
-						st.bubbleLabel = lbl
-					}
-				}
 				if sp.onUserScroll != nil {
 					sp.onUserScroll()
 				}

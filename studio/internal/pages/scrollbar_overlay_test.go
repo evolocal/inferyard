@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -172,4 +173,142 @@ func abs32(v float32) float32 {
 		return -v
 	}
 	return v
+}
+
+func TestStickyHorizontalBarTracksParentVerticalScroll(t *testing.T) {
+	s := readyState("chat")
+	s.service = nil
+	s.nodes.snapshots = []core.NodeSnapshot{{
+		Record: core.NodeRecord{NodeID: core.LocalNodeID, DisplayName: "Local"},
+		Online: true,
+		Services: []core.EngineState{{
+			ServiceID: "svc-1", State: "running", ModelName: "Qwen3",
+			EngineName: "llama.cpp", Family: "llama-cpp", Port: 8080,
+		}},
+	}}
+	var md strings.Builder
+	md.WriteString("Intro\n\n| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for i := range 40 {
+		fmt.Fprintf(&md, "| val%02d-a | val%02d-b | val%02d-c | val%02d-d | val%02d-e | val%02d-f | val%02d-g | val%02d-h |\n", i, i, i, i, i, i, i, i)
+	}
+	s.chat.sessions = []core.ChatSession{{
+		ID: "s-sticky",
+		Messages: []core.ChatMessage{
+			{ID: "u1", Role: "user", Content: "Show wide table"},
+			{ID: "a1", Role: "assistant", Content: md.String()},
+		},
+	}}
+	s.chat.activeSessionID = "s-sticky"
+	tt := renderThemed(func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() {
+			s.renderChatMessagesStage(c)
+		})
+	}, 640, 360)
+	settleFrames(tt)
+
+	stuckCol := color.RGBA{R: 208, G: 213, B: 221, A: 255}
+	findStuckRow := func() (int, bool) {
+		img := tt.Image()
+		b := img.Bounds()
+		for y := b.Max.Y - 1; y >= b.Min.Y; y-- {
+			run := 0
+			for x := b.Min.X; x < b.Max.X; x++ {
+				if img.RGBAAt(x, y) == stuckCol {
+					run++
+					if run >= 24 {
+						return y, true
+					}
+				} else {
+					run = 0
+				}
+			}
+		}
+		return -1, false
+	}
+
+	y0, ok := findStuckRow()
+	if !ok || y0 < 345 || y0 > 359 {
+		t.Fatalf("initial sticky horizontal bar not pinned near bottom: ok=%v y=%d", ok, y0)
+	}
+
+	tt.Scroll(320, 180, 0, 80)
+	tt.Advance(time.Second)
+	y1, ok := findStuckRow()
+	if !ok || abs32(float32(y1-y0)) > 2 {
+		t.Fatalf("sticky bar shifted after downward scroll: initial=%d afterDown=%d ok=%v", y0, y1, ok)
+	}
+
+	tt.Scroll(320, 180, 0, -50)
+	tt.Advance(time.Second)
+	y2, ok := findStuckRow()
+	if !ok || abs32(float32(y2-y0)) > 2 {
+		t.Fatalf("sticky bar vanished or shifted after upward scroll: initial=%d afterUp=%d ok=%v", y0, y2, ok)
+	}
+}
+
+func TestShortHistoryTableNoHorizontalShiftOnHover(t *testing.T) {
+	for _, n := range []int{1, 3, 5} {
+		t.Run(fmt.Sprintf("rows-%d", n), func(t *testing.T) {
+			s := readyState("benchmarks")
+			runs := make([]core.RunSummary, n)
+			for i := range n {
+				mdl, eng, ts := "Qwen3-8B", "llama-cpp", "2026-12-17T08:00:00Z"
+				runs[i] = core.RunSummary{
+					RunId: fmt.Sprintf("run-%d", i), Path: fmt.Sprintf("/tmp/r%d", i),
+					ModelName: &mdl, Engine: &eng, Status: "completed",
+					StartedAt: &ts,
+				}
+			}
+			tt := renderThemed(func(c *ui.Context) {
+				ui.Box(c).Fill().Padding(16).Children(func() {
+					s.renderHistoryTable(c, runs)
+				})
+			}, 1400, 820)
+			settleFrames(tt)
+			before, ok := tt.Find(l10n.TR("dashboard.history.col_started"))
+			if !ok {
+				t.Fatal("started column header not found")
+			}
+			tt.Move(180, 54)
+			settleFrames(tt)
+			after, ok := tt.Find(l10n.TR("dashboard.history.col_started"))
+			if !ok {
+				t.Fatal("started column header missing after hover")
+			}
+			if abs32(before.X-after.X) > 0.5 {
+				t.Fatalf("short history table (%d rows) shifted horizontally on hover: %.1f -> %.1f", n, before.X, after.X)
+			}
+		})
+	}
+}
+
+func TestChatLandmarkSummaryAndRecencyGroupLabel(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+	md := "模型 | 分数\n--- | ---\nA | 90\n\n总结段落"
+	cst := time.FixedZone("CST", 8*3600)
+	nowLocal := time.Date(2026, 12, 17, 12, 0, 0, 0, cst)
+	sameDayUTC := time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC) // 2026-12-17 01:00 +0800
+	olderUTC := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+
+	var lms []design.ScrollbarLandmark
+	var lblToday, lblOlder string
+	tt := renderThemed(func(c *ui.Context) {
+		lms = buildChatTurnLandmarks(c, []core.ChatMessage{
+			{ID: "u1", Role: "user", Content: "对比表格"},
+			{ID: "a1", Role: "assistant", Content: md},
+		}, nil)
+		lblToday = recencyGroupLabel(c, nowLocal, sameDayUTC)
+		lblOlder = recencyGroupLabel(c, nowLocal, olderUTC)
+	}, 400, 200)
+	tt.Frame()
+
+	if len(lms) != 1 || lms[0].Tag != "表格" || lms[0].Preview != "总结段落" {
+		t.Fatalf("unexpected pipeless table landmark summary: %+v", lms)
+	}
+	if lblToday != "今天" {
+		t.Fatalf("same instant UTC vs CST should group as 今天, got %q", lblToday)
+	}
+	if lblOlder != "12月15日" {
+		t.Fatalf("zh-Hans older date should be localized (12月15日), got %q", lblOlder)
+	}
 }

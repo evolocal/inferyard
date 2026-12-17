@@ -243,9 +243,7 @@ func buildChatTurnLandmarks(c *ui.Context, messages []core.ChatMessage, handles 
 		}
 		var preview, tag string
 		if i+1 < len(messages) && messages[i+1].Role != "user" {
-			reply := messages[i+1].Content
-			preview = summarizeMarkdownPreview(reply, 110)
-			tag = markdownLandmarkTag(c, reply)
+			preview, tag = summarizeChatMarkdownReply(c, messages[i+1].Content, 110)
 		}
 		out = append(out, design.ScrollbarLandmark{
 			Label:   label,
@@ -275,64 +273,60 @@ func truncateLandmarkText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
-func summarizeMarkdownPreview(raw string, maxRunes int) string {
+func summarizeChatMarkdownReply(c *ui.Context, raw string, maxRunes int) (preview, tag string) {
 	if strings.TrimSpace(raw) == "" {
-		return ""
+		return "", ""
 	}
+	blocks := parseMarkdownBlocks(raw)
 	var parts []string
-	inFence := false
-	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
-			inFence = !inFence
-			continue
-		}
-		if inFence || trimmed == "" || trimmed == "---" || trimmed == "***" {
-			continue
-		}
-		if strings.HasPrefix(trimmed, "|") && strings.Contains(trimmed[1:], "|") {
-			continue
-		}
-		trimmed = strings.TrimLeft(trimmed, "#>*- ")
-		trimmed = strings.ReplaceAll(trimmed, "`", "")
-		trimmed = strings.ReplaceAll(trimmed, "**", "")
-		if trimmed == "" {
-			continue
-		}
-		parts = append(parts, trimmed)
-		if len(parts) >= 2 {
-			break
-		}
-	}
-	return truncateLandmarkText(strings.Join(parts, " "), maxRunes)
-}
-
-func markdownLandmarkTag(c *ui.Context, raw string) string {
-	hasCode := strings.Contains(raw, "```")
-	hasTable := false
-	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	for i := 0; i+1 < len(lines); i++ {
-		if isTableStart(lines, i, strings.TrimSpace(lines[i])) {
+	var hasCode, hasTable bool
+	for _, blk := range blocks {
+		switch blk.kind {
+		case mdCode:
+			hasCode = true
+		case mdTable:
 			hasTable = true
-			break
+		case mdRule:
+		case mdParagraph, mdHeading, mdQuote:
+			if len(parts) < 2 {
+				if clean := cleanInlineMarkdown(blk.text); clean != "" {
+					parts = append(parts, clean)
+				}
+			}
+		case mdBulletList, mdOrderedList:
+			for _, item := range blk.items {
+				if len(parts) >= 2 {
+					break
+				}
+				if clean := cleanInlineMarkdown(item); clean != "" {
+					parts = append(parts, clean)
+				}
+			}
 		}
 	}
 	switch {
 	case hasCode && hasTable:
-		return tr(c, "chat.landmark.tag.code_table")
+		tag = tr(c, "chat.landmark.tag.code_table")
 	case hasCode:
-		return tr(c, "chat.landmark.tag.code")
+		tag = tr(c, "chat.landmark.tag.code")
 	case hasTable:
-		return tr(c, "chat.landmark.tag.table")
-	default:
-		return ""
+		tag = tr(c, "chat.landmark.tag.table")
 	}
+	return truncateLandmarkText(strings.Join(parts, " "), maxRunes), tag
+}
+
+func cleanInlineMarkdown(s string) string {
+	s = strings.ReplaceAll(s, "`", "")
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "__", "")
+	return strings.TrimSpace(strings.Join(strings.Fields(s), " "))
 }
 
 func recencyGroupLabel(c *ui.Context, now, at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
+	at = at.In(now.Location())
 	y1, m1, d1 := now.Date()
 	y2, m2, d2 := at.Date()
 	if y1 == y2 && m1 == m2 && d1 == d2 {
@@ -343,11 +337,8 @@ func recencyGroupLabel(c *ui.Context, now, at time.Time) string {
 	if yy == y2 && ym == m2 && yd == d2 {
 		return tr(c, "common.date.yesterday")
 	}
-	if now.Sub(at) < 7*24*time.Hour && now.After(at) {
-		return at.Format("Mon, Jan 2")
-	}
 	if y1 == y2 {
-		return at.Format("Jan 2")
+		return at.Format(tr(c, "common.date.month_day"))
 	}
-	return at.Format("2006-01-02")
+	return at.Format(tr(c, "common.date.year_month_day"))
 }

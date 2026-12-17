@@ -285,5 +285,7 @@
   "common.scroll_left": "Scroll left",
   "common.scroll_right": "Scroll right",
   "common.date.today": "Today",
-  "common.date.yesterday": "Yesterday"
+  "common.date.yesterday": "Yesterday",
+  "common.date.month_day": "Jan 2",
+  "common.date.year_month_day": "Jan 2, 2006"
 }

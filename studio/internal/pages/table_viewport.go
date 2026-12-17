@@ -67,16 +67,7 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 	least := pageTableLeastWidth(c, s, normCols)
 	winW, winH := c.Size()
 	effectiveW := resolvePageTableEffectiveWidth(c, s, host, winW)
-	needsV := s.scroll.MaxY > 0.5
-	if !needsV && !s.unboundedVertical && count > 0 {
-		estH := c.Theme().Space(9) + float32(count)*c.Theme().Space(10)
-		switch {
-		case s.lastViewportH > 0 && estH > s.lastViewportH-s.lastPadB+0.5:
-			needsV = true
-		case s.lastViewportW == 0 && count > 5:
-			needsV = true
-		}
-	}
+	needsV := s.scroll.MaxY > 0.5 || (s.lastViewportW == 0 && !s.unboundedVertical && count > 10)
 	var padR float32
 	if needsV {
 		padR = scrollbarGutter
