@@ -230,6 +230,14 @@ func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredServi
 				captionNum(fmt.Sprintf("PID %d · %s", service.PID, endpoint.URL)).Style(style.MinWidth(0))
 			})
 			studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+				if hasValidURL && len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
+					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
+						Label(tr("services.card.action.chat") + " · " + name).
+						Disabled(s.busy).OnClick(func() {
+						s.openChatForTargetID(chatDiscoveredTargetID(endpoint.URL))
+						s.notify()
+					})
+				}
 				if hasValidURL {
 					outlineIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(func() { s.copyEngineEndpoint(validURL) })
 					tactileLabeledButton(labeledActionSecondary, remixicon.Code, tr("common.usage_examples")).OnClick(func() {

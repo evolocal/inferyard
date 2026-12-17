@@ -85,7 +85,58 @@ func (s *viewState) chatSelectTarget(targetID string) {
 	}
 }
 
+func (s *viewState) chatStartBlankForTarget(targetID string) {
+	params := core.DefaultChatParams()
+	if s.chat.blankActive && s.chat.blankSession.Params.MaxTokens > 0 {
+		params = s.chat.blankSession.Params
+	}
+	s.chat.editingMsgID, s.chat.editingDraft = "", ""
+	s.chat.historyOpen, s.chat.paramsOpen = false, false
+	s.chat.selectedTargetID = targetID
+	s.chat.activeSessionID = ""
+	s.chat.blankActive = true
+	s.chat.blankSession = core.ChatSession{TargetID: targetID, Params: params}
+	s.chat.autoFollow = true
+	s.syncChatParamInputs()
+}
+
+func (s *viewState) openChatForTargetID(targetID string) {
+	s.chat.selectedTargetID = targetID
+	if !s.chatIsStreaming() {
+		cur := s.activeChatSession()
+		alreadyBlankForTarget := cur != nil && len(cur.Messages) == 0 && (cur.TargetID == "" || cur.TargetID == targetID)
+		if alreadyBlankForTarget {
+			cur.TargetID = targetID
+		} else {
+			s.chatStartBlankForTarget(targetID)
+		}
+	}
+	s.navigateTo("chat", "")
+}
+
+func (s *viewState) openChatForService(state core.EngineState) {
+	if s.remoteView() {
+		s.openChatForTargetID(chatRemoteTargetID(s.activeNodeID(), state.ServiceID))
+		return
+	}
+	s.openChatForTargetID(chatManagedTargetID(state))
+}
+
+func (s *viewState) openChatFromSidebar() {
+	if !s.chatIsStreaming() && !s.chat.blankActive && len(s.chat.sessions) > 0 {
+		targets := s.chatTargets()
+		cur := s.activeChatSession()
+		if len(targets) > 0 && cur != nil && len(cur.Messages) > 0 {
+			if _, ok := findChatTargetByID(targets, cur.TargetID); !ok {
+				s.chatStartBlankForTarget(targets[0].ID)
+			}
+		}
+	}
+	s.selectPage("chat")
+}
+
 func (s *viewState) chatSelectSession(sessionID string) {
+	s.chat.blankActive = false
 	s.chat.activeSessionID = sessionID
 	s.chat.historyOpen = false
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
@@ -103,6 +154,7 @@ func (s *viewState) chatNewSession() {
 		params = cur.Params
 	}
 	if s.service == nil {
+		s.chat.blankActive = true
 		s.chat.blankSession = core.ChatSession{TargetID: s.chat.selectedTargetID, Params: params}
 		s.chat.activeSessionID = ""
 		s.chat.historyOpen = false
@@ -110,6 +162,7 @@ func (s *viewState) chatNewSession() {
 		s.syncChatParamInputs()
 		return
 	}
+	s.chat.blankActive = false
 	created := s.service.CreateChatSession(s.chat.selectedTargetID, params)
 	s.chat.activeSessionID = created.ID
 	s.applyChatSnapshot(s.service.ChatSnapshot())
@@ -188,6 +241,7 @@ func (s *viewState) chatSendPrompt(prompt string) {
 		return
 	}
 	if len(snap.Sessions) > 0 && sess.ID == "" {
+		s.chat.blankActive = false
 		s.chat.activeSessionID = snap.Sessions[0].ID
 	}
 	s.applyChatSnapshot(snap)

@@ -224,14 +224,14 @@ type viewSwapState struct {
 func BeginViewSwap(host ui.Element, key string, order int, horizontal bool) ViewSwap {
 	slotKey := viewSwapSlotKey{host: host}
 	deleteCurrentWindowStateOnCleanup(slotKey)
-	return beginViewSwapWithKey(slotKey, host, key, order, horizontal)
+	return beginViewSwapWithKey(slotKey, key, order, horizontal)
 }
 
-func BeginViewSwapKeyed(slot string, host ui.Element, key string, order int, horizontal bool) ViewSwap {
-	return beginViewSwapWithKey(viewSwapNamedKey{slot: slot}, host, key, order, horizontal)
+func BeginViewSwapKeyed(slot string, _ ui.Element, key string, order int, horizontal bool) ViewSwap {
+	return beginViewSwapWithKey(viewSwapNamedKey{slot: slot}, key, order, horizontal)
 }
 
-func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, horizontal bool) ViewSwap {
+func beginViewSwapWithKey(slotKey any, key string, order int, horizontal bool) ViewSwap {
 	cfg := MotionState()
 	st := windowState(slotKey, func() viewSwapState {
 		return viewSwapState{key: key, order: order, dir: 1, epoch: cfg.Epochs[MotionPage]}
@@ -256,25 +256,15 @@ func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, h
 		st.epoch = cfg.Epochs[MotionPage]
 		animate = true
 	}
-	off := float32(cfg.Tokens[MotionPage].Offset)
-	if horizontal {
-		host.ChildExit(style.Opacity(0), style.X(-st.dir*off))
-	} else {
-		host.ChildExit(style.Opacity(0), style.Y(-st.dir*off))
-	}
 	return ViewSwap{dir: st.dir, horizontal: horizontal, animate: animate}
 }
 
 func (s ViewSwap) Enter(el ui.Element) ui.Element {
-	if !el.Valid() {
+	if !el.Valid() || !s.animate {
 		return el
 	}
 	k := MotionPage
 	tk := k.Tokens()
-	el.Style(ExitTransition(k, style.Opacity(0)))
-	if !s.animate {
-		return el
-	}
 	e := Entrance{Kind: k, Move: k.Curve(tk.Duration, MotionEaseOut), Fade: k.Curve(tk.Fade, ui.EaseOut)}
 	off := s.dir * float32(tk.Offset)
 	if s.horizontal {
@@ -287,7 +277,7 @@ func (s ViewSwap) Enter(el ui.Element) ui.Element {
 
 func TabPanel(key string, index int, gap float32, fn func()) {
 	host := ui.Column().Key(key+"-panels").Style(style.Width(style.Fill), style.MinWidth(0))
-	swap := beginViewSwapWithKey(tabPanelSwapKey{key: key}, host, fmt.Sprint(index), index, true)
+	swap := beginViewSwapWithKey(tabPanelSwapKey{key: key}, fmt.Sprint(index), index, true)
 	host.Children(func() {
 		panel := ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, index)).Style(style.Width(style.Fill), style.Gap(gap))
 		swap.Enter(panel)

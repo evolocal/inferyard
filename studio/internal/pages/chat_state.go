@@ -75,6 +75,7 @@ func (t chatTarget) displayLabel() string {
 type chatViewState struct {
 	sessions           []core.ChatSession
 	blankSession       core.ChatSession
+	blankActive        bool
 	activeSessionID    string
 	selectedTargetID   string
 	streamingSessionID string
@@ -146,6 +147,18 @@ func (s *viewState) chatTargets() []chatTarget {
 	return out
 }
 
+func chatManagedTargetID(svc core.EngineState) string {
+	return "svc-" + cmp.Or(svc.ServiceID, svc.ModelName, svc.Model)
+}
+
+func chatDiscoveredTargetID(endpointURL string) string {
+	return "disc-" + endpointURL
+}
+
+func chatRemoteTargetID(nodeID, serviceID string) string {
+	return "remote-" + nodeID + "-" + serviceID
+}
+
 func (s *viewState) appendManagedChatTargets(out []chatTarget, seen map[string]bool, localName string) []chatTarget {
 	localBusy := s.queueActivity().active() || (s.localSpeedCurrent() != nil && s.localSpeedCurrent().active())
 	for _, svc := range s.managedServices {
@@ -156,7 +169,7 @@ func (s *viewState) appendManagedChatTargets(out []chatTarget, seen map[string]b
 		if !ok {
 			continue
 		}
-		id := "svc-" + cmp.Or(svc.ServiceID, svc.ModelName, svc.Model)
+		id := chatManagedTargetID(svc)
 		if seen[id] {
 			continue
 		}
@@ -180,7 +193,7 @@ func (s *viewState) appendDiscoveredChatTargets(out []chatTarget, seen map[strin
 			if strings.TrimSpace(ep.URL) == "" || len(ep.Models) == 0 || s.managedEndpoint(disc, ep) {
 				continue
 			}
-			id := "disc-" + ep.URL
+			id := chatDiscoveredTargetID(ep.URL)
 			if seen[id] {
 				continue
 			}
@@ -220,7 +233,7 @@ func (s *viewState) appendRemoteChatTargets(out []chatTarget, seen map[string]bo
 			if svc.State != "running" {
 				continue
 			}
-			id := "remote-" + node.Record.NodeID + "-" + svc.ServiceID
+			id := chatRemoteTargetID(node.Record.NodeID, svc.ServiceID)
 			if seen[id] {
 				continue
 			}
@@ -286,6 +299,10 @@ func (s *viewState) activeChatTarget() *chatTarget {
 }
 
 func (s *viewState) activeChatSession() *core.ChatSession {
+	if s.chat.blankActive {
+		s.chat.ensureBlankSession()
+		return &s.chat.blankSession
+	}
 	for i := range s.chat.sessions {
 		if s.chat.sessions[i].ID == s.chat.activeSessionID {
 			return &s.chat.sessions[i]
@@ -403,6 +420,11 @@ func (s *viewState) syncChatTargetForSession(sess *core.ChatSession) {
 
 func (s *viewState) reconcileActiveChatSession() {
 	if len(s.chat.sessions) == 0 {
+		s.chat.activeSessionID = ""
+		s.chat.ensureBlankSession()
+		return
+	}
+	if s.chat.blankActive {
 		s.chat.activeSessionID = ""
 		s.chat.ensureBlankSession()
 		return

@@ -49,30 +49,54 @@ func (s *viewState) renderChatComposer() {
 
 func (s *viewState) renderChatComposerInput(inputDisabled, targetReady bool, draftSig *ui.Signal[string]) {
 	ph := tr("chat.composer.placeholder")
-	box := studioTextBox(&s.chat.draft, design.TextBoxOptions{
+	submitDraft := func(draft string, clear func()) {
+		if targetReady && strings.TrimSpace(draft) != "" && !s.chatIsStreaming() {
+			s.chatSendPrompt(draft)
+			if clear != nil {
+				clear()
+			}
+			s.notify()
+		}
+	}
+	studioTextBox(&s.chat.draft, design.TextBoxOptions{
 		Multiline:   true,
 		Placeholder: ph,
+		OnSubmit: func() {
+			submitDraft(draftSig.Peek(), nil)
+		},
+		OnTextKey: func(k ui.TextKey) bool {
+			if k.Key != ui.KeyEnter || (k.Mods != 0 && k.Mods != ui.Cmd) {
+				return false
+			}
+			submitDraft(k.Text(), func() { k.SetText("") })
+			return true
+		},
 	}).Key("chat-composer-input").Style(
 		style.Width(style.Fill), style.MinHeight(36), style.MaxHeight(160),
 		style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent),
 		style.Padding(0, scrollbarGutter, 0, 0),
 	).Disabled(inputDisabled).FocusRing(false).Label(ph)
-	box.OnShortcut(ui.Cmd, ui.KeyEnter, func() {
-		draft := draftSig.Peek()
-		if targetReady && strings.TrimSpace(draft) != "" && !s.chatIsStreaming() {
-			s.chatSendPrompt(draft)
-			s.notify()
-		}
-	})
 }
 
 func (s *viewState) renderChatComposerToolbar(sess *core.ChatSession, targetReady bool, draftSig *ui.Signal[string]) {
-	toolbar := ui.Row().Key("chat-composer-toolbar").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(tokens().Space.Rel.Tight))
+	t := tokens()
+	toolbar := ui.Row().Key("chat-composer-toolbar").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 	studioTooltipGroup(toolbar, func() {
 		if sess != nil {
 			s.renderChatComposerLeadingControls(sess)
 		}
 		ui.Spacer()
+		if !s.chatIsStreaming() {
+			hint := trf("chat.composer.shortcut_hint",
+				"send", ui.ShortcutText(0, ui.KeyEnter),
+				"newline", ui.ShortcutText(ui.Shift, ui.KeyEnter))
+			ui.Text(hint).Key("chat-composer-shortcut-hint").Style(
+				style.FontSize(t.Type.ShellLabel),
+				style.TextColor(t.Color.FgTertiary),
+				style.NoShrink(true),
+				style.SingleLine(true),
+			)
+		}
 		s.renderChatComposerSubmitButton(targetReady, draftSig)
 	})
 }
@@ -137,7 +161,7 @@ func (s *viewState) renderChatComposerParamsChip(sess *core.ChatSession) {
 func (s *viewState) renderChatComposerSubmitButton(targetReady bool, draftSig *ui.Signal[string]) {
 	t := tokens()
 	if !s.chatIsStreaming() {
-		sendTip := tr("chat.action.send") + " (" + ui.ShortcutText(ui.Cmd, ui.KeyEnter) + ")"
+		sendTip := tr("chat.action.send") + " (" + ui.ShortcutText(0, ui.KeyEnter) + ")"
 		ui.Dynamic(func() {
 			canSend := targetReady && strings.TrimSpace(draftSig.Get()) != "" && !s.chatIsStreaming()
 			bg := pick(canSend, t.Color.FgPrimary, t.Color.Sunken)

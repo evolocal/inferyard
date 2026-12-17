@@ -355,7 +355,15 @@ func (s *viewState) resolveServiceCardEndpoints(rt core.NodeRuntimeSlice, state 
 }
 
 func (s *viewState) renderServiceCardPrimaryActions(act serviceCardActionContext) {
-	tactileLabeledButton(labeledActionPrimary, remixicon.Gauge, tr("workspace.benchmark")).
+	canChat := act.state.State == "running" && (!act.rt.IsRemote || act.rt.Online) && !s.busy
+	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
+		Label(act.aria(tr("services.card.action.chat"))).
+		Disabled(!canChat).
+		OnClick(func() {
+			s.openChatForService(act.state)
+			s.notify()
+		})
+	tactileLabeledButton(labeledActionSecondary, remixicon.Gauge, tr("workspace.benchmark")).
 		Label(act.aria(tr("services.card.action.benchmark"))).
 		Disabled((act.rt.IsRemote && !act.rt.Online) || s.probingReuse || s.busy).
 		OnClick(func() {

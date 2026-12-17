@@ -67,7 +67,7 @@ type ChatParams struct {
 
 func DefaultChatParams() ChatParams {
 	return ChatParams{
-		ThinkingMode: true,
+		ThinkingMode: false,
 		Temperature:  0.7,
 		TopP:         0.9,
 		MaxTokens:    2048,

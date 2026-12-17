@@ -75,6 +75,11 @@ func (s *viewState) overviewLiveServicesSection(active []core.EngineState, prepa
 	}).Key("overview-live-services")
 }
 
+func (s *viewState) openInstalledModels() {
+	s.modelsTab = modelsTabInstalled
+	s.navigateTo("models", "")
+}
+
 func (s *viewState) openOverviewHardwareDetails() {
 	if len(s.effectiveManagedServices()) == 0 && len(s.pendingStandalonePreparations()) == 0 {
 		s.overviewHwExpanded = true
@@ -87,6 +92,7 @@ func (s *viewState) openOverviewHardwareDetails() {
 type overviewHardwareStripInfo struct {
 	title, hwHint, statusText, subText string
 	statusKind                         stateKind
+	installedModelCount                int
 	refreshing, canExpandDetails       bool
 	snapshot, remoteHW                 deviceObject
 	parseErr                           error
@@ -134,16 +140,17 @@ func (s *viewState) resolveOverviewHardwareStripInfo(isRemote bool, node core.No
 	statusText, statusKind := overviewHardwareStatus(isRemote, node.Online, refreshing, registryTaskAssets(reg))
 	remoteHW := nodeHardware(snapshot)
 	return overviewHardwareStripInfo{
-		title:            title,
-		hwHint:           cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title),
-		statusText:       statusText,
-		statusKind:       statusKind,
-		subText:          overviewHardwareSubText(reg),
-		refreshing:       refreshing,
-		canExpandDetails: !isRemote || (len(remoteHW) > 0 && parseErr == nil),
-		snapshot:         snapshot,
-		remoteHW:         remoteHW,
-		parseErr:         parseErr,
+		title:               title,
+		hwHint:              cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title),
+		statusText:          statusText,
+		statusKind:          statusKind,
+		subText:             overviewHardwareSubText(reg),
+		installedModelCount: len(reg.Models),
+		refreshing:          refreshing,
+		canExpandDetails:    !isRemote || (len(remoteHW) > 0 && parseErr == nil),
+		snapshot:            snapshot,
+		remoteHW:            remoteHW,
+		parseErr:            parseErr,
 	}
 }
 
@@ -185,6 +192,13 @@ func (s *viewState) renderOverviewHardwareStripRow(isRemote bool, node core.Node
 			studioTooltipIfTruncated(subEl, info.subText, info.subText, t.Type.Caption, false)
 		})
 		studioTooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			if info.installedModelCount > 0 {
+				leadingIconButton(design.ButtonOutline, remixicon.Box, trf("overview.hw.open_installed_models", "count", info.installedModelCount)).
+					OnClick(func() {
+						s.openInstalledModels()
+						s.notify()
+					})
+			}
 			if isRemote {
 				outlineButton(tr("nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID); s.notify() })
 			}
