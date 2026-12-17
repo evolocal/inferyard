@@ -110,6 +110,7 @@ type TextBoxOptions struct {
 	LeadingText, Placeholder      string
 	OnSubmit                      func()
 	OnPaste                       func(string) bool
+	OnTextKey                     func(ui.TextKey) bool
 	MaxLength                     int
 	Lines                         [2]int
 }
@@ -121,6 +122,9 @@ func TextBox(value *ui.Signal[string], options TextBoxOptions) ui.Element {
 		if options.OnPaste != nil {
 			ta.OnPaste(options.OnPaste)
 		}
+		if options.OnTextKey != nil {
+			ta.OnTextKey(options.OnTextKey)
+		}
 		if options.Lines[0] > 0 || options.Lines[1] > 0 {
 			ta.Lines(options.Lines[0], options.Lines[1])
 		}
@@ -129,6 +133,9 @@ func TextBox(value *ui.Signal[string], options TextBoxOptions) ui.Element {
 	ti := ui.TextInputBase(value).ReadOnly(options.ReadOnly).Placeholder(options.Placeholder).OnSubmit(options.OnSubmit).Password(options.Password).MaxLength(options.MaxLength)
 	if options.OnPaste != nil {
 		ti.OnPaste(options.OnPaste)
+	}
+	if options.OnTextKey != nil {
+		ti.OnTextKey(options.OnTextKey)
 	}
 	return styleTextBox(ti.Element, options)
 }

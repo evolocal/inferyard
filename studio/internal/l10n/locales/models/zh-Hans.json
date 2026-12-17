@@ -70,6 +70,7 @@
   "models.catalog.empty_title": "暂未加载可下载模型",
   "models.catalog.empty_desc": "可在下方输入 Hugging Face 或 ModelScope 地址直接下载模型。",
   "models.catalog.offline_desc": "机器当前离线且暂无硬件快照，恢复在线后可浏览并下载模型。",
+  "models.serve.action.chat": "去对话",
   "models.serve.action.dismiss_error": "清除错误提示",
   "models.serve.action.switch_confirm": "停止并切换",
   "models.serve.badge.failed": "失败",

@@ -290,6 +290,8 @@ func (s *viewState) remoteInstalledModelCard(node core.NodeSnapshot, inventory m
 	if m.SizeBytes != nil && *m.SizeBytes > 0 {
 		sizeVal = formatDownloadBytes(*m.SizeBytes)
 	}
+	runningSvc, hasRunning := s.findRunningServiceByModelEngine(name, "")
+	running := hasRunning && runningSvc.State == "running"
 	s.renderInstalledModelCard(installedModelCardOpts{
 		key: "remote-inst-model-" + m.Path, title: name, iconHint: name,
 		selected: s.serviceParams.open && s.serviceParams.model == name,
@@ -297,7 +299,28 @@ func (s *viewState) remoteInstalledModelCard(node core.NodeSnapshot, inventory m
 		headerBadge: func() {
 			if !m.Available {
 				inlineBadge(tr("common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
+				return
 			}
+			if running {
+				inlineBadge(tr("models.serve.badge.running"), stateSuccess, badgeOptions{Style: badgeDot, Size: sizeSM}).Style(style.MinWidth(standaloneBadgeMinWidth()))
+			}
+		},
+		middleBody: func() {
+			if !running {
+				return
+			}
+			t := tokens()
+			chatLabel := tr("models.serve.action.chat")
+			targetID := chatRemoteTargetID(node.Record.NodeID, runningSvc.ServiceID)
+			ui.Row().Key("remote-inst-chat-row-"+m.Path).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.End), style.Padding(t.Space.Inset.NestedX, 0, 0, 0)).Children(func() {
+				tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, chatLabel).
+					Label(chatLabel + " · " + name).Style(style.NoShrink(true)).
+					Disabled(!node.Online || s.busy || s.chatTargetSwitchBlocked(targetID)).
+					OnClick(func() {
+						s.openChatForTargetID(targetID)
+						s.notify()
+					})
+			})
 		},
 		footerActions: func() {
 			s.modelCardDirHoverButton("remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)

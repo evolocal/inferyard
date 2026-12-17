@@ -85,7 +85,102 @@ func (s *viewState) chatSelectTarget(targetID string) {
 	}
 }
 
+func (s *viewState) chatStartBlankForTarget(targetID string) {
+	params := core.DefaultChatParams()
+	if s.chat.blankActive && s.chat.blankSession.Params.MaxTokens > 0 {
+		params = s.chat.blankSession.Params
+	}
+	s.chat.editingMsgID, s.chat.editingDraft = "", ""
+	s.chat.historyOpen, s.chat.paramsOpen = false, false
+	s.chat.selectedTargetID = targetID
+	s.chat.activeSessionID = ""
+	s.chat.blankActive = true
+	s.chat.blankSession = core.ChatSession{TargetID: targetID, Params: params}
+	s.chat.autoFollow = true
+	s.syncChatParamInputs()
+}
+
+func (s *viewState) chatStreamingTargetID() string {
+	if !s.chatIsStreaming() {
+		return ""
+	}
+	for i := range s.chat.sessions {
+		if s.chat.sessions[i].ID == s.chat.streamingSessionID {
+			if s.chat.sessions[i].TargetID != "" {
+				return s.chat.sessions[i].TargetID
+			}
+			break
+		}
+	}
+	if cur := s.activeChatTarget(); cur != nil {
+		return cur.ID
+	}
+	return ""
+}
+
+func (s *viewState) chatTargetSwitchBlocked(targetID string) bool {
+	streamTarget := s.chatStreamingTargetID()
+	return streamTarget != "" && streamTarget != targetID
+}
+
+func (s *viewState) chatTargetPendingDiscovery(targetID string) bool {
+	if strings.HasPrefix(targetID, "disc-") {
+		return !s.discoveryLoaded || s.discovering
+	}
+	if strings.HasPrefix(targetID, "remote-") {
+		return s.nodes.checkAllBusy || len(s.nodes.checking) > 0
+	}
+	return false
+}
+
+func (s *viewState) openChatForTargetID(targetID string) {
+	if s.chatTargetSwitchBlocked(targetID) {
+		return
+	}
+	s.chat.selectedTargetID = targetID
+	if s.chatIsStreaming() {
+		if s.chat.streamingSessionID != "" {
+			s.chat.blankActive = false
+			s.chat.activeSessionID = s.chat.streamingSessionID
+		}
+	} else {
+		cur := s.activeChatSession()
+		alreadyBlankForTarget := cur != nil && len(cur.Messages) == 0 && (cur.TargetID == "" || cur.TargetID == targetID)
+		if alreadyBlankForTarget {
+			cur.TargetID = targetID
+		} else {
+			s.chatStartBlankForTarget(targetID)
+		}
+	}
+	s.navigateTo("chat", "")
+}
+
+func (s *viewState) chatServiceTargetID(state core.EngineState) string {
+	if s.remoteView() {
+		return chatRemoteTargetID(s.activeNodeID(), state.ServiceID)
+	}
+	return chatManagedTargetID(state)
+}
+
+func (s *viewState) openChatForService(state core.EngineState) {
+	s.openChatForTargetID(s.chatServiceTargetID(state))
+}
+
+func (s *viewState) openChatFromSidebar() {
+	if !s.chatIsStreaming() && !s.chat.blankActive && len(s.chat.sessions) > 0 {
+		targets := s.chatTargets()
+		cur := s.activeChatSession()
+		if len(targets) > 0 && cur != nil && len(cur.Messages) > 0 && !s.chatTargetPendingDiscovery(cur.TargetID) {
+			if _, ok := findChatTargetByID(targets, cur.TargetID); !ok {
+				s.chatStartBlankForTarget(targets[0].ID)
+			}
+		}
+	}
+	s.selectPage("chat")
+}
+
 func (s *viewState) chatSelectSession(sessionID string) {
+	s.chat.blankActive = false
 	s.chat.activeSessionID = sessionID
 	s.chat.historyOpen = false
 	s.chat.editingMsgID, s.chat.editingDraft = "", ""
@@ -103,6 +198,7 @@ func (s *viewState) chatNewSession() {
 		params = cur.Params
 	}
 	if s.service == nil {
+		s.chat.blankActive = true
 		s.chat.blankSession = core.ChatSession{TargetID: s.chat.selectedTargetID, Params: params}
 		s.chat.activeSessionID = ""
 		s.chat.historyOpen = false
@@ -110,6 +206,7 @@ func (s *viewState) chatNewSession() {
 		s.syncChatParamInputs()
 		return
 	}
+	s.chat.blankActive = false
 	created := s.service.CreateChatSession(s.chat.selectedTargetID, params)
 	s.chat.activeSessionID = created.ID
 	s.applyChatSnapshot(s.service.ChatSnapshot())
@@ -188,6 +285,7 @@ func (s *viewState) chatSendPrompt(prompt string) {
 		return
 	}
 	if len(snap.Sessions) > 0 && sess.ID == "" {
+		s.chat.blankActive = false
 		s.chat.activeSessionID = snap.Sessions[0].ID
 	}
 	s.applyChatSnapshot(snap)

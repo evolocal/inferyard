@@ -241,23 +241,37 @@ func TestChatStreamingAccessibilityReducedMotionAndSettleStability(t *testing.T)
 		}
 	}
 
-	// Verify wait indicator exposes RoleStatus + Thinking label after 300ms skip threshold.
-	s := readyState("chat")
-	s.managedServices = []core.EngineState{{
-		ServiceID: "a11y-wait", State: "running", ModelName: "Qwen3-8B",
-		ServedModel: "qwen3-8b", EngineName: "llama.cpp", Family: "llama-cpp",
-		Endpoint: srv.URL, ContextSize: 16384,
-	}}
-	s.chat.sessions = []core.ChatSession{{
-		ID: "s-wait", TargetID: "svc-a11y-wait", Params: core.DefaultChatParams(),
-		Messages: []core.ChatMessage{
-			{ID: "u1", Role: "user", Content: "Hi", Status: core.ChatStatusDone},
-			{ID: "a1", Role: "assistant", Status: core.ChatStatusStreaming},
-		},
-	}}
-	s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-wait", "s-wait", "a1"
-	tt := ui.NewTesterWith(s.view, 1120, 680, ui.TesterOptions{})
-	tt.Frame()
-	tt.Advance(500 * time.Millisecond)
-	requireRole(t, tt, ui.RoleStatus, l10n.TR("chat.wait.thinking"))
+	// Verify wait indicator exposes RoleStatus + accurate label after 300ms skip threshold
+	// for Streaming (empty and whitespace-only content) and Thinking (whitespace-only) states.
+	for _, tc := range []struct {
+		name    string
+		status  core.ChatMessageStatus
+		wantKey string
+		think   string
+		content string
+	}{
+		{"streaming_empty", core.ChatStatusStreaming, "chat.wait.generating", "", ""},
+		{"streaming_whitespace", core.ChatStatusStreaming, "chat.wait.generating", "", "\n\n"},
+		{"thinking_whitespace", core.ChatStatusThinking, "chat.wait.thinking", "\n\n", ""},
+	} {
+		s := readyState("chat")
+		s.managedServices = []core.EngineState{{
+			ServiceID: "a11y-wait-" + tc.name, State: "running", ModelName: "Qwen3-8B",
+			ServedModel: "qwen3-8b", EngineName: "llama.cpp", Family: "llama-cpp",
+			Endpoint: srv.URL, ContextSize: 16384,
+		}}
+		s.chat.sessions = []core.ChatSession{{
+			ID: "s-wait-" + tc.name, TargetID: "svc-a11y-wait-" + tc.name, Params: core.DefaultChatParams(),
+			Messages: []core.ChatMessage{
+				{ID: "u1", Role: "user", Content: "Hi", Status: core.ChatStatusDone},
+				{ID: "a1", Role: "assistant", Thinking: tc.think, Content: tc.content, Status: tc.status},
+			},
+		}}
+		s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-wait-"+tc.name, "s-wait-"+tc.name, "a1"
+		tt := ui.NewTesterWith(s.view, 1120, 680, ui.TesterOptions{})
+		tt.Frame()
+		tt.Advance(500 * time.Millisecond)
+		requireRole(t, tt, ui.RoleStatus, l10n.TR(tc.wantKey))
+		tt.Close()
+	}
 }

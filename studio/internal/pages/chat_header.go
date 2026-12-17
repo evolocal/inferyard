@@ -36,7 +36,7 @@ func (s *viewState) renderChatNavRow() {
 		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
 	row.OnClick(func() {
 		s.pendingDestructive = destructiveRequest{}
-		s.selectPage("chat")
+		s.openChatFromSidebar()
 		s.notify()
 	})
 	var txt ui.Element
