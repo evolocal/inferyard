@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -183,7 +183,7 @@ func (s *viewState) historyOverlays(c *ui.Context) {
 func (s *viewState) historyView(c *ui.Context) {
 	runs := s.historyRuns()
 	filtered := s.filterHistoryRuns(runs)
-	filterOptions := []components.NativeSelectOption[string]{
+	filterOptions := []design.NativeSelectOption[string]{
 		{Value: "", Label: tr(c, "dashboard.history.filter.all")},
 		{Value: "complete", Label: tr(c, "common.state.complete")},
 		{Value: "incomplete", Label: tr(c, "common.state.incomplete")},

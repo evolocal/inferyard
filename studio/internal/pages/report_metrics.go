@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -76,7 +76,7 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 					iconFg = semanticAccentColor(c, stateScale(c, spec.accentKind))
 				}
 				ui.Box(c).Shrink(0).Children(func() {
-					components.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
+					design.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
 				})
 			}
 			lblEl := secondaryCaption(c, spec.label).Grow(1).MinWidth(0).MaxLines(2)
@@ -270,7 +270,7 @@ func reportTelemetryBand(c *ui.Context, run core.ReportRun) {
 	renderPane := func(icon func() *ui.SVG, title string, body func()) {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
 			hCenter(c, t.Space.Rel.Tight, func() {
-				components.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0)
+				design.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0)
 				heading(c, title, 3)
 			}).FillWidth()
 			body()

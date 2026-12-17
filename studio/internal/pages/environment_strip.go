@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -83,19 +83,19 @@ func (s *viewState) envStripStateKind(st core.EnvironmentState) stateKind {
 	}
 }
 
-func (s *viewState) envStripPrimaryAction(c *ui.Context, st core.EnvironmentState) (string, components.ButtonVariant, func(), bool) {
+func (s *viewState) envStripPrimaryAction(c *ui.Context, st core.EnvironmentState) (string, design.ButtonVariant, func(), bool) {
 	switch st.Phase {
 	case core.EnvPhaseRunning:
 		if !st.Cancelable {
-			return "", components.ButtonSecondary, nil, false
+			return "", design.ButtonSecondary, nil, false
 		}
-		return tr(c, "common.cancel"), components.ButtonSecondary, s.cancelEnvironmentSetup, true
+		return tr(c, "common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup, true
 	case core.EnvPhaseFailed:
-		return tr(c, "common.retry"), components.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr(c, "common.retry"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	case core.EnvPhaseCancelled:
-		return tr(c, "env.action.resume_setup"), components.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr(c, "env.action.resume_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	default:
-		return tr(c, "env.action.start_setup"), components.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr(c, "env.action.start_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	}
 }
 
@@ -137,7 +137,7 @@ func (s *viewState) renderEnvStepsRow(c *ui.Context, steps []core.SetupStep) {
 		for i, step := range steps {
 			if i > 0 && showChevrons {
 				ui.Box(c.Key("env-step-chev-" + string(step.ID))).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-					components.Icon(c, remixicon.ChevronRight).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+					design.Icon(c, remixicon.ChevronRight).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				})
 			}
 			s.renderEnvStepChip(c, step)
@@ -169,11 +169,11 @@ func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
 		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			switch step.Status {
 			case core.StepDone, core.StepSkipped:
-				components.Icon(c, remixicon.Check).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+				design.Icon(c, remixicon.Check).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 			case core.StepRunning:
 				dotLoader(c, dots.PatternOrbit, 12, t.Color.Active.Solid, "")
 			case core.StepFailed:
-				components.Icon(c, remixicon.CircleAlert).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+				design.Icon(c, remixicon.CircleAlert).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 			default:
 				ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
 			}
@@ -280,14 +280,14 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 		popWidth: c.Theme().Space(80),
 		leadingWith: func(hovered bool) {
 			if failed {
-				components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+				design.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
 				return
 			}
 			if running {
 				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				return
 			}
-			components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
+			design.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarEnvOpen,
 		pop: func(close func()) {
@@ -304,13 +304,13 @@ func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
 				hWrap(c, t.Space.Rel.Atomic, func() {
 					primaryMinW := buttonMinWidthForLabels(c, sizeMD, tr(c, "common.cancel"), tr(c, "common.retry"), tr(c, "env.action.resume_setup"))
 					var primaryLabel string
-					var primaryVariant components.ButtonVariant
+					var primaryVariant design.ButtonVariant
 					var primaryAction func()
 					if running && st.Cancelable {
-						primaryLabel, primaryVariant, primaryAction = tr(c, "common.cancel"), components.ButtonSecondary, s.cancelEnvironmentSetup
+						primaryLabel, primaryVariant, primaryAction = tr(c, "common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup
 					} else {
 						primaryLabel = tr(c, pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup"))
-						primaryVariant, primaryAction = components.ButtonPrimary, s.startEnvironmentSetup
+						primaryVariant, primaryAction = design.ButtonPrimary, s.startEnvironmentSetup
 					}
 					morphingLabelButton(c, "sidebar-env-primary-btn", primaryVariant, sizeMD, primaryLabel).
 						MinWidth(primaryMinW).OnClick(func() { primaryAction(); close() })

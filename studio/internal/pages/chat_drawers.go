@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -27,7 +26,7 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 	}, func(_ ui.Element) {
 		t := tokens(c)
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			studioTextBox(c.Key("chat-history-search"), &s.chat.historyQuery, components.TextBoxOptions{
+			studioTextBox(c.Key("chat-history-search"), &s.chat.historyQuery, design.TextBoxOptions{
 				LeadingIcon: remixicon.Search(),
 			}).Grow(1).MinWidth(140).Placeholder(tr(c, "chat.history.search_placeholder")).
 				Label(tr(c, "chat.history.search_placeholder"))
@@ -240,7 +239,7 @@ func (s *viewState) renderChatParamsBody(c *ui.Context, sess *core.ChatSession, 
 	}
 	vStack(c, t.Space.Rel.Atomic, func() {
 		ui.Text(c, tr(c, "chat.params.system_title")).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
-		sysBox := studioTextBox(c.Key("chat-system-prompt"), &sess.Params.SystemPrompt, components.TextBoxOptions{
+		sysBox := studioTextBox(c.Key("chat-system-prompt"), &sess.Params.SystemPrompt, design.TextBoxOptions{
 			Multiline: true,
 		}).FillWidth().MinHeight(88).MaxHeight(168).
 			Placeholder(tr(c, "chat.params.system_placeholder")).
@@ -252,8 +251,8 @@ func (s *viewState) renderChatParamsBody(c *ui.Context, sess *core.ChatSession, 
 	cardDivider(c)
 	cardSettingRow(c, tr(c, "chat.thinking.label"), tr(c, "chat.params.thinking_desc"), func() {
 		prevThinking := sess.Params.ThinkingMode
-		components.Switch(c.Key("chat-params-thinking-switch"), &sess.Params.ThinkingMode,
-			tr(c, "chat.thinking.label"), components.SwitchOptions{HideLabel: true})
+		design.Switch(c.Key("chat-params-thinking-switch"), &sess.Params.ThinkingMode,
+			tr(c, "chat.thinking.label"), design.SwitchOptions{HideLabel: true})
 		if sess.Params.ThinkingMode != prevThinking {
 			s.chatSaveParams()
 		}
@@ -267,7 +266,7 @@ func (s *viewState) renderChatSamplingPresets(c *ui.Context, sess *core.ChatSess
 	t := tokens(c)
 	presetVal := detectChatSamplingPreset(sess.Params)
 	prevPreset := presetVal
-	presetOpts := []components.NativeSelectOption[string]{
+	presetOpts := []design.NativeSelectOption[string]{
 		{Value: chatPresetPrecise, Label: tr(c, "chat.params.preset.precise")},
 		{Value: chatPresetBalanced, Label: tr(c, "chat.params.preset.balanced")},
 		{Value: chatPresetCreative, Label: tr(c, "chat.params.preset.creative")},

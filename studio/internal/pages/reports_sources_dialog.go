@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -19,7 +18,7 @@ func (s *viewState) reportSourcesDialog(c *ui.Context) {
 	}, func(ui.Element) {
 		s.reportSourcesDialogBody(c)
 	})
-	if confirmAlertDialog(c, &s.reportDiscardConfirm, tr(c, "reports.dialog.discard_aria"), tr(c, "reports.dialog.discard_title"), tr(c, "reports.dialog.discard_message"), tr(c, "reports.dialog.discard_confirm"), tr(c, "reports.dialog.discard_cancel"), false) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.reportDiscardConfirm, tr(c, "reports.dialog.discard_aria"), tr(c, "reports.dialog.discard_title"), tr(c, "reports.dialog.discard_message"), tr(c, "reports.dialog.discard_confirm"), tr(c, "reports.dialog.discard_cancel"), false) == design.DialogConfirmed {
 		s.reportChoices.Clear()
 		s.reportDialogOpen = false
 	}
@@ -181,7 +180,7 @@ func (s *viewState) reportSourceChoiceRow(c *ui.Context, path, primary, meta str
 	}
 	var cbChanged bool
 	row.Children(func() {
-		if components.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
+		if design.Checkbox(c, &checked, primary).Disabled(s.busy).Changed() {
 			cbChanged = true
 			setChoice(checked)
 		}

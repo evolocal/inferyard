@@ -2,8 +2,8 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 )
 
 var notificationModeOptions = []struct{ value, labelKey string }{
@@ -25,12 +25,12 @@ func (s *viewState) loadNotificationSettings(v core.SettingsResponse) {
 
 func (s *viewState) notificationModeSettingRow(c *ui.Context) {
 	selected, idx := core.NormalizeNotificationMode(s.notificationMode), 0
-	options := make([]components.NativeSelectOption[int], len(notificationModeOptions))
+	options := make([]design.NativeSelectOption[int], len(notificationModeOptions))
 	for i, opt := range notificationModeOptions {
 		if opt.value == selected {
 			idx = i
 		}
-		options[i] = components.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
+		options[i] = design.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
 	}
 	prev, t := idx, tokens(c)
 	hWrap(c, t.Space.Rel.Section, func() {

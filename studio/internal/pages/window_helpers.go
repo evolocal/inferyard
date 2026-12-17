@@ -6,9 +6,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	sidebar "inferyard/studio/internal/design/shell"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -416,7 +415,6 @@ func pageShellOptions(title, stateKey string, left, content func(*ui.Context)) s
 		Title: title, Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600,
 		StateKey: stateKey, LeftWidth: 232, LeftMinWidth: 204, LeftMaxWidth: 320, LeftToggleTrailing: true,
 		Left: left, Content: content, Theme: studioTheme,
-		Toasts: components.ToastOptions{Placement: components.ToastTop},
 	}
 }
 

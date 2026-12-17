@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -177,7 +177,7 @@ func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete
 	c.Key("asset-delete-dialog")
 	title := tr(c, "models.delete.dialog_title")
 	switch confirmAlertDialog(c, &pending.open, title, title, assetDeleteConfirmMessage(*pending), tr(c, "models.delete.confirm_button"), "", true) {
-	case components.DialogConfirmed:
+	case design.DialogConfirmed:
 		nodeID, kind, name, seq, expectedPath, expectedFP := pending.nodeID, pending.kind, pending.name, pending.seq, pending.path, pending.fingerprint
 		*pending = pendingAssetDelete{seq: seq}
 		if nodeID != "" && nodeID != core.LocalNodeID {
@@ -187,7 +187,7 @@ func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete
 			return
 		}
 		s.deleteManagedAssetVerified(kind, name, expectedPath, expectedFP)
-	case components.DialogCancelled:
+	case design.DialogCancelled:
 		*pending = pendingAssetDelete{seq: pending.seq}
 	default:
 		if !pending.open && !pending.inspecting {

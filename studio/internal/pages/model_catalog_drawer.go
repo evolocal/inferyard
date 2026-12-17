@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -69,7 +69,7 @@ func (s *viewState) renderCatalogUnsupportedRow(c *ui.Context, fam inferyard.Mod
 			studioTooltipIfTruncated(c, subEl, sub, sub, t.Type.Caption, false)
 		})
 		inlineBadge(c, catalogFitReasonText(c, v.Fit), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-		if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.drawer.inspect_req")).Clicked() {
+		if inlineButton(c, design.ButtonGhost, tr(c, "models.catalog.drawer.inspect_req")).Clicked() {
 			s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
 		}
 	})
@@ -88,7 +88,7 @@ func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool,
 		lbl = trf(c, "models.catalog.spot.download_size", "size", catalogHumanSize(bytes))
 	}
 	size := pick(compact, sizeSM, sizeMD)
-	variant := pick(downloading || compact, components.ButtonSecondary, components.ButtonPrimary)
+	variant := pick(downloading || compact, design.ButtonSecondary, design.ButtonPrimary)
 	return morphingLabelButton(c, key, variant, size, lbl).AlignSelf(ui.Center)
 }
 
@@ -97,7 +97,7 @@ func compactCatalogCTASlotWidth(c *ui.Context) float32 {
 	m := tactileButtonMetricsFor(c, sizeSM)
 	measureSM := func(label string) float32 {
 		w := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
-		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 2
+		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 2
 	}
 	dlW := measureSM(tr(c, "downloads.action.download"))
 	ingW := measureSM(tr(c, "downloads.action.downloading"))

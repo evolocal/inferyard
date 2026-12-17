@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/kubai"
@@ -146,7 +146,7 @@ func (s *viewState) renderNodeSwitcherSelectBtn(c *ui.Context, row ui.Element, n
 				ui.Spacer(c)
 				ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					if spec.selected {
-						components.Icon(c, kubai.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
+						design.Icon(c, kubai.Check).Size(14, 14).Shrink(0).TextColor(t.Color.Accent).Role(ui.RoleNone)
 					}
 				})
 			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))

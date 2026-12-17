@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -124,7 +123,7 @@ func (s *viewState) updateSettingRow(c *ui.Context) {
 }
 
 func updateExternalButton(c *ui.Context, label string) ui.Element {
-	return trailingIconButton(c, components.ButtonOutline, label, remixicon.ArrowUpRight).Cursor(ui.CursorPointer)
+	return trailingIconButton(c, design.ButtonOutline, label, remixicon.ArrowUpRight).Cursor(ui.CursorPointer)
 }
 
 func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
@@ -145,7 +144,7 @@ func (s *viewState) updateChangelogCard(c *ui.Context, st core.UpdateState) {
 	applyMaterial(c, ui.Row(c.Key("update-changelog-card")).FillWidth().Wrap().
 		AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialSunken).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+			design.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 			vGrow(c, t.Space.Rel.Atomic, func() {
 				balancedText(c, title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
 				prettyText(c, subtitle).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
@@ -173,7 +172,7 @@ func updateStateShowsWorkloads(st core.UpdateState, workloads core.UpdateActiveW
 
 func (s *viewState) renderUpdateReadyApplyButton(c *ui.Context, stopAndInstall bool) {
 	label := tr(c, pick(stopAndInstall, "update.action.stop_and_install", "update.action.update_and_restart"))
-	variant := pick(stopAndInstall, components.ButtonGhost, components.ButtonPrimary)
+	variant := pick(stopAndInstall, design.ButtonGhost, design.ButtonPrimary)
 	btn := morphingLabelButton(c, "update-apply-btn", variant, sizeMD, label).Disabled(s.updateRPCBusy)
 	if stopAndInstall {
 		applyUpdateDangerFace(c, btn)
@@ -292,7 +291,7 @@ func (s *viewState) updateDialog(c *ui.Context) {
 	st, loc := s.currentUpdateState(), contextLocale(c)
 	title := tr(c, "update.title")
 	c.Key("update-dialog")
-	studioDialogWidth(c, &s.updateDialogOpen, components.DialogOptions{
+	studioDialogWidth(c, &s.updateDialogOpen, design.DialogOptions{
 		Label:                title,
 		DisableBackdropClose: st.State == core.UpdateApplying,
 		DisableEscapeClose:   st.State == core.UpdateApplying,

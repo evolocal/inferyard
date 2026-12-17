@@ -2,10 +2,10 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -86,7 +86,7 @@ func styleDirHoverAnchor(c *ui.Context, anchor ui.Element, open bool) {
 		anchor.Background(t.Color.SurfaceHover)
 	}
 	anchor.Border(1, border)
-	anchor.Children(func() { components.Icon(c, iconFn).Size(15, 15).TextColor(fg) })
+	anchor.Children(func() { design.Icon(c, iconFn).Size(15, 15).TextColor(fg) })
 }
 
 func (s *viewState) renderDirHoverPopover(c *ui.Context, anchor ui.Element, st *dirHoverPopoverState, target dirHoverTarget, copiedActive bool) {
@@ -117,7 +117,7 @@ func (s *viewState) renderDirHoverPopover(c *ui.Context, anchor ui.Element, st *
 						if !copiedActive && copyBtn.Hovered() && !copyBtn.Pressed() {
 							copyTint = t.Color.FgPrimary
 						}
-						copyBtn.Children(func() { components.Icon(c, copyIcon).Size(13, 13).TextColor(copyTint) })
+						copyBtn.Children(func() { design.Icon(c, copyIcon).Size(13, 13).TextColor(copyTint) })
 						studioTooltipVisual(c, copyBtn, tr(c, "models.card.copy_path"))
 						if copyBtn.Clicked() {
 							s.copyDownloadTextThen(c, tr(c, "models.card.path_title"), target.fullPath, func() {
@@ -143,9 +143,9 @@ func (s *viewState) renderDirHoverOpenRow(c *ui.Context, st *dirHoverPopoverStat
 	hovered := !s.busy && openRow.Hovered()
 	var txtEl ui.Element
 	applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, s.busy).Children(func() {
-		components.Icon(c, remixicon.FolderOpen).Size(14, 14).Shrink(0).TextColor(t.Color.Accent)
+		design.Icon(c, remixicon.FolderOpen).Size(14, 14).Shrink(0).TextColor(t.Color.Accent)
 		txtEl = ui.Text(c, openLabel).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-		arrow := components.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
+		arrow := design.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		if hovered && !c.Preferences().ReduceMotion {
 			arrow.Translate(1.5, -1.5)
 		}

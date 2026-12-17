@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -30,7 +30,7 @@ func stateBannerKeyed(c *ui.Context, key string, kind stateKind, icon func() *ui
 	applyNeutralNoticeStrip(c, ui.Column(ctx).FillWidth().Gap(t.Space.Rel.Atomic).Transition(tr), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Group).Children(func() {
 			ui.Box(c).Shrink(0).Children(func() {
-				components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
+				design.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale))
 			})
 			vGrow(c, t.Space.Rel.Atomic, func() { fn(t.Color.FgPrimary) })
 		})

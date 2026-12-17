@@ -12,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -419,7 +418,7 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 			padR := pick(st.MaxY > 0.5, scrollbarGutter, float32(0))
 			padB := pick(st.MaxX > 0.5, scrollbarGutter, float32(0))
 			frame.Children(func() {
-				sc := components.ScrollView(c.Key(scrollKey), components.ScrollViewOptions{Axes: components.ScrollBoth}).
+				sc := design.ScrollView(c.Key(scrollKey), design.ScrollViewOptions{Axes: design.ScrollBoth}).
 					FillWidth().MinWidth(0).MaxHeight(260).TrackScroll(st).Scrollbars(false)
 				if padR > 0 || padB > 0 {
 					sc.BorderWidth(0, padR, padB, 0).BorderColor(ui.Transparent)

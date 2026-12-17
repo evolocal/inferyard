@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -22,7 +21,7 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 			Size:    bannerCompact,
 			Message: trf(c, "community.pelican.load_failed", "error", lb.pelicanError),
 			Actions: func() {
-				if inlineButton(c, components.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
 					s.ensurePelicanLoaded(true)
 				}
 			},
@@ -34,7 +33,7 @@ func (s *viewState) renderPelicanGallery(c *ui.Context) {
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.pelican.loading"))
 				secondaryCaption(c, tr(c, "community.pelican.loading"))
 			})
-			components.Skeleton(c, components.SkeletonOptions{Lines: 4, Label: tr(c, "community.pelican.loading")})
+			design.Skeleton(c, design.SkeletonOptions{Lines: 4, Label: tr(c, "community.pelican.loading")})
 		})
 		return
 	}
@@ -203,7 +202,7 @@ func (s *viewState) renderPelicanLightboxDialog(c *ui.Context) {
 	modalW := min(float32(920), max(float32(360), winW-64))
 	stageH := min(float32(460), max(float32(260), winH-260))
 
-	studioDialogWidth(c.Key("pelican-lightbox-dialog"), &open, components.DialogOptions{Label: title}, modalW, func(panel ui.Element) {
+	studioDialogWidth(c.Key("pelican-lightbox-dialog"), &open, design.DialogOptions{Label: title}, modalW, func(panel ui.Element) {
 		panel.Children(func() {
 			t := tokens(c)
 			design.DialogScrollScaffold(c, "pelican-lightbox-scroll",
@@ -225,7 +224,7 @@ func (s *viewState) renderPelicanLightboxDialog(c *ui.Context) {
 						open = false
 					}
 					ui.Spacer(c)
-					if leadingIconButton(c, components.ButtonSecondary, remixicon.Copy, tr(c, "community.pelican.copy_svg")).Clicked() {
+					if leadingIconButton(c, design.ButtonSecondary, remixicon.Copy, tr(c, "community.pelican.copy_svg")).Clicked() {
 						s.copyToClipboardKeys(c, item.SVG, "community.pelican.copied", "community.pelican.copy_failed")
 					}
 				},

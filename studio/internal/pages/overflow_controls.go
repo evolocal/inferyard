@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
@@ -200,7 +199,7 @@ func horizontalFadeStrip(c *ui.Context, key string, opts fadeStripOptions, build
 		sc.Children(build)
 
 		if opts.ShowArrows && canLeft {
-			btn := ui.ButtonBase(c.Key("fade-left-"+key)).Absolute().Left(0).Top(0).Bottom(0).Width(arrowW).
+			btn := ui.ButtonBase(c.Key("fade-left-" + key)).Absolute().Left(0).Top(0).Bottom(0).Width(arrowW).
 				AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, "common.scroll_left"))
 			fg := t.Color.FgSecondary
 			if btn.Hovered() {
@@ -212,7 +211,7 @@ func horizontalFadeStrip(c *ui.Context, key string, opts fadeStripOptions, build
 			}
 		}
 		if opts.ShowArrows && canRight {
-			btn := ui.ButtonBase(c.Key("fade-right-"+key)).Absolute().Right(0).Top(0).Bottom(0).Width(arrowW).
+			btn := ui.ButtonBase(c.Key("fade-right-" + key)).Absolute().Right(0).Top(0).Bottom(0).Width(arrowW).
 				AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, "common.scroll_right"))
 			fg := t.Color.FgSecondary
 			if btn.Hovered() {
@@ -270,7 +269,7 @@ func verticalFadeScrollBleed(c *ui.Context, key string, maxH float32, label stri
 		rightPad = bleed
 	}
 	host.Children(func() {
-		sv := components.ScrollView(c.Key("vfade-sv-"+key), components.ScrollViewOptions{}).
+		sv := design.ScrollView(c.Key("vfade-sv-"+key), design.ScrollViewOptions{}).
 			FillWidth().MinWidth(0).MinHeight(0).Padding(0, rightPad, 0, 0).
 			TrackScroll(st).Scrollbars(false)
 		if label != "" {

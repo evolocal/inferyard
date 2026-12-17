@@ -4,9 +4,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -116,7 +115,7 @@ func (s *viewState) renderNotifClearAllRow(c *ui.Context, reduced bool) ui.Eleme
 			Enter: clearMotion, Exit: clearMotion,
 		})
 	clearRow.Children(func() {
-		inlineButton(c, components.ButtonGhost, tr(c, "notif.clear_all")).
+		inlineButton(c, design.ButtonGhost, tr(c, "notif.clear_all")).
 			OnClick(func() { s.clearNotifications(true) })
 	})
 	return clearRow
@@ -311,9 +310,9 @@ func (s *viewState) renderNotificationCardHeader(c *ui.Context, item *studioNoti
 			ui.Row(c).MinWidth(tsMinW).Justify(ui.End).Shrink(0).Children(func() {
 				mutedNum(c, relativeNotificationTimeFor(contextLocale(c), item.CreatedAt)).SingleLine().Shrink(0)
 			})
-			closeBtn := components.Button(c, "", components.ButtonGhost).Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
+			closeBtn := design.Button(c, "", design.ButtonGhost).Size(24, 24).Padding(0).Radius(t.Radius.Full).Shrink(0).
 				Label(trf(c, "notif.dismiss_title", "title", item.Title))
-			closeBtn.Children(func() { components.Icon(c, remixicon.X).Size(12, 12).TextColor(t.Color.FgSecondary).Role(ui.RoleNone) })
+			closeBtn.Children(func() { design.Icon(c, remixicon.X).Size(12, 12).TextColor(t.Color.FgSecondary).Role(ui.RoleNone) })
 			studioTooltip(c, closeBtn, tr(c, "notif.dismiss"))
 			closeBtn.OnClick(func() { s.dismissNotification(item.ID) })
 		})
@@ -345,7 +344,7 @@ func renderNotificationCardBody(c *ui.Context, item *studioNotification, onScree
 		}
 		if *expandedBody || needsToggle || bodyEl.Truncated() {
 			toggleLbl := tr(c, pick(*expandedBody, "common.show_less", "common.show_more"))
-			if morphingLabelButton(c, "notif-toggle-"+item.ID, components.ButtonGhost, sizeSM, toggleLbl).AlignSelf(ui.Start).Clicked() {
+			if morphingLabelButton(c, "notif-toggle-"+item.ID, design.ButtonGhost, sizeSM, toggleLbl).AlignSelf(ui.Start).Clicked() {
 				*expandedBody = !*expandedBody
 			}
 		}
@@ -362,7 +361,7 @@ func (s *viewState) renderNotificationCardActions(c *ui.Context, item *studioNot
 			if act == nil {
 				return
 			}
-			sizedButton(c, pick(primary, components.ButtonPrimary, components.ButtonSecondary), sizeSM, act.Label).OnClick(func() {
+			sizedButton(c, pick(primary, design.ButtonPrimary, design.ButtonSecondary), sizeSM, act.Label).OnClick(func() {
 				fn := act.OnClick
 				s.dismissNotification(item.ID)
 				if primary && !onScreen {
@@ -384,7 +383,7 @@ func (s *viewState) notificationCardInner(c *ui.Context, item *studioNotificatio
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 		ui.Box(c).Size(32, 32).Radius(innerRadius).Shrink(0).Background(scale.SubtleBg).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, defaultStateIcon(item.Kind)).Size(16, 16).TextColor(scale.Fg).Role(ui.RoleNone)
+			design.Icon(c, defaultStateIcon(item.Kind)).Size(16, 16).TextColor(scale.Fg).Role(ui.RoleNone)
 		})
 		vGrow(c, t.Space.Rel.Atomic, func() {
 			s.renderNotificationCardHeader(c, item)

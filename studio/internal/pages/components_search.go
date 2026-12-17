@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -161,7 +161,7 @@ func (sc searchableSelectCtx) renderPopupOption(cb ui.ComboboxParts, opt string,
 		ui.Row(sc.c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			ui.Box(sc.c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if picked {
-					components.Icon(sc.c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+					design.Icon(sc.c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 				}
 			})
 			_, overflowed = fadedMenuText(sc.c, opt, t.Type.Body, weight, t.Color.FgPrimary)

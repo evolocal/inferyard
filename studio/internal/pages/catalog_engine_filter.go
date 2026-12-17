@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -46,7 +46,7 @@ func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamil
 		label = trf(c, "models.engine.action.supported_count", "count", count)
 	}
 	width := boldStableWidth(c, trf(c, "models.engine.action.supported_count", "count", 99), tokens(c).Type.Caption) + 54
-	trailingIconButton(c, components.ButtonSecondary, label, remixicon.ArrowRight).MinWidth(width).FontFeatures("tnum").AlignSelf(ui.Center).
+	trailingIconButton(c, design.ButtonSecondary, label, remixicon.ArrowRight).MinWidth(width).FontFeatures("tnum").AlignSelf(ui.Center).
 		Label(trf(c, "models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
 		OnClick(func() { s.browseModels(group.FamilyID, name) })
 }
@@ -68,7 +68,7 @@ func (s *viewState) catalogVersionFilterWidth(c *ui.Context, st *modelCatalogUIS
 	}
 	m := tactileButtonMetricsFor(c, sizeSM)
 	tw := cachedMeasureTextWidth(c, s.catalogVersionFilterLabel(st), m.LabelSize, 600, false)
-	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(components.ButtonSecondary, m) + 4
+	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 4
 	return min(c.Theme().Rem(16), w)
 }
 
@@ -77,7 +77,7 @@ func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUI
 		return
 	}
 	label := s.catalogVersionFilterLabel(st)
-	btn := sizedIconLabelButton(c, components.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
+	btn := sizedIconLabelButton(c, design.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
 		MaxWidth(c.Theme().Rem(16)).AlignSelf(ui.Center).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName))
 	studioTooltipVisual(c, btn, st.engineName)
 	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
@@ -100,7 +100,7 @@ func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState
 			}
 			eng = s.engineAssetForCompat(eng)
 			label := strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), cmp.Or(core.EngineDisplayVersion(eng), eng.Name)), " ")
-			b := inlineButton(c, components.ButtonOutline, label).MaxWidth(c.Theme().Rem(16)).Label(trf(c, "models.catalog.engine.version", "name", eng.Name))
+			b := inlineButton(c, design.ButtonOutline, label).MaxWidth(c.Theme().Rem(16)).Label(trf(c, "models.catalog.engine.version", "name", eng.Name))
 			studioTooltipVisual(c, b, eng.Name)
 			if b.Clicked() {
 				st.engineName, s.modelLibrary.catalogPage = eng.Name, 0

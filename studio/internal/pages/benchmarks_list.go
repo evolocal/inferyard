@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -112,7 +112,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 				items.item("running-empty", func() {
 					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 						Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-						components.Icon(c, remixicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
+						design.Icon(c, remixicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
 						secondaryCaption(c, tr(c, "benchmarks.group.running_empty"))
 					})
 				})

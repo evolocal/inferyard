@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -353,7 +353,7 @@ func (s *viewState) renderRecentReportRowWithLookup(c *ui.Context, rep core.Repo
 			Leading: func() {
 				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
 					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
+					design.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
 				})
 			},
 			Title:          reportHeadingFor(c, rep),

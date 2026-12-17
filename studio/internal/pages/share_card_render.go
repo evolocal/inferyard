@@ -7,17 +7,17 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/core"
 )
 
 func shareCardThemeFor(accent string, dark bool) *ui.Theme {
 	ensureGeistFont()
-	t := theme.Palette(dark)
+	t := design.BasePalette(dark)
 	t.Dark = dark
 	applyPalette(t, paletteForAccent(core.NormalizeAccent(accent), dark))
 	t.Radius, t.Spacing, t.Font, t.FontSize = 8, 4, geistFontFamily, 13

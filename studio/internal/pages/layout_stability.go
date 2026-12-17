@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
@@ -49,16 +48,16 @@ type busyHoldButtonState struct {
 	prevIdle  bool
 }
 
-func tactileButtonHorizontalChrome(variant components.ButtonVariant, m tactileButtonMetrics) float32 {
-	if variant == components.ButtonLink {
+func tactileButtonHorizontalChrome(variant design.ButtonVariant, m tactileButtonMetrics) float32 {
+	if variant == design.ButtonLink {
 		return m.ArrowNudgeX + 4*m.U
 	}
 	return m.PaddingX*2 + m.Border*2
 }
 
-func busyHoldButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
+func busyHoldButton(c *ui.Context, variant design.ButtonVariant, label string, active bool) ui.Element {
 	m := tactileButtonMetricsFor(c, sizeMD)
-	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
+	b := applyButtonVariantStyle(c, styleButtonSize(c, design.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
 	showSpinner := delayedVisible(c, b, "btn-spinner", active)
 	st := ui.Local(b, "busy-hold-w", func() busyHoldButtonState {
 		return busyHoldButtonState{lastLabel: label}
@@ -103,9 +102,9 @@ type morphingButtonState struct {
 	changedAt time.Time
 }
 
-func morphingLabelButton(c *ui.Context, key string, variant components.ButtonVariant, size controlSize, label string) ui.Element {
+func morphingLabelButton(c *ui.Context, key string, variant design.ButtonVariant, size controlSize, label string) ui.Element {
 	m := tactileButtonMetricsFor(c, size)
-	b := applyButtonVariantStyle(c, styleButtonSize(c, components.Button(c.Key(key), "", variant), size), variant, size).Label(label)
+	b := applyButtonVariantStyle(c, styleButtonSize(c, design.Button(c.Key(key), "", variant), size), variant, size).Label(label)
 	labelFeat := pick(hasDigit(label), "tnum", "")
 	textW := cachedMeasureTextWidth(c, label, m.LabelSize, 600, labelFeat != "")
 	targetW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
@@ -190,7 +189,7 @@ func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
 	return msgEl
 }
 
-func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options, StableHint: true})
 }
 

@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -75,7 +75,7 @@ func (s *viewState) renderBundlePicker(c *ui.Context, keyPrefix, requiredSlotKey
 					var cbChanged bool
 					tile.Children(func() {
 						hWrap(c, t.Space.Rel.Tight, func() {
-							if components.Checkbox(c, &checked, bundle.Bundle).Changed() {
+							if design.Checkbox(c, &checked, bundle.Bundle).Changed() {
 								cbChanged = true
 								s.selectedBundles[bundle.Bundle] = checked
 							}

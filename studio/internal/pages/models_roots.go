@@ -1,13 +1,13 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -124,7 +124,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 	extraRoots := s.cachedExtraModelRoots(primaryRoot)
 	vStack(c, t.Space.Rel.Tight, func() {
 		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
+			design.Icon(c, remixicon.HardDrive).Size(14, 14).TextColor(t.Color.FgSecondary)
 			captionNum(c, modelsStorageSummaryText(s.registry))
 		})
 		collapseReveal(c, "model-extra-roots-row", len(extraRoots) > 0, 0, func() {
@@ -133,7 +133,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 					chip := ui.Row(c.Key("extra-model-root-"+dir)).MaxWidth(320).MaxWidthPercent(100).MinWidth(0).MinHeight(26).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).
 						AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Radius(t.Radius.Full).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
 					chip.Children(func() {
-						components.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
+						design.Icon(c, remixicon.Folder).Size(12, 12).Shrink(0).TextColor(t.Color.FgSecondary)
 						dirEl := ui.Text(c, dir).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 						studioTooltipIfTruncated(c, dirEl, dir, dir, t.Type.ShellLabel, false)
 						rmBtn := ui.Box(c.Key("remove-extra-root-"+dir)).Size(18, 18).Radius(t.Radius.Full).Shrink(0).
@@ -141,7 +141,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 							Label(trf(c, "models.roots.remove_label", "dir", dir)).Disabled(s.busy)
 						tint := hoverPressColor(rmBtn, t.Color.FgTertiary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 						applyHoverPressBg(rmBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-							components.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
+							design.Icon(c, remixicon.X).Size(11, 11).TextColor(tint)
 						})
 						studioTooltipVisual(c, rmBtn, tr(c, "models.roots.remove"))
 						if rmBtn.Clicked() {
@@ -156,7 +156,7 @@ func (s *viewState) modelStorageAndRootsView(c *ui.Context) {
 			ui.Row(c.Key("model-suggested-dirs-chips")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Transition(sizeHeightTransition(c)).Children(func() {
 				secondaryCaption(c, tr(c, "models.roots.suggested"))
 				for _, dir := range suggestions {
-					btn := sizedButton(c, components.ButtonOutline, sizeSM, "+ "+dir.Label).
+					btn := sizedButton(c, design.ButtonOutline, sizeSM, "+ "+dir.Label).
 						Label(trf(c, "models.roots.add_suggested_label", "label", dir.Label)).
 						Description(dir.Path).Disabled(s.busy)
 					studioTooltip(c, btn, dir.Path)

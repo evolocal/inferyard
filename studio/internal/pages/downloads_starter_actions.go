@@ -2,8 +2,8 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 )
 
 func starterSourceControlMinWidth(c *ui.Context) float32 {
@@ -34,7 +34,7 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 				if chosen.Engine == "polystrata" {
 					ui.Box(c.Key("starter-source-polystrata")).Children(func() {
 						prev := st.polystrataModelSource
-						segmentedControl(c, tr(c, "downloads.starter.polystrata_source_label"), &st.polystrataModelSource, []components.NativeSelectOption[string]{
+						segmentedControl(c, tr(c, "downloads.starter.polystrata_source_label"), &st.polystrataModelSource, []design.NativeSelectOption[string]{
 							{Value: "auto", Label: tr(c, "downloads.source.auto")}, {Value: "modelscope", Label: "ModelScope"}, {Value: "huggingface", Label: "Hugging Face"},
 						})
 						if st.polystrataModelSource != prev {
@@ -46,7 +46,7 @@ func (s *viewState) renderStarterActionBar(c *ui.Context, st *downloadsUIState, 
 				} else {
 					ui.Box(c.Key("starter-source-direct")).Children(func() {
 						prev := st.modelSource
-						segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []components.NativeSelectOption[string]{
+						segmentedControl(c, tr(c, "downloads.starter.direct_source_label"), &st.modelSource, []design.NativeSelectOption[string]{
 							{Value: "modelscope", Label: "ModelScope"}, {Value: "huggingface", Label: "Hugging Face"},
 						})
 						if st.modelSource != prev {
@@ -81,18 +81,18 @@ func (s *viewState) renderStarterInstalledCTAs(c *ui.Context, chosen starterOpti
 func (s *viewState) renderInstalledServiceActions(c *ui.Context, svc core.EngineState, running bool, launch func(bool)) {
 	if running {
 		if usageURL, ok := serviceLocalURL(svc); ok {
-			morphingLabelButton(c, "starter-secondary-cta", components.ButtonOutline, sizeMD, tr(c, "common.usage_examples")).OnClick(func() {
+			morphingLabelButton(c, "starter-secondary-cta", design.ButtonOutline, sizeMD, tr(c, "common.usage_examples")).OnClick(func() {
 				s.openServiceUsageDrawer(usageURL, s.serviceModelTitle(c, svc), serviceEngineTitle(svc))
 			})
 		}
-		morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).OnClick(func() {
+		morphingLabelButton(c, "starter-primary-cta", design.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).OnClick(func() {
 			s.navigateTo("services", "")
 		})
 		return
 	}
 	canStart := !s.busy && (!s.remoteView() || s.activeNodeOnline())
-	morphingLabelButton(c, "starter-secondary-cta", components.ButtonOutline, sizeMD, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).OnClick(func() { launch(true) })
-	morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).OnClick(func() { launch(false) })
+	morphingLabelButton(c, "starter-secondary-cta", design.ButtonOutline, sizeMD, tr(c, "overview.rec.action.configure_run")).Disabled(!canStart).OnClick(func() { launch(true) })
+	morphingLabelButton(c, "starter-primary-cta", design.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).OnClick(func() { launch(false) })
 }
 
 func (s *viewState) starterContext(opt starterOption, model core.ModelAsset) int64 {
@@ -121,7 +121,7 @@ func (s *viewState) launchStarterPair(opt starterOption, model core.ModelAsset, 
 
 type starterCTASpec struct {
 	installed        bool
-	variant          components.ButtonVariant
+	variant          design.ButtonVariant
 	label            string
 	disabled         bool
 	onClick          func()
@@ -130,13 +130,13 @@ type starterCTASpec struct {
 
 func (s *viewState) resolvePolystrataStarterCTA(c *ui.Context, chosen starterOption, startOpt func()) starterCTASpec {
 	if s.downloadActive("polystrata") || s.downloadActive("polystrata_model") {
-		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
+		return starterCTASpec{variant: design.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
 	}
 	if s.isStarterOptionInstalled(chosen) {
 		return starterCTASpec{installed: true}
 	}
 	key := pick(s.isEngineFamilyInstalled("polystrata"), "downloads.starter.cta.install_polystrata_model", "downloads.starter.cta.install_polystrata")
-	return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
+	return starterCTASpec{variant: design.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
 }
 
 func (s *viewState) resolveManagedVenvStarterCTA(c *ui.Context, chosen starterOption, startOpt func()) starterCTASpec {
@@ -145,20 +145,20 @@ func (s *viewState) resolveManagedVenvStarterCTA(c *ui.Context, chosen starterOp
 		return starterCTASpec{installed: true}
 	}
 	if fam, _, _, ok := s.starterManagedVenvTarget(chosen.Engine); ok && s.isEngineFamilyDownloading(fam) {
-		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
+		return starterCTASpec{variant: design.ButtonSecondary, label: tr(c, "downloads.action.installing"), disabled: true}
 	}
 	if entry, ok := core.CatalogEntryByID(chosen.ModelID); ok && s.isModelEntryDownloading(entry) {
-		return starterCTASpec{variant: components.ButtonSecondary, label: tr(c, "downloads.action.downloading"), disabled: true}
+		return starterCTASpec{variant: design.ButtonSecondary, label: tr(c, "downloads.action.downloading"), disabled: true}
 	}
 	key := pick(engineInstalled, "downloads.starter.cta.download_model", pick(modelInstalled, "downloads.starter.cta.download_engine", "downloads.starter.cta.download_bundle"))
-	return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
+	return starterCTASpec{variant: design.ButtonPrimary, label: tr(c, key), disabled: s.busy, onClick: startOpt}
 }
 
 func (s *viewState) resolveDirectStarterFallbackCTA(c *ui.Context, st *downloadsUIState, chosen starterOption, modelInstalled, navigateToDownloads bool) starterCTASpec {
 	hostPlatform := s.downloadsHostPlatform()
 	modelURL := starterModelURLForOption(chosen, st.modelSource)
 	spec := starterCTASpec{
-		variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.view_engine_install"),
+		variant: design.ButtonPrimary, label: tr(c, "downloads.starter.cta.view_engine_install"),
 		onClick: func() {
 			if navigateToDownloads {
 				s.navigateTo("engines", "")
@@ -182,11 +182,11 @@ func (s *viewState) resolveDirectStarterCTA(c *ui.Context, st *downloadsUIState,
 	engineURL, modelURL := starterDirectEngineURL(s.starterRecommendation(), hostPlatform, chosen), starterModelURLForOption(chosen, st.modelSource)
 	switch {
 	case engineInstalled && modelURL != "":
-		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_model"), disabled: s.busy, onClick: startOpt}
+		return starterCTASpec{variant: design.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_model"), disabled: s.busy, onClick: startOpt}
 	case modelInstalled && engineURL != "":
-		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_engine"), disabled: s.busy, onClick: startOpt}
+		return starterCTASpec{variant: design.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_engine"), disabled: s.busy, onClick: startOpt}
 	case !engineInstalled && !modelInstalled && engineURL != "" && modelURL != "":
-		return starterCTASpec{variant: components.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_bundle"), disabled: s.busy, onClick: startOpt}
+		return starterCTASpec{variant: design.ButtonPrimary, label: tr(c, "downloads.starter.cta.download_bundle"), disabled: s.busy, onClick: startOpt}
 	default:
 		return s.resolveDirectStarterFallbackCTA(c, st, chosen, modelInstalled, navigateToDownloads)
 	}

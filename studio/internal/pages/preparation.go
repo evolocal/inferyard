@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -260,14 +260,14 @@ func (s *viewState) settingsUnsaved() bool {
 func (s *viewState) settingsDiscardDialog(c *ui.Context) {
 	c.Key("settings-discard-dialog")
 	switch confirmAlertDialog(c, &s.settingsLeaveConfirm, tr(c, "settings.discard.label"), tr(c, "settings.discard.title"), tr(c, "settings.discard.message"), tr(c, "settings.discard.confirm"), tr(c, "settings.discard.cancel"), false) {
-	case components.DialogConfirmed:
+	case design.DialogConfirmed:
 		s.loadSettings(s.settings)
 		action := s.pendingNavAction
 		s.pendingNavAction = nil
 		if action != nil {
 			action()
 		}
-	case components.DialogCancelled:
+	case design.DialogCancelled:
 		s.pendingNavAction = nil
 	}
 }

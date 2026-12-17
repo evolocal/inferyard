@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -92,7 +91,7 @@ func formatPairingCountdown(expiresAt time.Time) string {
 func (s *viewState) addNodeDialog(c *ui.Context) {
 	t := tokens(c)
 	title := tr(c, "nodes.dialog.title")
-	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, components.DialogOptions{Label: title}, func(panel ui.Element) {
+	studioDialog(c.Key("add-node-dialog"), &s.nodes.addOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(146)).MaxWidthPercent(92)
 		hasReq := len(s.nodes.pairingRequests) > 0
 		design.DialogScrollScaffold(c, "add-node-dialog-scroll",
@@ -130,7 +129,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	session := s.nodes.pairing
 	active := pairingSessionActive(session)
 
-	segmentedField(c, tr(c, "nodes.pairing.mode_label"), "", &s.nodes.pairMode, []components.NativeSelectOption[int]{
+	segmentedField(c, tr(c, "nodes.pairing.mode_label"), "", &s.nodes.pairMode, []design.NativeSelectOption[int]{
 		{Value: 0, Label: tr(c, "nodes.pairing.mode_cli")},
 		{Value: 1, Label: tr(c, "nodes.pairing.mode_install")},
 	})
@@ -145,7 +144,7 @@ func (s *viewState) pairingNodeForm(c *ui.Context) {
 	collapseReveal(c, "pairing-os-controls", s.nodes.pairMode != 0, 0, func() {
 		hWrap(c, t.Space.Rel.Tight, func() {
 			secondaryCaption(c, tr(c, "nodes.pairing.os_label")).SingleLine().Role(ui.RoleNone)
-			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []components.NativeSelectOption[int]{
+			segmentedControl(c, tr(c, "nodes.pairing.os_label"), &s.nodes.pairOS, []design.NativeSelectOption[int]{
 				{Value: 0, Label: "macOS / Linux"},
 				{Value: 1, Label: "Windows"},
 			})
@@ -182,7 +181,7 @@ func (s *viewState) pairingNetworkPicker(c *ui.Context, candidates []remote.Pair
 		var curTxt ui.Element
 		sel.Trigger.Width(220).Shrink(1).MinWidth(0).MaxWidthPercent(100).Label(pickerLabel).Value(current).Children(func() {
 			hRow(c, t.Space.Rel.Atomic, func() {
-				components.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+				design.Icon(c, remixicon.Globe).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				curTxt = ui.Text(c, current).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			}).MinWidth(0)
 		})
@@ -269,7 +268,7 @@ func (s *viewState) pairingStatusStrip(c *ui.Context, session *remote.PairingSes
 			truncText(c, tr(c, "common.dots.loading"), t.Type.Caption, 400, t.Color.FgSecondary, false).Grow(1)
 		} else {
 			ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
+				design.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateWarning))
 			})
 			prettyText(c, tr(c, "nodes.pairing.expired")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
 		}
@@ -326,7 +325,7 @@ func (s *viewState) pairingConfirmationCard(c *ui.Context, request remote.Pairin
 
 func (s *viewState) remoteLogDialog(c *ui.Context) {
 	t := tokens(c)
-	studioDialog(c.Key("remote-log-dialog"), &s.nodes.logOpen, components.DialogOptions{Label: s.nodes.logTitle}, func(panel ui.Element) {
+	studioDialog(c.Key("remote-log-dialog"), &s.nodes.logOpen, design.DialogOptions{Label: s.nodes.logTitle}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(150)).MaxWidthPercent(92)
 		_, winH := c.Size()
 		logH := min(float32(420), max(float32(220), winH*0.52))

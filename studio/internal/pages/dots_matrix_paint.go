@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
@@ -31,14 +30,14 @@ type spinIconState struct {
 	stopAt    float64
 }
 
-func actionButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
+func actionButton(c *ui.Context, variant design.ButtonVariant, label string, active bool) ui.Element {
 	return busyHoldButton(c, variant, label, active)
 }
 func primaryActionButton(c *ui.Context, label string, active bool) ui.Element {
-	return actionButton(c, components.ButtonPrimary, label, active)
+	return actionButton(c, design.ButtonPrimary, label, active)
 }
 func secondaryActionButton(c *ui.Context, label string, active bool) ui.Element {
-	return actionButton(c, components.ButtonSecondary, label, active)
+	return actionButton(c, design.ButtonSecondary, label, active)
 }
 
 func skeletonCard(c *ui.Context, title string, lines int, label string) {
@@ -53,7 +52,7 @@ func skeletonCard(c *ui.Context, title string, lines int, label string) {
 			if title != "" {
 				heading(c, title, 2)
 			}
-			components.Skeleton(c, components.SkeletonOptions{Lines: lines, Label: label})
+			design.Skeleton(c, design.SkeletonOptions{Lines: lines, Label: label})
 		})
 }
 

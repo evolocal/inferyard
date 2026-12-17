@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -133,7 +132,7 @@ func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTar
 						_, overflowed = fadedMenuText(c, lbl, t.Type.Caption, pick(active, 500, 400), t.Color.FgPrimary)
 						ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 							if active {
-								components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
+								design.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
 							}
 						})
 					})
@@ -355,7 +354,7 @@ func (s *viewState) renderChatMessagesStage(c *ui.Context) {
 				}
 				btn.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-						components.Icon(c, remixicon.ChevronDown).Size(14, 14).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+						design.Icon(c, remixicon.ChevronDown).Size(14, 14).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 						ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
 					})
 				})
@@ -370,7 +369,7 @@ func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarg
 	ui.Row(c.Key("chat-remote-tunnel-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(12).
 		Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
-		components.Icon(c, remixicon.Link).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
+		design.Icon(c, remixicon.Link).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 		prettyText(c, trf(c, "chat.notice.remote_unmapped", "machine", target.MachineName)).
 			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(180)
 		tactileLabeledButton(c, labeledActionPrimary, remixicon.Link, tr(c, "chat.action.open_tunnel")).

@@ -2,8 +2,8 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -92,7 +92,7 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 		Transition(collapseTransition(c)).Children(func() {
 		if compact {
 			sz := headerControlSize(c)
-			b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
+			b := design.Button(c.Key("update-header-badge"), "", design.ButtonGhost).
 				Size(sz, sz).Padding(0).Radius(max(t.Radius.SM, t.Radius.Control-1)).
 				AlignItems(ui.Center).Justify(ui.Center).Label(label)
 			b.Children(func() {
@@ -101,7 +101,7 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 						dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
 					}
 				} else {
-					components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
+					design.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
 				}
 			})
 			studioTooltip(c, b, label)
@@ -117,7 +117,7 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 			} {
 				maxLabelW = max(maxLabelW, tabularSampleWidth(c, sample, t.Type.Caption, 400))
 			}
-			b := components.Button(c.Key("update-header-badge"), "", components.ButtonGhost).
+			b := design.Button(c.Key("update-header-badge"), "", design.ButtonGhost).
 				Height(headerControlSize(c)).Padding(0, t.Space.Inset.ControlCompact).Radius(max(t.Radius.SM, t.Radius.Control-1)).
 				MinWidth(maxLabelW + iconSlot + t.Space.Rel.Atomic + t.Space.Inset.ControlCompact*2).Label(label)
 			b.Children(func() {
@@ -128,7 +128,7 @@ func (s *viewState) updateHeaderBadgeCompact(c *ui.Context, compact, withDivider
 								dotProgressMorph(c, "update-header-dots", pat, val, 14, dotCol, "")
 							}
 						} else {
-							components.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
+							design.Icon(c, icon).Size(iconSlot, iconSlot).TextColor(color)
 						}
 					})
 					ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").SingleLine().TextColor(color)

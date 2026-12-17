@@ -2,13 +2,13 @@ package pages
 
 import (
 	"context"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -173,7 +173,7 @@ func (s *viewState) publicUserView(c *ui.Context) {
 			Size:    bannerCompact,
 			Message: trf(c, "community.public_user.load_failed", "error", pu.loadErr),
 			Actions: func() {
-				if inlineButton(c, components.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
 					s.ensurePublicUserLoaded(true)
 				}
 			},
@@ -186,7 +186,7 @@ func (s *viewState) publicUserView(c *ui.Context) {
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.public_user.loading"))
 				secondaryCaption(c, tr(c, "community.public_user.loading"))
 			})
-			components.Skeleton(c, components.SkeletonOptions{Lines: 3, Label: tr(c, "community.public_user.loading")})
+			design.Skeleton(c, design.SkeletonOptions{Lines: 3, Label: tr(c, "community.public_user.loading")})
 		})
 		return
 	}

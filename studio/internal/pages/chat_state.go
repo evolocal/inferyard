@@ -73,34 +73,34 @@ func (t chatTarget) displayLabel(c *ui.Context) string {
 }
 
 type chatViewState struct {
-	sessions             []core.ChatSession
-	blankSession         core.ChatSession
-	activeSessionID      string
-	selectedTargetID     string
-	streamingSessionID   string
-	streamingMsgID       string
-	appliedSeq           uint64
-	expandedThinking     map[string]bool
-	draft                string
-	editingMsgID         string
-	editingDraft         string
-	historyOpen          bool
-	historyQuery         string
-	paramsOpen           bool
-	tempInput            string
-	topPInput            string
-	maxTokensInput       string
-	scroll              ui.ScrollState
-	autoFollow          bool
-	followSettleUntil   time.Time
-	lastScrollY         float32
-	lastScrollMaxY      float32
-	lastTrackSessionID  string
-	lastStreamMsgID     string
-	lastStreamStatus    core.ChatMessageStatus
-	copiedKey           string
-	copiedUntil         time.Time
-	copyTimerSeq        uint64
+	sessions           []core.ChatSession
+	blankSession       core.ChatSession
+	activeSessionID    string
+	selectedTargetID   string
+	streamingSessionID string
+	streamingMsgID     string
+	appliedSeq         uint64
+	expandedThinking   map[string]bool
+	draft              string
+	editingMsgID       string
+	editingDraft       string
+	historyOpen        bool
+	historyQuery       string
+	paramsOpen         bool
+	tempInput          string
+	topPInput          string
+	maxTokensInput     string
+	scroll             ui.ScrollState
+	autoFollow         bool
+	followSettleUntil  time.Time
+	lastScrollY        float32
+	lastScrollMaxY     float32
+	lastTrackSessionID string
+	lastStreamMsgID    string
+	lastStreamStatus   core.ChatMessageStatus
+	copiedKey          string
+	copiedUntil        time.Time
+	copyTimerSeq       uint64
 }
 
 func (s *viewState) chatResetTransientUI() {

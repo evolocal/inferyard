@@ -21,12 +21,12 @@ import (
 const catalogFingerprintStatInterval = 500 * time.Millisecond
 
 type modelCatalogUIState struct {
-	snapshots              map[string]inferyard.ModelCatalogSnapshot
-	snapshotHashes         map[string]string
-	loadingHashes          map[string]string
-	cachedFingerprint      string
-	fingerprintCheckedAt   time.Time
-	remoteRefreshStarted   bool
+	snapshots            map[string]inferyard.ModelCatalogSnapshot
+	snapshotHashes       map[string]string
+	loadingHashes        map[string]string
+	cachedFingerprint    string
+	fingerprintCheckedAt time.Time
+	remoteRefreshStarted bool
 	curationFilter       string // "all", "verified", "pending"
 	intentFilter         string // "all", "balanced", "coding", "fast", "quality", "long_context"
 	engineFilter         string // "all" or an engine family

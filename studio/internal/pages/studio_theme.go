@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -27,7 +26,7 @@ func paletteFor(c *ui.Context, dark bool) paletteColors { return design.PaletteF
 
 func studioThemeFor(c *ui.Context, dark bool) *ui.Theme {
 	ensureGeistFont()
-	t := theme.Palette(dark)
+	t := design.BasePalette(dark)
 	t.Dark = dark
 	applyPalette(t, paletteFor(c, dark))
 	t.Radius, t.Spacing = 8, 4
@@ -65,7 +64,7 @@ func nativeThemeSource(mode string) mygo.ThemeSource {
 
 func syncNativeTheme(mode string) { mygo.Theme.SetSource(nativeThemeSource(mode)) }
 
-func applyPalette(t *ui.Theme, p paletteColors)       { design.ApplyPalette(t, p) }
+func applyPalette(t *ui.Theme, p paletteColors)        { design.ApplyPalette(t, p) }
 func applyThemePreferences(t *ui.Theme, c *ui.Context) { design.ApplyThemePreferences(t, c) }
 
 const geistFontFamily = "Geist"

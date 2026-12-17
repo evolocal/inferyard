@@ -392,7 +392,7 @@ func canShowServiceLogs(rt core.NodeRuntimeSlice, state core.EngineState) bool {
 func (s *viewState) renderServiceCardManageActions(c *ui.Context, act serviceCardActionContext) {
 	svcKey := serviceKey(act.state)
 	if s.canEditServiceParams(act.rt, act.state) {
-		ui.Box(c.Key("svc-act-params-"+svcKey)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
+		ui.Box(c.Key("svc-act-params-" + svcKey)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
 			tactileLabeledButton(c, labeledActionSecondary, remixicon.SlidersHorizontal, tr(c, "common.params")).
 				Label(act.aria(tr(c, "services.card.action.params"))).Disabled(act.rt.IsRemote && !act.rt.Online).
 				OnClick(func() { s.openServiceParamsDrawerForService(act.state) })
@@ -400,7 +400,7 @@ func (s *viewState) renderServiceCardManageActions(c *ui.Context, act serviceCar
 	}
 	canShowLogs := canShowServiceLogs(act.rt, act.state)
 	logLabel := tr(c, "services.card.action.log")
-	ui.Box(c.Key("svc-act-log-"+svcKey)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+	ui.Box(c.Key("svc-act-log-" + svcKey)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 		if tactileLabeledButton(c, labeledActionSecondary, remixicon.FileText, logLabel).
 			Label(act.aria(logLabel)).Disabled(!canShowLogs).Clicked() && canShowLogs {
 			s.openServiceLog(act.state)
@@ -411,7 +411,7 @@ func (s *viewState) renderServiceCardManageActions(c *ui.Context, act serviceCar
 	stopDisabled := !s.serviceStopEnabled(act.state, q.active())
 	stopLabel := tr(c, "common.stop")
 	stopReason := pick(stopDisabled && q.active(), tr(c, "engine.tooltip.stop_busy_run"), "")
-	ui.Box(c.Key("svc-act-stop-"+svcKey)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
+	ui.Box(c.Key("svc-act-stop-" + svcKey)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
 		iconButtonWithTooltip(c, stopReason, func() ui.Element {
 			return tactileLabeledButton(c, labeledActionQuietDanger, remixicon.Square, stopLabel).
 				Label(act.aria(stopLabel)).Disabled(stopDisabled)

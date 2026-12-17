@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -139,7 +138,7 @@ func renderReportMetaSourcePart(c *ui.Context, spec reportTableRowSpec) {
 			MaxWidth(maxNodeW).MinWidth(0).Shrink(1).SingleLine().TruncateMiddle()
 		iconFn := pick(spec.verifiedFromRaw, remixicon.CircleCheck, remixicon.Info)
 		iconCol := pick(spec.verifiedFromRaw, semanticAccentColor(c, t.Color.Success), t.Color.FgTertiary)
-		components.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
+		design.Icon(c, iconFn).Size(12, 12).Shrink(0).TextColor(iconCol).Role(ui.RoleNone)
 	})
 	studioTooltip(c, nodeCluster, strings.Join(tipParts, " · "))
 }

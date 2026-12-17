@@ -8,7 +8,6 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
 	github.com/mattn/go-isatty v0.0.24
-	github.com/oneo-me/onevra/source v0.2026.19
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/crypto v0.59.0
 	golang.org/x/sys v0.50.0

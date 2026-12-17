@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -150,7 +150,7 @@ func (s *viewState) renderSpeedConfigPanel(c *ui.Context, spec speedConfigPanelS
 	t, w := tokens(c), s.ensureSpeedWorkspace()
 	contextSpeedTierField(c, &w.context, spec.maxCtx)
 	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-		components.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
+		design.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
 		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
 	})
 	collapseReveal(c, spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {

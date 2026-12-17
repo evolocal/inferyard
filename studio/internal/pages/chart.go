@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 	"sort"
@@ -11,8 +12,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/components/chart"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -26,7 +25,7 @@ type resourceSeries struct {
 
 type resourceChartState struct {
 	source string
-	chart  chart.State
+	chart  design.ChartState
 }
 
 type resourceViewCache struct {
@@ -90,8 +89,8 @@ func resourceSeriesData(samples []core.ResourceSample) []resourceSeries {
 
 func finite(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) }
 
-func resourceLineData(series resourceSeries, color ui.Color) chart.Data {
-	data := chart.Data{Labels: make([]string, len(series.points))}
+func resourceLineData(series resourceSeries, color ui.Color) design.ChartData {
+	data := design.ChartData{Labels: make([]string, len(series.points))}
 	values := make([]float64, len(series.points))
 	var origin int64
 	for i, point := range series.points {
@@ -112,7 +111,7 @@ func resourceLineData(series resourceSeries, color ui.Color) chart.Data {
 			}
 		}
 	}
-	data.Series = []chart.Series{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
+	data.Series = []design.ChartSeries{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
 	return data
 }
 
@@ -183,7 +182,7 @@ func renderResourceEmptyState(c *ui.Context, taskID string, active, hasSamples b
 				Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true,
 			})
 		} else {
-			components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+			design.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
 		}
 		prettyText(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	})
@@ -218,7 +217,7 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 	}
 	t := tokens(c)
 	container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialSunken)
-	state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: chart.State{Index: -1}} })
+	state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
 	container.Children(func() {
 		chosen, data := defaultResourceSeries(options, metric.color)
 		if state.source != chosen.id {
@@ -253,7 +252,7 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 	})
 }
 
-func defaultResourceSeries(options []resourceSeries, color ui.Color) (resourceSeries, chart.Data) {
+func defaultResourceSeries(options []resourceSeries, color ui.Color) (resourceSeries, design.ChartData) {
 	chosen := options[0]
 	chosenData := resourceLineData(chosen, color)
 	if chartHasValues(chosenData) {
@@ -417,7 +416,7 @@ func formatResourceDetail(c *ui.Context, sample core.ResourceSample) string {
 	return stamp + " · " + formatValWithUnit(value, unit)
 }
 
-func chartHasValues(data chart.Data) bool {
+func chartHasValues(data design.ChartData) bool {
 	for _, series := range data.Series {
 		for _, v := range series.Values {
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {

@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -238,7 +238,7 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 		toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
 		toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
 			"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
-		sizedIconLabelButton(c, components.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
+		sizedIconLabelButton(c, design.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
 			AlignSelf(ui.Center).Label(toggleAria).OnClick(func() { st.expandedGroups[group.FamilyID] = !expanded })
 		s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
 		s.engineHomepageButton(c, primary)

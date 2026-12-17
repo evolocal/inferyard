@@ -1,12 +1,12 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"math"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -171,7 +171,7 @@ func modelCardSearchControl(c *ui.Context, key string, query *string, placeholde
 		activePlaceholder = tr(c, "common.select.search_placeholder")
 	}
 	host.Children(func() {
-		box := studioTextBox(c, query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
+		box := studioTextBox(c, query, design.TextBoxOptions{LeadingIcon: remixicon.Search()}).
 			FillWidth().Placeholder(activePlaceholder).Label(placeholder).
 			Padding(t.Space.Inset.ControlY, t.Space.Scale.S8, t.Space.Inset.ControlY, t.Space.Scale.S9)
 		if box.Focused() && *query != "" && box.Shortcut(0, ui.KeyEscape) {
@@ -184,7 +184,7 @@ func modelCardSearchControl(c *ui.Context, key string, query *string, placeholde
 					Label(tr(c, "models.search.clear") + " · " + placeholder)
 				fg := hoverPressColor(clearBtn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 				applyHoverPressBg(clearBtn, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-					components.Icon(c, remixicon.X).Size(12, 12).TextColor(fg)
+					design.Icon(c, remixicon.X).Size(12, 12).TextColor(fg)
 				})
 				studioTooltipVisual(c, clearBtn, tr(c, "models.search.clear"))
 				if clearBtn.Clicked() {

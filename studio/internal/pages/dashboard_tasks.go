@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
@@ -39,7 +38,7 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 	open := s.resumeSource != nil
 	dirty, dialogOpen := open && s.resumeDirty(), open
 	c.Key("resume-dialog")
-	studioDialog(c, &dialogOpen, components.DialogOptions{
+	studioDialog(c, &dialogOpen, design.DialogOptions{
 		Label:                tr(c, "dashboard.resume.dialog_label"),
 		DisableBackdropClose: s.resumeDiscardConfirm,
 		DisableEscapeClose:   s.resumeDiscardConfirm,
@@ -80,7 +79,7 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 			s.closeResumeDialog()
 		}
 	}
-	if confirmAlertDialog(c, &s.resumeDiscardConfirm, tr(c, "dashboard.resume.discard_label"), tr(c, "dashboard.resume.discard_title"), tr(c, "dashboard.resume.discard_message"), tr(c, "dashboard.resume.discard_confirm"), tr(c, "dashboard.resume.discard_cancel"), false) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.resumeDiscardConfirm, tr(c, "dashboard.resume.discard_label"), tr(c, "dashboard.resume.discard_title"), tr(c, "dashboard.resume.discard_message"), tr(c, "dashboard.resume.discard_confirm"), tr(c, "dashboard.resume.discard_cancel"), false) == design.DialogConfirmed {
 		s.closeResumeDialog()
 	}
 }

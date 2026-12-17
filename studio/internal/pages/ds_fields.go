@@ -3,7 +3,7 @@ package pages
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 	"net/url"
 	"path/filepath"
@@ -30,13 +30,13 @@ type listRowOptions struct {
 	OnClick        func()
 }
 
-func studioTextBox(c *ui.Context, value *string, opts ...components.TextBoxOptions) ui.Element {
+func studioTextBox(c *ui.Context, value *string, opts ...design.TextBoxOptions) ui.Element {
 	t := tokens(c)
-	var o components.TextBoxOptions
+	var o design.TextBoxOptions
 	if len(opts) > 0 {
 		o = opts[0]
 	}
-	el := components.TextBox(c, value, o).Radius(t.Radius.Control)
+	el := design.TextBox(c, value, o).Radius(t.Radius.Control)
 	if o.Multiline {
 		rightPad := max(t.Space.Inset.ControlX, scrollbarGutter)
 		if o.LeadingIcon == nil && o.LeadingText == "" {
@@ -64,7 +64,7 @@ func studioTextBox(c *ui.Context, value *string, opts ...components.TextBoxOptio
 }
 
 type studioSelectParts[T comparable] struct {
-	*components.SelectParts[T]
+	*design.SelectParts[T]
 	ctx *ui.Context
 }
 
@@ -85,7 +85,7 @@ func (s *studioSelectParts[T]) Popup(build func(panel ui.Element)) ui.Element {
 
 func studioSelect[T comparable](c *ui.Context, selected *T) *studioSelectParts[T] {
 	t := tokens(c)
-	sel := components.Select(c, selected)
+	sel := design.Select(c, selected)
 	sel.Trigger.MinHeight(max(t.Control.MD, singleLineTextHeight(c, t.Type.Body)+t.Space.Inset.ControlY*2+4)).
 		Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX).
 		Radius(t.Radius.Control)
@@ -148,7 +148,7 @@ func renderUnderlineTabItem(c *ui.Context, tab ui.Element, label string, on bool
 		}
 	})
 	tab.AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-		components.Text(c, label).TextColor(fg).SingleLine()
+		design.Text(c, label).TextColor(fg).SingleLine()
 	})
 	return tab
 }

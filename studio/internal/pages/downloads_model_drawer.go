@@ -3,12 +3,12 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"net/url"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -18,7 +18,7 @@ func modelSourceSegmented(c *ui.Context, label string, source *string, mirrorLab
 	t, prev := tokens(c), *source
 	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		secondaryCaption(c, tr(c, "downloads.models.source_label")).Shrink(0).SingleLine().Role(ui.RoleNone)
-		segmentedControl(c, label, source, []components.NativeSelectOption[string]{
+		segmentedControl(c, label, source, []design.NativeSelectOption[string]{
 			{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirrorLabel, "ModelScope")},
 			{Value: core.DownloadSourceHuggingFace, Label: "Hugging Face"},
 		})
@@ -174,7 +174,7 @@ func (s *viewState) downloadsModelDrawer(c *ui.Context) {
 		copySHA: func(sha string) { s.copyDownloadText(c, "SHA-256", sha) },
 		renderCTA: func(activeURL string) {
 			downloading := s.isModelEntryDownloading(entry)
-			ctaVariant := pick(downloading, components.ButtonSecondary, components.ButtonPrimary)
+			ctaVariant := pick(downloading, design.ButtonSecondary, design.ButtonPrimary)
 			ctaLabel := tr(c, pick(downloading, "downloads.action.downloading", "downloads.model_drawer.download_this"))
 			dlBtn := morphingLabelButton(c, "model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
 				Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(downloading || s.busy)

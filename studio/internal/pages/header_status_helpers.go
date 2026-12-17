@@ -3,9 +3,9 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -81,10 +81,10 @@ func (s *viewState) buildSidebarServiceSummary(c *ui.Context, active []core.Engi
 func renderSidebarServiceLeading(c *ui.Context, sum sidebarServiceSummary, hovered bool) {
 	t := tokens(c)
 	if sum.exitedAlert || sum.state == "failed" || sum.state == "orphaned" {
-		components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, sum.kind)).Role(ui.RoleNone)
+		design.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, sum.kind)).Role(ui.RoleNone)
 		return
 	}
-	components.Icon(c, remixicon.Server).Size(15, 15).TextColor(pick(hovered || sum.runningLike, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
+	design.Icon(c, remixicon.Server).Size(15, 15).TextColor(pick(hovered || sum.runningLike, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
 }
 
 func (s *viewState) renderSidebarServicePopover(c *ui.Context, active []core.EngineState, runActive bool, close func()) {

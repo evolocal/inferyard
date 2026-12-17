@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -69,11 +68,11 @@ func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
 		FontWeight(600)
 }
 
-func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.ButtonVariant, size controlSize) ui.Element {
+func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant design.ButtonVariant, size controlSize) ui.Element {
 	m := tactileButtonMetricsFor(c, size)
 	vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 	applyTactileButtonMaterial(c, b, vt, m)
-	if variant == components.ButtonLink {
+	if variant == design.ButtonLink {
 		b.Padding(0, tokens(c).Space.Rel.Atomic, 0, 0).Cursor(ui.CursorPointer)
 	}
 	return b
@@ -124,7 +123,7 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 				arrowSlot.Translate(nudgeX, 0)
 			}
 			arrowSlot.Children(func() {
-				components.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(spec.labelColor).Role(ui.RoleNone)
+				design.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(spec.labelColor).Role(ui.RoleNone)
 			})
 		})
 	})
@@ -155,26 +154,26 @@ func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) 
 }
 
 func outlineButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+	return sizedButton(c, design.ButtonOutline, sizeMD, label)
 }
 func tertiaryButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+	return sizedButton(c, design.ButtonOutline, sizeMD, label)
 }
 func ghostButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonGhost, sizeMD, label)
+	return sizedButton(c, design.ButtonGhost, sizeMD, label)
 }
 func textButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonLink, sizeMD, label)
+	return sizedButton(c, design.ButtonLink, sizeMD, label)
 }
 
-func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
+func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style design.IconButtonStyle) ui.Element {
 	t := tokens(c)
 	rad := t.Radius.Control
-	if style == components.IconButtonCompact {
+	if style == design.IconButtonCompact {
 		rad = t.Radius.SM
 	}
-	b := components.IconButton(c, icon(), "", style).Radius(rad)
-	if style == components.IconButtonCompact {
+	b := design.IconButton(c, icon(), "", style).Radius(rad)
+	if style == design.IconButtonCompact {
 		b.MinWidth(t.Control.XS).MinHeight(t.Control.XS)
 	}
 	if label != "" {
@@ -184,8 +183,8 @@ func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style componen
 	return b
 }
 
-func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSize, label string) ui.Element {
-	if variant == components.ButtonLink {
+func sizedButton(c *ui.Context, variant design.ButtonVariant, size controlSize, label string) ui.Element {
+	if variant == design.ButtonLink {
 		m := tactileButtonMetricsFor(c, size)
 		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
@@ -199,7 +198,7 @@ func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSi
 		}
 		return b
 	}
-	b := styleButtonSize(c, components.Button(c, label, variant), size)
+	b := styleButtonSize(c, design.Button(c, label, variant), size)
 	b = applyButtonVariantStyle(c, b, variant, size)
 	if label != "" && b.Truncated() {
 		studioTooltip(c, b, label)
@@ -341,7 +340,7 @@ func noticeIconBadge(c *ui.Context, icon func() *ui.SVG, scale stateColorScale) 
 		Background(scale.SubtleBg).
 		Border(1, pick(c.Preferences().HighContrast, scale.Solid, ui.Color{}))
 	box.Children(func() {
-		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		design.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 	})
 }
 
@@ -434,7 +433,7 @@ func emptyState(c *ui.Context, opts emptyStateOptions) {
 	}
 	col.Children(func() {
 		if opts.Icon != nil {
-			components.Icon(c, opts.Icon).Size(28, 28).TextColor(t.Color.FgTertiary)
+			design.Icon(c, opts.Icon).Size(28, 28).TextColor(t.Color.FgTertiary)
 		}
 		if opts.Title != "" {
 			balancedText(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)

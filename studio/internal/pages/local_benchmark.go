@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -356,7 +356,7 @@ type localEngineWizardState struct {
 	candidates                              []inferyard.DetectedEngine
 }
 
-var localEngineFamilyOptions = []components.NativeSelectOption[string]{
+var localEngineFamilyOptions = []design.NativeSelectOption[string]{
 	{Value: "strata", Label: "Strata"}, {Value: "polystrata", Label: "PolyStrata"},
 	{Value: "llama-cpp", Label: "llama.cpp"}, {Value: "mlx-lm", Label: "mlx-lm"},
 	{Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
@@ -407,7 +407,7 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			secondaryActionButton(c, tr(c, "engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).OnClick(func() { s.changeInstallation("recheck", "") })
 			ui.Box(c).Grow(1)
-			busyHoldButton(c, components.ButtonPrimary, tr(c, "engine.wizard.submit_visible"), s.actionBusy("install-init")).
+			busyHoldButton(c, design.ButtonPrimary, tr(c, "engine.wizard.submit_visible"), s.actionBusy("install-init")).
 				Label(tr(c, "engine.wizard.submit_accessible")).Disabled(s.busy || !wizardCanSubmit(w)).
 				OnClick(func() { s.initAndRegisterWizardEngine(w) })
 		}).FillWidth()

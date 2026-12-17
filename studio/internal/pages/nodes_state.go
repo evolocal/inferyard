@@ -3,12 +3,12 @@ package pages
 import (
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -354,7 +354,7 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
 		leading: func() {
-			components.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			design.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {

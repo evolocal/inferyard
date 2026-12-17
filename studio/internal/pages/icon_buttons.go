@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -66,10 +66,10 @@ func dangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Eleme
 }
 
 type cardSquareButtonStyle struct {
-	size, rad, iconSize                      float32
-	bg, hoverBg, pressedBg                   ui.Color
-	border, hoverBorder, pressedBorder       ui.Color
-	fg, hoverFg                              ui.Color
+	size, rad, iconSize                float32
+	bg, hoverBg, pressedBg             ui.Color
+	border, hoverBorder, pressedBorder ui.Color
+	fg, hoverFg                        ui.Color
 }
 
 func cardSquareIconButtonR(c *ui.Context, icon func() *ui.SVG, label string, st cardSquareButtonStyle) ui.Element {
@@ -202,7 +202,7 @@ func refreshIconButton(c *ui.Context, label string, active bool) ui.Element {
 		angle := spinRefreshAngle(c, b, active)
 		b.Children(func() {
 			if angle != 0 {
-				components.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(fg).Rotate(angle)
+				design.Icon(c, remixicon.RefreshCw).Size(14, 14).TextColor(fg).Rotate(angle)
 				return
 			}
 			remixicon.Icon(c, remixicon.RefreshCw, 14, fg, b)
@@ -260,7 +260,7 @@ func headerRefreshIconButton(c *ui.Context, label string, active bool) ui.Elemen
 	angle := spinRefreshAngle(c, b, active)
 	b.Children(func() {
 		if angle != 0 {
-			components.Icon(c, remixicon.RefreshCw).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone).Rotate(angle)
+			design.Icon(c, remixicon.RefreshCw).Size(glyph, glyph).TextColor(tokens(c).Color.FgSecondary).Role(ui.RoleNone).Rotate(angle)
 			return
 		}
 		remixicon.Icon(c, remixicon.RefreshCw, glyph, tokens(c).Color.FgSecondary, b)

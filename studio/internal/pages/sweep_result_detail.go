@@ -2,13 +2,13 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -24,7 +24,7 @@ func sweepCompactLabeledButton(c *ui.Context, icon func() *ui.SVG, shortText, ar
 		b = ui.ButtonBase(c).Shrink(0).MaxWidthPercent(100).AlignItems(ui.Center).Justify(ui.Center).MinHeight(m.Height)
 		fg, _, _, _ = applyTactileButtonMaterial(c, b, vt, m)
 	} else {
-		b = sizedButton(c, components.ButtonSecondary, sizeSM, "")
+		b = sizedButton(c, design.ButtonSecondary, sizeSM, "")
 		fg = tactileSecondaryTokens(c.Theme().Dark).Rest.Label
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
@@ -46,7 +46,7 @@ func (s *viewState) renderSweepCollapsibleCommandBar(c *ui.Context, key, cmdLine
 	ui.Column(c.Key(key)).FillWidth().MinWidth(0).Gap(0).
 		Radius(t.Radius.Control).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
 		hRow(c, t.Space.Rel.Tight, func() {
-			components.Icon(c, remixicon.Code).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
+			design.Icon(c, remixicon.Code).Size(13, 13).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
 			cmdEl := captionNum(c, cmdLine).SingleLine().Grow(1).MinWidth(0)
 			studioTooltipIfTruncated(c, cmdEl, cmdLine, cmdLine, t.Type.Caption, false)
 			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
@@ -72,7 +72,7 @@ func (s *viewState) renderSweepCommandBar(c *ui.Context, key, cmdLine string, on
 		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control).
 		Background(pick(onSurface, t.Color.Surface, t.Color.Sunken)).Border(1, t.Color.BorderSubtle).Children(func() {
 		ui.Box(c).Shrink(0).Children(func() {
-			components.Icon(c, remixicon.Code).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+			design.Icon(c, remixicon.Code).Size(14, 14).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 		})
 		ui.Text(c, cmdLine).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
 		cardGhostIconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy")).Shrink(0).OnClick(func() { s.copyUsageText(c, cmdLine) })
@@ -254,7 +254,7 @@ func (s *viewState) renderSweepSavePresetForm(c *ui.Context, rec core.SweepRecor
 		dialogActionsRow(c, func() {
 			outlineButton(c, tr(c, "common.cancel")).OnClick(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, "" })
 			btnLabel := tr(c, pick(confirmOverwrite, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))
-			morphingLabelButton(c, fmt.Sprintf("sweep-save-btn-%d", item.Index), components.ButtonPrimary, sizeMD, btnLabel).Disabled(trimmed == "").OnClick(func() {
+			morphingLabelButton(c, fmt.Sprintf("sweep-save-btn-%d", item.Index), design.ButtonPrimary, sizeMD, btnLabel).Disabled(trimmed == "").OnClick(func() {
 				saved, needConfirm, errMsg := s.saveSweepItemAsPreset(rec, item, r.saveNameDraft, r.saveConfirmOverwrite)
 				switch {
 				case saved:

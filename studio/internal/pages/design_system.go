@@ -5,7 +5,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -41,9 +40,9 @@ func applyButtonOpticalPaddingWithMetrics(b ui.Element, m tactileButtonMetrics, 
 	}
 }
 
-func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size controlSize, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
+func sizedIconLabelButton(c *ui.Context, variant design.ButtonVariant, size controlSize, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
 	m := tactileButtonMetricsFor(c, size)
-	if variant == components.ButtonLink {
+	if variant == design.ButtonLink {
 		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
 		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
 			Padding(0, tokens(c).Space.Rel.Atomic, 0, 0).Label(label)
@@ -54,7 +53,7 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 		})
 		return b
 	}
-	b := styleButtonSize(c, components.Button(c, "", variant), size).Label(label)
+	b := styleButtonSize(c, design.Button(c, "", variant), size).Label(label)
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(variant, c.Theme().Dark), m)
 	applyButtonOpticalPaddingWithMetrics(b, m, side)
 	iconSlot := func() {
@@ -74,26 +73,26 @@ func sizedIconLabelButton(c *ui.Context, variant components.ButtonVariant, size 
 	return b
 }
 
-func iconLabelButton(c *ui.Context, variant components.ButtonVariant, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
+func iconLabelButton(c *ui.Context, variant design.ButtonVariant, side buttonIconSide, icon func() *ui.SVG, label string) ui.Element {
 	return sizedIconLabelButton(c, variant, sizeMD, side, icon, label)
 }
-func leadingIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, label string) ui.Element {
+func leadingIconButton(c *ui.Context, variant design.ButtonVariant, icon func() *ui.SVG, label string) ui.Element {
 	return iconLabelButton(c, variant, buttonIconLeading, icon, label)
 }
-func trailingIconButton(c *ui.Context, variant components.ButtonVariant, label string, icon func() *ui.SVG) ui.Element {
+func trailingIconButton(c *ui.Context, variant design.ButtonVariant, label string, icon func() *ui.SVG) ui.Element {
 	return iconLabelButton(c, variant, buttonIconTrailing, icon, label)
 }
 func button(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonSecondary, sizeMD, label)
+	return sizedButton(c, design.ButtonSecondary, sizeMD, label)
 }
 func primaryButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonPrimary, sizeMD, label)
+	return sizedButton(c, design.ButtonPrimary, sizeMD, label)
 }
 func dangerButton(c *ui.Context, label string) ui.Element { return dangerButtonSized(c, sizeMD, label) }
 
 func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element {
 	theme, danger, bp := c.Theme(), tokens(c).State.Danger, paletteFor(c, c.Theme().Dark).Buttons
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), size)
+	b := styleButtonSize(c, design.Button(c, label, design.ButtonOutline), size)
 	restBg, hovBg, prsBg := theme.Surface.Mix(danger, .10), theme.Surface.Mix(danger, .18), theme.Surface.Mix(danger, .28)
 	bdr, fg := danger.Alpha(.7), danger.Mix(theme.Text, .2)
 	if bp.DangerBg.A > 0 && !c.Preferences().HighContrast {
@@ -106,7 +105,7 @@ func dangerButtonSized(c *ui.Context, size controlSize, label string) ui.Element
 func solidDangerButton(c *ui.Context, label string) ui.Element {
 	t, dark := tokens(c), c.Theme().Dark
 	bp := paletteFor(c, dark).Buttons
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonPrimary), sizeMD)
+	b := styleButtonSize(c, design.Button(c, label, design.ButtonPrimary), sizeMD)
 	bg := firstColor(bp.DangerSolid, t.Color.Danger.Solid)
 	applyTactileButtonMaterial(c, b, tactileSolidVariantTokens(bg, firstColor(bp.DangerSolidHover, bg), firstColor(bp.DangerSolidPressed, bg), ui.Hex("#ffffff"), dark), tactileButtonMetricsFor(c, sizeMD))
 	return b
@@ -136,7 +135,7 @@ func quietDangerButtonTokens(c *ui.Context, hovMix, prsMix, hovBdrA, prsBdrA flo
 }
 
 func quietDangerButton(c *ui.Context, label string) ui.Element {
-	b := styleButtonSize(c, components.Button(c, label, components.ButtonOutline), sizeMD)
+	b := styleButtonSize(c, design.Button(c, label, design.ButtonOutline), sizeMD)
 	applyTactileButtonMaterial(c, b, quietDangerButtonTokens(c, .08, .16, .42, .58), tactileButtonMetricsFor(c, sizeMD))
 	return b
 }

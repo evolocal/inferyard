@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -16,7 +16,7 @@ func (s *viewState) renderSpaceFeedbackList(c *ui.Context, sp *spaceUIState) {
 	t := tokens(c)
 	ui.Row(c.Key("space-feedback-toolbar")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 		tertiaryCaption(c, trf(c, "community.space.feedback.count", "count", len(sp.tickets))).Grow(1).MinWidth(0).SingleLine()
-		if leadingIconButton(c.Key("space-feedback-new"), components.ButtonSecondary, remixicon.MessageSquare, tr(c, "community.space.feedback.new")).Clicked() {
+		if leadingIconButton(c.Key("space-feedback-new"), design.ButtonSecondary, remixicon.MessageSquare, tr(c, "community.space.feedback.new")).Clicked() {
 			s.openFeedbackDialogGeneral()
 		}
 	})
@@ -115,7 +115,7 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 			}
 			expanded := sp.expandedDiag[ticket.ID]
 			lbl := tr(c, pick(expanded, "community.space.feedback.hide_diag", "community.space.feedback.show_diag"))
-			if inlineButton(c.Key(cardKey+"-diag-toggle"), components.ButtonGhost, lbl).Clicked() {
+			if inlineButton(c.Key(cardKey+"-diag-toggle"), design.ButtonGhost, lbl).Clicked() {
 				sp.expandedDiag[ticket.ID] = !expanded
 				expanded = !expanded
 			}
@@ -130,13 +130,13 @@ func (s *viewState) renderMyFeedbackCard(c *ui.Context, sp *spaceUIState, ticket
 				if ticket.GitHubIssueNumber != nil && *ticket.GitHubIssueNumber > 0 {
 					issueLbl = fmt.Sprintf("%s #%d", issueLbl, *ticket.GitHubIssueNumber)
 				}
-				if trailingIconButton(c.Key(cardKey+"-issue"), components.ButtonGhost, issueLbl, remixicon.ExternalLink).Clicked() {
+				if trailingIconButton(c.Key(cardKey+"-issue"), design.ButtonGhost, issueLbl, remixicon.ExternalLink).Clicked() {
 					c.OpenURLThen(ticket.GitHubIssueURL, nil)
 				}
 			}
 			ui.Spacer(c)
 			if ticket.Status != "closed" {
-				if inlineButton(c.Key(cardKey+"-close"), components.ButtonSecondary, tr(c, "community.space.feedback.close")).Disabled(busy).Clicked() && !busy {
+				if inlineButton(c.Key(cardKey+"-close"), design.ButtonSecondary, tr(c, "community.space.feedback.close")).Disabled(busy).Clicked() && !busy {
 					s.executeCloseFeedbackTicket(c, ticket.ID)
 				}
 			}

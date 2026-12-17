@@ -2,10 +2,10 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -145,7 +145,7 @@ func starterOptionCheckCircle(c *ui.Context, selected bool) {
 	checkCircle := ui.Box(c).Size(18, 18).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center).Shrink(0)
 	if selected {
 		checkCircle.Background(t.Color.Accent).Children(func() {
-			components.Icon(c, remixicon.Check).Size(11, 11).TextColor(t.Color.FgOnAccent)
+			design.Icon(c, remixicon.Check).Size(11, 11).TextColor(t.Color.FgOnAccent)
 		})
 		return
 	}

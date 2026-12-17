@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -133,7 +133,7 @@ func (r *reportViewState) runPickerPopupItem(c *ui.Context, selectRun *studioSel
 			})
 			ui.Box(c).Width(14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				if selected {
-					components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
+					design.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
 				}
 			})
 		}).FillWidth().MinWidth(0)
@@ -175,7 +175,7 @@ func (r *reportViewState) batchOverviewTrailing(c *ui.Context, runCount int) {
 		})
 		if !r.overviewCollapsed {
 			ui.Box(c.Key("batch-overview-sort")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-				segmentedControl(c, tr(c, "reports.batch.sort_aria"), &r.overviewSort, []components.NativeSelectOption[int]{
+				segmentedControl(c, tr(c, "reports.batch.sort_aria"), &r.overviewSort, []design.NativeSelectOption[int]{
 					{Value: batchOverviewSortDefault, Label: batchSortOptionLabel(c, batchOverviewSortDefault)},
 					{Value: batchOverviewSortQuality, Label: batchSortOptionLabel(c, batchOverviewSortQuality)},
 					{Value: batchOverviewSortSpeed, Label: batchSortOptionLabel(c, batchOverviewSortSpeed)},

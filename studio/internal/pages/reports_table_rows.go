@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -301,7 +301,7 @@ func renderReportSubRunCompactRow(c *ui.Context, spec reportSubRunRowSpec, vis r
 			title := reportListRunTitle(run)
 			titleEl := ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 			tooltipOnParentIfTruncated(c, row, titleEl, title, t.Type.Caption, 500)
-			components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
+			design.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0).Role(ui.RoleNone)
 		}).FillWidth().MinWidth(0)
 		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			if spec.multiBackend {
@@ -372,7 +372,7 @@ func renderReportSubRunWideRow(c *ui.Context, spec reportSubRunRowSpec, vis repo
 			}
 		})
 		ui.Row(c).Width(layout.actionsW).Shrink(0).Justify(ui.End).Padding(0, t.Space.Inset.NestedY, 0, 0).Children(func() {
-			components.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+			design.Icon(c, remixicon.ChevronRight).Size(14, 14).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 		})
 	})
 }

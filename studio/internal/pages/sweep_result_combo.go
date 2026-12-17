@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -97,7 +97,7 @@ func (s *viewState) renderSweepRecommendation(c *ui.Context, rec core.SweepRecor
 	cardEl.Children(func() {
 		hWrap(c, t.Space.Rel.Tight, func() {
 			ui.Row(c).Grow(1).MinWidth(200).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				components.Icon(c, remixicon.CircleCheck).Size(15, 15).TextColor(semanticAccentColor(c, okScale)).Shrink(0).Role(ui.RoleNone)
+				design.Icon(c, remixicon.CircleCheck).Size(15, 15).TextColor(semanticAccentColor(c, okScale)).Shrink(0).Role(ui.RoleNone)
 				ui.Text(c, tr(c, "sweep.recommend.title")).FontWeight(600).FontSize(t.Type.Section).TextColor(okScale.Fg).SingleLine()
 				smBadge(c, fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOutline)
 				secondaryCaption(c, tr(c, "sweep.recommend.reason."+rc.Reason))
@@ -312,7 +312,7 @@ func (s *viewState) renderSweepComboTables(c *ui.Context, rec core.SweepRecord) 
 
 	collapseReveal(c, "sweep-combo-r2-pending-"+rec.ID, rec.CanRecommend() && len(round2) == 0 && rec.Combo.PromotedAt == "" && rec.State == core.SweepStateRunning, 0, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-			components.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+			design.Icon(c, remixicon.Clock).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			secondaryCaption(c, tr(c, "sweep.combo.round2_pending"))
 		})
 	})

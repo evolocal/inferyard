@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -46,7 +46,7 @@ func labeledCheckboxRowDisabled(c *ui.Context, label, description, checkboxLabel
 	t := tokens(c)
 	row := ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic)
 	row.Children(func() {
-		cb := components.Checkbox(c, checked, label).Disabled(disabled)
+		cb := design.Checkbox(c, checked, label).Disabled(disabled)
 		if checkboxLabel != "" && checkboxLabel != label {
 			cb.Label(checkboxLabel)
 		}
@@ -82,7 +82,7 @@ func labeledSwitchRowDisabled(c *ui.Context, label, description, switchLabel, di
 				prettyText(c, description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			}
 		})
-		components.Switch(c, on, switchLabel, components.SwitchOptions{HideLabel: true}).Disabled(disabled)
+		design.Switch(c, on, switchLabel, design.SwitchOptions{HideLabel: true}).Disabled(disabled)
 	})
 	if disabled && disabledReason != "" {
 		studioTooltip(c, row, disabledReason)
@@ -112,7 +112,7 @@ func studioSelectItemRowFaded(c *ui.Context, label string, active, disabled bool
 		txt, overflowed = fadedMenuText(c, label, t.Type.Body, weight, fg)
 		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if active {
-				components.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+				design.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
 			}
 		})
 	})
@@ -135,7 +135,7 @@ type studioSelectFieldSpec[T comparable] struct {
 	Name        string
 	Description string
 	Selected    *T
-	Options     []components.NativeSelectOption[T]
+	Options     []design.NativeSelectOption[T]
 	StableHint  bool
 }
 
@@ -193,7 +193,7 @@ func stripComputeBackendPrefix(label, backend string) string {
 	return strings.TrimPrefix(label, "["+badgeLabel+"] ")
 }
 
-func (s *viewState) engineSelectField(c *ui.Context, key, name, description string, selected *string, options []components.NativeSelectOption[string]) {
+func (s *viewState) engineSelectField(c *ui.Context, key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
 	t := tokens(c)
 	rich := make([]richSelectOption[string], len(options))
 	for i, opt := range options {
@@ -216,7 +216,7 @@ func (s *viewState) engineSelectField(c *ui.Context, key, name, description stri
 	richSelectField(c, key, name, description, selected, rich)
 }
 
-func (s *viewState) modelSelectField(c *ui.Context, key, name, description string, selected *string, options []components.NativeSelectOption[string]) {
+func (s *viewState) modelSelectField(c *ui.Context, key, name, description string, selected *string, options []design.NativeSelectOption[string]) {
 	rich := make([]richSelectOption[string], len(options))
 	for i, opt := range options {
 		opt := opt
@@ -253,7 +253,7 @@ func keyValueRowWithIcon(c *ui.Context, label, value string, mono bool, icon fun
 	})
 }
 
-func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, selected *T, options []components.NativeSelectOption[T]) ui.Element {
+func segmentedControlNoClamp[T comparable](c *ui.Context, key, name string, selected *T, options []design.NativeSelectOption[T]) ui.Element {
 	if len(options) == 0 {
 		return ui.Element{}
 	}
@@ -293,7 +293,7 @@ func contextSpeedTierField(c *ui.Context, selected *int, maxContext *int64) {
 	if maxContext != nil && *maxContext > 0 {
 		limit = *maxContext
 	}
-	opts := []components.NativeSelectOption[int]{
+	opts := []design.NativeSelectOption[int]{
 		{Value: inferyard.ContextSpeed64K, Label: "64K", Disabled: limit > 0 && int64(inferyard.ContextSpeed64K) > limit},
 		{Value: inferyard.ContextSpeed128K, Label: "128K", Disabled: limit > 0 && int64(inferyard.ContextSpeed128K) > limit},
 		{Value: inferyard.ContextSpeed256K, Label: "256K", Disabled: limit > 0 && int64(inferyard.ContextSpeed256K) > limit},
@@ -314,15 +314,15 @@ func multiSelectFilterToolbar(c *ui.Context, key, label string, query *string, t
 		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, t.Space.Inset.NestedY).Children(func() {
 		if total >= selectSearchThreshold && query != nil {
 			ph := tr(c, "common.select.search_placeholder")
-			studioTextBox(c.Key(key+"-q"), query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
+			studioTextBox(c.Key(key+"-q"), query, design.TextBoxOptions{LeadingIcon: remixicon.Search()}).
 				Grow(1).MinWidth(140).Placeholder(ph).Label(label + " · " + ph)
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		if onSelectAll != nil && inlineButton(c, components.ButtonGhost, tr(c, "common.select_all")).Disabled(allSelected).Clicked() {
+		if onSelectAll != nil && inlineButton(c, design.ButtonGhost, tr(c, "common.select_all")).Disabled(allSelected).Clicked() {
 			onSelectAll()
 		}
-		if onClear != nil && inlineButton(c, components.ButtonGhost, tr(c, "common.clear_selection")).Disabled(noneSelected).Clicked() {
+		if onClear != nil && inlineButton(c, design.ButtonGhost, tr(c, "common.clear_selection")).Disabled(noneSelected).Clicked() {
 			onClear()
 		}
 	})

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -38,12 +37,12 @@ func (s *viewState) copyCaseText(c *ui.Context, content string) {
 	s.copyToClipboardKeys(c, content, "detail.case_drawer.copied", "detail.case_drawer.copy_failed")
 }
 
-func caseModalIconButton(c *ui.Context, variant components.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
+func caseModalIconButton(c *ui.Context, variant design.ButtonVariant, icon func() *ui.SVG, iconSize float32, label string, disabled bool) ui.Element {
 	return withDisabledTooltip(c, label, func() ui.Element {
 		t := tokens(c)
-		b := components.Button(c, "", variant).Size(28, 28).Padding(0).Radius(t.Radius.Control).Label(label).Disabled(disabled)
+		b := design.Button(c, "", variant).Size(28, 28).Padding(0).Radius(t.Radius.Control).Label(label).Disabled(disabled)
 		iconColor := t.Color.FgSecondary
-		if variant == components.ButtonOutline {
+		if variant == design.ButtonOutline {
 			bg := hoverPressColor(b, t.Color.Surface, t.Color.SurfaceHover, t.Color.SurfacePressed, disabled)
 			iconColor = t.Color.FgPrimary
 			if disabled {
@@ -142,13 +141,13 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 			hWrap(c, t.Space.Rel.Group, func() {
 				if item.Category != "" && item.Category != "—" {
 					hCenter(c, t.Space.Rel.Atomic, func() {
-						components.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						design.Icon(c, remixicon.Layers).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 						secondaryCaption(c, item.Category).SingleLine()
 					})
 				}
 				if item.DurationText != "" && item.DurationText != "—" {
 					hCenter(c, t.Space.Rel.Atomic, func() {
-						components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+						design.Icon(c, remixicon.Clock).Size(12, 12).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 						captionNum(c, item.DurationText).SingleLine()
 					})
 				}
@@ -162,19 +161,19 @@ func (s *viewState) caseModalHeader(c *ui.Context, headerTitle string, item case
 			if item.Total > 1 {
 				counterW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
 				hCenter(c, t.Space.Rel.Tight, func() {
-					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {
+					if caseModalIconButton(c, design.ButtonOutline, remixicon.ArrowLeft, 13, tr(c, "detail.case_drawer.prev_case"), item.OnPrev == nil).Clicked() && item.OnPrev != nil {
 						item.OnPrev()
 					}
 					ui.Box(c).MinWidth(counterW).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						captionNum(c, fmt.Sprintf("%d / %d", item.Index+1, item.Total)).SingleLine()
 					})
-					if caseModalIconButton(c, components.ButtonOutline, remixicon.ArrowRight, 13, tr(c, "detail.case_drawer.next_case"), item.OnNext == nil).Clicked() && item.OnNext != nil {
+					if caseModalIconButton(c, design.ButtonOutline, remixicon.ArrowRight, 13, tr(c, "detail.case_drawer.next_case"), item.OnNext == nil).Clicked() && item.OnNext != nil {
 						item.OnNext()
 					}
 				})
 				ui.Box(c).Width(1).Height(18).Shrink(0).Background(t.Color.BorderSubtle)
 			}
-			if caseModalIconButton(c, components.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).Clicked() && onClose != nil {
+			if caseModalIconButton(c, design.ButtonGhost, remixicon.X, 15, tr(c, "common.close"), false).Clicked() && onClose != nil {
 				onClose()
 			}
 		})
@@ -392,9 +391,9 @@ func (s *viewState) renderCasePane(c *ui.Context, spec casePaneSpec) {
 func (s *viewState) casePaneHeader(c *ui.Context, spec casePaneSpec) {
 	t := tokens(c)
 	hRow(c, t.Space.Rel.Tight, func() {
-		components.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
+		design.Icon(c, spec.icon).Size(13, 13).TextColor(spec.color).Shrink(0).Role(ui.RoleNone)
 		truncText(c, tr(c, spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Grow(1)
 		copyDisabled := spec.muted || strings.TrimSpace(spec.body) == "" || (spec.streamBuf != nil && spec.streamBuf.Streaming())
-		caseModalIconButton(c, components.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), copyDisabled).OnClick(func() { s.copyCaseText(c, spec.body) })
+		caseModalIconButton(c, design.ButtonGhost, remixicon.Copy, 14, tr(c, spec.copyKey), copyDisabled).OnClick(func() { s.copyCaseText(c, spec.body) })
 	}).Padding(t.Space.Inset.Surface, spec.padR, t.Space.Inset.NestedX, spec.padL)
 }

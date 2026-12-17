@@ -2,11 +2,11 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -54,7 +54,7 @@ func (s *viewState) spaceView(c *ui.Context) {
 			Size:    bannerCompact,
 			Message: trf(c, "community.space.load_failed", "error", sp.loadErr),
 			Actions: func() {
-				if inlineButton(c, components.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
 					s.ensureSpaceLoaded(true)
 				}
 			},
@@ -73,7 +73,7 @@ func (s *viewState) spaceView(c *ui.Context) {
 					dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.space.loading"))
 					secondaryCaption(c, tr(c, "community.space.loading"))
 				})
-				components.Skeleton(c, components.SkeletonOptions{Lines: 3, Label: tr(c, "community.space.loading")})
+				design.Skeleton(c, design.SkeletonOptions{Lines: 3, Label: tr(c, "community.space.loading")})
 			})
 			return
 		}
@@ -149,7 +149,7 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 				if !sp.editingProfile {
 					canEdit := sp.profile != nil && !sp.loading
-					if inlineButton(c.Key("space-edit-profile"), components.ButtonSecondary, tr(c, "community.space.profile.edit")).Disabled(!canEdit).Clicked() && canEdit {
+					if inlineButton(c.Key("space-edit-profile"), design.ButtonSecondary, tr(c, "community.space.profile.edit")).Disabled(!canEdit).Clicked() && canEdit {
 						sp.editingProfile = true
 						sp.draftDisplayName = displayName
 						sp.draftBio = bio
@@ -157,11 +157,11 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 					}
 				}
 				if login != "" {
-					if inlineButton(c.Key("space-view-public"), components.ButtonGhost, tr(c, "community.space.profile.public_view")).Clicked() {
+					if inlineButton(c.Key("space-view-public"), design.ButtonGhost, tr(c, "community.space.profile.public_view")).Clicked() {
 						s.openPublicUserProfile(login, "space")
 					}
 				}
-				if inlineButton(c.Key("space-sign-out"), components.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
+				if inlineButton(c.Key("space-sign-out"), design.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
 					s.signOutCommunity(c)
 				}
 			})
@@ -195,7 +195,7 @@ func (s *viewState) renderSpaceProfileEditor(c *ui.Context, sp *spaceUIState) {
 			Label:       tr(c, "community.space.profile.bio"),
 			Description: fmt.Sprintf("%d / %d", bioRunes, community.MaxProfileBioRunes),
 			Input: func() {
-				studioTextBox(c.Key("space-profile-bio-input"), &sp.draftBio, components.TextBoxOptions{Multiline: true}).
+				studioTextBox(c.Key("space-profile-bio-input"), &sp.draftBio, design.TextBoxOptions{Multiline: true}).
 					FillWidth().MinHeight(72).MaxHeight(140).
 					Placeholder(tr(c, "community.space.profile.bio_placeholder")).
 					Label(tr(c, "community.space.profile.bio"))
@@ -225,7 +225,7 @@ func (s *viewState) renderLargeAvatar(c *ui.Context, key, avatarURL, login strin
 		bmp = s.ensurePublicAvatarLoaded(avatarURL)
 	}
 	if bmp != nil {
-		ui.Box(c.Key(key + "-img")).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box(c.Key(key+"-img")).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) })
 		})
 		return
@@ -269,7 +269,7 @@ func (s *viewState) renderSpaceConfirmDialogs(c *ui.Context) {
 		confirmLbl = tr(c, "community.space.feedback.delete")
 	}
 	res := confirmAlertDialog(c.Key("space-confirm-dialog"), &open, title, title, msg, confirmLbl, tr(c, "common.cancel"), true)
-	if res == components.DialogConfirmed {
+	if res == design.DialogConfirmed {
 		kind, id := sp.confirmKind, sp.confirmID
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		switch kind {

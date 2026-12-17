@@ -2,10 +2,10 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -64,7 +64,7 @@ func modelCardLocalSourcePill(c *ui.Context, fullPath string) {
 	row := ui.Row(c).MinWidth(0).MaxWidthPercent(100).MinHeight(t.Control.SM).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
 	var el ui.Element
 	row.Children(func() {
-		components.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
+		design.Icon(c, remixicon.HardDrive).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		el = secondaryCaption(c, label).MinWidth(0).SingleLine().TruncateMiddle()
 	})
 	tooltipOnParentIfCut(c, row, el, label, tip, t.Type.Caption)

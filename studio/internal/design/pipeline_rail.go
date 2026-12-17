@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -256,7 +255,7 @@ func (r *pipelineRailRender) renderStepIcon(i int) {
 	ui.Box(r.c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 		switch {
 		case i < r.spec.Current:
-			components.Icon(r.c, remixicon.Check).Size(12, 12).TextColor(r.t.Color.Success.Fg)
+			Icon(r.c, remixicon.Check).Size(12, 12).TextColor(r.t.Color.Success.Fg)
 		case i == r.spec.Current:
 			if r.spec.Progress.Active && !r.spec.Progress.Static && !r.spec.Failed {
 				DotLoader(r.c, dots.PatternPulse, 12, r.activeScale.Solid, "")

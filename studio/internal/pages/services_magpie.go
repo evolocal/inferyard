@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -249,7 +248,7 @@ func (s *viewState) renderServicesMagpieButton(c *ui.Context) {
 			Shrink(0).Disabled(true)
 		return
 	}
-	leadingIconButton(c.Key("services-connect-magpie"), components.ButtonOutline, magpieBrandIcon, label).
+	leadingIconButton(c.Key("services-connect-magpie"), design.ButtonOutline, magpieBrandIcon, label).
 		Shrink(0).OnClick(s.startMagpieConnect)
 }
 
@@ -279,7 +278,7 @@ func (s *viewState) usageMagpieSection(c *ui.Context) {
 					secondaryActionButton(c.Key("usage-magpie-connect"), actionLabel, true).
 						Shrink(0).Disabled(true)
 				} else {
-					leadingIconButton(c.Key("usage-magpie-connect"), components.ButtonOutline, magpieBrandIcon, actionLabel).
+					leadingIconButton(c.Key("usage-magpie-connect"), design.ButtonOutline, magpieBrandIcon, actionLabel).
 						Shrink(0).OnClick(s.startMagpieConnect)
 				}
 			})
@@ -289,7 +288,7 @@ func (s *viewState) usageMagpieSection(c *ui.Context) {
 
 func (s *viewState) magpieConnectDialog(c *ui.Context) {
 	title := tr(c, "services.magpie.dialog.title")
-	studioDialogWidth(c.Key("magpie-connect-dialog"), &s.magpie.dialogOpen, components.DialogOptions{Label: title}, c.Theme().Space(132), func(panel ui.Element) {
+	studioDialogWidth(c.Key("magpie-connect-dialog"), &s.magpie.dialogOpen, design.DialogOptions{Label: title}, c.Theme().Space(132), func(panel ui.Element) {
 		panel.Children(func() {
 			design.DialogScrollScaffold(c, "dlg-scroll-magpie-connect",
 				func() { s.renderMagpieDialogHeader(c, title) },
@@ -353,7 +352,7 @@ func (s *viewState) renderMagpieStepRow(c *ui.Context, stepNum string, done bool
 		ui.Box(c).Size(badgeSize, badgeSize).Radius(t.Radius.Full).Shrink(0).Background(bg).Border(1, bdr).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if done {
-				components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
+				design.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
 			} else {
 				ui.Text(c, stepNum).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(fg)
 			}
@@ -450,7 +449,7 @@ func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
 		outlineButton(c.Key("magpie-dialog-try-open"), tr(c, "services.magpie.action.try_open")).OnClick(func() {
 			s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
 		})
-		trailingIconButton(c.Key("magpie-dialog-download"), components.ButtonPrimary, tr(c, "services.magpie.action.download"), remixicon.ArrowUpRight).OnClick(func() {
+		trailingIconButton(c.Key("magpie-dialog-download"), design.ButtonPrimary, tr(c, "services.magpie.action.download"), remixicon.ArrowUpRight).OnClick(func() {
 			s.openMagpieExternalURL(c, core.MagpieWebsiteURL, func(err error) {
 				if err != nil {
 					s.enqueueErrorToast(l10n.TR("services.magpie.toast.website_failed"))
@@ -469,7 +468,7 @@ func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
 	case st.ProviderConfigured:
 		primaryLabel = tr(c, "services.magpie.action.reopen")
 	}
-	leadingIconButton(c.Key("magpie-dialog-open-import"), components.ButtonPrimary, magpieBrandIcon, primaryLabel).OnClick(func() {
+	leadingIconButton(c.Key("magpie-dialog-open-import"), design.ButtonPrimary, magpieBrandIcon, primaryLabel).OnClick(func() {
 		s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
 	})
 }

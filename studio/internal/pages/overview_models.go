@@ -2,9 +2,9 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -139,7 +139,7 @@ func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard
 				heading(c, tr(c, "models.recommended.more_heading"), 2)
 				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
 			}).MinWidth(0)
-			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+			if inlineButton(c, design.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
 				s.browseModels("all", "")
 			}
 		})

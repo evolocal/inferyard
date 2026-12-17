@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -83,7 +83,7 @@ func catalogEngineSelectWidth(c *ui.Context) float32 {
 func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
 	opts := []richSelectOption[string]{{Value: "all", Label: tr(c, "models.catalog.engine.all"), Leading: func() {
-		components.Icon(c, remixicon.Cpu).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
+		design.Icon(c, remixicon.Cpu).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
 	}}}
 	for _, family := range []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"} {
 		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family), Leading: func() {
@@ -184,7 +184,7 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 
 		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			label := trf(c, "models.catalog.variants_count", "count", len(fam.Variants))
-			varBtn := sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label)
+			varBtn := sizedIconLabelButton(c, design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label)
 			varBtn.AlignSelf(ui.Center).Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
 			if varBtn.Clicked() {
 				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)

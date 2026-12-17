@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -100,10 +100,10 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 func (s *viewState) standaloneDialogs(c *ui.Context) {
 	c.Key("standalone-switch-dialog")
 	switchTitle := tr(c, "models.serve.switch.title")
-	if res := confirmAlertDialog(c, &s.standalone.switchConfirm, switchTitle, switchTitle, trf(c, "models.serve.switch.message", "model", s.standalone.switchModel), tr(c, "models.serve.action.switch_confirm"), "", false); res == components.DialogConfirmed || res == components.DialogCancelled {
+	if res := confirmAlertDialog(c, &s.standalone.switchConfirm, switchTitle, switchTitle, trf(c, "models.serve.switch.message", "model", s.standalone.switchModel), tr(c, "models.serve.action.switch_confirm"), "", false); res == design.DialogConfirmed || res == design.DialogCancelled {
 		targetName, prefill, action := s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction
 		s.standalone.switchConfirm, s.standalone.switchModel, s.standalone.switchPrefill, s.standalone.switchAction = false, "", false, nil
-		if res == components.DialogConfirmed {
+		if res == design.DialogConfirmed {
 			if action == nil {
 				action = func() {
 					if target, ok := s.findModelAsset(targetName); ok {
@@ -123,10 +123,10 @@ func (s *viewState) standaloneDialogs(c *ui.Context) {
 		handoffMsg = trf(c, "models.serve.handoff.multi_message", "count", strconv.Itoa(activeCount))
 	}
 	handoffTitle := tr(c, titleKey)
-	if res := confirmAlertDialog(c, &s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, handoffMsg, tr(c, confirmKey), "", false); res == components.DialogConfirmed || res == components.DialogCancelled {
+	if res := confirmAlertDialog(c, &s.standalone.benchmarkConfirm, handoffTitle, handoffTitle, handoffMsg, tr(c, confirmKey), "", false); res == design.DialogConfirmed || res == design.DialogCancelled {
 		next := s.standalone.benchmarkAction
 		s.standalone.benchmarkConfirm, s.standalone.benchmarkAction = false, nil
-		if res == components.DialogConfirmed {
+		if res == design.DialogConfirmed {
 			s.stopActiveServiceThen(next)
 		}
 	}
@@ -220,7 +220,7 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 		case "failed":
 			studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 				if sub.errSummary != "" {
-					components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+					design.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
 					txtEl := ui.Text(c, sub.errSummary).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0).SingleLine()
 					studioTooltipIfTruncated(c, txtEl, sub.errSummary, sub.errSummary, t.Type.Caption, false)
 				} else {

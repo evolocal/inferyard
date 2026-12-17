@@ -2,12 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -279,7 +279,7 @@ func (s *viewState) engineCleanupDialog(c *ui.Context, pending *pendingEngineCle
 	c.Key("engine-cleanup-dialog")
 	title := tr(c, "models.engine.cleanup.dialog_title")
 	switch confirmAlertDialog(c, &pending.open, title, title, engineCleanupConfirmMessage(*pending), tr(c, "models.engine.cleanup.confirm_button"), "", true) {
-	case components.DialogConfirmed:
+	case design.DialogConfirmed:
 		items, seq := pending.plan.Items, pending.seq
 		*pending = pendingEngineCleanup{seq: seq}
 		if s.service == nil || len(items) == 0 {
@@ -292,7 +292,7 @@ func (s *viewState) engineCleanupDialog(c *ui.Context, pending *pendingEngineCle
 			}
 			return l10n.TRf("models.engine.cleanup.toast_done", "count", deleted), nil
 		})
-	case components.DialogCancelled:
+	case design.DialogCancelled:
 		*pending = pendingEngineCleanup{seq: pending.seq}
 	default:
 		if !pending.open && !pending.inspecting {

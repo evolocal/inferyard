@@ -2,12 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -238,7 +238,7 @@ func (s *viewState) cliSettingActions(c *ui.Context, st core.CLILinkStatus) {
 				OnClick(func() { s.installCLILink(c) })
 		}
 		if strings.TrimSpace(st.PathExportHint) != "" {
-			inlineButton(c, components.ButtonOutline, tr(c, "settings.cli.action.copy_path")).
+			inlineButton(c, design.ButtonOutline, tr(c, "settings.cli.action.copy_path")).
 				OnClick(func() {
 					s.copyToClipboardKeys(c, st.PathExportHint, "settings.cli.toast.path_copied", "settings.cli.toast.path_copy_failed")
 				})

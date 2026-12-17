@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
@@ -213,7 +212,7 @@ func TestMultilineTextAreasClearScrollbarGutter(t *testing.T) {
 		th.ScrollbarStyle.Hover = thumbMarker
 		th.ScrollbarStyle.Active = thumbMarker
 		ui.Themed(c, th).Fill().Padding(16).Children(func() {
-			studioTextBox(c.Key("multi-test"), &draft, components.TextBoxOptions{Multiline: true}).
+			studioTextBox(c.Key("multi-test"), &draft, design.TextBoxOptions{Multiline: true}).
 				FillWidth().Height(80).Bind(&textBoxH)
 		})
 		textBoxR = textBoxH.Bounds(c)

@@ -10,14 +10,14 @@ type (
 	designTokens    = design.Tokens
 	controlTokens   = design.ControlTokens
 	typeTokens      = design.TypeTokens
-	radiusTokens       = design.RadiusTokens
-	shadowSpec         = design.ShadowSpec
-	elevationTokens    = design.ElevationTokens
-	materialKind       = design.MaterialKind
-	cardTokens         = design.CardTokens
-	metricTokens       = design.MetricTokens
-	stateKind          = design.StateKind
-	stateColors        = design.StateColors
+	radiusTokens    = design.RadiusTokens
+	shadowSpec      = design.ShadowSpec
+	elevationTokens = design.ElevationTokens
+	materialKind    = design.MaterialKind
+	cardTokens      = design.CardTokens
+	metricTokens    = design.MetricTokens
+	stateKind       = design.StateKind
+	stateColors     = design.StateColors
 )
 
 const (

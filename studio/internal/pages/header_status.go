@@ -6,7 +6,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -239,7 +238,7 @@ func (s *viewState) sidebarDownloadRow(c *ui.Context) {
 		key: "sidebar-download-status", label: tip, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", n), kind: stateActive, progress: pct,
 		leading: func() {
-			components.Icon(c, remixicon.Download).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			design.Icon(c, remixicon.Download).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
 		},
 		open: &s.sidebarDownloadOpen,
 		pop: func(close func()) {

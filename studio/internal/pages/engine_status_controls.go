@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -52,7 +51,7 @@ func engineCardHeader(c *ui.Context, opts engineHeaderOptions) {
 	hCenter(c.Key("engine-card-header"), t.Space.Rel.Tight, func() {
 		ui.Box(c).Size(30, 30).Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Background(scale.SubtleBg).
 			Border(1, pick(c.Preferences().HighContrast, scale.Border, scale.Solid.Alpha(.16))).Children(func() {
-			components.Icon(c, remixicon.Server).Size(15, 15).TextColor(scale.Fg)
+			design.Icon(c, remixicon.Server).Size(15, 15).TextColor(scale.Fg)
 		})
 		heading(c, tr(c, "engine.card.title"), 3).Grow(1).MinWidth(0)
 		if opts.action != nil {
@@ -104,12 +103,12 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 				Radius(concentricRadius(t.Radius.Inset, t.Space.Inset.ControlY)).Cursor(ui.CursorPointer).Label(tr(c, "common.action.open_web_ui"))
 			applyHoverPressBg(linkBtn, ui.Color{}, t.Color.Info.SubtleBg, t.Color.SurfacePressed, false).Children(func() {
 				hCenter(c, t.Space.Rel.Tight, func() {
-					components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.Info.Fg)
+					design.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.Info.Fg)
 					ui.Text(c, uiURL).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.Info.Fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
 					ui.Row(c.Key("engine-ep-webui-pill")).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.XS).
 						Background(t.Color.Info.SubtleBg).Shrink(0).Transition(collapseTransition(c)).Children(func() {
 						ui.Text(c, tr(c, "common.action.open_web_ui")).FontSize(t.Type.ShellLabel).Bold().TextColor(t.Color.Info.Fg).SingleLine()
-						components.Icon(c, remixicon.ArrowUpRight).Size(12, 12).TextColor(t.Color.Info.Fg)
+						design.Icon(c, remixicon.ArrowUpRight).Size(12, 12).TextColor(t.Color.Info.Fg)
 					})
 				}).FillWidth()
 			})
@@ -122,7 +121,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 			epRow := ui.Row(c.Key("engine-ep-plain")).Grow(1).MinWidth(0).MinHeight(rowMinH).
 				AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 			epRow.Children(func() {
-				components.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.FgTertiary)
+				design.Icon(c, remixicon.Globe).Size(14, 14).TextColor(t.Color.FgTertiary)
 				captionNum(c, ep).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 				if disabledReason != "" {
 					ui.Text(c, disabledReason).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).SingleLine().Shrink(0)
@@ -136,7 +135,7 @@ func (s *viewState) engineEndpointBar(c *ui.Context, state core.EngineState) {
 		}
 		if hasLoopback {
 			ui.Box(c).Width(1).Height(16).Background(t.Color.BorderSubtle)
-			iconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint"), components.IconButtonCompact).OnClick(func() { s.copyEngineEndpoint(c, validURL) })
+			iconButton(c, remixicon.Copy, tr(c, "engine.action.copy_endpoint"), design.IconButtonCompact).OnClick(func() { s.copyEngineEndpoint(c, validURL) })
 		}
 	})
 }
@@ -229,7 +228,7 @@ func engineActionButtonIcon(c *ui.Context, b ui.Element, opts engineHeaderAction
 		case opts.action == "stop":
 			ui.Box(c).Size(8, 8).Radius(2).Background(iconFg)
 		default:
-			components.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
+			design.Icon(c, remixicon.Play).Size(11, 11).TextColor(iconFg)
 		}
 	})
 }

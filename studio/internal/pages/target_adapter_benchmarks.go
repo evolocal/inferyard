@@ -4,10 +4,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -129,24 +129,24 @@ func (s *viewState) openRemoteNewBenchmark() {
 }
 
 type remoteBenchmarkChoices struct {
-	modelOpts     []components.NativeSelectOption[string]
-	engineOpts    []components.NativeSelectOption[string]
+	modelOpts     []design.NativeSelectOption[string]
+	engineOpts    []design.NativeSelectOption[string]
 	selectedModel core.ModelAsset
 	hasModel      bool
 }
 
-func remoteBenchmarkModelOptions(reg core.Registry) []components.NativeSelectOption[string] {
-	var modelOpts []components.NativeSelectOption[string]
+func remoteBenchmarkModelOptions(reg core.Registry) []design.NativeSelectOption[string] {
+	var modelOpts []design.NativeSelectOption[string]
 	for _, m := range reg.Models {
 		if m.Available {
-			modelOpts = append(modelOpts, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
+			modelOpts = append(modelOpts, design.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 		}
 	}
 	return modelOpts
 }
 
-func (s *viewState) remoteBenchmarkEngineOptions(c *ui.Context, reg core.Registry, selectedModel core.ModelAsset, hasModel, isSpeed bool) []components.NativeSelectOption[string] {
-	var engineOpts []components.NativeSelectOption[string]
+func (s *viewState) remoteBenchmarkEngineOptions(c *ui.Context, reg core.Registry, selectedModel core.ModelAsset, hasModel, isSpeed bool) []design.NativeSelectOption[string] {
+	var engineOpts []design.NativeSelectOption[string]
 	for _, eng := range reg.Engines {
 		if hasModel && !s.compatibleBenchmarkEngineForView(selectedModel, eng) {
 			continue
@@ -156,7 +156,7 @@ func (s *viewState) remoteBenchmarkEngineOptions(c *ui.Context, reg core.Registr
 		if unsupportedLocal {
 			label += " · " + tr(c, "common.unavailable")
 		}
-		engineOpts = append(engineOpts, components.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
+		engineOpts = append(engineOpts, design.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
 	}
 	return engineOpts
 }

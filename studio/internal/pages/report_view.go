@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -347,7 +347,7 @@ func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailin
 	cardColumn(c, t.Space.Rel.Group, func() {
 		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			if icon != nil {
-				components.Icon(c, icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
+				design.Icon(c, icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
 			}
 			heading(c, title, 2)
 			if trailing != nil {

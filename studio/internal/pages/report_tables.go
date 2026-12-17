@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -195,13 +195,13 @@ func (r *reportViewState) requestFilterToolbar(c *ui.Context, requests []core.Re
 	hWrapCenter(c, t.Space.Rel.Tight, func() {
 		searchQueryBox(c, &r.requestsQuery, tr(c, "reports.tables.requests.search_placeholder"), 220)
 		if hasScored || r.requestsFilter != "" {
-			filterOpts := []components.NativeSelectOption[string]{
+			filterOpts := []design.NativeSelectOption[string]{
 				{Value: "", Label: tr(c, "dashboard.history.filter.all")},
 				{Value: "pass", Label: tr(c, "reports.quality.pass")},
 				{Value: "fail", Label: tr(c, "reports.quality.fail")},
 			}
 			if hasUnscorable || r.requestsFilter == "unscorable" {
-				filterOpts = append(filterOpts, components.NativeSelectOption[string]{Value: "unscorable", Label: tr(c, "reports.quality.unscorable")})
+				filterOpts = append(filterOpts, design.NativeSelectOption[string]{Value: "unscorable", Label: tr(c, "reports.quality.unscorable")})
 			}
 			segmentedControl(c, tr(c, "common.col.quality"), &r.requestsFilter, filterOpts)
 		}
@@ -267,7 +267,7 @@ func renderReportRequestCell(c *ui.Context, request core.ReportRequest, col int)
 	case 4:
 		hCenter(c, t.Space.Rel.Atomic, func() {
 			ui.Text(c, reportScaled(request.LatencyMS, 1000, "s")).FontFeatures("tnum").TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).SingleLine()
-			components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+			design.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 		}).FillWidth()
 	}
 }

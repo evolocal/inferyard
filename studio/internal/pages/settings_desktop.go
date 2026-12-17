@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -217,10 +216,10 @@ func (s *viewState) nodeCleanupDangerRows(c *ui.Context) {
 
 func (s *viewState) nodeCleanupDialogs(c *ui.Context) {
 	nodeName := nodeDisplayName(s.activeNode())
-	if confirmAlertDialog(c, &s.nodes.cleanNodeConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", nodeName), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.nodes.cleanNodeConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", nodeName), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) == design.DialogConfirmed {
 		s.cleanCurrentRemoteNode()
 	}
-	if confirmAlertDialog(c, &s.nodes.cleanCacheConfirm, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_message"), tr(c, "nodes.settings.clean_cache"), "", true) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.nodes.cleanCacheConfirm, tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_title"), tr(c, "nodes.settings.clean_cache_message"), tr(c, "nodes.settings.clean_cache"), "", true) == design.DialogConfirmed {
 		s.cleanRemoteReportCache()
 	}
 }
@@ -288,7 +287,7 @@ func (s *viewState) cleanWorkspaceArtifactsButton(c *ui.Context) {
 func (s *viewState) cleanWorkspaceArtifactsDialog(c *ui.Context) {
 	c.Key("clean-workspace-artifacts-dialog")
 	title := tr(c, "settings.workspace.cleanup.title")
-	if confirmAlertDialog(c, &s.cleanArtifactsConfirm, title, title, tr(c, "settings.workspace.cleanup.message"), tr(c, "settings.workspace.cleanup.confirm"), "", true) == components.DialogConfirmed {
+	if confirmAlertDialog(c, &s.cleanArtifactsConfirm, title, title, tr(c, "settings.workspace.cleanup.message"), tr(c, "settings.workspace.cleanup.confirm"), "", true) == design.DialogConfirmed {
 		s.cleanWorkspaceArtifacts()
 	}
 }
@@ -412,7 +411,7 @@ func (s *viewState) aboutSettingsView(c *ui.Context) {
 	cardColumn(c, t.Space.Rel.Group, func() {
 		hRow(c, t.Space.Rel.Tight, func() {
 			heading(c, tr(c, "settings.about.title"), 2).Grow(1)
-			leadingIconButton(c, components.ButtonOutline, remixicon.MessageSquare, tr(c, "feedback.action.send")).OnClick(func() {
+			leadingIconButton(c, design.ButtonOutline, remixicon.MessageSquare, tr(c, "feedback.action.send")).OnClick(func() {
 				s.openFeedbackDialogGeneral()
 			})
 			outlineIconButton(c, remixicon.Copy, tr(c, "settings.about.copy")).OnClick(func() { s.copyAboutInfo(c, info, cli) })

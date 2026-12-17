@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -103,7 +103,7 @@ func renderCompletedPhaseStep(c *ui.Context, label string, labelW float32) {
 		ui.Box(c).Size(20, 20).Radius(t.Radius.Full).Shrink(0).
 			Background(t.Color.Success.SubtleBg).Border(1, t.Color.Success.Border).
 			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
+			design.Icon(c, remixicon.Check).Size(12, 12).TextColor(t.Color.Success.Fg)
 		})
 		ui.Box(c).MinWidth(labelW).Children(func() {
 			ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).SingleLine()
@@ -175,7 +175,7 @@ func metricCard(c *ui.Context, label, value, detail, note string) {
 	})
 }
 
-func selectField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+func selectField[T comparable](c *ui.Context, name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options})
 }
 
@@ -190,7 +190,7 @@ func renderDisabledSelectControl(c *ui.Context, name, placeholder string) {
 			FillWidth().MinWidth(0).
 			Label(name).Value(placeholder).
 			Children(func() {
-				txt = components.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
+				txt = design.Text(c, placeholder).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 			})
 		tooltipOnParentIfTruncated(c, parts.Trigger, txt, placeholder, t.Type.Body, 400)
 	})
@@ -252,7 +252,7 @@ func styleSegmentedItem(c *ui.Context, item ui.Element, label string, active, di
 	})
 }
 
-func segmentedControl[T comparable](c *ui.Context, name string, selected *T, options []components.NativeSelectOption[T]) ui.Element {
+func segmentedControl[T comparable](c *ui.Context, name string, selected *T, options []design.NativeSelectOption[T]) ui.Element {
 	if len(options) == 0 {
 		return ui.Element{}
 	}
@@ -291,7 +291,7 @@ func segmentedControl[T comparable](c *ui.Context, name string, selected *T, opt
 	return stripHost
 }
 
-func segmentedField[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+func segmentedField[T comparable](c *ui.Context, name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	if len(options) == 0 {
 		return
 	}
@@ -303,7 +303,7 @@ func segmentedField[T comparable](c *ui.Context, name, description string, selec
 	}
 }
 
-func segmentedFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []components.NativeSelectOption[T]) {
+func segmentedFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []design.NativeSelectOption[T]) {
 	if len(options) == 0 {
 		return
 	}

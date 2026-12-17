@@ -7,7 +7,6 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
 )
@@ -139,7 +138,7 @@ func renderKPIStripTile(c *ui.Context, item kpiStripItem, metricSize, valRowMinH
 	tile.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
 			if item.Icon != nil {
-				components.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+				design.Icon(c, item.Icon).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 			}
 			lbl := ui.Text(c, item.Label).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, lbl, item.Label, item.Label, t.Type.Caption, false)
@@ -187,14 +186,14 @@ const (
 
 func tactileLabeledButton(c *ui.Context, tone labeledActionTone, icon func() *ui.SVG, text string) ui.Element {
 	m := tactileButtonMetricsFor(c, sizeMD)
-	variant, vt := components.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
+	variant, vt := design.ButtonSecondary, tactileSecondaryTokens(c.Theme().Dark)
 	switch tone {
 	case labeledActionPrimary:
-		variant, vt = components.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
+		variant, vt = design.ButtonPrimary, tactilePrimaryTokens(c.Theme().Dark)
 	case labeledActionQuietDanger:
-		variant, vt = components.ButtonOutline, quietDangerButtonTokens(c, .08, .16, .42, .58)
+		variant, vt = design.ButtonOutline, quietDangerButtonTokens(c, .08, .16, .42, .58)
 	}
-	b := styleButtonSize(c, components.Button(c, "", variant), sizeMD)
+	b := styleButtonSize(c, design.Button(c, "", variant), sizeMD)
 	applyButtonOpticalPaddingWithMetrics(b, m, pick(icon != nil, buttonIconLeading, buttonIconNone))
 	fg, _, _, _ := applyTactileButtonMaterial(c, b, vt, m)
 	var lblEl ui.Element

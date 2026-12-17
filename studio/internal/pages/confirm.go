@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -139,7 +139,7 @@ func (s *viewState) destructiveDialogModal(c *ui.Context, option destructiveOpti
 	if !open && s.pendingDestructive == request {
 		s.pendingDestructive = destructiveRequest{}
 	}
-	if result != components.DialogConfirmed {
+	if result != design.DialogConfirmed {
 		return false
 	}
 	s.pendingDestructive = destructiveRequest{}

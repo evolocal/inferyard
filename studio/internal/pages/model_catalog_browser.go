@@ -4,10 +4,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -111,7 +111,7 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 			})
 			s.renderCatalogCurationPills(c, st)
 			if st.engineFilter == "all" && len(snap.PendingForHardware) > 0 {
-				if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).FontFeatures("tnum").Clicked() {
+				if inlineButton(c, design.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).FontFeatures("tnum").Clicked() {
 					st.batchPlanOpen = !st.batchPlanOpen
 				}
 			}

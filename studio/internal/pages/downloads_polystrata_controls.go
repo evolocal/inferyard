@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -32,7 +31,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 		toggleFg := hoverPressColor(toggle, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
 		toggle.Children(func() {
 			hCenter(c, t.Space.Rel.Atomic, func() {
-				components.Icon(c, pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Size(13, 13).Shrink(0).TextColor(toggleFg).Role(ui.RoleNone)
+				design.Icon(c, pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Size(13, 13).Shrink(0).TextColor(toggleFg).Role(ui.RoleNone)
 				ui.Text(c, tr(c, "downloads.polystrata.log.title")).FontWeight(500).FontSize(t.Type.Caption).TextColor(toggleFg).SingleLine()
 			})
 		})
@@ -54,7 +53,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 						copyFg := hoverPressColor(copyBtn, t.Color.FgTertiary, t.Color.FgSecondary, t.Color.FgSecondary, false)
 						copyBtn.Children(func() {
 							hCenter(c, t.Space.Rel.Atomic, func() {
-								components.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
+								design.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
 								ui.Text(c, tr(c, "common.copy")).FontSize(sz).TextColor(copyFg).SingleLine()
 							})
 						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
@@ -62,7 +61,7 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 				})
 				logHost := ui.Column(c.Key("polystrata-log-host-" + taskID)).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled())
 				logHost.Children(func() {
-					sc := ui.Scroll(c.Key("polystrata-log-scroll-" + taskID)).TrackScroll(&follow.scroll).Scrollbars(false).
+					sc := ui.Scroll(c.Key("polystrata-log-scroll-"+taskID)).TrackScroll(&follow.scroll).Scrollbars(false).
 						FillWidth().Grow(1).MinHeight(0).Padding(0, scrollbarGutter, 0, 0)
 					sc.Children(func() {
 						if snippet == "" {

@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -181,7 +181,7 @@ func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
 	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight), scale, false).Children(func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
 			ui.Box(c).Shrink(0).Children(func() {
-				components.Icon(c, remixicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+				design.Icon(c, remixicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 			})
 			prettyText(c, tr(c, "nodes.config.offline_banner")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		})

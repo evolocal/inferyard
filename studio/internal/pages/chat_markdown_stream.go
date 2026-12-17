@@ -119,7 +119,7 @@ func mapCodeSpanOffsets(rawCode string, spans []ui.Span, baseRuneOff int) []int 
 // never flash raw half-written markers, empty code fences, or pipe-text headers:
 //   - Code blocks show starting from their first complete line.
 //   - Tables show as soon as their header row is complete.
-//   - Trailing half-written block markers (`#`, `-`, `*`, `>`, `--`, `` ` ``) are hidden.
+//   - Trailing half-written block markers (`#`, `-`, `*`, `>`, `--`, “ ` “) are hidden.
 //
 // Once streaming ends and all text is revealed (!streaming), raw is returned untouched.
 func normalizeStreamingMarkdown(raw string, streaming bool) string {

@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/kubai"
 )
@@ -33,7 +33,7 @@ func (s *viewState) renderSweepBundlePill(c *ui.Context) {
 		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(text)
 	var txtEl ui.Element
 	pill.Children(func() {
-		components.Icon(c, kubai.SlidersHorizontal).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary)
+		design.Icon(c, kubai.SlidersHorizontal).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary)
 		txtEl = captionNum(c, text).MinWidth(0).SingleLine().TruncateMiddle()
 	})
 	studioTooltipIfTruncated(c, txtEl, text, text, t.Type.Caption, false)
@@ -44,7 +44,7 @@ func sweepCheckIndicatorSized(c *ui.Context, checked bool, boxSize, iconSize, ra
 	if checked {
 		fill := t.Color.Active.Solid
 		ui.Box(c).Size(boxSize, boxSize).Radius(rad).Shrink(0).Background(fill).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, kubai.Check).Size(iconSize, iconSize).TextColor(solidContrastFg(fill)).Role(ui.RoleNone)
+			design.Icon(c, kubai.Check).Size(iconSize, iconSize).TextColor(solidContrastFg(fill)).Role(ui.RoleNone)
 		})
 		return
 	}

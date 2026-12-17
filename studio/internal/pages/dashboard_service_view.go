@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -224,7 +223,7 @@ func (w *viewState) renderDashboardServiceActions(c *ui.Context, candidateReady 
 		if b := w.bindTarget(); b != nil && b.BoundPath != nil {
 			rebindLabel = tr(c, "dashboard.service.rebind_button")
 		}
-		rebindVariant := pick(showRebind, components.ButtonPrimary, components.ButtonOutline)
+		rebindVariant := pick(showRebind, design.ButtonPrimary, design.ButtonOutline)
 		if morphingLabelButton(c, "service-rebind-btn", rebindVariant, sizeMD, rebindLabel).
 			Disabled(!showRebind || w.busy || w.running() != nil).Clicked() && showRebind {
 			w.triggerServiceRebind()

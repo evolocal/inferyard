@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -498,7 +497,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 			titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).MinWidth(0).SingleLine()
 			studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
 			if len(inbox) > 0 {
-				inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
+				inlineButton(c, design.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
 			}
 		}).MinHeight(t.Control.SM).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)
 		cardDivider(c)
@@ -507,7 +506,7 @@ func (s *viewState) notificationInboxPanel(c *ui.Context) {
 				Padding(t.Space.Inset.Page, t.Space.Inset.Surface).Gap(t.Space.Rel.Tight).Children(func() {
 				ui.Box(c).Size(36, 36).Radius(t.Radius.Full).Background(t.Color.Sunken).
 					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.Bell).Size(16, 16).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+					design.Icon(c, remixicon.Bell).Size(16, 16).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				})
 				secondaryCaption(c, tr(c, "notif.empty"))
 			})

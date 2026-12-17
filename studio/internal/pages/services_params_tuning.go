@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -74,11 +74,11 @@ func (s *viewState) isStandaloneEngineUsable(eng core.EngineAsset) bool {
 	return s.remoteView() || s.eligibility(eng.Name).State == core.EngineCheckEligible
 }
 
-func (s *viewState) availableStandaloneEngineOptions() []components.NativeSelectOption[string] {
-	var opts []components.NativeSelectOption[string]
+func (s *viewState) availableStandaloneEngineOptions() []design.NativeSelectOption[string] {
+	var opts []design.NativeSelectOption[string]
 	for _, eng := range orderEnginesWithinTracks(s.activeRegistry().Engines) {
 		if s.isStandaloneEngineUsable(eng) {
-			opts = append(opts, components.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
+			opts = append(opts, design.NativeSelectOption[string]{Value: eng.Name, Label: eng.Name})
 		}
 	}
 	return opts
@@ -95,11 +95,11 @@ func (s *viewState) compatibleModelsForStandaloneEngine(engineName string) []cor
 	return out
 }
 
-func (s *viewState) compatibleModelSelectOptions(engineName string) []components.NativeSelectOption[string] {
+func (s *viewState) compatibleModelSelectOptions(engineName string) []design.NativeSelectOption[string] {
 	models := s.compatibleModelsForStandaloneEngine(engineName)
-	opts := make([]components.NativeSelectOption[string], 0, len(models))
+	opts := make([]design.NativeSelectOption[string], 0, len(models))
 	for _, m := range models {
-		opts = append(opts, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
+		opts = append(opts, design.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 	}
 	return opts
 }
@@ -269,16 +269,16 @@ func renderVllmTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt 
 	t := tokens(c)
 	vStack(c, t.Space.Rel.Tight, func() {
 		prevMem, prevTP, prevKV, prevSeq := st.vllmMemUtil, st.vllmTP, st.vllmKVDtype, st.vllmMaxSeqs
-		segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.vllm_mem_label"), "", &st.vllmMemUtil, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "0.85", Label: "85%"}, {Value: "0.90", Label: "90%"}, {Value: "0.95", Label: "95%"},
 		})
-		segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.vllm_tp_label"), "", &st.vllmTP, []design.NativeSelectOption[string]{
 			{Value: "", Label: tr(c, "services.params.vllm_tp_1")}, {Value: "2", Label: tr(c, "services.params.vllm_tp_2")}, {Value: "4", Label: tr(c, "services.params.vllm_tp_4")},
 		})
-		segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.kv_cache_label"), "", &st.vllmKVDtype, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "fp8", Label: tr(c, "services.params.kv_fp8")},
 		})
-		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.vllmMaxSeqs, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "16", Label: "16"}, {Value: "64", Label: "64"}, {Value: "256", Label: "256"},
 		})
 		if st.vllmMemUtil != prevMem || st.vllmTP != prevTP || st.vllmKVDtype != prevKV || st.vllmMaxSeqs != prevSeq {
@@ -312,16 +312,16 @@ func renderLlamaTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt
 	offloadMode := prevOffload
 	prevKV, prevPar, prevFA := st.kvCacheType, st.parallelSlots, st.flashAttn
 	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Tight).Children(func() {
-		selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []components.NativeSelectOption[string]{
+		selectField(c, tr(c, "services.params.kv_cache_label"), "", &st.kvCacheType, []design.NativeSelectOption[string]{
 			{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr(c, "services.params.kv_f16")},
 			{Value: "q8_0", Label: tr(c, "services.params.kv_q8")},
 			{Value: "q4_0", Label: tr(c, "services.params.kv_q4")},
 		})
-		selectField(c, tr(c, "services.params.gpu_layers_label"), "", &offloadMode, []components.NativeSelectOption[string]{
+		selectField(c, tr(c, "services.params.gpu_layers_label"), "", &offloadMode, []design.NativeSelectOption[string]{
 			{Value: gpuOffloadDefault, Label: defOpt}, {Value: gpuOffloadAll, Label: tr(c, "services.params.gpu_all")},
 			{Value: gpuOffloadCPU, Label: tr(c, "services.params.gpu_cpu")}, {Value: gpuOffloadCustom, Label: tr(c, "services.params.gpu_custom")},
 		})
-		selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []components.NativeSelectOption[string]{
+		selectField(c, tr(c, "common.max_concurrency"), "", &st.parallelSlots, []design.NativeSelectOption[string]{
 			{Value: "", Label: tr(c, "services.params.parallel_1")}, {Value: "2", Label: "2"}, {Value: "4", Label: tr(c, "services.params.parallel_4")},
 		})
 	})
@@ -341,19 +341,19 @@ func renderOMLXTuningFields(c *ui.Context, st *serviceParamsDrawerState, defOpt 
 	t := tokens(c)
 	vStack(c, t.Space.Rel.Tight, func() {
 		prevConc, prevGuard, prevHot, prevSSD, prevNoCache := st.omlxMaxConc, st.omlxMemGuard, st.omlxHotCache, st.omlxSSDCache, st.omlxNoCache
-		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.omlxMaxConc, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "common.max_concurrency"), "", &st.omlxMaxConc, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "1", Label: "1"}, {Value: "4", Label: "4"}, {Value: "8", Label: "8"}, {Value: "16", Label: "16"},
 		})
-		segmentedField(c, tr(c, "services.params.omlx_mem_guard_label"), "", &st.omlxMemGuard, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.omlx_mem_guard_label"), "", &st.omlxMemGuard, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt},
 			{Value: "safe", Label: tr(c, "services.params.omlx_mem_guard_safe")},
 			{Value: "balanced", Label: tr(c, "services.params.omlx_mem_guard_balanced")},
 			{Value: "aggressive", Label: tr(c, "services.params.omlx_mem_guard_aggressive")},
 		})
-		segmentedField(c, tr(c, "services.params.omlx_hot_cache_label"), "", &st.omlxHotCache, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.omlx_hot_cache_label"), "", &st.omlxHotCache, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "2GB", Label: "2GB"}, {Value: "4GB", Label: "4GB"}, {Value: "8GB", Label: "8GB"}, {Value: "16GB", Label: "16GB"},
 		})
-		segmentedField(c, tr(c, "services.params.omlx_ssd_cache_label"), "", &st.omlxSSDCache, []components.NativeSelectOption[string]{
+		segmentedField(c, tr(c, "services.params.omlx_ssd_cache_label"), "", &st.omlxSSDCache, []design.NativeSelectOption[string]{
 			{Value: "", Label: defOpt}, {Value: "0", Label: tr(c, "services.params.omlx_ssd_cache_off")}, {Value: "10GB", Label: "10GB"}, {Value: "20GB", Label: "20GB"}, {Value: "50GB", Label: "50GB"},
 		})
 		labeledCheckboxRow(c, tr(c, "services.params.omlx_no_cache_label"), tr(c, "services.params.omlx_no_cache_desc"), &st.omlxNoCache)
@@ -388,7 +388,7 @@ func (s *viewState) renderServiceEngineTuningSection(c *ui.Context) {
 				renderOMLXTuningFields(c, st, defOpt)
 			case "mlx-lm":
 				prevTok := st.mlxMaxTokens
-				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []components.NativeSelectOption[string]{
+				segmentedField(c, tr(c, "services.params.mlx_max_tokens_label"), "", &st.mlxMaxTokens, []design.NativeSelectOption[string]{
 					{Value: "", Label: defOpt}, {Value: "4096", Label: "4K"}, {Value: "8192", Label: "8K"}, {Value: "16384", Label: "16K"},
 				})
 				if st.mlxMaxTokens != prevTok {
@@ -407,7 +407,7 @@ func (s *viewState) renderServiceCommandPreviewBox(c *ui.Context, modelAsset cor
 	sunkenColumn(c.Key("service-params-cmd-preview"), t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
 		hRow(c, t.Space.Rel.Tight, func() {
 			balancedText(c, tr(c, "services.params.cmd_preview_label")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
-			iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), components.IconButtonCompact).
+			iconButton(c, remixicon.Copy, tr(c, "services.params.cmd_copy"), design.IconButtonCompact).
 				OnClick(func() { s.copyUsageText(c, cmdLine) })
 		})
 		ui.Scroll(c.Key("service-params-cmd-scroll")).FillWidth().MinWidth(0).MinHeight(64).MaxHeight(104).

@@ -21,8 +21,8 @@ const (
 
 type hoverCoordinator = design.HoverCoordinator
 
-func frameNow(c *ui.Context) time.Time               { return design.FrameNow(c) }
-func pointInRect(x, y float32, r ui.Rect) bool       { return design.PointInRect(x, y, r) }
+func frameNow(c *ui.Context) time.Time                     { return design.FrameNow(c) }
+func pointInRect(x, y float32, r ui.Rect) bool             { return design.PointInRect(x, y, r) }
 func syncHoverCoordinator(c *ui.Context) *hoverCoordinator { return design.SyncHoverCoordinator(c) }
 func suppressTooltipFor(c *ui.Context, anchor ui.Element) {
 	design.SuppressTooltipFor(c, anchor)

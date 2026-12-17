@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 )
 
@@ -124,7 +123,7 @@ func syncPageTableViewportBounds(c *ui.Context, s *pageTableState, viewport ui.E
 
 func renderPageTableContent(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec, count int, cell func(int, int)) {
 	rows := make([]ui.Element, count)
-	tbl := components.Table(c, &s.layout, spec.normCols, func() {
+	tbl := design.Table(c, &s.layout, spec.normCols, func() {
 		for i := range count {
 			rows[i] = renderPageTableRow(c, s, i, cell)
 		}
@@ -145,7 +144,7 @@ func renderPageTableRow(c *ui.Context, s *pageTableState, i int, cell func(int, 
 		rowLabel = s.Label(i)
 	}
 	selected := *s.Selected == i
-	row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
+	row := design.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
 	clicked := row.Clicked()
 	submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
 	if clicked || row.Focused() || submit {

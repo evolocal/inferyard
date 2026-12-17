@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -89,7 +89,7 @@ func (s *viewState) engineDrawerSelectors(c *ui.Context, st *downloadsUIState, s
 	family := spec.family
 	collapseReveal(c, "engine-drawer-stable-"+family.ID, spec.showStableToggle, 0, func() {
 		prev := st.drawerStableOnly
-		components.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
+		design.Switch(c, &st.drawerStableOnly, tr(c, "downloads.engine_drawer.stable_only"))
 		if st.drawerStableOnly != prev {
 			if nextRel := resolveEngineRelease(st.selectedRelease[family.ID], filterEngineReleases(family.Releases, st.drawerStableOnly)); nextRel.ID != st.selectedRelease[family.ID] {
 				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = nextRel.ID, ""
@@ -103,9 +103,9 @@ func (s *viewState) engineDrawerSelectors(c *ui.Context, st *downloadsUIState, s
 
 func (s *viewState) engineDrawerVersionField(c *ui.Context, st *downloadsUIState, familyID string, releases []core.EngineRelease, rel core.EngineRelease) {
 	collapseReveal(c, "engine-drawer-ver-field-"+familyID, len(releases) > 1, 0, func() {
-		opts := make([]components.NativeSelectOption[string], len(releases))
+		opts := make([]design.NativeSelectOption[string], len(releases))
 		for i, cand := range releases {
-			opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: engineReleaseOptionLabel(cand)}
+			opts[i] = design.NativeSelectOption[string]{Value: cand.ID, Label: engineReleaseOptionLabel(cand)}
 		}
 		chosenID := rel.ID
 		studioSelectField(c, studioSelectFieldSpec[string]{
@@ -135,13 +135,13 @@ func (s *viewState) engineDrawerPlatformField(c *ui.Context, st *downloadsUIStat
 
 func (s *viewState) engineDrawerVariantField(c *ui.Context, st *downloadsUIState, familyID string, builds []core.EnginePlatformBuild, build core.EnginePlatformBuild) {
 	collapseReveal(c, "engine-drawer-variant-ctrl-"+familyID, len(builds) > 1, 0, func() {
-		opts := make([]components.NativeSelectOption[string], len(builds))
+		opts := make([]design.NativeSelectOption[string], len(builds))
 		for i, cand := range builds {
 			label := cmp.Or(cand.Variant, cand.ID)
 			if cand.Variant != "" && core.ComputeBackendClass(label) == "gpu" && !strings.Contains(strings.ToLower(label), "gpu") {
 				label = "GPU · " + label
 			}
-			opts[i] = components.NativeSelectOption[string]{Value: cand.ID, Label: label}
+			opts[i] = design.NativeSelectOption[string]{Value: cand.ID, Label: label}
 		}
 		chosenBuild := build.ID
 		studioSelectField(c, studioSelectFieldSpec[string]{
@@ -231,7 +231,7 @@ func (s *viewState) engineDrawerInstructionsBlock(c *ui.Context, note, cmd strin
 }
 
 type engineDrawerCTA struct {
-	variant   components.ButtonVariant
+	variant   design.ButtonVariant
 	label     string
 	ariaLabel string
 	disabled  bool
@@ -240,7 +240,7 @@ type engineDrawerCTA struct {
 
 func (s *viewState) resolveEngineDrawerCTA(c *ui.Context, st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) engineDrawerCTA {
 	releaseInstalled := s.isCatalogEngineBuildInstalled(family.ID, rel, build, hostPlatform)
-	cta := engineDrawerCTA{variant: components.ButtonPrimary}
+	cta := engineDrawerCTA{variant: design.ButtonPrimary}
 	installAria := trf(c, "downloads.engine_drawer.install_version_label", "id", family.ID)
 	setInstallCTA := func(active bool, activeKey string, onInstall func()) {
 		cta.ariaLabel = installAria
@@ -248,7 +248,7 @@ func (s *viewState) resolveEngineDrawerCTA(c *ui.Context, st *downloadsUIState, 
 		case active:
 			cta.label, cta.disabled = tr(c, activeKey), true
 		case releaseInstalled:
-			cta.variant, cta.label, cta.disabled = components.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
+			cta.variant, cta.label, cta.disabled = design.ButtonSecondary, tr(c, "downloads.starter.cta.ready"), true
 		default:
 			cta.label, cta.disabled, cta.onClick = tr(c, "downloads.engine_drawer.install_version"), s.busy, onInstall
 		}
@@ -267,7 +267,7 @@ func (s *viewState) resolveEngineDrawerCTA(c *ui.Context, st *downloadsUIState, 
 	case build.CanDirectDownloadOn(hostPlatform):
 		setInstallCTA(s.isEngineSourceDownloading(build.PrimaryURL()), "downloads.action.downloading", func() { s.acquireEngine(build.PrimaryURL(), "") })
 	case build.PrimaryURL() != "":
-		cta.variant, cta.label, cta.ariaLabel = components.ButtonOutline, tr(c, "downloads.action.open_download_page"), trf(c, "downloads.action.open_download_page_label", "id", family.ID)
+		cta.variant, cta.label, cta.ariaLabel = design.ButtonOutline, tr(c, "downloads.action.open_download_page"), trf(c, "downloads.action.open_download_page_label", "id", family.ID)
 		cta.onClick = func() { s.openDownloadURL(c, family.Name, build.PrimaryURL()) }
 	}
 	return cta

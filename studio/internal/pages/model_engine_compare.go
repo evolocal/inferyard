@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -27,7 +26,7 @@ func (s *viewState) modelEngineDialog(c *ui.Context) {
 			}
 		}
 	}
-	studioDialog(c.Key("compare-model-engines"), &st.compareOpen, components.DialogOptions{Label: title}, func(panel ui.Element) {
+	studioDialog(c.Key("compare-model-engines"), &st.compareOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
 		if len(ch.ready)+len(ch.install) == 0 {
 			return
 		}
@@ -116,7 +115,7 @@ func compareEngineAction(c *ui.Context, selected, install bool) {
 	}
 	hCenter(c, t.Space.Rel.Atomic, func() {
 		if selected || install {
-			components.Icon(c, pick(selected, remixicon.Check, remixicon.Download)).Size(14, 14).TextColor(color)
+			design.Icon(c, pick(selected, remixicon.Check, remixicon.Download)).Size(14, 14).TextColor(color)
 		}
 		ui.Text(c, tr(c, key)).FontSize(t.Type.Caption).FontWeight(600).TextColor(color)
 	}).Shrink(0)

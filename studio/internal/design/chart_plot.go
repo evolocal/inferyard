@@ -8,8 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	base "github.com/egoist/mygo/ui/chart"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/components/chart"
 )
 
 type ResourceHoverGroupState struct {
@@ -30,7 +28,7 @@ type ResourcePlotOptions struct {
 	Detail                 func(*ui.Context, int)
 }
 
-func ResourcePlotPrepare(data chart.Data, state *chart.State) ([]int, [][]float64, base.Linear, bool) {
+func ResourcePlotPrepare(data ChartData, state *ChartState) ([]int, [][]float64, base.Linear, bool) {
 	var seriesIdx []int
 	var allValues [][]float64
 	lo, hi, valid := 0.0, 0.0, false
@@ -60,7 +58,7 @@ func ResourcePlotPrepare(data chart.Data, state *chart.State) ([]int, [][]float6
 	return seriesIdx, allValues, y, valid
 }
 
-func ResourceDescribePoint(data chart.Data, seriesIdx []int, idx int) string {
+func ResourceDescribePoint(data ChartData, seriesIdx []int, idx int) string {
 	if idx < 0 || idx >= len(data.Labels) {
 		return ""
 	}
@@ -74,10 +72,10 @@ func ResourceDescribePoint(data chart.Data, seriesIdx []int, idx int) string {
 	return strings.Join(parts, "; ")
 }
 
-func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *chart.State, data chart.Data, opts ResourcePlotOptions) ui.Element {
+func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *ChartState, data ChartData, opts ResourcePlotOptions) ui.Element {
 	e := ui.Column(c).FillWidth().MinWidth(0).Gap(TokensOf(c).Space.Rel.Group)
 	if state == nil {
-		state = ui.Local(e, "resource-plot-state", func() chart.State { return chart.State{Index: -1} })
+		state = ui.Local(e, "resource-plot-state", func() ChartState { return ChartState{Index: -1} })
 	}
 	h := pick(opts.Height > 0, opts.Height, float32(140))
 	e.Children(func() {
@@ -87,7 +85,7 @@ func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *chart.
 		}
 		if !valid {
 			ui.Column(c).FillWidth().Height(h).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Text(c, "—").TextColor(c.Theme().TextMuted)
+				Text(c, "—").TextColor(c.Theme().TextMuted)
 			})
 			return
 		}
@@ -102,8 +100,8 @@ func ResourceLinePlot(c *ui.Context, grp *ResourceHoverGroupState, state *chart.
 type resourcePlotSpec struct {
 	c         *ui.Context
 	grp       *ResourceHoverGroupState
-	state     *chart.State
-	data      chart.Data
+	state     *ChartState
+	data      ChartData
 	opts      ResourcePlotOptions
 	plotH     float32
 	seriesIdx []int
@@ -180,17 +178,17 @@ func (rp *resourcePlotSpec) buildAxes(width float32) base.Axes {
 func (rp *resourcePlotSpec) renderAxisLabel(side base.Side, tick base.Tick) {
 	if side == base.Left {
 		ui.Row(rp.c).Width(rp.leftAxisW).Justify(ui.End).Children(func() {
-			components.Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
+			Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
 		})
 		return
 	}
 	if side == base.Bottom {
-		lbl := components.Text(rp.c, tick.Label).SingleLine().MaxWidth(max(28, rp.tickWidth-8)).Ellipsis("…").
+		lbl := Text(rp.c, tick.Label).SingleLine().MaxWidth(max(28, rp.tickWidth-8)).Ellipsis("…").
 			FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
 		TooltipIfTruncated(rp.c, lbl, tick.Label, tick.Label, rp.axisSize, false)
 		return
 	}
-	components.Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
+	Text(rp.c, tick.Label).NoWrap().FontSize(rp.axisSize).FontFeatures("tnum").TextColor(rp.theme.TextMuted)
 }
 
 func (rp *resourcePlotSpec) renderPlotArea(area ui.Element) {
@@ -341,7 +339,7 @@ func (rp *resourcePlotSpec) renderPlotSeries(selected int) {
 	}
 }
 
-func (rp *resourcePlotSpec) renderSingleSeries(s chart.Series, vals []float64, selected int) {
+func (rp *resourcePlotSpec) renderSingleSeries(s ChartSeries, vals []float64, selected int) {
 	shade := pick(s.Color != (ui.Color{}), s.Color, rp.theme.Accent)
 	ui.Box(rp.c).Key(s.ID).Absolute().Left(0).Right(0).Top(0).Bottom(0).Children(func() {
 		ys := make([]float32, len(vals))

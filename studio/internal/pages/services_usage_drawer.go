@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -64,7 +64,7 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 			s.usageCopyRow(c, "api-key", tr(c, "services.usage.api_key"), serviceUsageDefaultAPIKey, tr(c, "services.usage.api_key_hint"))
 			vStack(c, t.Space.Rel.Tight, func() {
 				hWrap(c, t.Space.Rel.Tight, func() {
-					segmentedControl(c, tr(c, "services.usage.snippet_label"), &st.tab, []components.NativeSelectOption[string]{
+					segmentedControl(c, tr(c, "services.usage.snippet_label"), &st.tab, []design.NativeSelectOption[string]{
 						{Value: "curl", Label: tr(c, "services.usage.tab.curl")},
 						{Value: "python", Label: tr(c, "services.usage.tab.python")},
 						{Value: "env", Label: tr(c, "services.usage.tab.env")},

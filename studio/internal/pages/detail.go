@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -57,7 +57,7 @@ func (s *viewState) detailTaskHeaderCard(c *ui.Context, t core.RunTask) bool {
 						Size: 20, Grid: 5, Color: semanticAccentColor(c, scale), Decorative: true,
 					})
 				} else {
-					components.Icon(c, runTaskIcon(kind)).Size(17, 17).TextColor(semanticAccentColor(c, scale))
+					design.Icon(c, runTaskIcon(kind)).Size(17, 17).TextColor(semanticAccentColor(c, scale))
 				}
 			})
 			ui.Column(c).Grow(1).MinWidth(180).Gap(tok.Space.Rel.Atomic).Children(func() {
@@ -203,7 +203,7 @@ func (s *viewState) detailProgressCard(c *ui.Context, d *core.RunTaskDetail) {
 			if elapsed != "" {
 				applyMaterial(c, ui.Row(c).AlignItems(ui.Center).Gap(tok.Space.Rel.Atomic).
 					Padding(tok.Space.Inset.ControlY, tok.Space.Inset.NestedY), materialSunken).Children(func() {
-					components.Icon(c, remixicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary).Shrink(0)
+					design.Icon(c, remixicon.Clock).Size(12, 12).TextColor(tok.Color.FgSecondary).Shrink(0)
 					ui.Box(c).MinWidth(elapsedPillMinWidth(c)).Children(func() {
 						ui.Text(c, elapsed).FontSize(tok.Type.Caption).FontFeatures("tnum").TextColor(tok.Color.FgPrimary).SingleLine()
 					})
@@ -248,7 +248,7 @@ func (s *viewState) detailProgress(c *ui.Context, d *core.RunTaskDetail) {
 			if isRunning {
 				dotLoader(c, dots.PatternOrbit, 14, tok.Color.Active.Solid, "")
 			} else {
-				components.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
+				design.Icon(c, remixicon.Play).Size(13, 13).TextColor(tok.Color.FgTertiary)
 			}
 		})
 		truncTextMiddle(c, trf(c, "detail.current_case", "case_id", reportText(emptyText(p.CurrentCaseId))), tok.Type.Caption, 400, tok.Color.FgPrimary, true).Grow(1).MaxWidthPercent(100)
@@ -365,7 +365,7 @@ func renderDetailCaseErrorCell(c *ui.Context, item core.CaseProgress) {
 		if hasErr {
 			studioTooltipIfTruncated(c, errEl, errText, errText, tok.Type.Body, false)
 		}
-		components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(tok.Color.FgTertiary).Role(ui.RoleNone)
+		design.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(tok.Color.FgTertiary).Role(ui.RoleNone)
 	}).MinWidth(0)
 }
 

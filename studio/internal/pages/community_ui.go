@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"inferyard/studio/internal/design"
 	"io"
 	"math"
 	"net/http"
@@ -20,7 +21,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -175,10 +175,10 @@ func (s *viewState) settingsCommunityButtons(c *ui.Context, status community.Aut
 			}
 			return
 		}
-		if inlineButton(c, components.ButtonSecondary, tr(c, "settings.community.open_workspace")).Clicked() {
+		if inlineButton(c, design.ButtonSecondary, tr(c, "settings.community.open_workspace")).Clicked() {
 			s.openMySpace(spaceTabSubmissions, 0)
 		}
-		if inlineButton(c, components.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
+		if inlineButton(c, design.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
 			s.signOutCommunity(c)
 		}
 	})
@@ -433,7 +433,7 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			heading(c, tr(c, "models.catalog.community.heading"), 3)
 			ui.Box(c).Grow(1)
-			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.community.open_board")).Clicked() {
+			if inlineButton(c, design.ButtonGhost, tr(c, "models.catalog.community.open_board")).Clicked() {
 				s.modelCatalog.drawerOpen = false
 				if s.downloadsUI != nil {
 					s.downloadsUI.modelDrawerOpen = false
@@ -446,7 +446,7 @@ func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, p
 			if len(matched) == 0 {
 				if s.community.aggregatesFetching {
 					sunkenColumn(c.Key("catalog-drawer-community-loading"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-						components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: tr(c, "common.loading.detail_content")})
+						design.Skeleton(c, design.SkeletonOptions{Lines: 2, Label: tr(c, "common.loading.detail_content")})
 					}).MinHeight(minBodyH).Justify(ui.Center)
 					return
 				}

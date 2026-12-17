@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -17,7 +17,7 @@ func (s *viewState) modelEngineKey(m core.ModelAsset) modelEngineKey {
 	return modelEngineKey{s.activeNodeID(), m.Path, m.Name}
 }
 
-func (s *viewState) selectedModelEngine(m core.ModelAsset, opts []components.NativeSelectOption[string]) string {
+func (s *viewState) selectedModelEngine(m core.ModelAsset, opts []design.NativeSelectOption[string]) string {
 	if name := s.modelLibrary.enginePicks[s.modelEngineKey(m)]; name != "" && hasSelectOption(opts, name) {
 		return name
 	}
@@ -84,7 +84,7 @@ func modelEngineLaunchSlotWidth(c *ui.Context, engineLabel string) float32 {
 
 func (s *viewState) renderModelEngineInstall(c *ui.Context, m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
 	label := modelEngineLabel(eng)
-	btn := sizedIconLabelButton(c, pick(primary, components.ButtonPrimary, components.ButtonGhost), pick(primary, sizeMD, sizeSM), buttonIconLeading, remixicon.Download, trf(c, "models.card.install_engine", "engine", label)).
+	btn := sizedIconLabelButton(c, pick(primary, design.ButtonPrimary, design.ButtonGhost), pick(primary, sizeMD, sizeSM), buttonIconLeading, remixicon.Download, trf(c, "models.card.install_engine", "engine", label)).
 		AlignSelf(ui.Center).Label(trf(c, "models.card.install_engine_label", "engine", label, "model", m.Name)).
 		Disabled(!s.activeNodeOnline() || s.busy)
 	studioTooltipVisual(c, btn, computeBackendChoiceLabel(label+" "+core.EngineDisplayVersion(eng), eng.Backend))
@@ -104,7 +104,7 @@ func (s *viewState) modelEngineStart(c *ui.Context, m core.ModelAsset, e core.En
 		}
 	}
 	text := trf(c, "models.card.launch", "engine", modelEngineLabel(e))
-	btn := sizedIconLabelButton(c, components.ButtonPrimary, sizeMD, buttonIconLeading, remixicon.Play, text).
+	btn := sizedIconLabelButton(c, design.ButtonPrimary, sizeMD, buttonIconLeading, remixicon.Play, text).
 		Label(label).Description(text).Disabled(reason != "" || s.busy || !s.activeNodeOnline())
 	if reason != "" {
 		btn.Description(reason)
@@ -256,7 +256,7 @@ func (s *viewState) renderOtherEngines(c *ui.Context, m core.ModelAsset, ch mode
 			cardGhostIconButton(c, remixicon.FileText, trf(c, "models.evidence.open_report_label", "model", m.Name)).OnClick(func() { s.openReport(rec.ReportRef) })
 		}
 		label := tr(c, "models.card.compare")
-		if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).Clicked() {
+		if sizedIconLabelButton(c, design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).Clicked() {
 			s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
 		}
 	})

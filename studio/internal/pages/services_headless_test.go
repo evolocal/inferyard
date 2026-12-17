@@ -126,7 +126,9 @@ func TestServicesHeadlessMultiCardsUsageProbeAndDiscovery(t *testing.T) {
 
 	fail503.Store(true)
 	click(t, tt, l10n.TR("services.usage.test.action"))
-	drainNodeUpdates(t, updates, "HTTP 503 connectivity probe", func() bool { return !s.serviceUsage.testing && s.serviceUsage.testResult != nil && !s.serviceUsage.testResult.OK })
+	drainNodeUpdates(t, updates, "HTTP 503 connectivity probe", func() bool {
+		return !s.serviceUsage.testing && s.serviceUsage.testResult != nil && !s.serviceUsage.testResult.OK
+	})
 	tt.Frame()
 	if s.serviceUsage.testResult.StatusCode != 503 || !tt.HasText("service unavailable") {
 		t.Fatalf("expected 503 failed endpoint probe result, got %+v", s.serviceUsage.testResult)

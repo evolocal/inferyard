@@ -2,11 +2,11 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -77,7 +77,7 @@ const shareIconWidth = 38
 
 func shareIcon(c *ui.Context, icon func() *ui.SVG, color ui.Color) {
 	ui.Box(c).Size(shareIconWidth, 32).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		components.Icon(c, icon).Size(18, 18).TextColor(color)
+		design.Icon(c, icon).Size(18, 18).TextColor(color)
 	})
 }
 
@@ -125,7 +125,7 @@ func leadingIconButtonMinWidth(c *ui.Context, labels ...string) float32 {
 
 func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) float32 {
 	m := tactileButtonMetricsFor(c, size)
-	chrome := tactileButtonHorizontalChrome(components.ButtonPrimary, m) + 2
+	chrome := tactileButtonHorizontalChrome(design.ButtonPrimary, m) + 2
 	var maxW float32
 	for _, lbl := range labels {
 		w := cachedMeasureTextWidth(c, lbl, m.LabelSize, 600, false)
@@ -137,7 +137,7 @@ func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) 
 }
 
 func (s *viewState) renderShareControls(c *ui.Context, src *shareSource, key shareKey, share *shareState, compact bool) {
-	segmentedControl(c, tr(c, "reports.community.visibility_label"), &share.visibility, []components.NativeSelectOption[string]{
+	segmentedControl(c, tr(c, "reports.community.visibility_label"), &share.visibility, []design.NativeSelectOption[string]{
 		{Value: "public", Label: tr(c, "reports.community.visibility_public"), Disabled: share.busy},
 		{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous"), Disabled: share.busy},
 	})
@@ -151,9 +151,9 @@ func (s *viewState) renderShareSubmitButton(c *ui.Context, src *shareSource, key
 	idleLabel := tr(c, pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
 	busyLabel := tr(c, "reports.community.submitting")
 	submitMinW := leadingIconButtonMinWidth(c, tr(c, "reports.community.share_button"), tr(c, "reports.community.retry"))
-	b := styleButtonSize(c, components.Button(c.Key("community-share-submit-"+key.manifest), "", components.ButtonPrimary), sizeMD).
+	b := styleButtonSize(c, design.Button(c.Key("community-share-submit-"+key.manifest), "", design.ButtonPrimary), sizeMD).
 		MinWidth(submitMinW)
-	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(components.ButtonPrimary, c.Theme().Dark), m)
+	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(design.ButtonPrimary, c.Theme().Dark), m)
 	showSpinner := delayedVisible(c, b, "share-submit-spinner", share.busy)
 	busyHold := share.busy || showSpinner
 	b.Label(pick(busyHold, busyLabel, idleLabel)).Justify(ui.Center).AlignItems(ui.Center).Disabled(tooLong || busyHold)
@@ -188,7 +188,7 @@ func shareNoteToggle(c *ui.Context, share *shareState, compact, tooLong bool) {
 		btn = cardGhostIconButton(c, remixicon.MessageSquare, label)
 	} else {
 		minW := leadingIconButtonMinWidth(c, tr(c, "reports.community.add_note"), tr(c, "reports.community.hide_note"), tr(c, "reports.community.edit_note"))
-		btn = leadingIconButton(c, components.ButtonGhost, remixicon.MessageSquare, label).MinWidth(minW)
+		btn = leadingIconButton(c, design.ButtonGhost, remixicon.MessageSquare, label).MinWidth(minW)
 	}
 	disabled := tooLong || share.busy
 	if btn.Expanded(share.noteOpen).Disabled(disabled).Clicked() && !disabled {
@@ -246,7 +246,7 @@ func (s *viewState) renderShareReceipt(c *ui.Context, res community.SubmitResult
 }
 
 func (s *viewState) shareWorkspaceButton(c *ui.Context) {
-	if inlineButton(c, components.ButtonSecondary, tr(c, "reports.community.open_me")).Clicked() {
+	if inlineButton(c, design.ButtonSecondary, tr(c, "reports.community.open_me")).Clicked() {
 		s.openMySpace(spaceTabSubmissions, 0)
 	}
 }

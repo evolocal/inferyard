@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -61,7 +60,7 @@ func renderJumpToLatestPill(c *ui.Context, key string, onClick func()) {
 		}
 		btn.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-				components.Icon(c, remixicon.ChevronDown).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
+				design.Icon(c, remixicon.ChevronDown).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
 				ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
 			})
 		})

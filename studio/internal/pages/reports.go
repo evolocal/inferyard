@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -231,7 +230,7 @@ func (s *viewState) openReportComparePicker() {
 }
 
 func (s *viewState) reportComparePicker(c *ui.Context) {
-	studioDialog(c.Key("report-compare-picker"), &s.nodes.comparePickerOpen, components.DialogOptions{Label: tr(c, "nodes.compare.title")}, func(panel ui.Element) {
+	studioDialog(c.Key("report-compare-picker"), &s.nodes.comparePickerOpen, design.DialogOptions{Label: tr(c, "nodes.compare.title")}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92)
 		compareBlocked := s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef
 		design.DialogScrollScaffold(c, "report-compare-picker-scroll",
@@ -254,10 +253,10 @@ func (s *viewState) reportComparePicker(c *ui.Context) {
 
 func (s *viewState) reportRefSelect(c *ui.Context, key, label string, selected *string, excludeRef string) {
 	reports := s.reportSummaries()
-	opts := make([]components.NativeSelectOption[string], 0, len(reports))
+	opts := make([]design.NativeSelectOption[string], 0, len(reports))
 	for _, report := range reports {
 		ref := report.ReportRef
-		opts = append(opts, components.NativeSelectOption[string]{
+		opts = append(opts, design.NativeSelectOption[string]{
 			Value: ref, Label: s.comparisonReportNameFor(c, ref),
 			Disabled: excludeRef != "" && ref == excludeRef && ref != *selected,
 		})

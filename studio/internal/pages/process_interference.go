@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -321,7 +320,7 @@ func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferen
 				iconColor = dangerScale.Fg
 			}
 			btn.Children(func() {
-				components.Icon(c, remixicon.X).Size(10, 10).TextColor(iconColor).Role(ui.RoleNone)
+				design.Icon(c, remixicon.X).Size(10, 10).TextColor(iconColor).Role(ui.RoleNone)
 			})
 			studioTooltip(c, btn, closeLabel)
 			if btn.Clicked() {
@@ -384,7 +383,7 @@ func (s *viewState) renderProcessInterferenceNotice(
 		row.Children(func() {
 			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
 				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-					components.Icon(c, defaultStateIcon(stateWarning)).Size(14, 14).Shrink(0).
+					design.Icon(c, defaultStateIcon(stateWarning)).Size(14, 14).Shrink(0).
 						TextColor(semanticAccentColor(c, warnScale)).Role(ui.RoleNone)
 					ui.Text(c, tr(c, "device.interference.title")).FontWeight(600).
 						FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Role(ui.RoleStatus)

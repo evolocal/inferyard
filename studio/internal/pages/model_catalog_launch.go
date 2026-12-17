@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -201,7 +201,7 @@ func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCa
 			if build.Family == plan.opt.Engine && (!s.catalogEngineFilterActive() || s.modelCatalog.engineName == "") {
 				engLabel := modelEngineLabel(build)
 				text := trf(c, "models.card.install_engine", "engine", engLabel)
-				btn := morphingLabelButton(c, ctaKey, components.ButtonPrimary, sizeMD, text).
+				btn := morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, text).
 					Label(trf(c, "models.card.install_engine_label", "engine", engLabel, "model", plan.model.Name)).
 					Disabled(!s.activeNodeOnline() || s.busy)
 				studioTooltipVisual(c, btn, computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(build), build.Backend))
@@ -212,17 +212,17 @@ func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCa
 			}
 		}
 		label := tr(c, pick(ch.checking, "engine.badge.checking", "models.catalog.spot.check_engine"))
-		morphingLabelButton(c, ctaKey, components.ButtonSecondary, sizeMD, label).
+		morphingLabelButton(c, ctaKey, design.ButtonSecondary, sizeMD, label).
 			Disabled(ch.checking).OnClick(func() { s.navigateTo("engines", "") })
 		return
 	}
 	if _, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
-		morphingLabelButton(c, ctaKey, components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).
+		morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).
 			OnClick(func() { s.navigateTo("services", "") })
 		return
 	}
 	label := trf(c, "models.card.launch", "engine", modelEngineLabel(plan.engine))
-	morphingLabelButton(c, ctaKey, components.ButtonPrimary, sizeMD, label).
+	morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, label).
 		Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 		s.launchStarterPair(plan.opt, plan.model, plan.engine, true)
 	})
@@ -234,9 +234,9 @@ func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 		step := func(text string, done, active bool) {
 			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgSecondary)
 			if done {
-				ui.Box(c.Key("spot-step-done-" + text)).Size(13, 13).Shrink(0).
+				ui.Box(c.Key("spot-step-done-"+text)).Size(13, 13).Shrink(0).
 					AlignItems(ui.Center).Justify(ui.Center).Transition(collapseTransition(c)).Children(func() {
-					components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
+					design.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
 				})
 			}
 			w := cachedMeasureTextWidth(c, text, t.Type.Caption, 600, false)
@@ -245,7 +245,7 @@ func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 			})
 		}
 		arrow := func() {
-			components.Icon(c, remixicon.ChevronRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
+			design.Icon(c, remixicon.ChevronRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
 		}
 		step(tr(c, "models.catalog.spot.download"), plan.installed, !plan.installed)
 		if !plan.ready {

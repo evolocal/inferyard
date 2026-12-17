@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -48,7 +48,7 @@ func (s *viewState) renderSweepRecordIcon(c *ui.Context, rec core.SweepRecord, b
 		t := tokens(c)
 		ui.Box(c).Size(boxSize, boxSize).Radius(radius).Shrink(0).AlignSelf(ui.Center).
 			Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, remixicon.SlidersHorizontal).Size(iconSize, iconSize).TextColor(t.Color.FgPrimary)
+			design.Icon(c, remixicon.SlidersHorizontal).Size(iconSize, iconSize).TextColor(t.Color.FgPrimary)
 		})
 		return
 	}

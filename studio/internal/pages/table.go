@@ -8,13 +8,12 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 type pageTableState struct {
-	layout            components.TableState
+	layout            design.TableState
 	scroll            ui.ScrollState
 	lastViewportW     float32
 	lastViewportH     float32
@@ -89,13 +88,13 @@ func pageTable(c *ui.Context, s *pageTableState, label string, columns []ui.Tabl
 	syncPageTableSelection(s, count)
 	host := ui.Box(c).FillWidth().MinWidth(0)
 	spec := computePageTableViewportSpec(c, s, host, columns, count)
-	axes := components.ScrollVertical
+	axes := design.ScrollVertical
 	if spec.scrollBoth {
-		axes = components.ScrollBoth
+		axes = design.ScrollBoth
 	}
 	var viewport ui.Element
 	host.Children(func() {
-		viewport = components.ScrollView(c, components.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).
+		viewport = design.ScrollView(c, design.ScrollViewOptions{Axes: axes}).FillWidth().MinWidth(0).
 			TrackScroll(&s.scroll).Scrollbars(false)
 		if spec.padR > 0 || spec.padB > 0 {
 			// Reserve scrollbar lanes via transparent borders so MyGo natively clips content,

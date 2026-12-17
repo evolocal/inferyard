@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -146,7 +146,7 @@ func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCata
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
+		if opts.showBrowseAll && inlineButton(c, design.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
 			s.browseModels("all", "")
 		}
 	})
@@ -179,11 +179,11 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 func (s *viewState) renderCatalogSpotlightPrimaryHeader(c *ui.Context, fam inferyard.ModelCatalogFamily, plan catalogLaunch, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	hCenter(c, t.Space.Rel.Atomic, func() {
-		components.Icon(c, remixicon.Star).Size(16, 16).TextColor(stateScale(c, stateInfo).Fg)
+		design.Icon(c, remixicon.Star).Size(16, 16).TextColor(stateScale(c, stateInfo).Fg)
 		ui.Text(c, tr(c, pick(s.catalogEngineFilterActive(), "models.catalog.spot.engine_badge", "models.catalog.spot.primary_badge"))).FontSize(t.Type.Caption).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).MinWidth(0)
 		ui.Box(c).Grow(1)
 		label := trf(c, "models.catalog.variants_count", "count", len(fam.Variants))
-		if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).
+		if sizedIconLabelButton(c, design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).
 			Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).Clicked() {
 			s.openModelFamilyDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID)
 		}
@@ -343,7 +343,7 @@ func (s *viewState) renderCatalogSpotlightSidePicks(c *ui.Context, snap inferyar
 						captionNum(c, catalogHumanSize(v.DownloadBytes)).SingleLine()
 					})
 				})
-				components.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
+				design.Icon(c, remixicon.ChevronRight).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
 			})
 			if row.Clicked() {
 				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)

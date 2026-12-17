@@ -3,11 +3,11 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -203,7 +203,7 @@ func (s *viewState) renderRemoteStarterActionBar(c *ui.Context, node core.NodeSn
 			return
 		}
 		ctaLabel := pick(inFlight, tr(c, "downloads.action.downloading"), trf(c, "nodes.lib.rec_cta", "node", name))
-		ctaVariant := pick(inFlight, components.ButtonSecondary, components.ButtonPrimary)
+		ctaVariant := pick(inFlight, design.ButtonSecondary, design.ButtonPrimary)
 		ctaDisabled := inFlight || !node.Online || s.busy || req.SourceURL == "" || modelReady
 		morphingLabelButton(c, "starter-primary-cta", ctaVariant, sizeMD, ctaLabel).Disabled(ctaDisabled).
 			OnClick(func() { s.requestModelDownload(remoteStarterModelDownloadIntent(node, chosen, req)) })

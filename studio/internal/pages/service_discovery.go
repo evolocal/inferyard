@@ -165,8 +165,8 @@ func (s *viewState) compatibleEndpointView(c *ui.Context, service inferyard.Disc
 		}
 		componentFoldKeyed(c, fmt.Sprintf("compat-models-fold-%d-%s", service.PID, endpoint.URL),
 			trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-			renderDiscoveredModelIDList(c, fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, tokens(c).Type.Body)
-		})
+				renderDiscoveredModelIDList(c, fmt.Sprintf("compat-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, tokens(c).Type.Body)
+			})
 		if bindable {
 			button(c, tr(c, "engine.discovery.bind")).Disabled(s.busy || s.discovering || !s.bindingPhase()).
 				OnClick(func() { s.bindDiscovered(service.PID, endpoint.URL) })
@@ -241,8 +241,8 @@ func (s *viewState) renderDiscoveredServiceRow(c *ui.Context, service inferyard.
 				Transition(siblingPositionTransition(c)).Children(func() {
 				componentFoldKeyed(c, fmt.Sprintf("disc-models-fold-%d-%s", service.PID, endpoint.URL),
 					trf(c, "engine.discovery.model_catalog_count", "count", fmt.Sprintf("%d", len(endpoint.Models))), func() {
-					renderDiscoveredModelIDList(c, fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
-				})
+						renderDiscoveredModelIDList(c, fmt.Sprintf("disc-models-%d-%s", service.PID, endpoint.URL), endpoint.Models, t.Type.Caption)
+					})
 			})
 		}
 	})

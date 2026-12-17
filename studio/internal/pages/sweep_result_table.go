@@ -2,12 +2,12 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -144,7 +144,7 @@ func (s *viewState) renderSweepTableSection(c *ui.Context, spec sweepTableSectio
 		hWrap(c, t.Space.Rel.Tight, func() {
 			ui.Row(c).MinWidth(0).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				if spec.icon != nil {
-					components.Icon(c, spec.icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0).Role(ui.RoleNone)
+					design.Icon(c, spec.icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0).Role(ui.RoleNone)
 				}
 				titleEl := ui.Text(c, spec.title).FontWeight(600).FontSize(t.Type.Section).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
 				studioTooltipIfTruncated(c, titleEl, spec.title, spec.title, t.Type.Section, true)
@@ -271,7 +271,7 @@ func renderSweepRowToggle(c *ui.Context, rc sweepRowCtx, it core.SweepItem, rowI
 		}
 	}
 	toggleBtn.Children(func() {
-		components.Icon(c, toggleIcon).Size(14, 14).TextColor(pick(*selected, t.Color.FgPrimary, t.Color.FgTertiary)).Role(ui.RoleNone)
+		design.Icon(c, toggleIcon).Size(14, 14).TextColor(pick(*selected, t.Color.FgPrimary, t.Color.FgTertiary)).Role(ui.RoleNone)
 	})
 }
 

@@ -2,12 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 	"unsafe"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -149,7 +149,7 @@ func (s *viewState) renderReportsTableToolbar(c *ui.Context, totalCount, filtere
 		searchQueryBox(c, &s.reportsUI.query, placeholder, searchW).Label(fullPH)
 		if hasSweepReports || s.reportsUI.sourceFilter != "" {
 			ui.Box(c.Key("reports-source-filter")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []components.NativeSelectOption[string]{
+				segmentedControl(c, tr(c, "reports.list.filter_label"), &s.reportsUI.sourceFilter, []design.NativeSelectOption[string]{
 					{Value: "", Label: tr(c, "dashboard.history.filter.all")},
 					{Value: "standalone", Label: tr(c, "reports.list.filter.standalone")},
 					{Value: "sweep", Label: tr(c, "sweep.history.badge")},
@@ -280,7 +280,7 @@ func renderReportIdentityCell(c *ui.Context, spec reportTableRowSpec, headingTex
 			scale := t.Color.Danger
 			ui.Box(c).Size(30, 30).Radius(t.Radius.SM).Shrink(0).Background(scale.SubtleBg).Border(1, scale.Border).
 				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				components.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(semanticAccentColor(c, scale))
+				design.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(semanticAccentColor(c, scale))
 			})
 		} else {
 			modelIconBox(c, spec.modelHint, 30, t.Radius.SM)

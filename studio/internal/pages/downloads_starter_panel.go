@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -62,12 +62,12 @@ func renderStarterDetectingCanvasSkeleton(c *ui.Context, detecting string) {
 	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
 		for i := range 3 {
 			applyMaterial(c, ui.Column(c.Key("starter-skel-row-"+string(rune('0'+i)))).FillWidth().MinHeight(68).Justify(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
-				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
+				design.Skeleton(c, design.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})
 	applyMaterial(c, ui.Row(c.Key("starter-action-bar")).FillWidth().MinHeight(t.Control.MD+24).AlignItems(ui.Center).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialCard).Children(func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: detecting})
+		design.Skeleton(c, design.SkeletonOptions{Lines: 1, Label: detecting})
 	})
 }
 
@@ -75,19 +75,19 @@ func renderStarterDetectingCardSkeleton(c *ui.Context, detecting string) {
 	t := tokens(c)
 	prettyText(c, tr(c, "downloads.starter.detecting_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 	sunkenColumn(c, t.Space.Inset.NestedY, t.Space.Inset.NestedX, 0, func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
+		design.Skeleton(c, design.SkeletonOptions{Lines: 1, Label: tr(c, "downloads.starter.detecting_desc")})
 	})
 	ui.Column(c.Key("starter-detecting-skeleton-rows")).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
 		for i := range 3 {
 			applyMaterial(c, ui.Column(c.Key("starter-card-skel-row-"+string(rune('0'+i)))).FillWidth().MinWidth(0).MinHeight(68).
 				Justify(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Radius(t.Radius.Surface).Children(func() {
-				components.Skeleton(c, components.SkeletonOptions{Lines: 2, Label: detecting})
+				design.Skeleton(c, design.SkeletonOptions{Lines: 2, Label: detecting})
 			})
 		}
 	})
 	cardDivider(c)
 	ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Children(func() {
-		components.Skeleton(c, components.SkeletonOptions{Lines: 1, Label: detecting})
+		design.Skeleton(c, design.SkeletonOptions{Lines: 1, Label: detecting})
 	})
 }
 
@@ -134,7 +134,7 @@ func (s *viewState) renderStarterPanelHeader(c *ui.Context, meta starterPanelMet
 		}).Grow(1).MinWidth(0)
 		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
 			if meta.contextMode == "overview" {
-				inlineButton(c, components.ButtonGhost, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
+				inlineButton(c, design.ButtonGhost, tr(c, "overview.rec.go_benchmarks")).OnClick(func() { s.switchWorkspace(workspaceBenchmark) })
 			} else {
 				refreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
 			}
@@ -155,7 +155,7 @@ func renderStarterPanelHardwareStrip(c *ui.Context, meta starterPanelMeta) {
 			renderBrandHardwareIcon(c, meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
 			ui.Text(c, trf(c, "downloads.starter.hw_line", "summary", meta.hwSummary)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).FontFeatures("tnum")
 		}).Grow(1).MinWidth(0)
-		inlineButton(c, components.ButtonGhost, tr(c, "downloads.starter.device_details")).OnClick(meta.openHwPopover)
+		inlineButton(c, design.ButtonGhost, tr(c, "downloads.starter.device_details")).OnClick(meta.openHwPopover)
 	})
 }
 

@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 )
 
@@ -23,7 +22,7 @@ func tactileTertiaryTokens(dark bool) tactileVariantTokens {
 }
 func tactileGhostTokens(dark bool) tactileVariantTokens { return design.TactileGhostTokens(dark) }
 func tactileTextTokens(dark bool) tactileVariantTokens  { return design.TactileTextTokens(dark) }
-func tactileButtonTokensFor(variant components.ButtonVariant, dark bool) tactileVariantTokens {
+func tactileButtonTokensFor(variant design.ButtonVariant, dark bool) tactileVariantTokens {
 	return design.TactileButtonTokensFor(variant, dark)
 }
 func tactileSolidVariantTokens(restBg, hoverBg, pressedBg, fg ui.Color, dark bool) tactileVariantTokens {

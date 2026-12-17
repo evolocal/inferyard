@@ -2,11 +2,11 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -54,7 +54,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 			})
 
 			prevTier, tierVal := st.tier, st.tier
-			tierOpts := []components.NativeSelectOption[string]{
+			tierOpts := []design.NativeSelectOption[string]{
 				{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
 				{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
 				{Value: serviceParamsTierThroughput, Label: tr(c, "services.params.tier.throughput")},
@@ -150,7 +150,7 @@ func (s *viewState) serviceParamsDrawer(c *ui.Context) {
 	})
 }
 
-func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
+func (s *viewState) renderServiceParamsCascade(c *ui.Context, engineOpts []design.NativeSelectOption[string]) {
 	t, st := tokens(c), &s.serviceParams
 	cascade := ui.Column(c.Key("service-params-cascade")).FillWidth().
 		Padding(t.Space.Inset.NestedX).Radius(t.Radius.Inset).Gap(t.Space.Rel.Tight).
@@ -185,7 +185,7 @@ func (s *viewState) renderServiceParamsNoEngine(c *ui.Context) {
 	noticeBanner(c, noticeBannerOptions{
 		Key: "service-params-no-engine", Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine"),
 		Actions: func() {
-			sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).OnClick(func() {
+			sizedButton(c, design.ButtonOutline, sizeSM, tr(c, "services.params.go_engines")).OnClick(func() {
 				st.open = false
 				s.navigateTo("engines", "")
 			})
@@ -193,7 +193,7 @@ func (s *viewState) renderServiceParamsNoEngine(c *ui.Context) {
 	})
 }
 
-func (s *viewState) renderServiceParamsEngineAndModel(c *ui.Context, engineOpts []components.NativeSelectOption[string]) {
+func (s *viewState) renderServiceParamsEngineAndModel(c *ui.Context, engineOpts []design.NativeSelectOption[string]) {
 	st := &s.serviceParams
 	if !hasSelectOption(engineOpts, st.engine) {
 		st.engine = cmp.Or(s.defaultServiceEngineChoice(), engineOpts[0].Value)
@@ -214,7 +214,7 @@ func (s *viewState) renderServiceParamsEngineAndModel(c *ui.Context, engineOpts 
 		noticeBanner(c, noticeBannerOptions{
 			Key: "service-params-no-compat-models", Kind: stateWarning, Size: bannerCompact, Message: trf(c, "services.params.no_compat_models", "format", formatHint),
 			Actions: func() {
-				sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "common.action.open_models")).OnClick(func() {
+				sizedButton(c, design.ButtonOutline, sizeSM, tr(c, "common.action.open_models")).OnClick(func() {
 					st.open = false
 					s.navigateTo("models", "")
 				})
@@ -236,14 +236,14 @@ func (s *viewState) renderServiceParamsEngineAndModel(c *ui.Context, engineOpts 
 func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.StandaloneStartRequest, valid bool) {
 	t, st := tokens(c), &s.serviceParams
 	presets := s.lookupServicePresets(st.model, st.engine)
-	presetOpts := []components.NativeSelectOption[string]{{Value: "", Label: tr(c, "services.params.preset.default")}}
+	presetOpts := []design.NativeSelectOption[string]{{Value: "", Label: tr(c, "services.params.preset.default")}}
 	for _, p := range presets {
 		if name := strings.TrimSpace(p.PresetName); name != "" {
-			presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
+			presetOpts = append(presetOpts, design.NativeSelectOption[string]{Value: name, Label: name})
 		}
 	}
 	if choice := strings.TrimSpace(st.presetChoice); choice != "" && !hasSelectOption(presetOpts, choice) {
-		presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: choice, Label: choice})
+		presetOpts = append(presetOpts, design.NativeSelectOption[string]{Value: choice, Label: choice})
 		st.presetChoice = choice
 	} else if !hasSelectOption(presetOpts, st.presetChoice) {
 		st.presetChoice = ""
@@ -290,7 +290,7 @@ func (s *viewState) renderServiceParamsPresetBar(c *ui.Context, req core.Standal
 				if box.Submitted() && canSaveNamed {
 					saveNamed()
 				}
-				sizedButton(c, components.ButtonSecondary, sizeMD, tr(c, "common.save")).Disabled(!canSaveNamed).OnClick(saveNamed)
+				sizedButton(c, design.ButtonSecondary, sizeMD, tr(c, "common.save")).Disabled(!canSaveNamed).OnClick(saveNamed)
 			})
 		})
 	})

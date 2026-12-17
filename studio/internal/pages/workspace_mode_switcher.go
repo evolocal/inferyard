@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"math"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -99,7 +99,7 @@ func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mod
 	var txt ui.Element
 	item.Children(func() {
 		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
+			design.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
 			if !iconOnly {
 				ui.Box(c).Basis(boldStableWidth(c, mode.label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 					txt = ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).MinWidth(0).SingleLine()

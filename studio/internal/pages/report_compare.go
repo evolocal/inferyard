@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -212,7 +212,7 @@ func (s *viewState) compareCasesCard(c *ui.Context, cases []core.ReportCompareCa
 	cardColumn(c, t.Space.Rel.Atomic, func() {
 		compareHeaderStrip(c, func() {
 			hCenter(c, t.Space.Rel.Tight, func() {
-				components.Icon(c, remixicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
+				design.Icon(c, remixicon.FileText).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary)
 				heading(c, tr(c, "nodes.compare.cases"), 2)
 			})
 		}, leftHeader, rightHeader)

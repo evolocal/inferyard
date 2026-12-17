@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -178,7 +177,7 @@ func tooltipOnParentIfAnyTruncated(c *ui.Context, parent ui.Element, items ...tr
 
 func nodeSwitcherGhostBtn(c *ui.Context, tip, name string, disabled bool, content func(b ui.Element)) ui.Element {
 	t := tokens(c)
-	b := components.Button(c, "", components.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
+	b := design.Button(c, "", design.ButtonGhost).Size(28, 28).Padding(0).Radius(t.Radius.Control).
 		Label(tip + " · " + name).Disabled(disabled)
 	b.Children(func() { content(b) })
 	studioTooltip(c, b, tip)
@@ -228,7 +227,7 @@ func (s *viewState) renderNodeSwitcherTrigger(c *ui.Context, active core.NodeSna
 				}
 			})
 		})
-		components.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+		design.Icon(c, pick(s.nodes.switcherOpen, remixicon.ChevronUp, remixicon.ChevronDown)).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 	})
 	tooltipOnParentIfAnyTruncated(c, trigger,
 		truncatedTextCandidate{el: nameEl, text: activeName, size: t.Type.Body, weight: 700},
@@ -247,9 +246,9 @@ func (s *viewState) nodeSwitcher(c *ui.Context) {
 	vStack(c, t.Space.Rel.Atomic, func() {
 		studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(0, t.Space.Inset.ControlY).Gap(t.Space.Rel.Atomic), func() {
 			ui.Text(c, tr(c, "nodes.switcher.label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine()
-			iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), components.IconButtonCompact).Size(24, 24).Padding(0).
+			iconButton(c, remixicon.Eye, tr(c, "nodes.action.config_current"), design.IconButtonCompact).Size(24, 24).Padding(0).
 				OnClick(func() { s.nodes.switcherOpen = false; s.openNodeConfig(active.Record.NodeID) })
-			iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), components.IconButtonCompact).Size(24, 24).Padding(0).
+			iconButton(c, remixicon.Plus, tr(c, "nodes.dialog.title"), design.IconButtonCompact).Size(24, 24).Padding(0).
 				OnClick(func() { s.nodes.switcherOpen = false; s.openAddNodeDialog() })
 		})
 		trigger := s.renderNodeSwitcherTrigger(c, active)
@@ -296,7 +295,7 @@ func (s *viewState) renderNodeSwitcherPopoverBody(c *ui.Context, nodes []core.No
 
 		if len(nodes) >= selectSearchThreshold {
 			ph := tr(c, "common.select.search_placeholder")
-			studioTextBox(c.Key("node-switcher-query"), &searchSt.query, components.TextBoxOptions{LeadingIcon: remixicon.Search()}).
+			studioTextBox(c.Key("node-switcher-query"), &searchSt.query, design.TextBoxOptions{LeadingIcon: remixicon.Search()}).
 				FillWidth().Placeholder(ph).Label(tr(c, "nodes.popover.title") + " · " + ph)
 		} else if searchSt.query != "" {
 			searchSt.query = ""

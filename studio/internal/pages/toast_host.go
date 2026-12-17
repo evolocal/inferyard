@@ -3,13 +3,13 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -251,7 +251,7 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 			return
 		}
 		bg, fg, glyph := toastIconColorsAndGlyph(t, data.Kind)
-		slot.Background(bg).Children(func() { components.Icon(c, glyph).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
+		slot.Background(bg).Children(func() { design.Icon(c, glyph).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
 	})
 }
 

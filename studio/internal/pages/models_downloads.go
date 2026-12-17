@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"io"
 	"math"
 	"os"
@@ -12,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -150,7 +150,7 @@ func renderDownloadIconAndDot(c *ui.Context, dotKey, kind, iconHint, stage, stat
 func measuredMDButtonWidth(c *ui.Context, label string) float32 {
 	m := tactileButtonMetricsFor(c, sizeMD)
 	w := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
-	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(components.ButtonOutline, m) + 2
+	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonOutline, m) + 2
 }
 
 func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {

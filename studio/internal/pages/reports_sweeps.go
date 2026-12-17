@@ -3,12 +3,12 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -240,7 +240,7 @@ func (s *viewState) renderReportSweepCardFooter(c *ui.Context, rec core.SweepRec
 				}
 			}
 			cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
-				components.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
+				design.Icon(c, remixicon.TriangleAlert).Size(14, 14).Shrink(0).TextColor(stateColor(c, stateWarning))
 				truncText(c, tr(c, "sweep.recommend.none_title")+" · "+trf(c, "sweep.recommend.none_message", "tps", reportDecimal(rec.SpeedFloorTPS)), t.Type.Caption, 400, t.Color.FgSecondary, false).Grow(1)
 			})
 		})
@@ -256,7 +256,7 @@ func (s *viewState) renderReportSweepWinnerStrip(c *ui.Context, rec core.SweepRe
 	speedStr, passStr, memStr := formatSweepSpeed(winner.Metrics, metric), formatSweepPassRate(winner.Metrics), formatSweepPeakMemory(winner.Metrics)
 
 	cardInsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
-		components.Icon(c, remixicon.Star).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, stateScale(c, stateSuccess)))
+		design.Icon(c, remixicon.Star).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, stateScale(c, stateSuccess)))
 		smBadge(c, tr(c, "sweep.recommend.title"), stateSuccess, badgeSoft)
 		truncTextMiddle(c, comboText, t.Type.Caption, 700, t.Color.FgPrimary, true)
 		if paramSub != "" {

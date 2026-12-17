@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -18,7 +17,7 @@ func (s *viewState) renderFeedbackDialog(c *ui.Context) {
 	dialogOpen := open
 	title := tr(c, "feedback.dialog.title")
 	c.Key("feedback-dialog")
-	studioDialog(c, &dialogOpen, components.DialogOptions{
+	studioDialog(c, &dialogOpen, design.DialogOptions{
 		Label:                title,
 		DisableBackdropClose: st.submitting,
 		DisableEscapeClose:   st.submitting,
@@ -80,7 +79,7 @@ func renderFeedbackReceiptBody(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	vStack(c, t.Space.Rel.Group, func() {
 		hWrapCenter(c, t.Space.Rel.Tight, func() {
-			components.Icon(c, remixicon.CircleCheck).Size(18, 18).TextColor(stateScale(c, stateSuccess).Fg).Shrink(0)
+			design.Icon(c, remixicon.CircleCheck).Size(18, 18).TextColor(stateScale(c, stateSuccess).Fg).Shrink(0)
 			ui.Text(c, tr(c, "feedback.receipt.title")).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary)
 			smBadge(c, fmt.Sprintf("#%d", st.result.TicketID), stateSuccess, badgeSoft)
 		})
@@ -104,7 +103,7 @@ func renderFeedbackCategoryField(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	vStack(c, t.Space.Rel.Atomic, func() {
 		secondaryCaption(c, tr(c, "feedback.category.label")).FontWeight(600).SingleLine()
-		segmentedControl(c, tr(c, "feedback.category.label"), &st.category, []components.NativeSelectOption[string]{
+		segmentedControl(c, tr(c, "feedback.category.label"), &st.category, []design.NativeSelectOption[string]{
 			{Value: community.FeedbackCategoryBug, Label: tr(c, "feedback.category.bug"), Disabled: st.submitting},
 			{Value: community.FeedbackCategoryFeature, Label: tr(c, "feedback.category.feature"), Disabled: st.submitting},
 			{Value: community.FeedbackCategoryModelRequest, Label: tr(c, "feedback.category.model_request"), Disabled: st.submitting},
@@ -143,7 +142,7 @@ func renderFeedbackDescriptionField(c *ui.Context, st *feedbackDialogState) {
 				counter.TextColor(stateScale(c, stateDanger).Fg)
 			}
 		})
-		studioTextBox(c.Key("feedback-description-input"), &st.description, components.TextBoxOptions{
+		studioTextBox(c.Key("feedback-description-input"), &st.description, design.TextBoxOptions{
 			Multiline: true,
 		}).FillWidth().MinHeight(96).MaxHeight(180).
 			Placeholder(tr(c, "feedback.field.description_placeholder")).
@@ -155,7 +154,7 @@ func renderFeedbackDescriptionField(c *ui.Context, st *feedbackDialogState) {
 func renderFeedbackDiagnosticsSection(c *ui.Context, st *feedbackDialogState) {
 	t := tokens(c)
 	vStack(c, t.Space.Rel.Tight, func() {
-		components.Checkbox(c.Key("feedback-include-diagnostics"), &st.includeDiagnostics, tr(c, "feedback.field.include_diagnostics")).
+		design.Checkbox(c.Key("feedback-include-diagnostics"), &st.includeDiagnostics, tr(c, "feedback.field.include_diagnostics")).
 			Disabled(st.submitting)
 		if !st.includeDiagnostics || st.diagnostics == nil {
 			return

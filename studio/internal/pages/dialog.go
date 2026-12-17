@@ -2,9 +2,8 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -33,11 +32,11 @@ func drawer(c *ui.Context, open *bool, options drawerOptions, build func(panel u
 		if options.Title != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 				heading(c, options.Title, 2).Grow(1).MinWidth(0)
-				closeBtn := components.Button(c, "", components.ButtonGhost).
+				closeBtn := design.Button(c, "", design.ButtonGhost).
 					Size(28, 28).Shrink(0).Padding(0).Radius(t.Radius.Control).
 					Label(trf(c, "common.drawer.close_title", "title", options.Title))
 				closeBtn.Children(func() {
-					components.Icon(c, remixicon.X).Size(16, 16).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					design.Icon(c, remixicon.X).Size(16, 16).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				})
 				studioTooltip(c, closeBtn, tr(c, "common.close"))
 				if closeBtn.Clicked() {
@@ -59,11 +58,11 @@ func drawerScrollScaffoldWithOptions(c *ui.Context, scrollKey string, opts desig
 	design.DrawerScrollScaffoldWithOptions(c, scrollKey, opts, body, footer)
 }
 
-func studioDialog(c *ui.Context, open *bool, options components.DialogOptions, build func(panel ui.Element)) ui.Element {
+func studioDialog(c *ui.Context, open *bool, options design.DialogOptions, build func(panel ui.Element)) ui.Element {
 	return studioDialogWidth(c, open, options, 0, build)
 }
 
-func studioDialogWidth(c *ui.Context, open *bool, options components.DialogOptions, width float32, build func(panel ui.Element)) ui.Element {
+func studioDialogWidth(c *ui.Context, open *bool, options design.DialogOptions, width float32, build func(panel ui.Element)) ui.Element {
 	drag := options.WindowDragHeight
 	if drag <= 0 {
 		drag = sidebar.HeaderHeight(c)
@@ -79,12 +78,12 @@ func studioDialogWidth(c *ui.Context, open *bool, options components.DialogOptio
 	}, build)
 }
 
-func confirmAlertDialog(c *ui.Context, open *bool, label, title, msg, confirmLabel, cancelLabel string, destructive bool) components.DialogResult {
+func confirmAlertDialog(c *ui.Context, open *bool, label, title, msg, confirmLabel, cancelLabel string, destructive bool) design.DialogResult {
 	if cancelLabel == "" {
 		cancelLabel = tr(c, "common.cancel")
 	}
-	return studioAlertDialogStyled(c, open, components.AlertDialogOptions{
-		DialogOptions: components.DialogOptions{Label: label},
+	return studioAlertDialogStyled(c, open, design.AlertDialogOptions{
+		DialogOptions: design.DialogOptions{Label: label},
 		Title:         title,
 		Message:       msg,
 		ConfirmLabel:  confirmLabel,
@@ -92,8 +91,8 @@ func confirmAlertDialog(c *ui.Context, open *bool, label, title, msg, confirmLab
 	}, destructive)
 }
 
-func studioAlertDialogStyled(c *ui.Context, open *bool, options components.AlertDialogOptions, destructive bool) components.DialogResult {
-	result := components.DialogNone
+func studioAlertDialogStyled(c *ui.Context, open *bool, options design.AlertDialogOptions, destructive bool) design.DialogResult {
+	result := design.DialogNone
 	wasOpen := *open
 	opts := options.DialogOptions
 	if opts.Label == "" {
@@ -105,7 +104,7 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 		design.DialogScrollScaffold(c, "alert-dlg-"+opts.Label,
 			func() {
 				if options.Title != "" {
-					components.Text(c, options.Title).Bold().Balance()
+					design.Text(c, options.Title).Bold().Balance()
 				}
 			},
 			func() {
@@ -115,7 +114,7 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 			},
 			func() {
 				if !options.HideCancel && button(c, options.CancelLabel).Clicked() {
-					result = components.DialogCancelled
+					result = design.DialogCancelled
 					*open = false
 				}
 				confirmBtn := primaryButton
@@ -123,14 +122,14 @@ func studioAlertDialogStyled(c *ui.Context, open *bool, options components.Alert
 					confirmBtn = solidDangerButton
 				}
 				if confirmBtn(c, options.ConfirmLabel).Clicked() {
-					result = components.DialogConfirmed
+					result = design.DialogConfirmed
 					*open = false
 				}
 			},
 		)
 	})
-	if wasOpen && !*open && result == components.DialogNone {
-		result = components.DialogCancelled
+	if wasOpen && !*open && result == design.DialogNone {
+		result = design.DialogCancelled
 	}
 	return result
 }
@@ -145,10 +144,10 @@ type alertDialogSpec struct {
 
 func alertDialogScaffold(c *ui.Context, open *bool, spec alertDialogSpec) {
 	if !*open {
-		studioDialog(c, open, components.DialogOptions{Label: spec.Title}, nil)
+		studioDialog(c, open, design.DialogOptions{Label: spec.Title}, nil)
 		return
 	}
-	studioDialogWidth(c.Key(spec.Key), open, components.DialogOptions{Label: spec.Title}, c.Theme().Space(spec.WidthSpaces), func(panel ui.Element) {
+	studioDialogWidth(c.Key(spec.Key), open, design.DialogOptions{Label: spec.Title}, c.Theme().Space(spec.WidthSpaces), func(panel ui.Element) {
 		panel.Role(ui.RoleAlertDialog).Children(func() {
 			design.DialogScrollScaffold(c, "dlg-scroll-"+spec.Key,
 				func() { heading(c, spec.Title, 2) },

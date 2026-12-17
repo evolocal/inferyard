@@ -2,7 +2,7 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
 func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale, hasExplicitKey bool) {
@@ -32,7 +32,7 @@ func renderQuietNoticeLeading(c *ui.Context, opts noticeBannerOptions, icon func
 	t := tokens(c)
 	if opts.Kind == stateSuccess || opts.Icon != nil {
 		ui.Box(c).Shrink(0).Children(func() {
-			components.Icon(c, icon).Size(14, 14).TextColor(semanticAccentColor(c, scale))
+			design.Icon(c, icon).Size(14, 14).TextColor(semanticAccentColor(c, scale))
 		})
 		return
 	}
@@ -78,6 +78,6 @@ func renderNoticeHeaderIcon(c *ui.Context, boxed bool, icon func() *ui.SVG, scal
 		return
 	}
 	ui.Box(c).Shrink(0).Children(func() {
-		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		design.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 	})
 }

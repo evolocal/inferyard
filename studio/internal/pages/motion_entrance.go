@@ -23,8 +23,8 @@ func attachedEntrance(c *ui.Context, el ui.Element, kind motionKind, width float
 func contentEntrance(c *ui.Context, el ui.Element, kind motionKind, x, y float32) ui.Element {
 	return design.ContentEntrance(c, el, kind, x, y)
 }
-func requestRecede(c *ui.Context)                   { design.RequestRecede(c) }
-func applyRecede(c *ui.Context, root ui.Element)    { design.ApplyRecede(c, root) }
+func requestRecede(c *ui.Context)                { design.RequestRecede(c) }
+func applyRecede(c *ui.Context, root ui.Element) { design.ApplyRecede(c, root) }
 func tooltipTransition(c *ui.Context, reduced bool) ui.ElementTransition {
 	return design.TooltipTransition(c, reduced)
 }

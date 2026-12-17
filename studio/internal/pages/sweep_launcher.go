@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -49,12 +48,12 @@ func (s *viewState) renderSweepBaseBox(c *ui.Context, family string) *sweepPrevi
 	previewCache := ui.Local(baseBox, "sweep-preview-cache", func() sweepPreviewCache { return sweepPreviewCache{} })
 	baseBox.Children(func() {
 		sweepSectionHeader(c, tr(c, "sweep.section.base"),
-			func() { components.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
+			func() { design.Icon(c, remixicon.Settings).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
 			func() { s.renderSweepFixedSlotBadge(c, family) })
 		cardDivider(c)
 		vStack(c, t.Space.Rel.Group, func() {
 			prevTier := l.tier
-			segmentedField(c, tr(c, "sweep.tier.label"), "", &l.tier, []components.NativeSelectOption[string]{
+			segmentedField(c, tr(c, "sweep.tier.label"), "", &l.tier, []design.NativeSelectOption[string]{
 				{Value: "", Label: tr(c, "sweep.tier.none")},
 				{Value: serviceParamsTierBalanced, Label: tr(c, "services.params.tier.balanced")},
 				{Value: serviceParamsTierMemory, Label: tr(c, "services.params.tier.memory")},
@@ -97,10 +96,10 @@ func (s *viewState) renderSweepFixedSlotBadge(c *ui.Context, family string) {
 
 func (s *viewState) renderSweepBaseFields(c *ui.Context) {
 	l, t := s.sweepState(), tokens(c)
-	presetOpts := []components.NativeSelectOption[string]{{Value: "", Label: tr(c, "sweep.base.default")}}
+	presetOpts := []design.NativeSelectOption[string]{{Value: "", Label: tr(c, "sweep.base.default")}}
 	for _, p := range s.lookupServicePresets(s.model, s.engine) {
 		if name := strings.TrimSpace(p.PresetName); name != "" {
-			presetOpts = append(presetOpts, components.NativeSelectOption[string]{Value: name, Label: name})
+			presetOpts = append(presetOpts, design.NativeSelectOption[string]{Value: name, Label: name})
 		}
 	}
 	prevPreset := l.presetChoice
@@ -202,7 +201,7 @@ func (s *viewState) sweepStartRow(c *ui.Context) {
 	collapseReveal(c, "sweep-start-submit", !showActive && !showConfirm, t.Space.Rel.Group, func() {
 		cardDivider(c)
 		ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-			leadingIconButton(c, components.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").OnClick(func() { s.startSweep(false) })
+			leadingIconButton(c, design.ButtonPrimary, remixicon.Play, tr(c, "sweep.action.start")).Disabled(reason != "").OnClick(func() { s.startSweep(false) })
 		})
 	})
 }
@@ -358,7 +357,7 @@ func renderSweepAxisSection(c *ui.Context, spec sweepAxisSectionSpec) {
 		leading := spec.leading
 		if leading == nil {
 			leading = func() {
-				components.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+				design.Icon(c, remixicon.SlidersHorizontal).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			}
 		}
 		sweepSectionHeader(c, spec.title, leading, nil)
@@ -385,7 +384,7 @@ func renderSweepAxisRow(c *ui.Context, spec sweepAxisSectionSpec, field core.Run
 			}
 			if isNumericSweepAxis(field) {
 				v, placeholder := spec.custom[field], trf(c, "sweep.axis.custom_placeholder", "example", sweepCustomPlaceholder(field))
-				components.TextBox(c.Key(spec.keyPrefix+"sweep-custom-"+string(field)), &v, components.TextBoxOptions{}).
+				design.TextBox(c.Key(spec.keyPrefix+"sweep-custom-"+string(field)), &v, design.TextBoxOptions{}).
 					Radius(t.Radius.Control).MinHeight(28).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).
 					FontSize(t.Type.Caption).Width(240).MaxWidthPercent(100).
 					Placeholder(placeholder).Label(axisTitle + " · " + placeholder)
@@ -416,7 +415,7 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 	ui.Column(c.Key(key)).FillWidth().MinHeight(120).Transition(sizeHeightTransition(c)).
 		Radius(t.Radius.Inset).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Clip().Children(func() {
 		hWrap(c, t.Space.Rel.Tight, func() {
-			components.Icon(c, remixicon.List).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
+			design.Icon(c, remixicon.List).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0)
 			ui.Text(c, tr(c, "sweep.section.preview")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
 			ui.Box(c).Grow(1)
 			prettyText(c, summary).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
@@ -425,7 +424,7 @@ func renderSweepPlanPreview(c *ui.Context, key, summary string, count int, rowFn
 		previewHost := ui.Column(c.Key("sweep-preview-scroll-host-" + key)).FillWidth().MaxHeight(220)
 		previewScroll := ui.Local(previewHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 		previewHost.Children(func() {
-			sc := components.ScrollView(c.Key("sweep-preview-scroll-"+key), components.ScrollViewOptions{}).
+			sc := design.ScrollView(c.Key("sweep-preview-scroll-"+key), design.ScrollViewOptions{}).
 				FillWidth().MaxHeight(220).TrackScroll(previewScroll).Scrollbars(false)
 			sc.Children(func() {
 				vStack(c, t.Space.Rel.Atomic, func() {

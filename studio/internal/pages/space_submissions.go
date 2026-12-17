@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -107,7 +107,7 @@ func (s *viewState) renderMySubmissionCard(
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
 			if sub.Status != "withdrawn" {
-				if inlineButton(c.Key(cardKey+"-edit"), components.ButtonSecondary, tr(c, "community.space.submissions.edit")).Disabled(busy).Clicked() && !busy {
+				if inlineButton(c.Key(cardKey+"-edit"), design.ButtonSecondary, tr(c, "community.space.submissions.edit")).Disabled(busy).Clicked() && !busy {
 					sp.editSubID = sub.ID
 					sp.draftSubVis = sub.Visibility
 					if sp.draftSubVis != "anonymous" {
@@ -118,7 +118,7 @@ func (s *viewState) renderMySubmissionCard(
 				}
 			}
 			if sub.Status == "pending" || sub.Status == "approved" {
-				if inlineButton(c.Key(cardKey+"-withdraw"), components.ButtonGhost, tr(c, "community.space.submissions.withdraw")).Disabled(busy).Clicked() && !busy {
+				if inlineButton(c.Key(cardKey+"-withdraw"), design.ButtonGhost, tr(c, "community.space.submissions.withdraw")).Disabled(busy).Clicked() && !busy {
 					sp.confirmKind = spaceConfirmWithdrawSubmission
 					sp.confirmID = sub.ID
 				}
@@ -143,7 +143,7 @@ func (s *viewState) renderMySubmissionEditor(c *ui.Context, sp *spaceUIState, su
 	sunkenColumn(c.Key(key), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			secondaryCaption(c, tr(c, "community.space.submissions.visibility_label"))
-			segmentedControl(c.Key(key+"-vis"), tr(c, "community.space.submissions.visibility_label"), &sp.draftSubVis, []components.NativeSelectOption[string]{
+			segmentedControl(c.Key(key+"-vis"), tr(c, "community.space.submissions.visibility_label"), &sp.draftSubVis, []design.NativeSelectOption[string]{
 				{Value: "public", Label: tr(c, "reports.community.visibility_public")},
 				{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
 			})

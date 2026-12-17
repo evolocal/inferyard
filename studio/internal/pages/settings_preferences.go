@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -58,9 +57,9 @@ func (s *viewState) fontSizeRow(c *ui.Context) {
 	selected := core.NormalizeFontSize(s.fontSizeMode)
 	chosen, fieldLabel := selected, tr(c, "settings.appearance.font_size_label")
 	specs := studioFontSizeSpecs()
-	options := make([]components.NativeSelectOption[string], len(specs))
+	options := make([]design.NativeSelectOption[string], len(specs))
 	for i, spec := range specs {
-		options[i] = components.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
+		options[i] = design.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
 	}
 	hWrap(c, t.Space.Rel.Tight, func() {
 		lblEl := ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
@@ -130,12 +129,12 @@ func (s *viewState) loadLanguageSettings(v core.SettingsResponse) {
 
 func (s *viewState) languageSettingRow(c *ui.Context) {
 	selected, idx := normalizeLanguageMode(s.languageMode), 0
-	options := make([]components.NativeSelectOption[int], len(languageOptions))
+	options := make([]design.NativeSelectOption[int], len(languageOptions))
 	for i, opt := range languageOptions {
 		if opt.value == selected {
 			idx = i
 		}
-		options[i] = components.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
+		options[i] = design.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
 	}
 	desc := ""
 	if selected == core.LanguageSystem {
@@ -208,12 +207,12 @@ func (s *viewState) loadDownloadSourceSettings(v core.SettingsResponse) {
 
 func (s *viewState) downloadSourceSettingRow(c *ui.Context) {
 	selected, idx := s.effectiveDownloadSource(), 0
-	options := make([]components.NativeSelectOption[int], len(downloadSourceOptions))
+	options := make([]design.NativeSelectOption[int], len(downloadSourceOptions))
 	for i, opt := range downloadSourceOptions {
 		if opt.value == selected {
 			idx = i
 		}
-		options[i] = components.NativeSelectOption[int]{Label: opt.label, Value: i}
+		options[i] = design.NativeSelectOption[int]{Label: opt.label, Value: i}
 	}
 	prev := idx
 	cardSettingRow(c, tr(c, "settings.download_source.heading"), tr(c, "settings.download_source.description"), func() {

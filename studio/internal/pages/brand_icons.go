@@ -2,11 +2,11 @@ package pages
 
 import (
 	"embed"
+	"inferyard/studio/internal/design"
 	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -228,7 +228,7 @@ func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint 
 	svg, colorImage := resolveBrandEngineIcon(engineName, c.Theme().Dark)
 	switch {
 	case svg == nil:
-		components.Icon(c, remixicon.Server).Size(size, size).Shrink(0).TextColor(tint)
+		design.Icon(c, remixicon.Server).Size(size, size).Shrink(0).TextColor(tint)
 	case colorImage:
 		ui.Image(c, svg).Size(size, size).Shrink(0).TextColor(tint)
 	default:
@@ -239,7 +239,7 @@ func renderBrandEngineIcon(c *ui.Context, engineName string, size float32, tint 
 func renderBrandIconWithFallback(c *ui.Context, svg *ui.SVG, monochrome bool, size float32, fallback func() *ui.SVG, tint ui.Color) {
 	switch {
 	case svg == nil:
-		components.Icon(c, fallback).Size(size, size).Shrink(0).TextColor(tint)
+		design.Icon(c, fallback).Size(size, size).Shrink(0).TextColor(tint)
 	case monochrome:
 		ui.Icon(c, svg).Size(size, size).Shrink(0).TextColor(tint)
 	default:

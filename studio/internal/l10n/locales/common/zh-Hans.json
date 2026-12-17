@@ -287,5 +287,12 @@
   "common.date.today": "今天",
   "common.date.yesterday": "昨天",
   "common.date.month_day": "1月2日",
-  "common.date.year_month_day": "2006年1月2日"
+  "common.date.year_month_day": "2006年1月2日",
+  "common.loading_content": "正在加载内容",
+  "common.shell.toggle_sidebar": "展开或收起侧边栏",
+  "common.shell.resize_sidebar": "调整侧边栏宽度",
+  "common.shell.minimize_window": "最小化窗口",
+  "common.shell.maximize_window": "最大化窗口",
+  "common.shell.restore_window": "还原窗口",
+  "common.shell.close_window": "关闭窗口"
 }

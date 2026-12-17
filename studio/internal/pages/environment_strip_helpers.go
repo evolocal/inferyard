@@ -2,11 +2,11 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -39,9 +39,9 @@ func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState
 				case core.EnvPhaseRunning:
 					dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				case core.EnvPhaseFailed:
-					components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+					design.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
 				default:
-					components.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					design.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
 				}
 			})
 			ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
@@ -52,7 +52,7 @@ func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState
 			if !inSettings && !bound {
 				cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
 				ui.Box(c.Key("env-strip-cfg-wrap")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-					if morphingLabelButton(c, "env-strip-cfg-btn", components.ButtonOutline, sizeMD, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
+					if morphingLabelButton(c, "env-strip-cfg-btn", design.ButtonOutline, sizeMD, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
 						s.envConfigOpen = !s.envConfigOpen
 					}
 				})

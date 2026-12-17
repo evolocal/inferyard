@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 )
 
@@ -26,7 +25,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
 	card.Children(func() {
 		sweepSectionHeader(c, spec.title,
-			func() { components.Icon(c, spec.icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
+			func() { design.Icon(c, spec.icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
 			func() {
 				smBadge(c, fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).MinWidth(countMinW)
 			})
@@ -44,7 +43,7 @@ func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[
 		listHost := ui.Column(c.Key("sweep-combo-scroll-host-" + spec.cardKey)).FillWidth().Height(196)
 		listScroll := ui.Local(listHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 		listHost.Children(func() {
-			sc := components.ScrollView(c.Key("sweep-combo-scroll-"+spec.cardKey), components.ScrollViewOptions{}).
+			sc := design.ScrollView(c.Key("sweep-combo-scroll-"+spec.cardKey), design.ScrollViewOptions{}).
 				FillWidth().Grow(1).MinHeight(0).TrackScroll(listScroll).Scrollbars(false)
 			sc.Children(func() {
 				vStack(c, t.Space.Rel.Atomic, func() {

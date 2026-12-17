@@ -3,12 +3,12 @@ package pages
 import (
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -198,7 +198,7 @@ func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) 
 		hWrap(c.Key("sweep-mode-bar"), t.Space.Rel.Group, func() {
 			hWrapCenter(c, t.Space.Rel.Tight, func() {
 				secondaryCaption(c, tr(c, "sweep.mode.label")).Bold().SingleLine()
-				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []components.NativeSelectOption[string]{
+				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []design.NativeSelectOption[string]{
 					{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
 					{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
 				})

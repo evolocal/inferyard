@@ -184,23 +184,23 @@ type reportsViewState struct {
 }
 
 type overlaysViewState struct {
-	pendingToast         string
-	pendingToasts        []toastSpec
-	activeToastID        string
-	toastPhase           int
-	notifs               *notificationCenter
-	engineStartToastID   string
-	failure              *core.ApiError
-	failurePage          string
+	pendingToast               string
+	pendingToasts              []toastSpec
+	activeToastID              string
+	toastPhase                 int
+	notifs                     *notificationCenter
+	engineStartToastID         string
+	failure                    *core.ApiError
+	failurePage                string
 	pendingDestructive         destructiveRequest
 	pendingModelDownload       *pendingModelDownloadConfirm
 	pendingProcessClose        pendingProcessCloseState
 	closeInterferenceProcessFn func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
 	resumeSource               *core.RunSummary
-	resumeDiscardConfirm bool
-	feedbackDialog       feedbackDialogState
-	openDialog           func(mygo.OpenDialogOptions) ([]string, error)
-	browseFailures       map[string]string
+	resumeDiscardConfirm       bool
+	feedbackDialog             feedbackDialogState
+	openDialog                 func(mygo.OpenDialogOptions) ([]string, error)
+	browseFailures             map[string]string
 }
 
 type runtimeReadState struct {
@@ -375,23 +375,23 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 }
 
 type refreshRuntimeState struct {
-	startup            core.Startup
-	ready              core.Readiness
-	device             core.DeviceResponse
-	loaded             bool
-	hydrating          bool
-	busy               bool
-	busyAction         string
-	refreshing         bool
-	refreshFailure     *core.ApiError
-	refreshMu          sync.Mutex
-	bgRefresh          bgRefreshCache
-	staleRetryMu       sync.Mutex
-	staleRetryMask     refreshMask
-	staleRetryRunning  bool
-	snapshotMu         sync.Mutex
-	snapshotSeq        uint64
-	appliedSnapshotSeq uint64
+	startup               core.Startup
+	ready                 core.Readiness
+	device                core.DeviceResponse
+	loaded                bool
+	hydrating             bool
+	busy                  bool
+	busyAction            string
+	refreshing            bool
+	refreshFailure        *core.ApiError
+	refreshMu             sync.Mutex
+	bgRefresh             bgRefreshCache
+	staleRetryMu          sync.Mutex
+	staleRetryMask        refreshMask
+	staleRetryRunning     bool
+	snapshotMu            sync.Mutex
+	snapshotSeq           uint64
+	appliedSnapshotSeq    uint64
 	updateWindow          func(func())
 	workRefreshHook       func(refreshMask)
 	runtimeRead           runtimeReadState

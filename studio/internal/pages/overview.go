@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -51,7 +51,7 @@ func (s *viewState) overviewLiveServicesSection(c *ui.Context, active []core.Eng
 					smBadge(c, fmt.Sprintf("%d", total), stateNeutral, badgeSoft)
 				}
 			}).Grow(1).MinWidth(0)
-			if trailingIconButton(c, components.ButtonGhost, tr(c, "overview.live.manage_services"), remixicon.ArrowRight).Clicked() {
+			if trailingIconButton(c, design.ButtonGhost, tr(c, "overview.live.manage_services"), remixicon.ArrowRight).Clicked() {
 				s.navigateTo("services", "")
 			}
 		}).MinHeight(badgeRowMinHeight(c))
@@ -189,7 +189,7 @@ func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool,
 			}
 			if info.canExpandDetails {
 				chev := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
-				if trailingIconButton(c, components.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
+				if trailingIconButton(c, design.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
 					s.overviewHwExpanded = !s.overviewHwExpanded
 				}
 			}
@@ -346,7 +346,7 @@ func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnaps
 	t, nodeID := tokens(c), node.Record.NodeID
 	checking, scale := s.nodeChecking(nodeID), stateScale(c, stateWarning)
 	applyNeutralNoticeStrip(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), scale, false).Children(func() {
-		components.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		design.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
 		refreshIconButton(c, tr(c, "nodes.action.check"), checking).Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
 	})

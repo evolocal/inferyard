@@ -2,7 +2,6 @@ package design
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 )
 
 type TactileShadowLayer struct {
@@ -168,15 +167,15 @@ func TactileTertiaryTokens(dark bool) TactileVariantTokens {
 func TactileGhostTokens(dark bool) TactileVariantTokens { return tactileGhostTable[darkIdx(dark)] }
 func TactileTextTokens(dark bool) TactileVariantTokens  { return tactileTextTable[darkIdx(dark)] }
 
-func TactileButtonTokensFor(variant components.ButtonVariant, dark bool) TactileVariantTokens {
+func TactileButtonTokensFor(variant ButtonVariant, dark bool) TactileVariantTokens {
 	switch variant {
-	case components.ButtonPrimary:
+	case ButtonPrimary:
 		return TactilePrimaryTokens(dark)
-	case components.ButtonOutline:
+	case ButtonOutline:
 		return TactileTertiaryTokens(dark)
-	case components.ButtonGhost:
+	case ButtonGhost:
 		return TactileGhostTokens(dark)
-	case components.ButtonLink:
+	case ButtonLink:
 		return TactileTextTokens(dark)
 	default:
 		return TactileSecondaryTokens(dark)

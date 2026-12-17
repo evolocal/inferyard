@@ -287,7 +287,7 @@ func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string, b
 					}
 				})
 			case mdQuote:
-				ui.Row(c.Key("md-q-"+key)).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY).Children(func() {
+				ui.Row(c.Key("md-q-" + key)).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY).Children(func() {
 					ui.Box(c).Width(2.5).FillHeight().Shrink(0).Radius(2).Background(t.Color.BorderStrong)
 					cur.renderInline(c, "q-"+key, blk.text, ui.Font{
 						Family: geistFontFamily, Size: t.Type.Body, LineHeight: 1.6,

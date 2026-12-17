@@ -3,10 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -115,7 +115,7 @@ func (s *viewState) runningServiceDrawerActive(rt core.NodeRuntimeSlice, state c
 
 func (s *viewState) renderRunningServiceToggleRow(c *ui.Context, info runningServiceCardInfo) {
 	t := tokens(c)
-	toggleRow := ui.Row(c.Key("toggle-"+info.svcKey)).Grow(1).MinWidth(200).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Group).
+	toggleRow := ui.Row(c.Key("toggle-" + info.svcKey)).Grow(1).MinWidth(200).MaxWidthPercent(100).AlignItems(ui.Center).Gap(t.Space.Rel.Group).
 		Padding(t.Space.Inset.ControlY).Radius(t.Radius.XS).Transition(siblingPositionTransition(c)).
 		Role(ui.RoleButton).Focusable().Expanded(info.expanded).Label(info.modelName)
 	applyHoverPressBg(toggleRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
@@ -186,7 +186,7 @@ func (s *viewState) renderServiceEndpointCopyPill(c *ui.Context, state core.Engi
 		Border(1, hoverPressColor(copyPill, t.Color.BorderSubtle, t.Color.BorderDefault, t.Color.BorderStrong, false))
 	copyPill.Children(func() {
 		captionNum(c, pillLabel).MinWidth(0).SingleLine().TruncateMiddle()
-		components.Icon(c, remixicon.Copy).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
+		design.Icon(c, remixicon.Copy).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary)
 	})
 }
 
@@ -225,7 +225,7 @@ func (s *viewState) renderRunningServiceCard(c *ui.Context, state core.EngineSta
 				collapseReveal(c, "svc-progress-"+svcKey, state.State == "starting" || state.State == "stopping", t.Space.Rel.Atomic, func() {
 					progressBar(c, -1, tr(c, "engine.status.transitioning"))
 				})
-				ui.Column(c.Key("svc-footer-"+svcKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).
+				ui.Column(c.Key("svc-footer-" + svcKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).
 					Transition(siblingPositionTransition(c)).Children(func() {
 					cardDivider(c)
 					s.renderServiceCardActionsAndTunnel(c, state, info.modelName, info.engineTitle, multi)
@@ -304,7 +304,7 @@ func (s *viewState) renderRunningServiceSpeedMetric(c *ui.Context, state core.En
 		})
 		if bestSpeed.ReportRef != "" {
 			ref := bestSpeed.ReportRef
-			inlineButton(c, components.ButtonGhost, tr(c, "services.card.metric.view_report")).
+			inlineButton(c, design.ButtonGhost, tr(c, "services.card.metric.view_report")).
 				Label(trf(c, "services.card.metric.view_report_label", "model", modelName)).Shrink(0).
 				OnClick(func() { s.openReport(ref) })
 		}
@@ -390,7 +390,7 @@ func (s *viewState) renderIdleManagedCard(c *ui.Context) {
 		Action: func() {
 			hWrapCenter(c, tokens(c).Space.Rel.Tight, func() {
 				if rt.IsRemote {
-					leadingIconButton(c, components.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
+					leadingIconButton(c, design.ButtonPrimary, remixicon.Plus, tr(c, "common.action.start_model")).
 						Disabled(!rt.Online || s.busy).OnClick(s.openServiceParamsDrawerForNew)
 				} else if s.canStartManagedEngine() {
 					primaryActionButton(c, tr(c, "common.action.start_service"), s.actionBusy("start-engine")).

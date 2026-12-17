@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -38,7 +38,7 @@ func (s *viewState) renderChatComposer(c *ui.Context) {
 }
 
 func (s *viewState) renderChatComposerInput(c *ui.Context, inputDisabled, canSend bool) {
-	box := studioTextBox(c.Key("chat-composer-input"), &s.chat.draft, components.TextBoxOptions{
+	box := studioTextBox(c.Key("chat-composer-input"), &s.chat.draft, design.TextBoxOptions{
 		Multiline: true,
 	}).FillWidth().MinHeight(36).MaxHeight(160).Disabled(inputDisabled).
 		Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).Padding(0, scrollbarGutter, 0, 0).
@@ -65,7 +65,7 @@ func (s *viewState) renderChatComposerToolbar(c *ui.Context, sess *core.ChatSess
 func (s *viewState) renderChatComposerLeadingControls(c *ui.Context, sess *core.ChatSession) {
 	t := tokens(c)
 	prevThinking := sess.Params.ThinkingMode
-	components.Switch(c.Key("chat-thinking-switch"), &sess.Params.ThinkingMode, tr(c, "chat.thinking.label"))
+	design.Switch(c.Key("chat-thinking-switch"), &sess.Params.ThinkingMode, tr(c, "chat.thinking.label"))
 	if sess.Params.ThinkingMode != prevThinking {
 		s.chatSaveParams()
 	}
@@ -78,8 +78,8 @@ func (s *viewState) renderChatComposerLeadingControls(c *ui.Context, sess *core.
 			size: 26, rad: t.Radius.Full, iconSize: 13,
 			bg: transparent, hoverBg: pick(streaming, transparent, t.Color.SurfaceHover),
 			pressedBg: pick(streaming, transparent, t.Color.SurfacePressed),
-			border: transparent, hoverBorder: transparent, pressedBorder: transparent,
-			fg: pick(streaming, t.Color.FgDisabled, t.Color.FgTertiary),
+			border:    transparent, hoverBorder: transparent, pressedBorder: transparent,
+			fg:      pick(streaming, t.Color.FgDisabled, t.Color.FgTertiary),
 			hoverFg: pick(streaming, t.Color.FgDisabled, t.Color.FgPrimary),
 		}).Disabled(streaming)
 		if !streaming && clearBtn.Clicked() {
@@ -107,7 +107,7 @@ func (s *viewState) renderChatComposerParamsChip(c *ui.Context, sess *core.ChatS
 	}
 	chip.Children(func() {
 		fg := pick(chip.Hovered() || chip.Pressed(), t.Color.FgPrimary, t.Color.FgSecondary)
-		components.Icon(c, remixicon.SlidersHorizontal).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+		design.Icon(c, remixicon.SlidersHorizontal).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 		ui.Text(c, summary).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).MinWidth(0).SingleLine()
 	})
 	studioTooltip(c, chip, tr(c, "chat.action.params")+" · "+summary)
@@ -129,7 +129,7 @@ func (s *viewState) renderChatComposerSubmitButton(c *ui.Context, canSend bool) 
 			s.chatSendPrompt(s.chat.draft)
 		}
 		btn.Children(func() {
-			components.Icon(c, remixicon.ArrowUp).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
+			design.Icon(c, remixicon.ArrowUp).Size(15, 15).TextColor(fg).Role(ui.RoleNone)
 		})
 		studioTooltip(c, btn, sendTip)
 		return
@@ -145,7 +145,7 @@ func (s *viewState) renderChatComposerSubmitButton(c *ui.Context, canSend bool) 
 		s.chatStopStream()
 	}
 	btn.Children(func() {
-		components.Icon(c, remixicon.Square).Size(12, 12).TextColor(t.Color.Surface).Role(ui.RoleNone)
+		design.Icon(c, remixicon.Square).Size(12, 12).TextColor(t.Color.Surface).Role(ui.RoleNone)
 	})
 	studioTooltip(c, btn, stopTip)
 }

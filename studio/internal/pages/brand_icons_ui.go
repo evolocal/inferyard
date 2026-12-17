@@ -1,10 +1,10 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/icons/kubai"
 )
 
@@ -16,7 +16,7 @@ func renderModelSourceLogo(c *ui.Context, rawURL, sourceLabel string, size float
 	case strings.Contains(hint, "modelscope"):
 		ui.Image(c, svgBrandModelScope).Size(size, size).Shrink(0)
 	default:
-		components.Icon(c, kubai.Globe).Size(size, size).Shrink(0).TextColor(fallbackTint)
+		design.Icon(c, kubai.Globe).Size(size, size).Shrink(0).TextColor(fallbackTint)
 	}
 }
 
@@ -120,7 +120,7 @@ func inlineBadge(c *ui.Context, label string, kind stateKind, opts badgeOptions)
 	return badge(c, label, kind, opts).AlignSelf(ui.Center)
 }
 
-func inlineButton(c *ui.Context, variant components.ButtonVariant, label string) ui.Element {
+func inlineButton(c *ui.Context, variant design.ButtonVariant, label string) ui.Element {
 	return sizedButton(c, variant, sizeSM, label).AlignSelf(ui.Center)
 }
 
@@ -132,7 +132,7 @@ func chevronBox(c *ui.Context, expanded bool) {
 	}
 	ui.Box(c).Size(20, 20).Shrink(0).AlignSelf(ui.Center).
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		components.Icon(c, chev).Size(14, 14).TextColor(t.Color.FgSecondary)
+		design.Icon(c, chev).Size(14, 14).TextColor(t.Color.FgSecondary)
 	})
 }
 

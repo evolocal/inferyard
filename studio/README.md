@@ -4,7 +4,7 @@
 
 # InferYard Studio
 
-InferYard Studio is a pure-Go (`1.27.3`, `CGO_ENABLED=0`) native desktop app built on [onevra](https://github.com/oneo-me/onevra) UI components and MyGo `v0.11.1`, with bundled **Geist** typography and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` and the shared pure-Go core (`internal/`) directly in-process for benchmark execution, evidence sealing, and `studio.json` report generation—requiring zero Python or `uv` on launch (optional managed Python engines such as `mlx-lm`, `oMLX`, and `vLLM` provision `uv` only on demand).
+InferYard Studio is a pure-Go (`1.27.3`, `CGO_ENABLED=0`) native desktop app built on MyGo `v0.11.1` with Studio's built-in `studio/internal/design` UI primitives, bundled **Geist** typography, and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` and the shared pure-Go core (`internal/`) directly in-process for benchmark execution, evidence sealing, and `studio.json` report generation—requiring zero Python or `uv` on launch (optional managed Python engines such as `mlx-lm`, `oMLX`, and `vLLM` provision `uv` only on demand).
 
 ## Pages and first launch
 

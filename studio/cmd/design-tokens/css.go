@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/design"
 )
 
@@ -105,7 +104,7 @@ func resolveTokens(accent string, dark bool, fontSizeID string) (design.Tokens, 
 	tt := ui.NewTester(func(c *ui.Context) {
 		design.SetWindowAccent(c, accent)
 		design.SetWindowFontSize(c, fontSizeID)
-		t := theme.Palette(dark)
+		t := design.BasePalette(dark)
 		t.Dark = dark
 		design.ApplyPalette(t, design.PaletteForAccent(accent, dark))
 		t.Radius, t.Spacing = 8, 4

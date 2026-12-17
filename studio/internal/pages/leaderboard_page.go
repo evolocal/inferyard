@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -90,7 +90,7 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 			Size:    bannerCompact,
 			Message: trf(c, "community.leaderboard.load_failed", "error", lb.publicError),
 			Actions: func() {
-				if inlineButton(c, components.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
 					s.ensureLeaderboardPublicLoaded(true)
 				}
 			},
@@ -115,7 +115,7 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.leaderboard.loading"))
 				secondaryCaption(c, tr(c, "community.leaderboard.loading"))
 			})
-			components.Skeleton(c, components.SkeletonOptions{Lines: 4, Label: tr(c, "community.leaderboard.loading")})
+			design.Skeleton(c, design.SkeletonOptions{Lines: 4, Label: tr(c, "community.leaderboard.loading")})
 		})
 		return
 	}
@@ -206,7 +206,7 @@ func (s *viewState) renderLeaderboardFilterBar(c *ui.Context, lb *leaderboardUIS
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
 			searchQueryBox(c.Key("lb-search"), &lb.filters.Query, tr(c, "community.leaderboard.search_placeholder"), 240).
 				Grow(1).MinWidth(180)
-			segmentedControl(c.Key("lb-reasoning"), tr(c, "community.leaderboard.filter.reasoning"), &lb.filters.Reasoning, []components.NativeSelectOption[string]{
+			segmentedControl(c.Key("lb-reasoning"), tr(c, "community.leaderboard.filter.reasoning"), &lb.filters.Reasoning, []design.NativeSelectOption[string]{
 				{Value: leaderboardReasonAll, Label: tr(c, "community.leaderboard.reasoning.all")},
 				{Value: leaderboardReasonOn, Label: tr(c, "community.leaderboard.reasoning.on")},
 				{Value: leaderboardReasonOff, Label: tr(c, "community.leaderboard.reasoning.off")},
@@ -224,7 +224,7 @@ func (s *viewState) renderLeaderboardFilterBar(c *ui.Context, lb *leaderboardUIS
 			renderLeaderboardGroupSelect(c, &lb.filters.GroupBy)
 			renderLeaderboardSortControls(c, &lb.filters.SortKey, &lb.filters.SortAsc)
 			if lb.filters.hasActiveFilters() {
-				if inlineButton(c, components.ButtonGhost, tr(c, "community.leaderboard.filter.reset")).Clicked() {
+				if inlineButton(c, design.ButtonGhost, tr(c, "community.leaderboard.filter.reset")).Clicked() {
 					lb.filters = defaultLeaderboardFilters()
 				}
 			}
@@ -349,7 +349,7 @@ func (s *viewState) renderLeaderboardRow(
 	onToggle func(),
 ) {
 	t := tokens(c)
-	ui.Row(c.Key("lb-row-" + row.Key)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).
+	ui.Row(c.Key("lb-row-"+row.Key)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).
 		Padding(t.Space.Inset.ControlY, 0).Gap(t.Space.Rel.Tight).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
 			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
@@ -391,7 +391,7 @@ func (s *viewState) renderLeaderboardRow(
 				if *expanded {
 					lbl = tr(c, "community.leaderboard.group.collapse")
 				}
-				if inlineButton(c.Key("lb-exp-"+row.Key), components.ButtonGhost, lbl).Clicked() {
+				if inlineButton(c.Key("lb-exp-"+row.Key), design.ButtonGhost, lbl).Clicked() {
 					onToggle()
 				}
 			}

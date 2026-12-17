@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -103,7 +102,7 @@ func renderRemoveNodeImpactNotice(c *ui.Context, tunnelCount int, isActiveView b
 	t, scale := tokens(c), stateScale(c, stateWarning)
 	impactRow := func(icon func() *ui.SVG, text string) {
 		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+			design.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
 			prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
 		}).FillWidth().MinWidth(0)
 	}
@@ -125,7 +124,7 @@ func (s *viewState) renderRemoveNodeDialogBody(c *ui.Context, node core.NodeSnap
 	prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
 	renderRemoveNodeImpactNotice(c, s.nodeTunnelCount(nodeID), s.activeNode().Record.NodeID == nodeID)
 	if cachedCount := s.nodeCachedReportCount(nodeID); cachedCount > 0 {
-		components.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
+		design.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
 	}
 }
 
@@ -136,7 +135,7 @@ func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
 	}
 	t := tokens(c)
 	title := tr(c, "nodes.remove.title")
-	studioDialog(c.Key("remove-node-dialog"), &s.nodes.removeOpen, components.DialogOptions{
+	studioDialog(c.Key("remove-node-dialog"), &s.nodes.removeOpen, design.DialogOptions{
 		Label: title,
 	}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(136)).MaxWidthPercent(92)
@@ -173,7 +172,7 @@ func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
 	if ok {
 		title = trf(c, "nodes.lib.add_dir_title", "node", s.nodeName(c, node))
 	}
-	studioDialog(c.Key("add-remote-dir-dialog"), &s.nodes.addDirOpen, components.DialogOptions{Label: title}, func(panel ui.Element) {
+	studioDialog(c.Key("add-remote-dir-dialog"), &s.nodes.addDirOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
 		panel.Width(c.Theme().Space(128)).MaxWidthPercent(92)
 		if !ok {
 			return
@@ -209,7 +208,7 @@ func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
 	if !ok || node.Record.NodeID == core.LocalNodeID {
 		s.nodes.configCleanConfirm = false
 	}
-	if confirmAlertDialog(c, &s.nodes.configCleanConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", s.nodeName(c, node)), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) != components.DialogConfirmed || !node.Online {
+	if confirmAlertDialog(c, &s.nodes.configCleanConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", s.nodeName(c, node)), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) != design.DialogConfirmed || !node.Online {
 		return
 	}
 	clean := s.nodes.cleanNodeFn

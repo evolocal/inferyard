@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -145,7 +144,7 @@ func TestMultilineTextBoxWithLeadingIconPreservesScrollbarGutter(t *testing.T) {
 		th.ScrollbarStyle.Hover = thumbMarker
 		th.ScrollbarStyle.Active = thumbMarker
 		ui.Themed(c, th).Fill().Padding(16).Children(func() {
-			studioTextBox(c.Key("multi-icon-test"), &draft, components.TextBoxOptions{
+			studioTextBox(c.Key("multi-icon-test"), &draft, design.TextBoxOptions{
 				Multiline:   true,
 				LeadingIcon: remixicon.Search(),
 			}).FillWidth().Height(80).Bind(&tbH)

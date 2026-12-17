@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
@@ -35,7 +34,7 @@ func sweepRowIndexCell(c *ui.Context, rec core.SweepRecord, it core.SweepItem, w
 		scale := stateScale(c, stateSuccess)
 		ui.Box(c).Size(11, 11).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			if winner {
-				components.Icon(c, kubai.Star).Size(11, 11).TextColor(scale.Fg).Role(ui.RoleNone)
+				design.Icon(c, kubai.Star).Size(11, 11).TextColor(scale.Fg).Role(ui.RoleNone)
 			}
 		})
 		ui.Box(c).MinWidth(boldStableWidth(c, label, t.Type.Caption)).Shrink(0).Children(func() {

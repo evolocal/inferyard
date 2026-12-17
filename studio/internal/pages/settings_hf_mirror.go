@@ -3,12 +3,12 @@ package pages
 import (
 	"cmp"
 	"context"
+	"inferyard/studio/internal/design"
 	"net/url"
 	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -241,10 +241,10 @@ func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
 				prettyText(c, tr(c, "settings.hf_mirror.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
 			})
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				sizedButton(c, components.ButtonOutline, sizeSM, tr(c, "settings.hf_mirror.probe_action")).
+				sizedButton(c, design.ButtonOutline, sizeSM, tr(c, "settings.hf_mirror.probe_action")).
 					Disabled(snap.probing || s.service == nil).
 					OnClick(func() { s.startHFMirrorProbe(false) })
-				components.Switch(c, &enabled, tr(c, "settings.hf_mirror.switch_label"), components.SwitchOptions{HideLabel: true})
+				design.Switch(c, &enabled, tr(c, "settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
 			})
 		})
 
@@ -277,14 +277,14 @@ func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnap
 	case provisioning.HFMirrorProbeActive:
 		sc := stateScale(c, stateSuccess)
 		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, remixicon.CircleCheck).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
+			design.Icon(c, remixicon.CircleCheck).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 			ui.Text(c, trf(c, "settings.hf_mirror.status.active", "host", host)).
 				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()
 		})
 	default:
 		sc := stateScale(c, stateDanger)
 		hCenter(c, t.Space.Rel.Atomic, func() {
-			components.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
+			design.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 			ui.Text(c, trf(c, "settings.hf_mirror.status.unreachable", "host", host)).
 				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()
 		})

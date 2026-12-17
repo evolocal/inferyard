@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -38,7 +37,7 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 				Background(t.Color.Surface).Border(1, t.Color.Accent.Alpha(.55))
 			applyShadow(card, t.Elevation.XS)
 			card.Children(func() {
-				studioTextBox(c.Key("chat-edit-input-"+msg.ID), &s.chat.editingDraft, components.TextBoxOptions{Multiline: true}).
+				studioTextBox(c.Key("chat-edit-input-"+msg.ID), &s.chat.editingDraft, design.TextBoxOptions{Multiline: true}).
 					FillWidth().MinHeight(48).MaxHeight(140).Background(ui.Transparent).Border(0, ui.Transparent).FocusRing(false).
 					Label(tr(c, "chat.action.edit"))
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
@@ -51,10 +50,10 @@ func (s *viewState) renderChatUserMessage(c *ui.Context, msg *core.ChatMessage, 
 		}
 
 		bubbleBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
-		row := ui.Row(c.Key("chat-user-row-"+msg.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight)
+		row := ui.Row(c.Key("chat-user-row-" + msg.ID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight)
 		studioTooltipGroup(c, row, func() {
 			streaming := s.chatIsStreaming()
-			actions := ui.Row(c.Key("chat-user-actions-"+msg.ID)).Width(52).MinHeight(24).Shrink(0).
+			actions := ui.Row(c.Key("chat-user-actions-" + msg.ID)).Width(52).MinHeight(24).Shrink(0).
 				AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic)
 			if streaming {
 				actions.Opacity(0).PassThrough()
@@ -130,7 +129,7 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 		waitBuf, waitKey = bodyBuf, "chat-body-"+msg.ID
 	}
 
-	col := ui.Column(c.Key("chat-msg-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Group).Busy(msgBusy)
+	col := ui.Column(c.Key("chat-msg-" + msg.ID)).FillWidth().Gap(t.Space.Rel.Group).Busy(msgBusy)
 	if handle != nil {
 		col.Bind(handle)
 	}
@@ -183,10 +182,10 @@ func (s *viewState) renderChatAssistantMessage(c *ui.Context, msg *core.ChatMess
 			ui.Row(c.Key("chat-err-"+msg.ID)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(10).
 				Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
-				components.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
+				design.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
 				ui.Text(c, msg.ErrorText).FontSize(t.Type.Caption).LineHeight(1.5).TextColor(sc.Fg).Grow(1).MinWidth(160).Selectable()
 				if isLast && !s.chatIsStreaming() {
-					inlineButton(c, components.ButtonSecondary, tr(c, "chat.action.retry")).
+					inlineButton(c, design.ButtonSecondary, tr(c, "chat.action.retry")).
 						OnClick(s.chatRegenerateLast)
 				}
 			})
@@ -209,7 +208,7 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 	if msg.Metrics.ThinkingMs > 0 {
 		title = trf(c, "chat.thinking.header_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 	}
-	ui.Column(c.Key("chat-think-"+msg.ID)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
+	ui.Column(c.Key("chat-think-" + msg.ID)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
 		toggle := ui.Row(c.Key("chat-think-toggle-"+msg.ID)).AlignSelf(ui.Start).MinHeight(26).AlignItems(ui.Center).
 			Gap(t.Space.Rel.Atomic).Padding(0, t.Space.Inset.ControlCompact, 0, t.Space.Inset.ControlY).Radius(t.Radius.SM).
 			Role(ui.RoleButton).Focusable().Label(title)
@@ -224,7 +223,7 @@ func (s *viewState) renderChatThinkingBlock(c *ui.Context, msg *core.ChatMessage
 		toggle.Children(func() {
 			ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				icon := pick(expanded, remixicon.ChevronDown, remixicon.ChevronRight)
-				components.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+				design.Icon(c, icon).Size(13, 13).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 			})
 			ui.Text(c, title).FontWeight(500).FontSize(t.Type.Caption).FontFeatures("tnum").
 				TextColor(fg).SingleLine()

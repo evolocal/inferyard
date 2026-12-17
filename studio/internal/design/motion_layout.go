@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 )
 
 type MotionKind int
@@ -375,7 +374,7 @@ func renderFoldTrigger(c *ui.Context, open *bool, title string, compact, instant
 			titleSize, titleWeight = t.Type.Caption, 500
 			titleEl = ui.Text(c, title).FontSize(t.Type.Caption).FontWeight(500).FontFeatures("tnum").TextColor(fg).MinWidth(0).SingleLine()
 		} else {
-			titleEl = components.Text(c, title).FontFeatures("tnum").MinWidth(0).SingleLine()
+			titleEl = Text(c, title).FontFeatures("tnum").MinWidth(0).SingleLine()
 		}
 		FoldArrow(c, 90*turn)
 	})

@@ -2,10 +2,10 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -91,7 +91,7 @@ func (s *viewState) renderRecentCollapseFooter(c *ui.Context, expanded bool, hid
 		hCenter(c, t.Space.Rel.Atomic, func() {
 			fg := pick(footer.Hovered() || footer.Pressed(), t.Color.FgPrimary, t.Color.FgSecondary)
 			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-			components.Icon(c, icon).Size(13, 13).TextColor(fg).Role(ui.RoleNone)
+			design.Icon(c, icon).Size(13, 13).TextColor(fg).Role(ui.RoleNone)
 		})
 	})
 }

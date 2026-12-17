@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components/chart"
 	"inferyard/studio/internal/design"
 )
 
@@ -11,6 +10,6 @@ type (
 	resourcePlotOptions     = design.ResourcePlotOptions
 )
 
-func resourceLinePlot(c *ui.Context, grp *resourceHoverGroupState, state *chart.State, data chart.Data, opts resourcePlotOptions) ui.Element {
+func resourceLinePlot(c *ui.Context, grp *resourceHoverGroupState, state *design.ChartState, data design.ChartData, opts resourcePlotOptions) ui.Element {
 	return design.ResourceLinePlot(c, grp, state, data, opts)
 }

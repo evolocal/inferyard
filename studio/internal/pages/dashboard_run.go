@@ -4,17 +4,17 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOption[string], bool, bool) {
+func (w *viewState) engineChoices(c *ui.Context) ([]design.NativeSelectOption[string], bool, bool) {
 	var eligible []string
 	for _, e := range orderEnginesWithinTracks(w.registry.Engines) {
 		el := w.eligibility(e.Name)
@@ -22,13 +22,13 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 			eligible = append(eligible, e.Name)
 		}
 	}
-	var options []components.NativeSelectOption[string]
+	var options []design.NativeSelectOption[string]
 	if w.engine == "" && len(eligible) > 0 {
-		options = append(options, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_engine"), Disabled: true})
+		options = append(options, design.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_engine"), Disabled: true})
 	}
 	listed := false
 	for _, name := range eligible {
-		options = append(options, components.NativeSelectOption[string]{
+		options = append(options, design.NativeSelectOption[string]{
 			Value: name, Label: computeBackendChoiceLabel(name, w.engineComputeBackendByName(name)),
 		})
 		listed = listed || name == w.engine
@@ -38,7 +38,7 @@ func (w *viewState) engineChoices(c *ui.Context) ([]components.NativeSelectOptio
 		el := w.eligibility(w.engine)
 		revoked = el.State == core.EngineCheckIneligible
 		suffix := tr(c, pick(revoked, "dashboard.engine.ineligible_suffix", "dashboard.engine.checking_suffix"))
-		options = append(options, components.NativeSelectOption[string]{
+		options = append(options, design.NativeSelectOption[string]{
 			Value: w.engine, Label: computeBackendChoiceLabel(w.engine, w.engineComputeBackendByName(w.engine)) + suffix, Disabled: true,
 		})
 	}
@@ -83,12 +83,12 @@ func (w *viewState) renderCandidateModelField(c *ui.Context, engineReady bool, c
 	case len(compatModels) == 0:
 		disabledSelectFieldStableHint(c, tr(c, "dashboard.candidate.model"), "", tr(c, "dashboard.candidate.no_compatible_models"))
 	default:
-		modelOptions := make([]components.NativeSelectOption[string], 0, len(compatModels)+1)
+		modelOptions := make([]design.NativeSelectOption[string], 0, len(compatModels)+1)
 		if w.model == "" {
-			modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model"), Disabled: true})
+			modelOptions = append(modelOptions, design.NativeSelectOption[string]{Value: "", Label: tr(c, "dashboard.candidate.select_model"), Disabled: true})
 		}
 		for _, m := range compatModels {
-			modelOptions = append(modelOptions, components.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
+			modelOptions = append(modelOptions, design.NativeSelectOption[string]{Value: m.Name, Label: modelLabel(m)})
 		}
 		w.modelSelectField(c, "candidate-model-select", tr(c, "dashboard.candidate.model"), "", &w.model, modelOptions)
 	}
@@ -132,7 +132,7 @@ func (w *viewState) renderCandidateStatusStrips(c *ui.Context, revoked, hasEligi
 			outlineIconButton(c, remixicon.Cpu, tr(c, "dashboard.candidate.view_engines")).OnClick(func() { w.navigateTo("engines", "") })
 			return
 		}
-		components.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
+		design.Icon(c, remixicon.Cpu).Size(14, 14).TextColor(t.Color.FgSecondary)
 		prettyText(c, tr(c, "dashboard.candidate.no_engines")).Grow(1).MinWidth(160)
 		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
 			outlineIconButton(c, remixicon.Download, tr(c, "common.action.go_overview")).OnClick(func() { w.navigateTo("engines", "") })
@@ -140,7 +140,7 @@ func (w *viewState) renderCandidateStatusStrips(c *ui.Context, revoked, hasEligi
 		})
 	})
 	candidateHintStrip(c, "candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
-		components.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
+		design.Icon(c, remixicon.Box).Size(14, 14).TextColor(t.Color.FgSecondary)
 		prettyText(c, tr(c, "dashboard.candidate.no_compatible_models_hint")).Grow(1).MinWidth(160)
 		outlineIconButton(c, remixicon.Download, tr(c, "common.action.download_model")).OnClick(func() { w.navigateTo("models", "") })
 	})
@@ -217,7 +217,7 @@ func (w *viewState) activeRunHeader(c *ui.Context, task *core.RunTask) bool {
 			if w.model != "" {
 				modelIconBox(c, w.modelIconHint(w.model), 30, t.Radius.SM)
 			} else {
-				components.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
+				design.Icon(c, remixicon.Play).Size(15, 15).TextColor(stateColor(c, stateActive))
 			}
 			if bundleName := emptyText(task.Bundle); bundleName != "" {
 				truncTextMiddle(c, bundleName, t.Type.Section, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
@@ -359,7 +359,7 @@ func (w *viewState) runViewWithBar(c *ui.Context, embedBar bool) {
 	ui.Column(c.Key("dashboard-run-actions")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Transition(siblingPositionTransition(c)).Children(func() {
 		cardDivider(c)
 		dialogActionsRow(c, func() {
-			morphingLabelButton(c, "dashboard-run-cta", components.ButtonPrimary, sizeMD, label).
+			morphingLabelButton(c, "dashboard-run-cta", design.ButtonPrimary, sizeMD, label).
 				Disabled(w.busy || !w.runServiceReady(*b)).OnClick(func() {
 				bundle, state, workspace := *b, w.engineState, w.progress.Workspace
 				ctx, cancel := context.WithCancel(w.ctx)

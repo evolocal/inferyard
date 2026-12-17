@@ -5,10 +5,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -185,8 +184,8 @@ func (s *viewState) renderLeftNav(c *ui.Context, fillHeight bool) {
 			if s.service != nil {
 				if paths := s.service.BoundPaths(); paths != nil {
 					vStack(c, t.Space.Rel.Atomic, func() {
-						components.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
-						srcTxt := components.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine().TruncateMiddle()
+						design.Text(c, tr(c, "shell.nav.dev_env")).Bold().FontSize(t.Type.ShellLabel).Balance()
+						srcTxt := design.Text(c, paths.SourceLabel).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine().TruncateMiddle()
 						studioTooltipIfTruncated(c, srcTxt, paths.SourceLabel, paths.SourceLabel, t.Type.ShellDetail, false)
 					}).MinWidth(0).Padding(0, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedY)
 				}
@@ -365,7 +364,7 @@ func (s *viewState) sidebarNavRow(c *ui.Context, spec sidebarNavRowSpec) {
 					dotLoader(c, dots.PatternSpinner, 12, t.Color.Active.Fg, "")
 				})
 			} else if updateHint != "" {
-				dotHost := ui.Box(c.Key("nav-upd-" + id)).Size(14, 14).Shrink(0).
+				dotHost := ui.Box(c.Key("nav-upd-"+id)).Size(14, 14).Shrink(0).
 					AlignItems(ui.Center).Justify(ui.Center).Transition(collapseTransition(c))
 				dotHost.Children(func() {
 					ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(t.Color.Active.Solid)
@@ -426,14 +425,14 @@ func (s *viewState) newTaskPlusButton(c *ui.Context) {
 	hint, onCreate := s.benchmarkCreateAction(contextLocale(c), s.newBenchmark, onRemote)
 	label := tr(c, "shell.nav.new_task")
 	if hint == "" {
-		if iconButton(c, remixicon.Plus, label, components.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center).Clicked() &&
+		if iconButton(c, remixicon.Plus, label, design.IconButtonCompact).Size(24, 24).Padding(0).AlignSelf(ui.Center).Clicked() &&
 			!s.guardLeaveSettings("benchmarks", onCreate) {
 			onCreate()
 		}
 		return
 	}
 	iconButtonWithTooltip(c, hint, func() ui.Element {
-		return iconButton(c, remixicon.Plus, "", components.IconButtonCompact).
+		return iconButton(c, remixicon.Plus, "", design.IconButtonCompact).
 			Label(label).Size(24, 24).Padding(0).AlignSelf(ui.Center).Disabled(true)
 	})
 }

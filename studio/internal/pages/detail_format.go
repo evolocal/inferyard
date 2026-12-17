@@ -2,9 +2,9 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	"inferyard/studio/internal/icons/kubai"
@@ -30,7 +30,7 @@ func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
 	collapseReveal(c, key, runPathRaw != "", 0, func() {
 		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Space.Rel.Tight).
 			Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX), materialSunken).Children(func() {
-			components.Icon(c, kubai.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
+			design.Icon(c, kubai.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
 			disp := trf(c, "detail.run_dir", "path", runPathRaw)
 			pathEl := ui.Text(c, disp).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
 			studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)

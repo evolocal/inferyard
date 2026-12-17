@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -252,7 +251,7 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 		if title != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-				components.Icon(c, remixicon.Code).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+				design.Icon(c, remixicon.Code).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
 				ui.Text(c, title).FontSize(t.Type.ShellLabel).FontWeight(500).TextColor(t.Color.FgSecondary).SingleLine()
 			})
 			cardDivider(c)
@@ -260,7 +259,7 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 		scrollHost := ui.Column(c.Key("err-diag-scroll-host-" + key)).FillWidth().MaxHeight(180)
 		scrollSt := ui.Local(scrollHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 		scrollHost.Children(func() {
-			sc := components.ScrollView(c.Key("err-diag-scroll-"+key), components.ScrollViewOptions{}).
+			sc := design.ScrollView(c.Key("err-diag-scroll-"+key), design.ScrollViewOptions{}).
 				FillWidth().MaxHeight(180).TrackScroll(scrollSt).Scrollbars(false)
 			sc.Children(func() {
 				ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
@@ -127,7 +126,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 	st := s.shareCard
 	open, title := st != nil && st.open, tr(c, "share_card.action.export")
 	if !open {
-		studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, nil)
+		studioDialog(c.Key("share-card-dialog"), &open, design.DialogOptions{Label: title}, nil)
 		return
 	}
 	curAccent, curDark, curLoc := activeAccentFor(c), c.Theme().Dark, contextLocale(c)
@@ -141,7 +140,7 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 		modalW:   min(float32(1040), max(float32(320), winW-64)),
 		previewH: min(float32(504), max(float32(240), winH-244)),
 	}
-	studioDialogWidth(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, metrics.modalW, func(panel ui.Element) {
+	studioDialogWidth(c.Key("share-card-dialog"), &open, design.DialogOptions{Label: title}, metrics.modalW, func(panel ui.Element) {
 		panel.Children(func() {
 			s.shareCardDialogScaffold(c, st, title, metrics)
 		})
@@ -169,7 +168,7 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 				ui.Spacer(c)
 				zoomLabel := tr(c, pick(st.zoomed, "share_card.dialog.edit", "share_card.dialog.zoom"))
 				zoomMinW := leadingIconButtonMinWidth(c, tr(c, "share_card.dialog.zoom"), tr(c, "share_card.dialog.edit"))
-				leadingIconButton(c, components.ButtonGhost, pick(st.zoomed, remixicon.ArrowLeft, remixicon.Search), zoomLabel).
+				leadingIconButton(c, design.ButtonGhost, pick(st.zoomed, remixicon.ArrowLeft, remixicon.Search), zoomLabel).
 					MinWidth(zoomMinW).Disabled(st.preview == nil).OnClick(func() {
 					if st.preview != nil {
 						st.zoomed = !st.zoomed
@@ -199,7 +198,7 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 		},
 		func() {
 			if strings.TrimSpace(st.spec.Hardware) != "" {
-				if components.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
+				if design.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
 					if st.opts.HideHardware {
 						st.preview = nil
 					}
@@ -208,8 +207,8 @@ func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogSt
 			}
 			ui.Spacer(c)
 			button(c, tr(c, "common.cancel")).OnClick(s.closeShareCard)
-			leadingIconButton(c, components.ButtonSecondary, remixicon.Download, tr(c, "share_card.dialog.save")).Disabled(!st.canExport()).OnClick(func() { s.saveShareCardImage(c) })
-			leadingIconButton(c, components.ButtonPrimary, remixicon.Copy, tr(c, "share_card.dialog.copy")).Disabled(!st.canExport()).OnClick(func() { s.copyShareCardImage(c) })
+			leadingIconButton(c, design.ButtonSecondary, remixicon.Download, tr(c, "share_card.dialog.save")).Disabled(!st.canExport()).OnClick(func() { s.saveShareCardImage(c) })
+			leadingIconButton(c, design.ButtonPrimary, remixicon.Copy, tr(c, "share_card.dialog.copy")).Disabled(!st.canExport()).OnClick(func() { s.copyShareCardImage(c) })
 		},
 	)
 }
@@ -316,14 +315,14 @@ func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) {
 				var txt ui.Element
 				item.Children(func() {
 					fg := pick(active, t.Color.Chart[0], t.Color.FgSecondary)
-					components.Icon(c, icons[tpl]).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+					design.Icon(c, icons[tpl]).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 					txt = ui.Text(c, label).FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine().TextColor(pick(active, fg, t.Color.FgPrimary))
 					if active {
 						txt.FontWeight(650)
 					}
 					ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						if active {
-							components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+							design.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 						}
 					})
 				})

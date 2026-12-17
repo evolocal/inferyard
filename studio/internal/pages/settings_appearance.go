@@ -2,7 +2,6 @@ package pages
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -135,7 +134,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 			appearancePreviewThumb(c, opt.value, t.Color.BorderDefault)
 			hRow(c, t.Space.Rel.Tight, func() {
 				if !tightTile {
-					components.Icon(c, opt.icon).Size(14, 14).Shrink(0).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
+					design.Icon(c, opt.icon).Size(14, 14).Shrink(0).TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
 				}
 				labelEl = ui.Text(c, optLabel).Grow(1).MinWidth(0).Shrink(1).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
 				if active {
@@ -144,7 +143,7 @@ func (s *viewState) appearanceOptionTile(c *ui.Context, item ui.Element, opt app
 				checkCircle := ui.Box(c).Size(16, 16).Shrink(0).Radius(t.Radius.Full).AlignItems(ui.Center).Justify(ui.Center)
 				if active {
 					checkCircle.Background(t.Color.Accent).Children(func() {
-						components.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
+						design.Icon(c, remixicon.Check).Size(10, 10).TextColor(t.Color.FgOnAccent)
 					})
 				} else {
 					checkCircle.Border(1.5, t.Color.BorderStrong)

@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 )
 
@@ -39,11 +38,11 @@ func writeTactileButtons(b *strings.Builder) {
 
 func standardButtonVariants(dark bool) []namedButtonVariant {
 	return []namedButtonVariant{
-		{"primary", design.TactileButtonTokensFor(components.ButtonPrimary, dark)},
-		{"secondary", design.TactileButtonTokensFor(components.ButtonSecondary, dark)},
-		{"tertiary", design.TactileButtonTokensFor(components.ButtonOutline, dark)},
-		{"ghost", design.TactileButtonTokensFor(components.ButtonGhost, dark)},
-		{"link", design.TactileButtonTokensFor(components.ButtonLink, dark)},
+		{"primary", design.TactileButtonTokensFor(design.ButtonPrimary, dark)},
+		{"secondary", design.TactileButtonTokensFor(design.ButtonSecondary, dark)},
+		{"tertiary", design.TactileButtonTokensFor(design.ButtonOutline, dark)},
+		{"ghost", design.TactileButtonTokensFor(design.ButtonGhost, dark)},
+		{"link", design.TactileButtonTokensFor(design.ButtonLink, dark)},
 	}
 }
 
