@@ -171,6 +171,9 @@ func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *t
 	}
 
 	var totalCalls, inFlight, maxInFlight atomic.Int32
+	gateOnce := make(chan struct{})
+	firstWaveReady := make(chan struct{})
+	var waveCount atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/rest/v1/rpc/ensure_my_profile":
@@ -191,7 +194,15 @@ func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *t
 				}
 			}
 			totalCalls.Add(1)
-			time.Sleep(5 * time.Millisecond)
+			if n := waveCount.Add(1); n <= int32(spaceAttachmentMaxConcurrent) {
+				if n == int32(spaceAttachmentMaxConcurrent) {
+					close(firstWaveReady)
+				}
+				select {
+				case <-gateOnce:
+				case <-r.Context().Done():
+				}
+			}
 			inFlight.Add(-1)
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(imgBytes)
@@ -208,19 +219,55 @@ func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *t
 
 	s := readyState("space")
 	s.ctx = t.Context()
-	pending := make(chan func(), 128)
+	pending := make(chan func(), 256)
 	s.updateWindow = func(fn func()) { pending <- fn }
 
-	// Tall viewport so all 21 cards are laid out and clickable without scrolling.
-	tt := renderThemed(s.view, 1200, 6000)
+	// Keep viewport tall enough to expose ticket #7's button without allocating a 6000px software surface.
+	tt := renderThemed(s.view, 1200, 2600)
+
+	drainBatch := func(cond func() bool) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for !cond() {
+			select {
+			case fn := <-pending:
+				fn()
+				for drained := true; drained; {
+					select {
+					case next := <-pending:
+						next()
+					default:
+						drained = false
+					}
+				}
+				settleFrames(tt)
+			case <-deadline:
+				t.Fatalf("timed out waiting for space attachment updates (inFlight=%d queue=%d calls=%d cache=%d)",
+					s.community.space.attachmentInFlight, len(s.community.space.attachmentQueue),
+					totalCalls.Load(), len(s.community.space.attachmentCache))
+			}
+		}
+	}
+
 	s.openMySpace(spaceTabFeedback, 0)
 	settleFrames(tt)
 
+	// Wait for tickets to load and first wave to saturate max concurrency, then release gate.
+	drainBatch(func() bool { return len(s.community.space.tickets) == totalTickets })
+	select {
+	case <-firstWaveReady:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for first wave of concurrent fetches")
+	}
+	if got := int(inFlight.Load()); got != spaceAttachmentMaxConcurrent {
+		t.Fatalf("expected exactly %d concurrent fetches while gated, got %d", spaceAttachmentMaxConcurrent, got)
+	}
+	close(gateOnce)
+
 	wantInitial := spaceAttachmentAutoLoadTicketLimit * perTicket
-	waitAsyncUpdates(t, pending, tt, func() bool {
+	drainBatch(func() bool {
 		sp := &s.community.space
-		return len(sp.tickets) == totalTickets &&
-			sp.attachmentInFlight == 0 &&
+		return sp.attachmentInFlight == 0 &&
 			len(sp.attachmentQueue) == 0 &&
 			int(totalCalls.Load()) >= wantInitial
 	})
@@ -238,7 +285,7 @@ func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *t
 
 	// Ticket #7 (index 6) is deferred behind the "Show 3 screenshots" button; clicking it loads its 3 thumbnails.
 	click(t, tt, l10n.TRf("community.space.feedback.show_attachments", "count", perTicket))
-	waitAsyncUpdates(t, pending, tt, func() bool {
+	drainBatch(func() bool {
 		sp := &s.community.space
 		e := sp.attachmentCache["id-alice/7/shot-3.png"]
 		return sp.attachmentInFlight == 0 && len(sp.attachmentQueue) == 0 && e != nil && !e.loading && e.thumb != nil
@@ -252,14 +299,14 @@ func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *t
 		markSpaceTicketAttachmentsLoaded(&s.community.space, int64(id))
 		s.notify()
 		settleFrames(tt)
+		drainBatch(func() bool {
+			sp := &s.community.space
+			if len(sp.attachmentCache) > spaceAttachmentCacheMax {
+				t.Errorf("cache exceeded cap during load: %d > %d", len(sp.attachmentCache), spaceAttachmentCacheMax)
+			}
+			return sp.attachmentInFlight == 0 && len(sp.attachmentQueue) == 0
+		})
 	}
-	waitAsyncUpdates(t, pending, tt, func() bool {
-		sp := &s.community.space
-		if len(sp.attachmentCache) > spaceAttachmentCacheMax {
-			t.Errorf("cache exceeded cap during load: %d > %d", len(sp.attachmentCache), spaceAttachmentCacheMax)
-		}
-		return sp.attachmentInFlight == 0 && len(sp.attachmentQueue) == 0 && int(totalCalls.Load()) >= totalTickets*perTicket
-	})
 	if len(s.community.space.attachmentCache) > spaceAttachmentCacheMax {
 		t.Fatalf("cache size %d exceeded cap %d", len(s.community.space.attachmentCache), spaceAttachmentCacheMax)
 	}

@@ -58,7 +58,6 @@ type spaceUIState struct {
 	attachmentUseSeq       uint64
 	attachmentInFlight     int
 	attachmentQueue        []string
-	attachmentQueued       map[string]bool
 
 	confirmKind spaceConfirmAction
 	confirmID   int64

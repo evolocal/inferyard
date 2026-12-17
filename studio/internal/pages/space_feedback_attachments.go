@@ -23,6 +23,7 @@ const (
 
 type spaceAttachmentCacheEntry struct {
 	loading  bool
+	queued   bool
 	failed   bool
 	data     []byte
 	thumb    *ui.Bitmap
@@ -67,11 +68,8 @@ func (s *viewState) enqueueSpaceAttachmentFetch(key, uid string, epoch uint64) {
 		s.startSpaceAttachmentFetch(key, uid, epoch)
 		return
 	}
-	if sp.attachmentQueued == nil {
-		sp.attachmentQueued = map[string]bool{}
-	}
-	if !sp.attachmentQueued[key] {
-		sp.attachmentQueued[key] = true
+	if ent, ok := sp.attachmentCache[key]; ok && !ent.queued {
+		ent.queued = true
 		sp.attachmentQueue = append(sp.attachmentQueue, key)
 	}
 }
@@ -81,11 +79,11 @@ func (s *viewState) drainSpaceAttachmentQueue(uid string, epoch uint64) {
 	for sp.attachmentInFlight < spaceAttachmentMaxConcurrent && len(sp.attachmentQueue) > 0 {
 		nextKey := sp.attachmentQueue[0]
 		sp.attachmentQueue = sp.attachmentQueue[1:]
-		delete(sp.attachmentQueued, nextKey)
 		ent, ok := sp.attachmentCache[nextKey]
-		if !ok || !ent.loading {
+		if !ok || !ent.loading || !ent.queued {
 			continue
 		}
+		ent.queued = false
 		s.startSpaceAttachmentFetch(nextKey, uid, epoch)
 	}
 }
@@ -145,6 +143,24 @@ func markSpaceTicketAttachmentsLoaded(sp *spaceUIState, ticketID int64) {
 		oldest := sp.loadedAttachmentsOrder[0]
 		sp.loadedAttachmentsOrder = sp.loadedAttachmentsOrder[1:]
 		delete(sp.loadedAttachments, oldest)
+		cancelQueuedSpaceAttachmentsForTicket(sp, oldest)
+	}
+}
+
+func cancelQueuedSpaceAttachmentsForTicket(sp *spaceUIState, ticketID int64) {
+	if sp.attachmentCache == nil {
+		return
+	}
+	for _, ticket := range sp.tickets {
+		if ticket.ID != ticketID {
+			continue
+		}
+		for _, att := range ticket.Attachments {
+			if ent, ok := sp.attachmentCache[att.Path]; ok && ent.queued {
+				deleteSpaceAttachmentCacheKey(sp, att.Path)
+			}
+		}
+		break
 	}
 }
 
@@ -196,9 +212,6 @@ func deleteSpaceAttachmentCacheKey(sp *spaceUIState, key string) {
 			}
 		}
 		sp.attachmentCacheOrder = kept
-	}
-	if sp.attachmentQueued != nil {
-		delete(sp.attachmentQueued, key)
 	}
 	if len(sp.attachmentQueue) > 0 {
 		kept := sp.attachmentQueue[:0]

@@ -318,6 +318,9 @@ func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 			s.feedbackDialog.submitting = false
 			if err != nil {
 				s.feedbackDialog.problem = feedbackProblemKey(err)
+				if errors.Is(err, community.ErrScreenshotUploadIncomplete) {
+					s.invalidateSpaceCache(expectedUserID)
+				}
 				return
 			}
 			s.feedbackDialog.result = res
