@@ -329,6 +329,11 @@ func renderReportIdentityCell(spec reportTableRowSpec, headingText string) {
 				studioTooltipIfTruncated(unreadableEl, unreadableMsg, unreadableMsg, t.Type.Caption, false)
 			} else {
 				renderReportRowMetaLine(spec)
+				if len(report.RunSummaries) == 1 {
+					if osOps := osOpsBreakdownFromCategories(report.RunSummaries[0].Categories); osOps.Any {
+						renderOSOpsInlineStrip(osOps, true)
+					}
+				}
 			}
 		})
 	})

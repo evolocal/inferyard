@@ -233,12 +233,19 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 			quantDraft := bindSettingDraft(lb.filters.Quant, func(v string) { lb.filters.Quant = v; lb.page = 0 })
 			renderLeaderboardSelect("lb-quant", tr("community.leaderboard.filter.quant"), quantDraft,
 				tr("community.leaderboard.filter.all_quants"), opts.Quants, nil, 118)
-			suiteDraft := bindSettingDraft(lb.filters.Suite, func(v string) { lb.filters.Suite = v; lb.page = 0 })
+			suiteDraft := bindSettingDraft(lb.filters.Suite, func(v string) {
+				lb.filters.Suite = v
+				if !isOSOpsSuite(v) && isLeaderboardOSSortKey(lb.filters.SortKey) {
+					lb.filters.SortKey = leaderboardSortPassRate
+					lb.filters.SortAsc = false
+				}
+				lb.page = 0
+			})
 			renderLeaderboardSelect("lb-suite", tr("community.leaderboard.filter.suite"), suiteDraft,
 				tr("community.leaderboard.filter.all_suites"), opts.Suites, nil, 128)
 			groupDraft := bindSettingDraft(lb.filters.GroupBy, func(v string) { lb.filters.GroupBy = v; lb.page = 0 })
 			renderLeaderboardGroupSelect(groupDraft)
-			renderLeaderboardSortControls(&lb.filters.SortKey, &lb.filters.SortAsc, resetPage)
+			renderLeaderboardSortControls(&lb.filters.SortKey, &lb.filters.SortAsc, isOSOpsSuite(lb.filters.Suite), resetPage)
 			if lb.filters.hasActiveFilters() {
 				inlineButton(design.ButtonGhost, tr("community.leaderboard.filter.reset")).OnClick(func() {
 					lb.filters = defaultLeaderboardFilters()
@@ -283,14 +290,23 @@ func renderLeaderboardGroupSelect(selected *string) {
 	})
 }
 
-func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, onChanged func()) {
+func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, showOSSorts bool, onChanged func()) {
 	options := []richSelectOption[string]{
 		{Value: leaderboardSortPassRate, Label: tr("community.leaderboard.sort.pass_rate")},
-		{Value: leaderboardSortSpeed, Label: tr("community.leaderboard.sort.speed")},
-		{Value: leaderboardSortMemory, Label: tr("community.leaderboard.sort.memory")},
-		{Value: leaderboardSortLatency, Label: tr("community.leaderboard.sort.latency")},
-		{Value: leaderboardSortDate, Label: tr("community.leaderboard.sort.date")},
 	}
+	if showOSSorts {
+		options = append(options,
+			richSelectOption[string]{Value: leaderboardSortOSWindows, Label: tr("community.leaderboard.sort.os_windows")},
+			richSelectOption[string]{Value: leaderboardSortOSLinux, Label: tr("community.leaderboard.sort.os_linux")},
+			richSelectOption[string]{Value: leaderboardSortOSMacOS, Label: tr("community.leaderboard.sort.os_macos")},
+		)
+	}
+	options = append(options,
+		richSelectOption[string]{Value: leaderboardSortSpeed, Label: tr("community.leaderboard.sort.speed")},
+		richSelectOption[string]{Value: leaderboardSortMemory, Label: tr("community.leaderboard.sort.memory")},
+		richSelectOption[string]{Value: leaderboardSortLatency, Label: tr("community.leaderboard.sort.latency")},
+		richSelectOption[string]{Value: leaderboardSortDate, Label: tr("community.leaderboard.sort.date")},
+	)
 	sortDraft := bindSettingDraft(*sortKey, func(next string) {
 		if next == *sortKey {
 			return
@@ -345,9 +361,10 @@ func (s *viewState) renderLeaderboardEmpty(lb *leaderboardUIState, totalRaw int)
 func (s *viewState) renderLeaderboardGroup(lb *leaderboardUIState, grp leaderboardGroup, grouped bool) ui.Element {
 	t := tokens()
 	expanded := lb.expandedGroups[grp.Key]
+	osOpsCols := isOSOpsSuite(lb.filters.Suite)
 	col := ui.Column().Key("lb-grp-"+grp.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
 	col.Children(func() {
-		s.renderLeaderboardRow(grp.Lead, len(grp.Rest), grouped, &expanded, func() {
+		s.renderLeaderboardRow(grp.Lead, osOpsCols, len(grp.Rest), grouped, &expanded, func() {
 			lb.expandedGroups[grp.Key] = !lb.expandedGroups[grp.Key]
 			s.notify()
 		})
@@ -357,7 +374,7 @@ func (s *viewState) renderLeaderboardGroup(lb *leaderboardUIState, grp leaderboa
 					if idx > 0 {
 						cardDivider()
 					}
-					s.renderLeaderboardRow(subRow, 0, false, nil, nil)
+					s.renderLeaderboardRow(subRow, osOpsCols, 0, false, nil, nil)
 				}
 			}).Key("lb-grp-rest-" + grp.Key)
 		}
@@ -367,12 +384,14 @@ func (s *viewState) renderLeaderboardGroup(lb *leaderboardUIState, grp leaderboa
 
 func (s *viewState) renderLeaderboardRow(
 	row leaderboardRow,
+	osOpsColumns bool,
 	extraCount int,
 	grouped bool,
 	expanded *bool,
 	onToggle func(),
 ) {
 	t := tokens()
+	osOps := osOpsBreakdownFromLeaderboardRow(row)
 	ui.Row().Key("lb-row-"+row.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Padding(t.Space.Inset.ControlY, 0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -403,9 +422,17 @@ func (s *viewState) renderLeaderboardRow(
 					tertiaryCaption("· " + formatShortISODate(row.Date)).Style(style.SingleLine(true))
 				}
 			})
+			if !osOpsColumns && osOps.Any {
+				renderOSOpsInlineStrip(osOps, false)
+			}
 		})
 		ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			renderLeaderboardMetricCell(tr("community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(row), 102)
+			if osOpsColumns {
+				for _, item := range osOps.Items {
+					renderLeaderboardMetricCell(tr(item.LabelKey), formatOSOpsMetricCell(item), 84)
+				}
+			}
 			renderLeaderboardMetricCell(tr("community.leaderboard.col.speed"), formatLeaderboardSpeed(row), 116)
 			renderLeaderboardMetricCell(tr("community.leaderboard.col.memory"), formatLeaderboardMem(row), 76)
 			renderLeaderboardMetricCell(tr("community.leaderboard.col.latency"), formatLeaderboardLatency(row), 70)

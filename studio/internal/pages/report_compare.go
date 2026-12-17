@@ -55,8 +55,9 @@ func (s *viewState) reportCompareView() {
 		}
 		leftHeader, rightHeader := s.comparisonReportNameFor(comparison.LeftRef), s.comparisonReportNameFor(comparison.RightRef)
 		s.compareQualitySummary(comparison, leftHeader, rightHeader)
-		for _, run := range comparison.Runs {
+		for i, run := range comparison.Runs {
 			s.compareRunCard(run, leftHeader, rightHeader)
+			s.compareRunCategoriesCard(i, run, leftHeader, rightHeader)
 		}
 		s.compareCasesCard(comparison.Cases, leftHeader, rightHeader)
 	})
@@ -204,6 +205,102 @@ func compareMetricRow(label, left, right string) {
 		func() { renderCompareValueCell(left, t.Type.Body, true) },
 		func() { renderCompareValueCell(right, t.Type.Body, true) },
 	)
+}
+
+func compareDeltaColumnWidth() float32 {
+	c := ui.Current()
+	return c.Theme().Space(pick(compactLayout(), float32(16), float32(20)))
+}
+
+func compareMetricsQualityComplete(m *core.ReportCompareMetrics) bool {
+	if m == nil {
+		return false
+	}
+	if m.QualityComplete != nil {
+		return *m.QualityComplete
+	}
+	return m.Rate != nil
+}
+
+func (s *viewState) compareRunCategoriesCard(idx int, run core.ReportCompareRun, leftHeader, rightHeader string) {
+	var leftCats, rightCats []core.ReportCategory
+	leftComplete := compareMetricsQualityComplete(run.Left)
+	rightComplete := compareMetricsQualityComplete(run.Right)
+	if run.Left != nil {
+		leftCats = run.Left.Categories
+	}
+	if run.Right != nil {
+		rightCats = run.Right.Categories
+	}
+	catRows, allOSOps := buildCompareCategoryRows(leftCats, rightCats)
+	if len(catRows) == 0 {
+		return
+	}
+	t, colW, deltaW := tokens(), compareColumnWidth(), compareDeltaColumnWidth()
+	titleKey := pick(allOSOps, "nodes.compare.os_breakdown", "nodes.compare.categories")
+	cardColumn(t.Space.Rel.Atomic, func() {
+		hCenter(t.Space.Rel.Group, func() {
+			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				hCenter(t.Space.Rel.Tight, func() {
+					design.Icon(remixicon.Layers).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
+					heading(tr(titleKey), 2)
+				})
+			})
+			for _, hdr := range []struct {
+				text string
+				w    float32
+			}{
+				{leftHeader, colW},
+				{rightHeader, colW},
+				{tr("nodes.compare.delta"), deltaW},
+			} {
+				ui.Box().Style(style.Width(hdr.w), style.NoShrink(true), style.Align(style.End)).Children(func() {
+					el := ui.Text(hdr.text).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MaxWidth(hdr.w), style.SingleLine(true)).TruncateMiddle()
+					studioTooltipIfTruncated(el, hdr.text, hdr.text, t.Type.Caption, true)
+				})
+			}
+		}).Style(style.Width(style.Fill))
+
+		for _, row := range catRows {
+			reportKVDivider()
+			leftVal := formatCompareCategoryCell(row.Left, leftComplete)
+			rightVal := formatCompareCategoryCell(row.Right, rightComplete)
+			deltaVal, deltaSign := formatCompareCategoryDelta(row.Left, row.Right, leftComplete, rightComplete)
+			deltaColor := t.Color.FgSecondary
+			if deltaVal == compareMissing {
+				deltaColor = t.Color.FgTertiary
+			} else if deltaSign > 0 {
+				deltaColor = semanticAccentColor(t.Color.Success)
+			} else if deltaSign < 0 {
+				deltaColor = semanticAccentColor(t.Color.Danger)
+			}
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					lblEl := secondaryCaption(row.Label).Style(style.MinWidth(0), style.MaxLines(2))
+					studioTooltipIfTruncated(lblEl, row.Label, row.Label, t.Type.Caption, false)
+				})
+				ui.Box().Style(style.Width(colW), style.NoShrink(true), style.Align(style.End)).Children(func() {
+					renderCompareValueCell(leftVal, t.Type.Body, true)
+				})
+				ui.Box().Style(style.Width(colW), style.NoShrink(true), style.Align(style.End)).Children(func() {
+					renderCompareValueCell(rightVal, t.Type.Body, true)
+				})
+				ui.Box().Style(style.Width(deltaW), style.NoShrink(true), style.Align(style.End)).Children(func() {
+					attrs := []style.Attr{
+						style.FontSize(t.Type.Body),
+						style.FontFeatures("tnum"),
+						style.TextColor(deltaColor),
+						style.MaxWidth(deltaW),
+						style.SingleLine(true),
+					}
+					if deltaSign != 0 {
+						attrs = append(attrs, style.FontWeight(600))
+					}
+					ui.Text(deltaVal).Style(attrs...).Selectable()
+				})
+			})
+		}
+	}).Key(fmt.Sprintf("report-compare-categories-%d-%s", idx, run.Model))
 }
 
 func (s *viewState) compareCasesCard(cases []core.ReportCompareCase, leftHeader, rightHeader string) {

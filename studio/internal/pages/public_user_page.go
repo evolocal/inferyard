@@ -275,7 +275,7 @@ func (s *viewState) publicUserView() {
 				if i > 0 {
 					cardDivider()
 				}
-				s.renderLeaderboardRow(row, 0, false, nil, nil)
+				s.renderLeaderboardRow(row, false, 0, false, nil, nil)
 			}
 		})
 	})

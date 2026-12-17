@@ -23,27 +23,31 @@ const (
 	cliUserAgent            = "InferYard-CLI/1"
 )
 
+// CategoryScore holds per-category pass counts and pass rate (matching catalog.CategoryScore).
+type CategoryScore = catalog.CategoryScore
+
 // AggregateEntry mirrors public_community_aggregates from Supabase.
 type AggregateEntry struct {
-	ArtifactID            string   `json:"artifact_id"`
-	HardwareClass         string   `json:"hardware_class"`
-	Engine                string   `json:"engine"`
-	Backend               string   `json:"backend"`
-	Suite                 string   `json:"suite"`
-	BundleVersion         string   `json:"bundle_version"`
-	ScorerVersion         string   `json:"scorer_version"`
-	ReasoningMode         string   `json:"reasoning_mode"`
-	SpeedMetric           string   `json:"speed_metric"`
-	MedianTPS             *float64 `json:"median_tps"`
-	P25TPS                *float64 `json:"p25_tps"`
-	P75TPS                *float64 `json:"p75_tps"`
-	MedianPassRate        *float64 `json:"median_pass_rate"`
-	SampleCount           int      `json:"sample_count"`
-	ContributorCount      int      `json:"contributor_count"`
-	UpdatedAt             string   `json:"updated_at"`
-	MedianPeakMemBytes    *int64   `json:"median_peak_mem_bytes,omitempty"`
-	MedianPeakGPUMemBytes *int64   `json:"median_peak_gpu_mem_bytes,omitempty"`
-	MedianLatencyP50Ms    *float64 `json:"median_latency_p50_ms,omitempty"`
+	ArtifactID              string             `json:"artifact_id"`
+	HardwareClass           string             `json:"hardware_class"`
+	Engine                  string             `json:"engine"`
+	Backend                 string             `json:"backend"`
+	Suite                   string             `json:"suite"`
+	BundleVersion           string             `json:"bundle_version"`
+	ScorerVersion           string             `json:"scorer_version"`
+	ReasoningMode           string             `json:"reasoning_mode"`
+	SpeedMetric             string             `json:"speed_metric"`
+	MedianTPS               *float64           `json:"median_tps"`
+	P25TPS                  *float64           `json:"p25_tps"`
+	P75TPS                  *float64           `json:"p75_tps"`
+	MedianPassRate          *float64           `json:"median_pass_rate"`
+	SampleCount             int                `json:"sample_count"`
+	ContributorCount        int                `json:"contributor_count"`
+	UpdatedAt               string             `json:"updated_at"`
+	MedianPeakMemBytes      *int64             `json:"median_peak_mem_bytes,omitempty"`
+	MedianPeakGPUMemBytes   *int64             `json:"median_peak_gpu_mem_bytes,omitempty"`
+	MedianLatencyP50Ms      *float64           `json:"median_latency_p50_ms,omitempty"`
+	MedianCategoryPassRates map[string]float64 `json:"median_category_pass_rates,omitempty"`
 }
 
 // SubmissionPayload matches community-submission.v1 accepted by inferyard-submit.
@@ -64,10 +68,11 @@ type SubmissionPayload struct {
 	ReasoningMode        string          `json:"reasoning_mode"`
 	SpeedMetric          string          `json:"speed_metric"`
 	SpeedTPS             *float64        `json:"speed_tps"`
-	Passed               *int            `json:"passed"`
-	Total                *int            `json:"total"`
-	PassRate             *float64        `json:"pass_rate"`
-	PeakMemBytes         *int64          `json:"peak_mem_bytes"`
+	Passed               *int                     `json:"passed"`
+	Total                *int                     `json:"total"`
+	PassRate             *float64                 `json:"pass_rate"`
+	CategoryScores       map[string]CategoryScore `json:"category_scores,omitempty"`
+	PeakMemBytes         *int64                   `json:"peak_mem_bytes"`
 	PeakGPUMemBytes      *int64          `json:"peak_gpu_mem_bytes"`
 	DecodeTPS            *float64        `json:"decode_tps"`
 	OutputTPS            *float64        `json:"output_tps"`

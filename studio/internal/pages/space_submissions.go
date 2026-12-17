@@ -83,6 +83,9 @@ func (s *viewState) renderMySubmissionCard(
 				metaText := fmt.Sprintf("%s/%s · %s · %s@%s · %s",
 					sub.Engine, sub.Backend, hwLabel, sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))
 				tertiaryCaption(metaText).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+				if osOps := osOpsBreakdownFromCategoryScores(sub.CategoryScores); osOps.Any {
+					renderOSOpsInlineStrip(osOps, false)
+				}
 			})
 
 			ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {

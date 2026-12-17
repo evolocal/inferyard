@@ -42,6 +42,24 @@ const modelEvidenceSchemaJSON = `{
           "total": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] },
           "coding_passed": { "type": "integer", "minimum": 0 },
           "coding_total": { "type": "integer", "minimum": 1 },
+          "category_scores": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 16,
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,31}$": {
+                "type": "object",
+                "properties": {
+                  "passed": { "type": "integer", "minimum": 0, "maximum": 100000 },
+                  "total": { "type": "integer", "minimum": 1, "maximum": 100000 },
+                  "pass_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+                },
+                "required": ["passed", "total", "pass_rate"],
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
           "pass_rate": { "anyOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }] },
           "speed_tps": { "anyOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
           "speed_metric": { "anyOf": [{ "type": "string", "enum": ["decode_tps", "output_tps"] }, { "type": "null" }] },
