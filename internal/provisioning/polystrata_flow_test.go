@@ -214,6 +214,8 @@ if "--output" in args:
 
 	// Also verify inherited STRATA_SOURCE=modelscope / ms keeps ProxyOrigin even when HF_ENDPOINT is set.
 	msEnv := psEnvMap(nil)
+	delete(msEnv, "NO_PROXY")
+	delete(msEnv, "no_proxy")
 	msEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
 	msEnv["STRATA_SOURCE"] = "modelscope"
 	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
@@ -226,6 +228,8 @@ if "--output" in args:
 		t.Fatalf("AcquirePolystrataModel(inherited modelscope) failed: %v", err)
 	}
 	msAliasEnv := psEnvMap(nil)
+	delete(msAliasEnv, "NO_PROXY")
+	delete(msAliasEnv, "no_proxy")
 	msAliasEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
 	msAliasEnv["STRATA_SOURCE"] = "ms"
 	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
@@ -267,8 +271,8 @@ if "--output" in args:
 				t.Fatalf("acquire run with HF mirror expected direct proxy bypass (NO_PROXY=*), got %+v", got)
 			}
 		case 2, 3:
-			if got["https_proxy"] != "http://127.0.0.1:7890" || got["no_proxy"] == "*" || !strings.Contains(got["no_proxy"], "modelscope.cn") {
-				t.Fatalf("inherited modelscope run %d must preserve proxy with modelscope.cn NO_PROXY, got %+v", i, got)
+			if got["https_proxy"] != "http://127.0.0.1:7890" || got["no_proxy"] != "" {
+				t.Fatalf("inherited modelscope run %d must preserve baseline proxy without adding NO_PROXY, got %+v", i, got)
 			}
 		}
 	}

@@ -136,7 +136,7 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv 
 			"hf.co", ".hf.co", "huggingface.co", ".huggingface.co",
 		)
 		runEnv = psReplaceNoProxyEnv(runEnv, merged)
-	} else if proxyOrigin != "" && isModelScopeSource {
+	} else if proxyOrigin != "" && strings.EqualFold(strings.TrimSpace(modelSource), "modelscope") {
 		merged := MergeNoProxy(psLookupEnvValue(envMap, "NO_PROXY"), psLookupEnvValue(envMap, "no_proxy"), "modelscope.cn", ".modelscope.cn")
 		runEnv = psReplaceNoProxyEnv(runEnv, merged)
 	}
