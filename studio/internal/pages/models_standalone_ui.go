@@ -229,7 +229,7 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 	ui.Column().Key("standalone-subrow-inner-"+installedModelKey(m)).Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 		switch sub.rowState {
 		case "preparing", "starting", "running", "stopping":
-			studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if sub.endpoint != "" {
 					epEl := captionNum(sub.endpoint).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 					studioTooltipIfTruncated(epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
@@ -249,6 +249,15 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 						s.openEngineCardLog(sub.logPath)
 						s.notify()
 					})
+				}
+				if sub.rowState == "running" {
+					chatLabel := tr("models.serve.action.chat")
+					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, chatLabel).
+						Label(chatLabel + " · " + m.Name).Style(style.NoShrink(true)).Disabled(s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(sub.svc))).
+						OnClick(func() {
+							s.openChatForService(sub.svc)
+							s.notify()
+						})
 				}
 			})
 		case "failed":

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -104,22 +105,24 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 	isActive := isThinking || isStreamingBody
 	reduced := !motionAnimated()
 
+	thinkText := strings.TrimLeft(msg.Thinking, " \t\r\n")
 	var thinkBuf *design.StreamBuffer
-	if msg.Thinking != "" || isThinking {
+	if thinkText != "" || isThinking {
 		thinkBuf = s.streams.Sync("chat-think-"+msg.ID, design.StreamConfig{
 			Effect: design.StreamEffectDecode,
 			Unit:   design.StreamUnitLetter,
-		}, msg.Thinking, isThinking)
+		}, thinkText, isThinking)
 	} else {
 		thinkBuf = s.streams.FinishIfExists("chat-think-" + msg.ID)
 	}
 
+	bodyText := pick(strings.TrimSpace(msg.Content) != "", msg.Content, "")
 	var bodyBuf *design.StreamBuffer
-	if msg.Content != "" || isStreamingBody {
+	if bodyText != "" || isStreamingBody {
 		bodyBuf = s.streams.Sync("chat-body-"+msg.ID, design.StreamConfig{
 			Effect: design.StreamEffectBlurIn,
 			Unit:   design.StreamUnitWord,
-		}, msg.Content, isStreamingBody)
+		}, bodyText, isStreamingBody)
 	} else {
 		bodyBuf = s.streams.FinishIfExists("chat-body-" + msg.ID)
 	}
@@ -135,7 +138,7 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		visibleBody = bodyBuf.VisibleText()
 	}
 	hasVisibleBody := strings.TrimSpace(visibleBody) != ""
-	hasThinkBlock := thinkBuf != nil && msg.Thinking != ""
+	hasThinkBlock := thinkBuf != nil && thinkText != ""
 
 	var waitBuf *design.StreamBuffer
 	var waitKey string
@@ -172,9 +175,10 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 					})
 				}
 				if waitBuf != nil {
+					waitLabel := tr(pick(isThinking, "chat.wait.thinking", "chat.wait.generating"))
 					waitOpts := design.StreamWaitOptions{
 						Key:       waitKey,
-						Label:     tr("chat.wait.thinking"),
+						Label:     waitLabel,
 						Font:      ui.Font{Family: geistFontFamily, Size: t.Type.Caption, Weight: 500, Lang: uiLang()},
 						Ink:       t.Color.FgPrimary,
 						Dark:      currentTheme().Dark,
@@ -226,7 +230,13 @@ func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *des
 
 	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !thinkBuf.Settled()
 	title := tr("chat.thinking.header")
-	if msg.Metrics.ThinkingMs > 0 {
+	if isThinking {
+		if msg.Metrics.ThinkingMs >= 100 {
+			title = trf("chat.thinking.active_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
+		} else {
+			title = tr("chat.status.thinking")
+		}
+	} else if msg.Metrics.ThinkingMs > 0 {
 		title = trf("chat.thinking.header_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 	}
 	ui.Column().Key("chat-think-"+msg.ID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -257,6 +267,9 @@ func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *des
 				design.Icon(icon).Style(style.Width(13), style.Height(13), style.NoShrink(true), fgStyle).Role(ui.RoleNone)
 			})
 			ui.Text(title).Style(style.FontWeight(500), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), fgStyle, style.SingleLine(true))
+			if isThinking {
+				dotLoader(dots.PatternTyping, 12, t.Color.Accent, "")
+			}
 		})
 
 		collapseReveal("chat-think-body-"+msg.ID, expanded && hasVisibleThink, t.Space.Rel.Atomic, func() {

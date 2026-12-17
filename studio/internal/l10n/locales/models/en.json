@@ -70,6 +70,7 @@
   "models.catalog.empty_title": "Downloadable Models Unavailable",
   "models.catalog.empty_desc": "You can still paste a Hugging Face or ModelScope URL below to download a model.",
   "models.catalog.offline_desc": "This machine is offline with no cached hardware snapshot. Reconnect to browse and download models.",
+  "models.serve.action.chat": "Chat",
   "models.serve.action.dismiss_error": "Dismiss error",
   "models.serve.action.switch_confirm": "Stop & Switch",
   "models.serve.badge.failed": "Failed",

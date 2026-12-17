@@ -109,6 +109,7 @@ type TextBoxOptions struct {
 	LeadingIcon                   *ui.SVG
 	LeadingText, Placeholder      string
 	OnSubmit                      func()
+	OnTextKey                     func(ui.TextKey) bool
 	MaxLength                     int
 	Lines                         [2]int
 }
@@ -117,12 +118,18 @@ type TextBoxOptions struct {
 func TextBox(value *ui.Signal[string], options TextBoxOptions) ui.Element {
 	if options.Multiline {
 		ta := ui.TextAreaBase(value).ReadOnly(options.ReadOnly).Placeholder(options.Placeholder).OnSubmit(options.OnSubmit).MaxLength(options.MaxLength)
+		if options.OnTextKey != nil {
+			ta.OnTextKey(options.OnTextKey)
+		}
 		if options.Lines[0] > 0 || options.Lines[1] > 0 {
 			ta.Lines(options.Lines[0], options.Lines[1])
 		}
 		return styleTextBox(ta.Element, options)
 	}
 	ti := ui.TextInputBase(value).ReadOnly(options.ReadOnly).Placeholder(options.Placeholder).OnSubmit(options.OnSubmit).Password(options.Password).MaxLength(options.MaxLength)
+	if options.OnTextKey != nil {
+		ti.OnTextKey(options.OnTextKey)
+	}
 	return styleTextBox(ti.Element, options)
 }
 

@@ -218,9 +218,17 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 			Disabled(ch.checking).OnClick(func() { s.navigateTo("engines", ""); s.notify() })
 		return
 	}
-	if _, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
-		morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, tr("overview.rec.action.view_service")).
-			OnClick(func() { s.navigateTo("services", ""); s.notify() })
+	if runningSvc, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
+		hCenter(tokens().Space.Rel.Tight, func() {
+			outlineButton(tr("overview.rec.action.view_service")).
+				OnClick(func() { s.navigateTo("services", ""); s.notify() })
+			morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, tr("models.serve.action.chat")).
+				Disabled(runningSvc.State != "running" || s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(runningSvc))).
+				OnClick(func() {
+					s.openChatForService(runningSvc)
+					s.notify()
+				})
+		})
 		return
 	}
 	label := trf("models.card.launch", "engine", modelEngineLabel(plan.engine))
