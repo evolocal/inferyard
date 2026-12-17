@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"time"
 )
 
@@ -26,6 +24,7 @@ const (
 	SweepItemDone         = "done"
 	SweepItemFailed       = "failed"
 	SweepItemSkipped      = "skipped"
+	SweepItemSmokeBlocked = "smoke_blocked"
 	SweepModeCombo        = "combo"
 	sweepComboRound       = 1
 )
@@ -51,8 +50,15 @@ type SweepItem struct {
 	PriorTaskIDs  []string              `json:"prior_task_ids,omitempty"`
 	PriorRunIDs   []string              `json:"prior_run_ids,omitempty"`
 	PriorRunPaths []string              `json:"prior_run_paths,omitempty"`
-	ReportPath    string                `json:"report_path,omitempty"`
-	Metrics       *ReportCompareMetrics `json:"metrics,omitempty"`
+	ReportPath           string                `json:"report_path,omitempty"`
+	Metrics              *ReportCompareMetrics `json:"metrics,omitempty"`
+	SmokeTaskID          string                `json:"smoke_task_id,omitempty"`
+	SmokeRunID           string                `json:"smoke_run_id,omitempty"`
+	SmokeRunPath         string                `json:"smoke_run_path,omitempty"`
+	SmokeReportPath      string                `json:"smoke_report_path,omitempty"`
+	SmokeMetrics         *ReportCompareMetrics `json:"smoke_metrics,omitempty"`
+	SmokePassed          bool                  `json:"smoke_passed,omitempty"`
+	SmokeReason          string                `json:"smoke_reason,omitempty"`
 	Exclusivity          string                `json:"exclusivity,omitempty"`
 	Lossy                bool                  `json:"lossy,omitempty"`
 	LossyReasons         []string              `json:"lossy_reasons,omitempty"`
@@ -77,10 +83,12 @@ type SweepRecord struct {
 	Family         string                 `json:"family"`
 	Base           StandaloneStartRequest `json:"base"`
 	Axes           []SweepAxis            `json:"axes"`
-	Bundle         string                 `json:"bundle"`
-	ReasoningMode  string                 `json:"reasoning_mode,omitempty"`
-	SpeedFloorTPS  float64                `json:"speed_floor_tps"`
-	Hardware       SweepHardware          `json:"hardware"`
+	Bundle           string                 `json:"bundle"`
+	ReasoningMode    string                 `json:"reasoning_mode,omitempty"`
+	SpeedFloorTPS    float64                `json:"speed_floor_tps"`
+	SmokeEnabled     bool                   `json:"smoke_enabled,omitempty"`
+	SmokeMinPassRate float64                `json:"smoke_min_pass_rate,omitempty"`
+	Hardware         SweepHardware          `json:"hardware"`
 	Items          []SweepItem            `json:"items"`
 	Mode           string                 `json:"mode,omitempty"`
 	Combo          *SweepCombo            `json:"combo,omitempty"`
@@ -174,21 +182,6 @@ func (s *Service) sweepsWorkspace() (string, *ApiError) {
 	return "", Conflict("settings_incomplete")
 }
 
-func validSweepID(id string) bool {
-	return id != "" && strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") == ""
-}
-
-func realEntry(path string, wantDir bool) bool {
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return true
-	}
-	if err != nil || info.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	return info.IsDir() == wantDir && (wantDir || info.Mode().IsRegular())
-}
-
 func (s *Service) sweepsRootDir() (string, string, *ApiError) {
 	ws, apiErr := s.sweepsWorkspace()
 	if apiErr != nil {
@@ -222,52 +215,6 @@ func (s *Service) sweepPath(id string) (string, *ApiError) {
 		return "", Err("invalid_input")
 	}
 	return path, nil
-}
-
-func validSweepItem(it SweepItem) bool {
-	switch it.Status {
-	case SweepItemPending, SweepItemExcluded, SweepItemRunning, SweepItemDone, SweepItemFailed, SweepItemSkipped:
-	default:
-		return false
-	}
-	r := it.Request
-	return !r.LANAccess && r.Port == 0 && r.PresetName == "" &&
-		validateStoredSweepRequest(r) == nil && validateEngineArgsCredentials(it.Params.ExtraArgs) == nil &&
-		validateEngineArgsCredentials(it.Command) == nil
-}
-
-func validSweepRecord(rec SweepRecord, id string) bool {
-	switch rec.State {
-	case SweepStateRunning, SweepStateInterrupted, SweepStateCompleted, SweepStateCancelled:
-	default:
-		return false
-	}
-	_, createdErr := time.Parse(time.RFC3339Nano, rec.CreatedAt)
-	hw := bytes.TrimSpace(rec.Hardware.Hardware)
-	if rec.SchemaVersion != sweepSchemaVersion || rec.ID != id || createdErr != nil || len(rec.Items) == 0 ||
-		validateStoredSweepRequest(rec.Base) != nil || len(hw) == 0 || hw[0] != '{' || !json.Valid(hw) {
-		return false
-	}
-	switch rec.Mode {
-	case "":
-	case SweepModeCombo:
-		if c := rec.Combo; c == nil || len(c.Engines) == 0 || len(c.Models) == 0 || c.PromoteK <= 0 {
-			return false
-		}
-	default:
-		return false
-	}
-	for _, it := range rec.Items {
-		if !validSweepItem(it) {
-			return false
-		}
-	}
-	if r := rec.Recommendation; r != nil && r.Index != nil {
-		if _, ok := rec.ItemByIndex(*r.Index); !ok {
-			return false
-		}
-	}
-	return true
 }
 
 func (rec SweepRecord) ItemByIndex(idx int) (SweepItem, bool) {
@@ -388,27 +335,6 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 		out[i] = item.rec
 	}
 	return out, skipped, nil
-}
-
-func extractHardware(snapshot json.RawMessage) json.RawMessage {
-	var doc struct {
-		Hardware json.RawMessage `json:"hardware"`
-	}
-	if json.Unmarshal(snapshot, &doc) != nil || len(bytes.TrimSpace(doc.Hardware)) == 0 || bytes.Equal(bytes.TrimSpace(doc.Hardware), []byte("null")) {
-		return nil
-	}
-	return doc.Hardware
-}
-
-func sweepContextError(ctx context.Context) *ApiError {
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return Err("device_check_timeout")
-	}
-	return Err("cancelled")
-}
-
-func isRefreshInProgress(apiErr *ApiError) bool {
-	return apiErr != nil && apiErr.Code == "conflict" && apiErr.Details["reason"] == "refresh_in_progress"
 }
 
 func (s *Service) subscribeBusWake() (<-chan struct{}, func()) {

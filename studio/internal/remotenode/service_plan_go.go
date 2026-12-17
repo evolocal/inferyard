@@ -18,6 +18,7 @@ import (
 
 type servicePlanOverrides struct {
 	lanAccess bool
+	formal    bool
 	gpuLayers *int
 	threads   *int
 	extraArgs []string
@@ -53,8 +54,10 @@ func prepareServicePlanDirect(
 	if rpcErr := validatePreparedPlan(plan, port); rpcErr != nil {
 		return servicePlanResult{}, rpcErr
 	}
+	fam := firstNonEmptyString(plan["family"], params["engine_family"])
 	applied, err := preparation.ApplyServiceParams(plan, serviceDir, preparation.ServiceApplyParams{
-		Family:    firstNonEmptyString(plan["family"], params["engine_family"]),
+		Family:    fam,
+		Formal:    overrides.formal,
 		LANAccess: overrides.lanAccess,
 		GPULayers: overrides.gpuLayers,
 		Threads:   overrides.threads,
@@ -64,7 +67,11 @@ func prepareServicePlanDirect(
 	if err != nil {
 		return servicePlanResult{}, mapServicePlanError(ctx, err, "invalid_params")
 	}
-	return buildServicePlanResult(applied, params, overrides.extraArgs)
+	effectiveExtra := overrides.extraArgs
+	if overrides.formal && strings.EqualFold(fam, "mlx-lm") {
+		effectiveExtra = preparation.StripFormalMLXStandaloneArgs(overrides.extraArgs)
+	}
+	return buildServicePlanResult(applied, params, effectiveExtra)
 }
 
 func parseServicePlanOverrides(params map[string]any, port int) (servicePlanOverrides, *remote.RPCError) {
@@ -81,6 +88,13 @@ func parseServicePlanOverrides(params map[string]any, port int) (servicePlanOver
 			return out, &remote.RPCError{Code: "invalid_params", Message: "invalid_lan_access"}
 		}
 		out.lanAccess = b
+	}
+	if rawFormal, exists := params["formal"]; exists && rawFormal != nil {
+		b, ok := rawFormal.(bool)
+		if !ok {
+			return out, &remote.RPCError{Code: "invalid_params", Message: "invalid_formal"}
+		}
+		out.formal = b
 	}
 	var rpcErr *remote.RPCError
 	if out.extraArgs, rpcErr = extractAndSanitizeExtraArgs(params, out.lanAccess); rpcErr != nil {

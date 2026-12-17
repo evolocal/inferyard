@@ -110,7 +110,7 @@ func sweepRunningItem(rec core.SweepRecord, liveTask *core.RunTask) *core.SweepI
 	if liveTask != nil {
 		if tid := strings.TrimSpace(liveTask.TaskId); tid != "" {
 			for i := range rec.Items {
-				if strings.TrimSpace(rec.Items[i].TaskID) == tid {
+				if strings.TrimSpace(rec.Items[i].TaskID) == tid || strings.TrimSpace(rec.Items[i].SmokeTaskID) == tid {
 					return &rec.Items[i]
 				}
 			}
@@ -329,12 +329,19 @@ func preserveSweepQualityBackfill(next *core.SweepRecord, prev core.SweepRecord)
 }
 
 func sweepProgressCounts(rec core.SweepRecord) (done, failed, excluded, skipped, active int) {
+	done, failed, blocked, excluded, skipped, active := sweepDetailedCounts(rec)
+	return done, failed, excluded, skipped + blocked, active
+}
+
+func sweepDetailedCounts(rec core.SweepRecord) (done, failed, blocked, excluded, skipped, active int) {
 	for _, it := range rec.Items {
 		switch it.Status {
 		case core.SweepItemDone:
 			done++
 		case core.SweepItemFailed:
 			failed++
+		case core.SweepItemSmokeBlocked:
+			blocked++
 		case core.SweepItemExcluded:
 			excluded++
 		case core.SweepItemSkipped:

@@ -72,53 +72,58 @@ func (s *viewState) buildSweepRunLookupForNode(nodeID string) sweepRunLookup {
 		if rec.ID == "" || cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != targetNode {
 			continue
 		}
-		for _, it := range rec.Items {
-			itemOrder++
-			runPath := cleanMatchPath(it.RunPath)
-			runID := strings.TrimSpace(it.RunID)
-			taskID := strings.TrimSpace(it.TaskID)
-			lookup.byPath.add(runPath, rec.ID)
-			for _, p := range it.PriorRunPaths {
-				lookup.byPath.add(cleanMatchPath(p), rec.ID)
-			}
-			lookup.byRunID.add(runID, rec.ID)
-			for _, rid := range it.PriorRunIDs {
-				lookup.byRunID.add(strings.TrimSpace(rid), rec.ID)
-			}
-			lookup.byTaskID.add(taskID, rec.ID)
-			for _, tid := range it.PriorTaskIDs {
-				lookup.byTaskID.add(strings.TrimSpace(tid), rec.ID)
-			}
-			if taskID != "" || runPath != "" || runID != "" {
-				disp := sweepItemDisplay{
-					order:  itemOrder,
-					model:  strings.TrimSpace(it.Request.Model),
-					engine: strings.TrimSpace(it.Request.Engine),
-					family: cmp.Or(it.Family, rec.Family),
-				}
-				if taskID != "" {
-					if _, exists := lookup.displayByTaskID[taskID]; !exists {
-						setMap(&lookup.displayByTaskID, taskID, disp)
-					}
-				}
-				if runPath != "" {
-					if _, exists := lookup.displayByPath[runPath]; !exists {
-						setMap(&lookup.displayByPath, runPath, disp)
-					}
-				}
-				if runID != "" {
-					if _, exists := lookup.displayByRunID[runID]; !exists {
-						setMap(&lookup.displayByRunID, runID, disp)
-					}
-				}
-			}
-			repKey := normalizeReportLookupKey(it.ReportPath)
+		addReport := func(raw string) {
+			repKey := normalizeReportLookupKey(raw)
 			lookup.byReportPath.add(repKey, rec.ID)
 			if repKey != "" && !strings.HasPrefix(repKey, "remote://") {
 				if base := filepath.Base(repKey); base != "" && base != "." && base != "/" {
 					lookup.byReportID.add(base, rec.ID)
 				}
 			}
+		}
+		for _, it := range rec.Items {
+			itemOrder++
+			runPath, smokeRunPath := cleanMatchPath(it.RunPath), cleanMatchPath(it.SmokeRunPath)
+			runID, smokeRunID := strings.TrimSpace(it.RunID), strings.TrimSpace(it.SmokeRunID)
+			taskID, smokeTaskID := strings.TrimSpace(it.TaskID), strings.TrimSpace(it.SmokeTaskID)
+			lookup.byPath.add(runPath, rec.ID)
+			lookup.byPath.add(smokeRunPath, rec.ID)
+			for _, p := range it.PriorRunPaths {
+				lookup.byPath.add(cleanMatchPath(p), rec.ID)
+			}
+			lookup.byRunID.add(runID, rec.ID)
+			lookup.byRunID.add(smokeRunID, rec.ID)
+			for _, rid := range it.PriorRunIDs {
+				lookup.byRunID.add(strings.TrimSpace(rid), rec.ID)
+			}
+			lookup.byTaskID.add(taskID, rec.ID)
+			lookup.byTaskID.add(smokeTaskID, rec.ID)
+			for _, tid := range it.PriorTaskIDs {
+				lookup.byTaskID.add(strings.TrimSpace(tid), rec.ID)
+			}
+			if taskID != "" || smokeTaskID != "" || runPath != "" || smokeRunPath != "" || runID != "" || smokeRunID != "" {
+				disp := sweepItemDisplay{
+					order:  itemOrder,
+					model:  strings.TrimSpace(it.Request.Model),
+					engine: strings.TrimSpace(it.Request.Engine),
+					family: cmp.Or(it.Family, rec.Family),
+				}
+				addDisplay := func(dst *map[string]sweepItemDisplay, k string) {
+					if k != "" {
+						if _, exists := (*dst)[k]; !exists {
+							setMap(dst, k, disp)
+						}
+					}
+				}
+				addDisplay(&lookup.displayByTaskID, taskID)
+				addDisplay(&lookup.displayByTaskID, smokeTaskID)
+				addDisplay(&lookup.displayByPath, runPath)
+				addDisplay(&lookup.displayByPath, smokeRunPath)
+				addDisplay(&lookup.displayByRunID, runID)
+				addDisplay(&lookup.displayByRunID, smokeRunID)
+			}
+			addReport(it.ReportPath)
+			addReport(it.SmokeReportPath)
 		}
 	}
 	s.sweepLookupCache.byNode[targetNode] = lookup

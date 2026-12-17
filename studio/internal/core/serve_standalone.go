@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/engines"
@@ -29,6 +28,7 @@ type StandaloneStartRequest struct {
 	GPULayers   *int     `json:"gpu_layers,omitempty"`
 	Threads     *int     `json:"threads,omitempty"`
 	ExtraArgs   []string `json:"extra_args,omitempty"`
+	Formal      bool     `json:"formal,omitempty"`
 }
 
 func sanitizeSlugPart(raw string, limit int) string {
@@ -201,6 +201,9 @@ func findStandaloneRegistryEntries(reg registryData, model, engine string) (regi
 
 func existingStandaloneMatches(state EngineState, slug string, req StandaloneStartRequest) bool {
 	runningPort := cmp.Or(state.Port, portFromEndpoint(state.Endpoint))
+	if state.Family == "mlx-lm" && len(state.Command) > 1 && isFormalMLXArgs(state.Command[1:]) != req.Formal {
+		return false
+	}
 	return state.Candidate == slug && state.LANAccess == req.LANAccess && (req.Port == 0 || req.Port == runningPort)
 }
 
@@ -271,34 +274,9 @@ func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStart
 	}, EngineState{}, nil, false
 }
 
-func parsePreparedServePlanDoc(doc map[string]any) (inferyard.ServePlan, bool, error) {
-	if len(doc) == 0 {
-		return inferyard.ServePlan{}, false, nil
-	}
-	clean := make(map[string]any, len(doc))
-	for k, v := range doc {
-		if k == "plan_path" {
-			continue
-		}
-		clean[k] = v
-	}
-	if len(clean) == 0 {
-		return inferyard.ServePlan{}, false, nil
-	}
-	raw, err := json.Marshal(clean)
-	if err != nil {
-		return inferyard.ServePlan{}, true, err
-	}
-	plan, err := inferyard.ParseServePlan(raw)
-	if err != nil {
-		return inferyard.ServePlan{}, true, err
-	}
-	return plan, true, nil
-}
-
 func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir string, port int) (Startup, *ApiError) {
 	opts := preparation.ServePrepareOptions{
-		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir,
+		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir, Formal: req.Formal,
 	}
 	switch {
 	case target.engEntry.installation != "":
@@ -326,7 +304,7 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 		}
 		return servePlanToStartup(plan), nil
 	}
-	planPath := filepath.Join(serveDir, "serve-plan.json")
+	planPath := filepath.Join(serveDir, standalonePlanFilename(req.Formal))
 	if !isRegularNonSymlink(planPath) {
 		return Startup{}, Err("cli_error")
 	}
@@ -342,8 +320,8 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 }
 
 func (s *Service) resolveStandaloneStartup(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir, bindHost string) (Startup, int, *ApiError) {
-	planPath, reservedPort := filepath.Join(serveDir, "serve-plan.json"), 0
-	if cached, _, cachedPort, ok := loadCachedStandalonePlan(planPath, target.modelEntry.path, target.engEntry, req.ContextSize); ok {
+	planPath, reservedPort := filepath.Join(serveDir, standalonePlanFilename(req.Formal)), 0
+	if cached, _, cachedPort, ok := loadCachedStandalonePlanMode(planPath, target.modelEntry.path, target.engEntry, req.ContextSize, req.Formal); ok {
 		if (req.Port == 0 || req.Port == cachedPort) && s.tryReservePort(bindHost, cachedPort) {
 			return cached, cachedPort, nil
 		}
@@ -423,7 +401,16 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 	if ctx.Err() != nil {
 		return EngineState{}, Startup{}, Err("cancelled")
 	}
-	startup, lanErr := applyLANAccess(applyStandaloneArgs(startup, req), serveDir, req.LANAccess)
+	reqForApply := req
+	if req.Formal && strings.TrimSpace(startup.Family) == "mlx-lm" {
+		cleanedExtra, _ := sanitizeExtraArgs(req.ExtraArgs)
+		formalExtra, formalErr := prepareStandaloneFormalMLXArgs(startup.Family, true, cleanedExtra)
+		if formalErr != nil {
+			return EngineState{}, Startup{}, formalErr
+		}
+		reqForApply.ExtraArgs = formalExtra
+	}
+	startup, lanErr := applyLANAccess(applyStandaloneArgs(startup, reqForApply), serveDir, req.LANAccess)
 	if lanErr != nil {
 		return EngineState{}, Startup{}, lanErr
 	}

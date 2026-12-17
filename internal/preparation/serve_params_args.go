@@ -8,6 +8,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"inferyard/internal/evidence"
 )
 
 type replaceableFlagSpec struct {
@@ -44,6 +46,9 @@ var (
 			{[]string{"--cache-type-k", "-ctk"}, "-ctk"},
 			{[]string{"--cache-type-v", "-ctv"}, "-ctv"},
 			{[]string{"--parallel", "-np"}, "-np"},
+			{[]string{"-b", "--batch-size"}, "-b"},
+			{[]string{"-ub", "--ubatch-size"}, "-ub"},
+			{[]string{"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"}, "--spec-draft-n-max"},
 			{[]string{"--ple", "--shard"}, "--ple"},
 		},
 		"vllm": {
@@ -216,6 +221,71 @@ func MergeExtraServiceFlags(family string, argv []string, extraArgs []string) []
 		}
 	}
 	return append(updated, passthrough...)
+}
+
+// IsFormalMLXArgv reports whether argv launches the embedded formal mlx_server.py script.
+func IsFormalMLXArgv(argv []string) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	return IsFormalMLXStartupArgs(argv[1:])
+}
+
+// IsFormalMLXStartupArgs reports whether startup args (argv[1:]) launch formal mlx_server.py.
+func IsFormalMLXStartupArgs(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		if tok == "" {
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			if tok == "-m" {
+				return false
+			}
+			continue
+		}
+		norm := strings.ReplaceAll(tok, "\\", "/")
+		return norm == "mlx_server.py" || strings.HasSuffix(norm, "/mlx_server.py")
+	}
+	return false
+}
+
+// StripFormalMLXStandaloneArgs removes standalone mlx_lm.server-only flags (such as
+// --max-tokens) that the formal mlx_server.py adapter does not accept.
+func StripFormalMLXStandaloneArgs(args []string) []string {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		tok := strings.TrimSpace(args[i])
+		flag, _, hasEq := strings.Cut(tok, "=")
+		norm := flag
+		if strings.HasPrefix(norm, "--") {
+			norm = strings.ReplaceAll(strings.ToLower(norm), "_", "-")
+		}
+		if norm == "--max-tokens" {
+			if !hasEq && i+1 < len(args) && isValueToken(strings.TrimSpace(args[i+1])) {
+				i++
+			}
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
+}
+
+// PrepareFormalMLXExtraArgs strips standalone-only flags (--max-tokens) and validates
+// the remaining arguments against the formal mlx-lm tuning whitelist and constraints.
+func PrepareFormalMLXExtraArgs(args []string) ([]string, error) {
+	stripped := StripFormalMLXStandaloneArgs(args)
+	if len(stripped) == 0 {
+		return nil, nil
+	}
+	if err := evidence.ValidateFormalMLXExtraArgs(stripped); err != nil {
+		return nil, wrapPrepError(err)
+	}
+	return stripped, nil
 }
 
 func rewritePolystrataLANConfig(argv []string, outDir, targetHost string) ([]string, error) {

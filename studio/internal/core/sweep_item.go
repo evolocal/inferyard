@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"slices"
@@ -44,23 +45,38 @@ func (s *Service) persistOutcome(rec *SweepRecord, outcome sweepItemOutcome) swe
 	return outcome
 }
 
+type sweepRunSlot struct {
+	taskID  string
+	runID   *string
+	runPath *string
+}
+
 func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRecord, i int) (outcome sweepItemOutcome) {
 	it := &rec.Items[i]
-	if it.Status == SweepItemRunning && it.RunPath != "" {
-		complete, apiErr := t.RunComplete(it.RunPath)
-		if ctx.Err() != nil {
-			return sweepItemCancelled
+	if rec.SmokeEnabled {
+		if done, out := s.prepareSmokeResume(ctx, t, rec, it); done {
+			return out
 		}
-		if apiErr != nil {
-			log.Printf("sweep %s: item %d completeness unknown: %s", rec.ID, it.Index, apiErr.Code)
-			return sweepItemAbort
+	} else {
+		if it.Status == SweepItemRunning && it.RunPath != "" {
+			complete, apiErr := t.RunComplete(it.RunPath)
+			if ctx.Err() != nil {
+				return sweepItemCancelled
+			}
+			if apiErr != nil {
+				log.Printf("sweep %s: item %d completeness unknown: %s", rec.ID, it.Index, apiErr.Code)
+				return sweepItemAbort
+			}
+			if complete {
+				return s.finishSweepReport(ctx, t, rec, it)
+			}
 		}
-		if complete {
-			return s.finishSweepReport(ctx, t, rec, it)
-		}
+		resetSweepItemFullRun(it)
 	}
-	resetSweepItemRun(it)
-	it.Status, it.StartedAt = SweepItemRunning, now()
+	it.Status = SweepItemRunning
+	if it.StartedAt == "" {
+		it.StartedAt = now()
+	}
 	if !s.persistSweep(rec) {
 		return sweepItemAbort
 	}
@@ -93,7 +109,14 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 		failSweepItem(it, apiErr)
 		return s.persistOutcome(rec, sweepItemNext)
 	}
-	taskID, apiErr := t.StartRun(ctx, rec.ID, ready, it.Request, rec.ReasoningMode)
+	if rec.SmokeEnabled && !it.SmokePassed {
+		passed, out := s.runSweepSmokeStage(ctx, t, rec, it, ready)
+		if !passed {
+			return out
+		}
+	}
+	bundle := cmp.Or(strings.TrimSpace(rec.Bundle), SweepBundle)
+	taskID, apiErr := t.StartRun(ctx, rec.ID, ready, it.Request, bundle, rec.ReasoningMode)
 	if apiErr != nil {
 		if ctx.Err() != nil {
 			return sweepItemCancelled
@@ -102,13 +125,14 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 		return s.persistOutcome(rec, sweepItemNext)
 	}
 	it.TaskID = taskID
+	slot := sweepRunSlot{taskID: taskID, runID: &it.RunID, runPath: &it.RunPath}
 	if !s.persistSweep(rec) {
 		t.CancelRun(taskID)
 		final, _ := s.awaitSweepRunTerminal(t, taskID)
-		s.noteSweepTask(rec, it, final)
+		s.noteSweepRunTask(rec, it, slot, final)
 		return sweepItemAbort
 	}
-	task, result := s.waitSweepRun(ctx, t, rec, it)
+	task, result := s.waitSweepRunSlot(ctx, t, rec, it, slot)
 	if result != sweepItemNext {
 		return result
 	}
@@ -152,7 +176,7 @@ func appendUniqueString(dst []string, val string) []string {
 	return dst
 }
 
-func resetSweepItemRun(it *SweepItem) {
+func resetSweepItemFullRun(it *SweepItem) {
 	it.PriorTaskIDs = appendUniqueString(it.PriorTaskIDs, it.TaskID)
 	it.PriorRunIDs = appendUniqueString(it.PriorRunIDs, it.RunID)
 	it.PriorRunPaths = appendUniqueString(it.PriorRunPaths, it.RunPath)
@@ -161,31 +185,31 @@ func resetSweepItemRun(it *SweepItem) {
 	resetSweepItemTuning(it)
 }
 
-func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) bool {
-	if id := str(task.RunId); id != "" {
-		it.RunID = id
+func (s *Service) noteSweepRunTask(rec *SweepRecord, it *SweepItem, slot sweepRunSlot, task RunTask) bool {
+	if id := str(task.RunId); id != "" && slot.runID != nil {
+		*slot.runID = id
 	}
 	it.Exclusivity = upgradeExclusivity(it.Exclusivity, task.Exclusivity)
-	if path := str(task.RunPath); path != "" && path != it.RunPath {
-		it.RunPath = path
+	if path := str(task.RunPath); path != "" && slot.runPath != nil && path != *slot.runPath {
+		*slot.runPath = path
 		return s.persistSweep(rec)
 	}
 	return true
 }
 
-func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem) (RunTask, sweepItemOutcome) {
+func (s *Service) waitSweepRunSlot(ctx context.Context, t sweepTarget, rec *SweepRecord, it *SweepItem, slot sweepRunSlot) (RunTask, sweepItemOutcome) {
 	wake, unsub := s.subscribeBusWake()
 	defer unsub()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		task, ok := t.RunTask(it.TaskID)
+		task, ok := t.RunTask(slot.taskID)
 		if !ok {
 			return RunTask{State: "failed", Error: Err("run_incomplete")}, sweepItemNext
 		}
-		if !s.noteSweepTask(rec, it, task) {
-			t.CancelRun(it.TaskID)
-			s.awaitSweepRunTerminal(t, it.TaskID)
+		if !s.noteSweepRunTask(rec, it, slot, task) {
+			t.CancelRun(slot.taskID)
+			s.awaitSweepRunTerminal(t, slot.taskID)
 			return task, sweepItemAbort
 		}
 		if terminal(task.State) {
@@ -196,9 +220,9 @@ func (s *Service) waitSweepRun(ctx context.Context, t sweepTarget, rec *SweepRec
 		}
 		select {
 		case <-ctx.Done():
-			t.CancelRun(it.TaskID)
-			final, stopped := s.awaitSweepRunTerminal(t, it.TaskID)
-			s.noteSweepTask(rec, it, final)
+			t.CancelRun(slot.taskID)
+			final, stopped := s.awaitSweepRunTerminal(t, slot.taskID)
+			s.noteSweepRunTask(rec, it, slot, final)
 			if !stopped {
 				failSweepItem(it, Err("run_stop_timeout"))
 				s.persistSweep(rec)

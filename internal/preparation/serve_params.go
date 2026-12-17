@@ -118,6 +118,15 @@ func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyP
 		fam = strings.ToLower(strings.TrimSpace(strVal(plan["family"])))
 	}
 	updated := append([]string(nil), argv...)
+	if fam == "mlx-lm" && (params.Formal || IsFormalMLXArgv(argv)) {
+		extraArgs, err = PrepareFormalMLXExtraArgs(extraArgs)
+		if err != nil {
+			return nil, err
+		}
+		if len(updated) > 1 {
+			updated = append([]string{updated[0]}, StripFormalMLXStandaloneArgs(updated[1:])...)
+		}
+	}
 	if fam == "" || fam == "llama-cpp" {
 		if params.GPULayers != nil {
 			updated = ReplaceOrAppendFlag(updated, []string{"--n-gpu-layers", "-ngl"}, "--n-gpu-layers", strconv.Itoa(*params.GPULayers))
@@ -260,6 +269,14 @@ func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir s
 			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 	}
+	formal := false
+	if rawFormal, exists := params["formal"]; exists && rawFormal != nil {
+		b, ok := rawFormal.(bool)
+		if !ok {
+			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		}
+		formal = b
+	}
 	if installation != "" {
 		enginePath = ""
 	}
@@ -271,5 +288,6 @@ func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir s
 		InstallationPath:   installation,
 		EnginePath:         enginePath,
 		RuntimeReceiptPath: runtimeReceipt,
+		Formal:             formal,
 	})
 }

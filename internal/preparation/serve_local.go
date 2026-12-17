@@ -417,6 +417,22 @@ func prepareInstallation(
 		return nil, err
 	}
 	family := strVal(installation["family"])
+	formalMLX := opts.Formal && family == "mlx-lm"
+	if formalMLX && opts.ContextSize > MaxGenerationTokens {
+		limit := MaxGenerationTokens
+		return nil, contextUnsupportedErr(opts.ContextSize, &limit)
+	}
+	var formalExtra []string
+	if formalMLX && len(opts.ExtraArgs) > 0 {
+		sanitized, sErr := SanitizeExtraArgs(opts.ExtraArgs)
+		if sErr != nil {
+			return nil, provisioning.NewPrepError(sErr.Error(), 2, nil)
+		}
+		formalExtra, err = PrepareFormalMLXExtraArgs(sanitized)
+		if err != nil {
+			return nil, err
+		}
+	}
 	req := serveInstallRequest{opts: opts, model: model, outDir: outDir, port: port, system: system}
 	prep, err := resolveInstallationModel(ctx, family, installation, req)
 	if err != nil {
@@ -439,7 +455,7 @@ func prepareInstallation(
 		Port:             port,
 		PolystrataConfig: prep.polystrataCfg,
 		OMLXBasePath:     omlxBase,
-		Standalone:       true,
+		Standalone:       !formalMLX,
 		Backend:          prep.backend,
 		System:           system,
 		StateDir:         opts.StateDir,
@@ -448,12 +464,16 @@ func prepareInstallation(
 	if err != nil {
 		return nil, err
 	}
+	argv := spec.Argv
+	if len(formalExtra) > 0 {
+		argv = MergeExtraServiceFlags(family, argv, formalExtra)
+	}
 	envMap, err := prepareInstallationEnv(family, installation, outDir)
 	if err != nil {
 		return nil, err
 	}
 	return servePlanDoc(
-		spec.Argv, envMap, spec.WorkingDirectory, port,
+		argv, envMap, spec.WorkingDirectory, port,
 		model, prep.modelKind, opts.ContextSize, family, LocalAdapter, true,
 	), nil
 }

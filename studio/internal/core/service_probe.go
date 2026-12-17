@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
@@ -339,15 +338,7 @@ func cachedPlanMatchesTarget(plan inferyard.ServePlan, modelPath string, eng reg
 	return normalizedPath(plan.Argv[0]) == normalizedPath(wantExe)
 }
 
-func cachedMLXPlanValid(plan inferyard.ServePlan) bool {
-	expected := engines.ResolveMLXStandaloneServer(plan.ModelPath, plan.Argv[0], plan.WorkingDirectory)
-	if (expected.NeedsVLM && !expected.HasVLM) || (expected.NeedsTiktoken && expected.HasVenv && !expected.HasTiktoken) {
-		return false
-	}
-	return engines.MLXArgsUseVLMServer(plan.Argv[1:]) == (expected.Module == "mlx_vlm.server")
-}
-
-func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
+func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string, formal bool) bool {
 	if info, err := os.Stat(plan.Argv[0]); err != nil || info.IsDir() {
 		return false
 	}
@@ -361,7 +352,7 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 		return polystrataCachedConfigValid(cfgPath, filepath.Dir(planPath))
 	}
 	if plan.Family == "mlx-lm" {
-		return cachedMLXPlanValid(plan)
+		return cachedMLXPlanValid(plan, formal)
 	}
 	if plan.Family == "" || plan.Family == "llama-cpp" {
 		return cachedLlamaPLEValid(plan)
@@ -370,6 +361,10 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string) bool {
 }
 
 func loadCachedStandalonePlan(planPath, modelPath string, eng registryEntry, contextSize int64) (Startup, string, int, bool) {
+	return loadCachedStandalonePlanMode(planPath, modelPath, eng, contextSize, false)
+}
+
+func loadCachedStandalonePlanMode(planPath, modelPath string, eng registryEntry, contextSize int64, formal bool) (Startup, string, int, bool) {
 	if !isRegularNonSymlink(planPath) {
 		return Startup{}, "", 0, false
 	}
@@ -378,7 +373,7 @@ func loadCachedStandalonePlan(planPath, modelPath string, eng registryEntry, con
 		return Startup{}, "", 0, false
 	}
 	plan, err := inferyard.ParseServePlan(raw)
-	if err != nil || !cachedPlanMatchesTarget(plan, modelPath, eng, contextSize) || !cachedPlanArgsValid(plan, planPath) {
+	if err != nil || !cachedPlanMatchesTarget(plan, modelPath, eng, contextSize) || !cachedPlanArgsValid(plan, planPath, formal) {
 		return Startup{}, "", 0, false
 	}
 	startup := servePlanToStartup(plan)

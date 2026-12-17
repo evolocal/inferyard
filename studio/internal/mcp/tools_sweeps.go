@@ -28,7 +28,7 @@ func sweepTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "sweep_start",
-				Description: "Start a Config Sweep or Combo Sweep batch on this machine or a remote node.",
+				Description: "Start a Config Sweep or Combo Sweep batch on this machine or a remote node. Optionally screen each candidate with zh-smoke via smoke_enabled and smoke_min_pass_rate (0-1, default 0.75) before running zh-core on the same service.",
 				InputSchema: objSchema(map[string]any{
 					"node_id":                 strProp("Target node ID; omit or 'local' for this machine."),
 					"base":                    objProp("StandaloneStartRequest base config (parameter sweep)."),
@@ -36,6 +36,8 @@ func sweepTools() []Tool {
 					"combo":                   objProp("Optional SweepComboRequest for combo sweep mode."),
 					"reasoning_mode":          enumProp("Optional reasoning mode.", "off", "on"),
 					"speed_floor_tps":         numProp("Optional minimum decode speed floor in tokens/sec."),
+					"smoke_enabled":           boolProp("When true, screen each candidate with zh-smoke before running zh-core on the same service."),
+					"smoke_min_pass_rate":     numProp("Optional zh-smoke minimum pass rate in [0, 1] when smoke_enabled is true (default 0.75)."),
 					"stop_running_services":   boolProp("When true, allow stopping conflicting running services."),
 					"confirmed_stop_services": strArrayProp("Service IDs explicitly confirmed to stop before starting sweep."),
 				}),

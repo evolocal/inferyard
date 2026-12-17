@@ -6,92 +6,6 @@ import (
 	"strings"
 )
 
-const (
-	RunParamsTierBalanced   = "balanced"
-	RunParamsTierMemory     = "memory"
-	RunParamsTierThroughput = "throughput"
-	RunParamsTierCustom     = "custom"
-)
-
-type RunParams struct {
-	ContextSize    int64    `json:"context_size"`
-	GPULayers      *int     `json:"gpu_layers,omitempty"`
-	Threads        *int     `json:"threads,omitempty"`
-	FlashAttn      string   `json:"flash_attn,omitempty"`
-	KVCacheType    string   `json:"kv_cache_type,omitempty"`
-	ParallelSlots  string   `json:"parallel_slots,omitempty"`
-	GPUMemoryUtil  string   `json:"gpu_memory_utilization,omitempty"`
-	TensorParallel string   `json:"tensor_parallel_size,omitempty"`
-	KVCacheDtype   string   `json:"kv_cache_dtype,omitempty"`
-	MaxNumSeqs     string   `json:"max_num_seqs,omitempty"`
-	MaxTokens      string   `json:"max_tokens,omitempty"`
-	OMLXMaxConc    string   `json:"omlx_max_concurrent_requests,omitempty"`
-	OMLXMemGuard   string   `json:"omlx_memory_guard,omitempty"`
-	OMLXHotCache   string   `json:"omlx_hot_cache_max_size,omitempty"`
-	OMLXSSDCache   string   `json:"omlx_paged_ssd_cache_max_size,omitempty"`
-	OMLXNoCache    string   `json:"omlx_no_cache,omitempty"`
-	ExtraArgs      []string `json:"extra_args,omitempty"`
-}
-
-type runParamSpec struct {
-	key      string
-	names    []string
-	boolean  bool
-	flagOnly bool
-	field    func(*RunParams) *string
-}
-
-var (
-	gpuLayerFlagNames = []string{"--n-gpu-layers", "-ngl", "--gpu-layers"}
-	threadFlagNames   = []string{"--threads", "-t"}
-	flashAttnSpec     = runParamSpec{"-fa", []string{"-fa", "--flash-attn"}, true, false, func(p *RunParams) *string { return &p.FlashAttn }}
-	parallelSpec      = runParamSpec{"-np", []string{"-np", "--parallel"}, false, false, func(p *RunParams) *string { return &p.ParallelSlots }}
-	cacheKSpec        = runParamSpec{"-ctk", []string{"-ctk", "--cache-type-k"}, false, false, nil}
-	cacheVSpec        = runParamSpec{"-ctv", []string{"-ctv", "--cache-type-v"}, false, false, nil}
-	gpuLayerSpec      = runParamSpec{"-ngl", gpuLayerFlagNames, false, false, nil}
-	threadSpec        = runParamSpec{"-t", threadFlagNames, false, false, nil}
-	vllmSpecs         = []runParamSpec{
-		{"--gpu-memory-utilization", []string{"--gpu-memory-utilization", "--device-memory-utilization"}, false, false, func(p *RunParams) *string { return &p.GPUMemoryUtil }},
-		{"--tensor-parallel-size", []string{"--tensor-parallel-size", "-tp"}, false, false, func(p *RunParams) *string { return &p.TensorParallel }},
-		{"--kv-cache-dtype", []string{"--kv-cache-dtype"}, false, false, func(p *RunParams) *string { return &p.KVCacheDtype }},
-		{"--max-num-seqs", []string{"--max-num-seqs"}, false, false, func(p *RunParams) *string { return &p.MaxNumSeqs }},
-	}
-	mlxSpecs  = []runParamSpec{{"--max-tokens", []string{"--max-tokens"}, false, false, func(p *RunParams) *string { return &p.MaxTokens }}}
-	omlxSpecs = []runParamSpec{
-		{"--max-concurrent-requests", []string{"--max-concurrent-requests"}, false, false, func(p *RunParams) *string { return &p.OMLXMaxConc }},
-		{"--memory-guard", []string{"--memory-guard"}, false, false, func(p *RunParams) *string { return &p.OMLXMemGuard }},
-		{"--hot-cache-max-size", []string{"--hot-cache-max-size"}, false, false, func(p *RunParams) *string { return &p.OMLXHotCache }},
-		{"--paged-ssd-cache-max-size", []string{"--paged-ssd-cache-max-size"}, false, false, func(p *RunParams) *string { return &p.OMLXSSDCache }},
-		{"--no-cache", []string{"--no-cache"}, false, true, func(p *RunParams) *string { return &p.OMLXNoCache }},
-	}
-	drawerRunParamValues = map[string][]string{
-		"-np": {"2", "4"}, "--gpu-memory-utilization": {"0.85", "0.90", "0.95"}, "--tensor-parallel-size": {"2", "4"},
-		"--kv-cache-dtype": {"fp8"}, "--max-num-seqs": {"16", "64", "256"}, "--max-tokens": {"4096", "8192", "16384"},
-		"-ctk": {"f16", "q8_0", "q4_0"}, "-fa": {"on"},
-		"--max-concurrent-requests": {"1", "4", "8", "16"},
-		"--memory-guard":            {"safe", "balanced", "aggressive"},
-		"--hot-cache-max-size":      {"2GB", "4GB", "8GB", "16GB"},
-		"--paged-ssd-cache-max-size": {"0", "10GB", "20GB", "50GB"},
-		"--no-cache":                {"on"},
-	}
-)
-
-func isLlamaFamily(family string) bool { return family == "" || family == "llama-cpp" }
-
-func runParamSpecsForFamily(family string) []runParamSpec {
-	switch {
-	case isLlamaFamily(family):
-		return []runParamSpec{flashAttnSpec, cacheKSpec, cacheVSpec, parallelSpec, gpuLayerSpec, threadSpec}
-	case family == "vllm":
-		return vllmSpecs
-	case family == "mlx-lm":
-		return mlxSpecs
-	case family == "omlx":
-		return omlxSpecs
-	}
-	return nil
-}
-
 func ParseRunParams(family string, req StandaloneStartRequest) RunParams {
 	return parseRunParams(family, req, false, func(string, string) bool { return true })
 }
@@ -280,62 +194,11 @@ func StripTierManagedArgs(family, tier string, args []string) []string {
 			}
 		}
 	case family == "mlx-lm":
-		specs = mlxSpecs
+		specs = []runParamSpec{mlxMaxTokensSpec}
 	case family == "omlx":
 		specs = omlxSpecs
 	}
 	return dropSpecFlags(args, specs)
-}
-
-type RunParamField string
-
-const (
-	RunParamGPULayers      RunParamField = "gpu_layers"
-	RunParamThreads        RunParamField = "threads"
-	RunParamFlashAttn      RunParamField = "flash_attn"
-	RunParamKVCacheType    RunParamField = "kv_cache_type"
-	RunParamParallelSlots  RunParamField = "parallel_slots"
-	RunParamGPUMemoryUtil  RunParamField = "gpu_memory_utilization"
-	RunParamTensorParallel RunParamField = "tensor_parallel_size"
-	RunParamKVCacheDtype   RunParamField = "kv_cache_dtype"
-	RunParamMaxNumSeqs     RunParamField = "max_num_seqs"
-	RunParamMaxTokens      RunParamField = "max_tokens"
-	RunParamOMLXMaxConc    RunParamField = "omlx_max_concurrent_requests"
-	RunParamOMLXMemGuard   RunParamField = "omlx_memory_guard"
-	RunParamOMLXHotCache   RunParamField = "omlx_hot_cache_max_size"
-	RunParamOMLXSSDCache   RunParamField = "omlx_paged_ssd_cache_max_size"
-	RunParamOMLXNoCache    RunParamField = "omlx_no_cache"
-)
-
-var llamaRunParamFieldSpecs = map[RunParamField][]runParamSpec{
-	RunParamGPULayers:     {gpuLayerSpec},
-	RunParamThreads:       {threadSpec},
-	RunParamFlashAttn:     {flashAttnSpec},
-	RunParamKVCacheType:   {cacheKSpec, cacheVSpec},
-	RunParamParallelSlots: {parallelSpec},
-}
-
-func findSpecByKey(specs []runParamSpec, key string) []runParamSpec {
-	for _, spec := range specs {
-		if spec.key == key {
-			return []runParamSpec{spec}
-		}
-	}
-	return nil
-}
-
-func runParamFieldSpecs(family string, field RunParamField) []runParamSpec {
-	switch {
-	case isLlamaFamily(family):
-		return llamaRunParamFieldSpecs[field]
-	case family == "vllm":
-		return findSpecByKey(vllmSpecs, "--"+strings.ReplaceAll(string(field), "_", "-"))
-	case family == "mlx-lm" && field == RunParamMaxTokens:
-		return mlxSpecs
-	case family == "omlx":
-		return findSpecByKey(omlxSpecs, "--"+strings.ReplaceAll(strings.TrimPrefix(string(field), "omlx_"), "_", "-"))
-	}
-	return nil
 }
 
 func (p RunParams) DropShadowedFlags(family string, changed ...RunParamField) RunParams {
@@ -351,6 +214,9 @@ func (p RunParams) ComposeExtraArgs(family string) []string {
 	var out []string
 	set := func(spec runParamSpec) {
 		if v := *spec.field(&p); v != "" {
+			if spec.key == mlxKVBitsSpec.key && v == "off" {
+				return
+			}
 			if spec.flagOnly {
 				if v == "on" {
 					out = append(out, spec.names[0])
@@ -367,12 +233,17 @@ func (p RunParams) ComposeExtraArgs(family string) []string {
 			out = append(out, "-ctk", p.KVCacheType, "-ctv", p.KVCacheType)
 		}
 		set(parallelSpec)
+		set(batchSizeSpec)
+		set(ubatchSizeSpec)
+		set(specDraftMaxSpec)
 	case family == "vllm":
 		for _, spec := range vllmSpecs {
 			set(spec)
 		}
 	case family == "mlx-lm":
-		set(mlxSpecs[0])
+		for _, spec := range mlxSpecs {
+			set(spec)
+		}
 	case family == "omlx":
 		for _, spec := range omlxSpecs {
 			set(spec)
@@ -440,12 +311,14 @@ func InferRunParamsTier(family string, p RunParams) string {
 	if len(p.ExtraArgs) > 0 || (family == "vllm" && p.TensorParallel != "") {
 		return RunParamsTierCustom
 	}
-	tuning := func(r RunParams) [13]string {
+	tuning := func(r RunParams) [21]string {
 		if isLlamaFamily(family) && r.KVCacheType == "f16" {
 			r.KVCacheType = ""
 		}
-		return [13]string{
-			r.FlashAttn, r.KVCacheType, r.ParallelSlots, r.GPUMemoryUtil, r.TensorParallel, r.KVCacheDtype, r.MaxNumSeqs, r.MaxTokens,
+		return [21]string{
+			r.FlashAttn, r.KVCacheType, r.ParallelSlots, r.BatchSize, r.UBatchSize, r.SpecDraftMax,
+			r.GPUMemoryUtil, r.TensorParallel, r.KVCacheDtype, r.MaxNumSeqs,
+			r.MaxTokens, r.MLXKVBits, r.MLXKVGroupSize, r.MLXQuantizedKVStart, r.MLXPrefillStepSize, r.MLXMaxKVSize,
 			r.OMLXMaxConc, r.OMLXMemGuard, r.OMLXHotCache, r.OMLXSSDCache, r.OMLXNoCache,
 		}
 	}

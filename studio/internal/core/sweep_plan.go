@@ -2,24 +2,26 @@ package core
 
 import (
 	"cmp"
-	"inferyard/internal/catalog"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 )
 
 const (
-	SweepMaxItems                            = 24
-	SweepDefaultComboContext                 = 8192
-	SweepAxisContextSize       RunParamField = "context_size"
-	SweepItemPending                         = "pending"
-	SweepItemExcluded                        = "excluded"
-	SweepExcludeInvalidCombo                 = "invalid_combo"
-	SweepExcludeIncompatible                 = "format_incompatible"
-	SweepExcludeContextLimit                 = "context_exceeds_model"
-	SweepExcludeMemoryExceeded               = "memory_exceeded"
-	SweepExcludePlatform                     = "engine_platform_unsupported"
+	SweepMaxItems                                  = 24
+	SweepDefaultComboContext                       = 8192
+	SweepMLXMaxContextSize           int64         = 32768
+	SweepAxisContextSize             RunParamField = "context_size"
+	SweepItemPending                               = "pending"
+	SweepItemExcluded                              = "excluded"
+	SweepExcludeInvalidCombo                       = "invalid_combo"
+	SweepExcludeIncompatible                       = "format_incompatible"
+	SweepExcludeContextLimit                       = "context_exceeds_model"
+	SweepExcludeMemoryExceeded                     = "memory_exceeded"
+	SweepExcludePlatform                           = "engine_platform_unsupported"
+	SweepExcludeUBatchExceedsBatch                 = "ubatch_exceeds_batch"
+	SweepExcludeMLXContextLimit                    = "mlx_context_limit"
+	SweepExcludeMLXKVRequiresBits                  = "mlx_kv_requires_bits"
+	SweepExcludeMLXKVMaxConflict                   = "mlx_kv_max_conflict"
 )
 
 type SweepAxis struct {
@@ -62,139 +64,6 @@ type SweepComboPlan struct {
 	Round2Max int             `json:"round2_max"`
 }
 
-func SweepAxesForFamily(family string) []RunParamField {
-	switch {
-	case isLlamaFamily(family):
-		return []RunParamField{SweepAxisContextSize, RunParamGPULayers, RunParamThreads, RunParamFlashAttn, RunParamKVCacheType}
-	case family == "vllm":
-		return []RunParamField{SweepAxisContextSize, RunParamGPUMemoryUtil, RunParamKVCacheDtype}
-	case family == "omlx":
-		return []RunParamField{SweepAxisContextSize, RunParamOMLXMaxConc, RunParamOMLXMemGuard}
-	}
-	return nil
-}
-
-func SweepValueKey(field RunParamField, v string) string {
-	if field == RunParamGPUMemoryUtil {
-		f, _ := strconv.ParseFloat(v, 64)
-		return strconv.FormatFloat(f, 'f', -1, 64)
-	}
-	if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-		return strconv.FormatInt(n, 10)
-	}
-	return v
-}
-
-func isFloatCacheType(v string) bool { return v == "f32" || v == "f16" || v == "bf16" }
-
-func syncLeftoverGPULayers(p *RunParams) {
-	spans := collectRunParamSpans(p.ExtraArgs, []runParamSpec{gpuLayerSpec})[gpuLayerSpec.key]
-	for i := len(spans) - 1; i >= 0; i-- {
-		if !spans[i].valid {
-			continue
-		}
-		if n, err := strconv.Atoi(spans[i].val); err == nil && n >= -1 {
-			p.GPULayers = &n
-		} else {
-			p.GPULayers = nil
-		}
-		return
-	}
-}
-
-func lastFlagValue(args []string, spec runParamSpec) (string, bool) {
-	return effectiveRunParamValue(collectRunParamSpans(args, []runParamSpec{spec})[spec.key])
-}
-
-func isDecimalFloatLiteral(v string) bool {
-	if v == "" || strings.TrimSpace(v) != v {
-		return false
-	}
-	for _, r := range v {
-		if !((r >= '0' && r <= '9') || r == '.' || r == '+' || r == '-' || r == 'e' || r == 'E') {
-			return false
-		}
-	}
-	return true
-}
-
-var sweepValueValidators = map[RunParamField]func(string) bool{
-	SweepAxisContextSize: func(v string) bool { n, err := strconv.ParseInt(v, 10, 64); return err == nil && n > 0 },
-	RunParamGPULayers:    func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n >= -1 },
-	RunParamThreads:      func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n > 0 },
-	RunParamFlashAttn:    func(v string) bool { return v == "on" || v == "off" },
-	RunParamKVCacheType:  func(v string) bool { return v == "f16" || v == "q8_0" || v == "q4_0" },
-	RunParamGPUMemoryUtil: func(v string) bool {
-		if !isDecimalFloatLiteral(v) {
-			return false
-		}
-		f, err := strconv.ParseFloat(v, 64)
-		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) && f > 0 && f <= 1
-	},
-	RunParamKVCacheDtype: func(v string) bool { return v == "auto" || catalog.IsFP8CacheDtype(v) },
-	RunParamOMLXMaxConc:  func(v string) bool { n, err := strconv.Atoi(v); return err == nil && n > 0 && n <= 128 },
-	RunParamOMLXMemGuard: func(v string) bool { return v == "safe" || v == "balanced" || v == "aggressive" },
-}
-
-func ValidSweepValue(field RunParamField, v string) bool {
-	fn, ok := sweepValueValidators[field]
-	return ok && fn(v)
-}
-
-func setSweepValue(p *RunParams, field RunParamField, v string) {
-	switch field {
-	case SweepAxisContextSize:
-		p.ContextSize, _ = strconv.ParseInt(v, 10, 64)
-	case RunParamGPULayers:
-		n, _ := strconv.Atoi(v)
-		p.GPULayers = &n
-	case RunParamThreads:
-		n, _ := strconv.Atoi(v)
-		p.Threads = &n
-	case RunParamFlashAttn:
-		p.FlashAttn = v
-	case RunParamKVCacheType:
-		p.KVCacheType = v
-	case RunParamGPUMemoryUtil:
-		p.GPUMemoryUtil = v
-	case RunParamKVCacheDtype:
-		p.KVCacheDtype = v
-	case RunParamOMLXMaxConc:
-		p.OMLXMaxConc = v
-	case RunParamOMLXMemGuard:
-		p.OMLXMemGuard = v
-	}
-}
-
-func validateSweepAxes(family string, axes []SweepAxis) (int, *ApiError) {
-	allowed := SweepAxesForFamily(family)
-	if len(allowed) == 0 {
-		return 0, Err("sweep_engine_unsupported")
-	}
-	if len(axes) == 0 {
-		return 0, Err("invalid_input")
-	}
-	total, seen := 1, map[RunParamField]bool{}
-	for _, axis := range axes {
-		if !slices.Contains(allowed, axis.Field) || seen[axis.Field] || len(axis.Values) == 0 {
-			return 0, Err("invalid_input")
-		}
-		seen[axis.Field] = true
-		uniq := map[string]bool{}
-		for _, v := range axis.Values {
-			key := SweepValueKey(axis.Field, v)
-			if !ValidSweepValue(axis.Field, v) || uniq[key] {
-				return 0, Err("invalid_input")
-			}
-			uniq[key] = true
-		}
-		if total *= len(axis.Values); total > SweepMaxItems {
-			return 0, Err("sweep_too_large")
-		}
-	}
-	return total, nil
-}
-
 func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxis, contextLimit *int64) ([]SweepPlanItem, *ApiError) {
 	if apiErr := validateStandaloneStartRequest(base); apiErr != nil {
 		return nil, apiErr
@@ -206,7 +75,7 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	base.PresetName, base.Port, base.LANAccess = "", 0, false
+	base.PresetName, base.Port, base.LANAccess, base.Formal = "", 0, false, family == "mlx-lm"
 	base.ExtraArgs, _ = sanitizeExtraArgs(base.ExtraArgs)
 	baseParams := ParseRunParams(family, base)
 	var changed []RunParamField
@@ -232,13 +101,8 @@ func BuildSweepItems(family string, base StandaloneStartRequest, axes []SweepAxi
 		if apiErr := validateStandaloneStartRequest(item.Request); apiErr != nil {
 			return nil, apiErr
 		}
-		cacheV, _ := lastFlagValue(item.Request.ExtraArgs, cacheVSpec)
-		flash, _ := lastFlagValue(item.Request.ExtraArgs, flashAttnSpec)
-		switch {
-		case isLlamaFamily(family) && cacheV != "" && !isFloatCacheType(cacheV) && flash == "off":
-			item.Status, item.Reason = SweepItemExcluded, SweepExcludeInvalidCombo
-		case contextLimit != nil && *contextLimit > 0 && p.ContextSize > *contextLimit:
-			item.Status, item.Reason = SweepItemExcluded, SweepExcludeContextLimit
+		if reason := sweepItemExcludeReason(family, p, item.Request.ExtraArgs, contextLimit); reason != "" {
+			item.Status, item.Reason = SweepItemExcluded, reason
 		}
 		items = append(items, item)
 	}
@@ -360,10 +224,13 @@ func BuildSweepCombos(req SweepComboRequest, engines []EngineAsset, models []Mod
 			if m.ContextLength != nil && *m.ContextLength > 0 {
 				ctx = min(ctx, *m.ContextLength)
 			}
-			it := SweepPlanItem{Index: len(items), Family: cmp.Or(eng.Family, "llama-cpp"), Status: SweepItemPending,
-				Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx}}
+			fam := cmp.Or(eng.Family, "llama-cpp")
+			it := SweepPlanItem{Index: len(items), Family: fam, Status: SweepItemPending,
+				Request: StandaloneStartRequest{Model: m.Name, Engine: eng.Name, ContextSize: ctx, Formal: fam == "mlx-lm"}}
 			if !CompatibleStandaloneEngine(m, eng) {
 				it.Status, it.Reason = SweepItemExcluded, SweepExcludeIncompatible
+			} else if fam == "mlx-lm" && ctx > SweepMLXMaxContextSize {
+				it.Status, it.Reason = SweepItemExcluded, SweepExcludeMLXContextLimit
 			}
 			items = append(items, it)
 		}

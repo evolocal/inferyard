@@ -96,7 +96,7 @@ func renderSweepDetailMetaPair(label, value string) {
 
 func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.SweepItem, r *sweepResultState) {
 	t := tokens()
-	hasCmd, hasLog, hasReport, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.Status == core.SweepItemDone
+	hasCmd, hasLog, hasReport, hasSmokeReport, canSave := len(item.Command) > 0, len(item.LogTail) > 0, item.ReportPath != "", item.SmokeReportPath != "", item.Status == core.SweepItemDone
 	cmdExpanded, logExpanded, saveOpen := r.expandedCmd[item.Index], r.expandedLog[item.Index], r.saveItemIndex == item.Index
 	hWrap(t.Space.Rel.Tight, func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(160), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
@@ -119,6 +119,9 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 					hasMeta = true
 				}
 			}
+			if renderSweepDetailSmokeSummary(rec, item) {
+				hasMeta = true
+			}
 			if !hasMeta {
 				secondaryCaption(sweepItemStatusLabelFor(item.Status))
 			}
@@ -127,7 +130,7 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 			}
 			renderSweepTuningBadges(item)
 		})
-		if !(hasCmd || hasLog || hasReport || canSave) {
+		if !(hasCmd || hasLog || hasReport || hasSmokeReport || canSave) {
 			return
 		}
 		actionLabel := func(base string) string { return fmt.Sprintf("%s · #%d", base, item.Index+1) }
@@ -141,6 +144,11 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 			}
 			if hasLog {
 				toggleSection(remixicon.FileText, "sweep.action.log_short", "sweep.action.show_log", "sweep.action.hide_log", logExpanded, func(v bool) { r.expandedLog[item.Index] = v })
+			}
+			if hasSmokeReport {
+				smokeLabel := tr("sweep.action.view_smoke_report")
+				sweepCompactLabeledButton(remixicon.Eye, smokeLabel, actionLabel(smokeLabel), false).
+					OnClick(func() { s.openSweepReport(rec.ID, item.SmokeReportPath); s.notify() })
 			}
 			if hasReport {
 				repLabel := tr("common.action.view_report")
@@ -164,7 +172,7 @@ func (s *viewState) renderSweepDetailHeader(rec core.SweepRecord, item core.Swee
 }
 
 func renderSweepDetailError(item core.SweepItem) string {
-	if item.Status != core.SweepItemFailed || item.Error == nil {
+	if (item.Status != core.SweepItemFailed && item.Status != core.SweepItemSmokeBlocked) || item.Error == nil {
 		return ""
 	}
 	t := tokens()
@@ -348,37 +356,4 @@ func (s *viewState) sweepEstimatedDuration(pending int) (time.Duration, bool) {
 		return 0, false
 	}
 	return (total / time.Duration(count)) * time.Duration(pending), true
-}
-
-func sweepAxisLabelFor(field core.RunParamField) string {
-	return l10n.T(contextLocale(), "sweep.axis."+string(field))
-}
-func sweepAxisLabel(field core.RunParamField) string {
-	return sweepAxisLabelFor(field)
-}
-func sweepExcludeLabelFor(reason string) string {
-	return l10n.T(contextLocale(), "sweep.exclude."+reason)
-}
-
-func sweepValueSummaryFor(field core.RunParamField, value string) string {
-	loc := contextLocale()
-	switch field {
-	case core.SweepAxisContextSize:
-		if n, err := strconv.ParseInt(value, 10, 64); err == nil {
-			return formatContextTokens(n)
-		}
-	case core.RunParamGPULayers:
-		if value == "-1" {
-			return l10n.T(loc, "services.params.gpu_all")
-		} else if value == "0" {
-			return l10n.T(loc, "services.params.gpu_cpu")
-		}
-	case core.RunParamFlashAttn:
-		return l10n.T(loc, "sweep.value."+value)
-	case core.RunParamOMLXMemGuard:
-		if value == "safe" || value == "balanced" || value == "aggressive" {
-			return l10n.T(loc, "services.params.omlx_mem_guard_"+value)
-		}
-	}
-	return fmt.Sprint(value)
 }
