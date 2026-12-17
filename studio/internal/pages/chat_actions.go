@@ -100,7 +100,28 @@ func (s *viewState) chatStartBlankForTarget(targetID string) {
 	s.syncChatParamInputs()
 }
 
+func (s *viewState) chatTargetSwitchBlocked(targetID string) bool {
+	if !s.chatIsStreaming() {
+		return false
+	}
+	cur := s.activeChatTarget()
+	return cur != nil && cur.ID != targetID
+}
+
+func (s *viewState) chatTargetPendingDiscovery(targetID string) bool {
+	if strings.HasPrefix(targetID, "disc-") {
+		return !s.discoveryLoaded || s.discovering
+	}
+	if strings.HasPrefix(targetID, "remote-") {
+		return s.nodes.checkAllBusy || len(s.nodes.checking) > 0
+	}
+	return false
+}
+
 func (s *viewState) openChatForTargetID(targetID string) {
+	if s.chatTargetSwitchBlocked(targetID) {
+		return
+	}
 	s.chat.selectedTargetID = targetID
 	if !s.chatIsStreaming() {
 		cur := s.activeChatSession()
@@ -114,19 +135,22 @@ func (s *viewState) openChatForTargetID(targetID string) {
 	s.navigateTo("chat", "")
 }
 
-func (s *viewState) openChatForService(state core.EngineState) {
+func (s *viewState) chatServiceTargetID(state core.EngineState) string {
 	if s.remoteView() {
-		s.openChatForTargetID(chatRemoteTargetID(s.activeNodeID(), state.ServiceID))
-		return
+		return chatRemoteTargetID(s.activeNodeID(), state.ServiceID)
 	}
-	s.openChatForTargetID(chatManagedTargetID(state))
+	return chatManagedTargetID(state)
+}
+
+func (s *viewState) openChatForService(state core.EngineState) {
+	s.openChatForTargetID(s.chatServiceTargetID(state))
 }
 
 func (s *viewState) openChatFromSidebar() {
 	if !s.chatIsStreaming() && !s.chat.blankActive && len(s.chat.sessions) > 0 {
 		targets := s.chatTargets()
 		cur := s.activeChatSession()
-		if len(targets) > 0 && cur != nil && len(cur.Messages) > 0 {
+		if len(targets) > 0 && cur != nil && len(cur.Messages) > 0 && !s.chatTargetPendingDiscovery(cur.TargetID) {
 			if _, ok := findChatTargetByID(targets, cur.TargetID); !ok {
 				s.chatStartBlankForTarget(targets[0].ID)
 			}

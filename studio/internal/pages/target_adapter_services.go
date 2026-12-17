@@ -355,7 +355,7 @@ func (s *viewState) resolveServiceCardEndpoints(rt core.NodeRuntimeSlice, state 
 }
 
 func (s *viewState) renderServiceCardPrimaryActions(act serviceCardActionContext) {
-	canChat := act.state.State == "running" && (!act.rt.IsRemote || act.rt.Online) && !s.busy
+	canChat := act.state.State == "running" && (!act.rt.IsRemote || act.rt.Online) && !s.busy && !s.chatTargetSwitchBlocked(s.chatServiceTargetID(act.state))
 	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
 		Label(act.aria(tr("services.card.action.chat"))).
 		Disabled(!canChat).

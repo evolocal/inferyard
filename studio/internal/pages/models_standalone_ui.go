@@ -253,7 +253,7 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 				if sub.rowState == "running" {
 					chatLabel := tr("models.serve.action.chat")
 					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, chatLabel).
-						Label(chatLabel + " · " + m.Name).Style(style.NoShrink(true)).Disabled(s.busy).
+						Label(chatLabel + " · " + m.Name).Style(style.NoShrink(true)).Disabled(s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(sub.svc))).
 						OnClick(func() {
 							s.openChatForService(sub.svc)
 							s.notify()

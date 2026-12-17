@@ -116,12 +116,13 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 		thinkBuf = s.streams.FinishIfExists("chat-think-" + msg.ID)
 	}
 
+	bodyText := pick(strings.TrimSpace(msg.Content) != "", msg.Content, "")
 	var bodyBuf *design.StreamBuffer
-	if msg.Content != "" || isStreamingBody {
+	if bodyText != "" || isStreamingBody {
 		bodyBuf = s.streams.Sync("chat-body-"+msg.ID, design.StreamConfig{
 			Effect: design.StreamEffectBlurIn,
 			Unit:   design.StreamUnitWord,
-		}, msg.Content, isStreamingBody)
+		}, bodyText, isStreamingBody)
 	} else {
 		bodyBuf = s.streams.FinishIfExists("chat-body-" + msg.ID)
 	}
@@ -230,7 +231,7 @@ func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *des
 	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !thinkBuf.Settled()
 	title := tr("chat.thinking.header")
 	if isThinking {
-		if msg.Metrics.ThinkingMs > 0 {
+		if msg.Metrics.ThinkingMs >= 100 {
 			title = trf("chat.thinking.active_timed", "sec", fmt.Sprintf("%.1f", float64(msg.Metrics.ThinkingMs)/1000.0))
 		} else {
 			title = tr("chat.status.thinking")

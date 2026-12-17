@@ -227,7 +227,7 @@ func BeginViewSwap(host ui.Element, key string, order int, horizontal bool) View
 	return beginViewSwapWithKey(slotKey, key, order, horizontal)
 }
 
-func BeginViewSwapKeyed(slot string, _ ui.Element, key string, order int, horizontal bool) ViewSwap {
+func BeginViewSwapKeyed(slot, key string, order int, horizontal bool) ViewSwap {
 	return beginViewSwapWithKey(viewSwapNamedKey{slot: slot}, key, order, horizontal)
 }
 

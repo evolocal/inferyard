@@ -242,15 +242,17 @@ func TestChatStreamingAccessibilityReducedMotionAndSettleStability(t *testing.T)
 	}
 
 	// Verify wait indicator exposes RoleStatus + accurate label after 300ms skip threshold
-	// for both Streaming (generating) and Thinking states.
+	// for Streaming (empty and whitespace-only content) and Thinking (whitespace-only) states.
 	for _, tc := range []struct {
 		name    string
 		status  core.ChatMessageStatus
 		wantKey string
 		think   string
+		content string
 	}{
-		{"streaming", core.ChatStatusStreaming, "chat.wait.generating", ""},
-		{"thinking_whitespace", core.ChatStatusThinking, "chat.wait.thinking", "\n\n"},
+		{"streaming_empty", core.ChatStatusStreaming, "chat.wait.generating", "", ""},
+		{"streaming_whitespace", core.ChatStatusStreaming, "chat.wait.generating", "", "\n\n"},
+		{"thinking_whitespace", core.ChatStatusThinking, "chat.wait.thinking", "\n\n", ""},
 	} {
 		s := readyState("chat")
 		s.managedServices = []core.EngineState{{
@@ -262,7 +264,7 @@ func TestChatStreamingAccessibilityReducedMotionAndSettleStability(t *testing.T)
 			ID: "s-wait-" + tc.name, TargetID: "svc-a11y-wait-" + tc.name, Params: core.DefaultChatParams(),
 			Messages: []core.ChatMessage{
 				{ID: "u1", Role: "user", Content: "Hi", Status: core.ChatStatusDone},
-				{ID: "a1", Role: "assistant", Thinking: tc.think, Status: tc.status},
+				{ID: "a1", Role: "assistant", Thinking: tc.think, Content: tc.content, Status: tc.status},
 			},
 		}}
 		s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-wait-"+tc.name, "s-wait-"+tc.name, "a1"
@@ -270,5 +272,6 @@ func TestChatStreamingAccessibilityReducedMotionAndSettleStability(t *testing.T)
 		tt.Frame()
 		tt.Advance(500 * time.Millisecond)
 		requireRole(t, tt, ui.RoleStatus, l10n.TR(tc.wantKey))
+		tt.Close()
 	}
 }

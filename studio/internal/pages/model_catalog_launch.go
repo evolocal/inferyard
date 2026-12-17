@@ -223,7 +223,7 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 			outlineButton(tr("overview.rec.action.view_service")).
 				OnClick(func() { s.navigateTo("services", ""); s.notify() })
 			morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, tr("models.serve.action.chat")).
-				Disabled(runningSvc.State != "running" || s.busy).
+				Disabled(runningSvc.State != "running" || s.busy || s.chatTargetSwitchBlocked(s.chatServiceTargetID(runningSvc))).
 				OnClick(func() {
 					s.openChatForService(runningSvc)
 					s.notify()

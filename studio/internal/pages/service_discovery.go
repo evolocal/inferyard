@@ -231,10 +231,11 @@ func (s *viewState) renderDiscoveredServiceRow(service inferyard.DiscoveredServi
 			})
 			studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if hasValidURL && len(endpoint.Models) > 0 && strings.TrimSpace(endpoint.Models[0]) != "" {
+					targetID := chatDiscoveredTargetID(endpoint.URL)
 					tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
 						Label(tr("services.card.action.chat") + " · " + name).
-						Disabled(s.busy).OnClick(func() {
-						s.openChatForTargetID(chatDiscoveredTargetID(endpoint.URL))
+						Disabled(s.busy || s.chatTargetSwitchBlocked(targetID)).OnClick(func() {
+						s.openChatForTargetID(targetID)
 						s.notify()
 					})
 				}

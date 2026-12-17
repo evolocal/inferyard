@@ -41,34 +41,27 @@ func (s *viewState) renderChatComposer() {
 		)
 		applyShadow(composer, t.Elevation.XS)
 		composer.Children(func() {
-			s.renderChatComposerInput(inputDisabled, targetReady, draftSig)
+			s.renderChatComposerInput(inputDisabled, targetReady)
 			s.renderChatComposerToolbar(sess, targetReady, draftSig)
 		})
 	})
 }
 
-func (s *viewState) renderChatComposerInput(inputDisabled, targetReady bool, draftSig *ui.Signal[string]) {
+func (s *viewState) renderChatComposerInput(inputDisabled, targetReady bool) {
 	ph := tr("chat.composer.placeholder")
-	submitDraft := func(draft string, clear func()) {
-		if targetReady && strings.TrimSpace(draft) != "" && !s.chatIsStreaming() {
-			s.chatSendPrompt(draft)
-			if clear != nil {
-				clear()
-			}
-			s.notify()
-		}
-	}
 	studioTextBox(&s.chat.draft, design.TextBoxOptions{
 		Multiline:   true,
 		Placeholder: ph,
-		OnSubmit: func() {
-			submitDraft(draftSig.Peek(), nil)
-		},
 		OnTextKey: func(k ui.TextKey) bool {
 			if k.Key != ui.KeyEnter || (k.Mods != 0 && k.Mods != ui.Cmd) {
 				return false
 			}
-			submitDraft(k.Text(), func() { k.SetText("") })
+			draft := k.Text()
+			if targetReady && strings.TrimSpace(draft) != "" && !s.chatIsStreaming() {
+				s.chatSendPrompt(draft)
+				k.SetText("")
+				s.notify()
+			}
 			return true
 		},
 	}).Key("chat-composer-input").Style(
