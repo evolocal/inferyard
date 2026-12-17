@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,21 +20,45 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
+func findTestPython(t *testing.T) string {
+	t.Helper()
+	candidates := []string{"python3", "python"}
+	if runtime.GOOS == "windows" {
+		candidates = []string{"python", "python3"}
+	}
+	for _, name := range candidates {
+		p, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		out, err := exec.Command(p, "-c", "import sys; print(sys.executable)").Output()
+		if err != nil {
+			continue
+		}
+		exe := strings.TrimSpace(string(out))
+		if exe == "" {
+			continue
+		}
+		if st, err := os.Stat(exe); err == nil && st.Mode().IsRegular() && filepath.IsAbs(exe) {
+			if _, err := exec.LookPath(exe); err == nil {
+				return exe
+			}
+		}
+	}
+	t.Skip("real python interpreter not available")
+	return ""
+}
+
 func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 	const mlxModel = "Qwen3-4B-MLX-4bit"
+	engBin := findTestPython(t)
 	wsDir := t.TempDir()
 	modelDir := filepath.Join(wsDir, "models", mlxModel)
 	writeTestFile(t, filepath.Join(modelDir, "config.json"), []byte(`{"model_type":"qwen3","max_position_embeddings":32768,"quantization":{"bits":4,"group_size":64}}`))
 	writeTestFile(t, filepath.Join(modelDir, "model.safetensors"), []byte("weights"))
 
-	// Minimal executable python HTTP server answering /health so StartStandalone reaches "running".
+	// Cross-platform formal mlx_server.py fixture answering /health so StartStandalone reaches "running".
 	instDir := filepath.Join(wsDir, "engines", "mlx-lm")
-	engBin := filepath.Join(instDir, "fake-python")
-	fakeServer := "#!/usr/bin/env python3\nimport http.server, sys\nport = int(sys.argv[sys.argv.index('--port') + 1])\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.end_headers(); self.wfile.write(b'{\"status\":\"ok\"}')\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', port), H).serve_forever()\n"
-	writeTestFile(t, engBin, []byte(fakeServer))
-	if err := os.Chmod(engBin, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	instPath := filepath.Join(instDir, "installation.json")
 	instBytes, err := json.Marshal(map[string]any{
 		"schema_version":    3,
@@ -39,7 +66,7 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 		"family":            "mlx-lm",
 		"executable":        engBin,
 		"working_directory": instDir,
-		"runtime_roots":     []string{instDir},
+		"runtime_roots":     []string{instDir, filepath.Dir(engBin)},
 		"environment":       map[string]string{},
 	})
 	if err != nil {
@@ -47,7 +74,8 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 	}
 	writeTestFile(t, instPath, instBytes)
 	formalScript := filepath.Join(wsDir, "mlx_server.py")
-	writeTestFile(t, formalScript, []byte("# formal mlx\n"))
+	fakeServer := "import http.server, sys\nport = int(sys.argv[sys.argv.index('--port') + 1])\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.end_headers(); self.wfile.write(b'{\"status\":\"ok\"}')\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', port), H).serve_forever()\n"
+	writeTestFile(t, formalScript, []byte(fakeServer))
 
 	sizeBytes := int64(2 << 30)
 	ctxLen := int64(32768)
