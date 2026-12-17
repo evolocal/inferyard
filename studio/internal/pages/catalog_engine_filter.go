@@ -35,6 +35,13 @@ func (s *viewState) browseModels(family, engineName string) {
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
+func supportedModelsEmptyTooltip(familyID string) string {
+	if familyID == inferyard.StrataFamily {
+		return tr("models.catalog.engine.strata_empty_desc")
+	}
+	return tr("models.engine.action.no_catalog_models_tip")
+}
+
 func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name string) {
 	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
 		return
@@ -42,14 +49,22 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 	label := tr("models.engine.action.supported_models")
 	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	count := -1
 	if len(snap.Families) > 0 {
-		count := s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
+		count = s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
 		label = trf("models.engine.action.supported_count", "count", count)
 	}
 	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), tokens().Type.Caption) + 54
-	trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
-		Label(trf("models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
-		OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
+	ariaLabel := trf("models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))
+	btn := trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).
+		Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
+		Label(ariaLabel)
+	if count == 0 {
+		btn.Disabled(true)
+		studioTooltipVisual(btn, supportedModelsEmptyTooltip(group.FamilyID))
+		return
+	}
+	btn.OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
 }
 
 func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {

@@ -2,10 +2,12 @@ package pages
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
 )
 
 func engineTestFamily(title, arch string, variants ...inferyard.ModelCatalogVariant) inferyard.ModelCatalogFamily {
@@ -117,4 +119,72 @@ func TestCatalogEngineFilterBundledVariantsMatchInstalledEngines(t *testing.T) {
 		t.Fatalf("only %d/%d variants matched their catalog engines", len(covered), total)
 	}
 	t.Logf("verified %d catalog variants across %d engine builds", total, len(engines))
+}
+
+func TestCatalogEngineFilterZeroModelStrataFlow(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	s := readyState("engines")
+	s.device.Snapshot = json.RawMessage(testAppleSiliconSnapshot)
+	s.registry = core.Registry{
+		Engines: []core.EngineAsset{
+			{Name: "Strata · v0.2.26", Family: inferyard.StrataFamily, Backend: "metal", Version: "v0.2.26", Path: "/engines/strata/installation.json", Managed: true},
+			{Name: "llama.cpp · b12977", Family: "llama-cpp", Backend: "metal", Version: "b12977", Distribution: "ggml-org", Path: "/engines/llama-server", Managed: true},
+		},
+	}
+
+	snap := s.modelCatalogSnapshotFor("local", s.device.Snapshot)
+	if len(snap.Families) == 0 {
+		t.Fatal("expected bundled model catalog")
+	}
+
+	// Engine filter dropdown omits zero-match families like Strata unless already selected.
+	famsAll := s.catalogEngineFilterFamilies("local", snap, "all")
+	if slices.Contains(famsAll, inferyard.StrataFamily) {
+		t.Fatalf("engine filter options should omit zero-model Strata: %v", famsAll)
+	}
+	if !slices.Contains(famsAll, "llama-cpp") || !slices.Contains(famsAll, inferyard.PolystrataFamily) {
+		t.Fatalf("engine filter options should keep families with catalog models: %v", famsAll)
+	}
+	if famsActive := s.catalogEngineFilterFamilies("local", snap, inferyard.StrataFamily); !slices.Contains(famsActive, inferyard.StrataFamily) {
+		t.Fatalf("engine filter options must retain active selection: %v", famsActive)
+	}
+
+	// Installed Engines row disables Supported Models (0) for Strata with guidance tooltip and keeps llama.cpp enabled.
+	tt := renderThemed(s.view, 1280, 1400)
+	strataBtnLabel := l10n.TRf("models.engine.action.supported_models_label", "name", "Strata")
+	strataBtn, ok := tt.AccessNamed(strataBtnLabel)
+	if !ok {
+		t.Fatalf("missing Strata supported models button %q; texts=%v", strataBtnLabel, tt.Texts())
+	}
+	if !strataBtn.Disabled {
+		t.Fatalf("expected Strata 0-model button to be disabled, got enabled")
+	}
+	if wantDesc := l10n.TR("models.catalog.engine.strata_empty_desc"); strataBtn.Description != wantDesc {
+		t.Fatalf("unexpected Strata disabled guidance description: got %q, want %q", strataBtn.Description, wantDesc)
+	}
+	click(t, tt, strataBtnLabel)
+	tt.Frame()
+	if s.selected != "engines" {
+		t.Fatalf("clicking disabled Strata supported-models button navigated to %q", s.selected)
+	}
+
+	llamaBtnLabel := l10n.TRf("models.engine.action.supported_models_label", "name", "llama.cpp")
+	click(t, tt, llamaBtnLabel)
+	tt.Frame()
+	if s.selected != "models" || s.modelsTab != modelsTabDownloadable || s.modelCatalog.engineFilter != "llama-cpp" {
+		t.Fatalf("expected llama.cpp supported-models button to open downloadable models filtered to llama-cpp, got selected=%q tab=%d filter=%q", s.selected, s.modelsTab, s.modelCatalog.engineFilter)
+	}
+
+	// Direct Strata filter renders Strata-specific empty guidance and recovers via Browse All Models.
+	s.browseModels(inferyard.StrataFamily, "")
+	s.notify()
+	tt.Frame()
+	if !tt.HasText(l10n.TR("models.catalog.engine.strata_empty_title")) || !tt.HasText(l10n.TR("models.catalog.engine.strata_empty_desc")) {
+		t.Fatalf("expected Strata-specific empty state guidance, got texts=%v", tt.Texts())
+	}
+	click(t, tt, l10n.TR("models.catalog.browse_all"))
+	tt.Frame()
+	if s.modelCatalog.engineFilter != "all" {
+		t.Fatalf("expected Browse All Models to clear Strata filter, got %q", s.modelCatalog.engineFilter)
+	}
 }
