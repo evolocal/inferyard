@@ -180,6 +180,8 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	actionSlotW := downloadActionSlotWidth(c, task.Kind == "engine_update")
+	fromHF, hfOnly, _ := modelDownloadSourceState(task)
+	directHFMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
 	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
 		hWrapCenter(c, t.Space.Rel.Tight, func() {
 			dlName := downloadDisplayName(task)
@@ -191,7 +193,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
 			truncTextMiddle(c, dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			smBadge(c, kind, stateNeutral, badgeOutline)
-			if _, hfOnly, _ := modelDownloadSourceState(task); hfOnly {
+			if hfOnly {
 				renderHuggingFaceOnlyBadge(c)
 			}
 			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
@@ -209,7 +211,7 @@ func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
 		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
 		})
-		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(c, task.Error, true) })
+		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorViewWithDirectMirror(c, task.Error, true, directHFMirror) })
 		s.modelDownloadSourceGuidance(c, task)
 	})
 }
@@ -337,6 +339,10 @@ func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
 }
 
 func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError, showFailureStage bool) {
+	s.downloadErrorViewWithDirectMirror(c, e, showFailureStage, false)
+}
+
+func (s *viewState) downloadErrorViewWithDirectMirror(c *ui.Context, e *core.ApiError, showFailureStage, directMirror bool) {
 	if e == nil {
 		return
 	}
@@ -344,8 +350,8 @@ func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError, showFailu
 	blockers := extractPreflightBlockers(e.Details)
 	failureStage := strings.TrimSpace(stringDetail(e.Details, "failure_stage"))
 	blockerCodes, blockerLines := buildPreflightBlockerIndex(blockers)
-	message, matchedKnown := resolveDownloadErrorHeadline(e, blockers, blockerCodes, failureStage)
-	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines)
+	message, matchedKnown := resolveDownloadErrorHeadline(e, blockers, blockerCodes, failureStage, directMirror)
+	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines, directMirror)
 	shownLines := make(map[string]bool, len(dangerLines))
 	for _, line := range dangerLines {
 		prettyText(c, line).TextColor(stateColor(c, stateDanger))

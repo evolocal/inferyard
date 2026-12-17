@@ -57,16 +57,30 @@ func remoteDownloadSourceLabel(source string) string {
 	return pick(source == "github", "GitHub", source)
 }
 
-func remoteDownloadErrorText(e *core.ApiError) string {
+func remoteDownloadErrorText(e *core.ApiError, directMirror bool) string {
 	if e == nil {
 		return ""
 	}
 	headline, extraLines, detailText, _ := resolveErrorBannerParts(e)
+	if directMirror {
+		connErr, _ := humanKnown("connection_error")
+		directErr := l10n.TR("downloads.error.connection_error_direct")
+		if e.Code == "connection_error" && headline == connErr {
+			headline = directErr
+		}
+		if slices.Contains(e.Limitations, "connection_error") {
+			for i, line := range extraLines {
+				if line == connErr {
+					extraLines[i] = directErr
+				}
+			}
+		}
+	}
 	if e.Code == "cli_blocked" && len(extraLines) > 0 {
 		headline, extraLines = extraLines[0], extraLines[1:]
 	}
 	if cause := strings.TrimSpace(stringDetail(e.Details, "failure_cause")); cause != "" {
-		if msg, ok := humanKnown(cause); ok && msg != headline && !slices.Contains(extraLines, msg) {
+		if msg, ok := downloadErrorCauseCopy(cause, directMirror); ok && msg != headline && !slices.Contains(extraLines, msg) {
 			extraLines = append(extraLines, msg)
 		}
 	}

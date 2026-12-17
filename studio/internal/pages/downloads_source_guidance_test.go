@@ -106,27 +106,27 @@ func TestIsEffectiveHFMirrorActive(t *testing.T) {
 	cases := []struct {
 		name     string
 		settings core.SettingsResponse
-		want     bool
+		want     hfMirrorMode
 	}{
 		{
 			name:     "default_off",
 			settings: core.SettingsResponse{Effective: core.EffectiveSettings{HFEndpointSource: core.HFEndpointSourceDefault, EffectiveHFEndpoint: "https://huggingface.co"}},
-			want:     false,
+			want:     hfMirrorOff,
 		},
 		{
 			name:     "settings_flag_on",
 			settings: core.SettingsResponse{Settings: core.UserSettings{UseHFMirror: true}},
-			want:     true,
+			want:     hfMirrorBySetting,
 		},
 		{
 			name:     "effective_flag_on",
 			settings: core.SettingsResponse{Effective: core.EffectiveSettings{UseHFMirror: true}},
-			want:     true,
+			want:     hfMirrorBySetting,
 		},
 		{
 			name:     "mirror_setting_source",
 			settings: core.SettingsResponse{Effective: core.EffectiveSettings{HFEndpointSource: core.HFEndpointSourceMirrorSetting}},
-			want:     true,
+			want:     hfMirrorBySetting,
 		},
 		{
 			name: "env_override_non_origin_mirror",
@@ -134,7 +134,15 @@ func TestIsEffectiveHFMirrorActive(t *testing.T) {
 				HFEndpointSource:    core.HFEndpointSourceEnv,
 				EffectiveHFEndpoint: "https://mirror.corp.example/hf",
 			}},
-			want: true,
+			want: hfMirrorByEnv,
+		},
+		{
+			name: "env_override_hf_mirror_com",
+			settings: core.SettingsResponse{Effective: core.EffectiveSettings{
+				HFEndpointSource:    core.HFEndpointSourceEnv,
+				EffectiveHFEndpoint: "https://hf-mirror.com",
+			}},
+			want: hfMirrorByEnv,
 		},
 		{
 			name: "env_override_origin_hf_co",
@@ -142,7 +150,7 @@ func TestIsEffectiveHFMirrorActive(t *testing.T) {
 				HFEndpointSource:    core.HFEndpointSourceEnv,
 				EffectiveHFEndpoint: "https://hf.co",
 			}},
-			want: false,
+			want: hfMirrorOff,
 		},
 		{
 			name: "env_override_origin_subdomain",
@@ -150,15 +158,39 @@ func TestIsEffectiveHFMirrorActive(t *testing.T) {
 				HFEndpointSource:    core.HFEndpointSourceEnv,
 				EffectiveHFEndpoint: "https://cdn.huggingface.co.",
 			}},
-			want: false,
+			want: hfMirrorOff,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := isEffectiveHFMirrorActive(tc.settings); got != tc.want {
-				t.Fatalf("isEffectiveHFMirrorActive(%s) = %v, want %v", tc.name, got, tc.want)
+			if got := effectiveHFMirrorMode(tc.settings); got != tc.want {
+				t.Fatalf("effectiveHFMirrorMode(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestIsHFMirrorURL(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	if isHFMirrorURL("https://huggingface.co/org/repo/blob/main/demo.gguf") {
+		t.Fatal("expected huggingface.co not treated as HF mirror URL")
+	}
+	if isHFMirrorURL("https://hf.co/org/repo/blob/main/demo.gguf") {
+		t.Fatal("expected hf.co not treated as HF mirror URL")
+	}
+	if isHFMirrorURL("https://modelscope.cn/models/org/repo/blob/master/demo.gguf") {
+		t.Fatal("expected modelscope.cn not treated as HF mirror URL")
+	}
+	if !isHFMirrorURL("https://hf-mirror.com/org/repo/blob/main/demo.gguf") {
+		t.Fatal("expected hf-mirror.com treated as HF mirror URL")
+	}
+	t.Setenv("HF_ENDPOINT", "https://mirror.corp.example:8443")
+	if !isHFMirrorURL("https://mirror.corp.example:8443/org/repo/blob/main/demo.gguf") {
+		t.Fatal("expected custom non-origin HF_ENDPOINT URL treated as HF mirror URL")
+	}
+	t.Setenv("HF_ENDPOINT", "https://huggingface.co")
+	if isHFMirrorURL("https://huggingface.co/org/repo/blob/main/demo.gguf") {
+		t.Fatal("expected origin HF_ENDPOINT URL not treated as HF mirror URL")
 	}
 }
 
@@ -174,52 +206,63 @@ func TestModelDownloadSourceHintMirrorAndProxyModes(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			t.Cleanup(l10n.SetTestLocale(locale))
 
-			// Active HF mirror returns mirror-specific hints regardless of DownloadProxy.
+			// Active HF mirror via Settings returns mirror-setting hints regardless of DownloadProxy.
 			for _, proxyConfigured := range []bool{false, true} {
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t1", hfOnlyURL), proxyConfigured, true), l10n.TR("downloads.model.hf_only_mirror_active_hint"); got != want {
-					t.Fatalf("hfOnly mirror active (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t1", hfOnlyURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_only_mirror_active_hint"); got != want {
+					t.Fatalf("hfOnly mirror setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t1m", hfOnlyMirrorURL), proxyConfigured, true), l10n.TR("downloads.model.hf_only_mirror_active_hint"); got != want {
-					t.Fatalf("hfOnly hf-mirror.com URL (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t1m", hfOnlyMirrorURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_only_mirror_active_hint"); got != want {
+					t.Fatalf("hfOnly hf-mirror.com URL setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t2", hasMirrorURL), proxyConfigured, true), l10n.TR("downloads.model.hf_mirror_active_ms_hint"); got != want {
-					t.Fatalf("hasMirror mirror active (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t2", hasMirrorURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_mirror_active_ms_hint"); got != want {
+					t.Fatalf("hasMirror mirror setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t2m", hasMirrorHFMirrorURL), proxyConfigured, true), l10n.TR("downloads.model.hf_mirror_active_ms_hint"); got != want {
-					t.Fatalf("hasMirror hf-mirror.com URL (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t2m", hasMirrorHFMirrorURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_mirror_active_ms_hint"); got != want {
+					t.Fatalf("hasMirror hf-mirror.com URL setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t3", generalHFURL), proxyConfigured, true), l10n.TR("downloads.model.hf_mirror_active_hint"); got != want {
-					t.Fatalf("general HF mirror active (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t3", generalHFURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_mirror_active_hint"); got != want {
+					t.Fatalf("general HF mirror setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
-				if got, want := modelDownloadSourceHint(failedHFModelTask("t3m", generalHFMirrorURL), proxyConfigured, true), l10n.TR("downloads.model.hf_mirror_active_hint"); got != want {
-					t.Fatalf("general hf-mirror.com URL active (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				if got, want := modelDownloadSourceHint(failedHFModelTask("t3m", generalHFMirrorURL), proxyConfigured, hfMirrorBySetting), l10n.TR("downloads.model.hf_mirror_active_hint"); got != want {
+					t.Fatalf("general hf-mirror.com URL setting (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				}
+
+				// Active HF mirror via HF_ENDPOINT env returns env-specific hints regardless of DownloadProxy.
+				if got, want := modelDownloadSourceHint(failedHFModelTask("e1", hfOnlyURL), proxyConfigured, hfMirrorByEnv), l10n.TR("downloads.model.hf_only_mirror_env_hint"); got != want {
+					t.Fatalf("hfOnly mirror env (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				}
+				if got, want := modelDownloadSourceHint(failedHFModelTask("e2", hasMirrorURL), proxyConfigured, hfMirrorByEnv), l10n.TR("downloads.model.hf_mirror_env_ms_hint"); got != want {
+					t.Fatalf("hasMirror mirror env (proxy=%v) = %q, want %q", proxyConfigured, got, want)
+				}
+				if got, want := modelDownloadSourceHint(failedHFModelTask("e3", generalHFURL), proxyConfigured, hfMirrorByEnv), l10n.TR("downloads.model.hf_mirror_env_hint"); got != want {
+					t.Fatalf("general HF mirror env (proxy=%v) = %q, want %q", proxyConfigured, got, want)
 				}
 			}
 
 			// Inactive HF mirror preserves existing proxy hints untouched.
-			if got, want := modelDownloadSourceHint(failedHFModelTask("p1", hfOnlyURL), true, false), l10n.TR("downloads.model.hf_only_proxy_hint.configured"); got != want {
+			if got, want := modelDownloadSourceHint(failedHFModelTask("p1", hfOnlyURL), true, hfMirrorOff), l10n.TR("downloads.model.hf_only_proxy_hint.configured"); got != want {
 				t.Fatalf("hfOnly proxy configured = %q, want %q", got, want)
 			}
-			if got, want := modelDownloadSourceHint(failedHFModelTask("p2", hfOnlyURL), false, false), l10n.TR("downloads.model.hf_only_proxy_hint.unconfigured"); got != want {
+			if got, want := modelDownloadSourceHint(failedHFModelTask("p2", hfOnlyURL), false, hfMirrorOff), l10n.TR("downloads.model.hf_only_proxy_hint.unconfigured"); got != want {
 				t.Fatalf("hfOnly proxy unconfigured = %q, want %q", got, want)
 			}
-			if got, want := modelDownloadSourceHint(failedHFModelTask("p3", hasMirrorURL), false, false), l10n.TR("downloads.model.hf_mirror_hint"); got != want {
+			if got, want := modelDownloadSourceHint(failedHFModelTask("p3", hasMirrorURL), false, hfMirrorOff), l10n.TR("downloads.model.hf_mirror_hint"); got != want {
 				t.Fatalf("hasMirror non-mirror = %q, want %q", got, want)
 			}
-			if got, want := modelDownloadSourceHint(failedHFModelTask("p4", generalHFMirrorURL), true, false), l10n.TR("downloads.model.hf_proxy_hint.configured"); got != want {
+			if got, want := modelDownloadSourceHint(failedHFModelTask("p4", generalHFMirrorURL), true, hfMirrorOff), l10n.TR("downloads.model.hf_proxy_hint.configured"); got != want {
 				t.Fatalf("general hf-mirror.com non-mirror proxy configured = %q, want %q", got, want)
 			}
-			if got, want := modelDownloadSourceHint(failedHFModelTask("p5", generalHFURL), false, false), l10n.TR("downloads.model.hf_proxy_hint.unconfigured"); got != want {
+			if got, want := modelDownloadSourceHint(failedHFModelTask("p5", generalHFURL), false, hfMirrorOff), l10n.TR("downloads.model.hf_proxy_hint.unconfigured"); got != want {
 				t.Fatalf("general HF non-mirror proxy unconfigured = %q, want %q", got, want)
 			}
 
 			// Non-HF URLs and non-network failures return empty hint.
-			if got := modelDownloadSourceHint(failedHFModelTask("ms", "https://modelscope.cn/models/org/repo/blob/master/demo.gguf"), false, true); got != "" {
+			if got := modelDownloadSourceHint(failedHFModelTask("ms", "https://modelscope.cn/models/org/repo/blob/master/demo.gguf"), false, hfMirrorBySetting); got != "" {
 				t.Fatalf("expected empty hint for ModelScope URL, got %q", got)
 			}
 			nonNet := failedHFModelTask("nonnet", generalHFURL)
 			nonNet.Error = &core.ApiError{Code: "cli_error", Details: map[string]any{"failure_cause": "checksum_mismatch"}}
-			if got := modelDownloadSourceHint(nonNet, false, true); got != "" {
+			if got := modelDownloadSourceHint(nonNet, false, hfMirrorBySetting); got != "" {
 				t.Fatalf("expected empty hint for non-network failure, got %q", got)
 			}
 		})
@@ -229,5 +272,341 @@ func TestModelDownloadSourceHintMirrorAndProxyModes(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "https://mirror.corp.example:8443")
 	if !isHuggingFaceURL("https://mirror.corp.example:8443/org/repo/blob/main/demo.gguf") {
 		t.Fatal("expected custom HF_ENDPOINT host recognized as Hugging Face URL")
+	}
+}
+
+func TestDownloadTaskCardConnectionErrorActiveHFMirrorUI(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	hfOnlyURL, hasMirrorURL := sampleCatalogURLsForGuidanceTest(t)
+
+	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		t.Run(locale, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(locale))
+			wantStage := l10n.TR("downloads.failure_stage.download_open")
+
+			t.Run("mirror_setting_active", func(t *testing.T) {
+				for _, tc := range []struct {
+					name      string
+					sourceURL string
+					apiErr    *core.ApiError
+				}{
+					{
+						name:      "failure_cause_connection_error",
+						sourceURL: hfOnlyURL,
+						apiErr: &core.ApiError{
+							Code: "cli_error",
+							Details: map[string]any{
+								"failure_stage": "download_open",
+								"failure_cause": "connection_error",
+							},
+						},
+					},
+					{
+						name:      "code_connection_error",
+						sourceURL: hasMirrorURL,
+						apiErr: &core.ApiError{
+							Code: "connection_error",
+							Details: map[string]any{
+								"failure_stage": "download_open",
+							},
+						},
+					},
+					{
+						name:      "cli_blocked_limitation_connection_error",
+						sourceURL: hfOnlyURL,
+						apiErr: &core.ApiError{
+							Code:        "cli_blocked",
+							Limitations: []string{"connection_error"},
+							Details: map[string]any{
+								"failure_stage": "download_open",
+							},
+						},
+					},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						s := readyState("models")
+						s.settings = core.SettingsResponse{
+							Settings: core.UserSettings{
+								UseHFMirror:   true,
+								DownloadProxy: ptr("http://127.0.0.1:7890"),
+							},
+							Effective: core.EffectiveSettings{
+								UseHFMirror:         true,
+								EffectiveHFEndpoint: core.HFMirrorEndpoint,
+								HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
+							},
+						}
+						task := core.DownloadTask{
+							TaskId:      "dl-card-setting-" + tc.name,
+							Kind:        "model",
+							State:       "failed",
+							DisplayName: "Demo HF Model",
+							SourceUrl:   tc.sourceURL,
+							Error:       tc.apiErr,
+						}
+						tt := renderThemed(func(c *ui.Context) {
+							s.downloadTaskCard(c, task)
+						}, 760, 420)
+						settleFrames(tt)
+
+						joined := strings.Join(tt.Texts(), "\n")
+						for _, forbidden := range []string{"proxy settings", "Settings > Download Proxy", "代理配置"} {
+							if strings.Contains(joined, forbidden) {
+								t.Fatalf("active mirror_setting card must not contain %q, got:\n%s", forbidden, joined)
+							}
+						}
+						if !strings.Contains(joined, wantStage) {
+							t.Fatalf("expected failure stage %q preserved, got:\n%s", wantStage, joined)
+						}
+						if !strings.Contains(joined, l10n.TR("downloads.error.connection_error_direct")) {
+							t.Fatalf("expected direct connection error line in mirror_setting card, got:\n%s", joined)
+						}
+						wantDisable := "disable Hugging Face Mirror"
+						if locale == l10n.LanguageZhHans {
+							wantDisable = "关闭「Hugging Face 镜像」"
+						}
+						if !strings.Contains(joined, wantDisable) {
+							t.Fatalf("expected mirror_setting card to mention %q, got:\n%s", wantDisable, joined)
+						}
+					})
+				}
+			})
+
+			t.Run("hf_endpoint_env_active", func(t *testing.T) {
+				s := readyState("models")
+				s.settings = core.SettingsResponse{
+					Settings: core.UserSettings{
+						UseHFMirror:   false,
+						DownloadProxy: ptr("http://127.0.0.1:7890"),
+					},
+					Effective: core.EffectiveSettings{
+						UseHFMirror:         false,
+						EffectiveHFEndpoint: "https://mirror.corp.example/hf",
+						HFEndpointSource:    core.HFEndpointSourceEnv,
+					},
+				}
+				task := core.DownloadTask{
+					TaskId:      "dl-card-env",
+					Kind:        "model",
+					State:       "failed",
+					DisplayName: "Demo HF Model",
+					SourceUrl:   hfOnlyURL,
+					Error: &core.ApiError{
+						Code: "cli_error",
+						Details: map[string]any{
+							"failure_stage": "download_open",
+							"failure_cause": "connection_error",
+						},
+					},
+				}
+				tt := renderThemed(func(c *ui.Context) {
+					s.downloadTaskCard(c, task)
+				}, 760, 420)
+				settleFrames(tt)
+
+				joined := strings.Join(tt.Texts(), "\n")
+				for _, forbidden := range []string{
+					"proxy settings", "Settings > Download Proxy", "代理配置",
+					"disable Hugging Face Mirror", "关闭「Hugging Face 镜像」",
+				} {
+					if strings.Contains(joined, forbidden) {
+						t.Fatalf("HF_ENDPOINT env card must not contain %q, got:\n%s", forbidden, joined)
+					}
+				}
+				if !strings.Contains(joined, wantStage) {
+					t.Fatalf("expected failure stage %q preserved, got:\n%s", wantStage, joined)
+				}
+				if !strings.Contains(joined, l10n.TR("downloads.error.connection_error_direct")) {
+					t.Fatalf("expected direct connection error line in HF_ENDPOINT env card, got:\n%s", joined)
+				}
+				if !strings.Contains(joined, "HF_ENDPOINT") {
+					t.Fatalf("expected HF_ENDPOINT env card to mention HF_ENDPOINT, got:\n%s", joined)
+				}
+			})
+
+			t.Run("control_mirror_off_preserves_proxy_error_and_hint", func(t *testing.T) {
+				s := readyState("models")
+				s.settings = core.SettingsResponse{
+					Effective: core.EffectiveSettings{
+						HFEndpointSource:    core.HFEndpointSourceDefault,
+						EffectiveHFEndpoint: "https://huggingface.co",
+					},
+				}
+				task := core.DownloadTask{
+					TaskId:      "dl-card-off",
+					Kind:        "model",
+					State:       "failed",
+					DisplayName: "Demo HF Model",
+					SourceUrl:   hfOnlyURL,
+					Error: &core.ApiError{
+						Code: "cli_error",
+						Details: map[string]any{
+							"failure_stage": "download_open",
+							"failure_cause": "connection_error",
+						},
+					},
+				}
+				tt := renderThemed(func(c *ui.Context) {
+					s.downloadTaskCard(c, task)
+				}, 760, 420)
+				settleFrames(tt)
+
+				joined := strings.Join(tt.Texts(), "\n")
+				if !strings.Contains(joined, l10n.TR("err.connection_error")) {
+					t.Fatalf("expected non-mirror card to preserve err.connection_error, got:\n%s", joined)
+				}
+				if !strings.Contains(joined, l10n.TR("downloads.model.hf_only_proxy_hint.unconfigured")) {
+					t.Fatalf("expected non-mirror card to preserve proxy guidance, got:\n%s", joined)
+				}
+			})
+		})
+	}
+}
+
+func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	hfOnlyURL, _ := sampleCatalogURLsForGuidanceTest(t)
+	hfOnlyMirrorURL := strings.Replace(hfOnlyURL, "https://huggingface.co/", "https://hf-mirror.com/", 1)
+	node := core.NodeSnapshot{
+		Record: core.NodeRecord{NodeID: "node-remote-1", DisplayName: "Remote GPU"},
+		Online: true,
+	}
+
+	for _, locale := range []string{l10n.LanguageEn, l10n.LanguageZhHans} {
+		t.Run(locale, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(locale))
+
+			mirrorCases := []struct {
+				name      string
+				sourceURL string
+				settings  core.SettingsResponse
+				apiErr    *core.ApiError
+			}{
+				{
+					name:      "hf_mirror_url_rewritten_with_setting_off",
+					sourceURL: hfOnlyMirrorURL,
+					settings: core.SettingsResponse{
+						Effective: core.EffectiveSettings{
+							HFEndpointSource:    core.HFEndpointSourceDefault,
+							EffectiveHFEndpoint: "https://huggingface.co",
+						},
+					},
+					apiErr: &core.ApiError{
+						Code:    "model_download_failed",
+						Message: "model_download_failed",
+						Details: map[string]any{
+							"failure_stage": "download_open",
+							"failure_cause": "connection_error",
+						},
+					},
+				},
+				{
+					name:      "canonical_hf_url_with_mirror_setting_on",
+					sourceURL: hfOnlyURL,
+					settings: core.SettingsResponse{
+						Settings: core.UserSettings{UseHFMirror: true},
+						Effective: core.EffectiveSettings{
+							UseHFMirror:         true,
+							EffectiveHFEndpoint: core.HFMirrorEndpoint,
+							HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
+						},
+					},
+					apiErr: &core.ApiError{
+						Code: "connection_error",
+					},
+				},
+				{
+					name:      "cli_blocked_limitation_connection_error_with_mirror_setting",
+					sourceURL: hfOnlyURL,
+					settings: core.SettingsResponse{
+						Settings: core.UserSettings{UseHFMirror: true},
+						Effective: core.EffectiveSettings{
+							UseHFMirror:         true,
+							EffectiveHFEndpoint: core.HFMirrorEndpoint,
+							HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
+						},
+					},
+					apiErr: &core.ApiError{
+						Code:        "cli_blocked",
+						Limitations: []string{"connection_error"},
+						Details:     map[string]any{"failure_cause": "connection_error"},
+					},
+				},
+			}
+
+			for _, tc := range mirrorCases {
+				t.Run(tc.name, func(t *testing.T) {
+					s := readyState("nodes")
+					s.settings = tc.settings
+					dl := core.RemoteDownloadTask{
+						TaskID:    "remote-" + tc.name,
+						Kind:      "model",
+						Title:     "HF Only Model",
+						Source:    core.DownloadSourceHuggingFace,
+						SourceURL: tc.sourceURL,
+						State:     "failed",
+						Error:     tc.apiErr,
+					}
+					tt := renderThemed(func(c *ui.Context) {
+						s.renderRemoteDownloadRow(c, node, dl)
+					}, 760, 320)
+					settleFrames(tt)
+
+					joined := strings.Join(tt.Texts(), "\n")
+					lower := strings.ToLower(joined)
+					if strings.Contains(lower, "proxy") || strings.Contains(joined, "代理") {
+						t.Fatalf("remote mirror row must not contain proxy wording, got:\n%s", joined)
+					}
+					if !strings.Contains(joined, l10n.TR("downloads.error.connection_error_direct")) {
+						t.Fatalf("expected direct connection error line in remote mirror row, got:\n%s", joined)
+					}
+					if !strings.Contains(joined, l10n.TR("downloads.model.hf_only_remote_mirror_hint")) {
+						t.Fatalf("expected HF-only mirror connectivity hint in remote mirror row, got:\n%s", joined)
+					}
+				})
+			}
+
+			t.Run("control_canonical_hf_without_mirror_preserves_proxy_hint", func(t *testing.T) {
+				s := readyState("nodes")
+				s.settings = core.SettingsResponse{
+					Effective: core.EffectiveSettings{
+						HFEndpointSource:    core.HFEndpointSourceDefault,
+						EffectiveHFEndpoint: "https://huggingface.co",
+					},
+				}
+				dl := core.RemoteDownloadTask{
+					TaskID:    "remote-control-hf",
+					Kind:      "model",
+					Title:     "HF Only Model",
+					Source:    core.DownloadSourceHuggingFace,
+					SourceURL: hfOnlyURL,
+					State:     "failed",
+					Error: &core.ApiError{
+						Code:    "model_download_failed",
+						Message: "model_download_failed",
+						Details: map[string]any{
+							"failure_stage": "download_open",
+							"failure_cause": "connection_error",
+						},
+					},
+				}
+				tt := renderThemed(func(c *ui.Context) {
+					s.renderRemoteDownloadRow(c, node, dl)
+				}, 760, 320)
+				settleFrames(tt)
+
+				joined := strings.Join(tt.Texts(), "\n")
+				wantProxy := "proxy"
+				if locale == l10n.LanguageZhHans {
+					wantProxy = "代理"
+				}
+				if !strings.Contains(strings.ToLower(joined), wantProxy) && !strings.Contains(joined, wantProxy) {
+					t.Fatalf("expected control non-mirror remote row to preserve proxy hint (%q), got:\n%s", wantProxy, joined)
+				}
+				if !strings.Contains(joined, l10n.TR("downloads.model.hf_only_remote_hint")) {
+					t.Fatalf("expected control non-mirror remote row to include downloads.model.hf_only_remote_hint, got:\n%s", joined)
+				}
+			})
+		})
 	}
 }
