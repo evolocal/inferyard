@@ -105,6 +105,9 @@ func runSingleMatrixTrial(
 ) error {
 	suite := asString(plan["suite"])
 	params := buildTrialParams(plan, trial, suite)
+	if isContextSpeedSuite(suite) {
+		params["context_speed_report_dir"] = filepath.Join(outDir, "report", "context-speed", trial.TrialID)
+	}
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		record["status"] = "failed"
 		record["reason"] = reason
@@ -158,6 +161,16 @@ func runSingleMatrixTrial(
 		} {
 			record[k] = outcome.Metrics[k]
 		}
+		for _, k := range []string{
+			"prefill_tokens_per_second", "prefill_time_seconds",
+			"prompt_tokens", "valid_samples",
+		} {
+			if v, exists := outcome.Metrics[k]; exists {
+				record[k] = v
+			} else if isContextSpeedSuite(suite) {
+				record[k] = nil
+			}
+		}
 		record["speed_metric"], record["below_speed_floor"] = evalSpeed(trial, outcome.Metrics)
 		tuningEv := resolveTrialTuningEvidence(trial, params, outcome)
 		applyTrialTuningEvidence(record, tuningEv)
@@ -201,10 +214,15 @@ func orderedSmokeEntries(trials []Trial, smoke map[string]map[string]any) []map[
 
 func exportMatrixReport(
 	ctx context.Context,
+	suite string,
 	records []map[string]any,
 	outDir string,
 	deps MatrixDeps,
 ) (string, string) {
+	if isContextSpeedSuite(suite) || allDoneRecordsContextSpeed(records) {
+		exportContextSpeedTrialReports(ctx, records, outDir, deps.Stderr)
+		return "", ""
+	}
 	runs := make([]string, 0)
 	for _, rec := range records {
 		if asString(rec["status"]) == "done" {

@@ -75,9 +75,35 @@ func inspectPruneDir(outDir, name string) (pruneRawCandidate, bool, string) {
 	return pruneRawCandidate{path: target, bytes: totalBytes}, true, ""
 }
 
+func isContextSpeedMatrixSummary(summary map[string]any) bool {
+	rows, ok := asSliceOfMaps(summary["trials"])
+	if !ok || len(rows) == 0 {
+		return false
+	}
+	hasDone := false
+	for _, row := range rows {
+		if asString(row["status"]) != "done" {
+			continue
+		}
+		hasDone = true
+		if !isContextSpeedSuite(asString(row["suite"])) {
+			return false
+		}
+	}
+	if hasDone {
+		return true
+	}
+	for _, row := range rows {
+		if !isContextSpeedSuite(asString(row["suite"])) {
+			return false
+		}
+	}
+	return true
+}
+
 // pruneMatrixRawArtifacts removes smoke/, trials/, and .node-state/ only after
-// a complete matrix run whose matrix-summary.json and report/studio.json are on disk
-// and all managed services have been closed.
+// a complete matrix run whose matrix-summary.json (and report/studio.json for
+// non-context-speed suites) are intact on disk and all managed services have closed.
 func pruneMatrixRawArtifacts(outDir string, summary map[string]any) pruneRawOutcome {
 	empty := pruneRawOutcome{PrunedRaw: false, PrunedPaths: []string{}}
 	if asString(summary["status"]) != "complete" || asString(summary["blocked_reason"]) != "" {
@@ -89,16 +115,25 @@ func pruneMatrixRawArtifacts(outDir string, summary map[string]any) pruneRawOutc
 		empty.SkippedReason = "invalid_output_dir"
 		return empty
 	}
-	if !isRegularNoSymlinkFile(filepath.Join(outDir, "matrix-summary.json")) {
+	summaryPath := filepath.Join(outDir, "matrix-summary.json")
+	if !isRegularNoSymlinkFile(summaryPath) {
 		empty.SkippedReason = "summary_missing"
 		return empty
 	}
-	reportDir := filepath.Join(outDir, "report")
-	repInfo, repErr := os.Lstat(reportDir)
-	if repErr != nil || repInfo.Mode()&os.ModeSymlink != 0 || !repInfo.IsDir() ||
-		!isRegularNoSymlinkFile(filepath.Join(reportDir, "studio.json")) {
-		empty.SkippedReason = "report_missing"
-		return empty
+	if isContextSpeedMatrixSummary(summary) {
+		onDisk, rErr := evidence.ReadJSONObject(summaryPath)
+		if rErr != nil || ValidateSummaryDocument(onDisk) != nil {
+			empty.SkippedReason = "summary_missing"
+			return empty
+		}
+	} else {
+		reportDir := filepath.Join(outDir, "report")
+		repInfo, repErr := os.Lstat(reportDir)
+		if repErr != nil || repInfo.Mode()&os.ModeSymlink != 0 || !repInfo.IsDir() ||
+			!isRegularNoSymlinkFile(filepath.Join(reportDir, "studio.json")) {
+			empty.SkippedReason = "report_missing"
+			return empty
+		}
 	}
 
 	candidates := make([]pruneRawCandidate, 0, len(matrixPruneRawDirs))
@@ -135,11 +170,28 @@ func pruneMatrixRawArtifacts(outDir string, summary map[string]any) pruneRawOutc
 }
 
 // loadPreservedCompleteSummary returns an existing valid complete matrix-summary.json
-// when report/studio.json is also intact on disk, so idempotent re-entry with the same
-// plan does not wipe a preserved report or fail after raw trial artifacts were pruned.
+// (and verifies report/studio.json for non-context-speed suites), so idempotent
+// re-entry with the same plan does not wipe a preserved report or fail after raw
+// trial artifacts were pruned.
 func loadPreservedCompleteSummary(outDir, runID string) (map[string]any, bool) {
 	summaryPath := filepath.Join(outDir, "matrix-summary.json")
 	if !isRegularNoSymlinkFile(summaryPath) {
+		return nil, false
+	}
+	summary, err := evidence.ReadJSONObject(summaryPath)
+	if err != nil || ValidateSummaryDocument(summary) != nil {
+		return nil, false
+	}
+	if asString(summary["status"]) != "complete" || asString(summary["blocked_reason"]) != "" {
+		return nil, false
+	}
+	if runID != "" && asString(summary["run_id"]) != runID {
+		return nil, false
+	}
+	if isContextSpeedMatrixSummary(summary) {
+		return summary, true
+	}
+	if asString(summary["studio_report"]) == "" {
 		return nil, false
 	}
 	reportDir := filepath.Join(outDir, "report")
@@ -152,16 +204,6 @@ func loadPreservedCompleteSummary(outDir, runID string) (map[string]any, bool) {
 		return nil, false
 	}
 	if _, err := evidence.ReadJSON(reportPath); err != nil {
-		return nil, false
-	}
-	summary, err := evidence.ReadJSONObject(summaryPath)
-	if err != nil || ValidateSummaryDocument(summary) != nil {
-		return nil, false
-	}
-	if asString(summary["status"]) != "complete" || asString(summary["blocked_reason"]) != "" || asString(summary["studio_report"]) == "" {
-		return nil, false
-	}
-	if runID != "" && asString(summary["run_id"]) != runID {
 		return nil, false
 	}
 	return summary, true

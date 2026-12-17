@@ -104,6 +104,14 @@ func CheckPlan(raw any) (map[string]any, error) {
 	if !ok {
 		return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "must be an array of objects"}
 	}
+	if smoke := asMap(plan["smoke"]); smoke != nil {
+		if isContextSpeedSuite(asString(smoke["suite"])) {
+			return nil, &evidence.ContractError{
+				Field:  "matrix_plan.smoke.suite",
+				Reason: "smoke_context_speed_unsupported",
+			}
+		}
+	}
 	seenGroups := make(map[string]bool, len(groups))
 	for gi, group := range groups {
 		gid := asString(group["id"])
@@ -151,6 +159,11 @@ func CheckPlan(raw any) (map[string]any, error) {
 					Reason: err.Error(),
 				}
 			}
+		}
+	}
+	if isContextSpeedSuite(asString(plan["suite"])) {
+		if err := validateContextSpeedPlan(plan, groups); err != nil {
+			return nil, err
 		}
 	}
 	return plan, nil

@@ -166,6 +166,18 @@
           "output_tokens_per_second": {
             "$ref": "#/$defs/nullable_non_negative_number"
           },
+          "prefill_tokens_per_second": {
+            "$ref": "#/$defs/nullable_non_negative_number"
+          },
+          "prefill_time_seconds": {
+            "$ref": "#/$defs/nullable_non_negative_number"
+          },
+          "prompt_tokens": {
+            "$ref": "#/$defs/nullable_non_negative_integer"
+          },
+          "valid_samples": {
+            "$ref": "#/$defs/nullable_non_negative_integer"
+          },
           "speed_metric": {
             "anyOf": [
               {

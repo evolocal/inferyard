@@ -15,7 +15,7 @@ description: "Systematic inference parameter tuning for local LLM engines (Apple
 2. **单变量推进**：每轮只改一个维度（如只扫 KV 缓存精度，或只扫 batch/chunk），禁止同轮改动多项参数导致无法归因。
 3. **双门验收（速度 + 质量）**：
    - 速度与质量先在 `inferyard matrix` 中用 `zh-smoke`（快速检查，24 题）快筛，留存候选过 `zh-core`（120 题）或目标测评题集，以 `matrix-summary.json` 的 `decode_tokens_per_second` / `output_tokens_per_second`、`passed/total`、`peak_rss_bytes` 与调优门禁/翻转字段（`verdict`、`verdict_reasons`、`lossy`、`startup_params_status`/`startup_params_mismatch_count`、`noise_status`、`paired_flips`）判胜负，并复核端到端请求耗时（wall time）；跨轮结果统一追加至 `tuning-ledger.jsonl`（`tuning-ledger.v1`）；
-   - 涉及 `64K+` 长上下文或 KV 缓存量化需核验 **预填充 + 解码** 代价时，改走长上下文速度流程（`inferyard plan --preset context-speed --config <config> --out <plan_dir>` + `inferyard run --plan <plan_dir> --output-root <results_dir>`），**禁止**将 `suite: "zh-context-speed"` 直接填入 `matrix_plan`（`ExecuteSingleRun` 会以 `context_speed_requires_new_plan_and_batch` 拒绝，且 `matrix-summary.json` 不含预填充指标）。
+   - 涉及 `64K / 128K / 256K` 长上下文或 KV 缓存量化需核验 **预填充速度 + 解码速度 + 输入耗时** 代价时，可直接在 `matrix_plan` 中使用 `suite: "zh-context-speed"`（自动冻结 5 次重复 batch，限定 `llama-cpp`、思考模式 `reasoning_mode: "off"`（缺省自动为 `off`）、`context_sizes` 仅限 `65536 / 131072 / 262144` 且 `variants[].args` 经白名单校验；在 `matrix-summary.json` 输出 `decode_tokens_per_second`、`prefill_tokens_per_second`、`prefill_time_seconds`、`prompt_tokens`、`valid_samples`，并在 `<out>/report/context-speed/<trial_id>/` 落盘 `context-speed-result.json` 与 `summary.md`）；独立单次测速仍可走 `inferyard plan --preset context-speed --config <config> --out <plan_dir>` + `inferyard run --plan <plan_dir> --output-root <results_dir>`。
 4. **只认封存证据中的真实生效项**：传了 `extra_args` 不等于引擎生效；成功 trial 结束前会清理临时服务目录与原始 `engine.log`，但已脱敏封存结构化 `startup_parameters`（`startup-parameters.v1`）到 `observations.jsonl`。每轮收尾必须核对 `verified` / `observed` / `mismatch` / `unverified`，未实证项只保留 `unverified`，不得按已生效归因。
 5. **噪声带内不宣称胜出**：差异落在本机噪声容差带内只写「未证明差异」；连续两轮无显著提升立即止损换向。
 6. **有损显式分轨**：KV 缓存量化（如 `q8_0` / `q4_0`）与有损推测解码必须显式标注 `lossy` 并完成逐题配对翻转审查，不得与无损默认档混榜。
@@ -57,7 +57,7 @@ description: "Systematic inference parameter tuning for local LLM engines (Apple
 
 ### 1. 构造并静态校验 `matrix_plan`（单变量变体）
 - 对照 [engine-knobs.md](references/engine-knobs.md) 核实目标引擎 flags 与默认注入项；每轮必含 `label: "baseline"`（`args: []`）。
-- **硬约束**：`variants[].args` ≤ 32 个 token；禁止传 `--port` / `-p` / `-c` / `--ctx-size` / `--context-length` / `--max-model-len`（上下文放 `groups[].context_sizes`）、凭据 flag 或非 `127.0.0.1` 的 `--host`。
+- **硬约束**：`variants[].args` ≤ 32 个 token；禁止传 `--port` / `-p` / `-c` / `--ctx-size` / `--context-length` / `--max-model-len`（上下文长度放 `groups[].context_sizes`）、凭据 flag 或非 `127.0.0.1` 的 `--host`；`suite: "zh-context-speed"` 额外限定 `llama-cpp`、`reasoning_mode: "off"`、`64K / 128K / 256K`、白名单启动参数（禁止 `--alias` / `--reasoning` / `-np` / 重复项），且禁止将 `zh-context-speed` 用作 `smoke.suite`（可配 `smoke.suite: "zh-smoke"` 在关闭思考模式下做快速检查）。
 - 执行前用 `matrix_validate` 做静态校验，确认 `trial_count` 与 Schema 合法。
 
 ### 2. 执行冻结计划
@@ -65,7 +65,7 @@ description: "Systematic inference parameter tuning for local LLM engines (Apple
 - 退出码 `2` 表示预检或计划拦截（查 `blocked_reason`，修复后复用同一 `--out` 续测）；退出码 `3` 表示部分 trial 失败或快速检查拦截，先查日志再决定后续。
 
 ### 3. 核验与决策（晋级或止损）
-读取 `matrix-summary.json`（含 `verdict`、`lossy`、`startup_params_status`/`startup_params_mismatch_count`、`noise_status`、`paired_flips`）、`tuning-comparison.json` / `report.md`（同引擎 ABBA 交错对比）及 `tuning-ledger.jsonl`（`param_status`/`param_mismatch_count`），并核对各 trial 封存的 `startup_parameters`（位于证据目录 `observations.jsonl`），按 [templates.md](references/templates.md) 记录并依次判定：
+读取 `matrix-summary.json`（含 `verdict`、`lossy`、`startup_params_status`/`startup_params_mismatch_count`、`noise_status`、`paired_flips`，以及 `zh-context-speed` 的 `prefill_tokens_per_second`、`prefill_time_seconds`、`prompt_tokens`、`valid_samples`）、`tuning-comparison.json` / `report.md`（同引擎 ABBA 交错对比）及 `tuning-ledger.jsonl`（`param_status`/`param_mismatch_count`），并核对各 trial 封存的 `startup_parameters`（位于证据目录 `observations.jsonl`），按 [templates.md](references/templates.md) 记录并依次判定：
 1. **生效核验**：确认 `startup_params_mismatch_count == 0`（台账内为 `param_mismatch_count == 0`）且无静默回退；`unverified` 如实标注。
 2. **双门与翻转**：核对 `status == "done"`、`noise_status`、`passed/total`、`peak_rss_bytes`（及独显双口径显存）；有损项（`lossy == true`）必查 `paired_flips` 或 `inferyard compare` 逐题 `+新对 / -新错` 翻转。
 3. **统计与收益**：同 `speed_metric` 对比 `baseline`（或看 ABBA `drift_p10` / `robust_win` / `paired_sign_rate`）并复核请求耗时与输出长度；缺测保持 `null`，不补 `0`。
