@@ -1,0 +1,48 @@
+{
+  "artifact_id": "model-smollm2-135m",
+  "definition": "model-evidence.v1",
+  "entries": [
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        },
+        "os_macos": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        },
+        "os_windows": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        }
+      },
+      "context_size": 8192,
+      "decode_tps": 307.59,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 23462.69,
+      "latency_p95_ms": 41751.73,
+      "measured_at": "2026-12-17T23:39:07.446746+00:00",
+      "output_tps": 281.6,
+      "pass_rate": 0,
+      "passed": 0,
+      "peak_mem_bytes": 5918277632,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "local-zh-os-ops-20261217-mac",
+      "speed_metric": "decode_tps",
+      "speed_tps": 307.59,
+      "suite": "zh-os-ops",
+      "total": 30
+    }
+  ],
+  "schema_version": 1
+}

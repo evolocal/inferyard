@@ -1,45 +1,86 @@
 {
-  "schema_version": 1,
-  "definition": "model-evidence.v1",
   "artifact_id": "model-qwen3-0.6b-q8",
+  "definition": "model-evidence.v1",
   "entries": [
     {
-      "engine": "llama-cpp",
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "decode_tps",
-      "peak_mem_bytes": 5257986048,
+      "engine": "llama-cpp",
       "hardware_label": "Apple M5 Pro 64GB",
-      "source_run_id": "zhcore-v31-20261208-mac",
-      "passed": 25,
-      "total": 120,
-      "pass_rate": 0.2083,
-      "speed_tps": 232.11,
       "measured_at": "2026-12-08T06:16:34.626095+00:00",
-      "reasoning_mode": "off"
+      "pass_rate": 0.2083,
+      "passed": 25,
+      "peak_mem_bytes": 5257986048,
+      "reasoning_mode": "off",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "zhcore-v31-20261208-mac",
+      "speed_metric": "decode_tps",
+      "speed_tps": 232.11,
+      "suite": "zh-core",
+      "total": 120
     },
     {
-      "engine": "llama-cpp",
       "backends": [
         "cpu"
       ],
-      "suite": "zh-core",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "decode_tps",
-      "peak_mem_bytes": 2868133888,
+      "engine": "llama-cpp",
       "hardware_label": "Intel Core i7-1255U + 38.8 GiB RAM",
-      "source_run_id": "zhcore-v31-20261208-linux",
-      "passed": 25,
-      "total": 120,
-      "pass_rate": 0.2083,
-      "speed_tps": 29.61,
       "measured_at": "2026-12-08T08:48:29.270164+00:00",
-      "reasoning_mode": "off"
+      "pass_rate": 0.2083,
+      "passed": 25,
+      "peak_mem_bytes": 2868133888,
+      "reasoning_mode": "off",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "zhcore-v31-20261208-linux",
+      "speed_metric": "decode_tps",
+      "speed_tps": 29.61,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        },
+        "os_macos": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        },
+        "os_windows": {
+          "passed": 0,
+          "total": 10,
+          "pass_rate": 0
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 224.41,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 6799.99,
+      "latency_p95_ms": 60344.19,
+      "measured_at": "2026-12-17T23:39:07.589704+00:00",
+      "output_tps": 206.23,
+      "pass_rate": 0,
+      "passed": 0,
+      "peak_mem_bytes": 13162921984,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "local-zh-os-ops-20261217-mac",
+      "speed_metric": "decode_tps",
+      "speed_tps": 224.41,
+      "suite": "zh-os-ops",
+      "total": 30
     }
-  ]
+  ],
+  "schema_version": 1
 }

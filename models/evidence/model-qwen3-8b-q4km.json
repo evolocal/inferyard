@@ -1,45 +1,86 @@
 {
-  "schema_version": 1,
-  "definition": "model-evidence.v1",
   "artifact_id": "model-qwen3-8b-q4km",
+  "definition": "model-evidence.v1",
   "entries": [
     {
-      "engine": "llama-cpp",
       "backends": [
         "metal"
       ],
-      "suite": "zh-core",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "decode_tps",
-      "peak_mem_bytes": 10791976960,
+      "engine": "llama-cpp",
       "hardware_label": "Apple M5 Pro 64GB",
-      "source_run_id": "zhcore-v31-20261208-mac",
-      "passed": 66,
-      "total": 120,
-      "pass_rate": 0.55,
-      "speed_tps": 51.49,
       "measured_at": "2026-12-08T06:16:34.640620+00:00",
-      "reasoning_mode": "off"
+      "pass_rate": 0.55,
+      "passed": 66,
+      "peak_mem_bytes": 10791976960,
+      "reasoning_mode": "off",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "zhcore-v31-20261208-mac",
+      "speed_metric": "decode_tps",
+      "speed_tps": 51.49,
+      "suite": "zh-core",
+      "total": 120
     },
     {
-      "engine": "llama-cpp",
       "backends": [
         "cuda"
       ],
-      "suite": "zh-core",
       "bundle_version": "3.1.0",
-      "scorer_version": "phase2.v3",
-      "speed_metric": "decode_tps",
-      "peak_mem_bytes": 3206762496,
+      "engine": "llama-cpp",
       "hardware_label": "RTX 4060 Laptop 8GB + 16GB RAM",
-      "source_run_id": "zhcore-v31-20261208-win-r3",
-      "passed": 67,
-      "total": 120,
-      "pass_rate": 0.5583,
-      "speed_tps": 48.96,
       "measured_at": "2026-12-08T06:16:34.948409+00:00",
-      "reasoning_mode": "off"
+      "pass_rate": 0.5583,
+      "passed": 67,
+      "peak_mem_bytes": 3206762496,
+      "reasoning_mode": "off",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "zhcore-v31-20261208-win-r3",
+      "speed_metric": "decode_tps",
+      "speed_tps": 48.96,
+      "suite": "zh-core",
+      "total": 120
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 10,
+          "total": 10,
+          "pass_rate": 1
+        },
+        "os_macos": {
+          "passed": 4,
+          "total": 10,
+          "pass_rate": 0.4
+        },
+        "os_windows": {
+          "passed": 3,
+          "total": 10,
+          "pass_rate": 0.3
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 49.93,
+      "engine": "llama-cpp",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 102993.35,
+      "latency_p95_ms": 402837.83,
+      "measured_at": "2026-12-17T23:39:08.396086+00:00",
+      "output_tps": 48.44,
+      "pass_rate": 0.5667,
+      "passed": 17,
+      "peak_mem_bytes": 18579849216,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "local-zh-os-ops-20261217-mac",
+      "speed_metric": "decode_tps",
+      "speed_tps": 49.93,
+      "suite": "zh-os-ops",
+      "total": 30
     }
-  ]
+  ],
+  "schema_version": 1
 }
