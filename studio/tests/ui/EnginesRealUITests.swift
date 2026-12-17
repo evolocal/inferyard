@@ -90,6 +90,7 @@ final class EnginesRealUITests: StudioUITestCase {
             ? ["mlx-lm", "llama-cpp", "vllm", "polystrata"]
             : ["llama-cpp", "mlx-lm", "vllm", "polystrata"]
         if let chosen = benchOrder.compactMap({ fam in runnable.first(where: { $0.family == fam }) }).first {
+            cleanWorkspaceArtifactsFromSettings()
             verifyBenchmarkRun(
                 family: chosen.family,
                 enginePrefix: chosen.prefix,
@@ -158,6 +159,19 @@ final class EnginesRealUITests: StudioUITestCase {
         stopManagedService(label: label)
     }
 
+    private func cleanWorkspaceArtifactsFromSettings() {
+        click("设置", timeout: 15)
+        expectTab("通用", timeout: 10)
+        click("清理测评产物", timeout: 15)
+        click("确认清理", timeout: 15)
+        expectText("已清理工作区测评产物", timeout: 15)
+        let confirmBtn = buttonMatching("确认清理")
+        let cleanBtn = buttonMatching("清理测评产物")
+        wait("Workspace cleanup finishes and dialog closes", timeout: 15) {
+            !confirmBtn.exists && cleanBtn.exists && cleanBtn.isEnabled
+        }
+    }
+
     private func verifyBenchmarkRun(
         family: String,
         enginePrefix: String,
@@ -166,6 +180,9 @@ final class EnginesRealUITests: StudioUITestCase {
         timeout: TimeInterval
     ) {
         openBenchmarkSetup(engineReadyTimeout: 30)
+        for bundle in ["zh-core", "zh-svg-pelican", "zh-os-ops"] {
+            expectExists(app.checkBoxes[bundle].firstMatch, timeout: 15)
+        }
         chooseMenuPrefixOption(
             menuLabel: "引擎",
             prefix: enginePrefix,
