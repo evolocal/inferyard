@@ -28,11 +28,12 @@ const (
 )
 
 var (
-	ErrTooManyScreenshots     = errors.New("too_many_screenshots")
-	ErrScreenshotTooLarge     = errors.New("screenshot_too_large")
-	ErrInvalidScreenshot      = errors.New("invalid_screenshot_type")
-	ErrScreenshotUploadFailed = errors.New("screenshot_upload_failed")
-	ErrFeedbackTicketNotFound = errors.New("feedback_ticket_not_found")
+	ErrTooManyScreenshots         = errors.New("too_many_screenshots")
+	ErrScreenshotTooLarge         = errors.New("screenshot_too_large")
+	ErrInvalidScreenshot          = errors.New("invalid_screenshot_type")
+	ErrScreenshotUploadFailed     = errors.New("screenshot_upload_failed")
+	ErrScreenshotUploadIncomplete = errors.New("screenshot_upload_incomplete")
+	ErrFeedbackTicketNotFound     = errors.New("feedback_ticket_not_found")
 )
 
 // FeedbackAttachment describes one persisted screenshot in feedback_tickets.attachments.
@@ -56,90 +57,100 @@ type FeedbackAttachmentUpload struct {
 
 var pngMagicBytes = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 
-// DetectFeedbackImageFormat inspects magic bytes and returns canonical MIME type and extension.
+// DetectFeedbackImageFormat inspects image headers and returns canonical MIME type and extension.
 func DetectFeedbackImageFormat(data []byte) (contentType, ext string, ok bool) {
-	if len(data) >= len(pngMagicBytes) && bytes.Equal(data[:len(pngMagicBytes)], pngMagicBytes) {
-		return "image/png", ".png", true
-	}
-	if len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
-		return "image/jpeg", ".jpg", true
-	}
-	if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-		return "image/webp", ".webp", true
-	}
-	return "", "", false
+	ct, ext, _, _, valid := detectFeedbackImageInfo(data)
+	return ct, ext, valid
 }
 
 // ParseFeedbackImageDimensions parses image width and height from PNG, JPEG, or WebP headers.
 func ParseFeedbackImageDimensions(data []byte) (width, height int, ok bool) {
-	ct, _, valid := DetectFeedbackImageFormat(data)
-	if !valid {
-		return 0, 0, false
-	}
-	switch ct {
-	case "image/png":
-		return parsePNGDimensions(data)
-	case "image/jpeg":
-		return parseJPEGDimensions(data)
-	case "image/webp":
-		return parseWebPDimensions(data)
-	default:
-		return 0, 0, false
-	}
-}
-
-func parsePNGDimensions(data []byte) (int, int, bool) {
-	if len(data) < 24 || string(data[12:16]) != "IHDR" {
-		return 0, 0, false
-	}
-	w := int(binary.BigEndian.Uint32(data[16:20]))
-	h := int(binary.BigEndian.Uint32(data[20:24]))
-	if w <= 0 || h <= 0 {
+	_, _, w, h, valid := detectFeedbackImageInfo(data)
+	if !valid || w <= 0 || h <= 0 {
 		return 0, 0, false
 	}
 	return w, h, true
 }
 
-func parseJPEGDimensions(data []byte) (int, int, bool) {
-	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+func detectFeedbackImageInfo(data []byte) (contentType, ext string, width, height int, ok bool) {
+	if w, h, valid := detectPNG(data); valid {
+		return "image/png", ".png", w, h, true
+	}
+	if w, h, valid := detectJPEG(data); valid {
+		return "image/jpeg", ".jpg", w, h, true
+	}
+	if w, h, valid := detectWebP(data); valid {
+		return "image/webp", ".webp", w, h, true
+	}
+	return "", "", 0, 0, false
+}
+
+func detectPNG(data []byte) (int, int, bool) {
+	if len(data) < 24 || !bytes.Equal(data[:len(pngMagicBytes)], pngMagicBytes) {
 		return 0, 0, false
 	}
-	i := 2
-	for i < len(data) {
-		if data[i] != 0xFF {
-			i++
-			continue
-		}
-		for i < len(data) && data[i] == 0xFF {
-			i++
-		}
-		if i >= len(data) {
+	if binary.BigEndian.Uint32(data[8:12]) != 13 || string(data[12:16]) != "IHDR" {
+		return 0, 0, false
+	}
+	w := binary.BigEndian.Uint32(data[16:20])
+	h := binary.BigEndian.Uint32(data[20:24])
+	if w == 0 || h == 0 || w > 0x7fffffff || h > 0x7fffffff {
+		return 0, 0, false
+	}
+	return int(w), int(h), true
+}
+
+func detectJPEG(data []byte) (int, int, bool) {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF {
+		return 0, 0, false
+	}
+	offset := 2
+	sawValidMarker := false
+	for offset < len(data) {
+		if data[offset] != 0xFF {
 			return 0, 0, false
 		}
-		marker := data[i]
-		i++
-		if marker == 0xD9 || marker == 0xDA || marker == 0x00 {
+		for offset < len(data) && data[offset] == 0xFF {
+			offset++
+		}
+		if offset >= len(data) {
 			return 0, 0, false
 		}
-		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
-			continue
-		}
-		if i+2 > len(data) {
+		marker := data[offset]
+		offset++
+		if marker == 0x00 || marker == 0xD8 {
 			return 0, 0, false
 		}
-		segLen := int(binary.BigEndian.Uint16(data[i : i+2]))
-		if segLen < 2 || i+segLen > len(data) {
-			return 0, 0, false
-		}
-		if isJPEGSOFMarker(marker) && segLen >= 7 {
-			h := int(binary.BigEndian.Uint16(data[i+3 : i+5]))
-			w := int(binary.BigEndian.Uint16(data[i+5 : i+7]))
-			if w > 0 && h > 0 {
-				return w, h, true
+		if marker == 0xD9 || marker == 0xDA {
+			if sawValidMarker {
+				return 0, 0, true
 			}
 			return 0, 0, false
 		}
-		i += segLen
+		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) {
+			sawValidMarker = true
+			continue
+		}
+		if offset+2 > len(data) {
+			return 0, 0, false
+		}
+		segLen := int(binary.BigEndian.Uint16(data[offset : offset+2]))
+		if segLen < 2 || offset+segLen > len(data) {
+			return 0, 0, false
+		}
+		sawValidMarker = true
+		if isJPEGSOFMarker(marker) {
+			if segLen < 7 {
+				return 0, 0, false
+			}
+			h := int(binary.BigEndian.Uint16(data[offset+3 : offset+5]))
+			w := int(binary.BigEndian.Uint16(data[offset+5 : offset+7]))
+			if w == 0 || h == 0 {
+				return 0, 0, false
+			}
+			return w, h, true
+		}
+		offset += segLen
 	}
 	return 0, 0, false
 }
@@ -151,54 +162,42 @@ func isJPEGSOFMarker(m byte) bool {
 	return m != 0xC4 && m != 0xC8 && m != 0xCC
 }
 
-func parseWebPDimensions(data []byte) (int, int, bool) {
+func detectWebP(data []byte) (int, int, bool) {
 	if len(data) < 20 || string(data[0:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
 		return 0, 0, false
 	}
-	offset := 12
-	for offset+8 <= len(data) {
-		fourCC := string(data[offset : offset+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[offset+4 : offset+8]))
-		payloadStart := offset + 8
-		if chunkSize < 0 || payloadStart > len(data) {
+	switch string(data[12:16]) {
+	case "VP8 ":
+		if len(data) < 30 || (data[20]&0x01) != 0 || data[23] != 0x9D || data[24] != 0x01 || data[25] != 0x2A {
 			return 0, 0, false
 		}
-		payloadEnd := min(payloadStart+chunkSize, len(data))
-		p := data[payloadStart:payloadEnd]
-		switch fourCC {
-		case "VP8X":
-			if len(p) >= 10 {
-				w := (int(p[4]) | int(p[5])<<8 | int(p[6])<<16) + 1
-				h := (int(p[7]) | int(p[8])<<8 | int(p[9])<<16) + 1
-				if w > 0 && h > 0 {
-					return w, h, true
-				}
-			}
-		case "VP8 ":
-			if len(p) >= 10 && (p[0]&1) == 0 && p[3] == 0x9D && p[4] == 0x01 && p[5] == 0x2A {
-				w := int(binary.LittleEndian.Uint16(p[6:8]) & 0x3FFF)
-				h := int(binary.LittleEndian.Uint16(p[8:10]) & 0x3FFF)
-				if w > 0 && h > 0 {
-					return w, h, true
-				}
-			}
-		case "VP8L":
-			if len(p) >= 5 && p[0] == 0x2F {
-				bits := binary.LittleEndian.Uint32(p[1:5])
-				w := int(bits&0x3FFF) + 1
-				h := int((bits>>14)&0x3FFF) + 1
-				if w > 0 && h > 0 {
-					return w, h, true
-				}
-			}
+		w := int(binary.LittleEndian.Uint16(data[26:28]) & 0x3FFF)
+		h := int(binary.LittleEndian.Uint16(data[28:30]) & 0x3FFF)
+		if w == 0 || h == 0 {
+			return 0, 0, false
 		}
-		advance := chunkSize + (chunkSize & 1)
-		if advance <= 0 || payloadStart+advance <= offset {
-			break
+		return w, h, true
+	case "VP8L":
+		if len(data) < 25 || data[20] != 0x2F {
+			return 0, 0, false
 		}
-		offset = payloadStart + advance
+		bits := binary.LittleEndian.Uint32(data[21:25])
+		w := int(bits&0x3FFF) + 1
+		h := int((bits>>14)&0x3FFF) + 1
+		return w, h, true
+	case "VP8X":
+		if len(data) < 30 {
+			return 0, 0, false
+		}
+		w := int(uint32(data[24])|uint32(data[25])<<8|uint32(data[26])<<16) + 1
+		h := int(uint32(data[27])|uint32(data[28])<<8|uint32(data[29])<<16) + 1
+		if w == 0 || h == 0 {
+			return 0, 0, false
+		}
+		return w, h, true
+	default:
+		return 0, 0, false
 	}
-	return 0, 0, false
 }
 
 // SanitizeFeedbackAttachmentFilename strips paths/unsafe characters, enforces ext, and bounds length.
@@ -286,11 +285,10 @@ func validateFeedbackAttachmentAt(filename string, data []byte, index int) (Feed
 	if len(data) > MaxFeedbackAttachmentBytes {
 		return FeedbackAttachmentUpload{}, fmt.Errorf("%w: %d bytes exceeds %d limit", ErrScreenshotTooLarge, len(data), MaxFeedbackAttachmentBytes)
 	}
-	ct, ext, ok := DetectFeedbackImageFormat(data)
+	ct, ext, w, h, ok := detectFeedbackImageInfo(data)
 	if !ok {
 		return FeedbackAttachmentUpload{}, fmt.Errorf("%w: only PNG, JPEG, and WebP images are supported", ErrInvalidScreenshot)
 	}
-	w, h, _ := ParseFeedbackImageDimensions(data)
 	return FeedbackAttachmentUpload{
 		Filename:    SanitizeFeedbackAttachmentFilename(filename, ext, index),
 		ContentType: ct,

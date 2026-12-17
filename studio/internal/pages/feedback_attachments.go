@@ -20,17 +20,16 @@ import (
 )
 
 const (
-	feedbackThumbMaxSide         = 240
-	feedbackCaptureRecedeSettle  = 260 * time.Millisecond
-	feedbackClipboardJPEGFormat  = transfer.Format("image/jpeg")
-	feedbackClipboardWebPFormat  = transfer.Format("image/webp")
+	feedbackThumbMaxSide        = 240
+	feedbackCaptureRecedeSettle = 260 * time.Millisecond
+	feedbackClipboardJPEGFormat = transfer.Format("image/jpeg")
+	feedbackClipboardWebPFormat = transfer.Format("image/webp")
 )
 
 type feedbackDraftAttachment struct {
 	id     uint64
 	upload community.FeedbackAttachmentUpload
 	thumb  *ui.Bitmap
-	full   *ui.Bitmap
 }
 
 func (s *viewState) canCaptureWindow() bool {
@@ -218,7 +217,7 @@ func filterFeedbackImagePaths(paths []string) []string {
 
 func (s *viewState) handleFeedbackTextPaste(_ string) bool {
 	st := &s.feedbackDialog
-	if !st.open || st.submitting || st.capturingWindow {
+	if !st.open || st.submitting || st.capturingWindow || st.result.TicketID > 0 || s.imageLightbox.open {
 		return false
 	}
 	imgBytes, paths := s.readFeedbackClipboard(safeCurrentContext())
@@ -316,6 +315,9 @@ func (s *viewState) bindFeedbackDropHandlers(panel ui.Element, active bool) {
 	if !active {
 		return
 	}
+	ui.Shortcut(ui.Cmd, ui.KeyV, func() {
+		s.handleFeedbackTextPaste("")
+	})
 	setDrag := func(over bool) {
 		if s.feedbackDialog.dragOver != over {
 			s.feedbackDialog.dragOver = over
@@ -466,13 +468,9 @@ func (s *viewState) renderFeedbackAttachmentTile(att feedbackDraftAttachment, in
 					style.TextColor(t.Color.FgTertiary), style.SingleLine(true),
 				)
 			})
-			rmBtn := ui.ButtonBase().Key(fmt.Sprintf("feedback-attach-remove-%d", att.id)).
-				Style(
-					style.Width(24), style.Height(24), style.NoShrink(true), style.Radius(t.Radius.SM),
-					style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent),
-					style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)),
-				).
-				Label(trf("feedback.attachments.remove_aria", "name", att.upload.Filename)).
+			removeLabel := trf("feedback.attachments.remove_aria", "name", att.upload.Filename)
+			cardGhostIconButton(remixicon.X, removeLabel).
+				Key(fmt.Sprintf("feedback-attach-remove-%d", att.id)).
 				Disabled(busy).
 				OnClick(func() {
 					if !busy {
@@ -480,9 +478,6 @@ func (s *viewState) renderFeedbackAttachmentTile(att feedbackDraftAttachment, in
 						s.notify()
 					}
 				})
-			rmBtn.Children(func() {
-				design.Icon(remixicon.X).Style(style.Width(12), style.Height(12), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
-			})
 		})
 	})
 }

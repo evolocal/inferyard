@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -97,14 +98,17 @@ func loadCLIFeedbackAttachments(paths []string) ([]community.FeedbackAttachmentU
 		return nil, fmt.Errorf("%w: at most %d --screenshot flags allowed", community.ErrTooManyScreenshots, community.MaxFeedbackAttachments)
 	}
 	loaded := make([]community.FeedbackAttachmentUpload, 0, len(paths))
-	for _, p := range paths {
+	for i, p := range paths {
 		att, err := community.LoadFeedbackAttachmentFile(p)
 		if err != nil {
 			return nil, fmt.Errorf("invalid --screenshot %q: %w", p, err)
 		}
+		if i > 0 {
+			att.Filename = community.SanitizeFeedbackAttachmentFilename(filepath.Base(p), filepath.Ext(att.Filename), i)
+		}
 		loaded = append(loaded, att)
 	}
-	return community.ValidateFeedbackAttachments(loaded)
+	return loaded, nil
 }
 
 func buildFeedbackDryRunAttachments(attachments []community.FeedbackAttachmentUpload) []feedbackDryRunAttachment {

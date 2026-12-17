@@ -132,6 +132,23 @@ func TestValidateFeedbackAttachmentFormatsDimensionsAndLimits(t *testing.T) {
 	if _, err := ValidateFeedbackAttachment("svg.png", []byte("<svg></svg>")); !errors.Is(err, ErrInvalidScreenshot) {
 		t.Fatalf("svg data: got %v, want ErrInvalidScreenshot", err)
 	}
+	truncatedCases := []struct {
+		name string
+		data []byte
+	}{
+		{"truncated-png-8b", pngMagicBytes},
+		{"truncated-png-bad-ihdr", append(append([]byte(nil), pngMagicBytes...), make([]byte, 16)...)},
+		{"truncated-jpeg-3b", []byte{0xFF, 0xD8, 0xFF}},
+		{"truncated-jpeg-eoi-no-marker", []byte{0xFF, 0xD8, 0xFF, 0xD9}},
+		{"truncated-jpeg-seg", []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x00}},
+		{"truncated-webp-12b", []byte("RIFF\x00\x00\x00\x00WEBP")},
+		{"truncated-webp-vp8", []byte("RIFF\x10\x00\x00\x00WEBPVP8 \x00\x00\x00\x00")},
+	}
+	for _, tc := range truncatedCases {
+		if _, err := ValidateFeedbackAttachment(tc.name+".png", tc.data); !errors.Is(err, ErrInvalidScreenshot) {
+			t.Errorf("%s: got %v, want ErrInvalidScreenshot", tc.name, err)
+		}
+	}
 	oversized := make([]byte, MaxFeedbackAttachmentBytes+1)
 	copy(oversized, pngMagicBytes)
 	if _, err := ValidateFeedbackAttachment("big.png", oversized); !errors.Is(err, ErrScreenshotTooLarge) {
@@ -322,6 +339,7 @@ func TestMapFeedbackScreenshotServerErrors(t *testing.T) {
 		{"invalid_screenshot_type", ErrInvalidScreenshot},
 		{"empty_screenshot", ErrInvalidScreenshot},
 		{"screenshot_upload_failed", ErrScreenshotUploadFailed},
+		{"screenshot_upload_incomplete", ErrScreenshotUploadIncomplete},
 	}
 	for _, tc := range cases {
 		err := mapFeedbackHTTPError(http.StatusBadRequest, tc.code)

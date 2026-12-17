@@ -55,7 +55,6 @@ func (s *viewState) openDraftAttachmentLightbox(index int) {
 			Width:     att.upload.Width,
 			Height:    att.upload.Height,
 			Data:      att.upload.Data,
-			Bitmap:    att.full,
 		})
 	}
 	s.imageLightbox = imageLightboxState{
@@ -111,13 +110,13 @@ func (s *viewState) resolveLightboxBitmap(item *imageLightboxItem) (bmp *ui.Bitm
 		if ent.failed {
 			return nil, false, true
 		}
-		if ent.full == nil && len(ent.data) > 0 {
+		if item.Bitmap == nil && len(ent.data) > 0 {
 			if decoded, err := ui.DecodeBitmap(ent.data); err == nil {
-				ent.full = decoded
+				item.Bitmap = decoded
 			}
 		}
-		if ent.full != nil {
-			return ent.full, false, false
+		if item.Bitmap != nil {
+			return item.Bitmap, false, false
 		}
 		return ent.thumb, false, ent.thumb == nil
 	}
@@ -237,6 +236,8 @@ func (s *viewState) renderImageLightboxStage(item *imageLightboxItem, stageH flo
 }
 
 func (s *viewState) renderImageLightboxFooter(lb *imageLightboxState, closeLB func()) {
+	outlineButton(tr("common.close")).Key("image-lightbox-close").OnClick(closeLB)
+	ui.Spacer()
 	if len(lb.items) > 1 {
 		leadingIconButton(design.ButtonSecondary, remixicon.ArrowLeft, tr("feedback.attachments.prev")).
 			Key("image-lightbox-prev").
@@ -245,8 +246,6 @@ func (s *viewState) renderImageLightboxFooter(lb *imageLightboxState, closeLB fu
 			Key("image-lightbox-next").
 			OnClick(func() { s.stepImageLightbox(1) })
 	}
-	ui.Spacer()
-	outlineButton(tr("common.close")).Key("image-lightbox-close").OnClick(closeLB)
 }
 
 func formatLightboxMeta(item *imageLightboxItem) string {

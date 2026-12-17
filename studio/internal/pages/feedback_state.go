@@ -88,6 +88,16 @@ func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *c
 	}
 }
 
+func (s *viewState) resetFeedbackForAuthChange() {
+	prev := s.feedbackDialog
+	s.feedbackDialog = feedbackDialogState{
+		attachSeq:  prev.attachSeq,
+		captureSeq: prev.captureSeq + 1,
+		submitSeq:  prev.submitSeq + 1,
+	}
+	s.closeImageLightbox()
+}
+
 func (s *viewState) closeFeedbackDialog() {
 	s.feedbackDialog.open = false
 	s.feedbackDialog.submitting = false
@@ -337,6 +347,8 @@ func feedbackProblemKey(err error) string {
 		return "feedback.error.invalid_screenshot"
 	case errors.Is(err, community.ErrScreenshotUploadFailed):
 		return "feedback.error.screenshot_upload_failed"
+	case errors.Is(err, community.ErrScreenshotUploadIncomplete):
+		return "feedback.error.upload_incomplete"
 	case errors.Is(err, community.ErrPayloadTooLarge):
 		return "feedback.error.payload_too_large"
 	case errors.Is(err, community.ErrInvalidFeedbackPayload):

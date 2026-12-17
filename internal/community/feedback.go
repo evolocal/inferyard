@@ -393,6 +393,8 @@ func mapFeedbackHTTPError(status int, errMsg string) error {
 		return fmt.Errorf("%w: %s", ErrInvalidScreenshot, errMsg)
 	case "screenshot_upload_failed":
 		return fmt.Errorf("%w: %s", ErrScreenshotUploadFailed, errMsg)
+	case "screenshot_upload_incomplete":
+		return fmt.Errorf("%w: %s", ErrScreenshotUploadIncomplete, errMsg)
 	}
 	switch status {
 	case http.StatusUnauthorized:

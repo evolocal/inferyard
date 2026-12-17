@@ -42,17 +42,23 @@ type spaceUIState struct {
 	savingProfile    bool
 	profileErr       string
 
-	editSubID       int64
-	draftSubVis     string
-	draftSubNote    string
-	savingSubID     int64
-	subActionErr    string
-	busySubID            int64
-	busyTicketID         int64
-	ticketActionErr      string
-	expandedDiag         map[int64]bool
-	attachmentCache      map[string]*spaceAttachmentCacheEntry
-	attachmentCacheOrder []string
+	editSubID              int64
+	draftSubVis            string
+	draftSubNote           string
+	savingSubID            int64
+	subActionErr           string
+	busySubID              int64
+	busyTicketID           int64
+	ticketActionErr        string
+	expandedDiag           map[int64]bool
+	loadedAttachments      map[int64]bool
+	loadedAttachmentsOrder []int64
+	attachmentCache        map[string]*spaceAttachmentCacheEntry
+	attachmentCacheOrder   []string
+	attachmentUseSeq       uint64
+	attachmentInFlight     int
+	attachmentQueue        []string
+	attachmentQueued       map[string]bool
 
 	confirmKind spaceConfirmAction
 	confirmID   int64
@@ -112,6 +118,9 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 	auth := s.ensureCommunityAuthLoaded()
 	sp := &s.community.space
 	if !auth.Authenticated {
+		if sp.ownerUserID != "" {
+			s.resetFeedbackForAuthChange()
+		}
 		if sp.ownerUserID != "" || sp.loadedForUserID != "" || sp.loading {
 			s.resetSpaceState()
 		}
@@ -121,6 +130,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 		tab := sp.tab
 		highlight := sp.highlightTicketID
 		s.resetSpaceState()
+		s.resetFeedbackForAuthChange()
 		sp = &s.community.space
 		sp.tab = tab
 		sp.highlightTicketID = highlight
@@ -202,6 +212,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 				if errors.Is(firstErr, community.ErrNotAuthenticated) || errors.Is(firstErr, community.ErrAccountChanged) {
 					s.community.authLoaded = false
 					s.resetSpaceState()
+					s.resetFeedbackForAuthChange()
 				}
 			} else {
 				cur.loadErr = ""
@@ -442,9 +453,10 @@ func (s *viewState) executeDeleteFeedbackTicket(id int64) {
 			for _, item := range cur.tickets {
 				if item.ID != id {
 					filtered = append(filtered, item)
-				} else if cur.attachmentCache != nil {
+				} else {
+					delete(cur.loadedAttachments, id)
 					for _, att := range item.Attachments {
-						delete(cur.attachmentCache, att.Path)
+						deleteSpaceAttachmentCacheKey(cur, att.Path)
 					}
 				}
 			}

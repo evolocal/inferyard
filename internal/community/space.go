@@ -47,63 +47,63 @@ type UserProfile struct {
 
 // MySubmission mirrors the authenticated user's row in benchmark_submissions.
 type MySubmission struct {
-	ID                int64    `json:"id"`
-	ArtifactID        string   `json:"artifact_id"`
-	Engine            string   `json:"engine"`
-	Backend           string   `json:"backend"`
-	Suite             string   `json:"suite"`
-	BundleVersion     string   `json:"bundle_version"`
-	ScorerVersion     string   `json:"scorer_version"`
-	ReasoningMode     string   `json:"reasoning_mode"`
-	SpeedMetric       string   `json:"speed_metric"`
-	SpeedTPS          *float64 `json:"speed_tps"`
+	ID                int64                    `json:"id"`
+	ArtifactID        string                   `json:"artifact_id"`
+	Engine            string                   `json:"engine"`
+	Backend           string                   `json:"backend"`
+	Suite             string                   `json:"suite"`
+	BundleVersion     string                   `json:"bundle_version"`
+	ScorerVersion     string                   `json:"scorer_version"`
+	ReasoningMode     string                   `json:"reasoning_mode"`
+	SpeedMetric       string                   `json:"speed_metric"`
+	SpeedTPS          *float64                 `json:"speed_tps"`
 	Passed            *int                     `json:"passed"`
 	Total             *int                     `json:"total"`
 	PassRate          *float64                 `json:"pass_rate"`
 	CategoryScores    map[string]CategoryScore `json:"category_scores,omitempty"`
 	PeakMemBytes      *int64                   `json:"peak_mem_bytes"`
-	PeakGPUMemBytes   *int64   `json:"peak_gpu_mem_bytes"`
-	DecodeTPS         *float64 `json:"decode_tps"`
-	OutputTPS         *float64 `json:"output_tps"`
-	LatencyP50Ms      *float64 `json:"latency_p50_ms"`
-	LatencyP95Ms      *float64 `json:"latency_p95_ms"`
-	ContextSize       *int64   `json:"context_size"`
-	HardwareLabel     string   `json:"hardware_label"`
-	HardwareClass     string   `json:"hardware_class"`
-	BindingConfidence string   `json:"binding_confidence"`
-	Visibility        string   `json:"visibility"`
-	Note              string   `json:"note"`
-	NoteUpdatedAt     string   `json:"note_updated_at"`
-	Status            string   `json:"status"`
-	RejectReason      string   `json:"reject_reason"`
-	ReviewedAt        string   `json:"reviewed_at"`
-	CreatedAt         string   `json:"created_at"`
+	PeakGPUMemBytes   *int64                   `json:"peak_gpu_mem_bytes"`
+	DecodeTPS         *float64                 `json:"decode_tps"`
+	OutputTPS         *float64                 `json:"output_tps"`
+	LatencyP50Ms      *float64                 `json:"latency_p50_ms"`
+	LatencyP95Ms      *float64                 `json:"latency_p95_ms"`
+	ContextSize       *int64                   `json:"context_size"`
+	HardwareLabel     string                   `json:"hardware_label"`
+	HardwareClass     string                   `json:"hardware_class"`
+	BindingConfidence string                   `json:"binding_confidence"`
+	Visibility        string                   `json:"visibility"`
+	Note              string                   `json:"note"`
+	NoteUpdatedAt     string                   `json:"note_updated_at"`
+	Status            string                   `json:"status"`
+	RejectReason      string                   `json:"reject_reason"`
+	ReviewedAt        string                   `json:"reviewed_at"`
+	CreatedAt         string                   `json:"created_at"`
 }
 
 // MyFeedbackTicket mirrors the authenticated user's row in feedback_tickets.
 type MyFeedbackTicket struct {
-	ID                int64           `json:"id"`
-	SchemaVersion     string          `json:"schema_version"`
-	Source            string          `json:"source"`
-	Category          string          `json:"category"`
-	Title             string          `json:"title"`
-	Description       string          `json:"description"`
-	Status            string          `json:"status"`
-	ErrorCode         string          `json:"error_code"`
-	AppVersion        string          `json:"app_version"`
-	OSPlatform        string          `json:"os_platform"`
-	HardwareLabel     string          `json:"hardware_label"`
-	HardwareClass     string          `json:"hardware_class"`
+	ID                int64                `json:"id"`
+	SchemaVersion     string               `json:"schema_version"`
+	Source            string               `json:"source"`
+	Category          string               `json:"category"`
+	Title             string               `json:"title"`
+	Description       string               `json:"description"`
+	Status            string               `json:"status"`
+	ErrorCode         string               `json:"error_code"`
+	AppVersion        string               `json:"app_version"`
+	OSPlatform        string               `json:"os_platform"`
+	HardwareLabel     string               `json:"hardware_label"`
+	HardwareClass     string               `json:"hardware_class"`
 	Diagnostics       json.RawMessage      `json:"diagnostics"`
 	Attachments       []FeedbackAttachment `json:"attachments,omitempty"`
 	AdminReply        string               `json:"admin_reply"`
-	AdminRepliedAt    string          `json:"admin_replied_at"`
-	AdminRepliedBy    string          `json:"admin_replied_by"`
-	GitHubIssueRepo   string          `json:"github_issue_repo"`
-	GitHubIssueNumber *int            `json:"github_issue_number"`
-	GitHubIssueURL    string          `json:"github_issue_url"`
-	CreatedAt         string          `json:"created_at"`
-	UpdatedAt         string          `json:"updated_at"`
+	AdminRepliedAt    string               `json:"admin_replied_at"`
+	AdminRepliedBy    string               `json:"admin_replied_by"`
+	GitHubIssueRepo   string               `json:"github_issue_repo"`
+	GitHubIssueNumber *int                 `json:"github_issue_number"`
+	GitHubIssueURL    string               `json:"github_issue_url"`
+	CreatedAt         string               `json:"created_at"`
+	UpdatedAt         string               `json:"updated_at"`
 }
 
 // EnsureAndFetchMyProfile invokes ensure_my_profile RPC and falls back to user_profiles SELECT.

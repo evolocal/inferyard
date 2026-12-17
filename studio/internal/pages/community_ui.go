@@ -86,6 +86,9 @@ func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
 			s.resetAvatarState()
 			s.resetSpaceState()
 		}
+		if prevAuth.UserID != "" && (!nextAuth.Authenticated || prevAuth.UserID != nextAuth.UserID) {
+			s.resetFeedbackForAuthChange()
+		}
 	}
 	return s.community.authStatus
 }
@@ -139,6 +142,9 @@ func (s *viewState) startCommunityGitHubSignIn() {
 			if prevUID != status.UserID {
 				s.resetAvatarState()
 				s.resetSpaceState()
+				if prevUID != "" {
+					s.resetFeedbackForAuthChange()
+				}
 			}
 			s.enqueueStatusToast(strings.ReplaceAll(signedInTmpl, "{login}", status.GitHubLogin))
 		})
@@ -150,6 +156,7 @@ func (s *viewState) signOutCommunity() {
 	s.recordCommunityAuthStatus(community.CurrentStatus())
 	s.resetAvatarState()
 	s.resetSpaceState()
+	s.resetFeedbackForAuthChange()
 	s.enqueueStatusToast(tr("settings.community.toast.signed_out"))
 	s.notify()
 }

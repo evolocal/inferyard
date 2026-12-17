@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -262,4 +263,139 @@ func TestFeedbackDialogCaptureCurrentWindowAndWebPDecode(t *testing.T) {
 	click(t, tt, l10n.TR("feedback.attachments.paste"))
 	settleFrames(tt)
 	requireFind(t, tt, l10n.TR("feedback.attachments.error.clipboard_empty"))
+}
+
+func TestFeedbackDraftAndLightboxClearedOnAuthSwitchNotOnAnonymousSignIn(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupFeedbackFixture(t, "overview")
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	// 1. Opening dialog while anonymous and signing in as Alice keeps the dialog open.
+	s.openFeedbackDialogGeneral()
+	settleFrames(tt)
+	if !s.feedbackDialog.open {
+		t.Fatal("expected feedback dialog open while signed out")
+	}
+	signInSharer(t, "alice")
+	settleFrames(tt)
+	if !s.feedbackDialog.open {
+		t.Fatal("expected empty -> signed-in transition to preserve open feedback dialog")
+	}
+
+	// 2. Alice enters draft content, attaches a screenshot, and opens draft lightbox.
+	s.feedbackDialog.title = "Alice private bug"
+	s.feedbackDialog.description = "Sensitive details"
+	if !s.addFeedbackAttachmentBytes("alice-secret.png", makeStudioTestPNG(t, 48, 36)) {
+		t.Fatalf("failed attaching Alice screenshot: %q", s.feedbackDialog.attachErr)
+	}
+	prevSubmitSeq := s.feedbackDialog.submitSeq
+	prevCaptureSeq := s.feedbackDialog.captureSeq
+	s.openDraftAttachmentLightbox(0)
+	settleFrames(tt)
+	if !s.imageLightbox.open || len(s.imageLightbox.items) != 1 || s.imageLightbox.items[0].Bitmap == nil {
+		t.Fatalf("expected draft lightbox open with decoded full bitmap")
+	}
+
+	// 3. Switching to Account B clears draft, attachments, lightbox, and bumps sequence guards.
+	signInSharer(t, "bob")
+	settleFrames(tt)
+	if s.feedbackDialog.open || len(s.feedbackDialog.attachments) != 0 ||
+		s.feedbackDialog.title != "" || s.feedbackDialog.description != "" {
+		t.Fatalf("expected Alice draft & attachments cleared on switch to Bob, state=%+v", s.feedbackDialog)
+	}
+	if s.imageLightbox.open || len(s.imageLightbox.items) != 0 {
+		t.Fatalf("expected draft lightbox closed on account switch, lightbox=%+v", s.imageLightbox)
+	}
+	if s.feedbackDialog.submitSeq <= prevSubmitSeq || s.feedbackDialog.captureSeq <= prevCaptureSeq {
+		t.Fatalf("expected submitSeq/captureSeq bumped: submit %d->%d capture %d->%d",
+			prevSubmitSeq, s.feedbackDialog.submitSeq, prevCaptureSeq, s.feedbackDialog.captureSeq)
+	}
+
+	// 4. Verify screenshot_upload_incomplete maps to its localized error key.
+	if got := feedbackProblemKey(community.ErrScreenshotUploadIncomplete); got != "feedback.error.upload_incomplete" {
+		t.Fatalf("feedbackProblemKey(ErrScreenshotUploadIncomplete) = %q, want feedback.error.upload_incomplete", got)
+	}
+}
+
+func TestFeedbackDialogImmediateCmdVPasteAndTextInputCoexistence(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupFeedbackFixture(t, "overview")
+	signInSharer(t, "alice")
+
+	tt := renderThemed(s.view, 1120, 820)
+	settleFrames(tt)
+
+	// Open feedback dialog from sidebar without focusing any text field.
+	click(t, tt, l10n.TR("feedback.action.sidebar"))
+	settleFrames(tt)
+	if !s.feedbackDialog.open {
+		t.Fatal("expected feedback dialog to open from sidebar button")
+	}
+
+	// 1. Immediate Cmd/Ctrl+V attaches PNG screenshot before clicking any input.
+	pngA := makeStudioTestPNG(t, 40, 30)
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, pngA))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	settleFrames(tt)
+	if len(s.feedbackDialog.attachments) != 1 {
+		t.Fatalf("expected immediate Cmd/Ctrl+V to attach 1 screenshot, got %d", len(s.feedbackDialog.attachments))
+	}
+	if runtime.GOOS == "darwin" {
+		tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, makeStudioTestPNG(t, 32, 24)))))
+		tt.Command("paste")
+		settleFrames(tt)
+		if len(s.feedbackDialog.attachments) != 2 {
+			t.Fatalf("expected macOS Edit->Paste command without input focus to attach 2nd screenshot, got %d", len(s.feedbackDialog.attachments))
+		}
+	}
+
+	// 2. Focused title input still pastes plain text normally.
+	clickTextField(t, tt, l10n.TR("feedback.field.title"))
+	tt.SetClipboard("Plain title text")
+	tt.Key(ui.Cmd, ui.KeyV)
+	settleFrames(tt)
+	if s.feedbackDialog.title != "Plain title text" {
+		t.Fatalf("expected plain text paste into focused title, got %q", s.feedbackDialog.title)
+	}
+
+	// 3. Focused description input pastes PNG as screenshot without mutating text.
+	wantBefore := len(s.feedbackDialog.attachments)
+	clickTextField(t, tt, l10n.TR("feedback.field.description"))
+	tt.SetClipboardData(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, makeStudioTestPNG(t, 36, 28)))))
+	tt.Key(ui.Cmd, ui.KeyV)
+	settleFrames(tt)
+	if s.feedbackDialog.description != "" || len(s.feedbackDialog.attachments) != wantBefore+1 {
+		t.Fatalf("expected PNG paste in focused description to attach screenshot: desc=%q count=%d want=%d",
+			s.feedbackDialog.description, len(s.feedbackDialog.attachments), wantBefore+1)
+	}
+
+	// 4. Lightbox footer puts Close on the left and Prev/Next on the right.
+	s.openDraftAttachmentLightbox(0)
+	settleFrames(tt)
+	prevRect, okPrev := tt.Find(l10n.TR("feedback.attachments.prev"))
+	if !okPrev {
+		t.Fatal("expected lightbox Previous button visible")
+	}
+	var footerCloseRect ui.Rect
+	foundFooterClose := false
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == l10n.TR("common.close") {
+			dy := info.Bounds.Y - prevRect.Y
+			if dy < 0 {
+				dy = -dy
+			}
+			if dy < 16 {
+				footerCloseRect = info.Bounds
+				foundFooterClose = true
+			}
+		}
+	}
+	if !foundFooterClose {
+		t.Fatal("expected lightbox footer Close button aligned with Previous button")
+	}
+	if footerCloseRect.X >= prevRect.X {
+		t.Fatalf("expected footer Close button left of Previous button: closeX=%.1f prevX=%.1f", footerCloseRect.X, prevRect.X)
+	}
 }

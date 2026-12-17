@@ -2,11 +2,14 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"inferyard/studio/internal/l10n"
 )
@@ -132,5 +135,183 @@ func TestMySpaceFeedbackAttachmentsLazyLoadRetryLightboxAndIsolation(t *testing.
 	if s.imageLightbox.open || len(s.community.space.attachmentCache) != 0 {
 		t.Fatalf("expected sign-out to close lightbox and clear cache, open=%v cache=%d",
 			s.imageLightbox.open, len(s.community.space.attachmentCache))
+	}
+}
+
+func TestMySpaceFeedbackAttachmentsThrottleConcurrencyCacheCapAndLightboxGC(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	imgBytes := makeStudioTestPNG(t, 48, 36)
+
+	const totalTickets = 21
+	const perTicket = 3
+	ticketsJSON := make([]map[string]any, 0, totalTickets)
+	for i := 1; i <= totalTickets; i++ {
+		atts := make([]map[string]any, 0, perTicket)
+		for j := 1; j <= perTicket; j++ {
+			atts = append(atts, map[string]any{
+				"path":         fmt.Sprintf("id-alice/%d/shot-%d.png", i, j),
+				"filename":     fmt.Sprintf("t%d-shot-%d.png", i, j),
+				"content_type": "image/png",
+				"size_bytes":   len(imgBytes),
+				"width":        48,
+				"height":       36,
+			})
+		}
+		ticketsJSON = append(ticketsJSON, map[string]any{
+			"id":          i,
+			"source":      "studio",
+			"category":    "bug",
+			"title":       fmt.Sprintf("Ticket #%d", i),
+			"description": "Screenshot load test",
+			"status":      "open",
+			"attachments": atts,
+			"created_at":  "2026-12-10T00:00:00Z",
+			"updated_at":  "2026-12-10T00:00:00Z",
+		})
+	}
+
+	var totalCalls, inFlight, maxInFlight atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/rest/v1/rpc/ensure_my_profile":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id": 1, "user_id": "id-alice", "github_login": "alice",
+				"display_name": "Alice", "trust_level": "trusted",
+			})
+		case r.URL.Path == "/rest/v1/benchmark_submissions":
+			_, _ = w.Write([]byte(`[]`))
+		case r.URL.Path == "/rest/v1/feedback_tickets":
+			_ = json.NewEncoder(w).Encode(ticketsJSON)
+		case strings.HasPrefix(r.URL.Path, "/storage/v1/object/authenticated/feedback-attachments/"):
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			totalCalls.Add(1)
+			time.Sleep(5 * time.Millisecond)
+			inFlight.Add(-1)
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(imgBytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	t.Setenv("INFERYARD_SUPABASE_URL", srv.URL)
+	t.Setenv("INFERYARD_SUPABASE_PUBLISHABLE_KEY", "pk-test")
+	signInSharer(t, "alice")
+
+	s := readyState("space")
+	s.ctx = t.Context()
+	pending := make(chan func(), 128)
+	s.updateWindow = func(fn func()) { pending <- fn }
+
+	// Tall viewport so all 21 cards are laid out and clickable without scrolling.
+	tt := renderThemed(s.view, 1200, 6000)
+	s.openMySpace(spaceTabFeedback, 0)
+	settleFrames(tt)
+
+	wantInitial := spaceAttachmentAutoLoadTicketLimit * perTicket
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		sp := &s.community.space
+		return len(sp.tickets) == totalTickets &&
+			sp.attachmentInFlight == 0 &&
+			len(sp.attachmentQueue) == 0 &&
+			int(totalCalls.Load()) >= wantInitial
+	})
+
+	if got := int(totalCalls.Load()); got != wantInitial {
+		t.Fatalf("expected initial render to fetch only %d attachments (first %d tickets), got %d",
+			wantInitial, spaceAttachmentAutoLoadTicketLimit, got)
+	}
+	if peak := int(maxInFlight.Load()); peak > spaceAttachmentMaxConcurrent {
+		t.Fatalf("concurrency limit exceeded: peak=%d want<=%d", peak, spaceAttachmentMaxConcurrent)
+	}
+	if len(s.community.space.attachmentCache) != wantInitial {
+		t.Fatalf("expected %d cached entries, got %d", wantInitial, len(s.community.space.attachmentCache))
+	}
+
+	// Ticket #7 (index 6) is deferred behind the "Show 3 screenshots" button; clicking it loads its 3 thumbnails.
+	click(t, tt, l10n.TRf("community.space.feedback.show_attachments", "count", perTicket))
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		sp := &s.community.space
+		e := sp.attachmentCache["id-alice/7/shot-3.png"]
+		return sp.attachmentInFlight == 0 && len(sp.attachmentQueue) == 0 && e != nil && !e.loading && e.thumb != nil
+	})
+	if got := int(totalCalls.Load()); got != wantInitial+perTicket {
+		t.Fatalf("expected %d total fetches after expanding ticket #7, got %d", wantInitial+perTicket, got)
+	}
+
+	// Expanding remaining tickets one-by-one (63 total attachments) must strictly keep cache <= spaceAttachmentCacheMax (60) without thrashing.
+	for id := spaceAttachmentAutoLoadTicketLimit + 2; id <= totalTickets; id++ {
+		markSpaceTicketAttachmentsLoaded(&s.community.space, int64(id))
+		s.notify()
+		settleFrames(tt)
+	}
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		sp := &s.community.space
+		if len(sp.attachmentCache) > spaceAttachmentCacheMax {
+			t.Errorf("cache exceeded cap during load: %d > %d", len(sp.attachmentCache), spaceAttachmentCacheMax)
+		}
+		return sp.attachmentInFlight == 0 && len(sp.attachmentQueue) == 0 && int(totalCalls.Load()) >= totalTickets*perTicket
+	})
+	if len(s.community.space.attachmentCache) > spaceAttachmentCacheMax {
+		t.Fatalf("cache size %d exceeded cap %d", len(s.community.space.attachmentCache), spaceAttachmentCacheMax)
+	}
+	if peak := int(maxInFlight.Load()); peak > spaceAttachmentMaxConcurrent {
+		t.Fatalf("concurrency limit exceeded after full expand: peak=%d want<=%d", peak, spaceAttachmentMaxConcurrent)
+	}
+
+	// Lightbox decodes full bitmap on demand into lightbox item and releases it on close (cache holds no full bitmap).
+	lastTicket := s.community.space.tickets[totalTickets-1]
+	s.openSpaceAttachmentLightbox(lastTicket.Attachments, 0)
+	settleFrames(tt)
+	if !s.imageLightbox.open || len(s.imageLightbox.items) == 0 || s.imageLightbox.items[0].Bitmap == nil {
+		t.Fatalf("expected space lightbox open with decoded full bitmap, open=%v items=%d",
+			s.imageLightbox.open, len(s.imageLightbox.items))
+	}
+	s.closeImageLightbox()
+	settleFrames(tt)
+	if s.imageLightbox.open || s.imageLightbox.items != nil {
+		t.Fatalf("expected lightbox items nil after close, open=%v items=%d", s.imageLightbox.open, len(s.imageLightbox.items))
+	}
+
+	// Pruner must never drop tracking of still-loading entries and must refuse over-cap when all slots are loading.
+	sp := &spaceUIState{attachmentCache: map[string]*spaceAttachmentCacheEntry{}}
+	for i := range spaceAttachmentCacheMax {
+		k := fmt.Sprintf("k-%d", i)
+		sp.attachmentCache[k] = &spaceAttachmentCacheEntry{loading: i < 2}
+		sp.attachmentCacheOrder = append(sp.attachmentCacheOrder, k)
+	}
+	if !pruneSpaceAttachmentCache(sp) {
+		t.Fatal("expected pruneSpaceAttachmentCache to evict oldest non-loading entry k-2")
+	}
+	if _, ok := sp.attachmentCache["k-2"]; ok {
+		t.Fatal("expected non-loading entry k-2 evicted")
+	}
+	if _, ok0 := sp.attachmentCache["k-0"]; !ok0 {
+		t.Fatal("expected loading entry k-0 preserved")
+	}
+	if len(sp.attachmentCacheOrder) != spaceAttachmentCacheMax-1 || sp.attachmentCacheOrder[0] != "k-0" || sp.attachmentCacheOrder[1] != "k-1" {
+		t.Fatalf("expected loading entries kept tracked in attachmentCacheOrder, got len=%d head=%v",
+			len(sp.attachmentCacheOrder), sp.attachmentCacheOrder[:min(3, len(sp.attachmentCacheOrder))])
+	}
+	allLoading := &spaceUIState{attachmentCache: map[string]*spaceAttachmentCacheEntry{}}
+	for i := range spaceAttachmentCacheMax {
+		k := fmt.Sprintf("l-%d", i)
+		allLoading.attachmentCache[k] = &spaceAttachmentCacheEntry{loading: true}
+		allLoading.attachmentCacheOrder = append(allLoading.attachmentCacheOrder, k)
+	}
+	if pruneSpaceAttachmentCache(allLoading) {
+		t.Fatal("expected pruneSpaceAttachmentCache to return false when all slots are loading")
+	}
+	if len(allLoading.attachmentCache) != spaceAttachmentCacheMax || len(allLoading.attachmentCacheOrder) != spaceAttachmentCacheMax {
+		t.Fatalf("expected all-loading cache intact, cache=%d order=%d",
+			len(allLoading.attachmentCache), len(allLoading.attachmentCacheOrder))
 	}
 }

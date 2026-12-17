@@ -17,6 +17,9 @@ func (s *viewState) renderFeedbackDialog() {
 	if st.capturingWindow {
 		return
 	}
+	if st.open {
+		s.ensureCommunityAuthLoaded()
+	}
 	title := tr("feedback.dialog.title")
 	openSig := bindSignal(&st.open, true, func(cur bool) {
 		if !cur && !st.submitting {
@@ -38,7 +41,8 @@ func (s *viewState) renderFeedbackDialog() {
 			st.problem = ""
 		}
 		panel.Key("feedback-dialog").Style(style.MaxWidth(style.Percent(92)))
-		s.bindFeedbackDropHandlers(panel, signedIn && st.result.TicketID == 0 && !st.submitting && !st.capturingWindow)
+		canAttach := signedIn && st.result.TicketID == 0 && !st.submitting && !st.capturingWindow && !s.imageLightbox.open
+		s.bindFeedbackDropHandlers(panel, canAttach)
 		design.DialogScrollScaffold("feedback-dialog-scroll",
 			func() { renderFeedbackDialogHeader(st, auth, signedIn, title) },
 			func() { s.renderFeedbackDialogBody(st, auth, signedIn) },

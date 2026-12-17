@@ -53,5 +53,6 @@
   "feedback.error.too_many_screenshots": "最多可附带 3 张截图。",
   "feedback.error.screenshot_too_large": "有截图超出 5 MB 大小限制。",
   "feedback.error.invalid_screenshot": "有截图无效或格式不受支持，请使用 PNG、JPEG 或 WebP。",
-  "feedback.error.screenshot_upload_failed": "截图上传失败，请稍后重试。"
+  "feedback.error.screenshot_upload_failed": "截图上传失败，请稍后重试。",
+  "feedback.error.upload_incomplete": "截图上传失败，重试前请先前往我的空间确认。"
 }

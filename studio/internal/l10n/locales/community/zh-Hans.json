@@ -109,6 +109,8 @@
   "community.space.feedback.empty_title": "暂无反馈工单",
   "community.space.feedback.empty_desc": "从 Studio 或 CLI 提交的反馈会同步展示在这里，方便跟进回复。",
   "community.space.feedback.admin_reply": "官方回复",
+  "community.space.feedback.show_attachment_one": "查看 1 张截图",
+  "community.space.feedback.show_attachments": "查看 {count} 张截图",
   "community.space.feedback.show_diag": "展开诊断信息",
   "community.space.feedback.hide_diag": "收起诊断信息",
   "community.space.feedback.github_issue": "GitHub Issue",

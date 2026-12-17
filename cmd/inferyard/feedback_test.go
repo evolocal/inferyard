@@ -121,7 +121,29 @@ func TestFeedbackCLIScreenshotDryRunAndValidation(t *testing.T) {
 		t.Fatalf("expected exitBlocked for non-image file, got code=%d env=%+v", code, env)
 	}
 
-	// 3. More than 3 screenshots rejected immediately.
+	// 3. Truncated PNG/JPEG/WebP headers are rejected on --dry-run before upload.
+	truncatedFiles := map[string][]byte{
+		"trunc.png":  {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A},
+		"trunc.jpg":  {0xFF, 0xD8, 0xFF},
+		"trunc.webp": []byte("RIFF\x00\x00\x00\x00WEBP"),
+	}
+	for name, raw := range truncatedFiles {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, env = captureStdoutRunFeedback(t, []string{
+			"--title", "Truncated " + name,
+			"--attach-env=false",
+			"--dry-run",
+			"--screenshot", p,
+		})
+		if code != exitBlocked {
+			t.Fatalf("expected exitBlocked for truncated %s, got code=%d env=%+v", name, code, env)
+		}
+	}
+
+	// 4. More than 3 screenshots rejected immediately.
 	code, env = captureStdoutRunFeedback(t, []string{
 		"--title", "Too many",
 		"--attach-env=false",

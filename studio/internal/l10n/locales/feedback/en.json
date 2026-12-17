@@ -53,5 +53,6 @@
   "feedback.error.too_many_screenshots": "Up to 3 screenshots can be attached.",
   "feedback.error.screenshot_too_large": "One or more screenshots exceed the 5 MB limit.",
   "feedback.error.invalid_screenshot": "One or more screenshots are invalid. Use PNG, JPEG, or WebP.",
-  "feedback.error.screenshot_upload_failed": "Could not upload screenshots. Please try again."
+  "feedback.error.screenshot_upload_failed": "Could not upload screenshots. Please try again.",
+  "feedback.error.upload_incomplete": "Screenshot upload failed. Check My Space before retrying."
 }

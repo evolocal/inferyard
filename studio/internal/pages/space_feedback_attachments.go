@@ -14,14 +14,19 @@ import (
 	"inferyard/studio/internal/dots"
 )
 
-const spaceAttachmentCacheMax = 60
+const (
+	spaceAttachmentCacheMax            = 60
+	spaceAttachmentAutoLoadTicketLimit = 6
+	spaceAttachmentMaxConcurrent       = 4
+	spaceAttachmentMaxManualTickets    = 13
+)
 
 type spaceAttachmentCacheEntry struct {
-	loading bool
-	failed  bool
-	data    []byte
-	thumb   *ui.Bitmap
-	full    *ui.Bitmap
+	loading  bool
+	failed   bool
+	data     []byte
+	thumb    *ui.Bitmap
+	lastUsed uint64
 }
 
 func (s *viewState) ensureSpaceAttachmentLoaded(storagePath string) *spaceAttachmentCacheEntry {
@@ -34,6 +39,8 @@ func (s *viewState) ensureSpaceAttachmentLoaded(storagePath string) *spaceAttach
 		sp.attachmentCache = map[string]*spaceAttachmentCacheEntry{}
 	}
 	if ent, ok := sp.attachmentCache[key]; ok {
+		sp.attachmentUseSeq++
+		ent.lastUsed = sp.attachmentUseSeq
 		return ent
 	}
 	if s.communityNetworkDisabled() {
@@ -43,13 +50,49 @@ func (s *viewState) ensureSpaceAttachmentLoaded(storagePath string) *spaceAttach
 	if !auth.Authenticated || auth.UserID == "" {
 		return nil
 	}
-	pruneSpaceAttachmentCache(sp)
-	ent := &spaceAttachmentCacheEntry{loading: true}
+	if !pruneSpaceAttachmentCache(sp) {
+		return nil
+	}
+	sp.attachmentUseSeq++
+	ent := &spaceAttachmentCacheEntry{loading: true, lastUsed: sp.attachmentUseSeq}
 	sp.attachmentCache[key] = ent
 	sp.attachmentCacheOrder = append(sp.attachmentCacheOrder, key)
+	s.enqueueSpaceAttachmentFetch(key, auth.UserID, sp.epoch)
+	return ent
+}
 
-	uid := auth.UserID
-	epoch := sp.epoch
+func (s *viewState) enqueueSpaceAttachmentFetch(key, uid string, epoch uint64) {
+	sp := &s.community.space
+	if sp.attachmentInFlight < spaceAttachmentMaxConcurrent {
+		s.startSpaceAttachmentFetch(key, uid, epoch)
+		return
+	}
+	if sp.attachmentQueued == nil {
+		sp.attachmentQueued = map[string]bool{}
+	}
+	if !sp.attachmentQueued[key] {
+		sp.attachmentQueued[key] = true
+		sp.attachmentQueue = append(sp.attachmentQueue, key)
+	}
+}
+
+func (s *viewState) drainSpaceAttachmentQueue(uid string, epoch uint64) {
+	sp := &s.community.space
+	for sp.attachmentInFlight < spaceAttachmentMaxConcurrent && len(sp.attachmentQueue) > 0 {
+		nextKey := sp.attachmentQueue[0]
+		sp.attachmentQueue = sp.attachmentQueue[1:]
+		delete(sp.attachmentQueued, nextKey)
+		ent, ok := sp.attachmentCache[nextKey]
+		if !ok || !ent.loading {
+			continue
+		}
+		s.startSpaceAttachmentFetch(nextKey, uid, epoch)
+	}
+}
+
+func (s *viewState) startSpaceAttachmentFetch(key, uid string, epoch uint64) {
+	sp := &s.community.space
+	sp.attachmentInFlight++
 	baseCtx := s.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -69,33 +112,102 @@ func (s *viewState) ensureSpaceAttachmentLoaded(storagePath string) *spaceAttach
 				return
 			}
 			cur := &s.community.space
-			if cur.attachmentCache == nil {
-				return
+			if cur.attachmentInFlight > 0 {
+				cur.attachmentInFlight--
 			}
-			entry, ok := cur.attachmentCache[key]
-			if !ok {
-				return
+			if cur.attachmentCache != nil {
+				if entry, ok := cur.attachmentCache[key]; ok {
+					entry.loading = false
+					if err != nil || thumb == nil {
+						entry.failed = true
+					} else {
+						entry.failed = false
+						entry.data = raw
+						entry.thumb = thumb
+					}
+				}
 			}
-			entry.loading = false
-			if err != nil || thumb == nil {
-				entry.failed = true
-				return
-			}
-			entry.failed = false
-			entry.data = raw
-			entry.thumb = thumb
+			s.drainSpaceAttachmentQueue(uid, epoch)
 		})
 	}()
-	return ent
 }
 
-func pruneSpaceAttachmentCache(sp *spaceUIState) {
-	for len(sp.attachmentCache) >= spaceAttachmentCacheMax && len(sp.attachmentCacheOrder) > 0 {
-		oldest := sp.attachmentCacheOrder[0]
-		sp.attachmentCacheOrder = sp.attachmentCacheOrder[1:]
-		if ent, ok := sp.attachmentCache[oldest]; ok && !ent.loading {
-			delete(sp.attachmentCache, oldest)
+func markSpaceTicketAttachmentsLoaded(sp *spaceUIState, ticketID int64) {
+	if sp.loadedAttachments == nil {
+		sp.loadedAttachments = map[int64]bool{}
+	}
+	if sp.loadedAttachments[ticketID] {
+		return
+	}
+	sp.loadedAttachments[ticketID] = true
+	sp.loadedAttachmentsOrder = append(sp.loadedAttachmentsOrder, ticketID)
+	for len(sp.loadedAttachments) > spaceAttachmentMaxManualTickets && len(sp.loadedAttachmentsOrder) > 0 {
+		oldest := sp.loadedAttachmentsOrder[0]
+		sp.loadedAttachmentsOrder = sp.loadedAttachmentsOrder[1:]
+		delete(sp.loadedAttachments, oldest)
+	}
+}
+
+func pruneSpaceAttachmentCache(sp *spaceUIState) bool {
+	if len(sp.attachmentCache) < spaceAttachmentCacheMax {
+		return true
+	}
+	// Compact any stale keys first while preserving order of all live entries (including loading ones).
+	kept := sp.attachmentCacheOrder[:0]
+	for _, key := range sp.attachmentCacheOrder {
+		if _, ok := sp.attachmentCache[key]; ok {
+			kept = append(kept, key)
 		}
+	}
+	sp.attachmentCacheOrder = kept
+
+	for len(sp.attachmentCache) >= spaceAttachmentCacheMax {
+		evictIdx := -1
+		var minUsed uint64
+		for i, key := range sp.attachmentCacheOrder {
+			ent, ok := sp.attachmentCache[key]
+			if !ok || ent.loading {
+				continue
+			}
+			if evictIdx == -1 || ent.lastUsed < minUsed {
+				evictIdx = i
+				minUsed = ent.lastUsed
+			}
+		}
+		if evictIdx < 0 {
+			return false
+		}
+		evictKey := sp.attachmentCacheOrder[evictIdx]
+		delete(sp.attachmentCache, evictKey)
+		sp.attachmentCacheOrder = append(sp.attachmentCacheOrder[:evictIdx], sp.attachmentCacheOrder[evictIdx+1:]...)
+	}
+	return len(sp.attachmentCache) < spaceAttachmentCacheMax
+}
+
+func deleteSpaceAttachmentCacheKey(sp *spaceUIState, key string) {
+	if sp.attachmentCache != nil {
+		delete(sp.attachmentCache, key)
+	}
+	if len(sp.attachmentCacheOrder) > 0 {
+		kept := sp.attachmentCacheOrder[:0]
+		for _, k := range sp.attachmentCacheOrder {
+			if k != key {
+				kept = append(kept, k)
+			}
+		}
+		sp.attachmentCacheOrder = kept
+	}
+	if sp.attachmentQueued != nil {
+		delete(sp.attachmentQueued, key)
+	}
+	if len(sp.attachmentQueue) > 0 {
+		kept := sp.attachmentQueue[:0]
+		for _, k := range sp.attachmentQueue {
+			if k != key {
+				kept = append(kept, k)
+			}
+		}
+		sp.attachmentQueue = kept
 	}
 }
 
@@ -104,8 +216,12 @@ func (s *viewState) retrySpaceAttachmentLoad(storagePath string) {
 	if key == "" {
 		return
 	}
-	if s.community.space.attachmentCache != nil {
-		delete(s.community.space.attachmentCache, key)
+	sp := &s.community.space
+	if sp.attachmentCache != nil {
+		if ent, ok := sp.attachmentCache[key]; ok && ent.loading {
+			return
+		}
+		deleteSpaceAttachmentCacheKey(sp, key)
 	}
 	s.ensureSpaceAttachmentLoaded(key)
 	s.notify()
