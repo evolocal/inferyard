@@ -135,7 +135,7 @@ func renderCompatibleOnly(st *modelCatalogUIState) {
 	sweepOptionChip("catalog-only-compat", tr("models.catalog.only_compatible"), &st.onlyCompatible)
 }
 
-func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState) {
+func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState, nodeKey string, snap inferyard.ModelCatalogSnapshot) {
 	t := tokens()
 	bar := ui.Row().Key("catalog-filter-bar").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Wrap(true), style.Gap(t.Space.Rel.Tight))
 	barW := containerWidth(bar, 0)
@@ -152,7 +152,7 @@ func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState) {
 				modelCardSearchControl("catalog-models-search", &s.modelLibrary.catalogQuery, tr("models.search.catalog_placeholder")).
 					Style(style.MinWidth(0), style.Shrink(1))
 			})
-			s.renderCatalogEngineSelect(st)
+			s.renderCatalogEngineSelect(st, nodeKey, snap)
 			s.renderCatalogVersionFilter(st)
 		})
 		hWrapCenter(t.Space.Rel.Tight, func() {
@@ -162,11 +162,11 @@ func (s *viewState) renderCatalogFilterBar(st *modelCatalogUIState) {
 	})
 }
 
-func (s *viewState) renderCatalogDirectoryGrid(st *modelCatalogUIState, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts, scopeKey string, spotlightHeader func()) {
+func (s *viewState) renderCatalogDirectoryGrid(st *modelCatalogUIState, snap inferyard.ModelCatalogSnapshot, shown []inferyard.ModelCatalogFamily, opts unifiedCatalogOpts, scopeKey string, spotlightHeader func()) {
 	t := tokens()
 	ui.Column().Key("unified-catalog-results-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(220), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if len(shown) == 0 {
-			s.renderCatalogNoMatches(st)
+			s.renderCatalogNoMatches(st, opts, snap)
 			return
 		}
 		cols := modelCardGridColumns(len(shown))
@@ -184,13 +184,23 @@ func (s *viewState) renderCatalogDirectoryGrid(st *modelCatalogUIState, shown []
 	})
 }
 
-func (s *viewState) renderCatalogNoMatches(st *modelCatalogUIState) {
+func (s *viewState) renderCatalogNoMatches(st *modelCatalogUIState, opts unifiedCatalogOpts, snap inferyard.ModelCatalogSnapshot) {
 	reset := func() {
 		s.resetModelSearch()
 		s.notify()
 	}
 	if st.engineFilter == "all" {
 		modelCardSearchNoMatch(reset)
+		return
+	}
+	if st.engineFilter == inferyard.StrataFamily && s.cachedSupportedModelsCount(opts.nodeKey, snap, st.engineFilter, st.engineName) == 0 {
+		emptyGuideCard(emptyGuideOptions{
+			Icon:        remixicon.FileSearch,
+			Title:       tr("models.catalog.engine.strata_empty_title"),
+			Description: tr("models.catalog.engine.strata_empty_desc"),
+			Surface:     emptySunken,
+			Action:      func() { ghostButton(tr("models.catalog.browse_all")).OnClick(reset) },
+		})
 		return
 	}
 	name := cmp.Or(st.engineName, engineFamilyTitle(st.engineFilter, st.engineFilter))
@@ -240,7 +250,7 @@ func (s *viewState) renderCatalogDirectory(st *modelCatalogUIState, snap inferya
 	dirHost.Children(func() {
 		s.renderCatalogDirectoryHeader(st, snap, opts)
 		ui.Column().Key("catalog-filter-section-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0), siblingPositionTransition()).Children(func() {
-			s.renderCatalogFilterBar(st)
+			s.renderCatalogFilterBar(st, opts.nodeKey, snap)
 		})
 		ui.Dynamic(func() {
 			rawQuery := querySig.Get()
@@ -285,7 +295,7 @@ func (s *viewState) renderCatalogDirectory(st *modelCatalogUIState, snap inferya
 					})
 				}
 				ui.Column().Key("catalog-grid-section-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
-					s.renderCatalogDirectoryGrid(st, shown, opts, scopeKey, spotlightHeader)
+					s.renderCatalogDirectoryGrid(st, snap, shown, opts, scopeKey, spotlightHeader)
 				})
 			}
 			if hideIncompat && len(incompat) > 0 {

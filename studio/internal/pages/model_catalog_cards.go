@@ -67,10 +67,12 @@ func (s *viewState) renderCatalogIntentChips(st *modelCatalogUIState) {
 	}).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)))
 }
 
+var catalogEngineFilterOrder = []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"}
+
 func catalogEngineSelectWidth() float32 {
 	t := tokens()
 	labels := []string{tr("models.catalog.engine.all")}
-	for _, family := range []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"} {
+	for _, family := range catalogEngineFilterOrder {
 		labels = append(labels, engineFamilyTitle(family, family))
 	}
 	var maxOptW float32
@@ -82,12 +84,22 @@ func catalogEngineSelectWidth() float32 {
 	return min(float32(180), max(float32(132), float32(math.Ceil(float64(maxOptW)))+48+14+t.Space.Rel.Tight))
 }
 
-func (s *viewState) renderCatalogEngineSelect(st *modelCatalogUIState) {
+func (s *viewState) catalogEngineFilterFamilies(nodeKey string, snap inferyard.ModelCatalogSnapshot, active string) []string {
+	out := make([]string, 0, len(catalogEngineFilterOrder))
+	for _, family := range catalogEngineFilterOrder {
+		if family == active || len(snap.Families) == 0 || s.cachedSupportedModelsCount(nodeKey, snap, family, "") > 0 {
+			out = append(out, family)
+		}
+	}
+	return out
+}
+
+func (s *viewState) renderCatalogEngineSelect(st *modelCatalogUIState, nodeKey string, snap inferyard.ModelCatalogSnapshot) {
 	t := tokens()
 	opts := []richSelectOption[string]{{Value: "all", Label: tr("models.catalog.engine.all"), Leading: func() {
 		design.Icon(remixicon.Cpu).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
 	}}}
-	for _, family := range []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"} {
+	for _, family := range s.catalogEngineFilterFamilies(nodeKey, snap, st.engineFilter) {
 		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family), Leading: func() {
 			renderBrandEngineIcon(family, 14, t.Color.FgPrimary)
 		}})
