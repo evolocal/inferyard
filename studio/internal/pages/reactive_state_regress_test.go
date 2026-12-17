@@ -275,10 +275,20 @@ func TestClosedWindowContextGarbageCollected(t *testing.T) {
 
 func TestConfirmAlertDialogClosesWhenOnConfirmNotifies(t *testing.T) {
 	s := readyState("settings")
-	cleaned := false
+	cleanedCh := make(chan struct{}, 1)
+	workDone := make(chan struct{}, 1)
 	s.cleanWorkspaceArtifactsFn = func() (core.WorkspaceCleanupResult, *core.ApiError) {
-		cleaned = true
+		select {
+		case cleanedCh <- struct{}{}:
+		default:
+		}
 		return core.WorkspaceCleanupResult{}, nil
+	}
+	s.workRefreshHook = func(refreshMask) {
+		select {
+		case workDone <- struct{}{}:
+		default:
+		}
 	}
 	var view func()
 	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
@@ -302,13 +312,20 @@ func TestConfirmAlertDialogClosesWhenOnConfirmNotifies(t *testing.T) {
 	if err := tt.Click(confirmLabel); err != nil {
 		t.Fatalf("click confirm: %v", err)
 	}
+	select {
+	case <-cleanedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanWorkspaceArtifactsFn to run")
+	}
+	select {
+	case <-workDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanup work goroutine to finish")
+	}
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
 
-	if !cleaned {
-		t.Fatal("expected cleanWorkspaceArtifactsFn to run")
-	}
 	if s.cleanArtifactsConfirm {
 		t.Fatal("expected s.cleanArtifactsConfirm to be false after confirm click")
 	}
