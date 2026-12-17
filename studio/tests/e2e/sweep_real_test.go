@@ -100,17 +100,17 @@ func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout 
 }
 
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
-	allowParallel(t)
+	// Keep local-node Sweep E2E and its subtests serial: local Sweep ranking runs
+	// real host external_cpu noise gating, and concurrent real-CLI E2E tests on
+	// Linux cloud VMs without cpufreq (unstable environment) can spike external
+	// CPU >= 50% and classify every completed item as NoisePaused/unranked.
 	t.Run("GridAndCrashResume", func(t *testing.T) {
-		allowParallel(t)
 		runSweepGridAndCrashResume(t)
 	})
 	t.Run("ComboFunnel", func(t *testing.T) {
-		allowParallel(t)
 		runSweepComboFunnel(t, core.ReasoningModeOn)
 	})
 	t.Run("ComboWithoutThinking", func(t *testing.T) {
-		allowParallel(t)
 		runSweepComboFunnel(t, core.ReasoningModeOff)
 	})
 }
@@ -161,7 +161,7 @@ func runSweepGridAndCrashResume(t *testing.T) {
 		t.Fatalf("grid counts: done=%d excludedInvalid=%d", doneCount, excludedInvalid)
 	}
 	if final.Recommendation == nil || final.Recommendation.Index == nil {
-		t.Fatalf("expected sweep recommendation, got %+v", final.Recommendation)
+		t.Fatalf("expected sweep recommendation, got %+v (items=%+v)", final.Recommendation, final.Items)
 	}
 
 	winner := final.Items[*final.Recommendation.Index]
@@ -255,10 +255,10 @@ func runSweepComboFunnel(t *testing.T, mode string) {
 		return
 	}
 	if r1Done != 2 || r2Done != 2 || len(comboFinal.Combo.Promoted) != 1 {
-		t.Fatalf("unexpected combo rounds: r1=%d r2=%d promoted=%v", r1Done, r2Done, comboFinal.Combo.Promoted)
+		t.Fatalf("unexpected combo rounds: r1=%d r2=%d promoted=%v (items=%+v)", r1Done, r2Done, comboFinal.Combo.Promoted, comboFinal.Items)
 	}
 	if comboFinal.Recommendation == nil || comboFinal.Recommendation.Index == nil {
-		t.Fatalf("expected combo recommendation, got %+v", comboFinal.Recommendation)
+		t.Fatalf("expected combo recommendation, got %+v (items=%+v)", comboFinal.Recommendation, comboFinal.Items)
 	}
 }
 
