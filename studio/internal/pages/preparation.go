@@ -89,53 +89,81 @@ func (s *viewState) settingsView(c *ui.Context) {
 }
 
 func (s *viewState) generalSettingsView(c *ui.Context) {
-	groupedSection(c, tr(c, "settings.group.display"), nil, func() {
-		s.appearanceSettingRows(c)
-		cardDivider(c)
-		s.languageSettingRow(c)
-		cardDivider(c)
-		s.reasoningModeSettingRow(c)
-	})
-
-	ui.Column(c.Key("settings-network-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		groupedSection(c, tr(c, "settings.group.network"), nil, func() {
-			s.downloadSourceSettingRow(c)
-			cardDivider(c)
-			s.hfMirrorSettingRow(c)
-			cardDivider(c)
-			ui.Column(c.Key("settings-network-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-				s.proxySettingRows(c)
+	lmWrap := ui.Column(c.Key("settings-general-sections")).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Section)
+	lmHandles := ui.Local(lmWrap, "settings-lm-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+	lmHandle := func(id string) *ui.Handle {
+		h := (*lmHandles)[id]
+		if h == nil {
+			h = &ui.Handle{}
+			(*lmHandles)[id] = h
+		}
+		return h
+	}
+	lmWrap.Children(func() {
+		dispH := lmHandle("display")
+		ui.Column(c.Key("settings-display-section")).FillWidth().MinWidth(0).Bind(dispH).Children(func() {
+			groupedSection(c, tr(c, "settings.group.display"), nil, func() {
+				s.appearanceSettingRows(c)
+				cardDivider(c)
+				s.languageSettingRow(c)
+				cardDivider(c)
+				s.reasoningModeSettingRow(c)
 			})
 		})
-	})
+		registerPageLandmark(c, tr(c, "settings.group.display"), "", "", dispH)
 
-	s.settingsCommunitySection(c)
-
-	ui.Column(c.Key("settings-desktop-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
-			s.traySettingRows(c)
-			cardDivider(c)
-			s.cliSettingRow(c)
-			cardDivider(c)
-			s.updateSettingRow(c)
-		})
-	})
-
-	ui.Column(c.Key("settings-storage-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
-			s.storageSettingSection(c)
-		})
-	})
-
-	ui.Column(c.Key("settings-danger-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		dangerSection(c, tr(c, "settings.group.danger"), func() {
-			ui.Column(c.Key("settings-workspace-cleanup-row")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-				cardSettingRow(c, tr(c, "settings.workspace.cleanup.row_title"), tr(c, "settings.workspace.cleanup.row_desc"), func() {
-					s.cleanWorkspaceArtifactsButton(c)
+		netH := lmHandle("network")
+		ui.Column(c.Key("settings-network-section")).FillWidth().MinWidth(0).Bind(netH).Transition(siblingPositionTransition(c)).Children(func() {
+			groupedSection(c, tr(c, "settings.group.network"), nil, func() {
+				s.downloadSourceSettingRow(c)
+				cardDivider(c)
+				s.hfMirrorSettingRow(c)
+				cardDivider(c)
+				ui.Column(c.Key("settings-network-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+					s.proxySettingRows(c)
 				})
 			})
-			s.nodeCleanupDangerRows(c)
 		})
+		registerPageLandmark(c, tr(c, "settings.group.network"), "", "", netH)
+
+		commH := lmHandle("community")
+		ui.Column(c.Key("settings-community-lm")).FillWidth().MinWidth(0).Bind(commH).Children(func() {
+			s.settingsCommunitySection(c)
+		})
+		registerPageLandmark(c, tr(c, "settings.group.community"), "", "", commH)
+
+		deskH := lmHandle("desktop")
+		ui.Column(c.Key("settings-desktop-section")).FillWidth().MinWidth(0).Bind(deskH).Transition(siblingPositionTransition(c)).Children(func() {
+			groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
+				s.traySettingRows(c)
+				cardDivider(c)
+				s.cliSettingRow(c)
+				cardDivider(c)
+				s.updateSettingRow(c)
+			})
+		})
+		registerPageLandmark(c, tr(c, "settings.group.desktop"), "", "", deskH)
+
+		storH := lmHandle("storage")
+		ui.Column(c.Key("settings-storage-section")).FillWidth().MinWidth(0).Bind(storH).Transition(siblingPositionTransition(c)).Children(func() {
+			groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
+				s.storageSettingSection(c)
+			})
+		})
+		registerPageLandmark(c, tr(c, "settings.group.storage"), "", "", storH)
+
+		dangH := lmHandle("danger")
+		ui.Column(c.Key("settings-danger-section")).FillWidth().MinWidth(0).Bind(dangH).Transition(siblingPositionTransition(c)).Children(func() {
+			dangerSection(c, tr(c, "settings.group.danger"), func() {
+				ui.Column(c.Key("settings-workspace-cleanup-row")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
+					cardSettingRow(c, tr(c, "settings.workspace.cleanup.row_title"), tr(c, "settings.workspace.cleanup.row_desc"), func() {
+						s.cleanWorkspaceArtifactsButton(c)
+					})
+				})
+				s.nodeCleanupDangerRows(c)
+			})
+		})
+		registerPageLandmark(c, tr(c, "settings.group.danger"), "", "", dangH)
 	})
 }
 

@@ -235,11 +235,19 @@ func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build fu
 	return panel
 }
 
+// DrawerScrollOptions customizes DrawerScrollScaffold's overlay scrollbar.
+type DrawerScrollOptions struct {
+	GroupLabel func(scrollY float32) string
+	Landmarks  []ScrollbarLandmark
+}
+
 func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
+	DrawerScrollScaffoldWithOptions(c, scrollKey, DrawerScrollOptions{}, body, footer)
+}
+
+func DrawerScrollScaffoldWithOptions(c *ui.Context, scrollKey string, opts DrawerScrollOptions, body func(), footer func()) {
 	t := TokensOf(c)
-	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Space.Inset.Surface).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
-	})
+	renderBledOverlayScroll(c, "drawer-"+scrollKey, scrollKey, t.Space.Inset.Surface, opts, body)
 	if footer != nil {
 		Divider(c)
 		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
@@ -253,11 +261,41 @@ func DialogScrollScaffold(c *ui.Context, scrollKey string, header func(), body f
 	if header != nil {
 		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Space.Rel.Tight).Children(header)
 	}
-	ApplyScrollRightBleed(ui.Scroll(c.Key(scrollKey)), t.Space.Inset.Surface).Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
-	})
+	renderBledOverlayScroll(c, "dialog-"+scrollKey, scrollKey, t.Space.Inset.Surface, DrawerScrollOptions{}, body)
 	if footer != nil {
 		Divider(c)
 		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
 	}
+}
+
+func renderBledOverlayScroll(c *ui.Context, overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body func()) {
+	t := TokensOf(c)
+	host := ui.Column(c.Key("bled-scroll-host-" + overlayKey)).Grow(1).MinHeight(0)
+	if parentPad >= ScrollbarGutter {
+		host.AlignSelf(ui.Stretch).MinWidth(0).Margin(0, -parentPad, 0, 0)
+	} else {
+		host.FillWidth().MinWidth(0)
+	}
+	st := ui.Local(host, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	host.Children(func() {
+		rightPad := ScrollbarGutter
+		if parentPad >= ScrollbarGutter {
+			rightPad = parentPad
+		}
+		sc := ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).MinWidth(0).
+			Padding(0, rightPad, 0, 0).TrackScroll(st).Scrollbars(false)
+		sc.Children(func() {
+			WithParentScrollViewport(c, elementRect(sc), st.Y, func() {
+				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
+			})
+		})
+		RenderOverlayScrollbars(c, host, sc, OverlayScrollbarOptions{
+			Key:          overlayKey,
+			Scroll:       st,
+			Vertical:     true,
+			SurfaceColor: t.Color.Elevated,
+			Landmarks:    opts.Landmarks,
+			GroupLabel:   opts.GroupLabel,
+		})
+	})
 }

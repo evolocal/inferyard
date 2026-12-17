@@ -60,8 +60,11 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
 					}
 				})
-				ui.Box(c).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled()).Children(func() {
-					ui.Scroll(c).TrackScroll(&follow.scroll).Fill().Padding(0, scrollbarGutter, 0, 0).Children(func() {
+				logHost := ui.Column(c.Key("polystrata-log-host-" + taskID)).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled())
+				logHost.Children(func() {
+					sc := ui.Scroll(c.Key("polystrata-log-scroll-" + taskID)).TrackScroll(&follow.scroll).Scrollbars(false).
+						FillWidth().Grow(1).MinHeight(0).Padding(0, scrollbarGutter, 0, 0)
+					sc.Children(func() {
 						if snippet == "" {
 							prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
 							return
@@ -76,6 +79,13 @@ func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath s
 							Selectable: true,
 							Buffer:     logBuf,
 						})
+					})
+					design.RenderOverlayScrollbars(c, logHost, sc, design.OverlayScrollbarOptions{
+						Key:          "polystrata-log-" + taskID,
+						Scroll:       &follow.scroll,
+						Vertical:     true,
+						HitZoneWidth: scrollbarGutter,
+						SurfaceColor: t.Color.Sunken,
 					})
 					if follow.showJumpButton() {
 						renderJumpToLatestPill(c, "jump-polystrata-log-"+taskID, follow.jumpToLatest)

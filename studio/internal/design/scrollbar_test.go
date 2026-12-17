@@ -1,6 +1,7 @@
 package design
 
 import (
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -154,6 +155,121 @@ func TestDrawerAndDialogScrollScaffoldsClearScrollbarAndAlign(t *testing.T) {
 			})
 		})
 	})
+}
+
+func TestComputeScrollbarThumbInvariants(t *testing.T) {
+	t.Run("40-percent-cap", func(t *testing.T) {
+		// view/content = 80%, should be capped at 40% of usable track (394 * 0.40 = 157.6).
+		start, length := ComputeScrollbarThumb(400, 800, 1000, 0, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		wantLen := (400 - 2*ScrollbarEndInset) * ScrollbarMaxThumbRatio
+		if abs32(start-ScrollbarEndInset) > 0.01 {
+			t.Fatalf("start=%.2f, want %.2f", start, ScrollbarEndInset)
+		}
+		if abs32(length-wantLen) > 0.05 {
+			t.Fatalf("length=%.2f, want 40%% cap %.2f", length, wantLen)
+		}
+	})
+
+	t.Run("min-length-floor", func(t *testing.T) {
+		_, length := ComputeScrollbarThumb(400, 100, 50000, 0, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		if abs32(length-ScrollbarMinThumbLength) > 0.01 {
+			t.Fatalf("length=%.2f, want floor %.2f", length, ScrollbarMinThumbLength)
+		}
+	})
+
+	t.Run("tiny-track-clamps-to-inner", func(t *testing.T) {
+		start, length := ComputeScrollbarThumb(20, 100, 1000, 500, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		inner := float32(20) - 2*ScrollbarEndInset
+		if abs32(length-inner) > 0.01 {
+			t.Fatalf("tiny track length=%.2f, want inner %.2f", length, inner)
+		}
+		if abs32(start-ScrollbarEndInset) > 0.01 {
+			t.Fatalf("tiny track start=%.2f, want %.2f", start, ScrollbarEndInset)
+		}
+	})
+
+	t.Run("offset-bounds-and-no-overflow", func(t *testing.T) {
+		_, noLen := ComputeScrollbarThumb(400, 500, 500, 0, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		if noLen != 0 {
+			t.Fatalf("expected zero thumb length without overflow, got %.2f", noLen)
+		}
+		startEnd, length := ComputeScrollbarThumb(400, 200, 1200, 9999, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		if abs32((startEnd+length)-(400-ScrollbarEndInset)) > 0.05 {
+			t.Fatalf("max offset end=%.2f, want %.2f", startEnd+length, 400-ScrollbarEndInset)
+		}
+		startNeg, _ := ComputeScrollbarThumb(400, 200, 1200, -50, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+		if abs32(startNeg-ScrollbarEndInset) > 0.01 {
+			t.Fatalf("negative offset start=%.2f, want %.2f", startNeg, ScrollbarEndInset)
+		}
+	})
+}
+
+func TestComputeScrollbarOffsetAtRoundtrip(t *testing.T) {
+	cases := []struct {
+		name               string
+		track, view, total float32
+	}{
+		{name: "capped", track: 420, view: 600, total: 900},
+		{name: "proportional", track: 500, view: 300, total: 1800},
+		{name: "min-floored", track: 360, view: 200, total: 40000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reach := tc.total - tc.view
+			for _, frac := range []float32{0, 0.25, 0.5, 0.75, 1} {
+				want := reach * frac
+				start, length := ComputeScrollbarThumb(tc.track, tc.view, tc.total, want, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+				got := ComputeScrollbarOffsetAt(start, tc.track, length, tc.view, tc.total, ScrollbarEndInset)
+				if abs32(got-want) > 0.05 {
+					t.Fatalf("frac=%.2f roundtrip got=%.3f, want %.3f", frac, got, want)
+				}
+			}
+			_, length := ComputeScrollbarThumb(tc.track, tc.view, tc.total, 0, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+			if got := ComputeScrollbarOffsetAt(-100, tc.track, length, tc.view, tc.total, ScrollbarEndInset); got != 0 {
+				t.Fatalf("below-track offset=%v, want 0", got)
+			}
+			if got := ComputeScrollbarOffsetAt(tc.track+100, tc.track, length, tc.view, tc.total, ScrollbarEndInset); abs32(got-reach) > 0.01 {
+				t.Fatalf("past-track offset=%v, want %v", got, reach)
+			}
+		})
+	}
+}
+
+func TestEaseScrollbarThumbLength(t *testing.T) {
+	if got := EaseScrollbarThumbLength(0, 120, 0.016); got != 120 {
+		t.Fatalf("uninitialized current should snap to target 120, got %.2f", got)
+	}
+	if got := EaseScrollbarThumbLength(100, 0, 0.016); got != 0 {
+		t.Fatalf("zero target should return 0, got %.2f", got)
+	}
+	dt := float32(0.05)
+	got := EaseScrollbarThumbLength(40, 140, dt)
+	want := float32(40 + (140-40)*(1-math.Exp(float64(-14*dt))))
+	if abs32(got-want) > 0.01 {
+		t.Fatalf("eased=%.4f, want %.4f", got, want)
+	}
+	if !(got > 40 && got < 140) {
+		t.Fatalf("expected eased length strictly between 40 and 140, got %.4f", got)
+	}
+}
+
+func TestComputeLandmarkDockWidth(t *testing.T) {
+	atCenter := ComputeLandmarkDockWidth(100, 100)
+	if abs32(atCenter-26) > 0.01 {
+		t.Fatalf("center dock width=%.2f, want 26", atCenter)
+	}
+	atEdge := ComputeLandmarkDockWidth(200, 100)
+	if abs32(atEdge-6) > 0.01 {
+		t.Fatalf("100px away dock width=%.2f, want 6", atEdge)
+	}
+	far := ComputeLandmarkDockWidth(350, 100)
+	if abs32(far-6) > 0.01 {
+		t.Fatalf("far dock width=%.2f, want 6", far)
+	}
+	mid := ComputeLandmarkDockWidth(150, 100)
+	if !(mid > 6 && mid < 26) {
+		t.Fatalf("50px away dock width=%.2f should fall strictly in (6, 26)", mid)
+	}
 }
 
 func abs32(v float32) float32 {

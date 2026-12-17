@@ -237,9 +237,7 @@ func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap 
 		return
 	}
 	t := tokens(c)
-	scroll := ui.Scroll(c.Key(page)).Grow(1).TrackScroll(s.pageScroll()).Padding(t.Space.Inset.NestedY, t.Space.Inset.Page, t.Space.Inset.Page, t.Space.Inset.Page)
-	swap.Enter(c, scroll)
-	scroll.Children(func() {
+	renderPageScrollOverlay(c, page, s.pageScroll(), swap, func() {
 		ui.Column(c).Gap(t.Space.Rel.Section).Children(func() {
 			s.feedback(c)
 			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Section).

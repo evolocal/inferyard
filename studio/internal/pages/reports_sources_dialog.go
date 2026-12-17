@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -108,21 +109,44 @@ func (s *viewState) reportSourcesList(c *ui.Context, runs []core.RunSummary) {
 			func() { s.reportChoices.Clear() },
 		)
 		matched := 0
-		applyMaterial(c, ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(200), materialSunken).
-			Label(tr(c, "reports.dialog.sources_list_aria")).Children(func() {
-			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).
-				Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY).Children(func() {
-				for _, r := range runs {
-					primary, meta := historySourceTitle(r), historySourceMeta(r)
-					if !selectQueryMatches(srcSearch.query, primary, meta) {
-						continue
+		listHost := applyMaterial(c, ui.Column(c.Key("report-sources-host")).FillWidth().Grow(1).MinHeight(200).Clip(), materialSunken)
+		listScroll := ui.Local(listHost, "report-sources-scroll", func() ui.ScrollState { return ui.ScrollState{} })
+		canTop := listScroll.Y > 1
+		canBottom := listScroll.MaxY > 1 && listScroll.Y < listScroll.MaxY-1
+		hostH := listHost.LayoutBounds().H
+		if hostH <= 0 {
+			hostH = 240
+		}
+		fadeFrac := min(float32(0.14), max(float32(0.04), 18/hostH))
+		listHost.Children(func() {
+			sc := ui.Scroll(c.Key("report-sources")).FillWidth().Grow(1).MinHeight(0).
+				TrackScroll(listScroll).Scrollbars(false).Label(tr(c, "reports.dialog.sources_list_aria"))
+			if g, ok := verticalFadeMask(canTop, canBottom, fadeFrac); ok {
+				sc.MaskLinearGradient(g)
+			}
+			padX := max(t.Space.Inset.NestedX, scrollbarGutter)
+			sc.Children(func() {
+				ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).
+					Padding(t.Space.Inset.NestedY, padX, t.Space.Inset.NestedY, padX).Children(func() {
+					for _, r := range runs {
+						primary, meta := historySourceTitle(r), historySourceMeta(r)
+						if !selectQueryMatches(srcSearch.query, primary, meta) {
+							continue
+						}
+						matched++
+						s.reportSourceChoiceRow(c, r.Path, primary, meta, itemRadius)
 					}
-					matched++
-					s.reportSourceChoiceRow(c, r.Path, primary, meta, itemRadius)
-				}
-				if matched == 0 {
-					studioSelectNoMatch(c, srcSearch.query, len(runs))
-				}
+					if matched == 0 {
+						studioSelectNoMatch(c, srcSearch.query, len(runs))
+					}
+				})
+			})
+			design.RenderOverlayScrollbars(c, listHost, sc, design.OverlayScrollbarOptions{
+				Key:          "report-sources",
+				Scroll:       listScroll,
+				Vertical:     true,
+				HitZoneWidth: scrollbarGutter,
+				SurfaceColor: t.Color.Sunken,
 			})
 		})
 	})

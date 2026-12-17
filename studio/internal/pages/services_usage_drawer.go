@@ -77,7 +77,11 @@ func (s *viewState) serviceUsageDrawer(c *ui.Context) {
 				tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
 				tabPanel(c, "usage-snippet", tabIdx, 0, func() {
 					sunkenColumn(c, t.Space.Inset.NestedX, t.Space.Inset.NestedX, 0, func() {
-						horizontalFadeStrip(c, "usage-snippet-"+st.tab, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+						studioHorizontalOverlayScroll(c, "usage-snippet-"+st.tab, horizontalOverlayOptions{
+							SurfaceColor:     t.Color.Sunken,
+							StickyHorizontal: true,
+							ReserveBottomPad: true,
+						}, func() {
 							ui.Text(c, snippet).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 						})
 					}).MinHeight(260).Transition(sizeHeightTransition(c))

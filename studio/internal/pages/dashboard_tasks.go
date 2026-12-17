@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -46,29 +47,31 @@ func (s *viewState) resumeDialog(c *ui.Context) {
 		if s.resumeSource == nil {
 			return
 		}
-		panel.Width(c.Theme().Space(115)).MaxWidthPercent(90).Children(func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Group).Children(func() {
+		panel.Width(c.Theme().Space(115)).MaxWidthPercent(90)
+		design.DialogScrollScaffold(c, "resume-dialog-scroll",
+			func() {
 				heading(c, trf(c, "dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
+			},
+			func() {
 				pathText := s.resumeSource.Path
 				pathEl := ui.Text(c, pathText).MinWidth(0).SingleLine().TruncateMiddle().Selectable().TextColor(c.Theme().TextMuted)
 				studioTooltipIfTruncated(c, pathEl, pathText, pathText, tokens(c).Type.Body, false)
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
 				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
 				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
-				cardDivider(c)
-				dialogActionsRow(c, func() {
-					if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
-						if s.resumeDirty() {
-							s.resumeDiscardConfirm = true
-						} else {
-							dialogOpen = false
-						}
+			},
+			func() {
+				if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
+					if s.resumeDirty() {
+						s.resumeDiscardConfirm = true
+					} else {
+						dialogOpen = false
 					}
-					primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
-						Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.resume)
-				})
-			})
-		})
+				}
+				primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
+					Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.resume)
+			},
+		)
 	})
 	if open && !dialogOpen && s.resumeSource != nil {
 		if dirty {

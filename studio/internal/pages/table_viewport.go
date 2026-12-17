@@ -62,13 +62,14 @@ func resolvePageTableEffectiveWidth(c *ui.Context, s *pageTableState, host ui.El
 	return winW
 }
 
-func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Element, columns []ui.TableColumn) pageTableViewportSpec {
+func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Element, columns []ui.TableColumn, count int) pageTableViewportSpec {
 	normCols := pageTableNormalizedColumns(c, columns)
 	least := pageTableLeastWidth(c, s, normCols)
 	winW, winH := c.Size()
 	effectiveW := resolvePageTableEffectiveWidth(c, s, host, winW)
+	needsV := s.scroll.MaxY > 0.5 || (s.lastViewportW == 0 && !s.unboundedVertical && count > 10)
 	var padR float32
-	if s.scroll.MaxY > 0.5 {
+	if needsV {
 		padR = scrollbarGutter
 	}
 	contentW := max(float32(0), effectiveW-padR)
@@ -98,13 +99,18 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 }
 
 func syncPageTableViewportBounds(c *ui.Context, s *pageTableState, viewport ui.Element, spec pageTableViewportSpec) {
-	if w := viewport.LayoutBounds().W; w > 0 {
+	padChanged := s.lastPadR != spec.padR || s.lastPadB != spec.padB
+	s.lastPadR, s.lastPadB = spec.padR, spec.padB
+	if b := viewport.LayoutBounds(); b.W > 0 {
 		prevNeedsH := s.lastViewportW > 0 && max(float32(0), s.lastViewportW-spec.padR) < spec.least
-		nextNeedsH := max(float32(0), w-spec.padR) < spec.least
-		s.lastViewportW = w
+		nextNeedsH := max(float32(0), b.W-spec.padR) < spec.least
+		s.lastViewportW = b.W
+		if b.H > 0 {
+			s.lastViewportH = b.H
+		}
 		s.lastWinW, s.lastWinH = spec.winW, spec.winH
 		s.zeroWidthProbed = false
-		if nextNeedsH != spec.scrollBoth || prevNeedsH != nextNeedsH {
+		if nextNeedsH != spec.scrollBoth || prevNeedsH != nextNeedsH || padChanged {
 			c.After(time.Millisecond)
 		}
 		return
@@ -162,6 +168,11 @@ func renderPageTableRow(c *ui.Context, s *pageTableState, i int, cell func(int, 
 }
 
 func renderPageTableScrollButtons(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec) {
+	// Only render header-aligned scroll chevrons while the table header sits at Top(0);
+	// once scrolled vertically, data rows occupy Top(0) and the bottom overlay bar owns horizontal scrolling.
+	if s.scroll.Y > 1 {
+		return
+	}
 	step := max(float32(120), spec.contentW*0.6)
 	if spec.canLeft {
 		renderPageTableScrollButton(c, s, "tbl-left-"+label, true, 0, max(0, s.scroll.X-step))

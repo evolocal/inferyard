@@ -130,14 +130,30 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 	pageGroups, curPage, totalPages := paginateSlice(groups, &lb.page, leaderboardPageSize)
 
 	groupedSection(c, trf(c, "community.leaderboard.results_heading", "rows", len(sorted), "groups", len(groups)), nil, func() {
-		ui.Column(c.Key("leaderboard-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
+		listEl := ui.Column(c.Key("leaderboard-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic)
+		grpHandles := ui.Local(listEl, "lb-group-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+		anchors := make([]scrollGroupAnchor, 0, len(pageGroups))
+		listEl.Children(func() {
 			for i, grp := range pageGroups {
 				if i > 0 {
 					cardDivider(c)
 				}
-				s.renderLeaderboardGroup(c, lb, grp, effGroup != leaderboardGroupNone)
+				h := (*grpHandles)[grp.Key]
+				if h == nil {
+					h = &ui.Handle{}
+					(*grpHandles)[grp.Key] = h
+				}
+				lbl := strings.TrimSpace(grp.Label)
+				if lbl == "" {
+					lbl = grp.Lead.ModelTitle
+				}
+				anchors = append(anchors, scrollGroupAnchor{label: lbl, handle: h})
+				s.renderLeaderboardGroup(c, lb, grp, effGroup != leaderboardGroupNone, h)
 			}
 		})
+		if lookup := buildGroupLabelLookupFromParent(c, anchors); lookup != nil {
+			registerPageGroupLabel(c, lookup)
+		}
 	})
 
 	if totalPages > 1 {
@@ -300,10 +316,14 @@ func (s *viewState) renderLeaderboardEmpty(c *ui.Context, lb *leaderboardUIState
 	})
 }
 
-func (s *viewState) renderLeaderboardGroup(c *ui.Context, lb *leaderboardUIState, grp leaderboardGroup, grouped bool) {
+func (s *viewState) renderLeaderboardGroup(c *ui.Context, lb *leaderboardUIState, grp leaderboardGroup, grouped bool, handle *ui.Handle) {
 	t := tokens(c)
 	expanded := lb.expandedGroups[grp.Key]
-	ui.Column(c.Key("lb-grp-" + grp.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
+	col := ui.Column(c.Key("lb-grp-" + grp.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic)
+	if handle != nil {
+		col.Bind(handle)
+	}
+	col.Children(func() {
 		s.renderLeaderboardRow(c, grp.Lead, len(grp.Rest), grouped, &expanded, func() {
 			lb.expandedGroups[grp.Key] = !lb.expandedGroups[grp.Key]
 		})

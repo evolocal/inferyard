@@ -337,12 +337,33 @@ func (s *viewState) remoteLogDialog(c *ui.Context) {
 			titleEl := heading(c, s.nodes.logTitle, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
 			studioTooltipIfTruncated(c, titleEl, s.nodes.logTitle, s.nodes.logTitle, t.Type.CardTitle, true)
 		})
-		applyMaterial(c, ui.Box(c.Key("remote-log-scroll-frame")).FillWidth().Grow(1).Height(logH).MinHeight(logH).Clip(), materialSunken).Children(func() {
-			ui.ScrollBoth(c.Key("remote-log-scroll")).Fill().
-				BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
+		frame := applyMaterial(c, ui.Column(c.Key("remote-log-scroll-frame")).FillWidth().Grow(1).Height(logH).MinHeight(logH).Clip(), materialSunken)
+		logScroll := ui.Local(frame, "remote-log-scroll-st", func() ui.ScrollState { return ui.ScrollState{} })
+		logProbed := ui.Local(frame, "remote-log-probed", func() bool { return false })
+		if !*logProbed {
+			*logProbed = true
+			c.After(time.Millisecond)
+		}
+		padR := pick(logScroll.MaxY > 0.5, scrollbarGutter, float32(0))
+		padB := pick(logScroll.MaxX > 0.5, scrollbarGutter, float32(0))
+		frame.Children(func() {
+			sc := ui.ScrollBoth(c.Key("remote-log-scroll")).FillWidth().Grow(1).MinHeight(0).
+				TrackScroll(logScroll).Scrollbars(false)
+			if padR > 0 || padB > 0 {
+				sc.BorderWidth(0, padR, padB, 0).BorderColor(ui.Transparent)
+			}
+			sc.Children(func() {
 				ui.Column(c).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 					ui.Text(c, s.nodes.logText).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 				})
+			})
+			design.RenderOverlayScrollbars(c, frame, sc, design.OverlayScrollbarOptions{
+				Key:          "remote-log",
+				Scroll:       logScroll,
+				Vertical:     true,
+				Horizontal:   true,
+				HitZoneWidth: scrollbarGutter,
+				SurfaceColor: t.Color.Sunken,
 			})
 		})
 		cardDivider(c)

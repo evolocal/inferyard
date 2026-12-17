@@ -316,7 +316,11 @@ func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers [
 	minColW := max(float32(110), 110*fontScaleFactor(c))
 	tableW := max(availW, float32(cols)*minColW)
 	outer.Children(func() {
-		horizontalFadeStrip(c, "md-tbl-"+key, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+		studioHorizontalOverlayScroll(c, "md-tbl-"+key, horizontalOverlayOptions{
+			SurfaceColor:     t.Color.Surface,
+			StickyHorizontal: true,
+			ReserveBottomPad: true,
+		}, func() {
 			ui.Column(c).Width(tableW).Shrink(0).Children(func() {
 				ui.Grid(c).FillWidth().Columns(cols).Background(t.Color.Sunken).Children(func() {
 					for hi, h := range headers {
@@ -344,7 +348,7 @@ func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers [
 					})
 				}
 			})
-		}).FillWidth()
+		})
 	})
 }
 
@@ -368,7 +372,11 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 			s.renderChatCopyAction(c, "code-"+key, tr(c, "chat.action.copy_code"), rawCode, true)
 		})
 		cardDivider(c)
-		horizontalFadeStrip(c, "md-code-"+key, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
+		studioHorizontalOverlayScroll(c, "md-code-"+key, horizontalOverlayOptions{
+			SurfaceColor:     codeBg,
+			StickyHorizontal: true,
+			ReserveBottomPad: true,
+		}, func() {
 			ui.Box(c).Shrink(0).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Children(func() {
 				spans := highlightCodeSpans(formatted, lang, c.Theme().Dark, t.Color.FgPrimary)
 				var buf *design.StreamBuffer
@@ -395,7 +403,7 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 					Buffer:          buf,
 				})
 			})
-		}).FillWidth()
+		})
 	})
 }
 

@@ -187,6 +187,7 @@ func (s *viewState) reportView(c *ui.Context) {
 		return
 	}
 	host := ui.Column(c.Key("report-view-" + report.reference)).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
+	lmHandles := ui.Local(host, "report-landmark-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
 	showLoading := delayedVisible(c, host, "report-load", report.loading)
 	host.Children(func() {
 		if report.loading {
@@ -208,30 +209,47 @@ func (s *viewState) reportView(c *ui.Context) {
 		report.run = clampReportRunIndex(report.index, report.run)
 		facets := report.batchFacets()
 		sweepID := s.findSweepIDForOpenedReport()
-		s.reportHeaderCard(c, report, facets, sweepID)
+		run := report.index.Runs[report.run]
+		renderPageLandmarkSection(c, *lmHandles, "report-lm-header", reportModel(run), func() {
+			s.reportHeaderCard(c, report, facets, sweepID)
+		})
 		if s.openedReport == nil {
 			return
 		}
 		if len(report.index.Runs) > 1 {
 			prevRun := report.run
-			report.batchOverviewView(c, facets)
+			renderPageLandmarkSection(c, *lmHandles, "report-lm-batch", tr(c, "reports.batch.title"), func() {
+				report.batchOverviewView(c, facets)
+			})
 			if report.run != prevRun || s.openedReport != report {
 				sweepID = s.findSweepIDForOpenedReport()
 			}
 		}
-		run := report.index.Runs[report.run]
+		run = report.index.Runs[report.run]
 		reportMetrics(c, run)
-		s.reportSVGSection(c, report, run)
+		if len(run.SVGOutputs) > 0 {
+			renderPageLandmarkSection(c, *lmHandles, "report-lm-svg", tr(c, "reports.svg.title"), func() {
+				s.reportSVGSection(c, report, run)
+			})
+		} else {
+			s.reportSVGSection(c, report, run)
+		}
 		reportTelemetryBand(c, run)
-		report.categoryView(c, run)
-		reportSummaryGrid(c,
-			func(c *ui.Context) { reportProfileView(c, run) },
-			func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
-		)
+		renderPageLandmarkSection(c, *lmHandles, "report-lm-categories", tr(c, "reports.tables.categories.title"), func() {
+			report.categoryView(c, run)
+		})
+		renderPageLandmarkSection(c, *lmHandles, "report-lm-profile", tr(c, "reports.detail.profile.title"), func() {
+			reportSummaryGrid(c,
+				func(c *ui.Context) { reportProfileView(c, run) },
+				func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
+			)
+		})
 		if s.openedReport == nil {
 			return
 		}
-		report.requestView(c, run)
+		renderPageLandmarkSection(c, *lmHandles, "report-lm-requests", tr(c, "reports.tables.requests.title"), func() {
+			report.requestView(c, run)
+		})
 		s.reportCaseDrawer(c, report, run)
 	})
 }

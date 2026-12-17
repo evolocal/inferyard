@@ -8,11 +8,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 )
@@ -406,12 +408,34 @@ func reportSVGSourceFold(c *ui.Context, runID string, item core.ReportSVGOutput,
 	t := tokens(c)
 	collapseReveal(c, "report-svg-source-wrap", validSVG, 0, func() {
 		componentFoldKeyed(c, "svg-source-"+runID+"-"+item.CaseID, tr(c, "reports.svg.source_fold"), func() {
-			applyMaterial(c, ui.Box(c.Key("svg-src-frame-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0).Clip(), materialSunken).Children(func() {
-				components.ScrollView(c, components.ScrollViewOptions{Axes: components.ScrollBoth}).FillWidth().MinWidth(0).MaxHeight(260).
-					BorderWidth(0, scrollbarGutter, scrollbarGutter, 0).BorderColor(ui.Transparent).Children(func() {
+			scrollKey := "report-svg-source-scroll-" + runID + "-" + item.CaseID
+			frame := applyMaterial(c, ui.Column(c.Key("svg-src-frame-"+runID+"-"+item.CaseID)).FillWidth().MinWidth(0).MaxHeight(260).Clip(), materialSunken)
+			st := ui.Local(frame, "svg-src-scroll", func() ui.ScrollState { return ui.ScrollState{} })
+			probed := ui.Local(frame, "svg-src-probed", func() bool { return false })
+			if !*probed {
+				*probed = true
+				c.After(time.Millisecond)
+			}
+			padR := pick(st.MaxY > 0.5, scrollbarGutter, float32(0))
+			padB := pick(st.MaxX > 0.5, scrollbarGutter, float32(0))
+			frame.Children(func() {
+				sc := components.ScrollView(c.Key(scrollKey), components.ScrollViewOptions{Axes: components.ScrollBoth}).
+					FillWidth().MinWidth(0).MaxHeight(260).TrackScroll(st).Scrollbars(false)
+				if padR > 0 || padB > 0 {
+					sc.BorderWidth(0, padR, padB, 0).BorderColor(ui.Transparent)
+				}
+				sc.Children(func() {
 					ui.Column(c).Padding(t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
 						ui.Text(c, *item.SVG).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
 					})
+				})
+				design.RenderOverlayScrollbars(c, frame, sc, design.OverlayScrollbarOptions{
+					Key:          scrollKey,
+					Scroll:       st,
+					Vertical:     true,
+					Horizontal:   true,
+					HitZoneWidth: scrollbarGutter,
+					SurfaceColor: t.Color.Sunken,
 				})
 			})
 		})

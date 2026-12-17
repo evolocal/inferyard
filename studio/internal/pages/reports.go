@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -230,23 +231,24 @@ func (s *viewState) openReportComparePicker() {
 }
 
 func (s *viewState) reportComparePicker(c *ui.Context) {
-	t := tokens(c)
 	studioDialog(c.Key("report-compare-picker"), &s.nodes.comparePickerOpen, components.DialogOptions{Label: tr(c, "nodes.compare.title")}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92).Children(func() {
-			vStack(c, t.Space.Rel.Group, func() {
+		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92)
+		compareBlocked := s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef
+		design.DialogScrollScaffold(c, "report-compare-picker-scroll",
+			func() {
 				heading(c, tr(c, "nodes.compare.title"), 2)
+			},
+			func() {
 				s.reportRefSelect(c, "compare-left-select", tr(c, "nodes.compare.left"), &s.nodes.compareLeftRef, s.nodes.compareRightRef)
 				s.reportRefSelect(c, "compare-right-select", tr(c, "nodes.compare.right"), &s.nodes.compareRightRef, s.nodes.compareLeftRef)
-				compareBlocked := s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef
-				cardDivider(c)
-				dialogActionsRow(c, func() {
-					button(c, tr(c, "common.cancel")).OnClick(func() { s.nodes.comparePickerOpen = false })
-					withDisabledTooltip(c, pick(compareBlocked, tr(c, "nodes.compare.same_report_disabled"), ""), func() ui.Element {
-						return primaryButton(c, tr(c, "nodes.compare.run")).Disabled(compareBlocked).OnClick(s.loadReportComparison)
-					})
+			},
+			func() {
+				button(c, tr(c, "common.cancel")).OnClick(func() { s.nodes.comparePickerOpen = false })
+				withDisabledTooltip(c, pick(compareBlocked, tr(c, "nodes.compare.same_report_disabled"), ""), func() ui.Element {
+					return primaryButton(c, tr(c, "nodes.compare.run")).Disabled(compareBlocked).OnClick(s.loadReportComparison)
 				})
-			})
-		})
+			},
+		)
 	})
 }
 

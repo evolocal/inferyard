@@ -108,3 +108,38 @@ func TestFindNon4pxCSSSpacingRejectsViolations(t *testing.T) {
 		t.Fatalf("expected 4 violations from mutated CSS sample, got %d: %v", len(hits), hits)
 	}
 }
+
+func TestGenerateCSSScrollbarTokensAndMediaGuards(t *testing.T) {
+	css, err := GenerateCSS(CSSOptions{})
+	if err != nil {
+		t.Fatalf("GenerateCSS failed: %v", err)
+	}
+	required := []string{
+		"--scrollbar-thumb-width: 4px;",
+		"--scrollbar-track-width: 10px;",
+		"--scrollbar-gutter: 12px;",
+		"--scrollbar-min-length: 32px;",
+		"--scrollbar-max-ratio: 0.4;",
+		"--scrollbar-thumb:",
+		"--scrollbar-hover:",
+		"--scrollbar-active:",
+		"@media (prefers-reduced-motion: reduce)",
+		"@media (forced-colors: active)",
+	}
+	for _, want := range required {
+		if !strings.Contains(css, want) {
+			t.Errorf("generated CSS missing %q", want)
+		}
+	}
+	// Verify scrollbar color tokens are emitted in both light and dark theme blocks.
+	if strings.Count(css, "--scrollbar-thumb:") < 2 {
+		t.Fatalf("expected --scrollbar-thumb in both light and dark themes, got %d occurrences", strings.Count(css, "--scrollbar-thumb:"))
+	}
+	// Verify forced-colors selector matches palette specificity (:root[data-accent][data-theme]) and appears after palettes.
+	paletteIdx := strings.LastIndex(css, `:root[data-accent="cobalt"][data-theme="light"]`)
+	fcIdx := strings.Index(css, "@media (forced-colors: active)")
+	fcSelIdx := strings.Index(css, ":root[data-accent][data-theme]")
+	if paletteIdx < 0 || fcIdx < paletteIdx || fcSelIdx < fcIdx {
+		t.Fatalf("forced-colors block must override themed :root[data-accent][data-theme] rules: palette=%d fc=%d sel=%d", paletteIdx, fcIdx, fcSelIdx)
+	}
+}

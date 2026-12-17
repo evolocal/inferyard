@@ -34,10 +34,22 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 			tactileLabeledButton(c, labeledActionPrimary, remixicon.Plus, tr(c, "chat.action.new_chat")).
 				OnClick(s.chatNewSession)
 		})
-		drawerScrollScaffold(c, "chat-history-list", func() {
+		var groupFn func(float32) string
+		drawerScrollScaffoldWithOptions(c, "chat-history-list", design.DrawerScrollOptions{
+			GroupLabel: func(scrollY float32) string {
+				if groupFn != nil {
+					return groupFn(scrollY)
+				}
+				return ""
+			},
+		}, func() {
 			query := strings.ToLower(strings.TrimSpace(s.chat.historyQuery))
 			shown := 0
-			studioTooltipGroup(c, ui.Column(c.Key("chat-history-rows-host")).FillWidth(), func() {
+			now := time.Now()
+			rowsHost := ui.Column(c.Key("chat-history-rows-host")).FillWidth()
+			sessHandles := ui.Local(rowsHost, "chat-sess-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+			anchors := make([]scrollGroupAnchor, 0, len(s.chat.sessions))
+			studioTooltipGroup(c, rowsHost, func() {
 				staggerColumn(c, "chat-history-rows", t.Space.Rel.Atomic, func(items *staggerList) {
 					for _, sess := range s.chat.sessions {
 						sess := sess
@@ -46,8 +58,16 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 							continue
 						}
 						shown++
+						h := (*sessHandles)[sess.ID]
+						if h == nil {
+							h = &ui.Handle{}
+							(*sessHandles)[sess.ID] = h
+						}
+						if lbl := recencyGroupLabel(c, now, sess.UpdatedAt); lbl != "" {
+							anchors = append(anchors, scrollGroupAnchor{label: lbl, handle: h})
+						}
 						items.item("chat-sess-"+sess.ID, func() {
-							s.renderChatHistoryRow(c, sess, targets)
+							s.renderChatHistoryRow(c, sess, targets, h)
 						})
 					}
 				})
@@ -57,6 +77,7 @@ func (s *viewState) renderChatHistoryDrawer(c *ui.Context) {
 					})
 				})
 			})
+			groupFn = buildGroupLabelLookupFromParent(c, anchors)
 		}, nil)
 	})
 }
@@ -126,11 +147,14 @@ func (s *viewState) renderChatHistorySelectButton(c *ui.Context, sessID string, 
 	}
 }
 
-func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget) {
+func (s *viewState) renderChatHistoryRow(c *ui.Context, sess core.ChatSession, targets []chatTarget, handle *ui.Handle) {
 	t := tokens(c)
 	info := s.chatHistoryRowInfo(c, sess, targets)
 	row := ui.Row(c.Key("chat-sess-row-"+sess.ID)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
 		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control)
+	if handle != nil {
+		row.Bind(handle)
+	}
 	if info.active {
 		row.Background(t.Color.AccentSelection)
 	} else if row.Pressed() {
