@@ -16,31 +16,34 @@ import (
 const StartupParametersDefinition = "startup-parameters.v1"
 
 const (
-	startupLogHeadBytes = 64 * 1024
-	startupLogTailBytes = 16 * 1024
+	startupLogHeadBytes    = 64 * 1024
+	startupLogTailBytes    = 16 * 1024
+	startupLogTruncatedSep = "\n...\n"
 )
 
 var (
-	reLlamaNCtx       = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq|_slot)?\s*=\s*(\d+)`)
-	reLlamaNSlots     = regexp.MustCompile(`(?i)\bn_slots\s*=\s*(\d+)`)
-	reLlamaNBatch     = regexp.MustCompile(`(?i)\bn_batch\s*=\s*(\d+)`)
-	reLlamaNUbatch    = regexp.MustCompile(`(?i)\bn_ubatch\s*=\s*(\d+)`)
-	reLlamaFlashAttn  = regexp.MustCompile(`(?i)\bflash_attn\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaTypeK      = regexp.MustCompile(`(?i)\b(?:type_k|cache_type_k|k_type)\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaTypeV      = regexp.MustCompile(`(?i)\b(?:type_v|cache_type_v|v_type)\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaKVBracketK = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bK\s*\(([A-Za-z0-9_]+)\)`)
-	reLlamaKVBracketV = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
-	reLlamaOffload    = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
-	reLlamaDraftModel = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
-	reMLXFormalLine   = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+verified_tuning=(\{[^\r\n]*\})`)
-	reVLLMMaxLen      = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
-	reVLLMGPUUtil     = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
-	reVLLMKVDtype     = regexp.MustCompile(`(?i)\bkv_cache_dtype\s*[=:]\s*['"]?([A-Za-z0-9_.-]+)['"]?`)
-	reVLLMTP          = regexp.MustCompile(`(?i)\btensor_parallel_size\s*[=:]\s*(\d+)`)
-	reVLLMMaxSeqs     = regexp.MustCompile(`(?i)\bmax_num_seqs\s*[=:]\s*(\d+)`)
-	reNinferKVDtype   = regexp.MustCompile(`(?i)\bkv[_-]dtype\s*[=:]\s*([A-Za-z0-9_.-]+)`)
-	reNinferMaxCtx    = regexp.MustCompile(`(?i)\bmax[_-]context\s*[=:]\s*(\d+)`)
-	reNinferDraft     = regexp.MustCompile(`(?i)\bdraft[_-]tokens\s*[=:]\s*(\d+)`)
+	reLlamaNCtx          = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq|_slot)?\s*=\s*(\d+)`)
+	reLlamaNCtxSlot      = regexp.MustCompile(`(?i)\bn_ctx_slot\s*=\s*(\d+)`)
+	reLlamaNSlots        = regexp.MustCompile(`(?i)\bn_slots\s*=\s*(\d+)`)
+	reLlamaNBatch        = regexp.MustCompile(`(?i)\bn_batch\s*=\s*(\d+)`)
+	reLlamaNUbatch       = regexp.MustCompile(`(?i)\bn_ubatch\s*=\s*(\d+)`)
+	reLlamaFlashAttn     = regexp.MustCompile(`(?i)\bflash_attn\s*=\s*([A-Za-z0-9_]+)`)
+	reLlamaTypeK         = regexp.MustCompile(`(?i)\b(?:type_k|cache_type_k|k_type)\s*=\s*([A-Za-z0-9_]+)`)
+	reLlamaTypeV         = regexp.MustCompile(`(?i)\b(?:type_v|cache_type_v|v_type)\s*=\s*([A-Za-z0-9_]+)`)
+	reLlamaKVBracketK    = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bK\s*\(([A-Za-z0-9_]+)\)`)
+	reLlamaKVBracketV    = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
+	reLlamaOffload       = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
+	reLlamaDraftModel    = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
+	reLlamaDraftBoundary = regexp.MustCompile(`(?i)(?:loading draft model\s+'[^']+'|creating mtp draft context)`)
+	reMLXFormalLine      = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+verified_tuning=(\{[^\r\n]*\})`)
+	reVLLMMaxLen         = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
+	reVLLMGPUUtil        = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
+	reVLLMKVDtype        = regexp.MustCompile(`(?i)\bkv_cache_dtype\s*[=:]\s*['"]?([A-Za-z0-9_.-]+)['"]?`)
+	reVLLMTP             = regexp.MustCompile(`(?i)\btensor_parallel_size\s*[=:]\s*(\d+)`)
+	reVLLMMaxSeqs        = regexp.MustCompile(`(?i)\bmax_num_seqs\s*[=:]\s*(\d+)`)
+	reNinferKVDtype      = regexp.MustCompile(`(?i)\bkv[_-]dtype\s*[=:]\s*([A-Za-z0-9_.-]+)`)
+	reNinferMaxCtx       = regexp.MustCompile(`(?i)\bmax[_-]context\s*[=:]\s*(\d+)`)
+	reNinferDraft        = regexp.MustCompile(`(?i)\bdraft[_-]tokens\s*[=:]\s*(\d+)`)
 )
 
 type observedStartupParam struct {
@@ -80,7 +83,7 @@ func ReadStartupLogExcerpt(path string) (string, bool) {
 	hn, _ := io.ReadFull(f, head)
 	tail := make([]byte, startupLogTailBytes)
 	tn, _ := f.ReadAt(tail, size-startupLogTailBytes)
-	return string(head[:hn]) + "\n...\n" + string(tail[:tn]), hn+tn > 0
+	return string(head[:hn]) + startupLogTruncatedSep + string(tail[:tn]), hn+tn > 0
 }
 
 // VerifyStartupParameters cross-checks declared startup parameters against live HTTP
@@ -94,7 +97,7 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 
 	requested := extractRequestedStartupParams(family, args, expectedCtx, hasCtx)
 	observed := map[string]observedStartupParam{}
-	extractLogObservedParams(family, rawLog, observed)
+	extractLogObservedParams(family, rawLog, hasLlamaDraft(requested), observed)
 	extractHTTPObservedParams(family, capabilities, observed)
 
 	allKeysSet := make(map[string]struct{}, len(requested)+len(observed))
@@ -322,7 +325,7 @@ func decodeEndpointJSON(raw any) map[string]any {
 	return parsed
 }
 
-func extractLogObservedParams(family string, rawLog string, out map[string]observedStartupParam) {
+func extractLogObservedParams(family string, rawLog string, hasDraft bool, out map[string]observedStartupParam) {
 	if strings.TrimSpace(rawLog) == "" {
 		return
 	}
@@ -334,35 +337,38 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 	}
 	switch family {
 	case "llama-cpp":
-		if m := lastSubmatch(reLlamaNCtx, rawLog); m != "" {
+		targetLog := llamaTargetStartupLog(rawLog, hasDraft)
+		if m := lastSubmatch(reLlamaNCtx, targetLog); m != "" {
+			setLog("context_size", m)
+		} else if m := lastSubmatch(reLlamaNCtxSlot, rawLog); m != "" {
 			setLog("context_size", m)
 		}
 		if m := lastSubmatch(reLlamaNSlots, rawLog); m != "" {
 			setLog("parallel", m)
 		}
-		if m := lastSubmatch(reLlamaNBatch, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaNBatch, targetLog); m != "" {
 			setLog("batch_size", m)
 		}
-		if m := lastSubmatch(reLlamaNUbatch, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaNUbatch, targetLog); m != "" {
 			setLog("ubatch_size", m)
 		}
-		if m := lastSubmatch(reLlamaFlashAttn, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaFlashAttn, targetLog); m != "" {
 			setLog("flash_attention", normalizeBoolToggle(m))
 		}
-		if m := lastSubmatch(reLlamaTypeK, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaTypeK, targetLog); m != "" {
 			setLog("kv_cache_type_k", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketK, rawLog); m != "" {
+		} else if m := lastSubmatch(reLlamaKVBracketK, targetLog); m != "" {
 			setLog("kv_cache_type_k", strings.ToLower(m))
 		}
-		if m := lastSubmatch(reLlamaTypeV, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaTypeV, targetLog); m != "" {
 			setLog("kv_cache_type_v", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketV, rawLog); m != "" {
+		} else if m := lastSubmatch(reLlamaKVBracketV, targetLog); m != "" {
 			setLog("kv_cache_type_v", strings.ToLower(m))
 		}
 		if m := lastSubmatch(reLlamaDraftModel, rawLog); m != "" {
 			setLog("draft_model", filepath.Base(strings.ReplaceAll(m, `\`, "/")))
 		}
-		if matches := reLlamaOffload.FindAllStringSubmatch(rawLog, -1); len(matches) > 0 {
+		if matches := reLlamaOffload.FindAllStringSubmatch(targetLog, -1); len(matches) > 0 {
 			last := matches[len(matches)-1]
 			offloaded, err1 := strconv.Atoi(last[1])
 			total, err2 := strconv.Atoi(last[2])
@@ -416,6 +422,22 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 			setLog("draft_tokens", m)
 		}
 	}
+}
+
+func hasLlamaDraft(requested map[string]string) bool {
+	return requested["draft_model"] != "" || strings.Contains(strings.ToLower(requested["spec_type"]), "draft")
+}
+
+func llamaTargetStartupLog(rawLog string, hasDraft bool) string {
+	if loc := reLlamaDraftBoundary.FindStringIndex(rawLog); loc != nil {
+		return rawLog[:loc[0]]
+	}
+	if hasDraft {
+		if idx := strings.Index(rawLog, startupLogTruncatedSep); idx >= 0 {
+			return rawLog[:idx]
+		}
+	}
+	return rawLog
 }
 
 func lastSubmatch(re *regexp.Regexp, s string) string {
