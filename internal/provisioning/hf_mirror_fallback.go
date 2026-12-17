@@ -11,6 +11,21 @@ import (
 // Production always uses the official hub; tests point it at a local server.
 var officialHFEndpoint = DefaultHFEndpoint
 
+// mirrorFallbackHost is the only endpoint host whose failures may be retried against the
+// official hub. Production is always hf-mirror.com; tests point it at a local server.
+//
+// A custom HF_ENDPOINT was chosen deliberately by the user, so a failure there is never
+// silently re-pointed at the official hub.
+var mirrorFallbackHost = HFMirrorHost
+
+// isFallbackMirrorEndpoint reports whether the effective Hugging Face endpoint is the
+// mirror this feature ships with, and therefore the only endpoint a failed download may
+// be retried from.
+func isFallbackMirrorEndpoint(hfEndpoint string) bool {
+	host := endpointHostname(effectiveHFEndpoint(hfEndpoint))
+	return host != "" && host == strings.ToLower(strings.TrimSpace(mirrorFallbackHost))
+}
+
 // mirrorFallbackCauses lists the credential-safe failure causes that justify one retry
 // against the official Hugging Face endpoint when a mirror download fails.
 //
@@ -84,11 +99,11 @@ func canRepointToOfficial(sourceURL string) bool {
 }
 
 // shouldFallbackToOfficial reports whether a failed attempt may be retried once against
-// the official Hugging Face endpoint. Only mirror endpoints fall back, only for Hugging
-// Face sources, and only when the pinned URL can be re-pointed: a ModelScope download is
-// never retried against another host.
+// the official Hugging Face endpoint. Only the bundled hf-mirror endpoint falls back,
+// only for Hugging Face sources, and only when the pinned URL can be re-pointed: a
+// ModelScope download and a custom endpoint are never retried against another host.
 func shouldFallbackToOfficial(ctx context.Context, opts ModelAcquireOptions, sourceURL string, fromHF bool, err error) (string, bool) {
-	if !fromHF || !isHFMirrorEndpoint(opts.HFEndpoint) || !canRepointToOfficial(sourceURL) {
+	if !fromHF || !isFallbackMirrorEndpoint(opts.HFEndpoint) || !canRepointToOfficial(sourceURL) {
 		return "", false
 	}
 	return mirrorFallbackCause(ctx, err)

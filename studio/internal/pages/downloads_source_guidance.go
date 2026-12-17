@@ -364,9 +364,15 @@ func renderHuggingFaceOnlyBadge() {
 }
 
 // modelMirrorFallbackNotice reports a completed download that had to be retried against
-// the official Hugging Face source after the mirror attempt failed.
+// the official Hugging Face source after the mirror attempt failed. It covers plain model
+// downloads and the PolyStrata paths, which run the same mirror-then-official fallback.
 func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
-	if task.Kind != "model" || task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
+	switch task.Kind {
+	case "model", "polystrata", "polystrata_model":
+	default:
+		return
+	}
+	if task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
 		return
 	}
 	cause := strings.TrimSpace(task.Result.MirrorFallbackCause)

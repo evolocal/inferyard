@@ -39,10 +39,25 @@ func (r *recordedHits) record(req *http.Request) {
 	r.auth = append(r.auth, req.Header.Get("Authorization"))
 }
 
+func (r *recordedHits) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths, r.auth = nil, nil
+}
+
 func (r *recordedHits) snapshot() ([]string, []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.paths...), append([]string(nil), r.auth...)
+}
+
+// allowFallbackMirrorHost opts a test into the production rule that only the bundled
+// hf-mirror endpoint may fall back, by pointing the allow-listed host at a local server.
+func allowFallbackMirrorHost(t *testing.T, endpoint string) {
+	t.Helper()
+	prev := mirrorFallbackHost
+	mirrorFallbackHost = endpointHostname(endpoint)
+	t.Cleanup(func() { mirrorFallbackHost = prev })
 }
 
 func sha256Hex(b []byte) string {
@@ -79,6 +94,7 @@ func TestAcquireModelFallsBackToOfficialAfterMirrorFailure(t *testing.T) {
 	prev := officialHFEndpoint
 	officialHFEndpoint = official.URL
 	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
 
 	res, err := AcquireModel(context.Background(), ModelAcquireOptions{
 		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
@@ -107,6 +123,7 @@ func TestAcquireModelFallsBackToOfficialAfterMirrorFailure(t *testing.T) {
 func TestAcquireModelFallbackRetriesOnceAndReportsOfficialFailure(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	rev := strings.Repeat("b", 40)
+	source := "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf"
 	var officialHits recordedHits
 
 	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,9 +139,24 @@ func TestAcquireModelFallbackRetriesOnceAndReportsOfficialFailure(t *testing.T) 
 	prev := officialHFEndpoint
 	officialHFEndpoint = official.URL
 	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
+
+	// Baseline: how many requests one single attempt against the official endpoint makes.
+	_, _, _, _ = acquireModelOnce(context.Background(), ModelAcquireOptions{
+		Source:        source,
+		OutDir:        filepath.Join(t.TempDir(), "baseline"),
+		HFEndpoint:    official.URL,
+		RequirePinned: true,
+		Client:        fallbackTestClient(t),
+	})
+	baseline := len(mustPaths(t, &officialHits))
+	if baseline == 0 {
+		t.Fatal("baseline attempt must reach the official endpoint")
+	}
+	officialHits.reset()
 
 	_, err := AcquireModel(context.Background(), ModelAcquireOptions{
-		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
+		Source:        source,
 		OutDir:        filepath.Join(t.TempDir(), "fallback-fail"),
 		HFEndpoint:    mirror.URL,
 		RequirePinned: true,
@@ -133,8 +165,137 @@ func TestAcquireModelFallbackRetriesOnceAndReportsOfficialFailure(t *testing.T) 
 	if err == nil {
 		t.Fatal("expected failure when the official retry also fails")
 	}
-	if got := len(mustPaths(t, &officialHits)); got == 0 {
-		t.Fatal("expected exactly one official retry attempt")
+	if got := len(mustPaths(t, &officialHits)); got != baseline {
+		t.Fatalf("expected exactly one official retry (%d requests), got %d", baseline, got)
+	}
+}
+
+// A custom HF_ENDPOINT was chosen deliberately: a failure there must surface instead of
+// being silently re-pointed at the official hub, even for a plain huggingface.co source.
+func TestAcquireModelDoesNotFallbackForCustomHFEndpointEnv(t *testing.T) {
+	rev := strings.Repeat("b", 40)
+	var officialHits recordedHits
+
+	custom := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer custom.Close()
+	official := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits.record(r)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer official.Close()
+
+	t.Setenv("HF_ENDPOINT", custom.URL)
+	prev := officialHFEndpoint
+	officialHFEndpoint = official.URL
+	defer func() { officialHFEndpoint = prev }()
+
+	_, err := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
+		OutDir:        filepath.Join(t.TempDir(), "custom-env"),
+		RequirePinned: true,
+		Client:        fallbackTestClient(t),
+	})
+	if err == nil {
+		t.Fatal("expected the custom endpoint failure to surface")
+	}
+	if got := len(mustPaths(t, &officialHits)); got != 0 {
+		t.Fatalf("a custom HF_ENDPOINT must never be re-pointed at the official hub, got %d hits", got)
+	}
+}
+
+// A mirror that stalls mid-transfer must be classified as network_timeout and retried once
+// against the official endpoint.
+func TestAcquireModelFallsBackAfterMirrorNetworkTimeout(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	rev := strings.Repeat("c", 40)
+	body := bytes.Repeat([]byte("N"), 4096)
+	var mirrorHits, officialHits recordedHits
+
+	release := make(chan struct{})
+	defer close(release)
+
+	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits.record(r)
+		w.Header().Set("Content-Length", itoa(len(body)))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body[:16])
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer mirror.Close()
+	official := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits.record(r)
+		if r.URL.Path != "/org/repo/resolve/"+rev+"/model.gguf" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Length", itoa(len(body)))
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(body)
+	}))
+	defer official.Close()
+
+	prev := officialHFEndpoint
+	officialHFEndpoint = official.URL
+	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
+
+	shortClient, err := NewHTTPClientWithTransport("", 500*time.Millisecond, &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+	})
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+
+	res, err := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
+		OutDir:        filepath.Join(t.TempDir(), "timeout-fallback"),
+		HFEndpoint:    mirror.URL,
+		RequirePinned: true,
+		Timeout:       500 * time.Millisecond,
+		Client:        shortClient,
+	})
+	if err != nil {
+		t.Fatalf("expected official retry after a mirror timeout, got %v", err)
+	}
+	if res["mirror_fallback"] != true || res["mirror_fallback_cause"] != "network_timeout" {
+		t.Fatalf("expected network_timeout fallback metadata, got %+v", res)
+	}
+	if res["sha256"] != sha256Hex(body) {
+		t.Fatalf("fallback file digest mismatch: %+v", res)
+	}
+	if m, o := len(mustPaths(t, &mirrorHits)), len(mustPaths(t, &officialHits)); m == 0 || o == 0 {
+		t.Fatalf("expected both mirror (%d) and official (%d) attempts", m, o)
+	}
+}
+
+func TestIsFallbackMirrorEndpoint(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	for raw, want := range map[string]bool{
+		"https://hf-mirror.com":         true,
+		"https://HF-Mirror.com/":        true,
+		"https://mirror.corp.example":   false,
+		"https://huggingface.co":        false,
+		"https://hf-mirror.com.evil.io": false,
+		"":                              false,
+	} {
+		if got := isFallbackMirrorEndpoint(raw); got != want {
+			t.Fatalf("isFallbackMirrorEndpoint(%q) = %v, want %v", raw, got, want)
+		}
 	}
 }
 
@@ -151,6 +312,7 @@ func TestAcquireModelKeepsMirrorErrorWhenOfficialRetryIsNotASourceFailure(t *tes
 	prev := officialHFEndpoint
 	officialHFEndpoint = "https://127.0.0.1:1"
 	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
 
 	_, err := AcquireModel(context.Background(), ModelAcquireOptions{
 		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
@@ -269,6 +431,7 @@ func TestHuggingFaceTokenWithheldFromMirrorAndUsedOnOfficialRetry(t *testing.T) 
 	prev := officialHFEndpoint
 	officialHFEndpoint = official.URL
 	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
 
 	res, err := AcquireModel(context.Background(), ModelAcquireOptions{
 		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",

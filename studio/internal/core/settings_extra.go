@@ -87,13 +87,26 @@ func (s *Service) NotificationMode() string {
 	return NormalizeNotificationMode(s.userSettings().NotificationMode)
 }
 
+// ParseDownloadSource resolves the default model download source. An unset value means
+// Hugging Face (routed through hf-mirror by default), so ModelScope is only used for
+// catalog models that have no Hugging Face source at all.
 func ParseDownloadSource(raw string) (string, bool) {
-	return parseSettingEnum(raw, DownloadSourceModelScope, true, DownloadSourceHuggingFace)
+	return parseSettingEnum(raw, DownloadSourceHuggingFace, true, DownloadSourceModelScope)
 }
 func NormalizeDownloadSource(raw string) string {
-	return normalizeSettingEnum(raw, DownloadSourceModelScope, ParseDownloadSource)
+	return normalizeSettingEnum(raw, DownloadSourceHuggingFace, ParseDownloadSource)
 }
 func (s *Service) DownloadSource() string { return NormalizeDownloadSource(s.userSettings().DownloadSource) }
+
+// ParseInstallMirrorSource keeps the historical "unset means ModelScope" default for the
+// uv/PyPI package mirror. Package installs are unrelated to the model download source, so
+// changing the model default must not silently drop the domestic PyPI mirror.
+func ParseInstallMirrorSource(raw string) (string, bool) {
+	return parseSettingEnum(raw, DownloadSourceModelScope, true, DownloadSourceHuggingFace)
+}
+func NormalizeInstallMirrorSource(raw string) string {
+	return normalizeSettingEnum(raw, DownloadSourceModelScope, ParseInstallMirrorSource)
+}
 
 // EffectiveUseHFMirrorValue resolves the tri-state mirror setting: an unset value means
 // "never chosen", which defaults to routing Hugging Face downloads through hf-mirror.
@@ -156,7 +169,7 @@ func patchStringEnum(raw json.RawMessage, dst *string, def string, parse func(st
 func applySettingsEnumPatch(u *UserSettings, key string, raw json.RawMessage) (bool, *ApiError) {
 	switch key {
 	case "download_source":
-		return true, patchStringEnum(raw, &u.DownloadSource, DownloadSourceModelScope, ParseDownloadSource)
+		return true, patchStringEnum(raw, &u.DownloadSource, DownloadSourceHuggingFace, ParseDownloadSource)
 	case "theme":
 		return true, patchStringEnum(raw, &u.Theme, ThemeSystem, parseThemeSetting)
 	case "accent":

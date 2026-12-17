@@ -249,7 +249,7 @@ func remoteRowProxyPreservedTestCases(hfOnlyURL, hfOnlyMirrorURL string) []remot
 				Settings: core.UserSettings{UseHFMirror: ptr(false)},
 				Effective: core.EffectiveSettings{
 					UseHFMirror:         false,
-					HFEndpointSource:    core.HFEndpointSourceDefault,
+					HFEndpointSource:    core.HFEndpointSourceOfficialSetting,
 					EffectiveHFEndpoint: "https://huggingface.co",
 				},
 			},

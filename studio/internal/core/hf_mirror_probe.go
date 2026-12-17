@@ -14,7 +14,6 @@ import (
 const (
 	HFEndpointSourceMirrorSetting   = "mirror_setting"
 	HFEndpointSourceEnv             = "env"
-	HFEndpointSourceDefault         = "default"
 	HFEndpointSourceDefaultMirror   = "default_mirror"
 	HFEndpointSourceOfficialSetting = "official_setting"
 	defaultHFMirrorProbeTimeout     = 8 * time.Second

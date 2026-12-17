@@ -9,6 +9,7 @@ import (
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"math"
+	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -281,6 +282,34 @@ func (s *Service) hfEndpointOverride() string {
 	return endpoint
 }
 
+// hfCredentialEnvKeys are the environment variables huggingface_hub reads a token from.
+var hfCredentialEnvKeys = []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN"}
+
+// scrubHFCredentials removes Hugging Face credentials from a child-process environment.
+// A mirror cannot serve gated or private repositories, and sending the official token to a
+// third-party host would leak it, so mirror runs stay anonymous.
+func scrubHFCredentials(env map[string]string) {
+	for k := range env {
+		for _, key := range hfCredentialEnvKeys {
+			if strings.EqualFold(k, key) {
+				delete(env, k)
+				break
+			}
+		}
+	}
+}
+
+// hfEndpointIsMirrorHost reports whether endpoint points at a non-official Hugging Face host.
+func hfEndpointIsMirrorHost(endpoint string) bool {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return host != "huggingface.co" && !strings.HasSuffix(host, ".huggingface.co") &&
+		host != "hf.co" && !strings.HasSuffix(host, ".hf.co")
+}
+
 func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 	effEndpoint, effSource := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
 	pinEndpoint := effSource != HFEndpointSourceEnv
@@ -289,6 +318,9 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 		return nil
 	}
 	env := currentProcessEnvMap()
+	if hfEndpointIsMirrorHost(effEndpoint) {
+		scrubHFCredentials(env)
+	}
 	if uvDir != "" {
 		pathKey, _ := findEnvKey(env, "PATH")
 		if cur := env[pathKey]; cur != "" {
@@ -307,6 +339,75 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 		}
 	}
 	return env
+}
+
+// polystrataOfficialRetryEnv builds the child-process environment for a one-shot retry
+// against the official Hugging Face endpoint, restoring the credentials that were withheld
+// from the mirror attempt.
+func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
+	env := currentProcessEnvMap()
+	if uvDir != "" {
+		pathKey, _ := findEnvKey(env, "PATH")
+		if cur := env[pathKey]; cur != "" {
+			env[pathKey] = uvDir + string(os.PathListSeparator) + cur
+		} else {
+			env[pathKey] = uvDir
+		}
+	}
+	k, _ := findEnvKey(env, "HF_ENDPOINT")
+	env[k] = provisioning.DefaultHFEndpoint
+	return env
+}
+
+// polystrataMirrorRetryEligible reports whether a failed PolyStrata attempt may be retried
+// once against the official Hugging Face endpoint. Only the bundled hf-mirror endpoint
+// qualifies — a custom HF_ENDPOINT was chosen deliberately — and only when the failure
+// happened while downloading the model, never for cancellation, blockers, or engine setup.
+func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error) bool {
+	if err == nil || isProvisioningCancelled(ctx, err) {
+		return false
+	}
+	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	if strings.TrimRight(strings.TrimSpace(endpoint), "/") != strings.TrimRight(HFMirrorEndpoint, "/") {
+		return false
+	}
+	var prep *provisioning.PreparationError
+	if !errors.As(err, &prep) {
+		return false
+	}
+	switch prep.Reason {
+	case "polystrata_setup_failed", "polystrata_setup_timeout":
+	default:
+		return false
+	}
+	stage, _ := prep.Details["failure_stage"].(string)
+	return stage == "downloading_model"
+}
+
+// recordMirrorFallback marks a completed task as having been retried against the official
+// Hugging Face source after the mirror attempt failed.
+func (s *Service) recordMirrorFallback(d *downloadEntry, from, cause string) {
+	if d == nil {
+		return
+	}
+	s.mu.Lock()
+	if d.Task.Result == nil {
+		d.Task.Result = &DownloadResult{}
+	}
+	d.Task.Result.MirrorFallback = true
+	d.Task.Result.MirrorFallbackFrom = from
+	d.Task.Result.MirrorFallbackCause = cause
+	s.mu.Unlock()
+}
+
+func mirrorFallbackCauseOf(err error) string {
+	var prep *provisioning.PreparationError
+	if errors.As(err, &prep) {
+		if cause, ok := prep.Details["failure_cause"].(string); ok {
+			return cause
+		}
+	}
+	return ""
 }
 
 func mapString(m map[string]any, key string) string {

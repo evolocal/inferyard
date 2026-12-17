@@ -289,6 +289,19 @@ func (s *Service) runPolystrataModelAcquire(ctx context.Context, d *downloadEntr
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return acquirePolystrataModel(callCtx, opts)
 	})
+	if prepErr != nil && s.polystrataMirrorRetryEligible(ctx, prepErr) {
+		// One-shot retry of the same model against the official endpoint. The upstream
+		// setup.py owns its own resume logic, so this restarts the model download there.
+		cause := mirrorFallbackCauseOf(prepErr)
+		retryOpts := opts
+		retryOpts.Env = s.polystrataOfficialRetryEnv(uvDir)
+		details, prepErr = s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
+			return acquirePolystrataModel(callCtx, retryOpts)
+		})
+		if prepErr == nil {
+			s.recordMirrorFallback(d, HFMirrorEndpoint, cause)
+		}
+	}
 	if prepErr == nil && ctx.Err() == nil {
 		if cfgRaw := strings.TrimSpace(mapString(details, "model_config_path")); cfgRaw != "" {
 			s.finishPolystrataModelSuccess(d, cfgRaw, mapString(details, "installation_path"), mapString(details, "log_path"))

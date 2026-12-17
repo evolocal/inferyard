@@ -78,6 +78,7 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 		if task.Kind != core.ManagedStrataInstallMode && task.Kind != "engine_update" {
 			s.polystrataRuntimeProxyGuidance(task)
 		}
+		s.modelMirrorFallbackNotice(task)
 	})
 }
 
