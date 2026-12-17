@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 	"inferyard/studio/internal/core"
 )
 
@@ -19,12 +19,15 @@ const (
 
 type reportBatchFacets struct {
 	multiModel, multiEngine, multiContext, multiBundle, allDecodeSpeed bool
+	hasOSOps, allOSOps                                                 bool
 	comboCounts                                                        map[string]int
 }
 
 func analyzeReportBatch(runs []core.ReportRun) reportBatchFacets {
 	f := reportBatchFacets{allDecodeSpeed: len(runs) > 0, comboCounts: make(map[string]int, len(runs))}
 	models, engines, contexts, bundles := map[string]bool{}, map[string]bool{}, map[int64]bool{}, map[string]bool{}
+	anyOSData := false
+	allOSRuns := len(runs) > 0
 	for _, run := range runs {
 		if m := reportModel(run); m != "" && m != "—" {
 			models[m] = true
@@ -41,9 +44,18 @@ func analyzeReportBatch(runs []core.ReportRun) reportBatchFacets {
 		if run.Dashboard.Throughput == nil || run.Dashboard.Throughput.DecodeTokensPerSecond == nil {
 			f.allDecodeSpeed = false
 		}
+		hasOSData := osOpsBreakdownFromCategories(run.Dashboard.Categories).Any
+		if hasOSData {
+			anyOSData = true
+		}
+		if !hasOSData && !isOSOpsSuite(run.Facets.BundleLabel) {
+			allOSRuns = false
+		}
 		f.comboCounts[reportRunComboKey(run)]++
 	}
 	f.multiModel, f.multiEngine, f.multiContext, f.multiBundle = len(models) > 1, len(engines) > 1, len(contexts) > 1, len(bundles) > 1
+	f.hasOSOps = anyOSData
+	f.allOSOps = anyOSData && allOSRuns
 	return f
 }
 
@@ -72,12 +84,12 @@ func shortRunIDTime(runID string) string {
 	return trimmed
 }
 
-func reportRunDotColor(c *ui.Context, run core.ReportRun) ui.Color {
+func reportRunDotColor(run core.ReportRun) s.Color {
 	q := run.Dashboard.Quality
 	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
-		return tokens(c).Color.BorderStrong
+		return tokens().Color.BorderStrong
 	}
-	return reportQualityDotColor(c, q, float64(*q.Numerator)/float64(*q.Denominator))
+	return reportQualityDotColor(q, float64(*q.Numerator)/float64(*q.Denominator))
 }
 
 func reportRunSpeedValue(run core.ReportRun, preferDecode bool) *float64 {
@@ -95,7 +107,7 @@ func reportRunQualityRatio(run core.ReportRun) (float64, bool) {
 	return float64(*q.Numerator) / float64(*q.Denominator), true
 }
 
-func reportRunScoreSummaryFor(c *ui.Context, run core.ReportRun) string {
+func reportRunScoreSummaryFor(run core.ReportRun) string {
 	q := run.Dashboard.Quality
 	if q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0 {
 		counts := reportRate(q.StudioCounts)
@@ -113,7 +125,7 @@ func reportRunScoreSummaryFor(c *ui.Context, run core.ReportRun) string {
 	return "—"
 }
 
-func reportRunCompactMetricFor(c *ui.Context, run core.ReportRun, preferDecode bool) string {
+func reportRunCompactMetricFor(run core.ReportRun, preferDecode bool) string {
 	var parts []string
 	if q := run.Dashboard.Quality; q.Numerator != nil && q.Denominator != nil && *q.Denominator > 0 {
 		parts = append(parts, pick(q.Complete, fmt.Sprintf("%.1f%%", float64(*q.Numerator)*100/float64(*q.Denominator)), strings.ReplaceAll(reportRate(q.StudioCounts), " ", "")))
@@ -168,14 +180,14 @@ func reportRunTriggerTitle(run core.ReportRun, facets reportBatchFacets) string 
 	return strings.Join(parts, " · ")
 }
 
-func reportRunLabelFor(c *ui.Context, index int, run core.ReportRun, facets reportBatchFacets) string {
+func reportRunLabelFor(index int, run core.ReportRun, facets reportBatchFacets) string {
 	var parts []string
 	if index >= 0 {
 		parts = append(parts, fmt.Sprintf("#%d", index+1))
 	}
 	parts = append(parts, reportModel(run))
 	parts = append(parts, reportRunSubtitleParts(run, facets)...)
-	return strings.Join(appendNonEmpty(parts, reportRunCompactMetricFor(c, run, facets.allDecodeSpeed)), " · ")
+	return strings.Join(appendNonEmpty(parts, reportRunCompactMetricFor(run, facets.allDecodeSpeed)), " · ")
 }
 
 func reportRunMatchesQuery(index int, run core.ReportRun, query string) bool {
@@ -222,13 +234,48 @@ func orderedBatchRunIndices(runs []core.ReportRun, sortMode int, preferDecode bo
 	return indices
 }
 
-func batchSortOptionLabel(c *ui.Context, mode int) string {
+func batchSortOptionLabel(mode int) string {
 	switch mode {
 	case batchOverviewSortQuality:
-		return tr(c, "reports.batch.sort_quality")
+		return tr("reports.batch.sort_quality")
 	case batchOverviewSortSpeed:
-		return tr(c, "reports.batch.sort_speed")
+		return tr("reports.batch.sort_speed")
 	default:
-		return tr(c, "reports.batch.sort_default")
+		return tr("reports.batch.sort_default")
 	}
+}
+
+func stopReasonStateKind(raw string) stateKind {
+	switch raw {
+	case "plan_finished", "completed":
+		return stateSuccess
+	case "run_in_progress":
+		return stateActive
+	case "user_cancelled", "cancelled", "interrupted_checkpoint", "diagnostic_run_not_formal", "unscorable_case", "service_stop_unconfirmed":
+		return stateWarning
+	default:
+		return stateNeutral
+	}
+}
+
+func stopReasonLabelFor(raw string) string {
+	switch raw {
+	case "":
+		return "—"
+	case "plan_finished", "completed":
+		return tr("common.state.completed")
+	case "cancelled":
+		return tr("reports.stop_reason.user_cancelled")
+	}
+	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.stop_reason.", raw); ok {
+		return msg
+	}
+	return raw
+}
+
+func reportModel(run core.ReportRun) string {
+	if run.Profile.Title != nil && *run.Profile.Title != "" {
+		return displayValue(*run.Profile.Title)
+	}
+	return reportText(run.Model)
 }

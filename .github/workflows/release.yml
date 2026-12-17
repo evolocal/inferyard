@@ -96,7 +96,7 @@ jobs:
         shell: bash
         run: |
           mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
-          mise exec -- go test -tags release . -count=1
+          mise exec -- go test -tags release,mygo_noinspector . -count=1
           mise exec -- go -C .. test -count=1 ./internal/embedded
           mise exec -- go -C .. test -count=1 -run '^(TestHeadlessBinariesDoNotDependOnMyGoOrGUI|TestRootInternalAndCLIDoNotDependOnStudio|TestInternalSampleMemoryAllShippedBinaries)$' ./cmd/inferyard
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
@@ -112,7 +112,7 @@ jobs:
           mkdir -p "$(dirname "$binary")"
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
-          mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          mise exec -- go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$binary" .
       - name: Verify release binary rejects --debug-ui
         shell: bash
         env:

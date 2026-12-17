@@ -18,6 +18,17 @@ func cloneStudioQuality(q inferyard.StudioQuality) inferyard.StudioQuality {
 	}
 }
 
+func cloneStudioCategories(in []inferyard.StudioCategory) []inferyard.StudioCategory {
+	if in == nil {
+		return nil
+	}
+	out := make([]inferyard.StudioCategory, len(in))
+	for i, c := range in {
+		out[i] = inferyard.StudioCategory{ID: c.ID, Label: c.Label, Rate: cloneStudioCounts(c.Rate)}
+	}
+	return out
+}
+
 func cloneReportListRun(r ReportListRun) ReportListRun {
 	return ReportListRun{
 		RunID:        r.RunID,
@@ -28,6 +39,7 @@ func cloneReportListRun(r ReportListRun) ReportListRun {
 		ContextSize:  cloneValPtr(r.ContextSize),
 		Title:        cloneValPtr(r.Title),
 		Quality:      cloneStudioQuality(r.Quality),
+		Categories:   cloneStudioCategories(r.Categories),
 		DecodeTPS:    cloneValPtr(r.DecodeTPS),
 		OutputTPS:    cloneValPtr(r.OutputTPS),
 		LatencyP50MS: cloneValPtr(r.LatencyP50MS),
@@ -162,6 +174,7 @@ func cloneReportCompareMetricsPtr(m *ReportCompareMetrics) *ReportCompareMetrics
 		DecodeTokensPerSecond: cloneValPtr(m.DecodeTokensPerSecond),
 		OutputTokensPerSecond: cloneValPtr(m.OutputTokensPerSecond),
 		PeakMemoryBytes:       cloneValPtr(m.PeakMemoryBytes),
+		Categories:            cloneStudioCategories(m.Categories),
 	}
 }
 

@@ -1,11 +1,12 @@
 package pages
 
 import (
+	"inferyard/studio/internal/design"
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -147,39 +148,39 @@ func (s *viewState) roundTaskIds() map[string]string {
 	return s.task.bindings.localTasks
 }
 
-func (s *viewState) localSelectionView(c *ui.Context) {
-	t := tokens(c)
-	s.benchmarkReasoningView(c)
+func (s *viewState) localSelectionView() {
+	t := tokens()
+	s.benchmarkReasoningView()
 	reason := s.localSelectionError()
-	compactNoticeReveal(c, "local-selection-error", reason != "", t.Space.Rel.Atomic, stateWarning, reason)
+	compactNoticeReveal("local-selection-error", reason != "", t.Space.Rel.Atomic, stateWarning, reason)
 }
 
-func (s *viewState) localEngineRegistrationView(c *ui.Context) {
-	t := tokens(c)
-	s.localEngineWizardView(c)
-	componentFold(c, tr(c, "engine.local.import_fold"), func() {
-		componentFold(c, tr(c, "engine.local.schema_fold"), func() { ui.Text(c, tr(c, "engine.local.schema_desc")) })
-		validatedPathField(c, s, tr(c, "engine.local.json_path_label"), "", s.browseError(browseInstallation.key, pathError(s.installationPath)), &s.installationPath, browseInstallation, nil)
-		dialogActionsRow(c, func() {
-			primaryActionButton(c, tr(c, "engine.local.import_register"), s.actionBusy("install-register")).
+func (s *viewState) localEngineRegistrationView() {
+	t := tokens()
+	s.localEngineWizardView()
+	componentFold(tr("engine.local.import_fold"), func() {
+		componentFold(tr("engine.local.schema_fold"), func() { ui.Text(tr("engine.local.schema_desc")) })
+		validatedPathField(s, tr("engine.local.json_path_label"), "", s.browseError(browseInstallation.key, pathError(s.installationPath)), &s.installationPath, browseInstallation, nil)
+		dialogActionsRow(func() {
+			primaryActionButton(tr("engine.local.import_register"), s.actionBusy("install-register")).
 				Disabled(s.busy || s.installationPath == "" || pathError(s.installationPath) != "").
 				OnClick(func() { s.changeInstallation("register", s.installationPath) })
 		})
 	})
-	collapseReveal(c, "engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Space.Rel.Atomic, func() {
-		list := applyMaterial(c, ui.Column(c.Key("engine-installations-box")).FillWidth().BorderWidth(1).BorderColor(t.Color.BorderSubtle).Padding(t.Space.Inset.ControlY).Gap(t.Space.Rel.Atomic), materialSunken)
-		items := beginStaggerList(c, list, t.Space.Rel.Atomic)
+	collapseReveal("engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Space.Rel.Atomic, func() {
+		list := applyMaterial(ui.Column().Key("engine-installations-box").Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Padding(t.Space.Inset.ControlY), style.Gap(t.Space.Rel.Atomic)), materialSunken)
+		items := beginStaggerList(list, t.Space.Rel.Atomic)
 		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
 				items.item("inst-"+path, func() {
 					if i > 0 {
-						cardDivider(c)
+						cardDivider()
 					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY).Children(func() {
-						components.Icon(c, remixicon.FileText).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
-						pathText := ui.Text(c, path).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-						studioTooltipIfTruncated(c, pathText, path, path, c.Theme().FontSize, false)
-						outlineIconButton(c, remixicon.Unlink, tr(c, "engine.local.remove_registration")).AlignSelf(ui.Center).Shrink(0).Disabled(s.busy).OnClick(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY)).Children(func() {
+						design.Icon(remixicon.FileText).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
+						pathText := ui.Text(path).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
+						studioTooltipIfTruncated(pathText, path, path, currentTheme().FontSize, false)
+						outlineIconButton(remixicon.Unlink, tr("engine.local.remove_registration")).Style(style.AlignSelf(style.Center), style.NoShrink(true)).Disabled(s.busy).OnClick(func() {
 							s.removeInstallationWithUndo(path)
 						})
 					})

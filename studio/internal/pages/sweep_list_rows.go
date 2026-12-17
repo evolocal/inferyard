@@ -3,34 +3,35 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) renderPreparingSweepRow(c *ui.Context, activeID string) {
-	t, r := tokens(c), s.sweepResultUI()
-	compactListRowCard(c, "bench-sweep-prep-"+activeID, func(iconR float32) listRowOptions {
+func (s *viewState) renderPreparingSweepRow(activeID string) {
+	t, r := tokens(), s.sweepResultUI()
+	compactListRowCard("bench-sweep-prep-"+activeID, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading: func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
-			Title:   tr(c, "sweep.tab"), Subtitle: tr(c, "sweep.state.preparing"),
+			Leading: func() { engineIconBox(s.engineIconHint(s.engine), 32, iconR) },
+			Title:   tr("sweep.tab"), Subtitle: tr("sweep.state.preparing"),
 			Trailing: func() {
-				hCenter(c, t.Space.Rel.Atomic, func() {
-					inlineBadge(c, tr(c, "sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
-					outlineIconButton(c, remixicon.Square, tr(c, "sweep.action.cancel")).Disabled(r.cancellingID == activeID).OnClick(func() { s.cancelSweep(activeID) })
+				hCenter(t.Space.Rel.Atomic, func() {
+					inlineBadge(tr("sweep.state.preparing"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true})
+					outlineIconButton(remixicon.Square, tr("sweep.action.cancel")).Disabled(r.cancellingID == activeID).OnClick(func() { s.cancelSweep(activeID); s.notify() })
 				})
 			},
 		}
 	}, nil)
 }
 
-func (s *viewState) renderSweepListRow(c *ui.Context, rec core.SweepRecord) {
-	s.renderSweepListRowWithTask(c, rec, nil)
+func (s *viewState) renderSweepListRow(rec core.SweepRecord) {
+	s.renderSweepListRowWithTask(rec, nil)
 }
 
 func (s *viewState) sweepRecordEngineInfo(rec core.SweepRecord) (singleEngine string, multiEngineCombo bool) {
@@ -42,65 +43,65 @@ func (s *viewState) sweepRecordEngineInfo(rec core.SweepRecord) (singleEngine st
 	return singleEngine, multiEngineCombo
 }
 
-func (s *viewState) renderSweepRecordIcon(c *ui.Context, rec core.SweepRecord, boxSize, iconSize, radius float32) {
+func (s *viewState) renderSweepRecordIcon(rec core.SweepRecord, boxSize, iconSize, radius float32) {
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
 	if multiEngineCombo {
-		t := tokens(c)
-		ui.Box(c).Size(boxSize, boxSize).Radius(radius).Shrink(0).AlignSelf(ui.Center).
-			Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			components.Icon(c, remixicon.SlidersHorizontal).Size(iconSize, iconSize).TextColor(t.Color.FgPrimary)
+		t := tokens()
+		ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.Radius(radius), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(brandIconTileBg()), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			design.Icon(remixicon.SlidersHorizontal).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(t.Color.FgPrimary))
 		})
 		return
 	}
-	engineIconBox(c, s.engineIconHint(cmp.Or(singleEngine, rec.Family)), boxSize, radius)
+	engineIconBox(s.engineIconHint(cmp.Or(singleEngine, rec.Family)), boxSize, radius)
 }
 
-func (s *viewState) renderSweepListRowWithTask(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask) {
-	t := tokens(c)
+func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *core.RunTask) {
+	c := ui.Current()
+	t := tokens()
 	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
 	total, finished := len(rec.Items), done+failed+excluded+skipped
-	title := sweepRecordTitleFor(c, rec)
+	title := sweepRecordTitleFor(rec)
 	nowFn := func() time.Time {
-		if now := s.currentClock(c); !now.IsZero() {
+		if now := s.currentClock(); !now.IsZero() {
 			return now
 		}
 		return time.Now()
 	}
 	if rec.State == core.SweepStateRunning {
-		c.After(time.Second)
+		ui.OnCleanup(c.After(time.Second, s.notify))
 	}
-	sub := trf(c, "sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(c), rec, nowFn))
+	sub := trf("sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(), rec, nowFn))
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
-	compactListRowCard(c, "bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
+	compactListRowCard("bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading:        func() { s.renderSweepRecordIcon(c, rec, 32, 16, iconR) },
+			Leading:        func() { s.renderSweepRecordIcon(rec, 32, 16, iconR) },
 			Title:          title,
 			Subtitle:       sub,
 			MiddleTruncate: true,
 			Trailing: func() {
 				if !multiEngineCombo && singleEngine != "" {
-					computeBackendBadge(c, s.engineComputeBackendByName(singleEngine))
+					computeBackendBadge(s.engineComputeBackendByName(singleEngine))
 				}
-				smBadge(c, tr(c, "sweep.tab"), stateNeutral, badgeOutline)
-				smBadge(c, sweepStateLabelFor(c, rec.State), sweepStateKind(rec.State), badgeDot).MinWidth(sweepStateBadgeMinWidth(c))
+				smBadge(tr("sweep.tab"), stateNeutral, badgeOutline)
+				smBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeDot).Style(style.MinWidth(sweepStateBadgeMinWidth()))
 				if rec.State == core.SweepStateInterrupted && !s.sweepContinueBlocked(rec) {
-					outlineIconButton(c, remixicon.Play, tr(c, "sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
-						OnClick(func() { s.continueSweep(rec.ID, false) })
+					outlineIconButton(remixicon.Play, tr("sweep.action.continue")).Disabled(s.busy || s.activeSweepID() != "").
+						OnClick(func() { s.continueSweep(rec.ID, false); s.notify() })
 				} else {
-					sz := squareIconButtonSize(c)
-					ui.Box(c).Size(sz, sz).Shrink(0)
+					sz := squareIconButtonSize()
+					ui.Box().Style(style.Width(sz), style.Height(sz), style.NoShrink(true))
 				}
 			},
-			OnClick: func() { s.openSweep(rec.ID) },
+			OnClick: func() { s.openSweep(rec.ID); s.notify() },
 		}
 	}, func(rowR float32) {
-		collapseReveal(c, "bench-sweep-live-"+rec.ID, rec.State == core.SweepStateRunning, 0, func() {
+		collapseReveal("bench-sweep-live-"+rec.ID, rec.State == core.SweepStateRunning, 0, func() {
 			if total > 0 {
-				ui.Box(c).FillWidth().Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
-					progressBar(c, float64(finished)/float64(total), title).Height(4)
+				ui.Box().Style(style.Width(style.Fill), style.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+					progressBar(float64(finished)/float64(total), title).Style(style.Height(4))
 				})
 			}
-			s.renderSweepActiveTrialStrip(c, rec, liveTask, concentricRadius(rowR, t.Space.Rel.Atomic))
+			s.renderSweepActiveTrialStrip(rec, liveTask, concentricRadius(rowR, t.Space.Rel.Atomic))
 		})
 	})
 }
@@ -148,7 +149,7 @@ func resolveSweepTrialTarget(rec core.SweepRecord, item *core.SweepItem, effTask
 	return model, engine, cmp.Or(family, rec.Family)
 }
 
-func (s *viewState) buildSweepActiveTrialInfo(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask) sweepActiveTrialInfo {
+func (s *viewState) buildSweepActiveTrialInfo(rec core.SweepRecord, liveTask *core.RunTask) sweepActiveTrialInfo {
 	item := sweepRunningItem(rec, liveTask)
 	var effTask core.RunTask
 	if liveTask != nil {
@@ -157,23 +158,23 @@ func (s *viewState) buildSweepActiveTrialInfo(c *ui.Context, rec core.SweepRecor
 	model, engine, family := resolveSweepTrialTarget(rec, item, effTask)
 	paramSummary := ""
 	if item != nil && len(item.Values) > 0 {
-		paramSummary = sweepItemParamSummaryFor(c, rec, *item)
+		paramSummary = sweepItemParamSummaryFor(rec, *item)
 	}
 	itemParts := appendNonEmpty(nil, model, pick(rec.IsCombo() || model == "", engine, ""), paramSummary)
 	trialSummary := cmp.Or(strings.Join(itemParts, " · "), emptyText(effTask.Bundle), rec.Bundle, core.SweepBundle)
 
 	info := sweepActiveTrialInfo{
-		headingText:  trf(c, "sweep.list.current_trial", "item", trialSummary),
-		sub:          tr(c, "common.task.prep.starting_engine"),
+		headingText:  trf("sweep.list.current_trial", "item", trialSummary),
+		sub:          tr("common.task.prep.starting_engine"),
 		liveProgress: -1.0,
 		statusKind:   stateActive,
 		engHint:      s.engineIconHint(cmp.Or(engine, family)),
 	}
 	if liveTask != nil {
-		info.sub = s.benchmarkLiveProgressText(c, effTask)
+		info.sub = s.benchmarkLiveProgressText(effTask)
 		info.liveProgress = s.sweepLiveTaskProgress(effTask)
 		info.taskBackend, info.exclusivity = effTask.Backend, effTask.Exclusivity
-		info.statusLabel, info.statusKind = taskLabelFor(contextLocale(c), effTask), runTaskStateKind(effTask)
+		info.statusLabel, info.statusKind = taskLabelFor(contextLocale(), effTask), runTaskStateKind(effTask)
 	}
 	if info.taskBackend == "" && engine != "" && !s.remoteView() {
 		info.taskBackend = s.engineComputeBackendByName(engine)
@@ -188,59 +189,56 @@ func (s *viewState) sweepLiveTaskProgress(effTask core.RunTask) float64 {
 	return -1.0
 }
 
-func (s *viewState) renderSweepActiveTrialStrip(c *ui.Context, rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
-	t := tokens(c)
-	info := s.buildSweepActiveTrialInfo(c, rec, liveTask)
+func (s *viewState) renderSweepActiveTrialStrip(rec core.SweepRecord, liveTask *core.RunTask, radius float32) {
+	t := tokens()
+	info := s.buildSweepActiveTrialInfo(rec, liveTask)
 	iconR := concentricRadius(radius, t.Space.Rel.Atomic)
-	ui.Box(c).FillWidth().Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
-		strip := ui.Column(c.Key("bench-sweep-trial-"+rec.ID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
-			Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(radius).Label(info.headingText).
-			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Role(ui.RoleButton).Focusable().OnClick(func() {
+	ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+		strip := ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(radius), style.Background(t.Color.Sunken), style.Hover(style.Background(t.Color.SurfaceHover)), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(info.headingText).
+			Role(ui.RoleButton).Focusable().OnClick(func() {
 			if liveTask != nil {
 				s.selectTask(liveTask.TaskId)
+				s.notify()
 				return
 			}
 			s.openSweep(rec.ID)
+			s.notify()
 		})
-		if strip.Hovered() {
-			strip.Background(t.Color.SurfaceHover)
-		}
-		wrapTrailing := compactForWidth(c, containerWidth(c, strip, 0), 560)
+		wrapTrailing := compactForWidth(containerWidth(strip, 0), 560)
 		var headEl, subEl ui.Element
 		strip.Children(func() {
-			headEl, subEl = renderSweepActiveTrialRow(c, rec.ID, info, iconR, wrapTrailing)
-			progressBar(c, info.liveProgress, info.headingText).Height(3)
+			headEl, subEl = renderSweepActiveTrialRow(rec.ID, info, iconR, wrapTrailing)
+			progressBar(info.liveProgress, info.headingText).Style(style.Height(3))
 		})
-		attachSweepActiveTrialTooltip(c, strip, info, headEl, subEl)
+		attachSweepActiveTrialTooltip(strip, info, headEl, subEl)
 	})
 }
 
-func renderSweepActiveTrialRow(c *ui.Context, recID string, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
-	t := tokens(c)
+func renderSweepActiveTrialRow(recID string, info sweepActiveTrialInfo, iconR float32, wrapTrailing bool) (ui.Element, ui.Element) {
+	t := tokens()
 	var headEl, subEl ui.Element
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-		engineIconBox(c, info.engHint, 24, iconR)
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		engineIconBox(info.engHint, 24, iconR)
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			minTitleW := pick(wrapTrailing, float32(180), float32(140))
-			ui.Column(c).Grow(1).MinWidth(minTitleW).Gap(t.Space.Rel.Atomic).Children(func() {
-				headEl = ui.Text(c, info.headingText).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine().TruncateMiddle()
-				ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(minTitleW), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				headEl = ui.Text(info.headingText).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+				ui.Box().Style(style.Width(style.Fill), style.MinHeight(captionLineHeight())).Children(func() {
 					if info.sub != "" {
-						subEl = captionNum(c, info.sub).MinWidth(0).SingleLine()
+						subEl = captionNum(info.sub).Style(style.MinWidth(0), style.SingleLine(true))
 					}
 				})
 			})
-			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				if core.ComputeBackendLabel(info.taskBackend) != "" {
-					ui.Box(c.Key("sweep-trial-backend-" + recID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-						computeBackendBadge(c, info.taskBackend)
+					ui.Box().Key("sweep-trial-backend-"+recID).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+						computeBackendBadge(info.taskBackend)
 					})
 				}
-				collapseExclusivityBadge(c, "sweep-trial-excl-"+recID, info.exclusivity)
-				ui.Box(c.Key("sweep-trial-status-" + recID)).MinWidth(taskStatusBadgeMinWidth(c)).MinHeight(badgeRowMinHeight(c)).Shrink(0).
-					AlignItems(ui.End).Justify(ui.Center).Transition(siblingPositionTransition(c)).Children(func() {
+				collapseExclusivityBadge("sweep-trial-excl-"+recID, info.exclusivity)
+				ui.Box().Key("sweep-trial-status-"+recID).Style(style.MinWidth(taskStatusBadgeMinWidth()), style.MinHeight(badgeRowMinHeight()), style.NoShrink(true), style.Align(style.End), style.Justify(style.Center), siblingPositionTransition()).Children(func() {
 					if info.statusLabel != "" {
-						smBadge(c, info.statusLabel, info.statusKind, badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+						smBadge(info.statusLabel, info.statusKind, badgeDot).Style(style.MinWidth(taskStatusBadgeMinWidth()))
 					}
 				})
 			})
@@ -249,23 +247,23 @@ func renderSweepActiveTrialRow(c *ui.Context, recID string, info sweepActiveTria
 	return headEl, subEl
 }
 
-func attachSweepActiveTrialTooltip(c *ui.Context, strip ui.Element, info sweepActiveTrialInfo, headEl, subEl ui.Element) {
-	t := tokens(c)
+func attachSweepActiveTrialTooltip(strip ui.Element, info sweepActiveTrialInfo, headEl, subEl ui.Element) {
+	t := tokens()
 	var tips []string
-	if isElementTextTruncated(c, headEl, info.headingText, info.headingText, t.Type.Caption, 700) {
+	if isElementTextTruncated(headEl, info.headingText, info.headingText, t.Type.Caption, 700) {
 		tips = append(tips, info.headingText)
 	}
-	if info.sub != "" && isElementTextTruncated(c, subEl, info.sub, info.sub, t.Type.Caption, 400) {
+	if info.sub != "" && isElementTextTruncated(subEl, info.sub, info.sub, t.Type.Caption, 400) {
 		tips = append(tips, info.sub)
 	}
 	if len(tips) > 0 {
 		fullTip := strings.Join(tips, "\n")
 		strip.Description(fullTip)
-		studioTooltip(c, strip, fullTip)
+		studioTooltip(strip, fullTip)
 	}
 }
 
-func (s *viewState) renderRunningSweeps(c *ui.Context, items *staggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
+func (s *viewState) renderRunningSweeps(items *staggerList, tasks []core.RunTask, lookup sweepRunLookup) (bool, map[string]bool) {
 	activeID := s.activeSweepID()
 	found, listedActive := false, false
 	absorbed, liveBySweep := map[string]bool{}, map[string]*core.RunTask{}
@@ -292,11 +290,11 @@ func (s *viewState) renderRunningSweeps(c *ui.Context, items *staggerList, tasks
 			absorbed[liveTask.TaskId] = true
 		}
 		recCopy, liveCopy := rec, liveTask
-		items.item("sweep-"+recCopy.ID, func() { s.renderSweepListRowWithTask(c, recCopy, liveCopy) })
+		items.item("sweep-"+recCopy.ID, func() { s.renderSweepListRowWithTask(recCopy, liveCopy) })
 	}
 	if activeID != "" && !listedActive && !s.remoteView() {
 		found = true
-		items.item("sweep-prep-"+activeID, func() { s.renderPreparingSweepRow(c, activeID) })
+		items.item("sweep-prep-"+activeID, func() { s.renderPreparingSweepRow(activeID) })
 	}
 	return found, absorbed
 }
@@ -391,8 +389,8 @@ func formatSweepSpeed(m *core.ReportCompareMetrics, metric string) string {
 	return "—"
 }
 
-func sweepSpeedTitleFor(c *ui.Context, metric string) string {
-	return l10n.T(contextLocale(c), pick(metric == core.SweepSpeedDecode, "common.metric.decode_speed", "common.metric.output_throughput"))
+func sweepSpeedTitleFor(metric string) string {
+	return l10n.T(contextLocale(), pick(metric == core.SweepSpeedDecode, "common.metric.decode_speed", "common.metric.output_throughput"))
 }
 
 func formatSweepPeakMemory(m *core.ReportCompareMetrics) string {

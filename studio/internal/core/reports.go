@@ -46,7 +46,8 @@ func ReportListRunFromStudioRun(run ReportRun) ReportListRun {
 		RunID: run.Source.RunID, Model: run.Model, Engine: ReportEngineDisplay(run.Profile.Engine),
 		BundleLabel: run.Facets.BundleLabel, Backend: run.Profile.Engine.Backend,
 		ContextSize: cloneValPtr(run.ContextSize), Title: cloneValPtr(run.Profile.Title),
-		Quality: cloneStudioQuality(run.Dashboard.Quality), DecodeTPS: decodeTPS, OutputTPS: outputTPS,
+		Quality: cloneStudioQuality(run.Dashboard.Quality), Categories: cloneStudioCategories(run.Dashboard.Categories),
+		DecodeTPS: decodeTPS, OutputTPS: outputTPS,
 		LatencyP50MS: cloneValPtr(run.Dashboard.Latency.P50), PeakRSSBytes: cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
 	}
 }

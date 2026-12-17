@@ -108,6 +108,7 @@ func TestModelDownloadConfirmLocalMissingCancelModelOnlyAndBoth(t *testing.T) {
 	// 3. Custom URL Fold: Install Engine & Download starts BOTH engine and model concurrently in one work cycle.
 	customURL := "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
 	s.ensureDownloadsUI().customModelURL = customURL
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("downloads.models.custom_url_fold"))
 	tt.Frame()

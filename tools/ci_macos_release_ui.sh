@@ -9,7 +9,7 @@ echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <Inf
 release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
 rm -rf "$RUNNER_TEMP/release-app"
 mkdir -p "$release_app/Contents/MacOS"
-mise exec -- go build -tags release -o "$release_app/Contents/MacOS/InferYard Studio" .
+mise exec -- go build -tags release,mygo_noinspector -o "$release_app/Contents/MacOS/InferYard Studio" .
 
 set +e
 "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1

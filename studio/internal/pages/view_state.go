@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"iter"
 	"sync"
 	"time"
 
@@ -11,6 +12,35 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
+
+type selectionSet[K comparable] struct {
+	items map[K]struct{}
+}
+
+func (s *selectionSet[K]) Add(k K) {
+	if s.items == nil {
+		s.items = map[K]struct{}{}
+	}
+	s.items[k] = struct{}{}
+}
+
+func (s *selectionSet[K]) Remove(k K) { delete(s.items, k) }
+func (s *selectionSet[K]) Delete(k K) { delete(s.items, k) }
+func (s *selectionSet[K]) Has(k K) bool {
+	_, ok := s.items[k]
+	return ok
+}
+func (s *selectionSet[K]) Len() int { return len(s.items) }
+func (s *selectionSet[K]) Clear()   { clear(s.items) }
+func (s *selectionSet[K]) All() iter.Seq[K] {
+	return func(yield func(K) bool) {
+		for k := range s.items {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
 
 type navigationViewState struct {
 	windowTitle                                               string
@@ -180,27 +210,28 @@ type reportsViewState struct {
 	newSVGStage          func() (svgStageView, error)
 	reportDialogOpen     bool
 	reportDiscardConfirm bool
-	reportChoices        ui.Selection[any]
+	reportChoices        selectionSet[any]
 }
 
 type overlaysViewState struct {
-	pendingToast         string
-	pendingToasts        []toastSpec
-	activeToastID        string
-	toastPhase           int
-	notifs               *notificationCenter
-	engineStartToastID   string
-	failure              *core.ApiError
-	failurePage          string
+	pendingToast               string
+	pendingToasts              []toastSpec
+	flushingToasts             bool
+	activeToastID              string
+	toastPhase                 int
+	notifs                     *notificationCenter
+	engineStartToastID         string
+	failure                    *core.ApiError
+	failurePage                string
 	pendingDestructive         destructiveRequest
 	pendingModelDownload       *pendingModelDownloadConfirm
 	pendingProcessClose        pendingProcessCloseState
 	closeInterferenceProcessFn func(context.Context, platforms.ProcessCloseRequest) (platforms.ProcessCloseResult, *core.ApiError)
 	resumeSource               *core.RunSummary
-	resumeDiscardConfirm bool
-	feedbackDialog       feedbackDialogState
-	openDialog           func(mygo.OpenDialogOptions) ([]string, error)
-	browseFailures       map[string]string
+	resumeDiscardConfirm       bool
+	feedbackDialog             feedbackDialogState
+	openDialog                 func(mygo.OpenDialogOptions) ([]string, error)
+	browseFailures             map[string]string
 }
 
 type runtimeReadState struct {
@@ -375,23 +406,23 @@ func (s *viewState) pollRuntimeSliceSerialized() {
 }
 
 type refreshRuntimeState struct {
-	startup            core.Startup
-	ready              core.Readiness
-	device             core.DeviceResponse
-	loaded             bool
-	hydrating          bool
-	busy               bool
-	busyAction         string
-	refreshing         bool
-	refreshFailure     *core.ApiError
-	refreshMu          sync.Mutex
-	bgRefresh          bgRefreshCache
-	staleRetryMu       sync.Mutex
-	staleRetryMask     refreshMask
-	staleRetryRunning  bool
-	snapshotMu         sync.Mutex
-	snapshotSeq        uint64
-	appliedSnapshotSeq uint64
+	startup               core.Startup
+	ready                 core.Readiness
+	device                core.DeviceResponse
+	loaded                bool
+	hydrating             bool
+	busy                  bool
+	busyAction            string
+	refreshing            bool
+	refreshFailure        *core.ApiError
+	refreshMu             sync.Mutex
+	bgRefresh             bgRefreshCache
+	staleRetryMu          sync.Mutex
+	staleRetryMask        refreshMask
+	staleRetryRunning     bool
+	snapshotMu            sync.Mutex
+	snapshotSeq           uint64
+	appliedSnapshotSeq    uint64
 	updateWindow          func(func())
 	workRefreshHook       func(refreshMask)
 	runtimeRead           runtimeReadState

@@ -453,6 +453,31 @@ func validateRawEvidenceEntries(artID string, doc map[string]any, majors map[str
 		if sver, ok := entry["scorer_version"].(string); ok && !supportedScorerVersions[sver] {
 			errs = append(errs, fmt.Sprintf("evidence[%s].entries.%d.scorer_version: unsupported scorer %q", artID, i, sver))
 		}
+		errs = append(errs, validateRawCategoryScores(artID, i, entry["category_scores"])...)
+	}
+	return errs
+}
+
+func validateRawCategoryScores(artID string, entryIdx int, raw any) []string {
+	cats, ok := raw.(map[string]any)
+	if !ok || len(cats) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(cats))
+	for k := range cats {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var errs []string
+	for _, k := range keys {
+		obj, ok := cats[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		p, tot := optInt64(obj["passed"]), optInt64(obj["total"])
+		if p != nil && tot != nil && *p > *tot {
+			errs = append(errs, fmt.Sprintf("evidence[%s].entries.%d.category_scores.%s: passed (%d) exceeds total (%d)", artID, entryIdx, k, *p, *tot))
+		}
 	}
 	return errs
 }

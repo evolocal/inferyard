@@ -3,12 +3,11 @@ package pages
 import (
 	"cmp"
 	"errors"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	"inferyard/studio/internal/l10n"
 	"strconv"
 	"strings"
-
-	"github.com/oneo-me/onevra/source/components"
-	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 const (
@@ -235,7 +234,7 @@ func (s *viewState) engineSupportsLlamaFlags(engineName string) bool {
 	return fam == "" || fam == "llama-cpp"
 }
 
-func hasSelectOption(opts []components.NativeSelectOption[string], value string) bool {
+func hasSelectOption(opts []design.NativeSelectOption[string], value string) bool {
 	for _, opt := range opts {
 		if opt.Value == value {
 			return true

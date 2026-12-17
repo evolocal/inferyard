@@ -3,10 +3,11 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -45,181 +46,187 @@ func isLocalNodeSnapshot(node core.NodeSnapshot) bool {
 	return node.Record.NodeID == core.LocalNodeID || node.Record.Transport == core.NodeTransportLocal
 }
 
-func (s *viewState) renderNodeConfigStatusBar(c *ui.Context, node core.NodeSnapshot) {
-	t := tokens(c)
+func (s *viewState) renderNodeConfigStatusBar(node core.NodeSnapshot) {
+	t := tokens()
 	nodeID := node.Record.NodeID
 	checking := s.nodeChecking(nodeID)
-	statusText, statusKind := s.nodeStatusBadge(c, node)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Transition(sizeHeightTransition(c)), func() {
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-			smBadge(c, s.nodeTransportBadge(c, node), stateNeutral, badgeSoft)
-			inlineBadge(c, statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
-				MinWidth(nodeStatusBadgeMinWidth(c))
+	statusText, statusKind := s.nodeStatusBadge(node)
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()), func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			smBadge(s.nodeTransportBadge(node), stateNeutral, badgeSoft)
+			inlineBadge(statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
+				Style(style.MinWidth(nodeStatusBadgeMinWidth()))
 			if ver := s.nodeCLIVersion(node); ver != "" {
 				outdated := s.nodeCLIOutdated(node)
 				key := pick(outdated, "nodes.cli_outdated", pick(isLocalNodeSnapshot(node), "common.builtin_core_version", "common.cli_version"))
-				smBadge(c, trf(c, key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
+				smBadge(trf(key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
 			}
 		})
-		ui.Row(c.Key("node-config-actions-" + nodeID)).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-			Transition(siblingPositionTransition(c)).Children(func() {
+		ui.Row().Key("node-config-actions-"+nodeID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition()).Children(func() {
 			if visible, _ := s.nodeUpgradeVisible(node); visible {
-				ui.Box(c.Key("node-config-upgrade-" + nodeID)).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-					s.nodeUpgradeIconButton(c, node)
+				ui.Box().Key("node-config-upgrade-"+nodeID).Style(style.NoShrink(true), collapseTransition()).Children(func() {
+					s.nodeUpgradeIconButton(node)
 				})
 			}
-			ui.Box(c.Key("node-config-refresh-" + nodeID)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				refreshIconButton(c, tr(c, "nodes.config.refresh"), checking).
-					Disabled(checking).OnClick(func() { s.checkNode(nodeID) })
+			ui.Box().Key("node-config-refresh-"+nodeID).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				refreshIconButton(tr("nodes.config.refresh"), checking).
+					Disabled(checking).OnClick(func() { s.checkNode(nodeID); s.notify() })
 			})
 		})
 	})
 }
 
-func (s *viewState) renderNodeConfigRenameField(c *ui.Context, node core.NodeSnapshot) {
-	t := tokens(c)
+func (s *viewState) renderNodeConfigRenameField(node core.NodeSnapshot) {
+	t := tokens()
 	nodeID := node.Record.NodeID
-	currentName := s.nodeName(c, node)
+	bindSignal(&s.nodes.configNameDraft, true)
+	currentName := s.nodeName(node)
 	trimmed := strings.TrimSpace(s.nodes.configNameDraft)
 	changed := trimmed != "" && trimmed != currentName
-	vStack(c, t.Space.Rel.Atomic, func() {
-		secondaryCaption(c, tr(c, "nodes.config.rename_label"))
-		hRow(c, t.Space.Rel.Tight, func() {
-			nameBox := studioTextBox(c, &s.nodes.configNameDraft).
-				Placeholder(tr(c, "nodes.pairing.display_name_placeholder")).
-				Grow(1).MinWidth(0).Label(tr(c, "nodes.config.rename_label"))
-			if nameBox.Submitted() && changed && !s.busy {
-				s.saveNodeName(nodeID)
-			}
-			outlineButton(c, tr(c, "nodes.config.rename_save")).Disabled(!changed || s.busy).OnClick(func() { s.saveNodeName(nodeID) })
+	vStack(t.Space.Rel.Atomic, func() {
+		secondaryCaption(tr("nodes.config.rename_label"))
+		hRow(t.Space.Rel.Tight, func() {
+			studioTextBox(&s.nodes.configNameDraft, design.TextBoxOptions{
+				Placeholder: tr("nodes.pairing.display_name_placeholder"),
+				OnSubmit: func() {
+					if changed && !s.busy {
+						s.saveNodeName(nodeID)
+						s.notify()
+					}
+				},
+			}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.rename_label"))
+			outlineButton(tr("nodes.config.rename_save")).Disabled(!changed || s.busy).OnClick(func() { s.saveNodeName(nodeID); s.notify() })
 		})
 	})
 }
 
-func (s *viewState) renderNodeConfigDrawerFooter(c *ui.Context, node core.NodeSnapshot, isLocal, isActiveView bool) {
+func (s *viewState) renderNodeConfigDrawerFooter(node core.NodeSnapshot, isLocal, isActiveView bool) {
 	nodeID := node.Record.NodeID
 	if isLocal {
-		s.cleanWorkspaceArtifactsButton(c)
+		s.cleanWorkspaceArtifactsButton()
 	} else {
-		quietDangerButton(c, tr(c, "nodes.settings.clean_current")).Disabled(!node.Online || s.busy).
-			OnClick(func() { s.nodes.configCleanConfirm = true })
-		quietDangerButton(c, tr(c, "nodes.action.remove")).Disabled(s.busy).
-			OnClick(func() { s.requestRemoveNode(nodeID) })
+		quietDangerButton(tr("nodes.settings.clean_current")).Disabled(!node.Online || s.busy).
+			OnClick(func() { s.nodes.configCleanConfirm = true; s.notify() })
+		quietDangerButton(tr("nodes.action.remove")).Disabled(s.busy).
+			OnClick(func() { s.requestRemoveNode(nodeID); s.notify() })
 	}
-	ui.Box(c).Grow(1)
-	button(c, tr(c, "common.close")).OnClick(func() { s.nodes.configOpen = false })
+	ui.Box().Style(style.Grow(1))
+	button(tr("common.close")).OnClick(func() { s.nodes.configOpen = false; s.notify() })
 	if !isActiveView {
-		primaryButton(c, tr(c, "nodes.action.switch")).OnClick(func() {
+		primaryButton(tr("nodes.action.switch")).OnClick(func() {
 			s.selectViewNode(nodeID)
 			if s.nodes.activeID == nodeID {
 				s.nodes.configOpen = false
 			}
+			s.notify()
 		})
 	}
 }
 
-func (s *viewState) renderNodeConfigDrawer(c *ui.Context) {
+func (s *viewState) renderNodeConfigDrawer() {
 	node, ok := s.findNode(s.nodes.configNodeID)
 	if !ok {
 		s.nodes.configOpen = false
 	}
-	title := tr(c, "nodes.action.config")
+	title := tr("nodes.action.config")
 	if ok {
-		title = trf(c, "nodes.config.title", "node", s.nodeName(c, node))
+		title = trf("nodes.config.title", "node", s.nodeName(node))
 	}
-	drawer(c.Key("node-config-drawer"), &s.nodes.configOpen, drawerOptions{
-		Label: title, Title: title, Width: c.Theme().Space(144),
-	}, func(_ ui.Element) {
+	drawer(&s.nodes.configOpen, drawerOptions{
+		Label: title, Title: title, Width: currentTheme().Space(144),
+	}, func(panel ui.Element) {
+		panel.Key("node-config-drawer")
 		if !ok {
 			return
 		}
-		t := tokens(c)
+		t := tokens()
 		nodeID := node.Record.NodeID
 		isLocal := nodeID == core.LocalNodeID
 		isActiveView := s.activeNode().Record.NodeID == nodeID
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
-		drawerScrollScaffold(c, "node-config-drawer-scroll-"+nodeID, func() {
-			vStack(c, t.Space.Rel.Section, func() {
-				s.renderNodeConfigStatusBar(c, node)
-				s.renderNodeConfigRenameField(c, node)
+		drawerScrollScaffold("node-config-drawer-scroll-"+nodeID, func() {
+			vStack(t.Space.Rel.Section, func() {
+				s.renderNodeConfigStatusBar(node)
+				s.renderNodeConfigRenameField(node)
 				if !isLocal {
-					s.renderNodeWorkspaceField(c, node)
+					s.renderNodeWorkspaceField(node)
 				}
 				nodeErr := s.nodeConfigDrawerError(node)
-				collapseReveal(c, "node-config-err-"+nodeID, nodeErr != nil, 0, func() {
-					errorRecoveryBannerForNode(c, nodeID, nodeErr, nil)
+				collapseReveal("node-config-err-"+nodeID, nodeErr != nil, 0, func() {
+					errorRecoveryBannerForNode(nodeID, nodeErr, nil)
 				})
-				collapseReveal(c, "node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
-					s.renderOfflineReconnectNotice(c)
+				collapseReveal("node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
+					s.renderOfflineReconnectNotice()
 				})
-				collapseReveal(c, "node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Section, func() {
-					s.renderConfigMetricTiles(c, hw)
-					ui.Column(c.Key("node-config-hw-card-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-						card(c, tr(c, "device.hardware.title"), func() { deviceHardwareRows(c, hw) })
+				collapseReveal("node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Section, func() {
+					s.renderConfigMetricTiles(hw)
+					ui.Column().Key("node-config-hw-card-"+nodeID).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+						card(tr("device.hardware.title"), func() { deviceHardwareRows(hw) })
 					})
 				})
-				ui.Column(c.Key("node-config-conn-" + nodeID)).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-					s.renderConnectionMetadataCard(c, node)
+				ui.Column().Key("node-config-conn-"+nodeID).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+					s.renderConnectionMetadataCard(node)
 				})
-			}).Padding(0, 0, t.Space.Inset.NestedY, 0)
+			}).Style(style.Padding(0, 0, t.Space.Inset.NestedY, 0))
 		}, func() {
-			s.renderNodeConfigDrawerFooter(c, node, isLocal, isActiveView)
+			s.renderNodeConfigDrawerFooter(node, isLocal, isActiveView)
 		})
 	})
 }
 
-func nodeStatusBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic,
-		tr(c, "nodes.status.checking"), tr(c, "nodes.remote.offline"), tr(c, "nodes.remote.online"), trf(c, "nodes.status.online_ms", "ms", 999))
+func nodeStatusBadgeMinWidth() float32 {
+	c := ui.Current()
+	return dotBadgeMinWidth(c.Theme().Rem(.86), 12+tokens().Space.Rel.Atomic,
+		tr("nodes.status.checking"), tr("nodes.remote.offline"), tr("nodes.remote.online"), trf("nodes.status.online_ms", "ms", 999))
 }
 
-func (s *viewState) renderOfflineReconnectNotice(c *ui.Context) {
-	t := tokens(c)
-	scale := stateScale(c, stateWarning)
-	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight), scale, false).Children(func() {
-		ui.Row(c).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
-			ui.Box(c).Shrink(0).Children(func() {
-				components.Icon(c, remixicon.Clock).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+func (s *viewState) renderOfflineReconnectNotice() {
+	t := tokens()
+	scale := stateScale(stateWarning)
+	applyNeutralNoticeStrip(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
+		ui.Row().Style(style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Box().Style(style.NoShrink(true)).Children(func() {
+				design.Icon(remixicon.Clock).Style(style.Width(15), style.Height(15), style.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
 			})
-			prettyText(c, tr(c, "nodes.config.offline_banner")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			prettyText(tr("nodes.config.offline_banner")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
 		})
-		s.nodeCopyCommandStrip(c, nodeReconnectCommand, "nodes.config.reconnect_copy", t.Space.Rel.Atomic, false)
+		s.nodeCopyCommandStrip(nodeReconnectCommand, "nodes.config.reconnect_copy", t.Space.Rel.Atomic, false)
 	})
 }
 
-func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
-	t := tokens(c)
-	missing := tr(c, "common.unknown")
-	cpuModel := deviceMeasurementFor(c, hw, "cpu_model", false)
+func (s *viewState) renderConfigMetricTiles(hw deviceObject) {
+	t := tokens()
+	missing := tr("common.unknown")
+	cpuModel := deviceMeasurementFor(hw, "cpu_model", false)
 	cpuSub := ""
 	if cores := hw.valueWithMissing("logical_cpus", ""); cores != "" {
-		cpuSub = trf(c, "common.gpu_cores", "cores", cores)
+		cpuSub = trf("common.gpu_cores", "cores", cores)
 	}
 	gpuTitle, gpuSub := "—", ""
 	gpuObj := hw.object("gpu")
 	devices := gpuObj.list("devices")
 	if len(devices) > 0 {
 		first := deviceItem(devices[0])
-		gpuTitle = first.valueFor(c, "name")
+		gpuTitle = first.valueFor("name")
 		if len(devices) > 1 {
 			gpuTitle = fmt.Sprintf("%d× %s", len(devices), gpuTitle)
 		}
-		if vram := deviceBytesFor(c, first["memory_total_bytes"]); vram != missing {
+		if vram := deviceBytesFor(first["memory_total_bytes"]); vram != missing {
 			gpuSub = pick(len(devices) > 1, fmt.Sprintf("%d × %s", len(devices), vram), vram)
 		} else if first.flag("metal_supported") || hw.flag("apple_silicon") {
-			gpuSub = tr(c, "nodes.config.tile.unified_metal")
+			gpuSub = tr("nodes.config.tile.unified_metal")
 		}
 	} else {
-		gpuSub = emptyGPUReasonLabel(c, gpuObj)
+		gpuSub = emptyGPUReasonLabel(gpuObj)
 	}
-	memTotal := deviceMeasurementFor(c, hw, "memory_total_bytes", true)
+	memTotal := deviceMeasurementFor(hw, "memory_total_bytes", true)
 	memSub := ""
-	if avail := deviceBytesFor(c, hw["memory_available_bytes"]); avail != missing {
+	if avail := deviceBytesFor(hw["memory_available_bytes"]); avail != missing {
 		memSub = avail
 	}
-	diskFree := deviceMeasurementFor(c, hw, "disk_free_bytes", true)
+	diskFree := deviceMeasurementFor(hw, "disk_free_bytes", true)
 
 	cpuHint := pick(hw.flag("apple_silicon"), "apple "+cpuModel, cpuModel)
 	gpuHint := gpuTitle
@@ -228,71 +235,71 @@ func (s *viewState) renderConfigMetricTiles(c *ui.Context, hw deviceObject) {
 	}
 	brandIcon := func(hint string) func() {
 		if svg, _ := resolveBrandHardwareIcon(hint); svg != nil {
-			return func() { renderBrandHardwareIcon(c, hint, 15, remixicon.Cpu, t.Color.FgPrimary) }
+			return func() { renderBrandHardwareIcon(hint, 15, remixicon.Cpu, t.Color.FgPrimary) }
 		}
 		return nil
 	}
-	host := ui.Box(c.Key("node-config-metric-tiles")).FillWidth().MinWidth(0)
-	cols := gridColumnsForWidth(c, containerWidth(c, host, 512), 200, t.Space.Rel.Tight, 2)
+	host := ui.Box().Key("node-config-metric-tiles").Style(style.Width(style.Fill), style.MinWidth(0))
+	cols := gridColumnsForWidth(containerWidth(host, 512), 200, t.Space.Rel.Tight, 2)
 	host.Children(func() {
-		ui.Grid(c).Columns(cols).Gap(t.Space.Rel.Tight).Children(func() {
-			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
-			serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr(c, "nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
-			serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.memory"), memTotal, memSub, true)
-			serviceMetricTile(c, t.Radius.Inset, tr(c, "nodes.config.tile.disk"), diskFree, "", true)
+		ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			serviceMetricTileWithIcon(serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr("nodes.config.tile.cpu"), Value: cpuModel, Sub: cpuSub, Icon: brandIcon(cpuHint)})
+			serviceMetricTileWithIcon(serviceMetricTileSpec{Radius: t.Radius.Inset, Label: tr("nodes.config.tile.gpu"), Value: gpuTitle, Sub: gpuSub, Tabular: true, Icon: brandIcon(gpuHint)})
+			serviceMetricTile(t.Radius.Inset, tr("nodes.config.tile.memory"), memTotal, memSub, true)
+			serviceMetricTile(t.Radius.Inset, tr("nodes.config.tile.disk"), diskFree, "", true)
 		})
 	})
 }
 
-func (s *viewState) renderConnectionMetadataCard(c *ui.Context, node core.NodeSnapshot) {
-	missing := tr(c, "common.unknown")
+func (s *viewState) renderConnectionMetadataCard(node core.NodeSnapshot) {
+	missing := tr("common.unknown")
 	nodeID := node.Record.NodeID
 	valOrMissing := func(v string) string { return cmp.Or(strings.TrimSpace(v), missing) }
-	card(c, tr(c, "nodes.config.section.conn"), func() {
-		deviceRow(c, tr(c, "nodes.config.field.hostname"), valOrMissing(node.Record.Hostname))
-		deviceRow(c, tr(c, "nodes.config.field.node_id"), valOrMissing(node.Record.NodeID))
+	card(tr("nodes.config.section.conn"), func() {
+		deviceRow(tr("nodes.config.field.hostname"), valOrMissing(node.Record.Hostname))
+		deviceRow(tr("nodes.config.field.node_id"), valOrMissing(node.Record.NodeID))
 		var osIcon func()
 		if osHint := nodeOSHint(node); osHint != "" {
-			t := tokens(c)
-			osIcon = func() { renderBrandOSIcon(c, osHint, 14, t.Color.FgPrimary) }
+			t := tokens()
+			osIcon = func() { renderBrandOSIcon(osHint, 14, t.Color.FgPrimary) }
 		}
-		deviceRowWithIcon(c, tr(c, "nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)), osIcon)
-		deviceRow(c, tr(c, "nodes.config.field.transport"), s.nodeTransportBadge(c, node))
+		deviceRowWithIcon(tr("nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)), osIcon)
+		deviceRow(tr("nodes.config.field.transport"), s.nodeTransportBadge(node))
 		addr := cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe)
-		collapseReveal(c, "node-meta-endpoint-"+nodeID, addr != "", 0, func() {
-			deviceRow(c, tr(c, "nodes.config.field.endpoint"), addr)
+		collapseReveal("node-meta-endpoint-"+nodeID, addr != "", 0, func() {
+			deviceRow(tr("nodes.config.field.endpoint"), addr)
 		})
 		cliVer := s.nodeCLIVersion(node)
 		if cliVer != "" {
 			cliVer = "v" + cliVer
 		}
 		cliLabelKey := pick(isLocalNodeSnapshot(node), "common.builtin_core_version_label", "common.cli_version_label")
-		ui.Box(c.Key("node-meta-cli-" + nodeID)).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
-			deviceRow(c, tr(c, cliLabelKey), valOrMissing(cliVer))
+		ui.Box().Key("node-meta-cli-"+nodeID).Style(style.Width(style.Fill), siblingPositionTransition()).Children(func() {
+			deviceRow(tr(cliLabelKey), valOrMissing(cliVer))
 		})
 		if nodeID != core.LocalNodeID {
-			collapseReveal(c, "node-meta-autostart-"+nodeID, node.Record.AutostartInstalled != nil, 0, func() {
-				deviceRow(c, tr(c, "nodes.config.field.autostart"),
-					tr(c, pick(*node.Record.AutostartInstalled, "nodes.config.autostart_on", "common.not_installed")))
+			collapseReveal("node-meta-autostart-"+nodeID, node.Record.AutostartInstalled != nil, 0, func() {
+				deviceRow(tr("nodes.config.field.autostart"),
+					tr(pick(*node.Record.AutostartInstalled, "nodes.config.autostart_on", "common.not_installed")))
 			})
-			collapseReveal(c, "node-meta-paired-"+nodeID, !node.Record.PairedAt.IsZero(), 0, func() {
-				deviceRow(c, tr(c, "nodes.config.field.paired_at"), node.Record.PairedAt.UTC().Format("2006-01-02 15:04 UTC"))
+			collapseReveal("node-meta-paired-"+nodeID, !node.Record.PairedAt.IsZero(), 0, func() {
+				deviceRow(tr("nodes.config.field.paired_at"), node.Record.PairedAt.UTC().Format("2006-01-02 15:04 UTC"))
 			})
 			seen := missing
 			if node.Record.LastSeenAt != nil && !node.Record.LastSeenAt.IsZero() {
 				lastSeen := *node.Record.LastSeenAt
-				seen = s.formatNodeAgo(c, lastSeen) + " (" + lastSeen.UTC().Format("2006-01-02 15:04 UTC") + ")"
+				seen = s.formatNodeAgo(lastSeen) + " (" + lastSeen.UTC().Format("2006-01-02 15:04 UTC") + ")"
 			}
-			ui.Box(c.Key("node-meta-seen-" + nodeID)).FillWidth().Transition(siblingPositionTransition(c)).Children(func() {
-				deviceRow(c, tr(c, "nodes.config.field.last_seen"), seen)
+			ui.Box().Key("node-meta-seen-"+nodeID).Style(style.Width(style.Fill), siblingPositionTransition()).Children(func() {
+				deviceRow(tr("nodes.config.field.last_seen"), seen)
 			})
 		}
 		captured := ""
 		if node.DeviceSnapshot.CapturedAt != nil {
 			captured = strings.TrimSpace(*node.DeviceSnapshot.CapturedAt)
 		}
-		collapseReveal(c, "node-meta-captured-"+nodeID, captured != "", 0, func() {
-			deviceRow(c, tr(c, "nodes.config.field.captured_at"), captured)
+		collapseReveal("node-meta-captured-"+nodeID, captured != "", 0, func() {
+			deviceRow(tr("nodes.config.field.captured_at"), captured)
 		})
 	})
 }

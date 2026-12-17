@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
@@ -250,34 +251,34 @@ func (s *viewState) drawerMemoryRefreshAction() func() {
 	return s.refreshDrawerMemorySnapshot
 }
 
-func insufficientMemoryNoticeText(c *ui.Context, budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) string {
+func insufficientMemoryNoticeText(budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) string {
 	rem := fmt.Sprintf("%.1f", budget.RemainingGB)
 	est := fmt.Sprintf("%.1f", budget.EstimatedGB)
 	if opts.HasLowMemoryTier {
-		return trf(c, "services.params.memory.insufficient", "remaining", rem, "est", est)
+		return trf("services.params.memory.insufficient", "remaining", rem, "est", est)
 	}
 	hasRunning := budget.UsedGB > 0
 	switch {
 	case hasRunning && opts.CanLowerContext:
-		return trf(c, "services.params.memory.insufficient_ctx_stop", "remaining", rem, "est", est)
+		return trf("services.params.memory.insufficient_ctx_stop", "remaining", rem, "est", est)
 	case hasRunning:
-		return trf(c, "services.params.memory.insufficient_stop", "remaining", rem, "est", est)
+		return trf("services.params.memory.insufficient_stop", "remaining", rem, "est", est)
 	case opts.CanLowerContext:
-		return trf(c, "services.params.memory.insufficient_ctx", "remaining", rem, "est", est)
+		return trf("services.params.memory.insufficient_ctx", "remaining", rem, "est", est)
 	default:
-		return trf(c, "services.params.memory.insufficient_free_ram", "remaining", rem, "est", est)
+		return trf("services.params.memory.insufficient_free_ram", "remaining", rem, "est", est)
 	}
 }
 
-func (s *viewState) serviceMemoryBudgetBar(c *ui.Context, budget core.ServiceMemoryBudget) {
-	s.serviceMemoryBudgetBarWithOptions(c, budget, serviceMemoryBarOptions{
+func (s *viewState) serviceMemoryBudgetBar(budget core.ServiceMemoryBudget) {
+	s.serviceMemoryBudgetBarWithOptions(budget, serviceMemoryBarOptions{
 		CanLowerContext: true,
 		OnRefresh:       s.drawerMemoryRefreshAction(),
 	})
 }
 
-func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.ServiceMemoryBudget, weightsGB, kvGB float64) {
-	s.serviceMemoryBudgetBarWithOptions(c, budget, serviceMemoryBarOptions{
+func (s *viewState) serviceMemoryBreakdownBar(budget core.ServiceMemoryBudget, weightsGB, kvGB float64) {
+	s.serviceMemoryBudgetBarWithOptions(budget, serviceMemoryBarOptions{
 		WeightsGB:        weightsGB,
 		KVGB:             kvGB,
 		HasLowMemoryTier: true,
@@ -286,66 +287,70 @@ func (s *viewState) serviceMemoryBreakdownBar(c *ui.Context, budget core.Service
 	})
 }
 
-func (s *viewState) serviceMemoryBudgetBarWithOptions(c *ui.Context, budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) {
+func (s *viewState) serviceMemoryBudgetBarWithOptions(budget core.ServiceMemoryBudget, opts serviceMemoryBarOptions) {
+	c := ui.Current()
 	weightsGB, kvGB := opts.WeightsGB, opts.KVGB
-	t := tokens(c)
-	collapseReveal(c, "service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Space.Rel.Atomic, func() {
+	t := tokens()
+	collapseReveal("service-memory-budget-reveal", budget.Known && budget.AvailableGB > 0, t.Space.Rel.Atomic, func() {
 		ratio := max(0.0, min(1.0, (budget.UsedGB+budget.EstimatedGB)/budget.AvailableGB))
 		kvColor, statusKind := t.Color.Success.Solid, stateSuccess
-		statusLabel := trf(c, "services.params.memory.headroom", "free", fmt.Sprintf("%.1f", max(0.0, budget.RemainingGB-budget.EstimatedGB)))
+		statusLabel := trf("services.params.memory.headroom", "free", fmt.Sprintf("%.1f", max(0.0, budget.RemainingGB-budget.EstimatedGB)))
 		if !budget.Enough {
-			kvColor, statusKind, statusLabel = t.Color.Danger.Solid, stateDanger, tr(c, "services.params.memory.over_budget")
+			kvColor, statusKind, statusLabel = t.Color.Danger.Solid, stateDanger, tr("services.params.memory.over_budget")
 		} else if ratio >= 0.85 {
-			kvColor, statusKind, statusLabel = t.Color.Warning.Solid, stateWarning, tr(c, "services.params.memory.tight")
+			kvColor, statusKind, statusLabel = t.Color.Warning.Solid, stateWarning, tr("services.params.memory.tight")
 		}
 		badgeFont := c.Theme().Rem(.86)
 		statusMinW := min(float32(160), max(
-			tabularSampleWidth(c, trf(c, "services.params.memory.headroom", "free", "999.9"), badgeFont, 400),
+			tabularSampleWidth(trf("services.params.memory.headroom", "free", "999.9"), badgeFont, 400),
 			max(
-				tabularSampleWidth(c, tr(c, "services.params.memory.tight"), badgeFont, 400),
-				tabularSampleWidth(c, tr(c, "services.params.memory.over_budget"), badgeFont, 400),
+				tabularSampleWidth(tr("services.params.memory.tight"), badgeFont, 400),
+				tabularSampleWidth(tr("services.params.memory.over_budget"), badgeFont, 400),
 			),
 		)+t.Space.Rel.Tight*2+2)
-		sunkenColumn(c.Key("service-memory-budget-bar"), t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
-			hRow(c, t.Space.Rel.Atomic, func() {
-				balancedText(c, tr(c, "services.params.memory.title")).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+		sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+			hRow(t.Space.Rel.Atomic, func() {
+				balancedText(tr("services.params.memory.title")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
 				if opts.OnRefresh != nil {
-					cardGhostIconButton(c, remixicon.RefreshCw, tr(c, "services.params.memory.refresh")).
-						Shrink(0).OnClick(opts.OnRefresh)
+					cardGhostIconButton(remixicon.RefreshCw, tr("services.params.memory.refresh")).
+						Style(style.NoShrink(true)).OnClick(func() {
+						opts.OnRefresh()
+						s.notify()
+					})
 				}
-				badge(c, statusLabel, statusKind, badgeOptions{Size: sizeSM}).MinWidth(statusMinW)
+				badge(statusLabel, statusKind, badgeOptions{Size: sizeSM}).Style(style.MinWidth(statusMinW))
 			})
-			ui.Row(c).FillWidth().Height(6).Radius(t.Radius.Full).Clip().Background(t.Color.BorderSubtle).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(6), style.Radius(t.Radius.Full), style.Overflow(style.Clip), style.Background(t.Color.BorderSubtle)).Children(func() {
 				usedPct := min(100.0, (budget.UsedGB/budget.AvailableGB)*100)
 				if budget.UsedGB > 0 {
-					ui.Box(c).WidthPercent(float32(usedPct)).Height(6).Background(t.Color.FgTertiary.Alpha(0.45))
+					ui.Box().Style(style.Width(style.Percent(float32(usedPct))), style.Height(6), style.Background(t.Color.FgTertiary.Alpha(0.45)))
 				}
 				if weightsGB > 0 || kvGB > 0 {
 					wPct := min(100-usedPct, (weightsGB/budget.AvailableGB)*100)
 					kvPct := min(100-usedPct-wPct, (kvGB/budget.AvailableGB)*100)
 					if wPct > 0 {
-						ui.Box(c).WidthPercent(float32(wPct)).Height(6).Background(t.Color.Accent)
+						ui.Box().Style(style.Width(style.Percent(float32(wPct))), style.Height(6), style.Background(t.Color.Accent))
 					}
 					if kvPct > 0 {
-						ui.Box(c).WidthPercent(float32(kvPct)).Height(6).Background(kvColor)
+						ui.Box().Style(style.Width(style.Percent(float32(kvPct))), style.Height(6), style.Background(kvColor))
 					}
 				} else if ratio > 0 {
-					ui.Box(c).WidthPercent(float32(ratio * 100)).Height(6).Radius(t.Radius.Full).Background(kvColor)
+					ui.Box().Style(style.Width(style.Percent(float32(ratio*100))), style.Height(6), style.Radius(t.Radius.Full), style.Background(kvColor))
 				}
 			})
-			summaryText := trf(c, "services.params.memory.summary",
+			summaryText := trf("services.params.memory.summary",
 				"used", fmt.Sprintf("%.1f", budget.UsedGB), "est", fmt.Sprintf("%.1f", budget.EstimatedGB),
 				"remaining", fmt.Sprintf("%.1f", budget.RemainingGB), "available", fmt.Sprintf("%.1f", budget.AvailableGB))
 			if weightsGB > 0 || kvGB > 0 {
-				summaryText = trf(c, "services.params.memory.breakdown",
+				summaryText = trf("services.params.memory.breakdown",
 					"weights", fmt.Sprintf("%.1f", weightsGB), "kv", fmt.Sprintf("%.1f", kvGB),
 					"est", fmt.Sprintf("%.1f", budget.EstimatedGB), "remaining", fmt.Sprintf("%.1f", budget.RemainingGB))
 			}
-			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c) * 2).Children(func() {
-				captionNum(c, summaryText)
+			ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(captionLineHeight()*2)).Children(func() {
+				captionNum(summaryText)
 			})
-		}).Transition(sizeHeightTransition(c))
-		compactNoticeReveal(c, "service-memory-over-budget", !budget.Enough, t.Space.Rel.Atomic, stateDanger, insufficientMemoryNoticeText(c, budget, opts))
+		}).Key("service-memory-budget-card").Style(sizeHeightTransition())
+		compactNoticeReveal("service-memory-over-budget", !budget.Enough, t.Space.Rel.Atomic, stateDanger, insufficientMemoryNoticeText(budget, opts))
 	})
 }
 
@@ -358,38 +363,38 @@ type serviceMetricTileSpec struct {
 	Icon    func()
 }
 
-func serviceMetricTile(c *ui.Context, radius float32, label, value, sub string, tabular bool) {
-	serviceMetricTileWithIcon(c, serviceMetricTileSpec{Radius: radius, Label: label, Value: value, Sub: sub, Tabular: tabular})
+func serviceMetricTile(radius float32, label, value, sub string, tabular bool) {
+	serviceMetricTileWithIcon(serviceMetricTileSpec{Radius: radius, Label: label, Value: value, Sub: sub, Tabular: tabular})
 }
 
-func serviceMetricTileWithIcon(c *ui.Context, spec serviceMetricTileSpec) {
+func serviceMetricTileWithIcon(spec serviceMetricTileSpec) {
 	radius, label, value, sub, tabular, icon := spec.Radius, spec.Label, spec.Value, spec.Sub, spec.Tabular, spec.Icon
-	t := tokens(c)
-	cardInsetWell(c, ui.Column(c).FillWidth().MinWidth(0).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Gap(t.Space.Rel.Atomic)).Radius(radius).Children(func() {
-		lblEl := ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
-		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.ShellLabel, false)
+	t := tokens()
+	cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Atomic))).Style(style.Radius(radius)).Children(func() {
+		lblEl := ui.Text(label).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
+		studioTooltipIfTruncated(lblEl, label, label, t.Type.ShellLabel, false)
 		renderVal := func() {
-			v := truncTextMiddle(c, value, t.Type.Section, 600, t.Color.FgPrimary, tabular)
+			v := truncTextMiddle(value, t.Type.Section, 600, t.Color.FgPrimary, tabular)
 			if icon != nil {
-				v.Grow(1)
+				v.Style(style.Grow(1))
 			}
 		}
 		if icon != nil {
-			hRow(c, t.Space.Rel.Atomic, func() {
-				ui.Box(c).Size(16, 16).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(icon)
+			hRow(t.Space.Rel.Atomic, func() {
+				ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(icon)
 				renderVal()
-			}).MinWidth(0)
+			}).Style(style.MinWidth(0))
 		} else {
 			renderVal()
 		}
-		hRow(c, 0, func() {
+		hRow(0, func() {
 			if sub != "" {
-				truncTextMiddle(c, sub, t.Type.Caption, 400, t.Color.FgSecondary, hasDigit(sub))
+				truncTextMiddle(sub, t.Type.Caption, 400, t.Color.FgSecondary, hasDigit(sub))
 			}
-		}).MinHeight(t.Control.SM)
+		}).Style(style.MinHeight(t.Control.SM))
 	})
 }
 
-func nonEmptyOrMissing(_ *ui.Context, v string) string {
+func nonEmptyOrMissing(v string) string {
 	return pick(strings.TrimSpace(v) == "", "—", v)
 }

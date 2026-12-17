@@ -3,10 +3,11 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/studio/internal/design"
 	"path/filepath"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -72,157 +73,153 @@ const (
 	settingsTabAbout
 )
 
-func (s *viewState) settingsView(c *ui.Context) {
+func (s *viewState) settingsView() {
 	if s.settingsTab < settingsTabGeneral || s.settingsTab > settingsTabAbout {
 		s.settingsTab = settingsTabGeneral
 	}
-	ui.Column(c.Key("settings-tabs")).Gap(tokens(c).Space.Rel.Section).Children(func() {
-		s.pageUnderlineTabs(c, &s.settingsTab, tr(c, "settings.tab.general"), tr(c, "settings.tab.about"))
-		tabPanel(c, "settings", s.settingsTab, tokens(c).Space.Rel.Section, func() {
+	ui.Column().Key("settings-tabs").Style(style.Gap(tokens().Space.Rel.Section)).Children(func() {
+		s.pageUnderlineTabs(&s.settingsTab, tr("settings.tab.general"), tr("settings.tab.about"))
+		tabPanel("settings", s.settingsTab, tokens().Space.Rel.Section, func() {
 			if s.settingsTab == settingsTabAbout {
-				s.aboutSettingsView(c)
+				s.aboutSettingsView()
 				return
 			}
-			s.generalSettingsView(c)
+			s.generalSettingsView()
 		})
 	})
 }
 
-func (s *viewState) generalSettingsView(c *ui.Context) {
-	lmWrap := ui.Column(c.Key("settings-general-sections")).FillWidth().MinWidth(0).Gap(tokens(c).Space.Rel.Section)
-	lmHandles := ui.Local(lmWrap, "settings-lm-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
-	lmHandle := func(id string) *ui.Handle {
-		h := (*lmHandles)[id]
-		if h == nil {
-			h = &ui.Handle{}
-			(*lmHandles)[id] = h
-		}
-		return h
-	}
+func (s *viewState) generalSettingsView() {
+	lmWrap := ui.Column().Key("settings-general-sections").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tokens().Space.Rel.Section))
 	lmWrap.Children(func() {
-		dispH := lmHandle("display")
-		ui.Column(c.Key("settings-display-section")).FillWidth().MinWidth(0).Bind(dispH).Children(func() {
-			groupedSection(c, tr(c, "settings.group.display"), nil, func() {
-				s.appearanceSettingRows(c)
-				cardDivider(c)
-				s.languageSettingRow(c)
-				cardDivider(c)
-				s.reasoningModeSettingRow(c)
+		renderPageLandmarkSection("settings-display-section", tr("settings.group.display"), func() {
+			groupedSection(tr("settings.group.display"), nil, func() {
+				s.appearanceSettingRows()
+				cardDivider()
+				s.languageSettingRow()
+				cardDivider()
+				s.reasoningModeSettingRow()
 			})
 		})
-		registerPageLandmark(c, tr(c, "settings.group.display"), "", "", dispH)
 
-		netH := lmHandle("network")
-		ui.Column(c.Key("settings-network-section")).FillWidth().MinWidth(0).Bind(netH).Transition(siblingPositionTransition(c)).Children(func() {
-			groupedSection(c, tr(c, "settings.group.network"), nil, func() {
-				s.downloadSourceSettingRow(c)
-				cardDivider(c)
-				s.hfMirrorSettingRow(c)
-				cardDivider(c)
-				ui.Column(c.Key("settings-network-proxy")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-					s.proxySettingRows(c)
+		netEl := ui.Column().Key("settings-network-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition())
+		netEl.Children(func() {
+			groupedSection(tr("settings.group.network"), nil, func() {
+				s.downloadSourceSettingRow()
+				cardDivider()
+				s.hfMirrorSettingRow()
+				cardDivider()
+				ui.Column().Key("settings-network-proxy").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+					s.proxySettingRows()
 				})
 			})
 		})
-		registerPageLandmark(c, tr(c, "settings.group.network"), "", "", netH)
+		registerPageLandmark(tr("settings.group.network"), "", "", netEl)
 
-		commH := lmHandle("community")
-		ui.Column(c.Key("settings-community-lm")).FillWidth().MinWidth(0).Bind(commH).Children(func() {
-			s.settingsCommunitySection(c)
+		renderPageLandmarkSection("settings-community-lm", tr("settings.group.community"), func() {
+			s.settingsCommunitySection()
 		})
-		registerPageLandmark(c, tr(c, "settings.group.community"), "", "", commH)
 
-		deskH := lmHandle("desktop")
-		ui.Column(c.Key("settings-desktop-section")).FillWidth().MinWidth(0).Bind(deskH).Transition(siblingPositionTransition(c)).Children(func() {
-			groupedSection(c, tr(c, "settings.group.desktop"), nil, func() {
-				s.traySettingRows(c)
-				cardDivider(c)
-				s.cliSettingRow(c)
-				cardDivider(c)
-				s.updateSettingRow(c)
+		deskEl := ui.Column().Key("settings-desktop-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition())
+		deskEl.Children(func() {
+			groupedSection(tr("settings.group.desktop"), nil, func() {
+				s.traySettingRows()
+				cardDivider()
+				s.cliSettingRow()
+				cardDivider()
+				s.updateSettingRow()
 			})
 		})
-		registerPageLandmark(c, tr(c, "settings.group.desktop"), "", "", deskH)
+		registerPageLandmark(tr("settings.group.desktop"), "", "", deskEl)
 
-		storH := lmHandle("storage")
-		ui.Column(c.Key("settings-storage-section")).FillWidth().MinWidth(0).Bind(storH).Transition(siblingPositionTransition(c)).Children(func() {
-			groupedSection(c, tr(c, "settings.group.storage"), nil, func() {
-				s.storageSettingSection(c)
+		storEl := ui.Column().Key("settings-storage-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition())
+		storEl.Children(func() {
+			groupedSection(tr("settings.group.storage"), nil, func() {
+				s.storageSettingSection()
 			})
 		})
-		registerPageLandmark(c, tr(c, "settings.group.storage"), "", "", storH)
+		registerPageLandmark(tr("settings.group.storage"), "", "", storEl)
 
-		dangH := lmHandle("danger")
-		ui.Column(c.Key("settings-danger-section")).FillWidth().MinWidth(0).Bind(dangH).Transition(siblingPositionTransition(c)).Children(func() {
-			dangerSection(c, tr(c, "settings.group.danger"), func() {
-				ui.Column(c.Key("settings-workspace-cleanup-row")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-					cardSettingRow(c, tr(c, "settings.workspace.cleanup.row_title"), tr(c, "settings.workspace.cleanup.row_desc"), func() {
-						s.cleanWorkspaceArtifactsButton(c)
+		dangEl := ui.Column().Key("settings-danger-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition())
+		dangEl.Children(func() {
+			dangerSection(tr("settings.group.danger"), func() {
+				ui.Column().Key("settings-workspace-cleanup-row").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+					cardSettingRow(tr("settings.workspace.cleanup.row_title"), tr("settings.workspace.cleanup.row_desc"), func() {
+						s.cleanWorkspaceArtifactsButton()
 					})
 				})
-				s.nodeCleanupDangerRows(c)
+				s.nodeCleanupDangerRows()
 			})
 		})
-		registerPageLandmark(c, tr(c, "settings.group.danger"), "", "", dangH)
+		registerPageLandmark(tr("settings.group.danger"), "", "", dangEl)
 	})
 }
 
-func (s *viewState) storageSettingSection(c *ui.Context) {
+func (s *viewState) storageSettingSection() {
 	if s.service != nil && s.service.BoundPaths() != nil {
-		s.boundPathsSection(c)
+		s.boundPathsSection()
 		return
 	}
-	s.workspaceStorageSection(c)
+	s.workspaceStorageSection()
 }
 
-func (s *viewState) boundPathsSection(c *ui.Context) {
-	t, p := tokens(c), s.service.BoundPaths()
-	vStack(c, t.Space.Rel.Tight, func() {
-		ui.Text(c, tr(c, "settings.dev_paths.title")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
+func (s *viewState) boundPathsSection() {
+	t, p := tokens(), s.service.BoundPaths()
+	vStack(t.Space.Rel.Tight, func() {
+		ui.Text(tr("settings.dev_paths.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
 		for _, row := range [][2]string{
-			{tr(c, "common.source"), p.Source},
-			{tr(c, "settings.dev_paths.workspace"), p.Workspace},
-			{tr(c, "settings.dev_paths.results"), p.Results},
-			{tr(c, "nav.models"), p.Models},
-			{tr(c, "nav.engines"), p.Engines},
+			{tr("common.source"), p.Source},
+			{tr("settings.dev_paths.workspace"), p.Workspace},
+			{tr("settings.dev_paths.results"), p.Results},
+			{tr("nav.models"), p.Models},
+			{tr("nav.engines"), p.Engines},
 		} {
-			pathKeyValueRow(c, row[0], row[1])
+			pathKeyValueRow(row[0], row[1])
 		}
 	})
 }
 
-func (s *viewState) workspaceStorageSection(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) workspaceStorageSection() {
+	t := tokens()
 	effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
-	dirState := directoryStateFor(contextLocale(c), s.workspace, s.ready.Workspace, effRoot)
+	dirState := directoryStateFor(contextLocale(), s.workspace, s.ready.Workspace, effRoot)
 	errMsg := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
-	wsLabel := tr(c, "settings.workspace.label")
-	vStack(c, t.Space.Rel.Tight, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			lblEl := ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, lblEl, wsLabel, wsLabel, t.Type.Body, true)
+	wsLabel := tr("settings.workspace.label")
+	vStack(t.Space.Rel.Tight, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			lblEl := ui.Text(wsLabel).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+			studioTooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Body, true)
 			if s.workspaceEdited() {
-				smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
+				smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
 			} else if dirState != "" {
-				dirEl := tertiaryCaption(c, dirState).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, dirEl, dirState, dirState, t.Type.Caption, false)
+				dirEl := tertiaryCaption(dirState).Style(style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(dirEl, dirState, dirState, t.Type.Caption, false)
 			}
-		}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
-		secondaryCaption(c, tr(c, "settings.workspace.description"))
-		hWrap(c, t.Space.Rel.Tight, func() {
-			if studioTextBox(c, &s.workspace).Grow(1).MinWidth(220).Label(wsLabel).Submitted() {
-				s.saveWorkspaceSettings(c)
-			}
-			button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", wsLabel)).
-				Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace) })
-			primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).
-				Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(c) })
+		}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
+		secondaryCaption(tr("settings.workspace.description"))
+		hWrap(t.Space.Rel.Tight, func() {
+			studioTextBox(&s.workspace, design.TextBoxOptions{
+				OnSubmit: func() {
+					s.saveWorkspaceSettings()
+					s.notify()
+				},
+			}).Style(style.Grow(1), style.MinWidth(220)).Label(wsLabel)
+			button(tr("browse.button")).Style(style.NoShrink(true)).Label(trf("browse.button_label", "label", wsLabel)).
+				Disabled(s.busy || !s.canBrowse()).OnClick(func() {
+				s.browsePath(&s.workspace, browseWorkspace)
+				s.notify()
+			})
+			primaryActionButton(tr("common.save"), s.actionBusy("save-workspace")).Style(style.NoShrink(true)).
+				Disabled(!s.canSaveWorkspace()).OnClick(func() {
+				s.saveWorkspaceSettings()
+				s.notify()
+			})
 		})
-		stableFieldMessageSlot(c, "", errMsg)
+		stableFieldMessageSlot("", errMsg)
 	})
 }
 
-func (s *viewState) saveWorkspaceSettings(c *ui.Context) {
+func (s *viewState) saveWorkspaceSettings() {
 	if !s.canSaveWorkspace() || !s.validateSettings() {
 		return
 	}
@@ -230,7 +227,7 @@ func (s *viewState) saveWorkspaceSettings(c *ui.Context) {
 	if s.workspace != emptyText(s.settings.Settings.WorkspaceRoot) {
 		patch["workspace_root"], _ = json.Marshal(s.workspace)
 	}
-	s.applySettingsPatch("save-workspace", patch, tr(c, "settings.workspace.saved"))
+	s.applySettingsPatch("save-workspace", patch, tr("settings.workspace.saved"))
 }
 
 func (s *viewState) workspaceEdited() bool {
@@ -257,19 +254,22 @@ func (s *viewState) settingsUnsaved() bool {
 	return s.settingsEdited()
 }
 
-func (s *viewState) settingsDiscardDialog(c *ui.Context) {
-	c.Key("settings-discard-dialog")
-	switch confirmAlertDialog(c, &s.settingsLeaveConfirm, tr(c, "settings.discard.label"), tr(c, "settings.discard.title"), tr(c, "settings.discard.message"), tr(c, "settings.discard.confirm"), tr(c, "settings.discard.cancel"), false) {
-	case components.DialogConfirmed:
-		s.loadSettings(s.settings)
-		action := s.pendingNavAction
-		s.pendingNavAction = nil
-		if action != nil {
-			action()
-		}
-	case components.DialogCancelled:
-		s.pendingNavAction = nil
-	}
+func (s *viewState) settingsDiscardDialog() {
+	confirmAlertDialog(&s.settingsLeaveConfirm, tr("settings.discard.label"), tr("settings.discard.title"), tr("settings.discard.message"), tr("settings.discard.confirm"), tr("settings.discard.cancel"), false,
+		func() {
+			s.loadSettings(s.settings)
+			action := s.pendingNavAction
+			s.pendingNavAction = nil
+			if action != nil {
+				action()
+			}
+			s.notify()
+		},
+		func() {
+			s.pendingNavAction = nil
+			s.notify()
+		},
+	)
 }
 
 func (s *viewState) applySettings(value core.SettingsResponse) {

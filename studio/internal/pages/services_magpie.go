@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -205,13 +205,16 @@ func (s *viewState) handleMagpieDeepLinkResult(err error) {
 	if err != nil {
 		s.magpie.openFailed = true
 		s.enqueueErrorToast(l10n.TR("services.magpie.toast.open_failed"))
+		s.notify()
 		return
 	}
 	s.magpie.openFailed = false
 	s.enqueueStatusToast(l10n.TR("services.magpie.toast.opened"))
+	s.notify()
 }
 
-func (s *viewState) openMagpieExternalURL(c *ui.Context, rawURL string, onDone func(error)) {
+func (s *viewState) openMagpieExternalURL(rawURL string, onDone func(error)) {
+	c := ui.Current()
 	rawURL = strings.TrimSpace(rawURL)
 	if !isAllowedMagpieExternalURL(rawURL) {
 		return
@@ -226,77 +229,86 @@ func (s *viewState) openMagpieExternalURL(c *ui.Context, rawURL string, onDone f
 	c.OpenURLThen(rawURL, onDone)
 }
 
-func (s *viewState) copyMagpieGatewayURL(c *ui.Context) {
+func (s *viewState) copyMagpieGatewayURL() {
 	gwURL := s.effectiveMagpieGatewayURL(s.magpie.lastStatus)
 	if gwURL == "" {
 		return
 	}
-	s.copyToClipboardKeys(c, gwURL, "services.magpie.toast.gateway_copied", "services.usage.toast.copy_failed")
+	s.copyToClipboardKeys(gwURL, "services.magpie.toast.gateway_copied", "services.usage.toast.copy_failed")
 }
 
-func (s *viewState) copyMagpieCLICommand(c *ui.Context) {
+func (s *viewState) copyMagpieCLICommand() {
 	cmd := s.effectiveMagpieCLICommand(s.magpie.lastStatus)
 	if cmd == "" {
 		return
 	}
-	s.copyToClipboardKeys(c, cmd, "services.magpie.toast.cmd_copied", "services.usage.toast.copy_failed")
+	s.copyToClipboardKeys(cmd, "services.magpie.toast.cmd_copied", "services.usage.toast.copy_failed")
 }
 
-func (s *viewState) renderServicesMagpieButton(c *ui.Context) {
-	label := tr(c, "services.magpie.connect")
+func (s *viewState) renderServicesMagpieButton() {
+	label := tr("services.magpie.connect")
 	if s.magpie.detecting && !s.magpie.dialogOpen {
-		secondaryActionButton(c.Key("services-connect-magpie"), label, true).
-			Shrink(0).Disabled(true)
+		secondaryActionButton(label, true).Key("services-magpie-connect-busy").
+			Style(style.NoShrink(true)).Disabled(true)
 		return
 	}
-	leadingIconButton(c.Key("services-connect-magpie"), components.ButtonOutline, magpieBrandIcon, label).
-		Shrink(0).OnClick(s.startMagpieConnect)
+	leadingIconButton(design.ButtonOutline, magpieBrandIcon, label).Key("services-magpie-connect").
+		Style(style.NoShrink(true)).OnClick(func() {
+		s.startMagpieConnect()
+		s.notify()
+	})
 }
 
-func (s *viewState) usageMagpieSection(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) usageMagpieSection() {
+	t := tokens()
 	gw := s.gatewayStatusSnapshot()
 	gwUnavailable := strings.TrimSpace(gw.Error) != "" || strings.TrimSpace(s.magpie.lastStatus.GatewayError) != ""
-	gatewaySummary := tr(c, "services.magpie.status.gateway_unavailable")
+	gatewaySummary := tr("services.magpie.status.gateway_unavailable")
 	if !gwUnavailable {
 		gatewaySummary = s.effectiveMagpieGatewayURL(s.magpie.lastStatus) + " · " + core.LocalGatewayCurrentModel
 	}
-	applyMaterial(c, ui.Column(c.Key("service-usage-magpie")).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX), materialInset).Children(func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			vGrow(c, t.Space.Rel.Atomic, func() {
-				balancedText(c, tr(c, "services.magpie.drawer.title")).Bold().FontSize(t.Type.Section).MinWidth(0)
-				caption := ui.Text(c, gatewaySummary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0)
+	applyMaterial(ui.Column().Key("service-usage-magpie").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX)), materialInset).Children(func() {
+		hRow(t.Space.Rel.Tight, func() {
+			vGrow(t.Space.Rel.Atomic, func() {
+				balancedText(tr("services.magpie.drawer.title")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.MinWidth(0))
+				capAttrs := []style.Attr{style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0)}
 				if !gwUnavailable {
-					caption.Font("monospace").Selectable()
+					capAttrs = append(capAttrs, style.Font("monospace"))
 				}
-			}).MinWidth(0)
-			hShrink(c, t.Space.Rel.Tight, func() {
-				outlineIconButton(c.Key("usage-magpie-copy-cmd"), remixicon.Copy, tr(c, "services.magpie.copy_cmd")).
+				caption := ui.Text(gatewaySummary).Style(capAttrs...)
+				if !gwUnavailable {
+					caption.Selectable()
+				}
+			}).Style(style.MinWidth(0))
+			hShrink(t.Space.Rel.Tight, func() {
+				outlineIconButton(remixicon.Copy, tr("services.magpie.copy_cmd")).Key("usage-magpie-copy").
 					Disabled(gwUnavailable).
-					OnClick(func() { s.copyMagpieCLICommand(c) })
-				actionLabel := tr(c, "services.magpie.drawer.action")
+					OnClick(func() { s.copyMagpieCLICommand() })
+				actionLabel := tr("services.magpie.drawer.action")
 				if s.magpie.detecting && !s.magpie.dialogOpen {
-					secondaryActionButton(c.Key("usage-magpie-connect"), actionLabel, true).
-						Shrink(0).Disabled(true)
+					secondaryActionButton(actionLabel, true).Key("usage-magpie-connect-busy").
+						Style(style.NoShrink(true)).Disabled(true)
 				} else {
-					leadingIconButton(c.Key("usage-magpie-connect"), components.ButtonOutline, magpieBrandIcon, actionLabel).
-						Shrink(0).OnClick(s.startMagpieConnect)
+					leadingIconButton(design.ButtonOutline, magpieBrandIcon, actionLabel).Key("usage-magpie-connect").
+						Style(style.NoShrink(true)).OnClick(func() {
+						s.startMagpieConnect()
+						s.notify()
+					})
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) magpieConnectDialog(c *ui.Context) {
-	title := tr(c, "services.magpie.dialog.title")
-	studioDialogWidth(c.Key("magpie-connect-dialog"), &s.magpie.dialogOpen, components.DialogOptions{Label: title}, c.Theme().Space(132), func(panel ui.Element) {
-		panel.Children(func() {
-			design.DialogScrollScaffold(c, "dlg-scroll-magpie-connect",
-				func() { s.renderMagpieDialogHeader(c, title) },
-				func() { s.renderMagpieDialogBody(c) },
-				func() { s.renderMagpieDialogActions(c) },
-			)
-		})
+func (s *viewState) magpieConnectDialog() {
+	title := tr("services.magpie.dialog.title")
+	studioDialogWidth(&s.magpie.dialogOpen, design.DialogOptions{Label: title}, currentTheme().Space(132), func(panel ui.Element) {
+		panel.Key("magpie-connect-dialog")
+		design.DialogScrollScaffold("dlg-scroll-magpie-connect",
+			func() { s.renderMagpieDialogHeader(title) },
+			func() { s.renderMagpieDialogBody() },
+			func() { s.renderMagpieDialogActions() },
+		)
 	})
 }
 
@@ -308,138 +320,141 @@ func magpieProviderReady(st core.MagpieStatus) bool {
 		st.ProviderCurrentExposed
 }
 
-func magpieStatusBadgeInfo(c *ui.Context, st core.MagpieStatus) (string, stateKind) {
+func magpieStatusBadgeInfo(st core.MagpieStatus) (string, stateKind) {
 	switch {
 	case strings.TrimSpace(st.GatewayError) != "":
-		return tr(c, "services.magpie.status.gateway_unavailable"), stateWarning
+		return tr("services.magpie.status.gateway_unavailable"), stateWarning
 	case !st.Installed && !st.Running:
-		return tr(c, "services.magpie.status.not_found"), stateWarning
+		return tr("services.magpie.status.not_found"), stateWarning
 	case magpieProviderReady(st):
-		return tr(c, "services.magpie.status.ready"), stateSuccess
+		return tr("services.magpie.status.ready"), stateSuccess
 	case st.ProviderConfigured && !st.ProviderEnabled:
-		return tr(c, "services.magpie.status.provider_disabled"), stateWarning
+		return tr("services.magpie.status.provider_disabled"), stateWarning
 	case st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
-		return tr(c, "services.magpie.status.needs_update"), stateWarning
+		return tr("services.magpie.status.needs_update"), stateWarning
 	default:
-		return tr(c, "services.magpie.status.needs_connect"), stateInfo
+		return tr("services.magpie.status.needs_connect"), stateInfo
 	}
 }
 
-func (s *viewState) renderMagpieDialogHeader(c *ui.Context, title string) {
-	t := tokens(c)
-	badgeText, badgeKind := magpieStatusBadgeInfo(c, s.magpie.lastStatus)
-	hRow(c, t.Space.Rel.Group, func() {
-		brandIconBox(c, 32, t.Radius.SM, func() {
-			ui.Icon(c, svgBrandMagpie).Size(20, 20).Shrink(0).TextColor(t.Color.FgPrimary)
+func (s *viewState) renderMagpieDialogHeader(title string) {
+	t := tokens()
+	badgeText, badgeKind := magpieStatusBadgeInfo(s.magpie.lastStatus)
+	hRow(t.Space.Rel.Group, func() {
+		brandIconBox(32, t.Radius.SM, func() {
+			ui.Icon(svgBrandMagpie).Style(style.Width(20), style.Height(20), style.NoShrink(true), style.TextColor(t.Color.FgPrimary))
 		})
-		hWrap(c, t.Space.Rel.Tight, func() {
-			heading(c, title, 2)
-			inlineBadge(c, badgeText, badgeKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
-		}).Grow(1).MinWidth(0)
-		refreshIconButton(c.Key("magpie-dialog-refresh"), tr(c, "services.magpie.action.recheck"), s.magpie.detecting).
-			Disabled(s.magpie.detecting).OnClick(s.refreshMagpieStatus)
+		hWrap(t.Space.Rel.Tight, func() {
+			heading(title, 2)
+			inlineBadge(badgeText, badgeKind, badgeOptions{Size: sizeSM, Style: badgeSoft})
+		}).Style(style.Grow(1), style.MinWidth(0))
+		refreshIconButton(tr("services.magpie.action.recheck"), s.magpie.detecting).Key("magpie-recheck").
+			Disabled(s.magpie.detecting).OnClick(func() {
+			s.refreshMagpieStatus()
+			s.notify()
+		})
 	})
 }
 
-func (s *viewState) renderMagpieStepRow(c *ui.Context, stepNum string, done bool, text string) {
-	t := tokens(c)
-	hRow(c, t.Space.Rel.Tight, func() {
+func (s *viewState) renderMagpieStepRow(stepNum string, done bool, text string) {
+	t := tokens()
+	hRow(t.Space.Rel.Tight, func() {
 		badgeSize := float32(20)
-		bg, fg, bdr := brandIconTileBg(c), t.Color.FgSecondary, t.Color.BorderSubtle
+		bg, fg, bdr := brandIconTileBg(), t.Color.FgSecondary, t.Color.BorderSubtle
 		if done {
-			sc := stateScale(c, stateSuccess)
-			bg, fg, bdr = sc.SubtleBg, sc.Fg, ui.Color{}
+			sc := stateScale(stateSuccess)
+			bg, fg, bdr = sc.SubtleBg, sc.Fg, style.Transparent
 		}
-		ui.Box(c).Size(badgeSize, badgeSize).Radius(t.Radius.Full).Shrink(0).Background(bg).Border(1, bdr).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box().Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if done {
-				components.Icon(c, remixicon.Check).Size(12, 12).TextColor(fg)
+				design.Icon(remixicon.Check).Style(style.Width(12), style.Height(12), style.TextColor(fg))
 			} else {
-				ui.Text(c, stepNum).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").TextColor(fg)
+				ui.Text(stepNum).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(fg))
 			}
 		})
 		txtColor := pick(done, t.Color.FgPrimary, t.Color.FgSecondary)
-		prettyText(c, text).FontSize(t.Type.Body).TextColor(txtColor).Grow(1).MinWidth(0)
+		prettyText(text).Style(style.FontSize(t.Type.Body), style.TextColor(txtColor), style.Grow(1), style.MinWidth(0))
 	})
 }
 
-func (s *viewState) renderMagpieDialogBody(c *ui.Context) {
-	t, st := tokens(c), s.magpie.lastStatus
+func (s *viewState) renderMagpieDialogBody() {
+	t, st := tokens(), s.magpie.lastStatus
 	gwErr := strings.TrimSpace(st.GatewayError)
 	hasMagpie := st.Installed || st.Running
 	providerReady := magpieProviderReady(st)
 
-	step1Text := tr(c, "services.magpie.step1.missing")
+	step1Text := tr("services.magpie.step1.missing")
 	if hasMagpie {
 		if v := strings.TrimSpace(st.Version); v != "" {
-			step1Text = trf(c, "services.magpie.step1.found_version", "version", v)
+			step1Text = trf("services.magpie.step1.found_version", "version", v)
 		} else {
-			step1Text = tr(c, "services.magpie.step1.found")
+			step1Text = tr("services.magpie.step1.found")
 		}
 	}
 
-	step2Text := tr(c, "services.magpie.step2.connect")
+	step2Text := tr("services.magpie.step2.connect")
 	switch {
 	case gwErr != "":
-		step2Text = tr(c, "services.magpie.step2.gateway_unavailable")
+		step2Text = tr("services.magpie.step2.gateway_unavailable")
 	case providerReady:
-		step2Text = tr(c, "services.magpie.step2.ready")
+		step2Text = tr("services.magpie.step2.ready")
 	case st.ProviderConfigured && !st.ProviderEnabled:
-		step2Text = tr(c, "services.magpie.step2.disabled")
+		step2Text = tr("services.magpie.step2.disabled")
 	case st.ProviderConfigured && !st.ProviderURLMatches:
-		step2Text = tr(c, "services.magpie.step2.update")
+		step2Text = tr("services.magpie.step2.update")
 	case st.ProviderConfigured && !st.ProviderCurrentExposed:
-		step2Text = tr(c, "services.magpie.step2.missing_current")
+		step2Text = tr("services.magpie.step2.missing_current")
 	case !hasMagpie:
-		step2Text = tr(c, "services.magpie.step2.after_download")
+		step2Text = tr("services.magpie.step2.after_download")
 	}
 
-	vStack(c.Key("magpie-guide-steps"), t.Space.Rel.Tight, func() {
-		s.renderMagpieStepRow(c, "1", hasMagpie, step1Text)
-		s.renderMagpieStepRow(c, "2", providerReady, step2Text)
-		s.renderMagpieStepRow(c, "3", false, tr(c, "services.magpie.step3.use_current"))
-	})
+	vStack(t.Space.Rel.Tight, func() {
+		s.renderMagpieStepRow("1", hasMagpie, step1Text)
+		s.renderMagpieStepRow("2", providerReady, step2Text)
+		s.renderMagpieStepRow("3", false, tr("services.magpie.step3.use_current"))
+	}).Key("magpie-steps")
 
 	if gwErr != "" {
-		compactNotice(c, stateWarning, trf(c, "services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
+		compactNotice(stateWarning, trf("services.magpie.dialog.gateway_unavailable_hint", "error", gwErr))
 		return
 	}
 
 	gatewayURL := s.effectiveMagpieGatewayURL(st)
 	gatewaySummary := gatewayURL + " · " + core.LocalGatewayCurrentModel
 	cliCmd := s.effectiveMagpieCLICommand(st)
-	sunkenColumn(c.Key("magpie-dialog-cli-box"), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			vGrow(c, t.Space.Rel.Atomic, func() {
-				ui.Text(c, tr(c, "services.magpie.gateway_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				ui.Text(c, gatewaySummary).Font("monospace").FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
-			}).MinWidth(0)
-			outlineIconButton(c.Key("magpie-dialog-copy-gateway"), remixicon.Copy, tr(c, "services.magpie.action.copy_gateway")).
-				OnClick(func() { s.copyMagpieGatewayURL(c) })
+	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			vGrow(t.Space.Rel.Atomic, func() {
+				ui.Text(tr("services.magpie.gateway_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+				ui.Text(gatewaySummary).Style(style.Font("monospace"), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
+			}).Style(style.MinWidth(0))
+			outlineIconButton(remixicon.Copy, tr("services.magpie.action.copy_gateway")).Key("magpie-copy-gw").
+				OnClick(func() { s.copyMagpieGatewayURL() })
 		})
-		cardDivider(c)
-		hRow(c, t.Space.Rel.Tight, func() {
-			vGrow(c, t.Space.Rel.Atomic, func() {
-				ui.Text(c, tr(c, "services.magpie.cli_label")).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				ui.Text(c, cliCmd).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
-			}).MinWidth(0)
-			outlineIconButton(c.Key("magpie-dialog-copy-cmd"), remixicon.Copy, tr(c, "services.magpie.action.copy_cmd")).
-				OnClick(func() { s.copyMagpieCLICommand(c) })
+		cardDivider()
+		hRow(t.Space.Rel.Tight, func() {
+			vGrow(t.Space.Rel.Atomic, func() {
+				ui.Text(tr("services.magpie.cli_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+				ui.Text(cliCmd).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
+			}).Style(style.MinWidth(0))
+			outlineIconButton(remixicon.Copy, tr("services.magpie.action.copy_cmd")).Key("magpie-copy-cli").
+				OnClick(func() { s.copyMagpieCLICommand() })
 		})
-	})
+	}).Key("magpie-info-box")
 
 	if s.magpie.openFailed {
-		compactNotice(c, stateWarning, tr(c, "services.magpie.dialog.open_failed_hint"))
+		compactNotice(stateWarning, tr("services.magpie.dialog.open_failed_hint"))
 	}
 }
 
-func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
+func (s *viewState) renderMagpieDialogActions() {
 	st := s.magpie.lastStatus
 	hasMagpie := st.Installed || st.Running
 	importLink := s.effectiveMagpieImportLink(st)
 
-	button(c.Key("magpie-dialog-close"), tr(c, "common.close")).OnClick(func() {
+	button(tr("common.close")).Key("magpie-close").OnClick(func() {
 		s.magpie.dialogOpen = false
+		s.notify()
 	})
 
 	if strings.TrimSpace(st.GatewayError) != "" || importLink == "" {
@@ -447,29 +462,31 @@ func (s *viewState) renderMagpieDialogActions(c *ui.Context) {
 	}
 
 	if !hasMagpie {
-		outlineButton(c.Key("magpie-dialog-try-open"), tr(c, "services.magpie.action.try_open")).OnClick(func() {
-			s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
+		outlineButton(tr("services.magpie.action.try_open")).Key("magpie-try-open").OnClick(func() {
+			s.openMagpieExternalURL(importLink, s.handleMagpieDeepLinkResult)
 		})
-		trailingIconButton(c.Key("magpie-dialog-download"), components.ButtonPrimary, tr(c, "services.magpie.action.download"), remixicon.ArrowUpRight).OnClick(func() {
-			s.openMagpieExternalURL(c, core.MagpieWebsiteURL, func(err error) {
+		trailingIconButton(design.ButtonPrimary, tr("services.magpie.action.download"), remixicon.ArrowUpRight).Key("magpie-download").OnClick(func() {
+			s.openMagpieExternalURL(core.MagpieWebsiteURL, func(err error) {
 				if err != nil {
 					s.enqueueErrorToast(l10n.TR("services.magpie.toast.website_failed"))
+					s.notify()
 					return
 				}
 				s.enqueueStatusToast(l10n.TR("services.magpie.toast.website_opened"))
+				s.notify()
 			})
 		})
 		return
 	}
 
-	primaryLabel := tr(c, "services.magpie.action.connect")
+	primaryLabel := tr("services.magpie.action.connect")
 	switch {
 	case st.ProviderConfigured && (!st.ProviderURLMatches || !st.ProviderCurrentExposed):
-		primaryLabel = tr(c, "services.magpie.action.update")
+		primaryLabel = tr("services.magpie.action.update")
 	case st.ProviderConfigured:
-		primaryLabel = tr(c, "services.magpie.action.reopen")
+		primaryLabel = tr("services.magpie.action.reopen")
 	}
-	leadingIconButton(c.Key("magpie-dialog-open-import"), components.ButtonPrimary, magpieBrandIcon, primaryLabel).OnClick(func() {
-		s.openMagpieExternalURL(c, importLink, s.handleMagpieDeepLinkResult)
+	leadingIconButton(design.ButtonPrimary, magpieBrandIcon, primaryLabel).Key("magpie-primary").OnClick(func() {
+		s.openMagpieExternalURL(importLink, s.handleMagpieDeepLinkResult)
 	})
 }

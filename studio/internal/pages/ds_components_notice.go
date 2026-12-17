@@ -1,38 +1,42 @@
 package pages
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/design"
 )
 
-func renderQuietInlineNotice(c, bannerCtx *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale, hasExplicitKey bool) {
-	t := tokens(c)
+func renderQuietInlineNotice(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale, hasExplicitKey bool) {
+	t := tokens()
 	compact := opts.Size == bannerCompact
-	align := ui.Center
+	align := s.Center
 	if opts.Title != "" {
-		align = ui.Start
+		align = s.Start
 	}
-	row := ui.Row(bannerCtx).FillWidth().AlignItems(align).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0)
+	row := ui.Row().Style(s.Width(s.Fill), s.Align(align), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.ControlY, 0))
+	if hasExplicitKey {
+		row.Key(opts.Key)
+	}
 	if !opts.NoTransition {
 		if hasExplicitKey {
-			row.Transition(collapseTransition(c))
+			row.Style(collapseTransition())
 		} else {
-			row.Transition(sizeHeightTransition(c))
+			row.Style(sizeHeightTransition())
 		}
 	}
 	row.Children(func() {
-		renderQuietNoticeLeading(c, opts, icon, scale)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-			renderNoticeBodyText(c, opts, compact, opts.Kind != stateSuccess)
+		renderQuietNoticeLeading(opts, icon, scale)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+			renderNoticeBodyText(opts, compact, opts.Kind != stateSuccess)
 		})
 	})
 }
 
-func renderQuietNoticeLeading(c *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens(c)
+func renderQuietNoticeLeading(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
+	t := tokens()
 	if opts.Kind == stateSuccess || opts.Icon != nil {
-		ui.Box(c).Shrink(0).Children(func() {
-			components.Icon(c, icon).Size(14, 14).TextColor(semanticAccentColor(c, scale))
+		ui.Box().Style(s.NoShrink(true)).Children(func() {
+			design.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(semanticAccentColor(scale)))
 		})
 		return
 	}
@@ -40,44 +44,44 @@ func renderQuietNoticeLeading(c *ui.Context, opts noticeBannerOptions, icon func
 	if opts.Title != "" {
 		topPad = t.Space.Inset.ControlY
 	}
-	ui.Box(c).Padding(topPad, 0, 0, 0).Shrink(0).Children(func() {
-		ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Background(scale.Solid)
+	ui.Box().Style(s.Padding(topPad, 0, 0, 0), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(t.Radius.Full), s.Background(scale.Solid))
 	})
 }
 
-func renderNoticeBannerContent(c *ui.Context, opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens(c)
+func renderNoticeBannerContent(opts noticeBannerOptions, icon func() *ui.SVG, scale stateColorScale) {
+	t := tokens()
 	compact := opts.Size == bannerCompact
 	hasDetails := opts.Details != nil
 	boxedIcon := hasDetails || (!compact && opts.Title != "")
-	headerAlign := ui.Center
+	headerAlign := s.Center
 	if !boxedIcon && opts.Title != "" && opts.Actions == nil {
-		headerAlign = ui.Start
+		headerAlign = s.Start
 	}
 	gap := t.Space.Rel.Group
 	if compact {
 		gap = t.Space.Rel.Tight
 	}
-	ui.Row(c).FillWidth().AlignItems(headerAlign).Wrap().Gap(gap).Children(func() {
-		renderNoticeHeaderIcon(c, boxedIcon, icon, scale)
-		ui.Column(c).Grow(1).MinWidth(140).Gap(t.Space.Rel.Atomic).Children(func() {
-			renderNoticeBodyText(c, opts, compact, false)
+	ui.Row().Style(s.Width(s.Fill), s.Align(headerAlign), s.Wrap(true), s.Gap(gap)).Children(func() {
+		renderNoticeHeaderIcon(boxedIcon, icon, scale)
+		ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+			renderNoticeBodyText(opts, compact, false)
 		})
 		if opts.Actions != nil {
-			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(opts.Actions)
+			ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(opts.Actions)
 		}
 	})
 	if opts.Details != nil {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(opts.Details)
+		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Group)).Children(opts.Details)
 	}
 }
 
-func renderNoticeHeaderIcon(c *ui.Context, boxed bool, icon func() *ui.SVG, scale stateColorScale) {
+func renderNoticeHeaderIcon(boxed bool, icon func() *ui.SVG, scale stateColorScale) {
 	if boxed {
-		noticeIconBadge(c, icon, scale)
+		noticeIconBadge(icon, scale)
 		return
 	}
-	ui.Box(c).Shrink(0).Children(func() {
-		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+	ui.Box().Style(s.NoShrink(true)).Children(func() {
+		design.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
 	})
 }

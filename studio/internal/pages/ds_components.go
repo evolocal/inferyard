@@ -1,8 +1,8 @@
 package pages
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -57,24 +57,27 @@ type emptyStateOptions struct {
 	Action      func()
 }
 
-func styleButtonSize(c *ui.Context, b ui.Element, size controlSize) ui.Element {
-	m := tactileButtonMetricsFor(c, size)
-	return b.Shrink(0).
-		MinHeight(m.Height).
-		Padding(0, m.PaddingX).
-		Radius(m.Radius).
-		MaxWidthPercent(100).
-		AlignSelf(ui.Start).
-		FontSize(m.LabelSize).
-		FontWeight(600)
+func styleButtonSize(b ui.Element, size controlSize) ui.Element {
+	m := tactileButtonMetricsFor(size)
+	return b.Style(
+		s.NoShrink(true),
+		s.MinHeight(m.Height),
+		s.Padding(0, m.PaddingX),
+		s.Radius(m.Radius),
+		s.MaxWidth(s.Percent(100)),
+		s.AlignSelf(s.Start),
+		s.FontSize(m.LabelSize),
+		s.FontWeight(600),
+	)
 }
 
-func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.ButtonVariant, size controlSize) ui.Element {
-	m := tactileButtonMetricsFor(c, size)
+func applyButtonVariantStyle(b ui.Element, variant design.ButtonVariant, size controlSize) ui.Element {
+	c := ui.Current()
+	m := tactileButtonMetricsFor(size)
 	vt := tactileButtonTokensFor(variant, c.Theme().Dark)
-	applyTactileButtonMaterial(c, b, vt, m)
-	if variant == components.ButtonLink {
-		b.Padding(0, tokens(c).Space.Rel.Atomic, 0, 0).Cursor(ui.CursorPointer)
+	applyTactileButtonMaterial(b, vt, m)
+	if variant == design.ButtonLink {
+		b.Style(s.Padding(0, tokens().Space.Rel.Atomic, 0, 0), s.Cursor(s.CursorPointer))
 	}
 	return b
 }
@@ -82,32 +85,24 @@ func applyButtonVariantStyle(c *ui.Context, b ui.Element, variant components.But
 type tactileTextButtonSpec struct {
 	label          string
 	leadingIcon    func() *ui.SVG
-	labelColor     ui.Color
-	underlineColor ui.Color
+	labelColor     s.Color
+	underlineColor s.Color
 	hovered        bool
 	pressed        bool
 }
 
-func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButtonMetrics, spec tactileTextButtonSpec) {
-	nudgeTarget := float32(0)
-	if spec.hovered || spec.pressed {
-		nudgeTarget = m.ArrowNudgeX
-	}
-	nudgeX := b.AnimateTo("tactile-arrow-x", nudgeTarget, ui.Animation{
-		Duration: scaledButtonDuration(c, buttonTransformDuration),
-		Ease:     motionEaseOut,
-	})
+func renderTactileTextButtonContent(b ui.Element, m tactileButtonMetrics, spec tactileTextButtonSpec) {
+	b.Group()
 	ulThick, ulCol := m.UnderlineThickness, spec.underlineColor
+	var labelEl ui.Element
 	b.Children(func() {
-		ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(m.ArrowGap).Children(func() {
+		ui.Row().Style(s.MinWidth(0), s.Align(s.Center), s.Gap(m.ArrowGap)).Children(func() {
 			if spec.leadingIcon != nil {
-				ui.Box(c).Size(m.IconSize, m.IconSize).Shrink(0).
-					Padding(0, 0, m.UnderlineOffset, 0).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					remixicon.Icon(c, spec.leadingIcon, m.IconSize, spec.labelColor, b)
+				ui.Box().Style(s.Width(m.IconSize), s.Height(m.IconSize), s.NoShrink(true), s.Padding(0, 0, m.UnderlineOffset, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					remixicon.Icon(spec.leadingIcon, m.IconSize, spec.labelColor, b)
 				})
 			}
-			labelWrap := ui.Box(c).MinWidth(0).Padding(0, 0, m.UnderlineOffset, 0)
+			labelWrap := ui.Box().Style(s.MinWidth(0), s.Padding(0, 0, m.UnderlineOffset, 0))
 			labelWrap.Draw(func(p *ui.Painter, r ui.Rect) {
 				if ulCol.A > 0 && r.W > 0 {
 					y := r.Y + r.H - ulThick
@@ -115,21 +110,27 @@ func renderTactileTextButtonContent(c *ui.Context, b ui.Element, m tactileButton
 				}
 			})
 			labelWrap.Children(func() {
-				ui.Text(c, spec.label).FontSize(m.LabelSize).FontWeight(600).TextColor(spec.labelColor).MinWidth(0).SingleLine()
+				labelEl = ui.Text(spec.label).Style(s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true))
 			})
-			arrowSlot := ui.Box(c).Size(m.ArrowSize, m.ArrowSize).Shrink(0).
-				Margin(0, 0, m.UnderlineOffset, 0).
-				AlignItems(ui.Center).Justify(ui.Center)
-			if nudgeX != 0 {
-				arrowSlot.Translate(nudgeX, 0)
+			arrowAttrs := []s.Attr{
+				s.Width(m.ArrowSize), s.Height(m.ArrowSize), s.NoShrink(true),
+				s.Margin(0, 0, m.UnderlineOffset, 0), s.Align(s.Center), s.Justify(s.Center),
+				s.GroupHover(s.X(m.ArrowNudgeX)),
 			}
+			if !design.MotionInstant() {
+				arrowAttrs = append(arrowAttrs, ui.Animate(&ui.Transition{
+					Animation: ui.Animation{Duration: scaledButtonDuration(buttonTransformDuration), Ease: motionEaseOut},
+					Pose:      true,
+				}))
+			}
+			arrowSlot := ui.Box().Style(arrowAttrs...)
 			arrowSlot.Children(func() {
-				components.Icon(c, remixicon.ArrowRight).Size(m.ArrowSize, m.ArrowSize).TextColor(spec.labelColor).Role(ui.RoleNone)
+				design.Icon(remixicon.ArrowRight).Style(s.Width(m.ArrowSize), s.Height(m.ArrowSize), s.TextColor(spec.labelColor)).Role(ui.RoleNone)
 			})
 		})
 	})
-	if b.Truncated() && spec.label != "" {
-		studioTooltip(c, b, spec.label)
+	if spec.label != "" {
+		tooltipOnParentIfTruncated(b, labelEl, spec.label, m.LabelSize, 600)
 	}
 }
 
@@ -140,76 +141,78 @@ func dotBadgeSlotSize(size controlSize) float32 {
 	return 14
 }
 
-func dotBadgeChrome(c *ui.Context, size controlSize) float32 {
-	return dotBadgeSlotSize(size) + tokens(c).Space.Rel.Atomic
+func dotBadgeChrome(size controlSize) float32 {
+	return dotBadgeSlotSize(size) + tokens().Space.Rel.Atomic
 }
 
-func dotBadgeMinWidth(c *ui.Context, fontSize, extra float32, labels ...string) float32 {
+func dotBadgeMinWidth(fontSize, extra float32, labels ...string) float32 {
 	var maxW float32
 	for _, label := range labels {
-		if w := tabularSampleWidth(c, label, fontSize, 400); w > maxW {
+		if w := tabularSampleWidth(label, fontSize, 400); w > maxW {
 			maxW = w
 		}
 	}
 	return maxW + extra
 }
 
-func outlineButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+func outlineButton(label string) ui.Element {
+	return sizedButton(design.ButtonOutline, sizeMD, label)
 }
-func tertiaryButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonOutline, sizeMD, label)
+func tertiaryButton(label string) ui.Element {
+	return sizedButton(design.ButtonOutline, sizeMD, label)
 }
-func ghostButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonGhost, sizeMD, label)
+func ghostButton(label string) ui.Element {
+	return sizedButton(design.ButtonGhost, sizeMD, label)
 }
-func textButton(c *ui.Context, label string) ui.Element {
-	return sizedButton(c, components.ButtonLink, sizeMD, label)
+func textButton(label string) ui.Element {
+	return sizedButton(design.ButtonLink, sizeMD, label)
 }
 
-func iconButton(c *ui.Context, icon func() *ui.SVG, label string, style components.IconButtonStyle) ui.Element {
-	t := tokens(c)
+func iconButton(icon func() *ui.SVG, label string, st design.IconButtonStyle) ui.Element {
+	t := tokens()
 	rad := t.Radius.Control
-	if style == components.IconButtonCompact {
+	if st == design.IconButtonCompact {
 		rad = t.Radius.SM
 	}
-	b := components.IconButton(c, icon(), "", style).Radius(rad)
-	if style == components.IconButtonCompact {
-		b.MinWidth(t.Control.XS).MinHeight(t.Control.XS)
+	b := design.IconButton(icon(), "", st).Style(s.Radius(rad))
+	if st == design.IconButtonCompact {
+		b.Style(s.MinWidth(t.Control.XS), s.MinHeight(t.Control.XS))
 	}
 	if label != "" {
 		b.Label(label)
-		studioTooltip(c, b, label)
+		studioTooltip(b, label)
 	}
 	return b
 }
 
-func sizedButton(c *ui.Context, variant components.ButtonVariant, size controlSize, label string) ui.Element {
-	if variant == components.ButtonLink {
-		m := tactileButtonMetricsFor(c, size)
+func sizedButton(variant design.ButtonVariant, size controlSize, label string) ui.Element {
+	c := ui.Current()
+	if variant == design.ButtonLink {
+		m := tactileButtonMetricsFor(size)
 		vt := tactileButtonTokensFor(variant, c.Theme().Dark)
-		b := styleButtonSize(c, ui.ButtonBase(c).Role(ui.RoleButton).Cursor(ui.CursorPointer), size).
-			Padding(0, tokens(c).Space.Rel.Atomic, 0, 0)
+		b := styleButtonSize(ui.ButtonBase().Role(ui.RoleButton).Style(s.Cursor(s.CursorPointer)), size).
+			Style(s.Padding(0, tokens().Space.Rel.Atomic, 0, 0))
 		if label != "" {
 			b.Label(label)
 		}
-		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(c, b, vt, m)
+		labelColor, underlineColor, hovered, pressed := applyTactileButtonMaterial(b, vt, m)
 		if label != "" {
-			renderTactileTextButtonContent(c, b, m, tactileTextButtonSpec{label: label, labelColor: labelColor, underlineColor: underlineColor, hovered: hovered, pressed: pressed})
+			renderTactileTextButtonContent(b, m, tactileTextButtonSpec{label: label, labelColor: labelColor, underlineColor: underlineColor, hovered: hovered, pressed: pressed})
 		}
 		return b
 	}
-	b := styleButtonSize(c, components.Button(c, label, variant), size)
-	b = applyButtonVariantStyle(c, b, variant, size)
-	if label != "" && b.Truncated() {
-		studioTooltip(c, b, label)
+	b := styleButtonSize(design.Button(label, variant), size)
+	b = applyButtonVariantStyle(b, variant, size)
+	if label != "" {
+		tooltipOnParentIfTruncated(b, b, label, tactileButtonMetricsFor(size).LabelSize, 600)
 	}
 	return b
 }
 
-func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.Element {
-	t := tokens(c)
-	scale := stateScale(c, kind)
+func badge(label string, kind stateKind, opts badgeOptions) ui.Element {
+	c := ui.Current()
+	t := tokens()
+	scale := stateScale(kind)
 	fontSize := t.Type.Caption
 	padY, padX := t.Space.Inset.MicroY, t.Space.Inset.NestedX
 	if opts.Size == sizeSM {
@@ -218,42 +221,41 @@ func badge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.El
 	}
 	if opts.Style == badgeDot {
 		slotSize := dotBadgeSlotSize(opts.Size)
-		row := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Label(label)
+		row := ui.Row().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Label(label)
 		var txtEl ui.Element
 		row.Children(func() {
-			ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+			ui.Box().Style(s.Width(slotSize), s.Height(slotSize), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				if opts.Live {
 					pat := opts.LivePattern
 					if pat == "" {
 						pat = dots.PatternOrbit
 					}
-					dotLoader(c, pat, slotSize, scale.Solid, "")
+					dotLoader(pat, slotSize, scale.Solid, "")
 				} else {
 					dotSize := float32(6)
 					if opts.Size == sizeSM {
 						dotSize = 5
 					}
-					ui.Box(c).Size(dotSize, dotSize).Shrink(0).Radius(t.Radius.Full).Background(scale.Solid)
+					ui.Box().Style(s.Width(dotSize), s.Height(dotSize), s.NoShrink(true), s.Radius(t.Radius.Full), s.Background(scale.Solid))
 				}
 			})
-			txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+			txtEl = ui.Text(label).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.MinWidth(0), s.SingleLine(true))
 		})
-		tooltipOnParentIfTruncated(c, row, txtEl, label, fontSize, 400)
+		tooltipOnParentIfTruncated(row, txtEl, label, fontSize, 400)
 		return row
 	}
-	el := ui.Box(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(padY, padX).Radius(t.Radius.Full).Label(label)
+	el := ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center), s.Padding(padY, padX), s.Radius(t.Radius.Full)).Label(label)
 	switch {
 	case opts.Style == badgeOutline || c.Preferences().HighContrast:
-		el.Background(t.Color.Surface).Border(1, scale.Border)
+		el.Style(s.Background(t.Color.Surface), s.BorderWidth(1), s.BorderColor(scale.Border))
 	default:
-		el.Background(scale.SubtleBg).Border(1, ui.Color{})
+		el.Style(s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(s.Transparent))
 	}
 	var txtEl ui.Element
 	el.Children(func() {
-		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine()
+		txtEl = ui.Text(label).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(scale.Fg), s.MinWidth(0), s.SingleLine(true))
 	})
-	tooltipOnParentIfTruncated(c, el, txtEl, label, fontSize, 400)
+	tooltipOnParentIfTruncated(el, txtEl, label, fontSize, 400)
 	return el
 }
 
@@ -270,9 +272,10 @@ func defaultStateIcon(kind stateKind) func() *ui.SVG {
 	}
 }
 
-func semanticAccentColor(c *ui.Context, scale stateColorScale) ui.Color {
+func semanticAccentColor(scale stateColorScale) s.Color {
+	c := ui.Current()
 	if c.Preferences().HighContrast {
-		return tokens(c).Color.FgPrimary
+		return tokens().Color.FgPrimary
 	}
 	if c.Theme().Dark {
 		return scale.Fg
@@ -280,17 +283,18 @@ func semanticAccentColor(c *ui.Context, scale stateColorScale) ui.Color {
 	return scale.Solid
 }
 
-func applyNeutralNoticeStrip(c *ui.Context, el ui.Element, scale stateColorScale, compact bool) ui.Element {
-	t := tokens(c)
+func applyNeutralNoticeStrip(el ui.Element, scale stateColorScale, compact bool) ui.Element {
+	c := ui.Current()
+	t := tokens()
 	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	if compact {
 		padY, padX = t.Space.Inset.NestedY, t.Space.Inset.NestedX
 	}
-	el.Padding(padY, padX).Radius(t.Radius.Inset)
+	el.Style(s.Padding(padY, padX), s.Radius(t.Radius.Inset))
 	if c.Preferences().HighContrast {
-		return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, t.Radius.Inset)
+		return design.ApplyBorderOverlay(el.Style(s.Background(t.Color.Surface)), 1.5, scale.Solid, t.Radius.Inset)
 	}
-	return el.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+	return el.Style(s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
 }
 
 func isQuietInlineNotice(opts noticeBannerOptions) bool {
@@ -305,18 +309,19 @@ func isQuietInlineNotice(opts noticeBannerOptions) bool {
 	}
 }
 
-func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scale stateColorScale, compact, hasDetails bool) ui.Element {
-	t := tokens(c)
+func applyNoticeBannerSurface(el ui.Element, kind stateKind, scale stateColorScale, compact, hasDetails bool) ui.Element {
+	c := ui.Current()
+	t := tokens()
 	if hasDetails {
-		el.Padding(t.Card.PaddingY, t.Card.PaddingX).Radius(t.Radius.Surface)
+		el.Style(s.Padding(t.Card.PaddingY, t.Card.PaddingX), s.Radius(t.Radius.Surface))
 		if c.Preferences().HighContrast {
-			return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, t.Radius.Surface)
+			return design.ApplyBorderOverlay(el.Style(s.Background(t.Color.Surface)), 1.5, scale.Solid, t.Radius.Surface)
 		}
 		border := t.Color.BorderDefault
 		if kind == stateDanger || kind == stateWarning {
 			border = scale.Border
 		}
-		return applyShadow(el.Background(t.Color.Surface).Border(t.Card.Edge, border), t.Elevation.XS)
+		return applyShadow(el.Style(s.Background(t.Color.Surface), s.BorderWidth(t.Card.Edge), s.BorderColor(border)), t.Elevation.XS)
 	}
 	padY, padX := t.Space.Inset.NestedX, t.Space.Inset.Surface
 	rad := t.Radius.Inset
@@ -324,35 +329,32 @@ func applyNoticeBannerSurface(c *ui.Context, el ui.Element, kind stateKind, scal
 		padY, padX = t.Space.Inset.NestedY, t.Space.Inset.NestedX
 		rad = t.Radius.Control
 	}
-	el.Padding(padY, padX).Radius(rad)
+	el.Style(s.Padding(padY, padX), s.Radius(rad))
 	if c.Preferences().HighContrast {
-		return design.ApplyBorderOverlay(el.Background(t.Color.Surface), 1.5, scale.Solid, rad)
+		return design.ApplyBorderOverlay(el.Style(s.Background(t.Color.Surface)), 1.5, scale.Solid, rad)
 	}
 	if kind == stateDanger || kind == stateWarning {
-		return el.Background(scale.SubtleBg).Border(1, scale.Border)
+		return el.Style(s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(scale.Border))
 	}
-	return el.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+	return el.Style(s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(t.Color.BorderSubtle))
 }
 
-func noticeIconBadge(c *ui.Context, icon func() *ui.SVG, scale stateColorScale) {
-	t := tokens(c)
-	box := ui.Box(c).Size(28, 28).Shrink(0).Radius(t.Radius.Control).
-		AlignItems(ui.Center).Justify(ui.Center).
-		Background(scale.SubtleBg).
-		Border(1, pick(c.Preferences().HighContrast, scale.Solid, ui.Color{}))
+func noticeIconBadge(icon func() *ui.SVG, scale stateColorScale) {
+	t := tokens()
+	box := ui.Box().Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(t.Radius.Control), s.Align(s.Center), s.Justify(s.Center), s.Background(scale.SubtleBg), s.BorderWidth(1), s.BorderColor(pick(currentPreferences().HighContrast, scale.Solid, s.Transparent)))
 	box.Children(func() {
-		components.Icon(c, icon).Size(15, 15).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
+		design.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
 	})
 }
 
-func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quietInfo bool) {
-	t := tokens(c)
+func renderNoticeBodyText(opts noticeBannerOptions, compact, quietInfo bool) {
+	t := tokens()
 	if opts.Title != "" {
 		size := t.Type.Body
 		if compact {
 			size = t.Type.Caption
 		}
-		balancedText(c, opts.Title).FontWeight(600).FontSize(size).TextColor(t.Color.FgPrimary)
+		balancedText(opts.Title).Style(s.FontWeight(600), s.FontSize(size), s.TextColor(t.Color.FgPrimary))
 	}
 	if opts.Message != "" {
 		size := t.Type.Body
@@ -369,81 +371,79 @@ func renderNoticeBodyText(c *ui.Context, opts noticeBannerOptions, compact, quie
 		} else if opts.Details != nil {
 			weight = 500
 		}
-		el := prettyText(c, opts.Message).FontSize(size).Role(ui.RoleStatus).TextColor(msgColor)
+		el := prettyText(opts.Message).Style(s.FontSize(size), s.TextColor(msgColor)).Role(ui.RoleStatus)
 		if weight != 400 {
-			el.FontWeight(weight)
+			el.Style(s.FontWeight(weight))
 		}
 	}
 }
 
-func noticeBanner(c *ui.Context, opts noticeBannerOptions) {
+func noticeBanner(opts noticeBannerOptions) {
 	if opts.Title == "" && opts.Message == "" && opts.Actions == nil && opts.Details == nil {
 		return
 	}
-	t := tokens(c)
-	scale := stateScale(c, opts.Kind)
+	t := tokens()
+	scale := stateScale(opts.Kind)
 	icon := opts.Icon
 	if icon == nil {
 		icon = defaultStateIcon(opts.Kind)
 	}
 	compact := opts.Size == bannerCompact
 	hasDetails := opts.Details != nil
-	bannerCtx := c
 	hasExplicitKey := opts.Key != ""
-	if hasExplicitKey {
-		bannerCtx = c.Key(opts.Key)
-	}
 	if isQuietInlineNotice(opts) {
-		renderQuietInlineNotice(c, bannerCtx, opts, icon, scale, hasExplicitKey)
+		renderQuietInlineNotice(opts, icon, scale, hasExplicitKey)
 		return
 	}
 	outerGap := t.Space.Rel.Tight
 	if hasDetails {
 		outerGap = t.Space.Rel.Group
 	}
-	col := ui.Column(bannerCtx).FillWidth().Gap(outerGap)
+	col := ui.Column().Style(s.Width(s.Fill), s.Gap(outerGap))
+	if hasExplicitKey {
+		col.Key(opts.Key)
+	}
 	if !opts.NoTransition {
 		if hasExplicitKey {
-			col.Transition(collapseTransition(c))
+			col.Style(collapseTransition())
 		} else {
-			col.Transition(sizeHeightTransition(c))
+			col.Style(sizeHeightTransition())
 		}
 	}
-	strip := applyNoticeBannerSurface(c, col, opts.Kind, scale, compact, hasDetails)
+	strip := applyNoticeBannerSurface(col, opts.Kind, scale, compact, hasDetails)
 	strip.Children(func() {
-		renderNoticeBannerContent(c, opts, icon, scale)
+		renderNoticeBannerContent(opts, icon, scale)
 	})
 }
 
-func infoBanner(c *ui.Context, message string) {
+func infoBanner(message string) {
 	if message == "" {
 		return
 	}
-	noticeBanner(c, noticeBannerOptions{Kind: stateInfo, Message: message})
+	noticeBanner(noticeBannerOptions{Kind: stateInfo, Message: message})
 }
 
-func emptyState(c *ui.Context, opts emptyStateOptions) {
-	t := tokens(c)
-	col := ui.Column(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
-		Gap(t.Space.Rel.Tight).Padding(t.Card.EmptyPadding, t.Space.Inset.Surface)
+func emptyState(opts emptyStateOptions) {
+	t := tokens()
+	col := ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Card.EmptyPadding, t.Space.Inset.Surface))
 	switch opts.Surface {
 	case emptyCard:
-		applyMaterial(c, col, materialCard)
+		applyMaterial(col, materialCard)
 	case emptySunken:
-		applyMaterial(c, col, materialSunken)
+		applyMaterial(col, materialSunken)
 	}
 	col.Children(func() {
 		if opts.Icon != nil {
-			components.Icon(c, opts.Icon).Size(28, 28).TextColor(t.Color.FgTertiary)
+			design.Icon(opts.Icon).Style(s.Width(28), s.Height(28), s.TextColor(t.Color.FgTertiary))
 		}
 		if opts.Title != "" {
-			balancedText(c, opts.Title).Bold().FontSize(t.Type.Section).TextColor(t.Color.FgPrimary)
+			balancedText(opts.Title).Style(s.FontWeight(s.Bold), s.FontSize(t.Type.Section), s.TextColor(t.Color.FgPrimary))
 		}
 		if opts.Description != "" {
-			prettyText(c, opts.Description).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(opts.Description).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary))
 		}
 		if opts.Action != nil {
-			ui.Row(c).Padding(t.Space.Inset.ControlY, 0, 0, 0).Children(opts.Action)
+			ui.Row().Style(s.Padding(t.Space.Inset.ControlY, 0, 0, 0)).Children(opts.Action)
 		}
 	})
 }

@@ -3,12 +3,13 @@ package pages
 import (
 	"context"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -293,23 +294,25 @@ func nodeWorkspacePlaceholder(node core.NodeSnapshot) string {
 	return pick(nodeUsesWindowsPaths(node), `D:\InferYard`, "/data/inferyard")
 }
 
-func (s *viewState) renderNodeWorkspaceField(c *ui.Context, node core.NodeSnapshot) {
-	t := tokens(c)
+func (s *viewState) renderNodeWorkspaceField(node core.NodeSnapshot) {
+	t := tokens()
+	bindSignal(&s.nodes.configWorkspaceDraft, true)
 	current := strings.TrimSpace(node.Record.WorkspaceRoot)
 	trimmed := strings.TrimSpace(s.nodes.configWorkspaceDraft)
 	valid := nodeModelDirAbsolute(node, trimmed)
-	validation := pick(trimmed != "" && !valid, tr(c, "nodes.lib.path_absolute"), "")
+	validation := pick(trimmed != "" && !valid, tr("nodes.lib.path_absolute"), "")
 	canSave := node.Online && !s.busy && valid && trimmed != current
 	save := func() {
 		if canSave {
 			s.saveNodeWorkspace(node, trimmed)
+			s.notify()
 		}
 	}
-	ui.Column(c.Key("node-workspace-field")).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
-		monoFieldWithSubmit(c, tr(c, "nodes.config.workspace_label"), tr(c, "nodes.config.workspace_desc"),
+	ui.Column().Key("node-workspace-field").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		monoFieldWithSubmit(tr("nodes.config.workspace_label"), tr("nodes.config.workspace_desc"),
 			nodeWorkspacePlaceholder(node), validation, &s.nodes.configWorkspaceDraft, save)
-		dialogActionsRow(c, func() {
-			outlineButton(c, tr(c, "nodes.config.workspace_save")).Disabled(!canSave).OnClick(save)
+		dialogActionsRow(func() {
+			outlineButton(tr("nodes.config.workspace_save")).Disabled(!canSave).OnClick(save)
 		})
 	})
 }
@@ -344,27 +347,27 @@ func (s *viewState) saveNodeWorkspace(node core.NodeSnapshot, dir string) {
 	})
 }
 
-func (s *viewState) sidebarTunnelRow(c *ui.Context) {
+func (s *viewState) sidebarTunnelRow() {
 	tunnels := s.nodes.tunnels
 	if len(tunnels) == 0 {
 		return
 	}
-	label := trf(c, "nodes.tunnels.status", "count", len(tunnels))
-	s.sidebarStatusRow(c, sidebarStatusSpec{
+	label := trf("nodes.tunnels.status", "count", len(tunnels))
+	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-tunnel-status", label: label, ariaLabel: label,
 		badgeText: fmt.Sprintf("%d", len(tunnels)), kind: stateActive, highlight: true, progress: -1,
 		leading: func() {
-			components.Icon(c, remixicon.Link).Size(15, 15).TextColor(stateColor(c, stateActive)).Role(ui.RoleNone)
+			design.Icon(remixicon.Link).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(stateActive))).Role(ui.RoleNone)
 		},
 		open: &s.nodes.tunnelsOpen,
 		pop: func(close func()) {
-			title := tr(c, "nodes.tunnels.title")
-			vStack(c, tokens(c).Space.Rel.Tight, func() {
-				heading(c, title, 3)
-				verticalFadeScrollBleed(c, "sidebar-tunnels", 320, title, tokens(c).Card.Padding, func() {
-					vStack(c, tokens(c).Space.Rel.Tight, func() {
+			title := tr("nodes.tunnels.title")
+			vStack(tokens().Space.Rel.Tight, func() {
+				heading(title, 3)
+				verticalFadeScrollBleed("sidebar-tunnels", 320, title, tokens().Card.Padding, func() {
+					vStack(tokens().Space.Rel.Tight, func() {
 						for _, tunnel := range tunnels {
-							s.tunnelRow(c, tunnel)
+							s.tunnelRow(tunnel)
 						}
 					})
 				})
@@ -373,68 +376,62 @@ func (s *viewState) sidebarTunnelRow(c *ui.Context) {
 	})
 }
 
-func (s *viewState) tunnelRow(c *ui.Context, tunnel remote.TunnelInfo) {
-	t := tokens(c)
-	applyMaterial(c, ui.Row(c.Key("tunnel-"+tunnel.TunnelID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control), materialSunken).Children(func() {
-		vGrow(c, t.Space.Rel.Atomic, func() {
-			truncTextMiddle(c, tunnel.NodeName+" · "+tunnel.ModelName, t.Type.Caption, 700, t.Color.FgPrimary, false)
+func (s *viewState) tunnelRow(tunnel remote.TunnelInfo) {
+	t := tokens()
+	applyMaterial(ui.Row().Key("tunnel-"+tunnel.TunnelID).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control)), materialSunken).Children(func() {
+		vGrow(t.Space.Rel.Atomic, func() {
+			truncTextMiddle(tunnel.NodeName+" · "+tunnel.ModelName, t.Type.Caption, 700, t.Color.FgPrimary, false)
 			line := fmt.Sprintf(":%d → %s", tunnel.RemotePort, tunnel.LocalURL)
-			truncText(c, line, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle().Selectable()
+			truncText(line, t.Type.Caption, 400, t.Color.FgSecondary, true).TruncateMiddle().Selectable()
 		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
-			outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).Label(tr(c, "nodes.tunnels.copy") + " · " + tunnel.ModelName).
-				OnClick(func() { s.copyTunnelEndpoint(c, tunnel.LocalURL) })
-			outlineIconButton(c, remixicon.Unlink, tr(c, "nodes.tunnels.close")).Label(tr(c, "nodes.tunnels.close") + " · " + tunnel.ModelName).
-				OnClick(func() { s.closeTunnel(tunnel.TunnelID) })
+		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			outlineIconButton(remixicon.Copy, tr("nodes.tunnels.copy")).Label(tr("nodes.tunnels.copy") + " · " + tunnel.ModelName).
+				OnClick(func() { s.copyTunnelEndpoint(tunnel.LocalURL) })
+			outlineIconButton(remixicon.Unlink, tr("nodes.tunnels.close")).Label(tr("nodes.tunnels.close") + " · " + tunnel.ModelName).
+				OnClick(func() { s.closeTunnel(tunnel.TunnelID); s.notify() })
 		})
 	})
 }
 
-func (s *viewState) copyTunnelEndpoint(c *ui.Context, endpoint string) {
-	s.copyToClipboardKeys(c, endpoint, "nodes.tunnels.copied", "nodes.tunnels.copy_failed")
+func (s *viewState) copyTunnelEndpoint(endpoint string) {
+	s.copyToClipboardKeys(endpoint, "nodes.tunnels.copied", "nodes.tunnels.copy_failed")
 }
 
-func (s *viewState) remoteTunnelBar(c *ui.Context, nodeID, serviceID string, port int) {
-	t := tokens(c)
+func (s *viewState) remoteTunnelBar(nodeID, serviceID string, port int) {
+	t := tokens()
 	tunnel := s.tunnelForService(nodeID, serviceID)
-	enabled := tunnel != nil
-	before := enabled
 	nodeOnline := true
 	if node, ok := s.findNode(nodeID); ok {
 		nodeOnline = node.Online
 	}
-	disabledReason := pick(!nodeOnline, tr(c, "nodes.remote.offline"), "")
-	applyMaterial(c, ui.Column(c.Key("remote-tunnel-bar-"+nodeID+"-"+serviceID)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).
-		Radius(t.Radius.Inset).Transition(sizeHeightTransition(c)), materialSunken).Children(func() {
-		labeledSwitchRowDisabled(c, tr(c, "nodes.tunnels.map_action"), tr(c, "nodes.tunnels.disabled_desc"), tr(c, "nodes.tunnels.map_action"), disabledReason, &enabled, !nodeOnline || s.busy)
-		collapseReveal(c, "remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
-			applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-				Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control), materialControl).Children(func() {
-				truncText(c, tunnel.LocalURL, t.Type.Caption, 400, t.Color.FgPrimary, true).Grow(1).TruncateMiddle().Selectable()
-				outlineIconButton(c, remixicon.Copy, tr(c, "nodes.tunnels.copy")).OnClick(func() { s.copyTunnelEndpoint(c, tunnel.LocalURL) })
+	disabledReason := pick(!nodeOnline, tr("nodes.remote.offline"), "")
+	enabled := bindSettingDraft(tunnel != nil, func(next bool) {
+		if next {
+			for _, node := range s.nodes.snapshots {
+				if node.Record.NodeID != nodeID {
+					continue
+				}
+				for _, service := range node.Services {
+					if service.ServiceID == serviceID {
+						s.openServiceTunnel(node, service)
+						return
+					}
+				}
+			}
+			return
+		}
+		if cur := s.tunnelForService(nodeID, serviceID); cur != nil {
+			s.closeTunnel(cur.TunnelID)
+		}
+	})
+	applyMaterial(ui.Column().Key("remote-tunnel-bar-"+nodeID+"-"+serviceID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), sizeHeightTransition()), materialSunken).Children(func() {
+		labeledSwitchRowDisabled(tr("nodes.tunnels.map_action"), tr("nodes.tunnels.disabled_desc"), tr("nodes.tunnels.map_action"), disabledReason, enabled, !nodeOnline || s.busy)
+		collapseReveal("remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
+			applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)), materialControl).Children(func() {
+				truncText(tunnel.LocalURL, t.Type.Caption, 400, t.Color.FgPrimary, true).Style(style.Grow(1)).TruncateMiddle().Selectable()
+				outlineIconButton(remixicon.Copy, tr("nodes.tunnels.copy")).OnClick(func() { s.copyTunnelEndpoint(tunnel.LocalURL) })
 			})
 		})
 	})
-	if enabled == before {
-		return
-	}
-	if enabled {
-		for _, node := range s.nodes.snapshots {
-			if node.Record.NodeID != nodeID {
-				continue
-			}
-			for _, service := range node.Services {
-				if service.ServiceID == serviceID {
-					s.openServiceTunnel(node, service)
-					return
-				}
-			}
-		}
-		return
-	}
-	if tunnel != nil {
-		s.closeTunnel(tunnel.TunnelID)
-	}
 	_ = port
 }

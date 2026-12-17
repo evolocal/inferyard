@@ -4,15 +4,15 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/components/chart"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -26,7 +26,7 @@ type resourceSeries struct {
 
 type resourceChartState struct {
 	source string
-	chart  chart.State
+	chart  design.ChartState
 }
 
 type resourceViewCache struct {
@@ -90,8 +90,8 @@ func resourceSeriesData(samples []core.ResourceSample) []resourceSeries {
 
 func finite(v *float64) bool { return v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) }
 
-func resourceLineData(series resourceSeries, color ui.Color) chart.Data {
-	data := chart.Data{Labels: make([]string, len(series.points))}
+func resourceLineData(series resourceSeries, color style.Color) design.ChartData {
+	data := design.ChartData{Labels: make([]string, len(series.points))}
 	values := make([]float64, len(series.points))
 	var origin int64
 	for i, point := range series.points {
@@ -112,59 +112,61 @@ func resourceLineData(series resourceSeries, color ui.Color) chart.Data {
 			}
 		}
 	}
-	data.Series = []chart.Series{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
+	data.Series = []design.ChartSeries{{ID: series.id, Label: series.source.Name, Color: color, Values: values}}
 	return data
 }
 
-func sourceLabelFor(c *ui.Context, source core.ResourceSource) string {
-	return cmp.Or(source.Name, tr(c, "chart.source.unrecorded"))
+func sourceLabelFor(source core.ResourceSource) string {
+	return cmp.Or(source.Name, tr("chart.source.unrecorded"))
 }
 
 func formatValWithUnit(val, unit string) string {
 	return pick(unit == "%" || unit == "", val+unit, val+" "+unit)
 }
 
-func latestResourceReading(c *ui.Context, series resourceSeries) string {
+func latestResourceReading(series resourceSeries) string {
 	for i := len(series.points) - 1; i >= 0; i-- {
 		if pt := series.points[i]; finite(pt.Value) && pt.MissingReason == nil {
-			return formatValWithUnit(formatResourceSample(c, pt))
+			return formatValWithUnit(formatResourceSample(pt))
 		}
 	}
 	return ""
 }
 
-func (s *viewState) resourceViewForTask(c *ui.Context, task core.RunTask, samples []core.ResourceSample) {
-	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, tokens(c)
-	cardBox := applyMaterial(c, ui.Column(c.Key("detail-resource-card")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialCard)
-	cardInnerW := max(float32(200), containerWidth(c, cardBox, 0)-t.Card.Padding*2-2)
+func (s *viewState) resourceViewForTask(task core.RunTask, samples []core.ResourceSample) {
+	c := ui.Current()
+	active, t := !terminal(task.State) && task.State != "cancelling" && !task.Queued, tokens()
+	cardBox := applyMaterial(ui.Column().Key("detail-resource-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialCard)
+	cardInnerW := max(float32(200), containerWidth(cardBox, 0)-t.Card.Padding*2-2)
 	cardBox.Children(func() {
-		withContainerWidthHint(c, cardInnerW, func() {
+		withContainerWidthHint(cardInnerW, func() {
 			series, selected := s.cachedResourceSeries(task.TaskId, samples)
 			sampleCount := pick(len(series) == 0, len(samples), len(selected))
-			sampleBadgeMinW := tabularSampleWidth(c, trf(c, "chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				heading(c, tr(c, "common.loading.resource_chart_title"), 2)
-				ui.Box(c).Grow(1)
-				smBadge(c, trf(c, "chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft).MinWidth(sampleBadgeMinW)
-			}).FillWidth()
-			visibleMetrics := visibleResourceMetrics(c, series)
-			chartHost := ui.Column(c).FillWidth().MinWidth(0).MinHeight(200).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
-			chartCols := gridColumnsForWidth(c, containerWidth(c, chartHost, 0), 300, t.Space.Rel.Group, 2)
+			sampleBadgeMinW := tabularSampleWidth(trf("chart.resource.sample_count", "count", 9999), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				heading(tr("common.loading.resource_chart_title"), 2)
+				ui.Box().Style(style.Grow(1))
+				smBadge(trf("chart.resource.sample_count", "count", sampleCount), stateNeutral, badgeSoft).Style(style.MinWidth(sampleBadgeMinW))
+			}).Style(style.Width(style.Fill))
+			visibleMetrics := visibleResourceMetrics(series)
+			chartHost := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(200), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
+			chartCols := gridColumnsForWidth(containerWidth(chartHost, 0), 300, t.Space.Rel.Group, 2)
 			chartHost.Children(func() {
 				if len(visibleMetrics) == 0 {
-					renderResourceEmptyState(c, task.TaskId, active, len(samples) > 0)
+					renderResourceEmptyState(task.TaskId, active, len(samples) > 0)
 					return
 				}
-				renderResourceMetricGrid(c, visibleMetrics, series, chartCols)
-				collapseReveal(c, "resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(c, selected) })
+				renderResourceMetricGrid(visibleMetrics, series, chartCols)
+				collapseReveal("resource-sample-fold", len(selected) > 0, 0, func() { s.resourceSampleFold(selected) })
 			})
 		})
 	})
 }
 
-func visibleResourceMetrics(c *ui.Context, series []resourceSeries) []resourceMetric {
+func visibleResourceMetrics(series []resourceSeries) []resourceMetric {
+	c := ui.Current()
 	var out []resourceMetric
-	for _, metric := range resourceMetrics(c, c.Theme()) {
+	for _, metric := range resourceMetrics(c.Theme()) {
 		if hasResourceMetric(series, metric.id) {
 			out = append(out, metric)
 		}
@@ -172,32 +174,39 @@ func visibleResourceMetrics(c *ui.Context, series []resourceSeries) []resourceMe
 	return out
 }
 
-func renderResourceEmptyState(c *ui.Context, taskID string, active, hasSamples bool) {
-	t := tokens(c)
-	emptyMsg := tr(c, pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
-	applyMaterial(c, ui.Row(c).FillWidth().MinHeight(184).AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), materialSunken).Children(func() {
+func renderResourceEmptyState(taskID string, active, hasSamples bool) {
+	t := tokens()
+	emptyMsg := tr(pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
+	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.MinHeight(184), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), materialSunken).Children(func() {
 		if active && !hasSamples {
-			dotMatrix(c, dotMatrixOptions{
+			dotMatrix(dotMatrixOptions{
 				Key: "resource-waiting-dots-" + taskID, Pattern: dots.PatternHeartbeat,
 				Lattice: dots.LatticeBar, Size: 18, Grid: 5, Color: t.Color.Active.Solid, Decorative: true,
 			})
 		} else {
-			components.Icon(c, remixicon.Activity).Size(14, 14).TextColor(t.Color.FgTertiary)
+			design.Icon(remixicon.Activity).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary))
 		}
-		prettyText(c, emptyMsg).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		prettyText(emptyMsg).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 	})
 }
 
-func renderResourceMetricGrid(c *ui.Context, visibleMetrics []resourceMetric, series []resourceSeries, chartCols int) {
-	t := tokens(c)
-	subLineH := shellLabelLineHeight(c)
-	grid := ui.Grid(c).FillWidth().Columns(chartCols).Gap(t.Space.Rel.Group)
-	grp := ui.Local(grid, "resource-hover-group", func() resourceHoverGroupState { return resourceHoverGroupState{} })
+type (
+	resourceHoverGroupKey struct{}
+	resourceChartStateKey struct{ metricID string }
+)
+
+func renderResourceMetricGrid(visibleMetrics []resourceMetric, series []resourceSeries, chartCols int) {
+	t := tokens()
+	subLineH := shellLabelLineHeight()
+	grid := ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(chartCols, style.Fr(1))), style.Gap(t.Space.Rel.Group))
+	grp := pageWindowState(resourceHoverGroupKey{}, func() resourceHoverGroupState { return resourceHoverGroupState{} })
+	if grp == nil {
+		grp = &resourceHoverGroupState{}
+	}
 	grp.AnyOverInPass = false
 	grid.Children(func() {
 		for _, metric := range visibleMetrics {
-			renderResourceMetricCard(c, grp, metric, series, subLineH)
+			renderResourceMetricCard(grp, metric, series, subLineH)
 		}
 	})
 	if !grp.AnyOverInPass {
@@ -205,8 +214,7 @@ func renderResourceMetricGrid(c *ui.Context, visibleMetrics []resourceMetric, se
 	}
 }
 
-func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {
-	c.Key(metric.id)
+func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {
 	var options []resourceSeries
 	for _, source := range series {
 		if source.source.Metric == metric.id {
@@ -216,36 +224,39 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 	if len(options) == 0 {
 		return
 	}
-	t := tokens(c)
-	container := applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialSunken)
-	state := ui.Local(container, "resource-chart", func() resourceChartState { return resourceChartState{chart: chart.State{Index: -1}} })
+	t := tokens()
+	container := applyMaterial(ui.Column().Key("resource-metric-"+metric.id).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), materialSunken)
+	state := pageWindowState(resourceChartStateKey{metricID: metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
+	if state == nil {
+		state = &resourceChartState{chart: design.ChartState{Index: -1}}
+	}
 	container.Children(func() {
 		chosen, data := defaultResourceSeries(options, metric.color)
 		if state.source != chosen.id {
 			state.source, state.chart.Index = chosen.id, -1
 		}
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			ui.Box(c).Size(7, 7).Radius(t.Radius.Full).Shrink(0).Background(metric.color)
-			truncText(c, metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Grow(1)
-			latestMinW := tabularSampleWidth(c, "999.99 GiB", t.Type.Caption, 700)
-			ui.Row(c).MinWidth(latestMinW).Justify(ui.End).Shrink(0).Children(func() {
-				if latest := latestResourceReading(c, chosen); latest != "" {
-					ui.Text(c, latest).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgPrimary).Shrink(0).SingleLine()
+		hCenter(t.Space.Rel.Atomic, func() {
+			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(metric.color))
+			truncText(metric.label, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
+			latestMinW := tabularSampleWidth("999.99 GiB", t.Type.Caption, 700)
+			ui.Row().Style(style.MinWidth(latestMinW), style.Justify(style.End), style.NoShrink(true)).Children(func() {
+				if latest := latestResourceReading(chosen); latest != "" {
+					ui.Text(latest).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
 				}
 			})
-		}).FillWidth()
-		ui.Box(c).FillWidth().MinHeight(subLineH).Children(func() {
-			if label := secondarySourceLabel(c, metric.id, chosen.source); label != "" {
-				truncText(c, label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
+		}).Style(style.Width(style.Fill))
+		ui.Box().Style(style.Width(style.Fill), style.MinHeight(subLineH)).Children(func() {
+			if label := secondarySourceLabel(metric.id, chosen.source); label != "" {
+				truncText(label, t.Type.ShellLabel, 400, t.Color.FgTertiary, false)
 			}
 		})
-		resourceLinePlot(c, grp, &state.chart, data, resourcePlotOptions{
-			ID: metric.id, Label: trf(c, "chart.resource.curve_label", "metric", metric.label),
-			Description: tr(c, "chart.resource.curve_description"), Height: 140,
-			Detail: func(c *ui.Context, index int) {
-				ui.Column(c).Children(func() {
+		resourceLinePlot(grp, &state.chart, data, resourcePlotOptions{
+			ID: metric.id, Label: trf("chart.resource.curve_label", "metric", metric.label),
+			Description: tr("chart.resource.curve_description"), Height: 140,
+			Detail: func(index int) {
+				ui.Column().Children(func() {
 					if index >= 0 && index < len(chosen.points) {
-						ui.Text(c, formatResourceDetail(c, chosen.points[index])).FontSize(t.Type.Caption).FontFeatures("tnum").Selectable()
+						ui.Text(formatResourceDetail(chosen.points[index])).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum")).Selectable()
 					}
 				})
 			},
@@ -253,7 +264,7 @@ func renderResourceMetricCard(c *ui.Context, grp *resourceHoverGroupState, metri
 	})
 }
 
-func defaultResourceSeries(options []resourceSeries, color ui.Color) (resourceSeries, chart.Data) {
+func defaultResourceSeries(options []resourceSeries, color style.Color) (resourceSeries, design.ChartData) {
 	chosen := options[0]
 	chosenData := resourceLineData(chosen, color)
 	if chartHasValues(chosenData) {
@@ -267,11 +278,11 @@ func defaultResourceSeries(options []resourceSeries, color ui.Color) (resourceSe
 	return chosen, chosenData
 }
 
-func secondarySourceLabel(c *ui.Context, metricID string, source core.ResourceSource) string {
+func secondarySourceLabel(metricID string, source core.ResourceSource) string {
 	if metricID == "service_cpu_percent" {
-		return tr(c, "chart.resource.service_cpu_note")
+		return tr("chart.resource.service_cpu_note")
 	}
-	if name := sourceLabelFor(c, source); metricID == "temperature" || !strings.Contains(name, ":") {
+	if name := sourceLabelFor(source); metricID == "temperature" || !strings.Contains(name, ":") {
 		return name
 	}
 	return ""
@@ -300,64 +311,63 @@ func hasResourceMetric(series []resourceSeries, metric string) bool {
 
 type resourceMetric struct {
 	id, label string
-	color     ui.Color
+	color     style.Color
 }
 
-func resourceMetrics(c *ui.Context, theme *ui.Theme) []resourceMetric {
-	colors := colorTokensFor(c, theme, false).Chart
+func resourceMetrics(theme *ui.Theme) []resourceMetric {
+	colors := colorTokensFor(theme, false).Chart
 	return []resourceMetric{
-		{"system_mem_available", tr(c, "chart.metric.system_mem_available"), colors[0]},
-		{"service_rss", tr(c, "chart.metric.service_rss"), colors[1]},
-		{"service_cpu_percent", tr(c, "chart.metric.service_cpu_percent"), colors[2]},
-		{"service_gpu_memory", tr(c, "chart.metric.service_gpu_memory"), colors[3]},
-		{"temperature", tr(c, "chart.metric.temperature"), colors[4]},
+		{"system_mem_available", tr("chart.metric.system_mem_available"), colors[0]},
+		{"service_rss", tr("chart.metric.service_rss"), colors[1]},
+		{"service_cpu_percent", tr("chart.metric.service_cpu_percent"), colors[2]},
+		{"service_gpu_memory", tr("chart.metric.service_gpu_memory"), colors[3]},
+		{"temperature", tr("chart.metric.temperature"), colors[4]},
 	}
 }
 
-func (s *viewState) resourceSampleFold(c *ui.Context, selected []core.ResourceSample) {
-	componentFold(c, tr(c, "chart.table.fold_title"), func() { s.resourceTable(c, selected) })
+func (s *viewState) resourceSampleFold(selected []core.ResourceSample) {
+	componentFold(tr("chart.table.fold_title"), func() { s.resourceTable(selected) })
 }
 
-func (s *viewState) resourceTable(c *ui.Context, samples []core.ResourceSample) {
-	t := tokens(c)
+func (s *viewState) resourceTable(samples []core.ResourceSample) {
+	t := tokens()
 	pageSamples, page, pages := paginateSlice(samples, &s.resourceTablePage, 50)
-	vStack(c, t.Space.Rel.Tight, func() {
-		renderPagerBar(c, &s.resourceTablePage, pages,
-			trf(c, "chart.table.page_status", "page", page+1, "totalPages", pages, "count", len(samples)),
-			tr(c, "chart.table.prev_page"), tr(c, "chart.table.next_page"), 0)
+	vStack(t.Space.Rel.Tight, func() {
+		renderPagerBar(&s.resourceTablePage, pages,
+			trf("chart.table.page_status", "page", page+1, "totalPages", pages, "count", len(samples)),
+			tr("chart.table.prev_page"), tr("chart.table.next_page"), 0)
 		cols := []ui.TableColumn{
-			{Title: tr(c, "chart.table.col_time"), Width: 220}, {Title: tr(c, "common.source"), Width: 250},
-			{Title: tr(c, "chart.table.col_value"), Width: 140}, {Title: tr(c, "chart.table.col_unit"), Width: 80},
-			{Title: tr(c, "chart.table.col_missing_reason"), Width: 240, MinWidth: 220},
+			{Title: tr("chart.table.col_time"), Width: 220}, {Title: tr("common.source"), Width: 250},
+			{Title: tr("chart.table.col_value"), Width: 140}, {Title: tr("chart.table.col_unit"), Width: 80},
+			{Title: tr("chart.table.col_missing_reason"), Width: 240, MinWidth: 220},
 		}
-		tableLabel := tr(c, "chart.table.aria_label")
+		tableLabel := tr("chart.table.aria_label")
 		s.samplesTable.Key = func(i int) any { return pageSamples[i].Seq }
-		insetTableBox(c, "", false, func() {
-			pageTable(c, &s.samplesTable, tableLabel, cols, len(pageSamples), func(row, col int) {
+		insetTableBox("", false, func() {
+			pageTable(&s.samplesTable, tableLabel, cols, len(pageSamples), func(row, col int) {
 				p := pageSamples[row]
-				value, unit := formatResourceSample(c, p)
-				missing := formatResourceMissingReason(c, p.MissingReason)
-				cellText := []string{formatTimestamp(p.Utc), sourceLabelFor(c, p.Source), value, unit, missing}[col]
-				cell := ui.Text(c, cellText).MinWidth(0).SingleLine().Selectable()
+				value, unit := formatResourceSample(p)
+				missing := formatResourceMissingReason(p.MissingReason)
+				cellText := []string{formatTimestamp(p.Utc), sourceLabelFor(p.Source), value, unit, missing}[col]
+				attrs := []style.Attr{style.MinWidth(0), style.SingleLine(true)}
 				switch col {
 				case 0:
-					cell.FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-				case 1:
-					studioTooltipIfTruncated(c, cell, cellText, cellText, t.Type.Body, false)
+					attrs = append(attrs, style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
 				case 2:
-					cell.FontFeatures("tnum")
+					attrs = append(attrs, style.FontFeatures("tnum"))
 					if !finite(p.Value) || p.MissingReason != nil {
-						cell.TextColor(t.Color.FgTertiary)
+						attrs = append(attrs, style.TextColor(t.Color.FgTertiary))
 					}
 				case 3:
-					cell.TextColor(t.Color.FgSecondary)
+					attrs = append(attrs, style.TextColor(t.Color.FgSecondary))
 				case 4:
-					cell.TextColor(pick(missing == "", t.Color.FgTertiary, stateScale(c, stateWarning).Fg))
-					if missing != "" {
-						studioTooltipIfTruncated(c, cell, cellText, cellText, t.Type.Body, false)
-					}
+					attrs = append(attrs, style.TextColor(pick(missing == "", t.Color.FgTertiary, stateScale(stateWarning).Fg)))
 				}
-			}).MaxHeight(220).Label(tableLabel)
+				cell := ui.Text(cellText).Style(attrs...).Selectable()
+				if col == 1 || (col == 4 && missing != "") {
+					studioTooltipIfTruncated(cell, cellText, cellText, t.Type.Body, false)
+				}
+			}).Style(style.MaxHeight(220)).Label(tableLabel)
 		})
 	})
 }
@@ -373,10 +383,10 @@ func resourceDisplayUnit(unit string) string {
 	}
 }
 
-func formatResourceSample(c *ui.Context, sample core.ResourceSample) (value, unit string) {
+func formatResourceSample(sample core.ResourceSample) (value, unit string) {
 	unit = resourceDisplayUnit(sample.Source.Unit)
 	if !finite(sample.Value) || sample.MissingReason != nil {
-		return tr(c, "common.missing"), unit
+		return tr("common.missing"), unit
 	}
 	v := *sample.Value
 	if sample.Source.Unit == "bytes" {
@@ -388,36 +398,36 @@ func formatResourceSample(c *ui.Context, sample core.ResourceSample) (value, uni
 	return "0.00", unit
 }
 
-func formatResourceMissingReason(c *ui.Context, reason *string) string {
+func formatResourceMissingReason(reason *string) string {
 	raw := strings.TrimSpace(emptyText(reason))
 	if raw == "" {
 		return ""
 	}
 	switch {
 	case raw == "invalid_counter" || raw == "invalid_memory_value" || raw == "invalid_sensor_value":
-		return tr(c, "chart.reason.invalid_reading")
+		return tr("chart.reason.invalid_reading")
 	case strings.HasPrefix(raw, "smc_"):
-		return tr(c, "chart.reason.sensor_unavailable")
+		return tr("chart.reason.sensor_unavailable")
 	}
-	if msg, ok := l10nLookupPrefix(contextLocale(c), "chart.reason.", raw); ok {
+	if msg, ok := l10nLookupPrefix(contextLocale(), "chart.reason.", raw); ok {
 		return msg
 	}
 	return raw
 }
 
-func formatResourceDetail(c *ui.Context, sample core.ResourceSample) string {
+func formatResourceDetail(sample core.ResourceSample) string {
 	stamp := formatTimestamp(sample.Utc)
 	if sample.MissingReason != nil {
-		return stamp + " · " + trf(c, "chart.resource.missing_reason", "reason", formatResourceMissingReason(c, sample.MissingReason))
+		return stamp + " · " + trf("chart.resource.missing_reason", "reason", formatResourceMissingReason(sample.MissingReason))
 	}
-	value, unit := formatResourceSample(c, sample)
+	value, unit := formatResourceSample(sample)
 	if !finite(sample.Value) {
 		return stamp + " · " + value
 	}
 	return stamp + " · " + formatValWithUnit(value, unit)
 }
 
-func chartHasValues(data chart.Data) bool {
+func chartHasValues(data design.ChartData) bool {
 	for _, series := range data.Series {
 		for _, v := range series.Values {
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {

@@ -30,8 +30,13 @@ type shareSource struct {
 	svgCount      int
 }
 
-func (s *viewState) renderReportCommunityShare(c *ui.Context, host ui.Element, ref string, run *core.ReportRun) {
-	src := ui.Local(host, run, func() shareSource {
+type reportShareCacheKey struct {
+	ref string
+	run *core.ReportRun
+}
+
+func (s *viewState) renderReportCommunityShare(host ui.Element, ref string, run *core.ReportRun) {
+	src := pageWindowState(reportShareCacheKey{ref: ref, run: run}, func() shareSource {
 		dir := s.resolveLocalRunDirForReport(ref, *run)
 		hash, _ := community.ManifestSHA256(dir)
 		src := shareSource{dir: dir, manifest: hash, reportRun: run}
@@ -40,19 +45,19 @@ func (s *viewState) renderReportCommunityShare(c *ui.Context, host ui.Element, r
 		}
 		return src
 	})
-	s.renderCommunityShare(c, src)
+	s.renderCommunityShare(src)
 }
 
-func (s *viewState) renderRunCommunityShare(c *ui.Context, host ui.Element, run core.RunSummary) {
+func (s *viewState) renderRunCommunityShare(host ui.Element, run core.RunSummary) {
 	if s.remoteView() || !run.Sealed || run.Path == "" || (run.Status != "complete" && run.Status != "completed") ||
 		emptyText(run.StopReason) == "diagnostic_run_not_formal" {
 		return
 	}
-	src := ui.Local(host, "share-"+run.Path, func() shareSource {
+	src := pageWindowState("share-"+run.Path, func() shareSource {
 		hash, _ := community.ManifestSHA256(run.Path)
 		return shareSource{dir: run.Path, manifest: hash, svg: community.SharesSVG(emptyText(run.Bundle))}
 	})
-	s.renderCommunityShare(c, src)
+	s.renderCommunityShare(src)
 }
 
 func shareableSVGCount(run core.ReportRun) int {
@@ -75,6 +80,7 @@ func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *
 		return
 	}
 	share.busy, share.problem, share.authStamp = true, "", s.community.authStamp
+	s.notify()
 	visibility, note := share.visibility, share.note
 	ctx := s.ctx
 	if ctx == nil {

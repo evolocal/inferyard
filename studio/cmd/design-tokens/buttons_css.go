@@ -5,8 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
+	"github.com/egoist/mygo/style"
 	"inferyard/studio/internal/design"
 )
 
@@ -39,11 +38,11 @@ func writeTactileButtons(b *strings.Builder) {
 
 func standardButtonVariants(dark bool) []namedButtonVariant {
 	return []namedButtonVariant{
-		{"primary", design.TactileButtonTokensFor(components.ButtonPrimary, dark)},
-		{"secondary", design.TactileButtonTokensFor(components.ButtonSecondary, dark)},
-		{"tertiary", design.TactileButtonTokensFor(components.ButtonOutline, dark)},
-		{"ghost", design.TactileButtonTokensFor(components.ButtonGhost, dark)},
-		{"link", design.TactileButtonTokensFor(components.ButtonLink, dark)},
+		{"primary", design.TactileButtonTokensFor(design.ButtonPrimary, dark)},
+		{"secondary", design.TactileButtonTokensFor(design.ButtonSecondary, dark)},
+		{"tertiary", design.TactileButtonTokensFor(design.ButtonOutline, dark)},
+		{"ghost", design.TactileButtonTokensFor(design.ButtonGhost, dark)},
+		{"link", design.TactileButtonTokensFor(design.ButtonLink, dark)},
 	}
 }
 
@@ -85,7 +84,7 @@ func dangerButtonVariants(accent string, dark bool, c design.ColorTokens) []name
 	if solidPrs.A == 0 {
 		solidPrs = solidBg
 	}
-	solidVT := design.TactileSolidVariantTokens(solidBg, solidHov, solidPrs, ui.Hex("#ffffff"), dark)
+	solidVT := design.TactileSolidVariantTokens(solidBg, solidHov, solidPrs, style.Hex("#ffffff"), dark)
 
 	return []namedButtonVariant{
 		{"danger", dangerVT},

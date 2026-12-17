@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -91,20 +92,20 @@ func (s *viewState) bestSpeedForService(svc core.EngineState) (*core.EngineSpeed
 	return nil, false
 }
 
-func serviceMemoryDisplay(c *ui.Context, state core.EngineState) string {
+func serviceMemoryDisplay(state core.EngineState) string {
 	gb, measured, known := core.ServiceMemoryUsage(state)
 	if !known {
 		return "—"
 	}
-	return trf(c, pick(measured, "services.card.metric.memory_measured", "services.card.metric.memory_estimated"), "gb", fmt.Sprintf("%.1f", gb))
+	return trf(pick(measured, "services.card.metric.memory_measured", "services.card.metric.memory_estimated"), "gb", fmt.Sprintf("%.1f", gb))
 }
 
-func exclusivityBadge(c *ui.Context, status string) {
+func exclusivityBadge(status string) {
 	switch strings.TrimSpace(status) {
 	case core.ExclusivityExclusive:
-		inlineBadge(c, tr(c, "reports.exclusivity.exclusive"), stateSuccess, badgeOptions{Size: sizeSM})
+		inlineBadge(tr("reports.exclusivity.exclusive"), stateSuccess, badgeOptions{Size: sizeSM})
 	case core.ExclusivityExternal:
-		inlineBadge(c, tr(c, "reports.exclusivity.external"), stateWarning, badgeOptions{Size: sizeSM})
+		inlineBadge(tr("reports.exclusivity.external"), stateWarning, badgeOptions{Size: sizeSM})
 	}
 }
 
@@ -181,82 +182,87 @@ func displayEngineUpdateVersion(eng core.EngineAsset, rawLatest string) string {
 	}), trimmed)
 }
 
-func (s *viewState) renderEngineUpdateBadge(c *ui.Context, eng core.EngineAsset) {
+func (s *viewState) renderEngineUpdateBadge(eng core.EngineAsset) {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
 	rawLatest := strings.TrimSpace(upd.LatestVersion)
 	repairOnly := upd.IsComponentRepairOnly()
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || (!repairOnly && rawLatest == "") {
 		return
 	}
-	t := tokens(c)
+	t := tokens()
 	dispLatest := displayEngineUpdateVersion(eng, rawLatest)
-	availLabel := trf(c, "models.engine.update_available", "version", dispLatest)
-	sampleAvail := trf(c, "models.engine.update_available", "version", "v0.0.00")
-	updatingLabel := tr(c, "models.engine.action.updating")
+	availLabel := trf("models.engine.update_available", "version", dispLatest)
+	sampleAvail := trf("models.engine.update_available", "version", "v0.0.00")
+	updatingLabel := tr("models.engine.action.updating")
 	badgeKind := stateInfo
 	tooltipText := pick(dispLatest != rawLatest, rawLatest, "")
 	if repairOnly {
-		availLabel = tr(c, "models.engine.repair_needed")
-		updatingLabel = tr(c, "models.engine.action.repairing")
+		availLabel = tr("models.engine.repair_needed")
+		updatingLabel = tr("models.engine.action.repairing")
 		badgeKind = stateWarning
 		tooltipText = strings.Join(upd.MissingComponents, ", ")
 	}
-	minW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, availLabel, sampleAvail, updatingLabel)
-	ui.Box(c.Key("eng-update-badge-" + eng.Name)).Shrink(0).AlignSelf(ui.Center).Transition(collapseTransition(c)).Children(func() {
+	minW := dotBadgeMinWidth(currentTheme().Rem(.86), 2*t.Space.Rel.Tight+2, availLabel, sampleAvail, updatingLabel)
+	ui.Box().Key("eng-update-badge-"+eng.Name).Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
 		if s.activeEngineUpdateTaskActive(eng, upd) {
-			inlineBadge(c, updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).MinWidth(minW)
+			inlineBadge(updatingLabel, stateActive, badgeOptions{Size: sizeSM, Live: true}).Style(style.MinWidth(minW))
 			return
 		}
-		badge := inlineBadge(c, availLabel, badgeKind, badgeOptions{Size: sizeSM}).MinWidth(minW)
+		badge := inlineBadge(availLabel, badgeKind, badgeOptions{Size: sizeSM}).Style(style.MinWidth(minW))
 		if tooltipText != "" {
-			studioTooltipVisual(c, badge, tooltipText)
+			studioTooltipVisual(badge, tooltipText)
 		}
 	})
 }
 
-func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset) {
+func (s *viewState) renderEngineUpdateAction(eng core.EngineAsset) {
 	upd, ok := s.activeEngineUpdateMap()[eng.Name]
 	repairOnly := upd.IsComponentRepairOnly()
 	if !ok || !upd.HasUpdate || upd.LatestInstalled || (!repairOnly && strings.TrimSpace(upd.LatestVersion) == "") {
 		return
 	}
-	updateLabel := trf(c, "models.engine.action.update_label", "name", eng.Name)
+	updateLabel := trf("models.engine.action.update_label", "name", eng.Name)
 	targetLabel := updateLabel
 	if repairOnly {
-		updateLabel = trf(c, "models.engine.action.repair_label", "name", eng.Name, "components", strings.Join(upd.MissingComponents, ", "))
+		updateLabel = trf("models.engine.action.repair_label", "name", eng.Name, "components", strings.Join(upd.MissingComponents, ", "))
 		targetLabel = updateLabel
 	} else if target := strings.TrimSpace(upd.LatestVersion); target != "" {
-		targetLabel = trf(c, "models.engine.action.update_to_label", "name", eng.Name, "version", target)
+		targetLabel = trf("models.engine.action.update_to_label", "name", eng.Name, "version", target)
 	}
 	if s.activeEngineUpdateTaskActive(eng, upd) {
-		inProgressLabel := tr(c, pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"))
-		ui.Box(c).Label(inProgressLabel).Children(func() {
-			outlineIconButton(c, remixicon.CircleArrowUp, inProgressLabel).
+		inProgressLabel := tr(pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"))
+		ui.Box().Label(inProgressLabel).Children(func() {
+			outlineIconButton(remixicon.CircleArrowUp, inProgressLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(true)
 		})
 		return
 	}
 	if upd.CanOneClickUpdate() {
-		oneClickLabel := tr(c, pick(repairOnly, "models.engine.action.repair_components", "models.engine.action.one_click_update"))
-		ui.Box(c).Label(oneClickLabel).Children(func() {
-			primaryIconButton(c, remixicon.CircleArrowUp, oneClickLabel).
+		oneClickLabel := tr(pick(repairOnly, "models.engine.action.repair_components", "models.engine.action.one_click_update"))
+		ui.Box().Label(oneClickLabel).Children(func() {
+			primaryIconButton(remixicon.CircleArrowUp, oneClickLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).
-				OnClick(func() { s.updateActiveEngine(eng, upd) })
+				OnClick(func() {
+					s.updateActiveEngine(eng, upd)
+					s.notify()
+				})
 		})
 		return
 	}
 	isHintCmd := strings.TrimSpace(upd.HintCommand) != ""
 	updateIcon := pick(isHintCmd, remixicon.Copy, remixicon.CircleArrowUp)
-	tooltipText := tr(c, pick(isHintCmd, "models.engine.action.copy_update_cmd", "models.engine.action.update"))
-	ui.Box(c).Label(tooltipText).Children(func() {
-		outlineIconButton(c, updateIcon, tooltipText).
+	tooltipText := tr(pick(isHintCmd, "models.engine.action.copy_update_cmd", "models.engine.action.update"))
+	ui.Box().Label(tooltipText).Children(func() {
+		outlineIconButton(updateIcon, tooltipText).
 			Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 			if isHintCmd {
-				s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), upd.HintCommand)
+				s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), upd.HintCommand)
+				s.notify()
 				return
 			}
 			if upd.Source == "remote" && strings.TrimSpace(upd.ReleaseID) == "" && strings.TrimSpace(upd.ReleaseURL) != "" {
-				s.openDownloadURL(c, eng.Name, upd.ReleaseURL)
+				s.openDownloadURL(eng.Name, upd.ReleaseURL)
+				s.notify()
 				return
 			}
 			if s.remoteView() {
@@ -268,9 +274,11 @@ func (s *viewState) renderEngineUpdateAction(c *ui.Context, eng core.EngineAsset
 				s.nodes.remoteEngineUpgradeExplicit = true
 				s.nodes.remoteEngineUpgradePath = pick(eng.Deletable, eng.Path, "")
 				s.nodes.remoteEngineDetails = upd.Family
+				s.notify()
 				return
 			}
 			s.triggerEngineUpdate(eng, upd)
+			s.notify()
 		})
 	})
 }

@@ -3,6 +3,7 @@ package design
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/dots"
 )
@@ -13,8 +14,8 @@ type dotPaintConfig struct {
 	shape        dots.DotShape
 	pitch        float64
 	box          dots.Box
-	color        ui.Color
-	palette      []ui.Color
+	color        s.Color
+	palette      []s.Color
 	glow         float64
 	floorScale   float64
 	speed        float64
@@ -35,7 +36,7 @@ func paintDotMatrix(p *ui.Painter, r ui.Rect, cfg dotPaintConfig) {
 		st.display = st.target
 		st.morphing = false
 		st.hasStart = false
-		st.fromColor = ui.Color{}
+		st.fromColor = s.Color{}
 	}
 	tr := st.display
 	lat := tr.Lattice
@@ -115,17 +116,17 @@ func paintDotMatrix(p *ui.Painter, r ui.Rect, cfg dotPaintConfig) {
 			}
 		}
 		if turn != 0 {
-			p.Transform(ui.Rotation(turn), cx, cy, drawLit)
+			p.Transform(ui.Rotation(turn).Around(cx, cy), drawLit)
 		} else {
 			drawLit()
 		}
 	}
 }
 
-func sampleDotPalette(palette []ui.Color, tint float64) ui.Color {
+func sampleDotPalette(palette []s.Color, tint float64) s.Color {
 	n := len(palette)
 	if n == 0 {
-		return ui.Color{}
+		return s.Color{}
 	}
 	if n == 1 {
 		return palette[0]
@@ -139,14 +140,14 @@ func sampleDotPalette(palette []ui.Color, tint float64) ui.Color {
 	return palette[lo].MixOklab(palette[hi], float32(pos-float64(lo)))
 }
 
-func dotCoreColor(color ui.Color, dark bool) ui.Color {
+func dotCoreColor(color s.Color, dark bool) s.Color {
 	if dark {
-		return color.MixOklab(ui.RGB(255, 255, 255), float32(1-dots.CoreColorDark))
+		return color.MixOklab(s.RGB(255, 255, 255), float32(1-dots.CoreColorDark))
 	}
-	return color.MixOklab(ui.RGB(0, 0, 0), float32(1-dots.CoreColorLight))
+	return color.MixOklab(s.RGB(0, 0, 0), float32(1-dots.CoreColorLight))
 }
 
-func paintDotGlow(p *ui.Painter, form dots.DotForm, cx, cy, side float32, pitch, glow, light float64, dark bool, color ui.Color) {
+func paintDotGlow(p *ui.Painter, form dots.DotForm, cx, cy, side float32, pitch, glow, light float64, dark bool, color s.Color) {
 	tightAlpha := dots.HaloTightLight
 	wideAlpha := dots.HaloWideLight
 	if dark {
@@ -184,7 +185,7 @@ func paintDotGlow(p *ui.Painter, form dots.DotForm, cx, cy, side float32, pitch,
 	}, rad)
 }
 
-func paintDotShape(p *ui.Painter, form dots.DotForm, cx, cy, side float32, color ui.Color) {
+func paintDotShape(p *ui.Painter, form dots.DotForm, cx, cy, side float32, color s.Color) {
 	if side <= 0 || color.A == 0 {
 		return
 	}
@@ -194,7 +195,7 @@ func paintDotShape(p *ui.Painter, form dots.DotForm, cx, cy, side float32, color
 		stroke := max(float32(0.75), side*float32(form.Width))
 		d := max(float32(0.5), side-stroke)
 		rect := ui.Rect{X: cx - d/2, Y: cy - d/2, W: d, H: d}
-		p.Stroke(rect, color, d/2, stroke)
+		p.Border(rect, color, stroke, d/2)
 	case dots.DotFormPolygon:
 		if len(form.Points) < 3 {
 			return

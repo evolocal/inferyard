@@ -54,37 +54,39 @@ func (s *viewState) guideWorkAsWithRefresh(action string, mask refreshMask, fn f
 	})
 }
 
-func (s *viewState) feedback(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) feedback() {
+	t := tokens()
 	if s.failure != nil && s.failurePage != "" && s.failurePage != s.selected {
 		s.failure, s.failurePage = nil, ""
 		s.standalone.bannerRepairTarget = standaloneRepairTarget{}
 	}
 	showFailure := s.failure != nil && !s.stepOwnsError(s.failure)
-	collapseReveal(c, "feedback-failure-banner", showFailure, t.Space.Rel.Atomic, func() {
-		errorRecoveryBannerInReveal(c, s.failure, func() {
+	collapseReveal("feedback-failure-banner", showFailure, t.Space.Rel.Atomic, func() {
+		errorRecoveryBannerInReveal(s.failure, func() {
 			if s.failure.Code == "workspace_artifact_unreadable" {
-				s.cleanWorkspaceArtifactsButton(c)
+				s.cleanWorkspaceArtifactsButton()
 			}
-			s.mlxRepairErrorBannerAction(c, s.failure)
-			outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
+			s.mlxRepairErrorBannerAction(s.failure)
+			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(func() {
 				s.failure, s.failurePage = nil, ""
 				s.standalone.bannerRepairTarget = standaloneRepairTarget{}
+				s.notify()
 			})
 		})
 	})
-	collapseReveal(c, "feedback-refresh-failure", s.showsRefreshFailure(), t.Space.Rel.Atomic, func() {
-		errorRecoveryBannerInReveal(c, s.refreshFailure, func() {
+	collapseReveal("feedback-refresh-failure", s.showsRefreshFailure(), t.Space.Rel.Atomic, func() {
+		errorRecoveryBannerInReveal(s.refreshFailure, func() {
 			if refreshFailureCanCleanWorkspace(s.refreshFailure) {
-				s.cleanWorkspaceArtifactsButton(c)
+				s.cleanWorkspaceArtifactsButton()
 			}
-			refreshIconButton(c, tr(c, "common.retry"), s.refreshing).OnClick(s.refreshAction)
-			outlineIconButton(c, remixicon.X, tr(c, "dashboard.feedback.close")).OnClick(func() {
+			refreshIconButton(tr("common.retry"), s.refreshing).OnClick(func() { s.refreshAction(); s.notify() })
+			outlineIconButton(remixicon.X, tr("dashboard.feedback.close")).OnClick(func() {
 				s.refreshFailure = nil
+				s.notify()
 			})
 		})
 	})
-	s.environmentStrip(c)
+	s.environmentStrip()
 }
 
 func (s *viewState) showsRefreshFailure() bool {
@@ -304,27 +306,27 @@ func eventTaskState(data json.RawMessage) (string, bool) {
 }
 
 var staticEventRefreshMasks = map[string]refreshMask{
-	"update.state":              refreshNone,
-	"env.state":                 refreshNone,
-	"device.memory":             refreshNone,
-	"services.memory":           refreshNone,
-	"engine.updates":            refreshNone,
-	"run.progress":              refreshNone,
-	"run.resources":             refreshNone,
-	"download.progress":         refreshNone,
-	"engine.check":              refreshNone,
-	"chat.updated":              refreshNone,
-	"cli_link.updated":          refreshNone,
-	"settings.updated":          refreshCore,
-	"services.state":            refreshCore,
-	"gateway.state":             refreshCore,
-	"engine.state":              refreshCore,
-	"service.exited":            refreshCore,
+	"update.state":                refreshNone,
+	"env.state":                   refreshNone,
+	"device.memory":               refreshNone,
+	"services.memory":             refreshNone,
+	"engine.updates":              refreshNone,
+	"run.progress":                refreshNone,
+	"run.resources":               refreshNone,
+	"download.progress":           refreshNone,
+	"engine.check":                refreshNone,
+	"chat.updated":                refreshNone,
+	"cli_link.updated":            refreshNone,
+	"settings.updated":            refreshCore,
+	"services.state":              refreshCore,
+	"gateway.state":               refreshCore,
+	"engine.state":                refreshCore,
+	"service.exited":              refreshCore,
 	"service.exit_notice_cleared": refreshCore,
-	"device.updated":            refreshCore | refreshRegistry | refreshEngineVfy,
-	"assets.updated":            refreshCore | refreshRegistry | refreshEngineVfy,
-	"report.created":            refreshCore | refreshReports | refreshProgress,
-	"sweep.updated":             refreshCore | refreshHistory | refreshReports,
+	"device.updated":              refreshCore | refreshRegistry | refreshEngineVfy,
+	"assets.updated":              refreshCore | refreshRegistry | refreshEngineVfy,
+	"report.created":              refreshCore | refreshReports | refreshProgress,
+	"sweep.updated":               refreshCore | refreshHistory | refreshReports,
 }
 
 func refreshMaskForEvent(event core.Event) (refreshMask, bool) {
@@ -382,43 +384,68 @@ func (s *viewState) loadReasoningSettings(v core.SettingsResponse) {
 	}
 }
 
-func reasoningModeSummaryLabelFor(c *ui.Context, mode string) string {
-	return tr(c, pick(core.NormalizeReasoningMode(mode) == core.ReasoningModeOn, "dashboard.exec.thinking_on", "dashboard.exec.thinking_none"))
+func reasoningModeSummaryLabelFor(mode string) string {
+	return tr(pick(core.NormalizeReasoningMode(mode) == core.ReasoningModeOn, "dashboard.exec.thinking_on", "dashboard.exec.thinking_none"))
 }
 
-func reasoningModeSummaryLabel(mode string) string { return reasoningModeSummaryLabelFor(nil, mode) }
+func reasoningModeSummaryLabel(mode string) string {
+	return reasoningModeSummaryLabelFor(mode)
+}
 
-func taskThinkingBadge(c *ui.Context, task core.RunTask) (string, stateKind, bool) {
+func taskThinkingBadge(task core.RunTask) (string, stateKind, bool) {
 	if strings.TrimSpace(task.ReasoningMode) == "" {
 		return "", stateNeutral, false
 	}
 	mode := core.NormalizeReasoningMode(task.ReasoningMode)
 	kind := pick(mode == core.ReasoningModeOn, stateInfo, stateNeutral)
-	return trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, mode)), kind, true
+	return trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(mode)), kind, true
 }
 
-func (s *viewState) benchmarkReasoningView(c *ui.Context) {
-	collapseReveal(c, "benchmark-reasoning-mode", s.engine != "", tokens(c).Space.Rel.Atomic, func() {
-		s.reasoningModeView(c)
+type (
+	reasoningToggleKey   struct{ setting bool }
+	reasoningToggleState struct {
+		val  bool
+		seen string
+	}
+)
+
+func (s *viewState) syncReasoningToggle(setting bool, prev string, onToggle func(string)) *bool {
+	st := pageWindowState(reasoningToggleKey{setting: setting}, func() reasoningToggleState {
+		return reasoningToggleState{val: prev == core.ReasoningModeOn, seen: prev}
+	})
+	if st == nil {
+		st = &reasoningToggleState{val: prev == core.ReasoningModeOn, seen: prev}
+	}
+	if st.seen != prev {
+		st.val, st.seen = prev == core.ReasoningModeOn, prev
+		if c := ui.Current(); c != nil {
+			c.Post(notifyActiveView)
+		}
+	}
+	bindSignal(&st.val, true, func(on bool) {
+		next := pick(on, core.ReasoningModeOn, core.ReasoningModeOff)
+		st.seen = next
+		onToggle(next)
+	})
+	return &st.val
+}
+
+func (s *viewState) benchmarkReasoningView() {
+	collapseReveal("benchmark-reasoning-mode", s.engine != "", tokens().Space.Rel.Atomic, func() {
+		s.reasoningModeView()
 	})
 }
 
-func (s *viewState) reasoningModeView(c *ui.Context) {
-	prev := s.effectiveReasoningMode()
-	enabled := prev == core.ReasoningModeOn
-	labeledCheckboxRow(c, tr(c, "dashboard.candidate.reasoning_mode_switch"), tr(c, "dashboard.candidate.reasoning_mode_hint"), &enabled)
-	if next := pick(enabled, core.ReasoningModeOn, core.ReasoningModeOff); next != prev {
+func (s *viewState) reasoningModeView() {
+	val := s.syncReasoningToggle(false, s.effectiveReasoningMode(), func(next string) {
 		s.reasoningMode = next
-	}
+	})
+	labeledCheckboxRow(tr("dashboard.candidate.reasoning_mode_switch"), tr("dashboard.candidate.reasoning_mode_hint"), val)
 }
 
-func (s *viewState) reasoningModeSettingRow(c *ui.Context) {
-	prev := reasoningModeFromSettings(s.settings)
-	enabled := prev == core.ReasoningModeOn
-	labeledSwitchRow(c, tr(c, "dashboard.candidate.reasoning_mode"), tr(c, "dashboard.candidate.reasoning_mode_hint"), tr(c, "dashboard.candidate.reasoning_mode_switch"), &enabled)
-	if next := pick(enabled, core.ReasoningModeOn, core.ReasoningModeOff); next != prev {
-		s.changeReasoningMode(next)
-	}
+func (s *viewState) reasoningModeSettingRow() {
+	val := s.syncReasoningToggle(true, reasoningModeFromSettings(s.settings), s.changeReasoningMode)
+	labeledSwitchRow(tr("dashboard.candidate.reasoning_mode"), tr("dashboard.candidate.reasoning_mode_hint"), tr("dashboard.candidate.reasoning_mode_switch"), val)
 }
 
 func (s *viewState) changeReasoningMode(mode string) {

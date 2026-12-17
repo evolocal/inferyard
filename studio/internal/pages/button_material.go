@@ -3,6 +3,7 @@ package pages
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -11,15 +12,17 @@ const tactileButtonMaterialRefHeight = design.TactileButtonMaterialRefHeight
 
 type tactileButtonMetrics = design.TactileButtonMetrics
 
-func tactileButtonMetricsFor(c *ui.Context, size controlSize) tactileButtonMetrics {
-	return design.TactileButtonMetricsFor(c, size)
+func tactileButtonMetricsFor(size controlSize) tactileButtonMetrics {
+	return design.TactileButtonMetricsFor(size)
 }
-func scaledButtonDuration(c *ui.Context, d time.Duration) time.Duration {
-	return design.ScaledButtonDuration(c, d)
+func scaledButtonDuration(d time.Duration) time.Duration {
+	return design.ScaledButtonDuration(d)
 }
-func applyTactileButtonMaterial(c *ui.Context, b ui.Element, vt tactileVariantTokens, m tactileButtonMetrics) (labelColor, underlineColor ui.Color, hovered, pressed bool) {
-	return design.ApplyTactileButtonMaterial(c, b, vt, m)
+func applyTactileButtonMaterial(b ui.Element, vt tactileVariantTokens, m tactileButtonMetrics) (labelColor, underlineColor s.Color, hovered, pressed bool) {
+	labelColor, underlineColor, hovered, pressed = design.ApplyTactileButtonMaterial(b, vt, m)
+	guardElementPress(b)
+	return labelColor, underlineColor, hovered, pressed
 }
-func applyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder ui.Color) {
+func applyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder s.Color) {
 	design.ApplyDeferredButtonFace(b, rad, hoverBg, pressedBg, hoverBorder, pressedBorder)
 }

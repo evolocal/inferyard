@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -43,12 +44,12 @@ func sweepItemStateKind(status string) stateKind {
 	}
 }
 
-func sweepStateLabelFor(c *ui.Context, state string) string {
-	return l10n.T(contextLocale(c), "sweep.state."+state)
+func sweepStateLabelFor(state string) string {
+	return l10n.T(contextLocale(), "sweep.state."+state)
 }
 
-func sweepItemStatusLabelFor(c *ui.Context, status string) string {
-	return l10n.T(contextLocale(c), "sweep.item.status."+status)
+func sweepItemStatusLabelFor(status string) string {
+	return l10n.T(contextLocale(), "sweep.item.status."+status)
 }
 
 func sweepIsRecommendedItem(rec core.SweepRecord, index int) bool {
@@ -158,11 +159,11 @@ type sweepPassRateDisplay struct {
 	hasValue, complete bool
 	primary, counts    string
 	ratio              float64
-	dot                ui.Color
+	dot                style.Color
 }
 
-func summarizeSweepPassRate(c *ui.Context, m *core.ReportCompareMetrics) sweepPassRateDisplay {
-	t := tokens(c)
+func summarizeSweepPassRate(m *core.ReportCompareMetrics) sweepPassRateDisplay {
+	t := tokens()
 	out := sweepPassRateDisplay{primary: "—", dot: t.Color.BorderStrong}
 	if m == nil || (m.Passed == nil && m.Valid == nil) {
 		return out
@@ -183,65 +184,64 @@ type sweepParamPair struct {
 	label, value string
 }
 
-func sweepParamPairsFor(c *ui.Context, rec core.SweepRecord, it core.SweepItem) []sweepParamPair {
+func sweepParamPairsFor(rec core.SweepRecord, it core.SweepItem) []sweepParamPair {
 	if len(it.Values) == 0 {
 		return nil
 	}
 	var pairs []sweepParamPair
 	for _, field := range core.SweepAxesForFamily(cmp.Or(it.Family, rec.Family)) {
 		if v, ok := it.Values[field]; ok {
-			pairs = append(pairs, sweepParamPair{sweepAxisLabelFor(c, field), sweepValueSummaryFor(c, field, v)})
+			pairs = append(pairs, sweepParamPair{sweepAxisLabelFor(field), sweepValueSummaryFor(field, v)})
 		}
 	}
 	return pairs
 }
 
-func renderSweepParamChips(c *ui.Context, rec core.SweepRecord, it core.SweepItem, muted bool) {
-	renderSweepParamChipsOn(c, rec, it, muted, false)
+func renderSweepParamChips(rec core.SweepRecord, it core.SweepItem, muted bool) {
+	renderSweepParamChipsOn(rec, it, muted, false)
 }
 
-func renderSweepParamChipsOn(c *ui.Context, rec core.SweepRecord, it core.SweepItem, muted, onTinted bool) {
-	t := tokens(c)
-	pairs := sweepParamPairsFor(c, rec, it)
+func renderSweepParamChipsOn(rec core.SweepRecord, it core.SweepItem, muted, onTinted bool) {
+	t := tokens()
+	pairs := sweepParamPairsFor(rec, it)
 	if len(pairs) == 0 {
 		if rec.IsCombo() {
-			smBadge(c, tr(c, "sweep.combo.default_params"), stateNeutral, badgeOutline)
+			smBadge(tr("sweep.combo.default_params"), stateNeutral, badgeOutline)
 		}
 		return
 	}
 	valFg := pick(muted, t.Color.FgTertiary, t.Color.FgPrimary)
 	chipBg := pick(onTinted, t.Color.Surface, t.Color.Sunken)
-	chipSz := c.Theme().Rem(.84)
+	chipSz := currentTheme().Rem(.84)
 	for _, pair := range pairs {
 		fullText := pair.label + " " + pair.value
-		chip := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-			Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.SM).Background(chipBg).Border(1, t.Color.BorderSubtle).Label(fullText)
+		chip := ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.AlignSelf(style.Center), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), style.Radius(t.Radius.SM), style.Background(chipBg), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(fullText)
 		var lblEl, valEl ui.Element
 		chip.Children(func() {
-			lblEl = ui.Text(c, pair.label).FontSize(chipSz).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine().TruncateMiddle()
-			valEl = ui.Text(c, pair.value).FontWeight(600).FontSize(chipSz).FontFeatures("tnum").TextColor(valFg).MinWidth(0).SingleLine().TruncateMiddle()
+			lblEl = ui.Text(pair.label).Style(style.FontSize(chipSz), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+			valEl = ui.Text(pair.value).Style(style.FontWeight(600), style.FontSize(chipSz), style.FontFeatures("tnum"), style.TextColor(valFg), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 		})
-		if isElementTextTruncated(c, lblEl, pair.label, pair.label, chipSz, 400) ||
-			isElementTextTruncated(c, valEl, pair.value, pair.value, chipSz, 600) {
+		if isElementTextTruncated(lblEl, pair.label, pair.label, chipSz, 400) ||
+			isElementTextTruncated(valEl, pair.value, pair.value, chipSz, 600) {
 			chip.Description(fullText)
-			studioTooltip(c, chip, fullText)
+			studioTooltip(chip, fullText)
 		}
 	}
 }
 
-func (s *viewState) sweepResultView(c *ui.Context) {
-	t, r := tokens(c), s.sweepResultUI()
+func (s *viewState) sweepResultView() {
+	t, r := tokens(), s.sweepResultUI()
 	if r.loadError != nil {
-		errorView(c, r.loadError)
+		errorView(r.loadError)
 		return
 	}
 	rec, ok := s.findSweepRecord(r.openedID)
 	if !ok {
 		if s.sweepsError != nil {
-			errorView(c, s.sweepsError)
+			errorView(s.sweepsError)
 			return
 		}
-		ui.Text(c, tr(c, "sweep.result.not_found")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+		ui.Text(tr("sweep.result.not_found")).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
 		return
 	}
 
@@ -251,36 +251,36 @@ func (s *viewState) sweepResultView(c *ui.Context) {
 	if hasRecommend && rec.Recommendation.Index != nil {
 		_, hasRecommend = rec.ItemByIndex(*rec.Recommendation.Index)
 	}
-	vStack(c.Key("sweep-result-"+rec.ID), t.Space.Rel.Section, func() {
-		collapseReveal(c, "sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
-			noticeBanner(c, noticeBannerOptions{
+	vStack(t.Space.Rel.Section, func() {
+		collapseReveal("sweep-continue-confirm-"+rec.ID, showContinueConfirm, 0, func() {
+			noticeBanner(noticeBannerOptions{
 				Key: "sweep-continue-confirm-notice-" + rec.ID, Kind: stateWarning, Size: bannerCompact, NoTransition: true,
-				Message: trf(c, "sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
+				Message: trf("sweep.confirm.services", "services", strings.Join(r.continueConfirmServices, ", ")),
 				Actions: func() {
-					outlineButton(c, tr(c, "common.cancel")).OnClick(func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
-					primaryButton(c, tr(c, "sweep.confirm.stop_and_continue")).
+					outlineButton(tr("common.cancel")).OnClick(func() { r.continueConfirmID, r.continueConfirmServices = "", nil })
+					primaryButton(tr("sweep.confirm.stop_and_continue")).
 						Disabled(s.busy || s.activeSweepID() != "" || s.sweepContinueBlocked(rec)).
 						OnClick(func() { s.continueSweep(rec.ID, true) })
 				},
 			})
 		})
-		s.renderSweepSummaryCard(c, rec)
-		collapseReveal(c, "sweep-recommend-"+rec.ID, hasRecommend, 0, func() { s.renderSweepRecommendation(c, rec) })
+		s.renderSweepSummaryCard(rec)
+		collapseReveal("sweep-recommend-"+rec.ID, hasRecommend, 0, func() { s.renderSweepRecommendation(rec) })
 		if rec.IsCombo() {
-			s.renderSweepComboTables(c, rec)
+			s.renderSweepComboTables(rec)
 			return
 		}
-		s.renderSweepItemsTable(c, rec)
-	}).MinWidth(0)
+		s.renderSweepItemsTable(rec)
+	}).Style(style.MinWidth(0))
 }
 
-func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) {
-	t, loc := tokens(c), contextLocale(c)
+func (s *viewState) renderSweepSummaryCard(rec core.SweepRecord) {
+	t, loc := tokens(), contextLocale()
 	done, failed, excluded, skipped, active := sweepProgressCounts(rec)
 	total, finished := len(rec.Items), done+failed+excluded+skipped
-	breakdown := trf(c, "sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
+	breakdown := trf("sweep.kpi.breakdown", "failed", failed, "excluded", excluded)
 	if skipped > 0 {
-		breakdown = trf(c, "sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
+		breakdown = trf("sweep.kpi.breakdown_skipped", "failed", failed, "excluded", excluded, "skipped", skipped)
 	}
 	machineHW := sweepMachineHardwareSummaryForRecord(loc, rec)
 	fullHW := sweepHardwareSummaryFor(loc, rec.Hardware)
@@ -288,62 +288,61 @@ func (s *viewState) renderSweepSummaryCard(c *ui.Context, rec core.SweepRecord) 
 		strings.Contains(strings.ToLower(rec.Base.Engine), strings.ToLower(strings.TrimSpace(rec.Hardware.EngineVersion))) {
 		fullHW = machineHW
 	}
-
-	vStack(c.Key("sweep-summary-"+rec.ID), t.Space.Rel.Group, func() {
-		vStack(c, t.Space.Rel.Atomic, func() {
-			hWrap(c, t.Space.Rel.Tight, func() {
-				ui.Text(c, trf(c, "sweep.result.summary_title", "id", sweepShortID(rec.ID))).
-					FontWeight(600).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+	vStack(t.Space.Rel.Group, func() {
+		vStack(t.Space.Rel.Atomic, func() {
+			hWrap(t.Space.Rel.Tight, func() {
+				ui.Text(trf("sweep.result.summary_title", "id", sweepShortID(rec.ID))).
+					Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 				if !rec.IsCombo() && strings.TrimSpace(rec.Base.Engine) != "" {
-					s.enginePill(c, rec.Base.Engine)
+					s.enginePill(rec.Base.Engine)
 				}
 				if strings.TrimSpace(rec.Bundle) != "" {
-					smBadge(c, trf(c, "sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOutline)
+					smBadge(trf("sweep.bundle.summary", "bundle", rec.Bundle), stateNeutral, badgeOutline)
 				}
 				if rec.ReasoningMode != "" {
 					thinkKind := pick(core.NormalizeReasoningMode(rec.ReasoningMode) == core.ReasoningModeOn, stateInfo, stateNeutral)
-					smBadge(c, trf(c, "dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(c, rec.ReasoningMode)), thinkKind, badgeSoft)
+					smBadge(trf("dashboard.exec.thinking_badge", "state", reasoningModeSummaryLabelFor(rec.ReasoningMode)), thinkKind, badgeSoft)
 				}
 				if s.sweepResultUI().staleIDs[rec.ID] {
-					smBadge(c, tr(c, "sweep.result.stale"), stateWarning, badgeSoft)
+					smBadge(tr("sweep.result.stale"), stateWarning, badgeSoft)
 				}
 			})
-			hRow(c, t.Space.Rel.Atomic, func() {
-				renderBrandHardwareIcon(c, fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
-				hwEl := captionNum(c, machineHW).Grow(1).MinWidth(0).SingleLine().Selectable()
-				reportTruncatedTooltip(c, hwEl, machineHW, fullHW, t.Type.Caption, 400)
-			}).MinWidth(0)
-		}).MinWidth(0)
+			hRow(t.Space.Rel.Atomic, func() {
+				renderBrandHardwareIcon(fullHW+" "+machineHW, 14, remixicon.Cpu, t.Color.FgTertiary)
+				hwEl := captionNum(machineHW).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Selectable()
+				reportTruncatedTooltip(hwEl, machineHW, fullHW, t.Type.Caption, 400)
+			}).Style(style.MinWidth(0))
+		}).Style(style.MinWidth(0))
 
-		kpiStrip(c, []kpiStripItem{
-			{Icon: remixicon.CircleCheck, Label: tr(c, "sweep.kpi.progress"), Value: fmt.Sprintf("%d / %d", done, total), Sub: breakdown},
-			{Icon: remixicon.Gauge, Label: tr(c, "sweep.kpi.speed_floor"), Value: "≥ " + reportDecimal(rec.SpeedFloorTPS), Unit: "tok/s", Sub: sweepSpeedTitleFor(c, core.SweepDisplayMetric(rec))},
-			{Icon: remixicon.Clock, Label: tr(c, "sweep.kpi.elapsed"), Value: sweepElapsedTextFor(loc, rec, time.Now), Sub: sweepStateLabelFor(c, rec.State)},
+		kpiStrip([]kpiStripItem{
+			{Icon: remixicon.CircleCheck, Label: tr("sweep.kpi.progress"), Value: fmt.Sprintf("%d / %d", done, total), Sub: breakdown},
+			{Icon: remixicon.Gauge, Label: tr("sweep.kpi.speed_floor"), Value: "≥ " + reportDecimal(rec.SpeedFloorTPS), Unit: "tok/s", Sub: sweepSpeedTitleFor(core.SweepDisplayMetric(rec))},
+			{Icon: remixicon.Clock, Label: tr("sweep.kpi.elapsed"), Value: sweepElapsedTextFor(loc, rec, time.Now), Sub: sweepStateLabelFor(rec.State)},
 		})
 
-		collapseReveal(c, "sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
+		collapseReveal("sweep-summary-progress-"+rec.ID, rec.State == core.SweepStateRunning && total > 0, 0, func() {
 			pct := finished * 100 / total
-			progLabel := trf(c, "sweep.result.progress", "finished", finished, "total", total, "remaining", active)
-			applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX, t.Card.PaddingX), materialCard).Children(func() {
-				hRow(c, t.Space.Rel.Tight, func() {
-					dotMatrix(c, dotMatrixOptions{
+			progLabel := trf("sweep.result.progress", "finished", finished, "total", total, "remaining", active)
+			applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), materialCard).Children(func() {
+				hRow(t.Space.Rel.Tight, func() {
+					dotMatrix(dotMatrixOptions{
 						Key: "sweep-progress-helix-" + rec.ID, Pattern: dots.PatternHelix, Lattice: dots.LatticeRounded,
-						Size: 16, Grid: 5, Color: stateColor(c, stateActive), Decorative: true,
+						Size: 16, Grid: 5, Color: stateColor(stateActive), Decorative: true,
 					})
-					prettyText(c, progLabel).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0)
-					ui.Row(c).MinWidth(tabularSampleWidth(c, "100%", t.Type.Caption, 700)).Shrink(0).Justify(ui.End).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d%%", pct)).Bold().FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(stateColor(c, stateActive)).SingleLine()
+					prettyText(progLabel).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0))
+					ui.Row().Style(style.MinWidth(tabularSampleWidth("100%", t.Type.Caption, 700)), style.NoShrink(true), style.Justify(style.End)).Children(func() {
+						ui.Textf("%d%%", pct).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(stateColor(stateActive)), style.SingleLine(true))
 					})
 				})
-				progressBar(c, float64(finished)/float64(total), progLabel)
+				progressBar(float64(finished)/float64(total), progLabel)
 			})
 		})
-	}).MinWidth(0)
+	}).Style(style.MinWidth(0))
 }
 
-func (s *viewState) renderSweepItemsTable(c *ui.Context, rec core.SweepRecord) {
-	s.renderSweepTableSection(c, sweepTableSectionSpec{
+func (s *viewState) renderSweepItemsTable(rec core.SweepRecord) {
+	s.renderSweepTableSection(sweepTableSectionSpec{
 		rec: rec, kind: sweepTableParams, icon: remixicon.SlidersHorizontal,
-		title: tr(c, "sweep.result.items_title"), items: rec.Items, table: &s.sweepResultUI().table,
+		title: tr("sweep.result.items_title"), items: rec.Items, table: &s.sweepResultUI().table,
 	})
 }

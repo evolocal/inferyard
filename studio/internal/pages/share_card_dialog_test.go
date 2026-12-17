@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -16,11 +15,11 @@ func TestShareCardDialogTemplateRatioAndExport(t *testing.T) {
 		refreshRuntimeState: refreshRuntimeState{loaded: true},
 		reportsViewState:    reportsViewState{shareCardSink: sink, openedReport: &reportViewState{reference: "batch-1", index: &core.ReportIndex{Runs: sampleBatchRuns()}}},
 	}
-	s.openShareCard(nil, buildBatchReportShareCard(l10n.LanguageZhHans, sampleBatchRuns(), 0, "Apple M4 Pro · 64 GB"))
+	s.openShareCard(buildBatchReportShareCard(l10n.LanguageZhHans, sampleBatchRuns(), 0, "Apple M4 Pro · 64 GB"))
 	if s.shareCard == nil || !s.shareCard.open || len(s.shareCard.pngBytes) == 0 || s.shareCard.preview == nil {
 		t.Fatal("expected share card dialog open with rendered PNG")
 	}
-	tt := renderThemed(func(c *ui.Context) { s.shareCardDialog(c) }, 1280, 900)
+	tt := renderThemed(func() { s.shareCardDialog() }, 1280, 900)
 	click(t, tt, l10n.TR("share_card.template.pareto"))
 	tt.Frame()
 	if s.shareCard.opts.Template != shareTemplatePareto {

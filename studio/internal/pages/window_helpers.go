@@ -5,55 +5,48 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
-	"github.com/oneo-me/onevra/source/shells/sidebar"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
+	sidebar "inferyard/studio/internal/design/shell"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func frameViewOwnerSlot(c *ui.Context) **viewState {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "pages.frame_view_owner", func() *viewState { return nil })
+func frameViewOwnerSlot() **viewState {
+	return pageWindowState("pages.frame_view_owner", func() *viewState { return nil })
 }
 
-func activeFrameViewState(c *ui.Context) *viewState {
-	if slot := frameViewOwnerSlot(c); slot != nil {
+func activeFrameViewState() *viewState {
+	if slot := frameViewOwnerSlot(); slot != nil {
 		return *slot
 	}
 	return nil
 }
 
-func (s *viewState) bindFrameViewState(c *ui.Context) func() {
-	slot := frameViewOwnerSlot(c)
+func (s *viewState) bindFrameViewState() func() {
+	s.attachWindowHub(activeWindowHub())
+	slot := frameViewOwnerSlot()
 	if slot == nil {
 		return func() {}
 	}
 	prev := *slot
 	*slot = s
-	return func() {
-		*slot = prev
-	}
+	return func() { *slot = prev }
 }
 
-func (s *viewState) loadingView(c *ui.Context, hasFailure, showSkeleton bool) {
-	host := ui.Column(c.Key("page-loading")).FillWidth().MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
+func (s *viewState) loadingView(hasFailure, showSkeleton bool) {
+	host := ui.Column().Key("page-loading").Style(style.Width(style.Fill), style.MinHeight(360), style.Gap(tokens().Space.Rel.Section), sizeHeightTransition())
 	if hasFailure {
 		host.Children(func() {
-			button(c, tr(c, "shell.loading.retry_page")).AlignSelf(ui.Start).OnClick(s.refreshAction)
+			button(tr("shell.loading.retry_page")).Style(style.AlignSelf(style.Start)).OnClick(func() { s.refreshAction(); s.notify() })
 		})
 		return
 	}
 	host.Children(func() {
 		if showSkeleton {
-			pageLoadingSkeletonFor(c, canonicalPageID(s.selected))
+			pageLoadingSkeletonFor(canonicalPageID(s.selected))
 		}
 	})
 }
@@ -64,30 +57,31 @@ func (s *viewState) refreshAction() {
 	}
 }
 
-func validatedPathField(c *ui.Context, s *viewState, label, description, errMsg string, value *string, spec browseSpec, onSubmit func()) ui.Element {
-	return validatedField(c, validatedFieldOptions{
+func textBoxSubmitOpts(onSubmit, notify func()) []design.TextBoxOptions {
+	if onSubmit == nil {
+		return nil
+	}
+	return []design.TextBoxOptions{{OnSubmit: func() { onSubmit(); notify() }}}
+}
+
+func validatedPathField(s *viewState, label, description, errMsg string, value *string, spec browseSpec, onSubmit func()) ui.Element {
+	return validatedField(validatedFieldOptions{
 		Label: label, Description: description, Error: errMsg,
 		Input: func() {
-			hRow(c, tokens(c).Space.Rel.Tight, func() {
-				if el := studioTextBox(c, value).Grow(1).MinWidth(0); onSubmit != nil && el.Submitted() {
-					onSubmit()
-				}
-				button(c, tr(c, "browse.button")).Shrink(0).Label(trf(c, "browse.button_label", "label", label)).
-					Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(value, spec) })
+			hRow(tokens().Space.Rel.Tight, func() {
+				studioTextBox(value, textBoxSubmitOpts(onSubmit, s.notify)...).Style(style.Grow(1), style.MinWidth(0))
+				button(tr("browse.button")).Style(style.NoShrink(true)).Label(trf("browse.button_label", "label", label)).
+					Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(value, spec); s.notify() })
 			})
 		},
 	})
 }
 
-func field(c *ui.Context, label string, value *string) ui.Element {
-	return fieldWithSubmit(c, label, value, nil)
-}
+func field(label string, value *string) *ui.FieldElement { return fieldWithSubmit(label, value, nil) }
 
-func fieldWithSubmit(c *ui.Context, label string, value *string, onSubmit func()) ui.Element {
-	return ui.Field(c, label, func() {
-		if el := studioTextBox(c, value); onSubmit != nil && el.Submitted() {
-			onSubmit()
-		}
+func fieldWithSubmit(label string, value *string, onSubmit func()) *ui.FieldElement {
+	return ui.Field(label, func() {
+		studioTextBox(value, textBoxSubmitOpts(onSubmit, notifyActiveView)...)
 	})
 }
 
@@ -161,7 +155,7 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 		}
 	}
 	if s.scrolls[key] == nil {
-		s.scrolls[key] = &ui.ScrollState{}
+		s.scrolls[key] = ui.NewScrollState()
 	}
 	return s.scrolls[key]
 }
@@ -177,7 +171,7 @@ func (s *viewState) shouldVerifyEngines(full, visible bool, now time.Time) bool 
 func (s *viewState) openLocalEngineWizard(family string) {
 	s.wizardOpenRequested, s.wizardPresetFamily = true, family
 	s.navigateTo("engines", "")
-	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+	s.pageScroll().ScrollTo(0, 0)
 }
 
 func (s *viewState) shellSidebarWidth() float32 {
@@ -193,18 +187,19 @@ func (s *viewState) shellSidebarWidth() float32 {
 	return 232
 }
 
-func (s *viewState) shellContentAreaWidth(c *ui.Context) float32 {
-	winW, _ := c.Size()
+func (s *viewState) shellContentAreaWidth() float32 {
+	c := ui.Current()
+	winW := c.Size().Get().Width
 	if winW <= 0 {
 		return 520
 	}
 	return max(float32(280), winW-s.shellSidebarWidth())
 }
 
-func (s *viewState) contentView(c *ui.Context) {
-	defer s.bindFrameViewState(c)()
-	if areaW := s.shellContentAreaWidth(c); areaW > 0 {
-		setContentWidthHint(c, max(float32(280), areaW-tokens(c).Space.Inset.Page*2))
+func (s *viewState) contentView() {
+	defer s.bindFrameViewState()()
+	if areaW := s.shellContentAreaWidth(); areaW > 0 {
+		setContentWidthHint(max(float32(280), areaW-tokens().Space.Inset.Page*2))
 	}
 	page := canonicalPageID(s.selected)
 	if page == "chat" && s.loaded && !s.hasRunningChatTargets() {
@@ -216,118 +211,118 @@ func (s *viewState) contentView(c *ui.Context) {
 	if page != "leaderboard" && s.community.leaderboard.lightboxStage != nil {
 		s.releasePelicanSVGStage()
 	}
-	s.consumeFeedback(c)
+	s.consumeFeedback()
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
-	root := ui.Column(c).Lang(uiLang(c)).Grow(1).MinWidth(0).Fill().Padding(sidebar.HeaderHeight(c), 0, 0, 0)
-	swap := beginViewSwap(c, root, page, pageOrder(page), false)
+	root := ui.Column().Lang(uiLang()).Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
+	swap := beginViewSwapKeyed("pages.content", root, page, pageOrder(page), false)
 	root.Children(func() {
-		s.renderContentPageContainer(c, page, swap)
+		s.renderContentPageContainer(page, swap)
 	})
-	s.renderContentOverlays(c, page)
-	applyRecede(c, root)
-	s.streams.FlushFrame(c)
+	s.renderContentOverlays(page)
+	applyRecede(root)
+	s.streams.FlushFrame()
 }
 
-func (s *viewState) renderContentPageContainer(c *ui.Context, page string, swap viewSwap) {
+func (s *viewState) renderContentPageContainer(page string, swap viewSwap) {
 	if page == "chat" && s.loaded {
-		stage := ui.Column(c.Key("chat")).Grow(1).MinHeight(0).FillWidth()
-		swap.Enter(c, stage)
-		stage.Children(func() { s.chatView(c) })
+		stage := ui.Column().Key("chat").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
+		swap.Enter(stage)
+		stage.Children(func() { s.chatView() })
 		return
 	}
-	t := tokens(c)
-	renderPageScrollOverlay(c, page, s.pageScroll(), swap, func() {
-		ui.Column(c).Gap(t.Space.Rel.Section).Children(func() {
-			s.feedback(c)
-			pageBodyHost := ui.Column(c.Key("page-body-" + page)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Section).
-				Transition(siblingPositionTransition(c))
+	t := tokens()
+	renderPageScrollOverlay(page, s.pageScroll(), swap, func() {
+		ui.Column().Style(style.Gap(t.Space.Rel.Section)).Children(func() {
+			s.feedback()
+			pageBodyHost := ui.Column().Key("page-body-"+page).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Section), siblingPositionTransition())
 			loading := !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports"))
 			hasFailure := loading && (s.failure != nil || s.showsRefreshFailure())
-			showSkeleton := delayedVisible(c, pageBodyHost, "page-load", loading && !hasFailure)
+			showSkeleton := delayedVisible(pageBodyHost, "page-load", loading && !hasFailure)
 			pageBodyHost.Children(func() {
 				if loading || showSkeleton {
-					s.loadingView(c, hasFailure, showSkeleton)
+					s.loadingView(hasFailure, showSkeleton)
 					return
 				}
-				s.renderScrolledPageBody(c, page)
+				s.renderScrolledPageBody(page)
 			})
 		})
 	})
 }
 
-func (s *viewState) renderScrolledPageBody(c *ui.Context, page string) {
-	t := tokens(c)
+func (s *viewState) renderScrolledPageBody(page string) {
+	t := tokens()
 	switch page {
 	case "services":
-		s.servicesView(c)
+		s.servicesView()
 	case "models":
-		s.modelsPageView(c)
+		s.modelsPageView()
 	case "engines":
-		s.enginesPageView(c)
+		s.enginesPageView()
 	case "benchmarks":
-		host := ui.Column(c).FillWidth().Gap(t.Space.Rel.Section)
-		detail := beginViewSwap(c, host, s.detailID, pick(s.detailID != "", 1, 0), true)
+		host := ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
+		detail := beginViewSwapKeyed("pages.benchmarks.detail", host, s.detailID, pick(s.detailID != "", 1, 0), true)
 		host.Children(func() {
-			view := ui.Column(c.Key("benchmarks-view-" + s.detailID)).FillWidth().Gap(t.Space.Rel.Section)
-			detail.Enter(c, view)
+			view := ui.Column().Key("benchmarks-view-"+s.detailID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
+			detail.Enter(view)
 			view.Children(func() {
 				if s.detailID != "" {
-					s.detailView(c)
+					s.detailView()
 				} else {
-					s.benchmarksView(c)
+					s.benchmarksView()
 				}
 			})
 		})
 	case "reports":
-		s.reportsView(c)
+		s.reportsView()
 	case "leaderboard":
-		s.leaderboardView(c)
+		s.leaderboardView()
 	case "space":
-		s.spaceView(c)
+		s.spaceView()
 	case "settings":
-		s.settingsView(c)
+		s.settingsView()
 	default:
-		s.overviewView(c)
+		s.overviewView()
 	}
 }
 
-func (s *viewState) renderContentOverlays(c *ui.Context, page string) {
+func (s *viewState) renderContentOverlays(page string) {
 	q, activeQ := s.queueActivity(), s.activeQueueActivity()
-	if s.destructiveDialogModal(c, destructiveOption{
-		kind: destructiveStopEngine, id: "header", label: tr(c, "shell.header.stop_engine.label"), confirmLabel: tr(c, "shell.header.stop_engine.confirm"),
-		prompt: tr(c, "common.confirm.stop_engine.prompt"), disabled: !s.stopEnabled(true, q.active()),
-	}) {
-		s.stopEngine()
-	}
+	s.destructiveDialogModal(destructiveOption{
+		kind: destructiveStopEngine, id: "header", label: tr("shell.header.stop_engine.label"), confirmLabel: tr("shell.header.stop_engine.confirm"),
+		prompt: tr("common.confirm.stop_engine.prompt"), disabled: !s.stopEnabled(true, q.active()),
+	}, s.stopEngine)
 	if destructiveKind(s.pendingDestructive.kind) == destructiveStopService {
 		targetID := s.pendingDestructive.id
-		if svc, ok := s.findManagedServiceByID(targetID); ok && s.destructiveDialogModal(c, destructiveOption{
-			kind: destructiveStopService, id: targetID, label: tr(c, "common.confirm.stop_engine.label"),
-			confirmLabel: tr(c, "services.card.stop_confirm_action"),
-			prompt:       trf(c, "services.card.stop_confirm_prompt", "model", s.serviceModelTitle(c, svc)),
-			disabled:     !s.serviceStopEnabled(svc, activeQ.active()),
-		}) {
-			s.stopManagedServiceByID(svc.ServiceID)
+		if svc, ok := s.findManagedServiceByID(targetID); ok {
+			svcID := svc.ServiceID
+			s.destructiveDialogModal(destructiveOption{
+				kind: destructiveStopService, id: targetID, label: tr("common.confirm.stop_engine.label"),
+				confirmLabel: tr("services.card.stop_confirm_action"),
+				prompt:       trf("services.card.stop_confirm_prompt", "model", s.serviceModelTitle(svc)),
+				disabled:     !s.serviceStopEnabled(svc, activeQ.active()),
+			}, func() {
+				s.stopManagedServiceByID(svcID)
+			})
 		}
 	}
-	s.resumeDialog(c)
-	s.settingsDiscardDialog(c)
-	s.cleanWorkspaceArtifactsDialog(c)
-	s.standaloneDialogs(c)
-	s.serviceDrawersAndDialogs(c)
+	s.resumeDialog()
+	s.settingsDiscardDialog()
+	s.cleanWorkspaceArtifactsDialog()
+	s.standaloneDialogs()
+	s.serviceDrawersAndDialogs()
 	if page == "chat" {
-		s.renderChatDrawers(c)
+		s.renderChatDrawers()
 	}
-	s.shareCardDialog(c)
-	s.updateDialog(c)
-	s.modelDownloadConfirmDialog(c)
-	s.nodesDialogs(c)
-	s.renderFeedbackDialog(c)
-	s.renderPelicanLightboxDialog(c)
-	s.renderSpaceConfirmDialogs(c)
-	s.studioNotifications(c)
-	studioToasts(c)
+	s.shareCardDialog()
+	s.updateDialog()
+	s.modelDownloadConfirmDialog()
+	s.nodesDialogs()
+	s.renderFeedbackDialog()
+	s.renderPelicanLightboxDialog()
+	s.renderSpaceConfirmDialogs()
+	s.studioNotifications()
+	studioToasts()
 }
 
 func pageOrder(page string) int {
@@ -387,9 +382,6 @@ func (s *viewState) navigateFromTray(page string) {
 		if !s.guardLeaveSettings(page, openLocalPage) {
 			openLocalPage()
 		}
-		if s.win != nil {
-			s.win.Invalidate()
-		}
 	})
 }
 
@@ -407,20 +399,19 @@ func (s *viewState) restoreAndFocusWindow() {
 		mygo.App.Focus()
 	}
 	if s.win != nil {
-		s.win.Invalidate()
+		s.win.Update(s.notify)
 	}
 }
 
-func pageShellOptions(title, stateKey string, left, content func(*ui.Context)) sidebar.ShellOptions {
+func pageShellOptions(title, stateKey string, left, content func()) sidebar.ShellOptions {
 	return sidebar.ShellOptions{
 		Title: title, Width: 1120, Height: 800, MinWidth: 800, MinHeight: 600,
 		StateKey: stateKey, LeftWidth: 232, LeftMinWidth: 204, LeftMaxWidth: 320, LeftToggleTrailing: true,
 		Left: left, Content: content, Theme: studioTheme,
-		Toasts: components.ToastOptions{Placement: components.ToastTop},
 	}
 }
 
-func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
+func (s *viewState) activeBackAction() (string, func()) {
 	page := canonicalPageID(s.selected)
 	if !s.loaded || (s.hydrating && (page == "benchmarks" || page == "reports")) {
 		return "", nil
@@ -428,18 +419,18 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 	switch page {
 	case "benchmarks":
 		if s.detailID != "" {
-			return tr(c, "detail.back_dashboard"), func() { s.detailID, s.detailCaseID = "", "" }
+			return tr("detail.back_dashboard"), func() { s.detailID, s.detailCaseID = "", "" }
 		}
 		if !s.benchFlowOpen && s.openedSweepID() != "" {
-			backLabel := tr(c, "benchmarks.action.back_list")
+			backLabel := tr("benchmarks.action.back_list")
 			if s.sweepResult != nil && s.sweepResult.returnToReports {
 				switch {
 				case s.sweepResult.returnReportRef != "":
-					backLabel = tr(c, "reports.detail.back_to_report")
+					backLabel = tr("reports.detail.back_to_report")
 				case s.sweepResult.returnReportsTab == reportsTabSweeps:
-					backLabel = tr(c, "reports.sweeps.back")
+					backLabel = tr("reports.sweeps.back")
 				default:
-					backLabel = tr(c, "reports.detail.back")
+					backLabel = tr("reports.detail.back")
 				}
 			}
 			return backLabel, func() { s.closeSweep() }
@@ -448,47 +439,51 @@ func (s *viewState) activeBackAction(c *ui.Context) (string, func()) {
 			return "", nil
 		}
 		if s.benchFlowOpen {
-			return tr(c, "benchmarks.action.back_list"), func() { s.benchFlowOpen, s.historyFromFlow = false, false }
+			return tr("benchmarks.action.back_list"), func() { s.benchFlowOpen, s.historyFromFlow = false, false }
 		}
 		if s.benchmarksTab == benchmarksTabHistory {
 			if s.historyFromFlow {
-				return tr(c, "onboarding.guide.back_dashboard"), func() {
+				return tr("onboarding.guide.back_dashboard"), func() {
 					s.historyFromFlow, s.benchFlowOpen, s.benchmarksTab = false, true, benchmarksTabTasks
 				}
 			}
-			return tr(c, "benchmarks.action.back_list"), func() { s.benchmarksTab = benchmarksTabTasks }
+			return tr("benchmarks.action.back_list"), func() { s.benchmarksTab = benchmarksTabTasks }
 		}
 	case "reports":
 		if s.nodes.compareOpen {
-			return tr(c, "reports.detail.back"), func() { s.nodes.compareOpen = false }
+			return tr("reports.detail.back"), func() { s.nodes.compareOpen = false }
 		}
 		if s.speed != nil && s.speed.opened != nil {
-			return tr(c, "speed.action.back_history"), func() {
+			return tr("speed.action.back_history"), func() {
 				s.speed.opened, s.speed.readError, s.speed.readErr, s.speed.reading = nil, "", nil, false
 				s.reportsTab = reportsTabSpeed
 			}
 		}
 		if s.openedReport != nil {
 			if returnSweep := s.reportReturnSweepID; returnSweep != "" {
-				return tr(c, "sweep.action.back_result"), func() {
+				return tr("sweep.action.back_result"), func() {
 					s.reportReturnSweepID = ""
 					s.closeOpenedReport()
 					s.openSweep(returnSweep)
 				}
 			}
-			return tr(c, "reports.detail.back"), func() {
+			return tr("reports.detail.back"), func() {
 				s.closeOpenedReport()
 				s.reportsTab = reportsTabList
 			}
 		}
 	case "leaderboard", "space":
-		return s.publicUserBackAction(c, page)
+		return s.publicUserBackAction(page)
 	}
 	return "", nil
 }
 
-func (s *viewState) shellLeftHeader(c *ui.Context) {
-	if label, onBack := s.activeBackAction(c); label != "" && onBack != nil && sidebar.IconButton(c, remixicon.ArrowLeft(), label).Clicked() {
-		onBack()
+func (s *viewState) shellLeftHeader() {
+	defer s.bindFrameViewState()()
+	if label, onBack := s.activeBackAction(); label != "" && onBack != nil {
+		sidebar.IconButton(remixicon.ArrowLeft(), label).OnClick(func() {
+			onBack()
+			s.notify()
+		})
 	}
 }

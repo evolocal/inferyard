@@ -90,6 +90,14 @@ func reconcileLeaderboardFilters(f *leaderboardFilters, opts leaderboardFilterOp
 	if f.Suite != "" && !containsString(opts.Suites, f.Suite) {
 		f.Suite = ""
 	}
+	if !isOSOpsSuite(f.Suite) && isLeaderboardOSSortKey(f.SortKey) {
+		f.SortKey = leaderboardSortPassRate
+		f.SortAsc = false
+	}
+}
+
+func isLeaderboardOSSortKey(key string) bool {
+	return key == leaderboardSortOSWindows || key == leaderboardSortOSLinux || key == leaderboardSortOSMacOS
 }
 
 func containsString(list []string, target string) bool {
@@ -166,6 +174,8 @@ func sortLeaderboardRows(rows []leaderboardRow, sortKey string, asc bool) []lead
 		a, b := out[i], out[j]
 		var cmp int
 		switch sortKey {
+		case leaderboardSortOSWindows, leaderboardSortOSLinux, leaderboardSortOSMacOS:
+			cmp = compareNullableFloat(osOpsPassRateFor(a, sortKey), osOpsPassRateFor(b, sortKey), asc)
 		case leaderboardSortSpeed:
 			cmp = compareNullableFloat(a.SpeedTPS, b.SpeedTPS, asc)
 		case leaderboardSortMemory:

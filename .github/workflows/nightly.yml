@@ -149,7 +149,7 @@ jobs:
         run: |
           echo "Repro: mise run test:studio:all"
           mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
-          mise exec -- go test -tags release . -count=1
+          mise exec -- go test -tags release,mygo_noinspector . -count=1
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
           mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
@@ -332,7 +332,7 @@ jobs:
           build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           ldflags="-X inferyard/studio/internal/core.BuildTime=${build_time} -X inferyard/studio/internal/core.GitCommit=${SOURCE_COMMIT} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
           cli_ldflags="-X main.version=${VERSION} -X inferyard/internal/embedded.VersionOverride=${VERSION}"
-          mise exec -- go build -tags release -ldflags "$ldflags" -o "$binary" .
+          mise exec -- go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$binary" .
           mise exec -- go -C .. build -ldflags "$cli_ldflags" -o "studio/${cli_binary}" ./cmd/inferyard
           rm -rf "dist/studio-${TARGET}"
           mise exec -- python scripts/package.py --target "$TARGET" --source-commit "$SOURCE_COMMIT" --out "dist/studio-${TARGET}" --cli-binary "$cli_binary"

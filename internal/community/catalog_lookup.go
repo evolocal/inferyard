@@ -20,7 +20,19 @@ var suiteAliases = map[string]string{
 	"zh-core-v3":            "zh-core",
 	"zh-smoke-v3":           "zh-smoke",
 	"zh-svg-pelican-v1":     "zh-svg-pelican",
+	"zh-os-ops-v1":          "zh-os-ops",
 	"zh-context-speed-2026": "zh-context-speed",
+}
+
+func parseBundleLabelParts(label string) (string, string) {
+	raw := strings.TrimSpace(label)
+	if suite, ver, ok := strings.Cut(raw, "·"); ok {
+		return strings.TrimSpace(suite), strings.TrimSpace(ver)
+	}
+	if suite, ver, ok := strings.Cut(raw, "@"); ok {
+		return strings.TrimSpace(suite), strings.TrimSpace(ver)
+	}
+	return raw, ""
 }
 
 func supportedSuiteMajorsMap() map[string]string {

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
@@ -52,17 +52,17 @@ func TestHardwarePopoverScrollbarClearsRefreshButtonAndDrags(t *testing.T) {
 	s.device.Snapshot = json.RawMessage(testHardwarePopoverSnapshot)
 	s.libraryHwExpanded = true
 
-	var thumbMarker ui.Color
-	tt := testUI(func(c *ui.Context) {
-		th := studioThemeFor(c, false)
+	var thumbMarker style.Color
+	tt := testUI(func() {
+		th := studioThemeFor(false)
 		// Distinct opaque marker so we can verify actual rendered scrollbar pixels.
-		thumbMarker = ui.RGB(235, 35, 95)
+		thumbMarker = style.RGB(235, 35, 95)
 		th.Scrollbar = thumbMarker
 		th.ScrollbarStyle.Thumb = thumbMarker
 		th.ScrollbarStyle.Hover = thumbMarker
 		th.ScrollbarStyle.Active = thumbMarker
-		ui.Themed(c, th).Fill().AlignItems(ui.Start).Justify(ui.End).Padding(24).Children(func() {
-			s.sidebarHardwareRow(c)
+		ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Start), style.Justify(style.End), style.Padding(24)).Children(func() {
+			s.sidebarHardwareRow()
 		})
 	}, 960, 720)
 	settleFrames(tt)
@@ -81,7 +81,7 @@ func TestHardwarePopoverScrollbarClearsRefreshButtonAndDrags(t *testing.T) {
 	}
 
 	// Hover over the scroll viewport so MyGo renders the overlay scrollbar.
-	tt.Move(scrollB.X+scrollB.W/2, scrollB.Y+scrollB.H/2)
+	tt.MoveTo(ui.Point{X: scrollB.X + scrollB.W/2, Y: scrollB.Y + scrollB.H/2})
 	tt.Frame()
 
 	trackLeft := scrollB.X + scrollB.W - design.ScrollbarTrackWidth
@@ -128,13 +128,13 @@ func TestHardwarePopoverScrollbarClearsRefreshButtonAndDrags(t *testing.T) {
 	}
 	dragX := scrollB.X + scrollB.W - design.ScrollbarTrackWidth/2
 	dragStartY := scrollB.Y + 24
-	tt.Move(dragX, dragStartY)
+	tt.MoveTo(ui.Point{X: dragX, Y: dragStartY})
 	tt.Frame()
-	tt.Press(dragX, dragStartY)
+	tt.Press(ui.Point{X: dragX, Y: dragStartY}, 0)
 	tt.Frame()
-	tt.Move(dragX, dragStartY+120)
+	tt.MoveTo(ui.Point{X: dragX, Y: dragStartY + 120})
 	tt.Frame()
-	tt.Release(dragX, dragStartY+120)
+	tt.Release(ui.Point{X: dragX, Y: dragStartY + 120})
 	tt.Frame()
 	gpuAfter, ok := tt.Find("GPU")
 	if !ok {
@@ -146,42 +146,38 @@ func TestHardwarePopoverScrollbarClearsRefreshButtonAndDrags(t *testing.T) {
 }
 
 func TestVerticalFadeScrollWithoutBleedReservesRightGutterOnOverflow(t *testing.T) {
-	var shortItemH, longItemH, longScrollH ui.Handle
-	var shortItemR, shortHostR, longItemR, longScrollR ui.Rect
-	var shortHostH ui.Handle
+	var shortItemEl, longItemEl, shortHostEl ui.Element
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Row(c).FillWidth().Gap(24).Padding(16).Children(func() {
-			ui.Column(c).Width(240).Children(func() {
-				h := verticalFadeScroll(c, "short-list", 240, "short-list", func() {
-					ui.Box(c).FillWidth().Height(28).Bind(&shortItemH)
+	tt := renderThemed(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(24), style.Padding(16)).Children(func() {
+			ui.Column().Style(style.Width(240)).Children(func() {
+				h := verticalFadeScroll("short-list", 240, "short-list", func() {
+					ui.Box().Style(style.Width(style.Fill), style.Height(28)).Ref(&shortItemEl)
 				})
-				h.Bind(&shortHostH)
+				h.Ref(&shortHostEl)
 			})
-			ui.Column(c).Width(240).Children(func() {
-				verticalFadeScroll(c, "long-list", 180, "long-list", func() {
-					ui.Column(c).FillWidth().Children(func() {
+			ui.Column().Style(style.Width(240)).Children(func() {
+				verticalFadeScroll("long-list", 180, "long-list", func() {
+					ui.Column().Style(style.Width(style.Fill)).Children(func() {
 						for i := range 16 {
-							row := ui.Box(c).FillWidth().Height(28)
+							row := ui.Box().Style(style.Width(style.Fill), style.Height(28))
 							if i == 0 {
-								row.Bind(&longItemH)
+								row.Ref(&longItemEl)
 							}
 						}
 					})
 				})
 			})
 		})
-		shortItemR = shortItemH.Bounds(c)
-		shortHostR = shortHostH.Bounds(c)
-		longItemR = longItemH.Bounds(c)
-		_ = longScrollH
 	}, 640, 360)
 	tt.Frame()
 	tt.Advance(5 * time.Millisecond)
 	tt.Frame()
 
-	var ok bool
-	longScrollR, ok = tt.Find("long-list")
+	shortItemR := shortItemEl.Bounds()
+	shortHostR := shortHostEl.Bounds()
+	longItemR := longItemEl.Bounds()
+	longScrollR, ok := tt.Find("long-list")
 	if !ok {
 		t.Fatal("long-list scroll viewport not found")
 	}
@@ -203,26 +199,25 @@ func TestVerticalFadeScrollWithoutBleedReservesRightGutterOnOverflow(t *testing.
 
 func TestMultilineTextAreasClearScrollbarGutter(t *testing.T) {
 	draft := "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n"
-	thumbMarker := ui.RGB(235, 35, 95)
-	var textBoxH ui.Handle
-	var textBoxR ui.Rect
-	tt := testUI(func(c *ui.Context) {
-		th := studioThemeFor(c, false)
+	thumbMarker := style.RGB(235, 35, 95)
+	var textBoxEl ui.Element
+	tt := testUI(func() {
+		th := studioThemeFor(false)
 		th.Scrollbar = thumbMarker
 		th.ScrollbarStyle.Thumb = thumbMarker
 		th.ScrollbarStyle.Hover = thumbMarker
 		th.ScrollbarStyle.Active = thumbMarker
-		ui.Themed(c, th).Fill().Padding(16).Children(func() {
-			studioTextBox(c.Key("multi-test"), &draft, components.TextBoxOptions{Multiline: true}).
-				FillWidth().Height(80).Bind(&textBoxH)
+		ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+			studioTextBox(&draft, design.TextBoxOptions{Multiline: true}).
+				Style(style.Width(style.Fill), style.Height(80)).Ref(&textBoxEl)
 		})
-		textBoxR = textBoxH.Bounds(c)
 	}, 320, 200)
 	tt.Frame()
+	textBoxR := textBoxEl.Bounds()
 	if textBoxR.W <= 0 || textBoxR.H <= 0 {
 		t.Fatalf("multiline studioTextBox did not lay out: %+v", textBoxR)
 	}
-	tt.Move(textBoxR.X+textBoxR.W/2, textBoxR.Y+textBoxR.H/2)
+	tt.MoveTo(ui.Point{X: textBoxR.X + textBoxR.W/2, Y: textBoxR.Y + textBoxR.H/2})
 	tt.Frame()
 	img := tt.Image()
 	scale := float32(img.Bounds().Dx()) / 320
@@ -248,18 +243,18 @@ func TestScrollBothLogMasksContentBehindBothScrollbars(t *testing.T) {
 	}
 	s.nodes.logText = b.String()
 
-	var sunkenBg ui.Color
-	tt := testUI(func(c *ui.Context) {
-		th := studioThemeFor(c, false)
+	var sunkenBg style.Color
+	tt := testUI(func() {
+		th := studioThemeFor(false)
 		// Paint scrollbars transparent so we directly verify the solid sunken gutter masks
 		// leave zero text pixels inside either the right or bottom scrollbar lane.
-		th.Scrollbar = ui.Transparent
-		th.ScrollbarStyle.Thumb = ui.Transparent
-		th.ScrollbarStyle.Hover = ui.Transparent
-		th.ScrollbarStyle.Active = ui.Transparent
-		ui.Themed(c, th).Fill().Children(func() {
-			sunkenBg = tokens(c).Color.Sunken
-			s.remoteLogDialog(c)
+		th.Scrollbar = style.Transparent
+		th.ScrollbarStyle.Thumb = style.Transparent
+		th.ScrollbarStyle.Hover = style.Transparent
+		th.ScrollbarStyle.Active = style.Transparent
+		ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			sunkenBg = tokens().Color.Sunken
+			s.remoteLogDialog()
 		})
 	}, 720, 500)
 	settleFrames(tt)

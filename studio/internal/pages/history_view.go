@@ -2,11 +2,12 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
@@ -141,13 +142,13 @@ func (s *viewState) findTaskForHistoryRun(r core.RunSummary) *core.RunTask {
 	return nil
 }
 
-func (s *viewState) createReportFromPaths(c *ui.Context, paths []string) {
+func (s *viewState) createReportFromPaths(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
 	const toastID = "create-report-toast"
-	loc := contextLocale(c)
-	s.enqueueProgressToast(toastID, tr(c, "reports.toast.creating"))
+	loc := contextLocale()
+	s.enqueueProgressToast(toastID, tr("reports.toast.creating"))
 	s.workAs("create-report", func() (string, *core.ApiError) {
 		report, e := s.service.CreateManualReport(core.CreateReportRequest{RunPaths: paths})
 		if e != nil {
@@ -175,61 +176,75 @@ func (s *viewState) rerunFromHistoryRun(r core.RunSummary) {
 	}
 }
 
-func (s *viewState) historyOverlays(c *ui.Context) {
-	s.historyRunDrawer(c)
-	s.reportSourcesDialog(c)
+func (s *viewState) historyOverlays() {
+	s.historyRunDrawer()
+	s.reportSourcesDialog()
 }
 
-func (s *viewState) historyView(c *ui.Context) {
+func (s *viewState) historyView() {
 	runs := s.historyRuns()
 	filtered := s.filterHistoryRuns(runs)
-	filterOptions := []components.NativeSelectOption[string]{
-		{Value: "", Label: tr(c, "dashboard.history.filter.all")},
-		{Value: "complete", Label: tr(c, "common.state.complete")},
-		{Value: "incomplete", Label: tr(c, "common.state.incomplete")},
-		{Value: "resumable", Label: tr(c, "dashboard.history.badge_resumable")},
+	filterOptions := []design.NativeSelectOption[string]{
+		{Value: "", Label: tr("dashboard.history.filter.all")},
+		{Value: "complete", Label: tr("common.state.complete")},
+		{Value: "incomplete", Label: tr("common.state.incomplete")},
+		{Value: "resumable", Label: tr("dashboard.history.badge_resumable")},
 	}
 	var emptyAction func()
 	if !s.environmentMissing() && !s.roundWorkActive() {
-		emptyAction = func() { primaryButton(c, tr(c, "benchmarks.action.new")).OnClick(s.newBenchmark) }
+		emptyAction = func() {
+			primaryButton(tr("benchmarks.action.new")).OnClick(func() { s.newBenchmark(); s.notify() })
+		}
 	}
-	filterableTable(c, filterableTableOptions{
-		SearchPlaceholder: tr(c, "dashboard.history.search_placeholder"),
+	filterableTable(filterableTableOptions{
+		SearchPlaceholder: tr("dashboard.history.search_placeholder"),
 		Query:             &s.historyQuery,
 		Filters: func() {
-			segmentedControl(c, tr(c, "dashboard.history.filter_label"), &s.historyStatusFilter, filterOptions)
+			segmentedControl(tr("dashboard.history.filter_label"), &s.historyStatusFilter, filterOptions)
 		},
 		Actions: func() {
-			ui.Box(c).Grow(1)
-			refreshIconButton(c, tr(c, "dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(s.refreshAction)
-			outlineIconButton(c, remixicon.Plus, tr(c, "reports.action.create_from_history")).Disabled(len(runs) == 0).OnClick(func() {
+			ui.Box().Style(style.Grow(1))
+			refreshIconButton(tr("dashboard.history.refresh"), s.refreshing).Disabled(s.busy).OnClick(func() { s.refreshAction(); s.notify() })
+			outlineIconButton(remixicon.Plus, tr("reports.action.create_from_history")).Disabled(len(runs) == 0).OnClick(func() {
 				s.reportDialogOpen, s.reportDiscardConfirm = true, false
+				s.notify()
 			})
 		},
 		HasActiveFilters: s.historyStatusFilter != "",
-		OnClearFilters:   func() { s.historyQuery, s.historyStatusFilter = "", "" },
+		OnClearFilters:   func() { s.historyQuery, s.historyStatusFilter = "", ""; s.notify() },
 		TotalCount:       len(runs), FilteredCount: len(filtered),
-		EmptyTitle: tr(c, "dashboard.history.empty_title"), EmptyDescription: tr(c, "dashboard.history.empty_desc"), EmptyAction: emptyAction,
-		Table: func() { s.renderHistoryTable(c, filtered) },
+		EmptyTitle: tr("dashboard.history.empty_title"), EmptyDescription: tr("dashboard.history.empty_desc"), EmptyAction: emptyAction,
+		Table: func() { s.renderHistoryTable(filtered) },
 	})
-	s.renderHistoryMetadataFooter(c)
+	s.renderHistoryMetadataFooter()
 }
 
-func (s *viewState) historyRunDrawer(c *ui.Context) {
-	open := s.historyDetailPath != ""
-	var run core.RunSummary
-	if open {
-		var ok bool
-		if run, ok = s.findHistoryRunByPath(s.historyDetailPath); !ok {
-			open, s.historyDetailPath = false, ""
-		}
+type historyRunDrawerOpenKey struct{}
+
+func (s *viewState) historyRunDrawer() {
+	if s.historyDetailPath == "" {
+		return
 	}
-	c.Key("history-run-drawer")
-	title := tr(c, "shell.page.run_detail")
-	drawer(c, &open, drawerOptions{Label: title, Title: title, Width: c.Theme().Space(138)}, func(_ ui.Element) {
-		s.renderHistoryRunDrawerContent(c, run)
-	})
-	if !open {
+	run, ok := s.findHistoryRunByPath(s.historyDetailPath)
+	if !ok {
 		s.historyDetailPath = ""
+		return
 	}
+	open := pageWindowState(historyRunDrawerOpenKey{}, func() bool { return true })
+	if open == nil {
+		v := true
+		open = &v
+	}
+	*open = true
+	title := tr("shell.page.run_detail")
+	drawer(open, drawerOptions{
+		Label:          title,
+		Title:          title,
+		Width:          currentTheme().Space(138),
+		GuardClose:     true,
+		OnCloseAttempt: func() { s.historyDetailPath = ""; s.notify() },
+	}, func(panel ui.Element) {
+		panel.Key("history-run-drawer")
+		s.renderHistoryRunDrawerContent(run)
+	})
 }

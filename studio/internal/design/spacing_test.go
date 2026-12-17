@@ -43,12 +43,13 @@ func TestGestaltSpaceTokensStrict4pxAndHierarchy(t *testing.T) {
 
 	var tok Tokens
 	var metricsBySize [3]TactileButtonMetrics
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
+		c := ui.Current()
 		c.SetTheme(th)
-		tok = TokensOf(c)
-		metricsBySize[0] = TactileButtonMetricsFor(c, SizeSM)
-		metricsBySize[1] = TactileButtonMetricsFor(c, SizeMD)
-		metricsBySize[2] = TactileButtonMetricsFor(c, SizeLG)
+		tok = TokensOf()
+		metricsBySize[0] = TactileButtonMetricsFor(SizeSM)
+		metricsBySize[1] = TactileButtonMetricsFor(SizeMD)
+		metricsBySize[2] = TactileButtonMetricsFor(SizeLG)
 	}, 320, 120, ui.TesterOptions{})
 	tt.Frame()
 
@@ -126,9 +127,9 @@ func TestGestaltSpaceTokensStrict4pxAndHierarchy(t *testing.T) {
 
 	// Tactile button spacing metrics for SM / MD / LG.
 	btnExpected := []struct {
-		label                                  string
-		got                                    TactileButtonMetrics
-		padX, iconPadX, iconGap, arrowGap      float32
+		label                             string
+		got                               TactileButtonMetrics
+		padX, iconPadX, iconGap, arrowGap float32
 	}{
 		{"SizeSM", metricsBySize[0], 8, 8, 4, 4},
 		{"SizeMD", metricsBySize[1], 12, 8, 4, 4},
@@ -150,9 +151,10 @@ func TestGestaltSpaceTokensStrict4pxAndHierarchy(t *testing.T) {
 var guardrailSpacingMethods = map[string]bool{
 	"Padding": true, "PaddingTop": true, "PaddingRight": true, "PaddingBottom": true, "PaddingLeft": true,
 	"PaddingX": true, "PaddingY": true, "PaddingStart": true, "PaddingEnd": true,
+	"Pad": true, "PadXY": true, "PadX": true, "PadY": true,
 	"Margin": true, "MarginTop": true, "MarginRight": true, "MarginBottom": true, "MarginLeft": true,
 	"MarginX": true, "MarginY": true, "MarginStart": true, "MarginEnd": true,
-	"Gap": true, "RowGap": true, "ColumnGap": true, "AttachEdgeMargin": true,
+	"Gap": true, "GapX": true, "GapY": true, "RowGap": true, "ColumnGap": true, "AttachEdgeMargin": true,
 }
 
 var guardrailSpacingFields = map[string]bool{
@@ -413,14 +415,17 @@ type S struct { PaddingX, PaddingY float32 }
 func f(x any) {
 	_ = S{PaddingX: 4, PaddingY: 1}
 	_ = x.(interface{ Padding(float32) }).Padding(6)
+	_ = x.(interface{ Pad(float32) }).Pad(5)
+	_ = x.(interface{ GapX(float32) }).GapX(7)
+	_ = x.(interface{ GapY(float32) }).GapY(3)
 }
 `)
 	goHits, err := scanGoSourceSpacing("sample.go", goSample)
 	if err != nil {
 		t.Fatalf("scanGoSourceSpacing failed: %v", err)
 	}
-	if len(goHits) != 2 {
-		t.Fatalf("expected 2 Go spacing violations, got %d: %v", len(goHits), goHits)
+	if len(goHits) != 5 {
+		t.Fatalf("expected 5 Go spacing violations, got %d: %v", len(goHits), goHits)
 	}
 
 	cssSample := `:root {

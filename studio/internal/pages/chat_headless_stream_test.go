@@ -191,6 +191,7 @@ func TestChatHeadlessStreamingStopEditErrorRecoveryAndAutoExit(t *testing.T) {
 	// 3. Edit user message: cancel edit first, then edit & resend.
 	userMsgID := s.activeChatSession().Messages[0].ID
 	s.chatStartEdit(userMsgID)
+	bumpTestTester(tt)
 	tt.Frame()
 	click(t, tt, l10n.TR("common.cancel"))
 	tt.Frame()
@@ -199,6 +200,7 @@ func TestChatHeadlessStreamingStopEditErrorRecoveryAndAutoExit(t *testing.T) {
 	}
 	s.chatStartEdit(userMsgID)
 	s.chat.editingDraft = "Edited prompt text"
+	bumpTestTester(tt)
 	tt.Frame()
 	click(t, tt, l10n.TR("chat.action.save_send"))
 	waitChatSnapshot(t, svc, s, "edited resend done", func(snap core.ChatSnapshot) bool {
@@ -227,11 +229,12 @@ func TestChatHeadlessStreamingStopEditErrorRecoveryAndAutoExit(t *testing.T) {
 
 	// 5. Stopping all services auto-exits Chat to Services and hides Chat nav.
 	s.managedServices = nil
+	bumpTestTester(tt)
 	tt.Frame()
 	if s.selected != "services" {
 		t.Fatalf("expected auto-exit to services when all services stop, got %q", s.selected)
 	}
-	if _, ok := tt.Access(l10n.TR("chat.nav.label")); ok {
+	if _, ok := tt.AccessNamed(l10n.TR("chat.nav.label")); ok {
 		t.Fatal("expected Chat nav hidden after all services stop")
 	}
 }

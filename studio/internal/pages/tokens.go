@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -10,14 +11,14 @@ type (
 	designTokens    = design.Tokens
 	controlTokens   = design.ControlTokens
 	typeTokens      = design.TypeTokens
-	radiusTokens       = design.RadiusTokens
-	shadowSpec         = design.ShadowSpec
-	elevationTokens    = design.ElevationTokens
-	materialKind       = design.MaterialKind
-	cardTokens         = design.CardTokens
-	metricTokens       = design.MetricTokens
-	stateKind          = design.StateKind
-	stateColors        = design.StateColors
+	radiusTokens    = design.RadiusTokens
+	shadowSpec      = design.ShadowSpec
+	elevationTokens = design.ElevationTokens
+	materialKind    = design.MaterialKind
+	cardTokens      = design.CardTokens
+	metricTokens    = design.MetricTokens
+	stateKind       = design.StateKind
+	stateColors     = design.StateColors
 )
 
 const (
@@ -45,12 +46,12 @@ type tokensCacheKey struct {
 	dark, highContrast          bool
 	accent                      string
 	rem, space                  float32
-	bg, surface, hover, pressed ui.Color
-	border, text, textMuted     ui.Color
-	focus, selection            ui.Color
-	tAccent, accentText         ui.Color
-	accentHover, accentPressed  ui.Color
-	success, warning, danger    ui.Color
+	bg, surface, hover, pressed style.Color
+	border, text, textMuted     style.Color
+	focus, selection            style.Color
+	tAccent, accentText         style.Color
+	accentHover, accentPressed  style.Color
+	success, warning, danger    style.Color
 }
 
 type tokensCacheEntry struct {
@@ -59,19 +60,16 @@ type tokensCacheEntry struct {
 	tokens designTokens
 }
 
-func tokens(c *ui.Context) designTokens {
+func tokens() designTokens {
+	c := ui.Current()
 	if c == nil {
-		return design.TokensOf(c)
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return design.TokensOf(c)
+		return design.TokensOf()
 	}
 	t := c.Theme()
 	key := tokensCacheKey{
 		dark:          t.Dark,
 		highContrast:  c.Preferences().HighContrast,
-		accent:        design.AccentFor(c),
+		accent:        design.AccentFor(),
 		rem:           t.Rem(1),
 		space:         t.Space(1),
 		bg:            t.Background,
@@ -91,12 +89,14 @@ func tokens(c *ui.Context) designTokens {
 		warning:       t.Warning,
 		danger:        t.Danger,
 	}
-	cache := ui.Local(root, "pages.tokens_cache", func() tokensCacheEntry { return tokensCacheEntry{} })
-	if cache.valid && cache.key == key {
+	cache := pageWindowState("pages.tokens_cache", func() tokensCacheEntry { return tokensCacheEntry{} })
+	if cache != nil && cache.valid && cache.key == key {
 		return cache.tokens
 	}
-	toks := design.TokensOf(c)
-	cache.valid, cache.key, cache.tokens = true, key, toks
+	toks := design.TokensOf()
+	if cache != nil {
+		cache.valid, cache.key, cache.tokens = true, key, toks
+	}
 	return toks
 }
 
@@ -104,30 +104,30 @@ func concentricRadius(outer, padding float32) float32 { return design.Concentric
 func applyShadow(el ui.Element, s shadowSpec) ui.Element {
 	return design.ApplyShadow(el, s)
 }
-func applyMaterial(c *ui.Context, el ui.Element, kind materialKind) ui.Element {
-	t := tokens(c)
+func applyMaterial(el ui.Element, kind materialKind) ui.Element {
+	t := tokens()
 	switch kind {
 	case materialCanvas:
-		return el.Background(t.Color.Canvas).Radius(t.Radius.None).NoShadow()
+		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
 	case materialSunken:
-		return el.Background(t.Color.Sunken).Radius(t.Radius.Inset).Border(1, t.Color.BorderSubtle).NoShadow()
+		return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case materialCard:
-		return applyShadow(el.Background(t.Color.Surface).Radius(t.Radius.Surface).Border(t.Card.Edge, t.Color.BorderDefault), t.Elevation.XS)
+		return applyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
 	case materialInset:
-		return el.Background(t.Color.Surface).Radius(t.Radius.Inset).Border(t.Card.Border, t.Color.BorderSubtle).NoShadow()
+		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.BorderWidth(t.Card.Border), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case materialControl:
-		return el.Background(t.Color.Surface).Radius(t.Radius.Control).Border(1, t.Color.BorderDefault).NoShadow()
+		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case materialFloating:
-		return applyShadow(el.Background(t.Color.Elevated).Radius(t.Radius.Floating).Border(1, t.Color.BorderDefault), t.Elevation.MD)
+		return applyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Floating), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.MD)
 	case materialModal:
-		return applyShadow(el.Background(t.Color.Elevated).Radius(t.Radius.Modal).Border(1, t.Color.BorderDefault), t.Elevation.LG)
+		return applyShadow(el.Style(style.Background(t.Color.Elevated), style.Radius(t.Radius.Modal), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)), t.Elevation.LG)
 	default:
 		return el
 	}
 }
-func stateColor(c *ui.Context, kind stateKind) ui.Color { return tokens(c).State.ForKind(kind) }
-func stateScale(c *ui.Context, kind stateKind) stateColorScale {
-	colors := tokens(c).Color
+func stateColor(kind stateKind) style.Color { return tokens().State.ForKind(kind) }
+func stateScale(kind stateKind) stateColorScale {
+	colors := tokens().Color
 	switch kind {
 	case stateActive:
 		return colors.Active

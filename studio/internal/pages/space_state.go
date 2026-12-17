@@ -205,7 +205,7 @@ func (s *viewState) ensureSpaceLoaded(force bool) {
 	}()
 }
 
-func (s *viewState) saveMyProfile(c *ui.Context) {
+func (s *viewState) saveMyProfile() {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.savingProfile || sp.profile == nil || sp.ownerUserID != auth.UserID {
@@ -216,7 +216,7 @@ func (s *viewState) saveMyProfile(c *ui.Context) {
 	uid := auth.UserID
 	epoch := sp.epoch
 	displayName, bio := sp.draftDisplayName, sp.draftBio
-	savedMsg := tr(c, "community.space.toast.profile_saved")
+	savedMsg := tr("community.space.toast.profile_saved")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -241,7 +241,7 @@ func (s *viewState) saveMyProfile(c *ui.Context) {
 	}()
 }
 
-func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
+func (s *viewState) saveMySubmissionEdit() {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.editSubID == 0 || sp.savingSubID != 0 || sp.ownerUserID != auth.UserID {
@@ -253,7 +253,7 @@ func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 	sp.subActionErr = ""
 	uid := auth.UserID
 	epoch := sp.epoch
-	savedMsg := tr(c, "community.space.toast.submission_updated")
+	savedMsg := tr("community.space.toast.submission_updated")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -288,7 +288,7 @@ func (s *viewState) saveMySubmissionEdit(c *ui.Context) {
 	}()
 }
 
-func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
+func (s *viewState) executeWithdrawSubmission(id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.busySubID != 0 || sp.ownerUserID != auth.UserID {
@@ -298,7 +298,7 @@ func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
 	sp.subActionErr = ""
 	uid := auth.UserID
 	epoch := sp.epoch
-	okMsg := tr(c, "community.space.toast.submission_withdrawn")
+	okMsg := tr("community.space.toast.submission_withdrawn")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -329,7 +329,7 @@ func (s *viewState) executeWithdrawSubmission(c *ui.Context, id int64) {
 	}()
 }
 
-func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
+func (s *viewState) executeDeleteSubmission(id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.busySubID != 0 || sp.ownerUserID != auth.UserID {
@@ -339,7 +339,7 @@ func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
 	sp.subActionErr = ""
 	uid := auth.UserID
 	epoch := sp.epoch
-	okMsg := tr(c, "community.space.toast.submission_deleted")
+	okMsg := tr("community.space.toast.submission_deleted")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -368,7 +368,7 @@ func (s *viewState) executeDeleteSubmission(c *ui.Context, id int64) {
 	}()
 }
 
-func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
+func (s *viewState) executeCloseFeedbackTicket(id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.busyTicketID != 0 || sp.ownerUserID != auth.UserID {
@@ -378,7 +378,7 @@ func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
 	sp.ticketActionErr = ""
 	uid := auth.UserID
 	epoch := sp.epoch
-	okMsg := tr(c, "community.space.toast.feedback_closed")
+	okMsg := tr("community.space.toast.feedback_closed")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -406,7 +406,7 @@ func (s *viewState) executeCloseFeedbackTicket(c *ui.Context, id int64) {
 	}()
 }
 
-func (s *viewState) executeDeleteFeedbackTicket(c *ui.Context, id int64) {
+func (s *viewState) executeDeleteFeedbackTicket(id int64) {
 	sp := &s.community.space
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated || sp.busyTicketID != 0 || sp.ownerUserID != auth.UserID {
@@ -416,7 +416,7 @@ func (s *viewState) executeDeleteFeedbackTicket(c *ui.Context, id int64) {
 	sp.ticketActionErr = ""
 	uid := auth.UserID
 	epoch := sp.epoch
-	okMsg := tr(c, "community.space.toast.feedback_deleted")
+	okMsg := tr("community.space.toast.feedback_deleted")
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()

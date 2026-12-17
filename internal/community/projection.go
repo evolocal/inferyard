@@ -41,6 +41,7 @@ type StudioRunInput struct {
 	QualityComplete         bool
 	QualityNumerator        *int64
 	QualityDenominator      *int64
+	CategoryScores          map[string]CategoryScore
 	SampledPeakRSSBytes     *float64
 	SampledPeakGPUBytes     *float64
 	LatencyP50Ms            *float64
@@ -61,6 +62,7 @@ type projectedRunFields struct {
 	passed          *int
 	total           *int
 	passRate        *float64
+	categoryScores  map[string]CategoryScore
 	peakMemBytes    *int64
 	hardwareLabel   string
 	metrics         reportMetrics
@@ -146,17 +148,6 @@ func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
 		return "", "", fmt.Errorf("note must be at most %d UTF-16 code units", MaxNoteUnits)
 	}
 	return vis, trimmedNote, nil
-}
-
-func parseBundleLabelParts(label string) (string, string) {
-	raw := strings.TrimSpace(label)
-	if suite, ver, ok := strings.Cut(raw, "·"); ok {
-		return strings.TrimSpace(suite), strings.TrimSpace(ver)
-	}
-	if suite, ver, ok := strings.Cut(raw, "@"); ok {
-		return strings.TrimSpace(suite), strings.TrimSpace(ver)
-	}
-	return raw, ""
 }
 
 func readInputsDocumentsMap(runDir string) map[string]json.RawMessage {
@@ -386,6 +377,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		passed:          passed,
 		total:           total,
 		passRate:        passRate,
+		categoryScores:  sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
 		peakMemBytes:    peakMem,
 		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
 		metrics:         reportMetricsFromInput(runDir, in),
@@ -439,6 +431,7 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 		Passed:               fields.passed,
 		Total:                fields.total,
 		PassRate:             fields.passRate,
+		CategoryScores:       fields.categoryScores,
 		PeakMemBytes:         fields.peakMemBytes,
 		PeakGPUMemBytes:      fields.metrics.peakGPUMemBytes,
 		DecodeTPS:            fields.metrics.decodeTPS,

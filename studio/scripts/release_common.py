@@ -87,7 +87,11 @@ def _tags_shape_invalid(tags: JsonData) -> bool:
 
 
 def _tags_invalid(tags: JsonData) -> bool:
-    return _tags_shape_invalid(tags) or "release" not in tags
+    return (
+        _tags_shape_invalid(tags)
+        or "release" not in tags
+        or "mygo_noinspector" not in tags
+    )
 
 
 def _validate_base_build_info(info: dict[str, JsonData], target: str) -> None:

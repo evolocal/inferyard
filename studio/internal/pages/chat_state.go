@@ -55,7 +55,7 @@ func (t chatTarget) wireModel() string {
 	return cmp.Or(strings.TrimSpace(t.ServedModel), strings.TrimSpace(t.ModelName))
 }
 
-func (t chatTarget) displayLabel(c *ui.Context) string {
+func (t chatTarget) displayLabel() string {
 	base := t.ModelName
 	if t.EngineName != "" {
 		base += " · " + t.EngineName
@@ -64,43 +64,51 @@ func (t chatTarget) displayLabel(c *ui.Context) string {
 		if t.TunnelOpened && t.TunnelLocalPort > 0 {
 			return fmt.Sprintf("%s · %s (:%d)", t.MachineName, base, t.TunnelLocalPort)
 		}
-		return fmt.Sprintf("%s · %s (%s)", t.MachineName, base, tr(c, "chat.target.unmapped"))
+		return fmt.Sprintf("%s · %s (%s)", t.MachineName, base, tr("chat.target.unmapped"))
 	}
 	if t.Kind == chatTargetDiscovered {
-		return fmt.Sprintf("%s · %s", base, tr(c, "chat.target.external"))
+		return fmt.Sprintf("%s · %s", base, tr("chat.target.external"))
 	}
 	return base
 }
 
 type chatViewState struct {
-	sessions             []core.ChatSession
-	blankSession         core.ChatSession
-	activeSessionID      string
-	selectedTargetID     string
-	streamingSessionID   string
-	streamingMsgID       string
-	appliedSeq           uint64
-	expandedThinking     map[string]bool
-	draft                string
-	editingMsgID         string
-	editingDraft         string
-	historyOpen          bool
-	historyQuery         string
-	paramsOpen           bool
-	tempInput            string
-	topPInput            string
-	maxTokensInput       string
-	scroll              ui.ScrollState
-	autoFollow          bool
-	followSettleUntil   time.Time
-	lastScrollY         float32
-	lastScrollMaxY      float32
-	lastTrackSessionID  string
-	lastStreamMsgID     string
-	lastStreamStatus    core.ChatMessageStatus
-	copiedKey           string
-	copiedUntil         time.Time
-	copyTimerSeq        uint64
+	sessions           []core.ChatSession
+	blankSession       core.ChatSession
+	activeSessionID    string
+	selectedTargetID   string
+	streamingSessionID string
+	streamingMsgID     string
+	appliedSeq         uint64
+	expandedThinking   map[string]bool
+	draft              string
+	editingMsgID       string
+	editingDraft       string
+	historyOpen        bool
+	historyQuery       string
+	paramsOpen         bool
+	samplingPreset     string
+	tempInput          string
+	topPInput          string
+	maxTokensInput     string
+	scroll             *ui.ScrollState
+	autoFollow         bool
+	followSettleUntil  time.Time
+	lastScrollY        float32
+	lastScrollMaxY     float32
+	lastTrackSessionID string
+	lastStreamMsgID    string
+	lastStreamStatus   core.ChatMessageStatus
+	copiedKey          string
+	copiedUntil        time.Time
+	copyTimerSeq       uint64
+}
+
+func (st *chatViewState) scrollState() *ui.ScrollState {
+	if st.scroll == nil {
+		st.scroll = ui.NewScrollState()
+	}
+	return st.scroll
 }
 
 func (s *viewState) chatResetTransientUI() {
@@ -291,11 +299,11 @@ func (s *viewState) activeChatSession() *core.ChatSession {
 	return &s.chat.blankSession
 }
 
-func (s *viewState) chatSessionTitle(c *ui.Context, sess core.ChatSession) string {
+func (s *viewState) chatSessionTitle(sess core.ChatSession) string {
 	if title := strings.TrimSpace(sess.Title); title != "" {
 		return title
 	}
-	return tr(c, "chat.new_session_title")
+	return tr("chat.new_session_title")
 }
 
 func (s *viewState) chatIsStreaming() bool {
@@ -371,11 +379,14 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 	s.chat.streamingSessionID = snap.StreamingSessionID
 	s.chat.streamingMsgID = snap.StreamingMessageID
 	s.reconcileActiveChatSession()
-	pinned := s.chat.autoFollow || !wasStreaming || (!wasActiveStreaming && (s.chat.scroll.MaxY <= 4 || s.chat.scroll.MaxY-s.chat.scroll.Y <= 4))
+	sc := s.chat.scrollState()
+	curY, curMaxY := ui.Untrack(sc.Y), ui.Untrack(sc.MaxY)
+	pinned := s.chat.autoFollow || !wasStreaming || (!wasActiveStreaming && (curMaxY <= 4 || curMaxY-curY <= 4))
 	if (s.chatActiveSessionStreaming() || wasActiveStreaming) && pinned {
 		s.chat.autoFollow = true
 		s.chat.followSettleUntil = time.Time{}
 	}
+	s.bumpUIRev()
 }
 
 func (s *viewState) syncChatTargetForSession(sess *core.ChatSession) {
@@ -428,8 +439,8 @@ func (s *viewState) chatMarkCopiedLocal(key string) {
 	})
 }
 
-func (s *viewState) chatCopyText(c *ui.Context, key, text string) {
-	s.copyToClipboard(c, text, tr(c, "chat.toast.copied"), tr(c, "chat.toast.copy_failed"), func() {
+func (s *viewState) chatCopyText(key, text string) {
+	s.copyToClipboard(text, tr("chat.toast.copied"), tr("chat.toast.copy_failed"), func() {
 		s.chatMarkCopiedLocal(key)
 	})
 }

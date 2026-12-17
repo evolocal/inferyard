@@ -16,11 +16,14 @@ const (
 	leaderboardTabSubmissions = 2
 	leaderboardTabPelican     = 3
 
-	leaderboardSortPassRate = "pass_rate"
-	leaderboardSortSpeed    = "speed"
-	leaderboardSortMemory   = "memory"
-	leaderboardSortLatency  = "latency"
-	leaderboardSortDate     = "date"
+	leaderboardSortPassRate  = "pass_rate"
+	leaderboardSortOSWindows = "os_windows"
+	leaderboardSortOSLinux   = "os_linux"
+	leaderboardSortOSMacOS   = "os_macos"
+	leaderboardSortSpeed     = "speed"
+	leaderboardSortMemory    = "memory"
+	leaderboardSortLatency   = "latency"
+	leaderboardSortDate      = "date"
 
 	leaderboardGroupAuto     = "auto"
 	leaderboardGroupModel    = "model"
@@ -56,10 +59,12 @@ type leaderboardRow struct {
 	Suite            string
 	BundleVersion    string
 	ReasoningMode    string
-	PassRate         *float64
-	Passed           *int
-	Total            *int
-	SpeedTPS         *float64
+	PassRate                *float64
+	Passed                  *int
+	Total                   *int
+	CategoryScores          map[string]catalog.CategoryScore
+	MedianCategoryPassRates map[string]float64
+	SpeedTPS                *float64
 	SpeedMetric      string
 	SpeedRange       string
 	PeakMemBytes     *int64
@@ -220,6 +225,7 @@ func loadOfficialLeaderboardData() ([]leaderboardRow, map[string]leaderboardArti
 				PassRate:        passRate,
 				Passed:          item.Passed,
 				Total:           item.Total,
+				CategoryScores:  item.CategoryScores,
 				SpeedTPS:        item.SpeedTPS,
 				SpeedMetric:     speedMetric,
 				PeakMemBytes:    item.PeakMemBytes,
@@ -349,8 +355,9 @@ func aggregateToLeaderboardRow(agg community.AggregateEntry, metaIdx map[string]
 		Suite:            agg.Suite,
 		BundleVersion:    agg.BundleVersion,
 		ReasoningMode:    reason,
-		PassRate:         agg.MedianPassRate,
-		SpeedTPS:         agg.MedianTPS,
+		PassRate:                agg.MedianPassRate,
+		MedianCategoryPassRates: agg.MedianCategoryPassRates,
+		SpeedTPS:                agg.MedianTPS,
 		SpeedMetric:      agg.SpeedMetric,
 		SpeedRange:       speedRange,
 		PeakMemBytes:     agg.MedianPeakMemBytes,
@@ -412,6 +419,7 @@ func submissionToLeaderboardRow(sub community.PublicSubmission, metaIdx map[stri
 		PassRate:        sub.PassRate,
 		Passed:          sub.Passed,
 		Total:           sub.Total,
+		CategoryScores:  sub.CategoryScores,
 		SpeedTPS:        sub.SpeedTPS,
 		SpeedMetric:     sub.SpeedMetric,
 		PeakMemBytes:    sub.PeakMemBytes,

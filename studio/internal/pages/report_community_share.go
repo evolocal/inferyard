@@ -2,22 +2,23 @@ package pages
 
 import (
 	"fmt"
+	"inferyard/studio/internal/design"
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
+func (s *viewState) renderCommunityShare(src *shareSource) {
 	if src.manifest == "" {
 		return
 	}
-	cardDivider(c)
-	t, auth := tokens(c), s.ensureCommunityAuthLoaded()
+	cardDivider()
+	t, auth := tokens(), s.ensureCommunityAuthLoaded()
 	key := shareKey{project: community.SupabaseURL(), userID: auth.UserID, manifest: src.manifest}
 	share := s.community.shares[key]
 	if share == nil {
@@ -28,46 +29,48 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 		share.problem = ""
 	}
 	signedIn := auth.Authenticated && key.userID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
-	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).
-		Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column().Key("community-share-"+key.manifest+"-"+key.userID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
 		if share.result.Outcome != "" {
-			s.renderShareReceipt(c, share.result, auth)
+			s.renderShareReceipt(share.result, auth)
 			return
 		}
-		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Group)
-		compact := compactForWidth(c, containerWidth(c, row, 0), 548)
+		row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Group))
+		compact := compactForWidth(containerWidth(row, 0), 548)
 		row.Children(func() {
-			renderShareSummary(c, src, auth, signedIn, share.visibility == "anonymous")
-			ui.Row(c).Shrink(0).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
+			renderShareSummary(src, auth, signedIn, share.visibility == "anonymous")
+			ui.Row().Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
 				switch {
 				case !signedIn, share.problem == "reports.community.error_auth":
-					if secondaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).Disabled(s.community.signingIn).Clicked() && !s.community.signingIn {
-						s.startCommunityGitHubSignIn(c)
-					}
+					secondaryActionButton(tr("settings.community.sign_in"), s.community.signingIn).Disabled(s.community.signingIn).OnClick(func() {
+						if !s.community.signingIn {
+							s.startCommunityGitHubSignIn()
+							notifyActiveView()
+						}
+					})
 				case share.problem == "reports.community.error_withdrawn", share.problem == "reports.community.error_account":
-					s.shareWorkspaceButton(c)
+					s.shareWorkspaceButton()
 				case share.problem == "reports.community.error_changed", share.problem == "reports.community.error_suite", share.problem == "reports.community.error_size":
 					return
 				default:
-					s.renderShareControls(c, src, key, share, compact)
+					s.renderShareControls(src, key, share, compact)
 				}
 			})
 		})
-		collapseReveal(c, "community-share-note-"+key.manifest, signedIn && share.noteOpen && !share.busy, 0, func() {
-			renderShareNote(c, share)
+		collapseReveal("community-share-note-"+key.manifest, signedIn && share.noteOpen && !share.busy, 0, func() {
+			renderShareNote(share)
 		})
-		collapseReveal(c, "community-share-err-reveal-"+key.manifest, share.problem != "", 0, func() {
+		collapseReveal("community-share-err-reveal-"+key.manifest, share.problem != "", 0, func() {
 			if share.problem == "reports.community.error_response" {
-				noticeBanner(c, noticeBannerOptions{
+				noticeBanner(noticeBannerOptions{
 					Key: "community-share-err-" + key.manifest, Kind: stateWarning, Size: bannerCompact,
-					Message: tr(c, share.problem), NoTransition: true,
-					Actions: func() { s.shareWorkspaceButton(c) },
+					Message: tr(share.problem), NoTransition: true,
+					Actions: func() { s.shareWorkspaceButton() },
 				})
 				return
 			}
-			noticeBanner(c, noticeBannerOptions{
+			noticeBanner(noticeBannerOptions{
 				Key: "community-share-err-" + key.manifest, Kind: stateDanger, Size: bannerCompact,
-				Message: tr(c, share.problem), NoTransition: true,
+				Message: tr(share.problem), NoTransition: true,
 			})
 		})
 	})
@@ -75,47 +78,47 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 
 const shareIconWidth = 38
 
-func shareIcon(c *ui.Context, icon func() *ui.SVG, color ui.Color) {
-	ui.Box(c).Size(shareIconWidth, 32).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		components.Icon(c, icon).Size(18, 18).TextColor(color)
+func shareIcon(icon func() *ui.SVG, color style.Color) {
+	ui.Box().Style(style.Width(shareIconWidth), style.Height(32), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		design.Icon(icon).Style(style.Width(18), style.Height(18), style.TextColor(color))
 	})
 }
 
-func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStatus, signedIn, anonymous bool) {
-	t := tokens(c)
+func renderShareSummary(src *shareSource, auth community.AuthStatus, signedIn, anonymous bool) {
+	t := tokens()
 	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
-	attribution := trf(c, "reports.community.public_attribution", "login", auth.GitHubLogin)
-	nameWidth := cachedMeasureTextWidth(c, attribution, t.Type.Caption, 0, false)
-	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Space.Rel.Group)
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
-		shareIcon(c, remixicon.Globe, t.Color.FgSecondary)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				heading(c, tr(c, "reports.community.heading"), 3).Shrink(0)
+	attribution := trf("reports.community.public_attribution", "login", auth.GitHubLogin)
+	nameWidth := cachedMeasureTextWidth(attribution, t.Type.Caption, 0, false)
+	width := max(currentTheme().Rem(18), nameWidth+shareIconWidth+t.Space.Rel.Group)
+	ui.Row().Style(style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Grow(1), style.Basis(width), style.MinWidth(0), style.MaxWidth(style.Percent(100))).Children(func() {
+		shareIcon(remixicon.Globe, t.Color.FgSecondary)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				heading(tr("reports.community.heading"), 3).Style(style.NoShrink(true))
 				if signedIn && !anonymous {
-					secondaryCaption(c, attribution).MaxWidthPercent(100)
+					secondaryCaption(attribution).Style(style.MaxWidth(style.Percent(100)))
 				}
-			}).FillWidth().MinWidth(0)
+			}).Style(style.Width(style.Fill), style.MinWidth(0))
 			switch {
 			case src.svgCount > 0:
-				secondaryCaption(c, trf(c, "reports.community.includes_svg", "count", src.svgCount))
+				secondaryCaption(trf("reports.community.includes_svg", "count", src.svgCount))
 			case src.svg:
-				secondaryCaption(c, tr(c, "reports.community.svg_gallery"))
+				secondaryCaption(tr("reports.community.svg_gallery"))
 			case anonymous:
-				secondaryCaption(c, tr(c, "reports.community.summary_anonymous"))
+				secondaryCaption(tr("reports.community.summary_anonymous"))
 			default:
-				secondaryCaption(c, tr(c, pick(signedIn, "reports.community.summary", "reports.community.signed_out")))
+				secondaryCaption(tr(pick(signedIn, "reports.community.summary", "reports.community.signed_out")))
 			}
 		})
 	})
 }
 
-func leadingIconButtonMinWidth(c *ui.Context, labels ...string) float32 {
-	m := tactileButtonMetricsFor(c, sizeMD)
+func leadingIconButtonMinWidth(labels ...string) float32 {
+	m := tactileButtonMetricsFor(sizeMD)
 	chrome := m.IconPaddingX + m.PaddingX + m.Border*2 + m.IconSize + m.IconGap + 2
 	var maxW float32
 	for _, lbl := range labels {
-		w := cachedMeasureTextWidth(c, lbl, m.LabelSize, 600, false)
+		w := cachedMeasureTextWidth(lbl, m.LabelSize, 600, false)
 		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
 			maxW = cand
 		}
@@ -123,12 +126,12 @@ func leadingIconButtonMinWidth(c *ui.Context, labels ...string) float32 {
 	return maxW
 }
 
-func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) float32 {
-	m := tactileButtonMetricsFor(c, size)
-	chrome := tactileButtonHorizontalChrome(components.ButtonPrimary, m) + 2
+func buttonMinWidthForLabels(size controlSize, labels ...string) float32 {
+	m := tactileButtonMetricsFor(size)
+	chrome := tactileButtonHorizontalChrome(design.ButtonPrimary, m) + 2
 	var maxW float32
 	for _, lbl := range labels {
-		w := cachedMeasureTextWidth(c, lbl, m.LabelSize, 600, false)
+		w := cachedMeasureTextWidth(lbl, m.LabelSize, 600, false)
 		if cand := float32(math.Ceil(float64(w))) + chrome; cand > maxW {
 			maxW = cand
 		}
@@ -136,117 +139,127 @@ func buttonMinWidthForLabels(c *ui.Context, size controlSize, labels ...string) 
 	return maxW
 }
 
-func (s *viewState) renderShareControls(c *ui.Context, src *shareSource, key shareKey, share *shareState, compact bool) {
-	segmentedControl(c, tr(c, "reports.community.visibility_label"), &share.visibility, []components.NativeSelectOption[string]{
-		{Value: "public", Label: tr(c, "reports.community.visibility_public"), Disabled: share.busy},
-		{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous"), Disabled: share.busy},
+func (s *viewState) renderShareControls(src *shareSource, key shareKey, share *shareState, compact bool) {
+	segmentedControl(tr("reports.community.visibility_label"), &share.visibility, []design.NativeSelectOption[string]{
+		{Value: "public", Label: tr("reports.community.visibility_public"), Disabled: share.busy},
+		{Value: "anonymous", Label: tr("reports.community.visibility_anonymous"), Disabled: share.busy},
 	})
 	tooLong := community.NoteUnits(share.note) > community.MaxNoteUnits
-	shareNoteToggle(c, share, compact, tooLong)
-	s.renderShareSubmitButton(c, src, key, share, tooLong)
+	shareNoteToggle(share, compact, tooLong)
+	s.renderShareSubmitButton(src, key, share, tooLong)
 }
 
-func (s *viewState) renderShareSubmitButton(c *ui.Context, src *shareSource, key shareKey, share *shareState, tooLong bool) {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	idleLabel := tr(c, pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
-	busyLabel := tr(c, "reports.community.submitting")
-	submitMinW := leadingIconButtonMinWidth(c, tr(c, "reports.community.share_button"), tr(c, "reports.community.retry"))
-	b := styleButtonSize(c, components.Button(c.Key("community-share-submit-"+key.manifest), "", components.ButtonPrimary), sizeMD).
-		MinWidth(submitMinW)
-	fg, _, _, _ := applyTactileButtonMaterial(c, b, tactileButtonTokensFor(components.ButtonPrimary, c.Theme().Dark), m)
-	showSpinner := delayedVisible(c, b, "share-submit-spinner", share.busy)
+func (s *viewState) renderShareSubmitButton(src *shareSource, key shareKey, share *shareState, tooLong bool) {
+	m := tactileButtonMetricsFor(sizeMD)
+	idleLabel := tr(pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
+	busyLabel := tr("reports.community.submitting")
+	submitMinW := leadingIconButtonMinWidth(tr("reports.community.share_button"), tr("reports.community.retry"))
+	b := styleButtonSize(design.Button("", design.ButtonPrimary).Key("community-share-submit-"+key.manifest), sizeMD).
+		Style(style.MinWidth(submitMinW), style.Justify(style.Center), style.Align(style.Center))
+	fg, _, _, _ := applyTactileButtonMaterial(b, tactileButtonTokensFor(design.ButtonPrimary, currentTheme().Dark), m)
+	showSpinner := delayedVisible(b, "share-submit-spinner", share.busy)
 	busyHold := share.busy || showSpinner
-	b.Label(pick(busyHold, busyLabel, idleLabel)).Justify(ui.Center).AlignItems(ui.Center).Disabled(tooLong || busyHold)
+	b.Label(pick(busyHold, busyLabel, idleLabel)).Disabled(tooLong || busyHold)
 	if showSpinner {
 		applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
 		b.Children(func() {
-			dotLoader(c, dots.PatternSpinner, m.IconSize, fg, busyLabel)
+			dotLoader(dots.PatternSpinner, m.IconSize, fg, busyLabel)
 		})
 		return
 	}
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
 	b.Children(func() {
-		hCenter(c, m.IconGap, func() {
-			remixicon.Icon(c, remixicon.CircleArrowUp, m.IconSize, fg, b)
-			ui.Text(c, idleLabel).FontSize(m.LabelSize).FontWeight(600).SingleLine()
+		hCenter(m.IconGap, func() {
+			remixicon.Icon(remixicon.CircleArrowUp, m.IconSize, fg, b)
+			ui.Text(idleLabel).Style(style.FontSize(m.LabelSize), style.FontWeight(600), style.SingleLine(true))
 		})
 	})
-	if b.Clicked() && !tooLong && !busyHold {
-		s.submitCommunityShare(src, key, share)
+	if !tooLong && !busyHold {
+		b.OnClick(func() {
+			s.submitCommunityShare(src, key, share)
+			notifyActiveView()
+		})
 	}
 }
 
-func shareNoteToggle(c *ui.Context, share *shareState, compact, tooLong bool) {
-	label := tr(c, "reports.community.add_note")
+func shareNoteToggle(share *shareState, compact, tooLong bool) {
+	label := tr("reports.community.add_note")
 	if share.noteOpen {
-		label = tr(c, "reports.community.hide_note")
+		label = tr("reports.community.hide_note")
 	} else if strings.TrimSpace(share.note) != "" {
-		label = tr(c, "reports.community.edit_note")
+		label = tr("reports.community.edit_note")
 	}
 	var btn ui.Element
 	if compact {
-		btn = cardGhostIconButton(c, remixicon.MessageSquare, label)
+		btn = cardGhostIconButton(remixicon.MessageSquare, label)
 	} else {
-		minW := leadingIconButtonMinWidth(c, tr(c, "reports.community.add_note"), tr(c, "reports.community.hide_note"), tr(c, "reports.community.edit_note"))
-		btn = leadingIconButton(c, components.ButtonGhost, remixicon.MessageSquare, label).MinWidth(minW)
+		minW := leadingIconButtonMinWidth(tr("reports.community.add_note"), tr("reports.community.hide_note"), tr("reports.community.edit_note"))
+		btn = leadingIconButton(design.ButtonGhost, remixicon.MessageSquare, label).Style(style.MinWidth(minW))
 	}
 	disabled := tooLong || share.busy
-	if btn.Expanded(share.noteOpen).Disabled(disabled).Clicked() && !disabled {
-		share.noteOpen = !share.noteOpen
-	}
+	btn.Expanded(share.noteOpen).Disabled(disabled).OnClick(func() {
+		if !disabled {
+			share.noteOpen = !share.noteOpen
+			notifyActiveView()
+		}
+	})
 }
 
-func renderShareNote(c *ui.Context, share *shareState) {
-	t := tokens(c)
-	counterMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), t.Type.Caption, 400)
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
-		field := studioTextBox(c, &share.note).Label(tr(c, "reports.community.note_label")).
-			Placeholder(tr(c, "reports.community.note_placeholder")).Grow(1).MinWidth(0).AutoFocus()
+func renderShareNote(share *shareState) {
+	t := tokens()
+	_ = bindSignal(&share.note, true)
+	counterMinW := tabularSampleWidth(fmt.Sprintf("%d / %d", community.MaxNoteUnits, community.MaxNoteUnits), t.Type.Caption, 400)
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
+		field := studioTextBox(&share.note, design.TextBoxOptions{
+			Placeholder: tr("reports.community.note_placeholder"),
+		}).Label(tr("reports.community.note_label")).Style(style.Grow(1), style.MinWidth(0)).AutoFocus()
 		units := community.NoteUnits(share.note)
 		var counter ui.Element
-		ui.Row(c).MinWidth(counterMinW).Shrink(0).Justify(ui.End).Children(func() {
-			counter = captionNum(c, fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).SingleLine()
+		ui.Row().Style(style.MinWidth(counterMinW), style.NoShrink(true), style.Justify(style.End)).Children(func() {
+			counterAttrs := []style.Attr{style.SingleLine(true)}
 			if units > community.MaxNoteUnits {
-				counter.TextColor(stateScale(c, stateDanger).Fg)
+				counterAttrs = append(counterAttrs, style.TextColor(stateScale(stateDanger).Fg))
 			}
+			counter = captionNum(fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Style(counterAttrs...)
 		})
 		field.DescribedBy(counter)
 	})
 }
 
-func (s *viewState) renderShareReceipt(c *ui.Context, res community.SubmitResult, auth community.AuthStatus) {
-	t := tokens(c)
-	title := tr(c, pick(res.Outcome == "duplicate", "reports.community.status_duplicate", "reports.community.status_created"))
+func (s *viewState) renderShareReceipt(res community.SubmitResult, auth community.AuthStatus) {
+	t := tokens()
+	title := tr(pick(res.Outcome == "duplicate", "reports.community.status_duplicate", "reports.community.status_created"))
 	kind, icon := stateSuccess, remixicon.CircleCheck
 	var status string
 	switch res.Status {
 	case "pending":
-		status = tr(c, "reports.community.pending")
+		status = tr("reports.community.pending")
 	case "approved":
-		status = tr(c, "reports.community.approved")
+		status = tr("reports.community.approved")
 	case "rejected":
-		status, kind, icon = tr(c, "reports.community.rejected"), stateWarning, remixicon.CircleAlert
+		status, kind, icon = tr("reports.community.rejected"), stateWarning, remixicon.CircleAlert
 	}
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		hCenter(c, t.Space.Rel.Group, func() {
-			shareIcon(c, icon, stateScale(c, kind).Fg)
-			ui.Text(c, title).FontWeight(600).TextColor(t.Color.FgPrimary)
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		hCenter(t.Space.Rel.Group, func() {
+			shareIcon(icon, stateScale(kind).Fg)
+			ui.Text(title).Style(style.FontWeight(600), style.TextColor(t.Color.FgPrimary))
 		})
 		if status != "" {
-			smBadge(c, status, pick(res.Status == "pending", stateNeutral, kind), badgeSoft)
+			smBadge(status, pick(res.Status == "pending", stateNeutral, kind), badgeSoft)
 		}
 		if res.Visibility == "anonymous" {
-			secondaryCaption(c, tr(c, "reports.community.visibility_anonymous"))
+			secondaryCaption(tr("reports.community.visibility_anonymous"))
 		} else if res.Visibility == "public" && auth.GitHubLogin != "" {
-			secondaryCaption(c, "@"+auth.GitHubLogin)
+			secondaryCaption("@" + auth.GitHubLogin)
 		}
-		ui.Box(c).Grow(1)
-		s.shareWorkspaceButton(c)
-	}).FillWidth()
+		ui.Box().Style(style.Grow(1))
+		s.shareWorkspaceButton()
+	}).Style(style.Width(style.Fill))
 }
 
-func (s *viewState) shareWorkspaceButton(c *ui.Context) {
-	if inlineButton(c, components.ButtonSecondary, tr(c, "reports.community.open_me")).Clicked() {
+func (s *viewState) shareWorkspaceButton() {
+	inlineButton(design.ButtonSecondary, tr("reports.community.open_me")).OnClick(func() {
 		s.openMySpace(spaceTabSubmissions, 0)
-	}
+		notifyActiveView()
+	})
 }

@@ -4,8 +4,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
@@ -16,12 +16,12 @@ const (
 	loadingSlowThreshold = design.LoadingSlowThreshold
 )
 
-func delayedElapsed(c *ui.Context, host ui.Element, key string, active bool) (bool, time.Duration) {
-	return design.DelayedElapsed(c, host, key, active)
+func delayedElapsed(host ui.Element, key string, active bool) (bool, time.Duration) {
+	return design.DelayedElapsed(host, key, active)
 }
 
-func delayedVisible(c *ui.Context, host ui.Element, key string, active bool) bool {
-	return design.DelayedVisible(c, host, key, active)
+func delayedVisible(host ui.Element, key string, active bool) bool {
+	return design.DelayedVisible(host, key, active)
 }
 
 type spinIconState struct {
@@ -31,93 +31,106 @@ type spinIconState struct {
 	stopAt    float64
 }
 
-func actionButton(c *ui.Context, variant components.ButtonVariant, label string, active bool) ui.Element {
-	return busyHoldButton(c, variant, label, active)
+func actionButton(variant design.ButtonVariant, label string, active bool) ui.Element {
+	return busyHoldButton(variant, label, active)
 }
-func primaryActionButton(c *ui.Context, label string, active bool) ui.Element {
-	return actionButton(c, components.ButtonPrimary, label, active)
+func primaryActionButton(label string, active bool) ui.Element {
+	return actionButton(design.ButtonPrimary, label, active)
 }
-func secondaryActionButton(c *ui.Context, label string, active bool) ui.Element {
-	return actionButton(c, components.ButtonSecondary, label, active)
+func secondaryActionButton(label string, active bool) ui.Element {
+	return actionButton(design.ButtonSecondary, label, active)
 }
 
-func skeletonCard(c *ui.Context, title string, lines int, label string) {
-	t := tokens(c)
-	lineH := max(float32(20), captionLineHeight(c)+8)
+func skeletonCard(title string, lines int, label string) {
+	t := tokens()
+	lineH := max(float32(20), captionLineHeight()+8)
 	minH := float32(lines)*lineH + t.Card.Padding*2 + t.Space.Rel.Group
 	if title != "" {
 		minH += max(float32(24), t.Type.Section*1.6)
 	}
-	applyMaterial(c, ui.Column(c).MinWidth(0).MinHeight(minH).Gap(t.Space.Rel.Group).Padding(t.Card.Padding), materialCard).
+	applyMaterial(ui.Column().Style(style.MinWidth(0), style.MinHeight(minH), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialCard).
 		Children(func() {
 			if title != "" {
-				heading(c, title, 2)
+				heading(title, 2)
 			}
-			components.Skeleton(c, components.SkeletonOptions{Lines: lines, Label: label})
+			design.Skeleton(design.SkeletonOptions{Lines: lines, Label: label})
 		})
 }
 
-func pageLoadingSkeleton(c *ui.Context) { pageLoadingSkeletonFor(c, "") }
+func pageLoadingSkeleton() { pageLoadingSkeletonFor("") }
 
-func pageLoadingSkeletonFor(c *ui.Context, page string) {
-	t := tokens(c)
-	contentW := estimatedContentWidth(c)
+func pageLoadingSkeletonFor(page string) {
+	t := tokens()
 	switch page {
 	case "overview":
-		skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
-		if contentW >= 560*fontScaleFactor(c) {
-			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Stretch).Gap(t.Space.Rel.Group).Children(func() {
-				ui.Column(c.Key("ov-skel-primary")).Grow(3).MinWidth(280).Children(func() {
-					skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
+		skeletonCard("", 2, tr("common.loading.primary_content"))
+		ui.Show(func() bool { return estimatedContentWidth() >= 560*fontScaleFactor() }, func() {
+			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Stretch), style.Gap(t.Space.Rel.Group)).Children(func() {
+				ui.Column().Key("ov-skel-primary").Style(style.Grow(3), style.MinWidth(280)).Children(func() {
+					skeletonCard("", 4, tr("common.loading.primary_content"))
 				})
-				ui.Column(c.Key("ov-skel-sides")).Grow(2).MinWidth(240).Gap(t.Space.Rel.Tight).Children(func() {
+				ui.Column().Key("ov-skel-sides").Style(style.Grow(2), style.MinWidth(240), style.Gap(t.Space.Rel.Tight)).Children(func() {
 					for i := range 2 {
-						ui.Box(c.Key("ov-skel-" + string(rune('0'+i)))).FillWidth().Children(func() {
-							skeletonCard(c, "", 2, tr(c, "common.loading.detail_content"))
+						ui.Box().Key("ov-skel-" + string(rune('0'+i))).Style(style.Width(style.Fill)).Children(func() {
+							skeletonCard("", 2, tr("common.loading.detail_content"))
 						})
 					}
 				})
 			})
-		} else {
-			skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
+		}, func() {
+			skeletonCard("", 4, tr("common.loading.primary_content"))
 			for i := range 2 {
-				ui.Box(c.Key("ov-skel-" + string(rune('0'+i)))).FillWidth().Children(func() {
-					skeletonCard(c, "", 2, tr(c, "common.loading.detail_content"))
+				ui.Box().Key("ov-skel-" + string(rune('0'+i))).Style(style.Width(style.Fill)).Children(func() {
+					skeletonCard("", 2, tr("common.loading.detail_content"))
 				})
 			}
-		}
+		})
 	case "services":
-		cols := gridColumnsForWidth(c, contentW, 158, t.Space.Rel.Group, 3)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
+		ui.Box().Style(
+			style.Width(style.Fill),
+			style.Columns(func() style.TrackList {
+				cols := gridColumnsForWidth(estimatedContentWidth(), 158, tokens().Space.Rel.Group, 3)
+				return style.Repeat(cols, style.Fr(1))
+			}),
+			style.Gap(t.Space.Rel.Group),
+		).Children(func() {
 			for range 3 {
-				skeletonCard(c, "", 2, tr(c, "common.loading.primary_content"))
+				skeletonCard("", 2, tr("common.loading.primary_content"))
 			}
 		})
-		skeletonCard(c, "", 4, tr(c, "common.loading.detail_content"))
+		skeletonCard("", 4, tr("common.loading.detail_content"))
 	case "models":
-		cols := modelCardGridColumns(c, 4)
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
+		cols := modelCardGridColumns(4)
+		ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 			for range cols * 2 {
-				skeletonCard(c, "", 3, tr(c, "common.loading.primary_content"))
+				skeletonCard("", 3, tr("common.loading.primary_content"))
 			}
 		})
 	default:
-		skeletonCard(c, "", 4, tr(c, "common.loading.primary_content"))
-		skeletonCard(c, "", 5, tr(c, "common.loading.detail_content"))
+		skeletonCard("", 4, tr("common.loading.primary_content"))
+		skeletonCard("", 5, tr("common.loading.detail_content"))
 	}
 }
 
-func detailLoadingSkeleton(c *ui.Context) {
-	skeletonCard(c, tr(c, "common.loading.task_summary_title"), 4, tr(c, "common.loading.task_summary_label"))
-	skeletonCard(c, tr(c, "common.loading.live_progress_title"), 6, tr(c, "common.loading.case_progress_label"))
-	skeletonCard(c, tr(c, "common.loading.resource_chart_title"), 5, tr(c, "common.loading.resource_samples_label"))
+func detailLoadingSkeleton() {
+	skeletonCard(tr("common.loading.task_summary_title"), 4, tr("common.loading.task_summary_label"))
+	skeletonCard(tr("common.loading.live_progress_title"), 6, tr("common.loading.case_progress_label"))
+	skeletonCard(tr("common.loading.resource_chart_title"), 5, tr("common.loading.resource_samples_label"))
 }
 
-func (s *viewState) currentClock(c *ui.Context) time.Time {
+func (s *viewState) currentClock() time.Time {
+	c := ui.Current()
 	return c.Now()
 }
 
-func (s *viewState) formatTaskElapsed(c *ui.Context, startedAt string) string {
+type elapsedClockState struct {
+	tick    *ui.Signal[uint64]
+	cancel  func()
+	nextDue time.Time
+}
+
+func (s *viewState) formatTaskElapsed(startedAt string) string {
+	c := ui.Current()
 	raw := strings.TrimSpace(startedAt)
 	if raw == "" {
 		return ""
@@ -126,9 +139,35 @@ func (s *viewState) formatTaskElapsed(c *ui.Context, startedAt string) string {
 	if err != nil {
 		return ""
 	}
-	elapsed := max(time.Duration(0), s.currentClock(c).Sub(started))
-	c.After(time.Second - (elapsed % time.Second))
-	return trf(c, "common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(c), elapsed))
+	now := s.currentClock()
+	elapsed := max(time.Duration(0), now.Sub(started))
+	if c != nil {
+		if clk := pageWindowState("pages.elapsed_clock", func() elapsedClockState {
+			return elapsedClockState{tick: ui.NewSignal(uint64(0)).OwnedWrite()}
+		}); clk != nil {
+			if clk.tick != nil {
+				_ = clk.tick.Get()
+			}
+			wait := max(time.Millisecond, time.Second-(elapsed%time.Second))
+			due := now.Add(wait)
+			if clk.cancel == nil || clk.nextDue.IsZero() || due.Before(clk.nextDue) {
+				if clk.cancel != nil {
+					clk.cancel()
+				}
+				clk.nextDue = due
+				tick := clk.tick
+				clk.cancel = c.After(wait, func() {
+					clk.cancel = nil
+					clk.nextDue = time.Time{}
+					if tick != nil {
+						tick.Set(tick.Peek() + 1)
+					}
+					s.notify()
+				})
+			}
+		}
+	}
+	return trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), elapsed))
 }
 
 func formatElapsedDurationFor(locale string, d time.Duration) string {

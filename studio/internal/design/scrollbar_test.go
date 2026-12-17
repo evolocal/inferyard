@@ -4,11 +4,12 @@ import (
 	"math"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestScrollbarStyleForInvariants(t *testing.T) {
-	text := ui.RGB(20, 24, 32)
+	text := s.RGB(20, 24, 32)
 	for _, tc := range []struct {
 		name         string
 		dark         bool
@@ -48,10 +49,10 @@ func TestApplyPaletteAndHighContrastScrollbarStyle(t *testing.T) {
 	}
 
 	var hcTheme *ui.Theme
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func() {
 		th := &ui.Theme{Dark: false}
 		ApplyPalette(th, PaletteForAccent(AccentCobalt, false))
-		ApplyThemePreferences(th, c)
+		ApplyThemePreferences(th)
 		hcTheme = th
 	}, 320, 240, ui.TesterOptions{Preferences: ui.Preferences{HighContrast: true}})
 	tt.Frame()
@@ -67,36 +68,29 @@ func TestApplyPaletteAndHighContrastScrollbarStyle(t *testing.T) {
 }
 
 func TestDrawerAndDialogScrollScaffoldsClearScrollbarAndAlign(t *testing.T) {
-	check := func(t *testing.T, name string, build func(c *ui.Context, open *bool, headerH, contentH, footerH *ui.Handle)) {
+	check := func(t *testing.T, name string, build func(open *ui.Signal[bool], headerEl, contentEl, footerEl *ui.Element)) {
 		t.Helper()
-		open := true
-		var headerH, contentH, footerH ui.Handle
-		var panelRect, headerRect, contentRect, footerRect ui.Rect
-		tt := ui.NewTesterWith(func(c *ui.Context) {
-			SetMotionInstant(c, true)
-			th := *c.Theme()
+		open := ui.NewSignal(true)
+		var headerEl, contentEl, footerEl ui.Element
+		tt := ui.NewTesterWith(func() {
+			c := ui.Current()
+			SetMotionInstant(true)
+			th := ui.Untrack(func() ui.Theme { return *c.Theme() })
 			ApplyPalette(&th, PaletteForAccent(AccentCobalt, false))
-			ui.Themed(c, &th).Fill().Children(func() {
-				build(c, &open, &headerH, &contentH, &footerH)
+			ui.Themed(&th).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				build(open, &headerEl, &contentEl, &footerEl)
 			})
-			if r := headerH.Bounds(c); r.W > 0 {
-				headerRect = r
-			}
-			if r := contentH.Bounds(c); r.W > 0 {
-				contentRect = r
-			}
-			if r := footerH.Bounds(c); r.W > 0 {
-				footerRect = r
-			}
 		}, 900, 520, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Frame()
 		tt.Frame()
 
-		var ok bool
-		panelRect, ok = tt.Find(name)
+		panelRect, ok := tt.Find(name)
 		if !ok {
 			t.Fatalf("%s panel not found", name)
 		}
+		headerRect := headerEl.Bounds()
+		contentRect := contentEl.Bounds()
+		footerRect := footerEl.Bounds()
 		if contentRect.W <= 0 || headerRect.W <= 0 || footerRect.W <= 0 {
 			t.Fatalf("%s bounds missing: header=%+v content=%+v footer=%+v", name, headerRect, contentRect, footerRect)
 		}
@@ -115,42 +109,43 @@ func TestDrawerAndDialogScrollScaffoldsClearScrollbarAndAlign(t *testing.T) {
 		// Hover and drag the bled scrollbar inside the panel's right margin gutter.
 		dragX := panelRect.X + panelRect.W - 1 - ScrollbarTrackWidth/2
 		dragStartY := contentRect.Y + 24
-		tt.Move(contentRect.X+contentRect.W/2, contentRect.Y+40)
+		tt.MoveTo(ui.Point{X: contentRect.X + contentRect.W/2, Y: contentRect.Y + 40})
 		tt.Frame()
-		beforeTop := contentRect.Y
-		tt.Move(dragX, dragStartY)
+		beforeTop := contentEl.Bounds().Y
+		tt.MoveTo(ui.Point{X: dragX, Y: dragStartY})
 		tt.Frame()
-		tt.Press(dragX, dragStartY)
+		tt.Press(ui.Point{X: dragX, Y: dragStartY}, 0)
 		tt.Frame()
-		tt.Move(dragX, dragStartY+120)
+		tt.MoveTo(ui.Point{X: dragX, Y: dragStartY + 120})
 		tt.Frame()
-		tt.Release(dragX, dragStartY+120)
+		tt.Release(ui.Point{X: dragX, Y: dragStartY + 120})
 		tt.Frame()
-		if contentRect.Y >= beforeTop-40 {
-			t.Fatalf("%s dragging bled scrollbar did not scroll content: beforeY=%.1f afterY=%.1f", name, beforeTop, contentRect.Y)
+		afterTop := contentEl.Bounds().Y
+		if afterTop >= beforeTop-40 {
+			t.Fatalf("%s dragging bled scrollbar did not scroll content: beforeY=%.1f afterY=%.1f", name, beforeTop, afterTop)
 		}
 	}
 
 	t.Run("drawer", func(t *testing.T) {
-		check(t, "test-drawer", func(c *ui.Context, open *bool, headerH, contentH, footerH *ui.Handle) {
-			DrawerFrame(c, open, DrawerFrameOptions{Label: "test-drawer", Width: 420}, func(_ ui.Element, _ func()) {
-				ui.Box(c).FillWidth().Height(28).Bind(headerH)
-				DrawerScrollScaffold(c, "test-drawer-scroll", func() {
-					ui.Box(c).FillWidth().Height(900).Bind(contentH)
+		check(t, "test-drawer", func(open *ui.Signal[bool], headerEl, contentEl, footerEl *ui.Element) {
+			DrawerFrame(open, DrawerFrameOptions{Label: "test-drawer", Width: 420}, func(_ ui.Element) {
+				ui.Box().Style(s.Width(s.Fill), s.Height(28)).Ref(headerEl)
+				DrawerScrollScaffold("test-drawer-scroll", func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(900)).Ref(contentEl)
 				}, func() {
-					ui.Box(c).FillWidth().Height(28).Bind(footerH)
+					ui.Box().Style(s.Width(s.Fill), s.Height(28)).Ref(footerEl)
 				})
 			})
 		})
 	})
 
 	t.Run("dialog", func(t *testing.T) {
-		check(t, "test-dialog", func(c *ui.Context, open *bool, headerH, contentH, footerH *ui.Handle) {
-			DialogFrame(c, open, DialogFrameOptions{Label: "test-dialog", Width: 460}, func(_ ui.Element) {
-				DialogScrollScaffold(c, "test-dialog-scroll",
-					func() { ui.Box(c).FillWidth().Height(28).Bind(headerH) },
-					func() { ui.Box(c).FillWidth().Height(900).Bind(contentH) },
-					func() { ui.Box(c).FillWidth().Height(28).Bind(footerH) },
+		check(t, "test-dialog", func(open *ui.Signal[bool], headerEl, contentEl, footerEl *ui.Element) {
+			DialogFrame(open, DialogFrameOptions{Label: "test-dialog", Width: 460}, func(_ ui.Element) {
+				DialogScrollScaffold("test-dialog-scroll",
+					func() { ui.Box().Style(s.Width(s.Fill), s.Height(28)).Ref(headerEl) },
+					func() { ui.Box().Style(s.Width(s.Fill), s.Height(900)).Ref(contentEl) },
+					func() { ui.Box().Style(s.Width(s.Fill), s.Height(28)).Ref(footerEl) },
 				)
 			})
 		})

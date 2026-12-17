@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,18 +13,18 @@ const (
 	pipelineRailBarH float32 = 12
 )
 
-func (r *pipelineRailRender) insetRingColor() ui.Color {
+func (r *pipelineRailRender) insetRingColor() s.Color {
 	if r.dark {
-		return ui.RGBA(255, 255, 255, .12)
+		return s.RGBA(255, 255, 255, .12)
 	}
-	return ui.RGBA(255, 255, 255, .18)
+	return s.RGBA(255, 255, 255, .18)
 }
 
-func (r *pipelineRailRender) sheenColor() ui.Color {
+func (r *pipelineRailRender) sheenColor() s.Color {
 	if r.dark {
-		return r.activeScale.Solid.Mix(ui.RGB(255, 255, 255), .20)
+		return r.activeScale.Solid.Mix(s.RGB(255, 255, 255), .20)
 	}
-	return r.activeScale.Solid.Mix(ui.RGB(255, 255, 255), .26)
+	return r.activeScale.Solid.Mix(s.RGB(255, 255, 255), .26)
 }
 
 func (r *pipelineRailRender) paintRail(p *ui.Painter, rect ui.Rect) {
@@ -87,14 +88,14 @@ func (r *pipelineRailRender) paintSegments(p *ui.Painter, rect ui.Rect, now time
 	barY := rect.Y + 1
 	rad := pipelineRailBarH / 2
 	totalW := float32(0)
-	for _, w := range r.anim.weights {
-		totalW += w
+	for i := range n {
+		totalW += r.weightAt(i)
 	}
 	avail := max(0, rect.W-pipelineRailGap*float32(n-1))
 	x := rect.X
 	targetPtrX := float32(-1)
 	for i := range n {
-		segW := avail * (r.anim.weights[i] / totalW)
+		segW := avail * (r.weightAt(i) / totalW)
 		seg := ui.Rect{X: x, Y: barY, W: max(6, segW), H: pipelineRailBarH}
 		inner := ui.Rect{X: seg.X + 1, Y: seg.Y + 1, W: max(0, seg.W-2), H: max(0, seg.H-2)}
 		switch {
@@ -114,7 +115,7 @@ func (r *pipelineRailRender) paintSegments(p *ui.Painter, rect ui.Rect, now time
 func (r *pipelineRailRender) paintCompletedSegment(p *ui.Painter, seg, inner ui.Rect, rad float32) {
 	p.Fill(seg, r.t.Color.Success.Solid, rad)
 	if !r.highContrast {
-		p.Stroke(inner, r.insetRingColor(), inner.H/2, 1)
+		p.Border(inner, r.insetRingColor(), 1, inner.H/2)
 	}
 }
 
@@ -172,7 +173,7 @@ func (r *pipelineRailRender) paintDeterminateFill(p *ui.Painter, inner ui.Rect, 
 	p.Clip(inner, innerR, func() {
 		p.Fill(fillRect, r.activeScale.Solid, innerR)
 		if !r.highContrast {
-			p.Stroke(fillRect, r.insetRingColor(), innerR, 1)
+			p.Border(fillRect, r.insetRingColor(), 1, innerR)
 		}
 		if r.anim.fillValue < 0.995 && !r.reduced && !r.spec.Progress.Static && fillW >= 24 {
 			r.paintDeterminateSheen(p, inner, fillRect, innerR, now)

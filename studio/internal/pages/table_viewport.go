@@ -2,10 +2,9 @@ package pages
 
 import (
 	"fmt"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/design"
 )
 
@@ -23,32 +22,91 @@ type pageTableViewportSpec struct {
 	fadeFrac   float32
 }
 
+func pageTableMinColWidth(col ui.TableColumn, minFlex float32) float32 {
+	c := ui.Current()
+	w := max(col.MinWidth, minFlex)
+	if col.Title != "" {
+		tw := cachedMeasureTextWidth(col.Title, tokens().Type.Body, 600, false)
+		need := tw + ui.Untrack(c.Theme).Space(5) + 8
+		if col.Sortable {
+			need += 14
+		}
+		if need > w {
+			w = need
+		}
+	}
+	return w
+}
+
+func pageTableNormalizedColumns(columns []ui.TableColumn) []ui.TableColumn {
+	c := ui.Current()
+	minFlex := ui.Untrack(c.Theme).Rem(5.5)
+	out := make([]ui.TableColumn, len(columns))
+	for i, col := range columns {
+		if col.Width <= 0 && !col.Fixed {
+			col.MinWidth = pageTableMinColWidth(col, minFlex)
+		} else if col.Sortable && col.Width > 0 && !col.Fixed {
+			col.Width = max(col.Width, pageTableMinColWidth(col, 0))
+		}
+		out[i] = col
+	}
+	return out
+}
+
+func pageTableLeastWidth(s *pageTableState, columns []ui.TableColumn) float32 {
+	c := ui.Current()
+	var least float32
+	minFlex := ui.Untrack(c.Theme).Rem(5.5)
+	for _, col := range columns {
+		id := col.ID
+		if id == "" {
+			id = col.Title
+		}
+		w := col.Width
+		if v, ok := s.layout.Columns.Widths[id]; ok && !col.Fixed {
+			w = v
+		}
+		if w > 0 {
+			least += w
+		} else {
+			least += pageTableMinColWidth(col, minFlex)
+		}
+	}
+	return least
+}
+
 func syncPageTableSelection(s *pageTableState, count int) {
-	s.clicked, s.submitted = false, false
+	s.clicked, s.submitted = s.pendingClick, s.pendingSubmit
+	s.pendingClick, s.pendingSubmit = false, false
 	if s.Selected == nil {
 		index := -1
 		s.Selected = &index
 	}
-	if s.selectedKey == nil {
-		return
-	}
-	*s.Selected = -1
-	for i := range count {
-		if s.Key(i) == s.selectedKey {
-			*s.Selected = i
-			break
+	if s.selectedKey != nil {
+		*s.Selected = -1
+		for i := range count {
+			if s.Key(i) == s.selectedKey {
+				*s.Selected = i
+				break
+			}
 		}
+	}
+	sig := s.selectedSignal()
+	if sig.Peek() != *s.Selected {
+		sig.Set(*s.Selected)
 	}
 }
 
-func resolvePageTableEffectiveWidth(c *ui.Context, s *pageTableState, host ui.Element, winW float32) float32 {
+func resolvePageTableEffectiveWidth(s *pageTableState, host ui.Element, winW float32) float32 {
 	effectiveW := s.lastViewportW
-	if hostW := host.LayoutBounds().W; hostW > 0 {
+	if hostW := host.Size().Get().Width; hostW > 0 {
+		effectiveW = hostW
+	} else if hostW := host.LayoutBounds().W; hostW > 0 {
 		effectiveW = hostW
 	}
 	if s.lastWinW > 0 && s.lastWinW != winW && (effectiveW <= 0 || effectiveW == s.lastViewportW) {
-		if design.HasContainerWidthHint(c) {
-			effectiveW = estimatedContentWidth(c)
+		if design.HasContainerWidthHint() {
+			effectiveW = estimatedContentWidth()
 		} else if s.lastViewportW > 0 {
 			effectiveW = max(float32(200), s.lastViewportW+(winW-s.lastWinW))
 		}
@@ -56,18 +114,26 @@ func resolvePageTableEffectiveWidth(c *ui.Context, s *pageTableState, host ui.El
 	if effectiveW > 0 {
 		return effectiveW
 	}
-	if est := estimatedContentWidth(c); est > 0 {
+	if est := estimatedContentWidth(); est > 0 {
 		return est
 	}
 	return winW
 }
 
-func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Element, columns []ui.TableColumn, count int) pageTableViewportSpec {
-	normCols := pageTableNormalizedColumns(c, columns)
-	least := pageTableLeastWidth(c, s, normCols)
-	winW, winH := c.Size()
-	effectiveW := resolvePageTableEffectiveWidth(c, s, host, winW)
-	needsV := s.scroll.MaxY > 0.5 || (s.lastViewportW == 0 && !s.unboundedVertical && count > 10)
+func computePageTableViewportSpec(
+	s *pageTableState,
+	host ui.Element,
+	scroll *ui.ScrollState,
+	normCols []ui.TableColumn,
+	least float32,
+	count int,
+) pageTableViewportSpec {
+	c := ui.Current()
+	winSize := c.Size().Get()
+	winW, winH := winSize.Width, winSize.Height
+	effectiveW := resolvePageTableEffectiveWidth(s, host, winW)
+	maxY, maxX, curX := scroll.MaxY(), scroll.MaxX(), scroll.X()
+	needsV := maxY > 0.5 || (s.lastViewportW == 0 && !s.unboundedVertical && count > 10)
 	var padR float32
 	if needsV {
 		padR = scrollbarGutter
@@ -75,7 +141,7 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 	contentW := max(float32(0), effectiveW-padR)
 	scrollBoth := contentW > 0 && contentW < least
 	var padB float32
-	if scrollBoth || s.scroll.MaxX > 0.5 {
+	if scrollBoth || maxX > 0.5 {
 		padB = scrollbarGutter
 	}
 	fadeFrac := float32(0.06)
@@ -92,111 +158,184 @@ func computePageTableViewportSpec(c *ui.Context, s *pageTableState, host ui.Elem
 		padR:       padR,
 		padB:       padB,
 		scrollBoth: scrollBoth,
-		canLeft:    scrollBoth && s.scroll.X > 1,
-		canRight:   scrollBoth && s.scroll.MaxX > 1 && s.scroll.X < s.scroll.MaxX-1,
+		canLeft:    scrollBoth && curX > 1,
+		canRight:   scrollBoth && maxX > 1 && curX < maxX-1,
 		fadeFrac:   fadeFrac,
 	}
 }
 
-func syncPageTableViewportBounds(c *ui.Context, s *pageTableState, viewport ui.Element, spec pageTableViewportSpec) {
-	padChanged := s.lastPadR != spec.padR || s.lastPadB != spec.padB
+func syncPageTableViewportBounds(s *pageTableState, viewport ui.Element, spec pageTableViewportSpec) {
 	s.lastPadR, s.lastPadB = spec.padR, spec.padB
+	if sz := viewport.Size().Get(); sz.Width > 0 {
+		s.lastViewportW = sz.Width
+		if sz.Height > 0 {
+			s.lastViewportH = sz.Height
+		}
+		s.lastWinW, s.lastWinH = spec.winW, spec.winH
+		return
+	}
 	if b := viewport.LayoutBounds(); b.W > 0 {
-		prevNeedsH := s.lastViewportW > 0 && max(float32(0), s.lastViewportW-spec.padR) < spec.least
-		nextNeedsH := max(float32(0), b.W-spec.padR) < spec.least
 		s.lastViewportW = b.W
 		if b.H > 0 {
 			s.lastViewportH = b.H
 		}
 		s.lastWinW, s.lastWinH = spec.winW, spec.winH
-		s.zeroWidthProbed = false
-		if nextNeedsH != spec.scrollBoth || prevNeedsH != nextNeedsH || padChanged {
-			c.After(time.Millisecond)
+	}
+}
+
+func renderPageTableContent(
+	s *pageTableState,
+	viewport ui.Element,
+	label string,
+	normCols []ui.TableColumn,
+	specFn func() pageTableViewportSpec,
+	count int,
+	cell func(int, int),
+) {
+	rows := make([]ui.Element, count)
+	var pendingGutterRow ui.Element
+	tbl := design.Table(&s.layout, normCols, func() {
+		for i := range count {
+			rows[i] = renderPageTableRow(s, viewport, i, cell, func(r ui.Element) {
+				pendingGutterRow = r
+				ensurePageTableRowClearsBottomGutter(s, viewport, r)
+			})
 		}
+	}).Style(
+		style.NoShrink(true),
+		style.Width(func() style.Length {
+			sp := specFn()
+			if sp.scrollBoth && sp.contentW > 0 {
+				return style.Px(max(sp.contentW, sp.least))
+			}
+			return style.Fill
+		}),
+	).Label(label)
+	_ = tbl
+	scroll := s.scrollState()
+	watchChanges(scroll.Y, func(_, _ float32) {
+		if pendingGutterRow.Valid() {
+			r := pendingGutterRow
+			pendingGutterRow = ui.Element{}
+			ensurePageTableRowClearsBottomGutter(s, viewport, r)
+		}
+	})
+	if i := selectedRow(s, count); i >= 0 {
+		rows[i].Ref(&s.focus)
+	}
+}
+
+func ensurePageTableRowClearsBottomGutter(s *pageTableState, viewport, row ui.Element) {
+	if s == nil || s.lastPadB <= 0 || !viewport.Valid() || !row.Valid() {
 		return
 	}
-	if s.lastViewportW == 0 && (!s.zeroWidthProbed || spec.winW != s.lastWinW || spec.winH != s.lastWinH) {
-		s.zeroWidthProbed = true
-		s.lastWinW, s.lastWinH = spec.winW, spec.winH
-		c.After(time.Millisecond)
+	vpB := viewport.Bounds()
+	rowB := row.Bounds()
+	if vpB.H <= 0 || rowB.H <= 0 {
+		return
 	}
-}
-
-func renderPageTableContent(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec, count int, cell func(int, int)) {
-	rows := make([]ui.Element, count)
-	tbl := components.Table(c, &s.layout, spec.normCols, func() {
-		for i := range count {
-			rows[i] = renderPageTableRow(c, s, i, cell)
+	visibleBottom := vpB.Y + vpB.H - s.lastPadB
+	if overshoot := (rowB.Y + rowB.H) - visibleBottom; overshoot > 0.5 {
+		scroll := s.scrollState()
+		targetY := min(scroll.MaxY(), scroll.Y()+overshoot)
+		if targetY > scroll.Y()+0.25 {
+			scroll.ScrollTo(scroll.X(), targetY)
 		}
-	}).Shrink(0).Label(label)
-	if spec.scrollBoth && spec.contentW > 0 {
-		tbl.Width(max(spec.contentW, spec.least))
-	}
-	if i := selectedRow(s, count); i >= 0 {
-		rows[i].Bind(&s.focus)
 	}
 }
 
-func renderPageTableRow(c *ui.Context, s *pageTableState, i int, cell func(int, int)) ui.Element {
-	t := tokens(c)
+func renderPageTableRow(s *pageTableState, viewport ui.Element, i int, cell func(int, int), onFocusRow func(ui.Element)) ui.Element {
+	t := tokens()
 	key := s.Key(i)
 	rowLabel := fmt.Sprint(key)
 	if s.Label != nil {
 		rowLabel = s.Label(i)
 	}
-	selected := *s.Selected == i
-	row := components.TableRow(c, key, rowLabel, selected, func(col int) { cell(i, col) }).FocusRingOffset(-2)
-	clicked := row.Clicked()
-	submit := row.Shortcut(0, ui.KeyEnter) || row.DoubleClicked()
-	if clicked || row.Focused() || submit {
+	selSig := s.selectedSignal()
+	isSelected := func() bool { return selSig.Get() == i }
+	row := design.TableRow(key, rowLabel, *s.Selected == i, func(col int) { cell(i, col) }).FocusRingOffset(-2)
+	selectRow := func() {
 		*s.Selected, s.selectedKey = i, key
-		selected = true
-		row.AccessSelected(true)
+		selSig.Set(i)
+		s.focus = row
 	}
-	if selected {
-		row.Background(t.Color.AccentSelection).TextColor(t.Color.FgPrimary)
-	} else if !row.Pressed() && row.Hovered() {
-		row.Background(t.Color.SurfaceHover)
-	}
-	if clicked {
-		s.clicked = true
-	}
-	if submit {
-		s.submitted = true
-	}
+	row.Selected(isSelected).AccessSelected(isSelected).Style(
+		style.Hover(style.Background(t.Color.SurfaceHover)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		style.When(isSelected, style.Of(
+			style.Background(t.Color.AccentSelection),
+			style.TextColor(t.Color.FgPrimary),
+		)),
+	).OnClick(func() {
+		selectRow()
+		s.clicked, s.pendingClick = true, true
+		notifyActiveView()
+	}).OnFocus(func(focused bool) {
+		if focused {
+			selectRow()
+			if onFocusRow != nil {
+				onFocusRow(row)
+			}
+		}
+	}).OnShortcut(0, ui.KeyEnter, func() {
+		selectRow()
+		s.submitted, s.pendingSubmit = true, true
+		notifyActiveView()
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Clicks == 2 && ev.Button == 0 {
+			selectRow()
+			s.submitted, s.pendingSubmit = true, true
+			notifyActiveView()
+		}
+	})
 	return row
 }
 
-func renderPageTableScrollButtons(c *ui.Context, s *pageTableState, label string, spec pageTableViewportSpec) {
+func renderPageTableScrollButtons(s *pageTableState, label string, specFn func() pageTableViewportSpec) {
+	scroll := s.scrollState()
 	// Only render header-aligned scroll chevrons while the table header sits at Top(0);
 	// once scrolled vertically, data rows occupy Top(0) and the bottom overlay bar owns horizontal scrolling.
-	if s.scroll.Y > 1 {
-		return
-	}
-	step := max(float32(120), spec.contentW*0.6)
-	if spec.canLeft {
-		renderPageTableScrollButton(c, s, "tbl-left-"+label, true, 0, max(0, s.scroll.X-step))
-	}
-	if spec.canRight {
-		renderPageTableScrollButton(c, s, "tbl-right-"+label, false, spec.padR, min(s.scroll.MaxX, s.scroll.X+step))
-	}
+	ui.Show(func() bool { return scroll.Y() <= 1 && specFn().canLeft }, func() {
+		renderPageTableScrollButton(s, "tbl-left-"+label, true, specFn)
+	})
+	ui.Show(func() bool { return scroll.Y() <= 1 && specFn().canRight }, func() {
+		renderPageTableScrollButton(s, "tbl-right-"+label, false, specFn)
+	})
 }
 
-func renderPageTableScrollButton(c *ui.Context, s *pageTableState, key string, left bool, rightInset, targetX float32) {
-	t := tokens(c)
+func renderPageTableScrollButton(s *pageTableState, key string, left bool, specFn func() pageTableViewportSpec) {
+	c := ui.Current()
+	t := tokens()
+	scroll := s.scrollState()
 	ariaKey := "common.scroll_right"
 	if left {
 		ariaKey = "common.scroll_left"
 	}
-	btn := ui.ButtonBase(c.Key(key)).Absolute().Top(0).Height(c.Theme().Space(8)).Width(20).
-		AlignItems(ui.Center).Justify(ui.Center).Label(tr(c, ariaKey))
+	attrs := []style.Attr{
+		style.Position(style.Absolute),
+		style.Top(0),
+		style.Height(func() float32 { return c.Theme().Space(8) }),
+		style.Width(20),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	}
 	if left {
-		btn.Left(0)
+		attrs = append(attrs, style.Left(0))
 	} else {
-		btn.Right(rightInset)
+		attrs = append(attrs, style.Right(func() float32 { return specFn().padR }))
 	}
-	btn.Children(func() { drawQuietChevron(c, left, t.Color.FgSecondary) })
-	if btn.Clicked() {
-		s.scroll.ScrollTo(targetX, s.scroll.Y, ui.Smooth)
-	}
+	btn := ui.ButtonBase().Key(key).Style(attrs...).Label(tr(ariaKey))
+	btn.Children(func() { drawQuietChevron(left, t.Color.FgSecondary) })
+	btn.OnClick(func() {
+		curX := ui.Untrack(scroll.X)
+		curY := ui.Untrack(scroll.Y)
+		maxX := ui.Untrack(scroll.MaxX)
+		sp := ui.Untrack(specFn)
+		step := max(float32(120), sp.contentW*0.6)
+		targetX := min(maxX, curX+step)
+		if left {
+			targetX = max(0, curX-step)
+		}
+		scroll.ScrollTo(targetX, curY, ui.Smooth)
+	})
 }

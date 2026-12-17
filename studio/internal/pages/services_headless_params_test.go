@@ -94,6 +94,7 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 	tt.Frame()
 	settleMotion(tt)
 	s.serviceParams.namedPresetDraft = "Fast-Throughput-Preset"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("common.save"))
 	tt.Frame()
@@ -106,12 +107,14 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 
 	// LAN access toggle reveals LAN warning.
 	s.serviceParams.lanAccess = true
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("services.params.lan_warning"))
 	s.serviceParams.lanAccess = false
 
 	// 32B model exceeds 16 GiB RAM budget -> start button is disabled and drawer does not launch.
 	s.serviceParams.model = "DeepSeek-R1-Distill-32B-Q4_K_M.gguf"
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	if info := requireRole(t, tt, ui.RoleButton, l10n.TR("common.action.start_service")); !info.Disabled {
@@ -132,8 +135,10 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 	busyPort := ln.Addr().(*net.TCPAddr).Port
 	s.failure = nil
 	s.serviceParams.model = "Qwen3-14B-Q4_K_M.gguf"
+	s.notify()
 	tt.Frame()
 	s.serviceParams.portText = strconv.Itoa(busyPort)
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("common.action.start_service"))
 	drainNodeUpdates(t, updates, "port conflict failure", func() bool { return s.failure != nil })
@@ -148,10 +153,12 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 	s.checks.Engines[omlxEng] = core.EngineEligibility{State: core.EngineCheckEligible, Family: "omlx"}
 	s.registry.Models = append(s.registry.Models, core.ModelAsset{Name: mlxModel, Format: "directory", QuantFormat: "mlx", Available: true, SizeBytes: ptr(int64(3 << 30)), ContextLength: ptr(int64(32768)), Path: "/models/Qwen3-4B-MLX"})
 	s.serviceParams.engine, s.serviceParams.model, s.serviceParams.open = omlxEng, mlxModel, true
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	s.serviceParams.portText = "8000"
 	s.serviceParams.omlxMaxConc, s.serviceParams.omlxMemGuard, s.serviceParams.omlxHotCache, s.serviceParams.omlxSSDCache, s.serviceParams.omlxNoCache = "4", "balanced", "8GB", "20GB", true
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("services.params.tuning.omlx_title"))
 	cmdPreview := s.buildServiceParamsCommandPreview(s.registry.Models[len(s.registry.Models)-1], true, core.StandaloneStartRequest{ContextSize: 8192, Port: 8000})
@@ -164,6 +171,7 @@ func TestServicesHeadlessParamsDrawerPresetsMemoryPortConflictAndOMLX(t *testing
 		Bundles:    []inferyard.BundleProgress{{Bundle: inferyard.DefaultBundleCore, Phase: "candidate_missing", NextAction: "prepare_candidate"}},
 	}
 	s.engine, s.model = omlxEng, mlxModel
+	s.notify()
 	tt.Frame()
 	if msg := s.localSelectionError(); msg != "" {
 		t.Fatalf("unexpected oMLX selection error: %q", msg)

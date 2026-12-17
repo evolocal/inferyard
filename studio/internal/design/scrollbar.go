@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -41,7 +42,7 @@ const (
 )
 
 // ScrollbarStyleFor returns the Studio scrollbar style for the active text color and mode.
-func ScrollbarStyleFor(text ui.Color, dark, highContrast bool) ui.ScrollbarStyle {
+func ScrollbarStyleFor(text s.Color, dark, highContrast bool) ui.ScrollbarStyle {
 	if highContrast {
 		return ui.ScrollbarStyle{
 			TrackWidth: ScrollbarTrackWidth,
@@ -139,9 +140,16 @@ func ComputeLandmarkDockWidth(pointerY, tickY float32) float32 {
 // to 100% of parent content and prevents negative-margin stretching in MyGo columns.
 func ApplyScrollRightBleed(el ui.Element, parentPad float32) ui.Element {
 	if parentPad >= ScrollbarGutter {
-		return el.AlignSelf(ui.Stretch).MinWidth(0).
-			Margin(0, -parentPad, 0, 0).
-			Padding(0, parentPad, 0, 0)
+		return el.Style(
+			s.AlignSelf(s.Stretch),
+			s.MinWidth(0),
+			s.Margin(0, -parentPad, 0, 0),
+			s.Padding(0, parentPad, 0, 0),
+		)
 	}
-	return el.FillWidth().MinWidth(0).Padding(0, ScrollbarGutter, 0, 0)
+	return el.Style(
+		s.Width(s.Fill),
+		s.MinWidth(0),
+		s.Padding(0, ScrollbarGutter, 0, 0),
+	)
 }

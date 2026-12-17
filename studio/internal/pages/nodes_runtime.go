@@ -221,7 +221,7 @@ func (s *viewState) openServiceTunnel(node core.NodeSnapshot, service core.Engin
 	}
 	req := remote.OpenTunnelRequest{
 		NodeID: node.Record.NodeID, NodeName: node.Record.DisplayName,
-		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(nil, service),
+		ServiceID: service.ServiceID, ModelName: s.serviceModelTitle(service),
 		EngineName: serviceEngineTitle(service), RemotePort: service.Port,
 	}
 	if s.win == nil && s.updateWindow == nil {

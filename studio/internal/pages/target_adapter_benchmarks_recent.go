@@ -2,30 +2,32 @@ package pages
 
 import (
 	"cmp"
+	"inferyard/studio/internal/design"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderBenchmarkRecentSection(c *ui.Context, isRemote bool, tasks []core.RunTask, lookup sweepRunLookup) {
-	t := tokens(c)
+func (s *viewState) renderBenchmarkRecentSection(isRemote bool, tasks []core.RunTask, lookup sweepRunLookup) {
+	t := tokens()
 	var historyRuns []core.RunSummary
 	if !isRemote {
 		historyRuns = s.historyRuns()
 	}
-	vStack(c, t.Space.Rel.Group, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().MinHeight(t.Control.MD).AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-			heading(c, tr(c, "benchmarks.group.recent"), 3).Grow(1)
+	vStack(t.Space.Rel.Group, func() {
+		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinHeight(t.Control.MD), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			heading(tr("benchmarks.group.recent"), 3).Style(style.Grow(1))
 			if !isRemote && len(historyRuns) > 0 {
-				outlineIconButton(c, remixicon.History, tr(c, "benchmarks.recent.view_all_history")).OnClick(func() {
+				outlineIconButton(remixicon.History, tr("benchmarks.recent.view_all_history")).OnClick(func() {
 					s.historyFromFlow, s.benchmarksTab = false, benchmarksTabHistory
+					s.notify()
 				})
 			}
 		})
-		staggerColumn(c, "benchmarks-recent-list", t.Space.Rel.Group, func(items *staggerList) {
-			s.renderBenchmarkRecentItems(c, items, isRemote, tasks, historyRuns, lookup)
+		staggerColumn("benchmarks-recent-list", t.Space.Rel.Group, func(items *staggerList) {
+			s.renderBenchmarkRecentItems(items, isRemote, tasks, historyRuns, lookup)
 		})
 	})
 }
@@ -80,7 +82,7 @@ func markRecentReportSeen(seenRuns map[string]bool, rep core.ReportSummary) {
 	}
 }
 
-func (s *viewState) appendRecentBenchmarkTasks(c *ui.Context, rc *recentBenchmarkListCtx, tasks []core.RunTask) bool {
+func (s *viewState) appendRecentBenchmarkTasks(rc *recentBenchmarkListCtx, tasks []core.RunTask) bool {
 	found := false
 	for i, count := 0, 0; i < len(tasks) && count < 5; i++ {
 		task := tasks[i]
@@ -90,12 +92,12 @@ func (s *viewState) appendRecentBenchmarkTasks(c *ui.Context, rc *recentBenchmar
 		found, count = true, count+1
 		markRecentTaskSeen(rc, task)
 		taskCopy := task
-		rc.items.item("recent-task-"+taskCopy.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, taskCopy, rc.lookup) })
+		rc.items.item("recent-task-"+taskCopy.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(taskCopy, rc.lookup) })
 	}
 	return found
 }
 
-func (s *viewState) appendRecentBenchmarkSweeps(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+func (s *viewState) appendRecentBenchmarkSweeps(rc *recentBenchmarkListCtx) bool {
 	found := false
 	for i, count := 0, 0; i < len(s.sweeps) && count < 5; i++ {
 		rec := s.sweeps[i]
@@ -104,12 +106,12 @@ func (s *viewState) appendRecentBenchmarkSweeps(c *ui.Context, rc *recentBenchma
 		}
 		found, count = true, count+1
 		recCopy := rec
-		rc.items.item("recent-sweep-"+recCopy.ID, func() { s.renderSweepListRow(c, recCopy) })
+		rc.items.item("recent-sweep-"+recCopy.ID, func() { s.renderSweepListRow(recCopy) })
 	}
 	return found
 }
 
-func (s *viewState) appendRecentBenchmarkSpeeds(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+func (s *viewState) appendRecentBenchmarkSpeeds(rc *recentBenchmarkListCtx) bool {
 	if rc.isRemote || s.speed == nil {
 		return false
 	}
@@ -121,7 +123,7 @@ func (s *viewState) appendRecentBenchmarkSpeeds(c *ui.Context, rc *recentBenchma
 		}
 		found, count, rc.seenRuns[r.id] = true, count+1, true
 		speedTask := r.toRunTask()
-		rc.items.item("recent-speed-"+r.id, func() { s.renderBenchmarkTaskRowWithLookup(c, speedTask, rc.lookup) })
+		rc.items.item("recent-speed-"+r.id, func() { s.renderBenchmarkTaskRowWithLookup(speedTask, rc.lookup) })
 	}
 	return found
 }
@@ -136,7 +138,7 @@ func remoteUnifiedReportHidden(urep core.UnifiedReportSummary, rc *recentBenchma
 	return reportAlreadyListed(urep.ReportSummary, rc.seenRuns) || rc.lookup.sweepIDForUnifiedReport(urep) != ""
 }
 
-func (s *viewState) appendRecentRemoteReports(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+func (s *viewState) appendRecentRemoteReports(rc *recentBenchmarkListCtx) bool {
 	found := false
 	ureps := s.reportSummaries()
 	for i, count := 0, 0; i < len(ureps) && count < 5; i++ {
@@ -146,12 +148,12 @@ func (s *viewState) appendRecentRemoteReports(c *ui.Context, rc *recentBenchmark
 		}
 		found, count = true, count+1
 		urepCopy := urep
-		rc.items.item("recent-urep-"+urepCopy.ReportRef, func() { s.renderRecentUnifiedReportRow(c, urepCopy) })
+		rc.items.item("recent-urep-"+urepCopy.ReportRef, func() { s.renderRecentUnifiedReportRow(urepCopy) })
 	}
 	return found
 }
 
-func (s *viewState) appendRecentLocalReports(c *ui.Context, rc *recentBenchmarkListCtx) bool {
+func (s *viewState) appendRecentLocalReports(rc *recentBenchmarkListCtx) bool {
 	found := false
 	for i, count := 0, 0; i < len(s.reports) && count < 5; i++ {
 		rep := s.reports[i]
@@ -161,12 +163,12 @@ func (s *viewState) appendRecentLocalReports(c *ui.Context, rc *recentBenchmarkL
 		found, count = true, count+1
 		markRecentReportSeen(rc.seenRuns, rep)
 		repCopy := rep
-		rc.items.item("recent-rep-"+cmp.Or(repCopy.ReportId, repCopy.Path), func() { s.renderRecentReportRowWithLookup(c, repCopy, rc.lookup) })
+		rc.items.item("recent-rep-"+cmp.Or(repCopy.ReportId, repCopy.Path), func() { s.renderRecentReportRowWithLookup(repCopy, rc.lookup) })
 	}
 	return found
 }
 
-func (s *viewState) appendRecentHistoryRuns(c *ui.Context, rc *recentBenchmarkListCtx, historyRuns []core.RunSummary) bool {
+func (s *viewState) appendRecentHistoryRuns(rc *recentBenchmarkListCtx, historyRuns []core.RunSummary) bool {
 	found := false
 	for i, count := 0, 0; i < len(historyRuns) && count < 5; i++ {
 		r := historyRuns[i]
@@ -182,12 +184,12 @@ func (s *viewState) appendRecentHistoryRuns(c *ui.Context, rc *recentBenchmarkLi
 			rc.seenRuns[r.RunId] = true
 		}
 		runCopy := r
-		rc.items.item("recent-hist-"+cmp.Or(runCopy.RunId, p), func() { s.renderRecentHistoryRunRowWithLookup(c, runCopy, rc.lookup) })
+		rc.items.item("recent-hist-"+cmp.Or(runCopy.RunId, p), func() { s.renderRecentHistoryRunRowWithLookup(runCopy, rc.lookup) })
 	}
 	return found
 }
 
-func (s *viewState) renderBenchmarkRecentItems(c *ui.Context, items *staggerList, isRemote bool, tasks []core.RunTask, historyRuns []core.RunSummary, lookup sweepRunLookup) {
+func (s *viewState) renderBenchmarkRecentItems(items *staggerList, isRemote bool, tasks []core.RunTask, historyRuns []core.RunSummary, lookup sweepRunLookup) {
 	rc := &recentBenchmarkListCtx{
 		items:              items,
 		isRemote:           isRemote,
@@ -202,35 +204,36 @@ func (s *viewState) renderBenchmarkRecentItems(c *ui.Context, items *staggerList
 			found = true
 		}
 	}
-	mark(s.appendRecentBenchmarkTasks(c, rc, tasks))
-	mark(s.appendRecentBenchmarkSweeps(c, rc))
-	mark(s.appendRecentBenchmarkSpeeds(c, rc))
+	mark(s.appendRecentBenchmarkTasks(rc, tasks))
+	mark(s.appendRecentBenchmarkSweeps(rc))
+	mark(s.appendRecentBenchmarkSpeeds(rc))
 	if isRemote {
-		mark(s.appendRecentRemoteReports(c, rc))
+		mark(s.appendRecentRemoteReports(rc))
 	} else {
-		mark(s.appendRecentLocalReports(c, rc))
-		mark(s.appendRecentHistoryRuns(c, rc, historyRuns))
+		mark(s.appendRecentLocalReports(rc))
+		mark(s.appendRecentHistoryRuns(rc, historyRuns))
 	}
 	if !found {
-		items.item("recent-empty", func() { secondaryCaption(c, tr(c, "benchmarks.group.recent_empty")) })
+		items.item("recent-empty", func() { secondaryCaption(tr("benchmarks.group.recent_empty")) })
 	}
 }
 
-func (s *viewState) renderRecentUnifiedReportRow(c *ui.Context, rep core.UnifiedReportSummary) {
-	t := tokens(c)
-	compactListRowCard(c, "bench-recent-urep-"+rep.ReportRef, func(iconR float32) listRowOptions {
+func (s *viewState) renderRecentUnifiedReportRow(rep core.UnifiedReportSummary) {
+	t := tokens()
+	compactListRowCard("bench-recent-urep-"+rep.ReportRef, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading: func() {
-				ui.Box(c).Size(32, 32).Radius(iconR).Shrink(0).AlignSelf(ui.Center).
-					Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.FileText).Size(16, 16).TextColor(t.Color.FgSecondary)
+				ui.Box().Style(style.Width(32), style.Height(32), style.Radius(iconR), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					design.Icon(remixicon.FileText).Style(style.Width(16), style.Height(16), style.TextColor(t.Color.FgSecondary))
 				})
 			},
-			Title:    reportHeadingFor(c, rep.ReportSummary),
-			Subtitle: reportSubheadingFor(c, rep.ReportSummary),
-			Trailing: func() { smBadge(c, tr(c, "common.report"), stateSuccess, badgeSoft) },
-			OnClick:  func() { s.openReport(rep.ReportRef) },
+			Title:    reportHeadingFor(rep.ReportSummary),
+			Subtitle: reportSubheadingFor(rep.ReportSummary),
+			Trailing: func() { smBadge(tr("common.report"), stateSuccess, badgeSoft) },
+			OnClick: func() {
+				s.openReport(rep.ReportRef)
+				s.notify()
+			},
 		}
 	}, nil)
 }

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 )
 
@@ -200,15 +199,15 @@ func (r *reportViewState) orderedRunIndices(facets reportBatchFacets) []int {
 	return d.orderedRuns
 }
 
-func (r *reportViewState) filteredRequests(c *ui.Context, requests []core.ReportRequest) []indexedReportRequest {
-	lang := uiLang(c)
+func (r *reportViewState) filteredRequests(requests []core.ReportRequest) []indexedReportRequest {
+	lang := uiLang()
 	d := &r.derived
 	if d.reqValid &&
 		d.reqIndex == r.index && d.reqRun == r.run && d.reqCount == len(requests) &&
 		d.reqQuery == r.requestsQuery && d.reqFilter == r.requestsFilter && d.reqLang == lang {
 		return d.filteredReqs
 	}
-	d.filteredReqs = filterReportRequests(c, requests, r.requestsQuery, r.requestsFilter)
+	d.filteredReqs = filterReportRequests(requests, r.requestsQuery, r.requestsFilter)
 	d.reqIndex, d.reqRun, d.reqCount, d.reqQuery, d.reqFilter, d.reqLang, d.reqValid =
 		r.index, r.run, len(requests), r.requestsQuery, r.requestsFilter, lang, true
 	return d.filteredReqs

@@ -2,13 +2,14 @@ package pages
 
 import (
 	"context"
+	"inferyard/studio/internal/design"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -60,6 +61,7 @@ func (s *viewState) openPublicUserProfile(login, returnPage string) {
 	}
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 	s.ensurePublicUserLoaded(false)
+	s.notify()
 }
 
 func (s *viewState) clearPublicUserState() {
@@ -74,6 +76,7 @@ func (s *viewState) clearPublicUserState() {
 func (s *viewState) closePublicUserProfile() {
 	s.clearPublicUserState()
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+	s.notify()
 }
 
 func (s *viewState) ensurePublicUserLoaded(force bool) {
@@ -137,65 +140,70 @@ func (s *viewState) ensurePublicUserLoaded(force bool) {
 	}()
 }
 
-func (s *viewState) publicUserBackAction(c *ui.Context, page string) (string, func()) {
+func (s *viewState) publicUserBackAction(page string) (string, func()) {
 	if !s.isViewingPublicUserFrom(page) {
 		return "", nil
 	}
 	key := pick(page == "space", "community.public_user.back_space", "community.public_user.back_leaderboard")
-	return tr(c, key), func() { s.closePublicUserProfile() }
+	return tr(key), func() { s.closePublicUserProfile() }
 }
 
-func (s *viewState) publicUserPageHeader(c *ui.Context) pageHeaderSpec {
+func (s *viewState) publicUserPageHeader() pageHeaderSpec {
+	c := ui.Current()
 	pu := &s.community.publicUser
 	title := "@" + strings.TrimSpace(pu.login)
 	return pageHeaderSpec{
 		title: title,
 		actions: func() {
-			if headerRefreshIconButton(c, tr(c, "community.action.refresh"), pu.loading).Clicked() && !pu.loading {
-				s.ensurePublicUserLoaded(true)
-			}
-			if headerPlainIconButton(c, remixicon.ExternalLink, tr(c, "community.action.open_in_browser")).Clicked() {
+			headerRefreshIconButton(tr("community.action.refresh"), pu.loading).OnClick(func() {
+				if !pu.loading {
+					s.ensurePublicUserLoaded(true)
+					s.notify()
+				}
+			})
+			headerPlainIconButton(remixicon.ExternalLink, tr("community.action.open_in_browser")).OnClick(func() {
 				c.OpenURLThen(community.PublicUserWebURL(pu.login), nil)
-			}
+			})
 		},
 	}
 }
 
-func (s *viewState) publicUserView(c *ui.Context) {
+func (s *viewState) publicUserView() {
 	pu := &s.community.publicUser
 	s.ensurePublicUserLoaded(false)
-	t := tokens(c)
+	t := tokens()
 
 	if pu.loadErr != "" {
-		noticeBanner(c, noticeBannerOptions{
+		noticeBanner(noticeBannerOptions{
 			Key:     "public-user-error",
 			Kind:    stateDanger,
 			Size:    bannerCompact,
-			Message: trf(c, "community.public_user.load_failed", "error", pu.loadErr),
+			Message: trf("community.public_user.load_failed", "error", pu.loadErr),
 			Actions: func() {
-				if inlineButton(c, components.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				inlineButton(design.ButtonSecondary, tr("common.retry")).OnClick(func() {
 					s.ensurePublicUserLoaded(true)
-				}
+					s.notify()
+				})
 			},
 		})
 	}
 
 	if pu.loading && pu.profile == nil && len(pu.submissions) == 0 {
-		sunkenColumn(c.Key("public-user-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
-			hCenter(c, t.Space.Rel.Tight, func() {
-				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.public_user.loading"))
-				secondaryCaption(c, tr(c, "community.public_user.loading"))
+		sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+			hCenter(t.Space.Rel.Tight, func() {
+				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.public_user.loading"))
+				secondaryCaption(tr("community.public_user.loading"))
 			})
-			components.Skeleton(c, components.SkeletonOptions{Lines: 3, Label: tr(c, "community.public_user.loading")})
-		})
+			design.Skeleton(design.SkeletonOptions{Lines: 3, Label: tr("community.public_user.loading")})
+		}).Key("public-user-loading")
 		return
 	}
 
 	if !pu.loading && pu.loadErr == "" && pu.profile == nil && len(pu.submissions) == 0 {
-		emptyState(c, emptyStateOptions{
+		emptyState(emptyStateOptions{
 			Icon:        remixicon.Globe,
-			Title:       tr(c, "community.public_user.not_found_title"),
-			Description: trf(c, "community.public_user.not_found_desc", "login", pu.login),
+			Title:       tr("community.public_user.not_found_title"),
+			Description: trf("community.public_user.not_found_desc", "login", pu.login),
 			Surface:     emptyCard,
 		})
 		return
@@ -214,24 +222,24 @@ func (s *viewState) publicUserView(c *ui.Context) {
 		joined = formatShortISODate(pu.profile.CreatedAt)
 	}
 
-	cardColumn(c.Key("public-user-card"), t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
-			s.renderLargeAvatar(c, "public-user-avatar", avatarURL, pu.login, 44)
-			ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-					ui.Text(c, displayName).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
-					secondaryCaption(c, "@"+pu.login).SingleLine()
+	cardColumn(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section)).Children(func() {
+			s.renderLargeAvatar("public-user-avatar", avatarURL, pu.login, 44)
+			ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+					ui.Text(displayName).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+					secondaryCaption("@" + pu.login).Style(style.SingleLine(true))
 					if joined != "" && joined != "—" {
-						tertiaryCaption(c, "· "+trf(c, "community.public_user.joined", "date", joined)).SingleLine()
+						tertiaryCaption("· " + trf("community.public_user.joined", "date", joined)).Style(style.SingleLine(true))
 					}
 				})
 				if bio != "" {
-					prettyText(c, bio).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(bio).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				}
 			})
-			smBadge(c, trf(c, "community.public_user.submissions_badge", "count", len(pu.submissions)), stateNeutral, badgeSoft)
+			smBadge(trf("community.public_user.submissions_badge", "count", len(pu.submissions)), stateNeutral, badgeSoft)
 		})
-	})
+	}).Key("public-user-profile-card")
 
 	lb := s.ensureLeaderboardInited()
 	hw := buildHardwareIndex(lb.officialRows, pu.submissions, lb.aggregates)
@@ -242,40 +250,38 @@ func (s *viewState) publicUserView(c *ui.Context) {
 		rows = append(rows, r)
 	}
 
-	prevQuery := pu.query
-	ui.Row(c.Key("public-user-search-bar")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-		searchQueryBox(c.Key("public-user-search"), &pu.query, tr(c, "community.public_user.search_placeholder"), 260).
-			Grow(1).MinWidth(180)
+	ui.Row().Key("public-user-search-bar").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		bindSignal(&pu.query, true, func(string) { pu.page = 0 })
+		searchQueryBox(&pu.query, tr("community.public_user.search_placeholder"), 260).
+			Key("public-user-search").
+			Style(style.Grow(1), style.MinWidth(180))
 	})
-	if pu.query != prevQuery {
-		pu.page = 0
-	}
 
 	filtered := filterLeaderboardRows(rows, leaderboardFilters{Query: pu.query, Reasoning: leaderboardReasonAll})
 	if len(filtered) == 0 {
-		emptyState(c, emptyStateOptions{
+		emptyState(emptyStateOptions{
 			Icon:        remixicon.FileText,
-			Title:       tr(c, "community.public_user.empty_subs_title"),
-			Description: tr(c, "community.public_user.empty_subs_desc"),
+			Title:       tr("community.public_user.empty_subs_title"),
+			Description: tr("community.public_user.empty_subs_desc"),
 			Surface:     emptyCard,
 		})
 		return
 	}
 
 	pageRows, curPage, totalPages := paginateSlice(filtered, &pu.page, leaderboardPageSize)
-	groupedSection(c, trf(c, "community.public_user.submissions_heading", "count", len(filtered)), nil, func() {
-		ui.Column(c.Key("public-user-sub-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
+	groupedSection(trf("community.public_user.submissions_heading", "count", len(filtered)), nil, func() {
+		ui.Column().Key("public-user-sub-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			for i, row := range pageRows {
 				if i > 0 {
-					cardDivider(c)
+					cardDivider()
 				}
-				s.renderLeaderboardRow(c, row, 0, false, nil, nil)
+				s.renderLeaderboardRow(row, false, 0, false, nil, nil)
 			}
 		})
 	})
 	if totalPages > 1 {
-		status := trf(c, "community.pagination.status", "page", curPage+1, "total", totalPages)
-		renderPagerBar(c, &pu.page, totalPages, status, tr(c, "community.pagination.prev"), tr(c, "community.pagination.next"), t.Control.MD)
+		status := trf("community.pagination.status", "page", curPage+1, "total", totalPages)
+		renderPagerBar(&pu.page, totalPages, status, tr("community.pagination.prev"), tr("community.pagination.next"), t.Control.MD)
 	}
 }
 

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -424,48 +424,44 @@ func (s *viewState) shouldSuppressOSNotification(event core.Event) bool {
 	}
 }
 
-func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
-	t, theme, nc := tokens(c), c.Theme(), s.notifications()
+func (s *viewState) notificationBell(maxCanvasWidth float32) {
+	t, theme, nc := tokens(), currentTheme(), s.notifications()
 	unread := s.visibleAttentionUnreadCount()
-	label := pick(unread > 0, trf(c, "notif.bell_unread", "count", unread), tr(c, "notif.title"))
-	c.Key("notification-bell")
-	ui.Column(c).Shrink(0).Children(func() {
-		anchor := ui.ButtonBase(c).Size(sidebarFooterIconSize, sidebarFooterIconSize).
-			Radius(t.Radius.Control).AlignItems(ui.Center).Justify(ui.Center).Label(label)
-		var face ui.Color
-		resolved := false
-		anchor.Draw(func(p *ui.Painter, r ui.Rect) {
-			if !resolved {
-				resolved = true
-				switch {
-				case anchor.Valid() && anchor.Pressed():
-					face = theme.Text.Alpha(0.14)
-				case nc.bellOpen:
-					face = theme.Text.Alpha(0.10)
-				case anchor.Valid() && anchor.Hovered():
-					face = theme.Text.Alpha(0.08)
-				}
-			}
-			if face.A > 0 {
-				p.Fill(r, face, t.Radius.Control)
-			}
+	label := pick(unread > 0, trf("notif.bell_unread", "count", unread), tr("notif.title"))
+	ui.Column().Key("notification-bell").Style(style.NoShrink(true)).Children(func() {
+		anchorAttrs := []style.Attr{
+			style.Width(sidebarFooterIconSize),
+			style.Height(sidebarFooterIconSize),
+			style.Radius(t.Radius.Control),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
+		}
+		if nc.bellOpen {
+			anchorAttrs = append(anchorAttrs, style.Background(style.Palette.Text.Alpha(0.10)))
+		}
+		hoveredSig := ui.NewSignal(false)
+		anchor := ui.ButtonBase().Style(anchorAttrs...).Label(label).OnHover(func(in bool) {
+			hoveredSig.Set(in)
 		})
 		anchor.Children(func() {
-			iconColor := pick(unread > 0 || nc.bellOpen || anchor.Hovered(), t.Color.FgPrimary, t.Color.FgSecondary)
-			remixicon.Icon(c, remixicon.Bell, 15, iconColor, anchor)
+			ui.Dynamic(func() {
+				iconColor := pick(unread > 0 || nc.bellOpen || hoveredSig.Get(), t.Color.FgPrimary, t.Color.FgSecondary)
+				remixicon.Icon(remixicon.Bell, 15, iconColor, anchor)
+			})
 			if unread > 0 {
 				countText := pick(unread > 99, "99+", fmt.Sprintf("%d", unread))
-				badgeBg := paletteFor(c, theme.Dark).Buttons.DangerSolid
+				badgeBg := paletteFor(theme.Dark).Buttons.DangerSolid
 				if badgeBg.A == 0 {
 					badgeBg = t.Color.Danger.Solid
 				}
-				ui.Box(c).Absolute().Top(1).Right(1).MinWidth(14).Height(14).Padding(0, t.Space.Rel.Atomic).Radius(t.Radius.Full).
-					Background(badgeBg).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, countText).FontSize(theme.Rem(.68)).Bold().FontFeatures("tnum").TextColor(solidContrastFg(badgeBg)).SingleLine()
+				ui.Box().Style(style.Position(style.Absolute), style.Top(1), style.Right(1), style.MinWidth(14), style.Height(14), style.Padding(0, t.Space.Rel.Atomic), style.Radius(t.Radius.Full), style.Background(badgeBg), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					ui.Text(countText).Style(style.FontSize(theme.Rem(.68)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(solidContrastFg(badgeBg)), style.SingleLine(true))
 				})
 			}
 		})
-		if anchor.Clicked() {
+		anchor.OnClick(func() {
 			next := !nc.bellOpen
 			s.closeSidebarPopoversExcept(&nc.bellOpen)
 			nc.bellOpen = next
@@ -473,99 +469,110 @@ func (s *viewState) notificationBell(c *ui.Context, maxCanvasWidth float32) {
 				nc.markPassiveRead()
 				s.syncWindowTitle()
 			}
-		}
+			s.notify()
+		})
 		if !nc.bellOpen {
-			studioTooltip(c, anchor, label)
+			studioTooltip(anchor, label)
 		}
 		popWidth := float32(344)
 		if maxCanvasWidth > 0 {
 			popWidth = min(popWidth, max(float32(200), maxCanvasWidth))
 		}
-		studioPopover(c, anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
-			panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomLeft).
-				Margin(0, 0, 0, t.Space.Rel.Group).Padding(0).Gap(0).
-				Width(popWidth).MaxWidthPercent(100).Label(tr(c, "notif.list_label"))
-			popoverBody(c, panel, func() { s.notificationInboxPanel(c) })
-		})
+		studioPopover(anchor, &nc.bellOpen, popoverMotion{kind: motionSubmenu, width: popWidth}, func(panel ui.Element) {
+			panel.Style(
+				style.Margin(0, 0, 0, t.Space.Rel.Group),
+				style.Padding(0),
+				style.Gap(0),
+				style.Width(popWidth),
+				style.MaxWidth(style.Percent(100)),
+			).Label(tr("notif.list_label"))
+			popoverBody(panel, func() { s.notificationInboxPanel() })
+		}, ui.Placement{Side: ui.SideRight, Align: style.End, EdgeMargin: t.Space.Rel.Group})
 	})
 }
 
-func (s *viewState) notificationInboxPanel(c *ui.Context) {
-	t, inbox := tokens(c), s.notifications().inboxItems()
-	ui.Column(c.Key("notif-inbox-panel")).FillWidth().MinHeight(140).Transition(sizeHeightTransition(c)).Children(func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			titleText := tr(c, "notif.title")
-			titleEl := ui.Text(c, titleText).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Role(ui.RoleHeading).Level(3).Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, titleEl, titleText, titleText, t.Type.Body, true)
+func (s *viewState) notificationInboxPanel() {
+	t, inbox := tokens(), s.notifications().inboxItems()
+	ui.Column().Key("notif-inbox-panel").Style(style.Width(style.Fill), style.MinHeight(140), sizeHeightTransition()).Children(func() {
+		hRow(t.Space.Rel.Tight, func() {
+			titleText := tr("notif.title")
+			titleEl := ui.Text(titleText).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Role(ui.RoleHeading).Level(3)
+			studioTooltipIfTruncated(titleEl, titleText, titleText, t.Type.Body, true)
 			if len(inbox) > 0 {
-				inlineButton(c, components.ButtonGhost, tr(c, "notif.mark_all_read")).OnClick(s.markAllNotificationsRead)
-			}
-		}).MinHeight(t.Control.SM).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)
-		cardDivider(c)
-		if len(inbox) == 0 {
-			ui.Column(c).FillWidth().AlignItems(ui.Center).Justify(ui.Center).
-				Padding(t.Space.Inset.Page, t.Space.Inset.Surface).Gap(t.Space.Rel.Tight).Children(func() {
-				ui.Box(c).Size(36, 36).Radius(t.Radius.Full).Background(t.Color.Sunken).
-					AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					components.Icon(c, remixicon.Bell).Size(16, 16).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+				inlineButton(design.ButtonGhost, tr("notif.mark_all_read")).OnClick(func() {
+					s.markAllNotificationsRead()
+					s.notify()
 				})
-				secondaryCaption(c, tr(c, "notif.empty"))
+			}
+		}).Style(style.MinHeight(t.Control.SM), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))
+		cardDivider()
+		if len(inbox) == 0 {
+			ui.Column().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Page, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				ui.Box().Style(style.Width(36), style.Height(36), style.Radius(t.Radius.Full), style.Background(t.Color.Sunken), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					design.Icon(remixicon.Bell).Style(style.Width(16), style.Height(16), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+				})
+				secondaryCaption(tr("notif.empty"))
 			})
 			return
 		}
-		scrollHost := ui.Column(c.Key("notif-inbox-scroll-host")).FillWidth().MaxHeight(380)
-		scrollSt := ui.Local(scrollHost, "notif-scroll", func() ui.ScrollState { return ui.ScrollState{} })
-		itemHandles := ui.Local(scrollHost, "notif-item-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
-		canTop := scrollSt.Y > 1
-		canBottom := scrollSt.MaxY > 1 && scrollSt.Y < scrollSt.MaxY-1
-		hostH := scrollHost.LayoutBounds().H
-		if hostH <= 0 {
-			hostH = 380
+		scrollHost := ui.Column().Key("notif-inbox-scroll-host").Style(style.Width(style.Fill), style.MaxHeight(380))
+		var scrollSt *ui.ScrollState
+		if slot := pageWindowState("notif-inbox-scroll-state", ui.NewScrollState); slot != nil {
+			scrollSt = *slot
 		}
-		fadeFrac := min(float32(0.14), max(float32(0.04), 18/hostH))
+		if scrollSt == nil {
+			scrollSt = ui.NewScrollState()
+		}
 		scrollHost.Children(func() {
-			sc := ui.Scroll(c.Key("notif-inbox-scroll")).FillWidth().MaxHeight(380).
+			sc := ui.ScrollView().Key("notif-inbox-scroll").Style(style.Width(style.Fill), style.MaxHeight(380)).
 				TrackScroll(scrollSt).Scrollbars(false)
-			if g, ok := verticalFadeMask(canTop, canBottom, fadeFrac); ok {
-				sc.MaskLinearGradient(g)
-			}
+			ui.Effect(func() {
+				y, maxY := scrollSt.Y(), scrollSt.MaxY()
+				hostH := scrollHost.Size().Get().Height
+				if hostH <= 0 {
+					hostH = 380
+				}
+				fadeFrac := min(float32(0.14), max(float32(0.04), 18/hostH))
+				canTop := y > 1
+				canBottom := maxY > 1 && y < maxY-1
+				if g, ok := verticalFadeMask(canTop, canBottom, fadeFrac); ok {
+					sc.Mask(ui.Mask{Image: g})
+				} else {
+					sc.Mask()
+				}
+			})
 			now := time.Now()
 			anchors := make([]scrollGroupAnchor, 0, len(inbox))
 			sc.Children(func() {
 				inboxCardRadius := concentricRadius(t.Radius.Surface, t.Space.Rel.Tight)
-				listHost := ui.Column(c.Key("notif-inbox-list")).FillWidth().
-					Padding(t.Space.Inset.NestedY, max(t.Space.Inset.Surface, scrollbarGutter)).Gap(t.Space.Rel.Tight)
-				items := beginStaggerList(c, listHost, 0)
+				listHost := ui.Column().Key("notif-inbox-list").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.Surface, scrollbarGutter)), style.Gap(t.Space.Rel.Tight))
+				items := beginStaggerList(listHost, 0)
 				listHost.Children(func() {
 					for _, item := range inbox {
 						item := item
-						h := (*itemHandles)[item.ID]
-						if h == nil {
-							h = &ui.Handle{}
-							(*itemHandles)[item.ID] = h
-						}
-						if lbl := recencyGroupLabel(c, now, item.CreatedAt); lbl != "" {
-							anchors = append(anchors, scrollGroupAnchor{label: lbl, handle: h})
-						}
+						lbl := recencyGroupLabel(now, item.CreatedAt)
 						items.item("inbox-"+item.ID, func() {
 							isAttention := !item.Read && notificationIsAttention(item.Kind, item.NeedsDecision)
 							cardBg := pick(isAttention, t.Color.Surface, t.Color.Sunken)
 							cardBorder := pick(isAttention, t.Color.BorderDefault, t.Color.BorderSubtle)
-							ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedX).Radius(inboxCardRadius).
-								Background(cardBg).Border(1, cardBorder).Bind(h).Children(func() {
-								s.notificationCardInner(c, item, false)
+							cardEl := ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX), style.Radius(inboxCardRadius), style.Background(cardBg), style.BorderWidth(1), style.BorderColor(cardBorder))
+							cardEl.Children(func() {
+								s.notificationCardInner(item, false)
 							})
+							if lbl != "" {
+								anchors = append(anchors, scrollGroupAnchor{label: lbl, target: cardEl})
+							}
 						})
 					}
 					items.end()
 				})
 			})
-			design.RenderOverlayScrollbars(c, scrollHost, sc, design.OverlayScrollbarOptions{
+			design.RenderOverlayScrollbars(scrollHost, sc, design.OverlayScrollbarOptions{
 				Key:          "notif-inbox",
 				Scroll:       scrollSt,
 				Vertical:     true,
 				SurfaceColor: t.Color.Elevated,
-				GroupLabel:   buildGroupLabelLookup(c, sc, scrollSt.Y, anchors),
+				GroupLabel:   buildGroupLabelLookup(sc, scrollSt.Y, anchors),
 			})
 		})
 	})

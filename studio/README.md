@@ -4,7 +4,7 @@
 
 # InferYard Studio
 
-InferYard Studio is a pure-Go (`1.27.3`, `CGO_ENABLED=0`) native desktop app built on [onevra](https://github.com/oneo-me/onevra) UI components and MyGo `v0.11.1`, with bundled **Geist** typography and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` and the shared pure-Go core (`internal/`) directly in-process for benchmark execution, evidence sealing, and `studio.json` report generation—requiring zero Python or `uv` on launch (optional managed Python engines such as `mlx-lm`, `oMLX`, and `vLLM` provision `uv` only on demand).
+InferYard Studio is a pure-Go (`1.27.3`, `CGO_ENABLED=0`) native desktop app built on MyGo `v1.0.0-beta.13` with Studio's built-in `studio/internal/design` UI primitives, bundled **Geist** typography, and **Kubai Icons** (Line style) icons (see [DESIGN.md](../DESIGN.md)). Pages call `core.Service` and the shared pure-Go core (`internal/`) directly in-process for benchmark execution, evidence sealing, and `studio.json` report generation—requiring zero Python or `uv` on launch (optional managed Python engines such as `mlx-lm`, `oMLX`, and `vLLM` provision `uv` only on demand).
 
 ## Pages and first launch
 
@@ -118,7 +118,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release,mygo_noinspector` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## Verification
 
@@ -145,7 +145,7 @@ mise run test:studio-ui:pairing-expiry # Local real-window 5-minute idle pairing
 Additional direct checks from `studio/`:
 
 ```sh
-mise exec -- go test -tags release . -count=1
+mise exec -- go test -tags release,mygo_noinspector . -count=1
 mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
 mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 ```

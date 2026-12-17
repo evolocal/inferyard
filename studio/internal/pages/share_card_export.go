@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+
 	"inferyard/studio/internal/l10n"
 )
 
@@ -81,12 +81,16 @@ func (s *viewState) activeShareCardSink() shareCardSink {
 	return osShareCardSink{}
 }
 
-func (s *viewState) runShareCardExport(c *ui.Context, work func(sink shareCardSink, data []byte, loc string) (statusToast, errToast string)) {
+func (s *viewState) runShareCardExport(work func(sink shareCardSink, data []byte, loc string) (statusToast, errToast string)) {
 	st := s.shareCard
 	if !st.canExport() {
 		return
 	}
-	sink, data, loc := s.activeShareCardSink(), st.pngBytes, contextLocale(c)
+	loc := l10n.CurrentLocale()
+	if currentUIContext() != nil {
+		loc = contextLocale()
+	}
+	sink, data := s.activeShareCardSink(), st.pngBytes
 	st.exporting = true
 	s.runShareCardAsync(func() func() {
 		statusMsg, errMsg := work(sink, data, loc)
@@ -103,8 +107,8 @@ func (s *viewState) runShareCardExport(c *ui.Context, work func(sink shareCardSi
 	})
 }
 
-func (s *viewState) copyShareCardImage(c *ui.Context) {
-	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
+func (s *viewState) copyShareCardImage() {
+	s.runShareCardExport(func(sink shareCardSink, data []byte, loc string) (string, string) {
 		if err := sink.CopyPNG(data); err != nil {
 			return "", l10n.T(loc, "share_card.toast.copy_failed")
 		}
@@ -112,7 +116,7 @@ func (s *viewState) copyShareCardImage(c *ui.Context) {
 	})
 }
 
-func (s *viewState) saveShareCardImage(c *ui.Context) {
+func (s *viewState) saveShareCardImage() {
 	st := s.shareCard
 	if st == nil {
 		return
@@ -121,7 +125,7 @@ func (s *viewState) saveShareCardImage(c *ui.Context) {
 	if st.opts.Template == shareTemplateSingle && st.spec.SelectedRun != nil {
 		defaultName = shareCardFilename("inferyard", st.spec.SelectedRun.Name)
 	}
-	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
+	s.runShareCardExport(func(sink shareCardSink, data []byte, loc string) (string, string) {
 		saved, cancelled, err := sink.SavePNG(win, l10n.T(loc, "share_card.dialog.save_title"), defaultName, data)
 		if err != nil {
 			return "", l10n.T(loc, "share_card.toast.save_failed")

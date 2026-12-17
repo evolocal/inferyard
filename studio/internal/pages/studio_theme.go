@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -23,32 +22,32 @@ type (
 	studioAccentSpec = design.AccentSpec
 )
 
-func paletteFor(c *ui.Context, dark bool) paletteColors { return design.PaletteFor(c, dark) }
+func paletteFor(dark bool) paletteColors { return design.PaletteFor(dark) }
 
-func studioThemeFor(c *ui.Context, dark bool) *ui.Theme {
+func studioThemeFor(dark bool) *ui.Theme {
 	ensureGeistFont()
-	t := theme.Palette(dark)
+	t := design.BasePalette(dark)
 	t.Dark = dark
-	applyPalette(t, paletteFor(c, dark))
+	applyPalette(t, paletteFor(dark))
 	t.Radius, t.Spacing = 8, 4
 	t.Font = geistFontFamily
-	t.FontSize = design.ApplyFontSizeFor(c, t.FontSize)
+	t.FontSize = design.ApplyFontSizeFor(t.FontSize)
 	t.TooltipDelay = labelOpenDelay
-	applyThemePreferences(t, c)
+	applyThemePreferences(t)
 	return t
 }
 
-func studioTheme(c *ui.Context) *ui.Theme   { return studioThemeFor(c, c.Theme().Dark) }
+func studioTheme() *ui.Theme                { c := ui.Current(); return studioThemeFor(c.Theme().Dark) }
 func normalizeThemeMode(mode string) string { return core.NormalizeTheme(mode) }
 
-func resolveStudioTheme(c *ui.Context, mode string) *ui.Theme {
+func resolveStudioTheme(mode string) *ui.Theme {
 	switch normalizeThemeMode(mode) {
 	case core.ThemeLight:
-		return studioThemeFor(c, false)
+		return studioThemeFor(false)
 	case core.ThemeDark:
-		return studioThemeFor(c, true)
+		return studioThemeFor(true)
 	default:
-		return studioTheme(c)
+		return studioTheme()
 	}
 }
 
@@ -65,8 +64,8 @@ func nativeThemeSource(mode string) mygo.ThemeSource {
 
 func syncNativeTheme(mode string) { mygo.Theme.SetSource(nativeThemeSource(mode)) }
 
-func applyPalette(t *ui.Theme, p paletteColors)       { design.ApplyPalette(t, p) }
-func applyThemePreferences(t *ui.Theme, c *ui.Context) { design.ApplyThemePreferences(t, c) }
+func applyPalette(t *ui.Theme, p paletteColors) { design.ApplyPalette(t, p) }
+func applyThemePreferences(t *ui.Theme)         { design.ApplyThemePreferences(t) }
 
 const geistFontFamily = "Geist"
 
@@ -97,10 +96,10 @@ func ensureGeistFont() {
 	})
 }
 
-func contextLocale(c *ui.Context) string              { return design.ContextLocale(c) }
-func tr(c *ui.Context, key string) string             { return l10n.T(contextLocale(c), key) }
-func trf(c *ui.Context, key string, kv ...any) string { return l10n.Tf(contextLocale(c), key, kv...) }
-func syncNativeLocale(setting string)                 { mygo.App.SetLocale(l10n.LocaleForSetting(setting)) }
+func contextLocale() string            { return design.ContextLocale() }
+func tr(key string) string             { return l10n.T(contextLocale(), key) }
+func trf(key string, kv ...any) string { return l10n.Tf(contextLocale(), key, kv...) }
+func syncNativeLocale(setting string)  { mygo.App.SetLocale(l10n.LocaleForSetting(setting)) }
 func syncStartupNativeLocale(setting string) {
 	syncStartupNativeLocaleWith(setting, os.Getenv, syncNativeLocale)
 }
@@ -116,12 +115,12 @@ func syncStartupNativeLocaleWith(setting string, getenv func(string) string, app
 
 func setActiveAccent(accent string)                  { design.SetDefaultAccent(accent) }
 func activeAccent() string                           { return design.DefaultAccent() }
-func activeAccentFor(c *ui.Context) string           { return design.AccentFor(c) }
+func activeAccentFor() string                        { return design.AccentFor() }
 func studioAccentSpecs() []studioAccentSpec          { return design.AllAccentSpecs() }
 func studioAccentSpecFor(id string) studioAccentSpec { return design.AccentSpecFor(id) }
 func paletteForAccent(accent string, dark bool) paletteColors {
 	return design.PaletteForAccent(accent, dark)
 }
-func colorTokensFor(c *ui.Context, t *ui.Theme, highContrast bool) colorTokens {
-	return design.ColorTokensFor(t, activeAccentFor(c), highContrast)
+func colorTokensFor(t *ui.Theme, highContrast bool) colorTokens {
+	return design.ColorTokensFor(t, activeAccentFor(), highContrast)
 }

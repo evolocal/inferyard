@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
@@ -123,9 +124,9 @@ func collectDownloadErrorLines(
 }
 
 func (s *viewState) renderDownloadPreflightBlockers(
-	c *ui.Context, blockers []preflightBlockerItem, shownLines map[string]bool,
+	blockers []preflightBlockerItem, shownLines map[string]bool,
 ) {
-	t := tokens(c)
+	t := tokens()
 	seenBlockers, renderIdx := map[string]bool{}, 0
 	for _, item := range blockers {
 		text := strings.TrimSpace(formatPreflightBlockerText(item))
@@ -136,24 +137,24 @@ func (s *viewState) renderDownloadPreflightBlockers(
 		seenBlockers[dedupKey], shownLines[text] = true, true
 		idx := renderIdx
 		renderIdx++
-		applyMaterial(c, ui.Column(c.Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code))).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-			prettyText(c, text).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
+		applyMaterial(ui.Column().Key(fmt.Sprintf("download-blocker-%d-%s", idx, item.code)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)))
 			if item.fixCommand != "" {
-				hWrapCenter(c, t.Space.Rel.Atomic, func() {
-					ui.Text(c, item.fixCommand).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-					outlineButton(c, tr(c, "downloads.error.copy_fix_cmd")).Label(trf(c, "downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx))).OnClick(func() {
-						s.copyDownloadText(c, tr(c, "downloads.copy_subject.fix_cmd"), item.fixCommand)
+				hWrapCenter(t.Space.Rel.Atomic, func() {
+					ui.Text(item.fixCommand).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
+					outlineButton(tr("downloads.error.copy_fix_cmd")).Label(trf("downloads.error.copy_fix_cmd_label", "index", strconv.Itoa(idx))).OnClick(func() {
+						s.copyDownloadText(tr("downloads.copy_subject.fix_cmd"), item.fixCommand)
 					})
-				}).FillWidth()
+				}).Style(style.Width(style.Fill))
 			}
 		})
 	}
 }
 
-func renderDownloadErrorSnippets(c *ui.Context, e *core.ApiError, matchedKnown bool, shownLines map[string]bool) {
+func renderDownloadErrorSnippets(e *core.ApiError, matchedKnown bool, shownLines map[string]bool) {
 	showSnippet := func(caption, text string) {
 		if text != "" && !shownLines[text] {
-			renderDownloadLogSnippet(c, caption, text)
+			renderDownloadLogSnippet(caption, text)
 			shownLines[text] = true
 		}
 	}
@@ -162,10 +163,10 @@ func renderDownloadErrorSnippets(c *ui.Context, e *core.ApiError, matchedKnown b
 		detailText = strings.TrimSpace(e.Message)
 	}
 	showSnippet("", detailText)
-	showSnippet(tr(c, "services.exited.log_tail"), strings.TrimSpace(stringDetail(e.Details, "log_tail")))
-	showSnippet(tr(c, "downloads.error.output_tail"), cmp.Or(strings.TrimSpace(stringDetail(e.Details, "output_tail")), strings.TrimSpace(stringDetail(e.Details, "output"))))
+	showSnippet(tr("services.exited.log_tail"), strings.TrimSpace(stringDetail(e.Details, "log_tail")))
+	showSnippet(tr("downloads.error.output_tail"), cmp.Or(strings.TrimSpace(stringDetail(e.Details, "output_tail")), strings.TrimSpace(stringDetail(e.Details, "output"))))
 	if extra := remainingDownloadErrorDetails(e.Details); len(extra) > 0 {
-		componentFoldKeyed(c, "dl-error-details-"+e.Code, tr(c, "common.error.details"), func() { kvview(c, "kv-error-details", extra) })
+		componentFoldKeyed("dl-error-details-"+e.Code, tr("common.error.details"), func() { kvview("kv-error-details", extra) })
 	}
 }
 
@@ -355,26 +356,26 @@ func remoteModelDownloadHFOnlyHint(dl core.RemoteDownloadTask, directMirror bool
 	return l10n.TR("downloads.model.hf_only_remote_hint")
 }
 
-func renderHuggingFaceOnlyBadge(c *ui.Context) {
-	el := smBadge(c, tr(c, "models.catalog.hf_only_badge"), stateWarning, badgeOutline)
-	studioTooltip(c, el, tr(c, "models.catalog.hf_only_tooltip"))
+func renderHuggingFaceOnlyBadge() {
+	el := smBadge(tr("models.catalog.hf_only_badge"), stateWarning, badgeOutline)
+	studioTooltip(el, tr("models.catalog.hf_only_tooltip"))
 }
 
-func (s *viewState) modelDownloadSourceGuidance(c *ui.Context, task core.DownloadTask) {
+func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
 	proxyConfigured := strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != ""
 	mirrorMode := effectiveHFMirrorMode(s.settings)
 	hint := modelDownloadSourceHint(task, proxyConfigured, mirrorMode)
-	collapseReveal(c, "model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-		t := tokens(c)
-		actionText := tr(c, "downloads.polystrata.proxy_hint.action")
-		actionLabel := trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)
+	collapseReveal("model-source-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
+		t := tokens()
+		actionText := tr("downloads.polystrata.proxy_hint.action")
+		actionLabel := trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)
 		if mirrorMode != hfMirrorOff {
-			actionText = tr(c, "downloads.model.hf_mirror_active.action")
-			actionLabel = trf(c, "downloads.model.hf_mirror_active.action_label", "taskId", task.TaskId)
+			actionText = tr("downloads.model.hf_mirror_active.action")
+			actionLabel = trf("downloads.model.hf_mirror_active.action_label", "taskId", task.TaskId)
 		}
-		applyMaterial(c, ui.Column(c.Key("model-source-guidance-"+task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-			secondaryCaption(c, hint)
-			outlineButton(c, actionText).
+		applyMaterial(ui.Column().Key("model-source-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			secondaryCaption(hint)
+			outlineButton(actionText).
 				Label(actionLabel).
 				OnClick(s.openGeneralSettings)
 		})

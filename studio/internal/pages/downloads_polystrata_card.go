@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -53,11 +52,11 @@ func polystrataTaskPhaseKeys(task core.DownloadTask) []string {
 	return polystrataPhaseLabelKeys
 }
 
-func polystrataPhaseLabels(c *ui.Context, task core.DownloadTask) []string {
+func polystrataPhaseLabels(task core.DownloadTask) []string {
 	keys := polystrataTaskPhaseKeys(task)
 	out := make([]string, len(keys))
 	for i, key := range keys {
-		out[i] = tr(c, key)
+		out[i] = tr(key)
 	}
 	return out
 }
@@ -266,34 +265,34 @@ func formatPreflightBlockerText(item preflightBlockerItem) string {
 	}
 }
 
-func polystrataTaskKindLabel(c *ui.Context, kind string) string {
+func polystrataTaskKindLabel(kind string) string {
 	switch kind {
 	case core.ManagedStrataInstallMode:
-		return tr(c, "downloads.strata.task_kind")
+		return tr("downloads.strata.task_kind")
 	case "polystrata_model":
-		return tr(c, "common.model")
+		return tr("common.model")
 	case "engine":
-		return tr(c, "common.engine")
+		return tr("common.engine")
 	case "engine_update":
-		return tr(c, "downloads.kind.engine_update")
+		return tr("downloads.kind.engine_update")
 	default:
-		return tr(c, "downloads.polystrata.task_kind")
+		return tr("downloads.polystrata.task_kind")
 	}
 }
 
-func polystrataProgressBarValues(c *ui.Context, task core.DownloadTask) (float64, string) {
+func polystrataProgressBarValues(task core.DownloadTask) (float64, string) {
 	hasByteProgress := task.TotalBytes != nil && *task.TotalBytes > 0
 	if task.OverallPercent != nil {
-		return math.Max(0, math.Min(1, *task.OverallPercent/100)), tr(c, "downloads.progress.install_label")
+		return math.Max(0, math.Min(1, *task.OverallPercent/100)), tr("downloads.progress.install_label")
 	}
 	if task.Percent != nil {
 		ratio := math.Max(0, math.Min(1, *task.Percent/100))
-		return ratio, tr(c, pick(hasByteProgress, "downloads.progress.download_label", "downloads.progress.install_label"))
+		return ratio, tr(pick(hasByteProgress, "downloads.progress.download_label", "downloads.progress.install_label"))
 	}
 	if hasByteProgress {
-		return progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")
+		return progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")
 	}
-	return -1, tr(c, "common.task.download_activity")
+	return -1, tr("common.task.download_activity")
 }
 
 func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {

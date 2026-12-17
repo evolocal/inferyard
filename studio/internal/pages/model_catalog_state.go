@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -21,12 +22,12 @@ import (
 const catalogFingerprintStatInterval = 500 * time.Millisecond
 
 type modelCatalogUIState struct {
-	snapshots              map[string]inferyard.ModelCatalogSnapshot
-	snapshotHashes         map[string]string
-	loadingHashes          map[string]string
-	cachedFingerprint      string
-	fingerprintCheckedAt   time.Time
-	remoteRefreshStarted   bool
+	snapshots            map[string]inferyard.ModelCatalogSnapshot
+	snapshotHashes       map[string]string
+	loadingHashes        map[string]string
+	cachedFingerprint    string
+	fingerprintCheckedAt time.Time
+	remoteRefreshStarted bool
 	curationFilter       string // "all", "verified", "pending"
 	intentFilter         string // "all", "balanced", "coding", "fast", "quality", "long_context"
 	engineFilter         string // "all" or an engine family
@@ -243,61 +244,62 @@ func catalogFitStateKind(level catalog.FitTier) stateKind {
 	}
 }
 
-func catalogFitLabel(c *ui.Context, level catalog.FitTier) string {
+func catalogFitLabel(level catalog.FitTier) string {
 	switch level {
 	case "optimal", "fits", "tight", "hybrid", "incompatible":
-		return tr(c, "models.catalog.fit."+string(level))
+		return tr("models.catalog.fit." + string(level))
 	default:
-		return tr(c, "models.catalog.fit.incompatible")
+		return tr("models.catalog.fit.incompatible")
 	}
 }
 
-func catalogFitReasonText(c *ui.Context, fit inferyard.ModelCatalogFit) string {
+func catalogFitReasonText(fit inferyard.ModelCatalogFit) string {
 	switch fit.ReasonCode {
 	case "launch_memory":
-		return tr(c, "services.params.memory.over_budget")
+		return tr("services.params.memory.over_budget")
 	case "optimal_headroom", "fits_recommended_context", "tight_memory", "hybrid_offload", "cpu_runs", "smaller_tier_available":
-		return tr(c, "models.catalog.reason."+fit.ReasonCode)
+		return tr("models.catalog.reason." + fit.ReasonCode)
 	case "platform_unsupported", "backend_unsupported":
-		return trf(c, "models.catalog.reason."+fit.ReasonCode, "val", fit.ReasonText)
+		return trf("models.catalog.reason."+fit.ReasonCode, "val", fit.ReasonText)
 	case "insufficient_vram", "insufficient_ram", "insufficient_disk":
 		val := ""
 		if fit.ReasonBytes != nil && *fit.ReasonBytes > 0 {
 			val = catalogHumanSize(*fit.ReasonBytes)
 		}
-		return trf(c, "models.catalog.reason."+fit.ReasonCode, "val", val)
+		return trf("models.catalog.reason."+fit.ReasonCode, "val", val)
 	default:
-		return catalogFitLabel(c, fit.Level)
+		return catalogFitLabel(fit.Level)
 	}
 }
 
-func catalogFitBadgeMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
-		catalogFitLabel(c, "optimal"),
-		catalogFitLabel(c, "fits"),
-		catalogFitLabel(c, "tight"),
-		catalogFitLabel(c, "hybrid"),
-		catalogFitLabel(c, "incompatible"),
+func catalogFitBadgeMinWidth() float32 {
+	c := ui.Current()
+	t := tokens()
+	return dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
+		catalogFitLabel("optimal"),
+		catalogFitLabel("fits"),
+		catalogFitLabel("tight"),
+		catalogFitLabel("hybrid"),
+		catalogFitLabel("incompatible"),
 	)
 }
 
-func renderCatalogCurationBadge(c *ui.Context, tier string) {
+func renderCatalogCurationBadge(tier string) {
 	if tier == "verified" {
-		inlineBadge(c, tr(c, "models.catalog.curation_badge.verified"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		inlineBadge(tr("models.catalog.curation_badge.verified"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		return
 	}
-	inlineBadge(c, tr(c, "models.catalog.curation_badge.pending"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+	inlineBadge(tr("models.catalog.curation_badge.pending"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
 }
 
-func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
-	slotH := max(float32(16), shellLabelLineHeight(c))
+func renderCatalogMemoryBar(fit inferyard.ModelCatalogFit) {
+	slotH := max(float32(16), shellLabelLineHeight())
 	if fit.MemUsedBytes <= 0 || fit.MemCapBytes <= 0 {
-		ui.Box(c).FillWidth().MinHeight(slotH)
+		ui.Box().Style(style.Width(style.Fill), style.MinHeight(slotH))
 		return
 	}
-	t := tokens(c)
-	barColor := stateColor(c, catalogFitStateKind(fit.Level))
+	t := tokens()
+	barColor := stateColor(catalogFitStateKind(fit.Level))
 	fill := float32(fit.MemRatio)
 	if fill < 0.06 {
 		fill = 0.06
@@ -308,19 +310,19 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 	rest := 1 - fill
 	usedGiB := float64(fit.MemUsedBytes) / float64(1<<30)
 	capGiB := float64(fit.MemCapBytes) / float64(1<<30)
-	memText := trf(c, "models.catalog.mem_bar",
+	memText := trf("models.catalog.mem_bar",
 		"used", fmt.Sprintf("%.1f", usedGiB),
 		"cap", fmt.Sprintf("%.1f", capGiB),
 	)
-	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).AlignItems(ui.Center).Gap(t.Space.Rel.Tight)
+	row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(slotH), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
 	row.Children(func() {
-		ui.Row(c).Grow(1).MinWidth(32).Height(5).Radius(t.Radius.Full).Background(t.Color.BorderSubtle).Children(func() {
-			ui.Box(c).Grow(fill).FillHeight().Radius(t.Radius.Full).Background(barColor)
+		ui.Row().Style(style.Grow(1), style.MinWidth(32), style.Height(5), style.Radius(t.Radius.Full), style.Background(t.Color.BorderSubtle)).Children(func() {
+			ui.Box().Style(style.Grow(fill), style.Height(style.Fill), style.Radius(t.Radius.Full), style.Background(barColor))
 			if rest > 0.005 {
-				ui.Box(c).Grow(rest).FillHeight()
+				ui.Box().Style(style.Grow(rest), style.Height(style.Fill))
 			}
 		})
-		mutedNum(c, memText).FontSize(c.Theme().Rem(.86)).Shrink(0).SingleLine()
+		mutedNum(memText).Style(style.FontSize(currentTheme().Rem(.86)), style.NoShrink(true), style.SingleLine(true))
 	})
-	studioTooltip(c, row, memText)
+	studioTooltip(row, memText)
 }
