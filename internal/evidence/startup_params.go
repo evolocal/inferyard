@@ -16,8 +16,9 @@ import (
 const StartupParametersDefinition = "startup-parameters.v1"
 
 const (
-	startupLogHeadBytes = 64 * 1024
-	startupLogTailBytes = 16 * 1024
+	startupLogHeadBytes    = 64 * 1024
+	startupLogTailBytes    = 16 * 1024
+	startupLogTruncatedSep = "\n...\n"
 )
 
 var (
@@ -32,7 +33,8 @@ var (
 	reLlamaKVBracketK = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bK\s*\(([A-Za-z0-9_]+)\)`)
 	reLlamaKVBracketV = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
 	reLlamaOffload    = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
-	reLlamaDraftModel = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
+	reLlamaDraftModel    = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
+	reLlamaDraftBoundary = regexp.MustCompile(`(?i)(?:loading draft model\s+'[^']+'|creating mtp draft context)`)
 	reMLXFormalLine   = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+verified_tuning=(\{[^\r\n]*\})`)
 	reVLLMMaxLen      = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
 	reVLLMGPUUtil     = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -81,7 +83,7 @@ func ReadStartupLogExcerpt(path string) (string, bool) {
 	hn, _ := io.ReadFull(f, head)
 	tail := make([]byte, startupLogTailBytes)
 	tn, _ := f.ReadAt(tail, size-startupLogTailBytes)
-	return string(head[:hn]) + "\n...\n" + string(tail[:tn]), hn+tn > 0
+	return string(head[:hn]) + startupLogTruncatedSep + string(tail[:tn]), hn+tn > 0
 }
 
 // VerifyStartupParameters cross-checks declared startup parameters against live HTTP
@@ -95,7 +97,7 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 
 	requested := extractRequestedStartupParams(family, args, expectedCtx, hasCtx)
 	observed := map[string]observedStartupParam{}
-	extractLogObservedParams(family, rawLog, observed)
+	extractLogObservedParams(family, rawLog, hasLlamaDraft(requested), observed)
 	extractHTTPObservedParams(family, capabilities, observed)
 
 	allKeysSet := make(map[string]struct{}, len(requested)+len(observed))
@@ -323,7 +325,7 @@ func decodeEndpointJSON(raw any) map[string]any {
 	return parsed
 }
 
-func extractLogObservedParams(family string, rawLog string, out map[string]observedStartupParam) {
+func extractLogObservedParams(family string, rawLog string, hasDraft bool, out map[string]observedStartupParam) {
 	if strings.TrimSpace(rawLog) == "" {
 		return
 	}
@@ -335,7 +337,7 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 	}
 	switch family {
 	case "llama-cpp":
-		targetLog := llamaTargetStartupLog(rawLog)
+		targetLog := llamaTargetStartupLog(rawLog, hasDraft)
 		if m := lastSubmatch(reLlamaNCtx, targetLog); m != "" {
 			setLog("context_size", m)
 		} else if m := lastSubmatch(reLlamaNCtxSlot, rawLog); m != "" {
@@ -422,9 +424,18 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 	}
 }
 
-func llamaTargetStartupLog(rawLog string) string {
-	if loc := reLlamaDraftModel.FindStringIndex(rawLog); loc != nil {
+func hasLlamaDraft(requested map[string]string) bool {
+	return requested["draft_model"] != "" || strings.Contains(strings.ToLower(requested["spec_type"]), "draft")
+}
+
+func llamaTargetStartupLog(rawLog string, hasDraft bool) string {
+	if loc := reLlamaDraftBoundary.FindStringIndex(rawLog); loc != nil {
 		return rawLog[:loc[0]]
+	}
+	if hasDraft {
+		if idx := strings.Index(rawLog, startupLogTruncatedSep); idx >= 0 {
+			return rawLog[:idx]
+		}
 	}
 	return rawLog
 }
