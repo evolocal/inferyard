@@ -167,6 +167,13 @@ func validateLocalConfig(cfg map[string]any) error {
 	_, hasBindSHA := ep["binding_sha256"]
 	backend, _ := eng["backend"].(string)
 
+	backendAllowed := isStrata || family == "llama-cpp" || backend == "metal" ||
+		(family == "vllm" && (backend == "cuda" || backend == "cpu"))
+	backendReason := "non-polystrata local profiles require metal backend"
+	if family == "vllm" {
+		backendReason = "vllm local profiles require metal, cuda, or cpu backend"
+	}
+
 	checks := []struct {
 		ok     bool
 		field  string
@@ -180,7 +187,7 @@ func validateLocalConfig(cfg map[string]any) error {
 		{isStrata == hasPSPath, "config.engine.polystrata_config_path", "polystrata_config_path is required for polystrata and strata only"},
 		{isStrata == hasPSSHA, "config.engine.polystrata_config_sha256", "polystrata_config_sha256 is required for polystrata and strata only"},
 		{!hasPSPath || isAbsolutePath(stringVal(eng["polystrata_config_path"])), "config.engine.polystrata_config_path", "absolute path required"},
-		{isStrata || family == "llama-cpp" || backend == "metal", "config.engine.backend", "non-polystrata local profiles require metal backend"},
+		{backendAllowed, "config.engine.backend", backendReason},
 		{hasBindPath == hasBindSHA, "config.endpoint", "binding path and hash must occur together"},
 	}
 	for _, c := range checks {

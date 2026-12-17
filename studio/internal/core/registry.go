@@ -131,14 +131,17 @@ type Registry struct {
 }
 
 type ModelAsset struct {
-	Name, Format, Architecture, Reason, Path        string
+	Name, Format, Architecture, Reason, Path          string
 	SizeBytes, ResidentBytes, ContextLength, FileType *int64
-	QuantFormat                                     string   `json:"quant_format,omitempty"`
-	PackFamily                                      string   `json:"pack_family,omitempty"`
-	SourceURL                                       string   `json:"source_url,omitempty"`
-	DeletePath                                      string   `json:"delete_path,omitempty"`
-	Available, Deletable                            bool
-	CoveredPaths                                    []string `json:"-"`
+	BlockCount                                        *int64   `json:"block_count,omitempty"`
+	HeadCountKV                                       *int64   `json:"head_count_kv,omitempty"`
+	HeadDim                                           *int64   `json:"head_dim,omitempty"`
+	QuantFormat                                       string   `json:"quant_format,omitempty"`
+	PackFamily                                        string   `json:"pack_family,omitempty"`
+	SourceURL                                         string   `json:"source_url,omitempty"`
+	DeletePath                                        string   `json:"delete_path,omitempty"`
+	Available, Deletable                              bool
+	CoveredPaths                                      []string `json:"-"`
 }
 
 type EngineAsset struct {

@@ -5,7 +5,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -19,31 +18,6 @@ const (
 	startupLogHeadBytes    = 64 * 1024
 	startupLogTailBytes    = 16 * 1024
 	startupLogTruncatedSep = "\n...\n"
-)
-
-var (
-	reLlamaNCtx          = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq|_slot)?\s*=\s*(\d+)`)
-	reLlamaNCtxSlot      = regexp.MustCompile(`(?i)\bn_ctx_slot\s*=\s*(\d+)`)
-	reLlamaNSlots        = regexp.MustCompile(`(?i)\bn_slots\s*=\s*(\d+)`)
-	reLlamaNBatch        = regexp.MustCompile(`(?i)\bn_batch\s*=\s*(\d+)`)
-	reLlamaNUbatch       = regexp.MustCompile(`(?i)\bn_ubatch\s*=\s*(\d+)`)
-	reLlamaFlashAttn     = regexp.MustCompile(`(?i)\bflash_attn\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaTypeK         = regexp.MustCompile(`(?i)\b(?:type_k|cache_type_k|k_type)\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaTypeV         = regexp.MustCompile(`(?i)\b(?:type_v|cache_type_v|v_type)\s*=\s*([A-Za-z0-9_]+)`)
-	reLlamaKVBracketK    = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bK\s*\(([A-Za-z0-9_]+)\)`)
-	reLlamaKVBracketV    = regexp.MustCompile(`(?i)(?:KV self size|llama_kv_cache[^:\r\n]*:\s*size)\s*=[^\r\n]*?\bV\s*\(([A-Za-z0-9_]+)\)`)
-	reLlamaOffload       = regexp.MustCompile(`(?i)offloaded\s+(\d+)\s*/\s*(\d+)\s+layers\s+to\s+GPU`)
-	reLlamaDraftModel    = regexp.MustCompile(`(?i)loading draft model\s+'([^']+)'`)
-	reLlamaDraftBoundary = regexp.MustCompile(`(?i)(?:loading draft model\s+'[^']+'|creating mtp draft context)`)
-	reMLXFormalLine      = regexp.MustCompile(`\[inferyard-mlx-formal\]\s+max_model_len=(\d+)\s+verified_tuning=(\{[^\r\n]*\})`)
-	reVLLMMaxLen         = regexp.MustCompile(`(?i)\bmax_model_len\s*[=:]\s*(\d+)`)
-	reVLLMGPUUtil        = regexp.MustCompile(`(?i)\bgpu_memory_utilization\s*[=:]\s*([0-9]+(?:\.[0-9]+)?)`)
-	reVLLMKVDtype        = regexp.MustCompile(`(?i)\bkv_cache_dtype\s*[=:]\s*['"]?([A-Za-z0-9_.-]+)['"]?`)
-	reVLLMTP             = regexp.MustCompile(`(?i)\btensor_parallel_size\s*[=:]\s*(\d+)`)
-	reVLLMMaxSeqs        = regexp.MustCompile(`(?i)\bmax_num_seqs\s*[=:]\s*(\d+)`)
-	reNinferKVDtype      = regexp.MustCompile(`(?i)\bkv[_-]dtype\s*[=:]\s*([A-Za-z0-9_.-]+)`)
-	reNinferMaxCtx       = regexp.MustCompile(`(?i)\bmax[_-]context\s*[=:]\s*(\d+)`)
-	reNinferDraft        = regexp.MustCompile(`(?i)\bdraft[_-]tokens\s*[=:]\s*(\d+)`)
 )
 
 type observedStartupParam struct {
@@ -95,10 +69,10 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 	args, _ := stringSliceField(eng, "startup_args")
 	expectedCtx, hasCtx := asInt64(cond["context_size"])
 
-	requested := extractRequestedStartupParams(family, args, expectedCtx, hasCtx)
+	requested := extractRequestedStartupParams(family, eng, args, expectedCtx, hasCtx)
 	observed := map[string]observedStartupParam{}
 	extractLogObservedParams(family, rawLog, hasLlamaDraft(requested), observed)
-	extractHTTPObservedParams(family, capabilities, observed)
+	extractHTTPObservedParams(family, eng, capabilities, observed)
 
 	allKeysSet := make(map[string]struct{}, len(requested)+len(observed))
 	for k := range requested {
@@ -168,145 +142,6 @@ func VerifyStartupParameters(cfg map[string]any, capabilities map[string]any, ra
 	}
 }
 
-func extractRequestedStartupParams(family string, args []string, expectedCtx int64, hasCtx bool) map[string]string {
-	out := map[string]string{}
-	if hasCtx && expectedCtx > 0 && family != "omlx" {
-		out["context_size"] = strconv.FormatInt(expectedCtx, 10)
-	}
-	switch family {
-	case "llama-cpp":
-		extractFlagTable(args, map[string][]string{
-			"context_size":    {"-c", "--ctx-size"},
-			"flash_attention": {"-fa", "--flash-attn"},
-			"kv_cache_type_k": {"-ctk", "--cache-type-k"},
-			"kv_cache_type_v": {"-ctv", "--cache-type-v"},
-			"batch_size":      {"-b", "--batch-size"},
-			"ubatch_size":     {"-ub", "--ubatch-size"},
-			"gpu_layers":      {"-ngl", "--gpu-layers", "--n-gpu-layers"},
-			"parallel":        {"-np", "--parallel"},
-			"draft_model":     {"-md", "--model-draft", "--spec-draft-model"},
-			"draft_max":       {"--spec-draft-n-max", "--draft-max", "--draft-n", "--draft"},
-			"spec_type":       {"--spec-type"},
-		}, map[string]bool{"-fa": true, "--flash-attn": true}, out)
-		if dm, ok := out["draft_model"]; ok {
-			out["draft_model"] = filepath.Base(strings.ReplaceAll(dm, `\`, "/"))
-		}
-	case "mlx-lm":
-		extractFlagTable(args, map[string][]string{
-			"context_size":       {"--max-model-len"},
-			"kv_bits":            {"--kv-bits"},
-			"kv_group_size":      {"--kv-group-size"},
-			"quantized_kv_start": {"--quantized-kv-start"},
-			"prefill_step_size":  {"--prefill-step-size"},
-			"max_kv_size":        {"--max-kv-size"},
-		}, nil, out)
-	case "vllm":
-		extractFlagTable(args, map[string][]string{
-			"context_size":           {"--max-model-len"},
-			"gpu_memory_utilization": {"--gpu-memory-utilization"},
-			"kv_cache_dtype":         {"--kv-cache-dtype"},
-			"tensor_parallel_size":   {"-tp", "--tensor-parallel-size"},
-			"max_num_seqs":           {"--max-num-seqs"},
-		}, nil, out)
-	case "omlx":
-		extractFlagTable(args, map[string][]string{
-			"max_concurrent_requests": {"--max-concurrent-requests"},
-			"memory_guard":            {"--memory-guard"},
-			"memory_guard_gb":         {"--memory-guard-gb"},
-		}, nil, out)
-	case "ninfer":
-		extractFlagTable(args, map[string][]string{
-			"context_size": {"--max-context"},
-			"kv_dtype":     {"--kv-dtype"},
-			"draft_tokens": {"--draft-tokens"},
-		}, nil, out)
-	}
-	return out
-}
-
-func extractFlagTable(args []string, table map[string][]string, bareBoolFlags map[string]bool, out map[string]string) {
-	flagToKey := make(map[string]string, len(table)*2)
-	for key, flags := range table {
-		for _, fl := range flags {
-			flagToKey[fl] = key
-		}
-	}
-	for i := 0; i < len(args); i++ {
-		raw := strings.TrimSpace(args[i])
-		flag, inline, hasEq := strings.Cut(raw, "=")
-		key, ok := flagToKey[flag]
-		if !ok {
-			continue
-		}
-		if hasEq {
-			if inline != "" {
-				out[key] = inline
-			}
-			continue
-		}
-		if i+1 < len(args) && (!strings.HasPrefix(args[i+1], "-") || isNumericFlagVal(args[i+1])) {
-			i++
-			out[key] = strings.TrimSpace(args[i])
-			continue
-		}
-		if bareBoolFlags[flag] {
-			out[key] = "on"
-		}
-	}
-}
-
-func isNumericFlagVal(s string) bool {
-	if len(s) >= 2 && s[0] == '-' && s[1] >= '0' && s[1] <= '9' {
-		return true
-	}
-	return false
-}
-
-func extractHTTPObservedParams(family string, capabilities map[string]any, out map[string]observedStartupParam) {
-	endpoints, _ := asMap(capabilities["endpoints"])
-	if len(endpoints) == 0 {
-		return
-	}
-	switch family {
-	case "llama-cpp":
-		body := decodeEndpointJSON(endpoints["/props"])
-		if len(body) == 0 {
-			return
-		}
-		if dgs, ok := asMap(body["default_generation_settings"]); ok {
-			if nCtx, ok := asInt64(dgs["n_ctx"]); ok && nCtx > 0 {
-				out["context_size"] = observedStartupParam{value: strconv.FormatInt(nCtx, 10), source: "http_props"}
-			}
-		}
-		if slots, ok := asInt64(body["total_slots"]); ok && slots > 0 {
-			out["parallel"] = observedStartupParam{value: strconv.FormatInt(slots, 10), source: "http_props"}
-		}
-	case "mlx-lm":
-		body := decodeEndpointJSON(endpoints["/version"])
-		if len(body) == 0 {
-			return
-		}
-		if ml, ok := asInt64(body["max_model_len"]); ok && ml > 0 {
-			out["context_size"] = observedStartupParam{value: strconv.FormatInt(ml, 10), source: "http_version"}
-		}
-		if vt, ok := asMap(body["verified_tuning"]); ok {
-			for _, k := range []string{"kv_bits", "kv_group_size", "quantized_kv_start", "prefill_step_size", "max_kv_size"} {
-				if n, ok := asInt64(vt[k]); ok {
-					out[k] = observedStartupParam{value: strconv.FormatInt(n, 10), source: "http_version"}
-				}
-			}
-		}
-	case "polystrata", "strata":
-		body := decodeEndpointJSON(endpoints["/v1/status"])
-		if len(body) == 0 {
-			return
-		}
-		if mc, ok := strataReportedContext(body); ok && mc > 0 {
-			out["context_size"] = observedStartupParam{value: strconv.FormatInt(mc, 10), source: "http_status"}
-		}
-	}
-}
-
 func decodeEndpointJSON(raw any) map[string]any {
 	rec, ok := asMap(raw)
 	if !ok || rec["available"] != true {
@@ -323,121 +158,6 @@ func decodeEndpointJSON(raw any) map[string]any {
 		return nil
 	}
 	return parsed
-}
-
-func extractLogObservedParams(family string, rawLog string, hasDraft bool, out map[string]observedStartupParam) {
-	if strings.TrimSpace(rawLog) == "" {
-		return
-	}
-	setLog := func(key, val string) {
-		val = strings.TrimSpace(val)
-		if val != "" {
-			out[key] = observedStartupParam{value: val, source: "startup_log"}
-		}
-	}
-	switch family {
-	case "llama-cpp":
-		targetLog := llamaTargetStartupLog(rawLog, hasDraft)
-		if m := lastSubmatch(reLlamaNCtx, targetLog); m != "" {
-			setLog("context_size", m)
-		} else if m := lastSubmatch(reLlamaNCtxSlot, rawLog); m != "" {
-			setLog("context_size", m)
-		}
-		if m := lastSubmatch(reLlamaNSlots, rawLog); m != "" {
-			setLog("parallel", m)
-		}
-		if m := lastSubmatch(reLlamaNBatch, targetLog); m != "" {
-			setLog("batch_size", m)
-		}
-		if m := lastSubmatch(reLlamaNUbatch, targetLog); m != "" {
-			setLog("ubatch_size", m)
-		}
-		if m := lastSubmatch(reLlamaFlashAttn, targetLog); m != "" {
-			setLog("flash_attention", normalizeBoolToggle(m))
-		}
-		if m := lastSubmatch(reLlamaTypeK, targetLog); m != "" {
-			setLog("kv_cache_type_k", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketK, targetLog); m != "" {
-			setLog("kv_cache_type_k", strings.ToLower(m))
-		}
-		if m := lastSubmatch(reLlamaTypeV, targetLog); m != "" {
-			setLog("kv_cache_type_v", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketV, targetLog); m != "" {
-			setLog("kv_cache_type_v", strings.ToLower(m))
-		}
-		if m := lastSubmatch(reLlamaDraftModel, rawLog); m != "" {
-			setLog("draft_model", filepath.Base(strings.ReplaceAll(m, `\`, "/")))
-		}
-		if matches := reLlamaOffload.FindAllStringSubmatch(targetLog, -1); len(matches) > 0 {
-			last := matches[len(matches)-1]
-			offloaded, err1 := strconv.Atoi(last[1])
-			total, err2 := strconv.Atoi(last[2])
-			if err1 == nil && err2 == nil && total > 0 {
-				out["gpu_layers"] = observedStartupParam{
-					value:  last[1] + "/" + last[2],
-					source: "startup_log",
-					full:   offloaded == total,
-				}
-			}
-		}
-	case "mlx-lm":
-		if matches := reMLXFormalLine.FindAllStringSubmatch(rawLog, -1); len(matches) > 0 {
-			last := matches[len(matches)-1]
-			setLog("context_size", last[1])
-			var tuning map[string]any
-			dec := json.NewDecoder(strings.NewReader(last[2]))
-			dec.UseNumber()
-			if err := dec.Decode(&tuning); err == nil {
-				for _, k := range []string{"kv_bits", "kv_group_size", "quantized_kv_start", "prefill_step_size", "max_kv_size"} {
-					if n, ok := asInt64(tuning[k]); ok {
-						setLog(k, strconv.FormatInt(n, 10))
-					}
-				}
-			}
-		}
-	case "vllm":
-		if m := lastSubmatch(reVLLMMaxLen, rawLog); m != "" {
-			setLog("context_size", m)
-		}
-		if m := lastSubmatch(reVLLMGPUUtil, rawLog); m != "" {
-			setLog("gpu_memory_utilization", m)
-		}
-		if m := lastSubmatch(reVLLMKVDtype, rawLog); m != "" {
-			setLog("kv_cache_dtype", strings.ToLower(m))
-		}
-		if m := lastSubmatch(reVLLMTP, rawLog); m != "" {
-			setLog("tensor_parallel_size", m)
-		}
-		if m := lastSubmatch(reVLLMMaxSeqs, rawLog); m != "" {
-			setLog("max_num_seqs", m)
-		}
-	case "ninfer":
-		if m := lastSubmatch(reNinferMaxCtx, rawLog); m != "" {
-			setLog("context_size", m)
-		}
-		if m := lastSubmatch(reNinferKVDtype, rawLog); m != "" {
-			setLog("kv_dtype", strings.ToLower(m))
-		}
-		if m := lastSubmatch(reNinferDraft, rawLog); m != "" {
-			setLog("draft_tokens", m)
-		}
-	}
-}
-
-func hasLlamaDraft(requested map[string]string) bool {
-	return requested["draft_model"] != "" || strings.Contains(strings.ToLower(requested["spec_type"]), "draft")
-}
-
-func llamaTargetStartupLog(rawLog string, hasDraft bool) string {
-	if loc := reLlamaDraftBoundary.FindStringIndex(rawLog); loc != nil {
-		return rawLog[:loc[0]]
-	}
-	if hasDraft {
-		if idx := strings.Index(rawLog, startupLogTruncatedSep); idx >= 0 {
-			return rawLog[:idx]
-		}
-	}
-	return rawLog
 }
 
 func lastSubmatch(re *regexp.Regexp, s string) string {
@@ -461,6 +181,77 @@ func normalizeBoolToggle(raw string) string {
 	}
 }
 
+func normalizeSpecTypeList(raw string) string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.ToLower(strings.TrimSpace(p)); t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func parseByteSize(raw string) (float64, bool) {
+	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if s == "" {
+		return 0, false
+	}
+	units := []struct {
+		suffix string
+		mult   float64
+	}{
+		{"TIB", 1024 * 1024 * 1024 * 1024},
+		{"GIB", 1024 * 1024 * 1024},
+		{"MIB", 1024 * 1024},
+		{"KIB", 1024},
+		{"TB", 1024 * 1024 * 1024 * 1024},
+		{"GB", 1024 * 1024 * 1024},
+		{"MB", 1024 * 1024},
+		{"KB", 1024},
+		{"B", 1},
+	}
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) {
+			numStr := strings.TrimSpace(s[:len(s)-len(u.suffix)])
+			v, err := strconv.ParseFloat(numStr, 64)
+			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+				return 0, false
+			}
+			return v * u.mult, true
+		}
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func parseGigabytes(raw string) (float64, bool) {
+	s := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+	if s == "" {
+		return 0, false
+	}
+	for _, suf := range []string{"GIB", "GB", "G"} {
+		if strings.HasSuffix(s, suf) {
+			s = strings.TrimSpace(s[:len(s)-len(suf)])
+			break
+		}
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+func formatGiBFromBytes(b int64) string {
+	gb := float64(b) / (1024 * 1024 * 1024)
+	rounded := math.Round(gb*100) / 100
+	return strconv.FormatFloat(rounded, 'f', -1, 64)
+}
+
 func startupParamMatches(family, key, req string, obs observedStartupParam) bool {
 	if key == "flash_attention" {
 		rn := normalizeBoolToggle(req)
@@ -469,6 +260,12 @@ func startupParamMatches(family, key, req string, obs observedStartupParam) bool
 			return on == "on" || on == "off" || on == "auto"
 		}
 		return rn == on
+	}
+	if key == "no_cache" || key == "vision" {
+		return normalizeBoolToggle(req) == normalizeBoolToggle(obs.value)
+	}
+	if family == "llama-cpp" && key == "spec_type" {
+		return normalizeSpecTypeList(req) == normalizeSpecTypeList(obs.value)
 	}
 	if family == "llama-cpp" && key == "gpu_layers" {
 		reqLow := strings.ToLower(strings.TrimSpace(req))
@@ -486,6 +283,32 @@ func startupParamMatches(family, key, req string, obs observedStartupParam) bool
 					return offInt == reqInt || (obs.full && reqInt >= totalInt)
 				}
 			}
+		}
+	}
+	if family == "omlx" && key == "memory_guard_gb" {
+		rf, ok1 := parseGigabytes(req)
+		of, ok2 := parseGigabytes(obs.value)
+		if ok1 && ok2 {
+			tol := 0.01
+			if obs.source == "startup_log" {
+				// oMLX formats startup ceiling logs with Python ":.1f" GB precision.
+				tol = 0.06
+			}
+			return math.Abs(rf-of) <= tol
+		}
+	}
+	if family == "omlx" && (key == "hot_cache_max_size" || key == "paged_ssd_cache_max_size") {
+		rb, ok1 := parseByteSize(req)
+		ob, ok2 := parseByteSize(obs.value)
+		if ok1 && ok2 {
+			if rb == 0 || ob == 0 {
+				return rb == ob
+			}
+			if obs.source == "startup_log" {
+				// oMLX formats startup cache sizes with ":.1f" GiB precision.
+				return math.Abs(rb-ob) <= 0.06*1024*1024*1024
+			}
+			return math.Abs(rb-ob) <= 1e-6*math.Max(rb, ob)
 		}
 	}
 	if key == "gpu_memory_utilization" {

@@ -212,9 +212,12 @@ func currentPlatformArch() string {
 
 // CheckFamilyPlatform mirrors platforms/local_engines/installation.py:check_family_platform.
 func CheckFamilyPlatform(family string) (string, string, error) {
-	sys := currentPlatformSystem()
-	arch := currentPlatformArch()
-	if isStrataFamily(family) || family == "llama-cpp" || family == "ninfer" {
+	return checkFamilyPlatformFor(family, currentPlatformSystem(), currentPlatformArch())
+}
+
+func checkFamilyPlatformFor(family, sys, arch string) (string, string, error) {
+	switch {
+	case isStrataFamily(family) || family == "llama-cpp" || family == "ninfer":
 		ok := (sys == "Darwin" && arch == "arm64") ||
 			(sys == "Linux" && arch == "x64") ||
 			(sys == "Windows" && arch == "x64")
@@ -222,11 +225,19 @@ func CheckFamilyPlatform(family string) (string, string, error) {
 			return "", "", &evidence.PreflightError{Code: "local_engine_platform_unsupported"}
 		}
 		return sys, arch, nil
+	case family == "vllm":
+		ok := (sys == "Darwin" && arch == "arm64") ||
+			(sys == "Linux" && arch == "x64")
+		if !ok {
+			return "", "", &evidence.PreflightError{Code: "local_engine_platform_unsupported"}
+		}
+		return sys, arch, nil
+	default:
+		if sys != "Darwin" || arch != "arm64" {
+			return "", "", &evidence.PreflightError{Code: "local_engine_requires_darwin_arm64"}
+		}
+		return sys, arch, nil
 	}
-	if sys != "Darwin" || arch != "arm64" {
-		return "", "", &evidence.PreflightError{Code: "local_engine_requires_darwin_arm64"}
-	}
-	return sys, arch, nil
 }
 
 // ValidateInstallationDeclaration mirrors platforms/local_engines/installation.py:description.

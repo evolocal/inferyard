@@ -338,7 +338,11 @@ func bindLocalServiceDoc(
 }
 
 func bindFormatListenerIdentity(family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	useDarwin := runtime.GOOS == "darwin" || (!bindIsStrataFamily(family) && family != "llama-cpp")
+	return bindFormatListenerIdentityForOS(runtime.GOOS, family, address, port, ownerPID, rawListenerID)
+}
+
+func bindFormatListenerIdentityForOS(goos, family, address string, port, ownerPID int, rawListenerID string) (string, string) {
+	useDarwin := goos == "darwin" || (!bindIsStrataFamily(family) && family != "llama-cpp" && family != "vllm")
 	if useDarwin {
 		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
 	}

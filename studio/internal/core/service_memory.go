@@ -182,13 +182,12 @@ func EstimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64)
 	return catalog.EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
 }
 
-func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
-	return catalog.ExtraArgsKVFactor(family, extraArgs)
+func EstimateModelWeightsAndKVGBWithArch(sizeBytes, contextSize int64, kvFactor float64, arch catalog.ModelKVArch) (weightsGB, kvGB, totalGB float64, ok bool) {
+	return catalog.EstimateModelMemoryWithArch(sizeBytes, contextSize, kvFactor, arch)
 }
 
-func estimateModelMemoryGB(sizeBytes, contextSize int64) (float64, bool) {
-	_, _, total, ok := EstimateModelWeightsAndKVGB(sizeBytes, contextSize, 1.0)
-	return total, ok
+func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
+	return catalog.ExtraArgsKVFactor(family, extraArgs)
 }
 
 func (m ModelAsset) EffectiveMemoryBytes() *int64 {
@@ -198,21 +197,35 @@ func (m ModelAsset) EffectiveMemoryBytes() *int64 {
 	return m.SizeBytes
 }
 
-func modelSizeBytesFromRegistry(reg registryData, model string) (int64, bool) {
+func (m ModelAsset) KVArch() catalog.ModelKVArch {
+	var arch catalog.ModelKVArch
+	if m.BlockCount != nil && *m.BlockCount > 0 {
+		arch.BlockCount = *m.BlockCount
+	}
+	if m.HeadCountKV != nil && *m.HeadCountKV > 0 {
+		arch.KVHeadCount = *m.HeadCountKV
+	}
+	if m.HeadDim != nil && *m.HeadDim > 0 {
+		arch.HeadDim = *m.HeadDim
+	}
+	return arch
+}
+
+func modelMemInfoFromRegistry(reg registryData, model string) (int64, catalog.ModelKVArch, bool) {
 	target := strings.TrimSpace(model)
 	if target == "" {
-		return 0, false
+		return 0, catalog.ModelKVArch{}, false
 	}
 	normTarget := normalizedPath(target)
 	for _, entry := range reg.models {
 		if entry.model.Name == target || entry.path == target || (normTarget != "" && normalizedPath(entry.path) == normTarget) {
 			if memBytes := entry.model.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {
-				return *memBytes, true
+				return *memBytes, entry.model.KVArch(), true
 			}
-			return 0, false
+			return 0, catalog.ModelKVArch{}, false
 		}
 	}
-	return 0, false
+	return 0, catalog.ModelKVArch{}, false
 }
 
 func effectiveAvailableMemoryGB(hw hardwareMemoryInfo, reflectedUsedGB, excludedReflectedGB float64) float64 {
@@ -232,8 +245,8 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 		if e.state.EstimatedMemoryGB > 0 {
 			return e.state.EstimatedMemoryGB
 		}
-		if sizeBytes, ok := modelSizeBytesFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
-			if est, ok := estimateModelMemoryGB(sizeBytes, e.state.ContextSize); ok {
+		if sizeBytes, arch, ok := modelMemInfoFromRegistry(reg, cmp.Or(e.state.ModelName, e.state.Model)); ok {
+			if _, _, est, ok := EstimateModelWeightsAndKVGBWithArch(sizeBytes, e.state.ContextSize, 1.0, arch); ok {
 				return est
 			}
 		}
@@ -316,8 +329,8 @@ func (s *Service) checkServiceMemoryBudgetWithArgsLocked(model, engine string, c
 	availGB := effectiveAvailableMemoryGB(hw, reflectedUsed, excludedReflected)
 	var est float64
 	var estKnown bool
-	if sizeBytes, ok := modelSizeBytesFromRegistry(reg, model); ok {
-		_, _, est, estKnown = EstimateModelWeightsAndKVGB(sizeBytes, contextSize, ExtraArgsKVFactor(engineFamilyFromRegistry(reg, engine), extraArgs))
+	if sizeBytes, arch, ok := modelMemInfoFromRegistry(reg, model); ok {
+		_, _, est, estKnown = EstimateModelWeightsAndKVGBWithArch(sizeBytes, contextSize, ExtraArgsKVFactor(engineFamilyFromRegistry(reg, engine), extraArgs), arch)
 	}
 	remaining := roundMemoryGB(max(0, availGB-used))
 	known := hw.Known && estKnown

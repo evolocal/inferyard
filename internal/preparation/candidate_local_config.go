@@ -11,6 +11,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 )
 
@@ -18,6 +19,20 @@ var candDeviceIDs = map[string]string{
 	"Darwin":  "LAB-MACOS-001",
 	"Linux":   "LAB-LINUX-001",
 	"Windows": "LAB-WINDOWS-001",
+}
+
+func candDefaultLinuxVLLMBackend(ctx context.Context, opts CreateCandidateOptions) string {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	nvProbe := opts.NVIDIAProbe
+	if nvProbe == nil {
+		nvProbe = platforms.NVIDIASnapshot
+	}
+	if strVal(nvProbe(ctx)["status"]) == "observed" {
+		return "cuda"
+	}
+	return "cpu"
 }
 
 func candDefaultNonStrataBackend(ctx context.Context, bctx *candBatchContext) string {
@@ -32,6 +47,9 @@ func candDefaultNonStrataBackend(ctx context.Context, bctx *candBatchContext) st
 	}
 	if bctx.system == "Darwin" {
 		return "metal"
+	}
+	if bctx.family == "vllm" && bctx.system == "Linux" {
+		return candDefaultLinuxVLLMBackend(ctx, bctx.opts)
 	}
 	return "cpu"
 }

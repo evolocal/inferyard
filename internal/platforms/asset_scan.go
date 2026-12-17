@@ -119,7 +119,7 @@ func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[strin
 			"size_bytes": modelSizes[dirKey],
 		}
 	}
-	arch, ctxLen, quantFormat := readDirectoryConfigDetails(
+	arch, ctxLen, kvArch, quantFormat := readDirectoryConfigDetails(
 		acc.configPath,
 		acc.hasSafetensors,
 		acc.hasPytorchBin,
@@ -140,6 +140,7 @@ func buildDirectoryAsset(currentDir string, acc *dirScanAcc, seenPaths map[strin
 		"available":      chatOK,
 		"reason":         reason,
 	}
+	applyKVArchFields(asset, kvArch)
 	if quantFormat != "" {
 		asset["quant_format"] = quantFormat
 	}
