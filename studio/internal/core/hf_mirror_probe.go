@@ -63,8 +63,8 @@ func EffectiveHFEndpointInfo(useMirror bool) (endpoint, source string) {
 	return provisioning.DefaultHFEndpoint, HFEndpointSourceDefault
 }
 
-// ProbeHFMirror checks whether the configured Hugging Face mirror endpoint serves
-// requests directly or redirects back to huggingface.co.
+// ProbeHFMirror checks direct connectivity to the configured Hugging Face mirror
+// endpoint, bypassing download and system HTTP proxies.
 func (s *Service) ProbeHFMirror(ctx context.Context) (HFMirrorProbeResponse, *ApiError) {
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
@@ -79,9 +79,8 @@ func (s *Service) ProbeHFMirror(ctx context.Context) (HFMirrorProbeResponse, *Ap
 	fn := probeHFMirrorFn
 	probeHFMirrorMu.RUnlock()
 	res := fn(ctx, provisioning.HFMirrorProbeOptions{
-		Endpoint:    target,
-		ProxyOrigin: s.downloadProxy(),
-		Timeout:     defaultHFMirrorProbeTimeout,
+		Endpoint: target,
+		Timeout:  defaultHFMirrorProbeTimeout,
 	})
 	if res.Endpoint == "" {
 		res.Endpoint = target

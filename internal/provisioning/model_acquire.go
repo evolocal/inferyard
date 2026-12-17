@@ -438,14 +438,14 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
 	opts.Timeout = pre.timeout
 	opts.ExpectedSHA256 = pre.primaryExpectedSHA256
+	isHFSource := sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
 	client := opts.Client
 	if client == nil {
-		if client, err = NewHTTPClient(opts.ProxyOrigin, pre.timeout); err != nil {
+		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, isHFSource, pre.timeout); err != nil {
 			return nil, err
 		}
 		defer client.CloseIdleConnections()
 	}
-	ctx, mirrorBypassed := withMirrorBypassTracker(ctx, opts.HFEndpoint)
 	if !opts.RequirePinned {
 		resolvedURL, resolvedKind, err := maybeResolveUnpinnedURL(ctx, sourceURL, kind, opts, client)
 		if err != nil {
@@ -455,8 +455,7 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	}
 	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
 	if isDirectoryAcquireTarget(kind, sourceURL) {
-		res, err := acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
-		return attachMirrorBypassDetail(res, err, mirrorBypassed)
+		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
 	}
 	source, err := parseSourceWithEndpoint(sourceURL, opts.HFEndpoint)
 	if err != nil {
@@ -466,13 +465,10 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 		return nil, err
 	}
 	if _, _, _, isShard := platforms.ParseGGUFShardFilename(sourceFilename(source.Path)); isShard {
-		res, err := acquireShardedGGUF(ctx, source, pre.companions, opts, token, client, emitter)
-		return attachMirrorBypassDetail(res, err, mirrorBypassed)
+		return acquireShardedGGUF(ctx, source, pre.companions, opts, token, client, emitter)
 	}
 	if len(pre.companions) > 0 {
-		res, err := acquireBundledGGUFWithCompanions(ctx, source, pre.companions, opts, token, client, emitter)
-		return attachMirrorBypassDetail(res, err, mirrorBypassed)
+		return acquireBundledGGUFWithCompanions(ctx, source, pre.companions, opts, token, client, emitter)
 	}
-	res, err := acquireSingleFileModel(ctx, source, opts, token, client, emitter)
-	return attachMirrorBypassDetail(res, err, mirrorBypassed)
+	return acquireSingleFileModel(ctx, source, opts, token, client, emitter)
 }

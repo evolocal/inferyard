@@ -287,9 +287,8 @@ type CreateReportRequest struct {
 }
 
 type DownloadResult struct {
-	Bytes          int64  `json:"bytes"`
-	Sha256         string `json:"sha256"`
-	MirrorBypassed bool   `json:"mirror_bypassed,omitempty"`
+	Bytes  int64  `json:"bytes"`
+	Sha256 string `json:"sha256"`
 }
 
 type DownloadTask struct {

@@ -169,10 +169,9 @@ func TestMCPHFMirrorProbeAndSettingsUpdate(t *testing.T) {
 	// Call hf_mirror_probe with mocked probe response.
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		return provisioning.HFMirrorProbeResult{
-			Endpoint:       opts.Endpoint,
-			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
-			HTTPStatus:     302,
-			RedirectTarget: "https://huggingface.co/api/models/demo",
+			Endpoint:   opts.Endpoint,
+			Status:     provisioning.HFMirrorProbeActive,
+			HTTPStatus: 200,
 		}
 	})
 	defer restore()
@@ -181,7 +180,7 @@ func TestMCPHFMirrorProbeAndSettingsUpdate(t *testing.T) {
 	if isErr {
 		t.Fatalf("hf_mirror_probe failed: %+v", probed)
 	}
-	if probed["status"] != provisioning.HFMirrorProbeRedirectedToOrigin ||
+	if probed["status"] != provisioning.HFMirrorProbeActive ||
 		probed["endpoint"] != core.HFMirrorEndpoint ||
 		probed["use_hf_mirror"] != true ||
 		probed["hf_endpoint_source"] != core.HFEndpointSourceMirrorSetting {

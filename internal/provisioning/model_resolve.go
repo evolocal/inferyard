@@ -346,7 +346,7 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 	}
 	client := opts.Client
 	if client == nil {
-		if client, err = NewHTTPClient(opts.ProxyOrigin, timeout); err != nil {
+		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, parsed.Platform == "huggingface", timeout); err != nil {
 			return nil, err
 		}
 		defer client.CloseIdleConnections()

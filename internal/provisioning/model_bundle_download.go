@@ -23,6 +23,7 @@ type stagedBundleItem struct {
 	expectedSHA256 string
 	authOrigin     *URLOrigin
 	omitToken      bool
+	client         *HTTPClient
 }
 
 func safeRelPath(rawPath, prefix string) (string, bool) {
@@ -165,7 +166,7 @@ func finalizeBundleDownloadWithCompanions(
 			URL: it.url, DestPath: filepath.Join(outPath, it.partName),
 			ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256,
 			Token: itemTok, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
-			Emitter: emitter, Client: client, AuthOrigin: itemAuth,
+			Emitter: emitter, Client: itemHTTPClient(it, client), AuthOrigin: itemAuth,
 			IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch",
 			RequireNonEmpty: true, BaseOffset: offset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal,
 		})
@@ -268,6 +269,8 @@ func acquireShardedGGUF(
 	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
 	items := make([]stagedBundleItem, 0, total+len(companions))
 	authOrigin := authOriginForHost(source.Host(), token, opts.HFEndpoint)
+	resolveCompClient, cleanupCompClients := newCompanionClientResolver(opts, source.Platform, client)
+	defer cleanupCompClients()
 
 	for i := 0; i < total; i++ {
 		shardName := fmt.Sprintf("%s-%05d-of-%05d.gguf", prefix, i+1, total)
@@ -276,16 +279,11 @@ func acquireShardedGGUF(
 		allowedParts[partName] = true
 		if comp, hasOverride := compByName[strings.ToLower(shardName)]; hasOverride {
 			usedCompanion[strings.ToLower(shardName)] = true
-			omitTok, compAuth := companionItemAuth(source.Platform, comp, authOrigin)
-			items = append(items, stagedBundleItem{
-				relPath:        shardName,
-				url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
-				partName:       partName,
-				expectedSize:   comp.expectedSize,
-				expectedSHA256: comp.expectedSHA256,
-				authOrigin:     compAuth,
-				omitToken:      omitTok,
-			})
+			it, err := newCompanionStagedItem(shardName, partName, source.Platform, comp, opts, authOrigin, resolveCompClient)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, it)
 			continue
 		}
 		remotePath := shardName
@@ -308,16 +306,11 @@ func acquireShardedGGUF(
 		finalNames[comp.filename] = true
 		partName := partNameForRelPath(comp.filename, len(items), usedParts)
 		allowedParts[partName] = true
-		omitTok, compAuth := companionItemAuth(source.Platform, comp, authOrigin)
-		items = append(items, stagedBundleItem{
-			relPath:        comp.filename,
-			url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
-			partName:       partName,
-			expectedSize:   comp.expectedSize,
-			expectedSHA256: comp.expectedSHA256,
-			authOrigin:     compAuth,
-			omitToken:      omitTok,
-		})
+		it, err := newCompanionStagedItem(comp.filename, partName, source.Platform, comp, opts, authOrigin, resolveCompClient)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
 	}
 	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
 	if err != nil {
@@ -329,7 +322,7 @@ func acquireShardedGGUF(
 		}
 		if items[i].expectedSize == nil {
 			itemTok, itemAuth := itemTokenAndAuth(items[i], token, authOrigin)
-			items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, itemTok, itemAuth)
+			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
 		}
 	}
 	if isContextCanceled(ctx, nil) {

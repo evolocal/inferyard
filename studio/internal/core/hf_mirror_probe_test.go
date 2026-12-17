@@ -60,10 +60,9 @@ func TestServiceProbeHFMirror(t *testing.T) {
 	restore := SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		gotOpts = opts
 		return provisioning.HFMirrorProbeResult{
-			Endpoint:       opts.Endpoint,
-			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
-			HTTPStatus:     302,
-			RedirectTarget: "https://huggingface.co/api/models/demo",
+			Endpoint:   opts.Endpoint,
+			Status:     provisioning.HFMirrorProbeActive,
+			HTTPStatus: 200,
 		}
 	})
 	defer restore()
@@ -77,11 +76,11 @@ func TestServiceProbeHFMirror(t *testing.T) {
 
 	resp, apiErr := s.ProbeHFMirror(context.Background())
 	mustAPI(t, apiErr)
-	if gotOpts.Endpoint != HFMirrorEndpoint || gotOpts.ProxyOrigin != "http://127.0.0.1:7890" || gotOpts.Timeout <= 0 {
+	if gotOpts.Endpoint != HFMirrorEndpoint || gotOpts.Timeout <= 0 {
 		t.Fatalf("unexpected probe options: %+v", gotOpts)
 	}
-	if resp.Status != provisioning.HFMirrorProbeRedirectedToOrigin ||
-		resp.HTTPStatus != 302 ||
+	if resp.Status != provisioning.HFMirrorProbeActive ||
+		resp.HTTPStatus != 200 ||
 		!resp.UseHFMirror ||
 		resp.EffectiveHFEndpoint != HFMirrorEndpoint ||
 		resp.HFEndpointSource != HFEndpointSourceMirrorSetting ||
@@ -116,32 +115,37 @@ func TestServiceProbeHFMirror(t *testing.T) {
 func TestDownloadResultMirrorBypassedPropagation(t *testing.T) {
 	sha := strings.Repeat("a", 64)
 	res, ok := parseModelDownloadResult(map[string]any{
-		"bytes":           int64(4096),
-		"sha256":          sha,
-		"mirror_bypassed": true,
+		"bytes":  int64(4096),
+		"sha256": sha,
 	}, t.TempDir())
-	if !ok || !res.MirrorBypassed || res.Bytes != 4096 || res.Sha256 != sha {
-		t.Fatalf("parseModelDownloadResult did not preserve mirror_bypassed: ok=%v res=%+v", ok, res)
+	if !ok || res.Bytes != 4096 || res.Sha256 != sha {
+		t.Fatalf("parseModelDownloadResult failed: ok=%v res=%+v", ok, res)
 	}
 
 	s := newNoCLIW3aService(t, t.TempDir())
+	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("true")})
+	mustAPI(t, apiErr)
 	rev := strings.Repeat("b", 40)
 	pinnedURL := "https://huggingface.co/org/repo/blob/" + rev + "/tiny.gguf"
 
+	var gotEndpoint string
 	restore := SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		gotEndpoint = opts.HFEndpoint
 		return map[string]any{
-			"bytes":           int64(2048),
-			"sha256":          sha,
-			"mirror_bypassed": true,
+			"bytes":  int64(2048),
+			"sha256": sha,
 		}, nil
 	})
 	defer restore()
 
-	task, apiErr := s.CreateModelDownload(CreateDownloadRequest{SourceUrl: pinnedURL, OutName: "bypassed-model"}, "")
+	task, apiErr := s.CreateModelDownload(CreateDownloadRequest{SourceUrl: pinnedURL, OutName: "direct-mirror-model"}, "")
 	mustAPI(t, apiErr)
 	done := waitDownloadState(t, s, func(d DownloadTask) bool { return d.TaskId == task.TaskId && d.State == "done" })
-	if done.Result == nil || !done.Result.MirrorBypassed {
-		t.Fatalf("expected DownloadTask.Result.MirrorBypassed=true, got %+v", done.Result)
+	if gotEndpoint != HFMirrorEndpoint {
+		t.Fatalf("expected HFEndpoint=%q, got %q", HFMirrorEndpoint, gotEndpoint)
+	}
+	if done.Result == nil || done.Result.Bytes != 2048 || done.Result.Sha256 != sha {
+		t.Fatalf("unexpected DownloadTask.Result: %+v", done.Result)
 	}
 }
 

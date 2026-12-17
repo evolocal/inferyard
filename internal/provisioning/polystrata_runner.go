@@ -63,7 +63,30 @@ func psSetupErr(reason, stage, cause, logPath string, code int, extra map[string
 	return NewPrepError(reason, code, d)
 }
 
-func psPrepareSetupEnv(root, modelSource, proxyOrigin string, overrideEnv map[string]string) ([]string, error) {
+func psLookupEnvValue(envMap map[string]string, target string) string {
+	if v, ok := envMap[target]; ok {
+		return v
+	}
+	for k, v := range envMap {
+		if strings.EqualFold(k, target) {
+			return v
+		}
+	}
+	return ""
+}
+
+func psReplaceNoProxyEnv(env []string, value string) []string {
+	filtered := make([]string, 0, len(env)+2)
+	for _, entry := range env {
+		if k, _, ok := strings.Cut(entry, "="); ok && strings.EqualFold(k, "no_proxy") {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, "NO_PROXY="+value, "no_proxy="+value)
+}
+
+func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv map[string]string) ([]string, error) {
 	cfgDir := filepath.Join(root, ConfigDirName)
 	if psExistsLstat(cfgDir) && (psIsLinkedPath(cfgDir) || !psIsDirPath(cfgDir)) {
 		return nil, NewPrepError("output_exists", 2, nil)
@@ -89,20 +112,33 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin string, overrideEnv map[st
 	for k, v := range envMap {
 		baseEnv = append(baseEnv, k+"="+v)
 	}
+	effectiveSource := strings.ToLower(strings.TrimSpace(psLookupEnvValue(envMap, "STRATA_SOURCE")))
+	isModelScopeSource := effectiveSource == "modelscope" || effectiveSource == "ms"
+	hfEndpointRaw := strings.TrimSpace(psLookupEnvValue(envMap, "HF_ENDPOINT"))
+	effHFEndpoint := normalizeHFEndpoint(hfEndpointRaw)
+	isHFMirror := !isModelScopeSource &&
+		hfEndpointRaw != "" && !isHFOriginHost(endpointHostname(effHFEndpoint))
+	if isHFMirror && mode == "jsonl" {
+		// Force direct connections for HF mirror model downloads, bypassing explicit,
+		// environment, and OS system proxies (including macOS _scproxy via NO_PROXY=*).
+		return psReplaceNoProxyEnv(stripSubprocessProxyEnv(baseEnv), "*"), nil
+	}
 	runEnv, err := ApplySubprocessProxyEnv(baseEnv, proxyOrigin, "")
 	if err != nil {
 		return nil, err
 	}
-	if proxyOrigin != "" && strings.EqualFold(strings.TrimSpace(modelSource), "modelscope") {
-		merged := MergeNoProxy(envMap["NO_PROXY"], envMap["no_proxy"], "modelscope.cn", ".modelscope.cn")
-		filtered := make([]string, 0, len(runEnv)+2)
-		for _, entry := range runEnv {
-			if k, _, ok := strings.Cut(entry, "="); ok && strings.EqualFold(k, "no_proxy") {
-				continue
-			}
-			filtered = append(filtered, entry)
-		}
-		runEnv = append(filtered, "NO_PROXY="+merged, "no_proxy="+merged)
+	if isHFMirror {
+		mirrorHost := endpointHostname(effHFEndpoint)
+		merged := MergeNoProxy(
+			psLookupEnvValue(envMap, "NO_PROXY"),
+			psLookupEnvValue(envMap, "no_proxy"),
+			mirrorHost, "."+mirrorHost, HFMirrorHost, "."+HFMirrorHost,
+			"hf.co", ".hf.co", "huggingface.co", ".huggingface.co",
+		)
+		runEnv = psReplaceNoProxyEnv(runEnv, merged)
+	} else if proxyOrigin != "" && strings.EqualFold(strings.TrimSpace(modelSource), "modelscope") {
+		merged := MergeNoProxy(psLookupEnvValue(envMap, "NO_PROXY"), psLookupEnvValue(envMap, "no_proxy"), "modelscope.cn", ".modelscope.cn")
+		runEnv = psReplaceNoProxyEnv(runEnv, merged)
 	}
 	return runEnv, nil
 }
@@ -113,7 +149,7 @@ func psRunSetupProcess(ctx context.Context, req psSetupRequest) (string, error) 
 	if isJSONL && req.system != "Darwin" {
 		cmdArgs = append(cmdArgs, "--output", "jsonl")
 	}
-	runEnv, err := psPrepareSetupEnv(req.root, req.modelSource, req.proxyOrigin, req.env)
+	runEnv, err := psPrepareSetupEnv(req.root, req.modelSource, req.proxyOrigin, req.mode, req.env)
 	if err != nil {
 		return "", err
 	}

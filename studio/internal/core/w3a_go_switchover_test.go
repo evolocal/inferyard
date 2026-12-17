@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"inferyard/internal/provisioning"
 )
 
 func newNoCLIW3aService(t *testing.T, ws string) *Service {
@@ -92,34 +94,55 @@ func TestW3aStudioUseHFMirrorRoutesRealResolveAndAcquireThroughMirror(t *testing
 	})
 	mustAPI(t, apiErr)
 
-	// 1. ResolveModelURL with use_hf_mirror=true connects to hf-mirror.com:443.
-	if _, rErr := s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", ""); rErr == nil {
-		t.Fatal("expected ResolveModelURL to fail against 502 proxy")
-	}
-	if got := takeTargets(); !slices.Contains(got, "hf-mirror.com:443") || slices.Contains(got, "huggingface.co:443") {
-		t.Fatalf("ResolveModelURL(mirror=true) targets = %v, want only hf-mirror.com:443", got)
+	// 1. ResolveModelURL, CreateModelDownload, and WizardExecute propagate HFMirrorEndpoint when use_hf_mirror=true.
+	var gotResolveEndpoint, gotAcquireEndpoint, gotWizardEndpoint string
+	restoreResolve := SetTestResolveModelURL(func(_ context.Context, opts provisioning.ModelResolveOptions) (map[string]any, error) {
+		gotResolveEndpoint = opts.HFEndpoint
+		return nil, provisioning.NewPrepError("network_error", 1, nil)
+	})
+	_, _ = s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", "")
+	restoreResolve()
+	if gotResolveEndpoint != HFMirrorEndpoint {
+		t.Fatalf("ResolveModelURL(mirror=true) HFEndpoint = %q, want %q", gotResolveEndpoint, HFMirrorEndpoint)
 	}
 
-	// 2. CreateModelDownload with use_hf_mirror=true connects to hf-mirror.com:443.
+	restoreAcquire := SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		if gotAcquireEndpoint == "" {
+			gotAcquireEndpoint = opts.HFEndpoint
+		} else {
+			gotWizardEndpoint = opts.HFEndpoint
+		}
+		return nil, provisioning.NewPrepError("network_error", 1, nil)
+	})
 	task, dErr := s.CreateModelDownload(CreateDownloadRequest{SourceUrl: pinnedURL, OutName: "mirror-model"}, "")
 	mustAPI(t, dErr)
 	waitDownloadState(t, s, func(d DownloadTask) bool { return d.TaskId == task.TaskId && d.State == "failed" })
-	if got := takeTargets(); !slices.Contains(got, "hf-mirror.com:443") || slices.Contains(got, "huggingface.co:443") {
-		t.Fatalf("CreateModelDownload(mirror=true) targets = %v, want only hf-mirror.com:443", got)
-	}
-
-	// 3. WizardExecute model acquire with use_hf_mirror=true connects to hf-mirror.com:443.
 	wizOut := filepath.Join(ws, "wizard-mirror")
 	_, _ = s.WizardExecute(context.Background(), WizardRequest{
 		Command: "inferyard model acquire --source " + pinnedURL + " --out " + quoteWizardArg(wizOut) + " --timeout-seconds 5",
 	})
-	if got := takeTargets(); !slices.Contains(got, "hf-mirror.com:443") || slices.Contains(got, "huggingface.co:443") {
-		t.Fatalf("WizardExecute(mirror=true) targets = %v, want only hf-mirror.com:443", got)
+	restoreAcquire()
+	if gotAcquireEndpoint != HFMirrorEndpoint || gotWizardEndpoint != HFMirrorEndpoint {
+		t.Fatalf("acquire HFEndpoint = (%q, %q), want %q", gotAcquireEndpoint, gotWizardEndpoint, HFMirrorEndpoint)
 	}
 
-	// 4. Disabling use_hf_mirror routes ResolveModelURL back to huggingface.co:443.
+	// 2. Real provisioning with HF mirror endpoint bypasses configured download_proxy directly.
 	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
 	mustAPI(t, apiErr)
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	closedMirror := "https://" + closedLn.Addr().String()
+	_ = closedLn.Close()
+	t.Setenv("HF_ENDPOINT", closedMirror)
+	if _, rErr := s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", ""); rErr == nil {
+		t.Fatal("expected ResolveModelURL against closed direct mirror to fail")
+	}
+	if got := takeTargets(); len(got) != 0 {
+		t.Fatalf("ResolveModelURL(mirror env) must bypass download_proxy, got proxy targets %v", got)
+	}
+
+	// 3. Disabling HF mirror routes ResolveModelURL through download_proxy to huggingface.co:443.
+	t.Setenv("HF_ENDPOINT", "")
 	if _, rErr := s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", ""); rErr == nil {
 		t.Fatal("expected ResolveModelURL(mirror=false) to fail against 502 proxy")
 	}
