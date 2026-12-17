@@ -179,14 +179,24 @@ func TestFirstRunUXStreamingDisablesOtherServiceChatButtons(t *testing.T) {
 	s.managedServices = []core.EngineState{svcA, svcB}
 	s.markServiceExpanded(serviceKey(svcA))
 	s.markServiceExpanded(serviceKey(svcB))
-	s.chat.sessions = []core.ChatSession{{
-		ID: "s-live", TargetID: chatManagedTargetID(svcA), Params: core.DefaultChatParams(),
-		Messages: []core.ChatMessage{
-			{ID: "u1", Role: "user", Content: "hi", Status: core.ChatStatusDone},
-			{ID: "a1", Role: "assistant", Content: "partial", Status: core.ChatStatusStreaming},
+	s.chat.sessions = []core.ChatSession{
+		{
+			ID: "s-live", TargetID: chatManagedTargetID(svcA), Params: core.DefaultChatParams(),
+			Messages: []core.ChatMessage{
+				{ID: "u1", Role: "user", Content: "hi", Status: core.ChatStatusDone},
+				{ID: "a1", Role: "assistant", Content: "partial", Status: core.ChatStatusStreaming},
+			},
 		},
-	}}
-	s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-live", "s-live", "a1"
+		{
+			ID: "s-other", TargetID: chatManagedTargetID(svcB), Params: core.DefaultChatParams(),
+			Messages: []core.ChatMessage{
+				{ID: "u2", Role: "user", Content: "old B", Status: core.ChatStatusDone},
+				{ID: "a2", Role: "assistant", Content: "old B reply", Status: core.ChatStatusDone},
+			},
+		},
+	}
+	// Even after viewing another history session (B) while A is streaming, A stays enabled and B stays disabled.
+	s.chat.activeSessionID, s.chat.streamingSessionID, s.chat.streamingMsgID = "s-other", "s-live", "a1"
 
 	tt := testUI(s.view, 1280, 1200)
 	defer tt.Close()
@@ -196,15 +206,21 @@ func TestFirstRunUXStreamingDisablesOtherServiceChatButtons(t *testing.T) {
 	btnA, okA := tt.AccessNamed(l10n.TR("services.card.action.chat") + " · Model-A")
 	btnB, okB := tt.AccessNamed(l10n.TR("services.card.action.chat") + " · Model-B")
 	if !okA || btnA.Disabled {
-		t.Fatalf("expected active streaming service A Chat button enabled: ok=%v info=%+v", okA, btnA)
+		t.Fatalf("expected active streaming service A Chat button enabled even while viewing session B: ok=%v info=%+v", okA, btnA)
 	}
 	if !okB || !btnB.Disabled {
 		t.Fatalf("expected other service B Chat button disabled while A streams: ok=%v info=%+v", okB, btnB)
 	}
-	// Direct call guard must also refuse switching away to B while A is streaming.
+	// Direct call guard must block switching to B, while clicking A returns to the actively streaming session s-live.
 	s.openChatForService(svcB)
-	if s.selected != "services" || s.activeChatTarget().ID != chatManagedTargetID(svcA) {
-		t.Fatalf("expected streaming guard to block switching to B, got selected=%q target=%+v", s.selected, s.activeChatTarget())
+	if s.selected != "services" {
+		t.Fatalf("expected streaming guard to block switching to B, got selected=%q", s.selected)
+	}
+	click(t, tt, l10n.TR("services.card.action.chat")+" · Model-A")
+	tt.Frame()
+	if s.selected != "chat" || s.chat.activeSessionID != "s-live" || s.activeChatTarget().ID != chatManagedTargetID(svcA) {
+		t.Fatalf("expected clicking streaming service A Chat to return to s-live, got selected=%q active=%q target=%+v",
+			s.selected, s.chat.activeSessionID, s.activeChatTarget())
 	}
 }
 

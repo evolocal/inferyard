@@ -100,12 +100,27 @@ func (s *viewState) chatStartBlankForTarget(targetID string) {
 	s.syncChatParamInputs()
 }
 
-func (s *viewState) chatTargetSwitchBlocked(targetID string) bool {
+func (s *viewState) chatStreamingTargetID() string {
 	if !s.chatIsStreaming() {
-		return false
+		return ""
 	}
-	cur := s.activeChatTarget()
-	return cur != nil && cur.ID != targetID
+	for i := range s.chat.sessions {
+		if s.chat.sessions[i].ID == s.chat.streamingSessionID {
+			if s.chat.sessions[i].TargetID != "" {
+				return s.chat.sessions[i].TargetID
+			}
+			break
+		}
+	}
+	if cur := s.activeChatTarget(); cur != nil {
+		return cur.ID
+	}
+	return ""
+}
+
+func (s *viewState) chatTargetSwitchBlocked(targetID string) bool {
+	streamTarget := s.chatStreamingTargetID()
+	return streamTarget != "" && streamTarget != targetID
 }
 
 func (s *viewState) chatTargetPendingDiscovery(targetID string) bool {
@@ -123,7 +138,12 @@ func (s *viewState) openChatForTargetID(targetID string) {
 		return
 	}
 	s.chat.selectedTargetID = targetID
-	if !s.chatIsStreaming() {
+	if s.chatIsStreaming() {
+		if s.chat.streamingSessionID != "" {
+			s.chat.blankActive = false
+			s.chat.activeSessionID = s.chat.streamingSessionID
+		}
+	} else {
 		cur := s.activeChatSession()
 		alreadyBlankForTarget := cur != nil && len(cur.Messages) == 0 && (cur.TargetID == "" || cur.TargetID == targetID)
 		if alreadyBlankForTarget {
