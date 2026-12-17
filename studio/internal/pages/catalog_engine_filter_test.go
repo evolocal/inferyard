@@ -3,7 +3,6 @@ package pages
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -160,8 +159,8 @@ func TestCatalogEngineFilterZeroModelStrataFlow(t *testing.T) {
 	if !strataBtn.Disabled {
 		t.Fatalf("expected Strata 0-model button to be disabled, got enabled")
 	}
-	if !strings.Contains(strataBtn.Description, l10n.TR("models.catalog.engine.strata_empty_desc")) {
-		t.Fatalf("unexpected Strata disabled guidance description: got %q", strataBtn.Description)
+	if wantDesc := l10n.TR("models.catalog.engine.strata_empty_desc"); strataBtn.Description != wantDesc {
+		t.Fatalf("unexpected Strata disabled guidance description: got %q, want %q", strataBtn.Description, wantDesc)
 	}
 	click(t, tt, strataBtnLabel)
 	tt.Frame()

@@ -240,9 +240,9 @@
   "models.catalog.engine.version": "切换为 {name}",
   "models.catalog.engine.matches": "{count} 款模型",
   "models.engine.action.supported_count": "支持的模型（{count}）",
-  "models.engine.action.no_catalog_models_tip": "内置模型目录暂无适配此引擎的可下载模型。",
-  "models.catalog.engine.strata_empty_title": "Strata 暂无目录内可下载模型",
-  "models.catalog.engine.strata_empty_desc": "请通过 Strata Terminal 准备 .strata 模型包，或浏览适用于 PolyStrata、llama.cpp 与 MLX 的目录模型。",
+  "models.engine.action.no_catalog_models_tip": "暂无适用于此引擎的可下载模型。",
+  "models.catalog.engine.strata_empty_title": "Strata 暂无可下载模型",
+  "models.catalog.engine.strata_empty_desc": "请在 Strata Terminal 中准备模型包，或浏览其他引擎的可下载模型。",
   "models.catalog.spot.download_size": "下载模型 {size}",
   "models.catalog.engine.switch": "切换版本"
 }

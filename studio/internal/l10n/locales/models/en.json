@@ -240,9 +240,9 @@
   "models.catalog.engine.version": "Use {name}",
   "models.catalog.engine.matches": "{count} models",
   "models.engine.action.supported_count": "Supported Models ({count})",
-  "models.engine.action.no_catalog_models_tip": "No downloadable catalog models match this engine.",
-  "models.catalog.engine.strata_empty_title": "No catalog downloads for Strata yet",
-  "models.catalog.engine.strata_empty_desc": "Prepare .strata model packs in Strata Terminal, or browse catalog models for PolyStrata, llama.cpp, or MLX.",
+  "models.engine.action.no_catalog_models_tip": "No downloadable models are available for this engine.",
+  "models.catalog.engine.strata_empty_title": "No downloadable models for Strata yet",
+  "models.catalog.engine.strata_empty_desc": "Prepare model packs in Strata Terminal, or browse downloadable models for other engines.",
   "models.catalog.spot.download_size": "Download {size}",
   "models.catalog.engine.switch": "Switch version"
 }

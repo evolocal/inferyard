@@ -56,17 +56,15 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 	}
 	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), tokens().Type.Caption) + 54
 	ariaLabel := trf("models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))
+	btn := trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).
+		Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
+		Label(ariaLabel)
 	if count == 0 {
-		withDisabledTooltip(supportedModelsEmptyTooltip(group.FamilyID), func() ui.Element {
-			return trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).
-				Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
-				Label(ariaLabel).Disabled(true)
-		})
+		btn.Disabled(true)
+		studioTooltipVisual(btn, supportedModelsEmptyTooltip(group.FamilyID))
 		return
 	}
-	trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
-		Label(ariaLabel).
-		OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
+	btn.OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
 }
 
 func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {
