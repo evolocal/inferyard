@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -25,6 +26,28 @@ func pickRealProbeShell(t *testing.T) (shellPath, profileRel string) {
 	return "", ""
 }
 
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func symlinkTestBundledCLI(t *testing.T, home, target string) string {
+	t.Helper()
+	localBin := filepath.Join(home, ".local", "bin")
+	if err := os.MkdirAll(localBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(localBin, "inferyard")); err != nil {
+		t.Fatal(err)
+	}
+	return localBin
+}
+
 func isolateRealShellHome(t *testing.T, home, shellPath string) {
 	t.Helper()
 	if err := os.MkdirAll(home, 0o755); err != nil {
@@ -33,9 +56,7 @@ func isolateRealShellHome(t *testing.T, home, shellPath string) {
 	// Reset PATH after macOS /etc/zprofile path_helper so host /opt/homebrew/bin
 	// or /usr/local/bin never interferes with temp-home tests.
 	if classifyUnixShell(shellPath) == unixShellZsh {
-		if err := os.WriteFile(filepath.Join(home, ".zprofile"), []byte("export PATH=\"/usr/bin:/bin\"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, filepath.Join(home, ".zprofile"), "export PATH=\"/usr/bin:/bin\"\n")
 	}
 }
 
@@ -47,19 +68,11 @@ func TestCLILinkRealShellProbeAndAutoConfigurePATH(t *testing.T) {
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		isolateRealShellHome(t, home, shellPath)
-		localBin := filepath.Join(home, ".local", "bin")
 		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
-		if err := os.MkdirAll(localBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(bundledCLI, filepath.Join(localBin, "inferyard")); err != nil {
-			t.Fatal(err)
-		}
+		symlinkTestBundledCLI(t, home, bundledCLI)
 		// Include noisy stdout output and verify INFERYARD_PATH_PROBE=1 is visible.
 		rc := "echo 'welcome banner'\nif [ \"$INFERYARD_PATH_PROBE\" = \"1\" ]; then export PATH=\"$HOME/.local/bin:$PATH\"; fi\n"
-		if err := os.WriteFile(filepath.Join(home, profileRel), []byte(rc), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, filepath.Join(home, profileRel), rc)
 
 		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
 			ExecutablePath: func() (string, error) { return studioExe, nil },
@@ -83,9 +96,7 @@ func TestCLILinkRealShellProbeAndAutoConfigurePATH(t *testing.T) {
 		isolateRealShellHome(t, home, shellPath)
 		profilePath := filepath.Join(home, profileRel)
 		// Existing content without trailing newline tests newline insertion too.
-		if err := os.WriteFile(profilePath, []byte("# existing user config"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		writeTestFile(t, profilePath, "# existing user config")
 		studioExe, _ := makeStudioBundleFixture(t, tmp, "InferYard Studio")
 
 		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
@@ -134,14 +145,8 @@ func TestCLILinkRealShellProbeAndAutoConfigurePATH(t *testing.T) {
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
 		isolateRealShellHome(t, home, shellPath)
-		localBin := filepath.Join(home, ".local", "bin")
 		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
-		if err := os.MkdirAll(localBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(bundledCLI, filepath.Join(localBin, "inferyard")); err != nil {
-			t.Fatal(err)
-		}
+		symlinkTestBundledCLI(t, home, bundledCLI)
 		profilePath := filepath.Join(home, profileRel)
 
 		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
@@ -203,9 +208,7 @@ func TestCLILinkRealShellProbeAndAutoConfigurePATH(t *testing.T) {
 			home := filepath.Join(tmp, "home")
 			isolateRealShellHome(t, home, shellPath)
 			// Hang in .zshrc; fallback -lc skips .zshrc and still succeeds via .zprofile.
-			if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte("sleep 30\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			writeTestFile(t, filepath.Join(home, ".zshrc"), "sleep 30\n")
 
 			env := resolvedCLILinkEnv{
 				goos:            runtime.GOOS,
@@ -227,44 +230,187 @@ func TestCLILinkRealShellProbeAndAutoConfigurePATH(t *testing.T) {
 	}
 }
 
-func TestCLILinkBashDualProbeOrdering(t *testing.T) {
+func runRealShellCommandV(t *testing.T, shellPath, flag, home string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shellPath, flag, "command -v inferyard")
+	cmd.Env = []string{
+		"HOME=" + home,
+		"PATH=/usr/bin:/bin",
+		"SHELL=" + shellPath,
+		"TERM=dumb",
+	}
+	cmd.Stdin = nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s %s 'command -v inferyard' failed: %v (out=%q)", shellPath, flag, err, string(out))
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestCLILinkBashPrimaryModeProbe(t *testing.T) {
 	bashPath, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash not found on host")
 	}
-	home := t.TempDir()
-	loginBin := filepath.Join(home, "from-login")
-	interactiveBin := filepath.Join(home, "from-interactive")
-	if err := os.WriteFile(filepath.Join(home, ".bash_profile"), []byte("export PATH=\"$HOME/from-login:/usr/bin:/bin\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("export PATH=\"$HOME/from-interactive:/usr/bin:/bin\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
-	darwinEnv := resolvedCLILinkEnv{
-		goos:            "darwin",
+	t.Run("darwin_login_primary_ignores_bashrc_only_entries", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		shadowBin := filepath.Join(home, "shadow-bin")
+		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
+		symlinkTestBundledCLI(t, home, bundledCLI)
+		makeExecFile(t, filepath.Join(shadowBin, "inferyard"), "#!/bin/sh\necho 'inferyard v0.18.0'\n")
+		bashProfile := filepath.Join(home, ".bash_profile")
+		writeTestFile(t, bashProfile, "export PATH=\"/usr/bin:/bin\"\n")
+		writeTestFile(t, filepath.Join(home, ".bashrc"), "export PATH=\"$HOME/shadow-bin:$HOME/.local/bin:/usr/bin:/bin\"\n")
+
+		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
+			GOOS:           "darwin",
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return "/usr/bin:/bin" },
+			ShellEnv:       func() string { return bashPath },
+			ProbeVersion:   func(context.Context, string) string { return "0.18.0" },
+			ProbeShellPath: func(ctx context.Context) string { return probeUnixShellPath(ctx, currentCLILinkEnv()) },
+		}))
+
+		var svc *Service
+		before := svc.CLILinkStatus()
+		if before.State != CLILinkLinkedNotInPATH || before.InPATH || len(before.Conflicts) != 0 {
+			t.Fatalf("darwin bash must ignore ~/.bashrc-only entries, got %+v", before)
+		}
+		after, apiErr := svc.InstallCLILink()
+		if apiErr != nil || after.State != CLILinkLinked || !after.InPATH || after.PathConfigFile != bashProfile {
+			t.Fatalf("InstallCLILink() = (%+v, %+v), want CLILinkLinked with %q", after, apiErr, bashProfile)
+		}
+		if got := runRealShellCommandV(t, bashPath, "-lic", home); !sameLinkLocation(got, after.LinkPath, runtime.GOOS) {
+			t.Fatalf("bash -lic 'command -v inferyard' = %q, want %q", got, after.LinkPath)
+		}
+	})
+
+	t.Run("linux_interactive_primary_ignores_profile_only_entries", func(t *testing.T) {
+		tmp := t.TempDir()
+		home := filepath.Join(tmp, "home")
+		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
+		symlinkTestBundledCLI(t, home, bundledCLI)
+		writeTestFile(t, filepath.Join(home, ".profile"), "export PATH=\"$HOME/.local/bin:/usr/bin:/bin\"\n")
+		bashrc := filepath.Join(home, ".bashrc")
+
+		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
+			GOOS:           "linux",
+			ExecutablePath: func() (string, error) { return studioExe, nil },
+			HomeDir:        func() (string, error) { return home, nil },
+			PathEnv:        func() string { return "/usr/bin:/bin" },
+			ShellEnv:       func() string { return bashPath },
+			ProbeVersion:   func(context.Context, string) string { return "" },
+			ProbeShellPath: func(ctx context.Context) string { return probeUnixShellPath(ctx, currentCLILinkEnv()) },
+		}))
+
+		var svc *Service
+		before := svc.CLILinkStatus()
+		if before.State != CLILinkLinkedNotInPATH || before.InPATH {
+			t.Fatalf("linux bash must ignore ~/.profile-only ~/.local/bin, got %+v", before)
+		}
+		after, apiErr := svc.InstallCLILink()
+		if apiErr != nil || after.State != CLILinkLinked || !after.InPATH || after.PathConfigFile != bashrc {
+			t.Fatalf("InstallCLILink() = (%+v, %+v), want CLILinkLinked with %q", after, apiErr, bashrc)
+		}
+		if got := runRealShellCommandV(t, bashPath, "-ic", home); !sameLinkLocation(got, after.LinkPath, runtime.GOOS) {
+			t.Fatalf("bash -ic 'command -v inferyard' = %q, want %q", got, after.LinkPath)
+		}
+	})
+
+	t.Run("falls_back_to_secondary_mode_when_primary_times_out", func(t *testing.T) {
+		prevTimeout := unixShellProbeTimeout
+		unixShellProbeTimeout = 150 * time.Millisecond
+		t.Cleanup(func() { unixShellProbeTimeout = prevTimeout })
+
+		home := t.TempDir()
+		fallbackBin := filepath.Join(home, "from-interactive")
+		writeTestFile(t, filepath.Join(home, ".bash_profile"), "sleep 30\n")
+		writeTestFile(t, filepath.Join(home, ".bashrc"), "export PATH=\"$HOME/from-interactive:/usr/bin:/bin\"\n")
+		env := resolvedCLILinkEnv{
+			goos:            "darwin",
+			homeDir:         func() (string, error) { return home, nil },
+			pathEnv:         func() string { return "/usr/bin:/bin" },
+			shellEnv:        func() string { return bashPath },
+			shellOverridden: true,
+		}
+		if got := probeUnixShellPath(context.Background(), env); !strings.Contains(got, fallbackBin) {
+			t.Fatalf("expected -ic fallback PATH after -lic timeout, got %q", got)
+		}
+	})
+}
+
+func TestCLILinkZshZdotdirFromZshenv(t *testing.T) {
+	zshPath, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not found on host")
+	}
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	zdot := filepath.Join(home, ".config", "zsh")
+	writeTestFile(t, filepath.Join(home, ".zshenv"), "export ZDOTDIR=\"$HOME/.config/zsh\"\n")
+	// Reset PATH after macOS /etc/zprofile path_helper so host bins do not leak.
+	writeTestFile(t, filepath.Join(zdot, ".zprofile"), "export PATH=\"/usr/bin:/bin\"\n")
+	zdotZshrc := filepath.Join(zdot, ".zshrc")
+	writeTestFile(t, zdotZshrc, "# user\n")
+	studioExe, _ := makeStudioBundleFixture(t, tmp, "InferYard Studio")
+
+	t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
+		ExecutablePath: func() (string, error) { return studioExe, nil },
+		HomeDir:        func() (string, error) { return home, nil },
+		PathEnv:        func() string { return "/usr/bin:/bin" },
+		ShellEnv:       func() string { return zshPath },
+		EnvLookup:      func(string) (string, bool) { return "", false },
+		ProbeVersion:   func(context.Context, string) string { return "" },
+		ProbeShellPath: func(ctx context.Context) string { return probeUnixShellPath(ctx, currentCLILinkEnv()) },
+	}))
+
+	var svc *Service
+	st, apiErr := svc.InstallCLILink()
+	if apiErr != nil || st.State != CLILinkLinked || !st.InPATH || st.PathConfigFile != zdotZshrc {
+		t.Fatalf("InstallCLILink() = (%+v, %+v), want CLILinkLinked with PathConfigFile=%q", st, apiErr, zdotZshrc)
+	}
+	if _, statErr := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(statErr) {
+		t.Fatalf("must NOT create %s when ZDOTDIR is set in .zshenv", filepath.Join(home, ".zshrc"))
+	}
+	if got := runRealShellCommandV(t, zshPath, "-lic", home); !sameLinkLocation(got, st.LinkPath, runtime.GOOS) {
+		t.Fatalf("zsh -lic 'command -v inferyard' = %q, want %q", got, st.LinkPath)
+	}
+}
+
+func TestCLILinkFishProbeUsesInteractiveLoginWithFallback(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeFish := filepath.Join(tmp, "fish")
+	script := "#!/bin/sh\n" +
+		"flag=\"$1\"\n" +
+		"cmd=\"$2\"\n" +
+		"if [ \"$flag\" = \"-lic\" ] && [ -f \"$HOME/.fail-lic\" ]; then exit 1; fi\n" +
+		"token=$(printf '%s' \"$cmd\" | sed -n 's/.*__INFERYARD_PROBE_BEGIN_\\([0-9a-f]*\\)__.*/\\1/p')\n" +
+		"printf '\\n__INFERYARD_PROBE_BEGIN_%s__/fish/%s__INFERYARD_PROBE_END_%s__\\n' \"$token\" \"$flag\" \"$token\"\n"
+	makeExecFile(t, fakeFish, script)
+
+	env := resolvedCLILinkEnv{
+		goos:            runtime.GOOS,
 		homeDir:         func() (string, error) { return home, nil },
 		pathEnv:         func() string { return "/usr/bin:/bin" },
-		shellEnv:        func() string { return bashPath },
+		shellEnv:        func() string { return fakeFish },
 		shellOverridden: true,
 	}
-	darwinGot := probeUnixShellPath(context.Background(), darwinEnv)
-	if !strings.Contains(darwinGot, loginBin) || !strings.Contains(darwinGot, interactiveBin) {
-		t.Fatalf("darwin bash probe missing dirs: %q", darwinGot)
+	if got := probeUnixShellPath(context.Background(), env); got != "/fish/-lic" {
+		t.Fatalf("fish primary probe = %q, want /fish/-lic", got)
 	}
-	if strings.Index(darwinGot, loginBin) > strings.Index(darwinGot, interactiveBin) {
-		t.Fatalf("darwin bash probe should prefer login (-lic) before interactive (-ic): %q", darwinGot)
-	}
-
-	linuxEnv := darwinEnv
-	linuxEnv.goos = "linux"
-	linuxGot := probeUnixShellPath(context.Background(), linuxEnv)
-	if !strings.Contains(linuxGot, loginBin) || !strings.Contains(linuxGot, interactiveBin) {
-		t.Fatalf("linux bash probe missing dirs: %q", linuxGot)
-	}
-	if strings.Index(linuxGot, interactiveBin) > strings.Index(linuxGot, loginBin) {
-		t.Fatalf("linux bash probe should prefer interactive (-ic) before login (-lic): %q", linuxGot)
+	writeTestFile(t, filepath.Join(home, ".fail-lic"), "1")
+	if got := probeUnixShellPath(context.Background(), env); got != "/fish/-lc" {
+		t.Fatalf("fish fallback probe = %q, want /fish/-lc", got)
 	}
 }
 
@@ -272,14 +418,8 @@ func TestCLILinkRepairSkipsShellProbeAndShellConflictPrecedence(t *testing.T) {
 	t.Run("repair_never_invokes_shell_probe", func(t *testing.T) {
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
-		localBin := filepath.Join(home, ".local", "bin")
-		if err := os.MkdirAll(localBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
 		dangling := filepath.Join(tmp, "Moved", "InferYard Studio.app", "Contents", "MacOS", "inferyard")
-		if err := os.Symlink(dangling, filepath.Join(localBin, "inferyard")); err != nil {
-			t.Fatal(err)
-		}
+		localBin := symlinkTestBundledCLI(t, home, dangling)
 		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
 
 		probed := false
@@ -308,17 +448,11 @@ func TestCLILinkRepairSkipsShellProbeAndShellConflictPrecedence(t *testing.T) {
 	t.Run("shell_path_conflict_precedence_detected_under_gui_path", func(t *testing.T) {
 		tmp := t.TempDir()
 		home := filepath.Join(tmp, "home")
-		localBin := filepath.Join(home, ".local", "bin")
 		customBin := filepath.Join(tmp, "custom-bin")
 		customCLI := filepath.Join(customBin, "inferyard")
 		makeExecFile(t, customCLI, "#!/bin/sh\necho 'inferyard v0.18.0'\n")
 		studioExe, bundledCLI := makeStudioBundleFixture(t, tmp, "InferYard Studio")
-		if err := os.MkdirAll(localBin, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(bundledCLI, filepath.Join(localBin, "inferyard")); err != nil {
-			t.Fatal(err)
-		}
+		localBin := symlinkTestBundledCLI(t, home, bundledCLI)
 
 		t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
 			ExecutablePath: func() (string, error) { return studioExe, nil },

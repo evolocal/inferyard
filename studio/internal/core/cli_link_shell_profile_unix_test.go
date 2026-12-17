@@ -247,7 +247,7 @@ func TestCLILinkProfileSymlinkAndShellTargets(t *testing.T) {
 		}
 
 		passwdFile := filepath.Join(tmp, "passwd")
-		if err := os.WriteFile(passwdFile, []byte("# comment\nroot:x:0:0:root:/root:/bin/sh\nxd:x:501:20:XD:/Users/xd:/bin/zsh\n"), 0o644); err != nil {
+		if err := os.WriteFile(passwdFile, []byte("# comment\nroot:x:0:0:root:/root:/bin/sh\nalice:x:501:20:Alice:/home/alice:/bin/zsh\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if got := lookupPasswdShell(passwdFile, 501); got != "/bin/zsh" {

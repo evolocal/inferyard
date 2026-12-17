@@ -43,7 +43,8 @@ func inspectPlatformCLILink(env resolvedCLILinkEnv) CLILinkStatus {
 		linkPath = filepath.Join(linkDir, "inferyard")
 	}
 
-	shell, _, canAutoConfig := unixShellProfileTarget(env, homeDir)
+	shell := detectUnixShell(env)
+	canAutoConfig := unixShellCanAutoConfigure(shell.Kind, homeDir)
 	procPath := env.pathEnv()
 	var shellPath string
 	if env.probeShellPath != nil {
@@ -266,20 +267,23 @@ func unixCanonicalLinkPath(env resolvedCLILinkEnv) (string, string, string, *Api
 	return bundledPath, homeDir, filepath.Join(homeDir, ".local", "bin", "inferyard"), nil
 }
 
-func finalizeUnixInstallPATH(env resolvedCLILinkEnv, homeDir, linkDir string) CLILinkStatus {
+func finalizeUnixInstallPATH(env resolvedCLILinkEnv, homeDir, linkDir string, strictErr bool) (CLILinkStatus, *ApiError) {
 	st := inspectPlatformCLILink(env)
 	if st.State != CLILinkLinkedNotInPATH || st.InPATH || !st.CanAutoConfigurePATH {
-		return st
+		return st, nil
 	}
 	profilePath, updated, err := ensureUnixShellProfilePath(env, homeDir, linkDir)
 	if err != nil {
-		return st
+		if strictErr {
+			return st, apiErrorWithDetail("internal_error", err.Error())
+		}
+		return st, nil
 	}
 	after := inspectPlatformCLILink(env)
 	if updated && after.State == CLILinkLinked {
 		after.PathConfigFile = profilePath
 	}
-	return after
+	return after, nil
 }
 
 func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
@@ -293,26 +297,14 @@ func installPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) {
 	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
 	switch kind {
 	case unixLinkBundled:
-		st := inspectPlatformCLILink(env)
-		if st.State == CLILinkLinkedNotInPATH && !st.InPATH && st.CanAutoConfigurePATH {
-			profilePath, updated, err := ensureUnixShellProfilePath(env, homeDir, filepath.Dir(linkPath))
-			if err != nil {
-				return st, apiErrorWithDetail("internal_error", err.Error())
-			}
-			after := inspectPlatformCLILink(env)
-			if updated && after.State == CLILinkLinked {
-				after.PathConfigFile = profilePath
-			}
-			return after, nil
-		}
-		return st, nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath), true)
 	case unixLinkAbsent, unixLinkStale:
 		if !sameCLITarget(linkPath, bundledPath, env.goos) {
 			if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
 				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
 			}
 		}
-		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath), false)
 	default:
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}
@@ -329,14 +321,14 @@ func takeoverPlatformCLILink(env resolvedCLILinkEnv) (CLILinkStatus, *ApiError) 
 	kind, _ := classifyUnixCanonicalLink(linkPath, bundledPath, env.goos)
 	switch kind {
 	case unixLinkBundled:
-		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath), false)
 	case unixLinkStandalone:
 		if !sameCLITarget(linkPath, bundledPath, env.goos) {
 			if err := atomicReplaceSymlink(bundledPath, linkPath); err != nil {
 				return inspectPlatformCLILink(env), apiErrorWithDetail("internal_error", err.Error())
 			}
 		}
-		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath)), nil
+		return finalizeUnixInstallPATH(env, homeDir, filepath.Dir(linkPath), false)
 	default:
 		return inspectPlatformCLILink(env), Conflict("cli_link_conflict")
 	}

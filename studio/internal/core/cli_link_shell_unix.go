@@ -121,6 +121,15 @@ func unixPathExportHint(kind unixShellKind) string {
 	return unixDefaultPathExportHint
 }
 
+func unixShellCanAutoConfigure(kind unixShellKind, homeDir string) bool {
+	switch kind {
+	case unixShellZsh, unixShellBash, unixShellFish, unixShellSh:
+		return strings.TrimSpace(homeDir) != ""
+	default:
+		return false
+	}
+}
+
 func unixShellProfileTarget(env resolvedCLILinkEnv, homeDir string) (unixShellInfo, string, bool) {
 	shell := detectUnixShell(env)
 	home := strings.TrimSpace(homeDir)
@@ -130,8 +139,16 @@ func unixShellProfileTarget(env resolvedCLILinkEnv, homeDir string) (unixShellIn
 	switch shell.Kind {
 	case unixShellZsh:
 		base := home
-		if zdotdir, ok := env.lookupEnv("ZDOTDIR"); ok && strings.TrimSpace(zdotdir) != "" {
-			base = expandPathDir(strings.TrimSpace(zdotdir), env.goos, home)
+		zdotdir := ""
+		if v, ok := env.lookupEnv("ZDOTDIR"); ok {
+			zdotdir = strings.TrimSpace(v)
+		}
+		if zdotdir == "" && env.probeShellPath != nil &&
+			(regularFileExists(filepath.Join(home, ".zshenv")) || (!env.shellOverridden && regularFileExists("/etc/zshenv"))) {
+			zdotdir = strings.TrimSpace(probeUnixZshZdotdir(context.Background(), env, shell.Path, home))
+		}
+		if zdotdir != "" {
+			base = expandPathDir(zdotdir, env.goos, home)
 		}
 		return shell, filepath.Join(base, ".zshrc"), true
 	case unixShellBash:
@@ -172,40 +189,28 @@ func probeUnixShellPath(ctx context.Context, env resolvedCLILinkEnv) string {
 
 	switch shell.Kind {
 	case unixShellZsh:
-		if pathVal, ok, notFound := runUnixShellPathProbe(ctx, shell.Path, "-lic", false, cmdEnv); ok || notFound {
-			return pathVal
-		}
-		pathVal, _, _ := runUnixShellPathProbe(ctx, shell.Path, "-lc", false, cmdEnv)
-		return pathVal
+		return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-lc", false, cmdEnv)
 	case unixShellBash:
-		primaryFlag, secondaryFlag := "-ic", "-lic"
 		if env.goos == "darwin" {
-			primaryFlag, secondaryFlag = "-lic", "-ic"
+			return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-ic", false, cmdEnv)
 		}
-		primaryVal, primaryOK, notFound := runUnixShellPathProbe(ctx, shell.Path, primaryFlag, false, cmdEnv)
-		if notFound {
-			return ""
-		}
-		secondaryVal, secondaryOK, _ := runUnixShellPathProbe(ctx, shell.Path, secondaryFlag, false, cmdEnv)
-		switch {
-		case primaryOK && secondaryOK:
-			return mergeUnixPathLists(env.goos, homeDir, primaryVal, secondaryVal)
-		case primaryOK:
-			return primaryVal
-		case secondaryOK:
-			return secondaryVal
-		default:
-			return ""
-		}
+		return probeUnixShellPathWithFallback(ctx, shell.Path, "-ic", "-lic", false, cmdEnv)
 	case unixShellFish:
-		pathVal, _, _ := runUnixShellPathProbe(ctx, shell.Path, "-lc", true, cmdEnv)
-		return pathVal
+		return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-lc", true, cmdEnv)
 	case unixShellSh:
 		pathVal, _, _ := runUnixShellPathProbe(ctx, shell.Path, "-lc", false, cmdEnv)
 		return pathVal
 	default:
 		return ""
 	}
+}
+
+func probeUnixShellPathWithFallback(ctx context.Context, shellPath, primaryFlag, fallbackFlag string, isFish bool, cmdEnv []string) string {
+	if pathVal, ok, notFound := runUnixShellPathProbe(ctx, shellPath, primaryFlag, isFish, cmdEnv); ok || notFound {
+		return pathVal
+	}
+	pathVal, _, _ := runUnixShellPathProbe(ctx, shellPath, fallbackFlag, isFish, cmdEnv)
+	return pathVal
 }
 
 func buildUnixShellProbeEnv(env resolvedCLILinkEnv, shellPath, homeDir string) []string {
@@ -239,11 +244,11 @@ func buildUnixShellProbeEnv(env resolvedCLILinkEnv, shellPath, homeDir string) [
 	if strings.TrimSpace(shellPath) != "" {
 		filtered = append(filtered, "SHELL="+shellPath)
 	}
-	if zdotdir, ok := env.lookupEnv("ZDOTDIR"); ok {
-		filtered = append(filtered, "ZDOTDIR="+zdotdir)
+	if zdotdir, ok := env.lookupEnv("ZDOTDIR"); ok && strings.TrimSpace(zdotdir) != "" {
+		filtered = append(filtered, "ZDOTDIR="+strings.TrimSpace(zdotdir))
 	}
-	if xdg, ok := env.lookupEnv("XDG_CONFIG_HOME"); ok {
-		filtered = append(filtered, "XDG_CONFIG_HOME="+xdg)
+	if xdg, ok := env.lookupEnv("XDG_CONFIG_HOME"); ok && strings.TrimSpace(xdg) != "" {
+		filtered = append(filtered, "XDG_CONFIG_HOME="+strings.TrimSpace(xdg))
 	}
 	if !hasTerm {
 		filtered = append(filtered, "TERM=dumb")
@@ -252,21 +257,38 @@ func buildUnixShellProbeEnv(env resolvedCLILinkEnv, shellPath, homeDir string) [
 	return filtered
 }
 
+func probeUnixZshZdotdir(ctx context.Context, env resolvedCLILinkEnv, shellPath, homeDir string) string {
+	if strings.TrimSpace(shellPath) == "" {
+		return ""
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	cmdEnv := buildUnixShellProbeEnv(env, shellPath, homeDir)
+	val, _, _ := runUnixShellSentinelProbe(ctx, shellPath, "-c", func(start, end string) string {
+		return fmt.Sprintf("command printf '\\n%%s%%s%%s\\n' '%s' \"${ZDOTDIR:-}\" '%s'", start, end)
+	}, cmdEnv)
+	return val
+}
+
 func runUnixShellPathProbe(ctx context.Context, shellPath, flag string, isFish bool, cmdEnv []string) (string, bool, bool) {
+	return runUnixShellSentinelProbe(ctx, shellPath, flag, func(start, end string) string {
+		if isFish {
+			return fmt.Sprintf("printf '\\n%s%%s%s\\n' (string join : -- $PATH)", start, end)
+		}
+		return fmt.Sprintf("command printf '\\n%%s%%s%%s\\n' '%s' \"$PATH\" '%s'", start, end)
+	}, cmdEnv)
+}
+
+func runUnixShellSentinelProbe(ctx context.Context, shellPath, flag string, buildScript func(startMarker, endMarker string) string, cmdEnv []string) (string, bool, bool) {
 	var tokenBytes [8]byte
 	if _, err := rand.Read(tokenBytes[:]); err != nil {
 		return "", false, false
 	}
 	token := hex.EncodeToString(tokenBytes[:])
-	startMarker := "__INFERYARD_PATH_BEGIN_" + token + "__"
-	endMarker := "__INFERYARD_PATH_END_" + token + "__"
-
-	var script string
-	if isFish {
-		script = fmt.Sprintf("printf '\\n%s%%s%s\\n' (string join : -- $PATH)", startMarker, endMarker)
-	} else {
-		script = fmt.Sprintf("command printf '\\n%%s%%s%%s\\n' '%s' \"$PATH\" '%s'", startMarker, endMarker)
-	}
+	startMarker := "__INFERYARD_PROBE_BEGIN_" + token + "__"
+	endMarker := "__INFERYARD_PROBE_END_" + token + "__"
+	script := buildScript(startMarker, endMarker)
 
 	probeCtx, cancel := context.WithTimeout(ctx, unixShellProbeTimeout)
 	defer cancel()
