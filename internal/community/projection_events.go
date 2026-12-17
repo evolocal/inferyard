@@ -127,7 +127,7 @@ func tryExtractFromEventsFallback(runDir string) (projectedRunFields, bool, erro
 		return projectedRunFields{}, true, err
 	}
 	envCPU, envMem, envGPU, envRAM, buildVerified := readFallbackObservations(runDir, cfg.Engine.Adapter, cfg.Engine.Release)
-	qNum, qDen, qComplete := reduceFallbackQuality(run, requests, stopped, truncated, isDuration)
+	qNum, qDen, qComplete, qCats := reduceFallbackQuality(run, requests, stopped, truncated, isDuration)
 	in := StudioRunInput{
 		Diagnostic:              run.Diagnostic,
 		Model:                   cfg.Model.DisplayName,
@@ -144,6 +144,7 @@ func tryExtractFromEventsFallback(runDir string) (projectedRunFields, bool, erro
 		QualityComplete:         qComplete,
 		QualityNumerator:        qNum,
 		QualityDenominator:      qDen,
+		CategoryScores:          qCats,
 	}
 	in.SampledPeakRSSBytes, in.SampledPeakGPUBytes = reduceFallbackMemoryPeaks(runDir)
 	in.LatencyP50Ms, in.LatencyP95Ms = reduceFallbackLatency(requests)
@@ -274,10 +275,10 @@ func reduceEventsFile(runDir string, selected []string, caseCat map[string]strin
 	return rows, stopped, truncated, nil
 }
 
-func reduceFallbackQuality(run layout2Run, requests []reducedRequest, stopped string, truncated, isDuration bool) (*int64, *int64, bool) {
+func reduceFallbackQuality(run layout2Run, requests []reducedRequest, stopped string, truncated, isDuration bool) (*int64, *int64, bool, map[string]CategoryScore) {
 	if isDuration {
 		zero := int64(0)
-		return &zero, &zero, false
+		return &zero, &zero, false, nil
 	}
 	validExec := 0
 	qualityReady := true
@@ -326,7 +327,23 @@ func reduceFallbackQuality(run layout2Run, requests []reducedRequest, stopped st
 			allCatValid = false
 		}
 	}
-	return &num, &den, allCatValid && qualityComplete
+	complete := allCatValid && qualityComplete
+	var catScores map[string]CategoryScore
+	if complete {
+		raw := make(map[string]CategoryScore, len(groups))
+		for cat, g := range groups {
+			if g.valid > 0 && g.passed >= 0 && g.passed <= g.valid {
+				p, tot := int(g.passed), int(g.valid)
+				raw[cat] = CategoryScore{
+					Passed:   p,
+					Total:    tot,
+					PassRate: roundCategoryPassRate(p, tot),
+				}
+			}
+		}
+		catScores = sanitizeCategoryScores(raw, true)
+	}
+	return &num, &den, complete, catScores
 }
 
 func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {

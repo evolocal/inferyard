@@ -1,6 +1,13 @@
 package catalog
 
-import "time"
+import (
+	"math"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var categoryScoreKeyRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 
 func extractMatrixTrial(
 	trial map[string]any,
@@ -50,6 +57,7 @@ func extractMatrixTrial(
 	}
 	rvDash := asMap(runView["dashboard"])
 	addCodingScore(fields, rvDash)
+	addCategoryScores(fields, rvDash)
 	rvTP, rvLat := asMap(rvDash["throughput"]), asMap(rvDash["latency"])
 	addReportMetricFields(fields, reportMetricCandidates{
 		gpuBytes:    []any{trial["peak_gpu_mem_bytes"], rvDash["sampled_peak_gpu_memory_bytes"]},
@@ -153,6 +161,7 @@ func extractStudioRun(
 	}
 	addStudioRunReportMetrics(fields, run, dashboard, inputsDoc)
 	addCodingScore(fields, dashboard)
+	addCategoryScores(fields, dashboard)
 	if reasoningMode != "" {
 		fields["reasoning_mode"] = reasoningMode
 	}
@@ -237,5 +246,31 @@ func addCodingScore(fields, dashboard map[string]any) {
 		if passed != nil && total != nil && *total > 0 && *passed >= 0 && *passed <= *total {
 			fields["coding_passed"], fields["coding_total"] = *passed, *total
 		}
+	}
+}
+
+func addCategoryScores(fields, dashboard map[string]any) {
+	scores := map[string]CategoryScore{}
+	for _, category := range mapSlice(dashboard["categories"]) {
+		id := strings.TrimSpace(asString(category["id"]))
+		if !categoryScoreKeyRE.MatchString(id) {
+			continue
+		}
+		rate := asMap(category["rate"])
+		passed, total := optInt64(rate["numerator"]), optInt64(rate["denominator"])
+		if passed == nil || total == nil || *passed < 0 || *total < 1 || *total > 100000 || *passed > *total {
+			continue
+		}
+		if _, exists := scores[id]; !exists && len(scores) >= 16 {
+			continue
+		}
+		scores[id] = CategoryScore{
+			Passed:   int(*passed),
+			Total:    int(*total),
+			PassRate: math.Round(float64(*passed)/float64(*total)*10000) / 10000,
+		}
+	}
+	if len(scores) > 0 {
+		fields["category_scores"] = scores
 	}
 }

@@ -55,6 +55,13 @@ type rawStudioRun struct {
 			Denominator *int64 `json:"denominator"`
 			Complete    bool   `json:"complete"`
 		} `json:"quality"`
+		Categories []struct {
+			ID   string `json:"id"`
+			Rate struct {
+				Numerator   *int64 `json:"numerator"`
+				Denominator *int64 `json:"denominator"`
+			} `json:"rate"`
+		} `json:"categories"`
 		Throughput *struct {
 			DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
 			OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
@@ -96,6 +103,23 @@ func (r rawStudioRun) toInput() StudioRunInput {
 	if r.Dashboard.Throughput != nil {
 		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond
 		in.OutputTokensPerSecond = r.Dashboard.Throughput.OutputTokensPerSecond
+	}
+	if len(r.Dashboard.Categories) > 0 {
+		cats := make(map[string]CategoryScore, len(r.Dashboard.Categories))
+		for _, c := range r.Dashboard.Categories {
+			if c.Rate.Numerator == nil || c.Rate.Denominator == nil || *c.Rate.Denominator < 1 || *c.Rate.Numerator < 0 || *c.Rate.Numerator > *c.Rate.Denominator {
+				continue
+			}
+			p, tot := int(*c.Rate.Numerator), int(*c.Rate.Denominator)
+			cats[c.ID] = CategoryScore{
+				Passed:   p,
+				Total:    tot,
+				PassRate: roundCategoryPassRate(p, tot),
+			}
+		}
+		if len(cats) > 0 {
+			in.CategoryScores = cats
+		}
 	}
 	return in
 }

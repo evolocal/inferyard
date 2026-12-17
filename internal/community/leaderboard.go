@@ -14,19 +14,21 @@ import (
 const (
 	legacyAggregateColumns = "artifact_id,hardware_class,engine,backend,suite,bundle_version,scorer_version,reasoning_mode,speed_metric,median_tps,p25_tps,p75_tps,median_pass_rate,sample_count,contributor_count,updated_at"
 	aggregateColumns       = legacyAggregateColumns + ",median_peak_mem_bytes,median_peak_gpu_mem_bytes,median_latency_p50_ms"
+	fullAggregateColumns   = aggregateColumns + ",median_category_pass_rates"
 
-	reportMetricColumns     = "peak_gpu_mem_bytes,decode_tps,output_tps,latency_p50_ms,latency_p95_ms,context_size"
-	legacySubmissionColumns = "id,artifact_id,engine,backend,suite,bundle_version,scorer_version,reasoning_mode,speed_metric,speed_tps,passed,total,pass_rate,peak_mem_bytes,hardware_label,hardware_class,visibility,submitter_login,submitter_avatar_url,verified_at,created_at"
-	submissionColumns       = legacySubmissionColumns + "," + reportMetricColumns
-	fullSubmissionColumns   = submissionColumns + ",model_title,model_quantization,model_publisher"
+	reportMetricColumns       = "peak_gpu_mem_bytes,decode_tps,output_tps,latency_p50_ms,latency_p95_ms,context_size"
+	legacySubmissionColumns   = "id,artifact_id,engine,backend,suite,bundle_version,scorer_version,reasoning_mode,speed_metric,speed_tps,passed,total,pass_rate,peak_mem_bytes,hardware_label,hardware_class,visibility,submitter_login,submitter_avatar_url,verified_at,created_at"
+	submissionColumns         = legacySubmissionColumns + "," + reportMetricColumns
+	fullSubmissionColumns     = submissionColumns + ",model_title,model_quantization,model_publisher"
+	categorySubmissionColumns = fullSubmissionColumns + ",category_scores"
 
 	legacySVGGalleryColumns = "submission_id,case_id,svg,artifact_id,engine,backend,bundle_version,reasoning_mode,speed_metric,speed_tps,hardware_label,hardware_class,submitter_login,submitter_avatar_url,verified_at"
 	fullSVGGalleryColumns   = legacySVGGalleryColumns + ",model_title,model_quantization,model_publisher"
 )
 
 var (
-	aggregateProjections        = []string{aggregateColumns, legacyAggregateColumns}
-	publicSubmissionProjections = []string{fullSubmissionColumns, submissionColumns, legacySubmissionColumns}
+	aggregateProjections        = []string{fullAggregateColumns, aggregateColumns, legacyAggregateColumns}
+	publicSubmissionProjections = []string{categorySubmissionColumns, fullSubmissionColumns, submissionColumns, legacySubmissionColumns}
 	svgGalleryProjections       = []string{fullSVGGalleryColumns, legacySVGGalleryColumns}
 )
 
@@ -42,10 +44,11 @@ type PublicSubmission struct {
 	ReasoningMode      string   `json:"reasoning_mode"`
 	SpeedMetric        string   `json:"speed_metric"`
 	SpeedTPS           *float64 `json:"speed_tps"`
-	Passed             *int     `json:"passed"`
-	Total              *int     `json:"total"`
-	PassRate           *float64 `json:"pass_rate"`
-	PeakMemBytes       *int64   `json:"peak_mem_bytes"`
+	Passed             *int                     `json:"passed"`
+	Total              *int                     `json:"total"`
+	PassRate           *float64                 `json:"pass_rate"`
+	CategoryScores     map[string]CategoryScore `json:"category_scores,omitempty"`
+	PeakMemBytes       *int64                   `json:"peak_mem_bytes"`
 	PeakGPUMemBytes    *int64   `json:"peak_gpu_mem_bytes"`
 	DecodeTPS          *float64 `json:"decode_tps"`
 	OutputTPS          *float64 `json:"output_tps"`

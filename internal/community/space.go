@@ -10,13 +10,14 @@ import (
 )
 
 const (
-	userProfileColumns        = "id,user_id,github_id,github_login,display_name,avatar_url,bio,trust_level,created_at,updated_at"
-	legacyMySubmissionColumns = "id,artifact_id,engine,backend,suite,bundle_version,scorer_version,reasoning_mode,speed_metric,speed_tps,passed,total,pass_rate,peak_mem_bytes,hardware_label,hardware_class,binding_confidence,visibility,note,note_updated_at,status,reject_reason,reviewed_at,created_at"
-	mySubmissionColumns       = legacyMySubmissionColumns + "," + reportMetricColumns
-	myFeedbackColumns         = "id,schema_version,source,category,title,description,status,error_code,app_version,os_platform,hardware_label,hardware_class,diagnostics,admin_reply,admin_replied_at,admin_replied_by,github_issue_repo,github_issue_number,github_issue_url,created_at,updated_at"
+	userProfileColumns          = "id,user_id,github_id,github_login,display_name,avatar_url,bio,trust_level,created_at,updated_at"
+	legacyMySubmissionColumns   = "id,artifact_id,engine,backend,suite,bundle_version,scorer_version,reasoning_mode,speed_metric,speed_tps,passed,total,pass_rate,peak_mem_bytes,hardware_label,hardware_class,binding_confidence,visibility,note,note_updated_at,status,reject_reason,reviewed_at,created_at"
+	mySubmissionColumns         = legacyMySubmissionColumns + "," + reportMetricColumns
+	categoryMySubmissionColumns = mySubmissionColumns + ",category_scores"
+	myFeedbackColumns           = "id,schema_version,source,category,title,description,status,error_code,app_version,os_platform,hardware_label,hardware_class,diagnostics,admin_reply,admin_replied_at,admin_replied_by,github_issue_repo,github_issue_number,github_issue_url,created_at,updated_at"
 )
 
-var mySubmissionProjections = []string{mySubmissionColumns, legacyMySubmissionColumns}
+var mySubmissionProjections = []string{categoryMySubmissionColumns, mySubmissionColumns, legacyMySubmissionColumns}
 
 // UserProfile mirrors the authenticated user's row in user_profiles.
 type UserProfile struct {
@@ -44,10 +45,11 @@ type MySubmission struct {
 	ReasoningMode     string   `json:"reasoning_mode"`
 	SpeedMetric       string   `json:"speed_metric"`
 	SpeedTPS          *float64 `json:"speed_tps"`
-	Passed            *int     `json:"passed"`
-	Total             *int     `json:"total"`
-	PassRate          *float64 `json:"pass_rate"`
-	PeakMemBytes      *int64   `json:"peak_mem_bytes"`
+	Passed            *int                     `json:"passed"`
+	Total             *int                     `json:"total"`
+	PassRate          *float64                 `json:"pass_rate"`
+	CategoryScores    map[string]CategoryScore `json:"category_scores,omitempty"`
+	PeakMemBytes      *int64                   `json:"peak_mem_bytes"`
 	PeakGPUMemBytes   *int64   `json:"peak_gpu_mem_bytes"`
 	DecodeTPS         *float64 `json:"decode_tps"`
 	OutputTPS         *float64 `json:"output_tps"`

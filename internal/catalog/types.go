@@ -193,18 +193,26 @@ type RawEvidenceDoc struct {
 	Entries       []RawEvidence `json:"entries"`
 }
 
+// CategoryScore holds per-category pass counts and pass rate for a benchmark evidence entry.
+type CategoryScore struct {
+	Passed   int     `json:"passed"`
+	Total    int     `json:"total"`
+	PassRate float64 `json:"pass_rate"`
+}
+
 // RawEvidence mirrors one benchmark evidence entry.
 type RawEvidence struct {
-	Engine          string   `json:"engine"`
-	Backends        []string `json:"backends"`
-	Suite           string   `json:"suite"`
-	ReasoningMode   string   `json:"reasoning_mode,omitempty"`
-	BundleVersion   string   `json:"bundle_version,omitempty"`
-	ScorerVersion   string   `json:"scorer_version,omitempty"`
-	Passed          *int     `json:"passed"`
-	CodingPassed    *int     `json:"coding_passed,omitempty"`
-	CodingTotal     *int     `json:"coding_total,omitempty"`
-	Total           *int     `json:"total"`
+	Engine          string                   `json:"engine"`
+	Backends        []string                 `json:"backends"`
+	Suite           string                   `json:"suite"`
+	ReasoningMode   string                   `json:"reasoning_mode,omitempty"`
+	BundleVersion   string                   `json:"bundle_version,omitempty"`
+	ScorerVersion   string                   `json:"scorer_version,omitempty"`
+	Passed          *int                     `json:"passed"`
+	CodingPassed    *int                     `json:"coding_passed,omitempty"`
+	CodingTotal     *int                     `json:"coding_total,omitempty"`
+	CategoryScores  map[string]CategoryScore `json:"category_scores,omitempty"`
+	Total           *int                     `json:"total"`
 	PassRate        *float64 `json:"pass_rate"`
 	SpeedTPS        *float64 `json:"speed_tps"`
 	SpeedMetric     *string  `json:"speed_metric"`

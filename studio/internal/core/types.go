@@ -266,7 +266,8 @@ type ReportListRun struct {
 	ContextSize  *int64  `json:"context_size,omitempty"`
 	Title        *string `json:"title"`
 	Quality      ReportQuality
-	DecodeTPS    *float64 `json:"decode_tps,omitempty"`
+	Categories   []ReportCategory `json:"categories,omitempty"`
+	DecodeTPS    *float64         `json:"decode_tps,omitempty"`
 	OutputTPS    *float64 `json:"output_tps,omitempty"`
 	LatencyP50MS *float64 `json:"latency_p50_ms,omitempty"`
 	PeakRSSBytes *float64 `json:"peak_rss_bytes,omitempty"`

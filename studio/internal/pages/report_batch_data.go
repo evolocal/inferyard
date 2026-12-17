@@ -19,12 +19,15 @@ const (
 
 type reportBatchFacets struct {
 	multiModel, multiEngine, multiContext, multiBundle, allDecodeSpeed bool
+	hasOSOps, allOSOps                                                 bool
 	comboCounts                                                        map[string]int
 }
 
 func analyzeReportBatch(runs []core.ReportRun) reportBatchFacets {
 	f := reportBatchFacets{allDecodeSpeed: len(runs) > 0, comboCounts: make(map[string]int, len(runs))}
 	models, engines, contexts, bundles := map[string]bool{}, map[string]bool{}, map[int64]bool{}, map[string]bool{}
+	anyOSData := false
+	allOSRuns := len(runs) > 0
 	for _, run := range runs {
 		if m := reportModel(run); m != "" && m != "—" {
 			models[m] = true
@@ -41,9 +44,18 @@ func analyzeReportBatch(runs []core.ReportRun) reportBatchFacets {
 		if run.Dashboard.Throughput == nil || run.Dashboard.Throughput.DecodeTokensPerSecond == nil {
 			f.allDecodeSpeed = false
 		}
+		hasOSData := osOpsBreakdownFromCategories(run.Dashboard.Categories).Any
+		if hasOSData {
+			anyOSData = true
+		}
+		if !hasOSData && !isOSOpsSuite(run.Facets.BundleLabel) {
+			allOSRuns = false
+		}
 		f.comboCounts[reportRunComboKey(run)]++
 	}
 	f.multiModel, f.multiEngine, f.multiContext, f.multiBundle = len(models) > 1, len(engines) > 1, len(contexts) > 1, len(bundles) > 1
+	f.hasOSOps = anyOSData
+	f.allOSOps = anyOSData && allOSRuns
 	return f
 }
 

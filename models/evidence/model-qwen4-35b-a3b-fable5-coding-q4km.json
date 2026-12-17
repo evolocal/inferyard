@@ -31,6 +31,23 @@
         "metal"
       ],
       "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "pass_rate": 0.8,
+          "passed": 8,
+          "total": 10
+        },
+        "os_macos": {
+          "pass_rate": 0.9,
+          "passed": 9,
+          "total": 10
+        },
+        "os_windows": {
+          "pass_rate": 0.6,
+          "passed": 6,
+          "total": 10
+        }
+      },
       "context_size": 32768,
       "decode_tps": 66.98,
       "engine": "llama-cpp",

@@ -75,8 +75,8 @@ func TestFetchPublicBenchmarksWithColumnFallbackAndSVGs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchPublicBenchmarks failed: %v", err)
 	}
-	if aggCalls.Load() != 2 {
-		t.Fatalf("expected 2 aggregate calls (fallback), got %d", aggCalls.Load())
+	if aggCalls.Load() != 3 {
+		t.Fatalf("expected 3 aggregate calls (fallback), got %d", aggCalls.Load())
 	}
 	if len(res.Aggregates) != 1 || res.AggregateTotal != 1 {
 		t.Fatalf("unexpected aggregates: %+v total=%d", res.Aggregates, res.AggregateTotal)

@@ -17,9 +17,10 @@ type ReportCompareMetrics struct {
 	QualityComplete       *bool    `json:"quality_complete,omitempty"`
 	LatencyP50Ms          *float64 `json:"latency_p50_ms"`
 	LatencyP95Ms          *float64 `json:"latency_p95_ms"`
-	DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
-	OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
-	PeakMemoryBytes       *float64 `json:"peak_memory_bytes"`
+	DecodeTokensPerSecond *float64         `json:"decode_tokens_per_second"`
+	OutputTokensPerSecond *float64         `json:"output_tokens_per_second"`
+	PeakMemoryBytes       *float64         `json:"peak_memory_bytes"`
+	Categories            []ReportCategory `json:"categories,omitempty"`
 }
 
 type ReportCompareRun struct {
@@ -63,6 +64,7 @@ func metricsForReportRun(run ReportRun) ReportCompareMetrics {
 	metrics := ReportCompareMetrics{
 		Passed: run.Dashboard.Quality.Numerator, Valid: run.Dashboard.Quality.Denominator, QualityComplete: &complete,
 		LatencyP50Ms: run.Dashboard.Latency.P50, LatencyP95Ms: run.Dashboard.Latency.P95, PeakMemoryBytes: run.Dashboard.SampledPeakRSSBytes,
+		Categories: cloneStudioCategories(run.Dashboard.Categories),
 	}
 	if complete && metrics.Passed != nil && metrics.Valid != nil && *metrics.Valid > 0 {
 		metrics.Rate = ptr(float64(*metrics.Passed) / float64(*metrics.Valid))

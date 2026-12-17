@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"math"
 	"path/filepath"
 	"strings"
 
@@ -73,6 +74,23 @@ func buildSubmissionFromReportRun(runDir string, run core.ReportRun, visibility,
 	if run.Dashboard.Quality.Denominator != nil {
 		v := int64(*run.Dashboard.Quality.Denominator)
 		in.QualityDenominator = &v
+	}
+	if len(run.Dashboard.Categories) > 0 {
+		cats := make(map[string]community.CategoryScore, len(run.Dashboard.Categories))
+		for _, c := range run.Dashboard.Categories {
+			if c.Rate.Numerator == nil || c.Rate.Denominator == nil || *c.Rate.Denominator < 1 || *c.Rate.Numerator < 0 || *c.Rate.Numerator > *c.Rate.Denominator {
+				continue
+			}
+			p, tot := int(*c.Rate.Numerator), int(*c.Rate.Denominator)
+			cats[c.ID] = community.CategoryScore{
+				Passed:   p,
+				Total:    tot,
+				PassRate: math.Round(float64(p)/float64(tot)*10000) / 10000,
+			}
+		}
+		if len(cats) > 0 {
+			in.CategoryScores = cats
+		}
 	}
 	if visibility != "anonymous" {
 		visibility = "public"

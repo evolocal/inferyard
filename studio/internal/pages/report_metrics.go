@@ -200,7 +200,7 @@ func reportMetricsSpecs(run core.ReportRun) []reportMetricSpec {
 	}
 }
 
-func renderReportMetricsGrid(metrics []reportMetricSpec) {
+func renderReportMetricsGrid(metrics []reportMetricSpec, osOps osOpsBreakdown, qualityComplete bool) {
 	card := applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard)
 	columns := gridColumnsForWidth(containerWidth(card, 0), 185, 1, 4)
 	if columns == 3 {
@@ -225,11 +225,19 @@ func renderReportMetricsGrid(metrics []reportMetricSpec) {
 				}
 			})
 		}
+		if osOps.Any {
+			cardDivider()
+			renderReportOSOpsSummaryBand(osOps, qualityComplete)
+		}
 	})
 }
 
 func reportMetrics(run core.ReportRun) {
-	renderReportMetricsGrid(reportMetricsSpecs(run))
+	renderReportMetricsGrid(
+		reportMetricsSpecs(run),
+		osOpsBreakdownFromCategories(run.Dashboard.Categories),
+		run.Dashboard.Quality.Complete,
+	)
 	if reason := reportMemoryReasonFor(run.Dashboard.MinimumAvailableReason); reason != "" {
 		infoBanner(trf("reports.metrics.system_available_memory_note", "reason", reason))
 	}
