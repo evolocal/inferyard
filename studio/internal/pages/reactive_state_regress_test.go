@@ -6,6 +6,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	sidebar "inferyard/studio/internal/design/shell"
@@ -269,5 +270,207 @@ func TestClosedWindowContextGarbageCollected(t *testing.T) {
 		if live != 0 {
 			t.Fatalf("mode=%d: expected all closed window contexts to be GC'd, live=%d/%d", mode, live, len(list))
 		}
+	}
+}
+
+func TestConfirmAlertDialogClosesWhenOnConfirmNotifies(t *testing.T) {
+	s := readyState("settings")
+	cleanedCh := make(chan struct{}, 1)
+	workDone := make(chan struct{}, 1)
+	s.cleanWorkspaceArtifactsFn = func() (core.WorkspaceCleanupResult, *core.ApiError) {
+		select {
+		case cleanedCh <- struct{}{}:
+		default:
+		}
+		return core.WorkspaceCleanupResult{}, nil
+	}
+	s.workRefreshHook = func(refreshMask) {
+		select {
+		case workDone <- struct{}{}:
+		default:
+		}
+	}
+	var view func()
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		view()
+	}, 1120, 800)
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	s.updateView(func() { s.cleanArtifactsConfirm = true })
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	confirmLabel := tr("settings.workspace.cleanup.confirm")
+	if _, ok := tt.Find(confirmLabel); !ok {
+		t.Fatalf("expected confirm button %q to be visible", confirmLabel)
+	}
+	if err := tt.Click(confirmLabel); err != nil {
+		t.Fatalf("click confirm: %v", err)
+	}
+	select {
+	case <-cleanedCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanWorkspaceArtifactsFn to run")
+	}
+	select {
+	case <-workDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanup work goroutine to finish")
+	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if s.cleanArtifactsConfirm {
+		t.Fatal("expected s.cleanArtifactsConfirm to be false after confirm click")
+	}
+	if _, stillVisible := tt.Find(confirmLabel); stillVisible {
+		t.Fatalf("expected confirm dialog button %q to disappear after confirm click", confirmLabel)
+	}
+}
+
+func TestWorkspaceModeSwitcherClickSurvivesMidPressRefresh(t *testing.T) {
+	for _, midRefresh := range []bool{false, true} {
+		s := readyState("overview")
+		s.refreshing = true
+		var view func()
+		s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			s.updateWindow = func(f func()) { c.Post(f) }
+			view()
+		}, 1120, 800)
+		tt.Frame()
+		tt.Advance(time.Second)
+
+		benchLabel := tr("workspace.benchmark.aria")
+		r, ok := tt.Find(benchLabel)
+		if !ok {
+			tt.Close()
+			t.Fatalf("midRefresh=%t: expected %q radio button", midRefresh, benchLabel)
+		}
+		tt.Press(r.Center(), 0)
+		if midRefresh {
+			s.updateView(func() { s.refreshing = false })
+			tt.Frame()
+			tt.Advance(50 * time.Millisecond)
+		}
+		tt.Release(r.Center())
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+
+		if s.activeWorkspace() != workspaceBenchmark {
+			tt.Close()
+			t.Fatalf("midRefresh=%t: expected workspace=%q, got %q (selected=%q)", midRefresh, workspaceBenchmark, s.activeWorkspace(), s.selected)
+		}
+		tt.Close()
+	}
+}
+
+func TestWorkspaceModeSwitcherClickSurvivesBetweenFrameAsyncNotify(t *testing.T) {
+	s := readyState("overview")
+	s.refreshing = true
+	var (
+		view    func()
+		winHub  *windowSignalHub
+		fired   bool
+		armed   bool
+	)
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		winHub = activeWindowHub()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		// Wrap the shell so PointerMove during ClickAt triggers the main-thread
+		// async notify callback right before PointerDown without an intervening
+		// layout frame, matching macOS dispatch_async(main_queue) between
+		// CVDisplayLink ticks.
+		wrap := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+		wrap.OnHover(func(in bool) {
+			if in && armed && !fired {
+				fired = true
+				s.refreshing = false
+				s.applyNotifyAsyncOnUI(winHub)
+			}
+		})
+		wrap.Children(view)
+	}, 1120, 800)
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	benchLabel := tr("workspace.benchmark.aria")
+	r, ok := tt.Find(benchLabel)
+	if !ok {
+		t.Fatalf("expected %q radio button", benchLabel)
+	}
+	armed = true
+	tt.ClickAt(r.Center())
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	if !fired {
+		t.Fatal("expected between-frame async notify hook to run before PointerDown")
+	}
+	if s.activeWorkspace() != workspaceBenchmark {
+		t.Fatalf("expected workspace=%q after click following between-frame async notify, got %q (selected=%q)", workspaceBenchmark, s.activeWorkspace(), s.selected)
+	}
+	// Verify subsequent background updates still render on the next single frame.
+	s.updateView(func() {
+		s.reports = []core.ReportSummary{{Path: "/tmp/report-1.json"}}
+	})
+	tt.Frame()
+	wantReportsNav := tr("nav.reports") + " · 1"
+	if _, ok := tt.Find(wantReportsNav); !ok {
+		t.Fatalf("expected %q to render on the next frame after subsequent async update", wantReportsNav)
+	}
+}
+
+func TestBindSignalPreservesOnChangeAcrossImmediateNotifyAndSuppressesGoPush(t *testing.T) {
+	s := readyState("overview")
+	val := "initial"
+	var (
+		sig        *ui.Signal[string]
+		primaryLog []string
+		secondLog  []string
+	)
+	tt := reactiveTester(s, func() {
+		sig = bindSignal(&val, false, func(next string) { primaryLog = append(primaryLog, next) })
+		_ = bindSignal(&val, false, func(next string) { secondLog = append(secondLog, next) })
+		ui.Button("apply").OnClick(func() {
+			sig.Set("from-ui")
+			s.notify()
+		})
+	})
+	defer tt.Close()
+
+	// External Go write pushed via notify() must update the signal without firing onChange.
+	val = "from-go"
+	s.notify()
+	tt.Frame()
+	if got := sig.Peek(); got != "from-go" {
+		t.Fatalf("signal after Go push = %q, want %q", got, "from-go")
+	}
+	if len(primaryLog) != 0 || len(secondLog) != 0 {
+		t.Fatalf("Go push must not trigger onChange: primary=%v second=%v", primaryLog, secondLog)
+	}
+
+	// UI signal write followed synchronously by s.notify() must keep the UI value,
+	// update *ptr, and still notify all onChange callbacks once the handler flushes.
+	if err := tt.Click("apply"); err != nil {
+		t.Fatalf("click apply: %v", err)
+	}
+	tt.Frame()
+	if val != "from-ui" || sig.Peek() != "from-ui" {
+		t.Fatalf("after UI write + notify: val=%q sig=%q, want %q", val, sig.Peek(), "from-ui")
+	}
+	if len(primaryLog) != 1 || primaryLog[0] != "from-ui" || len(secondLog) != 1 || secondLog[0] != "from-ui" {
+		t.Fatalf("expected both onChange callbacks to receive from-ui once: primary=%v second=%v", primaryLog, secondLog)
 	}
 }
