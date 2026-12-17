@@ -22,6 +22,7 @@ const (
 
 var (
 	reLlamaNCtx       = regexp.MustCompile(`(?i)\bn_ctx(?:_per_seq|_slot)?\s*=\s*(\d+)`)
+	reLlamaNCtxSlot   = regexp.MustCompile(`(?i)\bn_ctx_slot\s*=\s*(\d+)`)
 	reLlamaNSlots     = regexp.MustCompile(`(?i)\bn_slots\s*=\s*(\d+)`)
 	reLlamaNBatch     = regexp.MustCompile(`(?i)\bn_batch\s*=\s*(\d+)`)
 	reLlamaNUbatch    = regexp.MustCompile(`(?i)\bn_ubatch\s*=\s*(\d+)`)
@@ -334,35 +335,38 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 	}
 	switch family {
 	case "llama-cpp":
-		if m := lastSubmatch(reLlamaNCtx, rawLog); m != "" {
+		targetLog := llamaTargetStartupLog(rawLog)
+		if m := lastSubmatch(reLlamaNCtx, targetLog); m != "" {
+			setLog("context_size", m)
+		} else if m := lastSubmatch(reLlamaNCtxSlot, rawLog); m != "" {
 			setLog("context_size", m)
 		}
 		if m := lastSubmatch(reLlamaNSlots, rawLog); m != "" {
 			setLog("parallel", m)
 		}
-		if m := lastSubmatch(reLlamaNBatch, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaNBatch, targetLog); m != "" {
 			setLog("batch_size", m)
 		}
-		if m := lastSubmatch(reLlamaNUbatch, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaNUbatch, targetLog); m != "" {
 			setLog("ubatch_size", m)
 		}
-		if m := lastSubmatch(reLlamaFlashAttn, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaFlashAttn, targetLog); m != "" {
 			setLog("flash_attention", normalizeBoolToggle(m))
 		}
-		if m := lastSubmatch(reLlamaTypeK, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaTypeK, targetLog); m != "" {
 			setLog("kv_cache_type_k", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketK, rawLog); m != "" {
+		} else if m := lastSubmatch(reLlamaKVBracketK, targetLog); m != "" {
 			setLog("kv_cache_type_k", strings.ToLower(m))
 		}
-		if m := lastSubmatch(reLlamaTypeV, rawLog); m != "" {
+		if m := lastSubmatch(reLlamaTypeV, targetLog); m != "" {
 			setLog("kv_cache_type_v", strings.ToLower(m))
-		} else if m := lastSubmatch(reLlamaKVBracketV, rawLog); m != "" {
+		} else if m := lastSubmatch(reLlamaKVBracketV, targetLog); m != "" {
 			setLog("kv_cache_type_v", strings.ToLower(m))
 		}
 		if m := lastSubmatch(reLlamaDraftModel, rawLog); m != "" {
 			setLog("draft_model", filepath.Base(strings.ReplaceAll(m, `\`, "/")))
 		}
-		if matches := reLlamaOffload.FindAllStringSubmatch(rawLog, -1); len(matches) > 0 {
+		if matches := reLlamaOffload.FindAllStringSubmatch(targetLog, -1); len(matches) > 0 {
 			last := matches[len(matches)-1]
 			offloaded, err1 := strconv.Atoi(last[1])
 			total, err2 := strconv.Atoi(last[2])
@@ -416,6 +420,13 @@ func extractLogObservedParams(family string, rawLog string, out map[string]obser
 			setLog("draft_tokens", m)
 		}
 	}
+}
+
+func llamaTargetStartupLog(rawLog string) string {
+	if loc := reLlamaDraftModel.FindStringIndex(rawLog); loc != nil {
+		return rawLog[:loc[0]]
+	}
+	return rawLog
 }
 
 func lastSubmatch(re *regexp.Regexp, s string) string {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"inferyard/internal/hostlock"
@@ -190,5 +191,75 @@ func TestMatrixBlocksLocksContentionCancelAndHelpers(t *testing.T) {
 	aliveTok, _ := RecoveryFields(stateFile, nil, func(int) (int64, error) { return 12345, nil })
 	if aliveTok != "" {
 		t.Fatalf("expected empty recovery token when old PID still alive, got %q", aliveTok)
+	}
+}
+
+func TestMatrixResumeAcceptsEquivalentJSONNumberFormatting(t *testing.T) {
+	tmp := t.TempDir()
+	rawPlan := `{
+  "schema_version": 3,
+  "run_id": "resume-float-format",
+  "node": "n1",
+  "suite": "zh-core",
+  "reasoning_mode": "on",
+  "smoke": {
+    "suite": "zh-smoke",
+    "min_pass_rate": 0.90
+  },
+  "preflight": {
+    "min_available_ram_gib": 16.0
+  },
+  "groups": [
+    {
+      "id": "g1",
+      "engines": [{"name": "e1", "path": "/e1", "family": "llama-cpp"}],
+      "models": [{"name": "m1", "path": "/m1.gguf"}],
+      "context_sizes": [4096],
+      "variants": [{"label": "q8", "args": []}]
+    }
+  ]
+}
+`
+	planPath := filepath.Join(tmp, "plan-float.json")
+	if err := os.WriteFile(planPath, []byte(rawPlan), 0o644); err != nil {
+		t.Fatalf("write plan: %v", err)
+	}
+	outDir := filepath.Join(tmp, "out-float")
+
+	// First run blocks after freezing matrix-plan.json (encoding/json writes 16 and 0.9).
+	ctx, cancel := context.WithCancel(context.Background())
+	cancelAfterSmoke := TrialFunc(func(_ context.Context, jobDir string, params map[string]any) (TrialOutcome, error) {
+		_ = os.MkdirAll(jobDir, 0o755)
+		if params["bundles"].([]string)[0] == "zh-smoke" {
+			return TrialOutcome{State: "done", Metrics: map[string]any{"passed": 24, "total": 24}}, nil
+		}
+		cancel()
+		return TrialOutcome{State: "cancelled"}, context.Canceled
+	})
+	code, _, err := RunMatrix(ctx, planPath, outDir, MatrixDeps{
+		Executor: cancelAfterSmoke, ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr(),
+	})
+	if code != ExitInterrupted || !errors.Is(err, context.Canceled) {
+		t.Fatalf("initial run expected ExitInterrupted, got code=%d err=%v", code, err)
+	}
+
+	// Resuming with the exact same source plan (16.0 / 0.90) must not fail with matrix_plan_mismatch.
+	okExec := TrialFunc(func(_ context.Context, jobDir string, _ map[string]any) (TrialOutcome, error) {
+		_ = os.MkdirAll(jobDir, 0o755)
+		return TrialOutcome{State: "done", RunPath: filepath.Join(jobDir, "run"), Metrics: map[string]any{"passed": 120, "total": 120}}, nil
+	})
+	deps := MatrixDeps{Executor: okExec, ExportReport: fakeExporter(t), Probes: okProbes(32), SettleDuration: zeroDurationPtr()}
+	code, _, err = RunMatrix(context.Background(), planPath, outDir, deps)
+	if err != nil || code != ExitComplete {
+		t.Fatalf("resume with equivalent float formatting failed: code=%d err=%v", code, err)
+	}
+
+	// A genuine numeric change (16.5 vs 16.0) must still be rejected as matrix_plan_mismatch.
+	changedPlan := filepath.Join(tmp, "plan-changed.json")
+	if err := os.WriteFile(changedPlan, []byte(strings.Replace(rawPlan, "16.0", "16.5", 1)), 0o644); err != nil {
+		t.Fatalf("write changed plan: %v", err)
+	}
+	if _, _, err := RunMatrix(context.Background(), changedPlan, outDir, deps); err == nil || func() string { r, _ := IsBlocked(err); return r }() != "matrix_plan_mismatch" {
+		t.Fatalf("expected matrix_plan_mismatch for numeric value change, got %v", err)
 	}
 }

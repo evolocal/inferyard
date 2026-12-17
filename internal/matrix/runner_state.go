@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
@@ -80,8 +84,8 @@ func openOutput(plan map[string]any, outDir string, nowFn func() time.Time) (*ma
 		if err != nil {
 			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 		}
-		a, err1 := canonicaljson.Marshal(parsedFrozen, canonicaljson.Options{})
-		b, err2 := canonicaljson.Marshal(effective, canonicaljson.Options{})
+		a, err1 := canonicaljson.Marshal(normalizePlanNumbers(parsedFrozen), canonicaljson.Options{})
+		b, err2 := canonicaljson.Marshal(normalizePlanNumbers(effective), canonicaljson.Options{})
 		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
 			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 		}
@@ -199,6 +203,67 @@ func nextAttemptDir(root string) (string, error) {
 		}
 	}
 	return filepath.Join(root, fmt.Sprintf("attempt-%d", highest+1)), nil
+}
+
+func normalizePlanNumbers(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		if val == nil {
+			return nil
+		}
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			out[k] = normalizePlanNumbers(item)
+		}
+		return out
+	case []any:
+		if val == nil {
+			return nil
+		}
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = normalizePlanNumbers(item)
+		}
+		return out
+	case []map[string]any:
+		if val == nil {
+			return nil
+		}
+		out := make([]map[string]any, len(val))
+		for i, item := range val {
+			if m, ok := normalizePlanNumbers(item).(map[string]any); ok {
+				out[i] = m
+			}
+		}
+		return out
+	case float64:
+		return normalizePlanFloat(val)
+	case float32:
+		return normalizePlanFloat(float64(val))
+	case json.Number:
+		raw := strings.TrimSpace(string(val))
+		if strings.ContainsAny(raw, ".eE") {
+			if f, err := strconv.ParseFloat(raw, 64); err == nil {
+				return normalizePlanFloat(f)
+			}
+		}
+		return val
+	default:
+		return v
+	}
+}
+
+func normalizePlanFloat(f float64) any {
+	if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) != f {
+		return f
+	}
+	if f == 0 {
+		return int64(0)
+	}
+	if i, acc := new(big.Float).SetFloat64(f).Int(nil); acc == big.Exact {
+		return i
+	}
+	return f
 }
 
 func evalSpeed(trial Trial, metrics map[string]any) (any, any) {
