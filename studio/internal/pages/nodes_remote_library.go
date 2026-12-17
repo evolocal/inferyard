@@ -93,7 +93,7 @@ func (s *viewState) renderRemoteDownloadRow(c *ui.Context, node core.NodeSnapsho
 		}).MinWidth(0)
 		remoteDirectMirror := dl.Kind == "model" &&
 			(dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) &&
-			(effectiveHFMirrorMode(s.settings) != hfMirrorOff || isHFMirrorURL(dl.SourceURL))
+			effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
 		collapseReveal(c, "remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
 			verticalFadeScroll(c, "remote-dl-err-scroll-"+dl.TaskID, 160, tr(c, "common.error.details"), func() {
 				ui.Text(c, remoteDownloadErrorText(dl.Error, remoteDirectMirror)).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger)).MinWidth(0).Selectable()

@@ -476,6 +476,14 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			t.Cleanup(l10n.SetTestLocale(locale))
 
+			mirrorSettingOn := core.SettingsResponse{
+				Settings: core.UserSettings{UseHFMirror: true},
+				Effective: core.EffectiveSettings{
+					UseHFMirror:         true,
+					EffectiveHFEndpoint: core.HFMirrorEndpoint,
+					HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
+				},
+			}
 			mirrorCases := []struct {
 				name      string
 				sourceURL string
@@ -483,14 +491,9 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 				apiErr    *core.ApiError
 			}{
 				{
-					name:      "hf_mirror_url_rewritten_with_setting_off",
+					name:      "hf_mirror_url_with_mirror_setting_on",
 					sourceURL: hfOnlyMirrorURL,
-					settings: core.SettingsResponse{
-						Effective: core.EffectiveSettings{
-							HFEndpointSource:    core.HFEndpointSourceDefault,
-							EffectiveHFEndpoint: "https://huggingface.co",
-						},
-					},
+					settings:  mirrorSettingOn,
 					apiErr: &core.ApiError{
 						Code:    "model_download_failed",
 						Message: "model_download_failed",
@@ -503,14 +506,7 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 				{
 					name:      "canonical_hf_url_with_mirror_setting_on",
 					sourceURL: hfOnlyURL,
-					settings: core.SettingsResponse{
-						Settings: core.UserSettings{UseHFMirror: true},
-						Effective: core.EffectiveSettings{
-							UseHFMirror:         true,
-							EffectiveHFEndpoint: core.HFMirrorEndpoint,
-							HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
-						},
-					},
+					settings:  mirrorSettingOn,
 					apiErr: &core.ApiError{
 						Code: "connection_error",
 					},
@@ -518,14 +514,7 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 				{
 					name:      "cli_blocked_limitation_connection_error_with_mirror_setting",
 					sourceURL: hfOnlyURL,
-					settings: core.SettingsResponse{
-						Settings: core.UserSettings{UseHFMirror: true},
-						Effective: core.EffectiveSettings{
-							UseHFMirror:         true,
-							EffectiveHFEndpoint: core.HFMirrorEndpoint,
-							HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
-						},
-					},
+					settings:  mirrorSettingOn,
 					apiErr: &core.ApiError{
 						Code:        "cli_blocked",
 						Limitations: []string{"connection_error"},
@@ -566,47 +555,87 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 				})
 			}
 
-			t.Run("control_canonical_hf_without_mirror_preserves_proxy_hint", func(t *testing.T) {
-				s := readyState("nodes")
-				s.settings = core.SettingsResponse{
-					Effective: core.EffectiveSettings{
-						HFEndpointSource:    core.HFEndpointSourceDefault,
-						EffectiveHFEndpoint: "https://huggingface.co",
-					},
-				}
-				dl := core.RemoteDownloadTask{
-					TaskID:    "remote-control-hf",
-					Kind:      "model",
-					Title:     "HF Only Model",
-					Source:    core.DownloadSourceHuggingFace,
-					SourceURL: hfOnlyURL,
-					State:     "failed",
-					Error: &core.ApiError{
-						Code:    "model_download_failed",
-						Message: "model_download_failed",
-						Details: map[string]any{
-							"failure_stage": "download_open",
-							"failure_cause": "connection_error",
+			proxyPreservedCases := []struct {
+				name      string
+				sourceURL string
+				settings  core.SettingsResponse
+			}{
+				{
+					name:      "canonical_hf_without_mirror_preserves_proxy_hint",
+					sourceURL: hfOnlyURL,
+					settings: core.SettingsResponse{
+						Effective: core.EffectiveSettings{
+							HFEndpointSource:    core.HFEndpointSourceDefault,
+							EffectiveHFEndpoint: "https://huggingface.co",
 						},
 					},
-				}
-				tt := renderThemed(func(c *ui.Context) {
-					s.renderRemoteDownloadRow(c, node, dl)
-				}, 760, 320)
-				settleFrames(tt)
+				},
+				{
+					name:      "local_hf_endpoint_env_with_switch_off_preserves_proxy_hint",
+					sourceURL: hfOnlyURL,
+					settings: core.SettingsResponse{
+						Settings: core.UserSettings{UseHFMirror: false},
+						Effective: core.EffectiveSettings{
+							UseHFMirror:         false,
+							HFEndpointSource:    core.HFEndpointSourceEnv,
+							EffectiveHFEndpoint: "https://hf-mirror.com",
+						},
+					},
+				},
+				{
+					name:      "hf_mirror_url_with_switch_off_preserves_proxy_hint",
+					sourceURL: hfOnlyMirrorURL,
+					settings: core.SettingsResponse{
+						Settings: core.UserSettings{UseHFMirror: false},
+						Effective: core.EffectiveSettings{
+							UseHFMirror:         false,
+							HFEndpointSource:    core.HFEndpointSourceDefault,
+							EffectiveHFEndpoint: "https://huggingface.co",
+						},
+					},
+				},
+			}
 
-				joined := strings.Join(tt.Texts(), "\n")
-				wantProxy := "proxy"
-				if locale == l10n.LanguageZhHans {
-					wantProxy = "代理"
-				}
-				if !strings.Contains(strings.ToLower(joined), wantProxy) && !strings.Contains(joined, wantProxy) {
-					t.Fatalf("expected control non-mirror remote row to preserve proxy hint (%q), got:\n%s", wantProxy, joined)
-				}
-				if !strings.Contains(joined, l10n.TR("downloads.model.hf_only_remote_hint")) {
-					t.Fatalf("expected control non-mirror remote row to include downloads.model.hf_only_remote_hint, got:\n%s", joined)
-				}
-			})
+			for _, tc := range proxyPreservedCases {
+				t.Run(tc.name, func(t *testing.T) {
+					s := readyState("nodes")
+					s.settings = tc.settings
+					dl := core.RemoteDownloadTask{
+						TaskID:    "remote-" + tc.name,
+						Kind:      "model",
+						Title:     "HF Only Model",
+						Source:    core.DownloadSourceHuggingFace,
+						SourceURL: tc.sourceURL,
+						State:     "failed",
+						Error: &core.ApiError{
+							Code:    "model_download_failed",
+							Message: "model_download_failed",
+							Details: map[string]any{
+								"failure_stage": "download_open",
+								"failure_cause": "connection_error",
+							},
+						},
+					}
+					tt := renderThemed(func(c *ui.Context) {
+						s.renderRemoteDownloadRow(c, node, dl)
+					}, 760, 320)
+					settleFrames(tt)
+
+					joined := strings.Join(tt.Texts(), "\n")
+					if !strings.Contains(joined, l10n.TR("err.connection_error")) {
+						t.Fatalf("expected non-mirror remote row to preserve err.connection_error, got:\n%s", joined)
+					}
+					if !strings.Contains(joined, l10n.TR("downloads.model.hf_only_remote_hint")) {
+						t.Fatalf("expected non-mirror remote row to include downloads.model.hf_only_remote_hint, got:\n%s", joined)
+					}
+					if strings.Contains(joined, l10n.TR("downloads.error.connection_error_direct")) {
+						t.Fatalf("non-mirror remote row must not include downloads.error.connection_error_direct, got:\n%s", joined)
+					}
+					if strings.Contains(joined, l10n.TR("downloads.model.hf_only_remote_mirror_hint")) {
+						t.Fatalf("non-mirror remote row must not include downloads.model.hf_only_remote_mirror_hint, got:\n%s", joined)
+					}
+				})
+			}
 		})
 	}
 }
