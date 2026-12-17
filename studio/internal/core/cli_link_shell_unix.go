@@ -187,30 +187,31 @@ func probeUnixShellPath(ctx context.Context, env resolvedCLILinkEnv) string {
 		ctx = context.Background()
 	}
 
+	pathScript := unixShellPathProbeScript(shell.Kind == unixShellFish)
 	switch shell.Kind {
 	case unixShellZsh:
-		return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-lc", false, cmdEnv)
+		return probeUnixShellSentinelWithFallback(ctx, shell.Path, "-lic", "-lc", pathScript, cmdEnv)
 	case unixShellBash:
 		if env.goos == "darwin" {
-			return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-ic", false, cmdEnv)
+			return probeUnixShellSentinelWithFallback(ctx, shell.Path, "-lic", "-ic", pathScript, cmdEnv)
 		}
-		return probeUnixShellPathWithFallback(ctx, shell.Path, "-ic", "-lic", false, cmdEnv)
+		return probeUnixShellSentinelWithFallback(ctx, shell.Path, "-ic", "-lic", pathScript, cmdEnv)
 	case unixShellFish:
-		return probeUnixShellPathWithFallback(ctx, shell.Path, "-lic", "-lc", true, cmdEnv)
+		return probeUnixShellSentinelWithFallback(ctx, shell.Path, "-lic", "-lc", pathScript, cmdEnv)
 	case unixShellSh:
-		pathVal, _, _ := runUnixShellPathProbe(ctx, shell.Path, "-lc", false, cmdEnv)
+		pathVal, _, _ := runUnixShellSentinelProbe(ctx, shell.Path, "-lc", pathScript, cmdEnv)
 		return pathVal
 	default:
 		return ""
 	}
 }
 
-func probeUnixShellPathWithFallback(ctx context.Context, shellPath, primaryFlag, fallbackFlag string, isFish bool, cmdEnv []string) string {
-	if pathVal, ok, notFound := runUnixShellPathProbe(ctx, shellPath, primaryFlag, isFish, cmdEnv); ok || notFound {
-		return pathVal
+func probeUnixShellSentinelWithFallback(ctx context.Context, shellPath, primaryFlag, fallbackFlag string, buildScript func(startMarker, endMarker string) string, cmdEnv []string) string {
+	if val, ok, notFound := runUnixShellSentinelProbe(ctx, shellPath, primaryFlag, buildScript, cmdEnv); ok || notFound {
+		return val
 	}
-	pathVal, _, _ := runUnixShellPathProbe(ctx, shellPath, fallbackFlag, isFish, cmdEnv)
-	return pathVal
+	val, _, _ := runUnixShellSentinelProbe(ctx, shellPath, fallbackFlag, buildScript, cmdEnv)
+	return val
 }
 
 func buildUnixShellProbeEnv(env resolvedCLILinkEnv, shellPath, homeDir string) []string {
@@ -265,19 +266,18 @@ func probeUnixZshZdotdir(ctx context.Context, env resolvedCLILinkEnv, shellPath,
 		ctx = context.Background()
 	}
 	cmdEnv := buildUnixShellProbeEnv(env, shellPath, homeDir)
-	val, _, _ := runUnixShellSentinelProbe(ctx, shellPath, "-c", func(start, end string) string {
+	return probeUnixShellSentinelWithFallback(ctx, shellPath, "-lic", "-c", func(start, end string) string {
 		return fmt.Sprintf("command printf '\\n%%s%%s%%s\\n' '%s' \"${ZDOTDIR:-}\" '%s'", start, end)
 	}, cmdEnv)
-	return val
 }
 
-func runUnixShellPathProbe(ctx context.Context, shellPath, flag string, isFish bool, cmdEnv []string) (string, bool, bool) {
-	return runUnixShellSentinelProbe(ctx, shellPath, flag, func(start, end string) string {
+func unixShellPathProbeScript(isFish bool) func(startMarker, endMarker string) string {
+	return func(start, end string) string {
 		if isFish {
 			return fmt.Sprintf("printf '\\n%s%%s%s\\n' (string join : -- $PATH)", start, end)
 		}
 		return fmt.Sprintf("command printf '\\n%%s%%s%%s\\n' '%s' \"$PATH\" '%s'", start, end)
-	}, cmdEnv)
+	}
 }
 
 func runUnixShellSentinelProbe(ctx context.Context, shellPath, flag string, buildScript func(startMarker, endMarker string) string, cmdEnv []string) (string, bool, bool) {

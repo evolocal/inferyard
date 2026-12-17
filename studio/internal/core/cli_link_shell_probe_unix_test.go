@@ -350,36 +350,53 @@ func TestCLILinkZshZdotdirFromZshenv(t *testing.T) {
 	if err != nil {
 		t.Skip("zsh not found on host")
 	}
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	zdot := filepath.Join(home, ".config", "zsh")
-	writeTestFile(t, filepath.Join(home, ".zshenv"), "export ZDOTDIR=\"$HOME/.config/zsh\"\n")
-	// Reset PATH after macOS /etc/zprofile path_helper so host bins do not leak.
-	writeTestFile(t, filepath.Join(zdot, ".zprofile"), "export PATH=\"/usr/bin:/bin\"\n")
-	zdotZshrc := filepath.Join(zdot, ".zshrc")
-	writeTestFile(t, zdotZshrc, "# user\n")
-	studioExe, _ := makeStudioBundleFixture(t, tmp, "InferYard Studio")
-
-	t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
-		ExecutablePath: func() (string, error) { return studioExe, nil },
-		HomeDir:        func() (string, error) { return home, nil },
-		PathEnv:        func() string { return "/usr/bin:/bin" },
-		ShellEnv:       func() string { return zshPath },
-		EnvLookup:      func(string) (string, bool) { return "", false },
-		ProbeVersion:   func(context.Context, string) string { return "" },
-		ProbeShellPath: func(ctx context.Context) string { return probeUnixShellPath(ctx, currentCLILinkEnv()) },
-	}))
-
-	var svc *Service
-	st, apiErr := svc.InstallCLILink()
-	if apiErr != nil || st.State != CLILinkLinked || !st.InPATH || st.PathConfigFile != zdotZshrc {
-		t.Fatalf("InstallCLILink() = (%+v, %+v), want CLILinkLinked with PathConfigFile=%q", st, apiErr, zdotZshrc)
+	cases := []struct {
+		name   string
+		zshenv string
+	}{
+		{
+			name:   "unconditional",
+			zshenv: "export ZDOTDIR=\"$HOME/.config/zsh\"\n",
+		},
+		{
+			name:   "interactive_only",
+			zshenv: "[[ -o interactive ]] || return\nexport ZDOTDIR=\"$HOME/.config/zsh\"\n",
+		},
 	}
-	if _, statErr := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(statErr) {
-		t.Fatalf("must NOT create %s when ZDOTDIR is set in .zshenv", filepath.Join(home, ".zshrc"))
-	}
-	if got := runRealShellCommandV(t, zshPath, "-lic", home); !sameLinkLocation(got, st.LinkPath, runtime.GOOS) {
-		t.Fatalf("zsh -lic 'command -v inferyard' = %q, want %q", got, st.LinkPath)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			home := filepath.Join(tmp, "home")
+			zdot := filepath.Join(home, ".config", "zsh")
+			writeTestFile(t, filepath.Join(home, ".zshenv"), tc.zshenv)
+			// Reset PATH after macOS /etc/zprofile path_helper so host bins do not leak.
+			writeTestFile(t, filepath.Join(zdot, ".zprofile"), "export PATH=\"/usr/bin:/bin\"\n")
+			zdotZshrc := filepath.Join(zdot, ".zshrc")
+			writeTestFile(t, zdotZshrc, "# user\n")
+			studioExe, _ := makeStudioBundleFixture(t, tmp, "InferYard Studio")
+
+			t.Cleanup(SetTestCLILinkEnv(&CLILinkEnv{
+				ExecutablePath: func() (string, error) { return studioExe, nil },
+				HomeDir:        func() (string, error) { return home, nil },
+				PathEnv:        func() string { return "/usr/bin:/bin" },
+				ShellEnv:       func() string { return zshPath },
+				EnvLookup:      func(string) (string, bool) { return "", false },
+				ProbeVersion:   func(context.Context, string) string { return "" },
+				ProbeShellPath: func(ctx context.Context) string { return probeUnixShellPath(ctx, currentCLILinkEnv()) },
+			}))
+
+			var svc *Service
+			st, apiErr := svc.InstallCLILink()
+			if apiErr != nil || st.State != CLILinkLinked || !st.InPATH || st.PathConfigFile != zdotZshrc {
+				t.Fatalf("InstallCLILink() = (%+v, %+v), want CLILinkLinked with PathConfigFile=%q", st, apiErr, zdotZshrc)
+			}
+			if _, statErr := os.Lstat(filepath.Join(home, ".zshrc")); !os.IsNotExist(statErr) {
+				t.Fatalf("must NOT create %s when ZDOTDIR is set in .zshenv", filepath.Join(home, ".zshrc"))
+			}
+			if got := runRealShellCommandV(t, zshPath, "-lic", home); !sameLinkLocation(got, st.LinkPath, runtime.GOOS) {
+				t.Fatalf("zsh -lic 'command -v inferyard' = %q, want %q", got, st.LinkPath)
+			}
+		})
 	}
 }
 
