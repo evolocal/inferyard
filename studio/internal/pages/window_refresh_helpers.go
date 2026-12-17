@@ -131,11 +131,49 @@ func (s *viewState) commitRefreshBatch(batch refreshBatch, svc *core.Service) {
 		return
 	}
 	s.refreshing = false
-	if !s.applyRefreshBatch(batch) || batch.mask&refreshEngineVfy == 0 || svc == nil {
+	mask := effectiveRefreshMask(batch)
+	if !s.applyRefreshBatch(batch) {
+		if mask != refreshNone && svc != nil && !s.isHeadlessView() {
+			s.scheduleStaleRefreshRetry(mask)
+		}
 		return
 	}
-	if s.shouldVerifyEngines(batch.mask == refreshAll, s.engineVerifyVisible(), time.Now()) {
+	if mask&refreshEngineVfy == 0 || svc == nil {
+		return
+	}
+	if s.shouldVerifyEngines(mask == refreshAll, s.engineVerifyVisible(), time.Now()) {
 		go svc.VerifyEngines()
+	}
+}
+
+func (s *viewState) scheduleStaleRefreshRetry(mask refreshMask) {
+	if mask == refreshNone || s.service == nil || s.ctx == nil || s.ctx.Err() != nil {
+		return
+	}
+	s.staleRetryMu.Lock()
+	s.staleRetryMask |= mask
+	start := !s.staleRetryRunning
+	if start {
+		s.staleRetryRunning = true
+	}
+	s.staleRetryMu.Unlock()
+	if start {
+		go s.drainStaleRefreshRetries()
+	}
+}
+
+func (s *viewState) drainStaleRefreshRetries() {
+	for {
+		s.staleRetryMu.Lock()
+		mask := s.staleRetryMask
+		s.staleRetryMask = refreshNone
+		if mask == refreshNone || s.ctx == nil || s.ctx.Err() != nil {
+			s.staleRetryRunning = false
+			s.staleRetryMu.Unlock()
+			return
+		}
+		s.staleRetryMu.Unlock()
+		s.refreshMask(mask)
 	}
 }
 

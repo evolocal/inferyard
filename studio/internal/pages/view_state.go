@@ -386,6 +386,9 @@ type refreshRuntimeState struct {
 	refreshFailure     *core.ApiError
 	refreshMu          sync.Mutex
 	bgRefresh          bgRefreshCache
+	staleRetryMu       sync.Mutex
+	staleRetryMask     refreshMask
+	staleRetryRunning  bool
 	snapshotMu         sync.Mutex
 	snapshotSeq        uint64
 	appliedSnapshotSeq uint64

@@ -367,11 +367,15 @@ func (s *viewState) reconcileOpenedSweeps(b refreshBatch) {
 	}
 }
 
+func effectiveRefreshMask(b refreshBatch) refreshMask {
+	return pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
+}
+
 func (s *viewState) applyRefreshBatch(b refreshBatch) bool {
 	if !s.refreshBatchCurrent(b.epoch) {
 		return false
 	}
-	mask := pick(b.full && b.mask == refreshNone, refreshAll, b.mask)
+	mask := effectiveRefreshMask(b)
 	s.applyRefreshCoreAndDetail(b)
 	s.applySettings(b.settings)
 	s.applyRefreshHistoryAndReports(b, mask)

@@ -308,6 +308,8 @@ func (s *viewState) cleanWorkspaceArtifacts() {
 		if apiErr != nil {
 			return "", apiErr
 		}
+		s.cleanArtifactsSeq.Add(1)
+		s.bumpSettingsEpoch()
 		s.updateView(s.clearCleanedWorkspaceState)
 		return doneMsg, nil
 	})
@@ -317,8 +319,6 @@ func (s *viewState) clearCleanedWorkspaceState() {
 	s.clearBenchmark()
 	s.speed = &speedWorkspace{context: inferyard.ContextSpeed64K}
 	s.failure, s.failurePage, s.refreshFailure = nil, "", nil
-	s.cleanArtifactsSeq.Add(1)
-	s.bumpSettingsEpoch()
 	s.progress, s.candidate, s.candidateInvalid, s.bindingStale = nil, "", false, false
 	s.history, s.historyError, s.tasks, s.reports, s.reportsError = core.RunHistoryResponse{}, nil, nil, nil, nil
 	s.dropLocalUnifiedReports()

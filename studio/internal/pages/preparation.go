@@ -43,9 +43,6 @@ func (s *viewState) refreshBatchCurrent(epoch uint64) bool { return epoch == s.s
 func (s *viewState) syncSavedGroups(patch map[string]json.RawMessage, submitted settingDraft, value core.SettingsResponse) {
 	previousWorkspace := emptyText(s.settings.Effective.WorkspaceRoot)
 	s.settings = value
-	s.settingsEpochMu.Lock()
-	s.settingsEpoch++
-	s.settingsEpochMu.Unlock()
 	if _, ok := patch["workspace_root"]; ok {
 		if s.workspace == submitted.workspace {
 			s.workspace = savedWorkspaceField(value)
@@ -64,6 +61,7 @@ func (s *viewState) applySavedGroups(patch map[string]json.RawMessage, submitted
 func (s *viewState) persistSettings(patch map[string]json.RawMessage, submitted settingDraft, message string) (string, *core.ApiError) {
 	v, e := s.service.UpdateSettings(patch)
 	if e == nil {
+		s.bumpSettingsEpoch()
 		s.applySavedGroups(patch, submitted, v)
 	}
 	return message, e
