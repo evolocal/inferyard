@@ -1,32 +1,67 @@
 package provisioning
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
-func TestProbeHFMirrorOutcomes(t *testing.T) {
-	t.Run("active on 2xx api and direct file head", func(t *testing.T) {
-		var gotAPIPath, gotAccept, gotFilePath, gotFileMethod string
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == DefaultHFMirrorProbePath {
-				gotAPIPath = r.URL.Path
-				gotAccept = r.Header.Get("Accept")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"sha":"abc"}`))
+func startTestConnectProxy(t *testing.T) (string, func() []string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var targets []string
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
 				return
 			}
-			gotFilePath = r.URL.Path
-			gotFileMethod = r.Method
+			go func(c net.Conn) {
+				defer c.Close()
+				line, _ := bufio.NewReader(c).ReadString('\n')
+				fields := strings.Fields(line)
+				if len(fields) >= 2 && strings.EqualFold(fields[0], "CONNECT") {
+					mu.Lock()
+					targets = append(targets, fields[1])
+					mu.Unlock()
+				}
+				_, _ = c.Write([]byte("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"))
+			}(conn)
+		}
+	}()
+	take := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]string(nil), targets...)
+		targets = nil
+		return out
+	}
+	return "http://" + ln.Addr().String(), take
+}
+
+func TestProbeHFMirrorOutcomes(t *testing.T) {
+	t.Run("active on 2xx api", func(t *testing.T) {
+		var gotAPIPath, gotAccept string
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotAPIPath = r.URL.Path
+			gotAccept = r.Header.Get("Accept")
 			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"sha":"abc"}`))
 		}))
 		defer srv.Close()
 
@@ -41,104 +76,38 @@ func TestProbeHFMirrorOutcomes(t *testing.T) {
 		if res.Status != HFMirrorProbeActive || res.HTTPStatus != http.StatusOK || res.Endpoint != srv.URL {
 			t.Fatalf("unexpected active probe result: %+v", res)
 		}
-		if res.RedirectTarget != "" || res.Cause != "" {
-			t.Fatalf("expected empty RedirectTarget/Cause on active probe, got %+v", res)
+		if res.Cause != "" {
+			t.Fatalf("expected empty Cause on active probe, got %+v", res)
 		}
 		if gotAPIPath != DefaultHFMirrorProbePath || gotAccept != "application/json" {
 			t.Fatalf("api probe = path=%q accept=%q, want %q / application/json", gotAPIPath, gotAccept, DefaultHFMirrorProbePath)
 		}
-		if gotFilePath != DefaultHFMirrorFileProbePath || gotFileMethod != http.MethodHead {
-			t.Fatalf("file probe = method=%q path=%q, want HEAD %q", gotFileMethod, gotFilePath, DefaultHFMirrorFileProbePath)
-		}
 	})
 
-	t.Run("active when file resolves to mirror CDN", func(t *testing.T) {
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case DefaultHFMirrorProbePath:
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"sha":"abc"}`))
-			case DefaultHFMirrorFileProbePath:
-				w.Header().Set("Location", "https://cdn-lfs-us-1.hf-mirror.com/repos/smollm2.gguf")
-				w.WriteHeader(http.StatusFound)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
+	t.Run("active when mirror follows 302 redirect to origin or CDN", func(t *testing.T) {
+		originSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"sha":"abc"}`))
 		}))
-		defer srv.Close()
+		defer originSrv.Close()
 
-		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
+		mirrorSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://cas-bridge.xethub.hf.co"+r.URL.RequestURI(), http.StatusFound)
+		}))
+		defer mirrorSrv.Close()
+
+		originURL, _ := url.Parse(originSrv.URL)
+		mirrorURL, _ := url.Parse(mirrorSrv.URL)
+		client, err := NewHTTPClientWithTransport("", 5*time.Second, &mirrorRedirectTestRT{
+			mirrorTarget: mirrorURL, mirrorBase: mirrorSrv.Client().Transport,
+			originTarget: originURL, originBase: originSrv.Client().Transport,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{Endpoint: srv.URL, Client: client})
+		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{Endpoint: mirrorSrv.URL, Client: client})
 		if res.Status != HFMirrorProbeActive || res.HTTPStatus != http.StatusOK || res.Cause != "" {
-			t.Fatalf("expected active on mirror CDN redirect, got %+v", res)
-		}
-	})
-
-	t.Run("redirected_to_origin when file redirects to xethub.hf.co", func(t *testing.T) {
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case DefaultHFMirrorProbePath:
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"sha":"abc"}`))
-			case DefaultHFMirrorFileProbePath:
-				w.Header().Set("Location", "https://cas-bridge.xethub.hf.co/xet-bridge-us/demo/blob?Signature=secret#frag")
-				w.WriteHeader(http.StatusFound)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer srv.Close()
-
-		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{Endpoint: srv.URL, Client: client})
-		if res.Status != HFMirrorProbeRedirectedToOrigin || res.HTTPStatus != http.StatusFound || res.Cause != HFMirrorCauseFileRedirected {
-			t.Fatalf("expected file redirected_to_origin, got %+v", res)
-		}
-		if res.RedirectTarget != "https://cas-bridge.xethub.hf.co/xet-bridge-us/demo/blob" {
-			t.Fatalf("unsanitized file redirect_target: %q", res.RedirectTarget)
-		}
-	})
-
-	t.Run("file probe follows same-host redirect and falls back on 405", func(t *testing.T) {
-		var gotRange string
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case DefaultHFMirrorProbePath:
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte(`{"sha":"abc"}`))
-			case DefaultHFMirrorFileProbePath:
-				if r.Method == http.MethodHead {
-					w.WriteHeader(http.StatusMethodNotAllowed)
-					return
-				}
-				gotRange = r.Header.Get("Range")
-				w.Header().Set("Location", "/api/resolve-cache/models/demo.gguf")
-				w.WriteHeader(http.StatusTemporaryRedirect)
-			case "/api/resolve-cache/models/demo.gguf":
-				w.Header().Set("Location", "https://us.aws.cdn.hf.co/xet-bridge-us/demo/blob?Expires=123")
-				w.WriteHeader(http.StatusFound)
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer srv.Close()
-
-		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{Endpoint: srv.URL, Client: client})
-		if gotRange != "bytes=0-0" {
-			t.Fatalf("expected Range bytes=0-0 on 405 GET fallback, got %q", gotRange)
-		}
-		if res.Status != HFMirrorProbeRedirectedToOrigin || res.Cause != HFMirrorCauseFileRedirected || res.RedirectTarget != "https://us.aws.cdn.hf.co/xet-bridge-us/demo/blob" {
-			t.Fatalf("expected same-host hop to catch origin redirect, got %+v", res)
+			t.Fatalf("expected active when mirror follows 302 redirect, got %+v", res)
 		}
 	})
 
@@ -160,53 +129,6 @@ func TestProbeHFMirrorOutcomes(t *testing.T) {
 		})
 		if res.Status != HFMirrorProbeUnreachable || res.HTTPStatus != http.StatusOK || res.Cause != "unexpected_content" {
 			t.Fatalf("expected unreachable unexpected_content on HTML 200, got %+v", res)
-		}
-	})
-
-	t.Run("redirected_to_origin sanitizes target", func(t *testing.T) {
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Location", "https://user:secret@HUGGINGFACE.CO/api/models/unsloth/demo?token=xyz#section")
-			w.WriteHeader(http.StatusTemporaryRedirect)
-		}))
-		defer srv.Close()
-
-		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{
-			Endpoint: srv.URL,
-			Client:   client,
-		})
-		if res.Status != HFMirrorProbeRedirectedToOrigin || res.HTTPStatus != http.StatusTemporaryRedirect {
-			t.Fatalf("unexpected redirected probe result: %+v", res)
-		}
-		wantTarget := "https://HUGGINGFACE.CO/api/models/unsloth/demo"
-		if !strings.EqualFold(res.RedirectTarget, wantTarget) ||
-			strings.ContainsAny(res.RedirectTarget, "?#@") ||
-			strings.Contains(res.RedirectTarget, "secret") ||
-			strings.Contains(res.RedirectTarget, "token=") {
-			t.Fatalf("unsanitized redirect_target: %q", res.RedirectTarget)
-		}
-	})
-
-	t.Run("unexpected redirect treated as unreachable", func(t *testing.T) {
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Location", "https://other.example.com/status")
-			w.WriteHeader(http.StatusFound)
-		}))
-		defer srv.Close()
-
-		client, err := NewHTTPClientWithTransport("", 5*time.Second, srv.Client().Transport)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{
-			Endpoint: srv.URL,
-			Client:   client,
-		})
-		if res.Status != HFMirrorProbeUnreachable || res.HTTPStatus != http.StatusFound || res.Cause != "unexpected_redirect" {
-			t.Fatalf("unexpected non-origin redirect result: %+v", res)
 		}
 	})
 
@@ -247,6 +169,113 @@ func TestProbeHFMirrorOutcomes(t *testing.T) {
 			t.Fatalf("unexpected network error probe result: %+v", res)
 		}
 	})
+
+	t.Run("bypasses env HTTP/HTTPS proxy directly", func(t *testing.T) {
+		proxyURL, takeTargets := startTestConnectProxy(t)
+		t.Setenv("HTTPS_PROXY", proxyURL)
+		t.Setenv("HTTP_PROXY", proxyURL)
+		t.Setenv("NO_PROXY", "")
+		t.Setenv("no_proxy", "")
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		closedAddr := ln.Addr().String()
+		_ = ln.Close()
+
+		res := ProbeHFMirror(context.Background(), HFMirrorProbeOptions{
+			Endpoint: "https://" + closedAddr,
+			Timeout:  2 * time.Second,
+		})
+		if res.Status != HFMirrorProbeUnreachable {
+			t.Fatalf("expected unreachable against closed local port, got %+v", res)
+		}
+		if got := takeTargets(); len(got) != 0 {
+			t.Fatalf("expected ProbeHFMirror to bypass proxy completely, but proxy received CONNECT %v", got)
+		}
+	})
+}
+
+func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
+	proxyURL, takeTargets := startTestConnectProxy(t)
+	t.Setenv("HTTPS_PROXY", proxyURL)
+	t.Setenv("HTTP_PROXY", proxyURL)
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	t.Setenv("INFERYARD_NO_SYSTEM_PROXY", "1")
+	t.Setenv("HF_ENDPOINT", "")
+
+	// 1. Direct client helper returns nil proxy for HF mirror, and configured proxy otherwise.
+	mirrorClient, err := newHTTPClientForHF(proxyURL, "https://hf-mirror.com", true, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mirrorClient.CloseIdleConnections()
+	if p, err := mirrorClient.ProxyForURL("https://hf-mirror.com/api/models/demo"); err != nil || p != nil {
+		t.Fatalf("expected nil proxy for HF mirror client, got %v (err=%v)", p, err)
+	}
+	if p, err := mirrorClient.ProxyForURL("https://cas-bridge.xethub.hf.co/blob"); err != nil || p != nil {
+		t.Fatalf("expected nil proxy on redirect target for HF mirror client, got %v (err=%v)", p, err)
+	}
+
+	originClient, err := newHTTPClientForHF(proxyURL, "", true, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer originClient.CloseIdleConnections()
+	if p, err := originClient.ProxyForURL("https://huggingface.co/api/models/demo"); err != nil || p == nil || p.String() != proxyURL {
+		t.Fatalf("expected explicit proxy %s for origin HF client, got %v (err=%v)", proxyURL, p, err)
+	}
+
+	msClient, err := newHTTPClientForHF(proxyURL, "https://hf-mirror.com", false, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer msClient.CloseIdleConnections()
+	if p, err := msClient.ProxyForURL("https://modelscope.cn/api/v1/models/demo"); err != nil || p == nil || p.String() != proxyURL {
+		t.Fatalf("expected explicit proxy %s for non-HF (ModelScope) client, got %v (err=%v)", proxyURL, p, err)
+	}
+
+	// 2. Real ResolveModelURL & AcquireModel with HFEndpoint mirror bypass ProxyOrigin and HTTPS_PROXY.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedMirror := "https://" + ln.Addr().String()
+	_ = ln.Close()
+
+	_, _ = ResolveModelURL(context.Background(), ModelResolveOptions{
+		URL:         "https://huggingface.co/org/repo/blob/main/model.gguf",
+		ProxyOrigin: proxyURL,
+		HFEndpoint:  closedMirror,
+		Timeout:     2 * time.Second,
+	})
+	if got := takeTargets(); len(got) != 0 {
+		t.Fatalf("expected ResolveModelURL with HF mirror to bypass proxy, got CONNECT %v", got)
+	}
+
+	rev := strings.Repeat("c", 40)
+	_, _ = AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:      fmt.Sprintf("https://huggingface.co/org/repo/blob/%s/model.gguf", rev),
+		OutDir:      filepath.Join(t.TempDir(), "direct-mirror-acquire"),
+		ProxyOrigin: proxyURL,
+		HFEndpoint:  closedMirror,
+		Timeout:     2 * time.Second,
+	})
+	if got := takeTargets(); len(got) != 0 {
+		t.Fatalf("expected AcquireModel with HF mirror to bypass proxy, got CONNECT %v", got)
+	}
+
+	// 3. Without HF mirror, ResolveModelURL uses ProxyOrigin as before.
+	_, _ = ResolveModelURL(context.Background(), ModelResolveOptions{
+		URL:         "https://huggingface.co/org/repo/blob/main/model.gguf",
+		ProxyOrigin: proxyURL,
+		Timeout:     2 * time.Second,
+	})
+	if got := takeTargets(); len(got) == 0 || got[0] != "huggingface.co:443" {
+		t.Fatalf("expected ResolveModelURL without mirror to use proxy for huggingface.co:443, got %v", got)
+	}
 }
 
 type mirrorRedirectTestRT struct {
@@ -268,7 +297,7 @@ func (rt *mirrorRedirectTestRT) RoundTrip(req *http.Request) (*http.Response, er
 	return rt.mirrorBase.RoundTrip(cloned)
 }
 
-func TestAcquireModelMirrorBypassedObservability(t *testing.T) {
+func TestAcquireModelFollowsMirrorRedirectsNormally(t *testing.T) {
 	rev := strings.Repeat("e", 40)
 	payload := distinctPayload(32 * 1024)
 	dirFiles := map[string][]byte{
@@ -308,70 +337,13 @@ func TestAcquireModelMirrorBypassedObservability(t *testing.T) {
 	}))
 	defer originSrv.Close()
 
-	redirectingMirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target := "https://huggingface.co" + r.URL.RequestURI()
-		http.Redirect(w, r, target, http.StatusFound)
-	}))
-	defer redirectingMirror.Close()
-
-	directMirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/org/repo/resolve/"+rev+"/tiny.gguf" {
-			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-			w.WriteHeader(http.StatusOK)
-			if r.Method != http.MethodHead {
-				_, _ = w.Write(payload)
-			}
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer directMirror.Close()
-
-	originURL, _ := url.Parse(originSrv.URL)
-	redirectMirrorURL, _ := url.Parse(redirectingMirror.URL)
-	redirectClient, err := NewHTTPClientWithTransport("", 10*time.Second, &mirrorRedirectTestRT{
-		mirrorTarget: redirectMirrorURL, mirrorBase: redirectingMirror.Client().Transport,
-		originTarget: originURL, originBase: originSrv.Client().Transport,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Single-file download redirected from mirror to huggingface.co sets mirror_bypassed=true.
-	gotBypassed, err := AcquireModel(context.Background(), ModelAcquireOptions{
-		Source:     fmt.Sprintf("https://huggingface.co/org/repo/blob/%s/tiny.gguf", rev),
-		OutDir:     filepath.Join(t.TempDir(), "bypassed-single"),
-		HFEndpoint: redirectingMirror.URL,
-		Client:     redirectClient,
-	})
-	if err != nil {
-		t.Fatalf("AcquireModel bypassed single failed: %v", err)
-	}
-	if bypassed, ok := gotBypassed["mirror_bypassed"].(bool); !ok || !bypassed {
-		t.Fatalf("expected mirror_bypassed=true, got %+v", gotBypassed)
-	}
-
-	// 2. Directory download redirected from mirror to huggingface.co sets mirror_bypassed=true.
-	gotDirBypassed, err := AcquireModel(context.Background(), ModelAcquireOptions{
-		Source:     fmt.Sprintf("https://huggingface.co/org/dir/tree/%s", rev),
-		OutDir:     filepath.Join(t.TempDir(), "bypassed-dir"),
-		Kind:       "directory",
-		HFEndpoint: redirectingMirror.URL,
-		Client:     redirectClient,
-	})
-	if err != nil {
-		t.Fatalf("AcquireModel bypassed directory failed: %v", err)
-	}
-	if bypassed, ok := gotDirBypassed["mirror_bypassed"].(bool); !ok || !bypassed {
-		t.Fatalf("expected directory mirror_bypassed=true, got %+v", gotDirBypassed)
-	}
-
-	// 3. Single-file download redirected from mirror to cas-bridge.xethub.hf.co sets mirror_bypassed=true.
 	xetMirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		target := "https://cas-bridge.xethub.hf.co" + r.URL.RequestURI()
 		http.Redirect(w, r, target, http.StatusFound)
 	}))
 	defer xetMirror.Close()
+
+	originURL, _ := url.Parse(originSrv.URL)
 	xetMirrorURL, _ := url.Parse(xetMirror.URL)
 	xetClient, err := NewHTTPClientWithTransport("", 10*time.Second, &mirrorRedirectTestRT{
 		mirrorTarget: xetMirrorURL, mirrorBase: xetMirror.Client().Transport,
@@ -380,34 +352,31 @@ func TestAcquireModelMirrorBypassedObservability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotXetBypassed, err := AcquireModel(context.Background(), ModelAcquireOptions{
+
+	gotSingle, err := AcquireModel(context.Background(), ModelAcquireOptions{
 		Source:     fmt.Sprintf("https://huggingface.co/org/repo/blob/%s/tiny.gguf", rev),
-		OutDir:     filepath.Join(t.TempDir(), "bypassed-xet"),
+		OutDir:     filepath.Join(t.TempDir(), "xet-single"),
 		HFEndpoint: xetMirror.URL,
 		Client:     xetClient,
 	})
 	if err != nil {
-		t.Fatalf("AcquireModel xet-bypassed single failed: %v", err)
+		t.Fatalf("AcquireModel single through redirecting mirror failed: %v", err)
 	}
-	if bypassed, ok := gotXetBypassed["mirror_bypassed"].(bool); !ok || !bypassed {
-		t.Fatalf("expected mirror_bypassed=true on xethub.hf.co redirect, got %+v", gotXetBypassed)
+	if _, exists := gotSingle["mirror_bypassed"]; exists {
+		t.Fatalf("unexpected mirror_bypassed field on normal mirror download: %+v", gotSingle)
 	}
 
-	// 4. Direct mirror download omits mirror_bypassed.
-	directClient, err := NewHTTPClientWithTransport("", 10*time.Second, directMirror.Client().Transport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gotDirect, err := AcquireModel(context.Background(), ModelAcquireOptions{
-		Source:     fmt.Sprintf("https://huggingface.co/org/repo/blob/%s/tiny.gguf", rev),
-		OutDir:     filepath.Join(t.TempDir(), "direct-single"),
-		HFEndpoint: directMirror.URL,
-		Client:     directClient,
+	gotDir, err := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:     fmt.Sprintf("https://huggingface.co/org/dir/tree/%s", rev),
+		OutDir:     filepath.Join(t.TempDir(), "xet-dir"),
+		Kind:       "directory",
+		HFEndpoint: xetMirror.URL,
+		Client:     xetClient,
 	})
 	if err != nil {
-		t.Fatalf("AcquireModel direct mirror failed: %v", err)
+		t.Fatalf("AcquireModel directory through redirecting mirror failed: %v", err)
 	}
-	if _, exists := gotDirect["mirror_bypassed"]; exists {
-		t.Fatalf("expected mirror_bypassed to be omitted on direct mirror download, got %+v", gotDirect)
+	if _, exists := gotDir["mirror_bypassed"]; exists {
+		t.Fatalf("unexpected mirror_bypassed field on directory mirror download: %+v", gotDir)
 	}
 }

@@ -167,6 +167,15 @@ func deleteAuthorizationHeader(h http.Header) {
 	}
 }
 
+// NewDirectHTTPClient builds an HTTPClient that always dials directly, bypassing explicit,
+// environment, and OS system proxies while keeping idle timeouts and cross-origin auth stripping.
+func NewDirectHTTPClient(timeout time.Duration) (*HTTPClient, error) {
+	if timeout <= 0 {
+		return nil, NewPrepError("invalid_input", 2, nil)
+	}
+	return buildHTTPClient(timeout, nil, nil), nil
+}
+
 // NewHTTPClient builds an HTTPClient with explicit validated proxyOrigin (or live system proxy
 // with NO_PROXY/CIDR/wildcard bypass when proxyOrigin == "") and strict cross-origin auth stripping.
 func NewHTTPClient(proxyOrigin string, timeout time.Duration) (*HTTPClient, error) {
@@ -176,6 +185,28 @@ func NewHTTPClient(proxyOrigin string, timeout time.Duration) (*HTTPClient, erro
 // NewHTTPClientWithTransport builds an HTTPClient using a caller-supplied RoundTripper.
 func NewHTTPClientWithTransport(proxyOrigin string, timeout time.Duration, rt http.RoundTripper) (*HTTPClient, error) {
 	return newHTTPClientWithDeps(proxyOrigin, timeout, rt, defaultSystemProxyDeps())
+}
+
+func buildHTTPClient(timeout time.Duration, proxyFunc func(*http.Request) (*url.URL, error), customRT http.RoundTripper) *HTTPClient {
+	rt := customRT
+	if rt == nil {
+		dialTimeout := min(timeout, 30*time.Second)
+		dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+		rt = &http.Transport{
+			Proxy: proxyFunc, DialContext: dialer.DialContext, ForceAttemptHTTP2: true,
+			MaxIdleConns: 32, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second,
+			TLSHandshakeTimeout: dialTimeout, ExpectContinueTimeout: time.Second, ResponseHeaderTimeout: timeout,
+		}
+	} else if proxyFunc != nil {
+		if tr, ok := customRT.(*http.Transport); ok {
+			cloned := tr.Clone()
+			cloned.Proxy = proxyFunc
+			rt = cloned
+		}
+	}
+	hc := &HTTPClient{transport: rt, timeout: timeout, proxyFunc: proxyFunc}
+	hc.client = &http.Client{Transport: rt, CheckRedirect: hc.checkRedirect}
+	return hc
 }
 
 func newHTTPClientWithDeps(
@@ -207,41 +238,10 @@ func newHTTPClientWithDeps(
 			}
 		}
 	}
-	rt := customRT
-	if rt == nil {
-		dialTimeout := min(timeout, 30*time.Second)
-		dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
-		rt = &http.Transport{
-			Proxy: proxyFunc, DialContext: dialer.DialContext, ForceAttemptHTTP2: true,
-			MaxIdleConns: 32, MaxIdleConnsPerHost: 16, IdleConnTimeout: 90 * time.Second,
-			TLSHandshakeTimeout: dialTimeout, ExpectContinueTimeout: time.Second, ResponseHeaderTimeout: timeout,
-		}
-	} else if proxyFunc != nil {
-		if tr, ok := customRT.(*http.Transport); ok {
-			cloned := tr.Clone()
-			cloned.Proxy = proxyFunc
-			rt = cloned
-		}
-	}
-	hc := &HTTPClient{transport: rt, timeout: timeout, proxyFunc: proxyFunc}
-	hc.client = &http.Client{Transport: rt, CheckRedirect: hc.checkRedirect}
-	return hc, nil
+	return buildHTTPClient(timeout, proxyFunc, customRT), nil
 }
 
 type authOriginCtxKey struct{}
-
-type redirectObserverCtxKey struct{}
-
-// WithRedirectObserver attaches a read-only callback invoked on each HTTP redirect hop.
-func WithRedirectObserver(ctx context.Context, fn func(req *http.Request, via []*http.Request)) context.Context {
-	if fn == nil {
-		return ctx
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, redirectObserverCtxKey{}, fn)
-}
 
 func (c *HTTPClient) checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxHTTPRedirects {
@@ -253,9 +253,6 @@ func (c *HTTPClient) checkRedirect(req *http.Request, via []*http.Request) error
 	}
 	if OriginOfURL(req.URL) != allowed {
 		deleteAuthorizationHeader(req.Header)
-	}
-	if observer, ok := req.Context().Value(redirectObserverCtxKey{}).(func(*http.Request, []*http.Request)); ok && observer != nil {
-		observer(req, via)
 	}
 	return nil
 }

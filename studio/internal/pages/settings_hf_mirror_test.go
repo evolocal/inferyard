@@ -71,10 +71,9 @@ func TestSettingsHFMirrorEnableTriggersActiveProbe(t *testing.T) {
 	tt := renderThemed(s.generalSettingsView, 980, 1100)
 	settleFrames(tt)
 
-	// Dedicated network section exposes switch + inline Test button, no disable button yet.
+	// Dedicated network section exposes switch + inline Test button.
 	requireRole(t, tt, ui.RoleSwitch, l10n.TR("settings.hf_mirror.switch_label"))
 	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.probe_action"))
-	requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
 
 	click(t, tt, l10n.TR("settings.hf_mirror.switch_label"))
 	drain(t, 2) // persist commit + probe completion redraw
@@ -96,19 +95,18 @@ func TestSettingsHFMirrorEnableTriggersActiveProbe(t *testing.T) {
 	if !hasTextContaining(tt, provisioning.HFMirrorHost) {
 		t.Fatalf("expected active status mentioning %s, texts=%v", provisioning.HFMirrorHost, tt.Texts())
 	}
-	requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
 }
 
-func TestSettingsHFMirrorRedirectWarningAndInlineDisable(t *testing.T) {
+func TestSettingsHFMirrorUnreachableStatusAndClearOnDisable(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
 
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		return provisioning.HFMirrorProbeResult{
-			Endpoint:       opts.Endpoint,
-			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
-			HTTPStatus:     302,
-			RedirectTarget: "https://huggingface.co/api/models/demo",
+			Endpoint:   opts.Endpoint,
+			Status:     provisioning.HFMirrorProbeUnreachable,
+			HTTPStatus: 502,
+			Cause:      "upstream_http_error",
 		}
 	})
 	defer restore()
@@ -120,39 +118,37 @@ func TestSettingsHFMirrorRedirectWarningAndInlineDisable(t *testing.T) {
 	drain(t, 2)
 	settleFrames(tt)
 
-	// Redirected status displays warning referencing origin host and inline Disable Mirror button.
-	if !hasTextContaining(tt, "huggingface.co") {
-		t.Fatalf("expected redirected warning mentioning huggingface.co, texts=%v", tt.Texts())
+	unreachableText := l10n.TRf("settings.hf_mirror.status.unreachable", "host", provisioning.HFMirrorHost)
+	if !hasTextContaining(tt, unreachableText) {
+		t.Fatalf("expected unreachable status %q, texts=%v", unreachableText, tt.Texts())
 	}
-	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
 
-	// Clicking inline disable turns off use_hf_mirror, persists false, and clears warning immediately.
-	click(t, tt, l10n.TR("settings.hf_mirror.action.disable"))
+	// Turning off the mirror switch clears the probe status immediately.
+	click(t, tt, l10n.TR("settings.hf_mirror.switch_label"))
 	drain(t, 1)
 	settleFrames(tt)
 
 	if svc.UseHFMirror() || s.useHFMirror {
-		t.Fatalf("expected use_hf_mirror disabled after inline action, svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
+		t.Fatalf("expected use_hf_mirror disabled, svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
 	}
 	snap := s.hfMirrorProbe.snapshot()
 	if snap.probing || snap.hasResult {
 		t.Fatalf("expected probe state cleared after disable, got %+v", snap)
 	}
-	requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
-	if hasTextContaining(tt, "huggingface.co") {
-		t.Fatalf("expected redirected warning cleared after disable, texts=%v", tt.Texts())
+	if hasTextContaining(tt, unreachableText) {
+		t.Fatalf("expected unreachable status cleared after disable, texts=%v", tt.Texts())
 	}
 }
 
-func TestSettingsProxySaveAndClearReprobesMirror(t *testing.T) {
+func TestSettingsProxySaveAndClearPreservesDirectMirrorProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	_, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
 
 	var mu sync.Mutex
-	var proxies []string
+	var calls int
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		mu.Lock()
-		proxies = append(proxies, opts.ProxyOrigin)
+		calls++
 		mu.Unlock()
 		return provisioning.HFMirrorProbeResult{
 			Endpoint:   opts.Endpoint,
@@ -165,31 +161,31 @@ func TestSettingsProxySaveAndClearReprobesMirror(t *testing.T) {
 	tt := renderThemed(s.generalSettingsView, 980, 1200)
 	settleFrames(tt)
 
-	// Save a proxy while mirror is enabled -> triggers probe with new proxy.
+	// Trigger one explicit probe first so we have an active probe result.
+	click(t, tt, l10n.TR("settings.hf_mirror.probe_action"))
+	drain(t, 1)
+	settleFrames(tt)
+
+	// Save and clear download_proxy: because HF mirror connects directly, existing probe stays intact.
 	s.downloadProxy = "http://127.0.0.1:7890"
 	settleFrames(tt)
 	click(t, tt, l10n.TR("settings.proxy.save"))
-	// 1: applySavedGroups (which starts probe), 2: finishWorkOnTarget, 3: probe completion redraw.
-	drain(t, 3)
+	drain(t, 2)
 	settleFrames(tt)
 
-	mu.Lock()
-	afterSave := append([]string(nil), proxies...)
-	mu.Unlock()
-	if len(afterSave) != 1 || afterSave[0] != "http://127.0.0.1:7890" {
-		t.Fatalf("expected probe with saved proxy, got %v", afterSave)
-	}
-
-	// Clear proxy while mirror is enabled -> re-triggers probe with empty proxy.
 	click(t, tt, l10n.TR("settings.proxy.clear"))
-	drain(t, 3)
+	drain(t, 2)
 	settleFrames(tt)
 
 	mu.Lock()
-	afterClear := append([]string(nil), proxies...)
+	gotCalls := calls
 	mu.Unlock()
-	if len(afterClear) != 2 || afterClear[1] != "" {
-		t.Fatalf("expected second probe with cleared proxy, got %v", afterClear)
+	if gotCalls != 1 {
+		t.Fatalf("expected proxy save/clear not to re-probe direct HF mirror, got %d probe calls", gotCalls)
+	}
+	snap := s.hfMirrorProbe.snapshot()
+	if !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+		t.Fatalf("expected existing direct mirror probe result preserved, got %+v", snap)
 	}
 }
 
@@ -254,8 +250,8 @@ func TestSettingsDisableHFMirrorCancelsAndDropsStaleProbe(t *testing.T) {
 		}
 		return provisioning.HFMirrorProbeResult{
 			Endpoint:   opts.Endpoint,
-			Status:     provisioning.HFMirrorProbeRedirectedToOrigin,
-			HTTPStatus: 302,
+			Status:     provisioning.HFMirrorProbeUnreachable,
+			HTTPStatus: 502,
 		}
 	})
 	defer restore()
@@ -295,7 +291,6 @@ func TestSettingsDisableHFMirrorCancelsAndDropsStaleProbe(t *testing.T) {
 	if snap.probing || snap.hasResult {
 		t.Fatalf("expected stale probe result dropped after disable, got %+v", snap)
 	}
-	requireNoRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
 }
 
 func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
@@ -345,61 +340,6 @@ func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
 	}
 }
 
-func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
-	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
-
-	firstEntered := make(chan struct{}, 1)
-	firstCanceled := make(chan struct{}, 1)
-	secondDone := make(chan string, 1)
-	var mu sync.Mutex
-	var calls int
-	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
-		mu.Lock()
-		calls++
-		callNum := calls
-		mu.Unlock()
-		if callNum == 1 {
-			firstEntered <- struct{}{}
-			<-ctx.Done()
-			firstCanceled <- struct{}{}
-			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, Cause: "cancelled"}
-		}
-		secondDone <- opts.ProxyOrigin
-		return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
-	})
-	defer restore()
-
-	s.startHFMirrorProbe(true)
-	<-firstEntered
-
-	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_proxy": json.RawMessage(`"http://127.0.0.1:7890"`)})
-	if apiErr != nil {
-		t.Fatalf("UpdateSettings(download_proxy) failed: %+v", apiErr)
-	}
-	s.applySettings(updated)
-
-	select {
-	case <-firstCanceled:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for stale probe cancellation")
-	}
-	select {
-	case gotProxy := <-secondDone:
-		if gotProxy != "http://127.0.0.1:7890" {
-			t.Fatalf("expected reprobe with new proxy, got %q", gotProxy)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for reprobe after external proxy update")
-	}
-	drain(t, 1)
-
-	snap := s.hfMirrorProbe.snapshot()
-	if !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
-		t.Fatalf("expected new proxy probe applied: snap=%+v", snap)
-	}
-}
-
 func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "https://mirror.example.org")
 	svc, s, _ := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
@@ -437,43 +377,5 @@ func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.
 	snap := s.hfMirrorProbe.snapshot()
 	if snap.probing || snap.hasResult {
 		t.Fatalf("expected old hf-mirror.com probe cleared after switch off with env override, got %+v", snap)
-	}
-}
-
-func TestSettingsHFMirrorFileRedirectWarningShowsOriginHost(t *testing.T) {
-	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
-
-	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
-		return provisioning.HFMirrorProbeResult{
-			Endpoint:       opts.Endpoint,
-			Status:         provisioning.HFMirrorProbeRedirectedToOrigin,
-			HTTPStatus:     302,
-			RedirectTarget: "https://cas-bridge.xethub.hf.co/xet-bridge-us/demo/blob",
-			Cause:          provisioning.HFMirrorCauseFileRedirected,
-		}
-	})
-	defer restore()
-
-	tt := renderThemed(s.generalSettingsView, 980, 1100)
-	settleFrames(tt)
-
-	click(t, tt, l10n.TR("settings.hf_mirror.switch_label"))
-	drain(t, 2)
-	settleFrames(tt)
-
-	if !hasTextContaining(tt, "cas-bridge.xethub.hf.co") {
-		t.Fatalf("expected file-redirect warning mentioning cas-bridge.xethub.hf.co, texts=%v", tt.Texts())
-	}
-	if !hasTextContaining(tt, "ModelScope") {
-		t.Fatalf("expected file-redirect warning suggesting ModelScope, texts=%v", tt.Texts())
-	}
-	requireRole(t, tt, ui.RoleButton, l10n.TR("settings.hf_mirror.action.disable"))
-
-	click(t, tt, l10n.TR("settings.hf_mirror.action.disable"))
-	drain(t, 1)
-	settleFrames(tt)
-	if svc.UseHFMirror() || s.useHFMirror {
-		t.Fatalf("expected use_hf_mirror disabled after inline action, svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
 	}
 }

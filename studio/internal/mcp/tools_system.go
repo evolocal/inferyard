@@ -73,7 +73,7 @@ func systemReadTools() []Tool {
 		{
 			Meta: ToolMeta{
 				Name:        "hf_mirror_probe",
-				Description: "Probe whether the configured Hugging Face mirror endpoint serves metadata and weight downloads directly or redirects to Hugging Face origin hosts.",
+				Description: "Probe direct connectivity to the configured Hugging Face mirror endpoint (bypassing download and system proxies).",
 				InputSchema: objSchema(nil),
 				Annotations: readOnlyAnnotations("Probe Hugging Face Mirror", true),
 			},

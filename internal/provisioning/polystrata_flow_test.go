@@ -157,6 +157,9 @@ with open(` + fmt.Sprintf("%q", envLog) + `, "a", encoding="utf-8") as f:
         "hf_endpoint": os.environ.get("HF_ENDPOINT", ""),
         "disable_xet": os.environ.get("HF_HUB_DISABLE_XET", ""),
         "strata_source": os.environ.get("STRATA_SOURCE", ""),
+        "http_proxy": os.environ.get("HTTP_PROXY", ""),
+        "https_proxy": os.environ.get("HTTPS_PROXY", ""),
+        "no_proxy": os.environ.get("NO_PROXY", ""),
     }) + "\n")
 data_dir = Path(args[args.index("--data-dir") + 1])
 root = Path(__file__).resolve().parent.parent
@@ -184,6 +187,7 @@ if "--output" in args:
 	prepRes, err := PreparePolystrata(context.Background(), PolystrataPrepareOptions{
 		OutDir: outDir, DataDir: dataDir, Source: srcTar,
 		Family: "qwen", ModelSize: "Q2_0", Backend: "cuda", ModelSource: "huggingface",
+		ProxyOrigin:  "http://127.0.0.1:7890",
 		PlatformInfo: &lin, GPUProbe: linGPU, DiskFreeFn: diskOK, Env: callerEnv,
 		VenvCreatorFn: func(o string) (string, error) { return makeFakePolystrataVenv(t, o, "Linux"), nil },
 	})
@@ -198,6 +202,7 @@ if "--output" in args:
 	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
 		InstallationPath: instFile, Family: "qwen", ModelSize: "Q2_0",
 		Backend: "cuda", ModelSource: "huggingface",
+		ProxyOrigin:  "http://127.0.0.1:7890",
 		PlatformInfo: &lin, DiskFreeFn: diskOK, Env: callerEnv,
 	})
 	if err != nil {
@@ -222,6 +227,15 @@ if "--output" in args:
 		}
 		if got["hf_endpoint"] != "https://hf-mirror.com" || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
 			t.Fatalf("child run %d received unexpected env: %+v", i, got)
+		}
+		if i == 0 {
+			if got["https_proxy"] != "http://127.0.0.1:7890" || !strings.Contains(got["no_proxy"], "hf-mirror.com") || !strings.Contains(got["no_proxy"], "hf.co") {
+				t.Fatalf("prepare run expected proxy preserved with hf-mirror/hf.co in NO_PROXY, got %+v", got)
+			}
+		} else {
+			if got["http_proxy"] != "" || got["https_proxy"] != "" || got["no_proxy"] != "*" {
+				t.Fatalf("acquire run with HF mirror expected direct proxy bypass (NO_PROXY=*), got %+v", got)
+			}
 		}
 	}
 }
