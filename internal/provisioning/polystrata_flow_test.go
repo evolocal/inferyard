@@ -212,29 +212,63 @@ if "--output" in args:
 		t.Fatalf("AcquirePolystrataModel mutated caller Env map: unexpected STRATA_SOURCE=%q", val)
 	}
 
+	// Also verify inherited STRATA_SOURCE=modelscope / ms keeps ProxyOrigin even when HF_ENDPOINT is set.
+	msEnv := psEnvMap(nil)
+	msEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
+	msEnv["STRATA_SOURCE"] = "modelscope"
+	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
+		InstallationPath: instFile, Family: "qwen", ModelSize: "Q2_0",
+		Backend: "cuda", ModelSource: "",
+		ProxyOrigin:  "http://127.0.0.1:7890",
+		PlatformInfo: &lin, DiskFreeFn: diskOK, Env: msEnv,
+	})
+	if err != nil {
+		t.Fatalf("AcquirePolystrataModel(inherited modelscope) failed: %v", err)
+	}
+	msAliasEnv := psEnvMap(nil)
+	msAliasEnv["HF_ENDPOINT"] = "https://hf-mirror.com"
+	msAliasEnv["STRATA_SOURCE"] = "ms"
+	_, err = AcquirePolystrataModel(context.Background(), PolystrataModelAcquireOptions{
+		InstallationPath: instFile, Family: "qwen", ModelSize: "Q2_0",
+		Backend: "cuda", ModelSource: "",
+		ProxyOrigin:  "http://127.0.0.1:7890",
+		PlatformInfo: &lin, DiskFreeFn: diskOK, Env: msAliasEnv,
+	})
+	if err != nil {
+		t.Fatalf("AcquirePolystrataModel(inherited ms alias) failed: %v", err)
+	}
+
 	raw, err := os.ReadFile(envLog)
 	if err != nil {
 		t.Fatalf("read child env log: %v", err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 child setup.py runs (prepare + acquire), got %d: %s", len(lines), string(raw))
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 child setup.py runs (prepare + hf acquire + 2 inherited modelscope), got %d: %s", len(lines), string(raw))
 	}
 	for i, line := range lines {
 		var got map[string]string
 		if err := json.Unmarshal([]byte(line), &got); err != nil {
 			t.Fatalf("line %d invalid json %q: %v", i, line, err)
 		}
-		if got["hf_endpoint"] != "https://hf-mirror.com" || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
-			t.Fatalf("child run %d received unexpected env: %+v", i, got)
-		}
-		if i == 0 {
-			if got["https_proxy"] != "http://127.0.0.1:7890" || !strings.Contains(got["no_proxy"], "hf-mirror.com") || !strings.Contains(got["no_proxy"], "hf.co") {
-				t.Fatalf("prepare run expected proxy preserved with hf-mirror/hf.co in NO_PROXY, got %+v", got)
+		switch i {
+		case 0:
+			if got["hf_endpoint"] != "https://hf-mirror.com" || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
+				t.Fatalf("prepare run received unexpected env: %+v", got)
 			}
-		} else {
+			if got["https_proxy"] != "http://127.0.0.1:7890" || !strings.Contains(got["no_proxy"], "hf-mirror.com") || !strings.Contains(got["no_proxy"], "hf.co") || !strings.Contains(got["no_proxy"], "huggingface.co") {
+				t.Fatalf("prepare run expected proxy preserved with hf-mirror/hf.co/huggingface.co in NO_PROXY, got %+v", got)
+			}
+		case 1:
+			if got["hf_endpoint"] != "https://hf-mirror.com" || got["disable_xet"] != "1" || got["strata_source"] != "huggingface" {
+				t.Fatalf("acquire run received unexpected env: %+v", got)
+			}
 			if got["http_proxy"] != "" || got["https_proxy"] != "" || got["no_proxy"] != "*" {
 				t.Fatalf("acquire run with HF mirror expected direct proxy bypass (NO_PROXY=*), got %+v", got)
+			}
+		case 2, 3:
+			if got["https_proxy"] != "http://127.0.0.1:7890" || got["no_proxy"] == "*" || !strings.Contains(got["no_proxy"], "modelscope.cn") {
+				t.Fatalf("inherited modelscope run %d must preserve proxy with modelscope.cn NO_PROXY, got %+v", i, got)
 			}
 		}
 	}

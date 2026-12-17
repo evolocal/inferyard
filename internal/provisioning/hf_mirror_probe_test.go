@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -237,12 +238,14 @@ func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
 		t.Fatalf("expected explicit proxy %s for non-HF (ModelScope) client, got %v (err=%v)", proxyURL, p, err)
 	}
 
-	// 2. Real ResolveModelURL & AcquireModel with HFEndpoint mirror bypass ProxyOrigin and HTTPS_PROXY.
+	// 2. Real ResolveModelURL & AcquireModel with custom-port HFEndpoint mirror bypass ProxyOrigin
+	// for both canonical huggingface.co URLs and direct mirror-host URLs (including explicit port).
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	closedMirror := "https://" + ln.Addr().String()
+	closedMirrorAddr := ln.Addr().String()
+	closedMirror := "https://" + closedMirrorAddr
 	_ = ln.Close()
 
 	_, _ = ResolveModelURL(context.Background(), ModelResolveOptions{
@@ -264,10 +267,58 @@ func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
 		Timeout:     2 * time.Second,
 	})
 	if got := takeTargets(); len(got) != 0 {
-		t.Fatalf("expected AcquireModel with HF mirror to bypass proxy, got CONNECT %v", got)
+		t.Fatalf("expected AcquireModel(origin URL) with HF mirror to bypass proxy, got CONNECT %v", got)
 	}
 
-	// 3. Without HF mirror, ResolveModelURL uses ProxyOrigin as before.
+	_, _ = AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:      fmt.Sprintf("%s/org/repo/blob/%s/model.gguf", closedMirror, rev),
+		OutDir:      filepath.Join(t.TempDir(), "direct-port-mirror-acquire"),
+		ProxyOrigin: proxyURL,
+		HFEndpoint:  closedMirror,
+		Timeout:     2 * time.Second,
+	})
+	if got := takeTargets(); len(got) != 0 {
+		t.Fatalf("expected AcquireModel(custom-port mirror URL) to bypass proxy, got CONNECT %v", got)
+	}
+
+	// 3. Cross-platform main + companion keeps per-item proxy isolation:
+	// ModelScope main uses proxy while HF mirror companion bypasses proxy (size probe + download).
+	_, msMainErr := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:      fmt.Sprintf("https://modelscope.cn/org/repo/blob/%s/main.gguf", rev),
+		OutDir:      filepath.Join(t.TempDir(), "mixed-ms-main-hf-comp"),
+		ProxyOrigin: proxyURL,
+		HFEndpoint:  closedMirror,
+		Timeout:     2 * time.Second,
+		Companions: []ModelCompanionSpec{
+			{Role: "ple", SourceURL: fmt.Sprintf("%s/org/repo/blob/%s/mmproj.gguf", closedMirror, rev)},
+		},
+	})
+	if msMainErr == nil || strings.Contains(msMainErr.Error(), "invalid_model_source") {
+		t.Fatalf("unexpected preflight error on MS main + HF companion: %v", msMainErr)
+	}
+	if got := takeTargets(); !slices.Contains(got, "modelscope.cn:443") || slices.Contains(got, closedMirrorAddr) {
+		t.Fatalf("expected MS main to use proxy and HF mirror companion to bypass proxy, got CONNECT %v", got)
+	}
+
+	// Reverse direction: HF mirror main bypasses proxy while ModelScope companion uses proxy.
+	_, hfMainErr := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:      fmt.Sprintf("%s/org/repo/blob/%s/main.gguf", closedMirror, rev),
+		OutDir:      filepath.Join(t.TempDir(), "mixed-hf-main-ms-comp"),
+		ProxyOrigin: proxyURL,
+		HFEndpoint:  closedMirror,
+		Timeout:     2 * time.Second,
+		Companions: []ModelCompanionSpec{
+			{Role: "ple", SourceURL: fmt.Sprintf("https://modelscope.cn/org/repo/blob/%s/mmproj.gguf", rev)},
+		},
+	})
+	if hfMainErr == nil || strings.Contains(hfMainErr.Error(), "invalid_model_source") {
+		t.Fatalf("unexpected preflight error on HF main + MS companion: %v", hfMainErr)
+	}
+	if got := takeTargets(); !slices.Contains(got, "modelscope.cn:443") || slices.Contains(got, closedMirrorAddr) {
+		t.Fatalf("expected HF mirror main to bypass proxy and MS companion to use proxy, got CONNECT %v", got)
+	}
+
+	// 4. Without HF mirror, ResolveModelURL uses ProxyOrigin as before.
 	_, _ = ResolveModelURL(context.Background(), ModelResolveOptions{
 		URL:         "https://huggingface.co/org/repo/blob/main/model.gguf",
 		ProxyOrigin: proxyURL,
@@ -297,7 +348,7 @@ func (rt *mirrorRedirectTestRT) RoundTrip(req *http.Request) (*http.Response, er
 	return rt.mirrorBase.RoundTrip(cloned)
 }
 
-func TestAcquireModelFollowsMirrorRedirectsNormally(t *testing.T) {
+func TestAcquireModelMirrorBypassedObservability(t *testing.T) {
 	rev := strings.Repeat("e", 40)
 	payload := distinctPayload(32 * 1024)
 	dirFiles := map[string][]byte{
@@ -343,6 +394,19 @@ func TestAcquireModelFollowsMirrorRedirectsNormally(t *testing.T) {
 	}))
 	defer xetMirror.Close()
 
+	directMirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/org/repo/resolve/"+rev+"/tiny.gguf" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(payload)
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer directMirror.Close()
+
 	originURL, _ := url.Parse(originSrv.URL)
 	xetMirrorURL, _ := url.Parse(xetMirror.URL)
 	xetClient, err := NewHTTPClientWithTransport("", 10*time.Second, &mirrorRedirectTestRT{
@@ -363,7 +427,10 @@ func TestAcquireModelFollowsMirrorRedirectsNormally(t *testing.T) {
 		t.Fatalf("AcquireModel single through redirecting mirror failed: %v", err)
 	}
 	if _, exists := gotSingle["mirror_bypassed"]; exists {
-		t.Fatalf("unexpected mirror_bypassed field on normal mirror download: %+v", gotSingle)
+		t.Fatalf("unexpected mirror_bypassed field on redirecting mirror download: %+v", gotSingle)
+	}
+	if bytesGot, _ := gotSingle["bytes"].(int64); bytesGot != int64(len(payload)) {
+		t.Fatalf("single bytes = %d, want %d", bytesGot, len(payload))
 	}
 
 	gotDir, err := AcquireModel(context.Background(), ModelAcquireOptions{
@@ -378,5 +445,25 @@ func TestAcquireModelFollowsMirrorRedirectsNormally(t *testing.T) {
 	}
 	if _, exists := gotDir["mirror_bypassed"]; exists {
 		t.Fatalf("unexpected mirror_bypassed field on directory mirror download: %+v", gotDir)
+	}
+
+	directClient, err := NewHTTPClientWithTransport("", 10*time.Second, directMirror.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDirect, err := AcquireModel(context.Background(), ModelAcquireOptions{
+		Source:     fmt.Sprintf("https://huggingface.co/org/repo/blob/%s/tiny.gguf", rev),
+		OutDir:     filepath.Join(t.TempDir(), "direct-single"),
+		HFEndpoint: directMirror.URL,
+		Client:     directClient,
+	})
+	if err != nil {
+		t.Fatalf("AcquireModel direct mirror failed: %v", err)
+	}
+	if _, exists := gotDirect["mirror_bypassed"]; exists {
+		t.Fatalf("unexpected mirror_bypassed field on direct mirror download: %+v", gotDirect)
+	}
+	if bytesGot, _ := gotDirect["bytes"].(int64); bytesGot != int64(len(payload)) {
+		t.Fatalf("direct bytes = %d, want %d", bytesGot, len(payload))
 	}
 }

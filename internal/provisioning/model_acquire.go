@@ -438,13 +438,10 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
 	opts.Timeout = pre.timeout
 	opts.ExpectedSHA256 = pre.primaryExpectedSHA256
-	isDirectHFMirror := sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint) && isHFMirrorEndpoint(opts.HFEndpoint)
-	if isDirectHFMirror {
-		opts.ProxyOrigin = ""
-	}
+	isHFSource := sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
 	client := opts.Client
 	if client == nil {
-		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint), pre.timeout); err != nil {
+		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, isHFSource, pre.timeout); err != nil {
 			return nil, err
 		}
 		defer client.CloseIdleConnections()

@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	HFMirrorProbeActive        = "active"
-	HFMirrorProbeUnreachable   = "unreachable"
-	DefaultHFMirrorProbePath   = "/api/models/unsloth/SmolLM2-135M-Instruct-GGUF/revision/main"
+	HFMirrorProbeActive         = "active"
+	HFMirrorProbeUnreachable    = "unreachable"
+	DefaultHFMirrorProbePath    = "/api/models/unsloth/SmolLM2-135M-Instruct-GGUF/revision/main"
 	defaultHFMirrorProbeTimeout = 8 * time.Second
 )
 
@@ -63,10 +63,42 @@ func newHTTPClientForHF(proxyOrigin, hfEndpoint string, isHF bool, timeout time.
 
 func sourceURLIsHuggingFace(sourceURL, hfEndpoint string) bool {
 	u, err := url.Parse(strings.TrimSpace(sourceURL))
-	if err != nil || u.Hostname() == "" {
+	if err != nil || u.Host == "" {
 		return false
 	}
-	return platformForHostWithEndpoint(u.Hostname(), hfEndpoint) == "huggingface"
+	return platformForHostWithEndpoint(u.Host, hfEndpoint) == "huggingface"
+}
+
+func itemHTTPClient(it stagedBundleItem, fallback *HTTPClient) *HTTPClient {
+	if it.client != nil {
+		return it.client
+	}
+	return fallback
+}
+
+func newCompanionClientResolver(
+	opts ModelAcquireOptions, primaryPlatform string, primaryClient *HTTPClient,
+) (func(compPlatform string) (*HTTPClient, error), func()) {
+	var altClient *HTTPClient
+	resolve := func(compPlatform string) (*HTTPClient, error) {
+		if opts.Client != nil || !isHFMirrorEndpoint(opts.HFEndpoint) || compPlatform == primaryPlatform {
+			return primaryClient, nil
+		}
+		if altClient == nil {
+			c, err := newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, compPlatform == "huggingface", opts.Timeout)
+			if err != nil {
+				return nil, err
+			}
+			altClient = c
+		}
+		return altClient, nil
+	}
+	cleanup := func() {
+		if altClient != nil {
+			altClient.CloseIdleConnections()
+		}
+	}
+	return resolve, cleanup
 }
 
 func ensureLeadingSlash(p string) string {

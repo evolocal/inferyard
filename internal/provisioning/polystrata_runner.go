@@ -86,20 +86,6 @@ func psReplaceNoProxyEnv(env []string, value string) []string {
 	return append(filtered, "NO_PROXY="+value, "no_proxy="+value)
 }
 
-func psStripProxyEnv(env []string) []string {
-	filtered := make([]string, 0, len(env))
-	for _, entry := range env {
-		if k, _, ok := strings.Cut(entry, "="); ok {
-			switch strings.ToLower(k) {
-			case "http_proxy", "https_proxy", "all_proxy":
-				continue
-			}
-		}
-		filtered = append(filtered, entry)
-	}
-	return filtered
-}
-
 func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv map[string]string) ([]string, error) {
 	cfgDir := filepath.Join(root, ConfigDirName)
 	if psExistsLstat(cfgDir) && (psIsLinkedPath(cfgDir) || !psIsDirPath(cfgDir)) {
@@ -126,14 +112,16 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv 
 	for k, v := range envMap {
 		baseEnv = append(baseEnv, k+"="+v)
 	}
+	effectiveSource := strings.ToLower(strings.TrimSpace(psLookupEnvValue(envMap, "STRATA_SOURCE")))
+	isModelScopeSource := effectiveSource == "modelscope" || effectiveSource == "ms"
 	hfEndpointRaw := strings.TrimSpace(psLookupEnvValue(envMap, "HF_ENDPOINT"))
 	effHFEndpoint := normalizeHFEndpoint(hfEndpointRaw)
-	isHFMirror := !strings.EqualFold(strings.TrimSpace(modelSource), "modelscope") &&
+	isHFMirror := !isModelScopeSource &&
 		hfEndpointRaw != "" && !isHFOriginHost(endpointHostname(effHFEndpoint))
 	if isHFMirror && mode == "jsonl" {
 		// Force direct connections for HF mirror model downloads, bypassing explicit,
 		// environment, and OS system proxies (including macOS _scproxy via NO_PROXY=*).
-		return psReplaceNoProxyEnv(psStripProxyEnv(baseEnv), "*"), nil
+		return psReplaceNoProxyEnv(stripSubprocessProxyEnv(baseEnv), "*"), nil
 	}
 	runEnv, err := ApplySubprocessProxyEnv(baseEnv, proxyOrigin, "")
 	if err != nil {
@@ -144,10 +132,11 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv 
 		merged := MergeNoProxy(
 			psLookupEnvValue(envMap, "NO_PROXY"),
 			psLookupEnvValue(envMap, "no_proxy"),
-			mirrorHost, "."+mirrorHost, HFMirrorHost, "."+HFMirrorHost, "hf.co", ".hf.co",
+			mirrorHost, "."+mirrorHost, HFMirrorHost, "."+HFMirrorHost,
+			"hf.co", ".hf.co", "huggingface.co", ".huggingface.co",
 		)
 		runEnv = psReplaceNoProxyEnv(runEnv, merged)
-	} else if proxyOrigin != "" && strings.EqualFold(strings.TrimSpace(modelSource), "modelscope") {
+	} else if proxyOrigin != "" && isModelScopeSource {
 		merged := MergeNoProxy(psLookupEnvValue(envMap, "NO_PROXY"), psLookupEnvValue(envMap, "no_proxy"), "modelscope.cn", ".modelscope.cn")
 		runEnv = psReplaceNoProxyEnv(runEnv, merged)
 	}

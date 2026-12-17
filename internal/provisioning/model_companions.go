@@ -253,6 +253,27 @@ func primarySHAFromEntries(entries []map[string]any, primaryRelPath string) stri
 	return ""
 }
 
+func newCompanionStagedItem(
+	relPath, partName, primaryPlatform string, comp resolvedModelCompanion,
+	opts ModelAcquireOptions, mainAuth *URLOrigin, resolveClient func(string) (*HTTPClient, error),
+) (stagedBundleItem, error) {
+	omitTok, compAuth := companionItemAuth(primaryPlatform, comp, mainAuth)
+	compClient, err := resolveClient(comp.source.Platform)
+	if err != nil {
+		return stagedBundleItem{}, err
+	}
+	return stagedBundleItem{
+		relPath:        relPath,
+		url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
+		partName:       partName,
+		expectedSize:   comp.expectedSize,
+		expectedSHA256: comp.expectedSHA256,
+		authOrigin:     compAuth,
+		omitToken:      omitTok,
+		client:         compClient,
+	}, nil
+}
+
 func acquireBundledGGUFWithCompanions(
 	ctx context.Context, source ModelSource, companions []resolvedModelCompanion,
 	opts ModelAcquireOptions, token string, client *HTTPClient, emitter *ProgressEmitter,
@@ -266,6 +287,8 @@ func acquireBundledGGUFWithCompanions(
 	mainPart := partNameForRelPath(mainName, 0, usedParts)
 	allowedParts[mainPart] = true
 	mainAuth := authOriginForHost(source.Host(), token, opts.HFEndpoint)
+	resolveCompClient, cleanupCompClients := newCompanionClientResolver(opts, source.Platform, client)
+	defer cleanupCompClients()
 	items = append(items, stagedBundleItem{
 		relPath:        mainName,
 		url:            buildFileDownloadURLWithEndpoint(source.Platform, source.Repository, source.Revision, source.Path, opts.HFEndpoint),
@@ -277,16 +300,11 @@ func acquireBundledGGUFWithCompanions(
 		finalNames[comp.filename] = true
 		compPart := partNameForRelPath(comp.filename, i+1, usedParts)
 		allowedParts[compPart] = true
-		omitTok, compAuth := companionItemAuth(source.Platform, comp, mainAuth)
-		items = append(items, stagedBundleItem{
-			relPath:        comp.filename,
-			url:            buildFileDownloadURLWithEndpoint(comp.source.Platform, comp.source.Repository, comp.source.Revision, comp.source.Path, opts.HFEndpoint),
-			partName:       compPart,
-			expectedSize:   comp.expectedSize,
-			expectedSHA256: comp.expectedSHA256,
-			authOrigin:     compAuth,
-			omitToken:      omitTok,
-		})
+		it, err := newCompanionStagedItem(comp.filename, compPart, source.Platform, comp, opts, mainAuth, resolveCompClient)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, it)
 	}
 	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
 	if err != nil {
@@ -298,7 +316,7 @@ func acquireBundledGGUFWithCompanions(
 		}
 		if items[i].expectedSize == nil {
 			itemTok, itemAuth := itemTokenAndAuth(items[i], token, mainAuth)
-			items[i].expectedSize = probeOptionalSize(ctx, client, items[i].url, itemTok, itemAuth)
+			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
 		}
 	}
 	if isContextCanceled(ctx, nil) {

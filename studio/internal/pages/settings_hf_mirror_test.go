@@ -97,7 +97,7 @@ func TestSettingsHFMirrorEnableTriggersActiveProbe(t *testing.T) {
 	}
 }
 
-func TestSettingsHFMirrorUnreachableStatusAndClearOnDisable(t *testing.T) {
+func TestSettingsHFMirrorRedirectWarningAndInlineDisable(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
 
@@ -122,6 +122,9 @@ func TestSettingsHFMirrorUnreachableStatusAndClearOnDisable(t *testing.T) {
 	if !hasTextContaining(tt, unreachableText) {
 		t.Fatalf("expected unreachable status %q, texts=%v", unreachableText, tt.Texts())
 	}
+	if hasTextContaining(tt, "huggingface.co") {
+		t.Fatalf("direct probe status must not show origin-redirect warning, texts=%v", tt.Texts())
+	}
 
 	// Turning off the mirror switch clears the probe status immediately.
 	click(t, tt, l10n.TR("settings.hf_mirror.switch_label"))
@@ -140,7 +143,7 @@ func TestSettingsHFMirrorUnreachableStatusAndClearOnDisable(t *testing.T) {
 	}
 }
 
-func TestSettingsProxySaveAndClearPreservesDirectMirrorProbe(t *testing.T) {
+func TestSettingsProxySaveAndClearReprobesMirror(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	_, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
 
@@ -340,6 +343,59 @@ func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
 	}
 }
 
+func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+
+	firstEntered := make(chan struct{}, 1)
+	releaseFirst := make(chan struct{})
+	var mu sync.Mutex
+	var calls int
+	var canceled bool
+	restore := core.SetTestProbeHFMirror(func(ctx context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		mu.Lock()
+		calls++
+		mu.Unlock()
+		select {
+		case firstEntered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			mu.Lock()
+			canceled = true
+			mu.Unlock()
+			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeUnreachable, Cause: "cancelled"}
+		case <-releaseFirst:
+			return provisioning.HFMirrorProbeResult{Endpoint: opts.Endpoint, Status: provisioning.HFMirrorProbeActive, HTTPStatus: 200}
+		}
+	})
+	defer restore()
+
+	s.startHFMirrorProbe(true)
+	<-firstEntered
+
+	// External proxy updates do not cancel or re-run the direct HF mirror probe.
+	updated, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_proxy": json.RawMessage(`"http://127.0.0.1:7890"`)})
+	if apiErr != nil {
+		t.Fatalf("UpdateSettings(download_proxy) failed: %+v", apiErr)
+	}
+	s.applySettings(updated)
+	close(releaseFirst)
+	drain(t, 1)
+
+	mu.Lock()
+	gotCalls, wasCanceled := calls, canceled
+	mu.Unlock()
+	if wasCanceled || gotCalls != 1 {
+		t.Fatalf("external proxy update must preserve in-flight direct probe: canceled=%v calls=%d", wasCanceled, gotCalls)
+	}
+	snap := s.hfMirrorProbe.snapshot()
+	if !snap.hasResult || snap.result.Status != provisioning.HFMirrorProbeActive {
+		t.Fatalf("expected direct mirror probe result applied: snap=%+v", snap)
+	}
+}
+
 func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "https://mirror.example.org")
 	svc, s, _ := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
@@ -377,5 +433,43 @@ func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.
 	snap := s.hfMirrorProbe.snapshot()
 	if snap.probing || snap.hasResult {
 		t.Fatalf("expected old hf-mirror.com probe cleared after switch off with env override, got %+v", snap)
+	}
+}
+
+func TestSettingsHFMirrorFileRedirectWarningShowsOriginHost(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: false})
+
+	var probedEndpoint string
+	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
+		probedEndpoint = opts.Endpoint
+		return provisioning.HFMirrorProbeResult{
+			Endpoint:   opts.Endpoint,
+			Status:     provisioning.HFMirrorProbeActive,
+			HTTPStatus: 200,
+		}
+	})
+	defer restore()
+
+	tt := renderThemed(s.generalSettingsView, 980, 1100)
+	settleFrames(tt)
+
+	// Manual Test while switch is off still probes hf-mirror.com directly and shows active status.
+	click(t, tt, l10n.TR("settings.hf_mirror.probe_action"))
+	drain(t, 1)
+	settleFrames(tt)
+
+	if probedEndpoint != core.HFMirrorEndpoint {
+		t.Fatalf("expected manual probe to target %q, got %q", core.HFMirrorEndpoint, probedEndpoint)
+	}
+	activeText := l10n.TRf("settings.hf_mirror.status.active", "host", provisioning.HFMirrorHost)
+	if !hasTextContaining(tt, activeText) {
+		t.Fatalf("expected active status %q, texts=%v", activeText, tt.Texts())
+	}
+	if hasTextContaining(tt, "cas-bridge.xethub.hf.co") {
+		t.Fatalf("direct probe UI must not warn on 302 targets, texts=%v", tt.Texts())
+	}
+	if svc.UseHFMirror() || s.useHFMirror {
+		t.Fatalf("manual probe must not toggle use_hf_mirror, svc=%v ui=%v", svc.UseHFMirror(), s.useHFMirror)
 	}
 }

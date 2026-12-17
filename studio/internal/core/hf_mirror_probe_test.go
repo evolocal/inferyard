@@ -112,6 +112,43 @@ func TestServiceProbeHFMirror(t *testing.T) {
 	}
 }
 
+func TestDownloadResultMirrorBypassedPropagation(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	res, ok := parseModelDownloadResult(map[string]any{
+		"bytes":  int64(4096),
+		"sha256": sha,
+	}, t.TempDir())
+	if !ok || res.Bytes != 4096 || res.Sha256 != sha {
+		t.Fatalf("parseModelDownloadResult failed: ok=%v res=%+v", ok, res)
+	}
+
+	s := newNoCLIW3aService(t, t.TempDir())
+	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("true")})
+	mustAPI(t, apiErr)
+	rev := strings.Repeat("b", 40)
+	pinnedURL := "https://huggingface.co/org/repo/blob/" + rev + "/tiny.gguf"
+
+	var gotEndpoint string
+	restore := SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
+		gotEndpoint = opts.HFEndpoint
+		return map[string]any{
+			"bytes":  int64(2048),
+			"sha256": sha,
+		}, nil
+	})
+	defer restore()
+
+	task, apiErr := s.CreateModelDownload(CreateDownloadRequest{SourceUrl: pinnedURL, OutName: "direct-mirror-model"}, "")
+	mustAPI(t, apiErr)
+	done := waitDownloadState(t, s, func(d DownloadTask) bool { return d.TaskId == task.TaskId && d.State == "done" })
+	if gotEndpoint != HFMirrorEndpoint {
+		t.Fatalf("expected HFEndpoint=%q, got %q", HFMirrorEndpoint, gotEndpoint)
+	}
+	if done.Result == nil || done.Result.Bytes != 2048 || done.Result.Sha256 != sha {
+		t.Fatalf("unexpected DownloadTask.Result: %+v", done.Result)
+	}
+}
+
 func TestStartNodeDownloadPassesHFEndpointForModel(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	ctx := context.Background()

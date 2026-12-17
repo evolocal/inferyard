@@ -387,13 +387,7 @@ func resolveEffectiveProxyWithDeps(proxyOrigin, targetURL string, deps systemPro
 	return detected, nil
 }
 
-// ApplySubprocessProxyEnv strips inherited proxy vars so stale proxies never leak, then sets
-// HTTP_PROXY/HTTPS_PROXY/http_proxy/https_proxy when an effective proxy applies to targetURL.
-func ApplySubprocessProxyEnv(env []string, proxyOrigin, targetURL string) ([]string, error) {
-	effective, err := ResolveEffectiveProxy(proxyOrigin, targetURL)
-	if err != nil {
-		return nil, err
-	}
+func stripSubprocessProxyEnv(env []string) []string {
 	out := make([]string, 0, len(env)+4)
 	for _, entry := range env {
 		if key, _, ok := strings.Cut(entry, "="); ok {
@@ -403,6 +397,17 @@ func ApplySubprocessProxyEnv(env []string, proxyOrigin, targetURL string) ([]str
 		}
 		out = append(out, entry)
 	}
+	return out
+}
+
+// ApplySubprocessProxyEnv strips inherited proxy vars so stale proxies never leak, then sets
+// HTTP_PROXY/HTTPS_PROXY/http_proxy/https_proxy when an effective proxy applies to targetURL.
+func ApplySubprocessProxyEnv(env []string, proxyOrigin, targetURL string) ([]string, error) {
+	effective, err := ResolveEffectiveProxy(proxyOrigin, targetURL)
+	if err != nil {
+		return nil, err
+	}
+	out := stripSubprocessProxyEnv(env)
 	if effective != "" {
 		out = append(out, "HTTPS_PROXY="+effective, "HTTP_PROXY="+effective, "https_proxy="+effective, "http_proxy="+effective)
 	}
