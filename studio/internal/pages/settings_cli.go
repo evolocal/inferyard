@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -86,7 +87,11 @@ func (s *viewState) notifyCLILinkActionResult(loc string, st core.CLILinkStatus,
 	}
 	switch st.State {
 	case core.CLILinkLinked:
-		s.enqueueStatusToast(l10n.T(loc, "settings.cli.toast.linked"))
+		if file := cliLinkDisplayProfileFile(st); file != "" {
+			s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_profile_updated", "file", file))
+		} else {
+			s.enqueueStatusToast(l10n.T(loc, "settings.cli.toast.linked"))
+		}
 	case core.CLILinkLinkedNotInPATH:
 		s.enqueueStatusToast(l10n.Tf(loc, "settings.cli.toast.linked_not_in_path", "dir", cliLinkDisplayDir(st.LinkPath)))
 	case core.CLILinkConflict:
@@ -120,6 +125,36 @@ func cliLinkDisplayDir(linkPath string) string {
 		return filepath.Dir(trimmed)
 	}
 	return "~/.local/bin"
+}
+
+func cliLinkDisplayProfileFile(st core.CLILinkStatus) string {
+	target := strings.TrimSpace(st.PathConfigFile)
+	if target == "" {
+		return ""
+	}
+	cleanTarget := filepath.Clean(target)
+	homes := make([]string, 0, 2)
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		homes = append(homes, filepath.Clean(home))
+	}
+	if link := strings.TrimSpace(st.LinkPath); link != "" {
+		binDir := filepath.Dir(filepath.Clean(link))
+		localDir := filepath.Dir(binDir)
+		if filepath.Base(binDir) == "bin" && filepath.Base(localDir) == ".local" {
+			if linkHome := filepath.Dir(localDir); linkHome != "" && linkHome != localDir {
+				homes = append(homes, linkHome)
+			}
+		}
+	}
+	for _, home := range homes {
+		if cleanTarget == home {
+			return "~"
+		}
+		if strings.HasPrefix(cleanTarget, home+string(filepath.Separator)) {
+			return "~" + filepath.ToSlash(cleanTarget[len(home):])
+		}
+	}
+	return target
 }
 
 func cliSettingCopy(c *ui.Context, st core.CLILinkStatus, loading, isDevBuild bool) (badgeLabel string, badgeKind stateKind, desc string, descState stateKind) {
@@ -197,6 +232,11 @@ func (s *viewState) cliSettingActions(c *ui.Context, st core.CLILinkStatus) {
 				OnClick(func() { s.takeoverCLILink(c) })
 		}
 	case core.CLILinkLinkedNotInPATH:
+		if st.CanAutoConfigurePATH {
+			primaryActionButton(c, tr(c, "settings.cli.action.configure_path"), s.cliLink.busy).
+				Disabled(s.cliLink.busy).
+				OnClick(func() { s.installCLILink(c) })
+		}
 		if strings.TrimSpace(st.PathExportHint) != "" {
 			inlineButton(c, components.ButtonOutline, tr(c, "settings.cli.action.copy_path")).
 				OnClick(func() {
