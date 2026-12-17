@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -30,19 +29,6 @@ func sampleCatalogURLsForGuidanceTest(t *testing.T) (hfOnlyURL, hasMirrorURL str
 	}
 	t.Fatalf("could not find both hfOnly (%q) and hasMirror (%q) catalog entries", hfOnlyURL, hasMirrorURL)
 	return "", ""
-}
-
-func failedHFModelTask(id, sourceURL string) core.DownloadTask {
-	return core.DownloadTask{
-		TaskId:    id,
-		Kind:      "model",
-		State:     "failed",
-		SourceUrl: sourceURL,
-		Error: &core.ApiError{
-			Code:    "cli_error",
-			Details: map[string]any{"failure_cause": "network_timeout"},
-		},
-	}
 }
 
 func TestIsHuggingFaceURLRecognizesHFMirror(t *testing.T) {
@@ -71,20 +57,10 @@ func TestModelDownloadSourceGuidanceAccountsForActiveHFMirrorUI(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := readyState("models")
-			s.settings = core.SettingsResponse{
-				Settings: core.UserSettings{
-					UseHFMirror:   true,
-					DownloadProxy: ptr("http://127.0.0.1:7890"),
-				},
-				Effective: core.EffectiveSettings{
-					UseHFMirror:         true,
-					EffectiveHFEndpoint: core.HFMirrorEndpoint,
-					HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
-				},
-			}
+			s.settings = guidanceMirrorSettings("http://127.0.0.1:7890")
 			task := failedHFModelTask("dl-"+tc.name, tc.sourceURL)
-			tt := renderThemed(func(c *ui.Context) {
-				s.modelDownloadSourceGuidance(c, task)
+			tt := renderThemed(func() {
+				s.modelDownloadSourceGuidance(task)
 			}, 720, 240)
 			settleFrames(tt)
 
@@ -103,65 +79,7 @@ func TestModelDownloadSourceGuidanceAccountsForActiveHFMirrorUI(t *testing.T) {
 }
 
 func TestIsEffectiveHFMirrorActive(t *testing.T) {
-	cases := []struct {
-		name     string
-		settings core.SettingsResponse
-		want     hfMirrorMode
-	}{
-		{
-			name:     "default_off",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{HFEndpointSource: core.HFEndpointSourceDefault, EffectiveHFEndpoint: "https://huggingface.co"}},
-			want:     hfMirrorOff,
-		},
-		{
-			name:     "settings_flag_on",
-			settings: core.SettingsResponse{Settings: core.UserSettings{UseHFMirror: true}},
-			want:     hfMirrorBySetting,
-		},
-		{
-			name:     "effective_flag_on",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{UseHFMirror: true}},
-			want:     hfMirrorBySetting,
-		},
-		{
-			name:     "mirror_setting_source",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{HFEndpointSource: core.HFEndpointSourceMirrorSetting}},
-			want:     hfMirrorBySetting,
-		},
-		{
-			name: "env_override_non_origin_mirror",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{
-				HFEndpointSource:    core.HFEndpointSourceEnv,
-				EffectiveHFEndpoint: "https://mirror.corp.example/hf",
-			}},
-			want: hfMirrorByEnv,
-		},
-		{
-			name: "env_override_hf_mirror_com",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{
-				HFEndpointSource:    core.HFEndpointSourceEnv,
-				EffectiveHFEndpoint: "https://hf-mirror.com",
-			}},
-			want: hfMirrorByEnv,
-		},
-		{
-			name: "env_override_origin_hf_co",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{
-				HFEndpointSource:    core.HFEndpointSourceEnv,
-				EffectiveHFEndpoint: "https://hf.co",
-			}},
-			want: hfMirrorOff,
-		},
-		{
-			name: "env_override_origin_subdomain",
-			settings: core.SettingsResponse{Effective: core.EffectiveSettings{
-				HFEndpointSource:    core.HFEndpointSourceEnv,
-				EffectiveHFEndpoint: "https://cdn.huggingface.co.",
-			}},
-			want: hfMirrorOff,
-		},
-	}
-	for _, tc := range cases {
+	for _, tc := range effectiveHFMirrorTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := effectiveHFMirrorMode(tc.settings); got != tc.want {
 				t.Fatalf("effectiveHFMirrorMode(%s) = %v, want %v", tc.name, got, tc.want)
@@ -285,67 +203,13 @@ func TestDownloadTaskCardConnectionErrorActiveHFMirrorUI(t *testing.T) {
 			wantStage := l10n.TR("downloads.failure_stage.download_open")
 
 			t.Run("mirror_setting_active", func(t *testing.T) {
-				for _, tc := range []struct {
-					name      string
-					sourceURL string
-					apiErr    *core.ApiError
-				}{
-					{
-						name:      "failure_cause_connection_error",
-						sourceURL: hfOnlyURL,
-						apiErr: &core.ApiError{
-							Code: "cli_error",
-							Details: map[string]any{
-								"failure_stage": "download_open",
-								"failure_cause": "connection_error",
-							},
-						},
-					},
-					{
-						name:      "code_connection_error",
-						sourceURL: hasMirrorURL,
-						apiErr: &core.ApiError{
-							Code: "connection_error",
-							Details: map[string]any{
-								"failure_stage": "download_open",
-							},
-						},
-					},
-					{
-						name:      "cli_blocked_limitation_connection_error",
-						sourceURL: hfOnlyURL,
-						apiErr: &core.ApiError{
-							Code:        "cli_blocked",
-							Limitations: []string{"connection_error"},
-							Details: map[string]any{
-								"failure_stage": "download_open",
-							},
-						},
-					},
-				} {
+				for _, tc := range downloadCardMirrorTestCases(hfOnlyURL, hasMirrorURL) {
 					t.Run(tc.name, func(t *testing.T) {
 						s := readyState("models")
-						s.settings = core.SettingsResponse{
-							Settings: core.UserSettings{
-								UseHFMirror:   true,
-								DownloadProxy: ptr("http://127.0.0.1:7890"),
-							},
-							Effective: core.EffectiveSettings{
-								UseHFMirror:         true,
-								EffectiveHFEndpoint: core.HFMirrorEndpoint,
-								HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
-							},
-						}
-						task := core.DownloadTask{
-							TaskId:      "dl-card-setting-" + tc.name,
-							Kind:        "model",
-							State:       "failed",
-							DisplayName: "Demo HF Model",
-							SourceUrl:   tc.sourceURL,
-							Error:       tc.apiErr,
-						}
-						tt := renderThemed(func(c *ui.Context) {
-							s.downloadTaskCard(c, task)
+						s.settings = guidanceMirrorSettings("http://127.0.0.1:7890")
+						task := failedCardModelTask("dl-card-setting-"+tc.name, tc.sourceURL, tc.apiErr)
+						tt := renderThemed(func() {
+							s.downloadTaskCard(task)
 						}, 760, 420)
 						settleFrames(tt)
 
@@ -374,33 +238,10 @@ func TestDownloadTaskCardConnectionErrorActiveHFMirrorUI(t *testing.T) {
 
 			t.Run("hf_endpoint_env_active", func(t *testing.T) {
 				s := readyState("models")
-				s.settings = core.SettingsResponse{
-					Settings: core.UserSettings{
-						UseHFMirror:   false,
-						DownloadProxy: ptr("http://127.0.0.1:7890"),
-					},
-					Effective: core.EffectiveSettings{
-						UseHFMirror:         false,
-						EffectiveHFEndpoint: "https://mirror.corp.example/hf",
-						HFEndpointSource:    core.HFEndpointSourceEnv,
-					},
-				}
-				task := core.DownloadTask{
-					TaskId:      "dl-card-env",
-					Kind:        "model",
-					State:       "failed",
-					DisplayName: "Demo HF Model",
-					SourceUrl:   hfOnlyURL,
-					Error: &core.ApiError{
-						Code: "cli_error",
-						Details: map[string]any{
-							"failure_stage": "download_open",
-							"failure_cause": "connection_error",
-						},
-					},
-				}
-				tt := renderThemed(func(c *ui.Context) {
-					s.downloadTaskCard(c, task)
+				s.settings = guidanceEnvMirrorSettings("http://127.0.0.1:7890", "https://mirror.corp.example/hf")
+				task := failedCardModelTask("dl-card-env", hfOnlyURL, downloadOpenConnErr("cli_error"))
+				tt := renderThemed(func() {
+					s.downloadTaskCard(task)
 				}, 760, 420)
 				settleFrames(tt)
 
@@ -426,28 +267,10 @@ func TestDownloadTaskCardConnectionErrorActiveHFMirrorUI(t *testing.T) {
 
 			t.Run("control_mirror_off_preserves_proxy_error_and_hint", func(t *testing.T) {
 				s := readyState("models")
-				s.settings = core.SettingsResponse{
-					Effective: core.EffectiveSettings{
-						HFEndpointSource:    core.HFEndpointSourceDefault,
-						EffectiveHFEndpoint: "https://huggingface.co",
-					},
-				}
-				task := core.DownloadTask{
-					TaskId:      "dl-card-off",
-					Kind:        "model",
-					State:       "failed",
-					DisplayName: "Demo HF Model",
-					SourceUrl:   hfOnlyURL,
-					Error: &core.ApiError{
-						Code: "cli_error",
-						Details: map[string]any{
-							"failure_stage": "download_open",
-							"failure_cause": "connection_error",
-						},
-					},
-				}
-				tt := renderThemed(func(c *ui.Context) {
-					s.downloadTaskCard(c, task)
+				s.settings = guidanceDefaultHFSettings()
+				task := failedCardModelTask("dl-card-off", hfOnlyURL, downloadOpenConnErr("cli_error"))
+				tt := renderThemed(func() {
+					s.downloadTaskCard(task)
 				}, 760, 420)
 				settleFrames(tt)
 
@@ -476,68 +299,13 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 		t.Run(locale, func(t *testing.T) {
 			t.Cleanup(l10n.SetTestLocale(locale))
 
-			mirrorSettingOn := core.SettingsResponse{
-				Settings: core.UserSettings{UseHFMirror: true},
-				Effective: core.EffectiveSettings{
-					UseHFMirror:         true,
-					EffectiveHFEndpoint: core.HFMirrorEndpoint,
-					HFEndpointSource:    core.HFEndpointSourceMirrorSetting,
-				},
-			}
-			mirrorCases := []struct {
-				name      string
-				sourceURL string
-				settings  core.SettingsResponse
-				apiErr    *core.ApiError
-			}{
-				{
-					name:      "hf_mirror_url_with_mirror_setting_on",
-					sourceURL: hfOnlyMirrorURL,
-					settings:  mirrorSettingOn,
-					apiErr: &core.ApiError{
-						Code:    "model_download_failed",
-						Message: "model_download_failed",
-						Details: map[string]any{
-							"failure_stage": "download_open",
-							"failure_cause": "connection_error",
-						},
-					},
-				},
-				{
-					name:      "canonical_hf_url_with_mirror_setting_on",
-					sourceURL: hfOnlyURL,
-					settings:  mirrorSettingOn,
-					apiErr: &core.ApiError{
-						Code: "connection_error",
-					},
-				},
-				{
-					name:      "cli_blocked_limitation_connection_error_with_mirror_setting",
-					sourceURL: hfOnlyURL,
-					settings:  mirrorSettingOn,
-					apiErr: &core.ApiError{
-						Code:        "cli_blocked",
-						Limitations: []string{"connection_error"},
-						Details:     map[string]any{"failure_cause": "connection_error"},
-					},
-				},
-			}
-
-			for _, tc := range mirrorCases {
+			for _, tc := range remoteRowMirrorTestCases(hfOnlyURL, hfOnlyMirrorURL) {
 				t.Run(tc.name, func(t *testing.T) {
 					s := readyState("nodes")
 					s.settings = tc.settings
-					dl := core.RemoteDownloadTask{
-						TaskID:    "remote-" + tc.name,
-						Kind:      "model",
-						Title:     "HF Only Model",
-						Source:    core.DownloadSourceHuggingFace,
-						SourceURL: tc.sourceURL,
-						State:     "failed",
-						Error:     tc.apiErr,
-					}
-					tt := renderThemed(func(c *ui.Context) {
-						s.renderRemoteDownloadRow(c, node, dl)
+					dl := failedRemoteHFDownloadTask(tc.name, tc.sourceURL, tc.apiErr)
+					tt := renderThemed(func() {
+						s.renderRemoteDownloadRow(node, dl)
 					}, 760, 320)
 					settleFrames(tt)
 
@@ -555,69 +323,13 @@ func TestRenderRemoteDownloadRowConnectionErrorHFMirrorUI(t *testing.T) {
 				})
 			}
 
-			proxyPreservedCases := []struct {
-				name      string
-				sourceURL string
-				settings  core.SettingsResponse
-			}{
-				{
-					name:      "canonical_hf_without_mirror_preserves_proxy_hint",
-					sourceURL: hfOnlyURL,
-					settings: core.SettingsResponse{
-						Effective: core.EffectiveSettings{
-							HFEndpointSource:    core.HFEndpointSourceDefault,
-							EffectiveHFEndpoint: "https://huggingface.co",
-						},
-					},
-				},
-				{
-					name:      "local_hf_endpoint_env_with_switch_off_preserves_proxy_hint",
-					sourceURL: hfOnlyURL,
-					settings: core.SettingsResponse{
-						Settings: core.UserSettings{UseHFMirror: false},
-						Effective: core.EffectiveSettings{
-							UseHFMirror:         false,
-							HFEndpointSource:    core.HFEndpointSourceEnv,
-							EffectiveHFEndpoint: "https://hf-mirror.com",
-						},
-					},
-				},
-				{
-					name:      "hf_mirror_url_with_switch_off_preserves_proxy_hint",
-					sourceURL: hfOnlyMirrorURL,
-					settings: core.SettingsResponse{
-						Settings: core.UserSettings{UseHFMirror: false},
-						Effective: core.EffectiveSettings{
-							UseHFMirror:         false,
-							HFEndpointSource:    core.HFEndpointSourceDefault,
-							EffectiveHFEndpoint: "https://huggingface.co",
-						},
-					},
-				},
-			}
-
-			for _, tc := range proxyPreservedCases {
+			for _, tc := range remoteRowProxyPreservedTestCases(hfOnlyURL, hfOnlyMirrorURL) {
 				t.Run(tc.name, func(t *testing.T) {
 					s := readyState("nodes")
 					s.settings = tc.settings
-					dl := core.RemoteDownloadTask{
-						TaskID:    "remote-" + tc.name,
-						Kind:      "model",
-						Title:     "HF Only Model",
-						Source:    core.DownloadSourceHuggingFace,
-						SourceURL: tc.sourceURL,
-						State:     "failed",
-						Error: &core.ApiError{
-							Code:    "model_download_failed",
-							Message: "model_download_failed",
-							Details: map[string]any{
-								"failure_stage": "download_open",
-								"failure_cause": "connection_error",
-							},
-						},
-					}
-					tt := renderThemed(func(c *ui.Context) {
-						s.renderRemoteDownloadRow(c, node, dl)
+					dl := failedRemoteHFDownloadTask(tc.name, tc.sourceURL, downloadOpenConnErr("model_download_failed"))
+					tt := renderThemed(func() {
+						s.renderRemoteDownloadRow(node, dl)
 					}, 760, 320)
 					settleFrames(tt)
 

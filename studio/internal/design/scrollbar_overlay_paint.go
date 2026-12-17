@@ -3,158 +3,234 @@ package design
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-type overlayInputSpec struct {
-	st           *overlayAxisState
-	scroll       *ui.ScrollState
-	horizontal   bool
-	hitW         float32
-	trackBoxW    float32
-	trackLen     float32
-	viewLen      float32
-	contentLen   float32
-	maxOff       float32
-	thumbStart   float32
-	thumbLen     float32
-	reduced      bool
-	landmarks    []resolvedLandmark
-	onUserScroll func()
+func scrollAxisTo(scroll *ui.ScrollState, st *overlayAxisState, horizontal bool, target float32, smooth bool) {
+	x, y := st.curX, st.curY
+	if horizontal {
+		x = target
+		st.curX = target
+		st.lastOffset = target
+	} else {
+		y = target
+		st.curY = target
+		st.lastOffset = target
+	}
+	if smooth {
+		scroll.ScrollTo(x, y, ui.Smooth)
+		return
+	}
+	scroll.ScrollTo(x, y)
 }
 
-func makeOverlayInputHandler(sp overlayInputSpec) func(ev ui.InputEvent) bool {
-	return func(ev ui.InputEvent) bool {
-		st := sp.st
+func refreshOverlayGeometry(bar, sc ui.Element, opts OverlayScrollbarOptions, horizontal bool, st *overlayAxisState) {
+	barRect := elementRect(bar)
+	scRect := elementRect(sc)
+	var viewLen, maxOff, curOff, trackLen float32
+	if horizontal {
+		viewLen = scRect.W
+		if viewLen <= 0 {
+			viewLen = st.scW
+		}
+		maxOff = st.maxX
+		curOff = st.curX
+		trackLen = barRect.W
+	} else {
+		viewLen = scRect.H
+		if viewLen <= 0 {
+			viewLen = st.scH
+		}
+		maxOff = st.maxY
+		curOff = st.curY
+		trackLen = barRect.H
+	}
+	if viewLen <= 0 || maxOff <= 0.5 || trackLen <= 0 {
+		return
+	}
+	contentLen := viewLen + maxOff
+	_, targetLen := ComputeScrollbarThumb(trackLen, viewLen, contentLen, curOff, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
+	thumbLen := targetLen
+	if st.easedThumbLen > 0 && !st.reduced && !MotionInstant() {
+		thumbLen = st.easedThumbLen
+	}
+	st.viewLen = viewLen
+	st.maxOff = maxOff
+	st.trackLen = trackLen
+	st.contentLen = contentLen
+	st.thumbLen = thumbLen
+	st.thumbStart = thumbStartForLen(trackLen, thumbLen, curOff, maxOff, ScrollbarEndInset)
+	if !horizontal && len(opts.Landmarks) > 0 {
+		st.landmarks = resolveLandmarks(opts.Landmarks, scRect, curOff, viewLen, contentLen, trackLen)
+	}
+}
+
+func wireOverlayBarInput(
+	bar, host, sc ui.Element,
+	opts OverlayScrollbarOptions,
+	horizontal bool,
+	st *overlayAxisState,
+	setExpanded func(bool),
+	scheduleCollapse func(),
+) {
+	c := ui.Current()
+	hitW := opts.HitZoneWidth
+	scroll := opts.Scroll
+	_ = host
+
+	bar.OnHover(func(in bool) {
+		st.hovered = in
+		if in {
+			st.lastActivity = c.Now()
+			setExpanded(true)
+		} else if !st.dragging {
+			st.pointerTracked = false
+			st.hoveredLandmark = -1
+			scheduleCollapse()
+		}
+		bar.Repaint()
+	})
+
+	bar.OnPointerMove(func(x, y float32) {
+		st.pointerLocalX, st.pointerLocalY = x, y
+		st.pointerTracked = true
+		st.lastActivity = c.Now()
+		if !horizontal && len(st.landmarks) > 0 && !st.dragging {
+			st.hoveredLandmark = findHoveredLandmark(st.landmarks, y)
+		} else {
+			st.hoveredLandmark = -1
+		}
+		bar.Repaint()
+	})
+
+	bar.OnPointer(func(ev ui.PointerEvent) {
+		now := c.Now()
 		switch ev.Kind {
-		case ui.InputPointerMove:
-			st.pointerLocalX, st.pointerLocalY = ev.X, ev.Y
-			st.pointerTracked = true
-			if st.dragging {
-				pos := ev.Y
-				if sp.horizontal {
-					pos = ev.X
-				}
-				start0 := thumbStartForLen(st.dragTrackLen, st.dragThumbLen, st.dragStartOff, max(0, st.dragContent-st.dragViewLen), ScrollbarEndInset)
-				nextStart := start0 + (pos - st.dragStartPos)
-				nextOff := ComputeScrollbarOffsetAt(nextStart, st.dragTrackLen, st.dragThumbLen, st.dragViewLen, st.dragContent, ScrollbarEndInset)
-				if sp.horizontal {
-					sp.scroll.X = nextOff
-				} else {
-					sp.scroll.Y = nextOff
-				}
-				st.lastActivity = ev.Time
-				return true
-			}
-			st.lastActivity = ev.Time
-			return len(sp.landmarks) > 0 || st.hoverProgress < 0.99
-
-		case ui.InputPointerDown:
+		case ui.PointerPress:
 			if ev.Button != 0 {
-				return false
+				return
+			}
+			refreshOverlayGeometry(bar, sc, opts, horizontal, st)
+			if st.viewLen <= 0 || st.maxOff <= 0.5 || st.trackLen <= 0 {
+				return
 			}
 			st.pointerLocalX, st.pointerLocalY = ev.X, ev.Y
 			st.pointerTracked = true
-			st.lastActivity = ev.Time
+			st.lastActivity = now
 
-			if !sp.horizontal && len(sp.landmarks) > 0 && ev.X < sp.trackBoxW-sp.hitW+4 {
-				if idx := findHoveredLandmark(sp.landmarks, ev.Y); idx >= 0 {
-					targetY := max(float32(0), min(sp.maxOff, sp.landmarks[idx].OffsetY-24))
-					anim := ui.Smooth
-					if sp.reduced {
-						anim = ui.Animation{}
+			trackBoxW := elementRect(bar).W
+			if !horizontal && len(st.landmarks) > 0 && ev.X < trackBoxW-hitW+4 {
+				if idx := findHoveredLandmark(st.landmarks, ev.Y); idx >= 0 {
+					targetY := max(float32(0), min(st.maxOff, st.landmarks[idx].OffsetY-24))
+					scrollAxisTo(scroll, st, false, targetY, !st.reduced && !MotionInstant())
+					if opts.OnUserScroll != nil {
+						opts.OnUserScroll()
 					}
-					sp.scroll.ScrollTo(sp.scroll.X, targetY, anim)
-					if sp.onUserScroll != nil {
-						sp.onUserScroll()
-					}
-					return true
+					bar.Repaint()
 				}
-				return false
+				return
 			}
 
 			pos := ev.Y
-			curOff := sp.scroll.Y
-			if sp.horizontal {
+			curOff := st.curY
+			if horizontal {
 				pos = ev.X
-				curOff = sp.scroll.X
+				curOff = st.curX
 			}
-			if pos >= sp.thumbStart-2 && pos <= sp.thumbStart+sp.thumbLen+2 {
+			if pos >= st.thumbStart-2 && pos <= st.thumbStart+st.thumbLen+2 {
 				st.dragging = true
 				st.dragStartPos = pos
 				st.dragStartOff = curOff
-				st.dragThumbLen = sp.thumbLen
-				st.dragTrackLen = sp.trackLen
-				st.dragViewLen = sp.viewLen
-				st.dragContent = sp.contentLen
+				st.dragThumbLen = st.thumbLen
+				st.dragTrackLen = st.trackLen
+				st.dragViewLen = st.viewLen
+				st.dragContent = st.contentLen
 				st.dragEndTime = time.Time{}
-				if sp.onUserScroll != nil {
-					sp.onUserScroll()
+				setExpanded(true)
+				if opts.OnUserScroll != nil {
+					opts.OnUserScroll()
 				}
-				return true
+				bar.Repaint()
+				return
 			}
 
-			page := sp.viewLen * 0.9
-			if pos < sp.thumbStart {
+			page := st.viewLen * 0.9
+			if pos < st.thumbStart {
 				page = -page
 			}
-			anim := ui.Smooth
-			if sp.reduced {
-				anim = ui.Animation{}
+			target := max(float32(0), min(st.maxOff, curOff+page))
+			scrollAxisTo(scroll, st, horizontal, target, !st.reduced && !MotionInstant())
+			if opts.OnUserScroll != nil {
+				opts.OnUserScroll()
 			}
-			if sp.horizontal {
-				targetX := max(float32(0), min(sp.maxOff, curOff+page))
-				sp.scroll.ScrollTo(targetX, sp.scroll.Y, anim)
-			} else {
-				targetY := max(float32(0), min(sp.maxOff, curOff+page))
-				sp.scroll.ScrollTo(sp.scroll.X, targetY, anim)
-			}
-			if sp.onUserScroll != nil {
-				sp.onUserScroll()
-			}
-			return true
+			bar.Repaint()
 
-		case ui.InputPointerUp:
-			if st.dragging {
-				st.dragging = false
-				st.dragEndTime = ev.Time
-				st.lastActivity = ev.Time
-				return true
+		case ui.PointerMove:
+			st.pointerLocalX, st.pointerLocalY = ev.X, ev.Y
+			st.pointerTracked = true
+			st.lastActivity = now
+			if !st.dragging {
+				return
 			}
-			return false
+			pos := ev.Y
+			if horizontal {
+				pos = ev.X
+			}
+			start0 := thumbStartForLen(st.dragTrackLen, st.dragThumbLen, st.dragStartOff, max(0, st.dragContent-st.dragViewLen), ScrollbarEndInset)
+			nextStart := start0 + (pos - st.dragStartPos)
+			nextOff := ComputeScrollbarOffsetAt(nextStart, st.dragTrackLen, st.dragThumbLen, st.dragViewLen, st.dragContent, ScrollbarEndInset)
+			scrollAxisTo(scroll, st, horizontal, nextOff, false)
+			bar.Repaint()
 
-		case ui.InputScroll:
-			st.lastActivity = ev.Time
-			if sp.horizontal {
-				dx := ev.DX
-				if dx == 0 && ev.Mods&ui.Shift != 0 {
-					dx = ev.DY
-				}
-				if dx == 0 {
-					return false
-				}
-				nextX := max(float32(0), min(sp.maxOff, sp.scroll.X+dx))
-				if absDiff(nextX, sp.scroll.X) > 0.01 {
-					sp.scroll.X = nextX
-					return true
-				}
+		case ui.PointerRelease, ui.PointerCancel:
+			if !st.dragging {
+				return
+			}
+			st.dragging = false
+			st.dragEndTime = now
+			st.lastActivity = now
+			if !st.hovered {
+				st.pointerTracked = false
+				st.hoveredLandmark = -1
+				scheduleCollapse()
+			}
+			bar.Repaint()
+		}
+	})
+
+	bar.OnScroll(func(ev ui.ScrollEvent) bool {
+		st.lastActivity = c.Now()
+		if horizontal {
+			dx := ev.DX
+			if dx == 0 && ev.Mods&ui.Shift != 0 {
+				dx = ev.DY
+			}
+			if dx == 0 || st.maxX <= 0.5 {
 				return false
 			}
-			if ev.DY == 0 {
-				return false
-			}
-			nextY := max(float32(0), min(sp.maxOff, sp.scroll.Y+ev.DY))
-			if absDiff(nextY, sp.scroll.Y) > 0.01 {
-				sp.scroll.Y = nextY
-				if sp.onUserScroll != nil && ev.DY < 0 {
-					sp.onUserScroll()
-				}
+			nextX := max(float32(0), min(st.maxX, st.curX+dx))
+			if absDiff(nextX, st.curX) > 0.01 {
+				scrollAxisTo(scroll, st, true, nextX, false)
+				bar.Repaint()
 				return true
 			}
 			return false
 		}
+		if ev.DY == 0 || st.maxY <= 0.5 {
+			return false
+		}
+		nextY := max(float32(0), min(st.maxY, st.curY+ev.DY))
+		if absDiff(nextY, st.curY) > 0.01 {
+			scrollAxisTo(scroll, st, false, nextY, false)
+			if opts.OnUserScroll != nil && ev.DY < 0 {
+				opts.OnUserScroll()
+			}
+			bar.Repaint()
+			return true
+		}
 		return false
-	}
+	})
 }
 
 type overlayPaintSpec struct {
@@ -167,7 +243,7 @@ type overlayPaintSpec struct {
 	mode            ScrollbarVisibilityMode
 	sbStyle         ui.ScrollbarStyle
 	tokens          Tokens
-	surfaceColor    ui.Color
+	surfaceColor    s.Color
 	visAlpha        float32
 	hoverProgress   float32
 	thumbStart      float32
@@ -190,7 +266,7 @@ func paintOverlayBar(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 	edgeInset := ScrollbarEdgeInset
 
 	isTestMarker := sp.sbStyle.Thumb.A == 255 || sp.sbStyle.Thumb.A == 0
-	var thumbColor ui.Color
+	var thumbColor s.Color
 	switch {
 	case sp.dragging:
 		thumbColor = sp.sbStyle.Active
@@ -261,9 +337,9 @@ func paintOverlayBar(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 				H: thumbRect.H + 4,
 			}
 			p.Fill(ringRect, ringColor, radius+2)
-			stuckThumb := ui.RGB(208, 213, 221)
+			stuckThumb := s.RGB(208, 213, 221)
 			if sp.dark {
-				stuckThumb = ui.RGB(82, 91, 107)
+				stuckThumb = s.RGB(82, 91, 107)
 			}
 			if sp.highContrast {
 				stuckThumb = sp.tokens.Color.FgPrimary
@@ -292,12 +368,12 @@ func paintOverlayBar(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 func paintPositionBubble(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 	alpha := sp.bubbleAlpha
 	span := ui.Span{
-		Text:   sp.bubbleLabel,
-		Size:   15,
-		Weight: 600,
-		Color:  ui.RGBA(255, 255, 255, alpha),
+		Text: sp.bubbleLabel,
+		Style: s.Of(s.FontSize(15),
+			s.FontWeight(600),
+			s.TextColor(s.RGBA(255, 255, 255, alpha))),
 	}
-	tw, th := p.MeasureText(240, span)
+	tw, th := measureSpan(p, 240, span)
 	padX, padY := float32(12), float32(6)
 	pillW := min(float32(264), tw+padX*2)
 	pillH := max(float32(30), th+padY*2)
@@ -307,14 +383,14 @@ func paintPositionBubble(p *ui.Painter, r ui.Rect, sp overlayPaintSpec) {
 	pillX := r.X + r.W - 22 - pillW
 
 	pillRect := ui.Rect{X: pillX, Y: pillY, W: pillW, H: pillH}
-	bg := ui.RGBA(20, 24, 32, 0.92*alpha)
+	bg := s.RGBA(20, 24, 32, 0.92*alpha)
 	if sp.dark {
-		bg = ui.RGBA(32, 38, 49, 0.96*alpha)
+		bg = s.RGBA(32, 38, 49, 0.96*alpha)
 	}
-	p.Shadow(pillRect, pillH/2, 0, 2, 10, 0, ui.RGBA(0, 0, 0, 0.22*alpha))
+	p.Shadow(pillRect, pillH/2, 0, 2, 10, 0, s.RGBA(0, 0, 0, 0.22*alpha))
 	p.Fill(pillRect, bg, pillH/2)
 	if sp.dark || sp.highContrast {
-		p.Stroke(pillRect, ui.RGBA(255, 255, 255, 0.16*alpha), pillH/2, 1)
+		p.Border(pillRect, s.RGBA(255, 255, 255, 0.16*alpha), 1, pillH/2)
 	}
 	p.RichText(pillX+padX, pillY+(pillH-th)/2, pillW-padX*2, span)
 }

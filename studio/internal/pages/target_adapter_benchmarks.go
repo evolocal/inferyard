@@ -7,6 +7,7 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
@@ -145,7 +146,7 @@ func remoteBenchmarkModelOptions(reg core.Registry) []design.NativeSelectOption[
 	return modelOpts
 }
 
-func (s *viewState) remoteBenchmarkEngineOptions(c *ui.Context, reg core.Registry, selectedModel core.ModelAsset, hasModel, isSpeed bool) []design.NativeSelectOption[string] {
+func (s *viewState) remoteBenchmarkEngineOptions(reg core.Registry, selectedModel core.ModelAsset, hasModel, isSpeed bool) []design.NativeSelectOption[string] {
 	var engineOpts []design.NativeSelectOption[string]
 	for _, eng := range reg.Engines {
 		if hasModel && !s.compatibleBenchmarkEngineForView(selectedModel, eng) {
@@ -154,7 +155,7 @@ func (s *viewState) remoteBenchmarkEngineOptions(c *ui.Context, reg core.Registr
 		label := computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng))
 		unsupportedLocal := isSpeed && eng.Kind == "local_installation"
 		if unsupportedLocal {
-			label += " · " + tr(c, "common.unavailable")
+			label += " · " + tr("common.unavailable")
 		}
 		engineOpts = append(engineOpts, design.NativeSelectOption[string]{Value: eng.Name, Label: label, Disabled: unsupportedLocal})
 	}
@@ -181,7 +182,7 @@ func (s *viewState) syncRemoteBenchmarkEngineSelection(reg core.Registry, choice
 	}
 }
 
-func (s *viewState) resolveRemoteBenchmarkChoices(c *ui.Context, reg core.Registry, isSpeed bool) (remoteBenchmarkChoices, bool) {
+func (s *viewState) resolveRemoteBenchmarkChoices(reg core.Registry, isSpeed bool) (remoteBenchmarkChoices, bool) {
 	modelOpts := remoteBenchmarkModelOptions(reg)
 	if len(modelOpts) == 0 || len(reg.Engines) == 0 {
 		return remoteBenchmarkChoices{}, false
@@ -190,7 +191,7 @@ func (s *viewState) resolveRemoteBenchmarkChoices(c *ui.Context, reg core.Regist
 		s.model = modelOpts[0].Value
 	}
 	selectedModel, hasModel := s.findModelAsset(s.model)
-	engineOpts := s.remoteBenchmarkEngineOptions(c, reg, selectedModel, hasModel, isSpeed)
+	engineOpts := s.remoteBenchmarkEngineOptions(reg, selectedModel, hasModel, isSpeed)
 	choices := remoteBenchmarkChoices{
 		modelOpts: modelOpts, engineOpts: engineOpts, selectedModel: selectedModel, hasModel: hasModel,
 	}
@@ -198,82 +199,85 @@ func (s *viewState) resolveRemoteBenchmarkChoices(c *ui.Context, reg core.Regist
 	return choices, true
 }
 
-func (s *viewState) remoteBenchmarkWorkflowMeta(c *ui.Context, w *speedWorkspace) (steps []workflowStepItem, rowLabel, stepCount string, stepKind stateKind) {
-	rowLabel = tr(c, "dashboard.progress.row_label")
+func (s *viewState) remoteBenchmarkWorkflowMeta(w *speedWorkspace) (steps []workflowStepItem, rowLabel, stepCount string, stepKind stateKind) {
+	rowLabel = tr("dashboard.progress.row_label")
 	switch {
 	case w.sweep:
-		rowLabel = tr(c, "sweep.tab")
+		rowLabel = tr("sweep.tab")
 	case w.selected:
-		steps, stepCount, stepKind = speedWorkflowSteps(c, 0, false, nil)
-		rowLabel = tr(c, "speed.task.progress_card")
+		steps, stepCount, stepKind = speedWorkflowSteps(0, false, nil)
+		rowLabel = tr("speed.task.progress_card")
 	default:
-		steps, _, _, stepCount, stepKind = s.benchmarkWorkflowSteps(c)
+		steps, _, _, stepCount, stepKind = s.benchmarkWorkflowSteps()
 	}
 	return steps, rowLabel, stepCount, stepKind
 }
 
-func (s *viewState) renderRemoteBenchmarkModelAndEngine(c *ui.Context, choices remoteBenchmarkChoices) {
-	s.modelSelectField(c, "remote-benchmark-model-select", tr(c, "common.model"), s.activeModelMetadata(s.model), &s.model, choices.modelOpts)
-	ui.Column(c.Key("remote-benchmark-engine-slot")).FillWidth().MinWidth(0).MinHeight(60).Transition(sizeHeightTransition(c)).Children(func() {
+func (s *viewState) renderRemoteBenchmarkModelAndEngine(choices remoteBenchmarkChoices) {
+	s.modelSelectField("remote-benchmark-model-select", tr("common.model"), s.activeModelMetadata(s.model), &s.model, choices.modelOpts)
+	ui.Column().Key("remote-benchmark-engine-slot").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(60), sizeHeightTransition()).Children(func() {
 		if len(choices.engineOpts) == 0 {
-			noticeBanner(c, noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr(c, "models.serve.drawer.no_engine")})
+			noticeBanner(noticeBannerOptions{Kind: stateWarning, Size: bannerCompact, Message: tr("models.serve.drawer.no_engine")})
 		} else {
-			s.engineSelectField(c, "remote-benchmark-engine-select", tr(c, "common.engine"), "", &s.engine, choices.engineOpts)
+			s.engineSelectField("remote-benchmark-engine-select", tr("common.engine"), "", &s.engine, choices.engineOpts)
 		}
 	})
 }
 
-func (s *viewState) renderRemoteBenchmarkWizardBody(c *ui.Context, node core.NodeSnapshot, w *speedWorkspace, choices remoteBenchmarkChoices) {
+func (s *viewState) renderRemoteBenchmarkWizardBody(node core.NodeSnapshot, w *speedWorkspace, choices remoteBenchmarkChoices) {
 	if s.task.failure != nil && !w.sweep {
-		errorView(c, s.task.failure)
+		errorView(s.task.failure)
 	}
-	if s.sweepModeSwitchWithParams(c, func() {
-		s.renderRemoteBenchmarkModelAndEngine(c, choices)
-		s.sweepSelection(c)
+	if s.sweepModeSwitchWithParams(func() {
+		s.renderRemoteBenchmarkModelAndEngine(choices)
+		s.sweepSelection()
 	}) {
 		return
 	}
-	s.renderRemoteBenchmarkModelAndEngine(c, choices)
+	s.renderRemoteBenchmarkModelAndEngine(choices)
 	if w.selected {
-		s.renderRemoteSpeedConfigBody(c, node, choices.selectedModel, choices.hasModel)
+		s.renderRemoteSpeedConfigBody(node, choices.selectedModel, choices.hasModel)
 	} else {
-		s.renderRemoteStandardConfigBody(c, node, choices.selectedModel, choices.hasModel)
+		s.renderRemoteStandardConfigBody(node, choices.selectedModel, choices.hasModel)
 	}
 }
 
-func (s *viewState) remoteBenchmarkFlowView(c *ui.Context) {
+func (s *viewState) remoteBenchmarkFlowView() {
 	node := s.activeNode()
 	nodeID := node.Record.NodeID
 	w := s.ensureSpeedWorkspace()
 	s.ensureRemoteDefaultBundles()
 
-	collapseReveal(c, "remote-bench-offline-"+nodeID, !node.Online, 0, func() {
-		s.libraryRemoteOfflineStrip(c, node)
+	collapseReveal("remote-bench-offline-"+nodeID, !node.Online, 0, func() {
+		s.libraryRemoteOfflineStrip(node)
 	})
 
 	if w.current != nil && w.current.nodeID == nodeID {
 		s.syncRemoteSpeedCurrent(node)
-		s.speedTaskView(c)
+		s.speedTaskView()
 		return
 	}
 
-	choices, ok := s.resolveRemoteBenchmarkChoices(c, s.activeRegistry(), w.selected)
+	choices, ok := s.resolveRemoteBenchmarkChoices(s.activeRegistry(), w.selected)
 	if !ok {
-		emptyGuideCard(c, emptyGuideOptions{
-			Icon: remixicon.Box, Title: tr(c, "dashboard.assets.missing_title"),
-			Description: tr(c, "dashboard.assets.missing_body"), Surface: emptyCard,
+		emptyGuideCard(emptyGuideOptions{
+			Icon: remixicon.Box, Title: tr("dashboard.assets.missing_title"),
+			Description: tr("dashboard.assets.missing_body"), Surface: emptyCard,
 			Action: func() {
-				primaryButton(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
+				primaryButton(tr("overview.action.view_recommendations")).OnClick(func() {
+					s.navigateTo("overview", "")
+					s.notify()
+				})
 			},
 		})
 		return
 	}
 
-	steps, rowLabel, stepCount, stepKind := s.remoteBenchmarkWorkflowMeta(c, w)
-	pipelineCard(c, pipelineCardOptions{
-		Key: "remote-benchmark-wizard-" + nodeID, ModeSwitch: func() { s.speedTypeSwitch(c) },
+	steps, rowLabel, stepCount, stepKind := s.remoteBenchmarkWorkflowMeta(w)
+	pipelineCard(pipelineCardOptions{
+		Key: "remote-benchmark-wizard-" + nodeID, ModeSwitch: func() { s.speedTypeSwitch() },
 		Steps: steps, Current: 2, Failed: s.task.failure != nil, RowLabel: rowLabel, StepCount: stepCount, StepKind: stepKind,
-		Body: func(_ bool) { s.renderRemoteBenchmarkWizardBody(c, node, w, choices) },
+		Body: func(_ bool) { s.renderRemoteBenchmarkWizardBody(node, w, choices) },
 	})
 }
 
@@ -306,17 +310,20 @@ func formatGiB(bytes int64) string {
 	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%d.%d", intPart/10, frac), "0"), ".")
 }
 
-func (s *viewState) renderRemoteStandardConfigBody(c *ui.Context, node core.NodeSnapshot, _ core.ModelAsset, hasModel bool) {
+func (s *viewState) renderRemoteStandardConfigBody(node core.NodeSnapshot, _ core.ModelAsset, hasModel bool) {
 	available := remoteWorkspaceBundles()
 	selectedBundles := s.selectedBundleIDsFrom(available)
-	s.renderBundlePicker(c, "remote-bundle-", "remote-bundle-required-slot", available, false, len(selectedBundles))
-	s.benchmarkReasoningView(c)
+	s.renderBundlePicker("remote-bundle-", "remote-bundle-required-slot", available, false, len(selectedBundles))
+	s.benchmarkReasoningView()
 	canStart := node.Online && !s.busy && !remoteNodeHasActiveJob(node) && hasModel && s.engine != "" && len(selectedBundles) > 0
-	s.renderBenchmarkProcessInterference(c, "remote-candidate-process-interference", true)
-	cardDivider(c)
-	dialogActionsRow(c, func() {
-		primaryActionButton(c, tr(c, "dashboard.candidate.start"), s.actionBusy("start-remote-candidate")).
-			Disabled(!canStart).OnClick(s.startRemoteCandidateBenchmark)
+	s.renderBenchmarkProcessInterference("remote-candidate-process-interference", true)
+	cardDivider()
+	dialogActionsRow(func() {
+		primaryActionButton(tr("dashboard.candidate.start"), s.actionBusy("start-remote-candidate")).
+			Disabled(!canStart).OnClick(func() {
+			s.startRemoteCandidateBenchmark()
+			s.notify()
+		})
 	})
 }
 
@@ -345,17 +352,20 @@ func (s *viewState) remoteSpeedBlockReason(node core.NodeSnapshot, model core.Mo
 	return ""
 }
 
-func (s *viewState) renderRemoteSpeedConfigBody(c *ui.Context, node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
+func (s *viewState) renderRemoteSpeedConfigBody(node core.NodeSnapshot, model core.ModelAsset, hasModel bool) {
 	var maxCtx *int64
 	if hasModel {
 		maxCtx = model.ContextLength
 	}
-	s.renderSpeedConfigPanel(c, speedConfigPanelSpec{
+	s.renderSpeedConfigPanel(speedConfigPanelSpec{
 		noticeKey: "remote-speed-block-reason",
 		maxCtx:    maxCtx,
 		reason:    s.remoteSpeedBlockReason(node, model, hasModel),
 		busy:      s.actionBusy("start-remote-speed"),
-		onStart:   s.startRemoteContextSpeed,
+		onStart: func() {
+			s.startRemoteContextSpeed()
+			s.notify()
+		},
 	})
 }
 

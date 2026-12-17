@@ -148,6 +148,7 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 
 	// Install script OS toggle: curl <-> irm.
 	s.nodes.pairMode = 1
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	requireTexts(t, tt, "curl -fsSL http://192.168.1.25:48860/839204 | sh", l10n.TR("common.lan")+" · 192.168.1.25")
@@ -169,6 +170,7 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 		SourceIP: "192.168.1.42", SourceHint: "LAN", Options: []remote.PairingOption{remote.PairingApprove, remote.PairingReject},
 	}}
 	s.nodes.approveRequestID, s.nodes.approveDisplayName = "pair-1", "Custom-4090"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.pairing.approve"))
 	tt.Frame()
@@ -191,6 +193,7 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	}
 	updates := make(chan func(), 16)
 	s.updateWindow = func(fn func()) { updates <- fn }
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, "http://127.0.0.1:18001/v1")
 	click(t, tt, l10n.TR("services.card.action.log"))
@@ -217,6 +220,7 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 		}},
 		Cases: []core.ReportCompareCase{{CaseID: "zh-core-001", Left: &core.ReportRequest{CaseID: "zh-core-001", Quality: ptr("pass")}}},
 	}
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, compareMissing, "980.0 ms", "31.2 tok/s", "Qwen3-32B-Q8_0")
 	requireNoTexts(t, tt, "峰值工作集", "峰值温度", "TTFT")
@@ -229,9 +233,11 @@ func TestNodesHeadlessPairingTunnelsLogsCompareAndConfig(t *testing.T) {
 	// Node config drawer rename offline node.
 	s.selected = "overview"
 	s.openNodeConfig(testCloudNodeID)
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	s.nodes.configNameDraft = "Cloud-A100-Renamed"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.config.rename_save"))
 	drainNodeUpdates(t, updates, "offline node renamed", func() bool {

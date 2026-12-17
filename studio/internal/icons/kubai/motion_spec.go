@@ -77,12 +77,12 @@ type LayerSpec struct {
 	TF    string  `json:"tf"`
 	Butt  bool    `json:"butt"`
 
-	path       *ui.Path
-	baseTF     ui.Transform
-	hasBaseTF  bool
-	isCircle   bool
-	bounds     ui.Rect
-	occluders  []int
+	path      *ui.Path
+	baseTF    ui.Matrix
+	hasBaseTF bool
+	isCircle  bool
+	bounds    ui.Rect
+	occluders []int
 }
 
 type targetSpec struct {
@@ -247,8 +247,8 @@ func isCirclePathData(d string) bool {
 	return hasArc
 }
 
-func parseSVGTransform(raw string) (ui.Transform, bool) {
-	var ops []ui.Transform
+func parseSVGTransform(raw string) (ui.Matrix, bool) {
+	var ops []ui.Matrix
 	s := strings.TrimSpace(raw)
 	for len(s) > 0 {
 		open := strings.IndexByte(s, '(')
@@ -258,13 +258,13 @@ func parseSVGTransform(raw string) (ui.Transform, bool) {
 		}
 		op, ok := parseTransformOp(strings.TrimSpace(s[:open]), s[open+1:closeIdx])
 		if !ok {
-			return ui.Transform{}, false
+			return ui.Identity, false
 		}
 		ops = append(ops, op)
 		s = strings.TrimSpace(s[closeIdx+1:])
 	}
 	if len(ops) == 0 {
-		return ui.Transform{}, false
+		return ui.Identity, false
 	}
 	// SVG transform lists apply right-to-left on points; Then applies receiver first.
 	combined := ops[len(ops)-1]
@@ -274,13 +274,13 @@ func parseSVGTransform(raw string) (ui.Transform, bool) {
 	return combined, true
 }
 
-func parseTransformOp(name, argsRaw string) (ui.Transform, bool) {
+func parseTransformOp(name, argsRaw string) (ui.Matrix, bool) {
 	fields := strings.Fields(strings.ReplaceAll(argsRaw, ",", " "))
 	vals := make([]float32, 0, len(fields))
 	for _, fld := range fields {
 		v, err := strconv.ParseFloat(fld, 32)
 		if err != nil {
-			return ui.Transform{}, false
+			return ui.Identity, false
 		}
 		vals = append(vals, float32(v))
 	}
@@ -294,25 +294,25 @@ func parseTransformOp(name, argsRaw string) (ui.Transform, bool) {
 			return ui.Rotation(vals[0]), true
 		}
 	}
-	return ui.Transform{}, false
+	return ui.Identity, false
 }
 
-func buildTranslateOp(vals []float32) (ui.Transform, bool) {
+func buildTranslateOp(vals []float32) (ui.Matrix, bool) {
 	if len(vals) == 1 {
 		return ui.Translation(vals[0], 0), true
 	}
 	if len(vals) >= 2 {
 		return ui.Translation(vals[0], vals[1]), true
 	}
-	return ui.Transform{}, false
+	return ui.Identity, false
 }
 
-func buildScaleOp(vals []float32) (ui.Transform, bool) {
+func buildScaleOp(vals []float32) (ui.Matrix, bool) {
 	if len(vals) == 1 {
 		return ui.Scaling(vals[0], vals[0]), true
 	}
 	if len(vals) >= 2 {
 		return ui.Scaling(vals[0], vals[1]), true
 	}
-	return ui.Transform{}, false
+	return ui.Identity, false
 }

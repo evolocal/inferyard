@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -34,54 +35,62 @@ func (s *viewState) closeResumeDialog() {
 	s.resumeSource, s.resumeDiscardConfirm, s.endpoint, s.pid = nil, false, "", ""
 }
 
-func (s *viewState) resumeDialog(c *ui.Context) {
+func (s *viewState) resumeDialog() {
 	open := s.resumeSource != nil
-	dirty, dialogOpen := open && s.resumeDirty(), open
-	c.Key("resume-dialog")
-	studioDialog(c, &dialogOpen, design.DialogOptions{
-		Label:                tr(c, "dashboard.resume.dialog_label"),
+	openSig := ui.NewSignal(open)
+	ui.Watch(openSig.Get, func(cur, prev bool) {
+		if prev && !cur && s.resumeSource != nil {
+			if s.resumeDirty() {
+				s.resumeDiscardConfirm = true
+				openSig.Set(true)
+			} else {
+				s.closeResumeDialog()
+			}
+			s.notify()
+		}
+	})
+	studioDialogSig(openSig, design.DialogOptions{
+		Label:                tr("dashboard.resume.dialog_label"),
 		DisableBackdropClose: s.resumeDiscardConfirm,
 		DisableEscapeClose:   s.resumeDiscardConfirm,
-	}, func(panel ui.Element) {
+	}, currentTheme().Space(115), func(panel ui.Element) {
 		if s.resumeSource == nil {
 			return
 		}
-		panel.Width(c.Theme().Space(115)).MaxWidthPercent(90)
-		design.DialogScrollScaffold(c, "resume-dialog-scroll",
+		panel.Key("resume-dialog").Style(style.MaxWidth(style.Percent(90)))
+		design.DialogScrollScaffold("resume-dialog-scroll",
 			func() {
-				heading(c, trf(c, "dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
+				heading(trf("dashboard.resume.heading", "id", s.resumeSource.RunId), 2)
 			},
 			func() {
 				pathText := s.resumeSource.Path
-				pathEl := ui.Text(c, pathText).MinWidth(0).SingleLine().TruncateMiddle().Selectable().TextColor(c.Theme().TextMuted)
-				studioTooltipIfTruncated(c, pathEl, pathText, pathText, tokens(c).Type.Body, false)
+				pathEl := ui.Text(pathText).Style(style.MinWidth(0), style.SingleLine(true), style.TextColor(style.Palette.TextMuted)).TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(pathEl, pathText, pathText, tokens().Type.Body, false)
 				endpointError, pidError := resumeErrors(s.endpoint, s.pid)
-				monoField(c, tr(c, "dashboard.resume.endpoint_label"), tr(c, "dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
-				monoField(c, tr(c, "dashboard.resume.pid_label"), tr(c, "dashboard.resume.pid_desc"), "", pidError, &s.pid)
+				monoField(tr("dashboard.resume.endpoint_label"), tr("dashboard.resume.endpoint_desc"), "", endpointError, &s.endpoint)
+				monoField(tr("dashboard.resume.pid_label"), tr("dashboard.resume.pid_desc"), "", pidError, &s.pid)
 			},
 			func() {
-				if outlineButton(c, tr(c, "dashboard.resume.close_button")).Clicked() {
+				outlineButton(tr("dashboard.resume.close_button")).OnClick(func() {
 					if s.resumeDirty() {
 						s.resumeDiscardConfirm = true
 					} else {
-						dialogOpen = false
+						s.closeResumeDialog()
 					}
-				}
-				primaryActionButton(c, tr(c, "dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
-					Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(s.resume)
+					s.notify()
+				})
+				primaryActionButton(tr("dashboard.resume.confirm_button"), s.actionBusy("resume-run")).
+					Disabled(s.busy || s.denied[s.resumeSource.Path]).OnClick(func() {
+					s.resume()
+					s.notify()
+				})
 			},
 		)
 	})
-	if open && !dialogOpen && s.resumeSource != nil {
-		if dirty {
-			s.resumeDiscardConfirm = true
-		} else {
-			s.closeResumeDialog()
-		}
-	}
-	if confirmAlertDialog(c, &s.resumeDiscardConfirm, tr(c, "dashboard.resume.discard_label"), tr(c, "dashboard.resume.discard_title"), tr(c, "dashboard.resume.discard_message"), tr(c, "dashboard.resume.discard_confirm"), tr(c, "dashboard.resume.discard_cancel"), false) == design.DialogConfirmed {
+	confirmAlertDialog(&s.resumeDiscardConfirm, tr("dashboard.resume.discard_label"), tr("dashboard.resume.discard_title"), tr("dashboard.resume.discard_message"), tr("dashboard.resume.discard_confirm"), tr("dashboard.resume.discard_cancel"), false, func() {
 		s.closeResumeDialog()
-	}
+		s.notify()
+	})
 }
 
 func (s *viewState) resume() {
@@ -147,8 +156,8 @@ func runScore(r core.RunSummary) string {
 	return fmt.Sprintf("%d/%d · %s", r.Score.Passed, r.Score.Valid, rate)
 }
 
-func benchmarkTaskTitle(c *ui.Context, task core.RunTask) string {
-	label := tr(c, "common.context_speed")
+func benchmarkTaskTitle(task core.RunTask) string {
+	label := tr("common.context_speed")
 	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
 		parts := appendNonEmpty(nil, cmp.Or(strings.TrimSpace(speed.DisplayModel), strings.TrimSpace(speed.Model)))
 		if speed.Context > 0 {
@@ -186,15 +195,15 @@ func macOSBatteryWarning(raw json.RawMessage) bool {
 	return platform == "Darwin" && ok && !online
 }
 
-func failureView(c *ui.Context, title string, e *core.ApiError, next string) {
-	balancedText(c, title).Bold().TextColor(stateColor(c, stateDanger))
+func failureView(title string, e *core.ApiError, next string) {
+	balancedText(title).Style(style.FontWeight(style.Bold), style.TextColor(stateColor(stateDanger)))
 	if e != nil {
-		errorView(c, e)
+		errorView(e)
 	} else {
-		compactNotice(c, stateDanger, tr(c, "dashboard.failure.no_detail"))
+		compactNotice(stateDanger, tr("dashboard.failure.no_detail"))
 	}
 	if next != "" {
-		prettyText(c, next).TextColor(tokens(c).Color.FgSecondary)
+		prettyText(next).Style(style.TextColor(tokens().Color.FgSecondary))
 	}
 }
 

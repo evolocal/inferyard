@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -60,69 +61,102 @@ func PipelineTargetWeights(n, current int) []float32 {
 	return weights
 }
 
-func PipelineStepScale(c *ui.Context, failed bool) StateColorScale {
+func PipelineStepScale(failed bool) StateColorScale {
 	if failed {
-		return TokensOf(c).Color.Danger
+		return TokensOf().Color.Danger
 	}
-	return TokensOf(c).Color.Active
+	return TokensOf().Color.Active
 }
 
-func renderDefaultStepBadge(c *ui.Context, label string, kind StateKind) {
-	t := TokensOf(c)
-	scale := StateScale(c, kind)
-	el := ui.Box(c).Shrink(0).AlignSelf(ui.Start).AlignItems(ui.Center).Justify(ui.Center).
-		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Full).Label(label)
-	if c.Preferences().HighContrast {
-		el.Background(t.Color.Surface).Border(1, scale.Border)
-	} else {
-		el.Background(scale.SubtleBg).Border(1, ui.Color{})
+type pipelineAnimKey string
+
+func pipelineBodyTransition() s.Attr {
+	if !MotionAnimated() {
+		return s.Attr{}
 	}
-	el.Children(func() {
-		ui.Text(c, label).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(scale.Fg).SingleLine()
+	k := MotionAccordion
+	tk := k.Tokens()
+	return ui.Animate(&ui.Transition{
+		Animation: k.Curve(tk.Duration, MotionEaseOut),
+		Height:    true,
+		Position:  true,
 	})
 }
 
-func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
-	t := TokensOf(c)
-	outer := ui.Column(c)
-	if spec.Key != "" {
-		outer = ui.Column(c.Key(spec.Key))
+func renderDefaultStepBadge(label string, kind StateKind) {
+	c := ui.Current()
+	t := TokensOf()
+	scale := StateScale(kind)
+	bg, border := scale.SubtleBg, s.Transparent
+	if ui.Untrack(c.Preferences).HighContrast {
+		bg, border = t.Color.Surface, scale.Border
 	}
-	outer.FillWidth().MinWidth(0).Gap(t.Space.Rel.Section).Children(func() {
-		CollapseReveal(c, "pipeline-mode-wrap-"+spec.Key, spec.ModeSwitch != nil, 0, func() {
+	el := ui.Box().Style(
+		s.NoShrink(true),
+		s.AlignSelf(s.Start),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		s.Radius(t.Radius.Full),
+		s.Background(bg),
+		s.BorderWidth(1),
+		s.BorderColor(border),
+	).Label(label)
+	el.Children(func() {
+		ui.Text(label).Style(s.FontSize(ui.Untrack(c.Theme).Rem(.86)), s.FontFeatures("tnum"), s.TextColor(scale.Fg), s.SingleLine(true))
+	})
+}
+
+func PipelineCard(spec PipelineCardOptions) {
+	t := TokensOf()
+	outer := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Section))
+	if spec.Key != "" {
+		outer.Key(spec.Key)
+	}
+	outer.Children(func() {
+		CollapseReveal("pipeline-mode-wrap-"+spec.Key, spec.ModeSwitch != nil, 0, func() {
 			if spec.ModeSwitch != nil {
 				spec.ModeSwitch()
 			}
 		})
-		ApplyMaterial(c, ui.Column(c.Key("pipeline-card-"+spec.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Padding(t.Card.PaddingY, t.Card.PaddingX).Transition(SizeHeightTransition(c)), MaterialCard).Children(func() {
+		ApplyMaterial(
+			ui.Column().Key("pipeline-card-"+spec.Key).Style(
+				s.Width(s.Fill),
+				s.MinWidth(0),
+				s.Gap(t.Space.Rel.Group),
+				s.Padding(t.Card.PaddingY, t.Card.PaddingX),
+				SizeHeightTransition(),
+			),
+			MaterialCard,
+		).Children(func() {
 			if spec.Header != nil {
 				spec.Header()
 			}
-			CollapseReveal(c, "pipeline-stepcount-"+spec.Key, spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0, 0, func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-					rowEl := ui.Text(c, spec.RowLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-					TooltipIfTruncated(c, rowEl, spec.RowLabel, spec.RowLabel, t.Type.Caption, false)
+			CollapseReveal("pipeline-stepcount-"+spec.Key, spec.StepCount != "" && spec.Header == nil && len(spec.Steps) > 0, 0, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
+					rowEl := ui.Text(spec.RowLabel).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					TooltipIfTruncated(rowEl, spec.RowLabel, spec.RowLabel, t.Type.Caption, false)
 					if spec.StepBadge != nil {
 						spec.StepBadge()
 					} else {
-						renderDefaultStepBadge(c, spec.StepCount, spec.StepKind)
+						renderDefaultStepBadge(spec.StepCount, spec.StepKind)
 					}
 				})
 			})
-			CollapseReveal(c, "pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
-				PipelineRail(c, spec)
+			CollapseReveal("pipeline-rail-wrap-"+spec.Key, len(spec.Steps) > 0, 0, func() {
+				PipelineRail(spec)
 			})
-			CollapseReveal(c, "pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
-				InsetWell(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).
-					Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(spec.SubHeader)
+			CollapseReveal("pipeline-subheader-wrap-"+spec.Key, spec.SubHeader != nil, 0, func() {
+				InsetWell(ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Section), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(spec.SubHeader)
 			})
 			if spec.Body != nil {
 				embedBar := !spec.Progress.Active || len(spec.Steps) == 0
-				bodyTr := SizeHeightTransition(c)
-				if MotionAnimated(c) {
-					bodyTr.Position = true
-				}
-				ui.Column(c.Key("pipeline-body-" + spec.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Transition(bodyTr).Children(func() {
+				ui.Column().Key("pipeline-body-"+spec.Key).Style(
+					s.Width(s.Fill),
+					s.MinWidth(0),
+					s.Gap(t.Space.Rel.Group),
+					pipelineBodyTransition(),
+				).Children(func() {
 					spec.Body(embedBar)
 				})
 			}
@@ -130,60 +164,95 @@ func PipelineCard(c *ui.Context, spec PipelineCardOptions) {
 	})
 }
 
-func StaticStatusDot(c *ui.Context, color ui.Color) {
-	ui.Box(c).Size(6, 6).Shrink(0).Radius(TokensOf(c).Radius.Full).Background(color)
+func StaticStatusDot(color s.Color) {
+	ui.Box().Style(s.Width(6), s.Height(6), s.NoShrink(true), s.Radius(TokensOf().Radius.Full), s.Background(color))
 }
 
 type pipelineRailRender struct {
-	c             *ui.Context
 	spec          PipelineCardOptions
 	t             Tokens
 	activeScale   StateColorScale
 	targetWeights []float32
 	anim          *pipelineAnimState
+	weightAnims   []*ui.Animated
 	reduced       bool
 	dark          bool
 	highContrast  bool
 }
 
-func PipelineRail(c *ui.Context, spec PipelineCardOptions) {
+func (r *pipelineRailRender) weightAt(i int) float32 {
+	if i < len(r.weightAnims) && r.weightAnims[i] != nil {
+		if w := r.weightAnims[i].Peek(); w > 0 {
+			return w
+		}
+	}
+	if i < len(r.anim.weights) && r.anim.weights[i] > 0 {
+		return r.anim.weights[i]
+	}
+	if i < len(r.targetWeights) && r.targetWeights[i] > 0 {
+		return r.targetWeights[i]
+	}
+	return 1
+}
+
+func PipelineRail(spec PipelineCardOptions) {
+	c := ui.Current()
 	n := len(spec.Steps)
 	if n == 0 {
 		return
 	}
-	t := TokensOf(c)
+	t := TokensOf()
 	targetWeights := PipelineTargetWeights(n, spec.Current)
-	reduced := !MotionAnimated(c)
+	reduced := !MotionAnimated()
 	hostKey := spec.Key
 	if hostKey == "" {
 		hostKey = spec.RowLabel
 	}
-	host := ui.Column(c.Key("pipeline-rail-" + hostKey)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Label(spec.RowLabel)
-	anim := syncPipelineAnimState(c, host, n, targetWeights, spec.Progress.Value, reduced)
+	host := ui.Column().Key("pipeline-rail-"+hostKey).Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Label(spec.RowLabel)
+	anim, weightAnims := syncPipelineAnimState(hostKey, n, targetWeights, spec.Progress.Value, reduced)
 	r := &pipelineRailRender{
-		c: c, spec: spec, t: t,
-		activeScale:   PipelineStepScale(c, spec.Failed),
+		spec:          spec,
+		t:             t,
+		activeScale:   PipelineStepScale(spec.Failed),
 		targetWeights: targetWeights,
 		anim:          anim,
+		weightAnims:   weightAnims,
 		reduced:       reduced,
-		dark:          c.Theme().Dark,
-		highContrast:  c.Preferences().HighContrast,
+		dark:          ui.Untrack(c.Theme).Dark,
+		highContrast:  ui.Untrack(c.Preferences).HighContrast,
 	}
 	host.Children(func() {
 		r.renderStepsRow(host)
-		r.buildRailBox().Draw(r.paintRail)
+		rail := r.buildRailBox().Draw(r.paintRail)
+		ui.Effect(func() {
+			for i, wa := range r.weightAnims {
+				r.anim.weights[i] = wa.Get()
+			}
+			rail.Repaint()
+		})
 	})
 }
 
-func syncPipelineAnimState(c *ui.Context, host ui.Element, n int, targetWeights []float32, progressValue float64, reduced bool) *pipelineAnimState {
-	anim := ui.Local(host, "anim", func() pipelineAnimState {
-		return pipelineAnimState{
+func syncPipelineAnimState(hostKey string, n int, targetWeights []float32, progressValue float64, reduced bool) (*pipelineAnimState, []*ui.Animated) {
+	var anim *pipelineAnimState
+	if hostKey != "" {
+		anim = windowState(pipelineAnimKey(hostKey), func() pipelineAnimState {
+			return pipelineAnimState{
+				initialized: false,
+				lastN:       n,
+				weights:     append([]float32(nil), targetWeights...),
+				fillValue:   float32(max(0, min(1, progressValue))),
+			}
+		})
+	}
+	if anim == nil {
+		anim = &pipelineAnimState{
 			initialized: false,
 			lastN:       n,
 			weights:     append([]float32(nil), targetWeights...),
 			fillValue:   float32(max(0, min(1, progressValue))),
 		}
-	})
+	}
 	reset := !anim.initialized || anim.lastN != n || len(anim.weights) != n
 	if reset {
 		anim.initialized = true
@@ -193,36 +262,36 @@ func syncPipelineAnimState(c *ui.Context, host ui.Element, n int, targetWeights 
 		anim.hasPointer = false
 	}
 	k := MotionAccordion
-	weightAnim := k.Curve(c, k.Tokens(c).Duration, MotionEaseOut)
+	weightAnim := k.Curve(k.Tokens().Duration, MotionEaseOut)
+	weightAnims := make([]*ui.Animated, n)
 	for i := range n {
-		wKey := fmt.Sprintf("pipeline-w-%d", i)
-		if reset || reduced {
-			host.Jump(wKey, targetWeights[i])
-			anim.weights[i] = targetWeights[i]
-		} else {
-			anim.weights[i] = host.AnimateTo(wKey, targetWeights[i], weightAnim)
+		start := anim.weights[i]
+		if reset || reduced || start <= 0 {
+			start = targetWeights[i]
+			anim.weights[i] = start
 		}
+		wa := ui.NewAnimated(start, weightAnim)
+		if !reset && !reduced && start != targetWeights[i] {
+			wa.Animate(targetWeights[i], weightAnim)
+		}
+		weightAnims[i] = wa
 	}
-	return anim
+	return anim, weightAnims
 }
 
 func (r *pipelineRailRender) renderStepsRow(host ui.Element) {
 	n := len(r.spec.Steps)
-	hostW := ContainerWidth(r.c, host, 0)
+	hostW := ContainerWidth(host, 0)
 	// Give way on narrow containers: fold inactive step labels to compact icons
 	// (preserving full label + summary in tooltip & accessible name) before cutting text.
-	compactSteps := hostW > 0 && hostW/float32(max(1, n)+2) < 88*FontScaleFactor(r.c)
-	pctMinW := TabularSampleWidth(r.c, "100%", r.t.Type.Caption, 700)
+	compactSteps := hostW > 0 && hostW/float32(max(1, n)+2) < 88*FontScaleFactor()
+	pctMinW := TabularSampleWidth("100%", r.t.Type.Caption, 700)
 	totalW := float32(0)
 	for i := range n {
-		w := r.anim.weights[i]
-		if w <= 0 {
-			w = r.targetWeights[i]
-		}
-		totalW += w
+		totalW += r.weightAt(i)
 	}
 	availRowW := max(float32(0), hostW-r.t.Space.Rel.Atomic*float32(max(0, n-1)))
-	TooltipGroup(r.c, ui.Row(r.c).FillWidth().AlignItems(ui.Center).Gap(r.t.Space.Rel.Atomic), func() {
+	TooltipGroup(ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(r.t.Space.Rel.Atomic)), func() {
 		for i, st := range r.spec.Steps {
 			r.renderStepItem(i, st, compactSteps, pctMinW, availRowW, totalW)
 		}
@@ -230,10 +299,7 @@ func (r *pipelineRailRender) renderStepsRow(host ui.Element) {
 }
 
 func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactSteps bool, pctMinW, availRowW, totalW float32) {
-	w := r.anim.weights[i]
-	if w <= 0 {
-		w = r.targetWeights[i]
-	}
+	w := r.weightAt(i)
 	stepAvail := float32(0)
 	if totalW > 0 && availRowW > 0 {
 		stepAvail = availRowW * (w / totalW)
@@ -242,7 +308,12 @@ func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactS
 	if st.Summary != "" && st.Summary != st.Label {
 		tipText = st.Label + " · " + st.Summary
 	}
-	stepRow := ui.Row(r.c.Key(fmt.Sprintf("pipe-step-%d", i))).Grow(w).MinWidth(0).AlignItems(ui.Center).Gap(r.t.Space.Rel.Atomic).Label(tipText)
+	stepRow := ui.Row().Key(fmt.Sprintf("pipe-step-%d", i)).Style(
+		s.Grow(r.weightAnims[i].Get),
+		s.MinWidth(0),
+		s.Align(s.Center),
+		s.Gap(r.t.Space.Rel.Atomic),
+	).Label(tipText)
 	var labelEl ui.Element
 	stepRow.Children(func() {
 		r.renderStepIcon(i)
@@ -252,18 +323,18 @@ func (r *pipelineRailRender) renderStepItem(i int, st WorkflowStepItem, compactS
 }
 
 func (r *pipelineRailRender) renderStepIcon(i int) {
-	ui.Box(r.c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+	ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		switch {
 		case i < r.spec.Current:
-			Icon(r.c, remixicon.Check).Size(12, 12).TextColor(r.t.Color.Success.Fg)
+			Icon(remixicon.Check).Style(s.Width(12), s.Height(12), s.TextColor(r.t.Color.Success.Fg))
 		case i == r.spec.Current:
 			if r.spec.Progress.Active && !r.spec.Progress.Static && !r.spec.Failed {
-				DotLoader(r.c, dots.PatternPulse, 12, r.activeScale.Solid, "")
+				DotLoader(dots.PatternPulse, 12, r.activeScale.Solid, "")
 			} else {
-				StaticStatusDot(r.c, r.activeScale.Solid)
+				StaticStatusDot(r.activeScale.Solid)
 			}
 		default:
-			ui.Text(r.c, fmt.Sprintf("%d", i+1)).FontSize(r.t.Type.ShellDetail).FontFeatures("tnum").TextColor(r.t.Color.FgTertiary).SingleLine()
+			ui.Text(fmt.Sprintf("%d", i+1)).Style(s.FontSize(r.t.Type.ShellDetail), s.FontFeatures("tnum"), s.TextColor(r.t.Color.FgTertiary), s.SingleLine(true))
 		}
 	})
 }
@@ -271,11 +342,14 @@ func (r *pipelineRailRender) renderStepIcon(i int) {
 func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compactSteps bool, pctMinW, stepAvail float32) ui.Element {
 	showPct := i == r.spec.Current && (r.spec.Progress.Active || r.spec.Progress.PercentLabel != "")
 	maxLabelW := max(float32(0), stepAvail-16-pick(showPct, pctMinW+4, float32(0)))
-	labelMinW := min(BoldStableWidth(r.c, st.Label, r.t.Type.Caption), maxLabelW)
+	labelMinW := min(BoldStableWidth(st.Label, r.t.Type.Caption), maxLabelW)
 	renderLabelBox := func(build func() ui.Element) ui.Element {
 		var el ui.Element
-		box := ui.Box(r.c.Key(fmt.Sprintf("pipe-lbl-%d", i))).MinWidth(labelMinW).MaxWidthPercent(100).
-			Transition(SiblingPositionTransition(r.c))
+		box := ui.Box().Key(fmt.Sprintf("pipe-lbl-%d", i)).Style(
+			s.MinWidth(labelMinW),
+			s.MaxWidth(s.Percent(100)),
+			SiblingPositionTransition(),
+		)
 		box.Children(func() { el = build() })
 		return el
 	}
@@ -285,17 +359,16 @@ func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compact
 			return ui.Element{}
 		}
 		return renderLabelBox(func() ui.Element {
-			return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgSecondary).MinWidth(0).SingleLine()
+			return ui.Text(st.Label).Style(s.FontSize(r.t.Type.Caption), s.TextColor(r.t.Color.FgSecondary), s.MinWidth(0), s.SingleLine(true))
 		})
 	case i == r.spec.Current:
 		labelEl := renderLabelBox(func() ui.Element {
-			return ui.Text(r.c, st.Label).Bold().FontSize(r.t.Type.Caption).TextColor(r.activeScale.Fg).MinWidth(0).SingleLine()
+			return ui.Text(st.Label).Style(s.FontWeight(s.Bold), s.FontSize(r.t.Type.Caption), s.TextColor(r.activeScale.Fg), s.MinWidth(0), s.SingleLine(true))
 		})
 		if showPct {
-			ui.Row(r.c.Key("pipe-pct")).MinWidth(pctMinW).Justify(ui.End).Shrink(0).
-				Transition(CollapseTransition(r.c)).Children(func() {
+			ui.Row().Key("pipe-pct").Style(s.MinWidth(pctMinW), s.Justify(s.End), s.NoShrink(true), CollapseTransition()).Children(func() {
 				if r.spec.Progress.PercentLabel != "" {
-					ui.Text(r.c, r.spec.Progress.PercentLabel).Bold().FontSize(r.t.Type.Caption).FontFeatures("tnum").TextColor(r.activeScale.Fg).SingleLine()
+					ui.Text(r.spec.Progress.PercentLabel).Style(s.FontWeight(s.Bold), s.FontSize(r.t.Type.Caption), s.FontFeatures("tnum"), s.TextColor(r.activeScale.Fg), s.SingleLine(true))
 				}
 			})
 		}
@@ -305,7 +378,7 @@ func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compact
 			return ui.Element{}
 		}
 		return renderLabelBox(func() ui.Element {
-			return ui.Text(r.c, st.Label).FontSize(r.t.Type.Caption).TextColor(r.t.Color.FgTertiary).MinWidth(0).SingleLine()
+			return ui.Text(st.Label).Style(s.FontSize(r.t.Type.Caption), s.TextColor(r.t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true))
 		})
 	}
 }
@@ -313,7 +386,7 @@ func (r *pipelineRailRender) renderStepLabel(i int, st WorkflowStepItem, compact
 func (r *pipelineRailRender) attachStepTooltip(stepRow, labelEl ui.Element, i int, label, tipText string, compactSteps bool) {
 	if compactSteps && i != r.spec.Current {
 		stepRow.Focusable()
-		Tooltip(r.c, stepRow, tipText)
+		Tooltip(stepRow, tipText)
 		return
 	}
 	if !labelEl.Valid() {
@@ -323,7 +396,7 @@ func (r *pipelineRailRender) attachStepTooltip(stepRow, labelEl ui.Element, i in
 	if i == r.spec.Current {
 		weight = 700
 	}
-	TooltipIfTruncatedStyled(r.c, labelEl, label, tipText, TooltipStyleOptions{
+	TooltipIfTruncatedStyled(labelEl, label, tipText, TooltipStyleOptions{
 		FontSize:   r.t.Type.Caption,
 		FontWeight: weight,
 		AlignStart: true,
@@ -341,7 +414,7 @@ func (r *pipelineRailRender) buildRailBox() ui.Element {
 			barLabel = r.spec.Progress.AriaLabel
 		}
 	}
-	rail := ui.Box(r.c).FillWidth().Height(24)
+	rail := ui.Box().Style(s.Width(s.Fill), s.Height(24))
 	if r.spec.Progress.Active {
 		rail.Role(ui.RoleProgress).Range(0, 1, barVal).Label(barLabel)
 	}

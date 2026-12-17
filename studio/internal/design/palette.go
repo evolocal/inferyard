@@ -3,24 +3,25 @@ package design
 import (
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/l10n"
 )
 
 type StateColorScale struct {
-	Solid    ui.Color
-	Fg       ui.Color
-	SubtleBg ui.Color
-	Border   ui.Color
+	Solid    style.Color
+	Fg       style.Color
+	SubtleBg style.Color
+	Border   style.Color
 }
 
 type ColorTokens struct {
-	Canvas, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated, Backdrop ui.Color
-	BorderSubtle, BorderDefault, BorderStrong, BorderFocus                    ui.Color
-	FgPrimary, FgSecondary, FgTertiary, FgDisabled, FgOnAccent                ui.Color
-	Accent, AccentHover, AccentPressed, AccentSubtleBg, AccentSelection       ui.Color
+	Canvas, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated, Backdrop style.Color
+	BorderSubtle, BorderDefault, BorderStrong, BorderFocus                    style.Color
+	FgPrimary, FgSecondary, FgTertiary, FgDisabled, FgOnAccent                style.Color
+	Accent, AccentHover, AccentPressed, AccentSubtleBg, AccentSelection       style.Color
 	Neutral, Active, Info, Success, Warning, Danger                           StateColorScale
-	Chart                                                                     [6]ui.Color
+	Chart                                                                     [6]style.Color
 }
 
 type windowAppearancePrefs struct {
@@ -33,15 +34,8 @@ var (
 	defaultFontSizePtr atomic.Pointer[string]
 )
 
-func windowAppearanceFor(c *ui.Context) *windowAppearancePrefs {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "design.appearance", func() windowAppearancePrefs { return windowAppearancePrefs{} })
+func windowAppearanceFor() *windowAppearancePrefs {
+	return windowState("design.appearance", func() windowAppearancePrefs { return windowAppearancePrefs{} })
 }
 
 func SetDefaultAccent(accent string) {
@@ -56,14 +50,14 @@ func DefaultAccent() string {
 	return AccentCobalt
 }
 
-func SetWindowAccent(c *ui.Context, accent string) {
-	if prefs := windowAppearanceFor(c); prefs != nil {
+func SetWindowAccent(accent string) {
+	if prefs := windowAppearanceFor(); prefs != nil {
 		prefs.accent = NormalizeAccent(accent)
 	}
 }
 
-func AccentFor(c *ui.Context) string {
-	if prefs := windowAppearanceFor(c); prefs != nil && prefs.accent != "" {
+func AccentFor() string {
+	if prefs := windowAppearanceFor(); prefs != nil && prefs.accent != "" {
 		return NormalizeAccent(prefs.accent)
 	}
 	return DefaultAccent()
@@ -81,21 +75,21 @@ func DefaultFontSize() string {
 	return FontSizeDefault
 }
 
-func SetWindowFontSize(c *ui.Context, size string) {
-	if prefs := windowAppearanceFor(c); prefs != nil {
+func SetWindowFontSize(size string) {
+	if prefs := windowAppearanceFor(); prefs != nil {
 		prefs.fontSize = NormalizeFontSize(size)
 	}
 }
 
-func FontSizeFor(c *ui.Context) string {
-	if prefs := windowAppearanceFor(c); prefs != nil && prefs.fontSize != "" {
+func FontSizeFor() string {
+	if prefs := windowAppearanceFor(); prefs != nil && prefs.fontSize != "" {
 		return NormalizeFontSize(prefs.fontSize)
 	}
 	return DefaultFontSize()
 }
 
-func ApplyFontSizeFor(c *ui.Context, paletteFontSize float32) float32 {
-	return paletteFontSize * MainFontSizeFactor * FontSizeSpecFor(FontSizeFor(c)).Scale
+func ApplyFontSizeFor(paletteFontSize float32) float32 {
+	return paletteFontSize * MainFontSizeFactor * FontSizeSpecFor(FontSizeFor()).Scale
 }
 
 func ApplyFontSize(paletteFontSize float32) float32 {
@@ -110,8 +104,8 @@ func PaletteForAccent(accent string, dark bool) PaletteColors {
 	return spec.Light
 }
 
-func PaletteFor(c *ui.Context, dark bool) PaletteColors {
-	return PaletteForAccent(AccentFor(c), dark)
+func PaletteFor(dark bool) PaletteColors {
+	return PaletteForAccent(AccentFor(), dark)
 }
 
 func ApplyPalette(t *ui.Theme, p PaletteColors) {
@@ -138,7 +132,8 @@ func ApplyPalette(t *ui.Theme, p PaletteColors) {
 	t.Success, t.Warning, t.Danger = p.Success, p.Warning, p.Danger
 }
 
-func ApplyThemePreferences(t *ui.Theme, c *ui.Context) {
+func ApplyThemePreferences(t *ui.Theme) {
+	c := ui.Current()
 	if c == nil {
 		return
 	}
@@ -157,7 +152,7 @@ func ApplyThemePreferences(t *ui.Theme, c *ui.Context) {
 	}
 }
 
-func StateScaleFor(surface, text, solid ui.Color, dark, highContrast bool) StateColorScale {
+func StateScaleFor(surface, text, solid style.Color, dark, highContrast bool) StateColorScale {
 	if highContrast {
 		return StateColorScale{
 			Solid:    solid,
@@ -185,17 +180,17 @@ func ColorTokensFor(t *ui.Theme, accent string, highContrast bool) ColorTokens {
 	borderStrong := p.BorderStrong
 	fgTertiary := p.Tertiary
 	subtleBgAlpha := float32(.05)
-	backdrop := ui.RGBA(0, 0, 0, .24)
+	backdrop := style.RGBA(0, 0, 0, .24)
 	if t.Dark {
 		subtleBgAlpha = .09
-		backdrop = ui.RGBA(0, 0, 0, .45)
+		backdrop = style.RGBA(0, 0, 0, .45)
 	}
 	accentSubtleBg := p.Accent.Alpha(subtleBgAlpha)
 	if highContrast {
 		borderSubtle = borderDefault
 		borderStrong = t.Text
 		fgTertiary = fgTertiary.Mix(t.Text, .25)
-		backdrop = ui.RGBA(0, 0, 0, .68)
+		backdrop = style.RGBA(0, 0, 0, .68)
 		accentSubtleBg = t.Surface
 	}
 	infoScale := StateScaleFor(t.Surface, t.Text, p.Info, t.Dark, highContrast)
@@ -231,7 +226,8 @@ func ColorTokensFor(t *ui.Theme, accent string, highContrast bool) ColorTokens {
 	}
 }
 
-func ContextLocale(c *ui.Context) string {
+func ContextLocale() string {
+	c := safeCurrentContext()
 	if c != nil {
 		if loc := c.Locale(); loc != "" {
 			return loc

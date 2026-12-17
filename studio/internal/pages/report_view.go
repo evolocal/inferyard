@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -181,141 +182,141 @@ func (s *viewState) openReportAtRun(reference string, runIndex int) {
 	s.startAsyncReportLoad(reference, nodeID, remoteReportID, remoteRef, runIndex)
 }
 
-func (s *viewState) reportView(c *ui.Context) {
+func (s *viewState) reportView() {
 	report := s.openedReport
 	if report == nil {
 		return
 	}
-	host := ui.Column(c.Key("report-view-" + report.reference)).FillWidth().MinWidth(0).MinHeight(360).Gap(tokens(c).Space.Rel.Section).Transition(sizeHeightTransition(c))
-	lmHandles := ui.Local(host, "report-landmark-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
-	showLoading := delayedVisible(c, host, "report-load", report.loading)
+	host := ui.Column().Key("report-view-"+report.reference).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(360), style.Gap(tokens().Space.Rel.Section), sizeHeightTransition())
+	showLoading := delayedVisible(host, "report-load", report.loading)
 	host.Children(func() {
 		if report.loading {
 			if showLoading {
-				pageLoadingSkeleton(c)
+				pageLoadingSkeleton()
 			}
 			return
 		}
 		if report.failure != nil {
-			errorRecoveryBanner(c, report.failure, func() {
-				refreshIconButton(c, tr(c, "reports.detail.retry_read"), false).OnClick(s.retryOpenedReport)
+			errorRecoveryBanner(report.failure, func() {
+				refreshIconButton(tr("reports.detail.retry_read"), false).OnClick(func() {
+					s.retryOpenedReport()
+					notifyActiveView()
+				})
 			})
 			return
 		}
 		if len(report.index.Runs) == 0 {
-			emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.FileText, Title: tr(c, "reports.detail.empty_runs"), Surface: emptyCard})
+			emptyGuideCard(emptyGuideOptions{Icon: remixicon.FileText, Title: tr("reports.detail.empty_runs"), Surface: emptyCard})
 			return
 		}
 		report.run = clampReportRunIndex(report.index, report.run)
 		facets := report.batchFacets()
 		sweepID := s.findSweepIDForOpenedReport()
 		run := report.index.Runs[report.run]
-		renderPageLandmarkSection(c, *lmHandles, "report-lm-header", reportModel(run), func() {
-			s.reportHeaderCard(c, report, facets, sweepID)
+		renderPageLandmarkSection("report-lm-header", reportModel(run), func() {
+			s.reportHeaderCard(report, facets, sweepID)
 		})
 		if s.openedReport == nil {
 			return
 		}
 		if len(report.index.Runs) > 1 {
 			prevRun := report.run
-			renderPageLandmarkSection(c, *lmHandles, "report-lm-batch", tr(c, "reports.batch.title"), func() {
-				report.batchOverviewView(c, facets)
+			renderPageLandmarkSection("report-lm-batch", tr("reports.batch.title"), func() {
+				report.batchOverviewView(facets)
 			})
 			if report.run != prevRun || s.openedReport != report {
 				sweepID = s.findSweepIDForOpenedReport()
 			}
 		}
 		run = report.index.Runs[report.run]
-		reportMetrics(c, run)
+		reportMetrics(run)
 		if len(run.SVGOutputs) > 0 {
-			renderPageLandmarkSection(c, *lmHandles, "report-lm-svg", tr(c, "reports.svg.title"), func() {
-				s.reportSVGSection(c, report, run)
+			renderPageLandmarkSection("report-lm-svg", tr("reports.svg.title"), func() {
+				s.reportSVGSection(report, run)
 			})
 		} else {
-			s.reportSVGSection(c, report, run)
+			s.reportSVGSection(report, run)
 		}
-		reportTelemetryBand(c, run)
-		renderPageLandmarkSection(c, *lmHandles, "report-lm-categories", tr(c, "reports.tables.categories.title"), func() {
-			report.categoryView(c, run)
+		reportTelemetryBand(run)
+		renderPageLandmarkSection("report-lm-categories", tr("reports.tables.categories.title"), func() {
+			report.categoryView(run)
 		})
-		renderPageLandmarkSection(c, *lmHandles, "report-lm-profile", tr(c, "reports.detail.profile.title"), func() {
-			reportSummaryGrid(c,
-				func(c *ui.Context) { reportProfileView(c, run) },
-				func(c *ui.Context) { s.reportSourceView(c, report, run, sweepID) },
+		renderPageLandmarkSection("report-lm-profile", tr("reports.detail.profile.title"), func() {
+			reportSummaryGrid(
+				func() { reportProfileView(run) },
+				func() { s.reportSourceView(report, run, sweepID) },
 			)
 		})
 		if s.openedReport == nil {
 			return
 		}
-		renderPageLandmarkSection(c, *lmHandles, "report-lm-requests", tr(c, "reports.tables.requests.title"), func() {
-			report.requestView(c, run)
+		renderPageLandmarkSection("report-lm-requests", tr("reports.tables.requests.title"), func() {
+			report.requestView(run)
 		})
-		s.reportCaseDrawer(c, report, run)
+		s.reportCaseDrawer(report, run)
 	})
 }
 
-func (s *viewState) reportHeaderCard(c *ui.Context, report *reportViewState, facets reportBatchFacets, sweepID string) {
-	t, run := tokens(c), report.index.Runs[report.run]
-	cardColumn(c, t.Space.Rel.Group, func() {
-		header := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group)
+func (s *viewState) reportHeaderCard(report *reportViewState, facets reportBatchFacets, sweepID string) {
+	t, run := tokens(), report.index.Runs[report.run]
+	cardColumn(t.Space.Rel.Group, func() {
+		header := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group))
 		header.Children(func() {
-			modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
-			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
-				s.reportHeaderBadges(c, report, run, sweepID)
-				reportHeaderMeta(c, report, run)
+			modelIconBox(s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
+			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				s.reportHeaderBadges(report, run, sweepID)
+				reportHeaderMeta(report, run)
 			})
 			if len(report.index.Runs) > 1 {
-				report.runPicker(c, facets)
+				report.runPicker(facets)
 			}
 		})
-		s.renderReportCommunityShare(c, header, report.reference, &report.index.Runs[report.run])
+		s.renderReportCommunityShare(header, report.reference, &report.index.Runs[report.run])
 	})
 }
 
-func (s *viewState) reportHeaderBadges(c *ui.Context, report *reportViewState, run core.ReportRun, sweepID string) {
-	t, engineName := tokens(c), reportRunEngine(run)
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
+func (s *viewState) reportHeaderBadges(report *reportViewState, run core.ReportRun, sweepID string) {
+	t, engineName := tokens(), reportRunEngine(run)
+	hWrapCenter(t.Space.Rel.Tight, func() {
 		if run.Facets.BundleLabel != "" {
-			ui.Box(c.Key("report-hdr-bundle")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				smBadge(c, reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
+			ui.Box().Key("report-hdr-bundle").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				smBadge(reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
 			})
 		}
 		if engineName != "" {
-			ui.Box(c.Key("report-hdr-engine")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				s.enginePill(c, engineName)
+			ui.Box().Key("report-hdr-engine").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				s.enginePill(engineName)
 			})
 		}
 		if core.ComputeBackendLabel(run.Profile.Engine.Backend) != "" {
-			ui.Box(c.Key("report-hdr-backend")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				computeBackendBadge(c, run.Profile.Engine.Backend)
+			ui.Box().Key("report-hdr-backend").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				computeBackendBadge(run.Profile.Engine.Backend)
 			})
 		}
 		if run.Summary.StopReason != "" {
-			ui.Box(c.Key("report-hdr-stop")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				smBadge(c, stopReasonLabelFor(c, run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
+			ui.Box().Key("report-hdr-stop").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				smBadge(stopReasonLabelFor(run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
 			})
 		}
 		if run.Diagnostic {
-			ui.Box(c.Key("report-hdr-diag")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				smBadge(c, tr(c, "reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
+			ui.Box().Key("report-hdr-diag").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				smBadge(tr("reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
 			})
 		}
 		if sweepID != "" {
-			clicked := false
-			ui.Box(c.Key("report-hdr-sweep")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-				clicked = sweepHistoryBadgeClicked(c, "report-detail-sweep-"+report.reference)
+			ui.Box().Key("report-hdr-sweep").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+				reportSweepHistoryBadge("report-detail-sweep-"+report.reference, func() {
+					s.openSweepFromReports(sweepID, report.reference)
+					notifyActiveView()
+				})
 			})
-			if clicked {
-				s.openSweepFromReports(sweepID, report.reference)
-				return
-			}
 		}
-		collapseExclusivityBadge(c, "report-hdr-excl-"+report.reference, s.reportExclusivity(report.reference))
-	}).MinHeight(badgeRowMinHeight(c))
+		collapseExclusivityBadge("report-hdr-excl-"+report.reference, s.reportExclusivity(report.reference))
+	}).Style(style.MinHeight(badgeRowMinHeight()))
 }
 
-func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun) {
-	t, id := tokens(c), displayName(report.reference)
+func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
+	t, id := tokens(), displayName(report.reference)
 	rid := ""
 	if len(report.index.Runs) == 1 {
 		if raw := strings.TrimSpace(run.Source.RunID); raw != "" && raw != id {
@@ -323,38 +324,38 @@ func reportHeaderMeta(c *ui.Context, report *reportViewState, run core.ReportRun
 		}
 	}
 	cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
-	hWrapCenter(c, t.Space.Rel.Atomic, func() {
-		idEl := captionNum(c, id).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
-		studioTooltipIfTruncated(c, idEl, id, id, t.Type.Caption, false)
+	hWrapCenter(t.Space.Rel.Atomic, func() {
+		idEl := captionNum(id).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
+		studioTooltipIfTruncated(idEl, id, id, t.Type.Caption, false)
 		if rid != "" {
-			hCenter(c, t.Space.Rel.Atomic, func() {
-				tertiaryCaption(c, "·").Shrink(0)
-				ridEl := captionNum(c, rid).MinWidth(0).MaxWidthPercent(100).SingleLine().TruncateMiddle().Selectable()
-				studioTooltipIfTruncated(c, ridEl, rid, rid, t.Type.Caption, false)
-			}).MinWidth(0).MaxWidthPercent(100)
+			hCenter(t.Space.Rel.Atomic, func() {
+				tertiaryCaption("·").Style(style.NoShrink(true))
+				ridEl := captionNum(rid).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
+				studioTooltipIfTruncated(ridEl, rid, rid, t.Type.Caption, false)
+			}).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)))
 		}
 		if cpu != "" {
-			hCenter(c, t.Space.Rel.Atomic, func() {
-				tertiaryCaption(c, "·").Shrink(0)
-				captionNum(c, cpu).MinWidth(0).Selectable()
-			}).MinWidth(0)
+			hCenter(t.Space.Rel.Atomic, func() {
+				tertiaryCaption("·").Style(style.NoShrink(true))
+				captionNum(cpu).Style(style.MinWidth(0)).Selectable()
+			}).Style(style.MinWidth(0))
 		}
-	}).FillWidth().MinWidth(0)
+	}).Style(style.Width(style.Fill), style.MinWidth(0))
 }
 
-func reportSectionCard(c *ui.Context, icon func() *ui.SVG, title string, trailing func(), body func()) {
-	t := tokens(c)
-	cardColumn(c, t.Space.Rel.Group, func() {
-		hWrapCenter(c, t.Space.Rel.Tight, func() {
+func reportSectionCard(icon func() *ui.SVG, title string, trailing func(), body func()) {
+	t := tokens()
+	cardColumn(t.Space.Rel.Group, func() {
+		hWrapCenter(t.Space.Rel.Tight, func() {
 			if icon != nil {
-				design.Icon(c, icon).Size(15, 15).TextColor(t.Color.FgSecondary).Shrink(0)
+				design.Icon(icon).Style(style.Width(15), style.Height(15), style.TextColor(t.Color.FgSecondary), style.NoShrink(true))
 			}
-			heading(c, title, 2)
+			heading(title, 2)
 			if trailing != nil {
-				ui.Box(c).Grow(1)
+				ui.Box().Style(style.Grow(1))
 				trailing()
 			}
-		}).FillWidth()
+		}).Style(style.Width(style.Fill))
 		if body != nil {
 			body()
 		}
@@ -366,137 +367,103 @@ type reportKVRowOptions struct {
 	icon                      func()
 }
 
-func reportKVRow(c *ui.Context, label, value string, tabular, muted, emphasize bool) {
-	reportKVRowStyled(c, label, value, reportKVRowOptions{tabular: tabular, muted: muted, emphasize: emphasize})
+func reportKVRow(label, value string, tabular, muted, emphasize bool) {
+	reportKVRowStyled(label, value, reportKVRowOptions{tabular: tabular, muted: muted, emphasize: emphasize})
 }
 
-func reportKVRowStyled(c *ui.Context, label, value string, opts reportKVRowOptions) {
-	t := tokens(c)
+func reportKVRowStyled(label, value string, opts reportKVRowOptions) {
+	t := tokens()
 	isMuted := opts.muted || value == "" || value == "—"
 	renderText := func() {
-		el := ui.Text(c, value).TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).Grow(1).MinWidth(0).Selectable().
-			Label(trf(c, "device.row.aria_label", "label", label, "value", value))
+		attrs := []style.Attr{style.TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)), style.Grow(1), style.MinWidth(0)}
 		if opts.tabular {
-			el.FontFeatures("tnum")
+			attrs = append(attrs, style.FontFeatures("tnum"))
 		}
 		if opts.emphasize && !opts.muted && value != "—" {
-			el.Bold()
+			attrs = append(attrs, style.FontWeight(style.Bold))
 		}
+		ui.Text(value).Style(attrs...).Selectable().
+			Label(trf("device.row.aria_label", "label", label, "value", value))
 	}
 	renderVal := func() {
 		if opts.icon == nil {
 			renderText()
 			return
 		}
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(opts.icon)
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(opts.icon)
 			renderText()
 		})
 	}
-	if compactLayout(c) {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.ControlY, 0).Children(func() {
-			secondaryCaption(c, label)
+	if compactLayout() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
+			secondaryCaption(label)
 			renderVal()
 		})
 		return
 	}
-	row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY, 0)
-	labelW := kvLabelWidthFor(c, containerWidth(c, row, 0))
+	row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.ControlY, 0))
+	labelW := kvLabelWidthFor(containerWidth(row, 0))
 	row.Children(func() {
-		ui.Box(c).Width(labelW).Shrink(0).Children(func() { secondaryCaption(c, label) })
-		ui.Box(c).Grow(1).MinWidth(0).Children(renderVal)
+		ui.Box().Style(style.Width(labelW), style.NoShrink(true)).Children(func() { secondaryCaption(label) })
+		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(renderVal)
 	})
 }
 
-func reportKVDivider(c *ui.Context) { cardDivider(c) }
+func reportKVDivider() { cardDivider() }
 
-func stopReasonStateKind(raw string) stateKind {
-	switch raw {
-	case "plan_finished", "completed":
-		return stateSuccess
-	case "run_in_progress":
-		return stateActive
-	case "user_cancelled", "cancelled", "interrupted_checkpoint", "diagnostic_run_not_formal", "unscorable_case", "service_stop_unconfirmed":
-		return stateWarning
-	default:
-		return stateNeutral
-	}
-}
-
-func reportSummaryGrid(c *ui.Context, cards ...func(*ui.Context)) {
-	if compactLayout(c) {
+func reportSummaryGrid(cards ...func()) {
+	if compactLayout() {
 		for _, build := range cards {
-			build(c)
+			build()
 		}
 		return
 	}
-	ui.Grid(c).Columns(2).Gap(tokens(c).Space.Rel.Group).Children(func() {
+	ui.Box().Style(style.Columns(style.Repeat(2, style.Fr(1))), style.Gap(tokens().Space.Rel.Group)).Children(func() {
 		for _, build := range cards {
-			build(c)
+			build()
 		}
 	})
 }
 
-func stopReasonLabelFor(c *ui.Context, raw string) string {
-	switch raw {
-	case "":
-		return "—"
-	case "plan_finished", "completed":
-		return tr(c, "common.state.completed")
-	case "cancelled":
-		return tr(c, "reports.stop_reason.user_cancelled")
-	}
-	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.stop_reason.", raw); ok {
-		return msg
-	}
-	return raw
-}
-
-func reportModel(run core.ReportRun) string {
-	if run.Profile.Title != nil && *run.Profile.Title != "" {
-		return displayValue(*run.Profile.Title)
-	}
-	return reportText(run.Model)
-}
-
-func reportProfileView(c *ui.Context, run core.ReportRun) {
-	reportSectionCard(c, remixicon.Cpu, tr(c, "reports.detail.profile.title"), nil, func() {
-		vStack(c, 0, func() {
-			reportKVRow(c, tr(c, "common.model"), reportModel(run), false, false, true)
-			reportKVDivider(c)
+func reportProfileView(run core.ReportRun) {
+	reportSectionCard(remixicon.Cpu, tr("reports.detail.profile.title"), nil, func() {
+		vStack(0, func() {
+			reportKVRow(tr("common.model"), reportModel(run), false, false, true)
+			reportKVDivider()
 			engine := reportRunEngine(run)
 			if engine == "" {
-				engine = pick(run.Profile.Engine.Adapter == "local_openai_v1", tr(c, "reports.detail.profile.openai_compatible"), run.Profile.Engine.Adapter)
+				engine = pick(run.Profile.Engine.Adapter == "local_openai_v1", tr("reports.detail.profile.openai_compatible"), run.Profile.Engine.Adapter)
 			}
 			backend := cmp.Or(core.ComputeBackendLabel(run.Profile.Engine.Backend), strings.ToUpper(run.Profile.Engine.Backend))
 			engineVal := reportText(engine) + " · " + reportText(backend)
 			if run.Threads != nil {
-				engineVal = trf(c, "reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
+				engineVal = trf("reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
 			}
-			t := tokens(c)
+			t := tokens()
 			var engIcon func()
 			if strings.TrimSpace(engine) != "" {
 				engIcon = func() {
-					renderBrandEngineIcon(c, engine, 14, t.Color.FgPrimary)
-					renderBrandBackendIcon(c, run.Profile.Engine.Backend, 13, t.Color.FgPrimary)
+					renderBrandEngineIcon(engine, 14, t.Color.FgPrimary)
+					renderBrandBackendIcon(run.Profile.Engine.Backend, 13, t.Color.FgPrimary)
 				}
 			}
-			reportKVRowStyled(c, tr(c, "common.engine"), engineVal, reportKVRowOptions{tabular: true, icon: engIcon})
+			reportKVRowStyled(tr("common.engine"), engineVal, reportKVRowOptions{tabular: true, icon: engIcon})
 			if run.ContextSize != nil && *run.ContextSize > 0 {
-				reportKVDivider(c)
-				reportKVRow(c, tr(c, "common.context_length"), formatContextTokens(*run.ContextSize), true, false, false)
+				reportKVDivider()
+				reportKVRow(tr("common.context_length"), formatContextTokens(*run.ContextSize), true, false, false)
 			}
-			reportKVDivider(c)
+			reportKVDivider()
 			machine := run.Profile.Machine
 			var machineIcon func()
 			if cpuName := emptyText(machine.CPU); cpuName != "" {
 				if svg, _ := resolveBrandHardwareIcon(cpuName); svg != nil {
-					machineIcon = func() { renderBrandHardwareIcon(c, cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
+					machineIcon = func() { renderBrandHardwareIcon(cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
 				}
 			}
-			reportKVRowStyled(c, tr(c, "reports.detail.profile.machine"), trf(c, "reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), reportKVRowOptions{tabular: true, icon: machineIcon})
-			reportKVDivider(c)
-			reportKVRow(c, tr(c, "common.task_set"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
+			reportKVRowStyled(tr("reports.detail.profile.machine"), trf("reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), reportKVRowOptions{tabular: true, icon: machineIcon})
+			reportKVDivider()
+			reportKVRow(tr("common.task_set"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
 		})
 	})
 }

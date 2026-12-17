@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core"
@@ -223,70 +224,70 @@ func hfMirrorDisplayHost(endpoint string) string {
 	return provisioning.HFMirrorHost
 }
 
-func (s *viewState) hfMirrorSettingRow(c *ui.Context) {
-	t := tokens(c)
-	enabled := s.useHFMirror
+func (s *viewState) hfMirrorSettingRow() {
+	t := tokens()
+	enabledSig := ui.NewSignal(s.useHFMirror)
+	watchChanges(enabledSig.Get, func(next, _ bool) {
+		s.changeHFMirror(next)
+		s.notify()
+	})
 	snap := s.hfMirrorProbe.snapshot()
-	envOverride := !enabled && s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
+	envOverride := !s.useHFMirror && s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
 		strings.TrimSpace(s.settings.Effective.EffectiveHFEndpoint) != ""
 
-	vStack(c, t.Space.Rel.Atomic, func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
-			labelCol := ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic)
-			if labelCol.Clicked() {
-				enabled = !enabled
-			}
-			labelCol.Children(func() {
-				ui.Text(c, tr(c, "settings.hf_mirror.label")).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Pretty()
-				prettyText(c, tr(c, "settings.hf_mirror.description")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	vStack(t.Space.Rel.Atomic, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Section)).Children(func() {
+			labelCol := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
+			labelCol.OnClick(func() {
+				enabledSig.Set(!enabledSig.Peek())
 			})
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				sizedButton(c, design.ButtonOutline, sizeSM, tr(c, "settings.hf_mirror.probe_action")).
+			labelCol.Children(func() {
+				ui.Text(tr("settings.hf_mirror.label")).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Pretty(true))
+				prettyText(tr("settings.hf_mirror.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+			})
+			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				sizedButton(design.ButtonOutline, sizeSM, tr("settings.hf_mirror.probe_action")).
 					Disabled(snap.probing || s.service == nil).
-					OnClick(func() { s.startHFMirrorProbe(false) })
-				design.Switch(c, &enabled, tr(c, "settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
+					OnClick(func() { s.startHFMirrorProbe(false); s.notify() })
+				design.Switch(enabledSig, tr("settings.hf_mirror.switch_label"), design.SwitchOptions{HideLabel: true})
 			})
 		})
 
 		if envOverride {
-			ui.Text(c, trf(c, "settings.hf_mirror.env_override", "endpoint", s.settings.Effective.EffectiveHFEndpoint)).
-				FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).Pretty()
+			ui.Text(trf("settings.hf_mirror.env_override", "endpoint", s.settings.Effective.EffectiveHFEndpoint)).
+				Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary), style.Pretty(true))
 		}
 
 		if snap.probing || snap.hasResult {
-			s.hfMirrorProbeStatusRow(c, snap)
+			s.hfMirrorProbeStatusRow(snap)
 		}
 	})
-
-	if enabled != s.useHFMirror {
-		s.changeHFMirror(enabled)
-	}
 }
 
-func (s *viewState) hfMirrorProbeStatusRow(c *ui.Context, snap hfMirrorProbeSnapshot) {
-	t := tokens(c)
+func (s *viewState) hfMirrorProbeStatusRow(snap hfMirrorProbeSnapshot) {
+	t := tokens()
 	if snap.probing {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			dotLoader(c, dots.PatternOrbit, 12, t.Color.Active.Solid, "")
-			ui.Text(c, tr(c, "settings.hf_mirror.status.probing")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		hCenter(t.Space.Rel.Atomic, func() {
+			dotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+			ui.Text(tr("settings.hf_mirror.status.probing")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
 		return
 	}
 	host := hfMirrorDisplayHost(snap.result.Endpoint)
 	switch snap.result.Status {
 	case provisioning.HFMirrorProbeActive:
-		sc := stateScale(c, stateSuccess)
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			design.Icon(c, remixicon.CircleCheck).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
-			ui.Text(c, trf(c, "settings.hf_mirror.status.active", "host", host)).
-				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()
+		sc := stateScale(stateSuccess)
+		hCenter(t.Space.Rel.Atomic, func() {
+			design.Icon(remixicon.CircleCheck).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(sc.Fg)).Role(ui.RoleNone)
+			ui.Text(trf("settings.hf_mirror.status.active", "host", host)).
+				Style(style.FontSize(t.Type.Caption), style.TextColor(sc.Fg), style.Pretty(true))
 		})
 	default:
-		sc := stateScale(c, stateDanger)
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			design.Icon(c, remixicon.CircleAlert).Size(14, 14).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
-			ui.Text(c, trf(c, "settings.hf_mirror.status.unreachable", "host", host)).
-				FontSize(t.Type.Caption).TextColor(sc.Fg).Pretty()
+		sc := stateScale(stateDanger)
+		hCenter(t.Space.Rel.Atomic, func() {
+			design.Icon(remixicon.CircleAlert).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(sc.Fg)).Role(ui.RoleNone)
+			ui.Text(trf("settings.hf_mirror.status.unreachable", "host", host)).
+				Style(style.FontSize(t.Type.Caption), style.TextColor(sc.Fg), style.Pretty(true))
 		})
 	}
 }

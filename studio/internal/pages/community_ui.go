@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
 	"inferyard/internal/community"
@@ -89,23 +90,26 @@ func (s *viewState) ensureCommunityAuthLoaded() community.AuthStatus {
 	return s.community.authStatus
 }
 
-func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
+func (s *viewState) startCommunityGitHubSignIn() {
+	c := ui.Current()
 	if s.community.signingIn {
 		return
 	}
 	pending, err := community.StartGitHubLogin()
 	if err != nil {
-		s.enqueueErrorToast(trf(c, "settings.community.toast.auth_failed", "error", err.Error()))
+		s.enqueueErrorToast(trf("settings.community.toast.auth_failed", "error", err.Error()))
+		s.notify()
 		return
 	}
 	s.community.signingIn = true
+	s.notify()
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	loginCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	authFailedMsg := tr(c, "settings.community.toast.auth_failed")
-	signedInTmpl := tr(c, "settings.community.toast.signed_in")
+	authFailedMsg := tr("settings.community.toast.auth_failed")
+	signedInTmpl := tr("settings.community.toast.signed_in")
 	var browserFailed atomic.Bool
 	c.OpenURLThen(pending.AuthURL, func(openErr error) {
 		if openErr != nil {
@@ -141,46 +145,50 @@ func (s *viewState) startCommunityGitHubSignIn(c *ui.Context) {
 	}()
 }
 
-func (s *viewState) signOutCommunity(c *ui.Context) {
+func (s *viewState) signOutCommunity() {
 	_ = community.Logout()
 	s.recordCommunityAuthStatus(community.CurrentStatus())
 	s.resetAvatarState()
 	s.resetSpaceState()
-	s.enqueueStatusToast(tr(c, "settings.community.toast.signed_out"))
+	s.enqueueStatusToast(tr("settings.community.toast.signed_out"))
+	s.notify()
 }
 
-func (s *viewState) settingsCommunitySection(c *ui.Context) {
+func (s *viewState) settingsCommunitySection() {
 	status := s.ensureCommunityAuthLoaded()
-	desc := tr(c, "settings.community.signed_out_desc")
+	desc := tr("settings.community.signed_out_desc")
 	if status.Authenticated {
-		desc = trf(c, "settings.community.signed_in_desc", "login", status.GitHubLogin)
+		desc = trf("settings.community.signed_in_desc", "login", status.GitHubLogin)
 	}
-	ui.Column(c.Key("settings-community-section")).FillWidth().MinWidth(0).Transition(siblingPositionTransition(c)).Children(func() {
-		groupedSection(c, tr(c, "settings.group.community"), nil, func() {
-			cardSettingRow(c, tr(c, "settings.community.row_title"), desc, func() {
-				s.settingsCommunityButtons(c, status)
+	ui.Column().Key("settings-community-section").Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+		groupedSection(tr("settings.group.community"), nil, func() {
+			cardSettingRow(tr("settings.community.row_title"), desc, func() {
+				s.settingsCommunityButtons(status)
 			})
 		})
 	})
 }
 
-func (s *viewState) settingsCommunityButtons(c *ui.Context, status community.AuthStatus) {
-	t := tokens(c)
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
+func (s *viewState) settingsCommunityButtons(status community.AuthStatus) {
+	t := tokens()
+	hWrapCenter(t.Space.Rel.Tight, func() {
 		if !status.Authenticated {
-			btn := primaryActionButton(c, tr(c, "settings.community.sign_in"), s.community.signingIn).
-				Disabled(s.community.signingIn)
-			if !s.community.signingIn && btn.Clicked() {
-				s.startCommunityGitHubSignIn(c)
-			}
+			primaryActionButton(tr("settings.community.sign_in"), s.community.signingIn).
+				Disabled(s.community.signingIn).
+				OnClick(func() {
+					if !s.community.signingIn {
+						s.startCommunityGitHubSignIn()
+					}
+				})
 			return
 		}
-		if inlineButton(c, design.ButtonSecondary, tr(c, "settings.community.open_workspace")).Clicked() {
+		inlineButton(design.ButtonSecondary, tr("settings.community.open_workspace")).OnClick(func() {
 			s.openMySpace(spaceTabSubmissions, 0)
-		}
-		if inlineButton(c, design.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
-			s.signOutCommunity(c)
-		}
+			s.notify()
+		})
+		inlineButton(design.ButtonGhost, tr("settings.community.sign_out")).OnClick(func() {
+			s.signOutCommunity()
+		})
 	})
 }
 
@@ -332,138 +340,133 @@ func (s *viewState) ensureAvatarLoaded(avatarURL string) *ui.Bitmap {
 	return nil
 }
 
-func (s *viewState) renderAccountAvatar(c *ui.Context, status community.AuthStatus) {
-	t := tokens(c)
+func (s *viewState) renderAccountAvatar(status community.AuthStatus) {
+	t := tokens()
 	if bmp := s.ensureAvatarLoaded(status.AvatarURL); bmp != nil {
-		ui.Box(c.Key("account-avatar-img")).Size(24, 24).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Key("account-avatar-img").Style(style.Width(24), style.Height(24), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) })
 		})
 		return
 	}
-	ui.Box(c.Key("account-avatar-fallback")).Size(24, 24).Radius(t.Radius.Full).Background(t.Color.AccentSelection).
-		AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, accountInitial(status.GitHubLogin)).FontSize(t.Type.ShellDetail).FontWeight(700).TextColor(t.Color.Accent).SingleLine()
+	ui.Box().Key("account-avatar-fallback").Style(style.Width(24), style.Height(24), style.Radius(t.Radius.Full), style.Background(t.Color.AccentSelection), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(accountInitial(status.GitHubLogin)).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(700), style.TextColor(t.Color.Accent), style.SingleLine(true))
 	})
 }
 
-func sidebarAccountWrapMinHeight(c *ui.Context) float32 {
-	t := tokens(c)
-	textColH := singleLineTextHeight(c, t.Type.Caption) + 1 + singleLineTextHeight(c, t.Type.ShellDetail)
+func sidebarAccountWrapMinHeight() float32 {
+	t := tokens()
+	textColH := singleLineTextHeight(t.Type.Caption) + 1 + singleLineTextHeight(t.Type.ShellDetail)
 	signedInRowH := max(float32(26), max(float32(24), textColH)+t.Space.Rel.Atomic*2)
-	signedOutRowH := max(float32(16), singleLineTextHeight(c, t.Type.Body)) + t.Space.Rel.Tight*2
+	signedOutRowH := max(float32(16), singleLineTextHeight(t.Type.Body)) + t.Space.Rel.Tight*2
 	return float32(math.Ceil(float64(max(signedInRowH, signedOutRowH) + t.Space.Rel.Atomic*2)))
 }
 
-func (s *viewState) sidebarAccountBar(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) sidebarAccountBar() {
+	t := tokens()
 	status := s.ensureCommunityAuthLoaded()
-	ui.Box(c.Key("sidebar-account-wrap")).FillWidth().MinHeight(sidebarAccountWrapMinHeight(c)).
-		Justify(ui.Center).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Children(func() {
+	ui.Box().Key("sidebar-account-wrap").Style(style.Width(style.Fill), style.MinHeight(sidebarAccountWrapMinHeight()), style.Justify(style.Center), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY)).Children(func() {
 		if !status.Authenticated {
-			lbl := tr(c, pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in"))
+			lbl := tr(pick(s.community.signingIn, "shell.account.signing_in", "shell.account.sign_in"))
 			fg := t.Color.FgSecondary
-			btn := ui.Row(c.Key("sidebar-account-sign-in")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
+			btn := ui.Row().Key("sidebar-account-sign-in").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).
 				Role(ui.RoleButton).Focusable().Label(lbl)
 			if !s.community.signingIn {
-				applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+				applyHoverPressBg(btn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 				fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
-				if btn.Clicked() {
-					s.startCommunityGitHubSignIn(c)
-				}
+				btn.OnClick(func() {
+					s.startCommunityGitHubSignIn()
+				})
 			}
 			btn.Children(func() {
-				sidebarIconSlot(c, func() { remixicon.Icon(c, remixicon.Globe, 15, fg, btn) })
-				ui.Text(c, lbl).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
+				sidebarIconSlot(func() { remixicon.Icon(remixicon.Globe, 15, fg, btn) })
+				ui.Text(lbl).Style(style.FontSize(t.Type.Body), style.TextColor(fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 			})
 			return
 		}
-		s.sidebarSignedInRow(c, status)
+		s.sidebarSignedInRow(status)
 	})
 }
 
-func (s *viewState) sidebarSignedInRow(c *ui.Context, status community.AuthStatus) {
-	t := tokens(c)
+func (s *viewState) sidebarSignedInRow(status community.AuthStatus) {
+	t := tokens()
 	handle := "@" + status.GitHubLogin
-	wsHint := tr(c, "shell.account.workspace_hint")
+	wsHint := tr("shell.account.workspace_hint")
 	active := canonicalPageID(s.selected) == "space"
-	ui.Row(c.Key("sidebar-account-signed-in")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-		btn := ui.Row(c.Key("sidebar-account-profile")).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-			Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
+	ui.Row().Key("sidebar-account-signed-in").Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		btn := ui.Row().Key("sidebar-account-profile").Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)).
 			Role(ui.RoleButton).Focusable().AccessSelected(active).Label(handle + " · " + wsHint)
 		if active {
-			btn.Background(t.Color.AccentSelection)
+			btn.Style(style.Background(t.Color.AccentSelection))
 		} else {
-			applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+			applyHoverPressBg(btn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		}
-		if btn.Clicked() {
+		btn.OnClick(func() {
 			s.openMySpace(spaceTabSubmissions, 0)
-		}
+			s.notify()
+		})
 		btn.Children(func() {
-			s.renderAccountAvatar(c, status)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-				ui.Text(c, handle).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
-				ui.Text(c, wsHint).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).MinWidth(0).SingleLine()
+			s.renderAccountAvatar(status)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Text(handle).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true))
+				ui.Text(wsHint).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
 			})
 		})
-		studioTooltip(c, btn, wsHint)
+		studioTooltip(btn, wsHint)
 
-		outLbl := tr(c, "shell.account.sign_out")
-		outBtn := ui.Box(c.Key("sidebar-account-sign-out")).Size(26, 26).Radius(t.Radius.Control).
-			AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
+		outLbl := tr("shell.account.sign_out")
+		outBtn := ui.Box().Key("sidebar-account-sign-out").Style(style.Width(26), style.Height(26), style.Radius(t.Radius.Control), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).
 			Role(ui.RoleButton).Focusable().Label(outLbl)
-		applyHoverPressBg(outBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+		applyHoverPressBg(outBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 		outFg := hoverPressColor(outBtn, t.Color.FgTertiary, t.Color.FgPrimary, t.Color.FgPrimary, false)
-		if outBtn.Clicked() {
-			s.signOutCommunity(c)
-		}
-		outBtn.Children(func() { remixicon.Icon(c, remixicon.Unlink, 14, outFg, outBtn) })
-		studioTooltip(c, outBtn, outLbl)
+		outBtn.OnClick(func() {
+			s.signOutCommunity()
+		})
+		outBtn.Children(func() { remixicon.Icon(remixicon.Unlink, 14, outFg, outBtn) })
+		studioTooltip(outBtn, outLbl)
 	})
 }
 
-func (s *viewState) renderDrawerCommunityBenchmarks(c *ui.Context, artifactID, preferredHW string) {
+func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW string) {
 	all := s.ensureCommunityAggregatesLoaded()
 	matched := community.AggregatesForArtifact(all, artifactID, preferredHW)
-	t := tokens(c)
+	t := tokens()
 	limit := min(len(matched), 4)
-	minBodyH := max(float32(52), captionLineHeight(c)*2+t.Space.Rel.Atomic*2+5)
-	ui.Column(c.Key("catalog-drawer-community")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).
-		Transition(sizeHeightTransition(c)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			heading(c, tr(c, "models.catalog.community.heading"), 3)
-			ui.Box(c).Grow(1)
-			if inlineButton(c, design.ButtonGhost, tr(c, "models.catalog.community.open_board")).Clicked() {
+	minBodyH := max(float32(52), captionLineHeight()*2+t.Space.Rel.Atomic*2+5)
+	ui.Column().Key("catalog-drawer-community").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			heading(tr("models.catalog.community.heading"), 3)
+			ui.Box().Style(style.Grow(1))
+			inlineButton(design.ButtonGhost, tr("models.catalog.community.open_board")).OnClick(func() {
 				s.modelCatalog.drawerOpen = false
 				if s.downloadsUI != nil {
 					s.downloadsUI.modelDrawerOpen = false
 				}
 				s.openLeaderboardForArtifact(artifactID)
-			}
+				s.notify()
+			})
 		})
-		ui.Column(c.Key("catalog-drawer-community-body")).FillWidth().MinWidth(0).MinHeight(minBodyH).Gap(t.Space.Rel.Atomic).
-			Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column().Key("catalog-drawer-community-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(minBodyH), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 			if len(matched) == 0 {
 				if s.community.aggregatesFetching {
-					sunkenColumn(c.Key("catalog-drawer-community-loading"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-						design.Skeleton(c, design.SkeletonOptions{Lines: 2, Label: tr(c, "common.loading.detail_content")})
-					}).MinHeight(minBodyH).Justify(ui.Center)
+					sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
+						design.Skeleton(design.SkeletonOptions{Lines: 2, Label: tr("common.loading.detail_content")})
+					}).Key("catalog-drawer-community-loading").Style(style.MinHeight(minBodyH), style.Justify(style.Center))
 					return
 				}
-				sunkenColumn(c.Key("catalog-drawer-community-empty"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-					tertiaryCaption(c, tr(c, "models.catalog.community.empty"))
-				}).MinHeight(minBodyH).Justify(ui.Center)
+				sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
+					tertiaryCaption(tr("models.catalog.community.empty"))
+				}).Key("catalog-drawer-community-empty").Style(style.MinHeight(minBodyH), style.Justify(style.Center))
 				return
 			}
 			for i := range limit {
-				renderCommunityAggregateRow(c, matched[i])
+				renderCommunityAggregateRow(matched[i])
 			}
 		})
 	})
 }
 
-func renderCommunityAggregateRow(c *ui.Context, row community.AggregateEntry) {
-	t := tokens(c)
+func renderCommunityAggregateRow(row community.AggregateEntry) {
+	t := tokens()
 	speedText := "—"
 	if row.MedianTPS != nil {
 		speedText = fmt.Sprintf("%.1f tok/s", *row.MedianTPS)
@@ -473,13 +476,13 @@ func renderCommunityAggregateRow(c *ui.Context, row community.AggregateEntry) {
 		rateText = fmt.Sprintf(" · %.1f%%", *row.MedianPassRate*100)
 	}
 	key := fmt.Sprintf("comm-agg-%s-%s-%s-%s", row.ArtifactID, row.HardwareClass, row.Engine, row.ReasoningMode)
-	sunkenColumn(c.Key(key), t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-			ui.Text(c, row.HardwareClass).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
-			smBadge(c, row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
-			ui.Box(c).Grow(1)
-			ui.Text(c, speedText+rateText).FontSize(t.Type.ShellDetail).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+	sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			ui.Text(row.HardwareClass).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+			smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
+			ui.Box().Style(style.Grow(1))
+			ui.Text(speedText+rateText).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 		})
-		tertiaryCaption(c, fmt.Sprintf("%s@%s · %s", row.Suite, row.BundleVersion, trf(c, "models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))).SingleLine()
-	})
+		tertiaryCaption(fmt.Sprintf("%s@%s · %s", row.Suite, row.BundleVersion, trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))).Style(style.SingleLine(true))
+	}).Key(key)
 }

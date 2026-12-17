@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -362,10 +363,15 @@ var localEngineFamilyOptions = []design.NativeSelectOption[string]{
 	{Value: "omlx", Label: "oMLX"}, {Value: "vllm", Label: "vLLM"},
 }
 
-func (s *viewState) localEngineWizardView(c *ui.Context) {
-	t := tokens(c)
-	container := ui.Column(c.Key("local-engine-wizard")).FillWidth().Gap(t.Space.Rel.Group)
-	w := ui.Local(container, "wizard-state", func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
+type localEngineWizardStateKey struct{}
+
+func (s *viewState) localEngineWizardView() {
+	t := tokens()
+	container := ui.Column().Key("local-engine-wizard").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group))
+	w := pageWindowState(localEngineWizardStateKey{}, func() localEngineWizardState { return localEngineWizardState{family: "llama-cpp"} })
+	if w == nil {
+		w = &localEngineWizardState{family: "llama-cpp"}
+	}
 	if s.wizardPresetFamily != "" {
 		if hasSelectOption(localEngineFamilyOptions, s.wizardPresetFamily) {
 			w.family = s.wizardPresetFamily
@@ -374,43 +380,48 @@ func (s *viewState) localEngineWizardView(c *ui.Context) {
 	}
 	w.family = cmp.Or(w.family, "llama-cpp")
 	container.Children(func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(220).Children(func() {
-				selectField(c, tr(c, "engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions)
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.MinWidth(220)).Children(func() {
+				selectField(tr("engine.wizard.family_label"), "", &w.family, localEngineFamilyOptions)
 			})
-			secondaryActionButton(c, tr(c, "engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).OnClick(func() { s.detectWizardEngines(w) })
+			secondaryActionButton(tr("engine.wizard.detect_button"), w.detecting).Disabled(s.busy || w.detecting).
+				OnClick(func() { s.detectWizardEngines(w); s.notify() })
 		})
-		collapseReveal(c, "wizard-detect-error", w.detectError != nil, t.Space.Rel.Atomic, func() { errorView(c, w.detectError) })
-		collapseReveal(c, "wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Space.Rel.Atomic, func() {
-			secondaryCaption(c, tr(c, "engine.wizard.detect_empty"))
+		collapseReveal("wizard-detect-error", w.detectError != nil, t.Space.Rel.Atomic, func() { errorView(w.detectError) })
+		collapseReveal("wizard-detect-empty", w.detectError == nil && w.detectedLoaded && len(w.candidates) == 0, t.Space.Rel.Atomic, func() {
+			secondaryCaption(tr("engine.wizard.detect_empty"))
 		})
-		collapseReveal(c, "wizard-detect-found", len(w.candidates) > 0, t.Space.Rel.Tight, func() {
-			secondaryCaption(c, tr(c, "engine.wizard.detect_found"))
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
+		collapseReveal("wizard-detect-found", len(w.candidates) > 0, t.Space.Rel.Tight, func() {
+			secondaryCaption(tr("engine.wizard.detect_found"))
+			hWrapCenter(t.Space.Rel.Tight, func() {
 				for _, cand := range w.candidates {
+					cand := cand
 					selected := w.family == cand.Family && strings.TrimSpace(w.executable) == cand.Executable
-					pick(selected, primaryButton, outlineButton)(c, cand.Label).AccessSelected(selected).Disabled(s.busy).OnClick(func() { applyDetectedEngine(w, cand) })
+					pick(selected, primaryButton, outlineButton)(cand.Label).AccessSelected(selected).Disabled(s.busy).
+						OnClick(func() { applyDetectedEngine(w, cand); s.notify() })
 				}
 			})
 		})
 		submitWizard := func() {
 			if !s.busy && wizardCanSubmit(w) {
 				s.initAndRegisterWizardEngine(w)
+				s.notify()
 			}
 		}
 		execLabel, execDesc := wizardExecutableLabels(w.family)
-		validatedPathField(c, s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
-		collapseReveal(c, "wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Space.Rel.Atomic, func() {
-			monoFieldWithSubmit(c, tr(c, "engine.wizard.polystrata_data_dir"), tr(c, "engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
+		validatedPathField(s, execLabel, execDesc, s.browseError(browseExecutable.key, pathError(w.executable)), &w.executable, browseExecutable, submitWizard)
+		collapseReveal("wizard-polystrata-data-dir", inferyard.IsStrataServerFamily(w.family), t.Space.Rel.Atomic, func() {
+			monoFieldWithSubmit(tr("engine.wizard.polystrata_data_dir"), tr("engine.wizard.polystrata_data_dir_desc"), "", pathError(w.dataDir), &w.dataDir, submitWizard)
 		})
-		monoFieldWithSubmit(c, tr(c, "engine.wizard.working_dir"), tr(c, "engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
-		hWrapCenter(c, t.Space.Rel.Tight, func() {
-			secondaryActionButton(c, tr(c, "engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).OnClick(func() { s.changeInstallation("recheck", "") })
-			ui.Box(c).Grow(1)
-			busyHoldButton(c, design.ButtonPrimary, tr(c, "engine.wizard.submit_visible"), s.actionBusy("install-init")).
-				Label(tr(c, "engine.wizard.submit_accessible")).Disabled(s.busy || !wizardCanSubmit(w)).
-				OnClick(func() { s.initAndRegisterWizardEngine(w) })
-		}).FillWidth()
+		monoFieldWithSubmit(tr("engine.wizard.working_dir"), tr("engine.wizard.working_dir_desc"), "", pathError(w.workingDir), &w.workingDir, submitWizard)
+		hWrapCenter(t.Space.Rel.Tight, func() {
+			secondaryActionButton(tr("engine.wizard.recheck"), s.actionBusy("install-recheck")).Disabled(s.busy).
+				OnClick(func() { s.changeInstallation("recheck", ""); s.notify() })
+			ui.Box().Style(style.Grow(1))
+			busyHoldButton(design.ButtonPrimary, tr("engine.wizard.submit_visible"), s.actionBusy("install-init")).
+				Label(tr("engine.wizard.submit_accessible")).Disabled(s.busy || !wizardCanSubmit(w)).
+				OnClick(func() { s.initAndRegisterWizardEngine(w); s.notify() })
+		}).Style(style.Width(style.Fill))
 	})
 }
 
@@ -451,10 +462,7 @@ func (s *viewState) detectWizardEngines(w *localEngineWizardState) {
 		return
 	}
 	w.detecting, w.detectError = true, nil
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx := pick(s.ctx != nil, s.ctx, context.Background())
 	run := func() {
 		res, err := s.service.DetectLocalEngines(ctx)
 		if ctx.Err() != nil {

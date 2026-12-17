@@ -106,6 +106,7 @@ func TestMLXVLMErrorBannerAndInstalledCardExposeRepairAndDedupeCodes(t *testing.
 
 	// 2. Verify installed model card repair action independently when top banner is absent.
 	s.standalone.setLastErrorForTarget(model.Name, core.LocalNodeID, mlxEng.Name, apiErr)
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 	cardRepairLabel := l10n.TR("models.engine.action.repair_mlx") + " · " + mlxEng.Name

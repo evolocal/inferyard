@@ -3,7 +3,7 @@ package design
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 )
 
 const (
@@ -54,20 +54,20 @@ func NormalizeFontSize(raw string) string {
 }
 
 type ButtonPalette struct {
-	SecondaryBg, SecondaryHover, SecondaryPressed, SecondaryBorder, SecondaryBorderHover ui.Color
-	DangerBg, DangerHover, DangerPressed, DangerBorder, DangerFg                         ui.Color
-	DangerSolid, DangerSolidHover, DangerSolidPressed                                    ui.Color
-	EngineRunning, EngineRunningPressed                                                  ui.Color
-	SelectionBg, FocusRing                                                               ui.Color
+	SecondaryBg, SecondaryHover, SecondaryPressed, SecondaryBorder, SecondaryBorderHover style.Color
+	DangerBg, DangerHover, DangerPressed, DangerBorder, DangerFg                         style.Color
+	DangerSolid, DangerSolidHover, DangerSolidPressed                                    style.Color
+	EngineRunning, EngineRunningPressed                                                  style.Color
+	SelectionBg, FocusRing                                                               style.Color
 }
 
 type PaletteColors struct {
-	Background, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated ui.Color
-	BorderSubtle, Border, BorderStrong                                  ui.Color
-	Text, Muted, Tertiary                                               ui.Color
-	Accent, AccentHover, AccentPressed, AccentText                      ui.Color
-	Info, Success, Warning, Danger                                      ui.Color
-	Chart                                                               [6]ui.Color
+	Background, Sunken, Surface, SurfaceHover, SurfacePressed, Elevated style.Color
+	BorderSubtle, Border, BorderStrong                                  style.Color
+	Text, Muted, Tertiary                                               style.Color
+	Accent, AccentHover, AccentPressed, AccentText                      style.Color
+	Info, Success, Warning, Danger                                      style.Color
+	Chart                                                               [6]style.Color
 	Buttons                                                             ButtonPalette
 }
 
@@ -96,27 +96,27 @@ type rawPalette struct {
 }
 
 func (r rawPalette) build() PaletteColors {
-	var ch [6]ui.Color
+	var ch [6]style.Color
 	for i, h := range r.ch {
-		ch[i] = ui.Hex(h)
+		ch[i] = style.Hex(h)
 	}
-	dng := ui.Hex(r.c[10])
+	dng := style.Hex(r.c[10])
 	return PaletteColors{
-		Background: ui.Hex(r.s[0]), Sunken: ui.Hex(r.s[1]), Surface: ui.Hex(r.s[2]),
-		SurfaceHover: ui.Hex(r.s[3]), SurfacePressed: ui.Hex(r.s[4]), Elevated: ui.Hex(r.s[5]),
-		BorderSubtle: ui.Hex(r.s[6]), Border: ui.Hex(r.s[7]), BorderStrong: ui.Hex(r.s[8]),
-		Text: ui.Hex(r.c[0]), Muted: ui.Hex(r.c[1]), Tertiary: ui.Hex(r.c[2]),
-		Accent: ui.Hex(r.c[3]), AccentHover: ui.Hex(r.c[4]), AccentPressed: ui.Hex(r.c[5]), AccentText: ui.Hex(r.c[6]),
-		Info: ui.Hex(r.c[7]), Success: ui.Hex(r.c[8]), Warning: ui.Hex(r.c[9]), Danger: dng,
+		Background: style.Hex(r.s[0]), Sunken: style.Hex(r.s[1]), Surface: style.Hex(r.s[2]),
+		SurfaceHover: style.Hex(r.s[3]), SurfacePressed: style.Hex(r.s[4]), Elevated: style.Hex(r.s[5]),
+		BorderSubtle: style.Hex(r.s[6]), Border: style.Hex(r.s[7]), BorderStrong: style.Hex(r.s[8]),
+		Text: style.Hex(r.c[0]), Muted: style.Hex(r.c[1]), Tertiary: style.Hex(r.c[2]),
+		Accent: style.Hex(r.c[3]), AccentHover: style.Hex(r.c[4]), AccentPressed: style.Hex(r.c[5]), AccentText: style.Hex(r.c[6]),
+		Info: style.Hex(r.c[7]), Success: style.Hex(r.c[8]), Warning: style.Hex(r.c[9]), Danger: dng,
 		Chart: ch,
 		Buttons: ButtonPalette{
-			SecondaryBg: ui.Hex(r.sb[0]), SecondaryHover: ui.Hex(r.sb[1]), SecondaryPressed: ui.Hex(r.sb[2]),
-			SecondaryBorder: ui.Hex(r.sb[3]), SecondaryBorderHover: ui.Hex(r.sb[4]),
-			DangerBg: ui.Hex(r.db[0]), DangerHover: ui.Hex(r.db[1]), DangerPressed: ui.Hex(r.db[2]),
-			DangerBorder: dng.Alpha(r.dngBdrA), DangerFg: ui.Hex(r.db[3]),
-			DangerSolid: ui.Hex(r.db[4]), DangerSolidHover: ui.Hex(r.db[5]), DangerSolidPressed: ui.Hex(r.db[6]),
-			EngineRunning: ui.Hex(r.db[7]), EngineRunningPressed: ui.Hex(r.db[8]),
-			SelectionBg: ui.Hex(r.selHex).Alpha(r.selA), FocusRing: ui.Hex(r.focHex).Alpha(r.focA),
+			SecondaryBg: style.Hex(r.sb[0]), SecondaryHover: style.Hex(r.sb[1]), SecondaryPressed: style.Hex(r.sb[2]),
+			SecondaryBorder: style.Hex(r.sb[3]), SecondaryBorderHover: style.Hex(r.sb[4]),
+			DangerBg: style.Hex(r.db[0]), DangerHover: style.Hex(r.db[1]), DangerPressed: style.Hex(r.db[2]),
+			DangerBorder: dng.Alpha(r.dngBdrA), DangerFg: style.Hex(r.db[3]),
+			DangerSolid: style.Hex(r.db[4]), DangerSolidHover: style.Hex(r.db[5]), DangerSolidPressed: style.Hex(r.db[6]),
+			EngineRunning: style.Hex(r.db[7]), EngineRunningPressed: style.Hex(r.db[8]),
+			SelectionBg: style.Hex(r.selHex).Alpha(r.selA), FocusRing: style.Hex(r.focHex).Alpha(r.focA),
 		},
 	}
 }

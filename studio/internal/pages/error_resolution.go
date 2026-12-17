@@ -142,7 +142,7 @@ func stopReasonBannerLine(e *core.ApiError) string {
 	if stop == "" {
 		return ""
 	}
-	return l10n.TR("common.stop_reason") + ": " + stopReasonLabelFor(nil, stop)
+	return l10n.TR("common.stop_reason") + ": " + stopReasonLabelFor(stop)
 }
 
 func isBoilerplateErrorMessage(code, rawMsg string, details map[string]any) bool {

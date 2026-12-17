@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -185,38 +186,40 @@ func (s *viewState) sweepComboBlockReason() string {
 
 type sweepComboPreviewCache struct{ plan *core.SweepComboPlan }
 
-func (s *viewState) sweepModeSwitch(c *ui.Context) bool {
-	return s.sweepModeSwitchWithParams(c, nil)
+type sweepComboPreviewCacheKey struct{}
+
+func (s *viewState) sweepModeSwitch() bool {
+	return s.sweepModeSwitchWithParams(nil)
 }
 
-func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) bool {
+func (s *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 	if s.speed == nil || !s.speed.sweep {
 		return false
 	}
-	l, t := s.sweepState(), tokens(c)
-	vStack(c.Key("sweep-mode-wrap"), 0, func() {
-		hWrap(c.Key("sweep-mode-bar"), t.Space.Rel.Group, func() {
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				secondaryCaption(c, tr(c, "sweep.mode.label")).Bold().SingleLine()
-				segmentedControl(c, tr(c, "sweep.mode.label"), &l.mode, []design.NativeSelectOption[string]{
-					{Value: sweepModeCombo, Label: tr(c, "sweep.mode.combo")},
-					{Value: sweepModeParams, Label: tr(c, "sweep.mode.params")},
+	l, t := s.sweepState(), tokens()
+	vStack(0, func() {
+		hWrap(t.Space.Rel.Group, func() {
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				secondaryCaption(tr("sweep.mode.label")).Style(style.FontWeight(style.Bold), style.SingleLine(true))
+				segmentedControl(tr("sweep.mode.label"), &l.mode, []design.NativeSelectOption[string]{
+					{Value: sweepModeCombo, Label: tr("sweep.mode.combo")},
+					{Value: sweepModeParams, Label: tr("sweep.mode.params")},
 				})
-			}).MaxWidthPercent(100)
-			ui.Box(c).Grow(1)
-			s.renderSweepBundlePill(c)
+			}).Style(style.MaxWidth(style.Percent(100)))
+			ui.Box().Style(style.Grow(1))
+			s.renderSweepBundlePill()
 		})
 		modeIdx := pick(l.mode == sweepModeCombo, 0, 1)
-		host := ui.Column(c.Key("sweep-mode-panels")).FillWidth().Transition(sizeHeightTransition(c))
-		swap := beginViewSwap(c, host, fmt.Sprint(modeIdx), modeIdx, true)
+		host := ui.Column().Key("sweep-mode-panels").Style(style.Width(style.Fill), sizeHeightTransition())
+		swap := beginViewSwap(host, fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
-				panel := ui.Column(c.Key("sweep-mode-panel-0")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX, 0, 0, 0)
-				swap.Enter(c, panel)
-				panel.Children(func() { s.sweepComboSelection(c) })
+				panel := ui.Column().Key("sweep-mode-panel-0").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))
+				swap.Enter(panel)
+				panel.Children(func() { s.sweepComboSelection() })
 			} else if paramsBody != nil {
-				panel := ui.Column(c.Key("sweep-mode-panel-1")).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX, 0, 0, 0)
-				swap.Enter(c, panel)
+				panel := ui.Column().Key("sweep-mode-panel-1").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))
+				swap.Enter(panel)
 				panel.Children(paramsBody)
 			}
 		})
@@ -224,20 +227,20 @@ func (s *viewState) sweepModeSwitchWithParams(c *ui.Context, paramsBody func()) 
 	return l.mode == sweepModeCombo || paramsBody != nil
 }
 
-func (s *viewState) sweepComboSelection(c *ui.Context) {
+func (s *viewState) sweepComboSelection() {
 	cl := &s.sweepState().combo
 	cl.init()
 	engines, models := s.sweepComboEngineAssets(), s.sweepComboModelAssets()
-	pickedEngines, pickedModels := s.renderSweepComboPickGrid(c, engines, models)
-	previewCache := s.renderSweepComboRound1Settings(c)
-	s.renderSweepComboRound2Axes(c, engines)
+	pickedEngines, pickedModels := s.renderSweepComboPickGrid(engines, models)
+	previewCache := s.renderSweepComboRound1Settings()
+	s.renderSweepComboRound2Axes(engines)
 	s.refreshSweepComboPlan()
-	s.sweepComboPreview(c, previewCache, pickedEngines > 0 && pickedModels > 0)
-	s.sweepStartRow(c)
+	s.sweepComboPreview(previewCache, pickedEngines > 0 && pickedModels > 0)
+	s.sweepStartRow()
 }
 
-func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.EngineAsset, models []core.ModelAsset) (int, int) {
-	cl, t := &s.sweepState().combo, tokens(c)
+func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models []core.ModelAsset) (int, int) {
+	cl, t := &s.sweepState().combo, tokens()
 	pickedEngines, pickedModels := 0, 0
 	for _, eng := range engines {
 		if cl.engines[eng.Name] {
@@ -249,38 +252,38 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 			pickedModels++
 		}
 	}
-	ui.Grid(c.Key("sweep-combo-pick-grid")).FillWidth().Columns(pick(compactLayout(c), 1, 2)).Gap(t.Space.Rel.Group).Children(func() {
-		renderSweepComboPickerCard(c, sweepComboPickerSpec[core.EngineAsset]{
+	ui.Box().Key("sweep-combo-pick-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+		renderSweepComboPickerCard(sweepComboPickerSpec[core.EngineAsset]{
 			cardKey: "sweep-combo-engines", searchKey: "combo-eng-search", barKey: "combo-eng-bar",
-			title: tr(c, "sweep.combo.engines"), icon: remixicon.Server,
+			title: tr("sweep.combo.engines"), icon: remixicon.Server,
 			items: engines, picked: pickedEngines, sel: cl.engines,
 			nameFn: func(e core.EngineAsset) string { return e.Name },
 			matchFn: func(e core.EngineAsset, q string) bool {
 				return selectQueryMatches(q, e.Name, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
 			},
-			renderRow: func(e core.EngineAsset, checked *bool) {
+			renderRow: func(e core.EngineAsset, checked bool, onChange func(bool)) {
 				backend := s.engineComputeBackend(e)
-				sweepAssetCheckRow(c, sweepAssetCheckSpec{
-					key: "combo-eng-" + e.Name, a11yLabel: computeBackendChoiceLabel(e.Name, backend), title: e.Name, checked: checked,
-					leading:  func() { engineIconBox(c, s.engineIconHint(e.Name), 22, t.Radius.SM) },
-					trailing: func() { computeBackendBadge(c, backend) },
+				sweepAssetCheckRow(sweepAssetCheckSpec{
+					key: "combo-eng-" + e.Name, a11yLabel: computeBackendChoiceLabel(e.Name, backend), title: e.Name, checked: checked, onChange: onChange,
+					leading:  func() { engineIconBox(s.engineIconHint(e.Name), 22, t.Radius.SM) },
+					trailing: func() { computeBackendBadge(backend) },
 				})
 			},
 		})
-		renderSweepComboPickerCard(c, sweepComboPickerSpec[core.ModelAsset]{
+		renderSweepComboPickerCard(sweepComboPickerSpec[core.ModelAsset]{
 			cardKey: "sweep-combo-models", searchKey: "combo-mdl-search", barKey: "combo-mdl-bar",
-			title: tr(c, "sweep.combo.models"), icon: remixicon.Box,
+			title: tr("sweep.combo.models"), icon: remixicon.Box,
 			items: models, picked: pickedModels, sel: cl.models,
 			nameFn:  func(m core.ModelAsset) string { return m.Name },
 			matchFn: func(m core.ModelAsset, q string) bool { return selectQueryMatches(q, m.Name, modelLabel(m)) },
-			renderRow: func(m core.ModelAsset, checked *bool) {
+			renderRow: func(m core.ModelAsset, checked bool, onChange func(bool)) {
 				fmtTag := core.ModelFormatLabel(m.Format)
-				sweepAssetCheckRow(c, sweepAssetCheckSpec{
-					key: "combo-mdl-" + m.Name, a11yLabel: modelLabel(m), title: m.Name, checked: checked,
-					leading: func() { modelIconBox(c, s.modelIconHint(m.Name), 22, t.Radius.SM) },
+				sweepAssetCheckRow(sweepAssetCheckSpec{
+					key: "combo-mdl-" + m.Name, a11yLabel: modelLabel(m), title: m.Name, checked: checked, onChange: onChange,
+					leading: func() { modelIconBox(s.modelIconHint(m.Name), 22, t.Radius.SM) },
 					trailing: func() {
 						if fmtTag != "" {
-							smBadge(c, fmtTag, stateNeutral, badgeOutline)
+							smBadge(fmtTag, stateNeutral, badgeOutline)
 						}
 					},
 				})
@@ -290,37 +293,40 @@ func (s *viewState) renderSweepComboPickGrid(c *ui.Context, engines []core.Engin
 	return pickedEngines, pickedModels
 }
 
-func (s *viewState) renderSweepComboRound1Settings(c *ui.Context) *sweepComboPreviewCache {
-	l, t := s.sweepState(), tokens(c)
+func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
+	l, t := s.sweepState(), tokens()
 	cl := &l.combo
-	round1Box := sweepSectionFrame(c, "sweep-combo-round1-settings").Padding(t.Space.Inset.NestedX).Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c))
-	previewCache := ui.Local(round1Box, "sweep-combo-preview-cache", func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
+	round1Box := sweepSectionFrame("sweep-combo-round1-settings").Style(style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
+	previewCache := pageWindowState(sweepComboPreviewCacheKey{}, func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
+	if previewCache == nil {
+		previewCache = &sweepComboPreviewCache{}
+	}
 	round1Box.Children(func() {
-		thinking, compact := s.effectiveReasoningMode() == core.ReasoningModeOn, compactLayout(c)
-		ui.Column(c.Key("sweep-combo-r1-fields")).FillWidth().Gap(0).Children(func() {
-			ui.Grid(c).FillWidth().Columns(pick(compact, 1, 3)).Gap(t.Space.Rel.Group).Children(func() {
-				monoField(c, tr(c, "sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
-				monoField(c, tr(c, "sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
+		thinking, compact := s.effectiveReasoningMode() == core.ReasoningModeOn, compactLayout()
+		ui.Column().Key("sweep-combo-r1-fields").Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compact, 1, 3), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+				monoField(tr("sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
+				monoField(tr("sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 				if !compact {
-					ui.Box(c.Key("sweep-combo-promote-slot")).FillWidth().MinWidth(0).Children(func() {
+					ui.Box().Key("sweep-combo-promote-slot").Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 						if thinking {
-							monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+							monoField(tr("sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
 						}
 					})
 				}
 			})
-			collapseRevealPadded(c, "sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
-				monoField(c, tr(c, "sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
+			collapseRevealPadded("sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
+				monoField(tr("sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
 			})
 		})
-		cardDivider(c)
-		s.sweepReasoningModeView(c)
+		cardDivider()
+		s.sweepReasoningModeView()
 	})
 	return previewCache
 }
 
-func (s *viewState) renderSweepComboRound2Axes(c *ui.Context, engines []core.EngineAsset) {
-	cl, t := &s.sweepState().combo, tokens(c)
+func (s *viewState) renderSweepComboRound2Axes(engines []core.EngineAsset) {
+	cl, t := &s.sweepState().combo, tokens()
 	var familyOrder, activeFamilies []string
 	for _, eng := range engines {
 		if len(core.SweepAxesForFamily(eng.Family)) == 0 {
@@ -335,12 +341,12 @@ func (s *viewState) renderSweepComboRound2Axes(c *ui.Context, engines []core.Eng
 	}
 	thinking := s.effectiveReasoningMode() == core.ReasoningModeOn
 	for _, fam := range familyOrder {
-		collapseReveal(c, "sweep-combo-r2-"+fam, thinking && slices.Contains(activeFamilies, fam), 0, func() {
+		collapseReveal("sweep-combo-r2-"+fam, thinking && slices.Contains(activeFamilies, fam), 0, func() {
 			values, custom := cl.familyState(fam)
-			renderSweepAxisSection(c, sweepAxisSectionSpec{
+			renderSweepAxisSection(sweepAxisSectionSpec{
 				keyPrefix: "combo-" + fam + "-",
-				title:     trf(c, "sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
-				leading:   func() { engineIconBox(c, fam, 20, t.Radius.SM) },
+				title:     trf("sweep.combo.round2_family", "family", sweepFamilyLabel(fam)),
+				leading:   func() { engineIconBox(fam, 20, t.Radius.SM) },
 				family:    fam, values: values, custom: custom,
 			})
 		})
@@ -381,8 +387,8 @@ func sweepComboPendingCount(items []core.SweepPlanItem) int {
 	return pending
 }
 
-func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCache, hasPicks bool) {
-	t := tokens(c)
+func (s *viewState) sweepComboPreview(cache *sweepComboPreviewCache, hasPicks bool) {
+	t := tokens()
 	plan, stale := s.resolveSweepComboPreviewPlan(cache, hasPicks)
 	var items []core.SweepPlanItem
 	summary := ""
@@ -390,17 +396,17 @@ func (s *viewState) sweepComboPreview(c *ui.Context, cache *sweepComboPreviewCac
 		items = plan.Items
 		pending := sweepComboPendingCount(items)
 		if s.effectiveReasoningMode() == core.ReasoningModeOn {
-			summary = trf(c, "sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", plan.Round2Max)
+			summary = trf("sweep.combo.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending, "round2", plan.Round2Max)
 		} else {
-			summary = trf(c, "sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending)
+			summary = trf("sweep.preview.summary", "total", len(items), "pending", pending, "excluded", len(items)-pending)
 		}
 	}
-	renderSweepPreviewBlock(c, sweepPreviewBlockSpec{
+	renderSweepPreviewBlock(sweepPreviewBlockSpec{
 		revealKey: "sweep-combo-preview-reveal", previewKey: "sweep-combo-preview", rowKeyPrefix: "sweep-combo-row-",
 		summary: summary, stale: stale, items: items,
-		bodyFn: func(it core.SweepPlanItem, textColor ui.Color) {
-			engineIconBox(c, s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
-			ui.Text(c, it.Request.Engine+" · "+it.Request.Model).FontSize(t.Type.Caption).TextColor(textColor).Grow(1).MinWidth(120)
+		bodyFn: func(it core.SweepPlanItem, textColor style.Color) {
+			engineIconBox(s.engineIconHint(it.Request.Engine), 18, t.Radius.SM)
+			ui.Text(it.Request.Engine+" · "+it.Request.Model).Style(style.FontSize(t.Type.Caption), style.TextColor(textColor), style.Grow(1), style.MinWidth(120))
 		},
 	})
 }

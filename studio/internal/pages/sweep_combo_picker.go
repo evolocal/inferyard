@@ -3,8 +3,14 @@ package pages
 import (
 	"fmt"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
+)
+
+type (
+	sweepComboSearchKey struct{ key string }
+	sweepComboScrollKey struct{ key string }
 )
 
 type sweepComboPickerSpec[T any] struct {
@@ -15,54 +21,75 @@ type sweepComboPickerSpec[T any] struct {
 	sel                               map[string]bool
 	nameFn                            func(T) string
 	matchFn                           func(T, string) bool
-	renderRow                         func(T, *bool)
+	renderRow                         func(T, bool, func(bool))
 }
 
-func renderSweepComboPickerCard[T any](c *ui.Context, spec sweepComboPickerSpec[T]) {
-	t := tokens(c)
-	card := sweepSectionFrame(c, spec.cardKey).Role(ui.RoleGroup).Label(spec.title)
-	search := ui.Local(card, spec.searchKey, func() selectSearchState { return selectSearchState{} })
-	countMinW := tabularSampleWidth(c, fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), c.Theme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
+func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
+	t := tokens()
+	card := sweepSectionFrame(spec.cardKey).Role(ui.RoleGroup).Label(spec.title)
+	search := pageWindowState(sweepComboSearchKey{key: spec.searchKey}, func() selectSearchState { return selectSearchState{} })
+	if search == nil {
+		search = &selectSearchState{}
+	}
+	querySig := bindSignal(&search.query, false)
+	countMinW := tabularSampleWidth(fmt.Sprintf("%d / %d", len(spec.items), len(spec.items)), currentTheme().Rem(.86), 400) + t.Space.Rel.Tight*2 + 2
 	card.Children(func() {
-		sweepSectionHeader(c, spec.title,
-			func() { design.Icon(c, spec.icon).Size(14, 14).TextColor(t.Color.FgSecondary).Shrink(0) },
+		sweepSectionHeader(spec.title,
 			func() {
-				smBadge(c, fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).MinWidth(countMinW)
+				design.Icon(spec.icon).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgSecondary), s.NoShrink(true))
+			},
+			func() {
+				smBadge(fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).Style(s.MinWidth(countMinW))
 			})
-		cardDivider(c)
-		multiSelectFilterToolbar(c, spec.barKey, spec.title, &search.query, len(spec.items), spec.picked == len(spec.items), spec.picked == 0,
+		cardDivider()
+		multiSelectFilterToolbar(spec.barKey, spec.title, &search.query, len(spec.items), spec.picked == len(spec.items), spec.picked == 0,
 			func() {
+				q := querySig.Peek()
 				for _, item := range spec.items {
-					if spec.matchFn(item, search.query) {
+					if spec.matchFn(item, q) {
 						spec.sel[spec.nameFn(item)] = true
 					}
 				}
+				notifyActiveView()
 			},
-			func() { clear(spec.sel) })
-		matched := 0
-		listHost := ui.Column(c.Key("sweep-combo-scroll-host-" + spec.cardKey)).FillWidth().Height(196)
-		listScroll := ui.Local(listHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
-		listHost.Children(func() {
-			sc := design.ScrollView(c.Key("sweep-combo-scroll-"+spec.cardKey), design.ScrollViewOptions{}).
-				FillWidth().Grow(1).MinHeight(0).TrackScroll(listScroll).Scrollbars(false)
-			sc.Children(func() {
-				vStack(c, t.Space.Rel.Atomic, func() {
-					for _, item := range spec.items {
-						if !spec.matchFn(item, search.query) {
-							continue
-						}
-						matched++
-						name := spec.nameFn(item)
-						checked := spec.sel[name]
-						spec.renderRow(item, &checked)
-						spec.sel[name] = checked
-					}
-					if matched == 0 {
-						studioSelectNoMatch(c, search.query, len(spec.items))
-					}
-				}).Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY)
+			func() {
+				clear(spec.sel)
+				notifyActiveView()
 			})
-			design.RenderOverlayScrollbars(c, listHost, sc, design.OverlayScrollbarOptions{
+		listHost := ui.Column().Key("sweep-combo-scroll-host-"+spec.cardKey).Style(s.Width(s.Fill), s.Height(196))
+		var listScroll *ui.ScrollState
+		if slot := pageWindowState(sweepComboScrollKey{key: spec.cardKey}, ui.NewScrollState); slot != nil {
+			listScroll = *slot
+		}
+		if listScroll == nil {
+			listScroll = ui.NewScrollState()
+		}
+		listHost.Children(func() {
+			sc := design.ScrollView(design.ScrollViewOptions{}).Key("sweep-combo-scroll-"+spec.cardKey).
+				Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).TrackScroll(listScroll).Scrollbars(false)
+			sc.Children(func() {
+				ui.Dynamic(func() {
+					q := querySig.Get()
+					matched := 0
+					vStack(t.Space.Rel.Atomic, func() {
+						for _, item := range spec.items {
+							if !spec.matchFn(item, q) {
+								continue
+							}
+							matched++
+							name := spec.nameFn(item)
+							spec.renderRow(item, spec.sel[name], func(next bool) {
+								spec.sel[name] = next
+								notifyActiveView()
+							})
+						}
+						if matched == 0 {
+							studioSelectNoMatch(q, len(spec.items))
+						}
+					}).Style(s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY))
+				})
+			})
+			design.RenderOverlayScrollbars(listHost, sc, design.OverlayScrollbarOptions{
 				Key:          "sweep-combo-" + spec.cardKey,
 				Scroll:       listScroll,
 				Vertical:     true,

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -24,48 +25,48 @@ type reportsListUIState struct {
 	sweepMapCache       reportSweepMapCache
 }
 
-func (s *viewState) reportsView(c *ui.Context) {
+func (s *viewState) reportsView() {
 	switch {
 	case s.nodes.compareOpen:
-		s.reportCompareView(c)
+		s.reportCompareView()
 		return
 	case s.speed != nil && s.speed.opened != nil:
-		s.speedResultView(c)
+		s.speedResultView()
 		return
 	case s.openedReport != nil:
-		s.reportView(c)
+		s.reportView()
 		return
 	}
 	if s.reportsTab < reportsTabList || s.reportsTab > reportsTabSweeps {
 		s.reportsTab = reportsTabList
 	}
-	t := tokens(c)
-	ui.Column(c.Key("reports-tabs")).FillWidth().Gap(t.Space.Rel.Group).Children(func() {
-		s.pageUnderlineTabs(c, &s.reportsTab, tr(c, "reports.tab.reports"), tr(c, "common.context_speed"), tr(c, "sweep.tab"))
-		tabPanel(c, "reports", s.reportsTab, t.Space.Rel.Group, func() {
+	t := tokens()
+	ui.Column().Key("reports-tabs").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
+		s.pageUnderlineTabs(&s.reportsTab, tr("reports.tab.reports"), tr("common.context_speed"), tr("sweep.tab"))
+		tabPanel("reports", s.reportsTab, t.Space.Rel.Group, func() {
 			switch s.reportsTab {
 			case reportsTabSpeed:
-				s.speedReportsTabView(c)
+				s.speedReportsTabView()
 			case reportsTabSweeps:
-				s.sweepsReportsTabView(c)
+				s.sweepsReportsTabView()
 			default:
-				s.reportsTableView(c)
+				s.reportsTableView()
 			}
 		})
 	})
-	s.reportSourcesDialog(c)
-	s.reportComparePicker(c)
+	s.reportSourcesDialog()
+	s.reportComparePicker()
 }
 
-func (s *viewState) speedReportsTabView(c *ui.Context) {
+func (s *viewState) speedReportsTabView() {
 	if s.speed == nil || len(s.speed.history) == 0 {
-		emptyGuideCard(c, emptyGuideOptions{
-			Icon: remixicon.Gauge, Title: tr(c, "common.context_speed"),
-			Description: tr(c, "reports.speed.empty_description"), Surface: emptyCard,
+		emptyGuideCard(emptyGuideOptions{
+			Icon: remixicon.Gauge, Title: tr("common.context_speed"),
+			Description: tr("reports.speed.empty_description"), Surface: emptyCard,
 		})
 		return
 	}
-	s.speedHistoryView(c)
+	s.speedHistoryView()
 }
 
 func historySourceTitle(r core.RunSummary) string {
@@ -150,34 +151,53 @@ func (s *viewState) openServiceParamsFromReportRun(ref string, run core.ReportRu
 	s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: modelName, Engine: engineName, ContextSize: ctxSize})
 }
 
-func (s *viewState) unifiedReportTableRowWithSweep(c *ui.Context, report core.UnifiedReportSummary, multiSource bool, sweepID string, layout reportTableLayout) {
+func (s *viewState) unifiedReportTableRowWithSweep(report core.UnifiedReportSummary, multiSource bool, sweepID string, layout reportTableLayout) {
 	modelHint := ""
 	if !report.Unreadable {
-		modelHint = s.modelIconHint(reportHeadingFor(c, report.ReportSummary))
+		modelHint = s.modelIconHint(reportHeadingFor(report.ReportSummary))
 		if len(report.RunSummaries) > 0 {
 			modelHint += " " + s.modelIconHint(reportText(report.RunSummaries[0].Model))
 		}
 	}
 	exclusivity := pick(report.IsRemote, report.Exclusivity, s.reportExclusivity(report.ReportId))
 	cardKey := "unified-report-" + report.ReportRef
-	renderReportTableRow(c, reportTableRowSpec{
+	renderReportTableRow(reportTableRowSpec{
 		report: report.ReportSummary, rowKey: cardKey, modelHint: modelHint, exclusivity: exclusivity,
 		sweepID: sweepID, showSource: report.IsRemote || multiSource, isRemote: report.IsRemote,
-		sourceName: unifiedReportNodeName(c, report), sourceOnline: report.SourceOnline, verifiedFromRaw: report.VerifiedFromRaw,
+		sourceName: unifiedReportNodeName(report), sourceOnline: report.SourceOnline, verifiedFromRaw: report.VerifiedFromRaw,
 		extraActions: func() {
 			if sweepID != "" {
-				outlineIconButton(c, remixicon.SlidersHorizontal, tr(c, "sweep.history.open_batch")).AlignSelf(ui.Center).
-					Label(trf(c, "reports.list.open_batch_aria", "id", report.ReportId)).OnClick(func() { s.openSweepFromReports(sweepID, "") })
+				outlineIconButton(remixicon.SlidersHorizontal, tr("sweep.history.open_batch")).Style(style.AlignSelf(style.Center)).
+					Label(trf("reports.list.open_batch_aria", "id", report.ReportId)).OnClick(func() {
+					s.openSweepFromReports(sweepID, "")
+					notifyActiveView()
+				})
 			}
 			if !report.IsRemote || !report.SourceOnline {
 				return
 			}
-			outlineIconButton(c, remixicon.Play, tr(c, "nodes.reports.resume")).AlignSelf(ui.Center).Disabled(s.busy || !report.CanResume).OnClick(func() { s.runRemoteReport(report, "resume") })
-			outlineIconButton(c, remixicon.RotateCw, tr(c, "nodes.reports.rerun")).AlignSelf(ui.Center).Disabled(s.busy || !report.CanRerun).OnClick(func() { s.runRemoteReport(report, "rerun") })
+			outlineIconButton(remixicon.Play, tr("nodes.reports.resume")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !report.CanResume).OnClick(func() {
+				s.runRemoteReport(report, "resume")
+				notifyActiveView()
+			})
+			outlineIconButton(remixicon.RotateCw, tr("nodes.reports.rerun")).Style(style.AlignSelf(style.Center)).Disabled(s.busy || !report.CanRerun).OnClick(func() {
+				s.runRemoteReport(report, "rerun")
+				notifyActiveView()
+			})
 		},
-		open: func() { s.openReport(report.ReportRef) }, openRun: func(runIdx int) { s.openReportAtRun(report.ReportRef, runIdx) },
-		expanded:       s.expandedReportCards[cardKey],
-		toggleExpanded: func() { setMap(&s.expandedReportCards, cardKey, !s.expandedReportCards[cardKey]) },
+		open: func() {
+			s.openReport(report.ReportRef)
+			notifyActiveView()
+		},
+		openRun: func(runIdx int) {
+			s.openReportAtRun(report.ReportRef, runIdx)
+			notifyActiveView()
+		},
+		expanded: s.expandedReportCards[cardKey],
+		toggleExpanded: func() {
+			setMap(&s.expandedReportCards, cardKey, !s.expandedReportCards[cardKey])
+			notifyActiveView()
+		},
 	}, layout)
 }
 
@@ -229,53 +249,60 @@ func (s *viewState) openReportComparePicker() {
 	s.nodes.comparePickerOpen = true
 }
 
-func (s *viewState) reportComparePicker(c *ui.Context) {
-	studioDialog(c.Key("report-compare-picker"), &s.nodes.comparePickerOpen, design.DialogOptions{Label: tr(c, "nodes.compare.title")}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(140)).MaxWidthPercent(92)
+func (s *viewState) reportComparePicker() {
+	c := ui.Current()
+	studioDialog(&s.nodes.comparePickerOpen, design.DialogOptions{Label: tr("nodes.compare.title")}, func(panel ui.Element) {
+		panel.Key("report-compare-picker").Style(style.Width(c.Theme().Space(140)), style.MaxWidth(style.Percent(92)))
 		compareBlocked := s.nodes.compareLeftRef == "" || s.nodes.compareRightRef == "" || s.nodes.compareLeftRef == s.nodes.compareRightRef
-		design.DialogScrollScaffold(c, "report-compare-picker-scroll",
+		design.DialogScrollScaffold("report-compare-picker-scroll",
 			func() {
-				heading(c, tr(c, "nodes.compare.title"), 2)
+				heading(tr("nodes.compare.title"), 2)
 			},
 			func() {
-				s.reportRefSelect(c, "compare-left-select", tr(c, "nodes.compare.left"), &s.nodes.compareLeftRef, s.nodes.compareRightRef)
-				s.reportRefSelect(c, "compare-right-select", tr(c, "nodes.compare.right"), &s.nodes.compareRightRef, s.nodes.compareLeftRef)
+				s.reportRefSelect("compare-left-select", tr("nodes.compare.left"), &s.nodes.compareLeftRef, s.nodes.compareRightRef)
+				s.reportRefSelect("compare-right-select", tr("nodes.compare.right"), &s.nodes.compareRightRef, s.nodes.compareLeftRef)
 			},
 			func() {
-				button(c, tr(c, "common.cancel")).OnClick(func() { s.nodes.comparePickerOpen = false })
-				withDisabledTooltip(c, pick(compareBlocked, tr(c, "nodes.compare.same_report_disabled"), ""), func() ui.Element {
-					return primaryButton(c, tr(c, "nodes.compare.run")).Disabled(compareBlocked).OnClick(s.loadReportComparison)
+				button(tr("common.cancel")).OnClick(func() {
+					s.nodes.comparePickerOpen = false
+					notifyActiveView()
+				})
+				withDisabledTooltip(pick(compareBlocked, tr("nodes.compare.same_report_disabled"), ""), func() ui.Element {
+					return primaryButton(tr("nodes.compare.run")).Disabled(compareBlocked).OnClick(func() {
+						s.loadReportComparison()
+						notifyActiveView()
+					})
 				})
 			},
 		)
 	})
 }
 
-func (s *viewState) reportRefSelect(c *ui.Context, key, label string, selected *string, excludeRef string) {
+func (s *viewState) reportRefSelect(key, label string, selected *string, excludeRef string) {
 	reports := s.reportSummaries()
 	opts := make([]design.NativeSelectOption[string], 0, len(reports))
 	for _, report := range reports {
 		ref := report.ReportRef
 		opts = append(opts, design.NativeSelectOption[string]{
-			Value: ref, Label: s.comparisonReportNameFor(c, ref),
+			Value: ref, Label: s.comparisonReportNameFor(ref),
 			Disabled: excludeRef != "" && ref == excludeRef && ref != *selected,
 		})
 	}
-	studioSelectField(c, studioSelectFieldSpec[string]{Key: key, Name: label, Selected: selected, Options: opts})
+	studioSelectField(studioSelectFieldSpec[string]{Key: key, Name: label, Selected: selected, Options: opts})
 }
 
-func unifiedReportNodeName(c *ui.Context, report core.UnifiedReportSummary) string {
+func unifiedReportNodeName(report core.UnifiedReportSummary) string {
 	nodeName := strings.TrimSpace(report.NodeName)
 	if !report.IsRemote && (nodeName == "" || nodeName == core.LocalNodeID) {
-		return tr(c, "nodes.role.local")
+		return tr("nodes.role.local")
 	}
 	return nodeName
 }
 
-func (s *viewState) comparisonReportNameFor(c *ui.Context, reference string) string {
+func (s *viewState) comparisonReportNameFor(reference string) string {
 	for _, report := range s.reportSummaries() {
 		if report.ReportRef == reference {
-			return unifiedReportNodeName(c, report) + " · " + reportHeadingFor(c, report.ReportSummary)
+			return unifiedReportNodeName(report) + " · " + reportHeadingFor(report.ReportSummary)
 		}
 	}
 	return reference

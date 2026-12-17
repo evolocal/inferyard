@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,8 +28,8 @@ type iconMotionState struct {
 // button or nav row) so hovering anywhere on the control animates the icon.
 // At rest, under ReduceMotion, or for non-Kubai SVGs, it renders the static *ui.SVG
 // without decoding or compiling motion specs.
-func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigger ...ui.Element) ui.Element {
-	box := ui.Box(c).Size(size, size).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleNone)
+func Icon(fn func() *ui.SVG, size float32, color style.Color, trigger ...ui.Element) ui.Element {
+	box := ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Role(ui.RoleNone)
 	if fn == nil {
 		return box
 	}
@@ -36,62 +37,60 @@ func Icon(c *ui.Context, fn func() *ui.SVG, size float32, color ui.Color, trigge
 	if svg == nil {
 		return box
 	}
-	if c.Preferences().ReduceMotion {
-		return renderStaticIcon(c, box, svg, size, color)
-	}
 	name, ok := NameOf(svg)
 	if !ok {
-		return renderStaticIcon(c, box, svg, size, color)
+		return renderStaticIcon(box, svg, size, color)
+	}
+	spec := SpecByName(name)
+	if spec == nil || !spec.HasMotion() {
+		return renderStaticIcon(box, svg, size, color)
 	}
 
-	trig := resolveTrigger(box, trigger)
-	st := ui.Local(box, "kubai-motion", func() iconMotionState { return iconMotionState{} })
-	spec, elapsedMs, playing := advanceMotionState(c, name, st, trig)
-	if !playing {
-		box.Draw(func(_ *ui.Painter, _ ui.Rect) {
-			if trig.Valid() {
-				st.wasDisabled = trig.IsDisabled()
-			}
+	c := ui.Current()
+	st := &iconMotionState{iconName: name}
+	trigHovered := false
+	if len(trigger) > 0 && trigger[0].Valid() {
+		trigger[0].OnHover(func(in bool) {
+			trigHovered = in
+			box.Repaint()
 		})
-		return renderStaticIcon(c, box, svg, size, color)
-	}
-
-	c.AnimationFrame()
-	drawColor := color
-	if drawColor.A == 0 {
-		drawColor = c.Theme().Text
 	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
-		disabled := st.wasDisabled
-		if trig.Valid() {
-			disabled = trig.IsDisabled()
+		drawColor := color
+		if !drawColor.IsSet() || drawColor.A == 0 {
+			drawColor = p.Theme().Text
+		} else {
+			drawColor = p.Theme().Resolve(drawColor)
 		}
-		if disabled {
-			st.wasDisabled = true
+		if c.Preferences().ReduceMotion || p.Disabled() {
+			st.wasHovered = false
 			st.playing = false
 			st.stopAtMs = 0
 			p.Icon(svg, r, drawColor)
 			return
 		}
-		st.wasDisabled = false
+		hovered := trigHovered || p.Hovered()
+		rising := hovered && !st.wasHovered
+		st.wasHovered = hovered
+		if !st.playing && !rising {
+			p.Icon(svg, r, drawColor)
+			return
+		}
+		now := p.Now()
+		if rising {
+			st.startPlayback(spec, now)
+		}
+		elapsedMs := max(0, float64(now.Sub(st.startedAt).Microseconds())/1000.0)
+		if motionFinished(spec, st, hovered, elapsedMs) {
+			st.playing = false
+			st.stopAtMs = 0
+			p.Icon(svg, r, drawColor)
+			return
+		}
+		p.RepaintNext()
 		spec.Paint(p, r, elapsedMs, drawColor)
 	})
 	return box
-}
-
-func resolveTrigger(box ui.Element, trigger []ui.Element) ui.Element {
-	if len(trigger) > 0 && trigger[0].Valid() {
-		return trigger[0]
-	}
-	return box
-}
-
-func (st *iconMotionState) syncIcon(name string) {
-	if st.iconName != name {
-		st.iconName = name
-		st.playing = false
-		st.stopAtMs = 0
-	}
 }
 
 func (st *iconMotionState) startPlayback(spec *MotionSpec, now time.Time) {
@@ -101,33 +100,6 @@ func (st *iconMotionState) startPlayback(spec *MotionSpec, now time.Time) {
 	st.playing = true
 	st.startedAt = now
 	st.stopAtMs = 0
-}
-
-func advanceMotionState(c *ui.Context, name string, st *iconMotionState, trig ui.Element) (*MotionSpec, float64, bool) {
-	st.syncIcon(name)
-	hovered := !trig.IsDisabled() && !st.wasDisabled && trig.Hovered()
-	rising := hovered && !st.wasHovered
-	st.wasHovered = hovered
-
-	if !st.playing && !rising {
-		return nil, 0, false
-	}
-	spec := SpecByName(name)
-	if spec == nil || !spec.HasMotion() {
-		st.playing = false
-		return nil, 0, false
-	}
-	now := c.Now()
-	if rising {
-		st.startPlayback(spec, now)
-	}
-	elapsedMs := max(0, float64(now.Sub(st.startedAt).Microseconds())/1000.0)
-	if motionFinished(spec, st, hovered, elapsedMs) {
-		st.playing = false
-		st.stopAtMs = 0
-		return nil, 0, false
-	}
-	return spec, elapsedMs, true
 }
 
 func motionFinished(spec *MotionSpec, st *iconMotionState, hovered bool, elapsedMs float64) bool {
@@ -145,18 +117,19 @@ func motionFinished(spec *MotionSpec, st *iconMotionState, hovered bool, elapsed
 	return elapsedMs >= st.stopAtMs-16
 }
 
-func renderStaticIcon(c *ui.Context, box ui.Element, svg *ui.SVG, size float32, color ui.Color) ui.Element {
+func renderStaticIcon(box ui.Element, svg *ui.SVG, size float32, color style.Color) ui.Element {
 	box.Children(func() {
-		ic := ui.Icon(c, svg).Size(size, size).Role(ui.RoleNone)
-		if color.A > 0 {
-			ic.TextColor(color)
+		attrs := []style.Attr{style.Width(size), style.Height(size)}
+		if color.IsSet() && color.A > 0 {
+			attrs = append(attrs, style.TextColor(color))
 		}
+		ui.Icon(svg).Style(attrs...).Role(ui.RoleNone)
 	})
 	return box
 }
 
 // Paint draws one animated frame of the icon at elapsedMs into r using col.
-func (s *MotionSpec) Paint(p *ui.Painter, r ui.Rect, elapsedMs float64, col ui.Color) {
+func (s *MotionSpec) Paint(p *ui.Painter, r ui.Rect, elapsedMs float64, col style.Color) {
 	if s == nil || r.W <= 0 || r.H <= 0 || col.A == 0 {
 		return
 	}
@@ -174,7 +147,7 @@ func (s *MotionSpec) Paint(p *ui.Painter, r ui.Rect, elapsedMs float64, col ui.C
 	}
 
 	viewTF := ui.Scaling(scale, scale).Then(ui.Translation(ox, oy))
-	p.Transform(viewTF, 0, 0, func() {
+	p.Transform(viewTF.Around(0, 0), func() {
 		drawAll := func() {
 			for i := range s.Layers {
 				s.paintLayer(p, i, poses, allPose, col)
@@ -184,7 +157,7 @@ func (s *MotionSpec) Paint(p *ui.Painter, r ui.Rect, elapsedMs float64, col ui.C
 	})
 }
 
-func (s *MotionSpec) paintLayer(p *ui.Painter, idx int, poses map[string]Pose, allPose Pose, baseCol ui.Color) {
+func (s *MotionSpec) paintLayer(p *ui.Painter, idx int, poses map[string]Pose, allPose Pose, baseCol style.Color) {
 	layer := &s.Layers[idx]
 	lp, ok := poses[layer.Key]
 	if !ok {
@@ -241,7 +214,7 @@ func resolveLayerProgress(lp, allPose Pose) (float64, bool, bool) {
 	return w, hasW, !hasW || w >= 0.01
 }
 
-func drawLayerGeometry(p *ui.Painter, layer *LayerSpec, path *ui.Path, col ui.Color) {
+func drawLayerGeometry(p *ui.Painter, layer *LayerSpec, path *ui.Path, col style.Color) {
 	if path == nil {
 		return
 	}
@@ -258,7 +231,7 @@ func drawLayerGeometry(p *ui.Painter, layer *LayerSpec, path *ui.Path, col ui.Co
 		p.StrokePath(path, sw, col)
 	}
 	if layer.hasBaseTF {
-		p.Transform(layer.baseTF, 0, 0, drawRaw)
+		p.Transform(layer.baseTF.Around(0, 0), drawRaw)
 		return
 	}
 	drawRaw()
@@ -371,7 +344,7 @@ func applyPoseTransform(p *ui.Painter, pose Pose, fn func()) {
 	tf := ui.Scaling(float32(sx), float32(sy)).
 		Then(ui.Rotation(float32(pose.R))).
 		Then(ui.Translation(float32(pose.X), float32(pose.Y)))
-	p.Transform(tf, ox, oy, fn)
+	p.Transform(tf.Around(ox, oy), fn)
 }
 
 func applyPoseClip(p *ui.Painter, pose Pose, fn func()) {

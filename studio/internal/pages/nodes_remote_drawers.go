@@ -3,37 +3,40 @@ package pages
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/inferyard"
 )
 
-func (s *viewState) remoteModelDrawer(c *ui.Context, node core.NodeSnapshot, assets inferyard.AssetScan) {
+func (s *viewState) remoteModelDrawer(node core.NodeSnapshot, assets inferyard.AssetScan) {
 	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
-	open := ok && entry.Kind == core.CatalogModel
+	open := bindSettingDraft(ok && entry.Kind == core.CatalogModel, func(next bool) {
+		if !next {
+			s.nodes.remoteModelDetails = ""
+		}
+	})
 	title := modelCatalogTitle(entry)
-	s.renderCatalogModelDrawer(c, &open, catalogModelDrawerOpts{
+	s.renderCatalogModelDrawer(open, catalogModelDrawerOpts{
 		drawerKey: "remote-model-detail-drawer", scrollKey: "remote-model-drawer-scroll",
 		entry: entry, source: &s.nodes.remoteModelSource, hostPlatform: nodeTargetPlatform(node), isRemote: true,
-		copyURL: func(u string) { s.copyNodeText(c, u) }, copySHA: func(sha string) { s.copyNodeText(c, sha) },
+		copyURL: func(u string) { s.copyNodeText(u) }, copySHA: func(sha string) { s.copyNodeText(sha) },
 		renderCTA: func(activeURL string) {
 			if entry.Platform == "any" || entry.Platform == nodeTargetPlatform(node) {
-				primaryButton(c, tr(c, "nodes.lib.download_to_node")).
+				primaryButton(tr("nodes.lib.download_to_node")).
 					Disabled(!node.Online || s.busy || remoteCatalogModelInstalled(assets, entry) || remoteDownloadInFlight(node, title, activeURL)).
 					OnClick(func() {
 						s.nodes.remoteModelDetails = ""
 						s.requestModelDownload(remoteCatalogEntryDownloadIntent(node, entry, s.nodes.remoteModelSource))
+						s.notify()
 					})
 			}
 		},
 	})
-	if !open {
-		s.nodes.remoteModelDetails = ""
-	}
 }
 
-func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
+func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 	var family core.EngineFamilyCatalog
 	if s.nodes.remoteEngineDetails != "" {
 		for _, cand := range s.remoteEngineFamilies(node) {
@@ -43,48 +46,56 @@ func (s *viewState) remoteEngineDrawer(c *ui.Context, node core.NodeSnapshot) {
 			}
 		}
 	}
-	open := family.ID != ""
-	drawer(c.Key("remote-engine-detail-drawer"), &open, drawerOptions{
-		Label: tr(c, "downloads.engine_drawer.title"), Title: family.Name, Width: c.Theme().Space(145),
-	}, func(ui.Element) {
-		t, st, platform := tokens(c), s.remoteEngineUI(), nodeTargetPlatform(node)
+	clearDetails := func() {
+		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
+	}
+	open := bindSettingDraft(family.ID != "", func(next bool) {
+		if !next {
+			clearDetails()
+		}
+	})
+	drawer(open, drawerOptions{
+		Label: tr("downloads.engine_drawer.title"), Title: family.Name, Width: currentTheme().Space(145),
+	}, func(panel ui.Element) {
+		panel.Key("remote-engine-drawer")
+		t, st, platform := tokens(), s.remoteEngineUI(), nodeTargetPlatform(node)
 		hasStable, hasNonStable := engineChannelMix(family.Releases)
 		releases := filterEngineReleases(family.Releases, st.drawerStableOnly)
 		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
 		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
-		drawerScrollScaffold(c, "remote-engine-drawer-scroll", func() {
+		drawerScrollScaffold("remote-engine-drawer-scroll", func() {
 			if family.Description != "" {
-				ui.Text(c, family.Description).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
+				ui.Text(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
 			}
-			s.engineDrawerConfigSection(c, st, engineDrawerConfigSpec{
+			s.engineDrawerConfigSection(st, engineDrawerConfigSpec{
 				family: family, releases: releases, rel: release, platforms: []string{platform},
 				activePlatform: platform, builds: release.BuildsForPlatform(platform), build: build,
 				hostPlatform: platform, showStableToggle: hasStable && hasNonStable,
 			})
-			s.engineDrawerArtifactsSection(c, build)
-			s.engineDrawerInstructionsBlock(c, strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
+			s.engineDrawerArtifactsSection(build)
+			s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 		}, func() {
-			if button(c, tr(c, "common.close")).Clicked() {
-				open = false
-			}
-			ui.Box(c).Grow(1)
+			button(tr("common.close")).OnClick(func() {
+				clearDetails()
+				s.notify()
+			})
+			ui.Box().Style(style.Grow(1))
 			installable := remoteEngineBuildInstallable(build, platform)
 			req, targetName, isUpgrade := remoteEngineRequestForTarget(node, family, release, build, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath)
-			ctaLabel := pick(installable, remoteEngineActionLabel(c, isUpgrade), remoteNonInstallableBadge(c, build.AcquireMode))
+			ctaLabel := pick(installable, remoteEngineActionLabel(isUpgrade), remoteNonInstallableBadge(build.AcquireMode))
 			ctaDisabled := !installable || !node.Online || s.busy || remoteEngineExactBuildInstalled(node, family, release, build) || remoteDownloadInFlight(node, req.Title, req.SourceURL)
-			btn := morphingLabelButton(c, "remote-engine-drawer-cta", design.ButtonPrimary, sizeMD, ctaLabel).Disabled(ctaDisabled)
-			if installable && btn.Clicked() {
-				s.requestNodeDownloadWithTarget(node, req, targetName, nil)
-			}
+			morphingLabelButton("remote-engine-drawer-cta", design.ButtonPrimary, sizeMD, ctaLabel).Disabled(ctaDisabled).OnClick(func() {
+				if installable {
+					s.requestNodeDownloadWithTarget(node, req, targetName, nil)
+					s.notify()
+				}
+			})
 		})
 	})
-	if !open {
-		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
-	}
 }
 
-func remoteModelSourceControl(c *ui.Context, label string, source *string) {
-	modelSourceSegmented(c, label, source, remoteDownloadSourceLabel(core.DownloadSourceModelScope), nil)
+func remoteModelSourceControl(label string, source *string) {
+	modelSourceSegmented(label, source, remoteDownloadSourceLabel(core.DownloadSourceModelScope), nil)
 }
 
 func (s *viewState) remoteEngineUI() *downloadsUIState {

@@ -2,96 +2,119 @@ package pages
 
 import (
 	"fmt"
-	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderRecentServicesBlock(c *ui.Context) {
+func (s *viewState) renderRecentServicesBlock() {
 	entries, unavailableKeys := s.visibleRecentServiceEntries()
 	if len(entries) == 0 {
 		return
 	}
-	t := tokens(c)
-	vStack(c.Key("recent-services-block"), t.Space.Rel.Group, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			hRow(c, t.Space.Rel.Tight, func() {
-				heading(c, tr(c, "services.section.recent"), 3)
+	t := tokens()
+	vStack(t.Space.Rel.Group, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			hRow(t.Space.Rel.Tight, func() {
+				heading(tr("services.section.recent"), 3)
 				if len(entries) > 1 {
-					smBadge(c, fmt.Sprintf("%d", len(entries)), stateNeutral, badgeSoft)
+					smBadge(fmt.Sprintf("%d", len(entries)), stateNeutral, badgeSoft)
 				}
-			}).Grow(1).MinWidth(0)
+			}).Style(style.Grow(1), style.MinWidth(0))
 			if len(unavailableKeys) > 0 {
-				quietTextActionButton(c, trf(c, "services.recent.action.prune_unavailable", "count", len(unavailableKeys))).
-					OnClick(func() { s.pruneUnavailableRecentPresets(unavailableKeys) })
+				quietTextActionButton(trf("services.recent.action.prune_unavailable", "count", len(unavailableKeys))).
+					OnClick(func() {
+						s.pruneUnavailableRecentPresets(unavailableKeys)
+						s.notify()
+					})
 			}
-		}).MinHeight(badgeRowMinHeight(c))
-		s.renderRecentServicesSurface(c, entries)
-	})
+		}).Style(style.MinHeight(badgeRowMinHeight()))
+		s.renderRecentServicesSurface(entries)
+	}).Key("recent-services-block")
 }
 
-func quietTextActionButton(c *ui.Context, label string) ui.Element {
-	t := tokens(c)
-	b := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact).Radius(t.Radius.XS).
-		AlignItems(ui.Center).Justify(ui.Center).Label(label)
-	applyHoverPressBg(b, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+func quietTextActionButton(label string) ui.Element {
+	t := tokens()
+	b := ui.ButtonBase().Group().Style(
+		style.NoShrink(true), style.MinHeight(24),
+		style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact),
+		style.Radius(t.Radius.XS), style.Align(style.Center), style.Justify(style.Center),
+	).Label(label)
+	applyHoverPressBg(b, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	b.Children(func() {
-		fg := pick(b.Hovered() || b.Pressed(), t.Color.FgPrimary, t.Color.FgSecondary)
-		ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+		ui.Text(label).Style(
+			style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.SingleLine(true),
+			style.TextColor(t.Color.FgSecondary),
+			style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+			style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+		)
 	})
 	return b
 }
 
-func (s *viewState) renderRecentServicesSurface(c *ui.Context, entries []recentServiceEntry) {
-	t := tokens(c)
-	canLaunchBase, compact := s.activeCanLaunchService(), compactLayout(c)
+func (s *viewState) renderRecentServicesSurface(entries []recentServiceEntry) {
+	t := tokens()
+	canLaunchBase, compact := s.activeCanLaunchService(), compactLayout()
 	collapsible := len(entries) > recentServicesCollapseThreshold
 	expanded := !collapsible || s.recentServicesExpandedForActiveNode()
 	visibleCount := pick(collapsible && !expanded, recentServicesDefaultVisible, len(entries))
 	outerR, pad := t.Radius.LG, t.Space.Inset.ControlY
 	rowR := concentricRadius(outerR, pad)
 
-	applyMaterial(c, ui.Column(c.Key("recent-services-surface")).FillWidth().Padding(pad), materialCard).Radius(outerR).Children(func() {
-		staggerColumn(c, "recent-services-list", 0, func(items *staggerList) {
+	applyMaterial(ui.Column().Key("recent-services-surface").Style(style.Width(style.Fill), style.Padding(pad)), materialCard).Style(style.Radius(outerR)).Children(func() {
+		staggerColumn("recent-services-list", 0, func(items *staggerList) {
 			for i := 0; i < visibleCount; i++ {
 				entry := entries[i]
 				items.item("recent-row-"+recentPresetUniqueID(entry.preset), func() {
 					if i > 0 {
-						s.renderRecentRowDivider(c, entry.preset, entries[i-1].preset)
+						s.renderRecentRowDivider(entry.preset, entries[i-1].preset)
 					}
-					s.renderRecentServiceRow(c, entry, rowR, canLaunchBase, compact)
+					s.renderRecentServiceRow(entry, rowR, canLaunchBase, compact)
 				})
 			}
 		})
 		if collapsible {
-			s.renderRecentCollapseFooter(c, expanded, len(entries)-visibleCount, rowR)
+			s.renderRecentCollapseFooter(expanded, len(entries)-visibleCount, rowR)
 		}
 	})
 }
 
-func (s *viewState) renderRecentRowDivider(c *ui.Context, current, prev core.ServicePreset) {
-	t := tokens(c)
-	bg := pick(s.isRecentPresetSelected(current) || s.isRecentPresetSelected(prev), ui.RGBA(0, 0, 0, 0), t.Color.BorderSubtle)
-	ui.Box(c).FillWidth().Padding(0, t.Space.Inset.NestedX, 0, t.Space.Scale.S12).Children(func() { ui.Box(c).FillWidth().Height(1).Background(bg) })
+func (s *viewState) renderRecentRowDivider(current, prev core.ServicePreset) {
+	t := tokens()
+	bg := pick(s.isRecentPresetSelected(current) || s.isRecentPresetSelected(prev), style.Transparent, t.Color.BorderSubtle)
+	ui.Box().Style(style.Width(style.Fill), style.Padding(0, t.Space.Inset.NestedX, 0, t.Space.Scale.S12)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(bg))
+	})
 }
 
-func (s *viewState) renderRecentCollapseFooter(c *ui.Context, expanded bool, hiddenCount int, rowR float32) {
-	t := tokens(c)
-	label := pick(expanded, tr(c, "services.recent.action.collapse"), trf(c, "services.recent.action.expand_more", "count", hiddenCount))
+func (s *viewState) renderRecentCollapseFooter(expanded bool, hiddenCount int, rowR float32) {
+	t := tokens()
+	label := pick(expanded, tr("services.recent.action.collapse"), trf("services.recent.action.expand_more", "count", hiddenCount))
 	icon := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
-	footer := ui.ButtonBase(c.Key("recent-services-toggle-expand")).FillWidth().MinHeight(30).
-		Margin(t.Space.Rel.Atomic, 0, 0, 0).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX).Radius(max(t.Radius.SM, rowR-2)).
-		AlignItems(ui.Center).Justify(ui.Center).Label(label).
-		OnClick(func() { s.setRecentServicesExpandedForActiveNode(!expanded) })
+	footer := ui.ButtonBase().Key("recent-services-toggle-expand").Group().Style(
+		style.Width(style.Fill), style.MinHeight(30),
+		style.Margin(t.Space.Rel.Atomic, 0, 0, 0),
+		style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX),
+		style.Radius(max(t.Radius.SM, rowR-2)),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Label(label).OnClick(func() {
+		s.setRecentServicesExpandedForActiveNode(!expanded)
+		s.notify()
+	})
 	applyHoverPressBg(footer, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 	footer.Children(func() {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			fg := pick(footer.Hovered() || footer.Pressed(), t.Color.FgPrimary, t.Color.FgSecondary)
-			ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
-			design.Icon(c, icon).Size(13, 13).TextColor(fg).Role(ui.RoleNone)
+		fgAttrs := style.Of(
+			style.TextColor(t.Color.FgSecondary),
+			style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+			style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+		)
+		hCenter(t.Space.Rel.Atomic, func() {
+			ui.Text(label).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), fgAttrs, style.SingleLine(true))
+			design.Icon(icon).Style(style.Width(13), style.Height(13), fgAttrs).Role(ui.RoleNone)
 		})
 	})
 }
@@ -120,12 +143,12 @@ type recentBodyTipRefs struct {
 	titleWeight int
 }
 
-func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEntry, rowR float32, canLaunchBase, compact bool) {
-	t := tokens(c)
+func (s *viewState) renderRecentServiceRow(entry recentServiceEntry, rowR float32, canLaunchBase, compact bool) {
+	t := tokens()
 	preset := entry.preset
 	presetName := strings.TrimSpace(preset.PresetName)
 	selected, preparing := s.isRecentPresetSelected(preset), s.standalone.isPreparing(preset.Model)
-	agoLabel, fullTS := s.formatRecentStartedAgo(c, preset.LastStartedAt, compact)
+	agoLabel, fullTS := s.formatRecentStartedAgo(preset.LastStartedAt, compact)
 	info := recentRowViewInfo{
 		entry: entry, presetName: presetName,
 		displayTitle:  recentPresetDisplayTitle(preset.Model),
@@ -140,213 +163,232 @@ func (s *viewState) renderRecentServiceRow(c *ui.Context, entry recentServiceEnt
 		compact:       compact,
 	}
 
-	row := ui.Row(c.Key(info.rowKey)).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(rowR).MinHeight(54)
+	rowAttrs := []style.Attr{
+		style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight),
+		style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(rowR), style.MinHeight(54),
+	}
+	if selected {
+		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+	} else {
+		rowAttrs = append(rowAttrs, style.Hover(style.Background(t.Color.SurfaceHover)))
+	}
+	row := ui.Row().Key(info.rowKey).Style(rowAttrs...)
 	if selected {
 		accent := t.Color.Accent
-		row.Background(t.Color.AccentSelection).Draw(func(p *ui.Painter, r ui.Rect) {
+		row.Draw(func(p *ui.Painter, r ui.Rect) {
 			if barH := max(0, r.H-20); barH > 0 {
 				p.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 10, W: 3, H: barH}, accent, 1.5)
 			}
 		})
-	} else if row.Hovered() {
-		row.Background(t.Color.SurfaceHover)
 	}
 
 	row.Children(func() {
-		s.renderRecentServiceRowBody(c, info)
-		renderRecentServiceAgo(c, info.agoLabel, info.fullTS, info.compact)
-		s.renderRecentServiceRowActions(c, info)
+		s.renderRecentServiceRowBody(info)
+		renderRecentServiceAgo(info.agoLabel, info.fullTS, info.compact)
+		s.renderRecentServiceRowActions(info)
 	})
 }
 
-func (s *viewState) renderRecentServiceRowBody(c *ui.Context, info recentRowViewInfo) {
-	t := tokens(c)
+func (s *viewState) renderRecentServiceRowBody(info recentRowViewInfo) {
+	c := ui.Current()
+	t := tokens()
 	preset := info.entry.preset
-	body := ui.Row(c.Key("body-" + info.rowKey)).Grow(1).MinWidth(0).ClipX().AlignItems(ui.Center).Gap(t.Space.Rel.Group).
-		Role(ui.RoleButton).Focusable().Label(tr(c, "common.params") + " · " + info.bodyLabel).
-		OnClick(func() { s.openServiceParamsDrawerForPreset(preset) })
+	body := ui.Row().Key("body-"+info.rowKey).Style(style.Grow(1), style.MinWidth(0), style.Overflow(style.ClipX), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).
+		Role(ui.RoleButton).Focusable().Label(tr("common.params") + " · " + info.bodyLabel).
+		OnClick(func() {
+			s.openServiceParamsDrawerForPreset(preset)
+			s.notify()
+		})
 	refs := recentBodyTipRefs{titleWeight: pick(info.entry.modelAvailable, 700, 400)}
-	titleNatW, _ := c.MeasureText(0, ui.Span{Text: info.displayTitle, Size: t.Type.Body, Weight: refs.titleWeight})
+	titleNatW := c.ShapeText(info.displayTitle, style.Of(style.FontSize(t.Type.Body), style.FontWeight(style.Weight(refs.titleWeight))), 0).Width
 	body.Children(func() {
-		s.renderRecentServiceRowIcon(c, info.entry)
-		vGrow(c, t.Space.Rel.Atomic, func() {
-			refs.titleEl, refs.presetEl = s.renderRecentServiceTitleRow(c, info, refs.titleWeight, titleNatW)
-			refs.tailEl, refs.tailText, refs.tailJoined = s.renderRecentMetadataRow(c, info.entry, info.agoLabel, info.compact)
+		s.renderRecentServiceRowIcon(info.entry)
+		vGrow(t.Space.Rel.Atomic, func() {
+			refs.titleEl, refs.presetEl = s.renderRecentServiceTitleRow(info, refs.titleWeight, titleNatW)
+			refs.tailEl, refs.tailText, refs.tailJoined = s.renderRecentMetadataRow(info.entry, info.agoLabel, info.compact)
 		})
 	})
-	attachRecentBodyTooltips(c, body, info, refs)
+	attachRecentBodyTooltips(body, info, refs)
 }
 
-func (s *viewState) renderRecentServiceRowIcon(c *ui.Context, entry recentServiceEntry) {
-	t := tokens(c)
+func (s *viewState) renderRecentServiceRowIcon(entry recentServiceEntry) {
+	t := tokens()
 	if entry.modelAvailable {
-		modelIconBox(c, s.modelIconHint(entry.preset.Model), 32, t.Radius.SM)
+		modelIconBox(s.modelIconHint(entry.preset.Model), 32, t.Radius.SM)
 		return
 	}
-	ui.Box(c).Size(32, 32).Radius(t.Radius.SM).Shrink(0).AlignSelf(ui.Center).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		renderBrandModelIcon(c, s.modelIconHint(entry.preset.Model), 20)
+	ui.Box().Style(style.Width(32), style.Height(32), style.Radius(t.Radius.SM), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		renderBrandModelIcon(s.modelIconHint(entry.preset.Model), 20)
 	})
 }
 
-func (s *viewState) renderRecentServiceTitleRow(c *ui.Context, info recentRowViewInfo, titleWeight int, titleNatW float32) (ui.Element, ui.Element) {
-	t := tokens(c)
+func (s *viewState) renderRecentServiceTitleRow(info recentRowViewInfo, titleWeight int, titleNatW float32) (ui.Element, ui.Element) {
+	t := tokens()
 	var titleEl, presetEl ui.Element
-	hWrap(c, t.Space.Rel.Tight, func() {
-		titleEl = truncTextMiddleNoFocus(c, info.displayTitle, t.Type.Body, titleWeight,
+	hWrap(t.Space.Rel.Tight, func() {
+		titleEl = truncTextMiddleNoFocus(info.displayTitle, t.Type.Body, titleWeight,
 			pick(info.entry.modelAvailable, t.Color.FgPrimary, t.Color.FgTertiary), false).
-			MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100)
+			Style(style.MinWidth(min(float32(140), titleNatW+2)), style.MaxWidth(style.Percent(100)))
 		if info.entry.modelAvailable {
-			s.enginePill(c, info.entry.preset.Engine)
+			s.enginePill(info.entry.preset.Engine)
 		}
 		if info.presetName != "" {
-			presetEl = smBadge(c, info.presetName, stateNeutral, badgeOutline)
+			presetEl = smBadge(info.presetName, stateNeutral, badgeOutline)
 		}
 		if info.entry.preset.LANAccess && info.entry.modelAvailable {
-			smBadge(c, tr(c, "common.lan"), stateWarning, badgeSoft)
+			smBadge(tr("common.lan"), stateWarning, badgeSoft)
 		}
 		if !info.entry.modelAvailable {
-			smBadge(c, tr(c, "services.recent.badge.model_missing"), stateNeutral, badgeOutline)
+			smBadge(tr("services.recent.badge.model_missing"), stateNeutral, badgeOutline)
 		}
-	}).MinWidth(0)
+	}).Style(style.MinWidth(0))
 	return titleEl, presetEl
 }
 
-func attachRecentBodyTooltips(c *ui.Context, body ui.Element, info recentRowViewInfo, refs recentBodyTipRefs) {
-	t := tokens(c)
+func attachRecentBodyTooltips(body ui.Element, info recentRowViewInfo, refs recentBodyTipRefs) {
+	c := ui.Current()
+	t := tokens()
 	var bodyTips []string
-	if isElementTextTruncated(c, refs.titleEl, info.displayTitle, info.entry.preset.Model, t.Type.Body, refs.titleWeight) {
+	if isElementTextTruncated(refs.titleEl, info.displayTitle, info.entry.preset.Model, t.Type.Body, refs.titleWeight) {
 		bodyTips = append(bodyTips, info.entry.preset.Model)
 	}
 	if info.presetName != "" && refs.presetEl.Valid() {
-		presetNatW, _ := c.MeasureText(0, ui.Span{Text: info.presetName, Size: c.Theme().Rem(.86)})
+		presetNatW := c.ShapeText(info.presetName, style.FontSize(currentTheme().Rem(.86)), 0).Width
 		if bw := refs.presetEl.LayoutBounds().W; bw > 0 && presetNatW > bw {
 			bodyTips = append(bodyTips, info.presetName)
 		}
 	}
-	if refs.tailJoined != "" && refs.tailEl.Valid() && isElementTextTruncated(c, refs.tailEl, refs.tailText, refs.tailJoined, t.Type.Caption, 400) {
+	if refs.tailJoined != "" && refs.tailEl.Valid() && isElementTextTruncated(refs.tailEl, refs.tailText, refs.tailJoined, t.Type.Caption, 400) {
 		bodyTips = append(bodyTips, refs.tailJoined)
 	}
 	if len(bodyTips) > 0 {
-		studioTooltip(c, body, strings.Join(bodyTips, "\n"))
+		studioTooltip(body, strings.Join(bodyTips, "\n"))
 	}
 }
 
-func recentServiceAgoMinWidth(c *ui.Context) float32 {
-	size := tokens(c).Type.Caption
+func recentServiceAgoMinWidth() float32 {
+	size := tokens().Type.Caption
 	samples := []string{
-		tr(c, "services.recent.time.yesterday"),
-		trf(c, "common.time.minutes_ago", "count", 59),
-		trf(c, "common.time.hours_ago", "count", 23),
-		trf(c, "nodes.time.days_ago", "count", 29),
+		tr("services.recent.time.yesterday"),
+		trf("common.time.minutes_ago", "count", 59),
+		trf("common.time.hours_ago", "count", 23),
+		trf("nodes.time.days_ago", "count", 29),
 		"2026/12/31",
 	}
 	w := float32(68)
 	for _, sample := range samples {
-		w = max(w, tabularSampleWidth(c, sample, size, 400))
+		w = max(w, tabularSampleWidth(sample, size, 400))
 	}
 	return w
 }
 
-func renderRecentServiceAgo(c *ui.Context, agoLabel, fullTS string, compact bool) {
+func renderRecentServiceAgo(agoLabel, fullTS string, compact bool) {
 	if compact || agoLabel == "" {
 		return
 	}
-	agoMinW := recentServiceAgoMinWidth(c)
-	ui.Box(c).MinWidth(agoMinW).Shrink(0).AlignItems(ui.End).Children(func() {
-		timeEl := mutedNum(c, agoLabel).SingleLine()
+	agoMinW := recentServiceAgoMinWidth()
+	ui.Box().Style(style.MinWidth(agoMinW), style.NoShrink(true), style.Align(style.End)).Children(func() {
+		timeEl := mutedNum(agoLabel).Style(style.SingleLine(true))
 		if fullTS != "" {
-			studioTooltip(c, timeEl, fullTS)
+			studioTooltip(timeEl, fullTS)
 		}
 	})
 }
 
-func (s *viewState) renderRecentServiceRowActions(c *ui.Context, info recentRowViewInfo) {
-	t := tokens(c)
+func (s *viewState) renderRecentServiceRowActions(info recentRowViewInfo) {
+	t := tokens()
 	preset := info.entry.preset
-	studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
-		removeLabel := tr(c, pick(info.presetName != "", "services.recent.action.delete_preset", "services.recent.action.remove"))
+	studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+		removeLabel := tr(pick(info.presetName != "", "services.recent.action.delete_preset", "services.recent.action.remove"))
 		removeAccessible := removeLabel + " · " + info.bodyLabel
 		if !info.entry.modelAvailable {
-			recentVisibleDangerIconButton(c, remixicon.Trash, removeLabel).Label(removeAccessible).
-				OnClick(func() { s.requestDeleteRecentPreset(preset) })
+			recentVisibleDangerIconButton(remixicon.Trash, removeLabel).Label(removeAccessible).
+				OnClick(func() {
+					s.requestDeleteRecentPreset(preset)
+					s.notify()
+				})
 			return
 		}
-		cardDangerIconButton(c, remixicon.X, removeLabel).Label(removeAccessible).
-			OnClick(func() { s.requestDeleteRecentPreset(preset) })
+		cardDangerIconButton(remixicon.X, removeLabel).Label(removeAccessible).
+			OnClick(func() {
+				s.requestDeleteRecentPreset(preset)
+				s.notify()
+			})
 
-		paramsLabel := tr(c, "common.params")
-		paramsBtn := cardGhostIconButton(c, remixicon.SlidersHorizontal, paramsLabel)
+		paramsLabel := tr("common.params")
+		paramsBtn := cardGhostIconButton(remixicon.SlidersHorizontal, paramsLabel)
 		if info.entry.memBlocked || info.selected {
-			paramsBtn = recentEmphasizedParamsButton(c, paramsLabel, info.selected)
+			paramsBtn = recentEmphasizedParamsButton(paramsLabel, info.selected)
 		}
 		paramsBtn.Label(paramsLabel + " · " + preset.Model).
-			OnClick(func() { s.openServiceParamsDrawerForPreset(preset) })
+			OnClick(func() {
+				s.openServiceParamsDrawerForPreset(preset)
+				s.notify()
+			})
 
 		launchIcon := pick(info.entry.siblingRunning, remixicon.RotateCw, remixicon.Play)
-		launchLabel := tr(c, pick(info.entry.siblingRunning, "services.recent.action.switch_restart", "common.start"))
-		disabledReason := s.recentLaunchDisabledReason(c, info.entry, info.canLaunchBase, info.preparing)
-		iconButtonWithTooltip(c, disabledReason, func() ui.Element {
-			return cardPrimaryIconButton(c, launchIcon, pick(disabledReason == "", launchLabel, "")).
+		launchLabel := tr(pick(info.entry.siblingRunning, "services.recent.action.switch_restart", "common.start"))
+		disabledReason := s.recentLaunchDisabledReason(info.entry, info.canLaunchBase, info.preparing)
+		iconButtonWithTooltip(disabledReason, func() ui.Element {
+			return cardPrimaryIconButton(launchIcon, pick(disabledReason == "", launchLabel, "")).
 				Label(launchLabel + " · " + preset.Model).Disabled(!info.canLaunch)
 		}).OnClick(func() {
 			s.startFromPresetWithRestart(preset, pick(info.entry.siblingRunning, info.entry.runningSvc.ServiceID, ""))
+			s.notify()
 		})
 	})
 }
 
-func (s *viewState) renderRecentMetadataRow(c *ui.Context, entry recentServiceEntry, agoLabel string, compact bool) (ui.Element, string, string) {
-	t := tokens(c)
+func (s *viewState) renderRecentMetadataRow(entry recentServiceEntry, agoLabel string, compact bool) (ui.Element, string, string) {
+	t := tokens()
 	var tailEl ui.Element
 	var tailText, joined string
-	hWrap(c.Key("recent-meta-"+recentPresetUniqueID(entry.preset)), t.Space.Rel.Atomic, func() {
-		s.renderRecentMetadataChips(c, entry)
-		var tailColor ui.Color
-		joined, tailColor = recentMetadataTail(c, entry, agoLabel, compact)
+	hWrap(t.Space.Rel.Atomic, func() {
+		s.renderRecentMetadataChips(entry)
+		var tailColor style.Color
+		joined, tailColor = recentMetadataTail(entry, agoLabel, compact)
 		if joined != "" {
 			tailText = "· " + joined
-			tailEl = truncTextNoFocus(c, tailText, t.Type.Caption, 400, tailColor, true).MaxWidthPercent(100)
+			tailEl = truncTextNoFocus(tailText, t.Type.Caption, 400, tailColor, true).Style(style.MaxWidth(style.Percent(100)))
 		}
-	}).MinWidth(0).Transition(sizeHeightTransition(c))
+	}).Key("recent-meta-"+recentPresetUniqueID(entry.preset)).Style(style.MinWidth(0), sizeHeightTransition())
 	return tailEl, tailText, joined
 }
 
-func (s *viewState) renderRecentMetadataChips(c *ui.Context, entry recentServiceEntry) {
+func (s *viewState) renderRecentMetadataChips(entry recentServiceEntry) {
 	if ctx := formatContextTokens(entry.ctxSize); ctx != "" {
-		recentMetaChip(c, ctx, false)
+		recentMetaChip(ctx, false)
 	}
 	if !entry.modelAvailable {
 		return
 	}
-	for _, chip := range s.recentPresetTuningChips(c, entry.family, entry.preset) {
-		recentMetaChip(c, chip, false)
+	for _, chip := range s.recentPresetTuningChips(entry.family, entry.preset) {
+		recentMetaChip(chip, false)
 	}
 	if entry.memBlocked {
-		recentMetaChip(c, trf(c, "services.recent.chip.memory_shortfall",
+		recentMetaChip(trf("services.recent.chip.memory_shortfall",
 			"est", fmt.Sprintf("%.1f", entry.budget.EstimatedGB),
 			"remaining", fmt.Sprintf("%.1f", entry.budget.RemainingGB)), true)
 	} else if entry.budget.Known && entry.budget.EstimatedGB > 0 {
-		recentMetaChip(c, trf(c, "services.recent.chip.memory_est", "est", fmt.Sprintf("%.1f", entry.budget.EstimatedGB)), false)
+		recentMetaChip(trf("services.recent.chip.memory_est", "est", fmt.Sprintf("%.1f", entry.budget.EstimatedGB)), false)
 	}
 }
 
-func recentMetadataTail(c *ui.Context, entry recentServiceEntry, agoLabel string, compact bool) (string, ui.Color) {
-	t := tokens(c)
+func recentMetadataTail(entry recentServiceEntry, agoLabel string, compact bool) (string, style.Color) {
+	t := tokens()
 	var tailParts []string
 	tailColor := t.Color.FgSecondary
 	switch {
 	case !entry.modelAvailable:
 		tailParts = appendNonEmpty(tailParts, strings.TrimSpace(entry.preset.Engine))
 	case entry.siblingRunning:
-		tailParts = append(tailParts, tr(c, "services.recent.sibling_running"))
+		tailParts = append(tailParts, tr("services.recent.sibling_running"))
 		tailColor = t.Color.Success.Fg
 	case !entry.memBlocked:
 		if entry.preset.Port > 0 {
 			tailParts = append(tailParts, fmt.Sprintf(":%d", entry.preset.Port))
 		} else if !compact {
-			tailParts = append(tailParts, tr(c, "services.recent.port_auto"))
+			tailParts = append(tailParts, tr("services.recent.port_auto"))
 		}
 	}
 	if compact && agoLabel != "" {
@@ -355,41 +397,48 @@ func recentMetadataTail(c *ui.Context, entry recentServiceEntry, agoLabel string
 	return strings.Join(tailParts, " · "), tailColor
 }
 
-func recentMetaChip(c *ui.Context, label string, danger bool) {
-	t := tokens(c)
+func recentMetaChip(label string, danger bool) {
+	t := tokens()
 	bg := pick(danger, t.Color.Danger.SubtleBg, t.Color.Sunken)
 	fg := pick(danger, t.Color.Danger.Fg, t.Color.FgSecondary)
-	chip := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).
-		MinHeight(max(float32(18), c.Theme().Rem(1.4))).Padding(0, t.Space.Inset.MicroX).Radius(t.Radius.XS).Background(bg)
-	if c.Preferences().HighContrast {
-		chip.Border(1, pick(danger, t.Color.Danger.Border, t.Color.BorderDefault))
+	chipAttrs := []style.Attr{
+		style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.MinWidth(0),
+		style.AlignSelf(style.Center), style.Align(style.Center),
+		style.MinHeight(max(float32(18), currentTheme().Rem(1.4))),
+		style.Padding(0, t.Space.Inset.MicroX), style.Radius(t.Radius.XS), style.Background(bg),
 	}
+	if currentPreferences().HighContrast {
+		chipAttrs = append(chipAttrs, style.BorderWidth(1), style.BorderColor(pick(danger, t.Color.Danger.Border, t.Color.BorderDefault)))
+	}
+	chip := ui.Row().Style(chipAttrs...)
 	var txt ui.Element
 	chip.Children(func() {
-		txt = ui.Text(c, label).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(fg).MinWidth(0).SingleLine()
+		txtAttrs := []style.Attr{style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true)}
 		if danger {
-			txt.Bold()
+			txtAttrs = append(txtAttrs, style.FontWeight(style.Bold))
 		}
+		txt = ui.Text(label).Style(txtAttrs...)
 	})
-	tooltipOnParentIfTruncated(c, chip, txt, label, t.Type.ShellLabel, pick(danger, 700, 400))
+	tooltipOnParentIfTruncated(chip, txt, label, t.Type.ShellLabel, pick(danger, 700, 400))
 }
 
-func recentEmphasizedParamsButton(c *ui.Context, label string, selected bool) ui.Element {
-	t := tokens(c)
+func recentEmphasizedParamsButton(label string, selected bool) ui.Element {
+	t := tokens()
 	border := pick(selected, t.Color.Accent.Alpha(.38), t.Color.BorderStrong)
 	fg := pick(selected, t.Color.Accent, t.Color.FgPrimary)
 	bg := pick(selected, t.Color.AccentSubtleBg, t.Color.Surface)
-	return cardSquareIconButton(c, remixicon.SlidersHorizontal, label, cardSquareButtonStyle{
+	return cardSquareIconButton(remixicon.SlidersHorizontal, label, cardSquareButtonStyle{
 		iconSize: 14, bg: bg, hoverBg: t.Color.SurfaceHover, pressedBg: t.Color.SurfacePressed,
 		border: border, hoverBorder: t.Color.BorderStrong, pressedBorder: t.Color.BorderStrong,
 		fg: fg, hoverFg: fg,
 	})
 }
 
-func recentVisibleDangerIconButton(c *ui.Context, icon func() *ui.SVG, label string) ui.Element {
-	t, theme := tokens(c), c.Theme()
+func recentVisibleDangerIconButton(icon func() *ui.SVG, label string) ui.Element {
+	c := ui.Current()
+	t, theme := tokens(), c.Theme()
 	danger := t.State.Danger
-	return cardSquareIconButton(c, icon, label, cardSquareButtonStyle{
+	return cardSquareIconButton(icon, label, cardSquareButtonStyle{
 		iconSize: 14, bg: t.Color.Surface, hoverBg: theme.Surface.Mix(danger, .14), pressedBg: theme.Surface.Mix(danger, .24),
 		border: t.Color.BorderDefault, hoverBorder: danger.Alpha(.48), pressedBorder: danger.Alpha(.68),
 		fg: t.Color.FgSecondary, hoverFg: danger,

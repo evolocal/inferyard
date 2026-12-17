@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
@@ -217,7 +218,7 @@ func formatInterferenceBytesCompact(bytes int64) string {
 	return fmt.Sprintf("%.0f MiB", float64(bytes)/float64(mib))
 }
 
-func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (compact string, fullDetail string, tooltip string) {
+func formatInterferenceChipMetric(item interferenceProcessItem) (compact string, fullDetail string, tooltip string) {
 	hasAI := slices.Contains(item.Reasons, "ai_runtime")
 	hasGPU := slices.Contains(item.Reasons, "gpu_memory")
 	hasMem := slices.Contains(item.Reasons, "high_memory")
@@ -225,29 +226,29 @@ func formatInterferenceChipMetric(c *ui.Context, item interferenceProcessItem) (
 
 	var shortParts, fullParts []string
 	if hasAI {
-		lbl := tr(c, "device.interference.reason.ai_runtime")
+		lbl := tr("device.interference.reason.ai_runtime")
 		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	if item.GPUMemoryBytes > 0 {
-		vram := trf(c, "device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes))
+		vram := trf("device.interference.metric.vram", "size", formatInterferenceBytesCompact(item.GPUMemoryBytes))
 		shortParts, fullParts = append(shortParts, vram), append(fullParts, vram)
 	} else if hasGPU {
-		lbl := tr(c, "device.interference.reason.gpu_memory")
+		lbl := tr("device.interference.reason.gpu_memory")
 		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	if item.RSSBytes > 0 && (hasMem || (!hasAI && !hasGPU && !hasCPU) || (hasAI && item.GPUMemoryBytes == 0 && item.RSSBytes >= 512<<20)) {
 		sz := formatInterferenceBytesCompact(item.RSSBytes)
 		shortParts = append(shortParts, sz)
-		fullParts = append(fullParts, trf(c, "device.interference.metric.memory", "size", sz))
+		fullParts = append(fullParts, trf("device.interference.metric.memory", "size", sz))
 	} else if hasMem {
-		lbl := tr(c, "device.interference.reason.high_memory")
+		lbl := tr("device.interference.reason.high_memory")
 		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	if item.CPUPercent >= 1 && (hasCPU || item.CPUPercent >= 5) {
-		cpu := trf(c, "device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent))))
+		cpu := trf("device.interference.metric.cpu", "percent", strconv.Itoa(int(math.Round(item.CPUPercent))))
 		shortParts, fullParts = append(shortParts, cpu), append(fullParts, cpu)
 	} else if hasCPU {
-		lbl := tr(c, "device.interference.reason.high_cpu")
+		lbl := tr("device.interference.reason.high_cpu")
 		shortParts, fullParts = append(shortParts, lbl), append(fullParts, lbl)
 	}
 	compact = strings.Join(shortParts, " · ")
@@ -284,12 +285,12 @@ func (s *viewState) maybeRefreshBenchmarkDeviceSnapshot() {
 	_ = s.service.RefreshDevice()
 }
 
-func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferenceProcessItem, warnScale stateColorScale, allowClose bool) {
-	t := tokens(c)
-	metric, fullDetail, tip := formatInterferenceChipMetric(c, item)
+func (s *viewState) renderInterferenceProcessChip(item interferenceProcessItem, warnScale stateColorScale, allowClose bool) {
+	t := tokens()
+	metric, fullDetail, tip := formatInterferenceChipMetric(item)
 	highImpact := item.isHighImpact()
 	canClose := allowClose && item.Closable && len(item.Targets) > 0
-	chipBg := pick(c.Theme().Dark, t.Color.Elevated, t.Color.Surface)
+	chipBg := pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface)
 	chipBorder := pick(highImpact, warnScale.Border, t.Color.BorderSubtle)
 	metricColor := pick(highImpact, warnScale.Fg, t.Color.FgSecondary)
 
@@ -297,38 +298,42 @@ func (s *viewState) renderInterferenceProcessChip(c *ui.Context, item interferen
 	if canClose {
 		padRight = t.Space.Inset.MicroY
 	}
-	chip := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).
-		Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.MicroY, padRight, t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.SM).
-		Background(chipBg).Border(1, chipBorder).Label(tip)
+	chip := ui.Row().Style(
+		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.MicroY, padRight, t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		style.Radius(t.Radius.SM), style.Background(chipBg), style.BorderWidth(1), style.BorderColor(chipBorder),
+	).Label(tip)
 	chip.Children(func() {
-		ui.Text(c, item.Name).FontSize(c.Theme().Rem(.88)).FontWeight(500).
-			TextColor(t.Color.FgPrimary).MinWidth(0).SingleLine()
+		ui.Text(item.Name).Style(style.FontSize(currentTheme().Rem(.88)), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true))
 		if metric != "" {
-			ui.Text(c, "·").FontSize(c.Theme().Rem(.84)).TextColor(t.Color.FgTertiary).Shrink(0).SingleLine()
-			ui.Text(c, metric).FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").
-				TextColor(metricColor).Shrink(0).SingleLine()
+			ui.Text("·").Style(style.FontSize(currentTheme().Rem(.84)), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
+			ui.Text(metric).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(metricColor), style.NoShrink(true), style.SingleLine(true))
 		}
 		if canClose {
-			closeLabel := trf(c, "device.interference.close.action", "name", item.Name)
-			dangerScale := stateScale(c, stateDanger)
-			btn := ui.ButtonBase(c).Role(ui.RoleButton).Size(16, 16).Shrink(0).Radius(t.Radius.Full).
-				AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+			closeLabel := trf("device.interference.close.action", "name", item.Name)
+			dangerScale := stateScale(stateDanger)
+			btnAttrs := []style.Attr{
+				style.Width(16), style.Height(16), style.NoShrink(true), style.Radius(t.Radius.Full),
+				style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer),
+			}
+			iconAttrs := []style.Attr{style.Width(10), style.Height(10), style.TextColor(t.Color.FgTertiary)}
+			if !s.busy {
+				btnAttrs = append(btnAttrs, style.Hover(style.Background(dangerScale.SubtleBg)))
+				iconAttrs = append(iconAttrs, style.GroupHover(style.TextColor(dangerScale.Fg)))
+			}
+			btn := ui.ButtonBase().Group().Role(ui.RoleButton).Style(btnAttrs...).
 				Label(closeLabel).Disabled(s.busy)
-			iconColor := t.Color.FgTertiary
-			if btn.Hovered() && !s.busy {
-				btn.Background(dangerScale.SubtleBg)
-				iconColor = dangerScale.Fg
-			}
 			btn.Children(func() {
-				design.Icon(c, remixicon.X).Size(10, 10).TextColor(iconColor).Role(ui.RoleNone)
+				design.Icon(remixicon.X).Style(iconAttrs...).Role(ui.RoleNone)
 			})
-			studioTooltip(c, btn, closeLabel)
-			if btn.Clicked() {
+			studioTooltip(btn, closeLabel)
+			btn.OnClick(func() {
 				s.requestCloseInterferenceProcess(item, fullDetail)
-			}
+				s.notify()
+			})
 		}
 	})
-	studioTooltip(c, chip, tip)
+	studioTooltip(chip, tip)
 }
 
 func (s *viewState) activeRunEnginePID() int {
@@ -346,7 +351,6 @@ func (s *viewState) activeRunEnginePID() int {
 }
 
 func (s *viewState) renderProcessInterferenceNotice(
-	c *ui.Context,
 	key string,
 	show bool,
 	snapshot deviceObject,
@@ -354,7 +358,8 @@ func (s *viewState) renderProcessInterferenceNotice(
 	showRecheck bool,
 	excludePIDs ...int,
 ) {
-	t := tokens(c)
+	c := ui.Current()
+	t := tokens()
 	if pid := s.activeRunEnginePID(); pid > 0 {
 		excludePIDs = append(excludePIDs, pid)
 	}
@@ -364,57 +369,67 @@ func (s *viewState) renderProcessInterferenceNotice(
 		maxShown = benchmarkInterferenceMaxShown
 	}
 	compactHeader := maxShown <= sidebarInterferenceMaxShown
-	warnScale := stateScale(c, stateWarning)
+	warnScale := stateScale(stateWarning)
 	elevated := report.hasHighImpact()
 
-	collapseReveal(c, key, visible, t.Space.Rel.Atomic, func() {
-		row := ui.Row(c.Key(key+"-card")).FillWidth().MinWidth(0).AlignItems(ui.Center).
-			Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.Control)
+	collapseReveal(key, visible, t.Space.Rel.Atomic, func() {
+		rowAttrs := []style.Attr{
+			style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center),
+			style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
+			style.Radius(t.Radius.Control),
+		}
 		switch {
 		case c.Preferences().HighContrast:
-			borderColor := pick(elevated, warnScale.Solid, t.Color.BorderStrong)
-			design.ApplyBorderOverlay(row.Background(t.Color.Surface), 1.5, borderColor, t.Radius.Control)
+			rowAttrs = append(rowAttrs, style.Background(t.Color.Surface))
 		case elevated:
-			row.Background(warnScale.SubtleBg).Border(1, warnScale.Border)
+			rowAttrs = append(rowAttrs, style.Background(warnScale.SubtleBg), style.BorderWidth(1), style.BorderColor(warnScale.Border))
 		default:
-			row.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+			rowAttrs = append(rowAttrs, style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle))
+		}
+		row := ui.Row().Key(key + "-card").Style(rowAttrs...)
+		if c.Preferences().HighContrast {
+			borderColor := pick(elevated, warnScale.Solid, t.Color.BorderStrong)
+			design.ApplyBorderOverlay(row, 1.5, borderColor, t.Radius.Control)
 		}
 
 		row.Children(func() {
-			ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-					design.Icon(c, defaultStateIcon(stateWarning)).Size(14, 14).Shrink(0).
-						TextColor(semanticAccentColor(c, warnScale)).Role(ui.RoleNone)
-					ui.Text(c, tr(c, "device.interference.title")).FontWeight(600).
-						FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Role(ui.RoleStatus)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+					design.Icon(defaultStateIcon(stateWarning)).Style(
+						style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(semanticAccentColor(warnScale)),
+					).Role(ui.RoleNone)
+					ui.Text(tr("device.interference.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary)).Role(ui.RoleStatus)
 					if !compactHeader {
-						ui.Text(c, "· "+tr(c, "device.interference.hint")).
-							FontSize(c.Theme().Rem(.86)).TextColor(t.Color.FgSecondary)
+						ui.Text("· "+tr("device.interference.hint")).
+							Style(style.FontSize(currentTheme().Rem(.86)), style.TextColor(t.Color.FgSecondary))
 					}
 				})
 
 				allowClose := !s.remoteView() && (s.service != nil || s.closeInterferenceProcessFn != nil)
 				limit := min(len(report.Processes), maxShown)
 				total := max(report.TotalMatched, len(report.Processes))
-				ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					for _, item := range report.Processes[:limit] {
-						s.renderInterferenceProcessChip(c, item, warnScale, allowClose)
+						s.renderInterferenceProcessChip(item, warnScale, allowClose)
 					}
 					if remaining := total - limit; remaining > 0 {
-						ui.Text(c, trf(c, "device.interference.more_count", "count", strconv.Itoa(remaining))).
-							FontSize(c.Theme().Rem(.86)).FontFeatures("tnum").TextColor(t.Color.FgTertiary).Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic)
+						ui.Text(trf("device.interference.more_count", "count", strconv.Itoa(remaining))).
+							Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.Padding(t.Space.Inset.MicroY, t.Space.Rel.Atomic))
 					}
 				})
 			})
 			if showRecheck && !s.remoteView() && s.service != nil {
-				refreshIconButton(c, tr(c, "device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).
-					Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
+				refreshIconButton(tr("device.interference.recheck"), s.device.Refreshing || s.actionBusy("refresh-device")).
+					Disabled(s.deviceCollectionBlocked()).OnClick(func() {
+					s.refreshDevice()
+					s.notify()
+				})
 			}
 		})
 	})
 }
 
-func (s *viewState) renderBenchmarkProcessInterference(c *ui.Context, key string, show bool, excludePIDs ...int) {
+func (s *viewState) renderBenchmarkProcessInterference(key string, show bool, excludePIDs ...int) {
 	if show {
 		s.maybeRefreshBenchmarkDeviceSnapshot()
 	}
@@ -422,5 +437,5 @@ func (s *viewState) renderBenchmarkProcessInterference(c *ui.Context, key string
 	if parseErr != nil {
 		snapshot = nil
 	}
-	s.renderProcessInterferenceNotice(c, key, show, snapshot, benchmarkInterferenceMaxShown, true, excludePIDs...)
+	s.renderProcessInterferenceNotice(key, show, snapshot, benchmarkInterferenceMaxShown, true, excludePIDs...)
 }

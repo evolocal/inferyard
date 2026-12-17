@@ -4,6 +4,7 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/icons/kubai"
@@ -25,98 +26,150 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 	return false
 }
 
-func (s *viewState) renderSweepBundlePill(c *ui.Context) {
-	t := tokens(c)
-	text := trf(c, "sweep.bundle.summary", "bundle", core.SweepBundle)
-	pill := ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX).Radius(t.Radius.Full).
-		Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(text)
+func (s *viewState) renderSweepBundlePill() {
+	t := tokens()
+	text := trf("sweep.bundle.summary", "bundle", core.SweepBundle)
+	pill := ui.Row().Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX), style.Radius(t.Radius.Full), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(text)
 	var txtEl ui.Element
 	pill.Children(func() {
-		design.Icon(c, kubai.SlidersHorizontal).Size(13, 13).Shrink(0).TextColor(t.Color.FgSecondary)
-		txtEl = captionNum(c, text).MinWidth(0).SingleLine().TruncateMiddle()
+		design.Icon(kubai.SlidersHorizontal).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
+		txtEl = captionNum(text).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 	})
-	studioTooltipIfTruncated(c, txtEl, text, text, t.Type.Caption, false)
+	studioTooltipIfTruncated(txtEl, text, text, t.Type.Caption, false)
 }
 
-func sweepCheckIndicatorSized(c *ui.Context, checked bool, boxSize, iconSize, rad float32) {
-	t := tokens(c)
+func sweepCheckIndicatorSized(checked bool, boxSize, iconSize, rad float32) {
+	t := tokens()
 	if checked {
 		fill := t.Color.Active.Solid
-		ui.Box(c).Size(boxSize, boxSize).Radius(rad).Shrink(0).Background(fill).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			design.Icon(c, kubai.Check).Size(iconSize, iconSize).TextColor(solidContrastFg(fill)).Role(ui.RoleNone)
+		ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.Radius(rad), style.NoShrink(true), style.Background(fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			design.Icon(kubai.Check).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(solidContrastFg(fill))).Role(ui.RoleNone)
 		})
 		return
 	}
-	ui.Box(c).Size(boxSize, boxSize).Radius(rad).Shrink(0).Background(t.Color.Surface).Border(1, t.Color.BorderStrong)
+	ui.Box().Style(style.Width(boxSize), style.Height(boxSize), style.Radius(rad), style.NoShrink(true), style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderStrong))
 }
 
-func sweepCheckIndicator(c *ui.Context, checked bool) {
-	sweepCheckIndicatorSized(c, checked, 15, 11, max(float32(4), tokens(c).Radius.SM-1))
+func sweepCheckIndicator(checked bool) {
+	sweepCheckIndicatorSized(checked, 15, 11, max(float32(4), tokens().Radius.SM-1))
 }
 
-func applySweepSelectableStyle(c *ui.Context, el ui.Element, selected bool, hoverBorder, defaultBorder ui.Color) {
-	t := tokens(c)
-	switch {
-	case selected:
-		scale := stateScale(c, stateActive)
-		el.Background(scale.SubtleBg).Border(1, pick(c.Preferences().HighContrast, scale.Solid, scale.Border))
-	case el.Pressed():
-		el.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-	case el.Hovered():
-		el.Background(t.Color.SurfaceHover).Border(1, hoverBorder)
-	default:
-		el.Background(t.Color.Surface).Border(1, defaultBorder)
+func applySweepSelectableStyle(el ui.Element, selected bool, hoverBorder, defaultBorder style.Color) {
+	c := ui.Current()
+	t := tokens()
+	if selected {
+		scale := stateScale(stateActive)
+		el.Style(
+			style.Background(scale.SubtleBg),
+			style.BorderWidth(1),
+			style.BorderColor(pick(c.Preferences().HighContrast, scale.Solid, scale.Border)),
+		)
+		return
 	}
+	el.Style(
+		style.Background(t.Color.Surface),
+		style.BorderWidth(1),
+		style.BorderColor(defaultBorder),
+		style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(hoverBorder)),
+		style.Pressed(style.Background(t.Color.SurfacePressed), style.BorderColor(t.Color.BorderStrong)),
+	)
 }
 
-func sweepOptionChip(c *ui.Context, key, label string, checked *bool) {
-	t, scale := tokens(c), stateScale(c, stateActive)
-	chip := ui.CheckboxBase(c.Key(key), checked).Label(label).Shrink(0).AlignItems(ui.Center).
-		Gap(t.Space.Rel.Atomic).MinHeight(28).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlX).Radius(t.Radius.Control)
-	applySweepSelectableStyle(c, chip, *checked, t.Color.BorderStrong, t.Color.BorderDefault)
-	labelW := boldStableWidth(c, label, t.Type.Caption)
+func sweepOptionChip(key, label string, checked *bool) {
+	sweepOptionChipSig(key, label, bindSignal(checked, true))
+}
+
+func sweepOptionChipSig(key, label string, sig *ui.Signal[bool]) {
+	t, scale := tokens(), stateScale(stateActive)
+	checked := sig.Peek()
+	chip := ui.CheckboxBase(sig).Key(key).Label(label).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.MinHeight(28), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlX), style.Radius(t.Radius.Control))
+	applySweepSelectableStyle(chip, checked, t.Color.BorderStrong, t.Color.BorderDefault)
+	labelW := boldStableWidth(label, t.Type.Caption)
 	chip.Children(func() {
-		sweepCheckIndicatorSized(c, *checked, 12, 9, 3)
-		ui.Box(c).MinWidth(labelW).Children(func() {
-			txt := ui.Text(c, label).FontSize(t.Type.Caption).FontFeatures("tnum").
-				TextColor(pick(*checked, scale.Fg, t.Color.FgPrimary)).SingleLine()
-			if *checked {
-				txt.Bold()
+		sweepCheckIndicatorSized(checked, 12, 9, 3)
+		ui.Box().Style(style.MinWidth(labelW)).Children(func() {
+			attrs := []style.Attr{style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(pick(checked, scale.Fg, t.Color.FgPrimary)), style.SingleLine(true)}
+			if checked {
+				attrs = append(attrs, style.FontWeight(style.Bold))
 			}
+			ui.Text(label).Style(attrs...)
 		})
 	})
 }
 
-func sweepSectionHeader(c *ui.Context, title string, leading, trailing func()) {
-	t := tokens(c)
-	hWrap(c, t.Space.Rel.Tight, func() {
-		ui.Row(c).Grow(1).MinWidth(120).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+func sweepSectionHeader(title string, leading, trailing func()) {
+	t := tokens()
+	hWrap(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(120), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			if leading != nil {
 				leading()
 			}
-			balancedText(c, title).Bold().FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
+			balancedText(title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
 		})
 		if trailing != nil {
-			ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(trailing)
+			ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(trailing)
 		}
-	}).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Background(t.Color.Surface.Alpha(.65))
+	}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Background(t.Color.Surface.Alpha(.65)))
 }
 
-func sweepSectionFrame(c *ui.Context, key string) ui.Element {
-	t := tokens(c)
-	return ui.Column(c.Key(key)).FillWidth().MinWidth(0).
-		Radius(t.Radius.Inset).Background(t.Color.Sunken.Alpha(.45)).Border(1, t.Color.BorderSubtle).Clip()
+func sweepSectionFrame(key string) ui.Element {
+	t := tokens()
+	return ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Radius(t.Radius.Inset), style.Background(t.Color.Sunken.Alpha(.45)), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Overflow(style.Clip))
 }
 
-func sweepPlanExcludeDetail(c *ui.Context, status, reason string, estGB, availGB *float64) string {
+func sweepPlanExcludeDetail(status, reason string, estGB, availGB *float64) string {
 	if status != core.SweepItemExcluded || reason == "" {
 		return ""
 	}
-	detail := sweepExcludeLabelFor(c, reason)
+	detail := sweepExcludeLabelFor(reason)
 	if estGB != nil && availGB != nil {
 		est, avail := formatSweepMemoryPair(*estGB, *availGB)
-		detail += " · " + trf(c, "sweep.preview.memory", "estimated", est, "available", avail)
+		detail += " · " + trf("sweep.preview.memory", "estimated", est, "available", avail)
 	}
 	return detail
+}
+
+type sweepPreviewScrollKey struct{ key string }
+
+func renderSweepPlanPreview(key, summary string, count int, rowFn func(i int)) {
+	if count == 0 {
+		return
+	}
+	t := tokens()
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinHeight(120), style.Radius(t.Radius.Inset), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Overflow(style.Clip), sizeHeightTransition()).
+		Children(func() {
+			hWrap(t.Space.Rel.Tight, func() {
+				design.Icon(kubai.List).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary), style.NoShrink(true))
+				ui.Text(tr("sweep.section.preview")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
+				ui.Box().Style(style.Grow(1))
+				prettyText(summary).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
+			}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Background(t.Color.Surface))
+			cardDivider()
+			previewHost := ui.Column().Key("sweep-preview-scroll-host-"+key).Style(style.Width(style.Fill), style.MaxHeight(220))
+			var previewScroll *ui.ScrollState
+			if slot := pageWindowState(sweepPreviewScrollKey{key: key}, ui.NewScrollState); slot != nil {
+				previewScroll = *slot
+			}
+			if previewScroll == nil {
+				previewScroll = ui.NewScrollState()
+			}
+			previewHost.Children(func() {
+				sc := design.ScrollView(design.ScrollViewOptions{}).Key("sweep-preview-scroll-"+key).
+					Style(style.Width(style.Fill), style.MaxHeight(220)).TrackScroll(previewScroll).Scrollbars(false)
+				sc.Children(func() {
+					vStack(t.Space.Rel.Atomic, func() {
+						for i := range count {
+							rowFn(i)
+						}
+					}).Style(style.Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY))
+				})
+				design.RenderOverlayScrollbars(previewHost, sc, design.OverlayScrollbarOptions{
+					Key:          "sweep-preview-" + key,
+					Scroll:       previewScroll,
+					Vertical:     true,
+					HitZoneWidth: scrollbarGutter,
+					SurfaceColor: t.Color.Sunken,
+				})
+			})
+		})
 }

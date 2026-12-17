@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 )
@@ -25,8 +26,8 @@ func shareCardThemeFor(accent string, dark bool) *ui.Theme {
 }
 
 type shareCardPalette struct {
-	bg, ink, muted, faint, rule, grid, soft, logoBg, accent ui.Color
-	bars                                                    [4]ui.Color
+	bg, ink, muted, faint, rule, grid, soft, logoBg, accent s.Color
+	bars                                                    [4]s.Color
 }
 
 func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
@@ -34,16 +35,16 @@ func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
 	p := paletteForAccent(norm, dark)
 	bg := pick(dark, p.Background, p.Surface)
 	hero := pick(dark && norm != core.AccentMono, p.Chart[0], p.Accent)
-	bars := [4]ui.Color{hero, hero.Mix(bg, .34), hero.Mix(bg, .61), p.Muted.Mix(bg, .12)}
+	bars := [4]s.Color{hero, hero.Mix(bg, .34), hero.Mix(bg, .61), p.Muted.Mix(bg, .12)}
 	if dark {
 		bars[1], bars[2] = hero.Mix(bg, .24), hero.Mix(bg, .46)
 	}
 	if norm == core.AccentMono {
-		bars = [4]ui.Color{hero, hero.Mix(bg, .25), hero.Mix(bg, .46), hero.Mix(bg, .66)}
+		bars = [4]s.Color{hero, hero.Mix(bg, .25), hero.Mix(bg, .46), hero.Mix(bg, .66)}
 	}
 	return shareCardPalette{
 		bg: bg, ink: p.Text, muted: p.Muted, faint: p.Tertiary.Mix(p.Muted, .45), rule: p.Border,
-		grid: p.BorderSubtle, soft: p.Sunken, logoBg: ui.Hex("#f8fafc"), accent: hero, bars: bars,
+		grid: p.BorderSubtle, soft: p.Sunken, logoBg: s.Hex("#f8fafc"), accent: hero, bars: bars,
 	}
 }
 
@@ -141,24 +142,44 @@ func formatAxisTick(v float64) string {
 	return fmt.Sprintf("%.1f", v)
 }
 
-func renderShareCardPNG(spec shareCardSpec, opts shareCardOptions) ([]byte, *image.RGBA, error) {
+func renderShareCardRGBA(spec shareCardSpec, opts shareCardOptions) (*image.RGBA, error) {
 	if len(spec.Entries) == 0 {
-		return nil, nil, errors.New("share card has no entries")
+		return nil, errors.New("share card has no entries")
 	}
-	width, dark := shareCardCanvasWidth(opts.Ratio), resolveShareCardDark(opts.ThemeMode, opts.StudioDark)
+	width := shareCardCanvasWidth(opts.Ratio)
 	var measuredH float32
-	tt := ui.NewTesterWith(func(c *ui.Context) {
-		renderShareCardView(c, spec, opts, func(h float32) { measuredH = max(measuredH, h) })
-	}, width, shareCardProbeHeight, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.SetSize(width, min(shareCardMaxHeight, max(shareCardMinHeight, int(math.Ceil(float64(measuredH))))))
-	tt.SetScale(shareCardRenderScale)
-	img := tt.Image()
+	ui.Render(func() {
+		renderShareCardView(spec, opts, func(h float32) { measuredH = max(measuredH, h) })
+	}, width, shareCardProbeHeight, 1)
+	finalH := min(shareCardMaxHeight, max(shareCardMinHeight, int(math.Ceil(float64(measuredH)))))
+	img := ui.Render(func() {
+		renderShareCardView(spec, opts, nil)
+	}, width, finalH, shareCardRenderScale)
 	if img == nil || img.Bounds().Empty() {
-		return nil, nil, errors.New("offscreen render produced empty image")
+		return nil, errors.New("offscreen render produced empty image")
+	}
+	return img, nil
+}
+
+func encodeShareCardPNG(img *image.RGBA) ([]byte, error) {
+	if img == nil || img.Bounds().Empty() {
+		return nil, errors.New("offscreen render produced empty image")
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func renderShareCardPNG(spec shareCardSpec, opts shareCardOptions) ([]byte, *image.RGBA, error) {
+	img, err := renderShareCardRGBA(spec, opts)
+	if err != nil {
 		return nil, nil, err
 	}
-	return buf.Bytes(), img, nil
+	pngBytes, err := encodeShareCardPNG(img)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pngBytes, img, nil
 }

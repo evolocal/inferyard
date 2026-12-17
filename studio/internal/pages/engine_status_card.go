@@ -4,9 +4,12 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -151,7 +154,7 @@ func (s *viewState) engineCardSummary() []engineInfoRow {
 	return rows
 }
 
-func (s *viewState) engineStatusStandaloneAction(c *ui.Context, state core.EngineState, statusText string, kind stateKind, close func()) (*engineHeaderActionOptions, func()) {
+func (s *viewState) engineStatusStandaloneAction(state core.EngineState, statusText string, kind stateKind, close func()) (*engineHeaderActionOptions, func()) {
 	isRetry := state.State == "failed"
 	headerPreparing := false
 	if target, ok := s.headerStandaloneModel(); ok {
@@ -160,111 +163,124 @@ func (s *viewState) engineStatusStandaloneAction(c *ui.Context, state core.Engin
 	blockReason := s.standaloneStartBlockReason()
 	action := &engineHeaderActionOptions{
 		statusText:  statusText,
-		actionLabel: tr(c, pick(isRetry, "common.retry", "engine.action.start")),
+		actionLabel: tr(pick(isRetry, "common.retry", "engine.action.start")),
 		kind:        kind,
 		action:      "start",
 		busy:        headerPreparing,
 		disabled:    blockReason != "" || s.serveProbing || s.busy || headerPreparing,
-		tooltip:     cmp.Or(blockReason, tr(c, "engine.tooltip.click_start")),
+		tooltip:     cmp.Or(blockReason, tr("engine.tooltip.click_start")),
 	}
 	return action, func() {
 		s.openStandaloneFromHeader(isRetry)
 		close()
+		s.notify()
 	}
 }
 
-func (s *viewState) engineStatusHeaderOptions(c *ui.Context, state core.EngineState, runActive bool, close func()) engineHeaderOptions {
+func (s *viewState) engineStatusHeaderOptions(state core.EngineState, runActive bool, close func()) engineHeaderOptions {
 	label := cmp.Or(state.State, "stopped")
 	kind, statusText := engineStateKind(label), stateLabel(label)
 	headerOpts := engineHeaderOptions{statusText: statusText, kind: kind}
 	switch state.State {
 	case "starting", "running", "stopping":
 		stopDisabled := !s.stopEnabled(true, runActive)
-		stopTip := tr(c, pick(!stopDisabled, "engine.tooltip.click_stop", pick(runActive, "engine.tooltip.stop_busy_run", "engine.tooltip.stopping")))
+		stopTip := tr(pick(!stopDisabled, "engine.tooltip.click_stop", pick(runActive, "engine.tooltip.stop_busy_run", "engine.tooltip.stopping")))
 		headerOpts.action = &engineHeaderActionOptions{
-			statusText: statusText, actionLabel: tr(c, "shell.header.stop_engine.label"), kind: kind,
+			statusText: statusText, actionLabel: tr("shell.header.stop_engine.label"), kind: kind,
 			action: "stop", busy: state.State == "stopping", disabled: stopDisabled, tooltip: stopTip,
 		}
 		headerOpts.onClick = func() {
 			s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
 			close()
+			s.notify()
 		}
 	case "orphaned":
 	default:
 		if state.Origin == core.EngineOriginStandalone {
-			headerOpts.action, headerOpts.onClick = s.engineStatusStandaloneAction(c, state, statusText, kind, close)
+			headerOpts.action, headerOpts.onClick = s.engineStatusStandaloneAction(state, statusText, kind, close)
 			return headerOpts
 		}
 		startDisabled := !s.canStartManagedEngine()
-		startTip := tr(c, pick(s.managedEngineCandidate() == "", "engine.tooltip.need_candidate", pick(startDisabled, "engine.tooltip.cannot_start", "engine.tooltip.click_start")))
+		startTip := tr(pick(s.managedEngineCandidate() == "", "engine.tooltip.need_candidate", pick(startDisabled, "engine.tooltip.cannot_start", "engine.tooltip.click_start")))
 		headerOpts.action = &engineHeaderActionOptions{
-			statusText: statusText, actionLabel: tr(c, "engine.action.start"), kind: kind,
+			statusText: statusText, actionLabel: tr("engine.action.start"), kind: kind,
 			action: "start", busy: s.actionBusy("start-engine"), disabled: startDisabled, tooltip: startTip,
 		}
-		headerOpts.onClick = s.startManagedEngine
+		headerOpts.onClick = func() {
+			s.startManagedEngine()
+			s.notify()
+		}
 	}
 	return headerOpts
 }
 
-func (s *viewState) engineStatusActiveSections(c *ui.Context, state core.EngineState, isActive, runActive bool) {
-	t := tokens(c)
-	collapseReveal(c, "engine-status-endpoint", state.Endpoint != "", t.Space.Rel.Atomic, func() { s.engineEndpointBar(c, state) })
-	collapseReveal(c, "engine-status-progress", state.State == "starting" || state.State == "stopping", t.Space.Rel.Atomic, func() {
-		progressBar(c, -1, tr(c, "engine.status.transitioning"))
+func (s *viewState) engineStatusActiveSections(state core.EngineState, isActive, runActive bool) {
+	t := tokens()
+	collapseReveal("engine-status-endpoint", state.Endpoint != "", t.Space.Rel.Atomic, func() { s.engineEndpointBar(state) })
+	collapseReveal("engine-status-progress", state.State == "starting" || state.State == "stopping", t.Space.Rel.Atomic, func() {
+		progressBar(-1, tr("engine.status.transitioning"))
 	})
-	collapseReveal(c, "engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Space.Rel.Atomic, func() {
-		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
+	collapseReveal("engine-status-active-log", isActive && state.Origin == core.EngineOriginStandalone && state.LogPath != "", t.Space.Rel.Atomic, func() {
+		outlineIconButton(remixicon.FileText, tr("common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 	})
-	collapseReveal(c, "engine-status-run-active", isActive && runActive, t.Space.Rel.Atomic, func() {
-		secondaryCaption(c, tr(c, "engine.notice.stop_after_run"))
+	collapseReveal("engine-status-run-active", isActive && runActive, t.Space.Rel.Atomic, func() {
+		secondaryCaption(tr("engine.notice.stop_after_run"))
 	})
 }
 
-func (s *viewState) engineStatusIdleSections(c *ui.Context, state core.EngineState, isIdle bool, close func()) {
-	t := tokens(c)
-	collapseReveal(c, "engine-status-orphaned", state.State == "orphaned", t.Space.Rel.Group, func() {
-		noticeBanner(c, noticeBannerOptions{
+func (s *viewState) engineStatusIdleSections(state core.EngineState, isIdle bool, close func()) {
+	t := tokens()
+	collapseReveal("engine-status-orphaned", state.State == "orphaned", t.Space.Rel.Group, func() {
+		noticeBanner(noticeBannerOptions{
 			Key: "engine-status-orphan-notice", Kind: stateWarning, Size: bannerCompact,
-			Message: tr(c, "engine.notice.orphan_unconfirmed"), NoTransition: true,
+			Message: tr("engine.notice.orphan_unconfirmed"), NoTransition: true,
 		})
-		button(c, tr(c, "notif.action.resolve")).FillWidth().OnClick(func() {
+		button(tr("notif.action.resolve")).Style(style.Width(style.Fill)).OnClick(func() {
 			s.navigateTo("services", "")
 			close()
+			s.notify()
 		})
 	})
-	collapseReveal(c, "engine-status-error", isIdle && state.Error != nil, t.Space.Rel.Atomic, func() { errorRecoveryBannerInReveal(c, state.Error, nil) })
-	collapseReveal(c, "engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Space.Rel.Atomic, func() {
-		outlineIconButton(c, remixicon.FileText, tr(c, "common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
+	collapseReveal("engine-status-error", isIdle && state.Error != nil, t.Space.Rel.Atomic, func() { errorRecoveryBannerInReveal(state.Error, nil) })
+	collapseReveal("engine-status-failed-log", isIdle && state.State == "failed" && state.LogPath != "", t.Space.Rel.Atomic, func() {
+		outlineIconButton(remixicon.FileText, tr("common.action.open_log")).OnClick(func() { s.openEngineCardLog(state.LogPath) })
 	})
-	collapseReveal(c, "engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Space.Rel.Tight, func() {
-		secondaryCaption(c, tr(c, "engine.notice.need_candidate"))
-		button(c, tr(c, "services.empty.go_benchmarks")).FillWidth().OnClick(func() {
+	collapseReveal("engine-status-need-candidate", isIdle && s.managedEngineCandidate() == "" && state.Origin != core.EngineOriginStandalone, t.Space.Rel.Tight, func() {
+		secondaryCaption(tr("engine.notice.need_candidate"))
+		button(tr("services.empty.go_benchmarks")).Style(style.Width(style.Fill)).OnClick(func() {
 			s.openBenchmarksFlow()
 			close()
+			s.notify()
 		})
 	})
 }
 
-func (s *viewState) engineStatusPanel(c *ui.Context, runActive bool, close func()) {
-	t, state := tokens(c), s.engineState
+func (s *viewState) engineStatusPanel(runActive bool, close func()) {
+	t, state := tokens(), s.engineState
 	rows := s.engineCardSummary()
-	headerOpts := s.engineStatusHeaderOptions(c, state, runActive, close)
+	headerOpts := s.engineStatusHeaderOptions(state, runActive, close)
 	isActive := state.State == "starting" || state.State == "running" || state.State == "stopping"
 	isIdle := !isActive && state.State != "orphaned"
-	ui.Column(c.Key("engine-status-panel")).FillWidth().Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c)).Children(func() {
-		engineCardHeader(c, headerOpts)
-		collapseReveal(c, "engine-status-kv", len(rows) > 0, t.Space.Rel.Atomic, func() {
-			kvTr := sizeHeightTransition(c)
-			if motionAnimated(c) {
-				kvTr.Position = true
+	ui.Column().Key("engine-status-panel").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
+		engineCardHeader(headerOpts)
+		collapseReveal("engine-status-kv", len(rows) > 0, t.Space.Rel.Atomic, func() {
+			var kvTr style.Attr
+			if motionAnimated() {
+				k := design.MotionAccordion
+				tk := k.Tokens()
+				kvTr = ui.Animate(&ui.Transition{
+					Animation: ui.Animation{Duration: max(k.Dur(tk.Duration), time.Millisecond), Ease: design.MotionEaseOut},
+					Height:    true,
+					Position:  true,
+				})
 			}
-			applyMaterial(c, ui.Column(c.Key("engine-status-kv-box")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX).Transition(kvTr), materialSunken).Children(func() {
+			applyMaterial(ui.Column().Key("engine-status-kv-box").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX), kvTr), materialSunken).Children(func() {
 				for _, row := range rows {
-					engineInfoKVRow(c, row.label, row.value, row.tabular)
+					engineInfoKVRow(row.label, row.value, row.tabular)
 				}
 			})
 		})
-		s.engineStatusActiveSections(c, state, isActive, runActive)
-		s.engineStatusIdleSections(c, state, isIdle, close)
+		s.engineStatusActiveSections(state, isActive, runActive)
+		s.engineStatusIdleSections(state, isIdle, close)
 	})
 }

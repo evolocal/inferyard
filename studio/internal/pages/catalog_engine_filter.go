@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
@@ -34,21 +35,21 @@ func (s *viewState) browseModels(family, engineName string) {
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
 
-func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamilyGroup, name string) {
+func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name string) {
 	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
 		return
 	}
-	label := tr(c, "models.engine.action.supported_models")
-	opts := s.modelsCatalogOpts(c, s.remoteView(), s.activeNode())
+	label := tr("models.engine.action.supported_models")
+	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	if len(snap.Families) > 0 {
 		count := s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
-		label = trf(c, "models.engine.action.supported_count", "count", count)
+		label = trf("models.engine.action.supported_count", "count", count)
 	}
-	width := boldStableWidth(c, trf(c, "models.engine.action.supported_count", "count", 99), tokens(c).Type.Caption) + 54
-	trailingIconButton(c, design.ButtonSecondary, label, remixicon.ArrowRight).MinWidth(width).FontFeatures("tnum").AlignSelf(ui.Center).
-		Label(trf(c, "models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
-		OnClick(func() { s.browseModels(group.FamilyID, name) })
+	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), tokens().Type.Caption) + 54
+	trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
+		Label(trf("models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
+		OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
 }
 
 func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {
@@ -62,53 +63,54 @@ func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {
 	return label
 }
 
-func (s *viewState) catalogVersionFilterWidth(c *ui.Context, st *modelCatalogUIState) float32 {
+func (s *viewState) catalogVersionFilterWidth(st *modelCatalogUIState) float32 {
 	if st.engineName == "" {
 		return 0
 	}
-	m := tactileButtonMetricsFor(c, sizeSM)
-	tw := cachedMeasureTextWidth(c, s.catalogVersionFilterLabel(st), m.LabelSize, 600, false)
+	m := tactileButtonMetricsFor(sizeSM)
+	tw := cachedMeasureTextWidth(s.catalogVersionFilterLabel(st), m.LabelSize, 600, false)
 	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 4
-	return min(c.Theme().Rem(16), w)
+	return min(currentTheme().Rem(16), w)
 }
 
-func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUIState) {
+func (s *viewState) renderCatalogVersionFilter(st *modelCatalogUIState) {
 	if st.engineName == "" {
 		return
 	}
 	label := s.catalogVersionFilterLabel(st)
-	btn := sizedIconLabelButton(c, design.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
-		MaxWidth(c.Theme().Rem(16)).AlignSelf(ui.Center).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName))
-	studioTooltipVisual(c, btn, st.engineName)
-	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
+	btn := sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
+		Style(style.MaxWidth(currentTheme().Rem(16)), style.AlignSelf(style.Center)).Label(trf("models.catalog.engine.clear_version", "name", st.engineName))
+	studioTooltipVisual(btn, st.engineName)
+	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0; s.notify() })
 }
 
-func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState, count int) {
+func (s *viewState) renderCatalogVersions(st *modelCatalogUIState, count int) {
 	if st.engineFilter == "all" {
 		return
 	}
-	t := tokens(c)
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
+	t := tokens()
+	hWrapCenter(t.Space.Rel.Tight, func() {
 		showLabel := true
 		for _, eng := range s.activeRegistry().Engines {
 			if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter || eng.Name == st.engineName {
 				continue
 			}
 			if showLabel {
-				secondaryCaption(c, tr(c, "models.catalog.engine.switch"))
+				secondaryCaption(tr("models.catalog.engine.switch"))
 				showLabel = false
 			}
 			eng = s.engineAssetForCompat(eng)
 			label := strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), cmp.Or(core.EngineDisplayVersion(eng), eng.Name)), " ")
-			b := inlineButton(c, design.ButtonOutline, label).MaxWidth(c.Theme().Rem(16)).Label(trf(c, "models.catalog.engine.version", "name", eng.Name))
-			studioTooltipVisual(c, b, eng.Name)
-			if b.Clicked() {
+			b := inlineButton(design.ButtonOutline, label).Style(style.MaxWidth(currentTheme().Rem(16))).Label(trf("models.catalog.engine.version", "name", eng.Name))
+			studioTooltipVisual(b, eng.Name)
+			b.OnClick(func() {
 				st.engineName, s.modelLibrary.catalogPage = eng.Name, 0
-			}
+				s.notify()
+			})
 		}
-		ui.Box(c).Grow(1)
-		secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum").Shrink(0)
-	}).FillWidth()
+		ui.Box().Style(style.Grow(1))
+		secondaryCaption(trf("models.catalog.engine.matches", "count", count)).Style(style.FontFeatures("tnum"), style.NoShrink(true))
+	}).Style(style.Width(style.Fill))
 }
 
 // A group matches any ready installation. If checks are still pending or all

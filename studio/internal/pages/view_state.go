@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"iter"
 	"sync"
 	"time"
 
@@ -11,6 +12,35 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
+
+type selectionSet[K comparable] struct {
+	items map[K]struct{}
+}
+
+func (s *selectionSet[K]) Add(k K) {
+	if s.items == nil {
+		s.items = map[K]struct{}{}
+	}
+	s.items[k] = struct{}{}
+}
+
+func (s *selectionSet[K]) Remove(k K) { delete(s.items, k) }
+func (s *selectionSet[K]) Delete(k K) { delete(s.items, k) }
+func (s *selectionSet[K]) Has(k K) bool {
+	_, ok := s.items[k]
+	return ok
+}
+func (s *selectionSet[K]) Len() int { return len(s.items) }
+func (s *selectionSet[K]) Clear()   { clear(s.items) }
+func (s *selectionSet[K]) All() iter.Seq[K] {
+	return func(yield func(K) bool) {
+		for k := range s.items {
+			if !yield(k) {
+				return
+			}
+		}
+	}
+}
 
 type navigationViewState struct {
 	windowTitle                                               string
@@ -180,7 +210,7 @@ type reportsViewState struct {
 	newSVGStage          func() (svgStageView, error)
 	reportDialogOpen     bool
 	reportDiscardConfirm bool
-	reportChoices        ui.Selection[any]
+	reportChoices        selectionSet[any]
 }
 
 type overlaysViewState struct {

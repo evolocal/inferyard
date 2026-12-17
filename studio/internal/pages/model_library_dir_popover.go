@@ -5,21 +5,46 @@ import (
 	"inferyard/studio/internal/design"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 type dirHoverPopoverState struct {
-	open, pinned         bool
-	panelBounds          ui.Rect
-	leaveAt, copiedUntil time.Time
+	open         *ui.Signal[bool]
+	copied       *ui.Signal[bool]
+	pinned       bool
+	inAnchor     bool
+	inPanel      bool
+	closeCancel  func()
+	copiedCancel func()
 }
 
-func expandRect(r ui.Rect, pad float32) ui.Rect {
-	if r.W <= 0 || r.H <= 0 {
-		return r
+func (st *dirHoverPopoverState) cancelClose() {
+	if st.closeCancel != nil {
+		st.closeCancel()
+		st.closeCancel = nil
 	}
-	return ui.Rect{X: r.X - pad, Y: r.Y - pad, W: r.W + pad*2, H: r.H + pad*2}
+}
+
+func (st *dirHoverPopoverState) cancelCopied() {
+	if st.copiedCancel != nil {
+		st.copiedCancel()
+		st.copiedCancel = nil
+	}
+}
+
+func (st *dirHoverPopoverState) scheduleClose(c *ui.Context) {
+	if st.pinned || st.inAnchor || st.inPanel || c == nil {
+		return
+	}
+	st.cancelClose()
+	st.closeCancel = c.After(240*time.Millisecond, func() {
+		st.closeCancel = nil
+		if !st.pinned && !st.inAnchor && !st.inPanel {
+			st.open.Set(false)
+		}
+	})
 }
 
 type dirHoverTarget struct {
@@ -27,148 +52,173 @@ type dirHoverTarget struct {
 	isLocal             bool
 }
 
-func stepDirHoverCloseGrace(c *ui.Context, st *dirHoverPopoverState, inPanel bool, now time.Time) {
-	if inPanel {
-		st.leaveAt = time.Time{}
-		return
-	}
-	if st.leaveAt.IsZero() {
-		st.leaveAt = now
-	}
-	const closeGrace = 240 * time.Millisecond
-	if elapsed := now.Sub(st.leaveAt); elapsed >= closeGrace {
-		st.open, st.leaveAt = false, time.Time{}
-	} else {
-		c.After(closeGrace - elapsed)
-	}
-}
-
-func updateDirHoverPopoverState(c *ui.Context, anchor ui.Element, st *dirHoverPopoverState, now time.Time) bool {
-	coord := syncHoverCoordinator(c)
-	inAnchor := anchor.Hovered() || coord.PointerInRect(expandRect(anchor.Bounds(), 6))
-	inPanel := st.open && coord.PointerInRect(expandRect(st.panelBounds, 12))
-	switch {
-	case anchor.Clicked():
-		st.open, st.pinned, st.leaveAt = !(st.open && st.pinned), !(st.open && st.pinned), time.Time{}
-	case inAnchor:
-		st.open, st.leaveAt = true, time.Time{}
-	case st.open && !st.pinned:
-		stepDirHoverCloseGrace(c, st, inPanel, now)
-	}
-	if !st.open {
-		st.pinned, st.panelBounds = false, ui.Rect{}
-	}
-	copiedActive := !st.copiedUntil.IsZero() && now.Before(st.copiedUntil)
-	if copiedActive {
-		c.After(st.copiedUntil.Sub(now))
-	} else {
-		st.copiedUntil = time.Time{}
-	}
-	return copiedActive
-}
-
-func styleDirHoverAnchor(c *ui.Context, anchor ui.Element, open bool) {
-	t := tokens(c)
-	fg, iconFn := t.Color.FgSecondary, remixicon.Folder
-	border := ui.Color{}
+func styleDirHoverAnchor(anchor ui.Element, openSig *ui.Signal[bool]) {
+	c := ui.Current()
+	t := tokens()
+	restBorder := style.Transparent
 	if c.Preferences().HighContrast {
-		border = t.Color.BorderDefault
+		restBorder = t.Color.BorderDefault
 	}
-	switch {
-	case open:
-		iconFn, fg, border = remixicon.FolderOpen, t.Color.FgPrimary, t.Color.BorderDefault
-		anchor.Background(t.Color.SurfaceHover)
-	case anchor.Pressed():
-		fg = t.Color.FgPrimary
-		anchor.Background(t.Color.SurfacePressed)
-	case anchor.Hovered():
-		iconFn, fg = remixicon.FolderOpen, t.Color.FgPrimary
-		anchor.Background(t.Color.SurfaceHover)
-	}
-	anchor.Border(1, border)
-	anchor.Children(func() { design.Icon(c, iconFn).Size(15, 15).TextColor(fg) })
+	anchor.Group().Style(style.Dynamic(func() style.Attr {
+		if openSig.Get() {
+			return style.Of(
+				style.Background(t.Color.SurfaceHover),
+				style.BorderWidth(1),
+				style.BorderColor(t.Color.BorderDefault),
+			)
+		}
+		return style.Of(
+			style.Background(style.Transparent),
+			style.BorderWidth(1),
+			style.BorderColor(restBorder),
+			style.Hover(style.Background(t.Color.SurfaceHover)),
+			style.Pressed(style.Background(t.Color.SurfacePressed)),
+		)
+	}))
+	anchor.Children(func() {
+		ui.Dynamic(func() {
+			if openSig.Get() {
+				design.Icon(remixicon.FolderOpen).Style(style.Width(15), style.Height(15), style.TextColor(t.Color.FgPrimary))
+				return
+			}
+			design.Icon(remixicon.Folder).Style(
+				style.Width(15), style.Height(15), style.TextColor(t.Color.FgSecondary),
+				style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+				style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+			)
+		})
+	})
 }
 
-func (s *viewState) renderDirHoverPopover(c *ui.Context, anchor ui.Element, st *dirHoverPopoverState, target dirHoverTarget, copiedActive bool) {
-	t := tokens(c)
+func (s *viewState) renderDirHoverPopover(anchor ui.Element, st *dirHoverPopoverState, target dirHoverTarget) {
+	c := ui.Current()
+	t := tokens()
 	const popWidth float32 = 308
 	outerR := t.Radius.Floating
 	innerR := max(t.Radius.SM, outerR-4)
-	studioPopover(c, anchor, &st.open, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
-		panel.Width(popWidth).MaxWidthPercent(90).Padding(t.Space.Inset.NestedX).Gap(t.Space.Rel.Tight).Radius(outerR)
-		st.panelBounds = panel.Bounds()
+	studioPopoverSig(anchor, st.open, popoverMotion{kind: motionMenu, width: popWidth}, func(panel ui.Element) {
+		panel.Style(
+			style.Width(popWidth), style.MaxWidth(style.Percent(90)),
+			style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight), style.Radius(outerR),
+		).OnHover(func(in bool) {
+			st.inPanel = in
+			if in {
+				st.cancelClose()
+			} else {
+				st.scheduleClose(c)
+			}
+		})
 		side := attachedSide(panel)
 		panel.Children(func() {
-			body := ui.Column(c).FillWidth().Gap(t.Space.Rel.Tight)
-			contentEntrance(c, body, motionMenu, 0, -side.DY*6)
+			body := ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight))
+			contentEntrance(body, motionMenu, 0, -side.DY*6)
 			body.Children(func() {
-				vStack(c, t.Space.Rel.Atomic, func() {
-					ui.Text(c, tr(c, "models.card.path_title")).FontSize(t.Type.ShellDetail).Bold().TextColor(t.Color.FgTertiary).SingleLine()
-					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).
-						Radius(innerR).Border(1, t.Color.BorderSubtle.Alpha(0.85)).Children(func() {
-						ui.Text(c, cmp.Or(target.fullPath, tr(c, "models.card.local_file"))).FontSize(t.Type.ShellLabel).FontFeatures("tnum").
-							TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).Selectable()
-						copyIcon := pick(copiedActive, remixicon.Check, remixicon.Copy)
-						copyTint := pick(copiedActive, stateColor(c, stateSuccess), t.Color.FgSecondary)
-						copyBtn := ui.Box(c.Key("dir-copy-"+target.key)).Size(24, 24).Radius(max(4, innerR-2)).Shrink(0).
-							AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleButton).Focusable().
-							Label(trf(c, "models.card.copy_path_label", "name", target.name)).Disabled(target.fullPath == "")
-						applyHoverPressBg(copyBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, target.fullPath == "")
-						if !copiedActive && copyBtn.Hovered() && !copyBtn.Pressed() {
-							copyTint = t.Color.FgPrimary
-						}
-						copyBtn.Children(func() { design.Icon(c, copyIcon).Size(13, 13).TextColor(copyTint) })
-						studioTooltipVisual(c, copyBtn, tr(c, "models.card.copy_path"))
-						if copyBtn.Clicked() {
-							s.copyDownloadTextThen(c, tr(c, "models.card.path_title"), target.fullPath, func() {
-								st.copiedUntil = frameNow(c).Add(1600 * time.Millisecond)
+				vStack(t.Space.Rel.Atomic, func() {
+					ui.Text(tr("models.card.path_title")).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(style.Bold), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
+					applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).
+						Style(style.Radius(innerR), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle.Alpha(0.85))).Children(func() {
+						ui.Text(cmp.Or(target.fullPath, tr("models.card.local_file"))).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0)).Selectable()
+						copyBtn := ui.Box().Key("dir-copy-"+target.key).Style(style.Width(24), style.Height(24), style.Radius(max(4, innerR-2)), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Group().Role(ui.RoleButton).Focusable().
+							Label(trf("models.card.copy_path_label", "name", target.name)).Disabled(target.fullPath == "")
+						applyHoverPressBg(copyBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, target.fullPath == "")
+						copyBtn.Children(func() {
+							ui.Dynamic(func() {
+								if st.copied.Get() {
+									design.Icon(remixicon.Check).Style(style.Width(13), style.Height(13), style.TextColor(stateColor(stateSuccess)))
+									return
+								}
+								design.Icon(remixicon.Copy).Style(
+									style.Width(13), style.Height(13), style.TextColor(t.Color.FgSecondary),
+									style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+								)
 							})
-						}
+						})
+						studioTooltipVisual(copyBtn, tr("models.card.copy_path"))
+						copyBtn.OnClick(func() {
+							s.copyDownloadTextThen(tr("models.card.path_title"), target.fullPath, func() {
+								st.cancelCopied()
+								st.copied.Set(true)
+								st.copiedCancel = c.After(1600*time.Millisecond, func() {
+									st.copiedCancel = nil
+									st.copied.Set(false)
+								})
+							})
+						})
 					})
 				})
 				if target.isLocal {
-					s.renderDirHoverOpenRow(c, st, target.name, innerR)
+					s.renderDirHoverOpenRow(st, target.name, innerR)
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) renderDirHoverOpenRow(c *ui.Context, st *dirHoverPopoverState, name string, innerR float32) {
-	t := tokens(c)
-	openLabel := tr(c, "models.card.open_dir_action")
-	ui.Box(c).FillWidth().Height(1).Background(t.Color.BorderSubtle.Alpha(0.75))
-	openRow := ui.Row(c).FillWidth().MinWidth(0).MinHeight(30).Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Radius(innerR).
-		Role(ui.RoleButton).Focusable().Label(trf(c, "models.action.open_dir_label", "name", name)).Disabled(s.busy)
-	hovered := !s.busy && openRow.Hovered()
+func (s *viewState) renderDirHoverOpenRow(st *dirHoverPopoverState, name string, innerR float32) {
+	t := tokens()
+	openLabel := tr("models.card.open_dir_action")
+	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(t.Color.BorderSubtle.Alpha(0.75)))
+	openRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(30), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Radius(innerR)).
+		Group().Role(ui.RoleButton).Focusable().Label(trf("models.action.open_dir_label", "name", name)).Disabled(s.busy)
 	var txtEl ui.Element
-	applyHoverPressBg(openRow, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, s.busy).Children(func() {
-		design.Icon(c, remixicon.FolderOpen).Size(14, 14).Shrink(0).TextColor(t.Color.Accent)
-		txtEl = ui.Text(c, openLabel).FontSize(t.Type.Caption).Bold().TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-		arrow := design.Icon(c, remixicon.ArrowUpRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
-		if hovered && !c.Preferences().ReduceMotion {
-			arrow.Translate(1.5, -1.5)
+	applyHoverPressBg(openRow, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, s.busy).Children(func() {
+		design.Icon(remixicon.FolderOpen).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.Accent))
+		txtEl = ui.Text(openLabel).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+		arrowAttrs := []style.Attr{style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)}
+		if !s.busy && !currentPreferences().ReduceMotion {
+			arrowAttrs = append(arrowAttrs, style.GroupHover(style.Translate(1.5, -1.5)))
 		}
+		design.Icon(remixicon.ArrowUpRight).Style(arrowAttrs...)
 	})
-	tooltipOnParentIfTruncated(c, openRow, txtEl, openLabel, t.Type.Caption, 700)
-	if openRow.Clicked() {
-		st.open, st.pinned = false, false
+	tooltipOnParentIfTruncated(openRow, txtEl, openLabel, t.Type.Caption, 700)
+	openRow.OnClick(func() {
+		st.pinned = false
+		st.open.Set(false)
 		s.revealAsset("model", name)
-	}
+		s.notify()
+	})
 }
 
-func (s *viewState) modelCardDirHoverButton(c *ui.Context, key, name, fullPath string, isLocal bool) {
+func (s *viewState) modelCardDirHoverButton(key, name, fullPath string, isLocal bool) {
 	if fullPath == "" {
 		return
 	}
-	t, now, sz := tokens(c), frameNow(c), squareIconButtonSize(c)
-	anchor := ui.Box(c.Key("dir-trigger-"+key)).Size(sz, sz).Radius(max(t.Radius.SM, t.Radius.Control-2)).Shrink(0).
-		AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleButton).Focusable().
-		Label(trf(c, "models.card.dir_popover_label", "name", name))
-	st := ui.Local(anchor, "dir-hover-popover", func() dirHoverPopoverState { return dirHoverPopoverState{} })
-	copiedActive := updateDirHoverPopoverState(c, anchor, st, now)
-	styleDirHoverAnchor(c, anchor, st.open)
-	if st.open {
-		s.renderDirHoverPopover(c, anchor, st, dirHoverTarget{key: key, name: name, fullPath: fullPath, isLocal: isLocal}, copiedActive)
-	}
+	c := ui.Current()
+	t, sz := tokens(), squareIconButtonSize()
+	anchor := ui.Box().Key("dir-trigger-"+key).Style(style.Width(sz), style.Height(sz), style.Radius(max(t.Radius.SM, t.Radius.Control-2)), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Role(ui.RoleButton).Focusable().
+		Label(trf("models.card.dir_popover_label", "name", name))
+	st := pageWindowState("dir-hover-popover-"+key, func() dirHoverPopoverState {
+		return dirHoverPopoverState{
+			open:   ui.NewSignal(false),
+			copied: ui.NewSignal(false),
+		}
+	})
+	ui.Watch(st.open.Get, func(open, _ bool) {
+		if !open {
+			st.pinned = false
+			st.inPanel = false
+			st.cancelClose()
+		}
+	})
+	ui.OnCleanup(func() {
+		st.cancelClose()
+		st.cancelCopied()
+	})
+	anchor.OnHover(func(in bool) {
+		st.inAnchor = in
+		if in {
+			st.cancelClose()
+			st.open.Set(true)
+		} else {
+			st.scheduleClose(c)
+		}
+	})
+	anchor.OnClick(func() {
+		st.cancelClose()
+		next := !(st.open.Peek() && st.pinned)
+		st.pinned = next
+		st.open.Set(next)
+	})
+	styleDirHoverAnchor(anchor, st.open)
+	s.renderDirHoverPopover(anchor, st, dirHoverTarget{key: key, name: name, fullPath: fullPath, isLocal: isLocal})
 }

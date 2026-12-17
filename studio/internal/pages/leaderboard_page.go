@@ -5,23 +5,28 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) leaderboardPageHeader(c *ui.Context) pageHeaderSpec {
+func (s *viewState) leaderboardPageHeader() pageHeaderSpec {
+	c := ui.Current()
 	if s.isViewingPublicUserFrom("leaderboard") {
-		return s.publicUserPageHeader(c)
+		return s.publicUserPageHeader()
 	}
 	lb := s.ensureLeaderboardInited()
 	busy := (lb.tab == leaderboardTabPelican && lb.pelicanFetching) ||
 		((lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions) && lb.publicFetching)
 	return pageHeaderSpec{
-		title: tr(c, "community.leaderboard.title"),
+		title: tr("community.leaderboard.title"),
 		actions: func() {
-			if headerRefreshIconButton(c, tr(c, "community.action.refresh"), busy).Clicked() && !busy {
+			headerRefreshIconButton(tr("community.action.refresh"), busy).OnClick(func() {
+				if busy {
+					return
+				}
 				if lb.tab == leaderboardTabPelican {
 					s.ensurePelicanLoaded(true)
 				} else {
@@ -29,70 +34,76 @@ func (s *viewState) leaderboardPageHeader(c *ui.Context) pageHeaderSpec {
 					lb.officialLoaded = true
 					s.ensureLeaderboardPublicLoaded(true)
 				}
-			}
+				s.notify()
+			})
 			webURL := community.BenchmarksWebURL()
 			if lb.tab == leaderboardTabPelican {
 				webURL = community.PelicanWebURL()
 			}
-			if headerPlainIconButton(c, remixicon.ExternalLink, tr(c, "community.action.open_in_browser")).Clicked() {
+			headerPlainIconButton(remixicon.ExternalLink, tr("community.action.open_in_browser")).OnClick(func() {
 				c.OpenURLThen(webURL, nil)
-			}
+			})
 		},
 	}
 }
 
-func (s *viewState) leaderboardView(c *ui.Context) {
+func (s *viewState) leaderboardView() {
 	if s.isViewingPublicUserFrom("leaderboard") {
-		s.publicUserView(c)
+		s.publicUserView()
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	t := tokens(c)
+	t := tokens()
 	prevTab := lb.tab
-	s.pageUnderlineTabs(c, &lb.tab,
-		tr(c, "community.leaderboard.tab.official"),
-		tr(c, "community.leaderboard.tab.aggregates"),
-		tr(c, "community.leaderboard.tab.submissions"),
-		tr(c, "community.leaderboard.tab.pelican"),
-	)
-	if lb.tab != prevTab {
+	tabDraft := bindSettingDraft(lb.tab, func(next int) {
+		if next == lb.tab {
+			return
+		}
+		lb.tab = next
 		lb.page = 0
 		if prevTab == leaderboardTabPelican {
 			s.releasePelicanSVGStage()
 		}
-		if lb.tab == leaderboardTabPelican {
+		if next == leaderboardTabPelican {
 			s.ensurePelicanLoaded(false)
-		} else if lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions {
+		} else if next == leaderboardTabAggregates || next == leaderboardTabSubmissions {
 			s.ensureLeaderboardPublicLoaded(false)
 		}
-	}
+	})
+	s.pageUnderlineTabs(tabDraft,
+		tr("community.leaderboard.tab.official"),
+		tr("community.leaderboard.tab.aggregates"),
+		tr("community.leaderboard.tab.submissions"),
+		tr("community.leaderboard.tab.pelican"),
+	)
 	if lb.tab == leaderboardTabAggregates || lb.tab == leaderboardTabSubmissions {
 		s.ensureLeaderboardPublicLoaded(false)
 	} else if lb.tab == leaderboardTabPelican {
 		s.ensurePelicanLoaded(false)
 	}
 
-	tabPanel(c, "leaderboard", lb.tab, t.Space.Rel.Section, func() {
+	tabPanel("leaderboard", lb.tab, t.Space.Rel.Section, func() {
 		if lb.tab == leaderboardTabPelican {
-			s.renderPelicanGallery(c)
+			s.renderPelicanGallery()
 			return
 		}
-		s.renderLeaderboardTableTab(c, lb)
+		s.renderLeaderboardTableTab(lb)
 	})
 }
 
-func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUIState) {
-	t := tokens(c)
+func (s *viewState) renderLeaderboardTableTab(lb *leaderboardUIState) {
+	t := tokens()
 	if lb.tab != leaderboardTabOfficial && lb.publicError != "" {
-		noticeBanner(c, noticeBannerOptions{
+		noticeBanner(noticeBannerOptions{
 			Key:     "leaderboard-fetch-error",
 			Kind:    stateDanger,
 			Size:    bannerCompact,
-			Message: trf(c, "community.leaderboard.load_failed", "error", lb.publicError),
+			Message: trf("community.leaderboard.load_failed", "error", lb.publicError),
 			Actions: func() {
-				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				inlineButton(design.ButtonSecondary, tr("common.retry")).OnClick(func() {
 					s.ensureLeaderboardPublicLoaded(true)
-				}
+					s.notify()
+				})
 			},
 		})
 	}
@@ -106,22 +117,22 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 	sorted := sortLeaderboardRows(filtered, lb.filters.SortKey, lb.filters.SortAsc)
 	summary := computeLeaderboardSummary(sorted)
 
-	s.renderLeaderboardKPIStrip(c, summary)
-	s.renderLeaderboardFilterBar(c, lb, opts)
+	s.renderLeaderboardKPIStrip(summary)
+	s.renderLeaderboardFilterBar(lb, opts)
 
 	if lb.tab != leaderboardTabOfficial && lb.publicFetching && len(rawRows) == 0 {
-		sunkenColumn(c.Key("leaderboard-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
-			hCenter(c, t.Space.Rel.Tight, func() {
-				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.leaderboard.loading"))
-				secondaryCaption(c, tr(c, "community.leaderboard.loading"))
+		sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+			hCenter(t.Space.Rel.Tight, func() {
+				dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.leaderboard.loading"))
+				secondaryCaption(tr("community.leaderboard.loading"))
 			})
-			design.Skeleton(c, design.SkeletonOptions{Lines: 4, Label: tr(c, "community.leaderboard.loading")})
-		})
+			design.Skeleton(design.SkeletonOptions{Lines: 4, Label: tr("community.leaderboard.loading")})
+		}).Key("leaderboard-loading")
 		return
 	}
 
 	if len(sorted) == 0 {
-		s.renderLeaderboardEmpty(c, lb, len(rawRows))
+		s.renderLeaderboardEmpty(lb, len(rawRows))
 		return
 	}
 
@@ -129,40 +140,34 @@ func (s *viewState) renderLeaderboardTableTab(c *ui.Context, lb *leaderboardUISt
 	groups := groupLeaderboardRows(sorted, effGroup)
 	pageGroups, curPage, totalPages := paginateSlice(groups, &lb.page, leaderboardPageSize)
 
-	groupedSection(c, trf(c, "community.leaderboard.results_heading", "rows", len(sorted), "groups", len(groups)), nil, func() {
-		listEl := ui.Column(c.Key("leaderboard-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic)
-		grpHandles := ui.Local(listEl, "lb-group-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+	groupedSection(trf("community.leaderboard.results_heading", "rows", len(sorted), "groups", len(groups)), nil, func() {
+		listEl := ui.Column().Key("leaderboard-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
 		anchors := make([]scrollGroupAnchor, 0, len(pageGroups))
 		listEl.Children(func() {
 			for i, grp := range pageGroups {
 				if i > 0 {
-					cardDivider(c)
-				}
-				h := (*grpHandles)[grp.Key]
-				if h == nil {
-					h = &ui.Handle{}
-					(*grpHandles)[grp.Key] = h
+					cardDivider()
 				}
 				lbl := strings.TrimSpace(grp.Label)
 				if lbl == "" {
 					lbl = grp.Lead.ModelTitle
 				}
-				anchors = append(anchors, scrollGroupAnchor{label: lbl, handle: h})
-				s.renderLeaderboardGroup(c, lb, grp, effGroup != leaderboardGroupNone, h)
+				col := s.renderLeaderboardGroup(lb, grp, effGroup != leaderboardGroupNone)
+				anchors = append(anchors, scrollGroupAnchor{label: lbl, target: col})
 			}
 		})
-		if lookup := buildGroupLabelLookupFromParent(c, anchors); lookup != nil {
-			registerPageGroupLabel(c, lookup)
+		if lookup := buildGroupLabelLookupFromParent(anchors); lookup != nil {
+			registerPageGroupLabel(lookup)
 		}
 	})
 
 	if totalPages > 1 {
-		status := trf(c, "community.pagination.status", "page", curPage+1, "total", totalPages)
-		renderPagerBar(c, &lb.page, totalPages, status, tr(c, "community.pagination.prev"), tr(c, "community.pagination.next"), t.Control.MD)
+		status := trf("community.pagination.status", "page", curPage+1, "total", totalPages)
+		renderPagerBar(&lb.page, totalPages, status, tr("community.pagination.prev"), tr("community.pagination.next"), t.Control.MD)
 	}
 }
 
-func (s *viewState) renderLeaderboardKPIStrip(c *ui.Context, sum leaderboardSummary) {
+func (s *viewState) renderLeaderboardKPIStrip(sum leaderboardSummary) {
 	bestRate := "—"
 	if sum.BestPassRate != nil {
 		bestRate = fmt.Sprintf("%.1f%%", *sum.BestPassRate*100)
@@ -173,69 +178,79 @@ func (s *viewState) renderLeaderboardKPIStrip(c *ui.Context, sum leaderboardSumm
 		bestSpeed = fmt.Sprintf("%.1f", *sum.BestSpeed)
 		speedUnit = "tok/s"
 	}
-	kpiStrip(c, []kpiStripItem{
+	kpiStrip([]kpiStripItem{
 		{
 			Icon:  remixicon.Box,
-			Label: tr(c, "community.leaderboard.kpi.models"),
+			Label: tr("community.leaderboard.kpi.models"),
 			Value: fmt.Sprintf("%d", sum.ModelCount),
-			Sub:   trf(c, "community.leaderboard.kpi.records_sub", "count", sum.TotalRows),
+			Sub:   trf("community.leaderboard.kpi.records_sub", "count", sum.TotalRows),
 		},
 		{
 			Icon:  remixicon.CircleCheck,
-			Label: tr(c, "community.leaderboard.kpi.best_pass"),
+			Label: tr("community.leaderboard.kpi.best_pass"),
 			Value: bestRate,
 		},
 		{
 			Icon:  remixicon.Gauge,
-			Label: tr(c, "community.leaderboard.kpi.best_speed"),
+			Label: tr("community.leaderboard.kpi.best_speed"),
 			Value: bestSpeed,
 			Unit:  speedUnit,
 		},
 		{
 			Icon:  remixicon.Cpu,
-			Label: tr(c, "community.leaderboard.kpi.hardware"),
+			Label: tr("community.leaderboard.kpi.hardware"),
 			Value: fmt.Sprintf("%d", sum.HardwareCnt),
 		},
 	})
 }
 
-func (s *viewState) renderLeaderboardFilterBar(c *ui.Context, lb *leaderboardUIState, opts leaderboardFilterOptions) {
-	t := tokens(c)
-	before := lb.filters
-	cardColumn(c.Key("leaderboard-filters"), t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			searchQueryBox(c.Key("lb-search"), &lb.filters.Query, tr(c, "community.leaderboard.search_placeholder"), 240).
-				Grow(1).MinWidth(180)
-			segmentedControl(c.Key("lb-reasoning"), tr(c, "community.leaderboard.filter.reasoning"), &lb.filters.Reasoning, []design.NativeSelectOption[string]{
-				{Value: leaderboardReasonAll, Label: tr(c, "community.leaderboard.reasoning.all")},
-				{Value: leaderboardReasonOn, Label: tr(c, "community.leaderboard.reasoning.on")},
-				{Value: leaderboardReasonOff, Label: tr(c, "community.leaderboard.reasoning.off")},
+func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts leaderboardFilterOptions) {
+	t := tokens()
+	resetPage := func() { lb.page = 0 }
+	cardColumn(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			bindSignal(&lb.filters.Query, true, func(string) { lb.page = 0 })
+			searchQueryBox(&lb.filters.Query, tr("community.leaderboard.search_placeholder"), 240).
+				Key("lb-search").
+				Style(style.Grow(1), style.MinWidth(180))
+			reasoningDraft := bindSettingDraft(lb.filters.Reasoning, func(v string) {
+				lb.filters.Reasoning = v
+				lb.page = 0
 			})
+			segmentedControl(tr("community.leaderboard.filter.reasoning"), reasoningDraft, []design.NativeSelectOption[string]{
+				{Value: leaderboardReasonAll, Label: tr("community.leaderboard.reasoning.all")},
+				{Value: leaderboardReasonOn, Label: tr("community.leaderboard.reasoning.on")},
+				{Value: leaderboardReasonOff, Label: tr("community.leaderboard.reasoning.off")},
+			}).Key("lb-reasoning")
 		})
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-			renderLeaderboardSelect(c, "lb-hw", tr(c, "community.leaderboard.filter.hardware"), &lb.filters.Hardware,
-				tr(c, "community.leaderboard.filter.all_hardware"), opts.Hardwares, opts.HWLabels, 155)
-			renderLeaderboardSelect(c, "lb-engine", tr(c, "community.leaderboard.filter.engine"), &lb.filters.Engine,
-				tr(c, "community.leaderboard.filter.all_engines"), opts.Engines, nil, 128)
-			renderLeaderboardSelect(c, "lb-quant", tr(c, "community.leaderboard.filter.quant"), &lb.filters.Quant,
-				tr(c, "community.leaderboard.filter.all_quants"), opts.Quants, nil, 118)
-			renderLeaderboardSelect(c, "lb-suite", tr(c, "community.leaderboard.filter.suite"), &lb.filters.Suite,
-				tr(c, "community.leaderboard.filter.all_suites"), opts.Suites, nil, 128)
-			renderLeaderboardGroupSelect(c, &lb.filters.GroupBy)
-			renderLeaderboardSortControls(c, &lb.filters.SortKey, &lb.filters.SortAsc)
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			hwDraft := bindSettingDraft(lb.filters.Hardware, func(v string) { lb.filters.Hardware = v; lb.page = 0 })
+			renderLeaderboardSelect("lb-hw", tr("community.leaderboard.filter.hardware"), hwDraft,
+				tr("community.leaderboard.filter.all_hardware"), opts.Hardwares, opts.HWLabels, 155)
+			engDraft := bindSettingDraft(lb.filters.Engine, func(v string) { lb.filters.Engine = v; lb.page = 0 })
+			renderLeaderboardSelect("lb-engine", tr("community.leaderboard.filter.engine"), engDraft,
+				tr("community.leaderboard.filter.all_engines"), opts.Engines, nil, 128)
+			quantDraft := bindSettingDraft(lb.filters.Quant, func(v string) { lb.filters.Quant = v; lb.page = 0 })
+			renderLeaderboardSelect("lb-quant", tr("community.leaderboard.filter.quant"), quantDraft,
+				tr("community.leaderboard.filter.all_quants"), opts.Quants, nil, 118)
+			suiteDraft := bindSettingDraft(lb.filters.Suite, func(v string) { lb.filters.Suite = v; lb.page = 0 })
+			renderLeaderboardSelect("lb-suite", tr("community.leaderboard.filter.suite"), suiteDraft,
+				tr("community.leaderboard.filter.all_suites"), opts.Suites, nil, 128)
+			groupDraft := bindSettingDraft(lb.filters.GroupBy, func(v string) { lb.filters.GroupBy = v; lb.page = 0 })
+			renderLeaderboardGroupSelect(groupDraft)
+			renderLeaderboardSortControls(&lb.filters.SortKey, &lb.filters.SortAsc, resetPage)
 			if lb.filters.hasActiveFilters() {
-				if inlineButton(c, design.ButtonGhost, tr(c, "community.leaderboard.filter.reset")).Clicked() {
+				inlineButton(design.ButtonGhost, tr("community.leaderboard.filter.reset")).OnClick(func() {
 					lb.filters = defaultLeaderboardFilters()
-				}
+					lb.page = 0
+					s.notify()
+				})
 			}
 		})
-	})
-	if lb.filters != before {
-		lb.page = 0
-	}
+	}).Key("leaderboard-filter-bar")
 }
 
-func renderLeaderboardSelect(c *ui.Context, key, name string, selected *string, allLabel string, values []string, labels map[string]string, width float32) {
+func renderLeaderboardSelect(key, name string, selected *string, allLabel string, values []string, labels map[string]string, width float32) {
 	options := make([]richSelectOption[string], 0, len(values)+1)
 	options = append(options, richSelectOption[string]{Value: "", Label: allLabel, Display: allLabel})
 	for _, v := range values {
@@ -245,166 +260,173 @@ func renderLeaderboardSelect(c *ui.Context, key, name string, selected *string, 
 		}
 		options = append(options, richSelectOption[string]{Value: v, Label: lbl, Display: lbl})
 	}
-	ui.Box(c.Key(key + "-wrap")).Width(width).Shrink(0).Children(func() {
-		renderStudioSelect(c, studioSelectSpec[string]{
+	ui.Box().Key(key+"-wrap").Style(style.Width(width), style.NoShrink(true)).Children(func() {
+		renderStudioSelect(studioSelectSpec[string]{
 			Key: key, Name: name, Selected: selected, Options: options, MinPopupW: max(width, 190),
 		})
 	})
 }
 
-func renderLeaderboardGroupSelect(c *ui.Context, selected *string) {
+func renderLeaderboardGroupSelect(selected *string) {
 	options := []richSelectOption[string]{
-		{Value: leaderboardGroupAuto, Label: tr(c, "community.leaderboard.group.auto")},
-		{Value: leaderboardGroupModel, Label: tr(c, "community.leaderboard.group.model")},
-		{Value: leaderboardGroupHardware, Label: tr(c, "community.leaderboard.group.hardware")},
-		{Value: leaderboardGroupEngine, Label: tr(c, "community.leaderboard.group.engine")},
-		{Value: leaderboardGroupQuant, Label: tr(c, "community.leaderboard.group.quant")},
-		{Value: leaderboardGroupNone, Label: tr(c, "community.leaderboard.group.none")},
+		{Value: leaderboardGroupAuto, Label: tr("community.leaderboard.group.auto")},
+		{Value: leaderboardGroupModel, Label: tr("community.leaderboard.group.model")},
+		{Value: leaderboardGroupHardware, Label: tr("community.leaderboard.group.hardware")},
+		{Value: leaderboardGroupEngine, Label: tr("community.leaderboard.group.engine")},
+		{Value: leaderboardGroupQuant, Label: tr("community.leaderboard.group.quant")},
+		{Value: leaderboardGroupNone, Label: tr("community.leaderboard.group.none")},
 	}
-	ui.Box(c.Key("lb-group-wrap")).Width(132).Shrink(0).Children(func() {
-		renderStudioSelect(c, studioSelectSpec[string]{
-			Key: "lb-group", Name: tr(c, "community.leaderboard.filter.group"), Selected: selected, Options: options, MinPopupW: 168,
+	ui.Box().Key("lb-group-wrap").Style(style.Width(132), style.NoShrink(true)).Children(func() {
+		renderStudioSelect(studioSelectSpec[string]{
+			Key: "lb-group", Name: tr("community.leaderboard.filter.group"), Selected: selected, Options: options, MinPopupW: 168,
 		})
 	})
 }
 
-func renderLeaderboardSortControls(c *ui.Context, sortKey *string, sortAsc *bool) {
-	prev := *sortKey
+func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, onChanged func()) {
 	options := []richSelectOption[string]{
-		{Value: leaderboardSortPassRate, Label: tr(c, "community.leaderboard.sort.pass_rate")},
-		{Value: leaderboardSortSpeed, Label: tr(c, "community.leaderboard.sort.speed")},
-		{Value: leaderboardSortMemory, Label: tr(c, "community.leaderboard.sort.memory")},
-		{Value: leaderboardSortLatency, Label: tr(c, "community.leaderboard.sort.latency")},
-		{Value: leaderboardSortDate, Label: tr(c, "community.leaderboard.sort.date")},
+		{Value: leaderboardSortPassRate, Label: tr("community.leaderboard.sort.pass_rate")},
+		{Value: leaderboardSortSpeed, Label: tr("community.leaderboard.sort.speed")},
+		{Value: leaderboardSortMemory, Label: tr("community.leaderboard.sort.memory")},
+		{Value: leaderboardSortLatency, Label: tr("community.leaderboard.sort.latency")},
+		{Value: leaderboardSortDate, Label: tr("community.leaderboard.sort.date")},
 	}
-	ui.Box(c.Key("lb-sort-wrap")).Width(132).Shrink(0).Children(func() {
-		renderStudioSelect(c, studioSelectSpec[string]{
-			Key: "lb-sort", Name: tr(c, "community.leaderboard.filter.sort"), Selected: sortKey, Options: options, MinPopupW: 168,
+	sortDraft := bindSettingDraft(*sortKey, func(next string) {
+		if next == *sortKey {
+			return
+		}
+		*sortKey = next
+		*sortAsc = next == leaderboardSortMemory || next == leaderboardSortLatency
+		if onChanged != nil {
+			onChanged()
+		}
+	})
+	ui.Box().Key("lb-sort-wrap").Style(style.Width(132), style.NoShrink(true)).Children(func() {
+		renderStudioSelect(studioSelectSpec[string]{
+			Key: "lb-sort", Name: tr("community.leaderboard.filter.sort"), Selected: sortDraft, Options: options, MinPopupW: 168,
 		})
 	})
-	if *sortKey != prev {
-		*sortAsc = *sortKey == leaderboardSortMemory || *sortKey == leaderboardSortLatency
-	}
-	dirLabel := tr(c, pick(*sortAsc, "community.leaderboard.sort.asc", "community.leaderboard.sort.desc"))
+	dirLabel := tr(pick(*sortAsc, "community.leaderboard.sort.asc", "community.leaderboard.sort.desc"))
 	dirIcon := pick(*sortAsc, remixicon.ArrowUp, remixicon.ChevronDown)
-	if outlineIconButton(c.Key("lb-sort-dir"), dirIcon, dirLabel).Clicked() {
+	outlineIconButton(dirIcon, dirLabel).Key("lb-sort-dir").OnClick(func() {
 		*sortAsc = !*sortAsc
-	}
+		if onChanged != nil {
+			onChanged()
+		}
+		notifyActiveView()
+	})
 }
 
-func (s *viewState) renderLeaderboardEmpty(c *ui.Context, lb *leaderboardUIState, totalRaw int) {
+func (s *viewState) renderLeaderboardEmpty(lb *leaderboardUIState, totalRaw int) {
 	if totalRaw > 0 && lb.filters.hasActiveFilters() {
-		emptyState(c, emptyStateOptions{
+		emptyState(emptyStateOptions{
 			Icon:        remixicon.Search,
-			Title:       tr(c, "community.leaderboard.empty.filtered_title"),
-			Description: tr(c, "community.leaderboard.empty.filtered_desc"),
+			Title:       tr("community.leaderboard.empty.filtered_title"),
+			Description: tr("community.leaderboard.empty.filtered_desc"),
 			Surface:     emptyCard,
 			Action: func() {
-				if outlineButton(c, tr(c, "community.leaderboard.filter.reset")).Clicked() {
+				outlineButton(tr("community.leaderboard.filter.reset")).OnClick(func() {
 					lb.filters = defaultLeaderboardFilters()
 					lb.page = 0
-				}
+					s.notify()
+				})
 			},
 		})
 		return
 	}
-	emptyState(c, emptyStateOptions{
+	emptyState(emptyStateOptions{
 		Icon:        remixicon.Globe,
-		Title:       tr(c, "community.leaderboard.empty.title"),
-		Description: tr(c, "community.leaderboard.empty.desc"),
+		Title:       tr("community.leaderboard.empty.title"),
+		Description: tr("community.leaderboard.empty.desc"),
 		Surface:     emptyCard,
 	})
 }
 
-func (s *viewState) renderLeaderboardGroup(c *ui.Context, lb *leaderboardUIState, grp leaderboardGroup, grouped bool, handle *ui.Handle) {
-	t := tokens(c)
+func (s *viewState) renderLeaderboardGroup(lb *leaderboardUIState, grp leaderboardGroup, grouped bool) ui.Element {
+	t := tokens()
 	expanded := lb.expandedGroups[grp.Key]
-	col := ui.Column(c.Key("lb-grp-" + grp.Key)).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic)
-	if handle != nil {
-		col.Bind(handle)
-	}
+	col := ui.Column().Key("lb-grp-"+grp.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
 	col.Children(func() {
-		s.renderLeaderboardRow(c, grp.Lead, len(grp.Rest), grouped, &expanded, func() {
+		s.renderLeaderboardRow(grp.Lead, len(grp.Rest), grouped, &expanded, func() {
 			lb.expandedGroups[grp.Key] = !lb.expandedGroups[grp.Key]
+			s.notify()
 		})
 		if expanded && len(grp.Rest) > 0 {
-			sunkenColumn(c.Key("lb-grp-rest-"+grp.Key), t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+			sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
 				for idx, subRow := range grp.Rest {
 					if idx > 0 {
-						cardDivider(c)
+						cardDivider()
 					}
-					s.renderLeaderboardRow(c, subRow, 0, false, nil, nil)
+					s.renderLeaderboardRow(subRow, 0, false, nil, nil)
 				}
-			})
+			}).Key("lb-grp-rest-" + grp.Key)
 		}
 	})
+	return col
 }
 
 func (s *viewState) renderLeaderboardRow(
-	c *ui.Context,
 	row leaderboardRow,
 	extraCount int,
 	grouped bool,
 	expanded *bool,
 	onToggle func(),
 ) {
-	t := tokens(c)
-	ui.Row(c.Key("lb-row-"+row.Key)).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).
-		Padding(t.Space.Inset.ControlY, 0).Gap(t.Space.Rel.Tight).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-				ui.Text(c, row.ModelTitle).FontSize(t.Type.Body).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
+	t := tokens()
+	ui.Row().Key("lb-row-"+row.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Padding(t.Space.Inset.ControlY, 0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Text(row.ModelTitle).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 				if row.Quantization != "" {
-					smBadge(c, row.Quantization, stateNeutral, badgeSoft)
+					smBadge(row.Quantization, stateNeutral, badgeSoft)
 				}
-				smBadge(c, row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
+				smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
 				reasonKey := pick(row.ReasoningMode == leaderboardReasonOn, "community.leaderboard.reasoning.badge_on", "community.leaderboard.reasoning.badge_off")
 				reasonKind := pick(row.ReasoningMode == leaderboardReasonOn, stateInfo, stateNeutral)
-				smBadge(c, tr(c, reasonKey), reasonKind, badgeSoft)
+				smBadge(tr(reasonKey), reasonKind, badgeSoft)
 			})
-			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-				secondaryCaption(c, row.HardwareLabel).SingleLine()
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				secondaryCaption(row.HardwareLabel).Style(style.SingleLine(true))
 				meta := row.Suite
 				if row.BundleVersion != "" {
 					meta += "@" + row.BundleVersion
 				}
-				tertiaryCaption(c, "· "+meta).SingleLine()
+				tertiaryCaption("· " + meta).Style(style.SingleLine(true))
 				if row.SampleCount > 0 {
-					tertiaryCaption(c, "· "+trf(c, "models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount)).SingleLine()
+					tertiaryCaption("· " + trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount)).Style(style.SingleLine(true))
 				}
 				if row.Submitter != "" {
-					if textButton(c.Key("lb-user-"+row.Key), "@"+row.Submitter).Clicked() {
+					textButton("@" + row.Submitter).Key("lb-submitter-" + row.Key).OnClick(func() {
 						s.openPublicUserProfile(row.Submitter, "leaderboard")
-					}
+					})
 				} else if row.Date != "" {
-					tertiaryCaption(c, "· "+formatShortISODate(row.Date)).SingleLine()
+					tertiaryCaption("· " + formatShortISODate(row.Date)).Style(style.SingleLine(true))
 				}
 			})
 		})
-		ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(row), 102)
-			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.speed"), formatLeaderboardSpeed(row), 116)
-			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.memory"), formatLeaderboardMem(row), 76)
-			renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.latency"), formatLeaderboardLatency(row), 70)
+		ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			renderLeaderboardMetricCell(tr("community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(row), 102)
+			renderLeaderboardMetricCell(tr("community.leaderboard.col.speed"), formatLeaderboardSpeed(row), 116)
+			renderLeaderboardMetricCell(tr("community.leaderboard.col.memory"), formatLeaderboardMem(row), 76)
+			renderLeaderboardMetricCell(tr("community.leaderboard.col.latency"), formatLeaderboardLatency(row), 70)
 			if grouped && extraCount > 0 && expanded != nil && onToggle != nil {
-				lbl := trf(c, "community.leaderboard.group.expand", "count", extraCount)
+				lbl := trf("community.leaderboard.group.expand", "count", extraCount)
 				if *expanded {
-					lbl = tr(c, "community.leaderboard.group.collapse")
+					lbl = tr("community.leaderboard.group.collapse")
 				}
-				if inlineButton(c.Key("lb-exp-"+row.Key), design.ButtonGhost, lbl).Clicked() {
+				inlineButton(design.ButtonGhost, lbl).Key("lb-toggle-" + row.Key).OnClick(func() {
 					onToggle()
-				}
+				})
 			}
 		})
 	})
 }
 
-func renderLeaderboardMetricCell(c *ui.Context, label, value string, minW float32) {
-	t := tokens(c)
-	ui.Column(c).MinWidth(minW).AlignItems(ui.End).Gap(t.Space.Rel.Atomic).Shrink(0).Children(func() {
-		ui.Text(c, value).FontSize(t.Type.Caption).FontWeight(600).FontFeatures("tnum").
-			TextColor(pick(value == "—", t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine()
-		ui.Text(c, label).FontSize(t.Type.ShellDetail).TextColor(t.Color.FgTertiary).SingleLine()
+func renderLeaderboardMetricCell(label, value string, minW float32) {
+	t := tokens()
+	ui.Column().Style(style.MinWidth(minW), style.Align(style.End), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)).Children(func() {
+		ui.Text(value).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(value == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
+		ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
 	})
 }
 

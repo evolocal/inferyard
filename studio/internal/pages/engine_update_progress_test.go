@@ -31,8 +31,8 @@ func TestEngineUpdateTaskCardShowsGuidedStepperProgressAndLiveDetail(t *testing.
 		StartedAt:      "2026-12-15T10:00:00Z",
 	}}
 
-	tt := renderThemed(func(c *ui.Context) {
-		s.downloadsView(c, downloadsScopeAll)
+	tt := renderThemed(func() {
+		s.downloadsView(downloadsScopeAll)
 	}, 960, 480)
 
 	requireTexts(t, tt,
@@ -78,8 +78,8 @@ func TestEngineUpdateTaskCardShowsGuidedStepperProgressAndLiveDetail(t *testing.
 		},
 	}
 
-	tt2 := renderThemed(func(c *ui.Context) {
-		s.downloadsView(c, downloadsScopeAll)
+	tt2 := renderThemed(func() {
+		s.downloadsView(downloadsScopeAll)
 	}, 960, 720)
 
 	requireNoTexts(t, tt2,
@@ -127,14 +127,14 @@ func TestEngineUpdateBannerMatchesOverallPercentAcrossPhases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &viewState{downloads: []core.DownloadTask{tc.task}}
-			ttBanner := renderThemed(func(c *ui.Context) {
-				s.renderActiveEngineInstallsBanner(c)
+			ttBanner := renderThemed(func() {
+				s.renderActiveEngineInstallsBanner()
 			}, 960, 200)
 			requireTexts(t, ttBanner, wantBanner)
 			requireNoTexts(t, ttBanner, badBanner)
 
-			ttCard := renderThemed(func(c *ui.Context) {
-				s.downloadsView(c, downloadsScopeAll)
+			ttCard := renderThemed(func() {
+				s.downloadsView(downloadsScopeAll)
 			}, 960, 480)
 			bar := requireRole(t, ttCard, ui.RoleProgress, l10n.TR("downloads.progress.install_label"))
 			if bar.Now < 0.84 || bar.Now > 0.86 {

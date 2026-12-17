@@ -2,10 +2,10 @@ package pages
 
 import (
 	"cmp"
-	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -46,81 +46,103 @@ type destructiveOption struct {
 	disabled                                      bool
 }
 
-func destructiveDismissLabel(c *ui.Context, option destructiveOption) string {
-	return cmp.Or(option.dismissLabel, tr(c, "common.confirm.dismiss"))
+func destructiveDismissLabel(option destructiveOption) string {
+	return cmp.Or(option.dismissLabel, tr("common.confirm.dismiss"))
 }
 
-func (s *viewState) destructiveAction(c *ui.Context, option destructiveOption) bool {
-	return s.destructiveActionWithTrigger(c, option, false, func(bool) ui.Element {
-		return dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled)
-	})
+func (s *viewState) destructiveAction(option destructiveOption, onConfirm func()) {
+	s.destructiveActionWithTrigger(option, false, func(bool) ui.Element {
+		return dangerButton(option.label).Style(style.AlignSelf(style.Start)).Disabled(option.disabled)
+	}, onConfirm)
 }
 
-func (s *viewState) destructiveActionWithTrigger(c *ui.Context, option destructiveOption, alignRight bool, renderTrigger func(open bool) ui.Element) bool {
-	t := tokens(c)
+func (s *viewState) destructiveActionWithTrigger(option destructiveOption, alignRight bool, renderTrigger func(open bool) ui.Element, onConfirm func()) {
+	c := ui.Current()
+	t := tokens()
 	request := s.destructiveRequestFor(option)
-	c.Key("popconfirm-" + string(option.kind) + "-" + option.id)
-	open := s.pendingDestructive == request
-	trigger := renderTrigger(open)
-	if trigger.Clicked() {
-		s.pendingDestructive = pick(s.pendingDestructive == request, destructiveRequest{}, request)
-		open = s.pendingDestructive == request
-	}
-	confirmed := false
-	studioPopover(c, trigger, &open, popoverMotion{kind: motionMenu, width: c.Theme().Space(78)}, func(panel ui.Element) {
-		if alignRight {
-			panel.AttachTo(trigger, ui.AnchorBottomRight, ui.AnchorTopRight)
+	popW := ui.Untrack(func() float32 { return c.Theme().Space(78) })
+	openSig := ui.NewSignal(s.pendingDestructive == request)
+	ui.Watch(s.revSig().Get, func(uint64, uint64) {
+		want := s.pendingDestructive == request
+		if openSig.Peek() != want {
+			openSig.Set(want)
 		}
-		panel.Width(c.Theme().Space(78)).MaxWidthPercent(100).Label(option.prompt)
-		popoverBody(c, panel, func() {
-			ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
-				prettyText(c, option.prompt).MinWidth(0)
-				ui.Row(c).FillWidth().Wrap().Justify(ui.End).Gap(t.Space.Rel.Tight).Children(func() {
-					if button(c, destructiveDismissLabel(c, option)).AlignSelf(ui.Start).Clicked() {
-						open = false
-					}
-					if dangerButton(c, option.confirmLabel).AlignSelf(ui.Start).Clicked() {
-						confirmed, open = true, false
-					}
+	})
+	ui.Watch(openSig.Get, func(open, prev bool) {
+		if prev && !open && s.pendingDestructive == request {
+			s.pendingDestructive = destructiveRequest{}
+			notifyActiveView()
+		}
+	})
+	trigger := renderTrigger(openSig.Peek()).Key("popconfirm-" + string(option.kind) + "-" + option.id)
+	trigger.OnClick(func() {
+		if s.pendingDestructive == request {
+			s.pendingDestructive = destructiveRequest{}
+			openSig.Set(false)
+		} else {
+			s.pendingDestructive = request
+			openSig.Set(true)
+		}
+		notifyActiveView()
+	})
+	var place []ui.Placement
+	if alignRight {
+		place = []ui.Placement{{Side: ui.SideBottom, Align: style.End, EdgeMargin: t.Space.Rel.Group}}
+	}
+	studioPopoverSig(trigger, openSig, popoverMotion{kind: motionMenu, width: popW}, func(panel ui.Element) {
+		panel.Style(style.Width(popW), style.MaxWidth(style.Percent(100))).Label(option.prompt)
+		popoverBody(panel, func() {
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				prettyText(option.prompt).Style(style.MinWidth(0))
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
+					button(destructiveDismissLabel(option)).Style(style.AlignSelf(style.Start)).OnClick(func() {
+						openSig.Set(false)
+						if s.pendingDestructive == request {
+							s.pendingDestructive = destructiveRequest{}
+						}
+						notifyActiveView()
+					})
+					dangerButton(option.confirmLabel).Style(style.AlignSelf(style.Start)).OnClick(func() {
+						openSig.Set(false)
+						s.pendingDestructive = destructiveRequest{}
+						if !option.disabled && s.destructiveTargetValid(request) && onConfirm != nil {
+							onConfirm()
+						}
+						notifyActiveView()
+					})
 				})
 			})
 		})
-	})
-	if !open && s.pendingDestructive == request {
-		s.pendingDestructive = destructiveRequest{}
-	}
-	if confirmed {
-		s.pendingDestructive = destructiveRequest{}
-		return !option.disabled && s.destructiveTargetValid(request)
-	}
-	return false
+	}, place...)
 }
 
-func (s *viewState) destructiveDialogWithTrigger(c *ui.Context, option destructiveOption, trigger func() ui.Element) bool {
+func (s *viewState) destructiveDialogWithTrigger(option destructiveOption, trigger func() ui.Element, onConfirm func()) {
 	request := s.destructiveRequestFor(option)
-	c.Key("alertdialog-" + string(option.kind) + "-" + option.id)
-	if trigger().Clicked() {
+	openSig := ui.NewSignal(s.pendingDestructive == request)
+	trigger().Key("alertdialog-" + string(option.kind) + "-" + option.id).OnClick(func() {
 		s.pendingDestructive = request
-	}
-	return s.destructiveDialogModal(c, option)
+		openSig.Set(true)
+		notifyActiveView()
+	})
+	s.destructiveDialogModalWithSig(option, request, openSig, onConfirm)
 }
 
-func (s *viewState) destructiveDialog(c *ui.Context, option destructiveOption) bool {
-	return s.destructiveDialogWithTrigger(c, option, func() ui.Element {
-		return dangerButton(c, option.label).AlignSelf(ui.Start).Disabled(option.disabled)
-	})
+func (s *viewState) destructiveDialog(option destructiveOption, onConfirm func()) {
+	s.destructiveDialogWithTrigger(option, func() ui.Element {
+		return dangerButton(option.label).Style(style.AlignSelf(style.Start)).Disabled(option.disabled)
+	}, onConfirm)
 }
 
-func (s *viewState) dangerIconDestructiveAction(c *ui.Context, icon func() *ui.SVG, option destructiveOption) bool {
-	return s.destructiveActionWithTrigger(c, option, true, func(open bool) ui.Element {
-		return dangerIconButton(c, icon, pick(open, "", option.label)).Label(option.label).Disabled(option.disabled)
-	})
+func (s *viewState) dangerIconDestructiveAction(icon func() *ui.SVG, option destructiveOption, onConfirm func()) {
+	s.destructiveActionWithTrigger(option, true, func(open bool) ui.Element {
+		return dangerIconButton(icon, pick(open, "", option.label)).Label(option.label).Disabled(option.disabled)
+	}, onConfirm)
 }
 
-func (s *viewState) dangerIconDestructiveDialog(c *ui.Context, icon func() *ui.SVG, option destructiveOption) bool {
-	return s.destructiveDialogWithTrigger(c, option, func() ui.Element {
-		return dangerIconButton(c, icon, option.label).Disabled(option.disabled)
-	})
+func (s *viewState) dangerIconDestructiveDialog(icon func() *ui.SVG, option destructiveOption, onConfirm func()) {
+	s.destructiveDialogWithTrigger(option, func() ui.Element {
+		return dangerIconButton(icon, option.label).Disabled(option.disabled)
+	}, onConfirm)
 }
 
 func (s *viewState) destructiveRequestFor(option destructiveOption) destructiveRequest {
@@ -132,18 +154,34 @@ func (s *viewState) destructiveRequestFor(option destructiveOption) destructiveR
 	return request
 }
 
-func (s *viewState) destructiveDialogModal(c *ui.Context, option destructiveOption) bool {
+func (s *viewState) destructiveDialogModal(option destructiveOption, onConfirm func()) {
 	request := s.destructiveRequestFor(option)
-	open := s.pendingDestructive == request
-	result := confirmAlertDialog(c, &open, option.label, option.label, option.prompt, option.confirmLabel, destructiveDismissLabel(c, option), true)
-	if !open && s.pendingDestructive == request {
-		s.pendingDestructive = destructiveRequest{}
-	}
-	if result != design.DialogConfirmed {
-		return false
-	}
-	s.pendingDestructive = destructiveRequest{}
-	return !option.disabled && s.destructiveTargetValid(request)
+	openSig := ui.NewSignal(s.pendingDestructive == request)
+	s.destructiveDialogModalWithSig(option, request, openSig, onConfirm)
+}
+
+func (s *viewState) destructiveDialogModalWithSig(option destructiveOption, request destructiveRequest, openSig *ui.Signal[bool], onConfirm func()) {
+	ui.Watch(s.revSig().Get, func(uint64, uint64) {
+		want := s.pendingDestructive == request
+		if openSig.Peek() != want {
+			openSig.Set(want)
+		}
+	})
+	confirmAlertDialogSig(openSig, option.label, option.label, option.prompt, option.confirmLabel, destructiveDismissLabel(option), true,
+		func() {
+			s.pendingDestructive = destructiveRequest{}
+			if !option.disabled && s.destructiveTargetValid(request) && onConfirm != nil {
+				onConfirm()
+			}
+			notifyActiveView()
+		},
+		func() {
+			if s.pendingDestructive == request {
+				s.pendingDestructive = destructiveRequest{}
+				notifyActiveView()
+			}
+		},
+	)
 }
 
 func (s *viewState) dropStaleStopPrompt() {
@@ -221,25 +259,26 @@ func cancelRunPromptFor(locale string, lastRound bool) string {
 	return l10n.T(locale, pick(lastRound, "common.confirm.cancel_run.round_prompt", "common.confirm.cancel_run.bundle_prompt"))
 }
 
-func (w *viewState) cancelRunGate(c *ui.Context, id, state string) bool {
+func (w *viewState) cancelRunGate(id, state string, onConfirm func()) {
 	wholeRound := w.task.stage != ""
 	option := destructiveOption{
-		kind: destructiveCancelRun, id: id, label: tr(c, "common.confirm.cancel_run.label"), confirmLabel: tr(c, "common.confirm.cancel_run.confirm"),
-		dismissLabel: tr(c, "common.confirm.cancel_run.dismiss"), prompt: cancelRunPromptFor(contextLocale(c), wholeRound),
+		kind: destructiveCancelRun, id: id, label: tr("common.confirm.cancel_run.label"), confirmLabel: tr("common.confirm.cancel_run.confirm"),
+		dismissLabel: tr("common.confirm.cancel_run.dismiss"), prompt: cancelRunPromptFor(contextLocale(), wholeRound),
 		disabled: (w.busy && w.task.stage == "") || state == "cancelling",
 	}
 	if wholeRound {
-		return w.dangerIconDestructiveDialog(c, remixicon.Square, option)
+		w.dangerIconDestructiveDialog(remixicon.Square, option, onConfirm)
+		return
 	}
-	return w.dangerIconDestructiveAction(c, remixicon.Square, option)
+	w.dangerIconDestructiveAction(remixicon.Square, option, onConfirm)
 }
 
-func (w *viewState) stopEngineGate(c *ui.Context) bool {
-	return w.dangerIconDestructiveDialog(c, remixicon.Square, destructiveOption{
-		kind: destructiveStopEngine, label: tr(c, "common.confirm.stop_engine.label"), confirmLabel: tr(c, "common.confirm.stop_engine.confirm"),
-		dismissLabel: tr(c, "common.confirm.stop_engine.dismiss"), prompt: tr(c, "common.confirm.stop_engine.prompt"),
+func (w *viewState) stopEngineGate(onConfirm func()) {
+	w.dangerIconDestructiveDialog(remixicon.Square, destructiveOption{
+		kind: destructiveStopEngine, label: tr("common.confirm.stop_engine.label"), confirmLabel: tr("common.confirm.stop_engine.confirm"),
+		dismissLabel: tr("common.confirm.stop_engine.dismiss"), prompt: tr("common.confirm.stop_engine.prompt"),
 		disabled: w.busy || w.running() != nil,
-	})
+	}, onConfirm)
 }
 
 func (s *viewState) stopEngineCall() (core.EngineState, *core.ApiError) {

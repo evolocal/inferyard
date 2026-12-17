@@ -18,7 +18,7 @@ for target in darwin/arm64 windows/amd64 linux/amd64; do
     cli_output="$cli_output.exe"
   fi
   mkdir -p "build/$os-$arch"
-  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -tags release -ldflags "$ldflags" -o "$output" .
+  CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -tags release,mygo_noinspector -ldflags "$ldflags" -o "$output" .
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -ldflags "$cli_ldflags" -o "$cli_output" ../cmd/inferyard
   printf '%s: go build exit=0\n' "$target"
 done

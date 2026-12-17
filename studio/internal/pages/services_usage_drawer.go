@@ -9,6 +9,7 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -54,113 +55,116 @@ func (s *viewState) openExternalServiceUsageDrawer(endpoint, model, engine strin
 	s.serviceUsage.external = true
 }
 
-func (s *viewState) serviceUsageDrawer(c *ui.Context) {
-	drawer(c, &s.serviceUsage.open, drawerOptions{Title: tr(c, "common.usage_examples"), Width: c.Theme().Space(140)}, func(_ ui.Element) {
-		t, st := tokens(c), &s.serviceUsage
+func (s *viewState) serviceUsageDrawer() {
+	drawer(&s.serviceUsage.open, drawerOptions{Title: tr("common.usage_examples"), Width: currentTheme().Space(140)}, func(_ ui.Element) {
+		t, st := tokens(), &s.serviceUsage
 		st.tab = cmp.Or(st.tab, "curl")
-		drawerScrollScaffold(c, "service-usage-scroll", func() {
-			s.usageCopyRow(c, "base-url", tr(c, "services.usage.base_url"), st.baseURL, "")
-			s.usageCopyRow(c, "model", tr(c, "services.usage.model"), st.model, "")
-			s.usageCopyRow(c, "api-key", tr(c, "services.usage.api_key"), serviceUsageDefaultAPIKey, tr(c, "services.usage.api_key_hint"))
-			vStack(c, t.Space.Rel.Tight, func() {
-				hWrap(c, t.Space.Rel.Tight, func() {
-					segmentedControl(c, tr(c, "services.usage.snippet_label"), &st.tab, []design.NativeSelectOption[string]{
-						{Value: "curl", Label: tr(c, "services.usage.tab.curl")},
-						{Value: "python", Label: tr(c, "services.usage.tab.python")},
-						{Value: "env", Label: tr(c, "services.usage.tab.env")},
+		drawerScrollScaffold("service-usage-scroll", func() {
+			s.usageCopyRow("base-url", tr("services.usage.base_url"), st.baseURL, "")
+			s.usageCopyRow("model", tr("services.usage.model"), st.model, "")
+			s.usageCopyRow("api-key", tr("services.usage.api_key"), serviceUsageDefaultAPIKey, tr("services.usage.api_key_hint"))
+			vStack(t.Space.Rel.Tight, func() {
+				hWrap(t.Space.Rel.Tight, func() {
+					segmentedControl(tr("services.usage.snippet_label"), &st.tab, []design.NativeSelectOption[string]{
+						{Value: "curl", Label: tr("services.usage.tab.curl")},
+						{Value: "python", Label: tr("services.usage.tab.python")},
+						{Value: "env", Label: tr("services.usage.tab.env")},
 					})
-					ui.Box(c).Grow(1)
-					outlineIconButton(c, remixicon.Copy, tr(c, "services.usage.copy_code")).
-						OnClick(func() { s.copyUsageText(c, buildUsageSnippet(st.tab, st.baseURL, st.model)) })
+					ui.Box().Style(style.Grow(1))
+					outlineIconButton(remixicon.Copy, tr("services.usage.copy_code")).
+						OnClick(func() { s.copyUsageText(buildUsageSnippet(st.tab, st.baseURL, st.model)) })
 				})
 				snippet := buildUsageSnippet(st.tab, st.baseURL, st.model)
 				tabIdx := pick(st.tab == "python", 1, pick(st.tab == "env", 2, 0))
-				tabPanel(c, "usage-snippet", tabIdx, 0, func() {
-					sunkenColumn(c, t.Space.Inset.NestedX, t.Space.Inset.NestedX, 0, func() {
-						studioHorizontalOverlayScroll(c, "usage-snippet-"+st.tab, horizontalOverlayOptions{
+				tabPanel("usage-snippet", tabIdx, 0, func() {
+					sunkenColumn(t.Space.Inset.NestedX, t.Space.Inset.NestedX, 0, func() {
+						studioHorizontalOverlayScroll("usage-snippet-"+st.tab, horizontalOverlayOptions{
 							SurfaceColor:     t.Color.Sunken,
 							StickyHorizontal: true,
 							ReserveBottomPad: true,
 						}, func() {
-							ui.Text(c, snippet).Font("monospace").FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).NoWrap().Selectable()
+							ui.Text(snippet).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.NoWrap(true)).Selectable()
 						})
-					}).MinHeight(260).Transition(sizeHeightTransition(c))
+					}).Style(style.MinHeight(260), sizeHeightTransition())
 				})
 			})
-			s.usageConnectivitySection(c)
+			s.usageConnectivitySection()
 			if !st.external {
-				s.usageMagpieSection(c)
+				s.usageMagpieSection()
 			}
 		}, nil)
 	})
 }
 
-func (s *viewState) usageCopyRow(c *ui.Context, key, label, value, hint string) {
-	t := tokens(c)
-	sunkenColumn(c.Key("usage-row-"+key), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			vGrow(c, t.Space.Rel.Atomic, func() {
-				ui.Text(c, label).FontSize(t.Type.ShellLabel).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				ui.Text(c, nonEmptyOrMissing(c, value)).FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0).Selectable()
+func (s *viewState) usageCopyRow(key, label, value, hint string) {
+	t := tokens()
+	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			vGrow(t.Space.Rel.Atomic, func() {
+				ui.Text(label).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+				ui.Text(nonEmptyOrMissing(value)).Style(style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
 			})
-			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy")).
-				Label(tr(c, "common.copy") + " " + label).Disabled(strings.TrimSpace(value) == "").
-				OnClick(func() { s.copyUsageText(c, value) })
+			outlineIconButton(remixicon.Copy, tr("common.copy")).
+				Label(tr("common.copy") + " " + label).Disabled(strings.TrimSpace(value) == "").
+				OnClick(func() { s.copyUsageText(value) })
 		})
 		if hint != "" {
-			prettyText(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(hint).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		}
-	})
+	}).Key("service-usage-row-" + key)
 }
 
-func (s *viewState) usageConnectivitySection(c *ui.Context) {
-	t, st := tokens(c), &s.serviceUsage
-	applyMaterial(c, ui.Column(c.Key("service-usage-test")).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedX), materialInset).Children(func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			balancedText(c, tr(c, "services.usage.test.title")).Bold().FontSize(t.Type.Section).Grow(1).MinWidth(0)
-			primaryActionButton(c, tr(c, "services.usage.test.action"), st.testing).
-				Disabled(st.testing || strings.TrimSpace(st.baseURL) == "").OnClick(s.runServiceConnectivityTest)
+func (s *viewState) usageConnectivitySection() {
+	t, st := tokens(), &s.serviceUsage
+	applyMaterial(ui.Column().Key("service-usage-test").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), materialInset).Children(func() {
+		hRow(t.Space.Rel.Tight, func() {
+			balancedText(tr("services.usage.test.title")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.Grow(1), style.MinWidth(0))
+			primaryActionButton(tr("services.usage.test.action"), st.testing).
+				Disabled(st.testing || strings.TrimSpace(st.baseURL) == "").OnClick(func() {
+				s.runServiceConnectivityTest()
+				s.notify()
+			})
 		})
-		vStack(c.Key("service-usage-test-result"), t.Space.Rel.Atomic, func() {
+		vStack(t.Space.Rel.Atomic, func() {
 			if !st.testing && st.testResult == nil {
 				return
 			}
-			scale, pat, headline := t.Color.Active, dots.PatternRadar, tr(c, "services.usage.test.running")
+			scale, pat, headline := t.Color.Active, dots.PatternRadar, tr("services.usage.test.running")
 			replyText, selectable, bold := "", false, false
 			if !st.testing && st.testResult != nil {
 				res := *st.testResult
 				if res.OK {
-					scale, pat, bold = stateScale(c, stateSuccess), dots.PatternCheck, true
-					headline = trf(c, "services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))
+					scale, pat, bold = stateScale(stateSuccess), dots.PatternCheck, true
+					headline = trf("services.usage.test.ok", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs))
 					replyText = strings.TrimSpace(res.Reply)
 				} else {
-					scale, pat, selectable = stateScale(c, stateDanger), dots.PatternCross, true
-					headline = trf(c, "services.usage.test.failed", "error", res.Error)
+					scale, pat, selectable = stateScale(stateDanger), dots.PatternCross, true
+					headline = trf("services.usage.test.failed", "error", res.Error)
 					if res.StatusCode > 0 {
-						headline = trf(c, "services.usage.test.failed_status", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs), "error", res.Error)
+						headline = trf("services.usage.test.failed_status", "code", fmt.Sprintf("%d", res.StatusCode), "ms", fmt.Sprintf("%d", res.LatencyMs), "error", res.Error)
 					}
 				}
 			}
-			ui.Column(c.Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq))).FillWidth().Gap(t.Space.Rel.Atomic).
-				Padding(t.Space.Inset.NestedY).Radius(t.Radius.Control).Background(scale.SubtleBg).Border(1, scale.Border).Children(func() {
-				hRow(c, t.Space.Rel.Tight, func() {
-					dotStatusMorph(c, fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
-					txt := ui.Text(c.Key("service-usage-probe-status"), headline).Pretty().Role(ui.RoleStatus).FontSize(t.Type.Caption).TextColor(scale.Fg).Grow(1).MinWidth(0)
+			ui.Column().Key(fmt.Sprintf("service-usage-probe-box-%d", st.testSeq)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY), style.Radius(t.Radius.Control), style.Background(scale.SubtleBg), style.BorderWidth(1), style.BorderColor(scale.Border)).Children(func() {
+				hRow(t.Space.Rel.Tight, func() {
+					dotStatusMorph(fmt.Sprintf("service-usage-probe-dots-%d", st.testSeq), pat, 18, scale.Fg, "")
+					txtAttrs := []style.Attr{style.Pretty(true), style.FontSize(t.Type.Caption), style.TextColor(scale.Fg), style.Grow(1), style.MinWidth(0)}
 					if hasDigit(headline) {
-						txt.FontFeatures("tnum")
+						txtAttrs = append(txtAttrs, style.FontFeatures("tnum"))
 					}
 					if bold {
-						txt.Bold()
+						txtAttrs = append(txtAttrs, style.FontWeight(style.Bold))
 					}
+					txt := ui.Text(headline).Key("service-usage-probe-status").Style(txtAttrs...).Role(ui.RoleStatus)
 					if selectable {
 						txt.Selectable()
 					}
 				})
 				if replyText != "" {
-					ui.Text(c, trf(c, "services.usage.test.reply", "reply", replyText)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Selectable()
+					ui.Text(trf("services.usage.test.reply", "reply", replyText)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary)).Selectable()
 				}
 			})
-		}).MinHeight(64).Transition(sizeHeightTransition(c))
+		}).Key("service-usage-probe-wrap").Style(style.MinHeight(64), sizeHeightTransition())
 	})
 }
 
@@ -198,8 +202,8 @@ func (s *viewState) runServiceConnectivityTest() {
 	}()
 }
 
-func (s *viewState) copyUsageText(c *ui.Context, text string) {
-	s.copyToClipboardKeys(c, text, "services.usage.toast.copied", "services.usage.toast.copy_failed")
+func (s *viewState) copyUsageText(text string) {
+	s.copyToClipboardKeys(text, "services.usage.toast.copied", "services.usage.toast.copy_failed")
 }
 
 func shellSingleQuote(raw string) string { return "'" + strings.ReplaceAll(raw, "'", `'\''`) + "'" }

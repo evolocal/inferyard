@@ -2,8 +2,8 @@ package design
 
 import (
 	"strings"
-	"unicode/utf16"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,39 +33,47 @@ var (
 	}
 )
 
+type pixelLayerStateKey string
+
 // renderOverlayStreamText renders base text with the active trailing letters
 // kept in place (transparent) while painting Decode stand-ins or Pixel trail
 // blocks in an accessibility-hidden overlay canvas.
-func renderOverlayStreamText(c *ui.Context, opts StreamTextOptions, eff StreamEffect) ui.Element {
+func renderOverlayStreamText(opts StreamTextOptions, eff StreamEffect) ui.Element {
 	front := opts.Buffer.Front()
 	hideDist := StreamDecodeTailLetters
 	if eff == StreamEffectPixelTrail {
 		hideDist = StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
 	}
-	masked := splitStyledSpans(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, func(pos int, base ui.Span) ui.Span {
+	masked := splitStyledSpans(opts.Spans, opts.RuneOffset, opts.SpanRuneOffsets, opts.Color, func(pos int, base streamBaseSpan) streamSpanOverlay {
 		dist := front - float64(pos)
 		if dist < hideDist {
-			out := base
-			out.Color = ui.Transparent
-			if out.Background.A > 0 {
-				out.Background = ui.Transparent
+			ov := streamSpanOverlay{color: s.Transparent, hasColor: true}
+			if base.bg.IsSet() && base.bg.A > 0 {
+				ov.bg = s.Transparent
+				ov.hasBg = true
 			}
-			return out
+			return ov
 		}
-		return withExplicitColor(base, opts.Color)
+		return explicitColorOverlay(base)
 	})
 
-	box := ui.Box(c.Key("st-ov-wrap-" + opts.Key))
+	box := ui.Box().Key("st-ov-wrap-" + opts.Key)
 	if !opts.NoWrap {
-		box.FillWidth().MinWidth(0)
+		box.Style(s.Width(s.Fill), s.MinWidth(0))
 	}
-	pixState := ui.Local(box, "pixelLayer", func() pixelLayerState { return pixelLayerState{} })
+	var pixState *pixelLayerState
+	if opts.Key != "" {
+		pixState = windowState(pixelLayerStateKey(opts.Key), func() pixelLayerState { return pixelLayerState{} })
+	}
+	if pixState == nil {
+		pixState = &pixelLayerState{}
+	}
 
 	box.Children(func() {
-		buildBaseRichText(c, opts.Key, masked, opts, true)
+		buildBaseRichText(opts.Key, masked, opts, true)
 
-		ui.Box(c.Key("st-ov-canvas-"+opts.Key)).
-			Absolute().Fill().PassThrough().AccessHidden(true).
+		ui.Box().Key("st-ov-canvas-"+opts.Key).
+			Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill)).PassThrough(true).AccessHidden(true).
 			Draw(func(p *ui.Painter, rect ui.Rect) {
 				paintOverlayEffect(p, rect, pixState, opts, eff)
 				if !opts.Buffer.Settled() {
@@ -90,41 +98,34 @@ func paintOverlayEffect(
 	if opts.NoWrap {
 		wrapW = 0
 	}
-	layout := ui.ShapeRichText(opts.Spans, opts.Font, wrapW)
+	layout := ui.ShapeRichText(opts.Spans, streamFontStyle(opts.Font, opts.LineHeight), wrapW)
+	if layout == nil {
+		return
+	}
 	var allText strings.Builder
 	for _, sp := range opts.Spans {
 		allText.WriteString(sp.Text)
 	}
 	runes := []rune(allText.String())
-	utf16Offs := buildUTF16Offsets(runes)
 
 	switch eff {
 	case StreamEffectDecode:
-		paintDecodeOverlay(p, rect, layout, runes, utf16Offs, opts)
+		paintDecodeOverlay(p, rect, layout, runes, opts)
 	case StreamEffectPixelTrail:
-		paintPixelTrailOverlay(p, rect, pixState, layout, runes, utf16Offs, opts.RuneOffset, opts.Font, opts.Color, opts.Buffer)
+		paintPixelTrailOverlay(p, rect, pixState, layout, runes, opts.RuneOffset, opts.Font, opts.Color, opts.Buffer)
 	}
 }
 
-func buildUTF16Offsets(runes []rune) []int {
-	offs := make([]int, len(runes)+1)
-	cur := 0
-	for i, r := range runes {
-		offs[i] = cur
-		cur += utf16.RuneLen(r)
-	}
-	offs[len(runes)] = cur
-	return offs
-}
-
-func runeBoxAndBaseline(layout *ui.TextLayout, lines []ui.TextLine, uStart, uEnd int) (ui.Rect, float32, bool) {
-	rects := layout.SelectionRects(ui.TextInputRange{Start: uStart, End: uEnd})
+func runeBoxAndBaseline(layout *ui.TextLayout, start, end int) (ui.Rect, float32, bool) {
+	rects := layout.Selection(start, end)
 	if len(rects) == 0 || rects[0].W <= 0 {
 		return ui.Rect{}, 0, false
 	}
-	box := rects[0]
-	for _, ln := range lines {
-		if uStart >= ln.Start && uStart < ln.End {
+	box := ui.Rect(rects[0])
+	lines := layout.Lines
+	for i := range lines {
+		ln := &lines[i]
+		if start >= ln.Start && start < ln.End {
 			return box, ln.Baseline, true
 		}
 	}
@@ -139,12 +140,10 @@ func paintDecodeOverlay(
 	rect ui.Rect,
 	layout *ui.TextLayout,
 	runes []rune,
-	utf16Offs []int,
 	opts StreamTextOptions,
 ) {
 	front := opts.Buffer.Front()
 	tick := uint64(max(0, p.Now().UnixMilli()/StreamDecodeFlickerMs))
-	lines := layout.Lines()
 
 	for i, r := range runes {
 		if r <= ' ' {
@@ -155,7 +154,7 @@ func paintDecodeOverlay(
 		if dist < 0 || dist >= StreamDecodeTailLetters {
 			continue
 		}
-		box, baseline, ok := runeBoxAndBaseline(layout, lines, utf16Offs[i], utf16Offs[i+1])
+		box, baseline, ok := runeBoxAndBaseline(layout, i, i+1)
 		if !ok {
 			continue
 		}

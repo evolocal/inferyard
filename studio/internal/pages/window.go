@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -78,12 +79,12 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	offShow := w.OnShow(func() {
 		if (s.selected == "reports" && s.openedReport != nil) ||
 			(s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen) {
-			w.Invalidate()
+			w.Update(s.notify)
 		}
 	})
-	design.RefreshSystemScrollbarVisibilityModeAsync(w.Invalidate)
+	design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notify) })
 	offFocus := w.OnFocus(func() {
-		design.RefreshSystemScrollbarVisibilityModeAsync(w.Invalidate)
+		design.RefreshSystemScrollbarVisibilityModeAsync(func() { w.Update(s.notify) })
 	})
 	offBeforeQuit := mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.quitDialog.appQuitting = true })
 	offQuitCanceled := mygo.App.OnQuitCanceled(func() { s.quitDialog.appQuitting = false })
@@ -207,7 +208,9 @@ type viewState struct {
 	ctx     context.Context
 	service *core.Service
 	shell   *sidebar.Shell
-	win     *mygo.Window
+	win       *mygo.Window
+	uiRev     *ui.Signal[uint64]
+	boundHubs []*windowSignalHub
 
 	navigationViewState
 	settingsViewState
@@ -343,29 +346,78 @@ func (s *viewState) selectTask(id string) {
 	}
 }
 
+type reactiveSectionKey struct {
+	rev         uint64
+	hubRev      uint64
+	streamTick  uint64
+	delayedTick uint64
+	theme       *ui.Theme
+	prefs       ui.Preferences
+	size        ui.Size
+}
+
+func (s *viewState) reactiveSection(fn func()) func() {
+	return func() {
+		c := safeCurrentContext()
+		hub := activeWindowHub()
+		delayedTick := design.DelayedTick()
+		if hub != nil {
+			hub.hasSection = true
+			s.attachWindowHub(hub)
+		}
+		ui.DynamicOn(func() reactiveSectionKey {
+			k := reactiveSectionKey{
+				rev:        s.revSig().Get(),
+				streamTick: s.streams.Tick().Get(),
+			}
+			if hub != nil {
+				k.hubRev = hub.rev.Get()
+			}
+			if delayedTick != nil {
+				k.delayedTick = delayedTick.Get()
+			}
+			if c != nil {
+				k.theme = c.Theme()
+				k.prefs = c.Preferences()
+				k.size = c.Size().Get()
+			}
+			return k
+		}, func(_ reactiveSectionKey) {
+			defer s.bindFrameViewState()()
+			fn()
+		})
+	}
+}
+
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
-	options := pageShellOptions(title, "inferyard-studio-main", s.leftNav, s.contentView)
-	options.LeftHeader = s.shellLeftHeader
-	options.ContentTitle = func(c *ui.Context) { s.shellContentTitle(c, nil) }
-	options.Theme = s.themeFor
+	options := pageShellOptions(title, "inferyard-studio-main", s.reactiveSection(s.leftNav), s.reactiveSection(s.contentView))
+	options.LeftHeader = s.reactiveSection(s.shellLeftHeader)
+	options.ContentTitle = s.reactiveSection(func() { s.shellContentTitle(nil) })
+	options.Theme = func() *ui.Theme {
+		s.revSig().Get()
+		if hub := activeWindowHub(); hub != nil {
+			hub.rev.Get()
+		}
+		return s.themeFor()
+	}
 	return options
 }
 
-func (s *viewState) view(c *ui.Context) {
-	t := tokens(c)
-	ui.Row(c).Lang(uiLang(c)).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Box(c).Width(232).Shrink(0).FillHeight().Children(func() {
-			s.leftNav(c)
-			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface).Children(func() {
-				ui.Spacer(c)
-				s.shellLeftHeader(c)
+func (s *viewState) view() {
+	s.reactiveSection(func() {
+		t := tokens()
+		ui.Row().Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {
+			ui.Box().Style(style.Width(232), style.NoShrink(true), style.Height(style.Fill)).Children(func() {
+				s.leftNav()
+				ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(sidebar.HeaderHeight()), style.Align(style.Center), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Inset.Surface)).Children(func() {
+					ui.Spacer()
+					s.shellLeftHeader()
+				})
+			})
+			ui.Box().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill)).Children(func() {
+				s.contentView()
+				ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(sidebar.HeaderHeight()), style.Align(style.Center), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface)).Children(func() { s.shellContentTitle(nil) })
 			})
 		})
-		ui.Box(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			s.contentView(c)
-			ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(sidebar.HeaderHeight(c)).
-				AlignItems(ui.Center).Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface).Children(func() { s.shellContentTitle(c, nil) })
-		})
-	})
+	})()
 }

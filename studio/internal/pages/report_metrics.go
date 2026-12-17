@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -37,12 +38,12 @@ func reportScaled[T ~float64 | ~int64](value *T, divisor float64, unit string) s
 	return fmt.Sprintf("%.2f %s", float64(*value)/divisor, unit)
 }
 
-func reportMemoryReasonFor(c *ui.Context, reason *string) string {
+func reportMemoryReasonFor(reason *string) string {
 	switch emptyText(reason) {
 	case "multiple_sources":
-		return tr(c, "reports.metrics.memory_reason.multiple_sources")
+		return tr("reports.metrics.memory_reason.multiple_sources")
 	case "resource_samples_missing":
-		return tr(c, "reports.metrics.memory_reason.resource_samples_missing")
+		return tr("reports.metrics.memory_reason.resource_samples_missing")
 	case "":
 		return ""
 	default:
@@ -50,11 +51,11 @@ func reportMemoryReasonFor(c *ui.Context, reason *string) string {
 	}
 }
 
-func reportExcludedNoteFor(c *ui.Context, v *int64) string {
+func reportExcludedNoteFor(v *int64) string {
 	if v == nil || *v <= 0 {
 		return ""
 	}
-	return trf(c, "reports.metrics.excluded_count", "count", *v)
+	return trf("reports.metrics.excluded_count", "count", *v)
 }
 
 type reportMetricSpec struct {
@@ -65,27 +66,28 @@ type reportMetricSpec struct {
 	ratio                                 float64
 }
 
-func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
-	t := tokens(c)
+func reportMetricCell(spec reportMetricSpec) {
+	c := ui.Current()
+	t := tokens()
 	missing := spec.value == "—" || spec.value == "— / —"
-	ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.Surface).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Space.Rel.Atomic).Children(func() {
+	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.Surface)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Start), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 			if spec.icon != nil {
 				iconFg := t.Color.FgTertiary
 				if !missing && spec.accentKind != stateNeutral {
-					iconFg = semanticAccentColor(c, stateScale(c, spec.accentKind))
+					iconFg = semanticAccentColor(stateScale(spec.accentKind))
 				}
-				ui.Box(c).Shrink(0).Children(func() {
-					design.Icon(c, spec.icon).Size(13, 13).TextColor(iconFg)
+				ui.Box().Style(s.NoShrink(true)).Children(func() {
+					design.Icon(spec.icon).Style(s.Width(13), s.Height(13), s.TextColor(iconFg))
 				})
 			}
-			lblEl := secondaryCaption(c, spec.label).Grow(1).MinWidth(0).MaxLines(2)
-			studioTooltipIfTruncated(c, lblEl, spec.label, spec.label, t.Type.Caption, false)
+			lblEl := secondaryCaption(spec.label).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(2))
+			studioTooltipIfTruncated(lblEl, spec.label, spec.label, t.Type.Caption, false)
 		})
-		ui.Text(c, spec.value).Bold().FontSize(t.Type.MetricLarge).FontFeatures("tnum").TextColor(pick(missing, t.Color.FgTertiary, t.Color.FgPrimary)).SingleLine().Selectable()
+		ui.Text(spec.value).Style(s.FontWeight(s.Bold), s.FontSize(t.Type.MetricLarge), s.FontFeatures("tnum"), s.TextColor(pick(missing, t.Color.FgTertiary, t.Color.FgPrimary)), s.SingleLine(true)).Selectable()
 		if spec.hasRatio {
-			barColor := stateColor(c, spec.ratioKind)
-			ui.Box(c).FillWidth().Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+			barColor := stateColor(spec.ratioKind)
+			ui.Box().Style(s.Width(s.Fill), s.Height(4)).Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W <= 0 || r.H <= 0 {
 					return
 				}
@@ -97,42 +99,43 @@ func reportMetricCell(c *ui.Context, spec reportMetricSpec) {
 			})
 		}
 		if spec.detail != "" || spec.subDetail != "" || spec.note != "" {
-			hWrapCenter(c, t.Space.Rel.Atomic, func() {
+			hWrapCenter(t.Space.Rel.Atomic, func() {
 				renderDetail := func(text string) {
-					el := prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					attrs := []s.Attr{s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary)}
 					if hasDigit(text) {
-						el.FontFeatures("tnum")
+						attrs = append(attrs, s.FontFeatures("tnum"))
 					}
+					prettyText(text).Style(attrs...)
 				}
 				if spec.detail != "" {
 					renderDetail(spec.detail)
 				}
 				if spec.detail != "" && spec.subDetail != "" {
-					tertiaryCaption(c, "·").Shrink(0).SingleLine()
+					tertiaryCaption("·").Style(s.NoShrink(true), s.SingleLine(true))
 				}
 				if spec.subDetail != "" {
 					renderDetail(spec.subDetail)
 				}
 				if spec.note != "" {
-					noteW, _ := c.MeasureText(0, ui.Span{Text: spec.note, Size: t.Type.Caption})
+					noteW := c.ShapeText(spec.note, s.FontSize(t.Type.Caption), 0).Width
 					if noteW > 110 {
 						fg := t.Color.FgSecondary
 						if spec.noteKind != stateNeutral {
-							fg = stateScale(c, spec.noteKind).Fg
+							fg = stateScale(spec.noteKind).Fg
 						}
-						noteEl := ui.Text(c, spec.note).FontSize(t.Type.Caption).TextColor(fg).MinWidth(0).MaxLines(2)
-						studioTooltipIfTruncated(c, noteEl, spec.note, spec.note, t.Type.Caption, false)
+						noteEl := ui.Text(spec.note).Style(s.FontSize(t.Type.Caption), s.TextColor(fg), s.MinWidth(0), s.MaxLines(2))
+						studioTooltipIfTruncated(noteEl, spec.note, spec.note, t.Type.Caption, false)
 					} else {
-						smBadge(c, spec.note, spec.noteKind, badgeSoft)
+						smBadge(spec.note, spec.noteKind, badgeSoft)
 					}
 				}
-			}).FillWidth().MinWidth(0)
+			}).Style(s.Width(s.Fill), s.MinWidth(0))
 		}
 	})
 }
 
-func reportQualityMetricSpec(c *ui.Context, quality core.ReportQuality) reportMetricSpec {
-	qualityValue, qualityDetail := reportPassRate(c, quality)
+func reportQualityMetricSpec(quality core.ReportQuality) reportMetricSpec {
+	qualityValue, qualityDetail := reportPassRate(quality)
 	hasRatio := quality.Complete && quality.Numerator != nil && quality.Denominator != nil && *quality.Denominator > 0
 	var ratio float64
 	ratioKind := stateSuccess
@@ -143,13 +146,13 @@ func reportQualityMetricSpec(c *ui.Context, quality core.ReportQuality) reportMe
 		}
 	}
 	return reportMetricSpec{
-		icon: remixicon.CircleCheck, accentKind: ratioKind, label: tr(c, "reports.metrics.answer_pass"),
-		value: qualityValue, detail: qualityDetail, note: pick(!quality.Complete, tr(c, "reports.metrics.partial_scoring"), ""),
+		icon: remixicon.CircleCheck, accentKind: ratioKind, label: tr("reports.metrics.answer_pass"),
+		value: qualityValue, detail: qualityDetail, note: pick(!quality.Complete, tr("reports.metrics.partial_scoring"), ""),
 		noteKind: stateWarning, hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
 	}
 }
 
-func reportCompletionMetricSpec(c *ui.Context, comp core.ReportCounts) reportMetricSpec {
+func reportCompletionMetricSpec(comp core.ReportCounts) reportMetricSpec {
 	hasRatio := comp.Numerator != nil && comp.Denominator != nil && *comp.Denominator > 0
 	var ratio float64
 	ratioKind := stateInfo
@@ -162,14 +165,14 @@ func reportCompletionMetricSpec(c *ui.Context, comp core.ReportCounts) reportMet
 		}
 	}
 	return reportMetricSpec{
-		icon: remixicon.Activity, accentKind: ratioKind, label: tr(c, "reports.metrics.request_completion"),
-		value: reportRate(comp), detail: tr(c, "reports.metrics.request_completion_detail"),
-		note: reportExcludedNoteFor(c, comp.Excluded), noteKind: stateNeutral,
+		icon: remixicon.Activity, accentKind: ratioKind, label: tr("reports.metrics.request_completion"),
+		value: reportRate(comp), detail: tr("reports.metrics.request_completion_detail"),
+		note: reportExcludedNoteFor(comp.Excluded), noteKind: stateNeutral,
 		hasRatio: hasRatio, ratio: ratio, ratioKind: ratioKind,
 	}
 }
 
-func reportMetricsSpecs(c *ui.Context, run core.ReportRun) []reportMetricSpec {
+func reportMetricsSpecs(run core.ReportRun) []reportMetricSpec {
 	d := run.Dashboard
 	latencyP95Sub := ""
 	if d.Latency.P95 != nil {
@@ -181,144 +184,146 @@ func reportMetricsSpecs(c *ui.Context, run core.ReportRun) []reportMetricSpec {
 		latencyCount = *d.Latency.SampleCount
 	}
 	return []reportMetricSpec{
-		reportQualityMetricSpec(c, d.Quality),
-		reportCompletionMetricSpec(c, run.Summary.CompletionRate),
+		reportQualityMetricSpec(d.Quality),
+		reportCompletionMetricSpec(run.Summary.CompletionRate),
 		{
-			icon: remixicon.Clock, accentKind: stateInfo, label: tr(c, "common.metric.median_latency"),
-			value: reportScaled(d.Latency.P50, 1000, "s"), detail: trf(c, "reports.metrics.valid_samples", "count", latencyCount),
-			subDetail: latencyP95Sub, note: reportExcludedNoteFor(c, d.Latency.Excluded), noteKind: stateNeutral,
+			icon: remixicon.Clock, accentKind: stateInfo, label: tr("common.metric.median_latency"),
+			value: reportScaled(d.Latency.P50, 1000, "s"), detail: trf("reports.metrics.valid_samples", "count", latencyCount),
+			subDetail: latencyP95Sub, note: reportExcludedNoteFor(d.Latency.Excluded), noteKind: stateNeutral,
 		},
 		{
-			icon: remixicon.HardDrive, accentKind: stateActive, label: tr(c, "reports.metrics.peak_rss"),
+			icon: remixicon.HardDrive, accentKind: stateActive, label: tr("reports.metrics.peak_rss"),
 			value:  reportScaled(d.SampledPeakRSSBytes, 1<<30, "GiB"),
-			detail: trf(c, "reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(available, " ", "\u00a0")),
-			note:   reportMemoryReasonFor(c, d.SampledPeakRSSReason), noteKind: stateNeutral,
+			detail: trf("reports.metrics.min_system_available_detail", "value", strings.ReplaceAll(available, " ", "\u00a0")),
+			note:   reportMemoryReasonFor(d.SampledPeakRSSReason), noteKind: stateNeutral,
 		},
 	}
 }
 
-func renderReportMetricsGrid(c *ui.Context, metrics []reportMetricSpec) {
-	card := applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard)
-	columns := gridColumnsForWidth(c, containerWidth(c, card, 0), 185, 1, 4)
+func renderReportMetricsGrid(metrics []reportMetricSpec) {
+	card := applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard)
+	columns := gridColumnsForWidth(containerWidth(card, 0), 185, 1, 4)
 	if columns == 3 {
 		columns = 2
 	}
 	card.Children(func() {
 		for row := 0; row < len(metrics); row += columns {
 			if row > 0 {
-				cardDivider(c)
+				cardDivider()
 			}
 			if columns == 1 {
-				reportMetricCell(c, metrics[row])
+				reportMetricCell(metrics[row])
 				continue
 			}
 			end := min(len(metrics), row+columns)
-			ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(0)).Children(func() {
 				for i := row; i < end; i++ {
 					if i > row {
-						cardVerticalDivider(c)
+						cardVerticalDivider()
 					}
-					reportMetricCell(c, metrics[i])
+					reportMetricCell(metrics[i])
 				}
 			})
 		}
 	})
 }
 
-func reportMetrics(c *ui.Context, run core.ReportRun) {
-	renderReportMetricsGrid(c, reportMetricsSpecs(c, run))
-	if reason := reportMemoryReasonFor(c, run.Dashboard.MinimumAvailableReason); reason != "" {
-		infoBanner(c, trf(c, "reports.metrics.system_available_memory_note", "reason", reason))
+func reportMetrics(run core.ReportRun) {
+	renderReportMetricsGrid(reportMetricsSpecs(run))
+	if reason := reportMemoryReasonFor(run.Dashboard.MinimumAvailableReason); reason != "" {
+		infoBanner(trf("reports.metrics.system_available_memory_note", "reason", reason))
 	}
-	reportFactSummary(c, run)
+	reportFactSummary(run)
 }
 
-func reportPassRate(c *ui.Context, quality core.ReportQuality) (value, detail string) {
-	counts, detail := reportRate(quality.StudioCounts), tr(c, "reports.metrics.answer_pass_detail")
+func reportPassRate(quality core.ReportQuality) (value, detail string) {
+	counts, detail := reportRate(quality.StudioCounts), tr("reports.metrics.answer_pass_detail")
 	if !quality.Complete || quality.Numerator == nil || quality.Denominator == nil || *quality.Denominator <= 0 {
 		return counts, detail
 	}
 	return fmt.Sprintf("%.1f%%", float64(*quality.Numerator)*100/float64(*quality.Denominator)), counts + " · " + detail
 }
 
-func reportFactSummary(c *ui.Context, run core.ReportRun) {
+func reportFactSummary(run core.ReportRun) {
 	d := run.Dashboard
 	if d.Quality.Numerator == nil && d.Quality.Denominator == nil && run.Summary.CompletionRate.Numerator == nil &&
 		run.Summary.CompletionRate.Denominator == nil && d.Latency.P50 == nil && d.SampledPeakRSSBytes == nil {
-		prettyText(c, tr(c, "reports.metrics.no_summary")).TextColor(c.Theme().TextMuted)
+		prettyText(tr("reports.metrics.no_summary")).Style(s.TextColor(s.Palette.TextMuted))
 	}
 }
 
-func reportStatRow(c *ui.Context, label, value string, muted bool) {
-	t := tokens(c)
+func reportStatRow(label, value string, muted bool) {
+	c := ui.Current()
+	t := tokens()
 	isMuted := muted || value == "" || value == "—"
-	lblNatW, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.Type.Caption})
+	lblNatW := c.ShapeText(label, s.FontSize(t.Type.Caption), 0).Width
 	lblMinW := min(float32(160), float32(math.Ceil(float64(lblNatW)))+2)
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0).Children(func() {
-		lblEl := secondaryCaption(c, label).Grow(1).MinWidth(lblMinW).SingleLine()
-		studioTooltipIfTruncated(c, lblEl, label, label, t.Type.Caption, false)
-		el := ui.Text(c, value).FontFeatures("tnum").TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)).MinWidth(0).Selectable().
-			Label(trf(c, "device.row.aria_label", "label", label, "value", value))
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
+		lblEl := secondaryCaption(label).Style(s.Grow(1), s.MinWidth(lblMinW), s.SingleLine(true))
+		studioTooltipIfTruncated(lblEl, label, label, t.Type.Caption, false)
+		valAttrs := []s.Attr{s.FontFeatures("tnum"), s.TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)), s.MinWidth(0)}
 		if !isMuted {
-			el.Bold()
+			valAttrs = append(valAttrs, s.FontWeight(s.Bold))
 		}
+		ui.Text(value).Style(valAttrs...).Selectable().
+			Label(trf("device.row.aria_label", "label", label, "value", value))
 	})
 }
 
-func reportTelemetryBand(c *ui.Context, run core.ReportRun) {
-	t := tokens(c)
+func reportTelemetryBand(run core.ReportRun) {
+	t := tokens()
 	renderPane := func(icon func() *ui.SVG, title string, body func()) {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(t.Space.Rel.Tight).Padding(t.Card.PaddingY, t.Card.PaddingX).Children(func() {
-			hCenter(c, t.Space.Rel.Tight, func() {
-				design.Icon(c, icon).Size(14, 14).TextColor(t.Color.FgTertiary).Shrink(0)
-				heading(c, title, 3)
-			}).FillWidth()
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Tight), s.Padding(t.Card.PaddingY, t.Card.PaddingX)).Children(func() {
+			hCenter(t.Space.Rel.Tight, func() {
+				design.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgTertiary), s.NoShrink(true))
+				heading(title, 3)
+			}).Style(s.Width(s.Fill))
 			body()
 		})
 	}
 	left := func() {
-		renderPane(remixicon.Gauge, tr(c, "reports.throughput.title"), func() { reportThroughputBody(c, run) })
+		renderPane(remixicon.Gauge, tr("reports.throughput.title"), func() { reportThroughputBody(run) })
 	}
 	right := func() {
-		renderPane(remixicon.Clock, tr(c, "reports.intervals.title"), func() { reportOutputIntervalsBody(c, run) })
+		renderPane(remixicon.Clock, tr("reports.intervals.title"), func() { reportOutputIntervalsBody(run) })
 	}
-	applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(0), materialCard).Children(func() {
-		if compactLayout(c) {
+	applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard).Children(func() {
+		if compactLayout() {
 			left()
-			cardDivider(c)
+			cardDivider()
 			right()
 			return
 		}
-		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(0).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(0)).Children(func() {
 			left()
-			cardVerticalDivider(c)
+			cardVerticalDivider()
 			right()
 		})
 	})
 }
 
-func reportThroughputBody(c *ui.Context, run core.ReportRun) {
+func reportThroughputBody(run core.ReportRun) {
 	throughput := run.Dashboard.Throughput
 	if throughput == nil {
-		tertiaryCaption(c, tr(c, "reports.metrics.not_measured"))
+		tertiaryCaption(tr("reports.metrics.not_measured"))
 		return
 	}
-	vStack(c, 0, func() {
+	vStack(0, func() {
 		if throughput.DecodeTokensPerSecond != nil {
-			reportStatRow(c, tr(c, "reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(c, throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
-			reportKVDivider(c)
+			reportStatRow(tr("reports.throughput.decode_tokens_per_sec"), reportPerSecondFor(throughput.DecodeTokensPerSecond, throughput.DecodeTokensPerSecondReason), false)
+			reportKVDivider()
 		}
-		reportStatRow(c, tr(c, "reports.throughput.requests_per_sec"), reportPerSecondFor(c, throughput.RequestsPerSecond, throughput.RequestsPerSecondReason), throughput.RequestsPerSecond == nil)
-		reportKVDivider(c)
-		reportStatRow(c, tr(c, "reports.throughput.output_tokens_per_sec"), reportPerSecondFor(c, throughput.OutputTokensPerSecond, throughput.OutputTokensPerSecondReason), throughput.OutputTokensPerSecond == nil)
-		reportKVDivider(c)
-		reportStatRow(c, tr(c, "reports.throughput.goodput_per_sec"), reportPerSecondFor(c, throughput.GoodputPerSecond, throughput.GoodputPerSecondReason), throughput.GoodputPerSecond == nil)
+		reportStatRow(tr("reports.throughput.requests_per_sec"), reportPerSecondFor(throughput.RequestsPerSecond, throughput.RequestsPerSecondReason), throughput.RequestsPerSecond == nil)
+		reportKVDivider()
+		reportStatRow(tr("reports.throughput.output_tokens_per_sec"), reportPerSecondFor(throughput.OutputTokensPerSecond, throughput.OutputTokensPerSecondReason), throughput.OutputTokensPerSecond == nil)
+		reportKVDivider()
+		reportStatRow(tr("reports.throughput.goodput_per_sec"), reportPerSecondFor(throughput.GoodputPerSecond, throughput.GoodputPerSecondReason), throughput.GoodputPerSecond == nil)
 	})
 }
 
-func reportPerSecondFor(c *ui.Context, value *float64, reason *string) string {
+func reportPerSecondFor(value *float64, reason *string) string {
 	if value == nil {
-		return reportThroughputReasonFor(c, reason)
+		return reportThroughputReasonFor(reason)
 	}
 	if *value == 0 {
 		return "0"
@@ -333,43 +338,43 @@ func reportDecimal(value float64) string {
 	return strconv.FormatFloat(value, 'f', 4, 64)
 }
 
-func reportThroughputReasonFor(c *ui.Context, reason *string) string {
+func reportThroughputReasonFor(reason *string) string {
 	raw := emptyText(reason)
 	if raw == "" {
 		return "—"
 	}
-	if msg, ok := l10nLookupPrefix(contextLocale(c), "reports.throughput.reason.", raw); ok {
+	if msg, ok := l10nLookupPrefix(contextLocale(), "reports.throughput.reason.", raw); ok {
 		return msg
 	}
 	return raw
 }
 
-func reportOutputIntervalsBody(c *ui.Context, run core.ReportRun) {
+func reportOutputIntervalsBody(run core.ReportRun) {
 	intervals := run.Dashboard.OutputBlockIntervals
 	if intervals == nil {
-		tertiaryCaption(c, tr(c, "reports.metrics.not_measured"))
+		tertiaryCaption(tr("reports.metrics.not_measured"))
 		return
 	}
-	vStack(c, 0, func() {
-		reportStatRow(c, tr(c, "reports.intervals.median"), reportMilliseconds(intervals.P50), intervals.P50 == nil)
-		reportKVDivider(c)
-		reportStatRow(c, "P95", reportIntervalP95For(c, intervals), intervals.P95 == nil)
+	vStack(0, func() {
+		reportStatRow(tr("reports.intervals.median"), reportMilliseconds(intervals.P50), intervals.P50 == nil)
+		reportKVDivider()
+		reportStatRow("P95", reportIntervalP95For(intervals), intervals.P95 == nil)
 	})
-	if reason := reportIntervalReasonFor(c, intervals.Reason); reason != "" {
-		secondaryCaption(c, reason)
+	if reason := reportIntervalReasonFor(intervals.Reason); reason != "" {
+		secondaryCaption(reason)
 	}
 }
 
-func reportIntervalP95For(c *ui.Context, intervals *core.ReportOutputBlockIntervals) string {
+func reportIntervalP95For(intervals *core.ReportOutputBlockIntervals) string {
 	if intervals.P95 == nil {
 		if emptyText(intervals.P95Reason) == "insufficient_samples" {
-			return trf(c, "reports.intervals.p95_insufficient_value", "value", "—")
+			return trf("reports.intervals.p95_insufficient_value", "value", "—")
 		}
 		return "—"
 	}
 	value := reportMilliseconds(intervals.P95)
 	if intervals.IntervalCount >= 20 && intervals.IntervalCount < 100 {
-		return trf(c, "reports.intervals.p95_with_n", "value", value, "count", intervals.IntervalCount)
+		return trf("reports.intervals.p95_with_n", "value", value, "count", intervals.IntervalCount)
 	}
 	return value
 }
@@ -381,8 +386,8 @@ func reportMilliseconds(value *float64) string {
 	return fmt.Sprintf("%.2f ms", *value)
 }
 
-func reportIntervalReasonFor(c *ui.Context, reason *string) string {
-	raw, loc := emptyText(reason), contextLocale(c)
+func reportIntervalReasonFor(reason *string) string {
+	raw, loc := emptyText(reason), contextLocale()
 	if msg, ok := l10nLookupPrefix(loc, "reports.intervals.reason.", raw); ok {
 		return msg
 	}

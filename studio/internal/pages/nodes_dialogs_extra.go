@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -79,151 +80,155 @@ func (s *viewState) nodeCachedReportCount(nodeID string) int {
 	return count
 }
 
-func (s *viewState) renderRemoveNodeSummaryCard(c *ui.Context, node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
-	t := tokens(c)
-	applyMaterial(c, ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedX).Radius(t.Radius.Control).Border(1, t.Color.BorderSubtle), materialSunken).Children(func() {
-		renderBrandOSIcon(c, nodeOSHint(node), 18, t.Color.FgSecondary)
-		vGrow(c, t.Space.Rel.Atomic, func() {
-			truncTextMiddle(c, name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
-			if hw := s.nodeHardwareLabel(c, node); hw != "" {
+func (s *viewState) renderRemoveNodeSummaryCard(node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
+	t := tokens()
+	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)), materialSunken).Children(func() {
+		renderBrandOSIcon(nodeOSHint(node), 18, t.Color.FgSecondary)
+		vGrow(t.Space.Rel.Atomic, func() {
+			truncTextMiddle(name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)
+			if hw := s.nodeHardwareLabel(node); hw != "" {
 				hwPlatform := hw + " · " + nodeTargetPlatform(node)
-				renderHardwareCaptionLine(c, nodeGPUHint(node, hw), hwPlatform, true)
+				renderHardwareCaptionLine(nodeGPUHint(node, hw), hwPlatform, true)
 			}
 		})
-		smBadge(c, statusText, statusKind, badgeDot).MinWidth(nodeStatusBadgeMinWidth(c))
+		smBadge(statusText, statusKind, badgeDot).Style(style.MinWidth(nodeStatusBadgeMinWidth()))
 	})
 }
 
-func renderRemoveNodeImpactNotice(c *ui.Context, tunnelCount int, isActiveView bool) {
+func renderRemoveNodeImpactNotice(tunnelCount int, isActiveView bool) {
 	if tunnelCount <= 0 && !isActiveView {
 		return
 	}
-	t, scale := tokens(c), stateScale(c, stateWarning)
+	t, scale := tokens(), stateScale(stateWarning)
 	impactRow := func(icon func() *ui.SVG, text string) {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			design.Icon(c, icon).Size(14, 14).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-			prettyText(c, text).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-		}).FillWidth().MinWidth(0)
+		hCenter(t.Space.Rel.Atomic, func() {
+			design.Icon(icon).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
+			prettyText(text).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
+		}).Style(style.Width(style.Fill), style.MinWidth(0))
 	}
-	applyNeutralNoticeStrip(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic), scale, false).Children(func() {
+	applyNeutralNoticeStrip(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)), scale, false).Children(func() {
 		if tunnelCount > 0 {
-			impactRow(remixicon.Link, trf(c, "nodes.remove.impact_tunnels", "count", tunnelCount))
+			impactRow(remixicon.Link, trf("nodes.remove.impact_tunnels", "count", tunnelCount))
 		}
 		if isActiveView {
-			impactRow(remixicon.Info, tr(c, "nodes.remove.impact_active"))
+			impactRow(remixicon.Info, tr("nodes.remove.impact_active"))
 		}
 	})
 }
 
-func (s *viewState) renderRemoveNodeDialogBody(c *ui.Context, node core.NodeSnapshot) {
-	t := tokens(c)
+func (s *viewState) renderRemoveNodeDialogBody(node core.NodeSnapshot) {
+	t := tokens()
 	nodeID := node.Record.NodeID
-	statusText, statusKind := s.nodeStatusBadge(c, node)
-	s.renderRemoveNodeSummaryCard(c, node, s.nodeName(c, node), statusText, statusKind)
-	prettyText(c, tr(c, "nodes.remove.desc")).FontSize(t.Type.Body).TextColor(t.Color.FgSecondary)
-	renderRemoveNodeImpactNotice(c, s.nodeTunnelCount(nodeID), s.activeNode().Record.NodeID == nodeID)
+	statusText, statusKind := s.nodeStatusBadge(node)
+	s.renderRemoveNodeSummaryCard(node, s.nodeName(node), statusText, statusKind)
+	prettyText(tr("nodes.remove.desc")).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
+	renderRemoveNodeImpactNotice(s.nodeTunnelCount(nodeID), s.activeNode().Record.NodeID == nodeID)
 	if cachedCount := s.nodeCachedReportCount(nodeID); cachedCount > 0 {
-		design.Checkbox(c, &s.nodes.removeCleanCache, trf(c, "nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
+		studioCheckbox(&s.nodes.removeCleanCache, trf("nodes.remove.clean_reports", "count", cachedCount)).Disabled(s.busy)
 	}
 }
 
-func (s *viewState) renderRemoveNodeDialog(c *ui.Context) {
+func (s *viewState) renderRemoveNodeDialog() {
 	node, ok := s.findNode(s.nodes.removeTargetID)
 	if !ok && s.nodes.removeOpen {
 		s.nodes.removeOpen = false
 	}
-	t := tokens(c)
-	title := tr(c, "nodes.remove.title")
-	studioDialog(c.Key("remove-node-dialog"), &s.nodes.removeOpen, design.DialogOptions{
+	t := tokens()
+	title := tr("nodes.remove.title")
+	studioDialogWidth(&s.nodes.removeOpen, design.DialogOptions{
 		Label: title,
-	}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(136)).MaxWidthPercent(92)
+	}, currentTheme().Space(136), func(panel ui.Element) {
+		panel.Key("remove-node-dialog").Style(style.MaxWidth(style.Percent(92)))
 		if !ok {
 			return
 		}
 		nodeID := node.Record.NodeID
-		design.DialogScrollScaffold(c, "remove-node-dialog-scroll",
+		design.DialogScrollScaffold("remove-node-dialog-scroll",
 			func() {
-				titleEl := heading(c, title, 2).FillWidth().MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+				titleEl := heading(title, 2).Style(style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
 			},
-			func() { s.renderRemoveNodeDialogBody(c, node) },
+			func() { s.renderRemoveNodeDialogBody(node) },
 			func() {
-				button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() {
+				button(tr("common.cancel")).Disabled(s.busy).OnClick(func() {
 					s.nodes.removeOpen = false
 					s.nodes.removeTargetID = ""
+					s.notify()
 				})
-				dangerButton(c, tr(c, "nodes.remove.confirm")).Disabled(s.busy).OnClick(func() {
+				dangerButton(tr("nodes.remove.confirm")).Disabled(s.busy).OnClick(func() {
 					s.confirmRemoveNode(nodeID, s.nodes.removeCleanCache)
+					s.notify()
 				})
 			},
 		)
 	})
 }
 
-func (s *viewState) renderAddRemoteDirDialog(c *ui.Context) {
+func (s *viewState) renderAddRemoteDirDialog() {
 	node, ok := s.findNode(s.nodes.addDirNodeID)
 	if !ok && s.nodes.addDirOpen {
 		s.nodes.addDirOpen = false
 	}
-	t := tokens(c)
-	title := tr(c, "nodes.lib.add_model_dir")
+	t := tokens()
+	title := tr("nodes.lib.add_model_dir")
 	if ok {
-		title = trf(c, "nodes.lib.add_dir_title", "node", s.nodeName(c, node))
+		title = trf("nodes.lib.add_dir_title", "node", s.nodeName(node))
 	}
-	studioDialog(c.Key("add-remote-dir-dialog"), &s.nodes.addDirOpen, design.DialogOptions{Label: title}, func(panel ui.Element) {
-		panel.Width(c.Theme().Space(128)).MaxWidthPercent(92)
+	studioDialogWidth(&s.nodes.addDirOpen, design.DialogOptions{Label: title}, currentTheme().Space(128), func(panel ui.Element) {
+		panel.Key("add-remote-dir-dialog").Style(style.MaxWidth(style.Percent(92)))
 		if !ok {
 			return
 		}
+		bindSignal(&s.nodes.addDirDraft, true)
 		trimmed := strings.TrimSpace(s.nodes.addDirDraft)
 		validPath := nodeModelDirAbsolute(node, trimmed)
-		validation := pick(trimmed != "" && !validPath, tr(c, "nodes.lib.path_absolute"), "")
-		design.DialogScrollScaffold(c, "add-remote-dir-dialog-scroll",
+		validation := pick(trimmed != "" && !validPath, tr("nodes.lib.path_absolute"), "")
+		design.DialogScrollScaffold("add-remote-dir-dialog-scroll",
 			func() {
-				titleEl := heading(c, title, 2).FillWidth().MinWidth(0).SingleLine().TruncateMiddle()
-				studioTooltipIfTruncated(c, titleEl, title, title, t.Type.CardTitle, true)
+				titleEl := heading(title, 2).Style(style.Width(style.Fill), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+				studioTooltipIfTruncated(titleEl, title, title, t.Type.CardTitle, true)
 			},
 			func() {
-				prettyText(c, tr(c, "nodes.lib.add_dir_desc")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-				monoFieldWithSubmit(c, tr(c, "nodes.lib.add_dir_label"), "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
+				prettyText(tr("nodes.lib.add_dir_desc")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+				monoFieldWithSubmit(tr("nodes.lib.add_dir_label"), "", nodeModelDirPlaceholder(node), validation, &s.nodes.addDirDraft, func() {
 					if !s.busy && node.Online && validPath {
 						s.changeNodeModelRoot(node, trimmed, false)
+						s.notify()
 					}
 				})
 			},
 			func() {
-				button(c, tr(c, "common.cancel")).Disabled(s.busy).OnClick(func() { s.nodes.addDirOpen = false })
-				primaryButton(c, tr(c, "nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).
-					OnClick(func() { s.changeNodeModelRoot(node, trimmed, false) })
+				button(tr("common.cancel")).Disabled(s.busy).OnClick(func() { s.nodes.addDirOpen = false; s.notify() })
+				primaryButton(tr("nodes.lib.add_dir_confirm")).Disabled(s.busy || !node.Online || !validPath).
+					OnClick(func() { s.changeNodeModelRoot(node, trimmed, false); s.notify() })
 			},
 		)
 	})
 }
 
-func (s *viewState) renderNodeConfigCleanupDialog(c *ui.Context) {
-	c.Key("node-config-cleanup-dialog")
+func (s *viewState) renderNodeConfigCleanupDialog() {
 	node, ok := s.findNode(s.nodes.configNodeID)
 	if !ok || node.Record.NodeID == core.LocalNodeID {
 		s.nodes.configCleanConfirm = false
 	}
-	if confirmAlertDialog(c, &s.nodes.configCleanConfirm, tr(c, "nodes.settings.cleanup_title"), trf(c, "nodes.settings.clean_node_title", "node", s.nodeName(c, node)), tr(c, "nodes.settings.clean_node_message"), tr(c, "nodes.settings.clean_current"), "", true) != design.DialogConfirmed || !node.Online {
-		return
-	}
-	clean := s.nodes.cleanNodeFn
-	if clean == nil && s.service != nil {
-		clean = s.service.CleanNodeWorkspace
-	}
-	if clean == nil {
-		return
-	}
-	s.performRemoteAction("clean-remote-node", func() (string, *core.ApiError) {
-		if _, err := clean(s.nodeContext(), node.Record.NodeID); err != nil {
-			return "", err
+	confirmAlertDialog(&s.nodes.configCleanConfirm, tr("nodes.settings.cleanup_title"), trf("nodes.settings.clean_node_title", "node", s.nodeName(node)), tr("nodes.settings.clean_node_message"), tr("nodes.settings.clean_current"), "", true, func() {
+		if !node.Online {
+			return
 		}
-		s.syncNodeStateFromBG(false)
-		return l10n.TR("nodes.settings.clean_done"), nil
+		clean := s.nodes.cleanNodeFn
+		if clean == nil && s.service != nil {
+			clean = s.service.CleanNodeWorkspace
+		}
+		if clean == nil {
+			return
+		}
+		s.performRemoteAction("clean-remote-node", func() (string, *core.ApiError) {
+			if _, err := clean(s.nodeContext(), node.Record.NodeID); err != nil {
+				return "", err
+			}
+			s.syncNodeStateFromBG(false)
+			return l10n.TR("nodes.settings.clean_done"), nil
+		})
 	})
 }
 
@@ -256,44 +261,43 @@ func (s *viewState) nodeUpgradeVisible(node core.NodeSnapshot) (visible bool, ru
 	return true, running
 }
 
-func (s *viewState) nodeUpgradeLabel(c *ui.Context, running bool) string {
-	return tr(c, pick(running, "nodes.upgrade.running", "nodes.upgrade.action"))
+func (s *viewState) nodeUpgradeLabel(running bool) string {
+	return tr(pick(running, "nodes.upgrade.running", "nodes.upgrade.action"))
 }
 
-func (s *viewState) nodeUpgradeIconButton(c *ui.Context, node core.NodeSnapshot) {
+func (s *viewState) nodeUpgradeIconButton(node core.NodeSnapshot) {
 	visible, running := s.nodeUpgradeVisible(node)
 	if !visible {
 		return
 	}
-	label := s.nodeUpgradeLabel(c, running)
+	label := s.nodeUpgradeLabel(running)
 	a11y := label + " · " + nodeDisplayName(node)
 	if running {
-		t, m := tokens(c), tactileButtonMetricsFor(c, sizeMD)
-		b := ui.ButtonBase(c).Size(m.Height, m.Height).Shrink(0).AlignSelf(ui.Start).
-			AlignItems(ui.Center).Justify(ui.Center).Label(a11y).Disabled(true)
-		applyTactileButtonMaterial(c, b, neutralTactileIconFace(c), m)
-		b.Children(func() { dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "") })
-		studioTooltip(c, b, label)
+		t, m := tokens(), tactileButtonMetricsFor(sizeMD)
+		b := ui.ButtonBase().Style(style.Width(m.Height), style.Height(m.Height), style.NoShrink(true), style.AlignSelf(style.Start), style.Align(style.Center), style.Justify(style.Center)).Label(a11y).Disabled(true)
+		applyTactileButtonMaterial(b, neutralTactileIconFace(), m)
+		b.Children(func() { dotLoader(dots.PatternOrbit, 14, t.Color.Accent, "") })
+		studioTooltip(b, label)
 		return
 	}
-	outlineIconButton(c, remixicon.CircleArrowUp, label).
-		Label(a11y).Disabled(s.busy).OnClick(func() { s.upgradeRemoteNode(node) })
+	outlineIconButton(remixicon.CircleArrowUp, label).
+		Label(a11y).Disabled(s.busy).OnClick(func() { s.upgradeRemoteNode(node); s.notify() })
 }
 
-func (s *viewState) nodeSwitcherUpgradeButton(c *ui.Context, node core.NodeSnapshot) {
+func (s *viewState) nodeSwitcherUpgradeButton(node core.NodeSnapshot) {
 	visible, running := s.nodeUpgradeVisible(node)
 	if !visible {
 		return
 	}
-	t := tokens(c)
-	label := s.nodeUpgradeLabel(c, running)
-	nodeSwitcherGhostBtn(c, label, nodeDisplayName(node), running || s.busy, func(b ui.Element) {
+	t := tokens()
+	label := s.nodeUpgradeLabel(running)
+	nodeSwitcherGhostBtn(label, nodeDisplayName(node), running || s.busy, func(b ui.Element) {
 		if running {
-			dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
+			dotLoader(dots.PatternOrbit, 14, t.Color.Accent, "")
 			return
 		}
-		remixicon.Icon(c, remixicon.CircleArrowUp, 14, t.Color.Accent, b)
-	}).OnClick(func() { s.upgradeRemoteNode(node) })
+		remixicon.Icon(remixicon.CircleArrowUp, 14, t.Color.Accent, b)
+	}).OnClick(func() { s.upgradeRemoteNode(node); s.notify() })
 }
 
 func (s *viewState) upgradeRemoteNode(node core.NodeSnapshot) {

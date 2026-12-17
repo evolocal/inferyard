@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,7 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -196,10 +199,10 @@ func TestPublicUserBackDuringLoadDoesNotStickLoading(t *testing.T) {
 	pending := make(chan func(), 16)
 	s.updateWindow = func(fn func()) { pending <- fn }
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Column(c).Fill().Children(func() {
-			s.shellLeftHeader(c)
-			s.contentView(c)
+	tt := renderThemed(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			s.shellLeftHeader()
+			s.contentView()
 		})
 	}, 1120, 820)
 	settleFrames(tt)
@@ -321,6 +324,11 @@ func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *t
 
 	s := readyState("reports")
 	s.ctx = t.Context()
+	for i := range 24 {
+		s.reports = append(s.reports, core.ReportSummary{
+			ReportId: fmt.Sprintf("rep-%02d", i+1),
+		})
+	}
 	pending := make(chan func(), 16)
 	s.updateWindow = func(fn func()) { pending <- fn }
 
@@ -328,13 +336,17 @@ func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *t
 	settleFrames(tt)
 
 	// Set a non-zero scroll offset on reports right before opening My Space.
-	s.pageScroll().Y = 200
+	s.pageScroll().ScrollTo(0, 200, ui.Animation{})
+	settleFrames(tt)
+	if got := s.scrolls["reports"].Y(); got != 200 {
+		t.Fatalf("expected reports scroll offset settled at 200 before opening My Space, got %.1f (maxY=%.1f)", got, s.scrolls["reports"].MaxY())
+	}
 
 	// Open My Space: first load starts with slow profile RPC and empty submissions.
 	s.openMySpace(spaceTabSubmissions, 0)
 	settleFrames(tt)
-	if s.scrolls["reports"].Y != 200 {
-		t.Fatalf("expected reports scroll offset preserved at 200, got %.1f", s.scrolls["reports"].Y)
+	if got := s.scrolls["reports"].Y(); got != 200 {
+		t.Fatalf("expected reports scroll offset preserved at 200, got %.1f", got)
 	}
 	if !s.community.space.loading {
 		t.Fatal("expected initial slow My Space load to be in flight")
@@ -358,5 +370,11 @@ func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *t
 	}
 	if subCalls.Load() < 2 {
 		t.Fatalf("expected at least 2 submissions fetches, got %d", subCalls.Load())
+	}
+
+	s.navigateToNow("reports", "")
+	settleFrames(tt)
+	if got := s.scrolls["reports"].Y(); got != 200 {
+		t.Fatalf("expected reports scroll offset still preserved at 200 after returning, got %.1f", got)
 	}
 }

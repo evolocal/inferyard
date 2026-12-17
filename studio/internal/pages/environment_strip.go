@@ -4,6 +4,7 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -29,14 +30,14 @@ func envStepIndex(steps []core.SetupStep) (current, total int) {
 	return min(total, done+1), total
 }
 
-func envStepLabel(c *ui.Context, id core.SetupStepID) string {
+func envStepLabel(id core.SetupStepID) string {
 	switch id {
 	case core.StepDirectories:
-		return tr(c, "env.step.directories")
+		return tr("env.step.directories")
 	case core.StepWorkspace:
-		return tr(c, "env.step.workspace")
+		return tr("env.step.workspace")
 	case core.StepDeviceScan:
-		return tr(c, "env.step.device_scan")
+		return tr("env.step.device_scan")
 	default:
 		return string(id)
 	}
@@ -56,17 +57,17 @@ func envActiveStep(steps []core.SetupStep) *core.SetupStep {
 	return nil
 }
 
-func (s *viewState) envStripTitle(c *ui.Context, st core.EnvironmentState) string {
+func (s *viewState) envStripTitle(st core.EnvironmentState) string {
 	cur, total := envStepIndex(st.Steps)
 	switch st.Phase {
 	case core.EnvPhaseRunning:
-		return trf(c, "env.strip.running_title", "current", cur, "total", total)
+		return trf("env.strip.running_title", "current", cur, "total", total)
 	case core.EnvPhaseFailed:
-		return tr(c, "env.strip.failed_title")
+		return tr("env.strip.failed_title")
 	case core.EnvPhaseCancelled:
-		return tr(c, "env.strip.cancelled_title")
+		return tr("env.strip.cancelled_title")
 	default:
-		return tr(c, "env.strip.idle_title")
+		return tr("env.strip.idle_title")
 	}
 }
 
@@ -83,110 +84,113 @@ func (s *viewState) envStripStateKind(st core.EnvironmentState) stateKind {
 	}
 }
 
-func (s *viewState) envStripPrimaryAction(c *ui.Context, st core.EnvironmentState) (string, design.ButtonVariant, func(), bool) {
+func (s *viewState) envStripPrimaryAction(st core.EnvironmentState) (string, design.ButtonVariant, func(), bool) {
 	switch st.Phase {
 	case core.EnvPhaseRunning:
 		if !st.Cancelable {
 			return "", design.ButtonSecondary, nil, false
 		}
-		return tr(c, "common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup, true
+		return tr("common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup, true
 	case core.EnvPhaseFailed:
-		return tr(c, "common.retry"), design.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr("common.retry"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	case core.EnvPhaseCancelled:
-		return tr(c, "env.action.resume_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr("env.action.resume_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	default:
-		return tr(c, "env.action.start_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
+		return tr("env.action.start_setup"), design.ButtonPrimary, s.startEnvironmentSetup, true
 	}
 }
 
-func (s *viewState) environmentStrip(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) environmentStrip() {
+	t := tokens()
 	visible := s.envStripVisible()
-	collapseReveal(c, "environment-setup-strip", visible, t.Space.Rel.Atomic, func() {
+	collapseReveal("environment-setup-strip", visible, t.Space.Rel.Atomic, func() {
 		st := s.effectiveEnvState()
 		kind := s.envStripStateKind(st)
 		inSettings := canonicalPageID(s.selected) == "settings"
 		bound := s.service != nil && s.service.BoundPaths() != nil
 		running := st.Phase == core.EnvPhaseRunning
 
-		host := buildEnvStripHost(c, st, kind)
-		_, elapsed := delayedElapsed(c, host, "env-strip-running", running)
-		hostInnerW := max(float32(200), containerWidth(c, host, 0)-t.Card.PaddingX*2-2)
+		host := buildEnvStripHost(st, kind)
+		_, elapsed := delayedElapsed(host, "env-strip-running", running)
+		hostInnerW := max(float32(200), containerWidth(host, 0)-t.Card.PaddingX*2-2)
 
 		host.Children(func() {
-			withContainerWidthHint(c, hostInnerW, func() {
-				s.renderEnvStripHeader(c, st, inSettings, bound)
-				s.renderEnvStepsRow(c, st.Steps)
-				renderEnvStripRunningProgress(c, st, running, elapsed)
-				collapseReveal(c, "env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() {
-					s.renderEnvErrorDetail(c, st.Error)
+			withContainerWidthHint(hostInnerW, func() {
+				s.renderEnvStripHeader(st, inSettings, bound)
+				s.renderEnvStepsRow(st.Steps)
+				renderEnvStripRunningProgress(st, running, elapsed)
+				collapseReveal("env-strip-error-detail", st.Phase == core.EnvPhaseFailed && st.Error != nil, 0, func() {
+					s.renderEnvErrorDetail(st.Error)
 				})
-				collapseReveal(c, "env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() {
-					s.renderEnvInlineConfig(c)
+				collapseReveal("env-strip-inline-config", s.envConfigOpen && !inSettings && !bound, 0, func() {
+					s.renderEnvInlineConfig()
 				})
 			})
 		})
 	})
 }
 
-func (s *viewState) renderEnvStepsRow(c *ui.Context, steps []core.SetupStep) {
-	t := tokens(c)
-	row := ui.Row(c.Key("env-steps-row")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic)
-	showChevrons := !compactForWidth(c, containerWidth(c, row, 0), 560)
+func (s *viewState) renderEnvStepsRow(steps []core.SetupStep) {
+	t := tokens()
+	row := ui.Row().Key("env-steps-row").Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
+	showChevrons := !compactForWidth(containerWidth(row, 0), 560)
 	row.Children(func() {
 		for i, step := range steps {
 			if i > 0 && showChevrons {
-				ui.Box(c.Key("env-step-chev-" + string(step.ID))).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-					design.Icon(c, remixicon.ChevronRight).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
+				ui.Box().Key("env-step-chev-"+string(step.ID)).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					design.Icon(remixicon.ChevronRight).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 				})
 			}
-			s.renderEnvStepChip(c, step)
+			s.renderEnvStepChip(step)
 		}
 	})
 }
 
-func (s *viewState) renderEnvStepChip(c *ui.Context, step core.SetupStep) {
-	t := tokens(c)
+func (s *viewState) renderEnvStepChip(step core.SetupStep) {
+	t := tokens()
 	bg, fg, border := t.Color.Sunken, t.Color.FgSecondary, t.Color.BorderSubtle
 	switch step.Status {
 	case core.StepDone, core.StepSkipped:
-		sc := stateScale(c, stateSuccess)
+		sc := stateScale(stateSuccess)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	case core.StepRunning:
-		sc := stateScale(c, stateActive)
+		sc := stateScale(stateActive)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	case core.StepFailed:
-		sc := stateScale(c, stateDanger)
+		sc := stateScale(stateDanger)
 		bg, fg, border = sc.SubtleBg, sc.Fg, sc.Border
 	}
-	label := envStepLabel(c, step.ID)
+	label := envStepLabel(step.ID)
 	weight := pick(step.Status == core.StepRunning || step.Status == core.StepFailed, 600, 500)
 	var labelEl ui.Element
-	pill := ui.Row(c.Key("env-step-"+string(step.ID))).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-		Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.Control).Background(bg).Border(1, border).
-		Transition(siblingPositionTransition(c))
+	pill := ui.Row().Key("env-step-"+string(step.ID)).Style(
+		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		style.Radius(t.Radius.Control), style.Background(bg), style.BorderWidth(1), style.BorderColor(border),
+		siblingPositionTransition(),
+	)
 	pill.Children(func() {
-		ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			switch step.Status {
 			case core.StepDone, core.StepSkipped:
-				design.Icon(c, remixicon.Check).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+				design.Icon(remixicon.Check).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			case core.StepRunning:
-				dotLoader(c, dots.PatternOrbit, 12, t.Color.Active.Solid, "")
+				dotLoader(dots.PatternOrbit, 12, t.Color.Active.Solid, "")
 			case core.StepFailed:
-				design.Icon(c, remixicon.CircleAlert).Size(12, 12).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+				design.Icon(remixicon.CircleAlert).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(fg)).Role(ui.RoleNone)
 			default:
-				ui.Box(c).Size(6, 6).Shrink(0).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
+				ui.Box().Style(style.Width(6), style.Height(6), style.NoShrink(true), style.Radius(t.Radius.Full), style.Background(t.Color.FgTertiary))
 			}
 		})
-		ui.Box(c).Basis(boldStableWidth(c, label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Start).Children(func() {
-			labelEl = ui.Text(c, label).FontSize(t.Type.Caption).FontWeight(weight).TextColor(fg).MinWidth(0).SingleLine()
+		ui.Box().Style(style.Basis(boldStableWidth(label, t.Type.Caption)), style.Shrink(1), style.MinWidth(0), style.Align(style.Start)).Children(func() {
+			labelEl = ui.Text(label).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Weight(weight)), style.TextColor(fg), style.MinWidth(0), style.SingleLine(true))
 		})
 	})
-	tooltipOnParentIfTruncated(c, pill, labelEl, label, t.Type.Caption, weight)
+	tooltipOnParentIfTruncated(pill, labelEl, label, t.Type.Caption, weight)
 }
 
-func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
-	t := tokens(c)
+func (s *viewState) renderEnvErrorDetail(apiErr *core.ApiError) {
+	t := tokens()
 	headline := resolveErrorHeadlineText(apiErr)
 	logTail := strings.TrimSpace(stringDetail(apiErr.Details, "log_tail"))
 	detailText := strings.TrimSpace(stringDetail(apiErr.Details, "detail"))
@@ -201,124 +205,128 @@ func (s *viewState) renderEnvErrorDetail(c *ui.Context, apiErr *core.ApiError) {
 		}
 	}
 	hasDiagMeta := apiErr.Code != "" || len(apiErr.Limitations) > 0 || len(restDetails) > 0
-	cardInsetWell(c, ui.Column(c.Key("env-error-well")).FillWidth().Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Gap(t.Space.Rel.Atomic)).Children(func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			ui.Text(c, headline).FontSize(t.Type.Caption).FontWeight(500).TextColor(stateColor(c, stateDanger)).Grow(1).MinWidth(0)
+	cardInsetWell(ui.Column().Key("env-error-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Atomic))).Children(func() {
+		hRow(t.Space.Rel.Tight, func() {
+			ui.Text(headline).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(stateColor(stateDanger)), style.Grow(1), style.MinWidth(0))
 			if diag := formatErrorDiagnostics(apiErr, headline); diag != "" {
-				outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).OnClick(func() {
-					s.copyToClipboardKeys(c, diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
+				outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
+					s.copyToClipboardKeys(diag, "common.error.diagnostics_copied", "common.error.diagnostics_copy_failed")
 				})
 			}
 		})
 		if detailText != "" && detailText != headline {
 			if strings.Contains(detailText, "\n") {
-				diagnosticLogBlock(c, "env-error-detail-"+apiErr.Code, "", detailText, true)
+				diagnosticLogBlock("env-error-detail-"+apiErr.Code, "", detailText, true)
 			} else {
-				diagnosticCalloutLine(c, detailText, stateDanger)
+				diagnosticCalloutLine(detailText, stateDanger)
 			}
 		}
 		if logTail != "" {
-			diagnosticLogBlock(c, "env-error-log-"+apiErr.Code, tr(c, "services.exited.log_tail"), logTail, true)
+			diagnosticLogBlock("env-error-log-"+apiErr.Code, tr("services.exited.log_tail"), logTail, true)
 		}
 		if hasDiagMeta {
-			diagnosticDetailsFold(c, apiErr, restDetails)
+			diagnosticDetailsFold(apiErr, restDetails)
 		}
 	})
 }
 
-func (s *viewState) renderEnvInlineConfig(c *ui.Context) {
-	t := tokens(c)
-	cardInsetWell(c, ui.Column(c.Key("env-inline-config-well")).FillWidth().Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Gap(t.Space.Rel.Group)).Children(func() {
+func (s *viewState) renderEnvInlineConfig() {
+	t := tokens()
+	cardInsetWell(ui.Column().Key("env-inline-config-well").Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Gap(t.Space.Rel.Group))).Children(func() {
 		// 1. Workspace directory
 		effRoot := emptyText(s.settings.Effective.WorkspaceRoot)
-		wsLabel := tr(c, "settings.workspace.label")
+		wsLabel := tr("settings.workspace.label")
 		wsErr := s.browseError(browseWorkspace.key, settingsPathError(s.workspace, effRoot))
-		vStack(c, t.Space.Rel.Atomic, func() {
-			hWrap(c, t.Space.Rel.Tight, func() {
-				lblEl := ui.Text(c, wsLabel).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, lblEl, wsLabel, wsLabel, t.Type.Caption, true)
+		vStack(t.Space.Rel.Atomic, func() {
+			hWrap(t.Space.Rel.Tight, func() {
+				lblEl := ui.Text(wsLabel).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(lblEl, wsLabel, wsLabel, t.Type.Caption, true)
 				if s.workspaceEdited() {
-					smBadge(c, tr(c, "common.unsaved_changes"), stateWarning, badgeSoft)
+					smBadge(tr("common.unsaved_changes"), stateWarning, badgeSoft)
 				}
-			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
-			hWrap(c, t.Space.Rel.Tight, func() {
-				if studioTextBox(c, &s.workspace).Grow(1).MinWidth(200).Label(wsLabel).Submitted() {
-					s.saveWorkspaceSettings(c)
-				}
-				button(c, tr(c, "browse.button")).Shrink(0).Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace) })
-				primaryActionButton(c, tr(c, "common.save"), s.actionBusy("save-workspace")).Shrink(0).
-					Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(c) })
+			}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
+			hWrap(t.Space.Rel.Tight, func() {
+				studioTextBox(&s.workspace, design.TextBoxOptions{
+					OnSubmit: func() {
+						s.saveWorkspaceSettings()
+						s.notify()
+					},
+				}).Style(style.Grow(1), style.MinWidth(200)).Label(wsLabel)
+				button(tr("browse.button")).Style(style.NoShrink(true)).Disabled(s.busy || !s.canBrowse()).OnClick(func() { s.browsePath(&s.workspace, browseWorkspace); s.notify() })
+				primaryActionButton(tr("common.save"), s.actionBusy("save-workspace")).Style(style.NoShrink(true)).
+					Disabled(!s.canSaveWorkspace()).OnClick(func() { s.saveWorkspaceSettings(); s.notify() })
 			})
-			stableFieldMessageSlot(c, "", wsErr)
+			stableFieldMessageSlot("", wsErr)
 		})
 
-		cardDivider(c)
+		cardDivider()
 
 		// 2. Download source
-		s.downloadSourceSettingRow(c)
+		s.downloadSourceSettingRow()
 
-		cardDivider(c)
+		cardDivider()
 
 		// 3. Download proxy
-		s.proxySettingRows(c)
+		s.proxySettingRows()
 	})
 }
 
-func (s *viewState) sidebarEnvironmentRow(c *ui.Context) {
+func (s *viewState) sidebarEnvironmentRow() {
 	if !s.envStripVisible() {
 		return
 	}
-	t := tokens(c)
+	t := tokens()
 	st := s.effectiveEnvState()
 	kind := s.envStripStateKind(st)
 	running := st.Phase == core.EnvPhaseRunning
 	failed := st.Phase == core.EnvPhaseFailed
-	label := s.envStripTitle(c, st)
-	s.sidebarStatusRow(c, sidebarStatusSpec{
+	label := s.envStripTitle(st)
+	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-env-status", label: label, ariaLabel: label,
 		dot: !failed, dotPulse: running, kind: kind, highlight: failed, progress: -1,
-		popWidth: c.Theme().Space(80),
+		popWidth: currentTheme().Space(80),
 		leadingWith: func(hovered bool) {
 			if failed {
-				design.Icon(c, remixicon.CircleAlert).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+				design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(kind))).Role(ui.RoleNone)
 				return
 			}
 			if running {
-				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				dotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				return
 			}
-			design.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary)).Role(ui.RoleNone)
+			design.Icon(remixicon.SlidersHorizontal).Style(style.Width(15), style.Height(15), style.TextColor(pick(hovered, t.Color.FgPrimary, t.Color.FgSecondary))).Role(ui.RoleNone)
 		},
 		open: &s.sidebarEnvOpen,
 		pop: func(close func()) {
-			vStack(c, t.Space.Rel.Tight, func() {
-				heading(c, label, 3)
+			vStack(t.Space.Rel.Tight, func() {
+				heading(label, 3)
 				for _, step := range st.Steps {
-					hRow(c, t.Space.Rel.Atomic, func() {
-						s.renderEnvStepChip(c, step)
+					hRow(t.Space.Rel.Atomic, func() {
+						s.renderEnvStepChip(step)
 						if step.Detail != "" {
-							truncText(c, step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Grow(1)
+							truncText(step.Detail, t.Type.Caption, 400, t.Color.FgSecondary, true).Style(style.Grow(1))
 						}
-					}).MinWidth(0)
+					}).Style(style.MinWidth(0))
 				}
-				hWrap(c, t.Space.Rel.Atomic, func() {
-					primaryMinW := buttonMinWidthForLabels(c, sizeMD, tr(c, "common.cancel"), tr(c, "common.retry"), tr(c, "env.action.resume_setup"))
+				hWrap(t.Space.Rel.Atomic, func() {
+					primaryMinW := buttonMinWidthForLabels(sizeMD, tr("common.cancel"), tr("common.retry"), tr("env.action.resume_setup"))
 					var primaryLabel string
 					var primaryVariant design.ButtonVariant
 					var primaryAction func()
 					if running && st.Cancelable {
-						primaryLabel, primaryVariant, primaryAction = tr(c, "common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup
+						primaryLabel, primaryVariant, primaryAction = tr("common.cancel"), design.ButtonSecondary, s.cancelEnvironmentSetup
 					} else {
-						primaryLabel = tr(c, pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup"))
+						primaryLabel = tr(pick(st.Phase == core.EnvPhaseFailed, "common.retry", "env.action.resume_setup"))
 						primaryVariant, primaryAction = design.ButtonPrimary, s.startEnvironmentSetup
 					}
-					morphingLabelButton(c, "sidebar-env-primary-btn", primaryVariant, sizeMD, primaryLabel).
-						MinWidth(primaryMinW).OnClick(func() { primaryAction(); close() })
+					morphingLabelButton("sidebar-env-primary-btn", primaryVariant, sizeMD, primaryLabel).
+						Style(style.MinWidth(primaryMinW)).OnClick(func() { primaryAction(); close(); s.notify() })
 					if canonicalPageID(s.selected) != "settings" && (s.service == nil || s.service.BoundPaths() == nil) {
-						button(c, tr(c, "env.action.config")).OnClick(func() {
+						button(tr("env.action.config")).OnClick(func() {
 							s.envConfigOpen = true
 							s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 							close()
+							s.notify()
 						})
 					}
 				})

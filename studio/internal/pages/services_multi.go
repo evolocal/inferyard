@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -238,13 +237,13 @@ func serviceKey(st core.EngineState) string {
 	return "default-service"
 }
 
-func (s *viewState) serviceModelTitle(c *ui.Context, st core.EngineState) string {
+func (s *viewState) serviceModelTitle(st core.EngineState) string {
 	return cmp.Or(
 		strings.TrimSpace(st.ModelName),
 		displayName(st.Model),
 		displayName(s.startup.ModelPath),
 		displayName(st.Candidate),
-		tr(c, "engine.card.title"),
+		tr("engine.card.title"),
 	)
 }
 
@@ -305,9 +304,9 @@ func serviceWebUIInfo(st core.EngineState) (string, bool, string) {
 	return webUIInfoForURL(st, u, ok)
 }
 
-func (s *viewState) copyServiceEndpoint(c *ui.Context, st core.EngineState) {
+func (s *viewState) copyServiceEndpoint(st core.EngineState) {
 	if target, ok := serviceEndpointDisplay(st); ok {
-		s.copyToClipboardKeys(c, target, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
+		s.copyToClipboardKeys(target, "engine.toast.endpoint_copied", "engine.toast.endpoint_copy_failed")
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -292,11 +291,11 @@ func (s *viewState) startStarterOption(opt starterOption, navigateToDownloads bo
 	}
 }
 
-func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode string) {
+func (s *viewState) renderStarterRecommendationPanel(contextMode string) {
 	st, rec := s.ensureDownloadsUI(), s.starterRecommendation()
 	onCanvas := contextMode == "overview" || contextMode == "library"
 	if s.device.Refreshing && !rec.FromSnapshot {
-		renderStarterDetectingPanel(c, onCanvas)
+		renderStarterDetectingPanel(onCanvas)
 		return
 	}
 	opts := starterOptions(rec)
@@ -314,15 +313,17 @@ func (s *viewState) renderStarterRecommendationPanel(c *ui.Context, contextMode 
 		openHwPopover: func() {
 			if contextMode == "overview" {
 				s.openOverviewHardwareDetails()
+				s.notify()
 				return
 			}
 			s.closeSidebarPopoversExcept(&s.libraryHwExpanded)
 			s.libraryHwExpanded = true
+			s.notify()
 		},
 	}
 	if rec.Status == "blocked" && len(opts) == 0 {
-		s.renderStarterBlockedPanel(c, rec, meta)
+		s.renderStarterBlockedPanel(rec, meta)
 		return
 	}
-	s.renderStarterOptionsPanel(c, st, rec, opts, meta)
+	s.renderStarterOptionsPanel(st, rec, opts, meta)
 }

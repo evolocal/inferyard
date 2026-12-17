@@ -5,15 +5,10 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
-
-type searchableSelectState struct {
-	query        string
-	lastSelected string
-	wasOpen      bool
-}
 
 func filterSearchableOptions(options []string, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
@@ -43,20 +38,19 @@ type searchableSelectSpec struct {
 }
 
 type searchableSelectCtx struct {
-	c        *ui.Context
-	selected *string
-	state    *searchableSelectState
+	selected *ui.Signal[string]
+	query    *ui.Signal[string]
 	spec     searchableSelectSpec
 }
 
-func searchableSelectField(c *ui.Context, selected *string, spec searchableSelectSpec) {
+func searchableSelectField(selected *string, spec searchableSelectSpec) {
 	if spec.StableHint {
-		t := tokens(c)
+		t := tokens()
 		var msgEl ui.Element
-		f := ui.Field(c, spec.Name, func() {
-			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
-				renderSearchableSelectFieldBody(c, selected, spec)
-				msgEl = stableFieldMessageSlot(c, spec.Description, "")
+		f := ui.Field(spec.Name, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+				renderSearchableSelectFieldBody(selected, spec)
+				msgEl = stableFieldMessageSlot(spec.Description, "")
 			})
 		})
 		if spec.Description != "" && msgEl.Valid() {
@@ -64,110 +58,127 @@ func searchableSelectField(c *ui.Context, selected *string, spec searchableSelec
 		}
 		return
 	}
-	f := ui.Field(c, spec.Name, func() {
-		renderSearchableSelectFieldBody(c, selected, spec)
+	f := ui.Field(spec.Name, func() {
+		renderSearchableSelectFieldBody(selected, spec)
 	})
 	if spec.Description != "" {
 		f.Description(spec.Description)
 	}
 }
 
-func renderSearchableSelectFieldBody(c *ui.Context, selected *string, spec searchableSelectSpec) {
-	container := ui.Column(c).FillWidth().MaxWidth(420)
-	state := ui.Local(container, "searchable-select", func() searchableSelectState {
-		return searchableSelectState{query: *selected, lastSelected: *selected}
+func renderSearchableSelectFieldBody(selected *string, spec searchableSelectSpec) {
+	selSig := bindSignal(selected, true)
+	querySig := ui.NewSignal(selSig.Peek())
+	ui.Watch(selSig.Get, func(v, _ string) {
+		if querySig.Peek() != v {
+			querySig.Set(v)
+		}
 	})
-	if state.lastSelected != *selected {
-		state.query = *selected
-		state.lastSelected = *selected
-	}
-	sc := searchableSelectCtx{c: c, selected: selected, state: state, spec: spec}
+	container := ui.Column().Style(s.Width(s.Fill), s.MaxWidth(420))
+	sc := searchableSelectCtx{selected: selSig, query: querySig, spec: spec}
 	container.Children(sc.renderCombobox)
 }
 
 func (sc searchableSelectCtx) renderCombobox() {
-	t := tokens(sc.c)
-	cb := ui.ComboboxBase(sc.c, &sc.state.query)
-	border := t.Color.BorderDefault
-	if cb.Input.Focused() {
-		border = t.Color.BorderFocus
-	}
-	applyMaterial(sc.c, cb.Input.FillWidth().Label(sc.spec.Name).Placeholder(sc.spec.Placeholder).
-		MinHeight(t.Control.MD).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX), materialControl).Border(1, border)
+	c := ui.Current()
+	t := tokens()
+	cb := ui.ComboboxBase(sc.query)
+	cb.Input.Placeholder(sc.spec.Placeholder)
+	applyMaterial(cb.Input.Element, materialControl).
+		Label(sc.spec.Name).
+		Style(
+			s.Width(s.Fill),
+			s.MinHeight(t.Control.MD),
+			s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX),
+			s.Focused(s.BorderColor(t.Color.BorderFocus)),
+		)
 
-	visible := sc.spec.Options
-	if cb.Filtering() {
-		visible = filterSearchableOptions(sc.spec.Options, sc.state.query)
-	}
 	cb.Popup(func(panel ui.Element) {
-		sc.renderPopup(cb, panel, visible)
+		sc.renderPopup(cb, panel)
 	})
-	if chosen, ok := cb.Chosen(); ok {
-		*sc.selected = chosen
-		sc.state.query = chosen
-		sc.state.lastSelected = chosen
-	} else if sc.state.wasOpen && !cb.Open() {
-		sc.state.query = *sc.selected
-	}
-	sc.state.wasOpen = cb.Open()
+	ui.Watch(cb.Open, func(open, prev bool) {
+		if prev && !open {
+			cur := sc.selected.Peek()
+			if sc.query.Peek() != cur {
+				sc.query.Set(cur)
+				if cb.Input.Focused() {
+					c.Post(cb.Close)
+				}
+			}
+		}
+	})
 }
 
-func (sc searchableSelectCtx) renderPopup(cb ui.ComboboxParts, panel ui.Element, visible []string) {
-	t := tokens(sc.c)
+func (sc searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Element) {
+	c := ui.Current()
+	t := tokens()
 	popupPad := t.Space.Inset.ControlY
 	itemRadius := concentricRadius(t.Radius.Floating, popupPad)
-	winW, _ := sc.c.Size()
-	maxPopupW := max(float32(280), min(float32(520), winW-32))
-	applyMaterial(sc.c, panel.FillWidth().MinWidth(260).MaxWidth(maxPopupW).MaxHeight(260).
-		Padding(popupPad), materialFloating).
-		Children(func() {
-			verticalFadeScroll(sc.c, "combo-"+sc.spec.Name, 248, sc.spec.Name, func() {
-				sc.renderPopupItems(cb, visible, itemRadius)
-			})
-		})
-	attachedEntrance(sc.c, panel, motionMenu, 260)
+	size := c.Size()
+	maxPopupW := func() float32 {
+		return max(float32(280), min(float32(520), size.Get().Width-32))
+	}
+	applyMaterial(panel, materialFloating).Style(
+		s.Width(s.Fill),
+		s.MinWidth(260),
+		s.MaxWidth(maxPopupW),
+		s.MaxHeight(260),
+		s.Padding(popupPad),
+	)
+	verticalFadeScroll("combo-"+sc.spec.Name, 248, sc.spec.Name, func() {
+		sc.renderPopupItems(cb, itemRadius)
+	})
+	attachedEntrance(panel, motionMenu, 260)
 }
 
-func (sc searchableSelectCtx) renderPopupItems(cb ui.ComboboxParts, visible []string, itemRadius float32) {
-	t := tokens(sc.c)
-	ui.Column(sc.c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
-		if len(visible) == 0 {
-			msg := tr(sc.c, "common.select.empty")
-			if len(sc.spec.Options) > 0 {
-				msg = fmt.Sprintf(sc.spec.EmptyFormat, strings.TrimSpace(sc.state.query))
+func (sc searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius float32) {
+	t := tokens()
+	visible := ui.NewMemoFunc(func() []string {
+		if cb.Filtering() {
+			return filterSearchableOptions(sc.spec.Options, cb.Filter())
+		}
+		return sc.spec.Options
+	}, nil)
+	ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+		cb.Empty(func() {
+			msg := func() string {
+				if len(sc.spec.Options) > 0 {
+					return fmt.Sprintf(sc.spec.EmptyFormat, strings.TrimSpace(sc.query.Get()))
+				}
+				return tr("common.select.empty")
 			}
-			prettyText(sc.c, msg).TextColor(t.Color.FgSecondary).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY)
-			return
-		}
-		for _, opt := range visible {
+			ui.Text(msg).Style(s.Pretty(true), s.TextColor(t.Color.FgSecondary), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY))
+		})
+		ui.For(visible, func(opt string) string { return opt }, func(opt string) {
 			sc.renderPopupOption(cb, opt, itemRadius)
-		}
+		})
 	})
 }
 
-func (sc searchableSelectCtx) renderPopupOption(cb ui.ComboboxParts, opt string, itemRadius float32) {
-	t := tokens(sc.c)
-	item := cb.Item(opt).FillWidth().Label(opt).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).
-		Radius(itemRadius)
-	if item.Highlighted() {
-		item.Background(t.Color.SurfaceHover)
-	}
-	picked := opt == *sc.selected
+func (sc searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt string, itemRadius float32) {
+	t := tokens()
+	item := cb.Item(opt).Label(opt).Style(
+		s.Width(s.Fill),
+		s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY),
+		s.Radius(itemRadius),
+		s.Checked(s.Background(t.Color.SurfaceHover)),
+	).OnClick(func() {
+		sc.selected.Set(opt)
+	})
+	picked := sc.selected.Peek() == opt
 	weight := pick(picked, 700, 400)
 	var overflowed bool
 	item.Children(func() {
-		ui.Row(sc.c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			ui.Box(sc.c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if picked {
-					design.Icon(sc.c, remixicon.Check).Size(13, 13).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
-				}
+		ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Show(func() bool { return sc.selected.Get() == opt }, func() {
+					design.Icon(remixicon.Check).Style(s.Width(13), s.Height(13), s.TextColor(t.Color.FgPrimary)).Role(ui.RoleNone)
+				})
 			})
-			_, overflowed = fadedMenuText(sc.c, opt, t.Type.Body, weight, t.Color.FgPrimary)
+			_, overflowed = fadedMenuText(opt, t.Type.Body, weight, t.Color.FgPrimary)
 		})
 	})
 	if overflowed {
-		studioTooltip(sc.c, item, opt)
+		studioTooltip(item, opt)
 	}
 }

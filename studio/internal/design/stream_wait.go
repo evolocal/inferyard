@@ -2,7 +2,9 @@ package design
 
 import (
 	"math"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +22,7 @@ type StreamWaitOptions struct {
 	Key       string
 	Label     string
 	Font      ui.Font
-	Ink       ui.Color
+	Ink       s.Color
 	Dark      bool
 	Reduced   bool
 	Buffer    *StreamBuffer
@@ -31,15 +33,68 @@ type StreamWaitOptions struct {
 // label in ink alone. It skips completely if the first chunk arrives within
 // 300ms, fades in over 280ms from scale 0.9, and fades out over 200ms once
 // streaming text begins.
-func StreamWaitIndicator(c *ui.Context, opts StreamWaitOptions) bool {
+func StreamWaitIndicator(opts StreamWaitOptions) bool {
+	c := ui.Current()
 	if opts.Buffer == nil {
 		return false
 	}
 	now := c.Now()
 	visible, opacity, scale := opts.Buffer.WaitState(now)
-	if !visible || opacity <= 0.005 {
+	initialShown := visible && opacity > 0.005
+	if !initialShown && !opts.Buffer.WaitActive(now) {
 		return false
 	}
+
+	showSig := ui.NewSignal(initialShown)
+	opacitySig := ui.NewSignal(opacity)
+	scaleSig := ui.NewSignal(scale)
+
+	var (
+		cancelTimer func()
+		disposed    bool
+		schedule    func(now time.Time)
+	)
+	ui.OnCleanup(func() {
+		disposed = true
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+	})
+	schedule = func(at time.Time) {
+		if disposed || !opts.Buffer.WaitActive(at) {
+			return
+		}
+		vis, op, _ := opts.Buffer.WaitState(at)
+		var delay time.Duration
+		switch {
+		case !vis || op <= 0.005:
+			// Waiting through the initial 300ms skip window before revealing.
+			elapsed := at.Sub(opts.Buffer.StartedAt())
+			skipDur := time.Duration(StreamWaitSkipMs) * time.Millisecond
+			delay = max(16*time.Millisecond, skipDur-elapsed+2*time.Millisecond)
+		case op < 0.995 || !opts.Buffer.firstChunkAt.IsZero():
+			// Animating fade-in or fade-out.
+			delay = 16 * time.Millisecond
+		default:
+			return
+		}
+		cancelTimer = c.After(delay, func() {
+			cancelTimer = nil
+			if disposed {
+				return
+			}
+			curNow := c.Now()
+			vis, op, sc := opts.Buffer.WaitState(curNow)
+			shown := vis && op > 0.005
+			opacitySig.Set(op)
+			scaleSig.Set(sc)
+			showSig.Set(shown)
+			schedule(curNow)
+		})
+	}
+	schedule(now)
+
 	font := opts.Font
 	if font.Size <= 0 {
 		font.Size = 13
@@ -50,47 +105,54 @@ func StreamWaitIndicator(c *ui.Context, opts StreamWaitOptions) bool {
 	square := float32(math.Round(float64(font.Size) * 1.5))
 	ink := opts.Ink
 	if ink.A == 0 {
-		ink = ui.RGB(0x14, 0x14, 0x14)
+		ink = s.RGB(0x14, 0x14, 0x14)
 	}
+	gap := TokensOf().Space.Rel.Tight
 
-	row := ui.Row(c.Key("stream-wait-"+opts.Key)).
-		AlignItems(ui.Center).Gap(TokensOf(c).Space.Rel.Tight).
-		Opacity(opacity).
-		Role(ui.RoleStatus).
-		Label(opts.Label).
-		Busy(opts.Buffer.Streaming())
-	if opts.Overlayed {
-		row.PassThrough()
-	}
-	if scale != 1 && !opts.Reduced {
-		row.Scale(scale, scale)
-	}
+	ui.Show(showSig, func() {
+		rowAttrs := []s.Attr{
+			s.Align(s.Center),
+			s.Gap(gap),
+			s.Opacity(opacitySig),
+		}
+		if !opts.Reduced {
+			rowAttrs = append(rowAttrs, s.Scale(scaleSig))
+		}
+		row := ui.Row().Key("stream-wait-" + opts.Key).
+			Style(rowAttrs...).
+			Role(ui.RoleStatus).
+			Label(opts.Label).
+			Busy(opts.Buffer.Streaming())
+		if opts.Overlayed {
+			row.PassThrough(true)
+		}
 
-	row.Children(func() {
-		ui.Box(c.Key("stream-wait-rose-"+opts.Key)).
-			Size(square, square).Shrink(0).
-			AccessHidden(true).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				elapsed := p.Now().Sub(opts.Buffer.StartedAt()).Seconds()
-				paintRoseFigure(p, r, ink, elapsed, opts.Reduced)
-				if !opts.Reduced && opts.Buffer.WaitActive(p.Now()) {
-					p.AnimationFrame()
-				}
-			})
+		row.Children(func() {
+			ui.Box().Key("stream-wait-rose-"+opts.Key).
+				Style(s.Width(square), s.Height(square), s.NoShrink(true)).
+				AccessHidden(true).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					elapsed := p.Now().Sub(opts.Buffer.StartedAt()).Seconds()
+					paintRoseFigure(p, r, ink, elapsed, opts.Reduced)
+					if !opts.Reduced && opts.Buffer.WaitActive(p.Now()) {
+						p.AnimationFrame()
+					}
+				})
 
-		labelW, labelH := measureWaitLabel(opts.Label, font)
-		ui.Box(c.Key("stream-wait-lbl-"+opts.Key)).
-			Size(labelW, labelH).Shrink(0).
-			AccessHidden(true).
-			Draw(func(p *ui.Painter, r ui.Rect) {
-				elapsed := p.Now().Sub(opts.Buffer.StartedAt()).Seconds()
-				paintShimmerLabel(p, r, opts.Label, font, ink, opts.Dark, elapsed, opts.Reduced)
-				if !opts.Reduced && opts.Buffer.WaitActive(p.Now()) {
-					p.AnimationFrame()
-				}
-			})
+			labelW, labelH := measureWaitLabel(opts.Label, font)
+			ui.Box().Key("stream-wait-lbl-"+opts.Key).
+				Style(s.Width(labelW), s.Height(labelH), s.NoShrink(true)).
+				AccessHidden(true).
+				Draw(func(p *ui.Painter, r ui.Rect) {
+					elapsed := p.Now().Sub(opts.Buffer.StartedAt()).Seconds()
+					paintShimmerLabel(p, r, opts.Label, font, ink, opts.Dark, elapsed, opts.Reduced)
+					if !opts.Reduced && opts.Buffer.WaitActive(p.Now()) {
+						p.AnimationFrame()
+					}
+				})
+		})
 	})
-	return true
+	return initialShown
 }
 
 func rosePoint(theta, cx, cy, unitScale float64) (float32, float32) {
@@ -99,7 +161,7 @@ func rosePoint(theta, cx, cy, unitScale float64) (float32, float32) {
 }
 
 // paintRoseFigure draws r = cos 3theta inside a 64-unit square scaled to r.
-func paintRoseFigure(p *ui.Painter, r ui.Rect, ink ui.Color, elapsedSec float64, reduced bool) {
+func paintRoseFigure(p *ui.Painter, r ui.Rect, ink s.Color, elapsedSec float64, reduced bool) {
 	side := float64(min(r.W, r.H))
 	if side <= 0 {
 		return
@@ -175,7 +237,7 @@ func measureWaitLabel(label string, font ui.Font) (float32, float32) {
 
 // paintShimmerLabel draws the wait label in ink alone with a brighter band
 // crossing left-to-right every 1.6s.
-func paintShimmerLabel(p *ui.Painter, r ui.Rect, label string, font ui.Font, ink ui.Color, dark bool, elapsedSec float64, reduced bool) {
+func paintShimmerLabel(p *ui.Painter, r ui.Rect, label string, font ui.Font, ink s.Color, dark bool, elapsedSec float64, reduced bool) {
 	gs := ui.Shape(label, font)
 	if len(gs) == 0 {
 		return
@@ -201,7 +263,7 @@ func paintShimmerLabel(p *ui.Painter, r ui.Rect, label string, font ui.Font, ink
 
 	bright := ink
 	if dark {
-		bright = ink.MixOklab(ui.RGB(255, 255, 255), 0.25)
+		bright = ink.MixOklab(s.RGB(255, 255, 255), 0.25)
 	}
 
 	for i := range gs {

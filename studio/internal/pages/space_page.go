@@ -6,103 +6,110 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) spacePageHeader(c *ui.Context) pageHeaderSpec {
+func (s *viewState) spacePageHeader() pageHeaderSpec {
+	c := ui.Current()
 	if s.isViewingPublicUserFrom("space") {
-		return s.publicUserPageHeader(c)
+		return s.publicUserPageHeader()
 	}
 	auth := s.ensureCommunityAuthLoaded()
 	sp := &s.community.space
 	return pageHeaderSpec{
-		title: tr(c, "community.space.title"),
+		title: tr("community.space.title"),
 		actions: func() {
 			if auth.Authenticated {
-				if headerRefreshIconButton(c, tr(c, "community.action.refresh"), sp.loading).Clicked() && !sp.loading {
-					s.ensureSpaceLoaded(true)
-				}
+				headerRefreshIconButton(tr("community.action.refresh"), sp.loading).OnClick(func() {
+					if !sp.loading {
+						s.ensureSpaceLoaded(true)
+						s.notify()
+					}
+				})
 			}
-			if headerPlainIconButton(c, remixicon.ExternalLink, tr(c, "community.action.open_in_browser")).Clicked() {
+			headerPlainIconButton(remixicon.ExternalLink, tr("community.action.open_in_browser")).OnClick(func() {
 				c.OpenURLThen(community.MySpaceWebURL(), nil)
-			}
+			})
 		},
 	}
 }
 
-func (s *viewState) spaceView(c *ui.Context) {
+func (s *viewState) spaceView() {
 	if s.isViewingPublicUserFrom("space") {
-		s.publicUserView(c)
+		s.publicUserView()
 		return
 	}
 	auth := s.ensureCommunityAuthLoaded()
 	if !auth.Authenticated {
-		s.renderSpaceSignedOut(c)
+		s.renderSpaceSignedOut()
 		return
 	}
 	s.ensureSpaceLoaded(false)
 	sp := &s.community.space
-	t := tokens(c)
+	t := tokens()
 
 	if sp.loadErr != "" {
-		noticeBanner(c, noticeBannerOptions{
+		noticeBanner(noticeBannerOptions{
 			Key:     "space-load-error",
 			Kind:    stateDanger,
 			Size:    bannerCompact,
-			Message: trf(c, "community.space.load_failed", "error", sp.loadErr),
+			Message: trf("community.space.load_failed", "error", sp.loadErr),
 			Actions: func() {
-				if inlineButton(c, design.ButtonSecondary, tr(c, "common.retry")).Clicked() {
+				inlineButton(design.ButtonSecondary, tr("common.retry")).OnClick(func() {
 					s.ensureSpaceLoaded(true)
-				}
+					s.notify()
+				})
 			},
 		})
 	}
 
-	s.renderSpaceProfileCard(c, auth, sp)
+	s.renderSpaceProfileCard(auth, sp)
 
-	subTabLabel := trf(c, "community.space.tab.submissions", "count", len(sp.submissions))
-	fbTabLabel := trf(c, "community.space.tab.feedback", "count", len(sp.tickets))
-	s.pageUnderlineTabs(c, &sp.tab, subTabLabel, fbTabLabel)
-	tabPanel(c, "space", sp.tab, t.Space.Rel.Section, func() {
+	subTabLabel := trf("community.space.tab.submissions", "count", len(sp.submissions))
+	fbTabLabel := trf("community.space.tab.feedback", "count", len(sp.tickets))
+	s.pageUnderlineTabs(&sp.tab, subTabLabel, fbTabLabel)
+	tabPanel("space", sp.tab, t.Space.Rel.Section, func() {
 		if sp.loading && len(sp.submissions) == 0 && len(sp.tickets) == 0 {
-			sunkenColumn(c.Key("space-loading"), t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
-				hCenter(c, t.Space.Rel.Tight, func() {
-					dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, tr(c, "community.space.loading"))
-					secondaryCaption(c, tr(c, "community.space.loading"))
+			sunkenColumn(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Rel.Tight, func() {
+				hCenter(t.Space.Rel.Tight, func() {
+					dotLoader(dots.PatternOrbit, 16, t.Color.Accent, tr("community.space.loading"))
+					secondaryCaption(tr("community.space.loading"))
 				})
-				design.Skeleton(c, design.SkeletonOptions{Lines: 3, Label: tr(c, "community.space.loading")})
-			})
+				design.Skeleton(design.SkeletonOptions{Lines: 3, Label: tr("community.space.loading")})
+			}).Key("space-loading")
 			return
 		}
 		if sp.tab == spaceTabFeedback {
-			s.renderSpaceFeedbackList(c, sp)
+			s.renderSpaceFeedbackList(sp)
 			return
 		}
-		s.renderSpaceSubmissionsList(c, sp)
+		s.renderSpaceSubmissionsList(sp)
 	})
 }
 
-func (s *viewState) renderSpaceSignedOut(c *ui.Context) {
-	emptyState(c, emptyStateOptions{
+func (s *viewState) renderSpaceSignedOut() {
+	emptyState(emptyStateOptions{
 		Icon:        remixicon.Globe,
-		Title:       tr(c, "community.space.signed_out.title"),
-		Description: tr(c, "community.space.signed_out.desc"),
+		Title:       tr("community.space.signed_out.title"),
+		Description: tr("community.space.signed_out.desc"),
 		Surface:     emptyCard,
 		Action: func() {
-			lbl := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
-			btn := primaryActionButton(c, lbl, s.community.signingIn).Disabled(s.community.signingIn)
-			if !s.community.signingIn && btn.Clicked() {
-				s.startCommunityGitHubSignIn(c)
-			}
+			lbl := tr(pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
+			primaryActionButton(lbl, s.community.signingIn).Disabled(s.community.signingIn).OnClick(func() {
+				if !s.community.signingIn {
+					s.startCommunityGitHubSignIn()
+				}
+			})
 		},
 	})
 }
 
-func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthStatus, sp *spaceUIState) {
-	t := tokens(c)
+func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceUIState) {
+	t := tokens()
 	login := auth.GitHubLogin
 	displayName := ""
 	bio := ""
@@ -123,13 +130,13 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 		displayName = login
 	}
 
-	cardColumn(c.Key("space-profile-card"), t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Section).Children(func() {
-			s.renderLargeAvatar(c, "space-avatar", avatarURL, login, 44)
-			ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-					ui.Text(c, displayName).FontSize(t.Type.CardTitle).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
-					secondaryCaption(c, "@"+login).SingleLine()
+	cardColumn(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section)).Children(func() {
+			s.renderLargeAvatar("space-avatar", avatarURL, login, 44)
+			ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+					ui.Text(displayName).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+					secondaryCaption("@" + login).Style(style.SingleLine(true))
 					if trustLevel != "" && trustLevel != "normal" {
 						kind := stateNeutral
 						if trustLevel == "trusted" {
@@ -137,87 +144,102 @@ func (s *viewState) renderSpaceProfileCard(c *ui.Context, auth community.AuthSta
 						} else if trustLevel == "blocked" {
 							kind = stateDanger
 						}
-						smBadge(c, trustLevelLabel(c, trustLevel), kind, badgeSoft)
+						smBadge(trustLevelLabel(trustLevel), kind, badgeSoft)
 					}
 				})
 				if bio != "" {
-					prettyText(c, bio).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+					prettyText(bio).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				} else {
-					tertiaryCaption(c, tr(c, "community.space.profile.no_bio"))
+					tertiaryCaption(tr("community.space.profile.no_bio"))
 				}
 			})
-			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				if !sp.editingProfile {
 					canEdit := sp.profile != nil && !sp.loading
-					if inlineButton(c.Key("space-edit-profile"), design.ButtonSecondary, tr(c, "community.space.profile.edit")).Disabled(!canEdit).Clicked() && canEdit {
-						sp.editingProfile = true
-						sp.draftDisplayName = displayName
-						sp.draftBio = bio
-						sp.profileErr = ""
-					}
+					inlineButton(design.ButtonSecondary, tr("community.space.profile.edit")).Key("space-profile-edit").Disabled(!canEdit).OnClick(func() {
+						if canEdit {
+							sp.editingProfile = true
+							sp.draftDisplayName = displayName
+							sp.draftBio = bio
+							sp.profileErr = ""
+							s.notify()
+						}
+					})
 				}
 				if login != "" {
-					if inlineButton(c.Key("space-view-public"), design.ButtonGhost, tr(c, "community.space.profile.public_view")).Clicked() {
+					inlineButton(design.ButtonGhost, tr("community.space.profile.public_view")).Key("space-profile-public-view").OnClick(func() {
 						s.openPublicUserProfile(login, "space")
-					}
+					})
 				}
-				if inlineButton(c.Key("space-sign-out"), design.ButtonGhost, tr(c, "settings.community.sign_out")).Clicked() {
-					s.signOutCommunity(c)
-				}
+				inlineButton(design.ButtonGhost, tr("settings.community.sign_out")).Key("space-profile-sign-out").OnClick(func() {
+					s.signOutCommunity()
+				})
 			})
 		})
 
 		if sp.editingProfile {
-			cardDivider(c)
-			s.renderSpaceProfileEditor(c, sp)
+			cardDivider()
+			s.renderSpaceProfileEditor(sp)
 		}
-	})
+	}).Key("space-profile-card")
 }
 
-func (s *viewState) renderSpaceProfileEditor(c *ui.Context, sp *spaceUIState) {
-	t := tokens(c)
-	ui.Column(c.Key("space-profile-editor")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
+func (s *viewState) renderSpaceProfileEditor(sp *spaceUIState) {
+	t := tokens()
+	ui.Column().Key("space-profile-editor").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if sp.profileErr != "" {
-			compactNotice(c, stateDanger, trf(c, "community.space.profile.save_failed", "error", sp.profileErr))
+			compactNotice(stateDanger, trf("community.space.profile.save_failed", "error", sp.profileErr))
 		}
 		nameRunes := utf8.RuneCountInString(strings.TrimSpace(sp.draftDisplayName))
 		bioRunes := utf8.RuneCountInString(strings.TrimSpace(sp.draftBio))
-		validatedField(c, validatedFieldOptions{
-			Label:       tr(c, "community.space.profile.display_name"),
+		validatedField(validatedFieldOptions{
+			Label:       tr("community.space.profile.display_name"),
 			Description: fmt.Sprintf("%d / %d", nameRunes, community.MaxProfileDisplayRunes),
 			Input: func() {
-				studioTextBox(c.Key("space-profile-name-input"), &sp.draftDisplayName).
-					FillWidth().Placeholder(tr(c, "community.space.profile.display_name_placeholder")).
-					Label(tr(c, "community.space.profile.display_name"))
+				bindSignal(&sp.draftDisplayName, true)
+				studioTextBox(&sp.draftDisplayName, design.TextBoxOptions{
+					Placeholder: tr("community.space.profile.display_name_placeholder"),
+				}).Key("space-profile-display-name").
+					Style(style.Width(style.Fill)).
+					Label(tr("community.space.profile.display_name"))
 			},
 		})
-		validatedField(c, validatedFieldOptions{
-			Label:       tr(c, "community.space.profile.bio"),
+		validatedField(validatedFieldOptions{
+			Label:       tr("community.space.profile.bio"),
 			Description: fmt.Sprintf("%d / %d", bioRunes, community.MaxProfileBioRunes),
 			Input: func() {
-				studioTextBox(c.Key("space-profile-bio-input"), &sp.draftBio, design.TextBoxOptions{Multiline: true}).
-					FillWidth().MinHeight(72).MaxHeight(140).
-					Placeholder(tr(c, "community.space.profile.bio_placeholder")).
-					Label(tr(c, "community.space.profile.bio"))
+				bindSignal(&sp.draftBio, true)
+				studioTextBox(&sp.draftBio, design.TextBoxOptions{
+					Multiline:   true,
+					Placeholder: tr("community.space.profile.bio_placeholder"),
+				}).Key("space-profile-bio").
+					Style(style.Width(style.Fill), style.MinHeight(72), style.MaxHeight(140)).
+					Label(tr("community.space.profile.bio"))
 			},
 		})
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
-			if outlineButton(c.Key("space-profile-cancel"), tr(c, "common.cancel")).Disabled(sp.savingProfile).Clicked() && !sp.savingProfile {
-				sp.editingProfile = false
-				sp.profileErr = ""
-			}
-			saveLbl := tr(c, pick(sp.savingProfile, "community.space.profile.saving", "community.space.profile.save"))
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			outlineButton(tr("common.cancel")).Key("space-profile-cancel").Disabled(sp.savingProfile).OnClick(func() {
+				if !sp.savingProfile {
+					sp.editingProfile = false
+					sp.profileErr = ""
+					s.notify()
+				}
+			})
+			saveLbl := tr(pick(sp.savingProfile, "community.space.profile.saving", "community.space.profile.save"))
 			tooLong := nameRunes > community.MaxProfileDisplayRunes || bioRunes > community.MaxProfileBioRunes
 			canSave := !sp.savingProfile && !tooLong
-			if primaryActionButton(c.Key("space-profile-save"), saveLbl, sp.savingProfile).Disabled(!canSave).Clicked() && canSave {
-				s.saveMyProfile(c)
-			}
+			primaryActionButton(saveLbl, sp.savingProfile).Key("space-profile-save").Disabled(!canSave).OnClick(func() {
+				if canSave {
+					s.saveMyProfile()
+					s.notify()
+				}
+			})
 		})
 	})
 }
 
-func (s *viewState) renderLargeAvatar(c *ui.Context, key, avatarURL, login string, size float32) {
-	t := tokens(c)
+func (s *viewState) renderLargeAvatar(key, avatarURL, login string, size float32) {
+	t := tokens()
 	var bmp *ui.Bitmap
 	if avatarURL == s.community.avatarURL || avatarURL == s.community.authStatus.AvatarURL {
 		bmp = s.ensureAvatarLoaded(avatarURL)
@@ -225,64 +247,62 @@ func (s *viewState) renderLargeAvatar(c *ui.Context, key, avatarURL, login strin
 		bmp = s.ensurePublicAvatarLoaded(avatarURL)
 	}
 	if bmp != nil {
-		ui.Box(c.Key(key+"-img")).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+		ui.Box().Key(key+"-img").Style(style.Width(size), style.Height(size), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Clip(r, r.W/2, func() { p.Image(bmp, r, ui.Cover) })
 		})
 		return
 	}
-	ui.Box(c.Key(key+"-fallback")).Size(size, size).Radius(t.Radius.Full).Background(t.Color.AccentSelection).
-		AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
-		ui.Text(c, accountInitial(login)).FontSize(t.Type.CardTitle).FontWeight(700).TextColor(t.Color.Accent).SingleLine()
+	ui.Box().Key(key+"-fallback").Style(style.Width(size), style.Height(size), style.Radius(t.Radius.Full), style.Background(t.Color.AccentSelection), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Text(accountInitial(login)).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(700), style.TextColor(t.Color.Accent), style.SingleLine(true))
 	})
 }
 
-func trustLevelLabel(c *ui.Context, level string) string {
+func trustLevelLabel(level string) string {
 	switch level {
 	case "trusted":
-		return tr(c, "community.space.trust.trusted")
+		return tr("community.space.trust.trusted")
 	case "blocked":
-		return tr(c, "community.space.trust.blocked")
+		return tr("community.space.trust.blocked")
 	default:
 		return level
 	}
 }
 
-func (s *viewState) renderSpaceConfirmDialogs(c *ui.Context) {
+func (s *viewState) renderSpaceConfirmDialogs() {
 	sp := &s.community.space
 	if sp.confirmKind == spaceConfirmNone || sp.confirmID == 0 {
 		return
 	}
-	open := true
+	kind, id := sp.confirmKind, sp.confirmID
 	var title, msg, confirmLbl string
-	switch sp.confirmKind {
+	switch kind {
 	case spaceConfirmWithdrawSubmission:
-		title = tr(c, "community.space.confirm.withdraw_title")
-		msg = tr(c, "community.space.confirm.withdraw_desc")
-		confirmLbl = tr(c, "community.space.submissions.withdraw")
+		title = tr("community.space.confirm.withdraw_title")
+		msg = tr("community.space.confirm.withdraw_desc")
+		confirmLbl = tr("community.space.submissions.withdraw")
 	case spaceConfirmDeleteSubmission:
-		title = tr(c, "community.space.confirm.delete_sub_title")
-		msg = tr(c, "community.space.confirm.delete_sub_desc")
-		confirmLbl = tr(c, "community.space.submissions.delete")
+		title = tr("community.space.confirm.delete_sub_title")
+		msg = tr("community.space.confirm.delete_sub_desc")
+		confirmLbl = tr("community.space.submissions.delete")
 	case spaceConfirmDeleteFeedback:
-		title = tr(c, "community.space.confirm.delete_fb_title")
-		msg = tr(c, "community.space.confirm.delete_fb_desc")
-		confirmLbl = tr(c, "community.space.feedback.delete")
+		title = tr("community.space.confirm.delete_fb_title")
+		msg = tr("community.space.confirm.delete_fb_desc")
+		confirmLbl = tr("community.space.feedback.delete")
 	}
-	res := confirmAlertDialog(c.Key("space-confirm-dialog"), &open, title, title, msg, confirmLbl, tr(c, "common.cancel"), true)
-	if res == design.DialogConfirmed {
-		kind, id := sp.confirmKind, sp.confirmID
+	clearConfirm := func() {
+		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
+		s.notify()
+	}
+	confirmAlertDialogSig(ui.NewSignal(true), title, title, msg, confirmLbl, tr("common.cancel"), true, func() {
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		switch kind {
 		case spaceConfirmWithdrawSubmission:
-			s.executeWithdrawSubmission(c, id)
+			s.executeWithdrawSubmission(id)
 		case spaceConfirmDeleteSubmission:
-			s.executeDeleteSubmission(c, id)
+			s.executeDeleteSubmission(id)
 		case spaceConfirmDeleteFeedback:
-			s.executeDeleteFeedbackTicket(c, id)
+			s.executeDeleteFeedbackTicket(id)
 		}
-		return
-	}
-	if !open {
-		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
-	}
+		s.notify()
+	}, clearConfirm)
 }

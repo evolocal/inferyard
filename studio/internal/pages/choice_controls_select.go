@@ -1,10 +1,52 @@
 package pages
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
+
+type studioSelectParts[T comparable] struct {
+	*design.SelectParts[T]
+	selected *ui.Signal[T]
+}
+
+func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
+	t := tokens()
+	sel.SelectParts.Popup(func(panel ui.Element) {
+		panel.Lang(uiLang()).Style(
+			s.Padding(t.Space.Inset.ControlY),
+			s.Radius(t.Radius.Floating),
+			ui.GradientFill(ui.LinearGradient{From: t.Color.Elevated, To: t.Color.Elevated, Angle: 0}),
+			s.Background(t.Color.Elevated),
+			s.BorderWidth(1),
+			s.BorderColor(t.Color.BorderDefault),
+			s.TextColor(t.Color.FgPrimary),
+		)
+		panel = applyShadow(panel, t.Elevation.MD)
+		if build != nil {
+			build(panel)
+		}
+		attachedEntrance(panel, motionMenu, 220)
+	})
+}
+
+func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement {
+	return sel.SelectParts.SearchField(bindSignal(query, true))
+}
+
+func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
+	t := tokens()
+	sig := bindSignal(selected, true)
+	sel := design.Select(sig)
+	sel.Trigger.Style(
+		s.MinHeight(max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)),
+		s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX),
+		s.Radius(t.Radius.Control),
+	)
+	return &studioSelectParts[T]{SelectParts: sel, selected: sig}
+}
 
 type studioSelectSpec[T comparable] struct {
 	Key       string
@@ -35,52 +77,63 @@ func resolveStudioSelectCurrent[T comparable](options []richSelectOption[T], sel
 	return studioSelectCurrent[T]{}
 }
 
-func renderStudioSelect[T comparable](c *ui.Context, spec studioSelectSpec[T]) {
-	cur := resolveStudioSelectCurrent(spec.Options, *spec.Selected)
-	ctx := c
+func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
+	sel := studioSelect(spec.Selected)
 	if spec.Key != "" {
-		ctx = c.Key(spec.Key)
+		sel.Trigger.Key(spec.Key)
 	}
-	sel := studioSelect(ctx, spec.Selected)
-	st := ui.Local(sel.Trigger, "select-search-query", func() selectSearchState { return selectSearchState{} })
-	if !sel.Open() && st.query != "" {
-		st.query = ""
-	}
-	renderStudioSelectTrigger(c, sel, spec, cur)
-	sel.Popup(func(panel ui.Element) {
-		renderStudioSelectPopup(c, sel, spec, st, panel)
-	})
-}
-
-func renderStudioSelectTrigger[T comparable](c *ui.Context, sel *studioSelectParts[T], spec studioSelectSpec[T], cur studioSelectCurrent[T]) {
-	t := tokens(c)
-	var triggerTxt ui.Element
-	sel.Trigger.FillWidth().MinWidth(0).Disabled(len(spec.Options) == 0).Label(spec.Name).Value(cur.value).Children(func() {
-		if !spec.Rich {
-			triggerTxt = ui.Text(c, cur.display).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-			return
+	querySig := ui.NewSignal("")
+	ui.Watch(sel.Open, func(open, _ bool) {
+		if !open && querySig.Peek() != "" {
+			querySig.Set("")
 		}
-		triggerTxt = renderStudioSelectRichTrigger(c, spec, cur)
 	})
-	if design.ElementTextTruncated(c, triggerTxt, cur.display, cur.display, t.Type.Body, 400) {
-		tooltipOnParentIfCut(c, sel.Trigger, triggerTxt, cur.display, cur.value, t.Type.Body)
+	renderStudioSelectTrigger(sel, spec)
+	sel.Popup(func(panel ui.Element) {
+		renderStudioSelectPopup(sel, spec, querySig, panel)
+	})
+}
+
+func renderStudioSelectTrigger[T comparable](sel *studioSelectParts[T], spec studioSelectSpec[T]) {
+	t := tokens()
+	cur := resolveStudioSelectCurrent(spec.Options, sel.selected.Peek())
+	var triggerTxt ui.Element
+	sel.Trigger.Style(s.Width(s.Fill), s.MinWidth(0)).
+		Disabled(len(spec.Options) == 0).
+		Label(spec.Name).
+		Value(func() string { return resolveStudioSelectCurrent(spec.Options, sel.selected.Get()).value }).
+		Children(func() {
+			if !spec.Rich {
+				triggerTxt = ui.Text(func() string {
+					return resolveStudioSelectCurrent(spec.Options, sel.selected.Get()).display
+				}).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
+				return
+			}
+			ui.Dynamic(func() {
+				liveCur := resolveStudioSelectCurrent(spec.Options, sel.selected.Get())
+				el := renderStudioSelectRichTrigger(sel.selected.Peek(), liveCur)
+				tooltipOnParentIfCut(sel.Trigger, el, liveCur.display, liveCur.value, t.Type.Body)
+			})
+		})
+	if !spec.Rich {
+		tooltipOnParentIfCut(sel.Trigger, triggerTxt, cur.display, cur.value, t.Type.Body)
 	}
 }
 
-func renderStudioSelectRichTrigger[T comparable](c *ui.Context, spec studioSelectSpec[T], cur studioSelectCurrent[T]) ui.Element {
-	t := tokens(c)
+func renderStudioSelectRichTrigger[T comparable](selected T, cur studioSelectCurrent[T]) ui.Element {
+	t := tokens()
 	var triggerTxt ui.Element
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		if cur.opt != nil && cur.opt.Leading != nil {
 			cur.opt.Leading()
 		}
 		fg := t.Color.FgPrimary
 		if cur.opt != nil && cur.opt.Leading == nil && cur.opt.Trailing == nil {
-			if zero, ok := any(*spec.Selected).(string); ok && zero == "" {
+			if zero, ok := any(selected).(string); ok && zero == "" {
 				fg = t.Color.FgSecondary
 			}
 		}
-		triggerTxt = ui.Text(c, cur.display).TextColor(fg).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
+		triggerTxt = ui.Text(cur.display).Style(s.TextColor(fg), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
 		if cur.opt != nil && cur.opt.Trailing != nil {
 			cur.opt.Trailing()
 		}
@@ -88,54 +141,60 @@ func renderStudioSelectRichTrigger[T comparable](c *ui.Context, spec studioSelec
 	return triggerTxt
 }
 
-func renderStudioSelectPopup[T comparable](c *ui.Context, sel *studioSelectParts[T], spec studioSelectSpec[T], st *selectSearchState, panel ui.Element) {
-	winW, _ := c.Size()
-	triggerW := sel.Trigger.LayoutBounds().W
-	maxPopupW := max(spec.MinPopupW, min(max(triggerW, float32(420)), max(float32(280), winW-32)))
-	panel.MinWidth(spec.MinPopupW).MaxWidth(maxPopupW)
+func renderStudioSelectPopup[T comparable](sel *studioSelectParts[T], spec studioSelectSpec[T], querySig *ui.Signal[string], panel ui.Element) {
+	c := ui.Current()
+	size := c.Size()
+	maxPopupW := func() float32 {
+		triggerW := sel.Trigger.LayoutBounds().W
+		return max(spec.MinPopupW, min(max(triggerW, float32(420)), max(float32(280), size.Get().Width-32)))
+	}
+	panel.Style(s.MinWidth(spec.MinPopupW), s.MaxWidth(maxPopupW))
 	if len(spec.Options) >= selectSearchThreshold {
-		ph := tr(c, "common.select.search_placeholder")
-		sel.SearchField(&st.query).Placeholder(ph).Label(spec.Name + " · " + ph)
+		ph := tr("common.select.search_placeholder")
+		sel.SelectParts.SearchField(querySig).Placeholder(ph).Label(spec.Name + " · " + ph)
 	}
-	matched := 0
-	verticalFadeScroll(c, "sel-"+spec.Key+"-"+spec.Name, 280, spec.Name, func() {
-		for _, opt := range spec.Options {
-			display := opt.Display
-			if display == "" {
-				display = opt.Label
+	verticalFadeScroll("sel-"+spec.Key+"-"+spec.Name, 280, spec.Name, func() {
+		ui.Dynamic(func() {
+			q := querySig.Get()
+			curSel := sel.selected.Get()
+			matched := 0
+			for _, opt := range spec.Options {
+				display := opt.Display
+				if display == "" {
+					display = opt.Label
+				}
+				if !selectQueryMatches(q, opt.Label, display) {
+					continue
+				}
+				matched++
+				renderStudioSelectOption(sel, spec, opt, display, opt.Value == curSel)
 			}
-			if !selectQueryMatches(st.query, opt.Label, display) {
-				continue
+			if matched == 0 {
+				studioSelectNoMatch(q, len(spec.Options))
 			}
-			matched++
-			renderStudioSelectOption(c, sel, spec, opt, display)
-		}
+		})
 	})
-	if matched == 0 {
-		studioSelectNoMatch(c, st.query, len(spec.Options))
-	}
 }
 
-func renderStudioSelectOption[T comparable](c *ui.Context, sel *studioSelectParts[T], spec studioSelectSpec[T], opt richSelectOption[T], display string) {
-	active := opt.Value == *spec.Selected
+func renderStudioSelectOption[T comparable](sel *studioSelectParts[T], spec studioSelectSpec[T], opt richSelectOption[T], display string, active bool) {
 	item := sel.Item(opt.Value).Label(opt.Label).Disabled(opt.Disabled)
 	var overflowed bool
 	item.Children(func() {
 		if !spec.Rich {
-			_, overflowed = studioSelectItemRowFaded(c, display, active, opt.Disabled)
+			_, overflowed = studioSelectItemRowFaded(display, active, opt.Disabled)
 			return
 		}
-		overflowed = renderStudioSelectRichOption(c, opt, display, active)
+		overflowed = renderStudioSelectRichOption(opt, display, active)
 	})
 	if overflowed {
-		studioTooltip(c, item, opt.Label)
+		studioTooltip(item, opt.Label)
 	}
 }
 
-func renderStudioSelectRichOption[T comparable](c *ui.Context, opt richSelectOption[T], display string, active bool) bool {
-	t := tokens(c)
+func renderStudioSelectRichOption[T comparable](opt richSelectOption[T], display string, active bool) bool {
+	t := tokens()
 	var overflowed bool
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
 		if opt.Leading != nil {
 			opt.Leading()
 		}
@@ -143,13 +202,13 @@ func renderStudioSelectRichOption[T comparable](c *ui.Context, opt richSelectOpt
 		if opt.Disabled {
 			fg = t.Color.FgTertiary
 		}
-		_, overflowed = fadedMenuText(c, display, t.Type.Body, pick(active, 500, 400), fg)
+		_, overflowed = fadedMenuText(display, t.Type.Body, pick(active, 500, 400), fg)
 		if opt.Trailing != nil {
 			opt.Trailing()
 		}
-		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if active {
-				design.Icon(c, remixicon.Check).Size(14, 14).TextColor(t.Color.Accent).Role(ui.RoleNone)
+				design.Icon(remixicon.Check).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.Accent)).Role(ui.RoleNone)
 			}
 		})
 	})

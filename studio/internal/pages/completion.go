@@ -5,63 +5,73 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) completionView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) completionView() {
+	t := tokens()
 	runs, path := s.completionRuns(), s.completedReportPath()
-	ui.Column(c.Key("completion-body")).FillWidth().MinWidth(0).MinHeight(120).
-		Gap(t.Space.Rel.Group).Transition(sizeHeightTransition(c)).Children(func() {
+	ui.Column().Key("completion-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(120), style.Gap(t.Space.Rel.Group), sizeHeightTransition()).Children(func() {
 		if len(runs) == 0 {
-			ui.Text(c, tr(c, "dashboard.completion.empty")).TextColor(t.Color.FgSecondary)
+			ui.Text(tr("dashboard.completion.empty")).Style(style.TextColor(t.Color.FgSecondary))
 			return
 		}
 		for _, r := range runs {
-			host := applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.NestedX), materialSunken)
+			host := applyMaterial(ui.Column().Key("completion-run-"+r.Path).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)), materialSunken)
 			host.Children(func() {
-				hWrap(c, t.Space.Rel.Tight, func() {
-					ui.Box(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Children(func() {
-						truncTextMiddle(c, completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false)
+				hWrap(t.Space.Rel.Tight, func() {
+					ui.Box().Style(style.Grow(1), style.MinWidth(140), style.MaxWidth(style.Percent(100))).Children(func() {
+						truncTextMiddle(completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false)
 					})
-					smBadge(c, stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
+					smBadge(stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
-				ui.Grid(c).FillWidth().Columns(pick(compactLayout(c), 1, 3)).Gap(t.Space.Rel.Group).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compactLayout(), 1, 3), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 					for _, cell := range []struct {
 						label, value string
 						tnum         bool
 					}{
-						{tr(c, "common.metric.pass_rate"), runPassRate(r), true},
-						{tr(c, "common.duration"), runDuration(r), true},
-						{tr(c, "common.status"), stateLabel(r.Status), false},
+						{tr("common.metric.pass_rate"), runPassRate(r), true},
+						{tr("common.duration"), runDuration(r), true},
+						{tr("common.status"), stateLabel(r.Status), false},
 					} {
-						ui.Column(c).Gap(t.Space.Rel.Atomic).Children(func() {
-							secondaryCaption(c, cell.label)
-							val := ui.Text(c, cell.value).Bold()
+						ui.Column().Style(style.Gap(t.Space.Rel.Atomic)).Children(func() {
+							secondaryCaption(cell.label)
+							attrs := []style.Attr{style.FontWeight(style.Bold)}
 							if cell.tnum {
-								val.FontFeatures("tnum")
+								attrs = append(attrs, style.FontFeatures("tnum"))
 							}
+							ui.Text(cell.value).Style(attrs...)
 						})
 					}
 				})
-				s.renderRunCommunityShare(c, host, r)
+				s.renderRunCommunityShare(host, r)
 			})
 		}
 	})
-	s.completionActions(c, path)
+	s.completionActions(path)
 }
 
-func (s *viewState) completionActions(c *ui.Context, path string) {
-	cardDivider(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(tokens(c).Space.Rel.Tight), func() {
-		outlineIconButton(c, remixicon.RotateCw, tr(c, "dashboard.completion.run_again")).OnClick(s.newBenchmark)
+func (s *viewState) completionActions(path string) {
+	cardDivider()
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(tokens().Space.Rel.Tight)), func() {
+		outlineIconButton(remixicon.RotateCw, tr("dashboard.completion.run_again")).OnClick(func() {
+			s.newBenchmark()
+			s.notify()
+		})
 		if path != "" {
-			primaryIconButton(c, remixicon.Eye, tr(c, "common.action.view_report")).OnClick(func() { s.openReport(path) })
+			primaryIconButton(remixicon.Eye, tr("common.action.view_report")).OnClick(func() {
+				s.openReport(path)
+				s.notify()
+			})
 		} else {
-			primaryIconButton(c, remixicon.Eye, tr(c, "dashboard.completion.view_reports")).OnClick(func() { s.selected = "reports" })
+			primaryIconButton(remixicon.Eye, tr("dashboard.completion.view_reports")).OnClick(func() {
+				s.selected = "reports"
+				s.notify()
+			})
 		}
 	})
 }
@@ -222,60 +232,68 @@ func (s *viewState) needsTaskAssets() bool {
 	return s.preparingTask() && (!assets.model || !assets.engine)
 }
 
-func (s *viewState) taskAssetsView(c *ui.Context) {
-	assets, rec, t := s.availableTaskAssets(), s.starterRecommendation(), tokens(c)
+func (s *viewState) taskAssetsView() {
+	assets, rec, t := s.availableTaskAssets(), s.starterRecommendation(), tokens()
 	hasStarter := s.hasStarterContent(rec)
-	card(c, tr(c, "onboarding.assets.title"), func() {
-		hWrap(c, t.Space.Rel.Tight, func() {
+	card(tr("onboarding.assets.title"), func() {
+		hWrap(t.Space.Rel.Tight, func() {
 			for _, asset := range []struct {
 				kind, label string
 				available   bool
 			}{
-				{"engine", tr(c, "common.engine"), assets.engine},
-				{"model", tr(c, "common.model"), assets.model},
+				{"engine", tr("common.engine"), assets.engine},
+				{"model", tr("common.model"), assets.model},
 			} {
-				status, kind := tr(c, "onboarding.assets.pending"), stateNeutral
+				status, kind := tr("onboarding.assets.pending"), stateNeutral
 				if asset.available {
-					status, kind = tr(c, "onboarding.assets.found"), stateSuccess
+					status, kind = tr("onboarding.assets.found"), stateSuccess
 				} else if slices.ContainsFunc(s.downloads, func(d core.DownloadTask) bool {
 					return (d.Kind == asset.kind || d.Kind == "polystrata") && d.State == "downloading"
 				}) {
-					status, kind = tr(c, "common.state.downloading"), stateActive
+					status, kind = tr("common.state.downloading"), stateActive
 				}
-				badge(c, asset.label+" · "+status, kind, badgeOptions{Style: badgeDot})
+				badge(asset.label+" · "+status, kind, badgeOptions{Style: badgeDot})
 			}
 		})
-		collapseReveal(c, "onboarding-assets-refreshing", s.registry.Refreshing, 0, func() {
-			ui.Text(c, tr(c, "onboarding.assets.refreshing")).TextColor(t.Color.FgSecondary)
+		collapseReveal("onboarding-assets-refreshing", s.registry.Refreshing, 0, func() {
+			ui.Text(tr("onboarding.assets.refreshing")).Style(style.TextColor(t.Color.FgSecondary))
 		})
-		errorView(c, s.registry.ModelError)
+		errorView(s.registry.ModelError)
 		shown := map[string]bool{}
 		for _, bundle := range s.taskBundles() {
 			if reason := emptyText(bundle.BlockedReason); reason != "" && reason != "no_local_model" && !shown[reason] {
-				compactNotice(c, stateDanger, human(reason))
+				compactNotice(stateDanger, human(reason))
 				shown[reason] = true
 			}
 		}
-		collapseReveal(c, "onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton(c) })
-		cardDivider(c)
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-			outlineIconButton(c, remixicon.FolderOpen, tr(c, "onboarding.assets.use_existing")).OnClick(func() {
+		collapseReveal("onboarding-stop-orphan", s.engineState.State == "orphaned", 0, func() { s.stopOrphanButton() })
+		cardDivider()
+		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			outlineIconButton(remixicon.FolderOpen, tr("onboarding.assets.use_existing")).OnClick(func() {
 				if len(s.registry.Engines) == 0 && len(s.registry.Models) > 0 {
 					s.openLocalEngineWizard("")
+					s.notify()
 					return
 				}
 				s.modelsTab = modelsTabInstalled
 				s.navigateTo("models", "")
+				s.notify()
 			})
 			if s.activeDownloadCount() > 0 {
-				primaryButton(c, tr(c, "onboarding.assets.view_install")).OnClick(func() { s.navigateTo(s.downloadsPage(), "") })
+				primaryButton(tr("onboarding.assets.view_install")).OnClick(func() {
+					s.navigateTo(s.downloadsPage(), "")
+					s.notify()
+				})
 			} else if !hasStarter {
-				primaryButton(c, tr(c, "common.action.go_overview")).OnClick(func() { s.navigateTo("overview", "") })
+				primaryButton(tr("common.action.go_overview")).OnClick(func() {
+					s.navigateTo("overview", "")
+					s.notify()
+				})
 			}
 		})
 	})
-	collapseReveal(c, "dashboard-starter-panel", hasStarter && s.activeDownloadCount() == 0, 0, func() {
-		s.renderStarterRecommendationPanel(c, "dashboard")
+	collapseReveal("dashboard-starter-panel", hasStarter && s.activeDownloadCount() == 0, 0, func() {
+		s.renderStarterRecommendationPanel("dashboard")
 	})
 }
 

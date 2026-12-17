@@ -2,8 +2,10 @@ package design
 
 import (
 	"math"
+	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,38 +27,26 @@ type pointerSample struct {
 }
 
 type HoverCoordinator struct {
+	attached          bool
 	samples           [32]pointerSample
 	sampleCount       int
 	px, py            float32
 	inWin, hadPointer bool
 	lastPointerMoveAt time.Time
 	slowSince         time.Time
+	cancelSlowCheck   func()
 
-	initialized, frameCommitted    bool
-	passShown                      bool
-	passAnchorID, passGroupID      uint64
-	passRect                       ui.Rect
-	passText                       string
-	anyHoverInPass, anyFocusInPass bool
-	groupStack                     [8]uint64
-	groupDepth                     int
-	suppressed, prevSuppressed     [16]uint64
-	suppressedCount                int
-	prevSuppressedCount            int
+	groupStack [8]uint64
+	groupDepth int
 
-	prevShown                 bool
-	prevAnchorID, prevGroupID uint64
-	prevRect                  ui.Rect
-	prevText                  string
-	lastShownAt               time.Time
-	lastShownGroupID          uint64
-	hoverID, hoverGroupID     uint64
-	hoverSince, focusSince    time.Time
-	focusID, dismissedID      uint64
-	touchID                   uint64
+	suppressed   map[uint64]ui.Element
+	activeKey    *ui.Signal[string]
+	dismissedKey *ui.Signal[string]
+	touchID      uint64
 }
 
-func FrameNow(c *ui.Context) time.Time {
+func FrameNow() time.Time {
+	c := ui.Current()
 	if c != nil {
 		if now := c.Now(); !now.IsZero() {
 			return now
@@ -69,56 +59,72 @@ func PointInRect(x, y float32, r ui.Rect) bool {
 	return r.W > 0 && r.H > 0 && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
 }
 
-func SyncHoverCoordinator(c *ui.Context) *HoverCoordinator {
+func anchorKey(id uint64) string {
+	if id == 0 {
+		return ""
+	}
+	return strconv.FormatUint(id, 10)
+}
+
+func (h *HoverCoordinator) ensureState() {
+	if h.activeKey == nil {
+		h.activeKey = ui.NewSignal("")
+	}
+	if h.dismissedKey == nil {
+		h.dismissedKey = ui.NewSignal("")
+	}
+	if h.suppressed == nil {
+		h.suppressed = map[uint64]ui.Element{}
+	}
+}
+
+func SyncHoverCoordinator() *HoverCoordinator {
+	coord := windowState("studio-hover-coord", func() HoverCoordinator {
+		return HoverCoordinator{}
+	})
+	if coord == nil {
+		fallback := &HoverCoordinator{}
+		fallback.ensureState()
+		return fallback
+	}
+	coord.ensureState()
+	c := ui.Current()
+	if c == nil || coord.attached {
+		return coord
+	}
 	root := c.Root()
 	if !root.Valid() {
-		return &HoverCoordinator{}
+		return coord
 	}
-	coord := ui.Local(root, "studio-hover-coord", func() HoverCoordinator {
-		return HoverCoordinator{frameCommitted: true}
+	coord.attached = true
+	root.OnHover(func(in bool) {
+		if !in {
+			coord.recordPointer(0, 0, false, FrameNow())
+		}
 	})
-	if !root.Changed() {
-		root.SetChanged()
-		now := FrameNow(c)
-		if coord.frameCommitted {
-			if coord.initialized {
-				if coord.passShown {
-					coord.lastShownAt = now
-					coord.lastShownGroupID = coord.passGroupID
-				}
-				coord.prevShown, coord.prevAnchorID, coord.prevGroupID = coord.passShown, coord.passAnchorID, coord.passGroupID
-				coord.prevRect, coord.prevText = coord.passRect, coord.passText
-				coord.prevSuppressed, coord.prevSuppressedCount = coord.suppressed, coord.suppressedCount
-				if !coord.anyHoverInPass {
-					coord.hoverID, coord.hoverGroupID = 0, 0
-				}
-				if !coord.anyFocusInPass {
-					coord.focusID = 0
-				}
-				if coord.dismissedID != 0 && coord.dismissedID != coord.hoverID &&
-					coord.dismissedID != coord.focusID && !coord.isSuppressed(coord.dismissedID) {
-					coord.dismissedID = 0
-				}
-			}
-			coord.initialized, coord.frameCommitted = true, false
-			px, py, inWin := root.PointerPosition()
-			coord.recordPointer(px, py, inWin, now)
-			if coord.touchID != 0 && root.Pressed() {
-				coord.touchID = 0
+	root.OnPointerMove(func(x, y float32) {
+		coord.recordPointer(x, y, true, FrameNow())
+	})
+	root.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			coord.recordPointer(ev.X, ev.Y, true, FrameNow())
+			coord.clearTouch()
+		case ui.InputPointerUp:
+			coord.recordPointer(ev.X, ev.Y, true, FrameNow())
+		case ui.InputKeyDown:
+			if ev.Key == ui.KeyEscape {
+				coord.clearTouch()
 			}
 		}
-		coord.passShown, coord.passAnchorID, coord.passGroupID = false, 0, 0
-		coord.passRect, coord.passText = ui.Rect{}, ""
-		coord.anyHoverInPass, coord.anyFocusInPass = false, false
-		coord.groupDepth, coord.suppressedCount = 0, 0
-
-		ui.Overlay(c, func() {
-			ui.Box(c.Key("studio-hover-frame-end")).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
-				Draw(func(*ui.Painter, ui.Rect) {
-					coord.frameCommitted = true
-				})
-		})
-	}
+	})
+	ui.OnCleanup(func() {
+		coord.attached = false
+		if coord.cancelSlowCheck != nil {
+			coord.cancelSlowCheck()
+			coord.cancelSlowCheck = nil
+		}
+	})
 	return coord
 }
 
@@ -128,10 +134,12 @@ func (h *HoverCoordinator) recordPointer(px, py float32, inWin bool, now time.Ti
 		h.hadPointer = false
 		h.sampleCount = 0
 		h.slowSince = time.Time{}
+		h.pruneSuppressed(0, 0, false)
 		return
 	}
 	moved := h.hadPointer && (px != h.px || py != h.py)
 	h.px, h.py, h.inWin = px, py, true
+	h.pruneSuppressed(px, py, true)
 	if !h.hadPointer {
 		h.hadPointer = true
 		h.samples[0] = pointerSample{x: px, y: py, at: now}
@@ -197,16 +205,21 @@ func (h *HoverCoordinator) PointerInRect(r ui.Rect) bool {
 	return h.inWin && PointInRect(h.px, h.py, r)
 }
 
-func (h *HoverCoordinator) IsFast(c *ui.Context, now time.Time) bool {
+func (h *HoverCoordinator) IsFast(now time.Time) bool {
 	if h.speedPxPerMs(now) <= PointerFastThresholdPxPerMs {
 		return false
 	}
-	if !h.lastPointerMoveAt.IsZero() {
+	if c := ui.Current(); c != nil && !h.lastPointerMoveAt.IsZero() {
+		wait := 16 * time.Millisecond
 		if rem := PointerVelocityWindow - now.Sub(h.lastPointerMoveAt); rem > 0 {
-			c.After(rem + time.Millisecond)
-		} else {
-			c.After(16 * time.Millisecond)
+			wait = rem + time.Millisecond
 		}
+		if h.cancelSlowCheck != nil {
+			h.cancelSlowCheck()
+		}
+		h.cancelSlowCheck = c.After(wait, func() {
+			h.cancelSlowCheck = nil
+		})
 	}
 	return true
 }
@@ -218,46 +231,101 @@ func (h *HoverCoordinator) currentGroup() uint64 {
 	return h.groupStack[h.groupDepth-1]
 }
 
-func (h *HoverCoordinator) suppress(id uint64) {
+func (h *HoverCoordinator) isSuppressed(id uint64) bool {
+	if id == 0 || len(h.suppressed) == 0 {
+		return false
+	}
+	_, ok := h.suppressed[id]
+	return ok
+}
+
+func (h *HoverCoordinator) pruneSuppressed(px, py float32, inWin bool) {
+	if len(h.suppressed) == 0 {
+		return
+	}
+	h.ensureState()
+	curDismissed := h.dismissedKey.Peek()
+	clearDismissed := false
+	for id, anchor := range h.suppressed {
+		if !inWin || !anchor.Valid() || !PointInRect(px, py, elementRect(anchor)) {
+			delete(h.suppressed, id)
+			if curDismissed == anchorKey(id) {
+				clearDismissed = true
+			}
+		}
+	}
+	if clearDismissed {
+		h.dismissedKey.Set("")
+	}
+}
+
+func (h *HoverCoordinator) suppressAnchor(anchor ui.Element) {
+	id := anchor.ID()
 	if id == 0 {
 		return
 	}
-	h.dismissedID = id
-	if h.suppressedCount < len(h.suppressed) {
-		h.suppressed[h.suppressedCount] = id
-		h.suppressedCount++
+	h.ensureState()
+	h.suppressed[id] = anchor
+	key := anchorKey(id)
+	if h.touchID == id {
+		h.touchID = 0
+	}
+	apply := func() {
+		h.dismissedKey.Set(key)
+		if h.activeKey.Peek() == key {
+			h.activeKey.Set("")
+		}
+	}
+	if c := ui.Current(); c != nil {
+		c.Post(apply)
+		return
+	}
+	apply()
+}
+
+func (h *HoverCoordinator) showTouch(id uint64) {
+	if id == 0 {
+		return
+	}
+	h.ensureState()
+	h.touchID = id
+	h.activeKey.Set(anchorKey(id))
+}
+
+func (h *HoverCoordinator) clearTouch() {
+	h.ensureState()
+	h.touchID = 0
+	if h.activeKey.Peek() != "" {
+		h.activeKey.Set("")
 	}
 }
 
-func (h *HoverCoordinator) isSuppressed(id uint64) bool {
-	for i := 0; i < h.suppressedCount; i++ {
-		if h.suppressed[i] == id {
-			return true
-		}
+func (h *HoverCoordinator) dismiss(id uint64) {
+	h.ensureState()
+	if h.touchID == id {
+		h.touchID = 0
 	}
-	for i := 0; i < h.prevSuppressedCount; i++ {
-		if h.prevSuppressed[i] == id {
-			return true
-		}
+	key := anchorKey(id)
+	if h.activeKey.Peek() == key {
+		h.activeKey.Set("")
 	}
-	return false
 }
 
-func SuppressTooltipFor(c *ui.Context, anchor ui.Element) {
+func SuppressTooltipFor(anchor ui.Element) {
 	if !anchor.Valid() {
 		return
 	}
-	SyncHoverCoordinator(c).suppress(anchor.ID())
+	SyncHoverCoordinator().suppressAnchor(anchor)
 }
 
-func TooltipGroup(c *ui.Context, container ui.Element, children func()) ui.Element {
+func TooltipGroup(container ui.Element, children func()) ui.Element {
 	if !container.Valid() {
 		if children != nil {
 			children()
 		}
 		return container
 	}
-	coord := SyncHoverCoordinator(c)
+	coord := SyncHoverCoordinator()
 	groupID := container.ID()
 	pushed := false
 	if coord.groupDepth < len(coord.groupStack) {
@@ -269,146 +337,43 @@ func TooltipGroup(c *ui.Context, container ui.Element, children func()) ui.Eleme
 	if pushed {
 		coord.groupDepth--
 	}
-
-	groupHovered := container.Hovered() || (coord.inWin && PointInRect(coord.px, coord.py, container.Bounds()))
-	if !coord.passShown && groupHovered && coord.prevShown && coord.prevGroupID == groupID &&
-		coord.dismissedID == 0 && coord.prevText != "" && coord.prevRect.W > 0 {
-		r, txt := coord.prevRect, coord.prevText
-		coord.passShown, coord.passAnchorID, coord.passGroupID = true, coord.prevAnchorID, groupID
-		coord.passRect, coord.passText = r, txt
-		ui.Overlay(c, func() {
-			phantom := ui.Box(c.Key("studio-label-phantom")).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).PassThrough()
-			renderLabelTipOverlayNode(c, coord, phantom, coord.prevAnchorID, txt)
-		})
-	}
 	return container
 }
 
-func Tooltip(c *ui.Context, anchor ui.Element, text string) ui.Element {
+func Tooltip(anchor ui.Element, text string) ui.Element {
 	if text == "" || !anchor.Valid() {
 		return ui.Element{}
 	}
 	anchor.Description(text)
-	return TooltipVisual(c, anchor, text)
+	return TooltipVisual(anchor, text)
 }
 
-func TooltipVisual(c *ui.Context, anchor ui.Element, text string) ui.Element {
-	return TooltipVisualStyled(c, anchor, text, TooltipStyleOptions{})
+func TooltipVisual(anchor ui.Element, text string) ui.Element {
+	return TooltipVisualStyled(anchor, text, TooltipStyleOptions{})
 }
 
-func TooltipVisualStyled(c *ui.Context, anchor ui.Element, text string, style TooltipStyleOptions) ui.Element {
+func TooltipVisualStyled(anchor ui.Element, text string, opts TooltipStyleOptions) ui.Element {
 	if text == "" || !anchor.Valid() {
 		return ui.Element{}
 	}
-	coord := SyncHoverCoordinator(c)
-	now := FrameNow(c)
-	id := anchor.ID()
-	groupID := coord.currentGroup()
-
-	hovered, disabled := coord.resolveAnchorHover(anchor)
-	focused := anchor.FocusVisible()
-	coord.recordTooltipInput(anchor, id, disabled)
-	if hovered {
-		coord.recordTooltipHover(id, groupID, now)
-	}
-	if focused {
-		coord.recordTooltipFocus(id, now)
-	}
-	if coord.passShown || coord.dismissedID == id {
-		return ui.Element{}
-	}
-	if !coord.shouldShowTooltip(c, id, hovered, focused, now) {
-		return ui.Element{}
-	}
-
-	coord.passShown = true
-	coord.passAnchorID = id
-	coord.passGroupID = groupID
-	coord.passRect = anchor.Bounds()
-	coord.passText = text
-
-	var tip ui.Element
-	ui.Overlay(c, func() {
-		tip = renderLabelTipOverlayNodeStyled(c, coord, anchor, id, text, style)
-	})
-	return tip
+	return attachStyledTooltip(anchor, func() string { return text }, opts, true)
 }
 
-func (h *HoverCoordinator) resolveAnchorHover(anchor ui.Element) (hovered, disabled bool) {
-	disabled = anchor.IsDisabled()
-	hovered = anchor.Hovered()
-	if !hovered && disabled && h.inWin && h.suppressedCount == 0 && h.prevSuppressedCount == 0 {
-		hovered = PointInRect(h.px, h.py, anchor.Bounds())
-	}
-	return hovered, disabled
-}
-
-func (h *HoverCoordinator) recordTooltipInput(anchor ui.Element, id uint64, disabled bool) {
-	if !disabled && anchor.LongPressed() {
-		h.touchID = id
-	}
-	if anchor.Pressed() || anchor.Clicked() || h.isSuppressed(id) {
-		h.dismissedID = id
-		if h.touchID == id {
-			h.touchID = 0
-		}
-	}
-}
-
-func (h *HoverCoordinator) recordTooltipHover(id, groupID uint64, now time.Time) {
-	h.anyHoverInPass = true
-	if h.hoverID != id {
-		h.hoverID = id
-		h.hoverGroupID = groupID
-		h.hoverSince = now
-	}
-}
-
-func (h *HoverCoordinator) recordTooltipFocus(id uint64, now time.Time) {
-	h.anyFocusInPass = true
-	if h.focusID != id {
-		h.focusID = id
-		h.focusSince = now
-	}
-}
-
-func (h *HoverCoordinator) shouldShowTooltip(c *ui.Context, id uint64, hovered, focused bool, now time.Time) bool {
-	showByTouch := h.touchID == id
-	showByFocus := focused && (h.lastPointerMoveAt.IsZero() || !h.lastPointerMoveAt.After(h.focusSince))
-	showByHover := h.shouldShowHoverTooltip(c, id, hovered, now)
-	return showByTouch || showByFocus || showByHover
-}
-
-func (h *HoverCoordinator) shouldShowHoverTooltip(c *ui.Context, id uint64, hovered bool, now time.Time) bool {
-	if !hovered || h.hoverID != id {
-		return false
-	}
-	warm := h.prevShown || (!h.lastShownAt.IsZero() && now.Sub(h.lastShownAt) <= LabelWarmWindow)
-	if warm {
-		return true
-	}
-	if wait := LabelOpenDelay - now.Sub(h.hoverSince); wait > 0 {
-		c.After(wait)
-		return false
-	}
-	return !h.IsFast(c, now)
-}
-
-func WithDisabledTooltip(c *ui.Context, tip string, render func() ui.Element) ui.Element {
+func WithDisabledTooltip(tip string, render func() ui.Element) ui.Element {
 	var ctrl ui.Element
-	wrap := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0)
+	wrap := ui.Row().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.MinWidth(0))
 	wrap.Children(func() {
 		ctrl = render()
 	})
 	if tip == "" {
 		return ctrl
 	}
-	if ctrl.Valid() && ctrl.IsDisabled() {
-		ctrl.Description(tip)
-		wrap.Role(ui.RoleGroup).Radius(TokensOf(c).Radius.Control).Label(tip).Focusable()
-		Tooltip(c, wrap, tip)
-	} else {
-		Tooltip(c, ctrl, tip)
+	if ctrl.Valid() {
+		Tooltip(ctrl, tip)
+		return ctrl
 	}
+	radius := ui.Untrack(func() float32 { return TokensOf().Radius.Control })
+	wrap.Role(ui.RoleGroup).Style(s.Radius(radius)).Label(tip).Focusable()
+	Tooltip(wrap, tip)
 	return ctrl
 }

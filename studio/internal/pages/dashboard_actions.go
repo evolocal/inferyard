@@ -271,15 +271,21 @@ func (w *viewState) executeBindingFor(target, command string, e *core.ApiError) 
 }
 
 func (w *viewState) updateView(fn func()) {
+	run := func() {
+		if fn != nil {
+			fn()
+		}
+		w.notify()
+	}
 	if w.updateWindow != nil {
-		w.updateWindow(fn)
+		w.updateWindow(run)
 		return
 	}
 	if w.win == nil {
-		fn()
+		run()
 		return
 	}
-	w.win.Update(fn)
+	w.win.Update(run)
 }
 
 func (w *viewState) updateViewIfActive(fn func()) {

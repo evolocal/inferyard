@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -137,72 +136,72 @@ func appendTuningChip(chips *[]string, v string) {
 	}
 }
 
-func vllmPresetTuningChips(c *ui.Context, p core.RunParams) []string {
+func vllmPresetTuningChips(p core.RunParams) []string {
 	var chips []string
 	if p.KVCacheDtype != "" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.kv", "value", p.KVCacheDtype))
+		appendTuningChip(&chips, trf("services.recent.chip.kv", "value", p.KVCacheDtype))
 	}
 	if p.TensorParallel != "" && p.TensorParallel != "1" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.tp", "count", p.TensorParallel))
+		appendTuningChip(&chips, trf("services.recent.chip.tp", "count", p.TensorParallel))
 	}
 	if p.MaxNumSeqs != "" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.MaxNumSeqs))
+		appendTuningChip(&chips, trf("services.recent.chip.parallel", "count", p.MaxNumSeqs))
 	}
 	return chips
 }
 
-func omlxPresetTuningChips(c *ui.Context, p core.RunParams) []string {
+func omlxPresetTuningChips(p core.RunParams) []string {
 	var chips []string
 	if p.OMLXMemGuard != "" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.mem_guard", "value", p.OMLXMemGuard))
+		appendTuningChip(&chips, trf("services.recent.chip.mem_guard", "value", p.OMLXMemGuard))
 	}
 	if p.OMLXMaxConc != "" && p.OMLXMaxConc != "1" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.OMLXMaxConc))
+		appendTuningChip(&chips, trf("services.recent.chip.parallel", "count", p.OMLXMaxConc))
 	}
 	if p.OMLXHotCache != "" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.hot_cache", "value", p.OMLXHotCache))
+		appendTuningChip(&chips, trf("services.recent.chip.hot_cache", "value", p.OMLXHotCache))
 	}
 	if p.OMLXNoCache == "on" {
-		appendTuningChip(&chips, tr(c, "services.recent.chip.no_cache"))
+		appendTuningChip(&chips, tr("services.recent.chip.no_cache"))
 	}
 	return chips
 }
 
-func llamaPresetTuningChips(c *ui.Context, p core.RunParams, preset core.ServicePreset) []string {
+func llamaPresetTuningChips(p core.RunParams, preset core.ServicePreset) []string {
 	var chips []string
 	if p.KVCacheType != "" && p.KVCacheType != "f16" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.kv", "value", p.KVCacheType))
+		appendTuningChip(&chips, trf("services.recent.chip.kv", "value", p.KVCacheType))
 	}
 	if p.ParallelSlots != "" && p.ParallelSlots != "1" {
-		appendTuningChip(&chips, trf(c, "services.recent.chip.parallel", "count", p.ParallelSlots))
+		appendTuningChip(&chips, trf("services.recent.chip.parallel", "count", p.ParallelSlots))
 	}
 	if preset.GPULayers != nil && *preset.GPULayers >= 0 {
-		appendTuningChip(&chips, pick(*preset.GPULayers == 0, tr(c, "services.recent.chip.cpu_only"), trf(c, "services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers))))
+		appendTuningChip(&chips, pick(*preset.GPULayers == 0, tr("services.recent.chip.cpu_only"), trf("services.recent.chip.gpu_layers", "count", fmt.Sprintf("%d", *preset.GPULayers))))
 	}
 	if p.FlashAttn == "on" {
-		appendTuningChip(&chips, tr(c, "common.flash_attn"))
+		appendTuningChip(&chips, tr("common.flash_attn"))
 	}
 	return chips
 }
 
-func (s *viewState) recentPresetTuningChips(c *ui.Context, family string, preset core.ServicePreset) []string {
+func (s *viewState) recentPresetTuningChips(family string, preset core.ServicePreset) []string {
 	p := core.ParseDrawerRunParams(family, core.StandaloneStartRequest{ExtraArgs: preset.ExtraArgs})
 	switch strings.TrimSpace(family) {
 	case "vllm":
-		return vllmPresetTuningChips(c, p)
+		return vllmPresetTuningChips(p)
 	case "mlx-lm":
 		if p.MaxTokens != "" {
-			return []string{trf(c, "services.recent.chip.max_tokens", "count", p.MaxTokens)}
+			return []string{trf("services.recent.chip.max_tokens", "count", p.MaxTokens)}
 		}
 		return nil
 	case "omlx":
-		return omlxPresetTuningChips(c, p)
+		return omlxPresetTuningChips(p)
 	default:
-		return llamaPresetTuningChips(c, p, preset)
+		return llamaPresetTuningChips(p, preset)
 	}
 }
 
-func (s *viewState) formatRecentStartedAgo(c *ui.Context, raw string, compact bool) (string, string) {
+func (s *viewState) formatRecentStartedAgo(raw string, compact bool) (string, string) {
 	ts, ok := parseUIMemoryTimestamp(raw)
 	if !ok {
 		return "", ""
@@ -211,36 +210,36 @@ func (s *viewState) formatRecentStartedAgo(c *ui.Context, raw string, compact bo
 	diff := max(0, now.Sub(ts))
 	switch {
 	case diff < time.Minute:
-		return tr(c, "nodes.time.just_now"), full
+		return tr("nodes.time.just_now"), full
 	case diff < time.Hour:
 		mins := max(1, int(diff.Minutes()))
-		return pick(compact, fmt.Sprintf("%dm", mins), trf(c, "common.time.minutes_ago", "count", mins)), full
+		return pick(compact, fmt.Sprintf("%dm", mins), trf("common.time.minutes_ago", "count", mins)), full
 	case diff < 24*time.Hour:
 		hours := max(1, int(diff.Hours()))
-		return pick(compact, fmt.Sprintf("%dh", hours), trf(c, "common.time.hours_ago", "count", hours)), full
+		return pick(compact, fmt.Sprintf("%dh", hours), trf("common.time.hours_ago", "count", hours)), full
 	case diff < 48*time.Hour:
-		return pick(compact, "1d", tr(c, "services.recent.time.yesterday")), full
+		return pick(compact, "1d", tr("services.recent.time.yesterday")), full
 	case diff < 30*24*time.Hour:
 		days := max(2, int(diff.Hours()/24))
-		return pick(compact, fmt.Sprintf("%dd", days), trf(c, "nodes.time.days_ago", "count", days)), full
+		return pick(compact, fmt.Sprintf("%dd", days), trf("nodes.time.days_ago", "count", days)), full
 	default:
 		localTS := ts.In(now.Location())
 		return localTS.Format(pick(localTS.Year() == now.Year(), "01/02", "2006/01/02")), full
 	}
 }
 
-func (s *viewState) recentLaunchDisabledReason(c *ui.Context, entry recentServiceEntry, canLaunchBase, preparing bool) string {
+func (s *viewState) recentLaunchDisabledReason(entry recentServiceEntry, canLaunchBase, preparing bool) string {
 	switch {
 	case preparing:
-		return tr(c, "services.recent.disabled.preparing")
+		return tr("services.recent.disabled.preparing")
 	case entry.memBlocked:
-		return trf(c, "services.recent.disabled.memory_insufficient",
+		return trf("services.recent.disabled.memory_insufficient",
 			"est", fmt.Sprintf("%.1f", entry.budget.EstimatedGB),
 			"remaining", fmt.Sprintf("%.1f", entry.budget.RemainingGB))
 	case s.remoteView() && !s.activeNodeOnline():
-		return tr(c, "services.recent.disabled.node_offline")
+		return tr("services.recent.disabled.node_offline")
 	case !canLaunchBase:
-		return tr(c, "services.recent.disabled.unavailable")
+		return tr("services.recent.disabled.unavailable")
 	default:
 		return ""
 	}
@@ -265,7 +264,7 @@ func (s *viewState) requestDeleteRecentPreset(preset core.ServicePreset) {
 	s.pendingDestructive = destructiveRequest{kind: string(destructiveDeletePreset), id: recentPresetUniqueID(preset)}
 }
 
-func (s *viewState) deletePresetDialog(c *ui.Context) {
+func (s *viewState) deletePresetDialog() {
 	if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset || s.pendingDeletePreset == nil {
 		if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
 			s.pendingDeletePreset = nil
@@ -273,17 +272,15 @@ func (s *viewState) deletePresetDialog(c *ui.Context) {
 		return
 	}
 	preset := *s.pendingDeletePreset
-	confirmed := s.destructiveDialogModal(c, destructiveOption{
+	s.destructiveDialogModal(destructiveOption{
 		kind: destructiveDeletePreset, id: recentPresetUniqueID(preset),
-		label: tr(c, "services.recent.delete_preset.title"), confirmLabel: tr(c, "services.recent.delete_preset.confirm"),
-		prompt: trf(c, "services.recent.delete_preset.prompt", "name", strings.TrimSpace(preset.PresetName), "model", recentPresetDisplayTitle(preset.Model)),
-	})
-	if confirmed {
+		label: tr("services.recent.delete_preset.title"), confirmLabel: tr("services.recent.delete_preset.confirm"),
+		prompt: trf("services.recent.delete_preset.prompt", "name", strings.TrimSpace(preset.PresetName), "model", recentPresetDisplayTitle(preset.Model)),
+	}, func() {
 		s.pendingDeletePreset = nil
 		s.deleteRecentPresetNow(preset)
-	} else if destructiveKind(s.pendingDestructive.kind) != destructiveDeletePreset {
-		s.pendingDeletePreset = nil
-	}
+		s.notify()
+	})
 }
 
 func (s *viewState) finishDeletedPresets(keys []core.ServicePresetKey, toast string) {

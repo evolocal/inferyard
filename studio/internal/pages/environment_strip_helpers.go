@@ -6,72 +6,88 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func buildEnvStripHost(c *ui.Context, st core.EnvironmentState, kind stateKind) ui.Element {
-	t := tokens(c)
-	sc := stateScale(c, kind)
-	host := ui.Column(c.Key("env-strip-card")).FillWidth().Padding(t.Space.Inset.NestedX, t.Card.PaddingX).Gap(t.Space.Rel.Tight).
-		Radius(t.Radius.Surface).Background(t.Color.Surface).Transition(sizeHeightTransition(c))
+func buildEnvStripHost(st core.EnvironmentState, kind stateKind) ui.Element {
+	c := ui.Current()
+	t := tokens()
+	sc := stateScale(kind)
+	attrs := []style.Attr{
+		style.Width(style.Fill),
+		style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX),
+		style.Gap(t.Space.Rel.Tight),
+		style.Radius(t.Radius.Surface),
+		style.Background(t.Color.Surface),
+		sizeHeightTransition(),
+	}
+	highContrastFailed := st.Phase == core.EnvPhaseFailed && c.Preferences().HighContrast
 	if st.Phase == core.EnvPhaseFailed {
-		if c.Preferences().HighContrast {
-			applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface)
-		} else {
-			host.Border(t.Card.Edge, sc.Border)
+		if !highContrastFailed {
+			attrs = append(attrs, style.BorderWidth(t.Card.Edge), style.BorderColor(sc.Border))
 		}
 	} else {
-		host.Border(t.Card.Edge, t.Color.BorderSubtle)
+		attrs = append(attrs, style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderSubtle))
+	}
+	host := ui.Column().Key("env-strip-card").Style(attrs...)
+	if highContrastFailed {
+		applyAccentBorderOverlay(host, sc.Solid, t.Radius.Surface)
 	}
 	applyShadow(host, t.Elevation.XS)
 	return host
 }
 
-func (s *viewState) renderEnvStripHeader(c *ui.Context, st core.EnvironmentState, inSettings, bound bool) {
-	t := tokens(c)
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			ui.Box(c).Size(15, 15).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+func (s *viewState) renderEnvStripHeader(st core.EnvironmentState, inSettings, bound bool) {
+	t := tokens()
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			ui.Box().Style(style.Width(15), style.Height(15), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				switch st.Phase {
 				case core.EnvPhaseRunning:
-					dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+					dotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
 				case core.EnvPhaseFailed:
-					design.Icon(c, remixicon.CircleAlert).Size(15, 15).Shrink(0).TextColor(stateColor(c, stateDanger)).Role(ui.RoleNone)
+					design.Icon(remixicon.CircleAlert).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(stateColor(stateDanger))).Role(ui.RoleNone)
 				default:
-					design.Icon(c, remixicon.SlidersHorizontal).Size(15, 15).Shrink(0).TextColor(t.Color.FgSecondary).Role(ui.RoleNone)
+					design.Icon(remixicon.SlidersHorizontal).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
 				}
 			})
-			ui.Text(c, s.envStripTitle(c, st)).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(0)
-		}).Grow(1).MinWidth(200)
+			ui.Text(s.envStripTitle(st)).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
+		}).Style(style.Grow(1), style.MinWidth(200))
 
-		studioTooltipGroup(c, ui.Row(c.Key("env-strip-actions")).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).
-			Transition(siblingPositionTransition(c)), func() {
+		studioTooltipGroup(ui.Row().Key("env-strip-actions").Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition()), func() {
 			if !inSettings && !bound {
-				cfgLabel := tr(c, pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
-				ui.Box(c.Key("env-strip-cfg-wrap")).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-					if morphingLabelButton(c, "env-strip-cfg-btn", design.ButtonOutline, sizeMD, cfgLabel).Expanded(s.envConfigOpen).Clicked() {
+				cfgLabel := tr(pick(s.envConfigOpen, "env.action.hide_config", "env.action.config"))
+				ui.Box().Key("env-strip-cfg-wrap").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					morphingLabelButton("env-strip-cfg-btn", design.ButtonOutline, sizeMD, cfgLabel).Expanded(s.envConfigOpen).OnClick(func() {
 						s.envConfigOpen = !s.envConfigOpen
-					}
+						s.notify()
+					})
 				})
 			}
-			if label, variant, onClick, ok := s.envStripPrimaryAction(c, st); ok {
-				ui.Box(c.Key("env-strip-primary-wrap")).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-					morphingLabelButton(c, "env-strip-primary-btn", variant, sizeMD, label).OnClick(onClick)
+			if label, variant, onClick, ok := s.envStripPrimaryAction(st); ok {
+				ui.Box().Key("env-strip-primary-wrap").Style(style.NoShrink(true), collapseTransition()).Children(func() {
+					morphingLabelButton("env-strip-primary-btn", variant, sizeMD, label).OnClick(func() {
+						if onClick != nil {
+							onClick()
+						}
+						s.notify()
+					})
 				})
 			}
 		})
 	})
 }
 
-func renderEnvStripRunningProgress(c *ui.Context, st core.EnvironmentState, running bool, elapsed time.Duration) {
-	t := tokens(c)
-	collapseReveal(c, "env-strip-running-progress", running, t.Space.Rel.Atomic, func() {
+func renderEnvStripRunningProgress(st core.EnvironmentState, running bool, elapsed time.Duration) {
+	t := tokens()
+	collapseReveal("env-strip-running-progress", running, t.Space.Rel.Atomic, func() {
 		active := envActiveStep(st.Steps)
 		progressVal := -1.0
-		detail := tr(c, "env.status.preparing")
+		detail := tr("env.status.preparing")
 		if active != nil {
 			if strings.TrimSpace(active.Detail) != "" {
 				detail = active.Detail
@@ -81,10 +97,10 @@ func renderEnvStripRunningProgress(c *ui.Context, st core.EnvironmentState, runn
 				detail = fmt.Sprintf("%s (%.0f%%)", detail, progressVal*100)
 			}
 		}
-		progressBar(c, progressVal, tr(c, "env.progress.aria"))
-		ui.Text(c, detail).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary)
-		collapseReveal(c, "env-strip-slow-notice", elapsed >= loadingSlowThreshold, 0, func() {
-			ui.Text(c, tr(c, "env.status.slow_notice")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+		progressBar(progressVal, tr("env.progress.aria"))
+		ui.Text(detail).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
+		collapseReveal("env-strip-slow-notice", elapsed >= loadingSlowThreshold, 0, func() {
+			ui.Text(tr("env.status.slow_notice")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary))
 		})
 	})
 }

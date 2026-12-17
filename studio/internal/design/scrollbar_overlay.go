@@ -1,9 +1,9 @@
 package design
 
 import (
-	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,7 +13,7 @@ type ScrollbarLandmark struct {
 	Preview string
 	Tag     string
 	OffsetY float32
-	Handle  *ui.Handle
+	Target  ui.Element
 }
 
 // OverlayScrollbarOptions configures RenderOverlayScrollbars.
@@ -28,8 +28,8 @@ type OverlayScrollbarOptions struct {
 	RightInset       float32
 	LeftInset        float32
 	StickyHorizontal bool
-	ParentViewport   ui.Rect  // enclosing vertical scroller viewport in window DIPs
-	SurfaceColor     ui.Color // surface ring color while sticky horizontal bar floats over content
+	ParentViewport   ui.Rect // enclosing vertical scroller viewport in window DIPs
+	SurfaceColor     s.Color // surface ring color while sticky horizontal bar floats over content
 	Landmarks        []ScrollbarLandmark
 	GroupLabel       func(scrollY float32) string
 	OnUserScroll     func()
@@ -41,21 +41,14 @@ type parentViewportSlot struct {
 	active  bool
 }
 
-func parentScrollSlot(c *ui.Context) *parentViewportSlot {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "design.parent_scroll_viewport", func() parentViewportSlot { return parentViewportSlot{} })
+func parentScrollSlot() *parentViewportSlot {
+	return windowState("design.parent_scroll_viewport", func() parentViewportSlot { return parentViewportSlot{} })
 }
 
 // WithParentScrollViewport exposes the enclosing vertical scroll viewport to descendant
 // horizontal scroll blocks so they can pin sticky horizontal bars cleanly inside it.
-func WithParentScrollViewport(c *ui.Context, viewport ui.Rect, scrollY float32, fn func()) {
-	slot := parentScrollSlot(c)
+func WithParentScrollViewport(viewport ui.Rect, scrollY float32, fn func()) {
+	slot := parentScrollSlot()
 	if slot == nil {
 		fn()
 		return
@@ -69,25 +62,41 @@ func WithParentScrollViewport(c *ui.Context, viewport ui.Rect, scrollY float32, 
 }
 
 // ParentScrollViewport returns the nearest enclosing vertical scroll viewport bounds and offset.
-func ParentScrollViewport(c *ui.Context) (ui.Rect, float32, bool) {
-	if slot := parentScrollSlot(c); slot != nil && slot.active {
+func ParentScrollViewport() (ui.Rect, float32, bool) {
+	if slot := parentScrollSlot(); slot != nil && slot.active {
 		return slot.rect, slot.scrollY, true
 	}
 	return ui.Rect{}, 0, false
 }
 
 type overlayAxisState struct {
-	lastOffset           float32
-	committedParentY     float32
-	lastBuiltParentY     float32
-	lastSeenHostY        float32
-	parentInited         bool
-	offsetInited         bool
+	// Snapshot updated by ui.Effect so Draw never reads reactive signals.
+	curX, curY   float32
+	maxX, maxY   float32
+	hostW, hostH float32
+	scW, scH     float32
+	highContrast bool
+	reduced      bool
+	accent       string
+	lastTheme    *ui.Theme
+	lastAccent   string
+	lastHC       bool
+	tokensReady  bool
+	tokens       Tokens
+
+	// Activity & animation state.
+	lastOffset      float32
+	offsetInited    bool
+	lastStickyRelY  float32
+	stickyRelInited bool
 	lastActivity    time.Time
 	easedThumbLen   float32
 	lastFrameTime   time.Time
 	hoverProgress   float32
 	landmarkAlpha   float32
+
+	// Pointer / drag state.
+	hovered         bool
 	dragging        bool
 	dragStartPos    float32
 	dragStartOff    float32
@@ -101,133 +110,249 @@ type overlayAxisState struct {
 	bubbleLabel     string
 	dragEndTime     time.Time
 	hoveredLandmark int
+
+	// Cached axis geometry for pointer hit-testing.
+	thumbStart float32
+	thumbLen   float32
+	trackLen   float32
+	viewLen    float32
+	contentLen float32
+	maxOff     float32
+	landmarks  []resolvedLandmark
+
+	cancelCollapse func()
 }
 
 // RenderOverlayScrollbars renders Studio's thin, capped, OS-aware overlay scrollbar tracks
 // as Absolute siblings inside host, synced to sc and opts.Scroll.
-func RenderOverlayScrollbars(c *ui.Context, host, sc ui.Element, opts OverlayScrollbarOptions) {
+func RenderOverlayScrollbars(host, sc ui.Element, opts OverlayScrollbarOptions) {
 	if opts.Scroll == nil || !host.Valid() || !sc.Valid() {
 		return
 	}
 	if opts.HitZoneWidth <= 0 {
 		opts.HitZoneWidth = ScrollbarHitZoneWidth
 	}
-	hasV := opts.Vertical && opts.Scroll.MaxY > 0.5
-	hasH := opts.Horizontal && opts.Scroll.MaxX > 0.5
-	if !hasV && !hasH {
-		return
+	if opts.Vertical {
+		ui.Show(func() bool { return opts.Scroll.MaxY() > 0.5 }, func() {
+			renderOverlayAxisBar(host, sc, opts, false)
+		})
 	}
-	corner := float32(0)
-	if hasV && hasH {
-		corner = ScrollbarGutter
-	}
-	if hasV {
-		renderOverlayAxisBar(c, host, sc, opts, false, corner)
-	}
-	if hasH {
-		renderOverlayAxisBar(c, host, sc, opts, true, corner)
+	if opts.Horizontal {
+		ui.Show(func() bool { return opts.Scroll.MaxX() > 0.5 }, func() {
+			renderOverlayAxisBar(host, sc, opts, true)
+		})
 	}
 }
 
-func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScrollbarOptions, horizontal bool, corner float32) {
+func renderOverlayAxisBar(host, sc ui.Element, opts OverlayScrollbarOptions, horizontal bool) {
+	c := ui.Current()
 	axisTag := "v"
 	if horizontal {
 		axisTag = "h"
 	}
-	st := ui.Local(host, "overlay-sb-"+opts.Key+"-"+axisTag, func() overlayAxisState {
-		return overlayAxisState{hoveredLandmark: -1}
+	st := &overlayAxisState{
+		hoveredLandmark: -1,
+		accent:          AccentFor(),
+	}
+	landmarkExpanded := ui.NewSignal(false)
+	ui.OnCleanup(func() {
+		if st.cancelCollapse != nil {
+			st.cancelCollapse()
+			st.cancelCollapse = nil
+		}
 	})
-	now := c.Now()
+
+	hitW := opts.HitZoneWidth
+	hasLandmarks := !horizontal && len(opts.Landmarks) > 0
+	cornerFor := func() float32 {
+		if horizontal {
+			if opts.Vertical && opts.Scroll.MaxY() > 0.5 {
+				return ScrollbarGutter
+			}
+			return 0
+		}
+		if opts.Horizontal && opts.Scroll.MaxX() > 0.5 {
+			return ScrollbarGutter
+		}
+		return 0
+	}
+
+	var bar ui.Element
+	barKey := "overlay-bar-" + opts.Key + "-" + axisTag
+	switch {
+	case horizontal && opts.StickyHorizontal:
+		wrap := ui.Box().Key("overlay-sticky-"+opts.Key+"-"+axisTag).
+			Style(
+				s.Position(s.Absolute),
+				s.Top(0),
+				s.Bottom(0),
+				s.Left(opts.LeftInset),
+				s.Right(func() float32 { return opts.RightInset + cornerFor() }),
+				s.Direction(s.Vertical),
+				s.Justify(s.End),
+			).PassThrough(true)
+		wrap.Children(func() {
+			bar = ui.Box().Key(barKey).
+				Style(
+					s.Position(s.Sticky),
+					s.Bottom(opts.BottomInset),
+					s.Width(s.Fill),
+					s.Height(hitW),
+				).KeepFocus()
+		})
+	case horizontal:
+		bar = ui.Box().Key(barKey).
+			Style(
+				s.Position(s.Absolute),
+				s.Left(opts.LeftInset),
+				s.Right(func() float32 { return opts.RightInset + cornerFor() }),
+				s.Bottom(opts.BottomInset),
+				s.Height(hitW),
+			).KeepFocus()
+	default:
+		bar = ui.Box().Key(barKey).
+			Style(
+				s.Position(s.Absolute),
+				s.Top(opts.TopInset),
+				s.Bottom(func() float32 { return opts.BottomInset + cornerFor() }),
+				s.Right(opts.RightInset),
+				s.Width(func() float32 {
+					if hasLandmarks && landmarkExpanded.Get() {
+						return max(hitW, landmarkStripWidth)
+					}
+					return hitW
+				}),
+			).KeepFocus()
+	}
+
+	ui.Effect(func() {
+		x, y := opts.Scroll.X(), opts.Scroll.Y()
+		maxX, maxY := opts.Scroll.MaxX(), opts.Scroll.MaxY()
+		hs := host.Size().Get()
+		ss := sc.Size().Get()
+		_ = c.Theme()
+		prefs := c.Preferences()
+
+		st.curX, st.curY = x, y
+		st.maxX, st.maxY = maxX, maxY
+		st.hostW, st.hostH = hs.Width, hs.Height
+		st.scW, st.scH = ss.Width, ss.Height
+		st.highContrast = prefs.HighContrast
+		st.reduced = prefs.ReduceMotion || MotionInstant()
+		st.accent = AccentFor()
+
+		curOff := y
+		if horizontal {
+			curOff = x
+		}
+		if !st.offsetInited {
+			st.offsetInited = true
+			st.lastOffset = curOff
+		} else if absDiff(curOff, st.lastOffset) > 0.25 {
+			st.lastOffset = curOff
+			st.lastActivity = c.Now()
+		}
+		bar.Repaint()
+	})
+
+	setExpanded := func(on bool) {
+		if !hasLandmarks {
+			return
+		}
+		if on {
+			if st.cancelCollapse != nil {
+				st.cancelCollapse()
+				st.cancelCollapse = nil
+			}
+			landmarkExpanded.Set(true)
+			return
+		}
+		landmarkExpanded.Set(false)
+	}
+	scheduleCollapse := func() {
+		if !hasLandmarks || st.hovered || st.dragging {
+			return
+		}
+		if st.cancelCollapse != nil {
+			st.cancelCollapse()
+			st.cancelCollapse = nil
+		}
+		if st.reduced || MotionInstant() {
+			landmarkExpanded.Set(false)
+			return
+		}
+		st.cancelCollapse = c.After(400*time.Millisecond, func() {
+			st.cancelCollapse = nil
+			if !st.hovered && !st.dragging {
+				landmarkExpanded.Set(false)
+			}
+		})
+	}
+
+	wireOverlayBarInput(bar, host, sc, opts, horizontal, st, setExpanded, scheduleCollapse)
+
+	bar.Draw(func(p *ui.Painter, r ui.Rect) {
+		drawOverlayAxisBar(p, r, host, sc, opts, horizontal, st)
+	})
+}
+
+func drawOverlayAxisBar(p *ui.Painter, r ui.Rect, host, sc ui.Element, opts OverlayScrollbarOptions, horizontal bool, st *overlayAxisState) {
+	now := p.Now()
 	dt := frameDeltaSeconds(st, now)
-	prefs := c.Preferences()
-	reduced := prefs.ReduceMotion || MotionInstant(c)
-	highContrast := prefs.HighContrast
-	th := c.Theme()
-	sbStyle := th.ScrollbarStyle.Resolve(th)
-	t := TokensOf(c)
+	reduced := st.reduced || p.ReduceMotion() || MotionInstant()
 
 	hostRect := elementRect(host)
 	scRect := elementRect(sc)
-	scroll := opts.Scroll
-
 	var viewLen, maxOff, curOff, trackLen float32
 	if horizontal {
 		viewLen = scRect.W
-		maxOff = scroll.MaxX
-		curOff = scroll.X
-		trackLen = max(0, hostRect.W-opts.LeftInset-opts.RightInset-corner)
+		if viewLen <= 0 {
+			viewLen = st.scW
+		}
+		maxOff = st.maxX
+		curOff = st.curX
+		trackLen = r.W
 	} else {
 		viewLen = scRect.H
-		maxOff = scroll.MaxY
-		curOff = scroll.Y
-		trackLen = max(0, hostRect.H-opts.TopInset-opts.BottomInset-corner)
-	}
-	contentLen := viewLen + maxOff
-	// Section 4: Sticky horizontal positioning inside parent vertical scroller.
-	stuck := false
-	bottomOffset := opts.BottomInset
-	parentRect := opts.ParentViewport
-	var parentScrollY float32
-	hasParent := false
-	if horizontal && opts.StickyHorizontal {
-		if parentRect.W <= 0 || parentRect.H <= 0 {
-			if pr, py, ok := ParentScrollViewport(c); ok {
-				parentRect, parentScrollY, hasParent = pr, py, true
-			}
-		} else {
-			hasParent = true
+		if viewLen <= 0 {
+			viewLen = st.scH
 		}
+		maxOff = st.maxY
+		curOff = st.curY
+		trackLen = r.H
 	}
-	parentDelta := float32(0)
-	if hasParent {
-		if !st.parentInited {
-			st.committedParentY = parentScrollY
-			st.lastBuiltParentY = parentScrollY
-			st.lastSeenHostY = hostRect.Y
-			st.parentInited = true
-		} else if absDiff(hostRect.Y, st.lastSeenHostY) > 0.25 {
-			// hostRect.Y only changes after layout commits a prior frame; advance committedParentY
-			// once per committed frame so multi-pass builds in the same frame keep the same delta.
-			st.committedParentY = st.lastBuiltParentY
-			st.lastSeenHostY = hostRect.Y
-		}
-		parentDelta = parentScrollY - st.committedParentY
-		st.lastBuiltParentY = parentScrollY
-	}
-	parentMoved := absDiff(parentDelta, 0) > 0.25
-
 	if viewLen <= 0 || maxOff <= 0.5 || trackLen <= 0 {
 		return
 	}
+	contentLen := viewLen + maxOff
 
-	if horizontal && opts.StickyHorizontal && hasParent && parentRect.W > 0 && parentRect.H > 0 && hostRect.H > 0 {
-		// hostRect.Y was committed at committedParentY; compensate by -parentDelta so the
-		// sticky bar tracks the visible bottom edge on the very same frame without lagging.
-		effectiveHostY := hostRect.Y - parentDelta
-		visTop := max(effectiveHostY, parentRect.Y)
-		visBot := min(effectiveHostY+hostRect.H, parentRect.Y+parentRect.H)
-		if effectiveHostY+hostRect.H > visBot+1 && visBot-visTop >= 32 {
-			stuck = true
-			bottomOffset = (effectiveHostY + hostRect.H) - visBot
+	stuck := false
+	if horizontal && opts.StickyHorizontal {
+		vis := p.Visible()
+		if hostRect.H > 0 {
+			visTop := max(hostRect.Y, vis.Y)
+			visBot := min(hostRect.Y+hostRect.H, vis.Y+vis.H)
+			if r.Y+r.H < hostRect.Y+hostRect.H-opts.BottomInset-1 && visBot-visTop >= 32 {
+				stuck = true
+			}
+			relY := r.Y - hostRect.Y
+			if !st.stickyRelInited {
+				st.stickyRelInited = true
+				st.lastStickyRelY = relY
+			} else if absDiff(relY, st.lastStickyRelY) > 0.25 {
+				st.lastStickyRelY = relY
+				if stuck {
+					st.lastActivity = now
+				}
+			}
 		}
 	}
 
-	// Track scroll & parent-scroll activity for WhenScrolling auto-hide.
-	if !st.offsetInited {
-		st.offsetInited = true
-		st.lastOffset = curOff
-	} else if absDiff(curOff, st.lastOffset) > 0.25 || (stuck && parentMoved) {
-		st.lastOffset = curOff
-		st.lastActivity = now
-	}
-
-	// Resolve landmarks along the vertical track.
 	var landmarks []resolvedLandmark
 	if !horizontal && len(opts.Landmarks) > 0 {
-		landmarks = resolveLandmarks(c, opts.Landmarks, scRect, scroll.Y, viewLen, contentLen, trackLen)
+		landmarks = resolveLandmarks(opts.Landmarks, scRect, curOff, viewLen, contentLen, trackLen)
 	}
 
-	// Compute target thumb length (40% cap, 32px floor) & exponential easing.
 	_, targetLen := ComputeScrollbarThumb(trackLen, viewLen, contentLen, curOff, ScrollbarMinThumbLength, ScrollbarMaxThumbRatio, ScrollbarEndInset)
 	thumbLen := targetLen
 	if st.dragging && st.dragThumbLen > 0 {
@@ -240,70 +365,62 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 		if absDiff(st.easedThumbLen, targetLen) < 0.35 {
 			st.easedThumbLen = targetLen
 		} else {
-			c.After(16 * time.Millisecond)
+			p.RepaintNext()
 		}
 		thumbLen = st.easedThumbLen
 	}
 	thumbStart := thumbStartForLen(trackLen, thumbLen, curOff, maxOff, ScrollbarEndInset)
 
-	// Hit-zone container positioned at the edge without occupying layout width.
-	hitW := opts.HitZoneWidth
-	trackBoxW := hitW
-	hasLandmarks := len(landmarks) > 0
-	if hasLandmarks && (st.landmarkAlpha > 0.02 || st.dragging) {
-		trackBoxW = max(hitW, landmarkStripWidth)
-	}
+	st.viewLen = viewLen
+	st.maxOff = maxOff
+	st.trackLen = trackLen
+	st.contentLen = contentLen
+	st.thumbStart = thumbStart
+	st.thumbLen = thumbLen
+	st.landmarks = landmarks
 
-	bar := ui.Box(c.Key("overlay-bar-" + opts.Key + "-" + axisTag)).Absolute().KeepFocus()
-	if horizontal {
-		bar.Left(opts.LeftInset).Right(opts.RightInset + corner).Bottom(bottomOffset).Height(hitW)
-	} else {
-		bar.Top(opts.TopInset).Bottom(opts.BottomInset + corner).Right(opts.RightInset).Width(trackBoxW)
-	}
-
-	hovered := bar.Hovered()
-	if hovered || st.dragging {
+	if st.hovered || st.dragging {
 		st.lastActivity = now
 	}
-	if !hovered && !st.dragging {
-		st.pointerTracked = false
-		st.hoveredLandmark = -1
-	}
 
-	// Compute visibility alpha per OS preference (Always vs WhenScrolling).
 	mode := SystemScrollbarVisibilityMode()
-	visAlpha, animatingVis := computeVisibilityAlpha(mode, hovered || st.dragging, st.lastActivity, now, reduced)
+	visAlpha, animatingVis := computeVisibilityAlpha(mode, st.hovered || st.dragging, st.lastActivity, now, reduced)
 	if animatingVis {
-		c.After(16 * time.Millisecond)
-	}
-	if mode == ScrollbarModeWhenScrolling && !hovered && !st.dragging && !st.lastActivity.IsZero() {
-		elapsed := now.Sub(st.lastActivity)
-		if elapsed < ScrollbarFadeDelay {
-			c.After(max(16*time.Millisecond, ScrollbarFadeDelay-elapsed))
+		p.RepaintNext()
+	} else if mode == ScrollbarModeWhenScrolling && !st.hovered && !st.dragging && !st.lastActivity.IsZero() {
+		if elapsed := now.Sub(st.lastActivity); elapsed < ScrollbarFadeDelay {
+			p.RepaintAfter(max(16*time.Millisecond, ScrollbarFadeDelay-elapsed))
 		}
 	}
 
-	// Animate hover widening (4px -> 8px) and landmark strip reveal.
 	targetHover := float32(0)
-	if hovered || st.dragging {
+	if st.hovered || st.dragging {
 		targetHover = 1
 	}
-	st.hoverProgress = stepToward(c, st.hoverProgress, targetHover, dt, 12, reduced)
-	if hasLandmarks {
+	var hoverMoving bool
+	st.hoverProgress, hoverMoving = stepToward(st.hoverProgress, targetHover, dt, 12, reduced)
+	if hoverMoving {
+		p.RepaintNext()
+	}
+
+	if len(landmarks) > 0 {
 		targetLM := float32(0)
-		if hovered || st.dragging {
+		if st.hovered || st.dragging {
 			targetLM = 1
 		}
-		st.landmarkAlpha = stepToward(c, st.landmarkAlpha, targetLM, dt, 10, reduced)
+		var lmMoving bool
+		st.landmarkAlpha, lmMoving = stepToward(st.landmarkAlpha, targetLM, dt, 10, reduced)
+		if lmMoving {
+			p.RepaintNext()
+		}
 	} else {
 		st.landmarkAlpha = 0
 	}
 
-	// Update drag position bubble label & fade-out alpha (140ms on release).
 	bubbleAlpha := float32(0)
 	if !horizontal && opts.GroupLabel != nil {
 		if st.dragging {
-			if lbl := opts.GroupLabel(scroll.Y + thumbStart + thumbLen/2); lbl != "" {
+			if lbl := opts.GroupLabel(curOff + thumbStart + thumbLen/2); lbl != "" {
 				st.bubbleLabel = lbl
 			}
 			if st.bubbleLabel != "" {
@@ -316,152 +433,54 @@ func renderOverlayAxisBar(c *ui.Context, host, sc ui.Element, opts OverlayScroll
 				bubbleAlpha = 0
 			} else {
 				bubbleAlpha = 1 - float32(elapsed)/float32(ScrollbarBubbleFadeDuration)
-				c.After(16 * time.Millisecond)
+				p.RepaintNext()
 			}
 		}
 	}
 
-	// Update hovered landmark index.
-	if hasLandmarks && st.pointerTracked && !st.dragging {
+	if len(landmarks) > 0 && st.pointerTracked && !st.dragging {
 		st.hoveredLandmark = findHoveredLandmark(landmarks, st.pointerLocalY)
 	} else {
 		st.hoveredLandmark = -1
 	}
 
-	// Wire HandleInput for thumb drag, track page-click, landmark click, and wheel forwarding.
-	bar.HandleInput(makeOverlayInputHandler(overlayInputSpec{
-		st:           st,
-		scroll:       scroll,
-		horizontal:   horizontal,
-		hitW:         hitW,
-		trackBoxW:    trackBoxW,
-		trackLen:     trackLen,
-		viewLen:      viewLen,
-		contentLen:   contentLen,
-		maxOff:       maxOff,
-		thumbStart:   thumbStart,
-		thumbLen:     thumbLen,
-		reduced:      reduced,
-		landmarks:    landmarks,
-		onUserScroll: opts.OnUserScroll,
-	}))
-
-	// Paint track, thumb, landmarks, hover card, and drag position bubble.
+	if visAlpha <= 0.005 && bubbleAlpha <= 0.005 && st.landmarkAlpha <= 0.005 {
+		return
+	}
+	th := p.Theme()
+	sbStyle := th.ScrollbarStyle.Resolve(th)
+	if !st.tokensReady || st.lastTheme != th || st.lastAccent != st.accent || st.lastHC != st.highContrast {
+		st.tokens = overlayTokensForTheme(th, st.accent, st.highContrast)
+		st.lastTheme = th
+		st.lastAccent = st.accent
+		st.lastHC = st.highContrast
+		st.tokensReady = true
+	}
 	surfaceColor := opts.SurfaceColor
 	if surfaceColor.A == 0 {
-		surfaceColor = t.Color.Surface
+		surfaceColor = st.tokens.Color.Surface
 	}
-	bar.Draw(func(p *ui.Painter, r ui.Rect) {
-		if hasParent {
-			// Draw runs strictly after layout & commit for this frame, so host's committed Y
-			// now matches this frame's parentScrollY.
-			st.committedParentY = parentScrollY
-		}
-		if visAlpha <= 0.005 && bubbleAlpha <= 0.005 && st.landmarkAlpha <= 0.005 {
-			return
-		}
-		paintOverlayBar(p, r, overlayPaintSpec{
-			horizontal:      horizontal,
-			stuck:           stuck,
-			hovered:         hovered,
-			dragging:        st.dragging,
-			highContrast:    highContrast,
-			dark:            th.Dark,
-			mode:            mode,
-			sbStyle:         sbStyle,
-			tokens:          t,
-			surfaceColor:    surfaceColor,
-			visAlpha:        visAlpha,
-			hoverProgress:   st.hoverProgress,
-			thumbStart:      thumbStart,
-			thumbLen:        thumbLen,
-			landmarks:       landmarks,
-			landmarkAlpha:   st.landmarkAlpha,
-			pointerTracked:  st.pointerTracked,
-			pointerLocalY:   st.pointerLocalY,
-			hoveredLandmark: st.hoveredLandmark,
-			bubbleLabel:     st.bubbleLabel,
-			bubbleAlpha:     bubbleAlpha,
-		})
+	paintOverlayBar(p, r, overlayPaintSpec{
+		horizontal:      horizontal,
+		stuck:           stuck,
+		hovered:         st.hovered,
+		dragging:        st.dragging,
+		highContrast:    st.highContrast,
+		dark:            th.Dark,
+		mode:            mode,
+		sbStyle:         sbStyle,
+		tokens:          st.tokens,
+		surfaceColor:    surfaceColor,
+		visAlpha:        visAlpha,
+		hoverProgress:   st.hoverProgress,
+		thumbStart:      thumbStart,
+		thumbLen:        thumbLen,
+		landmarks:       landmarks,
+		landmarkAlpha:   st.landmarkAlpha,
+		pointerTracked:  st.pointerTracked,
+		pointerLocalY:   st.pointerLocalY,
+		hoveredLandmark: st.hoveredLandmark,
+		bubbleLabel:     st.bubbleLabel,
+		bubbleAlpha:     bubbleAlpha,
 	})
-}
-
-func thumbStartForLen(trackLen, thumbLen, offset, maxOff, endInset float32) float32 {
-	inner := max(trackLen-2*endInset, 0)
-	travel := max(inner-thumbLen, 0)
-	frac := float32(0)
-	if maxOff > 0 {
-		frac = max(0, min(offset/maxOff, 1))
-	}
-	return endInset + travel*frac
-}
-
-func computeVisibilityAlpha(mode ScrollbarVisibilityMode, active bool, lastActivity, now time.Time, reduced bool) (alpha float32, animating bool) {
-	if mode == ScrollbarModeAlways {
-		return 1, false
-	}
-	if active {
-		return 1, false
-	}
-	if lastActivity.IsZero() {
-		return 0, false
-	}
-	elapsed := now.Sub(lastActivity)
-	if elapsed < ScrollbarFadeDelay {
-		return 1, false
-	}
-	if reduced {
-		return 0, false
-	}
-	fadeElapsed := elapsed - ScrollbarFadeDelay
-	if fadeElapsed >= ScrollbarFadeDuration {
-		return 0, false
-	}
-	return 1 - float32(fadeElapsed)/float32(ScrollbarFadeDuration), true
-}
-
-func frameDeltaSeconds(st *overlayAxisState, now time.Time) float32 {
-	if st.lastFrameTime.IsZero() {
-		st.lastFrameTime = now
-		return 0.016
-	}
-	dt := float32(now.Sub(st.lastFrameTime).Seconds())
-	st.lastFrameTime = now
-	if dt <= 0 {
-		return 0.001
-	}
-	if dt > 0.1 {
-		return 0.1
-	}
-	return dt
-}
-
-func stepToward(c *ui.Context, current, target, dt, rate float32, reduced bool) float32 {
-	if reduced {
-		return target
-	}
-	if absDiff(current, target) < 0.01 {
-		return target
-	}
-	alpha := float32(1 - math.Exp(float64(-rate*dt)))
-	next := current + (target-current)*alpha
-	if absDiff(next, target) < 0.01 {
-		return target
-	}
-	c.After(16 * time.Millisecond)
-	return next
-}
-
-func elementRect(el ui.Element) ui.Rect {
-	if r := el.Bounds(); r.W > 0 && r.H > 0 {
-		return r
-	}
-	return el.LayoutBounds()
-}
-
-func absDiff(a, b float32) float32 {
-	if a > b {
-		return a - b
-	}
-	return b - a
 }

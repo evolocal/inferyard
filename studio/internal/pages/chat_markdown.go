@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -232,8 +233,8 @@ func splitTableRow(line string) []string {
 	return parts
 }
 
-func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string, buf *design.StreamBuffer) {
-	t := tokens(c)
+func (s *viewState) renderChatMarkdownBlocks(msgID, raw string, buf *design.StreamBuffer) {
+	t := tokens()
 	// Keep progressive Markdown active throughout both SSE streaming and the ~0.3s end-flush.
 	streaming := buf != nil && (buf.Streaming() || !buf.AllRevealed())
 	normalized := normalizeStreamingMarkdown(raw, streaming)
@@ -242,107 +243,105 @@ func (s *viewState) renderChatMarkdownBlocks(c *ui.Context, msgID, raw string, b
 		buf:       buf,
 		visible:   raw,
 		streaming: streaming,
-		dark:      c.Theme().Dark,
-		reduced:   !motionAnimated(c),
+		dark:      currentTheme().Dark,
+		reduced:   !motionAnimated(),
 	}
 	for idx, blk := range blocks {
 		key := fmt.Sprintf("%s-%d", msgID, idx)
-		ui.Column(c.Key(fmt.Sprintf("md-blk-%s-%d-%d", msgID, idx, blk.kind))).FillWidth().MinWidth(0).Children(func() {
+		ui.Column().Key(fmt.Sprintf("md-blk-%s-%d-%d", msgID, idx, blk.kind)).Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 			switch blk.kind {
 			case mdHeading:
 				size := pick(blk.level <= 2, t.Type.Section*1.12, t.Type.Body*1.04)
 				topPad := pick(idx == 0, float32(0), t.Space.Rel.Tight)
-				ui.Box(c.Key("md-h-"+key)).FillWidth().Padding(topPad, 0, 0, 0).Children(func() {
-					cur.renderInline(c, "h-"+key, blk.text, ui.Font{
-						Family: geistFontFamily, Size: size, Weight: 600, LineHeight: 1.4,
-					}, t.Color.FgPrimary)
+				ui.Box().Key("md-h-"+key).Style(style.Width(style.Fill), style.Padding(topPad, 0, 0, 0)).Children(func() {
+					cur.renderInline("h-"+key, blk.text, ui.Font{
+						Family: geistFontFamily, Size: size, Weight: 600,
+					}, 1.4, t.Color.FgPrimary)
 				})
 			case mdParagraph:
-				cur.renderInline(c, "p-"+key, blk.text, ui.Font{
-					Family: geistFontFamily, Size: t.Type.Body, LineHeight: 1.65,
-				}, t.Color.FgPrimary)
+				cur.renderInline("p-"+key, blk.text, ui.Font{
+					Family: geistFontFamily, Size: t.Type.Body,
+				}, 1.65, t.Color.FgPrimary)
 			case mdBulletList:
-				ui.Column(c.Key("md-ul-" + key)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Column().Key("md-ul-"+key).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					for j, item := range blk.items {
-						ui.Row(c.Key(fmt.Sprintf("ul-%d", j))).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Padding(0, 0, 0, t.Space.Inset.ControlY).Children(func() {
-							ui.Box(c).Width(14).Shrink(0).Padding(t.Space.Inset.NestedY, 0, 0, t.Space.Inset.ControlY).Children(func() {
-								ui.Box(c).Size(4.5, 4.5).Radius(t.Radius.Full).Background(t.Color.FgTertiary)
+						ui.Row().Key(fmt.Sprintf("ul-%d", j)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight), style.Padding(0, 0, 0, t.Space.Inset.ControlY)).Children(func() {
+							ui.Box().Style(style.Width(14), style.NoShrink(true), style.Padding(t.Space.Inset.NestedY, 0, 0, t.Space.Inset.ControlY)).Children(func() {
+								ui.Box().Style(style.Width(4.5), style.Height(4.5), style.Radius(t.Radius.Full), style.Background(t.Color.FgTertiary))
 							})
-							cur.renderInline(c, fmt.Sprintf("ul-%s-%d", key, j), item, ui.Font{
-								Family: geistFontFamily, Size: t.Type.Body, LineHeight: 1.6,
-							}, t.Color.FgPrimary).Grow(1).MinWidth(0)
+							cur.renderInline(fmt.Sprintf("ul-%s-%d", key, j), item, ui.Font{
+								Family: geistFontFamily, Size: t.Type.Body,
+							}, 1.6, t.Color.FgPrimary).Style(style.Grow(1), style.MinWidth(0))
 						})
 					}
 				})
 			case mdOrderedList:
-				ui.Column(c.Key("md-ol-" + key)).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
+				ui.Column().Key("md-ol-"+key).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					for j, item := range blk.items {
-						ui.Row(c.Key(fmt.Sprintf("ol-%d", j))).FillWidth().AlignItems(ui.Start).Gap(t.Space.Rel.Tight).Children(func() {
-							ui.Text(c, fmt.Sprintf("%d.", j+1)).FontSize(t.Type.Body).LineHeight(1.6).FontFeatures("tnum").
-								TextColor(t.Color.FgTertiary).MinWidth(20).Shrink(0).SingleLine()
-							cur.renderInline(c, fmt.Sprintf("ol-%s-%d", key, j), item, ui.Font{
-								Family: geistFontFamily, Size: t.Type.Body, LineHeight: 1.6,
-							}, t.Color.FgPrimary).Grow(1).MinWidth(0)
+						ui.Row().Key(fmt.Sprintf("ol-%d", j)).Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+							ui.Textf("%d.", j+1).Style(style.FontSize(t.Type.Body), style.LineHeight(1.6), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.MinWidth(20), style.NoShrink(true), style.SingleLine(true))
+							cur.renderInline(fmt.Sprintf("ol-%s-%d", key, j), item, ui.Font{
+								Family: geistFontFamily, Size: t.Type.Body,
+							}, 1.6, t.Color.FgPrimary).Style(style.Grow(1), style.MinWidth(0))
 						})
 					}
 				})
 			case mdQuote:
-				ui.Row(c.Key("md-q-" + key)).FillWidth().Gap(t.Space.Rel.Group).Padding(t.Space.Inset.ControlY).Children(func() {
-					ui.Box(c).Width(2.5).FillHeight().Shrink(0).Radius(2).Background(t.Color.BorderStrong)
-					cur.renderInline(c, "q-"+key, blk.text, ui.Font{
-						Family: geistFontFamily, Size: t.Type.Body, LineHeight: 1.6,
-					}, t.Color.FgSecondary).Grow(1).MinWidth(0)
+				ui.Row().Key("md-q-"+key).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.ControlY)).Children(func() {
+					ui.Box().Style(style.Width(2.5), style.Height(style.Fill), style.NoShrink(true), style.Radius(2), style.Background(t.Color.BorderStrong))
+					cur.renderInline("q-"+key, blk.text, ui.Font{
+						Family: geistFontFamily, Size: t.Type.Body,
+					}, 1.6, t.Color.FgSecondary).Style(style.Grow(1), style.MinWidth(0))
 				})
 			case mdTable:
-				s.renderChatMarkdownTable(c, key, blk.headers, blk.rows, cur)
+				s.renderChatMarkdownTable(key, blk.headers, blk.rows, cur)
 			case mdRule:
-				ui.Box(c.Key("md-hr-"+key)).FillWidth().Padding(t.Space.Inset.ControlY, 0).Children(func() { cardDivider(c) })
+				ui.Box().Key("md-hr-"+key).Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() { cardDivider() })
 			case mdCode:
-				s.renderChatMarkdownCodeBlock(c, key, blk.lang, blk.text, cur)
+				s.renderChatMarkdownCodeBlock(key, blk.lang, blk.text, cur)
 			}
 		})
 	}
 }
 
-func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers []string, rows [][]string, cur *mdStreamCursor) {
-	t := tokens(c)
+func (s *viewState) renderChatMarkdownTable(key string, headers []string, rows [][]string, cur *mdStreamCursor) {
+	t := tokens()
 	cols := len(headers)
 	if cols == 0 {
 		return
 	}
-	outer := ui.Column(c.Key("md-tbl-"+key)).FillWidth().MinWidth(0).Radius(t.Radius.Control).Clip().
-		Background(t.Color.Surface).Border(1, t.Color.BorderSubtle)
-	availW := max(float32(220), containerWidth(c, outer, 0)-2)
-	minColW := max(float32(110), 110*fontScaleFactor(c))
+	outer := ui.Column().Key("md-tbl-"+key).Style(style.Width(style.Fill), style.MinWidth(0), style.Radius(t.Radius.Control), style.Overflow(style.Clip), style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle))
+	availW := max(float32(220), containerWidth(outer, 0)-2)
+	minColW := max(float32(110), 110*fontScaleFactor())
 	tableW := max(availW, float32(cols)*minColW)
 	outer.Children(func() {
-		studioHorizontalOverlayScroll(c, "md-tbl-"+key, horizontalOverlayOptions{
+		studioHorizontalOverlayScroll("md-tbl-"+key, horizontalOverlayOptions{
 			SurfaceColor:     t.Color.Surface,
 			StickyHorizontal: true,
 			ReserveBottomPad: true,
 		}, func() {
-			ui.Column(c).Width(tableW).Shrink(0).Children(func() {
-				ui.Grid(c).FillWidth().Columns(cols).Background(t.Color.Sunken).Children(func() {
+			ui.Column().Style(style.Width(tableW), style.NoShrink(true)).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Background(t.Color.Sunken)).Children(func() {
 					for hi, h := range headers {
-						ui.Box(c).FillWidth().MinWidth(0).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-							cur.renderInline(c, fmt.Sprintf("th-%s-%d", key, hi), h, ui.Font{
+						ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
+							cur.renderInline(fmt.Sprintf("th-%s-%d", key, hi), h, ui.Font{
 								Family: geistFontFamily, Size: t.Type.Caption, Weight: 600,
-							}, t.Color.FgSecondary).MinWidth(0)
+							}, 0, t.Color.FgSecondary).Style(style.MinWidth(0))
 						})
 					}
 				})
 				for rIdx, row := range rows {
-					cardDivider(c)
-					ui.Grid(c.Key(fmt.Sprintf("r-%d", rIdx))).FillWidth().Columns(cols).Children(func() {
+					cardDivider()
+					ui.Box().Key(fmt.Sprintf("r-%d", rIdx)).Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1)))).Children(func() {
 						for ci := range cols {
 							cell := ""
 							if ci < len(row) {
 								cell = row[ci]
 							}
-							ui.Box(c).FillWidth().MinWidth(0).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-								cur.renderInline(c, fmt.Sprintf("td-%s-%d-%d", key, rIdx, ci), cell, ui.Font{
-									Family: geistFontFamily, Size: t.Type.Caption, LineHeight: 1.45, Features: "tnum",
-								}, t.Color.FgPrimary).MinWidth(0)
+							ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
+								cur.renderInline(fmt.Sprintf("td-%s-%d-%d", key, rIdx, ci), cell, ui.Font{
+									Family: geistFontFamily, Size: t.Type.Caption, Features: "tnum",
+								}, 1.45, t.Color.FgPrimary).Style(style.MinWidth(0))
 							})
 						}
 					})
@@ -352,33 +351,30 @@ func (s *viewState) renderChatMarkdownTable(c *ui.Context, key string, headers [
 	})
 }
 
-func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, rawCode string, cur *mdStreamCursor) {
-	t := tokens(c)
+func (s *viewState) renderChatMarkdownCodeBlock(key, rawLang, rawCode string, cur *mdStreamCursor) {
+	t := tokens()
 	lang := strings.TrimSpace(rawLang)
 	displayLang := lang
 	if displayLang == "" {
-		displayLang = tr(c, "chat.code.plain")
+		displayLang = tr("chat.code.plain")
 	}
-	codeBg := pick(c.Theme().Dark, t.Color.Sunken, t.Color.Surface)
-	headBg := pick(c.Theme().Dark, t.Color.Surface, t.Color.Sunken)
+	codeBg := pick(currentTheme().Dark, t.Color.Sunken, t.Color.Surface)
+	headBg := pick(currentTheme().Dark, t.Color.Surface, t.Color.Sunken)
 	formatted := formatChatCodeBody(rawCode)
-	ui.Column(c.Key("chat-code-"+key)).FillWidth().MinWidth(0).Radius(10).Clip().
-		Background(codeBg).Border(1, t.Color.BorderSubtle).Children(func() {
-		ui.Row(c).FillWidth().MinWidth(0).MinHeight(32).AlignItems(ui.Center).Background(headBg).
-			Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Gap(t.Space.Rel.Tight).Children(func() {
-			langEl := ui.Text(c, displayLang).Font("monospace").FontWeight(500).FontSize(t.Type.ShellLabel).
-				TextColor(t.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine()
-			studioTooltipIfTruncated(c, langEl, displayLang, displayLang, t.Type.ShellLabel, false)
-			s.renderChatCopyAction(c, "code-"+key, tr(c, "chat.action.copy_code"), rawCode, true)
+	ui.Column().Key("chat-code-"+key).Style(style.Width(style.Fill), style.MinWidth(0), style.Radius(10), style.Overflow(style.Clip), style.Background(codeBg), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(32), style.Align(style.Center), style.Background(headBg), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Inset.ControlY, t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			langEl := ui.Text(displayLang).Style(style.Font("monospace"), style.FontWeight(500), style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+			studioTooltipIfTruncated(langEl, displayLang, displayLang, t.Type.ShellLabel, false)
+			s.renderChatCopyAction("code-"+key, tr("chat.action.copy_code"), rawCode, true)
 		})
-		cardDivider(c)
-		studioHorizontalOverlayScroll(c, "md-code-"+key, horizontalOverlayOptions{
+		cardDivider()
+		studioHorizontalOverlayScroll("md-code-"+key, horizontalOverlayOptions{
 			SurfaceColor:     codeBg,
 			StickyHorizontal: true,
 			ReserveBottomPad: true,
 		}, func() {
-			ui.Box(c).Shrink(0).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Children(func() {
-				spans := highlightCodeSpans(formatted, lang, c.Theme().Dark, t.Color.FgPrimary)
+			ui.Box().Style(style.NoShrink(true), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)).Children(func() {
+				spans := highlightCodeSpans(formatted, lang, currentTheme().Dark, t.Color.FgPrimary)
 				var buf *design.StreamBuffer
 				var off int
 				var spanOffs []int
@@ -389,15 +385,16 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 						spanOffs = mapCodeSpanOffsets(rawCode, spans, off)
 					}
 				}
-				design.StreamRichText(c, design.StreamTextOptions{
+				design.StreamRichText(design.StreamTextOptions{
 					Key:             "code-" + key,
 					Spans:           spans,
 					RuneOffset:      off,
 					SpanRuneOffsets: spanOffs,
-					Font:            ui.Font{Family: "monospace", Size: t.Type.Caption, LineHeight: 1.58, Lang: uiLang(c)},
+					Font:            ui.Font{Family: "monospace", Size: t.Type.Caption, Lang: uiLang()},
+					LineHeight:      1.58,
 					Color:           t.Color.FgPrimary,
-					Dark:            c.Theme().Dark,
-					Reduced:         !motionAnimated(c),
+					Dark:            currentTheme().Dark,
+					Reduced:         !motionAnimated(),
 					NoWrap:          true,
 					Selectable:      true,
 					Buffer:          buf,
@@ -407,7 +404,7 @@ func (s *viewState) renderChatMarkdownCodeBlock(c *ui.Context, key, rawLang, raw
 	})
 }
 
-func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
+func parseChatInlineSpans(raw string) []ui.Span {
 	var spans []ui.Span
 	var plain strings.Builder
 	flush := func() {
@@ -417,7 +414,7 @@ func parseChatInlineSpans(c *ui.Context, raw string) []ui.Span {
 		}
 	}
 	for i := 0; i < len(raw); {
-		if sp, next, ok := matchChatInlineSpan(c, raw, i); ok {
+		if sp, next, ok := matchChatInlineSpan(raw, i); ok {
 			flush()
 			spans = append(spans, sp)
 			i = next
@@ -449,30 +446,29 @@ func matchDelimitedInline(raw string, i int, delim string) (string, int, bool) {
 	return inner, start + end + len(delim), true
 }
 
-func chatInlineCodeSpan(c *ui.Context, text string) ui.Span {
-	t := tokens(c)
+func chatInlineCodeSpan(text string) ui.Span {
+	c := ui.Current()
+	t := tokens()
 	codeBg := pick(c.Theme().Dark, t.Color.SurfaceHover, t.Color.Sunken)
 	return ui.Span{
-		Text: text, Font: "monospace", Size: t.Type.Caption,
-		Color: t.Color.FgPrimary, Background: codeBg, Radius: t.Radius.XS,
-		PaddingX: t.Space.Rel.Atomic, PaddingY: t.Space.Scale.Zero,
+		Text: text, Style: style.Of(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Background(codeBg), style.Radius(t.Radius.XS), style.Padding(t.Space.Scale.Zero, t.Space.Rel.Atomic)),
 	}
 }
 
-func matchChatInlineSpan(c *ui.Context, raw string, i int) (ui.Span, int, bool) {
-	t := tokens(c)
+func matchChatInlineSpan(raw string, i int) (ui.Span, int, bool) {
+	t := tokens()
 	if code, next, ok := matchDelimitedInline(raw, i, "`"); ok {
-		return chatInlineCodeSpan(c, code), next, true
+		return chatInlineCodeSpan(code), next, true
 	}
 	if inner, next, ok := matchDelimitedInline(raw, i, "**"); ok {
-		return ui.Span{Text: inner, Weight: 600}, next, true
+		return ui.Span{Text: inner, Style: style.FontWeight(600)}, next, true
 	}
 	if inner, next, ok := matchDelimitedInline(raw, i, "~~"); ok {
-		return ui.Span{Text: inner, Strikethrough: true, Color: t.Color.FgSecondary}, next, true
+		return ui.Span{Text: inner, Style: style.Of(style.Strikethrough(true), style.TextColor(t.Color.FgSecondary))}, next, true
 	}
 	if raw[i] == '*' && (i+1 >= len(raw) || raw[i+1] != '*') {
 		if inner, next, ok := matchDelimitedInline(raw, i, "*"); ok {
-			return ui.Span{Text: inner, Italic: true}, next, true
+			return ui.Span{Text: inner, Style: style.Italic(true)}, next, true
 		}
 	}
 	return ui.Span{}, i, false

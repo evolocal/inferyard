@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -316,48 +317,48 @@ func remoteEngineRequest(node core.NodeSnapshot, family core.EngineFamilyCatalog
 	return req
 }
 
-func sidebarQueueLeading(c *ui.Context, running bool) {
-	col := stateColor(c, stateActive)
+func sidebarQueueLeading(running bool) {
+	col := stateColor(stateActive)
 	if running {
-		dotMatrix(c, dotMatrixOptions{
+		dotMatrix(dotMatrixOptions{
 			Key: "sidebar-queue-equalizer", Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
 			Size: 15, Grid: 5, Color: col, Decorative: true,
 		})
 		return
 	}
-	design.Icon(c, remixicon.Activity).Size(15, 15).TextColor(col).Role(ui.RoleNone)
+	design.Icon(remixicon.Activity).Style(style.Width(15), style.Height(15), style.TextColor(col)).Role(ui.RoleNone)
 }
 
-func queueTaskIndicator(c *ui.Context, running bool) {
-	ui.Box(c).Size(12, 12).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+func queueTaskIndicator(running bool) {
+	ui.Box().Style(style.Width(12), style.Height(12), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if running {
-			dotLoader(c, dots.PatternOrbit, 12, stateColor(c, stateActive), "")
+			dotLoader(dots.PatternOrbit, 12, stateColor(stateActive), "")
 			return
 		}
-		staticStatusDot(c, stateColor(c, stateNeutral))
+		staticStatusDot(stateColor(stateNeutral))
 	})
 }
 
-func (s *viewState) sidebarRemoteServiceRow(c *ui.Context) {
+func (s *viewState) sidebarRemoteServiceRow() {
 	running := 0
 	for _, service := range s.activeNode().Services {
 		if service.State == "running" || service.State == "starting" {
 			running++
 		}
 	}
-	label, kind, badgeText, dot := tr(c, "sidebar.status.service_idle"), stateNeutral, "", false
+	label, kind, badgeText, dot := tr("sidebar.status.service_idle"), stateNeutral, "", false
 	if running > 0 {
-		label, kind, dot = trf(c, "sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
+		label, kind, dot = trf("sidebar.status.services_running_count", "count", running), stateSuccess, running == 1
 		if running > 1 {
 			badgeText = fmt.Sprintf("%d", running)
 		}
 	}
-	s.sidebarStatusRow(c, sidebarStatusSpec{
+	s.sidebarStatusRow(sidebarStatusSpec{
 		key: "sidebar-remote-engine-status", label: label, ariaLabel: label,
 		badgeText: badgeText, dot: dot, kind: kind, progress: -1,
-		onClick: func() { s.navigateTo("services", "") },
+		onClick: func() { s.navigateTo("services", ""); s.notify() },
 		leading: func() {
-			design.Icon(c, remixicon.Server).Size(15, 15).TextColor(stateColor(c, kind)).Role(ui.RoleNone)
+			design.Icon(remixicon.Server).Style(style.Width(15), style.Height(15), style.TextColor(stateColor(kind))).Role(ui.RoleNone)
 		},
 	})
 }
@@ -369,8 +370,8 @@ func remoteNodeHasActiveJob(node core.NodeSnapshot) bool {
 func (s *viewState) openRemoteServiceLog(nodeID string, service core.EngineState) {
 	s.nodes.logReqSeq++
 	seq := s.nodes.logReqSeq
-	s.nodes.logTitle = s.serviceModelTitle(nil, service)
-	s.nodes.logText = tr(nil, "reports.list.loading")
+	s.nodes.logTitle = s.serviceModelTitle(service)
+	s.nodes.logText = tr("reports.list.loading")
 	s.nodes.logOpen = true
 	fetch := s.nodes.fetchRemoteServiceLogs
 	if fetch == nil && s.service != nil {

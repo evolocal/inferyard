@@ -3,10 +3,8 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"inferyard/studio/internal/design"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -173,26 +171,29 @@ func assetDeleteConfirmMessage(p pendingAssetDelete) string {
 	}
 }
 
-func (s *viewState) assetDeleteDialog(c *ui.Context, pending *pendingAssetDelete) {
-	c.Key("asset-delete-dialog")
-	title := tr(c, "models.delete.dialog_title")
-	switch confirmAlertDialog(c, &pending.open, title, title, assetDeleteConfirmMessage(*pending), tr(c, "models.delete.confirm_button"), "", true) {
-	case design.DialogConfirmed:
-		nodeID, kind, name, seq, expectedPath, expectedFP := pending.nodeID, pending.kind, pending.name, pending.seq, pending.path, pending.fingerprint
-		*pending = pendingAssetDelete{seq: seq}
-		if nodeID != "" && nodeID != core.LocalNodeID {
-			if node, ok := s.findNode(nodeID); ok {
-				s.deleteRemoteAsset(node, expectedPath, kind, name)
+func (s *viewState) assetDeleteDialog(pending *pendingAssetDelete) {
+	title := tr("models.delete.dialog_title")
+	confirmAlertDialog(&pending.open, title, title, assetDeleteConfirmMessage(*pending), tr("models.delete.confirm_button"), "", true,
+		func() {
+			nodeID, kind, name, seq, expectedPath, expectedFP := pending.nodeID, pending.kind, pending.name, pending.seq, pending.path, pending.fingerprint
+			*pending = pendingAssetDelete{seq: seq}
+			if nodeID != "" && nodeID != core.LocalNodeID {
+				if node, ok := s.findNode(nodeID); ok {
+					s.deleteRemoteAsset(node, expectedPath, kind, name)
+				}
+				s.notify()
+				return
 			}
-			return
-		}
-		s.deleteManagedAssetVerified(kind, name, expectedPath, expectedFP)
-	case design.DialogCancelled:
-		*pending = pendingAssetDelete{seq: pending.seq}
-	default:
-		if !pending.open && !pending.inspecting {
+			s.deleteManagedAssetVerified(kind, name, expectedPath, expectedFP)
+			s.notify()
+		},
+		func() {
 			*pending = pendingAssetDelete{seq: pending.seq}
-		}
+			s.notify()
+		},
+	)
+	if !pending.open && !pending.inspecting {
+		*pending = pendingAssetDelete{seq: pending.seq}
 	}
 }
 
@@ -223,20 +224,24 @@ func (s *viewState) revealAsset(kind, name string) {
 	}
 }
 
-func engineEligibilityBadgeMinWidth(c *ui.Context) float32 {
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), dotBadgeChrome(c, sizeSM),
-		tr(c, "engine.badge.eligible"), tr(c, "engine.badge.checking"), tr(c, "common.unavailable"), tr(c, "engine.badge.unknown"))
+func engineEligibilityBadgeMinWidth() float32 {
+	return dotBadgeMinWidth(currentTheme().Rem(.86), dotBadgeChrome(sizeSM),
+		tr("engine.badge.eligible"), tr("engine.badge.checking"), tr("common.unavailable"), tr("engine.badge.unknown"))
 }
 
-func (s *viewState) assetRowActions(c *ui.Context, target assetDeleteTarget, deletable bool, pending *pendingAssetDelete) {
+func (s *viewState) assetRowActions(target assetDeleteTarget, deletable bool, pending *pendingAssetDelete) {
 	if target.path != "" {
-		outlineIconButton(c, remixicon.FolderOpen, trf(c, "models.action.open_dir_label", "name", target.name)).
-			Disabled(s.busy).OnClick(func() { s.revealAsset(target.kind, target.name) })
+		outlineIconButton(remixicon.FolderOpen, trf("models.action.open_dir_label", "name", target.name)).
+			Disabled(s.busy).OnClick(func() {
+			s.revealAsset(target.kind, target.name)
+			s.notify()
+		})
 	}
 	if deletable {
-		dangerIconButton(c, remixicon.Trash, trf(c, "models.action.delete_label", "name", target.name)).
+		dangerIconButton(remixicon.Trash, trf("models.action.delete_label", "name", target.name)).
 			Disabled(s.busy || pending.inspecting).OnClick(func() {
 			s.openDeleteConfirm(pending, target)
+			s.notify()
 		})
 	}
 }

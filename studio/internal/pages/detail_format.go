@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"inferyard/studio/internal/design"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -25,30 +26,29 @@ func runTaskIcon(kind stateKind) func() *ui.SVG {
 	return kubai.FileText
 }
 
-func detailRunPathRow(c *ui.Context, key, runPathRaw string) {
-	tok := tokens(c)
-	collapseReveal(c, key, runPathRaw != "", 0, func() {
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(tok.Space.Rel.Tight).
-			Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX), materialSunken).Children(func() {
-			design.Icon(c, kubai.Folder).Size(14, 14).TextColor(tok.Color.FgSecondary).Shrink(0)
-			disp := trf(c, "detail.run_dir", "path", runPathRaw)
-			pathEl := ui.Text(c, disp).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle().Selectable()
-			studioTooltipIfTruncated(c, pathEl, disp, runPathRaw, tok.Type.Caption, false)
+func detailRunPathRow(key, runPathRaw string) {
+	tok := tokens()
+	collapseReveal(key, runPathRaw != "", 0, func() {
+		applyMaterial(ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(tok.Space.Rel.Tight), s.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX)), materialSunken).Children(func() {
+			design.Icon(kubai.Folder).Style(s.Width(14), s.Height(14), s.TextColor(tok.Color.FgSecondary), s.NoShrink(true))
+			disp := trf("detail.run_dir", "path", runPathRaw)
+			pathEl := ui.Text(disp).Style(s.FontSize(tok.Type.Caption), s.TextColor(tok.Color.FgSecondary), s.Grow(1), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle().Selectable()
+			studioTooltipIfTruncated(pathEl, disp, runPathRaw, tok.Type.Caption, false)
 		})
 	})
 }
 
-func detailWaitingProgressRow(c *ui.Context, key string, isRunning bool) {
-	tok := tokens(c)
-	ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(tok.Space.Rel.Tight).Children(func() {
-		ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+func detailWaitingProgressRow(key string, isRunning bool) {
+	tok := tokens()
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(tok.Space.Rel.Tight)).Children(func() {
+		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if isRunning {
-				dotLoader(c, dots.PatternPulse, 14, tok.Color.Active.Solid, "")
+				dotLoader(dots.PatternPulse, 14, tok.Color.Active.Solid, "")
 			} else {
-				staticStatusDot(c, tok.Color.Active.Solid)
+				staticStatusDot(tok.Color.Active.Solid)
 			}
 		})
-		prettyText(c, tr(c, "detail.waiting_progress")).FontSize(tok.Type.Caption).TextColor(tok.Color.FgSecondary)
+		prettyText(tr("detail.waiting_progress")).Style(s.FontSize(tok.Type.Caption), s.TextColor(tok.Color.FgSecondary))
 	})
 }
 
@@ -58,24 +58,24 @@ type caseOutcomes struct {
 	execFail int
 }
 
-func detailOutcomeBadges(c *ui.Context, outcomes caseOutcomes, total *int64) {
-	t := tokens(c)
-	badgeFont := c.Theme().Rem(.86)
+func detailOutcomeBadges(outcomes caseOutcomes, total *int64) {
+	t := tokens()
+	badgeFont := currentTheme().Rem(.86)
 	sampleMax := 999
 	if total != nil && int(*total) > sampleMax {
 		sampleMax = int(*total)
 	}
 	passKey, failKey := "pass", "fail"
-	passPrefix, failPrefix := reportQualityFor(c, &passKey), reportQualityFor(c, &failKey)
+	passPrefix, failPrefix := reportQualityFor(&passKey), reportQualityFor(&failKey)
 	padX := t.Space.Inset.NestedY*2 + 2
-	passMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
-	failMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
-	smBadge(c, fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, stateSuccess, stateNeutral), badgeSoft).MinWidth(passMinW)
-	smBadge(c, fmt.Sprintf("%s %d", failPrefix, outcomes.fail), pick(outcomes.fail > 0, stateDanger, stateNeutral), badgeSoft).MinWidth(failMinW)
+	passMinW := tabularSampleWidth(fmt.Sprintf("%s %d", passPrefix, sampleMax), badgeFont, 400) + padX
+	failMinW := tabularSampleWidth(fmt.Sprintf("%s %d", failPrefix, sampleMax), badgeFont, 400) + padX
+	smBadge(fmt.Sprintf("%s %d", passPrefix, outcomes.pass), pick(outcomes.pass > 0, stateSuccess, stateNeutral), badgeSoft).Style(s.MinWidth(passMinW))
+	smBadge(fmt.Sprintf("%s %d", failPrefix, outcomes.fail), pick(outcomes.fail > 0, stateDanger, stateNeutral), badgeSoft).Style(s.MinWidth(failMinW))
 	if outcomes.execFail > 0 {
-		execFailPrefix := tr(c, "detail.outcome.exec_failed")
-		execFailMinW := tabularSampleWidth(c, fmt.Sprintf("%s %d", execFailPrefix, sampleMax), badgeFont, 400) + padX
-		smBadge(c, fmt.Sprintf("%s %d", execFailPrefix, outcomes.execFail), stateDanger, badgeSoft).MinWidth(execFailMinW)
+		execFailPrefix := tr("detail.outcome.exec_failed")
+		execFailMinW := tabularSampleWidth(fmt.Sprintf("%s %d", execFailPrefix, sampleMax), badgeFont, 400) + padX
+		smBadge(fmt.Sprintf("%s %d", execFailPrefix, outcomes.execFail), stateDanger, badgeSoft).Style(s.MinWidth(execFailMinW))
 	}
 }
 
@@ -119,22 +119,26 @@ func progressHeadline(p *core.RunProgress) string {
 	return label
 }
 
-func caseQuality(item core.CaseProgress) string { return caseQualityFor(nil, item) }
+func caseQuality(item core.CaseProgress) string {
+	return caseQualityFor(item)
+}
 
-func caseQualityFor(c *ui.Context, item core.CaseProgress) string {
+func caseQualityFor(item core.CaseProgress) string {
 	if item.QualityState == nil || *item.QualityState == "" {
 		return "—"
 	}
-	return reportQualityFor(c, item.QualityState)
+	return reportQualityFor(item.QualityState)
 }
 
-func caseErrorCategoryFor(_ *ui.Context, item core.CaseProgress) string {
-	return optionalTextFor(nil, item.ErrorCategory)
+func caseErrorCategoryFor(item core.CaseProgress) string {
+	return optionalTextFor(item.ErrorCategory)
 }
 
-func optionalText(value *string) string { return optionalTextFor(nil, value) }
+func optionalText(value *string) string {
+	return optionalTextFor(value)
+}
 
-func optionalTextFor(_ *ui.Context, value *string) string {
+func optionalTextFor(value *string) string {
 	if value == nil || *value == "" {
 		return "—"
 	}

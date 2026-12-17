@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
@@ -163,25 +162,25 @@ func TestReportViewDerivedCacheInvalidatesOnQueryFilterRunAndLocale(t *testing.T
 	var firstPtr, secondPtr *indexedReportRequest
 	var gotQuery, gotFilter, gotRun1, gotZhMath []indexedReportRequest
 	ran := false
-	tt := testUI(func(c *ui.Context) {
+	tt := testUI(func() {
 		if ran {
 			return
 		}
 		ran = true
 		r.run, r.requestsQuery, r.requestsFilter = 0, "", ""
-		a := r.filteredRequests(c, r.index.Runs[r.run].Requests)
-		b := r.filteredRequests(c, r.index.Runs[r.run].Requests)
+		a := r.filteredRequests(r.index.Runs[r.run].Requests)
+		b := r.filteredRequests(r.index.Runs[r.run].Requests)
 		if len(a) == 3 && len(b) == 3 {
 			firstPtr, secondPtr = &a[0], &b[0]
 		}
 		r.requestsQuery = "case-qa-2"
-		gotQuery = r.filteredRequests(c, r.index.Runs[r.run].Requests)
+		gotQuery = r.filteredRequests(r.index.Runs[r.run].Requests)
 
 		r.requestsQuery, r.requestsFilter = "", "unscorable"
-		gotFilter = r.filteredRequests(c, r.index.Runs[r.run].Requests)
+		gotFilter = r.filteredRequests(r.index.Runs[r.run].Requests)
 
 		r.run, r.requestsFilter = 1, ""
-		gotRun1 = r.filteredRequests(c, r.index.Runs[r.run].Requests)
+		gotRun1 = r.filteredRequests(r.index.Runs[r.run].Requests)
 	}, 400, 200)
 	tt.Frame()
 
@@ -202,13 +201,13 @@ func TestReportViewDerivedCacheInvalidatesOnQueryFilterRunAndLocale(t *testing.T
 	r.run, r.requestsFilter = 0, ""
 	r.requestsQuery = l10n.T(l10n.LanguageZhHans, "common.category.math")
 	var gotEnMath []indexedReportRequest
-	ttEn := testUI(func(c *ui.Context) {
-		gotEnMath = r.filteredRequests(c, r.index.Runs[0].Requests)
+	ttEn := testUI(func() {
+		gotEnMath = r.filteredRequests(r.index.Runs[0].Requests)
 	}, 400, 200)
 	ttEn.Frame()
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
-	ttZh := testUI(func(c *ui.Context) {
-		gotZhMath = r.filteredRequests(c, r.index.Runs[0].Requests)
+	ttZh := testUI(func() {
+		gotZhMath = r.filteredRequests(r.index.Runs[0].Requests)
 	}, 400, 200)
 	ttZh.Frame()
 	if len(gotEnMath) != 0 {
@@ -354,12 +353,12 @@ func TestCommunityAuthDiskCheckThrottlesAndInvalidatesOnPathChange(t *testing.T)
 
 func TestTokensCacheInvalidatesOnAccentAndThemeChange(t *testing.T) {
 	var first, second, afterAccent designTokens
-	tt := testUI(func(c *ui.Context) {
-		design.SetWindowAccent(c, design.AccentCobalt)
-		first = tokens(c)
-		second = tokens(c)
-		design.SetWindowAccent(c, design.AccentTeal)
-		afterAccent = tokens(c)
+	tt := testUI(func() {
+		design.SetWindowAccent(design.AccentCobalt)
+		first = tokens()
+		second = tokens()
+		design.SetWindowAccent(design.AccentTeal)
+		afterAccent = tokens()
 	}, 400, 200)
 	tt.Frame()
 	if first != second {

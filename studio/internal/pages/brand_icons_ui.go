@@ -4,42 +4,52 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/icons/kubai"
 )
 
-func renderModelSourceLogo(c *ui.Context, rawURL, sourceLabel string, size float32, fallbackTint ui.Color) {
+func renderModelSourceLogo(rawURL, sourceLabel string, size float32, fallbackTint style.Color) {
 	hint := strings.ToLower(strings.TrimSpace(rawURL + " " + sourceLabel))
 	switch {
 	case strings.Contains(hint, "huggingface"):
-		ui.Image(c, svgBrandHuggingFace).Size(size, size).Shrink(0)
+		ui.Image(svgBrandHuggingFace).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	case strings.Contains(hint, "modelscope"):
-		ui.Image(c, svgBrandModelScope).Size(size, size).Shrink(0)
+		ui.Image(svgBrandModelScope).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	default:
-		design.Icon(c, kubai.Globe).Size(size, size).Shrink(0).TextColor(fallbackTint)
+		design.Icon(kubai.Globe).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fallbackTint))
 	}
 }
 
-func brandIconTileBg(c *ui.Context) ui.Color {
-	t := tokens(c)
-	if c.Theme().Dark {
+func brandIconTileBg() style.Color {
+	c := ui.Current()
+	t := tokens()
+	if c != nil && c.Theme().Dark {
 		return t.Color.Elevated
 	}
 	return t.Color.Sunken
 }
 
-func brandIconBox(c *ui.Context, size, radius float32, render func()) {
-	t := tokens(c)
+func brandIconBox(size, radius float32, render func()) {
+	t := tokens()
 	if radius <= 0 {
 		radius = t.Radius.SM
 	}
-	ui.Box(c).Size(size, size).Radius(radius).Shrink(0).
-		Background(brandIconTileBg(c)).Border(1, t.Color.BorderSubtle).
-		AlignItems(ui.Center).Justify(ui.Center).Children(render)
+	ui.Box().Style(
+		style.Width(size),
+		style.Height(size),
+		style.Radius(radius),
+		style.NoShrink(true),
+		style.Background(brandIconTileBg),
+		style.BorderWidth(1),
+		style.BorderColor(func() style.Color { return tokens().Color.BorderSubtle }),
+		style.Align(style.Center),
+		style.Justify(style.Center),
+	).Children(render)
 }
 
-func modelIconBox(c *ui.Context, modelName string, size, radius float32) {
-	brandIconBox(c, size, radius, func() { renderBrandModelIcon(c, modelName, size*0.64) })
+func modelIconBox(modelName string, size, radius float32) {
+	brandIconBox(size, radius, func() { renderBrandModelIcon(modelName, size*0.64) })
 }
 
 func engineIconKind(name string) stateKind {
@@ -58,30 +68,55 @@ func engineIconKind(name string) stateKind {
 	}
 }
 
-func engineIconBox(c *ui.Context, name string, size, radius float32) {
-	brandIconBox(c, size, radius, func() { renderBrandEngineIcon(c, name, size*0.62, tokens(c).Color.FgPrimary) })
+func engineIconBox(name string, size, radius float32) {
+	brandIconBox(size, radius, func() { renderBrandEngineIcon(name, size*0.62, tokens().Color.FgPrimary) })
 }
 
-func enginePillWithHint(c *ui.Context, label, hint string) {
+func enginePillWithHint(label, hint string) {
 	if strings.TrimSpace(hint) == "" {
 		hint = label
 	}
-	engineBadge(c, label, hint, engineIconKind(hint), 400)
+	engineBadge(label, hint, engineIconKind(hint), 400)
 }
 
-func engineBadge(c *ui.Context, label, hint string, kind stateKind, weight int) ui.Element {
-	t := tokens(c)
-	scale := stateScale(c, kind)
-	fontSize := c.Theme().Rem(.86)
-	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(22).Gap(t.Space.Rel.Atomic).
-		Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY).Radius(t.Radius.Full).Background(scale.SubtleBg).
-		Border(1, pick(c.Preferences().HighContrast, scale.Border, ui.Color{})).Label(label)
+func engineBadge(label, hint string, kind stateKind, weight int) ui.Element {
+	c := ui.Current()
+	t := tokens()
+	scale := stateScale(kind)
+	fontSize := ui.Untrack(c.Theme).Rem(.86)
+	borderColor := func() style.Color {
+		if c != nil && c.Preferences().HighContrast {
+			return stateScale(kind).Border
+		}
+		return style.Transparent
+	}
+	pill := ui.Row().Style(
+		style.NoShrink(true),
+		style.MaxWidth(style.Percent(100)),
+		style.MinWidth(0),
+		style.AlignSelf(style.Center),
+		style.Align(style.Center),
+		style.MinHeight(22),
+		style.Gap(t.Space.Rel.Atomic),
+		style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
+		style.Radius(t.Radius.Full),
+		style.Background(func() style.Color { return stateScale(kind).SubtleBg }),
+		style.BorderWidth(1),
+		style.BorderColor(borderColor),
+	).Label(label)
 	var txtEl ui.Element
 	pill.Children(func() {
-		renderBrandEngineIcon(c, hint, 12, scale.Fg)
-		txtEl = ui.Text(c, label).FontSize(fontSize).FontWeight(weight).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine().TruncateMiddle()
+		renderBrandEngineIcon(hint, 12, scale.Fg)
+		txtEl = ui.Text(label).Style(
+			style.FontSize(func() float32 { return c.Theme().Rem(.86) }),
+			style.FontWeight(style.Weight(weight)),
+			style.FontFeatures("tnum"),
+			style.TextColor(func() style.Color { return stateScale(kind).Fg }),
+			style.MinWidth(0),
+			style.SingleLine(true),
+		).TruncateMiddle()
 	})
-	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, weight)
+	tooltipOnParentIfTruncated(pill, txtEl, label, fontSize, weight)
 	return pill
 }
 
@@ -112,37 +147,34 @@ func (s *viewState) engineIconHint(name string) string {
 	return trimmed
 }
 
-func (s *viewState) enginePill(c *ui.Context, name string) {
-	enginePillWithHint(c, name, s.engineIconHint(name))
+func (s *viewState) enginePill(name string) {
+	enginePillWithHint(name, s.engineIconHint(name))
 }
 
-func inlineBadge(c *ui.Context, label string, kind stateKind, opts badgeOptions) ui.Element {
-	return badge(c, label, kind, opts).AlignSelf(ui.Center)
+func inlineBadge(label string, kind stateKind, opts badgeOptions) ui.Element {
+	return badge(label, kind, opts).Style(style.AlignSelf(style.Center))
 }
 
-func inlineButton(c *ui.Context, variant design.ButtonVariant, label string) ui.Element {
-	return sizedButton(c, variant, sizeSM, label).AlignSelf(ui.Center)
+func inlineButton(variant design.ButtonVariant, label string) ui.Element {
+	return sizedButton(variant, sizeSM, label).Style(style.AlignSelf(style.Center))
 }
 
-func chevronBox(c *ui.Context, expanded bool) {
-	t := tokens(c)
+func chevronBox(expanded bool) {
 	chev := kubai.ChevronRight
 	if expanded {
 		chev = kubai.ChevronDown
 	}
-	ui.Box(c).Size(20, 20).Shrink(0).AlignSelf(ui.Center).
-		AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-		design.Icon(c, chev).Size(14, 14).TextColor(t.Color.FgSecondary)
+	ui.Box().Style(style.Width(20), style.Height(20), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		design.Icon(chev).Style(style.Width(14), style.Height(14), style.TextColor(func() style.Color { return tokens().Color.FgSecondary }))
 	})
 }
 
-func sidebarIconSlot(c *ui.Context, fn func()) {
-	ui.Box(c).Size(16, 16).Shrink(0).AlignSelf(ui.Center).
-		AlignItems(ui.Center).Justify(ui.Center).Children(fn)
+func sidebarIconSlot(fn func()) {
+	ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center)).Children(fn)
 }
 
-func compactCard(c *ui.Context, el ui.Element, pad float32) (ui.Element, float32) {
-	t := tokens(c)
+func compactCard(el ui.Element, pad float32) (ui.Element, float32) {
+	t := tokens()
 	outer := t.Radius.LG
-	return applyMaterial(c, el.Padding(pad), materialCard).Radius(outer), concentricRadius(outer, pad)
+	return applyMaterial(el.Style(style.Padding(pad)), materialCard).Style(style.Radius(outer)), concentricRadius(outer, pad)
 }

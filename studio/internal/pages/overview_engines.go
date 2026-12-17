@@ -1,39 +1,40 @@
 package pages
 
 import (
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderInstalledEnginesHeader(c *ui.Context, isRemote bool, reg core.Registry, wizardOpen *bool) {
-	t := tokens(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-		heading(c, tr(c, "models.section.installed_engines"), 2)
+func (s *viewState) renderInstalledEnginesHeader(isRemote bool, reg core.Registry, wizardOpen *bool) {
+	t := tokens()
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		heading(tr("models.section.installed_engines"), 2)
 		if !isRemote && len(reg.Engines) > 0 {
 			fitText := s.engineFit()
-			fitEl := mutedNum(c, fitText).MinWidth(0).MaxWidthPercent(100).SingleLine()
-			studioTooltipIfTruncated(c, fitEl, fitText, fitText, t.Type.Caption, false)
+			fitEl := mutedNum(fitText).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true))
+			studioTooltipIfTruncated(fitEl, fitText, fitText, t.Type.Caption, false)
 		}
-		ui.Box(c).Grow(1)
-		s.renderEngineUpdateCheckButton(c)
+		ui.Box().Style(style.Grow(1))
+		s.renderEngineUpdateCheckButton()
 		if !isRemote {
-			btnLabel := tr(c, pick(*wizardOpen, "models.action.collapse_local_engine", "common.action.register_local_engine"))
+			btnLabel := tr(pick(*wizardOpen, "models.action.collapse_local_engine", "common.action.register_local_engine"))
 			btnIcon := pick(*wizardOpen, remixicon.ChevronUp, remixicon.Link)
-			outlineIconButton(c, btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen })
+			outlineIconButton(btnIcon, btnLabel).OnClick(func() { *wizardOpen = !*wizardOpen; s.notify() })
 		}
 	})
 }
 
-func (s *viewState) renderLocalEngineWizardCard(c *ui.Context, wizardOpen *bool) {
-	t := tokens(c)
-	cardColumn(c, t.Space.Rel.Group, func() {
-		studioTooltipGroup(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-			ui.Row(c).Grow(1).MinWidth(0).Children(func() { heading(c, tr(c, "common.action.register_local_engine"), 3) })
-			outlineIconButton(c, remixicon.ChevronUp, tr(c, "common.collapse")).OnClick(func() { *wizardOpen = false })
+func (s *viewState) renderLocalEngineWizardCard(wizardOpen *bool) {
+	t := tokens()
+	cardColumn(t.Space.Rel.Group, func() {
+		studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0)).Children(func() { heading(tr("common.action.register_local_engine"), 3) })
+			outlineIconButton(remixicon.ChevronUp, tr("common.collapse")).OnClick(func() { *wizardOpen = false; s.notify() })
 		})
-		s.localEngineRegistrationView(c)
-	}).Padding(t.Card.PaddingY, t.Card.PaddingX)
+		s.localEngineRegistrationView()
+	}).Style(style.Padding(t.Card.PaddingY, t.Card.PaddingX))
 }
 
 type enginesTabState struct {
@@ -46,34 +47,34 @@ type enginesTabState struct {
 	wizardOpen     *bool
 }
 
-func (s *viewState) libraryEnginesTab(c *ui.Context, st enginesTabState) {
-	t := tokens(c)
-	ui.Column(c.Key("library-installed-engines")).MinWidth(0).FillWidth().Gap(t.Space.Rel.Tight).Children(func() {
-		s.renderInstalledEnginesHeader(c, st.isRemote, st.reg, st.wizardOpen)
-		collapseReveal(c, "library-local-engine-wizard", !st.isRemote && *st.wizardOpen, 0, func() {
-			s.renderLocalEngineWizardCard(c, st.wizardOpen)
+func (s *viewState) libraryEnginesTab(st enginesTabState) {
+	t := tokens()
+	ui.Column().Key("library-installed-engines").Style(style.MinWidth(0), style.Width(style.Fill), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		s.renderInstalledEnginesHeader(st.isRemote, st.reg, st.wizardOpen)
+		collapseReveal("library-local-engine-wizard", !st.isRemote && *st.wizardOpen, 0, func() {
+			s.renderLocalEngineWizardCard(st.wizardOpen)
 		})
-		ui.Column(c.Key("library-installed-engines-body")).FillWidth().MinWidth(0).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column().Key("library-installed-engines-body").Style(style.Width(style.Fill), style.MinWidth(0), sizeHeightTransition()).Children(func() {
 			if len(st.reg.Engines) == 0 {
 				var action func()
 				if !st.isRemote {
 					action = func() {
-						hWrapCenter(c, t.Space.Rel.Tight, func() {
-							button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", "") })
-							button(c, tr(c, "models.action.configure_local_engine")).OnClick(func() { *st.wizardOpen = true })
+						hWrapCenter(t.Space.Rel.Tight, func() {
+							button(tr("overview.action.view_recommendations")).OnClick(func() { s.navigateTo("overview", ""); s.notify() })
+							button(tr("models.action.configure_local_engine")).OnClick(func() { *st.wizardOpen = true; s.notify() })
 						})
 					}
 				}
-				emptyGuideCard(c, emptyGuideOptions{Icon: remixicon.Cpu, Title: tr(c, "models.empty.no_engines"), Surface: emptySunken, Action: action})
+				emptyGuideCard(emptyGuideOptions{Icon: remixicon.Cpu, Title: tr("models.empty.no_engines"), Surface: emptySunken, Action: action})
 			} else {
-				s.renderInstalledEngineGroupsList(c, st)
+				s.renderInstalledEngineGroupsList(st)
 			}
 		})
 	})
 
 	if st.isRemote {
-		s.renderRemoteEnginesCatalog(c, st.node, nodeAssetScan(st.node))
+		s.renderRemoteEnginesCatalog(st.node, nodeAssetScan(st.node))
 	} else {
-		s.downloadsEnginesTab(c)
+		s.downloadsEnginesTab()
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"inferyard/studio/internal/design"
 	"math"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
@@ -21,59 +22,56 @@ type workspaceModeItemStyle struct {
 	inSettings  bool
 }
 
-func (s *viewState) workspaceModeOptions(c *ui.Context, activeWS string, inSettings bool) []workspaceModeOption {
+func (s *viewState) workspaceModeOptions(activeWS string, inSettings bool) []workspaceModeOption {
 	return []workspaceModeOption{
 		{
-			id: workspaceInference, label: tr(c, "workspace.inference"), aria: tr(c, "workspace.inference.aria"),
+			id: workspaceInference, label: tr("workspace.inference"), aria: tr("workspace.inference.aria"),
 			icon: remixicon.Layers, showDot: (activeWS != workspaceInference || inSettings) && s.inferenceWorkspaceActive(),
 			dotKind: stateSuccess, dotPulse: false,
 		},
 		{
-			id: workspaceBenchmark, label: tr(c, "workspace.benchmark"), aria: tr(c, "workspace.benchmark.aria"),
+			id: workspaceBenchmark, label: tr("workspace.benchmark"), aria: tr("workspace.benchmark.aria"),
 			icon: remixicon.Gauge, showDot: (activeWS != workspaceBenchmark || inSettings) && s.benchmarkWorkspaceActive(),
 			dotKind: stateActive, dotPulse: true,
 		},
 	}
 }
 
-func styleWorkspaceModeItem(c *ui.Context, item ui.Element, selected bool) ui.Color {
-	t := tokens(c)
-	fg := pick(selected, t.Color.FgPrimary, t.Color.FgSecondary)
+func styleWorkspaceModeItem(item ui.Element, selected bool) mygostyle.Color {
+	t := tokens()
 	if selected {
-		activeBorder := pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
-		applyShadow(item.Background(t.Color.Surface).Border(1, activeBorder), t.Elevation.XS)
-		return fg
-	}
-	item.Border(1, ui.Transparent)
-	if item.Pressed() {
-		item.Background(t.Color.SurfacePressed)
+		activeBorder := pick(currentPreferences().HighContrast, t.Color.Accent, t.Color.BorderSubtle)
+		applyShadow(item.Style(mygostyle.Background(t.Color.Surface), mygostyle.BorderWidth(1), mygostyle.BorderColor(activeBorder)), t.Elevation.XS)
 		return t.Color.FgPrimary
 	}
-	if item.Hovered() {
-		item.Background(t.Color.SurfaceHover)
-		return t.Color.FgPrimary
-	}
-	return fg
+	item.Group().Style(
+		mygostyle.BorderWidth(1),
+		mygostyle.BorderColor(mygostyle.Transparent),
+		mygostyle.Hover(mygostyle.Background(t.Color.SurfaceHover)),
+		mygostyle.Pressed(mygostyle.Background(t.Color.SurfacePressed)),
+	)
+	return t.Color.FgSecondary
 }
 
-func renderWorkspaceModeDot(c *ui.Context, mode workspaceModeOption) {
+func renderWorkspaceModeDot(mode workspaceModeOption) {
 	if !mode.showDot {
 		return
 	}
-	t := tokens(c)
-	dot := ui.Box(c.Key("ws-dot-"+mode.id)).Absolute().Top(4).Right(4).Size(6, 6).Shrink(0).Radius(t.Radius.Full).
-		Background(stateColor(c, mode.dotKind)).PassThrough()
-	if mode.dotPulse && motionAnimated(c) {
-		phase := dot.Loop("ws-dot-"+mode.id, motionDuration(c, statusDotPulseDuration), ui.Linear)
-		dot.Opacity(.5 + .5*float32((math.Sin(float64(phase)*2*math.Pi)+1)/2))
+	t := tokens()
+	dot := ui.Box().Key("ws-dot-"+mode.id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(4), mygostyle.Right(4), mygostyle.Width(6), mygostyle.Height(6), mygostyle.NoShrink(true), mygostyle.Radius(t.Radius.Full), mygostyle.Background(stateColor(mode.dotKind))).PassThrough(true)
+	if mode.dotPulse && motionAnimated() {
+		phase := ui.Loop(motionDuration(statusDotPulseDuration), ui.Linear)
+		dot.Style(ui.LiveOpacity(func() float32 {
+			return .5 + .5*float32((math.Sin(float64(phase.Get())*2*math.Pi)+1)/2)
+		}))
 	}
 }
 
-func workspaceModeTextThreshold(c *ui.Context) float32 {
-	t := tokens(c)
+func workspaceModeTextThreshold() float32 {
+	t := tokens()
 	var maxLabelW float32
 	for _, key := range []string{"workspace.inference", "workspace.benchmark"} {
-		w := cachedMeasureTextWidth(c, tr(c, key), t.Type.Caption, 700, false)
+		w := cachedMeasureTextWidth(tr(key), t.Type.Caption, 700, false)
 		if w > maxLabelW {
 			maxLabelW = w
 		}
@@ -81,45 +79,51 @@ func workspaceModeTextThreshold(c *ui.Context) float32 {
 	return float32(math.Ceil(float64(maxLabelW))) + 13 + t.Space.Rel.Atomic + t.Space.Inset.ControlY*2 + 2
 }
 
-func (s *viewState) renderWorkspaceModeItem(c *ui.Context, chosenWS *string, mode workspaceModeOption, style workspaceModeItemStyle) bool {
-	t := tokens(c)
-	selected := !style.inSettings && *chosenWS == mode.id
-	item := ui.RadioBase(c, chosenWS, mode.id).Grow(1).Basis(0).MinWidth(0).MinHeight(style.minH).
-		AlignItems(ui.Center).Justify(ui.Center).Padding(0, t.Space.Inset.ControlY).Radius(style.itemR).Label(mode.aria)
-	fg := styleWorkspaceModeItem(c, item, selected)
+func (s *viewState) renderWorkspaceModeItem(chosenSig *ui.Signal[string], initialWS string, mode workspaceModeOption, itemStyle workspaceModeItemStyle) {
+	t := tokens()
+	selected := !itemStyle.inSettings && initialWS == mode.id
+	item := ui.RadioBase(chosenSig, mode.id).Style(mygostyle.Grow(1), mygostyle.Basis(0), mygostyle.MinWidth(0), mygostyle.MinHeight(itemStyle.minH), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Padding(0, t.Space.Inset.ControlY), mygostyle.Radius(itemStyle.itemR)).Label(mode.aria)
+	fg := styleWorkspaceModeItem(item, selected)
+	item.OnClick(func() {
+		chosenSig.Set(mode.id)
+		s.closeSidebarPopoversExcept(nil)
+		s.switchWorkspace(mode.id)
+		s.notify()
+	})
 	itemW := item.LayoutBounds().W
 	if itemW <= 0 {
 		sw := s.shellSidebarWidth()
-		if winW, _ := c.Size(); winW > 0 && winW < sw {
+		if winW := currentWindowSize().Width; winW > 0 && winW < sw {
 			sw = winW
 		}
 		itemW = max(float32(0), (sw-t.Space.Rel.Tight*2-11)/2)
 	}
-	iconOnly := itemW > 0 && itemW < workspaceModeTextThreshold(c)
+	iconOnly := itemW > 0 && itemW < workspaceModeTextThreshold()
 	var txt ui.Element
 	item.Children(func() {
-		hCenter(c, t.Space.Rel.Atomic, func() {
-			design.Icon(c, mode.icon).Size(13, 13).Shrink(0).TextColor(pick(selected, t.Color.Accent, fg)).Role(ui.RoleNone)
+		hCenter(t.Space.Rel.Atomic, func() {
+			iconAttrs := []mygostyle.Attr{mygostyle.Width(13), mygostyle.Height(13), mygostyle.NoShrink(true), mygostyle.TextColor(pick(selected, t.Color.Accent, fg))}
+			if !selected {
+				iconAttrs = append(iconAttrs, mygostyle.GroupHover(mygostyle.TextColor(t.Color.FgPrimary)), mygostyle.GroupPressed(mygostyle.TextColor(t.Color.FgPrimary)))
+			}
+			design.Icon(mode.icon).Style(iconAttrs...).Role(ui.RoleNone)
 			if !iconOnly {
-				ui.Box(c).Basis(boldStableWidth(c, mode.label, t.Type.Caption)).Shrink(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
-					txt = ui.Text(c, mode.label).FontSize(t.Type.Caption).TextColor(fg).MinWidth(0).SingleLine()
+				ui.Box().Style(mygostyle.Basis(boldStableWidth(mode.label, t.Type.Caption)), mygostyle.Shrink(1), mygostyle.MinWidth(0), mygostyle.Align(mygostyle.Center)).Children(func() {
+					txtAttrs := []mygostyle.Attr{mygostyle.FontSize(t.Type.Caption), mygostyle.TextColor(fg), mygostyle.MinWidth(0), mygostyle.SingleLine(true)}
 					if selected {
-						txt.Bold()
+						txtAttrs = append(txtAttrs, mygostyle.FontWeight(mygostyle.Bold))
+					} else {
+						txtAttrs = append(txtAttrs, mygostyle.GroupHover(mygostyle.TextColor(t.Color.FgPrimary)), mygostyle.GroupPressed(mygostyle.TextColor(t.Color.FgPrimary)))
 					}
+					txt = ui.Text(mode.label).Style(txtAttrs...)
 				})
 			}
-		}).MaxWidthPercent(100).MinWidth(0).Justify(ui.Center)
-		renderWorkspaceModeDot(c, mode)
+		}).Style(mygostyle.MaxWidth(mygostyle.Percent(100)), mygostyle.MinWidth(0), mygostyle.Justify(mygostyle.Center))
+		renderWorkspaceModeDot(mode)
 	})
 	if iconOnly {
-		studioTooltip(c, item, mode.label)
+		studioTooltip(item, mode.label)
 	} else {
-		tooltipOnParentIfTruncated(c, item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
+		tooltipOnParentIfTruncated(item, txt, mode.label, t.Type.Caption, pick(selected, 700, 400))
 	}
-	if !item.Clicked() {
-		return false
-	}
-	s.closeSidebarPopoversExcept(nil)
-	s.switchWorkspace(mode.id)
-	return true
 }

@@ -10,6 +10,6 @@ type (
 	resourcePlotOptions     = design.ResourcePlotOptions
 )
 
-func resourceLinePlot(c *ui.Context, grp *resourceHoverGroupState, state *design.ChartState, data design.ChartData, opts resourcePlotOptions) ui.Element {
-	return design.ResourceLinePlot(c, grp, state, data, opts)
+func resourceLinePlot(grp *resourceHoverGroupState, state *design.ChartState, data design.ChartData, opts resourcePlotOptions) ui.Element {
+	return design.ResourceLinePlot(grp, state, data, opts)
 }

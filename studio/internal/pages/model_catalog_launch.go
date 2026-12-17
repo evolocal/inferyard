@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/core"
@@ -163,36 +164,36 @@ func (plan catalogLaunch) engineLabel() string {
 	return strings.Join(nonEmptyStrings(modelEngineLabel(plan.engine), core.EngineDisplayVersion(plan.engine)), " ")
 }
 
-func catalogLaunchReason(c *ui.Context, plan catalogLaunch) string {
+func catalogLaunchReason(plan catalogLaunch) string {
 	fit := plan.fit
 	if fit.ReasonCode == "launch_memory" {
-		return tr(c, "services.params.memory.over_budget")
+		return tr("services.params.memory.over_budget")
 	}
 	var parts []string
 	if plan.ready {
-		parts = append(parts, tr(c, "models.catalog.spot.engine_ready"))
+		parts = append(parts, tr("models.catalog.spot.engine_ready"))
 	}
 	if ev := plan.variant.Evidence; ev != nil && ev.HardwareLabel != "" && plan.localSpeed == 0 {
-		parts = append(parts, trf(c, "models.catalog.spot.test_device", "hardware", ev.HardwareLabel))
+		parts = append(parts, trf("models.catalog.spot.test_device", "hardware", ev.HardwareLabel))
 	}
-	parts = append(parts, catalogBudgetReason(c, plan))
-	return cmp.Or(strings.Join(nonEmptyStrings(parts...), " "), tr(c, "models.catalog.spot.primary_why"))
+	parts = append(parts, catalogBudgetReason(plan))
+	return cmp.Or(strings.Join(nonEmptyStrings(parts...), " "), tr("models.catalog.spot.primary_why"))
 }
 
-func catalogBudgetReason(c *ui.Context, plan catalogLaunch) string {
+func catalogBudgetReason(plan catalogLaunch) string {
 	fit := plan.fit
 	if fit.MemCapBytes >= fit.MemUsedBytes && fit.MemUsedBytes > 0 && fit.Level != "hybrid" {
-		return trf(c, "models.catalog.spot.headroom", "context", starterContextShort(plan.opt.RecommendedContext), "free", fmt.Sprintf("%.1f", float64(fit.MemCapBytes-fit.MemUsedBytes)/uiBytesPerGiB))
+		return trf("models.catalog.spot.headroom", "context", starterContextShort(plan.opt.RecommendedContext), "free", fmt.Sprintf("%.1f", float64(fit.MemCapBytes-fit.MemUsedBytes)/uiBytesPerGiB))
 	} else if fit.ReasonCode != "" {
-		return catalogFitReasonText(c, fit)
+		return catalogFitReasonText(fit)
 	}
 	return ""
 }
 
-func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, plan catalogLaunch) {
+func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, plan catalogLaunch) {
 	ctaKey := "spot-next-cta-" + opts.nodeKey
 	if !plan.installed {
-		s.renderCatalogVariantCTAWithKey(c, fam, v, opts, false, ctaKey)
+		s.renderCatalogVariantCTAWithKey(fam, v, opts, false, ctaKey)
 		return
 	}
 	if !plan.ready {
@@ -200,59 +201,60 @@ func (s *viewState) renderCatalogNextAction(c *ui.Context, fam inferyard.ModelCa
 		for _, build := range ch.install {
 			if build.Family == plan.opt.Engine && (!s.catalogEngineFilterActive() || s.modelCatalog.engineName == "") {
 				engLabel := modelEngineLabel(build)
-				text := trf(c, "models.card.install_engine", "engine", engLabel)
-				btn := morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, text).
-					Label(trf(c, "models.card.install_engine_label", "engine", engLabel, "model", plan.model.Name)).
+				text := trf("models.card.install_engine", "engine", engLabel)
+				btn := morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, text).
+					Label(trf("models.card.install_engine_label", "engine", engLabel, "model", plan.model.Name)).
 					Disabled(!s.activeNodeOnline() || s.busy)
-				studioTooltipVisual(c, btn, computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(build), build.Backend))
-				if btn.Clicked() {
+				studioTooltipVisual(btn, computeBackendChoiceLabel(engLabel+" "+core.EngineDisplayVersion(build), build.Backend))
+				btn.OnClick(func() {
 					s.openModelEngineInstall(build, ch.releases[build.Name])
-				}
+					s.notify()
+				})
 				return
 			}
 		}
-		label := tr(c, pick(ch.checking, "engine.badge.checking", "models.catalog.spot.check_engine"))
-		morphingLabelButton(c, ctaKey, design.ButtonSecondary, sizeMD, label).
-			Disabled(ch.checking).OnClick(func() { s.navigateTo("engines", "") })
+		label := tr(pick(ch.checking, "engine.badge.checking", "models.catalog.spot.check_engine"))
+		morphingLabelButton(ctaKey, design.ButtonSecondary, sizeMD, label).
+			Disabled(ch.checking).OnClick(func() { s.navigateTo("engines", ""); s.notify() })
 		return
 	}
 	if _, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name); running {
-		morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.view_service")).
-			OnClick(func() { s.navigateTo("services", "") })
+		morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, tr("overview.rec.action.view_service")).
+			OnClick(func() { s.navigateTo("services", ""); s.notify() })
 		return
 	}
-	label := trf(c, "models.card.launch", "engine", modelEngineLabel(plan.engine))
-	morphingLabelButton(c, ctaKey, design.ButtonPrimary, sizeMD, label).
+	label := trf("models.card.launch", "engine", modelEngineLabel(plan.engine))
+	morphingLabelButton(ctaKey, design.ButtonPrimary, sizeMD, label).
 		Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 		s.launchStarterPair(plan.opt, plan.model, plan.engine, true)
+		s.notify()
 	})
 }
 
-func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
-	t := tokens(c)
-	hCenter(c, t.Space.Rel.Atomic, func() {
+func renderCatalogSteps(plan catalogLaunch) {
+	t := tokens()
+	hCenter(t.Space.Rel.Atomic, func() {
 		step := func(text string, done, active bool) {
-			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgSecondary)
+			color := pick(active, stateScale(stateInfo).Fg, t.Color.FgSecondary)
 			if done {
-				ui.Box(c.Key("spot-step-done-"+text)).Size(13, 13).Shrink(0).
-					AlignItems(ui.Center).Justify(ui.Center).Transition(collapseTransition(c)).Children(func() {
-					design.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
+				ui.Box().Key("spot-step-done-"+text).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center), collapseTransition()).Children(func() {
+					design.Icon(remixicon.Check).Style(style.Width(13), style.Height(13), style.TextColor(t.Color.Success.Solid))
 				})
 			}
-			w := cachedMeasureTextWidth(c, text, t.Type.Caption, 600, false)
-			ui.Box(c).MinWidth(float32(math.Ceil(float64(w)))).Shrink(0).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color).SingleLine()
+			w := cachedMeasureTextWidth(text, t.Type.Caption, 600, false)
+			ui.Box().Style(style.MinWidth(float32(math.Ceil(float64(w)))), style.NoShrink(true), style.Align(style.Start)).Children(func() {
+				ui.Text(text).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Weight(pick(active, 600, 400))), style.TextColor(color), style.SingleLine(true))
 			})
 		}
 		arrow := func() {
-			design.Icon(c, remixicon.ChevronRight).Size(13, 13).Shrink(0).TextColor(t.Color.FgTertiary)
+			design.Icon(remixicon.ChevronRight).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgTertiary))
 		}
-		step(tr(c, "models.catalog.spot.download"), plan.installed, !plan.installed)
+		step(tr("models.catalog.spot.download"), plan.installed, !plan.installed)
 		if !plan.ready {
 			arrow()
-			step(trf(c, "models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, plan.installed)
+			step(trf("models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, plan.installed)
 		}
 		arrow()
-		step(tr(c, "models.catalog.spot.confirm"), false, plan.installed && plan.ready)
-	}).Shrink(0).MaxWidthPercent(100)
+		step(tr("models.catalog.spot.confirm"), false, plan.installed && plan.ready)
+	}).Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)))
 }

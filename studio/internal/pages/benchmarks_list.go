@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -16,70 +17,70 @@ func (s *viewState) openBenchmarksFlow() {
 	s.navigateTo("benchmarks", "")
 }
 
-func (s *viewState) benchmarksView(c *ui.Context) {
+func (s *viewState) benchmarksView() {
 	if s.remoteView() {
 		switch {
 		case s.benchFlowOpen:
-			s.remoteBenchmarkFlowView(c)
+			s.remoteBenchmarkFlowView()
 		case s.openedSweepID() != "":
-			s.sweepResultView(c)
+			s.sweepResultView()
 		default:
-			s.benchmarksListView(c)
+			s.benchmarksListView()
 		}
 		return
 	}
 	if s.newTaskPending {
-		s.dashboardView(c)
+		s.dashboardView()
 		return
 	}
 	if !s.benchFlowOpen && s.openedSweepID() != "" {
-		s.sweepResultView(c)
+		s.sweepResultView()
 		return
 	}
-	defer s.historyOverlays(c)
+	defer s.historyOverlays()
 	if s.benchFlowOpen && !s.environmentMissing() {
-		s.dashboardView(c)
+		s.dashboardView()
 		return
 	}
-	s.benchmarksListView(c)
+	s.benchmarksListView()
 }
 
-func (s *viewState) benchmarksListView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) benchmarksListView() {
+	t := tokens()
 	isRemote, node := s.remoteView(), s.activeNode()
 	if isRemote || s.benchmarksTab < benchmarksTabTasks || s.benchmarksTab > benchmarksTabHistory {
 		s.benchmarksTab = benchmarksTabTasks
 	}
 
-	collapseReveal(c, "benchmarks-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
-		s.libraryRemoteOfflineStrip(c, node)
+	collapseReveal("benchmarks-remote-offline-"+node.Record.NodeID, isRemote && !node.Online, 0, func() {
+		s.libraryRemoteOfflineStrip(node)
 	})
 	if isRemote {
-		s.benchmarksTasksTabView(c)
+		s.benchmarksTasksTabView()
 		return
 	}
 
-	ui.Column(c.Key("benchmarks-tabs")).FillWidth().Gap(t.Space.Rel.Section).Children(func() {
-		s.pageUnderlineTabs(c, &s.benchmarksTab, tr(c, "benchmarks.tab.tasks"), tr(c, "reports.tab.history"))
+	ui.Column().Key("benchmarks-tabs").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section)).Children(func() {
+		s.pageUnderlineTabs(&s.benchmarksTab, tr("benchmarks.tab.tasks"), tr("reports.tab.history"))
 		if s.benchmarksTab != benchmarksTabHistory {
 			s.historyFromFlow = false
 		}
-		tabPanel(c, "benchmarks", s.benchmarksTab, t.Space.Rel.Section, func() {
+		tabPanel("benchmarks", s.benchmarksTab, t.Space.Rel.Section, func() {
 			if s.benchmarksTab == benchmarksTabHistory {
-				vStack(c, t.Space.Rel.Tight, func() {
-					errorView(c, s.historyError)
-					errorView(c, s.sweepsError)
-					s.historyView(c)
+				vStack(t.Space.Rel.Tight, func() {
+					errorView(s.historyError)
+					errorView(s.sweepsError)
+					s.historyView()
 				})
 				return
 			}
-			s.benchmarksTasksTabView(c)
+			s.benchmarksTasksTabView()
 		})
 	})
 }
 
-func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) benchmarksTasksTabView() {
+	t := tokens()
 	isRemote, tasks := s.remoteView(), s.activeBenchmarkTasks()
 	var extraSpeed core.RunTask
 	var hasExtraSpeed bool
@@ -87,12 +88,12 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		extraSpeed, hasExtraSpeed = s.unlistedCurrentSpeedTask()
 	}
 	if !isRemote && s.sweepsError != nil {
-		errorView(c, s.sweepsError)
+		errorView(s.sweepsError)
 	}
 	lookup := s.buildSweepRunLookup()
-	section(c, tr(c, "benchmarks.group.running"), func() {
-		s.taskRows(c, "benchmarks-running-list", lookup, func(items *staggerList, row func(core.RunTask)) {
-			found, absorbedTasks := s.renderRunningSweeps(c, items, tasks, lookup)
+	section(tr("benchmarks.group.running"), func() {
+		s.taskRows("benchmarks-running-list", lookup, func(items *staggerList, row func(core.RunTask)) {
+			found, absorbedTasks := s.renderRunningSweeps(items, tasks, lookup)
 			for _, task := range tasks {
 				if terminal(task.State) || task.Queued || task.State == "queued" || absorbedTasks[task.TaskId] {
 					continue
@@ -106,21 +107,20 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 			}
 			if !found && !isRemote && s.shouldRenderActiveFlowRow() {
 				found = true
-				items.item("active-flow", func() { s.renderActiveFlowRow(c) })
+				items.item("active-flow", func() { s.renderActiveFlowRow() })
 			}
 			if !found {
 				items.item("running-empty", func() {
-					applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-						Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-						design.Icon(c, remixicon.Play).Size(14, 14).TextColor(t.Color.FgTertiary)
-						secondaryCaption(c, tr(c, "benchmarks.group.running_empty"))
+					applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+						design.Icon(remixicon.Play).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgTertiary))
+						secondaryCaption(tr("benchmarks.group.running_empty"))
 					})
 				})
 			}
 		})
 	})
 
-	s.renderInterruptedSweepsSection(c)
+	s.renderInterruptedSweepsSection()
 
 	var queuedTasks []core.RunTask
 	for _, task := range tasks {
@@ -131,9 +131,9 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 	if hasExtraSpeed && extraSpeed.Queued {
 		queuedTasks = append(queuedTasks, extraSpeed)
 	}
-	collapseReveal(c, "benchmarks-queued-section", len(queuedTasks) > 0, 0, func() {
-		section(c, tr(c, "common.task.queued"), func() {
-			s.taskRows(c, "benchmarks-queued-list", lookup, func(_ *staggerList, row func(core.RunTask)) {
+	collapseReveal("benchmarks-queued-section", len(queuedTasks) > 0, 0, func() {
+		section(tr("common.task.queued"), func() {
+			s.taskRows("benchmarks-queued-list", lookup, func(_ *staggerList, row func(core.RunTask)) {
 				for _, task := range queuedTasks {
 					row(task)
 				}
@@ -141,7 +141,7 @@ func (s *viewState) benchmarksTasksTabView(c *ui.Context) {
 		})
 	})
 
-	s.renderBenchmarkRecentSection(c, isRemote, tasks, lookup)
+	s.renderBenchmarkRecentSection(isRemote, tasks, lookup)
 }
 
 func (s *viewState) localSpeedCurrent() *speedTask {
@@ -190,20 +190,23 @@ func (s *viewState) hasActiveBenchmarkFlow() bool {
 	return s.localSpeedCurrent() != nil || s.binding || s.running() != nil || (s.task.stage != "" && s.task.stage != "done")
 }
 
-func (s *viewState) renderActiveFlowRow(c *ui.Context) {
-	title := cmp.Or(s.model, tr(c, "dashboard.title"))
-	sub := joinParts(appendNonEmpty(nil, s.engine, tr(c, "benchmarks.badge.active_flow")))
-	compactListRowCard(c, "bench-active-flow", func(iconR float32) listRowOptions {
+func (s *viewState) renderActiveFlowRow() {
+	title := cmp.Or(s.model, tr("dashboard.title"))
+	sub := joinParts(appendNonEmpty(nil, s.engine, tr("benchmarks.badge.active_flow")))
+	compactListRowCard("bench-active-flow", func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading:        func() { engineIconBox(c, s.engineIconHint(s.engine), 32, iconR) },
+			Leading:        func() { engineIconBox(s.engineIconHint(s.engine), 32, iconR) },
 			Title:          title,
 			Subtitle:       sub,
 			MiddleTruncate: true,
 			Trailing: func() {
-				computeBackendBadge(c, s.engineComputeBackendByName(s.engine))
-				smBadge(c, tr(c, "benchmarks.badge.active_flow"), stateActive, badgeDot)
+				computeBackendBadge(s.engineComputeBackendByName(s.engine))
+				smBadge(tr("benchmarks.badge.active_flow"), stateActive, badgeDot)
 			},
-			OnClick: func() { s.benchFlowOpen = true },
+			OnClick: func() {
+				s.benchFlowOpen = true
+				s.notify()
+			},
 		}
 	}, nil)
 }
@@ -217,28 +220,31 @@ func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 	return task
 }
 
-func (s *viewState) renderBenchmarkTaskRowWithLookup(c *ui.Context, task core.RunTask, lookup sweepRunLookup) {
-	t := tokens(c)
+func (s *viewState) renderBenchmarkTaskRowWithLookup(task core.RunTask, lookup sweepRunLookup) {
+	t := tokens()
 	task = s.effectiveLiveTask(lookup.enrichTaskForDisplay(task))
-	title, sub := benchmarkTaskTitle(c, task), s.benchmarkTaskSubtitle(c, task)
+	title, sub := benchmarkTaskTitle(task), s.benchmarkTaskSubtitle(task)
 	engName := benchmarkTaskEngineName(task)
 	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
 	iconEngName := s.benchmarkTaskIconEngine(task, engName, isLive)
 	liveProgress := s.benchmarkTaskLiveProgress(task, isLive)
 	sweepID, openedSweep := lookup.sweepIDForTask(task), false
-	compactListRowCard(c, "bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
+	compactListRowCard("bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
-			Leading:        func() { engineIconBox(c, s.engineIconHint(iconEngName), 32, iconR) },
+			Leading:        func() { engineIconBox(s.engineIconHint(iconEngName), 32, iconR) },
 			Title:          title,
 			Subtitle:       sub,
 			MiddleTruncate: true,
-			Trailing:       func() { s.renderBenchmarkTaskTrailing(c, task, engName, sweepID, &openedSweep) },
-			OnClick:        func() { s.handleBenchmarkTaskClick(task, openedSweep) },
+			Trailing:       func() { s.renderBenchmarkTaskTrailing(task, engName, sweepID, &openedSweep) },
+			OnClick: func() {
+				s.handleBenchmarkTaskClick(task, openedSweep)
+				s.notify()
+			},
 		}
 	}, func(_ float32) {
-		collapseReveal(c, "bench-task-progress-"+task.TaskId, isLive, 0, func() {
-			ui.Box(c).FillWidth().Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX).Children(func() {
-				progressBar(c, liveProgress, title).Height(4)
+		collapseReveal("bench-task-progress-"+task.TaskId, isLive, 0, func() {
+			ui.Box().Style(style.Width(style.Fill), style.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+				progressBar(liveProgress, title).Style(style.Height(4))
 			})
 		})
 	})
@@ -272,29 +278,28 @@ func (s *viewState) benchmarkTaskLiveProgress(task core.RunTask, isLive bool) fl
 	return -1.0
 }
 
-func (s *viewState) renderBenchmarkTaskTrailing(c *ui.Context, task core.RunTask, engName, sweepID string, openedSweep *bool) {
+func (s *viewState) renderBenchmarkTaskTrailing(task core.RunTask, engName, sweepID string, openedSweep *bool) {
 	taskBackend := task.Backend
 	if taskBackend == "" && engName != "" && (!s.remoteView() || task.Kind == "context_speed") {
 		taskBackend = s.engineComputeBackendByName(engName)
 	}
 	if core.ComputeBackendLabel(taskBackend) != "" {
-		ui.Box(c.Key("bench-task-backend-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-			computeBackendBadge(c, taskBackend)
+		ui.Box().Key("bench-task-backend-"+task.TaskId).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+			computeBackendBadge(taskBackend)
 		})
 	}
 	if sweepID != "" {
-		clicked := false
-		ui.Box(c.Key("bench-task-sweep-wrap-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-			clicked = sweepHistoryBadgeClicked(c, "bench-task-sweep-"+task.TaskId)
+		ui.Box().Key("bench-task-sweep-wrap-"+task.TaskId).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+			sweepHistoryBadge("bench-task-sweep-"+task.TaskId, func() {
+				*openedSweep = true
+				s.openSweepFromHistory(sweepID, false)
+				s.notify()
+			})
 		})
-		if clicked {
-			*openedSweep = true
-			s.openSweepFromHistory(sweepID, false)
-		}
 	}
-	collapseExclusivityBadge(c, "bench-task-excl-"+task.TaskId, task.Exclusivity)
-	ui.Box(c.Key("bench-task-status-" + task.TaskId)).Shrink(0).Transition(siblingPositionTransition(c)).Children(func() {
-		smBadge(c, taskLabelFor(contextLocale(c), task), runTaskStateKind(task), badgeDot).MinWidth(taskStatusBadgeMinWidth(c))
+	collapseExclusivityBadge("bench-task-excl-"+task.TaskId, task.Exclusivity)
+	ui.Box().Key("bench-task-status-"+task.TaskId).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+		smBadge(taskLabelFor(contextLocale(), task), runTaskStateKind(task), badgeDot).Style(style.MinWidth(taskStatusBadgeMinWidth()))
 	})
 }
 
@@ -325,15 +330,15 @@ func (s *viewState) handleBenchmarkTaskClick(task core.RunTask, openedSweep bool
 	s.benchFlowOpen = true
 }
 
-func (s *viewState) benchmarkLiveProgressText(c *ui.Context, task core.RunTask) string {
+func (s *viewState) benchmarkLiveProgressText(task core.RunTask) string {
 	var parts []string
 	if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
-		parts = append(parts, trf(c, "speed.task.completed_count", "completed", task.ContextSpeed.Completed))
+		parts = append(parts, trf("speed.task.completed_count", "completed", task.ContextSpeed.Completed))
 	} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
-		parts = append(parts, trf(c, "dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total))
+		parts = append(parts, trf("dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total))
 	}
 	if task.State != "cancelling" {
-		if elapsed := s.formatTaskElapsed(c, emptyText(task.StartedAt)); elapsed != "" {
+		if elapsed := s.formatTaskElapsed(emptyText(task.StartedAt)); elapsed != "" {
 			parts = append(parts, elapsed)
 		} else if ts := emptyText(task.StartedAt); ts != "" {
 			parts = append(parts, formatTimestamp(ts))
@@ -344,7 +349,7 @@ func (s *viewState) benchmarkLiveProgressText(c *ui.Context, task core.RunTask) 
 	return strings.Join(parts, " · ")
 }
 
-func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) string {
+func (s *viewState) benchmarkTaskSubtitle(task core.RunTask) string {
 	var eng string
 	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
 		eng = cmp.Or(strings.TrimSpace(speed.DisplayEngine), strings.TrimSpace(speed.Engine))
@@ -362,10 +367,10 @@ func (s *viewState) benchmarkTaskSubtitle(c *ui.Context, task core.RunTask) stri
 			parts = append(parts, formatTimestamp(ts))
 		}
 	default:
-		parts = appendNonEmpty(parts, s.benchmarkLiveProgressText(c, task))
+		parts = appendNonEmpty(parts, s.benchmarkLiveProgressText(task))
 	}
 	if len(parts) == 0 {
-		return taskLabelFor(contextLocale(c), task)
+		return taskLabelFor(contextLocale(), task)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -389,37 +394,37 @@ func reportAlreadyListed(rep core.ReportSummary, seen map[string]bool) bool {
 	return false
 }
 
-func taskStatusBadgeMinWidth(c *ui.Context) float32 {
-	return cachedTaskStatusBadgeMinWidth(c)
+func taskStatusBadgeMinWidth() float32 {
+	return cachedTaskStatusBadgeMinWidth()
 }
 
-func sweepStateBadgeMinWidth(c *ui.Context) float32 {
-	return cachedSweepStateBadgeMinWidth(c)
+func sweepStateBadgeMinWidth() float32 {
+	return cachedSweepStateBadgeMinWidth()
 }
 
-func (s *viewState) renderInterruptedSweepsSection(c *ui.Context) {
+func (s *viewState) renderInterruptedSweepsSection() {
 	var interrupted []core.SweepRecord
 	for _, rec := range s.sweeps {
 		if rec.State == core.SweepStateInterrupted && s.sweepOnActiveNode(rec) {
 			interrupted = append(interrupted, rec)
 		}
 	}
-	collapseReveal(c, "benchmarks-interrupted-section", len(interrupted) > 0, 0, func() {
-		section(c, tr(c, "sweep.list.interrupted_group"), func() {
-			staggerColumn(c, "benchmarks-interrupted-list", tokens(c).Space.Rel.Group, func(items *staggerList) {
+	collapseReveal("benchmarks-interrupted-section", len(interrupted) > 0, 0, func() {
+		section(tr("sweep.list.interrupted_group"), func() {
+			staggerColumn("benchmarks-interrupted-list", tokens().Space.Rel.Group, func(items *staggerList) {
 				for _, rec := range interrupted {
 					recCopy := rec
-					items.item("sweep-int-"+recCopy.ID, func() { s.renderSweepListRow(c, recCopy) })
+					items.item("sweep-int-"+recCopy.ID, func() { s.renderSweepListRow(recCopy) })
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) taskRows(c *ui.Context, key string, lookup sweepRunLookup, build func(items *staggerList, row func(core.RunTask))) {
-	staggerColumn(c, key, tokens(c).Space.Rel.Group, func(items *staggerList) {
+func (s *viewState) taskRows(key string, lookup sweepRunLookup, build func(items *staggerList, row func(core.RunTask))) {
+	staggerColumn(key, tokens().Space.Rel.Group, func(items *staggerList) {
 		build(items, func(task core.RunTask) {
-			items.item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(c, task, lookup) })
+			items.item("task-"+task.TaskId, func() { s.renderBenchmarkTaskRowWithLookup(task, lookup) })
 		})
 	})
 }

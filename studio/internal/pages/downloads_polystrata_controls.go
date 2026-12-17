@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -13,82 +14,101 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) polystrataInstallLogSection(c *ui.Context, taskID, logPath string, running bool) {
-	t := tokens(c)
-	container := ui.Column(c.Key("polystrata-live-log-" + taskID)).FillWidth().Gap(t.Space.Rel.Atomic)
-	open := ui.Local(container, "open", func() bool { return false })
-	follow := ui.Local(container, "follow", func() streamFollowState { return streamFollowState{} })
+func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running bool) {
+	t := tokens()
+	container := ui.Column().Key("polystrata-live-log-"+taskID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic))
+	open := pageWindowState("polystrata-log-open-"+taskID, func() bool { return false })
+	follow := pageWindowState("polystrata-log-follow-"+taskID, newStreamFollowState)
 	container.Children(func() {
-		toggle := ui.ButtonBase(c.Key("polystrata-log-toggle-"+taskID)).AlignSelf(ui.Start).MinHeight(24).
-			Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, 0).
-			Label(tr(c, pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view")))
-		if toggle.Clicked() {
+		toggle := ui.ButtonBase().Key("polystrata-log-toggle-"+taskID).Style(style.AlignSelf(style.Start), style.MinHeight(24), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY, t.Space.Inset.ControlY, 0)).
+			Group().Label(tr(pick(*open, "downloads.polystrata.log.hide", "downloads.polystrata.log.view")))
+		toggle.OnClick(func() {
 			*open = !*open
 			if *open {
 				follow.jumpToLatest()
 			}
-		}
-		toggleFg := hoverPressColor(toggle, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+			s.notify()
+		})
 		toggle.Children(func() {
-			hCenter(c, t.Space.Rel.Atomic, func() {
-				design.Icon(c, pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Size(13, 13).Shrink(0).TextColor(toggleFg).Role(ui.RoleNone)
-				ui.Text(c, tr(c, "downloads.polystrata.log.title")).FontWeight(500).FontSize(t.Type.Caption).TextColor(toggleFg).SingleLine()
+			hCenter(t.Space.Rel.Atomic, func() {
+				design.Icon(pick(*open, remixicon.ChevronDown, remixicon.ChevronRight)).Style(
+					style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgSecondary),
+					style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+					style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+				).Role(ui.RoleNone)
+				ui.Text(tr("downloads.polystrata.log.title")).Style(
+					style.FontWeight(500), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.SingleLine(true),
+					style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+					style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+				)
 			})
 		})
-		collapseReveal(c, "polystrata-live-log-body-"+taskID, *open, 0, func() {
+		collapseReveal("polystrata-live-log-body-"+taskID, *open, 0, func() {
 			snippet := s.readDownloadLogSnippet(taskID, logPath)
-			logBuf := s.streams.Sync(c, "log-polystrata-"+taskID, design.StreamConfig{
+			logBuf := s.streams.Sync("log-polystrata-"+taskID, design.StreamConfig{
 				Effect: design.StreamEffectPixelTrail,
 				Unit:   design.StreamUnitLetter,
 			}, snippet, running)
-			follow.sync(logBuf.Streaming() || !logBuf.Settled())
-			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(t.Radius.SM).Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Children(func() {
-				ui.Row(c).FillWidth().MinHeight(24).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Space.Rel.Tight).Children(func() {
+			streaming := logBuf.Streaming() || !logBuf.Settled()
+			follow.sync(streaming)
+			follow.watchScroll(func() bool { return streaming })
+			ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.SM), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.MinHeight(24), style.Align(style.Center), style.Justify(style.SpaceBetween), style.Gap(t.Space.Rel.Tight)).Children(func() {
 					logBase, sz := filepath.Base(logPath), max(11, t.Type.Caption-1)
-					logEl := ui.Text(c, logBase).FontSize(sz).TextColor(t.Color.FgTertiary).Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, logEl, logBase, logPath, sz, false)
+					logEl := ui.Text(logBase).Style(style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+					studioTooltipIfTruncated(logEl, logBase, logPath, sz, false)
 					if snippet != "" {
-						copyBtn := ui.ButtonBase(c).Shrink(0).MinHeight(24).Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY).Radius(t.Radius.XS).Label(tr(c, "downloads.polystrata.log.copy_label"))
-						applyHoverPressBg(copyBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-						copyFg := hoverPressColor(copyBtn, t.Color.FgTertiary, t.Color.FgSecondary, t.Color.FgSecondary, false)
+						copyBtn := ui.ButtonBase().Style(style.NoShrink(true), style.MinHeight(24), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlY), style.Radius(t.Radius.XS)).Group().Label(tr("downloads.polystrata.log.copy_label"))
+						applyHoverPressBg(copyBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 						copyBtn.Children(func() {
-							hCenter(c, t.Space.Rel.Atomic, func() {
-								design.Icon(c, remixicon.Copy).Size(11, 11).TextColor(copyFg).Role(ui.RoleNone)
-								ui.Text(c, tr(c, "common.copy")).FontSize(sz).TextColor(copyFg).SingleLine()
+							hCenter(t.Space.Rel.Atomic, func() {
+								design.Icon(remixicon.Copy).Style(
+									style.Width(11), style.Height(11), style.TextColor(t.Color.FgTertiary),
+									style.GroupHover(style.TextColor(t.Color.FgSecondary)),
+									style.GroupPressed(style.TextColor(t.Color.FgSecondary)),
+								).Role(ui.RoleNone)
+								ui.Text(tr("common.copy")).Style(
+									style.FontSize(sz), style.TextColor(t.Color.FgTertiary), style.SingleLine(true),
+									style.GroupHover(style.TextColor(t.Color.FgSecondary)),
+									style.GroupPressed(style.TextColor(t.Color.FgSecondary)),
+								)
 							})
-						}).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_log"), snippet) })
+						}).OnClick(func() {
+							s.copyDownloadText(tr("downloads.copy_subject.install_log"), snippet)
+							s.notify()
+						})
 					}
 				})
-				logHost := ui.Column(c.Key("polystrata-log-host-" + taskID)).FillWidth().Height(168).Busy(logBuf.Streaming() || !logBuf.Settled())
+				logHost := ui.Column().Key("polystrata-log-host-"+taskID).Style(style.Width(style.Fill), style.Height(168)).Busy(streaming)
 				logHost.Children(func() {
-					sc := ui.Scroll(c.Key("polystrata-log-scroll-"+taskID)).TrackScroll(&follow.scroll).Scrollbars(false).
-						FillWidth().Grow(1).MinHeight(0).Padding(0, scrollbarGutter, 0, 0)
+					sc := ui.ScrollView().Key("polystrata-log-scroll-"+taskID).TrackScroll(follow.scrollState()).Scrollbars(false).
+						Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(0, scrollbarGutter, 0, 0))
 					sc.Children(func() {
 						if snippet == "" {
-							prettyText(c, tr(c, "downloads.polystrata.log.empty")).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary)
+							prettyText(tr("downloads.polystrata.log.empty")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary))
 							return
 						}
 						visible := logBuf.VisibleText()
-						design.StreamText(c, visible, design.StreamTextOptions{
+						design.StreamText(visible, design.StreamTextOptions{
 							Key:        "polystrata-log-" + taskID,
-							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang(c)},
+							Font:       ui.Font{Family: "monospace", Size: max(11, t.Type.Caption-0.5), Lang: uiLang()},
 							Color:      t.Color.FgSecondary,
-							Dark:       c.Theme().Dark,
-							Reduced:    !motionAnimated(c),
+							Dark:       currentTheme().Dark,
+							Reduced:    !motionAnimated(),
 							Selectable: true,
 							Buffer:     logBuf,
 						})
 					})
-					design.RenderOverlayScrollbars(c, logHost, sc, design.OverlayScrollbarOptions{
+					design.RenderOverlayScrollbars(logHost, sc, design.OverlayScrollbarOptions{
 						Key:          "polystrata-log-" + taskID,
-						Scroll:       &follow.scroll,
+						Scroll:       follow.scrollState(),
 						Vertical:     true,
 						HitZoneWidth: scrollbarGutter,
 						SurfaceColor: t.Color.Sunken,
 					})
-					if follow.showJumpButton() {
-						renderJumpToLatestPill(c, "jump-polystrata-log-"+taskID, follow.jumpToLatest)
-					}
+					ui.Show(follow.showJumpButton, func() {
+						renderJumpToLatestPill("jump-polystrata-log-"+taskID, follow.jumpToLatest)
+					})
 				})
 			})
 		})
@@ -127,13 +147,16 @@ func polystrataRuntimeProxyHint(task core.DownloadTask, proxyConfigured bool) st
 	return l10n.TR(pick(proxyConfigured, "downloads.polystrata.proxy_hint.configured", "downloads.polystrata.proxy_hint.unconfigured"))
 }
 
-func (s *viewState) polystrataRuntimeProxyGuidance(c *ui.Context, task core.DownloadTask) {
+func (s *viewState) polystrataRuntimeProxyGuidance(task core.DownloadTask) {
 	hint := polystrataRuntimeProxyHint(task, strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != "")
-	collapseReveal(c, "polystrata-proxy-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
-		t := tokens(c)
-		applyMaterial(c, ui.Column(c.Key("polystrata-proxy-guidance-"+task.TaskId)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-			secondaryCaption(c, hint)
-			outlineButton(c, tr(c, "downloads.polystrata.proxy_hint.action")).Label(trf(c, "downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).OnClick(s.openGeneralSettings)
+	collapseReveal("polystrata-proxy-guidance-reveal-"+task.TaskId, hint != "", 0, func() {
+		t := tokens()
+		applyMaterial(ui.Column().Key("polystrata-proxy-guidance-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			secondaryCaption(hint)
+			outlineButton(tr("downloads.polystrata.proxy_hint.action")).Label(trf("downloads.polystrata.proxy_hint.action_label", "taskId", task.TaskId)).OnClick(func() {
+				s.openGeneralSettings()
+				s.notify()
+			})
 		})
 	})
 }
@@ -220,9 +243,9 @@ func (s *viewState) shouldShowLocalCatalogFamily(st *downloadsUIState, fam core.
 	return false
 }
 
-func remoteNonInstallableBadge(c *ui.Context, mode core.EngineAcquireMode) string {
+func remoteNonInstallableBadge(mode core.EngineAcquireMode) string {
 	if mode == core.EngineAcquireManagedSetup {
-		return tr(c, "nodes.lib.cli_setup_badge")
+		return tr("nodes.lib.cli_setup_badge")
 	}
 	return core.AcquireModeLabel(mode)
 }

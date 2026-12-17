@@ -5,7 +5,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/style"
 	"inferyard/studio/internal/design"
 )
 
@@ -84,7 +84,7 @@ func dangerButtonVariants(accent string, dark bool, c design.ColorTokens) []name
 	if solidPrs.A == 0 {
 		solidPrs = solidBg
 	}
-	solidVT := design.TactileSolidVariantTokens(solidBg, solidHov, solidPrs, ui.Hex("#ffffff"), dark)
+	solidVT := design.TactileSolidVariantTokens(solidBg, solidHov, solidPrs, style.Hex("#ffffff"), dark)
 
 	return []namedButtonVariant{
 		{"danger", dangerVT},

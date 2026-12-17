@@ -54,6 +54,7 @@ func TestModelDownloadConfirmRemoteCatalogAndCustomURL(t *testing.T) {
 	started = nil
 	s.modelsTab = modelsTabDownloadable
 	s.nodes.remoteCustomURL = "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TRf("nodes.lib.custom_url_fold", "node", "Linux GPU"))
 	tt.Frame()

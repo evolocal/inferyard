@@ -1,9 +1,12 @@
 package design
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // Icon creates an SVG icon from a parsed asset or a named accessor.
-func Icon[T *ui.SVG | func() *ui.SVG](c *ui.Context, source T) ui.Element {
+func Icon[T *ui.SVG | func() *ui.SVG](source T) ui.Element {
 	var svg *ui.SVG
 	switch value := any(source).(type) {
 	case *ui.SVG:
@@ -13,29 +16,35 @@ func Icon[T *ui.SVG | func() *ui.SVG](c *ui.Context, source T) ui.Element {
 			svg = value()
 		}
 	}
-	return ui.Icon(c, svg)
+	return ui.Icon(svg)
 }
 
 // TextOptions selects inline editing behavior without input chrome.
 type TextOptions struct {
-	Editable *string
+	Editable *ui.Signal[string]
 }
 
 // TextControl wraps a display or inline-editable text element.
 type TextControl struct {
 	ui.Element
-	input    ui.Element
+	input    *ui.TextInputElement
 	editable bool
 }
 
-// Changed reports a user edit to the bound string.
-func (t *TextControl) Changed() bool {
-	return t.editable && t.input.Changed()
+// OnChange runs fn after the user edits the bound string.
+func (t *TextControl) OnChange(fn func()) *TextControl {
+	if t.editable {
+		t.input.OnChange(fn)
+	}
+	return t
 }
 
-// Submitted reports Enter in editable text.
-func (t *TextControl) Submitted() bool {
-	return t.editable && t.input.Submitted()
+// OnSubmit runs fn when Enter is pressed in editable text.
+func (t *TextControl) OnSubmit(fn func()) *TextControl {
+	if t.editable {
+		t.input.OnSubmit(fn)
+	}
+	return t
 }
 
 // Label sets the accessible name of the text or its inline editor.
@@ -58,21 +67,23 @@ func (t *TextControl) AutoFocus() *TextControl {
 }
 
 // Text creates text inheriting the active theme and parent typography.
-func Text(c *ui.Context, value string, options ...TextOptions) *TextControl {
+func Text(value string, options ...TextOptions) *TextControl {
 	if len(options) > 1 {
 		panic("design.Text: at most one options value")
 	}
-	var binding *string
+	var binding *ui.Signal[string]
 	if len(options) == 1 {
 		binding = options[0].Editable
 	}
 	if binding == nil {
-		return &TextControl{Element: ui.Text(c, value)}
+		return &TextControl{Element: ui.Text(value)}
 	}
-	t := &TextControl{Element: ui.Box(c).MinWidth(0), editable: true}
+	t := &TextControl{Element: ui.Box().Style(s.MinWidth(0)), editable: true}
 	t.Element.Children(func() {
-		ui.Text(c, *binding).SingleLine().MinWidth(1).Opacity(0).Unselectable().Role(ui.RoleNone)
-		t.input = ui.TextInputBase(c, binding).Absolute().Top(0).Bottom(0).Left(0).Right(-1).MinWidth(0).FocusRing(false)
+		ui.Text(binding).Style(s.SingleLine(true), s.MinWidth(1), s.Opacity(0)).Unselectable().Role(ui.RoleNone)
+		in := ui.TextInputBase(binding)
+		in.Style(s.Position(s.Absolute), s.Top(0), s.Bottom(0), s.Left(0), s.Right(-1), s.MinWidth(0)).FocusRing(false)
+		t.input = in
 	})
 	return t
 }
@@ -90,68 +101,71 @@ const (
 )
 
 // Button creates a labeled button in Studio's base variant style.
-func Button(c *ui.Context, label string, variant ButtonVariant) ui.Element {
+func Button(label string, variant ButtonVariant) ui.Element {
 	if variant == ButtonLink {
-		return dimmed(ui.Link(c, label, ""))
+		return dimmed(ui.Link(label, ""))
 	}
-	b := styleBaseButton(c, ui.ButtonBase(c), variant)
+	b := styleBaseButton(ui.ButtonBase(), variant)
 	if label != "" {
 		b.Label(label)
-		b.Children(func() { Text(c, label).SingleLine() })
+		b.Children(func() { Text(label).Style(s.SingleLine(true)) })
 	}
 	return dimmed(b)
 }
 
-func styleBaseButton(c *ui.Context, b ui.Element, variant ButtonVariant) ui.Element {
-	t := c.Theme()
-	b.Padding(t.Space(1), t.Space(3))
-	bg, hover, pressed, fg, border := t.Surface, t.SurfaceHover, t.SurfacePressed, t.Text, t.Border
-	radius := t.Radius
-	var shadow ui.Color
-	switch variant {
-	case ButtonPrimary:
-		bg, hover, pressed, fg, border = t.Accent, t.AccentHover, t.AccentPressed, t.AccentText, ui.Color{}
-	case ButtonSecondary:
-		bg, fg = t.Background.Mix(t.Text, .08), t.Text
-		hover, pressed = t.Background.Mix(t.Text, .12), t.Background.Mix(t.Text, .18)
-	case ButtonOutline:
-		bg, border = ui.Color{}, t.Border
-	case ButtonGhost:
-		bg, border = ui.Color{}, ui.Color{}
-	case ButtonToolbar:
-		bg, hover, pressed, shadow = toolbarFace(t)
-		fg, border, radius = t.Text, t.Border.Alpha(0.8), t.Space(20)
-	}
-	if !b.IsDisabled() {
-		switch {
-		case b.Pressed():
-			bg = pressed
-		case b.Hovered():
-			bg = hover
+func styleBaseButton(b ui.Element, variant ButtonVariant) ui.Element {
+	c := ui.Current()
+	return b.Style(s.Dynamic(func() s.Attr {
+		t := c.Theme()
+		bg, hover, pressed, fg, border := s.Palette.Surface, s.Palette.SurfaceHover, s.Palette.SurfacePressed, s.Palette.Text, s.Palette.Border
+		hoverBorder, pressedBorder := border, border
+		radius := t.Radius
+		var shadow s.Color
+		switch variant {
+		case ButtonPrimary:
+			bg, hover, pressed, fg = s.Palette.Accent, s.Palette.AccentHover, s.Palette.AccentPressed, s.Palette.AccentText
+			border, hoverBorder, pressedBorder = bg, hover, pressed
+		case ButtonSecondary:
+			bg, fg = t.Background.Mix(t.Text, .08), s.Palette.Text
+			hover, pressed = t.Background.Mix(t.Text, .12), t.Background.Mix(t.Text, .18)
+		case ButtonOutline:
+			bg, border = s.Transparent, s.Palette.Border
+			hoverBorder, pressedBorder = border, border
+		case ButtonGhost:
+			bg, border = s.Transparent, s.Transparent
+			hoverBorder, pressedBorder = border, border
+		case ButtonToolbar:
+			bg, hover, pressed, shadow = toolbarFace(t)
+			fg, border, radius = s.Palette.Text, s.Palette.Border.Alpha(0.8), t.Space(20)
+			hoverBorder, pressedBorder = border, border
 		}
-	}
-	if variant == ButtonPrimary {
-		border = bg
-	}
-	b.Radius(radius).Background(bg).TextColor(fg).Border(1, border)
-	if variant == ButtonToolbar {
-		b.Shadow(0, 1, 2, 0, shadow.Alpha(0.5))
-	}
-	return b
+		attrs := s.Of(
+			s.Padding(t.Space(1), t.Space(3)),
+			s.Radius(radius),
+			s.Background(bg),
+			s.TextColor(fg),
+			s.BorderWidth(1),
+			s.BorderColor(border),
+			s.Hover(s.Background(hover), s.BorderColor(hoverBorder)),
+			s.Pressed(s.Background(pressed), s.BorderColor(pressedBorder)),
+			s.Disabled(s.Background(bg), s.BorderColor(border)),
+		)
+		if variant == ButtonToolbar {
+			attrs = s.Of(attrs, s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 2, Spread: 0, Color: shadow.Alpha(0.5)}))
+		}
+		return attrs
+	}))
 }
 
-func toolbarFace(t *ui.Theme) (face, hover, pressed, shadow ui.Color) {
+func toolbarFace(t *ui.Theme) (face, hover, pressed, shadow s.Color) {
 	if t.Dark {
-		return t.SurfaceHover, t.SurfaceHover.Mix(t.Text, 0.08), t.SurfacePressed, ui.RGBA(0, 0, 0, 0.4)
+		return t.SurfaceHover, t.SurfaceHover.Mix(t.Text, 0.08), t.SurfacePressed, s.RGBA(0, 0, 0, 0.4)
 	}
-	return t.Surface, t.SurfaceHover, t.SurfacePressed, ui.RGBA(0, 0, 0, 0.14)
+	return t.Surface, t.SurfaceHover, t.SurfacePressed, s.RGBA(0, 0, 0, 0.14)
 }
 
 func dimmed(e ui.Element) ui.Element {
-	if e.IsDisabled() {
-		e.Opacity(0.45)
-	}
-	return e
+	return e.Style(s.Disabled(s.Opacity(0.45)))
 }
 
 // IconButtonStyle selects an icon-only button's face and size.
@@ -164,40 +178,45 @@ const (
 )
 
 // IconButton creates an icon-only button with an accessible label and tooltip.
-func IconButton(c *ui.Context, icon *ui.SVG, label string, style IconButtonStyle) ui.Element {
-	t := c.Theme()
-	size, glyph := max(32, t.Rem(2)), t.Rem(1.25)
-	if style == IconButtonCompact {
-		size, glyph = max(20, t.Rem(1.25)), t.Rem(.875)
+func IconButton(icon *ui.SVG, label string, st IconButtonStyle) ui.Element {
+	c := ui.Current()
+	sizeFn := func() float32 {
+		t := c.Theme()
+		if st == IconButtonCompact {
+			return max(20, t.Rem(1.25))
+		}
+		return max(32, t.Rem(2))
+	}
+	glyphFn := func() float32 {
+		t := c.Theme()
+		if st == IconButtonCompact {
+			return t.Rem(.875)
+		}
+		return t.Rem(1.25)
 	}
 	var b ui.Element
-	switch style {
+	switch st {
 	case IconButtonToolbar:
-		b = Button(c, "", ButtonToolbar).Label(label).Size(size, size).Padding(0)
-		b.Children(func() { Icon(c, icon).Size(t.Rem(1.125), t.Rem(1.125)) })
+		b = Button("", ButtonToolbar).Label(label).Style(s.Width(sizeFn), s.Height(sizeFn), s.Padding(0))
+		b.Children(func() {
+			toolbarGlyph := func() float32 { return c.Theme().Rem(1.125) }
+			Icon(icon).Style(s.Width(toolbarGlyph), s.Height(toolbarGlyph))
+		})
 	default:
-		b = ui.ButtonBase(c).Size(size, size).Radius(t.Radius).TextColor(t.TextMuted).Label(label)
-		var face ui.Color
-		resolved := false
-		b.Draw(func(p *ui.Painter, r ui.Rect) {
-			if !resolved {
-				resolved = true
-				switch {
-				case b.IsDisabled():
-				case b.Pressed():
-					face = t.Text.Alpha(0.14)
-				case b.Hovered():
-					face = t.Text.Alpha(0.08)
-				}
-			}
-			if face.A > 0 {
-				p.Fill(r, face, t.Radius)
-			}
-		}).Children(func() {
-			Icon(c, icon).Size(glyph, glyph)
+		b = ui.ButtonBase().Style(
+			s.Width(sizeFn),
+			s.Height(sizeFn),
+			s.Radius(func() float32 { return c.Theme().Radius }),
+			s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.Background(s.Palette.Text.Alpha(0.08))),
+			s.Pressed(s.Background(s.Palette.Text.Alpha(0.14))),
+			s.Disabled(s.Background(s.Transparent), s.Opacity(0.45)),
+		).Label(label)
+		b.Children(func() {
+			Icon(icon).Style(s.Width(glyphFn), s.Height(glyphFn))
 		})
 	}
-	Tooltip(c, b, label)
+	Tooltip(b, label)
 	return b
 }
 
@@ -216,14 +235,14 @@ type ScrollViewOptions struct {
 }
 
 // ScrollView creates a scroll container matching the requested axes.
-func ScrollView(c *ui.Context, options ScrollViewOptions) ui.Element {
+func ScrollView(options ScrollViewOptions) ui.Element {
 	switch options.Axes {
 	case ScrollHorizontal:
-		return ui.ScrollHorizontal(c)
+		return ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX))
 	case ScrollBoth:
-		return ui.ScrollBoth(c)
+		return ui.ScrollView().Style(s.Overflow(s.ScrollBoth))
 	default:
-		return ui.Scroll(c)
+		return ui.ScrollView()
 	}
 }
 

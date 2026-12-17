@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/l10n"
 )
@@ -18,28 +19,25 @@ type ShellOptions struct {
 	MinWidth           int
 	MinHeight          int
 	StateKey           string
-	Left, Content      func(*ui.Context)
-	ContentTitle       func(*ui.Context)
-	LeftHeader         func(*ui.Context)
+	Left, Content      func()
+	ContentTitle       func()
+	LeftHeader         func()
 	LeftToggleTrailing bool
 	LeftWidth          int
 	LeftMinWidth       int
 	LeftMaxWidth       int
 	LeftCollapsed      bool
-	Theme              func(*ui.Context) *ui.Theme
+	Theme              func() *ui.Theme
 }
 
 // Shell owns native window presentation and left sidebar geometry/collapse state.
 type Shell struct {
 	window    *mygo.Window
-	host      shellWindow
+	host      shellCaptionWindow
 	options   ShellOptions
-	leftOpen  bool
-	leftWidth float32
-}
-
-type shellWindow interface {
-	Invalidate()
+	leftOpen  *ui.Signal[bool]
+	leftWidth *ui.Signal[float32]
+	maximized *ui.Signal[bool]
 }
 
 // NewShell creates a native MyGo window with sidebar chrome.
@@ -48,8 +46,9 @@ func NewShell(options ShellOptions) *Shell {
 	s.window = mygo.NewWindow(s.nativeOptions())
 	s.host = s.window
 	if runtime.GOOS == "windows" {
-		s.window.OnMaximize(s.refresh)
-		s.window.OnUnmaximize(s.refresh)
+		s.maximized.Set(s.window.IsMaximized())
+		s.window.OnMaximize(func() { s.maximized.Set(true) })
+		s.window.OnUnmaximize(func() { s.maximized.Set(false) })
 	}
 	return s
 }
@@ -88,8 +87,9 @@ func newShell(options ShellOptions) *Shell {
 	}
 	return &Shell{
 		options:   options,
-		leftOpen:  !options.LeftCollapsed,
-		leftWidth: float32(options.LeftWidth),
+		leftOpen:  ui.NewSignal(!options.LeftCollapsed),
+		leftWidth: ui.NewSignal(float32(options.LeftWidth)),
+		maximized: ui.NewSignal(false),
 	}
 }
 
@@ -127,38 +127,32 @@ func shellVibrancy() mygo.Vibrancy {
 func (s *Shell) Window() *mygo.Window { return s.window }
 
 // LeftWidth reports the chosen left sidebar width in DIPs.
-func (s *Shell) LeftWidth() float32 { return s.leftWidth }
+func (s *Shell) LeftWidth() float32 { return s.leftWidth.Get() }
 
 // SetLeftWidth updates the chosen left sidebar width within configured bounds.
 func (s *Shell) SetLeftWidth(width float32) {
 	if math.IsNaN(float64(width)) || math.IsInf(float64(width), 0) {
 		return
 	}
-	s.leftWidth = max(float32(s.options.LeftMinWidth), width)
+	w := max(float32(s.options.LeftMinWidth), width)
 	if s.options.LeftMaxWidth > 0 {
-		s.leftWidth = min(s.leftWidth, float32(s.options.LeftMaxWidth))
+		w = min(w, float32(s.options.LeftMaxWidth))
 	}
-	s.refresh()
+	s.leftWidth.Set(w)
 }
 
 // LeftExpanded reports whether the left sidebar is open.
-func (s *Shell) LeftExpanded() bool { return s.leftOpen }
+func (s *Shell) LeftExpanded() bool { return s.leftOpen.Get() }
 
 // SetLeftExpanded opens or collapses the left sidebar.
 func (s *Shell) SetLeftExpanded(open bool) {
-	s.leftOpen = open
-	s.refresh()
+	s.leftOpen.Set(open)
 }
 
-func (s *Shell) refresh() {
-	if s.host != nil {
-		s.host.Invalidate()
-	}
-}
-
-// HeaderHeight returns the floating header height in DIPs for this frame.
-func HeaderHeight(c *ui.Context) float32 {
-	return max(48, c.TitleBar().Height, c.Theme().Rem(3))
+// HeaderHeight returns the floating header height in DIPs.
+func HeaderHeight() float32 {
+	c := ui.Current()
+	return max(48, c.TitleBar().Get().Height, c.Theme().Rem(3))
 }
 
 func openFraction(open bool) float32 {
@@ -168,125 +162,217 @@ func openFraction(open bool) float32 {
 	return 0
 }
 
-func (s *Shell) view(c *ui.Context) {
+func (s *Shell) view() {
 	if s.options.Theme != nil {
-		c.SetTheme(s.options.Theme(c))
+		ui.Themed(s.options.Theme).Style(
+			style.Width(style.Fill),
+			style.Height(style.Fill),
+			style.Background(style.Transparent),
+		).Children(s.build)
+		return
 	}
-	s.build(c)
+	s.build()
 }
 
-func (s *Shell) build(c *ui.Context) {
+func (s *Shell) build() {
+	c := ui.Current()
 	vibrant := c.Vibrancy()
-	if vibrant {
-		c.Root().Background(ui.Transparent)
+	size := c.Size()
+	titleBar := c.TitleBar()
+
+	c.Root().Style(style.Dynamic(func() style.Attr {
+		if vibrant.Get() {
+			return style.Background(style.Transparent)
+		}
+		return style.Attr{}
+	}))
+
+	leftProgress := ui.AnimateTo(func() float32 {
+		return openFraction(s.leftOpen.Get())
+	}, ui.Animation{Duration: sidebarDuration, Ease: ui.EaseInOut})
+
+	maxLeftWidthFn := func() float32 {
+		m := max(float32(0), size.Get().Width-3)
+		if s.options.LeftMaxWidth > 0 {
+			m = min(m, float32(s.options.LeftMaxWidth))
+		}
+		return m
 	}
-	background := c.Theme().Background.Alpha(1)
-	root := ui.Column(c).Fill().Clip()
-	if !vibrant {
-		root.Background(background)
+	leftWidthFn := func() float32 {
+		return min(s.leftWidth.Get(), maxLeftWidthFn())
 	}
-	leftTarget := openFraction(s.leftOpen)
-	leftProgress := root.Animate("left", leftTarget, sidebarDuration)
-	if c.Preferences().ReduceMotion {
-		leftProgress = leftTarget
+	leftInsetFn := func() float32 {
+		bar := titleBar.Get()
+		in := max(8, bar.Left)
+		if runtime.GOOS == "darwin" && bar.Left > 0 {
+			in += 16
+		}
+		return in
 	}
-	bar := c.TitleBar()
-	headerHeight := HeaderHeight(c)
-	width, _ := c.Size()
-	maxLeftWidth := max(float32(0), width-3)
-	if s.options.LeftMaxWidth > 0 {
-		maxLeftWidth = min(maxLeftWidth, float32(s.options.LeftMaxWidth))
+	captions := runtime.GOOS == "windows"
+	rightInsetFn := func() float32 {
+		in := max(8, titleBar.Get().Right)
+		if captions {
+			in += captionWidth()
+		}
+		return in
 	}
-	leftWidth := min(s.leftWidth, maxLeftWidth)
+
+	background := style.Palette.Background.Alpha(1)
+	root := ui.Column().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Overflow(style.Clip),
+		style.Background(func() style.Color {
+			if vibrant.Get() {
+				return style.Transparent
+			}
+			return background
+		}),
+	)
 
 	root.Children(func() {
-		ui.Row(c).Fill().Children(func() {
-			if leftProgress > 0 {
-				sidebar := ui.Column(c).Key("left").Width(leftWidth * leftProgress).Shrink(0).FillHeight().Clip()
-				if !vibrant {
-					sidebar.Background(c.Theme().Surface.Alpha(1))
-				}
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Show(func() bool { return leftProgress.Get() > 0 }, func() {
+				sidebar := ui.Column().Key("left").Style(
+					style.Width(func() float32 { return leftWidthFn() * leftProgress.Get() }),
+					style.NoShrink(true),
+					style.Height(style.Fill),
+					style.Overflow(style.Clip),
+					style.Background(func() style.Color {
+						if vibrant.Get() {
+							return style.Transparent
+						}
+						return style.Palette.Surface.Alpha(1)
+					}),
+				)
 				sidebar.Children(func() {
-					ui.Column(c).Width(leftWidth).Shrink(0).FillHeight().
-						Disabled(!s.leftOpen).Children(func() {
-						ui.Column(c).FillWidth().Grow(1).MinHeight(0).Clip().Children(func() {
+					ui.Column().Style(
+						style.Width(leftWidthFn),
+						style.NoShrink(true),
+						style.Height(style.Fill),
+					).Disabled(func() bool { return !s.leftOpen.Get() }).Children(func() {
+						ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
 							if s.options.Left != nil {
-								s.options.Left(c)
+								s.options.Left()
 							}
 						})
 					})
 				})
-			}
-			ui.Column(c).Key("content").Grow(1).MinWidth(0).FillHeight().Background(background).Clip().Children(func() {
-				ui.Column(c).Fill().Children(func() {
+			})
+			ui.Column().Key("content").Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(style.Fill),
+				style.Background(background),
+				style.Overflow(style.Clip),
+			).Children(func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 					if s.options.Content != nil {
-						s.options.Content(c)
+						s.options.Content()
 					}
 				})
-				if leftProgress > 0 {
-					shellSeparator(c)
-				}
+				ui.Show(func() bool { return leftProgress.Get() > 0 }, shellSeparator)
 			})
 		})
 
-		leftInset := max(8, bar.Left)
-		if runtime.GOOS == "darwin" && bar.Left > 0 {
-			leftInset += 16
-		}
-		rightInset := max(8, bar.Right)
-		captions := runtime.GOOS == "windows"
-		if captions {
-			rightInset += captionWidth(c)
-		}
-		headerPadY := c.Theme().Space(2)
-		ui.Row(c).Key("header").Absolute().Top(0).Left(0).Right(0).Height(headerHeight).
-			AlignItems(ui.Center).Padding(headerPadY, rightInset, headerPadY, leftInset).
-			DragWindow().Children(func() {
+		ui.Row().Key("header").Style(
+			style.Position(style.Absolute),
+			style.Top(0),
+			style.Left(0),
+			style.Right(0),
+			style.Height(HeaderHeight),
+			style.Align(style.Center),
+			style.Padding(func() style.Edges {
+				padY := c.Theme().Space(2)
+				return style.Pad(padY, rightInsetFn(), padY, leftInsetFn())
+			}),
+		).DragWindow().Children(func() {
 			toggleLeft := func() {
-				if IconButton(c, panelLeftSVG(), l10n.T(c.Locale(), "common.shell.toggle_sidebar")).Clicked() {
-					s.SetLeftExpanded(!s.leftOpen)
-				}
+				IconButton(panelLeftSVG(), l10n.T(c.Locale(), "common.shell.toggle_sidebar")).OnClick(func() {
+					s.SetLeftExpanded(!s.leftOpen.Peek())
+				})
 			}
-			toggleSize := max(32, c.Theme().Rem(2))
-			leftRoom := leftWidth - 8 - leftInset
-			var titleInset float32
-			if s.options.LeftToggleTrailing && s.leftOpen && leftProgress == 1 && leftRoom >= toggleSize {
-				ui.Row(c).Key("left-header").Width(leftRoom).Shrink(0).FillHeight().
-					AlignItems(ui.Center).Clip().Children(func() {
-					ui.Row(c).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).Clip().Children(func() {
-						ui.Spacer(c)
+			toggleSizeFn := func() float32 { return max(32, c.Theme().Rem(2)) }
+			leftRoomFn := func() float32 { return leftWidthFn() - 8 - leftInsetFn() }
+			trailingToggle := ui.NewMemo(func() bool {
+				return s.options.LeftToggleTrailing && s.leftOpen.Get() && leftProgress.Get() == 1 && leftRoomFn() >= toggleSizeFn()
+			})
+			inlineLeftHeader := ui.NewMemo(func() bool {
+				if trailingToggle.Get() || s.options.LeftHeader == nil || !s.leftOpen.Get() || leftProgress.Get() != 1 {
+					return false
+				}
+				inset := max(8, leftWidthFn()*leftProgress.Get()+16-leftInsetFn()-toggleSizeFn())
+				return inset > 24
+			})
+			ui.Show(trailingToggle, func() {
+				ui.Row().Key("left-header").Style(
+					style.Width(leftRoomFn),
+					style.NoShrink(true),
+					style.Height(style.Fill),
+					style.Align(style.Center),
+					style.Overflow(style.Clip),
+				).Children(func() {
+					ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Height(style.Fill), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
+						ui.Spacer()
 						if s.options.LeftHeader != nil {
-							s.options.LeftHeader(c)
+							s.options.LeftHeader()
 						}
 					})
 					toggleLeft()
 				})
-				titleInset = 24
-			} else {
+			}, func() {
 				toggleLeft()
-				titleInset = max(8, leftWidth*leftProgress+16-leftInset-toggleSize)
-				if s.options.LeftHeader != nil && s.leftOpen && leftProgress == 1 && titleInset > 24 {
-					ui.Row(c).Key("left-header").Width(titleInset - 24).Shrink(0).FillHeight().
-						AlignItems(ui.Center).Clip().Children(func() {
-						ui.Spacer(c)
-						s.options.LeftHeader(c)
+				ui.Show(inlineLeftHeader, func() {
+					ui.Row().Key("left-header").Style(
+						style.Width(func() float32 {
+							inset := max(8, leftWidthFn()*leftProgress.Get()+16-leftInsetFn()-toggleSizeFn())
+							return max(0, inset-24)
+						}),
+						style.NoShrink(true),
+						style.Height(style.Fill),
+						style.Align(style.Center),
+						style.Overflow(style.Clip),
+					).Children(func() {
+						ui.Spacer()
+						s.options.LeftHeader()
 					})
-					titleInset = 24
-				}
-			}
-			ui.Row(c).Grow(1).MinWidth(0).FillHeight().Clip().Padding(0, 8, 0, titleInset).Children(func() {
+				})
+			})
+			ui.Row().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(style.Fill),
+				style.Overflow(style.Clip),
+				style.Padding(func() style.Edges {
+					if trailingToggle.Get() || inlineLeftHeader.Get() {
+						return style.Pad(0, 8, 0, 24)
+					}
+					inset := max(8, leftWidthFn()*leftProgress.Get()+16-leftInsetFn()-toggleSizeFn())
+					return style.Pad(0, 8, 0, inset)
+				}),
+			).Children(func() {
 				if s.options.ContentTitle != nil {
-					s.options.ContentTitle(c)
+					s.options.ContentTitle()
 				}
 			})
 		})
 
 		if captions {
-			ui.Row(c).Key("window-controls-layer").Absolute().Top(0).Right(0).Height(headerHeight).
-				AlignItems(ui.Center).Padding(headerPadY, max(8, bar.Right), headerPadY, 0).Children(func() { s.captionButtons(c) })
+			ui.Row().Key("window-controls-layer").Style(
+				style.Position(style.Absolute),
+				style.Top(0),
+				style.Right(0),
+				style.Height(HeaderHeight),
+				style.Align(style.Center),
+				style.Padding(func() style.Edges {
+					padY := c.Theme().Space(2)
+					return style.Pad(padY, max(8, titleBar.Get().Right), padY, 0)
+				}),
+			).Children(s.captionButtons)
 		}
-		if s.leftOpen && leftProgress == 1 {
-			s.resizeHandle(c, leftWidth, maxLeftWidth)
-		}
+		ui.Show(func() bool { return s.leftOpen.Get() && leftProgress.Get() == 1 }, func() {
+			s.resizeHandle(leftWidthFn, maxLeftWidthFn)
+		})
 	})
 }

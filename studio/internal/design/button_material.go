@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,8 +16,9 @@ type TactileButtonMetrics struct {
 	UnderlineThickness, UnderlineOffset                                             float32
 }
 
-func TactileButtonMetricsFor(c *ui.Context, size ControlSize) TactileButtonMetrics {
-	t := TokensOf(c)
+func TactileButtonMetricsFor(size ControlSize) TactileButtonMetrics {
+	c := ui.Current()
+	t := TokensOf()
 	switch size {
 	case SizeSM:
 		labelSize := c.Theme().Rem(0.92)
@@ -84,85 +86,143 @@ func TactileButtonMetricsFor(c *ui.Context, size ControlSize) TactileButtonMetri
 	}
 }
 
-func ScaledButtonDuration(c *ui.Context, d time.Duration) time.Duration {
-	return MotionDuration(c, d)
+func ScaledButtonDuration(d time.Duration) time.Duration {
+	return MotionDuration(d)
 }
 
-func ApplyTactileButtonMaterial(c *ui.Context, b ui.Element, vt TactileVariantTokens, m TactileButtonMetrics) (labelColor, underlineColor ui.Color, hovered, pressed bool) {
-	if c.Preferences().HighContrast {
-		vt = HighContrastVariantTokens(c, vt)
+func tactileColor(c style.Color) style.Color {
+	if !c.IsSet() {
+		return style.Transparent
 	}
-	disabled := b.IsDisabled()
-	pressed = !disabled && b.Pressed()
-	hovered = !disabled && !pressed && b.Hovered()
-
-	target, targetUnderline := vt.Rest, vt.Underline
-	switch {
-	case pressed:
-		target, targetUnderline = vt.Pressed, vt.UnderlinePressed
-	case hovered:
-		target, targetUnderline = vt.Hover, vt.UnderlineHover
-	}
-
-	colorAnim := ui.Animation{Duration: ScaledButtonDuration(c, ButtonColorDuration), Ease: MotionEaseOut}
-	transformAnim := ui.Animation{Duration: ScaledButtonDuration(c, ButtonTransformDuration), Ease: MotionEaseOut}
-
-	gradFrom := b.AnimateColor("tactile-grad-from", target.FaceFrom, colorAnim)
-	gradTo := b.AnimateColor("tactile-grad-to", target.FaceTo, colorAnim)
-	edgeColor := b.AnimateColor("tactile-edge", target.Edge, colorAnim)
-	labelColor = b.AnimateColor("tactile-label", target.Label, colorAnim)
-	if vt.IsText {
-		underlineColor = b.AnimateColor("tactile-underline", targetUnderline, colorAnim)
-	}
-	pressY := b.AnimateTo("tactile-press-y", target.PressY*m.PressOffsetY, transformAnim)
-
-	b.Radius(m.Radius).TextColor(labelColor)
-	if vt.LabelShadow.A > 0 && !c.Preferences().HighContrast {
-		b.TextShadow(0, m.TextShadowY, 0, vt.LabelShadow)
-	} else {
-		b.TextShadow(0, 0, 0, ui.Color{})
-	}
-	if pressY != 0 {
-		b.Translate(0, pressY)
-	}
-
-	if vt.IsText {
-		b.Background(ui.Color{}).Border(0, ui.Color{}).NoShadow()
-		return labelColor, underlineColor, hovered, pressed
-	}
-
-	b.LinearGradient(ui.LinearGradient{From: gradFrom, To: gradTo, Angle: 180})
-	b.Border(m.Border, edgeColor)
-	b.NoShadow()
-	for _, in := range target.Inset {
-		s := in.Scaled(m.U)
-		b.InsetShadow(s.X, s.Y, s.Blur, s.Spread, s.Color)
-	}
-	for _, dr := range target.Drop {
-		s := dr.Scaled(m.U)
-		b.Shadow(s.X, s.Y, s.Blur, s.Spread, s.Color)
-	}
-	b.Transition(ui.ElementTransition{
-		Duration: ScaledButtonDuration(c, ButtonShadowDuration),
-		Ease:     MotionEaseOut,
-		Shadows:  true,
-	})
-	return labelColor, underlineColor, hovered, pressed
+	return c
 }
 
-func ApplyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder ui.Color) {
-	var faceBg, faceBorder ui.Color
-	resolved := false
+func tactileStateHasShadows(st TactileMaterialState) bool {
+	for _, in := range st.Inset {
+		if in.Color.IsSet() && in.Color.A > 0 {
+			return true
+		}
+	}
+	for _, dr := range st.Drop {
+		if dr.Color.IsSet() && dr.Color.A > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func tactileShadows(st TactileMaterialState, u float32) []style.BoxShadow {
+	out := make([]style.BoxShadow, 0, len(st.Inset)+len(st.Drop))
+	for _, in := range st.Inset {
+		sc := in.Scaled(u)
+		out = append(out, style.BoxShadow{
+			X: sc.X, Y: sc.Y, Blur: sc.Blur, Spread: sc.Spread,
+			Color: tactileColor(sc.Color), Inset: true,
+		})
+	}
+	for _, dr := range st.Drop {
+		sc := dr.Scaled(u)
+		out = append(out, style.BoxShadow{
+			X: sc.X, Y: sc.Y, Blur: sc.Blur, Spread: sc.Spread,
+			Color: tactileColor(sc.Color),
+		})
+	}
+	return out
+}
+
+func ApplyTactileButtonMaterial(b ui.Element, vt TactileVariantTokens, m TactileButtonMetrics) (labelColor, underlineColor style.Color, hovered, pressed bool) {
+	c := ui.Current()
+	highContrast := c != nil && ui.Untrack(func() bool { return c.Preferences().HighContrast })
+	if highContrast {
+		vt = HighContrastVariantTokens(vt)
+	}
+
+	textShadow := ui.TextShadow(0, 0, 0, style.Transparent)
+	if vt.LabelShadow.A > 0 && !highContrast {
+		textShadow = ui.TextShadow(0, m.TextShadowY, 0, vt.LabelShadow)
+	}
+
+	if vt.IsText {
+		stateAttrs := func(st TactileMaterialState) style.Attr {
+			return style.Of(
+				style.TextColor(tactileColor(st.Label)),
+				style.Y(st.PressY*m.PressOffsetY),
+			)
+		}
+		rest := stateAttrs(vt.Rest)
+		attrs := []style.Attr{
+			style.Radius(m.Radius),
+			textShadow,
+			style.Background(style.Transparent),
+			style.BorderWidth(0),
+			style.BorderColor(style.Transparent),
+			style.Shadow(style.BoxShadow{}),
+			rest,
+			style.Hover(stateAttrs(vt.Hover)),
+			style.Pressed(stateAttrs(vt.Pressed)),
+			style.Disabled(rest),
+		}
+		if !MotionInstant() {
+			attrs = append(attrs, ui.Animate(&ui.Transition{
+				Animation: ui.Animation{Duration: ScaledButtonDuration(ButtonColorDuration), Ease: MotionEaseOut},
+				Colors:    true,
+				Pose:      true,
+			}))
+		}
+		b.Style(attrs...)
+		return vt.Rest.Label, vt.Underline, false, false
+	}
+
+	hasShadows := tactileStateHasShadows(vt.Rest) || tactileStateHasShadows(vt.Hover) || tactileStateHasShadows(vt.Pressed)
+	stateAttrs := func(st TactileMaterialState) style.Attr {
+		sh := style.Shadow(style.BoxShadow{})
+		if hasShadows {
+			sh = style.Shadow(tactileShadows(st, m.U))
+		}
+		return style.Of(
+			style.TextColor(tactileColor(st.Label)),
+			style.Y(st.PressY*m.PressOffsetY),
+			ui.GradientFill(ui.LinearGradient{
+				From:  tactileColor(st.FaceFrom),
+				To:    tactileColor(st.FaceTo),
+				Angle: 180,
+			}),
+			style.BorderWidth(m.Border),
+			style.BorderColor(tactileColor(st.Edge)),
+			sh,
+		)
+	}
+	rest := stateAttrs(vt.Rest)
+	attrs := []style.Attr{
+		style.Radius(m.Radius),
+		textShadow,
+		style.Background(style.Transparent),
+		rest,
+		style.Hover(stateAttrs(vt.Hover)),
+		style.Pressed(stateAttrs(vt.Pressed)),
+		style.Disabled(rest),
+	}
+	if !MotionInstant() {
+		attrs = append(attrs, ui.Animate(&ui.Transition{
+			Animation: ui.Animation{Duration: ScaledButtonDuration(ButtonShadowDuration), Ease: MotionEaseOut},
+			Colors:    true,
+			Shadow:    true,
+			Pose:      true,
+		}))
+	}
+	b.Style(attrs...)
+	return vt.Rest.Label, style.Color{}, false, false
+}
+
+func ApplyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hoverBorder, pressedBorder style.Color) {
 	b.Draw(func(p *ui.Painter, r ui.Rect) {
-		if !resolved {
-			resolved = true
-			if b.Valid() && !b.IsDisabled() {
-				switch {
-				case b.Pressed():
-					faceBg, faceBorder = pressedBg, pressedBorder
-				case b.Hovered():
-					faceBg, faceBorder = hoverBg, hoverBorder
-				}
+		var faceBg, faceBorder style.Color
+		if !p.Disabled() {
+			switch {
+			case p.Pressed():
+				faceBg, faceBorder = pressedBg, pressedBorder
+			case p.Hovered():
+				faceBg, faceBorder = hoverBg, hoverBorder
 			}
 		}
 		if faceBg.A > 0 {
@@ -170,7 +230,7 @@ func ApplyDeferredButtonFace(b ui.Element, rad float32, hoverBg, pressedBg, hove
 		}
 		if faceBorder.A > 0 {
 			inset := ui.Rect{X: r.X + 0.5, Y: r.Y + 0.5, W: max(0, r.W-1), H: max(0, r.H-1)}
-			p.Stroke(inset, faceBorder, max(0, rad-0.5), 1)
+			p.Border(inset, faceBorder, 1, max(0, rad-0.5))
 		}
 	})
 }

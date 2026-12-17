@@ -8,24 +8,25 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func modelSourceSegmented(c *ui.Context, label string, source *string, mirrorLabel string, onChange func(string)) {
-	t, prev := tokens(c), *source
-	hWrapCenter(c, t.Space.Rel.Tight, func() {
-		secondaryCaption(c, tr(c, "downloads.models.source_label")).Shrink(0).SingleLine().Role(ui.RoleNone)
-		segmentedControl(c, label, source, []design.NativeSelectOption[string]{
+func modelSourceSegmented(label string, source *string, mirrorLabel string, onChange func(string)) {
+	t := tokens()
+	if onChange != nil && source != nil {
+		bindSignal(source, true, onChange)
+	}
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		secondaryCaption(tr("downloads.models.source_label")).Style(style.NoShrink(true), style.SingleLine(true)).Role(ui.RoleNone)
+		segmentedControl(label, source, []design.NativeSelectOption[string]{
 			{Value: core.DownloadSourceModelScope, Label: cmp.Or(mirrorLabel, "ModelScope")},
 			{Value: core.DownloadSourceHuggingFace, Label: "Hugging Face"},
 		})
-	}).MaxWidthPercent(100).MinWidth(0)
-	if onChange != nil && *source != prev {
-		onChange(*source)
-	}
+	}).Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0))
 }
 
 type catalogModelDrawerOpts struct {
@@ -37,150 +38,171 @@ type catalogModelDrawerOpts struct {
 	copyURL, copySHA, renderCTA        func(string)
 }
 
-func (s *viewState) renderCatalogModelDrawer(c *ui.Context, open *bool, opts catalogModelDrawerOpts) {
+func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawerOpts) {
 	entry, title := opts.entry, modelCatalogTitle(opts.entry)
-	drawerTitle := tr(c, "downloads.model_drawer.title")
+	drawerTitle := tr("downloads.model_drawer.title")
 	isStrataPack := !opts.isRemote && entry.Format == "strata_pack"
 	activeURL, activeSourceLabel := modelCatalogSource(entry, *opts.source)
-	versionText := cmp.Or(core.PinnedSourceRevision(activeURL), entry.Revision, tr(c, "downloads.model_drawer.auto_resolve"))
+	versionText := cmp.Or(core.PinnedSourceRevision(activeURL), entry.Revision, tr("downloads.model_drawer.auto_resolve"))
 
-	drawer(c.Key(opts.drawerKey), open, drawerOptions{Label: drawerTitle, Title: title, Width: c.Theme().Space(145)}, func(ui.Element) {
-		t := tokens(c)
-		drawerScrollScaffold(c, opts.scrollKey, func() {
+	drawer(open, drawerOptions{Label: drawerTitle, Title: title, Width: currentTheme().Space(145)}, func(ui.Element) {
+		t := tokens()
+		drawerScrollScaffold(opts.scrollKey, func() {
 			if entry.MirrorURL != "" || isStrataPack {
 				mirrorLabel := pick(opts.isRemote, remoteDownloadSourceLabel(core.DownloadSourceModelScope), modelCatalogMirrorLabel(entry))
-				modelSourceSegmented(c, tr(c, "downloads.model_drawer.source_label"), opts.source, mirrorLabel, opts.onSourceChange)
+				modelSourceSegmented(tr("downloads.model_drawer.source_label"), opts.source, mirrorLabel, opts.onSourceChange)
 			} else if isHuggingFaceOnlyCatalogEntry(entry) {
-				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
+				compactNotice(stateWarning, tr("downloads.model_drawer.hf_only_notice"))
 			}
 			if !opts.isRemote && entry.Summary != "" {
-				prettyText(c, entry.Summary).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+				prettyText(entry.Summary).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			}
-			renderCatalogModelDrawerMeta(c, opts, versionText)
-			s.renderCatalogModelDrawerSource(c, opts, activeURL, activeSourceLabel)
+			renderCatalogModelDrawerMeta(opts, versionText)
+			s.renderCatalogModelDrawerSource(opts, activeURL, activeSourceLabel)
 		}, nil)
-		s.renderCatalogModelDrawerFooter(c, open, opts, activeURL)
+		s.renderCatalogModelDrawerFooter(open, opts, activeURL)
 	})
 }
 
-func renderCatalogModelDrawerMeta(c *ui.Context, opts catalogModelDrawerOpts, versionText string) {
-	t, entry, local := tokens(c), opts.entry, !opts.isRemote
+func renderCatalogModelDrawerMeta(opts catalogModelDrawerOpts, versionText string) {
+	t, entry, local := tokens(), opts.entry, !opts.isRemote
 	addKV := func(show bool, key, value string, mono bool) {
 		if show {
-			keyValueRow(c, tr(c, key), value, mono)
+			keyValueRow(tr(key), value, mono)
 		}
 	}
-	vStack(c, t.Space.Rel.Atomic, func() {
+	vStack(t.Space.Rel.Atomic, func() {
 		addKV(local && entry.Publisher != "", "downloads.model_drawer.field.publisher", entry.Publisher, false)
-		keyValueRow(c, tr(c, "downloads.model_drawer.field.format"), core.ModelFormatLabel(modelCatalogFormat(entry)), false)
+		keyValueRow(tr("downloads.model_drawer.field.format"), core.ModelFormatLabel(modelCatalogFormat(entry)), false)
 		addKV(local && entry.Parameters != "", "downloads.model_drawer.field.parameters", entry.Parameters, true)
 		addKV(local && entry.Quantization != "", "downloads.model_drawer.field.quantization", entry.Quantization, false)
-		keyValueRow(c, tr(c, "downloads.model_drawer.field.engines"), modelCatalogEngineLabel(entry), false)
-		keyValueRow(c, tr(c, "downloads.model_drawer.field.platform"), core.PlatformLabel(entry.Platform), false)
+		keyValueRow(tr("downloads.model_drawer.field.engines"), modelCatalogEngineLabel(entry), false)
+		keyValueRow(tr("downloads.model_drawer.field.platform"), core.PlatformLabel(entry.Platform), false)
 		addKV(entry.Bytes > 0, "downloads.model_drawer.field.file_size", catalogHumanSize(entry.Bytes), true)
 		addKV(local && entry.MinRAMBytes > 0, "downloads.model_drawer.field.recommended_ram", formatDownloadBytes(entry.MinRAMBytes), true)
 		addKV(local && entry.RecommendedContext > 0, "downloads.model_drawer.field.recommended_context", starterContextShort(entry.RecommendedContext), true)
-		keyValueRow(c, tr(c, "downloads.model_drawer.field.version"), versionText, local)
+		keyValueRow(tr("downloads.model_drawer.field.version"), versionText, local)
 	})
 	if local && entry.Platform != "any" && entry.Platform != opts.hostPlatform {
-		compactNotice(c, stateWarning, trf(c, "downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
+		compactNotice(stateWarning, trf("downloads.model_drawer.platform_mismatch", "platform", core.PlatformLabel(entry.Platform)))
 	}
 }
 
-func (s *viewState) renderCatalogModelDrawerSource(c *ui.Context, opts catalogModelDrawerOpts, activeURL, activeSourceLabel string) {
-	t, entry, title := tokens(c), opts.entry, modelCatalogTitle(opts.entry)
+func (s *viewState) renderCatalogModelDrawerSource(opts catalogModelDrawerOpts, activeURL, activeSourceLabel string) {
+	t, entry, title := tokens(), opts.entry, modelCatalogTitle(opts.entry)
 	if !opts.isRemote && entry.Format == "strata_pack" {
 		cmd := fmt.Sprintf("inferyard model acquire-polystrata --installation %s --family %s --model %s --context %d --model-source %s",
 			s.polystrataInstalledCLIPath(), entry.PolystrataFamily, entry.PolystrataModel, entry.RecommendedContext, *opts.source)
-		heading(c, tr(c, "downloads.model_drawer.cli_acquire"), 3)
-		applyMaterial(c, ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-			ui.Text(c, cmd).Grow(1).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-			outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_cmd")).OnClick(func() { s.copyDownloadText(c, tr(c, "downloads.copy_subject.install_cmd"), cmd) })
+		heading(tr("downloads.model_drawer.cli_acquire"), 3)
+		applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			ui.Text(cmd).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
+			outlineIconButton(remixicon.Copy, tr("downloads.action.copy_cmd")).OnClick(func() {
+				s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), cmd)
+				s.notify()
+			})
 		})
 		return
 	}
-	heading(c, tr(c, "downloads.engine_drawer.section.urls"), 3)
+	heading(tr("downloads.engine_drawer.section.urls"), 3)
 	usingMirror := entry.MirrorURL != "" && *opts.source == core.DownloadSourceModelScope
 	hasSHA := !usingMirror && activeURL == entry.URL && entry.SHA256 != ""
 	sourceLabelW := max(
-		boldStableWidth(c, "Hugging Face", t.Type.Body),
-		boldStableWidth(c, cmp.Or(modelCatalogMirrorLabel(entry), "ModelScope"), t.Type.Body),
-		boldStableWidth(c, activeSourceLabel, t.Type.Body),
+		boldStableWidth("Hugging Face", t.Type.Body),
+		boldStableWidth(cmp.Or(modelCatalogMirrorLabel(entry), "ModelScope"), t.Type.Body),
+		boldStableWidth(activeSourceLabel, t.Type.Body),
 	)
-	applyMaterial(c, ui.Column(c.Key(opts.drawerKey+"-source-inset-"+entry.ID)).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY).Transition(sizeHeightTransition(c)), materialInset).Children(func() {
-		hWrap(c, t.Space.Rel.Atomic, func() {
-			ui.Box(c).MinWidth(sourceLabelW).AlignItems(ui.Start).Children(func() {
-				balancedText(c, activeSourceLabel).Bold()
+	applyMaterial(ui.Column().Key(opts.drawerKey+"-source-inset-"+entry.ID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY), sizeHeightTransition()), materialInset).Children(func() {
+		hWrap(t.Space.Rel.Atomic, func() {
+			ui.Box().Style(style.MinWidth(sourceLabelW), style.Align(style.Start)).Children(func() {
+				balancedText(activeSourceLabel).Style(style.FontWeight(style.Bold))
 			})
 			if !opts.isRemote && entry.Bytes > 0 {
-				badge(c, catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+				badge(catalogHumanSize(entry.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 			}
 		})
-		ui.Text(c, activeURL).MinWidth(0).Selectable().FontSize(t.Type.Caption)
-		collapseReveal(c, opts.drawerKey+"-sha-"+entry.ID, hasSHA, 0, func() {
-			captionNum(c, trf(c, "downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).MinWidth(0).Selectable()
+		ui.Text(activeURL).Style(style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
+		collapseReveal(opts.drawerKey+"-sha-"+entry.ID, hasSHA, 0, func() {
+			captionNum(trf("downloads.engine_drawer.sha256_value", "sha256", entry.SHA256)).Style(style.MinWidth(0)).Selectable()
 		})
-		studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
-			outlineIconButton(c, remixicon.Copy, tr(c, "common.copy_url")).Label(trf(c, "downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() { opts.copyURL(activeURL) })
+		studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			outlineIconButton(remixicon.Copy, tr("common.copy_url")).Label(trf("downloads.model_drawer.copy_url_label", "id", entry.ID)).OnClick(func() {
+				opts.copyURL(activeURL)
+				s.notify()
+			})
 			if opts.isRemote || entry.SHA256 != "" {
-				outlineIconButton(c, remixicon.Copy, tr(c, "downloads.action.copy_sha256")).Label(trf(c, "downloads.model_drawer.copy_sha256_label", "id", entry.ID)).Disabled(!hasSHA).OnClick(func() { opts.copySHA(entry.SHA256) })
+				outlineIconButton(remixicon.Copy, tr("downloads.action.copy_sha256")).Label(trf("downloads.model_drawer.copy_sha256_label", "id", entry.ID)).Disabled(!hasSHA).OnClick(func() {
+					opts.copySHA(entry.SHA256)
+					s.notify()
+				})
 			}
-			outlineIconButton(c, remixicon.ExternalLink, tr(c, "downloads.action.open_link")).Label(trf(c, "downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() { s.openDownloadURL(c, title, activeURL) })
+			outlineIconButton(remixicon.ExternalLink, tr("downloads.action.open_link")).Label(trf("downloads.model_drawer.open_link_label", "id", entry.ID)).OnClick(func() {
+				s.openDownloadURL(title, activeURL)
+				s.notify()
+			})
 		})
 	})
 }
 
-func (s *viewState) renderCatalogModelDrawerFooter(c *ui.Context, open *bool, opts catalogModelDrawerOpts, activeURL string) {
-	t, entry, title := tokens(c), opts.entry, modelCatalogTitle(opts.entry)
-	vStack(c.Key(opts.drawerKey+"-footer"), t.Space.Rel.Tight, func() {
-		cardDivider(c)
-		hWrap(c, t.Space.Rel.Tight, func() {
+func (s *viewState) renderCatalogModelDrawerFooter(open *bool, opts catalogModelDrawerOpts, activeURL string) {
+	t, entry, title := tokens(), opts.entry, modelCatalogTitle(opts.entry)
+	vStack(t.Space.Rel.Tight, func() {
+		cardDivider()
+		hWrap(t.Space.Rel.Tight, func() {
 			repoURL := modelCatalogRepoURL(activeURL)
 			if !opts.isRemote && repoURL == "" {
 				repoURL = strings.TrimSpace(entry.HomepageURL)
 			}
 			if repoURL != "" && repoURL != activeURL {
-				outlineButton(c, tr(c, "downloads.model_drawer.open_repo")).OnClick(func() { s.openDownloadURL(c, title, repoURL) })
+				outlineButton(tr("downloads.model_drawer.open_repo")).OnClick(func() {
+					s.openDownloadURL(title, repoURL)
+					s.notify()
+				})
 			}
-			if opts.isRemote && button(c, tr(c, "common.close")).Clicked() {
-				*open = false
+			if opts.isRemote {
+				button(tr("common.close")).OnClick(func() {
+					*open = false
+					s.notify()
+				})
 			}
-			ui.Box(c).Grow(1)
+			ui.Box().Style(style.Grow(1))
 			if opts.renderCTA != nil {
 				opts.renderCTA(activeURL)
 			}
 		})
-	}).Shrink(0)
+	}).Key(opts.drawerKey + "-footer").Style(style.NoShrink(true))
 }
 
-func (s *viewState) downloadsModelDrawer(c *ui.Context) {
+func (s *viewState) downloadsModelDrawer() {
 	st := s.ensureDownloadsUI()
 	if !st.modelDrawerOpen {
-		drawerTitle := tr(c, "downloads.model_drawer.title")
-		drawer(c.Key("downloads-model-detail-drawer"), &st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawerTitle := tr("downloads.model_drawer.title")
+		drawer(&st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
 	entry, ok := core.CatalogEntryByID(st.modelDrawerID)
 	if !ok || entry.Kind != core.CatalogModel {
 		st.modelDrawerOpen = false
-		drawerTitle := tr(c, "downloads.model_drawer.title")
-		drawer(c.Key("downloads-model-detail-drawer"), &st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawerTitle := tr("downloads.model_drawer.title")
+		drawer(&st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
-	s.renderCatalogModelDrawer(c, &st.modelDrawerOpen, catalogModelDrawerOpts{
+	s.renderCatalogModelDrawer(&st.modelDrawerOpen, catalogModelDrawerOpts{
 		drawerKey: "downloads-model-detail-drawer", scrollKey: "downloads-model-drawer-scroll",
 		entry: entry, source: &st.modelSource, onSourceChange: st.setDirectModelSource, hostPlatform: s.downloadsHostPlatform(),
-		copyURL: func(u string) { s.copyDownloadText(c, tr(c, "downloads.engine_drawer.section.urls"), u) },
-		copySHA: func(sha string) { s.copyDownloadText(c, "SHA-256", sha) },
+		copyURL: func(u string) { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), u) },
+		copySHA: func(sha string) { s.copyDownloadText("SHA-256", sha) },
 		renderCTA: func(activeURL string) {
 			downloading := s.isModelEntryDownloading(entry)
 			ctaVariant := pick(downloading, design.ButtonSecondary, design.ButtonPrimary)
-			ctaLabel := tr(c, pick(downloading, "downloads.action.downloading", "downloads.model_drawer.download_this"))
-			dlBtn := morphingLabelButton(c, "model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
-				Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(downloading || s.busy)
-			if !downloading && dlBtn.Clicked() {
-				st.modelDrawerOpen = false
-				s.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, activeURL))
+			ctaLabel := tr(pick(downloading, "downloads.action.downloading", "downloads.model_drawer.download_this"))
+			dlBtn := morphingLabelButton("model-drawer-download-cta", ctaVariant, sizeMD, ctaLabel).
+				Label(trf("downloads.model_drawer.download_this_label", "id", entry.ID)).Disabled(downloading || s.busy)
+			if !downloading {
+				dlBtn.OnClick(func() {
+					st.modelDrawerOpen = false
+					s.requestModelDownload(localCatalogEntryDownloadIntent(entry, st.modelSource, activeURL))
+					s.notify()
+				})
 			}
 		},
 	})

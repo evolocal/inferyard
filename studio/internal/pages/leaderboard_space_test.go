@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/l10n"
 )
@@ -196,10 +197,10 @@ func TestLeaderboardTabsPelicanAndPublicUserInApp(t *testing.T) {
 	pending := make(chan func(), 16)
 	s.updateWindow = func(fn func()) { pending <- fn }
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(232).FillHeight().Children(func() { s.leftNav(c) })
-			ui.Column(c).Grow(1).FillHeight().Children(func() { s.contentView(c) })
+	tt := renderThemed(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Width(232), style.Height(style.Fill)).Children(func() { s.leftNav() })
+			ui.Column().Style(style.Grow(1), style.Height(style.Fill)).Children(func() { s.contentView() })
 		})
 	}, 1240, 860)
 	settleFrames(tt)
@@ -260,10 +261,10 @@ func TestMySpaceSignedOutAndSignedInManagementInApp(t *testing.T) {
 	pending := make(chan func(), 16)
 	s.updateWindow = func(fn func()) { pending <- fn }
 
-	tt := renderThemed(func(c *ui.Context) {
-		ui.Row(c).Fill().Children(func() {
-			ui.Box(c).Width(232).FillHeight().Children(func() { s.leftNav(c) })
-			ui.Column(c).Grow(1).FillHeight().Children(func() { s.contentView(c) })
+	tt := renderThemed(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Box().Style(style.Width(232), style.Height(style.Fill)).Children(func() { s.leftNav() })
+			ui.Column().Style(style.Grow(1), style.Height(style.Fill)).Children(func() { s.contentView() })
 		})
 	}, 1240, 860)
 	settleFrames(tt)

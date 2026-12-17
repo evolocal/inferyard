@@ -31,7 +31,7 @@ type sweepResultState struct {
 	recommendCmdExpanded    bool
 	revealItemIndex         int
 	saveItemIndex           int
-	saveInputFocus          ui.Handle
+	saveInputFocus          ui.Element
 	saveNameDraft           string
 	saveConfirmOverwrite    bool
 	saveError               string

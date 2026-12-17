@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 )
@@ -101,21 +102,22 @@ func escapeURLPath(raw string) string {
 func resolveTokens(accent string, dark bool, fontSizeID string) (design.Tokens, [3]design.TactileButtonMetrics) {
 	var tok design.Tokens
 	var metrics [3]design.TactileButtonMetrics
-	tt := ui.NewTester(func(c *ui.Context) {
-		design.SetWindowAccent(c, accent)
-		design.SetWindowFontSize(c, fontSizeID)
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		design.SetWindowAccent(accent)
+		design.SetWindowFontSize(fontSizeID)
 		t := design.BasePalette(dark)
 		t.Dark = dark
 		design.ApplyPalette(t, design.PaletteForAccent(accent, dark))
 		t.Radius, t.Spacing = 8, 4
 		t.Font = "Geist"
-		t.FontSize = design.ApplyFontSizeFor(c, t.FontSize)
+		t.FontSize = design.ApplyFontSizeFor(t.FontSize)
 		c.SetTheme(t)
-		tok = design.TokensOf(c)
+		tok = design.TokensOf()
 		metrics = [3]design.TactileButtonMetrics{
-			design.TactileButtonMetricsFor(c, design.SizeSM),
-			design.TactileButtonMetricsFor(c, design.SizeMD),
-			design.TactileButtonMetricsFor(c, design.SizeLG),
+			design.TactileButtonMetricsFor(design.SizeSM),
+			design.TactileButtonMetricsFor(design.SizeMD),
+			design.TactileButtonMetricsFor(design.SizeLG),
 		}
 	}, 400, 200)
 	tt.Frame()
@@ -324,7 +326,7 @@ func writeStateScaleVars(b *strings.Builder, name string, s design.StateColorSca
 	fmt.Fprintf(b, "  --state-%s-border: %s;\n", name, cssColor(s.Border))
 }
 
-func cssColor(c ui.Color) string {
+func cssColor(c style.Color) string {
 	if c.A == 0 {
 		return "transparent"
 	}

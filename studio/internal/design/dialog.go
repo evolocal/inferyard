@@ -1,6 +1,11 @@
 package design
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 type DialogFrameOptions struct {
 	Label                string
@@ -20,19 +25,12 @@ type DrawerFrameOptions struct {
 	OnCloseAttempt func()
 }
 
-func dialogDepthSlot(c *ui.Context) *int {
-	if c == nil {
-		return nil
-	}
-	root := c.Root()
-	if !root.Valid() {
-		return nil
-	}
-	return ui.Local(root, "design.dialog.depth", func() int { return 0 })
+func dialogDepthSlot() *int {
+	return windowState("design.dialog.depth", func() int { return 0 })
 }
 
-func DialogDepth(c *ui.Context) int {
-	if slot := dialogDepthSlot(c); slot != nil {
+func DialogDepth() int {
+	if slot := dialogDepthSlot(); slot != nil {
 		return *slot
 	}
 	return 0
@@ -52,141 +50,225 @@ func dialogFrameMetrics(options DialogFrameOptions, defaultInset, h float32) (in
 	return inset, drag
 }
 
-func dialogFrameTransitions(c *ui.Context, nested bool) (scrimTr, panelTr ui.ElementTransition) {
-	k := MotionPanel
-	tk := k.Tokens(c)
-	scrimTr = ui.ElementTransition{
-		Duration: k.Dur(c, 2*tk.Fade), ExitDuration: k.Dur(c, tk.Exit), ExitEase: MotionEaseIn, Colors: true,
-		Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
+func dialogFrameTransitions(nested bool) (scrimTr, panelTr style.Attr) {
+	if MotionInstant() {
+		return style.Attr{}, style.Attr{}
 	}
-	panelTr = ExitTransition(c, k, ui.Motion{Opacity: 0, Scale: 0.97, Y: 4})
-	if MotionAnimated(c) {
-		sk := MotionSheet
-		stk := sk.Tokens(c)
-		panelTr.Duration = sk.Dur(c, stk.Duration)
-		panelTr.Ease = MotionEaseOut
-		panelTr.Position = true
-		panelTr.Height = true
-		panelTr.Colors = true
+	k := MotionPanel
+	tk := k.Tokens()
+	scrimAnim := &ui.Transition{
+		Animation:    ui.Animation{Duration: max(k.Dur(2*tk.Fade), time.Millisecond), Ease: MotionEaseOut},
+		ExitDuration: max(k.Dur(tk.Exit), time.Millisecond),
+		ExitEase:     MotionEaseIn,
+		Colors:       true,
+		Opacity:      true,
 	}
 	if nested {
-		scrimTr.Exit, panelTr.Exit = nil, nil
+		scrimTr = style.Of(ui.Animate(scrimAnim), style.Enter(style.Opacity(0)))
+	} else {
+		scrimTr = style.Of(ui.Animate(scrimAnim), style.Enter(style.Opacity(0)), style.Exit(style.Opacity(0)))
+	}
+
+	exitDur := max(k.Dur(tk.Exit), time.Millisecond)
+	panelAnim := &ui.Transition{
+		Animation:    ui.Animation{Duration: exitDur, Ease: MotionEaseIn},
+		ExitDuration: exitDur,
+		ExitEase:     MotionEaseIn,
+		Colors:       true,
+		Opacity:      true,
+		Pose:         true,
+	}
+	if MotionAnimated() {
+		sk := MotionSheet
+		stk := sk.Tokens()
+		panelAnim.Animation = ui.Animation{Duration: max(sk.Dur(stk.Duration), time.Millisecond), Ease: MotionEaseOut}
+		panelAnim.Position = true
+		panelAnim.Height = true
+	}
+	if nested {
+		panelTr = ui.Animate(panelAnim)
+	} else {
+		panelTr = style.Of(ui.Animate(panelAnim), style.Exit(style.Opacity(0), style.Scale(0.97), style.Y(4)))
 	}
 	return scrimTr, panelTr
 }
 
-func buildDialogPanel(c *ui.Context, options DialogFrameOptions, inset float32, panelTr ui.ElementTransition, depth *int, build func(panel ui.Element)) ui.Element {
-	t := TokensOf(c)
-	theme := c.Theme()
-	w, h := c.Size()
+func buildDialogPanel(options DialogFrameOptions, panelTr style.Attr, depth *int, build func(panel ui.Element)) ui.Element {
+	c := ui.Current()
+	t := TokensOf()
+	size := c.Size()
 	defaultW := options.Width
 	if defaultW <= 0 {
-		defaultW = theme.Space(110)
+		defaultW = ui.Untrack(func() float32 { return c.Theme().Space(110) })
+	}
+	maxW := func() float32 {
+		sz := size.Get()
+		inset, _ := dialogFrameMetrics(options, t.Space.Scale.S5, sz.Height)
+		return max(0, sz.Width-2*inset)
+	}
+	maxH := func() float32 {
+		sz := size.Get()
+		inset, _ := dialogFrameMetrics(options, t.Space.Scale.S5, sz.Height)
+		return max(0, sz.Height-2*inset)
 	}
 	panel := ApplyShadow(
-		ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
-			Width(defaultW).MaxWidth(max(0, w-2*inset)).MaxHeight(max(0, h-2*inset)).Shrink(0).
-			Padding(t.Space.Inset.Surface).Gap(t.Space.Rel.Group).Radius(t.Radius.Modal).
-			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-			TextColor(t.Color.FgPrimary),
+		ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(options.Label).
+			Style(
+				style.Width(defaultW),
+				style.MaxWidth(maxW),
+				style.MaxHeight(maxH),
+				style.NoShrink(true),
+				style.Padding(t.Space.Inset.Surface),
+				style.Gap(t.Space.Rel.Group),
+				style.Radius(t.Radius.Modal),
+				style.Background(t.Color.Elevated),
+				style.BorderWidth(1),
+				style.BorderColor(t.Color.BorderDefault),
+				style.TextColor(t.Color.FgPrimary),
+				panelTr,
+			),
 		t.Elevation.LG,
 	)
-	panel.Clicked()
+	panel.OnClick(func() {})
+	sz := size.Peek()
+	inset, _ := dialogFrameMetrics(options, t.Space.Scale.S5, sz.Height)
 	panelW := panel.LayoutBounds().W
 	if panelW <= 0 {
 		panelW = defaultW
-		if w > 0 {
-			panelW = min(panelW, max(0, w-2*inset))
+		if sz.Width > 0 {
+			panelW = min(panelW, max(0, sz.Width-2*inset))
 		}
 	}
 	innerW := max(float32(200), panelW-t.Space.Inset.Surface*2-2)
+	if depth != nil {
+		*depth++
+		ui.OnCleanup(func() {
+			if *depth > 0 {
+				*depth--
+			}
+		})
+	}
 	panel.Children(func() {
 		if build != nil {
-			if depth != nil {
-				*depth++
-				defer func() { *depth-- }()
-			}
-			WithContainerWidthHint(c, innerW, func() {
+			WithContainerWidthHint(innerW, func() {
 				build(panel)
 			})
 		}
 	})
 	k := MotionPanel
-	tk := k.Tokens(c)
+	tk := k.Tokens()
 	s := float32(tk.StartScale)
-	panel.Transition(panelTr)
 	Entrance{
 		Kind: k, Y: float32(tk.Offset), SX: s, SY: s,
-		Move: PanelSpring(c), Fade: k.Curve(c, tk.Fade, ui.EaseOut),
-	}.Play(c, panel)
+		Move: PanelSpring(), Fade: k.Curve(tk.Fade, ui.EaseOut),
+	}.Play(panel)
 	return panel
 }
 
-func DialogFrame(c *ui.Context, open *bool, options DialogFrameOptions, build func(panel ui.Element)) ui.Element {
-	var panel ui.Element
-	if open == nil || !*open {
-		ui.Overlay(c, func() {})
-		return panel
+func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(panel ui.Element)) {
+	if open == nil {
+		return
 	}
-	t := TokensOf(c)
-	_, h := c.Size()
-	inset, drag := dialogFrameMetrics(options, t.Space.Scale.S5, h)
+	ui.Show(open, func() {
+		c := ui.Current()
+		t := TokensOf()
+		size := c.Size()
+		depth := dialogDepthSlot()
+		nested := depth != nil && *depth > 0
+		RequestRecede()
+		scrimTr, panelTr := dialogFrameTransitions(nested)
 
-	depth := dialogDepthSlot(c)
-	nested := depth != nil && *depth > 0
-	RequestRecede(c)
-	scrimTr, panelTr := dialogFrameTransitions(c, nested)
-
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(t.Color.Backdrop).Transition(scrimTr)
-		back := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			AlignItems(ui.Center).Padding(inset).Modal()
-		clicked := back.Clicked()
-		escape := back.OverlayShortcut(0, ui.KeyEscape)
-		if clicked && !options.DisableBackdropClose || escape && !options.DisableEscapeClose {
-			*open = false
-		}
-		back.Children(func() {
-			ui.Box(c).Grow(1).MinHeight(0)
-			panel = buildDialogPanel(c, options, inset, panelTr, depth, build)
-			ui.Box(c).Grow(2).MinHeight(0)
-			if drag > 0 {
-				ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(drag).DragWindow()
+		ui.Overlay(func() {
+			ui.Box().Style(
+				style.Position(style.Absolute),
+				style.Left(0),
+				style.Top(0),
+				style.Right(0),
+				style.Bottom(0),
+				style.Background(t.Color.Backdrop),
+				scrimTr,
+			)
+			inset := func() float32 {
+				v, _ := dialogFrameMetrics(options, t.Space.Scale.S5, size.Get().Height)
+				return v
 			}
+			back := ui.Column().Style(
+				style.Position(style.Absolute),
+				style.Left(0),
+				style.Top(0),
+				style.Right(0),
+				style.Bottom(0),
+				style.Align(style.Center),
+				style.Padding(inset),
+			).Modal()
+			if !options.DisableBackdropClose {
+				back.OnClick(func() { open.Set(false) })
+			}
+			if !options.DisableEscapeClose {
+				back.OverlayShortcut(0, ui.KeyEscape, func() { open.Set(false) })
+			}
+			back.Children(func() {
+				ui.Box().Style(style.Grow(1), style.MinHeight(0))
+				buildDialogPanel(options, panelTr, depth, build)
+				ui.Box().Style(style.Grow(2), style.MinHeight(0))
+				ui.Show(func() bool {
+					_, drag := dialogFrameMetrics(options, t.Space.Scale.S5, size.Get().Height)
+					return drag > 0
+				}, func() {
+					dragH := func() float32 {
+						_, drag := dialogFrameMetrics(options, t.Space.Scale.S5, size.Get().Height)
+						return drag
+					}
+					ui.Box().Style(
+						style.Position(style.Absolute),
+						style.Left(0),
+						style.Top(0),
+						style.Right(0),
+						style.Height(dragH),
+					).DragWindow()
+				})
+			})
 		})
 	})
-	return panel
 }
 
-func buildDrawerPanel(c *ui.Context, options DrawerFrameOptions, panelWidth float32, requestClose func(), build func(panel ui.Element, requestClose func())) ui.Element {
-	t := TokensOf(c)
-	w, _ := c.Size()
+func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, build func(panel ui.Element)) ui.Element {
+	c := ui.Current()
+	t := TokensOf()
+	w := c.Size().Peek().Width
 	panel := ApplyShadow(
-		ui.Column(c).Lang(ContextLocale(c)).Role(ui.RoleDialog).Label(options.Label).
-			Width(panelWidth).MaxWidthPercent(92).FillHeight().Shrink(0).
-			Padding(t.Space.Inset.Surface).Gap(t.Space.Rel.Group).
-			Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-			TextColor(t.Color.FgPrimary),
+		ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(options.Label).
+			Style(
+				style.Width(panelWidth),
+				style.MaxWidth(style.Percent(92)),
+				style.Height(style.Fill),
+				style.NoShrink(true),
+				style.Padding(t.Space.Inset.Surface),
+				style.Gap(t.Space.Rel.Group),
+				style.Background(t.Color.Elevated),
+				style.BorderWidth(1),
+				style.BorderColor(t.Color.BorderDefault),
+				style.TextColor(t.Color.FgPrimary),
+			),
 		t.Elevation.LG,
 	)
-	SheetEntrance(c, panel, panelWidth)
-	panel.Clicked()
+	SheetEntrance(panel, initialWidth)
+	panel.OnClick(func() {})
 	effPanelW := panel.LayoutBounds().W
 	if effPanelW <= 0 {
-		effPanelW = panelWidth
+		effPanelW = initialWidth
 		if w > 0 {
 			effPanelW = min(effPanelW, w*0.92)
 		}
 	}
 	drawerInnerW := max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
 	panel.Children(func() {
-		body := ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(t.Space.Rel.Group)
-		ContentEntrance(c, body, MotionSheet, 8, 0)
+		body := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
+		ContentEntrance(body, MotionSheet, 8, 0)
 		body.Children(func() {
 			if build != nil {
-				WithContainerWidthHint(c, drawerInnerW, func() {
-					build(panel, requestClose)
+				WithContainerWidthHint(drawerInnerW, func() {
+					build(panel)
 				})
 			}
 		})
@@ -194,45 +276,66 @@ func buildDrawerPanel(c *ui.Context, options DrawerFrameOptions, panelWidth floa
 	return panel
 }
 
-func DrawerFrame(c *ui.Context, open *bool, options DrawerFrameOptions, build func(panel ui.Element, requestClose func())) ui.Element {
-	var panel ui.Element
-	if open == nil || !*open {
-		ui.Overlay(c, func() {})
-		return panel
+func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(panel ui.Element)) {
+	if open == nil {
+		return
 	}
-	t := TokensOf(c)
-	w, _ := c.Size()
-	panelWidth := options.Width
-	if panelWidth <= 0 {
-		panelWidth = c.Theme().Space(130)
-	}
-	if w > 0 {
-		panelWidth = min(panelWidth, max(320, w-48))
-	}
-	requestClose := func() {
-		if options.GuardClose && options.OnCloseAttempt != nil {
-			options.OnCloseAttempt()
-			return
+	ui.Show(open, func() {
+		c := ui.Current()
+		t := TokensOf()
+		size := c.Size()
+		baseWidth := options.Width
+		if baseWidth <= 0 {
+			baseWidth = ui.Untrack(func() float32 { return c.Theme().Space(130) })
 		}
-		*open = false
-	}
+		panelWidthFor := func(w float32) float32 {
+			pw := baseWidth
+			if w > 0 {
+				pw = min(pw, max(320, w-48))
+			}
+			return pw
+		}
+		requestClose := func() {
+			if options.GuardClose && options.OnCloseAttempt != nil {
+				options.OnCloseAttempt()
+				return
+			}
+			open.Set(false)
+		}
 
-	RequestRecede(c)
-	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			Background(t.Color.Backdrop).
-			Transition(ScrimTransition(c, MotionSheet))
-		back := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Justify(ui.End).Modal()
-		clicked := back.Clicked()
-		escape := back.OverlayShortcut(0, ui.KeyEscape)
-		if !options.SuspendDismiss && (clicked || escape) {
-			requestClose()
-		}
-		back.Children(func() {
-			panel = buildDrawerPanel(c, options, panelWidth, requestClose, build)
+		RequestRecede()
+		ui.Overlay(func() {
+			ui.Box().Style(
+				style.Position(style.Absolute),
+				style.Left(0),
+				style.Top(0),
+				style.Right(0),
+				style.Bottom(0),
+				style.Background(t.Color.Backdrop),
+				ScrimTransition(MotionSheet),
+			)
+			back := ui.Row().Style(
+				style.Position(style.Absolute),
+				style.Left(0),
+				style.Top(0),
+				style.Right(0),
+				style.Bottom(0),
+				style.Justify(style.End),
+			).Modal()
+			if !options.SuspendDismiss {
+				back.OnClick(requestClose)
+				back.OverlayShortcut(0, ui.KeyEscape, requestClose)
+			}
+			back.Children(func() {
+				buildDrawerPanel(
+					options,
+					func() float32 { return panelWidthFor(size.Get().Width) },
+					panelWidthFor(size.Peek().Width),
+					build,
+				)
+			})
 		})
 	})
-	return panel
 }
 
 // DrawerScrollOptions customizes DrawerScrollScaffold's overlay scrollbar.
@@ -241,55 +344,61 @@ type DrawerScrollOptions struct {
 	Landmarks  []ScrollbarLandmark
 }
 
-func DrawerScrollScaffold(c *ui.Context, scrollKey string, body func(), footer func()) {
-	DrawerScrollScaffoldWithOptions(c, scrollKey, DrawerScrollOptions{}, body, footer)
+func DrawerScrollScaffold(scrollKey string, body func(), footer func()) {
+	DrawerScrollScaffoldWithOptions(scrollKey, DrawerScrollOptions{}, body, footer)
 }
 
-func DrawerScrollScaffoldWithOptions(c *ui.Context, scrollKey string, opts DrawerScrollOptions, body func(), footer func()) {
-	t := TokensOf(c)
-	renderBledOverlayScroll(c, "drawer-"+scrollKey, scrollKey, t.Space.Inset.Surface, opts, body)
+func DrawerScrollScaffoldWithOptions(scrollKey string, opts DrawerScrollOptions, body func(), footer func()) {
+	t := TokensOf()
+	renderBledOverlayScroll("drawer-"+scrollKey, scrollKey, t.Space.Inset.Surface, opts, body)
 	if footer != nil {
-		Divider(c)
-		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
+		Divider()
+		TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)), footer)
 	}
 }
 
 // DialogScrollScaffold pins header and footer while letting body scroll vertically
 // when a dialog approaches DialogFrame's MaxHeight (e.g. 800x600 at 14px font).
-func DialogScrollScaffold(c *ui.Context, scrollKey string, header func(), body func(), footer func()) {
-	t := TokensOf(c)
+func DialogScrollScaffold(scrollKey string, header func(), body func(), footer func()) {
+	t := TokensOf()
 	if header != nil {
-		ui.Column(c).FillWidth().MinWidth(0).Shrink(0).Gap(t.Space.Rel.Tight).Children(header)
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Gap(t.Space.Rel.Tight)).Children(header)
 	}
-	renderBledOverlayScroll(c, "dialog-"+scrollKey, scrollKey, t.Space.Inset.Surface, DrawerScrollOptions{}, body)
+	renderBledOverlayScroll("dialog-"+scrollKey, scrollKey, t.Space.Inset.Surface, DrawerScrollOptions{}, body)
 	if footer != nil {
-		Divider(c)
-		TooltipGroup(c, ui.Row(c).FillWidth().Shrink(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Tight), footer)
+		Divider()
+		TooltipGroup(ui.Row().Style(style.Width(style.Fill), style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)), footer)
 	}
 }
 
-func renderBledOverlayScroll(c *ui.Context, overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body func()) {
-	t := TokensOf(c)
-	host := ui.Column(c.Key("bled-scroll-host-" + overlayKey)).Grow(1).MinHeight(0)
+func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, opts DrawerScrollOptions, body func()) {
+	t := TokensOf()
+	hostAttrs := []style.Attr{style.Grow(1), style.MinHeight(0), style.MinWidth(0)}
 	if parentPad >= ScrollbarGutter {
-		host.AlignSelf(ui.Stretch).MinWidth(0).Margin(0, -parentPad, 0, 0)
+		hostAttrs = append(hostAttrs, style.AlignSelf(style.Stretch), style.Margin(0, -parentPad, 0, 0))
 	} else {
-		host.FillWidth().MinWidth(0)
+		hostAttrs = append(hostAttrs, style.Width(style.Fill))
 	}
-	st := ui.Local(host, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+	host := ui.Column().Key("bled-scroll-host-" + overlayKey).Style(hostAttrs...)
+	st := ui.NewScrollState()
 	host.Children(func() {
 		rightPad := ScrollbarGutter
 		if parentPad >= ScrollbarGutter {
 			rightPad = parentPad
 		}
-		sc := ui.Scroll(c.Key(scrollKey)).FillWidth().Grow(1).MinHeight(0).MinWidth(0).
-			Padding(0, rightPad, 0, 0).TrackScroll(st).Scrollbars(false)
+		sc := ui.ScrollView().Key(scrollKey).Style(
+			style.Width(style.Fill),
+			style.Grow(1),
+			style.MinHeight(0),
+			style.MinWidth(0),
+			style.Padding(0, rightPad, 0, 0),
+		).TrackScroll(st).Scrollbars(false)
 		sc.Children(func() {
-			WithParentScrollViewport(c, elementRect(sc), st.Y, func() {
-				ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(body)
+			WithParentScrollViewport(elementRect(sc), ui.Untrack(st.Y), func() {
+				ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(body)
 			})
 		})
-		RenderOverlayScrollbars(c, host, sc, OverlayScrollbarOptions{
+		RenderOverlayScrollbars(host, sc, OverlayScrollbarOptions{
 			Key:          overlayKey,
 			Scroll:       st,
 			Vertical:     true,

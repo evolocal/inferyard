@@ -111,9 +111,11 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 	tt.Frame()
 	requireTexts(t, tt, "69.00 tok/s · 13.84 GiB", "92.3% (12/13)")
 	s.openedReport.runQuery = "nonexistent-model-xyz"
+	syncTestSignals(tt)
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("reports.detail.search_runs_empty"))
 	s.openedReport.runQuery = "polystrata"
+	syncTestSignals(tt)
 	tt.Frame()
 	click(t, tt, "9.90 tok/s · 38.54 GiB")
 	tt.Frame()
@@ -180,6 +182,7 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 		{RunId: "sealed_run_b", Path: runB, Status: "complete", ModelName: ptr("Fixture-Small-Q4.gguf"), Bundle: ptr("zh-core")},
 	}}
 	drain := withWindowUpdates(s, 8)
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("reports.action.create_from_history"))
 	tt.Frame()
@@ -189,6 +192,7 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 	}
 	s.reportChoices.Add(runA)
 	s.reportChoices.Add(runB)
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("reports.dialog.create"))
 	drain(t, 2)
@@ -197,6 +201,7 @@ func TestReportsHeadlessBatchOverviewNavigationAndCreateFromHistory(t *testing.T
 	}
 	s.updateWindow = nil
 	s.openReport(s.lastManualReportID)
+	s.notify()
 	tt.Frame()
 	click(t, tt, l10n.TR("reports.batch.sort_default"))
 	tt.Frame()
@@ -243,6 +248,7 @@ func TestReportsHeadlessPaginationBrokenRetryAndPelicanSVG(t *testing.T) {
 	brokenPath := filepath.Join(root, "reports", "broken-report", "studio.json")
 	writeTestFile(t, brokenPath, []byte("{corrupt json"))
 	s.openReport("broken-report")
+	s.notify()
 	tt.Frame()
 	if s.openedReport == nil || s.openedReport.failure == nil || !tt.HasText(l10n.TR("reports.detail.retry_read")) {
 		t.Fatalf("expected read failure banner with retry_read button: failure=%+v", s.openedReport)
@@ -278,6 +284,7 @@ func TestReportsHeadlessPaginationBrokenRetryAndPelicanSVG(t *testing.T) {
 	}}
 	writeReportIndexFixture(t, root, "pelican-report", &pelicanIdx)
 	s.openReport("pelican-report")
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("reports.svg.title"), l10n.TR("reports.svg.source_fold"), "svg-pelican-01")
 	if strings.Contains(strings.Join(tt.Texts(), "\n"), "<svg") {

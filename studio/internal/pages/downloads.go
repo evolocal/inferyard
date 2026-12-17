@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -147,15 +148,16 @@ func (s *viewState) acquireManagedEngine(family core.EngineFamilyCatalog, releas
 	})
 }
 
-func (s *viewState) copyDownloadText(c *ui.Context, label, value string) {
-	s.copyDownloadTextThen(c, label, value, nil)
+func (s *viewState) copyDownloadText(label, value string) {
+	s.copyDownloadTextThen(label, value, nil)
 }
 
-func (s *viewState) copyDownloadTextThen(c *ui.Context, label, value string, onCopied func()) {
-	s.copyToClipboard(c, value, l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), onCopied)
+func (s *viewState) copyDownloadTextThen(label, value string, onCopied func()) {
+	s.copyToClipboard(value, l10n.TRf("downloads.toast.copied", "label", label), l10n.TRf("downloads.toast.copy_failed", "label", label), onCopied)
 }
 
-func (s *viewState) openDownloadURL(c *ui.Context, _, rawURL string) {
+func (s *viewState) openDownloadURL(_, rawURL string) {
+	c := ui.Current()
 	if !strings.HasPrefix(rawURL, "https://") {
 		return
 	}
@@ -198,41 +200,49 @@ type catalogModelsBrowserSpec struct {
 	renderCard, renderOtherCard                         func(core.CatalogEntry)
 }
 
-func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModelsBrowserSpec) {
-	t := tokens(c)
-	vStack(c.Key(spec.keyPrefix+"-section"), t.Space.Rel.Group, func() {
-		hWrap(c, t.Space.Rel.Tight, func() {
-			ui.Row(c).Grow(1).MinWidth(0).Children(func() { heading(c, spec.headingText, 2) })
+func (s *viewState) renderCatalogModelsBrowser(spec catalogModelsBrowserSpec) {
+	t := tokens()
+	querySig := bindSignal(&s.modelLibrary.catalogQuery, false)
+	vStack(t.Space.Rel.Group, func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0)).Children(func() { heading(spec.headingText, 2) })
 			if len(spec.supported) > 0 {
-				modelCardSearchControl(c, spec.keyPrefix+"-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
+				modelCardSearchControl(spec.keyPrefix+"-search", &s.modelLibrary.catalogQuery, tr("models.search.catalog_placeholder"))
 			}
-			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), spec.source, "ModelScope", spec.onSourceChange)
+			modelSourceSegmented(tr("downloads.models.source_label"), spec.source, "ModelScope", spec.onSourceChange)
 		})
-		s.modelLibrary.syncCatalogQuery()
 		if len(spec.supported) == 0 && spec.emptyPresetText != "" {
-			prettyText(c, spec.emptyPresetText).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			prettyText(spec.emptyPresetText).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			return
 		}
-		filtered := filterCatalogModels(spec.supported, s.modelLibrary.catalogQuery)
-		vStack(c.Key(spec.resultsKey), t.Space.Rel.Group, func() {
-			if len(filtered) == 0 {
-				modelCardSearchNoMatch(c, func() { s.modelLibrary.catalogQuery = "" })
-				return
-			}
-			cols := modelCardGridColumns(c, len(filtered))
-			pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
-			ui.Grid(c.Key(spec.keyPrefix + "-grid")).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
-				for _, entry := range pageItems {
-					spec.renderCard(entry)
+		ui.Dynamic(func() {
+			s.modelLibrary.catalogQuery = querySig.Get()
+			s.modelLibrary.syncCatalogQuery()
+			filtered := filterCatalogModels(spec.supported, s.modelLibrary.catalogQuery)
+			vStack(t.Space.Rel.Group, func() {
+				if len(filtered) == 0 {
+					modelCardSearchNoMatch(func() {
+						s.modelLibrary.catalogQuery = ""
+						querySig.Set("")
+						s.notify()
+					})
+					return
 				}
-			})
-			modelCardPaginationBar(c, spec.keyPrefix+"-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
-		}).MinHeight(220).Transition(sizeHeightTransition(c))
-	}).MinWidth(0)
+				cols := modelCardGridColumns(len(filtered))
+				pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.catalogPage, modelCardPageSize(cols))
+				ui.Box().Key(spec.keyPrefix+"-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+					for _, entry := range pageItems {
+						spec.renderCard(entry)
+					}
+				})
+				modelCardPaginationBar(spec.keyPrefix+"-pager", &s.modelLibrary.catalogPage, totalPages, len(filtered))
+			}).Key(spec.resultsKey).Style(style.MinHeight(220), sizeHeightTransition())
+		})
+	}).Key(spec.keyPrefix + "-browser").Style(style.MinWidth(0))
 
 	if len(spec.otherPlatform) > 0 {
-		componentFoldKeyed(c, spec.keyPrefix+"-other-platform", trf(c, "downloads.models.other_platform_fold", "count", strconv.Itoa(len(spec.otherPlatform))), func() {
-			ui.Grid(c.Key(spec.keyPrefix + "-other-grid")).FillWidth().Columns(modelCardGridColumns(c, len(spec.otherPlatform))).Gap(t.Space.Rel.Tight).Children(func() {
+		componentFoldKeyed(spec.keyPrefix+"-other-platform", trf("downloads.models.other_platform_fold", "count", strconv.Itoa(len(spec.otherPlatform))), func() {
+			ui.Box().Key(spec.keyPrefix+"-other-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(modelCardGridColumns(len(spec.otherPlatform)), style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
 				for _, entry := range spec.otherPlatform {
 					spec.renderOtherCard(entry)
 				}
@@ -241,75 +251,93 @@ func (s *viewState) renderCatalogModelsBrowser(c *ui.Context, spec catalogModels
 	}
 }
 
-func (s *viewState) downloadsModelsTab(c *ui.Context) {
-	st, t := s.ensureDownloadsUI(), tokens(c)
-	vStack(c.Key("downloads-models-tab"), t.Space.Rel.Section, func() {
-		s.renderLocalUnifiedModelCatalog(c, st)
-		s.customModelURLFold(c, st)
-	})
+func (s *viewState) downloadsModelsTab() {
+	st, t := s.ensureDownloadsUI(), tokens()
+	vStack(t.Space.Rel.Section, func() {
+		s.renderLocalUnifiedModelCatalog(st)
+		s.customModelURLFold(st)
+	}).Key("downloads-models-tab")
 }
 
-func (s *viewState) customModelURLFold(c *ui.Context, st *downloadsUIState) {
-	t, resState := tokens(c), st.customModelResolve
-	componentFoldKeyed(c, "downloads-custom-model-url", tr(c, "downloads.models.custom_url_fold"), func() {
-		trimmed, tokenEnv := strings.TrimSpace(st.customModelURL), s.tokenEnv
-		if resState.source != trimmed || resState.tokenEnv != tokenEnv {
-			resState.invalidate(trimmed, tokenEnv)
-		}
-		resState.mailbox.mu.Lock()
-		pending := resState.mailbox.pending
-		resState.mailbox.pending = nil
-		resState.mailbox.mu.Unlock()
-		if pending != nil && pending.reqID == resState.reqID && pending.source == trimmed && pending.tokenEnv == tokenEnv {
-			resState.resolving, resState.resolved, resState.errText = false, pending.resolved, pending.errText
+func (s *viewState) customModelURLFold(st *downloadsUIState) {
+	t, resState := tokens(), st.customModelResolve
+	urlSig := bindSignal(&st.customModelURL, false)
+	tokenSig := bindSignal(&s.tokenEnv, false)
+	componentFoldKeyed("downloads-custom-model-url", tr("downloads.models.custom_url_fold"), func() {
+		syncResolve := func(trimmed, tokenEnv string) {
+			if resState.source != trimmed || resState.tokenEnv != tokenEnv {
+				resState.invalidate(trimmed, tokenEnv)
+			}
+			resState.mailbox.mu.Lock()
+			pending := resState.mailbox.pending
+			resState.mailbox.pending = nil
+			resState.mailbox.mu.Unlock()
+			if pending != nil && pending.reqID == resState.reqID && pending.source == trimmed && pending.tokenEnv == tokenEnv {
+				resState.resolving, resState.resolved, resState.errText = false, pending.resolved, pending.errText
+			}
 		}
 
-		vStack(c, t.Space.Rel.Tight, func() {
-			urlValid := trimmed != "" && customModelURLError(trimmed) == "" && tokenNameError(s.tokenEnv) == ""
+		vStack(t.Space.Rel.Tight, func() {
 			submitCustomModel := func() {
+				trimmed, tokenEnv := strings.TrimSpace(urlSig.Peek()), tokenSig.Peek()
+				st.customModelURL, s.tokenEnv = urlSig.Peek(), tokenEnv
+				syncResolve(trimmed, tokenEnv)
+				urlValid := trimmed != "" && customModelURLError(trimmed) == "" && tokenNameError(tokenEnv) == ""
 				if s.busy || !urlValid {
+					s.notify()
 					return
 				}
 				src := trimmed
 				if resState.resolved != nil && resState.resolved.PinnedURL != "" {
 					src = resState.resolved.PinnedURL
 				}
-				s.requestModelDownload(localCustomModelDownloadIntent(src, s.tokenEnv, resState.resolved))
+				s.requestModelDownload(localCustomModelDownloadIntent(src, tokenEnv, resState.resolved))
+				s.notify()
 			}
-			monoFieldWithSubmit(c, tr(c, "downloads.models.custom_url_label"), tr(c, "downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submitCustomModel)
-			componentFoldKeyed(c, "downloads-custom-model-auth", tr(c, "downloads.models.auth_fold"), func() {
-				monoFieldWithSubmit(c, tr(c, "downloads.models.token_env_label"), tr(c, "downloads.models.token_env_desc"), "", tokenNameError(s.tokenEnv), &s.tokenEnv, submitCustomModel)
+			monoFieldWithSubmit(tr("downloads.models.custom_url_label"), tr("downloads.models.custom_url_desc"), "", customModelURLError(st.customModelURL), &st.customModelURL, submitCustomModel)
+			componentFoldKeyed("downloads-custom-model-auth", tr("downloads.models.auth_fold"), func() {
+				monoFieldWithSubmit(tr("downloads.models.token_env_label"), tr("downloads.models.token_env_desc"), "", tokenNameError(s.tokenEnv), &s.tokenEnv, submitCustomModel)
 			})
-			tokenOK := tokenNameError(s.tokenEnv) == ""
-			urlValid = trimmed != "" && customModelURLError(trimmed) == "" && tokenOK
-			canResolve := !s.busy && !resState.resolving && trimmed != "" && core.IsResolvableModelURL(trimmed) && tokenOK
-			dialogActionsRow(c, func() {
-				outlineButton(c, tr(c, "downloads.models.resolve_url")).Disabled(!canResolve).OnClick(func() { s.triggerModelResolve(resState, trimmed, tokenEnv) })
-				primaryButton(c, tr(c, "common.action.download_model")).Label(tr(c, "downloads.models.download_custom_label")).Disabled(s.busy || !urlValid).OnClick(submitCustomModel)
-			})
-			collapseReveal(c, "custom-model-resolution-reveal", resState.resolving || resState.errText != "" || resState.resolved != nil, 0, func() {
-				ui.Column(c.Key("custom-model-resolution-body")).FillWidth().Transition(sizeHeightTransition(c)).Children(func() {
-					switch {
-					case resState.resolving:
-						prettyText(c, tr(c, "downloads.models.resolving")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-					case resState.errText != "":
-						prettyText(c, resState.errText).FontSize(t.Type.Caption).TextColor(stateColor(c, stateDanger))
-					case resState.resolved != nil:
-						sizeText := tr(c, "downloads.size.unknown")
-						if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
-							sizeText = catalogHumanSize(*resState.resolved.Bytes)
-						}
-						applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY), materialInset).Children(func() {
-							ui.Text(c, trf(c, "downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().FontSize(t.Type.Caption).FontFeatures("tnum")
-							captionNum(c, trf(c, "downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText))
-							hRow(c, t.Space.Rel.Atomic, func() {
-								secondaryCaption(c, trf(c, "downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Grow(1).MinWidth(0).Selectable()
-								outlineIconButton(c, remixicon.Copy, tr(c, "downloads.models.copy_pinned_url")).Shrink(0).OnClick(func() {
-									s.copyDownloadText(c, tr(c, "downloads.copy_subject.pinned_url"), resState.resolved.PinnedURL)
+			ui.Dynamic(func() {
+				rawURL, tokenEnv := urlSig.Get(), tokenSig.Get()
+				st.customModelURL, s.tokenEnv = rawURL, tokenEnv
+				trimmed := strings.TrimSpace(rawURL)
+				syncResolve(trimmed, tokenEnv)
+				tokenOK := tokenNameError(tokenEnv) == ""
+				urlValid := trimmed != "" && customModelURLError(trimmed) == "" && tokenOK
+				canResolve := !s.busy && !resState.resolving && trimmed != "" && core.IsResolvableModelURL(trimmed) && tokenOK
+				dialogActionsRow(func() {
+					outlineButton(tr("downloads.models.resolve_url")).Disabled(!canResolve).OnClick(func() {
+						s.triggerModelResolve(resState, trimmed, tokenEnv)
+						s.notify()
+					})
+					primaryButton(tr("common.action.download_model")).Label(tr("downloads.models.download_custom_label")).Disabled(s.busy || !urlValid).OnClick(submitCustomModel)
+				})
+				collapseReveal("custom-model-resolution-reveal", resState.resolving || resState.errText != "" || resState.resolved != nil, 0, func() {
+					ui.Column().Key("custom-model-resolution-body").Style(style.Width(style.Fill), sizeHeightTransition()).Children(func() {
+						switch {
+						case resState.resolving:
+							prettyText(tr("downloads.models.resolving")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+						case resState.errText != "":
+							prettyText(resState.errText).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)))
+						case resState.resolved != nil:
+							sizeText := tr("downloads.size.unknown")
+							if resState.resolved.Bytes != nil && *resState.resolved.Bytes > 0 {
+								sizeText = catalogHumanSize(*resState.resolved.Bytes)
+							}
+							applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+								ui.Text(trf("downloads.models.resolved_revision", "revision", resState.resolved.Revision)).Selectable().Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"))
+								captionNum(trf("downloads.models.resolved_file", "filename", resState.resolved.Filename, "size", sizeText))
+								hRow(t.Space.Rel.Atomic, func() {
+									secondaryCaption(trf("downloads.models.resolved_pinned_url", "url", resState.resolved.PinnedURL)).Style(style.Grow(1), style.MinWidth(0)).Selectable()
+									outlineIconButton(remixicon.Copy, tr("downloads.models.copy_pinned_url")).Style(style.NoShrink(true)).OnClick(func() {
+										s.copyDownloadText(tr("downloads.copy_subject.pinned_url"), resState.resolved.PinnedURL)
+										s.notify()
+									})
 								})
 							})
-						})
-					}
+						}
+					})
 				})
 			})
 		})

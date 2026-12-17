@@ -95,6 +95,7 @@ func TestServicesHeadlessMultiCardsUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected sidebar multi-service popover with :8080 and :%d", srvPort)
 	}
 	s.sidebarServiceOpen = false
+	s.notify()
 	tt.Frame()
 
 	// Usage drawer for Preview-Small.gguf: Python snippet copy + real HTTP 200 & 503 connectivity probes.
@@ -134,6 +135,7 @@ func TestServicesHeadlessMultiCardsUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("expected 503 failed endpoint probe result, got %+v", s.serviceUsage.testResult)
 	}
 	s.serviceUsage.open = false
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 
@@ -145,6 +147,7 @@ func TestServicesHeadlessMultiCardsUsageProbeAndDiscovery(t *testing.T) {
 		t.Fatalf("unexpected discovered Ollama usage drawer: %+v", s.serviceUsage)
 	}
 	s.serviceUsage.open = false
+	s.notify()
 	tt.Frame()
 	settleMotion(tt)
 
@@ -209,6 +212,7 @@ func TestServicesHeadlessExitedOOMAndOrphanRecovery(t *testing.T) {
 		Error:    &core.ApiError{Code: "service_identity_unreadable", Message: l10n.TR("engine.notice.orphan_unconfirmed")},
 	}
 	s.managedServices, s.engineState = []core.EngineState{orphan}, orphan
+	s.notify()
 	tt.Frame()
 	requireTexts(t, tt, l10n.TR("services.orphan.title"))
 	click(t, tt, l10n.TR("engine.orphan.stop"))

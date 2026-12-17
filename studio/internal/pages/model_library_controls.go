@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -118,15 +119,15 @@ func resetPaginatedGridHeightIfNeeded(st *paginatedGridHeightState, opts paginat
 // full-page height (including an optional page-0 header like the filtered
 // spotlight card) while multi-page pagination is active so flipping pages keeps
 // the pagination bar anchored under the pointer without stretching cards.
-func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildCards func()) {
-	t := tokens(c)
-	slot := ui.Column(c.Key(opts.key + "-slot")).FillWidth().MinWidth(0)
-	st := ui.Local(slot, "paginated-grid-h", func() paginatedGridHeightState { return paginatedGridHeightState{} })
+func renderPaginatedModelGrid(opts paginatedModelGridOpts, buildCards func()) {
+	t := tokens()
+	slot := ui.Column().Key(opts.key+"-slot").Style(style.Width(style.Fill), style.MinWidth(0))
+	st := pageWindowState("paginated-grid-h-"+opts.key, func() paginatedGridHeightState { return paginatedGridHeightState{} })
 	resetPaginatedGridHeightIfNeeded(st, opts, slot.LayoutBounds().W)
-	gridW := containerWidth(c, slot, 0)
+	gridW := containerWidth(slot, 0)
 	perCardW := max(float32(220), (gridW-t.Space.Rel.Group*float32(max(0, opts.cols-1)))/float32(max(1, opts.cols)))
 	slot.Children(func() {
-		body := ui.Column(c.Key(opts.key + "-body")).FillWidth().MinWidth(0).Gap(0)
+		body := ui.Column().Key(opts.key+"-body").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
 		if opts.totalPages > 1 {
 			if st.lastPageWasFull {
 				if h := body.LayoutBounds().H; h > st.fullPageH {
@@ -134,7 +135,7 @@ func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildC
 				}
 			}
 			if st.fullPageH > 0 {
-				slot.MinHeight(st.fullPageH)
+				slot.Style(style.MinHeight(st.fullPageH))
 			}
 			st.lastPageWasFull = opts.pageItemsCount == opts.pageSize
 		} else {
@@ -145,64 +146,76 @@ func renderPaginatedModelGrid(c *ui.Context, opts paginatedModelGridOpts, buildC
 			if opts.header != nil {
 				opts.header()
 			}
-			ui.Grid(c.Key(opts.key)).FillWidth().Columns(opts.cols).Gap(t.Space.Rel.Group).Children(func() {
-				withContainerWidthHint(c, perCardW, buildCards)
+			ui.Box().Key(opts.key).Style(style.Width(style.Fill), style.Columns(style.Repeat(opts.cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+				withContainerWidthHint(perCardW, buildCards)
 			})
 		})
 	})
 }
 
-func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) ui.Element {
-	t := tokens(c)
-	phW := cachedMeasureTextWidth(c, placeholder, t.Type.Body, 0, false)
+func modelCardSearchControl(key string, query *string, placeholder string) ui.Element {
+	t := tokens()
+	phW := cachedMeasureTextWidth(placeholder, t.Type.Body, 0, false)
 	targetW := max(float32(236), min(float32(340), phW+72))
-	host := ui.Box(c.Key(key)).Width(targetW).MaxWidthPercent(100).Shrink(0)
-	availW := estimatedContentWidth(c)
+	host := ui.Box().Key(key).Style(style.Width(targetW), style.MaxWidth(style.Percent(100)), style.NoShrink(true))
+	availW := estimatedContentWidth()
 	fallbackW := targetW
 	if availW > 0 && availW < fallbackW {
 		fallbackW = availW
 	}
-	hostW := containerWidth(c, host, fallbackW)
+	hostW := containerWidth(host, fallbackW)
 	if availW > 0 && availW < hostW {
 		hostW = availW
 	}
 	activePlaceholder := placeholder
 	if hostW > 0 && phW+70 > hostW {
-		activePlaceholder = tr(c, "common.select.search_placeholder")
+		activePlaceholder = tr("common.select.search_placeholder")
 	}
 	host.Children(func() {
-		box := studioTextBox(c, query, design.TextBoxOptions{LeadingIcon: remixicon.Search()}).
-			FillWidth().Placeholder(activePlaceholder).Label(placeholder).
-			Padding(t.Space.Inset.ControlY, t.Space.Scale.S8, t.Space.Inset.ControlY, t.Space.Scale.S9)
-		if box.Focused() && *query != "" && box.Shortcut(0, ui.KeyEscape) {
-			*query = ""
-		}
-		if strings.TrimSpace(*query) != "" {
-			ui.Row(c).Absolute().Top(0).Bottom(0).Right(7).AlignItems(ui.Center).Justify(ui.Center).PassThrough().Children(func() {
-				clearBtn := ui.Box(c.Key(key+"-clear")).Size(20, 20).Radius(t.Radius.Full).
-					AlignItems(ui.Center).Justify(ui.Center).Role(ui.RoleButton).Focusable().
-					Label(tr(c, "models.search.clear") + " · " + placeholder)
-				fg := hoverPressColor(clearBtn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+		querySig := bindSignal(query, false)
+		box := studioTextBox(query, design.TextBoxOptions{
+			Placeholder: activePlaceholder,
+			LeadingIcon: remixicon.Search(),
+			OnSubmit:    notifyActiveView,
+		}).Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Scale.S8, t.Space.Inset.ControlY, t.Space.Scale.S9)).Label(placeholder)
+
+		box.OnShortcut(0, ui.KeyEscape, func() {
+			if querySig.Peek() != "" {
+				*query = ""
+				querySig.Set("")
+				notifyActiveView()
+			}
+		})
+		ui.Show(func() bool { return strings.TrimSpace(querySig.Get()) != "" }, func() {
+			ui.Row().Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(7), style.Align(style.Center), style.Justify(style.Center)).PassThrough(true).Children(func() {
+				clearBtn := ui.Box().Key(key+"-clear").Style(style.Width(20), style.Height(20), style.Radius(t.Radius.Full), style.Align(style.Center), style.Justify(style.Center)).Group().Role(ui.RoleButton).Focusable().
+					Label(tr("models.search.clear") + " · " + placeholder)
 				applyHoverPressBg(clearBtn, t.Color.Sunken, t.Color.SurfaceHover, t.Color.SurfacePressed, false).Children(func() {
-					design.Icon(c, remixicon.X).Size(12, 12).TextColor(fg)
+					design.Icon(remixicon.X).Style(
+						style.Width(12), style.Height(12), style.TextColor(t.Color.FgSecondary),
+						style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+						style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+					)
 				})
-				studioTooltipVisual(c, clearBtn, tr(c, "models.search.clear"))
-				if clearBtn.Clicked() {
+				studioTooltipVisual(clearBtn, tr("models.search.clear"))
+				clearBtn.OnClick(func() {
 					*query = ""
-				}
+					querySig.Set("")
+					notifyActiveView()
+				})
 			})
-		}
+		})
 	})
 	return host
 }
 
-func modelCardSearchNoMatch(c *ui.Context, onClear func()) {
-	emptyGuideCard(c, emptyGuideOptions{
-		Icon: remixicon.FileSearch, Title: tr(c, "models.search.no_match_title"),
-		Description: tr(c, "models.search.no_match_desc"), Surface: emptySunken,
+func modelCardSearchNoMatch(onClear func()) {
+	emptyGuideCard(emptyGuideOptions{
+		Icon: remixicon.FileSearch, Title: tr("models.search.no_match_title"),
+		Description: tr("models.search.no_match_desc"), Surface: emptySunken,
 		Action: func() {
 			if onClear != nil {
-				ghostButton(c, tr(c, "models.search.clear")).OnClick(onClear)
+				ghostButton(tr("models.search.clear")).OnClick(onClear)
 			}
 		},
 	})
@@ -248,54 +261,71 @@ func modelPaginationScopeKey(key string) string {
 	}
 }
 
-func modelCardPaginationBar(c *ui.Context, key string, page *int, totalPages, totalCount int) {
-	collapseReveal(c, key+"-wrap", totalPages > 1, 0, func() {
-		t := tokens(c)
+func modelCardPaginationBar(key string, page *int, totalPages, totalCount int) {
+	collapseReveal(key+"-wrap", totalPages > 1, 0, func() {
+		t := tokens()
 		cur := min(max(0, *page), totalPages-1)
 		*page = cur
-		ui.Row(c.Key(key)).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0, 0, 0).Children(func() {
-			captionNum(c, trf(c, "models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount))
-			ui.Box(c).Grow(1)
-			sectionScope := tr(c, modelPaginationScopeKey(key))
-			studioTooltipGroup(c, ui.Row(c).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
-				compactPaginationIconButton(c, remixicon.ArrowLeft, tr(c, "models.pagination.prev")).
-					Label(tr(c, "models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() { *page = cur - 1 })
+		ui.Row().Key(key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, 0, 0, 0)).Children(func() {
+			captionNum(trf("models.pagination.status", "page", cur+1, "totalPages", totalPages, "count", totalCount))
+			ui.Box().Style(style.Grow(1))
+			sectionScope := tr(modelPaginationScopeKey(key))
+			studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+				compactPaginationIconButton(remixicon.ArrowLeft, tr("models.pagination.prev")).
+					Label(tr("models.pagination.prev") + " · " + sectionScope).Disabled(cur == 0).OnClick(func() {
+					*page = cur - 1
+					notifyActiveView()
+				})
 				for slotIdx, idx := range paginationPageWindow(cur, totalPages) {
 					if idx < 0 {
-						ui.Box(c.Key(key + "-ell-" + strconv.Itoa(slotIdx))).MinWidth(18).MinHeight(t.Control.SM).
-							AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Text(c, "…").FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).SingleLine()
+						ui.Box().Key(key+"-ell-"+strconv.Itoa(slotIdx)).Style(style.MinWidth(18), style.MinHeight(t.Control.SM), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Text("…").Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
 						})
 						continue
 					}
 					active := idx == cur
 					pageStr := strconv.Itoa(idx + 1)
-					btn := ui.Box(c.Key(key+"-p-"+strconv.Itoa(idx))).MinWidth(t.Control.SM).MinHeight(t.Control.SM).
-						Padding(0, t.Space.Inset.ControlCompact).Radius(t.Radius.SM).AlignItems(ui.Center).Justify(ui.Center).
-						Border(1, pick(active, t.Color.Accent, ui.Color{})).
-						Role(ui.RoleButton).Focusable().AccessSelected(active).
-						Label(trf(c, "models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
-					fg := t.Color.FgPrimary
+					btnAttrs := []style.Attr{
+						style.MinWidth(t.Control.SM), style.MinHeight(t.Control.SM),
+						style.Padding(0, t.Space.Inset.ControlCompact), style.Radius(t.Radius.SM),
+						style.Align(style.Center), style.Justify(style.Center),
+						style.BorderWidth(1), style.BorderColor(pick(active, t.Color.Accent, style.Transparent)),
+					}
 					if active {
-						btn.Background(t.Color.AccentSubtleBg)
-					} else {
-						applyHoverPressBg(btn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-						fg = hoverPressColor(btn, t.Color.FgSecondary, t.Color.FgPrimary, t.Color.FgPrimary, false)
+						btnAttrs = append(btnAttrs, style.Background(t.Color.AccentSubtleBg))
+					}
+					btn := ui.Box().Key(key + "-p-" + strconv.Itoa(idx)).Style(btnAttrs...).
+						Role(ui.RoleButton).Focusable().AccessSelected(active).
+						Label(trf("models.pagination.page_btn_label", "page", idx+1) + " · " + sectionScope)
+					if !active {
+						btn.Group()
+						applyHoverPressBg(btn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
 					}
 					btn.Children(func() {
-						ui.Box(c).MinWidth(boldStableWidth(c, pageStr, t.Type.Caption)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							txt := ui.Text(c, pageStr).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(fg).SingleLine()
+						ui.Box().Style(style.MinWidth(boldStableWidth(pageStr, t.Type.Caption)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							txtAttrs := []style.Attr{style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.SingleLine(true)}
 							if active {
-								txt.Bold()
+								txtAttrs = append(txtAttrs, style.TextColor(t.Color.FgPrimary), style.FontWeight(style.Bold))
+							} else {
+								txtAttrs = append(txtAttrs,
+									style.TextColor(t.Color.FgSecondary),
+									style.GroupHover(style.TextColor(t.Color.FgPrimary)),
+									style.GroupPressed(style.TextColor(t.Color.FgPrimary)),
+								)
 							}
+							ui.Text(pageStr).Style(txtAttrs...)
 						})
 					})
-					if btn.Clicked() {
+					btn.OnClick(func() {
 						*page = idx
-					}
+						notifyActiveView()
+					})
 				}
-				compactPaginationIconButton(c, remixicon.ArrowRight, tr(c, "models.pagination.next")).
-					Label(tr(c, "models.pagination.next") + " · " + sectionScope).Disabled(cur >= totalPages-1).OnClick(func() { *page = cur + 1 })
+				compactPaginationIconButton(remixicon.ArrowRight, tr("models.pagination.next")).
+					Label(tr("models.pagination.next") + " · " + sectionScope).Disabled(cur >= totalPages-1).OnClick(func() {
+					*page = cur + 1
+					notifyActiveView()
+				})
 			})
 		})
 	})

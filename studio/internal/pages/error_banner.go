@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -31,38 +32,40 @@ type errorRecoveryBannerSpec struct {
 	animate        bool
 }
 
-func errorRecoveryBanner(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{err: e, actions: actions, animate: true})
+func errorRecoveryBanner(e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(errorRecoveryBannerSpec{err: e, actions: actions, animate: true})
 }
 
-func errorRecoveryBannerForNode(c *ui.Context, nodeID string, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{targetNodeID: nodeID, err: e, actions: actions, animate: true})
+func errorRecoveryBannerForNode(nodeID string, e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(errorRecoveryBannerSpec{targetNodeID: nodeID, err: e, actions: actions, animate: true})
 }
 
-func errorRecoveryBannerInReveal(c *ui.Context, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{err: e, actions: actions, animate: false})
+func errorRecoveryBannerInReveal(e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(errorRecoveryBannerSpec{err: e, actions: actions, animate: false})
 }
 
-func flushPendingBannerToast(c *ui.Context, pendingToast **toastSpec) {
-	if *pendingToast == nil {
+func addDirectBannerToast(spec toastSpec) {
+	c := ui.Current()
+	if c == nil {
 		return
 	}
-	spec := **pendingToast
-	*pendingToast = nil
 	timeout := spec.Duration
 	if timeout == 0 {
 		timeout = statusToastDuration(spec.Title)
 	}
+	setToastRenderData(spec.ID, toastRenderData{
+		ID:        spec.ID,
+		Kind:      spec.Kind,
+		Phase:     1,
+		CreatedAt: frameNow(),
+		Duration:  timeout,
+	})
+	idCopy := spec.ID
 	c.AddToast(ui.Toast{
 		ID:      spec.ID,
 		Title:   spec.Title,
 		Timeout: timeout,
-		Data: toastRenderData{
-			Kind:      spec.Kind,
-			Phase:     1,
-			CreatedAt: frameNow(c),
-			Duration:  timeout,
-		},
+		OnClose: func() { deleteToastRenderDataIfPhase(idCopy, 1) },
 	})
 }
 
@@ -98,70 +101,72 @@ func distinctErrorLimitations(e *core.ApiError) []string {
 	return out
 }
 
-func buildErrorBannerDetails(c *ui.Context, e *core.ApiError, extraLines []string, detailText, logTailText string) func() {
+func buildErrorBannerDetails(e *core.ApiError, extraLines []string, detailText, logTailText string) func() {
 	restDetails := filterErrorRestDetails(e.Details)
 	hasDiagMeta := e.Code != "" || len(distinctErrorLimitations(e)) > 0 || len(restDetails) > 0
 	if len(extraLines) == 0 && detailText == "" && logTailText == "" && !hasDiagMeta {
 		return nil
 	}
 	return func() {
-		t := tokens(c)
-		scale := stateScale(c, stateDanger)
+		t := tokens()
+		scale := stateScale(stateDanger)
 		if len(extraLines) > 0 {
-			ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 				for _, msg := range extraLines {
-					prettyText(c, msg).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(scale.Fg)
+					prettyText(msg).Style(s.FontSize(t.Type.Caption), s.LineHeight(1.45), s.TextColor(scale.Fg))
 				}
 			})
 		}
 		if detailText != "" {
 			if strings.Contains(detailText, "\n") {
-				diagnosticLogBlock(c, "error-detail-"+e.Code, "", detailText, false)
+				diagnosticLogBlock("error-detail-"+e.Code, "", detailText, false)
 			} else {
-				diagnosticCalloutLine(c, detailText, stateDanger)
+				diagnosticCalloutLine(detailText, stateDanger)
 			}
 		}
 		if logTailText != "" {
-			diagnosticLogBlock(c, "error-log-"+e.Code, tr(c, "services.exited.log_tail"), logTailText, false)
+			diagnosticLogBlock("error-log-"+e.Code, tr("services.exited.log_tail"), logTailText, false)
 		}
 		if hasDiagMeta {
-			diagnosticDetailsFold(c, e, restDetails)
+			diagnosticDetailsFold(e, restDetails)
 		}
 	}
 }
 
-func copyErrorDiagnostics(c *ui.Context, owner *viewState, pendingToast **toastSpec, diagText string) {
-	copyFailedMsg := tr(c, "common.error.diagnostics_copy_failed")
-	copiedMsg := tr(c, "common.error.diagnostics_copied")
+func copyErrorDiagnostics(owner *viewState, diagText string) {
+	c := ui.Current()
+	copyFailedMsg := tr("common.error.diagnostics_copy_failed")
+	copiedMsg := tr("common.error.diagnostics_copied")
 	c.WriteClipboardThen(diagText, func(err error) {
 		if owner != nil {
 			if err != nil {
 				owner.enqueueErrorToast(copyFailedMsg)
-				return
+			} else {
+				owner.enqueueStatusToast(copiedMsg)
 			}
-			owner.enqueueStatusToast(copiedMsg)
+			owner.flushToasts()
 			return
 		}
 		if err != nil {
-			*pendingToast = &toastSpec{
+			addDirectBannerToast(toastSpec{
 				ID:       "studio-error-toast",
 				Kind:     toastKindDanger,
 				Title:    copyFailedMsg,
 				Duration: 5 * time.Second,
-			}
+			})
 			return
 		}
-		*pendingToast = &toastSpec{
+		addDirectBannerToast(toastSpec{
 			ID:       "studio-status-toast",
 			Kind:     toastKindStatus,
 			Title:    copiedMsg,
 			Duration: statusToastDuration(copiedMsg),
-		}
+		})
 	})
 }
 
-func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string, e *core.ApiError, actions func()) {
-	renderErrorRecoveryBanner(c, errorRecoveryBannerSpec{
+func errorRecoveryBannerWithHeadline(title, customHeadline string, e *core.ApiError, actions func()) {
+	renderErrorRecoveryBanner(errorRecoveryBannerSpec{
 		title:          title,
 		customHeadline: customHeadline,
 		err:            e,
@@ -170,7 +175,7 @@ func errorRecoveryBannerWithHeadline(c *ui.Context, title, customHeadline string
 	})
 }
 
-func renderErrorRecoveryBanner(c *ui.Context, spec errorRecoveryBannerSpec) {
+func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 	if spec.err == nil {
 		return
 	}
@@ -180,16 +185,14 @@ func renderErrorRecoveryBanner(c *ui.Context, spec errorRecoveryBannerSpec) {
 		message = spec.customHeadline
 	}
 	diagText := formatErrorDiagnostics(e, message)
-	host := ui.Column(c.Key("error-banner-" + e.Code)).FillWidth()
+	host := ui.Column().Key("error-banner-" + e.Code).Style(s.Width(s.Fill))
 	if spec.animate {
-		host.Transition(collapseTransition(c))
+		host.Style(collapseTransition())
 	}
-	pendingToast := ui.Local(host, "copy-diag-toast", func() *toastSpec { return nil })
-	flushPendingBannerToast(c, pendingToast)
-	owner := activeFrameViewState(c)
-	detailsFn := buildErrorBannerDetails(c, e, extraLines, detailText, logTailText)
+	owner := activeFrameViewState()
+	detailsFn := buildErrorBannerDetails(e, extraLines, detailText, logTailText)
 	host.Children(func() {
-		noticeBanner(c, noticeBannerOptions{
+		noticeBanner(noticeBannerOptions{
 			Key:          "error-notice-" + e.Code + "-" + spec.title,
 			Kind:         stateDanger,
 			Icon:         remixicon.CircleAlert,
@@ -197,11 +200,16 @@ func renderErrorRecoveryBanner(c *ui.Context, spec errorRecoveryBannerSpec) {
 			Message:      message,
 			NoTransition: true,
 			Actions: func() {
-				if diagText != "" && outlineIconButton(c, remixicon.Copy, tr(c, "common.error.copy_diagnostics")).Clicked() {
-					copyErrorDiagnostics(c, owner, pendingToast, diagText)
+				if diagText != "" {
+					outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
+						copyErrorDiagnostics(owner, diagText)
+					})
 				}
-				if owner != nil && outlineIconButton(c, remixicon.MessageSquare, tr(c, "feedback.action.report_issue")).Clicked() {
-					owner.openFeedbackDialogFromErrorForNode(spec.targetNodeID, e, message)
+				if owner != nil {
+					outlineIconButton(remixicon.MessageSquare, tr("feedback.action.report_issue")).OnClick(func() {
+						owner.openFeedbackDialogFromErrorForNode(spec.targetNodeID, e, message)
+						notifyActiveView()
+					})
 				}
 				if spec.actions != nil {
 					spec.actions()
@@ -212,29 +220,31 @@ func renderErrorRecoveryBanner(c *ui.Context, spec errorRecoveryBannerSpec) {
 	})
 }
 
-func diagnosticCalloutLine(c *ui.Context, text string, kind stateKind) {
+func diagnosticCalloutLine(text string, kind stateKind) {
+	c := ui.Current()
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return
 	}
-	t := tokens(c)
-	scale := stateScale(c, kind)
+	t := tokens()
+	scale := stateScale(kind)
 	accent := scale.Border
 	if c.Preferences().HighContrast {
 		accent = scale.Solid
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.ControlY, 0).Children(func() {
-		ui.Box(c).Width(2).Shrink(0).Radius(t.Radius.Full).Background(accent)
-		ui.Text(c, text).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgPrimary).Selectable().Grow(1).MinWidth(0)
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Stretch), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
+		ui.Box().Style(s.Width(2), s.NoShrink(true), s.Radius(t.Radius.Full), s.Background(accent))
+		ui.Text(text).Style(s.FontSize(t.Type.Caption), s.LineHeight(1.45), s.TextColor(t.Color.FgPrimary), s.Grow(1), s.MinWidth(0)).Selectable()
 	})
 }
 
-func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
+func diagnosticLogBlock(key, title, body string, onSunken bool) {
+	c := ui.Current()
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return
 	}
-	t := tokens(c)
+	t := tokens()
 	bg := t.Color.Sunken
 	if onSunken {
 		bg = t.Color.Surface
@@ -243,35 +253,28 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 	if c.Theme().Dark && !c.Preferences().HighContrast {
 		border = t.Color.BorderSubtle
 	}
-	box := ui.Column(c.Key(key)).FillWidth().MinWidth(0).
-		Radius(t.Radius.Control).
-		Background(bg).
-		Border(1, border)
+	box := ui.Column().Key(key).Style(s.Width(s.Fill), s.MinWidth(0), s.Radius(t.Radius.Control), s.Background(bg), s.BorderWidth(1), s.BorderColor(border))
 	box.Children(func() {
 		if title != "" {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-				Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-				design.Icon(c, remixicon.Code).Size(12, 12).Shrink(0).TextColor(t.Color.FgTertiary).Role(ui.RoleNone)
-				ui.Text(c, title).FontSize(t.Type.ShellLabel).FontWeight(500).TextColor(t.Color.FgSecondary).SingleLine()
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
+				design.Icon(remixicon.Code).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+				ui.Text(title).Style(s.FontSize(t.Type.ShellLabel), s.FontWeight(500), s.TextColor(t.Color.FgSecondary), s.SingleLine(true))
 			})
-			cardDivider(c)
+			cardDivider()
 		}
-		scrollHost := ui.Column(c.Key("err-diag-scroll-host-" + key)).FillWidth().MaxHeight(180)
-		scrollSt := ui.Local(scrollHost, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
+		scrollHost := ui.Column().Key("err-diag-scroll-host-"+key).Style(s.Width(s.Fill), s.MaxHeight(180))
+		scrollSt := ui.NewScrollState()
 		scrollHost.Children(func() {
-			sc := design.ScrollView(c.Key("err-diag-scroll-"+key), design.ScrollViewOptions{}).
-				FillWidth().MaxHeight(180).TrackScroll(scrollSt).Scrollbars(false)
+			sc := design.ScrollView(design.ScrollViewOptions{}).Key("err-diag-scroll-"+key).
+				Style(s.Width(s.Fill), s.MaxHeight(180)).TrackScroll(scrollSt).Scrollbars(false)
 			sc.Children(func() {
-				ui.Box(c).FillWidth().Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX).Children(func() {
-					ui.Text(c, body).
-						Font("monospace").
-						FontSize(c.Theme().Rem(0.86)).
-						LineHeight(1.5).
-						TextColor(t.Color.FgPrimary).
+				ui.Box().Style(s.Width(s.Fill), s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
+					ui.Text(body).
+						Style(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.86)), s.LineHeight(1.5), s.TextColor(t.Color.FgPrimary)).
 						Selectable()
 				})
 			})
-			design.RenderOverlayScrollbars(c, scrollHost, sc, design.OverlayScrollbarOptions{
+			design.RenderOverlayScrollbars(scrollHost, sc, design.OverlayScrollbarOptions{
 				Key:          "err-diag-" + key,
 				Scroll:       scrollSt,
 				Vertical:     true,
@@ -282,28 +285,24 @@ func diagnosticLogBlock(c *ui.Context, key, title, body string, onSunken bool) {
 	})
 }
 
-func diagnosticCodeChip(c *ui.Context, code string) {
-	t := tokens(c)
+func diagnosticCodeChip(code string) {
+	t := tokens()
 	border := t.Color.BorderDefault
-	if c.Theme().Dark && !c.Preferences().HighContrast {
+	if currentTheme().Dark && !currentPreferences().HighContrast {
 		border = t.Color.BorderSubtle
 	}
-	ui.Box(c).Shrink(0).Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX).Radius(t.Radius.XS).
-		Background(t.Color.Sunken).Border(1, border).Children(func() {
-		ui.Text(c, code).
-			Font("monospace").
-			FontSize(c.Theme().Rem(0.84)).
-			TextColor(t.Color.FgPrimary).
-			Selectable().
-			SingleLine()
+	ui.Box().Style(s.NoShrink(true), s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX), s.Radius(t.Radius.XS), s.Background(t.Color.Sunken), s.BorderWidth(1), s.BorderColor(border)).Children(func() {
+		ui.Text(code).
+			Style(s.Font("monospace"), s.FontSize(currentTheme().Rem(0.84)), s.TextColor(t.Color.FgPrimary), s.SingleLine(true)).Selectable()
 	})
 }
 
-func diagnosticMetaLabelMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	minW := max(float32(76), c.Theme().Rem(6.2))
+func diagnosticMetaLabelMinWidth() float32 {
+	c := ui.Current()
+	t := tokens()
+	minW := max(float32(76), currentTheme().Rem(6.2))
 	for _, key := range []string{"common.error.code_label", "common.error.limitations_label"} {
-		w, _ := c.MeasureText(0, ui.Span{Text: tr(c, key), Size: t.Type.Caption})
+		w := c.ShapeText(tr(key), s.FontSize(t.Type.Caption), 0).Width
 		if ceilW := float32(math.Ceil(float64(w))) + 2; ceilW > minW {
 			minW = ceilW
 		}
@@ -311,30 +310,30 @@ func diagnosticMetaLabelMinWidth(c *ui.Context) float32 {
 	return minW
 }
 
-func diagnosticMetaRow(c *ui.Context, label string, content func()) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-		ui.Text(c, label).FontSize(t.Type.Caption).TextColor(t.Color.FgTertiary).MinWidth(diagnosticMetaLabelMinWidth(c)).SingleLine()
-		ui.Row(c).Grow(1).MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(content)
+func diagnosticMetaRow(label string, content func()) {
+	t := tokens()
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
+		ui.Text(label).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgTertiary), s.MinWidth(diagnosticMetaLabelMinWidth()), s.SingleLine(true))
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(content)
 	})
 }
 
-func diagnosticDetailsFold(c *ui.Context, e *core.ApiError, restDetails map[string]any) {
-	foldKeyedWith(c, "error-details-"+e.Code, tr(c, "common.error.details"), true, true, func() {
+func diagnosticDetailsFold(e *core.ApiError, restDetails map[string]any) {
+	foldKeyedWith("error-details-"+e.Code, tr("common.error.details"), true, true, func() {
 		if e.Code != "" {
-			diagnosticMetaRow(c, tr(c, "common.error.code_label"), func() {
-				diagnosticCodeChip(c, e.Code)
+			diagnosticMetaRow(tr("common.error.code_label"), func() {
+				diagnosticCodeChip(e.Code)
 			})
 		}
 		if lims := distinctErrorLimitations(e); len(lims) > 0 {
-			diagnosticMetaRow(c, tr(c, "common.error.limitations_label"), func() {
+			diagnosticMetaRow(tr("common.error.limitations_label"), func() {
 				for _, item := range lims {
-					diagnosticCodeChip(c, item)
+					diagnosticCodeChip(item)
 				}
 			})
 		}
 		if len(restDetails) > 0 {
-			kvview(c, "kv-error-details", restDetails)
+			kvview("kv-error-details", restDetails)
 		}
 	})
 }

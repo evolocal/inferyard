@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -116,7 +117,42 @@ func (s *viewState) failProgressToast(id, title string) {
 	})
 }
 
-func (s *viewState) flushToasts(c *ui.Context) {
+type toastRenderStore struct{ byID map[string]toastRenderData }
+
+func toastRenderDataStore() *toastRenderStore {
+	return pageWindowState("pages.toast_render_data", func() toastRenderStore {
+		return toastRenderStore{byID: map[string]toastRenderData{}}
+	})
+}
+
+func setToastRenderData(id string, data toastRenderData) {
+	if st := toastRenderDataStore(); st != nil {
+		st.byID[id] = data
+	}
+}
+
+func getToastRenderData(toast ui.Toast) toastRenderData {
+	if st := toastRenderDataStore(); st != nil {
+		if data, ok := st.byID[toast.ID]; ok {
+			return data
+		}
+	}
+	return toastRenderData{
+		ID: toast.ID, Kind: toastKindStatus, Phase: 1,
+		Duration: cmp.Or(toast.Timeout, statusToastDuration(toast.Title)), ShowClose: toast.Action != "",
+	}
+}
+
+func deleteToastRenderDataIfPhase(id string, phase int) {
+	if st := toastRenderDataStore(); st != nil {
+		if cur, ok := st.byID[id]; ok && (phase == 0 || cur.Phase == phase) {
+			delete(st.byID, id)
+		}
+	}
+}
+
+func (s *viewState) flushToasts() {
+	c := ui.Current()
 	if s.pendingToast != "" {
 		message := s.pendingToast
 		s.pendingToast = ""
@@ -127,10 +163,11 @@ func (s *viewState) flushToasts(c *ui.Context) {
 	}
 	queue := s.pendingToasts
 	s.pendingToasts = nil
-	now := frameNow(c)
+	now := frameNow()
 	for _, spec := range queue {
 		if spec.CloseOnly {
 			c.CloseToast(spec.ID)
+			deleteToastRenderDataIfPhase(spec.ID, 0)
 			if s.activeToastID == spec.ID {
 				s.activeToastID = ""
 			}
@@ -141,10 +178,8 @@ func (s *viewState) flushToasts(c *ui.Context) {
 		}
 		s.activeToastID = spec.ID
 		s.toastPhase++
-		timeout := spec.Duration
-		if timeout == 0 {
-			timeout = statusToastDuration(spec.Title)
-		}
+		phase := s.toastPhase
+		timeout := cmp.Or(spec.Duration, statusToastDuration(spec.Title))
 		var onAction func()
 		if spec.OnAction != nil {
 			specCopy := spec
@@ -152,58 +187,65 @@ func (s *viewState) flushToasts(c *ui.Context) {
 				specCopy.OnAction()
 				if specCopy.RestoredTitle != "" {
 					s.enqueueToast(toastSpec{ID: specCopy.ID, Kind: toastKindStatus, Title: specCopy.RestoredTitle, Duration: 1500 * time.Millisecond, Phase: 1})
+					s.flushToasts()
 				}
 			}
 		}
+		setToastRenderData(spec.ID, toastRenderData{
+			ID: spec.ID, Kind: spec.Kind, Phase: phase, CreatedAt: now, Duration: timeout,
+			ShowClose: spec.Kind == toastKindAction || spec.Action != "", FromProgress: spec.FromProgress,
+		})
+		idCopy := spec.ID
 		c.AddToast(ui.Toast{
 			ID: spec.ID, Title: spec.Title, Timeout: timeout, Action: spec.Action, OnAction: onAction,
-			Data: toastRenderData{
-				ID: spec.ID, Kind: spec.Kind, Phase: s.toastPhase, CreatedAt: now, Duration: timeout,
-				ShowClose: spec.Kind == toastKindAction || spec.Action != "", FromProgress: spec.FromProgress,
-			},
+			OnClose: func() { deleteToastRenderDataIfPhase(idCopy, phase) },
 		})
 	}
 }
 
-func studioToasts(c *ui.Context) {
-	t, reduced := tokens(c), c.Preferences().ReduceMotion
-	exitMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -6, Scale: .96, Opacity: 0})
-	exitDuration := motionDuration(c, motionToast.Tokens(c).Exit)
-	resizeDuration := motionDuration(c, pick(reduced, toastReducedDuration, toastResizeDuration))
+func studioToasts() {
+	t := tokens()
+	reduced := currentPreferences().ReduceMotion
+	exitAttr := style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0))
+	if reduced {
+		exitAttr = style.Exit(style.Opacity(0))
+	}
+	pillAnim := ui.Animate(&ui.Transition{
+		Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
+		ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
+		Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
+	})
 
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.AlignItems(ui.Center).Justify(ui.Start).Padding(t.Space.Inset.NestedY, t.Space.Inset.Surface, t.Space.Inset.Surface, t.Space.Inset.Surface)
-		if len(toasts) == 0 {
-			return
-		}
-		toast := toasts[len(toasts)-1]
-		data, ok := toast.Data.(toastRenderData)
-		if !ok {
-			data = toastRenderData{Kind: toastKindStatus, Phase: 1, Duration: statusToastDuration(toast.Title), ShowClose: toast.Action != ""}
-		}
-		parts := ui.ToastBase(c, toast)
-		paused := viewport.Hovered() || viewport.FocusWithin()
-		padRight := pick(data.ShowClose || toast.Action != "", t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(
+			style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Start),
+			style.Margin(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface),
+		)
+	}, func(parts ui.ToastParts) {
+		data := getToastRenderData(parts.Toast)
+		hovered := ui.NewSignal(false)
+		parts.Root.OnHover(func(in bool) { hovered.Set(in) })
+		pausedFn := func() bool { return hovered.Get() || parts.Root.FocusWithin() }
+		padRight := pick(data.ShowClose || parts.Action != "", t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 		pill := applyShadow(
-			parts.Root.MinHeight(t.Control.MD+4).MaxWidth(560).
-				Padding(t.Space.Inset.NestedY, padRight, t.Space.Inset.NestedY, t.Space.Inset.NestedY).
-				Radius(t.Radius.Floating).Clip().Background(t.Color.Elevated).Border(1, t.Color.BorderDefault),
+			parts.Root.Style(
+				style.MinHeight(t.Control.MD+4), style.MaxWidth(560),
+				style.Padding(t.Space.Inset.NestedY, padRight, t.Space.Inset.NestedY, t.Space.Inset.NestedY),
+				style.Radius(t.Radius.Floating), style.Overflow(style.Clip),
+				style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
+				style.Origin(0.5, 0), pillAnim, exitAttr,
+			),
 			t.Elevation.MD,
-		).Transition(ui.ElementTransition{
-			Duration: resizeDuration, Ease: toastResizeEase, ExitDuration: exitDuration, ExitEase: ui.EaseIn,
-			Position: !reduced, Width: true, Height: true, Colors: reduced, Exit: exitMotion,
-		})
-		edgeEntrance(c, pill.TransformOrigin(.5, 0), -1)
-		pill.Children(func() {
-			hCenter(c, t.Space.Rel.Tight, func() {
-				studioToastIcon(c, pill, data, paused, reduced)
-				studioToastBody(c, parts, toast, data, reduced)
-			}).MinWidth(0)
-		})
+		)
+		edgeEntrance(pill, -1)
+		hCenter(t.Space.Rel.Tight, func() {
+			studioToastIcon(data, pausedFn, reduced)
+			studioToastBody(parts, data, reduced)
+		}).Style(style.MinWidth(0))
 	})
 }
 
-func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg ui.Color, icon func() *ui.SVG) {
+func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg style.Color, icon func() *ui.SVG) {
 	switch kind {
 	case toastKindDanger:
 		return t.Color.Danger.SubtleBg, t.Color.Danger.Fg, remixicon.CircleAlert
@@ -214,22 +256,34 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg ui.Color, i
 	}
 }
 
-func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
-	t := tokens(c)
-	iconTransition := ui.ElementTransition{
-		Duration: motionDuration(c, toastContentDuration), Ease: toastResizeEase, ExitDuration: motionDuration(c, toastIconExitDuration), ExitEase: ui.EaseIn,
-		Enter: &ui.Motion{Scale: .5, Rotate: -40, Blur: 4, Opacity: 0}, Exit: &ui.Motion{Scale: .5, Blur: 4, Opacity: 0},
-	}
+func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool) {
+	t := tokens()
+	iconTransition := style.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: motionDuration(toastContentDuration), Ease: toastResizeEase},
+			ExitDuration: motionDuration(toastIconExitDuration),
+			ExitEase:     ui.EaseIn,
+			Opacity:      true,
+			Pose:         true,
+		}),
+		style.Enter(style.Scale(0.5), style.Rotate(-40), style.Blur(4), style.Opacity(0)),
+		style.Exit(style.Scale(0.5), style.Blur(4), style.Opacity(0)),
+	)
 	if reduced {
-		iconTransition = ui.ElementTransition{
-			Duration: motionDuration(c, toastReducedDuration), ExitDuration: motionDuration(c, toastReducedDuration),
-			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
-		}
+		iconTransition = style.Of(
+			ui.Animate(&ui.Transition{
+				Animation:    ui.Animation{Duration: motionDuration(toastReducedDuration), Ease: ui.EaseOut},
+				ExitDuration: motionDuration(toastReducedDuration),
+				Opacity:      true,
+			}),
+			style.Enter(style.Opacity(0)),
+			style.Exit(style.Opacity(0)),
+		)
 	}
 
 	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
-	slotSize := max(float32(24), c.Theme().Rem(1.9))
-	ui.Box(c).Size(slotSize, slotSize).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+	slotSize := max(float32(24), currentTheme().Rem(1.9))
+	ui.Box().Style(style.Width(slotSize), style.Height(slotSize), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if data.Kind == toastKindProgress || ((data.Kind == toastKindStatus || data.Kind == toastKindDanger) && data.FromProgress) {
 			bg, fg, pat := t.Color.Active.SubtleBg, t.Color.Active.Fg, dots.PatternOrbit
 			switch data.Kind {
@@ -238,100 +292,175 @@ func studioToastIcon(c *ui.Context, host ui.Element, data toastRenderData, pause
 			case toastKindDanger:
 				bg, fg, pat = t.Color.Danger.SubtleBg, t.Color.Danger.Fg, dots.PatternCross
 			}
-			ui.Box(c.Key("toast-dots-slot-"+data.ID)).Size(slotSize, slotSize).Radius(innerRadius).
-				AlignItems(ui.Center).Justify(ui.Center).Background(bg).Children(func() {
-				dotStatusMorph(c, "toast-dots-"+data.ID, pat, 16, fg, "")
+			ui.Box().Key("toast-dots-slot-"+data.ID).Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerRadius), style.Align(style.Center), style.Justify(style.Center), style.Background(bg)).Children(func() {
+				dotStatusMorph("toast-dots-"+data.ID, pat, 16, fg, "")
 			})
 			return
 		}
-		slot := ui.Box(c.Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase))).
-			Size(slotSize, slotSize).Radius(innerRadius).AlignItems(ui.Center).Justify(ui.Center).Transition(iconTransition)
+		slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).
+			Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerRadius), style.Align(style.Center), style.Justify(style.Center), iconTransition)
 		if data.Kind == toastKindAction {
-			slot.Background(t.Color.AccentSubtleBg).Children(func() { studioCountdownRing(c, host, data, paused, reduced) })
+			slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, reduced) })
 			return
 		}
 		bg, fg, glyph := toastIconColorsAndGlyph(t, data.Kind)
-		slot.Background(bg).Children(func() { design.Icon(c, glyph).Size(14, 14).TextColor(fg).Role(ui.RoleNone) })
+		slot.Style(style.Background(bg)).Children(func() {
+			design.Icon(glyph).Style(style.Width(14), style.Height(14), style.TextColor(fg)).Role(ui.RoleNone)
+		})
 	})
 }
 
-func studioToastBody(c *ui.Context, parts ui.ToastParts, toast ui.Toast, data toastRenderData, reduced bool) {
-	t := tokens(c)
-	contentTransition := ui.ElementTransition{
-		Duration: motionDuration(c, toastContentDuration), Ease: toastResizeEase,
-		ExitDuration: motionDuration(c, motionToast.Tokens(c).Exit), ExitEase: motionEaseIn,
-		Exit: pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Y: -5, Blur: 4, Opacity: 0}),
+func studioToastBody(parts ui.ToastParts, data toastRenderData, reduced bool) {
+	t := tokens()
+	exitAttr := style.Exit(style.Y(-5), style.Blur(4), style.Opacity(0))
+	if reduced {
+		exitAttr = style.Exit(style.Opacity(0))
 	}
+	contentTransition := style.Of(
+		ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: motionDuration(toastContentDuration), Ease: toastResizeEase},
+			ExitDuration: motionDuration(motionToast.Tokens().Exit),
+			ExitEase:     motionEaseIn,
+			Opacity:      true,
+			Pose:         !reduced,
+		}),
+		exitAttr,
+	)
 	innerRadius := concentricRadius(t.Radius.Floating, t.Space.Rel.Tight)
-	body := ui.Row(c.Key(fmt.Sprintf("toast-body-%d", data.Phase))).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).MinWidth(0).Transition(contentTransition)
-	contentEntrance(c, body, motionToast, 0, 6)
+	body := ui.Row().Key(fmt.Sprintf("toast-body-%d", data.Phase)).Style(style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.MinWidth(0), contentTransition)
+	contentEntrance(body, motionToast, 0, 6)
 	body.Children(func() {
-		titleEl := ui.Text(c, toast.Title).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).MaxWidth(420).MinWidth(0).MaxLines(2)
-		studioTooltipIfTruncated(c, titleEl, toast.Title, toast.Title, t.Type.Body, false)
-		if toast.Action != "" || data.ShowClose {
-			hShrink(c, t.Space.Rel.Atomic, func() {
-				if toast.Action != "" {
-					btn := parts.ActionButton().MinHeight(t.Control.SM).Padding(0, t.Space.Inset.NestedX).Radius(innerRadius).
-						AlignItems(ui.Center).Justify(ui.Center).Label(toast.Action)
-					applyHoverPressBg(btn, ui.Color{}, t.Color.AccentSubtleBg, t.Color.AccentSelection, false)
+		titleEl := ui.Text(parts.Title).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MaxWidth(420), style.MinWidth(0), style.MaxLines(2))
+		studioTooltipIfTruncated(titleEl, parts.Title, parts.Title, t.Type.Body, false)
+		if parts.Action != "" || data.ShowClose {
+			hShrink(t.Space.Rel.Atomic, func() {
+				if parts.Action != "" {
+					btn := parts.ActionButton().Style(
+						style.MinHeight(t.Control.SM),
+						style.Padding(0, t.Space.Inset.NestedX),
+						style.Radius(innerRadius),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+					).Label(parts.Action)
+					applyHoverPressBg(btn, style.Transparent, t.Color.AccentSubtleBg, t.Color.AccentSelection, false)
 					btn.Children(func() {
-						ui.Text(c, toast.Action).FontSize(t.Type.Caption).Bold().TextColor(t.Color.Active.Fg).SingleLine()
+						ui.Text(parts.Action).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.TextColor(t.Color.Active.Fg), style.SingleLine(true))
 					})
 				}
 				if data.ShowClose {
-					closeLabel := tr(c, "common.toast.dismiss")
-					closeBtn := parts.CloseButton().Size(t.Control.SM, t.Control.SM).Radius(innerRadius).
-						AlignItems(ui.Center).Justify(ui.Center).Label(closeLabel)
-					applyHoverPressBg(closeBtn, ui.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
-					closeBtn.Children(func() { remixicon.Icon(c, remixicon.X, 14, t.Color.FgSecondary, closeBtn) })
-					studioTooltip(c, closeBtn, closeLabel)
+					closeLabel := tr("common.toast.dismiss")
+					closeBtn := parts.CloseButton().Style(
+						style.Width(t.Control.SM),
+						style.Height(t.Control.SM),
+						style.Radius(innerRadius),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+					).Label(closeLabel)
+					applyHoverPressBg(closeBtn, style.Transparent, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
+					closeBtn.Children(func() { remixicon.Icon(remixicon.X, 14, t.Color.FgSecondary, closeBtn) })
+					studioTooltip(closeBtn, closeLabel)
 				}
 			})
 		}
 	})
 }
 
-func studioCountdownRing(c *ui.Context, host ui.Element, data toastRenderData, paused, reduced bool) {
-	t, now := tokens(c), frameNow(c)
-	cd := ui.Local(host, "countdown", func() toastCountdownState {
-		return toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
-	})
-	if cd.phase != data.Phase {
-		cd.phase, cd.startedAt, cd.elapsed, cd.lastFrame = data.Phase, now, 0, now
-	} else {
-		if !paused && !cd.lastFrame.IsZero() {
-			if delta := now.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
-				cd.elapsed += delta
-			}
-		}
-		cd.lastFrame = now
-	}
+func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool) {
+	c := ui.Current()
+	t, now := tokens(), frameNow()
 	total := data.Duration
 	if total <= 0 {
 		total = 6 * time.Second
 	}
-	remaining := max(0, total-cd.elapsed)
-	fraction, secs := float64(remaining)/float64(total), max(1, int(math.Ceil(remaining.Seconds())))
-	if reduced && !paused && remaining > 0 {
-		if wait := remaining - time.Duration(secs-1)*time.Second + 15*time.Millisecond; wait > 0 {
-			c.After(wait)
+	cd := &toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
+	secsSig := ui.NewSignal(max(1, int(math.Ceil(total.Seconds()))))
+	paused := false
+	var cancelTimer func()
+	clearTimer := func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
 		}
 	}
+	ui.OnCleanup(clearTimer)
 
-	ringSize := max(float32(24), c.Theme().Rem(1.9))
+	ringSize := max(float32(24), currentTheme().Rem(1.9))
 	rad := ringSize/2 - 3.5
-	ui.Box(c).Size(ringSize, ringSize).AlignItems(ui.Center).Justify(ui.Center).Draw(func(p *ui.Painter, r ui.Rect) {
+	ring := ui.Box().Style(style.Width(ringSize), style.Height(ringSize), style.Align(style.Center), style.Justify(style.Center))
+
+	var scheduleReduced func()
+	scheduleReduced = func() {
+		clearTimer()
+		if !reduced || paused {
+			return
+		}
+		remaining := max(0, total-cd.elapsed)
+		if remaining <= 0 {
+			return
+		}
+		secs := max(1, int(math.Ceil(remaining.Seconds())))
+		wait := remaining - time.Duration(secs-1)*time.Second + 15*time.Millisecond
+		if wait <= 0 {
+			wait = 200 * time.Millisecond
+		}
+		cancelTimer = c.After(wait, func() {
+			cancelTimer = nil
+			tNow := c.Now()
+			if !paused && !cd.lastFrame.IsZero() {
+				if delta := tNow.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
+					cd.elapsed += delta
+				}
+			}
+			cd.lastFrame = tNow
+			rem := max(0, total-cd.elapsed)
+			secsSig.Set(max(1, int(math.Ceil(rem.Seconds()))))
+			ring.Repaint()
+			scheduleReduced()
+		})
+	}
+
+	ui.Effect(func() {
+		nextPaused := pausedFn()
+		if nextPaused != paused {
+			paused = nextPaused
+			cd.lastFrame = c.Now()
+			if paused {
+				clearTimer()
+			} else {
+				scheduleReduced()
+				ring.Repaint()
+			}
+		}
+	})
+	if reduced {
+		scheduleReduced()
+	}
+
+	ring.Draw(func(p *ui.Painter, r ui.Rect) {
+		pNow := p.Now()
+		if !paused && !cd.lastFrame.IsZero() {
+			if delta := pNow.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
+				cd.elapsed += delta
+			}
+		}
+		cd.lastFrame = pNow
+		remaining := max(0, total-cd.elapsed)
+		fraction := float64(remaining) / float64(total)
+		secs := max(1, int(math.Ceil(remaining.Seconds())))
+		if secs != secsSig.Peek() {
+			c.Post(func() { secsSig.Set(secs) })
+		}
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		p.Stroke(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, t.Color.Active.Solid.Alpha(.18), rad, 1.75)
+		p.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, t.Color.Active.Solid.Alpha(.18), 1.75, rad)
 		if fraction > 0.01 {
 			start := -math.Pi / 2
 			p.StrokePolyline(arcPoints(cx, cy, rad, start, start+2*math.Pi*fraction, 24), 1.75, t.Color.Active.Solid)
 		}
-		if !paused && remaining > 0 && !reduced {
-			p.AnimationFrame()
+		if !paused && remaining > 0 && !reduced && !p.ReduceMotion() {
+			p.RepaintNext()
 		}
 	}).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d", secs)).FontSize(c.Theme().Rem(.80)).Bold().FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
+		ui.Textf("%d", secsSig).Style(style.FontSize(currentTheme().Rem(.80)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 	})
 }
 

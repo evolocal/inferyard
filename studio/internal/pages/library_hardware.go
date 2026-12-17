@@ -7,21 +7,22 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
 
-func (s *viewState) sidebarHardwareRow(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) sidebarHardwareRow() {
+	t := tokens()
 	isRemote, node, reg, dev := s.remoteView(), s.activeNode(), s.activeRegistry(), s.activeDevice()
 	snapshot, parseError := parseDeviceSnapshot(dev.Snapshot)
-	summary := s.hardwareCompactSummary(c, snapshot, parseError)
+	summary := s.hardwareCompactSummary(snapshot, parseError)
 	if isRemote {
-		summary = cmp.Or(s.nodeHardwareLabel(c, node), summary)
+		summary = cmp.Or(s.nodeHardwareLabel(node), summary)
 		if reg.DiskFreeBytes != nil {
-			summary += " · " + trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))
+			summary += " · " + trf("nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))
 		}
 	}
 
@@ -36,21 +37,21 @@ func (s *viewState) sidebarHardwareRow(c *ui.Context) {
 	}
 
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), summary)
-	s.sidebarStatusRow(c, sidebarStatusSpec{
-		key: "sidebar-hardware-status", label: summary, ariaLabel: tr(c, "library.hw.title") + " · " + summary,
-		dot: dot, kind: kind, highlight: highlight, progress: -1, popWidth: c.Theme().Space(96),
+	s.sidebarStatusRow(sidebarStatusSpec{
+		key: "sidebar-hardware-status", label: summary, ariaLabel: tr("library.hw.title") + " · " + summary,
+		dot: dot, kind: kind, highlight: highlight, progress: -1, popWidth: currentTheme().Space(96),
 		leadingWith: func(hovered bool) {
 			iconColor := t.Color.FgSecondary
 			if highlight {
-				iconColor = stateColor(c, kind)
+				iconColor = stateColor(kind)
 			} else if hovered || s.libraryHwExpanded {
 				iconColor = t.Color.FgPrimary
 			}
-			renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, iconColor)
+			renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, iconColor)
 		},
 		open: &s.libraryHwExpanded,
 		pop: func(close func()) {
-			s.sidebarHardwarePopoverContent(c, hardwarePopoverSpec{
+			s.sidebarHardwarePopoverContent(hardwarePopoverSpec{
 				isRemote: isRemote, snapshot: snapshot, parseError: parseError,
 				summary: summary, badges: badges, close: close,
 			})
@@ -67,92 +68,91 @@ type hardwarePopoverSpec struct {
 	close      func()
 }
 
-func (s *viewState) sidebarHardwarePopoverContent(c *ui.Context, spec hardwarePopoverSpec) {
-	t := tokens(c)
+func (s *viewState) sidebarHardwarePopoverContent(spec hardwarePopoverSpec) {
+	t := tokens()
 	hwHint := cmp.Or(hardwarePrimaryBrandHint(spec.snapshot.object("hardware")), spec.summary)
-	verticalFadeScrollBleed(c, "library-hw-popover-scroll", 420, tr(c, "library.hw.title"), t.Card.Padding, func() {
-		ui.Column(c.Key("library-hw-popover")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Tight).Children(func() {
-			hRow(c, t.Space.Rel.Tight, func() {
-				renderBrandHardwareIcon(c, hwHint, 15, remixicon.Cpu, stateColor(c, stateActive))
-				truncTextMiddle(c, spec.summary, t.Type.Body, 700, t.Color.FgPrimary, true).Grow(1)
+	verticalFadeScrollBleed("library-hw-popover-scroll", 420, tr("library.hw.title"), t.Card.Padding, func() {
+		ui.Column().Key("library-hw-popover").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			hRow(t.Space.Rel.Tight, func() {
+				renderBrandHardwareIcon(hwHint, 15, remixicon.Cpu, stateColor(stateActive))
+				truncTextMiddle(spec.summary, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Grow(1))
 				if !spec.isRemote {
-					s.libraryDeviceRefreshButton(c, tr(c, "device.action.refresh"))
+					s.libraryDeviceRefreshButton(tr("device.action.refresh"))
 				}
-			}).MinWidth(0)
-			ui.Row(c.Key("library-hw-badges")).FillWidth().MinWidth(0).MinHeight(t.Control.MD).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
+			}).Style(style.MinWidth(0))
+			ui.Row().Key("library-hw-badges").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(t.Control.MD), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				for _, b := range spec.badges {
-					smBadge(c, tr(c, b.key), b.kind, badgeSoft)
+					smBadge(tr(b.key), b.kind, badgeSoft)
 					if b.action != "" {
 						targetPage := b.page
-						ghostButton(c, tr(c, b.action)).OnClick(func() { s.navigateTo(targetPage, ""); spec.close() })
+						ghostButton(tr(b.action)).OnClick(func() { s.navigateTo(targetPage, ""); spec.close(); s.notify() })
 					}
 				}
 			})
-			ui.Column(c.Key("library-hw-details")).FillWidth().MinWidth(0).MinHeight(180).Gap(t.Space.Rel.Tight).
-				Transition(sizeHeightTransition(c)).Children(func() {
+			ui.Column().Key("library-hw-details").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(180), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).Children(func() {
 				if spec.isRemote {
 					if hw := nodeHardware(spec.snapshot); len(hw) > 0 && spec.parseError == nil {
-						s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-remote", true, spec.snapshot, sidebarInterferenceMaxShown, false)
-						applyMaterial(c, ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-							deviceHardwareRows(c, hw)
+						s.renderProcessInterferenceNotice("sidebar-hw-interference-remote", true, spec.snapshot, sidebarInterferenceMaxShown, false)
+						applyMaterial(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+							deviceHardwareRows(hw)
 						})
 					}
 				} else {
-					s.libraryHardwareDetails(c, spec.snapshot, spec.parseError)
+					s.libraryHardwareDetails(spec.snapshot, spec.parseError)
 				}
 			})
 		})
 	})
 }
 
-func (s *viewState) hardwareCompactSummary(c *ui.Context, snapshot deviceObject, parseError error) string {
+func (s *viewState) hardwareCompactSummary(snapshot deviceObject, parseError error) string {
 	if snapshot == nil || parseError != nil {
-		return tr(c, "library.hw.title")
+		return tr("library.hw.title")
 	}
-	hw, missing := snapshot.object("hardware"), tr(c, "common.unknown")
+	hw, missing := snapshot.object("hardware"), tr("common.unknown")
 	var parts []string
-	if cpu := deviceMeasurementFor(c, hw, "cpu_model", false); cpu != "" && cpu != missing {
+	if cpu := deviceMeasurementFor(hw, "cpu_model", false); cpu != "" && cpu != missing {
 		parts = append(parts, cpu)
 	}
-	if mem := deviceBytesFor(c, hw["memory_total_bytes"]); mem != "" && mem != missing {
+	if mem := deviceBytesFor(hw["memory_total_bytes"]); mem != "" && mem != missing {
 		parts = append(parts, mem)
 	}
-	return cmp.Or(strings.Join(parts, " · "), tr(c, "library.hw.title"))
+	return cmp.Or(strings.Join(parts, " · "), tr("library.hw.title"))
 }
 
-func (s *viewState) libraryHardwareDetails(c *ui.Context, snapshot deviceObject, parseError error) {
+func (s *viewState) libraryHardwareDetails(snapshot deviceObject, parseError error) {
 	if snapshot != nil && parseError == nil {
-		t := tokens(c)
-		s.renderProcessInterferenceNotice(c, "sidebar-hw-interference-local", true, snapshot, sidebarInterferenceMaxShown, false)
-		applyMaterial(c, ui.Column(c).FillWidth().Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-			deviceHardwareRows(c, snapshot.object("hardware"))
+		t := tokens()
+		s.renderProcessInterferenceNotice("sidebar-hw-interference-local", true, snapshot, sidebarInterferenceMaxShown, false)
+		applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+			deviceHardwareRows(snapshot.object("hardware"))
 		})
 	}
 	deviceErr := s.device.LastError
 	if s.suppressOutdatedCLIError(deviceErr) {
 		deviceErr = nil
 	}
-	errorRecoveryBanner(c, deviceErr, func() {
-		s.libraryDeviceRefreshButton(c, tr(c, "common.retry"))
-		button(c, tr(c, "common.action.go_settings")).OnClick(s.openGeneralSettings)
+	errorRecoveryBanner(deviceErr, func() {
+		s.libraryDeviceRefreshButton(tr("common.retry"))
+		button(tr("common.action.go_settings")).OnClick(func() { s.openGeneralSettings(); s.notify() })
 	})
 	if parseError != nil {
-		noticeBanner(c, noticeBannerOptions{
-			Kind: stateDanger, Message: tr(c, "device.error.unreadable_snapshot"),
+		noticeBanner(noticeBannerOptions{
+			Kind: stateDanger, Message: tr("device.error.unreadable_snapshot"),
 			Actions: func() {
-				s.libraryDeviceRefreshButton(c, tr(c, "device.action.recollect"))
-				button(c, tr(c, "device.action.check_settings")).OnClick(s.openGeneralSettings)
+				s.libraryDeviceRefreshButton(tr("device.action.recollect"))
+				button(tr("device.action.check_settings")).OnClick(func() { s.openGeneralSettings(); s.notify() })
 			},
 		})
 		return
 	}
 	if snapshot == nil && s.device.LastError == nil && !s.device.Refreshing {
-		secondaryCaption(c, tr(c, "library.hw.summary_uncollected"))
+		secondaryCaption(tr("library.hw.summary_uncollected"))
 	}
 }
 
-func (s *viewState) libraryDeviceRefreshButton(c *ui.Context, label string) {
-	refreshIconButton(c, label, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
+func (s *viewState) libraryDeviceRefreshButton(label string) {
+	refreshIconButton(label, s.device.Refreshing || s.actionBusy("refresh-device")).Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice(); s.notify() })
 }
 
 type hardwareBadge struct {
@@ -186,37 +186,40 @@ var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func quote(s string) string           { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func joinParts(parts []string) string { return strings.Join(parts, " · ") }
 
-func modelTaskAction(c *ui.Context, s *viewState, model core.ModelAsset) {
+func modelTaskAction(s *viewState, model core.ModelAsset) {
 	if !model.Available {
 		return
 	}
 	var reason string
 	switch {
 	case s.environmentMissing():
-		reason = tr(c, "shell.nav.new_task_hint.env_missing")
+		reason = tr("shell.nav.new_task_hint.env_missing")
 	case s.busy:
-		reason = tr(c, "models.action.blocked.busy")
+		reason = tr("models.action.blocked.busy")
 	case s.roundWorkActive():
-		reason = tr(c, "models.action.benchmark_blocked_hint")
+		reason = tr("models.action.benchmark_blocked_hint")
 	}
-	if modelRowButtonClicked(c, cardGhostIconButton, remixicon.Gauge, tr(c, "models.action.benchmark_with_model"), model.Name, reason) {
+	modelRowButton(cardGhostIconButton, remixicon.Gauge, tr("models.action.benchmark_with_model"), model.Name, reason, func() {
 		if eng := s.resolveCompatibleEngineForModel(model.Name); eng != "" {
 			s.newBenchmarkWithSelection(eng, model.Name)
 		} else {
 			s.newBenchmark()
 		}
-	}
+		s.notify()
+	})
 }
 
-func modelRowButtonClicked(c *ui.Context, render func(*ui.Context, func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, label, modelName, reason string) bool {
-	renderButton := func() ui.Element { return render(c, icon, "").Label(label + " · " + modelName) }
+func modelRowButton(render func(func() *ui.SVG, string) ui.Element, icon func() *ui.SVG, label, modelName, reason string, onClick func()) {
+	renderButton := func() ui.Element { return render(icon, "").Label(label + " · " + modelName) }
 	if reason != "" {
-		iconButtonWithTooltip(c, reason, func() ui.Element { return renderButton().Disabled(true) })
-		return false
+		iconButtonWithTooltip(reason, func() ui.Element { return renderButton().Disabled(true) })
+		return
 	}
 	btn := renderButton()
-	studioTooltipVisual(c, btn, label)
-	return btn.Clicked()
+	studioTooltipVisual(btn, label)
+	if onClick != nil {
+		btn.OnClick(onClick)
+	}
 }
 
 func (s *viewState) engineBadgeState(engine core.EngineAsset) (string, stateKind) {

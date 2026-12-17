@@ -5,45 +5,46 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/community"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderSpaceSubmissionsList(c *ui.Context, sp *spaceUIState) {
-	t := tokens(c)
+func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
+	t := tokens()
 	if sp.subActionErr != "" {
-		compactNotice(c, stateDanger, trf(c, "community.space.action_failed", "error", sp.subActionErr))
+		compactNotice(stateDanger, trf("community.space.action_failed", "error", sp.subActionErr))
 	}
 	if len(sp.submissions) == 0 {
-		emptyState(c, emptyStateOptions{
+		emptyState(emptyStateOptions{
 			Icon:        remixicon.FileText,
-			Title:       tr(c, "community.space.submissions.empty_title"),
-			Description: tr(c, "community.space.submissions.empty_desc"),
+			Title:       tr("community.space.submissions.empty_title"),
+			Description: tr("community.space.submissions.empty_desc"),
 			Surface:     emptyCard,
 			Action: func() {
-				if outlineButton(c, tr(c, "community.space.submissions.go_reports")).Clicked() {
+				outlineButton(tr("community.space.submissions.go_reports")).OnClick(func() {
 					s.navigateTo("reports", "")
-				}
+					s.notify()
+				})
 			},
 		})
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	ui.Column(c.Key("space-submissions-list")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Group).Children(func() {
+	ui.Column().Key("space-submissions-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(func() {
 		for _, sub := range sp.submissions {
-			s.renderMySubmissionCard(c, sp, sub, lb.metaIdx)
+			s.renderMySubmissionCard(sp, sub, lb.metaIdx)
 		}
 	})
 }
 
 func (s *viewState) renderMySubmissionCard(
-	c *ui.Context,
 	sp *spaceUIState,
 	sub community.MySubmission,
 	metaIdx map[string]leaderboardArtifactMeta,
 ) {
-	t := tokens(c)
+	t := tokens()
 	meta := metaIdx[sub.ArtifactID]
 	title := strings.TrimSpace(meta.Title)
 	if title == "" {
@@ -66,121 +67,138 @@ func (s *viewState) renderMySubmissionCard(
 	editing := sp.editSubID == sub.ID
 	busy := sp.busySubID == sub.ID || sp.savingSubID == sub.ID
 
-	cardColumn(c.Key(cardKey), t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Space.Rel.Atomic).Children(func() {
-				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-					ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(t.Color.FgPrimary).SingleLine()
+	cardColumn(t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+					ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					if meta.Quantization != "" {
-						smBadge(c, meta.Quantization, stateNeutral, badgeSoft)
+						smBadge(meta.Quantization, stateNeutral, badgeSoft)
 					}
-					statusLabel, statusKind := submissionStatusBadge(c, sub.Status)
-					smBadge(c, statusLabel, statusKind, badgeSoft)
+					statusLabel, statusKind := submissionStatusBadge(sub.Status)
+					smBadge(statusLabel, statusKind, badgeSoft)
 					visKey := pick(sub.Visibility == "anonymous", "reports.community.visibility_anonymous", "reports.community.visibility_public")
-					smBadge(c, tr(c, visKey), stateNeutral, badgeSoft)
+					smBadge(tr(visKey), stateNeutral, badgeSoft)
 				})
 				metaText := fmt.Sprintf("%s/%s · %s · %s@%s · %s",
 					sub.Engine, sub.Backend, hwLabel, sub.Suite, sub.BundleVersion, formatShortISODate(sub.CreatedAt))
-				tertiaryCaption(c, metaText).MinWidth(0).SingleLine().TruncateMiddle()
+				tertiaryCaption(metaText).Style(style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 			})
 
-			ui.Row(c).Shrink(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(rowProxy), 96)
-				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.speed"), formatLeaderboardSpeed(rowProxy), 104)
-				renderLeaderboardMetricCell(c, tr(c, "community.leaderboard.col.memory"), formatLeaderboardMem(rowProxy), 72)
+			ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				renderLeaderboardMetricCell(tr("community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(rowProxy), 96)
+				renderLeaderboardMetricCell(tr("community.leaderboard.col.speed"), formatLeaderboardSpeed(rowProxy), 104)
+				renderLeaderboardMetricCell(tr("community.leaderboard.col.memory"), formatLeaderboardMem(rowProxy), 72)
 			})
 		})
 
 		if sub.Status == "rejected" && strings.TrimSpace(sub.RejectReason) != "" {
-			compactNotice(c, stateWarning, trf(c, "community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
+			compactNotice(stateWarning, trf("community.space.submissions.reject_reason", "reason", strings.TrimSpace(sub.RejectReason)))
 		}
 		if !editing && strings.TrimSpace(sub.Note) != "" {
-			sunkenColumn(c.Key(cardKey+"-note"), t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-				secondaryCaption(c, strings.TrimSpace(sub.Note))
-			})
+			sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
+				secondaryCaption(strings.TrimSpace(sub.Note))
+			}).Key(cardKey + "-note")
 		}
 
 		if editing {
-			s.renderMySubmissionEditor(c, sp, sub)
+			s.renderMySubmissionEditor(sp, sub)
 			return
 		}
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			if sub.Status != "withdrawn" {
-				if inlineButton(c.Key(cardKey+"-edit"), design.ButtonSecondary, tr(c, "community.space.submissions.edit")).Disabled(busy).Clicked() && !busy {
-					sp.editSubID = sub.ID
-					sp.draftSubVis = sub.Visibility
-					if sp.draftSubVis != "anonymous" {
-						sp.draftSubVis = "public"
+				inlineButton(design.ButtonSecondary, tr("community.space.submissions.edit")).Key(cardKey + "-edit").Disabled(busy).OnClick(func() {
+					if !busy {
+						sp.editSubID = sub.ID
+						sp.draftSubVis = sub.Visibility
+						if sp.draftSubVis != "anonymous" {
+							sp.draftSubVis = "public"
+						}
+						sp.draftSubNote = sub.Note
+						sp.subActionErr = ""
+						s.notify()
 					}
-					sp.draftSubNote = sub.Note
-					sp.subActionErr = ""
-				}
+				})
 			}
 			if sub.Status == "pending" || sub.Status == "approved" {
-				if inlineButton(c.Key(cardKey+"-withdraw"), design.ButtonGhost, tr(c, "community.space.submissions.withdraw")).Disabled(busy).Clicked() && !busy {
-					sp.confirmKind = spaceConfirmWithdrawSubmission
-					sp.confirmID = sub.ID
-				}
+				inlineButton(design.ButtonGhost, tr("community.space.submissions.withdraw")).Key(cardKey + "-withdraw").Disabled(busy).OnClick(func() {
+					if !busy {
+						sp.confirmKind = spaceConfirmWithdrawSubmission
+						sp.confirmID = sub.ID
+						s.notify()
+					}
+				})
 			}
 			if sub.Status == "withdrawn" {
-				if quietDangerButton(c.Key(cardKey+"-delete"), tr(c, "community.space.submissions.delete")).Disabled(busy).Clicked() && !busy {
-					sp.confirmKind = spaceConfirmDeleteSubmission
-					sp.confirmID = sub.ID
-				}
+				quietDangerButton(tr("community.space.submissions.delete")).Key(cardKey + "-delete").Disabled(busy).OnClick(func() {
+					if !busy {
+						sp.confirmKind = spaceConfirmDeleteSubmission
+						sp.confirmID = sub.ID
+						s.notify()
+					}
+				})
 			}
 		})
-	})
+	}).Key(cardKey)
 }
 
-func (s *viewState) renderMySubmissionEditor(c *ui.Context, sp *spaceUIState, sub community.MySubmission) {
-	t := tokens(c)
+func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MySubmission) {
+	t := tokens()
 	key := fmt.Sprintf("my-sub-edit-%d", sub.ID)
 	saving := sp.savingSubID == sub.ID
 	units := community.NoteUnits(sp.draftSubNote)
 	tooLong := units > community.MaxNoteUnits
 
-	sunkenColumn(c.Key(key), t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			secondaryCaption(c, tr(c, "community.space.submissions.visibility_label"))
-			segmentedControl(c.Key(key+"-vis"), tr(c, "community.space.submissions.visibility_label"), &sp.draftSubVis, []design.NativeSelectOption[string]{
-				{Value: "public", Label: tr(c, "reports.community.visibility_public")},
-				{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
+	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Tight, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			secondaryCaption(tr("community.space.submissions.visibility_label"))
+			segmentedControl(tr("community.space.submissions.visibility_label"), &sp.draftSubVis, []design.NativeSelectOption[string]{
+				{Value: "public", Label: tr("reports.community.visibility_public")},
+				{Value: "anonymous", Label: tr("reports.community.visibility_anonymous")},
+			}).Key(key + "-vis")
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			bindSignal(&sp.draftSubNote, true)
+			studioTextBox(&sp.draftSubNote, design.TextBoxOptions{
+				Placeholder: tr("reports.community.note_placeholder"),
+			}).Key(key+"-note").
+				Style(style.Grow(1), style.MinWidth(0)).
+				Label(tr("reports.community.note_label"))
+			cnt := captionNum(fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Style(style.SingleLine(true))
+			if tooLong {
+				cnt.Style(style.TextColor(stateScale(stateDanger).Fg))
+			}
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			outlineButton(tr("common.cancel")).Key(key + "-cancel").Disabled(saving).OnClick(func() {
+				if !saving {
+					sp.editSubID = 0
+					s.notify()
+				}
+			})
+			saveLbl := tr(pick(saving, "community.space.profile.saving", "community.space.profile.save"))
+			canSave := !saving && !tooLong
+			primaryActionButton(saveLbl, saving).Key(key + "-save").Disabled(!canSave).OnClick(func() {
+				if canSave {
+					s.saveMySubmissionEdit()
+					s.notify()
+				}
 			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-			studioTextBox(c.Key(key+"-note"), &sp.draftSubNote).
-				Grow(1).MinWidth(0).
-				Placeholder(tr(c, "reports.community.note_placeholder")).
-				Label(tr(c, "reports.community.note_label"))
-			cnt := captionNum(c, fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).SingleLine()
-			if tooLong {
-				cnt.TextColor(stateScale(c, stateDanger).Fg)
-			}
-		})
-		ui.Row(c).FillWidth().Justify(ui.End).Gap(t.Space.Rel.Atomic).Children(func() {
-			if outlineButton(c.Key(key+"-cancel"), tr(c, "common.cancel")).Disabled(saving).Clicked() && !saving {
-				sp.editSubID = 0
-			}
-			saveLbl := tr(c, pick(saving, "community.space.profile.saving", "community.space.profile.save"))
-			canSave := !saving && !tooLong
-			if primaryActionButton(c.Key(key+"-save"), saveLbl, saving).Disabled(!canSave).Clicked() && canSave {
-				s.saveMySubmissionEdit(c)
-			}
-		})
-	})
+	}).Key(key)
 }
 
-func submissionStatusBadge(c *ui.Context, status string) (string, stateKind) {
+func submissionStatusBadge(status string) (string, stateKind) {
 	switch status {
 	case "approved":
-		return tr(c, "reports.community.approved"), stateSuccess
+		return tr("reports.community.approved"), stateSuccess
 	case "pending":
-		return tr(c, "reports.community.pending"), stateInfo
+		return tr("reports.community.pending"), stateInfo
 	case "rejected":
-		return tr(c, "reports.community.rejected"), stateWarning
+		return tr("reports.community.rejected"), stateWarning
 	case "withdrawn":
-		return tr(c, "community.space.submissions.status_withdrawn"), stateNeutral
+		return tr("community.space.submissions.status_withdrawn"), stateNeutral
 	default:
 		return status, stateNeutral
 	}

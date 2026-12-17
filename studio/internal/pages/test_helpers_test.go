@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -27,24 +29,72 @@ func TestMain(m *testing.M) {
 
 func ptr[T any](v T) *T { return &v }
 
-func testUI(view func(*ui.Context), width, height int) *ui.Tester {
-	return ui.NewTesterWith(func(c *ui.Context) {
-		design.SetMotionInstant(c, true)
-		view(c)
-	}, width, height, ui.TesterOptions{
-		Preferences: ui.Preferences{ReduceMotion: true},
-	})
+var (
+	testTesterHubsMu sync.Mutex
+	testTesterHubs   = map[*ui.Tester]*windowSignalHub{}
+)
+
+func syncTestSignals(tt *ui.Tester) {
+	if tt == nil {
+		return
+	}
+	testTesterHubsMu.Lock()
+	hub := testTesterHubs[tt]
+	testTesterHubsMu.Unlock()
+	if hub != nil {
+		hub.syncAll()
+	}
 }
 
-func renderThemed(view func(*ui.Context), width, height int) *ui.Tester {
-	return testUI(func(c *ui.Context) {
-		ui.Themed(c, studioTheme(c)).Fill().Children(func() { view(c) })
+func bumpTestTester(tt *ui.Tester) {
+	if tt == nil {
+		return
+	}
+	testTesterHubsMu.Lock()
+	hub := testTesterHubs[tt]
+	testTesterHubsMu.Unlock()
+	if hub != nil {
+		hub.bump()
+	}
+}
+
+func testUI(view func(), width, height int) *ui.Tester {
+	var hub *windowSignalHub
+	tt := ui.NewTesterWith(func() {
+		design.SetMotionInstant(true)
+		hub = activeWindowHub()
+		ui.DynamicOn(func() uint64 {
+			if hub != nil {
+				return hub.rev.Get()
+			}
+			return 0
+		}, func(_ uint64) {
+			view()
+		})
+	}, float32(width), float32(height), ui.TesterOptions{
+		Preferences: ui.Preferences{ReduceMotion: true},
+	})
+	if hub != nil {
+		testTesterHubsMu.Lock()
+		if len(testTesterHubs) > 1024 {
+			clear(testTesterHubs)
+		}
+		testTesterHubs[tt] = hub
+		testTesterHubsMu.Unlock()
+	}
+	return tt
+}
+
+func renderThemed(view func(), width, height int) *ui.Tester {
+	return testUI(func() {
+		ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { view() })
 	}, width, height)
 }
 
 func settleMotion(tt *ui.Tester) { tt.Advance(time.Second) }
 
 func settleFrames(tt *ui.Tester) {
+	bumpTestTester(tt)
 	settleMotion(tt)
 	tt.Frame()
 }
@@ -160,6 +210,7 @@ func withWindowUpdates(s *viewState, cap int) func(t *testing.T, count int) {
 			select {
 			case upd := <-updates:
 				upd()
+				s.notify()
 			case <-time.After(3 * time.Second):
 				t.Fatalf("timed out waiting for window update %d/%d", i+1, count)
 			}
@@ -208,7 +259,7 @@ func requireFind(t *testing.T, tt *ui.Tester, label string) ui.Rect {
 	return r
 }
 
-func requireRole(t *testing.T, tt *ui.Tester, role ui.Role, label string) ui.AccessInfo {
+func requireRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) ui.AccessInfo {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, label)
 	if !ok {
@@ -217,7 +268,7 @@ func requireRole(t *testing.T, tt *ui.Tester, role ui.Role, label string) ui.Acc
 	return info
 }
 
-func requireNoRole(t *testing.T, tt *ui.Tester, role ui.Role, label string) {
+func requireNoRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, label string) {
 	t.Helper()
 	if info, ok := tt.AccessByRole(role, label); ok {
 		t.Fatalf("unexpected %v %q: %+v", role, label, info)

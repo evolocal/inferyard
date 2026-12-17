@@ -4,43 +4,45 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/dots"
 )
 
-func collapseTransition(c *ui.Context) ui.ElementTransition { return design.CollapseTransition(c) }
-func sizeHeightTransition(c *ui.Context) ui.ElementTransition {
-	return design.SizeHeightTransition(c)
-}
-func siblingPositionTransition(c *ui.Context) ui.ElementTransition {
-	return design.SiblingPositionTransition(c)
-}
-func collapseReveal(c *ui.Context, key string, visible bool, gap float32, fn func()) {
-	design.CollapseReveal(c, key, visible, gap, fn)
+func collapseTransition() s.Attr        { return design.CollapseTransition() }
+func sizeHeightTransition() s.Attr      { return design.SizeHeightTransition() }
+func siblingPositionTransition() s.Attr { return design.SiblingPositionTransition() }
+func collapseReveal(key string, visible bool, gap float32, fn func()) {
+	design.CollapseReveal(key, visible, gap, fn)
 }
 
 type collapseSpacing = design.CollapseSpacing
 
-func collapseRevealPadded(c *ui.Context, key string, visible bool, sp collapseSpacing, fn func()) {
-	design.CollapseRevealPadded(c, key, visible, sp, fn)
+func collapseRevealPadded(key string, visible bool, sp collapseSpacing, fn func()) {
+	design.CollapseRevealPadded(key, visible, sp, fn)
 }
-func captionLineHeight(c *ui.Context) float32 {
-	return cachedMeasuredLineHeight(c, tokens(c).Type.Caption, 16)
+func captionLineHeight() float32 {
+	return cachedMeasuredLineHeight(tokens().Type.Caption, 16)
 }
-func badgeRowMinHeight(c *ui.Context) float32 {
-	return max(float32(28), captionLineHeight(c)+tokens(c).Space.Rel.Atomic*2+2)
+func badgeRowMinHeight() float32 {
+	return max(float32(28), captionLineHeight()+tokens().Space.Rel.Atomic*2+2)
 }
-func shellLabelLineHeight(c *ui.Context) float32 {
-	return cachedMeasuredLineHeight(c, tokens(c).Type.ShellLabel, 13)
+func shellLabelLineHeight() float32 {
+	return cachedMeasuredLineHeight(tokens().Type.ShellLabel, 13)
 }
-func boldStableWidth(c *ui.Context, label string, size float32) float32 {
-	return float32(math.Ceil(float64(cachedMeasureTextWidth(c, label, size, 700, hasDigit(label))))) + 2
+func boldStableWidth(label string, size float32) float32 {
+	return float32(math.Ceil(float64(cachedMeasureTextWidth(label, size, 700, hasDigit(label))))) + 2
 }
-func tabularSampleWidth(c *ui.Context, sample string, size float32, weight int) float32 {
-	return float32(math.Ceil(float64(cachedMeasureTextWidth(c, sample, size, weight, true)))) + 2
+func tabularSampleWidth(sample string, size float32, weight int) float32 {
+	return float32(math.Ceil(float64(cachedMeasureTextWidth(sample, size, weight, true)))) + 2
 }
-func kvLabelWidth(c *ui.Context) float32 { return design.KVLabelWidth(c) }
+func kvLabelWidth() float32 { return design.KVLabelWidth() }
+
+type busyHoldButtonKey struct {
+	variant design.ButtonVariant
+	label   string
+}
 
 type busyHoldButtonState struct {
 	idleWidth float32
@@ -55,19 +57,23 @@ func tactileButtonHorizontalChrome(variant design.ButtonVariant, m tactileButton
 	return m.PaddingX*2 + m.Border*2
 }
 
-func busyHoldButton(c *ui.Context, variant design.ButtonVariant, label string, active bool) ui.Element {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	b := applyButtonVariantStyle(c, styleButtonSize(c, design.Button(c, "", variant), sizeMD), variant, sizeMD).Label(label)
-	showSpinner := delayedVisible(c, b, "btn-spinner", active)
-	st := ui.Local(b, "busy-hold-w", func() busyHoldButtonState {
+func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.Element {
+	c := ui.Current()
+	m := tactileButtonMetricsFor(sizeMD)
+	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant), sizeMD), variant, sizeMD).Label(label)
+	showSpinner := delayedVisible(b, "btn-spinner-"+label, active)
+	st := pageWindowState(busyHoldButtonKey{variant: variant, label: label}, func() busyHoldButtonState {
 		return busyHoldButtonState{lastLabel: label}
 	})
+	if st == nil {
+		st = &busyHoldButtonState{lastLabel: label}
+	}
 	if st.lastLabel != label && !active && !showSpinner {
 		st.lastLabel = label
 		st.idleWidth = 0
 		st.prevIdle = false
 	}
-	textW := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
+	textW := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
 	naturalW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m)
 	if !showSpinner && st.prevIdle && (!active || st.idleWidth <= 0) {
 		if measured := b.LayoutBounds().W; measured > 0 {
@@ -81,120 +87,148 @@ func busyHoldButton(c *ui.Context, variant design.ButtonVariant, label string, a
 		if holdW <= 0 {
 			holdW = naturalW
 		}
-		spinnerColor := tactileButtonTokensFor(variant, c.Theme().Dark).Rest.Label
-		b.Width(holdW).Justify(ui.Center).AlignItems(ui.Center)
+		dark := c != nil && ui.Untrack(c.Theme).Dark
+		spinnerColor := tactileButtonTokensFor(variant, dark).Rest.Label
+		b.Style(s.Width(holdW), s.Justify(s.Center), s.Align(s.Center))
 		b.Children(func() {
-			dotLoader(c, dots.PatternSpinner, m.IconSize, spinnerColor, trf(c, "common.loading.action_busy", "label", label))
+			dotLoader(dots.PatternSpinner, m.IconSize, spinnerColor, trf("common.loading.action_busy", "label", label))
 		})
 		return b
 	}
+	ui.Effect(func() {
+		if sz := b.Size().Get(); sz.Width > 0 && !active {
+			st.idleWidth = sz.Width
+		}
+	})
 	var lblEl ui.Element
 	b.Children(func() {
-		lblEl = ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
+		lblEl = ui.Text(label).Style(s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true))
 	})
-	tooltipOnParentIfTruncated(c, b, lblEl, label, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(b, lblEl, label, m.LabelSize, 600)
 	return b
 }
 
-type morphingButtonState struct {
-	curLabel  string
-	prevLabel string
-	changedAt time.Time
+type morphingButtonKey struct {
+	key string
 }
 
-func morphingLabelButton(c *ui.Context, key string, variant design.ButtonVariant, size controlSize, label string) ui.Element {
-	m := tactileButtonMetricsFor(c, size)
-	b := applyButtonVariantStyle(c, styleButtonSize(c, design.Button(c.Key(key), "", variant), size), variant, size).Label(label)
+type morphingButtonState struct {
+	curLabel string
+	lastW    float32
+}
+
+func morphingLabelButton(key string, variant design.ButtonVariant, size controlSize, label string) ui.Element {
+	c := ui.Current()
+	m := tactileButtonMetricsFor(size)
+	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant).Key(key), size), variant, size).Label(label)
 	labelFeat := pick(hasDigit(label), "tnum", "")
-	textW := cachedMeasureTextWidth(c, label, m.LabelSize, 600, labelFeat != "")
+	textW := cachedMeasureTextWidth(label, m.LabelSize, 600, labelFeat != "")
 	targetW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
 
-	st := ui.Local(b, "morph-label", func() morphingButtonState {
-		return morphingButtonState{curLabel: label}
+	st := pageWindowState(morphingButtonKey{key: key}, func() morphingButtonState {
+		return morphingButtonState{curLabel: label, lastW: targetW}
 	})
-	now := c.Now()
-	if st.curLabel != label {
-		st.prevLabel = st.curLabel
-		st.curLabel = label
-		st.changedAt = now
+	prevLabel := ""
+	startW := targetW
+	if st != nil {
+		if st.curLabel != label {
+			prevLabel = st.curLabel
+			if st.lastW > 0 {
+				startW = st.lastW
+			}
+			st.curLabel = label
+		} else if st.lastW > 0 {
+			startW = st.lastW
+		}
+		st.lastW = targetW
 	}
 
 	k := motionPage
-	tk := k.Tokens(c)
-	morphDur := max(k.Dur(c, tk.Duration), time.Millisecond)
-	fadeDur := max(k.Dur(c, tk.Fade), time.Millisecond)
+	tk := k.Tokens()
+	morphDur := max(k.Dur(tk.Duration), time.Millisecond)
+	fadeDur := max(k.Dur(tk.Fade), time.Millisecond)
+	reduced := !motionAnimated()
 
-	reduced := !motionAnimated(c)
-	w := targetW
-	if !reduced {
-		w = b.AnimateWith("morph-w", targetW, morphDur, motionEaseOut)
-	}
-	b.Width(w).MaxWidthPercent(100).MinWidth(0).Justify(ui.Center).AlignItems(ui.Center)
-
-	crossFading := !reduced && st.prevLabel != "" && !st.changedAt.IsZero() && now.Sub(st.changedAt) < fadeDur
-	progress := float32(1)
-	if crossFading {
-		progress = float32(now.Sub(st.changedAt)) / float32(fadeDur)
-		if progress < 0 {
-			progress = 0
-		} else if progress > 1 {
-			progress = 1
+	var wAnim *ui.Animated
+	if !reduced && startW != targetW {
+		wAnim = ui.NewAnimated(startW, ui.Animation{Duration: morphDur, Ease: motionEaseOut})
+		wAnim.Set(targetW)
+		b.Style(s.Width(wAnim.Get), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Center))
+		if st != nil {
+			ui.Effect(func() { st.lastW = wAnim.Get() })
 		}
-		c.After(16 * time.Millisecond)
 	} else {
-		st.prevLabel = ""
+		b.Style(s.Width(targetW), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Center))
+	}
+
+	var fadeAnim *ui.Animated
+	var showPrev *ui.Signal[bool]
+	if !reduced && prevLabel != "" {
+		fadeAnim = ui.NewAnimated(0, ui.Animation{Duration: fadeDur, Ease: ui.EaseOut, NonMotion: true})
+		fadeAnim.Set(1)
+		showPrev = ui.NewSignal(true)
+		if c != nil {
+			cancel := c.After(fadeDur, func() { showPrev.Set(false) })
+			ui.OnCleanup(cancel)
+		}
 	}
 
 	var cur ui.Element
 	b.Children(func() {
-		ui.Box(c).FillWidth().MinWidth(0).Clip().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			if crossFading {
-				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-					AlignItems(ui.Center).Justify(ui.Center).Opacity(1 - progress).PassThrough().Children(func() {
-					prevEl := ui.Text(c, st.prevLabel).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
-					if hasDigit(st.prevLabel) {
-						prevEl.FontFeatures("tnum")
+		ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			if showPrev != nil {
+				ui.Show(showPrev, func() {
+					prevAttrs := []s.Attr{s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true)}
+					if hasDigit(prevLabel) {
+						prevAttrs = append(prevAttrs, s.FontFeatures("tnum"))
 					}
+					ui.Box().Style(
+						s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0),
+						s.Align(s.Center), s.Justify(s.Center),
+						ui.LiveOpacity(func() float32 { return max(0, min(1, 1-fadeAnim.Get())) }),
+					).PassThrough(true).Children(func() {
+						ui.Text(prevLabel).Style(prevAttrs...)
+					})
 				})
 			}
-			cur = ui.Text(c, label).FontSize(m.LabelSize).FontWeight(600).MinWidth(0).SingleLine()
+			curAttrs := []s.Attr{s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true)}
 			if labelFeat != "" {
-				cur.FontFeatures(labelFeat)
+				curAttrs = append(curAttrs, s.FontFeatures(labelFeat))
 			}
-			if crossFading {
-				cur.Opacity(progress)
+			if fadeAnim != nil {
+				curAttrs = append(curAttrs, ui.LiveOpacity(fadeAnim))
 			}
+			cur = ui.Text(label).Style(curAttrs...)
 		})
 	})
-	tooltipOnParentIfTruncated(c, b, cur, label, m.LabelSize, 600)
+	tooltipOnParentIfTruncated(b, cur, label, m.LabelSize, 600)
 	return b
 }
 
-func stableFieldMessageSlot(c *ui.Context, hint, errMsg string) ui.Element {
-	t := tokens(c)
-	lineH := captionLineHeight(c)
+func stableFieldMessageSlot(hint, errMsg string) ui.Element {
+	t := tokens()
+	lineH := captionLineHeight()
 	var msgEl ui.Element
-	slot := ui.Column(c).FillWidth().MinWidth(0).MinHeight(lineH).
-		Transition(sizeHeightTransition(c))
+	slot := ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.MinHeight(lineH), sizeHeightTransition())
 	slot.Children(func() {
 		switch {
 		case errMsg != "":
-			msgEl = prettyText(c, errMsg).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg).Role(ui.RoleAlert)
+			msgEl = prettyText(errMsg).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.Danger.Fg)).Role(ui.RoleAlert)
 		case hint != "":
-			msgEl = prettyText(c, hint).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+			msgEl = prettyText(hint).Style(s.FontSize(t.Type.Caption), s.TextColor(t.Color.FgSecondary))
 		default:
-			ui.Box(c).Height(lineH)
+			ui.Box().Style(s.Height(lineH))
 		}
 	})
 	return msgEl
 }
 
-func selectFieldStableHint[T comparable](c *ui.Context, name, description string, selected *T, options []design.NativeSelectOption[T]) {
-	studioSelectField(c, studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options, StableHint: true})
+func selectFieldStableHint[T comparable](name, description string, selected *T, options []design.NativeSelectOption[T]) {
+	studioSelectField(studioSelectFieldSpec[T]{Name: name, Description: description, Selected: selected, Options: options, StableHint: true})
 }
 
-func elapsedPillMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
-	sample := trf(c, "common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(c), 59*time.Minute+59*time.Second))
-	return tabularSampleWidth(c, sample, t.Type.Caption, 400)
+func elapsedPillMinWidth() float32 {
+	t := tokens()
+	sample := trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), 59*time.Minute+59*time.Second))
+	return tabularSampleWidth(sample, t.Type.Caption, 400)
 }

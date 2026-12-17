@@ -15,13 +15,13 @@ func TestShellSidebarLayoutAndToggle(t *testing.T) {
 		LeftWidth:    240,
 		LeftMinWidth: 180,
 		LeftMaxWidth: 320,
-		Left: func(c *ui.Context) {
+		Left: func() {
 			leftRendered = true
-			ui.Text(c, "Nav")
+			ui.Text("Nav")
 		},
-		Content: func(c *ui.Context) {
+		Content: func() {
 			contentRendered = true
-			ui.Text(c, "Body")
+			ui.Text("Body")
 		},
 	})
 	if !sh.LeftExpanded() || sh.LeftWidth() != 240 {
@@ -43,11 +43,33 @@ func TestShellSidebarLayoutAndToggle(t *testing.T) {
 	if !leftRendered || !contentRendered {
 		t.Fatalf("rendered = (left=%v, content=%v), want (true, true)", leftRendered, contentRendered)
 	}
+	if err := tt.Click("Resize sidebar"); err != nil {
+		t.Fatalf("expected resize handle to be focusable: %v", err)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if sh.LeftWidth() != 310 {
+		t.Fatalf("width after KeyLeft = %v, want 310", sh.LeftWidth())
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if sh.LeftWidth() != 320 {
+		t.Fatalf("width after KeyRight = %v, want 320", sh.LeftWidth())
+	}
 	if err := tt.Click("Toggle sidebar"); err != nil {
 		t.Fatalf("expected Toggle sidebar button to be clickable: %v", err)
 	}
 	tt.Frame()
 	if sh.LeftExpanded() {
 		t.Fatalf("expected left sidebar to collapse after clicking toggle")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Fatalf("static effects: %v", s)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("owned writes: %v", w)
 	}
 }

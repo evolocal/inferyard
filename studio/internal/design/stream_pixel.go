@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -107,9 +108,9 @@ func rasterizePixelGlyph(r rune, font ui.Font, cellDevPx int, scale float32) pix
 	smallGlyphs := ui.Shape(s, smallFont)
 	baseline := smallMetrics.Ascent
 
-	img := ui.Render(func(c *ui.Context) {
-		ui.Box(c).Size(float32(cols), float32(rows)).Background(ui.RGB(255, 255, 255)).Draw(func(p *ui.Painter, rect ui.Rect) {
-			p.Glyphs(smallGlyphs, rect.X, rect.Y+baseline, ui.RGB(0, 0, 0))
+	img := ui.Render(func() {
+		ui.Box().Style(style.Width(float32(cols)), style.Height(float32(rows)), style.Background(style.RGB(255, 255, 255))).Draw(func(p *ui.Painter, rect ui.Rect) {
+			p.Glyphs(smallGlyphs, rect.X, rect.Y+baseline, style.RGB(0, 0, 0))
 		})
 	}, cols, rows, 1)
 
@@ -158,10 +159,9 @@ func paintPixelTrailOverlay(
 	state *pixelLayerState,
 	layout *ui.TextLayout,
 	runes []rune,
-	utf16Offs []int,
 	runeOffset int,
 	font ui.Font,
-	ink ui.Color,
+	ink style.Color,
 	buf *StreamBuffer,
 ) {
 	if layout == nil || len(runes) == 0 || rect.W <= 0 || rect.H <= 0 {
@@ -176,7 +176,6 @@ func paintPixelTrailOverlay(
 	finePx := max(2, int(math.Round(float64(StreamPixelTrailPixelEm*0.5*font.Size*scale))))
 	front := buf.Front()
 	now := p.Now()
-	lines := layout.Lines()
 	totalTrail := StreamPixelTrailCoarseLetters + StreamPixelTrailFineLetters
 
 	type drawBlock struct {
@@ -205,7 +204,7 @@ func paintPixelTrailOverlay(
 			continue
 		}
 
-		box, baseline, ok := runeBoxAndBaseline(layout, lines, utf16Offs[i], utf16Offs[i+1])
+		box, baseline, ok := runeBoxAndBaseline(layout, i, i+1)
 		if !ok {
 			continue
 		}
@@ -290,7 +289,7 @@ func paintPixelTrailOverlay(
 		state.canvas.Bitmap().Pixelated()
 		state.w, state.h = needW, needH
 	}
-	solidWhite := ui.RGB(255, 255, 255)
+	solidWhite := style.RGB(255, 255, 255)
 	state.canvas.Draw(p, func(cp *ui.Painter) {
 		for _, op := range ops {
 			cp.Fill(ui.Rect{X: op.x - bx0, Y: op.y - by0, W: op.w, H: op.h}, solidWhite, 0)

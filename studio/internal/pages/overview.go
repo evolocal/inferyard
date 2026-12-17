@@ -6,71 +6,73 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) overviewView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) overviewView() {
+	t := tokens()
 	isRemote, node, nodeID := s.remoteView(), s.activeNode(), s.activeNodeID()
 
-	ui.Column(c.Key("overview-page-host-" + nodeID)).FillWidth().Gap(t.Space.Rel.Section).Children(func() {
-		collapseReveal(c, "overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
-			s.libraryRemoteOfflineStrip(c, node)
+	ui.Column().Key("overview-page-host-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section)).Children(func() {
+		collapseReveal("overview-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() {
+			s.libraryRemoteOfflineStrip(node)
 		})
 		active := s.effectiveManagedServices()
 		preparing := s.pendingStandalonePreparations()
-		ui.Column(c.Key("overview-top-strip-" + nodeID)).FillWidth().MinHeight(64).Transition(sizeHeightTransition(c)).Children(func() {
+		ui.Column().Key("overview-top-strip-"+nodeID).Style(style.Width(style.Fill), style.MinHeight(64), sizeHeightTransition()).Children(func() {
 			if len(active) > 0 || len(preparing) > 0 {
-				s.overviewLiveServicesSection(c, active, preparing)
+				s.overviewLiveServicesSection(active, preparing)
 			} else {
-				s.overviewHardwareStrip(c, isRemote, node)
+				s.overviewHardwareStrip(isRemote, node)
 			}
 		})
-		s.renderExitedServiceCard(c)
-		s.renderActiveDownloadsCard(c, downloadsScopeAll)
-		s.renderOverviewModelSpotlight(c, isRemote, node)
-		collapseReveal(c, "overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, func() {
-			s.renderRecentServicesBlock(c)
+		s.renderExitedServiceCard()
+		s.renderActiveDownloadsCard(downloadsScopeAll)
+		s.renderOverviewModelSpotlight(isRemote, node)
+		collapseReveal("overview-recent-section", s.hasVisibleRecentServices(), t.Space.Rel.Group, func() {
+			s.renderRecentServicesBlock()
 		})
 	})
 
-	s.renderActiveLibraryDrawers(c)
+	s.renderActiveLibraryDrawers()
 }
 
-func (s *viewState) overviewLiveServicesSection(c *ui.Context, active []core.EngineState, preparing []pendingServicePrep) {
-	t := tokens(c)
+func (s *viewState) overviewLiveServicesSection(active []core.EngineState, preparing []pendingServicePrep) {
+	t := tokens()
 	total := len(active) + len(preparing)
 	multi := total > 1
-	vStack(c.Key("overview-live-section"), t.Space.Rel.Group, func() {
-		hRow(c, t.Space.Rel.Tight, func() {
-			hRow(c, t.Space.Rel.Tight, func() {
-				heading(c, tr(c, "services.section.managed"), 3)
+	vStack(t.Space.Rel.Group, func() {
+		hRow(t.Space.Rel.Tight, func() {
+			hRow(t.Space.Rel.Tight, func() {
+				heading(tr("services.section.managed"), 3)
 				if total > 1 {
-					smBadge(c, fmt.Sprintf("%d", total), stateNeutral, badgeSoft)
+					smBadge(fmt.Sprintf("%d", total), stateNeutral, badgeSoft)
 				}
-			}).Grow(1).MinWidth(0)
-			if trailingIconButton(c, design.ButtonGhost, tr(c, "overview.live.manage_services"), remixicon.ArrowRight).Clicked() {
+			}).Style(style.Grow(1), style.MinWidth(0))
+			trailingIconButton(design.ButtonGhost, tr("overview.live.manage_services"), remixicon.ArrowRight).OnClick(func() {
 				s.navigateTo("services", "")
-			}
-		}).MinHeight(badgeRowMinHeight(c))
-		staggerColumn(c, "overview-live-service-list", t.Space.Rel.Group, func(items *staggerList) {
+				s.notify()
+			})
+		}).Style(style.MinHeight(badgeRowMinHeight()))
+		staggerColumn("overview-live-service-list", t.Space.Rel.Group, func(items *staggerList) {
 			for idx, svc := range active {
 				key := pick(svc.ServiceID != "", "overview-svc-"+svc.ServiceID, fmt.Sprintf("overview-svc-at-%d", idx))
 				items.item(key, func() {
 					if svc.State == "orphaned" {
-						s.renderOrphanedServiceCard(c, svc)
+						s.renderOrphanedServiceCard(svc)
 					} else {
-						s.renderRunningServiceCard(c, svc, idx, multi)
+						s.renderRunningServiceCard(svc, idx, multi)
 					}
 				})
 			}
 			for _, prep := range preparing {
-				items.item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(c, prep) })
+				items.item("overview-prep-"+prep.engine+"|"+prep.model, func() { s.renderPreparingServiceCard(prep) })
 			}
 		})
-	})
+	}).Key("overview-live-services")
 }
 
 func (s *viewState) openOverviewHardwareDetails() {
@@ -90,53 +92,53 @@ type overviewHardwareStripInfo struct {
 	parseErr                           error
 }
 
-func overviewHardwareStatus(c *ui.Context, isRemote, online, refreshing bool, assets taskAssets) (string, stateKind) {
+func overviewHardwareStatus(isRemote, online, refreshing bool, assets taskAssets) (string, stateKind) {
 	switch {
 	case isRemote && !online:
-		return tr(c, "nodes.lib.hw_cached"), stateNeutral
+		return tr("nodes.lib.hw_cached"), stateNeutral
 	case assets.engine && assets.model:
-		return tr(c, "library.hw.ready"), stateSuccess
+		return tr("library.hw.ready"), stateSuccess
 	case refreshing:
-		return tr(c, "downloads.starter.badge.detecting"), stateActive
+		return tr("downloads.starter.badge.detecting"), stateActive
 	default:
-		return tr(c, "overview.hw.ready_to_pick"), stateInfo
+		return tr("overview.hw.ready_to_pick"), stateInfo
 	}
 }
 
-func overviewHardwareSubText(c *ui.Context, reg core.Registry) string {
+func overviewHardwareSubText(reg core.Registry) string {
 	var subParts []string
 	if len(reg.Models) > 0 {
-		subParts = append(subParts, trf(c, "overview.hw.models_count", "count", len(reg.Models)))
+		subParts = append(subParts, trf("overview.hw.models_count", "count", len(reg.Models)))
 	}
 	if len(reg.Engines) > 0 {
-		subParts = append(subParts, trf(c, "overview.hw.engines_count", "count", len(reg.Engines)))
+		subParts = append(subParts, trf("overview.hw.engines_count", "count", len(reg.Engines)))
 	}
 	if len(subParts) == 0 {
-		subParts = append(subParts, tr(c, "overview.hw.empty_hint"))
+		subParts = append(subParts, tr("overview.hw.empty_hint"))
 	}
 	return strings.Join(subParts, " · ")
 }
 
-func (s *viewState) resolveOverviewHardwareStripInfo(c *ui.Context, isRemote bool, node core.NodeSnapshot) overviewHardwareStripInfo {
+func (s *viewState) resolveOverviewHardwareStripInfo(isRemote bool, node core.NodeSnapshot) overviewHardwareStripInfo {
 	rec, reg, dev := s.activeStarterRecommendation(), s.activeRegistry(), s.activeDevice()
 	snapshot, parseErr := parseDeviceSnapshot(dev.Snapshot)
 	title := s.starterHardwareSummary(rec)
 	if isRemote {
-		title = cmp.Or(s.nodeHardwareLabel(c, node), title)
+		title = cmp.Or(s.nodeHardwareLabel(node), title)
 		if reg.DiskFreeBytes != nil {
-			title = joinParts(appendNonEmpty(nil, title, trf(c, "nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))))
+			title = joinParts(appendNonEmpty(nil, title, trf("nodes.lib.hw_disk_free", "disk", formatDownloadBytes(*reg.DiskFreeBytes))))
 		}
 	}
-	title = cmp.Or(title, s.hardwareCompactSummary(c, snapshot, parseErr))
+	title = cmp.Or(title, s.hardwareCompactSummary(snapshot, parseErr))
 	refreshing := !isRemote && s.device.Refreshing
-	statusText, statusKind := overviewHardwareStatus(c, isRemote, node.Online, refreshing, registryTaskAssets(reg))
+	statusText, statusKind := overviewHardwareStatus(isRemote, node.Online, refreshing, registryTaskAssets(reg))
 	remoteHW := nodeHardware(snapshot)
 	return overviewHardwareStripInfo{
 		title:            title,
 		hwHint:           cmp.Or(hardwarePrimaryBrandHint(snapshot.object("hardware")), title),
 		statusText:       statusText,
 		statusKind:       statusKind,
-		subText:          overviewHardwareSubText(c, reg),
+		subText:          overviewHardwareSubText(reg),
 		refreshing:       refreshing,
 		canExpandDetails: !isRemote || (len(remoteHW) > 0 && parseErr == nil),
 		snapshot:         snapshot,
@@ -145,73 +147,71 @@ func (s *viewState) resolveOverviewHardwareStripInfo(c *ui.Context, isRemote boo
 	}
 }
 
-func overviewHardwareStatusMinWidth(c *ui.Context) float32 {
-	t := tokens(c)
+func overviewHardwareStatusMinWidth() float32 {
+	t := tokens()
 	chrome := max(12+t.Space.Rel.Atomic, t.Space.Rel.Tight*2+2)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), chrome,
-		tr(c, "nodes.lib.hw_cached"),
-		tr(c, "library.hw.ready"),
-		tr(c, "downloads.starter.badge.detecting"),
-		tr(c, "overview.hw.ready_to_pick"),
+	return dotBadgeMinWidth(currentTheme().Rem(.86), chrome,
+		tr("nodes.lib.hw_cached"),
+		tr("library.hw.ready"),
+		tr("downloads.starter.badge.detecting"),
+		tr("overview.hw.ready_to_pick"),
 	)
 }
 
-func (s *viewState) renderOverviewHardwareStripRow(c *ui.Context, isRemote bool, node core.NodeSnapshot, info overviewHardwareStripInfo, expanded bool) {
-	t := tokens(c)
-	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
-		ui.Box(c).Size(36, 36).Shrink(0).Radius(t.Radius.Control).
-			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			renderBrandHardwareIcon(c, info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
+func (s *viewState) renderOverviewHardwareStripRow(isRemote bool, node core.NodeSnapshot, info overviewHardwareStripInfo, expanded bool) {
+	t := tokens()
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
+		ui.Box().Style(style.Width(36), style.Height(36), style.NoShrink(true), style.Radius(t.Radius.Control), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			renderBrandHardwareIcon(info.hwHint, 18, remixicon.Cpu, t.Color.Accent)
 		})
-		hwCol := ui.Column(c).Grow(1).MinWidth(180).MaxWidthPercent(100).Gap(t.Space.Rel.Atomic)
-		hwColFallback := max(float32(180), estimatedContentWidth(c)-36-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))
-		tightHw := compactForWidth(c, containerWidth(c, hwCol, hwColFallback), 340)
-		hwBadgeMinW := overviewHardwareStatusMinWidth(c)
+		hwCol := ui.Column().Style(style.Grow(1), style.MinWidth(180), style.MaxWidth(style.Percent(100)), style.Gap(t.Space.Rel.Atomic))
+		hwColFallback := max(float32(180), estimatedContentWidth()-36-t.Space.Rel.Group*2-pick(isRemote, float32(220), float32(130)))
+		tightHw := compactForWidth(containerWidth(hwCol, hwColFallback), 340)
+		hwBadgeMinW := overviewHardwareStatusMinWidth()
 		hwCol.Children(func() {
-			hWrap(c, t.Space.Rel.Tight, func() {
-				truncTextMiddle(c, info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Shrink(1)
+			hWrap(t.Space.Rel.Tight, func() {
+				truncTextMiddle(info.title, t.Type.Body, 700, t.Color.FgPrimary, true).Style(style.Shrink(1))
 				statusStyle := pick(info.refreshing, badgeDot, badgeSoft)
-				slot := ui.Row(c).Shrink(0).AlignItems(ui.Center).MinHeight(badgeRowMinHeight(c))
+				slotAttrs := []style.Attr{style.NoShrink(true), style.Align(style.Center), style.MinHeight(badgeRowMinHeight())}
 				if !tightHw {
-					slot.MinWidth(hwBadgeMinW)
+					slotAttrs = append(slotAttrs, style.MinWidth(hwBadgeMinW))
 				}
+				slot := ui.Row().Style(slotAttrs...)
 				slot.Children(func() {
-					adaptiveStatusBadge(c, info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).AlignSelf(ui.Center)
+					adaptiveStatusBadge(info.statusText, info.statusKind, badgeOptions{Size: sizeSM, Style: statusStyle, Live: info.refreshing}, tightHw).Style(style.AlignSelf(style.Center))
 				})
-			}).MinWidth(0).MinHeight(badgeRowMinHeight(c))
-			subEl := ui.Text(c, info.subText).FontSize(t.Type.Caption).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).MaxLines(2)
-			studioTooltipIfTruncated(c, subEl, info.subText, info.subText, t.Type.Caption, false)
+			}).Style(style.MinWidth(0), style.MinHeight(badgeRowMinHeight()))
+			subEl := ui.Text(info.subText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.MaxLines(2))
+			studioTooltipIfTruncated(subEl, info.subText, info.subText, t.Type.Caption, false)
 		})
-		studioTooltipGroup(c, ui.Row(c).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Atomic), func() {
+		studioTooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
 			if isRemote {
-				outlineButton(c, tr(c, "nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID) })
+				outlineButton(tr("nodes.action.config")).OnClick(func() { s.openNodeConfig(node.Record.NodeID); s.notify() })
 			}
 			if info.canExpandDetails {
 				chev := pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown)
-				if trailingIconButton(c, design.ButtonOutline, tr(c, "downloads.starter.device_details"), chev).Expanded(expanded).Clicked() {
+				trailingIconButton(design.ButtonOutline, tr("downloads.starter.device_details"), chev).Expanded(expanded).OnClick(func() {
 					s.overviewHwExpanded = !s.overviewHwExpanded
-				}
+					s.notify()
+				})
 			}
 		})
 	})
 }
 
-func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node core.NodeSnapshot) {
-	t := tokens(c)
+func (s *viewState) overviewHardwareStrip(isRemote bool, node core.NodeSnapshot) {
+	t := tokens()
 	nodeID := s.activeNodeID()
-	info := s.resolveOverviewHardwareStripInfo(c, isRemote, node)
+	info := s.resolveOverviewHardwareStripInfo(isRemote, node)
 	expanded := info.canExpandDetails && s.overviewHwExpanded
-	strip := applyMaterial(c, ui.Column(c.Key("overview-hw-strip")).FillWidth().Gap(0).
-		Padding(t.Space.Inset.NestedX, t.Card.PaddingX), materialCard)
-	stripInnerW := max(float32(200), containerWidth(c, strip, 0)-t.Card.PaddingX*2-2)
+	strip := applyMaterial(ui.Column().Key("overview-hw-strip").Style(style.Width(style.Fill), style.Gap(0), style.Padding(t.Space.Inset.NestedX, t.Card.PaddingX)), materialCard)
+	stripInnerW := max(float32(200), containerWidth(strip, 0)-t.Card.PaddingX*2-2)
 	strip.Children(func() {
-		withContainerWidthHint(c, stripInnerW, func() {
-			s.renderOverviewHardwareStripRow(c, isRemote, node, info, expanded)
-			collapseReveal(c, "overview-hw-details-"+nodeID, expanded, 0, func() {
-				ui.Column(c.Key("overview-hw-details-inner-"+nodeID)).FillWidth().Gap(t.Space.Rel.Tight).
-					Padding(t.Space.Inset.NestedX, 0, 0, 0).Transition(sizeHeightTransition(c)).Children(func() {
-					s.renderOverviewHardwareDetails(c, isRemote, info.snapshot, info.remoteHW, info.parseErr)
+		withContainerWidthHint(stripInnerW, func() {
+			s.renderOverviewHardwareStripRow(isRemote, node, info, expanded)
+			collapseReveal("overview-hw-details-"+nodeID, expanded, 0, func() {
+				ui.Column().Key("overview-hw-details-inner-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, 0, 0, 0), sizeHeightTransition()).Children(func() {
+					s.renderOverviewHardwareDetails(isRemote, info.snapshot, info.remoteHW, info.parseErr)
 				})
 			})
 		})
@@ -219,135 +219,152 @@ func (s *viewState) overviewHardwareStrip(c *ui.Context, isRemote bool, node cor
 }
 
 func (s *viewState) renderOverviewHardwareDetails(
-	c *ui.Context,
 	isRemote bool,
 	snapshot deviceObject,
 	remoteHW deviceObject,
 	parseErr error,
 ) {
-	t := tokens(c)
-	wellInnerW := max(float32(200), estimatedContentWidth(c)-t.Space.Rel.Section*2-2)
+	t := tokens()
+	wellInnerW := max(float32(200), estimatedContentWidth()-t.Space.Rel.Section*2-2)
 	if isRemote {
 		if len(remoteHW) > 0 && parseErr == nil {
-			cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)).Children(func() {
-				withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, remoteHW) })
+			cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
+				withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(remoteHW) })
 			})
-			s.renderProcessInterferenceNotice(c, "overview-hw-interference-remote", true, snapshot, deviceDetailInterferenceMaxShown, false)
+			s.renderProcessInterferenceNotice("overview-hw-interference-remote", true, snapshot, deviceDetailInterferenceMaxShown, false)
 		}
 		return
 	}
 	if snapshot != nil && parseErr == nil {
-		cardInsetWell(c, ui.Column(c).FillWidth().Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)).Children(func() {
-			withContainerWidthHint(c, wellInnerW, func() { deviceHardwareSpecGrid(c, snapshot.object("hardware")) })
+		cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
+			withContainerWidthHint(wellInnerW, func() { deviceHardwareSpecGrid(snapshot.object("hardware")) })
 		})
-		s.renderProcessInterferenceNotice(c, "overview-hw-interference-local", true, snapshot, deviceDetailInterferenceMaxShown, false)
+		s.renderProcessInterferenceNotice("overview-hw-interference-local", true, snapshot, deviceDetailInterferenceMaxShown, false)
 	}
 	deviceErr := s.device.LastError
 	if s.suppressOutdatedCLIError(deviceErr) {
 		deviceErr = nil
 	}
-	errorRecoveryBanner(c, deviceErr, func() {
-		s.libraryDeviceRefreshButton(c, tr(c, "common.retry"))
-		if button(c, tr(c, "common.action.go_settings")).Clicked() {
+	errorRecoveryBanner(deviceErr, func() {
+		s.libraryDeviceRefreshButton(tr("common.retry"))
+		button(tr("common.action.go_settings")).OnClick(func() {
 			s.openGeneralSettings()
-		}
+			s.notify()
+		})
 	})
 	if parseErr != nil {
-		noticeBanner(c, noticeBannerOptions{
+		noticeBanner(noticeBannerOptions{
 			Kind:    stateDanger,
-			Message: tr(c, "device.error.unreadable_snapshot"),
+			Message: tr("device.error.unreadable_snapshot"),
 			Actions: func() {
-				s.libraryDeviceRefreshButton(c, tr(c, "device.action.recollect"))
-				button(c, tr(c, "device.action.check_settings")).OnClick(func() { s.openGeneralSettings() })
+				s.libraryDeviceRefreshButton(tr("device.action.recollect"))
+				button(tr("device.action.check_settings")).OnClick(func() { s.openGeneralSettings(); s.notify() })
 			},
 		})
 		return
 	}
 	uncollected := snapshot == nil && s.device.LastError == nil && !s.device.Refreshing
-	collapseReveal(c, "overview-hw-uncollected", uncollected, 0, func() {
-		ui.Box(c).FillWidth().MinHeight(captionLineHeight(c)).Children(func() {
-			ui.Text(c, tr(c, "library.hw.summary_uncollected")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+	collapseReveal("overview-hw-uncollected", uncollected, 0, func() {
+		ui.Box().Style(style.Width(style.Fill), style.MinHeight(captionLineHeight())).Children(func() {
+			ui.Text(tr("library.hw.summary_uncollected")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
 	})
 }
 
-func (s *viewState) overviewPageHeader(c *ui.Context) pageHeaderSpec {
+func (s *viewState) overviewPageHeader() pageHeaderSpec {
 	isRemote, node := s.remoteView(), s.activeNode()
-	spec := pageHeaderSpec{title: tr(c, "nav.overview")}
+	spec := pageHeaderSpec{title: tr("nav.overview")}
 	if isRemote {
-		spec.badges = s.remoteNodeHeaderBadges(c, node)
+		spec.badges = s.remoteNodeHeaderBadges(node)
 	}
 	spec.actions = func() {
 		if isRemote {
 			checking := s.nodeChecking(node.Record.NodeID)
-			headerRefreshIconButton(c, tr(c, "nodes.lib.rescan"), checking).Disabled(checking || s.busy).
-				OnClick(func() { s.probeNodes(node.Record.NodeID, true) })
+			headerRefreshIconButton(tr("nodes.lib.rescan"), checking).Disabled(checking || s.busy).
+				OnClick(func() { s.probeNodes(node.Record.NodeID, true); s.notify() })
 		} else {
-			headerRefreshIconButton(c, tr(c, "downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).
-				Disabled(s.deviceCollectionBlocked()).OnClick(s.refreshDevice)
+			headerRefreshIconButton(tr("downloads.starter.redetect"), s.device.Refreshing || s.actionBusy("refresh-device")).
+				Disabled(s.deviceCollectionBlocked()).OnClick(func() { s.refreshDevice(); s.notify() })
 		}
-		headerActionDivider(c)
+		headerActionDivider()
 		canOpenLauncher, blockedTipKey := s.activeLauncherStatus()
 		blockedTip := ""
 		if blockedTipKey != "" {
-			blockedTip = tr(c, blockedTipKey)
+			blockedTip = tr(blockedTipKey)
 		}
-		withDisabledTooltip(c, blockedTip, func() ui.Element {
-			return headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "common.action.start_model"), "").
+		withDisabledTooltip(blockedTip, func() ui.Element {
+			return headerPrimaryCTAButton(remixicon.Plus, tr("common.action.start_model"), "").
 				Disabled(!canOpenLauncher || (!isRemote && s.serveProbing) || s.busy)
-		}).OnClick(s.openServiceParamsDrawerForNew)
+		}).OnClick(func() { s.openServiceParamsDrawerForNew(); s.notify() })
 	}
 	return spec
 }
 
-func (s *viewState) modelsPageView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) modelsPageView() {
+	t := tokens()
 	isRemote, node, nodeID, reg := s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
 	if isRemote && s.nodes.remoteModelSource == "" {
 		s.nodes.remoteModelSource = s.effectiveDownloadSource()
 	}
-	host := ui.Column(c.Key("models-page-host-" + nodeID)).FillWidth().Gap(t.Space.Rel.Section)
-	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
+	host := ui.Column().Key("models-page-host-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
+	pending := pageWindowState("models-page-pending-delete-"+nodeID, func() pendingAssetDelete { return pendingAssetDelete{} })
+	if pending == nil {
+		pending = &pendingAssetDelete{}
+	}
 	host.Children(func() {
-		collapseReveal(c, "models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
-		s.renderActiveDownloadsCard(c, downloadsScopeModels)
-		s.renderActiveEngineInstallsBanner(c)
-		s.libraryModelsTab(c, isRemote, node, reg, pending)
+		collapseReveal("models-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+		s.renderActiveDownloadsCard(downloadsScopeModels)
+		s.renderActiveEngineInstallsBanner()
+		s.libraryModelsTab(isRemote, node, reg, pending)
 	})
-	s.assetDeleteDialog(c, pending)
-	s.renderActiveLibraryDrawers(c)
+	s.assetDeleteDialog(pending)
+	s.renderActiveLibraryDrawers()
 }
 
-func (s *viewState) enginesPageView(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) enginesPageView() {
+	t := tokens()
 	isRemote, node, nodeID, reg := s.remoteView(), s.activeNode(), s.activeNodeID(), s.activeRegistry()
-	host := ui.Column(c.Key("engines-page-host-" + nodeID)).FillWidth().Gap(t.Space.Rel.Section)
-	pending := ui.Local(host, "pending-delete", func() pendingAssetDelete { return pendingAssetDelete{} })
-	cleanupPending := ui.Local(host, "pending-engine-cleanup", func() pendingEngineCleanup { return pendingEngineCleanup{} })
-	expandedGroups := ui.Local(host, "expanded-engine-groups", func() map[string]bool { return map[string]bool{} })
-	wizardOpen := ui.Local(host, "local-engine-wizard-open", func() bool { return false })
+	host := ui.Column().Key("engines-page-host-"+nodeID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
+	pending := pageWindowState("engines-page-pending-delete-"+nodeID, func() pendingAssetDelete { return pendingAssetDelete{} })
+	if pending == nil {
+		pending = &pendingAssetDelete{}
+	}
+	cleanupPending := pageWindowState("engines-page-pending-cleanup-"+nodeID, func() pendingEngineCleanup { return pendingEngineCleanup{} })
+	if cleanupPending == nil {
+		cleanupPending = &pendingEngineCleanup{}
+	}
+	expandedGroups := pageWindowState("engines-page-expanded-groups-"+nodeID, func() map[string]bool { return map[string]bool{} })
+	if expandedGroups == nil {
+		m := map[string]bool{}
+		expandedGroups = &m
+	}
+	wizardOpen := pageWindowState("engines-page-wizard-open-"+nodeID, func() bool { return false })
+	if wizardOpen == nil {
+		w := false
+		wizardOpen = &w
+	}
 	if !isRemote && s.wizardOpenRequested {
 		*wizardOpen, s.wizardOpenRequested = true, false
 	}
 	host.Children(func() {
-		collapseReveal(c, "engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(c, node) })
-		s.renderActiveDownloadsCard(c, downloadsScopeAll)
-		s.libraryEnginesTab(c, enginesTabState{
+		collapseReveal("engines-remote-offline-"+nodeID, isRemote && !node.Online, 0, func() { s.libraryRemoteOfflineStrip(node) })
+		s.renderActiveDownloadsCard(downloadsScopeAll)
+		s.libraryEnginesTab(enginesTabState{
 			isRemote: isRemote, node: node, reg: reg,
 			pending: pending, cleanupPending: cleanupPending, expandedGroups: *expandedGroups, wizardOpen: wizardOpen,
 		})
 	})
-	s.assetDeleteDialog(c, pending)
-	s.engineCleanupDialog(c, cleanupPending)
-	s.renderActiveLibraryDrawers(c)
+	s.assetDeleteDialog(pending)
+	s.engineCleanupDialog(cleanupPending)
+	s.renderActiveLibraryDrawers()
 }
 
-func (s *viewState) libraryRemoteOfflineStrip(c *ui.Context, node core.NodeSnapshot) {
-	t, nodeID := tokens(c), node.Record.NodeID
-	checking, scale := s.nodeChecking(nodeID), stateScale(c, stateWarning)
-	applyNeutralNoticeStrip(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), scale, false).Children(func() {
-		design.Icon(c, remixicon.Clock).Size(15, 15).Shrink(0).TextColor(semanticAccentColor(c, scale)).Role(ui.RoleNone)
-		ui.Text(c, tr(c, "nodes.lib.offline_strip")).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(200)
-		refreshIconButton(c, tr(c, "nodes.action.check"), checking).Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID) })
+func (s *viewState) libraryRemoteOfflineStrip(node core.NodeSnapshot) {
+	t, nodeID := tokens(), node.Record.NodeID
+	checking, scale := s.nodeChecking(nodeID), stateScale(stateWarning)
+	applyNeutralNoticeStrip(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), scale, false).Children(func() {
+		design.Icon(remixicon.Clock).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(semanticAccentColor(scale))).Role(ui.RoleNone)
+		ui.Text(tr("nodes.lib.offline_strip")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(200))
+		refreshIconButton(tr("nodes.action.check"), checking).Disabled(checking || s.busy).OnClick(func() { s.checkNode(nodeID); s.notify() })
 	})
 }

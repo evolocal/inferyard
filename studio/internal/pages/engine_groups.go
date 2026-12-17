@@ -2,12 +2,10 @@ package pages
 
 import (
 	"cmp"
-	"inferyard/studio/internal/design"
 	"slices"
 	"sort"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -275,30 +273,32 @@ func engineCleanupConfirmMessage(p pendingEngineCleanup) string {
 	)
 }
 
-func (s *viewState) engineCleanupDialog(c *ui.Context, pending *pendingEngineCleanup) {
-	c.Key("engine-cleanup-dialog")
-	title := tr(c, "models.engine.cleanup.dialog_title")
-	switch confirmAlertDialog(c, &pending.open, title, title, engineCleanupConfirmMessage(*pending), tr(c, "models.engine.cleanup.confirm_button"), "", true) {
-	case design.DialogConfirmed:
-		items, seq := pending.plan.Items, pending.seq
-		*pending = pendingEngineCleanup{seq: seq}
-		if s.service == nil || len(items) == 0 {
-			return
-		}
-		s.work(func() (string, *core.ApiError) {
-			deleted, err := s.service.CleanupOldEngines(items)
-			if err != nil {
-				return "", err
-			}
-			return l10n.TRf("models.engine.cleanup.toast_done", "count", deleted), nil
-		})
-	case design.DialogCancelled:
+func (s *viewState) engineCleanupDialog(pending *pendingEngineCleanup) {
+	if !pending.open && !pending.inspecting {
 		*pending = pendingEngineCleanup{seq: pending.seq}
-	default:
-		if !pending.open && !pending.inspecting {
-			*pending = pendingEngineCleanup{seq: pending.seq}
-		}
 	}
+	title := tr("models.engine.cleanup.dialog_title")
+	confirmAlertDialog(&pending.open, title, title, engineCleanupConfirmMessage(*pending), tr("models.engine.cleanup.confirm_button"), "", true,
+		func() {
+			items, seq := pending.plan.Items, pending.seq
+			*pending = pendingEngineCleanup{seq: seq}
+			s.notify()
+			if s.service == nil || len(items) == 0 {
+				return
+			}
+			s.work(func() (string, *core.ApiError) {
+				deleted, err := s.service.CleanupOldEngines(items)
+				if err != nil {
+					return "", err
+				}
+				return l10n.TRf("models.engine.cleanup.toast_done", "count", deleted), nil
+			})
+		},
+		func() {
+			*pending = pendingEngineCleanup{seq: pending.seq}
+			s.notify()
+		},
+	)
 }
 
 func (s *viewState) engineCleanSubtitle(eng core.EngineAsset, showDisambiguator bool, extraMeta ...string) string {

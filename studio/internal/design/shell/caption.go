@@ -3,7 +3,9 @@ package shell
 import (
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -36,43 +38,63 @@ func minusSVG() *ui.SVG {
 	return minusIcon
 }
 
-func (s *Shell) captionButtons(c *ui.Context) {
-	w, _ := s.host.(shellCaptionWindow)
+func (s *Shell) captionButtons() {
+	c := ui.Current()
+	w := s.host
 	loc := c.Locale()
-	iconSize := c.Theme().Rem(0.875)
-	ui.Row(c).Key("window-controls").Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-		minimize := iconButton(c, minusSVG(), l10n.T(loc, "common.shell.minimize_window"), iconSize).
-			Padding(c.Theme().Space(1), 0, 0, 0)
-		if minimize.Clicked() && w != nil {
-			w.Minimize()
-		}
-		icon, label := kubai.Square(), l10n.T(loc, "common.shell.maximize_window")
-		if w != nil && w.IsMaximized() {
-			icon, label = kubai.Copy(), l10n.T(loc, "common.shell.restore_window")
-		}
-		if iconButton(c, icon, label, iconSize).MaximizeButton().Clicked() && w != nil {
-			w.ToggleMaximize()
-		}
-		closeButton := iconButton(c, kubai.X(), l10n.T(loc, "common.shell.close_window"), iconSize)
-		if closeButton.Hovered() || closeButton.Pressed() {
-			closeButton.TextColor(ui.RGB(255, 255, 255))
-		}
-		closeButton.Draw(func(p *ui.Painter, r ui.Rect) {
-			if closeButton.IsDisabled() {
-				return
+	iconSizeFn := func() float32 { return c.Theme().Rem(0.875) }
+	ui.Row().Key("window-controls").Style(style.NoShrink(true), style.Gap(4), style.Align(style.Center)).Children(func() {
+		iconButton(minusSVG(), l10n.T(loc, "common.shell.minimize_window"), iconSizeFn).
+			Style(style.Padding(func() style.Edges { return style.Pad(c.Theme().Space(1), 0, 0, 0) })).
+			OnClick(func() {
+				if w != nil {
+					w.Minimize()
+				}
+			})
+
+		maxLabel := func() string {
+			if s.maximized.Get() {
+				return l10n.T(c.Locale(), "common.shell.restore_window")
 			}
-			if closeButton.Pressed() {
-				p.Fill(r, ui.RGB(196, 43, 28), c.Theme().Radius)
-			} else if closeButton.Hovered() {
-				p.Fill(r, ui.RGB(232, 17, 35), c.Theme().Radius)
+			return l10n.T(c.Locale(), "common.shell.maximize_window")
+		}
+		sizeFn := func() float32 { return max(32, c.Theme().Rem(2)) }
+		maxBtn := ui.ButtonBase().Style(
+			style.Width(sizeFn),
+			style.Height(sizeFn),
+			style.Radius(func() float32 { return c.Theme().Radius }),
+			style.TextColor(style.Palette.TextMuted),
+			style.Hover(style.Background(style.Palette.Text.Alpha(0.08))),
+			style.Pressed(style.Background(style.Palette.Text.Alpha(0.14))),
+			style.Disabled(style.Background(style.Transparent), style.Opacity(0.45)),
+		).Label(maxLabel).MaximizeButton().OnClick(func() {
+			if w != nil {
+				w.ToggleMaximize()
 			}
 		})
-		if closeButton.Clicked() && w != nil {
-			w.Close()
-		}
+		maxBtn.Children(func() {
+			ui.Icon(func() *ui.SVG {
+				if s.maximized.Get() {
+					return kubai.Copy()
+				}
+				return kubai.Square()
+			}).Style(style.Width(iconSizeFn), style.Height(iconSizeFn))
+		})
+		design.Tooltip(maxBtn, l10n.T(loc, "common.shell.maximize_window"))
+
+		iconButton(kubai.X(), l10n.T(loc, "common.shell.close_window"), iconSizeFn).Style(
+			style.Hover(style.Background(style.RGB(232, 17, 35)), style.TextColor(style.RGB(255, 255, 255))),
+			style.Pressed(style.Background(style.RGB(196, 43, 28)), style.TextColor(style.RGB(255, 255, 255))),
+			style.Disabled(style.Background(style.Transparent), style.TextColor(style.Palette.TextMuted)),
+		).OnClick(func() {
+			if w != nil {
+				w.Close()
+			}
+		})
 	})
 }
 
-func captionWidth(c *ui.Context) float32 {
+func captionWidth() float32 {
+	c := ui.Current()
 	return 3*max(32, c.Theme().Rem(2)) + 2*4
 }

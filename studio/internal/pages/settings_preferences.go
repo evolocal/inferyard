@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -52,23 +53,28 @@ func (s *viewState) loadFontSizeSettings(v core.SettingsResponse) {
 	}
 }
 
-func (s *viewState) fontSizeRow(c *ui.Context) {
-	t := tokens(c)
+func bindSettingDraft[T comparable](current T, onChange func(T)) *T {
+	draft := new(T)
+	*draft = current
+	bindSignal(draft, true, onChange)
+	return draft
+}
+
+func (s *viewState) fontSizeRow() {
+	t := tokens()
 	selected := core.NormalizeFontSize(s.fontSizeMode)
-	chosen, fieldLabel := selected, tr(c, "settings.appearance.font_size_label")
+	chosen := bindSettingDraft(selected, s.changeFontSizeMode)
+	fieldLabel := tr("settings.appearance.font_size_label")
 	specs := studioFontSizeSpecs()
 	options := make([]design.NativeSelectOption[string], len(specs))
 	for i, spec := range specs {
-		options[i] = design.NativeSelectOption[string]{Value: spec.ID, Label: tr(c, spec.LabelKey)}
+		options[i] = design.NativeSelectOption[string]{Value: spec.ID, Label: tr(spec.LabelKey)}
 	}
-	hWrap(c, t.Space.Rel.Tight, func() {
-		lblEl := ui.Text(c, fieldLabel).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(120).SingleLine()
-		studioTooltipIfTruncated(c, lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
-		segmentedControl(c, fieldLabel, &chosen, options)
-		if chosen != selected {
-			s.changeFontSizeMode(chosen)
-		}
-	}).MinWidth(0).Padding(t.Space.Inset.ControlY, 0, 0, 0)
+	hWrap(t.Space.Rel.Tight, func() {
+		lblEl := ui.Text(fieldLabel).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(120), style.SingleLine(true))
+		studioTooltipIfTruncated(lblEl, fieldLabel, fieldLabel, t.Type.Body, false)
+		segmentedControl(fieldLabel, chosen, options)
+	}).Style(style.MinWidth(0), style.Padding(t.Space.Inset.ControlY, 0, 0, 0))
 }
 
 func (s *viewState) changeFontSizeMode(size string) {
@@ -79,7 +85,7 @@ func (s *viewState) changeFontSizeMode(size string) {
 	s.fontSizeMode = next
 	setActiveFontSize(next)
 	if s.win != nil {
-		s.win.Invalidate()
+		s.win.Update(s.notify)
 	}
 	s.fontSizePersist.persist(s, settingPersistSpec[string]{
 		key: "font_size", value: next, clearSettings: true,
@@ -127,35 +133,37 @@ func (s *viewState) loadLanguageSettings(v core.SettingsResponse) {
 	}
 }
 
-func (s *viewState) languageSettingRow(c *ui.Context) {
+func (s *viewState) languageSettingRow() {
 	selected, idx := normalizeLanguageMode(s.languageMode), 0
 	options := make([]design.NativeSelectOption[int], len(languageOptions))
 	for i, opt := range languageOptions {
 		if opt.value == selected {
 			idx = i
 		}
-		options[i] = design.NativeSelectOption[int]{Label: tr(c, opt.labelKey), Value: i}
+		options[i] = design.NativeSelectOption[int]{Label: tr(opt.labelKey), Value: i}
 	}
 	desc := ""
 	if selected == core.LanguageSystem {
-		desc = trf(c, "settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale(c)))
+		desc = trf("settings.language.current", "language", l10n.ResolvedLanguageName(contextLocale()))
 	}
-	prev, t := idx, tokens(c)
-	hWrap(c, t.Space.Rel.Section, func() {
-		ui.Column(c).Grow(1).MinWidth(180).Gap(t.Space.Rel.Atomic).Children(func() {
-			balancedText(c, tr(c, "settings.language.heading")).FontWeight(600).FontSize(t.Type.Body).TextColor(t.Color.FgPrimary)
-			ui.Box(c).FillWidth().MinWidth(0).MinHeight(captionLineHeight(c)).Children(func() {
+	idxDraft := bindSettingDraft(idx, func(next int) {
+		if next >= 0 && next < len(languageOptions) {
+			s.changeLanguageMode(languageOptions[next].value)
+		}
+	})
+	t := tokens()
+	hWrap(t.Space.Rel.Section, func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			balancedText(tr("settings.language.heading")).Style(style.FontWeight(600), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary))
+			ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(captionLineHeight())).Children(func() {
 				if desc != "" {
-					descEl := ui.Text(c, desc).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-					studioTooltipIfTruncated(c, descEl, desc, desc, t.Type.Caption, false)
+					descEl := ui.Text(desc).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+					studioTooltipIfTruncated(descEl, desc, desc, t.Type.Caption, false)
 				}
 			})
 		})
-		segmentedControl(c, tr(c, "settings.language.label"), &idx, options)
-	}).MinWidth(0)
-	if idx != prev && idx >= 0 && idx < len(languageOptions) {
-		s.changeLanguageMode(languageOptions[idx].value)
-	}
+		segmentedControl(tr("settings.language.label"), idxDraft, options)
+	}).Style(style.MinWidth(0))
 }
 
 func (s *viewState) changeLanguageMode(mode string) {
@@ -205,7 +213,7 @@ func (s *viewState) loadDownloadSourceSettings(v core.SettingsResponse) {
 	}
 }
 
-func (s *viewState) downloadSourceSettingRow(c *ui.Context) {
+func (s *viewState) downloadSourceSettingRow() {
 	selected, idx := s.effectiveDownloadSource(), 0
 	options := make([]design.NativeSelectOption[int], len(downloadSourceOptions))
 	for i, opt := range downloadSourceOptions {
@@ -214,13 +222,14 @@ func (s *viewState) downloadSourceSettingRow(c *ui.Context) {
 		}
 		options[i] = design.NativeSelectOption[int]{Label: opt.label, Value: i}
 	}
-	prev := idx
-	cardSettingRow(c, tr(c, "settings.download_source.heading"), tr(c, "settings.download_source.description"), func() {
-		segmentedControl(c, tr(c, "settings.download_source.label"), &idx, options)
+	idxDraft := bindSettingDraft(idx, func(next int) {
+		if next >= 0 && next < len(downloadSourceOptions) {
+			s.changeDownloadSource(downloadSourceOptions[next].value)
+		}
 	})
-	if idx != prev && idx >= 0 && idx < len(downloadSourceOptions) {
-		s.changeDownloadSource(downloadSourceOptions[idx].value)
-	}
+	cardSettingRow(tr("settings.download_source.heading"), tr("settings.download_source.description"), func() {
+		segmentedControl(tr("settings.download_source.label"), idxDraft, options)
+	})
 }
 
 func (s *viewState) changeDownloadSource(source string) {

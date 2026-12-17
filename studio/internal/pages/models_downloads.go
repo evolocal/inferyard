@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/dots"
@@ -61,22 +62,22 @@ func (s *viewState) orderedDownloads() []core.DownloadTask {
 	return tasks
 }
 
-func (s *viewState) downloadsView(c *ui.Context, scope downloadsScope) {
+func (s *viewState) downloadsView(scope downloadsScope) {
 	tasks := slices.DeleteFunc(s.orderedDownloads(), func(task core.DownloadTask) bool { return !scope.includes(task.Kind) })
 	if len(tasks) == 0 {
-		ui.Text(c, tr(c, "downloads.tasks.empty"))
+		ui.Text(tr("downloads.tasks.empty"))
 		return
 	}
-	list := ui.Column(c.Key("downloads-task-list")).FillWidth()
-	items := beginStaggerList(c, list, 0)
+	list := ui.Column().Key("downloads-task-list").Style(style.Width(style.Fill))
+	items := beginStaggerList(list, 0)
 	list.Children(func() {
 		for idx, item := range tasks {
 			itemKey := cmp.Or(item.TaskId, fmt.Sprintf("idx-%d-%s", idx, item.OutName))
 			items.item("dl-task-"+itemKey, func() {
 				if idx > 0 {
-					cardDivider(c)
+					cardDivider()
 				}
-				s.downloadTaskCard(c, item)
+				s.downloadTaskCard(item)
 			})
 		}
 		items.end()
@@ -127,92 +128,93 @@ func downloadStateKind(state string) stateKind {
 	}
 }
 
-func downloadStateColor(c *ui.Context, state string) ui.Color {
-	return stateColor(c, downloadStateKind(state))
+func downloadStateColor(state string) style.Color {
+	return stateColor(downloadStateKind(state))
 }
 
-func renderDownloadIconAndDot(c *ui.Context, dotKey, kind, iconHint, stage, state string, spinning bool, progress float64) {
-	t := tokens(c)
+func renderDownloadIconAndDot(dotKey, kind, iconHint, stage, state string, spinning bool, progress float64) {
+	t := tokens()
 	if kind == "engine" || kind == "engine_update" {
-		engineIconBox(c, iconHint, 22, t.Radius.XS)
+		engineIconBox(iconHint, 22, t.Radius.XS)
 	} else {
-		modelIconBox(c, iconHint, 22, t.Radius.XS)
+		modelIconBox(iconHint, 22, t.Radius.XS)
 	}
-	ui.Box(c).Size(14, 14).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+	ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 		if spinning {
-			downloadStageDot(c, dotKey, stage, progress, 14)
+			downloadStageDot(dotKey, stage, progress, 14)
 		} else {
-			ui.Box(c).Size(6, 6).Radius(t.Radius.Full).Background(stateScale(c, downloadStateKind(state)).Solid)
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.Background(stateScale(downloadStateKind(state)).Solid))
 		}
 	})
 }
 
-func measuredMDButtonWidth(c *ui.Context, label string) float32 {
-	m := tactileButtonMetricsFor(c, sizeMD)
-	w := cachedMeasureTextWidth(c, label, m.LabelSize, 600, false)
+func measuredMDButtonWidth(label string) float32 {
+	m := tactileButtonMetricsFor(sizeMD)
+	w := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
 	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonOutline, m) + 2
 }
 
-func downloadActionSlotWidth(c *ui.Context, isEngineUpdate bool) float32 {
-	t := tokens(c)
-	cancelW := measuredMDButtonWidth(c, tr(c, "common.action.cancel_download"))
-	dismissW := squareIconButtonSize(c)
+func downloadActionSlotWidth(isEngineUpdate bool) float32 {
+	t := tokens()
+	cancelW := measuredMDButtonWidth(tr("common.action.cancel_download"))
+	dismissW := squareIconButtonSize()
 	if isEngineUpdate {
 		return max(cancelW, dismissW)
 	}
 	retryW := max(
-		measuredMDButtonWidth(c, tr(c, "downloads.action.resume")),
-		measuredMDButtonWidth(c, tr(c, "downloads.action.recreate")),
+		measuredMDButtonWidth(tr("downloads.action.resume")),
+		measuredMDButtonWidth(tr("downloads.action.recreate")),
 	)
 	return max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
 }
 
-func (s *viewState) downloadTaskCard(c *ui.Context, task core.DownloadTask) {
+func (s *viewState) downloadTaskCard(task core.DownloadTask) {
+	c := ui.Current()
 	if isGuidedInstallTask(task) {
-		s.polystrataDownloadTaskCard(c, task)
+		s.polystrataDownloadTaskCard(task)
 		return
 	}
-	t := tokens(c)
-	kind := tr(c, pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
+	t := tokens()
+	kind := tr(pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
-	meta := downloadTaskMetaLine(c, task, indeterminate)
-	loc := contextLocale(c)
-	stateMinW := dotBadgeMinWidth(c, c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
+	meta := downloadTaskMetaLine(task, indeterminate)
+	loc := contextLocale()
+	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
-	actionSlotW := downloadActionSlotWidth(c, task.Kind == "engine_update")
+	actionSlotW := downloadActionSlotWidth(task.Kind == "engine_update")
 	fromHF, hfOnly, _ := modelDownloadSourceState(task)
 	directHFMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
-	ui.Column(c.Key(task.TaskId)).FillWidth().Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, 0).Children(func() {
-		hWrapCenter(c, t.Space.Rel.Tight, func() {
+	ui.Column().Key(task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
+		hWrapCenter(t.Space.Rel.Tight, func() {
 			dlName := downloadDisplayName(task)
 			iconHint := pick(task.Kind != "engine" && task.Kind != "engine_update", dlName+" "+task.OutName, dlName)
 			dlProgress := -1.0
 			if !indeterminate && task.TotalBytes != nil {
 				dlProgress = progressValue(task.DownloadedBytes, task.TotalBytes)
 			}
-			renderDownloadIconAndDot(c, "dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
-			truncTextMiddle(c, dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
-			smBadge(c, kind, stateNeutral, badgeOutline)
+			renderDownloadIconAndDot("dl-dots-"+task.TaskId, task.Kind, iconHint, task.Stage, task.State, task.State == "downloading", dlProgress)
+			truncTextMiddle(dlName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
+			smBadge(kind, stateNeutral, badgeOutline)
 			if hfOnly {
-				renderHuggingFaceOnlyBadge(c)
+				renderHuggingFaceOnlyBadge()
 			}
-			smBadge(c, stateLabel(task.State), downloadStateKind(task.State), badgeSoft).MinWidth(stateMinW)
-			ui.Box(c).Grow(1)
-			ui.Row(c).Shrink(0).MinWidth(actionSlotW).MaxWidthPercent(100).MinHeight(t.Control.MD).Justify(ui.End).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-				s.downloadActions(c, task)
+			smBadge(stateLabel(task.State), downloadStateKind(task.State), badgeSoft).Style(style.MinWidth(stateMinW))
+			ui.Box().Style(style.Grow(1))
+			ui.Row().Style(style.NoShrink(true), style.MinWidth(actionSlotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+				s.downloadActions(task)
 			})
-		}).FillWidth().MinWidth(0)
-		hRow(c, 0, func() {
+		}).Style(style.Width(style.Fill), style.MinWidth(0))
+		hRow(0, func() {
 			if meta != "" {
-				metaEl := ui.Text(c, meta).FontSize(t.Type.ShellLabel).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0).SingleLine()
-				studioTooltipIfTruncated(c, metaEl, meta, meta, t.Type.ShellLabel, false)
+				metaEl := ui.Text(meta).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(metaEl, meta, meta, t.Type.ShellLabel, false)
 			}
-		}).MinWidth(0).MinHeight(shellLabelLineHeight(c))
-		collapseReveal(c, "dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
-			progressBar(c, progressValue(task.DownloadedBytes, task.TotalBytes), tr(c, "downloads.progress.download_label")).Height(4)
+		}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
+		collapseReveal("dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
+			progressBar(progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")).Style(style.Height(4))
 		})
-		collapseReveal(c, "dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorViewWithDirectMirror(c, task.Error, true, directHFMirror) })
-		s.modelDownloadSourceGuidance(c, task)
+		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorViewWithDirectMirror(task.Error, true, directHFMirror) })
+		s.modelDownloadSourceGuidance(task)
 	})
 }
 
@@ -258,18 +260,19 @@ func (s *viewState) downloadRetryActive(task core.DownloadTask) bool {
 	return false
 }
 
-func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
+func (s *viewState) downloadActions(task core.DownloadTask) {
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	if task.State == "downloading" || pendingHere {
-		if s.destructiveAction(c, destructiveOption{
-			kind: destructiveCancelDownload, id: task.TaskId, label: tr(c, "common.action.cancel_download"),
-			confirmLabel: tr(c, "downloads.action.cancel_confirm"), prompt: tr(c, "downloads.action.cancel_prompt"), disabled: s.busy,
-		}) {
+		s.destructiveAction(destructiveOption{
+			kind: destructiveCancelDownload, id: task.TaskId, label: tr("common.action.cancel_download"),
+			confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: s.busy,
+		}, func() {
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.CancelDownload(task.TaskId)
 				return l10n.TR("downloads.toast.cancel_requested"), e
 			})
-		}
+			s.notify()
+		})
 	}
 	if task.State != "failed" && task.State != "cancelled" {
 		return
@@ -278,16 +281,18 @@ func (s *viewState) downloadActions(c *ui.Context, task core.DownloadTask) {
 		cancelled := task.State == "cancelled"
 		btnKey := pick(cancelled, "downloads.action.resume", "downloads.action.recreate")
 		toastKey := pick(cancelled, "downloads.toast.resumed", "downloads.toast.recreated")
-		button(c, tr(c, btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
+		button(tr(btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.RetryDownload(task.TaskId)
 				return l10n.TR(toastKey), e
 			})
+			s.notify()
 		})
 	}
-	dismissLabel := tr(c, "downloads.action.dismiss")
-	outlineIconButton(c, remixicon.X, dismissLabel).Label(dismissLabel + " · " + downloadDisplayName(task)).OnClick(func() {
+	dismissLabel := tr("downloads.action.dismiss")
+	outlineIconButton(remixicon.X, dismissLabel).Label(dismissLabel + " · " + downloadDisplayName(task)).OnClick(func() {
 		s.dismissDownloadTask(task)
+		s.notify()
 	})
 }
 
@@ -334,19 +339,19 @@ func (s *viewState) dismissDownloadTask(task core.DownloadTask) {
 	}
 }
 
-func renderDownloadLogSnippet(c *ui.Context, caption, body string) {
-	diagnosticLogBlock(c, "dl-log-"+caption, caption, body, false)
+func renderDownloadLogSnippet(caption, body string) {
+	diagnosticLogBlock("dl-log-"+caption, caption, body, false)
 }
 
-func (s *viewState) downloadErrorView(c *ui.Context, e *core.ApiError, showFailureStage bool) {
-	s.downloadErrorViewWithDirectMirror(c, e, showFailureStage, false)
+func (s *viewState) downloadErrorView(e *core.ApiError, showFailureStage bool) {
+	s.downloadErrorViewWithDirectMirror(e, showFailureStage, false)
 }
 
-func (s *viewState) downloadErrorViewWithDirectMirror(c *ui.Context, e *core.ApiError, showFailureStage, directMirror bool) {
+func (s *viewState) downloadErrorViewWithDirectMirror(e *core.ApiError, showFailureStage, directMirror bool) {
 	if e == nil {
 		return
 	}
-	t := tokens(c)
+	t := tokens()
 	blockers := extractPreflightBlockers(e.Details)
 	failureStage := strings.TrimSpace(stringDetail(e.Details, "failure_stage"))
 	blockerCodes, blockerLines := buildPreflightBlockerIndex(blockers)
@@ -354,23 +359,23 @@ func (s *viewState) downloadErrorViewWithDirectMirror(c *ui.Context, e *core.Api
 	dangerLines := collectDownloadErrorLines(e, message, blockerCodes, blockerLines, directMirror)
 	shownLines := make(map[string]bool, len(dangerLines))
 	for _, line := range dangerLines {
-		prettyText(c, line).TextColor(stateColor(c, stateDanger))
+		prettyText(line).Style(style.TextColor(stateColor(stateDanger)))
 		shownLines[line] = true
 	}
 	if showFailureStage && failureStage != "" {
-		prettyText(c, trf(c, "downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
+		prettyText(trf("downloads.error.failure_stage", "stage", downloadFailureStageLabel(failureStage))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 	}
-	s.renderDownloadPreflightBlockers(c, blockers, shownLines)
-	renderDownloadErrorSnippets(c, e, matchedKnown, shownLines)
+	s.renderDownloadPreflightBlockers(blockers, shownLines)
+	renderDownloadErrorSnippets(e, matchedKnown, shownLines)
 }
 
-func downloadStageDot(c *ui.Context, key, stage string, progress float64, size float32) {
-	t := tokens(c)
+func downloadStageDot(key, stage string, progress float64, size float32) {
+	t := tokens()
 	if stage == "verifying" || stage == "verifying_installation" {
-		dotProgressMorph(c, key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
+		dotProgressMorph(key, dots.PatternScan, 0, size, t.Color.Active.Solid, "")
 		return
 	}
-	dotProgressRing(c, key, progress, size, t.Color.Active.Solid, "")
+	dotProgressRing(key, progress, size, t.Color.Active.Solid, "")
 }
 
 func downloadStageLabel(stage string) string {
@@ -390,13 +395,13 @@ func engineTaskStatus(task core.DownloadTask) string {
 	return l10n.TR(prefix + "unknown")
 }
 
-func downloadTaskKnownTotalMetaLine(c *ui.Context, task core.DownloadTask, total int64) string {
+func downloadTaskKnownTotalMetaLine(task core.DownloadTask, total int64) string {
 	pct := max(0.0, progressValue(task.DownloadedBytes, task.TotalBytes)*100)
 	parts := []string{fmt.Sprintf("%s / %s (%.1f%%)", formatDownloadBytes(task.DownloadedBytes), formatDownloadBytes(total), pct)}
 	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {
 		parts = append(parts, formatRate(*task.BytesPerSecond))
 		if task.State == "downloading" && task.DownloadedBytes < total && (task.Stage == "" || task.Stage == "downloading") {
-			parts = append(parts, trf(c, "downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond))))
+			parts = append(parts, trf("downloads.eta.remaining", "eta", formatDownloadETA(float64(total-task.DownloadedBytes)/(*task.BytesPerSecond))))
 		}
 	} else if st := downloadStageLabel(task.Stage); task.State == "downloading" && st != "" && task.Stage != "downloading" {
 		parts = append(parts, st)
@@ -404,12 +409,12 @@ func downloadTaskKnownTotalMetaLine(c *ui.Context, task core.DownloadTask, total
 	return strings.Join(parts, "  ")
 }
 
-func downloadTaskMetaLine(c *ui.Context, task core.DownloadTask, indeterminate bool) string {
+func downloadTaskMetaLine(task core.DownloadTask, indeterminate bool) string {
 	if indeterminate {
 		return engineTaskStatus(task)
 	}
 	if task.TotalBytes != nil {
-		return downloadTaskKnownTotalMetaLine(c, task, *task.TotalBytes)
+		return downloadTaskKnownTotalMetaLine(task, *task.TotalBytes)
 	}
 	parts := []string{formatDownloadBytes(task.DownloadedBytes)}
 	if task.BytesPerSecond != nil && *task.BytesPerSecond > 0 {

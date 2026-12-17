@@ -5,6 +5,7 @@ import (
 	"inferyard/studio/internal/design"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
@@ -122,7 +123,7 @@ type speedWorkspace struct {
 	table, samples, historyTable pageTableState
 }
 
-func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
+func (s *viewState) speedTypeSwitch() bool {
 	if s.speed == nil {
 		return false
 	}
@@ -130,10 +131,13 @@ func (s *viewState) speedTypeSwitch(c *ui.Context) bool {
 	want := pick(w.sweep, 2, pick(w.selected, 1, 0))
 	if w.typeTabSeen != want {
 		w.typeTab, w.typeTabSeen = want, want
-	}
-	if studioUnderlineTabs(c, &w.typeTab, tr(c, "speed.tab.standard"), tr(c, "common.context_speed"), tr(c, "sweep.tab")).List.Changed() {
+		if c := ui.Current(); c != nil {
+			c.Post(notifyActiveView)
+		}
+	} else if w.typeTab != w.typeTabSeen {
 		w.selected, w.sweep, w.typeTabSeen = w.typeTab == 1, w.typeTab == 2, w.typeTab
 	}
+	studioUnderlineTabs(&w.typeTab, tr("speed.tab.standard"), tr("common.context_speed"), tr("sweep.tab"))
 	return w.selected
 }
 
@@ -146,24 +150,24 @@ type speedConfigPanelSpec struct {
 	onStart    func()
 }
 
-func (s *viewState) renderSpeedConfigPanel(c *ui.Context, spec speedConfigPanelSpec) {
-	t, w := tokens(c), s.ensureSpeedWorkspace()
-	contextSpeedTierField(c, &w.context, spec.maxCtx)
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), materialSunken).Children(func() {
-		design.Icon(c, remixicon.Gauge).Size(14, 14).TextColor(t.Color.FgSecondary)
-		prettyText(c, trf(c, "speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary)
+func (s *viewState) renderSpeedConfigPanel(spec speedConfigPanelSpec) {
+	t, w := tokens(), s.ensureSpeedWorkspace()
+	contextSpeedTierField(&w.context, spec.maxCtx)
+	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+		design.Icon(remixicon.Gauge).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary))
+		prettyText(trf("speed.select.spec_summary", "bundle", inferyard.ContextSpeedBundleID, "samples", inferyard.ContextSpeedSamples)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
 	})
-	collapseReveal(c, spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {
-		noticeBanner(c, noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
+	collapseReveal(spec.noticeKey, spec.reason != "" || spec.stopAction != nil, 0, func() {
+		noticeBanner(noticeBannerOptions{Key: spec.noticeKey + "-notice", Kind: stateWarning, Size: bannerCompact, Message: spec.reason, Actions: spec.stopAction, NoTransition: true})
 	})
-	s.renderBenchmarkProcessInterference(c, spec.noticeKey+"-process-interference", true)
-	cardDivider(c)
-	ui.Row(c).FillWidth().Justify(ui.End).AlignItems(ui.Center).Children(func() {
-		primaryActionButton(c, tr(c, "speed.action.start"), spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart)
+	s.renderBenchmarkProcessInterference(spec.noticeKey+"-process-interference", true)
+	cardDivider()
+	ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+		primaryActionButton(tr("speed.action.start"), spec.busy).Disabled(spec.reason != "").OnClick(spec.onStart)
 	})
 }
 
-func (s *viewState) speedSelection(c *ui.Context) bool {
+func (s *viewState) speedSelection() bool {
 	if s.speed == nil || !s.speed.selected {
 		return false
 	}
@@ -174,20 +178,24 @@ func (s *viewState) speedSelection(c *ui.Context) bool {
 	var stopAction func()
 	if engineLocked(s.engineState.State) {
 		stopAction = func() {
-			if s.dangerIconDestructiveDialog(c, remixicon.Square, destructiveOption{
-				kind: destructiveStopEngine, label: tr(c, "speed.stop_engine.label"), confirmLabel: tr(c, "speed.stop_engine.confirm"),
-				prompt: tr(c, "speed.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping",
-			}) {
+			s.dangerIconDestructiveDialog(remixicon.Square, destructiveOption{
+				kind: destructiveStopEngine, label: tr("speed.stop_engine.label"), confirmLabel: tr("speed.stop_engine.confirm"),
+				prompt: tr("speed.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping",
+			}, func() {
 				s.stopEngine()
-			}
+				s.notify()
+			})
 		}
 	}
-	s.renderSpeedConfigPanel(c, speedConfigPanelSpec{
+	s.renderSpeedConfigPanel(speedConfigPanelSpec{
 		noticeKey:  "speed-select-notice",
 		maxCtx:     maxCtx,
 		reason:     s.speedStartBlockReason(),
 		stopAction: stopAction,
-		onStart:    s.startSpeed,
+		onStart: func() {
+			s.startSpeed()
+			s.notify()
+		},
 	})
 	return true
 }
@@ -271,59 +279,60 @@ func speedStageStateKind(stage speedStage) stateKind {
 	}
 }
 
-func (s *viewState) speedTaskHeader(c *ui.Context, r *speedTask, stepCount string, stepKind stateKind) {
-	t := tokens(c)
-	ui.Row(c.Key("speed-target-card")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Group).Children(func() {
-		modelIconBox(c, s.modelIconHint(r.model), 36, t.Radius.Control)
-		vGrow(c, t.Space.Rel.Atomic, func() {
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				balancedText(c, fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Bold().FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgPrimary).MinWidth(0)
-				computeBackendBadge(c, s.speedTaskBackend(r))
-				smBadge(c, tr(c, speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).MinWidth(speedStageBadgeMinWidth(c))
+func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind stateKind) {
+	t := tokens()
+	ui.Row().Key("speed-target-card").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
+		modelIconBox(s.modelIconHint(r.model), 36, t.Radius.Control)
+		vGrow(t.Space.Rel.Atomic, func() {
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				balancedText(fmt.Sprintf("%s · %s · %s", r.model, r.engine, speedContext(r.context))).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0))
+				computeBackendBadge(s.speedTaskBackend(r))
+				smBadge(tr(speedStageKeys[r.stage]), speedStageStateKind(r.stage), badgeDot).Style(style.MinWidth(speedStageBadgeMinWidth()))
 			})
-			hWrapCenter(c, t.Space.Rel.Tight, func() {
-				captionNum(c, inferyard.ContextSpeedBundleID+" · "+r.id)
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				captionNum(inferyard.ContextSpeedBundleID + " · " + r.id)
 				if r.budget > 0 {
-					ui.Row(c.Key("speed-time-budget-" + r.id)).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Shrink(0).Transition(collapseTransition(c)).Children(func() {
-						tertiaryCaption(c, "·").Shrink(0).SingleLine()
-						captionNum(c, trf(c, "speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Shrink(0).SingleLine()
+					ui.Row().Key("speed-time-budget-"+r.id).Style(style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.NoShrink(true), collapseTransition()).Children(func() {
+						tertiaryCaption("·").Style(style.NoShrink(true), style.SingleLine(true))
+						captionNum(trf("speed.task.time_budget", "seconds", fmt.Sprintf("%.0f", r.budget))).Style(style.NoShrink(true), style.SingleLine(true))
 					})
 				}
 			})
 		})
-		hShrink(c, t.Space.Rel.Tight, func() {
-			inlineBadge(c, stepCount, stepKind, badgeOptions{Size: sizeSM})
-			if s.dangerIconDestructiveAction(c, remixicon.Square, destructiveOption{
-				kind: destructiveCancelRun, id: r.id, label: tr(c, "speed.cancel.label"), confirmLabel: tr(c, "speed.cancel.confirm"),
-				prompt: tr(c, "speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
-			}) {
+		hShrink(t.Space.Rel.Tight, func() {
+			inlineBadge(stepCount, stepKind, badgeOptions{Size: sizeSM})
+			s.dangerIconDestructiveAction(remixicon.Square, destructiveOption{
+				kind: destructiveCancelRun, id: r.id, label: tr("speed.cancel.label"), confirmLabel: tr("speed.cancel.confirm"),
+				prompt: tr("speed.cancel.prompt"), disabled: !r.active() || r.stage == speedCancelling,
+			}, func() {
 				s.cancelSpeed()
-			}
+				s.notify()
+			})
 		})
 	})
 }
 
-func (s *viewState) speedTaskBody(c *ui.Context, r *speedTask, pct int, barValue float64, embedBar bool) {
-	t := tokens(c)
+func (s *viewState) speedTaskBody(r *speedTask, pct int, barValue float64, embedBar bool) {
+	t := tokens()
 	elapsed := ""
 	if r.stage == speedMeasuring {
-		elapsed = s.formatTaskElapsed(c, r.startedAt)
+		elapsed = s.formatTaskElapsed(r.startedAt)
 	}
-	speedElapsedRow(c, r, elapsed, pct, embedBar)
+	speedElapsedRow(r, elapsed, pct, embedBar)
 	if embedBar {
-		progressBar(c, barValue, tr(c, "speed.task.progress_bar_label"))
+		progressBar(barValue, tr("speed.task.progress_bar_label"))
 	}
-	speedSampleSlots(c, r)
-	collapseReveal(c, "speed-reason-"+r.id, r.reason != "", 0, func() {
-		noticeBanner(c, noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
+	speedSampleSlots(r)
+	collapseReveal("speed-reason-"+r.id, r.reason != "", 0, func() {
+		noticeBanner(noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
 	})
-	collapseReveal(c, "speed-actions-"+r.id, !r.active(), t.Space.Rel.Group, func() { s.speedTaskActions(c, r) })
+	collapseReveal("speed-actions-"+r.id, !r.active(), t.Space.Rel.Group, func() { s.speedTaskActions(r) })
 }
 
-func (s *viewState) speedTaskView(c *ui.Context) {
+func (s *viewState) speedTaskView() {
 	r := s.speed.current
 	current := speedPhaseCurrent(r.stage)
-	steps, stepCount, stepKind := speedWorkflowSteps(c, current, r.stage == speedFailed, r)
+	steps, stepCount, stepKind := speedWorkflowSteps(current, r.stage == speedFailed, r)
 	if r.stage == speedCancelled || r.stage == speedPartial {
 		stepKind = stateWarning
 	}
@@ -335,22 +344,28 @@ func (s *viewState) speedTaskView(c *ui.Context) {
 	pctLabel := pick(r.stage == speedMeasuring || r.stage == speedDone || r.stage == speedPartial, fmt.Sprintf("%d%%", pct), "")
 	prog := workflowProgressInfo{
 		Active: true, Static: !r.active() || r.stage == speedCancelling,
-		Value: pick(r.stage == speedDone, 1.0, barValue), PercentLabel: pctLabel, AriaLabel: tr(c, "speed.task.progress_bar_label"),
+		Value: pick(r.stage == speedDone, 1.0, barValue), PercentLabel: pctLabel, AriaLabel: tr("speed.task.progress_bar_label"),
 	}
-	pipelineCard(c, pipelineCardOptions{
+	pipelineCard(pipelineCardOptions{
 		Key: "speed-task-card", Steps: steps, Current: current, Failed: r.stage == speedFailed,
-		RowLabel: tr(c, "speed.task.progress_card"), StepCount: stepCount, StepKind: stepKind, Progress: prog,
-		Header: func() { s.speedTaskHeader(c, r, stepCount, stepKind) },
-		Body:   func(embedBar bool) { s.speedTaskBody(c, r, pct, barValue, embedBar) },
+		RowLabel: tr("speed.task.progress_card"), StepCount: stepCount, StepKind: stepKind, Progress: prog,
+		Header: func() { s.speedTaskHeader(r, stepCount, stepKind) },
+		Body:   func(embedBar bool) { s.speedTaskBody(r, pct, barValue, embedBar) },
 	})
 }
 
-func (s *viewState) speedTaskActions(c *ui.Context, r *speedTask) {
-	t := tokens(c)
-	cardDivider(c)
-	studioTooltipGroup(c, ui.Row(c).FillWidth().Justify(ui.End).Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight), func() {
-		outlineIconButton(c, remixicon.RotateCw, tr(c, "speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() { s.newSpeedTask(r) })
-		primaryIconButton(c, remixicon.Eye, tr(c, "speed.action.view_result")).OnClick(func() { s.openSpeed(r.id) })
+func (s *viewState) speedTaskActions(r *speedTask) {
+	t := tokens()
+	cardDivider()
+	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
+		outlineIconButton(remixicon.RotateCw, tr("speed.action.new_with_combo")).Disabled(s.busy).OnClick(func() {
+			s.newSpeedTask(r)
+			s.notify()
+		})
+		primaryIconButton(remixicon.Eye, tr("speed.action.view_result")).OnClick(func() {
+			s.openSpeed(r.id)
+			s.notify()
+		})
 	})
 }
 
@@ -363,6 +378,7 @@ func (s *viewState) newSpeedTask(r *speedTask) {
 	}
 	s.newBenchmarkWithSelection(eng.Name, model.Name)
 	s.speed.selected, s.speed.sweep, s.speed.context = true, false, r.context
+	s.speed.typeTab, s.speed.typeTabSeen = 1, 1
 }
 
 func (s *viewState) findRemoteSpeedTask(id string) *speedTask {
@@ -436,12 +452,12 @@ func speedMissingLabels(loc string, c inferyard.SpeedColumns) string {
 	return strings.Join(missing, l10n.T(loc, "common.semicolon_separator"))
 }
 
-func speedStageBadgeMinWidth(c *ui.Context) float32 {
+func speedStageBadgeMinWidth() float32 {
 	labels := make([]string, len(speedStageKeys))
 	for i, k := range speedStageKeys {
-		labels[i] = tr(c, k)
+		labels[i] = tr(k)
 	}
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic, labels...)
+	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+tokens().Space.Rel.Atomic, labels...)
 }
 
 func speedStageKind(stage speedStage) stateKind {
@@ -470,10 +486,10 @@ func speedNumber(v *float64) string {
 	return fmt.Sprintf("%.2f", *v)
 }
 
-func speedIdentity(c *ui.Context, task *speedTask) {
-	t := tokens(c)
-	ui.Column(c).FillWidth().MinWidth(0).Gap(t.Space.Rel.Atomic).Children(func() {
-		truncTextMiddle(c, task.model, t.Type.Body, 700, t.Color.FgPrimary, false)
-		truncTextMiddle(c, task.engine, t.Type.Caption, 400, t.Color.FgSecondary, false)
+func speedIdentity(task *speedTask) {
+	t := tokens()
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		truncTextMiddle(task.model, t.Type.Body, 700, t.Color.FgPrimary, false)
+		truncTextMiddle(task.engine, t.Type.Caption, 400, t.Color.FgSecondary, false)
 	})
 }

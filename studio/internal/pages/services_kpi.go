@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
@@ -13,14 +14,14 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) deviceSnapshotMemoryStrings(c *ui.Context) (avail, total string, ok bool) {
+func (s *viewState) deviceSnapshotMemoryStrings() (avail, total string, ok bool) {
 	snapshot, err := parseDeviceSnapshot(s.activeDevice().Snapshot)
 	if snapshot == nil || err != nil {
 		return "", "", false
 	}
 	hw := snapshot.object("hardware")
-	missing := tr(c, "common.unknown")
-	avail, total = deviceBytesFor(c, hw["memory_available_bytes"]), deviceBytesFor(c, hw["memory_total_bytes"])
+	missing := tr("common.unknown")
+	avail, total = deviceBytesFor(hw["memory_available_bytes"]), deviceBytesFor(hw["memory_total_bytes"])
 	if avail == missing {
 		avail = ""
 	}
@@ -30,77 +31,77 @@ func (s *viewState) deviceSnapshotMemoryStrings(c *ui.Context) (avail, total str
 	return avail, total, avail != "" || total != ""
 }
 
-func (s *viewState) renderServicesKPIStrip(c *ui.Context) {
-	usedItem, availItem := s.memoryServicesKPIItems(c)
-	kpiStrip(c, []kpiStripItem{
-		s.activeServicesKPIItem(c),
+func (s *viewState) renderServicesKPIStrip() {
+	usedItem, availItem := s.memoryServicesKPIItems()
+	kpiStrip([]kpiStripItem{
+		s.activeServicesKPIItem(),
 		usedItem,
 		availItem,
 	})
 }
 
-func (s *viewState) activeServicesKPIItem(c *ui.Context) kpiStripItem {
+func (s *viewState) activeServicesKPIItem() kpiStripItem {
 	active, preparing, isRemote := s.activeManagedServices(), s.pendingStandalonePreparations(), s.remoteView()
-	activeDot, activeSub := stateNeutral, tr(c, "services.kpi.idle_sub")
+	activeDot, activeSub := stateNeutral, tr("services.kpi.idle_sub")
 	switch {
 	case len(active) > 0:
-		activeDot, activeSub = stateSuccess, trf(c, "services.kpi.instances_count", "count", len(active))
+		activeDot, activeSub = stateSuccess, trf("services.kpi.instances_count", "count", len(active))
 	case len(preparing) > 0:
-		activeDot, activeSub = stateActive, tr(c, "sidebar.status.service_starting")
+		activeDot, activeSub = stateActive, tr("sidebar.status.service_starting")
 	case !isRemote && (s.hasOrphanService("") || s.engineState.State == "orphaned"):
-		activeDot, activeSub = stateWarning, tr(c, "services.page.summary_orphaned")
+		activeDot, activeSub = stateWarning, tr("services.page.summary_orphaned")
 	case !isRemote && s.engineState.State == "failed":
-		activeDot, activeSub = stateDanger, tr(c, "services.page.summary_failed")
+		activeDot, activeSub = stateDanger, tr("services.page.summary_failed")
 	}
 	return kpiStripItem{
-		Icon: remixicon.Server, Label: tr(c, "services.kpi.active"),
+		Icon: remixicon.Server, Label: tr("services.kpi.active"),
 		Value: fmt.Sprintf("%d", len(active)), Sub: activeSub, DotKind: activeDot, ShowDot: true,
 	}
 }
 
-func (s *viewState) memoryServicesKPIItems(c *ui.Context) (kpiStripItem, kpiStripItem) {
+func (s *viewState) memoryServicesKPIItems() (kpiStripItem, kpiStripItem) {
 	if mem := s.currentMemorySummary(); mem.Known {
-		return knownMemoryKPIItems(c, mem)
+		return knownMemoryKPIItems(mem)
 	}
-	return s.snapshotMemoryKPIItems(c)
+	return s.snapshotMemoryKPIItems()
 }
 
-func knownMemoryKPIItems(c *ui.Context, mem core.ServiceMemoryBudget) (kpiStripItem, kpiStripItem) {
+func knownMemoryKPIItems(mem core.ServiceMemoryBudget) (kpiStripItem, kpiStripItem) {
 	usedSub, availSub := "", ""
 	var barRatio float64
 	showBar, barKind := false, stateSuccess
 	if mem.AvailableGB > 0 {
-		usedSub = trf(c, "services.kpi.memory_budget_sub", "available", fmt.Sprintf("%.1f", mem.AvailableGB))
+		usedSub = trf("services.kpi.memory_budget_sub", "available", fmt.Sprintf("%.1f", mem.AvailableGB))
 		barRatio, showBar = mem.UsedGB/mem.AvailableGB, true
 		barKind = pick(barRatio >= 0.98, stateDanger, pick(barRatio >= 0.85, stateWarning, stateSuccess))
 	}
 	if mem.TotalGB > 0 {
-		availSub = trf(c, "services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
+		availSub = trf("services.kpi.memory_total_sub", "total", fmt.Sprintf("%.0f", mem.TotalGB))
 	}
 	usedItem := kpiStripItem{
-		Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"),
+		Icon: remixicon.Activity, Label: tr("services.kpi.memory_used"),
 		Value: fmt.Sprintf("%.1f", mem.UsedGB), Unit: "GiB", Sub: usedSub,
 	}
 	availItem := kpiStripItem{
-		Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"),
+		Icon: remixicon.Cpu, Label: tr("services.kpi.memory_available"),
 		Value: fmt.Sprintf("%.1f", mem.RemainingGB), Unit: "GiB", Sub: availSub,
 		ShowBar: showBar && availSub == "", BarRatio: barRatio, BarKind: barKind,
 	}
 	return usedItem, availItem
 }
 
-func (s *viewState) snapshotMemoryKPIItems(c *ui.Context) (kpiStripItem, kpiStripItem) {
+func (s *viewState) snapshotMemoryKPIItems() (kpiStripItem, kpiStripItem) {
 	availVal, availSub := "—", ""
-	if avail, total, ok := s.deviceSnapshotMemoryStrings(c); ok {
+	if avail, total, ok := s.deviceSnapshotMemoryStrings(); ok {
 		if avail != "" {
 			availVal = avail
 		}
 		if total != "" {
-			availSub = trf(c, "services.page.summary_memory", "available", pick(avail != "", avail, tr(c, "common.unknown")), "total", total)
+			availSub = trf("services.page.summary_memory", "available", pick(avail != "", avail, tr("common.unknown")), "total", total)
 		}
 	}
-	usedItem := kpiStripItem{Icon: remixicon.Activity, Label: tr(c, "services.kpi.memory_used"), Value: "—"}
-	availItem := kpiStripItem{Icon: remixicon.Cpu, Label: tr(c, "services.kpi.memory_available"), Value: availVal, Sub: availSub}
+	usedItem := kpiStripItem{Icon: remixicon.Activity, Label: tr("services.kpi.memory_used"), Value: "—"}
+	availItem := kpiStripItem{Icon: remixicon.Cpu, Label: tr("services.kpi.memory_available"), Value: availVal, Sub: availSub}
 	return usedItem, availItem
 }
 
@@ -147,37 +148,37 @@ func (s *viewState) pendingStandalonePreparations() []pendingServicePrep {
 	return out
 }
 
-func (s *viewState) renderPreparingServiceCard(c *ui.Context, prep pendingServicePrep) {
-	t := tokens(c)
+func (s *viewState) renderPreparingServiceCard(prep pendingServicePrep) {
+	t := tokens()
 	outerR, pad := t.Radius.Surface, t.Card.Padding
 	innerR := concentricRadius(outerR, pad)
 	ctxStr := formatContextTokens(prep.contextSize)
-	applyMaterial(c, ui.Column(c.Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine))).FillWidth().MinHeight(140).Padding(pad).Gap(t.Space.Rel.Tight), materialCard).Radius(outerR).Children(func() {
-		hWrap(c, t.Space.Rel.Tight, func() {
-			modelIconBox(c, s.modelIconHint(prep.model), 28, innerR)
-			truncTextMiddle(c, prep.model, t.Type.CardTitle, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
+	applyMaterial(ui.Column().Key("preparing-service-card-"+core.ServiceIDFor(prep.model, prep.engine)).Style(style.Width(style.Fill), style.MinHeight(140), style.Padding(pad), style.Gap(t.Space.Rel.Tight)), materialCard).Style(style.Radius(outerR)).Children(func() {
+		hWrap(t.Space.Rel.Tight, func() {
+			modelIconBox(s.modelIconHint(prep.model), 28, innerR)
+			truncTextMiddle(prep.model, t.Type.CardTitle, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if prep.engine != "" {
-				s.enginePill(c, prep.engine)
+				s.enginePill(prep.engine)
 			}
 			if ctxStr != "" {
-				smBadge(c, ctxStr, stateNeutral, badgeOutline)
+				smBadge(ctxStr, stateNeutral, badgeOutline)
 			}
-			hCenter(c, t.Space.Rel.Atomic, func() {
-				dotLoader(c, dots.PatternOrbit, 14, t.Color.Active.Solid, "")
-				smBadge(c, tr(c, "models.serve.badge.preparing"), stateActive, badgeSoft)
+			hCenter(t.Space.Rel.Atomic, func() {
+				dotLoader(dots.PatternOrbit, 14, t.Color.Active.Solid, "")
+				smBadge(tr("models.serve.badge.preparing"), stateActive, badgeSoft)
 			})
 		})
-		progressBar(c, -1, tr(c, "sidebar.status.service_starting"))
+		progressBar(-1, tr("sidebar.status.service_starting"))
 	})
 }
 
-func applyAccentBorderOverlay(el ui.Element, accent ui.Color, radius float32) {
+func applyAccentBorderOverlay(el ui.Element, accent style.Color, radius float32) {
 	design.ApplyBorderOverlay(el, 1.5, accent, radius)
 }
 
-func serviceStateBadgeMinWidth(c *ui.Context) float32 {
-	loc := contextLocale(c)
-	return dotBadgeMinWidth(c, c.Theme().Rem(.86), 12+tokens(c).Space.Rel.Atomic,
+func serviceStateBadgeMinWidth() float32 {
+	loc := contextLocale()
+	return dotBadgeMinWidth(currentTheme().Rem(.86), 12+tokens().Space.Rel.Atomic,
 		stateLabelFor(loc, "running"), stateLabelFor(loc, "starting"), stateLabelFor(loc, "stopping"),
 		stateLabelFor(loc, "stopped"), stateLabelFor(loc, "failed"))
 }
@@ -215,6 +216,7 @@ func (s *viewState) handleWindowClose(e *mygo.CloseEvent) {
 		e.PreventDefault()
 	}
 	s.quitDialog.open, s.quitDialog.quitApp = true, s.quitDialog.appQuitting
+	s.notify()
 	s.restoreAndFocusWindow()
 }
 
@@ -255,40 +257,47 @@ func (s *viewState) confirmQuitWithServicePolicy(keepRunning bool) {
 	}
 }
 
-func (s *viewState) quitServiceDialog(c *ui.Context) {
+func (s *viewState) quitServiceDialog() {
 	if !s.quitDialog.open {
 		s.quitDialog.quitApp = false
 	}
-	title := tr(c, "services.quit_dialog.title")
-	alertDialogScaffold(c, &s.quitDialog.open, alertDialogSpec{
+	title := tr("services.quit_dialog.title")
+	alertDialogScaffold(&s.quitDialog.open, alertDialogSpec{
 		Key:         "quit-service-confirm-dialog",
 		Title:       title,
 		WidthSpaces: 135,
 		Body: func() {
 			active := s.localStandaloneServices()
 			count := max(1, len(active))
-			msg := trf(c, "services.quit_dialog.message_multi", "count", count)
+			msg := trf("services.quit_dialog.message_multi", "count", count)
 			if len(active) == 1 {
-				msg = trf(c, "services.quit_dialog.message", "model", s.serviceModelTitle(c, active[0]))
+				msg = trf("services.quit_dialog.message", "model", s.serviceModelTitle(active[0]))
 			}
-			prettyText(c, msg).TextColor(tokens(c).Color.FgSecondary)
+			prettyText(msg).Style(style.TextColor(tokens().Color.FgSecondary))
 		},
 		Actions: func() {
-			button(c, tr(c, "common.cancel")).OnClick(func() {
+			button(tr("common.cancel")).OnClick(func() {
 				s.quitDialog.open, s.quitDialog.quitApp, s.quitDialog.appQuitting = false, false, false
+				s.notify()
 			})
-			dangerButton(c, tr(c, "services.quit_dialog.stop_all_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(false) })
-			primaryButton(c, tr(c, "services.quit_dialog.keep_and_quit")).OnClick(func() { s.confirmQuitWithServicePolicy(true) })
+			dangerButton(tr("services.quit_dialog.stop_all_and_quit")).OnClick(func() {
+				s.confirmQuitWithServicePolicy(false)
+				s.notify()
+			})
+			primaryButton(tr("services.quit_dialog.keep_and_quit")).OnClick(func() {
+				s.confirmQuitWithServicePolicy(true)
+				s.notify()
+			})
 		},
 	})
 }
 
-func (s *viewState) serviceDrawersAndDialogs(c *ui.Context) {
-	s.serviceUsageDrawer(c)
-	s.serviceParamsDrawer(c)
-	s.deletePresetDialog(c)
-	s.quitServiceDialog(c)
-	s.extConnCheckDialog(c)
-	s.processCloseDialog(c)
-	s.magpieConnectDialog(c)
+func (s *viewState) serviceDrawersAndDialogs() {
+	s.serviceUsageDrawer()
+	s.serviceParamsDrawer()
+	s.deletePresetDialog()
+	s.quitServiceDialog()
+	s.extConnCheckDialog()
+	s.processCloseDialog()
+	s.magpieConnectDialog()
 }

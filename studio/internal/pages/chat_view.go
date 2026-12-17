@@ -5,177 +5,16 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
-	"inferyard/studio/internal/dots"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) renderChatNavRow(c *ui.Context) {
-	if !s.hasRunningChatTargets() {
-		return
-	}
-	t := tokens(c)
-	active := canonicalPageID(s.selected) == "chat"
-	label := tr(c, "chat.nav.label")
-	fg := pick(active, t.Color.FgPrimary, t.Color.FgSecondary)
-	iconFg := pick(active, t.Color.Accent, t.Color.FgSecondary)
-	row := ui.Row(c.Key("nav-chat")).FillWidth().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedY).Radius(t.Radius.Control).
-		Transition(collapseTransition(c)).
-		Role(ui.RoleButton).Focusable().AccessSelected(active).Label(label)
-	if active {
-		row.Background(t.Color.AccentSelection)
-	} else if row.Pressed() || row.Hovered() {
-		row.Background(pick(row.Pressed(), t.Color.SurfacePressed, t.Color.SurfaceHover))
-		fg, iconFg = t.Color.FgPrimary, t.Color.FgPrimary
-	}
-	if row.Clicked() {
-		s.pendingDestructive = destructiveRequest{}
-		s.selectPage("chat")
-	}
-	var txt ui.Element
-	row.Children(func() {
-		sidebarIconSlot(c, func() { remixicon.Icon(c, remixicon.MessageSquare, 15, iconFg, row) })
-		txt = ui.Text(c, label).FontSize(t.Type.Body).TextColor(fg).Grow(1).MinWidth(0).SingleLine()
-		if active {
-			txt.Bold()
-		}
-		if s.chatIsStreaming() || len(s.chat.sessions) > 0 {
-			pillFont := c.Theme().Rem(.78)
-			trailMinW := max(float32(28), tabularSampleWidth(c, "99+", pillFont, 700)+12)
-			ui.Box(c.Key("nav-chat-trail")).Shrink(0).MinWidth(trailMinW).MinHeight(16).
-				AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				if s.chatIsStreaming() {
-					dotLoader(c, dots.PatternTyping, 12, t.Color.Accent, "")
-				} else {
-					renderSidebarCountPill(c, fmt.Sprintf("%d", len(s.chat.sessions)), false)
-				}
-			})
-		}
-	})
-	tooltipOnParentIfTruncated(c, row, txt, label, t.Type.Body, pick(active, 700, 400))
-}
-
-func (s *viewState) chatPageHeader(c *ui.Context) pageHeaderSpec {
-	targets := s.chatTargets()
-	target := s.activeChatTarget()
-	tightHeader := compactForWidth(c, estimatedContentWidth(c), 680)
-	return pageHeaderSpec{
-		title: tr(c, "chat.nav.label"),
-		badges: func() {
-			s.renderChatHeaderModelPicker(c, targets, target)
-			switch {
-			case s.chatActiveSessionStreaming():
-				ui.Row(c.Key("chat-header-status-streaming")).Shrink(0).AlignItems(ui.Center).
-					Transition(collapseTransition(c)).Children(func() {
-					adaptiveStatusBadge(c, tr(c, "chat.status.streaming"), stateActive, badgeOptions{Size: sizeSM, Style: badgeDot, Live: true}, tightHeader)
-				})
-			case target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened:
-				ui.Row(c.Key("chat-header-status-unmapped")).Shrink(0).AlignItems(ui.Center).
-					Transition(collapseTransition(c)).Children(func() {
-					adaptiveStatusBadge(c, tr(c, "chat.badge.unmapped"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeDot}, tightHeader)
-				})
-			}
-		},
-		actions: func() {
-			if target != nil && target.ContextLength > 0 {
-				s.renderChatContextPill(c, target.ContextLength)
-			}
-			headerPlainIconButton(c, remixicon.History, tr(c, "chat.action.history")).
-				OnClick(func() { s.chat.historyOpen = true })
-			headerPlainIconButton(c, remixicon.SlidersHorizontal, tr(c, "chat.action.params")).
-				OnClick(func() {
-					s.syncChatParamInputs()
-					s.chat.paramsOpen = true
-				})
-			ui.Box(c).Width(1).Height(16).Shrink(0).Background(tokens(c).Color.BorderSubtle)
-			headerPrimaryCTAButton(c, remixicon.Plus, tr(c, "chat.action.new_chat"), "").
-				OnClick(s.chatNewSession)
-		},
-	}
-}
-
-func (s *viewState) renderChatHeaderModelPicker(c *ui.Context, targets []chatTarget, target *chatTarget) {
-	if len(targets) == 0 || target == nil {
-		return
-	}
-	t := tokens(c)
-	chosen := s.chat.selectedTargetID
-	currentLabel := target.displayLabel(c)
-	pickerLabel := tr(c, "chat.target.label")
-	contentW := estimatedContentWidth(c)
-	pickerMaxW := max(float32(160), min(float32(380), contentW*0.42))
-	sel := studioSelect(c.Key("chat-target-select"), &chosen)
-	var triggerTxt ui.Element
-	sel.Trigger.MinHeight(t.Control.SM).MinWidth(0).MaxWidth(pickerMaxW).
-		Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX).Radius(t.Radius.Control).
-		Transition(siblingPositionTransition(c)).
-		Label(pickerLabel).Value(currentLabel).Children(func() {
-		triggerTxt = ui.Text(c, currentLabel).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).
-			Grow(1).MinWidth(0).SingleLine().TruncateMiddle()
-	})
-	tooltipOnParentIfTruncated(c, sel.Trigger, triggerTxt, currentLabel, t.Type.Caption, 400)
-	sel.Popup(func(panel ui.Element) {
-		winW, _ := c.Size()
-		maxPopupW := max(float32(220), min(float32(420), winW-32))
-		panel.MinWidth(min(pickerMaxW, maxPopupW)).MaxWidth(maxPopupW)
-		verticalFadeScroll(c, "chat-target-list", 280, pickerLabel, func() {
-			for _, cand := range targets {
-				lbl := cand.displayLabel(c)
-				active := cand.ID == chosen
-				item := sel.Item(cand.ID).Label(lbl)
-				var overflowed bool
-				item.Children(func() {
-					ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Space.Rel.Tight).Children(func() {
-						_, overflowed = fadedMenuText(c, lbl, t.Type.Caption, pick(active, 500, 400), t.Color.FgPrimary)
-						ui.Box(c).Size(13, 13).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							if active {
-								design.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Accent).Role(ui.RoleNone)
-							}
-						})
-					})
-				})
-				if overflowed {
-					studioTooltip(c, item, lbl)
-				}
-			}
-		})
-	})
-	if sel.Trigger.Changed() && chosen != s.chat.selectedTargetID {
-		s.chatSelectTarget(chosen)
-	}
-}
-
-func (s *viewState) renderChatContextPill(c *ui.Context, limit int) {
-	t := tokens(c)
-	used := s.chatEstimatedContextTokens()
-	ratio := min(1.0, float64(used)/float64(max(1, limit)))
-	bg, border, fg := t.Color.Sunken, t.Color.BorderSubtle, t.Color.FgSecondary
-	switch {
-	case ratio >= 0.9:
-		sc := stateScale(c, stateDanger)
-		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
-	case ratio >= 0.75:
-		sc := stateScale(c, stateWarning)
-		bg, border, fg = sc.SubtleBg, sc.Border, sc.Fg
-	}
-	text := fmt.Sprintf("%s / %s", formatContextK(used), formatContextK(limit))
-	sampleText := fmt.Sprintf("999.9K / %s", formatContextK(limit))
-	pillMinW := tabularSampleWidth(c, sampleText, t.Type.ShellDetail, 400) + 18
-	meter := ui.Row(c.Key("chat-context-meter")).Shrink(0).Height(24).MinWidth(pillMinW).
-		AlignItems(ui.Center).Justify(ui.Center).
-		Padding(0, t.Space.Inset.MicroX).Radius(t.Radius.Full).Background(bg).Border(1, border)
-	meter.Children(func() {
-		ui.Text(c, text).FontSize(t.Type.ShellDetail).FontFeatures("tnum").TextColor(fg).SingleLine()
-	})
-	studioTooltip(c, meter, fmt.Sprintf("%s · %s (%.0f%%)", tr(c, "chat.context.label"), text, ratio*100))
-}
-
-func (s *viewState) chatView(c *ui.Context) {
-	s.renderChatMessagesStage(c)
-	s.renderChatComposer(c)
+func (s *viewState) chatView() {
+	s.renderChatMessagesStage()
+	s.renderChatComposer()
 }
 
 func (s *viewState) resetChatFollowOnSessionSwitch() {
@@ -189,7 +28,8 @@ func (s *viewState) resetChatFollowOnSessionSwitch() {
 }
 
 func (s *viewState) updateChatAutoFollowOnScroll(activeStreaming bool) (maxYChanged bool) {
-	curY, curMaxY := s.chat.scroll.Y, s.chat.scroll.MaxY
+	sc := s.chat.scrollState()
+	curY, curMaxY := ui.Untrack(sc.Y), ui.Untrack(sc.MaxY)
 	userScrolledUp := curY < s.chat.lastScrollY-1 && curY < curMaxY-1
 	if userScrolledUp {
 		s.chat.autoFollow = false
@@ -216,21 +56,22 @@ func (s *viewState) pollChatStreamStatusChange(sess *core.ChatSession) bool {
 	return changed
 }
 
-func (s *viewState) settleChatAutoFollow(c *ui.Context, activeStreaming, changed bool) {
+func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
+	c := ui.Current()
 	now := c.Now()
-	settleDur := design.MotionAccordion.Dur(c, design.MotionAccordion.Tokens(c).Duration) + 40*time.Millisecond
+	settleDur := design.MotionAccordion.Dur(design.MotionAccordion.Tokens().Duration) + 40*time.Millisecond
 	if activeStreaming || changed {
-		if motionAnimated(c) {
+		if motionAnimated() {
 			s.chat.followSettleUntil = now.Add(settleDur)
 		} else if changed {
 			s.chat.followSettleUntil = now
 		}
 	}
-	s.chat.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+	s.chat.scrollState().ScrollTo(0, math.MaxFloat32, ui.Animation{})
 	if activeStreaming {
 		return
 	}
-	if !motionAnimated(c) {
+	if !motionAnimated() {
 		if !changed {
 			s.chat.autoFollow = false
 			s.chat.followSettleUntil = time.Time{}
@@ -239,11 +80,13 @@ func (s *viewState) settleChatAutoFollow(c *ui.Context, activeStreaming, changed
 	}
 	if s.chat.followSettleUntil.IsZero() {
 		s.chat.followSettleUntil = now.Add(settleDur)
-		c.After(16 * time.Millisecond)
+		cancel := c.After(16*time.Millisecond, func() { s.notify() })
+		ui.OnCleanup(cancel)
 		return
 	}
 	if now.Before(s.chat.followSettleUntil) {
-		c.After(16 * time.Millisecond)
+		cancel := c.After(16*time.Millisecond, func() { s.notify() })
+		ui.OnCleanup(cancel)
 		return
 	}
 	s.chat.autoFollow = false
@@ -258,7 +101,7 @@ func (s *viewState) chatActiveSessionAnimating(sess *core.ChatSession) bool {
 	return s.streams.IsActive("chat-body-"+last.ID) || s.streams.IsActive("chat-think-"+last.ID)
 }
 
-func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
+func (s *viewState) syncChatAutoFollow(sess *core.ChatSession) {
 	s.resetChatFollowOnSessionSwitch()
 	activeStreaming := s.chatActiveSessionStreaming() || s.chatActiveSessionAnimating(sess)
 	maxYChanged := s.updateChatAutoFollowOnScroll(activeStreaming)
@@ -266,129 +109,154 @@ func (s *viewState) syncChatAutoFollow(c *ui.Context, sess *core.ChatSession) {
 	if !s.chat.autoFollow {
 		return
 	}
-	s.settleChatAutoFollow(c, activeStreaming, statusChanged || maxYChanged)
+	s.settleChatAutoFollow(activeStreaming, statusChanged || maxYChanged)
 }
 
-func (s *viewState) renderChatMessagesStage(c *ui.Context) {
-	t := tokens(c)
+func (s *viewState) renderChatMessagesStage() {
+	t := tokens()
 	sess, target := s.activeChatSession(), s.activeChatTarget()
-	s.syncChatAutoFollow(c, sess)
-	stageHost := ui.Column(c.Key("chat-messages-stage")).Grow(1).MinHeight(0).FillWidth()
-	msgHandles := ui.Local(stageHost, "chat-msg-handles", func() map[string]*ui.Handle { return map[string]*ui.Handle{} })
+	scSt := s.chat.scrollState()
+	s.syncChatAutoFollow(sess)
+	stageHost := ui.Column().Key("chat-messages-stage").Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill))
+	msgTargets := map[string]ui.Element{}
+	ui.Watch(func() [2]float32 { return [2]float32{scSt.Y(), scSt.MaxY()} }, func(cur, _ [2]float32) {
+		curY, curMaxY := cur[0], cur[1]
+		activeStreaming := s.chatActiveSessionStreaming() || s.chatActiveSessionAnimating(sess)
+		if curY < s.chat.lastScrollY-1 && curY < curMaxY-1 {
+			s.chat.autoFollow = false
+			s.chat.followSettleUntil = time.Time{}
+		} else if activeStreaming && curY > s.chat.lastScrollY+1 && curMaxY-curY <= 4 {
+			s.chat.autoFollow = true
+		}
+		s.chat.lastScrollY, s.chat.lastScrollMaxY = curY, curMaxY
+		if activeStreaming && s.chat.autoFollow && curMaxY > curY+1 {
+			scSt.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+		}
+	})
 	stageHost.Children(func() {
-		sc := ui.Scroll(c.Key("chat-messages-scroll-" + s.chat.activeSessionID)).Grow(1).MinHeight(0).FillWidth().
-			TrackScroll(&s.chat.scroll).Scrollbars(false)
+		sc := ui.ScrollView().Key("chat-messages-scroll-"+s.chat.activeSessionID).Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).
+			TrackScroll(scSt).Scrollbars(false)
 		scRect := sc.Bounds()
 		if scRect.W <= 0 || scRect.H <= 0 {
 			scRect = sc.LayoutBounds()
 		}
 		sc.Children(func() {
-			design.WithParentScrollViewport(c, scRect, s.chat.scroll.Y, func() {
-				chatCol := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-					Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Scale.S7, t.Space.Inset.Page).Gap(t.Space.Rel.Group)
-				chatColW := containerWidth(c, chatCol, min(float32(760), s.shellContentAreaWidth(c)))
+			design.WithParentScrollViewport(scRect, ui.Untrack(scSt.Y), func() {
+				chatCol := ui.Column().Style(
+					style.Width(style.Fill), style.MaxWidth(760), style.AlignSelf(style.Center),
+					style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Scale.S7, t.Space.Inset.Page),
+					style.Gap(t.Space.Rel.Group),
+				)
+				chatColW := containerWidth(chatCol, min(float32(760), s.shellContentAreaWidth()))
 				chatInnerW := max(float32(220), chatColW-t.Space.Inset.Page*2)
 				chatCol.Children(func() {
-					withContainerWidthHint(c, chatInnerW, func() {
-						s.feedback(c)
+					withContainerWidthHint(chatInnerW, func() {
+						s.feedback()
 						needTunnel := target != nil && target.IsRemote && target.NeedsTunnel && !target.TunnelOpened
-						collapseReveal(c, "chat-remote-tunnel-reveal", needTunnel, t.Space.Rel.Atomic, func() {
+						collapseReveal("chat-remote-tunnel-reveal", needTunnel, t.Space.Rel.Atomic, func() {
 							if target != nil {
-								s.renderChatRemoteTunnelNotice(c, target)
+								s.renderChatRemoteTunnelNotice(target)
 							}
 						})
-						compactNoticeReveal(c, "chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
-							t.Space.Rel.Atomic, stateWarning, tr(c, "chat.notice.benchmark_busy"))
+						compactNoticeReveal("chat-bench-busy-reveal", target != nil && target.BusyBenchmark,
+							t.Space.Rel.Atomic, stateWarning, tr("chat.notice.benchmark_busy"))
 
 						if sess == nil || len(sess.Messages) == 0 {
-							s.renderChatReadyEmpty(c, target)
+							s.renderChatReadyEmpty(target)
 							return
 						}
 						for idx := range sess.Messages {
 							msg := &sess.Messages[idx]
-							h := (*msgHandles)[msg.ID]
-							if h == nil {
-								h = &ui.Handle{}
-								(*msgHandles)[msg.ID] = h
-							}
+							var el ui.Element
 							isLast := idx == len(sess.Messages)-1
-							s.renderChatMessage(c, msg, idx, isLast, h)
+							s.renderChatMessage(msg, idx, isLast, &el)
+							msgTargets[msg.ID] = el
 						}
 					})
 				})
 			})
 		})
 
-		if s.chat.scroll.Y > 4 {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(16).Height(18).PassThrough().
-				Gradient(t.Color.Canvas, t.Color.Canvas.Alpha(0), 180)
-		}
+		ui.Show(func() bool { return scSt.Y() > 4 }, func() {
+			ui.Box().Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(16), style.Height(18),
+				ui.GradientFill(ui.LinearGradient{From: t.Color.Canvas, To: t.Color.Canvas.Alpha(0), Angle: 180}),
+			).PassThrough(true)
+		})
 
 		var landmarks []design.ScrollbarLandmark
 		if sess != nil && len(sess.Messages) > 0 {
-			landmarks = buildChatTurnLandmarks(c, sess.Messages, *msgHandles)
+			landmarks = buildChatTurnLandmarks(sess.Messages, msgTargets)
 		}
-		design.RenderOverlayScrollbars(c, stageHost, sc, design.OverlayScrollbarOptions{
+		design.RenderOverlayScrollbars(stageHost, sc, design.OverlayScrollbarOptions{
 			Key:          "chat-" + s.chat.activeSessionID,
-			Scroll:       &s.chat.scroll,
+			Scroll:       scSt,
 			Vertical:     true,
 			SurfaceColor: t.Color.Canvas,
 			Landmarks:    landmarks,
-			OnUserScroll: func() { s.chat.autoFollow = false },
+			OnUserScroll: func() {
+				s.chat.autoFollow = false
+				s.notify()
+			},
 		})
 
-		awayFromBottom := !s.chat.autoFollow && s.chat.scroll.MaxY > 72 && (s.chat.scroll.MaxY-s.chat.scroll.Y) > 72
-		if awayFromBottom {
-			jumpLabel := tr(c, "chat.action.scroll_bottom")
-			ui.Row(c).Absolute().Left(0).Right(0).Bottom(10).Justify(ui.Center).PassThrough().Children(func() {
-				btn := ui.ButtonBase(c.Key("chat-scroll-bottom")).MinHeight(30).Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact).
-					AlignItems(ui.Center).Justify(ui.Center).
-					Radius(t.Radius.Full).Background(t.Color.Elevated).Border(1, t.Color.BorderDefault).
-					Label(jumpLabel)
+		ui.Show(func() bool {
+			return !s.chat.autoFollow && scSt.MaxY() > 72 && (scSt.MaxY()-scSt.Y()) > 72
+		}, func() {
+			jumpLabel := tr("chat.action.scroll_bottom")
+			ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(10), style.Justify(style.Center)).PassThrough(true).Children(func() {
+				btn := ui.ButtonBase().Key("chat-scroll-bottom").Style(
+					style.MinHeight(30), style.Padding(0, t.Space.Inset.ControlX, 0, t.Space.Inset.ControlCompact),
+					style.Align(style.Center), style.Justify(style.Center), style.Radius(t.Radius.Full),
+					style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
+					style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
+				).Label(jumpLabel)
 				applyShadow(btn, t.Elevation.XS)
-				if btn.Hovered() {
-					btn.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderStrong)
-				}
-				if btn.Clicked() {
+				btn.OnClick(func() {
 					s.chatScrollToBottom()
-				}
+					s.notify()
+				})
 				btn.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(t.Space.Rel.Atomic).Children(func() {
-						design.Icon(c, remixicon.ChevronDown).Size(14, 14).TextColor(t.Color.FgPrimary).Role(ui.RoleNone)
-						ui.Text(c, jumpLabel).FontSize(t.Type.Caption).FontWeight(500).TextColor(t.Color.FgPrimary).SingleLine()
+					ui.Row().Style(style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+						design.Icon(remixicon.ChevronDown).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgPrimary)).Role(ui.RoleNone)
+						ui.Text(jumpLabel).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					})
 				})
 			})
-		}
+		})
 	})
 }
 
-func (s *viewState) renderChatRemoteTunnelNotice(c *ui.Context, target *chatTarget) {
-	t := tokens(c)
-	sc := stateScale(c, stateWarning)
-	ui.Row(c.Key("chat-remote-tunnel-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Space.Rel.Tight).
-		Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX).Radius(12).
-		Background(sc.SubtleBg).Border(1, sc.Border).Children(func() {
-		design.Icon(c, remixicon.Link).Size(15, 15).Shrink(0).TextColor(sc.Fg).Role(ui.RoleNone)
-		prettyText(c, trf(c, "chat.notice.remote_unmapped", "machine", target.MachineName)).
-			FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).Grow(1).MinWidth(180)
-		tactileLabeledButton(c, labeledActionPrimary, remixicon.Link, tr(c, "chat.action.open_tunnel")).
-			OnClick(s.chatOpenRemoteTunnel)
+func (s *viewState) renderChatRemoteTunnelNotice(target *chatTarget) {
+	t := tokens()
+	sc := stateScale(stateWarning)
+	ui.Row().Key("chat-remote-tunnel-banner").Style(
+		style.Width(style.Fill), style.Wrap(true), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
+		style.Radius(12), style.Background(sc.SubtleBg), style.BorderWidth(1), style.BorderColor(sc.Border),
+	).Children(func() {
+		design.Icon(remixicon.Link).Style(style.Width(15), style.Height(15), style.NoShrink(true), style.TextColor(sc.Fg)).Role(ui.RoleNone)
+		prettyText(trf("chat.notice.remote_unmapped", "machine", target.MachineName)).
+			Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(180))
+		tactileLabeledButton(labeledActionPrimary, remixicon.Link, tr("chat.action.open_tunnel")).
+			OnClick(func() {
+				s.chatOpenRemoteTunnel()
+				s.notify()
+			})
 	})
 }
 
-func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
-	t := tokens(c)
-	host := ui.Column(c.Key("chat-empty-ready")).FillWidth().MinWidth(0).Gap(t.Space.Rel.Chapter).Padding(t.Space.Scale.S12, 0, 0, 0)
-	containerW := containerWidth(c, host, 0)
+func (s *viewState) renderChatReadyEmpty(target *chatTarget) {
+	t := tokens()
+	host := ui.Column().Key("chat-empty-ready").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Chapter), style.Padding(t.Space.Scale.S12, 0, 0, 0))
+	containerW := containerWidth(host, 0)
 	host.Children(func() {
 		if target != nil {
 			headingKey := pick(target.ready(), "chat.empty.ready_heading", "chat.empty.pending_heading")
-			vStack(c, t.Space.Rel.Tight, func() {
-				ui.Text(c, trf(c, headingKey, "model", target.ModelName)).FontWeight(600).
-					FontSize(t.Type.PageTitle).TextColor(t.Color.FgPrimary).MinWidth(0)
-				ui.Text(c, trf(c, "chat.empty.ready_meta", "engine", target.EngineName, "ctx", formatContextK(target.ContextLength))).
-					FontSize(t.Type.Body).FontFeatures("tnum").TextColor(t.Color.FgSecondary).MinWidth(0)
+			vStack(t.Space.Rel.Tight, func() {
+				ui.Text(trf(headingKey, "model", target.ModelName)).Style(style.FontWeight(600), style.FontSize(t.Type.PageTitle), style.TextColor(t.Color.FgPrimary), style.MinWidth(0))
+				ui.Text(trf("chat.empty.ready_meta", "engine", target.EngineName, "ctx", formatContextK(target.ContextLength))).
+					Style(style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0))
 			})
 		}
 		starters := []struct{ titleKey, promptKey string }{
@@ -397,30 +265,37 @@ func (s *viewState) renderChatReadyEmpty(c *ui.Context, target *chatTarget) {
 			{"chat.starter.json_title", "chat.starter.json_prompt"},
 			{"chat.starter.summary_title", "chat.starter.summary_prompt"},
 		}
-		cols := gridColumnsForWidth(c, containerW, 240, t.Space.Rel.Group, 2)
+		cols := gridColumnsForWidth(containerW, 240, t.Space.Rel.Group, 2)
 		disabled := target == nil || !target.ready() || s.chatIsStreaming()
-		ui.Grid(c).FillWidth().Columns(cols).Gap(t.Space.Rel.Group).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 			for i, item := range starters {
-				title := tr(c, item.titleKey)
-				prompt := tr(c, item.promptKey)
-				card := ui.Column(c.Key(fmt.Sprintf("chat-starter-%d", i))).FillWidth().MinWidth(0).
-					Gap(t.Space.Rel.Atomic).Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface).Radius(14).
-					Background(t.Color.Surface).Border(1, t.Color.BorderSubtle).
-					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(title)
-				if !disabled && card.Pressed() {
-					card.Background(t.Color.SurfacePressed).Border(1, t.Color.BorderStrong)
-				} else if !disabled && card.Hovered() {
-					card.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
+				title := tr(item.titleKey)
+				prompt := tr(item.promptKey)
+				cardAttrs := []style.Attr{
+					style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic),
+					style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), style.Radius(14),
+					style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle),
 				}
-				if !disabled && card.Clicked() {
-					s.chatSendPrompt(prompt)
+				if !disabled {
+					cardAttrs = append(cardAttrs,
+						style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderDefault)),
+						style.Pressed(style.Background(t.Color.SurfacePressed), style.BorderColor(t.Color.BorderStrong)),
+					)
+				}
+				card := ui.Column().Key(fmt.Sprintf("chat-starter-%d", i)).Style(cardAttrs...).
+					Role(ui.RoleButton).Focusable().Disabled(disabled).Label(title)
+				if !disabled {
+					card.OnClick(func() {
+						s.chatSendPrompt(prompt)
+						s.notify()
+					})
 				}
 				var titleEl ui.Element
 				card.Children(func() {
-					titleEl = ui.Text(c, title).FontWeight(600).FontSize(t.Type.Caption).TextColor(t.Color.FgPrimary).MinWidth(0).MaxLines(2)
-					ui.Text(c, prompt).FontSize(t.Type.Caption).LineHeight(1.45).TextColor(t.Color.FgSecondary).MinWidth(0)
+					titleEl = ui.Text(title).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.MaxLines(2))
+					ui.Text(prompt).Style(style.FontSize(t.Type.Caption), style.LineHeight(1.45), style.TextColor(t.Color.FgSecondary), style.MinWidth(0))
 				})
-				tooltipOnParentIfTruncated(c, card, titleEl, title, t.Type.Caption, 600)
+				tooltipOnParentIfTruncated(card, titleEl, title, t.Type.Caption, 600)
 			}
 		})
 	})
