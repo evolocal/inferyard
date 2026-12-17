@@ -211,7 +211,7 @@ func (s *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 		})
 		modeIdx := pick(l.mode == sweepModeCombo, 0, 1)
 		host := ui.Column().Key("sweep-mode-panels").Style(style.Width(style.Fill), sizeHeightTransition())
-		swap := beginViewSwap(host, fmt.Sprint(modeIdx), modeIdx, true)
+		swap := beginViewSwapKeyed("pages.sweep.mode", host, fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
 				panel := ui.Column().Key("sweep-mode-panel-0").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))

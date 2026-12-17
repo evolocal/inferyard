@@ -53,6 +53,13 @@ func NewShell(options ShellOptions) *Shell {
 	return s
 }
 
+// NewHeadless constructs a Shell and its root view closure without creating an
+// OS window, for headless ui.NewTester verification.
+func NewHeadless(options ShellOptions) (*Shell, func()) {
+	s := newShell(options)
+	return s, s.view
+}
+
 const (
 	defaultWindowWidth  = 820
 	defaultWindowHeight = 740

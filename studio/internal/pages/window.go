@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -209,6 +210,7 @@ type viewState struct {
 	service *core.Service
 	shell   *sidebar.Shell
 	win       *mygo.Window
+	hubMu     sync.Mutex
 	uiRev     *ui.Signal[uint64]
 	boundHubs []*windowSignalHub
 
@@ -348,16 +350,26 @@ func (s *viewState) selectTask(id string) {
 }
 
 type reactiveSectionKey struct {
-	rev         uint64
-	hubRev      uint64
-	streamTick  uint64
-	delayedTick uint64
-	theme       *ui.Theme
-	prefs       ui.Preferences
-	size        ui.Size
+	rev          uint64
+	hubRev       uint64
+	streamTick   uint64
+	delayedTick  uint64
+	leftExpanded bool
+	theme        *ui.Theme
+	prefs        ui.Preferences
+	size         ui.Size
+}
+
+type reactiveSectionOpts struct {
+	trackStreams bool
+	trackSidebar bool
 }
 
 func (s *viewState) reactiveSection(fn func()) func() {
+	return s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, fn)
+}
+
+func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) func() {
 	return func() {
 		c := safeCurrentContext()
 		hub := activeWindowHub()
@@ -371,8 +383,13 @@ func (s *viewState) reactiveSection(fn func()) func() {
 		hasLast := false
 		ui.DynamicOn(func() reactiveSectionKey {
 			k := reactiveSectionKey{
-				rev:        s.revSig().Get(),
-				streamTick: s.streams.Tick().Get(),
+				rev: s.revSig().Get(),
+			}
+			if opts.trackStreams {
+				k.streamTick = s.streams.Tick().Get()
+			}
+			if opts.trackSidebar && s.shell != nil {
+				k.leftExpanded = s.shell.LeftExpanded()
 			}
 			if hub != nil {
 				k.hubRev = hub.rev.Get()
@@ -400,9 +417,14 @@ func (s *viewState) reactiveSection(fn func()) func() {
 }
 
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
-	options := pageShellOptions(title, "inferyard-studio-main", s.reactiveSection(s.leftNav), s.reactiveSection(s.contentView))
-	options.LeftHeader = s.reactiveSection(s.shellLeftHeader)
-	options.ContentTitle = s.reactiveSection(func() { s.shellContentTitle(nil) })
+	options := pageShellOptions(
+		title,
+		"inferyard-studio-main",
+		s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav),
+		s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, s.contentView),
+	)
+	options.LeftHeader = s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader)
+	options.ContentTitle = s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) })
 	options.Theme = func() *ui.Theme {
 		s.revSig().Get()
 		if hub := activeWindowHub(); hub != nil {

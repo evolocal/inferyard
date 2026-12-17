@@ -39,10 +39,11 @@ type HoverCoordinator struct {
 	groupStack [8]uint64
 	groupDepth int
 
-	suppressed   map[uint64]ui.Element
-	activeKey    *ui.Signal[string]
-	dismissedKey *ui.Signal[string]
-	touchID      uint64
+	suppressed     map[uint64]ui.Element
+	activeKey      *ui.Signal[string]
+	dismissedKey   *ui.Signal[string]
+	touchID        uint64
+	inputListeners []func(ui.InputEvent)
 }
 
 func FrameNow() time.Time {
@@ -117,6 +118,11 @@ func SyncHoverCoordinator() *HoverCoordinator {
 				coord.clearTouch()
 			}
 		}
+		for _, fn := range coord.inputListeners {
+			if fn != nil {
+				fn(ev)
+			}
+		}
 	})
 	ui.OnCleanup(func() {
 		coord.attached = false
@@ -126,6 +132,16 @@ func SyncHoverCoordinator() *HoverCoordinator {
 		}
 	})
 	return coord
+}
+
+// AddWindowInputObserver registers a root-level input listener shared on
+// HoverCoordinator's single ObserveInput slot for the active window.
+func AddWindowInputObserver(fn func(ui.InputEvent)) {
+	if fn == nil {
+		return
+	}
+	coord := SyncHoverCoordinator()
+	coord.inputListeners = append(coord.inputListeners, fn)
 }
 
 func (h *HoverCoordinator) recordPointer(px, py float32, inWin bool, now time.Time) {

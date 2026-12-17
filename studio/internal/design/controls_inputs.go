@@ -72,7 +72,12 @@ func (s *SelectParts[T]) SearchField(query *ui.Signal[string]) *ui.TextInputElem
 
 // Select creates a dropdown choosing selected from options built in Popup.
 func Select[T comparable](selected *ui.Signal[T]) *SelectParts[T] {
-	sel := ui.SelectBase(selected)
+	return SelectOpen(selected, ui.NewSignal(false))
+}
+
+// SelectOpen creates a dropdown whose popup visibility is driven by open.
+func SelectOpen[T comparable](selected *ui.Signal[T], open *ui.Signal[bool]) *SelectParts[T] {
+	sel := ui.SelectBaseOpen(selected, open)
 	styleSelectTrigger(sel.Trigger)
 	return &SelectParts[T]{SelectParts: sel, selected: selected}
 }

@@ -1,22 +1,22 @@
 package pages
 
 import (
+	"runtime"
 	"sync"
-	"time"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/design"
 )
 
-const pressHoldTimeout = 250 * time.Millisecond
-
-type pageCtxKey struct {
-	ctx *ui.Context
-	key any
+type pageCtxBucket struct {
+	mu     sync.Mutex
+	values map[any]any
 }
 
 var (
-	pageCtxMu     sync.Mutex
-	pageCtxStates = map[pageCtxKey]any{}
+	pageCtxBucketsMu sync.Mutex
+	pageCtxBuckets   = map[weak.Pointer[ui.Context]]*pageCtxBucket{}
 )
 
 func safeCurrentContext() (c *ui.Context) {
@@ -41,28 +41,42 @@ func currentWindowSize() ui.Size {
 	return ui.Current().Size().Peek()
 }
 
+func pageContextBucket(c *ui.Context) *pageCtxBucket {
+	wp := weak.Make(c)
+	pageCtxBucketsMu.Lock()
+	if b, ok := pageCtxBuckets[wp]; ok {
+		pageCtxBucketsMu.Unlock()
+		return b
+	}
+	b := &pageCtxBucket{values: map[any]any{}}
+	pageCtxBuckets[wp] = b
+	pageCtxBucketsMu.Unlock()
+	runtime.AddCleanup(c, func(key weak.Pointer[ui.Context]) {
+		pageCtxBucketsMu.Lock()
+		delete(pageCtxBuckets, key)
+		pageCtxBucketsMu.Unlock()
+	}, wp)
+	return b
+}
+
 // pageWindowState returns per-window state keyed by the active *ui.Context,
-// replacing pre-1.0 ui.Local(c.Root(), ...) slots.
+// released automatically when the window context is garbage-collected.
 func pageWindowState[T any](key any, init func() T) *T {
 	c := safeCurrentContext()
 	if c == nil {
 		return nil
 	}
-	k := pageCtxKey{ctx: c, key: key}
-	pageCtxMu.Lock()
-	defer pageCtxMu.Unlock()
-	if v, ok := pageCtxStates[k]; ok {
+	b := pageContextBucket(c)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v, ok := b.values[key]; ok {
 		return v.(*T)
 	}
 	val := new(T)
 	if init != nil {
 		*val = init()
 	}
-	pageCtxStates[k] = val
-	if len(pageCtxStates) > 1024 {
-		clear(pageCtxStates)
-		pageCtxStates[k] = val
-	}
+	b.values[key] = val
 	return val
 }
 
@@ -72,15 +86,21 @@ type boundSignalEntry struct {
 	sync func()
 }
 
+type persistedSelectState struct {
+	open  *ui.Signal[bool]
+	query *ui.Signal[string]
+	refs  int
+}
+
 type windowSignalHub struct {
 	rev          *ui.Signal[uint64]
 	hasSection   bool
 	entries      map[any]*boundSignalEntry
+	selects      map[any]*persistedSelectState
 	pressHooked  bool
 	pressHeld    bool
 	pendingAsync bool
 	pressGen     uint64
-	pressCancel  func()
 }
 
 func (h *windowSignalHub) installPressGuard(c *ui.Context) {
@@ -88,25 +108,27 @@ func (h *windowSignalHub) installPressGuard(c *ui.Context) {
 		return
 	}
 	h.pressHooked = true
-	c.Root().OnPressInside(func() {
-		h.beginPressHold(c)
+	design.AddWindowInputObserver(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			h.beginPressHold()
+		case ui.InputPointerUp:
+			h.scheduleReleasePressHold(c)
+		}
+	})
+	c.Root().OnPress(func(down bool) {
+		if !down {
+			h.scheduleReleasePressHold(c)
+		}
 	})
 }
 
-func (h *windowSignalHub) beginPressHold(c *ui.Context) {
-	if h == nil || c == nil {
+func (h *windowSignalHub) beginPressHold() {
+	if h == nil {
 		return
 	}
 	h.pressGen++
-	gen := h.pressGen
 	h.pressHeld = true
-	if h.pressCancel != nil {
-		h.pressCancel()
-		h.pressCancel = nil
-	}
-	h.pressCancel = c.After(pressHoldTimeout, func() {
-		h.endPressHoldGen(gen)
-	})
 }
 
 func (h *windowSignalHub) clearPressHold() {
@@ -116,19 +138,11 @@ func (h *windowSignalHub) clearPressHold() {
 	h.pressGen++
 	h.pressHeld = false
 	h.pendingAsync = false
-	if h.pressCancel != nil {
-		h.pressCancel()
-		h.pressCancel = nil
-	}
 }
 
 func (h *windowSignalHub) endPressHoldGen(gen uint64) {
 	if h == nil || h.pressGen != gen {
 		return
-	}
-	if h.pressCancel != nil {
-		h.pressCancel()
-		h.pressCancel = nil
 	}
 	h.pressHeld = false
 	if h.pendingAsync {
@@ -145,6 +159,44 @@ func (h *windowSignalHub) scheduleReleasePressHold(c *ui.Context) {
 	c.Post(func() {
 		h.endPressHoldGen(gen)
 	})
+}
+
+func (h *windowSignalHub) bindSelectState(c *ui.Context, ptr any) (open *ui.Signal[bool], query *ui.Signal[string], reopen bool) {
+	if h == nil || ptr == nil {
+		return ui.NewSignal(false), ui.NewSignal(""), false
+	}
+	if h.selects == nil {
+		h.selects = map[any]*persistedSelectState{}
+	}
+	st, ok := h.selects[ptr]
+	if !ok {
+		st = &persistedSelectState{
+			open:  ui.NewSignal(false),
+			query: ui.NewSignal(""),
+		}
+		h.selects[ptr] = st
+	}
+	st.refs++
+	reopen = st.open.Peek()
+	ui.OnCleanup(func() {
+		st.refs--
+		if st.refs > 0 {
+			return
+		}
+		cleanup := func() {
+			if cur, exists := h.selects[ptr]; exists && cur == st && st.refs <= 0 {
+				st.open.Set(false)
+				st.query.Set("")
+				delete(h.selects, ptr)
+			}
+		}
+		if c != nil {
+			c.Post(cleanup)
+		} else {
+			cleanup()
+		}
+	})
+	return st.open, st.query, reopen
 }
 
 func activeWindowHub() *windowSignalHub {
@@ -292,6 +344,8 @@ func (s *viewState) attachWindowHub(hub *windowSignalHub) {
 	if s == nil || hub == nil {
 		return
 	}
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
 	for _, existing := range s.boundHubs {
 		if existing == hub {
 			return
@@ -300,11 +354,36 @@ func (s *viewState) attachWindowHub(hub *windowSignalHub) {
 	s.boundHubs = append(s.boundHubs, hub)
 }
 
+func (s *viewState) snapshotBoundHubs() []*windowSignalHub {
+	if s == nil {
+		return nil
+	}
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	if len(s.boundHubs) == 0 {
+		return nil
+	}
+	out := make([]*windowSignalHub, len(s.boundHubs))
+	copy(out, s.boundHubs)
+	return out
+}
+
 func (s *viewState) revSig() *ui.Signal[uint64] {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
 	if s.uiRev == nil {
 		s.uiRev = ui.NewSignal(uint64(0))
 	}
 	return s.uiRev
+}
+
+func (s *viewState) bumpUIRev() {
+	s.hubMu.Lock()
+	rev := s.uiRev
+	s.hubMu.Unlock()
+	if rev != nil {
+		rev.Update(func(n uint64) uint64 { return n + 1 })
+	}
 }
 
 func (s *viewState) deferIfPressHeld() bool {
@@ -312,11 +391,7 @@ func (s *viewState) deferIfPressHeld() bool {
 		return false
 	}
 	held := false
-	if hub := activeWindowHub(); hub != nil && hub.pressHeld {
-		hub.pendingAsync = true
-		held = true
-	}
-	for _, hub := range s.boundHubs {
+	for _, hub := range s.snapshotBoundHubs() {
 		if hub != nil && hub.pressHeld {
 			hub.pendingAsync = true
 			held = true
@@ -327,7 +402,7 @@ func (s *viewState) deferIfPressHeld() bool {
 
 // notifyAsync applies a background/timer refresh without tearing down an
 // active pointer press; if a press is in progress, the rebuild flushes as soon
-// as the click completes or the press-hold safety timer expires.
+// as the pointer release or cancel event finishes dispatching.
 func (s *viewState) notifyAsync() {
 	if s == nil {
 		return
@@ -342,20 +417,15 @@ func (s *viewState) notify() {
 	if s == nil {
 		return
 	}
-	if hub := activeWindowHub(); hub != nil {
-		hub.clearPressHold()
-		hub.syncAll()
-	}
-	for _, hub := range s.boundHubs {
+	hubs := s.snapshotBoundHubs()
+	for _, hub := range hubs {
 		if hub != nil {
 			hub.clearPressHold()
 			hub.syncAll()
 		}
 	}
-	if s.uiRev != nil {
-		s.uiRev.Update(func(n uint64) uint64 { return n + 1 })
-	}
-	for _, hub := range s.boundHubs {
+	s.bumpUIRev()
+	for _, hub := range hubs {
 		if hub != nil && !hub.hasSection {
 			hub.bump()
 		}

@@ -207,6 +207,7 @@ type ViewSwap struct {
 
 type (
 	viewSwapSlotKey    struct{ host ui.Element }
+	viewSwapNamedKey   struct{ slot string }
 	tabPanelSwapKey    struct{ key string }
 	staggerListSlotKey struct{ host ui.Element }
 	foldOpenKey        struct{ key string }
@@ -222,7 +223,13 @@ type viewSwapState struct {
 }
 
 func BeginViewSwap(host ui.Element, key string, order int, horizontal bool) ViewSwap {
-	return beginViewSwapWithKey(viewSwapSlotKey{host: host}, host, key, order, horizontal)
+	slotKey := viewSwapSlotKey{host: host}
+	deleteCurrentWindowStateOnCleanup(slotKey)
+	return beginViewSwapWithKey(slotKey, host, key, order, horizontal)
+}
+
+func BeginViewSwapKeyed(slot string, host ui.Element, key string, order int, horizontal bool) ViewSwap {
+	return beginViewSwapWithKey(viewSwapNamedKey{slot: slot}, host, key, order, horizontal)
 }
 
 func beginViewSwapWithKey(slotKey any, host ui.Element, key string, order int, horizontal bool) ViewSwap {
@@ -296,7 +303,9 @@ type StaggerList struct {
 }
 
 func BeginStaggerList(host ui.Element, gap float32) *StaggerList {
-	count := windowState(staggerListSlotKey{host: host}, func() int { return 0 })
+	slotKey := staggerListSlotKey{host: host}
+	count := windowState(slotKey, func() int { return 0 })
+	deleteCurrentWindowStateOnCleanup(slotKey)
 	fresh := !host.Valid() || host.Bounds() == (ui.Rect{}) || count == nil || *count == 0
 	return &StaggerList{count: count, fresh: fresh, gap: gap}
 }

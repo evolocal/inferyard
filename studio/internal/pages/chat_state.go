@@ -386,9 +386,7 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 		s.chat.autoFollow = true
 		s.chat.followSettleUntil = time.Time{}
 	}
-	if s.uiRev != nil {
-		s.uiRev.Update(func(n uint64) uint64 { return n + 1 })
-	}
+	s.bumpUIRev()
 }
 
 func (s *viewState) syncChatTargetForSession(sess *core.ChatSession) {

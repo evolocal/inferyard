@@ -297,6 +297,10 @@ func (s *viewState) renderCatalogSpotlightPrimary(fam inferyard.ModelCatalogFami
 	})
 }
 
+func spotlightCompactSizeColWidth(t design.Tokens) float32 {
+	return tabularSampleWidth("999.99 MiB", t.Type.Caption, 400)
+}
+
 func (s *viewState) renderCatalogSpotlightSidePicks(snap inferyard.ModelCatalogSnapshot, opts unifiedCatalogOpts) {
 	t := tokens()
 	refSample := trf("models.catalog.metric.reference_rate", "rate", "199.9")
@@ -304,7 +308,7 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap inferyard.ModelCatalogS
 		tabularSampleWidth(refSample, t.Type.Caption, 400),
 		max(tabularSampleWidth("199.9 tok/s", t.Type.Caption, 400), tabularSampleWidth(tr("models.catalog.unmeasured"), t.Type.Caption, 400)),
 	)
-	sizeColW := tabularSampleWidth("999.99 MiB", t.Type.Caption, 400)
+	sizeColW := spotlightCompactSizeColWidth(t)
 	ui.Column().Key("spot-sides-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)).Children(func() {
 		first := true
 		for _, sp := range snap.Spotlight.SidePicks {

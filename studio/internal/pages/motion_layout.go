@@ -65,6 +65,9 @@ func panelSpring() ui.Animation { return design.PanelSpring() }
 func beginViewSwap(host ui.Element, key string, order int, horizontal bool) viewSwap {
 	return design.BeginViewSwap(host, key, order, horizontal)
 }
+func beginViewSwapKeyed(slot string, host ui.Element, key string, order int, horizontal bool) viewSwap {
+	return design.BeginViewSwapKeyed(slot, host, key, order, horizontal)
+}
 func tabPanel(key string, index int, gap float32, fn func()) {
 	design.TabPanel(key, index, gap, fn)
 }

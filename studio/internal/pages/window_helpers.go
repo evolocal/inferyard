@@ -215,7 +215,7 @@ func (s *viewState) contentView() {
 	s.dropStaleStopPrompt()
 	s.clearPromptOnNavigation()
 	root := ui.Column().Lang(uiLang()).Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill), style.Padding(sidebar.HeaderHeight(), 0, 0, 0))
-	swap := beginViewSwap(root, page, pageOrder(page), false)
+	swap := beginViewSwapKeyed("pages.content", root, page, pageOrder(page), false)
 	root.Children(func() {
 		s.renderContentPageContainer(page, swap)
 	})
@@ -261,7 +261,7 @@ func (s *viewState) renderScrolledPageBody(page string) {
 		s.enginesPageView()
 	case "benchmarks":
 		host := ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
-		detail := beginViewSwap(host, s.detailID, pick(s.detailID != "", 1, 0), true)
+		detail := beginViewSwapKeyed("pages.benchmarks.detail", host, s.detailID, pick(s.detailID != "", 1, 0), true)
 		host.Children(func() {
 			view := ui.Column().Key("benchmarks-view-"+s.detailID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Section))
 			detail.Enter(view)

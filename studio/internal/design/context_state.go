@@ -1,19 +1,21 @@
 package design
 
 import (
+	"runtime"
 	"sync"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 )
 
-type ctxStateKey struct {
-	ctx *ui.Context
-	key any
+type ctxStateBucket struct {
+	mu     sync.Mutex
+	values map[any]any
 }
 
 var (
-	ctxStateMu sync.Mutex
-	ctxStates  = map[ctxStateKey]any{}
+	ctxBucketsMu sync.Mutex
+	ctxBuckets   = map[weak.Pointer[ui.Context]]*ctxStateBucket{}
 )
 
 func safeCurrentContext() (c *ui.Context) {
@@ -21,28 +23,65 @@ func safeCurrentContext() (c *ui.Context) {
 	return ui.Current()
 }
 
+func contextBucket(c *ui.Context) *ctxStateBucket {
+	wp := weak.Make(c)
+	ctxBucketsMu.Lock()
+	if b, ok := ctxBuckets[wp]; ok {
+		ctxBucketsMu.Unlock()
+		return b
+	}
+	b := &ctxStateBucket{values: map[any]any{}}
+	ctxBuckets[wp] = b
+	ctxBucketsMu.Unlock()
+	runtime.AddCleanup(c, func(key weak.Pointer[ui.Context]) {
+		ctxBucketsMu.Lock()
+		delete(ctxBuckets, key)
+		ctxBucketsMu.Unlock()
+	}, wp)
+	return b
+}
+
 // windowState returns per-window state associated with the active *ui.Context,
-// replacing pre-1.0 ui.Local(c.Root(), ...) slots.
+// released automatically when the window context is garbage-collected.
 func windowState[T any](key any, init func() T) *T {
 	c := safeCurrentContext()
 	if c == nil {
 		return nil
 	}
-	k := ctxStateKey{ctx: c, key: key}
-	ctxStateMu.Lock()
-	defer ctxStateMu.Unlock()
-	if v, ok := ctxStates[k]; ok {
+	b := contextBucket(c)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if v, ok := b.values[key]; ok {
 		return v.(*T)
 	}
 	val := new(T)
 	if init != nil {
 		*val = init()
 	}
-	ctxStates[k] = val
-	// Keep test runs from accumulating stale Tester contexts unboundedly.
-	if len(ctxStates) > 512 {
-		clear(ctxStates)
-		ctxStates[k] = val
-	}
+	b.values[key] = val
 	return val
+}
+
+func deleteWindowState(wp weak.Pointer[ui.Context], key any) {
+	if wp.Value() == nil {
+		return
+	}
+	ctxBucketsMu.Lock()
+	b := ctxBuckets[wp]
+	ctxBucketsMu.Unlock()
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	delete(b.values, key)
+	b.mu.Unlock()
+}
+
+func deleteCurrentWindowStateOnCleanup(key any) {
+	c := safeCurrentContext()
+	if c == nil {
+		return
+	}
+	wp := weak.Make(c)
+	ui.OnCleanup(func() { deleteWindowState(wp, key) })
 }

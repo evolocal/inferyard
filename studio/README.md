@@ -118,7 +118,7 @@ To cross-build unsigned distributions (`darwin-arm64`, `windows-amd64`, `linux-a
 mise exec -- sh scripts/build-all.sh
 ```
 
-Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
+Formal release artifacts (`.dmg`, Inno Setup `.exe`, `.tar.gz`—each bundling the matching `inferyard` CLI—plus 5-target standalone `inferyard` CLI and `inferyardd` binaries with `SHA256SUMS`) are built natively with `-tags release,mygo_noinspector` by [release.yml](../.github/workflows/release.yml). App version metadata lives in [VERSION](VERSION). Settings are stored under `InferYard Studio/settings.json` in the OS user configuration directory.
 
 ## Verification
 
@@ -145,7 +145,7 @@ mise run test:studio-ui:pairing-expiry # Local real-window 5-minute idle pairing
 Additional direct checks from `studio/`:
 
 ```sh
-mise exec -- go test -tags release . -count=1
+mise exec -- go test -tags release,mygo_noinspector . -count=1
 mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
 mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 ```

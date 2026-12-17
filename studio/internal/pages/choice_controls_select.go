@@ -10,6 +10,8 @@ import (
 type studioSelectParts[T comparable] struct {
 	*design.SelectParts[T]
 	selected *ui.Signal[T]
+	query    *ui.Signal[string]
+	reopen   bool
 }
 
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
@@ -28,7 +30,9 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 		if build != nil {
 			build(panel)
 		}
-		attachedEntrance(panel, motionMenu, 220)
+		if !sel.reopen {
+			attachedEntrance(panel, motionMenu, 220)
+		}
 	})
 }
 
@@ -39,13 +43,23 @@ func (sel *studioSelectParts[T]) SearchField(query *string) *ui.TextInputElement
 func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
 	t := tokens()
 	sig := bindSignal(selected, true)
-	sel := design.Select(sig)
+	open, query, reopen := activeWindowHub().bindSelectState(safeCurrentContext(), selected)
+	sel := design.SelectOpen(sig, open)
 	sel.Trigger.Style(
 		s.MinHeight(max(t.Control.MD, singleLineTextHeight(t.Type.Body)+t.Space.Inset.ControlY*2+4)),
 		s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX),
 		s.Radius(t.Radius.Control),
 	)
-	return &studioSelectParts[T]{SelectParts: sel, selected: sig}
+	parts := &studioSelectParts[T]{SelectParts: sel, selected: sig, query: query, reopen: reopen}
+	ui.Watch(sel.Open, func(isOpen, _ bool) {
+		if !isOpen {
+			parts.reopen = false
+			if query.Peek() != "" {
+				query.Set("")
+			}
+		}
+	})
+	return parts
 }
 
 type studioSelectSpec[T comparable] struct {
@@ -82,15 +96,9 @@ func renderStudioSelect[T comparable](spec studioSelectSpec[T]) {
 	if spec.Key != "" {
 		sel.Trigger.Key(spec.Key)
 	}
-	querySig := ui.NewSignal("")
-	ui.Watch(sel.Open, func(open, _ bool) {
-		if !open && querySig.Peek() != "" {
-			querySig.Set("")
-		}
-	})
 	renderStudioSelectTrigger(sel, spec)
 	sel.Popup(func(panel ui.Element) {
-		renderStudioSelectPopup(sel, spec, querySig, panel)
+		renderStudioSelectPopup(sel, spec, sel.query, panel)
 	})
 }
 
