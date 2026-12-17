@@ -140,6 +140,8 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	}
 	metrics := result.Metrics
 	it.Metrics, it.Status, it.FinishedAt = &metrics, SweepItemDone, now()
+	s.collectSweepItemTuning(rec, it)
+	s.refreshSweepPairedFlips(rec)
 	return s.persistOutcome(rec, sweepItemNext)
 }
 
@@ -156,6 +158,7 @@ func resetSweepItemRun(it *SweepItem) {
 	it.PriorRunPaths = appendUniqueString(it.PriorRunPaths, it.RunPath)
 	it.Error, it.LogTail, it.Metrics = nil, nil, nil
 	it.Command, it.ServiceID, it.TaskID, it.RunID, it.RunPath, it.ReportPath, it.Exclusivity = nil, "", "", "", "", "", ""
+	resetSweepItemTuning(it)
 }
 
 func (s *Service) noteSweepTask(rec *SweepRecord, it *SweepItem, task RunTask) bool {
@@ -267,4 +270,38 @@ func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepIte
 	}
 	s.persistSweep(rec)
 	return false
+}
+
+func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
+	for i := range rec.Items {
+		it := &rec.Items[i]
+		if it.Metrics == nil || it.Metrics.QualityComplete != nil || strings.TrimSpace(it.ReportPath) == "" {
+			continue
+		}
+		meta, apiErr := s.reportMeta(it.ReportPath)
+		if apiErr != nil || len(meta.evidenceRuns) == 0 {
+			continue
+		}
+		var matched *ReportRun
+		if id := strings.TrimSpace(it.RunID); id != "" {
+			for j := range meta.evidenceRuns {
+				if meta.evidenceRuns[j].Source.RunID == id {
+					matched = &meta.evidenceRuns[j]
+					break
+				}
+			}
+		} else if len(meta.evidenceRuns) == 1 {
+			matched = &meta.evidenceRuns[0]
+		}
+		if matched == nil {
+			continue
+		}
+		complete := matched.Dashboard.Quality.Complete
+		it.Metrics.QualityComplete = &complete
+		if !complete {
+			it.Metrics.Rate = nil
+		} else if it.Metrics.Rate == nil && it.Metrics.Passed != nil && it.Metrics.Valid != nil && *it.Metrics.Valid > 0 {
+			it.Metrics.Rate = ptr(float64(*it.Metrics.Passed) / float64(*it.Metrics.Valid))
+		}
+	}
 }

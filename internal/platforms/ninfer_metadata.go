@@ -154,7 +154,7 @@ func classifyDirectoryQuant(data any, hasSafetensors, hasPytorchBin, hasQuantize
 func readDirectoryConfigDetails(
 	configPath string,
 	hasSafetensors, hasPytorchBin, hasQuantizeConfig bool,
-) (any, any, string) {
+) (any, any, ggufKVArch, string) {
 	var data any
 	if configPath != "" {
 		if decoded, ok := decodeJSONValueFile(configPath); ok {
@@ -162,8 +162,9 @@ func readDirectoryConfigDetails(
 		}
 	}
 	arch, ctxLen := extractConfigSummary(data)
+	kvArch := extractConfigKVArch(data)
 	quant := classifyDirectoryQuant(data, hasSafetensors, hasPytorchBin, hasQuantizeConfig)
-	return arch, ctxLen, quant
+	return arch, ctxLen, kvArch, quant
 }
 
 func hasDirectoryChatTemplate(dir, tokenizerConfigPath, chatTemplatePath string) bool {
@@ -239,6 +240,7 @@ func modelAssetFromInfo(info map[string]any, stem, fmtName string) map[string]an
 	if hasFileType {
 		out["file_type"] = fileTypeVal
 	}
+	copyKVArchFields(out, info)
 	return out
 }
 
@@ -358,7 +360,7 @@ func InspectNinferFile(path, fallbackName string) map[string]any {
 			}
 		}
 	}
-	return map[string]any{
+	out := map[string]any{
 		"path":                    resolved,
 		"name":                    name,
 		"version":                 int(version),
@@ -369,6 +371,8 @@ func InspectNinferFile(path, fallbackName string) map[string]any {
 		"status":                  "available",
 		"chat_template_available": chatOK,
 	}
+	applyKVArchFields(out, extractConfigKVArch(textCfg))
+	return out
 }
 
 // NinferAssetFromInfo converts InspectNinferFile output to an asset-scan.v1 model record.

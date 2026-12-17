@@ -6,6 +6,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/icons/kubai"
@@ -57,6 +58,41 @@ func renderSweepExcludeReason(it core.SweepItem, rowTips *[]string) {
 	}
 }
 
+func formatSweepPairedFlips(pf *tuning.PairedFlips) string {
+	if pf == nil || (pf.NewPass == 0 && pf.NewFail == 0) {
+		return ""
+	}
+	return fmt.Sprintf("+%d / -%d", pf.NewPass, pf.NewFail)
+}
+
+func sweepPairedFlipsColor(pf *tuning.PairedFlips) s.Color {
+	if pf == nil {
+		return tokens().Color.FgTertiary
+	}
+	if pf.NewFail > 0 {
+		if pf.NetDelta < 0 {
+			return stateScale(stateDanger).Fg
+		}
+		return stateScale(stateWarning).Fg
+	}
+	return stateScale(stateSuccess).Fg
+}
+
+func renderSweepTuningBadges(it core.SweepItem) {
+	if it.Lossy {
+		badge(tr("sweep.result.lossy"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+	}
+	if it.ParamMismatchCount > 0 {
+		badge(tr("sweep.result.param_mismatch"), stateDanger, badgeOptions{Size: sizeSM})
+	}
+	switch it.NoiseStatus {
+	case tuning.NoisePaused:
+		badge(tr("sweep.result.noise_paused"), stateDanger, badgeOptions{Size: sizeSM})
+	case tuning.NoiseNoisy:
+		badge(tr("sweep.result.noise_noisy"), stateWarning, badgeOptions{Size: sizeSM})
+	}
+}
+
 func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
 	attrs := []s.Attr{s.NoShrink(true), s.MinWidth(0), s.Gap(tokens().Space.Rel.Atomic), s.Align(s.Start)}
 	if width > 0 {
@@ -72,6 +108,7 @@ func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width flo
 		if it.Exclusivity == core.ExclusivityExternal {
 			badge(tr("sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
 		}
+		renderSweepTuningBadges(it)
 		if core.SweepUnranked(it, core.SweepDisplayMetric(rec)) {
 			badge(tr("sweep.result.unranked"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
 		} else if sweepBelowFloor(rec, it) {
@@ -116,6 +153,7 @@ func renderSweepSpeedText(rec core.SweepRecord, it core.SweepItem, speedStr stri
 func renderSweepRowPassCell(it core.SweepItem, width float32) {
 	t := tokens()
 	pass := summarizeSweepPassRate(it.Metrics)
+	flips := formatSweepPairedFlips(it.PairedFlips)
 	lineH := captionLineHeight()
 	ui.Column().Role(ui.RoleCell).Style(s.Width(width), s.MinHeight(lineH+8), s.NoShrink(true), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic), s.Justify(s.Center)).Children(func() {
 		ui.Row().Style(s.MinHeight(lineH), s.MinWidth(0), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -125,6 +163,10 @@ func renderSweepRowPassCell(it core.SweepItem, width float32) {
 			}
 			renderSweepPassRateValue(pass)
 		})
+		if flips != "" {
+			fEl := ui.Text(flips).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), s.TextColor(sweepPairedFlipsColor(it.PairedFlips)), s.MinWidth(0), s.SingleLine(true))
+			hoverTooltipIfTruncated(fEl, flips, flips, t.Type.ShellLabel, 400)
+		}
 		ui.Box().Style(s.Width(s.Fill), s.Height(4)).Children(func() {
 			if pass.hasValue && pass.complete {
 				miniProgressBar(pass.ratio, pass.dot, 92)

@@ -93,18 +93,6 @@ func uiEffectiveAvailableMemoryGB(hw uiHardwareMemoryInfo, reflectedUsedGB, excl
 	return roundUIMemoryGB(avail)
 }
 
-func estimateLocalModelMemoryGB(sizeBytes, contextSize int64) (float64, bool) {
-	if sizeBytes <= 0 {
-		return 0, false
-	}
-	modelGB := float64(sizeBytes) / uiBytesPerGiB
-	if contextSize <= 0 {
-		contextSize = 4096
-	}
-	kvGB := (float64(contextSize) / 8192.0) * max(0.25, modelGB*0.08)
-	return roundUIMemoryGB(modelGB*1.15 + kvGB), true
-}
-
 func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, excludeServiceID string) (usedGB, reflectedUsedGB, excludedReflectedGB float64) {
 	for _, st := range s.activeManagedServices() {
 		if (st.State != "starting" && st.State != "running") || (hw.Known && !uiServiceUsesMemoryPool(hw, st.GPULayers)) {
@@ -117,7 +105,7 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 			usage = *st.RuntimeMemoryGB
 		} else if m, ok := s.findModelAsset(cmp.Or(strings.TrimSpace(st.ModelName), displayName(st.Model))); ok {
 			if memBytes := m.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {
-				usage, _ = estimateLocalModelMemoryGB(*memBytes, st.ContextSize)
+				_, _, usage, _ = catalog.EstimateModelMemoryWithArch(*memBytes, st.ContextSize, 1.0, m.KVArch())
 			}
 		}
 		if usage <= 0 {
@@ -140,10 +128,18 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 
 func (s *viewState) estimateLocalMemoryBudgetWithFactor(model, engine string, contextSize int64, gpuLayers *int, kvFactor float64) (core.ServiceMemoryBudget, float64, float64) {
 	m, _ := s.findModelAsset(model)
-	return s.modelMemoryBudget(m.EffectiveMemoryBytes(), model, engine, contextSize, gpuLayers, kvFactor)
+	return s.modelMemoryBudgetWithArch(m.EffectiveMemoryBytes(), m.KVArch(), model, engine, contextSize, gpuLayers, kvFactor)
 }
 
 func (s *viewState) modelMemoryBudget(memBytes *int64, model, engine string, contextSize int64, gpuLayers *int, kvFactor float64) (core.ServiceMemoryBudget, float64, float64) {
+	var arch catalog.ModelKVArch
+	if m, ok := s.findModelAsset(model); ok {
+		arch = m.KVArch()
+	}
+	return s.modelMemoryBudgetWithArch(memBytes, arch, model, engine, contextSize, gpuLayers, kvFactor)
+}
+
+func (s *viewState) modelMemoryBudgetWithArch(memBytes *int64, arch catalog.ModelKVArch, model, engine string, contextSize int64, gpuLayers *int, kvFactor float64) (core.ServiceMemoryBudget, float64, float64) {
 	forceHost := isUICPUOnlyGPULayers(gpuLayers)
 	hw := s.localHardwareMemoryBudget(forceHost)
 	excludeID := pick(strings.TrimSpace(model) != "" && strings.TrimSpace(engine) != "", core.ServiceIDFor(model, engine), "")
@@ -158,7 +154,7 @@ func (s *viewState) modelMemoryBudget(memBytes *int64, model, engine string, con
 	var weightsGB, kvGB, est float64
 	var estKnown bool
 	if memBytes != nil && *memBytes > 0 {
-		weightsGB, kvGB, est, estKnown = estimateModelWeightsAndKVGB(*memBytes, contextSize, kvFactor)
+		weightsGB, kvGB, est, estKnown = catalog.EstimateModelMemoryWithArch(*memBytes, contextSize, kvFactor, arch)
 	}
 	remaining := roundUIMemoryGB(max(0.0, availGB-used))
 	known := hwKnown && estKnown

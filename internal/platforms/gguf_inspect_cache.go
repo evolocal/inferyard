@@ -8,9 +8,13 @@ import (
 	"inferyard/internal/config"
 )
 
-const ggufMetaCacheLimit = 512
+const (
+	ggufMetaCacheLimit   = 512
+	ggufMetaCacheVersion = 3
+)
 
 type ggufMetaCacheKey struct {
+	version int
 	path    string
 	size    int64
 	modTime int64
@@ -42,6 +46,7 @@ func readCachedGGUFMetadata(path, resolved string, info os.FileInfo) (map[string
 		keyPath = path
 	}
 	key := ggufMetaCacheKey{
+		version: ggufMetaCacheVersion,
 		path:    keyPath,
 		size:    info.Size(),
 		modTime: info.ModTime().UnixNano(),

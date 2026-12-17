@@ -175,6 +175,8 @@ func sweepEngineRunnable(family, platform string) bool {
 	switch cmp.Or(family, "llama-cpp") {
 	case "llama-cpp", "polystrata":
 		return platform == "" || slices.Contains([]string{"darwin/arm64", "linux/amd64", "windows/amd64"}, platform)
+	case "vllm":
+		return platform == "" || slices.Contains([]string{"darwin/arm64", "linux/amd64"}, platform)
 	}
 	return platform == "" || platform == "darwin/arm64"
 }
@@ -299,7 +301,7 @@ func nodeSweepBudget(device []byte, services []EngineState, src sweepPlanSource,
 	if size == nil || *size <= 0 {
 		return out
 	}
-	_, _, est, ok := EstimateModelWeightsAndKVGB(*size, r.ContextSize, ExtraArgsKVFactor(cmp.Or(e.Family, "llama-cpp"), r.ExtraArgs))
+	_, _, est, ok := EstimateModelWeightsAndKVGBWithArch(*size, r.ContextSize, ExtraArgsKVFactor(cmp.Or(e.Family, "llama-cpp"), r.ExtraArgs), m.KVArch())
 	out.EstimatedGB, out.Known, out.Enough = est, ok, !ok || est <= avail+1e-6
 	return out
 }

@@ -108,6 +108,7 @@ func runSingleMatrixTrial(
 	if reason := UnsupportedTrialReason(params); reason != "" {
 		record["status"] = "failed"
 		record["reason"] = reason
+		applyTrialTuningEvidence(record, collectTrialTuningEvidence(trialEngineFamily(trial, params), trial.ExtraArgs, "", nil))
 		return nil
 	}
 	if err := admitTrial(ctx, trial, deps); err != nil {
@@ -158,6 +159,17 @@ func runSingleMatrixTrial(
 			record[k] = outcome.Metrics[k]
 		}
 		record["speed_metric"], record["below_speed_floor"] = evalSpeed(trial, outcome.Metrics)
+		tuningEv := resolveTrialTuningEvidence(trial, params, outcome)
+		applyTrialTuningEvidence(record, tuningEv)
+		if tuningEv != nil && len(tuningEv.CaseQualities) > 0 {
+			if st.CaseQualities == nil {
+				st.CaseQualities = map[string]map[string]string{}
+			}
+			st.CaseQualities[trial.TrialID] = cloneStringMap(tuningEv.CaseQualities)
+		}
+	} else if outcome.State == "failed" {
+		tuningEv := resolveTrialTuningEvidence(trial, params, outcome)
+		applyTrialTuningEvidence(record, tuningEv)
 	}
 	return nil
 }

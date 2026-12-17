@@ -346,6 +346,10 @@ func cloneRegistry(r Registry) Registry {
 			m.SizeBytes = cloneInt64Ptr(m.SizeBytes)
 			m.ResidentBytes = cloneInt64Ptr(m.ResidentBytes)
 			m.ContextLength = cloneInt64Ptr(m.ContextLength)
+			m.BlockCount = cloneInt64Ptr(m.BlockCount)
+			m.HeadCountKV = cloneInt64Ptr(m.HeadCountKV)
+			m.HeadDim = cloneInt64Ptr(m.HeadDim)
+			m.KVElementsPerToken = cloneInt64Ptr(m.KVElementsPerToken)
 			m.FileType = cloneInt64Ptr(m.FileType)
 			if m.CoveredPaths != nil {
 				m.CoveredPaths = append([]string(nil), m.CoveredPaths...)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/tuning"
 	"log"
 	"os"
 	"path/filepath"
@@ -52,8 +53,15 @@ type SweepItem struct {
 	PriorRunPaths []string              `json:"prior_run_paths,omitempty"`
 	ReportPath    string                `json:"report_path,omitempty"`
 	Metrics       *ReportCompareMetrics `json:"metrics,omitempty"`
-	Exclusivity   string                `json:"exclusivity,omitempty"`
-	Error         *ApiError             `json:"error,omitempty"`
+	Exclusivity          string                `json:"exclusivity,omitempty"`
+	Lossy                bool                  `json:"lossy,omitempty"`
+	LossyReasons         []string              `json:"lossy_reasons,omitempty"`
+	ParamMismatchCount   int                   `json:"param_mismatch_count,omitempty"`
+	ParamUnverifiedCount int                   `json:"param_unverified_count,omitempty"`
+	NoiseStatus          string                `json:"noise_status,omitempty"`
+	NoiseReasons         []string              `json:"noise_reasons,omitempty"`
+	PairedFlips          *tuning.PairedFlips   `json:"paired_flips,omitempty"`
+	Error                *ApiError             `json:"error,omitempty"`
 	LogTail       []string              `json:"log_tail,omitempty"`
 	StartedAt     string                `json:"started_at,omitempty"`
 	FinishedAt    string                `json:"finished_at,omitempty"`
@@ -292,6 +300,9 @@ func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
 		return apiErr
 	}
 	*rec = next
+	if next.State == SweepStateCompleted {
+		s.appendSweepLedger(next)
+	}
 	return nil
 }
 
@@ -332,40 +343,6 @@ func (s *Service) loadSweepAtPath(path, id string, backfillMetrics bool, interle
 		s.backfillSweepQualityComplete(&rec)
 	}
 	return rec, nil
-}
-
-func (s *Service) backfillSweepQualityComplete(rec *SweepRecord) {
-	for i := range rec.Items {
-		it := &rec.Items[i]
-		if it.Metrics == nil || it.Metrics.QualityComplete != nil || strings.TrimSpace(it.ReportPath) == "" {
-			continue
-		}
-		meta, apiErr := s.reportMeta(it.ReportPath)
-		if apiErr != nil || len(meta.evidenceRuns) == 0 {
-			continue
-		}
-		var matched *ReportRun
-		if id := strings.TrimSpace(it.RunID); id != "" {
-			for j := range meta.evidenceRuns {
-				if meta.evidenceRuns[j].Source.RunID == id {
-					matched = &meta.evidenceRuns[j]
-					break
-				}
-			}
-		} else if len(meta.evidenceRuns) == 1 {
-			matched = &meta.evidenceRuns[0]
-		}
-		if matched == nil {
-			continue
-		}
-		complete := matched.Dashboard.Quality.Complete
-		it.Metrics.QualityComplete = &complete
-		if !complete {
-			it.Metrics.Rate = nil
-		} else if it.Metrics.Rate == nil && it.Metrics.Passed != nil && it.Metrics.Valid != nil && *it.Metrics.Valid > 0 {
-			it.Metrics.Rate = ptr(float64(*it.Metrics.Passed) / float64(*it.Metrics.Valid))
-		}
-	}
 }
 
 func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {

@@ -46,6 +46,10 @@ func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 		tr("sweep.result.below_floor"),
 		tr("sweep.result.unranked"),
 		tr("sweep.result.interfered"),
+		tr("sweep.result.lossy"),
+		tr("sweep.result.param_mismatch"),
+		tr("sweep.result.noise_noisy"),
+		tr("sweep.result.noise_paused"),
 	} {
 		if w := tabularSampleWidth(sample, badgeFont, 400); w > maxStatusSample {
 			maxStatusSample = w
@@ -354,6 +358,9 @@ func renderSweepCompactMetrics(rec core.SweepRecord, it core.SweepItem, winner b
 			if pass.hasValue {
 				hCenter(t.Space.Rel.Atomic, func() {
 					renderSweepPassRateValue(pass)
+					if flips := formatSweepPairedFlips(it.PairedFlips); flips != "" {
+						ui.Text(flips).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(it.PairedFlips)), style.MinWidth(0), style.SingleLine(true))
+					}
 					if pass.complete {
 						reportRatioBar(pass.ratio, 44, 4, pass.dot)
 					}

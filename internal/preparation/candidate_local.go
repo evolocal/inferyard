@@ -287,11 +287,17 @@ func candBuildBatchContext(ctx context.Context, opts CreateCandidateOptions) (*c
 	}
 	family := strVal(inst["family"])
 	allowed := []provisioning.PlatformPair{{System: "Darwin", Arch: "arm64"}}
-	if isStrataFamily(family) || family == "llama-cpp" {
+	switch {
+	case isStrataFamily(family) || family == "llama-cpp":
 		allowed = []provisioning.PlatformPair{
 			{System: "Darwin", Arch: "arm64"},
 			{System: "Linux", Arch: "x64"},
 			{System: "Windows", Arch: "x64"},
+		}
+	case family == "vllm":
+		allowed = []provisioning.PlatformPair{
+			{System: "Darwin", Arch: "arm64"},
+			{System: "Linux", Arch: "x64"},
 		}
 	}
 	plat, err := candRequirePlatform(opts, allowed...)

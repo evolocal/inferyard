@@ -3,7 +3,6 @@ package adapters
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"runtime"
 	"slices"
@@ -60,19 +59,8 @@ func VerifyBoundLocalService(
 }
 
 func requireLocalFamilyPlatform(family string) error {
-	if strataFamilySet[family] || family == "llama-cpp" || family == "ninfer" {
-		ok := (runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") ||
-			(runtime.GOOS == "linux" && runtime.GOARCH == "amd64") ||
-			(runtime.GOOS == "windows" && runtime.GOARCH == "amd64")
-		if !ok {
-			return &evidence.PreflightError{Code: "local_engine_platform_unsupported"}
-		}
-		return nil
-	}
-	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
-		return &evidence.PreflightError{Code: "local_engine_requires_darwin_arm64"}
-	}
-	return nil
+	_, _, err := config.CheckFamilyPlatform(family)
+	return err
 }
 
 func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (map[string]any, error) {
@@ -202,10 +190,7 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 }
 
 func formatAdapterListenerIdentity(family, address string, port, ownerPID int, rawListenerID string) (string, string) {
-	if runtime.GOOS == "darwin" || (!strataFamilySet[family] && family != "llama-cpp") {
-		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
-	}
-	return "psutil:TCP:LISTEN:pid", rawListenerID
+	return evidence.FormatLocalListenerIdentity(runtime.GOOS, family, address, port, ownerPID, rawListenerID)
 }
 
 func mapBindErr(err error) error {

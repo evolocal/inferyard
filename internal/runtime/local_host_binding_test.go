@@ -186,3 +186,101 @@ func TestStaticPreflightLocalEngineAndAdmitLocalHost(t *testing.T) {
 		t.Fatalf("RequireGone expected nil when processes exited, got %v", err)
 	}
 }
+
+func TestVerifyBoundServiceLinuxVLLMListenerIdentityRoundTrip(t *testing.T) {
+	workDir, err := evidence.ResolvePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pyPath, pySHA := writeTempRegularFile(t, workDir, "python3", "#!/bin/sh\necho vllm\n")
+	modelDir := filepath.Join(workDir, "qwen3-dir")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelDir, err = evidence.ResolvePath(modelDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, ino, _ := platforms.FileDeviceInode(modelDir)
+
+	startupArgs := []string{
+		"-m", "vllm.entrypoints.openai.api_server",
+		"--model", modelDir, "--max-model-len", "4096",
+		"--host", "127.0.0.1", "--port", "8000",
+	}
+	startupAny := make([]any, len(startupArgs))
+	for i, a := range startupArgs {
+		startupAny[i] = a
+	}
+	rawListener := "linux:tcp:127.0.0.1:8000:pid:4242"
+	// Binding side passes runtime.GOOS ("linux"); runtime preflight passes PlatformName ("Linux").
+	bindSrc, bindID := evidence.FormatLocalListenerIdentity("linux", "vllm", "127.0.0.1", 8000, 4242, rawListener)
+	if bindSrc != "psutil:TCP:LISTEN:pid" || bindID != rawListener {
+		t.Fatalf("linux vllm bind listener = (%q, %q), want psutil %q", bindSrc, bindID, rawListener)
+	}
+	instSHA := strings.Repeat("a", 64)
+	runtimeDoc := map[string]any{
+		"installation": map[string]any{
+			"family":            "vllm",
+			"executable":        pyPath,
+			"working_directory": workDir,
+		},
+	}
+	bindingDoc := map[string]any{
+		"schema_version":      int64(evidence.SchemaVersion),
+		"definition":          "local-engine-binding.v1",
+		"installation_sha256": instSHA,
+		"service": map[string]any{
+			"pid": int64(4242), "start_ticks": int64(999000),
+			"origin": "http://127.0.0.1:8000", "address": "127.0.0.1", "port": int64(8000),
+			"executable_sha256": pySHA,
+			"argv_sha256":       engines.CanonicalArgvSHA256(append([]string{pyPath}, startupArgs...)),
+			"cwd_sha256":        engines.CanonicalPathSHA256(workDir),
+			"listener_inode":    nil, "listener_identity": bindID, "listener_source": bindSrc,
+			"model_binding": map[string]any{
+				"engine": "vllm", "path": modelDir,
+				"device": int64(dev), "inode": int64(ino), "source": "verified_startup_directory_identity",
+			},
+			"workers": []any{},
+		},
+	}
+	cfg := map[string]any{
+		"endpoint": map[string]any{
+			"url": "http://127.0.0.1:8000", "server_pid": int64(4242), "process_start_ticks": int64(999000),
+		},
+		"engine": map[string]any{
+			"family": "vllm", "installation_sha256": instSHA,
+			"working_directory": workDir, "startup_args": startupAny,
+		},
+		"model":      map[string]any{"local_path": modelDir},
+		"conditions": map[string]any{"context_size": int64(4096)},
+	}
+	opts := PreflightOptions{
+		PlatformSystem: "Linux",
+		InspectLiveProcess: func(int) (platforms.LiveProcessSnapshot, error) {
+			return platforms.LiveProcessSnapshot{
+				PID: 4242, StartTicks: 999000, Executable: pyPath,
+				Argv: append([]string{pyPath}, startupArgs...), CWD: workDir, SameUser: true,
+			}, nil
+		},
+		VerifyListener: func(host string, port, rootPID int, _ bool) (int, string, error) {
+			return rootPID, fmt.Sprintf("linux:tcp:%s:%d:pid:%d", host, port, rootPID), nil
+		},
+		ObserveWorkers: func(int) ([]map[string]any, error) { return nil, nil },
+	}
+
+	svcDoc, err := VerifyBoundService(context.Background(), cfg, runtimeDoc, bindingDoc, nil, "Linux", opts)
+	if err != nil {
+		t.Fatalf("VerifyBoundService Linux vllm round-trip failed: %v", err)
+	}
+	if svcDoc["listener_source"] != "psutil:TCP:LISTEN:pid" || svcDoc["listener_identity"] != rawListener {
+		t.Fatalf("Linux vllm serviceDoc listener = (%v, %v), want psutil %q",
+			svcDoc["listener_source"], svcDoc["listener_identity"], rawListener)
+	}
+
+	// Darwin ("darwin" / "Darwin") vllm keeps macOS lsof identity.
+	darSrc, darID := evidence.FormatLocalListenerIdentity("Darwin", "vllm", "127.0.0.1", 8000, 4242, rawListener)
+	if darSrc != "lsof:TCP:LISTEN:pid" || darID != "macos:tcp:127.0.0.1:8000:pid:4242" {
+		t.Fatalf("Darwin vllm listener = (%q, %q), want lsof macos", darSrc, darID)
+	}
+}

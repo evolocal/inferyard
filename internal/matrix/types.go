@@ -127,12 +127,26 @@ func (t Trial) PairKey() string {
 	return t.Engine.Path + "\n" + t.Model.Path
 }
 
+// TrialTuningEvidence holds structured per-trial tuning signals collected from
+// sealed run evidence and the trial's Studio report.
+type TrialTuningEvidence struct {
+	EngineFamily               string
+	Lossy                      *bool
+	LossyReasons               []string
+	StartupParamsStatus        *string
+	StartupParamsMismatchCount *int64
+	NoiseStatus                *string
+	NoiseReasons               []string
+	CaseQualities              map[string]string
+}
+
 // TrialOutcome captures the terminal result of one smoke or formal trial execution.
 type TrialOutcome struct {
 	State   string
 	Reason  string
 	RunPath string
 	Metrics map[string]any
+	Tuning  *TrialTuningEvidence
 }
 
 // TrialExecutor runs a single smoke or formal trial in jobDir with params.

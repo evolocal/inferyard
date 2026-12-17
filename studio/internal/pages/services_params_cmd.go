@@ -14,10 +14,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-func estimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
-	return core.EstimateModelWeightsAndKVGB(sizeBytes, contextSize, kvFactor)
-}
-
 func formatModelCompactMeta(m core.ModelAsset) string {
 	var parts []string
 	if memBytes := m.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {

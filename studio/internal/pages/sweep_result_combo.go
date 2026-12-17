@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
@@ -77,6 +78,25 @@ func sweepTableHasSelectedItem(table *pageTableState, itemIndex int) bool {
 	return table != nil && table.selectedKey != nil && table.selectedKey == itemIndex
 }
 
+func sweepRecommendReasonText(reason string) string {
+	switch reason {
+	case core.SweepReasonOnlyQualified:
+		return tr("sweep.recommend.reason.only_qualified")
+	case core.SweepReasonBestQuality:
+		return tr("sweep.recommend.reason.best_quality")
+	case core.SweepReasonTieFaster:
+		return tr("sweep.recommend.reason.tie_faster")
+	case core.SweepReasonTieLowerMemory:
+		return tr("sweep.recommend.reason.tie_lower_memory")
+	case core.SweepReasonTieWithinNoise:
+		return tr("sweep.recommend.reason.tie_within_noise")
+	case core.SweepReasonLosslessPreferred:
+		return tr("sweep.recommend.reason.lossless_preferred")
+	default:
+		return tr("sweep.recommend.reason." + reason)
+	}
+}
+
 func (s *viewState) renderSweepRecommendation(rec core.SweepRecord) {
 	c := ui.Current()
 	rc := rec.Recommendation
@@ -102,7 +122,13 @@ func (s *viewState) renderSweepRecommendation(rec core.SweepRecord) {
 				design.Icon(remixicon.CircleCheck).Style(style.Width(15), style.Height(15), style.TextColor(semanticAccentColor(okScale)), style.NoShrink(true)).Role(ui.RoleNone)
 				ui.Text(tr("sweep.recommend.title")).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(okScale.Fg), style.SingleLine(true))
 				smBadge(fmt.Sprintf("#%d", it.Index+1), stateSuccess, badgeOutline)
-				secondaryCaption(tr("sweep.recommend.reason." + rc.Reason))
+				if rc.Lossy || it.Lossy {
+					smBadge(tr("sweep.result.lossy"), stateWarning, badgeSoft)
+				}
+				if it.NoiseStatus == tuning.NoiseNoisy {
+					smBadge(tr("sweep.result.noise_noisy"), stateWarning, badgeSoft)
+				}
+				secondaryCaption(sweepRecommendReasonText(rc.Reason))
 			})
 			studioTooltipGroup(ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if it.ReportPath != "" {
@@ -152,7 +178,7 @@ func (s *viewState) renderSweepRecommendMetrics(rec core.SweepRecord, it core.Sw
 	cells := []func(){
 		func() {
 			renderSweepRecommendMetricCell(stacked, t.Space.Rel.Atomic, tr("common.metric.pass_rate"), func() {
-				renderSweepRecommendPassRateBody(pass, metricSize)
+				renderSweepRecommendPassRateBody(pass, it.PairedFlips, metricSize)
 			})
 		},
 		func() {
@@ -198,7 +224,7 @@ func renderSweepRecommendMetricCell(stacked bool, gap float32, label string, bod
 	})
 }
 
-func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, metricSize float32) {
+func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, flips *tuning.PairedFlips, metricSize float32) {
 	t := tokens()
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		if pass.hasValue {
@@ -210,6 +236,10 @@ func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, metricSize floa
 			cText := "(" + pass.counts + ")"
 			cEl := captionNum(cText).Style(style.MinWidth(0), style.SingleLine(true)).Selectable()
 			studioTooltipIfTruncated(cEl, cText, cText, t.Type.Caption, false)
+		}
+		if fText := formatSweepPairedFlips(flips); fText != "" {
+			fEl := ui.Text(fText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(flips)), style.MinWidth(0), style.SingleLine(true)).Selectable()
+			studioTooltipIfTruncated(fEl, fText, fText, t.Type.Caption, false)
 		}
 	}).Style(style.Width(style.Fill), style.MinWidth(0))
 	if pass.complete {

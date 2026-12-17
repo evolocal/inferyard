@@ -22,20 +22,54 @@ func roundMemoryGB(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
-func EstimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
-	if sizeBytes <= 0 {
-		return 0, 0, 0, false
-	}
-	modelGB := float64(sizeBytes) / float64(GiB)
-	if contextSize <= 0 {
-		contextSize = 4096
+type ModelKVArch struct {
+	BlockCount         int64
+	KVHeadCount        int64
+	HeadDim            int64
+	KVElementsPerToken int64
+}
+
+func (a ModelKVArch) Complete() bool {
+	return a.KVElementsPerToken > 0 || (a.BlockCount > 0 && a.KVHeadCount > 0 && a.HeadDim > 0)
+}
+
+func EstimateModelWeightsAndKVGBWithArch(modelGB float64, contextSize int64, kvFactor float64, arch ModelKVArch) (weightsGB, kvGB float64) {
+	if modelGB <= 0 {
+		return 0, 0
 	}
 	if kvFactor <= 0 {
 		kvFactor = 1.0
 	}
 	weights := roundMemoryGB(modelGB * 1.15)
+	if arch.Complete() && contextSize > 0 {
+		var kvElems float64
+		if arch.KVElementsPerToken > 0 {
+			kvElems = float64(arch.KVElementsPerToken)
+		} else {
+			// 2 = K and V tensors.
+			kvElems = 2.0 * float64(arch.BlockCount) * float64(arch.KVHeadCount) * float64(arch.HeadDim)
+		}
+		// 2.0 = FP16/BF16 baseline bytes per element.
+		kvBytes := kvElems * float64(contextSize) * 2.0 * kvFactor
+		return weights, roundMemoryGB(kvBytes / float64(GiB))
+	}
+	if contextSize <= 0 {
+		contextSize = 4096
+	}
 	kv := roundMemoryGB((float64(contextSize) / 8192.0) * max(modelGB*0.08, 0.25) * kvFactor)
+	return weights, kv
+}
+
+func EstimateModelMemoryWithArch(sizeBytes, contextSize int64, kvFactor float64, arch ModelKVArch) (weightsGB, kvGB, totalGB float64, ok bool) {
+	if sizeBytes <= 0 {
+		return 0, 0, 0, false
+	}
+	weights, kv := EstimateModelWeightsAndKVGBWithArch(float64(sizeBytes)/float64(GiB), contextSize, kvFactor, arch)
 	return weights, kv, roundMemoryGB(max(0.1, weights+kv)), true
+}
+
+func EstimateModelWeightsAndKVGB(sizeBytes, contextSize int64, kvFactor float64) (weightsGB, kvGB, totalGB float64, ok bool) {
+	return EstimateModelMemoryWithArch(sizeBytes, contextSize, kvFactor, ModelKVArch{})
 }
 
 func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
@@ -76,6 +110,13 @@ func ExtraArgsKVFactor(family string, extraArgs []string) float64 {
 		return factor
 	case "vllm":
 		if IsFP8CacheDtype(strings.ToLower(readFlag("--kv-cache-dtype"))) {
+			return 0.55
+		}
+	case "mlx-lm":
+		switch readFlag("--kv-bits") {
+		case "4":
+			return 0.28
+		case "8":
 			return 0.55
 		}
 	}

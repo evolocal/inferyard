@@ -193,6 +193,7 @@ func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
 		"context_length": ctxLen,
 		"file_type":      fileType,
 	}
+	applyKVArchFields(base, parseGGUFKVArch(meta, asString(arch)))
 	if isAuxiliaryGGUFPath(path, resolved, meta, tensorPtr) {
 		base["status"] = "unavailable"
 		base["reason"] = "auxiliary_gguf_not_standalone"

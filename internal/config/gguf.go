@@ -13,13 +13,33 @@ import (
 )
 
 const (
-	ggufMetadataLimit   int64  = 64 * 1024 * 1024
-	ggufMaxStringBytes  uint64 = 16 * 1024 * 1024
-	ggufMaxKVCount      uint64 = 100_000
-	ggufMaxArrayItems   uint64 = 10_000_000
-	ggufMaxSourceBytes  int64  = 64 * 1024
-	ggufReadBufferSize         = 64 * 1024
+	ggufMetadataLimit           int64  = 64 * 1024 * 1024
+	ggufMaxStringBytes          uint64 = 16 * 1024 * 1024
+	ggufMaxKVCount              uint64 = 100_000
+	ggufMaxArrayItems           uint64 = 10_000_000
+	ggufMaxKeptScalarArrayItems uint64 = 4096
+	ggufMaxSourceBytes          int64  = 64 * 1024
+	ggufReadBufferSize                 = 64 * 1024
 )
+
+var ggufKeepSuffixes = []string{
+	".context_length",
+	".block_count",
+	".embedding_length",
+	".attention.head_count",
+	".attention.head_count_kv",
+	".attention.key_length",
+	".attention.value_length",
+}
+
+func hasGGUFKeepSuffix(key string) bool {
+	for _, suf := range ggufKeepSuffixes {
+		if strings.HasSuffix(key, suf) {
+			return true
+		}
+	}
+	return false
+}
 
 var ggufKeepKeys = map[string]bool{
 	"general.name":                    true,
@@ -210,7 +230,10 @@ func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
 			if count > 0 && elemSize > uint64(r.bound)/count {
 				return nil, errors.New("gguf_metadata_bounds")
 			}
-			return nil, r.skipBytes(count * elemSize)
+			if !keep || count > ggufMaxKeptScalarArrayItems {
+				return nil, r.skipBytes(count * elemSize)
+			}
+			return r.readScalarArray(itemKind, count)
 		}
 		if itemKind == 8 {
 			return nil, r.skipStringArray(count)
@@ -218,6 +241,23 @@ func (r *ggufReader) readValue(kind uint32, keep bool) (any, error) {
 		return nil, errors.New("unsupported_gguf_value_type")
 	}
 	return nil, errors.New("unsupported_gguf_value_type")
+}
+
+func (r *ggufReader) readScalarArray(itemKind uint32, count uint64) ([]any, error) {
+	items := make([]any, 0, count)
+	for i := uint64(0); i < count; i++ {
+		if i&255 == 0 {
+			if err := r.checkCanceled(); err != nil {
+				return nil, err
+			}
+		}
+		val, err := r.readScalar(itemKind, true)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, val)
+	}
+	return items, nil
 }
 
 func (r *ggufReader) skipStringArray(count uint64) error {
@@ -366,12 +406,12 @@ func ReadGGUFMetadataWithTensorCount(ctx context.Context, path string, extraKeys
 		if extraSet[key] && kind == 9 {
 			return nil, 0, false, errors.New("unsupported_gguf_metadata_array")
 		}
-		keep := wanted[key] || strings.HasSuffix(key, ".context_length") || strings.HasSuffix(key, ".block_count")
+		keep := wanted[key] || hasGGUFKeepSuffix(key)
 		val, err := r.readValue(kind, keep)
 		if err != nil {
 			return nil, 0, false, err
 		}
-		if keep {
+		if keep && val != nil {
 			metadata[key] = val
 		}
 	}

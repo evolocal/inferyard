@@ -44,10 +44,19 @@ func appendScannedRegistryModels(scanned *inferyard.AssetScan, models map[string
 			path: path, rawPath: model.Path, source: source,
 			model: ModelAsset{
 				Name: filepath.Base(path), Format: model.Format, SizeBytes: model.SizeBytes, FileType: model.FileType, QuantFormat: model.QuantFormat,
+				BlockCount: model.BlockCount, HeadCountKV: model.HeadCountKV, HeadDim: model.HeadDim, KVElementsPerToken: model.KVElementsPerToken,
 				Architecture: str(model.Architecture), ContextLength: model.ContextLength, Available: model.Available, Reason: str(model.Reason),
 			},
 		})
 	}
+}
+
+func positiveInt64Ptr(p *int64) *int64 {
+	if p == nil || *p <= 0 {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func appendDeviceSnapshotModels(raw []byte, models map[string]int, data *registryData) error {
@@ -57,6 +66,10 @@ func appendDeviceSnapshotModels(raw []byte, models map[string]int, data *registr
 			SizeBytes             *int64 `json:"size_bytes"`
 			Architecture          string
 			ContextLength         *int64 `json:"context_length"`
+			BlockCount            *int64 `json:"block_count"`
+			HeadCountKV           *int64 `json:"head_count_kv"`
+			HeadDim               *int64 `json:"head_dim"`
+			KVElementsPerToken    *int64 `json:"kv_elements_per_token"`
 			Status, Reason        string
 			ChatTemplateAvailable *bool `json:"chat_template_available"`
 		}
@@ -81,6 +94,8 @@ func appendDeviceSnapshotModels(raw []byte, models map[string]int, data *registr
 			path: path, rawPath: model.Path, source: l10n.TR("core.registry.source.device_snapshot"),
 			model: ModelAsset{
 				Name: filepath.Base(path), Format: "gguf", SizeBytes: model.SizeBytes,
+				BlockCount: positiveInt64Ptr(model.BlockCount), HeadCountKV: positiveInt64Ptr(model.HeadCountKV), HeadDim: positiveInt64Ptr(model.HeadDim),
+				KVElementsPerToken: positiveInt64Ptr(model.KVElementsPerToken),
 				Architecture: model.Architecture, ContextLength: model.ContextLength, Available: available, Reason: reason,
 			},
 		})

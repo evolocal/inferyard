@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"strings"
 
 	"inferyard/internal/config"
@@ -15,6 +16,8 @@ func runComparePlan(args []string) int {
 	fs.Var(&leftConfigs, "left-config", "left-side candidate config path (repeatable, required)")
 	fs.Var(&rightConfigs, "right-config", "right-side candidate config path (repeatable, required)")
 	fs.Var(&bundlesFlag, "bundle", "bundle name or path per side; defaults to zh-core (repeatable)")
+	modeFlag := fs.String("mode", "engine", "comparison plan mode: engine | tuning")
+	scheduleFlag := fs.String("schedule", "", "interleaved block schedule for --mode tuning: abba | abab")
 	expIDFlag := fs.String("experiment-id", "", "optional experiment_id override")
 	dryRunFlag := fs.Bool("dry-run", false, "preview comparison plan JSON without writing files")
 	outFlag := fs.String("out", "", "new output directory to freeze the comparison plan")
@@ -26,6 +29,15 @@ func runComparePlan(args []string) int {
 	}
 	if code, ok := rejectExplicitFalseFlags(fs, "compare-plan", boolFlagCheck{"dry-run", dryRunFlag}); !ok {
 		return code
+	}
+	mode := strings.ToLower(strings.TrimSpace(*modeFlag))
+	switch mode {
+	case "engine", "tuning":
+	default:
+		return emitArgumentError("compare-plan", fmt.Sprintf("invalid --mode %q: expected engine or tuning", *modeFlag))
+	}
+	if flagWasSet(fs, "schedule") && mode != "tuning" {
+		return emitArgumentError("compare-plan", "--schedule is only supported with --mode tuning")
 	}
 	if len(leftConfigs) == 0 {
 		return emitArgumentError("compare-plan", "--left-config is required")
@@ -57,14 +69,30 @@ func runComparePlan(args []string) int {
 		}
 	}
 
-	plan, err := config.FreezeComparisonPlan(config.ComparisonPlanOptions{
-		LeftConfigs:     []string(leftConfigs),
-		RightConfigs:    []string(rightConfigs),
-		Bundles:         []string(bundlesFlag),
-		ExperimentID:    *expIDFlag,
-		HasExperimentID: hasExpID,
-		Destination:     resolvedOut,
-	})
+	var (
+		plan map[string]any
+		err  error
+	)
+	if mode == "tuning" {
+		plan, err = config.FreezeTuningComparisonPlan(config.TuningComparisonPlanOptions{
+			LeftConfigs:     []string(leftConfigs),
+			RightConfigs:    []string(rightConfigs),
+			Bundles:         []string(bundlesFlag),
+			Schedule:        *scheduleFlag,
+			ExperimentID:    *expIDFlag,
+			HasExperimentID: hasExpID,
+			Destination:     resolvedOut,
+		})
+	} else {
+		plan, err = config.FreezeComparisonPlan(config.ComparisonPlanOptions{
+			LeftConfigs:     []string(leftConfigs),
+			RightConfigs:    []string(rightConfigs),
+			Bundles:         []string(bundlesFlag),
+			ExperimentID:    *expIDFlag,
+			HasExperimentID: hasExpID,
+			Destination:     resolvedOut,
+		})
+	}
 	if err != nil {
 		return handleExecutionError("compare-plan", err)
 	}
