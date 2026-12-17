@@ -33,6 +33,7 @@ type BatchRunOptions struct {
 	LiveEvents      *evidence.LiveEventEmitter
 	LockPath        string
 	StatePath       string
+	EngineLogPath   string
 
 	// Optional test hooks / dependency injection.
 	AdapterFactory      AdapterFactoryFunc
@@ -178,6 +179,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			Dependencies: deps, HostLock: lock, ServiceBinding: binding,
 			WallBudgetSeconds: &wall, ScoringContext: scoringCtx,
 			SourceIdentity: invocationSourceID, LiveEvents: live,
+			EngineLogPath: opts.EngineLogPath,
 		})
 		if runErr != nil {
 			return BatchOutcome{}, runErr

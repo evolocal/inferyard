@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"inferyard/internal/preparation"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +23,7 @@ type ServicePreset struct {
 	GPULayers     *int     `json:"gpu_layers,omitempty"`
 	Threads       *int     `json:"threads,omitempty"`
 	ExtraArgs     []string `json:"extra_args,omitempty"`
+	Formal        bool     `json:"formal,omitempty"`
 	LastStartedAt string   `json:"last_started_at,omitempty"`
 }
 
@@ -157,6 +159,9 @@ func normalizeServicePreset(preset ServicePreset) (ServicePreset, error) {
 	cleaned, apiErr := validateServiceLaunchParams(preset.Port, preset.GPULayers, preset.Threads, preset.ExtraArgs)
 	if apiErr != nil {
 		return ServicePreset{}, apiErr
+	}
+	if preset.Formal {
+		cleaned = preparation.StripFormalMLXStandaloneArgs(cleaned)
 	}
 	preset.LastStartedAt = cmp.Or(preset.LastStartedAt, now())
 	preset.GPULayers, preset.Threads, preset.ExtraArgs = cloneValPtr(preset.GPULayers), cloneValPtr(preset.Threads), cleaned

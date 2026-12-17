@@ -223,16 +223,16 @@ func MergeExtraServiceFlags(family string, argv []string, extraArgs []string) []
 	return append(updated, passthrough...)
 }
 
-// IsFormalMLXArgv reports whether argv launches the embedded formal mlx_server.py script.
-func IsFormalMLXArgv(argv []string) bool {
+// FormalMLXScriptPath extracts the embedded formal mlx_server.py script path
+// from a full process argv (where argv[0] is the Python interpreter).
+func FormalMLXScriptPath(argv []string) (string, bool) {
 	if len(argv) < 2 {
-		return false
+		return "", false
 	}
-	return IsFormalMLXStartupArgs(argv[1:])
+	return formalMLXScriptPathInStartupArgs(argv[1:])
 }
 
-// IsFormalMLXStartupArgs reports whether startup args (argv[1:]) launch formal mlx_server.py.
-func IsFormalMLXStartupArgs(args []string) bool {
+func formalMLXScriptPathInStartupArgs(args []string) (string, bool) {
 	for i := 0; i < len(args); i++ {
 		tok := strings.TrimSpace(args[i])
 		if tok == "" {
@@ -240,14 +240,29 @@ func IsFormalMLXStartupArgs(args []string) bool {
 		}
 		if strings.HasPrefix(tok, "-") {
 			if tok == "-m" {
-				return false
+				return "", false
 			}
 			continue
 		}
 		norm := strings.ReplaceAll(tok, "\\", "/")
-		return norm == "mlx_server.py" || strings.HasSuffix(norm, "/mlx_server.py")
+		if norm == "mlx_server.py" || strings.HasSuffix(norm, "/mlx_server.py") {
+			return tok, true
+		}
+		return "", false
 	}
-	return false
+	return "", false
+}
+
+// IsFormalMLXArgv reports whether argv launches the embedded formal mlx_server.py script.
+func IsFormalMLXArgv(argv []string) bool {
+	_, ok := FormalMLXScriptPath(argv)
+	return ok
+}
+
+// IsFormalMLXStartupArgs reports whether startup args (argv[1:]) launch formal mlx_server.py.
+func IsFormalMLXStartupArgs(args []string) bool {
+	_, ok := formalMLXScriptPathInStartupArgs(args)
+	return ok
 }
 
 // StripFormalMLXStandaloneArgs removes standalone mlx_lm.server-only flags (such as
@@ -271,6 +286,9 @@ func StripFormalMLXStandaloneArgs(args []string) []string {
 			continue
 		}
 		out = append(out, args[i])
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,14 @@ func TestMCPSweepStartSmokeParamsAndValidation(t *testing.T) {
 		if props["smoke_enabled"] == nil || props["smoke_min_pass_rate"] == nil {
 			t.Fatalf("sweep_start schema missing smoke params: %+v", props)
 		}
+		rateProp, _ := props["smoke_min_pass_rate"].(map[string]any)
+		rateDesc, _ := rateProp["description"].(string)
+		if !strings.Contains(rateDesc, "(0, 1]") || !strings.Contains(rateDesc, "0.75") || !strings.Contains(rateDesc, "0") || strings.Contains(rateDesc, "[0, 1]") {
+			t.Fatalf("unexpected smoke_min_pass_rate description: %q", rateDesc)
+		}
+		if !strings.Contains(tool.Description, "(0, 1]") || !strings.Contains(tool.Description, "0.75") {
+			t.Fatalf("unexpected sweep_start tool description: %q", tool.Description)
+		}
 	}
 	if !found {
 		t.Fatal("sweep_start tool not listed")
@@ -194,6 +203,24 @@ func TestMCPSweepStartSmokeParamsAndValidation(t *testing.T) {
 		t.Fatalf("expected default smoke_min_pass_rate=%v, got enabled=%v min=%v", core.SweepDefaultSmokeMinPassRate, res2["smoke_enabled"], res2["smoke_min_pass_rate"])
 	}
 	if id, _ := res2["id"].(string); id != "" {
+		_ = svc.CancelSweep(id)
+	}
+	waitNoActiveSweep(t, svc)
+
+	// 5. Passing smoke_min_pass_rate=0 with smoke_enabled=true normalizes to default 0.75.
+	res3, isErr := callTool(t, h, "sweep_start", map[string]any{
+		"base":                base,
+		"axes":                axes,
+		"smoke_enabled":       true,
+		"smoke_min_pass_rate": 0,
+	})
+	if isErr {
+		t.Fatalf("sweep_start smoke_min_pass_rate=0 failed: %+v", res3)
+	}
+	if res3["smoke_enabled"] != true || res3["smoke_min_pass_rate"] != core.SweepDefaultSmokeMinPassRate {
+		t.Fatalf("expected smoke_min_pass_rate=0 normalized to %v, got enabled=%v min=%v", core.SweepDefaultSmokeMinPassRate, res3["smoke_enabled"], res3["smoke_min_pass_rate"])
+	}
+	if id, _ := res3["id"].(string); id != "" {
 		_ = svc.CancelSweep(id)
 	}
 	waitNoActiveSweep(t, svc)

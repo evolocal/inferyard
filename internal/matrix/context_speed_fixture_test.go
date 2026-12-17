@@ -30,6 +30,7 @@ type fakeCSBatchSpec struct {
 	PredictedMS    float64
 	PeakRSSByRun   []int64 // optional per-repeat service_rss bytes; empty -> omit service_rss
 	ExtraStartup   []string
+	StartupLog     string
 	UnstableEnv    bool
 	FailAfterRuns  int // optional: return HTTP 500 after N formal requests to produce incomplete batch
 }
@@ -408,11 +409,19 @@ min_disk_bytes = 5368709120
 	if err := os.MkdirAll(lockDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	engineLogPath := ""
+	if spec.StartupLog != "" {
+		engineLogPath = filepath.Join(workDir, "engine.log")
+		if err := os.WriteFile(engineLogPath, []byte(spec.StartupLog), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res := rt.ExecuteBatchRun(context.Background(), rt.BatchRunOptions{
-		PlanDir:    filepath.Join(planDir, "plan.json"),
-		OutputRoot: batchDir,
-		LockPath:   filepath.Join(lockDir, "host.lock"),
-		StatePath:  filepath.Join(lockDir, "host-state.json"),
+		PlanDir:       filepath.Join(planDir, "plan.json"),
+		OutputRoot:    batchDir,
+		LockPath:      filepath.Join(lockDir, "host.lock"),
+		StatePath:     filepath.Join(lockDir, "host-state.json"),
+		EngineLogPath: engineLogPath,
 		PreflightFn: func(ctx context.Context, cfg map[string]any, _ rt.PreflightOptions) (rt.PreflightResult, error) {
 			ep := asMap(cfg["endpoint"])
 			pid, _ := strictInt64(ep["server_pid"])

@@ -10,6 +10,7 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/engines"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -33,6 +34,9 @@ func intPtrEqualUI(a, b *int) bool {
 }
 
 func presetMatchesServiceState(p core.ServicePreset, st core.EngineState, requestedPort int) bool {
+	if strings.TrimSpace(st.Family) == "mlx-lm" && len(st.Command) > 1 && p.Formal != preparation.IsFormalMLXArgv(st.Command) {
+		return false
+	}
 	return defaultServiceContextSize(p.ContextSize) == defaultServiceContextSize(st.ContextSize) &&
 		p.Port == requestedPort && p.LANAccess == st.LANAccess &&
 		intPtrEqualUI(p.GPULayers, st.GPULayers) && intPtrEqualUI(p.Threads, st.Threads) &&
@@ -173,6 +177,9 @@ func previewBaseTokens(family string, p previewTokenArgs) []string {
 	case "vllm":
 		return []string{"python", "-m", "vllm.entrypoints.openai.api_server", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--gpu-memory-utilization", "0.40", "--served-model-name", p.servedName, "--host", p.host, "--port", p.portStr}
 	case "mlx-lm":
+		if p.req.Formal {
+			return []string{"python", "mlx_server.py", "--model", p.modelArg, "--max-model-len", p.ctxVal, "--served-model-name", p.servedName, "--host", p.host, "--port", p.portStr}
+		}
 		return []string{"python", "-m", previewMLXServerModule(p), "--model", p.modelArg, "--host", p.host, "--port", p.portStr}
 	case "omlx":
 		return []string{"omlx", "serve", "--model-dir", p.modelArg, "--host", p.host, "--port", p.portStr}
@@ -198,7 +205,11 @@ func (s *viewState) buildServiceParamsCommandPreview(model core.ModelAsset, hasM
 		modelAsset: model, hasModel: hasModel, engAsset: engAsset, hasEng: hasEng, req: req,
 	})
 	userExtra, _ := splitExtraArgs(st.extraArgsText)
-	if effectiveExtra := composeStructuredExtraArgs(st, family, userExtra); len(effectiveExtra) > 0 && len(tokens) > 0 {
+	effectiveExtra := composeStructuredExtraArgs(st, family, userExtra)
+	if req.Formal && family == "mlx-lm" {
+		effectiveExtra = preparation.StripFormalMLXStandaloneArgs(effectiveExtra)
+	}
+	if len(effectiveExtra) > 0 && len(tokens) > 0 {
 		tokens = append([]string{tokens[0]}, core.MergeExtraFlags(family, tokens[1:], effectiveExtra)...)
 	}
 	return formatPreviewCommand(tokens, strings.HasPrefix(strings.ToLower(nodeTargetPlatform(s.activeNode())), "windows"))

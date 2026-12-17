@@ -159,7 +159,7 @@ func (s *Service) startStandalone(ctx context.Context, req StandaloneStartReques
 		PresetName: strings.TrimSpace(req.PresetName), Model: req.Model, Engine: req.Engine,
 		Port: req.Port, LANAccess: req.LANAccess, ContextSize: req.ContextSize,
 		GPULayers: cloneValPtr(req.GPULayers), Threads: cloneValPtr(req.Threads),
-		ExtraArgs: append([]string(nil), startup.ExtraArgs...), LastStartedAt: now(),
+		ExtraArgs: append([]string(nil), startup.ExtraArgs...), Formal: req.Formal && strings.TrimSpace(startup.Family) == "mlx-lm", LastStartedAt: now(),
 	})
 	return state, startup, nil
 }

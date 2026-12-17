@@ -127,6 +127,7 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(
 		RecoveryNote:  recNote,
 		LockPath:      e.HostLockPath,
 		StatePath:     e.HostStatePath,
+		EngineLogPath: ep.LogPath,
 	}
 	if e.BatchRunOptionsHook != nil {
 		e.BatchRunOptionsHook(&batchOpts)

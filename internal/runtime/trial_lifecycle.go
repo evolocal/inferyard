@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -70,16 +71,7 @@ func PrepareService(
 		if err := store.Observe("engine_capabilities", "pre_idle", "", capEv); err != nil {
 			return err
 		}
-		rawLog := ""
-		if excerpt, ok := evidence.ReadStartupLogExcerpt(opts.EngineLogPath); ok {
-			if opts.Redactor != nil {
-				rawLog = opts.Redactor.Text(excerpt)
-			} else {
-				rawLog = excerpt
-			}
-		}
-		startupEv := evidence.VerifyStartupParameters(cfg, capEv, rawLog)
-		if err := store.Observe("startup_parameters", "pre_idle", "", startupEv); err != nil {
+		if err := observeStartupParameters(cfg, adapterID, capEv, opts, store); err != nil {
 			return err
 		}
 	}
@@ -159,8 +151,75 @@ func PrepareService(
 		if err := store.Observe("service_properties", "post_idle", "", props); err != nil {
 			return err
 		}
+		if adapterID == adapters.PrismAdapterID {
+			capEv := adapter.CapabilityEvidence()
+			if capEv == nil {
+				capEv = prismStartupCapabilities(props)
+			}
+			if err := observeStartupParameters(cfg, adapterID, capEv, opts, store); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+func observeStartupParameters(
+	cfg map[string]any,
+	adapterID string,
+	capabilities map[string]any,
+	opts PrepareServiceOptions,
+	store *evidence.TrialJournal,
+) error {
+	rawLog := ""
+	if excerpt, ok := evidence.ReadStartupLogExcerpt(opts.EngineLogPath); ok {
+		if opts.Redactor != nil {
+			rawLog = opts.Redactor.Text(excerpt)
+		} else {
+			rawLog = excerpt
+		}
+	}
+	startupEv := evidence.VerifyStartupParameters(startupVerifyConfig(cfg, adapterID), capabilities, rawLog)
+	return store.Observe("startup_parameters", "pre_idle", "", startupEv)
+}
+
+func startupVerifyConfig(cfg map[string]any, adapterID string) map[string]any {
+	if adapterID != adapters.PrismAdapterID {
+		return cfg
+	}
+	eng := asMap(cfg["engine"])
+	if eng == nil || strings.TrimSpace(asString(eng["family"])) != "" {
+		return cfg
+	}
+	engCopy := make(map[string]any, len(eng)+1)
+	for k, v := range eng {
+		engCopy[k] = v
+	}
+	engCopy["family"] = "llama-cpp"
+	cfgCopy := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		cfgCopy[k] = v
+	}
+	cfgCopy["engine"] = engCopy
+	return cfgCopy
+}
+
+func prismStartupCapabilities(props map[string]any) map[string]any {
+	if len(props) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(props)
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"endpoints": map[string]any{
+			"/props": map[string]any{
+				"available": true,
+				"body":      string(raw),
+			},
+		},
+	}
 }
 
 // CollectBudgets collects the token-budgets.v2 inventory matching evidence/token_budgets.py:collect_budgets.

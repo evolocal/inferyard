@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"inferyard/internal/preparation"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -241,10 +242,16 @@ func buildSweepServicePreset(rec core.SweepRecord, it core.SweepItem, name strin
 	if !cleanOK || forbiddenExtra {
 		return core.ServicePreset{}, l10n.TR("sweep.preset.err_forbidden_args")
 	}
+	family := cmp.Or(strings.TrimSpace(it.Family), strings.TrimSpace(rec.Family))
+	formal := it.Request.Formal && (family == "" || family == "mlx-lm")
+	if formal {
+		cleanedExtra = preparation.StripFormalMLXStandaloneArgs(cleanedExtra)
+	}
 	return core.ServicePreset{
 		NodeID: nodeID, PresetName: trimmed, Model: it.Request.Model, Engine: it.Request.Engine,
 		ContextSize: it.Request.ContextSize, GPULayers: cloneIntPtrUI(it.Request.GPULayers),
 		Threads: cloneIntPtrUI(it.Request.Threads), ExtraArgs: append([]string(nil), cleanedExtra...),
+		Formal: formal,
 	}, ""
 }
 

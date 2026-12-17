@@ -48,27 +48,6 @@ func isFormalMLXArgs(args []string) bool {
 	return preparation.IsFormalMLXStartupArgs(args)
 }
 
-func formalMLXScriptPath(args []string) string {
-	for i := 0; i < len(args); i++ {
-		tok := strings.TrimSpace(args[i])
-		if tok == "" {
-			continue
-		}
-		if strings.HasPrefix(tok, "-") {
-			if tok == "-m" {
-				return ""
-			}
-			continue
-		}
-		norm := strings.ReplaceAll(tok, "\\", "/")
-		if norm == "mlx_server.py" || strings.HasSuffix(norm, "/mlx_server.py") {
-			return tok
-		}
-		return ""
-	}
-	return ""
-}
-
 func prepareStandaloneFormalMLXArgs(family string, formal bool, args []string) ([]string, *ApiError) {
 	if !formal || strings.TrimSpace(family) != "mlx-lm" {
 		return args, nil
@@ -85,12 +64,9 @@ func cachedMLXPlanValid(plan inferyard.ServePlan, formal bool) bool {
 		return false
 	}
 	args := plan.Argv[1:]
+	scriptPath, isFormal := preparation.FormalMLXScriptPath(plan.Argv)
 	if formal {
-		if !isFormalMLXArgs(args) {
-			return false
-		}
-		scriptPath := formalMLXScriptPath(args)
-		if scriptPath == "" {
+		if !isFormal {
 			return false
 		}
 		if info, err := os.Stat(scriptPath); err != nil || !info.Mode().IsRegular() {
@@ -110,7 +86,7 @@ func cachedMLXPlanValid(plan inferyard.ServePlan, formal bool) bool {
 		}
 		return evidence.ValidateFormalMLXStartupFlags(args) == nil
 	}
-	if isFormalMLXArgs(args) {
+	if isFormal {
 		return false
 	}
 	expected := engines.ResolveMLXStandaloneServer(plan.ModelPath, plan.Argv[0], plan.WorkingDirectory)

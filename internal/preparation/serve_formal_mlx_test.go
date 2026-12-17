@@ -202,3 +202,40 @@ func TestApplyServiceParamsAndPrepareServicePlanFormalMLX(t *testing.T) {
 		t.Fatalf("MergeExtraServiceFlags llama-cpp = %v, want %v", merged, want)
 	}
 }
+
+func TestFormalMLXScriptPathAndArgvDetection(t *testing.T) {
+	cases := []struct {
+		name     string
+		argv     []string
+		wantPath string
+		wantOK   bool
+	}{
+		{"unix_path", []string{"/venv/bin/python", "/state/mlx_server.py", "--model", "/m"}, "/state/mlx_server.py", true},
+		{"leading_py_flags", []string{"/venv/bin/python", "-u", "-B", "/state/mlx_server.py", "--model", "/m"}, "/state/mlx_server.py", true},
+		{"windows_path", []string{"python.exe", `C:\state\mlx_server.py`, "--model", "m"}, `C:\state\mlx_server.py`, true},
+		{"bare_script", []string{"python3", "mlx_server.py", "--port", "8080"}, "mlx_server.py", true},
+		{"standalone_module", []string{"/venv/bin/python", "-m", "mlx_lm.server", "--model", "/m"}, "", false},
+		{"module_flag_before_script", []string{"python3", "-m", "mlx_server.py"}, "", false},
+		{"other_script", []string{"python3", "/state/other_server.py"}, "", false},
+		{"single_element", []string{"python3"}, "", false},
+		{"empty", nil, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotPath, gotOK := FormalMLXScriptPath(tc.argv)
+			if gotPath != tc.wantPath || gotOK != tc.wantOK {
+				t.Fatalf("FormalMLXScriptPath(%v) = (%q, %v), want (%q, %v)", tc.argv, gotPath, gotOK, tc.wantPath, tc.wantOK)
+			}
+			if IsFormalMLXArgv(tc.argv) != tc.wantOK {
+				t.Fatalf("IsFormalMLXArgv(%v) = %v, want %v", tc.argv, IsFormalMLXArgv(tc.argv), tc.wantOK)
+			}
+			var startupArgs []string
+			if len(tc.argv) > 1 {
+				startupArgs = tc.argv[1:]
+			}
+			if IsFormalMLXStartupArgs(startupArgs) != tc.wantOK {
+				t.Fatalf("IsFormalMLXStartupArgs(%v) = %v, want %v", startupArgs, IsFormalMLXStartupArgs(startupArgs), tc.wantOK)
+			}
+		})
+	}
+}
