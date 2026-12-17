@@ -3550,8 +3550,8 @@
           "format": "gguf",
           "id": "model-qwen4-35b-a3b-uncensored-atomicchat-ad-q4km",
           "note": {
-            "en": "Requires official llama.cpp b12969+ with -fa on (keep default mmap on-demand loading).",
-            "zh-Hans": "需官方 llama.cpp b12969+，推荐附加 -fa on（保持默认 mmap 按需加载）。"
+            "en": "Requires official llama.cpp b12969+ (Flash Attention is enabled by default on b13171+; keep default mmap and -lzm auto). Optional MTP speedup: pair with mtp-Qwen4-35B-A3B-Q8_0.gguf via --spec-type draft-mtp --spec-draft-n-max 2 (~+32% output throughput, ~+3.4 GiB memory, zh-core 118/120 vs baseline 120/120).",
+            "zh-Hans": "需官方 llama.cpp b12969+（b13171+ 默认已开启 Flash Attention；保持默认 mmap 与 -lzm auto）。可选 MTP 加速：搭配 mtp-Qwen4-35B-A3B-Q8_0.gguf 并附加 --spec-type draft-mtp --spec-draft-n-max 2（输出吞吐约 +32%，进程内存约 +3.4 GiB，zh-core 118/120，基线 120/120）。"
           },
           "platform": "any",
           "profiles": [

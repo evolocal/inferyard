@@ -145,3 +145,30 @@
   - **`banyohavlusu23/Qwen4-35B-A3B-Fable-5-Coding-Distilled-GGUF`（`Q4_K_M`，主权重 `20.49 GiB` + 配套 Q8_0 PLE 词表 `20.3 GiB`，总计 `40.75 GiB`）**：该权重省略了 Qwen4 逐层词表（`per_layer_token_embd.weight`），需通过 `llama.cpp` 的 `--ple` 参数挂载配套词表方可启动。现已通过目录 `companion_files` 机制收入 `models/catalog.json` 与 `models/evidence/model-qwen4-35b-a3b-fable5-coding-q4km.json`，下载器与 Studio 启动器会自动拉取配对 Q8_0 词表并注入 `--ple`（同样为现有 `ISTA-DASLab` `GSQ-RCO` 系列补齐了第二分片词表的自动配对下载）。
   - **`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`（`IQ3_XXS`）**、**`kitaniai/Qwen4-35B-A3B-Uncensored`（BF16）** 与 **`WaveCut/Qwen4-35B-A3B-Q8_0-NInfer-v3`（CUDA `.ninfer`）**：沿用既定处理口径（目录收录开箱即用的双分片整合包 `lethalbeats`、`kitaniai` 官方单文件 `GGUF`，以及新测的 `ISTA-DASLab` 原厂 `IQ3_S` / `Q2_K_XL` 并通过 `companion_files` 自动配对 `ngram` 第二分片；`.ninfer` 跳过 macOS Metal 测评）。
 - **目录与推荐同步**：2026-12-16 新增的 `model-qwen4-35b-a3b-fable5-coding-q4km` 实测证据已写入 `models/evidence/model-qwen4-35b-a3b-fable5-coding-q4km.json` 并同步至 `models/catalog.json`（连同其余在册目录模型的 `zh-core` `v3.1.0` / `phase2.v3` 证据与排序）。同期跨端实测参见 [Windows 8GB 独立显卡笔记本本地推理测评报告](windows-batch-report.md) 与 [Linux 39GB 系统内存纯 CPU 本地推理测评报告](linux-batch-report.md)。
+
+---
+
+## 五、引擎参数调优专题：`Qwen4-35B-A3B`（官方 `llama.cpp` `MTP`）
+
+- **测试条件**：Apple M5 Pro · 64 GB 统一内存（`Darwin/arm64`，`iogpu.wired_limit_mb=0`）· 官方 `llama.cpp b13171` · 主模型 `Qwen4-35B-A3B-Uncensored-AD-Q4_K_M`（`model-qwen4-35b-a3b-uncensored-atomicchat-ad-q4km`）+ `MTP` 草稿权重 `mtp-Qwen4-35B-A3B-Q8_0.gguf`
+- **测评口径**：`zh-core` `v3.1.0`（120 题）· `phase2.v3` · `32768` 上下文长度 · 思考模式开启（`reasoning_mode=on`），4 轮单变量矩阵测评共 16 个 trial（0 失败，每轮均含同会话 `baseline` 锚点）
+- **速度口径说明**：`MTP` 模式下 `decode_tps` 缺测保留 `—`，所有变体统一按**输出吞吐**（`output_tps`）与请求耗时（`p50` / `p95`）对照
+
+| 轮次 | 变体 | 关键参数（叠加项） | 档位 | `zh-core` 得分 | 输出吞吐 (`tok/s`) | 相对同轮基线 | 中位请求耗时 (`p50`) | 进程内存 |
+| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| R1–R4 | **`baseline`** | `args: []` *(k=0 锚点；R4 解码 `55.18 tok/s`)* | 无损 | **120/120** (100.0%) | `51.42 / 52.21 / 52.25 / 52.25` | 基线 | `2.54–2.58 s` *(R4 `2.55 s`；`p95` `42.1–42.7 s`)* | `37.06–37.07 GiB` |
+| R4 | `mtp-k1` | `--spec-type draft-mtp --spec-draft-n-max 1` | 无损 | 118/120 (98.3%) | `66.03` | `+26.4%` | `2.02 s` | `40.01 GiB` |
+| R1–R4 | **`mtp-k2`** *(推荐)* | `--spec-type draft-mtp --spec-draft-n-max 2` | 无损 | 118/120 (98.3%) | **`68.05 / 68.87 / 68.86 / 68.84`** | **`+31.8% ~ +32.3%`** | **`1.94–1.98 s`** *(`-23.5%`；`p95` `30.8–31.3 s`，`-26.8%`)* | `40.40–40.51 GiB` *(+3.3 ~ +3.4 GiB)* |
+| R1 | `mtp-k3` | `--spec-type draft-mtp --spec-draft-n-max 3` | 无损 | 118/120 (98.3%) | `62.73` | `+22.0%` | `2.12 s` | `41.00 GiB` |
+| R1 | `mtp-k4` | `--spec-type draft-mtp --spec-draft-n-max 4` | 无损 | 118/120 (98.3%) | `55.64` | `+8.2%` | `2.43 s` | `41.50 GiB` |
+| R2 | `fa-on` | `mtp-k2` + `-fa on` | 无损 | 118/120 (98.3%) | `68.87` | `+31.9%` *(与 `mtp-k2` 持平)* | — | `40.51 GiB` |
+| R2 | `lossy-fa-kv-q8` | `mtp-k2` + `-fa on -ctk q8_0 -ctv q8_0` | **有损档** | 119/120 (99.2%) | `67.91` | 较 `mtp-k2` 降约 `1.4%` | — | `40.10 GiB` *(省 `0.41 GiB`)* |
+| R2 | `lossy-fa-kv-q4` | `mtp-k2` + `-fa on -ctk q4_0 -ctv q4_0` | **有损档** | 118/120 (98.3%) | `68.00` | 较 `mtp-k2` 降约 `1.3%` | — | `39.86 GiB` *(省 `0.65 GiB`)* |
+| R3 | `lzm-off` | `mtp-k2` + `-lzm off` | 无损 | 118/120 (98.3%) | `68.89` | 与 `mtp-k2` 持平 | — | `44.92 GiB` *(多占 `+4.41 GiB`)* |
+| R3 | `lzm-on` | `mtp-k2` + `-lzm on` | 无损 | 118/120 (98.3%) | `68.86` | 与 `mtp-k2` 持平 | — | `40.47 GiB` |
+
+- **调优结论**：
+  - **`MTP` 峰值落在 `k=2` 而非默认 `k=4`**：在 `b13171` 下，`--spec-type draft-mtp --spec-draft-n-max 2` 将输出吞吐稳定提升 `+31.8% ~ +32.3%`、`p50` 缩短 `23.5%`、`p95` 缩短 `26.8%`，额外进程内存约 `+3.3 ~ +3.4 GiB`；继续增大到 `k=3/4` 反而因校验开销吞吐回落。
+  - **质量差异归因**：全部非 KV 量化 `MTP` 变体（`k=1..4`）固定少 2 题——`instruction-17`（批校验微小数值漂移导致思考篇幅触及 `4096` token 上限）与 `qa-19`（由弃权转为给出具名回答）。
+  - **默认参数已优，无需额外叠 `-fa on` / `-lzm` / `32K` KV 缓存量化**：`b13171` 默认已开启 Flash Attention 且 `-lzm auto` 已按需懒加载 PLE 词表（显式 `-lzm off` 徒增 `+4.41 GiB` 进程内存而无提速，`-lzm on` 与默认持平）；在 `32K` 上下文下，混合注意力 `MoE` 启用 `q8_0` / `q4_0` KV 缓存量化（**有损档**）仅省 `0.41–0.65 GiB` 内存却令吞吐略降约 `1.3%`，且 `q4_0` 引入新错题。
+  - **启动参数核验状态**：`draft_model`、`context_size=32768`、`gpu_layers=42/42` 与 `flash_attention` 均经封存启动日志核验通过（无损档 `mismatch=0`）；`draft_max`、`spec_type` 与 `-lzm` 在当前启动日志中保持 `unverified`。
