@@ -1,0 +1,431 @@
+import Darwin
+import Foundation
+import XCTest
+
+@MainActor
+final class RemoteNodeLoopbackUITests: StudioUITestCase {
+    private static let remoteDisplayName = "Loopback-Test-Node"
+    private static let stagedModelFilename = "Remote-Demo-Q4_K_M.gguf"
+    private static let stagedEngineRelease = "prism-b10743-adfffbe"
+    private static let defaultHubPort = 48860
+
+    private var spawnedProcesses: [Process] = []
+    private var openLogHandles: [FileHandle] = []
+
+    override var failureScreenshotName: String { "Failed remote node loopback window" }
+
+    override func setUpWithError() throws {
+        try launchStudioApp(
+            appEnvKey: "INFERYARD_REMOTE_UI_APP",
+            homeEnvKey: "INFERYARD_REMOTE_UI_HOME",
+            skipReason: "Remote node loopback UI E2E requires run_remote_node.py",
+            hostLockDirEnvKey: "INFERYARD_HOST_LOCK_DIR",
+            activate: true,
+            windowTimeout: 20
+        )
+    }
+
+    override func tearDownWithError() throws {
+        defer { terminateSpawnedProcesses() }
+        try super.tearDownWithError()
+    }
+
+    func testRemoteNodeLoopbackFullLifecycle() throws {
+        let cfg = try loadRemoteConfig()
+
+        // 1-2. Open Pairing modal and parse live 6-digit code + Hub port.
+        let (pairCode, hubPort) = openPairingModalAndParseCodeAndPort()
+        keepScreenshot("01-pairing-modal-active")
+
+        // 3. Spawn real `inferyardd node join` over loopback.
+        let joinLogURL = cfg.runDir.appendingPathComponent("join.log")
+        let joinProc = try spawnInferyardd(
+            daemonPath: cfg.daemonPath,
+            arguments: ["node", "join", pairCode, "--hub", "127.0.0.1:\(hubPort)", "--state-dir", cfg.agentDir, "--no-autostart"],
+            environment: agentEnvironment(cfg: cfg, includeServicePortStart: false),
+            logURL: joinLogURL
+        )
+
+        // 4. Confirm incoming pairing card, set custom display name, approve, wait for exit 0.
+        approveIncomingPairing(joinProc: joinProc, joinLogURL: joinLogURL)
+        keepScreenshot("02-pairing-approved")
+
+        // 5. Spawn real `inferyardd node connect` over loopback.
+        let connectLogURL = cfg.runDir.appendingPathComponent("connect.log")
+        let connectProc = try spawnInferyardd(
+            daemonPath: cfg.daemonPath,
+            arguments: ["node", "connect", "--state-dir", cfg.agentDir, "--hub", "127.0.0.1:\(hubPort)"],
+            environment: agentEnvironment(cfg: cfg, includeServicePortStart: true),
+            logURL: connectLogURL
+        )
+
+        // 6-11. Full remote lifecycle: switcher, config, engines, models, services/tunnel/logs, remove.
+        waitRemoteNodeOnlineAndSelect(connectProc: connectProc, connectLogURL: connectLogURL)
+        keepScreenshot("03-remote-node-online")
+        verifyRemoteNodeConfigDrawer()
+        verifyRemoteEnginesPage()
+        verifyRemoteModelsPageAndAddDirCancel()
+        verifyRemoteServiceTunnelAndLogsLifecycle()
+        switchToLocalAndRemoveRemoteNode()
+    }
+
+    // MARK: - Steps
+
+    private func openPairingModalAndParseCodeAndPort() -> (code: String, hubPort: Int) {
+        let addButton = app.buttons["添加远端机器"].firstMatch
+        expectExists(addButton, timeout: 15)
+        wait("Add remote node button enabled", timeout: 10) { addButton.isEnabled && addButton.isHittable }
+        addButton.click()
+
+        let waitingElem = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "正在等待新机器连入 · 配对码 ")
+        ).firstMatch
+        expectExists(waitingElem, timeout: 15)
+        let waitingText = elementText(waitingElem)
+        guard let code = extractSixDigitCode(from: waitingText) else {
+            XCTFail("Could not parse 6-digit pairing code from '\(waitingText)'")
+            return ("", Self.defaultHubPort)
+        }
+
+        let cliCmdElem = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "inferyardd node join ")
+        ).firstMatch
+        expectExists(cliCmdElem, timeout: 10)
+        var hubPort = extractHubPortFromCLI(elementText(cliCmdElem))
+
+        _ = selectSegment("首次安装 / 跨网段", timeout: 10)
+        let curlCmdElem = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "curl -fsSL http://")
+        ).firstMatch
+        if poll(timeout: 5, condition: { curlCmdElem.exists }),
+           let parsed = extractPortFromHTTPURL(elementText(curlCmdElem)) {
+            hubPort = parsed
+        }
+        return (code, hubPort ?? Self.defaultHubPort)
+    }
+
+    private func approveIncomingPairing(joinProc: Process, joinLogURL: URL) {
+        let approveBtn = buttonMatching("确认接入并进入该机器")
+        wait("Pairing confirmation card appears", timeout: 25) {
+            if !joinProc.isRunning && joinProc.terminationStatus != 0 {
+                XCTFail("inferyardd node join exited early (\(joinProc.terminationStatus)):\n\(self.readLogTail(joinLogURL))")
+                return true
+            }
+            return approveBtn.exists && approveBtn.isEnabled
+        }
+        expectTextContaining("来源地址：", timeout: 5)
+
+        let nameField = pairingDisplayNameField()
+        expectExists(nameField, timeout: 10)
+        wait("Pairing display name field hittable", timeout: 10) { nameField.isHittable }
+        nameField.click()
+        nameField.typeKey("a", modifierFlags: .command)
+        nameField.typeKey(.delete, modifierFlags: [])
+        typeLiteralText(nameField, Self.remoteDisplayName)
+        wait("Pairing display name reflects \(Self.remoteDisplayName)", timeout: 5) {
+            (nameField.value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.remoteDisplayName
+        }
+
+        click("确认接入并进入该机器", timeout: 15)
+        wait("inferyardd node join exits after approval", timeout: 20) { !joinProc.isRunning }
+        XCTAssertEqual(joinProc.terminationStatus, 0, "inferyardd node join failed:\n\(readLogTail(joinLogURL))")
+        wait("Pairing modal dismisses after approval", timeout: 15) {
+            !approveBtn.exists && !self.textExists("确认接入并进入该机器")
+        }
+    }
+
+    private func waitRemoteNodeOnlineAndSelect(connectProc: Process, connectLogURL: URL) {
+        openNodeSwitcherPopover()
+        let switchRemoteBtn = buttonMatching("切换至此机器 · \(Self.remoteDisplayName)")
+        wait("Remote node \(Self.remoteDisplayName) comes online", timeout: 35) {
+            if !connectProc.isRunning {
+                XCTFail("inferyardd node connect exited (\(connectProc.terminationStatus)):\n\(self.readLogTail(connectLogURL))")
+                return true
+            }
+            return switchRemoteBtn.exists && (self.textExists("2/2 在线") || !self.textExists("离线"))
+        }
+        wait("Remote node switcher row hittable", timeout: 10) { switchRemoteBtn.isHittable }
+        switchRemoteBtn.click()
+        wait("Node Switcher activates \(Self.remoteDisplayName)", timeout: 15) {
+            !self.textExists("已接入机器")
+                && String(describing: self.app.popUpButtons["可用机器"].firstMatch.value ?? "") == Self.remoteDisplayName
+        }
+    }
+
+    private func verifyRemoteNodeConfigDrawer() {
+        click("当前机器配置", timeout: 15)
+        expectText("\(Self.remoteDisplayName) · 机器配置", timeout: 15)
+        expectText("下载目录", timeout: 10)
+        expectText("连接与运行环境", timeout: 10)
+        wait("Remote hardware snapshot loads in Node Config Drawer", timeout: 25) {
+            self.textExists("处理器") && self.textExists("系统内存")
+        }
+        keepScreenshot("04-node-config-drawer")
+        closeDrawer(closeLabel: "关闭", markerText: "连接与运行环境")
+    }
+
+    private func verifyRemoteEnginesPage() {
+        click("引擎", timeout: 15)
+        expectText("已安装的引擎", timeout: 20)
+        expectTextContaining("可安装引擎 · 适配 ", timeout: 15)
+        // Remote nodes omit local eligibility badges (`!st.isRemote` in engine_group_rows.go)
+        // and display the scanned llama.cpp row with version/managed metadata and binary path.
+        wait("Remote Engines page shows staged fake llama.cpp", timeout: 30) {
+            self.anyTextContains("llama.cpp")
+                && (self.anyTextContains(Self.stagedEngineRelease) || self.anyTextContains("llama-cpp-fake"))
+                && self.anyTextContains("受管")
+                && !self.textExists("尚未发现可用引擎。") && !self.textExists("不可用")
+        }
+        keepScreenshot("05-remote-engines")
+    }
+
+    private func verifyRemoteModelsPageAndAddDirCancel() {
+        click("模型", timeout: 15)
+        selectTab("已安装", timeout: 15)
+        expectText("已安装的模型", timeout: 20)
+        expectInstalledModelCard(title: Self.stagedModelFilename, format: "GGUF", timeout: 25)
+        keepScreenshot("06-remote-models-installed")
+
+        click("添加远端模型目录", timeout: 15)
+        let dialogTitle = "在 \(Self.remoteDisplayName) 上添加模型目录"
+        expectText(dialogTitle, timeout: 10)
+        expectText("远端目录路径", timeout: 10)
+        keepScreenshot("07-add-remote-model-dir-dialog")
+        click("取消", timeout: 10)
+        wait("Add Remote Model Directory dialog closes", timeout: 10) { !self.textExists(dialogTitle) }
+    }
+
+    private func verifyRemoteServiceTunnelAndLogsLifecycle() {
+        click("服务", timeout: 15)
+        expectText("受管服务", timeout: 15)
+        click("启动模型", timeout: 20)
+        expectText("启动模型服务", timeout: 10)
+
+        let startServiceBtn = buttonMatching("启动服务")
+        wait("Start Service button enabled", timeout: 20) { startServiceBtn.exists && startServiceBtn.isEnabled }
+        click("启动服务", timeout: 15)
+
+        wait("Remote fake llama.cpp service reaches running state", timeout: 60) {
+            if self.textExists("受管服务启动失败") || self.textExists("服务意外退出") || self.textExists("服务启动失败") {
+                XCTFail("Remote fake service failed to start")
+                return true
+            }
+            return self.textExists("运行中") && self.textExists("映射到本地端口") && !self.textExists("启动中")
+        }
+        keepScreenshot("08-remote-service-running")
+
+        // Toggle Port Tunnel ON and verify footer Port Tunnels Popover.
+        togglePortTunnelSwitch(expectedOn: true)
+        wait("Port Tunnel activates with loopback URL and footer status", timeout: 20) {
+            self.anyTextContains("http://127.0.0.1:") && self.sidebarTunnelButton().exists
+        }
+        let tunnelFooterBtn = sidebarTunnelButton()
+        wait("Footer Port Tunnels button hittable", timeout: 10) { tunnelFooterBtn.exists && tunnelFooterBtn.isHittable }
+        tunnelFooterBtn.click()
+        expectText("本地映射端口", timeout: 10)
+        wait("Port Tunnels popover lists active tunnel", timeout: 10) {
+            self.anyTextContains("\(Self.remoteDisplayName) · ")
+                && self.anyTextContains("http://127.0.0.1:")
+                && self.anyTextContains("关闭映射")
+        }
+        keepScreenshot("09-port-tunnels-popover")
+        app.typeKey(.escape, modifierFlags: [])
+        wait("Port Tunnels popover closes", timeout: 10) { !self.textExists("本地映射端口") }
+
+        // Open Remote Service Log Dialog via overflow menu ("更多" -> "日志") & close.
+        let moreBtn = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR title == %@ OR label BEGINSWITH %@ OR title BEGINSWITH %@",
+                        "更多", "更多", "更多 · ", "更多 · ")
+        ).firstMatch
+        expectExists(moreBtn, timeout: 10)
+        revealIfNeeded(moreBtn)
+        wait("Service More button hittable", timeout: 10) { moreBtn.isHittable }
+        moreBtn.click()
+        let logMenuItem = app.menuItems["日志"].firstMatch, logButtonItem = app.buttons["日志"].firstMatch
+        wait("Service overflow menu exposes 日志", timeout: 10) {
+            (logMenuItem.exists && logMenuItem.isHittable) || (logButtonItem.exists && logButtonItem.isHittable)
+        }
+        if logMenuItem.exists && logMenuItem.isHittable { logMenuItem.click() } else { logButtonItem.click() }
+
+        let copyLogBtn = buttonMatching("复制")
+        wait("Remote Service Log dialog loads fake llama-server logs", timeout: 15) {
+            copyLogBtn.exists && (self.anyTextContains("fake llama-server listening") || copyLogBtn.isEnabled)
+        }
+        keepScreenshot("10-remote-service-log-dialog")
+        click("关闭", timeout: 10)
+        wait("Remote Service Log dialog closes", timeout: 10) { !copyLogBtn.exists }
+
+        // Toggle Port Tunnel OFF and stop remote service cleanly.
+        togglePortTunnelSwitch(expectedOn: false)
+        wait("Port Tunnel closes cleanly", timeout: 20) {
+            !self.sidebarTunnelButton().exists && !self.anyTextContains("http://127.0.0.1:")
+        }
+        stopManagedService(label: "remote llama.cpp", timeout: 30)
+        keepScreenshot("11-remote-service-stopped")
+    }
+
+    private func switchToLocalAndRemoveRemoteNode() {
+        openNodeSwitcherPopover()
+        let localBtn = localNodeSwitchButton()
+        expectExists(localBtn, timeout: 10)
+        wait("Local node row hittable", timeout: 10) { localBtn.isHittable }
+        localBtn.click()
+        wait("Active node switches back to local", timeout: 15) {
+            !self.textExists("已接入机器")
+                && String(describing: self.app.popUpButtons["可用机器"].firstMatch.value ?? "") != Self.remoteDisplayName
+        }
+
+        openNodeSwitcherPopover()
+        let removeBtn = buttonMatching("移除机器 · \(Self.remoteDisplayName)")
+        expectExists(removeBtn, timeout: 10)
+        wait("Remove remote node button hittable", timeout: 10) { removeBtn.isHittable }
+        removeBtn.click()
+
+        expectText("移除目标机器", timeout: 10)
+        expectText(Self.remoteDisplayName, timeout: 5)
+        keepScreenshot("12-remove-remote-node-dialog")
+        click("确认移除", timeout: 10)
+        wait("Remove Remote Node dialog dismisses", timeout: 15) { !self.textExists("移除目标机器") }
+
+        openNodeSwitcherPopover()
+        wait("Removed node \(Self.remoteDisplayName) is gone", timeout: 15) {
+            !self.buttonMatching("切换至此机器 · \(Self.remoteDisplayName)").exists
+                && !self.buttonMatching("移除机器 · \(Self.remoteDisplayName)").exists
+                && self.textExists("1/1 在线")
+        }
+        keepScreenshot("13-remote-node-removed")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    // MARK: - Helpers
+
+    private struct RemoteConfig {
+        let daemonPath, agentDir, agentLockDir, agentHome: String
+        let runDir: URL
+    }
+
+    private func loadRemoteConfig() throws -> RemoteConfig {
+        let env = ProcessInfo.processInfo.environment
+        guard let daemon = env["INFERYARD_REMOTE_UI_DAEMON"], !daemon.isEmpty,
+              let agentDir = env["INFERYARD_REMOTE_UI_AGENT_DIR"], !agentDir.isEmpty,
+              let agentLock = env["INFERYARD_REMOTE_UI_AGENT_LOCK_DIR"], !agentLock.isEmpty
+        else { throw XCTSkip("Missing INFERYARD_REMOTE_UI_DAEMON / AGENT_DIR / AGENT_LOCK_DIR") }
+        let runDir = URL(fileURLWithPath: agentDir).deletingLastPathComponent()
+        let agentHomeURL = runDir.appendingPathComponent("agent-home", isDirectory: true)
+        try FileManager.default.createDirectory(at: agentHomeURL, withIntermediateDirectories: true)
+        return RemoteConfig(daemonPath: daemon, agentDir: agentDir, agentLockDir: agentLock, agentHome: agentHomeURL.path, runDir: runDir)
+    }
+
+    private func agentEnvironment(cfg: RemoteConfig, includeServicePortStart: Bool) -> [String: String] {
+        var env: [String: String] = [
+            "HOME": cfg.agentHome,
+            "INFERYARD_AUTOSTART_NO_SPAWN": "1",
+            "INFERYARD_HOST_LOCK_DIR": cfg.agentLockDir,
+            "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        if includeServicePortStart { env["INFERYARD_SERVICE_PORT_START"] = "19350" }
+        return env
+    }
+
+    private func spawnInferyardd(
+        daemonPath: String, arguments: [String], environment: [String: String], logURL: URL
+    ) throws -> Process {
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: logURL)
+        openLogHandles.append(handle)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: daemonPath)
+        proc.arguments = arguments
+        proc.environment = environment
+        proc.standardOutput = handle
+        proc.standardError = handle
+        try proc.run()
+        spawnedProcesses.append(proc)
+        return proc
+    }
+
+    private func terminateSpawnedProcesses() {
+        for proc in spawnedProcesses where proc.isRunning { proc.terminate() }
+        let deadline = ProcessInfo.processInfo.systemUptime + 3.0
+        while ProcessInfo.processInfo.systemUptime < deadline && spawnedProcesses.contains(where: { $0.isRunning }) {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        for proc in spawnedProcesses where proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
+        spawnedProcesses.removeAll()
+        for handle in openLogHandles { try? handle.close() }
+        openLogHandles.removeAll()
+    }
+
+    private func readLogTail(_ url: URL) -> String {
+        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return "<no log>" }
+        return raw.split(separator: "\n", omittingEmptySubsequences: false).suffix(40).joined(separator: "\n")
+    }
+
+    private func openNodeSwitcherPopover() {
+        let trigger = app.popUpButtons["可用机器"].firstMatch
+        expectExists(trigger, timeout: 15)
+        wait("Node switcher trigger hittable", timeout: 10) { trigger.isHittable }
+        if !textExists("已接入机器") { trigger.click() }
+        expectText("已接入机器", timeout: 10)
+    }
+
+    private func localNodeSwitchButton() -> XCUIElement {
+        let exact = buttonMatching("切换至此机器 · 本机")
+        if exact.exists { return exact }
+        return app.buttons.matching(
+            NSPredicate(format: "(label BEGINSWITH %@ AND label != %@) OR (title BEGINSWITH %@ AND title != %@)",
+                        "切换至此机器 · ", "切换至此机器 · \(Self.remoteDisplayName)",
+                        "切换至此机器 · ", "切换至此机器 · \(Self.remoteDisplayName)")
+        ).firstMatch
+    }
+
+    private func pairingDisplayNameField() -> XCUIElement {
+        let labeled = app.textFields.matching(
+            NSPredicate(format: "label == %@ OR title == %@ OR placeholderValue == %@",
+                        "机器名称", "机器名称", "用于在侧边栏区分此机器")
+        ).firstMatch
+        return labeled.exists ? labeled : app.textFields.firstMatch
+    }
+
+    private func sidebarTunnelButton() -> XCUIElement {
+        app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "本地映射端口 · ", "本地映射端口 · ")
+        ).firstMatch
+    }
+
+    private func togglePortTunnelSwitch(expectedOn: Bool) {
+        let checkBox = app.checkBoxes["映射到本地端口"].firstMatch, sw = app.switches["映射到本地端口"].firstMatch
+        var control = checkBox
+        wait("Port Tunnel switch exists and enabled", timeout: 15) {
+            if checkBox.exists && checkBox.isEnabled { control = checkBox; return true }
+            if sw.exists && sw.isEnabled { control = sw; return true }
+            return false
+        }
+        revealIfNeeded(control)
+        if !control.isHittable { dismissFloatingNotificationsIfPresent() }
+        wait("Port Tunnel switch hittable", timeout: 10) { control.isHittable }
+        if String(describing: control.value ?? "") != (expectedOn ? "1" : "0") { control.click() }
+    }
+
+    private func elementText(_ element: XCUIElement) -> String {
+        if !element.label.isEmpty { return element.label }
+        if let val = element.value as? String, !val.isEmpty { return val }
+        return element.title
+    }
+
+    private func extractSixDigitCode(from raw: String) -> String? {
+        raw.range(of: #"\b(\d{3})-?(\d{3})\b"#, options: .regularExpression).map { raw[$0].filter(\.isNumber) }
+    }
+
+    private func extractHubPortFromCLI(_ raw: String) -> Int? {
+        guard let range = raw.range(of: #"--hub\s+\S+:(\d{1,5})\b"#, options: .regularExpression) else { return nil }
+        let token = String(raw[range])
+        return token.lastIndex(of: ":").flatMap { Int(token[token.index(after: $0)...]) }
+    }
+
+    private func extractPortFromHTTPURL(_ raw: String) -> Int? {
+        guard let range = raw.range(of: #"http://[^/\s]+:(\d{1,5})/"#, options: .regularExpression) else { return nil }
+        let matched = String(raw[range]).dropLast()
+        return matched.lastIndex(of: ":").flatMap { Int(matched[matched.index(after: $0)...]) }
+    }
+}

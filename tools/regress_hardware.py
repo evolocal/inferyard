@@ -50,6 +50,22 @@ SUITES: tuple[HardwareSuite, ...] = (
         description="Lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS UI E2E with SmolLM2-135M",
     ),
     HardwareSuite(
+        name="ui-full-surface",
+        task="test:studio-ui:full-surface",
+        platforms=("darwin",),
+        profiles=("fast", "macos-ui", "all"),
+        invariants=("INV-UI-01",),
+        description="Full-surface 10-page real macOS UI E2E using local stubs (zero external downloads)",
+    ),
+    HardwareSuite(
+        name="ui-remote-node",
+        task="test:studio-ui:remote-node",
+        platforms=("darwin",),
+        profiles=("fast", "macos-ui", "all"),
+        invariants=("INV-NODE-01", "INV-NODE-02"),
+        description="Loopback remote-machine real macOS UI E2E (pairing, services, chat, rename, unpair)",
+    ),
+    HardwareSuite(
         name="ui-pairing-expiry",
         task="test:studio-ui:pairing-expiry",
         platforms=("darwin",),
