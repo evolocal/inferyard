@@ -358,7 +358,7 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 			s.recordMirrorFallback(d, HFMirrorEndpoint, cause)
 		}
 	}
-	if prepErr == nil && ctx.Err() == nil {
+	if prepErr == nil {
 		if instPath := strings.TrimSpace(mapString(details, "installation_path")); instPath != "" {
 			s.finishInstalledEngineSetup(ctx, d, installedEngineArtifacts{instPath, mapString(details, "model_config_path"), mapString(details, "log_path")},
 				func(registeredPath string) {
@@ -438,7 +438,10 @@ func (s *Service) finishInstalledEngineSetup(
 		s.removeCancelledEngineDeclaration(rawInstPath, d.Task.OutDir)
 	}
 	s.mu.Lock()
-	d.Task.FinishedAt, d.Task.InstallationPath = ptr(now()), ptr(instPath)
+	d.Task.FinishedAt = ptr(now())
+	if committed || ctx.Err() == nil {
+		d.Task.InstallationPath = ptr(instPath)
+	}
 	if logPath != "" {
 		d.Task.LogPath = ptr(logPath)
 	}
