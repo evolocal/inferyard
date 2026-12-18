@@ -54,12 +54,14 @@ func serviceLabel(st EngineState) string {
 func (s *Service) sweepBusyServicesLocked() []string {
 	var busy []string
 	for id, e := range s.services {
-		if e != nil && isActiveServiceState(e.state.State) {
+		if e == nil || !isActiveServiceState(e.state.State) {
+			continue
+		}
+		if id == primaryEngineServiceKey {
+			busy = append(busy, serviceLabel(e.state))
+		} else {
 			busy = append(busy, id)
 		}
-	}
-	if s.engine != nil && isActiveServiceState(s.engine.state.State) {
-		busy = append(busy, serviceLabel(s.engine.state))
 	}
 	for id := range s.preparingServices {
 		busy = append(busy, id)

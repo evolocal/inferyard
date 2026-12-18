@@ -92,8 +92,8 @@ func (s *Service) Engine() EngineState {
 	if s.orphan != nil {
 		return clone(s.orphan.state)
 	}
-	if s.engine != nil {
-		return clone(s.engine.state)
+	if primary := s.primaryEngineLocked(); primary != nil {
+		return clone(primary.state)
 	}
 	return s.primaryManagedServiceLocked()
 }
@@ -270,11 +270,11 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 		if s.orphan != nil {
 			return clone(s.orphan.state), orphanErr, true
 		}
-		if s.engine != nil && isActiveServiceState(s.engine.state.State) {
-			if s.engine.state.Candidate != ref || normalizeEngineOrigin(s.engine.state.Origin) != origin {
-				return clone(s.engine.state), Err("engine_candidate_mismatch"), true
+		if primary := s.primaryEngineLocked(); primary != nil && isActiveServiceState(primary.state.State) {
+			if primary.state.Candidate != ref || normalizeEngineOrigin(primary.state.Origin) != origin {
+				return clone(primary.state), Err("engine_candidate_mismatch"), true
 			}
-			return clone(s.engine.state), nil, true
+			return clone(primary.state), nil, true
 		}
 		return EngineState{}, nil, false
 	}
@@ -351,7 +351,7 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 			releaseProcessPort(port)
 		}, err
 	}
-	s.engine = entry
+	s.setPrimaryEngineLocked(entry)
 	s.publishEngineLocked(entry)
 	state := clone(entry.state)
 	if s.startingEngineDone == launchDone {
@@ -443,7 +443,7 @@ func (s *Service) stopEngineForHandoff(ctx context.Context) *ApiError {
 			return Err("run_active")
 		}
 	}
-	entry := s.engine
+	entry := s.primaryEngineLocked()
 	if entry == nil {
 		s.mu.Unlock()
 		return nil

@@ -153,7 +153,6 @@ func (s *Service) stopManagedEnginesForShutdown() ([]*engineEntry, []<-chan stru
 		}
 		waitEntries = append(waitEntries, e)
 	}
-	handleEntry(s.engine)
 	for _, svc := range s.services {
 		handleEntry(svc)
 	}
@@ -198,7 +197,7 @@ func (s *Service) admitRunForLocked(sweepID string) *ApiError {
 			return Conflict("context_speed_preparing")
 		}
 	}
-	if (s.engine != nil && s.engine.state.State == "stopping") || (s.orphan != nil && s.orphan.state.State == "stopping") {
+	if primary := s.primaryEngineLocked(); (primary != nil && primary.state.State == "stopping") || (s.orphan != nil && s.orphan.state.State == "stopping") {
 		return Err("engine_stopping")
 	}
 	return nil

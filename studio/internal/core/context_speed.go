@@ -88,7 +88,7 @@ func (s *Service) admitContextSpeedLocked(t *runEntry) *ApiError {
 	if s.runsActiveLocked() {
 		return Conflict("run_active")
 	}
-	if s.engine != nil && !terminalEngine(s.engine.state.State) {
+	if primary := s.primaryEngineLocked(); primary != nil && !terminalEngine(primary.state.State) {
 		return Conflict("engine_active")
 	}
 	if err := s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task); err != nil {

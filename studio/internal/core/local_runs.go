@@ -203,7 +203,8 @@ func (s *Service) findMatchedGroupRunLocked(t *runEntry) *runEntry {
 
 func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescription) (EngineState, bool) {
 	s.mu.Lock()
-	if s.closing || s.orphan != nil || s.engine == nil || s.engine.state.State != "running" {
+	primary := s.primaryEngineLocked()
+	if s.closing || s.orphan != nil || primary == nil || primary.state.State != "running" {
 		s.mu.Unlock()
 		return EngineState{}, false
 	}
@@ -212,7 +213,7 @@ func (s *Service) reusableGroupEngine(t *runEntry, desc inferyard.CandidateDescr
 		s.mu.Unlock()
 		return EngineState{}, false
 	}
-	state, bound, prevDesc := clone(s.engine.state), matched.local.bound, matched.local.description
+	state, bound, prevDesc := clone(primary.state), matched.local.bound, matched.local.description
 	s.mu.Unlock()
 	if !reusableGroupEngineMatches(state, bound, prevDesc, desc) {
 		return EngineState{}, false

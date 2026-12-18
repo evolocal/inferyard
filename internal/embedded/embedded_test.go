@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"inferyard/internal/embedded/zipfs"
 )
 
 func repoRoot(t *testing.T) string {
@@ -196,5 +198,61 @@ func TestToolVersionMatchesStudioVersionAndRespectsOverride(t *testing.T) {
 	VersionOverride = " 1.2.3 "
 	if got := ToolVersion(); got != "1.2.3" {
 		t.Fatalf("ToolVersion() with trimmed override = %q, want %q", got, "1.2.3")
+	}
+}
+
+func TestAllDomainZipArchivesMatchDiskAndDeterminism(t *testing.T) {
+	root := repoRoot(t)
+	domainFS := map[string]fs.FS{
+		"benchmarks": BenchmarksFS(),
+		"models":     ModelsFS(),
+		"schemas":    SchemasFS(),
+		"data":       DataFS(),
+	}
+	specs := zipfs.DefaultArchives()
+	if len(specs) != len(domainFS) {
+		t.Fatalf("expected %d domain archive specs, got %d", len(domainFS), len(specs))
+	}
+
+	for _, spec := range specs {
+		t.Run(spec.Name, func(t *testing.T) {
+			srcRoot := spec.RootDir(root)
+			relPaths, err := zipfs.ResolvePatterns(srcRoot, spec.Patterns)
+			if err != nil {
+				t.Fatalf("ResolvePatterns(%s): %v", spec.Name, err)
+			}
+			zipPath := filepath.Join(root, filepath.FromSlash(spec.OutputRel))
+			rawZip, err := os.ReadFile(zipPath)
+			if err != nil {
+				t.Fatalf("read %s: %v", spec.OutputRel, err)
+			}
+			if err := zipfs.VerifyZipMatchesDisk(rawZip, srcRoot, relPaths); err != nil {
+				t.Fatalf("VerifyZipMatchesDisk(%s): %v (run `go generate ./internal/embedded`)", spec.Name, err)
+			}
+			repacked, err := zipfs.PackFiles(srcRoot, relPaths)
+			if err != nil {
+				t.Fatalf("PackFiles(%s): %v", spec.Name, err)
+			}
+			if !bytes.Equal(rawZip, repacked) {
+				t.Fatalf("%s differs from deterministic PackFiles output (run `go generate ./internal/embedded`)", spec.OutputRel)
+			}
+			fsys, ok := domainFS[spec.Name]
+			if !ok {
+				t.Fatalf("missing domain fs for %s", spec.Name)
+			}
+			for _, rel := range relPaths {
+				got, err := fs.ReadFile(fsys, rel)
+				if err != nil {
+					t.Fatalf("fs.ReadFile(%s, %q): %v", spec.Name, rel, err)
+				}
+				want, err := os.ReadFile(filepath.Join(srcRoot, filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatalf("os.ReadFile(%q): %v", rel, err)
+				}
+				if !bytes.Equal(got, want) {
+					t.Errorf("%s embedded %s differs from disk source", spec.Name, rel)
+				}
+			}
+		})
 	}
 }

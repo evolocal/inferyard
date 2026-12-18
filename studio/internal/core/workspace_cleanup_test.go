@@ -166,13 +166,13 @@ func TestCleanWorkspaceArtifactsCleansSweepsContextSpeedAndOldEngineLogs(t *test
 	activeSvcLog := filepath.Join(ws, "logs", "engine-svc-active.log")
 	stoppedLog := filepath.Join(ws, "logs", "engine-svc-stopped-1002.log")
 	svc.mu.Lock()
-	svc.engine = &engineEntry{state: EngineState{State: "running", LogPath: activeMainLog}}
+	svc.setPrimaryEngineLocked(&engineEntry{state: EngineState{State: "running", LogPath: activeMainLog}})
 	svc.services["svc-live"] = &engineEntry{state: EngineState{ServiceID: "svc-live", State: "running", LogPath: activeSvcLog}}
 	svc.services["svc-old"] = &engineEntry{state: EngineState{ServiceID: "svc-old", State: "stopped", LogPath: stoppedLog}}
 	svc.mu.Unlock()
 	t.Cleanup(func() {
 		svc.mu.Lock()
-		svc.engine = nil
+		svc.setPrimaryEngineLocked(nil)
 		delete(svc.services, "svc-live")
 		delete(svc.services, "svc-old")
 		svc.mu.Unlock()

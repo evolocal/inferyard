@@ -51,7 +51,10 @@ func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
 	if detail, e := s.RunDetail(tasks[0].TaskId); e != nil || detail.Task.State != "cancelled" || detail.Task.Exit == nil {
 		t.Fatalf("run not finalized: %+v %v", detail, e)
 	}
-	if s.Engine().State != "stopped" || s.engine.cmd.ProcessState == nil {
+	s.mu.Lock()
+	primary := s.primaryEngineLocked()
+	s.mu.Unlock()
+	if s.Engine().State != "stopped" || primary == nil || primary.cmd.ProcessState == nil {
 		t.Fatal("shutdown returned before engine reaped")
 	}
 	if _, e := proctree.StartTicks(engine.Pid); !os.IsNotExist(e) {
@@ -81,7 +84,10 @@ func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
 	mustWriteFile(t, path, content, 0600)
 
 	reopened := engineService(t, workspace)
-	if reopened.Engine().State != "orphaned" || reopened.engine != nil {
+	reopened.mu.Lock()
+	reopenedPrimary := reopened.primaryEngineLocked()
+	reopened.mu.Unlock()
+	if reopened.Engine().State != "orphaned" || reopenedPrimary != nil {
 		t.Fatal("ownership hint must not adopt managed child")
 	}
 	if alive, e := reopened.BindingAlive(bound); e != nil || !alive {
@@ -97,7 +103,10 @@ func TestBindingRecoveryAcrossRestartAndCrash(t *testing.T) {
 		t.Fatalf("PID reuse accepted: %v %v", alive, e)
 	}
 	mustWriteFile(t, path, content, 0600)
-	_ = s.engine.cmd.Process.Kill()
+	s.mu.Lock()
+	killTarget := s.primaryEngineLocked()
+	s.mu.Unlock()
+	_ = killTarget.cmd.Process.Kill()
 	pollEngine(t, s, "failed")
 	if alive, e := reopened.BindingAlive(bound); e != nil || alive {
 		t.Fatalf("dead binding: %v %v", alive, e)
@@ -147,7 +156,10 @@ func TestStartValidationRejectsBeforeLaunch(t *testing.T) {
 					t.Fatalf("validateStartup=%+v, want %s", se, tc.startupCode)
 				}
 			}
-			if s.engine != nil {
+			s.mu.Lock()
+			rejectedPrimary := s.primaryEngineLocked()
+			s.mu.Unlock()
+			if rejectedPrimary != nil {
 				t.Fatal("started rejected engine")
 			}
 			mustNotExist(t, filepath.Join(workspace, "logs"))

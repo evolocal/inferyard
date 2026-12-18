@@ -14,7 +14,7 @@ import (
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/embedded"
+	embeddeddata "inferyard/internal/embedded/data"
 	"inferyard/internal/scoring"
 )
 
@@ -169,7 +169,7 @@ func Components() map[string]any {
 }
 
 func loadDataJSON(filename string) (map[string]any, error) {
-	raw, err := fs.ReadFile(embedded.DataFS(), filename)
+	raw, err := fs.ReadFile(embeddeddata.FS(), filename)
 	if err != nil {
 		return nil, err
 	}

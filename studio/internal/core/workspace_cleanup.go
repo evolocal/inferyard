@@ -280,7 +280,6 @@ func (s *Service) activeEngineLogPaths(wsPath string) []string {
 		}
 		addPath(e.state.LogPath)
 	}
-	addEntry(s.engine)
 	for _, e := range s.services {
 		addEntry(e)
 	}

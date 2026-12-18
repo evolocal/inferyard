@@ -335,12 +335,14 @@ func (s *Service) detectEngineOwner() {
 	}
 	skipIDs := make(map[string]bool, len(s.services)+len(s.orphanedServices))
 	for id := range s.services {
-		skipIDs[id] = true
+		if id != primaryEngineServiceKey {
+			skipIDs[id] = true
+		}
 	}
 	for id := range s.orphanedServices {
 		skipIDs[id] = true
 	}
-	hasPrimary := s.orphan != nil || s.engine != nil
+	hasPrimary := s.orphan != nil || s.primaryEngineLocked() != nil
 	s.mu.Unlock()
 
 	type serviceInspect struct {

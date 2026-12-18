@@ -17,7 +17,7 @@ import (
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 
-	"inferyard/internal/embedded"
+	embeddedmodels "inferyard/internal/embedded/models"
 )
 
 const (
@@ -208,7 +208,7 @@ func LoadBestCatalog() (*RawCatalog, map[string][]RawEvidence, string, error) {
 			return doc, evMap, "bundled", nil
 		}
 	}
-	if doc, evMap, err := LoadFromFS(embedded.ModelsFS()); err == nil {
+	if doc, evMap, err := LoadFromFS(embeddedmodels.FS()); err == nil {
 		doc.SourceKind = "bundled"
 		return doc, evMap, "bundled", nil
 	}

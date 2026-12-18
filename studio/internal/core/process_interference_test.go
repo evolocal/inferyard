@@ -42,16 +42,13 @@ func TestCloseInterferenceProcessProtectsActivePrimaryAndManagedEngines(t *testi
 			if tc.serviceID != "" {
 				s.services[tc.serviceID] = entry
 			} else {
-				s.engine = entry
+				s.setPrimaryEngineLocked(entry)
 			}
 			s.runs = append(s.runs, &runEntry{Task: RunTask{State: "running"}})
 			s.mu.Unlock()
 			t.Cleanup(func() {
 				s.mu.Lock()
-				delete(s.services, tc.serviceID)
-				if s.engine == entry {
-					s.engine = nil
-				}
+				s.removeEntryLocked(entry)
 				s.runs = nil
 				s.mu.Unlock()
 			})

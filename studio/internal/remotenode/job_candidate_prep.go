@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/embedded"
+	embeddeddata "inferyard/internal/embedded/data"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
@@ -209,7 +209,7 @@ func exeFromRuntimeReceipt(receiptPath string) (string, error) {
 	if relBin == "" {
 		profile := stringField(doc, "profile")
 		if profile != "" && !strings.ContainsAny(profile, "/\\") {
-			raw, pErr := fs.ReadFile(embedded.DataFS(), "community/profile/"+profile+".json")
+			raw, pErr := fs.ReadFile(embeddeddata.FS(), "community/profile/"+profile+".json")
 			if pErr == nil {
 				var pDoc map[string]any
 				if json.Unmarshal(raw, &pDoc) == nil {

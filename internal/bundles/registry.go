@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/embedded"
+	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
 )
 
 const benchmarksPrefix = "benchmarks"
@@ -61,7 +61,7 @@ func readEmbeddedResource(relPath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := fs.ReadFile(embedded.BenchmarksFS(), benchmarksPrefix+"/"+clean)
+	raw, err := fs.ReadFile(embeddedbenchmarks.FS(), benchmarksPrefix+"/"+clean)
 	if err != nil {
 		return nil, packageResourceErr()
 	}

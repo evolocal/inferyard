@@ -1,3 +1,5 @@
+//go:generate go run ../../cmd/pack-embedded
+
 package embedded
 
 import (
@@ -10,10 +12,13 @@ import (
 	"strings"
 
 	rootassets "inferyard"
+	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
+	embeddeddata "inferyard/internal/embedded/data"
+	embeddedmodels "inferyard/internal/embedded/models"
+	embeddedschemas "inferyard/internal/embedded/schemas"
 )
 
 const (
-	dataPrefix       = "internal/embedded/data"
 	mlxBackendRel    = "engine_fit/mlx_backend.py"
 	mlxDiagnosticRel = "engine_fit/mlx_server.py"
 	mlxFormalRel     = "local_engine/mlx_server.py"
@@ -44,18 +49,14 @@ type MLXMaterialized struct {
 	BundleSHA256     string
 }
 
-func BenchmarksFS() fs.FS { return rootassets.BenchmarksFS }
-func ModelsFS() fs.FS     { return rootassets.ModelsFS }
-func SchemasFS() fs.FS    { return rootassets.SchemasFS }
+func BenchmarksFS() fs.FS { return embeddedbenchmarks.FS() }
+func ModelsFS() fs.FS     { return embeddedmodels.FS() }
+func SchemasFS() fs.FS    { return embeddedschemas.FS() }
 
 // DataFS returns a view rooted at the runtime data assets directory
 // (engine_fit/, local_engine/, methods.json, metrics.json, community/).
 func DataFS() fs.FS {
-	sub, err := fs.Sub(rootassets.DataFS, dataPrefix)
-	if err != nil {
-		panic(fmt.Sprintf("embedded: data subdir %s missing: %v", dataPrefix, err))
-	}
-	return sub
+	return embeddeddata.FS()
 }
 
 // MLXScriptBytes returns the embedded bytes for both MLX adapter scripts.

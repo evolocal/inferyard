@@ -96,9 +96,6 @@ func (s *Service) isEngineActiveLocked(engineName string, entry registryEntry) b
 	matchesEntry := func(e *engineEntry) bool {
 		return e != nil && isActiveServiceState(e.state.State) && (strings.TrimSpace(e.state.EngineName) == engineName || matchesPath(e.state.Executable) || (e.cmd != nil && matchesPath(e.cmd.Path)))
 	}
-	if matchesEntry(s.engine) {
-		return true
-	}
 	for _, svc := range s.services {
 		if matchesEntry(svc) {
 			return true

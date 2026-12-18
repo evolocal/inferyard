@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"inferyard/internal/bundles"
-	"inferyard/internal/embedded"
+	embeddeddata "inferyard/internal/embedded/data"
 	"inferyard/internal/evidence"
 )
 
@@ -368,7 +368,7 @@ func communityResourceBytes(rel string) ([]byte, error) {
 			return nil, NewPrepError("package_resource_invalid", 4, nil)
 		}
 	}
-	raw, err := fs.ReadFile(embedded.DataFS(), "community/"+rel)
+	raw, err := fs.ReadFile(embeddeddata.FS(), "community/"+rel)
 	if err != nil {
 		return nil, NewPrepError("package_resource_invalid", 4, nil)
 	}

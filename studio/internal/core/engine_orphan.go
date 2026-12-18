@@ -302,8 +302,10 @@ func (s *Service) detachOrphanEntryLocked(e *orphanEngine, clearStoppedEngine bo
 	if e.state.ServiceID != "" && s.orphanedServices[e.state.ServiceID] == e {
 		delete(s.orphanedServices, e.state.ServiceID)
 	}
-	if clearStoppedEngine && s.engine != nil && (s.engine.state.State == "failed" || s.engine.state.State == "stopped") {
-		s.engine = nil
+	if clearStoppedEngine {
+		if primary := s.primaryEngineLocked(); primary != nil && (primary.state.State == "failed" || primary.state.State == "stopped") {
+			s.setPrimaryEngineLocked(nil)
+		}
 	}
 	s.Bus.Publish("engine.state", map[string]any{"engine": s.primaryManagedServiceLocked()})
 	s.publishServicesStateLocked()
