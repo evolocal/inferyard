@@ -34,9 +34,51 @@ type overlaySlot struct {
 	drawerOpts   DrawerFrameOptions
 	drawerWidth  *ui.Signal[float32]
 	build        func(panel ui.Element)
+	headerRev    *ui.Signal[uint64]
+	headerKey    any
+	hasHeaderKey bool
 	rev          *ui.Signal[uint64]
 	scrolls      map[string]*ui.ScrollState
 	contentShown bool
+}
+
+func sameTheme(a, b *ui.Theme) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Dark == b.Dark && a.DisableAutoDimming == b.DisableAutoDimming && a.DisabledOpacity == b.DisabledOpacity &&
+		a.Background == b.Background && a.Surface == b.Surface && a.SurfaceHover == b.SurfaceHover && a.SurfacePressed == b.SurfacePressed &&
+		a.Border == b.Border && a.BorderStrong == b.BorderStrong && a.Text == b.Text && a.TextMuted == b.TextMuted &&
+		a.Accent == b.Accent && a.AccentHover == b.AccentHover && a.AccentPressed == b.AccentPressed && a.AccentText == b.AccentText &&
+		a.InactiveAccent == b.InactiveAccent && a.Danger == b.Danger && a.Warning == b.Warning && a.Success == b.Success &&
+		a.Selection == b.Selection && a.Focus == b.Focus && a.FocusRingWidth == b.FocusRingWidth && a.FocusRingOffset == b.FocusRingOffset &&
+		a.Scrollbar == b.Scrollbar && a.ScrollbarWidth == b.ScrollbarWidth && a.ScrollbarStyle == b.ScrollbarStyle &&
+		a.Inverse == b.Inverse && a.InverseText == b.InverseText && a.Radius == b.Radius &&
+		a.FontSize == b.FontSize && a.Font == b.Font && a.Spacing == b.Spacing && a.TooltipDelay == b.TooltipDelay
+}
+
+func (s *overlaySlot) applyUpdate(th *ui.Theme, update func(*overlaySlot)) {
+	prevTheme := s.theme.Peek()
+	prevLabel := s.drawerOpts.Label
+	s.theme.Set(th)
+	update(s)
+	if s.key.kind == overlayDrawer && s.headerRev != nil {
+		nextKey := s.drawerOpts.HeaderKey
+		keepHeader := sameTheme(prevTheme, th) &&
+			prevLabel == s.drawerOpts.Label &&
+			nextKey != nil &&
+			s.hasHeaderKey &&
+			s.headerKey == nextKey
+		s.headerKey = nextKey
+		s.hasHeaderKey = nextKey != nil
+		if !keepHeader {
+			s.headerRev.Update(func(n uint64) uint64 { return n + 1 })
+		}
+	}
+	s.rev.Update(func(n uint64) uint64 { return n + 1 })
 }
 
 func (s *overlaySlot) dismiss() {
@@ -131,21 +173,24 @@ func (h *overlayHost) claim(key overlaySlotKey, open *ui.Signal[bool], th *ui.Th
 	if existing, ok := h.byKey[key]; ok {
 		existing.refs++
 		existing.openSig = open
-		existing.theme.Set(th)
-		update(existing)
-		existing.rev.Update(func(n uint64) uint64 { return n + 1 })
+		existing.applyUpdate(th, update)
 		return existing
 	}
 	slot := &overlaySlot{
 		key:         key,
 		refs:        1,
 		openSig:     open,
-		theme:       ui.NewSignal(th).OwnedWrite(),
+		theme:       ui.NewSignalFunc(th, sameTheme).OwnedWrite(),
 		dialogOpts:  ui.NewSignal(DialogFrameOptions{}).OwnedWrite(),
 		drawerWidth: ui.NewSignal(float32(0)).OwnedWrite(),
+		headerRev:   ui.NewSignal(uint64(0)).OwnedWrite(),
 		rev:         ui.NewSignal(uint64(0)).OwnedWrite(),
 	}
 	update(slot)
+	if key.kind == overlayDrawer {
+		slot.headerKey = slot.drawerOpts.HeaderKey
+		slot.hasHeaderKey = slot.drawerOpts.HeaderKey != nil
+	}
 	h.byKey[key] = slot
 	cur := h.slots.Peek()
 	next := make([]*overlaySlot, len(cur)+1)
@@ -203,9 +248,7 @@ func mountHostedOverlay(
 	claim := func() {
 		if claimed != nil {
 			claimed.openSig = open
-			claimed.theme.Set(declaredTheme)
-			update(claimed)
-			claimed.rev.Update(func(n uint64) uint64 { return n + 1 })
+			claimed.applyUpdate(declaredTheme, update)
 			return
 		}
 		claimed = host.claim(slotKey, open, declaredTheme, update)
@@ -412,14 +455,36 @@ func renderHostedDrawer(slot *overlaySlot) {
 				)
 				SheetEntrance(shell, initialWidth)
 				shell.OnClick(func() {})
+				headerClose := func() {
+					opts := slot.drawerOpts
+					if opts.GuardClose && opts.OnCloseAttempt != nil {
+						opts.OnCloseAttempt()
+						return
+					}
+					slot.dismiss()
+				}
 				shell.Children(func() {
-					ui.DynamicOn(slot.rev.Get, func(_ uint64) {
+					ui.DynamicOn(slot.headerRev.Get, func(_ uint64) {
 						opts := slot.drawerOpts
 						curW := panelWidthFor(slot.drawerWidth.Peek(), size.Peek().Width)
-						animateBody := !slot.contentShown
-						slot.contentShown = true
 						withOverlaySlot(slot, func() {
-							buildDrawerPanel(opts, nil, curW, false, animateBody, slot.build)
+							panel := newDrawerPanelChrome(opts, nil, false, curW)
+							drawerInnerW := drawerPanelInnerWidth(panel, curW)
+							panel.Children(func() {
+								if opts.Header != nil {
+									WithContainerWidthHint(drawerInnerW, func() {
+										opts.Header(headerClose)
+									})
+								}
+								ui.DynamicOn(slot.rev.Get, func(_ uint64) {
+									bodyW := panelWidthFor(slot.drawerWidth.Peek(), size.Peek().Width)
+									animateBody := !slot.contentShown
+									slot.contentShown = true
+									withOverlaySlot(slot, func() {
+										buildDrawerBody(panel, bodyW, animateBody, slot.build)
+									})
+								})
+							})
 						})
 					})
 				})

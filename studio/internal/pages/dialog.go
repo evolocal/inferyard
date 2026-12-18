@@ -112,16 +112,39 @@ func renderDrawerHeader(options drawerOptions, label string, requestClose func()
 	})
 }
 
+type drawerHeaderKey struct {
+	title      string
+	subtitle   string
+	id         string
+	label      string
+	locale     string
+	copyableID bool
+}
+
 func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 	sig := bindSignal(open, true)
 	owner := activeFrameViewState()
 	label := cmp.Or(options.Label, options.Title)
-	requestClose := func() {
-		if options.GuardClose && options.OnCloseAttempt != nil {
-			options.OnCloseAttempt()
-			return
+	hasHeader := options.Title != "" || options.Subtitle != "" || options.ID != "" || options.HeaderTools != nil
+	var headerFn func(requestClose func())
+	var headerKey any
+	if hasHeader {
+		headerFn = func(requestClose func()) {
+			if owner != nil {
+				defer owner.bindFrameViewState()()
+			}
+			renderDrawerHeader(options, label, requestClose)
 		}
-		sig.Set(false)
+		if options.HeaderTools == nil {
+			headerKey = drawerHeaderKey{
+				title:      options.Title,
+				subtitle:   options.Subtitle,
+				id:         options.ID,
+				label:      label,
+				locale:     contextLocale(),
+				copyableID: options.CopyableID,
+			}
+		}
 	}
 	design.DrawerFrame(sig, design.DrawerFrameOptions{
 		Label:          label,
@@ -129,12 +152,11 @@ func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 		GuardClose:     options.GuardClose,
 		SuspendDismiss: options.SuspendDismiss,
 		OnCloseAttempt: options.OnCloseAttempt,
+		Header:         headerFn,
+		HeaderKey:      headerKey,
 	}, func(panel ui.Element) {
 		if owner != nil {
 			defer owner.bindFrameViewState()()
-		}
-		if options.Title != "" || options.Subtitle != "" || options.ID != "" || options.HeaderTools != nil {
-			renderDrawerHeader(options, label, requestClose)
 		}
 		if options.Footer != nil {
 			scrollKey := cmp.Or(options.ScrollKey, options.ID, label, "drawer")

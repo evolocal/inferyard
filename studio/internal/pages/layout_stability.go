@@ -45,9 +45,16 @@ type busyHoldButtonKey struct {
 }
 
 type busyHoldButtonState struct {
-	idleWidth float32
-	lastLabel string
-	prevIdle  bool
+	idleWidth  float32
+	lastLabel  string
+	prevIdle   bool
+	active     bool
+	startedAt  time.Time
+	shownAt    time.Time
+	showing    bool
+	showingSig *ui.Signal[bool]
+	cancel     func()
+	timerGen   uint64
 }
 
 func tactileButtonHorizontalChrome(variant design.ButtonVariant, m tactileButtonMetrics) float32 {
@@ -57,24 +64,111 @@ func tactileButtonHorizontalChrome(variant design.ButtonVariant, m tactileButton
 	return m.PaddingX*2 + m.Border*2
 }
 
+func updateBusyHoldSpinnerState(c *ui.Context, st *busyHoldButtonState, active bool) bool {
+	clearTimer := func() {
+		st.timerGen++
+		if st.cancel != nil {
+			st.cancel()
+			st.cancel = nil
+		}
+	}
+	if st.showingSig == nil {
+		st.showingSig = ui.NewSignal(false).OwnedWrite()
+	}
+	if c == nil {
+		clearTimer()
+		st.active = active
+		st.showing = active
+		st.showingSig.Set(active)
+		return active
+	}
+	now := c.Now()
+	if active {
+		if !st.active {
+			st.active = true
+			st.startedAt = now
+		}
+		if st.showing {
+			// Already visible (e.g. rapid retry during LoadingMinShow): cancel pending hide
+			// without resetting shownAt so minimum display time is not restarted.
+			clearTimer()
+			st.showingSig.Set(true)
+		} else if elapsed := now.Sub(st.startedAt); elapsed < design.LoadingDelay {
+			clearTimer()
+			st.showingSig.Set(false)
+			st.cancel = c.After(design.LoadingDelay-elapsed, func() {
+				st.cancel = nil
+				if !st.active {
+					return
+				}
+				if !st.showing {
+					st.showing = true
+					st.shownAt = c.Now()
+				}
+				st.showingSig.Set(true)
+			})
+		} else {
+			clearTimer()
+			st.showing, st.shownAt = true, now
+			st.showingSig.Set(true)
+		}
+	} else {
+		st.active = false
+		st.startedAt = time.Time{}
+		if st.showing {
+			if shownFor := now.Sub(st.shownAt); shownFor < design.LoadingMinShow {
+				clearTimer()
+				st.showingSig.Set(true)
+				st.cancel = c.After(design.LoadingMinShow-shownFor, func() {
+					st.cancel = nil
+					if st.active {
+						return
+					}
+					st.showing = false
+					st.shownAt = time.Time{}
+					st.showingSig.Set(false)
+				})
+			} else {
+				clearTimer()
+				st.showing, st.shownAt = false, time.Time{}
+				st.showingSig.Set(false)
+			}
+		} else {
+			clearTimer()
+			st.showingSig.Set(false)
+		}
+	}
+	if st.cancel != nil {
+		gen := st.timerGen
+		ui.OnCleanup(func() {
+			if st.timerGen == gen && st.cancel != nil {
+				st.cancel()
+				st.cancel = nil
+			}
+		})
+	}
+	return st.showing
+}
+
 func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.Element {
 	c := ui.Current()
 	m := tactileButtonMetricsFor(sizeMD)
 	b := applyButtonVariantStyle(styleButtonSize(design.Button("", variant), sizeMD), variant, sizeMD).Label(label)
-	showSpinner := delayedVisible(b, "btn-spinner-"+label, active)
 	st := pageWindowState(busyHoldButtonKey{variant: variant, label: label}, func() busyHoldButtonState {
-		return busyHoldButtonState{lastLabel: label}
+		return busyHoldButtonState{lastLabel: label, showingSig: ui.NewSignal(false).OwnedWrite()}
 	})
 	if st == nil {
-		st = &busyHoldButtonState{lastLabel: label}
+		st = &busyHoldButtonState{lastLabel: label, showingSig: ui.NewSignal(false).OwnedWrite()}
 	}
+	showSpinner := updateBusyHoldSpinnerState(c, st, active)
 	if st.lastLabel != label && !active && !showSpinner {
 		st.lastLabel = label
 		st.idleWidth = 0
 		st.prevIdle = false
 	}
 	textW := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
-	naturalW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m)
+	chromeW := tactileButtonHorizontalChrome(variant, m)
+	naturalW := float32(math.Ceil(float64(textW))) + chromeW
 	if !showSpinner && st.prevIdle && (!active || st.idleWidth <= 0) {
 		if measured := b.LayoutBounds().W; measured > 0 {
 			st.idleWidth = measured
@@ -82,29 +176,31 @@ func busyHoldButton(variant design.ButtonVariant, label string, active bool) ui.
 	}
 	st.prevIdle = !active && !showSpinner
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconNone)
-	if showSpinner {
-		holdW := st.idleWidth
-		if holdW <= 0 {
-			holdW = naturalW
-		}
-		dark := c != nil && ui.Untrack(c.Theme).Dark
-		spinnerColor := tactileButtonTokensFor(variant, dark).Rest.Label
-		b.Style(s.Width(holdW), s.Justify(s.Center), s.Align(s.Center))
-		b.Children(func() {
-			dotLoader(dots.PatternSpinner, m.IconSize, spinnerColor, trf("common.loading.action_busy", "label", label))
-		})
-		return b
-	}
 	ui.Effect(func() {
-		if sz := b.Size().Get(); sz.Width > 0 && !active {
+		show := st.showingSig.Get()
+		if sz := b.Size().Get(); sz.Width > 0 && !active && !show {
 			st.idleWidth = sz.Width
 		}
 	})
-	var lblEl ui.Element
+	dark := c != nil && ui.Untrack(c.Theme).Dark
+	spinnerColor := tactileButtonTokensFor(variant, dark).Rest.Label
 	b.Children(func() {
-		lblEl = ui.Text(label).Style(s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true))
+		ui.DynamicOn(st.showingSig.Get, func(show bool) {
+			if show {
+				holdW := st.idleWidth
+				if holdW <= 0 {
+					holdW = naturalW
+				}
+				innerW := max(m.IconSize, holdW-chromeW)
+				ui.Row().Style(s.Width(innerW), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+					dotLoader(dots.PatternSpinner, m.IconSize, spinnerColor, trf("common.loading.action_busy", "label", label))
+				})
+				return
+			}
+			lblEl := ui.Text(label).Style(s.FontSize(m.LabelSize), s.FontWeight(600), s.MinWidth(0), s.SingleLine(true))
+			tooltipOnParentIfTruncated(b, lblEl, label, m.LabelSize, 600)
+		})
 	})
-	tooltipOnParentIfTruncated(b, lblEl, label, m.LabelSize, 600)
 	return b
 }
 

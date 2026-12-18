@@ -25,6 +25,12 @@ type DrawerFrameOptions struct {
 	GuardClose     bool
 	SuspendDismiss bool
 	OnCloseAttempt func()
+	// Header renders an optional drawer header mounted outside reactive body rebuilds
+	// when hosted by OverlayHost. When HeaderKey is non-nil (must be comparable) and
+	// unchanged across outer reactive updates, the drawer chrome and header keep
+	// their native AX elements intact.
+	Header    func(requestClose func())
+	HeaderKey any
 }
 
 func dialogDepthSlot() *int {
@@ -243,10 +249,8 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 	})
 }
 
-func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, animateSheet, animateBody bool, build func(panel ui.Element)) ui.Element {
-	c := ui.Current()
+func newDrawerPanelChrome(options DrawerFrameOptions, panelWidth func() float32, animateSheet bool, initialWidth float32) ui.Element {
 	t := TokensOf()
-	w := c.Size().Peek().Width
 	sizeAttrs := []style.Attr{
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -277,6 +281,13 @@ func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, ini
 		SheetEntrance(panel, initialWidth)
 	}
 	panel.OnClick(func() {})
+	return panel
+}
+
+func drawerPanelInnerWidth(panel ui.Element, initialWidth float32) float32 {
+	c := ui.Current()
+	t := TokensOf()
+	w := c.Size().Peek().Width
 	effPanelW := panel.LayoutBounds().W
 	if effPanelW <= 0 {
 		effPanelW = initialWidth
@@ -284,19 +295,35 @@ func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, ini
 			effPanelW = min(effPanelW, w*0.92)
 		}
 	}
-	drawerInnerW := max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
-	panel.Children(func() {
-		body := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
-		if animateBody {
-			ContentEntrance(body, MotionSheet, 8, 0)
+	return max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
+}
+
+func buildDrawerBody(panel ui.Element, initialWidth float32, animateBody bool, build func(panel ui.Element)) {
+	t := TokensOf()
+	drawerInnerW := drawerPanelInnerWidth(panel, initialWidth)
+	body := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
+	if animateBody {
+		ContentEntrance(body, MotionSheet, 8, 0)
+	}
+	body.Children(func() {
+		if build != nil {
+			WithContainerWidthHint(drawerInnerW, func() {
+				build(panel)
+			})
 		}
-		body.Children(func() {
-			if build != nil {
-				WithContainerWidthHint(drawerInnerW, func() {
-					build(panel)
-				})
-			}
-		})
+	})
+}
+
+func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, animateSheet, animateBody bool, headerClose func(), build func(panel ui.Element)) ui.Element {
+	panel := newDrawerPanelChrome(options, panelWidth, animateSheet, initialWidth)
+	drawerInnerW := drawerPanelInnerWidth(panel, initialWidth)
+	panel.Children(func() {
+		if options.Header != nil {
+			WithContainerWidthHint(drawerInnerW, func() {
+				options.Header(headerClose)
+			})
+		}
+		buildDrawerBody(panel, initialWidth, animateBody, build)
 	})
 	return panel
 }
@@ -366,6 +393,7 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 					panelWidthFor(size.Peek().Width),
 					true,
 					true,
+					requestClose,
 					build,
 				)
 			})

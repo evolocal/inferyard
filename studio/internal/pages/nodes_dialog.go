@@ -242,16 +242,6 @@ func (s *viewState) pairingCommandBar(command string) {
 func (s *viewState) pairingStatusStrip(session *remote.PairingSession, active bool) {
 	c := ui.Current()
 	t := tokens()
-	if active && session != nil && !session.ExpiresAt.IsZero() && c != nil {
-		if rem := time.Until(session.ExpiresAt); rem > 0 {
-			wait := rem % time.Second
-			if wait <= 0 {
-				wait = time.Second
-			}
-			cancel := c.After(min(rem+10*time.Millisecond, wait), notifyActiveView)
-			ui.OnCleanup(cancel)
-		}
-	}
 	stripMinH := max(t.Control.MD, max(t.Control.SM, captionLineHeight()*2)) + t.Space.Rel.Atomic*2
 	applyMaterial(ui.Row().Key("pairing-status-strip").Style(style.Width(style.Fill), style.MinHeight(stripMinH), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control), siblingPositionTransition()), materialSunken).Children(func() {
 		if active && session != nil {
@@ -260,8 +250,56 @@ func (s *viewState) pairingStatusStrip(session *remote.PairingSession, active bo
 			})
 			waitText := trf("nodes.pairing.waiting", "code", session.FormattedCode)
 			truncText(waitText, t.Type.Caption, 400, t.Color.FgPrimary, true).Style(style.Grow(1))
-			if countdown := formatPairingCountdown(session.ExpiresAt); countdown != "" {
-				captionNum(countdown).Style(style.NoShrink(true), style.SingleLine(true))
+			if !session.ExpiresAt.IsZero() {
+				countdownSig := ui.NewSignal(formatPairingCountdown(session.ExpiresAt))
+				if c != nil {
+					var cancel func()
+					stopped := false
+					var schedule func()
+					schedule = func() {
+						if stopped {
+							return
+						}
+						rem := time.Until(session.ExpiresAt)
+						if rem <= 0 {
+							countdownSig.Set("")
+							notifyActiveView()
+							return
+						}
+						wait := rem % time.Second
+						if wait <= 0 {
+							wait = time.Second
+						}
+						cancel = c.After(min(rem+10*time.Millisecond, wait), func() {
+							cancel = nil
+							if stopped {
+								return
+							}
+							if time.Until(session.ExpiresAt) <= 0 {
+								countdownSig.Set("")
+								notifyActiveView()
+								return
+							}
+							countdownSig.Set(formatPairingCountdown(session.ExpiresAt))
+							schedule()
+						})
+					}
+					schedule()
+					ui.OnCleanup(func() {
+						stopped = true
+						if cancel != nil {
+							cancel()
+							cancel = nil
+						}
+					})
+				}
+				ui.Textf("%s", countdownSig).Style(
+					style.FontSize(t.Type.Caption),
+					style.TextColor(t.Color.FgSecondary),
+					style.FontFeatures("tnum"),
+					style.NoShrink(true),
+					style.SingleLine(true),
+				)
 			}
 		} else if s.nodes.pairingLoading {
 			ui.Box().Style(style.Width(16), style.Height(16), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {

@@ -116,7 +116,7 @@ extension FullSurfaceUITests {
         if let repSearch {
             focusAndType(repSearch, "rep-alpha", clearFirst: true)
         }
-        let repBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", Self.smallModelName, Self.smallModelName)).firstMatch
+        let repBtn = buttonMatching("打开报告 · rep-alpha")
         wait("Seeded rep-alpha report row exists and is hittable", timeout: 15) {
             guard repBtn.exists && repBtn.isEnabled else { return false }
             self.revealIfNeeded(repBtn)

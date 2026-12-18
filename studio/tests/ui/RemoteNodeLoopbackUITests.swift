@@ -445,12 +445,16 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
         wait("Segment \(name) is hittable", timeout: timeout) {
             if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
-            guard found.exists && !found.frame.isEmpty else { return false }
+            guard found.exists else { return false }
+            let frame = found.frame
+            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { return false }
             if reveal && !found.isHittable { self.revealBeforeClick(found) }
             if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return found.exists && !found.frame.isEmpty && found.isHittable
+            guard found.exists && found.isHittable else { return false }
+            let latest = found.frame
+            return !latest.isEmpty && latest.origin.x.isFinite && latest.origin.y.isFinite
         }
-        found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        found.click()
         return found
     }
 
