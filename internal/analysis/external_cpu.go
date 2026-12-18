@@ -10,10 +10,32 @@ const (
 	ExternalCPULinuxSource         = "linux.proc.host_minus_bound_pid.v1"
 	ExternalCPUMacOSSource         = "macos.psutil.host_minus_bound_pid.v1"
 	ExternalCPUMacOSTicksPerSecond = 1_000_000
+
+	// minExternalCPUTicks requires Linux tick-quantized counters (USER_HZ=100)
+	// to accumulate at least 10 host ticks (<= 10% per-tick quantization step)
+	// before emitting a standalone interval, preventing 1-tick request_end bursts
+	// from spiking to 100% while keeping 1-vCPU 100ms intervals standalone-resolved.
+	minExternalCPUTicks int64 = 10
+	// defaultCoalesceSpanCapNS bounds multi-sample sub-resolution coalescing to at
+	// least 1s when no smaller frozen policy window is provided, so short valid
+	// telemetry intervals (e.g. intervalMS=20) still accumulate enough ticks to
+	// detect sustained external load while adjacent raw gaps remain strictly checked.
+	defaultCoalesceSpanCapNS int64 = 1_000_000_000
 )
 
-// ReduceExternalCPU validates external-cpu.jsonl records and computes interval host-minus-service CPU%.
-func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, intervalMS int64) (map[string]any, error) {
+type externalCPUSample struct {
+	at            int64
+	bootID        string
+	hz            int64
+	host          []int64
+	service       int64
+	known         bool
+	missingReason string
+	phase         any
+	requestID     any
+}
+
+func parseExternalCPURecords(records []map[string]any, endpoint map[string]any) ([]externalCPUSample, string, bool, error) {
 	source := ExternalCPULinuxSource
 	if len(records) > 0 && records[0] != nil {
 		if s, ok := records[0]["source"].(string); ok {
@@ -23,48 +45,46 @@ func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, interv
 		}
 	}
 	macos := source == ExternalCPUMacOSSource
-	intervals := make([]map[string]any, 0, len(records))
-	var previous map[string]any
-	var prevHost []int64
-	var prevService int64
+	samples := make([]externalCPUSample, 0, len(records))
 	lastStart := int64(-1)
-	validValues := []float64{}
 
 	for _, row := range records {
 		if row == nil || (source != ExternalCPULinuxSource && source != ExternalCPUMacOSSource) ||
 			asString(row["source"]) != source {
-			return nil, &EvidenceError{Code: "invalid_external_cpu_record"}
+			return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_record"}
 		}
 		rs, okRS := strictInt(row["read_started_ns"])
 		rf, okRF := strictInt(row["read_finished_ns"])
 		if !okRS || !okRF || rs < 0 || rf < 0 || rf < rs || rs < lastStart {
-			return nil, &EvidenceError{Code: "invalid_external_cpu_record"}
+			return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_record"}
 		}
 		lastStart = rs
 		if !deepEqualJSON(row["server_pid"], endpoint["server_pid"]) ||
 			!deepEqualJSON(row["process_start_ticks"], endpoint["process_start_ticks"]) {
-			return nil, &EvidenceError{Code: "external_cpu_process_binding_mismatch"}
+			return nil, "", false, &EvidenceError{Code: "external_cpu_process_binding_mismatch"}
 		}
 
+		s := externalCPUSample{
+			at:        int64((uint64(rs) + uint64(rf)) >> 1),
+			phase:     row["phase"],
+			requestID: row["request_id"],
+		}
 		rawHost := row["host_ticks"]
 		rawService := row["service_ticks"]
-		known := rawHost != nil || rawService != nil
-		var host []int64
-		var service int64
-		if known {
+		if rawHost != nil || rawService != nil {
 			expectedLen := 8
 			if macos {
 				expectedLen = 4
 			}
 			hostSlice, okSlice := toAnySlice(rawHost)
 			if !okSlice || len(hostSlice) != expectedLen {
-				return nil, &EvidenceError{Code: "invalid_external_cpu_counters"}
+				return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
 			}
-			host = make([]int64, expectedLen)
+			host := make([]int64, expectedLen)
 			for i, rawV := range hostSlice {
 				v, okV := strictInt(rawV)
 				if !okV || v < 0 {
-					return nil, &EvidenceError{Code: "invalid_external_cpu_counters"}
+					return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
 				}
 				host[i] = v
 			}
@@ -73,90 +93,287 @@ func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, interv
 			hz, okHZ := strictInt(row["clock_ticks_per_second"])
 			if !okSvc || svc < 0 || row["missing_reason"] != nil || !okBoot || boot == "" ||
 				!okHZ || hz <= 0 || (macos && hz != ExternalCPUMacOSTicksPerSecond) {
-				return nil, &EvidenceError{Code: "invalid_external_cpu_counters"}
+				return nil, "", false, &EvidenceError{Code: "invalid_external_cpu_counters"}
 			}
-			service = svc
-		}
-
-		reason := "baseline_only"
-		var val, leftOut any
-		at := int64((uint64(rs) + uint64(rf)) >> 1)
-		if !known {
-			reason = asString(row["missing_reason"])
-			if reason == "" {
-				reason = "source_unavailable"
-			}
-		} else if previous != nil {
-			prevRS, _ := strictInt(previous["read_started_ns"])
-			prevRF, _ := strictInt(previous["read_finished_ns"])
-			left := int64((uint64(prevRS) + uint64(prevRF)) >> 1)
-			leftOut = left
-			if previous["host_ticks"] == nil {
-				reason = "previous_sample_missing"
-			} else if !deepEqualJSON(row["boot_id"], previous["boot_id"]) ||
-				!deepEqualJSON(row["clock_ticks_per_second"], previous["clock_ticks_per_second"]) {
-				reason = "counter_identity_changed"
-			} else if at <= left {
-				reason = "nonpositive_interval"
-			} else if at-left > intervalMS*2_000_000 {
-				reason = "sampling_gap"
-			} else {
-				deltas := make([]int64, len(host))
-				var total int64
-				regressed := false
-				for i := range host {
-					deltas[i] = host[i] - prevHost[i]
-					if deltas[i] < 0 {
-						regressed = true
-					}
-					total += deltas[i]
-				}
-				serviceDelta := service - prevService
-				if serviceDelta < 0 {
-					regressed = true
-				}
-				busy := total - deltas[3]
-				if !macos {
-					busy -= deltas[4]
-				}
-				switch {
-				case regressed:
-					reason = "counter_regression"
-				case total == 0:
-					reason = "zero_host_interval"
-				case serviceDelta > busy:
-					reason = "host_process_counter_skew"
-				default:
-					pct := float64(busy-serviceDelta) / float64(total) * 100.0
-					val = pct
-					validValues = append(validValues, pct)
-					reason = ""
-				}
+			s.known = true
+			s.host = host
+			s.service = svc
+			s.bootID = boot
+			s.hz = hz
+		} else {
+			s.missingReason = asString(row["missing_reason"])
+			if s.missingReason == "" {
+				s.missingReason = "source_unavailable"
 			}
 		}
+		samples = append(samples, s)
+	}
+	return samples, source, macos, nil
+}
 
-		intervals = append(intervals, map[string]any{
-			"start_ns":       leftOut,
-			"end_ns":         at,
-			"value_percent":  val,
-			"missing_reason": strOrNil(reason),
-			"phase":          row["phase"],
-			"request_id":     row["request_id"],
-		})
-		previous = row
-		prevHost = host
-		prevService = service
+func externalCPUCounterRegressed(a, b externalCPUSample) bool {
+	if b.service < a.service || len(a.host) != len(b.host) {
+		return true
+	}
+	for i := range b.host {
+		if b.host[i] < a.host[i] {
+			return true
+		}
+	}
+	return false
+}
+
+func computeExternalCPUSpan(a, b externalCPUSample, macos bool) (total int64, pct float64, reason string) {
+	if externalCPUCounterRegressed(a, b) {
+		return 0, 0, "counter_regression"
+	}
+	deltas := make([]int64, len(b.host))
+	for i := range b.host {
+		deltas[i] = b.host[i] - a.host[i]
+		total += deltas[i]
+	}
+	if total == 0 {
+		return 0, 0, "zero_host_interval"
+	}
+	serviceDelta := b.service - a.service
+	busy := total - deltas[3]
+	if !macos {
+		busy -= deltas[4]
+	}
+	if serviceDelta > busy {
+		return total, 0, "host_process_counter_skew"
+	}
+	return total, float64(busy-serviceDelta) / float64(total) * 100.0, ""
+}
+
+func isCoalescibleSubResolutionReason(reason string) bool {
+	return reason == "" || reason == "zero_host_interval" || reason == "host_process_counter_skew"
+}
+
+func isSubResolutionLinuxStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
+	if macos || !prev.known || !cur.known {
+		return false
+	}
+	if cur.bootID != prev.bootID || cur.hz != prev.hz {
+		return false
+	}
+	if cur.at <= prev.at || cur.at-prev.at > rawGapNS {
+		return false
+	}
+	if externalCPUCounterRegressed(prev, cur) {
+		return false
+	}
+	total, _, reason := computeExternalCPUSpan(prev, cur, false)
+	return total < minExternalCPUTicks && isCoalescibleSubResolutionReason(reason)
+}
+
+// appendSubResolutionExternalCPU partitions a maximal contiguous run of sub-resolution
+// Linux steps [runStart..runEnd] into valid bins (total >= minExternalCPUTicks and
+// width <= maxCoalesceNS). Backward reachability preserves minimal earlier bins while
+// rebalancing trailing boundaries when a full-coverage partition exists, without ever
+// crossing into standalone full-resolution intervals, gaps, or counter errors.
+func appendSubResolutionExternalCPU(
+	intervals []map[string]any,
+	samples []externalCPUSample,
+	runStart, runEnd int,
+	maxCoalesceNS float64,
+) []map[string]any {
+	n := runEnd - runStart
+	cumTicks := make([]int64, n+1)
+	for k := 0; k < n; k++ {
+		var stepTotal int64
+		for c := range samples[runStart+k+1].host {
+			stepTotal += samples[runStart+k+1].host[c] - samples[runStart+k].host[c]
+		}
+		cumTicks[k+1] = cumTicks[k] + stepTotal
 	}
 
-	var maxPct any
-	if len(validValues) > 0 {
-		m := validValues[0]
-		for _, v := range validValues[1:] {
-			if v > m {
-				m = v
+	canCover := make([]bool, n+1)
+	nextEnd := make([]int, n+1)
+	nextTrue := make([]int, n+2)
+	canCover[n] = true
+	nextTrue[n] = n
+	nextTrue[n+1] = n + 1
+
+	lo := n + 1
+	hi := n
+	for j := n - 1; j >= 0; j-- {
+		for lo-1 > j && cumTicks[lo-1]-cumTicks[j] >= minExternalCPUTicks {
+			lo--
+		}
+		for hi > j && float64(samples[runStart+hi].at-samples[runStart+j].at) > maxCoalesceNS {
+			hi--
+		}
+		if lo <= hi {
+			for k := nextTrue[lo]; k <= hi; k = nextTrue[k+1] {
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+					canCover[j] = true
+					nextEnd[j] = k
+					break
+				}
 			}
 		}
-		maxPct = m
+		if canCover[j] {
+			nextTrue[j] = j
+		} else {
+			nextTrue[j] = nextTrue[j+1]
+		}
+	}
+
+	for j := 0; j < n; {
+		endIdx := -1
+		if canCover[j] {
+			endIdx = nextEnd[j]
+		} else {
+			for k := j + 1; k <= n; k++ {
+				if float64(samples[runStart+k].at-samples[runStart+j].at) > maxCoalesceNS {
+					break
+				}
+				if cumTicks[k]-cumTicks[j] < minExternalCPUTicks {
+					continue
+				}
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+					endIdx = k
+					break
+				}
+			}
+		}
+		if endIdx > j {
+			for m := j + 1; m < endIdx; m++ {
+				intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
+			}
+			_, pct, _ := computeExternalCPUSpan(samples[runStart+j], samples[runStart+endIdx], false)
+			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+endIdx], pct, ""))
+			j = endIdx
+			continue
+		}
+		lim := j + 1
+		for lim+1 <= n && !canCover[lim] && float64(samples[runStart+lim+1].at-samples[runStart+j].at) <= maxCoalesceNS {
+			lim++
+		}
+		for m := j + 1; m < lim; m++ {
+			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
+		}
+		_, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+lim], false)
+		if r == "" {
+			r = "below_resolution_interval"
+		}
+		intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+lim], nil, r))
+		j = lim
+	}
+	return intervals
+}
+
+func externalCPUIntervalRow(startNS any, cur externalCPUSample, val any, reason string) map[string]any {
+	return map[string]any{
+		"start_ns":       startNS,
+		"end_ns":         cur.at,
+		"value_percent":  val,
+		"missing_reason": strOrNil(reason),
+		"phase":          cur.phase,
+		"request_id":     cur.requestID,
+	}
+}
+
+func policyMaxExternalIntervalNS(policy map[string]any) (float64, bool) {
+	if policy == nil {
+		return 0, false
+	}
+	sec, ok := strictFiniteFloat(policy["max_external_interval_seconds"])
+	if !ok {
+		return 0, false
+	}
+	return sec * 1e9, true
+}
+
+// ReduceExternalCPU validates external-cpu.jsonl records and computes interval host-minus-service CPU%.
+func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, intervalMS int64) (map[string]any, error) {
+	return reduceExternalCPU(records, endpoint, intervalMS, 0, false)
+}
+
+func reduceExternalCPU(
+	records []map[string]any,
+	endpoint map[string]any,
+	intervalMS int64,
+	policyMaxNS float64,
+	hasPolicyMax bool,
+) (map[string]any, error) {
+	samples, source, macos, err := parseExternalCPURecords(records, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	rawGapNS := intervalMS * 2_000_000
+	maxCoalesceNS := float64(max(rawGapNS, defaultCoalesceSpanCapNS))
+	if hasPolicyMax {
+		if policyMaxNS <= 0 {
+			maxCoalesceNS = 0
+		} else if policyMaxNS < maxCoalesceNS {
+			maxCoalesceNS = policyMaxNS
+		}
+	}
+
+	intervals := make([]map[string]any, 0, len(samples))
+	for i := 0; i < len(samples); {
+		cur := samples[i]
+		if !cur.known {
+			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, cur.missingReason))
+			i++
+			continue
+		}
+		if i == 0 {
+			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, "baseline_only"))
+			i++
+			continue
+		}
+		prev := samples[i-1]
+		if !prev.known {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "previous_sample_missing"))
+			i++
+			continue
+		}
+		if cur.bootID != prev.bootID || cur.hz != prev.hz {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "counter_identity_changed"))
+			i++
+			continue
+		}
+		if cur.at <= prev.at {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "nonpositive_interval"))
+			i++
+			continue
+		}
+		if cur.at-prev.at > rawGapNS {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "sampling_gap"))
+			i++
+			continue
+		}
+		if isSubResolutionLinuxStep(prev, cur, rawGapNS, macos) {
+			runStart := i - 1
+			runEnd := i
+			for runEnd+1 < len(samples) && isSubResolutionLinuxStep(samples[runEnd], samples[runEnd+1], rawGapNS, macos) {
+				runEnd++
+			}
+			intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, runEnd, maxCoalesceNS)
+			i = runEnd + 1
+			continue
+		}
+		_, pct, reason := computeExternalCPUSpan(prev, cur, macos)
+		if reason != "" {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, reason))
+		} else {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, pct, ""))
+		}
+		i++
+	}
+
+	validCount := 0
+	var maxPct any
+	for _, iv := range intervals {
+		if v, ok := strictFiniteFloat(iv["value_percent"]); ok {
+			validCount++
+			if maxPct == nil || v > maxPct.(float64) {
+				maxPct = v
+			}
+		}
 	}
 	thirdLimit := "iowait_excluded_guest_not_double_counted"
 	if macos {
@@ -166,7 +383,7 @@ func ReduceExternalCPU(records []map[string]any, endpoint map[string]any, interv
 		"source":               source,
 		"intervals":            intervals,
 		"sample_count":         len(records),
-		"valid_intervals":      len(validValues),
+		"valid_intervals":      validCount,
 		"observed_max_percent": maxPct,
 		"comparison_eligible":  false,
 		"limitations": []string{

@@ -26,7 +26,7 @@ const (
 type installDownloadSourceCtxKey struct{}
 
 func withInstallDownloadSource(ctx context.Context, source string) context.Context {
-	return context.WithValue(ctx, installDownloadSourceCtxKey{}, NormalizeDownloadSource(source))
+	return context.WithValue(ctx, installDownloadSourceCtxKey{}, NormalizeInstallMirrorSource(source))
 }
 
 func installDownloadSourceFromContext(ctx context.Context) string {
@@ -62,7 +62,7 @@ func applyInstallMirrorEnv(environ []string, source, explicitProxy string) []str
 }
 
 func applyInstallMirrorEnvWithIndex(environ []string, source, explicitProxy, mirrorIndex string) []string {
-	if NormalizeDownloadSource(source) != DownloadSourceModelScope || strings.TrimSpace(explicitProxy) != "" {
+	if NormalizeInstallMirrorSource(source) != DownloadSourceModelScope || strings.TrimSpace(explicitProxy) != "" {
 		return environ
 	}
 	if hasNonEmptyEnv(environ, "UV_DEFAULT_INDEX", "UV_INDEX_URL", "UV_INDEX", "UV_EXTRA_INDEX_URL") {

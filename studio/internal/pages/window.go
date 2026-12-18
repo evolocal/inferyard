@@ -34,7 +34,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 	initTheme, initAccent, initFont, initLang := service.Theme(), service.Accent(), service.FontSize(), service.Language()
 	initReason, initSource, initTray, initKeep := service.ReasoningMode(), service.DownloadSource(), service.MinimizeToTray(), service.EffectiveKeepServicesOnQuit()
 	initHFMirror, initNotifMode := service.UseHFMirror(), service.NotificationMode()
-	initHFEndpoint, initHFSource := core.EffectiveHFEndpointInfo(initHFMirror)
+	initHFEndpoint, initHFSource := core.EffectiveHFEndpointInfo(service.HFMirrorSetting())
 	syncNativeTheme(initTheme)
 	setActiveAccent(initAccent)
 	setActiveFontSize(initFont)
@@ -55,7 +55,7 @@ func newViewState(ctx context.Context, service *core.Service, page string) (*vie
 			accentMode: initAccent, fontSizeMode: initFont, languageMode: initLang, appliedLanguageMode: initLang,
 			reasoningMode: initReason, minimizeToTray: initTray, keepServicesOnQuit: initKeep, notificationMode: initNotifMode,
 			settings: core.SettingsResponse{
-				Settings:  core.UserSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
+				Settings:  core.UserSettings{DownloadSource: initSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, NotificationMode: initNotifMode},
 				Effective: core.EffectiveSettings{DownloadSource: initSource, UseHFMirror: initHFMirror, EffectiveHFEndpoint: initHFEndpoint, HFEndpointSource: initHFSource, Theme: initTheme, Accent: initAccent, FontSize: initFont, Language: initLang, ReasoningMode: initReason, MinimizeToTray: initTray, KeepServicesOnQuit: initKeep, NotificationMode: initNotifMode},
 			},
 		},
@@ -430,12 +430,21 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 	}
 }
 
+func (s *viewState) contentHost() {
+	root := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill))
+	root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() {
+		s.renderContentView(false)
+	}))
+	applyRecede(root)
+	design.OverlayHost()
+}
+
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 	options := pageShellOptions(
 		title,
 		"inferyard-studio-main",
 		s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav),
-		s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, s.contentView),
+		s.contentHost,
 	)
 	options.LeftHeader = s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader)
 	options.ContentTitle = s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) })
@@ -450,6 +459,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 }
 
 func (s *viewState) view() {
+	design.OverlayHost()
 	s.reactiveSection(func() {
 		t := tokens()
 		ui.Row().Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {

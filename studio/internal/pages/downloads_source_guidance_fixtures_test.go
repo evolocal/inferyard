@@ -22,7 +22,7 @@ func guidanceMirrorSettings(proxy string) core.SettingsResponse {
 	}
 	return core.SettingsResponse{
 		Settings: core.UserSettings{
-			UseHFMirror:   true,
+			UseHFMirror:   ptr(true),
 			DownloadProxy: proxyPtr,
 		},
 		Effective: core.EffectiveSettings{
@@ -40,7 +40,6 @@ func guidanceEnvMirrorSettings(proxy, endpoint string) core.SettingsResponse {
 	}
 	return core.SettingsResponse{
 		Settings: core.UserSettings{
-			UseHFMirror:   false,
 			DownloadProxy: proxyPtr,
 		},
 		Effective: core.EffectiveSettings{
@@ -53,8 +52,9 @@ func guidanceEnvMirrorSettings(proxy, endpoint string) core.SettingsResponse {
 
 func guidanceDefaultHFSettings() core.SettingsResponse {
 	return core.SettingsResponse{
+		Settings: core.UserSettings{UseHFMirror: ptr(false)},
 		Effective: core.EffectiveSettings{
-			HFEndpointSource:    core.HFEndpointSourceDefault,
+			HFEndpointSource:    core.HFEndpointSourceOfficialSetting,
 			EffectiveHFEndpoint: "https://huggingface.co",
 		},
 	}
@@ -108,7 +108,7 @@ func effectiveHFMirrorTestCases() []effectiveHFMirrorCase {
 		{name: "default_off", settings: guidanceDefaultHFSettings(), want: hfMirrorOff},
 		{
 			name:     "settings_flag_on",
-			settings: core.SettingsResponse{Settings: core.UserSettings{UseHFMirror: true}},
+			settings: core.SettingsResponse{Settings: core.UserSettings{UseHFMirror: ptr(true)}},
 			want:     hfMirrorBySetting,
 		},
 		{
@@ -246,10 +246,10 @@ func remoteRowProxyPreservedTestCases(hfOnlyURL, hfOnlyMirrorURL string) []remot
 			name:      "hf_mirror_url_with_switch_off_preserves_proxy_hint",
 			sourceURL: hfOnlyMirrorURL,
 			settings: core.SettingsResponse{
-				Settings: core.UserSettings{UseHFMirror: false},
+				Settings: core.UserSettings{UseHFMirror: ptr(false)},
 				Effective: core.EffectiveSettings{
 					UseHFMirror:         false,
-					HFEndpointSource:    core.HFEndpointSourceDefault,
+					HFEndpointSource:    core.HFEndpointSourceOfficialSetting,
 					EffectiveHFEndpoint: "https://huggingface.co",
 				},
 			},

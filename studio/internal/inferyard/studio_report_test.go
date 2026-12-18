@@ -102,6 +102,9 @@ func TestStudioReportParserMatchesExportedSchema(t *testing.T) {
 		{"null context_size", []string{"runs", "0", "context_size"}, json.RawMessage("null"), true},
 		{"empty engine family", []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage(`""`), true},
 		{"null engine family", []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage("null"), true},
+		{"empty machine gpu", []string{"runs", "0", "profile", "machine", "gpu"}, json.RawMessage(`""`), true},
+		{"null machine gpu", []string{"runs", "0", "profile", "machine", "gpu"}, json.RawMessage("null"), true},
+		{"int machine gpu", []string{"runs", "0", "profile", "machine", "gpu"}, json.RawMessage("4090"), true},
 		{"bad backend", []string{"runs", "0", "profile", "engine", "backend"}, json.RawMessage(`"gpu"`), false},
 		{"bad state", []string{"runs", "0", "requests", "0", "state"}, json.RawMessage(`"unknown"`), false},
 		{"unknown root field", []string{"extra"}, json.RawMessage("1"), false},
@@ -207,6 +210,7 @@ func studioDocumentWithSections(t *testing.T) json.RawMessage {
 	raw = studioPatch(t, raw, []string{"runs", "0", "dashboard", "output_block_intervals"}, json.RawMessage(`{"interval_count":25,"request_count":3,"min":0,"p50":120.5,"p95":400,"p95_reason":null,"max":900.25,"reason":null}`))
 	raw = studioPatch(t, raw, []string{"runs", "0", "context_size"}, json.RawMessage("8192"))
 	raw = studioPatch(t, raw, []string{"runs", "0", "profile", "engine", "family"}, json.RawMessage(`"mlx-lm"`))
+	raw = studioPatch(t, raw, []string{"runs", "0", "profile", "machine", "gpu"}, json.RawMessage(`"NVIDIA GeForce RTX 4090"`))
 	return studioPatch(t, raw, []string{"runs", "0", "svg_outputs"}, studioBytes(t, []map[string]any{{
 		"case_id": "svg-pelican-01", "prompt": "Generate an animated SVG of a pelican riding a bicycle",
 		"status": "ok", "svg": json.RawMessage(encodedSVG), "bytes": len(svg),

@@ -121,16 +121,16 @@ func renderCatalogFamilyVariantWell(v inferyard.ModelCatalogVariant) {
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				truncTextMiddle(v.Quantization, t.Type.Caption, 600, t.Color.FgPrimary, false).Style(style.Width(style.Fill))
+				truncTextMiddleNoFocus(v.Quantization, t.Type.Caption, 600, t.Color.FgPrimary, false).Style(style.Width(style.Fill))
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 					ui.Text(starterEngineLabel(core.CatalogVariantEngineFamily(v))).Style(style.FontSize(detail), style.FontWeight(500), style.TextColor(t.Color.FgSecondary), style.NoShrink(true), style.SingleLine(true))
 					mutedNum(catalogHumanSize(v.DownloadBytes)).Style(style.FontSize(detail), style.NoShrink(true), style.SingleLine(true))
-					truncTextMiddle(catalogFitReasonText(v.Fit), detail, 400, t.Color.FgTertiary, false).Style(style.Grow(1), style.MinWidth(0))
+					truncTextMiddleNoFocus(catalogFitReasonText(v.Fit), detail, 400, t.Color.FgTertiary, false).Style(style.Grow(1), style.MinWidth(0))
 				})
 			})
 			ui.Column().Style(style.Align(style.End), style.NoShrink(true), style.Gap(t.Space.Rel.Atomic), style.MinHeight(captionLineHeight()*2)).Children(func() {
 				if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
-					truncText(fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
+					truncTextNoFocus(fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
 					if v.Evidence.SpeedTPS != nil {
 						mutedNum(compactCatalogSpeed(v)).Style(style.FontSize(detail), style.SingleLine(true))
 					}
@@ -157,14 +157,22 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 	isSelected := s.modelCatalog.drawerOpen && s.modelCatalog.drawerFamilyID == fam.ID
 	cardPrefix := cmp.Or(opts.keyPrefix, "cat")
 	fitBadgeW := catalogFitBadgeMinWidth()
+	openDrawer := func() {
+		s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
+		s.notify()
+	}
 
-	modelCardShellLabeled(cardPrefix+"-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
+	card := modelCardShellLabeled(cardPrefix+"-fam-"+opts.nodeKey+"-"+fam.ID, fam.Title, isSelected, func() {
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			modelIconBox(fam.Title, 32, t.Radius.Control)
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(t.Control.SM), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-					truncTextMiddle(fam.Title, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.Grow(1))
-					s.modelCardHomepageButtons(modelCatalogTitle(bestEntry), links)
+					truncTextMiddleNoFocus(fam.Title, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.Grow(1))
+					if len(links) > 0 {
+						ui.Box().Style(style.NoShrink(true)).OnClick(func() {}).Children(func() {
+							s.modelCardHomepageButtons(modelCatalogTitle(bestEntry), links)
+						})
+					}
 				})
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(badgeRowMinHeight()), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					renderCatalogCurationBadge(fam.CurationTier)
@@ -176,7 +184,7 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 				metaText := strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")
 				ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(shellLabelLineHeight()), style.Align(style.Center)).Children(func() {
 					if metaText != "" {
-						truncTextMiddle(metaText, currentTheme().Rem(.86), 400, t.Color.FgSecondary, true).Style(style.Grow(1), style.MinWidth(0))
+						truncTextMiddleNoFocus(metaText, currentTheme().Rem(.86), 400, t.Color.FgSecondary, true).Style(style.Grow(1), style.MinWidth(0))
 					}
 				})
 			})
@@ -186,27 +194,30 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 		if strings.TrimSpace(summaryText) == "" {
 			summaryText = fam.Summary.ForLocale(locale)
 		}
-		sumEl := secondaryCaption(summaryText).Style(style.MaxLines(2), style.MinHeight(captionLineHeight()*2))
-		if summaryText != "" {
-			studioTooltipIfTruncated(sumEl, summaryText, summaryText, t.Type.Caption, false)
-		}
+		secondaryCaption(summaryText).Style(style.MaxLines(2), style.MinHeight(captionLineHeight()*2))
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			renderCatalogMemoryBar(v.Fit)
 			renderCatalogFamilyVariantWell(v)
 		})
 
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			label := trf("models.catalog.variants_count", "count", len(fam.Variants))
-			varBtn := sizedIconLabelButton(design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label)
-			varBtn.Style(style.AlignSelf(style.Center)).Label(trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
-			varBtn.OnClick(func() {
-				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
-				s.notify()
+			metaParts := nonEmptyStrings(
+				trf("models.catalog.variants_count", "count", len(fam.Variants)),
+				pick(v.DownloadBytes > 0, catalogHumanSize(v.DownloadBytes), ""),
+			)
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				truncTextNoFocus(joinParts(metaParts), t.Type.Caption, 500, t.Color.FgSecondary, true).Style(style.MinWidth(0))
+				design.Icon(remixicon.ChevronRight).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 			})
-			ui.Box().Style(style.Grow(1))
-			s.renderCatalogVariantCTA(fam, v, opts, true)
+			ui.Box().Style(style.NoShrink(true)).OnClick(func() {}).Children(func() {
+				s.renderCatalogVariantCTA(fam, v, opts, true)
+			})
 		})
 	})
+	card.Role(ui.RoleButton).Focusable().
+		Label(trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).
+		Style(style.Cursor(style.CursorPointer)).
+		OnClick(openDrawer)
 }
 
 func sliceContainsString(list []string, want string) bool {

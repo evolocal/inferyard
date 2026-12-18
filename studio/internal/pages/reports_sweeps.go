@@ -151,7 +151,7 @@ func (s *viewState) renderReportSweepCard(rec core.SweepRecord, multiNode bool) 
 	cardBox.Children(func() {
 		hWrapCenter(t.Space.Rel.Group, func() {
 			s.renderReportSweepCardHeader(rec, multiNode, openBatch)
-			s.renderReportSweepCardActions(rec, openBatch)
+			s.renderReportSweepCardActions(rec)
 		}).Style(style.Width(style.Fill))
 		s.renderReportSweepCardFooter(rec, finished, total, active)
 	})
@@ -219,7 +219,7 @@ func renderReportSweepCardStats(rec core.SweepRecord, done, failed, excluded int
 	}).Style(style.Width(style.Fill), style.MinWidth(0))
 }
 
-func (s *viewState) renderReportSweepCardActions(rec core.SweepRecord, openBatch func()) {
+func (s *viewState) renderReportSweepCardActions(rec core.SweepRecord) {
 	t := tokens()
 	studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 		smBadge(sweepStateLabelFor(rec.State), sweepStateKind(rec.State), badgeDot).Style(style.MinWidth(sweepStateBadgeMinWidth()))
@@ -229,12 +229,7 @@ func (s *viewState) renderReportSweepCardActions(rec core.SweepRecord, openBatch
 				s.continueSweep(rec.ID, false)
 				notifyActiveView()
 			})
-		} else {
-			sz := squareIconButtonSize()
-			ui.Box().Style(style.Width(sz), style.Height(sz), style.NoShrink(true))
 		}
-		outlineIconButton(remixicon.Eye, tr("sweep.history.open_batch")).Style(style.AlignSelf(style.Center)).
-			Label(trf("reports.list.open_batch_aria", "id", sweepShortID(rec.ID))).OnClick(openBatch)
 	})
 }
 
@@ -285,7 +280,8 @@ func (s *viewState) renderReportSweepWinnerStrip(rec core.SweepRecord, winner co
 				ui.Text(passStr).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 			}
 			if speedStr != "—" {
-				smBadge(metricLabel+" "+speedStr, stateNeutral, badgeOutline)
+				speedBadge := smBadge(speedStr, stateNeutral, badgeOutline)
+				studioTooltip(speedBadge, metricLabel+" · "+speedStr)
 			}
 			if memStr != "—" {
 				captionNum(memStr).Style(style.SingleLine(true))
@@ -308,30 +304,6 @@ func (s *viewState) findRemoteReportSummary(report *reportViewState) *core.Unifi
 	return nil
 }
 
-func renderReportStopReasonRow(stopReason string) {
-	t := tokens()
-	label, val := tr("common.stop_reason"), stopReasonLabelFor(stopReason)
-	renderStopVal := func() {
-		if stopReason == "" {
-			ui.Text(val).Style(style.TextColor(t.Color.FgTertiary))
-		} else {
-			smBadge(val, stopReasonStateKind(stopReason), badgeDot)
-		}
-	}
-	if compactLayout() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
-			secondaryCaption(label)
-			renderStopVal()
-		})
-		return
-	}
-	stopRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.ControlY, 0))
-	stopRow.Children(func() {
-		ui.Box().Style(style.Width(kvLabelWidthFor(containerWidth(stopRow, 0))), style.NoShrink(true)).Children(func() { secondaryCaption(label) })
-		renderStopVal()
-	})
-}
-
 func (s *viewState) reportSourceView(report *reportViewState, run core.ReportRun, sweepID string) {
 	var trailing func()
 	if sweepID != "" {
@@ -349,27 +321,48 @@ func (s *viewState) reportSourceView(report *reportViewState, run core.ReportRun
 	}
 	remoteSummary := s.findRemoteReportSummary(report)
 	reportSectionCard(remixicon.Server, tr("reports.detail.source.title"), trailing, func() {
-		vStack(0, func() {
-			if remoteSummary != nil {
-				parts := []string{unifiedReportNodeName(*remoteSummary), tr(pick(remoteSummary.VerifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
-				if !remoteSummary.SourceOnline {
-					parts = append(parts, tr("nodes.remote.offline"))
-				}
-				reportKVRow(tr("reports.detail.source.machine"), strings.Join(parts, " · "), false, false, false)
-				reportKVDivider()
+		var items []factGridItem
+		if remoteSummary != nil {
+			parts := []string{unifiedReportNodeName(*remoteSummary), tr(pick(remoteSummary.VerifiedFromRaw, "nodes.reports.verified", "nodes.reports.unverified"))}
+			if !remoteSummary.SourceOnline {
+				parts = append(parts, tr("nodes.remote.offline"))
 			}
-			reportKVRow(tr("common.stage.run"), reportText(run.Source.RunID), true, run.Source.RunID == "", false)
-			if sweepID != "" {
-				reportKVDivider()
-				reportKVRow(tr("reports.detail.source.batch"), trf("sweep.history.mode", "id", sweepShortID(sweepID)), true, false, false)
-			}
-			reportKVDivider()
-			renderReportStopReasonRow(run.Summary.StopReason)
-			if srcPath := strings.TrimSpace(run.Source.Path); srcPath != "" {
-				reportKVDivider()
-				pathKeyValueRow(tr("dashboard.history.run_path_label"), srcPath)
-			}
+			items = append(items, factGridItem{
+				Label: tr("reports.detail.source.machine"),
+				Value: strings.Join(parts, " · "),
+			})
+		}
+		items = append(items, factGridItem{
+			Label:      tr("common.stage.run"),
+			Value:      strings.TrimSpace(run.Source.RunID),
+			Monospace:  true,
+			SingleLine: true,
 		})
+		if sweepID != "" {
+			items = append(items, factGridItem{
+				Label:     tr("reports.detail.source.batch"),
+				Value:     trf("sweep.history.mode", "id", sweepShortID(sweepID)),
+				Monospace: true,
+			})
+		}
+		stopItem := factGridItem{Label: tr("common.stop_reason")}
+		if run.Summary.StopReason != "" {
+			stopLabel := stopReasonLabelFor(run.Summary.StopReason)
+			stopKind := stopReasonStateKind(run.Summary.StopReason)
+			stopItem.ValueNode = func() { smBadge(stopLabel, stopKind, badgeDot) }
+		}
+		items = append(items, stopItem)
+		if srcPath := strings.TrimSpace(run.Source.Path); srcPath != "" {
+			items = append(items, factGridItem{
+				Label:      tr("dashboard.history.run_path_label"),
+				Value:      srcPath,
+				FullWidth:  true,
+				Monospace:  true,
+				SingleLine: true,
+				Copyable:   true,
+			})
+		}
+		factGrid(items)
 	})
 }
 

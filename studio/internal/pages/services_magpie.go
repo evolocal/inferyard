@@ -267,10 +267,10 @@ func (s *viewState) usageMagpieSection() {
 	if !gwUnavailable {
 		gatewaySummary = s.effectiveMagpieGatewayURL(s.magpie.lastStatus) + " · " + core.LocalGatewayCurrentModel
 	}
-	applyMaterial(ui.Column().Key("service-usage-magpie").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX)), materialInset).Children(func() {
+	ui.Column().Key("service-usage-magpie").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
 			vGrow(t.Space.Rel.Atomic, func() {
-				balancedText(tr("services.magpie.drawer.title")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.MinWidth(0))
+				heading(tr("services.magpie.drawer.title"), 3).Style(style.MinWidth(0))
 				capAttrs := []style.Attr{style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0)}
 				if !gwUnavailable {
 					capAttrs = append(capAttrs, style.Font("monospace"))
@@ -281,7 +281,7 @@ func (s *viewState) usageMagpieSection() {
 				}
 			}).Style(style.MinWidth(0))
 			hShrink(t.Space.Rel.Tight, func() {
-				outlineIconButton(remixicon.Copy, tr("services.magpie.copy_cmd")).Key("usage-magpie-copy").
+				cardGhostIconButton(remixicon.Copy, tr("services.magpie.copy_cmd")).Key("usage-magpie-copy").
 					Disabled(gwUnavailable).
 					OnClick(func() { s.copyMagpieCLICommand() })
 				actionLabel := tr("services.magpie.drawer.action")
@@ -360,12 +360,19 @@ func (s *viewState) renderMagpieStepRow(stepNum string, done bool, text string) 
 	t := tokens()
 	hRow(t.Space.Rel.Tight, func() {
 		badgeSize := float32(20)
-		bg, fg, bdr := brandIconTileBg(), t.Color.FgSecondary, t.Color.BorderSubtle
+		bg, fg := brandIconTileBg(), t.Color.FgSecondary
 		if done {
 			sc := stateScale(stateSuccess)
-			bg, fg, bdr = sc.SubtleBg, sc.Fg, style.Transparent
+			bg, fg = sc.SubtleBg, sc.Fg
 		}
-		ui.Box().Style(style.Width(badgeSize), style.Height(badgeSize), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(bg), style.BorderWidth(1), style.BorderColor(bdr), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+		stepAttrs := []style.Attr{
+			style.Width(badgeSize), style.Height(badgeSize), style.Radius(t.Radius.Full), style.NoShrink(true),
+			style.Background(bg), style.Align(style.Center), style.Justify(style.Center),
+		}
+		if !done && currentPreferences().HighContrast {
+			stepAttrs = append(stepAttrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault))
+		}
+		ui.Box().Style(stepAttrs...).Children(func() {
 			if done {
 				design.Icon(remixicon.Check).Style(style.Width(12), style.Height(12), style.TextColor(fg))
 			} else {
@@ -428,7 +435,7 @@ func (s *viewState) renderMagpieDialogBody() {
 				ui.Text(tr("services.magpie.gateway_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
 				ui.Text(gatewaySummary).Style(style.Font("monospace"), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
 			}).Style(style.MinWidth(0))
-			outlineIconButton(remixicon.Copy, tr("services.magpie.action.copy_gateway")).Key("magpie-copy-gw").
+			cardGhostIconButton(remixicon.Copy, tr("services.magpie.action.copy_gateway")).Key("magpie-copy-gw").
 				OnClick(func() { s.copyMagpieGatewayURL() })
 		})
 		cardDivider()
@@ -437,7 +444,7 @@ func (s *viewState) renderMagpieDialogBody() {
 				ui.Text(tr("services.magpie.cli_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
 				ui.Text(cliCmd).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
 			}).Style(style.MinWidth(0))
-			outlineIconButton(remixicon.Copy, tr("services.magpie.action.copy_cmd")).Key("magpie-copy-cli").
+			cardGhostIconButton(remixicon.Copy, tr("services.magpie.action.copy_cmd")).Key("magpie-copy-cli").
 				OnClick(func() { s.copyMagpieCLICommand() })
 		})
 	}).Key("magpie-info-box")

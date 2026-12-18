@@ -306,7 +306,7 @@ func acquireBundledGGUFWithCompanions(
 		}
 		items = append(items, it)
 	}
-	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
+	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.outDirResume(), allowedParts, finalNames)
 	if err != nil {
 		return nil, err
 	}

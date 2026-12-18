@@ -61,6 +61,33 @@ def require_unlocked_desktop() -> None:
         raise ValueError("unlock the macOS desktop and keep it unlocked during native UI e2e")
 
 
+def require_non_interactive_automation_mode() -> None:
+    result = subprocess.run(
+        ["/usr/bin/automationmodetool"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    output = f"{result.stdout}\n{result.stderr}"
+    lowered = output.lower()
+    if "automation mode is enabled" in lowered or "does not require user authentication" in lowered:
+        return
+    if "requires user authentication" in lowered:
+        raise ValueError(
+            "macOS UI Automation Mode requires user authentication; "
+            "run 'sudo automationmodetool enable-automationmode-without-authentication' "
+            "for non-interactive native UI e2e"
+        )
+    detail = output.strip() or "empty output"
+    raise ValueError(f"cannot determine macOS UI Automation Mode status: {detail}")
+
+
+def require_non_interactive_desktop() -> None:
+    require_unlocked_desktop()
+    require_non_interactive_automation_mode()
+
+
 def desktop_preflight_error(check_fn: Callable[[], None] | None = None) -> str | None:
     fn = require_unlocked_desktop if check_fn is None else check_fn
     try:
@@ -421,12 +448,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-desktop",
         action="store_true",
-        help="exit 0 when an unlocked macOS console desktop is active, or 75 when unavailable",
+        help=(
+            "exit 0 when an unlocked macOS console desktop supports non-interactive UI "
+            "automation, or 75 when unavailable"
+        ),
     )
     args = parser.parse_args(argv)
     if not args.check_desktop:
         parser.error("specify --check-desktop")
-    if (reason := desktop_preflight_error()) is not None:
+    if (reason := desktop_preflight_error(require_non_interactive_desktop)) is not None:
         print(reason, file=sys.stderr)
         return DESKTOP_UNAVAILABLE_EXIT_CODE
     return 0

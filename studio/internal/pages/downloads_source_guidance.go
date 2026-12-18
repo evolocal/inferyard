@@ -185,8 +185,10 @@ const (
 )
 
 func effectiveHFMirrorMode(settings core.SettingsResponse) hfMirrorMode {
-	if settings.Settings.UseHFMirror || settings.Effective.UseHFMirror ||
-		settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting {
+	if settings.Effective.UseHFMirror ||
+		(settings.Settings.UseHFMirror != nil && *settings.Settings.UseHFMirror) ||
+		settings.Effective.HFEndpointSource == core.HFEndpointSourceMirrorSetting ||
+		settings.Effective.HFEndpointSource == core.HFEndpointSourceDefaultMirror {
 		return hfMirrorBySetting
 	}
 	if settings.Effective.HFEndpointSource != core.HFEndpointSourceEnv {
@@ -361,7 +363,44 @@ func renderHuggingFaceOnlyBadge() {
 	studioTooltip(el, tr("models.catalog.hf_only_tooltip"))
 }
 
+// modelMirrorFallbackNotice reports a completed download that had to be retried against
+// the official Hugging Face source after the mirror attempt failed. It covers plain model
+// downloads and the PolyStrata paths, which run the same mirror-then-official fallback.
+func (s *viewState) modelMirrorFallbackNotice(task core.DownloadTask) {
+	switch task.Kind {
+	case "model", "polystrata", "polystrata_model":
+	default:
+		return
+	}
+	if task.State != "done" || task.Result == nil || !task.Result.MirrorFallback {
+		return
+	}
+	hint := trf("downloads.model.mirror_fallback_hint", "cause", mirrorFallbackCauseLabel(task.Result.MirrorFallbackCause))
+	collapseReveal("model-mirror-fallback-"+task.TaskId, hint != "", 0, func() {
+		t := tokens()
+		applyMaterial(ui.Column().Key("model-mirror-fallback-"+task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			secondaryCaption(hint)
+		})
+	})
+}
+
+// mirrorFallbackCauseLabel renders a short phrase for the fallback cause on a completed
+// task. A full failure sentence would tell the user to retry a download that already
+// succeeded, so known causes use phrase-level copy and unknown ones fall back to the code.
+func mirrorFallbackCauseLabel(cause string) string {
+	code := strings.TrimSpace(cause)
+	if code == "" {
+		return "-"
+	}
+	key := "downloads.model.mirror_fallback_cause." + code
+	if label := tr(key); label != key {
+		return label
+	}
+	return code
+}
+
 func (s *viewState) modelDownloadSourceGuidance(task core.DownloadTask) {
+	s.modelMirrorFallbackNotice(task)
 	proxyConfigured := strings.TrimSpace(emptyText(s.settings.Settings.DownloadProxy)) != ""
 	mirrorMode := effectiveHFMirrorMode(s.settings)
 	hint := modelDownloadSourceHint(task, proxyConfigured, mirrorMode)

@@ -125,6 +125,21 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 		plan.PlanPath = planPath
 		return plan, nil
 	}))
+	t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) {
+		return int64(32) << 30, true
+	}))
+	t.Cleanup(core.SetTestInspectDevice(func(_ context.Context, _ platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error) {
+		return &platforms.DeviceCheckExecution{
+			ExitCode: 0, Status: "inspected", Completeness: "complete", Limitations: []string{},
+			Details: map[string]any{
+				"kind": platforms.PreflightKind, "models": []any{}, "recommendation": map[string]any{}, "platform_capabilities": map[string]any{},
+				"hardware": map[string]any{
+					"os": "darwin", "arch": "arm64", "cpu_model": "Apple M4", "logical_cpus": 10, "apple_silicon": true,
+					"memory_total_bytes": int64(32 << 30), "memory_available_bytes": int64(28 << 30),
+				},
+			},
+		}, nil
+	}))
 
 	svc, _ := newTestService(t, core.UserSettings{
 		WorkspaceRoot:       &wsDir,

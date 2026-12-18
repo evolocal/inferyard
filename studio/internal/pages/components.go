@@ -289,6 +289,10 @@ func segmentedControl[T comparable](name string, selected *T, options []design.N
 		trackRadius, trackPad := t.Radius.Floating, t.Space.Inset.ControlY
 		itemRadius := concentricRadius(trackRadius, trackPad)
 		segHeight := max(float32(20), t.Control.MD-trackPad*2-2)
+		trackBorder := s.Transparent
+		if currentPreferences().HighContrast {
+			trackBorder = t.Color.BorderStrong
+		}
 		seg.Group.Style(
 			s.NoShrink(true),
 			s.Align(s.Center),
@@ -298,7 +302,7 @@ func segmentedControl[T comparable](name string, selected *T, options []design.N
 			s.Radius(trackRadius),
 			s.Background(t.Color.Sunken),
 			s.BorderWidth(1),
-			s.BorderColor(t.Color.BorderSubtle),
+			s.BorderColor(trackBorder),
 		).Label(name).Children(func() {
 			for i, option := range options {
 				segEl := seg.Segment()

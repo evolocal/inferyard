@@ -58,6 +58,7 @@ type StudioEngine struct {
 
 type StudioMachine struct {
 	CPU              *string `json:"cpu"`
+	GPU              *string `json:"gpu,omitempty"`
 	LogicalCPUs      *int64  `json:"logical_cpus"`
 	MemoryTotalBytes *int64  `json:"memory_total_bytes"`
 }
@@ -270,6 +271,7 @@ func studioRunFromMap(m map[string]any) StudioRun {
 			},
 			Machine: StudioMachine{
 				CPU:              optStrPtr(mach["cpu"]),
+				GPU:              optStrPtr(mach["gpu"]),
 				LogicalCPUs:      optInt64Ptr(mach["logical_cpus"]),
 				MemoryTotalBytes: optInt64Ptr(mach["memory_total_bytes"]),
 			},

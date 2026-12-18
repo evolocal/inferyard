@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -54,27 +55,44 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 			clearDetails()
 		}
 	})
-	drawer(open, drawerOptions{
-		Label: tr("downloads.engine_drawer.title"), Title: family.Name, Width: currentTheme().Space(145),
-	}, func(panel ui.Element) {
-		panel.Key("remote-engine-drawer")
-		t, st, platform := tokens(), s.remoteEngineUI(), nodeTargetPlatform(node)
-		hasStable, hasNonStable := engineChannelMix(family.Releases)
-		releases := filterEngineReleases(family.Releases, st.drawerStableOnly)
-		release := resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
-		build := pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
-		drawerScrollScaffold("remote-engine-drawer-scroll", func() {
-			if family.Description != "" {
-				ui.Text(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
+	st, platform := s.remoteEngineUI(), nodeTargetPlatform(node)
+	var releases []core.EngineRelease
+	var release core.EngineRelease
+	var build core.EnginePlatformBuild
+	var hasStable, hasNonStable bool
+	if family.ID != "" && len(family.Releases) > 0 {
+		hasStable, hasNonStable = engineChannelMix(family.Releases)
+		releases = filterEngineReleases(family.Releases, st.drawerStableOnly)
+		release = resolveEngineReleaseForInstall(st.selectedRelease[family.ID], releases, platform)
+		build = pickEngineBuildForPlatformPref(st, family.ID, release, platform, nodePrefersCUDA(node))
+	}
+	homepageURL := core.EngineFamilyHomepageURL(family.ID, "", release.Version, release.Distribution)
+	primaryURL := build.PrimaryURL()
+	drawerOpts := drawerOptions{
+		Label:      tr("downloads.engine_drawer.title"),
+		Title:      family.Name,
+		Subtitle:   joinParts(nonEmptyStrings(core.ModelFormatLabel(family.ModelFormat), release.Version, core.PlatformLabel(platform))),
+		ID:         family.ID,
+		CopyableID: true,
+		ScrollKey:  "remote-engine-drawer-scroll",
+		Width:      currentTheme().Space(145),
+	}
+	if family.ID != "" {
+		drawerOpts.HeaderTools = func() {
+			if homepageURL != "" {
+				cardGhostIconButton(remixicon.Globe, trf("downloads.engines.homepage_label", "id", family.ID)).OnClick(func() {
+					s.openDownloadURL(family.Name, homepageURL)
+					s.notify()
+				})
 			}
-			s.engineDrawerConfigSection(st, engineDrawerConfigSpec{
-				family: family, releases: releases, rel: release, platforms: []string{platform},
-				activePlatform: platform, builds: release.BuildsForPlatform(platform), build: build,
-				hostPlatform: platform, showStableToggle: hasStable && hasNonStable,
-			})
-			s.engineDrawerArtifactsSection(build)
-			s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
-		}, func() {
+			if primaryURL != "" {
+				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(func() {
+					s.copyNodeText(primaryURL)
+					s.notify()
+				})
+			}
+		}
+		drawerOpts.Footer = func() {
 			button(tr("common.close")).OnClick(func() {
 				clearDetails()
 				s.notify()
@@ -90,7 +108,21 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 					s.notify()
 				}
 			})
+		}
+	}
+	drawer(open, drawerOpts, func(panel ui.Element) {
+		panel.Key("remote-engine-drawer")
+		t := tokens()
+		if family.Description != "" {
+			ui.Text(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
+		}
+		s.engineDrawerConfigSection(st, engineDrawerConfigSpec{
+			family: family, releases: releases, rel: release, platforms: []string{platform},
+			activePlatform: platform, builds: release.BuildsForPlatform(platform), build: build,
+			hostPlatform: platform, showStableToggle: hasStable && hasNonStable,
 		})
+		s.engineDrawerArtifactsSection(build)
+		s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), remoteEngineInstallCommand(node, build, platform))
 	})
 }
 

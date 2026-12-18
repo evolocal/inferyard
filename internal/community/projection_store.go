@@ -56,12 +56,13 @@ func extractStoreRunFields(ctx context.Context, wsDB *store.WorkspaceDB, run sto
 		_ = json.Unmarshal([]byte(run.ConfigSnapshotJSON), &cfg)
 	}
 	var envSnap struct {
-		GPUModel         string `json:"gpu_model"`
-		GPUName          string `json:"gpu_name"`
-		CPUModel         string `json:"cpu_model"`
-		RAMLabel         string `json:"ram_label"`
-		MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-		MemTotalBytes    *int64 `json:"mem_total_bytes"`
+		GPU              json.RawMessage `json:"gpu"`
+		GPUModel         string          `json:"gpu_model"`
+		GPUName          string          `json:"gpu_name"`
+		CPUModel         string          `json:"cpu_model"`
+		RAMLabel         string          `json:"ram_label"`
+		MemoryTotalBytes *int64          `json:"memory_total_bytes"`
+		MemTotalBytes    *int64          `json:"mem_total_bytes"`
 	}
 	if strings.TrimSpace(run.EnvSnapshotJSON) != "" && run.EnvSnapshotJSON != "{}" {
 		_ = json.Unmarshal([]byte(run.EnvSnapshotJSON), &envSnap)
@@ -70,7 +71,10 @@ func extractStoreRunFields(ctx context.Context, wsDB *store.WorkspaceDB, run sto
 	if memTotal == nil {
 		memTotal = envSnap.MemTotalBytes
 	}
-	gpuLabel := strings.TrimSpace(envSnap.GPUModel)
+	gpuLabel := extractEnvironmentGPU(envSnap.GPU)
+	if gpuLabel == "" {
+		gpuLabel = strings.TrimSpace(envSnap.GPUModel)
+	}
 	if gpuLabel == "" {
 		gpuLabel = strings.TrimSpace(envSnap.GPUName)
 	}

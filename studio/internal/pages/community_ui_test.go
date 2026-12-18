@@ -167,3 +167,125 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 		t.Fatalf("expected tampered evidence file to be rejected")
 	}
 }
+
+func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.T) {
+	hashHex := func(b []byte) string {
+		sum := sha256.Sum256(b)
+		return hex.EncodeToString(sum[:])
+	}
+	writeRunWithObs := func(obsPayload map[string]any) string {
+		dir := t.TempDir()
+		inputsRaw := []byte(`{"documents":{"run":{"payload":{"definition_versions":{"scoring":"phase2.v3"}}},"config":{"payload":{"generation":{"reasoning_mode":"off"},"model":{"display_name":"SmolLM2 135M Instruct","local_path":"/models/SmolLM2-135M-Instruct-Q4_K_M.gguf","repo":"local"}}}}}`)
+		eventsRaw := []byte(`{"event_type":"score","data":{"scorer_version":"phase2.v3"}}` + "\n")
+		obsLine, err := json.Marshal(map[string]any{"kind": "environment", "stage": "start", "payload": obsPayload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obsRaw := append(obsLine, '\n')
+		for name, raw := range map[string][]byte{
+			"inputs.json":        inputsRaw,
+			"events.jsonl":       eventsRaw,
+			"observations.jsonl": obsRaw,
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mRaw, err := json.Marshal(map[string]any{
+			"schema_version": 3,
+			"sealed":         true,
+			"files": map[string]any{
+				"inputs.json":        map[string]any{"sha256": hashHex(inputsRaw), "bytes": len(inputsRaw), "derived": false},
+				"events.jsonl":       map[string]any{"sha256": hashHex(eventsRaw), "bytes": len(eventsRaw), "derived": false},
+				"observations.jsonl": map[string]any{"sha256": hashHex(obsRaw), "bytes": len(obsRaw), "derived": false},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), mRaw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	tps := 120.5
+	num, den := int64(10), int64(10)
+	mem := int64(64) << 30
+	fam := "llama-cpp"
+	cpu := "Intel Core i9-14900K"
+	evidenceGPU := "NVIDIA GeForce RTX 4090"
+	explicitGPU := "NVIDIA GeForce RTX 5090"
+
+	runDir := writeRunWithObs(map[string]any{
+		"cpu_model":          cpu,
+		"memory_total_bytes": mem,
+		"gpu": map[string]any{
+			"backend": "cuda",
+			"source":  "nvidia-smi",
+			"devices": []any{map[string]any{"name": evidenceGPU}},
+		},
+	})
+
+	run := core.ReportRun{
+		Source: inferyard.StudioSource{RunID: "run-gpu", Path: runDir},
+		Model:  "SmolLM2 135M Instruct",
+		Facets: inferyard.StudioFacets{BundleLabel: "zh-core-v3 · 3.1.0"},
+		Profile: inferyard.StudioProfile{
+			Engine:  inferyard.StudioEngine{Adapter: "llama_cpp_server_v1", Backend: "cuda", Family: &fam},
+			Machine: inferyard.StudioMachine{CPU: &cpu, GPU: &explicitGPU, MemoryTotalBytes: &mem},
+		},
+		Dashboard: inferyard.StudioDashboard{
+			Quality:    inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: &num, Denominator: &den}, Complete: true},
+			Throughput: &inferyard.StudioThroughput{DecodeTokensPerSecond: &tps},
+		},
+	}
+
+	// Explicit Machine.GPU takes precedence over underlying evidence GPU.
+	payload, err := buildSubmissionFromReportRun(runDir, run, "public", "")
+	if err != nil {
+		t.Fatalf("buildSubmissionFromReportRun(explicit GPU): %v", err)
+	}
+	wantExplicit := "NVIDIA GeForce RTX 5090 · Intel Core i9-14900K · 64GB"
+	if payload.HardwareLabel != wantExplicit {
+		t.Fatalf("explicit GPU HardwareLabel = %q, want %q", payload.HardwareLabel, wantExplicit)
+	}
+	if payload.HardwareClass != "nvidia-geforce-rtx-5090-intel-core-i9-14900k-64gb" {
+		t.Fatalf("explicit GPU HardwareClass = %q", payload.HardwareClass)
+	}
+
+	// Historical studio.json lacking Machine.GPU still recovers RTX 4090 from observations.jsonl.
+	legacyRun := run
+	legacyRun.Profile.Machine.GPU = nil
+	legacyPayload, err := buildSubmissionFromReportRun(runDir, legacyRun, "public", "")
+	if err != nil {
+		t.Fatalf("buildSubmissionFromReportRun(legacy nil GPU): %v", err)
+	}
+	wantDiscrete := "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB"
+	if legacyPayload.HardwareLabel != wantDiscrete {
+		t.Fatalf("legacy backfill HardwareLabel = %q, want %q", legacyPayload.HardwareLabel, wantDiscrete)
+	}
+
+	// Apple Silicon identical CPU and GPU deduplicates cleanly.
+	apple := "Apple M4 Max"
+	appleDir := writeRunWithObs(map[string]any{
+		"cpu_model":          apple,
+		"memory_total_bytes": mem,
+		"gpu": map[string]any{
+			"backend": "metal",
+			"status":  "observed",
+			"devices": []any{map[string]any{"name": apple}},
+		},
+	})
+	appleRun := run
+	appleRun.Source.Path = appleDir
+	appleRun.Profile.Engine.Backend = "metal"
+	appleRun.Profile.Machine = inferyard.StudioMachine{CPU: &apple, GPU: &apple, MemoryTotalBytes: &mem}
+	applePayload, err := buildSubmissionFromReportRun(appleDir, appleRun, "public", "")
+	if err != nil {
+		t.Fatalf("buildSubmissionFromReportRun(Apple Silicon): %v", err)
+	}
+	if applePayload.HardwareLabel != "Apple M4 Max · 64GB" {
+		t.Fatalf("Apple Silicon HardwareLabel = %q, want %q", applePayload.HardwareLabel, "Apple M4 Max · 64GB")
+	}
+}

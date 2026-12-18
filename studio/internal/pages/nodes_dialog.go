@@ -219,17 +219,17 @@ func (s *viewState) nodeCopyCommandStrip(command, copyTipKey string, padY float3
 		ui.OnCleanup(cancel)
 	}
 	copyIcon := pick(copied, remixicon.Check, remixicon.Copy)
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(padY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)), materialSunken).Children(func() {
+	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(padY, t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		cmdDisplay := pick(command != "", command, "—")
 		cmdColor := pick(command != "", t.Color.FgPrimary, t.Color.FgTertiary)
-		val := ui.Text(cmdDisplay).Style(style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(cmdColor), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Selectable()
+		val := ui.Text(cmdDisplay).Style(style.Font("monospace"), style.FontSize(t.Type.Body), style.FontFeatures("tnum"), style.TextColor(cmdColor), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Selectable()
 		if truncateMiddle {
 			val.TruncateMiddle()
 		}
 		if command != "" {
 			studioTooltipIfTruncated(val, cmdDisplay, command, t.Type.Body, false)
 		}
-		outlineIconButton(copyIcon, tr(copyTipKey)).Disabled(command == "").OnClick(func() { s.copyNodeText(command); s.notify() })
+		cardGhostIconButton(copyIcon, tr(copyTipKey)).Disabled(command == "").OnClick(func() { s.copyNodeText(command); s.notify() })
 	})
 }
 
@@ -291,7 +291,7 @@ func (s *viewState) pairingConfirmationCard(request remote.PairingRequest) {
 		sourceText = trf("nodes.pairing.source", "ip", request.SourceIP, "network", request.SourceHint)
 	}
 
-	applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(stateColor(stateSuccess))), materialSunken).Children(func() {
+	cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		hRow(t.Space.Rel.Tight, func() {
 			dotMatrix(dotMatrixOptions{
 				Key: "pairing-confirm-dots-" + request.RequestID, Pattern: dots.PatternCheck,

@@ -1,10 +1,8 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"inferyard/studio/internal/design"
-	"math"
 	"strings"
 
 	"github.com/egoist/mygo/style"
@@ -41,10 +39,13 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 			tertiaryCaption(tr("models.catalog.batch.empty"))
 			return
 		}
-		vStack(t.Space.Rel.Atomic, func() {
-			for _, item := range snap.PendingForHardware {
+		vStack(0, func() {
+			for i, item := range snap.PendingForHardware {
+				if i > 0 {
+					cardDivider()
+				}
 				titleNatW := cachedMeasureTextWidth(item.FamilyTitle, t.Type.Caption, 600, false)
-				ui.Row().Key("batch-item-"+item.ArtifactID).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control), style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Children(func() {
+				ui.Row().Key("batch-item-"+item.ArtifactID).Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlY)).Children(func() {
 					truncTextMiddle(item.FamilyTitle, t.Type.Caption, 600, t.Color.FgPrimary, false).
 						Style(style.MinWidth(min(float32(120), titleNatW+2)), style.MaxWidth(style.Percent(100)))
 					smBadge(item.Quantization, stateNeutral, badgeSoft)
@@ -74,180 +75,6 @@ func (s *viewState) renderCatalogUnsupportedRow(fam inferyard.ModelCatalogFamily
 			s.notify()
 		})
 	})
-}
-
-func catalogSourcePref(opts unifiedCatalogOpts) string {
-	if opts.source != nil && strings.TrimSpace(*opts.source) != "" {
-		return *opts.source
-	}
-	return "huggingface"
-}
-
-func catalogDownloadButton(key string, compact, downloading bool, bytes int64) ui.Element {
-	lbl := tr(pick(downloading, "downloads.action.downloading", "downloads.action.download"))
-	if !compact && !downloading && bytes > 0 {
-		lbl = trf("models.catalog.spot.download_size", "size", catalogHumanSize(bytes))
-	}
-	size := pick(compact, sizeSM, sizeMD)
-	variant := pick(downloading || compact, design.ButtonSecondary, design.ButtonPrimary)
-	return morphingLabelButton(key, variant, size, lbl).Style(style.AlignSelf(style.Center))
-}
-
-func compactCatalogCTASlotWidth() float32 {
-	c := ui.Current()
-	t := tokens()
-	m := tactileButtonMetricsFor(sizeSM)
-	measureSM := func(label string) float32 {
-		w := cachedMeasureTextWidth(label, m.LabelSize, 600, false)
-		return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 2
-	}
-	dlW := measureSM(tr("downloads.action.download"))
-	ingW := measureSM(tr("downloads.action.downloading"))
-	instW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2, tr("downloads.badge.installed"))
-	return max(dlW, max(ingW, instW))
-}
-
-func (s *viewState) renderRemoteCatalogVariantCTAWithKey(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool, ctaKey string) {
-	t := tokens()
-	entry := core.CatalogEntryFromVariant(fam, v, contextLocale())
-	req := remoteCatalogModelRequest(entry, catalogSourcePref(opts))
-	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
-	rowAttrs := []style.Attr{style.NoShrink(true), style.MinHeight(pick(compact, t.Control.SM, t.Control.MD)), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)}
-	if compact {
-		rowAttrs = append(rowAttrs, style.MinWidth(compactCatalogCTASlotWidth()))
-	}
-	row := ui.Row().Style(rowAttrs...)
-	row.Children(func() {
-		if !downloading && s.renderInstalledCatalogVariant(fam, v, entry, compact) {
-			return
-		}
-		key := cmp.Or(ctaKey, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID)
-		btn := catalogDownloadButton(key, compact, downloading, entry.Bytes)
-		btn.Label(trf("downloads.model_drawer.download_this_label", "id", entry.ID))
-		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
-		if !downloading {
-			btn.OnClick(func() {
-				s.modelCatalog.drawerOpen = false
-				s.requestModelDownload(remoteCatalogVariantDownloadIntent(opts.remoteNode, fam, v, entry, req))
-				s.notify()
-			})
-		}
-	})
-}
-
-func isPolystrataCatalogEntry(entry core.CatalogEntry) bool {
-	return entry.Format == "strata_pack" || strings.TrimSpace(entry.PolystrataFamily) != ""
-}
-
-func (s *viewState) triggerLocalCatalogDownload(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, entry core.CatalogEntry, sourcePref, activeURL string) {
-	s.modelCatalog.drawerOpen = false
-	if !isPolystrataCatalogEntry(entry) && activeURL == "" {
-		return
-	}
-	s.requestModelDownload(localCatalogVariantDownloadIntent(fam, v, entry, sourcePref, activeURL))
-}
-
-func starterOptionFromVariant(v inferyard.ModelCatalogVariant, locale string) starterOption {
-	engine := core.CatalogVariantEngineFamily(v)
-	var famPtr, sizePtr *string
-	if v.PolystrataFamily != "" {
-		f := v.PolystrataFamily
-		famPtr = &f
-	}
-	if v.PolystrataModel != "" {
-		sz := v.PolystrataModel
-		sizePtr = &sz
-	}
-	return starterOption{
-		Engine:             engine,
-		Backend:            v.Fit.Backend,
-		ModelID:            v.ID,
-		ModelTitle:         v.Title.ForLocale(locale),
-		Family:             famPtr,
-		Size:               sizePtr,
-		ModelFormat:        v.Format,
-		RecommendedContext: v.RecommendedContext,
-		RecommendedArgs:    append([]string(nil), v.RecommendedArgs...),
-	}
-}
-
-func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
-	if sourcePref == "modelscope" && entry.MirrorURL != "" {
-		return entry.MirrorURL
-	}
-	return entry.URL
-}
-
-func (s *viewState) renderCatalogVariantCTA(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
-	s.renderCatalogVariantCTAWithKey(fam, v, opts, compact, "")
-}
-
-func (s *viewState) renderCatalogVariantCTAWithKey(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool, ctaKey string) {
-	if opts.isRemote {
-		s.renderRemoteCatalogVariantCTAWithKey(fam, v, opts, compact, ctaKey)
-		return
-	}
-	t := tokens()
-	entry := core.CatalogEntryFromVariant(fam, v, contextLocale())
-	sourcePref := catalogSourcePref(opts)
-	downloading := s.isModelEntryDownloading(entry)
-	rowAttrs := []style.Attr{style.NoShrink(true), style.MinHeight(pick(compact, t.Control.SM, t.Control.MD)), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)}
-	if compact {
-		rowAttrs = append(rowAttrs, style.MinWidth(compactCatalogCTASlotWidth()))
-	}
-	row := ui.Row().Style(rowAttrs...)
-	row.Children(func() {
-		if !downloading && s.renderInstalledCatalogVariant(fam, v, entry, compact) {
-			return
-		}
-		activeURL := catalogPreferredURL(entry, sourcePref)
-		key := cmp.Or(ctaKey, "cat-dl-local-"+entry.ID)
-		btn := catalogDownloadButton(key, compact, downloading, entry.Bytes)
-		btn.Label(trf("downloads.model_drawer.download_this_label", "id", entry.ID))
-		btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
-		if !downloading {
-			btn.OnClick(func() {
-				s.triggerLocalCatalogDownload(fam, v, entry, sourcePref, activeURL)
-				s.notify()
-			})
-		}
-	})
-}
-
-func (s *viewState) renderInstalledCatalogVariant(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, entry core.CatalogEntry, compact bool) bool {
-	if s.remoteView() || s.catalogEngineFilterActive() {
-		plan := s.catalogLaunchFor(fam, v)
-		if !plan.installed && (s.remoteView() || !s.isModelEntryDownloaded(entry)) {
-			return false
-		}
-		if !compact && plan.canLaunch() {
-			svc, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name)
-			s.renderInstalledServiceActions(svc, running, func(configure bool) {
-				s.modelCatalog.drawerOpen = false
-				s.launchStarterPair(plan.opt, plan.model, plan.engine, configure)
-				s.notify()
-			})
-			return true
-		}
-	} else if opt := starterOptionFromVariant(v, contextLocale()); s.isStarterOptionInstalled(opt) {
-		if !compact {
-			s.renderStarterInstalledCTAs(opt)
-			return true
-		}
-	} else if !s.isCatalogModelInstalled(entry) {
-		return false
-	}
-	smBadge(tr("downloads.badge.installed"), stateSuccess, badgeSoft)
-	return true
-}
-
-func (s *viewState) isCatalogModelInstalled(entry core.CatalogEntry) bool {
-	for _, m := range s.registry.Models {
-		if entry.URL != "" && (m.SourceURL == entry.URL || (entry.MirrorURL != "" && m.SourceURL == entry.MirrorURL)) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *viewState) drawerCatalogOpts() unifiedCatalogOpts {
@@ -299,14 +126,18 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(st *modelCatalogUIState, f
 	rowAttrs := []style.Attr{
 		style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic),
 		style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
-		style.Radius(t.Radius.Control), style.BorderWidth(1),
+		style.Cursor(style.CursorPointer),
 	}
 	if isSel {
-		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection), style.BorderColor(t.Color.Accent))
+		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+		if currentPreferences().HighContrast {
+			rowAttrs = append(rowAttrs, style.BorderWidth(1), style.BorderColor(t.Color.Accent))
+		}
 	} else {
 		rowAttrs = append(rowAttrs,
-			style.Background(t.Color.Surface), style.BorderColor(t.Color.BorderDefault),
-			style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(t.Color.SurfaceHover)),
+			style.Pressed(style.Background(t.Color.SurfacePressed)),
 		)
 	}
 	row := ui.Column().Key("fam-dw-var-" + v.ID).Style(rowAttrs...).
@@ -318,17 +149,20 @@ func (s *viewState) renderModelFamilyDrawerVariantRow(st *modelCatalogUIState, f
 	var quantEl, detailEl ui.Element
 	var detailText string
 	row.Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			quantEl = truncTextMiddleNoFocus(v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
-			smBadge(starterEngineLabel(core.CatalogVariantEngineFamily(v)), stateNeutral, badgeSoft)
-			if isBest {
-				inlineBadge(tr("models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
-			}
-			if isHuggingFaceOnlyVariant(v) {
-				renderHuggingFaceOnlyBadge()
-			}
-			ui.Box().Style(style.Grow(1))
-			inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				quantEl = truncTextMiddleNoFocus(v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
+				smBadge(starterEngineLabel(core.CatalogVariantEngineFamily(v)), stateNeutral, badgeSoft)
+				if isBest {
+					inlineBadge(tr("models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
+				}
+				if isHuggingFaceOnlyVariant(v) {
+					renderHuggingFaceOnlyBadge()
+				}
+			})
+			ui.Box().Style(style.NoShrink(true)).Children(func() {
+				inlineBadge(catalogFitLabel(v.Fit.Level), catalogFitStateKind(v.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
+			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -362,9 +196,8 @@ func (s *viewState) renderModelFamilyDrawerBody(st *modelCatalogUIState, fam inf
 	locale := contextLocale()
 	vStack(t.Space.Rel.Section, func() {
 		vStack(t.Space.Rel.Atomic, func() {
-			ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Start)).Children(func() {
 				renderCatalogCurationBadge(sel.CurationTier)
-				tertiaryCaption(strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")).Style(style.MinWidth(0), style.FontFeatures("tnum"))
 			})
 			prettyText(fam.Summary.ForLocale(locale))
 			renderCatalogMemoryBar(s.catalogLaunchFor(fam, sel).fit)
@@ -374,8 +207,11 @@ func (s *viewState) renderModelFamilyDrawerBody(st *modelCatalogUIState, fam inf
 		})
 		vStack(t.Space.Rel.Tight, func() {
 			heading(tr("models.catalog.drawer.variants_heading"), 3)
-			vStack(t.Space.Rel.Atomic, func() {
-				for _, v := range fam.Variants {
+			cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))).Children(func() {
+				for i, v := range fam.Variants {
+					if i > 0 {
+						cardDivider()
+					}
 					s.renderModelFamilyDrawerVariantRow(st, fam, v, sel)
 				}
 			})
@@ -421,15 +257,23 @@ func (s *viewState) renderModelFamilyDrawer() {
 		return
 	}
 	sel := selectDrawerVariant(fam, st.drawerVariantID)
+	selEntry := core.CatalogEntryFromVariant(fam, sel, contextLocale())
+	links := modelCatalogHomepages(selEntry, catalogSourcePref(opts))
 	drawer(&st.drawerOpen, drawerOptions{
-		Label: fam.Title,
-		Title: fam.Title,
-		Width: 460,
-	}, func(ui.Element) {
-		drawerScrollScaffold("unified-family-drawer-scroll", func() {
-			s.renderModelFamilyDrawerBody(st, fam, sel, snap.Hardware.GPULabel)
-		}, func() {
+		Label:      fam.Title,
+		Title:      fam.Title,
+		Subtitle:   joinParts(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture)),
+		ID:         sel.ID,
+		CopyableID: true,
+		ScrollKey:  "unified-family-drawer-scroll",
+		Width:      460,
+		HeaderTools: func() {
+			s.modelCardHomepageButtons(fam.Title, links)
+		},
+		Footer: func() {
 			s.renderModelFamilyDrawerFooter(st, fam, sel, opts)
-		})
+		},
+	}, func(ui.Element) {
+		s.renderModelFamilyDrawerBody(st, fam, sel, snap.Hardware.GPULabel)
 	})
 }

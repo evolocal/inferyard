@@ -97,7 +97,7 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 	}, func(rowR float32) {
 		collapseReveal("bench-sweep-live-"+rec.ID, rec.State == core.SweepStateRunning, 0, func() {
 			if total > 0 {
-				ui.Box().Style(style.Width(style.Fill), style.Padding(0, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+				ui.Box().Style(style.Width(style.Fill), style.PaddingX(t.Space.Inset.NestedX), style.PaddingBottom(t.Space.Inset.ControlY)).Children(func() {
 					progressBar(float64(finished)/float64(total), title).Style(style.Height(4))
 				})
 			}
@@ -193,8 +193,11 @@ func (s *viewState) renderSweepActiveTrialStrip(rec core.SweepRecord, liveTask *
 	t := tokens()
 	info := s.buildSweepActiveTrialInfo(rec, liveTask)
 	iconR := concentricRadius(radius, t.Space.Rel.Atomic)
-	ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX, t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
-		strip := ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(radius), style.Background(t.Color.Sunken), style.Hover(style.Background(t.Color.SurfaceHover)), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(info.headingText).
+	cardDivider()
+	ui.Box().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX)).Children(func() {
+		strip := cardInsetWell(ui.Column().Key("bench-sweep-trial-"+rec.ID).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).
+			Style(style.Radius(radius), style.Hover(style.Background(t.Color.SurfaceHover))).
+			Label(info.headingText).
 			Role(ui.RoleButton).Focusable().OnClick(func() {
 			if liveTask != nil {
 				s.selectTask(liveTask.TaskId)

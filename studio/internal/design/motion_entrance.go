@@ -181,17 +181,20 @@ func ApplyRecede(root ui.Element) {
 	if st == nil || st.count == nil {
 		return
 	}
-	anim := ui.NewAnimated(0, ui.Animation{
+	initial := float32(0)
+	if st.count.Peek() > 0 {
+		initial = 1
+	}
+	anim := ui.NewAnimated(initial, ui.Animation{
 		Duration: MotionDuration(240 * time.Millisecond),
 		Ease:     MotionEaseRecede,
 	})
-	if st.count.Peek() > 0 {
-		anim.Animate(1, ui.Animation{
-			Duration: MotionDuration(360 * time.Millisecond),
-			Ease:     MotionEaseRecede,
-		})
-	}
+	inited := false
 	ui.Watch(func() bool { return st.count.Get() > 0 }, func(want, _ bool) {
+		if !inited {
+			inited = true
+			return
+		}
 		target := float32(0)
 		d := 240 * time.Millisecond
 		if want {

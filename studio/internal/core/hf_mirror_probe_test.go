@@ -19,14 +19,14 @@ func TestEffectiveHFEndpointSettings(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	s := newNoCLIW3aService(t, t.TempDir())
 
-	// 1. Default without mirror setting or HF_ENDPOINT env.
+	// 1. Never chosen (unset) without HF_ENDPOINT env defaults to hf-mirror.
 	eff := s.Settings().Effective
-	if eff.EffectiveHFEndpoint != provisioning.DefaultHFEndpoint || eff.HFEndpointSource != HFEndpointSourceDefault {
-		t.Fatalf("default effective HF endpoint = %q (%q), want %q (%q)",
-			eff.EffectiveHFEndpoint, eff.HFEndpointSource, provisioning.DefaultHFEndpoint, HFEndpointSourceDefault)
+	if eff.EffectiveHFEndpoint != HFMirrorEndpoint || eff.HFEndpointSource != HFEndpointSourceDefaultMirror || !eff.UseHFMirror {
+		t.Fatalf("unset default effective HF endpoint = %q (%q, mirror=%v), want %q (%q)",
+			eff.EffectiveHFEndpoint, eff.HFEndpointSource, eff.UseHFMirror, HFMirrorEndpoint, HFEndpointSourceDefaultMirror)
 	}
 
-	// 2. Valid HF_ENDPOINT env override while use_hf_mirror is false.
+	// 2. Valid HF_ENDPOINT env override still wins while the setting was never chosen.
 	t.Setenv("HF_ENDPOINT", "https://custom-mirror.example/hf/")
 	eff = s.Settings().Effective
 	if eff.EffectiveHFEndpoint != "https://custom-mirror.example/hf" || eff.HFEndpointSource != HFEndpointSourceEnv {
@@ -34,11 +34,11 @@ func TestEffectiveHFEndpointSettings(t *testing.T) {
 			eff.EffectiveHFEndpoint, eff.HFEndpointSource, HFEndpointSourceEnv)
 	}
 
-	// 3. Invalid HF_ENDPOINT falls back to default.
+	// 3. Invalid HF_ENDPOINT falls back to the mirror default.
 	t.Setenv("HF_ENDPOINT", "http://insecure.example")
 	eff = s.Settings().Effective
-	if eff.EffectiveHFEndpoint != provisioning.DefaultHFEndpoint || eff.HFEndpointSource != HFEndpointSourceDefault {
-		t.Fatalf("invalid env effective HF endpoint = %q (%q), want default", eff.EffectiveHFEndpoint, eff.HFEndpointSource)
+	if eff.EffectiveHFEndpoint != HFMirrorEndpoint || eff.HFEndpointSource != HFEndpointSourceDefaultMirror {
+		t.Fatalf("invalid env effective HF endpoint = %q (%q), want mirror default", eff.EffectiveHFEndpoint, eff.HFEndpointSource)
 	}
 
 	// 4. Enabling use_hf_mirror takes precedence over HF_ENDPOINT env.
@@ -49,6 +49,31 @@ func TestEffectiveHFEndpointSettings(t *testing.T) {
 		updated.Effective.EffectiveHFEndpoint != HFMirrorEndpoint ||
 		updated.Effective.HFEndpointSource != HFEndpointSourceMirrorSetting {
 		t.Fatalf("mirror setting effective HF endpoint = %+v", updated.Effective)
+	}
+
+	// 5. Explicitly disabling pins the official source, overriding HF_ENDPOINT, and persists.
+	updated, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	mustAPI(t, apiErr)
+	if updated.Effective.UseHFMirror ||
+		updated.Effective.EffectiveHFEndpoint != provisioning.DefaultHFEndpoint ||
+		updated.Effective.HFEndpointSource != HFEndpointSourceOfficialSetting {
+		t.Fatalf("explicit off effective HF endpoint = %+v", updated.Effective)
+	}
+	if updated.Settings.UseHFMirror == nil || *updated.Settings.UseHFMirror {
+		t.Fatalf("explicit off must persist as a non-nil false, got %+v", updated.Settings.UseHFMirror)
+	}
+	if persisted := s.Settings(); persisted.Settings.UseHFMirror == nil || *persisted.Settings.UseHFMirror {
+		t.Fatalf("explicit off must survive a settings reload, got %+v", persisted.Settings.UseHFMirror)
+	}
+
+	// 6. Resetting to null returns to "never chosen" and the mirror default.
+	t.Setenv("HF_ENDPOINT", "")
+	updated, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("null")})
+	mustAPI(t, apiErr)
+	if updated.Settings.UseHFMirror != nil ||
+		updated.Effective.EffectiveHFEndpoint != HFMirrorEndpoint ||
+		updated.Effective.HFEndpointSource != HFEndpointSourceDefaultMirror {
+		t.Fatalf("reset to unset = %+v / %+v", updated.Settings.UseHFMirror, updated.Effective)
 	}
 }
 
@@ -88,27 +113,29 @@ func TestServiceProbeHFMirror(t *testing.T) {
 		t.Fatalf("unexpected probe response: %+v", resp)
 	}
 
-	// With mirror disabled and HF_ENDPOINT env set, probes the env endpoint.
+	// With mirror explicitly disabled the official source is pinned, and the manual probe
+	// still targets hf-mirror.com so the settings row can report mirror reachability.
 	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
 	mustAPI(t, apiErr)
 	t.Setenv("HF_ENDPOINT", "https://mirror.corp.example")
 	resp, apiErr = s.ProbeHFMirror(context.Background())
 	mustAPI(t, apiErr)
-	if gotOpts.Endpoint != "https://mirror.corp.example" ||
+	if gotOpts.Endpoint != HFMirrorEndpoint ||
 		resp.UseHFMirror ||
+		resp.EffectiveHFEndpoint != provisioning.DefaultHFEndpoint ||
+		resp.HFEndpointSource != HFEndpointSourceOfficialSetting {
+		t.Fatalf("unexpected explicit-off probe: opts=%+v resp=%+v", gotOpts, resp)
+	}
+
+	// Resetting the setting to "never chosen" lets HF_ENDPOINT win again.
+	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("null")})
+	mustAPI(t, apiErr)
+	resp, apiErr = s.ProbeHFMirror(context.Background())
+	mustAPI(t, apiErr)
+	if gotOpts.Endpoint != "https://mirror.corp.example" ||
 		resp.EffectiveHFEndpoint != "https://mirror.corp.example" ||
 		resp.HFEndpointSource != HFEndpointSourceEnv {
 		t.Fatalf("unexpected env-override probe: opts=%+v resp=%+v", gotOpts, resp)
-	}
-
-	// With mirror disabled and no HF_ENDPOINT, still probes default mirror host.
-	t.Setenv("HF_ENDPOINT", "")
-	resp, apiErr = s.ProbeHFMirror(context.Background())
-	mustAPI(t, apiErr)
-	if gotOpts.Endpoint != HFMirrorEndpoint ||
-		resp.EffectiveHFEndpoint != provisioning.DefaultHFEndpoint ||
-		resp.HFEndpointSource != HFEndpointSourceDefault {
-		t.Fatalf("unexpected default-off probe: opts=%+v resp=%+v", gotOpts, resp)
 	}
 }
 
@@ -166,7 +193,7 @@ func TestStartNodeDownloadPassesHFEndpointForModel(t *testing.T) {
 		SourceURL: "https://huggingface.co/org/repo/blob/" + strings.Repeat("a", 40) + "/tiny.gguf",
 	}
 
-	// 1. With use_hf_mirror=false, hf_endpoint is omitted.
+	// 1. With the setting never chosen, model downloads pass the default hf-mirror endpoint.
 	_, apiErr := svc.StartNodeDownload(ctx, "node-a", modelReq)
 	mustAPI(t, apiErr)
 	calls := peer.methodCalls(remote.MethodNodeDownloadStart)
@@ -175,8 +202,20 @@ func TestStartNodeDownloadPassesHFEndpointForModel(t *testing.T) {
 	}
 	var p1 map[string]any
 	must(t, json.Unmarshal(calls[0].Params, &p1))
-	if _, exists := p1["hf_endpoint"]; exists {
-		t.Fatalf("expected hf_endpoint omitted when use_hf_mirror=false, got %+v", p1)
+	if p1["hf_endpoint"] != HFMirrorEndpoint {
+		t.Fatalf("expected hf_endpoint=%q by default, got %+v", HFMirrorEndpoint, p1)
+	}
+
+	// 1b. Explicitly disabling pins the official endpoint for remote model downloads.
+	_, apiErr = svc.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	mustAPI(t, apiErr)
+	_, apiErr = svc.StartNodeDownload(ctx, "node-a", modelReq)
+	mustAPI(t, apiErr)
+	calls = peer.methodCalls(remote.MethodNodeDownloadStart)
+	var p1b map[string]any
+	must(t, json.Unmarshal(calls[len(calls)-1].Params, &p1b))
+	if p1b["hf_endpoint"] != provisioning.DefaultHFEndpoint {
+		t.Fatalf("expected hf_endpoint=%q when explicitly disabled, got %+v", provisioning.DefaultHFEndpoint, p1b)
 	}
 
 	// 2. With use_hf_mirror=true, model downloads pass hf_endpoint=https://hf-mirror.com.
@@ -214,9 +253,10 @@ func TestPolystrataProvisionEnvHFMirrorAndDisableXet(t *testing.T) {
 	t.Setenv("HF_HUB_DISABLE_XET", "")
 	s := newNoCLIW3aService(t, t.TempDir())
 
-	// 1. Default without mirror or uvDir returns nil.
-	if env := s.polystrataProvisionEnv(""); env != nil {
-		t.Fatalf("expected nil env without mirror/uvDir, got %+v", env)
+	// 1. Never chosen (unset) pins the default hf-mirror endpoint for the child process.
+	if env := s.polystrataProvisionEnv(""); env == nil ||
+		env["HF_ENDPOINT"] != HFMirrorEndpoint || env["HF_HUB_DISABLE_XET"] != "1" {
+		t.Fatalf("expected default mirror env, got %+v", env)
 	}
 
 	// 2. Enabling use_hf_mirror overrides HF_ENDPOINT env and disables Xet by default.
@@ -236,13 +276,16 @@ func TestPolystrataProvisionEnvHFMirrorAndDisableXet(t *testing.T) {
 		t.Fatalf("expected explicit HF_HUB_DISABLE_XET=0 preserved, got %q", env["HF_HUB_DISABLE_XET"])
 	}
 
-	// 4. Mirror setting disabled but HF_ENDPOINT env points to a custom mirror still disables Xet.
+	// 4. Explicitly disabling pins the official endpoint and leaves Xet alone.
 	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
 	mustAPI(t, apiErr)
 	t.Setenv("HF_HUB_DISABLE_XET", "")
 	env = s.polystrataProvisionEnv("")
-	if env == nil || env["HF_HUB_DISABLE_XET"] != "1" {
-		t.Fatalf("expected HF_HUB_DISABLE_XET=1 for HF_ENDPOINT env mirror, got %+v", env)
+	if env == nil || env["HF_ENDPOINT"] != provisioning.DefaultHFEndpoint {
+		t.Fatalf("expected pinned official HF_ENDPOINT, got %+v", env)
+	}
+	if v, ok := env["HF_HUB_DISABLE_XET"]; ok && v == "1" {
+		t.Fatalf("official endpoint must not force HF_HUB_DISABLE_XET=1, got %+v", env)
 	}
 }
 

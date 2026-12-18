@@ -304,39 +304,135 @@ func findEnvKey(env map[string]string, target string) (string, bool) {
 	return target, false
 }
 
+// hfEndpointOverride pins the resolved Hugging Face endpoint for every download call so an
+// ambient HF_ENDPOINT cannot silently override an explicit "use the official source" choice.
 func (s *Service) hfEndpointOverride() string {
-	if s.UseHFMirror() {
-		return HFMirrorEndpoint
+	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	return endpoint
+}
+
+func prependEnvPath(env map[string]string, dir string) {
+	if dir == "" {
+		return
 	}
-	return ""
+	pathKey, _ := findEnvKey(env, "PATH")
+	if cur := env[pathKey]; cur != "" {
+		env[pathKey] = dir + string(os.PathListSeparator) + cur
+	} else {
+		env[pathKey] = dir
+	}
 }
 
 func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
-	useMirror := s.UseHFMirror()
-	effEndpoint, effSource := EffectiveHFEndpointInfo(useMirror)
-	hasMirrorEndpoint := useMirror || (effSource == HFEndpointSourceEnv && effEndpoint != provisioning.DefaultHFEndpoint)
-	if uvDir == "" && !hasMirrorEndpoint {
-		return nil
-	}
+	effEndpoint, effSource := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
 	env := currentProcessEnvMap()
-	if uvDir != "" {
-		pathKey, _ := findEnvKey(env, "PATH")
-		if cur := env[pathKey]; cur != "" {
-			env[pathKey] = uvDir + string(os.PathListSeparator) + cur
-		} else {
-			env[pathKey] = uvDir
-		}
+	if provisioning.IsHFMirrorHost(effEndpoint) {
+		provisioning.ScrubHFCredentialEnv(env)
 	}
-	if useMirror {
+	prependEnvPath(env, uvDir)
+	if effSource != HFEndpointSourceEnv {
 		k, _ := findEnvKey(env, "HF_ENDPOINT")
-		env[k] = HFMirrorEndpoint
+		env[k] = effEndpoint
 	}
-	if hasMirrorEndpoint {
+	if effSource != HFEndpointSourceOfficialSetting {
 		if k, ok := findEnvKey(env, "HF_HUB_DISABLE_XET"); !ok || strings.TrimSpace(env[k]) == "" {
 			env[k] = "1"
 		}
 	}
 	return env
+}
+
+// polystrataOfficialRetryEnv builds the child-process environment for a one-shot retry
+// against the official Hugging Face endpoint, restoring the credentials that were withheld
+// from the mirror attempt.
+func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
+	env := currentProcessEnvMap()
+	prependEnvPath(env, uvDir)
+	k, _ := findEnvKey(env, "HF_ENDPOINT")
+	env[k] = provisioning.DefaultHFEndpoint
+	return env
+}
+
+// isModelScopeSource reports whether a task explicitly selected ModelScope, which must never
+// be silently retried against the Hugging Face mirror fallback.
+func isModelScopeSource(source string) bool {
+	switch strings.ToLower(strings.TrimSpace(source)) {
+	case DownloadSourceModelScope, "ms":
+		return true
+	}
+	return false
+}
+
+// polystrataMirrorRetryEligible reports whether a failed PolyStrata attempt may be retried
+// once against the official Hugging Face endpoint. Only the bundled hf-mirror endpoint
+// qualifies — a custom HF_ENDPOINT was chosen deliberately — and only when the failure
+// happened while downloading the model, never for cancellation, blockers, structured
+// non-source errors (e.g. no_space / interrupted / refused), local OS errors, engine-only
+// setup, or a task that explicitly asked for ModelScope.
+func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, modelSource string, engineOnly bool) bool {
+	if err == nil || isProvisioningCancelled(ctx, err) || engineOnly || isModelScopeSource(modelSource) {
+		return false
+	}
+	endpoint, _ := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
+	if strings.TrimRight(strings.TrimSpace(endpoint), "/") != strings.TrimRight(HFMirrorEndpoint, "/") {
+		return false
+	}
+	var prep *provisioning.PreparationError
+	if !errors.As(err, &prep) || prep.Details == nil {
+		return false
+	}
+	switch prep.Reason {
+	case "polystrata_setup_failed", "polystrata_setup_timeout":
+	default:
+		return false
+	}
+	stage, _ := prep.Details["failure_stage"].(string)
+	if stage != "downloading_model" {
+		return false
+	}
+	cause, _ := prep.Details["failure_cause"].(string)
+	if cause != "" && cause != "polystrata_setup_failed" && cause != "timeout" {
+		return false
+	}
+	if kind, _ := prep.Details["error_kind"].(string); kind != "" {
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "no_space", "interrupted", "refused":
+			return false
+		}
+	}
+	if _, hasFree := prep.Details["free_bytes"]; hasFree {
+		return false
+	}
+	if _, hasNeeded := prep.Details["needed_bytes"]; hasNeeded {
+		return false
+	}
+	return true
+}
+
+// recordMirrorFallback marks a completed task as having been retried against the official
+// Hugging Face source after the mirror attempt failed.
+func (s *Service) recordMirrorFallback(d *downloadEntry, from, cause string) {
+	if d == nil {
+		return
+	}
+	s.mu.Lock()
+	if d.Task.Result == nil {
+		d.Task.Result = &DownloadResult{}
+	}
+	d.Task.Result.MirrorFallback = true
+	d.Task.Result.MirrorFallbackFrom = from
+	d.Task.Result.MirrorFallbackCause = cause
+	s.mu.Unlock()
+}
+
+func mirrorFallbackCauseOf(err error) string {
+	var prep *provisioning.PreparationError
+	if errors.As(err, &prep) {
+		if cause, ok := prep.Details["failure_cause"].(string); ok {
+			return cause
+		}
+	}
+	return ""
 }
 
 func mapString(m map[string]any, key string) string {

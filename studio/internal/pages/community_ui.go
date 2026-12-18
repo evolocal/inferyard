@@ -434,10 +434,8 @@ func (s *viewState) sidebarSignedInRow(status community.AuthStatus) {
 }
 
 func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW string) {
-	all := s.ensureCommunityAggregatesLoaded()
-	matched := community.AggregatesForArtifact(all, artifactID, preferredHW)
-	t := tokens()
-	limit := min(len(matched), 4)
+	matched := community.AggregatesForArtifact(s.ensureCommunityAggregatesLoaded(), artifactID, preferredHW)
+	t, limit := tokens(), min(len(matched), 4)
 	minBodyH := max(float32(52), captionLineHeight()*2+t.Space.Rel.Atomic*2+5)
 	ui.Column().Key("catalog-drawer-community").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -454,36 +452,38 @@ func (s *viewState) renderDrawerCommunityBenchmarks(artifactID, preferredHW stri
 		})
 		ui.Column().Key("catalog-drawer-community-body").Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(minBodyH), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 			if len(matched) == 0 {
-				if s.community.aggregatesFetching {
-					sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
-						design.Skeleton(design.SkeletonOptions{Lines: 2, Label: tr("common.loading.detail_content")})
-					}).Key("catalog-drawer-community-loading").Style(style.MinHeight(minBodyH), style.Justify(style.Center))
-					return
-				}
+				key := pick(s.community.aggregatesFetching, "catalog-drawer-community-loading", "catalog-drawer-community-empty")
 				sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, func() {
+					if s.community.aggregatesFetching {
+						design.Skeleton(design.SkeletonOptions{Lines: 2, Label: tr("common.loading.detail_content")})
+						return
+					}
 					tertiaryCaption(tr("models.catalog.community.empty"))
-				}).Key("catalog-drawer-community-empty").Style(style.MinHeight(minBodyH), style.Justify(style.Center))
+				}).Key(key).Style(style.MinHeight(minBodyH), style.Justify(style.Center))
 				return
 			}
-			for i := range limit {
-				renderCommunityAggregateRow(matched[i])
-			}
+			cardInsetWell(ui.Column().Key("catalog-drawer-community-well").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))).Children(func() {
+				for i := range limit {
+					if i > 0 {
+						cardDivider()
+					}
+					renderCommunityAggregateRow(matched[i])
+				}
+			})
 		})
 	})
 }
 
 func renderCommunityAggregateRow(row community.AggregateEntry) {
-	t := tokens()
-	speedText := "—"
+	t, speedText, rateText := tokens(), "—", ""
 	if row.MedianTPS != nil {
 		speedText = fmt.Sprintf("%.1f tok/s", *row.MedianTPS)
 	}
-	rateText := ""
 	if row.MedianPassRate != nil {
 		rateText = fmt.Sprintf(" · %.1f%%", *row.MedianPassRate*100)
 	}
 	key := fmt.Sprintf("comm-agg-%s-%s-%s-%s", row.ArtifactID, row.HardwareClass, row.Engine, row.ReasoningMode)
-	sunkenColumn(t.Space.Inset.ControlY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 			ui.Text(row.HardwareClass).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 			smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
@@ -491,5 +491,5 @@ func renderCommunityAggregateRow(row community.AggregateEntry) {
 			ui.Text(speedText+rateText).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 		})
 		tertiaryCaption(fmt.Sprintf("%s@%s · %s", row.Suite, row.BundleVersion, trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount))).Style(style.SingleLine(true))
-	}).Key(key)
+	})
 }

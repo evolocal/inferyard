@@ -329,14 +329,43 @@ func probeDownloadBytes(ctx context.Context, client *HTTPClient, downloadURL str
 }
 
 // ResolveModelURL resolves a HuggingFace or ModelScope GGUF, NInfer, or directory URL to a pinned commit revision.
+//
+// When resolving against the bundled hf-mirror endpoint, mirror-side failures (including
+// auth_required for gated repositories whose credentials were withheld from the mirror) fall
+// back once to the official Hugging Face endpoint.
 func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]any, error) {
-	parsed, err := parseResolvableSourceWithEndpoint(opts.URL, opts.Kind, opts.HFEndpoint)
-	if err != nil {
+	res, retryURL, fromHF, alreadyPinned, err := resolveModelURLOnce(ctx, opts)
+	if err == nil {
+		return res, nil
+	}
+	if _, ok := shouldFallbackToOfficial(ctx, ModelAcquireOptions{HFEndpoint: opts.HFEndpoint}, opts.URL, fromHF, err); !ok {
 		return nil, err
 	}
+	fallback := opts
+	fallback.HFEndpoint = officialHFEndpoint
+	if retryURL != "" {
+		fallback.URL = retryURL
+	}
+	res, _, _, _, fbErr := resolveModelURLOnce(ctx, fallback)
+	if fbErr != nil {
+		return nil, fbErr
+	}
+	if res != nil {
+		res["already_pinned"] = alreadyPinned
+	}
+	return res, nil
+}
+
+func resolveModelURLOnce(ctx context.Context, opts ModelResolveOptions) (map[string]any, string, bool, bool, error) {
+	parsed, err := parseResolvableSourceWithEndpoint(opts.URL, opts.Kind, opts.HFEndpoint)
+	if err != nil {
+		return nil, "", false, false, err
+	}
+	fromHF := parsed.Platform == "huggingface"
+	alreadyPinned := revisionRE.MatchString(parsed.Ref)
 	if opts.ProxyOrigin != "" {
 		if _, err := ValidateProxyOrigin(opts.ProxyOrigin); err != nil {
-			return nil, err
+			return nil, "", fromHF, alreadyPinned, err
 		}
 	}
 	timeout := opts.Timeout
@@ -344,36 +373,36 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 		timeout = defaultResolveTimeout
 	}
 	if timeout < 0 {
-		return nil, NewPrepError("invalid_model_source", 2, nil)
+		return nil, "", fromHF, alreadyPinned, NewPrepError("invalid_model_source", 2, nil)
 	}
 	token, err := ReadTokenEnv(opts.TokenEnv, modelResolveFailed)
 	if err != nil {
-		return nil, err
+		return nil, "", fromHF, alreadyPinned, err
 	}
 	client := opts.Client
 	if client == nil {
-		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, parsed.Platform == "huggingface", timeout); err != nil {
-			return nil, err
+		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, fromHF, timeout); err != nil {
+			return nil, "", fromHF, alreadyPinned, err
 		}
 		defer client.CloseIdleConnections()
 	}
 	apiHdrs := http.Header{"Accept": []string{"application/json"}}
 	headHdrs := http.Header{"Accept-Encoding": []string{"identity"}}
+	token = tokenForPlatform(parsed.Platform, token, opts.HFEndpoint)
 	authOrigin := authOriginForHost(parsed.Host(), token, opts.HFEndpoint)
 	if token != "" {
 		apiHdrs.Set("Authorization", "Bearer "+token)
 		headHdrs.Set("Authorization", "Bearer "+token)
 	}
-	alreadyPinned := revisionRE.MatchString(parsed.Ref)
 	revision := strings.ToLower(parsed.Ref)
 	if !alreadyPinned {
-		if parsed.Platform == "huggingface" {
+		if fromHF {
 			revision, err = resolveHuggingFaceRevision(ctx, client, parsed, apiHdrs, authOrigin, opts.HFEndpoint)
 		} else {
 			revision, err = resolveModelScopeRevision(ctx, client, parsed, apiHdrs, authOrigin)
 		}
 		if err != nil {
-			return nil, err
+			return nil, "", fromHF, alreadyPinned, err
 		}
 	}
 	if parsed.Kind == "directory" {
@@ -381,13 +410,14 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 		if parsed.Path != "" {
 			suffix = "/" + quoteURLPath(parsed.Path)
 		}
-		src, err := parseDirectorySourceWithEndpoint(fmt.Sprintf("https://%s/%s/tree/%s%s", parsed.Host(), parsed.Repository, revision, suffix), false, opts.HFEndpoint)
+		pinnedURL := fmt.Sprintf("https://%s/%s/tree/%s%s", parsed.Host(), parsed.Repository, revision, suffix)
+		src, err := parseDirectorySourceWithEndpoint(pinnedURL, false, opts.HFEndpoint)
 		if err != nil {
-			return nil, err
+			return nil, pinnedURL, fromHF, alreadyPinned, err
 		}
 		totalBytes, dirAssets, err := probeDirectorySummary(ctx, client, parsed, revision, apiHdrs, authOrigin, opts.HFEndpoint)
 		if err != nil {
-			return nil, err
+			return nil, pinnedURL, fromHF, alreadyPinned, err
 		}
 		nameBase := firstNonEmpty(src.Subpath, src.Repository)
 		if idx := strings.LastIndexByte(nameBase, '/'); idx >= 0 {
@@ -399,17 +429,17 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 			"pinned_url": src.PinnedURL(), "download_url": src.PinnedURL(), "filename": nameBase,
 			"bytes": totalBytes, "directory_assets": dirAssets,
 			"already_pinned": alreadyPinned, "model_requests_sent": 0,
-		}, nil
+		}, pinnedURL, fromHF, alreadyPinned, nil
 	}
 	pinnedURL := fmt.Sprintf("https://%s/%s/blob/%s/%s", parsed.Host(), parsed.Repository, revision, quoteURLPath(parsed.Path))
 	src, err := parseSourceWithEndpoint(pinnedURL, opts.HFEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, pinnedURL, fromHF, alreadyPinned, err
 	}
 	downloadURL := buildFileDownloadURLWithEndpoint(src.Platform, src.Repository, src.Revision, src.Path, opts.HFEndpoint)
 	sizeBytes, err := probeDownloadBytes(ctx, client, downloadURL, headHdrs, authOrigin)
 	if err != nil {
-		return nil, err
+		return nil, pinnedURL, fromHF, alreadyPinned, err
 	}
 	filename := src.Path
 	if idx := strings.LastIndexByte(filename, '/'); idx >= 0 {
@@ -420,5 +450,5 @@ func ResolveModelURL(ctx context.Context, opts ModelResolveOptions) (map[string]
 		"revision": src.Revision, "path": src.Path, "pinned_url": pinnedURL,
 		"download_url": downloadURL, "filename": filename, "bytes": sizeBytes,
 		"already_pinned": alreadyPinned, "model_requests_sent": 0,
-	}, nil
+	}, pinnedURL, fromHF, alreadyPinned, nil
 }

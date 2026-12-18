@@ -141,11 +141,11 @@ func renderKPIStripTile(item kpiStripItem, metricSize, valRowMinH float32) {
 			studioTooltipIfTruncated(lbl, item.Label, item.Label, t.Type.Caption, false)
 		})
 		fullVal := strings.TrimSpace(item.Value + " " + item.Unit)
-		valRow := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.MinHeight(valRowMinH), mygostyle.Align(mygostyle.Center), mygostyle.Gap(t.Space.Rel.Atomic)).Label(fullVal)
+		valRow := ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinWidth(0), mygostyle.MinHeight(valRowMinH), mygostyle.Align(mygostyle.Baseline), mygostyle.Gap(t.Space.Rel.Atomic)).Label(fullVal)
 		var valEl ui.Element
 		valRow.Children(func() {
 			if item.ShowDot {
-				ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(t.Radius.Full), mygostyle.NoShrink(true), mygostyle.Background(stateScale(item.DotKind).Solid))
+				ui.Box().Style(mygostyle.Width(7), mygostyle.Height(7), mygostyle.Radius(t.Radius.Full), mygostyle.NoShrink(true), mygostyle.AlignSelf(mygostyle.Center), mygostyle.Background(stateScale(item.DotKind).Solid))
 			}
 			valEl = ui.Text(item.Value).Style(mygostyle.FontWeight(600), mygostyle.FontSize(metricSize), mygostyle.FontFeatures("tnum"), mygostyle.TextColor(t.Color.FgPrimary), mygostyle.MinWidth(0), mygostyle.SingleLine(true))
 			if item.Unit != "" {
@@ -347,8 +347,13 @@ func cardColumn(gap float32, fn func()) ui.Element {
 }
 
 func sunkenColumn(padY, padX, gap float32, fn func()) ui.Element {
-	t := tokens()
-	return ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap), mygostyle.Padding(padY, padX), mygostyle.Radius(t.Radius.Control), mygostyle.Background(t.Color.Sunken), mygostyle.BorderWidth(1), mygostyle.BorderColor(t.Color.BorderSubtle)).Children(fn)
+	col := cardInsetWell(ui.Column().Style(
+		mygostyle.Width(mygostyle.Fill),
+		mygostyle.MinWidth(0),
+		mygostyle.Gap(gap),
+		mygostyle.Padding(padY, padX),
+	))
+	return col.Children(fn)
 }
 
 func smBadge(label string, kind stateKind, style badgeStyle) ui.Element {

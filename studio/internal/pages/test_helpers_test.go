@@ -59,18 +59,34 @@ func bumpTestTester(tt *ui.Tester) {
 }
 
 func testUI(view func(), width, height int) *ui.Tester {
+	return testUIWithTheme(false, view, width, height)
+}
+
+func renderThemed(view func(), width, height int) *ui.Tester {
+	return testUIWithTheme(true, view, width, height)
+}
+
+func testUIWithTheme(themed bool, view func(), width, height int) *ui.Tester {
 	var hub *windowSignalHub
 	tt := ui.NewTesterWith(func() {
 		design.SetMotionInstant(true)
 		hub = activeWindowHub()
-		ui.DynamicOn(func() uint64 {
-			if hub != nil {
-				return hub.rev.Get()
-			}
-			return 0
-		}, func(_ uint64) {
-			view()
-		})
+		mount := func() {
+			design.OverlayHost()
+			ui.DynamicOn(func() uint64 {
+				if hub != nil {
+					return hub.rev.Get()
+				}
+				return 0
+			}, func(_ uint64) {
+				view()
+			})
+		}
+		if themed {
+			ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(mount)
+			return
+		}
+		mount()
 	}, float32(width), float32(height), ui.TesterOptions{
 		Preferences: ui.Preferences{ReduceMotion: true},
 	})
@@ -83,12 +99,6 @@ func testUI(view func(), width, height int) *ui.Tester {
 		testTesterHubsMu.Unlock()
 	}
 	return tt
-}
-
-func renderThemed(view func(), width, height int) *ui.Tester {
-	return testUI(func() {
-		ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() { view() })
-	}, width, height)
 }
 
 func settleMotion(tt *ui.Tester) { tt.Advance(time.Second) }

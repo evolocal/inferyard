@@ -59,12 +59,12 @@ func (s *viewState) renderSweepBaseBox(family string) *sweepPreviewCache {
 		previewCache = &sweepPreviewCache{}
 	}
 	baseBox.Children(func() {
+		cardDivider()
 		sweepSectionHeader(tr("sweep.section.base"),
 			func() {
 				design.Icon(remixicon.Settings).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary), style.NoShrink(true))
 			},
 			func() { s.renderSweepFixedSlotBadge(family) })
-		cardDivider()
 		vStack(t.Space.Rel.Group, func() {
 			bindSignal(&l.tier, true, func(next string) { s.applySweepTier(next) })
 			segmentedField(tr("sweep.tier.label"), "", &l.tier, []design.NativeSelectOption[string]{
@@ -78,7 +78,7 @@ func (s *viewState) renderSweepBaseBox(family string) *sweepPreviewCache {
 			s.renderSweepSmokeSettings()
 			cardDivider()
 			s.sweepReasoningModeView()
-		}).Style(style.Padding(t.Space.Inset.NestedX))
+		}).Style(style.PaddingY(t.Space.Inset.NestedY))
 	})
 	return previewCache
 }
@@ -116,7 +116,8 @@ func (s *viewState) renderSweepBaseFields() {
 		}
 	}
 	bindSignal(&l.presetChoice, true, func(string) { l.baseContext, l.confirmServices = "", nil })
-	ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+	cols := contentColumns(260, 2)
+	ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 		selectField(tr("sweep.base.label"), "", &l.presetChoice, presetOpts)
 		monoField(tr("sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
 		monoField(tr("sweep.base.context_label"), "", tr("sweep.base.context_placeholder"), "", &l.baseContext)
@@ -298,8 +299,17 @@ func sweepAssetCheckRow(spec sweepAssetCheckSpec) {
 			spec.onChange(v)
 		}
 	})
-	row := ui.CheckboxBase(sig).Key(spec.key).Label(spec.a11yLabel).Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Control))
-	applySweepSelectableStyle(row, spec.checked, t.Color.BorderDefault, t.Color.BorderSubtle)
+	rowAttrs := []style.Attr{
+		style.Width(style.Fill),
+		style.Align(style.Center),
+		style.Gap(t.Space.Rel.Tight),
+		style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
+		style.Radius(t.Radius.None),
+		style.Background(pick(spec.checked, t.Color.AccentSelection, style.Transparent)),
+		style.Hover(style.Background(pick(spec.checked, t.Color.AccentSelection, t.Color.SurfaceHover))),
+		style.Pressed(style.Background(t.Color.SurfacePressed)),
+	}
+	row := ui.CheckboxBase(sig).Key(spec.key).Label(spec.a11yLabel).Style(rowAttrs...)
 	var txt ui.Element
 	row.Children(func() {
 		sweepCheckIndicator(spec.checked)
@@ -340,7 +350,15 @@ func renderSweepPreviewBlock(spec sweepPreviewBlockSpec) {
 					spec.bodyFn(it, pick(excluded, t.Color.FgTertiary, t.Color.FgPrimary))
 					if excluded {
 						detail := sweepPlanExcludeDetail(it.Status, it.Reason, it.EstimatedGB, it.AvailableGB)
-						ui.Box().Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control), style.Background(t.Color.Surface), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault)).Children(func() {
+						excludeAttrs := []style.Attr{
+							style.MaxWidth(style.Percent(100)), style.MinWidth(0),
+							style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),
+							style.Radius(t.Radius.Control), style.Background(t.Color.Surface),
+						}
+						if currentPreferences().HighContrast {
+							excludeAttrs = append(excludeAttrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderStrong))
+						}
+						ui.Box().Style(excludeAttrs...).Children(func() {
 							prettyText(detail).Style(style.FontSize(currentTheme().Rem(.86)), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0))
 						})
 					} else {
@@ -373,8 +391,9 @@ func renderSweepAxisSection(spec sweepAxisSectionSpec) {
 	if len(fields) == 0 {
 		return
 	}
-	t, compact := tokens(), compactLayout()
+	t, compact := tokens(), isCompactContent(600)
 	sweepSectionFrame(spec.keyPrefix + "sweep-axes-box").Style(siblingPositionTransition()).Children(func() {
+		cardDivider()
 		leading := spec.leading
 		if leading == nil {
 			leading = func() {
@@ -383,7 +402,9 @@ func renderSweepAxisSection(spec sweepAxisSectionSpec) {
 		}
 		sweepSectionHeader(spec.title, leading, nil)
 		for idx, field := range fields {
-			cardDivider()
+			if idx > 0 {
+				cardDivider()
+			}
 			renderSweepAxisRow(spec, field, idx, compact)
 		}
 	})
@@ -436,7 +457,7 @@ func renderSweepAxisRow(spec sweepAxisSectionSpec, field core.RunParamField, idx
 		vStack(t.Space.Rel.Atomic, func() {
 			balancedText(axisTitle).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
 			renderOptions()
-		}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
+		}).Style(style.PaddingY(t.Space.Inset.NestedY))
 		return
 	}
 	hRow(t.Space.Rel.Group, func() {
@@ -444,5 +465,5 @@ func renderSweepAxisRow(spec sweepAxisSectionSpec, field core.RunParamField, idx
 			balancedText(axisTitle).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
 		})
 		renderOptions()
-	}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))
+	}).Style(style.PaddingY(t.Space.Inset.NestedY))
 }

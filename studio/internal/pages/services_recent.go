@@ -58,14 +58,16 @@ func quietTextActionButton(label string) ui.Element {
 
 func (s *viewState) renderRecentServicesSurface(entries []recentServiceEntry) {
 	t := tokens()
-	canLaunchBase, compact := s.activeCanLaunchService(), compactLayout()
+	canLaunchBase, compact := s.activeCanLaunchService(), isCompactContent(0)
 	collapsible := len(entries) > recentServicesCollapseThreshold
 	expanded := !collapsible || s.recentServicesExpandedForActiveNode()
 	visibleCount := pick(collapsible && !expanded, recentServicesDefaultVisible, len(entries))
 	outerR, pad := t.Radius.LG, t.Space.Inset.ControlY
 	rowR := concentricRadius(outerR, pad)
 
-	applyMaterial(ui.Column().Key("recent-services-surface").Style(style.Width(style.Fill), style.Padding(pad)), materialCard).Style(style.Radius(outerR)).Children(func() {
+	surface := applyMaterial(ui.Column().Key("recent-services-surface").Style(style.Width(style.Fill), style.Padding(pad)), materialCard).Style(style.Radius(outerR))
+	compact = isCompactContainer(surface, 0) || compact
+	surface.Children(func() {
 		staggerColumn("recent-services-list", 0, func(items *staggerList) {
 			for i := 0; i < visibleCount; i++ {
 				entry := entries[i]
@@ -86,7 +88,7 @@ func (s *viewState) renderRecentServicesSurface(entries []recentServiceEntry) {
 func (s *viewState) renderRecentRowDivider(current, prev core.ServicePreset) {
 	t := tokens()
 	bg := pick(s.isRecentPresetSelected(current) || s.isRecentPresetSelected(prev), style.Transparent, t.Color.BorderSubtle)
-	ui.Box().Style(style.Width(style.Fill), style.Padding(0, t.Space.Inset.NestedX, 0, t.Space.Scale.S12)).Children(func() {
+	ui.Box().Style(style.Width(style.Fill), style.PaddingStart(t.Space.Scale.S12), style.PaddingEnd(t.Space.Inset.NestedX)).Children(func() {
 		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(bg))
 	})
 }
@@ -217,7 +219,15 @@ func (s *viewState) renderRecentServiceRowIcon(entry recentServiceEntry) {
 		modelIconBox(s.modelIconHint(entry.preset.Model), 32, t.Radius.SM)
 		return
 	}
-	ui.Box().Style(style.Width(32), style.Height(32), style.Radius(t.Radius.SM), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+	iconAttrs := []style.Attr{
+		style.Width(32), style.Height(32), style.Radius(t.Radius.SM), style.NoShrink(true),
+		style.AlignSelf(style.Center), style.Background(t.Color.Sunken),
+		style.Align(style.Center), style.Justify(style.Center),
+	}
+	if currentPreferences().HighContrast {
+		iconAttrs = append(iconAttrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault))
+	}
+	ui.Box().Style(iconAttrs...).Children(func() {
 		renderBrandModelIcon(s.modelIconHint(entry.preset.Model), 20)
 	})
 }

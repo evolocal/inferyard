@@ -301,6 +301,38 @@ func (s *viewState) engineCleanupDialog(pending *pendingEngineCleanup) {
 	)
 }
 
+func (s *viewState) engineMetaSubtitleParts(eng core.EngineAsset, isRemote, isDefault, showDisambiguator bool, extraMeta ...string) []string {
+	var parts []string
+	if disp := core.EngineDisplayVersion(eng); disp != "" {
+		parts = append(parts, disp)
+	}
+	if variant := core.EngineVariantLabel(eng); variant != "" {
+		parts = append(parts, variant)
+	}
+	if backend := strings.TrimSpace(core.ComputeBackendLabel(s.engineComputeBackend(eng))); backend != "" {
+		parts = append(parts, backend)
+	}
+	if isDefault {
+		parts = append(parts, l10n.TR("models.engine.badge.default"))
+	}
+	parts = append(parts, l10n.TR(pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")))
+	if isRemote {
+		if p := strings.TrimSpace(eng.Path); p != "" {
+			parts = append(parts, p)
+		}
+		for _, meta := range extraMeta {
+			if trimmed := strings.TrimSpace(meta); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		}
+		return parts
+	}
+	if clean := s.engineCleanSubtitle(eng, showDisambiguator, extraMeta...); clean != "" {
+		parts = append(parts, clean)
+	}
+	return parts
+}
+
 func (s *viewState) engineCleanSubtitle(eng core.EngineAsset, showDisambiguator bool, extraMeta ...string) string {
 	var parts []string
 	if src := strings.TrimSpace(eng.Source); src != "" {

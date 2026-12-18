@@ -8,6 +8,7 @@ import (
 )
 
 type DialogFrameOptions struct {
+	Key                  string
 	Label                string
 	Width                float32
 	Inset                float32
@@ -18,6 +19,7 @@ type DialogFrameOptions struct {
 }
 
 type DrawerFrameOptions struct {
+	Key            string
 	Label          string
 	Width          float32
 	GuardClose     bool
@@ -93,7 +95,7 @@ func dialogFrameTransitions(nested bool) (scrimTr, panelTr style.Attr) {
 	return scrimTr, panelTr
 }
 
-func buildDialogPanel(options DialogFrameOptions, panelTr style.Attr, depth *int, build func(panel ui.Element)) ui.Element {
+func buildDialogPanel(options DialogFrameOptions, panelTr style.Attr, depth *int, animateEntrance bool, build func(panel ui.Element)) ui.Element {
 	c := ui.Current()
 	t := TokensOf()
 	size := c.Size()
@@ -155,18 +157,27 @@ func buildDialogPanel(options DialogFrameOptions, panelTr style.Attr, depth *int
 			})
 		}
 	})
-	k := MotionPanel
-	tk := k.Tokens()
-	s := float32(tk.StartScale)
-	Entrance{
-		Kind: k, Y: float32(tk.Offset), SX: s, SY: s,
-		Move: PanelSpring(), Fade: k.Curve(tk.Fade, ui.EaseOut),
-	}.Play(panel)
+	if animateEntrance {
+		k := MotionPanel
+		tk := k.Tokens()
+		s := float32(tk.StartScale)
+		Entrance{
+			Kind: k, Y: float32(tk.Offset), SX: s, SY: s,
+			Move: PanelSpring(), Fade: k.Curve(tk.Fade, ui.EaseOut),
+		}.Play(panel)
+	}
 	return panel
 }
 
 func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(panel ui.Element)) {
 	if open == nil {
+		return
+	}
+	if host := overlayHostFor(); host != nil && host.active {
+		mountHostedOverlay(host, overlayDialog, open, options.Key, func(slot *overlaySlot) {
+			slot.dialogOpts.Set(options)
+			slot.build = build
+		})
 		return
 	}
 	ui.Show(open, func() {
@@ -181,9 +192,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 		ui.Overlay(func() {
 			ui.Box().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Background(t.Color.Backdrop),
 				scrimTr,
@@ -194,9 +205,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 			}
 			back := ui.Column().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Align(style.Center),
 				style.Padding(inset),
@@ -209,7 +220,7 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 			}
 			back.Children(func() {
 				ui.Box().Style(style.Grow(1), style.MinHeight(0))
-				buildDialogPanel(options, panelTr, depth, build)
+				buildDialogPanel(options, panelTr, depth, true, build)
 				ui.Box().Style(style.Grow(2), style.MinHeight(0))
 				ui.Show(func() bool {
 					_, drag := dialogFrameMetrics(options, t.Space.Scale.S5, size.Get().Height)
@@ -221,9 +232,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 					}
 					ui.Box().Style(
 						style.Position(style.Absolute),
-						style.Left(0),
+						style.InsetStart(0),
 						style.Top(0),
-						style.Right(0),
+						style.InsetEnd(0),
 						style.Height(dragH),
 					).DragWindow()
 				})
@@ -232,27 +243,39 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 	})
 }
 
-func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, build func(panel ui.Element)) ui.Element {
+func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, animateSheet, animateBody bool, build func(panel ui.Element)) ui.Element {
 	c := ui.Current()
 	t := TokensOf()
 	w := c.Size().Peek().Width
+	sizeAttrs := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Grow(1),
+		style.MinHeight(0),
+	}
+	if panelWidth != nil {
+		sizeAttrs = []style.Attr{
+			style.Width(panelWidth),
+			style.MaxWidth(style.Percent(92)),
+			style.Height(style.Fill),
+			style.NoShrink(true),
+		}
+	}
 	panel := ApplyShadow(
 		ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(options.Label).
-			Style(
-				style.Width(panelWidth),
-				style.MaxWidth(style.Percent(92)),
-				style.Height(style.Fill),
-				style.NoShrink(true),
+			Style(append(sizeAttrs,
 				style.Padding(t.Space.Inset.Surface),
 				style.Gap(t.Space.Rel.Group),
 				style.Background(t.Color.Elevated),
 				style.BorderWidth(1),
 				style.BorderColor(t.Color.BorderDefault),
 				style.TextColor(t.Color.FgPrimary),
-			),
+			)...),
 		t.Elevation.LG,
 	)
-	SheetEntrance(panel, initialWidth)
+	if animateSheet {
+		SheetEntrance(panel, initialWidth)
+	}
 	panel.OnClick(func() {})
 	effPanelW := panel.LayoutBounds().W
 	if effPanelW <= 0 {
@@ -264,7 +287,9 @@ func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, ini
 	drawerInnerW := max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
 	panel.Children(func() {
 		body := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
-		ContentEntrance(body, MotionSheet, 8, 0)
+		if animateBody {
+			ContentEntrance(body, MotionSheet, 8, 0)
+		}
 		body.Children(func() {
 			if build != nil {
 				WithContainerWidthHint(drawerInnerW, func() {
@@ -278,6 +303,14 @@ func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, ini
 
 func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(panel ui.Element)) {
 	if open == nil {
+		return
+	}
+	if host := overlayHostFor(); host != nil && host.active {
+		mountHostedOverlay(host, overlayDrawer, open, options.Key, func(slot *overlaySlot) {
+			slot.drawerOpts = options
+			slot.drawerWidth.Set(options.Width)
+			slot.build = build
+		})
 		return
 	}
 	ui.Show(open, func() {
@@ -307,18 +340,18 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 		ui.Overlay(func() {
 			ui.Box().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Background(t.Color.Backdrop),
 				ScrimTransition(MotionSheet),
 			)
 			back := ui.Row().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Justify(style.End),
 			).Modal()
@@ -331,6 +364,8 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 					options,
 					func() float32 { return panelWidthFor(size.Get().Width) },
 					panelWidthFor(size.Peek().Width),
+					true,
+					true,
 					build,
 				)
 			})
@@ -375,12 +410,18 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 	t := TokensOf()
 	hostAttrs := []style.Attr{style.Grow(1), style.MinHeight(0), style.MinWidth(0)}
 	if parentPad >= ScrollbarGutter {
-		hostAttrs = append(hostAttrs, style.AlignSelf(style.Stretch), style.Margin(0, -parentPad, 0, 0))
+		hostAttrs = append(hostAttrs, style.AlignSelf(style.Stretch), style.MarginEnd(-parentPad))
 	} else {
 		hostAttrs = append(hostAttrs, style.Width(style.Fill))
 	}
 	host := ui.Column().Key("bled-scroll-host-" + overlayKey).Style(hostAttrs...)
-	st := ui.NewScrollState()
+	var st *ui.ScrollState
+	if slot := currentOverlaySlot(); slot != nil {
+		st = slot.scrollState(scrollKey)
+	}
+	if st == nil {
+		st = ui.NewScrollState()
+	}
 	host.Children(func() {
 		rightPad := ScrollbarGutter
 		if parentPad >= ScrollbarGutter {
@@ -391,7 +432,7 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 			style.Grow(1),
 			style.MinHeight(0),
 			style.MinWidth(0),
-			style.Padding(0, rightPad, 0, 0),
+			style.PaddingEnd(rightPad),
 		).TrackScroll(st).Scrollbars(false)
 		sc.Children(func() {
 			WithParentScrollViewport(elementRect(sc), ui.Untrack(st.Y), func() {

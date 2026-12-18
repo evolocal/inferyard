@@ -354,53 +354,6 @@ func (s *viewState) resolveServiceCardEndpoints(rt core.NodeRuntimeSlice, state 
 	}
 }
 
-func (s *viewState) renderServiceCardPrimaryActions(act serviceCardActionContext) {
-	canChat := act.state.State == "running" && (!act.rt.IsRemote || act.rt.Online) && !s.busy && !s.chatTargetSwitchBlocked(s.chatServiceTargetID(act.state))
-	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
-		Label(act.aria(tr("services.card.action.chat"))).
-		Disabled(!canChat).
-		OnClick(func() {
-			s.openChatForService(act.state)
-			s.notify()
-		})
-	tactileLabeledButton(labeledActionSecondary, remixicon.Gauge, tr("workspace.benchmark")).
-		Label(act.aria(tr("services.card.action.benchmark"))).
-		Disabled((act.rt.IsRemote && !act.rt.Online) || s.probingReuse || s.busy).
-		OnClick(func() {
-			s.startBenchmarkForManagedService(act.state)
-			s.notify()
-		})
-	iconButtonWithTooltip(act.endpoints.webDisabledReason, func() ui.Element {
-		return tactileLabeledButton(labeledActionSecondary, remixicon.ExternalLink, tr("common.web_ui")).
-			Label(act.aria(tr("common.action.open_web_ui"))).Disabled(!act.endpoints.canOpenWebUI)
-	}).OnClick(func() {
-		if act.endpoints.canOpenWebUI {
-			s.openEngineWebUI(act.endpoints.uiURL)
-			s.notify()
-		}
-	})
-	usageTip := pick(act.rt.IsRemote && !act.endpoints.hasTunnel, tr("nodes.remote.usage_requires_tunnel"), "")
-	iconButtonWithTooltip(usageTip, func() ui.Element {
-		return tactileLabeledButton(labeledActionSecondary, remixicon.Code, tr("services.card.action.usage_short")).
-			Label(act.aria(tr("common.usage_examples"))).Disabled(!act.endpoints.hasLocal)
-	}).OnClick(func() {
-		if act.endpoints.hasLocal {
-			s.openServiceUsageDrawer(act.endpoints.localURL, cmp.Or(strings.TrimSpace(act.state.ServedModel), act.modelName), act.engineTitle)
-			s.notify()
-		}
-	})
-	if act.canSetCurrent {
-		setCurrentLabel := tr("services.magpie.action.set_current")
-		tactileLabeledButton(labeledActionSecondary, remixicon.Star, setCurrentLabel).
-			Key("svc-act-current-" + serviceKey(act.state)).
-			Label(act.aria(setCurrentLabel)).
-			OnClick(func() {
-				s.setCurrentGatewayTarget(act.gatewayTargetKey)
-				s.notify()
-			})
-	}
-}
-
 func (s *viewState) canEditServiceParams(rt core.NodeRuntimeSlice, state core.EngineState) bool {
 	return rt.IsRemote || state.Origin == core.EngineOriginStandalone || s.serveSupported
 }
@@ -409,38 +362,82 @@ func canShowServiceLogs(rt core.NodeRuntimeSlice, state core.EngineState) bool {
 	return (!rt.IsRemote && state.LogPath != "") || (rt.IsRemote && rt.Online && state.ServiceID != "")
 }
 
-func (s *viewState) renderServiceCardManageActions(act serviceCardActionContext) {
-	svcKey := serviceKey(act.state)
-	if s.canEditServiceParams(act.rt, act.state) {
-		ui.Box().Key("svc-act-params-"+svcKey).Style(style.NoShrink(true), collapseTransition()).Children(func() {
-			tactileLabeledButton(labeledActionSecondary, remixicon.SlidersHorizontal, tr("common.params")).
-				Label(act.aria(tr("services.card.action.params"))).Disabled(act.rt.IsRemote && !act.rt.Online).
-				OnClick(func() {
-					s.openServiceParamsDrawerForService(act.state)
-					s.notify()
-				})
+func (s *viewState) serviceCardOverflowItems(act serviceCardActionContext) []moreMenuItem {
+	canShowLogs := canShowServiceLogs(act.rt, act.state)
+	items := []moreMenuItem{
+		{
+			Label: tr("workspace.benchmark"), Icon: remixicon.Gauge,
+			Disabled: (act.rt.IsRemote && !act.rt.Online) || s.probingReuse || s.busy,
+			OnClick:  func() { s.startBenchmarkForManagedService(act.state) },
+		},
+		{
+			Label: tr("common.usage_examples"), Icon: remixicon.Code,
+			Disabled: !act.endpoints.hasLocal,
+			OnClick: func() {
+				if act.endpoints.hasLocal {
+					s.openServiceUsageDrawer(act.endpoints.localURL, cmp.Or(strings.TrimSpace(act.state.ServedModel), act.modelName), act.engineTitle)
+				}
+			},
+		},
+	}
+	if act.canSetCurrent {
+		items = append(items, moreMenuItem{
+			Label: tr("services.magpie.action.set_current"), Icon: remixicon.Star,
+			OnClick: func() { s.setCurrentGatewayTarget(act.gatewayTargetKey) },
 		})
 	}
-	canShowLogs := canShowServiceLogs(act.rt, act.state)
-	logLabel := tr("services.card.action.log")
-	ui.Box().Key("svc-act-log-"+svcKey).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-		tactileLabeledButton(labeledActionSecondary, remixicon.FileText, logLabel).
-			Label(act.aria(logLabel)).Disabled(!canShowLogs).OnClick(func() {
+	items = append(items, moreMenuItem{
+		Label: tr("services.card.action.log"), Icon: remixicon.FileText,
+		Disabled: !canShowLogs,
+		OnClick: func() {
 			if canShowLogs {
 				s.openServiceLog(act.state)
-				s.notify()
 			}
-		})
+		},
 	})
-	ui.Box().Style(style.Grow(1))
+	if bestSpeed, _ := s.bestSpeedForService(act.state); bestSpeed != nil && bestSpeed.ReportRef != "" {
+		ref := bestSpeed.ReportRef
+		items = append(items, moreMenuItem{
+			Label: tr("common.action.view_report"), Icon: remixicon.FileSearch, DividerBefore: true,
+			OnClick: func() { s.openReport(ref) },
+		})
+	}
+	return items
+}
+
+func (s *viewState) renderServiceCardRankedActions(act serviceCardActionContext) {
+	svcKey := serviceKey(act.state)
+	canChat := act.state.State == "running" && (!act.rt.IsRemote || act.rt.Online) && !s.busy && !s.chatTargetSwitchBlocked(s.chatServiceTargetID(act.state))
+	tactileLabeledButton(labeledActionPrimary, remixicon.MessageSquare, tr("chat.nav.label")).
+		Label(act.aria(tr("services.card.action.chat"))).Disabled(!canChat).
+		OnClick(func() { s.openChatForService(act.state); s.notify() })
+
+	webTip := cmp.Or(act.endpoints.webDisabledReason, tr("common.action.open_web_ui"))
+	iconButtonWithTooltip(webTip, func() ui.Element {
+		return cardGhostIconButton(remixicon.ExternalLink, "").
+			Label(act.aria(tr("common.action.open_web_ui"))).Disabled(!act.endpoints.canOpenWebUI)
+	}).OnClick(func() {
+		if act.endpoints.canOpenWebUI {
+			s.openEngineWebUI(act.endpoints.uiURL)
+			s.notify()
+		}
+	})
+
+	if s.canEditServiceParams(act.rt, act.state) {
+		ui.Box().Key("svc-act-params-"+svcKey).Style(style.NoShrink(true), collapseTransition()).Children(func() {
+			cardGhostIconButton(remixicon.SlidersHorizontal, tr("common.params")).
+				Label(act.aria(tr("services.card.action.params"))).Disabled(act.rt.IsRemote && !act.rt.Online).
+				OnClick(func() { s.openServiceParamsDrawerForService(act.state); s.notify() })
+		})
+	}
+
 	q := s.activeQueueActivity()
 	stopDisabled := !s.serviceStopEnabled(act.state, q.active())
 	stopLabel := tr("common.stop")
-	stopReason := pick(stopDisabled && q.active(), tr("engine.tooltip.stop_busy_run"), "")
+	stopTip := cmp.Or(pick(stopDisabled && q.active(), tr("engine.tooltip.stop_busy_run"), ""), stopLabel)
 	ui.Box().Key("svc-act-stop-"+svcKey).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-		iconButtonWithTooltip(stopReason, func() ui.Element {
-			return tactileLabeledButton(labeledActionQuietDanger, remixicon.Square, stopLabel).
-				Label(act.aria(stopLabel)).Disabled(stopDisabled)
+		iconButtonWithTooltip(stopTip, func() ui.Element {
+			return cardDangerIconButton(remixicon.Square, "").Label(act.aria(stopLabel)).Disabled(stopDisabled)
 		}).OnClick(func() {
 			if act.state.ServiceID != "" {
 				s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: act.state.ServiceID})
@@ -450,9 +447,11 @@ func (s *viewState) renderServiceCardManageActions(act serviceCardActionContext)
 			s.notify()
 		})
 	})
+
+	moreMenuButton(moreMenuOptions{ID: "svc-" + svcKey, Tooltip: act.aria(tr("common.more")), Items: s.serviceCardOverflowItems(act)})
 }
 
-func (s *viewState) renderServiceCardActionsAndTunnel(state core.EngineState, modelName, engineTitle string, multi bool) {
+func (s *viewState) renderServiceCardActionsAndTunnel(state core.EngineState, modelName, engineTitle string, innerR float32, multi bool) {
 	t := tokens()
 	rt := s.activeRuntimeSlice()
 	gwStatus := s.gatewayStatusSnapshot()
@@ -464,9 +463,12 @@ func (s *viewState) renderServiceCardActionsAndTunnel(state core.EngineState, mo
 		gatewayTargetKey: targetKey,
 		canSetCurrent:    canSetCurrent,
 	}
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
-		s.renderServiceCardPrimaryActions(act)
-		s.renderServiceCardManageActions(act)
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		s.renderServiceEndpointCopyChip(state, innerR)
+		ui.Box().Style(style.Grow(1))
+		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+			s.renderServiceCardRankedActions(act)
+		})
 	})
 	collapseReveal("remote-tunnel-bar-"+state.ServiceID, rt.IsRemote && state.Port > 0, t.Space.Rel.Atomic, func() {
 		s.remoteTunnelBar(rt.NodeID, state.ServiceID, state.Port)

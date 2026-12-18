@@ -121,51 +121,57 @@ func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, run
 	vStack(t.Space.Rel.Tight, func() {
 		heading(title, 3)
 		verticalFadeScrollBleed("sidebar-svc-list", 320, title, t.Card.Padding, func() {
-			listHost := ui.Column().Key("sidebar-svc-list").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight))
+			listHost := ui.Column().Key("sidebar-svc-list").Style(style.Width(style.Fill), style.Gap(0))
 			items := beginStaggerList(listHost, 0)
 			listHost.Children(func() {
-				for _, svc := range active {
+				for idx, svc := range active {
+					idx, svc := idx, svc
 					items.item("sidebar-svc-"+serviceKey(svc), func() {
 						modelName := s.serviceModelTitle(svc)
 						uiURL, canOpen, _ := serviceWebUIInfo(svc)
 						_, hasEndpoint := serviceEndpointDisplay(svc)
-						applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY), style.Gap(t.Space.Rel.Atomic)), materialSunken).Children(func() {
-							hRow(t.Space.Rel.Atomic, func() {
-								truncTextMiddle(modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
-								if svc.LANAccess {
-									smBadge(tr("services.card.badge.lan"), stateWarning, badgeSoft)
-								}
-								if svc.Port > 0 {
-									captionNum(fmt.Sprintf(":%d", svc.Port)).Style(style.SingleLine(true), style.NoShrink(true))
-								}
-							}).Style(style.MinWidth(0))
-							studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-								if canOpen {
-									outlineIconButton(remixicon.ExternalLink, tr("common.web_ui")).
-										Label(tr("common.web_ui") + " · " + modelName).OnClick(func() {
-										s.openEngineWebUI(uiURL)
-										s.notify()
-									})
-								}
-								if hasEndpoint {
-									outlineIconButton(remixicon.Copy, tr("common.copy")).
-										Label(tr("common.copy") + " · " + modelName).OnClick(func() {
-										s.copyServiceEndpoint(svc)
-										s.notify()
-									})
-								}
-								ui.Box().Style(style.Grow(1))
-								dangerIconButton(remixicon.Square, tr("common.stop")).
-									Label(tr("common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
-									OnClick(func() {
-										if svc.ServiceID != "" {
-											s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
-										} else {
-											s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
-										}
-										close()
-										s.notify()
-									})
+						ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+							if idx > 0 {
+								cardDivider()
+							}
+							ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.NestedY, 0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+								hRow(t.Space.Rel.Atomic, func() {
+									truncTextMiddle(modelName, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.Grow(1))
+									if svc.LANAccess {
+										smBadge(tr("services.card.badge.lan"), stateWarning, badgeSoft)
+									}
+									if svc.Port > 0 {
+										captionNum(fmt.Sprintf(":%d", svc.Port)).Style(style.SingleLine(true), style.NoShrink(true))
+									}
+								}).Style(style.MinWidth(0))
+								studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+									if canOpen {
+										outlineIconButton(remixicon.ExternalLink, tr("common.web_ui")).
+											Label(tr("common.web_ui") + " · " + modelName).OnClick(func() {
+											s.openEngineWebUI(uiURL)
+											s.notify()
+										})
+									}
+									if hasEndpoint {
+										outlineIconButton(remixicon.Copy, tr("common.copy")).
+											Label(tr("common.copy") + " · " + modelName).OnClick(func() {
+											s.copyServiceEndpoint(svc)
+											s.notify()
+										})
+									}
+									ui.Box().Style(style.Grow(1))
+									dangerIconButton(remixicon.Square, tr("common.stop")).
+										Label(tr("common.stop") + " · " + modelName).Disabled(!s.serviceStopEnabled(svc, runActive)).
+										OnClick(func() {
+											if svc.ServiceID != "" {
+												s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopService, id: svc.ServiceID})
+											} else {
+												s.pendingDestructive = s.destructiveRequestFor(destructiveOption{kind: destructiveStopEngine, id: "header"})
+											}
+											close()
+											s.notify()
+										})
+								})
 							})
 						})
 					})

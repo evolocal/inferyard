@@ -35,6 +35,12 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        with:
+          install: ${{ !inputs.is_self_hosted }}
+      - name: Install mise tools (self-hosted macOS)
+        if: ${{ inputs.is_self_hosted }}
+        shell: bash
+        run: mise install
       - name: Cache Go modules and build cache
         if: ${{ !inputs.is_self_hosted }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

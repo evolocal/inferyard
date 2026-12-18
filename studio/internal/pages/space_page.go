@@ -134,7 +134,7 @@ func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceU
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section)).Children(func() {
 			s.renderLargeAvatar("space-avatar", avatarURL, login, 44)
 			ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					ui.Text(displayName).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					secondaryCaption("@" + login).Style(style.SingleLine(true))
 					if trustLevel != "" && trustLevel != "normal" {
@@ -144,7 +144,7 @@ func (s *viewState) renderSpaceProfileCard(auth community.AuthStatus, sp *spaceU
 						} else if trustLevel == "blocked" {
 							kind = stateDanger
 						}
-						smBadge(trustLevelLabel(trustLevel), kind, badgeSoft)
+						smBadge(trustLevelLabel(trustLevel), kind, badgeSoft).Style(style.AlignSelf(style.Center))
 					}
 				})
 				if bio != "" {
@@ -293,7 +293,16 @@ func (s *viewState) renderSpaceConfirmDialogs() {
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		s.notify()
 	}
-	confirmAlertDialogSig(ui.NewSignal(true), title, title, msg, confirmLbl, tr("common.cancel"), true, func() {
+	studioAlertDialogStyledSig(ui.NewSignal(true), design.AlertDialogOptions{
+		DialogOptions: design.DialogOptions{
+			Key:   fmt.Sprintf("space-confirm-%d-%d", kind, id),
+			Label: title,
+		},
+		Title:        title,
+		Message:      msg,
+		ConfirmLabel: confirmLbl,
+		CancelLabel:  tr("common.cancel"),
+	}, true, func() {
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		switch kind {
 		case spaceConfirmWithdrawSubmission:

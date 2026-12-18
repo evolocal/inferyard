@@ -117,7 +117,6 @@ def select_darwin_runner(
             with opener(req, timeout=10) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
             runners = payload.get("runners") or []
-            preferred_labels = {"self-hosted", "macOS", "ARM64", "64g"}
             required_labels = {"self-hosted", "macOS", "ARM64"}
             matching_online = [
                 r
@@ -126,15 +125,7 @@ def select_darwin_runner(
                 and required_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
             ]
             idle_runners = [r for r in matching_online if not r.get("busy", False)]
-            online_preferred = any(
-                preferred_labels.issubset({lbl.get("name") for lbl in (r.get("labels") or [])})
-                for r in idle_runners
-            )
-            if online_preferred:
-                use_self_hosted = True
-                selected_labels = ["self-hosted", "macOS", "ARM64", "64g"]
-                reason = "self-hosted macOS ARM64 64g runner is online and idle (API check)"
-            elif idle_runners:
+            if idle_runners:
                 use_self_hosted = True
                 reason = "self-hosted macOS ARM64 runner is online and idle (API check)"
             elif matching_online:

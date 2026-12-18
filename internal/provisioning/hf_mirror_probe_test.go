@@ -266,8 +266,8 @@ func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
 		HFEndpoint:  closedMirror,
 		Timeout:     2 * time.Second,
 	})
-	if got := takeTargets(); len(got) != 0 {
-		t.Fatalf("expected AcquireModel(origin URL) with HF mirror to bypass proxy, got CONNECT %v", got)
+	if got := takeTargets(); slices.Contains(got, closedMirrorAddr) {
+		t.Fatalf("expected AcquireModel(origin URL) with HF mirror to bypass proxy for the mirror attempt, got CONNECT %v", got)
 	}
 
 	_, _ = AcquireModel(context.Background(), ModelAcquireOptions{
@@ -277,7 +277,7 @@ func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
 		HFEndpoint:  closedMirror,
 		Timeout:     2 * time.Second,
 	})
-	if got := takeTargets(); len(got) != 0 {
+	if got := takeTargets(); slices.Contains(got, closedMirrorAddr) {
 		t.Fatalf("expected AcquireModel(custom-port mirror URL) to bypass proxy, got CONNECT %v", got)
 	}
 

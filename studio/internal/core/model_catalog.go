@@ -136,7 +136,7 @@ func catalogEntriesFromSnapshot(snap *inferyard.ModelCatalogSnapshot, locale str
 	var out []CatalogEntry
 	for _, fam := range snap.Families {
 		for _, v := range fam.Variants {
-			if v.URL == "" && v.Format != "strata_pack" {
+			if v.URL == "" && v.MirrorURL == "" && v.Format != "strata_pack" {
 				continue
 			}
 			out = append(out, CatalogEntryFromVariant(fam, v, locale))
@@ -147,7 +147,7 @@ func catalogEntriesFromSnapshot(snap *inferyard.ModelCatalogSnapshot, locale str
 
 func catalogEntryFromRepoArtifact(fam catalog.RawModel, art catalog.RawArtifact, locale string) (CatalogEntry, bool) {
 	urlStr, mirrorLabel, mirrorURL, homepage := catalog.ArtifactURLs(art)
-	if urlStr == "" && art.Format != "strata_pack" {
+	if urlStr == "" && mirrorURL == "" && art.Format != "strata_pack" {
 		return CatalogEntry{}, false
 	}
 	var prof catalog.RawProfile

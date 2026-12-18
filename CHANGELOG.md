@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.63
+
+- fix(analysis): coalesce sub-resolution external CPU sampling windows (#631)
+- data(evidence,report): add macOS zh-os-ops v1.0.0 results for 14 local models (#632)
+- test(studio/e2e): serialize local Sweep E2E to avoid parallel external CPU noise (#629)
+- fix(studio): preserve bindSignal writes on notify and align async rebuilds to OnFrame (#628)
+- fix(scoring): make Context.Identity concurrency-safe via read-only version map (#627)
+- fix(studio): prevent zero-model Strata catalog jump and clarify empty state (#626)
+- feat(tuning): add Sweep zh-smoke screening, MLX/llama.cpp axes, and matrix context-speed (#623)
+- feat(feedback,studio): support screenshot attachments in CLI, Studio dialog, and My Space (#624)
+- feat(studio): polish first-run chat entry, shortcuts, thinking default, and page swap (#625)
+- feat(tuning): add tuning gates, arch KV memory, startup param verification, and same-engine ABBA (#622)
+- feat(catalog,community,studio): propagate and display zh-os-ops three-OS scores (#621)
+- feat(studio): remove onevra and upgrade mygo to v1.0.0-beta.13 (#618)
+- docs(report,catalog,skills): record Qwen4-35B-A3B llama.cpp MTP tuning results (#620)
+- fix(evidence,matrix): isolate llama.cpp target startup logs from draft models and normalize plan resume numbers (#619)
+- feat(studio): add thin OS-aware overlay scrollbars, sticky bars, landmarks, and fixes (#617)
+- fix(catalog,provisioning,studio): close remaining HF mirror proxy, Xet, remote-source, and guidance gaps (#616)
+
 ## 0.0.62
 
 - test(studio/ui): verify task sets remain available after workspace cleanup (#614)

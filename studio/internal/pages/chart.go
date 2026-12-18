@@ -177,7 +177,7 @@ func visibleResourceMetrics(series []resourceSeries) []resourceMetric {
 func renderResourceEmptyState(taskID string, active, hasSamples bool) {
 	t := tokens()
 	emptyMsg := tr(pick(hasSamples, "chart.resource.no_valid_samples", "chart.resource.waiting"))
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.MinHeight(184), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)), materialSunken).Children(func() {
+	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinHeight(184), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface))).Children(func() {
 		if active && !hasSamples {
 			dotMatrix(dotMatrixOptions{
 				Key: "resource-waiting-dots-" + taskID, Pattern: dots.PatternHeartbeat,
@@ -225,7 +225,7 @@ func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetri
 		return
 	}
 	t := tokens()
-	container := applyMaterial(ui.Column().Key("resource-metric-"+metric.id).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)), materialSunken)
+	container := cardInsetWell(ui.Column().Key("resource-metric-"+metric.id).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX)))
 	state := pageWindowState(resourceChartStateKey{metricID: metric.id}, func() resourceChartState { return resourceChartState{chart: design.ChartState{Index: -1}} })
 	if state == nil {
 		state = &resourceChartState{chart: design.ChartState{Index: -1}}
@@ -338,7 +338,7 @@ func (s *viewState) resourceTable(samples []core.ResourceSample) {
 			tr("chart.table.prev_page"), tr("chart.table.next_page"), 0)
 		cols := []ui.TableColumn{
 			{Title: tr("chart.table.col_time"), Width: 220}, {Title: tr("common.source"), Width: 250},
-			{Title: tr("chart.table.col_value"), Width: 140}, {Title: tr("chart.table.col_unit"), Width: 80},
+			numericColumnOf(ui.TableColumn{Title: tr("chart.table.col_value"), Width: 140}), {Title: tr("chart.table.col_unit"), Width: 80},
 			{Title: tr("chart.table.col_missing_reason"), Width: 240, MinWidth: 220},
 		}
 		tableLabel := tr("chart.table.aria_label")

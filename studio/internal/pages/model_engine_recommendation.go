@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"inferyard/studio/internal/design"
 	"math"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -195,7 +196,6 @@ func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngine
 		rowState, _, _, _, _ = s.standaloneRowState(m)
 	}
 	titleWidth := 22 + boldStableWidth(title, t.Type.Body)
-	singleEngine := len(ch.ready)+len(ch.install) < 2
 	rec := ch.speed(e)
 	ui.Row().Key("model-engine-well-"+modelKey).Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(modelEngineWellMinHeight(title, pick(installed, engLabel, ""))), style.Align(style.Center), style.Justify(style.End), style.Wrap(true), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), style.Background(t.Color.AccentSubtleBg)).Children(func() {
 		ui.Column().Style(style.Grow(1), style.MinWidth(max(178, titleWidth)), style.MaxWidth(style.Percent(100)), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -203,12 +203,6 @@ func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngine
 			row.Children(func() {
 				renderBrandEngineIcon(e.Family, 16, stateScale(stateInfo).Fg)
 				ui.Text(title).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(stateScale(stateInfo).Fg), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
-				if singleEngine && installed && rec.ReportRef != "" {
-					cardGhostIconButton(remixicon.FileText, trf("models.evidence.open_report_label", "model", m.Name)).OnClick(func() {
-						s.openReport(rec.ReportRef)
-						s.notify()
-					})
-				}
 			})
 			studioTooltipVisual(row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
 			if speed := rec.TokensPerSecond; installed && speed > 0 {
@@ -239,32 +233,51 @@ func (s *viewState) renderModelEngineReadyWell(m core.ModelAsset, ch modelEngine
 
 func (s *viewState) renderOtherEngines(m core.ModelAsset, ch modelEngineChoices, e core.EngineAsset) {
 	t := tokens()
-	installed := len(ch.ready) > 0
 	if len(ch.ready)+len(ch.install) < 2 {
 		return
 	}
-	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-		for _, alt := range ch.ready {
-			if alt.Name != e.Name {
-				engineBadge(modelEngineLabel(alt), alt.Family, stateNeutral, 400)
-			}
+	var badgeBuilders []func()
+	var hiddenLabels []string
+	for _, alt := range ch.ready {
+		if alt.Name == e.Name {
+			continue
 		}
-		for _, alt := range ch.install {
-			if alt.Name != e.Name {
-				s.renderModelEngineInstall(m, alt, ch.releases[alt.Name], false)
-			}
+		eng := alt
+		lbl := modelEngineLabel(eng)
+		if len(badgeBuilders) >= 2 {
+			hiddenLabels = append(hiddenLabels, lbl)
 		}
+		badgeBuilders = append(badgeBuilders, func() { engineBadge(lbl, eng.Family, stateNeutral, 400) })
+	}
+	for _, alt := range ch.install {
+		if alt.Name == e.Name {
+			continue
+		}
+		eng := alt
+		lbl := modelEngineLabel(eng)
+		if len(badgeBuilders) >= 2 {
+			hiddenLabels = append(hiddenLabels, lbl)
+		}
+		badgeBuilders = append(badgeBuilders, func() { smBadge(lbl, stateNeutral, badgeOutline) })
+	}
+	if len(badgeBuilders) == 0 {
+		return
+	}
+	label := tr("models.card.compare")
+	row := ui.Row().Style(
+		style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		style.Radius(t.Radius.Control), style.Cursor(style.CursorPointer),
+		style.Hover(style.Background(t.Color.SurfaceHover)),
+		style.Pressed(style.Background(t.Color.SurfacePressed)),
+	).Role(ui.RoleButton).Focusable().Label(label + " · " + m.Name).OnClick(func() {
+		s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
+		s.notify()
+	})
+	row.Children(func() {
+		capBadges(badgeBuilders, 2, strings.Join(hiddenLabels, tr("common.list_separator")))
 		ui.Box().Style(style.Grow(1))
-		if rec := ch.speed(e); installed && rec.ReportRef != "" {
-			cardGhostIconButton(remixicon.FileText, trf("models.evidence.open_report_label", "model", m.Name)).OnClick(func() {
-				s.openReport(rec.ReportRef)
-				s.notify()
-			})
-		}
-		label := tr("models.card.compare")
-		sizedIconLabelButton(design.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).OnClick(func() {
-			s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
-			s.notify()
-		})
+		secondaryCaption(label).Style(style.SingleLine(true))
+		design.Icon(remixicon.ChevronRight).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 	})
 }

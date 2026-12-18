@@ -196,7 +196,7 @@ func (s *Service) Settings() SettingsResponse {
 	return SettingsResponse{u, EffectiveSettings{
 		WorkspaceRoot: workspaceRoot(u), InferyardVersion: p.Version, InferyardStatus: p.Status,
 		ResultsRoot: s.resultsRoot(u), ModelsRoot: s.modelsRoot(u), ExtraModelsRoots: append([]string(nil), u.ExtraModelsRoots...),
-		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: u.UseHFMirror,
+		DownloadSource: NormalizeDownloadSource(u.DownloadSource), DownloadProxy: u.DownloadProxy, UseHFMirror: EffectiveUseHFMirrorValue(u),
 		EffectiveHFEndpoint: effHFEndpoint, HFEndpointSource: hfEndpointSource,
 		Theme: NormalizeTheme(u.Theme), Accent: NormalizeAccent(u.Accent), FontSize: NormalizeFontSize(u.FontSize),
 		Language: NormalizeLanguage(u.Language), ReasoningMode: NormalizeReasoningMode(u.ReasoningMode),
@@ -253,7 +253,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 	}
 	res, apiErr := s.saveSettings(u)
 	wsChanged := str(workspaceRoot(u)) != prevWorkspace
-	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy || u.UseHFMirror != prevHFMirror
+	netChanged := NormalizeDownloadSource(u.DownloadSource) != prevSource || str(u.DownloadProxy) != prevProxy || !boolPtrEqual(u.UseHFMirror, prevHFMirror)
 	s.settingsMu.Unlock()
 	if apiErr == nil {
 		s.onEnvironmentSettingsChanged(wsChanged, netChanged)

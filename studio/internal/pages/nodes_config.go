@@ -48,31 +48,63 @@ func isLocalNodeSnapshot(node core.NodeSnapshot) bool {
 
 func (s *viewState) renderNodeConfigStatusBar(node core.NodeSnapshot) {
 	t := tokens()
+	checking := s.nodeChecking(node.Record.NodeID)
+	statusText, statusKind := s.nodeStatusBadge(node)
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
+		smBadge(s.nodeTransportBadge(node), stateNeutral, badgeSoft)
+		inlineBadge(statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
+			Style(style.MinWidth(nodeStatusBadgeMinWidth()))
+		if ver := s.nodeCLIVersion(node); ver != "" {
+			outdated := s.nodeCLIOutdated(node)
+			key := pick(outdated, "nodes.cli_outdated", pick(isLocalNodeSnapshot(node), "common.builtin_core_version", "common.cli_version"))
+			smBadge(trf(key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
+		}
+	})
+}
+
+func (s *viewState) renderNodeConfigHeaderTools(node core.NodeSnapshot, isLocal bool) {
 	nodeID := node.Record.NodeID
 	checking := s.nodeChecking(nodeID)
-	statusText, statusKind := s.nodeStatusBadge(node)
-	studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()), func() {
-		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			smBadge(s.nodeTransportBadge(node), stateNeutral, badgeSoft)
-			inlineBadge(statusText, statusKind, badgeOptions{Size: sizeSM, Style: badgeDot, Live: checking, LivePattern: dots.PatternRadar}).
-				Style(style.MinWidth(nodeStatusBadgeMinWidth()))
-			if ver := s.nodeCLIVersion(node); ver != "" {
-				outdated := s.nodeCLIOutdated(node)
-				key := pick(outdated, "nodes.cli_outdated", pick(isLocalNodeSnapshot(node), "common.builtin_core_version", "common.cli_version"))
-				smBadge(trf(key, "version", ver), pick(outdated, stateWarning, stateNeutral), badgeSoft)
-			}
+	if visible, _ := s.nodeUpgradeVisible(node); visible {
+		ui.Box().Key("node-config-upgrade-"+nodeID).Style(style.NoShrink(true), collapseTransition()).Children(func() {
+			s.nodeUpgradeIconButton(node)
 		})
-		ui.Row().Key("node-config-actions-"+nodeID).Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), siblingPositionTransition()).Children(func() {
-			if visible, _ := s.nodeUpgradeVisible(node); visible {
-				ui.Box().Key("node-config-upgrade-"+nodeID).Style(style.NoShrink(true), collapseTransition()).Children(func() {
-					s.nodeUpgradeIconButton(node)
-				})
-			}
-			ui.Box().Key("node-config-refresh-"+nodeID).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				refreshIconButton(tr("nodes.config.refresh"), checking).
-					Disabled(checking).OnClick(func() { s.checkNode(nodeID); s.notify() })
-			})
+	}
+	ui.Box().Key("node-config-refresh-"+nodeID).Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+		refreshIconButton(tr("nodes.config.refresh"), checking).
+			Disabled(checking).OnClick(func() { s.checkNode(nodeID); s.notify() })
+	})
+	var items []moreMenuItem
+	if isLocal {
+		items = append(items, moreMenuItem{
+			Label:    tr("settings.workspace.cleanup.action"),
+			Icon:     remixicon.Trash,
+			Danger:   true,
+			Disabled: !s.canCleanWorkspaceArtifacts(),
+			OnClick:  func() { s.cleanArtifactsConfirm = true },
 		})
+	} else {
+		items = append(items,
+			moreMenuItem{
+				Label:    tr("nodes.settings.clean_current"),
+				Icon:     remixicon.Trash,
+				Danger:   true,
+				Disabled: !node.Online || s.busy,
+				OnClick:  func() { s.nodes.configCleanConfirm = true },
+			},
+			moreMenuItem{
+				Label:         tr("nodes.action.remove"),
+				Icon:          remixicon.Unlink,
+				Danger:        true,
+				Disabled:      s.busy,
+				DividerBefore: true,
+				OnClick:       func() { s.requestRemoveNode(nodeID) },
+			},
+		)
+	}
+	moreMenuButton(moreMenuOptions{
+		ID:    "node-config-" + nodeID,
+		Items: items,
 	})
 }
 
@@ -83,34 +115,65 @@ func (s *viewState) renderNodeConfigRenameField(node core.NodeSnapshot) {
 	currentName := s.nodeName(node)
 	trimmed := strings.TrimSpace(s.nodes.configNameDraft)
 	changed := trimmed != "" && trimmed != currentName
+	commitName := func() {
+		live := strings.TrimSpace(s.nodes.configNameDraft)
+		if live != "" && live != s.nodeName(node) && !s.busy {
+			s.saveNodeName(nodeID)
+			s.notify()
+		}
+	}
 	vStack(t.Space.Rel.Atomic, func() {
 		secondaryCaption(tr("nodes.config.rename_label"))
 		hRow(t.Space.Rel.Tight, func() {
 			studioTextBox(&s.nodes.configNameDraft, design.TextBoxOptions{
 				Placeholder: tr("nodes.pairing.display_name_placeholder"),
-				OnSubmit: func() {
-					if changed && !s.busy {
-						s.saveNodeName(nodeID)
-						s.notify()
-					}
-				},
+				OnSubmit:    commitName,
 			}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.rename_label"))
-			outlineButton(tr("nodes.config.rename_save")).Disabled(!changed || s.busy).OnClick(func() { s.saveNodeName(nodeID); s.notify() })
+			if changed {
+				outlineButton(tr("nodes.config.rename_save")).Disabled(s.busy).OnClick(commitName)
+			}
 		})
 	})
 }
 
-func (s *viewState) renderNodeConfigDrawerFooter(node core.NodeSnapshot, isLocal, isActiveView bool) {
-	nodeID := node.Record.NodeID
-	if isLocal {
-		s.cleanWorkspaceArtifactsButton()
-	} else {
-		quietDangerButton(tr("nodes.settings.clean_current")).Disabled(!node.Online || s.busy).
-			OnClick(func() { s.nodes.configCleanConfirm = true; s.notify() })
-		quietDangerButton(tr("nodes.action.remove")).Disabled(s.busy).
-			OnClick(func() { s.requestRemoveNode(nodeID); s.notify() })
+func (s *viewState) renderNodeConfigWorkspaceField(node core.NodeSnapshot) {
+	t := tokens()
+	bindSignal(&s.nodes.configWorkspaceDraft, true)
+	current := strings.TrimSpace(node.Record.WorkspaceRoot)
+	trimmed := strings.TrimSpace(s.nodes.configWorkspaceDraft)
+	valid := nodeModelDirAbsolute(node, trimmed)
+	changed := trimmed != current
+	validation := pick(trimmed != "" && !valid, tr("nodes.lib.path_absolute"), "")
+	canSave := node.Online && !s.busy && valid && changed
+	commitWorkspace := func() {
+		live := strings.TrimSpace(s.nodes.configWorkspaceDraft)
+		if node.Online && !s.busy && live != strings.TrimSpace(node.Record.WorkspaceRoot) && nodeModelDirAbsolute(node, live) {
+			s.saveNodeWorkspace(node, live)
+			s.notify()
+		}
 	}
-	ui.Box().Style(style.Grow(1))
+	ui.Column().Key("node-workspace-field").Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+		validatedField(validatedFieldOptions{
+			Label:       tr("nodes.config.workspace_label"),
+			Description: tr("nodes.config.workspace_desc"),
+			Error:       validation,
+			Input: func() {
+				hRow(t.Space.Rel.Tight, func() {
+					studioTextBox(&s.nodes.configWorkspaceDraft, design.TextBoxOptions{
+						Placeholder: nodeWorkspacePlaceholder(node),
+						OnSubmit:    commitWorkspace,
+					}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.workspace_label"))
+					if changed {
+						outlineButton(tr("nodes.config.workspace_save")).Disabled(!canSave).OnClick(commitWorkspace)
+					}
+				})
+			},
+		})
+	})
+}
+
+func (s *viewState) renderNodeConfigDrawerFooter(node core.NodeSnapshot, isActiveView bool) {
+	nodeID := node.Record.NodeID
 	button(tr("common.close")).OnClick(func() { s.nodes.configOpen = false; s.notify() })
 	if !isActiveView {
 		primaryButton(tr("nodes.action.switch")).OnClick(func() {
@@ -129,51 +192,75 @@ func (s *viewState) renderNodeConfigDrawer() {
 		s.nodes.configOpen = false
 	}
 	title := tr("nodes.action.config")
+	nodeID := ""
+	isLocal := false
+	isActiveView := false
 	if ok {
 		title = trf("nodes.config.title", "node", s.nodeName(node))
+		nodeID = node.Record.NodeID
+		isLocal = nodeID == core.LocalNodeID
+		isActiveView = s.activeNode().Record.NodeID == nodeID
 	}
-	drawer(&s.nodes.configOpen, drawerOptions{
-		Label: title, Title: title, Width: currentTheme().Space(144),
-	}, func(panel ui.Element) {
+	opts := drawerOptions{
+		Label:      title,
+		Title:      title,
+		ID:         nodeID,
+		CopyableID: true,
+		ScrollKey:  "node-config-drawer-scroll-" + nodeID,
+		Width:      currentTheme().Space(144),
+	}
+	if ok {
+		opts.HeaderTools = func() { s.renderNodeConfigHeaderTools(node, isLocal) }
+		opts.Footer = func() { s.renderNodeConfigDrawerFooter(node, isActiveView) }
+	}
+	drawer(&s.nodes.configOpen, opts, func(panel ui.Element) {
 		panel.Key("node-config-drawer")
 		if !ok {
 			return
 		}
 		t := tokens()
-		nodeID := node.Record.NodeID
-		isLocal := nodeID == core.LocalNodeID
-		isActiveView := s.activeNode().Record.NodeID == nodeID
 		snapshot, parseErr := parseDeviceSnapshot(node.DeviceSnapshot.Snapshot)
 		hw := nodeHardware(snapshot)
 
-		drawerScrollScaffold("node-config-drawer-scroll-"+nodeID, func() {
-			vStack(t.Space.Rel.Section, func() {
-				s.renderNodeConfigStatusBar(node)
-				s.renderNodeConfigRenameField(node)
-				if !isLocal {
-					s.renderNodeWorkspaceField(node)
-				}
-				nodeErr := s.nodeConfigDrawerError(node)
-				collapseReveal("node-config-err-"+nodeID, nodeErr != nil, 0, func() {
-					errorRecoveryBannerForNode(nodeID, nodeErr, nil)
+		vStack(t.Space.Rel.Section, func() {
+			s.renderNodeConfigStatusBar(node)
+			s.renderNodeConfigRenameField(node)
+			if !isLocal {
+				s.renderNodeConfigWorkspaceField(node)
+			}
+			nodeErr := s.nodeConfigDrawerError(node)
+			collapseReveal("node-config-err-"+nodeID, nodeErr != nil, 0, func() {
+				errorRecoveryBannerForNode(nodeID, nodeErr, nil)
+			})
+			collapseReveal("node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
+				s.renderOfflineReconnectNotice()
+			})
+			collapseReveal("node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Group, func() {
+				cardDivider()
+				s.renderConfigMetricTiles(hw)
+				componentFoldKeyed("node-config-hw-details-"+nodeID, tr("device.hardware.title"), func() {
+					renderNodeHardwareFactGrid(hw)
 				})
-				collapseReveal("node-config-offline-"+nodeID, !isLocal && !node.Online && !s.nodeUpgrading(node), 0, func() {
-					s.renderOfflineReconnectNotice()
-				})
-				collapseReveal("node-config-hw-"+nodeID, len(hw) > 0 && parseErr == nil, t.Space.Rel.Section, func() {
-					s.renderConfigMetricTiles(hw)
-					ui.Column().Key("node-config-hw-card-"+nodeID).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
-						card(tr("device.hardware.title"), func() { deviceHardwareRows(hw) })
-					})
-				})
-				ui.Column().Key("node-config-conn-"+nodeID).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
-					s.renderConnectionMetadataCard(node)
-				})
-			}).Style(style.Padding(0, 0, t.Space.Inset.NestedY, 0))
-		}, func() {
-			s.renderNodeConfigDrawerFooter(node, isLocal, isActiveView)
-		})
+			})
+			cardDivider()
+			ui.Column().Key("node-config-conn-"+nodeID).Style(style.Width(style.Fill), style.MinWidth(0), siblingPositionTransition()).Children(func() {
+				s.renderConnectionMetadataSection(node)
+			})
+		}).Style(style.Padding(0, 0, t.Space.Inset.NestedY, 0))
 	})
+}
+
+func renderNodeHardwareFactGrid(hw deviceObject) {
+	specs := collectDeviceHardwareSpecs(hw, true)
+	items := make([]factGridItem, 0, len(specs))
+	for _, spec := range specs {
+		items = append(items, factGridItem{
+			Label:   spec.label,
+			Value:   spec.value,
+			Leading: spec.icon,
+		})
+	}
+	factGrid(items, factGridOptions{MaxCols: 2, MinColWidth: 180})
 }
 
 func nodeStatusBadgeMinWidth() float32 {
@@ -251,55 +338,53 @@ func (s *viewState) renderConfigMetricTiles(hw deviceObject) {
 	})
 }
 
-func (s *viewState) renderConnectionMetadataCard(node core.NodeSnapshot) {
+func (s *viewState) renderConnectionMetadataSection(node core.NodeSnapshot) {
+	t := tokens()
 	missing := tr("common.unknown")
 	nodeID := node.Record.NodeID
 	valOrMissing := func(v string) string { return cmp.Or(strings.TrimSpace(v), missing) }
-	card(tr("nodes.config.section.conn"), func() {
-		deviceRow(tr("nodes.config.field.hostname"), valOrMissing(node.Record.Hostname))
-		deviceRow(tr("nodes.config.field.node_id"), valOrMissing(node.Record.NodeID))
-		var osIcon func()
-		if osHint := nodeOSHint(node); osHint != "" {
-			t := tokens()
-			osIcon = func() { renderBrandOSIcon(osHint, 14, t.Color.FgPrimary) }
-		}
-		deviceRowWithIcon(tr("nodes.config.field.platform"), valOrMissing(nodeTargetPlatform(node)), osIcon)
-		deviceRow(tr("nodes.config.field.transport"), s.nodeTransportBadge(node))
-		addr := cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe)
-		collapseReveal("node-meta-endpoint-"+nodeID, addr != "", 0, func() {
-			deviceRow(tr("nodes.config.field.endpoint"), addr)
+
+	var osIcon func()
+	if osHint := nodeOSHint(node); osHint != "" {
+		osIcon = func() { renderBrandOSIcon(osHint, 14, t.Color.FgPrimary) }
+	}
+	items := []factGridItem{
+		{Label: tr("nodes.config.field.hostname"), Value: valOrMissing(node.Record.Hostname), Monospace: true, SingleLine: true},
+		{Label: tr("nodes.config.field.platform"), Value: valOrMissing(nodeTargetPlatform(node)), Leading: osIcon},
+	}
+	if addr := cmp.Or(node.Record.LastRemoteAddr, node.Record.SSHCommandSafe); addr != "" {
+		items = append(items, factGridItem{
+			Label: tr("nodes.config.field.endpoint"), Value: addr,
+			Monospace: true, SingleLine: true, Copyable: true, FullWidth: true,
 		})
-		cliVer := s.nodeCLIVersion(node)
-		if cliVer != "" {
-			cliVer = "v" + cliVer
-		}
-		cliLabelKey := pick(isLocalNodeSnapshot(node), "common.builtin_core_version_label", "common.cli_version_label")
-		ui.Box().Key("node-meta-cli-"+nodeID).Style(style.Width(style.Fill), siblingPositionTransition()).Children(func() {
-			deviceRow(tr(cliLabelKey), valOrMissing(cliVer))
-		})
-		if nodeID != core.LocalNodeID {
-			collapseReveal("node-meta-autostart-"+nodeID, node.Record.AutostartInstalled != nil, 0, func() {
-				deviceRow(tr("nodes.config.field.autostart"),
-					tr(pick(*node.Record.AutostartInstalled, "nodes.config.autostart_on", "common.not_installed")))
-			})
-			collapseReveal("node-meta-paired-"+nodeID, !node.Record.PairedAt.IsZero(), 0, func() {
-				deviceRow(tr("nodes.config.field.paired_at"), node.Record.PairedAt.UTC().Format("2006-01-02 15:04 UTC"))
-			})
-			seen := missing
-			if node.Record.LastSeenAt != nil && !node.Record.LastSeenAt.IsZero() {
-				lastSeen := *node.Record.LastSeenAt
-				seen = s.formatNodeAgo(lastSeen) + " (" + lastSeen.UTC().Format("2006-01-02 15:04 UTC") + ")"
-			}
-			ui.Box().Key("node-meta-seen-"+nodeID).Style(style.Width(style.Fill), siblingPositionTransition()).Children(func() {
-				deviceRow(tr("nodes.config.field.last_seen"), seen)
+	}
+	if nodeID != core.LocalNodeID {
+		if node.Record.AutostartInstalled != nil {
+			items = append(items, factGridItem{
+				Label: tr("nodes.config.field.autostart"),
+				Value: tr(pick(*node.Record.AutostartInstalled, "nodes.config.autostart_on", "common.not_installed")),
 			})
 		}
-		captured := ""
-		if node.DeviceSnapshot.CapturedAt != nil {
-			captured = strings.TrimSpace(*node.DeviceSnapshot.CapturedAt)
+		if !node.Record.PairedAt.IsZero() {
+			items = append(items, factGridItem{
+				Label: tr("nodes.config.field.paired_at"),
+				Value: node.Record.PairedAt.UTC().Format("2006-01-02 15:04 UTC"),
+			})
 		}
-		collapseReveal("node-meta-captured-"+nodeID, captured != "", 0, func() {
-			deviceRow(tr("nodes.config.field.captured_at"), captured)
-		})
+		seen := missing
+		if node.Record.LastSeenAt != nil && !node.Record.LastSeenAt.IsZero() {
+			lastSeen := *node.Record.LastSeenAt
+			seen = s.formatNodeAgo(lastSeen) + " (" + lastSeen.UTC().Format("2006-01-02 15:04 UTC") + ")"
+		}
+		items = append(items, factGridItem{Label: tr("nodes.config.field.last_seen"), Value: seen})
+	}
+	if node.DeviceSnapshot.CapturedAt != nil {
+		if captured := strings.TrimSpace(*node.DeviceSnapshot.CapturedAt); captured != "" {
+			items = append(items, factGridItem{Label: tr("nodes.config.field.captured_at"), Value: captured, SingleLine: true})
+		}
+	}
+	vStack(t.Space.Rel.Group, func() {
+		heading(tr("nodes.config.section.conn"), 3)
+		factGrid(items, factGridOptions{MaxCols: 2, MinColWidth: 180})
 	})
 }

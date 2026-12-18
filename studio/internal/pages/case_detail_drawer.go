@@ -155,7 +155,7 @@ func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 
 func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, onClose func()) {
 	t := tokens()
-	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page, t.Space.Inset.Surface, t.Space.Inset.Page), style.Background(t.Color.Elevated)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page), style.Background(t.Color.Elevated)).Children(func() {
 		vGrow(t.Space.Rel.Tight, func() {
 			rowMinH := badgeRowMinHeight()
 			hWrap(t.Space.Rel.Tight, func() {
@@ -245,9 +245,9 @@ type casePaneSpec struct {
 	scrollKey string
 	streamKey string
 	streamBuf *design.StreamBuffer
-	padL      float32
-	padR      float32
-	padB      float32
+	padStart  float32
+	padEnd    float32
+	padBottom float32
 }
 
 func caseResponseStyle(item caseDetailItem) (func() *ui.SVG, style.Color, style.Color) {
@@ -297,7 +297,7 @@ func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
 				icon: remixicon.FileText, color: t.Color.FgTertiary,
 				titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
 				body: spec.item.Prompt, scrollKey: "case-prompt-scroll-" + spec.item.Key,
-				padL: t.Space.Inset.Page, padR: t.Space.Inset.Surface, padB: t.Space.Inset.Surface,
+				padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Surface, padBottom: t.Space.Inset.Surface,
 			})
 		})
 		cardVerticalDivider()
@@ -311,7 +311,7 @@ func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: respBody, muted: respMuted, scrollKey: "case-response-scroll-" + spec.item.Key,
 						streamKey: spec.item.Key, streamBuf: respBufVal,
-						padL: t.Space.Inset.Surface, padR: t.Space.Inset.Page, padB: t.Space.Inset.Surface,
+						padStart: t.Space.Inset.Surface, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Surface,
 					})
 				})
 			}
@@ -323,7 +323,7 @@ func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
 						icon: remixicon.CircleCheck, color: expectedColor,
 						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
 						body: spec.item.ExpectedAnswer, scrollKey: "case-expected-scroll-" + spec.item.Key,
-						padL: t.Space.Inset.Surface, padR: t.Space.Inset.Page, padB: t.Space.Inset.Surface,
+						padStart: t.Space.Inset.Surface, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Surface,
 					})
 				})
 			}
@@ -342,7 +342,7 @@ func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
 					s.renderCasePane(casePaneSpec{
 						icon: remixicon.FileText, color: t.Color.FgTertiary,
 						titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
-						body: spec.item.Prompt, padL: t.Space.Inset.Page, padR: t.Space.Inset.Page, padB: t.Space.Inset.Page,
+						body: spec.item.Prompt, padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
 					})
 				})
 			} else {
@@ -361,7 +361,7 @@ func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
 						icon: responseIcon, color: responseColor,
 						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
 						body: respBody, muted: respMuted, streamKey: spec.item.Key, streamBuf: respBufVal,
-						padL: t.Space.Inset.Page, padR: t.Space.Inset.Page, padB: t.Space.Inset.Page,
+						padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
 					})
 				})
 			}
@@ -371,7 +371,7 @@ func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
 					s.renderCasePane(casePaneSpec{
 						icon: remixicon.CircleCheck, color: expectedColor,
 						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
-						body: spec.item.ExpectedAnswer, padL: t.Space.Inset.Page, padR: t.Space.Inset.Page, padB: t.Space.Inset.Page,
+						body: spec.item.ExpectedAnswer, padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
 					})
 				})
 			}
@@ -395,7 +395,7 @@ func (s *viewState) renderCasePane(spec casePaneSpec) {
 	t := tokens()
 	s.casePaneHeader(spec)
 	content := func() {
-		col := ui.Column().Style(style.Width(style.Fill), style.Padding(0, spec.padR, spec.padB, spec.padL))
+		col := ui.Column().Style(style.Width(style.Fill), style.PaddingStart(spec.padStart), style.PaddingEnd(spec.padEnd), style.PaddingBottom(spec.padBottom))
 		if spec.streamBuf != nil {
 			col.Busy(spec.streamBuf.Streaming() || !spec.streamBuf.Settled())
 		}
@@ -438,5 +438,5 @@ func (s *viewState) casePaneHeader(spec casePaneSpec) {
 			s.copyCaseText(spec.body)
 			s.notify()
 		})
-	}).Style(style.Padding(t.Space.Inset.Surface, spec.padR, t.Space.Inset.NestedX, spec.padL))
+	}).Style(style.PaddingTop(t.Space.Inset.Surface), style.PaddingBottom(t.Space.Inset.NestedX), style.PaddingStart(spec.padStart), style.PaddingEnd(spec.padEnd))
 }

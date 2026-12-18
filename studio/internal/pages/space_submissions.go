@@ -12,7 +12,6 @@ import (
 )
 
 func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
-	t := tokens()
 	if sp.subActionErr != "" {
 		compactNotice(stateDanger, trf("community.space.action_failed", "error", sp.subActionErr))
 	}
@@ -32,14 +31,17 @@ func (s *viewState) renderSpaceSubmissionsList(sp *spaceUIState) {
 		return
 	}
 	lb := s.ensureLeaderboardInited()
-	ui.Column().Key("space-submissions-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(func() {
-		for _, sub := range sp.submissions {
-			s.renderMySubmissionCard(sp, sub, lb.metaIdx)
+	applyMaterial(ui.Column().Key("space-submissions-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+		for i, sub := range sp.submissions {
+			if i > 0 {
+				cardDivider()
+			}
+			s.renderMySubmissionRow(sp, sub, lb.metaIdx)
 		}
 	})
 }
 
-func (s *viewState) renderMySubmissionCard(
+func (s *viewState) renderMySubmissionRow(
 	sp *spaceUIState,
 	sub community.MySubmission,
 	metaIdx map[string]leaderboardArtifactMeta,
@@ -67,7 +69,14 @@ func (s *viewState) renderMySubmissionCard(
 	editing := sp.editSubID == sub.ID
 	busy := sp.busySubID == sub.ID || sp.savingSubID == sub.ID
 
-	cardColumn(t.Space.Rel.Tight, func() {
+	rowAttrs := []style.Attr{
+		style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight),
+		style.Padding(t.Card.PaddingY, t.Card.PaddingX),
+	}
+	if editing {
+		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+	}
+	ui.Column().Key(cardKey).Style(rowAttrs...).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			ui.Column().Style(style.Grow(1), style.MinWidth(220), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
@@ -89,9 +98,9 @@ func (s *viewState) renderMySubmissionCard(
 			})
 
 			ui.Row().Style(style.NoShrink(true), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				renderLeaderboardMetricCell(tr("community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(rowProxy), 96)
-				renderLeaderboardMetricCell(tr("community.leaderboard.col.speed"), formatLeaderboardSpeed(rowProxy), 104)
-				renderLeaderboardMetricCell(tr("community.leaderboard.col.memory"), formatLeaderboardMem(rowProxy), 72)
+				renderSpaceSubmissionMetricCell(tr("community.leaderboard.col.pass_rate"), formatLeaderboardPassRate(rowProxy), 96)
+				renderSpaceSubmissionMetricCell(tr("community.leaderboard.col.speed"), formatLeaderboardSpeed(rowProxy), 104)
+				renderSpaceSubmissionMetricCell(tr("community.leaderboard.col.memory"), formatLeaderboardMem(rowProxy), 72)
 			})
 		})
 
@@ -143,7 +152,15 @@ func (s *viewState) renderMySubmissionCard(
 				})
 			}
 		})
-	}).Key(cardKey)
+	})
+}
+
+func renderSpaceSubmissionMetricCell(label, value string, minW float32) {
+	t := tokens()
+	ui.Column().Style(style.MinWidth(minW), style.Align(style.End), style.Gap(t.Space.Rel.Atomic), style.NoShrink(true)).Children(func() {
+		ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
+		ui.Text(value).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(value == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
+	})
 }
 
 func (s *viewState) renderMySubmissionEditor(sp *spaceUIState, sub community.MySubmission) {

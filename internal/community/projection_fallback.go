@@ -2,6 +2,7 @@ package community
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"inferyard/internal/analysis"
 	"inferyard/internal/evidence"
 	"inferyard/internal/reporting"
 )
@@ -23,7 +25,6 @@ type legacyStudioRunExtras struct {
 	Profile struct {
 		HardwareLabel string `json:"hardware_label"`
 		Machine       struct {
-			GPU      string `json:"gpu"`
 			RAMLabel string `json:"ram_label"`
 		} `json:"machine"`
 	} `json:"profile"`
@@ -53,6 +54,9 @@ func StudioRunInputFromReportRun(r reporting.StudioRun) StudioRunInput {
 	}
 	if r.Profile.Machine.CPU != nil {
 		in.MachineCPU = *r.Profile.Machine.CPU
+	}
+	if r.Profile.Machine.GPU != nil {
+		in.MachineGPU = *r.Profile.Machine.GPU
 	}
 	if r.Dashboard.Throughput != nil {
 		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond
@@ -109,8 +113,8 @@ func tryExtractFromStudioJSON(runDir string) (projectedRunFields, bool, error) {
 	in.ScorerVersion = extras.Facets.ScorerVersion
 	in.ReasoningMode = extras.Facets.ReasoningMode
 	in.ProfileHardwareLabel = extras.Profile.HardwareLabel
-	in.MachineGPU = extras.Profile.Machine.GPU
 	in.MachineRAMLabel = extras.Profile.Machine.RAMLabel
+	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	return fields, true, err
 }
@@ -172,7 +176,8 @@ func extractFromSummaryFile(runDir string) (projectedRunFields, error) {
 	}
 	hwLabel := strings.TrimSpace(summary.HardwareLabel)
 	if hwLabel == "" {
-		hwLabel = "Unknown Hardware"
+		fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
+		hwLabel = formatHardwareLabel(fbGPU, fbCPU, fbRAM, fbMem, "")
 	}
 	return projectedRunFields{
 		modelCandidates: collectModelCandidates(runDir, ""),
@@ -262,6 +267,33 @@ func isPrismBuildMatch(adapter, release, buildInfo string) bool {
 	return adapter == "prism_llama_server_v1" && evidence.MatchesPrismBuild(release, buildInfo)
 }
 
+type fallbackEnvPayload struct {
+	CPUModel         string          `json:"cpu_model"`
+	MemoryTotalBytes *int64          `json:"memory_total_bytes"`
+	GPU              json.RawMessage `json:"gpu"`
+	RAMLabel         string          `json:"ram_label"`
+}
+
+func extractEnvironmentGPU(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return ""
+	}
+	var decoded any
+	if err := json.Unmarshal(trimmed, &decoded); err != nil {
+		return ""
+	}
+	return analysis.EnvironmentGPUSummary(decoded)
+}
+
+func extractFallbackEnvFields(env fallbackEnvPayload) (cpu string, mem *int64, gpu, ram string) {
+	return strings.TrimSpace(env.CPUModel), env.MemoryTotalBytes, extractEnvironmentGPU(env.GPU), strings.TrimSpace(env.RAMLabel)
+}
+
+func hasFallbackHardware(cpu string, mem *int64, gpu, ram string) bool {
+	return cpu != "" || mem != nil || gpu != "" || ram != ""
+}
+
 func readFallbackObservations(runDir, adapter, release string) (cpu string, mem *int64, gpu, ram string, buildVerified bool) {
 	obsSealed := manifestHasFile(runDir, "observations.jsonl")
 	if obsLines, _, err := readJSONLLines(runDir, "observations.jsonl"); err == nil {
@@ -276,14 +308,9 @@ func readFallbackObservations(runDir, adapter, release string) (cpu string, mem 
 			}
 			switch {
 			case obs.Kind == "environment" && obs.Stage == "start":
-				var env struct {
-					CPUModel         string `json:"cpu_model"`
-					MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-					GPU              string `json:"gpu"`
-					RAMLabel         string `json:"ram_label"`
-				}
+				var env fallbackEnvPayload
 				if json.Unmarshal(obs.Payload, &env) == nil {
-					cpu, mem, gpu, ram = env.CPUModel, env.MemoryTotalBytes, env.GPU, env.RAMLabel
+					cpu, mem, gpu, ram = extractFallbackEnvFields(env)
 				}
 			case obs.Kind == "service_properties" && obsSealed:
 				var props struct {
@@ -294,36 +321,50 @@ func readFallbackObservations(runDir, adapter, release string) (cpu string, mem 
 				}
 			}
 		}
-		if cpu != "" || mem != nil || gpu != "" || ram != "" {
+		if hasFallbackHardware(cpu, mem, gpu, ram) {
 			return cpu, mem, gpu, ram, buildVerified
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(runDir, "environment.start.json")); err == nil {
-		var env struct {
-			CPUModel         string `json:"cpu_model"`
-			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-			GPU              string `json:"gpu"`
-			RAMLabel         string `json:"ram_label"`
-		}
+		var env fallbackEnvPayload
 		if json.Unmarshal(raw, &env) == nil {
-			return env.CPUModel, env.MemoryTotalBytes, env.GPU, env.RAMLabel, buildVerified
+			c, m, g, r := extractFallbackEnvFields(env)
+			if hasFallbackHardware(c, m, g, r) {
+				return c, m, g, r, buildVerified
+			}
 		}
 	}
-	if envLines, _, err := readJSONLLines(runDir, "environment.jsonl"); err == nil && len(envLines) > 0 {
-		var env struct {
-			CPUModel         string `json:"cpu_model"`
-			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-			Payload          *struct {
-				CPUModel         string `json:"cpu_model"`
-				MemoryTotalBytes *int64 `json:"memory_total_bytes"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(envLines[0], &env) == nil {
-			if env.CPUModel != "" || env.MemoryTotalBytes != nil {
-				return env.CPUModel, env.MemoryTotalBytes, "", "", buildVerified
+	if envLines, _, err := readJSONLLines(runDir, "environment.jsonl"); err == nil {
+		for _, line := range envLines {
+			var env struct {
+				CPUModel         string              `json:"cpu_model"`
+				MemoryTotalBytes *int64              `json:"memory_total_bytes"`
+				GPU              json.RawMessage     `json:"gpu"`
+				RAMLabel         string              `json:"ram_label"`
+				Snapshot         *fallbackEnvPayload `json:"snapshot"`
+				Payload          *fallbackEnvPayload `json:"payload"`
 			}
+			if json.Unmarshal(line, &env) != nil {
+				continue
+			}
+			candidates := make([]fallbackEnvPayload, 0, 3)
+			if env.Snapshot != nil {
+				candidates = append(candidates, *env.Snapshot)
+			}
+			candidates = append(candidates, fallbackEnvPayload{
+				CPUModel:         env.CPUModel,
+				MemoryTotalBytes: env.MemoryTotalBytes,
+				GPU:              env.GPU,
+				RAMLabel:         env.RAMLabel,
+			})
 			if env.Payload != nil {
-				return env.Payload.CPUModel, env.Payload.MemoryTotalBytes, "", "", buildVerified
+				candidates = append(candidates, *env.Payload)
+			}
+			for _, cand := range candidates {
+				c, m, g, r := extractFallbackEnvFields(cand)
+				if hasFallbackHardware(c, m, g, r) {
+					return c, m, g, r, buildVerified
+				}
 			}
 		}
 	}

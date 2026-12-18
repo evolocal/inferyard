@@ -38,9 +38,12 @@ type hfMirrorProbeState struct {
 	cancel       context.CancelFunc
 }
 
-func hfMirrorProbeTarget(useMirror bool, eff core.EffectiveSettings) hfMirrorProbeConfig {
+// hfMirrorProbeTarget mirrors the endpoint the service actually probes: an HF_ENDPOINT
+// override is probed even while the mirror switch is on, so the cached probe key must not
+// disagree with the real target.
+func hfMirrorProbeTarget(eff core.EffectiveSettings) hfMirrorProbeConfig {
 	endpoint := core.HFMirrorEndpoint
-	if !useMirror && eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != "" {
+	if eff.HFEndpointSource == core.HFEndpointSourceEnv && strings.TrimSpace(eff.EffectiveHFEndpoint) != "" {
 		endpoint = strings.TrimSpace(eff.EffectiveHFEndpoint)
 	}
 	return hfMirrorProbeConfig{endpoint: endpoint}
@@ -82,7 +85,7 @@ func (s *viewState) waitHFMirrorPersist() {
 }
 
 func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
-	target := hfMirrorProbeTarget(s.useHFMirror, s.settings.Effective)
+	target := hfMirrorProbeTarget(s.settings.Effective)
 	s.hfMirrorProbe.mu.Lock()
 	if s.hfMirrorProbe.cancel != nil {
 		s.hfMirrorProbe.cancel()
@@ -148,8 +151,8 @@ func (s *viewState) startHFMirrorProbe(requireMirrorOn bool) {
 
 func (s *viewState) syncHFMirrorNetworkConfig(v core.SettingsResponse) {
 	prevUseMirror := s.useHFMirror
-	nextUseMirror := v.Effective.UseHFMirror || v.Settings.UseHFMirror
-	nextNet := hfMirrorProbeTarget(nextUseMirror, v.Effective)
+	nextUseMirror := v.Effective.UseHFMirror
+	nextNet := hfMirrorProbeTarget(v.Effective)
 	if !s.hfMirrorPersist.saving {
 		s.useHFMirror = nextUseMirror
 	}
@@ -190,7 +193,7 @@ func (s *viewState) changeHFMirror(enabled bool) {
 	s.useHFMirror = enabled
 	if !enabled {
 		s.clearHFMirrorProbe()
-		s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(false, s.settings.Effective))
+		s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(s.settings.Effective))
 	}
 	s.hfMirrorPersist.persist(s, settingPersistSpec[bool]{
 		key: "use_hf_mirror", value: enabled, flushOnCancel: true, clearSettings: true,
@@ -206,7 +209,7 @@ func (s *viewState) changeHFMirror(enabled bool) {
 		},
 		rollback: func(*core.SettingsResponse, bool) {
 			s.useHFMirror = s.settings.Effective.UseHFMirror
-			s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(s.useHFMirror, s.settings.Effective))
+			s.hfMirrorProbe.setLastNet(hfMirrorProbeTarget(s.settings.Effective))
 			if !s.useHFMirror {
 				s.clearHFMirrorProbe()
 			}
@@ -232,7 +235,7 @@ func (s *viewState) hfMirrorSettingRow() {
 		s.notify()
 	})
 	snap := s.hfMirrorProbe.snapshot()
-	envOverride := !s.useHFMirror && s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
+	envOverride := s.settings.Effective.HFEndpointSource == core.HFEndpointSourceEnv &&
 		strings.TrimSpace(s.settings.Effective.EffectiveHFEndpoint) != ""
 
 	vStack(t.Space.Rel.Atomic, func() {
@@ -242,7 +245,7 @@ func (s *viewState) hfMirrorSettingRow() {
 				enabledSig.Set(!enabledSig.Peek())
 			})
 			labelCol.Children(func() {
-				ui.Text(tr("settings.hf_mirror.label")).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Pretty(true))
+				ui.Text(tr("settings.hf_mirror.label")).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.Pretty(true))
 				prettyText(tr("settings.hf_mirror.description")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			})
 			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {

@@ -286,7 +286,7 @@ func acquireShardedGGUF(
 		}
 		items = append(items, it)
 	}
-	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
+	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.outDirResume(), allowedParts, finalNames)
 	if err != nil {
 		return nil, err
 	}
@@ -433,7 +433,7 @@ func acquireDirectoryModel(
 		top, _, _ := strings.Cut(items[i].relPath, "/")
 		finalNames[top] = true
 	}
-	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.Resume, allowedParts, finalNames)
+	outPath, err := openOutputDirectoryChecked(opts.OutDir, opts.outDirResume(), allowedParts, finalNames)
 	if err != nil {
 		return nil, err
 	}
