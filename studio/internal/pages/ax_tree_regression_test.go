@@ -48,17 +48,20 @@ func TestCatalogEngineRowAccessibilityTree(t *testing.T) {
 		t.Fatalf("expected AX RoleText \"oMLX\" in downloadable engines list, got AX nodes=%v", axSummary(tt))
 	}
 	wantOpen := l10n.TRf("downloads.engines.versions_urls_label", "id", "omlx")
-	if _, ok := tt.AccessByRole(ui.RoleGroup, wantOpen); !ok {
-		t.Fatalf("expected AX RoleGroup %q for engine row open area, got AX nodes=%v", wantOpen, axSummary(tt))
+	rowInfo, ok := tt.AccessByRole(ui.RoleGroup, wantOpen)
+	if !ok {
+		t.Fatalf("expected AX RoleGroup %q for engine row, got AX nodes=%v", wantOpen, axSummary(tt))
 	}
 	wantInstall := l10n.TRf("downloads.engines.install_label", "id", "omlx")
 	if _, ok := tt.AccessByRole(ui.RoleButton, wantInstall); !ok {
 		t.Fatalf("expected AX RoleButton %q to remain exposed outside RoleButton container, got AX nodes=%v", wantInstall, axSummary(tt))
 	}
-	click(t, tt, wantOpen)
+	// Clicking near the trailing chevron on the right edge of the row must still open the engine drawer.
+	chevronPt := ui.Point{X: rowInfo.Bounds.X + rowInfo.Bounds.W - 14, Y: rowInfo.Bounds.Y + rowInfo.Bounds.H/2}
+	tt.ClickAt(chevronPt)
 	tt.Frame()
 	if !s.ensureDownloadsUI().engineDrawerOpen || s.ensureDownloadsUI().engineDrawerFamilyID != "omlx" {
-		t.Fatalf("clicking %q did not open omlx engine drawer", wantOpen)
+		t.Fatalf("clicking trailing chevron at %+v (row bounds=%+v) did not open omlx engine drawer", chevronPt, rowInfo.Bounds)
 	}
 }
 
