@@ -124,6 +124,9 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 		writeTestFile(t, planPath, rawPlan)
 		return map[string]any{"plan_path": planPath}, nil
 	}))
+	t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) {
+		return int64(32) << 30, true
+	}))
 
 	svc, _ := newTestService(t, core.UserSettings{
 		WorkspaceRoot:       &wsDir,
