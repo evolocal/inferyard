@@ -219,4 +219,7 @@ func TestEnginePrepareLocalTLS_LlamaCudaNInferAndAcquire(t *testing.T) {
 	if err != nil || acqDet["sha256"] != sha256HexBytes(ninferTar) || acqDet["bytes"].(int64) != int64(len(ninferTar)) {
 		t.Fatalf("AcquireEngine mismatch: det=%v err=%v", acqDet, err)
 	}
+	if _, err := os.Stat(filepath.Join(tmp, "acquired", "engine-source.json")); !os.IsNotExist(err) {
+		t.Fatalf("engine-source.json must not be written, got err=%v", err)
+	}
 }

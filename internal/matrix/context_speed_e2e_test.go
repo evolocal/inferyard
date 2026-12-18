@@ -68,7 +68,7 @@ func TestContextSpeedBatchEndToEndSummaryVerdictsLedgerAndPrune(t *testing.T) {
 		label := parts[len(parts)-1]
 		extraArgs, _ := asStringSlice(params["extra_args"])
 		out, err := finalizeContextSpeedTrial(
-			ctx, batchByLabel[label], asString(params["context_speed_report_dir"]), trialID, extraArgs, jobDir,
+			ctx, batchByLabel[label], asString(params["context_speed_report_dir"]), trialID, extraArgs,
 		)
 		if label == "blocked-var" && out.Tuning != nil {
 			paused := tuning.NoisePaused

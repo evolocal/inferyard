@@ -282,19 +282,3 @@ func quantizationQualification(left, right *TrialData) map[string]any {
 		},
 	}
 }
-
-func verifiedTokenizerEqual(left, right *TrialData, qual map[string]any) bool {
-	if qual == nil || qual["eligible"] != true {
-		return false
-	}
-	wL, okL := trialWorkload(left)
-	wR, okR := trialWorkload(right)
-	if !okL || !okR {
-		return false
-	}
-	tokL := asMap(wL["model_lineage"])["tokenizer_sha256"]
-	tokR := asMap(wR["model_lineage"])["tokenizer_sha256"]
-	tmplL := asMap(left.Config["model"])["template_sha256"]
-	tmplR := asMap(right.Config["model"])["template_sha256"]
-	return isTruthy(tokL) && deepEqualJSON(tokL, tokR) && isTruthy(tmplL) && deepEqualJSON(tmplL, tmplR)
-}

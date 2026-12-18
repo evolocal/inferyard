@@ -20,7 +20,6 @@ func TestDeleteManagedAssetSingleGGUFFolderAndSiblings(t *testing.T) {
 	mustWriteFile(t, soleGGUF, []byte("gguf"), 0o644)
 	mustWriteFile(t, filepath.Join(slugDir, "source.json"), []byte("{}"), 0o644)
 	mustWriteFile(t, filepath.Join(slugDir, "smol.gguf.part"), []byte("p"), 0o644)
-	mustWriteFile(t, filepath.Join(slugDir, "model-assets.json"), []byte("{}"), 0o644)
 
 	sharedGGUF, siblingFile := filepath.Join(sharedDir, "main.gguf"), filepath.Join(sharedDir, "notes.txt")
 	mustWriteFile(t, sharedGGUF, []byte("gguf"), 0o644)

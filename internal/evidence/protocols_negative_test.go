@@ -159,9 +159,6 @@ func TestVerifyReferenceAndUnsealedAndPresentationSeal(t *testing.T) {
 	if err := CheckPresentationSeal(presDir, []string{"index.json", "report.html"}); err != nil {
 		t.Fatalf("CheckPresentationSeal valid: %v", err)
 	}
-	if got, err := LegacyIndexBytes(presDir); err != nil || string(got) != string(idxBytes) {
-		t.Fatalf("LegacyIndexBytes = %q, %v", string(got), err)
-	}
 	_ = os.WriteFile(filepath.Join(presDir, "report.html"), []byte("<html>tampered</html>\n"), 0o600)
 	if err := CheckPresentationSeal(presDir, []string{"index.json", "report.html"}); !IsEvidenceCode(err, "presentation_bytes_changed") {
 		t.Fatalf("tampered presentation seal got %v", err)

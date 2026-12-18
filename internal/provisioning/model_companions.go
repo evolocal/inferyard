@@ -280,8 +280,8 @@ func acquireBundledGGUFWithCompanions(
 ) (map[string]any, error) {
 	mainName := sourceFilename(source.Path)
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true, mainName: true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true, mainName: true}
 
 	items := make([]stagedBundleItem, 0, 1+len(companions))
 	mainPart := partNameForRelPath(mainName, 0, usedParts)

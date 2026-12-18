@@ -212,27 +212,21 @@ func TestAcquireShardedGGUF(t *testing.T) {
 	if res["kind"] != "gguf" || res["bytes"] != int64(len(s1)+len(s2)) || !strings.HasSuffix(res["model"].(string), "Demo-00001-of-00002.gguf") {
 		t.Fatalf("unexpected sharded result: %+v", res)
 	}
-	rawManifest, err := os.ReadFile(filepath.Join(outDir, "model-assets.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest map[string]any
-	_ = json.Unmarshal(rawManifest, &manifest)
-	if manifest["definition"] != ModelAssetsDefinition {
-		t.Fatalf("manifest definition = %v, want %s", manifest["definition"], ModelAssetsDefinition)
+	if _, err := os.Stat(filepath.Join(outDir, "model-assets.json")); !os.IsNotExist(err) {
+		t.Fatalf("model-assets.json must not be written, got err=%v", err)
 	}
 	wantEntries := []map[string]any{
 		{"path": "Demo-00001-of-00002.gguf", "sha256": testSHA256(s1), "size": int64(len(s1))},
 		{"path": "Demo-00002-of-00002.gguf", "sha256": testSHA256(s2), "size": int64(len(s2))},
 	}
 	wantDigest, _ := canonicaljson.Digest(wantEntries, true)
-	if manifest["sha256"] != wantDigest || res["sha256"] != wantDigest {
-		t.Fatalf("manifest sha256 mismatch: got %v want %s", manifest["sha256"], wantDigest)
+	if res["sha256"] != wantDigest {
+		t.Fatalf("bundle sha256 mismatch: got %v want %s", res["sha256"], wantDigest)
 	}
 	rawSrc, _ := os.ReadFile(filepath.Join(outDir, "source.json"))
 	var srcDoc map[string]any
 	_ = json.Unmarshal(rawSrc, &srcDoc)
-	if srcDoc["kind"] != "gguf_sharded" || srcDoc["path"] != "Q4/Demo-00001-of-00002.gguf" {
+	if srcDoc["kind"] != "gguf_sharded" || srcDoc["path"] != "Q4/Demo-00001-of-00002.gguf" || srcDoc["sha256"] != wantDigest {
 		t.Fatalf("unexpected sharded source.json: %+v", srcDoc)
 	}
 }

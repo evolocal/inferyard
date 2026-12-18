@@ -1,118 +1,30 @@
 package evidence
 
 import (
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-
-	"inferyard/internal/contracts/canonicaljson"
 )
-
-func (t *TrialEvidence) legacyRequestName(event map[string]any) (string, error) {
-	name, err := SnapshotNameForEvent(event)
-	if err != nil {
-		return "", err
-	}
-	exists, err := t.Exists(name)
-	if err != nil {
-		return "", err
-	}
-	if !exists {
-		return "", NewEvidenceError("request_snapshot_missing")
-	}
-	if t.manifest != nil {
-		files, _ := asMap(t.manifest["files"])
-		if _, ok := files[name]; !ok {
-			return "", NewEvidenceError("request_snapshot_unsealed")
-		}
-	}
-	return name, nil
-}
 
 // RequestBody loads the verified prepared request body matching a request_started event.
 func (t *TrialEvidence) RequestBody(event map[string]any) (map[string]any, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		rec, err := t.prepared.Row(event)
-		if err != nil {
-			return nil, err
-		}
-		return rec.Body, nil
-	}
-	if err := t.checkIdentity(event); err != nil {
-		return nil, err
-	}
-	name, err := t.legacyRequestName(event)
+	rec, err := t.prepared.Row(event)
 	if err != nil {
 		return nil, err
 	}
-	body, err := t.reads.CheckedJSONObject(name)
-	if err != nil {
-		return nil, err
-	}
-	if err := t.checkSealed(name); err != nil {
-		return nil, err
-	}
-	return body, nil
+	return rec.Body, nil
 }
 
-// PreparedRequest returns the verified prepared request record by request ID (v1 or v2).
+// PreparedRequest returns the verified prepared request record by request ID.
 func (t *TrialEvidence) PreparedRequest(reqID string) (*PreparedRequestRecord, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		return t.prepared.RecordByID(reqID)
-	}
-	runDoc, err := t.Run()
-	if err != nil {
-		return nil, err
-	}
-	runID, _ := runDoc["run_id"].(string)
-	for _, phase := range []string{"probe", "warmup", "formal"} {
-		ev := map[string]any{"request_id": reqID, "run_id": runID, "phase": phase}
-		name, err := SnapshotNameForEvent(ev)
-		if err != nil {
-			continue
-		}
-		ok, err := t.Exists(name)
-		if err != nil || !ok {
-			continue
-		}
-		body, err := t.reads.CheckedJSONObject(name)
-		if err != nil {
-			return nil, err
-		}
-		if err := t.checkSealed(name); err != nil {
-			return nil, err
-		}
-		sha, err := canonicaljson.Digest(body, true)
-		if err != nil {
-			return nil, NewEvidenceError("invalid_prepared_request")
-		}
-		return &PreparedRequestRecord{RequestID: reqID, Phase: phase, Body: body, BodySHA256: sha}, nil
-	}
-	return nil, NewEvidenceError("request_snapshot_missing")
+	return t.prepared.RecordByID(reqID)
 }
 
-// PreparedRequestIDs returns the ordered request IDs stored in request-bodies.jsonl (v2)
-// or derived from legacy *.request.json filenames (v1).
+// PreparedRequestIDs returns the ordered request IDs stored in request-bodies.jsonl.
 func (t *TrialEvidence) PreparedRequestIDs() ([]string, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		if err := t.prepared.Scan(); err != nil {
-			return nil, err
-		}
-		return append([]string(nil), t.prepared.order...), nil
-	}
-	entries, err := os.ReadDir(t.root)
-	if err != nil {
+	if err := t.prepared.Scan(); err != nil {
 		return nil, err
 	}
-	var ids []string
-	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".request.json") {
-			ids = append(ids, strings.TrimSuffix(e.Name(), ".request.json"))
-		}
-	}
-	sort.Strings(ids)
-	return ids, nil
+	return append([]string(nil), t.prepared.order...), nil
 }
 
 func (t *TrialEvidence) reference(name string, member map[string]any) map[string]any {
@@ -131,84 +43,40 @@ func (t *TrialEvidence) InputDocumentRef(name string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.layoutVersion == LayoutVersionV2 {
-		return t.reference("inputs.json", map[string]any{"kind": "input", "name": name, "sha256": sha}), nil
-	}
-	return t.reference(InputFiles[name], nil), nil
+	return t.reference("inputs.json", map[string]any{"kind": "input", "name": name, "sha256": sha}), nil
 }
 
 // ObservationRef returns the verifiable evidence reference for (kind, stage, key), or (nil, nil) if absent.
 func (t *TrialEvidence) ObservationRef(kind, stage, key string) (map[string]any, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		rec, err := t.observations.Get(kind, stage, key)
-		if err != nil || rec == nil {
-			return nil, err
-		}
-		return t.reference("observations.jsonl", map[string]any{
-			"kind": "observation", "seq": rec.Seq, "sha256": rec.PayloadSHA256,
-		}), nil
-	}
-	obs, err := t.Observation(kind, stage, key)
-	if err != nil || obs == nil {
+	rec, err := t.observations.Get(kind, stage, key)
+	if err != nil || rec == nil {
 		return nil, err
 	}
-	name, err := t.legacyObservationName(kind, stage, key)
-	if err != nil {
-		return nil, err
-	}
-	return t.reference(name, nil), nil
+	return t.reference("observations.jsonl", map[string]any{
+		"kind": "observation", "seq": rec.Seq, "sha256": rec.PayloadSHA256,
+	}), nil
 }
 
 // RequestRef returns the verifiable evidence reference for a request_started event.
 func (t *TrialEvidence) RequestRef(event map[string]any) (map[string]any, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		rec, err := t.prepared.Row(event)
-		if err != nil {
-			return nil, err
-		}
-		return t.reference("request-bodies.jsonl", map[string]any{
-			"kind": "request", "request_id": rec.RequestID, "sha256": rec.BodySHA256,
-		}), nil
-	}
-	if _, err := t.RequestBody(event); err != nil {
-		return nil, err
-	}
-	name, err := t.legacyRequestName(event)
+	rec, err := t.prepared.Row(event)
 	if err != nil {
 		return nil, err
 	}
-	return t.reference(name, nil), nil
+	return t.reference("request-bodies.jsonl", map[string]any{
+		"kind": "request", "request_id": rec.RequestID, "sha256": rec.BodySHA256,
+	}), nil
 }
 
 // PreparedRequestRef returns the verifiable evidence reference for reqID.
 func (t *TrialEvidence) PreparedRequestRef(reqID string) (map[string]any, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		rec, err := t.prepared.RecordByID(reqID)
-		if err != nil {
-			return nil, err
-		}
-		return t.reference("request-bodies.jsonl", map[string]any{
-			"kind": "request", "request_id": rec.RequestID, "sha256": rec.BodySHA256,
-		}), nil
-	}
-	runDoc, err := t.Run()
+	rec, err := t.prepared.RecordByID(reqID)
 	if err != nil {
 		return nil, err
 	}
-	runID, _ := runDoc["run_id"].(string)
-	for _, phase := range []string{"probe", "warmup", "formal"} {
-		ev := map[string]any{"request_id": reqID, "run_id": runID, "trial_id": runDoc["trial_id"], "phase": phase}
-		name, err := SnapshotNameForEvent(ev)
-		if err != nil {
-			continue
-		}
-		ok, err := t.Exists(name)
-		if err != nil || !ok {
-			continue
-		}
-		return t.RequestRef(ev)
-	}
-	return nil, NewEvidenceError("request_snapshot_missing")
+	return t.reference("request-bodies.jsonl", map[string]any{
+		"kind": "request", "request_id": rec.RequestID, "sha256": rec.BodySHA256,
+	}), nil
 }
 
 // LogRef returns the verifiable evidence reference for a JSONL log file.
@@ -217,7 +85,7 @@ func (t *TrialEvidence) LogRef(name string) (map[string]any, error) {
 	if !strings.HasSuffix(logical, ".jsonl") {
 		return nil, NewEvidenceError("invalid_log_reference")
 	}
-	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	if logical == "request-bodies.jsonl" {
 		if err := t.prepared.Scan(); err != nil {
 			return nil, err
 		}

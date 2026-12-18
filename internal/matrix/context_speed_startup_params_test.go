@@ -104,7 +104,7 @@ func TestContextSpeedBatchStartupParametersEndToEnd(t *testing.T) {
 		label := parts[len(parts)-1]
 		extraArgs, _ := asStringSlice(params["extra_args"])
 		return finalizeContextSpeedTrial(
-			ctx, batchByLabel[label], asString(params["context_speed_report_dir"]), trialID, extraArgs, jobDir,
+			ctx, batchByLabel[label], asString(params["context_speed_report_dir"]), trialID, extraArgs,
 		)
 	})
 

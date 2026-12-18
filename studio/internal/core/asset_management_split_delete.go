@@ -85,7 +85,7 @@ func canCleanSplitGGUFParent(parent string, scope splitGGUFDeleteScope) bool {
 }
 
 func isSplitParentMetadataFile(name string) bool {
-	return name == "source.json" || name == "model-assets.json" || strings.HasSuffix(name, ".part")
+	return name == "source.json" || strings.HasSuffix(name, ".part")
 }
 
 func planSplitGGUFParentCleanup(plan *splitGGUFDeletePlan, parent string, scope splitGGUFDeleteScope) {

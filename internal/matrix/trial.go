@@ -273,7 +273,6 @@ func (e *NodeTrialExecutor) runCandidateJob(
 	metrics := MetricsFromReport(doc)
 	extraArgs, _ := asStringSlice(params["extra_args"])
 	tuningEv := collectTrialTuningEvidence(resolveEngineFamily(params), extraArgs, lastRunPath, doc)
-	saveJobReceipt(jobDir, jobID, lastRunPath, "done")
 	return TrialOutcome{
 		State:   "done",
 		RunPath: lastRunPath,

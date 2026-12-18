@@ -111,10 +111,8 @@ type compareAssemblyParams struct {
 	conditions   []map[string]any
 	engineMode   bool
 	localProfile bool
-	legacyV3     bool
 	definition   string
 	quantGate    map[string]any
-	perfEvidence []map[string]any
 }
 
 func assembleComparisonResult(p compareAssemblyParams) (map[string]any, error) {
@@ -147,13 +145,9 @@ func assembleComparisonResult(p compareAssemblyParams) (map[string]any, error) {
 			break
 		}
 	}
-	measFields := map[string]bool{"run.definition_versions.measurement": true}
-	if p.legacyV3 {
-		measFields["run.implementation_identity.measurement"] = true
-	}
 	completionReady := common
 	for _, c := range p.conditions {
-		if measFields[asString(c["field"])] && asString(c["status"]) != "same" {
+		if asString(c["field"]) == "run.definition_versions.measurement" && asString(c["status"]) != "same" {
 			completionReady = false
 			break
 		}
@@ -183,15 +177,6 @@ func assembleComparisonResult(p compareAssemblyParams) (map[string]any, error) {
 	if p.quantGate != nil {
 		result["quantization_qualification"] = p.quantGate
 	}
-	if p.perfEvidence != nil {
-		perf, err := performanceComparison(p.left, p.right, result, p.perfEvidence, p.definition)
-		if err != nil {
-			return nil, err
-		}
-		result["performance_analysis"] = perf
-		asMap(result["eligibility"])["performance"] = perf["eligible"]
-		result["limitations"] = perf["limitations"]
-	}
 	if p.chosen == "config" && p.canonical == "cache_policy" {
 		lims := append([]string(nil), stringSlice(result["limitations"])...)
 		lims = append(lims,
@@ -206,25 +191,9 @@ func assembleComparisonResult(p compareAssemblyParams) (map[string]any, error) {
 		return nil, err
 	}
 	result["observed_differences"] = obsDiff
-	if p.perfEvidence != nil {
-		cal := make([]map[string]any, 0, len(p.perfEvidence))
-		for _, ev := range p.perfEvidence {
-			st := "limited"
-			if isTruthy(ev["eligible"]) {
-				st = "qualified"
-			}
-			cal = append(cal, map[string]any{
-				"status":                 st,
-				"reasons":                ev["reasons"],
-				"incremental_diagnostic": ev["incremental_diagnostic"],
-			})
-		}
-		result["calibration_status"] = cal
-	} else {
-		result["calibration_status"] = []map[string]any{
-			{"status": "not_supplied", "reasons": []string{"performance_evidence_not_supplied"}},
-			{"status": "not_supplied", "reasons": []string{"performance_evidence_not_supplied"}},
-		}
+	result["calibration_status"] = []map[string]any{
+		{"status": "not_supplied", "reasons": []string{"performance_evidence_not_supplied"}},
+		{"status": "not_supplied", "reasons": []string{"performance_evidence_not_supplied"}},
 	}
 	return result, nil
 }

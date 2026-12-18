@@ -148,7 +148,7 @@ func resolveEngineTimeout(timeout time.Duration) (time.Duration, error) {
 	return timeout, nil
 }
 
-// AcquireEngine downloads one pinned engine archive or binary and atomically writes engine-source.json.
+// AcquireEngine downloads one pinned engine archive or binary.
 func AcquireEngine(ctx context.Context, opts EngineAcquireOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -186,17 +186,15 @@ func AcquireEngine(ctx context.Context, opts EngineAcquireOptions) (map[string]a
 	temporary := source.Filename + ".part"
 	outPath, err := openOutputDirectoryChecked(
 		opts.OutDir, opts.Resume,
-		map[string]bool{temporary: true, "engine-source.json.part": true},
-		map[string]bool{source.Filename: true, "engine-source.json": true},
+		map[string]bool{temporary: true},
+		map[string]bool{source.Filename: true},
 	)
 	if err != nil {
 		return nil, err
 	}
 	cleanupOnErr := func() {
-		if opts.Resume {
-			CleanupParts(outPath, "engine-source.json.part")
-		} else {
-			CleanupParts(outPath, temporary, "engine-source.json.part")
+		if !opts.Resume {
+			CleanupParts(outPath, temporary)
 		}
 	}
 
@@ -218,23 +216,9 @@ func AcquireEngine(ctx context.Context, opts EngineAcquireOptions) (map[string]a
 		cleanupOnErr()
 		return nil, err
 	}
-	record := map[string]any{
-		"definition": EngineSourceDefinition, "parser": EngineSourceParser,
-		"source_url": source.URL, "bytes": dlRes.Bytes, "sha256": dlRes.SHA256,
-		"retrieved_at": utcNowISO(),
-	}
-	if err := writeJSONIndentedFile(outPath, "engine-source.json.part", record); err != nil {
-		cleanupOnErr()
-		return nil, err
-	}
-	if err := PublishFile(outPath, "engine-source.json.part", "engine-source.json"); err != nil {
-		cleanupOnErr()
-		return nil, err
-	}
 	return map[string]any{
 		"out": outPath, "engine": filepath.Join(outPath, source.Filename),
-		"source_record": filepath.Join(outPath, "engine-source.json"),
-		"bytes":         dlRes.Bytes, "sha256": dlRes.SHA256,
+		"bytes": dlRes.Bytes, "sha256": dlRes.SHA256,
 		"ready_to_run": false, "model_requests_sent": 0,
 	}, nil
 }

@@ -18,8 +18,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-const configAssetsKind = "config_assets.v1"
-
 // ConfigAssetsOptions configures Linux x64 local model/engine asset hashing and template export.
 type ConfigAssetsOptions struct {
 	ModelPath  string
@@ -61,21 +59,7 @@ func (m orderedStringMap) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-type configAssetsDoc struct {
-	Kind                   string           `json:"kind"`
-	SchemaVersion          int              `json:"schema_version"`
-	Out                    string           `json:"out"`
-	ModelRequestsSent      int              `json:"model_requests_sent"`
-	ReadyToRun             bool             `json:"ready_to_run"`
-	Model                  statRecordDoc    `json:"model"`
-	Engine                 fileRecordDoc    `json:"engine"`
-	Template               fileRecordDoc    `json:"template"`
-	RuntimeLibraryManifest string           `json:"runtime_library_manifest"`
-	Libraries              orderedStringMap `json:"libraries"`
-	Assets                 string           `json:"assets"`
-}
-
-// ExportConfigAssets exports chat-template.jinja, engine-sha256.json, and assets.json (config_assets.v1)
+// ExportConfigAssets exports chat-template.jinja and engine-sha256.json
 // on Linux x64, matching Python community_workspace.prepare_assets.
 func ExportConfigAssets(ctx context.Context, opts ConfigAssetsOptions) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
@@ -126,16 +110,6 @@ func ExportConfigAssets(ctx context.Context, opts ConfigAssetsOptions) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	assetsPath := filepath.Join(out.path, "assets.json")
-	doc := configAssetsDoc{
-		Kind: configAssetsKind, SchemaVersion: evidence.SchemaVersion,
-		Out: out.path, ModelRequestsSent: 0, ReadyToRun: false,
-		Model: modelRec, Engine: engineRec, Template: templateRec,
-		RuntimeLibraryManifest: manifestPath, Libraries: manifest, Assets: assetsPath,
-	}
-	if _, err := out.writeJSON("assets.json", doc); err != nil {
-		return nil, err
-	}
 	if err := out.verifyIdentity(); err != nil {
 		return nil, err
 	}
@@ -150,7 +124,6 @@ func ExportConfigAssets(ctx context.Context, opts ConfigAssetsOptions) (map[stri
 		"template":                 map[string]any{"path": templateRec.Path, "bytes": templateRec.Bytes, "sha256": templateRec.SHA256},
 		"runtime_library_manifest": manifestPath,
 		"libraries":                libs,
-		"assets":                   assetsPath,
 	}, nil
 }
 

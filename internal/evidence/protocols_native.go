@@ -18,11 +18,6 @@ var (
 	zeroHex32     = "00000000000000000000000000000000"
 )
 
-// CleanReceiptName returns the legacy v1 filename for a native clean receipt.
-func CleanReceiptName(key string) string {
-	return "client-http-clean-" + SHA256Bytes([]byte(key)) + ".json"
-}
-
 // VerifySealedRequest verifies that event's prepared request container is sealed and returns its body.
 func VerifySealedRequest(trial *TrialEvidence, event map[string]any, manifestFiles map[string]any, unsealedReason string) (map[string]any, error) {
 	if manifestFiles != nil {
@@ -70,7 +65,7 @@ func VerifyCleanReceipts(
 	}
 	for reqID, ev := range completed {
 		if !actual[reqID] {
-			if trial.layoutVersion == LayoutVersionV1 || allowPending {
+			if allowPending {
 				continue
 			}
 			return NewEvidenceError("native_clean_receipt_missing")
@@ -234,7 +229,7 @@ func ObservationEvidence(trial *TrialEvidence, config map[string]any) (map[strin
 		return nil, err
 	}
 	if val == nil {
-		if trial.layoutVersion == LayoutVersionV2 && trial.manifest != nil && trial.manifest["engine_observation"] != nil {
+		if trial.manifest != nil && trial.manifest["engine_observation"] != nil {
 			return nil, NewEvidenceError("engine_observation_manifest_mismatch")
 		}
 		return nil, nil

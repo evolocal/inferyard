@@ -251,27 +251,3 @@ func CheckPresentationSeal(root string, names []string) error {
 	_, err = checkPresentationSeal(root, names)
 	return err
 }
-
-// LegacyIndexBytes verifies a presentation seal if present and returns raw index.json bytes.
-func LegacyIndexBytes(root string) ([]byte, error) {
-	p, err := LocalFile(root, presentationSealFile)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Lstat(p); os.IsNotExist(err) {
-		return nil, nil
-	}
-	names := []string{"index.json", "report.html"}
-	compPath, err := LocalFile(root, "comparison.json")
-	if err != nil {
-		return nil, err
-	}
-	if _, err := os.Lstat(compPath); err == nil {
-		names = append(names, "comparison.json")
-	}
-	blobs, err := checkPresentationSeal(root, names)
-	if err != nil {
-		return nil, err
-	}
-	return blobs["index.json"], nil
-}

@@ -14,15 +14,10 @@ func TestComparisonReportContracts(t *testing.T) {
 	fx := buildCompareReportsFixtures(t)
 	ctx := context.Background()
 
-	t.Run("write_and_verify_with_overhead", func(t *testing.T) {
+	t.Run("write_and_verify", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-cmp")
-		opts := BuildComparisonOptions{
-			Mode:          "model",
-			LeftOverhead:  fx.LeftOverhead,
-			RightOverhead: fx.RightOverhead,
-		}
-		goDetails, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, goOut, opts)
+		goDetails, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, goOut, BuildComparisonOptions{Mode: "model"})
 		if err != nil {
 			t.Fatalf("WriteComparison: %v", err)
 		}
@@ -33,11 +28,8 @@ func TestComparisonReportContracts(t *testing.T) {
 		if asString(goDetails["difference_direction"]) != "right_minus_left" {
 			t.Fatalf("difference_direction=%v, want right_minus_left", goDetails["difference_direction"])
 		}
-		if fv, _ := strictInt(goDetails["format_version"]); fv != 6 {
-			t.Fatalf("format_version=%v, want 6", goDetails["format_version"])
-		}
-		if pa := asMap(goDetails["performance_analysis"]); pa == nil || !asBool(pa["eligible"]) {
-			t.Fatalf("expected eligible performance_analysis with overhead, got %v", goDetails["performance_analysis"])
+		if fv, _ := strictInt(goDetails["format_version"]); fv != ComparisonFormatVersion {
+			t.Fatalf("format_version=%v, want %d", goDetails["format_version"], ComparisonFormatVersion)
 		}
 		diskDoc, err := evidence.ReadJSONObject(filepath.Join(goOut, "comparison.json"))
 		if err != nil {
@@ -94,13 +86,6 @@ func TestComparisonReportContracts(t *testing.T) {
 
 	t.Run("negative_checks_and_tamper_rejection", func(t *testing.T) {
 		tmp := t.TempDir()
-		_, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, filepath.Join(tmp, "bad-ov"), BuildComparisonOptions{
-			LeftOverhead: fx.LeftOverhead,
-		})
-		if !evidence.IsEvidenceCode(err, "both_performance_overhead_sources_required") {
-			t.Fatalf("expected both_performance_overhead_sources_required, got %v", err)
-		}
-
 		validOut := filepath.Join(tmp, "valid")
 		if _, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, validOut, BuildComparisonOptions{Mode: "model"}); err != nil {
 			t.Fatalf("WriteComparison: %v", err)
@@ -127,27 +112,14 @@ func TestComparisonReportContracts(t *testing.T) {
 			t.Fatalf("expected comparison_format_invalid, got %v", err)
 		}
 
-		// Unsupported format version -> UnsupportedFormatError.
+		// Legacy format version (v5) -> UnsupportedFormatError.
 		badFmtDir := copyDirForMutation(t, validOut)
 		raw2, _ := evidence.ReadJSONObject(filepath.Join(badFmtDir, "comparison.json"))
-		raw2["format_version"] = int64(4)
+		raw2["format_version"] = int64(5)
 		writeCanonicalFile(t, filepath.Join(badFmtDir, "comparison.json"), raw2)
 		var ufe *evidence.UnsupportedFormatError
 		if _, err := VerifyComparison(ctx, badFmtDir, nil); !errors.As(err, &ufe) || ufe.Artifact != "comparison" {
-			t.Fatalf("expected UnsupportedFormatError(comparison), got %v", err)
-		}
-
-		// Legacy v5 write & verify succeeds.
-		v5Out := filepath.Join(tmp, "v5")
-		v5Doc, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, v5Out, BuildComparisonOptions{Mode: "model", LegacyV5: true})
-		if err != nil {
-			t.Fatalf("WriteComparison(v5): %v", err)
-		}
-		if fv, _ := strictInt(v5Doc["format_version"]); fv != 5 {
-			t.Fatalf("legacy v5 format_version=%v, want 5", v5Doc["format_version"])
-		}
-		if _, err := VerifyComparison(ctx, v5Out, nil); err != nil {
-			t.Fatalf("VerifyComparison(v5): %v", err)
+			t.Fatalf("expected UnsupportedFormatError(comparison) for legacy v5, got %v", err)
 		}
 	})
 }

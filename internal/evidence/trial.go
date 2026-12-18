@@ -1,6 +1,9 @@
 package evidence
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // LoadOptions configures LoadTrialEvidence behavior.
 type LoadOptions struct {
@@ -26,7 +29,7 @@ func (c EngineCapabilities) Verified() bool {
 	return c.PrismDefinition && c.Sealed
 }
 
-// TrialEvidence provides a unified v1 + v2 domain view over physical trial evidence.
+// TrialEvidence provides a Layout v2 domain view over physical trial evidence.
 type TrialEvidence struct {
 	root           string
 	projection     bool
@@ -40,7 +43,7 @@ type TrialEvidence struct {
 	limitations    []string
 }
 
-// LoadTrialEvidence opens and validates a layout-1 or layout-2 trial evidence directory.
+// LoadTrialEvidence opens and validates a layout-2 trial evidence directory.
 func LoadTrialEvidence(root string, opts LoadOptions) (*TrialEvidence, error) {
 	resolved, err := resolveExistingBase(root)
 	if err != nil {
@@ -94,27 +97,25 @@ func loadTrialEvidenceWithReads(resolved string, reads *TrialReads, opts LoadOpt
 			limitations = append(limitations, lims...)
 		}
 	}
+	inputsObj, err := reads.CheckedJSONObject("inputs.json")
+	if err != nil {
+		return nil, err
+	}
+	if err := ValidateInputsContainer(inputsObj); err != nil {
+		return nil, err
+	}
 	ev := &TrialEvidence{
 		root:           resolved,
 		projection:     opts.Projection,
 		layoutVersion:  layoutVer,
 		reads:          reads,
 		manifest:       manifest,
+		inputs:         inputsObj,
 		containerTails: map[string][]string{},
 		limitations:    limitations,
 	}
-	if layoutVer == LayoutVersionV2 {
-		inputsObj, err := reads.CheckedJSONObject("inputs.json")
-		if err != nil {
-			return nil, err
-		}
-		if err := ValidateInputsContainer(inputsObj); err != nil {
-			return nil, err
-		}
-		ev.inputs = inputsObj
-		if err := ev.checkSealed("inputs.json"); err != nil {
-			return nil, err
-		}
+	if err := ev.checkSealed("inputs.json"); err != nil {
+		return nil, err
 	}
 	ev.observations = newObservations(ev)
 	ev.prepared = newPreparedRequests(ev)
@@ -128,14 +129,10 @@ func (t *TrialEvidence) Sealed() bool             { return t.manifest != nil && 
 func (t *TrialEvidence) Manifest() map[string]any { return t.manifest }
 func (t *TrialEvidence) Reads() *TrialReads       { return t.reads }
 
-// RunID returns the run_id from inputs.json (v2) or run.json (v1).
+// RunID returns the run_id from inputs.json.
 func (t *TrialEvidence) RunID() string {
-	if t.layoutVersion == LayoutVersionV2 && t.inputs != nil {
+	if t.inputs != nil {
 		s, _ := t.inputs["run_id"].(string)
-		return s
-	}
-	if run, err := t.Run(); err == nil && run != nil {
-		s, _ := run["run_id"].(string)
 		return s
 	}
 	if t.manifest != nil {
@@ -166,17 +163,13 @@ func (t *TrialEvidence) LogSHA256(name string) (string, bool) { return t.reads.F
 
 // Input returns one of the 5 frozen input documents ("run", "plan", "selection", "config", "bundle").
 func (t *TrialEvidence) Input(kind string) (map[string]any, error) {
-	fileName, ok := InputFiles[kind]
-	if !ok {
+	if !slices.Contains(InputKinds, kind) {
 		return nil, NewEvidenceError("invalid_input_kind")
 	}
-	if t.layoutVersion == LayoutVersionV2 {
-		docs, _ := asMap(t.inputs["documents"])
-		member, _ := asMap(docs[kind])
-		payload, _ := asMap(member["payload"])
-		return payload, nil
-	}
-	return t.reads.CheckedJSONObject(fileName)
+	docs, _ := asMap(t.inputs["documents"])
+	member, _ := asMap(docs[kind])
+	payload, _ := asMap(member["payload"])
+	return payload, nil
 }
 
 // InputDigest returns the canonical SHA-256 digest of a frozen input document.
@@ -184,13 +177,10 @@ func (t *TrialEvidence) InputDigest(kind string) (string, error) {
 	if _, err := t.Input(kind); err != nil {
 		return "", err
 	}
-	if t.layoutVersion == LayoutVersionV2 {
-		docs, _ := asMap(t.inputs["documents"])
-		member, _ := asMap(docs[kind])
-		sha, _ := member["sha256"].(string)
-		return sha, nil
-	}
-	return t.reads.hashes[InputFiles[kind]], nil
+	docs, _ := asMap(t.inputs["documents"])
+	member, _ := asMap(docs[kind])
+	sha, _ := member["sha256"].(string)
+	return sha, nil
 }
 
 func (t *TrialEvidence) Run() (map[string]any, error)       { return t.Input("run") }
@@ -202,10 +192,10 @@ func (t *TrialEvidence) Bundle() (map[string]any, error)    { return t.Input("bu
 // JSONL reads a JSONL stream under the trial directory.
 func (t *TrialEvidence) JSONL(name string) ([]map[string]any, []string, error) {
 	logical := CanonicalLogName(name)
-	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	if logical == "request-bodies.jsonl" {
 		return nil, nil, NewEvidenceError("prepared_requests_require_identity_query")
 	}
-	if t.layoutVersion == LayoutVersionV2 && t.manifest == nil {
+	if t.manifest == nil {
 		ok, err := t.Exists(logical)
 		if err != nil {
 			return nil, nil, err
@@ -221,10 +211,10 @@ func (t *TrialEvidence) JSONL(name string) ([]map[string]any, []string, error) {
 // CheckedJSONL reads a JSONL stream, rejecting corrupt records and truncated sealed layout-2 logs.
 func (t *TrialEvidence) CheckedJSONL(name string) ([]map[string]any, []string, error) {
 	logical := CanonicalLogName(name)
-	if logical == "request-bodies.jsonl" && t.layoutVersion == LayoutVersionV2 {
+	if logical == "request-bodies.jsonl" {
 		return nil, nil, NewEvidenceError("prepared_requests_require_identity_query")
 	}
-	if t.layoutVersion == LayoutVersionV2 && t.manifest == nil {
+	if t.manifest == nil {
 		ok, err := t.Exists(logical)
 		if err != nil {
 			return nil, nil, err
@@ -237,7 +227,7 @@ func (t *TrialEvidence) CheckedJSONL(name string) ([]map[string]any, []string, e
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(tails) > 0 && t.manifest != nil && t.layoutVersion == LayoutVersionV2 {
+	if len(tails) > 0 && t.manifest != nil {
 		return nil, nil, NewEvidenceError("sealed_jsonl_truncated")
 	}
 	return recs, tails, nil

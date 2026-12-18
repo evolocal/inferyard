@@ -86,12 +86,23 @@ def _render_toml(doc: dict[str, TomlValue]) -> str:
 
 
 def fill_linux_template(
-    template: Path, out_dir: Path, *, bundle: str, assets: Path, results: Path, port: int = 48857
+    template: Path,
+    out_dir: Path,
+    *,
+    bundle: str,
+    assets: Path,
+    details: dict[str, CliPayload],
+    results: Path,
+    port: int = 48857,
 ) -> Path:
-    details = json.loads((assets / "assets.json").read_text(encoding="utf-8"))
+    model_info = details["model"]
+    template_info = details["template"]
+    engine_info = details["engine"]
+    if not isinstance(model_info, dict) or not isinstance(template_info, dict) or not isinstance(engine_info, dict):
+        raise SystemExit("config assets output missing model/template/engine details")
     startup_args = [
         "-m",
-        str(details["model"]["path"]),
+        str(model_info["path"]),
         "-ngl",
         "0",
         "-t",
@@ -135,11 +146,11 @@ def fill_linux_template(
         "REPLACE_DEVICE_ID": "ci-linux-x64",
         "REPLACE_MODEL_NAME": "SmolLM2 135M Instruct",
         "REPLACE_MODEL_REVISION": "local",
-        "REPLACE_MODEL_PATH": str(details["model"]["path"]),
+        "REPLACE_MODEL_PATH": str(model_info["path"]),
         "REPLACE_ASSET_DIR": assets.name,
-        "REPLACE_TEMPLATE_SHA256": details["template"]["sha256"],
-        "REPLACE_ENGINE_PATH": str(details["engine"]["path"]),
-        "REPLACE_ENGINE_SHA256": details["engine"]["sha256"],
+        "REPLACE_TEMPLATE_SHA256": str(template_info["sha256"]),
+        "REPLACE_ENGINE_PATH": str(engine_info["path"]),
+        "REPLACE_ENGINE_SHA256": str(engine_info["sha256"]),
         '"REPLACE_EXACT_STARTUP_ARGUMENTS"': ", ".join(json.dumps(item) for item in startup_args),
         'url = "http://127.0.0.1:48857"': f'url = "http://127.0.0.1:{port}"',
         "REPLACE_SELECTED_BUNDLE": bundle,
@@ -234,7 +245,7 @@ def prepare_linux_candidate(
         candidate_path.write_text(_render_toml(doc), encoding="utf-8")
         return candidate_path
     assets = bench_ops / "assets" / "local-model"
-    cli_fn(
+    _, payload = cli_fn(
         [
             "config",
             "assets",
@@ -246,11 +257,15 @@ def prepare_linux_candidate(
             str(assets),
         ]
     )
+    details = payload.get("details") if isinstance(payload, dict) else None
+    if not isinstance(details, dict):
+        raise SystemExit("config assets did not return details payload")
     return fill_linux_template(
         bench_ops / "configs" / "linux.example.toml",
         bench_ops,
         bundle=bundle,
         assets=assets,
+        details=details,
         results=results,
         port=port,
     )

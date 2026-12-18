@@ -213,7 +213,7 @@ func canRemoveSingleGGUFDir(parent, matchedRoot, ggufName string) bool {
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() ||
-			(name != ggufName && name != "source.json" && name != "model-assets.json" && !strings.HasSuffix(name, ".part")) {
+			(name != ggufName && name != "source.json" && !strings.HasSuffix(name, ".part")) {
 			return false
 		}
 	}

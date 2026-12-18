@@ -9,10 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -188,19 +186,6 @@ func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error)
 	}
 	p := reusedEP.ServerPID
 	return port, &p, reusedEP.ServedModel, nil
-}
-
-func saveJobReceipt(jobDir, jobID, runPath, state string) {
-	doc := map[string]any{
-		"job_id":      jobID,
-		"state":       state,
-		"status":      state,
-		"run_path":    runPath,
-		"finished_at": nowISO(time.Now),
-	}
-	if raw, err := canonicaljson.MarshalCompact(doc); err == nil {
-		_ = evidence.AtomicBytes(filepath.Join(jobDir, "job.json"), raw)
-	}
 }
 
 func mapJobFailure(ctx context.Context, err error) (TrialOutcome, error) {

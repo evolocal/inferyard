@@ -7,7 +7,6 @@ import (
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 )
 
@@ -16,17 +15,12 @@ const (
 	ComparisonFormatVersion = 6
 )
 
-var defaultToolVersion = embedded.ToolVersion()
-
-var comparisonSupportedFormats = []any{5, ComparisonFormatVersion}
+var comparisonSupportedFormats = []any{ComparisonFormatVersion}
 
 // BuildComparisonOptions configures offline pair comparison in BuildComparison and WriteComparison.
 type BuildComparisonOptions struct {
-	Mode          string
-	LeftOverhead  string
-	RightOverhead string
-	SourceRoots   [][2]string
-	LegacyV5      bool
+	Mode        string
+	SourceRoots [][2]string
 }
 
 // BuildComparison evaluates an offline pair comparison between leftDir and rightDir,
@@ -47,17 +41,6 @@ func buildComparisonWithLoaded(
 		}
 	}
 	formatVersion := ComparisonFormatVersion
-	if opts.LegacyV5 {
-		formatVersion = 5
-	}
-	if err := evidence.RequireVersion(
-		map[string]any{"version": formatVersion}, "version", comparisonSupportedFormats, "comparison",
-	); err != nil {
-		return nil, err
-	}
-	if (opts.LeftOverhead == "") != (opts.RightOverhead == "") {
-		return nil, evidence.NewEvidenceError("both_performance_overhead_sources_required")
-	}
 
 	var leftTD, rightTD *analysis.TrialData
 	if preloaded != nil {
@@ -74,31 +57,8 @@ func buildComparisonWithLoaded(
 		}
 	}
 
-	var perfEvidence []map[string]any
-	if opts.LeftOverhead != "" {
-		leftProof, err := LoadPerformanceEvidenceV3(
-			ctx, opts.LeftOverhead, leftDir, leftTD, leftTD.SourceRef, opts.SourceRoots, formatVersion == 5,
-		)
-		if err != nil {
-			return nil, err
-		}
-		rightProof, err := LoadPerformanceEvidenceV3(
-			ctx, opts.RightOverhead, rightDir, rightTD, rightTD.SourceRef, opts.SourceRoots, formatVersion == 5,
-		)
-		if err != nil {
-			return nil, err
-		}
-		if !evidence.ValuesEqual(leftProof["target_manifest_sha256"], leftTD.SourceRef["manifest_sha256"]) ||
-			!evidence.ValuesEqual(rightProof["target_manifest_sha256"], rightTD.SourceRef["manifest_sha256"]) {
-			return nil, evidence.NewEvidenceError("performance_target_changed_during_read")
-		}
-		perfEvidence = []map[string]any{leftProof, rightProof}
-	}
-
 	result, err := analysis.CompareTrials(leftTD, rightTD, analysis.CompareTrialsOptions{
-		Mode:                opts.Mode,
-		PerformanceEvidence: perfEvidence,
-		LegacyV5:            formatVersion == 5,
+		Mode: opts.Mode,
 	})
 	if err != nil {
 		return nil, err
@@ -126,9 +86,6 @@ func buildComparisonWithLoaded(
 	result["source_runs"] = []map[string]any{cloneMap(leftTD.SourceRef), cloneMap(rightTD.SourceRef)}
 	result["difference_direction"] = "right_minus_left"
 	result["sides"] = sides
-	if perfEvidence != nil {
-		result["performance_evidence"] = perfEvidence
-	}
 	return result, nil
 }
 
@@ -159,12 +116,6 @@ func WriteComparison(
 		return nil, err
 	}
 	sources := []string{leftDir, rightDir}
-	if opts.LeftOverhead != "" {
-		sources = append(sources, opts.LeftOverhead)
-	}
-	if opts.RightOverhead != "" {
-		sources = append(sources, opts.RightOverhead)
-	}
 	if outDir == "" {
 		return nil, evidence.NewEvidenceError("unsafe_evidence_path")
 	}
@@ -185,14 +136,9 @@ func WriteComparison(
 }
 
 func comparisonLocations(doc map[string]any) []map[string]any {
-	locs := make([]map[string]any, 0, 4)
+	locs := make([]map[string]any, 0, 2)
 	for _, ref := range asMapSlice(doc["source_runs"]) {
 		locs = append(locs, ref)
-	}
-	for _, proof := range asMapSlice(doc["performance_evidence"]) {
-		if src := asMap(proof["source"]); src != nil {
-			locs = append(locs, src)
-		}
 	}
 	return locs
 }

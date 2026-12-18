@@ -208,8 +208,8 @@ func exeFromRuntimeReceipt(receiptPath string) (string, error) {
 	relBin := stringField(doc, "engine_binary")
 	if relBin == "" {
 		profile := stringField(doc, "profile")
-		if profile != "" {
-			raw, pErr := fs.ReadFile(embedded.DataFS(), "runtime_profiles/"+profile+".json")
+		if profile != "" && !strings.ContainsAny(profile, "/\\") {
+			raw, pErr := fs.ReadFile(embedded.DataFS(), "community/profile/"+profile+".json")
 			if pErr == nil {
 				var pDoc map[string]any
 				if json.Unmarshal(raw, &pDoc) == nil {

@@ -131,7 +131,7 @@ func finalizeBundleDownloadWithCompanions(
 ) ([]map[string]any, int64, string, error) {
 	cleanup := func() {
 		if opts.Resume {
-			CleanupParts(outPath, "source.json.part", "model-assets.json.part")
+			CleanupParts(outPath, "source.json.part")
 			return
 		}
 		names := make([]string, 0, len(allowedParts))
@@ -207,15 +207,6 @@ func finalizeBundleDownloadWithCompanions(
 		cleanup()
 		return nil, 0, "", diskErr(err)
 	}
-	manifest := map[string]any{"definition": ModelAssetsDefinition, "path": outPath, "sha256": manifestSHA, "files": entries}
-	if err := writeJSONIndentedFile(outPath, "model-assets.json.part", manifest); err != nil {
-		cleanup()
-		return nil, 0, "", err
-	}
-	if err := os.Rename(filepath.Join(outPath, "model-assets.json.part"), filepath.Join(outPath, "model-assets.json")); err != nil {
-		cleanup()
-		return nil, 0, "", diskErr(err)
-	}
 	record := map[string]any{
 		"definition": ModelSourceDefinitionV3, "parser": ModelSourceParser,
 		"bytes": offset, "sha256": manifestSHA, "retrieved_at": utcNowISO(),
@@ -265,8 +256,8 @@ func acquireShardedGGUF(
 	usedCompanion := map[string]bool{}
 	shardNames := make([]string, total)
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true}
 	items := make([]stagedBundleItem, 0, total+len(companions))
 	authOrigin := authOriginForHost(source.Host(), token, opts.HFEndpoint)
 	resolveCompClient, cleanupCompClients := newCompanionClientResolver(opts, source.Platform, client)
@@ -460,8 +451,8 @@ func acquireDirectoryModel(
 		return nil, err
 	}
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true}
 	for i := range items {
 		part := partNameForRelPath(items[i].relPath, i, usedParts)
 		items[i].partName, allowedParts[part] = part, true

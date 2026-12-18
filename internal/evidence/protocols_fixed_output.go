@@ -107,14 +107,7 @@ func VerifyFixedOutputExecution(
 		}
 		body, err := trial.RequestBody(event)
 		if err != nil {
-			data, _ := asMap(event["data"])
-			evBody, _ := asMap(data["body"])
-			_, hasMsgHash := evBody["messages_sha256"]
-			if !strict && trial.layoutVersion == LayoutVersionV1 && !hasMsgHash && IsEvidenceCode(err, "request_snapshot_missing") {
-				body = nil
-			} else {
-				return err
-			}
+			return err
 		}
 		if !strict {
 			if body != nil && body["ignore_eos"] == true {

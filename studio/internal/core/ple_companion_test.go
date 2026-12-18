@@ -87,7 +87,6 @@ func TestCompanionGGUFDeleteReclaimsAndProtectsSharedSymlinks(t *testing.T) {
 		"companions": []map[string]any{{"role": "ple", "path": "Qwen4-PLE-Q8_0.gguf"}},
 	})
 	must(t, os.WriteFile(filepath.Join(modelDir, "source.json"), srcRaw, 0o644))
-	must(t, os.WriteFile(filepath.Join(modelDir, "model-assets.json"), []byte("{}"), 0o644))
 
 	u := UserSettings{WorkspaceRoot: ptr(ws)}
 	paths := &BoundPaths{Workspace: ws, Models: modelsRoot}

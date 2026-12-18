@@ -2,7 +2,6 @@ package evidence
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -11,48 +10,15 @@ import (
 var (
 	validRequestSnapshotRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*__[0-9]{6,}__(probe|warmup|formal)\.request\.json$`)
 
-	// Sidecars are auxiliary JSONL/JSON observation files whose read errors do not block core input reads.
+	// Sidecars are auxiliary JSONL observation files whose read errors do not block core input reads.
 	Sidecars = map[string]bool{
-		"environment.end.json": true,
-		"environment.jsonl":    true,
-		"schedule.jsonl":       true,
-		"external-cpu.jsonl":   true,
-	}
-
-	// InputFiles maps v1 input document kinds to their legacy physical filenames.
-	InputFiles = map[string]string{
-		"run":       "run.json",
-		"plan":      "plan.json",
-		"selection": "selection.json",
-		"config":    "config.frozen.json",
-		"bundle":    "bundle.json",
+		"environment.jsonl":  true,
+		"schedule.jsonl":     true,
+		"external-cpu.jsonl": true,
 	}
 
 	// InputKinds is the closed set of frozen input document names.
 	InputKinds = []string{"run", "plan", "selection", "config", "bundle"}
-
-	// ObservationFiles maps v1 (kind, stage) pairs to their legacy physical filenames.
-	ObservationFiles = map[[2]string]string{
-		{"parent", "prepare"}:                "parent.json",
-		{"service_binding", "prepare"}:       "service-binding.json",
-		{"service_reuse", "prepare"}:         "service-reuse.json",
-		{"safety_policy", "prepare"}:         "safety-policy.json",
-		{"environment", "start"}:             "environment.start.json",
-		{"environment", "end"}:               "environment.end.json",
-		{"service_properties", ""}:           "service.props.json",
-		{"engine_capabilities", "pre_idle"}:  "engine-capabilities.json",
-		{"recovery", "post_idle"}:            "recovery.json",
-		{"token_budgets", "prepare"}:         "token-budgets.v2.json",
-		{"input_target_check", "prepare"}:    "input-target-check.json",
-		{"collector", "prepare"}:             "collector.json",
-		{"observer", "prepare"}:              "observer.json",
-		{"boundary_observer", "prepare"}:     "boundary-observer.json",
-		{"effective_parameters", "ordinary"}: "effective-ordinary.json",
-		{"effective_parameters", "stream"}:   "effective-stream.json",
-		{"identity", ""}:                     "identity.json",
-		{"safety_check", "finalizing"}:       "safety-check.json",
-		{"execution_budget", "finalizing"}:   "execution-budget.json",
-	}
 
 	// BaseFiles is the required core file set for a sealed layout-2 manifest.
 	BaseFiles = map[string]bool{
@@ -65,27 +31,33 @@ var (
 		"schedule.jsonl":       true,
 	}
 
-	runInventoryFiles = map[string]bool{
-		"manifest.json": true, "run.json": true, "inputs.json": true,
-		"observations.jsonl": true, "request-bodies.jsonl": true,
-		"events.jsonl": true, "memory.jsonl": true, "plan.json": true,
-		"selection.json": true, "config.frozen.json": true,
-		"config.input.json": true, "config.input.toml": true,
-		"bundle.json": true, "migration.json": true, "requests.jsonl": true,
-	}
-
-	baselineObservations = map[[2]string]string{
-		{"environment", "start"}:         "environment.start.json",
-		{"environment", "end"}:           "environment.end.json",
-		{"collector", "prepare"}:         "collector.json",
-		{"boundary_observer", "prepare"}: "boundary-observer.json",
-	}
-
-	baselineLogs = map[string]bool{
-		"environment.jsonl":         true,
-		"schedule.jsonl":            true,
-		"external-cpu.jsonl":        true,
-		"request-environment.jsonl": true,
+	legacyLayout1Files = map[string]bool{
+		"config.input.json":      true,
+		"config.input.toml":      true,
+		"run.json":               true,
+		"plan.json":              true,
+		"selection.json":         true,
+		"config.frozen.json":     true,
+		"bundle.json":            true,
+		"parent.json":            true,
+		"service-binding.json":   true,
+		"service-reuse.json":     true,
+		"safety-policy.json":     true,
+		"environment.start.json": true,
+		"environment.end.json":   true,
+		"service.props.json":     true,
+		"engine-capabilities.json": true,
+		"recovery.json":          true,
+		"token-budgets.v2.json":  true,
+		"input-target-check.json": true,
+		"collector.json":         true,
+		"observer.json":          true,
+		"boundary-observer.json": true,
+		"effective-ordinary.json": true,
+		"effective-stream.json":  true,
+		"identity.json":          true,
+		"safety-check.json":      true,
+		"execution-budget.json":  true,
 	}
 )
 
@@ -144,19 +116,9 @@ func requireCurrentSourcesInRoot(root string, names []string) error {
 	return nil
 }
 
-func legacyLayout1FileSet() map[string]bool {
-	set := map[string]bool{"config.input.json": true, "config.input.toml": true}
-	for _, name := range InputFiles {
-		set[name] = true
-	}
-	for _, name := range ObservationFiles {
-		set[name] = true
-	}
-	return set
-}
-
-// IdentifyLayout determines whether reads represents layout v1 or layout v2 and rejects
-// mixed layouts, unsupported formats, layout version conflicts, or incomplete layout-2 manifests.
+// IdentifyLayout validates that reads represents layout v2 and rejects
+// legacy v1 layouts, mixed layouts, unsupported formats, layout version conflicts,
+// or incomplete layout-2 manifests.
 func IdentifyLayout(reads *TrialReads) (int, error) {
 	entries, err := os.ReadDir(reads.root)
 	if err != nil {
@@ -217,9 +179,8 @@ func IdentifyLayout(reads *TrialReads) (int, error) {
 				Message:           "unsupported_format",
 			}
 		}
-		legacy := legacyLayout1FileSet()
 		for name := range nameSet {
-			if legacy[name] || strings.HasSuffix(name, ".request.json") || strings.HasPrefix(name, "client-http-clean-") {
+			if legacyLayout1Files[name] || strings.HasSuffix(name, ".request.json") || strings.HasPrefix(name, "client-http-clean-") {
 				return 0, NewEvidenceError("mixed_evidence_layout")
 			}
 		}
@@ -251,89 +212,13 @@ func IdentifyLayout(reads *TrialReads) (int, error) {
 		nameSet["request-bodies.jsonl"] || nameSet["request-bodies.jsonl.gz"] {
 		return 0, NewEvidenceError("mixed_evidence_layout")
 	}
-	if !nameSet["run.json"] {
-		return 0, NewEvidenceError("run_evidence_missing")
-	}
-	runDoc, err := reads.CheckedJSON("run.json")
-	if err != nil {
-		return 0, err
-	}
-	if err := RequireCore(runDoc, "run"); err != nil {
-		return 0, err
-	}
-	return LayoutVersionV1, nil
-}
-
-// HasRunInventory reports whether root contains any trial run files.
-func HasRunInventory(root string) (bool, error) {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		name := e.Name()
-		if runInventoryFiles[CanonicalLogName(name)] || strings.HasSuffix(name, ".request.json") {
-			return true, nil
+	if nameSet["run.json"] {
+		return 0, &UnsupportedFormatError{
+			Artifact:          "run.evidence_layout_version",
+			SavedVersion:      1,
+			SupportedVersions: []int{LayoutVersionV2},
+			Message:           "unsupported_format",
 		}
 	}
-	return false, nil
+	return 0, NewEvidenceError("run_evidence_missing")
 }
-
-// BaselineEvidence reads standalone sensor directories without run identity.
-type BaselineEvidence struct {
-	root  string
-	reads *TrialReads
-}
-
-// NewBaselineEvidence opens a read-only standalone baseline sensor directory.
-func NewBaselineEvidence(root string) (*BaselineEvidence, error) {
-	resolved, err := resolveExistingBase(root)
-	if err != nil {
-		return nil, err
-	}
-	hasRun, err := HasRunInventory(resolved)
-	if err != nil {
-		return nil, err
-	}
-	if hasRun {
-		return nil, NewEvidenceError("baseline_evidence_contains_run")
-	}
-	reads, err := NewTrialReads(resolved)
-	if err != nil {
-		return nil, err
-	}
-	return &BaselineEvidence{root: resolved, reads: reads}, nil
-}
-
-func (b *BaselineEvidence) observationFile(kind, stage, key string) (string, error) {
-	if stage == "" && (kind == "collector" || kind == "boundary_observer") {
-		stage = "prepare"
-	}
-	name, ok := baselineObservations[[2]string{kind, stage}]
-	if !ok || key != "" {
-		return "", NewEvidenceError("invalid_baseline_observation_query")
-	}
-	return name, nil
-}
-
-func (b *BaselineEvidence) Observation(kind, stage, key string) (map[string]any, error) {
-	name, err := b.observationFile(kind, stage, key)
-	if err != nil {
-		return nil, err
-	}
-	exists, err := b.reads.Exists(name)
-	if err != nil || !exists {
-		return nil, err
-	}
-	return b.reads.CheckedJSONObject(name)
-}
-
-func (b *BaselineEvidence) CheckedJSONL(name string) ([]map[string]any, []string, error) {
-	logical := CanonicalLogName(name)
-	if !baselineLogs[logical] {
-		return nil, nil, NewEvidenceError("invalid_baseline_log_query")
-	}
-	return b.reads.CheckedJSONL(logical)
-}
-
-func (b *BaselineEvidence) Root() string { return filepath.Clean(b.root) }

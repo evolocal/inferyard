@@ -338,20 +338,3 @@ func (r *TrialReads) CheckInputErrors() error {
 	}
 	return nil
 }
-
-// Preload populates the single-read cache for common v1 observations and logs.
-func (r *TrialReads) Preload(manifestFiles map[string]any) {
-	for _, name := range []string{
-		"identity.json", "environment.start.json", "environment.end.json",
-		"service.props.json", "collector.json", "token-budgets.json", "token-budgets.v2.json",
-	} {
-		if _, ok := manifestFiles[name]; ok {
-			r.JSON(name)
-		}
-	}
-	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {
-		if _, ok := HasManifestFile(manifestFiles, name); ok {
-			r.JSONL(name)
-		}
-	}
-}

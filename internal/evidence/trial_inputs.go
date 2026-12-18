@@ -3,7 +3,6 @@ package evidence
 import (
 	"encoding/base64"
 	"errors"
-	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
 )
@@ -91,48 +90,18 @@ func ValidateInputsContainer(inputs map[string]any) error {
 	return nil
 }
 
-// ConfigurationSource returns the original persisted config input bytes (v1 or v2).
+// ConfigurationSource returns the original persisted config input bytes.
 func (t *TrialEvidence) ConfigurationSource() (*ConfigurationSource, error) {
-	if t.layoutVersion == LayoutVersionV2 {
-		if t.inputs["configuration_source"] == nil {
-			reason, _ := t.inputs["configuration_source_missing_reason"].(string)
-			return &ConfigurationSource{MissingReason: reason}, nil
-		}
-		src, _ := asMap(t.inputs["configuration_source"])
-		mt, _ := src["media_type"].(string)
-		content, _ := src["content"].(string)
-		raw, err := base64.StdEncoding.Strict().DecodeString(content)
-		if err != nil {
-			return nil, NewEvidenceError("invalid_inputs_container")
-		}
-		return &ConfigurationSource{MediaType: mt, Data: raw}, nil
+	if t.inputs["configuration_source"] == nil {
+		reason, _ := t.inputs["configuration_source_missing_reason"].(string)
+		return &ConfigurationSource{MissingReason: reason}, nil
 	}
-	var found []string
-	for _, name := range []string{"config.input.json", "config.input.toml"} {
-		ok, err := t.Exists(name)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			found = append(found, name)
-		}
-	}
-	if len(found) > 1 {
-		return nil, NewEvidenceError("configuration_source_conflict")
-	}
-	if len(found) == 0 {
-		return &ConfigurationSource{MissingReason: "not_persisted"}, nil
-	}
-	raw, err := t.reads.Bytes(found[0])
+	src, _ := asMap(t.inputs["configuration_source"])
+	mt, _ := src["media_type"].(string)
+	content, _ := src["content"].(string)
+	raw, err := base64.StdEncoding.Strict().DecodeString(content)
 	if err != nil {
-		return nil, err
-	}
-	if err := t.checkSealed(found[0]); err != nil {
-		return nil, err
-	}
-	mt := "application/json"
-	if strings.HasSuffix(found[0], ".toml") {
-		mt = "application/toml"
+		return nil, NewEvidenceError("invalid_inputs_container")
 	}
 	return &ConfigurationSource{MediaType: mt, Data: raw}, nil
 }

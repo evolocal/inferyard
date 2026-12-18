@@ -2,14 +2,12 @@ package evidence
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
 )
 
@@ -229,108 +227,4 @@ func generateRealV2Run(t *testing.T, root, runID string, withDerived bool) strin
 		t.Fatalf("Seal: %v", err)
 	}
 	return j.Dir()
-}
-
-func generateRealV1RunFromV2(t *testing.T, v2Dir, v1Dir string) string {
-	t.Helper()
-	ev, err := LoadTrialEvidence(v2Dir, LoadOptions{})
-	if err != nil {
-		t.Fatalf("LoadTrialEvidence(v2): %v", err)
-	}
-	if err := os.MkdirAll(v1Dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeCanonical := func(name string, v any) {
-		raw, err := canonicaljson.MarshalCompact(v)
-		if err != nil {
-			t.Fatalf("marshal %s: %v", name, err)
-		}
-		if err := os.WriteFile(filepath.Join(v1Dir, name), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, kind := range InputKinds {
-		doc, err := ev.Input(kind)
-		if err != nil {
-			t.Fatalf("v2 Input(%s): %v", kind, err)
-		}
-		writeCanonical(InputFiles[kind], doc)
-	}
-	for _, copyName := range []string{"events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl"} {
-		rc, _, err := OpenLog(v2Dir, copyName)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, err := io.ReadAll(rc)
-		_ = rc.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(v1Dir, copyName), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, spec := range []struct{ kind, stage, file string }{
-		{"environment", "start", "environment.start.json"},
-		{"environment", "end", "environment.end.json"},
-		{"service_properties", "post_idle", "service.props.json"},
-		{"identity", "post_probe", "identity.json"},
-		{"token_budgets", "prepare", "token-budgets.v2.json"},
-	} {
-		obs, err := ev.Observation(spec.kind, spec.stage, "")
-		if err != nil || obs == nil {
-			t.Fatalf("v2 Observation(%s, %s): %v", spec.kind, spec.stage, err)
-		}
-		writeCanonical(spec.file, obs)
-	}
-	if src, err := ev.ConfigurationSource(); err == nil && src != nil && len(src.Data) > 0 {
-		if err := os.WriteFile(filepath.Join(v1Dir, "config.input.toml"), src.Data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	reqIDs, err := ev.PreparedRequestIDs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	runDoc, _ := ev.Run()
-	runID := runDoc["run_id"].(string)
-	for i, reqID := range reqIDs {
-		rec, err := ev.PreparedRequest(reqID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		snapName, err := SnapshotFilename(runID, rec.Phase, i+1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeCanonical(snapName, rec.Body)
-	}
-	entries, err := os.ReadDir(v1Dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files := map[string]any{}
-	for _, e := range entries {
-		if e.IsDir() || e.Name() == "manifest.json" {
-			continue
-		}
-		sha, sz, err := SHA256File(filepath.Join(v1Dir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[e.Name()] = map[string]any{"sha256": sha, "bytes": sz, "derived": false}
-	}
-	manifest := map[string]any{
-		"schema_version": SchemaVersion,
-		"run_id":         runID,
-		"sealed":         true,
-		"files":          files,
-		"kind":           runDoc["kind"],
-		"execution_mode": runDoc["execution_mode"],
-		"origin":         runDoc["origin"],
-		"experiment_id":  runDoc["experiment_id"],
-		"trial_id":       runDoc["trial_id"],
-	}
-	writeCanonical("manifest.json", manifest)
-	return v1Dir
 }

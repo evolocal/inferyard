@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/osenv"
 	"inferyard/internal/osenv/grader"
-	"inferyard/internal/reporting"
-	"inferyard/internal/scoring"
 )
 
 func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[string]any {
@@ -51,7 +48,7 @@ func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[str
 	}
 }
 
-func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
+func TestRunnerOSOpsFullVerifyAndReport(t *testing.T) {
 	env := setupPrismTestEnv(t, 0)
 	t.Setenv(hostLockDirEnv, env.lockDir)
 
@@ -130,11 +127,5 @@ func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 		if req["execution_state"] != "completed" || req["quality_state"] != "pass" {
 			t.Fatalf("case %v expected completed/pass, got exec=%v quality=%v", req["case_id"], req["execution_state"], req["quality_state"])
 		}
-	}
-
-	// Offline rescore on the sealed run must also pass.
-	rescoreDir := filepath.Join(t.TempDir(), "rescore-out")
-	if _, err := reporting.WriteRescore(*res.EvidenceDir, rescoreDir, scoring.ScorerVersion, "verify os_ops e2e", "", "test"); err != nil {
-		t.Fatalf("WriteRescore failed on sealed os_ops run: %v", err)
 	}
 }

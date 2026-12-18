@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
@@ -60,14 +59,8 @@ func verifyPlanTarget(target string, isFile bool) int {
 			return handleVerifyError(err, false)
 		}
 	}
-	marker, err := evidence.ReadJSON(planPath)
-	if err != nil {
+	if _, err := evidence.ReadJSON(planPath); err != nil {
 		return handleVerifyError(err, false)
-	}
-	if obj, ok := marker.(map[string]any); ok {
-		if def, _ := obj["definition"].(string); strings.HasPrefix(def, "engine_fit_plan.") {
-			return handleVerifyError(evidence.NewEvidenceError("unsupported_verify_artifact"), false)
-		}
 	}
 	frozen, err := config.ReadFrozenPlan(planPath)
 	if err != nil {
