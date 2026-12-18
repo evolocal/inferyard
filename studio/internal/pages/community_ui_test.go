@@ -214,7 +214,8 @@ func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.
 	mem := int64(64) << 30
 	fam := "llama-cpp"
 	cpu := "Intel Core i9-14900K"
-	gpu := "NVIDIA GeForce RTX 4090"
+	evidenceGPU := "NVIDIA GeForce RTX 4090"
+	explicitGPU := "NVIDIA GeForce RTX 5090"
 
 	runDir := writeRunWithObs(map[string]any{
 		"cpu_model":          cpu,
@@ -222,7 +223,7 @@ func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.
 		"gpu": map[string]any{
 			"backend": "cuda",
 			"source":  "nvidia-smi",
-			"devices": []any{map[string]any{"name": gpu}},
+			"devices": []any{map[string]any{"name": evidenceGPU}},
 		},
 	})
 
@@ -232,7 +233,7 @@ func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.
 		Facets: inferyard.StudioFacets{BundleLabel: "zh-core-v3 · 3.1.0"},
 		Profile: inferyard.StudioProfile{
 			Engine:  inferyard.StudioEngine{Adapter: "llama_cpp_server_v1", Backend: "cuda", Family: &fam},
-			Machine: inferyard.StudioMachine{CPU: &cpu, GPU: &gpu, MemoryTotalBytes: &mem},
+			Machine: inferyard.StudioMachine{CPU: &cpu, GPU: &explicitGPU, MemoryTotalBytes: &mem},
 		},
 		Dashboard: inferyard.StudioDashboard{
 			Quality:    inferyard.StudioQuality{StudioCounts: inferyard.StudioCounts{Numerator: &num, Denominator: &den}, Complete: true},
@@ -240,16 +241,16 @@ func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.
 		},
 	}
 
-	// Explicit Machine.GPU propagates into community HardwareLabel & HardwareClass.
+	// Explicit Machine.GPU takes precedence over underlying evidence GPU.
 	payload, err := buildSubmissionFromReportRun(runDir, run, "public", "")
 	if err != nil {
 		t.Fatalf("buildSubmissionFromReportRun(explicit GPU): %v", err)
 	}
-	wantDiscrete := "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB"
-	if payload.HardwareLabel != wantDiscrete {
-		t.Fatalf("explicit GPU HardwareLabel = %q, want %q", payload.HardwareLabel, wantDiscrete)
+	wantExplicit := "NVIDIA GeForce RTX 5090 · Intel Core i9-14900K · 64GB"
+	if payload.HardwareLabel != wantExplicit {
+		t.Fatalf("explicit GPU HardwareLabel = %q, want %q", payload.HardwareLabel, wantExplicit)
 	}
-	if payload.HardwareClass != "nvidia-geforce-rtx-4090-intel-core-i9-14900k-64gb" {
+	if payload.HardwareClass != "nvidia-geforce-rtx-5090-intel-core-i9-14900k-64gb" {
 		t.Fatalf("explicit GPU HardwareClass = %q", payload.HardwareClass)
 	}
 
@@ -260,6 +261,7 @@ func TestBuildSubmissionFromReportRunPreservesAndBackfillsMachineGPU(t *testing.
 	if err != nil {
 		t.Fatalf("buildSubmissionFromReportRun(legacy nil GPU): %v", err)
 	}
+	wantDiscrete := "NVIDIA GeForce RTX 4090 · Intel Core i9-14900K · 64GB"
 	if legacyPayload.HardwareLabel != wantDiscrete {
 		t.Fatalf("legacy backfill HardwareLabel = %q, want %q", legacyPayload.HardwareLabel, wantDiscrete)
 	}

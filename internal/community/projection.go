@@ -363,26 +363,28 @@ func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLa
 	return truncateRunes(label, 160)
 }
 
-func resolveStudioRunHardware(runDir string, in StudioRunInput) string {
+func backfillStudioRunHardware(runDir string, in *StudioRunInput) {
+	if runDir == "" {
+		return
+	}
 	gpu := strings.TrimSpace(in.MachineGPU)
 	cpu := strings.TrimSpace(in.MachineCPU)
 	ram := strings.TrimSpace(in.MachineRAMLabel)
-	mem := in.MachineMemoryTotalBytes
-	missingMem := ram == "" && (mem == nil || *mem <= 0)
-	if runDir != "" && (gpu == "" || cpu == "" || missingMem) {
-		fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
-		if gpu == "" {
-			gpu = fbGPU
-		}
-		if cpu == "" {
-			cpu = fbCPU
-		}
-		if missingMem {
-			ram = fbRAM
-			mem = fbMem
-		}
+	missingMem := ram == "" && (in.MachineMemoryTotalBytes == nil || *in.MachineMemoryTotalBytes <= 0)
+	if gpu != "" && cpu != "" && !missingMem {
+		return
 	}
-	return formatHardwareLabel(gpu, cpu, ram, mem, in.ProfileHardwareLabel)
+	fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
+	if gpu == "" {
+		in.MachineGPU = fbGPU
+	}
+	if cpu == "" {
+		in.MachineCPU = fbCPU
+	}
+	if missingMem {
+		in.MachineRAMLabel = fbRAM
+		in.MachineMemoryTotalBytes = fbMem
+	}
 }
 
 func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFields, error) {
@@ -419,7 +421,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		passRate:        passRate,
 		categoryScores:  sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
 		peakMemBytes:    peakMem,
-		hardwareLabel:   resolveStudioRunHardware(runDir, in),
+		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
 		metrics:         reportMetricsFromInput(runDir, in),
 	}, nil
 }
@@ -501,6 +503,7 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	if err != nil {
 		return SubmissionPayload{}, err

@@ -151,7 +151,9 @@ func tryExtractFromStudioJSON(runDir string) (projectedRunFields, bool, error) {
 	if err := json.Unmarshal(doc.Runs[0], &run); err != nil {
 		return projectedRunFields{}, false, err
 	}
-	fields, err := extractFromStudioRunInput(runDir, run.toInput())
+	in := run.toInput()
+	backfillStudioRunHardware(runDir, &in)
+	fields, err := extractFromStudioRunInput(runDir, in)
 	return fields, true, err
 }
 
