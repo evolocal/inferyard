@@ -1,11 +1,13 @@
 package pages
 
 import (
+	"image/color"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -170,4 +172,69 @@ func TestHoveredUndoWithSyncNotifyAutoDismissesRestoredToast(t *testing.T) {
 	tt.Advance(3 * time.Second)
 	settleFrames(tt)
 	requireNoTexts(t, tt, "已恢复引擎注册")
+}
+
+func TestFullShellToastTracksStudioThemeAndDarkSwitch(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	s := readyState("overview")
+	var view func()
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		view()
+	}, 1280, 900)
+	defer tt.Close()
+	settleFrames(tt)
+
+	rgbAt := func(x, y int) color.RGBA {
+		return color.RGBAModel.Convert(tt.Image().At(x, y)).(color.RGBA)
+	}
+	nearColor := func(got color.RGBA, wantR, wantG, wantB uint8) bool {
+		diff := func(a, b uint8) int {
+			if a > b {
+				return int(a - b)
+			}
+			return int(b - a)
+		}
+		return diff(got.R, wantR) <= 4 && diff(got.G, wantG) <= 4 && diff(got.B, wantB) <= 4
+	}
+
+	s.updateView(func() { s.enqueueProgressToast("prog-theme", "正在生成报告…") })
+	settleFrames(tt)
+	info := requireRole(t, tt, ui.RoleStatus, "正在生成报告…")
+	borderX := int(info.Bounds.X + info.Bounds.W/2)
+	borderY := int(info.Bounds.Y)
+	fillY := int(info.Bounds.Y + 4)
+
+	// Light mode uses Studio palette border (#DCE1EA), not MyGo default (#D9D9DE), and white elevated fill (#FFFFFF).
+	if got := rgbAt(borderX, borderY); !nearColor(got, 0xDC, 0xE1, 0xEA) {
+		t.Fatalf("light toast border = #%02X%02X%02X, want Studio #DCE1EA", got.R, got.G, got.B)
+	}
+	if got := rgbAt(borderX, fillY); !nearColor(got, 0xFF, 0xFF, 0xFF) {
+		t.Fatalf("light toast fill = #%02X%02X%02X, want Studio #FFFFFF", got.R, got.G, got.B)
+	}
+
+	// Switching system appearance to dark updates the ALREADY-VISIBLE progress toast to Studio dark surface (#242934) and border (#343B49).
+	tt.SetDark(true)
+	settleFrames(tt)
+	if got := rgbAt(borderX, fillY); !nearColor(got, 0x24, 0x29, 0x34) {
+		t.Fatalf("dark live toast fill = #%02X%02X%02X, want Studio #242934", got.R, got.G, got.B)
+	}
+	if got := rgbAt(borderX, borderY); !nearColor(got, 0x34, 0x3B, 0x49) {
+		t.Fatalf("dark live toast border = #%02X%02X%02X, want Studio #343B49", got.R, got.G, got.B)
+	}
+
+	// A fresh dark-mode toast also uses Studio dark border (#343B49) and fill (#242934).
+	s.updateView(func() { s.enqueueStatusToast("深色模式新提示") })
+	settleFrames(tt)
+	darkInfo := requireRole(t, tt, ui.RoleStatus, "深色模式新提示")
+	dx, dy := int(darkInfo.Bounds.X+darkInfo.Bounds.W/2), int(darkInfo.Bounds.Y)
+	if got := rgbAt(dx, dy); !nearColor(got, 0x34, 0x3B, 0x49) {
+		t.Fatalf("new dark toast border = #%02X%02X%02X, want Studio #343B49", got.R, got.G, got.B)
+	}
+	if got := rgbAt(dx, dy+4); !nearColor(got, 0x24, 0x29, 0x34) {
+		t.Fatalf("new dark toast fill = #%02X%02X%02X, want Studio #242934", got.R, got.G, got.B)
+	}
 }
