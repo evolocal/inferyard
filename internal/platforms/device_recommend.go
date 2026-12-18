@@ -1,6 +1,10 @@
 package platforms
 
-import "sort"
+import (
+	"sort"
+
+	"inferyard/internal/catalog"
+)
 
 var recommendationLimitations = []string{
 	"memory_estimates_require_live_preflight",
@@ -101,10 +105,34 @@ func recommendCandidateMode(hw recommendHardwareState, gpu map[string]any, hostF
 	}
 }
 
-func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, modelLoaded bool) map[string]any {
+func estimateRecommendStartupBytes(model map[string]any, size, ctxSize int64) int64 {
+	arch := catalog.ModelKVArch{
+		BlockCount:         asInt64Default(model["block_count"], 0),
+		KVHeadCount:        asInt64Default(model["head_count_kv"], 0),
+		HeadDim:            asInt64Default(model["head_dim"], 0),
+		KVElementsPerToken: asInt64Default(model["kv_elements_per_token"], 0),
+	}
+	if _, _, totalGB, ok := catalog.EstimateModelMemoryWithArch(size, ctxSize, 1.0, arch); ok {
+		return max(size, int64(totalGB*float64(GIB)))
+	}
+	return max(size, 256*MIB)
+}
+
+func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, modelLoaded bool, targetContext int64) map[string]any {
 	size := asInt64Default(model["size_bytes"], 0)
+	ctxSize := targetContext
+	if ctxSize <= 0 {
+		ctxLen := asInt64Default(model["context_length"], 0)
+		if ctxLen <= 0 {
+			ctxLen = 4096
+		}
+		ctxSize = min(int64(8192), ctxLen)
+	}
+	startup := estimateRecommendStartupBytes(model, size, ctxSize)
 	gpuEstimate := int64(float64(size)*1.2) + GPUReserve
-	startup := size + GIB
+	if targetContext > 0 {
+		gpuEstimate = max(gpuEstimate, startup)
+	}
 	var availVal int64
 	if hw.availPtr != nil {
 		availVal = *hw.availPtr
@@ -127,10 +155,6 @@ func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, mo
 	if mode != "metal" {
 		estGPUMem = gpuEstimate
 	}
-	ctxLen := asInt64Default(model["context_length"], 0)
-	if ctxLen <= 0 {
-		ctxLen = 4096
-	}
 	return map[string]any{
 		"model_path":                 model["path"],
 		"model_name":                 model["name"],
@@ -140,7 +164,7 @@ func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, mo
 		"estimated_gpu_memory_bytes": estGPUMem,
 		"min_available_memory_bytes": reserve,
 		"min_disk_bytes":             5 * GIB,
-		"context_size":               min(int64(8192), ctxLen),
+		"context_size":               ctxSize,
 		"threads":                    hw.threads,
 		"reason":                     modeReason,
 	}
@@ -220,13 +244,20 @@ func resolveRecommendDecision(
 
 // Recommend selects an explicit local execution mode for discovered GGUF models, matching device_preflight.py:recommend.
 func Recommend(hardware map[string]any, models []map[string]any, modelLoaded bool) map[string]any {
+	return RecommendWithContext(hardware, models, modelLoaded, 0)
+}
+
+// RecommendWithContext selects a local execution mode using targetContext for
+// memory estimation when targetContext > 0, or the default min(8192, model context)
+// cap when targetContext <= 0.
+func RecommendWithContext(hardware map[string]any, models []map[string]any, modelLoaded bool, targetContext int64) map[string]any {
 	hw := detectRecommendHardwareState(hardware)
 	candidates := []map[string]any{}
 	for _, model := range models {
 		if asString(model["status"]) != "available" || model["chat_template_available"] == false {
 			continue
 		}
-		candidates = append(candidates, buildRecommendCandidate(model, hw, modelLoaded))
+		candidates = append(candidates, buildRecommendCandidate(model, hw, modelLoaded, targetContext))
 	}
 	sortRecommendCandidates(candidates)
 

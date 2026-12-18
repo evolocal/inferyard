@@ -308,7 +308,11 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		}
 		selected, err = candDirectModelSelection(ctx, resolvedModel, results, plat.System, opts)
 	} else {
-		selected, err = candSelectedPreflight(preflight, plat.System)
+		targetCtx, ctxErr := candTargetContextSize(opts)
+		if ctxErr != nil {
+			return nil, ctxErr
+		}
+		selected, err = candSelectedPreflight(preflight, plat.System, targetCtx)
 	}
 	if err != nil {
 		return nil, err
@@ -399,4 +403,79 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		ctx, rawOut, preflight, plat.System, cfg, bundle, inputs, assets,
 		modelID, engineID, templateRaw, templatePath, resolvedBundlePath, results,
 	)
+}
+
+func candTargetContextSize(opts CreateCandidateOptions) (int64, error) {
+	if opts.ContextSize == nil {
+		return 0, nil
+	}
+	if opts.Profile == "context-speed" && config.ContextSpeedCases()[*opts.ContextSize] == "" {
+		return 0, provisioning.NewPrepError("context_unsupported", 2, nil)
+	}
+	if *opts.ContextSize <= 0 {
+		return 0, nil
+	}
+	return int64(*opts.ContextSize), nil
+}
+
+func candRecommendationBlockedError(rec map[string]any) error {
+	if rec != nil {
+		if reason := strVal(rec["reason"]); reason != "" {
+			return provisioning.NewPrepError(reason, 2, nil)
+		}
+	}
+	return provisioning.NewPrepError("device_preflight_blocked", 2, nil)
+}
+
+func candCheckModelsContextCapacity(models []map[string]any, preferredPath string, targetContext int64) error {
+	if targetContext <= 0 {
+		return nil
+	}
+	available := make([]map[string]any, 0, len(models))
+	var preferred map[string]any
+	for _, m := range models {
+		if strVal(m["status"]) != "available" || m["chat_template_available"] == false {
+			continue
+		}
+		available = append(available, m)
+		if preferredPath != "" && strVal(m["path"]) == preferredPath {
+			preferred = m
+		}
+	}
+	if len(available) == 0 {
+		return nil
+	}
+	checkList := available
+	if preferred != nil {
+		checkList = []map[string]any{preferred}
+	}
+	bestMax := int64(0)
+	for _, m := range checkList {
+		maxCtx, ok := strictInt(m["context_length"])
+		known := ok && maxCtx > 0
+		if !known {
+			if p := strVal(m["path"]); p != "" {
+				if meta, _, err := candReadGGUFTemplate(p); err == nil {
+					known = true
+					arch := strVal(meta["general.architecture"])
+					if v, okM := strictInt(meta[arch+".context_length"]); okM && v > 0 {
+						maxCtx = v
+					}
+				}
+			}
+		}
+		if !known || maxCtx >= targetContext {
+			return nil
+		}
+		if maxCtx > bestMax {
+			bestMax = maxCtx
+		}
+	}
+	if bestMax > 0 {
+		return provisioning.NewPrepError("model_context_unsupported", 2, map[string]any{
+			"requested_context_size": targetContext,
+			"max_context_size":       bestMax,
+		})
+	}
+	return provisioning.NewPrepError("model_context_unsupported", 2, nil)
 }

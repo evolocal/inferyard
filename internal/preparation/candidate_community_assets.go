@@ -57,7 +57,7 @@ func candStatIdentity(rawPath string) (config.FileIdentity, error) {
 	}, nil
 }
 
-func candSelectedPreflight(path, system string) (map[string]any, error) {
+func candSelectedPreflight(path, system string, targetContext int64) (map[string]any, error) {
 	parsed, err := readStrictJSON(path, "invalid_input")
 	if err != nil {
 		return nil, err
@@ -77,8 +77,38 @@ func candSelectedPreflight(path, system string) (map[string]any, error) {
 		return nil, provisioning.NewPrepError("device_preflight_blocked", 2, nil)
 	}
 	rec, ok := report["recommendation"].(map[string]any)
+	if targetContext > 0 {
+		if rawModels, hasModels := report["models"].([]any); hasModels && len(rawModels) > 0 {
+			preferredPath := ""
+			if rec != nil {
+				if sel, okSel := rec["selected"].(map[string]any); okSel && sel != nil {
+					preferredPath = strVal(sel["model_path"])
+				}
+			}
+			models := make([]map[string]any, 0, len(rawModels))
+			var preferredModel map[string]any
+			for _, item := range rawModels {
+				if m, okM := item.(map[string]any); okM && m != nil {
+					models = append(models, m)
+					if preferredPath != "" && strVal(m["path"]) == preferredPath {
+						preferredModel = m
+					}
+				}
+			}
+			if len(models) > 0 {
+				if err := candCheckModelsContextCapacity(models, preferredPath, targetContext); err != nil {
+					return nil, err
+				}
+				evalModels := models
+				if preferredModel != nil {
+					evalModels = []map[string]any{preferredModel}
+				}
+				rec, ok = platforms.RecommendWithContext(hw, evalModels, false, targetContext), true
+			}
+		}
+	}
 	if !ok || rec == nil || strVal(rec["status"]) != "recommended" {
-		return nil, provisioning.NewPrepError("device_preflight_blocked", 2, nil)
+		return nil, candRecommendationBlockedError(rec)
 	}
 	sel, ok := rec["selected"].(map[string]any)
 	if !ok || sel == nil || strVal(sel["model_path"]) == "" {
@@ -232,7 +262,14 @@ func candRecommendModel(ctx context.Context, modelPath, results string, opts Cre
 	if err != nil {
 		return nil, err
 	}
-	return platforms.Recommend(hw, models, false), nil
+	targetCtx, err := candTargetContextSize(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := candCheckModelsContextCapacity(models, "", targetCtx); err != nil {
+		return nil, err
+	}
+	return platforms.RecommendWithContext(hw, models, false, targetCtx), nil
 }
 
 func candFreshMacOS(ctx context.Context, selected map[string]any, results string, opts CreateCandidateOptions) (map[string]any, error) {
@@ -241,7 +278,7 @@ func candFreshMacOS(ctx context.Context, selected map[string]any, results string
 		return nil, err
 	}
 	if strVal(fresh["status"]) != "recommended" {
-		return nil, provisioning.NewPrepError("device_preflight_blocked", 2, nil)
+		return nil, candRecommendationBlockedError(fresh)
 	}
 	current, ok := fresh["selected"].(map[string]any)
 	if !ok || current == nil {
@@ -259,11 +296,7 @@ func candDirectModelSelection(ctx context.Context, modelPath, results, system st
 		return nil, err
 	}
 	if strVal(rec["status"]) != "recommended" {
-		reason := strVal(rec["reason"])
-		if reason == "" {
-			reason = "device_preflight_blocked"
-		}
-		return nil, provisioning.NewPrepError(reason, 2, nil)
+		return nil, candRecommendationBlockedError(rec)
 	}
 	sel, ok := rec["selected"].(map[string]any)
 	if !ok || sel == nil {
