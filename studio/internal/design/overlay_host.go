@@ -98,13 +98,6 @@ func withOverlaySlot(slot *overlaySlot, fn func()) {
 	fn()
 }
 
-// HasOverlayHost reports whether a persistent OverlayHost is active in the
-// current window context.
-func HasOverlayHost() bool {
-	h := overlayHostFor()
-	return h != nil && h.active
-}
-
 // OverlayHost mounts a persistent host for DialogFrame and DrawerFrame overlays
 // outside reactive view sections so open modals keep their overlay layer,
 // entrance/exit animations, modal z-order, scroll position, and text-input
@@ -134,8 +127,7 @@ func currentSlotTheme() *ui.Theme {
 	return ui.Untrack(c.Theme)
 }
 
-func (h *overlayHost) claim(key overlaySlotKey, open *ui.Signal[bool], update func(*overlaySlot)) *overlaySlot {
-	th := currentSlotTheme()
+func (h *overlayHost) claim(key overlaySlotKey, open *ui.Signal[bool], th *ui.Theme, update func(*overlaySlot)) *overlaySlot {
 	if existing, ok := h.byKey[key]; ok {
 		existing.refs++
 		existing.openSig = open
@@ -194,6 +186,7 @@ func mountHostedOverlay(
 	explicitKey string,
 	update func(*overlaySlot),
 ) {
+	declaredTheme := currentSlotTheme()
 	slotKey := overlaySlotKey{kind: kind, key: open}
 	if explicitKey != "" {
 		slotKey.key = explicitKey
@@ -210,12 +203,12 @@ func mountHostedOverlay(
 	claim := func() {
 		if claimed != nil {
 			claimed.openSig = open
-			claimed.theme.Set(currentSlotTheme())
+			claimed.theme.Set(declaredTheme)
 			update(claimed)
 			claimed.rev.Update(func(n uint64) uint64 { return n + 1 })
 			return
 		}
-		claimed = host.claim(slotKey, open, update)
+		claimed = host.claim(slotKey, open, declaredTheme, update)
 	}
 	ui.OnCleanup(release)
 	ui.Watch(open.Get, func(isOpen, _ bool) {
@@ -249,6 +242,7 @@ func withHostedTheme(slot *overlaySlot, fn func()) {
 			style.Top(0),
 			style.Right(0),
 			style.Bottom(0),
+			style.Background(style.Transparent),
 		).Children(fn)
 		return
 	}
@@ -425,7 +419,7 @@ func renderHostedDrawer(slot *overlaySlot) {
 						animateBody := !slot.contentShown
 						slot.contentShown = true
 						withOverlaySlot(slot, func() {
-							buildDrawerPanelContent(opts, curW, animateBody, slot.build)
+							buildDrawerPanel(opts, nil, curW, false, animateBody, slot.build)
 						})
 					})
 				})

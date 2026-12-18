@@ -345,6 +345,10 @@ func TestFeedbackDialogTypingAndBackgroundRefreshDoNotReplayPopupOrStealFocus(t 
 	if beforeInk == 0 {
 		t.Fatalf("expected non-zero settled heading ink inside %+v", headingRect)
 	}
+	// Underlying sidebar content must remain visible through the translucent backdrop.
+	if sidebarInk := feedbackDialogHeadingInk(tt.Image(), ui.Rect{X: 12, Y: 70, W: 180, H: 400}); sidebarInk == 0 {
+		t.Fatal("expected underlying sidebar content to remain visible through feedback dialog backdrop")
+	}
 
 	// Typing character-by-character in Title must not bump uiRev, replay the
 	// entrance animation, or drop focus from the title textbox.

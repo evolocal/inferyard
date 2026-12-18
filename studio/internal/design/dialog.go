@@ -243,26 +243,39 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 	})
 }
 
-func buildDrawerPanelContent(options DrawerFrameOptions, initialWidth float32, animateBody bool, build func(panel ui.Element)) ui.Element {
+func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, animateSheet, animateBody bool, build func(panel ui.Element)) ui.Element {
 	c := ui.Current()
 	t := TokensOf()
 	w := c.Size().Peek().Width
+	sizeAttrs := []style.Attr{
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Grow(1),
+		style.MinHeight(0),
+	}
+	if panelWidth != nil {
+		sizeAttrs = []style.Attr{
+			style.Width(panelWidth),
+			style.MaxWidth(style.Percent(92)),
+			style.Height(style.Fill),
+			style.NoShrink(true),
+		}
+	}
 	panel := ApplyShadow(
 		ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(options.Label).
-			Style(
-				style.Width(style.Fill),
-				style.Height(style.Fill),
-				style.Grow(1),
-				style.MinHeight(0),
+			Style(append(sizeAttrs,
 				style.Padding(t.Space.Inset.Surface),
 				style.Gap(t.Space.Rel.Group),
 				style.Background(t.Color.Elevated),
 				style.BorderWidth(1),
 				style.BorderColor(t.Color.BorderDefault),
 				style.TextColor(t.Color.FgPrimary),
-			),
+			)...),
 		t.Elevation.LG,
 	)
+	if animateSheet {
+		SheetEntrance(panel, initialWidth)
+	}
 	panel.OnClick(func() {})
 	effPanelW := panel.LayoutBounds().W
 	if effPanelW <= 0 {
@@ -277,50 +290,6 @@ func buildDrawerPanelContent(options DrawerFrameOptions, initialWidth float32, a
 		if animateBody {
 			ContentEntrance(body, MotionSheet, 8, 0)
 		}
-		body.Children(func() {
-			if build != nil {
-				WithContainerWidthHint(drawerInnerW, func() {
-					build(panel)
-				})
-			}
-		})
-	})
-	return panel
-}
-
-func buildDrawerPanel(options DrawerFrameOptions, panelWidth func() float32, initialWidth float32, build func(panel ui.Element)) ui.Element {
-	c := ui.Current()
-	t := TokensOf()
-	w := c.Size().Peek().Width
-	panel := ApplyShadow(
-		ui.Column().Lang(ContextLocale()).Role(ui.RoleDialog).Label(options.Label).
-			Style(
-				style.Width(panelWidth),
-				style.MaxWidth(style.Percent(92)),
-				style.Height(style.Fill),
-				style.NoShrink(true),
-				style.Padding(t.Space.Inset.Surface),
-				style.Gap(t.Space.Rel.Group),
-				style.Background(t.Color.Elevated),
-				style.BorderWidth(1),
-				style.BorderColor(t.Color.BorderDefault),
-				style.TextColor(t.Color.FgPrimary),
-			),
-		t.Elevation.LG,
-	)
-	SheetEntrance(panel, initialWidth)
-	panel.OnClick(func() {})
-	effPanelW := panel.LayoutBounds().W
-	if effPanelW <= 0 {
-		effPanelW = initialWidth
-		if w > 0 {
-			effPanelW = min(effPanelW, w*0.92)
-		}
-	}
-	drawerInnerW := max(float32(240), effPanelW-t.Space.Inset.Surface*2-2)
-	panel.Children(func() {
-		body := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Gap(t.Space.Rel.Group))
-		ContentEntrance(body, MotionSheet, 8, 0)
 		body.Children(func() {
 			if build != nil {
 				WithContainerWidthHint(drawerInnerW, func() {
@@ -395,6 +364,8 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 					options,
 					func() float32 { return panelWidthFor(size.Get().Width) },
 					panelWidthFor(size.Peek().Width),
+					true,
+					true,
 					build,
 				)
 			})
