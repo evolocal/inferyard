@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -100,22 +101,6 @@ func renderSweepSmokeRowReason(rec core.SweepRecord, it core.SweepItem, rowTips 
 	}
 }
 
-func renderSweepDetailSmokeSummary(rec core.SweepRecord, it core.SweepItem) bool {
-	summary := sweepSmokeSummaryText(rec, it)
-	if it.Status == core.SweepItemSmokeBlocked {
-		smBadge(sweepItemStatusLabelFor(it.Status), stateWarning, badgeDot)
-		if summary != "" {
-			captionNum(summary).Style(s.SingleLine(true))
-		}
-		return true
-	}
-	if summary != "" {
-		captionNum(summary).Style(s.SingleLine(true))
-		return true
-	}
-	return false
-}
-
 func formatSweepPairedFlips(pf *tuning.PairedFlips) string {
 	if pf == nil || (pf.NewPass == 0 && pf.NewFail == 0) {
 		return ""
@@ -151,39 +136,64 @@ func renderSweepTuningBadges(it core.SweepItem) {
 	}
 }
 
+func sweepStatusWarningFlags(rec core.SweepRecord, it core.SweepItem) []string {
+	var flags []string
+	if it.Exclusivity == core.ExclusivityExternal {
+		flags = append(flags, tr("sweep.result.interfered"))
+	}
+	if it.Lossy {
+		flags = append(flags, tr("sweep.result.lossy"))
+	}
+	if it.ParamMismatchCount > 0 {
+		flags = append(flags, tr("sweep.result.param_mismatch"))
+	}
+	switch it.NoiseStatus {
+	case tuning.NoisePaused:
+		flags = append(flags, tr("sweep.result.noise_paused"))
+	case tuning.NoiseNoisy:
+		flags = append(flags, tr("sweep.result.noise_noisy"))
+	}
+	if core.SweepUnranked(it, core.SweepDisplayMetric(rec)) {
+		flags = append(flags, tr("sweep.result.unranked"))
+	} else if sweepBelowFloor(rec, it) {
+		flags = append(flags, tr("sweep.result.below_floor"))
+	}
+	return flags
+}
+
 func renderSweepRowStatusCell(rec core.SweepRecord, it core.SweepItem, width float32, asCell bool) {
-	attrs := []s.Attr{s.NoShrink(true), s.MinWidth(0), s.Gap(tokens().Space.Rel.Atomic), s.Align(s.Start)}
+	t := tokens()
+	attrs := []s.Attr{s.NoShrink(true), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic), s.Align(s.Center), s.Wrap(true)}
 	if width > 0 {
 		attrs = append(attrs, s.Width(width))
 	}
-	col := ui.Column().Style(attrs...)
+	row := ui.Row().Style(attrs...)
 	if asCell {
-		col.Role(ui.RoleCell)
+		row.Role(ui.RoleCell)
 	}
-	col.Children(func() {
+	row.Children(func() {
 		live := rec.State == core.SweepStateRunning && it.Status == core.SweepItemRunning
 		badge(sweepItemStatusLabelFor(it.Status), sweepItemStateKind(it.Status), badgeOptions{Size: sizeSM, Style: badgeDot, Live: live})
-		if it.Exclusivity == core.ExclusivityExternal {
-			badge(tr("sweep.result.interfered"), stateWarning, badgeOptions{Size: sizeSM})
-		}
-		renderSweepTuningBadges(it)
-		if core.SweepUnranked(it, core.SweepDisplayMetric(rec)) {
-			badge(tr("sweep.result.unranked"), stateNeutral, badgeOptions{Size: sizeSM, Style: badgeOutline})
-		} else if sweepBelowFloor(rec, it) {
-			badge(tr("sweep.result.below_floor"), stateWarning, badgeOptions{Size: sizeSM, Style: badgeOutline})
+		if flags := sweepStatusWarningFlags(rec, it); len(flags) > 0 {
+			tip := strings.Join(flags, tr("common.list_separator"))
+			if chip := overflowBadgeChip(len(flags), tip); chip.Valid() {
+				chip.Label(fmt.Sprintf("+%d · %s", len(flags), tip))
+			}
 		}
 	})
 }
 
 func renderSweepPassRateValue(pass sweepPassRateDisplay) {
 	t := tokens()
-	ui.Box().Style(s.Width(6), s.Height(6), s.Radius(t.Radius.Full), s.NoShrink(true), s.Background(pass.dot))
-	pEl := ui.Text(pass.primary).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.MinWidth(0), s.SingleLine(true))
-	hoverTooltipIfTruncated(pEl, pass.primary, pass.primary, t.Type.Caption, 600)
-	if pass.counts != "" {
-		cEl := ui.Text(pass.counts).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true))
-		hoverTooltipIfTruncated(cEl, pass.counts, pass.counts, t.Type.ShellLabel, 400)
-	}
+	ui.Row().Style(s.Align(s.Baseline), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+		ui.Box().Style(s.Width(6), s.Height(6), s.Radius(t.Radius.Full), s.NoShrink(true), s.AlignSelf(s.Center), s.Background(pass.dot))
+		pEl := ui.Text(pass.primary).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.MinWidth(0), s.SingleLine(true))
+		hoverTooltipIfTruncated(pEl, pass.primary, pass.primary, t.Type.Caption, 600)
+		if pass.counts != "" {
+			cEl := ui.Text(pass.counts).Style(s.FontSize(t.Type.ShellLabel), s.FontFeatures("tnum"), s.TextColor(t.Color.FgTertiary), s.MinWidth(0), s.SingleLine(true))
+			hoverTooltipIfTruncated(cEl, pass.counts, pass.counts, t.Type.ShellLabel, 400)
+		}
+	})
 }
 
 func renderSweepSpeedText(rec core.SweepRecord, it core.SweepItem, speedStr string, winner bool, normalWeight int) {

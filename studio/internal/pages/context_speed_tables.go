@@ -12,14 +12,17 @@ import (
 func speedTable(state *pageTableState, label string, summaryTask *speedTask, rows []speedSample) {
 	c := ui.Current()
 	rem := c.Theme().Rem
-	first := pick(summaryTask != nil, ui.TableColumn{Title: tr("common.col.model_engine"), MinWidth: rem(18)}, ui.TableColumn{Title: tr("speed.col.sample"), Width: rem(6.5)})
+	first := pick(summaryTask != nil,
+		ui.TableColumn{Title: tr("common.col.model_engine"), MinWidth: rem(18)},
+		numericColumnOf(ui.TableColumn{Title: tr("speed.col.sample"), Width: rem(6.5)}),
+	)
 	columns := []ui.TableColumn{
 		first,
-		{Title: tr("speed.col.context_tokens"), MinWidth: rem(11)},
-		{Title: tr("speed.col.prompt_tokens"), MinWidth: rem(13.5)},
-		{Title: tr("speed.col.input_time"), MinWidth: rem(10.5)},
-		{Title: tr("speed.col.prefill"), MinWidth: rem(11)},
-		{Title: tr("common.col.decode_tps"), MinWidth: rem(11)},
+		numericColumnOf(ui.TableColumn{Title: tr("speed.col.context_tokens"), MinWidth: rem(11)}),
+		numericColumnOf(ui.TableColumn{Title: tr("speed.col.prompt_tokens"), MinWidth: rem(13.5)}),
+		numericColumnOf(ui.TableColumn{Title: tr("speed.col.input_time"), MinWidth: rem(10.5)}),
+		numericColumnOf(ui.TableColumn{Title: tr("speed.col.prefill"), MinWidth: rem(11)}),
+		numericColumnOf(ui.TableColumn{Title: tr("common.col.decode_tps"), MinWidth: rem(11)}),
 	}
 	loc := contextLocale()
 	state.unboundedVertical = true
@@ -76,7 +79,7 @@ func (s *viewState) speedHistoryView() {
 		applyMaterial(ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip)), materialInset).Children(func() {
 			pageTable(&w.historyTable, tr("speed.history.table_label"), []ui.TableColumn{
 				{Title: tr("speed.history.col_task"), MinWidth: rem(15)}, {Title: tr("common.col.model_engine"), MinWidth: rem(20)},
-				{Title: tr("common.context"), MinWidth: rem(6.5)}, {Title: tr("common.status"), MinWidth: rem(15)},
+				numericColumnOf(ui.TableColumn{Title: tr("common.context"), MinWidth: rem(6.5)}), {Title: tr("common.status"), MinWidth: rem(15)},
 			}, len(w.history), func(row, col int) {
 				r := w.history[row]
 				switch col {

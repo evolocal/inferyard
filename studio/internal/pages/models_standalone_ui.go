@@ -191,7 +191,7 @@ type modelStandaloneSubrow struct {
 func (sub modelStandaloneSubrow) visible() bool {
 	switch sub.rowState {
 	case "preparing", "starting", "running", "stopping":
-		return sub.endpoint != "" || sub.webOK || sub.logPath != ""
+		return sub.endpoint != "" || sub.rowState == "running"
 	case "failed":
 		return sub.errSummary != "" || sub.logPath != "" || sub.hasLastErr
 	default:
@@ -231,24 +231,10 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 		case "preparing", "starting", "running", "stopping":
 			studioTooltipGroup(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), func() {
 				if sub.endpoint != "" {
-					epEl := captionNum(sub.endpoint).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+					epEl := captionNum(sub.endpoint).Style(style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle().Selectable()
 					studioTooltipIfTruncated(epEl, sub.endpoint, sub.endpoint, t.Type.Caption, false)
-					outlineIconButton(remixicon.Copy, tr("engine.action.copy_endpoint")).Style(style.NoShrink(true)).OnClick(func() {
-						s.copyServiceEndpoint(sub.svc)
-						s.notify()
-					})
-				}
-				if sub.webOK {
-					outlineIconButton(remixicon.ExternalLink, tr("common.action.open_web_ui")).Style(style.NoShrink(true)).OnClick(func() {
-						s.openEngineWebUI(sub.webURL)
-						s.notify()
-					})
-				}
-				if sub.logPath != "" {
-					outlineIconButton(remixicon.FileText, tr("common.action.open_log")).Style(style.NoShrink(true)).OnClick(func() {
-						s.openEngineCardLog(sub.logPath)
-						s.notify()
-					})
+				} else {
+					ui.Box().Style(style.Grow(1))
 				}
 				if sub.rowState == "running" {
 					chatLabel := tr("models.serve.action.chat")
@@ -271,14 +257,6 @@ func (s *viewState) renderModelStandaloneSubrow(m core.ModelAsset, sub modelStan
 				}
 				if sub.apiErr != nil {
 					s.mlxRepairModelCardAction(m, sub.apiErr)
-				}
-				if sub.logPath != "" {
-					cardGhostIconButton(remixicon.FileText, tr("common.action.open_log")).
-						Label(tr("common.action.open_log") + " · " + m.Name).
-						OnClick(func() {
-							s.openEngineCardLog(sub.logPath)
-							s.notify()
-						})
 				}
 				if sub.apiErr != nil {
 					dismissLabel := tr("models.serve.action.dismiss_error")

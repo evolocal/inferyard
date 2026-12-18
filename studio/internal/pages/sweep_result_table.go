@@ -35,6 +35,7 @@ func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 
 	badgeFont := c.Theme().Rem(.86)
 	statusExtra := max(t.Space.Rel.Tight*2+6, 12+t.Space.Rel.Atomic+4)
+	overflowChipW := tabularSampleWidth("+9", badgeFont, 400) + t.Space.Inset.MicroX*2 + t.Space.Rel.Atomic + 2
 	var maxStatusSample float32
 	for _, sample := range []string{
 		sweepItemStatusLabelFor(core.SweepItemRunning),
@@ -44,19 +45,12 @@ func (s *viewState) computeSweepTableLayout() sweepTableLayout {
 		sweepItemStatusLabelFor(core.SweepItemSkipped),
 		sweepItemStatusLabelFor(core.SweepItemSmokeBlocked),
 		sweepItemStatusLabelFor(core.SweepItemPending),
-		tr("sweep.result.below_floor"),
-		tr("sweep.result.unranked"),
-		tr("sweep.result.interfered"),
-		tr("sweep.result.lossy"),
-		tr("sweep.result.param_mismatch"),
-		tr("sweep.result.noise_noisy"),
-		tr("sweep.result.noise_paused"),
 	} {
 		if w := tabularSampleWidth(sample, badgeFont, 400); w > maxStatusSample {
 			maxStatusSample = w
 		}
 	}
-	statusW := max(roundW(96, 7.6), maxStatusSample+statusExtra)
+	statusW := max(roundW(96, 7.6), maxStatusSample+statusExtra+overflowChipW)
 	passSampleW := 6 + 5 + tabularSampleWidth("100.0%", t.Type.Caption, 600) + 5 + tabularSampleWidth("1000/1000", t.Type.ShellLabel, 400) + 4
 	passW := max(roundW(120, 9.6), passSampleW)
 	speedW := max(roundW(112, 9.0), tabularSampleWidth("1024.00 tok/s", t.Type.Caption, 700)+4)

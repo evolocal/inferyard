@@ -308,9 +308,9 @@ func (s *viewState) serviceMemoryBudgetBarWithOptions(budget core.ServiceMemoryB
 				tabularSampleWidth(tr("services.params.memory.over_budget"), badgeFont, 400),
 			),
 		)+t.Space.Rel.Tight*2+2)
-		sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
+		sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
 			hRow(t.Space.Rel.Atomic, func() {
-				balancedText(tr("services.params.memory.title")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0))
+				ui.Text(tr("services.params.memory.title")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
 				if opts.OnRefresh != nil {
 					cardGhostIconButton(remixicon.RefreshCw, tr("services.params.memory.refresh")).
 						Style(style.NoShrink(true)).OnClick(func() {

@@ -21,7 +21,7 @@ func (s *viewState) completionView() {
 			return
 		}
 		for _, r := range runs {
-			host := applyMaterial(ui.Column().Key("completion-run-"+r.Path).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)), materialSunken)
+			host := cardInsetWell(ui.Column().Key("completion-run-"+r.Path).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX)))
 			host.Children(func() {
 				hWrap(t.Space.Rel.Tight, func() {
 					ui.Box().Style(style.Grow(1), style.MinWidth(140), style.MaxWidth(style.Percent(100))).Children(func() {
@@ -29,22 +29,17 @@ func (s *viewState) completionView() {
 					})
 					smBadge(stateLabel(r.Status), historyStatusKind(r.Status), badgeDot)
 				})
-				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compactLayout(), 1, 3), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+				cols := contentColumns(200, 2)
+				ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 					for _, cell := range []struct {
 						label, value string
-						tnum         bool
 					}{
-						{tr("common.metric.pass_rate"), runPassRate(r), true},
-						{tr("common.duration"), runDuration(r), true},
-						{tr("common.status"), stateLabel(r.Status), false},
+						{tr("common.metric.pass_rate"), runPassRate(r)},
+						{tr("common.duration"), runDuration(r)},
 					} {
 						ui.Column().Style(style.Gap(t.Space.Rel.Atomic)).Children(func() {
 							secondaryCaption(cell.label)
-							attrs := []style.Attr{style.FontWeight(style.Bold)}
-							if cell.tnum {
-								attrs = append(attrs, style.FontFeatures("tnum"))
-							}
-							ui.Text(cell.value).Style(attrs...)
+							ui.Text(cell.value).Style(style.FontWeight(style.Bold), style.FontFeatures("tnum"))
 						})
 					}
 				})
@@ -63,12 +58,12 @@ func (s *viewState) completionActions(path string) {
 			s.notify()
 		})
 		if path != "" {
-			primaryIconButton(remixicon.Eye, tr("common.action.view_report")).OnClick(func() {
+			primaryButton(tr("common.action.view_report")).OnClick(func() {
 				s.openReport(path)
 				s.notify()
 			})
 		} else {
-			primaryIconButton(remixicon.Eye, tr("dashboard.completion.view_reports")).OnClick(func() {
+			primaryButton(tr("dashboard.completion.view_reports")).OnClick(func() {
 				s.selected = "reports"
 				s.notify()
 			})

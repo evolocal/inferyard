@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -277,6 +278,7 @@ func TestSearchAtHandleLightboxNoExtraBrowserAndFilterReconcile(t *testing.T) {
 func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 	releaseFirstProfile := make(chan struct{})
+	firstProfileBlocked := make(chan struct{})
 	var closeFirstOnce sync.Once
 	closeFirst := func() { closeFirstOnce.Do(func() { close(releaseFirstProfile) }) }
 	var profileCalls, subCalls atomic.Int32
@@ -286,6 +288,7 @@ func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *t
 		switch r.URL.Path {
 		case "/rest/v1/rpc/ensure_my_profile":
 			if profileCalls.Add(1) == 1 {
+				close(firstProfileBlocked)
 				select {
 				case <-releaseFirstProfile:
 				case <-r.Context().Done():
@@ -350,6 +353,11 @@ func TestSpaceInvalidationOverridesInFlightSlowLoadAndPreservesOriginScroll(t *t
 	}
 	if !s.community.space.loading {
 		t.Fatal("expected initial slow My Space load to be in flight")
+	}
+	select {
+	case <-firstProfileBlocked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for initial slow profile RPC to start")
 	}
 
 	// Simulate report share succeeding while the first My Space load is still in flight.

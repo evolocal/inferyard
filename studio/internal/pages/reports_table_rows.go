@@ -150,7 +150,7 @@ func renderReportSpeedCell(metrics reportAggregateMetrics, width float32) {
 			tertiaryCaption("—")
 			return
 		}
-		ui.Row().Style(s.Justify(s.End), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+		ui.Row().Style(s.Justify(s.End), s.Align(s.Baseline), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 			ui.Text(metrics.speedValue).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.NoShrink(true), s.SingleLine(true))
 			ui.Text("tok/s").Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.NoShrink(true), s.SingleLine(true))
 		})
@@ -202,7 +202,7 @@ func renderReportCompactMetrics(metrics reportAggregateMetrics) {
 			})
 		}
 		if metrics.hasSpeed {
-			hCenter(t.Space.Rel.Atomic, func() {
+			ui.Row().Style(s.Align(s.Baseline), s.Gap(t.Space.Rel.Atomic)).Children(func() {
 				ui.Text(metrics.speedValue+" tok/s").Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.NoShrink(true), s.SingleLine(true))
 				ui.Text(metrics.speedLabel).Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.NoShrink(true), s.SingleLine(true))
 			}).Label(metrics.speedLabel + " " + metrics.speedValue + " tok/s")

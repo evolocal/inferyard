@@ -57,19 +57,19 @@
       "bundle_version": "1.0.0",
       "category_scores": {
         "os_linux": {
+          "pass_rate": 1,
           "passed": 10,
-          "total": 10,
-          "pass_rate": 1
+          "total": 10
         },
         "os_macos": {
+          "pass_rate": 1,
           "passed": 10,
-          "total": 10,
-          "pass_rate": 1
+          "total": 10
         },
         "os_windows": {
+          "pass_rate": 0.5,
           "passed": 5,
-          "total": 10,
-          "pass_rate": 0.5
+          "total": 10
         }
       },
       "context_size": 32768,
@@ -88,6 +88,47 @@
       "source_run_id": "local-zh-os-ops-20261217-mac",
       "speed_metric": "decode_tps",
       "speed_tps": 60.37,
+      "suite": "zh-os-ops",
+      "total": 30
+    },
+    {
+      "backends": [
+        "metal"
+      ],
+      "bundle_version": "1.0.0",
+      "category_scores": {
+        "os_linux": {
+          "passed": 9,
+          "total": 10,
+          "pass_rate": 0.9
+        },
+        "os_macos": {
+          "passed": 7,
+          "total": 10,
+          "pass_rate": 0.7
+        },
+        "os_windows": {
+          "passed": 8,
+          "total": 10,
+          "pass_rate": 0.8
+        }
+      },
+      "context_size": 32768,
+      "decode_tps": 89.3,
+      "engine": "strata",
+      "hardware_label": "Apple M5 Pro 64GB",
+      "latency_p50_ms": 19233.55,
+      "latency_p95_ms": 45343.83,
+      "measured_at": "2026-12-18T09:49:10.243849+00:00",
+      "output_tps": 79.32,
+      "pass_rate": 0.8,
+      "passed": 24,
+      "peak_mem_bytes": 63115329536,
+      "reasoning_mode": "on",
+      "scorer_version": "phase2.v3",
+      "source_run_id": "strata-qwen4-zh-os-ops-20261218-mac-part2",
+      "speed_metric": "decode_tps",
+      "speed_tps": 89.3,
       "suite": "zh-os-ops",
       "total": 30
     }

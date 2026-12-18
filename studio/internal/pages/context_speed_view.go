@@ -235,6 +235,7 @@ func speedElapsedRow(r *speedTask, elapsed string, pct int, embedBar bool) {
 
 func speedSampleSlots(r *speedTask) {
 	t := tokens()
+	highContrast := currentPreferences().HighContrast
 	ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(5, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		for idx := range 5 {
 			slotLabel := fmt.Sprintf("#%d", idx+1)
@@ -245,7 +246,15 @@ func speedSampleSlots(r *speedTask) {
 			} else if active {
 				bg, border, fg = t.Color.Active.SubtleBg, t.Color.Active.Border, t.Color.Active.Fg
 			}
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY), style.Radius(t.Radius.Control), style.Background(bg), style.BorderWidth(1), style.BorderColor(border)).Children(func() {
+			slotAttrs := []style.Attr{
+				style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Center),
+				style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY),
+				style.Radius(t.Radius.Control), style.Background(bg),
+			}
+			if highContrast {
+				slotAttrs = append(slotAttrs, style.BorderWidth(1), style.BorderColor(border))
+			}
+			ui.Row().Style(slotAttrs...).Children(func() {
 				ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 					if done || active {
 						dotStatusMorph(fmt.Sprintf("speed-slot-%s-%d", r.id, idx), pick(done, dots.PatternCheck, dots.PatternEqualizer), 14, pick(done, fg, t.Color.Active.Solid), "")

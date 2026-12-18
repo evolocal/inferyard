@@ -47,7 +47,14 @@ func (s *viewState) detailTaskHeaderCard(t core.RunTask, onCancel func()) {
 	active := !terminal(t.State) && t.State != "cancelling" && !t.Queued
 	applyMaterial(ui.Column().Key("detail-task-card").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), materialCard).Children(func() {
 		hWrap(tok.Space.Rel.Group, func() {
-			ui.Box().Style(style.Width(36), style.Height(36), style.Radius(tok.Radius.Inset), style.NoShrink(true), style.Background(scale.SubtleBg), style.BorderWidth(1), style.BorderColor(scale.Border), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			tileAttrs := []style.Attr{
+				style.Width(36), style.Height(36), style.Radius(tok.Radius.Inset), style.NoShrink(true),
+				style.Background(scale.SubtleBg), style.Align(style.Center), style.Justify(style.Center),
+			}
+			if currentPreferences().HighContrast {
+				tileAttrs = append(tileAttrs, style.BorderWidth(1), style.BorderColor(scale.Border))
+			}
+			ui.Box().Style(tileAttrs...).Children(func() {
 				if active {
 					dotMatrix(dotMatrixOptions{
 						Key: "detail-task-active-" + t.TaskId, Pattern: dots.PatternEqualizer, Lattice: dots.LatticeRounded,
@@ -198,7 +205,7 @@ func (s *viewState) detailProgressCard(d *core.RunTaskDetail) {
 			heading(tr("common.loading.live_progress_title"), 2)
 			ui.Box().Style(style.Grow(1))
 			if elapsed != "" {
-				applyMaterial(ui.Row().Style(style.Align(style.Center), style.Gap(tok.Space.Rel.Atomic), style.Padding(tok.Space.Inset.ControlY, tok.Space.Inset.NestedY)), materialSunken).Children(func() {
+				cardInsetWell(ui.Row().Style(style.Align(style.Center), style.Gap(tok.Space.Rel.Atomic), style.Padding(tok.Space.Inset.ControlY, tok.Space.Inset.NestedY))).Children(func() {
 					design.Icon(remixicon.Clock).Style(style.Width(12), style.Height(12), style.TextColor(tok.Color.FgSecondary), style.NoShrink(true))
 					ui.Box().Style(style.MinWidth(elapsedPillMinWidth())).Children(func() {
 						ui.Text(elapsed).Style(style.FontSize(tok.Type.Caption), style.FontFeatures("tnum"), style.TextColor(tok.Color.FgPrimary), style.SingleLine(true))
@@ -238,7 +245,7 @@ func (s *viewState) detailProgress(d *core.RunTaskDetail) {
 	progressBar(val, tr("detail.progress_bar_label")).Style(style.Height(10))
 
 	outcomes := countCaseOutcomes(p.Cases)
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(tok.Space.Rel.Tight), style.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX)), materialSunken).Children(func() {
+	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(tok.Space.Rel.Tight), style.Padding(tok.Space.Inset.NestedY, tok.Space.Inset.NestedX))).Children(func() {
 		ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 			if isRunning {
 				dotLoader(dots.PatternOrbit, 14, tok.Color.Active.Solid, "")
@@ -286,7 +293,7 @@ func detailCasesColumns() []ui.TableColumn {
 		{Title: tr("common.status"), MinWidth: rem(9.5)},
 		{Title: tr("common.col.category"), MinWidth: rem(11.5)},
 		{Title: tr("common.col.quality"), MinWidth: rem(7.5)},
-		{Title: tr("common.duration"), MinWidth: rem(6.5)},
+		numericColumnOf(ui.TableColumn{Title: tr("common.duration"), MinWidth: rem(6.5)}),
 		{Title: tr("detail.col.error_category"), MinWidth: rem(12)},
 	}
 }

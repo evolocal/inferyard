@@ -236,15 +236,20 @@ func (s *viewState) historyRunDrawer() {
 		open = &v
 	}
 	*open = true
-	title := tr("shell.page.run_detail")
+	sweepID, sweepAmbiguous := s.sweepAttributionForRun(run)
 	drawer(open, drawerOptions{
-		Label:          title,
-		Title:          title,
+		Label:          tr("shell.page.run_detail"),
+		Title:          historyModel(run),
+		ID:             run.RunId,
+		CopyableID:     true,
+		ScrollKey:      "history-drawer-scroll-" + run.Path,
 		Width:          currentTheme().Space(138),
 		GuardClose:     true,
 		OnCloseAttempt: func() { s.historyDetailPath = ""; s.notify() },
+		HeaderTools:    func() { s.renderHistoryDrawerHeaderTools(run, sweepID) },
+		Footer:         func() { s.renderHistoryDrawerFooter(run) },
 	}, func(panel ui.Element) {
 		panel.Key("history-run-drawer")
-		s.renderHistoryRunDrawerContent(run)
+		s.renderHistoryDrawerBody(run, sweepID, sweepAmbiguous)
 	})
 }

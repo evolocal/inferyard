@@ -110,11 +110,11 @@ func applyMaterial(el ui.Element, kind materialKind) ui.Element {
 	case materialCanvas:
 		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
 	case materialSunken:
-		return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
+		return design.ApplyMaterial(el, design.MaterialSunken)
 	case materialCard:
 		return applyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
 	case materialInset:
-		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.BorderWidth(t.Card.Border), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
+		return design.ApplyMaterial(el, design.MaterialInset)
 	case materialControl:
 		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case materialFloating:

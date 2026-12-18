@@ -61,22 +61,49 @@ func starterMetricColumnWidths(showScoreCol, showSpeedCol bool, defaultSpeedKey 
 }
 
 func starterRowCompact(rowW float32, onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) bool {
-	if compactLayout() {
-		return true
-	}
 	if rowW <= 0 {
 		return false
 	}
 	t := tokens()
 	scale := fontScaleFactor()
 	metricsW := starterMetricColumnWidths(showScoreCol, showSpeedCol, defaultSpeedKey).total
-	padX := pick(onCanvas, t.Card.PaddingX, float32(14))
+	padX := pick(onCanvas, t.Space.Inset.Surface, t.Space.Inset.NestedX)
 	rowChromeW := padX*2 + 18 + 36 + t.Space.Rel.Group*2 + t.Space.Rel.Section + 2
 	minIdentityW := float32(250) * scale
 	if scale <= 1.02 {
 		minIdentityW = 240
 	}
 	return rowW-rowChromeW-metricsW < minIdentityW
+}
+
+func renderStarterOptionsHeaderRow(onCanvas, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
+	t := tokens()
+	widths := starterMetricColumnWidths(showScoreCol, showSpeedCol, defaultSpeedKey)
+	padX := pick(onCanvas, t.Space.Inset.Surface, t.Space.Inset.NestedX)
+	colHeader := func(w float32, label string) {
+		ui.Box().Style(style.Width(w), style.NoShrink(true), style.Align(style.End)).Children(func() {
+			lblEl := ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.FontWeight(500), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
+			hoverTooltipIfTruncated(lblEl, label, label, t.Type.ShellDetail, 500)
+		})
+	}
+	ui.Row().Key("starter-options-header").Style(
+		style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, padX),
+	).Children(func() {
+		ui.Box().Style(style.Grow(1), style.MinWidth(0))
+		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
+			ui.Box().Style(style.Width(1), style.Height(1), style.NoShrink(true))
+			if showScoreCol {
+				colHeader(widths.score, tr("downloads.starter.metric.zh_core"))
+			}
+			if showSpeedCol {
+				colHeader(widths.speed, tr(defaultSpeedKey))
+			}
+			colHeader(widths.download, tr("downloads.starter.metric.download"))
+			colHeader(widths.ram, tr("downloads.starter.metric.ram"))
+			colHeader(widths.ctx, tr("common.context"))
+		})
+	})
 }
 
 type starterOptionRowSpec struct {
@@ -86,6 +113,8 @@ type starterOptionRowSpec struct {
 	idx             int
 	installed       bool
 	onCanvas        bool
+	compact         bool
+	listWidth       float32
 	showScoreCol    bool
 	showSpeedCol    bool
 	defaultSpeedKey string
@@ -118,25 +147,37 @@ func buildStarterOptionRowMeta(opt starterOption) starterOptionRowMeta {
 
 func styleStarterOptionCard(rowCard ui.Element, selected, onCanvas bool) {
 	t := tokens()
+	if !onCanvas {
+		rowCard.Style(style.Radius(t.Radius.Control), style.Cursor(style.CursorPointer))
+		if selected {
+			rowCard.Style(style.Background(t.Color.AccentSelection))
+			if currentPreferences().HighContrast {
+				rowCard.Style(style.BorderWidth(1), style.BorderColor(t.Color.Accent))
+			}
+			return
+		}
+		rowCard.Style(
+			style.Background(style.Transparent),
+			style.Hover(style.Background(t.Color.SurfaceHover)),
+			style.Pressed(style.Background(t.Color.SurfacePressed)),
+		)
+		return
+	}
 	rad := t.Radius.Surface
-	bg := pick(onCanvas, t.Color.Surface, t.Color.Sunken)
-	border := pick(onCanvas || currentPreferences().HighContrast, t.Color.BorderDefault, t.Color.BorderSubtle)
 	if selected {
-		bg = pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface)
+		bg := pick(currentTheme().Dark, t.Color.Elevated, t.Color.Surface)
 		rowCard.Style(style.Background(bg))
 		applyAccentBorderOverlay(rowCard, t.Color.Accent, rad)
 		applyShadow(rowCard, t.Elevation.MD)
 		return
 	}
 	rowCard.Style(
-		style.Background(bg),
-		style.BorderWidth(1), style.BorderColor(border),
+		style.Background(t.Color.Surface),
+		style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
 		style.Hover(style.Background(t.Color.SurfaceHover), style.BorderColor(t.Color.BorderStrong)),
 		style.Pressed(style.Background(t.Color.SurfacePressed), style.BorderColor(t.Color.BorderStrong)),
 	)
-	if onCanvas {
-		applyShadow(rowCard, t.Elevation.XS)
-	}
+	applyShadow(rowCard, t.Elevation.XS)
 }
 
 func starterOptionCheckCircle(selected bool) {
@@ -220,14 +261,18 @@ func (s *viewState) starterOptionRow(spec starterOptionRowSpec) {
 	selected := spec.selectedIdx != nil && *spec.selectedIdx == spec.idx
 	padY, padX := pick(spec.onCanvas, t.Space.Inset.NestedX, t.Space.Inset.NestedY), pick(spec.onCanvas, t.Space.Inset.Surface, t.Space.Inset.NestedX)
 	meta := buildStarterOptionRowMeta(spec.opt)
-	rowCard := ui.RadioBase(bindSignal(spec.selectedIdx, true), spec.idx).Key(spec.key).Style(style.Direction(style.Vertical), style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), style.Padding(padY, padX), style.Radius(t.Radius.Surface)).
+	rowCard := ui.RadioBase(bindSignal(spec.selectedIdx, true), spec.idx).Key(spec.key).Style(style.Direction(style.Vertical), style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), style.Padding(padY, padX), style.Radius(pick(spec.onCanvas, t.Radius.Surface, t.Radius.Control))).
 		Label(trf("downloads.starter.select_option_label", "id", spec.opt.ModelID)).Description(meta.title)
-	fallbackW := estimatedContentWidth()
-	if !spec.onCanvas && fallbackW > t.Card.PaddingX*2+2 {
-		fallbackW -= t.Card.PaddingX*2 + 2
+	rowW := spec.listWidth
+	compact := spec.compact
+	if rowW <= 0 {
+		fallbackW := estimatedContentWidth()
+		if !spec.onCanvas && fallbackW > t.Card.PaddingX*2+2 {
+			fallbackW -= t.Card.PaddingX*2 + 2
+		}
+		rowW = containerWidth(rowCard, fallbackW)
+		compact = starterRowCompact(rowW, spec.onCanvas, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
 	}
-	rowW := containerWidth(rowCard, fallbackW)
-	compact := starterRowCompact(rowW, spec.onCanvas, spec.showScoreCol, spec.showSpeedCol, spec.defaultSpeedKey)
 	styleStarterOptionCard(rowCard, selected, spec.onCanvas)
 
 	var els starterOptionRowEls
@@ -248,7 +293,7 @@ func (s *viewState) starterOptionRow(spec starterOptionRowSpec) {
 
 func starterInlineStatus(label string, kind stateKind) {
 	t, scale := tokens(), stateScale(kind)
-	ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(0, 0, 0, t.Space.Inset.ControlY)).Label(label).Children(func() {
+	ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingStart(t.Space.Inset.ControlY)).Label(label).Children(func() {
 		ui.Box().Style(style.Width(5), style.Height(5), style.NoShrink(true), style.Radius(t.Radius.Full), style.Background(scale.Solid))
 		ui.Text(label).Style(style.FontSize(t.Type.Caption), style.FontWeight(500), style.TextColor(scale.Fg), style.SingleLine(true))
 	})
@@ -257,10 +302,8 @@ func starterInlineStatus(label string, kind stateKind) {
 func renderStarterRowMetricColumns(opt starterOption, showScoreCol, showSpeedCol bool, defaultSpeedKey string) {
 	t := tokens()
 	widths := starterMetricColumnWidths(showScoreCol, showSpeedCol, defaultSpeedKey)
-	cellOrDash := func(w float32, label, val string, valColor style.Color) {
-		ui.Column().Style(style.Width(w), style.NoShrink(true), style.Align(style.End), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			lblEl := ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
-			hoverTooltipIfTruncated(lblEl, label, label, t.Type.ShellDetail, 400)
+	cellOrDash := func(w float32, val string, valColor style.Color, tip string) {
+		ui.Box().Style(style.Width(w), style.NoShrink(true), style.Align(style.End), style.Justify(style.Center)).Children(func() {
 			display := cmp.Or(val, "—")
 			weight := pick(val != "", 600, 400)
 			valAttrs := []style.Attr{
@@ -272,21 +315,29 @@ func renderStarterRowMetricColumns(opt starterOption, showScoreCol, showSpeedCol
 				valAttrs = append(valAttrs, style.FontWeight(600))
 			}
 			valEl := ui.Text(display).Style(valAttrs...)
-			hoverTooltipIfTruncated(valEl, display, display, t.Type.Caption, weight)
+			if tip != "" {
+				studioTooltipVisual(valEl, tip)
+			} else {
+				hoverTooltipIfTruncated(valEl, display, display, t.Type.Caption, weight)
+			}
 		})
 	}
 	ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group)).Children(func() {
-		ui.Box().Style(style.Width(1), style.Height(28), style.NoShrink(true), style.Background(t.Color.BorderDefault))
+		ui.Box().Style(style.Width(1), style.Height(24), style.NoShrink(true), style.Background(t.Color.BorderSubtle))
 		if showScoreCol {
-			cellOrDash(widths.score, tr("downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary)
+			cellOrDash(widths.score, starterBenchmarkScoreText(opt.Benchmark), t.Color.FgPrimary, "")
 		}
 		if showSpeedCol {
 			sk, sv := starterBenchmarkSpeedText(opt.Benchmark)
-			cellOrDash(widths.speed, tr(cmp.Or(sk, defaultSpeedKey)), sv, stateColor(stateSuccess))
+			tip := ""
+			if sk != "" && sk != defaultSpeedKey {
+				tip = tr(sk)
+			}
+			cellOrDash(widths.speed, sv, stateColor(stateSuccess), tip)
 		}
-		cellOrDash(widths.download, tr("downloads.starter.metric.download"), pick(opt.EstimatedDownloadBytes > 0, formatDownloadBytes(opt.EstimatedDownloadBytes), ""), t.Color.FgPrimary)
-		cellOrDash(widths.ram, tr("downloads.starter.metric.ram"), pick(opt.EstimatedRAMBytes > 0, formatDownloadBytes(opt.EstimatedRAMBytes), ""), t.Color.FgPrimary)
-		cellOrDash(widths.ctx, tr("common.context"), pick(opt.RecommendedContext > 0, starterContextShort(opt.RecommendedContext), ""), t.Color.FgPrimary)
+		cellOrDash(widths.download, pick(opt.EstimatedDownloadBytes > 0, formatDownloadBytes(opt.EstimatedDownloadBytes), ""), t.Color.FgPrimary, "")
+		cellOrDash(widths.ram, pick(opt.EstimatedRAMBytes > 0, formatDownloadBytes(opt.EstimatedRAMBytes), ""), t.Color.FgPrimary, "")
+		cellOrDash(widths.ctx, pick(opt.RecommendedContext > 0, starterContextShort(opt.RecommendedContext), ""), t.Color.FgPrimary, "")
 	})
 }
 
@@ -295,6 +346,8 @@ type starterOptionTileSpec struct {
 	idx             int
 	opt             starterOption
 	onCanvas        bool
+	compact         bool
+	listWidth       float32
 	showScoreCol    bool
 	showSpeedCol    bool
 	defaultSpeedKey string
@@ -308,6 +361,8 @@ func (s *viewState) starterOptionTile(spec starterOptionTileSpec) {
 		idx:             spec.idx,
 		installed:       s.isStarterOptionInstalled(spec.opt),
 		onCanvas:        spec.onCanvas,
+		compact:         spec.compact,
+		listWidth:       spec.listWidth,
 		showScoreCol:    spec.showScoreCol,
 		showSpeedCol:    spec.showSpeedCol,
 		defaultSpeedKey: spec.defaultSpeedKey,
@@ -315,31 +370,23 @@ func (s *viewState) starterOptionTile(spec starterOptionTileSpec) {
 }
 
 func renderStarterTileMetrics(opt starterOption) {
-	t := tokens()
-	metric := func(label, value string) {
-		if value == "" {
-			return
-		}
-		ui.Column().Style(style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			ui.Text(label).Style(style.FontSize(t.Type.ShellDetail), style.TextColor(t.Color.FgTertiary), style.SingleLine(true))
-			ui.Text(value).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-		})
+	var items []factGridItem
+	if score := starterBenchmarkScoreText(opt.Benchmark); score != "" {
+		items = append(items, factGridItem{Label: tr("downloads.starter.metric.zh_core"), Value: score, Monospace: true})
 	}
-	hWrap(t.Space.Rel.Group, func() {
-		metric(tr("downloads.starter.metric.zh_core"), starterBenchmarkScoreText(opt.Benchmark))
-		if speedKey, speedVal := starterBenchmarkSpeedText(opt.Benchmark); speedVal != "" {
-			metric(tr(speedKey), speedVal)
-		}
-		if opt.EstimatedDownloadBytes > 0 {
-			metric(tr("downloads.starter.metric.download"), formatDownloadBytes(opt.EstimatedDownloadBytes))
-		}
-		if opt.EstimatedRAMBytes > 0 {
-			metric(tr("downloads.starter.metric.ram"), formatDownloadBytes(opt.EstimatedRAMBytes))
-		}
-		if opt.RecommendedContext > 0 {
-			metric(tr("common.context"), starterContextShort(opt.RecommendedContext))
-		}
-	})
+	if speedKey, speedVal := starterBenchmarkSpeedText(opt.Benchmark); speedVal != "" {
+		items = append(items, factGridItem{Label: tr(speedKey), Value: speedVal, Monospace: true})
+	}
+	if opt.EstimatedDownloadBytes > 0 {
+		items = append(items, factGridItem{Label: tr("downloads.starter.metric.download"), Value: formatDownloadBytes(opt.EstimatedDownloadBytes), Monospace: true})
+	}
+	if opt.EstimatedRAMBytes > 0 {
+		items = append(items, factGridItem{Label: tr("downloads.starter.metric.ram"), Value: formatDownloadBytes(opt.EstimatedRAMBytes), Monospace: true})
+	}
+	if opt.RecommendedContext > 0 {
+		items = append(items, factGridItem{Label: tr("common.context"), Value: starterContextShort(opt.RecommendedContext), Monospace: true})
+	}
+	factGrid(items, factGridOptions{MaxCols: 3, MinColWidth: 112})
 }
 
 func (s *viewState) renderStarterRecommendedArgsStrip(key string, chosen starterOption) {

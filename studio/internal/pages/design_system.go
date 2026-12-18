@@ -153,7 +153,52 @@ func activitySpinner(label string) ui.Element {
 	return dotLoader(dots.PatternOrbit, 16, tokens().Color.Active.Solid, label)
 }
 
-func compactLayout() bool { return design.CompactLayout() }
+const defaultCompactContainerWidth = float32(760)
+
+// isCompactContainer reports whether el's measured (or hinted) width is below
+// threshold (scaled by active font size). Passing threshold <= 0 uses 760px.
+func isCompactContainer(el ui.Element, threshold float32) bool {
+	if threshold <= 0 {
+		threshold = defaultCompactContainerWidth
+	}
+	return compactForWidth(containerWidth(el, 0), threshold)
+}
+
+// isCompactContent reports whether the current scoped container/content width
+// hint is below threshold (scaled by active font size). Passing threshold <= 0
+// uses 760px. Prefer this over design.CompactLayout() inside cards, drawers, and pages.
+func isCompactContent(threshold float32) bool {
+	if threshold <= 0 {
+		threshold = defaultCompactContainerWidth
+	}
+	return compactForWidth(estimatedContentWidth(), threshold)
+}
+
+// responsiveColumns chooses 1..maxCols columns for el's measured/hinted width
+// using Studio's standard Rel.Group column gap.
+func responsiveColumns(el ui.Element, minColW float32, maxCols int) int {
+	return gridColumnsForWidth(containerWidth(el, 0), minColW, tokens().Space.Rel.Group, maxCols)
+}
+
+// contentColumns chooses 1..maxCols columns for the current scoped container
+// width hint using Studio's standard Rel.Group column gap.
+func contentColumns(minColW float32, maxCols int) int {
+	return gridColumnsForWidth(estimatedContentWidth(), minColW, tokens().Space.Rel.Group, maxCols)
+}
+
+// responsiveHost creates a full-width measurement container, resolves its width,
+// and scopes withContainerWidthHint for build so nested primitives react to
+// container width rather than window width.
+func responsiveHost(build func(width float32)) ui.Element {
+	host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
+	w := containerWidth(host, 0)
+	host.Children(func() {
+		if build != nil {
+			withContainerWidthHint(w, func() { build(w) })
+		}
+	})
+	return host
+}
 
 func progressValue(done int64, total *int64) float64 {
 	if total == nil || *total <= 0 || done < 0 || done > *total {

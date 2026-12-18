@@ -102,7 +102,10 @@ func TestServicesHeadlessMultiCardsUsageProbeAndDiscovery(t *testing.T) {
 	click(t, tt, "Preview-Small.gguf")
 	tt.Frame()
 	settleMotion(tt)
-	click(t, tt, l10n.TR("common.usage_examples")+" · Preview-Small.gguf")
+	click(t, tt, l10n.TR("common.more")+" · Preview-Small.gguf")
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, l10n.TR("common.usage_examples"))
 	tt.Frame()
 	settleMotion(tt)
 	if !s.serviceUsage.open || s.serviceUsage.baseURL != srv.URL+"/v1" {

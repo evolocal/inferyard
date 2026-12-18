@@ -65,7 +65,7 @@ func (s *viewState) reportCompareView() {
 
 func compareColumnWidth() float32 {
 	c := ui.Current()
-	return c.Theme().Space(pick(compactLayout(), float32(36), float32(48)))
+	return c.Theme().Space(pick(isCompactContent(0), float32(36), float32(48)))
 }
 
 func compareThreeColRow(leading, left, right func()) {
@@ -209,7 +209,7 @@ func compareMetricRow(label, left, right string) {
 
 func compareDeltaColumnWidth() float32 {
 	c := ui.Current()
-	return c.Theme().Space(pick(compactLayout(), float32(16), float32(20)))
+	return c.Theme().Space(pick(isCompactContent(0), float32(16), float32(20)))
 }
 
 func compareMetricsQualityComplete(m *core.ReportCompareMetrics) bool {
