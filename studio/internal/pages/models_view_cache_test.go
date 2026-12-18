@@ -151,6 +151,7 @@ func TestCatalogLaunchCacheInvalidatesOnHotCatalogRefresh(t *testing.T) {
 			if v.ID == targetArtID && v.Evidence != nil && v.Evidence.SpeedTPS != nil {
 				famFound, varFound = fam, v
 				beforeSpeed = *v.Evidence.SpeedTPS
+				bumpedTPS = beforeSpeed + 1.0
 				break
 			}
 		}

@@ -203,7 +203,10 @@ func TestCommunitySubmissionEntryPointsParityIntegrityAndFallback(t *testing.T) 
 	if err != nil {
 		t.Fatalf("SubmitRunDir on un-rebuilt legacy row: %v", err)
 	}
-	legacyReportSub, err := community.ProjectStudioRun(runDir, studioIn, community.ProjectOptions{
+	staleReportIn := studioIn
+	staleReportIn.SampledPeakRSSBytes = nil
+	staleReportIn.OutputTokensPerSecond = nil
+	legacyReportSub, err := community.ProjectStudioRun(runDir, staleReportIn, community.ProjectOptions{
 		Visibility:  "public",
 		WorkspaceDB: wdb,
 		RunID:       runID,

@@ -515,7 +515,14 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 		return sub, err
 	}
 	if storeDigest != "" {
-		manifestSHA = storeDigest
+		fields, err := extractRunFields(runDir)
+		if err != nil {
+			return SubmissionPayload{}, err
+		}
+		if err := attachEvidenceSVGs(runDir, &fields); err != nil {
+			return SubmissionPayload{}, err
+		}
+		return finalizeSubmission(storeDigest, fields, visibility, note, opts)
 	}
 	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)

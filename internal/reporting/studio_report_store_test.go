@@ -264,7 +264,7 @@ func TestStoreReportBackfillReplacesLegacyClocklessTelemetryAndFallsBackBeforeRe
 		"sampled_peak_rss_bytes",
 		"sampled_peak_rss_reason",
 		"sampled_minimum_available_bytes",
-		"sampled_minimum_available_reason",
+		"minimum_available_reason",
 	} {
 		if storeDash[key] != diskDash[key] {
 			t.Fatalf("dashboard[%q] mismatch after replacement backfill: store=%v disk=%v", key, storeDash[key], diskDash[key])
