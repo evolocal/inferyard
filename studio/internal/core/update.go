@@ -140,9 +140,16 @@ func optPositiveInt64(v int64) *int64 {
 }
 
 func newUpdateManager(s *Service, opts UpdateOptions) *updateManager {
-	if opts.APIURL == "" {
-		opts.APIURL = defaultUpdateAPIURL
-		opts.FallbackAPIURL = cmp.Or(opts.FallbackAPIURL, defaultFallbackUpdateAPIURL)
+	if opts.APIURL = strings.TrimSpace(opts.APIURL); opts.APIURL == "" {
+		if envURL := strings.TrimSpace(os.Getenv("INFERYARD_APP_UPDATE_URL")); envURL != "" {
+			opts.APIURL = envURL
+		} else {
+			opts.APIURL = defaultUpdateAPIURL
+			opts.FallbackAPIURL = cmp.Or(opts.FallbackAPIURL, defaultFallbackUpdateAPIURL)
+		}
+	}
+	if strings.HasPrefix(opts.APIURL, "http://127.0.0.1:") || strings.HasPrefix(opts.APIURL, "http://localhost:") {
+		opts.AllowInsecureHTTP = true
 	}
 	opts.GOOS = cmp.Or(opts.GOOS, runtime.GOOS)
 	opts.GOARCH = cmp.Or(opts.GOARCH, runtime.GOARCH)

@@ -205,15 +205,15 @@ func (s *viewState) renderNotifOverlayStack(cardWidth float32, reduced bool) {
 		stack.OnHover(func(in bool) {
 			if *hoveredPtr != in {
 				*hoveredPtr = in
-				notifyActiveView()
+				s.notifyAsync()
 			}
 		})
 	}
 	if focusedPtr != nil {
-		ui.Watch(stack.FocusWithin, func(focused, _ bool) {
+		watchChanges(stack.FocusWithin, func(focused, _ bool) {
 			if *focusedPtr != focused {
 				*focusedPtr = focused
-				notifyActiveView()
+				s.notifyAsync()
 			}
 		})
 	}
