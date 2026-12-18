@@ -231,10 +231,18 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 			return strataErr("verifying", "strata_feed_check_failed", "")
 		}
 	} else {
+		if err := psContextErr(ctx); err != nil {
+			return err
+		}
 		cCtx, cancel := context.WithTimeout(ctx, min(timeout, strataSignCheckTimeout))
 		defer cancel()
 		cmd := exec.CommandContext(cCtx, cmdArgs[0], cmdArgs[1:]...)
-		psApplyNoWindow(cmd)
+		psConfigureProcGroup(cmd)
+		cmd.Cancel = func() error {
+			psTerminateProcessGroup(cmd, 0)
+			return nil
+		}
+		cmd.WaitDelay = 200 * time.Millisecond
 		env, err := ApplySubprocessProxyEnv(os.Environ(), proxyOrigin, feedURL)
 		if err != nil {
 			return err
@@ -243,6 +251,9 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		if runErr := cmd.Run(); runErr != nil {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
 			var exitErr *exec.ExitError
 			if errors.As(runErr, &exitErr) && cCtx.Err() == nil {
 				rc = exitErr.ExitCode()
@@ -259,6 +270,9 @@ func strataCheckFeed(ctx context.Context, terminalPath, feedURL string, timeout 
 }
 
 func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec, feedURL string, timeout time.Duration, proxyOrigin string) (string, error) {
+	if err := psContextErr(ctx); err != nil {
+		return "", err
+	}
 	components := filepath.Join(outPath, "components")
 	if err := os.MkdirAll(components, 0o755); err != nil {
 		return "", diskErr(err)
@@ -267,7 +281,12 @@ func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec
 	defer cancel()
 	cmd := exec.CommandContext(cCtx, pyExec, "-c", strataEnsureShapePy, "q4_lite", feedURL, components)
 	cmd.Dir = terminalPath
-	psApplyNoWindow(cmd)
+	psConfigureProcGroup(cmd)
+	cmd.Cancel = func() error {
+		psTerminateProcessGroup(cmd, 0)
+		return nil
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
 	env, err := ApplySubprocessProxyEnv(os.Environ(), proxyOrigin, feedURL)
 	if err != nil {
 		return "", err
@@ -276,6 +295,9 @@ func strataInstallShapeEngine(ctx context.Context, outPath, terminalPath, pyExec
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if runErr := cmd.Run(); runErr != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		var exitErr *exec.ExitError
 		if !errors.As(runErr, &exitErr) || cCtx.Err() != nil {
 			return "", strataErr("setup_engine", "strata_engine_install_failed", "")

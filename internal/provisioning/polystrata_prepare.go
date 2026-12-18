@@ -105,13 +105,21 @@ func psRunVenvSubprocess(ctx context.Context, cmdArgs []string, proxyOrigin stri
 	cCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cCtx, cmdArgs[0], cmdArgs[1:]...)
-	psApplyNoWindow(cmd)
+	psConfigureProcGroup(cmd)
+	cmd.Cancel = func() error {
+		psTerminateProcessGroup(cmd, 0)
+		return nil
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
 	cmd.Env = runEnv
 	var stdout, stderr bytes.Buffer
 	flushLines := attachInstallerOutput(ctx, cmd, &stdout, &stderr)
 	runErr := cmd.Run()
 	flushLines()
 	if runErr != nil {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		var exitErr *exec.ExitError
 		if !errors.As(runErr, &exitErr) || cCtx.Err() != nil {
 			cause := "timeout"
@@ -140,6 +148,9 @@ func psEnsurePolystrataVenv(
 	resolved *PolystrataVenvCreator, reuseExisting *bool,
 	proxyOrigin string, envOverride map[string]string, linuxVenvCheck func(string) bool,
 ) (string, error) {
+	if err := psContextErr(ctx); err != nil {
+		return "", err
+	}
 	venvDir := filepath.Join(outDir, ".venv")
 	if psExistsLstat(venvDir) && psIsLinkedPath(venvDir) {
 		return "", NewPrepError("polystrata_venv_invalid", 2, nil)
@@ -331,6 +342,9 @@ func PreparePolystrata(ctx context.Context, opts PolystrataPrepareOptions) (map[
 	if err != nil {
 		return nil, err
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
 		return nil, diskErr(err)
 	}
@@ -345,6 +359,9 @@ func PreparePolystrata(ctx context.Context, opts PolystrataPrepareOptions) (map[
 	if err != nil {
 		return nil, err
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	logPath := filepath.Join(outPath, SetupLogName)
 	if _, err := psRunSetupProcess(ctx, psSetupRequest{
 		root: outPath, venvPy: venvPy, dataDir: dataPath, logPath: logPath, mode: "text", system: pf.Platform,
@@ -355,8 +372,14 @@ func PreparePolystrata(ctx context.Context, opts PolystrataPrepareOptions) (map[
 		return nil, err
 	}
 	opts.Emitter.Emit("verifying", 0, nil, &s4, &st, nil, "verifying PolyStrata installation", true)
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	_, cfgs, instMap, err := psVerifyPolystrataInstallation(outPath, dataPath, pf.Platform, true, logPath)
 	if err != nil {
+		return nil, err
+	}
+	if err := psContextErr(ctx); err != nil {
 		return nil, err
 	}
 	instPath, err := psWriteInstallationFile(filepath.Join(outPath, InstallationFileName), instMap, opts.Resume)

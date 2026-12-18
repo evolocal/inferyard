@@ -3,6 +3,7 @@ package provisioning
 import (
 	"archive/tar"
 	"archive/zip"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,25 @@ import (
 
 	"inferyard/internal/evidence"
 )
+
+func psContextErr(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := psContextErr(c.ctx); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
 
 func psStripSingleRoot(names []string, requireAny ...string) string {
 	if len(names) == 0 {
@@ -45,6 +65,9 @@ func psStripPrefix(name, prefix string) (string, bool) {
 }
 
 func psMapTarErr(err error, fallback *PreparationError) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
 	var pe *PreparationError
 	if errors.As(err, &pe) {
 		return err
@@ -52,7 +75,10 @@ func psMapTarErr(err error, fallback *PreparationError) error {
 	return fallback
 }
 
-func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {
+func psExtractSafeTar(ctx context.Context, archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {
+	if err := psContextErr(ctx); err != nil {
+		return err
+	}
 	unpackErr, unsafeErr := NewPrepError("engine_unpack_failed", 2, nil), NewPrepError("unsafe_archive_entry", 2, nil)
 	finalOut, err := validateNewPath(outDir, nil)
 	if err != nil {
@@ -85,6 +111,9 @@ func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string,
 	rawSymlinks := map[string]string{}
 
 	for {
+		if err := psContextErr(ctx); err != nil {
+			return err
+		}
 		h, rErr := tr.Next()
 		if errors.Is(rErr, io.EOF) {
 			break
@@ -119,7 +148,7 @@ func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string,
 			}
 		case tar.TypeReg, tar.TypeRegA:
 			rawFiles[n] = true
-			dst, wErr := out.writeStream(n, tr)
+			dst, wErr := out.writeStream(n, ctxReader{ctx: ctx, r: tr})
 			if wErr != nil {
 				return psMapTarErr(wErr, unpackErr)
 			}
@@ -139,7 +168,7 @@ func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string,
 				return psMapTarErr(oErr, unpackErr)
 			}
 			si, _ := sf.Stat()
-			dst, wErr := out.writeStream(n, sf)
+			dst, wErr := out.writeStream(n, ctxReader{ctx: ctx, r: sf})
 			_ = sf.Close()
 			if wErr != nil {
 				return psMapTarErr(wErr, unpackErr)
@@ -236,11 +265,17 @@ func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string,
 			return unsafeErr
 		}
 	}
+	if err := psContextErr(ctx); err != nil {
+		return err
+	}
 	out.close()
 	return PublishStagedDirectory(publishDir, finalOut)
 }
 
-func psExtractSafeZip(archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {
+func psExtractSafeZip(ctx context.Context, archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {
+	if err := psContextErr(ctx); err != nil {
+		return err
+	}
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return NewPrepError("engine_unpack_failed", 2, nil)
@@ -278,12 +313,15 @@ func psExtractSafeZip(archivePath, outDir string, stripFn func([]string) string,
 		}
 		sort.Strings(rels)
 		for _, rel := range rels {
+			if err := psContextErr(ctx); err != nil {
+				return err
+			}
 			zf := mapped[rel]
 			rc, oErr := zf.Open()
 			if oErr != nil {
 				return NewPrepError("engine_unpack_failed", 2, nil)
 			}
-			dst, wErr := out.writeStream(rel, rc)
+			dst, wErr := out.writeStream(rel, ctxReader{ctx: ctx, r: rc})
 			_ = rc.Close()
 			if wErr != nil {
 				return wErr
@@ -291,6 +329,9 @@ func psExtractSafeZip(archivePath, outDir string, stripFn func([]string) string,
 			if !psIsWindowsRuntime() && (((zf.ExternalAttrs>>16)&0o111) != 0 || forceExec[strings.ToLower(path.Base(rel))]) {
 				_ = os.Chmod(dst, 0o755)
 			}
+		}
+		if err := psContextErr(ctx); err != nil {
+			return err
 		}
 		return out.verifyIdentity()
 	})

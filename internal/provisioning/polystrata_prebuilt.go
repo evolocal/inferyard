@@ -262,9 +262,9 @@ func psInstallPrebuiltBinary(
 	extracted := filepath.Join(staging, "extracted")
 	stripFn := func(names []string) string { return psStripSingleRoot(names) }
 	if kind == "tar_gz" {
-		err = psExtractSafeTar(archivePath, extracted, stripFn, nil, validate, psPrebuiltExecs)
+		err = psExtractSafeTar(ctx, archivePath, extracted, stripFn, nil, validate, psPrebuiltExecs)
 	} else {
-		err = psExtractSafeZip(archivePath, extracted, stripFn, nil, validate, psPrebuiltExecs)
+		err = psExtractSafeZip(ctx, archivePath, extracted, stripFn, nil, validate, psPrebuiltExecs)
 	}
 	if err != nil {
 		return nil, err
@@ -296,6 +296,9 @@ func psInstallPrebuiltBinary(
 				_ = os.WriteFile(filepath.Join(extracted, "BUILD.json"), raw, 0o644)
 			}
 		}
+	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
 	}
 	if err := SyncDirectory(extracted); err != nil {
 		return nil, diskErr(err)

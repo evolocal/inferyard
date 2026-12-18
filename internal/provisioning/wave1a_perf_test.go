@@ -88,7 +88,7 @@ func TestSinglePassPsExtractSafeTarSecurityAndStrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(tmp, "out-"+tc.name)
-			err := psExtractSafeTar(arch, out, stripFn, isReserved, validate, nil)
+			err := psExtractSafeTar(t.Context(), arch, out, stripFn, isReserved, validate, nil)
 			assertPrepReason(t, err, tc.reason)
 			if _, statErr := os.Lstat(out); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("failed extraction left %s", out)
@@ -124,7 +124,7 @@ func TestSinglePassRuntimeTarLibsExtractAndReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer outDir.close()
-	installed, err := installRuntimeSharedLibsFromArchives([]string{goodTar}, outDir, "bin/llama-server")
+	installed, err := installRuntimeSharedLibsFromArchives(t.Context(), []string{goodTar}, outDir, "bin/llama-server")
 	if err != nil {
 		t.Fatalf("installRuntimeSharedLibsFromArchives good failed: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestSinglePassRuntimeTarLibsExtractAndReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer outEmpty.close()
-	_, err = installRuntimeSharedLibsFromArchives([]string{emptyTar}, outEmpty, "bin/llama-server")
+	_, err = installRuntimeSharedLibsFromArchives(t.Context(), []string{emptyTar}, outEmpty, "bin/llama-server")
 	assertPrepReason(t, err, "runtime_asset_mismatch")
 
 	outCollide, err := openAnchoredDir(filepath.Join(tmp, "stage-collide"), true)
@@ -148,7 +148,7 @@ func TestSinglePassRuntimeTarLibsExtractAndReject(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer outCollide.close()
-	_, err = installRuntimeSharedLibsFromArchives([]string{goodTar, collideTar}, outCollide, "bin/llama-server")
+	_, err = installRuntimeSharedLibsFromArchives(t.Context(), []string{goodTar, collideTar}, outCollide, "bin/llama-server")
 	assertPrepReason(t, err, "runtime_library_collision")
 }
 

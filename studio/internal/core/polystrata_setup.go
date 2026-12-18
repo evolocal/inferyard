@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -333,6 +334,10 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	uvDir := s.polystrataUVDir(ctx, polystrataAllowUVDownload())
+	if ctx.Err() != nil {
+		s.finishProvisioningSetupFailure(ctx, d, ctx.Err(), ".inferyard-setup.log")
+		return
+	}
 	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(uvDir), emitter)
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return preparePolystrata(provisioning.WithInstallerEmitter(callCtx, emitter), opts)
@@ -353,7 +358,7 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 			s.recordMirrorFallback(d, HFMirrorEndpoint, cause)
 		}
 	}
-	if prepErr == nil && ctx.Err() == nil {
+	if prepErr == nil {
 		if instPath := strings.TrimSpace(mapString(details, "installation_path")); instPath != "" {
 			s.finishInstalledEngineSetup(ctx, d, installedEngineArtifacts{instPath, mapString(details, "model_config_path"), mapString(details, "log_path")},
 				func(registeredPath string) {
@@ -386,22 +391,57 @@ type installedEngineArtifacts struct {
 	instPath, modelCfgPath, logPath string
 }
 
+func (s *Service) removeCancelledEngineDeclaration(rawInstPath, outDir string) {
+	if strings.TrimSpace(rawInstPath) == "" || filepath.Base(rawInstPath) != "installation.json" {
+		return
+	}
+	info, err := os.Lstat(rawInstPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if strings.TrimSpace(outDir) != "" {
+		canonOut, err1 := canonical(outDir)
+		canonParent, err2 := canonical(filepath.Dir(rawInstPath))
+		if err1 != nil || err2 != nil || (!sameFileOrPath(canonOut, canonParent) && !withinCanonicalDir(canonOut, canonParent)) {
+			return
+		}
+	}
+	canonInst, err := canonical(rawInstPath)
+	if err != nil {
+		return
+	}
+	s.settingsMu.Lock()
+	registered := slices.Contains(s.userSettings().EngineInstallations, canonInst)
+	s.settingsMu.Unlock()
+	if !registered {
+		_ = os.Remove(rawInstPath)
+	}
+}
+
 func (s *Service) finishInstalledEngineSetup(
 	ctx context.Context, d *downloadEntry, art installedEngineArtifacts,
 	onRegistered func(string), onDoneAsync func(context.Context, string, *PolystrataModelRequest),
 ) {
 	rawInstPath, rawModelCfgPath, logPath := art.instPath, art.modelCfgPath, art.logPath
-	s.applyTransferProgress(d, transferProgressLine{
-		Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
-		Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
-	})
-	_, regErr := s.RegisterEngineInstallation(ctx, rawInstPath)
 	instPath := cleanOrCanonical(rawInstPath)
-	if regErr == nil && onRegistered != nil {
-		onRegistered(instPath)
+	var regErr *ApiError
+	committed := false
+	if ctx.Err() == nil {
+		s.applyTransferProgress(d, transferProgressLine{
+			Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
+			Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
+		})
+		_, regErr = s.registerEngineInstallationForDownload(ctx, rawInstPath, d)
+		committed = regErr == nil
+	}
+	if !committed && ctx.Err() != nil {
+		s.removeCancelledEngineDeclaration(rawInstPath, d.Task.OutDir)
 	}
 	s.mu.Lock()
-	d.Task.FinishedAt, d.Task.InstallationPath = ptr(now()), ptr(instPath)
+	d.Task.FinishedAt = ptr(now())
+	if committed || ctx.Err() == nil {
+		d.Task.InstallationPath = ptr(instPath)
+	}
 	if logPath != "" {
 		d.Task.LogPath = ptr(logPath)
 	}
@@ -409,7 +449,7 @@ func (s *Service) finishInstalledEngineSetup(
 		d.Task.ModelConfigPath = ptr(cleanOrCanonical(rawModelCfgPath))
 	}
 	switch {
-	case regErr == nil:
+	case committed:
 		d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.EnginePath = "done", "", ptr(100.0), ptr(instPath)
 		advanceDownloadProgress(&d.Task, d.Task)
 	case ctx.Err() != nil:
@@ -419,6 +459,9 @@ func (s *Service) finishInstalledEngineSetup(
 	}
 	doneOK, taskSnap, followUp := d.Task.State == "done", clone(d.Task), clone(d.followUpModel)
 	s.mu.Unlock()
+	if doneOK && onRegistered != nil {
+		onRegistered(instPath)
+	}
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
 	if doneOK && onDoneAsync != nil {
 		s.goPostSetup(func(asyncCtx context.Context) {

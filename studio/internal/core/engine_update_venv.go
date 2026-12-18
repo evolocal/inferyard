@@ -74,26 +74,36 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	ctx = withInstallDownloadSource(ctx, s.DownloadSource())
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
 	cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, venvUpgradeTargetSpecs(info, pkg))
+	var out CommandOutput
+	var execErr error
 	if ctx.Err() == nil {
 		s.setManagedEngineStage(d, "installing_packages", 2)
+		installCtx := withInstallLineSink(ctx, s.managedInstallerSink(d))
+		out, execErr = s.runVenvUpgradeCommand(installCtx, hasMockExec, cmdName, args)
 	}
-	installCtx := withInstallLineSink(ctx, s.managedInstallerSink(d))
-	out, execErr := s.runVenvUpgradeCommand(installCtx, hasMockExec, cmdName, args)
 	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled
 	failed := !cancelled && (execErr != nil || out.ExitCode != 0)
+	if !cancelled && !failed {
+		if !s.sealDownloadCommit(ctx, d) {
+			cancelled = true
+		}
+	}
 	if !cancelled && !failed {
 		s.setManagedEngineStage(d, "verifying_installation", 3)
 		s.finalizeVenvEngineUpgrade(entry, info)
 	}
 
 	s.mu.Lock()
+	if !d.commitSealed && ctx.Err() != nil {
+		cancelled = true
+	}
 	prev := d.Task
 	d.Task.FinishedAt = ptr(now())
 	d.Task.Stage = ""
 	switch {
-	case cancelled:
+	case !d.commitSealed && cancelled:
 		d.Task.State = "cancelled"
-	case failed:
+	case !d.commitSealed && failed:
 		d.Task.State = "failed"
 		d.Task.Error = venvUpgradeError(out, execErr)
 	default:
