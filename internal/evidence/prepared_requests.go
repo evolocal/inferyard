@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"fmt"
 	"io"
@@ -126,25 +127,38 @@ func (p *PreparedRequests) Scan() error {
 		}
 		return NewEvidenceError("invalid_prepared_request")
 	}
-	path, err := LocalFile(p.evidence.root, phys)
-	if err != nil {
-		return err
+	var (
+		stream     io.Reader
+		rawCounter *countingHashReader
+		gzr        *gzip.Reader
+	)
+	if cachedRaw, ok := p.evidence.reads.takeCachedRaw(phys); ok {
+		stream = bytes.NewReader(cachedRaw)
+	} else {
+		path, err := LocalFile(p.evidence.root, phys)
+		if err != nil {
+			return err
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			return NewEvidenceError("invalid_prepared_request")
+		}
+		p.evidence.reads.recordDiskRead(phys)
+		f, err := os.Open(path)
+		if err != nil {
+			return NewEvidenceError("invalid_prepared_request")
+		}
+		defer f.Close()
+		if _, hashed := p.evidence.reads.hashes[phys]; hashed {
+			stream = f
+		} else {
+			p.evidence.reads.recordHash(phys)
+			rawCounter = newCountingHashReader(f)
+			stream = rawCounter
+		}
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return NewEvidenceError("invalid_prepared_request")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return NewEvidenceError("invalid_prepared_request")
-	}
-	defer f.Close()
-
-	rawCounter := newCountingHashReader(f)
-	var stream io.Reader = rawCounter
-	var gzr *gzip.Reader
 	if compressed {
-		gzr, err = gzip.NewReader(rawCounter)
+		gzr, err = gzip.NewReader(stream)
 		if err != nil {
 			return NewEvidenceError("invalid_prepared_request")
 		}
@@ -210,16 +224,18 @@ func (p *PreparedRequests) Scan() error {
 			return NewEvidenceError("invalid_prepared_request")
 		}
 	}
-	if err := rawCounter.Drain(); err != nil {
-		return NewEvidenceError("invalid_prepared_request")
+	if rawCounter != nil {
+		if err := rawCounter.Drain(); err != nil {
+			return NewEvidenceError("invalid_prepared_request")
+		}
+		p.evidence.reads.hashes[phys] = rawCounter.Digest()
+		p.evidence.reads.sizes[phys] = rawCounter.Size()
 	}
 	p.physicalName = phys
 	p.compressed = compressed
 	p.tails = tails
 	p.evidence.containerTails["request-bodies.jsonl"] = append([]string(nil), tails...)
 	p.evidence.reads.physical["request-bodies.jsonl"] = phys
-	p.evidence.reads.hashes[phys] = rawCounter.Digest()
-	p.evidence.reads.sizes[phys] = rawCounter.Size()
 	if len(tails) > 0 && p.evidence.manifest != nil {
 		return NewEvidenceError("sealed_jsonl_truncated")
 	}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 const (
@@ -447,7 +448,7 @@ func hashRegularFile(path string) (int64, string, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.CopyBuffer(h, f, make([]byte, 1024*1024))
+	n, err := fileio.CopyHashFile(nil, h, f, info.Size())
 	return n, hex.EncodeToString(h.Sum(nil)), err
 }
 

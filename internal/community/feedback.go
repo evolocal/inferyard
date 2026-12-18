@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -352,9 +351,7 @@ func postFeedback(
 	req.Header.Set("apikey", SupabasePublishableKey())
 	req.Header.Set("Content-Type", multipartContentType)
 	req.Header.Set("User-Agent", userAgent)
-	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
-	}
+	client = resolveCommunityHTTPClient(client, defaultFeedbackHTTPClient)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

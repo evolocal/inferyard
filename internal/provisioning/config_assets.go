@@ -84,7 +84,7 @@ func ExportConfigAssets(ctx context.Context, opts ConfigAssetsOptions) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := collectSharedLibraries(ctx, engineRec.Path)
+	manifest, err := collectSharedLibrariesWithEngine(ctx, engineRec)
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +179,14 @@ func collectSharedLibraries(ctx context.Context, enginePath string) (orderedStri
 	if err != nil {
 		return nil, err
 	}
+	return collectSharedLibrariesWithEngine(ctx, engineRec)
+}
+
+func collectSharedLibrariesWithEngine(ctx context.Context, engineRec fileRecordDoc) (orderedStringMap, error) {
+	engineResolved, err := evidence.ResolvePathStrict(engineRec.Path)
+	if err != nil {
+		return nil, err
+	}
 	engineDir, engineName := filepath.Dir(engineResolved), filepath.Base(engineResolved)
 	folder := cases.Fold()
 	seenFold := map[string]bool{folder.String(engineName): true}
@@ -239,6 +247,14 @@ type outputDir struct {
 	path     string
 	root     *os.Root
 	rootInfo os.FileInfo
+	copyBuf  []byte
+}
+
+func (d *outputDir) buf() []byte {
+	if d.copyBuf == nil {
+		d.copyBuf = make([]byte, archiveCopyBuf)
+	}
+	return d.copyBuf
 }
 
 func openAnchoredDir(resolved string, create bool) (*outputDir, error) {

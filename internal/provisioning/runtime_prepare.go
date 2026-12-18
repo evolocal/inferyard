@@ -40,10 +40,7 @@ func (d *outputDir) writeStream(rel string, r io.Reader) (string, error) {
 	if err != nil {
 		return "", mapOutputTreeErr(err)
 	}
-	_, copyErr := io.CopyBuffer(f, r, make([]byte, archiveCopyBuf))
-	if sErr := f.Sync(); copyErr == nil {
-		copyErr = sErr
-	}
+	_, copyErr := io.CopyBuffer(f, r, d.buf())
 	if cErr := f.Close(); copyErr == nil {
 		copyErr = cErr
 	}
@@ -68,7 +65,7 @@ func (d *outputDir) copyVerified(rel string, r io.Reader, expectedBytes int64, e
 		return "", mapOutputTreeErr(err)
 	}
 	h := sha256.New()
-	buf := make([]byte, archiveCopyBuf)
+	buf := d.buf()
 	var total int64
 	var writeErr error
 	for {
@@ -94,9 +91,6 @@ func (d *outputDir) copyVerified(rel string, r io.Reader, expectedBytes int64, e
 	}
 	if writeErr == nil && (total != expectedBytes || hex.EncodeToString(h.Sum(nil)) != expectedSHA) {
 		writeErr = NewPrepError("runtime_asset_mismatch", 2, nil)
-	}
-	if writeErr == nil {
-		writeErr = f.Sync()
 	}
 	if cErr := f.Close(); writeErr == nil {
 		writeErr = cErr
@@ -186,11 +180,11 @@ func validateEngineProfile(
 
 // PrepareRuntime verifies and extracts caller-supplied pinned Windows archives without downloading.
 func PrepareRuntime(ctx context.Context, opts RuntimePrepareOptions) (map[string]any, error) {
-	return prepareWindowsRuntime(ctx, opts, nil)
+	return prepareWindowsRuntime(ctx, opts, nil, nil)
 }
 
 func prepareWindowsRuntime(
-	ctx context.Context, opts RuntimePrepareOptions, onStaged func(stagedOut, finalOut string) error,
+	ctx context.Context, opts RuntimePrepareOptions, verifiedArchives map[string]fileRecordDoc, onStaged func(stagedOut, finalOut string) error,
 ) (map[string]any, error) {
 	if err := checkCtx(ctx); err != nil {
 		return nil, err
@@ -222,7 +216,7 @@ func prepareWindowsRuntime(
 	defer func() { _ = os.RemoveAll(stageRoot) }()
 
 	stagedDir := filepath.Join(stageRoot, filepath.Base(finalOut))
-	manifest, libraries, err := extractPinnedWindowsArchives(ctx, profile, sources, stagedDir, inputs)
+	manifest, libraries, err := extractPinnedWindowsArchives(ctx, profile, sources, verifiedArchives, stagedDir, inputs)
 	if err != nil {
 		return nil, err
 	}
@@ -233,9 +227,6 @@ func prepareWindowsRuntime(
 	}
 	defer out.close()
 
-	if err := verifyRuntimeFiles(out.path, profile, false); err != nil {
-		return nil, err
-	}
 	if _, err := out.writeJSON(manifest, libraries); err != nil {
 		return nil, err
 	}
@@ -286,7 +277,7 @@ func prepareWindowsRuntime(
 }
 
 func extractPinnedWindowsArchives(
-	ctx context.Context, profile *loadedRuntimeProfile, sources map[string]string, stagedDir string, inputs []string,
+	ctx context.Context, profile *loadedRuntimeProfile, sources map[string]string, verifiedArchives map[string]fileRecordDoc, stagedDir string, inputs []string,
 ) (string, map[string]string, error) {
 	opened := make(map[string]*zip.ReadCloser, len(profile.archives))
 	entriesByRole := make(map[string]map[string]*zip.File, len(profile.archives))
@@ -297,9 +288,22 @@ func extractPinnedWindowsArchives(
 	}()
 	for _, archive := range profile.archives {
 		src := sources[archive.role]
-		rec, err := hashFileRecord(ctx, src)
-		if err != nil {
-			return "", nil, err
+		var rec fileRecordDoc
+		if pre, ok := verifiedArchives[archive.role]; ok && pre.SHA256 != "" && pre.Path == src {
+			stRec, err := statFileRecord(src)
+			if err != nil {
+				return "", nil, err
+			}
+			if stRec.Bytes == pre.Bytes {
+				rec = fileRecordDoc{Path: stRec.Path, Bytes: stRec.Bytes, SHA256: pre.SHA256}
+			}
+		}
+		if rec.SHA256 == "" {
+			var err error
+			rec, err = hashFileRecord(ctx, src)
+			if err != nil {
+				return "", nil, err
+			}
 		}
 		if rec.Bytes != archive.bytes || rec.SHA256 != archive.sha256 {
 			return "", nil, NewPrepError("archive_identity_mismatch", 2, nil)
@@ -366,12 +370,20 @@ func finalizeWindowsProfileEngine(
 ) (map[string]any, error) {
 	emitter.Emit("extracting", totalBytes, &totalBytes, nil, nil, nil, "", false)
 	rtArchive := ""
+	verifiedArchives := map[string]fileRecordDoc{
+		"engine": {Path: staged.archivePath, Bytes: staged.engineBytes, SHA256: staged.engineSHA},
+	}
 	if len(staged.runtimePaths) > 0 {
 		rtArchive = staged.runtimePaths[0]
+		if len(staged.runtimeRecords) > 0 {
+			rtBytes, _ := staged.runtimeRecords[0]["bytes"].(int64)
+			rtSHA, _ := staged.runtimeRecords[0]["sha256"].(string)
+			verifiedArchives["runtime"] = fileRecordDoc{Path: rtArchive, Bytes: rtBytes, SHA256: rtSHA}
+		}
 	}
 	winDetails, err := prepareWindowsRuntime(ctx, RuntimePrepareOptions{
 		Profile: profileName, Archive: staged.archivePath, RuntimeArchive: rtArchive, OutDir: outPath,
-	}, func(stagedOut, finalOut string) error {
+	}, verifiedArchives, func(stagedOut, finalOut string) error {
 		emitter.Emit("preparing", totalBytes, &totalBytes, nil, nil, nil, "", false)
 		explicitRel := ""
 		if profileInfo != nil {

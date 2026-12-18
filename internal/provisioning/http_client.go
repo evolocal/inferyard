@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const maxHTTPRedirects = 20
+const (
+	maxHTTPRedirects       = 20
+	idleTimerResetInterval = 250 * time.Millisecond
+)
 
 var (
 	contentRangeRE     = regexp.MustCompile(`(?i)^bytes\s+(\d+)-(\d+)/(\d+|\*)$`)
@@ -293,8 +296,12 @@ func (c *HTTPClient) DoWithAuthOrigin(req *http.Request, allowedOrigin *URLOrigi
 		}
 		return nil, err
 	}
+	resetInterval := min(idleTimerResetInterval, c.timeout/4)
 	timer.Reset(c.timeout)
-	resp.Body = &idleTimeoutBody{rc: resp.Body, timeout: c.timeout, timer: timer, cancel: cancel, timedOut: &timedOut}
+	resp.Body = &idleTimeoutBody{
+		rc: resp.Body, timeout: c.timeout, resetInterval: resetInterval,
+		timer: timer, lastReset: time.Now(), cancel: cancel, timedOut: &timedOut,
+	}
 	return resp, nil
 }
 
@@ -311,20 +318,33 @@ func (c *HTTPClient) ProxyForURL(targetURL string) (*url.URL, error) {
 }
 
 type idleTimeoutBody struct {
-	rc       io.ReadCloser
-	timeout  time.Duration
-	timer    *time.Timer
-	cancel   context.CancelFunc
-	timedOut *atomic.Bool
-	closeMu  sync.Mutex
-	closed   bool
+	rc            io.ReadCloser
+	timeout       time.Duration
+	resetInterval time.Duration
+	timer         *time.Timer
+	lastReset     time.Time
+	cancel        context.CancelFunc
+	timedOut      *atomic.Bool
+	closeMu       sync.Mutex
+	closed        bool
+}
+
+func (b *idleTimeoutBody) maybeReset() {
+	if b.resetInterval <= 0 {
+		b.timer.Reset(b.timeout)
+		return
+	}
+	if now := time.Now(); now.Sub(b.lastReset) >= b.resetInterval {
+		b.timer.Reset(b.timeout)
+		b.lastReset = now
+	}
 }
 
 func (b *idleTimeoutBody) Read(p []byte) (int, error) {
-	b.timer.Reset(b.timeout)
+	b.maybeReset()
 	n, err := b.rc.Read(p)
 	if n > 0 {
-		b.timer.Reset(b.timeout)
+		b.maybeReset()
 	}
 	if err != nil && b.timedOut.Load() {
 		return n, context.DeadlineExceeded

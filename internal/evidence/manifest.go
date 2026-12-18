@@ -39,11 +39,17 @@ type observedFile struct {
 // When skipDerived is false, damaged derived files (summary.json, report.html) are
 // tolerated as derived_evidence_damaged:<name> limitations; original mismatches error.
 func VerifyManifestFiles(root string, manifest map[string]any, skipDerived bool) ([]string, error) {
-	return verifyManifestFilesObserved(root, manifest, skipDerived, nil)
+	return verifyManifestFilesWithReads(root, manifest, skipDerived, nil, nil)
 }
 
 func verifyManifestFilesObserved(
 	root string, manifest map[string]any, skipDerived bool, observed map[string]observedFile,
+) ([]string, error) {
+	return verifyManifestFilesWithReads(root, manifest, skipDerived, observed, nil)
+}
+
+func verifyManifestFilesWithReads(
+	root string, manifest map[string]any, skipDerived bool, observed map[string]observedFile, reads *TrialReads,
 ) ([]string, error) {
 	if manifest == nil {
 		return nil, NewEvidenceError("invalid_manifest")
@@ -74,13 +80,7 @@ func verifyManifestFilesObserved(
 			continue
 		}
 		expectedSHA, _ := info["sha256"].(string)
-		valid := false
-		if obs, cached := observed[name]; cached {
-			valid = obs.Bytes == expectedBytes && obs.SHA256 == expectedSHA
-		} else {
-			gotSHA, gotBytes, hErr := SHA256File(path)
-			valid = hErr == nil && gotBytes == expectedBytes && gotSHA == expectedSHA
-		}
+		valid := verifyOneManifestFile(name, path, expectedBytes, expectedSHA, isDerived, observed, reads)
 		if !valid {
 			if isDerived {
 				limitations = append(limitations, "derived_evidence_damaged:"+name)
@@ -90,6 +90,56 @@ func verifyManifestFilesObserved(
 		}
 	}
 	return limitations, nil
+}
+
+func verifyOneManifestFile(
+	name, path string, expectedBytes int64, expectedSHA string, isDerived bool,
+	observed map[string]observedFile, reads *TrialReads,
+) bool {
+	if reads != nil {
+		if gotSHA, cached := reads.hashes[name]; cached {
+			return reads.sizes[name] == expectedBytes && gotSHA == expectedSHA
+		}
+	}
+	if obs, cached := observed[name]; cached {
+		return obs.Bytes == expectedBytes && obs.SHA256 == expectedSHA
+	}
+	st, sErr := os.Lstat(path)
+	if sErr != nil || !st.Mode().IsRegular() || st.Size() != expectedBytes {
+		return false
+	}
+	if reads != nil && !isDerived && reads.canCacheRaw(name, st.Size()) {
+		reads.recordDiskRead(name)
+		raw, rErr := os.ReadFile(path)
+		if rErr != nil {
+			return false
+		}
+		reads.recordHash(name)
+		gotSHA := SHA256Bytes(raw)
+		gotBytes := int64(len(raw))
+		if gotBytes != expectedBytes || gotSHA != expectedSHA {
+			return false
+		}
+		reads.stashVerified(name, gotSHA, gotBytes, raw)
+		return true
+	}
+	if reads != nil {
+		reads.recordDiskRead(name)
+	}
+	gotSHA, gotBytes, hErr := SHA256File(path)
+	if hErr != nil {
+		return false
+	}
+	if reads != nil {
+		reads.recordHash(name)
+	}
+	if gotBytes != expectedBytes || gotSHA != expectedSHA {
+		return false
+	}
+	if reads != nil {
+		reads.stashVerified(name, gotSHA, gotBytes, nil)
+	}
+	return true
 }
 
 // ValidateManifestDocument validates manifest.json against manifest.schema.json and semantic rules.

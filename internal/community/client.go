@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	SubmissionSchemaVersion = "community-submission.v1"
-	aggregatesCacheFile     = "community-aggregates.json"
-	studioUserAgent         = "InferYard-Studio/1"
-	cliUserAgent            = "InferYard-CLI/1"
+	SubmissionSchemaVersion        = "community-submission.v1"
+	aggregatesCacheFile            = "community-aggregates.json"
+	leaderboardAggregatesCacheFile = "community-leaderboard-aggregates.json"
+	studioUserAgent                = "InferYard-Studio/1"
+	cliUserAgent                   = "InferYard-CLI/1"
 )
 
 // CategoryScore holds per-category pass counts and pass rate (matching catalog.CategoryScore).
@@ -173,21 +174,52 @@ func aggregatesCachePath() string {
 	return filepath.Join(dir, aggregatesCacheFile)
 }
 
-// LoadCachedAggregates reads the local offline cache of community aggregates.
-func LoadCachedAggregates() []AggregateEntry {
-	path := aggregatesCachePath()
+func leaderboardAggregatesCachePath() string {
+	dir := catalog.CacheDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, leaderboardAggregatesCacheFile)
+}
+
+func loadAggregatesCacheFile(path string) ([]AggregateEntry, bool) {
 	if path == "" {
-		return nil
+		return nil, false
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	var entries []AggregateEntry
 	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, false
+	}
+	return entries, true
+}
+
+// LoadCachedAggregates reads the local offline cache of community aggregates.
+func LoadCachedAggregates() []AggregateEntry {
+	entries, _ := loadAggregatesCacheFile(aggregatesCachePath())
+	return entries
+}
+
+// LoadCachedPublicBenchmarksAggregates reads the local offline cache of non-SVG
+// public leaderboard aggregates without colliding with FetchAggregates' cache file.
+func LoadCachedPublicBenchmarksAggregates() []AggregateEntry {
+	if entries, ok := loadAggregatesCacheFile(leaderboardAggregatesCachePath()); ok {
+		return entries
+	}
+	legacy := LoadCachedAggregates()
+	if len(legacy) == 0 {
 		return nil
 	}
-	return entries
+	filtered := make([]AggregateEntry, 0, len(legacy))
+	for _, entry := range legacy {
+		if entry.Suite != SVGSuite {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
 }
 
 // FetchAggregates fetches public_community_aggregates from Supabase and updates the local cache.

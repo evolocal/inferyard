@@ -121,13 +121,13 @@ func (s *viewState) ensureLeaderboardPublicLoaded(force bool) {
 	}
 	if s.communityNetworkDisabled() {
 		if !lb.publicLoaded {
-			lb.aggregates = community.LoadCachedAggregates()
+			lb.aggregates = community.LoadCachedPublicBenchmarksAggregates()
 			lb.publicLoaded = true
 		}
 		return
 	}
 	if !lb.publicLoaded && len(lb.aggregates) == 0 {
-		lb.aggregates = community.LoadCachedAggregates()
+		lb.aggregates = community.LoadCachedPublicBenchmarksAggregates()
 	}
 	lb.publicFetching = true
 	lb.publicError = ""

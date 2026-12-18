@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 )
 
 const (
@@ -375,9 +374,7 @@ func getAuthedStorageObject(ctx context.Context, client *http.Client, endpoint, 
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("apikey", SupabasePublishableKey())
 	req.Header.Set("User-Agent", studioUserAgent)
-	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
-	}
+	client = resolveCommunityHTTPClient(client, defaultStorageHTTPClient)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, "", err

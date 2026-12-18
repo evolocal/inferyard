@@ -153,29 +153,12 @@ func finalizeBundleDownloadWithCompanions(
 	if allKnown && sumKnown > 0 {
 		combinedTotal = &sumKnown
 	}
-	useFileTotal := len(items) == 1
-	type downloadedItem struct {
-		relPath, partName, sha256 string
-		size                      int64
-	}
-	downloaded := make([]downloadedItem, 0, len(items))
-	var offset int64
-	for _, it := range items {
-		itemTok, itemAuth := itemTokenAndAuth(it, token, authOrigin)
-		dlRes, err := DownloadFile(ctx, DownloadFileOptions{
-			URL: it.url, DestPath: filepath.Join(outPath, it.partName),
-			ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256,
-			Token: itemTok, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
-			Emitter: emitter, Client: itemHTTPClient(it, client), AuthOrigin: itemAuth,
-			IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch",
-			RequireNonEmpty: true, BaseOffset: offset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal,
-		})
-		if err != nil {
-			cleanup()
-			return nil, 0, "", err
-		}
-		offset += dlRes.Bytes
-		downloaded = append(downloaded, downloadedItem{it.relPath, it.partName, dlRes.SHA256, dlRes.Bytes})
+	downloaded, offset, err := downloadBundleItems(
+		ctx, client, outPath, items, opts, token, authOrigin, emitter, combinedTotal, recordFields["kind"] == "directory",
+	)
+	if err != nil {
+		cleanup()
+		return nil, 0, "", err
 	}
 	prepTotal := offset
 	if combinedTotal != nil && *combinedTotal > 0 {
@@ -307,17 +290,8 @@ func acquireShardedGGUF(
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		if isContextCanceled(ctx, nil) {
-			return nil, context.Canceled
-		}
-		if items[i].expectedSize == nil {
-			itemTok, itemAuth := itemTokenAndAuth(items[i], token, authOrigin)
-			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
-		}
-	}
-	if isContextCanceled(ctx, nil) {
-		return nil, context.Canceled
+	if err := probeBundleItemSizes(ctx, client, items, token, authOrigin); err != nil {
+		return nil, err
 	}
 	firstRemote := shardNames[0]
 	if remoteDir != "" {

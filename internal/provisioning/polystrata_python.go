@@ -127,9 +127,6 @@ func ProbePythonVersion(ctx context.Context, executable string) (*[2]int, bool) 
 
 // CheckPythonVenv reports whether pythonExec supports `python -m venv` with `ensurepip`.
 func CheckPythonVenv(ctx context.Context, pythonExec string) bool {
-	if rc, _, ok := psRunProbe(ctx, 10*time.Second, pythonExec, "-m", "venv", "--help"); !ok || rc != 0 {
-		return false
-	}
 	rc, _, ok := psRunProbe(ctx, 10*time.Second, pythonExec, "-c", "import venv, ensurepip")
 	return ok && rc == 0
 }
@@ -144,10 +141,21 @@ func psFindUVExecutable(ctx context.Context, env map[string]string, system strin
 	searchPath := psSearchPath(srcEnv, system)
 	var cands []string
 	if includeUserBins {
-		if d := srcEnv["INFERYARD_UV_DIR"]; d != "" {
-			cands = append(cands, filepath.Join(d, exe))
+		if d, ok := psLookupEnv(srcEnv, "INFERYARD_UV_DIR", system); ok && strings.TrimSpace(d) != "" {
+			cands = append(cands, filepath.Join(strings.TrimSpace(d), exe))
 		}
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
+		home := ""
+		if env == nil {
+			home, _ = os.UserHomeDir()
+		} else {
+			if system == "Windows" {
+				home, _ = psLookupEnv(srcEnv, "USERPROFILE", system)
+			}
+			if home == "" {
+				home, _ = psLookupEnv(srcEnv, "HOME", system)
+			}
+		}
+		if home != "" {
 			cands = append(cands, filepath.Join(home, ".local", "share", "inferyard", "bin", exe), filepath.Join(home, ".local", "bin", exe))
 		}
 	}
@@ -277,12 +285,19 @@ func ResolvePolystrataVenvCreator(ctx context.Context, opts PolystrataPythonOpti
 		}
 		return &PolystrataVenvCreator{Kind: "python", Executable: concrete, PythonVersion: ver, Explicit: true}, nil
 	}
-	effEnv := make(map[string]string, len(psEnvMap(opts.Env))+1)
+	effEnv := make(map[string]string, len(psEnvMap(opts.Env))+2)
 	for k, v := range psEnvMap(opts.Env) {
 		effEnv[k] = v
 	}
+	if opts.Env == nil {
+		if _, hasHome := psLookupEnv(effEnv, "HOME", system); !hasHome {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				effEnv["HOME"] = home
+			}
+		}
+	}
 	effEnv["PATH"] = searchPath
-	if uv := psFindUVExecutable(ctx, effEnv, system, false, true); uv != "" {
+	if uv := psFindUVExecutable(ctx, effEnv, system, true, true); uv != "" {
 		v := [2]int{3, 12}
 		return &PolystrataVenvCreator{Kind: "uv", Executable: uv, PythonVersion: &v}, nil
 	}

@@ -76,7 +76,7 @@ func loadTrialEvidenceWithReads(resolved string, reads *TrialReads, opts LoadOpt
 	if idErr != nil {
 		var ufe *UnsupportedFormatError
 		if errors.As(idErr, &ufe) && manifest != nil {
-			if _, fErr := verifyManifestFilesObserved(resolved, manifest, false, reads.observedMap()); fErr != nil {
+			if _, fErr := verifyManifestFilesWithReads(resolved, manifest, false, nil, reads); fErr != nil {
 				return nil, fErr
 			}
 		}
@@ -90,7 +90,7 @@ func loadTrialEvidenceWithReads(resolved string, reads *TrialReads, opts LoadOpt
 			return nil, NewEvidenceError("invalid_manifest")
 		}
 		if !opts.Projection {
-			lims, err := verifyManifestFilesObserved(resolved, manifest, false, reads.observedMap())
+			lims, err := verifyManifestFilesWithReads(resolved, manifest, false, nil, reads)
 			if err != nil {
 				return nil, err
 			}

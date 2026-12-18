@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const (
@@ -68,9 +67,7 @@ func httpJSONWithHeaders(
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
+	client = resolveCommunityHTTPClient(client, defaultCommunityHTTPClient)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, nil, err

@@ -310,17 +310,8 @@ func acquireBundledGGUFWithCompanions(
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		if isContextCanceled(ctx, nil) {
-			return nil, context.Canceled
-		}
-		if items[i].expectedSize == nil {
-			itemTok, itemAuth := itemTokenAndAuth(items[i], token, mainAuth)
-			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
-		}
-	}
-	if isContextCanceled(ctx, nil) {
-		return nil, context.Canceled
+	if err := probeBundleItemSizes(ctx, client, items, token, mainAuth); err != nil {
+		return nil, err
 	}
 	recordFields := map[string]any{
 		"kind":       "gguf_bundle",
