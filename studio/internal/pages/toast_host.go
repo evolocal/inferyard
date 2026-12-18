@@ -120,7 +120,10 @@ func (s *viewState) failProgressToast(id, title string) {
 	})
 }
 
-type toastRenderStore struct{ byID map[string]toastRenderData }
+type toastRenderStore struct {
+	byID            map[string]toastRenderData
+	viewportMounted bool
+}
 
 func toastRenderDataStore() *toastRenderStore {
 	return pageWindowState("pages.toast_render_data", func() toastRenderStore {
@@ -212,32 +215,34 @@ func (s *viewState) flushToasts() {
 }
 
 func studioToasts() {
-	t := tokens()
-	reduced := currentPreferences().ReduceMotion
-	exitAttr := style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0))
-	if reduced {
-		exitAttr = style.Exit(style.Opacity(0))
+	if st := toastRenderDataStore(); st != nil {
+		if st.viewportMounted {
+			return
+		}
+		st.viewportMounted = true
 	}
-	pillAnim := ui.Animate(&ui.Transition{
-		Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
-		ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
-		Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
-	})
-
 	interactiveToasts := ui.NewSignal(0).OwnedWrite()
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		viewport.Style(
 			style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Start),
-			style.Margin(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface),
+			style.Margin(func() style.Edges {
+				t := tokens()
+				return style.Pad(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface)
+			}),
 		).IgnoreInput(func() bool { return interactiveToasts.Get() == 0 })
 	}, func(parts ui.ToastParts) {
+		t, reduced := tokens(), currentPreferences().ReduceMotion
+		exitAttr := pick(reduced, style.Exit(style.Opacity(0)), style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0)))
+		pillAnim := ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
+			ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
+			Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
+		})
 		data := getToastRenderData(parts.Toast)
 		interactive := data.ShowClose || parts.Action != ""
 		if interactive {
 			interactiveToasts.Update(func(n int) int { return n + 1 })
-			ui.OnCleanup(func() {
-				interactiveToasts.Update(func(n int) int { return max(0, n-1) })
-			})
+			ui.OnCleanup(func() { interactiveToasts.Update(func(n int) int { return max(0, n-1) }) })
 		}
 		hovered := ui.NewSignal(false)
 		if interactive {

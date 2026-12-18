@@ -37,24 +37,11 @@ func TestPassiveToastPassesClicksThroughWhileInteractiveRemainsClickable(t *test
 	settleFrames(tt)
 
 	// 1. Passive status toast must not intercept clicks meant for controls underneath,
-	// while still remaining visible in the AX tree for assistive technology.
+	// while still remaining exposed as RoleStatus in the AX tree for assistive technology.
 	s.enqueueStatusToast("工作区已更新，已同步新的模型目录")
 	settleFrames(tt)
 	requireTexts(t, tt, "工作区已更新，已同步新的模型目录")
-	if tree := tt.Access(); tree == nil {
-		t.Fatal("expected non-nil AX tree")
-	} else {
-		foundStatus := false
-		for _, n := range tree.Nodes {
-			if n.Label == "工作区已更新，已同步新的模型目录" {
-				foundStatus = true
-				break
-			}
-		}
-		if !foundStatus {
-			t.Fatal("expected passive status toast to remain exposed in AX tree")
-		}
-	}
+	requireRole(t, tt, ui.RoleStatus, "工作区已更新，已同步新的模型目录")
 	click(t, tt, "Underlying Control")
 	tt.Frame()
 	if underClicks != 1 {
@@ -143,4 +130,44 @@ func TestInteractiveToastStaysClickableAcrossReactiveRebuilds(t *testing.T) {
 	if underClicks != 1 {
 		t.Fatalf("expected underlying button clickable after transition to passive restored toast, got %d", underClicks)
 	}
+}
+
+func TestHoveredUndoWithSyncNotifyAutoDismissesRestoredToast(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	s := readyState("overview")
+	undone := false
+	tt := reactiveTester(s, func() {
+		s.flushToasts()
+		studioToasts()
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+	})
+	defer tt.Close()
+	settleFrames(tt)
+
+	s.enqueueActionToast("undo-hover-notify", "已移除引擎注册", "撤销", "已恢复引擎注册", 6*time.Second, func() {
+		undone = true
+		s.notify()
+	})
+	s.notify()
+	settleFrames(tt)
+	requireTexts(t, tt, "已移除引擎注册", "撤销")
+
+	// Hover the Undo button (pausing toaster.hover), click it while OnAction triggers s.notify(),
+	// then move the pointer away and advance past the restored passive status toast timeout.
+	undoRect := requireFind(t, tt, "撤销")
+	tt.MoveTo(undoRect.Center())
+	tt.Frame()
+	tt.ClickAt(undoRect.Center())
+	settleFrames(tt)
+	if !undone {
+		t.Fatal("expected Undo callback to run")
+	}
+	requireTexts(t, tt, "已恢复引擎注册")
+
+	tt.MoveTo(ui.Point{X: 10, Y: 280})
+	tt.Frame()
+	tt.Advance(3 * time.Second)
+	settleFrames(tt)
+	requireNoTexts(t, tt, "已恢复引擎注册")
 }
