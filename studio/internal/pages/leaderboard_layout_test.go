@@ -5,7 +5,9 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -118,11 +120,7 @@ func TestLeaderboardTableColumnsAlignAcrossSingleAndExpandableRows(t *testing.T)
 	})
 	lb.officialRows = rows
 
-	var measured leaderboardTableLayout
-	tt := renderThemed(func() {
-		measured = computeLeaderboardTableLayout(1100, true, true)
-		s.leaderboardView()
-	}, 1329, 812)
+	tt := renderThemed(s.leaderboardView, 1329, 812)
 	settleFrames(tt)
 
 	// Right edges of metric cells must match between the expandable lead row and the single-entry row.
@@ -139,14 +137,62 @@ func TestLeaderboardTableColumnsAlignAcrossSingleAndExpandableRows(t *testing.T)
 			singleMem.X+singleMem.W, leadMem.X+leadMem.W, diff)
 	}
 
-	// Column widths must accommodate real formatted worst-case strings without clipping.
-	if leadPass.W > measured.passW+0.5 {
-		t.Fatalf("pass-rate text width %.1f overflows passW %.1f", leadPass.W, measured.passW)
+	// Verify layout columns fit unconstrained natural text widths across Default and Larger font tiers,
+	// and switch cleanly to compact mode on narrow viewports.
+	for _, tier := range []struct {
+		name     string
+		fontSize float32
+	}{
+		{name: "default", fontSize: 0},
+		{name: "larger", fontSize: 14.0},
+	} {
+		t.Run(tier.name, func(t *testing.T) {
+			var lay, compactLay leaderboardTableLayout
+			var passNat, osNat, speedNat, memNat, latNat, toggleNat float32
+			ttTier := testUI(func() {
+				th := studioThemeFor(false)
+				if tier.fontSize > 0 {
+					th.FontSize = tier.fontSize
+				}
+				ui.Themed(th).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+					tok := tokens()
+					lay = computeLeaderboardTableLayout(1280, true, true)
+					compactLay = computeLeaderboardTableLayout(640, true, true)
+					passNat = cachedMeasureTextWidth("100.0% (120/120)", tok.Type.Caption, 600, true)
+					osNat = cachedMeasureTextWidth("10/10 · 100%", tok.Type.Caption, 600, true)
+					speedNat = cachedMeasureTextWidth("152.4 tok/s (148-156)", tok.Type.Caption, 600, true)
+					memNat = cachedMeasureTextWidth("128.4 GiB", tok.Type.Caption, 600, true)
+					latNat = cachedMeasureTextWidth("123.45 s", tok.Type.Caption, 600, true)
+					sm := tactileButtonMetricsFor(sizeSM)
+					toggleNat = cachedMeasureTextWidth(l10n.TRf("community.leaderboard.group.expand", "count", 27), sm.LabelSize, 600, false) +
+						tactileButtonHorizontalChrome(design.ButtonGhost, sm)
+				})
+			}, 1280, 600)
+			settleFrames(ttTier)
+
+			if lay.compact {
+				t.Fatalf("expected wide layout (1280px) to stay tabular, got compact=true")
+			}
+			if !compactLay.compact {
+				t.Fatalf("expected narrow OS-Ops layout (640px) to switch to compact=true")
+			}
+			for col, pair := range map[string][2]float32{
+				"passW":   {passNat, lay.passW},
+				"osW":     {osNat, lay.osW},
+				"speedW":  {speedNat, lay.speedW},
+				"memW":    {memNat, lay.memW},
+				"latW":    {latNat, lay.latW},
+				"toggleW": {toggleNat, lay.toggleW},
+			} {
+				if pair[0] > pair[1] {
+					t.Fatalf("%s (%s): natural width %.2f overflows computed column width %.2f", tier.name, col, pair[0], pair[1])
+				}
+			}
+		})
 	}
-	leadSpeed := requireFind(t, tt, "152.4 tok/s (148-156)")
-	if leadSpeed.W > measured.speedW+0.5 {
-		t.Fatalf("aggregate speed text width %.1f overflows speedW %.1f", leadSpeed.W, measured.speedW)
-	}
+
+	// Verify formatted aggregate speed renders in the table without error.
+	requireFind(t, tt, "152.4 tok/s (148-156)")
 
 	// Submitter link in metadata caption must stay vertically aligned and compact (not 28px tall).
 	hwB := requireFind(t, tt, "Intel Core i7-1255U + 38.8 GiB RAM")
