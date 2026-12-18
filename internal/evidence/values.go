@@ -120,12 +120,6 @@ func isHex(v any, length int) bool {
 	if !ok || len(s) != length {
 		return false
 	}
-	if length == 64 {
-		return hex64Re.MatchString(s)
-	}
-	if length == 32 {
-		return hex32Re.MatchString(s)
-	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {

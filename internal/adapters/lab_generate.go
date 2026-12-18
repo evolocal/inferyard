@@ -17,18 +17,12 @@ import (
 type labGenerationSyncer struct {
 	adapter         *LabAdapter
 	emit            EmitFunc
-	native          bool
-	requestID       string
-	instanceID      string
 	state           *ResponseState
 	genDec          *GenerationDecoder
 	contentStream   *redaction.StreamRedactor
 	reasoningStream *redaction.StreamRedactor
-	wireStream      *redaction.StreamRedactor
-	wireUTF8        IncrementalUTF8Decoder
 	contentLen      int
 	reasoningLen    int
-	arrivalIndex    int
 	prevPrompt      *int64
 	prevComp        *int64
 	hasPrevUsage    bool
@@ -37,66 +31,51 @@ type labGenerationSyncer struct {
 func newLabGenerationSyncer(
 	adapter *LabAdapter,
 	emit EmitFunc,
-	native bool,
-	requestID, instanceID string,
 	state *ResponseState,
 	genDec *GenerationDecoder,
 ) *labGenerationSyncer {
 	return &labGenerationSyncer{
 		adapter:         adapter,
 		emit:            emit,
-		native:          native,
-		requestID:       requestID,
-		instanceID:      instanceID,
 		state:           state,
 		genDec:          genDec,
 		contentStream:   adapter.redactor.Stream(),
 		reasoningStream: adapter.redactor.Stream(),
-		wireStream:      adapter.redactor.Stream(),
 	}
 }
 
 func (s *labGenerationSyncer) sync(now int64, final bool) error {
-	val := s.genDec.Snapshot()
-	s.state.PromptTokens = optionalInt64Ptr(val["prompt_tokens"])
-	s.state.CompletionTokens = optionalInt64Ptr(val["completion_tokens"])
-	s.state.TFirstContentNS = optionalInt64Ptr(val["t_first_content_ns"])
-	s.state.TFirstAnswerNS = optionalInt64Ptr(val["t_first_answer_ns"])
-	for _, ch := range []struct {
-		key    string
-		stream *redaction.StreamRedactor
-		length *int
-		target *[]string
-	}{
-		{"content", s.contentStream, &s.contentLen, &s.state.Content},
-		{"reasoning", s.reasoningStream, &s.reasoningLen, &s.state.Reasoning},
-	} {
-		full := stringVal(val[ch.key])
-		delta := full[*ch.length:]
-		*ch.length = len(full)
-		if strings.TrimSpace(delta) != "" && s.adapter.captureArrivals {
-			s.arrivalIndex++
-			if err := SafeEmit(s.emit, "block_arrived", map[string]any{"index": s.arrivalIndex, "channel": ch.key}, now); err != nil {
-				return err
-			}
-		}
-		if safe := ch.stream.Feed(delta, final); safe != "" {
-			*ch.target = append(*ch.target, safe)
-			if err := SafeEmit(s.emit, ch.key, map[string]any{"text": safe}, now); err != nil {
-				return err
-			}
-		}
-		s.state.Redacted = s.state.Redacted || ch.stream.Changed()
+	if v, ok := s.genDec.usage["prompt_tokens"]; ok {
+		s.state.PromptTokens = int64Ptr(v)
+	} else {
+		s.state.PromptTokens = nil
 	}
-	if !s.state.HasFinishReason && val["finish_reason"] != nil {
-		s.state.FinishReason = stringVal(val["finish_reason"])
+	if v, ok := s.genDec.usage["completion_tokens"]; ok {
+		s.state.CompletionTokens = int64Ptr(v)
+	} else {
+		s.state.CompletionTokens = nil
+	}
+	s.state.TFirstContentNS = s.genDec.tFirstContentNS
+	s.state.TFirstAnswerNS = s.genDec.tFirstAnswerNS
+
+	if err := s.syncChannel("content", &s.genDec.content, s.contentStream, &s.contentLen, &s.state.Content, now, final); err != nil {
+		return err
+	}
+	if err := s.syncChannel("reasoning", &s.genDec.reasoning, s.reasoningStream, &s.reasoningLen, &s.state.Reasoning, now, final); err != nil {
+		return err
+	}
+
+	if !s.state.HasFinishReason && s.genDec.finishReason != "" {
+		s.state.FinishReason = s.genDec.finishReason
 		s.state.HasFinishReason = true
 		if err := SafeEmit(s.emit, "finish", map[string]any{"raw_finish_reason": s.state.FinishReason}, now); err != nil {
 			return err
 		}
 	}
-	if calls := s.genDec.ToolCalls(); len(calls) > 0 {
-		s.state.ToolCalls = calls
+	if s.state.AllowToolCalls {
+		if calls := s.genDec.ToolCalls(); len(calls) > 0 {
+			s.state.ToolCalls = calls
+		}
 	}
 	changed := !s.hasPrevUsage || !sameOptInt64(s.prevPrompt, s.state.PromptTokens) || !sameOptInt64(s.prevComp, s.state.CompletionTokens)
 	if changed && (s.state.PromptTokens != nil || s.state.CompletionTokens != nil) {
@@ -108,26 +87,32 @@ func (s *labGenerationSyncer) sync(now int64, final bool) error {
 	return nil
 }
 
-func (s *labGenerationSyncer) emitWire(raw []byte, now int64, final bool) error {
-	decoded, err := s.wireUTF8.Decode(raw, final)
-	if err != nil {
-		return err
+func (s *labGenerationSyncer) syncChannel(
+	key string,
+	src *strings.Builder,
+	stream *redaction.StreamRedactor,
+	offset *int,
+	target *[]string,
+	now int64,
+	final bool,
+) error {
+	var delta string
+	if curLen := src.Len(); curLen > *offset {
+		delta = strings.Clone(src.String()[*offset:])
+		*offset = curLen
 	}
-	if text := s.wireStream.Feed(decoded, final); text != "" {
-		kind, payload := "lab_wire", map[string]any{
-			"request_id":         s.requestID,
-			"server_instance_id": s.instanceID,
-			"text":               text,
-		}
-		if s.native {
-			kind = "native_wire"
-			payload = map[string]any{"client_request_id": s.requestID, "text": text}
-		}
-		if err := SafeEmit(s.emit, kind, payload, now); err != nil {
-			return err
-		}
+	if delta != "" && strings.TrimSpace(delta) != "" && s.adapter.captureArrivals && s.state.BlockIntervals != nil {
+		s.state.BlockIntervals.Record(now)
 	}
-	s.state.Redacted = s.state.Redacted || s.wireStream.Changed()
+	if delta != "" || final {
+		if safe := stream.Feed(delta, final); safe != "" {
+			*target = append(*target, safe)
+			if err := SafeEmit(s.emit, key, map[string]any{"text": safe}, now); err != nil {
+				return err
+			}
+		}
+		s.state.Redacted = s.state.Redacted || stream.Changed()
+	}
 	return nil
 }
 
@@ -192,12 +177,15 @@ func (a *LabAdapter) Generate(
 		return nil, nil
 	}
 	state := &ResponseState{TSendNS: sendNS, RequestID: requestID, AllowToolCalls: allowTools}
+	if a.captureArrivals && stream {
+		state.BlockIntervals = evidence.NewBlockIntervalCollector()
+	}
 	a.lastState = state
 	a.pendingRequest = requestID
 	if native {
 		a.nativeUncertain = true
 	}
-	syncer := newLabGenerationSyncer(a, emit, native, requestID, instanceID, state, genDec)
+	syncer := newLabGenerationSyncer(a, emit, state, genDec)
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -270,9 +258,6 @@ func (a *LabAdapter) streamLabCompletion(
 			if wireBytes > MaxGenerationWireBytes {
 				return 0, &evidence.LabProtocolError{Reason: LabGenSizeReason}
 			}
-			if err := syncer.emitWire(buf[:n], now, false); err != nil {
-				return 0, err
-			}
 			feedErr := syncer.genDec.Feed(buf[:n], now)
 			syncErr := syncer.sync(now, false)
 			if feedErr != nil {
@@ -303,9 +288,6 @@ func (a *LabAdapter) streamLabCompletion(
 	}
 	if syncErr != nil {
 		return 0, syncErr
-	}
-	if err := syncer.emitWire(nil, now, true); err != nil {
-		return 0, err
 	}
 	if err := syncer.sync(now, true); err != nil {
 		return 0, err

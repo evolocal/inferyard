@@ -25,8 +25,9 @@ var ObservationStages = map[string][]string{
 	"effective_parameters": {"ordinary", "stream"},
 	"identity":             {"post_probe", "finalizing"},
 	"native_clean_receipt": {"client_complete"},
-	"safety_check":         {"finalizing"},
-	"execution_budget":     {"finalizing"},
+	"safety_check":            {"finalizing"},
+	"execution_budget":        {"finalizing"},
+	"block_intervals_summary": {"finalizing"},
 }
 
 // MultiStageObservations lists observation kinds whose slots are distinguished by stage.
@@ -77,6 +78,10 @@ var observationRecordKeys = map[string]bool{
 }
 
 func validateObservationRecord(row map[string]any, full bool) (ObservationEntry, error) {
+	return validateObservationRecordWithTrustedIDs(row, full, false)
+}
+
+func validateObservationRecordWithTrustedIDs(row map[string]any, full, trustedIDs bool) (ObservationEntry, error) {
 	if row == nil || len(row) != len(observationRecordKeys) {
 		return ObservationEntry{}, NewEvidenceError("invalid_observation_record")
 	}
@@ -96,10 +101,10 @@ func validateObservationRecord(row map[string]any, full bool) (ObservationEntry,
 	payload, payOk := asMap(row["payload"])
 	payHash, hashOk := row["payload_sha256"].(string)
 	stages, validKind := ObservationStages[kind]
-	if !svOk || sv != SchemaVersion || !lvOk || lv != LayoutVersionV2 ||
-		!isIdentifier(row["run_id"]) || !isIdentifier(row["trial_id"]) ||
+	idsOK := trustedIDs || (isIdentifier(row["run_id"]) && isIdentifier(row["trial_id"]) && isIdentifier(clockID))
+	if !svOk || sv != SchemaVersion || !lvOk || lv != LayoutVersionV2 || !idsOK ||
 		!seqOk || !kindOk || !validKind || !stageOk || !slices.Contains(stages, stage) ||
-		!clockOk || !isIdentifier(clockID) || !monoOk || !utcOk || utc == "" ||
+		!clockOk || !monoOk || !utcOk || utc == "" ||
 		!payOk || !hashOk || !isHex(payHash, 64) {
 		return ObservationEntry{}, NewEvidenceError("invalid_observation_record")
 	}
@@ -121,6 +126,10 @@ func validateObservationRecord(row map[string]any, full bool) (ObservationEntry,
 		if kind == "native_clean_receipt" {
 			if payload["request_id"] != keyStr || payload["run_id"] != row["run_id"] {
 				return ObservationEntry{}, NewEvidenceError("invalid_observation_record")
+			}
+		} else if kind == "block_intervals_summary" {
+			if err := validateBlockIntervalsSummaryPayload(payload); err != nil {
+				return ObservationEntry{}, err
 			}
 		}
 	}

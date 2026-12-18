@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/big"
 	"strconv"
-	"strings"
 )
 
 // ParseStrict decodes JSON rejecting duplicate object keys, trailing tokens,
@@ -54,14 +53,29 @@ func parseStrictValue(dec *json.Decoder, depth int) (any, error) {
 	}
 }
 
+func hasFloatIndicator(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '.', 'e', 'E':
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeParsedNumber(num json.Number) (any, error) {
 	raw := string(num)
-	if strings.ContainsAny(raw, ".eE") {
+	if hasFloatIndicator(raw) {
 		f, err := strconv.ParseFloat(raw, 64)
 		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
 			return nil, fmt.Errorf("non-finite JSON float %q", raw)
 		}
 		return f, nil
+	}
+	if _, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		return num, nil
+	} else if !errors.Is(err, strconv.ErrRange) {
+		return nil, fmt.Errorf("invalid JSON integer %q", raw)
 	}
 	if _, ok := new(big.Int).SetString(raw, 10); !ok {
 		return nil, fmt.Errorf("invalid JSON integer %q", raw)

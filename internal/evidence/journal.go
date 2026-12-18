@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"bufio"
 	"os"
 	"sync"
 	"time"
@@ -8,7 +9,15 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-const defaultJournalFlushInterval = 500 * time.Millisecond
+const (
+	defaultJournalFlushInterval = 500 * time.Millisecond
+	journalLogBufferSize        = 64 * 1024
+)
+
+type logStream struct {
+	file *os.File
+	buf  *bufio.Writer
+}
 
 var layout2CoreLogs = []string{
 	"observations.jsonl",
@@ -80,6 +89,7 @@ type TrialJournal struct {
 	executionMode    string
 	adapter          string
 	clockID          string
+	idsTrusted       bool
 	redactor         JournalRedactor
 	liveEvents       *LiveEventEmitter
 	flushInterval    time.Duration
@@ -90,7 +100,7 @@ type TrialJournal struct {
 	lastMonoNS       int64
 	lastFlushNS      int64
 	syncFileFn       func(*os.File) error
-	logs             map[string]*os.File
+	logs             map[string]*logStream
 	pendingSync      map[string]bool
 	obsSlots         map[observationSlot]string
 	obsSeq           int64
@@ -178,6 +188,13 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 	if liveEvents == nil {
 		liveEvents = NewLiveEventEmitter(nil)
 	}
+	idsTrusted := !redactorActive(opts.Redactor)
+	if !idsTrusted && opts.Redactor != nil {
+		idsTrusted = opts.Redactor.Text(runID) == runID &&
+			opts.Redactor.Text(expID) == expID &&
+			opts.Redactor.Text(trialID) == trialID &&
+			opts.Redactor.Text(clockID) == clockID
+	}
 	start := time.Now()
 	j := &TrialJournal{
 		dir:              runDir,
@@ -188,6 +205,7 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 		executionMode:    execMode,
 		adapter:          adapter,
 		clockID:          clockID,
+		idsTrusted:       idsTrusted,
 		redactor:         opts.Redactor,
 		liveEvents:       liveEvents,
 		flushInterval:    flushInterval,
@@ -196,7 +214,7 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 		startTime:        start,
 		baseMonoNS:       start.UnixNano(),
 		syncFileFn:       func(f *os.File) error { return f.Sync() },
-		logs:             make(map[string]*os.File, len(layout2CoreLogs)+3),
+		logs:             make(map[string]*logStream, len(layout2CoreLogs)+3),
 		pendingSync:      make(map[string]bool, len(layout2CoreLogs)+3),
 		obsSlots:         map[observationSlot]string{},
 		preparedRequests: map[string]preparedRequestState{},
@@ -215,12 +233,42 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 		return nil, err
 	}
 
-	j.liveEvents.Emit("run_created", map[string]any{
+	j.liveEvents.emitPrebuilt("run_created", map[string]any{
 		"kind":     "run_created",
 		"run_id":   j.runID,
 		"run_path": j.dir,
 	})
 	return j, nil
+}
+
+// EmitLiveDelta publishes a transient streaming delta (such as content or reasoning text)
+// solely to the in-memory/stderr LiveEventEmitter without persisting it to cold events.jsonl.
+// When no live listener is active, it returns immediately with zero allocations.
+func (j *TrialJournal) EmitLiveDelta(eventType, phase, reqID string, data map[string]any, monoNS int64) {
+	if j == nil || !j.liveEvents.Active() {
+		return
+	}
+	var reqVal any
+	if reqID != "" {
+		reqVal = reqID
+	}
+	j.liveEvents.emitPrebuilt("trial_event", map[string]any{
+		"kind":   "trial_event",
+		"run_id": j.runID,
+		"row": map[string]any{
+			"schema_version": SchemaVersion,
+			"run_id":         j.runID,
+			"experiment_id":  j.experimentID,
+			"trial_id":       j.trialID,
+			"seq":            int64(0),
+			"phase":          phase,
+			"request_id":     reqVal,
+			"monotonic_ns":   monoNS,
+			"clock_id":       j.clockID,
+			"event_type":     eventType,
+			"data":           data,
+		},
+	})
 }
 
 // Dir returns the resolved path of the run directory.

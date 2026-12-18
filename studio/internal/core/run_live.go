@@ -173,6 +173,21 @@ func (m *liveRunMonitor) ensureRunBound() {
 	}
 }
 
+func (m *liveRunMonitor) applyResourceMap(seq int64, row object) {
+	prevPhase := str(m.agg.Progress.Phase)
+	pts := m.agg.resourceMap(seq, row)
+	if str(m.agg.Progress.Phase) != prevPhase {
+		m.pending = true
+	}
+	if len(pts) == 0 {
+		return
+	}
+	m.s.mu.Lock()
+	m.t.Resources = appendResources(m.t.Resources, pts)
+	m.s.mu.Unlock()
+	m.resourcePending = appendResources(m.resourcePending, pts)
+}
+
 func (m *liveRunMonitor) applyResourceRows(rows []evidence.Record) {
 	prevPhase := str(m.agg.Progress.Phase)
 	pts := m.agg.resources(rows)
@@ -249,7 +264,7 @@ func (m *liveRunMonitor) flushUpdates(force bool) {
 	}
 }
 
-func (m *liveRunMonitor) handleRunCreated(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) handleRunCreated(ev liveInboxEvent) {
 	if m.agg != nil || ev.RunPath == "" {
 		return
 	}
@@ -265,9 +280,30 @@ func (m *liveRunMonitor) maybeSlowStreamedTicker() {
 	}
 }
 
-func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) handleTrialEvent(ev liveInboxEvent) {
 	m.ensureRunBound()
 	if m.agg == nil {
+		return
+	}
+	if ev.rowMap != nil {
+		var seq int64
+		if s := integer(ev.rowMap["seq"]); s != nil {
+			seq = *s
+		}
+		phase := str(text(ev.rowMap["phase"]))
+		evType := str(text(ev.rowMap["event_type"]))
+		if seq > 0 {
+			if seq > m.lastEventSeq {
+				m.lastEventSeq, m.streamedEvents, m.pending = seq, true, true
+				m.maybeSlowStreamedTicker()
+				m.agg.eventMap(seq, phase, evType, ev.rowMap)
+			}
+			return
+		}
+		if evType == "content" || evType == "reasoning" {
+			m.pending = true
+			m.agg.eventMap(0, phase, evType, ev.rowMap)
+		}
 		return
 	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastEventSeq {
@@ -277,9 +313,21 @@ func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
 	}
 }
 
-func (m *liveRunMonitor) handleMemorySample(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) handleMemorySample(ev liveInboxEvent) {
 	m.ensureRunBound()
 	if m.agg == nil {
+		return
+	}
+	if ev.rowMap != nil {
+		var seq int64
+		if s := integer(ev.rowMap["seq"]); s != nil {
+			seq = *s
+		}
+		if seq > m.lastMemSeq {
+			m.lastMemSeq, m.streamedMemory = seq, true
+			m.maybeSlowStreamedTicker()
+			m.applyResourceMap(seq, ev.rowMap)
+		}
 		return
 	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastMemSeq {

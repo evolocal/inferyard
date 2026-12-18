@@ -72,6 +72,10 @@ type TrialRequests struct {
 
 	reasonMu           sync.Mutex
 	cancellationReason string
+
+	blockIntervalsMu     sync.Mutex
+	pooledBlockIntervals *evidence.BlockIntervalCollector
+	pooledBlockRequests  int
 }
 
 // NewTrialRequests initializes TrialRequests, enables adapter arrival capture, and prepares builtin scoring cases.
@@ -117,8 +121,39 @@ func NewTrialRequests(cfg TrialRequestsConfig) (*TrialRequests, error) {
 		Selected: append([]string(nil), cfg.Selected...), DurationProtocol: cfg.DurationProtocol,
 		StrictOutput: cfg.StrictOutput, CacheProtocol: cfg.CacheProtocol, ScorerSHA256: cfg.ScorerSHA256,
 		Kind: kind, Redactor: cfg.Redactor, cases: cases, clockNS: clk,
-		cancellationReason: "user_cancelled",
+		cancellationReason:   "user_cancelled",
+		pooledBlockIntervals: evidence.NewBlockIntervalCollector(),
 	}, nil
+}
+
+func (r *TrialRequests) recordPooledBlockIntervals(c *evidence.BlockIntervalCollector) {
+	if r == nil || c == nil || c.IntervalCount() == 0 {
+		return
+	}
+	r.blockIntervalsMu.Lock()
+	if r.pooledBlockIntervals == nil {
+		r.pooledBlockIntervals = evidence.NewBlockIntervalCollector()
+	}
+	r.pooledBlockIntervals.MergeIntervals(c)
+	r.pooledBlockRequests++
+	r.blockIntervalsMu.Unlock()
+}
+
+// TakePooledBlockIntervalsSummary computes the exact pooled L05 summary across all
+// completed formal requests and immediately releases the pooled interval slices.
+func (r *TrialRequests) TakePooledBlockIntervalsSummary() map[string]any {
+	if r == nil {
+		return nil
+	}
+	r.blockIntervalsMu.Lock()
+	defer r.blockIntervalsMu.Unlock()
+	if r.pooledBlockIntervals == nil {
+		return evidence.NewBlockIntervalCollector().PooledSummary(0)
+	}
+	summary := r.pooledBlockIntervals.PooledSummary(r.pooledBlockRequests)
+	r.pooledBlockIntervals.Reset()
+	r.pooledBlockRequests = 0
+	return summary
 }
 
 // SetCancellationReason atomically records the cancellation error category for in-flight requests.
@@ -326,6 +361,13 @@ func (r *TrialRequests) One(
 		beforeSend = startRequest
 	}
 	emit := func(kind string, data map[string]any, ts int64) error {
+		switch kind {
+		case "content", "reasoning":
+			r.Store.EmitLiveDelta(kind, phase, key, data, ts)
+			return nil
+		case "block_arrived", "native_wire", "lab_wire":
+			return nil
+		}
 		if eErr := appendJournalEvent(r.Store, kind, phase, key, data, &ts); eErr != nil {
 			return eErr
 		}
@@ -345,5 +387,9 @@ func (r *TrialRequests) One(
 	if terminal == nil {
 		return r.finalizeDeclined(ctx, declined, startedNS, prevState)
 	}
-	return r.finalizeTerminal(ctx, phase, key, caseDoc, terminal)
+	var reqIntervals *evidence.BlockIntervalCollector
+	if curState := r.Adapter.LastState(); curState != nil && curState != prevState {
+		reqIntervals = curState.BlockIntervals
+	}
+	return r.finalizeTerminal(ctx, phase, key, caseDoc, terminal, reqIntervals)
 }

@@ -134,6 +134,7 @@ type ResponseState struct {
 	Redacted          bool
 	RequestID         string
 	ParameterEvidence map[string]any
+	BlockIntervals    *evidence.BlockIntervalCollector
 }
 
 // Terminal returns the canonical terminal request summary matching http_stream.py:ResponseState.terminal.
@@ -178,6 +179,9 @@ func (s *ResponseState) Terminal(now int64, errCategory string, overrideState st
 	}
 	if len(s.ToolCalls) > 0 {
 		out["tool_calls"] = ToolCallsToOpenAIMaps(s.ToolCalls)
+	}
+	if s.BlockIntervals != nil {
+		out["block_intervals"] = s.BlockIntervals.RequestSummary()
 	}
 	return out
 }

@@ -232,10 +232,8 @@ func (m *JobManager) runCandidateBundle(
 	}
 	m.setCandidateStage(st, "", stageExtra)
 
-	stopTail := m.startCandidateLiveTailer(st)
+	emitter, stopTail := m.startCandidateLiveTailer(st)
 	recToken, recNote := dirtyRecoveryFields(activeEP)
-	emitter := evidence.NewLiveEventEmitter(nil)
-	emitter.SetWorkerMode(true)
 	res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
 		ConfigPath:    boundTOML,
 		OutputRoot:    st.resultsRoot,
@@ -247,11 +245,69 @@ func (m *JobManager) runCandidateBundle(
 	return m.recordCandidateBundleResult(st, res), nil
 }
 
-func (m *JobManager) startCandidateLiveTailer(st *candidateRunState) func() {
-	var tailer *liveRunTailer
+func (m *JobManager) startCandidateLiveTailer(st *candidateRunState) (*evidence.LiveEventEmitter, func()) {
+	var (
+		queueMu      sync.Mutex
+		runPathQ     string
+		evQueue      []map[string]any
+		memQueue     []map[string]any
+		streamedEv   bool
+		streamedMem  bool
+		lastEventSeq int
+		lastMemSeq   int
+		tailer       *liveRunTailer
+	)
+	emitter := evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
+		queueMu.Lock()
+		defer queueMu.Unlock()
+		switch eventType {
+		case "run_created":
+			if rp := stringField(payload, "run_path"); rp != "" {
+				runPathQ = rp
+			}
+		case "trial_event":
+			if row, ok := payload["row"].(map[string]any); ok {
+				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
+					if seq <= lastEventSeq {
+						return
+					}
+					lastEventSeq = seq
+					streamedEv = true
+				}
+				evQueue = append(evQueue, row)
+			}
+		case "memory_sample":
+			if row, ok := payload["row"].(map[string]any); ok {
+				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
+					if seq <= lastMemSeq {
+						return
+					}
+					lastMemSeq = seq
+					streamedMem = true
+				}
+				memQueue = append(memQueue, row)
+			}
+		}
+	})
+	emitter.SetWorkerMode(true)
+
 	flushOnce := func() {
+		queueMu.Lock()
+		rp := runPathQ
+		evs := evQueue
+		mems := memQueue
+		evQueue = nil
+		memQueue = nil
+		hasLiveEv := streamedEv
+		hasLiveMem := streamedMem
+		queueMu.Unlock()
+
 		if tailer == nil {
-			if found := discoverLatestRunDir(st.resultsRoot, st.seenRunDirs); found != "" {
+			found := rp
+			if found == "" {
+				found = discoverLatestRunDir(st.resultsRoot, st.seenRunDirs)
+			}
+			if found != "" {
 				tailer = newLiveRunTailer(found)
 				st.recordMu.Lock()
 				st.record["run_id"] = filepath.Base(found)
@@ -262,7 +318,14 @@ func (m *JobManager) startCandidateLiveTailer(st *candidateRunState) func() {
 		if tailer == nil {
 			return
 		}
-		changed, prog, pts := tailer.poll()
+		var changed bool
+		var prog map[string]any
+		var pts []map[string]any
+		if len(evs) > 0 || len(mems) > 0 {
+			changed, prog, pts = tailer.applyLiveBatch(evs, mems)
+		} else if !hasLiveEv && !hasLiveMem {
+			changed, prog, pts = tailer.poll()
+		}
 		if !changed {
 			return
 		}
@@ -297,7 +360,7 @@ func (m *JobManager) startCandidateLiveTailer(st *candidateRunState) func() {
 			}
 		}
 	}()
-	return func() {
+	return emitter, func() {
 		close(stopCh)
 		<-doneCh
 		flushOnce()

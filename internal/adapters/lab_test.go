@@ -192,11 +192,15 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 		t.Fatalf("PrepareRequest: %v", err)
 	}
 
-	var wireJoined strings.Builder
+	var contentJoined strings.Builder
 	var sawLabUsage bool
+	var sawForbiddenCold bool
 	res, err := adapter.Generate(context.Background(), body, 5*time.Second, func(kind string, data map[string]any, ts int64) error {
-		if kind == "lab_wire" {
-			wireJoined.WriteString(stringVal(data["text"]))
+		if kind == "lab_wire" || kind == "native_wire" || kind == "block_arrived" {
+			sawForbiddenCold = true
+		}
+		if kind == "content" {
+			contentJoined.WriteString(stringVal(data["text"]))
 			if closeChunk1Once.CompareAndSwap(false, true) {
 				close(chunk1Seen)
 			}
@@ -209,11 +213,14 @@ func TestLabAdapterFullLabModeFlowAndNonWhitespaceTTFT(t *testing.T) {
 	if err != nil || res["execution_state"] != "completed" {
 		t.Fatalf("Generate = (%#v, %v)", res, err)
 	}
+	if sawForbiddenCold {
+		t.Fatal("lab_wire, native_wire, and block_arrived must no longer be emitted")
+	}
 	if res["content"] != "   \nval=[REDACTED]" {
 		t.Fatalf("content = %q, want whitespace + redacted", res["content"])
 	}
-	if strings.Contains(wireJoined.String(), secret) {
-		t.Fatalf("lab_wire leaked secret: %q", wireJoined.String())
+	if strings.Contains(contentJoined.String(), secret) {
+		t.Fatalf("content stream leaked secret: %q", contentJoined.String())
 	}
 	if !sawLabUsage {
 		t.Fatal("expected lab_usage event")

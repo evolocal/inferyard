@@ -287,7 +287,11 @@ func buildTrialSummaryDoc(p trialSummaryParams) (map[string]any, error) {
 	}
 	obs = append(obs, tpObs...)
 
-	itlObs, err := InterTokenObservations(run, wid, p.requests, baseRefs, complete)
+	blockIntervalsObs, err := optionalObservation(p.ev, "block_intervals_summary", "finalizing")
+	if err != nil {
+		return nil, err
+	}
+	itlObs, err := InterTokenObservations(run, wid, p.requests, baseRefs, complete, blockIntervalsObs)
 	if err != nil {
 		return nil, err
 	}

@@ -141,6 +141,7 @@ func (r *TrialRequests) handleCancelled(
 			errCat += "_before_send"
 		}
 		term := state.Terminal(r.clockNS(), errCat, "cancelled")
+		state.BlockIntervals.Reset()
 		_ = appendJournalEvent(r.Store, "request_finished", phase, key, term, nil)
 		r.boundary("request_end", key, phase)
 	}
@@ -202,10 +203,18 @@ func (r *TrialRequests) finalizeTerminal(
 	ctx context.Context,
 	phase, key string,
 	caseDoc, terminal map[string]any,
+	intervals *evidence.BlockIntervalCollector,
 ) (map[string]any, error) {
 	termNS, _ := strictInt64(terminal["t_terminal_ns"])
 	if err := appendJournalEvent(r.Store, "request_finished", phase, key, terminal, &termNS); err != nil {
+		intervals.Reset()
 		return nil, err
+	}
+	if intervals != nil {
+		if phase == "formal" && asString(terminal["execution_state"]) == "completed" && intervals.IntervalCount() > 0 {
+			r.recordPooledBlockIntervals(intervals)
+		}
+		intervals.Reset()
 	}
 	r.boundary("request_end", key, phase)
 	if r.Sampler != nil {

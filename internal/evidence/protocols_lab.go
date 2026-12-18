@@ -1,8 +1,6 @@
 package evidence
 
 import (
-	"errors"
-
 	"inferyard/internal/contracts/canonicaljson"
 )
 
@@ -124,7 +122,6 @@ func verifyLabStream(
 	if trial.manifest != nil {
 		manifestFiles, _ = asMap(trial.manifest["files"])
 	}
-	decoders := map[string]*GenerationDecoder{}
 	bodies := map[string]map[string]any{}
 	usage := map[string]map[string]any{}
 	released := map[string]bool{}
@@ -135,7 +132,6 @@ func verifyLabStream(
 		reqID, _ := ev["request_id"].(string)
 		kind, _ := ev["event_type"].(string)
 		data, _ := asMap(ev["data"])
-		mono, _ := asNonNegInt(ev["monotonic_ns"])
 		switch kind {
 		case "request_started":
 			body, err := VerifySealedRequest(trial, ev, manifestFiles, "lab_request_unsealed")
@@ -168,36 +164,12 @@ func verifyLabStream(
 				return false, NewEvidenceError("lab_request_differs_from_plan")
 			}
 			bodies[reqID] = body
-			dec, err := NewGenerationDecoder(rid, instance, stream, mono, false)
-			if err != nil {
-				return false, NewEvidenceError("lab_protocol_evidence_invalid")
-			}
-			decoders[reqID] = dec
 		case "lab_wire":
 			if data["request_id"] != bodies[reqID]["lab_request_id"] || data["server_instance_id"] != instance {
 				return false, NewEvidenceError("lab_wire_binding_mismatch")
 			}
-			if decoders[reqID] != nil {
-				txt, _ := data["text"].(string)
-				if err := decoders[reqID].Feed([]byte(txt), mono); err != nil {
-					decoders[reqID] = nil
-				}
-			}
 		case "lab_usage":
 			usage[reqID] = data
-		case "request_finished":
-			if !projection && data["execution_state"] == "completed" {
-				if err := VerifyCompletedWire(
-					decoders[reqID], ev, data, usage[reqID],
-					"lab_completed_invalid_wire", "lab_wire_terminal_mismatch", "lab_usage_evidence_mismatch", false,
-				); err != nil {
-					var lpe *LabProtocolError
-					if errors.As(err, &lpe) {
-						return false, NewEvidenceError("lab_protocol_evidence_invalid")
-					}
-					return false, err
-				}
-			}
 		case "idle_observed":
 			snap, ok := asMap(data["lab_snapshot"])
 			if !ok {

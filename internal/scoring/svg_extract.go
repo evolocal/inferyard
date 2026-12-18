@@ -252,14 +252,43 @@ func rewindDocStart(cleaned string, start int) int {
 		}
 	}
 	for _, entry := range stack {
-		closeRe := regexp.MustCompile(`</` + regexp.QuoteMeta(entry.name) + `\s*>`)
-		if (chainStart >= 0 && entry.pos >= chainStart) || (entry.name != "svg" && closeRe.MatchString(tail)) {
+		if (chainStart >= 0 && entry.pos >= chainStart) || (entry.name != "svg" && hasClosingTag(tail, entry.name)) {
 			if entry.pos < earliest {
 				earliest = entry.pos
 			}
 		}
 	}
 	return earliest
+}
+
+func hasClosingTag(text, name string) bool {
+	if name == "" {
+		return false
+	}
+	searchFrom := 0
+	for searchFrom < len(text) {
+		idx := strings.Index(text[searchFrom:], "</")
+		if idx < 0 {
+			return false
+		}
+		pos := searchFrom + idx + 2
+		if strings.HasPrefix(text[pos:], name) {
+			j := pos + len(name)
+			for j < len(text) {
+				switch text[j] {
+				case ' ', '\t', '\n', '\f', '\r':
+					j++
+					continue
+				}
+				break
+			}
+			if j < len(text) && text[j] == '>' {
+				return true
+			}
+		}
+		searchFrom = pos
+	}
+	return false
 }
 
 // ExtractSVG deterministically extracts candidate SVG content matching svg_extract.extract_svg.

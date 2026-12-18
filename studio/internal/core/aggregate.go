@@ -23,15 +23,68 @@ func text(v any) *string {
 }
 
 func number(v any) *float64 {
-	if n, ok := v.(float64); ok {
+	switch n := v.(type) {
+	case float64:
 		return &n
+	case float32:
+		f := float64(n)
+		return &f
+	case int:
+		f := float64(n)
+		return &f
+	case int64:
+		f := float64(n)
+		return &f
+	case int32:
+		f := float64(n)
+		return &f
+	case uint:
+		f := float64(n)
+		return &f
+	case uint64:
+		f := float64(n)
+		return &f
+	case uint32:
+		f := float64(n)
+		return &f
+	case json.Number:
+		if f, err := n.Float64(); err == nil {
+			return &f
+		}
 	}
 	return nil
 }
 
 func integer(v any) *int64 {
-	if n := number(v); n != nil {
-		return ptr(int64(*n))
+	switch n := v.(type) {
+	case int64:
+		return &n
+	case int:
+		x := int64(n)
+		return &x
+	case int32:
+		x := int64(n)
+		return &x
+	case uint64:
+		x := int64(n)
+		return &x
+	case uint32:
+		x := int64(n)
+		return &x
+	case uint:
+		x := int64(n)
+		return &x
+	case float64:
+		x := int64(n)
+		return &x
+	case json.Number:
+		if x, err := n.Int64(); err == nil {
+			return &x
+		}
+		if f, err := n.Float64(); err == nil {
+			x := int64(f)
+			return &x
+		}
 	}
 	return nil
 }
@@ -106,94 +159,99 @@ func newAggregate(raw []byte) *aggregate {
 	return a
 }
 
-func (a *aggregate) events(records []evidence.Record) {
-	var dirtyPartials map[string]int
-	for _, record := range records {
-		m := document(record.Raw)
-		utc := text(m["utc"])
-		if a.started == nil {
-			a.started = utc
-		}
-		a.Progress.LastSeq = record.Seq
-		if record.Phase != "" {
-			a.Progress.Phase = ptr(record.Phase)
-		}
-		d, request := obj(m["data"]), str(text(m["request_id"]))
-		switch record.EventType {
-		case "request_started":
-			id := str(text(d["case_id"]))
-			if id == "" {
-				continue
-			}
-			i, ok := a.caseIndex[id]
-			if !ok {
-				i = len(a.Progress.Cases)
-				a.Progress.Cases = append(a.Progress.Cases, CaseProgress{CaseId: id})
-				a.caseIndex[id] = i
-			}
-			a.requests[request] = i
-			delete(a.partials, request)
-			delete(dirtyPartials, request)
-			c := &a.Progress.Cases[i]
-			c.State, c.StartedAt, c.PlanIndex = "running", utc, integer(d["plan_index"])
-			if c.Prompt == nil && a.casePrompts[id] != "" {
-				c.Prompt = ptr(a.casePrompts[id])
-			}
-			if c.ReferenceAnswer == nil && a.caseRefAnswers[id] != "" {
-				c.ReferenceAnswer = ptr(a.caseRefAnswers[id])
-			}
-			a.Progress.CurrentCaseId = &c.CaseId
-		case "content":
-			i, ok := a.requests[request]
-			chunk, _ := d["text"].(string)
-			if !ok || chunk == "" {
-				continue
-			}
-			buf := a.partials[request]
-			if buf == nil {
-				buf = &strings.Builder{}
-				a.partials[request] = buf
-			}
-			if remain := maxLiveCaseResponseBytes - buf.Len(); remain > 0 {
-				if len(chunk) > remain {
-					chunk = chunk[:remain]
-				}
-				buf.WriteString(chunk)
-			}
-			if buf.Len() > 0 {
-				if dirtyPartials == nil {
-					dirtyPartials = map[string]int{}
-				}
-				dirtyPartials[request] = i
-			}
-		case "request_finished":
-			i, ok := a.requests[request]
-			if !ok {
-				continue
-			}
-			c := &a.Progress.Cases[i]
-			c.State, c.FinishedAt, c.ErrorCategory = str(text(d["execution_state"])), utc, text(d["error_category"])
-			if content, ok := d["content"].(string); ok && content != "" {
-				c.Response = ptr(truncateUTF8Bytes(content, maxLiveCaseResponseBytes))
-			} else if buf := a.partials[request]; buf != nil && buf.Len() > 0 {
-				c.Response = ptr(buf.String())
-			} else {
-				c.Response = nil
-			}
-			delete(a.partials, request)
-			delete(dirtyPartials, request)
-			if start, end := number(d["t_send_ns"]), number(d["t_terminal_ns"]); start != nil && end != nil && *end >= *start {
-				c.DurationMs = ptr((*end - *start) / 1e6)
-			}
-			a.Progress.CurrentCaseId = nil
-		case "score":
-			if i, ok := a.requests[request]; ok {
-				a.Progress.Cases[i].Category, a.Progress.Cases[i].QualityState = text(d["category"]), text(d["quality_state"])
-			}
-		case "run_stopped":
-			a.stop, a.finished = text(d["reason"]), utc
-		}
+func (a *aggregate) applyEventMap(seq int64, phase, eventType string, m object, dirtyPartials *map[string]int) {
+	utc := text(m["utc"])
+	if a.started == nil && utc != nil {
+		a.started = utc
 	}
+	if seq > 0 {
+		a.Progress.LastSeq = seq
+	}
+	if phase != "" {
+		a.Progress.Phase = ptr(phase)
+	}
+	d, request := obj(m["data"]), str(text(m["request_id"]))
+	switch eventType {
+	case "request_started":
+		id := str(text(d["case_id"]))
+		if id == "" {
+			return
+		}
+		i, ok := a.caseIndex[id]
+		if !ok {
+			i = len(a.Progress.Cases)
+			a.Progress.Cases = append(a.Progress.Cases, CaseProgress{CaseId: id})
+			a.caseIndex[id] = i
+		}
+		a.requests[request] = i
+		delete(a.partials, request)
+		if *dirtyPartials != nil {
+			delete(*dirtyPartials, request)
+		}
+		c := &a.Progress.Cases[i]
+		c.State, c.StartedAt, c.PlanIndex = "running", utc, integer(d["plan_index"])
+		if c.Prompt == nil && a.casePrompts[id] != "" {
+			c.Prompt = ptr(a.casePrompts[id])
+		}
+		if c.ReferenceAnswer == nil && a.caseRefAnswers[id] != "" {
+			c.ReferenceAnswer = ptr(a.caseRefAnswers[id])
+		}
+		a.Progress.CurrentCaseId = &c.CaseId
+	case "content":
+		i, ok := a.requests[request]
+		chunk, _ := d["text"].(string)
+		if !ok || chunk == "" {
+			return
+		}
+		buf := a.partials[request]
+		if buf == nil {
+			buf = &strings.Builder{}
+			a.partials[request] = buf
+		}
+		if remain := maxLiveCaseResponseBytes - buf.Len(); remain > 0 {
+			if len(chunk) > remain {
+				chunk = chunk[:remain]
+			}
+			buf.WriteString(chunk)
+		}
+		if buf.Len() > 0 {
+			if *dirtyPartials == nil {
+				*dirtyPartials = map[string]int{}
+			}
+			(*dirtyPartials)[request] = i
+		}
+	case "request_finished":
+		i, ok := a.requests[request]
+		if !ok {
+			return
+		}
+		c := &a.Progress.Cases[i]
+		c.State, c.FinishedAt, c.ErrorCategory = str(text(d["execution_state"])), utc, text(d["error_category"])
+		if content, ok := d["content"].(string); ok && content != "" {
+			c.Response = ptr(truncateUTF8Bytes(content, maxLiveCaseResponseBytes))
+		} else if buf := a.partials[request]; buf != nil && buf.Len() > 0 {
+			c.Response = ptr(buf.String())
+		} else {
+			c.Response = nil
+		}
+		delete(a.partials, request)
+		if *dirtyPartials != nil {
+			delete(*dirtyPartials, request)
+		}
+		if start, end := number(d["t_send_ns"]), number(d["t_terminal_ns"]); start != nil && end != nil && *end >= *start {
+			c.DurationMs = ptr((*end - *start) / 1e6)
+		}
+		a.Progress.CurrentCaseId = nil
+	case "score":
+		if i, ok := a.requests[request]; ok {
+			a.Progress.Cases[i].Category, a.Progress.Cases[i].QualityState = text(d["category"]), text(d["quality_state"])
+		}
+	case "run_stopped":
+		a.stop, a.finished = text(d["reason"]), utc
+	}
+}
+
+func (a *aggregate) finalizeEventBatch(dirtyPartials map[string]int) {
 	for req, idx := range dirtyPartials {
 		if buf := a.partials[req]; buf != nil && buf.Len() > 0 {
 			a.Progress.Cases[idx].Response = ptr(buf.String())
@@ -206,6 +264,21 @@ func (a *aggregate) events(records []evidence.Record) {
 			a.Progress.Done++
 		}
 	}
+}
+
+func (a *aggregate) eventMap(seq int64, phase, eventType string, m object) {
+	var dirtyPartials map[string]int
+	a.applyEventMap(seq, phase, eventType, m, &dirtyPartials)
+	a.finalizeEventBatch(dirtyPartials)
+}
+
+func (a *aggregate) events(records []evidence.Record) {
+	var dirtyPartials map[string]int
+	for _, record := range records {
+		m := document(record.Raw)
+		a.applyEventMap(record.Seq, record.Phase, record.EventType, m, &dirtyPartials)
+	}
+	a.finalizeEventBatch(dirtyPartials)
 }
 
 func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {

@@ -230,11 +230,16 @@ func (tr *trialRun) finalize(stopDeadline func(), cancelRun context.CancelFunc) 
 			tr.code, tr.reason = 3, sr
 		}
 	}
+	var blockIntervalsSummary map[string]any
+	if tr.execution != nil {
+		blockIntervalsSummary = tr.execution.TakePooledBlockIntervalsSummary()
+	}
 	tr.code, tr.reason = FinishTrial(FinishTrialParams{
 		Store: tr.store, Adapter: tr.adapter, Sampler: tr.sampler, Identity: tr.identity,
 		Environment: tr.deps.Environment, Code: tr.code, Reason: tr.reason,
 		Lock: tr.lock, Locked: tr.locked, Safety: tr.safety,
 		StartedAt: tr.startedAt, AllowedSeconds: tr.allowedSeconds, Single: tr.single,
+		BlockIntervalsSummary: blockIntervalsSummary,
 	})
 }
 

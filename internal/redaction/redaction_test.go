@@ -159,6 +159,24 @@ func TestRedactor(t *testing.T) {
 	if nilR.Stream().Feed("x", true) != "x" || nilR.Stream().Changed() {
 		t.Fatal("nil StreamRedactor failed safety check")
 	}
+
+	emptyR := NewRedactor()
+	if emptyR.HasSecrets() {
+		t.Fatal("empty Redactor must report HasSecrets() == false")
+	}
+	if !r.HasSecrets() {
+		t.Fatal("non-empty Redactor must report HasSecrets() == true")
+	}
+	sample := map[string]any{"k": "v", "nested": []any{"a", int64(1)}}
+	allocs := testing.AllocsPerRun(100, func() {
+		out := emptyR.Clean(sample)
+		if out == nil {
+			t.Fatal("unexpected nil")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("empty Redactor.Clean allocated %.1f allocs/op, want 0", allocs)
+	}
 }
 
 func TestStreamRedactorChunkingAndEdgeCases(t *testing.T) {

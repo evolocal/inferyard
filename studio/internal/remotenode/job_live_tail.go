@@ -59,6 +59,21 @@ func newLiveRunTailer(runDir string) *liveRunTailer {
 	return t
 }
 
+func (t *liveRunTailer) applyLiveBatch(evRows, memRows []map[string]any) (bool, map[string]any, []map[string]any) {
+	t.tryLoadInputs()
+	if len(evRows) == 0 && len(memRows) == 0 {
+		return false, t.snapshotProgress(), nil
+	}
+	if len(evRows) > 0 {
+		t.applyEvents(evRows)
+	}
+	var points []map[string]any
+	if len(memRows) > 0 {
+		points = t.parseResources(memRows)
+	}
+	return true, t.snapshotProgress(), points
+}
+
 func (t *liveRunTailer) poll() (bool, map[string]any, []map[string]any) {
 	t.tryLoadInputs()
 	var evRows, memRows []map[string]any
@@ -141,7 +156,7 @@ func (t *liveRunTailer) loadInputSelection(sel map[string]any) {
 func (t *liveRunTailer) applyEvents(rows []map[string]any) {
 	cases, _ := t.progress["cases"].([]map[string]any)
 	for _, row := range rows {
-		if seq, ok := jsonNumberInt(row["seq"]); ok {
+		if seq, ok := jsonNumberInt(row["seq"]); ok && seq > 0 {
 			t.progress["last_seq"] = seq
 		}
 		if phase := stringField(row, "phase"); phase != "" {

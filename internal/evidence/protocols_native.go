@@ -2,7 +2,6 @@ package evidence
 
 import (
 	"encoding/json"
-	"errors"
 )
 
 var (
@@ -14,8 +13,6 @@ var (
 		"/slots": true, "/metrics": true, "/props": true, "/version": true, "/v1/status": true,
 		"/metrics/prometheus": true, "/status": true, "/api/status": true, "/v1/models/status": true,
 	}
-	wireUsageKeys = []string{"prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens", "usage_missing_reasons"}
-	zeroHex32     = "00000000000000000000000000000000"
 )
 
 // VerifySealedRequest verifies that event's prepared request container is sealed and returns its body.
@@ -63,6 +60,7 @@ func VerifyCleanReceipts(
 			return NewEvidenceError("native_clean_receipt_inventory_mismatch")
 		}
 	}
+	seenReceiptCIDs := map[string]string{}
 	for reqID, ev := range completed {
 		if !actual[reqID] {
 			if allowPending {
@@ -89,8 +87,16 @@ func VerifyCleanReceipts(
 		data, _ := asMap(ev["data"])
 		cid, hasCID := clientIDs[reqID]
 		if !hasCID {
-			return NewEvidenceError("native_clean_receipt_binding_mismatch")
+			rawCID, ok := receipt["client_request_id"].(string)
+			if !ok || !isHex(rawCID, 32) {
+				return NewEvidenceError("native_clean_receipt_binding_mismatch")
+			}
+			cid = rawCID
 		}
+		if prevReq, dup := seenReceiptCIDs[cid]; dup && prevReq != reqID {
+			return NewEvidenceError("native_client_id_reused")
+		}
+		seenReceiptCIDs[cid] = reqID
 		expected := map[string]any{
 			"run_id":            ev["run_id"],
 			"request_id":        reqID,
@@ -104,41 +110,6 @@ func VerifyCleanReceipts(
 		if !ValuesEqual(receipt, expected) || !isHex(receipt["dirty_token"], 32) {
 			return NewEvidenceError("native_clean_receipt_binding_mismatch")
 		}
-	}
-	return nil
-}
-
-// VerifyCompletedWire finalizes a wire decoder and matches its content, finish_reason, and usage.
-func VerifyCompletedWire(
-	decoder *GenerationDecoder, event, data, recordedUsage map[string]any,
-	invalidReason, terminalReason, usageReason string, catchProtocolErr bool,
-) error {
-	if decoder == nil {
-		return NewEvidenceError(invalidReason)
-	}
-	mono, _ := asNonNegInt(event["monotonic_ns"])
-	result, err := decoder.Finish(mono)
-	if err != nil {
-		if catchProtocolErr {
-			var lpe *LabProtocolError
-			if errors.As(err, &lpe) {
-				return NewEvidenceError(invalidReason)
-			}
-		}
-		return err
-	}
-	if !ValuesEqual(result["content"], data["content"]) ||
-		!ValuesEqual(result["reasoning"], data["reasoning"]) ||
-		!ValuesEqual(result["completion_tokens"], data["completion_tokens"]) ||
-		!ValuesEqual(result["finish_reason"], data["raw_finish_reason"]) {
-		return NewEvidenceError(terminalReason)
-	}
-	expectedUsage := map[string]any{}
-	for _, f := range wireUsageKeys {
-		expectedUsage[f] = result[f]
-	}
-	if !ValuesEqual(recordedUsage, expectedUsage) {
-		return NewEvidenceError(usageReason)
 	}
 	return nil
 }
@@ -279,14 +250,14 @@ func ObservationEvidence(trial *TrialEvidence, config map[string]any) (map[strin
 	return val, nil
 }
 
-// VerifyNative reconstructs native/local wire streams and verifies clean receipts offline.
+// VerifyNative verifies native/local request bodies, OS-ops episodes, and clean receipts offline.
+// Legacy native_wire events in historical fixtures are tolerated without SSE wire replay.
 func VerifyNative(
 	trial *TrialEvidence, config, bundle map[string]any, events []map[string]any,
 ) (bool, error) {
 	cases := bundleCasesMap(bundle)
-	decoders := map[string]*GenerationDecoder{}
+	started := map[string]bool{}
 	osOpsCases := map[string]map[string]any{}
-	usages := map[string]map[string]any{}
 	clientIDs := map[string]string{}
 	seenIDs := map[string]string{}
 	var manifestFiles map[string]any
@@ -297,7 +268,6 @@ func VerifyNative(
 		reqID, _ := ev["request_id"].(string)
 		kind, _ := ev["event_type"].(string)
 		data, _ := asMap(ev["data"])
-		mono, _ := asNonNegInt(ev["monotonic_ns"])
 		switch kind {
 		case "request_started":
 			body, err := VerifySealedRequest(trial, ev, manifestFiles, "native_request_unsealed")
@@ -311,6 +281,7 @@ func VerifyNative(
 			evBody, _ := asMap(data["body"])
 			stream, _ := evBody["stream"].(bool)
 			cid, _ := data["case_id"].(string)
+			started[reqID] = true
 			if caseDoc := cases[cid]; isOSOpsCaseDoc(caseDoc) {
 				if err := verifyOSOpsNativeRequestBody(config, body, prompt, stream); err != nil {
 					return false, err
@@ -325,13 +296,11 @@ func VerifyNative(
 			if !ValuesEqual(body, expected) {
 				return false, NewEvidenceError("native_request_differs_from_plan")
 			}
-			dec, err := NewGenerationDecoder(zeroHex32, zeroHex32, stream, mono, true)
-			if err != nil {
-				return false, NewEvidenceError("native_completed_invalid_wire")
-			}
-			decoders[reqID] = dec
 		case "native_wire":
 			cid, _ := data["client_request_id"].(string)
+			if !started[reqID] {
+				return false, NewEvidenceError("native_wire_without_start")
+			}
 			if _, isOSOps := osOpsCases[reqID]; isOSOps {
 				if owner, seen := seenIDs[cid]; seen && owner != reqID {
 					return false, NewEvidenceError("native_client_id_reused")
@@ -339,10 +308,6 @@ func VerifyNative(
 				seenIDs[cid] = reqID
 				clientIDs[reqID] = cid
 				continue
-			}
-			dec, started := decoders[reqID]
-			if !started {
-				return false, NewEvidenceError("native_wire_without_start")
 			}
 			if prev, has := clientIDs[reqID]; !has {
 				if _, used := seenIDs[cid]; used {
@@ -353,27 +318,12 @@ func VerifyNative(
 			} else if prev != cid {
 				return false, NewEvidenceError("native_wire_client_id_changed")
 			}
-			if dec != nil {
-				txt, _ := data["text"].(string)
-				if err := dec.Feed([]byte(txt), mono); err != nil {
-					decoders[reqID] = nil
-				}
-			}
-		case "lab_usage":
-			usages[reqID] = data
 		case "request_finished":
 			if data["execution_state"] == "completed" {
 				if caseDoc, isOSOps := osOpsCases[reqID]; isOSOps {
 					if err := verifyOSOpsEpisodeFinished(caseDoc, data); err != nil {
 						return false, err
 					}
-					continue
-				}
-				if err := VerifyCompletedWire(
-					decoders[reqID], ev, data, usages[reqID],
-					"native_completed_invalid_wire", "native_wire_terminal_mismatch", "native_usage_evidence_mismatch", true,
-				); err != nil {
-					return false, err
 				}
 			}
 		case "idle_observed", "lab_wire":

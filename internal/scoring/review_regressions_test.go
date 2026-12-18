@@ -295,3 +295,31 @@ func TestContextConcurrentScoreAndIdentity(t *testing.T) {
 		t.Fatalf("concurrent scoring failed: %v", e)
 	}
 }
+
+func TestWave2AMathUnitsAndSVGRewindParity(t *testing.T) {
+	// Math unit matching with precompiled regex + prefix scan: longest valid numeric prefix wins.
+	if got, ok := matchNumberWithUnits("42.5元", []string{"元", "人民币"}); !ok || got != "42.5" {
+		t.Fatalf("matchNumberWithUnits(42.5元) = (%q, %v), want (42.5, true)", got, ok)
+	}
+	if got, ok := matchNumberWithUnits("100 %", []string{"%"}); !ok || got != "100" {
+		t.Fatalf("matchNumberWithUnits(100 %%) = (%q, %v), want (100, true)", got, ok)
+	}
+	if _, ok := matchNumberWithUnits("42.5kg", []string{"元"}); ok {
+		t.Fatal("matchNumberWithUnits unexpectedly matched mismatched unit")
+	}
+	if !hasClosingTag("<html><body><svg></svg></body></html \t\n>", "html") {
+		t.Fatal("hasClosingTag failed exact tag with trailing whitespace")
+	}
+	if hasClosingTag("<html><svg></svg></HTML>", "html") {
+		t.Fatal("hasClosingTag must remain case-sensitive like XML closing regex")
+	}
+	if hasClosingTag("<html><svg></svg></htmlx>", "html") {
+		t.Fatal("hasClosingTag unexpectedly matched prefix tag name")
+	}
+	if got := rewindDocStart("prefix <html><svg></svg></html>", 13); got != 7 {
+		t.Fatalf("rewindDocStart = %d, want 7", got)
+	}
+	if got := rewindDocStart("prefix <g>noise <svg></svg></g>", 16); got != 7 {
+		t.Fatalf("rewindDocStart(wrapped non-chained) = %d, want 7", got)
+	}
+}

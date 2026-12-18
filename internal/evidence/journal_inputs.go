@@ -218,6 +218,10 @@ var validSampleMetrics = map[string]string{
 }
 
 func validateMemorySample(sample map[string]any) error {
+	return validateMemorySampleWithTrustedIDs(sample, false)
+}
+
+func validateMemorySampleWithTrustedIDs(sample map[string]any, trustedIDs bool) error {
 	if sample == nil {
 		return NewEvidenceError("invalid_sample")
 	}
@@ -229,9 +233,9 @@ func validateMemorySample(sample map[string]any) error {
 	unit, _ := sample["unit"].(string)
 	startNS, sOk := asNonNegInt(sample["read_started_ns"])
 	endNS, eOk := asNonNegInt(sample["read_finished_ns"])
-	if !svOk || sv != SchemaVersion || !seqOk || seq < 1 ||
-		!isIdentifier(sample["run_id"]) || !isIdentifier(sample["experiment_id"]) ||
-		!isIdentifier(sample["trial_id"]) || !isIdentifier(sample["clock_id"]) ||
+	idsOK := trustedIDs || (isIdentifier(sample["run_id"]) && isIdentifier(sample["experiment_id"]) &&
+		isIdentifier(sample["trial_id"]) && isIdentifier(sample["clock_id"]))
+	if !svOk || sv != SchemaVersion || !seqOk || seq < 1 || !idsOK ||
 		!isLabel(sample["utc"]) || !slices.Contains(validPhases, phase) ||
 		!validMetric || unit != wantUnit || !isLabel(sample["source"]) ||
 		!sOk || !eOk || endNS < startNS {

@@ -194,9 +194,19 @@ func jsonNumberFloat(raw any) (float64, bool) {
 		return f, err == nil
 	case float64:
 		return v, true
+	case float32:
+		return float64(v), true
 	case int:
 		return float64(v), true
 	case int64:
+		return float64(v), true
+	case int32:
+		return float64(v), true
+	case uint:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	case uint32:
 		return float64(v), true
 	default:
 		return 0, false

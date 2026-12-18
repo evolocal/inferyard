@@ -48,11 +48,17 @@ func (r *Redactor) Text(value string) string {
 	return out
 }
 
+// HasSecrets reports whether this Redactor has any configured secrets.
+func (r *Redactor) HasSecrets() bool {
+	return r != nil && len(r.secrets) > 0
+}
+
 // Clean deep-walks strings, slices, and maps (including map keys), returning a copy
-// with configured secrets replaced by [REDACTED].
+// with configured secrets replaced by [REDACTED]. When no secrets are configured,
+// it returns value directly without allocating.
 func (r *Redactor) Clean(value any) any {
 	if r == nil || len(r.secrets) == 0 {
-		return walkClean(value, nil)
+		return value
 	}
 	return walkClean(value, r.Text)
 }
