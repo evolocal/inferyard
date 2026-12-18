@@ -2,7 +2,9 @@ package core
 
 import (
 	"context"
+	"errors"
 	"inferyard/studio/internal/remote"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,27 +41,105 @@ func TestParseStarterRecommendationCacheIsolation(t *testing.T) {
 }
 
 func TestSyncPeerRuntimeAndResyncNodesParallel(t *testing.T) {
-	const rtt = 35 * time.Millisecond
-	svc, _, ids, cleanup := setupRemoteBenchHub(t, 3, rtt)
+	svc, hub, ids, cleanup := setupRemoteBenchHub(t, 3, 0)
 	defer cleanup()
 
-	start := time.Now()
+	// Phase 1: prove syncPeerRuntime overlaps all 6 RPCs concurrently using a barrier
+	// instead of fragile wall-clock thresholds that flake under CI CPU contention.
+	const wantPeerRPCs = 6
+	var (
+		rpcMu      sync.Mutex
+		rpcIn      int
+		rpcPeak    int
+		rpcSeen    = map[string]bool{}
+		rpcRelease = make(chan struct{})
+		rpcOnce    sync.Once
+	)
+	hub.peers[ids[0]].beforeCall = func(callCtx context.Context, method string) error {
+		rpcMu.Lock()
+		rpcIn++
+		if rpcIn > rpcPeak {
+			rpcPeak = rpcIn
+		}
+		rpcSeen[method] = true
+		if len(rpcSeen) == wantPeerRPCs {
+			rpcOnce.Do(func() { close(rpcRelease) })
+		}
+		rpcMu.Unlock()
+		defer func() {
+			rpcMu.Lock()
+			rpcIn--
+			rpcMu.Unlock()
+		}()
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-rpcRelease:
+			return nil
+		case <-callCtx.Done():
+			return callCtx.Err()
+		case <-timer.C:
+			return errors.New("syncPeerRuntime did not overlap all 6 RPCs concurrently")
+		}
+	}
 	if err := svc.nodes.syncPeerRuntime(ids[0]); err != nil {
 		t.Fatalf("syncPeerRuntime: %+v", err)
 	}
-	singleDur := time.Since(start)
-	// Parallel syncPeerRuntime overlaps all 6 RPCs in ~1 RTT.
-	// Serial would take >= 5 * rtt (175ms).
-	if singleDur >= 3*rtt {
-		t.Fatalf("syncPeerRuntime took %v, expected parallel execution (< %v)", singleDur, 3*rtt)
+	rpcMu.Lock()
+	gotRPCPeak, gotRPCSeen := rpcPeak, len(rpcSeen)
+	rpcMu.Unlock()
+	if gotRPCPeak < wantPeerRPCs || gotRPCSeen != wantPeerRPCs {
+		t.Fatalf("syncPeerRuntime concurrency peak=%d distinct_rpcs=%d, want %d", gotRPCPeak, gotRPCSeen, wantPeerRPCs)
 	}
 
-	startAll := time.Now()
+	// Phase 2: prove resyncNodes fans out across all 3 nodes concurrently via a cross-node barrier.
+	var (
+		nodeMu      sync.Mutex
+		nodesIn     int
+		nodesPeak   int
+		nodesSeen   = map[string]bool{}
+		nodeRelease = make(chan struct{})
+		nodeOnce    sync.Once
+	)
+	for _, id := range ids {
+		nodeID := id
+		hub.peers[nodeID].beforeCall = func(callCtx context.Context, method string) error {
+			if method != remote.MethodNodeDeviceCheck {
+				return nil
+			}
+			nodeMu.Lock()
+			nodesIn++
+			if nodesIn > nodesPeak {
+				nodesPeak = nodesIn
+			}
+			nodesSeen[nodeID] = true
+			if len(nodesSeen) == len(ids) {
+				nodeOnce.Do(func() { close(nodeRelease) })
+			}
+			nodeMu.Unlock()
+			defer func() {
+				nodeMu.Lock()
+				nodesIn--
+				nodeMu.Unlock()
+			}()
+			timer := time.NewTimer(3 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-nodeRelease:
+				return nil
+			case <-callCtx.Done():
+				return callCtx.Err()
+			case <-timer.C:
+				return errors.New("resyncNodes did not fan out across all 3 nodes concurrently")
+			}
+		}
+	}
 	svc.nodes.resyncNodes("")
-	allDur := time.Since(startAll)
-	// 3 nodes in parallel must finish far faster than 3x serial.
-	if allDur >= 4*rtt {
-		t.Fatalf("resyncNodes(3 nodes) took %v, expected parallel fan-out (< %v)", allDur, 4*rtt)
+	nodeMu.Lock()
+	gotNodesPeak, gotNodesSeen := nodesPeak, len(nodesSeen)
+	nodeMu.Unlock()
+	if gotNodesPeak < len(ids) || gotNodesSeen != len(ids) {
+		t.Fatalf("resyncNodes concurrency peak=%d distinct_nodes=%d, want %d", gotNodesPeak, gotNodesSeen, len(ids))
 	}
 	for _, id := range ids {
 		snap, err := svc.Node(id)
