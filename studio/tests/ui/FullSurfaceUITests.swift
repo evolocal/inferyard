@@ -73,6 +73,37 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
     }
 
+    override func selectTab(_ name: String, timeout: TimeInterval = 5) {
+        let tab = waitForTab(name, timeout: timeout)
+        wait("Tab \(name) is hittable", timeout: timeout) {
+            guard tab.exists else { return false }
+            if !tab.isHittable { self.revealBeforeClick(tab) }
+            if !tab.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return tab.isHittable
+        }
+        tab.click()
+    }
+
+    @discardableResult
+    override func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
+        let root = scope ?? app!
+        let pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
+        let candidates = [root.radioButtons.matching(pred).firstMatch, root.tabs.matching(pred).firstMatch, root.buttons.matching(pred).firstMatch]
+        var found = candidates[0]
+        wait("Missing segment: \(name)", timeout: timeout) {
+            for candidate in candidates where candidate.exists { found = candidate; return true }
+            return false
+        }
+        wait("Segment \(name) is hittable", timeout: timeout) {
+            guard found.exists else { return false }
+            if reveal && !found.isHittable { self.revealBeforeClick(found) }
+            if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return found.isHittable
+        }
+        found.click()
+        return found
+    }
+
     func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
         let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
         let winMenu = mainWindow.menuItems.matching(pred).firstMatch

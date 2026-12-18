@@ -206,9 +206,21 @@ class TestFullSurfaceStage(unittest.TestCase):
                 svg_item = run["svg_outputs"][0]
                 self.assertEqual(svg_item["bytes"], len(svg_item["svg"].encode("utf-8")))
 
-            # Sealed history run manifest integrity.
+            # Preparation manifest and staged workspace bundles.
+            prep = json.loads((staged.workspace / "preparation.json").read_text(encoding="utf-8"))
+            self.assertEqual([b["bundle"] for b in prep["bundles"]], ["zh-core", "zh-svg-pelican", "zh-os-ops"])
+            self.assertEqual(prep["default_bundles"], ["zh-core"])
+            for entry in prep["bundles"]:
+                raw = Path(entry["bundle_path"]).read_bytes()
+                self.assertEqual(entry["bundle_sha256"], hashlib.sha256(raw).hexdigest())
+
+            # Sealed history run manifest & v2 evidence layout integrity.
+            inputs = json.loads((staged.history_run_dir / "inputs.json").read_text(encoding="utf-8"))
+            self.assertEqual((inputs["evidence_layout_version"], inputs["run_id"]), (2, "hist-run-1"))
+            events = [json.loads(line) for line in (staged.history_run_dir / "events.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertTrue(all("utc" in ev and ev.get("phase") == "formal" for ev in events))
             manifest = json.loads((staged.history_run_dir / "manifest.json").read_text(encoding="utf-8"))
-            self.assertEqual(manifest["schema_version"], 3)
+            self.assertEqual((manifest["schema_version"], manifest["evidence_layout_version"], manifest["run_id"]), (3, 2, "hist-run-1"))
             self.assertTrue(manifest["sealed"])
             for rel, meta in manifest["files"].items():
                 raw = (staged.history_run_dir / rel).read_bytes()

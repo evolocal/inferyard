@@ -8,11 +8,15 @@ import os
 import struct
 import subprocess
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from full_surface_stub import PELICAN_SVG, SEED_LOGIN, SEED_USER_ID
 from ui_runner_common import JsonData, studio_settings_path, write_studio_settings
+
+_BENCHMARK_ASSETS_ZIP = Path(__file__).resolve().parents[3] / "internal" / "embedded" / "benchmarks" / "assets.zip"
+_WORKSPACE_BUNDLES = ("zh-core", "zh-svg-pelican", "zh-os-ops")
 
 FAKE_ENGINE_DIRNAME = "llama-cpp-fake"
 FAKE_ENGINE_NAME = f"{FAKE_ENGINE_DIRNAME} · llama-server"
@@ -213,20 +217,43 @@ def build_fake_llama_server(workspace: Path) -> Path:
     return binary_path
 
 
+def _seed_workspace_bundles(workspace: Path) -> None:
+    bundles_dir = workspace / "bundles"
+    bundles_dir.mkdir(parents=True, exist_ok=True)
+    entries: list[dict[str, JsonData]] = []
+    with zipfile.ZipFile(_BENCHMARK_ASSETS_ZIP) as archive:
+        for name in _WORKSPACE_BUNDLES:
+            raw = archive.read(f"benchmarks/bundles/{name}.json")
+            target = bundles_dir / f"{name}.json"
+            target.write_bytes(raw)
+            entries.append({
+                "bundle": name, "bundle_path": str(target),
+                "bundle_sha256": hashlib.sha256(raw).hexdigest(), "bundle_source": "builtin",
+            })
+    first, prep_path = entries[0], workspace / "preparation.json"
+    _write_json(prep_path, {
+        "kind": "community_init.v1", "schema_version": 3, "out": str(workspace),
+        "model_requests_sent": 0, "ready_to_run": False,
+        "bundles": entries, "default_bundles": ["zh-core"],
+        "bundle": first["bundle"], "bundle_path": first["bundle_path"], "bundle_sha256": first["bundle_sha256"],
+        "preparation": str(prep_path),
+    })
+
+
 def _seed_history_run(workspace: Path, engine_bin: Path, model_path: Path) -> Path:
     run_dir = workspace / "results" / "hist-batch-1" / "hist-run-1"
     run_dir.mkdir(parents=True, exist_ok=True)
     cases = [
-        ("inst-01", "instruction", "pass", 380.0),
-        ("math-01", "math", "pass", 420.0),
-        ("math-02", "math", "fail", 510.0),
-        ("qa-01", "qa", "unscorable", 460.0),
+        ("inst-01", "instruction", "pass", 380.0, "请用两句话总结本地模型推理的优势。", "本地推理可保护隐私并保持离线低延迟。", "隐私保护与离线低延迟。"),
+        ("math-01", "math", "pass", 420.0, "计算 17 * 23。", "17 * 23 = 391。", "391"),
+        ("math-02", "math", "fail", 510.0, "求 1 到 100 所有偶数的和。", "2500", "2550"),
+        ("qa-01", "qa", "unscorable", 460.0, "列举一个开源推理引擎。", "llama.cpp。", "llama.cpp / vLLM / mlx-lm"),
     ]
     inputs_doc = {
-        "schema_version": 3, "kind": "run_inputs.v1",
+        "schema_version": 3, "evidence_layout_version": 2, "kind": "run_inputs.v1", "run_id": "hist-run-1",
         "documents": {
             "run": {"payload": {
-                "kind": "run", "run_id": "hist-run-1", "diagnostic": False, "relation": "initial",
+                "kind": "run", "run_id": "hist-run-1", "trial_id": "trial-1", "diagnostic": False, "relation": "initial",
                 "started_at": "2026-06-01T08:00:00Z", "definition_versions": {"scoring": "phase2.v3"},
             }},
             "config": {"payload": {
@@ -239,24 +266,25 @@ def _seed_history_run(workspace: Path, engine_bin: Path, model_path: Path) -> Pa
             }},
             "bundle": {"payload": {
                 "bundle_id": "zh-core-v3", "name": "zh-core", "version": "3.1.0",
-                "cases": [{"case_id": cid, "category": cat} for cid, cat, _, _ in cases],
+                "cases": [{"case_id": cid, "category": cat, "prompt": prm, "reference_answer": ref} for cid, cat, _, _, prm, _, ref in cases],
             }},
             "selection": {"payload": {
-                "case_ids": [cid for cid, _, _, _ in cases], "scorer_version": "phase2.v3",
+                "case_ids": [cid for cid, *_ in cases], "scorer_version": "phase2.v3",
             }},
         },
     }
     inputs_path = _write_json(run_dir / "inputs.json", inputs_doc)
     events: list[dict[str, JsonData]] = []
     seq = 1
-    for idx, (cid, cat, qual, lat) in enumerate(cases):
-        ts_start = f"2026-06-01T08:00:{idx * 2 + 1:02d}Z"
-        ts_end = f"2026-06-01T08:00:{idx * 2 + 2:02d}Z"
-        events.append({"seq": seq, "event_type": "request_started", "ts": ts_start, "data": {"case_id": cid}})
-        events.append({"seq": seq + 1, "event_type": "request_finished", "ts": ts_end, "data": {"case_id": cid, "execution_state": "completed", "latency_ms": lat}})
-        events.append({"seq": seq + 2, "event_type": "score", "ts": ts_end, "data": {"case_id": cid, "category": cat, "quality_state": qual, "scorer_version": "phase2.v3"}})
+    for idx, (cid, cat, qual, lat, _prm, resp, _ref) in enumerate(cases):
+        req_id = f"req-{idx + 1}"
+        utc_start = f"2026-06-01T08:00:{idx * 2 + 1:02d}Z"
+        utc_end = f"2026-06-01T08:00:{idx * 2 + 2:02d}Z"
+        events.append({"seq": seq, "utc": utc_start, "event_type": "request_started", "phase": "formal", "request_id": req_id, "data": {"case_id": cid}})
+        events.append({"seq": seq + 1, "utc": utc_end, "event_type": "request_finished", "phase": "formal", "request_id": req_id, "data": {"case_id": cid, "execution_state": "completed", "latency_ms": lat, "content": resp}})
+        events.append({"seq": seq + 2, "utc": utc_end, "event_type": "score", "phase": "formal", "request_id": req_id, "data": {"case_id": cid, "category": cat, "quality_state": qual, "scorer_version": "phase2.v3"}})
         seq += 3
-    events.append({"seq": seq, "event_type": "run_stopped", "ts": "2026-06-01T08:00:12Z", "data": {"reason": "plan_finished"}})
+    events.append({"seq": seq, "utc": "2026-06-01T08:00:12Z", "event_type": "run_stopped", "phase": "formal", "request_id": None, "data": {"reason": "plan_finished"}})
     events_path = run_dir / "events.jsonl"
     events_path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
     manifest_files = {
@@ -264,7 +292,9 @@ def _seed_history_run(workspace: Path, engine_bin: Path, model_path: Path) -> Pa
         for rel, fp in (("inputs.json", inputs_path), ("events.jsonl", events_path))
         for raw in (fp.read_bytes(),)
     }
-    _write_json(run_dir / "manifest.json", {"schema_version": 3, "sealed": True, "files": manifest_files})
+    _write_json(run_dir / "manifest.json", {
+        "schema_version": 3, "evidence_layout_version": 2, "run_id": "hist-run-1", "sealed": True, "files": manifest_files,
+    })
     return run_dir
 
 
@@ -388,11 +418,12 @@ def stage_full_surface_environment(
     for folder in (
         workspace / "engines", workspace / "models", workspace / "results",
         workspace / "reports", workspace / "sweeps", workspace / "logs" / "context-speed-tasks",
+        workspace / "assets", workspace / "preflight", workspace / "candidates", workspace / "bound",
         home, host_lock_dir,
     ):
         folder.mkdir(parents=True, exist_ok=True)
 
-    _write_json(workspace / "preparation.json", {"schema_version": 3, "kind": "community_init.v1", "workspace_root": str(workspace)})
+    _seed_workspace_bundles(workspace)
     if build_engine:
         engine_path = build_fake_llama_server(workspace)
     else:

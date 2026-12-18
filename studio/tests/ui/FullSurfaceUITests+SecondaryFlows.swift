@@ -22,10 +22,11 @@ extension FullSurfaceUITests {
             revealIfNeeded(histRow)
             histRow.click()
             wait("History detail drawer opens", timeout: 10) {
-                self.textExists("运行详情") || self.anyTextContains("hist-run-1")
+                self.textExists("运行目录") || self.textExists("独立运行")
             }
-            app.typeKey(.escape, modifierFlags: [])
+            closeDrawer(closeLabel: "关闭", markerText: "运行目录")
         }
+        _ = clickOptionalButton("清空筛选", timeout: 3)
 
         selectTab("当前任务", timeout: 15)
         openBenchmarkSetup(engineReadyTimeout: 30)
@@ -83,8 +84,13 @@ extension FullSurfaceUITests {
 
     private func verifyCreateReportFromHistoryDiscard() {
         guard clickOptionalButton("从历史运行生成报告", timeout: 10) else { return }
-        let anyCheck = app.checkBoxes.firstMatch
-        if poll(timeout: 8.0, condition: { anyCheck.exists && anyCheck.isEnabled }) {
+        var targetCheck: XCUIElement?
+        if poll(timeout: 8.0, condition: {
+            let scope = self.app.dialogs.allElementsBoundByIndex.last(where: { $0.exists && !$0.frame.isEmpty }) ?? self.app!
+            let cb = scope.checkBoxes.firstMatch
+            if cb.exists && cb.isEnabled { targetCheck = cb; return true }
+            return false
+        }), let anyCheck = targetCheck {
             revealIfNeeded(anyCheck)
             anyCheck.click()
             if !clickOptionalButton("关闭", timeout: 5) && !clickOptionalButton("取消", timeout: 3) {
@@ -92,7 +98,7 @@ extension FullSurfaceUITests {
             }
             if clickOptionalButton("放弃选择", timeout: 8) {
                 wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
-                    !self.buttonMatching("放弃选择").exists
+                    !self.buttonMatching("放弃选择").exists && !anyCheck.exists
                 }
             }
         } else {
@@ -122,6 +128,7 @@ extension FullSurfaceUITests {
             caseRow.click()
             _ = poll(timeout: 5.0) { self.anyTextContains("请用两句话总结") || self.anyTextContains("本地推理可保护隐私") }
             app.typeKey(.escape, modifierFlags: [])
+            _ = poll(timeout: 5.0) { self.app.dialogs.allElementsBoundByIndex.filter({ $0.exists && !$0.frame.isEmpty }).isEmpty }
         }
 
         click("推送到社区", timeout: 20)
@@ -150,7 +157,7 @@ extension FullSurfaceUITests {
         wait("Share card dialog closes on second Escape", timeout: 10) { !self.buttonMatching("放大预览").exists }
 
         click("返回报告列表", timeout: 15)
-        if !clickOptionalButton("清除筛选", timeout: 3),
+        if !clickOptionalButton("清空筛选", timeout: 3),
            let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 3) {
             focusAndType(repSearch, "", clearFirst: true)
         }
@@ -187,6 +194,7 @@ extension FullSurfaceUITests {
         if !clickOptionalButton("关闭", timeout: 5) {
             app.typeKey(.escape, modifierFlags: [])
         }
+        wait("Pelican lightbox closes", timeout: 10) { !self.buttonMatching("复制 SVG").exists }
 
         selectTab("社区实测", timeout: 15)
         if clickOptionalButton("筛选", timeout: 8) {
@@ -195,9 +203,13 @@ extension FullSurfaceUITests {
             click("重置筛选", timeout: 10)
         }
 
-        let authorBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "@uitester", "@uitester")).firstMatch
-        wait("Submitter @uitester link appears in community submissions", timeout: 20) { authorBtn.exists }
-        revealIfNeeded(authorBtn)
+        let authorBtn = buttonMatching("@uitester")
+        wait("Submitter @uitester link appears in community submissions", timeout: 20) {
+            guard authorBtn.exists && authorBtn.isEnabled else { return false }
+            self.revealIfNeeded(authorBtn)
+            if !authorBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return authorBtn.isHittable
+        }
         authorBtn.click()
         expectExists(buttonMatching("返回社区榜单"), timeout: 15)
         keepScreenshot("10-Public-User-Profile")
@@ -254,6 +266,7 @@ extension FullSurfaceUITests {
         }
         keepScreenshot("12-Feedback-Receipt")
         click("关闭", timeout: 15)
+        wait("Feedback dialog closes", timeout: 10) { !self.textExists("反馈已提交") }
 
         clickFirstMatching(prefix: "通知", timeout: 10)
         _ = poll(timeout: 3.0) { self.textExists("通知") }
