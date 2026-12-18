@@ -196,6 +196,11 @@ func (a *LocalEngineAdapter) TokenBudget(_ context.Context, cfg map[string]any, 
 	return a.NativeBudget(cfg), nil
 }
 
+// BeginTokenBudgetBatch disables LabAdapter batch identity checks for native local-engine adapters.
+func (a *LocalEngineAdapter) BeginTokenBudgetBatch(_ context.Context, _ map[string]any) (bool, error) {
+	return false, nil
+}
+
 func (a *LocalEngineAdapter) VerifyEffective(
 	_ context.Context,
 	cfg map[string]any,

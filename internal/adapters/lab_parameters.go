@@ -175,8 +175,13 @@ func (a *LabAdapter) VerifyProperties(ctx context.Context, cfg map[string]any) (
 	return val, nil
 }
 
-// CountTemplate queries /lab/v1/token-budget (or returns NativeBudget in native mode).
+// CountTemplate queries /lab/v1/token-budget (or returns NativeBudget in native mode),
+// bracketing the request with /lab/v1/identity checks.
 func (a *LabAdapter) CountTemplate(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error) {
+	return a.countTemplate(ctx, cfg, prompt, true)
+}
+
+func (a *LabAdapter) countTemplate(ctx context.Context, cfg map[string]any, prompt string, verifyIdentity bool) (map[string]any, error) {
 	deadline := time.Now().Add(5 * time.Second)
 	if a.observationMode == "" {
 		if _, err := a.VerifyProperties(ctx, cfg); err != nil {
@@ -191,8 +196,10 @@ func (a *LabAdapter) CountTemplate(ctx context.Context, cfg map[string]any, prom
 			return nil, err
 		}
 	}
-	if _, err := a.Identity(ctx, deadline); err != nil {
-		return nil, err
+	if verifyIdentity {
+		if _, err := a.Identity(ctx, deadline); err != nil {
+			return nil, err
+		}
 	}
 	raw, err := a.Read(ctx, "/lab/v1/token-budget", LabRequestBody(cfg, prompt, false), deadline, a.Headers(""))
 	if err != nil {
@@ -210,8 +217,10 @@ func (a *LabAdapter) CountTemplate(ctx context.Context, cfg map[string]any, prom
 	if err := ValidateLabBudget(val, cfg); err != nil {
 		return nil, err
 	}
-	if _, err := a.Identity(ctx, deadline); err != nil {
-		return nil, err
+	if verifyIdentity {
+		if _, err := a.Identity(ctx, deadline); err != nil {
+			return nil, err
+		}
 	}
 	gen, _ := asMap(cfg["generation"])
 	return map[string]any{
@@ -224,9 +233,47 @@ func (a *LabAdapter) CountTemplate(ctx context.Context, cfg map[string]any, prom
 	}, nil
 }
 
+// BeginTokenBudgetBatch initializes lab capabilities if needed and verifies /lab/v1/identity once
+// before a batch of TokenBudgetInBatch calls. Returns true when lab batch bracketing is active.
+func (a *LabAdapter) BeginTokenBudgetBatch(ctx context.Context, cfg map[string]any) (bool, error) {
+	if a.observationMode == "" {
+		if _, err := a.VerifyProperties(ctx, cfg); err != nil {
+			return false, err
+		}
+	}
+	if a.observationMode == "native" || !bindingHasCapability(a.binding, "token_budget") {
+		return false, nil
+	}
+	if a.binding == nil {
+		if _, err := a.VerifyProperties(ctx, cfg); err != nil {
+			return false, err
+		}
+	}
+	if _, err := a.Identity(ctx, time.Now().Add(5*time.Second)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// TokenBudgetInBatch computes a single prompt's token budget assuming the caller bracketed the batch
+// with BeginTokenBudgetBatch and EndTokenBudgetBatch.
+func (a *LabAdapter) TokenBudgetInBatch(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error) {
+	return a.tokenBudgetWithIdentity(ctx, cfg, prompt, false)
+}
+
+// EndTokenBudgetBatch verifies /lab/v1/identity once after a batch of TokenBudgetInBatch calls.
+func (a *LabAdapter) EndTokenBudgetBatch(ctx context.Context) error {
+	_, err := a.Identity(ctx, time.Now().Add(5*time.Second))
+	return err
+}
+
 // TokenBudget computes template budget and verifies input_tokens + output_budget <= context_size.
 func (a *LabAdapter) TokenBudget(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error) {
-	val, err := a.CountTemplate(ctx, cfg, prompt)
+	return a.tokenBudgetWithIdentity(ctx, cfg, prompt, true)
+}
+
+func (a *LabAdapter) tokenBudgetWithIdentity(ctx context.Context, cfg map[string]any, prompt string, verifyIdentity bool) (map[string]any, error) {
+	val, err := a.countTemplate(ctx, cfg, prompt, verifyIdentity)
 	if err != nil {
 		return nil, err
 	}

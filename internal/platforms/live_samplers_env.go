@@ -137,16 +137,24 @@ func (s *liveSampler) initAndPrepare() error {
 	}
 
 	if s.usesEnvironmentObserver() || s.mode == SamplerModeBoundaryOnly {
-		s.boundaryGuard = NewBoundaryGuard(BoundaryGuardOptions{
+		s.mu.Lock()
+		consts := s.envConsts
+		s.mu.Unlock()
+		bg := NewBoundaryGuard(BoundaryGuardOptions{
 			Sink:              s.sink,
 			ServerPID:         s.serverPID,
 			ProcessStartTicks: s.startTicks,
 			ProcRoot:          s.procRoot,
+			BootID:            s.bootID,
 			ClockNS:           s.clock,
 			TicksPerSecond:    s.tickRate,
 			EnvironmentFn:     s.envFn,
+			EnvConstants:      consts,
 		})
-		if err := s.boundaryGuard.EmitPrepare(); err != nil {
+		s.mu.Lock()
+		s.boundaryGuard = bg
+		s.mu.Unlock()
+		if err := bg.EmitPrepare(); err != nil {
 			return err
 		}
 	}

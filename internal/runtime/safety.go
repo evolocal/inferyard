@@ -47,7 +47,10 @@ type SafetyOptions struct {
 	SysRoot              string
 	ProcRoot             string
 	Sensors              SafetySensorSource
+	StartEnvironment     map[string]any
+	EnvConstants         map[string]any
 	EnvironmentFn        func(ctx context.Context) (map[string]any, error)
+	EnvironmentWithConst func(ctx context.Context, constants map[string]any) (map[string]any, error)
 	DiskFreeFn           func(path string) (int64, error)
 	MemAvailableFn       func(ctx context.Context) (int64, error)
 	ExternalCPUFn        func() (float64, bool, error)
@@ -119,8 +122,34 @@ func NewSafetyGuard(cfg map[string]any, journal *evidence.TrialJournal, opts Saf
 	}
 	envFn := opts.EnvironmentFn
 	if envFn == nil {
+		baseEnvFn := opts.EnvironmentWithConst
+		if baseEnvFn == nil {
+			baseEnvFn = platforms.EnvironmentSnapshot
+		}
+		var envConstsMu sync.Mutex
+		var envConsts map[string]any
+		if opts.EnvConstants != nil {
+			envConsts, _ = deepCopyAny(opts.EnvConstants).(map[string]any)
+		} else if opts.StartEnvironment != nil {
+			envConsts = platforms.CaptureEnvConstants(opts.StartEnvironment)
+		}
 		envFn = func(ctx context.Context) (map[string]any, error) {
-			return platforms.EnvironmentSnapshot(ctx, nil)
+			envConstsMu.Lock()
+			consts := envConsts
+			envConstsMu.Unlock()
+			snap, err := baseEnvFn(ctx, consts)
+			if err != nil {
+				return nil, err
+			}
+			if consts == nil && len(snap) > 0 {
+				captured := platforms.CaptureEnvConstants(snap)
+				envConstsMu.Lock()
+				if envConsts == nil {
+					envConsts = captured
+				}
+				envConstsMu.Unlock()
+			}
+			return snap, nil
 		}
 	}
 	diskFreeFn := opts.DiskFreeFn

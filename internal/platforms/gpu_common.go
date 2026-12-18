@@ -282,15 +282,26 @@ func queryNVIDIASMI(ctx context.Context, executable string) map[string]any {
 
 // NVIDIASnapshot queries nvidia-smi with a 5-second TTL cache.
 func NVIDIASnapshot(ctx context.Context) map[string]any {
+	return nvidiaSnapshot(ctx, false)
+}
+
+// NVIDIASnapshotFresh queries nvidia-smi bypassing the 5-second TTL cache and refreshes the cached entry.
+func NVIDIASnapshotFresh(ctx context.Context) map[string]any {
+	return nvidiaSnapshot(ctx, true)
+}
+
+func nvidiaSnapshot(ctx context.Context, bypassCache bool) map[string]any {
 	executable := FindNVIDIASMI()
 	now := time.Now()
-	nvidiaCacheMu.Lock()
-	if nvidiaCacheVal != nil && nvidiaCacheExe == executable && now.Sub(nvidiaCacheAt) < nvidiaCacheTTL {
-		cached := cloneMap(nvidiaCacheVal)
+	if !bypassCache {
+		nvidiaCacheMu.Lock()
+		if nvidiaCacheVal != nil && nvidiaCacheExe == executable && now.Sub(nvidiaCacheAt) < nvidiaCacheTTL {
+			cached := cloneMap(nvidiaCacheVal)
+			nvidiaCacheMu.Unlock()
+			return cached
+		}
 		nvidiaCacheMu.Unlock()
-		return cached
 	}
-	nvidiaCacheMu.Unlock()
 
 	var res map[string]any
 	if executable == "" {
@@ -300,7 +311,7 @@ func NVIDIASnapshot(ctx context.Context) map[string]any {
 	}
 	nvidiaCacheMu.Lock()
 	nvidiaCacheExe = executable
-	nvidiaCacheAt = now
+	nvidiaCacheAt = time.Now()
 	nvidiaCacheVal = cloneMap(res)
 	nvidiaCacheMu.Unlock()
 	return res

@@ -222,7 +222,15 @@ func prismStartupCapabilities(props map[string]any) map[string]any {
 	}
 }
 
+type batchTokenBudgetAdapter interface {
+	BeginTokenBudgetBatch(ctx context.Context, cfg map[string]any) (bool, error)
+	TokenBudgetInBatch(ctx context.Context, cfg map[string]any, prompt string) (map[string]any, error)
+	EndTokenBudgetBatch(ctx context.Context) error
+}
+
 // CollectBudgets collects the token-budgets.v2 inventory matching evidence/token_budgets.py:collect_budgets.
+// Identical prompt strings are deduplicated across targets (e.g. repeats > 1), and lab adapters bracket
+// the whole batch with a single pre/post /lab/v1/identity check instead of 2 per prompt.
 func CollectBudgets(
 	ctx context.Context,
 	adapter adapters.Adapter,
@@ -245,51 +253,102 @@ func CollectBudgets(
 		}
 		return asString(execCfg[t.Phase+"_prompt"])
 	}
-	entries := make([]any, len(planned))
-	if len(planned) <= 1 || adapter.LocalProfile() {
-		for i, target := range planned {
-			b, err := adapter.TokenBudget(ctx, cfg, promptFor(target))
+
+	uniquePrompts := make([]string, 0, len(planned))
+	promptIdx := make(map[string]int, len(planned))
+	targetPromptIdx := make([]int, len(planned))
+	for i, target := range planned {
+		p := promptFor(target)
+		idx, seen := promptIdx[p]
+		if !seen {
+			idx = len(uniquePrompts)
+			promptIdx[p] = idx
+			uniquePrompts = append(uniquePrompts, p)
+		}
+		targetPromptIdx[i] = idx
+	}
+
+	budgetFn := adapter.TokenBudget
+	var batchAdapter batchTokenBudgetAdapter
+	batchBracketed := false
+	if len(uniquePrompts) > 0 && !adapter.LocalProfile() {
+		if ba, ok := adapter.(batchTokenBudgetAdapter); ok {
+			active, err := ba.BeginTokenBudgetBatch(ctx, cfg)
 			if err != nil {
 				return nil, err
 			}
-			entries[i] = budgetEntry(target, b)
+			if active {
+				batchAdapter = ba
+				batchBracketed = true
+				budgetFn = ba.TokenBudgetInBatch
+			}
 		}
-		return map[string]any{"definition": evidence.TokenBudgetDefinition, "entries": entries}, nil
 	}
-	sem := make(chan struct{}, 12)
-	bctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var (
-		wg       sync.WaitGroup
-		errMu    sync.Mutex
-		firstErr error
-	)
-	for i, target := range planned {
-		wg.Add(1)
-		go func(idx int, tgt evidence.TokenBudgetTarget) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-bctx.Done():
-				return
-			}
-			b, err := adapter.TokenBudget(bctx, cfg, promptFor(tgt))
+
+	uniqueBudgets := make([]map[string]any, len(uniquePrompts))
+	if len(uniquePrompts) <= 1 || adapter.LocalProfile() {
+		for i, prompt := range uniquePrompts {
+			b, err := budgetFn(ctx, cfg, prompt)
 			if err != nil {
-				errMu.Lock()
-				if firstErr == nil {
-					firstErr = err
-					cancel()
-				}
-				errMu.Unlock()
-				return
+				return nil, err
 			}
-			entries[idx] = budgetEntry(tgt, b)
-		}(i, target)
+			uniqueBudgets[i] = b
+		}
+	} else {
+		sem := make(chan struct{}, 12)
+		bctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var (
+			wg       sync.WaitGroup
+			errMu    sync.Mutex
+			firstErr error
+		)
+		for i, prompt := range uniquePrompts {
+			wg.Add(1)
+			go func(idx int, p string) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-bctx.Done():
+					return
+				}
+				b, err := budgetFn(bctx, cfg, p)
+				if err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+						cancel()
+					}
+					errMu.Unlock()
+					return
+				}
+				uniqueBudgets[idx] = b
+			}(i, prompt)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return nil, firstErr
+		}
 	}
-	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
+
+	if batchBracketed {
+		if err := batchAdapter.EndTokenBudgetBatch(ctx); err != nil {
+			return nil, err
+		}
+	}
+
+	entries := make([]any, len(planned))
+	used := make([]bool, len(uniquePrompts))
+	for i, target := range planned {
+		ui := targetPromptIdx[i]
+		b := uniqueBudgets[ui]
+		if used[ui] {
+			b, _ = deepCopyAny(b).(map[string]any)
+		} else {
+			used[ui] = true
+		}
+		entries[i] = budgetEntry(target, b)
 	}
 	return map[string]any{"definition": evidence.TokenBudgetDefinition, "entries": entries}, nil
 }

@@ -146,24 +146,30 @@ func (s *Service) dropPreparedSweep(claim *sweepClaim, rec *SweepRecord, state s
 }
 
 func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *SweepRecord, prep sweepPrep, stopRunning bool, confirmedStop []string) (SweepRecord, *ApiError) {
-	_, _, firstPlanErr := prep.plan()
+	family, items, firstPlanErr := prep.plan()
 	if firstPlanErr != nil && firstPlanErr.Code != "sweep_nothing_to_run" && firstPlanErr.Code != "sweep_too_large" {
 		return SweepRecord{}, firstPlanErr
 	}
 	hwCtx, cancel := context.WithTimeout(ctx, 2*sweepHardwareTimeout)
 	defer cancel()
-	var firstHW SweepHardware
-	var apiErr *ApiError
+	var (
+		firstHW     SweepHardware
+		hwRefreshed bool
+		apiErr      *ApiError
+	)
 	if firstPlanErr == nil {
-		firstHW, apiErr = s.captureSweepHardwareRecentOn(hwCtx, rec.NodeID, prep.engines)
+		firstHW, hwRefreshed, apiErr = s.captureSweepHardwareRecentOn(hwCtx, rec.NodeID, prep.engines)
 	} else {
 		firstHW, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, time.Now())
+		hwRefreshed = true
 	}
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	if _, _, apiErr := prep.plan(); apiErr != nil {
-		return SweepRecord{}, apiErr
+	if firstPlanErr != nil || hwRefreshed {
+		if family, items, apiErr = prep.plan(); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
 	}
 	stoppedAt := time.Now()
 	stoppedAny, apiErr := s.clearNodeForSweepChangedOn(ctx, rec.NodeID, claim.id, stopRunning, confirmedStop)
@@ -174,12 +180,13 @@ func (s *Service) prepareSweep(ctx context.Context, claim *sweepClaim, rec *Swee
 		if rec.Hardware, apiErr = s.captureSweepHardwareOn(hwCtx, rec.NodeID, prep.engines, stoppedAt); apiErr != nil {
 			return SweepRecord{}, apiErr
 		}
+		if family, items, apiErr = prep.plan(); apiErr != nil {
+			return SweepRecord{}, apiErr
+		}
 	} else {
 		rec.Hardware = firstHW
 	}
-	if rec.Family, rec.Items, apiErr = prep.plan(); apiErr != nil {
-		return SweepRecord{}, apiErr
-	}
+	rec.Family, rec.Items = family, items
 	if rec.IsCombo() {
 		rec.Base = rec.Items[0].Request
 	}

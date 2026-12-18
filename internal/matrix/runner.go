@@ -56,6 +56,12 @@ func RunMatrix(
 		return 0, nil, err
 	}
 
+	reuser, _ := deps.Executor.(matrixEngineReuser)
+	if reuser != nil {
+		defer reuser.ReleaseKeptService(true)
+	}
+
+	suite := asString(plan["suite"])
 	blockedReason := ""
 	ranAnyTrial := false
 	for i, trial := range trials {
@@ -66,9 +72,22 @@ func RunMatrix(
 		if ctx != nil && ctx.Err() != nil {
 			return ExitInterrupted, nil, context.Canceled
 		}
+		nextFP := ""
+		if !isContextSpeedSuite(suite) {
+			for j := i + 1; j < len(trials); j++ {
+				if terminalStatuses[asString(records[j]["status"])] {
+					continue
+				}
+				nextParams := buildTrialParams(plan, trials[j], suite)
+				if UnsupportedTrialReason(nextParams) == "" {
+					nextFP = engineStartupFingerprint(nextParams)
+				}
+				break
+			}
+		}
 		ranAnyTrial = true
 		logMatrix(deps.Stderr, fmt.Sprintf("%d/%d %s", i+1, len(trials), trial.TrialID))
-		trialErr := runSingleMatrixTrial(ctx, plan, trial, outDir, st, deps, rec)
+		trialErr := runSingleMatrixTrial(ctx, plan, trial, nextFP, outDir, st, deps, rec)
 		if asString(rec["status"]) == "running" {
 			rec["status"] = "pending"
 		}
@@ -90,6 +109,9 @@ func RunMatrix(
 		} else {
 			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s", trial.TrialID, asString(rec["status"])))
 		}
+	}
+	if reuser != nil {
+		reuser.ReleaseKeptService(true)
 	}
 
 	if !ranAnyTrial && blockedReason == "" && !anyTrialNotDone(records) {

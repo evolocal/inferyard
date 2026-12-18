@@ -248,6 +248,7 @@ func VerifyLocalQueueEvents(trial *TrialEvidence, config map[string]any, events 
 					return false, NewEvidenceError("local_engine_failed_request_cleaned")
 				}
 				postReady[key] = true
+				ready = true
 			}
 		case "request_started":
 			if !ready || poisoned || active != "" {

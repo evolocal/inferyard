@@ -112,7 +112,8 @@ type liveSampler struct {
 
 	// Mutable synchronized state.
 	mu          sync.Mutex
-	collectMu   sync.Mutex
+	periodicMu  sync.Mutex
+	boundaryMu  sync.Mutex
 	phase       string
 	requestID   string
 	workers     []BoundWorker
@@ -241,9 +242,14 @@ func newLiveSampler(mode SamplerMode, opts LiveSamplerOptions) *liveSampler {
 
 // UseStartEnvironment captures constant fields from the run-start environment snapshot.
 func (s *liveSampler) UseStartEnvironment(snapshot map[string]any) {
+	consts := CaptureEnvConstants(snapshot)
 	s.mu.Lock()
-	s.envConsts = CaptureEnvConstants(snapshot)
+	s.envConsts = consts
+	bg := s.boundaryGuard
 	s.mu.Unlock()
+	if bg != nil {
+		bg.SetEnvConstants(consts)
+	}
 }
 
 // SetPhase updates the active trial phase and optional request_id (clearing request_id if omitted or empty).

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/sys/unix"
 	"inferyard/internal/evidence"
@@ -60,13 +61,23 @@ func kernelRelease() string {
 	return ""
 }
 
+var (
+	linuxBootIDOnce sync.Once
+	linuxBootIDVal  string
+	linuxBootIDErr  error
+)
+
 // BootID returns the Linux kernel boot UUID from /proc/sys/kernel/random/boot_id.
 func BootID() (string, error) {
-	text, ok := readTrimmedFile("/proc/sys/kernel/random/boot_id")
-	if !ok || text == "" {
-		return "", errors.New("boot_id_unavailable")
-	}
-	return text, nil
+	linuxBootIDOnce.Do(func() {
+		text, ok := readTrimmedFile("/proc/sys/kernel/random/boot_id")
+		if !ok || text == "" {
+			linuxBootIDErr = errors.New("boot_id_unavailable")
+			return
+		}
+		linuxBootIDVal = text
+	})
+	return linuxBootIDVal, linuxBootIDErr
 }
 
 // DiskFreeBytes returns available unprivileged bytes on the filesystem containing path.

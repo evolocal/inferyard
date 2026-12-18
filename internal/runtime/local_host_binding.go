@@ -332,29 +332,6 @@ func attachPlatformProcessFields(out map[string]any, system, address string, por
 	}
 }
 
-func attachBackendGPU(
-	ctx context.Context,
-	env map[string]any,
-	system, backend string,
-	customFn func(ctx context.Context, system, backend string) (map[string]any, error),
-) error {
-	if backend == "" || backend == "cpu" {
-		return nil
-	}
-	fn := customFn
-	if fn == nil {
-		fn = backendGPUPlatform
-	}
-	extra, err := fn(ctx, system, backend)
-	if err != nil {
-		return err
-	}
-	for k, v := range extra {
-		env[k] = v
-	}
-	return nil
-}
-
 func mapLiveIdentityErr(err error) error {
 	var pe *evidence.PreflightError
 	if errors.As(err, &pe) {

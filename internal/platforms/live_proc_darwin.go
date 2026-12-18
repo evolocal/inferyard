@@ -209,29 +209,24 @@ func darwinNativeTCPListenerMatches(targetAddr netip.Addr, port int, allowed map
 	if err != nil {
 		return nil, false
 	}
-	pids, err := ListUIDPIDs(os.Getuid())
-	if err != nil {
-		if pids, err = ListAllPIDs(); err != nil {
-			return nil, false
-		}
-	}
-	seen := make(map[int]struct{}, len(pids)+len(allowed))
-	for pid := range allowed {
-		seen[pid] = struct{}{}
-	}
-	for _, pid := range pids {
-		if pid > 0 && pid <= math.MaxInt32 {
-			seen[pid] = struct{}{}
-		}
-	}
 	var matched []tcpListenerMatch
-	for candPID := range seen {
-		listeners, _ := darwinPIDRawTCPListeners(candPID, fn, sdFn)
+	anyErr := false
+	for candPID := range allowed {
+		if candPID <= 0 || candPID > math.MaxInt32 {
+			continue
+		}
+		listeners, failed := darwinPIDRawTCPListeners(candPID, fn, sdFn)
+		if failed {
+			anyErr = true
+		}
 		for _, item := range listeners {
 			if item.port == port && listenerAddrMatches(item.addr, targetAddr) {
 				matched = append(matched, tcpListenerMatch{PID: candPID, HasPID: true})
 			}
 		}
+	}
+	if len(matched) == 0 && anyErr {
+		return nil, false
 	}
 	return matched, true
 }

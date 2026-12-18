@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"inferyard/internal/platforms"
 )
 
 func samplePIDsRSSBytes(ctx context.Context, pids []int) (int64, bool) {
@@ -19,6 +21,9 @@ func samplePIDsRSSBytes(ctx context.Context, pids []int) (int64, bool) {
 	}
 	if runtime.GOOS == "linux" {
 		return sampleLinuxProcRSSBytes(pids)
+	}
+	if total, measured, supported := platforms.ProcessTreeRSSBytesNative(pids); supported {
+		return total, measured
 	}
 	parts := make([]string, len(pids))
 	for i, pid := range pids {

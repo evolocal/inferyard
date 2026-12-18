@@ -101,6 +101,10 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 	if err != nil {
 		return ServiceEndpoint{}, err
 	}
+	return s.waitReady(ctx, svc)
+}
+
+func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) (ServiceEndpoint, error) {
 	ready, served, reason := s.waitForReady(ctx, svc)
 	if !ready {
 		if reason == "cancelled" {
@@ -132,6 +136,46 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 	}
 	s.mu.Unlock()
 	return ep, nil
+}
+
+// IsHealthy reports whether ep refers to an active, unexited managed service whose process
+// identity matches and whose loopback HTTP readiness probe responds OK.
+func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) bool {
+	if s == nil || ep.ServiceID == "" {
+		return false
+	}
+	s.mu.Lock()
+	svc := s.services[ep.ServiceID]
+	if svc == nil || svc.status != "running" || svc.pid != ep.ServerPID || svc.startTicks != ep.StartTicks || svc.port <= 0 {
+		s.mu.Unlock()
+		return false
+	}
+	port, pid, ticks, exitedCh := svc.port, svc.pid, svc.startTicks, svc.exitedCh
+	s.mu.Unlock()
+
+	if exitedCh != nil {
+		select {
+		case <-exitedCh:
+			return false
+		default:
+		}
+	}
+	if !processIdentityMatches(pid, ticks) {
+		return false
+	}
+	var healthUnsupported bool
+	ready, _ := s.probeOnce(ctx, port, 1500*time.Millisecond, &healthUnsupported)
+	if !ready {
+		return false
+	}
+	if exitedCh != nil {
+		select {
+		case <-exitedCh:
+			return false
+		default:
+		}
+	}
+	return processIdentityMatches(pid, ticks)
 }
 
 func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]any) (*managedService, error) {

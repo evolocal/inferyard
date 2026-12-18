@@ -1,13 +1,10 @@
 package remotenode
 
 import (
-	"bytes"
 	"context"
-	"os/exec"
-	"strconv"
-	"strings"
 	"time"
 
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core/proctree"
 )
 
@@ -55,43 +52,9 @@ func sampleServiceTreeMemoryBytes(
 }
 
 func sampleNvidiaVRAMBytes(ctx context.Context, pids []int) int64 {
-	if len(pids) == 0 {
-		return 0
-	}
-	smi, err := exec.LookPath("nvidia-smi")
-	if err != nil || smi == "" {
-		return 0
-	}
-	pidSet := make(map[int]struct{}, len(pids))
-	for _, p := range pids {
-		pidSet[p] = struct{}{}
-	}
-	cmdCtx, cancel := context.WithTimeout(ctx, memoryCmdTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(cmdCtx, smi, "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if cmd.Run() != nil {
-		return 0
-	}
-	var total int64
-	for _, line := range strings.Split(out.String(), "\n") {
-		parts := strings.Split(line, ",")
-		if len(parts) != 2 {
-			continue
-		}
-		p, errP := strconv.Atoi(strings.TrimSpace(parts[0]))
-		mib, errM := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-		if errP == nil && errM == nil && mib > 0 {
-			if _, ok := pidSet[p]; ok {
-				total += int64(mib * 1024 * 1024)
-			}
-		}
-	}
-	return total
+	return platforms.QueryNvidiaProcessTreeVRAMBytes(ctx, pids)
 }
 
 func hasNvidiaSMI() bool {
-	_, err := exec.LookPath("nvidia-smi")
-	return err == nil
+	return platforms.HasNvidiaGPUQuery()
 }

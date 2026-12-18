@@ -28,6 +28,18 @@ func admitTrial(ctx context.Context, trial Trial, deps MatrixDeps) error {
 	return nil
 }
 
+func admitKeptEngine(ctx context.Context, trial Trial, deps MatrixDeps) error {
+	probes := DefaultProbes()
+	if deps.Probes != nil {
+		probes = deps.Probes.withDefaults()
+	}
+	if probes.HostDirty(ctx) {
+		logMatrix(deps.Stderr, fmt.Sprintf("preflight blocked before %s: host_lock_dirty", trial.TrialID))
+		return &MatrixBlockedError{Reason: "host_lock_dirty"}
+	}
+	return nil
+}
+
 func runSmokeGate(
 	ctx context.Context,
 	plan map[string]any,
@@ -35,6 +47,7 @@ func runSmokeGate(
 	outDir string,
 	st *matrixState,
 	deps MatrixDeps,
+	keepWarmFP string,
 ) (map[string]any, error) {
 	smoke := asMap(plan["smoke"])
 	smokeSuite := asString(smoke["suite"])
@@ -44,11 +57,21 @@ func runSmokeGate(
 	if err != nil {
 		return nil, err
 	}
+	reuser, _ := deps.Executor.(matrixEngineReuser)
+	if reuser != nil {
+		reuser.PrepareNextFingerprint(keepWarmFP)
+	}
 	outcome, err := deps.Executor.RunTrial(ctx, attemptDir, buildTrialParams(plan, trial, smokeSuite))
 	if err != nil {
+		if reuser != nil {
+			reuser.ReleaseKeptService(false)
+		}
 		return nil, err
 	}
 	if blockingReasons[outcome.Reason] {
+		if reuser != nil {
+			reuser.ReleaseKeptService(false)
+		}
 		return nil, &MatrixBlockedError{Reason: outcome.Reason}
 	}
 
@@ -98,6 +121,7 @@ func runSingleMatrixTrial(
 	ctx context.Context,
 	plan map[string]any,
 	trial Trial,
+	nextTrialFP string,
 	outDir string,
 	st *matrixState,
 	deps MatrixDeps,
@@ -114,25 +138,59 @@ func runSingleMatrixTrial(
 		applyTrialTuningEvidence(record, collectTrialTuningEvidence(trialEngineFamily(trial, params), trial.ExtraArgs, "", nil))
 		return nil
 	}
-	if err := admitTrial(ctx, trial, deps); err != nil {
-		return err
+
+	reuser, _ := deps.Executor.(matrixEngineReuser)
+	formalFP := ""
+	if !isContextSpeedSuite(suite) {
+		formalFP = engineStartupFingerprint(params)
 	}
+	reusingKept := reuser != nil && formalFP != "" && reuser.HasHealthyKeptService(ctx, formalFP)
+	if !reusingKept && reuser != nil {
+		reuser.ReleaseKeptService(true)
+	}
+	if reusingKept {
+		if err := admitKeptEngine(ctx, trial, deps); err != nil {
+			reuser.ReleaseKeptService(true)
+			return err
+		}
+	} else {
+		if err := admitTrial(ctx, trial, deps); err != nil {
+			return err
+		}
+	}
+
 	if asMap(plan["smoke"]) != nil {
 		smokeRec := st.Smoke[trial.PairKey()]
+		ranSmoke := false
 		if smokeRec == nil {
+			ranSmoke = true
 			var err error
-			smokeRec, err = runSmokeGate(ctx, plan, trial, outDir, st, deps)
+			smokeRec, err = runSmokeGate(ctx, plan, trial, outDir, st, deps, formalFP)
 			if err != nil {
 				return err
 			}
 		}
 		if asString(smokeRec["status"]) != "passed" {
+			if reuser != nil {
+				reuser.ReleaseKeptService(true)
+			}
 			record["status"] = "smoke_blocked"
 			record["reason"] = smokeRec["reason"]
 			return nil
 		}
-		if err := admitTrial(ctx, trial, deps); err != nil {
-			return err
+		reusingSmokeEngine := reuser != nil && formalFP != "" && reuser.HasHealthyKeptService(ctx, formalFP)
+		if reusingSmokeEngine {
+			if err := admitKeptEngine(ctx, trial, deps); err != nil {
+				reuser.ReleaseKeptService(true)
+				return err
+			}
+		} else if ranSmoke || !reusingKept {
+			if reuser != nil {
+				reuser.ReleaseKeptService(true)
+			}
+			if err := admitTrial(ctx, trial, deps); err != nil {
+				return err
+			}
 		}
 	}
 	record["status"] = "running"
@@ -143,6 +201,13 @@ func runSingleMatrixTrial(
 	attemptDir, err := nextAttemptDir(filepath.Join(outDir, "trials", trial.TrialID))
 	if err != nil {
 		return err
+	}
+	if reuser != nil {
+		if formalFP != "" && nextTrialFP == formalFP {
+			reuser.PrepareNextFingerprint(nextTrialFP)
+		} else {
+			reuser.PrepareNextFingerprint("")
+		}
 	}
 	outcome, err := deps.Executor.RunTrial(ctx, attemptDir, params)
 	if err != nil {

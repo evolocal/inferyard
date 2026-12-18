@@ -67,8 +67,9 @@ type TrialRequests struct {
 	FormalStarted    bool
 	NextFormal       int
 
-	cases   map[string]map[string]any
-	clockNS func() int64
+	cases              map[string]map[string]any
+	clockNS            func() int64
+	idleConfirmedPhase string
 
 	reasonMu           sync.Mutex
 	cancellationReason string
@@ -229,18 +230,26 @@ func (r *TrialRequests) checkPreconditions(ctx context.Context, phase string, ad
 		}
 		return false, evidence.NewEvidenceError("sampler_stopped_early")
 	}
-	idle, err := r.Idle(ctx, phase, "")
-	if err != nil {
-		return false, err
-	}
-	if !idle {
-		ep := asMap(r.Config["endpoint"])
-		epPID, _ := strictInt64(ep["server_pid"])
-		epTicks, _ := strictInt64(ep["process_start_ticks"])
-		if _, mErr := r.Lock.MarkDirty(r.Store.RunID(), asString(ep["url"]), epPID, epTicks, "pre_request_idle_unknown", r.Kind); mErr != nil {
-			return false, mErr
+	reusedIdle := r.idleConfirmedPhase != "" &&
+		r.idleConfirmedPhase == phase &&
+		!r.Lock.State().Dirty &&
+		!adapterNativeUncertain(r.Adapter) &&
+		(!r.Adapter.LocalProfile() || adapterQueueReady(r.Adapter))
+	r.idleConfirmedPhase = ""
+	if !reusedIdle {
+		idle, err := r.Idle(ctx, phase, "")
+		if err != nil {
+			return false, err
 		}
-		return false, &evidence.PreflightError{Code: "service_not_idle"}
+		if !idle {
+			ep := asMap(r.Config["endpoint"])
+			epPID, _ := strictInt64(ep["server_pid"])
+			epTicks, _ := strictInt64(ep["process_start_ticks"])
+			if _, mErr := r.Lock.MarkDirty(r.Store.RunID(), asString(ep["url"]), epPID, epTicks, "pre_request_idle_unknown", r.Kind); mErr != nil {
+				return false, mErr
+			}
+			return false, &evidence.PreflightError{Code: "service_not_idle"}
+		}
 	}
 	return admissionDeadlineNS == nil || r.clockNS() < *admissionDeadlineNS, nil
 }

@@ -256,5 +256,8 @@ func (r *TrialRequests) finalizeTerminal(
 	if score != nil && asString(score["quality_state"]) == "unscorable" {
 		r.Unscorable = true
 	}
+	if asString(terminal["execution_state"]) == "completed" {
+		r.idleConfirmedPhase = phase
+	}
 	return terminal, nil
 }
