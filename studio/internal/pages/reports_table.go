@@ -45,7 +45,7 @@ func renderReportTableRow(spec reportTableRowSpec, layout reportTableLayout) {
 				mainBtn = ui.Row().Key("open-"+spec.rowKey).Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(layout.colGap))
 			}
 			if spec.open != nil {
-				mainBtn.Role(ui.RoleButton).Focusable().Label(headingText).OnClick(spec.open)
+				mainBtn.Role(ui.RoleButton).Focusable().Label(trf("reports.list.open_aria", "id", report.ReportId)).OnClick(spec.open)
 			}
 			mainBtn.Children(func() {
 				renderReportIdentityCell(spec, headingText)

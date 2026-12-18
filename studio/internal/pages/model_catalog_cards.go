@@ -214,7 +214,7 @@ func (s *viewState) renderCatalogFamilyCard(fam inferyard.ModelCatalogFamily, op
 			})
 		})
 	})
-	card.Role(ui.RoleButton).Focusable().
+	card.Role(ui.RoleGroup).Focusable().
 		Label(trf("models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).
 		Style(style.Cursor(style.CursorPointer)).
 		OnClick(openDrawer)

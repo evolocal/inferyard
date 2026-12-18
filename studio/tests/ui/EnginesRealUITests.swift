@@ -120,8 +120,8 @@ final class EnginesRealUITests: StudioUITestCase {
             }
             if family == "llama-cpp" {
                 return self.textExists("llama.cpp")
-                    && self.textExists("PrismML")
-                    && !self.textExists("b10743")
+                    && self.anyTextContains("PrismML")
+                    && !self.anyTextContains("b10743")
                     && self.textExists("已核验")
             }
             return self.textExists("已核验")

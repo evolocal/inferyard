@@ -155,40 +155,40 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 		)
 	}
 	row := ui.Row().Key(spec.key).Style(rowAttrs...)
-	if spec.onOpen != nil {
-		row.Role(ui.RoleButton).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
-	}
 	row.Children(func() {
-		engineIconBox(spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
-		ui.Column().Key(spec.key+"-body").Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				if spec.onOpen != nil {
-					truncTextNoFocus(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
-				} else {
-					truncText(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+		mainArea := ui.Row().Key(spec.key+"-open").Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Group))
+		if spec.onOpen != nil {
+			mainArea.Role(ui.RoleGroup).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
+		}
+		mainArea.Children(func() {
+			engineIconBox(spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
+			ui.Column().Key(spec.key+"-body").Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
+				hWrapCenter(t.Space.Rel.Tight, func() {
+					if spec.onOpen != nil {
+						truncTextNoFocus(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+					} else {
+						truncText(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+					}
+					if spec.showRec {
+						ui.Box().Key(spec.key+"-rec-badge").Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
+							smBadge(tr("engines.badge.recommended"), stateActive, badgeSoft)
+						})
+					}
+					if spec.statusBadges != nil {
+						spec.statusBadges()
+					}
+				})
+				if spec.metaLine != nil {
+					spec.metaLine()
 				}
-				if spec.showRec {
-					ui.Box().Key(spec.key+"-rec-badge").Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
-						smBadge(tr("engines.badge.recommended"), stateActive, badgeSoft)
-					})
-				}
-				if spec.statusBadges != nil {
-					spec.statusBadges()
+				if spec.fam.Description != "" {
+					prettyText(spec.fam.Description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				}
 			})
-			if spec.metaLine != nil {
-				spec.metaLine()
-			}
-			if spec.fam.Description != "" {
-				prettyText(spec.fam.Description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			}
 		})
 		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			if spec.actions != nil {
 				actWrap := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
-				if spec.onOpen != nil {
-					actWrap.OnClick(func() {})
-				}
 				studioTooltipGroup(actWrap, spec.actions)
 			}
 			if spec.onOpen != nil {
