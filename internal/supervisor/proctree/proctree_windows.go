@@ -87,12 +87,15 @@ func tableRaw() ([]Row, error) {
 // ReadGroup is unsupported on Windows (process groups are not tracked via POSIX PGIDs).
 func ReadGroup(int64) (int64, error) { return 0, os.ErrInvalid }
 
-// ReadParent resolves the parent PID of pid via a Toolhelp32 process snapshot.
+// ReadParent resolves the parent PID of pid via a fresh Toolhelp32 process snapshot.
 func ReadParent(pid int64) (int64, error) {
 	if pid <= 0 {
 		return 0, os.ErrInvalid
 	}
-	rows, err := Table()
+	if _, err := StartTicks(pid); errors.Is(err, os.ErrNotExist) {
+		return 0, os.ErrNotExist
+	}
+	rows, err := TableFresh()
 	if err != nil {
 		return 0, err
 	}
