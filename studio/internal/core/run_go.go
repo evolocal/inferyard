@@ -221,16 +221,7 @@ func runtimeResultError(res iyruntime.RunResult) *ApiError {
 		code = "cli_blocked"
 	}
 	e := Err(code)
-	var rawDetails json.RawMessage
-	if len(res.Details) > 0 {
-		if encoded, err := json.Marshal(res.Details); err == nil {
-			rawDetails = encoded
-		}
-	}
-	populateCLIExecutionError(e, &inferyard.CommandResult{
-		Limitations: slices.Clone(res.Limitations),
-		Details:     rawDetails,
-	}, []byte(res.Stderr))
+	populateDirectExecutionErrorWithStderr(e, res.Limitations, res.Details, []byte(res.Stderr))
 	return e
 }
 

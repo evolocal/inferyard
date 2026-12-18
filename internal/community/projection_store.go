@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 
 	"inferyard/internal/analysis"
@@ -280,13 +279,8 @@ func storeCasesLatency(cases []store.RunCaseRecord) (*float64, *float64) {
 	if len(vals) == 0 {
 		return nil, nil
 	}
-	sort.Float64s(vals)
-	p50 := vals[int(math.Ceil(float64(len(vals))*0.5))-1]
-	if len(vals) < 20 {
-		return &p50, nil
-	}
-	p95 := vals[int(math.Ceil(float64(len(vals))*0.95))-1]
-	return &p50, &p95
+	dist := analysis.Distribution(vals)
+	return floatPtrFromAny(dist["p50"]), floatPtrFromAny(dist["p95"])
 }
 
 func storeCasesSVGs(cases []store.RunCaseRecord) []SubmissionSVG {

@@ -74,6 +74,11 @@ func ValidateContextSpeedResultBindings(data, plan map[string]any, runs map[stri
 // ValidateContextSpeedResponse validates the CommandResult envelope and its exit-code relationship,
 // matching cli/src/inferyard/contracts/context_speed.py:validate_response.
 func ValidateContextSpeedResponse(envelope map[string]any, exitCode int) error {
+	_, err := validateContextSpeedResponseBytes(envelope, exitCode)
+	return err
+}
+
+func validateContextSpeedResponseBytes(envelope map[string]any, exitCode int) ([]byte, error) {
 	cmd, okCmd := envelope["command"].(string)
 	hasKeys := len(envelope) == len(csResponseKeys) && !slices.ContainsFunc(csResponseKeys, func(k string) bool { _, ok := envelope[k]; return !ok })
 	if err := checkCS([]csCheck{
@@ -81,35 +86,36 @@ func ValidateContextSpeedResponse(envelope map[string]any, exitCode int) error {
 		{okCmd && cmd == "speed-results" && envelope["run_id"] == nil, "response_identity_mismatch"},
 		{isStrictStringList(envelope["limitations"]), "response_limitations_invalid"},
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	data, _ := envelope["details"].(map[string]any)
-	if err := ValidateContextSpeedResult(data); err != nil {
-		return err
+	raw, err := validateContextSpeedResultBytes(data)
+	if err != nil {
+		return nil, err
 	}
 	status, okS := envelope["status"].(string)
 	comp, okC := envelope["completeness"].(string)
 	evDir, okDir := envelope["evidence_dir"].(string)
 	if asString(data["read_state"]) == "error" {
-		return checkCS([]csCheck{
+		return raw, checkCS([]csCheck{
 			{(exitCode == 2 || exitCode == 4) && okS && status == "error" && okC && comp == "incomplete", "error_response_mismatch"},
 			{envelope["evidence_dir"] == nil || okDir, "response_path_invalid"},
 		})
 	}
 	if !okDir || evDir == "" {
-		return csErr("response_path_invalid")
+		return nil, csErr("response_path_invalid")
 	}
 	if exitCode == 0 {
 		allSealed := !slices.ContainsFunc(asMapSlice(data["samples"]), func(s map[string]any) bool {
 			st, run := asString(s["execution_state"]), asMap(s["run"])
 			return (st != "completed" && st != "failed") || run == nil || asString(run["integrity"]) != "sealed"
 		})
-		return checkCS([]csCheck{
+		return raw, checkCS([]csCheck{
 			{okS && status == "finished" && okC && comp == "complete", "complete_response_mismatch"},
 			{allSealed && asString(asMap(asMap(data["execution"])["stop_reason"])["value"]) == "plan_finished", "execution_incomplete"},
 		})
 	}
-	return checkCS([]csCheck{{exitCode == 3 && okS && status == "partial" && okC && comp == "incomplete", "partial_response_mismatch"}})
+	return raw, checkCS([]csCheck{{exitCode == 3 && okS && status == "partial" && okC && comp == "incomplete", "partial_response_mismatch"}})
 }
 
 func validateCSPlanCore(plan map[string]any) error {

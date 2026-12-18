@@ -183,11 +183,7 @@ func readFrozenReasoning(runDir string) string {
 }
 
 func parseServiceDiscoveryExecution(execRes *platforms.ServiceDiscoveryExecution) (inferyard.ServiceDiscovery, *ApiError) {
-	raw, err := commandEnvelope("service discover", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)
-	if err != nil {
-		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
-	}
-	result, err := inferyard.ParseServiceDiscovery(raw, execRes.ExitCode)
+	result, err := execRes.TypedResult()
 	if err != nil {
 		return inferyard.ServiceDiscovery{}, Err("service_discovery_invalid_response")
 	}

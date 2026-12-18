@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
@@ -63,26 +62,6 @@ func (e *ApiError) Error() string {
 	return cmp.Or(e.Message, e.Code)
 }
 
-func exitError(out CommandOutput, err error) *ApiError {
-	if err != nil {
-		return apiErrorWithDetail("internal_error", cmp.Or(summarizeStderr(out.Stderr), sanitizeErrorDetail(err.Error())))
-	}
-	if out.ExitCode == 0 || out.ExitCode == 3 || out.ExitCode == 130 {
-		return nil
-	}
-	code := "cli_error"
-	if out.ExitCode == 2 {
-		code = "cli_blocked"
-	}
-	e := Err(code)
-	if r, p := inferyard.Parse(out.Stdout); p == nil {
-		populateCLIExecutionError(e, &r, out.Stderr)
-	} else {
-		populateCLIExecutionError(e, nil, out.Stderr)
-	}
-	return e
-}
-
 func (s *Service) Status() StatusResponse {
 	p := builtinCLIProbe()
 	s.mu.Lock()
@@ -110,49 +89,18 @@ func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, 
 	return u, roots, true, nil
 }
 
-func deviceCheckEnvelope(execRes *platforms.DeviceCheckExecution) ([]byte, error) {
-	if execRes == nil {
-		return nil, errors.New("empty device-check execution")
-	}
-	var evidenceDir any
-	if execRes.EvidenceDir != "" {
-		evidenceDir = execRes.EvidenceDir
-	}
-	limits := execRes.Limitations
-	if limits == nil {
-		limits = []string{}
-	}
-	return canonicaljson.MarshalCompact(map[string]any{
-		"command": "device-check", "status": execRes.Status, "completeness": execRes.Completeness,
-		"run_id": nil, "evidence_dir": evidenceDir, "limitations": limits, "details": execRes.Details,
-	})
-}
-
 func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.RawMessage, *ApiError) {
 	if execRes == nil {
 		return nil, Err("internal_error")
 	}
 	if execRes.ExitCode != 0 && execRes.ExitCode != 2 {
-		raw, err := deviceCheckEnvelope(execRes)
-		if err != nil {
-			return nil, Err("internal_error")
-		}
-		return nil, cmp.Or(exitError(CommandOutput{ExitCode: execRes.ExitCode, Stdout: raw}, nil), Err("cli_error"))
+		return nil, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
-	if execRes.Status == "" || execRes.Completeness == "" || execRes.Details == nil {
+	if execRes.Status == "" || execRes.Completeness == "" || platforms.ValidateDevicePreflightDetails(execRes.Details) != nil {
 		return nil, Err("internal_error")
 	}
 	detailsRaw, err := canonicaljson.MarshalCompact(execRes.Details)
 	if err != nil {
-		return nil, Err("internal_error")
-	}
-	res := inferyard.CommandResult{
-		Command:      "device-check",
-		Status:       execRes.Status,
-		Completeness: execRes.Completeness,
-		Details:      detailsRaw,
-	}
-	if _, err = inferyard.ParseDeviceCheck(res); err != nil {
 		return nil, Err("internal_error")
 	}
 	return detailsRaw, nil

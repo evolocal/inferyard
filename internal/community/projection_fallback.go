@@ -7,90 +7,38 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/reporting"
 )
 
-const (
-	mibBytes        = 1024 * 1024
-	prismBuildInfo  = "b10743-adfffbe41"
-	prismTimingDef  = "prism.adfffbe41.timings.v1"
-	llamaTimingDef  = "llama_cpp.server.timings.v1"
-	strataTimingDef = "strata.server.timings.v1"
-	omlxTimingDef   = "omlx.server.timings.v1"
-)
-
-var (
-	prismActualBuildRe   = regexp.MustCompile(`^b(\d+)-([0-9a-f]{7,40})$`)
-	prismDeclaredBuildRe = regexp.MustCompile(`^(?:prism-)?b(\d+)-([0-9a-f]{7,40})$`)
-)
-
-type rawStudioRun struct {
-	Diagnostic bool   `json:"diagnostic"`
-	Model      string `json:"model"`
-	Facets     struct {
-		BundleLabel   string `json:"bundle_label"`
+// legacyStudioRunExtras captures optional non-v3 fields that historical or synthetic
+// studio.json fixtures may include alongside canonical reporting.StudioRun fields.
+type legacyStudioRunExtras struct {
+	Facets struct {
 		ScorerVersion string `json:"scorer_version"`
 		ReasoningMode string `json:"reasoning_mode"`
 	} `json:"facets"`
 	Profile struct {
 		HardwareLabel string `json:"hardware_label"`
-		Engine        struct {
-			Adapter string `json:"adapter"`
-			Family  string `json:"family"`
-			Backend string `json:"backend"`
-		} `json:"engine"`
-		Machine struct {
-			GPU              string `json:"gpu"`
-			CPU              string `json:"cpu"`
-			RAMLabel         string `json:"ram_label"`
-			MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+		Machine       struct {
+			GPU      string `json:"gpu"`
+			RAMLabel string `json:"ram_label"`
 		} `json:"machine"`
 	} `json:"profile"`
-	Dashboard struct {
-		Quality struct {
-			Numerator   *int64 `json:"numerator"`
-			Denominator *int64 `json:"denominator"`
-			Complete    bool   `json:"complete"`
-		} `json:"quality"`
-		Categories []struct {
-			ID   string `json:"id"`
-			Rate struct {
-				Numerator   *int64 `json:"numerator"`
-				Denominator *int64 `json:"denominator"`
-			} `json:"rate"`
-		} `json:"categories"`
-		Throughput *struct {
-			DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second"`
-			OutputTokensPerSecond *float64 `json:"output_tokens_per_second"`
-		} `json:"throughput"`
-		Latency struct {
-			P50 *float64 `json:"p50"`
-			P95 *float64 `json:"p95"`
-		} `json:"latency"`
-		SampledPeakRSSBytes       *float64 `json:"sampled_peak_rss_bytes"`
-		SampledPeakGPUMemoryBytes *float64 `json:"sampled_peak_gpu_memory_bytes"`
-	} `json:"dashboard"`
-	ContextSize *int64 `json:"context_size"`
 }
 
-func (r rawStudioRun) toInput() StudioRunInput {
+// StudioRunInputFromReportRun converts a canonical reporting.StudioRun directly into
+// a StudioRunInput so CLI fallback and Studio share one exact projection mapping.
+func StudioRunInputFromReportRun(r reporting.StudioRun) StudioRunInput {
 	in := StudioRunInput{
 		Diagnostic:              r.Diagnostic,
 		Model:                   r.Model,
 		BundleLabel:             r.Facets.BundleLabel,
-		ScorerVersion:           r.Facets.ScorerVersion,
-		ReasoningMode:           r.Facets.ReasoningMode,
 		EngineAdapter:           r.Profile.Engine.Adapter,
-		EngineFamily:            r.Profile.Engine.Family,
 		EngineBackend:           r.Profile.Engine.Backend,
-		MachineGPU:              r.Profile.Machine.GPU,
-		MachineCPU:              r.Profile.Machine.CPU,
-		MachineRAMLabel:         r.Profile.Machine.RAMLabel,
 		MachineMemoryTotalBytes: r.Profile.Machine.MemoryTotalBytes,
-		ProfileHardwareLabel:    r.Profile.HardwareLabel,
 		QualityComplete:         r.Dashboard.Quality.Complete,
 		QualityNumerator:        r.Dashboard.Quality.Numerator,
 		QualityDenominator:      r.Dashboard.Quality.Denominator,
@@ -99,6 +47,12 @@ func (r rawStudioRun) toInput() StudioRunInput {
 		LatencyP50Ms:            r.Dashboard.Latency.P50,
 		LatencyP95Ms:            r.Dashboard.Latency.P95,
 		ContextSize:             r.ContextSize,
+	}
+	if r.Profile.Engine.Family != nil {
+		in.EngineFamily = *r.Profile.Engine.Family
+	}
+	if r.Profile.Machine.CPU != nil {
+		in.MachineCPU = *r.Profile.Machine.CPU
 	}
 	if r.Dashboard.Throughput != nil {
 		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond
@@ -145,11 +99,19 @@ func tryExtractFromStudioJSON(runDir string) (projectedRunFields, bool, error) {
 	if !strings.HasPrefix(strings.TrimSpace(string(doc.Runs[0])), "{") {
 		return projectedRunFields{}, false, nil
 	}
-	var run rawStudioRun
+	var run reporting.StudioRun
 	if err := json.Unmarshal(doc.Runs[0], &run); err != nil {
 		return projectedRunFields{}, false, err
 	}
-	fields, err := extractFromStudioRunInput(runDir, run.toInput())
+	var extras legacyStudioRunExtras
+	_ = json.Unmarshal(doc.Runs[0], &extras)
+	in := StudioRunInputFromReportRun(run)
+	in.ScorerVersion = extras.Facets.ScorerVersion
+	in.ReasoningMode = extras.Facets.ReasoningMode
+	in.ProfileHardwareLabel = extras.Profile.HardwareLabel
+	in.MachineGPU = extras.Profile.Machine.GPU
+	in.MachineRAMLabel = extras.Profile.Machine.RAMLabel
+	fields, err := extractFromStudioRunInput(runDir, in)
 	return fields, true, err
 }
 
@@ -293,26 +255,11 @@ func manifestHasFile(runDir, name string) bool {
 	return ok
 }
 
-func matchesPrismBuild(declaredRelease, actualBuildInfo string) bool {
-	actual := prismActualBuildRe.FindStringSubmatch(actualBuildInfo)
-	if actual == nil || strings.TrimSpace(declaredRelease) == "" {
-		return false
-	}
-	declared := prismDeclaredBuildRe.FindStringSubmatch(declaredRelease)
-	if declared == nil {
-		return actualBuildInfo == prismBuildInfo
-	}
-	if declared[1] != actual[1] {
-		return false
-	}
-	return strings.HasPrefix(actual[2], declared[2]) || strings.HasPrefix(declared[2], actual[2])
-}
-
 func isPrismBuildMatch(adapter, release, buildInfo string) bool {
-	if buildInfo == prismBuildInfo {
+	if buildInfo == evidence.PrismBuild {
 		return true
 	}
-	return adapter == "prism_llama_server_v1" && matchesPrismBuild(release, buildInfo)
+	return adapter == "prism_llama_server_v1" && evidence.MatchesPrismBuild(release, buildInfo)
 }
 
 func readFallbackObservations(runDir, adapter, release string) (cpu string, mem *int64, gpu, ram string, buildVerified bool) {

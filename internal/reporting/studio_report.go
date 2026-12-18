@@ -11,9 +11,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-// StudioReportKind is the schema kind identifier for studio.json v3 documents.
-const StudioReportKind = "studio-report.v1"
-
 var genericModelTitles = map[string]bool{
 	"hf": true, "unknown": true, "local": true, "模型": true,
 }
@@ -30,6 +27,7 @@ type TrialTuningSnapshot struct {
 // StudioReportResult holds the written Studio report document and CLI-ready metadata.
 type StudioReportResult struct {
 	Document    map[string]any
+	Report      *StudioReport
 	TrialTuning []TrialTuningSnapshot
 	ReportPath  string
 	Runs        int
@@ -301,8 +299,13 @@ func WriteStudioReportContext(ctx context.Context, roots []string, outDir string
 	}
 	runs := asMapSlice(doc["runs"])
 	reportPath := filepath.Join(outDir, "studio.json")
+	var typedReport *StudioReport
+	if parsed, tErr := StudioReportFromMap(doc); tErr == nil {
+		typedReport = &parsed
+	}
 	return StudioReportResult{
 		Document:    doc,
+		Report:      typedReport,
 		TrialTuning: tuningSnaps,
 		ReportPath:  reportPath,
 		Runs:        len(runs),

@@ -110,8 +110,13 @@ func WriteStudioReportWithStoreContext(
 		reportPath = filepath.Join(outDir, "studio.json")
 	}
 	runs := asMapSlice(doc["runs"])
+	var typedReport *StudioReport
+	if parsed, tErr := StudioReportFromMap(doc); tErr == nil {
+		typedReport = &parsed
+	}
 	return StudioReportResult{
 		Document:    doc,
+		Report:      typedReport,
 		TrialTuning: tuningSnaps,
 		ReportPath:  reportPath,
 		Runs:        len(runs),

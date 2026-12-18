@@ -41,6 +41,22 @@ type AssetsState struct {
 	AssetsError      *ApiError            `json:"last_error"`
 }
 
+// AssetScan returns the cached typed AssetScan when present, falling back to
+// parsing raw wire Snapshot JSON only when Parsed has not been populated yet.
+func (a AssetsState) AssetScan() (*inferyard.AssetScan, error) {
+	if a.Parsed != nil {
+		return a.Parsed, nil
+	}
+	if len(a.Snapshot) == 0 {
+		return nil, nil
+	}
+	parsed, err := inferyard.ParseAssetScan(a.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
+}
+
 func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.assets) }
 
 func assetScanExitError(execRes *platforms.AssetScanExecution) *ApiError {
@@ -64,16 +80,21 @@ func parseAssetRefreshResult(execRes *platforms.AssetScanExecution) (json.RawMes
 	if execRes.ExitCode != 0 {
 		return nil, nil, assetScanExitError(execRes)
 	}
-	if execRes.Details == nil {
-		return nil, nil, Err("internal_error")
-	}
-	raw, err := canonicaljson.MarshalCompact(execRes.Details)
+	scan, err := execRes.TypedResult()
 	if err != nil {
 		return nil, nil, Err("internal_error")
 	}
-	scan, err := inferyard.ParseAssetScan(raw)
-	if err != nil {
-		return nil, nil, Err("internal_error")
+	var raw json.RawMessage
+	if execRes.Details != nil {
+		raw, err = canonicaljson.MarshalCompact(execRes.Details)
+		if err != nil {
+			return nil, nil, Err("internal_error")
+		}
+	} else {
+		raw, err = json.Marshal(scan)
+		if err != nil {
+			return nil, nil, Err("internal_error")
+		}
 	}
 	return raw, &scan, nil
 }

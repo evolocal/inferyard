@@ -459,9 +459,9 @@ func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir boo
 }
 
 func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {
-	if s.assets.Parsed == nil && len(s.assets.Snapshot) > 0 {
-		if parsed, err := inferyard.ParseAssetScan(s.assets.Snapshot); err == nil {
-			s.assets.Parsed = &parsed
+	if s.assets.Parsed == nil {
+		if parsed, err := s.assets.AssetScan(); err == nil && parsed != nil {
+			s.assets.Parsed = parsed
 		}
 	}
 	if s.assets.Parsed == nil {

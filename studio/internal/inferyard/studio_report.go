@@ -1,131 +1,37 @@
 package inferyard
 
-import "errors"
+import (
+	"errors"
 
-const (
-	StudioReportKind          = "studio-report.v1"
-	StudioReportSchemaVersion = 3
-	StudioMaxSVGBytes         = 512 * 1024
+	"inferyard/internal/reporting"
 )
 
-type StudioReport struct {
-	SchemaVersion int         `json:"schema_version"`
-	Kind          string      `json:"kind"`
-	Runs          []StudioRun `json:"runs" strict:"nonempty"`
-}
-type StudioRun struct {
-	Source      StudioSource      `json:"source"`
-	Model       string            `json:"model"`
-	Threads     *int64            `json:"threads"`
-	ContextSize *int64            `json:"context_size,omitempty" strict:"pos"`
-	Diagnostic  bool              `json:"diagnostic"`
-	Facets      StudioFacets      `json:"facets"`
-	Profile     StudioProfile     `json:"profile"`
-	Summary     StudioSummary     `json:"summary"`
-	Dashboard   StudioDashboard   `json:"dashboard"`
-	Requests    []StudioRequest   `json:"requests"`
-	SVGOutputs  []StudioSVGOutput `json:"svg_outputs,omitempty" strict:"nonempty"`
-}
-type StudioSource struct {
-	RunID string `json:"run_id"`
-	Path  string `json:"path"`
-}
-type StudioFacets struct {
-	BundleLabel string `json:"bundle_label"`
-}
-type StudioProfile struct {
-	Title   *string       `json:"title"`
-	Engine  StudioEngine  `json:"engine"`
-	Machine StudioMachine `json:"machine"`
-}
-type StudioEngine struct {
-	BinaryPath *string `json:"binary_path"`
-	Adapter    string  `json:"adapter"`
-	Backend    string  `json:"backend"`
-	Family     *string `json:"family,omitempty"`
-}
-type StudioMachine struct {
-	CPU              *string `json:"cpu"`
-	LogicalCPUs      *int64  `json:"logical_cpus"`
-	MemoryTotalBytes *int64  `json:"memory_total_bytes"`
-}
-type StudioCounts struct {
-	Numerator   *int64 `json:"numerator" strict:"nonnull"`
-	Denominator *int64 `json:"denominator" strict:"nonnull"`
-	Excluded    *int64 `json:"excluded" strict:"nonnull"`
-}
-type StudioSummary struct {
-	CompletionRate StudioCounts `json:"completion_rate"`
-	StopReason     string       `json:"stop_reason"`
-}
-type StudioQuality struct {
-	StudioCounts
-	Complete bool    `json:"complete"`
-	Reason   *string `json:"reason"`
-}
-type StudioCategory struct {
-	ID    string       `json:"id"`
-	Label string       `json:"label"`
-	Rate  StudioCounts `json:"rate"`
-}
-type StudioLatency struct {
-	SampleCount *int64   `json:"sample_count" strict:"nonnull"`
-	Excluded    *int64   `json:"excluded" strict:"nonnull"`
-	Min         *float64 `json:"min"`
-	P50         *float64 `json:"p50"`
-	P95         *float64 `json:"p95"`
-	Max         *float64 `json:"max"`
-}
-type StudioThroughput struct {
-	RequestsPerSecond           *float64 `json:"requests_per_second"`
-	RequestsPerSecondReason     *string  `json:"requests_per_second_reason"`
-	OutputTokensPerSecond       *float64 `json:"output_tokens_per_second"`
-	OutputTokensPerSecondReason *string  `json:"output_tokens_per_second_reason"`
-	GoodputPerSecond            *float64 `json:"goodput_per_second"`
-	GoodputPerSecondReason      *string  `json:"goodput_per_second_reason"`
-	DecodeTokensPerSecond       *float64 `json:"decode_tokens_per_second" strict:"opt"`
-	DecodeTokensPerSecondReason *string  `json:"decode_tokens_per_second_reason" strict:"opt"`
-}
-type StudioOutputBlockIntervals struct {
-	IntervalCount int64    `json:"interval_count"`
-	RequestCount  int64    `json:"request_count"`
-	Min           *float64 `json:"min"`
-	P50           *float64 `json:"p50"`
-	P95           *float64 `json:"p95"`
-	P95Reason     *string  `json:"p95_reason"`
-	Max           *float64 `json:"max"`
-	Reason        *string  `json:"reason"`
-}
-type StudioDashboard struct {
-	Quality                      StudioQuality               `json:"quality"`
-	Categories                   []StudioCategory            `json:"categories"`
-	Latency                      StudioLatency               `json:"latency"`
-	SampledPeakRSSBytes          *float64                    `json:"sampled_peak_rss_bytes"`
-	SampledPeakRSSReason         *string                     `json:"sampled_peak_rss_reason"`
-	SampledMinimumAvailableBytes *float64                    `json:"sampled_minimum_available_bytes"`
-	MinimumAvailableReason       *string                     `json:"minimum_available_reason"`
-	SampledPeakGPUMemoryBytes    *float64                    `json:"sampled_peak_gpu_memory_bytes" strict:"opt"`
-	SampledPeakGPUMemoryReason   *string                     `json:"sampled_peak_gpu_memory_reason" strict:"opt"`
-	Throughput                   *StudioThroughput           `json:"throughput" strict:"opt,nonnull"`
-	OutputBlockIntervals         *StudioOutputBlockIntervals `json:"output_block_intervals" strict:"opt,nonnull"`
-}
-type StudioRequest struct {
-	CaseID          string   `json:"case_id"`
-	CategoryLabel   string   `json:"category_label"`
-	State           string   `json:"state"`
-	Quality         *string  `json:"quality"`
-	LatencyMS       *float64 `json:"latency_ms"`
-	Prompt          *string  `json:"prompt,omitempty" strict:"nonnull,empty"`
-	Response        *string  `json:"response,omitempty" strict:"empty"`
-	ReferenceAnswer *string  `json:"reference_answer,omitempty" strict:"empty"`
-}
-type StudioSVGOutput struct {
-	CaseID string  `json:"case_id"`
-	Prompt string  `json:"prompt"`
-	Status string  `json:"status"`
-	SVG    *string `json:"svg"`
-	Bytes  int64   `json:"bytes"`
-}
+const (
+	StudioReportKind          = reporting.StudioReportKind
+	StudioReportSchemaVersion = reporting.StudioReportSchemaVersion
+	StudioMaxSVGBytes         = reporting.StudioMaxSVGBytes
+)
+
+// Keep Studio's report models on the exact same definitions as internal/reporting.
+type (
+	StudioReport               = reporting.StudioReport
+	StudioRun                  = reporting.StudioRun
+	StudioSource               = reporting.StudioSource
+	StudioFacets               = reporting.StudioFacets
+	StudioProfile              = reporting.StudioProfile
+	StudioEngine               = reporting.StudioEngine
+	StudioMachine              = reporting.StudioMachine
+	StudioCounts               = reporting.StudioCounts
+	StudioSummary              = reporting.StudioSummary
+	StudioQuality              = reporting.StudioQuality
+	StudioCategory             = reporting.StudioCategory
+	StudioLatency              = reporting.StudioLatency
+	StudioThroughput           = reporting.StudioThroughput
+	StudioOutputBlockIntervals = reporting.StudioOutputBlockIntervals
+	StudioDashboard            = reporting.StudioDashboard
+	StudioRequest              = reporting.StudioRequest
+	StudioSVGOutput            = reporting.StudioSVGOutput
+)
 
 const studioCategoryCount = 9
 

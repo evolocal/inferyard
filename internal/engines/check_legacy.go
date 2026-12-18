@@ -63,13 +63,17 @@ func checkLegacyWithEnv(ctx context.Context, opts CheckOptions, env legacyEnv) (
 	}
 	details, err := verifyLegacy(ctx, opts, env)
 	if err == nil {
-		return &CheckExecution{
+		execRes := &CheckExecution{
 			ExitCode:     0,
 			Status:       "checked",
 			Completeness: "complete",
 			Limitations:  []string{},
 			Details:      details,
-		}, nil
+		}
+		if typed, tErr := checkResultFromMap(details); tErr == nil {
+			execRes.Result = &typed
+		}
+		return execRes, nil
 	}
 	if ctx != nil && ctx.Err() != nil && errors.Is(err, context.Canceled) {
 		return checkCancelledResult(), nil
@@ -77,6 +81,7 @@ func checkLegacyWithEnv(ctx context.Context, opts CheckOptions, env legacyEnv) (
 	var pe *preparationError
 	if errors.As(err, &pe) {
 		if pe.code == 2 && ineligibleReasons[pe.reason] {
+			reason := pe.reason
 			return &CheckExecution{
 				ExitCode:     0,
 				Status:       "checked",
@@ -84,11 +89,18 @@ func checkLegacyWithEnv(ctx context.Context, opts CheckOptions, env legacyEnv) (
 				Limitations:  []string{},
 				Details: map[string]any{
 					"eligible":         false,
-					"reason":           pe.reason,
+					"reason":           reason,
 					"reported_version": nil,
 					"expected_release": Release,
 					"modes":            nil,
 					"mode":             nil,
+				},
+				Result: &EngineCheck{
+					Eligible:        false,
+					Reason:          &reason,
+					ExpectedRelease: Release,
+					Limitations:     []string{},
+					Status:          "checked",
 				},
 			}, nil
 		}

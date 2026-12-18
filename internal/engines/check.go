@@ -26,6 +26,7 @@ type CheckExecution struct {
 	Completeness string
 	Limitations  []string
 	Details      map[string]any
+	Result       *EngineCheck
 }
 
 // ReadInstallation reads and validates a local-engine-installation.v1 JSON file.
@@ -137,12 +138,20 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 		}
 		var pe *evidence.PreflightError
 		if errors.As(err, &pe) {
+			reason := pe.Error()
 			return &CheckExecution{
 				ExitCode:     0,
 				Status:       "checked",
 				Completeness: "complete",
 				Limitations:  []string{},
-				Details:      localCheckDetails(false, pe.Error(), nil, nil),
+				Details:      localCheckDetails(false, reason, nil, nil),
+				Result: &EngineCheck{
+					Eligible:          false,
+					Reason:            &reason,
+					VerificationScope: "installation_runtime_closure_only",
+					Limitations:       []string{},
+					Status:            "checked",
+				},
 			}, nil
 		}
 		return nil, err
@@ -162,12 +171,26 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 		}
 		var pe *evidence.PreflightError
 		if errors.As(err, &pe) {
+			reason := pe.Error()
+			famStr, _ := family.(string)
+			var famPtr *string
+			if famStr != "" {
+				famPtr = &famStr
+			}
 			return &CheckExecution{
 				ExitCode:     0,
 				Status:       "checked",
 				Completeness: "complete",
 				Limitations:  []string{},
-				Details:      localCheckDetails(false, pe.Error(), family, nil),
+				Details:      localCheckDetails(false, reason, family, nil),
+				Result: &EngineCheck{
+					Eligible:          false,
+					Reason:            &reason,
+					Family:            famPtr,
+					VerificationScope: "installation_runtime_closure_only",
+					Limitations:       []string{},
+					Status:            "checked",
+				},
 			}, nil
 		}
 		return nil, err
@@ -176,11 +199,25 @@ func checkInstallation(ctx context.Context, path string) (*CheckExecution, error
 	if err != nil {
 		return nil, err
 	}
+	digest := sha256Hex(raw)
+	famStr, _ := family.(string)
+	var famPtr *string
+	if famStr != "" {
+		famPtr = &famStr
+	}
 	return &CheckExecution{
 		ExitCode:     0,
 		Status:       "checked",
 		Completeness: "complete",
 		Limitations:  []string{},
-		Details:      localCheckDetails(true, nil, family, sha256Hex(raw)),
+		Details:      localCheckDetails(true, nil, family, digest),
+		Result: &EngineCheck{
+			Eligible:          true,
+			Family:            famPtr,
+			DeclarationSHA256: &digest,
+			VerificationScope: "installation_runtime_closure_only",
+			Limitations:       []string{},
+			Status:            "checked",
+		},
 	}, nil
 }

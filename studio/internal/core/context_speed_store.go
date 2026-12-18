@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"inferyard/internal/analysis"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -380,25 +379,20 @@ func (s *Service) parseAndCacheContextSpeed(
 	fail := func(code string) (inferyard.ContextSpeedResult, *ApiError) {
 		return inferyard.ContextSpeedResult{}, Err(code)
 	}
-	raw, err := canonicaljson.MarshalCompact(execRes.CommandPayload())
-	if err != nil {
-		return fail("context_speed_invalid_response")
-	}
-	r, err := inferyard.ParseContextSpeed(raw, execRes.ExitCode)
+	r, err := execRes.TypedResult()
 	if err != nil {
 		return fail("context_speed_invalid_response")
 	}
 	if r.ReadError != nil {
 		return inferyard.ContextSpeedResult{}, contextSpeedReadError(execRes.ExitCode, r.ReadError.Code)
 	}
-	envelope, err := inferyard.Parse(raw)
-	if err != nil || envelope.EvidenceDir == nil {
+	if execRes.EvidenceDir == "" {
 		return fail("context_speed_invalid_response")
 	}
-	if bindErr := validateContextSpeedBindings(resultsRoot, path, *envelope.EvidenceDir, task, r); bindErr != nil {
+	if bindErr := validateContextSpeedBindings(resultsRoot, path, execRes.EvidenceDir, task, r); bindErr != nil {
 		return inferyard.ContextSpeedResult{}, bindErr
 	}
-	if execRes.ExitCode == 0 && envelope.Status == "finished" && envelope.Completeness == "complete" {
+	if execRes.ExitCode == 0 && execRes.Status == "finished" && execRes.Completeness == "complete" {
 		s.cachedSpeedResultPut(path, contextSpeedCacheKey, planSHA, r)
 	}
 	return r, nil

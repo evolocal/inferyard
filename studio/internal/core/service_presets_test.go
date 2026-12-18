@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"slices"
@@ -130,13 +129,13 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 	engBin := reg.Engines[0].Path
 	formalScript := filepath.Join(t.TempDir(), "mlx_server.py")
 	mustWriteFile(t, formalScript, []byte("# formal mlx\n"), 0o600)
-	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
 		port := preparation.DefaultServePort
 		if opts.Port != nil {
 			port = *opts.Port
 		}
 		portArg := strconv.Itoa(port)
-		plan := inferyard.ServePlan{
+		plan := preparation.ServePlan{
 			SchemaVersion: 3, Argv: []string{engBin, "--host", "127.0.0.1", "--port", portArg},
 			Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engBin),
 			Endpoint: "http://127.0.0.1:" + portArg, ModelPath: opts.ModelPath, ModelKind: "directory",
@@ -148,7 +147,8 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 		rawPlan, _ := json.Marshal(plan)
 		planPath := filepath.Join(opts.OutDir, standalonePlanFilename(opts.Formal))
 		mustWriteFile(t, planPath, rawPlan, 0o600)
-		return map[string]any{"plan_path": planPath}, nil
+		plan.PlanPath = planPath
+		return plan, nil
 	}))
 
 	st, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{

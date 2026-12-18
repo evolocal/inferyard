@@ -14,17 +14,11 @@ import (
 )
 
 func parseAssetsSnapshot(assets AssetsState) (*inferyard.AssetScan, *ApiError) {
-	if assets.Parsed != nil {
-		return assets.Parsed, nil
-	}
-	if len(assets.Snapshot) == 0 {
-		return nil, nil
-	}
-	parsed, err := inferyard.ParseAssetScan(assets.Snapshot)
+	parsed, err := assets.AssetScan()
 	if err != nil {
 		return nil, &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.asset_snapshot_unreadable")}
 	}
-	return &parsed, nil
+	return parsed, nil
 }
 
 func appendScannedRegistryModels(scanned *inferyard.AssetScan, models map[string]int, data *registryData) {

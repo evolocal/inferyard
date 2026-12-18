@@ -28,6 +28,7 @@ type AssetScanExecution struct {
 	Completeness         string
 	Limitations          []string
 	Details              map[string]any
+	Result               *AssetScan
 	ErrReason            string // e.g. "io_error" for exit 4
 	DiscoveredGGUFModels []map[string]any
 }
@@ -343,12 +344,16 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 		annotateScannedEnginePackages(details)
 	}
 
-	return &AssetScanExecution{
+	execRes := &AssetScanExecution{
 		ExitCode:             0,
 		Status:               "scanned",
 		Completeness:         "complete",
 		Limitations:          []string{},
 		Details:              details,
 		DiscoveredGGUFModels: ggufModels,
-	}, nil
+	}
+	if typed, tErr := AssetScanFromMap(details); tErr == nil {
+		execRes.Result = &typed
+	}
+	return execRes, nil
 }

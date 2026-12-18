@@ -44,6 +44,7 @@ type ContextSpeedExecution struct {
 	Completeness string
 	EvidenceDir  string
 	Details      map[string]any
+	Result       *ContextSpeedResult
 }
 
 // CommandPayload returns the exact JSON command envelope matching Python CommandResult for speed-results.
@@ -142,8 +143,12 @@ func ExecuteContextSpeed(ctx context.Context, batchRoot string) (ContextSpeedExe
 		}
 		exec = mapContextSpeedError(runErr)
 	}
-	if err := ValidateContextSpeedResponse(exec.CommandPayload(), exec.ExitCode); err != nil {
+	raw, err := validateContextSpeedResponseBytes(exec.CommandPayload(), exec.ExitCode)
+	if err != nil {
 		return ContextSpeedExecution{}, err
+	}
+	if typed, tErr := decodeContextSpeedExecution(exec, raw); tErr == nil {
+		exec.Result = &typed
 	}
 	return exec, nil
 }

@@ -289,7 +289,7 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	default:
 		opts.EnginePath = target.engEntry.path
 	}
-	planDoc, prepErr := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+	plan, prepErr := runPreparationTyped(s, ctx, func(callCtx context.Context) (preparation.ServePlan, error) {
 		return prepareServePlan(callCtx, opts)
 	})
 	if isPreparationCancelled(ctx, prepErr) {
@@ -299,8 +299,8 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 		return Startup{}, servePrepareErrorToAPI(ctx, prepErr)
 	}
 	planPath := filepath.Join(serveDir, standalonePlanFilename(req.Formal))
-	if plan, ok, parseErr := parsePreparedServePlanDoc(planDoc); ok {
-		if parseErr != nil {
+	if len(plan.Argv) > 0 {
+		if plan.Validate() != nil {
 			return Startup{}, Err("cli_error")
 		}
 		s.storeInMemoryServePlan(planPath, plan)
@@ -313,12 +313,12 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	if readErr != nil {
 		return Startup{}, Err("cli_error")
 	}
-	plan, parseErr := inferyard.ParseServePlan(raw)
+	parsedPlan, parseErr := inferyard.ParseServePlan(raw)
 	if parseErr != nil {
 		return Startup{}, Err("cli_error")
 	}
-	s.storeInMemoryServePlan(planPath, plan)
-	return servePlanToStartup(plan), nil
+	s.storeInMemoryServePlan(planPath, parsedPlan)
+	return servePlanToStartup(parsedPlan), nil
 }
 
 func (s *Service) resolveStandaloneStartup(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir, bindHost string) (Startup, int, *ApiError) {

@@ -13,6 +13,7 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
 	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
 )
@@ -90,34 +91,39 @@ func formatJobError(err error) map[string]any {
 func buildTempServicePlan(
 	ctx context.Context, candidateTOML, defaultFamily, defaultAdapter string,
 ) (servicePlanResult, error) {
-	desc, err := config.DescribeCandidate(ctx, candidateTOML, config.DescribeOptions{})
+	desc, err := config.DescribeCandidateTyped(ctx, candidateTOML, config.DescribeOptions{})
 	if err != nil {
 		return servicePlanResult{}, err
 	}
-	launch, _ := desc["launch"].(map[string]any)
-	argv, ok := extractStringSlice(launch["argv"])
-	if !ok || len(argv) == 0 {
+	if len(desc.Launch.Argv) == 0 {
 		return servicePlanResult{}, errors.New("serve plan has invalid argv")
 	}
-	epMap, _ := desc["endpoint"].(map[string]any)
-	assetsMap, _ := desc["assets"].(map[string]any)
-	modelMap, _ := assetsMap["model"].(map[string]any)
-	condMap, _ := desc["conditions"].(map[string]any)
-	family := firstNonEmptyString(desc["family"], defaultFamily)
-	adapter := firstNonEmptyString(desc["adapter"], defaultAdapter)
+	workDir := ""
+	if desc.Launch.WorkingDirectory != nil {
+		workDir = *desc.Launch.WorkingDirectory
+	}
+	env := make(map[string]string, len(desc.Launch.Environment))
+	for k, v := range desc.Launch.Environment {
+		env[k] = v
+	}
+	family := firstNonEmptyString(desc.Family, defaultFamily)
+	adapter := firstNonEmptyString(desc.Adapter, defaultAdapter)
 	return servicePlanResult{
-		Argv:             argv,
-		EndpointURL:      stringField(epMap, "url"),
-		WorkingDirectory: stringField(launch, "working_directory"),
-		Environment:      extractStringMap(launch["environment"]),
-		Family:           family,
-		Adapter:          adapter,
-		ModelPath:        stringField(modelMap, "path"),
-		ContextSize:      extractOptionalInt(condMap["context_size"]),
-		ExtraArgs:        []string{},
-		Command:          encodeDisplayCommand(argv),
-		Engine:           family,
-		EnginePath:       argv[0],
+		ServePlan: preparation.ServePlan{
+			SchemaVersion:    preparation.SchemaVersion,
+			Argv:             append([]string(nil), desc.Launch.Argv...),
+			Endpoint:         desc.Endpoint.URL,
+			WorkingDirectory: workDir,
+			Environment:      env,
+			Family:           family,
+			Adapter:          adapter,
+			ModelPath:        desc.Assets.Model.Path,
+			ContextSize:      desc.Conditions.ContextSize,
+		},
+		ExtraArgs:  []string{},
+		Command:    encodeDisplayCommand(desc.Launch.Argv),
+		Engine:     family,
+		EnginePath: desc.Launch.Argv[0],
 	}, nil
 }
 

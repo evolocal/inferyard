@@ -14,10 +14,11 @@ import (
 // ServiceDiscoveryExecution holds the structured command result for service discover.
 type ServiceDiscoveryExecution struct {
 	ExitCode     int
-	Status       string         // "discovered" | "partial" | "error" | "interrupted"
-	Completeness string         // "complete" | "incomplete"
-	Limitations  []string       // sorted, non-nil; strictly from discovery enum
-	Details      map[string]any // {"services": [...], "model_requests_sent": 0} (nil on interrupted)
+	Status       string            // "discovered" | "partial" | "error" | "interrupted"
+	Completeness string            // "complete" | "incomplete"
+	Limitations  []string          // sorted, non-nil; strictly from discovery enum
+	Details      map[string]any    // {"services": [...], "model_requests_sent": 0} (nil on interrupted)
+	Result       *ServiceDiscovery // populated directly by DiscoverServices
 }
 
 type listenerEndpoint struct {
@@ -137,22 +138,25 @@ func discoverServicesWith(
 	details["services"] = services
 
 	limitations := sortedValidLimitations(limSet)
+	status, completeness, exitCode := "discovered", "complete", 0
 	if len(limitations) > 0 {
-		return &ServiceDiscoveryExecution{
-			ExitCode:     3,
-			Status:       "partial",
-			Completeness: "incomplete",
-			Limitations:  limitations,
-			Details:      details,
-		}, nil
+		status, completeness, exitCode = "partial", "incomplete", 3
 	}
-	return &ServiceDiscoveryExecution{
-		ExitCode:     0,
-		Status:       "discovered",
-		Completeness: "complete",
-		Limitations:  []string{},
+	execRes := &ServiceDiscoveryExecution{
+		ExitCode:     exitCode,
+		Status:       status,
+		Completeness: completeness,
+		Limitations:  limitations,
 		Details:      details,
-	}, nil
+	}
+	if typed, tErr := discoveredServicesFromDetails(details); tErr == nil {
+		execRes.Result = &ServiceDiscovery{
+			Services:    typed,
+			Limitations: append([]string(nil), limitations...),
+			Status:      status,
+		}
+	}
+	return execRes, nil
 }
 
 func sortedValidLimitations(set map[string]struct{}) []string {

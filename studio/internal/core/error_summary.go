@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"encoding/json"
 	"inferyard/studio/internal/inferyard"
 	"math"
@@ -215,13 +214,8 @@ func summarizeStderrFiltered(stderr []byte, stripBoilerplate bool) string {
 	return truncateUTF8Bytes(lines[0], maxErrorDetailBytes-len(tailPart)-len(sep)) + sep + tailPart
 }
 
-func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
-	}
-	var parsed map[string]any
-	if json.Unmarshal(trimmed, &parsed) != nil {
+func sanitizeCLIDetailsMap(parsed map[string]any) map[string]any {
+	if len(parsed) == 0 {
 		return nil
 	}
 	sanitized := map[string]any{}
@@ -237,6 +231,10 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 		case float64:
 			if !math.IsNaN(v) && !math.IsInf(v, 0) {
 				sanitized[key] = v
+			}
+		case json.Number:
+			if f, err := v.Float64(); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				sanitized[key] = f
 			}
 		case int, int64, bool:
 			sanitized[key] = v
@@ -271,17 +269,15 @@ func sanitizeCLIDetails(raw json.RawMessage) map[string]any {
 	return sanitized
 }
 
-func populateCLIExecutionError(e *ApiError, parsed *inferyard.CommandResult, stderr []byte) {
+func populateDirectExecutionErrorWithStderr(e *ApiError, limitations []string, details map[string]any, stderr []byte) {
 	if e == nil {
 		return
 	}
-	if parsed != nil {
-		if parsed.Limitations != nil {
-			e.Limitations = parsed.Limitations
-		}
-		if details := sanitizeCLIDetails(parsed.Details); len(details) > 0 {
-			e.Details = details
-		}
+	if limitations != nil {
+		e.Limitations = append([]string(nil), limitations...)
+	}
+	if clean := sanitizeCLIDetailsMap(details); len(clean) > 0 {
+		e.Details = clean
 	}
 	existingDetail, _ := e.Details["detail"].(string)
 	if strings.TrimSpace(existingDetail) == "" && strings.TrimSpace(string(stderr)) != "" {
@@ -292,6 +288,28 @@ func populateCLIExecutionError(e *ApiError, parsed *inferyard.CommandResult, std
 			e.Details["detail"] = fallback
 		}
 	}
+}
+
+func populateDirectExecutionError(e *ApiError, limitations []string, details map[string]any) {
+	populateDirectExecutionErrorWithStderr(e, limitations, details, nil)
+}
+
+func directExitError(exitCode int, limitations []string, details map[string]any) *ApiError {
+	if exitCode == inferyard.ExitCancelled {
+		e := Err("cancelled")
+		populateDirectExecutionError(e, limitations, details)
+		return e
+	}
+	if exitCode == 0 || exitCode == 3 {
+		return nil
+	}
+	code := "cli_error"
+	if exitCode == inferyard.ExitBlocked {
+		code = "cli_blocked"
+	}
+	e := Err(code)
+	populateDirectExecutionError(e, limitations, details)
+	return e
 }
 
 func apiErrorWithDetail(code, detail string) *ApiError {

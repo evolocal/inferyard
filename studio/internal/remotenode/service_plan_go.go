@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"strconv"
@@ -47,15 +46,15 @@ func prepareServicePlanDirect(
 	if rpcErr != nil {
 		return servicePlanResult{}, rpcErr
 	}
-	plan, err := preparation.PrepareServicePlan(ctx, params, serviceDir, port)
+	plan, err := preparation.PrepareServicePlanTyped(ctx, params, serviceDir, port)
 	if err != nil {
 		return servicePlanResult{}, mapServicePlanError(ctx, err, "operation_failed")
 	}
 	if rpcErr := validatePreparedPlan(plan, port); rpcErr != nil {
 		return servicePlanResult{}, rpcErr
 	}
-	fam := firstNonEmptyString(plan["family"], params["engine_family"])
-	applied, err := preparation.ApplyServiceParams(plan, serviceDir, preparation.ServiceApplyParams{
+	fam := firstNonEmptyString(plan.Family, params["engine_family"])
+	applied, err := preparation.ApplyServiceParamsTyped(plan, serviceDir, preparation.ServiceApplyParams{
 		Family:    fam,
 		Formal:    overrides.formal,
 		LANAccess: overrides.lanAccess,
@@ -161,13 +160,12 @@ func parseStrictBoundedInt(params map[string]any, key string, minVal int, errMsg
 	return val, nil
 }
 
-func validatePreparedPlan(plan map[string]any, port int) *remote.RPCError {
-	argv, ok := extractStringSlice(plan["argv"])
-	if !ok || len(argv) == 0 {
+func validatePreparedPlan(plan preparation.ServePlan, port int) *remote.RPCError {
+	if len(plan.Argv) == 0 {
 		return &remote.RPCError{Code: "invalid_params", Message: "serve plan has invalid argv"}
 	}
-	if ep := firstNonEmptyString(plan["endpoint"]); ep != "" {
-		u, err := url.Parse(ep)
+	if plan.Endpoint != "" {
+		u, err := url.Parse(plan.Endpoint)
 		if err != nil {
 			return &remote.RPCError{Code: "invalid_params", Message: "serve plan port mismatch"}
 		}
@@ -182,39 +180,42 @@ func validatePreparedPlan(plan map[string]any, port int) *remote.RPCError {
 }
 
 func buildServicePlanResult(
-	plan, params map[string]any, extraArgs []string,
+	plan preparation.ServePlan, params map[string]any, extraArgs []string,
 ) (servicePlanResult, *remote.RPCError) {
-	argv, ok := extractStringSlice(plan["argv"])
-	if !ok || len(argv) == 0 {
+	if len(plan.Argv) == 0 {
 		return servicePlanResult{}, &remote.RPCError{Code: "operation_failed", Message: "invalid serve plan response"}
 	}
-	engine := firstNonEmptyString(plan["family"], params["engine"], params["engine_path"])
+	resolved := plan.Clone()
+	if resolved.Environment == nil {
+		resolved.Environment = map[string]string{}
+	}
+	engine := firstNonEmptyString(resolved.Family, params["engine"], params["engine_path"])
+	if resolved.Family == "" {
+		resolved.Family = engine
+	}
+	if resolved.ModelPath == "" {
+		resolved.ModelPath = firstNonEmptyString(params["model_path"], params["model"])
+	}
+	if resolved.ContextSize <= 0 {
+		if ctxSize := extractOptionalInt(params["context_size"]); ctxSize != nil && *ctxSize > 0 {
+			resolved.ContextSize = int64(*ctxSize)
+		}
+	}
 	enginePath := firstNonEmptyString(
 		params["installation"],
 		params["runtime_receipt"],
 		params["engine_path"],
 		params["engine"],
-		argv[0],
+		resolved.Argv[0],
 	)
-	ctxSize := extractOptionalInt(plan["context_size"])
-	if ctxSize == nil {
-		ctxSize = extractOptionalInt(params["context_size"])
-	}
 	copiedExtra := make([]string, len(extraArgs))
 	copy(copiedExtra, extraArgs)
 	return servicePlanResult{
-		Argv:             argv,
-		EndpointURL:      firstNonEmptyString(plan["endpoint"]),
-		WorkingDirectory: firstNonEmptyString(plan["working_directory"]),
-		Environment:      extractStringMap(plan["environment"]),
-		Family:           firstNonEmptyString(plan["family"], engine),
-		Adapter:          firstNonEmptyString(plan["adapter"]),
-		ModelPath:        firstNonEmptyString(plan["model_path"], params["model_path"], params["model"]),
-		ContextSize:      ctxSize,
-		ExtraArgs:        copiedExtra,
-		Command:          encodeDisplayCommand(argv),
-		Engine:           engine,
-		EnginePath:       enginePath,
+		ServePlan:  resolved,
+		ExtraArgs:  copiedExtra,
+		Command:    encodeDisplayCommand(resolved.Argv),
+		Engine:     engine,
+		EnginePath: enginePath,
 	}, nil
 }
 
@@ -312,25 +313,6 @@ func extractStringSlice(raw any) ([]string, bool) {
 	default:
 		return nil, false
 	}
-}
-
-func extractStringMap(raw any) map[string]string {
-	out := make(map[string]string)
-	switch m := raw.(type) {
-	case map[string]string:
-		for k, v := range m {
-			out[k] = v
-		}
-	case map[string]any:
-		for k, v := range m {
-			if s, ok := v.(string); ok {
-				out[k] = s
-			} else if v != nil {
-				out[k] = fmt.Sprint(v)
-			}
-		}
-	}
-	return out
 }
 
 func extractOptionalInt(raw any) *int {

@@ -205,11 +205,10 @@ func nodeTargetPlatform(node core.NodeSnapshot) string {
 }
 
 func nodeAssetScan(node core.NodeSnapshot) inferyard.AssetScan {
-	if parsed := node.AssetsSnapshot.Parsed; parsed != nil {
+	if parsed, err := node.AssetsSnapshot.AssetScan(); err == nil && parsed != nil {
 		return *parsed
 	}
-	scan, _ := inferyard.ParseAssetScan(node.AssetsSnapshot.Snapshot)
-	return scan
+	return inferyard.AssetScan{}
 }
 
 func nodeModelRoot(node core.NodeSnapshot, scan inferyard.AssetScan) string {

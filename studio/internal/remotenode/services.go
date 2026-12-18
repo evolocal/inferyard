@@ -11,24 +11,26 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/preparation"
 	"inferyard/internal/supervisor"
 	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/remote"
 )
 
 type servicePlanResult struct {
-	Argv             []string          `json:"argv"`
-	EndpointURL      string            `json:"endpoint_url"`
-	WorkingDirectory string            `json:"working_directory"`
-	Environment      map[string]string `json:"environment"`
-	Family           string            `json:"family"`
-	Adapter          string            `json:"adapter"`
-	ModelPath        string            `json:"model_path"`
-	ContextSize      *int              `json:"context_size"`
-	ExtraArgs        []string          `json:"extra_args"`
-	Command          json.RawMessage   `json:"command"`
-	Engine           string            `json:"engine"`
-	EnginePath       string            `json:"engine_path"`
+	preparation.ServePlan
+	ExtraArgs  []string        `json:"extra_args"`
+	Command    json.RawMessage `json:"command"`
+	Engine     string          `json:"engine"`
+	EnginePath string          `json:"engine_path"`
+}
+
+func (p servicePlanResult) contextSizePtr() *int {
+	if p.ContextSize <= 0 {
+		return nil
+	}
+	v := int(p.ContextSize)
+	return &v
 }
 
 type managedService struct {

@@ -22,6 +22,7 @@ type DetectExecution struct {
 	Completeness string
 	Limitations  []string
 	Details      map[string]any
+	Result       *EngineDetectResult
 }
 
 type detectEnv struct {
@@ -100,13 +101,17 @@ func Detect(ctx context.Context, opts DetectOptions) (*DetectExecution, error) {
 	if err != nil || ctxCancelled(ctx) {
 		return detectCancelled(), nil
 	}
-	return &DetectExecution{
+	execRes := &DetectExecution{
 		ExitCode:     0,
 		Status:       "detected",
 		Completeness: "complete",
 		Limitations:  []string{},
 		Details:      details,
-	}, nil
+	}
+	if typed, tErr := detectResultFromMap(details); tErr == nil {
+		execRes.Result = &typed
+	}
+	return execRes, nil
 }
 
 func detectCancelled() *DetectExecution {

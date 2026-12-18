@@ -3,7 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	iyconfig "inferyard/internal/config"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 	"os"
@@ -208,21 +208,41 @@ func validateLocalCandidateCreateResult(ctx context.Context, err error, installa
 	return nil
 }
 
+func extractBatchCandidateItems(raw any) ([]map[string]any, bool) {
+	switch items := raw.(type) {
+	case []map[string]any:
+		return items, true
+	case []any:
+		out := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			m, ok := item.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, m)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
 func parseInlineCandidateDescriptionsMap(details map[string]any, targets []preparedBundleTarget) map[string]inferyard.CandidateDescription {
 	inline := map[string]inferyard.CandidateDescription{}
 	if len(details) == 0 {
 		return inline
 	}
-	raw, err := json.Marshal(details)
-	if err != nil {
+	items, ok := extractBatchCandidateItems(details["candidates"])
+	if !ok || len(items) != len(targets) {
 		return inline
 	}
-	var parsed batchCreateDetails
-	if json.Unmarshal(raw, &parsed) != nil || len(parsed.Candidates) != len(targets) {
-		return inline
-	}
-	for i, item := range parsed.Candidates {
-		desc, descErr := inferyard.ParseCandidateDescriptionDetails(item.Description)
+	for i, item := range items {
+		rawDesc, ok := item["description"].(map[string]any)
+		if !ok {
+			clear(inline)
+			return inline
+		}
+		desc, descErr := iyconfig.CandidateDescriptionFromMap(rawDesc)
 		if descErr != nil {
 			clear(inline)
 			return inline

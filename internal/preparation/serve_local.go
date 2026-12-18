@@ -420,36 +420,36 @@ func prepareInstallationEnv(family string, installation map[string]any, outDir s
 
 func prepareInstallation(
 	ctx context.Context, opts ServePrepareOptions, model, outDir string, port int, system string,
-) (map[string]any, error) {
+) (ServePlan, error) {
 	instPath, installation, err := loadServeInstallation(opts.InstallationPath)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	family := strVal(installation["family"])
 	formalMLX := opts.Formal && family == "mlx-lm"
 	if formalMLX && opts.ContextSize > MaxGenerationTokens {
 		limit := MaxGenerationTokens
-		return nil, contextUnsupportedErr(opts.ContextSize, &limit)
+		return ServePlan{}, contextUnsupportedErr(opts.ContextSize, &limit)
 	}
 	var formalExtra []string
 	if formalMLX && len(opts.ExtraArgs) > 0 {
 		sanitized, sErr := SanitizeExtraArgs(opts.ExtraArgs)
 		if sErr != nil {
-			return nil, provisioning.NewPrepError(sErr.Error(), 2, nil)
+			return ServePlan{}, provisioning.NewPrepError(sErr.Error(), 2, nil)
 		}
 		formalExtra, err = PrepareFormalMLXExtraArgs(sanitized)
 		if err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 	}
 	req := serveInstallRequest{opts: opts, model: model, outDir: outDir, port: port, system: system}
 	prep, err := resolveInstallationModel(ctx, family, installation, req)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	omlxBase, err := ensureOMLXBaseDir(family, outDir)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	launchInstallation := installation
 	if family == "mlx-lm" {
@@ -471,7 +471,7 @@ func prepareInstallation(
 		DarwinNoMetal:    opts.DarwinNoMetal,
 	})
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	argv := spec.Argv
 	if len(formalExtra) > 0 {
@@ -479,9 +479,9 @@ func prepareInstallation(
 	}
 	envMap, err := prepareInstallationEnv(family, installation, outDir)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
-	return servePlanDoc(
+	return newServePlan(
 		argv, envMap, spec.WorkingDirectory, port,
 		model, prep.modelKind, opts.ContextSize, family, LocalAdapter, true,
 	), nil

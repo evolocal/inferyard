@@ -314,7 +314,16 @@ func (s *Service) createReportDetailed(ctx context.Context, req CreateReportRequ
 		return ReportSummary{}, reporting.StudioReportResult{}, Err("cli_error")
 	}
 	var r ReportSummary
-	if parsed, pErr := inferyard.ParseStudioReport(rawJSON); pErr == nil {
+	var parsed inferyard.StudioReport
+	hasParsed := false
+	if repRes.Report != nil {
+		parsed = cloneStudioReport(*repRes.Report)
+		hasParsed = true
+	} else if p, pErr := inferyard.ParseStudioReport(rawJSON); pErr == nil {
+		parsed = p
+		hasParsed = true
+	}
+	if hasParsed {
 		s.enrichStudioReportFromInputs(&parsed, path)
 		meta := buildStudioReportMeta(parsed)
 		studioPath := filepath.Join(path, "studio.json")

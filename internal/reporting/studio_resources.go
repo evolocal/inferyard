@@ -93,3 +93,12 @@ func reduceMetric(rows []map[string]any, metric string, wantMax bool, dst map[st
 		dst[src] = best
 	}
 }
+
+// MemoryPeaks computes single-source sampled peak RSS and GPU memory in bytes using
+// the exact same MemoryView + dashboardMemory semantics as studio.json.
+func MemoryPeaks(samples []map[string]any) (peakRSS, peakGPU *float64) {
+	memory := MemoryView(samples)
+	rssVal, _ := dashboardMemory(memory, "service_rss")
+	gpuVal, _ := dashboardMemory(memory, "service_gpu_memory")
+	return optFloat64Ptr(rssVal), optFloat64Ptr(gpuVal)
+}

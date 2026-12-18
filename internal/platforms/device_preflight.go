@@ -2,6 +2,8 @@ package platforms
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -323,4 +325,40 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 		Limitations:  limitations,
 		Details:      report,
 	}, nil
+}
+
+// ValidateDevicePreflightDetails verifies the in-process device_preflight.v1 details map
+// directly without marshaling and re-parsing a JSON envelope.
+func ValidateDevicePreflightDetails(details map[string]any) error {
+	if details == nil {
+		return errors.New("missing device preflight details")
+	}
+	if kind, _ := details["kind"].(string); kind != "device_preflight.v1" {
+		return errors.New("unsupported device preflight kind")
+	}
+	for _, key := range []string{"hardware", "recommendation", "platform_capabilities"} {
+		if m, ok := details[key].(map[string]any); !ok || m == nil {
+			return fmt.Errorf("invalid device field %s", key)
+		}
+	}
+	switch m := details["models"].(type) {
+	case []map[string]any:
+		if m == nil {
+			return errors.New("invalid device field models")
+		}
+	case []any:
+		if m == nil {
+			return errors.New("invalid device field models")
+		}
+	default:
+		return errors.New("invalid device field models")
+	}
+	for _, optKey := range []string{"starter_recommendation", "process_interference"} {
+		if raw, exists := details[optKey]; exists && raw != nil {
+			if _, ok := raw.(map[string]any); !ok {
+				return fmt.Errorf("invalid device field %s", optKey)
+			}
+		}
+	}
+	return nil
 }

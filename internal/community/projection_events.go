@@ -3,9 +3,10 @@ package community
 import (
 	"encoding/json"
 	"fmt"
-	"math"
-	"sort"
 	"strings"
+
+	"inferyard/internal/analysis"
+	"inferyard/internal/contracts/timing"
 )
 
 var scoredCategories = map[string]bool{
@@ -360,20 +361,20 @@ func computeL07Rate(row reducedRequest, buildVerified bool) (float64, bool) {
 		return 0, false
 	}
 	rec := finals[0]
-	isServer := rec.Definition == llamaTimingDef || rec.Definition == strataTimingDef || rec.Definition == omlxTimingDef
-	if (!isServer && rec.Definition != prismTimingDef) || (!isServer && !buildVerified) || rec.MissingReason != "" {
+	isServer := rec.Definition == timing.ServerDefinition || rec.Definition == timing.StrataDefinition || rec.Definition == timing.OMLXDefinition
+	if (!isServer && rec.Definition != timing.Definition) || (!isServer && !buildVerified) || rec.MissingReason != "" {
 		return 0, false
 	}
-	if rec.Speculative && rec.Definition != strataTimingDef {
+	if rec.Speculative && rec.Definition != timing.StrataDefinition {
 		return 0, false
 	}
-	if rec.Definition == strataTimingDef {
+	if rec.Definition == timing.StrataDefinition {
 		if rec.PredictedPerSecond == nil || *rec.PredictedPerSecond <= 0 {
 			return 0, false
 		}
 		return *rec.PredictedPerSecond, true
 	}
-	if rec.Definition == omlxTimingDef {
+	if rec.Definition == timing.OMLXDefinition {
 		if rec.PredictedPerSecond != nil {
 			if *rec.PredictedPerSecond <= 0 {
 				return 0, false
@@ -408,9 +409,7 @@ func reduceFallbackDecodeTPS(requests []reducedRequest, buildVerified bool) *flo
 	if len(vals) == 0 {
 		return nil
 	}
-	sort.Float64s(vals)
-	p50 := vals[int(math.Ceil(float64(len(vals))*0.5))-1]
-	return &p50
+	return floatPtrFromAny(analysis.Distribution(vals)["p50"])
 }
 
 func fallbackRequestSpan(requests []reducedRequest) (int64, int64, bool) {
