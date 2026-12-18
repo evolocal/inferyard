@@ -58,10 +58,9 @@ func TestReduceExternalCPUCoalescesShortRequestEndWindowsAndPreservesCoverage(t 
 	// Baseline before requests.
 	rows = append(rows, testLinuxExternalCPURow(tNS-50_000, tNS, busy, idle, svc, nil))
 
-	// Simulate 40 rapid 5ms fake-engine requests on a 4-vCPU Linux VM (USER_HZ=100):
-	// total over 200ms = 80 ticks (2 ticks per 5ms), true external load = 12.5% (10/80),
-	// plus an initial 2ms window and a trailing 2ms window where a single CLI tick
-	// lands in a 1-tick window (raw 1/1 = 100% quantization spike).
+	// Simulate 41 rapid fake-engine requests on a 4-vCPU Linux VM (USER_HZ=100):
+	// 2ms initial request (1/1 = 100% raw spike), 39 × 5ms requests (78 ticks, 7 busy),
+	// and a 2ms trailing request (1/1 = 100% raw spike), totaling 199ms / 80 ticks (9/80 = 11.25% load).
 	tNS += 2_000_000
 	busy += 1 // 1/1 = 100% raw spike in 2ms window
 	rows = append(rows, testLinuxExternalCPURow(tNS-50_000, tNS, busy, idle, svc, "req-0"))
@@ -369,38 +368,84 @@ func TestReduceExternalCPURespectsFrozenMaxExternalIntervalSeconds(t *testing.T)
 		}
 	}
 
-	// 4. Verify MeasurementContext wires PerformancePolicy.max_external_interval_seconds into reduction.
-	mc, err := MeasurementContext(MeasurementContextInput{
-		ExternalCPULog: SealedArtifact{Sealed: true, Records: rows20},
-		Config: map[string]any{
-			"endpoint":  ep,
-			"telemetry": map[string]any{"interval_ms": int64(20)},
-		},
-		Requests: []map[string]any{{
-			"request_id":      "req-mc-20ms",
-			"execution_state": "completed",
-			"t_send_ns":       tNS + 1_000_000,
-			"t_terminal_ns":   tNS + 59_000_000,
-		}},
-		PerformancePolicy: pol80,
-	})
-	if err != nil {
-		t.Fatalf("MeasurementContext: %v", err)
+	// 4. Verify MeasurementContext preserves 100% full-request coverage by rebalancing
+	// trailing boundaries inside continuous sub-resolution runs under tight policy caps:
+	// (a) 1-vCPU, 8 × 40ms under 0.17s -> 160ms + 160ms;
+	// (b) 2-vCPU, 50 × 20ms (last +0.2ms) under 0.10s -> 14×60ms + 80ms + 80.2ms;
+	// (c) 2-vCPU, 8 × 20ms under 0.08s -> 80ms + 80ms.
+	tightCases := []struct {
+		name          string
+		intervalMS    int64
+		steps         int
+		stepNS        int64
+		lastExtraNS   int64
+		maxIntervalS  float64
+		wantMaxCPUPct float64
+	}{
+		{name: "1cpu_8x40ms_0.17s", intervalMS: 40, steps: 8, stepNS: 40_000_000, maxIntervalS: 0.17, wantMaxCPUPct: 75.0},
+		{name: "2cpu_50x20ms_jitter_0.10s", intervalMS: 20, steps: 50, stepNS: 20_000_000, lastExtraNS: 200_000, maxIntervalS: 0.10, wantMaxCPUPct: 75.0},
+		{name: "2cpu_8x20ms_0.08s", intervalMS: 20, steps: 8, stepNS: 20_000_000, maxIntervalS: 0.08, wantMaxCPUPct: 75.0},
 	}
-	mcExt := asMap(mc["external_cpu"])
-	for _, iv := range asMapSlice(mcExt["intervals"]) {
-		if iv["value_percent"] == nil {
-			continue
-		}
-		a, _ := strictInt(iv["start_ns"])
-		b, _ := strictInt(iv["end_ns"])
-		if float64(b-a) > pMax80 {
-			t.Fatalf("MeasurementContext emitted interval width %dns > %.0fns", b-a, pMax80)
-		}
-	}
-	mcReqs := asMap(mc["external_cpu_requests"])
-	if !asBool(mcReqs["all_requests_eligible"]) {
-		t.Fatalf("MeasurementContext expected eligible request under 0.08s policy, got %#v", mcReqs["requests"])
+	for _, tc := range tightCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				rows       []map[string]any
+				b    int64 = 1000
+				id   int64 = 9000
+				ts   int64 = tNS
+			)
+			rows = append(rows, testLinuxExternalCPURow(ts-50_000, ts, b, id, 100, nil))
+			for i := 1; i <= tc.steps; i++ {
+				ts += tc.stepNS
+				if i == tc.steps {
+					ts += tc.lastExtraNS
+				}
+				b += 3
+				id += 1
+				rows = append(rows, testLinuxExternalCPURow(ts-50_000, ts, b, id, 100, "r"))
+			}
+			pol := map[string]any{
+				"max_external_cpu_percent":      80.0,
+				"max_external_interval_seconds": tc.maxIntervalS,
+			}
+			mc, err := MeasurementContext(MeasurementContextInput{
+				ExternalCPULog: SealedArtifact{Sealed: true, Records: rows},
+				Config: map[string]any{
+					"endpoint":  ep,
+					"telemetry": map[string]any{"interval_ms": tc.intervalMS},
+				},
+				Requests: []map[string]any{{
+					"request_id":      "req-full-span",
+					"execution_state": "completed",
+					"t_send_ns":       tNS + 1_000_000,
+					"t_terminal_ns":   ts - 1_000_000,
+				}},
+				PerformancePolicy: pol,
+			})
+			if err != nil {
+				t.Fatalf("MeasurementContext(%s): %v", tc.name, err)
+			}
+			mcExt := asMap(mc["external_cpu"])
+			maxPct, ok := strictFiniteFloat(mcExt["observed_max_percent"])
+			if !ok || maxPct < tc.wantMaxCPUPct-0.1 || maxPct > tc.wantMaxCPUPct+0.1 {
+				t.Fatalf("%s observed_max_percent = %#v, want %.1f%%", tc.name, mcExt["observed_max_percent"], tc.wantMaxCPUPct)
+			}
+			maxAllowedNS := tc.maxIntervalS * 1e9
+			for _, iv := range asMapSlice(mcExt["intervals"]) {
+				if iv["value_percent"] == nil {
+					continue
+				}
+				a, _ := strictInt(iv["start_ns"])
+				bEnd, _ := strictInt(iv["end_ns"])
+				if float64(bEnd-a) > maxAllowedNS {
+					t.Fatalf("%s emitted interval width %dns > %.0fns", tc.name, bEnd-a, maxAllowedNS)
+				}
+			}
+			mcReqs := asMap(mc["external_cpu_requests"])
+			if !asBool(mcReqs["all_requests_eligible"]) {
+				t.Fatalf("%s expected 100%% full-request coverage and eligibility, got %#v", tc.name, mcReqs["requests"])
+			}
+		})
 	}
 }
 
@@ -502,6 +547,26 @@ func TestReduceExternalCPUShortSkewCoalescesInsideBurstWhileFullWindowSkewRemain
 	ivs := asMapSlice(redFull["intervals"])
 	if got := asString(ivs[1]["missing_reason"]); got != "host_process_counter_skew" {
 		t.Fatalf("fullSkew missing_reason = %q, want host_process_counter_skew", got)
+	}
+
+	// Case 3: persistent unresolvable skew inside a sub-resolution prefix reports skew and recovers on clean suffix.
+	skewPrefix := []map[string]any{
+		testLinuxExternalCPURow(tNS, tNS+50_000, 1000, 9000, 100, nil),
+		testLinuxExternalCPURow(tNS+20_000_000, tNS+20_050_000, 1001, 9003, 150, "r1"),
+		testLinuxExternalCPURow(tNS+40_000_000, tNS+40_050_000, 1002, 9006, 150, "r2"),
+		testLinuxExternalCPURow(tNS+60_000_000, tNS+60_050_000, 1003, 9009, 150, "r3"),
+		testLinuxExternalCPURow(tNS+80_000_000, tNS+80_050_000, 1004, 9012, 150, "r4"),
+	}
+	redPrefix, err := ReduceExternalCPU(skewPrefix, ep, 20)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU skewPrefix: %v", err)
+	}
+	prefixIvs := asMapSlice(redPrefix["intervals"])
+	if got := asString(prefixIvs[1]["missing_reason"]); got != "host_process_counter_skew" {
+		t.Fatalf("skewPrefix interval[1] missing_reason = %q, want host_process_counter_skew", got)
+	}
+	if valid, _ := strictInt(redPrefix["valid_intervals"]); valid != 1 {
+		t.Fatalf("skewPrefix expected clean suffix recovery (valid_intervals=1), got %d (intervals=%#v)", valid, prefixIvs)
 	}
 }
 

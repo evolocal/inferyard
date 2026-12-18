@@ -150,34 +150,118 @@ func isCoalescibleSubResolutionReason(reason string) bool {
 	return reason == "" || reason == "zero_host_interval" || reason == "host_process_counter_skew"
 }
 
-func canCoalesceExternalCPUForward(
+func isSubResolutionLinuxStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
+	if macos || !prev.known || !cur.known {
+		return false
+	}
+	if cur.bootID != prev.bootID || cur.hz != prev.hz {
+		return false
+	}
+	if cur.at <= prev.at || cur.at-prev.at > rawGapNS {
+		return false
+	}
+	if externalCPUCounterRegressed(prev, cur) {
+		return false
+	}
+	total, _, reason := computeExternalCPUSpan(prev, cur, false)
+	return total < minExternalCPUTicks && isCoalescibleSubResolutionReason(reason)
+}
+
+// appendSubResolutionExternalCPU partitions a maximal contiguous run of sub-resolution
+// Linux steps [runStart..runEnd] into valid bins (total >= minExternalCPUTicks and
+// width <= maxCoalesceNS). Backward reachability preserves minimal earlier bins while
+// rebalancing trailing boundaries when a full-coverage partition exists, without ever
+// crossing into standalone full-resolution intervals, gaps, or counter errors.
+func appendSubResolutionExternalCPU(
+	intervals []map[string]any,
 	samples []externalCPUSample,
-	i int,
-	anchor externalCPUSample,
-	rawGapNS int64,
+	runStart, runEnd int,
 	maxCoalesceNS float64,
-	macos bool,
-) bool {
-	if i+1 >= len(samples) {
-		return false
+) []map[string]any {
+	n := runEnd - runStart
+	cumTicks := make([]int64, n+1)
+	for k := 0; k < n; k++ {
+		var stepTotal int64
+		for c := range samples[runStart+k+1].host {
+			stepTotal += samples[runStart+k+1].host[c] - samples[runStart+k].host[c]
+		}
+		cumTicks[k+1] = cumTicks[k] + stepTotal
 	}
-	cur, next := samples[i], samples[i+1]
-	if !next.known || next.bootID != anchor.bootID || next.hz != anchor.hz {
-		return false
+
+	canCover := make([]bool, n+1)
+	nextEnd := make([]int, n+1)
+	nextTrue := make([]int, n+2)
+	canCover[n] = true
+	nextTrue[n] = n
+	nextTrue[n+1] = n + 1
+
+	lo := n + 1
+	hi := n
+	for j := n - 1; j >= 0; j-- {
+		for lo-1 > j && cumTicks[lo-1]-cumTicks[j] >= minExternalCPUTicks {
+			lo--
+		}
+		for hi > j && float64(samples[runStart+hi].at-samples[runStart+j].at) > maxCoalesceNS {
+			hi--
+		}
+		if lo <= hi {
+			for k := nextTrue[lo]; k <= hi; k = nextTrue[k+1] {
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+					canCover[j] = true
+					nextEnd[j] = k
+					break
+				}
+			}
+		}
+		if canCover[j] {
+			nextTrue[j] = j
+		} else {
+			nextTrue[j] = nextTrue[j+1]
+		}
 	}
-	if next.at <= cur.at || next.at-cur.at > rawGapNS {
-		return false
+
+	for j := 0; j < n; {
+		endIdx := -1
+		if canCover[j] {
+			endIdx = nextEnd[j]
+		} else {
+			for k := j + 1; k <= n; k++ {
+				if float64(samples[runStart+k].at-samples[runStart+j].at) > maxCoalesceNS {
+					break
+				}
+				if cumTicks[k]-cumTicks[j] < minExternalCPUTicks {
+					continue
+				}
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+					endIdx = k
+					break
+				}
+			}
+		}
+		if endIdx > j {
+			for m := j + 1; m < endIdx; m++ {
+				intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
+			}
+			_, pct, _ := computeExternalCPUSpan(samples[runStart+j], samples[runStart+endIdx], false)
+			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+endIdx], pct, ""))
+			j = endIdx
+			continue
+		}
+		lim := j + 1
+		for lim+1 <= n && !canCover[lim] && float64(samples[runStart+lim+1].at-samples[runStart+j].at) <= maxCoalesceNS {
+			lim++
+		}
+		for m := j + 1; m < lim; m++ {
+			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
+		}
+		_, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+lim], false)
+		if r == "" {
+			r = "below_resolution_interval"
+		}
+		intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+lim], nil, r))
+		j = lim
 	}
-	if float64(next.at-anchor.at) > maxCoalesceNS {
-		return false
-	}
-	// Never merge a sub-resolution prefix into an adjacent full-resolution step;
-	// doing so can dilute genuine high load or mask full-window counter skew.
-	nextTotal, _, nextReason := computeExternalCPUSpan(cur, next, macos)
-	if nextTotal >= minExternalCPUTicks {
-		return false
-	}
-	return isCoalescibleSubResolutionReason(nextReason)
+	return intervals
 }
 
 func externalCPUIntervalRow(startNS any, cur externalCPUSample, val any, reason string) map[string]any {
@@ -229,100 +313,56 @@ func reduceExternalCPU(
 	}
 
 	intervals := make([]map[string]any, 0, len(samples))
-	var (
-		hasPrev            bool
-		prev               externalCPUSample
-		anchor             externalCPUSample
-		anchorCoalesced    bool
-		lastValidCoalesced bool
-		lastValidIdx       int
-		lastValidAnchor    externalCPUSample
-	)
-
-	for i, cur := range samples {
+	for i := 0; i < len(samples); {
+		cur := samples[i]
 		if !cur.known {
 			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, cur.missingReason))
-			anchorCoalesced, lastValidCoalesced = false, false
-			prev, hasPrev = cur, true
+			i++
 			continue
 		}
-		if !hasPrev {
+		if i == 0 {
 			intervals = append(intervals, externalCPUIntervalRow(nil, cur, nil, "baseline_only"))
-			anchor, anchorCoalesced, lastValidCoalesced = cur, false, false
-			prev, hasPrev = cur, true
+			i++
 			continue
 		}
+		prev := samples[i-1]
 		if !prev.known {
 			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "previous_sample_missing"))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
+			i++
 			continue
 		}
-		if cur.bootID != anchor.bootID || cur.hz != anchor.hz {
-			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "counter_identity_changed"))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
+		if cur.bootID != prev.bootID || cur.hz != prev.hz {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "counter_identity_changed"))
+			i++
 			continue
 		}
-		if cur.at <= prev.at || cur.at <= anchor.at {
+		if cur.at <= prev.at {
 			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "nonpositive_interval"))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
+			i++
 			continue
 		}
 		if cur.at-prev.at > rawGapNS {
 			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "sampling_gap"))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
+			i++
 			continue
 		}
-		if externalCPUCounterRegressed(prev, cur) {
-			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, "counter_regression"))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
+		if isSubResolutionLinuxStep(prev, cur, rawGapNS, macos) {
+			runStart := i - 1
+			runEnd := i
+			for runEnd+1 < len(samples) && isSubResolutionLinuxStep(samples[runEnd], samples[runEnd+1], rawGapNS, macos) {
+				runEnd++
+			}
+			intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, runEnd, maxCoalesceNS)
+			i = runEnd + 1
 			continue
 		}
-
-		total, pct, reason := computeExternalCPUSpan(anchor, cur, macos)
-		if !macos && total < minExternalCPUTicks && isCoalescibleSubResolutionReason(reason) {
-			if canCoalesceExternalCPUForward(samples, i, anchor, rawGapNS, maxCoalesceNS, macos) {
-				intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "coalesced_sub_resolution"))
-				anchorCoalesced = true
-				prev = cur
-				continue
-			}
-			// Fold a trailing sub-resolution remainder only into an immediately
-			// preceding coalesced bin (never into a standalone full-resolution window),
-			// staying within maxCoalesceNS so frozen interval width limits remain satisfied.
-			canFoldTail := lastValidCoalesced &&
-				float64(cur.at-lastValidAnchor.at) <= maxCoalesceNS &&
-				cur.bootID == lastValidAnchor.bootID &&
-				cur.hz == lastValidAnchor.hz
-			if canFoldTail {
-				mergedTotal, mergedPct, mergedReason := computeExternalCPUSpan(lastValidAnchor, cur, macos)
-				if mergedReason == "" && mergedTotal >= minExternalCPUTicks {
-					intervals[lastValidIdx]["value_percent"] = nil
-					intervals[lastValidIdx]["missing_reason"] = "coalesced_sub_resolution"
-					intervals = append(intervals, externalCPUIntervalRow(lastValidAnchor.at, cur, mergedPct, ""))
-					lastValidIdx = len(intervals) - 1
-					anchor, anchorCoalesced, prev = cur, false, cur
-					continue
-				}
-			}
-			if reason == "" {
-				intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, "below_resolution_interval"))
-				anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
-				continue
-			}
-		}
-
+		_, pct, reason := computeExternalCPUSpan(prev, cur, macos)
 		if reason != "" {
-			intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, nil, reason))
-			anchor, anchorCoalesced, lastValidCoalesced, prev = cur, false, false, cur
-			continue
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, nil, reason))
+		} else {
+			intervals = append(intervals, externalCPUIntervalRow(prev.at, cur, pct, ""))
 		}
-		intervals = append(intervals, externalCPUIntervalRow(anchor.at, cur, pct, ""))
-		lastValidCoalesced = anchorCoalesced
-		if lastValidCoalesced {
-			lastValidIdx = len(intervals) - 1
-			lastValidAnchor = anchor
-		}
-		anchor, anchorCoalesced, prev = cur, false, cur
+		i++
 	}
 
 	validCount := 0
