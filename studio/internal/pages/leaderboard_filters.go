@@ -3,6 +3,7 @@ package pages
 import (
 	"fmt"
 	"inferyard/studio/internal/design"
+	"math"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -61,8 +62,12 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 				}
 				lb.page = 0
 			})
+			allSuitesLabel := tr("community.leaderboard.filter.all_suites")
+			suiteLabels := make([]string, 0, len(opts.Suites)+1)
+			suiteLabels = append(suiteLabels, allSuitesLabel)
+			suiteLabels = append(suiteLabels, opts.Suites...)
 			renderLeaderboardSelect("lb-suite", tr("community.leaderboard.filter.suite"), suiteDraft,
-				tr("community.leaderboard.filter.all_suites"), opts.Suites, nil, 132)
+				allSuitesLabel, opts.Suites, nil, leaderboardToolbarSelectWidth(132, suiteLabels...))
 			renderLeaderboardSortControls(&lb.filters.SortKey, &lb.filters.SortAsc, isOSOpsSuite(lb.filters.Suite), resetPage)
 			trigger := renderLeaderboardFiltersTrigger(secondaryCount, openSig)
 			s.renderLeaderboardFiltersPopover(trigger, openSig, lb, opts)
@@ -71,11 +76,24 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 	})
 }
 
+func leaderboardToolbarSelectWidth(minW float32, labels ...string) float32 {
+	t := tokens()
+	chrome := t.Space.Inset.ControlX + t.Space.Scale.S7 + 6
+	w := minW
+	for _, lbl := range labels {
+		if measured := float32(math.Ceil(float64(cachedMeasureTextWidth(lbl, t.Type.Body, 400, false)))) + chrome; measured > w {
+			w = measured
+		}
+	}
+	return min(float32(220), w)
+}
+
 func renderLeaderboardFiltersTrigger(activeCount int, openSig *ui.Signal[bool]) ui.Element {
 	c := ui.Current()
-	m := tactileButtonMetricsFor(sizeMD)
-	b := styleButtonSize(design.Button("", design.ButtonSecondary), sizeMD).
-		Key("lb-filters-btn").Label(tr("common.filters")).Expanded(openSig)
+	m := tactileButtonMetricsFor(sizeLG)
+	b := styleButtonSize(design.Button("", design.ButtonSecondary), sizeLG).
+		Key("lb-filters-btn").Label(tr("common.filters")).Expanded(openSig).
+		Style(style.AlignSelf(style.Center))
 	fg, _, _, _ := applyTactileButtonMaterial(b, tactileSecondaryTokens(c.Theme().Dark), m)
 	applyButtonOpticalPaddingWithMetrics(b, m, buttonIconLeading)
 	b.Children(func() {
@@ -220,18 +238,86 @@ func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, showOSSorts b
 			onChanged()
 		}
 	})
-	ui.Box().Key("lb-sort-wrap").Style(style.Width(132), style.NoShrink(true)).Children(func() {
+	sortLabels := make([]string, len(options))
+	for i, opt := range options {
+		sortLabels[i] = opt.Label
+	}
+	sortW := leaderboardToolbarSelectWidth(132, sortLabels...)
+	ui.Box().Key("lb-sort-wrap").Style(style.Width(sortW), style.NoShrink(true)).Children(func() {
 		renderStudioSelect(studioSelectSpec[string]{
-			Key: "lb-sort", Name: tr("community.leaderboard.filter.sort"), Selected: sortDraft, Options: options, MinPopupW: 168,
+			Key: "lb-sort", Name: tr("community.leaderboard.filter.sort"), Selected: sortDraft, Options: options, MinPopupW: max(sortW, 168),
 		})
 	})
 	dirLabel := tr(pick(*sortAsc, "community.leaderboard.sort.asc", "community.leaderboard.sort.desc"))
-	dirIcon := pick(*sortAsc, remixicon.ArrowUp, remixicon.ChevronDown)
-	outlineIconButton(dirIcon, dirLabel).Key("lb-sort-dir").OnClick(func() {
+	dirIcon := pick(*sortAsc, remixicon.ArrowUp, remixicon.ArrowDown)
+	m := tactileButtonMetricsFor(sizeLG)
+	dirBtn := ui.ButtonBase().Key("lb-sort-dir").Label(dirLabel).Style(
+		style.Width(m.Height), style.Height(m.Height), style.NoShrink(true),
+		style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Center),
+	)
+	studioTooltip(dirBtn, dirLabel)
+	fg, _, _, _ := applyTactileButtonMaterial(dirBtn, neutralTactileIconFace(), m)
+	dirBtn.Children(func() { remixicon.Icon(dirIcon, m.IconSize, fg, dirBtn) }).OnClick(func() {
 		*sortAsc = !*sortAsc
 		if onChanged != nil {
 			onChanged()
 		}
 		notifyActiveView()
 	})
+}
+
+type leaderboardTableLayout struct {
+	compact, osOpsCols, hasToggle                         bool
+	padX, colGap, passW, osW, speedW, memW, latW, toggleW float32
+}
+
+func hasExpandableLeaderboardGroup(groups []leaderboardGroup) bool {
+	for _, g := range groups {
+		if len(g.Rest) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func computeLeaderboardTableLayout(containerW float32, osOpsCols, hasToggle bool) leaderboardTableLayout {
+	t, rem := tokens(), currentTheme().Rem(1)
+	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
+	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
+	hdrW := func(key string) float32 { return tabularSampleWidth(tr(key), t.Type.ShellLabel, 600) }
+	cellW := func(sample string) float32 { return tabularSampleWidth(sample, t.Type.Caption, 600) + 4 }
+	osW := max(colW(88, 7.0), cellW("10/10 · 100%"))
+	for _, p := range canonicalOSOpsPlatforms {
+		osW = max(osW, hdrW(p.LabelKey))
+	}
+	var toggleW float32
+	if hasToggle {
+		sm := tactileButtonMetricsFor(sizeSM)
+		chrome := tactileButtonHorizontalChrome(design.ButtonGhost, sm) + 2
+		expW := float32(math.Ceil(float64(cachedMeasureTextWidth(trf("community.leaderboard.group.expand", "count", 99), sm.LabelSize, 600, false)))) + chrome
+		colLblW := float32(math.Ceil(float64(cachedMeasureTextWidth(tr("community.leaderboard.group.collapse"), sm.LabelSize, 600, false)))) + chrome
+		toggleW = max(colW(80, 6.4), max(expW, colLblW))
+	}
+	lay := leaderboardTableLayout{
+		osOpsCols: osOpsCols, hasToggle: hasToggle, padX: padX, colGap: colGap,
+		passW:   max(colW(112, 9.0), max(hdrW("community.leaderboard.col.pass_rate"), cellW("100.0% (120/120)"))),
+		osW:     osW,
+		speedW:  max(colW(126, 10.0), max(hdrW("community.leaderboard.col.speed"), cellW("152.4 tok/s (148-156)"))),
+		memW:    max(colW(78, 6.2), max(hdrW("community.leaderboard.col.memory"), cellW("128.4 GiB"))),
+		latW:    max(colW(72, 5.8), max(hdrW("community.leaderboard.col.latency"), cellW("123.45 s"))),
+		toggleW: toggleW,
+	}
+	fixedW := lay.passW + lay.speedW + lay.memW + lay.latW + 4*colGap
+	if osOpsCols {
+		fixedW += 3 * (lay.osW + colGap)
+	}
+	if hasToggle {
+		fixedW += lay.toggleW + colGap
+	}
+	if containerW <= 0 {
+		containerW = estimatedContentWidth()
+	}
+	availW := max(float32(0), containerW-2*padX)
+	lay.compact = availW > 0 && availW-fixedW < 230
+	return lay
 }

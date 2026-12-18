@@ -46,6 +46,7 @@ func NameOf(svg *ui.SVG) (string, bool) {
 }
 
 func Activity() *ui.SVG          { return load("activity") }
+func ArrowDown() *ui.SVG         { return load("arrow-down") }
 func ArrowLeft() *ui.SVG         { return load("arrow-left") }
 func ArrowRight() *ui.SVG        { return load("arrow-right") }
 func ArrowUp() *ui.SVG           { return load("arrow-up") }
