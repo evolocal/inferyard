@@ -238,3 +238,106 @@ func TestPreflightAndEngineArchiveExtractHonorContextCancellation(t *testing.T) 
 		t.Fatalf("cancelled ExtractEngineZip must not publish %s, stat err=%v", zipOut, err)
 	}
 }
+
+func TestRuntimeSharedLibsAndFinalizeCallbackHonorContextCancellation(t *testing.T) {
+	tmp := t.TempDir()
+
+	// 1. Runtime shared libraries (ZIP/wheel & tar.gz) abort immediately on cancellation without writing subsequent members.
+	whlPath := filepath.Join(tmp, "nvidia_cublas.whl")
+	writeTestPolystrataZip(t, whlPath, map[string]string{
+		"nvidia/cublas/lib/libcublas.so.12": strings.Repeat("A", 128*1024),
+		"nvidia/cublas/lib/libnext.so.1":    "second-lib",
+	})
+	tarPath := filepath.Join(tmp, "runtime-libs.tar.gz")
+	writeTestPolystrataTarGz(t, tarPath, map[string]string{
+		"lib/libcuda_helper.so.1": strings.Repeat("B", 128*1024),
+		"lib/libother.so.1":       "other-lib",
+	})
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	outZip, err := openAnchoredDir(filepath.Join(tmp, "out-zip"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outZip.close()
+	if _, err := installRuntimeSharedLibsFromArchives(cancelled, []string{whlPath}, outZip, "bin/llama-server"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from ZIP runtime shared libs, got %v", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(outZip.path, "bin", "libnext.so.1")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected cancelled runtime lib extract not to write libnext.so.1, stat=%v", statErr)
+	}
+
+	outTar, err := openAnchoredDir(filepath.Join(tmp, "out-tar"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outTar.close()
+	if _, err := installRuntimeSharedLibsFromArchives(cancelled, []string{tarPath}, outTar, "bin/llama-server"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from tar runtime shared libs, got %v", err)
+	}
+
+	// Mid-stream cancel inside runtimeLibInstaller.writeRegular aborts mid-copy without marking written.
+	midCtx, midCancel := context.WithCancel(t.Context())
+	outMid, err := openAnchoredDir(filepath.Join(tmp, "out-mid"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outMid.close()
+	inst := &runtimeLibInstaller{
+		ctx: midCtx, out: outMid, parent: "bin",
+		seen: map[string]runtimeLibSig{}, written: map[string]bool{},
+	}
+	cancelAfterOneRead := &cancelOnSecondRead{cancel: midCancel, chunk: bytes.Repeat([]byte("Z"), 64*1024)}
+	if err := inst.writeRegular("libcublas.so.12", 128*1024, cancelAfterOneRead); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled mid-stream from writeRegular, got %v", err)
+	}
+	if inst.written["libcublas.so.12"] {
+		t.Fatal("expected cancelled writeRegular not to mark library written")
+	}
+
+	// 2. Cancelling inside PolyStrata finalize verifying callback stops before writing installation.json or committing backup.
+	polyOut := filepath.Join(tmp, "poly-final")
+	if err := os.MkdirAll(polyOut, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	finCtx, finCancel := context.WithCancel(t.Context())
+	emitter := NewProgressEmitter(nil, func(ev TransferProgress) {
+		if ev.Stage == "verifying" {
+			finCancel()
+		}
+	})
+	plan := &psEngineOnlyPlan{
+		outPath:  polyOut,
+		dataPath: filepath.Join(tmp, "poly-data"),
+		pf:       &PolystrataPreflightResult{Platform: "Darwin", Architecture: "arm64"},
+		opts:     PolystrataPrepareOptions{Emitter: emitter},
+	}
+	committed := false
+	if _, err := plan.finalize(finCtx, "metal", func() { committed = true }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled when cancelled in verifying callback, got %v", err)
+	}
+	if committed {
+		t.Fatal("expected cancelled finalize not to invoke commit()")
+	}
+	if _, statErr := os.Lstat(filepath.Join(polyOut, InstallationFileName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected cancelled finalize not to write %s, stat=%v", InstallationFileName, statErr)
+	}
+}
+
+type cancelOnSecondRead struct {
+	cancel context.CancelFunc
+	chunk  []byte
+	reads  int
+}
+
+func (c *cancelOnSecondRead) Read(p []byte) (int, error) {
+	c.reads++
+	if c.reads == 1 {
+		n := copy(p, c.chunk)
+		c.cancel()
+		return n, nil
+	}
+	return copy(p, c.chunk), nil
+}

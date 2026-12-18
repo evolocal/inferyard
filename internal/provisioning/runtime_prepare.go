@@ -269,6 +269,9 @@ func prepareWindowsRuntime(
 			return nil, err
 		}
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	if err := PublishStagedDirectory(stagedDir, finalOut); err != nil {
 		return nil, err
 	}
@@ -397,6 +400,9 @@ func finalizeWindowsProfileEngine(
 		Profile: profileName, Archive: staged.archivePath, RuntimeArchive: rtArchive, OutDir: outPath,
 	}, verifiedArchives, func(stagedOut, finalOut string) error {
 		emitter.Emit("preparing", totalBytes, &totalBytes, nil, nil, nil, "", false)
+		if err := psContextErr(ctx); err != nil {
+			return err
+		}
 		explicitRel := ""
 		if profileInfo != nil {
 			explicitRel = profileInfo.engineRelease

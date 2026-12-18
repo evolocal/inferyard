@@ -203,6 +203,10 @@ func installationPath(path string) (string, *ApiError) {
 }
 
 func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (SettingsResponse, *ApiError) {
+	return s.registerEngineInstallationForDownload(ctx, path, nil)
+}
+
+func (s *Service) registerEngineInstallationForDownload(ctx context.Context, path string, d *downloadEntry) (SettingsResponse, *ApiError) {
 	ctx = normalizeProgressCtx(ctx)
 	path, failure := installationPath(path)
 	if failure != nil {
@@ -230,6 +234,8 @@ func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (
 		saveErr = Err("cancelled")
 	case installationKey(path) != key:
 		saveErr = Err("local_engine_installation_changed")
+	case d != nil && !s.sealDownloadCommit(ctx, d):
+		saveErr = Err("cancelled")
 	default:
 		u := s.userSettings()
 		if slices.Contains(u.EngineInstallations, path) {
@@ -237,6 +243,9 @@ func (s *Service) RegisterEngineInstallation(ctx context.Context, path string) (
 		} else {
 			u.EngineInstallations = append(u.EngineInstallations, path)
 			resp, saveErr = s.saveSettings(u)
+		}
+		if saveErr != nil && d != nil {
+			s.unsealDownloadCommit(d)
 		}
 	}
 	s.settingsMu.Unlock()

@@ -3,6 +3,7 @@ package provisioning
 import (
 	"archive/tar"
 	"archive/zip"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -27,6 +28,7 @@ type runtimeLibSig struct {
 }
 
 type runtimeLibInstaller struct {
+	ctx     context.Context
 	out     *outputDir
 	parent  string
 	seen    map[string]runtimeLibSig
@@ -49,6 +51,9 @@ func (inst *runtimeLibInstaller) recordSig(basename string, sig runtimeLibSig) e
 }
 
 func (inst *runtimeLibInstaller) writeRegular(basename string, size int64, r io.Reader) error {
+	if err := psContextErr(inst.ctx); err != nil {
+		return err
+	}
 	if err := inst.recordSig(basename, runtimeLibSig{size: size}); err != nil {
 		return err
 	}
@@ -60,7 +65,7 @@ func (inst *runtimeLibInstaller) writeRegular(basename string, size int64, r io.
 	if _, err := os.Lstat(dest); err == nil {
 		return NewPrepError("runtime_library_collision", 2, nil)
 	}
-	if _, err := inst.out.writeStream(relTarget, r); err != nil {
+	if _, err := inst.out.writeStream(relTarget, ctxReader{ctx: inst.ctx, r: r}); err != nil {
 		return err
 	}
 	if runtime.GOOS != "windows" {
@@ -88,20 +93,30 @@ func (inst *runtimeLibInstaller) writeSymlink(basename, target string) error {
 	return nil
 }
 
-func installRuntimeSharedLibsFromArchives(archivePaths []string, out *outputDir, engineRel string) ([]string, error) {
+func installRuntimeSharedLibsFromArchives(ctx context.Context, archivePaths []string, out *outputDir, engineRel string) ([]string, error) {
 	if len(archivePaths) == 0 {
 		return nil, nil
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	inst := &runtimeLibInstaller{
+		ctx:     ctx,
 		out:     out,
 		parent:  path.Dir(engineRel),
 		seen:    map[string]runtimeLibSig{},
 		written: map[string]bool{},
 	}
 	for _, archivePath := range archivePaths {
+		if err := psContextErr(ctx); err != nil {
+			return nil, err
+		}
 		if err := extractRuntimeLibArchive(archivePath, inst); err != nil {
 			return nil, err
 		}
+	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
 	}
 	if err := out.verifyIdentity(); err != nil {
 		return nil, err
@@ -155,6 +170,9 @@ func extractZipRuntimeLibs(archivePath string, inst *runtimeLibInstaller) error 
 	sort.Strings(names)
 	found := 0
 	for _, name := range names {
+		if err := psContextErr(inst.ctx); err != nil {
+			return err
+		}
 		base := path.Base(name)
 		if !isSharedLibFilename(base) {
 			continue
@@ -194,6 +212,9 @@ func extractTarRuntimeLibs(archivePath string, inst *runtimeLibInstaller) error 
 	var pendingLinks []pendingLink
 	found := 0
 	for {
+		if err := psContextErr(inst.ctx); err != nil {
+			return err
+		}
 		hdr, rErr := tr.Next()
 		if errors.Is(rErr, io.EOF) {
 			break
@@ -240,6 +261,9 @@ func extractTarRuntimeLibs(archivePath string, inst *runtimeLibInstaller) error 
 		return NewPrepError("runtime_asset_mismatch", 2, nil)
 	}
 	for _, pl := range pendingLinks {
+		if err := psContextErr(inst.ctx); err != nil {
+			return err
+		}
 		if err := inst.writeSymlink(pl.base, pl.target); err != nil {
 			return err
 		}

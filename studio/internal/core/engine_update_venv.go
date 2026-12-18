@@ -84,21 +84,26 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled
 	failed := !cancelled && (execErr != nil || out.ExitCode != 0)
 	if !cancelled && !failed {
-		s.setManagedEngineStage(d, "verifying_installation", 3)
-		s.finalizeVenvEngineUpgrade(entry, info)
-		if ctx.Err() != nil {
+		if !s.sealDownloadCommit(ctx, d) {
 			cancelled = true
 		}
 	}
+	if !cancelled && !failed {
+		s.setManagedEngineStage(d, "verifying_installation", 3)
+		s.finalizeVenvEngineUpgrade(entry, info)
+	}
 
 	s.mu.Lock()
+	if !d.commitSealed && ctx.Err() != nil {
+		cancelled = true
+	}
 	prev := d.Task
 	d.Task.FinishedAt = ptr(now())
 	d.Task.Stage = ""
 	switch {
-	case cancelled:
+	case !d.commitSealed && cancelled:
 		d.Task.State = "cancelled"
-	case failed:
+	case !d.commitSealed && failed:
 		d.Task.State = "failed"
 		d.Task.Error = venvUpgradeError(out, execErr)
 	default:

@@ -25,6 +25,7 @@ type downloadEntry struct {
 	followUpModel   *PolystrataModelRequest
 	dataDir         string
 	replacedEngine  *replacedEngineTarget
+	commitSealed    bool
 }
 
 type downloadRetrySpec struct {
@@ -170,7 +171,7 @@ func (s *Service) CancelDownload(id string) (DownloadTask, *ApiError) {
 	defer s.mu.Unlock()
 	for _, d := range s.downloads {
 		if d.Task.TaskId == id {
-			if d.Task.State != "downloading" {
+			if d.Task.State != "downloading" || d.commitSealed {
 				return DownloadTask{}, Conflict("invalid_state")
 			}
 			d.cancel()
@@ -178,6 +179,28 @@ func (s *Service) CancelDownload(id string) (DownloadTask, *ApiError) {
 		}
 	}
 	return DownloadTask{}, Err("not_found")
+}
+
+func (s *Service) sealDownloadCommit(ctx context.Context, d *downloadEntry) bool {
+	if d == nil {
+		return ctx == nil || ctx.Err() == nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if (ctx != nil && ctx.Err() != nil) || d.Task.State != "downloading" {
+		return false
+	}
+	d.commitSealed = true
+	return true
+}
+
+func (s *Service) unsealDownloadCommit(d *downloadEntry) {
+	if d == nil {
+		return
+	}
+	s.mu.Lock()
+	d.commitSealed = false
+	s.mu.Unlock()
 }
 
 func modelAcquireOptions(d *downloadEntry, proxy string, onProgress provisioning.ProgressCallback) provisioning.ModelAcquireOptions {

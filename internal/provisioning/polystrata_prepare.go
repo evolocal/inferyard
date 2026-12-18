@@ -372,6 +372,9 @@ func PreparePolystrata(ctx context.Context, opts PolystrataPrepareOptions) (map[
 		return nil, err
 	}
 	opts.Emitter.Emit("verifying", 0, nil, &s4, &st, nil, "verifying PolyStrata installation", true)
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	_, cfgs, instMap, err := psVerifyPolystrataInstallation(outPath, dataPath, pf.Platform, true, logPath)
 	if err != nil {
 		return nil, err

@@ -342,7 +342,7 @@ func finalizePreparedEngine(
 	defer outHandle.close()
 
 	if len(staged.runtimePaths) > 0 {
-		if _, err := installRuntimeSharedLibsFromArchives(staged.runtimePaths, outHandle, engineRel); err != nil {
+		if _, err := installRuntimeSharedLibsFromArchives(ctx, staged.runtimePaths, outHandle, engineRel); err != nil {
 			return nil, err
 		}
 	}

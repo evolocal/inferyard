@@ -172,7 +172,7 @@ func (s *Service) runManagedEngineCommand(ctx context.Context, path string, args
 	return apiErr
 }
 
-func (s *Service) initManagedEngineInstallation(ctx context.Context, family, installDir, venvDir string) (string, *ApiError) {
+func (s *Service) initManagedEngineInstallation(ctx context.Context, family, installDir, venvDir string, d *downloadEntry) (string, *ApiError) {
 	installationPath := filepath.Join(installDir, "installation.json")
 	parsed, apiErr := runInitEngineInstallation(ctx, engines.InitInstallationOptions{
 		Family:           family,
@@ -187,7 +187,7 @@ func (s *Service) initManagedEngineInstallation(ctx context.Context, family, ins
 	if !sameInstallationOutPath(parsed.Out, installationPath) {
 		return "", Err("engine_init_invalid_response")
 	}
-	if _, failure := s.RegisterEngineInstallation(ctx, installationPath); failure != nil {
+	if _, failure := s.registerEngineInstallationForDownload(ctx, installationPath, d); failure != nil {
 		return "", failure
 	}
 	return installationPath, nil
@@ -265,23 +265,26 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		return
 	}
 	s.setManagedEngineStage(d, "registering_engine", 4)
-	installationPath, failure := s.initManagedEngineInstallation(ctx, family.ID, d.Task.OutDir, venvDir)
-	if (failure != nil && installationPath == "") || ctx.Err() != nil {
+	installationPath, failure := s.initManagedEngineInstallation(ctx, family.ID, d.Task.OutDir, venvDir, d)
+	if failure != nil && installationPath == "" {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 	}
-	s.finishManagedEngineInstall(ctx, d, installationPath, failure)
-	if failure == nil && ctx.Err() == nil {
+	doneOK := s.finishManagedEngineInstall(ctx, d, installationPath, failure)
+	if doneOK {
 		s.VerifyEngines()
 		_ = s.RefreshAssets()
 		s.publishEngineUpdatesEvent(false)
 	}
 }
 
-func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEntry, installationPath string, failure *ApiError) {
+func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEntry, installationPath string, failure *ApiError) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d.Task.FinishedAt, d.Task.Stage = ptr(now()), ""
 	switch {
+	case failure == nil && d.commitSealed:
+		d.Task.State, d.Task.Percent, d.Task.InstallationPath, d.Task.EnginePath = "done", ptr(100.0), ptr(installationPath), ptr(installationPath)
+		advanceDownloadProgress(&d.Task, d.Task)
 	case ctx.Err() != nil || (failure != nil && failure.Code == "cancelled"):
 		d.Task.State = "cancelled"
 	case failure != nil:
@@ -290,8 +293,10 @@ func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEnt
 		d.Task.State, d.Task.Percent, d.Task.InstallationPath, d.Task.EnginePath = "done", ptr(100.0), ptr(installationPath), ptr(installationPath)
 		advanceDownloadProgress(&d.Task, d.Task)
 	}
+	doneOK := d.Task.State == "done"
 	s.pruneTerminalDownloadsLocked()
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
+	return doneOK
 }
 
 func writeManagedEngineReceipt(installDir string, receipt managedEngineReceipt) *ApiError {

@@ -168,17 +168,31 @@ func (p *psEngineOnlyPlan) installPackages(ctx context.Context, venvPy, effBacke
 	return psInstallVenvPackages(ctx, venvPy, reqFile, extraWheels, uvExe, p.opts.ProxyOrigin, p.timeout, p.opts.Env, p.opts.PipInstallerFn)
 }
 
-func (p *psEngineOnlyPlan) finalize(effBackend string, commit func()) (map[string]any, error) {
+func (p *psEngineOnlyPlan) finalize(ctx context.Context, effBackend string, commit func()) (map[string]any, error) {
 	sys := p.pf.Platform
 	resumed := p.opts.Resume && p.reusedRuntime
 	s4, st := 4, 4
 	p.opts.Emitter.Emit("verifying", 0, nil, &s4, &st, nil, "verifying PolyStrata engine", true)
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	binaries, _, instMap, err := psVerifyPolystrataInstallation(p.outPath, p.dataPath, sys, false, "")
 	if err != nil {
 		return nil, err
 	}
-	instPath, err := psWriteInstallationFile(filepath.Join(p.outPath, InstallationFileName), instMap, p.opts.Resume)
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
+	instTarget := filepath.Join(p.outPath, InstallationFileName)
+	hadInst := psExistsLstat(instTarget)
+	instPath, err := psWriteInstallationFile(instTarget, instMap, p.opts.Resume)
 	if err != nil {
+		return nil, err
+	}
+	if err := psContextErr(ctx); err != nil {
+		if !hadInst {
+			_ = os.Remove(instPath)
+		}
 		return nil, err
 	}
 	commit()
@@ -282,7 +296,7 @@ func (p *psEngineOnlyPlan) runSteps(ctx context.Context) (map[string]any, error)
 		rollbackAll()
 		return nil, err
 	}
-	res, err := p.finalize(effBackend, func() {
+	res, err := p.finalize(ctx, effBackend, func() {
 		pub.commit()
 		venvBackup.commit()
 	})
