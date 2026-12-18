@@ -1,11 +1,11 @@
 # macOS 64GB 统一内存本地推理测评报告
 
 - **测试硬件**：Apple M5 Pro · 64 GB 统一内存（系统默认 Metal 推荐上限 `51.84 GiB`）
-- **测试基准**：`zh-core` `v3.1.0`（120 题）· 评分器 `phase2.v3`（2026-12-09/10 起默认**开启思考模式 `reasoning_mode=on`**，最大输出 `4096` token；2026-12-13 与 2026-12-16 实测与重测的 13 组 `Qwen4-35B-A3B` 系列为上下文长度 `32768` 并加测 `zh-svg-pelican` `v1.0.0`，其中 `Fable-5-Coding-Distilled` 同步加测 `zh-os-ops` `v1.0.0`，其余 `reasoning_mode=on` 组为上下文长度 `8192`；历史 47 组**关闭思考模式 `reasoning_mode=off`** 基线测于 2026-12-08）
+- **测试基准**：`zh-core` `v3.1.0`（120 题）· 评分器 `phase2.v3`（2026-12-09/10 起默认**开启思考模式 `reasoning_mode=on`**，最大输出 `4096` token；2026-12-13 与 2026-12-16 实测与重测的 13 组 `Qwen4-35B-A3B` 系列及 2026-12-18 实测的 `Loyal-6GB` 为上下文长度 `32768` 并加测 `zh-svg-pelican` `v1.0.0`，其中 `Fable-5-Coding-Distilled` 与 `Loyal-6GB` 同步加测 `zh-os-ops` `v1.0.0`，其余 `reasoning_mode=on` 组为上下文长度 `8192`；历史 47 组**关闭思考模式 `reasoning_mode=off`** 基线测于 2026-12-08）
 - **术语标准**：参见 [InferYard 中英对照术语表](glossary.md)
 
 > [!IMPORTANT]
-> **榜单与推荐只采用开启思考的 35 组实测。** 其中 30 组有对应目录条目，另外 5 组为非目录变体（5 组本地 Strata 变体）。
+> **榜单与推荐只采用开启思考的 36 组实测。** 其中 30 组有对应目录条目，另外 6 组为非目录变体（5 组本地 Strata 变体 + 1 组需补丁编译 `llama.cpp` 的 `Loyal-6GB`）。
 >
 > - **准确率**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-Balanced + MTP`（解码速度 `72.60 tok/s`），以及 AtomicChat 的 Qwen4-35B-A3B 去拒答版 GGUF AD-Q4_K_M（解码速度 `54.90 tok/s`）和 MLX-AD-6bit（输出吞吐 `48.95 tok/s`）均得 **120/120**。
 > - **内存与速度**　`Strata v0.2.29` 下的 `Qwen4-35B-A3B-UD-IQ4_XS` 得 **119/120**，解码速度为 `71.10 tok/s`；`llama.cpp` 下的 `Qwen4-35B-A3B-GSQ-RCO-IQ3_S`（`ISTA-DASLab`）同样得 **119/120**，解码速度为 `62.07 tok/s`，进程内存仅 `29.34 GiB`（`GSQ-RCO-IQ3_XXS-Strata` 为 `119/120`、`63.50 tok/s`、`30.61 GiB`）。原版 MLX 中 `mlx-community` 的 `oQ4e-mtp` 得 **118/120**（`43.54 tok/s`）、`oQ6e-mtp` 得 **117/120**（`48.00 tok/s`）。GPT-OSS-20B 的 MXFP4-Q8 版本得 **111/120**，输出吞吐为 `80.34 tok/s`，进程内存为 `13.52 GiB`。
@@ -13,9 +13,9 @@
 
 ---
 
-## 一、思考模式开启（`reasoning_mode=on`）实测榜单（35 组全量）
+## 一、思考模式开启（`reasoning_mode=on`）实测榜单（36 组全量）
 
-思考模式开启（`reasoning_mode=on`，最大输出 `4096` token；2026-12-13 与 2026-12-16 实测与重测的 13 组 `Strata v0.2.29` / `llama.cpp b13171` / `mlx-lm 0.32.2` 上下文长度为 `32768`，其余组为 `8192`），按 `zh-core` `v3.1.0` 总分及主速度指标降序排列（`Strata` 系列进程内存后括号内为峰值系统内存）：
+思考模式开启（`reasoning_mode=on`，最大输出 `4096` token；2026-12-13 与 2026-12-16 实测与重测的 13 组 `Strata v0.2.29` / `llama.cpp b13171` / `mlx-lm 0.32.2` 以及 2026-12-18 实测的 `Loyal-6GB` 上下文长度为 `32768`，其余组为 `8192`），按 `zh-core` `v3.1.0` 总分及主速度指标降序排列（`Strata` 系列进程内存后括号内为峰值系统内存）：
 
 | 排名 | 模型 | 推理引擎 | `zh-core` 得分 | 六类分项得分 *(指令/提取/问答/数学/分类/结构化)* | 解码速度 (`tok/s`) | 输出吞吐 (`tok/s`) | 中位请求耗时 | 进程内存 |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -50,10 +50,11 @@
 | **29** | **`GPT-OSS-20B-MXFP4-Q8`** *(`MoE`)* | `vllm-metal 0.31.0` | **111/120** (92.5%) | `16/19/18/`**`20`**`/19/19` | — | **`80.34`** | `2824 ms` | **`13.52 GiB`** |
 | **29** | **`Qwen4-35B-A3B-Compact`** *(`MoE`)* | `Strata v0.2.29` | **111/120** (92.5%) | `19/17/20/19/20/16` | `56.60` | `54.96` | `2490 ms` | `9.88 GiB` *(41.85 GiB)* |
 | **31** | **`Qwen4-35B-A3B-Uncensored-MLX-AD-2bit`** *(`MoE`，`AtomicChat`)* | `mlx-lm 0.32.2` *(`mlx-vlm 0.8.4`)* | **105/120** (87.5%) | `15/16/20/17/19/18` | — | `55.47` | `3354 ms` | `19.37 GiB` |
-| **32** | **`Gemma-4-31B-MLX`** | `mlx-lm 0.32.2` | **101/120** (84.2%) | `5/19/19/18/20/20` | — | `13.94` | `44649 ms` | `16.54 GiB` |
-| **33** | **`Qwen3.6-35B-A3B-8bit`** *(`MoE`)* | `mlx-lm 0.32.2` | **93/120** (77.5%) | `10/11/19/17/19/17` | — | `66.59` | `20679 ms` | `19.46 GiB` |
-| **34** | **`Qwen3.6-35B-A3B-4bit`** *(`MoE`)* | `mlx-lm 0.32.2` | **90/120** (75.0%) | `13/7/19/15/19/17` | — | **`101.29`** | `12596 ms` | `18.68 GiB` |
-| **35** | **`Gemma-4-26B-A4B-MLX`** *(`MoE`)* | `mlx-lm 0.32.2` | **87/120** (72.5%) | `1/19/16/14/19/18` | — | `76.64` | `11090 ms` | **`13.68 GiB`** |
+| **32** | **`Loyal-6GB`** *(`27B Ternary TQ1_0`，`LoyalAI`)* | 定制 `llama.cpp 1f1e6cb26` *(纯 CPU `-ngl 0 -t 12`)* | **103/120** (85.8%) | `14/19/17/15/19/19` | `13.65` | `10.89` | `26906 ms` | `18.95 GiB` |
+| **33** | **`Gemma-4-31B-MLX`** | `mlx-lm 0.32.2` | **101/120** (84.2%) | `5/19/19/18/20/20` | — | `13.94` | `44649 ms` | `16.54 GiB` |
+| **34** | **`Qwen3.6-35B-A3B-8bit`** *(`MoE`)* | `mlx-lm 0.32.2` | **93/120** (77.5%) | `10/11/19/17/19/17` | — | `66.59` | `20679 ms` | `19.46 GiB` |
+| **35** | **`Qwen3.6-35B-A3B-4bit`** *(`MoE`)* | `mlx-lm 0.32.2` | **90/120** (75.0%) | `13/7/19/15/19/17` | — | **`101.29`** | `12596 ms` | `18.68 GiB` |
+| **36** | **`Gemma-4-26B-A4B-MLX`** *(`MoE`)* | `mlx-lm 0.32.2` | **87/120** (72.5%) | `1/19/16/14/19/18` | — | `76.64` | `11090 ms` | **`13.68 GiB`** |
 
 ---
 
@@ -135,9 +136,10 @@
 
 ## 四、测试说明、受阻项与跨端对照
 
-- **思考模式通道拆分与输出预算**：自本批起默认开启思考模式（`reasoning_mode=on`），非 SVG 题集最大输出由 `512` 提升至 `4096` token；各引擎（`llama.cpp`、`Strata`、`vllm-metal` 与本仓托管 `mlx-lm` / `mlx-vlm` 服务端）均将思考过程拆入独立 `reasoning_content` 通道，不混入最终答案 `content`（全部 35 组 0 标签泄漏）。实测中 `Qwen4-35B-A3B` 全系 3-bit 以上思考极为克制（120 题总计约 4.3 万～5.0 万 token，截断 0–3 题；极低比特 `MLX-AD-2bit` 略长，约 7.4 万 token、截断 6 题），而 `Gemma-4-26B/31B` 与 `Qwen3.6-35B` 在严格字数约束的 `instruction` 题上思考篇幅偏长，触发 `4096` token 截断（分别 31 / 18 / 13–14 题）。
+- **思考模式通道拆分与输出预算**：自本批起默认开启思考模式（`reasoning_mode=on`），非 SVG 题集最大输出由 `512` 提升至 `4096` token；各引擎（`llama.cpp`、`Strata`、`vllm-metal` 与本仓托管 `mlx-lm` / `mlx-vlm` 服务端）均将思考过程拆入独立 `reasoning_content` 通道，不混入最终答案 `content`（全部 36 组 0 标签泄漏）。实测中 `Qwen4-35B-A3B` 全系 3-bit 以上思考极为克制（120 题总计约 4.3 万～5.0 万 token，截断 0–3 题；极低比特 `MLX-AD-2bit` 略长，约 7.4 万 token、截断 6 题），而 `Gemma-4-26B/31B` 与 `Qwen3.6-35B` 在严格字数约束的 `instruction` 题上思考篇幅偏长，触发 `4096` token 截断（分别 31 / 18 / 13–14 题）。
 - **引擎参数**：官方 `llama.cpp b13056` / `b13171` 标准组使用 `-ngl 99 -fa on`（`Q8_0` 与 PrismML `b12303` 使用 `-ngl 99 -fa on -ctk q8_0 -ctv q8_0`；`banyohavlusu23` `Fable-5-Coding-Distilled-Q4_K_M` 权重不含逐层词表，附加 `--ple` 挂载 `Q8_0` 共享词表）；`Strata v0.2.29` 运行于 Metal 配置（`Balanced + MTP` 开启 Metal `MTP` 推测解码，`UD-Q4_K_XL` 与 `UD-IQ4_XS` 的 `mmap` 文件映射计入进程内存采样，以括号内峰值系统内存为准）；2026-12-13 与 2026-12-16 实测与重测的 13 组 `Qwen4-35B-A3B` 系列（5 组 `Strata v0.2.29` + 6 组 `llama.cpp b13171` + 2 组 `mlx-lm 0.32.2` / `mlx-vlm 0.8.4`）均使用 `32768` 上下文长度并同步完成 `zh-svg-pelican` `v1.0.0` 视觉测试（其中 12/13 生成有效 SVG：新测的 `GSQ-RCO-IQ3_S`、`GSQ-RCO-Q2_K_XL`、`oQ4e-mtp`、`oQ6e-mtp` 与 `Fable-5-Coding-Distilled-Q4_K_M` 分别输出 `7.9 KB` / `6.3 KB` / `7.8 KB` / `7.4 KB` / `4.8 KB` 有效 SVG，`UD-Q3_K_XL` 在本轮返回空响应未产出有效 SVG；`Fable-5-Coding-Distilled-Q4_K_M` 同步完成 `zh-os-ops` `v1.0.0` 多轮工具调用测评，取得 **`23/30` (76.7%)**，其中 macOS `9/10`、Linux `8/10`、Windows `6/10`，解码速度 `66.98 tok/s`、输出吞吐 `56.56 tok/s`、进程内存 `33.42 GiB`）；其余 `mlx-lm` 与 `vllm-metal` 组使用 `8192` 上下文长度。其中 `Qwen4-35B-A3B` 全部 MLX 目录模型为 `qwen4_moe` 多模态结构，由 `mlx-lm 0.32.2` 虚拟环境内置 `mlx-vlm 0.8.4` 自动回退承载（`oQ4e-mtp` 与 `oQ6e-mtp` 另需 `tiktoken` 支持自定义 `Qwen4Tokenizer`；`MLX-AD-6bit`、`oQ4e-mtp`、`oQ6e-mtp` 因 Metal 共享缓冲仅显示 `8.87–12.06 GiB` 进程常驻内存，目录中已按总权重与系统最低可用内存保留 `48–56 GiB` 最低内存门槛）。
 - **跳过项与受阻说明**：
+  - **`LoyalAI/loyal-6gb`（`loyal-6gb.gguf`，27B 三值 `TQ1_0`、`5.74 GiB`）仅记报告、暂不入目录**：该模型以旋转基存储三值权重，需基于 `llama.cpp` `1f1e6cb26` 应用模型仓内置 `runtime/llama-cpp-explicit-post.patch` 补丁编译方可加载，标准托管 `llama.cpp` 暂无法直接运行。另官方补丁仅补充了 CUDA 的 `TQ1_0` 算子，macOS Metal 后端下全部 400 个 `TQ1_0` 权重张量会回退至 CPU 并产生 1151 次图切分（仅 ~5–6 tok/s）；切换为纯 CPU 12 线程（`-ngl 0 -t 12`，上下文 `32768`）后 `zh-core` 取得 `103/120`（`85.8%`，10 题触及 `4096` 输出预算上限）、解码 `13.65 tok/s`、输出吞吐 `10.89 tok/s`、进程内存 `18.95 GiB`。同期加测的 `zh-svg-pelican` `v1.0.0` 在纯 CPU 思考模式下 20 分钟输出 `12,317` token 仍未退出 `<think>`，触发 `1200 s` 超时未产出有效 SVG。
   - **`Inkling-2-Mini-OptiQ-4bit`（`mlx-community`）上游加载受阻**：在 `mlx-lm 0.32.2`（`mlx-vlm 0.8.4`）下因 `model.language_model.*` 权重键名不匹配启动失败；在 `oMLX 0.8.5` 下因 `omlx/patches/inkling2/loader.py` 融合 `attn.in_proj` 要求 Q/K/V/R/gate/sink 同位宽，而 `OptiQ-4bit` 混用 4-bit（288）与 8-bit（576）导致 `mx.concatenate` 维度冲突返回 HTTP 409。该项保留为目录待验证条目，缺测保留 `—`；同期 `Inkling-2-Mini-UD-Q4_K_XL`（`llama.cpp b13171`，`115/120`、`21.29 tok/s`、`25.46 GiB`）与 `Inkling-2-Mini-oQ4e-mtp`（`oMLX 0.8.5` + DSpark MTP，`112/120`、`59.95 tok/s`、`16.20 GiB`）均已完整通过。
   - **`Qwen3.8-27B` 其余三项跳过**：`mxfp4`、`OptiQ-4bit`、`UD-Q4_K_XL` 按本轮范围跳过重测，仅保留 `MLX-6bit` 与 `MLX-4bit` 思考模式实测结果。
   - **Linux 节点待补交**：Linux 节点的新一批 `Qwen4` 纯 CPU 批测仍在后台运行，完成后另行补交报告与证据。
@@ -203,4 +205,6 @@
 | **19** | **`SmolLM2-135M-Instruct-Q4_K_M`** *(`8K`)* | 官方 `llama.cpp b13171` | **0/30** (0.0%) | `0/0/0` | `307.59` | `281.60` | `23463 ms` | `5.51 GiB` |
 | **19** | **`Qwen3-0.6B-Q8_0`** | 官方 `llama.cpp b13171` | **0/30** (0.0%) | `0/0/0` | `224.41` | `206.23` | `6800 ms` | `12.26 GiB` |
 
-- **受阻项**：`Qwen4-35B-A3B-oQ4e-mtp`（`model-qwen4-35b-a3b-mlx-oq4e-mtp`）在 `oMLX 0.8.5` 下因请求阶段返回 HTTP 错误（`native_generation_failed:http_error`）未完成，缺测保留 `—`，未写入目录证据。
+- **受阻项**：
+  - `Qwen4-35B-A3B-oQ4e-mtp`（`model-qwen4-35b-a3b-mlx-oq4e-mtp`）在 `oMLX 0.8.5` 下因请求阶段返回 HTTP 错误（`native_generation_failed:http_error`）未完成，缺测保留 `—`，未写入目录证据。
+  - `Loyal-6GB`（`LoyalAI/loyal-6gb`，定制 `llama.cpp 1f1e6cb26` 纯 CPU `-ngl 0 -t 12`）在 `win-05` 触发 `600 s` 单轮超时（`native_generation_failed:total_timeout`）中断，仅完成前 4 题（`win-01/02/03` 通过、`win-04` 超出最大轮数），其余 25 题未执行（解码速度 `12.00 tok/s`、输出吞吐 `5.89 tok/s`、进程内存 `20.24 GiB`）；按中断口径不计入正式榜单与目录证据。
