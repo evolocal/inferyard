@@ -42,7 +42,6 @@ class NightlyCITests(unittest.TestCase):
                             {"name": "self-hosted"},
                             {"name": "macOS"},
                             {"name": "ARM64"},
-                            {"name": "64g"},
                         ],
                     }
                 ]
@@ -68,7 +67,6 @@ class NightlyCITests(unittest.TestCase):
                             {"name": "self-hosted"},
                             {"name": "macOS"},
                             {"name": "ARM64"},
-                            {"name": "64g"},
                         ],
                     },
                     {
