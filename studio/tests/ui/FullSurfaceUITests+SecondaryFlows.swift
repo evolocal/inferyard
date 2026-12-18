@@ -13,8 +13,7 @@ extension FullSurfaceUITests {
     private func verifyBenchmarksPage() {
         navigateSidebar("测评", workspace: "测评工作区")
         selectTab("运行历史", timeout: 15)
-        let histSearch = inputField(labeled: "搜索模型、题集或运行 ID…")
-        if histSearch.exists {
+        if let histSearch = optionalInputField(labeled: "搜索模型、题集或运行 ID…", timeout: 5) {
             focusAndType(histSearch, "hist-run-1", clearFirst: true)
             expectTextContaining("Demo-Small", timeout: 10)
         }
@@ -33,7 +32,7 @@ extension FullSurfaceUITests {
         chooseMenuPrefixOption(menuLabel: "引擎", prefix: Self.fakeEngineName, timeout: 20)
 
         selectTab("长上下文速度", timeout: 15)
-        chooseMenuOption(menuLabel: "测评模型", exactItem: Self.longCtxModelName, timeout: 20)
+        chooseMenuOption(menuLabel: "测评模型", exactItem: Self.longCtxModelOption, timeout: 20)
         for tier in ["64K", "128K", "256K"] {
             _ = selectSegment(tier, reveal: true, timeout: 10)
         }
@@ -43,7 +42,7 @@ extension FullSurfaceUITests {
         _ = selectSegment("选组合", reveal: true, timeout: 10)
 
         selectTab("常规测评", timeout: 15)
-        chooseMenuOption(menuLabel: "测评模型", exactItem: Self.smallModelName, timeout: 20)
+        chooseMenuOption(menuLabel: "测评模型", exactItem: Self.smallModelOption, timeout: 20)
         selectOnlyPelicanBundle()
         runBenchmarkAndVerifyReport(
             label: "fake llama-server pelican",
@@ -63,7 +62,7 @@ extension FullSurfaceUITests {
             revealIfNeeded(speedRow)
             speedRow.click()
             click("打开长上下文速度结果", timeout: 15)
-            expectText("返回历史任务", timeout: 15)
+            expectExists(buttonMatching("返回历史任务"), timeout: 15)
             click("返回历史任务", timeout: 15)
         }
 
@@ -72,7 +71,7 @@ extension FullSurfaceUITests {
         if poll(timeout: 10.0, condition: { sweepBtn.exists }) {
             revealIfNeeded(sweepBtn)
             sweepBtn.click()
-            expectText("返回最佳配置批次", timeout: 15)
+            expectExists(buttonMatching("返回最佳配置批次"), timeout: 15)
             click("返回最佳配置批次", timeout: 15)
         }
 
@@ -88,11 +87,13 @@ extension FullSurfaceUITests {
         if poll(timeout: 8.0, condition: { anyCheck.exists && anyCheck.isEnabled }) {
             revealIfNeeded(anyCheck)
             anyCheck.click()
-            if !clickOptionalButton("取消", timeout: 5) {
+            if !clickOptionalButton("关闭", timeout: 5) && !clickOptionalButton("取消", timeout: 3) {
                 app.typeKey(.escape, modifierFlags: [])
             }
             if clickOptionalButton("放弃选择", timeout: 8) {
-                wait("Create-report drawer dismissed after discard confirm", timeout: 10) { !self.textExists("放弃选择") }
+                wait("Create-report drawer dismissed after discard confirm", timeout: 10) {
+                    !self.buttonMatching("放弃选择").exists
+                }
             }
         } else {
             app.typeKey(.escape, modifierFlags: [])
@@ -100,6 +101,10 @@ extension FullSurfaceUITests {
     }
 
     private func verifyReportDetailCommunityPushAndShareCard() {
+        let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 5)
+        if let repSearch {
+            focusAndType(repSearch, "rep-alpha", clearFirst: true)
+        }
         let repBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", Self.smallModelName, Self.smallModelName)).firstMatch
         wait("Seeded rep-alpha report row exists", timeout: 15) { repBtn.exists }
         revealIfNeeded(repBtn)
@@ -138,13 +143,18 @@ extension FullSurfaceUITests {
             return zoomBtn.exists && zoomBtn.isEnabled
         }
         click("放大预览", timeout: 10)
-        expectText("返回设置", timeout: 10)
+        expectExists(buttonMatching("返回设置"), timeout: 10)
         app.typeKey(.escape, modifierFlags: [])
-        expectText("放大预览", timeout: 10)
+        expectExists(buttonMatching("放大预览"), timeout: 10)
         app.typeKey(.escape, modifierFlags: [])
-        wait("Share card dialog closes on second Escape", timeout: 10) { !self.textExists("放大预览") }
+        wait("Share card dialog closes on second Escape", timeout: 10) { !self.buttonMatching("放大预览").exists }
 
         click("返回报告列表", timeout: 15)
+        if let clearBtn = Optional(buttonMatching("清除筛选")), clearBtn.exists && clearBtn.isEnabled {
+            clearBtn.click()
+        } else if let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 3) {
+            focusAndType(repSearch, "", clearFirst: true)
+        }
     }
 
     private func verifyReportCompare() {
@@ -168,30 +178,29 @@ extension FullSurfaceUITests {
 
     private func verifyLeaderboardPage() {
         navigateSidebar("社区榜单", workspace: "测评工作区")
-        for tab in ["官方基线", "社区聚合", "社区实测", "Pelican 画廊"] {
+        for tab in ["官方基线", "社区聚合", "Pelican 画廊"] {
             selectTab(tab, timeout: 15)
         }
 
-        if clickOptionalButton("筛选", timeout: 8) {
-            expectText("重置筛选", timeout: 10)
-            click("重置筛选", timeout: 10)
-            app.typeKey(.escape, modifierFlags: [])
-        }
-
-        selectTab("Pelican 画廊", timeout: 15)
         clickFirstMatching(prefix: "查看大图：", timeout: 20)
-        expectText("复制 SVG", timeout: 15)
+        expectExists(buttonMatching("复制 SVG"), timeout: 15)
         click("复制 SVG", timeout: 10)
         if !clickOptionalButton("关闭", timeout: 5) {
             app.typeKey(.escape, modifierFlags: [])
         }
 
         selectTab("社区实测", timeout: 15)
+        if clickOptionalButton("筛选", timeout: 8) {
+            expectExists(buttonMatching("重置筛选"), timeout: 10)
+            _ = selectSegment("思考开", timeout: 8)
+            click("重置筛选", timeout: 10)
+        }
+
         let authorBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", "@uitester", "@uitester")).firstMatch
         wait("Submitter @uitester link appears in community submissions", timeout: 20) { authorBtn.exists }
         revealIfNeeded(authorBtn)
         authorBtn.click()
-        expectText("返回社区榜单", timeout: 15)
+        expectExists(buttonMatching("返回社区榜单"), timeout: 15)
         keepScreenshot("10-Public-User-Profile")
         click("返回社区榜单", timeout: 15)
     }
@@ -199,11 +208,11 @@ extension FullSurfaceUITests {
     private func verifyMySpacePage() {
         dismissFloatingNotificationsIfPresent()
         clickFirstMatching(prefix: "@uitester", timeout: 15)
-        expectText("编辑资料", timeout: 20)
+        expectExists(buttonMatching("编辑资料"), timeout: 20)
 
         click("编辑资料", timeout: 15)
-        let nameField = inputField(labeled: "显示名称")
-        let bioField = inputField(labeled: "个人简介")
+        let nameField = waitForInputField(labeled: "显示名称", timeout: 15)
+        let bioField = waitForInputField(labeled: "个人简介", timeout: 15)
         focusAndType(nameField, "UI Tester Updated", clearFirst: true)
         focusAndType(bioField, "Updated via FullSurfaceUITests.", clearFirst: true)
         click("保存", timeout: 15)
@@ -231,8 +240,8 @@ extension FullSurfaceUITests {
         click("意见反馈", timeout: 15)
         expectText("反馈问题", timeout: 15)
 
-        focusAndType(inputField(labeled: "标题"), "FullSurface UI automated feedback", clearFirst: true)
-        focusAndType(inputField(labeled: "详细说明"), "End-to-end feedback submission against loopback stub.", clearFirst: true)
+        focusAndType(waitForInputField(labeled: "标题", timeout: 15), "FullSurface UI automated feedback", clearFirst: true)
+        focusAndType(waitForInputField(labeled: "详细说明", timeout: 15), "End-to-end feedback submission against loopback stub.", clearFirst: true)
         click("提交反馈", timeout: 15)
         wait("Feedback submission receipt renders ticket number", timeout: 25) {
             self.textExists("反馈已提交") || self.anyTextContains("反馈单 #")
@@ -247,7 +256,7 @@ extension FullSurfaceUITests {
 
     private func verifySettingsAndAppUpdate() {
         navigateSidebar("设置")
-        expectText("通用", timeout: 15)
+        expectTab("通用", timeout: 15)
 
         let accentSwatch = app.radioButtons["深曜靛蓝"].firstMatch
         if poll(timeout: 10.0, condition: { accentSwatch.exists }) {
@@ -259,26 +268,27 @@ extension FullSurfaceUITests {
         _ = selectSegment("Hugging Face", reveal: true, timeout: 10)
         _ = selectSegment("ModelScope", reveal: true, timeout: 10)
 
-        let traySwitch = app.switches["最小化到系统托盘"].firstMatch
-        if poll(timeout: 8.0, condition: { traySwitch.exists && traySwitch.isEnabled }) {
-            revealIfNeeded(traySwitch)
-            traySwitch.click()
-            traySwitch.click()
+        let trayPred = NSPredicate(format: "title == %@ OR label == %@", "最小化到系统托盘", "最小化到系统托盘")
+        let traySwitch = app.switches.matching(trayPred).firstMatch
+        let trayBox = app.checkBoxes.matching(trayPred).firstMatch
+        if poll(timeout: 8.0, condition: { (traySwitch.exists && traySwitch.isEnabled) || (trayBox.exists && trayBox.isEnabled) }) {
+            toggleCheckbox("最小化到系统托盘", timeout: 8)
+            toggleCheckbox("最小化到系统托盘", timeout: 8)
         }
 
-        let wsField = inputField(labeled: "工作区目录")
-        if poll(timeout: 10.0, condition: { wsField.exists && wsField.isEnabled }) {
+        if let wsField = optionalInputField(labeled: "工作区目录", timeout: 10) {
             revealIfNeeded(wsField)
             wsField.click()
             wsField.typeKey(.rightArrow, modifierFlags: .command)
             typeLiteralText(wsField, "-dirty")
-            click("总览", timeout: 15)
-            expectText("放弃修改并离开", timeout: 15)
+            click(buttonMatching("总览").exists ? "总览" : "报告", timeout: 15)
+            expectExists(buttonMatching("放弃修改并离开"), timeout: 15)
             click("放弃修改并离开", timeout: 15)
+            wait("Dirty settings leave dialog dismisses", timeout: 10) { !self.buttonMatching("放弃修改并离开").exists }
             navigateSidebar("设置")
         }
 
-        if !clickOptionalButton("查看更新", timeout: 5) {
+        if !clickOptionalButton("查看更新", timeout: 5) && !clickOptionalButton("重启更新", timeout: 5) {
             click("检查更新", timeout: 15)
         }
         wait("App Update dialog reports loopback v9.9.9 update", timeout: 30) {

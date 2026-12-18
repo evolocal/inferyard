@@ -14,14 +14,26 @@ import (
 
 func clickMatchedRole(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string, pickLast bool) ui.AccessInfo {
 	t.Helper()
+	return clickMatchedRoleWhere(t, tt, role, name, pickLast, func(got string) bool { return got == name })
+}
+
+func clickMatchedRolePrefix(t *testing.T, tt *ui.Tester, role ui.AccessRole, prefix string, pickLast bool) ui.AccessInfo {
+	t.Helper()
+	return clickMatchedRoleWhere(t, tt, role, prefix, pickLast, func(got string) bool {
+		return got == prefix || strings.HasPrefix(got, prefix+" · ")
+	})
+}
+
+func clickMatchedRoleWhere(t *testing.T, tt *ui.Tester, role ui.AccessRole, desc string, pickLast bool, match func(string) bool) ui.AccessInfo {
+	t.Helper()
 	var matches []ui.AccessInfo
 	for _, info := range tt.AccessAll() {
-		if info.Role == role && info.Name == name && info.Bounds.W > 0 && info.Bounds.H > 0 {
+		if info.Role == role && match(info.Name) && info.Bounds.W > 0 && info.Bounds.H > 0 {
 			matches = append(matches, info)
 		}
 	}
 	if len(matches) == 0 {
-		t.Fatalf("missing visible %v %q", role, name)
+		t.Fatalf("missing visible %v %q", role, desc)
 	}
 	chosen := matches[0]
 	if pickLast {
@@ -128,7 +140,7 @@ func TestChatDrawersAndActionsHeadless(t *testing.T) {
 		requireTexts(t, tt, "Alpha Code Review", "Beta SQL Tuning", "Gamma Release Notes")
 
 		// Switch session from history drawer and verify active messages swap.
-		click(t, tt, "Beta SQL Tuning")
+		clickMatchedRolePrefix(t, tt, ui.RoleButton, "Beta SQL Tuning", false)
 		settleFrames(tt)
 		if s.chat.historyOpen {
 			t.Fatal("expected selecting a session to close history drawer")
@@ -317,14 +329,14 @@ func TestChatDrawersAndActionsHeadless(t *testing.T) {
 		}
 		requireNoTexts(t, tt, "Deriving O(n) prefix sum recurrence")
 
-		click(t, tt, thinkHeader)
+		clickMatchedRole(t, tt, ui.RoleButton, thinkHeader, false)
 		settleFrames(tt)
 		if !s.chatThinkingExpanded("a-1") {
 			t.Fatal("expected clicking thinking header to expand thinking block")
 		}
 		requireTexts(t, tt, "Deriving O(n) prefix sum recurrence")
 
-		click(t, tt, thinkHeader)
+		clickMatchedRole(t, tt, ui.RoleButton, thinkHeader, false)
 		settleFrames(tt)
 		if s.chatThinkingExpanded("a-1") {
 			t.Fatal("expected second thinking header click to collapse thinking block")
@@ -347,7 +359,7 @@ func TestChatDrawersAndActionsHeadless(t *testing.T) {
 		if !strings.Contains(s.chat.editingDraft, "2D prefix sums") {
 			t.Fatalf("expected inline edit textbox input to update draft, got %q", s.chat.editingDraft)
 		}
-		click(t, tt, l10n.TR("common.cancel"))
+		clickMatchedRole(t, tt, ui.RoleButton, l10n.TR("common.cancel"), false)
 		settleFrames(tt)
 		if s.chat.editingMsgID != "" {
 			t.Fatalf("expected Cancel to exit inline edit mode, still editing %q", s.chat.editingMsgID)

@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import XCTest
 
@@ -9,8 +8,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
     private static let stagedEngineRelease = "prism-b10743-adfffbe"
     private static let defaultHubPort = 48860
 
-    private var spawnedProcesses: [Process] = []
-    private var openLogHandles: [FileHandle] = []
+    private var ctrlBaseURL: URL?
 
     override var failureScreenshotName: String { "Failed remote node loopback window" }
 
@@ -26,41 +24,29 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
     }
 
     override func tearDownWithError() throws {
-        defer { terminateSpawnedProcesses() }
+        defer { stopRemoteControllerProcesses() }
         try super.tearDownWithError()
     }
 
     func testRemoteNodeLoopbackFullLifecycle() throws {
-        let cfg = try loadRemoteConfig()
+        ctrlBaseURL = try loadControllerBaseURL()
 
         // 1-2. Open Pairing modal and parse live 6-digit code + Hub port.
         let (pairCode, hubPort) = openPairingModalAndParseCodeAndPort()
         keepScreenshot("01-pairing-modal-active")
 
-        // 3. Spawn real `inferyardd node join` over loopback.
-        let joinLogURL = cfg.runDir.appendingPathComponent("join.log")
-        let joinProc = try spawnInferyardd(
-            daemonPath: cfg.daemonPath,
-            arguments: ["node", "join", pairCode, "--hub", "127.0.0.1:\(hubPort)", "--state-dir", cfg.agentDir, "--no-autostart"],
-            environment: agentEnvironment(cfg: cfg, includeServicePortStart: false),
-            logURL: joinLogURL
-        )
+        // 3. Start unsandboxed `inferyardd node join` via host loopback controller.
+        try postController("/join", payload: ["pair_code": pairCode, "hub_port": hubPort])
 
         // 4. Confirm incoming pairing card, set custom display name, approve, wait for exit 0.
-        approveIncomingPairing(joinProc: joinProc, joinLogURL: joinLogURL)
+        approveIncomingPairing()
         keepScreenshot("02-pairing-approved")
 
-        // 5. Spawn real `inferyardd node connect` over loopback.
-        let connectLogURL = cfg.runDir.appendingPathComponent("connect.log")
-        let connectProc = try spawnInferyardd(
-            daemonPath: cfg.daemonPath,
-            arguments: ["node", "connect", "--state-dir", cfg.agentDir, "--hub", "127.0.0.1:\(hubPort)"],
-            environment: agentEnvironment(cfg: cfg, includeServicePortStart: true),
-            logURL: connectLogURL
-        )
+        // 5. Start unsandboxed `inferyardd node connect` via host loopback controller.
+        try postController("/connect", payload: ["hub_port": hubPort])
 
         // 6-11. Full remote lifecycle: switcher, config, engines, models, services/tunnel/logs, remove.
-        waitRemoteNodeOnlineAndSelect(connectProc: connectProc, connectLogURL: connectLogURL)
+        waitRemoteNodeOnlineAndSelect()
         keepScreenshot("03-remote-node-online")
         verifyRemoteNodeConfigDrawer()
         verifyRemoteEnginesPage()
@@ -104,11 +90,12 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         return (code, hubPort ?? Self.defaultHubPort)
     }
 
-    private func approveIncomingPairing(joinProc: Process, joinLogURL: URL) {
+    private func approveIncomingPairing() {
         let approveBtn = buttonMatching("确认接入并进入该机器")
         wait("Pairing confirmation card appears", timeout: 25) {
-            if !joinProc.isRunning && joinProc.terminationStatus != 0 {
-                XCTFail("inferyardd node join exited early (\(joinProc.terminationStatus)):\n\(self.readLogTail(joinLogURL))")
+            let st = self.controllerStatus(name: "join")
+            if !st.running, let code = st.exitCode, code != 0 {
+                XCTFail("inferyardd node join exited early (\(code)):\n\(st.logTail)")
                 return true
             }
             return approveBtn.exists && approveBtn.isEnabled
@@ -127,22 +114,26 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         }
 
         click("确认接入并进入该机器", timeout: 15)
-        wait("inferyardd node join exits after approval", timeout: 20) { !joinProc.isRunning }
-        XCTAssertEqual(joinProc.terminationStatus, 0, "inferyardd node join failed:\n\(readLogTail(joinLogURL))")
+        wait("inferyardd node join exits after approval", timeout: 20) {
+            !self.controllerStatus(name: "join").running
+        }
+        let joinFinal = controllerStatus(name: "join")
+        XCTAssertEqual(joinFinal.exitCode, 0, "inferyardd node join failed:\n\(joinFinal.logTail)")
         wait("Pairing modal dismisses after approval", timeout: 15) {
-            !approveBtn.exists && !self.textExists("确认接入并进入该机器")
+            !approveBtn.exists && !self.anyTextContains("来源地址：")
         }
     }
 
-    private func waitRemoteNodeOnlineAndSelect(connectProc: Process, connectLogURL: URL) {
+    private func waitRemoteNodeOnlineAndSelect() {
         openNodeSwitcherPopover()
         let switchRemoteBtn = buttonMatching("切换至此机器 · \(Self.remoteDisplayName)")
         wait("Remote node \(Self.remoteDisplayName) comes online", timeout: 35) {
-            if !connectProc.isRunning {
-                XCTFail("inferyardd node connect exited (\(connectProc.terminationStatus)):\n\(self.readLogTail(connectLogURL))")
+            let st = self.controllerStatus(name: "connect")
+            if !st.running {
+                XCTFail("inferyardd node connect exited (\(st.exitCode.map(String.init) ?? "nil")):\n\(st.logTail)")
                 return true
             }
-            return switchRemoteBtn.exists && (self.textExists("2/2 在线") || !self.textExists("离线"))
+            return switchRemoteBtn.exists && self.textExists("2/2 在线")
         }
         wait("Remote node switcher row hittable", timeout: 10) { switchRemoteBtn.isHittable }
         switchRemoteBtn.click()
@@ -172,7 +163,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         // and display the scanned llama.cpp row with version/managed metadata and binary path.
         wait("Remote Engines page shows staged fake llama.cpp", timeout: 30) {
             self.anyTextContains("llama.cpp")
-                && (self.anyTextContains(Self.stagedEngineRelease) || self.anyTextContains("llama-cpp-fake"))
+                && (self.anyTextContains(Self.stagedEngineRelease) || self.anyTextContains("b10743") || self.anyTextContains("llama-cpp-fake"))
                 && self.anyTextContains("受管")
                 && !self.textExists("尚未发现可用引擎。") && !self.textExists("不可用")
         }
@@ -210,7 +201,10 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
                 XCTFail("Remote fake service failed to start")
                 return true
             }
-            return self.textExists("运行中") && self.textExists("映射到本地端口") && !self.textExists("启动中")
+            let tunnelVisible = self.textExists("映射到本地端口")
+                || self.app.checkBoxes["映射到本地端口"].firstMatch.exists
+                || self.app.switches["映射到本地端口"].firstMatch.exists
+            return self.textExists("运行中") && tunnelVisible && !self.textExists("启动中")
         }
         keepScreenshot("08-remote-service-running")
 
@@ -299,66 +293,70 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
 
     // MARK: - Helpers
 
-    private struct RemoteConfig {
-        let daemonPath, agentDir, agentLockDir, agentHome: String
-        let runDir: URL
+    private struct ControllerStatus {
+        let running: Bool
+        let exitCode: Int?
+        let logTail: String
     }
 
-    private func loadRemoteConfig() throws -> RemoteConfig {
-        let env = ProcessInfo.processInfo.environment
-        guard let daemon = env["INFERYARD_REMOTE_UI_DAEMON"], !daemon.isEmpty,
-              let agentDir = env["INFERYARD_REMOTE_UI_AGENT_DIR"], !agentDir.isEmpty,
-              let agentLock = env["INFERYARD_REMOTE_UI_AGENT_LOCK_DIR"], !agentLock.isEmpty
-        else { throw XCTSkip("Missing INFERYARD_REMOTE_UI_DAEMON / AGENT_DIR / AGENT_LOCK_DIR") }
-        let runDir = URL(fileURLWithPath: agentDir).deletingLastPathComponent()
-        let agentHomeURL = runDir.appendingPathComponent("agent-home", isDirectory: true)
-        try FileManager.default.createDirectory(at: agentHomeURL, withIntermediateDirectories: true)
-        return RemoteConfig(daemonPath: daemon, agentDir: agentDir, agentLockDir: agentLock, agentHome: agentHomeURL.path, runDir: runDir)
+    private func loadControllerBaseURL() throws -> URL {
+        guard let raw = ProcessInfo.processInfo.environment["INFERYARD_REMOTE_UI_CTRL_URL"],
+              let url = URL(string: raw), !raw.isEmpty
+        else { throw XCTSkip("Missing INFERYARD_REMOTE_UI_CTRL_URL (run via run_remote_node.py)") }
+        return url
     }
 
-    private func agentEnvironment(cfg: RemoteConfig, includeServicePortStart: Bool) -> [String: String] {
-        var env: [String: String] = [
-            "HOME": cfg.agentHome,
-            "INFERYARD_AUTOSTART_NO_SPAWN": "1",
-            "INFERYARD_HOST_LOCK_DIR": cfg.agentLockDir,
-            "PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin",
-        ]
-        if includeServicePortStart { env["INFERYARD_SERVICE_PORT_START"] = "19350" }
-        return env
+    private final class HTTPResultBox: @unchecked Sendable {
+        var data: Data?
+        var statusCode = 0
+        var error: Error?
     }
 
-    private func spawnInferyardd(
-        daemonPath: String, arguments: [String], environment: [String: String], logURL: URL
-    ) throws -> Process {
-        FileManager.default.createFile(atPath: logURL.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: logURL)
-        openLogHandles.append(handle)
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: daemonPath)
-        proc.arguments = arguments
-        proc.environment = environment
-        proc.standardOutput = handle
-        proc.standardError = handle
-        try proc.run()
-        spawnedProcesses.append(proc)
-        return proc
-    }
-
-    private func terminateSpawnedProcesses() {
-        for proc in spawnedProcesses where proc.isRunning { proc.terminate() }
-        let deadline = ProcessInfo.processInfo.systemUptime + 3.0
-        while ProcessInfo.processInfo.systemUptime < deadline && spawnedProcesses.contains(where: { $0.isRunning }) {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    private func performControllerRequest(method: String, path: String, payload: [String: Any]? = nil) throws -> [String: Any] {
+        guard let base = ctrlBaseURL, let url = URL(string: path, relativeTo: base) else {
+            throw NSError(domain: "RemoteNodeLoopbackUITests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing controller URL"])
         }
-        for proc in spawnedProcesses where proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
-        spawnedProcesses.removeAll()
-        for handle in openLogHandles { try? handle.close() }
-        openLogHandles.removeAll()
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        req.httpMethod = method
+        if let payload {
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let sem = DispatchSemaphore(value: 0)
+        let box = HTTPResultBox()
+        URLSession.shared.dataTask(with: req) { data, response, err in
+            box.data = data
+            box.statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            box.error = err
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 12)
+        if let err = box.error { throw err }
+        guard (200..<300).contains(box.statusCode) else {
+            let body = box.data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            throw NSError(domain: "RemoteNodeLoopbackUITests", code: box.statusCode, userInfo: [NSLocalizedDescriptionKey: "Controller \(method) \(path) HTTP \(box.statusCode): \(body)"])
+        }
+        guard let data = box.data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
     }
 
-    private func readLogTail(_ url: URL) -> String {
-        guard let raw = try? String(contentsOf: url, encoding: .utf8) else { return "<no log>" }
-        return raw.split(separator: "\n", omittingEmptySubsequences: false).suffix(40).joined(separator: "\n")
+    private func postController(_ path: String, payload: [String: Any]) throws {
+        _ = try performControllerRequest(method: "POST", path: path, payload: payload)
+    }
+
+    private func controllerStatus(name: String) -> ControllerStatus {
+        guard let doc = try? performControllerRequest(method: "GET", path: "/status?name=\(name)") else {
+            return ControllerStatus(running: true, exitCode: nil, logTail: "<controller status unavailable>")
+        }
+        let running = (doc["running"] as? Bool) ?? false
+        let exitCode = doc["exit_code"] as? Int
+        let logTail = (doc["log_tail"] as? String) ?? ""
+        return ControllerStatus(running: running, exitCode: exitCode, logTail: logTail)
+    }
+
+    private func stopRemoteControllerProcesses() {
+        guard ctrlBaseURL != nil else { return }
+        _ = try? performControllerRequest(method: "POST", path: "/stop", payload: [:])
     }
 
     private func openNodeSwitcherPopover() {

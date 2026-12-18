@@ -41,7 +41,9 @@ final class EnginesRealUITests: StudioUITestCase {
         click("引擎")
         expectText("已安装的引擎", timeout: 20)
         expectText("可下载引擎", timeout: 15)
-        expectText("oMLX", timeout: 15)
+        wait("oMLX catalog entry appears", timeout: 15) {
+            self.buttonMatching("版本与地址 · omlx").exists || self.textExists("oMLX")
+        }
 
         wait("All staged engines finish initial verification", timeout: 90) {
             self.textExists("已核验") && !self.textExists("核验中") && !self.anyTextContains("正在核验")
@@ -120,8 +122,8 @@ final class EnginesRealUITests: StudioUITestCase {
             }
             if family == "llama-cpp" {
                 return self.textExists("llama.cpp")
-                    && self.textExists("PrismML")
-                    && !self.textExists("b10743")
+                    && self.anyTextContains("PrismML")
+                    && !self.anyTextContains("b10743")
                     && self.textExists("已核验")
             }
             return self.textExists("已核验")
@@ -155,8 +157,46 @@ final class EnginesRealUITests: StudioUITestCase {
         click("启动服务", timeout: 15)
         waitForManagedServiceRunning(label: label, timeout: startTimeout)
         keepScreenshot("3-Services-\(label)-Running")
-        verifyServiceConnectivity(label: label)
+        verifyManagedServiceConnectivity(label: label)
         stopManagedService(label: label)
+    }
+
+    private func verifyManagedServiceConnectivity(label: String, timeout: TimeInterval = 120) {
+        let direct = buttonMatching("调用示例")
+        if direct.exists && direct.isEnabled {
+            verifyServiceConnectivity(label: label, timeout: timeout)
+            return
+        }
+        let moreBtn = app.buttons.matching(
+            NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
+                        "更多", "更多", "更多 · ", "更多 · ")
+        ).firstMatch
+        wait("Managed service overflow button exists and is hittable", timeout: 15) {
+            guard moreBtn.exists && moreBtn.isEnabled else { return false }
+            self.revealIfNeeded(moreBtn)
+            if !moreBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return moreBtn.isHittable
+        }
+        moreBtn.click()
+        let usageMenu = app.menuItems["调用示例"].firstMatch
+        let usageBtn = buttonMatching("调用示例")
+        wait("Overflow menu exposes 调用示例", timeout: 10) {
+            (usageMenu.exists && usageMenu.isHittable) || (usageBtn.exists && usageBtn.isHittable)
+        }
+        if usageMenu.exists && usageMenu.isHittable { usageMenu.click() } else { usageBtn.click() }
+        expectText("连通性测试", timeout: 10)
+        click("发一条测试请求", timeout: 15)
+        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
+        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
+            if self.anyTextContains("请求失败：") {
+                XCTFail("Connectivity test failed on running \(label) service")
+                return true
+            }
+            guard okLine.exists && replyLine.exists else { return false }
+            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
+            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
     }
 
     private func cleanWorkspaceArtifactsFromSettings() {

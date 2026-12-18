@@ -93,19 +93,23 @@ class StubState:
         }
         self.aggregates: list[JsonRow] = [
             {
-                **base_model, "suite": "zh-core", "bundle_major": "3", "sample_count": 3,
+                **base_model, "suite": "zh-core", "bundle_major": "3", "bundle_version": "3.1.0",
+                "scorer_version": "phase2.v3", "sample_count": 3, "contributor_count": 2,
                 "median_pass_rate": 0.92, "min_pass_rate": 0.88, "max_pass_rate": 0.95,
-                "median_speed_tps": 86.4, "speed_metric": "decode_tps",
+                "median_tps": 86.4, "median_speed_tps": 86.4, "speed_metric": "decode_tps",
                 "median_peak_mem_bytes": 1610612736, "median_peak_gpu_mem_bytes": 1610612736,
                 "median_decode_tps": 86.4, "median_output_tps": 84.1, "median_latency_p50_ms": 420.0,
-                "median_latency_p95_ms": 680.0, "median_context_size": 8192, "last_submitted_at": "2026-06-01T08:00:00Z",
+                "median_latency_p95_ms": 680.0, "median_context_size": 8192,
+                "updated_at": "2026-06-01T08:00:00Z", "last_submitted_at": "2026-06-01T08:00:00Z",
             },
             {
-                **base_model, "suite": "zh-svg-pelican", "bundle_major": "1", "sample_count": 2,
+                **base_model, "suite": "zh-svg-pelican", "bundle_major": "1", "bundle_version": "1.0.0",
+                "scorer_version": "phase2.v3", "sample_count": 2, "contributor_count": 1,
                 "median_pass_rate": 1.0, "min_pass_rate": 1.0, "max_pass_rate": 1.0,
-                "median_speed_tps": 78.2, "speed_metric": "decode_tps",
+                "median_tps": 78.2, "median_speed_tps": 78.2, "speed_metric": "decode_tps",
                 "median_peak_mem_bytes": 1500000000, "median_decode_tps": 78.2, "median_output_tps": 76.0,
-                "median_latency_p50_ms": 510.0, "median_context_size": 8192, "last_submitted_at": "2026-06-01T09:00:00Z",
+                "median_latency_p50_ms": 510.0, "median_context_size": 8192,
+                "updated_at": "2026-06-01T09:00:00Z", "last_submitted_at": "2026-06-01T09:00:00Z",
             },
         ]
         self.public_submissions: list[JsonRow] = [{
@@ -116,14 +120,16 @@ class StubState:
             "peak_mem_bytes": 1610612736, "peak_gpu_mem_bytes": 1610612736,
             "decode_tps": 86.4, "output_tps": 84.1, "latency_p50_ms": 420.0, "latency_p95_ms": 680.0,
             "context_size": 8192, "hardware_label": "Apple M3 Max 64 GB", "binding_confidence": "exact",
-            "visibility": "public", "note": "Seeded public submission", "created_at": "2026-06-01T08:00:00Z",
+            "visibility": "public", "note": "Seeded public submission",
+            "verified_at": "2026-06-01T08:00:00Z", "created_at": "2026-06-01T08:00:00Z",
             "submitter_login": SEED_LOGIN, "submitter_display_name": "UI Tester", "submitter_avatar_url": "",
         }]
         self.public_svgs: list[JsonRow] = [{
-            **base_model, "id": 201, "submission_id": 301, "hardware_label": "Apple M3 Max 64 GB",
+            **base_model, "id": 201, "submission_id": 301, "bundle_version": "1.0.0",
+            "speed_metric": "decode_tps", "speed_tps": 78.2, "hardware_label": "Apple M3 Max 64 GB",
             "case_id": "pelican-bike-01", "svg": PELICAN_SVG, "bytes": len(PELICAN_SVG.encode("utf-8")),
             "visibility": "public", "submitter_login": SEED_LOGIN, "submitter_display_name": "UI Tester",
-            "submitter_avatar_url": "", "created_at": "2026-06-01T09:00:00Z",
+            "submitter_avatar_url": "", "verified_at": "2026-06-01T09:00:00Z", "created_at": "2026-06-01T09:00:00Z",
         }]
         self.my_submissions: list[JsonRow] = [{
             **{k: v for k, v in self.public_submissions[0].items() if not k.startswith("submitter_")},
@@ -480,10 +486,5 @@ class FullSurfaceStubs:
     def __enter__(self) -> FullSurfaceStubs:
         return self
 
-    def __exit__(
-        self,
-        _exc_type: type[BaseException] | None,
-        _exc_val: BaseException | None,
-        _exc_tb: TracebackType | None,
-    ) -> None:
+    def __exit__(self, _t: type[BaseException] | None, _v: BaseException | None, _tb: TracebackType | None) -> None:
         self.close()
