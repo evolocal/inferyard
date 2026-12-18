@@ -67,6 +67,7 @@ func TestNodeCLIUpgradeRejectsActiveJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agent.Close() })
 	jobDir := filepath.Join(h.stateDir, "jobs", "job-active-1")
 	if err := os.MkdirAll(jobDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -106,6 +107,7 @@ func TestNodeCLIUpgradeRejectsConcurrentUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agent.Close() })
 
 	raw, _ := json.Marshal(map[string]any{"version": "0.0.46"})
 	firstErrCh := make(chan *remote.RPCError, 1)
@@ -141,6 +143,7 @@ func TestNodeCLIUpgradeBlocksConcurrentJobStartAndMutatingRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agent.Close() })
 
 	rawUpgrade, _ := json.Marshal(map[string]any{"version": "1.2.4"})
 	upgradeDone := make(chan *remote.RPCError, 1)
@@ -226,6 +229,7 @@ func TestNodeCLIUpgradeSucceedsWithoutPythonOrUV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agent.Close() })
 	cleanupUpgradedProcess(t, agent)
 
 	raw, _ := json.Marshal(map[string]any{"version": targetVer})
@@ -312,8 +316,12 @@ func TestNodeCLIUpgradeLaunchAgentHandoffOnSupersede(t *testing.T) {
 
 	oldCtx, cancelOld := context.WithCancel(context.Background())
 	oldDone := make(chan error, 1)
-	go func() { oldDone <- oldAgent.Run(oldCtx) }()
-	t.Cleanup(func() { cancelOld() })
+	oldExited := make(chan struct{})
+	go func() {
+		defer close(oldExited)
+		oldDone <- oldAgent.Run(oldCtx)
+	}()
+	t.Cleanup(func() { cancelOld(); <-oldExited })
 	waitDirectVersion(t, h.hub, h.nodeID, "0.0.46")
 
 	peer, ok := h.hub.Peer(h.nodeID)

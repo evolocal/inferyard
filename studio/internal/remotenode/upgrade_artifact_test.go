@@ -161,6 +161,7 @@ func TestNodeCLIUpgradeChecksumMismatchAndConflictingSumsFailClosed(t *testing.T
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agentMismatch.Close() })
 	raw, _ := json.Marshal(map[string]any{"version": targetVer})
 	_, rpcErr := agentMismatch.handleNodeCLIUpgrade(context.Background(), raw)
 	if rpcErr == nil || rpcErr.Code != "runtime_checksum_mismatch" {
@@ -291,6 +292,7 @@ func TestNodeCLIUpgradeRefreshesUserLocalBinSymlinkAndPreservesUnrelated(t *test
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	t.Cleanup(func() { _ = agent.Close() })
 	t.Cleanup(func() {
 		if pid, ticks := agent.LastUpgradedProcess(); pid > 0 {
 			if ticks <= 0 {

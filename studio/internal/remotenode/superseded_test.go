@@ -24,8 +24,12 @@ func TestPeerSupersededCleanExitWithoutReconnectFight(t *testing.T) {
 	}
 	directCtx, cancelDirect := context.WithCancel(context.Background())
 	directDone := make(chan error, 1)
-	go func() { directDone <- directAgent.Run(directCtx) }()
-	t.Cleanup(func() { cancelDirect() })
+	directExited := make(chan struct{})
+	go func() {
+		defer close(directExited)
+		directDone <- directAgent.Run(directCtx)
+	}()
+	t.Cleanup(func() { cancelDirect(); <-directExited })
 	waitDirectVersion(t, h.hub, h.nodeID, "0.0.45-managed")
 
 	// Start replacement direct v2 agent connecting for the same nodeID.
