@@ -128,12 +128,7 @@ func (s *viewState) renderNodeConfigRenameField(node core.NodeSnapshot) {
 			studioTextBox(&s.nodes.configNameDraft, design.TextBoxOptions{
 				Placeholder: tr("nodes.pairing.display_name_placeholder"),
 				OnSubmit:    commitName,
-			}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.rename_label")).
-				OnFocus(func(focused bool) {
-					if !focused {
-						commitName()
-					}
-				})
+			}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.rename_label"))
 			if changed {
 				outlineButton(tr("nodes.config.rename_save")).Disabled(s.busy).OnClick(commitName)
 			}
@@ -167,12 +162,7 @@ func (s *viewState) renderNodeConfigWorkspaceField(node core.NodeSnapshot) {
 					studioTextBox(&s.nodes.configWorkspaceDraft, design.TextBoxOptions{
 						Placeholder: nodeWorkspacePlaceholder(node),
 						OnSubmit:    commitWorkspace,
-					}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.workspace_label")).
-						OnFocus(func(focused bool) {
-							if !focused {
-								commitWorkspace()
-							}
-						})
+					}).Style(style.Grow(1), style.MinWidth(0)).Label(tr("nodes.config.workspace_label"))
 					if changed {
 						outlineButton(tr("nodes.config.workspace_save")).Disabled(!canSave).OnClick(commitWorkspace)
 					}

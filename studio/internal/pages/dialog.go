@@ -27,17 +27,24 @@ type drawerOptions struct {
 	OnCloseAttempt func()
 }
 
-func copyStudioText(text string) {
+func copyStudioTextAction(text string) func() {
+	owner := activeFrameViewState()
 	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return
-	}
-	if owner := activeFrameViewState(); owner != nil {
-		owner.copyToClipboardKeys(trimmed, "common.copied", "common.copy_failed")
-		return
-	}
-	if c := ui.Current(); c != nil {
-		c.WriteClipboard(trimmed)
+	return func() {
+		if trimmed == "" {
+			return
+		}
+		target := owner
+		if target == nil {
+			target = activeFrameViewState()
+		}
+		if target != nil {
+			target.copyToClipboardKeys(trimmed, "common.copied", "common.copy_failed")
+			return
+		}
+		if c := ui.Current(); c != nil {
+			c.WriteClipboard(trimmed)
+		}
 	}
 }
 
@@ -57,9 +64,7 @@ func renderDrawerIDBadge(id string, copyable bool) {
 		s.Background(t.Color.Sunken),
 		s.Hover(s.Background(t.Color.SurfaceHover)),
 		s.Pressed(s.Background(t.Color.SurfacePressed)),
-	).Label(tr("common.copy") + " " + id).OnClick(func() {
-		copyStudioText(id)
-	})
+	).Label(tr("common.copy") + " " + id).OnClick(copyStudioTextAction(id))
 	btn.Children(func() {
 		truncTextMiddleNoFocus(id, t.Type.ShellLabel, 400, t.Color.FgSecondary, true).Style(s.MinWidth(0))
 		design.Icon(remixicon.Copy).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)

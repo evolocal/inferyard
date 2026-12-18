@@ -186,9 +186,7 @@ func renderFactGridValue(item factGridItem) {
 			}
 			iconButton(remixicon.Copy, copyLabel, design.IconButtonCompact).
 				Style(style.Width(t.Control.XS), style.Height(t.Control.XS), style.Padding(0)).
-				OnClick(func() {
-					copyStudioText(copyTarget)
-				})
+				OnClick(copyStudioTextAction(copyTarget))
 		}
 	})
 }

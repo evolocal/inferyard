@@ -155,8 +155,6 @@ func activitySpinner(label string) ui.Element {
 
 const defaultCompactContainerWidth = float32(760)
 
-func compactLayout() bool { return design.CompactLayout() }
-
 // isCompactContainer reports whether el's measured (or hinted) width is below
 // threshold (scaled by active font size). Passing threshold <= 0 uses 760px.
 func isCompactContainer(el ui.Element, threshold float32) bool {
@@ -168,7 +166,7 @@ func isCompactContainer(el ui.Element, threshold float32) bool {
 
 // isCompactContent reports whether the current scoped container/content width
 // hint is below threshold (scaled by active font size). Passing threshold <= 0
-// uses 760px. Prefer this over compactLayout() inside cards, drawers, and pages.
+// uses 760px. Prefer this over design.CompactLayout() inside cards, drawers, and pages.
 func isCompactContent(threshold float32) bool {
 	if threshold <= 0 {
 		threshold = defaultCompactContainerWidth

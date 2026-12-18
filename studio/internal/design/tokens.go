@@ -83,7 +83,6 @@ const (
 	MaterialControl
 	MaterialFloating
 	MaterialModal
-	MaterialInsetBordered
 )
 
 type CardTokens struct {
@@ -262,15 +261,6 @@ func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 		// Borderless pale-fill wells inside cards, drawers, and dialogs avoid
 		// box-in-box hairlines; HighContrast restores a crisp BorderStrong stroke.
 		return InsetWell(el)
-	case MaterialInsetBordered:
-		c := safeCurrentContext()
-		if c != nil && ui.Untrack(c.Preferences).HighContrast {
-			return ApplyBorderOverlay(
-				el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.Shadow(style.BoxShadow{})),
-				1.5, t.Color.BorderStrong, t.Radius.Inset,
-			)
-		}
-		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.BorderWidth(t.Card.Border), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case MaterialCard:
 		return ApplyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
 	case MaterialControl:

@@ -220,7 +220,6 @@ func (s *viewState) renderUnifiedReportRow(report core.UnifiedReportSummary, mul
 				Icon:  remixicon.SlidersHorizontal,
 				OnClick: func() {
 					s.openSweepFromReports(sweepID, "")
-					notifyActiveView()
 				},
 			})
 		}
@@ -232,7 +231,6 @@ func (s *viewState) renderUnifiedReportRow(report core.UnifiedReportSummary, mul
 					Disabled: s.busy || !report.CanResume,
 					OnClick: func() {
 						s.runRemoteReport(report, "resume")
-						notifyActiveView()
 					},
 				},
 				moreMenuItem{
@@ -241,7 +239,6 @@ func (s *viewState) renderUnifiedReportRow(report core.UnifiedReportSummary, mul
 					Disabled: s.busy || !report.CanRerun,
 					OnClick: func() {
 						s.runRemoteReport(report, "rerun")
-						notifyActiveView()
 					},
 				},
 			)

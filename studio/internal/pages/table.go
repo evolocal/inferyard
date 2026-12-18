@@ -144,12 +144,6 @@ func insetTableBox(key string, transition bool, body func()) {
 	box.Children(func() { withContainerWidthHint(innerW, body) })
 }
 
-// numericColumn builds a right-aligned (style.End) ui.TableColumn for numeric
-// metrics, counts, durations, and percentages.
-func numericColumn(title string, minWidth float32) ui.TableColumn {
-	return ui.TableColumn{Title: title, MinWidth: minWidth, Align: style.End}
-}
-
 // numericColumnOf returns col with right-aligned (style.End) alignment preserved
 // alongside custom ID, Width, Sortable, or Fixed fields.
 func numericColumnOf(col ui.TableColumn) ui.TableColumn {
