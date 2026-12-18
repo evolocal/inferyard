@@ -101,7 +101,14 @@ class TestReleaseRunner(unittest.TestCase):
             self.assertEqual(result, 65)
 
     def test_check_desktop_cli_reports_unlocked_and_locked_states(self) -> None:
-        with patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None):
+        with (
+            patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None),
+            patch.object(
+                ui_runner_common,
+                "require_non_interactive_automation_mode",
+                return_value=None,
+            ),
+        ):
             self.assertEqual(ui_runner_common.main(["--check-desktop"]), 0)
 
         stderr = io.StringIO()
@@ -127,11 +134,71 @@ class TestReleaseRunner(unittest.TestCase):
         ):
             ui_runner_common.main(["--check-desktop"])
 
+    def test_check_desktop_cli_checks_non_interactive_automation_mode(self) -> None:
+        cmd = ["/usr/bin/automationmodetool"]
+        for stdout in (
+            (
+                "Automation Mode is disabled.\n"
+                "This device does not require user authentication to enable Automation Mode.\n"
+            ),
+            (
+                "Automation Mode is enabled.\n"
+                "This device requires user authentication to enable Automation Mode.\n"
+            ),
+        ):
+            with (
+                patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None),
+                patch.object(
+                    ui_runner_common.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=""),
+                ),
+            ):
+                self.assertEqual(ui_runner_common.main(["--check-desktop"]), 0)
+
+        for stdout, expected in (
+            (
+                (
+                    "Automation Mode is disabled.\n"
+                    "This device requires user authentication to enable Automation Mode.\n"
+                ),
+                "requires user authentication",
+            ),
+            ("", "empty output"),
+        ):
+            stderr = io.StringIO()
+            with (
+                patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None),
+                patch.object(
+                    ui_runner_common.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr=""),
+                ),
+                contextlib.redirect_stderr(stderr),
+            ):
+                code = ui_runner_common.main(["--check-desktop"])
+            self.assertEqual(code, ui_runner_common.DESKTOP_UNAVAILABLE_EXIT_CODE)
+            self.assertIn(expected, stderr.getvalue())
+
+        stderr = io.StringIO()
+        with (
+            patch.object(ui_runner_common, "require_unlocked_desktop", return_value=None),
+            patch.object(
+                ui_runner_common.subprocess,
+                "run",
+                side_effect=subprocess.CalledProcessError(1, cmd),
+            ),
+            contextlib.redirect_stderr(stderr),
+        ):
+            code = ui_runner_common.main(["--check-desktop"])
+        self.assertEqual(code, ui_runner_common.DESKTOP_UNAVAILABLE_EXIT_CODE)
+
 
 _TEST_METHODS = (
     TestReleaseRunner.test_release_runner_isolates_home_and_binds_e2e_report,
     TestReleaseRunner.test_missing_pass_receipt_is_rejected,
     TestReleaseRunner.test_check_desktop_cli_reports_unlocked_and_locked_states,
+    TestReleaseRunner.test_check_desktop_cli_checks_non_interactive_automation_mode,
 )
 
 
