@@ -260,21 +260,25 @@ final class FullSurfaceUITests: StudioUITestCase {
     func clickFirstMatching(prefix: String, timeout: TimeInterval = 15) {
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
         let btn = app.buttons.matching(pred).firstMatch
-        let grp = app.groups.matching(pred).firstMatch
-        var target = btn
-        wait("Control starting with \(prefix) exists and becomes hittable", timeout: timeout) {
-            if btn.exists && btn.isEnabled {
-                target = btn
-            } else if grp.exists && grp.isEnabled {
-                target = grp
-            } else {
-                return false
-            }
-            self.revealIfNeeded(target)
-            if !target.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return target.exists && target.isHittable
+        wait("Button starting with \(prefix) exists and becomes hittable", timeout: timeout) {
+            guard btn.exists && btn.isEnabled else { return false }
+            self.revealIfNeeded(btn)
+            if !btn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return btn.isHittable
         }
-        target.click()
+        btn.click()
+    }
+
+    func clickFirstMatchingGroup(prefix: String, timeout: TimeInterval = 15) {
+        let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
+        let grp = app.groups.matching(pred).firstMatch
+        wait("Group starting with \(prefix) exists and becomes hittable", timeout: timeout) {
+            guard grp.exists && grp.isEnabled else { return false }
+            self.revealIfNeeded(grp)
+            if !grp.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return grp.isHittable
+        }
+        grp.click()
     }
 
     func clickOptionalButton(_ label: String, timeout: TimeInterval = 5) -> Bool {
@@ -457,7 +461,7 @@ final class FullSurfaceUITests: StudioUITestCase {
         }
 
         expectText("可下载引擎", timeout: 15)
-        clickFirstMatching(prefix: "版本与地址 · ", timeout: 15)
+        clickFirstMatchingGroup(prefix: "版本与地址 · ", timeout: 15)
         wait("Engine install drawer opens", timeout: 10) {
             self.textExists("引擎详情") || self.anyTextContains("仅正式版")
         }

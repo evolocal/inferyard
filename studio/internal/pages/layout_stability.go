@@ -88,24 +88,28 @@ func updateBusyHoldSpinnerState(c *ui.Context, st *busyHoldButtonState, active b
 			st.active = true
 			st.startedAt = now
 		}
-		elapsed := now.Sub(st.startedAt)
-		if elapsed < design.LoadingDelay {
+		if st.showing {
+			// Already visible (e.g. rapid retry during LoadingMinShow): cancel pending hide
+			// without resetting shownAt so minimum display time is not restarted.
 			clearTimer()
-			st.showingSig.Set(st.showing)
+			st.showingSig.Set(true)
+		} else if elapsed := now.Sub(st.startedAt); elapsed < design.LoadingDelay {
+			clearTimer()
+			st.showingSig.Set(false)
 			st.cancel = c.After(design.LoadingDelay-elapsed, func() {
 				st.cancel = nil
 				if !st.active {
 					return
 				}
-				st.showing = true
-				st.shownAt = c.Now()
+				if !st.showing {
+					st.showing = true
+					st.shownAt = c.Now()
+				}
 				st.showingSig.Set(true)
 			})
 		} else {
 			clearTimer()
-			if !st.showing {
-				st.showing, st.shownAt = true, now
-			}
+			st.showing, st.shownAt = true, now
 			st.showingSig.Set(true)
 		}
 	} else {

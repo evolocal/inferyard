@@ -42,6 +42,24 @@ type overlaySlot struct {
 	contentShown bool
 }
 
+func sameTheme(a, b *ui.Theme) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Dark == b.Dark && a.DisableAutoDimming == b.DisableAutoDimming && a.DisabledOpacity == b.DisabledOpacity &&
+		a.Background == b.Background && a.Surface == b.Surface && a.SurfaceHover == b.SurfaceHover && a.SurfacePressed == b.SurfacePressed &&
+		a.Border == b.Border && a.BorderStrong == b.BorderStrong && a.Text == b.Text && a.TextMuted == b.TextMuted &&
+		a.Accent == b.Accent && a.AccentHover == b.AccentHover && a.AccentPressed == b.AccentPressed && a.AccentText == b.AccentText &&
+		a.InactiveAccent == b.InactiveAccent && a.Danger == b.Danger && a.Warning == b.Warning && a.Success == b.Success &&
+		a.Selection == b.Selection && a.Focus == b.Focus && a.FocusRingWidth == b.FocusRingWidth && a.FocusRingOffset == b.FocusRingOffset &&
+		a.Scrollbar == b.Scrollbar && a.ScrollbarWidth == b.ScrollbarWidth && a.ScrollbarStyle == b.ScrollbarStyle &&
+		a.Inverse == b.Inverse && a.InverseText == b.InverseText && a.Radius == b.Radius &&
+		a.FontSize == b.FontSize && a.Font == b.Font && a.Spacing == b.Spacing && a.TooltipDelay == b.TooltipDelay
+}
+
 func (s *overlaySlot) applyUpdate(th *ui.Theme, update func(*overlaySlot)) {
 	prevTheme := s.theme.Peek()
 	prevLabel := s.drawerOpts.Label
@@ -49,7 +67,7 @@ func (s *overlaySlot) applyUpdate(th *ui.Theme, update func(*overlaySlot)) {
 	update(s)
 	if s.key.kind == overlayDrawer && s.headerRev != nil {
 		nextKey := s.drawerOpts.HeaderKey
-		keepHeader := prevTheme == th &&
+		keepHeader := sameTheme(prevTheme, th) &&
 			prevLabel == s.drawerOpts.Label &&
 			nextKey != nil &&
 			s.hasHeaderKey &&
@@ -162,7 +180,7 @@ func (h *overlayHost) claim(key overlaySlotKey, open *ui.Signal[bool], th *ui.Th
 		key:         key,
 		refs:        1,
 		openSig:     open,
-		theme:       ui.NewSignal(th).OwnedWrite(),
+		theme:       ui.NewSignalFunc(th, sameTheme).OwnedWrite(),
 		dialogOpts:  ui.NewSignal(DialogFrameOptions{}).OwnedWrite(),
 		drawerWidth: ui.NewSignal(float32(0)).OwnedWrite(),
 		headerRev:   ui.NewSignal(uint64(0)).OwnedWrite(),

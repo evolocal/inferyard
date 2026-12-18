@@ -26,8 +26,9 @@ type DrawerFrameOptions struct {
 	SuspendDismiss bool
 	OnCloseAttempt func()
 	// Header renders an optional drawer header mounted outside reactive body rebuilds
-	// when hosted by OverlayHost. When HeaderKey is non-nil and unchanged across outer
-	// reactive updates, the drawer chrome and header keep their native AX elements intact.
+	// when hosted by OverlayHost. When HeaderKey is non-nil (must be comparable) and
+	// unchanged across outer reactive updates, the drawer chrome and header keep
+	// their native AX elements intact.
 	Header    func(requestClose func())
 	HeaderKey any
 }
@@ -385,13 +386,6 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 				back.OnClick(requestClose)
 				back.OverlayShortcut(0, ui.KeyEscape, requestClose)
 			}
-			headerClose := func() {
-				if options.GuardClose && options.OnCloseAttempt != nil {
-					options.OnCloseAttempt()
-					return
-				}
-				open.Set(false)
-			}
 			back.Children(func() {
 				buildDrawerPanel(
 					options,
@@ -399,7 +393,7 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 					panelWidthFor(size.Peek().Width),
 					true,
 					true,
-					headerClose,
+					requestClose,
 					build,
 				)
 			})
