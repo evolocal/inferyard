@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/preparation"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/remote"
 )
 
@@ -343,7 +343,7 @@ func (m *ServiceManager) launchPreparedService(
 	if family == "" {
 		family = plan.Engine
 	}
-	cmd.Env = buildServiceProcessEnv(os.Environ(), plan.Environment, family)
+	cmd.Env = buildServiceProcessEnvWithAccess(os.Environ(), plan.Environment, family, parsed.lanAccess)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	configureDetachedServiceCmd(cmd)
@@ -440,7 +440,15 @@ func (m *ServiceManager) finalizeImmediateExit(
 }
 
 func buildServiceProcessEnv(base []string, extra map[string]string, family string) []string {
-	merged := mergeProcessEnv(base, extra)
-	out, _ := preparation.ApplyFastStartEnvSlice(family, merged)
-	return out
+	return buildServiceProcessEnvWithAccess(base, extra, family, false)
+}
+
+func buildServiceProcessEnvWithAccess(base []string, extra map[string]string, family string, lanAccess bool) []string {
+	return supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		Base:           base,
+		Overrides:      extra,
+		Family:         family,
+		LANAccess:      lanAccess,
+		ApplyFastStart: true,
+	})
 }

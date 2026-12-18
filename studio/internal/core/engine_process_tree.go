@@ -3,15 +3,12 @@ package core
 import (
 	"cmp"
 	"inferyard/internal/preparation"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
-	"net"
 	"os"
 	"os/exec"
 	"reflect"
-	"runtime"
-	"sort"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -58,47 +55,12 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 		return nil
 	}
 	cmd.Dir = startup.WorkingDirectory
-	environment := map[string]string{}
-	for _, pair := range os.Environ() {
-		if key, value, ok := strings.Cut(pair, "="); ok && key != "" && !proctree.IsBlockedEnv(key, value) {
-			environment[key] = value
-		}
-	}
-	if runtime.GOOS != "windows" && len(environment["TMPDIR"]) > 60 {
-		if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
-			environment["TMPDIR"] = "/tmp"
-		}
-	}
-	for key, value := range startup.Environment {
-		if !proctree.IsBlockedEnv(key, value) {
-			environment[key] = value
-		}
-	}
-	if startup.Family == "vllm" && !startup.LANAccess {
-		if strings.TrimSpace(environment["VLLM_HOST_IP"]) == "" {
-			environment["VLLM_HOST_IP"] = "127.0.0.1"
-		}
-		if strings.TrimSpace(environment["GLOO_SOCKET_IFNAME"]) == "" {
-			for _, name := range []string{"lo0", "lo"} {
-				if iface, err := net.InterfaceByName(name); err == nil && iface.Flags&net.FlagLoopback != 0 {
-					environment["GLOO_SOCKET_IFNAME"] = name
-					break
-				}
-			}
-		}
-	}
-	environment = preparation.ApplyFastStartEnvDefaults(startup.Family, environment)
-	keys := make([]string, 0, len(environment))
-	for key, value := range environment {
-		if !proctree.IsBlockedEnv(key, value) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	cmd.Env = make([]string, 0, len(keys))
-	for _, key := range keys {
-		cmd.Env = append(cmd.Env, key+"="+environment[key])
-	}
+	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		Overrides:      startup.Environment,
+		Family:         startup.Family,
+		LANAccess:      startup.LANAccess,
+		ApplyFastStart: true,
+	})
 	return proctree.IsolateProcess(cmd)
 }
 

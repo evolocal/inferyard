@@ -10,7 +10,8 @@ import (
 	"fmt"
 	"io"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (
@@ -64,7 +65,7 @@ var (
 	// ErrSocketPathTooLong indicates a Unix domain socket path exceeds sun_path limits.
 	ErrSocketPathTooLong = errors.New("socket_path_too_long")
 	// ErrCredentialArgumentForbidden indicates a service start attempted to pass credentials via CLI arguments.
-	ErrCredentialArgumentForbidden = errors.New("credential_argument_forbidden")
+	ErrCredentialArgumentForbidden = supervisor.ErrCredentialArgumentForbidden
 	// ErrClientIDInUse indicates another live connection already owns the requested client_id.
 	ErrClientIDInUse = errors.New("client_id_in_use")
 )

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
@@ -122,104 +123,33 @@ type engineHealthProbeResult struct {
 	useModelsFallback bool
 }
 
-func checkMLXVLMHealthContext(ctx context.Context, client *http.Client, endpoint string) engineHealthProbeResult {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, localHealthEndpoint(endpoint)+"/health", nil)
-	if err != nil {
-		return engineHealthProbeResult{}
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return engineHealthProbeResult{}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return engineHealthProbeResult{}
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err != nil {
-		return engineHealthProbeResult{}
-	}
-	var payload struct {
-		LoadedModel       string          `json:"loaded_model"`
-		ModelReady        *bool           `json:"model_ready"`
-		PreloadInProgress *bool           `json:"preload_in_progress"`
-		PreloadFailures   json.RawMessage `json:"preload_failures"`
-	}
-	if json.Unmarshal(raw, &payload) != nil {
-		return engineHealthProbeResult{}
-	}
-	if failure := formatPreloadFailures(payload.PreloadFailures); failure != "" {
-		return engineHealthProbeResult{fatalErr: failure}
-	}
-	modelReady := payload.ModelReady != nil && *payload.ModelReady
-	inProgress := payload.PreloadInProgress != nil && *payload.PreloadInProgress
-	return engineHealthProbeResult{ready: modelReady && !inProgress, loadedModel: strings.TrimSpace(payload.LoadedModel)}
-}
-
 func probeEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM bool) engineHealthProbeResult {
 	return probeEngineHealthContextWithFallback(ctx, client, endpoint, local, family, useMLXVLM, false)
 }
 
 func probeEngineHealthContextWithFallback(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useMLXVLM, useModelsFallback bool) engineHealthProbeResult {
-	if useMLXVLM {
-		return checkMLXVLMHealthContext(ctx, client, endpoint)
+	res := supervisor.ProbeHealth(ctx, client, supervisor.HealthProbeOptions{
+		Endpoint:            endpoint,
+		AllowModelsFallback: local,
+		UseModelsFallback:   useModelsFallback,
+		RequireMLXVLM:       useMLXVLM,
+		RequireStrata:       inferyard.IsStrataServerFamily(family),
+	})
+	return engineHealthProbeResult{
+		ready:             res.Ready,
+		loadedModel:       res.ServedModel,
+		fatalErr:          res.FatalErr,
+		useModelsFallback: res.UseModelsFallback,
 	}
-	ready, fallback := checkEngineHealthStateContext(ctx, client, endpoint, local, family, useModelsFallback)
-	return engineHealthProbeResult{ready: ready, useModelsFallback: fallback}
 }
 
 func checkEngineHealth(client *http.Client, endpoint string, local bool, family string) bool {
 	return checkEngineHealthContext(context.Background(), client, endpoint, local, family)
 }
 
-func checkHTTPHealthStatus(ctx context.Context, client *http.Client, endpointURL string) (int, []byte, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL, nil)
-	if err != nil {
-		return 0, nil, false
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, false
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-	if err != nil {
-		return resp.StatusCode, nil, false
-	}
-	return resp.StatusCode, raw, true
-}
-
 func checkEngineHealthContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string) bool {
-	ready, _ := checkEngineHealthStateContext(ctx, client, endpoint, local, family, false)
-	return ready
-}
-
-func checkEngineHealthStateContext(ctx context.Context, client *http.Client, endpoint string, local bool, family string, useModelsFallback bool) (bool, bool) {
-	endpoint = localHealthEndpoint(endpoint)
-	if inferyard.IsStrataServerFamily(family) {
-		status, raw, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
-		if !ok || status < 200 || status >= 300 {
-			return false, false
-		}
-		var payload struct {
-			Service string `json:"service"`
-			Loaded  *bool  `json:"loaded"`
-		}
-		return json.Unmarshal(raw, &payload) == nil && payload.Service == "strata" && payload.Loaded != nil && *payload.Loaded, false
-	}
-	if local && useModelsFallback {
-		mStatus, _, mOK := checkHTTPHealthStatus(ctx, client, endpoint+"/v1/models")
-		return mOK && mStatus >= 200 && mStatus < 300, true
-	}
-	status, _, ok := checkHTTPHealthStatus(ctx, client, endpoint+"/health")
-	if ok && status >= 200 && status < 300 {
-		return true, false
-	}
-	if !local || !ok || (status != http.StatusNotFound && status != http.StatusMethodNotAllowed) {
-		return false, false
-	}
-	mStatus, _, mOK := checkHTTPHealthStatus(ctx, client, endpoint+"/v1/models")
-	return mOK && mStatus >= 200 && mStatus < 300, true
+	res := probeEngineHealthContextWithFallback(ctx, client, endpoint, local, family, false, false)
+	return res.ready
 }
 
 func startingProbeInterval(elapsed time.Duration) time.Duration {
@@ -240,19 +170,7 @@ func startingProbeInterval(elapsed time.Duration) time.Duration {
 }
 
 func unloadPolystrata(endpoint string) bool {
-	client := &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequest(http.MethodPost, localHealthEndpoint(endpoint)+"/unload", strings.NewReader("{}"))
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return false
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
-	return resp.StatusCode >= 200 && resp.StatusCode < 300
+	return supervisor.UnloadStrata(context.Background(), endpoint, nil)
 }
 
 func (s *Service) ServeSupported(_ context.Context) bool {

@@ -47,29 +47,6 @@ func buildInitialServiceRecord(spec serviceLaunchSpec, pid, startTicks int64) Se
 	}
 }
 
-func mergeProcessEnv(base []string, extra map[string]string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	seen := make(map[string]int, len(base))
-	for _, kv := range base {
-		if k, _, ok := strings.Cut(kv, "="); ok {
-			seen[k] = len(out)
-		}
-		out = append(out, kv)
-	}
-	for k, v := range extra {
-		entry := k + "=" + v
-		if idx, exists := seen[k]; exists {
-			out[idx] = entry
-		} else {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
 func processExitCode(cmd *exec.Cmd) int {
 	if cmd == nil || cmd.ProcessState == nil {
 		return -1
@@ -131,7 +108,7 @@ func (m *ServiceManager) probeManagedLifecycle(ctx context.Context, ms *managedS
 		defer ms.mu.Unlock()
 		return ms.record.Status == "starting" && !ms.stopping
 	}
-	ready, served, reason := waitForServiceReady(ctx, ms.record.Port, isAlive, timeout, defaultProbeInterval)
+	ready, served, reason := waitForServiceReadyWithExit(ctx, ms.record.Port, isAlive, ms.exited, timeout, defaultProbeInterval)
 	if !ready {
 		if reason == "timeout" {
 			m.handleManagedStartupTimeout(ms)
@@ -359,7 +336,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	}
 	if !alreadyExited {
 		if prevStatus == "running" && port > 0 && isStrataServiceFamily(family) && m.receipts.isLiveIdentity(pid, ticks) {
-			unloadStrataService(ctx, port)
+			unloadStrataServiceWithExit(ctx, port, ms.exited)
 		}
 		if err := m.receipts.terminateVerifiedProcessWithExit(ctx, pid, ticks, timeout, ms.exited); err != nil {
 			return ServiceRecord{}, err

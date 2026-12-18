@@ -74,22 +74,22 @@ func TestDarwinZombieAndInvalidPIDs(t *testing.T) {
 	}
 }
 
-func TestDarwinTableLibprocMatchesPSFallbackForSelf(t *testing.T) {
+func TestDarwinTableFreshMatchesCachedTableForSelf(t *testing.T) {
 	selfPID := int64(os.Getpid())
-	libRows, err := tableViaLibproc()
+	freshRows, err := TableFresh()
 	if err != nil {
-		t.Fatalf("tableViaLibproc: %v", err)
+		t.Fatalf("TableFresh: %v", err)
 	}
-	psRows, err := tableViaPS()
+	cachedRows, err := Table()
 	if err != nil {
-		t.Fatalf("tableViaPS: %v", err)
+		t.Fatalf("Table: %v", err)
 	}
-	libIdx := slices.IndexFunc(libRows, func(r Row) bool { return r.PID == selfPID })
-	psIdx := slices.IndexFunc(psRows, func(r Row) bool { return r.PID == selfPID })
-	if libIdx < 0 || psIdx < 0 {
-		t.Fatalf("self PID %d missing: libIdx=%d psIdx=%d", selfPID, libIdx, psIdx)
+	freshIdx := slices.IndexFunc(freshRows, func(r Row) bool { return r.PID == selfPID })
+	cachedIdx := slices.IndexFunc(cachedRows, func(r Row) bool { return r.PID == selfPID })
+	if freshIdx < 0 || cachedIdx < 0 {
+		t.Fatalf("self PID %d missing: freshIdx=%d cachedIdx=%d", selfPID, freshIdx, cachedIdx)
 	}
-	if libRows[libIdx] != psRows[psIdx] {
-		t.Fatalf("self row mismatch: libproc=%+v ps=%+v", libRows[libIdx], psRows[psIdx])
+	if freshRows[freshIdx] != cachedRows[cachedIdx] {
+		t.Fatalf("self row mismatch: fresh=%+v cached=%+v", freshRows[freshIdx], cachedRows[cachedIdx])
 	}
 }

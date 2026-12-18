@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
+	"inferyard/internal/supervisor"
 )
 
 const (
@@ -24,7 +24,6 @@ const (
 	defaultProbeInterval    = 250 * time.Millisecond
 	defaultGracefulStopWait = 5 * time.Second
 	defaultStartPort        = 48857
-	strataUnloadTimeout     = 2 * time.Second
 )
 
 // ServiceEndpoint describes a running managed service owned by ServiceSupervisor.
@@ -115,6 +114,12 @@ func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) 
 		if reason == "timeout" {
 			return ServiceEndpoint{}, errors.New("startup_timeout")
 		}
+		if detail, ok := strings.CutPrefix(reason, supervisor.PreloadFailureReasonPrefix); ok {
+			if detail != "" {
+				return ServiceEndpoint{}, errors.New("model_preload_failed: " + detail)
+			}
+			return ServiceEndpoint{}, errors.New("model_preload_failed")
+		}
 		return ServiceEndpoint{}, errors.New("engine_start_failed")
 	}
 	s.mu.Lock()
@@ -163,9 +168,12 @@ func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) b
 	if !processIdentityMatches(pid, ticks) {
 		return false
 	}
-	var healthUnsupported bool
-	ready, _ := s.probeOnce(ctx, port, 1500*time.Millisecond, &healthUnsupported)
-	if !ready {
+	res := supervisor.ProbeHealth(ctx, s.httpClient, supervisor.HealthProbeOptions{
+		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", port),
+		AllowModelsFallback: true,
+		Timeout:             1500 * time.Millisecond,
+	})
+	if !res.Ready {
 		return false
 	}
 	if exitedCh != nil {
@@ -349,8 +357,8 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
 
-	if prevStatus == "running" && port > 0 && isStrataFamily(family) && processIdentityMatches(pid, ticks) {
-		s.bestEffortStrataUnload(port, exitedCh)
+	if prevStatus == "running" && port > 0 && supervisor.IsStrataFamily(family) && processIdentityMatches(pid, ticks) {
+		supervisor.UnloadStrata(context.Background(), fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
 	}
 
 	reason := terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
@@ -431,50 +439,4 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 		return nil
 	}
 	return removeMatrixDirectChild(s.root, dir)
-}
-
-func isStrataFamily(family string) bool {
-	switch strings.ToLower(strings.TrimSpace(family)) {
-	case "strata", "polystrata", "polystrata-server":
-		return true
-	default:
-		return false
-	}
-}
-
-func (s *ServiceSupervisor) bestEffortStrataUnload(port int, exitedCh <-chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), strataUnloadTimeout)
-	defer cancel()
-	if exitedCh != nil {
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-exitedCh:
-				cancel()
-			case <-done:
-			}
-		}()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/unload", port), nil)
-	if err != nil {
-		return
-	}
-	client := &http.Client{
-		Timeout: strataUnloadTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DisableKeepAlives:     true,
-			ResponseHeaderTimeout: strataUnloadTimeout,
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
 }

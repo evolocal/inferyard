@@ -4,9 +4,7 @@ package core
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,62 +14,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	darwinProcPIDTaskInfo            = 4
-	darwinProcTaskInfoSize           = 96
-	darwinGiBBytes                   = 1024.0 * 1024.0 * 1024.0
-	darwinRenameSwap          uint32 = 0x00000002
+	darwinRenameSwap uint32 = 0x00000002
 )
-
-type darwinLibprocFuncs struct {
-	pidinfo func(pid int32, flavor int32, arg uint64, buf unsafe.Pointer, size int32) int32
-}
-
-var loadDarwinLibproc = sync.OnceValues(func() (darwinLibprocFuncs, error) {
-	handle, err := purego.Dlopen("/usr/lib/libproc.dylib", purego.RTLD_NOW|purego.RTLD_LOCAL)
-	if err != nil {
-		return darwinLibprocFuncs{}, err
-	}
-	var fn darwinLibprocFuncs
-	purego.RegisterLibFunc(&fn.pidinfo, handle, "proc_pidinfo")
-	return fn, nil
-})
-
-func sampleProcessTreeRSSNativeGB(pids []int) (*float64, bool) {
-	if len(pids) == 0 {
-		return nil, true
-	}
-	fn, err := loadDarwinLibproc()
-	if err != nil {
-		return nil, false
-	}
-	var totalBytes uint64
-	found := false
-	var taskBuf [darwinProcTaskInfoSize]byte
-	for _, pid := range pids {
-		if pid <= 0 || pid > math.MaxInt32 {
-			continue
-		}
-		if fn.pidinfo(int32(pid), darwinProcPIDTaskInfo, 0, unsafe.Pointer(&taskBuf[0]), darwinProcTaskInfoSize) != darwinProcTaskInfoSize {
-			continue
-		}
-		if rss := binary.LittleEndian.Uint64(taskBuf[8:16]); rss > 0 {
-			totalBytes += rss
-			found = true
-		}
-	}
-	if !found || totalBytes == 0 {
-		return nil, true
-	}
-	rounded := max(math.Round((float64(totalBytes)/darwinGiBBytes)*100)/100, 0.01)
-	return &rounded, true
-}
 
 type darwinSwapFunc func(appDir, stageApp string) error
 

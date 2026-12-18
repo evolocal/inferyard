@@ -4,50 +4,12 @@ package core
 
 import (
 	"context"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 )
-
-func sampleProcessTreeRSSNativeGB(pids []int) (*float64, bool) {
-	if len(pids) == 0 {
-		return nil, true
-	}
-	pageSize := int64(os.Getpagesize())
-	if pageSize <= 0 {
-		pageSize = 4096
-	}
-	var totalBytes int64
-	found := false
-	for _, pid := range pids {
-		if pid <= 0 {
-			continue
-		}
-		raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/statm")
-		if err != nil {
-			continue
-		}
-		fields := strings.Fields(string(raw))
-		if len(fields) < 2 {
-			continue
-		}
-		rssPages, err := strconv.ParseInt(fields[1], 10, 64)
-		if err != nil || rssPages <= 0 {
-			continue
-		}
-		totalBytes += rssPages * pageSize
-		found = true
-	}
-	if !found || totalBytes <= 0 {
-		return nil, true
-	}
-	rounded := max(math.Round((float64(totalBytes)/bytesPerGiB)*100)/100, 0.01)
-	return &rounded, true
-}
 
 func inspectPlatformInstallTarget(exePath string) updateInstallTarget {
 	return inspectWritableDirInstallTarget(exePath)

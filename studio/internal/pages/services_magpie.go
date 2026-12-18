@@ -342,7 +342,7 @@ func (s *viewState) renderMagpieDialogHeader(title string) {
 	badgeText, badgeKind := magpieStatusBadgeInfo(s.magpie.lastStatus)
 	hRow(t.Space.Rel.Group, func() {
 		brandIconBox(32, t.Radius.SM, func() {
-			ui.Icon(svgBrandMagpie).Style(style.Width(20), style.Height(20), style.NoShrink(true), style.TextColor(t.Color.FgPrimary))
+			ui.Icon(magpieBrandIcon()).Style(style.Width(20), style.Height(20), style.NoShrink(true), style.TextColor(t.Color.FgPrimary))
 		})
 		hWrap(t.Space.Rel.Tight, func() {
 			heading(title, 2)

@@ -1,6 +1,6 @@
 //go:build windows
 
-package remotenode
+package supervisor
 
 import (
 	"context"
@@ -30,7 +30,7 @@ type winProcessMemoryCounters struct {
 	PeakPagefileUsage          uintptr
 }
 
-func samplePIDsRSSBytes(_ context.Context, pids []int) (int64, bool) {
+func samplePIDsRSSBytesPlatform(_ context.Context, pids []int) (int64, bool) {
 	var total int64
 	measured := false
 	for _, pid := range pids {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
 )
 
 type spawnedProcess struct {
@@ -62,24 +62,7 @@ func validateStartParams(params StartServiceParams) error {
 	if params.Retention != RetentionKeepOnExit && params.Retention != RetentionStopWithOwner {
 		return fmt.Errorf("invalid retention: %q", params.Retention)
 	}
-	if proctree.HasEmbeddedURLCredentials(params.Cmd) {
-		return fmt.Errorf("%w: credential value in command", ErrCredentialArgumentForbidden)
-	}
-	return validateServiceArgsCredentials(params.Args)
-}
-
-func validateServiceArgsCredentials(args []string) error {
-	for _, arg := range args {
-		option, val, _ := strings.Cut(strings.ToLower(strings.TrimSpace(arg)), "=")
-		switch option {
-		case "--api-key", "--api-key-file", "--password", "--token", "-hft", "--hf-token":
-			return fmt.Errorf("%w: forbidden argument %q", ErrCredentialArgumentForbidden, option)
-		}
-		if strings.HasPrefix(option, "sk-") || strings.HasPrefix(val, "sk-") || proctree.HasEmbeddedURLCredentials(arg) {
-			return fmt.Errorf("%w: credential value in arguments", ErrCredentialArgumentForbidden)
-		}
-	}
-	return nil
+	return supervisor.ValidateCommandCredentials(params.Cmd, params.Args)
 }
 
 func (d *Daemon) reserveServiceStart(serviceID string) error {

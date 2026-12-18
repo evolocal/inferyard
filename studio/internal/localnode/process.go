@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
 
-	"inferyard/internal/preparation"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 )
 
 // ProcessOps abstracts OS process inspection and signaling so unit tests can inject
@@ -181,52 +180,18 @@ func cleanupOrphanChild(ops ProcessOps, cmd *exec.Cmd, pid, ticks int64) {
 	_ = cmd.Wait()
 }
 
-// scrubbedChildEnv mirrors Studio core's engine_process_tree child env filtering so
-// secrets, tokens, URL credentials, and unsafe loader hooks never leak into spawned services.
+// scrubbedChildEnv delegates to supervisor.SanitizeProcessEnv so secrets,
+// tokens, URL credentials, and unsafe loader hooks never leak into spawned services.
 func scrubbedChildEnv(extra []string) []string {
 	return scrubbedChildEnvForFamily(extra, "")
 }
 
 func scrubbedChildEnvForFamily(extra []string, family string) []string {
-	environment := make(map[string]string)
-	applyScrubbedEnvPairs(environment, os.Environ(), false)
-	applyScrubbedEnvPairs(environment, extra, true)
-	if strings.TrimSpace(family) != "" {
-		environment = preparation.ApplyFastStartEnvDefaults(family, environment)
-	}
-
-	keys := make([]string, 0, len(environment))
-	for key := range environment {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
-		out = append(out, key+"="+environment[key])
-	}
-	return out
-}
-
-func applyScrubbedEnvPairs(dst map[string]string, pairs []string, deleteBlocked bool) {
-	for _, pair := range pairs {
-		key, value, ok := parseSafeEnvPair(pair)
-		if !ok {
-			continue
-		}
-		if proctree.IsBlockedEnv(key, value) {
-			if deleteBlocked {
-				delete(dst, key)
-			}
-			continue
-		}
-		dst[key] = value
-	}
-}
-
-func parseSafeEnvPair(pair string) (string, string, bool) {
-	key, value, ok := strings.Cut(pair, "=")
-	if !ok || key == "" || strings.ContainsRune(key, 0) || strings.ContainsRune(value, 0) {
-		return "", "", false
-	}
-	return key, value, true
+	return supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		ExtraPairs:         extra,
+		Family:             family,
+		LANAccess:          true,
+		SkipLongTmpRewrite: true,
+		ApplyFastStart:     strings.TrimSpace(family) != "",
+	})
 }
