@@ -135,12 +135,32 @@ func TestCandidateCreateCommunityWorkspaceAndModelSourceParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashFile gguf: %v", err)
 	}
-	preflightOut := filepath.Join(ws, "preflight", "run-1")
-	if _, err := platforms.InspectDevice(context.Background(), platforms.InspectDeviceOptions{
-		ModelPath: gguf, OutDir: preflightOut, NoModelsRoots: true,
-	}); err != nil {
-		t.Fatalf("InspectDevice: %v", err)
+	mockDarwinHW := func(_ context.Context, diskPath string) (map[string]any, error) {
+		return map[string]any{
+			"platform": "Darwin", "apple_silicon": true, "logical_cpus": int64(8),
+			"memory_available_bytes": int64(32 * 1024 * 1024 * 1024),
+			"disk_free_bytes":        int64(100 * 1024 * 1024 * 1024), "disk_path": diskPath,
+			"gpu": map[string]any{"devices": []any{map[string]any{"name": "Apple M3", "metal_supported": true}}},
+		}, nil
 	}
+	hw, err := mockDarwinHW(context.Background(), ws)
+	if err != nil {
+		t.Fatalf("mockDarwinHW: %v", err)
+	}
+	models, err := platforms.DiscoverModels(context.Background(), nil, gguf)
+	if err != nil {
+		t.Fatalf("DiscoverModels: %v", err)
+	}
+	rec := platforms.Recommend(hw, models, false)
+	if rec["status"] != "recommended" {
+		t.Fatalf("expected deterministic preflight recommended, got %+v", rec)
+	}
+	writeJSONFixture(t, filepath.Join(ws, "preflight", "run-1", "device-preflight.json"), map[string]any{
+		"kind":           platforms.PreflightKind,
+		"hardware":       hw,
+		"models":         models,
+		"recommendation": rec,
+	})
 	srcRecord := writeJSONFixture(t, filepath.Join(tmp, "source.json"), map[string]any{
 		"definition":   provisioning.ModelSourceDefinitionV3,
 		"parser":       provisioning.ModelSourceParser,
@@ -160,6 +180,8 @@ func TestCandidateCreateCommunityWorkspaceAndModelSourceParity(t *testing.T) {
 		Out:               filepath.Join(ws, "candidates", "ws-cand"),
 		ModelSourceRecord: srcRecord,
 		Port:              IntPtr(48929),
+		EnvSnapshot:       candStubEnv,
+		HardwareProbe:     mockDarwinHW,
 	}, false)
 
 	// Tampered model-source size rejected with model_source_metadata_mismatch.
@@ -180,6 +202,8 @@ func TestCandidateCreateCommunityWorkspaceAndModelSourceParity(t *testing.T) {
 		Engine:            llamaExe,
 		Out:               filepath.Join(ws, "candidates", "ws-bad"),
 		ModelSourceRecord: badSrc,
+		EnvSnapshot:       candStubEnv,
+		HardwareProbe:     mockDarwinHW,
 	})
 	candRequirePrepReason(t, err, "model_source_metadata_mismatch")
 }

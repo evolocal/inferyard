@@ -252,3 +252,54 @@ func TestDeviceCheckModelFileDiskSpaceAndStarter(t *testing.T) {
 		})
 	}
 }
+
+func TestRecommendSmallModelFitsTight8GBAppleSiliconAndBlocksInsufficientRAM(t *testing.T) {
+	smolModel := map[string]any{
+		"path":                  "/m/smollm2-135m.gguf",
+		"name":                  "SmolLM2 135M Instruct",
+		"status":                "available",
+		"size_bytes":            int64(105454144),
+		"context_length":        int64(8192),
+		"block_count":           int64(30),
+		"head_count_kv":         int64(3),
+		"head_dim":              int64(64),
+		"kv_elements_per_token": int64(11520),
+	}
+	hw8G := func(avail int64) map[string]any {
+		hw := darwinM5Pro64G()
+		hw["cpu_model"] = "Apple M2"
+		hw["memory_total_bytes"] = int64(8 * GIB)
+		hw["memory_available_bytes"] = avail
+		hw["gpu"] = map[string]any{"devices": []any{map[string]any{"name": "Apple M2", "vendor": "apple", "metal_supported": true}}}
+		return hw
+	}
+
+	// 8GB Apple Silicon host with ~1.64 GiB available must recommend SmolLM2-135M with 1 GiB reserve.
+	recFit := Recommend(hw8G(1758281728), []map[string]any{smolModel}, false)
+	if recFit["status"] != "recommended" {
+		t.Fatalf("expected small model recommended on 8GB Mac with 1.64 GiB free, got %+v", recFit)
+	}
+	sel := asMap(recFit["selected"])
+	if sel["mode"] != "metal" || asInt64Default(sel["min_available_memory_bytes"], 0) != GIB {
+		t.Fatalf("unexpected selected candidate on 8GB Mac: %+v", sel)
+	}
+
+	// Genuinely insufficient RAM (~1.10 GiB free < ~1.29 GiB startup+reserve) must still block.
+	recLow := Recommend(hw8G(1181116006), []map[string]any{smolModel}, false)
+	if recLow["status"] != "blocked" || recLow["reason"] != "insufficient_host_memory" {
+		t.Fatalf("expected insufficient_host_memory at 1.10 GiB free, got %+v", recLow)
+	}
+
+	// Larger 4 GiB model on 4.5 GiB free must still block (weights+KV + 1 GiB reserve > 4.5 GiB).
+	largeModel := map[string]any{
+		"path":           "/m/qwen-4g.gguf",
+		"name":           "Qwen 4G",
+		"status":         "available",
+		"size_bytes":     int64(4 * GIB),
+		"context_length": int64(8192),
+	}
+	recLarge := Recommend(hw8G(4*GIB+512*MIB), []map[string]any{largeModel}, false)
+	if recLarge["status"] != "blocked" || recLarge["reason"] != "insufficient_host_memory" {
+		t.Fatalf("expected insufficient_host_memory for 4 GiB model on 4.5 GiB free, got %+v", recLarge)
+	}
+}
