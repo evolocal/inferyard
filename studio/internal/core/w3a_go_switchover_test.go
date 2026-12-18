@@ -127,7 +127,7 @@ func TestW3aStudioUseHFMirrorRoutesRealResolveAndAcquireThroughMirror(t *testing
 	}
 
 	// 2. Real provisioning with HF mirror endpoint bypasses configured download_proxy directly.
-	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("null")})
 	mustAPI(t, apiErr)
 	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
@@ -142,6 +142,8 @@ func TestW3aStudioUseHFMirrorRoutesRealResolveAndAcquireThroughMirror(t *testing
 	}
 
 	// 3. Disabling HF mirror routes ResolveModelURL through download_proxy to huggingface.co:443.
+	_, apiErr = s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
+	mustAPI(t, apiErr)
 	t.Setenv("HF_ENDPOINT", "")
 	if _, rErr := s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", ""); rErr == nil {
 		t.Fatal("expected ResolveModelURL(mirror=false) to fail against 502 proxy")

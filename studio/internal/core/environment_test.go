@@ -135,7 +135,9 @@ func TestStartAutoEnvironmentSetupMarksFailedWorkspaceAndRestartsOnSettingsChang
 	}
 
 	failInit.Store(false)
-	rawSource, _ := json.Marshal(DownloadSourceHuggingFace)
+	// The default model download source is Hugging Face, so switch to ModelScope to make
+	// this an actual settings change.
+	rawSource, _ := json.Marshal(DownloadSourceModelScope)
 	_, apiErr := svc.UpdateSettings(map[string]json.RawMessage{"download_source": rawSource})
 	mustAPI(t, apiErr)
 

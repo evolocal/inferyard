@@ -23,15 +23,19 @@ var (
 // ModelAcquireOptions configures AcquireModel for single-file, multi-shard GGUF, directory,
 // and catalog artifact ID model downloads.
 type ModelAcquireOptions struct {
-	Source         string        // catalog artifact ID, pinned URL, or unpinned HF/ModelScope URL
-	OutDir         string
-	Kind           string        // "", "auto", "gguf", "ninfer", "directory"
-	Mirror         string        // "", "huggingface", "modelscope"
-	TokenEnv       string
-	Timeout        time.Duration // default 1800s
-	ProxyOrigin    string
-	HFEndpoint     string
-	Resume         bool
+	Source      string // catalog artifact ID, pinned URL, or unpinned HF/ModelScope URL
+	OutDir      string
+	Kind        string // "", "auto", "gguf", "ninfer", "directory"
+	Mirror      string // "", "huggingface", "modelscope"
+	TokenEnv    string
+	Timeout     time.Duration // default 1800s
+	ProxyOrigin string
+	HFEndpoint  string
+	Resume      bool
+	// RestartInPlace allows reusing an output directory left behind by a failed attempt
+	// while every file restarts from zero. It exists for the mirror fallback retry so a
+	// partially downloaded mirror file can never be spliced with official bytes.
+	RestartInPlace bool
 	RequirePinned  bool                 // when true, rejects unpinned URLs (matching strict CLI `model acquire`)
 	ExpectedSHA256 string               // optional expected primary file SHA-256; falls back to catalog SHA-256 when empty
 	Companions     []ModelCompanionSpec // optional explicit companion files; auto-resolved from catalog when nil
@@ -39,6 +43,9 @@ type ModelAcquireOptions struct {
 	OnProgress     ProgressCallback
 	Client         *HTTPClient
 }
+
+// outDirResume reports whether an existing output directory may be reused.
+func (o ModelAcquireOptions) outDirResume() bool { return o.Resume || o.RestartInPlace }
 
 func utcNowISO() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05Z")
@@ -181,7 +188,7 @@ func bundleResponse(outPath, modelPath, kind string, totalBytes int64, manifestS
 		"out": outPath, "model": modelPath, "kind": kind,
 		"source_record": filepath.Join(outPath, "source.json"),
 		"manifest":      filepath.Join(outPath, "model-assets.json"),
-		"bytes": totalBytes, "sha256": manifestSHA,
+		"bytes":         totalBytes, "sha256": manifestSHA,
 		"ready_to_run": false, "model_requests_sent": 0,
 	}
 	for k, v := range extra {
@@ -238,7 +245,7 @@ func acquireSingleFileModel(
 	name := sourceFilename(source.Path)
 	temporary := name + ".part"
 	outPath, err := openOutputDirectoryChecked(
-		opts.OutDir, opts.Resume,
+		opts.OutDir, opts.outDirResume(),
 		map[string]bool{temporary: true, "source.json.part": true},
 		map[string]bool{name: true, "source.json": true},
 	)
@@ -292,7 +299,7 @@ func acquireSingleFileModel(
 	return map[string]any{
 		"out": outPath, "model": filepath.Join(outPath, name),
 		"source_record": filepath.Join(outPath, "source.json"),
-		"bytes": dlRes.Bytes, "sha256": dlRes.SHA256,
+		"bytes":         dlRes.Bytes, "sha256": dlRes.SHA256,
 		"ready_to_run": false, "model_requests_sent": 0,
 	}, nil
 }
@@ -412,7 +419,7 @@ func preflightModelAcquire(opts ModelAcquireOptions) (modelAcquirePreflight, err
 	if err != nil {
 		return modelAcquirePreflight{}, err
 	}
-	if err := preflightModelAcquireOutDir(opts.OutDir, opts.Resume, preflightCompanionFinalNames(finalName, companions)...); err != nil {
+	if err := preflightModelAcquireOutDir(opts.OutDir, opts.outDirResume(), preflightCompanionFinalNames(finalName, companions)...); err != nil {
 		return modelAcquirePreflight{}, err
 	}
 	return modelAcquirePreflight{
@@ -430,45 +437,85 @@ func PreflightModelAcquire(opts ModelAcquireOptions) error {
 
 // AcquireModel downloads a single-file (.gguf/.ninfer), multi-shard GGUF, or directory model
 // (from a catalog artifact ID or HF/ModelScope URL) atomically into opts.OutDir.
+//
+// When the attempt runs against a Hugging Face mirror and fails with a mirror-side cause
+// (timeout, connection, rate limit, 5xx, missing pinned revision, or missing credentials),
+// the same pinned revision is retried exactly once against the official endpoint. The
+// retry never resumes: a partially downloaded mirror file is discarded so bytes from two
+// sources can never be spliced into one file.
 func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any, error) {
+	res, sourceURL, fromHF, err := acquireModelOnce(ctx, opts)
+	if err == nil {
+		return res, nil
+	}
+	cause, ok := shouldFallbackToOfficial(ctx, opts, sourceURL, fromHF, err)
+	if !ok {
+		return nil, err
+	}
+	fallback := opts
+	fallback.HFEndpoint = officialHFEndpoint
+	fallback.Resume = false
+	fallback.RestartInPlace = true
+	res, _, _, fbErr := acquireModelOnce(ctx, fallback)
+	if fbErr != nil {
+		return nil, fbErr
+	}
+	if res != nil {
+		res["mirror_fallback"] = true
+		res["mirror_fallback_from"] = effectiveHFEndpoint(opts.HFEndpoint)
+		res["mirror_fallback_to"] = officialHFEndpoint
+		res["mirror_fallback_cause"] = cause
+	}
+	return res, nil
+}
+
+func acquireModelOnce(ctx context.Context, opts ModelAcquireOptions) (map[string]any, string, bool, error) {
 	pre, err := preflightModelAcquire(opts)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
 	}
 	kind, token, sourceURL := pre.kind, pre.token, pre.sourceURL
 	opts.Timeout = pre.timeout
 	opts.ExpectedSHA256 = pre.primaryExpectedSHA256
 	isHFSource := sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
+	if isHFSource {
+		token = tokenForPlatform("huggingface", token, opts.HFEndpoint)
+	}
 	client := opts.Client
 	if client == nil {
 		if client, err = newHTTPClientForHF(opts.ProxyOrigin, opts.HFEndpoint, isHFSource, pre.timeout); err != nil {
-			return nil, err
+			return nil, sourceURL, isHFSource, err
 		}
 		defer client.CloseIdleConnections()
 	}
 	if !opts.RequirePinned {
 		resolvedURL, resolvedKind, err := maybeResolveUnpinnedURL(ctx, sourceURL, kind, opts, client)
 		if err != nil {
-			return nil, err
+			return nil, sourceURL, isHFSource, err
 		}
 		sourceURL, kind = resolvedURL, resolvedKind
+		isHFSource = sourceURLIsHuggingFace(sourceURL, opts.HFEndpoint)
 	}
 	emitter := NewProgressEmitter(opts.ProgressStream, opts.OnProgress)
 	if isDirectoryAcquireTarget(kind, sourceURL) {
-		return acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
+		res, err := acquireDirectoryModel(ctx, sourceURL, opts, token, client, emitter)
+		return res, sourceURL, isHFSource, err
 	}
 	source, err := parseSourceWithEndpoint(sourceURL, opts.HFEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, sourceURL, isHFSource, err
 	}
 	if err := validateSingleFileKind(source.Path, kind); err != nil {
-		return nil, err
+		return nil, sourceURL, isHFSource, err
 	}
 	if _, _, _, isShard := platforms.ParseGGUFShardFilename(sourceFilename(source.Path)); isShard {
-		return acquireShardedGGUF(ctx, source, pre.companions, opts, token, client, emitter)
+		res, err := acquireShardedGGUF(ctx, source, pre.companions, opts, token, client, emitter)
+		return res, sourceURL, isHFSource, err
 	}
 	if len(pre.companions) > 0 {
-		return acquireBundledGGUFWithCompanions(ctx, source, pre.companions, opts, token, client, emitter)
+		res, err := acquireBundledGGUFWithCompanions(ctx, source, pre.companions, opts, token, client, emitter)
+		return res, sourceURL, isHFSource, err
 	}
-	return acquireSingleFileModel(ctx, source, opts, token, client, emitter)
+	res, err := acquireSingleFileModel(ctx, source, opts, token, client, emitter)
+	return res, sourceURL, isHFSource, err
 }

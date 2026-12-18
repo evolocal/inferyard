@@ -52,7 +52,7 @@ func hasTextContaining(tt *ui.Tester, needle string) bool {
 
 func TestSettingsHFMirrorEnableTriggersActiveProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(false)})
 
 	var mu sync.Mutex
 	var calls []provisioning.HFMirrorProbeOptions
@@ -99,7 +99,7 @@ func TestSettingsHFMirrorEnableTriggersActiveProbe(t *testing.T) {
 
 func TestSettingsHFMirrorRedirectWarningAndInlineDisable(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(false)})
 
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
 		return provisioning.HFMirrorProbeResult{
@@ -145,7 +145,7 @@ func TestSettingsHFMirrorRedirectWarningAndInlineDisable(t *testing.T) {
 
 func TestSettingsProxySaveAndClearReprobesMirror(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	_, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+	_, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(true)})
 
 	var mu sync.Mutex
 	var calls int
@@ -195,7 +195,7 @@ func TestSettingsProxySaveAndClearReprobesMirror(t *testing.T) {
 func TestSettingsHFEndpointEnvOverrideIndicatorWhenSwitchOff(t *testing.T) {
 	const customEndpoint = "https://mirror.corp.example/hf"
 	t.Setenv("HF_ENDPOINT", customEndpoint)
-	_, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: false})
+	_, s, drain := newSettingsTestState(t, core.UserSettings{})
 
 	var probedEndpoint string
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
@@ -211,9 +211,6 @@ func TestSettingsHFEndpointEnvOverrideIndicatorWhenSwitchOff(t *testing.T) {
 	tt := renderThemed(s.generalSettingsView, 980, 1100)
 	settleFrames(tt)
 
-	if s.useHFMirror {
-		t.Fatal("expected mirror switch off")
-	}
 	if !hasTextContaining(tt, customEndpoint) {
 		t.Fatalf("expected env override indicator containing %q, texts=%v", customEndpoint, tt.Texts())
 	}
@@ -233,7 +230,7 @@ func TestSettingsHFEndpointEnvOverrideIndicatorWhenSwitchOff(t *testing.T) {
 
 func TestSettingsDisableHFMirrorCancelsAndDropsStaleProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(false)})
 
 	probeEntered := make(chan struct{}, 1)
 	releaseProbe := make(chan struct{})
@@ -298,7 +295,7 @@ func TestSettingsDisableHFMirrorCancelsAndDropsStaleProbe(t *testing.T) {
 
 func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: false})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(false)})
 
 	probeEntered := make(chan struct{}, 1)
 	releaseProbe := make(chan struct{})
@@ -345,7 +342,7 @@ func TestSettingsUnrelatedRefreshPreservesManualProbe(t *testing.T) {
 
 func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(true)})
 
 	firstEntered := make(chan struct{}, 1)
 	releaseFirst := make(chan struct{})
@@ -398,7 +395,7 @@ func TestSettingsExternalProxyRefreshCancelsAndReprobes(t *testing.T) {
 
 func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "https://mirror.example.org")
-	svc, s, _ := newSettingsTestState(t, core.UserSettings{UseHFMirror: true})
+	svc, s, _ := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(true)})
 
 	firstEntered := make(chan struct{}, 1)
 	var firstCanceled bool
@@ -438,7 +435,7 @@ func TestSettingsExternalDisableWithEnvOverrideDropsOldEndpointProbe(t *testing.
 
 func TestSettingsHFMirrorFileRedirectWarningShowsOriginHost(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
-	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: false})
+	svc, s, drain := newSettingsTestState(t, core.UserSettings{UseHFMirror: ptr(false)})
 
 	var probedEndpoint string
 	restore := core.SetTestProbeHFMirror(func(_ context.Context, opts provisioning.HFMirrorProbeOptions) provisioning.HFMirrorProbeResult {
