@@ -374,4 +374,12 @@ func TestFeedbackReceiptNavigatesToInAppMySpace(t *testing.T) {
 		t.Fatalf("expected in-app navigation to space feedback #42, got page=%q tab=%d highlight=%d",
 			s.selected, s.community.space.tab, s.community.space.highlightTicketID)
 	}
+	// Drain the async My Space fetch started by openMySpace before t.TempDir cleanup
+	// removes INFERYARD_AUTH_PATH; otherwise background auth reads can race RemoveAll on Windows.
+	waitAsyncUpdates(t, pending, tt, func() bool {
+		return s.community.space.loadedForUserID == "id-alice" && !s.community.space.loading
+	})
+	if len(s.community.space.tickets) != 1 || s.community.space.tickets[0].ID != 42 {
+		t.Fatalf("expected ticket #42 loaded in My Space, got %+v", s.community.space.tickets)
+	}
 }
