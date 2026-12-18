@@ -156,7 +156,7 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 	}
 	row := ui.Row().Key(spec.key).Style(rowAttrs...)
 	if spec.onOpen != nil {
-		row.Role(ui.RoleButton).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
+		row.Role(ui.RoleGroup).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
 	}
 	row.Children(func() {
 		engineIconBox(spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
