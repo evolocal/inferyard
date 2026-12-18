@@ -111,9 +111,10 @@ type liveSampler struct {
 	limitations    []string
 
 	// Mutable synchronized state.
-	mu          sync.Mutex
-	periodicMu  sync.Mutex
-	boundaryMu  sync.Mutex
+	mu            sync.Mutex
+	periodicMu    sync.Mutex
+	boundaryMu    sync.Mutex
+	externalCPUMu sync.Mutex
 	phase       string
 	requestID   string
 	workers     []BoundWorker

@@ -168,12 +168,11 @@ func (s *Service) writeSweepFile(dir, path string, raw []byte) *ApiError {
 	if err := writeFileAtomic(dir, path, raw, 0o644); err != nil {
 		return Err("io_error")
 	}
-	s.evictSweepCache(path)
 	return nil
 }
 
 func (s *Service) readSweepRecord(path, id string) (SweepRecord, *ApiError) {
-	return s.readSweepRecordCached(path, id)
+	return s.readSweepRecordFile(path, id)
 }
 
 func (s *Service) sweepsWorkspace() (string, *ApiError) {

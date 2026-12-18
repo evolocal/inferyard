@@ -112,7 +112,11 @@ func endpointPIDMatches(raw any, expected *int) bool {
 }
 
 func liveServiceRecordsMap(stateDir string) map[string]ServiceRecord {
-	store := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir, Ops: proctree.Ops{}})
+	return liveServiceRecordsMapWithRef(nil, stateDir)
+}
+
+func liveServiceRecordsMapWithRef(ref *agentDBRef, stateDir string) map[string]ServiceRecord {
+	store := NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir, Ops: proctree.Ops{}, DBRef: ref})
 	records := store.ListServices()
 	out := make(map[string]ServiceRecord, len(records))
 	for _, rec := range records {

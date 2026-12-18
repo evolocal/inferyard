@@ -61,11 +61,9 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	if presets := s.NodeServicePresetsFor(LocalNodeID, "model-lan.gguf", engine); len(presets) == 0 || !presets[0].LANAccess {
 		t.Fatalf("expected LANAccess=true persisted in ServicePreset, got %+v", presets)
 	}
-	rawOwner, err := os.ReadFile(serviceOwnerPath(workspace, stLAN.ServiceID))
-	must(t, err)
-	var owner engineOwner
-	if err := json.Unmarshal(rawOwner, &owner); err != nil || !owner.LANAccess {
-		t.Fatalf("expected LANAccess=true in owner file, got %+v err=%v", owner, err)
+	owner := assertServiceOwnerPresentInDB(t, workspace, stLAN.ServiceID)
+	if !owner.LANAccess {
+		t.Fatalf("expected LANAccess=true in service_owners row, got %+v", owner)
 	}
 
 	tmpDir := t.TempDir()

@@ -76,13 +76,20 @@ func resolveAdoptedLogPath(workspace, logFile string) string {
 	return logFile
 }
 
-func prepareAdoptedStandaloneService(workspace, path string, owner engineOwner, migrateLegacy bool) *engineEntry {
+func (s *Service) prepareAdoptedStandaloneService(workspace string, ref engineOwnerRef, owner engineOwner, migrateToServiceRow bool) *engineEntry {
 	serviceID := resolveAdoptedServiceID(owner)
 	owner.ServiceID = serviceID
-	if migrateLegacy && workspace != "" {
-		if newPath := serviceOwnerPath(workspace, serviceID); writeEngineOwner(newPath, owner) == nil {
-			_ = os.Remove(path)
-			path = newPath
+	activeRef := ref
+	if migrateToServiceRow && workspace != "" && serviceID != "" {
+		nextRef := serviceOwnerRef(workspace, serviceID)
+		if s.writeEngineOwnerRef(nextRef, owner) == nil {
+			if ref.isPrimary {
+				_ = s.removeEngineOwnerRef(engineOwnerRef{workspace: workspace, serviceID: ref.serviceID, isPrimary: true}, owner)
+			}
+			if ref.legacyPath != "" {
+				removeLegacyOwnerAndLock(ref.legacyPath)
+			}
+			activeRef = nextRef
 		}
 	}
 	port := cmp.Or(owner.Port, portFromEndpoint(owner.Endpoint))
@@ -98,7 +105,7 @@ func prepareAdoptedStandaloneService(workspace, path string, owner engineOwner, 
 		state.ServedModel = probeRes.loadedModel
 	}
 	return &engineEntry{
-		ownerPath: path, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner),
+		ownerRef: activeRef, owner: owner, pidSnapshot: buildOwnerPIDSnapshot(owner.PID, owner),
 		family: owner.Family, wasHealthy: healthy, adopted: true,
 		stop: make(chan struct{}), detach: make(chan struct{}), done: make(chan struct{}),
 		state: state,

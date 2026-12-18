@@ -140,6 +140,13 @@ func newServiceRecord(clientID, clientKind string, params StartServiceParams, pi
 		StartTicks:    ticks,
 		Retention:     params.Retention,
 		State:         ServiceStateRunning,
+		Endpoint:      params.Endpoint,
+		Model:         params.Model,
+		Engine:        params.Engine,
+		Port:          params.Port,
+		LogFile:       params.LogFile,
+		ExtraArgs:     append([]string(nil), params.ExtraArgs...),
+		Origin:        params.Origin,
 		CreatedAt:     now,
 		UpdatedAt:     now,
 	}

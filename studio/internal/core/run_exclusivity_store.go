@@ -77,7 +77,6 @@ func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidenc
 		Status:      status,
 		DetailsJSON: detailsJSON,
 	})
-	s.evictExclusivityCache()
 }
 
 func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
@@ -116,7 +115,6 @@ func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
 		TargetID: id,
 		Status:   status,
 	})
-	s.evictExclusivityCache()
 }
 
 func (s *Service) loadExclusivityStore() exclusivityStore {
@@ -151,5 +149,5 @@ func (s *Service) loadExclusivityStore() exclusivityStore {
 		}
 	}
 	path := s.exclusivityFilePath()
-	return s.readExclusivityStoreCachedLocked(path)
+	return readExclusivityStore(path)
 }

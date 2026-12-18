@@ -233,7 +233,7 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 				path, pathErr = resolveUnderCanonical(root, filepath.Join(root, entry.Name()))
 			}
 			if pathErr == nil {
-				if v, ok := s.readSpeedTaskWireCached(path, id); ok {
+				if v, ok := readSpeedTaskWire(path, id); ok {
 					valid := true
 					if v.ContextSpeed.Batch != nil {
 						_, e := resolveUnderCanonical(canonResults, v.ContextSpeed.Batch.Path)

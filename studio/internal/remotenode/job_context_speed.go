@@ -31,7 +31,6 @@ type speedRunState struct {
 	jobDir        string
 	opsDir        string
 	batchDir      string
-	cancelMarker  string
 	svcMgr        *ServiceManager
 	tempServiceID string
 	record        map[string]any
@@ -117,13 +116,12 @@ func (m *JobManager) runContextSpeedJob(
 		defer svcMgr.Close()
 	}
 	st := &speedRunState{
-		jobID:        stringField(record, "job_id"),
-		jobDir:       jobDir,
-		opsDir:       filepath.Join(jobDir, "ops"),
-		batchDir:     filepath.Join(jobDir, "results", "context-speed-batch"),
-		cancelMarker: filepath.Join(jobDir, cancelMarkerFileName),
-		svcMgr:       svcMgr,
-		record:       record,
+		jobID:    stringField(record, "job_id"),
+		jobDir:   jobDir,
+		opsDir:   filepath.Join(jobDir, "ops"),
+		batchDir: filepath.Join(jobDir, "results", "context-speed-batch"),
+		svcMgr:   svcMgr,
+		record:   record,
 	}
 	defer func() {
 		st.recordMu.Lock()
@@ -192,11 +190,11 @@ func (m *JobManager) executeContextSpeedBody(
 		return err
 	}
 	sid, ep, err := m.startTempService(ctx, st.svcMgr, tempServiceLaunchReq{
-		plan:         plan,
-		port:         port,
-		modelName:    spec.ModelName,
-		engineName:   spec.EngineName,
-		cancelMarker: st.cancelMarker,
+		plan:        plan,
+		port:        port,
+		modelName:   spec.ModelName,
+		engineName:  spec.EngineName,
+		isCancelled: func() bool { return m.isJobCancelRequested(st.jobID) },
 	})
 	if err != nil {
 		return err
@@ -286,7 +284,7 @@ func (m *JobManager) finalizeSpeedResults(
 	details := speedExec.Details
 	doneCount := lastDone
 	if details != nil && stringField(details, "read_state") == "readable" {
-		_ = writeAtomicPrivateJSON(filepath.Join(st.jobDir, speedResultFileName), details)
+		_ = m.saveJobSpeedResult(st.jobID, details)
 		if samples := extractAnyMapSlice(details["samples"]); len(samples) > 0 {
 			doneCount = len(samples)
 		}
@@ -298,7 +296,7 @@ func (m *JobManager) finalizeSpeedResults(
 		m.setSpeedStage(st, "done", "done", &doneCount, map[string]any{"finished_at": now})
 		return nil
 	}
-	if res.ExitCode == 130 || isPlainRegularFile(st.cancelMarker) {
+	if res.ExitCode == 130 || m.isJobCancelRequested(st.jobID) {
 		m.setSpeedStage(st, "cancelled", "cancelled", &doneCount, map[string]any{"finished_at": now})
 		return nil
 	}

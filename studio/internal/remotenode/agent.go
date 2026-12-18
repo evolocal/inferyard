@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -51,6 +50,7 @@ type AgentOptions struct {
 type Agent struct {
 	opts               AgentOptions
 	creds              *Credentials
+	dbRef              *agentDBRef
 	hubAddrs           []string
 	receipts           *ReceiptStore
 	services           *ServiceManager
@@ -86,14 +86,17 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		}
 		hubAddrs = normalized
 	}
+	dbRef := newAgentDBRef(creds.StateDir)
 	receipts := NewReceiptStore(ReceiptStoreOptions{
 		StateDir:     creds.StateDir,
 		AllowedPorts: creds.Config.AllowedTunnelPorts,
 		Ops:          opts.Ops,
+		DBRef:        dbRef,
 	})
 	agent := &Agent{
 		opts:     opts,
 		creds:    creds,
+		dbRef:    dbRef,
 		hubAddrs: hubAddrs,
 		receipts: receipts,
 		tunnels:  newTunnelTracker(receipts, creds.TLSConfig, opts.TunnelDialTimeout),
@@ -101,6 +104,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 	}
 	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent)
 	agent.jobs = newJobManager(creds.StateDir, agent.services, agent.tunnels, agent.enqueueEvent)
+	agent.jobs.dbRef = dbRef
 	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, creds.Config.UVPath, &agent.workspaceMu)
 	return agent, nil
 }
@@ -127,6 +131,30 @@ func (a *Agent) AllowsTunnelPort(port int, serviceID string) bool {
 	return a.receipts.AllowsTunnelPort(port, serviceID)
 }
 
+// Close stops background managers and checkpoints/closes remote-agent.db cleanly.
+// Standalone services are never killed on exit.
+func (a *Agent) Close() error {
+	if a == nil {
+		return nil
+	}
+	if a.downloads != nil {
+		a.downloads.Close()
+	}
+	if a.jobs != nil {
+		a.jobs.Close()
+	}
+	if a.services != nil {
+		a.services.Close()
+	}
+	if a.tunnels != nil {
+		a.tunnels.closeAll()
+	}
+	if a.dbRef != nil {
+		return a.dbRef.Close()
+	}
+	return nil
+}
+
 // Run executes the agent lifecycle until ctx is cancelled or the peer is
 // superseded. Standalone services are never killed on exit.
 func (a *Agent) Run(ctx context.Context) error {
@@ -134,6 +162,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	a.superseded.Store(false)
+	// Registered first so it runs LAST (after managers stop and autostart handoff reads DB).
+	defer func() {
+		if a.dbRef != nil {
+			_ = a.dbRef.Close()
+		}
+	}()
 	defer func() {
 		if a.downloads != nil {
 			a.downloads.Close()
@@ -295,8 +329,8 @@ func (a *Agent) cliVersion() string {
 }
 
 func (a *Agent) autostartInstalled() bool {
-	info, err := os.Lstat(filepath.Join(a.creds.StateDir, "autostart.json"))
-	return err == nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+	_, ok := readAutostartMarkerMap(a.dbRef, a.creds.StateDir)
+	return ok
 }
 
 func durationOr(v, fallback time.Duration) time.Duration {

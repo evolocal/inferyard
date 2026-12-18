@@ -82,7 +82,7 @@ func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RP
 }
 
 func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
-	jobTargets, rpcErr := listFinishedJobCleanupTargets(a.creds.StateDir)
+	jobTargets, rpcErr := listFinishedJobCleanupTargetsWithRef(a.dbRef, a.creds.StateDir)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -126,6 +126,9 @@ func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
 			}
 			removed = append(removed, svc.dir)
 			continue
+		}
+		if a.receipts != nil {
+			_ = a.receipts.DeleteService(svc.id)
 		}
 		if err := removeDirectChildDir(servicesRoot, svc.dir); err != nil {
 			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}

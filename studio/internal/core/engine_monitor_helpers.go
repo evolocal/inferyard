@@ -111,7 +111,7 @@ func (m *engineMonitorLoop) finishWithTreeErr(state string, err, treeErr *ApiErr
 	}
 	var removeErr error
 	if treeErr == nil {
-		removeErr = removeEngineOwner(m.entry.ownerPath, m.entry.owner)
+		removeErr = m.service.removeEngineOwnerRef(m.entry.ownerRef, m.entry.owner)
 	}
 	m.service.mu.Lock()
 	defer m.service.mu.Unlock()

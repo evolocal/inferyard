@@ -46,7 +46,7 @@ func TestTerminateOwnedTreeWithWaitWakesImmediatelyOnWaitCh(t *testing.T) {
 		Endpoint: "http://127.0.0.1:8080", LogFile: "engine.log", Candidate: "c1",
 	}
 	start := time.Now()
-	reaped, apiErr := s.terminateOwnedTreeWithWait(&owner, "", true, waitCh)
+	reaped, apiErr := s.terminateOwnedTreeWithWait(&owner, engineOwnerRef{}, true, waitCh)
 	elapsed := time.Since(start)
 	if apiErr != nil || !reaped {
 		t.Fatalf("expected reaped=true and nil error, got reaped=%v err=%+v", reaped, apiErr)
@@ -89,8 +89,8 @@ func TestMonitorCleanExplicitStopSkipsDuplicateFinishEngineTree(t *testing.T) {
 	t.Cleanup(func() { engineProcessTableFunc = prevTable })
 
 	entry := &engineEntry{
-		ownerPath: path,
-		owner:     owner,
+		ownerRef: legacyOwnerRef(workspace, path, "", true),
+		owner:    owner,
 		stop:      make(chan struct{}),
 		detach:    make(chan struct{}),
 		done:      make(chan struct{}),
@@ -168,8 +168,8 @@ func TestMonitorUnexpectedExitStillRunsFinishEngineTree(t *testing.T) {
 
 	waitCh := make(chan error, 1)
 	entry := &engineEntry{
-		ownerPath: path,
-		owner:     owner,
+		ownerRef: legacyOwnerRef(workspace, path, "", true),
+		owner:    owner,
 		stop:      make(chan struct{}),
 		detach:    make(chan struct{}),
 		done:      make(chan struct{}),

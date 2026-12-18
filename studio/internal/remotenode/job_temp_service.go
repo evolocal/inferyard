@@ -136,16 +136,16 @@ func (m *JobManager) resolveServiceManager() (*ServiceManager, bool) {
 	if m.services != nil {
 		return m.services, false
 	}
-	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: m.stateDir, Ops: proctree.Ops{}})
+	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: m.stateDir, Ops: proctree.Ops{}, DBRef: m.dbRef})
 	return newServiceManager(m.stateDir, receipts, m.onEvent), true
 }
 
 type tempServiceLaunchReq struct {
-	plan         servicePlanResult
-	port         int
-	modelName    string
-	engineName   string
-	cancelMarker string
+	plan        servicePlanResult
+	port        int
+	modelName   string
+	engineName  string
+	isCancelled func() bool
 }
 
 func (m *JobManager) startTempService(
@@ -168,7 +168,7 @@ func (m *JobManager) startTempService(
 	if rpcErr != nil {
 		return "", jobServiceEndpoint{}, errors.New(rpcErr.Message)
 	}
-	if err := waitTempServiceReady(ctx, svcMgr, rec.ServiceID, req.cancelMarker); err != nil {
+	if err := waitTempServiceReady(ctx, svcMgr, rec.ServiceID, req.isCancelled); err != nil {
 		_ = stopTempService(svcMgr, rec.ServiceID, nil)
 		return "", jobServiceEndpoint{}, err
 	}
@@ -198,7 +198,7 @@ func liveServiceEndpointByID(svcMgr *ServiceManager, serviceID string) (jobServi
 	}, nil
 }
 
-func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID, cancelMarker string) error {
+func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID string, isCancelled func() bool) error {
 	backoff := []time.Duration{
 		5 * time.Millisecond,
 		10 * time.Millisecond,
@@ -207,7 +207,7 @@ func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID
 	}
 	settledCh := managedServiceSettledChan(svcMgr, serviceID)
 	for attempt := 0; ; attempt++ {
-		if ctx.Err() != nil || isPlainRegularFile(cancelMarker) {
+		if ctx.Err() != nil || (isCancelled != nil && isCancelled()) {
 			return context.Canceled
 		}
 		rec, err := readManagedOrDiskService(svcMgr, serviceID)

@@ -13,12 +13,20 @@ type WorkspaceDB struct {
 	db *DB
 }
 
-// OpenWorkspaceDB opens (or creates) <workspaceDir>/workspace.db and runs Schema v1 migrations.
+// OpenWorkspaceDB opens (or creates) <workspaceDir>/workspace.db and runs forward schema migrations.
 func OpenWorkspaceDB(workspaceDir string, opts OpenOptions) (*WorkspaceDB, error) {
 	if opts.RootDir == "" {
 		opts.RootDir = workspaceDir
 	}
-	dbPath := filepath.Join(workspaceDir, WorkspaceDBFileName)
+	return OpenWorkspaceDBAt(filepath.Join(workspaceDir, WorkspaceDBFileName), opts)
+}
+
+// OpenWorkspaceDBAt opens (or creates) a workspace-schema SQLite database at dbPath
+// (for example, a standalone matrix output directory's .node-state/matrix.db).
+func OpenWorkspaceDBAt(dbPath string, opts OpenOptions) (*WorkspaceDB, error) {
+	if opts.RootDir == "" {
+		opts.RootDir = filepath.Dir(dbPath)
+	}
 	db, err := Open(dbPath, opts)
 	if err != nil {
 		return nil, err

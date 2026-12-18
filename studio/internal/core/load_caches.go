@@ -16,16 +16,6 @@ import (
 // All cached payloads are treated as immutable after insertion and deep-cloned
 // on return outside serviceCaches.mu.
 
-type cachedRemoteMeta struct {
-	size, modTime int64
-	meta          RemoteReportImportMeta
-}
-
-type cachedSweepEntry struct {
-	size, modTime int64
-	rec           SweepRecord
-}
-
 type cachedBatchMeta struct {
 	hasBatchValid  bool
 	batchSig       fileStatSig
@@ -33,12 +23,6 @@ type cachedBatchMeta struct {
 	hasSpeedCheck  bool
 	planSig        fileStatSig
 	isContextSpeed bool
-}
-
-type cachedExclusivityEntry struct {
-	path          string
-	size, modTime int64
-	store         exclusivityStore
 }
 
 // runParallelBounded executes fn(0..n-1) across up to min(GOMAXPROCS, maxWorkers)
@@ -72,61 +56,25 @@ func runParallelBounded(n, maxWorkers int, fn func(i int)) {
 	wg.Wait()
 }
 
-func (s *Service) readRemoteMetaCached(metaPath, nodeID, remoteReportID string, isCanonical bool) (RemoteReportImportMeta, *ApiError) {
+// readRemoteMetaFile reads legacy disk import_meta.json directly when a remote report
+// has not yet been imported into studio.db (no redundant in-memory cache).
+func readRemoteMetaFile(metaPath, nodeID, remoteReportID string) (RemoteReportImportMeta, *ApiError) {
 	st, err := os.Lstat(metaPath)
 	if err != nil {
-		s.evictRemoteMetaCache(metaPath)
 		return RemoteReportImportMeta{}, Err("not_found")
 	}
 	if !st.Mode().IsRegular() {
-		s.evictRemoteMetaCache(metaPath)
 		return RemoteReportImportMeta{}, Err("report_unreadable")
 	}
-	cleanPath := metaPath
-	if !isCanonical {
-		cleanPath = reportCacheKey(metaPath)
-	}
-	size, modTime := st.Size(), st.ModTime().UnixNano()
-	s.caches.mu.Lock()
-	entry, hit := s.caches.remoteMetas[cleanPath]
-	s.caches.mu.Unlock()
-	if hit && entry.size == size && entry.modTime == modTime {
-		if entry.meta.NodeID != nodeID || entry.meta.RemoteReportID != remoteReportID {
-			return RemoteReportImportMeta{}, Err("report_unreadable")
-		}
-		return cloneRemoteReportImportMeta(entry.meta), nil
-	}
-
-	raw, err := os.ReadFile(cleanPath)
+	raw, err := os.ReadFile(metaPath)
 	if err != nil {
-		s.evictRemoteMetaCache(cleanPath)
 		return RemoteReportImportMeta{}, Err("not_found")
 	}
 	var meta RemoteReportImportMeta
 	if json.Unmarshal(raw, &meta) != nil || meta.NodeID != nodeID || meta.RemoteReportID != remoteReportID {
-		s.evictRemoteMetaCache(cleanPath)
 		return RemoteReportImportMeta{}, Err("report_unreadable")
 	}
-	stored := cachedRemoteMeta{size: size, modTime: modTime, meta: cloneRemoteReportImportMeta(meta)}
-	s.caches.mu.Lock()
-	if s.caches.remoteMetas == nil {
-		s.caches.remoteMetas = map[string]cachedRemoteMeta{}
-	} else if len(s.caches.remoteMetas) >= 1024 {
-		clear(s.caches.remoteMetas)
-	}
-	s.caches.remoteMetas[cleanPath] = stored
-	s.caches.mu.Unlock()
 	return meta, nil
-}
-
-func (s *Service) evictRemoteMetaCache(path string) {
-	key := reportCacheKey(path)
-	parentKey := filepath.Join(reportCacheKey(filepath.Dir(path)), filepath.Base(path))
-	s.caches.mu.Lock()
-	delete(s.caches.remoteMetas, key)
-	delete(s.caches.remoteMetas, parentKey)
-	delete(s.caches.remoteMetas, filepath.Clean(path))
-	s.caches.mu.Unlock()
 }
 
 func (s *Service) evictRemoteCachesUnder(target string) {
@@ -145,70 +93,28 @@ func (s *Service) evictRemoteCachesUnder(target string) {
 			delete(s.caches.reports, k)
 		}
 	}
-	for k := range s.caches.remoteMetas {
-		if matches(k) {
-			delete(s.caches.remoteMetas, k)
-		}
-	}
 }
 
-func (s *Service) readSweepRecordCached(path, id string) (SweepRecord, *ApiError) {
+// readSweepRecordFile reads legacy disk sweeps/<id>.json directly when not served from
+// workspace.db (no redundant in-memory cache).
+func (s *Service) readSweepRecordFile(path, id string) (SweepRecord, *ApiError) {
 	s.sweepIOMu.RLock()
-	st, statErr := os.Stat(path)
-	if statErr != nil {
-		s.sweepIOMu.RUnlock()
-		s.evictSweepCache(path)
-		if errors.Is(statErr, os.ErrNotExist) {
-			return SweepRecord{}, Err("not_found")
-		}
-		return SweepRecord{}, Err("io_error")
-	}
-	size, modTime := st.Size(), st.ModTime().UnixNano()
-	if st.Mode().IsRegular() {
-		s.caches.mu.Lock()
-		entry, hit := s.caches.sweeps[path]
-		s.caches.mu.Unlock()
-		if hit && entry.size == size && entry.modTime == modTime && entry.rec.ID == id {
-			s.sweepIOMu.RUnlock()
-			return cloneSweepRecord(entry.rec), nil
-		}
-	}
 	raw, err := readFileRetryWindows(path)
 	s.sweepIOMu.RUnlock()
 	if errors.Is(err, os.ErrNotExist) {
-		s.evictSweepCache(path)
 		return SweepRecord{}, Err("not_found")
 	}
 	if err != nil {
-		s.evictSweepCache(path)
 		return SweepRecord{}, Err("io_error")
 	}
 	var rec SweepRecord
 	if json.Unmarshal(raw, &rec) != nil || !validSweepRecord(rec, id) {
-		s.evictSweepCache(path)
 		return SweepRecord{}, Err("sweep_corrupt")
 	}
 	if !rec.CanRecommend() {
 		rec.Recommendation = nil
 	}
-	if st.Mode().IsRegular() {
-		stored := cachedSweepEntry{size: size, modTime: modTime, rec: cloneSweepRecord(rec)}
-		s.caches.mu.Lock()
-		if s.caches.sweeps == nil {
-			s.caches.sweeps = map[string]cachedSweepEntry{}
-		} else if len(s.caches.sweeps) >= 512 {
-			clear(s.caches.sweeps)
-		}
-		s.caches.sweeps[path] = stored
-		s.caches.mu.Unlock()
-	}
 	return rec, nil
-}
-
-func (s *Service) evictSweepCache(path string) {
-	s.caches.mu.Lock()
-	delete(s.caches.sweeps, path)
-	s.caches.mu.Unlock()
 }
 
 func (s *Service) checkBatchValidCached(dir string) bool {
@@ -276,38 +182,6 @@ func (s *Service) isContextSpeedBatchCached(dir string) bool {
 	s.caches.batchMeta[dir] = cur
 	s.caches.mu.Unlock()
 	return res
-}
-
-// readExclusivityStoreCachedLocked reads the exclusivity sidecar with stat-based caching.
-// Caller must hold s.exclusivityMu.
-func (s *Service) readExclusivityStoreCachedLocked(path string) exclusivityStore {
-	if path == "" {
-		return emptyExclusivityStore()
-	}
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() {
-		s.evictExclusivityCache()
-		return emptyExclusivityStore()
-	}
-	size, modTime := st.Size(), st.ModTime().UnixNano()
-	s.caches.mu.Lock()
-	entry := s.caches.exclusivity
-	s.caches.mu.Unlock()
-	if entry != nil && entry.path == path && entry.size == size && entry.modTime == modTime {
-		return cloneExclusivityStore(entry.store)
-	}
-	store := readExclusivityStore(path)
-	cloned := cloneExclusivityStore(store)
-	s.caches.mu.Lock()
-	s.caches.exclusivity = &cachedExclusivityEntry{path: path, size: size, modTime: modTime, store: cloned}
-	s.caches.mu.Unlock()
-	return store
-}
-
-func (s *Service) evictExclusivityCache() {
-	s.caches.mu.Lock()
-	s.caches.exclusivity = nil
-	s.caches.mu.Unlock()
 }
 
 func emptyExclusivityStore() exclusivityStore {

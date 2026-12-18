@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func (a *Agent) handleWorkspaceSet(rawParams json.RawMessage) (any, *remote.RPCE
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if rpcErr := saveWorkspaceConfig(a.creds.StateDir, newWS); rpcErr != nil {
+	if rpcErr := saveWorkspaceConfigWithRef(a.dbRef, a.creds.StateDir, newWS); rpcErr != nil {
 		return nil, rpcErr
 	}
 	return a.handleModelRootsGet(nil)
@@ -92,7 +93,11 @@ func probeWritableDir(dir string) error {
 }
 
 func saveWorkspaceConfig(stateDir, newWS string) *remote.RPCError {
-	current, previous := loadWorkspaces(stateDir)
+	return saveWorkspaceConfigWithRef(nil, stateDir, newWS)
+}
+
+func saveWorkspaceConfigWithRef(ref *agentDBRef, stateDir, newWS string) *remote.RPCError {
+	current, previous := loadWorkspacesWithRef(ref, stateDir)
 	history := make([]string, 0, len(previous)+1)
 	seen := map[string]struct{}{newWS: {}}
 	for _, cand := range append([]string{current}, previous...) {
@@ -106,7 +111,15 @@ func saveWorkspaceConfig(stateDir, newWS string) *remote.RPCError {
 		"path":     newWS,
 		"previous": history,
 	}
-	if err := writeAtomicPrivateJSON(filepath.Join(stateDir, workspaceConfigFile), payload); err != nil {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	if err := withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.SetConfigKV(ctx, kvKeyWorkspace, string(raw))
+	}); err != nil {
 		return &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
 	return nil

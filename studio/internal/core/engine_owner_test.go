@@ -1,6 +1,9 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"inferyard/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,5 +174,83 @@ func TestConfigureEngineProcessIsolatesLocalVLLMLoopbackIPC(t *testing.T) {
 	must(t, configureEngineProcess(lanVLLM, Startup{Local: true, Family: "vllm", LANAccess: true, WorkingDirectory: workingDir}))
 	if slices.Contains(lanVLLM.Env, "VLLM_HOST_IP=127.0.0.1") {
 		t.Fatalf("did not expect loopback VLLM_HOST_IP forced when LANAccess=true, got %v", lanVLLM.Env)
+	}
+}
+
+func TestServiceOwnersDBMigrationOrphanCleanupAndActiveLogProtection(t *testing.T) {
+	ws := t.TempDir()
+	mustWriteJSON(t, filepath.Join(ws, "preparation.json"), map[string]any{"kind": "community_init.v1"}, 0o600)
+
+	// 1. Seed legacy engine-owner.json + .lock (dead) and engine-owners/svc-legacy.json + .lock (alive standalone).
+	legacyMain := ownerPath(ws)
+	must(t, writeEngineOwner(legacyMain, engineOwner{
+		PID: 99100, StartTicks: 10, Endpoint: "http://127.0.0.1:48891", LogFile: "engine-dead.log", Candidate: "cand-dead",
+	}))
+	mustWriteFile(t, legacyMain+".lock", []byte(""), 0o600)
+
+	legacySvcPath := serviceOwnerPath(ws, "svc-legacy")
+	must(t, writeEngineOwner(legacySvcPath, engineOwner{
+		ServiceID: "svc-legacy", PID: 4242, StartTicks: 777, Origin: EngineOriginStandalone,
+		Family: "llama-cpp", Engine: "llama-cpp", Model: "/models/qwen.gguf", ModelName: "qwen.gguf",
+		Port: 48892, Endpoint: "http://127.0.0.1:48892", LogFile: "engine-legacy-live.log", Candidate: "cand-live",
+	}))
+	mustWriteFile(t, legacySvcPath+".lock", []byte(""), 0o600)
+	mustWriteFile(t, filepath.Join(ws, "logs", "engine-legacy-live.log"), []byte("live"), 0o600)
+	mustWriteFile(t, filepath.Join(ws, "logs", "engine-db-live.log"), []byte("db-live"), 0o600)
+	mustWriteFile(t, filepath.Join(ws, "logs", "engine-old.log"), []byte("old"), 0o600)
+
+	// Seed an additional live service owner directly in workspace.db service_owners (not in memory yet).
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	must(t, err)
+	dbOwnerRaw, err := json.Marshal(engineOwner{
+		ServiceID: "svc-db-only", PID: 5252, StartTicks: 888, Origin: EngineOriginStandalone,
+		Family: "llama-cpp", Engine: "llama-cpp", Model: "/models/other.gguf", ModelName: "other.gguf",
+		Port: 48893, Endpoint: "http://127.0.0.1:48893", LogFile: "engine-db-live.log", Candidate: "cand-db",
+	})
+	must(t, err)
+	must(t, wdb.UpsertServiceOwner(context.Background(), store.ServiceOwnerRow{
+		ServiceID: "svc-db-only", IsPrimary: false, OwnerJSON: string(dbOwnerRaw),
+	}))
+	must(t, wdb.Close())
+
+	f := &ownerFixture{}
+	ticksMap := map[int64]int64{4242: 777, 5252: 888}
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	mustWriteJSON(t, settings, UserSettings{WorkspaceRoot: &ws}, 0o600)
+	s := newTestService(t, Options{
+		SettingsPath: settings,
+		ProcessStartTicks: func(pid int64) (int64, error) {
+			if tk, ok := ticksMap[pid]; ok {
+				return tk, nil
+			}
+			return 0, os.ErrNotExist
+		},
+		SignalProcess:     f.signal,
+		OrphanStopTimeout: time.Millisecond,
+	})
+
+	// Dead legacy main owner and its .lock must be removed cleanly without writing back.
+	assertOwnerGone(t, legacyMain)
+	assertOwnerGone(t, legacyMain+".lock")
+	// Live legacy standalone service must be adopted AND migrated into workspace.db (legacy file + .lock deleted).
+	assertOwnerGone(t, legacySvcPath)
+	assertOwnerGone(t, legacySvcPath+".lock")
+	if st, ok := s.ManagedService("svc-legacy"); !ok || !st.Adopted || st.Pid != 4242 {
+		t.Fatalf("expected svc-legacy adopted from legacy file, got %+v ok=%v", st, ok)
+	}
+	assertServiceOwnerPresentInDB(t, ws, "svc-legacy")
+	assertServiceOwnerPresentInDB(t, ws, "svc-db-only")
+
+	// CleanWorkspaceArtifacts must protect logs for BOTH adopted/DB live owners while deleting stale engine-old.log.
+	if _, apiErr := s.CleanWorkspaceArtifacts(); apiErr != nil {
+		t.Fatalf("CleanWorkspaceArtifacts failed: %+v", apiErr)
+	}
+	for _, keep := range []string{"engine-legacy-live.log", "engine-db-live.log"} {
+		if _, statErr := os.Stat(filepath.Join(ws, "logs", keep)); statErr != nil {
+			t.Fatalf("expected active engine log %s preserved after cleanup: %v", keep, statErr)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(ws, "logs", "engine-old.log")); !os.IsNotExist(statErr) {
+		t.Fatalf("expected stale engine-old.log removed, err=%v", statErr)
 	}
 }

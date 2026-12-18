@@ -240,15 +240,11 @@ func TestReceiptStoreStopServiceVerifiedAndFailClosed(t *testing.T) {
 	if stopped.Status != "stopped" || stopped.State != "stopped" || proc.isAlive() {
 		t.Fatalf("expected verified service stopped, got %+v alive=%v", stopped, proc.isAlive())
 	}
-	raw, err := os.ReadFile(filepath.Join(stateDir, "services", "svc-real", "receipt.json"))
+	persisted, err := store.GetService("svc-real")
 	if err != nil {
-		t.Fatalf("read updated receipt: %v", err)
+		t.Fatalf("read updated service from remote-agent.db: %v", err)
 	}
-	var persisted map[string]any
-	if err := json.Unmarshal(raw, &persisted); err != nil {
-		t.Fatalf("decode updated receipt: %v", err)
-	}
-	if persisted["status"] != "stopped" || persisted["model_name"] != "TestModel" {
-		t.Fatalf("expected receipt updated preserving existing fields, got %+v", persisted)
+	if persisted.Status != "stopped" || persisted.ModelName != "TestModel" {
+		t.Fatalf("expected remote-agent.db receipt updated preserving existing fields, got %+v", persisted)
 	}
 }

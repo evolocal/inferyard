@@ -244,7 +244,7 @@ func TestWaitTempServiceReadyWakesImmediatelyOnTransition(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- waitTempServiceReady(context.Background(), mgr, "svc-temp-fast", "")
+		errCh <- waitTempServiceReady(context.Background(), mgr, "svc-temp-fast", nil)
 	}()
 
 	time.Sleep(12 * time.Millisecond)

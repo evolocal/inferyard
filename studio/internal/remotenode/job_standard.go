@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"inferyard/internal/evidence"
@@ -18,19 +19,39 @@ func (m *JobManager) runStandardJob(
 	jobID := stringField(record, "job_id")
 	req, err := m.resolveStandardJobRequest(ctx, jobDir, jobID, params)
 	if err != nil {
-		m.finalizeStandardJobError(jobID, record, err, ctx.Err() != nil)
+		m.finalizeStandardJobError(jobID, record, err, ctx.Err() != nil || m.isJobCancelRequested(jobID))
 		return
 	}
-	res := m.execStandard(ctx, req)
+	var (
+		recordMu         sync.Mutex
+		seenRunDirs      = make(map[string]struct{})
+		rollingResources []map[string]any
+	)
+	resultsRoot := req.OutputRoot
+	if resultsRoot == "" {
+		resultsRoot = filepath.Join(jobDir, "results")
+	}
+	emitter, stopLive := m.startJobLiveTracker(jobLiveTrackerConfig{
+		jobID:            jobID,
+		resultsRoot:      resultsRoot,
+		seenRunDirs:      seenRunDirs,
+		record:           record,
+		recordMu:         &recordMu,
+		rollingResources: &rollingResources,
+	})
+	res := m.execStandardWithEmitter(ctx, req, emitter)
+	stopLive()
+
 	finalState := "failed"
 	finalCode := res.ExitCode
 	switch {
 	case res.ExitCode == 0:
 		finalState = "done"
-	case res.ExitCode == 130 || ctx.Err() != nil:
+	case res.ExitCode == 130 || ctx.Err() != nil || m.isJobCancelRequested(jobID):
 		finalState = "cancelled"
 		finalCode = 130
 	}
+	recordMu.Lock()
 	record["state"] = finalState
 	record["status"] = finalState
 	record["code"] = finalCode
@@ -44,7 +65,9 @@ func (m *JobManager) runStandardJob(
 	}
 	record["result"] = formatRunResultMap(req.Command, res)
 	_ = m.saveJobRecord(jobID, record)
-	m.emitJobEvent(remote.EventJobUpdated, record)
+	snap := cloneMapShallow(record)
+	recordMu.Unlock()
+	m.emitJobEvent(remote.EventJobUpdated, snap)
 }
 
 func (m *JobManager) resolveStandardJobRequest(
@@ -58,7 +81,7 @@ func (m *JobManager) resolveStandardJobRequest(
 		return *req, nil
 	}
 	jobsRoot := filepath.Join(m.stateDir, jobsDirName)
-	built, _, rpcErr := buildJobCommandRequest(ctx, jobsRoot, jobID, params, liveServiceRecordsMap(m.stateDir))
+	built, _, rpcErr := buildJobCommandRequest(ctx, jobsRoot, jobID, params, liveServiceRecordsMapWithRef(m.dbRef, m.stateDir))
 	if rpcErr != nil {
 		return preparedCommandRequest{}, errors.New(rpcErr.Message)
 	}
@@ -72,16 +95,29 @@ func (m *JobManager) resolveStandardJobRequest(
 	return *reloaded, nil
 }
 
-func (m *JobManager) execStandard(ctx context.Context, req preparedCommandRequest) rt.RunResult {
+func (m *JobManager) execStandardWithEmitter(
+	ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter,
+) rt.RunResult {
+	if m.execStandardWithEmitterFn != nil {
+		return m.execStandardWithEmitterFn(ctx, req, emitter)
+	}
 	if m.execStandardFn != nil {
 		return m.execStandardFn(ctx, req)
 	}
-	return executeStandardCommandRequest(ctx, req)
+	return executeStandardCommandRequestWithEmitter(ctx, req, emitter)
 }
 
 func executeStandardCommandRequest(ctx context.Context, req preparedCommandRequest) rt.RunResult {
-	emitter := evidence.NewLiveEventEmitter(nil)
-	emitter.SetWorkerMode(true)
+	return executeStandardCommandRequestWithEmitter(ctx, req, nil)
+}
+
+func executeStandardCommandRequestWithEmitter(
+	ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter,
+) rt.RunResult {
+	if emitter == nil {
+		emitter = evidence.NewLiveEventEmitter(nil)
+		emitter.SetWorkerMode(true)
+	}
 	if req.Command == "resume" {
 		return rt.ExecuteBatchRun(ctx, rt.BatchRunOptions{
 			ResumeFrom:     req.FromRun,

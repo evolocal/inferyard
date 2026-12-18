@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -256,15 +257,10 @@ func (s *Service) resolveCleanupPaths(u UserSettings, paths *BoundPaths) (resolv
 	return out, out.workspace != "" || out.results != "" || out.reports != ""
 }
 
-func (s *Service) activeEngineLogPaths() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) activeEngineLogPaths(wsPath string) []string {
 	var active []string
-	add := func(e *engineEntry) {
-		if e == nil || !isActiveServiceState(e.state.State) {
-			return
-		}
-		lp := strings.TrimSpace(e.state.LogPath)
+	addPath := func(lp string) {
+		lp = strings.TrimSpace(lp)
 		if lp == "" {
 			return
 		}
@@ -274,11 +270,76 @@ func (s *Service) activeEngineLogPaths() []string {
 		}
 		appendUniqueSamePath(&active, filepath.Clean(lp))
 	}
-	add(s.engine)
+
+	s.mu.Lock()
+	addEntry := func(e *engineEntry) {
+		if e == nil || !isActiveServiceState(e.state.State) {
+			return
+		}
+		addPath(e.state.LogPath)
+	}
+	addEntry(s.engine)
 	for _, e := range s.services {
-		add(e)
+		addEntry(e)
+	}
+	s.mu.Unlock()
+
+	ws := strings.TrimSpace(wsPath)
+	if ws == "" {
+		return active
+	}
+	inspectOwnerJSON := func(raw []byte) {
+		var owner engineOwner
+		if json.Unmarshal(raw, &owner) != nil {
+			return
+		}
+		logFile := strings.TrimSpace(owner.LogFile)
+		if logFile == "" || filepath.Base(logFile) != logFile {
+			return
+		}
+		if s.ownerLogProcessPossiblyAlive(owner) {
+			addPath(filepath.Join(ws, "logs", logFile))
+		}
+	}
+	if wdb, _, err := s.workspaceDBFor(ws, false); err == nil && wdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		rows, lErr := wdb.ListServiceOwners(ctx)
+		cancel()
+		if lErr == nil {
+			for _, row := range rows {
+				inspectOwnerJSON([]byte(row.OwnerJSON))
+			}
+		}
+	}
+	inspectLegacy := func(ownerFile string) {
+		info, err := os.Lstat(ownerFile)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return
+		}
+		if raw, err := os.ReadFile(ownerFile); err == nil {
+			inspectOwnerJSON(raw)
+		}
+	}
+	inspectLegacy(ownerPath(ws))
+	if entries, err := os.ReadDir(serviceOwnersDir(ws)); err == nil {
+		for _, ent := range entries {
+			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
+				inspectLegacy(filepath.Join(serviceOwnersDir(ws), ent.Name()))
+			}
+		}
 	}
 	return active
+}
+
+func (s *Service) ownerLogProcessPossiblyAlive(owner engineOwner) bool {
+	if owner.PID <= 0 || owner.StartTicks <= 0 {
+		return true
+	}
+	ticks, err := s.processTicks(owner.PID)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	return ticks == owner.StartTicks
 }
 
 func (s *Service) clearTerminalRunsAndNotify() {
@@ -311,7 +372,7 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	}
 	collector := cleanupTargetCollector{
 		protectedRoots:   canonicalProtectedRoots(u, paths),
-		activeEngineLogs: s.activeEngineLogPaths(),
+		activeEngineLogs: s.activeEngineLogPaths(resolved.workspace),
 		targets:          make([]cleanupTarget, 0, len(workspaceArtifactDirs)+4),
 	}
 	if resolved.workspace != "" {

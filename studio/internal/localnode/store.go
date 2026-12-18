@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 // Store owns the narrow single-writer SQLite WAL database (services + jobs only)
 // for one inferyardd owner instance. All methods run bounded SQL with zero network
@@ -110,6 +110,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	if version < 2 {
+		if err := applySchemaV2(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
@@ -149,6 +154,26 @@ func applySchemaV1(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+func applySchemaV2(ctx context.Context, tx *sql.Tx) error {
+	ddl := []string{
+		`ALTER TABLE services ADD COLUMN endpoint TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN engine TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN port INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE services ADD COLUMN log_file TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN workers_json TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN extra_args_json TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN origin TEXT NOT NULL DEFAULT '';`,
+		`PRAGMA user_version = 2;`,
+	}
+	for _, stmt := range ddl {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate v2: %w", err)
+		}
+	}
+	return nil
+}
+
 // UpsertService persists a service record inside a single short SQLite statement.
 func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 	args := rec.Args
@@ -159,11 +184,29 @@ func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 	if err != nil {
 		return err
 	}
+	var workersJSON string
+	if len(rec.Workers) > 0 {
+		raw, mErr := json.Marshal(rec.Workers)
+		if mErr != nil {
+			return mErr
+		}
+		workersJSON = string(raw)
+	}
+	var extraArgsJSON string
+	if len(rec.ExtraArgs) > 0 {
+		raw, mErr := json.Marshal(rec.ExtraArgs)
+		if mErr != nil {
+			return mErr
+		}
+		extraArgsJSON = string(raw)
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO services (
 			service_id, owner_client_id, owner_kind, cmd, args_json,
-			pid, start_ticks, retention, state, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pid, start_ticks, retention, state,
+			endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(service_id) DO UPDATE SET
 			owner_client_id = excluded.owner_client_id,
 			owner_kind = excluded.owner_kind,
@@ -173,10 +216,20 @@ func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 			start_ticks = excluded.start_ticks,
 			retention = excluded.retention,
 			state = excluded.state,
+			endpoint = excluded.endpoint,
+			model = excluded.model,
+			engine = excluded.engine,
+			port = excluded.port,
+			log_file = excluded.log_file,
+			workers_json = excluded.workers_json,
+			extra_args_json = excluded.extra_args_json,
+			origin = excluded.origin,
 			created_at = excluded.created_at,
 			updated_at = excluded.updated_at;
 	`, rec.ServiceID, rec.OwnerClientID, rec.OwnerKind, rec.Cmd, string(argsJSON),
-		rec.PID, rec.StartTicks, rec.Retention, rec.State, rec.CreatedAt, rec.UpdatedAt)
+		rec.PID, rec.StartTicks, rec.Retention, rec.State,
+		rec.Endpoint, rec.Model, rec.Engine, rec.Port, rec.LogFile, workersJSON, extraArgsJSON, rec.Origin,
+		rec.CreatedAt, rec.UpdatedAt)
 	return err
 }
 
@@ -207,7 +260,9 @@ func (s *Store) UpdateServiceStateIfMatch(
 func (s *Store) GetService(ctx context.Context, serviceID string) (ServiceRecord, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT service_id, owner_client_id, owner_kind, cmd, args_json,
-		       pid, start_ticks, retention, state, created_at, updated_at
+		       pid, start_ticks, retention, state,
+		       endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+		       created_at, updated_at
 		FROM services WHERE service_id = ?;
 	`, serviceID)
 	rec, err := scanServiceRow(row)
@@ -224,7 +279,9 @@ func (s *Store) GetService(ctx context.Context, serviceID string) (ServiceRecord
 func (s *Store) ListServices(ctx context.Context) ([]ServiceRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT service_id, owner_client_id, owner_kind, cmd, args_json,
-		       pid, start_ticks, retention, state, created_at, updated_at
+		       pid, start_ticks, retention, state,
+		       endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+		       created_at, updated_at
 		FROM services ORDER BY created_at ASC, service_id ASC;
 	`)
 	if err != nil {
@@ -365,10 +422,12 @@ type rowScanner interface {
 
 func scanServiceRow(scanner rowScanner) (ServiceRecord, error) {
 	var rec ServiceRecord
-	var argsJSON string
+	var argsJSON, workersJSON, extraArgsJSON string
 	err := scanner.Scan(
 		&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &argsJSON,
-		&rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.CreatedAt, &rec.UpdatedAt,
+		&rec.PID, &rec.StartTicks, &rec.Retention, &rec.State,
+		&rec.Endpoint, &rec.Model, &rec.Engine, &rec.Port, &rec.LogFile, &workersJSON, &extraArgsJSON, &rec.Origin,
+		&rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if err != nil {
 		return ServiceRecord{}, err
@@ -376,6 +435,16 @@ func scanServiceRow(scanner rowScanner) (ServiceRecord, error) {
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &rec.Args); err != nil {
 			return ServiceRecord{}, fmt.Errorf("decode args_json: %w", err)
+		}
+	}
+	if trimmed := strings.TrimSpace(workersJSON); trimmed != "" && trimmed != "null" && trimmed != "[]" {
+		if err := json.Unmarshal([]byte(trimmed), &rec.Workers); err != nil {
+			return ServiceRecord{}, fmt.Errorf("decode workers_json: %w", err)
+		}
+	}
+	if trimmed := strings.TrimSpace(extraArgsJSON); trimmed != "" && trimmed != "null" && trimmed != "[]" {
+		if err := json.Unmarshal([]byte(trimmed), &rec.ExtraArgs); err != nil {
+			return ServiceRecord{}, fmt.Errorf("decode extra_args_json: %w", err)
 		}
 	}
 	return rec, nil

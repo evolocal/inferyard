@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -91,110 +92,181 @@ func checkCleanupTree(path string) *remote.RPCError {
 }
 
 func hasActiveJobsOnDisk(stateDir string) bool {
-	jobsDir := filepath.Join(stateDir, "jobs")
-	entries, err := os.ReadDir(jobsDir)
-	if err != nil {
+	return hasActiveJobsOnDiskWithRef(nil, stateDir)
+}
+
+func hasActiveJobsOnDiskWithRef(ref *agentDBRef, stateDir string) bool {
+	active := false
+	queriedDB := false
+	_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyJobsMigrated(ctx, db, stateDir)
+		ok, err := db.HasActiveRemoteJobs(ctx)
+		if err == nil {
+			active = ok
+			queriedDB = true
+		}
+		return nil
+	})
+	if queriedDB {
+		if active {
+			return true
+		}
+		// Safety check: if a legacy job.json was written directly to disk after migration
+		// (e.g. external fixture), inspect disk only when jobs/ dir has unindexed active job.json.
+		return hasUnindexedActiveLegacyJob(ref, stateDir)
+	}
+	legacy := scanLegacyDiskJobs(stateDir)
+	if len(legacy) == 0 {
 		return false
 	}
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
+	_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
 		}
-		doc, readErr := readExistingJSONMap(filepath.Join(jobsDir, ent.Name(), "job.json"))
-		if readErr != nil || doc == nil {
-			continue
-		}
-		state, _ := doc["state"].(string)
-		if state == "" {
-			state, _ = doc["status"].(string)
-		}
-		if isActiveJobState(state) {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.ImportRemoteJobsIfAbsent(ctx, legacy, kvKeyMigratedJobs)
+	})
+	for _, r := range legacy {
+		if isActiveJobState(r.State) {
 			return true
 		}
 	}
 	return false
 }
 
-func finishedJobID(jobsDir, dirName string) (string, bool, *remote.RPCError) {
-	doc, readErr := readExistingJSONMap(filepath.Join(jobsDir, dirName, "job.json"))
-	if readErr != nil || doc == nil {
-		return "", false, nil
+func hasUnindexedActiveLegacyJob(ref *agentDBRef, stateDir string) bool {
+	jobsDir := filepath.Join(stateDir, jobsDirName)
+	entries, err := os.ReadDir(jobsDir)
+	if err != nil {
+		return false
 	}
-	state, _ := doc["state"].(string)
-	if state == "" {
-		state, _ = doc["status"].(string)
+	for _, ent := range entries {
+		if !ent.IsDir() || !validServiceID(ent.Name()) {
+			continue
+		}
+		jobPath := filepath.Join(jobsDir, ent.Name(), jobFileName)
+		if !isPlainRegularFile(jobPath) {
+			continue
+		}
+		// Only inspect legacy files not already tracked in remote_jobs.
+		inDB := false
+		_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+			if db == nil {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+			defer cancel()
+			ok, qErr := db.HasRemoteJob(ctx, ent.Name())
+			if qErr == nil && ok {
+				inDB = true
+			}
+			return nil
+		})
+		if inDB {
+			continue
+		}
+		if row, ok := readLegacyDiskJobRow(stateDir, ent.Name()); ok && isActiveJobState(row.State) {
+			return true
+		}
 	}
-	if isActiveJobState(state) {
-		return "", false, nil
-	}
-	jobID, _ := doc["job_id"].(string)
-	if jobID == "" {
-		jobID, _ = doc["task_id"].(string)
-	}
-	if jobID == "" {
-		return "", false, nil
-	}
-	if !validServiceID(jobID) {
-		return "", false, &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
-	}
-	return jobID, true, nil
+	return false
 }
 
-func finishedJobResultDir(jobsDir, dirName string) (string, bool, *remote.RPCError) {
-	jobID, ok, rpcErr := finishedJobID(jobsDir, dirName)
-	if rpcErr != nil || !ok {
-		return "", false, rpcErr
+func listFinishedJobIDsWithRef(ref *agentDBRef, stateDir string) ([]string, *remote.RPCError) {
+	var rows []remoteJobRow
+	queriedDB := false
+	_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyJobsMigrated(ctx, db, stateDir)
+		list, err := db.ListRemoteJobs(ctx)
+		if err == nil {
+			rows = list
+			queriedDB = true
+		}
+		return nil
+	})
+	if !queriedDB {
+		rows = scanLegacyDiskJobs(stateDir)
+		if len(rows) > 0 {
+			_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+				if db == nil {
+					return nil
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+				defer cancel()
+				return db.ImportRemoteJobsIfAbsent(ctx, rows, kvKeyMigratedJobs)
+			})
+		}
 	}
-	return filepath.Join(jobsDir, jobID, "results"), true, nil
+	seen := make(map[string]struct{}, len(rows))
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		seen[r.JobID] = struct{}{}
+		if isActiveJobState(r.State) {
+			continue
+		}
+		if !validServiceID(r.JobID) {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
+		}
+		ids = append(ids, r.JobID)
+	}
+	// Also inspect any legacy job.json not yet in DB.
+	jobsDir := filepath.Join(stateDir, jobsDirName)
+	if entries, err := os.ReadDir(jobsDir); err == nil {
+		for _, ent := range entries {
+			if !ent.IsDir() {
+				continue
+			}
+			if _, ok := seen[ent.Name()]; ok {
+				continue
+			}
+			if row, ok := readLegacyDiskJobRow(stateDir, ent.Name()); ok && !isActiveJobState(row.State) {
+				if !validServiceID(row.JobID) {
+					return nil, &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
+				}
+				ids = append(ids, row.JobID)
+			}
+		}
+	}
+	return ids, nil
 }
 
 func listFinishedJobResultDirs(stateDir string) ([]string, *remote.RPCError) {
-	jobsDir := filepath.Join(stateDir, "jobs")
-	entries, err := os.ReadDir(jobsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	ids, rpcErr := listFinishedJobIDsWithRef(nil, stateDir)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	if err != nil {
-		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
-	}
-	targets := make([]string, 0, len(entries))
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		target, ok, rpcErr := finishedJobResultDir(jobsDir, ent.Name())
-		if rpcErr != nil {
-			return nil, rpcErr
-		}
-		if ok {
-			targets = append(targets, target)
-		}
+	jobsDir := filepath.Join(stateDir, jobsDirName)
+	targets := make([]string, 0, len(ids))
+	for _, id := range ids {
+		targets = append(targets, filepath.Join(jobsDir, id, "results"))
 	}
 	return targets, nil
 }
 
 func listFinishedJobCleanupTargets(stateDir string) ([]string, *remote.RPCError) {
-	jobsDir := filepath.Join(stateDir, "jobs")
-	entries, err := os.ReadDir(jobsDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	return listFinishedJobCleanupTargetsWithRef(nil, stateDir)
+}
+
+func listFinishedJobCleanupTargetsWithRef(ref *agentDBRef, stateDir string) ([]string, *remote.RPCError) {
+	ids, rpcErr := listFinishedJobIDsWithRef(ref, stateDir)
+	if rpcErr != nil {
+		return nil, rpcErr
 	}
-	if err != nil {
-		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
-	}
+	jobsDir := filepath.Join(stateDir, jobsDirName)
 	reportsDir := filepath.Join(stateDir, "reports")
-	targets := make([]string, 0, len(entries)*3)
-	for _, ent := range entries {
-		if !ent.IsDir() {
-			continue
-		}
-		jobID, ok, rpcErr := finishedJobID(jobsDir, ent.Name())
-		if rpcErr != nil {
-			return nil, rpcErr
-		}
-		if !ok {
-			continue
-		}
+	targets := make([]string, 0, len(ids)*3)
+	for _, jobID := range ids {
 		targets = append(targets,
 			filepath.Join(jobsDir, jobID, "results"),
 			filepath.Join(jobsDir, jobID, "ops"),

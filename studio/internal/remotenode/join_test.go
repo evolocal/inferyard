@@ -175,8 +175,8 @@ func TestJoinZeroIPUDPDiscoveryWithCodeOnly(t *testing.T) {
 	if result.NodeID == "" || result.Autostart.Mode != "launch_agent" {
 		t.Fatalf("unexpected zero-IP JoinResult: %+v", result)
 	}
-	if _, err := os.Stat(filepath.Join(stateDir, AutostartMarkerFilename)); err != nil {
-		t.Fatalf("expected autostart.json marker: %v", err)
+	if marker, ok := readAutostartMarkerMap(nil, stateDir); !ok || stringField(marker, "mode") != "launch_agent" {
+		t.Fatalf("expected autostart record in remote-agent.db, got ok=%v %+v", ok, marker)
 	}
 	if len(recordedCmds) != 2 || recordedCmds[0][0] != "launchctl" || recordedCmds[1][1] != "bootstrap" {
 		t.Fatalf("unexpected launchctl calls: %#v", recordedCmds)

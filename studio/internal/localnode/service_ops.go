@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"inferyard/studio/internal/core/proctree"
 )
 
 func (d *Daemon) acquireLease(clientID, serviceID string) (LeaseResult, error) {
@@ -288,6 +290,12 @@ func (d *Daemon) listServices() ([]ServiceRecord, error) {
 func snapshotService(ms *managedService) ServiceRecord {
 	rec := ms.rec
 	rec.Args = append([]string(nil), ms.rec.Args...)
+	if len(ms.rec.Workers) > 0 {
+		rec.Workers = append([]proctree.Identity(nil), ms.rec.Workers...)
+	}
+	if len(ms.rec.ExtraArgs) > 0 {
+		rec.ExtraArgs = append([]string(nil), ms.rec.ExtraArgs...)
+	}
 	rec.LeaseHolders = sortedLeaseKeys(ms.leases)
 	return rec
 }

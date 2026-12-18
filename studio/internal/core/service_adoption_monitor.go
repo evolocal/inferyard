@@ -10,8 +10,8 @@ import (
 )
 
 func (s *Service) terminateAdoptedOwner(e *engineEntry) *ApiError {
-	failure := s.terminateOwnerProcess(&e.owner, e.ownerPath)
-	if failure == nil && removeEngineOwner(e.ownerPath, e.owner) != nil {
+	failure := s.terminateOwnerProcess(&e.owner, e.ownerRef)
+	if failure == nil && s.removeEngineOwnerRef(e.ownerRef, e.owner) != nil {
 		return &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
 	}
 	return failure
@@ -50,7 +50,7 @@ func (s *Service) markAdoptedEngineOrphaned(e *engineEntry) {
 
 func (s *Service) markAdoptedEngineExited(e *engineEntry) {
 	_ = s.recordUnexpectedStandaloneExit(e, nil)
-	removeErr := removeEngineOwner(e.ownerPath, e.owner)
+	removeErr := s.removeEngineOwnerRef(e.ownerRef, e.owner)
 	s.mu.Lock()
 	var failure *ApiError
 	if removeErr != nil {
@@ -110,7 +110,7 @@ func (s *Service) probeAdoptedStartingEngine(e *engineEntry, health *http.Client
 }
 
 func (s *Service) pollAdoptedEngine(e *engineEntry, health *http.Client, lastMemSample *time.Time) bool {
-	alive, err := s.ownedTreeAlive(&e.owner, e.ownerPath)
+	alive, err := s.ownedTreeAlive(&e.owner, e.ownerRef)
 	s.syncEntryPIDSnapshot(e)
 	if err != nil {
 		s.markAdoptedEngineOrphaned(e)

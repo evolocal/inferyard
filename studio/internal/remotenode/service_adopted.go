@@ -104,7 +104,7 @@ func (m *ServiceManager) sampleAdoptedRunningLoop(ctx context.Context, rec Servi
 }
 
 func (m *ServiceManager) refreshAdoptedSample(ctx context.Context, serviceID string, lastPushed **int64) {
-	path, cur, err := m.receipts.readServiceReceipt(serviceID)
+	_, cur, err := m.receipts.readServiceReceipt(serviceID)
 	if err != nil || cur.Status != "running" {
 		return
 	}
@@ -124,13 +124,13 @@ func (m *ServiceManager) refreshAdoptedSample(ctx context.Context, serviceID str
 			changed = true
 		}
 	}
-	if changed && writeAtomicPrivateJSON(path, cur) == nil {
+	if changed && m.persistServiceRecord(cur) == nil {
 		m.emitServiceEvent(remote.EventServiceUpdated, cur)
 	}
 }
 
 func (m *ServiceManager) markAdoptedRunning(ctx context.Context, serviceID, served string) {
-	path, rec, err := m.receipts.readServiceReceipt(serviceID)
+	_, rec, err := m.receipts.readServiceReceipt(serviceID)
 	if err != nil || rec.Status != "starting" {
 		return
 	}
@@ -141,13 +141,13 @@ func (m *ServiceManager) markAdoptedRunning(ctx context.Context, serviceID, serv
 	if mem := sampleServiceTreeMemoryBytes(ctx, m.receipts.ops, rec.PID, rec.StartTicks, true); mem != nil {
 		rec.MemoryBytes = mem
 	}
-	if writeAtomicPrivateJSON(path, rec) == nil {
+	if m.persistServiceRecord(rec) == nil {
 		m.emitServiceEvent(remote.EventServiceUpdated, rec)
 	}
 }
 
 func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool, failureErr string) {
-	path, rec, err := m.receipts.readServiceReceipt(serviceID)
+	_, rec, err := m.receipts.readServiceReceipt(serviceID)
 	if err != nil || rec.Status == "stopped" || rec.Status == "exited" {
 		return
 	}
@@ -167,7 +167,7 @@ func (m *ServiceManager) markAdoptedExited(serviceID string, timedOut bool, fail
 		}
 	}
 	rec.LogTail = sanitizedLogTail(rec.LogPath, 8)
-	if writeAtomicPrivateJSON(path, rec) == nil {
+	if m.persistServiceRecord(rec) == nil {
 		m.emitServiceEvent(remote.EventServiceExited, rec)
 	}
 }

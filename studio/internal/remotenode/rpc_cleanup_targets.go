@@ -1,12 +1,15 @@
 package remotenode
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"inferyard/internal/store"
 	"inferyard/studio/internal/remote"
 )
 
@@ -44,38 +47,31 @@ func isActiveServiceRemoveErr(err error) bool {
 
 func collectStoppedServiceCleanupTargets(stateDir string, receipts *ReceiptStore) ([]stoppedServiceCleanup, *remote.RPCError) {
 	servicesRoot := filepath.Join(stateDir, servicesDirName)
-	info, err := os.Lstat(servicesRoot)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
-	}
-	if isLinkOrReparse(info) {
-		return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
-	}
-	if !info.IsDir() {
-		return nil, nil
-	}
-	entries, err := os.ReadDir(servicesRoot)
-	if err != nil {
+	if info, err := os.Lstat(servicesRoot); err == nil {
+		if isLinkOrReparse(info) {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
+		}
+		if info.IsDir() {
+			if entries, rErr := os.ReadDir(servicesRoot); rErr == nil {
+				for _, ent := range entries {
+					svcDir := filepath.Join(servicesRoot, ent.Name())
+					if isSymlinkPath(svcDir) {
+						return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
+					}
+				}
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
 	if receipts == nil {
 		receipts = NewReceiptStore(ReceiptStoreOptions{StateDir: stateDir})
 	}
-	out := make([]stoppedServiceCleanup, 0, len(entries))
-	for _, ent := range entries {
-		sid := ent.Name()
-		svcDir := filepath.Join(servicesRoot, sid)
-		if isSymlinkPath(svcDir) {
-			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
-		}
-		if !ent.IsDir() || !validServiceID(sid) {
-			continue
-		}
-		_, rec, readErr := receipts.readServiceReceipt(sid)
-		if readErr != nil {
+	records := receipts.scanReceipts()
+	out := make([]stoppedServiceCleanup, 0, len(records))
+	for _, rec := range records {
+		sid := rec.ServiceID
+		if !validServiceID(sid) {
 			continue
 		}
 		if rec.Status != "stopped" && rec.Status != "exited" {
@@ -83,6 +79,10 @@ func collectStoppedServiceCleanupTargets(stateDir string, receipts *ReceiptStore
 		}
 		if receipts.isLiveIdentity(rec.PID, rec.StartTicks) {
 			continue
+		}
+		svcDir := filepath.Join(servicesRoot, sid)
+		if isSymlinkPath(svcDir) {
+			return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
 		}
 		out = append(out, stoppedServiceCleanup{id: sid, dir: svcDir})
 	}
@@ -141,11 +141,7 @@ func activeServiceLogPaths(receipts *ReceiptStore) map[string]struct{} {
 
 func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) map[string]struct{} {
 	active := map[string]struct{}{}
-	inspect := func(ownerFile string) {
-		raw, err := readRegularNoSymlink(ownerFile)
-		if err != nil {
-			return
-		}
+	inspectJSON := func(raw []byte) {
 		var doc workspaceOwnerReceipt
 		if json.Unmarshal(raw, &doc) != nil {
 			return
@@ -158,11 +154,34 @@ func activeWorkspaceOwnerLogs(ws string, receipts *ReceiptStore) map[string]stru
 			active[logFile] = struct{}{}
 		}
 	}
-	inspect(filepath.Join(ws, "logs", "engine-owner.json"))
+	dbPath := filepath.Join(ws, store.WorkspaceDBFileName)
+	if isPlainRegularFile(dbPath) {
+		if wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{
+			RootDir:             ws,
+			AllowDeleteFallback: true,
+		}); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if rows, lErr := wdb.ListServiceOwners(ctx); lErr == nil {
+				for _, row := range rows {
+					inspectJSON([]byte(row.OwnerJSON))
+				}
+			}
+			cancel()
+			_ = wdb.Close()
+		}
+	}
+	inspectFile := func(ownerFile string) {
+		raw, err := readRegularNoSymlink(ownerFile)
+		if err != nil {
+			return
+		}
+		inspectJSON(raw)
+	}
+	inspectFile(filepath.Join(ws, "logs", "engine-owner.json"))
 	if entries, err := os.ReadDir(filepath.Join(ws, "engine-owners")); err == nil {
 		for _, ent := range entries {
 			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-				inspect(filepath.Join(ws, "engine-owners", ent.Name()))
+				inspectFile(filepath.Join(ws, "engine-owners", ent.Name()))
 			}
 		}
 	}

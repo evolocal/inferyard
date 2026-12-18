@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/store"
 	"inferyard/studio/internal/core"
 )
 
@@ -132,10 +133,25 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		return false
 	})
 
-	ownerFile := filepath.Join(env.Workspace, "engine-owners", started.ServiceID+".json")
-	if _, err := os.Stat(ownerFile); err != nil {
-		t.Fatalf("expected standalone owner file at %s: %v", ownerFile, err)
+	checkOwnerInDB := func(wantPresent bool) {
+		t.Helper()
+		wdb, err := store.OpenWorkspaceDB(env.Workspace, store.OpenOptions{RootDir: env.Workspace, AllowDeleteFallback: true})
+		if err != nil {
+			t.Fatalf("OpenWorkspaceDB: %v", err)
+		}
+		defer func() { _ = wdb.Close() }()
+		_, found, err := wdb.GetServiceOwner(ctx, started.ServiceID)
+		if err != nil {
+			t.Fatalf("GetServiceOwner(%s): %v", started.ServiceID, err)
+		}
+		if wantPresent && !found {
+			t.Fatalf("expected standalone owner row %s in workspace.db", started.ServiceID)
+		}
+		if !wantPresent && found {
+			t.Fatalf("expected standalone owner row %s removed from workspace.db after stop", started.ServiceID)
+		}
 	}
+	checkOwnerInDB(true)
 	stopStandalone := func(n int) {
 		if _, stopErr := service.StopManagedService(started.ServiceID); stopErr != nil {
 			t.Fatalf("StopManagedService #%d failed: %+v", n, stopErr)
@@ -143,9 +159,7 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		waitManagedServiceStopped(t, service, started.ServiceID, 45*time.Second)
 	}
 	stopStandalone(1)
-	if _, err := os.Stat(ownerFile); !os.IsNotExist(err) {
-		t.Fatalf("expected owner file removed after stop, err=%v", err)
-	}
+	checkOwnerInDB(false)
 
 	planMark := markCachedServePlan(t, env.Workspace)
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{

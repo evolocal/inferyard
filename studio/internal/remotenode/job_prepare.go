@@ -44,27 +44,27 @@ func (m *JobManager) prepareJobs(ctx context.Context, params map[string]any) (pr
 	queued := m.isExecBusy()
 	switch action {
 	case "candidate_run":
-		return prepareCandidateJobEntry(jobsRoot, params, queued)
+		return m.prepareCandidateJobEntry(jobsRoot, params, queued)
 	case "context_speed":
-		return prepareContextSpeedJobEntry(jobsRoot, params, queued)
+		return m.prepareContextSpeedJobEntry(jobsRoot, params, queued)
 	default:
-		return prepareStandardOrBatchJobs(ctx, m.stateDir, jobsRoot, action, params)
+		return m.prepareStandardOrBatchJobs(ctx, jobsRoot, action, params)
 	}
 }
 
-func prepareCandidateJobEntry(
+func (m *JobManager) prepareCandidateJobEntry(
 	jobsRoot string, params map[string]any, queued bool,
 ) (preparedJobsResponse, *remote.RPCError) {
 	spec, rpcErr := validateCandidateRunParams(params)
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
-	jobID, jobDir, rpcErr := allocateJobDir(jobsRoot, params, map[string]struct{}{})
+	jobID, jobDir, rpcErr := m.allocateJobDir(jobsRoot, params, map[string]struct{}{})
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
 	record := buildInitialCandidateRecord(jobID, spec, queued)
-	if err := writeAtomicPrivateJSON(filepath.Join(jobDir, jobFileName), record); err != nil {
+	if err := m.saveJobRecord(jobID, record); err != nil {
 		_ = os.RemoveAll(jobDir)
 		return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
@@ -74,19 +74,19 @@ func prepareCandidateJobEntry(
 	}, nil
 }
 
-func prepareContextSpeedJobEntry(
+func (m *JobManager) prepareContextSpeedJobEntry(
 	jobsRoot string, params map[string]any, queued bool,
 ) (preparedJobsResponse, *remote.RPCError) {
 	spec, rpcErr := validateContextSpeedParams(params)
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
-	jobID, jobDir, rpcErr := allocateJobDir(jobsRoot, params, map[string]struct{}{})
+	jobID, jobDir, rpcErr := m.allocateJobDir(jobsRoot, params, map[string]struct{}{})
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
 	record := buildInitialSpeedRecord(jobID, jobDir, spec, queued)
-	if err := writeAtomicPrivateJSON(filepath.Join(jobDir, jobFileName), record); err != nil {
+	if err := m.saveJobRecord(jobID, record); err != nil {
 		_ = os.RemoveAll(jobDir)
 		return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
@@ -96,10 +96,10 @@ func prepareContextSpeedJobEntry(
 	}, nil
 }
 
-func prepareStandardOrBatchJobs(
-	ctx context.Context, stateDir, jobsRoot, action string, params map[string]any,
+func (m *JobManager) prepareStandardOrBatchJobs(
+	ctx context.Context, jobsRoot, action string, params map[string]any,
 ) (preparedJobsResponse, *remote.RPCError) {
-	services := liveServiceRecordsMap(stateDir)
+	services := liveServiceRecordsMapWithRef(m.dbRef, m.stateDir)
 	specs := []struct {
 		listKey string
 		itemKey string
@@ -124,13 +124,13 @@ func prepareStandardOrBatchJobs(
 			}
 		}
 		expanded := expandBatchJobItems(params, spec.listKey, spec.itemKey, items)
-		return prepareBatchStandardJobs(ctx, jobsRoot, expanded, services)
+		return m.prepareBatchStandardJobs(ctx, jobsRoot, expanded, services)
 	}
-	item, rpcErr := prepareSingleStandardJob(ctx, jobsRoot, params, services, map[string]struct{}{})
+	item, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, params, services, map[string]struct{}{})
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
-	if err := writeAtomicPrivateJSON(filepath.Join(item.jobDir, jobFileName), item.record); err != nil {
+	if err := m.saveJobRecord(item.jobID, item.record); err != nil {
 		_ = os.RemoveAll(item.jobDir)
 		return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
@@ -156,7 +156,7 @@ func expandBatchJobItems(params map[string]any, listKey, itemKey string, items [
 	return out
 }
 
-func prepareBatchStandardJobs(
+func (m *JobManager) prepareBatchStandardJobs(
 	ctx context.Context, jobsRoot string, items []map[string]any, services map[string]ServiceRecord,
 ) (preparedJobsResponse, *remote.RPCError) {
 	prepared := make([]preparedStandardJob, 0, len(items))
@@ -167,7 +167,7 @@ func prepareBatchStandardJobs(
 		}
 	}
 	for _, itemParams := range items {
-		entry, rpcErr := prepareSingleStandardJob(ctx, jobsRoot, itemParams, services, reserved)
+		entry, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, itemParams, services, reserved)
 		if rpcErr != nil {
 			cleanup()
 			return preparedJobsResponse{}, rpcErr
@@ -176,7 +176,7 @@ func prepareBatchStandardJobs(
 	}
 	out := make([]preparedJobItem, 0, len(prepared))
 	for _, entry := range prepared {
-		if err := writeAtomicPrivateJSON(filepath.Join(entry.jobDir, jobFileName), entry.record); err != nil {
+		if err := m.saveJobRecord(entry.jobID, entry.record); err != nil {
 			cleanup()
 			return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 		}
@@ -185,14 +185,14 @@ func prepareBatchStandardJobs(
 	return preparedJobsResponse{Batch: true, Jobs: out}, nil
 }
 
-func prepareSingleStandardJob(
+func (m *JobManager) prepareSingleStandardJob(
 	ctx context.Context,
 	jobsRoot string,
 	item map[string]any,
 	services map[string]ServiceRecord,
 	reserved map[string]struct{},
 ) (preparedStandardJob, *remote.RPCError) {
-	jobID, jobDir, rpcErr := allocateJobDir(jobsRoot, item, reserved)
+	jobID, jobDir, rpcErr := m.allocateJobDir(jobsRoot, item, reserved)
 	if rpcErr != nil {
 		return preparedStandardJob{}, rpcErr
 	}
@@ -222,7 +222,7 @@ func prepareSingleStandardJob(
 	return preparedStandardJob{jobID: jobID, jobDir: jobDir, record: record, effParams: effParams}, nil
 }
 
-func allocateJobDir(
+func (m *JobManager) allocateJobDir(
 	jobsRoot string, params map[string]any, reserved map[string]struct{},
 ) (string, string, *remote.RPCError) {
 	var jobID string
@@ -240,6 +240,9 @@ func allocateJobDir(
 	}
 	if !validServiceID(jobID) {
 		return "", "", &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
+	}
+	if m.hasJob(jobID) {
+		return "", "", &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate job_id"}
 	}
 	jobDir := filepath.Join(jobsRoot, jobID)
 	if err := os.Mkdir(jobDir, 0o700); err != nil {

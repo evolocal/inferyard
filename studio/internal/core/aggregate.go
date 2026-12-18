@@ -1,7 +1,6 @@
 package core
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"inferyard/internal/evidence"
@@ -399,12 +398,6 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 				if row.SourceMTimeNS > 0 && row.SourceMTimeNS == mtime && row.Sealed == sigs.manifestSig.exists && row.RunID != "" {
 					dbEntry := runScanFromStoreRow(row, dr.dir, dr.batch, sigs)
 					s.storeCachedRunScan(dr.dir, dbEntry)
-					s.primeRunInputsConfigCache(filepath.Join(dr.dir, "inputs.json"), sigs.inputsSig, cachedRunInputs{
-						engineFamily:  strings.TrimSpace(row.EngineFamily),
-						reasoningMode: strings.TrimSpace(row.ReasoningMode),
-						contextSize:   row.ContextSize,
-						modelPath:     cmp.Or(strings.TrimSpace(row.ModelPath), strings.TrimSpace(row.ModelName)),
-					})
 					slots[i] = scanSlot{entry: dbEntry, ok: true}
 					continue
 				}

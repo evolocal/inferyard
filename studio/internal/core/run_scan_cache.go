@@ -91,7 +91,6 @@ func (s *Service) scanRunMissWithCfg(dir, batch string, sigs runScanSigs) (cache
 		contextSize:   in.contextSize,
 		modelPath:     cmp.Or(strings.TrimSpace(in.modelPath.s), strings.TrimSpace(in.modelName.s)),
 	}
-	s.primeRunInputsConfigCache(filepath.Join(dir, "inputs.json"), sigs.inputsSig, cfgInfo)
 	if in.isContextSpeed {
 		entry := cachedRunScan{
 			batchPath: batch, inputsSig: sigs.inputsSig, manifestSig: sigs.manifestSig, eventsSig: sigs.eventsSig,

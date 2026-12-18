@@ -1,6 +1,10 @@
 package matrix
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -9,38 +13,132 @@ import (
 	"strconv"
 	"strings"
 
+	"inferyard/internal/store"
 	"inferyard/internal/tuning"
 )
 
 const tuningLedgerFilename = "tuning-ledger.jsonl"
 
+func ledgerSQLiteVariantKey(e tuning.LedgerEntry) string {
+	sum := sha256.Sum256([]byte(ledgerDedupKey(e)))
+	return "mx:" + hex.EncodeToString(sum[:16])
+}
+
+func ledgerEntryToStoreRow(e tuning.LedgerEntry) (store.TuningLedgerRow, error) {
+	raw, err := json.Marshal(e)
+	if err != nil {
+		return store.TuningLedgerRow{}, err
+	}
+	return store.TuningLedgerRow{
+		Source:     e.Source,
+		RunID:      e.RunID,
+		Variant:    ledgerSQLiteVariantKey(e),
+		RecordedAt: e.RecordedAt,
+		Engine:     e.Engine,
+		Family:     e.Family,
+		Model:      e.Model,
+		Verdict:    e.Verdict,
+		EntryJSON:  string(raw),
+	}, nil
+}
+
+func loadExistingMatrixLedgerCounts(
+	ctx context.Context,
+	ledgerPath string,
+	ms *matrixStateStore,
+	deps MatrixDeps,
+) (map[string]int, bool, bool) {
+	existingCounts := map[string]int{}
+	statInfo, statErr := os.Stat(ledgerPath)
+	fileExists := false
+	if statErr == nil {
+		if statInfo.IsDir() {
+			logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger read failed: %s is a directory", ledgerPath))
+			return nil, false, false
+		}
+		fileExists = true
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger stat failed: %v", statErr))
+		return nil, false, false
+	}
+
+	if ms != nil && ms.db != nil {
+		opCtx, cancel := withMatrixDBTimeout(ctx)
+		defer cancel()
+
+		migratedVal, hasMigrated, mErr := ms.db.GetMeta(opCtx, matrixLedgerMigratedMetaKey)
+		migrated := mErr == nil && hasMigrated && migratedVal == "1"
+		if !migrated {
+			if fileExists {
+				existing, err := tuning.ReadLedger(ledgerPath)
+				if err != nil {
+					logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger read failed: %v", err))
+					return nil, false, false
+				}
+				dbRows := make([]store.TuningLedgerRow, 0, len(existing))
+				for _, entry := range existing {
+					existingCounts[ledgerDedupKey(entry)]++
+					if row, rErr := ledgerEntryToStoreRow(entry); rErr == nil {
+						dbRows = append(dbRows, row)
+					}
+				}
+				if len(dbRows) > 0 {
+					_, _ = ms.db.AppendTuningLedgerRows(opCtx, dbRows)
+				}
+				_ = ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1")
+				return existingCounts, len(existing) > 0, true
+			}
+			_ = ms.db.SetMeta(opCtx, matrixLedgerMigratedMetaKey, "1")
+			return existingCounts, false, true
+		}
+
+		// Already migrated: deduplicate purely from SQLite without re-reading tuning-ledger.jsonl!
+		if fileExists {
+			dbRows, qErr := ms.db.ListTuningLedgerRows(opCtx, store.Budget{})
+			if qErr == nil {
+				for _, r := range dbRows {
+					var entry tuning.LedgerEntry
+					if json.Unmarshal([]byte(r.EntryJSON), &entry) == nil {
+						existingCounts[ledgerDedupKey(entry)]++
+					}
+				}
+				return existingCounts, len(dbRows) > 0, true
+			}
+		} else {
+			return existingCounts, false, true
+		}
+	}
+
+	if fileExists {
+		existing, err := tuning.ReadLedger(ledgerPath)
+		if err != nil {
+			logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger read failed: %v", err))
+			return nil, false, false
+		}
+		for _, entry := range existing {
+			existingCounts[ledgerDedupKey(entry)]++
+		}
+		return existingCounts, len(existing) > 0, true
+	}
+	return existingCounts, false, true
+}
+
 func appendMatrixTuningLedger(
+	ctx context.Context,
 	outDir string,
 	summary map[string]any,
 	trials []Trial,
 	records []map[string]any,
 	st *matrixState,
+	ms *matrixStateStore,
 	deps MatrixDeps,
 ) {
 	if len(trials) == 0 || len(records) == 0 {
 		return
 	}
 	ledgerPath := filepath.Join(outDir, tuningLedgerFilename)
-	existingCounts := map[string]int{}
-	ledgerHasRows := false
-
-	if _, statErr := os.Stat(ledgerPath); statErr == nil {
-		existing, err := tuning.ReadLedger(ledgerPath)
-		if err != nil {
-			logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger read failed: %v", err))
-			return
-		}
-		ledgerHasRows = len(existing) > 0
-		for _, entry := range existing {
-			existingCounts[ledgerDedupKey(entry)]++
-		}
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger stat failed: %v", statErr))
+	existingCounts, ledgerHasRows, ok := loadExistingMatrixLedgerCounts(ctx, ledgerPath, ms, deps)
+	if !ok {
 		return
 	}
 
@@ -91,28 +189,29 @@ func appendMatrixTuningLedger(
 			logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger append failed: %v", err))
 			return
 		}
+		if ms != nil && ms.db != nil {
+			dbRows := make([]store.TuningLedgerRow, 0, len(pending))
+			for _, entry := range pending {
+				if row, rErr := ledgerEntryToStoreRow(entry); rErr == nil {
+					dbRows = append(dbRows, row)
+				}
+			}
+			if len(dbRows) > 0 {
+				opCtx, cancel := withMatrixDBTimeout(ctx)
+				_, _ = ms.db.AppendTuningLedgerRows(opCtx, dbRows)
+				cancel()
+			}
+		}
 	}
 	if st != nil && (len(pendingTrialIDs) > 0 || len(matchedTrialIDs) > 0) {
 		if st.LedgerRecorded == nil {
 			st.LedgerRecorded = map[string]bool{}
 		}
-		dirty := false
 		for _, tid := range matchedTrialIDs {
-			if !st.LedgerRecorded[tid] {
-				st.LedgerRecorded[tid] = true
-				dirty = true
-			}
+			st.LedgerRecorded[tid] = true
 		}
 		for _, tid := range pendingTrialIDs {
-			if !st.LedgerRecorded[tid] {
-				st.LedgerRecorded[tid] = true
-				dirty = true
-			}
-		}
-		if dirty {
-			if err := saveMatrixState(outDir, st); err != nil {
-				logMatrix(deps.Stderr, fmt.Sprintf("tuning ledger state update failed: %v", err))
-			}
+			st.LedgerRecorded[tid] = true
 		}
 	}
 }

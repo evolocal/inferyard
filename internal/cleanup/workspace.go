@@ -96,14 +96,7 @@ func isEngineLogFilename(name string) bool {
 
 func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) map[string]struct{} {
 	active := map[string]struct{}{}
-	inspect := func(ownerFile string) {
-		if !isRegularNoSymlink(ownerFile) {
-			return
-		}
-		raw, err := os.ReadFile(ownerFile)
-		if err != nil {
-			return
-		}
+	inspectJSON := func(raw []byte) {
 		var rec workspaceOwnerRecord
 		if json.Unmarshal(raw, &rec) != nil {
 			return
@@ -116,11 +109,37 @@ func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) m
 			active[name] = struct{}{}
 		}
 	}
-	inspect(filepath.Join(wsDir, "logs", "engine-owner.json"))
+	dbPath := filepath.Join(wsDir, store.WorkspaceDBFileName)
+	if isRegularNoSymlink(dbPath) {
+		if wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{
+			RootDir:             wsDir,
+			AllowDeleteFallback: true,
+		}); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if rows, lErr := wdb.ListServiceOwners(ctx); lErr == nil {
+				for _, row := range rows {
+					inspectJSON([]byte(row.OwnerJSON))
+				}
+			}
+			cancel()
+			_ = wdb.Close()
+		}
+	}
+	inspectFile := func(ownerFile string) {
+		if !isRegularNoSymlink(ownerFile) {
+			return
+		}
+		raw, err := os.ReadFile(ownerFile)
+		if err != nil {
+			return
+		}
+		inspectJSON(raw)
+	}
+	inspectFile(filepath.Join(wsDir, "logs", "engine-owner.json"))
 	if entries, err := os.ReadDir(filepath.Join(wsDir, "engine-owners")); err == nil {
 		for _, ent := range entries {
 			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-				inspect(filepath.Join(wsDir, "engine-owners", ent.Name()))
+				inspectFile(filepath.Join(wsDir, "engine-owners", ent.Name()))
 			}
 		}
 	}

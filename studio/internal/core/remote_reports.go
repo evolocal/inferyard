@@ -105,7 +105,6 @@ func (s *Service) SyncNodeReport(ctx context.Context, nodeID, remoteReportID str
 	}
 	studioPath := filepath.Join(root, nodeID, remoteReportID, "studio.json")
 	s.evictStudioReportCache(studioPath)
-	s.evictRemoteMetaCache(filepath.Join(root, nodeID, remoteReportID, "import_meta.json"))
 	summary := s.remoteSummary(meta, report, studioPath, meta.ImportedAt)
 	s.Bus.Publish("remote_report.imported", map[string]any{"node_id": nodeID, "report": summary})
 	return summary, nil
@@ -327,7 +326,7 @@ func (s *Service) RemoteReportMetadata(nodeID, remoteReportID string) (RemoteRep
 	if apiErr != nil {
 		return RemoteReportImportMeta{}, apiErr
 	}
-	return s.readRemoteMetaCached(filepath.Join(dir, "import_meta.json"), nodeID, remoteReportID, false)
+	return readRemoteMetaFile(filepath.Join(dir, "import_meta.json"), nodeID, remoteReportID)
 }
 
 func (s *Service) RemoteReportIndex(nodeID, remoteReportID string) (*ReportIndex, *ApiError) {
@@ -442,7 +441,7 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 	results := make([]remoteLoadResult, len(candidates))
 	loadOne := func(i int) {
 		c := candidates[i]
-		meta, metaErr := s.readRemoteMetaCached(c.canonMetaPath, c.nodeID, c.reportID, c.isCanonical)
+		meta, metaErr := readRemoteMetaFile(c.canonMetaPath, c.nodeID, c.reportID)
 		if metaErr != nil {
 			return
 		}

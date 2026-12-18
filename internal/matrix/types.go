@@ -14,6 +14,7 @@ import (
 	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 	"inferyard/internal/redaction"
+	"inferyard/internal/store"
 )
 
 // DefaultVersion matches studio/VERSION (or embedded.VersionOverride at link time).
@@ -174,6 +175,7 @@ type MatrixDeps struct {
 	Version        string
 	Stderr         io.Writer
 	Now            func() time.Time
+	Store          *store.WorkspaceDB
 }
 
 // ExecuteOptions configures ExecuteMatrixRun (the application-level `matrix run` entrypoint).

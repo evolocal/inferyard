@@ -487,3 +487,66 @@ func TestCleanWorkspacePreservesSQLiteAssetsAndRefusesSymlink(t *testing.T) {
 		}
 	}
 }
+
+func TestCleanWorkspaceProtectsActiveServiceOwnerLogsInWorkspaceDB(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	lockPath := filepath.Join(root, "host.lock")
+	writeCleanupFixture(t, filepath.Join(ws, "preparation.json"), []byte(`{"kind":"community_init.v1"}`))
+	writeCleanupFixture(t, filepath.Join(ws, "logs", "engine-db-active.log"), []byte("active"))
+	writeCleanupFixture(t, filepath.Join(ws, "logs", "engine-db-dead.log"), []byte("dead"))
+	writeCleanupFixture(t, filepath.Join(ws, "logs", "engine-legacy-active.log"), []byte("legacy"))
+	writeCleanupFixture(t, filepath.Join(ws, "logs", "engine-owner.json"), []byte(`{"pid":7102,"start_ticks":9102,"log_file":"engine-legacy-active.log"}`))
+
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	if err := wdb.UpsertServiceOwner(ctx, store.ServiceOwnerRow{
+		ServiceID: "svc-live",
+		IsPrimary: false,
+		OwnerJSON: `{"service_id":"svc-live","pid":7101,"start_ticks":9101,"log_file":"engine-db-active.log"}`,
+	}); err != nil {
+		t.Fatalf("UpsertServiceOwner(live): %v", err)
+	}
+	if err := wdb.UpsertServiceOwner(ctx, store.ServiceOwnerRow{
+		ServiceID: "svc-dead",
+		IsPrimary: false,
+		OwnerJSON: `{"service_id":"svc-dead","pid":99998,"start_ticks":1,"log_file":"engine-db-dead.log"}`,
+	}); err != nil {
+		t.Fatalf("UpsertServiceOwner(dead): %v", err)
+	}
+	if err := wdb.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	ticks := mockTicksFn(map[int]int64{7101: 9101, 7102: 9102})
+	if _, err := Run(Options{
+		Workspace:         ws,
+		Scope:             ScopeAll,
+		Yes:               true,
+		HostLockPath:      lockPath,
+		ProcessStartTicks: ticks,
+	}); err != nil {
+		t.Fatalf("Run ScopeAll: %v", err)
+	}
+	for _, kept := range []string{"engine-db-active.log", "engine-legacy-active.log"} {
+		if _, err := os.Stat(filepath.Join(ws, "logs", kept)); err != nil {
+			t.Fatalf("expected active log %s preserved: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws, "logs", "engine-db-dead.log")); !os.IsNotExist(err) {
+		t.Fatalf("expected dead owner log removed, err=%v", err)
+	}
+	// Verify service_owners rows survived ScopeAll DB cleanup.
+	wdb2, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatalf("reopen workspace.db: %v", err)
+	}
+	defer func() { _ = wdb2.Close() }()
+	rows, err := wdb2.ListServiceOwners(ctx)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("expected service_owners preserved after ScopeAll clean, got %+v err=%v", rows, err)
+	}
+}

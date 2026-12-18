@@ -46,6 +46,7 @@ func runSmokeGate(
 	trial Trial,
 	outDir string,
 	st *matrixState,
+	ms *matrixStateStore,
 	deps MatrixDeps,
 	keepWarmFP string,
 ) (map[string]any, error) {
@@ -106,7 +107,7 @@ func runSmokeGate(
 		"run_path": nullableNonEmpty(outcome.RunPath),
 	}
 	st.Smoke[trial.PairKey()] = rec
-	if err := saveMatrixState(outDir, st); err != nil {
+	if err := ms.saveRunHeader(ctx, "running", st); err != nil {
 		return nil, err
 	}
 	if reason != "" {
@@ -124,6 +125,7 @@ func runSingleMatrixTrial(
 	nextTrialFP string,
 	outDir string,
 	st *matrixState,
+	ms *matrixStateStore,
 	deps MatrixDeps,
 	record map[string]any,
 ) error {
@@ -165,7 +167,7 @@ func runSingleMatrixTrial(
 		if smokeRec == nil {
 			ranSmoke = true
 			var err error
-			smokeRec, err = runSmokeGate(ctx, plan, trial, outDir, st, deps, formalFP)
+			smokeRec, err = runSmokeGate(ctx, plan, trial, outDir, st, ms, deps, formalFP)
 			if err != nil {
 				return err
 			}
@@ -194,7 +196,7 @@ func runSingleMatrixTrial(
 		}
 	}
 	record["status"] = "running"
-	if err := saveMatrixState(outDir, st); err != nil {
+	if err := ms.saveTrial(ctx, trial.TrialID, record, nil); err != nil {
 		return err
 	}
 	logMatrix(deps.Stderr, "run "+trial.TrialID)

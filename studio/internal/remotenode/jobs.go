@@ -1,15 +1,16 @@
 package remotenode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"inferyard/internal/evidence"
 	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/remote"
 )
@@ -48,10 +49,12 @@ type activeJobEntry struct {
 // cooperative cancellation, and pure-Go in-process job execution.
 type JobManager struct {
 	stateDir       string
+	dbRef          *agentDBRef
 	services       *ServiceManager
 	tunnels        *tunnelTracker
-	onEvent        func(remote.ControlV2Frame)
-	execStandardFn func(ctx context.Context, req preparedCommandRequest) rt.RunResult
+	onEvent                   func(remote.ControlV2Frame)
+	execStandardFn            func(ctx context.Context, req preparedCommandRequest) rt.RunResult
+	execStandardWithEmitterFn func(ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter) rt.RunResult
 
 	prepareMu sync.Mutex
 	mu        sync.Mutex
@@ -68,8 +71,13 @@ func newJobManager(
 	tunnels *tunnelTracker,
 	onEvent func(remote.ControlV2Frame),
 ) *JobManager {
+	var ref *agentDBRef
+	if services != nil && services.receipts != nil {
+		ref = services.receipts.dbRef
+	}
 	return &JobManager{
 		stateDir: stateDir,
+		dbRef:    ref,
 		services: services,
 		tunnels:  tunnels,
 		onEvent:  onEvent,
@@ -77,12 +85,12 @@ func newJobManager(
 	}
 }
 
-// HasActive reports whether any job is queued/running in memory or marked active on disk.
+// HasActive reports whether any job is queued/running in memory or marked active in remote-agent.db.
 func (m *JobManager) HasActive() bool {
 	m.mu.Lock()
 	hasInMem := len(m.active) > 0
 	m.mu.Unlock()
-	return hasInMem || hasActiveJobsOnDisk(m.stateDir)
+	return hasInMem || hasActiveJobsOnDiskWithRef(m.dbRef, m.stateDir)
 }
 
 func (m *JobManager) isExecBusy() bool {
@@ -127,19 +135,40 @@ func (m *JobManager) Close() {
 	}
 }
 
-// List reads all persisted job.json records in sorted job_id order.
+// List reads all persisted job records from remote-agent.db in sorted job_id order.
 func (m *JobManager) List() []map[string]any {
-	jobsDir := filepath.Join(m.stateDir, jobsDirName)
-	entries, err := os.ReadDir(jobsDir)
-	if err != nil {
-		return []map[string]any{}
-	}
-	out := make([]map[string]any, 0, len(entries))
-	for _, ent := range entries {
-		if !ent.IsDir() || !validServiceID(ent.Name()) {
-			continue
+	var rows []remoteJobRow
+	queriedDB := false
+	_ = withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
 		}
-		if rec := m.readNormalizedJob(ent.Name()); rec != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyJobsMigrated(ctx, db, m.stateDir)
+		list, err := db.ListRemoteJobs(ctx)
+		if err == nil {
+			rows = list
+			queriedDB = true
+		}
+		return nil
+	})
+	if !queriedDB {
+		rows = scanLegacyDiskJobs(m.stateDir)
+		if len(rows) > 0 {
+			_ = withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+				if db == nil {
+					return nil
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+				defer cancel()
+				return db.ImportRemoteJobsIfAbsent(ctx, rows, kvKeyMigratedJobs)
+			})
+		}
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		if rec := decodeNormalizedJobJSON([]byte(r.JobJSON)); rec != nil {
 			out = append(out, rec)
 		}
 	}
@@ -149,22 +178,41 @@ func (m *JobManager) List() []map[string]any {
 	return out
 }
 
-// Progress returns the latest job record with cancel_requested reflected from cancel.json.
+// Progress returns the latest job record with cancel_requested reflected from remote-agent.db.
 func (m *JobManager) Progress(jobID string) (map[string]any, *remote.RPCError) {
-	rec, rpcErr := m.requireJobRecord(jobID)
-	if rpcErr != nil {
-		return nil, rpcErr
+	if !validServiceID(jobID) {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "unknown job_id"}
 	}
-	markerPath := filepath.Join(m.stateDir, jobsDirName, jobID, cancelMarkerFileName)
-	_, err := os.Stat(markerPath)
-	rec["cancel_requested"] = err == nil
+	row, ok := m.getJobRow(jobID)
+	if !ok {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "unknown job_id"}
+	}
+	rec := decodeNormalizedJobJSON([]byte(row.JobJSON))
+	if rec == nil {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "unknown job_id"}
+	}
+	rec["cancel_requested"] = row.CancelRequested
 	return rec, nil
 }
 
-// SpeedResult reads context_speed_result.json for jobID.
+// SpeedResult reads the persisted context_speed result from remote-agent.db
+// (falling back to legacy jobs/<jid>/context_speed_result.json if present).
 func (m *JobManager) SpeedResult(jobID string) (map[string]any, *remote.RPCError) {
-	if _, rpcErr := m.requireJobRecord(jobID); rpcErr != nil {
-		return nil, rpcErr
+	if !validServiceID(jobID) {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "unknown job_id"}
+	}
+	row, ok := m.getJobRow(jobID)
+	if !ok {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "unknown job_id"}
+	}
+	if strings.TrimSpace(row.ContextSpeedResultJSON) != "" {
+		dec := json.NewDecoder(bytes.NewReader([]byte(row.ContextSpeedResultJSON)))
+		dec.UseNumber()
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil || doc == nil {
+			return nil, &remote.RPCError{Code: "operation_failed", Message: "failed to read context_speed_result"}
+		}
+		return doc, nil
 	}
 	resPath := filepath.Join(m.stateDir, jobsDirName, jobID, speedResultFileName)
 	if !isPlainRegularFile(resPath) {
@@ -230,7 +278,7 @@ func (m *JobManager) enqueuePreparedJob(item preparedJobItem) {
 	m.mu.Unlock()
 }
 
-// Cancel writes cancel.json and cooperatively drains or cancels the active job.
+// Cancel marks cancel_requested=1 in remote-agent.db and cancels the active job via context.CancelFunc.
 func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCError) {
 	jobID, ok := params["job_id"].(string)
 	if !ok || strings.TrimSpace(jobID) == "" {
@@ -247,13 +295,7 @@ func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCE
 			drainTimeout = time.Duration(f * float64(time.Second))
 		}
 	}
-	markerPath := filepath.Join(m.stateDir, jobsDirName, jobID, cancelMarkerFileName)
-	_ = writeAtomicPrivateJSON(markerPath, map[string]any{
-		"schema_version": 1,
-		"reason":         "user_cancelled",
-		"force":          force,
-		"requested_at":   time.Now().UTC().Format(time.RFC3339),
-	})
+	_ = m.markJobCancelRequested(jobID)
 
 	m.mu.Lock()
 	entry := m.active[jobID]
@@ -279,7 +321,7 @@ func (m *JobManager) cancelActiveEntry(
 		m.removeQueuedEntry(entry.jobID)
 		return m.finalizeCancelledRecord(entry.jobID, force, false), nil
 	}
-	if force && cancelFn != nil {
+	if cancelFn != nil {
 		cancelFn()
 	}
 	waitTimeout := drainTimeout
@@ -364,10 +406,109 @@ func (m *JobManager) requireJobRecord(jobID string) (map[string]any, *remote.RPC
 	return rec, nil
 }
 
-func (m *JobManager) readNormalizedJob(jobID string) map[string]any {
-	path := filepath.Join(m.stateDir, jobsDirName, jobID, jobFileName)
-	doc, err := readExistingJSONMap(path)
-	if err != nil || doc == nil {
+func (m *JobManager) getJobRow(jobID string) (remoteJobRow, bool) {
+	var row remoteJobRow
+	found := false
+	_ = withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyJobsMigrated(ctx, db, m.stateDir)
+		r, ok, err := db.GetRemoteJob(ctx, jobID)
+		if err == nil && ok {
+			row = r
+			found = true
+		}
+		return nil
+	})
+	if found {
+		return row, true
+	}
+	// Targeted fallback for a legacy jobs/<id>/job.json file.
+	legacyRow, ok := readLegacyDiskJobRow(m.stateDir, jobID)
+	if !ok {
+		return remoteJobRow{}, false
+	}
+	_ = withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.ImportRemoteJobsIfAbsent(ctx, []remoteJobRow{legacyRow}, "")
+	})
+	return legacyRow, true
+}
+
+func (m *JobManager) hasJob(jobID string) bool {
+	if !validServiceID(jobID) {
+		return false
+	}
+	exists := false
+	_ = withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyJobsMigrated(ctx, db, m.stateDir)
+		ok, err := db.HasRemoteJob(ctx, jobID)
+		if err == nil && ok {
+			exists = true
+		}
+		return nil
+	})
+	return exists
+}
+
+func (m *JobManager) isJobCancelRequested(jobID string) bool {
+	m.mu.Lock()
+	entry := m.active[jobID]
+	m.mu.Unlock()
+	if entry != nil {
+		entry.mu.Lock()
+		cancelled := entry.cancelled
+		entry.mu.Unlock()
+		if cancelled {
+			return true
+		}
+	}
+	if row, ok := m.getJobRow(jobID); ok && row.CancelRequested {
+		return true
+	}
+	return false
+}
+
+func (m *JobManager) markJobCancelRequested(jobID string) error {
+	return withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.MarkRemoteJobCancelRequested(ctx, jobID)
+	})
+}
+
+func (m *JobManager) saveJobSpeedResult(jobID string, details map[string]any) error {
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return err
+	}
+	return withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.SetRemoteJobSpeedResult(ctx, jobID, string(raw))
+	})
+}
+
+func decodeNormalizedJobJSON(raw []byte) map[string]any {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil || doc == nil {
 		return nil
 	}
 	if stringField(doc, "job_id") == "" {
@@ -385,9 +526,26 @@ func (m *JobManager) readNormalizedJob(jobID string) map[string]any {
 	return doc
 }
 
+func (m *JobManager) readNormalizedJob(jobID string) map[string]any {
+	row, ok := m.getJobRow(jobID)
+	if !ok {
+		return nil
+	}
+	return decodeNormalizedJobJSON([]byte(row.JobJSON))
+}
+
 func (m *JobManager) saveJobRecord(jobID string, rec map[string]any) error {
-	path := filepath.Join(m.stateDir, jobsDirName, jobID, jobFileName)
-	return writeAtomicPrivateJSON(path, rec)
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	st := normalizedJobState(rec)
+	cancelReq, _ := rec["cancel_requested"].(bool)
+	return withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.UpsertRemoteJob(ctx, jobID, st, cancelReq, string(raw))
+	})
 }
 
 func (m *JobManager) emitJobEvent(eventName string, payload map[string]any) {

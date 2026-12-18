@@ -2,13 +2,55 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/core/proctree"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func assertServiceOwnerPresentInDB(t *testing.T, ws, serviceID string) engineOwner {
+	t.Helper()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB(%s): %v", ws, err)
+	}
+	defer func() { _ = wdb.Close() }()
+	row, found, err := wdb.GetServiceOwner(context.Background(), serviceID)
+	if err != nil || !found {
+		t.Fatalf("expected service_owners row for %s in workspace.db: found=%v err=%v", serviceID, found, err)
+	}
+	var owner engineOwner
+	if err := json.Unmarshal([]byte(row.OwnerJSON), &owner); err != nil {
+		t.Fatalf("unmarshal service_owners row for %s: %v", serviceID, err)
+	}
+	if _, err := os.Stat(serviceOwnerPath(ws, serviceID)); !os.IsNotExist(err) {
+		t.Fatalf("expected no legacy disk owner json for %s, stat err=%v", serviceID, err)
+	}
+	if _, err := os.Stat(serviceOwnerPath(ws, serviceID) + ".lock"); !os.IsNotExist(err) {
+		t.Fatalf("expected no legacy .lock sidecar for %s, stat err=%v", serviceID, err)
+	}
+	return owner
+}
+
+func assertServiceOwnerGoneInDB(t *testing.T, ws, serviceID string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(ws, store.WorkspaceDBFileName)); err == nil {
+		wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws, AllowDeleteFallback: true})
+		if err != nil {
+			t.Fatalf("OpenWorkspaceDB(%s): %v", ws, err)
+		}
+		defer func() { _ = wdb.Close() }()
+		if _, found, err := wdb.GetServiceOwner(context.Background(), serviceID); err != nil || found {
+			t.Fatalf("expected service_owners row for %s removed from workspace.db: found=%v err=%v", serviceID, found, err)
+		}
+	}
+	assertOwnerGone(t, serviceOwnerPath(ws, serviceID))
+	assertOwnerGone(t, serviceOwnerPath(ws, serviceID)+".lock")
+}
 
 func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	s, workspace, engine := setupMultiServiceTestEnv(t, map[string]int64{
@@ -41,12 +83,8 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	if stA.Port == stB.Port {
 		t.Fatalf("expected distinct auto-allocated ports, both got %d", stA.Port)
 	}
-	if _, err := os.Stat(serviceOwnerPath(workspace, stA.ServiceID)); err != nil {
-		t.Fatalf("expected owner file for A: %v", err)
-	}
-	if _, err := os.Stat(serviceOwnerPath(workspace, stB.ServiceID)); err != nil {
-		t.Fatalf("expected owner file for B: %v", err)
-	}
+	assertServiceOwnerPresentInDB(t, workspace, stA.ServiceID)
+	assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
 	if list := s.ManagedServices(); len(list) != 2 {
 		t.Fatalf("expected 2 managed services, got %d: %+v", len(list), list)
 	}
@@ -71,20 +109,18 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 		t.Fatalf("StopManagedService(A) failed: %+v", stopErr)
 	}
 	waitManagedServiceState(t, s, stA.ServiceID, "stopped")
-	assertOwnerGone(t, serviceOwnerPath(workspace, stA.ServiceID))
+	assertServiceOwnerGoneInDB(t, workspace, stA.ServiceID)
 
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "running" {
 		t.Fatalf("expected service B still running, got %+v ok=%v", curB, ok)
 	}
-	if _, err := os.Stat(serviceOwnerPath(workspace, stB.ServiceID)); err != nil {
-		t.Fatalf("expected owner file for B still present: %v", err)
-	}
+	assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
 
 	mustAPI(t, s.StopActiveServicesAndWait(context.Background()))
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "stopped" {
 		t.Fatalf("expected service B stopped after StopActiveServicesAndWait, got %+v", curB)
 	}
-	assertOwnerGone(t, serviceOwnerPath(workspace, stB.ServiceID))
+	assertServiceOwnerGoneInDB(t, workspace, stB.ServiceID)
 }
 
 func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testing.T) {
@@ -114,12 +150,8 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	if shutErr := s1.Shutdown(ctx); shutErr != nil {
 		t.Fatalf("s1.Shutdown failed: %v", shutErr)
 	}
-	if _, statErr := os.Stat(serviceOwnerPath(workspace, stAlive.ServiceID)); statErr != nil {
-		t.Fatalf("expected alive owner preserved: %v", statErr)
-	}
-	if _, statErr := os.Stat(serviceOwnerPath(workspace, stAway.ServiceID)); statErr != nil {
-		t.Fatalf("expected away owner preserved: %v", statErr)
-	}
+	assertServiceOwnerPresentInDB(t, workspace, stAlive.ServiceID)
+	assertServiceOwnerPresentInDB(t, workspace, stAway.ServiceID)
 
 	_ = os.WriteFile(stAway.LogPath, []byte("fatal: out of memory\n"), 0o600)
 	if proc, findErr := os.FindProcess(int(stAway.Pid)); findErr == nil {
@@ -144,7 +176,7 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	if !ok || !adopted.Adopted || adopted.State != "running" || !adopted.LANAccess || adopted.Pid != stAlive.Pid {
 		t.Fatalf("expected adopted running LAN service, got %+v ok=%v", adopted, ok)
 	}
-	assertOwnerGone(t, serviceOwnerPath(workspace, stAway.ServiceID))
+	assertServiceOwnerGoneInDB(t, workspace, stAway.ServiceID)
 	notices := s2.ExitedServiceNotices()
 	if len(notices) != 1 || !notices[0].WhileAway || notices[0].DetectedAt == "" || notices[0].ExitedAt != "" || notices[0].Hint != ExitHintOOM {
 		t.Fatalf("unexpected exit notices: %+v", notices)
@@ -161,5 +193,5 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	if shutErr := s2.ShutdownWithOptions(c2, true); shutErr != nil {
 		t.Fatalf("s2.ShutdownWithOptions(stopServices=true) failed: %v", shutErr)
 	}
-	assertOwnerGone(t, serviceOwnerPath(workspace, stAlive.ServiceID))
+	assertServiceOwnerGoneInDB(t, workspace, stAlive.ServiceID)
 }

@@ -270,6 +270,8 @@ func (s *liveSampler) emitLog(name string, row map[string]any) error {
 }
 
 func (s *liveSampler) emitExternalCPU(phase, reqID string) error {
+	s.externalCPUMu.Lock()
+	defer s.externalCPUMu.Unlock()
 	row := CaptureExternalCPU(
 		s.serverPID, s.startTicks, s.bootID, s.tickRate, phase, reqID, s.clock, s.procRoot,
 	)

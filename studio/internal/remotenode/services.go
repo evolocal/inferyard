@@ -267,6 +267,9 @@ func (m *ServiceManager) reserveServiceSlot(parsed parsedServiceStart) (string, 
 	if _, dup := m.managed[parsed.serviceID]; dup {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate service_id"}
 	}
+	if m.receipts != nil && m.receipts.HasService(parsed.serviceID) {
+		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate service_id"}
+	}
 	servicesRoot := filepath.Join(m.stateDir, servicesDirName)
 	if err := os.MkdirAll(servicesRoot, 0o700); err != nil {
 		return "", 0, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
@@ -377,9 +380,9 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 	rec := buildInitialServiceRecord(spec, pid, ticks)
 	receiptPath := filepath.Join(spec.serviceDir, receiptFileName)
 	if tickErr != nil {
-		return m.finalizeImmediateExit(spec.cmd, rec, receiptPath, spec.port), nil
+		return m.finalizeImmediateExit(spec.cmd, rec, spec.port), nil
 	}
-	if err := writeAtomicPrivateJSON(receiptPath, rec); err != nil {
+	if err := m.persistServiceRecord(rec); err != nil {
 		_ = spec.cmd.Process.Kill()
 		_ = spec.cmd.Wait()
 		m.releaseServiceSlot(spec.port, spec.serviceDir)
@@ -410,8 +413,15 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 	return rec, nil
 }
 
+func (m *ServiceManager) persistServiceRecord(rec ServiceRecord) error {
+	if m.receipts != nil {
+		return m.receipts.UpsertService(rec)
+	}
+	return nil
+}
+
 func (m *ServiceManager) finalizeImmediateExit(
-	cmd *exec.Cmd, rec ServiceRecord, receiptPath string, port int,
+	cmd *exec.Cmd, rec ServiceRecord, port int,
 ) ServiceRecord {
 	_ = cmd.Wait()
 	code := processExitCode(cmd)
@@ -421,7 +431,7 @@ func (m *ServiceManager) finalizeImmediateExit(
 	rec.ExitCode = &code
 	rec.FinishedAt = &now
 	rec.LogTail = sanitizedLogTail(rec.LogPath, 8)
-	_ = writeAtomicPrivateJSON(receiptPath, rec)
+	_ = m.persistServiceRecord(rec)
 	m.mu.Lock()
 	delete(m.reservedPorts, port)
 	m.mu.Unlock()

@@ -2,6 +2,7 @@ package remotenode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -79,7 +80,7 @@ func (a *Agent) handleModelRootsGet(rawParams json.RawMessage) (any, *remote.RPC
 	}
 	a.rootsMu.Lock()
 	defer a.rootsMu.Unlock()
-	primary, extra, workspaceRoot, rpcErr := loadModelRoots(a.creds.StateDir)
+	primary, extra, workspaceRoot, rpcErr := loadModelRootsWithRef(a.dbRef, a.creds.StateDir)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -98,7 +99,7 @@ func (a *Agent) handleModelRootsSet(rawParams json.RawMessage) (any, *remote.RPC
 	a.rootsMu.Lock()
 	defer a.rootsMu.Unlock()
 
-	primary, existingExtra, workspaceRoot, rpcErr := loadModelRoots(a.creds.StateDir)
+	primary, existingExtra, workspaceRoot, rpcErr := loadModelRootsWithRef(a.dbRef, a.creds.StateDir)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -106,7 +107,15 @@ func (a *Agent) handleModelRootsSet(rawParams json.RawMessage) (any, *remote.RPC
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if err := writeAtomicPrivateJSON(filepath.Join(a.creds.StateDir, modelRootsConfigFile), nextExtra); err != nil {
+	rawExtra, err := json.Marshal(nextExtra)
+	if err != nil {
+		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	if err := withAgentDB(a.dbRef, a.creds.StateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.SetConfigKV(ctx, kvKeyModelRoots, string(rawExtra))
+	}); err != nil {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 	}
 	return modelRootsResponse{

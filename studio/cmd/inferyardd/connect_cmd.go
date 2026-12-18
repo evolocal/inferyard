@@ -91,6 +91,7 @@ func runNodeConnect(args []string, _ io.Writer, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "init remote node agent: %v\n", err)
 		return 1
 	}
+	defer func() { _ = agent.Close() }()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

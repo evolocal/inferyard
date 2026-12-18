@@ -90,7 +90,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.ExitCode = &code
 	if ms.timingOut || ms.stopping || ms.record.Status == "exited" || ms.record.Status == "stopped" {
 		if !ms.removed {
-			_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+			_ = m.persistServiceRecord(ms.record)
 		}
 		ms.markSettledLocked()
 		ms.mu.Unlock()
@@ -110,7 +110,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 
@@ -158,7 +158,7 @@ func (m *ServiceManager) transitionManagedRunning(ctx context.Context, ms *manag
 		ms.record.ServedModel = served
 	}
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
@@ -182,7 +182,7 @@ func (m *ServiceManager) updateManagedRunningMemory(ms *managedService, mem int6
 	}
 	ms.record.MemoryBytes = &mem
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 }
@@ -259,7 +259,7 @@ func (m *ServiceManager) applyManagedSample(
 		return ServiceRecord{}, false
 	}
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	return snap, true
 }
 
@@ -306,7 +306,7 @@ func (m *ServiceManager) failManagedStartup(ms *managedService, errMsg string) {
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceExited, snap)
@@ -342,7 +342,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.record.Status, ms.record.State = "stopping", "stopping"
 	pid, ticks := ms.record.PID, ms.record.StartTicks
 	cancelProbe := ms.probeCancel
-	_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+	_ = m.persistServiceRecord(ms.record)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	if cancelProbe != nil {
@@ -370,7 +370,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 			reason := "stop_wait_timeout"
 			ms.mu.Lock()
 			ms.record.ForcedTerminationReason = &reason
-			_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+			_ = m.persistServiceRecord(ms.record)
 			ms.mu.Unlock()
 			return ServiceRecord{}, errors.New("service_stop_timeout")
 		}
@@ -381,7 +381,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 	return snap, nil
@@ -405,6 +405,11 @@ func (m *ServiceManager) RemoveStopped(serviceID string) error {
 		}
 	} else {
 		if err := m.detachStoppedReceipt(id); err != nil {
+			return err
+		}
+	}
+	if m.receipts != nil {
+		if err := m.receipts.DeleteService(id); err != nil {
 			return err
 		}
 	}

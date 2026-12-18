@@ -160,11 +160,6 @@ func (s *Service) lookupReportMetaFromWorkspaceDB(
 	if !ok {
 		return cachedStudioReportMeta{}, false
 	}
-	if studioPath != "" && size > 0 && modTime > 0 {
-		s.caches.mu.Lock()
-		s.caches.putReportMetaLocked(studioPath, size, modTime, meta)
-		s.caches.mu.Unlock()
-	}
 	return cloneStudioReportMeta(meta), true
 }
 

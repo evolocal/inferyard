@@ -10,7 +10,7 @@ const (
 	// WorkspaceDBFileName is the filename of the per-workspace SQLite database.
 	WorkspaceDBFileName = "workspace.db"
 	// WorkspaceSchemaVersion is the current PRAGMA user_version of workspace.db.
-	WorkspaceSchemaVersion = 2
+	WorkspaceSchemaVersion = 3
 )
 
 var workspaceSchemaV1DDL = []string{
@@ -356,6 +356,19 @@ var workspaceSchemaV2DDL = []string{
 	`PRAGMA user_version = 2;`,
 }
 
+var workspaceSchemaV3DDL = []string{
+	// Local Studio-managed engine owners (replacing logs/engine-owner.json and engine-owners/<sid>.json + .lock).
+	`CREATE TABLE IF NOT EXISTS service_owners (
+		service_id TEXT PRIMARY KEY,
+		is_primary INTEGER NOT NULL DEFAULT 0,
+		owner_json TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);`,
+	`CREATE INDEX IF NOT EXISTS idx_service_owners_primary ON service_owners(is_primary);`,
+
+	`PRAGMA user_version = 3;`,
+}
+
 func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 	var version int
 	if err := db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
@@ -379,6 +392,13 @@ func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 			for _, stmt := range workspaceSchemaV2DDL {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return fmt.Errorf("store: apply workspace schema v2: %w", err)
+				}
+			}
+		}
+		if version < 3 {
+			for _, stmt := range workspaceSchemaV3DDL {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("store: apply workspace schema v3: %w", err)
 				}
 			}
 		}

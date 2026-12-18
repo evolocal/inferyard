@@ -336,7 +336,10 @@ func (t *MCPTools) handleStatus(arguments map[string]any) (any, error) {
 		return nil, err
 	}
 	running := OutputRunning(outDir)
-	progress := extractStateProgress(readOptionalJSONDict(filepath.Join(outDir, "state.json")))
+	progress, ok := readMatrixProgressFromDB(outDir)
+	if !ok {
+		progress = extractStateProgress(readOptionalJSONDict(filepath.Join(outDir, "state.json")))
+	}
 
 	lines, attempt := tailStatusLog(filepath.Join(outDir, MatrixLogFile), mcpLogTailBytes, mcpLogScanMaxBytes)
 	var result map[string]any

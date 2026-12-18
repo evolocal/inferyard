@@ -71,7 +71,7 @@ type EngineState struct {
 }
 
 type engineEntry struct {
-	ownerPath   string
+	ownerRef    engineOwnerRef
 	owner       engineOwner
 	pidSnapshot []int
 	family      string
@@ -164,8 +164,8 @@ func (s *Service) cleanupEngineLaunch(entry *engineEntry, removeOwner bool) {
 	}
 	var orphanErr *ApiError
 	if entry.state.Local {
-		if cleanupErr := s.terminateOwnedTree(&entry.owner, ""); cleanupErr != nil {
-			_ = writeEngineOwner(entry.ownerPath, entry.owner)
+		if cleanupErr := s.terminateOwnedTree(&entry.owner, engineOwnerRef{}); cleanupErr != nil {
+			_ = s.writeEngineOwnerRef(entry.ownerRef, entry.owner)
 			orphanErr = cleanupErr
 		}
 	}
@@ -176,8 +176,8 @@ func (s *Service) cleanupEngineLaunch(entry *engineEntry, removeOwner bool) {
 	if entry.logFile != nil {
 		_ = entry.logFile.Close()
 	}
-	if removeOwner && orphanErr == nil && entry.ownerPath != "" {
-		removeEngineOwner(entry.ownerPath, entry.owner)
+	if removeOwner && orphanErr == nil && !entry.ownerRef.empty() {
+		_ = s.removeEngineOwnerRef(entry.ownerRef, entry.owner)
 	}
 	if orphanErr != nil {
 		s.mu.Lock()
@@ -186,7 +186,7 @@ func (s *Service) cleanupEngineLaunch(entry *engineEntry, removeOwner bool) {
 	}
 }
 
-func (s *Service) launchEngineProcess(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerFilePath, logName string, portErr *ApiError) (*engineEntry, func(), *ApiError) {
+func (s *Service) launchEngineProcess(workspace string, startup Startup, origin, ref, serviceID, bindHost string, port, ownedProcessPort int, ownerRef engineOwnerRef, logName string, portErr *ApiError) (*engineEntry, func(), *ApiError) {
 	addr := net.JoinHostPort(bindHost, strconv.Itoa(port))
 	listen, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -238,7 +238,7 @@ func (s *Service) launchEngineProcess(workspace string, startup Startup, origin,
 			Endpoint: "http://" + addr, LogPath: logPath, Candidate: ref,
 		},
 	}
-	if failure := s.persistEngineOwnerAt(entry, ownerFilePath); failure != nil {
+	if failure := s.persistEngineOwner(entry, ownerRef); failure != nil {
 		return nil, func() { s.cleanupEngineLaunch(entry, false) }, failure
 	}
 	return entry, nil, nil
@@ -313,7 +313,7 @@ func (s *Service) startFromStartupLocked(startup Startup, origin, ref string) (E
 	}
 
 	logName := fmt.Sprintf("engine-%d.log", time.Now().UnixNano())
-	entry, launchCleanup, failure := s.launchEngineProcess(*w, startup, origin, ref, "", host, port, port, ownerPath(*w), logName, portErr)
+	entry, launchCleanup, failure := s.launchEngineProcess(*w, startup, origin, ref, "", host, port, port, primaryOwnerRef(*w), logName, portErr)
 
 	s.mu.Lock()
 	delete(s.reservedPorts, port)
@@ -399,7 +399,7 @@ func (s *Service) terminateEngine(e *engineEntry, waitCh <-chan error) *ApiError
 		_ = unloadPolystrata(endpoint)
 	}
 	if e.state.Local {
-		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerPath, true, waitCh)
+		reaped, apiErr := s.terminateOwnedTreeWithWait(&e.owner, e.ownerRef, true, waitCh)
 		if apiErr == nil && !reaped && waitCh != nil {
 			<-waitCh
 		}

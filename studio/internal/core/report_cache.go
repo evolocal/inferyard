@@ -33,18 +33,13 @@ type serviceCaches struct {
 	reportAccessSeq    uint64
 	reportMetas        map[string]cachedStudioReportMetaEntry
 	sweepCaseQualities map[string]cachedSweepCaseQualities
-	remoteMetas        map[string]cachedRemoteMeta
-	runInputs          map[string]cachedRunInputs
 	speedResults       map[string]cachedSpeedResult
 	candidates         map[string]cachedCandidateDesc
 	runs               map[string]cachedRunScan
 	batchMeta          map[string]cachedBatchMeta
-	sweeps             map[string]cachedSweepEntry
-	speedTasks         map[string]cachedSpeedTask
 	speedPlans         map[string]cachedSpeedPlan
 	speedFrozenConfigs map[string]cachedSpeedFrozenConfig
 	servePlans         map[string]inferyard.ServePlan
-	exclusivity        *cachedExclusivityEntry
 	progress           *cachedProgressEntry
 	registry           *cachedRegistryEntry
 	enginesSnap        *cachedEnginesSnapshot
@@ -53,11 +48,11 @@ type serviceCaches struct {
 func (c *serviceCaches) clearAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reports, c.reportAccessSeq, c.reportMetas, c.sweepCaseQualities, c.remoteMetas = nil, 0, nil, nil, nil
-	c.runInputs, c.speedResults = nil, nil
-	c.candidates, c.runs, c.batchMeta, c.sweeps = nil, nil, nil, nil
-	c.speedTasks, c.speedPlans, c.speedFrozenConfigs, c.servePlans = nil, nil, nil, nil
-	c.exclusivity, c.progress, c.registry, c.enginesSnap = nil, nil, nil, nil
+	c.reports, c.reportAccessSeq, c.reportMetas, c.sweepCaseQualities = nil, 0, nil, nil
+	c.speedResults = nil
+	c.candidates, c.runs, c.batchMeta = nil, nil, nil
+	c.speedPlans, c.speedFrozenConfigs, c.servePlans = nil, nil, nil
+	c.progress, c.registry, c.enginesSnap = nil, nil, nil
 }
 
 func (s *Service) evictProgressCache() {
@@ -377,22 +372,6 @@ func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, r
 	}
 }
 
-func (s *Service) primeRunInputsConfigCache(inputsPath string, sig fileStatSig, entry cachedRunInputs) {
-	if !sig.exists || !sig.regular {
-		return
-	}
-	entry.size, entry.modTime = sig.size, sig.modTime
-	clean := filepath.Clean(inputsPath)
-	s.caches.mu.Lock()
-	if s.caches.runInputs == nil {
-		s.caches.runInputs = map[string]cachedRunInputs{}
-	} else if len(s.caches.runInputs) >= 1024 {
-		clear(s.caches.runInputs)
-	}
-	s.caches.runInputs[clean] = entry
-	s.caches.mu.Unlock()
-}
-
 func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cachedRunInputs {
 	p := strings.TrimSpace(sourcePath)
 	if p == "" {
@@ -401,55 +380,16 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cached
 	if !filepath.IsAbs(p) && reportDir != "" {
 		p = filepath.Join(reportDir, p)
 	}
+	if dbEntry, ok := s.lookupRunInputsFromWorkspaceDB(p); ok {
+		return dbEntry
+	}
 	inputsPath := filepath.Clean(filepath.Join(p, "inputs.json"))
 	st, err := os.Stat(inputsPath)
 	if err != nil || !st.Mode().IsRegular() {
 		return cachedRunInputs{}
 	}
-	size, modTime := st.Size(), st.ModTime().UnixNano()
-	s.caches.mu.Lock()
-	if entry, ok := s.caches.runInputs[inputsPath]; ok && entry.size == size && entry.modTime == modTime {
-		s.caches.mu.Unlock()
-		return entry
-	}
-	s.caches.mu.Unlock()
-
-	if canonPath := reportCacheKey(inputsPath); canonPath != inputsPath {
-		s.caches.mu.Lock()
-		if entry, ok := s.caches.runInputs[canonPath]; ok && entry.size == size && entry.modTime == modTime {
-			if len(s.caches.runInputs) >= 1024 {
-				clear(s.caches.runInputs)
-			}
-			s.caches.runInputs[inputsPath] = entry
-			s.caches.mu.Unlock()
-			return entry
-		}
-		s.caches.mu.Unlock()
-	}
-
-	if dbEntry, ok := s.lookupRunInputsFromWorkspaceDB(p); ok {
-		dbEntry.size, dbEntry.modTime = size, modTime
-		s.caches.mu.Lock()
-		if s.caches.runInputs == nil {
-			s.caches.runInputs = map[string]cachedRunInputs{}
-		} else if len(s.caches.runInputs) >= 1024 {
-			clear(s.caches.runInputs)
-		}
-		s.caches.runInputs[inputsPath] = dbEntry
-		s.caches.mu.Unlock()
-		return dbEntry
-	}
-
 	entry := readRunInputsConfig(inputsPath)
-	entry.size, entry.modTime = size, modTime
-	s.caches.mu.Lock()
-	if s.caches.runInputs == nil {
-		s.caches.runInputs = map[string]cachedRunInputs{}
-	} else if len(s.caches.runInputs) >= 1024 {
-		clear(s.caches.runInputs)
-	}
-	s.caches.runInputs[inputsPath] = entry
-	s.caches.mu.Unlock()
+	entry.size, entry.modTime = st.Size(), st.ModTime().UnixNano()
 	return entry
 }
 

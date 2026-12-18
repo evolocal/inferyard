@@ -1,6 +1,7 @@
 package remotenode
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -97,10 +98,51 @@ func defaultWorkspaceDir(stateDir string) string {
 	return filepath.Join(abs, "workspace")
 }
 
-// loadWorkspaces reads the persisted workspace roots mapping under stateDir.
+// loadWorkspaces reads the persisted workspace roots mapping from remote-agent.db
+// (migrating legacy workspace.json on first read if present).
 func loadWorkspaces(stateDir string) (string, []string) {
-	doc, err := readExistingJSONMap(filepath.Join(stateDir, workspaceConfigFile))
-	if err != nil || doc == nil {
+	return loadWorkspacesWithRef(nil, stateDir)
+}
+
+func loadWorkspacesWithRef(ref *agentDBRef, stateDir string) (string, []string) {
+	var doc map[string]any
+	foundInDB := false
+	_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		raw, ok, err := db.GetConfigKV(ctx, kvKeyWorkspace)
+		if err != nil || !ok {
+			return nil
+		}
+		var parsed map[string]any
+		if json.Unmarshal([]byte(raw), &parsed) == nil && parsed != nil {
+			doc = parsed
+			foundInDB = true
+		}
+		return nil
+	})
+	if !foundInDB {
+		legacyPath := filepath.Join(stateDir, workspaceConfigFile)
+		if isPlainRegularFile(legacyPath) {
+			if legacyDoc, err := readExistingJSONMap(legacyPath); err == nil && len(legacyDoc) > 0 {
+				doc = legacyDoc
+				if raw, mErr := json.Marshal(legacyDoc); mErr == nil {
+					_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+						if db == nil {
+							return nil
+						}
+						ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+						defer cancel()
+						return db.ImportConfigKVIfAbsent(ctx, kvKeyWorkspace, string(raw))
+					})
+				}
+			}
+		}
+	}
+	if doc == nil {
 		return defaultWorkspaceDir(stateDir), nil
 	}
 	current := defaultWorkspaceDir(stateDir)
@@ -131,7 +173,11 @@ func loadWorkspaces(stateDir string) (string, []string) {
 }
 
 func allWorkspaces(stateDir string) []string {
-	current, prev := loadWorkspaces(stateDir)
+	return allWorkspacesWithRef(nil, stateDir)
+}
+
+func allWorkspacesWithRef(ref *agentDBRef, stateDir string) []string {
+	current, prev := loadWorkspacesWithRef(ref, stateDir)
 	out := make([]string, 0, 1+len(prev))
 	out = append(out, current)
 	out = append(out, prev...)
@@ -168,15 +214,39 @@ func normalizeModelRootsList(rawPaths []string, primary string, requireDir bool)
 }
 
 func loadModelRoots(stateDir string) (primary string, extra []string, workspaceRoot string, rpcErr *remote.RPCError) {
-	current, _ := loadWorkspaces(stateDir)
+	return loadModelRootsWithRef(nil, stateDir)
+}
+
+func loadModelRootsWithRef(ref *agentDBRef, stateDir string) (primary string, extra []string, workspaceRoot string, rpcErr *remote.RPCError) {
+	current, _ := loadWorkspacesWithRef(ref, stateDir)
 	primary = filepath.Join(current, "models")
 	workspaceRoot = current
-	raw, err := os.ReadFile(filepath.Join(stateDir, modelRootsConfigFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return primary, []string{}, workspaceRoot, nil
-	}
-	if err != nil {
-		return "", nil, "", &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+
+	var raw []byte
+	foundInDB := false
+	_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		val, ok, err := db.GetConfigKV(ctx, kvKeyModelRoots)
+		if err == nil && ok {
+			raw = []byte(val)
+			foundInDB = true
+		}
+		return nil
+	})
+	if !foundInDB {
+		legacyPath := filepath.Join(stateDir, modelRootsConfigFile)
+		var err error
+		raw, err = os.ReadFile(legacyPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return primary, []string{}, workspaceRoot, nil
+		}
+		if err != nil {
+			return "", nil, "", &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+		}
 	}
 	var parsed []string
 	if err := json.Unmarshal(raw, &parsed); err != nil {
@@ -185,6 +255,18 @@ func loadModelRoots(stateDir string) (primary string, extra []string, workspaceR
 	extra, rpcErr = normalizeModelRootsList(parsed, primary, false)
 	if rpcErr != nil {
 		return "", nil, "", rpcErr
+	}
+	if !foundInDB {
+		if normRaw, mErr := json.Marshal(extra); mErr == nil {
+			_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+				if db == nil {
+					return nil
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+				defer cancel()
+				return db.ImportConfigKVIfAbsent(ctx, kvKeyModelRoots, string(normRaw))
+			})
+		}
 	}
 	return primary, extra, workspaceRoot, nil
 }

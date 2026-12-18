@@ -75,12 +75,15 @@ type ReceiptStoreOptions struct {
 	Ops          proctree.Ops
 	SignalPID    func(pid int64, sig os.Signal) error
 	StopTimeout  time.Duration
+	DBRef        *agentDBRef
 }
 
-// ReceiptStore discovers and verifies standalone service receipts under
-// <state_dir>/services/*/receipt.json without owning or restarting those processes.
+// ReceiptStore stores and verifies standalone service records in
+// <state_dir>/remote-agent.db (importing legacy <state_dir>/services/*/receipt.json
+// once on first access) without owning or restarting those processes.
 type ReceiptStore struct {
 	stateDir     string
+	dbRef        *agentDBRef
 	allowedPorts map[int]struct{}
 	ops          proctree.Ops
 	signalPID    func(pid int64, sig os.Signal) error
@@ -105,11 +108,65 @@ func NewReceiptStore(opts ReceiptStoreOptions) *ReceiptStore {
 	}
 	return &ReceiptStore{
 		stateDir:     opts.StateDir,
+		dbRef:        opts.DBRef,
 		allowedPorts: allowed,
 		ops:          opts.Ops,
 		signalPID:    sigFn,
 		stopTimeout:  stopTimeout,
 	}
+}
+
+// UpsertService persists a standalone service record in remote-agent.db.
+func (s *ReceiptStore) UpsertService(rec ServiceRecord) error {
+	if s == nil {
+		return nil
+	}
+	return withAgentDB(s.dbRef, s.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.UpsertRemoteService(ctx, rec)
+	})
+}
+
+// DeleteService removes a service record from remote-agent.db.
+func (s *ReceiptStore) DeleteService(serviceID string) error {
+	if s == nil {
+		return nil
+	}
+	return withAgentDB(s.dbRef, s.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.DeleteRemoteService(ctx, serviceID)
+	})
+}
+
+// HasService reports whether serviceID is persisted in remote-agent.db (or legacy disk receipt).
+func (s *ReceiptStore) HasService(serviceID string) bool {
+	if s == nil || !validServiceID(serviceID) {
+		return false
+	}
+	found := false
+	_ = withAgentDB(s.dbRef, s.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyServicesMigrated(ctx, db, s.stateDir)
+		ok, err := db.HasRemoteService(ctx, serviceID)
+		if err == nil && ok {
+			found = true
+		}
+		return nil
+	})
+	if found {
+		return true
+	}
+	_, legacyOK := readLegacyDiskServiceReceipt(s.stateDir, serviceID)
+	return legacyOK
 }
 
 // AdoptedServices scans <state_dir>/services/*/receipt.json and returns only
@@ -172,15 +229,58 @@ func (s *ReceiptStore) AllowsTunnelPort(port int, serviceID string) bool {
 		return true
 	}
 	targetID := strings.TrimSpace(serviceID)
-	for _, svc := range s.AdoptedServices() {
-		if svc.Port != port {
+	candidates := s.queryServicesByPort(port)
+	for _, rec := range candidates {
+		if targetID != "" && rec.ServiceID != targetID {
 			continue
 		}
-		if targetID == "" || svc.ServiceID == targetID {
+		if isAdoptableStatus(rec.Status) && s.isLiveIdentity(rec.PID, rec.StartTicks) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *ReceiptStore) queryServicesByPort(port int) []ServiceRecord {
+	var records []ServiceRecord
+	queriedDB := false
+	_ = withAgentDB(s.dbRef, s.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyServicesMigrated(ctx, db, s.stateDir)
+		rows, err := db.ListRemoteServicesByPort(ctx, port)
+		if err == nil {
+			records = rows
+			queriedDB = true
+		}
+		return nil
+	})
+	if queriedDB {
+		return records
+	}
+	// DB does not exist yet: check legacy disk receipts once and import if non-empty.
+	legacy := scanLegacyDiskServices(s.stateDir)
+	if len(legacy) == 0 {
+		return nil
+	}
+	_ = withAgentDB(s.dbRef, s.stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.ImportRemoteServicesIfAbsent(ctx, legacy, kvKeyMigratedServices)
+	})
+	var matched []ServiceRecord
+	for _, rec := range legacy {
+		if rec.Port == port {
+			matched = append(matched, rec)
+		}
+	}
+	return matched
 }
 
 // StopService terminates a verified-alive adopted service only when its PID and
@@ -190,7 +290,7 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 	if !validServiceID(id) {
 		return ServiceRecord{}, ErrServiceNotFound
 	}
-	receiptPath, rec, err := s.readServiceReceipt(id)
+	_, rec, err := s.readServiceReceipt(id)
 	if err != nil {
 		return ServiceRecord{}, err
 	}
@@ -206,82 +306,93 @@ func (s *ReceiptStore) StopService(ctx context.Context, serviceID string, timeou
 	if err := s.terminateVerifiedProcess(ctx, rec.PID, rec.StartTicks, timeout); err != nil {
 		return ServiceRecord{}, err
 	}
-	return s.persistStoppedReceipt(receiptPath, rec)
+	return s.persistStoppedReceipt(rec)
 }
 
-func (s *ReceiptStore) persistStoppedReceipt(path string, rec ServiceRecord) (ServiceRecord, error) {
+func (s *ReceiptStore) persistStoppedReceipt(rec ServiceRecord) (ServiceRecord, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	rec.Status = "stopped"
 	rec.State = "stopped"
 	rec.Crashed = false
 	rec.FinishedAt = &now
-	doc, err := readExistingJSONMap(path)
-	if err != nil {
-		return rec, nil
-	}
-	doc["status"] = "stopped"
-	doc["state"] = "stopped"
-	doc["crashed"] = false
-	doc["finished_at"] = now
-	if err := writeAtomicPrivateJSON(path, doc); err != nil {
+	if err := s.UpsertService(rec); err != nil {
 		return ServiceRecord{}, err
 	}
 	return rec, nil
 }
 
 func (s *ReceiptStore) scanReceipts() []ServiceRecord {
-	root := filepath.Join(s.stateDir, servicesDirName)
-	info, err := os.Lstat(root)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	var records []ServiceRecord
+	queriedDB := false
+	_ = withAgentDB(s.dbRef, s.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyServicesMigrated(ctx, db, s.stateDir)
+		rows, err := db.ListRemoteServices(ctx)
+		if err == nil {
+			records = rows
+			queriedDB = true
+		}
+		return nil
+	})
+	if queriedDB {
+		return records
+	}
+	legacy := scanLegacyDiskServices(s.stateDir)
+	if len(legacy) == 0 {
 		return nil
 	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return nil
-	}
-	records := make([]ServiceRecord, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if !validServiceID(name) || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
-			continue
+	_ = withAgentDB(s.dbRef, s.stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
 		}
-		_, rec, err := s.readServiceReceipt(name)
-		if err != nil {
-			continue
-		}
-		records = append(records, rec)
-	}
-	slices.SortFunc(records, func(a, b ServiceRecord) int {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.ImportRemoteServicesIfAbsent(ctx, legacy, kvKeyMigratedServices)
+	})
+	slices.SortFunc(legacy, func(a, b ServiceRecord) int {
 		return strings.Compare(a.ServiceID, b.ServiceID)
 	})
-	return records
+	return legacy
 }
 
 func (s *ReceiptStore) readServiceReceipt(serviceID string) (string, ServiceRecord, error) {
-	dir := filepath.Join(s.stateDir, servicesDirName, serviceID)
-	dirInfo, err := os.Lstat(dir)
-	if err != nil || dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
+	var foundRec ServiceRecord
+	found := false
+	_ = withAgentDB(s.dbRef, s.stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		ensureLegacyServicesMigrated(ctx, db, s.stateDir)
+		rec, ok, err := db.GetRemoteService(ctx, serviceID)
+		if err == nil && ok {
+			foundRec = rec
+			found = true
+		}
+		return nil
+	})
+	if found {
+		return filepath.Join(s.stateDir, servicesDirName, serviceID, receiptFileName), foundRec, nil
+	}
+	// Targeted fallback for single legacy disk receipt not yet in DB.
+	legacyRec, ok := readLegacyDiskServiceReceipt(s.stateDir, serviceID)
+	if !ok {
 		return "", ServiceRecord{}, ErrServiceNotFound
 	}
-	path := filepath.Join(dir, receiptFileName)
-	raw, err := readRegularNoSymlink(path)
-	if err != nil {
-		return "", ServiceRecord{}, ErrServiceNotFound
-	}
-	var rec ServiceRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		return "", ServiceRecord{}, fmt.Errorf("decode service receipt: %w", err)
-	}
-	if rec.ServiceID != serviceID {
-		return "", ServiceRecord{}, ErrServiceNotFound
-	}
-	if rec.Endpoint == "" {
-		rec.Endpoint = resolveServiceEndpoint(rec)
-	}
-	if rec.State == "" {
-		rec.State = rec.Status
-	}
-	return path, rec, nil
+	_ = withAgentDB(s.dbRef, s.stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.ImportRemoteServicesIfAbsent(ctx, []ServiceRecord{legacyRec}, "")
+	})
+	return filepath.Join(s.stateDir, servicesDirName, serviceID, receiptFileName), legacyRec, nil
 }
 
 func (s *ReceiptStore) isLiveIdentity(pid, startTicks int64) bool {

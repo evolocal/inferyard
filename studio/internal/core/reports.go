@@ -153,13 +153,6 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 		id := filepath.Base(c.path)
 		if row, hit := dbRows[id]; hit && row.SourceSize == c.file.Size() && row.SourceMTimeNS == c.file.ModTime().UnixNano() {
 			if meta, ok := unmarshalPersistedReportSummary(row.SummaryJSON); ok {
-				cleanStudio := c.studioPath
-				if !c.isCanonical {
-					cleanStudio = reportCacheKey(c.studioPath)
-				}
-				s.caches.mu.Lock()
-				s.caches.putReportMetaLocked(cleanStudio, c.file.Size(), c.file.ModTime().UnixNano(), meta)
-				s.caches.mu.Unlock()
 				out[i] = buildReportSummaryFromMeta(c.path, id, c.file.ModTime().UTC().Format(time.RFC3339Nano), meta)
 				continue
 			}
