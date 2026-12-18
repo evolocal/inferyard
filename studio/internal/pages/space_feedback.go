@@ -41,22 +41,31 @@ func (s *viewState) renderSpaceFeedbackList(sp *spaceUIState) {
 		return
 	}
 
-	ui.Column().Key("space-feedback-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Group)).Children(func() {
+	applyMaterial(ui.Column().Key("space-feedback-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
 		for i, ticket := range sp.tickets {
-			s.renderMyFeedbackCard(sp, ticket, i)
+			if i > 0 {
+				cardDivider()
+			}
+			s.renderMyFeedbackRow(sp, ticket, i)
 		}
 	})
 }
 
-func (s *viewState) renderMyFeedbackCard(sp *spaceUIState, ticket community.MyFeedbackTicket, ticketIdx int) {
+func (s *viewState) renderMyFeedbackRow(sp *spaceUIState, ticket community.MyFeedbackTicket, ticketIdx int) {
 	c := ui.Current()
 	t := tokens()
 	cardKey := fmt.Sprintf("my-fb-%d", ticket.ID)
 	highlighted := sp.highlightTicketID != 0 && sp.highlightTicketID == ticket.ID
 	busy := sp.busyTicketID == ticket.ID
 
-	box := ui.Column().Key(cardKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), style.Padding(t.Card.PaddingY, t.Card.PaddingX), style.Radius(t.Radius.Surface), style.Background(t.Color.Surface), style.BorderWidth(pick(highlighted, float32(1.5), t.Card.Edge)), style.BorderColor(pick(highlighted, t.Color.Accent, t.Color.BorderSubtle)))
-	applyShadow(box, t.Elevation.XS)
+	rowAttrs := []style.Attr{
+		style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight),
+		style.Padding(t.Card.PaddingY, t.Card.PaddingX),
+	}
+	if highlighted {
+		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+	}
+	box := ui.Column().Key(cardKey).Style(rowAttrs...)
 
 	box.Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {

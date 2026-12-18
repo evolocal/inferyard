@@ -49,7 +49,7 @@ func (w *viewState) engineChoices() ([]design.NativeSelectOption[string], bool, 
 func candidateHintStrip(key string, show bool, body func()) {
 	t := tokens()
 	collapseReveal(key, show, t.Space.Rel.Atomic, func() {
-		applyMaterial(ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(body)
+		cardInsetWell(ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(body)
 	})
 }
 
@@ -57,7 +57,8 @@ func (w *viewState) renderCandidateSelectionGrid() (revoked, hasEligible, engine
 	t := tokens()
 	engineOptions, revoked, hasEligible := w.engineChoices()
 	engineHint := pick(!w.checks.Supported, tr("common.cli_outdated_verify_hint"), "")
-	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(pick(compactLayout(), 1, 2), s.Fr(1))), s.Gap(t.Space.Rel.Group)).Children(func() {
+	cols := contentColumns(260, 2)
+	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(t.Space.Rel.Group)).Children(func() {
 		if len(engineOptions) == 0 {
 			disabledSelectFieldStableHint(tr("common.engine"), engineHint, tr("dashboard.candidate.select_engine"))
 		} else {
@@ -242,7 +243,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 	if liveRun {
 		elapsed = w.formatTaskElapsed(emptyText(task.StartedAt))
 	}
-	applyMaterial(ui.Row().Key("run-elapsed-"+task.TaskId).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
+	cardInsetWell(ui.Row().Key("run-elapsed-"+task.TaskId).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if liveRun {
 				dotLoader(dots.PatternEqualizer, 14, t.Color.Active.Solid, "")
@@ -274,7 +275,7 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 					pillBg, pillBorder = t.Color.Surface, scale.Border
 				}
 				pill := ui.Box().Style(
-					s.MinWidth(pick(compactLayout(), float32(0), float32(120))),
+					s.MinWidth(pick(isCompactContent(640), float32(0), float32(120))),
 					s.MaxWidth(s.Percent(100)), s.Shrink(1),
 					s.Align(s.Center), s.Justify(s.Center),
 					s.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY),

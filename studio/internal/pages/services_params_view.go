@@ -12,6 +12,14 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
+func (s *viewState) copyServiceParamsCommandPreview() {
+	st := &s.serviceParams
+	modelAsset, found := s.findModelAsset(st.model)
+	hasModel := found && modelAsset.Available
+	req, _ := s.parseServiceParamsRequest(modelAsset, hasModel)
+	s.copyUsageText(s.buildServiceParamsCommandPreview(modelAsset, hasModel, req))
+}
+
 func (s *viewState) serviceParamsDrawer() {
 	titleKey := "common.action.start_model_service"
 	switch s.serviceParams.mode {
@@ -20,124 +28,27 @@ func (s *viewState) serviceParamsDrawer() {
 	case serviceParamsModeRunning:
 		titleKey = "services.params.title.running"
 	}
-	drawer(&s.serviceParams.open, drawerOptions{Title: tr(titleKey), Width: currentTheme().Space(142)}, func(_ ui.Element) {
-		t, st := tokens(), &s.serviceParams
-		var req core.StandaloneStartRequest
-		var modelAsset core.ModelAsset
-		var hasModel, valid, canStart bool
-		startLabel := tr(pick(st.mode == serviceParamsModeRunning, "services.params.action.save_restart", "common.action.start_service"))
+	st := &s.serviceParams
+	var modelAsset core.ModelAsset
+	var hasModel, valid, canStart bool
+	startLabel := tr(pick(st.mode == serviceParamsModeRunning, "services.params.action.save_restart", "common.action.start_service"))
 
-		if !s.remoteView() {
-			s.verifyTaskEngines()
-		}
-		engineOpts := s.availableStandaloneEngineOptions()
-		if st.mode == serviceParamsModePreset {
-			if m, ok := s.findModelAsset(st.model); ok && m.Available {
-				engineOpts = s.standaloneEngineOptions(m)
-			}
-		}
-
-		drawerScrollScaffold("service-params-scroll", func() {
-			s.renderServiceParamsCascade(engineOpts)
-
-			var foundModel bool
-			modelAsset, foundModel = s.findModelAsset(st.model)
-			hasModel = foundModel && modelAsset.Available
-			compactNoticeReveal("service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Space.Rel.Atomic, stateWarning, tr("services.params.model_missing"))
-
-			if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
-				s.applyPresetForSelection(st.model, st.engine)
-			}
-
-			var validationErr string
-			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-
-			collapseReveal("service-params-preset-bar", hasModel && st.engine != "", t.Space.Rel.Atomic, func() {
-				s.renderServiceParamsPresetBar(modelAsset, hasModel, validationErr == "")
-			})
-
-			tierOpts := []design.NativeSelectOption[string]{
-				{Value: serviceParamsTierBalanced, Label: tr("services.params.tier.balanced")},
-				{Value: serviceParamsTierMemory, Label: tr("services.params.tier.memory")},
-				{Value: serviceParamsTierThroughput, Label: tr("services.params.tier.throughput")},
-			}
-			bindSignal(&st.tier, true, func(next string) {
-				if next != serviceParamsTierCustom {
-					s.applyServiceParamsTier(next)
-				}
-			})
-			vStack(t.Space.Rel.Atomic, func() {
-				hRow(t.Space.Rel.Tight, func() {
-					secondaryCaption(tr("services.params.tier.label")).Style(style.FontWeight(500), style.NoShrink(true), style.SingleLine(true))
-					if st.tier == serviceParamsTierCustom {
-						smBadge(tr("common.custom"), stateNeutral, badgeSoft)
-					}
-				}).Style(style.MinHeight(badgeRowMinHeight()))
-				segmentedControlNoClamp("service-params-tier", tr("services.params.tier.label"), &st.tier, tierOpts).Style(style.AlignSelf(style.Start))
-			})
-
-			ctxHint := ""
-			if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
-				ctxHint = trf("models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
-			}
-			bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
-			ui.Box().Style(style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				selectFieldStableHint(tr("common.context_length"), ctxHint, &st.contextPreset, standaloneContextOptions(modelAsset))
-				ui.Field(tr("services.params.port_label"), func() {
-					studioTextBox(&st.portText, design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")})
-				}).Description(tr("services.params.port_desc"))
-			})
-			collapseReveal("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Space.Rel.Atomic, func() {
-				field(tr("models.serve.drawer.context_custom_label"), &st.customContext)
-			})
-
-			vStack(t.Space.Rel.Atomic, func() {
-				labeledCheckboxRow(tr("services.params.lan_label"), tr("services.params.lan_desc"), &st.lanAccess)
-				compactNoticeReveal("service-params-lan-warn", st.lanAccess, t.Space.Rel.Atomic, stateWarning, tr("services.params.lan_warning"))
-			})
-
-			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-			budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, s.serviceParamsKVFactor())
-			displayBudget := budget
-			if !hasModel {
-				displayBudget.Known = false
-			}
-			engFamily := s.serviceParamsEngineFamily(st.engine)
-			s.serviceMemoryBudgetBarWithOptions(displayBudget, serviceMemoryBarOptions{
-				WeightsGB:        weightsGB,
-				KVGB:             kvGB,
-				HasLowMemoryTier: engineSupportsLowMemoryTier(engFamily),
-				CanLowerContext:  engineSupportsContextTuning(engFamily) && weightsGB <= displayBudget.RemainingGB+1e-6,
-				OnRefresh:        s.drawerMemoryRefreshAction(),
-			})
-
-			s.renderServiceEngineTuningSection()
-			componentFoldKeyed("service-params-advanced", tr("services.params.advanced_fold"), func() {
-				vStack(t.Space.Rel.Group, func() {
-					collapseReveal("service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Space.Rel.Atomic, func() {
-						field(tr("services.params.threads_label"), &st.threadsText).Description(tr("services.params.threads_desc"))
-					})
-					ui.Field(tr("services.params.extra_args_label"), func() {
-						studioTextBox(&st.extraArgsText, design.TextBoxOptions{Placeholder: "--temp 0.6"})
-					}).Description(tr("services.params.extra_args_desc"))
+	drawer(&s.serviceParams.open, drawerOptions{
+		Title:     tr(titleKey),
+		Width:     currentTheme().Space(142),
+		ScrollKey: "service-params-scroll",
+		HeaderTools: func() {
+			if refreshFn := s.drawerMemoryRefreshAction(); refreshFn != nil {
+				cardGhostIconButton(remixicon.RefreshCw, tr("services.params.memory.refresh")).OnClick(func() {
+					refreshFn()
+					s.notify()
 				})
+			}
+			cardGhostIconButton(remixicon.Copy, tr("services.params.cmd_copy")).OnClick(func() {
+				s.copyServiceParamsCommandPreview()
 			})
-
-			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
-			s.renderServiceCommandPreviewBox(modelAsset, hasModel, req)
-
-			conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
-			compactNoticeReveal("service-params-conflicts", len(conflicts) > 0, t.Space.Rel.Atomic, stateWarning, trf("services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")))
-			compactNoticeReveal("service-params-validation", validationErr != "", t.Space.Rel.Atomic, stateWarning, validationErr)
-			memErr := pick(hasModel && !budget.Known, s.standaloneMemoryShortfall(modelAsset), "")
-			compactNoticeReveal("service-params-mem-err", memErr != "", t.Space.Rel.Atomic, stateWarning, memErr)
-			compactNoticeReveal("service-params-save-err", st.saveError != "", t.Space.Rel.Atomic, stateDanger, st.saveError)
-
-			engAsset, hasEng := s.findEngineAsset(st.engine)
-			compatPair := !hasModel || !hasEng || s.compatibleStandaloneEngine(modelAsset, engAsset)
-			valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
-			canStart = valid && (!budget.Known || budget.Enough) && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
-		}, func() {
+		},
+		Footer: func() {
 			outlineButton(tr("common.cancel")).OnClick(func() {
 				st.open = false
 				s.notify()
@@ -163,27 +74,162 @@ func (s *viewState) serviceParamsDrawer() {
 				s.launchOrRestartService(liveReq, pick(st.mode == serviceParamsModeRunning, st.serviceID, ""))
 				s.notify()
 			})
+		},
+	}, func(_ ui.Element) {
+		t := tokens()
+		var req core.StandaloneStartRequest
+
+		if !s.remoteView() {
+			s.verifyTaskEngines()
+		}
+		engineOpts := s.availableStandaloneEngineOptions()
+		if st.mode == serviceParamsModePreset {
+			if m, ok := s.findModelAsset(st.model); ok && m.Available {
+				engineOpts = s.standaloneEngineOptions(m)
+			}
+		}
+
+		vStack(t.Space.Rel.Section, func() {
+			vStack(t.Space.Rel.Group, func() {
+				s.renderServiceParamsCascade(engineOpts)
+
+				var foundModel bool
+				modelAsset, foundModel = s.findModelAsset(st.model)
+				hasModel = foundModel && modelAsset.Available
+				compactNoticeReveal("service-params-model-missing", st.mode != serviceParamsModeNew && st.model != "" && !hasModel, t.Space.Rel.Atomic, stateWarning, tr("services.params.model_missing"))
+
+				if key := st.engine + "\x00" + st.model; st.engine != "" && st.model != "" && key != st.lastLookupKey {
+					s.applyPresetForSelection(st.model, st.engine)
+				}
+
+				var validationErr string
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+
+				collapseReveal("service-params-preset-bar", hasModel && st.engine != "", t.Space.Rel.Atomic, func() {
+					s.renderServiceParamsPresetBar(modelAsset, hasModel, validationErr == "")
+				})
+			})
+
+			cardDivider()
+
+			vStack(t.Space.Rel.Group, func() {
+				tierOpts := []design.NativeSelectOption[string]{
+					{Value: serviceParamsTierBalanced, Label: tr("services.params.tier.balanced")},
+					{Value: serviceParamsTierMemory, Label: tr("services.params.tier.memory")},
+					{Value: serviceParamsTierThroughput, Label: tr("services.params.tier.throughput")},
+				}
+				bindSignal(&st.tier, true, func(next string) {
+					if next != serviceParamsTierCustom {
+						s.applyServiceParamsTier(next)
+					}
+				})
+				vStack(t.Space.Rel.Atomic, func() {
+					hRow(t.Space.Rel.Tight, func() {
+						secondaryCaption(tr("services.params.tier.label")).Style(style.FontWeight(500), style.NoShrink(true), style.SingleLine(true))
+						if st.tier == serviceParamsTierCustom {
+							smBadge(tr("common.custom"), stateNeutral, badgeSoft)
+						}
+					}).Style(style.MinHeight(badgeRowMinHeight()))
+					segmentedControlNoClamp("service-params-tier", tr("services.params.tier.label"), &st.tier, tierOpts).Style(style.AlignSelf(style.Start))
+				})
+
+				ctxHint := ""
+				if hasModel && modelAsset.ContextLength != nil && *modelAsset.ContextLength > 0 {
+					ctxHint = trf("models.serve.drawer.context_limit", "limit", formatContextTokens(*modelAsset.ContextLength))
+				}
+				bindSignal(&st.contextPreset, true, func(string) { st.tier = serviceParamsTierCustom })
+				cols := contentColumns(210, 2)
+				ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
+					selectFieldStableHint(tr("common.context_length"), ctxHint, &st.contextPreset, standaloneContextOptions(modelAsset))
+					ui.Field(tr("services.params.port_label"), func() {
+						studioTextBox(&st.portText, design.TextBoxOptions{Placeholder: tr("services.params.port_placeholder")})
+					}).Description(tr("services.params.port_desc"))
+				})
+				collapseReveal("service-params-custom-ctx", st.contextPreset == standaloneCustomContext, t.Space.Rel.Atomic, func() {
+					field(tr("models.serve.drawer.context_custom_label"), &st.customContext)
+				})
+
+				vStack(t.Space.Rel.Atomic, func() {
+					labeledCheckboxRow(tr("services.params.lan_label"), tr("services.params.lan_desc"), &st.lanAccess)
+					compactNoticeReveal("service-params-lan-warn", st.lanAccess, t.Space.Rel.Atomic, stateWarning, tr("services.params.lan_warning"))
+				})
+			})
+
+			var validationErr string
+			req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+			budget, weightsGB, kvGB := s.estimateLocalMemoryBudgetWithFactor(st.model, st.engine, defaultServiceContextSize(req.ContextSize), req.GPULayers, s.serviceParamsKVFactor())
+			displayBudget := budget
+			if !hasModel {
+				displayBudget.Known = false
+			}
+			engFamily := s.serviceParamsEngineFamily(st.engine)
+			s.serviceMemoryBudgetBarWithOptions(displayBudget, serviceMemoryBarOptions{
+				WeightsGB:        weightsGB,
+				KVGB:             kvGB,
+				HasLowMemoryTier: engineSupportsLowMemoryTier(engFamily),
+				CanLowerContext:  engineSupportsContextTuning(engFamily) && weightsGB <= displayBudget.RemainingGB+1e-6,
+			})
+
+			s.renderServiceEngineTuningSection()
+
+			cardDivider()
+
+			vStack(t.Space.Rel.Group, func() {
+				componentFoldKeyed("service-params-advanced", tr("services.params.advanced_fold"), func() {
+					vStack(t.Space.Rel.Group, func() {
+						collapseReveal("service-params-threads", s.engineSupportsLlamaFlags(st.engine), t.Space.Rel.Atomic, func() {
+							field(tr("services.params.threads_label"), &st.threadsText).Description(tr("services.params.threads_desc"))
+						})
+						ui.Field(tr("services.params.extra_args_label"), func() {
+							studioTextBox(&st.extraArgsText, design.TextBoxOptions{Placeholder: "--temp 0.6"})
+						}).Description(tr("services.params.extra_args_desc"))
+					})
+				})
+
+				req, validationErr = s.parseServiceParamsRequest(modelAsset, hasModel)
+				s.renderServiceCommandPreviewBox(modelAsset, hasModel, req)
+
+				conflicts := s.detectServiceExtraArgsConflicts(st.extraArgsText)
+				compactNoticeReveal("service-params-conflicts", len(conflicts) > 0, t.Space.Rel.Atomic, stateWarning, trf("services.params.conflict_warning", "fields", strings.Join(conflicts, " / ")))
+				compactNoticeReveal("service-params-validation", validationErr != "", t.Space.Rel.Atomic, stateWarning, validationErr)
+				memErr := pick(hasModel && !budget.Known, s.standaloneMemoryShortfall(modelAsset), "")
+				compactNoticeReveal("service-params-mem-err", memErr != "", t.Space.Rel.Atomic, stateWarning, memErr)
+				compactNoticeReveal("service-params-save-err", st.saveError != "", t.Space.Rel.Atomic, stateDanger, st.saveError)
+
+				engAsset, hasEng := s.findEngineAsset(st.engine)
+				compatPair := !hasModel || !hasEng || s.compatibleStandaloneEngine(modelAsset, engAsset)
+				valid = validationErr == "" && hasModel && compatPair && st.model != "" && st.engine != "" && len(engineOpts) > 0 && hasSelectOption(engineOpts, st.engine)
+				canStart = valid && (!budget.Known || budget.Enough) && memErr == "" && !s.standalone.isPreparing(st.model) && s.activeCanLaunchService()
+			})
 		})
 	})
 }
 
 func (s *viewState) renderServiceParamsCascade(engineOpts []design.NativeSelectOption[string]) {
 	t, st := tokens(), &s.serviceParams
-	cascadeAttrs := []style.Attr{
-		style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Inset),
-		style.Gap(t.Space.Rel.Tight), style.Background(t.Color.Sunken),
-		style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), sizeHeightTransition(),
+	if st.mode == serviceParamsModeRunning {
+		ui.Box().Key("service-params-cascade").Style(style.Width(style.Fill), style.MinWidth(0), sizeHeightTransition()).Children(func() {
+			factGridWell([]factGridItem{
+				{
+					Label:      tr("common.engine"),
+					Value:      st.engine,
+					SingleLine: true,
+					Leading:    func() { renderBrandEngineIcon(s.engineIconHint(st.engine), 14, t.Color.FgPrimary) },
+				},
+				{
+					Label:      tr("common.model"),
+					Value:      st.model,
+					SingleLine: true,
+					Leading:    func() { renderBrandModelIcon(s.modelIconHint(st.model), 14) },
+				},
+			}, factGridOptions{MaxCols: 2, MinColWidth: 180})
+		})
+		return
 	}
-	if st.mode != serviceParamsModeRunning {
-		cascadeAttrs = append(cascadeAttrs, style.MinHeight(140))
-	}
-	cascade := ui.Column().Key("service-params-cascade").Style(cascadeAttrs...)
+	cascade := ui.Column().Key("service-params-cascade").Style(
+		style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition(),
+	)
 	cascade.Children(func() {
-		if st.mode == serviceParamsModeRunning {
-			keyValueRowWithIcon(tr("common.engine"), st.engine, false, func() { renderBrandEngineIcon(s.engineIconHint(st.engine), 15, t.Color.FgPrimary) })
-			keyValueRowWithIcon(tr("common.model"), st.model, false, func() { renderBrandModelIcon(s.modelIconHint(st.model), 15) })
-			return
-		}
 		if len(engineOpts) == 0 {
 			s.renderServiceParamsNoEngine()
 			return
@@ -222,7 +268,13 @@ func (s *viewState) renderServiceParamsEngineAndModel(engineOpts []design.Native
 	formatHint := tr(serviceParamsFormatKeyForFamily(s.serviceParamsEngineFamily(st.engine)))
 	s.engineSelectField("service-params-engine-select", tr("common.engine"), formatHint, &st.engine, engineOpts)
 	if st.mode == serviceParamsModePreset {
-		keyValueRowWithIcon(tr("common.model"), st.model, false, func() { renderBrandModelIcon(s.modelIconHint(st.model), 15) })
+		factGrid([]factGridItem{{
+			Label:      tr("common.model"),
+			Value:      st.model,
+			SingleLine: true,
+			FullWidth:  true,
+			Leading:    func() { renderBrandModelIcon(s.modelIconHint(st.model), 14) },
+		}}, factGridOptions{MaxCols: 2, MinColWidth: 180})
 		return
 	}
 	modelOpts := s.compatibleModelSelectOptions(st.engine)

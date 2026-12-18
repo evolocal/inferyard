@@ -276,47 +276,79 @@ func (s *viewState) reportHeaderCard(report *reportViewState, facets reportBatch
 }
 
 func (s *viewState) reportHeaderBadges(report *reportViewState, run core.ReportRun, sweepID string) {
-	t, engineName := tokens(), reportRunEngine(run)
-	hWrapCenter(t.Space.Rel.Tight, func() {
-		if run.Facets.BundleLabel != "" {
-			ui.Box().Key("report-hdr-bundle").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				smBadge(reportText(run.Facets.BundleLabel), stateNeutral, badgeOutline)
-			})
-		}
-		if engineName != "" {
-			ui.Box().Key("report-hdr-engine").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				s.enginePill(engineName)
-			})
-		}
-		if core.ComputeBackendLabel(run.Profile.Engine.Backend) != "" {
-			ui.Box().Key("report-hdr-backend").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				computeBackendBadge(run.Profile.Engine.Backend)
-			})
-		}
-		if run.Summary.StopReason != "" {
-			ui.Box().Key("report-hdr-stop").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				smBadge(stopReasonLabelFor(run.Summary.StopReason), stopReasonStateKind(run.Summary.StopReason), badgeDot)
-			})
-		}
-		if run.Diagnostic {
-			ui.Box().Key("report-hdr-diag").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				smBadge(tr("reports.detail.diagnostic_badge"), stateWarning, badgeSoft)
-			})
-		}
-		if sweepID != "" {
-			ui.Box().Key("report-hdr-sweep").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-				reportSweepHistoryBadge("report-detail-sweep-"+report.reference, func() {
-					s.openSweepFromReports(sweepID, report.reference)
-					notifyActiveView()
+	t := tokens()
+	type headerBadge struct {
+		label string
+		build func()
+	}
+	var items []headerBadge
+	if run.Summary.StopReason != "" {
+		lbl := stopReasonLabelFor(run.Summary.StopReason)
+		kind := stopReasonStateKind(run.Summary.StopReason)
+		items = append(items, headerBadge{
+			label: lbl,
+			build: func() {
+				ui.Box().Key("report-hdr-stop").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					smBadge(lbl, kind, badgeDot)
 				})
-			})
-		}
-		collapseExclusivityBadge("report-hdr-excl-"+report.reference, s.reportExclusivity(report.reference))
+			},
+		})
+	}
+	if run.Diagnostic {
+		lbl := tr("reports.detail.diagnostic_badge")
+		items = append(items, headerBadge{
+			label: lbl,
+			build: func() {
+				ui.Box().Key("report-hdr-diag").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					smBadge(lbl, stateWarning, badgeSoft)
+				})
+			},
+		})
+	}
+	if sweepID != "" {
+		items = append(items, headerBadge{
+			label: tr("sweep.history.badge"),
+			build: func() {
+				ui.Box().Key("report-hdr-sweep").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+					reportSweepHistoryBadge("report-detail-sweep-"+report.reference, func() {
+						s.openSweepFromReports(sweepID, report.reference)
+						notifyActiveView()
+					})
+				})
+			},
+		})
+	}
+	excl := strings.TrimSpace(s.reportExclusivity(report.reference))
+	if excl == core.ExclusivityExclusive || excl == core.ExclusivityExternal {
+		lbl := tr(pick(excl == core.ExclusivityExclusive, "reports.exclusivity.exclusive", "reports.exclusivity.external"))
+		items = append(items, headerBadge{
+			label: lbl,
+			build: func() {
+				collapseExclusivityBadge("report-hdr-excl-"+report.reference, excl)
+			},
+		})
+	}
+	if len(items) == 0 {
+		return
+	}
+	const maxHeaderBadges = 3
+	builders := make([]func(), len(items))
+	for i, it := range items {
+		builders[i] = it.build
+	}
+	var hiddenLabels []string
+	for i := maxHeaderBadges; i < len(items); i++ {
+		hiddenLabels = append(hiddenLabels, items[i].label)
+	}
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		capBadges(builders, maxHeaderBadges, strings.Join(hiddenLabels, tr("common.list_separator")))
 	}).Style(style.MinHeight(badgeRowMinHeight()))
 }
 
 func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
 	t, id := tokens(), displayName(report.reference)
+	engineName := reportRunEngine(run)
+	backendLabel := core.ComputeBackendLabel(run.Profile.Engine.Backend)
 	rid := ""
 	if len(report.index.Runs) == 1 {
 		if raw := strings.TrimSpace(run.Source.RunID); raw != "" && raw != id {
@@ -325,20 +357,44 @@ func reportHeaderMeta(report *reportViewState, run core.ReportRun) {
 	}
 	cpu := strings.TrimSpace(emptyText(run.Profile.Machine.CPU))
 	hWrapCenter(t.Space.Rel.Atomic, func() {
-		idEl := captionNum(id).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
-		studioTooltipIfTruncated(idEl, id, id, t.Type.Caption, false)
+		hasPrev := false
+		emitPart := func(fn func()) {
+			if hasPrev {
+				hCenter(t.Space.Rel.Atomic, func() {
+					tertiaryCaption("·").Style(style.NoShrink(true))
+					fn()
+				}).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)))
+			} else {
+				fn()
+			}
+			hasPrev = true
+		}
+		if bundle := strings.TrimSpace(run.Facets.BundleLabel); bundle != "" {
+			emitPart(func() { captionNum(reportText(bundle)).Style(style.MinWidth(0), style.SingleLine(true)) })
+		}
+		if engineName != "" {
+			emitPart(func() {
+				hCenter(t.Space.Rel.Atomic, func() {
+					renderBrandEngineIcon(engineName, 12, t.Color.FgSecondary)
+					captionNum(engineName).Style(style.MinWidth(0), style.SingleLine(true))
+				}).Style(style.MinWidth(0))
+			})
+		}
+		if backendLabel != "" {
+			emitPart(func() { captionNum(backendLabel).Style(style.MinWidth(0), style.SingleLine(true)) })
+		}
+		emitPart(func() {
+			idEl := captionNum(id).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
+			studioTooltipIfTruncated(idEl, id, id, t.Type.Caption, false)
+		})
 		if rid != "" {
-			hCenter(t.Space.Rel.Atomic, func() {
-				tertiaryCaption("·").Style(style.NoShrink(true))
+			emitPart(func() {
 				ridEl := captionNum(rid).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)), style.SingleLine(true)).TruncateMiddle().Selectable()
 				studioTooltipIfTruncated(ridEl, rid, rid, t.Type.Caption, false)
-			}).Style(style.MinWidth(0), style.MaxWidth(style.Percent(100)))
+			})
 		}
 		if cpu != "" {
-			hCenter(t.Space.Rel.Atomic, func() {
-				tertiaryCaption("·").Style(style.NoShrink(true))
-				captionNum(cpu).Style(style.MinWidth(0)).Selectable()
-			}).Style(style.MinWidth(0))
+			emitPart(func() { captionNum(cpu).Style(style.MinWidth(0)).Selectable() })
 		}
 	}).Style(style.Width(style.Fill), style.MinWidth(0))
 }
@@ -362,108 +418,75 @@ func reportSectionCard(icon func() *ui.SVG, title string, trailing func(), body 
 	})
 }
 
-type reportKVRowOptions struct {
-	tabular, muted, emphasize bool
-	icon                      func()
-}
-
-func reportKVRow(label, value string, tabular, muted, emphasize bool) {
-	reportKVRowStyled(label, value, reportKVRowOptions{tabular: tabular, muted: muted, emphasize: emphasize})
-}
-
-func reportKVRowStyled(label, value string, opts reportKVRowOptions) {
-	t := tokens()
-	isMuted := opts.muted || value == "" || value == "—"
-	renderText := func() {
-		attrs := []style.Attr{style.TextColor(pick(isMuted, t.Color.FgTertiary, t.Color.FgPrimary)), style.Grow(1), style.MinWidth(0)}
-		if opts.tabular {
-			attrs = append(attrs, style.FontFeatures("tnum"))
-		}
-		if opts.emphasize && !opts.muted && value != "—" {
-			attrs = append(attrs, style.FontWeight(style.Bold))
-		}
-		ui.Text(value).Style(attrs...).Selectable().
-			Label(trf("device.row.aria_label", "label", label, "value", value))
-	}
-	renderVal := func() {
-		if opts.icon == nil {
-			renderText()
-			return
-		}
-		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
-			ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(opts.icon)
-			renderText()
-		})
-	}
-	if compactLayout() {
-		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, 0)).Children(func() {
-			secondaryCaption(label)
-			renderVal()
-		})
-		return
-	}
-	row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Start), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.ControlY, 0))
-	labelW := kvLabelWidthFor(containerWidth(row, 0))
-	row.Children(func() {
-		ui.Box().Style(style.Width(labelW), style.NoShrink(true)).Children(func() { secondaryCaption(label) })
-		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(renderVal)
-	})
-}
-
 func reportKVDivider() { cardDivider() }
 
 func reportSummaryGrid(cards ...func()) {
-	if compactLayout() {
-		for _, build := range cards {
-			build()
+	t := tokens()
+	responsiveHost(func(w float32) {
+		if compactForWidth(w, defaultCompactContainerWidth) {
+			vStack(t.Space.Rel.Group, func() {
+				for _, build := range cards {
+					build()
+				}
+			})
+			return
 		}
-		return
-	}
-	ui.Box().Style(style.Columns(style.Repeat(2, style.Fr(1))), style.Gap(tokens().Space.Rel.Group)).Children(func() {
-		for _, build := range cards {
-			build()
-		}
+		cellW := max(float32(200), (w-t.Space.Rel.Group)/2)
+		ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(2, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+			for _, build := range cards {
+				withContainerWidthHint(cellW, build)
+			}
+		})
 	})
 }
 
 func reportProfileView(run core.ReportRun) {
+	t := tokens()
 	reportSectionCard(remixicon.Cpu, tr("reports.detail.profile.title"), nil, func() {
-		vStack(0, func() {
-			reportKVRow(tr("common.model"), reportModel(run), false, false, true)
-			reportKVDivider()
-			engine := reportRunEngine(run)
-			if engine == "" {
-				engine = pick(run.Profile.Engine.Adapter == "local_openai_v1", tr("reports.detail.profile.openai_compatible"), run.Profile.Engine.Adapter)
+		engine := reportRunEngine(run)
+		if engine == "" {
+			engine = pick(run.Profile.Engine.Adapter == "local_openai_v1", tr("reports.detail.profile.openai_compatible"), run.Profile.Engine.Adapter)
+		}
+		backend := cmp.Or(core.ComputeBackendLabel(run.Profile.Engine.Backend), strings.ToUpper(run.Profile.Engine.Backend))
+		engineVal := reportText(engine) + " · " + reportText(backend)
+		if run.Threads != nil {
+			engineVal = trf("reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
+		}
+		var engIcon func()
+		if strings.TrimSpace(engine) != "" {
+			engIcon = func() { renderBrandEngineIcon(engine, 14, t.Color.FgPrimary) }
+		}
+		machine := run.Profile.Machine
+		var machineIcon func()
+		if cpuName := emptyText(machine.CPU); cpuName != "" {
+			if svg, _ := resolveBrandHardwareIcon(cpuName); svg != nil {
+				machineIcon = func() { renderBrandHardwareIcon(cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
 			}
-			backend := cmp.Or(core.ComputeBackendLabel(run.Profile.Engine.Backend), strings.ToUpper(run.Profile.Engine.Backend))
-			engineVal := reportText(engine) + " · " + reportText(backend)
-			if run.Threads != nil {
-				engineVal = trf("reports.detail.profile.engine_value", "engine", reportText(engine), "backend", reportText(backend), "threads", reportNumber(run.Threads))
-			}
-			t := tokens()
-			var engIcon func()
-			if strings.TrimSpace(engine) != "" {
-				engIcon = func() {
-					renderBrandEngineIcon(engine, 14, t.Color.FgPrimary)
-					renderBrandBackendIcon(run.Profile.Engine.Backend, 13, t.Color.FgPrimary)
-				}
-			}
-			reportKVRowStyled(tr("common.engine"), engineVal, reportKVRowOptions{tabular: true, icon: engIcon})
-			if run.ContextSize != nil && *run.ContextSize > 0 {
-				reportKVDivider()
-				reportKVRow(tr("common.context_length"), formatContextTokens(*run.ContextSize), true, false, false)
-			}
-			reportKVDivider()
-			machine := run.Profile.Machine
-			var machineIcon func()
-			if cpuName := emptyText(machine.CPU); cpuName != "" {
-				if svg, _ := resolveBrandHardwareIcon(cpuName); svg != nil {
-					machineIcon = func() { renderBrandHardwareIcon(cpuName, 14, remixicon.Cpu, t.Color.FgPrimary) }
-				}
-			}
-			reportKVRowStyled(tr("reports.detail.profile.machine"), trf("reports.detail.profile.machine_value", "cpu", reportText(emptyText(machine.CPU)), "cores", reportNumber(machine.LogicalCPUs), "memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB")), reportKVRowOptions{tabular: true, icon: machineIcon})
-			reportKVDivider()
-			reportKVRow(tr("common.task_set"), reportText(run.Facets.BundleLabel), false, run.Facets.BundleLabel == "", false)
-		})
+		}
+		machineVal := trf("reports.detail.profile.machine_value",
+			"cpu", reportText(emptyText(machine.CPU)),
+			"cores", reportNumber(machine.LogicalCPUs),
+			"memory", reportScaled(machine.MemoryTotalBytes, 1<<30, "GiB"),
+		)
+		bundleVal := ""
+		if strings.TrimSpace(run.Facets.BundleLabel) != "" {
+			bundleVal = displayValue(run.Facets.BundleLabel)
+		}
+		items := []factGridItem{
+			{Label: tr("common.model"), Value: reportModel(run)},
+			{Label: tr("common.engine"), Value: engineVal, Leading: engIcon, Monospace: true},
+		}
+		if run.ContextSize != nil && *run.ContextSize > 0 {
+			items = append(items, factGridItem{
+				Label:     tr("common.context_length"),
+				Value:     formatContextTokens(*run.ContextSize),
+				Monospace: true,
+			})
+		}
+		items = append(items,
+			factGridItem{Label: tr("reports.detail.profile.machine"), Value: machineVal, Leading: machineIcon, Monospace: true},
+			factGridItem{Label: tr("common.task_set"), Value: bundleVal},
+		)
+		factGrid(items)
 	})
 }

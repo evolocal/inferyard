@@ -224,8 +224,6 @@ func renderOSOpsInlineStrip(bd osOpsBreakdown, compact bool) {
 				style.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
 				style.Radius(t.Radius.SM),
 				style.Background(t.Color.Sunken),
-				style.BorderWidth(1),
-				style.BorderColor(t.Color.BorderSubtle),
 				style.NoShrink(true),
 			).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(osOpsRateDotColor(item)))
@@ -290,24 +288,26 @@ func renderReportOSOpsSummaryBand(bd osOpsBreakdown, complete bool) {
 			}
 		})
 	}
-	if compactLayout() {
-		ui.Column().Key("report-os-ops-band").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
+	responsiveHost(func(w float32) {
+		if compactForWidth(w, defaultCompactContainerWidth) {
+			ui.Column().Key("report-os-ops-band").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
+				for i, item := range bd.Items {
+					if i > 0 {
+						cardDivider()
+					}
+					renderCell(item)
+				}
+			})
+			return
+		}
+		ui.Row().Key("report-os-ops-band").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Stretch), style.Gap(0)).Children(func() {
 			for i, item := range bd.Items {
 				if i > 0 {
-					cardDivider()
+					cardVerticalDivider()
 				}
 				renderCell(item)
 			}
 		})
-		return
-	}
-	ui.Row().Key("report-os-ops-band").Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Stretch), style.Gap(0)).Children(func() {
-		for i, item := range bd.Items {
-			if i > 0 {
-				cardVerticalDivider()
-			}
-			renderCell(item)
-		}
 	})
 }
 

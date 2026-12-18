@@ -192,9 +192,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 		ui.Overlay(func() {
 			ui.Box().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Background(t.Color.Backdrop),
 				scrimTr,
@@ -205,9 +205,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 			}
 			back := ui.Column().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Align(style.Center),
 				style.Padding(inset),
@@ -232,9 +232,9 @@ func DialogFrame(open *ui.Signal[bool], options DialogFrameOptions, build func(p
 					}
 					ui.Box().Style(
 						style.Position(style.Absolute),
-						style.Left(0),
+						style.InsetStart(0),
 						style.Top(0),
-						style.Right(0),
+						style.InsetEnd(0),
 						style.Height(dragH),
 					).DragWindow()
 				})
@@ -340,18 +340,18 @@ func DrawerFrame(open *ui.Signal[bool], options DrawerFrameOptions, build func(p
 		ui.Overlay(func() {
 			ui.Box().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Background(t.Color.Backdrop),
 				ScrimTransition(MotionSheet),
 			)
 			back := ui.Row().Style(
 				style.Position(style.Absolute),
-				style.Left(0),
+				style.InsetStart(0),
 				style.Top(0),
-				style.Right(0),
+				style.InsetEnd(0),
 				style.Bottom(0),
 				style.Justify(style.End),
 			).Modal()
@@ -410,7 +410,7 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 	t := TokensOf()
 	hostAttrs := []style.Attr{style.Grow(1), style.MinHeight(0), style.MinWidth(0)}
 	if parentPad >= ScrollbarGutter {
-		hostAttrs = append(hostAttrs, style.AlignSelf(style.Stretch), style.Margin(0, -parentPad, 0, 0))
+		hostAttrs = append(hostAttrs, style.AlignSelf(style.Stretch), style.MarginEnd(-parentPad))
 	} else {
 		hostAttrs = append(hostAttrs, style.Width(style.Fill))
 	}
@@ -432,7 +432,7 @@ func renderBledOverlayScroll(overlayKey, scrollKey string, parentPad float32, op
 			style.Grow(1),
 			style.MinHeight(0),
 			style.MinWidth(0),
-			style.Padding(0, rightPad, 0, 0),
+			style.PaddingEnd(rightPad),
 		).TrackScroll(st).Scrollbars(false)
 		sc.Children(func() {
 			WithParentScrollViewport(elementRect(sc), ui.Untrack(st.Y), func() {

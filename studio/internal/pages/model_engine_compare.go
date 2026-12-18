@@ -38,12 +38,23 @@ func (s *viewState) modelEngineDialog() {
 			heading(title, 2)
 			secondaryCaption(m.Name).Style(style.MaxLines(2))
 		}, func() {
-			for i, e := range ch.ready {
-				s.compareEngineRow(ch, e, selected.Name == e.Name, i == 0, false)
-			}
-			for i, e := range ch.install {
-				s.compareEngineRow(ch, e, false, i == 0 && len(ch.ready) == 0, true)
-			}
+			cardInsetWell(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))).Children(func() {
+				rowIdx := 0
+				for i, e := range ch.ready {
+					if rowIdx > 0 {
+						cardDivider()
+					}
+					rowIdx++
+					s.compareEngineRow(ch, e, selected.Name == e.Name, i == 0, false)
+				}
+				for i, e := range ch.install {
+					if rowIdx > 0 {
+						cardDivider()
+					}
+					rowIdx++
+					s.compareEngineRow(ch, e, false, i == 0 && len(ch.ready) == 0, true)
+				}
+			})
 		}, func() {
 			dialogActionsRow(func() {
 				button(tr("common.close")).OnClick(func() {
@@ -72,12 +83,16 @@ func (s *viewState) compareEngineRow(ch modelEngineChoices, e core.EngineAsset, 
 	}
 	rowAttrs := []style.Attr{
 		style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic),
-		style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), style.BorderWidth(1),
+		style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX),
+		style.Cursor(style.CursorPointer),
 	}
 	if selected {
-		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSubtleBg), style.BorderColor(stateScale(stateInfo).Fg))
+		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+		if currentPreferences().HighContrast {
+			rowAttrs = append(rowAttrs, style.BorderWidth(1), style.BorderColor(t.Color.Accent))
+		}
 	} else {
-		rowAttrs = append(rowAttrs, style.BorderColor(t.Color.BorderDefault), style.Hover(style.Background(t.Color.SurfaceHover)))
+		rowAttrs = append(rowAttrs, style.Background(style.Transparent), style.Hover(style.Background(t.Color.SurfaceHover)), style.Pressed(style.Background(t.Color.SurfacePressed)))
 	}
 	row := ui.Column().Key("compare-" + e.Name).Style(rowAttrs...).
 		Role(ui.RoleButton).Focusable().Label(trf(pick(install, "models.card.install_engine", "models.card.select_engine"), "engine", label))

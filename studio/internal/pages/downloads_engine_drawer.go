@@ -36,32 +36,54 @@ func (s *viewState) downloadsEngineDrawer() {
 	builds := rel.BuildsForPlatform(activePlatform)
 	build := pickEngineBuildForIDPref(st.selectedBuild[family.ID], builds, activePlatform == hostPlatform && s.localPrefersCUDA())
 
-	drawer(&st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: family.Name, Width: currentTheme().Space(145)}, func(ui.Element) {
-		t := tokens()
-		drawerScrollScaffold("downloads-engine-drawer-scroll", func() {
-			if family.Description != "" {
-				prettyText(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
+	subtitle := joinParts(nonEmptyStrings(core.ModelFormatLabel(family.ModelFormat), rel.Version))
+	homepageURL := core.EngineFamilyHomepageURL(family.ID, "", rel.Version, rel.Distribution)
+	relURL := engineReleaseLink(family, rel)
+	primaryURL := build.PrimaryURL()
+
+	drawer(&st.engineDrawerOpen, drawerOptions{
+		Label:      drawerTitle,
+		Title:      family.Name,
+		Subtitle:   subtitle,
+		ID:         family.ID,
+		CopyableID: true,
+		ScrollKey:  "downloads-engine-drawer-scroll",
+		Width:      currentTheme().Space(145),
+		HeaderTools: func() {
+			if homepageURL != "" {
+				cardGhostIconButton(remixicon.Globe, trf("downloads.engines.homepage_label", "id", family.ID)).OnClick(func() {
+					s.openDownloadURL(family.Name, homepageURL)
+					s.notify()
+				})
 			}
-			ui.Row().Key("engine-drawer-badges-"+family.ID).Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
-				smBadge(core.ModelFormatLabel(family.ModelFormat), stateNeutral, badgeOutline)
-				if rel.Version != "" {
-					smBadge(rel.Version, stateNeutral, badgeSoft)
-				}
-				smBadge(core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeSoft)
-				if build.Variant != "" {
-					smBadge(build.Variant, stateNeutral, badgeOutline)
-				}
-			})
-			prettyText(trf("downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			s.engineDrawerConfigSection(st, engineDrawerConfigSpec{
-				family: family, releases: releases, rel: rel, platforms: platforms,
-				activePlatform: activePlatform, builds: builds, build: build,
-				hostPlatform: hostPlatform, showStableToggle: hasStable && hasNonStable,
-			})
-			s.engineDrawerArtifactsSection(build)
-			s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
-		}, nil)
-		s.engineDrawerFooter(st, family, rel, build, hostPlatform)
+			if relURL != "" && relURL != primaryURL && relURL != homepageURL {
+				cardGhostIconButton(remixicon.ExternalLink, tr("downloads.engine_drawer.open_release_page")).OnClick(func() {
+					s.openDownloadURL(family.Name+" "+rel.Version, relURL)
+					s.notify()
+				})
+			}
+			if primaryURL != "" {
+				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).OnClick(func() {
+					s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), primaryURL)
+					s.notify()
+				})
+			}
+		},
+		Footer: func() {
+			s.engineDrawerFooter(st, family, rel, build, hostPlatform)
+		},
+	}, func(ui.Element) {
+		t := tokens()
+		if family.Description != "" {
+			prettyText(family.Description).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgSecondary))
+		}
+		s.engineDrawerConfigSection(st, engineDrawerConfigSpec{
+			family: family, releases: releases, rel: rel, platforms: platforms,
+			activePlatform: activePlatform, builds: builds, build: build,
+			hostPlatform: hostPlatform, showStableToggle: hasStable && hasNonStable,
+		})
+		s.engineDrawerArtifactsSection(build)
+		s.engineDrawerInstructionsBlock(strings.TrimSpace(build.Note), strings.TrimSpace(build.InstallCommand))
 	})
 }
 
@@ -167,22 +189,112 @@ func (s *viewState) engineDrawerVariantField(st *downloadsUIState, familyID stri
 func (s *viewState) engineDrawerMetaRows(spec engineDrawerConfigSpec) {
 	t := tokens()
 	family, rel, build := spec.family, spec.rel, spec.build
-	keyValueRow(tr("downloads.engine_drawer.field.channel"), core.ChannelLabel(rel.Channel), false)
-	keyValueRow(tr("downloads.engine_drawer.field.distribution"), core.DistributionLabel(rel.Distribution), false)
-	keyValueRowWithIcon(tr("downloads.engine_drawer.field.platform"), core.PlatformLabel(build.Platform), false, func() { renderBrandOSIcon(build.Platform, 14, t.Color.FgPrimary) })
-	collapseReveal("engine-drawer-kv-variant-"+family.ID, build.Variant != "", 0, func() {
+	platformSub := ""
+	if len(rel.Platforms()) > 1 {
+		platformSub = enginePlatformSummary(rel)
+	}
+	items := []factGridItem{
+		{
+			Label: tr("downloads.engine_drawer.field.channel"),
+			ValueNode: func() {
+				smBadge(core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeSoft)
+			},
+		},
+		{
+			Label: tr("downloads.engine_drawer.field.distribution"),
+			Value: core.DistributionLabel(rel.Distribution),
+		},
+		{
+			Label:   tr("downloads.engine_drawer.field.platform"),
+			Value:   core.PlatformLabel(build.Platform),
+			Leading: func() { renderBrandOSIcon(build.Platform, 14, t.Color.FgPrimary) },
+			Subtext: platformSub,
+		},
+	}
+	if build.Variant != "" {
+		variantItem := factGridItem{
+			Label: tr("downloads.engine_drawer.field.variant"),
+			Value: build.Variant,
+		}
 		if svg, _ := resolveBrandBackendIcon(build.Variant); svg != nil {
-			keyValueRowWithIcon(tr("downloads.engine_drawer.field.variant"), build.Variant, false, func() { renderBrandBackendIcon(build.Variant, 14, t.Color.FgPrimary) })
-		} else {
-			keyValueRow(tr("downloads.engine_drawer.field.variant"), build.Variant, false)
+			v := build.Variant
+			variantItem.Leading = func() { renderBrandBackendIcon(v, 14, t.Color.FgPrimary) }
+		}
+		items = append(items, variantItem)
+	}
+	items = append(items, factGridItem{
+		Label: tr("downloads.engine_drawer.field.acquire_mode"),
+		Value: core.AcquireModeLabel(build.AcquireMode),
+	})
+	if total := build.TotalBytes(); total > 0 {
+		items = append(items, factGridItem{
+			Label:     tr("downloads.engine_drawer.field.total_size"),
+			Value:     catalogHumanSize(total),
+			Monospace: true,
+		})
+	}
+	factGridWell(items, factGridOptions{MaxCols: 3, MinColWidth: 152})
+	compactNoticeReveal("engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != spec.hostPlatform, 0, stateWarning, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(spec.hostPlatform)))
+}
+
+func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuild, index int, artifact core.EngineArtifact) {
+	t := tokens()
+	title := cmp.Or(artifact.Label, artifact.Filename)
+	sha := strings.TrimSpace(artifact.SHA256)
+	indexStr := strconv.Itoa(index)
+	cardInsetWell(ui.Column().Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index)).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				truncTextMiddle(title, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.Grow(1), style.MinWidth(0))
+				if artifact.Bytes > 0 {
+					captionNum(catalogHumanSize(artifact.Bytes)).Style(style.NoShrink(true), style.SingleLine(true))
+				}
+			})
+			studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
+				cardGhostIconButton(remixicon.Copy, tr("common.copy_url")).
+					Label(trf("downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).
+					OnClick(func() { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), artifact.URL); s.notify() })
+				if sha != "" {
+					moreMenuButton(moreMenuOptions{
+						ID:      fmt.Sprintf("eng-art-more-%s-%d", build.ID, index),
+						Tooltip: tr("common.more") + " · " + title,
+						Compact: true,
+						Items: []moreMenuItem{
+							{
+								Label: tr("downloads.action.copy_sha256"),
+								Icon:  remixicon.Copy,
+								OnClick: func() {
+									s.copyDownloadText("SHA-256", sha)
+								},
+							},
+							{
+								Label: tr("downloads.engine_drawer.btn.open_link"),
+								Icon:  remixicon.ExternalLink,
+								OnClick: func() {
+									s.openDownloadURL(title, artifact.URL)
+								},
+							},
+						},
+					})
+				} else {
+					cardGhostIconButton(remixicon.ExternalLink, tr("downloads.engine_drawer.btn.open_link")).
+						Label(trf("downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).
+						OnClick(func() { s.openDownloadURL(title, artifact.URL); s.notify() })
+				}
+			})
+		})
+		urlEl := ui.Text(artifact.URL).Selectable().Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+		studioTooltipIfTruncated(urlEl, artifact.URL, artifact.URL, t.Type.Caption, false)
+		if artifact.Role != "release_page" && sha != "" {
+			factGrid([]factGridItem{{
+				Label:      "SHA-256",
+				Value:      sha,
+				Monospace:  true,
+				SingleLine: true,
+				Copyable:   true,
+			}}, factGridOptions{MaxCols: 1})
 		}
 	})
-	keyValueRow(tr("downloads.engine_drawer.field.acquire_mode"), core.AcquireModeLabel(build.AcquireMode), false)
-	total := build.TotalBytes()
-	collapseReveal("engine-drawer-kv-size-"+family.ID, total > 0, 0, func() {
-		keyValueRow(tr("downloads.engine_drawer.field.total_size"), catalogHumanSize(total), true)
-	})
-	compactNoticeReveal("engine-drawer-platform-mismatch-"+family.ID, build.Platform != "any" && build.Platform != spec.hostPlatform, 0, stateWarning, trf("downloads.engine_drawer.platform_mismatch", "platform", core.PlatformLabel(spec.hostPlatform)))
 }
 
 func (s *viewState) engineDrawerArtifactsSection(build core.EnginePlatformBuild) {
@@ -190,36 +302,23 @@ func (s *viewState) engineDrawerArtifactsSection(build core.EnginePlatformBuild)
 	sectionTitle := tr(pick(len(build.Artifacts) == 1 && build.Artifacts[0].Role == "release_page", "downloads.engine_drawer.section.urls", "downloads.engine_drawer.section.files"))
 	vStack(t.Space.Rel.Tight, func() {
 		heading(sectionTitle, 3)
-		for index, artifact := range build.Artifacts {
-			title := cmp.Or(artifact.Label, artifact.Filename)
-			applyMaterial(ui.Column().Key(fmt.Sprintf("downloads-art-%s-%d", build.ID, index)).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
-				hWrap(t.Space.Rel.Atomic, func() {
-					balancedText(title).Style(style.FontWeight(style.Bold))
-					if artifact.Bytes > 0 {
-						badge(catalogHumanSize(artifact.Bytes), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-					}
-				})
-				ui.Text(artifact.URL).Selectable().Style(style.FontSize(t.Type.Caption))
-				if artifact.Role != "release_page" {
-					sha := strings.TrimSpace(artifact.SHA256)
-					shaEl := secondaryCaption(pick(sha != "", trf("downloads.engine_drawer.sha256_value", "sha256", sha), tr("downloads.engine_drawer.sha256_missing"))).Selectable()
-					if sha != "" {
-						shaEl.Style(style.FontFeatures("tnum"))
-					}
-				}
-				studioTooltipGroup(ui.Row().Style(style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), func() {
-					indexStr := strconv.Itoa(index)
-					outlineIconButton(remixicon.Copy, tr("common.copy_url")).Label(trf("downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", indexStr)).
-						OnClick(func() { s.copyDownloadText(tr("downloads.engine_drawer.section.urls"), artifact.URL); s.notify() })
-					if sha := strings.TrimSpace(artifact.SHA256); sha != "" {
-						outlineIconButton(remixicon.Copy, tr("downloads.action.copy_sha256")).Label(trf("downloads.engine_drawer.copy_sha256_label", "buildId", build.ID, "index", indexStr)).
-							OnClick(func() { s.copyDownloadText("SHA-256", sha); s.notify() })
-					}
-					outlineIconButton(remixicon.ExternalLink, tr("downloads.engine_drawer.btn.open_link")).Label(trf("downloads.engine_drawer.open_link_label", "buildId", build.ID, "index", indexStr)).
-						OnClick(func() { s.openDownloadURL(title, artifact.URL); s.notify() })
-				})
-			})
+		host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
+		cols := 1
+		if len(build.Artifacts) > 1 {
+			cols = responsiveColumns(host, 240, 2)
 		}
+		host.Children(func() {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.MinWidth(0),
+				style.Columns(style.Repeat(cols, style.Fr(1))),
+				style.Gap(t.Space.Rel.Tight),
+			).Children(func() {
+				for index, artifact := range build.Artifacts {
+					s.renderEngineDrawerArtifactTile(build, index, artifact)
+				}
+			})
+		})
 	}).Key("engine-drawer-artifacts-" + build.ID).Style(sizeHeightTransition())
 }
 
@@ -231,9 +330,9 @@ func (s *viewState) engineDrawerInstructionsBlock(note, cmd string) {
 			prettyText(note).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		}
 		if cmd != "" {
-			applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY)), materialInset).Children(func() {
+			cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
 				ui.Text(cmd).Style(style.Grow(1), style.MinWidth(0), style.FontSize(t.Type.Caption)).Selectable()
-				outlineIconButton(remixicon.Copy, tr("downloads.action.copy_cmd")).OnClick(func() {
+				cardGhostIconButton(remixicon.Copy, tr("downloads.action.copy_cmd")).OnClick(func() {
 					s.copyDownloadText(tr("downloads.copy_subject.install_cmd"), cmd)
 					s.notify()
 				})
@@ -291,44 +390,28 @@ func (s *viewState) resolveEngineDrawerCTA(st *downloadsUIState, family core.Eng
 }
 
 func (s *viewState) engineDrawerFooter(st *downloadsUIState, family core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
-	t := tokens()
-	vStack(t.Space.Rel.Tight, func() {
-		cardDivider()
-		hWrap(t.Space.Rel.Tight, func() {
-			hWrapCenter(t.Space.Rel.Atomic, func() {
-				if family.SupportsWizard {
-					ui.Box().Key("engine-drawer-register-btn").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-						outlineButton(tr("common.action.register_local_engine")).Label(trf("downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
-							st.engineDrawerOpen = false
-							s.openLocalEngineWizard(family.ID)
-							s.notify()
-						})
-					})
-				}
-				if relURL := engineReleaseLink(family, rel); relURL != "" && relURL != build.PrimaryURL() {
-					ui.Box().Key("engine-drawer-release-page").Style(style.NoShrink(true), collapseTransition()).Children(func() {
-						ghostButton(tr("downloads.engine_drawer.open_release_page")).OnClick(func() {
-							s.openDownloadURL(family.Name+" "+rel.Version, relURL)
-							s.notify()
-						})
-					})
-				}
+	if family.SupportsWizard {
+		ui.Box().Key("engine-drawer-register-btn").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+			outlineButton(tr("common.action.register_local_engine")).Label(trf("downloads.engine_drawer.register_local_label", "id", family.ID)).OnClick(func() {
+				st.engineDrawerOpen = false
+				s.openLocalEngineWizard(family.ID)
+				s.notify()
 			})
-			ui.Box().Style(style.Grow(1))
-			cta := s.resolveEngineDrawerCTA(st, family, rel, build, hostPlatform)
-			if cta.label != "" {
-				ui.Box().Key("engine-drawer-primary-cta-wrap").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
-					btn := morphingLabelButton("engine-drawer-primary-cta", cta.variant, sizeMD, cta.label).Disabled(cta.disabled)
-					if cta.ariaLabel != "" {
-						btn.Label(cta.ariaLabel)
-					}
-					if cta.onClick != nil {
-						btn.OnClick(cta.onClick)
-					}
-				})
+		})
+	}
+	ui.Box().Style(style.Grow(1))
+	cta := s.resolveEngineDrawerCTA(st, family, rel, build, hostPlatform)
+	if cta.label != "" {
+		ui.Box().Key("engine-drawer-primary-cta-wrap").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
+			btn := morphingLabelButton("engine-drawer-primary-cta", cta.variant, sizeMD, cta.label).Disabled(cta.disabled)
+			if cta.ariaLabel != "" {
+				btn.Label(cta.ariaLabel)
+			}
+			if cta.onClick != nil {
+				btn.OnClick(cta.onClick)
 			}
 		})
-	}).Key("engine-drawer-footer").Style(style.NoShrink(true))
+	}
 }
 
 func engineChannelMix(releases []core.EngineRelease) (hasStable, hasNonStable bool) {

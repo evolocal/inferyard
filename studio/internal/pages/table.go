@@ -123,19 +123,38 @@ func pageTable(s *pageTableState, label string, columns []ui.TableColumn, count 
 }
 
 func insetTableBox(key string, transition bool, body func()) {
+	t := tokens()
 	box := ui.Box()
 	if key != "" {
 		box = box.Key(key)
 	}
-	attrs := make([]style.Attr, 0, 4)
-	attrs = append(attrs, style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip))
+	highContrast := currentPreferences().HighContrast
+	attrs := make([]style.Attr, 0, 8)
+	attrs = append(attrs, style.Width(style.Fill), style.MinWidth(0), style.Overflow(style.Clip), style.Background(t.Color.Surface), style.Shadow(style.BoxShadow{}))
 	if transition {
 		attrs = append(attrs, sizeHeightTransition())
 	}
-	box.Style(attrs...)
-	applyMaterial(box, materialInset)
-	innerW := max(float32(200), containerWidth(box, 0)-2)
+	if highContrast {
+		box.Style(append(attrs, style.Radius(t.Radius.Inset))...)
+		design.ApplyBorderOverlay(box, 1.5, t.Color.BorderStrong, t.Radius.Inset)
+	} else {
+		box.Style(append(attrs, style.Radius(t.Radius.None), style.BorderWidth(t.Card.Border, 0, t.Card.Border, 0), style.BorderColor(t.Color.BorderSubtle))...)
+	}
+	innerW := max(float32(200), containerWidth(box, 0)-pick(highContrast, float32(2), float32(0)))
 	box.Children(func() { withContainerWidthHint(innerW, body) })
+}
+
+// numericColumn builds a right-aligned (style.End) ui.TableColumn for numeric
+// metrics, counts, durations, and percentages.
+func numericColumn(title string, minWidth float32) ui.TableColumn {
+	return ui.TableColumn{Title: title, MinWidth: minWidth, Align: style.End}
+}
+
+// numericColumnOf returns col with right-aligned (style.End) alignment preserved
+// alongside custom ID, Width, Sortable, or Fixed fields.
+func numericColumnOf(col ui.TableColumn) ui.TableColumn {
+	col.Align = style.End
+	return col
 }
 
 func paginateSlice[T any](items []T, page *int, pageSize int) ([]T, int, int) {

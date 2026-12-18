@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"inferyard/studio/internal/design"
 	"strings"
 
@@ -15,11 +16,11 @@ func historyTableColumns() []ui.TableColumn {
 	c := ui.Current()
 	rem := c.Theme().Rem
 	return []ui.TableColumn{
-		{Title: tr("common.model"), MinWidth: rem(18)},
-		{Title: tr("common.task_set"), MinWidth: rem(11)},
-		{Title: tr("common.status"), MinWidth: rem(15)},
-		{Title: tr("common.metric.score"), MinWidth: rem(13.5)},
-		{Title: tr("dashboard.history.col_started"), MinWidth: rem(12.5)},
+		{Title: tr("common.model"), MinWidth: rem(22)},
+		{Title: tr("common.task_set"), Width: rem(9.5), MinWidth: rem(8.5)},
+		{Title: tr("common.status"), Width: rem(11), MinWidth: rem(9.5)},
+		numericColumnOf(ui.TableColumn{Title: tr("common.metric.score"), Width: rem(11.5), MinWidth: rem(10)}),
+		numericColumnOf(ui.TableColumn{Title: tr("dashboard.history.col_started"), Width: rem(14.5), MinWidth: rem(13)}),
 	}
 }
 
@@ -102,11 +103,11 @@ func renderHistoryStartedCell(r core.RunSummary) {
 	c := ui.Current()
 	t := tokens()
 	fullTS := historyStarted(r)
-	tsRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic))
+	tsRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Justify(style.End), style.Gap(t.Space.Rel.Atomic))
 	colAvailW := max(float32(60), containerWidth(tsRow, c.Theme().Rem(12.5))-14-t.Space.Rel.Atomic)
 	shownTS := compactTimestamp(fullTS, t.Type.Caption, colAvailW)
 	tsRow.Children(func() {
-		tsEl := ui.Text(shownTS).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+		tsEl := ui.Text(shownTS).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.Shrink(1), style.MinWidth(0), style.SingleLine(true))
 		if fullTS != "—" {
 			studioTooltipIfTruncated(tsEl, shownTS, fullTS, t.Type.Caption, false)
 		}
@@ -114,187 +115,279 @@ func renderHistoryStartedCell(r core.RunSummary) {
 	})
 }
 
-func (s *viewState) renderHistoryRunDrawerContent(run core.RunSummary) {
-	sweepID, sweepAmbiguous := s.sweepAttributionForRun(run)
-	drawerScrollScaffold("history-drawer-scroll-"+run.Path, func() {
-		s.renderHistoryDrawerBody(run, sweepID, sweepAmbiguous)
-	}, func() {
-		s.renderHistoryDrawerActions(run, sweepID)
-	})
-}
-
 func (s *viewState) renderHistoryDrawerBody(run core.RunSummary, sweepID string, sweepAmbiguous bool) {
-	t := tokens()
-	s.renderHistoryDrawerHero(run, sweepID)
-	metrics := ui.Box().Style(style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Tight))
-	metrics.Children(func() {
-		metricCard(tr("common.metric.score"), runScore(run), "", "")
-		metricCard(tr("common.duration"), runDuration(run), "", "")
-	})
-	s.renderRunCommunityShare(metrics, run)
+	s.renderHistoryDrawerStatusRow(run, sweepID)
+	metricsWell := renderHistoryDrawerMetricsWell(run)
+	s.renderRunCommunityShare(metricsWell, run)
+	cardDivider()
 	s.renderHistoryDrawerDetails(run, sweepID, sweepAmbiguous)
 }
 
-func (s *viewState) renderHistoryDrawerHero(run core.RunSummary, sweepID string) {
+func (s *viewState) renderHistoryDrawerStatusRow(run core.RunSummary, sweepID string) {
 	t, loc := tokens(), contextLocale()
-	modelTitle, bundleLabel := historyModel(run), historyBundleDisplay(run)
-	engineLabel := strings.TrimSpace(emptyText(run.Engine))
 	sealedLabel := tr(pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
 	sealedKind := pick(run.Sealed, stateInfo, stateWarning)
-
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Card.Padding)), materialSunken).Children(func() {
-		modelIconBox(s.modelIconHint(modelTitle), 36, t.Radius.SM)
-		vGrow(t.Space.Rel.Atomic, func() {
-			heroEl := ui.Text(modelTitle).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.CardTitle), style.MinWidth(0), style.MaxLines(2)).Selectable()
-			studioTooltipIfTruncated(heroEl, modelTitle, modelTitle, t.Type.CardTitle, true)
-			hWrapCenter(t.Space.Rel.Atomic, func() {
-				if bundleLabel != "—" {
-					smBadge(bundleLabel, stateNeutral, badgeOutline)
-				}
-				if engineLabel != "" {
-					s.enginePill(engineLabel)
-				}
-				computeBackendBadge(emptyText(run.Backend))
-				smBadge(stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeDot)
-				if sweepID != "" {
-					sweepHistoryBadge("history-drawer-sweep-"+run.Path, func() {
-						s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
-						s.notify()
-					})
-				}
-				smBadge(sealedLabel, sealedKind, badgeSoft)
+	hWrapCenter(t.Space.Rel.Atomic, func() {
+		smBadge(stateLabelFor(loc, run.Status), historyStatusKind(run.Status), badgeDot)
+		smBadge(sealedLabel, sealedKind, badgeSoft)
+		if sweepID != "" {
+			sweepHistoryBadge("history-drawer-sweep-"+run.Path, func() {
+				s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
+				s.notify()
 			})
-		})
+		}
 	})
+}
+
+func renderHistoryDrawerMetricsWell(run core.RunSummary) ui.Element {
+	t := tokens()
+	stacked := contentColumns(180, 2) == 1
+	metrics := []struct{ label, value string }{
+		{tr("common.metric.score"), runScore(run)},
+		{tr("common.duration"), runDuration(run)},
+	}
+	var container ui.Element
+	div := cardVerticalDivider
+	if stacked {
+		container = ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
+		div = cardDivider
+	} else {
+		container = ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Stretch), style.Gap(0))
+	}
+	well := cardInsetWell(container)
+	well.Children(func() {
+		for i, m := range metrics {
+			if i > 0 {
+				div()
+			}
+			cellAttrs := []style.Attr{style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface)}
+			if stacked {
+				cellAttrs = append(cellAttrs, style.Width(style.Fill))
+			} else {
+				cellAttrs = append(cellAttrs, style.Grow(1), style.Basis(0))
+			}
+			ui.Column().Style(cellAttrs...).Children(func() {
+				lblEl := ui.Text(m.label).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
+				studioTooltipIfTruncated(lblEl, m.label, m.label, t.Type.Caption, false)
+				valEl := ui.Text(m.value).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Metric), style.FontFeatures("tnum"), style.TextColor(pick(m.value == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
+				studioTooltipIfTruncated(valEl, m.value, m.value, t.Type.Metric, true)
+			})
+		}
+	})
+	return well
+}
+
+func (s *viewState) historyModeDisplay(run core.RunSummary, sweepID string, sweepAmbiguous bool) (string, string) {
+	if sweepID != "" {
+		return trf("sweep.history.mode", "id", truncateCodeGroups(sweepID, 1, 1)), sweepID
+	}
+	switch {
+	case s.findBatchForHistoryRun(run.Path) != nil:
+		batch := s.findBatchForHistoryRun(run.Path)
+		return trf("dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs)), ""
+	case run.BatchId != nil && *run.BatchId != "":
+		return *run.BatchId, ""
+	case sweepAmbiguous:
+		return tr("sweep.history.mode_ambiguous"), ""
+	case s.sweepsError != nil || s.sweepsPartial:
+		return tr("sweep.history.mode_unknown"), ""
+	default:
+		return tr("dashboard.history.mode_standalone"), ""
+	}
 }
 
 func (s *viewState) renderHistoryDrawerDetails(run core.RunSummary, sweepID string, sweepAmbiguous bool) {
 	t, loc := tokens(), contextLocale()
 	sealedLabel := tr(pick(run.Sealed, "dashboard.history.sealed", "dashboard.history.unsealed"))
-	applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(0), style.Padding(t.Space.Inset.NestedY, t.Card.Padding)), materialCard).Children(func() {
-		keyValueRow(tr("dashboard.history.col_run_id"), run.RunId, true)
-		reportKVDivider()
-		s.renderHistoryModeRow(run, sweepID, sweepAmbiguous)
-		reportKVDivider()
-		evidenceVal := sealedLabel
-		if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" {
-			evidenceVal = sealedLabel + " · " + stateLabelFor(loc, comp)
+	evidenceVal := sealedLabel
+	if comp := strings.TrimSpace(emptyText(run.Completeness)); comp != "" && comp != run.Status {
+		evidenceVal = sealedLabel + " · " + stateLabelFor(loc, comp)
+	}
+	engineLabel := strings.TrimSpace(emptyText(run.Engine))
+	backendLabel := core.ComputeBackendLabel(emptyText(run.Backend))
+	modeVal, modeTip := s.historyModeDisplay(run, sweepID, sweepAmbiguous)
+
+	engineItem := factGridItem{
+		Label:   tr("common.engine"),
+		Value:   cmp.Or(engineLabel, "—"),
+		Subtext: backendLabel,
+	}
+	if engineLabel != "" {
+		engHint := s.engineIconHint(engineLabel)
+		engineItem.Leading = func() { renderBrandEngineIcon(engHint, 14, t.Color.FgSecondary) }
+	}
+	modeItem := factGridItem{Label: tr("dashboard.history.mode_label"), Value: modeVal}
+	if modeTip != "" {
+		modeItem.ValueNode = func() {
+			valEl := ui.Text(modeVal).Style(style.FontSize(t.Type.Body), style.FontWeight(500), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
+			studioTooltipIfTruncated(valEl, modeVal, modeTip, t.Type.Body, false)
 		}
-		keyValueRow(tr("dashboard.history.evidence_label"), evidenceVal, false)
-		reportKVDivider()
-		keyValueRow(tr("dashboard.history.col_started"), historyStarted(run), true)
-		if fin := strings.TrimSpace(emptyText(run.FinishedAt)); fin != "" {
-			reportKVDivider()
-			keyValueRow(tr("dashboard.history.col_finished"), formatTimestamp(fin), true)
-		}
-		if run.StopReason != nil && strings.TrimSpace(*run.StopReason) != "" {
-			reportKVDivider()
-			keyValueRow(tr("common.stop_reason"), stopReasonLabelFor(*run.StopReason), false)
-		}
-		reportKVDivider()
-		pathKeyValueRow(tr("dashboard.history.run_path_label"), run.Path)
+	}
+
+	items := []factGridItem{
+		{Label: tr("common.task_set"), Value: historyBundleDisplay(run)},
+		engineItem,
+		modeItem,
+		{Label: tr("dashboard.history.evidence_label"), Value: evidenceVal},
+		{Label: tr("dashboard.history.col_started"), Value: historyStarted(run), Monospace: true},
+	}
+	if fin := strings.TrimSpace(emptyText(run.FinishedAt)); fin != "" {
+		items = append(items, factGridItem{
+			Label: tr("dashboard.history.col_finished"), Value: formatTimestamp(fin), Monospace: true,
+		})
+	}
+	if run.StopReason != nil && strings.TrimSpace(*run.StopReason) != "" {
+		items = append(items, factGridItem{
+			Label: tr("common.stop_reason"), Value: stopReasonLabelFor(*run.StopReason),
+		})
+	}
+	items = append(items, factGridItem{
+		Label: tr("dashboard.history.run_path_label"), Value: run.Path,
+		FullWidth: true, SingleLine: true, Copyable: true,
 	})
+	factGrid(items, factGridOptions{MaxCols: 3, MinColWidth: 140})
 }
 
-func (s *viewState) renderHistoryModeRow(run core.RunSummary, sweepID string, sweepAmbiguous bool) {
-	t := tokens()
-	if sweepID != "" {
-		modeVal := trf("sweep.history.mode", "id", truncateCodeGroups(sweepID, 1, 1))
-		modeRow := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Start), style.Gap(t.Space.Rel.Section), style.Padding(t.Space.Inset.ControlY, 0))
-		labelW := kvLabelWidthFor(containerWidth(modeRow, 0))
-		modeRow.Children(func() {
-			ui.Box().Style(style.Width(labelW), style.NoShrink(true)).Children(func() {
-				ui.Text(tr("dashboard.history.mode_label")).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
-			})
-			valEl := ui.Text(modeVal).Style(style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(140)).Selectable()
-			studioTooltipIfTruncated(valEl, modeVal, sweepID, t.Type.Body, false)
-		})
-		return
-	}
-	modeVal := tr("dashboard.history.mode_standalone")
-	switch {
-	case s.findBatchForHistoryRun(run.Path) != nil:
-		batch := s.findBatchForHistoryRun(run.Path)
-		modeVal = trf("dashboard.history.batch_header", "id", batch.BatchId, "status", aggregateStatus(batch.Runs))
-	case run.BatchId != nil && *run.BatchId != "":
-		modeVal = *run.BatchId
-	case sweepAmbiguous:
-		modeVal = tr("sweep.history.mode_ambiguous")
-	case s.sweepsError != nil || s.sweepsPartial:
-		modeVal = tr("sweep.history.mode_unknown")
-	}
-	keyValueRow(tr("dashboard.history.mode_label"), modeVal, false)
+type historyDrawerTool struct {
+	icon     func() *ui.SVG
+	label    string
+	tooltip  string
+	disabled bool
+	onClick  func()
 }
 
-func (s *viewState) renderHistoryDrawerActions(run core.RunSummary, sweepID string) {
-	if sweepID != "" {
-		outlineIconButton(remixicon.SlidersHorizontal, tr("sweep.history.open_batch")).OnClick(func() {
-			s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
-			s.notify()
-		})
-	}
-	if task := s.findTaskForHistoryRun(run); task != nil {
-		taskID := task.TaskId
-		outlineIconButton(remixicon.Info, tr("dashboard.history.live_detail")).OnClick(func() {
-			s.historyDetailPath = ""
-			s.selectTask(taskID)
-			s.selected = "benchmarks"
-			s.notify()
-		})
-	}
-	s.renderHistoryRerunAction(run)
-	s.renderHistoryResumeAction(run)
-	s.renderHistoryReportAction(run)
-}
-
-func (s *viewState) renderHistoryRerunAction(run core.RunSummary) {
+func (s *viewState) buildHistoryDrawerTools(run core.RunSummary, sweepID string) []historyDrawerTool {
 	loc := contextLocale()
+	var tools []historyDrawerTool
+	if !s.remoteView() && strings.TrimSpace(run.Path) != "" {
+		runPath := run.Path
+		tools = append(tools, historyDrawerTool{
+			icon:    remixicon.FolderOpen,
+			label:   tr("models.card.open_dir_action"),
+			tooltip: tr("models.card.open_dir_action"),
+			onClick: func() {
+				if err := openLogPathFunc(runPath); err != nil {
+					s.failure = &core.ApiError{Code: "io_error", Message: err.Error()}
+					s.failurePage = s.selected
+				}
+			},
+		})
+	}
+	if s.canResumeHistoryRun(run) {
+		tools = append(tools, historyDrawerTool{
+			icon:     remixicon.Play,
+			label:    tr("dashboard.history.resume_button"),
+			tooltip:  tr("dashboard.history.resume_button"),
+			disabled: s.busy,
+			onClick: func() {
+				source := run
+				s.historyDetailPath, s.resumeSource, s.resumeDiscardConfirm, s.endpoint, s.pid = "", &source, false, "", ""
+			},
+		})
+	} else if run.BatchId != nil && run.Status != "complete" && run.Status != "completed" {
+		tools = append(tools, historyDrawerTool{
+			icon:     remixicon.Play,
+			label:    tr("dashboard.history.resume_button"),
+			tooltip:  tr("dashboard.history.not_resumable"),
+			disabled: true,
+		})
+	}
 	rerunBlocked := ""
 	if s.environmentMissing() {
 		rerunBlocked = l10n.T(loc, "shell.nav.new_task_hint.env_missing")
 	} else if s.roundWorkActive() {
 		rerunBlocked = l10n.T(loc, "shell.nav.new_task_hint.round_active")
 	}
-	if rerunBlocked != "" {
-		iconButtonWithTooltip(rerunBlocked, func() ui.Element {
-			return outlineIconButton(remixicon.RotateCw, "").Label(tr("dashboard.history.rerun_same")).Disabled(true)
+	tools = append(tools, historyDrawerTool{
+		icon:     remixicon.RotateCw,
+		label:    tr("dashboard.history.rerun_same"),
+		tooltip:  cmp.Or(rerunBlocked, tr("dashboard.history.rerun_same")),
+		disabled: rerunBlocked != "",
+		onClick: func() {
+			s.rerunFromHistoryRun(run)
+		},
+	})
+	if task := s.findTaskForHistoryRun(run); task != nil {
+		taskID := task.TaskId
+		tools = append(tools, historyDrawerTool{
+			icon:    remixicon.Info,
+			label:   tr("dashboard.history.live_detail"),
+			tooltip: tr("dashboard.history.live_detail"),
+			onClick: func() {
+				s.historyDetailPath = ""
+				s.selectTask(taskID)
+				s.selected = "benchmarks"
+			},
+		})
+	}
+	if sweepID != "" {
+		tools = append(tools, historyDrawerTool{
+			icon:    remixicon.SlidersHorizontal,
+			label:   tr("sweep.history.open_batch"),
+			tooltip: tr("sweep.history.open_batch"),
+			onClick: func() {
+				s.openSweepFromHistory(sweepID, s.benchmarksTab == benchmarksTabHistory)
+			},
+		})
+	}
+	return tools
+}
+
+func (s *viewState) renderHistoryDrawerToolButton(tool historyDrawerTool) {
+	if tool.disabled {
+		iconButtonWithTooltip(tool.tooltip, func() ui.Element {
+			return outlineIconButton(tool.icon, "").Label(tool.label).Disabled(true)
 		})
 		return
 	}
-	outlineIconButton(remixicon.RotateCw, tr("dashboard.history.rerun_same")).OnClick(func() {
-		s.rerunFromHistoryRun(run)
+	outlineIconButton(tool.icon, tool.tooltip).Label(tool.label).OnClick(func() {
+		if tool.onClick != nil {
+			tool.onClick()
+		}
 		s.notify()
 	})
 }
 
-func (s *viewState) renderHistoryResumeAction(run core.RunSummary) {
-	if s.canResumeHistoryRun(run) {
-		outlineIconButton(remixicon.Play, tr("dashboard.history.resume_button")).Disabled(s.busy).OnClick(func() {
-			source := run
-			s.historyDetailPath, s.resumeSource, s.resumeDiscardConfirm, s.endpoint, s.pid = "", &source, false, "", ""
-			s.notify()
-		})
+func (s *viewState) renderHistoryDrawerHeaderTools(run core.RunSummary, sweepID string) {
+	tools := s.buildHistoryDrawerTools(run, sweepID)
+	if len(tools) <= 3 {
+		for _, tool := range tools {
+			s.renderHistoryDrawerToolButton(tool)
+		}
 		return
 	}
-	if run.BatchId != nil && run.Status != "complete" && run.Status != "completed" {
-		iconButtonWithTooltip(tr("dashboard.history.not_resumable"), func() ui.Element {
-			return outlineIconButton(remixicon.Play, "").Label(tr("dashboard.history.resume_button")).Disabled(true)
+	for _, tool := range tools[:2] {
+		s.renderHistoryDrawerToolButton(tool)
+	}
+	overflow := make([]moreMenuItem, 0, len(tools)-2)
+	for _, tool := range tools[2:] {
+		overflow = append(overflow, moreMenuItem{
+			Label:    tool.label,
+			Icon:     tool.icon,
+			Disabled: tool.disabled,
+			OnClick:  tool.onClick,
 		})
 	}
+	moreMenuButton(moreMenuOptions{
+		ID:    "history-drawer-more-" + run.Path,
+		Items: overflow,
+	})
 }
 
-func (s *viewState) renderHistoryReportAction(run core.RunSummary) {
+func (s *viewState) renderHistoryDrawerFooter(run core.RunSummary) {
 	if repID := s.findReportForRun(run); repID != "" {
-		primaryIconButton(remixicon.Eye, tr("common.action.view_report")).OnClick(func() {
+		leadingIconButton(design.ButtonPrimary, remixicon.Eye, tr("common.action.view_report")).OnClick(func() {
 			s.historyDetailPath = ""
 			s.openReport(repID)
 			s.notify()
 		})
 		return
 	}
-	primaryIconButton(remixicon.FileText, tr("reports.dialog.create")).Disabled(s.busy || s.actionBusy("create-report")).OnClick(func() {
-		s.historyDetailPath = ""
-		s.createReportFromPaths([]string{run.Path})
-		s.notify()
-	})
+	leadingIconButton(design.ButtonPrimary, remixicon.FileText, tr("reports.dialog.create")).
+		Disabled(s.busy || s.actionBusy("create-report")).
+		OnClick(func() {
+			s.historyDetailPath = ""
+			s.createReportFromPaths([]string{run.Path})
+			s.notify()
+		})
 }

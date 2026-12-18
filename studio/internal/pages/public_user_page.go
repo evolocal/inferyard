@@ -226,7 +226,7 @@ func (s *viewState) publicUserView() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section)).Children(func() {
 			s.renderLargeAvatar("public-user-avatar", avatarURL, pu.login, 44)
 			ui.Column().Style(style.Grow(1), style.MinWidth(180), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 					ui.Text(displayName).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
 					secondaryCaption("@" + pu.login).Style(style.SingleLine(true))
 					if joined != "" && joined != "—" {
@@ -269,14 +269,24 @@ func (s *viewState) publicUserView() {
 	}
 
 	pageRows, curPage, totalPages := paginateSlice(filtered, &pu.page, leaderboardPageSize)
-	groupedSection(trf("community.public_user.submissions_heading", "count", len(filtered)), nil, func() {
-		ui.Column().Key("public-user-sub-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			for i, row := range pageRows {
-				if i > 0 {
+	subsHeading := trf("community.public_user.submissions_heading", "count", len(filtered))
+	ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		el := ui.Text(subsHeading).Style(style.FontWeight(600), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+		studioTooltipIfTruncated(el, subsHeading, subsHeading, t.Type.Section, true)
+		responsiveHost(func(w float32) {
+			lay := computeLeaderboardTableLayout(w, false, false)
+			applyMaterial(ui.Column().Key("public-user-sub-list").Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0), style.Overflow(style.Clip)), materialCard).Children(func() {
+				if !lay.compact {
+					renderLeaderboardTableHeader(lay)
 					cardDivider()
 				}
-				s.renderLeaderboardRow(row, false, 0, false, nil, nil)
-			}
+				for i, row := range pageRows {
+					if i > 0 {
+						cardDivider()
+					}
+					s.renderLeaderboardRow(row, lay, 0, false, nil, nil)
+				}
+			})
 		})
 	})
 	if totalPages > 1 {
@@ -334,4 +344,150 @@ func (s *viewState) ensurePublicAvatarLoaded(avatarURL string) *ui.Bitmap {
 		})
 	}()
 	return nil
+}
+
+type leaderboardTableLayout struct {
+	compact, osOpsCols, hasToggle                         bool
+	padX, colGap, passW, osW, speedW, memW, latW, toggleW float32
+}
+
+func hasExpandableLeaderboardGroup(groups []leaderboardGroup) bool {
+	for _, g := range groups {
+		if len(g.Rest) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func computeLeaderboardTableLayout(containerW float32, osOpsCols, hasToggle bool) leaderboardTableLayout {
+	t := tokens()
+	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
+	lay := leaderboardTableLayout{
+		osOpsCols: osOpsCols, hasToggle: hasToggle,
+		padX: padX, colGap: colGap,
+		passW: 104, osW: 84, speedW: 118, memW: 76, latW: 70,
+		toggleW: pick(hasToggle, float32(76), float32(0)),
+	}
+	fixedW := lay.passW + lay.speedW + lay.memW + lay.latW + 4*colGap
+	if osOpsCols {
+		fixedW += 3 * (lay.osW + colGap)
+	}
+	if hasToggle {
+		fixedW += lay.toggleW + colGap
+	}
+	if containerW <= 0 {
+		containerW = estimatedContentWidth()
+	}
+	availW := max(float32(0), containerW-2*padX)
+	lay.compact = availW > 0 && availW-fixedW < 230
+	return lay
+}
+
+func renderLeaderboardTableHeader(lay leaderboardTableLayout) {
+	cols := []flexTableCol{
+		{Title: tr("common.model")},
+		{Title: tr("community.leaderboard.col.pass_rate"), Width: lay.passW, Right: true},
+	}
+	if lay.osOpsCols {
+		for _, p := range canonicalOSOpsPlatforms {
+			cols = append(cols, flexTableCol{Title: tr(p.LabelKey), Width: lay.osW, Right: true})
+		}
+	}
+	cols = append(cols,
+		flexTableCol{Title: tr("community.leaderboard.col.speed"), Width: lay.speedW, Right: true},
+		flexTableCol{Title: tr("community.leaderboard.col.memory"), Width: lay.memW, Right: true},
+		flexTableCol{Title: tr("community.leaderboard.col.latency"), Width: lay.latW, Right: true},
+	)
+	if lay.hasToggle {
+		cols = append(cols, flexTableCol{Title: "", Width: lay.toggleW, Right: true})
+	}
+	flexTableHeader(lay.padX, lay.colGap, true, cols)
+}
+
+func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOpsBreakdown, osOpsColumns bool) {
+	t := tokens()
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			ui.Text(row.ModelTitle).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+			if row.Quantization != "" {
+				smBadge(row.Quantization, stateNeutral, badgeSoft)
+			}
+			smBadge(row.Engine+"/"+row.Backend, stateNeutral, badgeSoft)
+			reasonKey := pick(row.ReasoningMode == leaderboardReasonOn, "community.leaderboard.reasoning.badge_on", "community.leaderboard.reasoning.badge_off")
+			smBadge(tr(reasonKey), pick(row.ReasoningMode == leaderboardReasonOn, stateInfo, stateNeutral), badgeSoft)
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+			secondaryCaption(row.HardwareLabel).Style(style.SingleLine(true))
+			meta := row.Suite
+			if row.BundleVersion != "" {
+				meta += "@" + row.BundleVersion
+			}
+			tertiaryCaption("· " + meta).Style(style.SingleLine(true))
+			if row.SampleCount > 0 {
+				tertiaryCaption("· " + trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount)).Style(style.SingleLine(true))
+			}
+			if row.Submitter != "" {
+				textButton("@" + row.Submitter).Key("lb-submitter-" + row.Key).OnClick(func() {
+					s.openPublicUserProfile(row.Submitter, "leaderboard")
+				})
+			} else if row.Date != "" {
+				tertiaryCaption("· " + formatShortISODate(row.Date)).Style(style.SingleLine(true))
+			}
+		})
+		if !osOpsColumns && osOps.Any {
+			renderOSOpsInlineStrip(osOps, false)
+		}
+	})
+}
+
+func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTableLayout, extraCount int, grouped bool, expanded *bool, onToggle func()) {
+	t, osOps := tokens(), osOpsBreakdownFromLeaderboardRow(row)
+	renderToggle := func() {
+		if grouped && extraCount > 0 && expanded != nil && onToggle != nil {
+			lbl := pick(*expanded, tr("community.leaderboard.group.collapse"), trf("community.leaderboard.group.expand", "count", extraCount))
+			inlineButton(design.ButtonGhost, lbl).Key("lb-toggle-" + row.Key).OnClick(onToggle)
+		}
+	}
+	if lay.compact {
+		ui.Column().Key("lb-row-"+row.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedX, lay.padX), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			hRow(t.Space.Rel.Tight, func() {
+				s.renderLeaderboardRowIdentity(row, osOps, lay.osOpsCols)
+				renderToggle()
+			}).Style(style.MinWidth(0))
+			items := []factGridItem{{Label: tr("community.leaderboard.col.pass_rate"), Value: formatLeaderboardPassRate(row), Monospace: true, SingleLine: true}}
+			if lay.osOpsCols {
+				for _, item := range osOps.Items {
+					items = append(items, factGridItem{Label: tr(item.LabelKey), Value: formatOSOpsMetricCell(item), Monospace: true, SingleLine: true})
+				}
+			}
+			items = append(items,
+				factGridItem{Label: tr("community.leaderboard.col.speed"), Value: formatLeaderboardSpeed(row), Monospace: true, SingleLine: true},
+				factGridItem{Label: tr("community.leaderboard.col.memory"), Value: formatLeaderboardMem(row), Monospace: true, SingleLine: true},
+				factGridItem{Label: tr("community.leaderboard.col.latency"), Value: formatLeaderboardLatency(row), Monospace: true, SingleLine: true},
+			)
+			factGrid(items, factGridOptions{MaxCols: 3, MinColWidth: 110, Gap: t.Space.Rel.Tight})
+		})
+		return
+	}
+	renderNumCell := func(val string, width float32) {
+		ui.Row().Style(style.Width(width), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+			ui.Text(val).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(val == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
+		})
+	}
+	ui.Row().Key("lb-row-"+row.Key).Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Padding(t.Space.Inset.NestedX, lay.padX), style.Gap(lay.colGap)).Children(func() {
+		s.renderLeaderboardRowIdentity(row, osOps, lay.osOpsCols)
+		renderNumCell(formatLeaderboardPassRate(row), lay.passW)
+		if lay.osOpsCols {
+			for _, item := range osOps.Items {
+				renderNumCell(formatOSOpsMetricCell(item), lay.osW)
+			}
+		}
+		renderNumCell(formatLeaderboardSpeed(row), lay.speedW)
+		renderNumCell(formatLeaderboardMem(row), lay.memW)
+		renderNumCell(formatLeaderboardLatency(row), lay.latW)
+		if lay.hasToggle {
+			ui.Row().Style(style.Width(lay.toggleW), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(renderToggle)
+		}
+	})
 }

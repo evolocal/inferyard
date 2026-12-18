@@ -61,7 +61,7 @@ func labeledCheckboxRowDisabled(label, description, checkboxLabel, disabledReaso
 			cb.Label(checkboxLabel)
 		}
 		if description != "" {
-			desc := prettyText(description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.Padding(0, 0, 0, t.Space.Scale.S6))
+			desc := prettyText(description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.PaddingStart(t.Space.Scale.S6))
 			if !disabled && checked != nil {
 				desc.OnClick(func() {
 					sig.Set(!sig.Peek())
@@ -280,6 +280,10 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 	stripKey := "segnc-" + key + "-" + name
 	var stateHost, activeEl ui.Element
 	curVal := selSig.Peek()
+	trackBorder := style.Transparent
+	if currentPreferences().HighContrast {
+		trackBorder = t.Color.BorderStrong
+	}
 	stripHost := horizontalFadeStrip(stripKey, fadeStripOptions{MaxWidthPercent: 100, ShowArrows: true}, func() {
 		stateHost = ui.Box().Style(style.NoShrink(true))
 		if key != "" {
@@ -295,7 +299,7 @@ func segmentedControlNoClamp[T comparable](key, name string, selected *T, option
 						activeEl = item
 					}
 				}
-			}).Style(style.Direction(style.Horizontal), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.MinHeight(t.Control.MD), style.Padding(trackPad), style.Radius(trackRadius), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(name)
+			}).Style(style.Direction(style.Horizontal), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.MinHeight(t.Control.MD), style.Padding(trackPad), style.Radius(trackRadius), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(trackBorder)).Label(name)
 		})
 	})
 	ensureSelectedVisible(stripHost, stateHost, activeEl, "segnc-last", curVal)
@@ -324,7 +328,7 @@ func multiSelectFilterToolbar(key, label string, query *string, total int, allSe
 		return
 	}
 	t := tokens()
-	ui.Row().Key(key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY, 0, t.Space.Inset.NestedY)).Children(func() {
+	ui.Row().Key(key).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.PaddingTop(t.Space.Inset.ControlY), style.PaddingX(t.Space.Inset.NestedY)).Children(func() {
 		if total >= selectSearchThreshold && query != nil {
 			ph := tr("common.select.search_placeholder")
 			studioTextBox(query, design.TextBoxOptions{LeadingIcon: remixicon.Search(), Placeholder: ph}).

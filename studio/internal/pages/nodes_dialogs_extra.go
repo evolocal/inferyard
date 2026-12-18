@@ -82,7 +82,7 @@ func (s *viewState) nodeCachedReportCount(nodeID string) int {
 
 func (s *viewState) renderRemoveNodeSummaryCard(node core.NodeSnapshot, name, statusText string, statusKind stateKind) {
 	t := tokens()
-	applyMaterial(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)), materialSunken).Children(func() {
+	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		renderBrandOSIcon(nodeOSHint(node), 18, t.Color.FgSecondary)
 		vGrow(t.Space.Rel.Atomic, func() {
 			truncTextMiddle(name, t.Type.CardTitle, 700, t.Color.FgPrimary, false)

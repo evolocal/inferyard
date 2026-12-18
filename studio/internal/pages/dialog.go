@@ -1,6 +1,9 @@
 package pages
 
 import (
+	"cmp"
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/design"
@@ -11,19 +14,103 @@ import (
 type drawerOptions struct {
 	Label          string
 	Title          string
+	Subtitle       string
+	ID             string
+	CopyableID     bool
+	HeaderTools    func()
+	Footer         func()
+	ScrollKey      string
+	ScrollOptions  design.DrawerScrollOptions
 	Width          float32
 	GuardClose     bool
 	SuspendDismiss bool
 	OnCloseAttempt func()
 }
 
+func copyStudioText(text string) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return
+	}
+	if owner := activeFrameViewState(); owner != nil {
+		owner.copyToClipboardKeys(trimmed, "common.copied", "common.copy_failed")
+		return
+	}
+	if c := ui.Current(); c != nil {
+		c.WriteClipboard(trimmed)
+	}
+}
+
+func renderDrawerIDBadge(id string, copyable bool) {
+	t := tokens()
+	if !copyable {
+		truncTextMiddle(id, t.Type.ShellLabel, 400, t.Color.FgTertiary, true)
+		return
+	}
+	btn := ui.ButtonBase().Style(
+		s.MaxWidth(s.Percent(100)),
+		s.MinWidth(0),
+		s.Align(s.Center),
+		s.Gap(t.Space.Rel.Atomic),
+		s.Padding(t.Space.Inset.MicroY, t.Space.Inset.MicroX),
+		s.Radius(t.Radius.XS),
+		s.Background(t.Color.Sunken),
+		s.Hover(s.Background(t.Color.SurfaceHover)),
+		s.Pressed(s.Background(t.Color.SurfacePressed)),
+	).Label(tr("common.copy") + " " + id).OnClick(func() {
+		copyStudioText(id)
+	})
+	btn.Children(func() {
+		truncTextMiddleNoFocus(id, t.Type.ShellLabel, 400, t.Color.FgSecondary, true).Style(s.MinWidth(0))
+		design.Icon(remixicon.Copy).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+	})
+	studioTooltip(btn, tr("common.copy"))
+}
+
+func renderDrawerHeader(options drawerOptions, label string, requestClose func()) {
+	t := tokens()
+	hasMeta := options.Subtitle != "" || options.ID != ""
+	rowAlign := pick(hasMeta, s.Start, s.Center)
+	ui.Row().Style(s.Width(s.Fill), s.Align(rowAlign), s.Gap(t.Space.Rel.Tight)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+			if options.Title != "" {
+				heading(options.Title, 2).Style(s.MinWidth(0))
+			}
+			if hasMeta {
+				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Wrap(true), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
+					if options.Subtitle != "" {
+						truncText(options.Subtitle, t.Type.Caption, 400, t.Color.FgSecondary, false)
+					}
+					if options.ID != "" {
+						renderDrawerIDBadge(options.ID, options.CopyableID)
+					}
+				})
+			}
+		})
+		studioTooltipGroup(ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)), func() {
+			if options.HeaderTools != nil {
+				options.HeaderTools()
+			}
+			closeLabel := tr("common.close")
+			if label != "" {
+				closeLabel = trf("common.drawer.close_title", "title", label)
+			}
+			closeBtn := design.Button("", design.ButtonGhost).
+				Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Padding(0), s.Radius(t.Radius.Control)).
+				Label(closeLabel).
+				OnClick(requestClose)
+			closeBtn.Children(func() {
+				design.Icon(remixicon.X).Style(s.Width(16), s.Height(16), s.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
+			})
+			studioTooltip(closeBtn, tr("common.close"))
+		})
+	})
+}
+
 func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 	sig := bindSignal(open, true)
 	owner := activeFrameViewState()
-	label := options.Label
-	if label == "" {
-		label = options.Title
-	}
+	label := cmp.Or(options.Label, options.Title)
 	requestClose := func() {
 		if options.GuardClose && options.OnCloseAttempt != nil {
 			options.OnCloseAttempt()
@@ -41,19 +128,17 @@ func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 		if owner != nil {
 			defer owner.bindFrameViewState()()
 		}
-		t := tokens()
-		if options.Title != "" {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
-				heading(options.Title, 2).Style(s.Grow(1), s.MinWidth(0))
-				closeBtn := design.Button("", design.ButtonGhost).
-					Style(s.Width(28), s.Height(28), s.NoShrink(true), s.Padding(0), s.Radius(t.Radius.Control)).
-					Label(trf("common.drawer.close_title", "title", options.Title)).
-					OnClick(requestClose)
-				closeBtn.Children(func() {
-					design.Icon(remixicon.X).Style(s.Width(16), s.Height(16), s.TextColor(t.Color.FgSecondary)).Role(ui.RoleNone)
-				})
-				studioTooltip(closeBtn, tr("common.close"))
-			})
+		if options.Title != "" || options.Subtitle != "" || options.ID != "" || options.HeaderTools != nil {
+			renderDrawerHeader(options, label, requestClose)
+		}
+		if options.Footer != nil {
+			scrollKey := cmp.Or(options.ScrollKey, options.ID, label, "drawer")
+			drawerScrollScaffoldWithOptions(scrollKey, options.ScrollOptions, func() {
+				if build != nil {
+					build(panel)
+				}
+			}, options.Footer)
+			return
 		}
 		if build != nil {
 			build(panel)

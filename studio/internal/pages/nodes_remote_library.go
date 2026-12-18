@@ -157,23 +157,33 @@ func (s *viewState) renderRemoteRecommendedTab(node core.NodeSnapshot, assets in
 		chosenIdx := bindSettingDraft(selected, func(next int) {
 			setMap(&s.nodes.remoteStarterSelected, nodeID, next)
 		})
-		ui.RadioGroup(func() {
-			for i, opt := range opts {
-				installed := s.isRemoteStarterOptionReady(assets, opt, "", "")
-				s.starterOptionRow(starterOptionRowSpec{
-					key:             "remote-starter-opt-" + opt.ModelID,
-					opt:             opt,
-					selectedIdx:     chosenIdx,
-					idx:             i,
-					installed:       installed,
-					onCanvas:        true,
-					showScoreCol:    hasScoreCol,
-					showSpeedCol:    hasSpeedCol,
-					defaultSpeedKey: defaultSpeedKey,
-				})
+		listHost := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic))
+		listW := containerWidth(listHost, 0)
+		compact := starterRowCompact(listW, true, hasScoreCol, hasSpeedCol, defaultSpeedKey)
+		listHost.Children(func() {
+			if !compact {
+				renderStarterOptionsHeaderRow(true, hasScoreCol, hasSpeedCol, defaultSpeedKey)
 			}
-		}).Key("remote-starter-options-grid").
-			Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Label(tr("downloads.starter.heading"))
+			ui.RadioGroup(func() {
+				for i, opt := range opts {
+					installed := s.isRemoteStarterOptionReady(assets, opt, "", "")
+					s.starterOptionRow(starterOptionRowSpec{
+						key:             "remote-starter-opt-" + opt.ModelID,
+						opt:             opt,
+						selectedIdx:     chosenIdx,
+						idx:             i,
+						installed:       installed,
+						onCanvas:        true,
+						compact:         compact,
+						listWidth:       listW,
+						showScoreCol:    hasScoreCol,
+						showSpeedCol:    hasSpeedCol,
+						defaultSpeedKey: defaultSpeedKey,
+					})
+				}
+			}).Key("remote-starter-options-grid").
+				Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Label(tr("downloads.starter.heading"))
+		})
 
 		s.renderStarterRecommendedArgsStrip("remote-starter-recommended-args", chosen)
 
@@ -322,7 +332,13 @@ func (s *viewState) renderRemoteCatalogEngineRow(node core.NodeSnapshot, assets 
 	downloading := remoteDownloadInFlight(node, req.Title, req.SourceURL)
 
 	s.renderCatalogEngineRow(catalogEngineRowSpec{
-		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: recommended, fam: family, variant: build.Variant,
+		key: "remote-cat-eng-" + family.ID, selected: s.nodes.remoteEngineDetails == family.ID, showRec: recommended, fam: family,
+		openLabel: trf("downloads.engines.versions_urls_label", "id", family.ID),
+		onOpen: func() {
+			s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = family.ID, false, ""
+			st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
+			s.notify()
+		},
 		statusBadges: func() {
 			if downloading || showInstalled || !installable {
 				minW := catalogEngineStatusBadgeMinWidth()
@@ -339,14 +355,17 @@ func (s *viewState) renderRemoteCatalogEngineRow(node core.NodeSnapshot, assets 
 			}
 		},
 		metaLine: func() {
-			captionNum(joinParts([]string{core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant}))
+			metaParts := nonEmptyStrings(core.ModelFormatLabel(family.ModelFormat), core.DistributionLabel(release.Distribution), release.Version, core.PlatformLabel(build.Platform), build.Variant)
+			captionNum(joinParts(metaParts))
 		},
 		actions: func() {
-			outlineIconButton(remixicon.Info, trf("downloads.engines.versions_urls_label", "id", family.ID)).OnClick(func() {
-				s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = family.ID, false, ""
-				st.selectedRelease[family.ID], st.selectedBuild[family.ID] = release.ID, build.ID
-				s.notify()
-			})
+			if homepage := core.EngineFamilyHomepageURL(family.ID, "", release.Version, release.Distribution); homepage != "" {
+				label := trf("downloads.engines.homepage_label", "id", family.ID)
+				cardGhostIconButton(remixicon.Globe, label).Label(label).OnClick(func() {
+					s.openDownloadURL(family.Name, homepage)
+					s.notify()
+				})
+			}
 			if installable {
 				label := remoteEngineActionLabel(isUpgrade)
 				primaryIconButton(remixicon.Download, label).Label(label + " · " + family.Name).
