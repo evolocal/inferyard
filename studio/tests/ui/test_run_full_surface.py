@@ -6,11 +6,13 @@ import contextlib
 import hashlib
 import io
 import json
+import socket
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -248,6 +250,57 @@ class TestFullSurfaceStage(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(staged.auth_path.stat().st_mode), 0o600)
             settings = json.loads(staged.settings_path.read_text(encoding="utf-8"))
             self.assertEqual(settings["workspace_root"], str(staged.workspace))
+
+            # Fake llama-server must honor --alias, expose queue metrics, and emit cache_n timings.
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            proc = subprocess.Popen(
+                [
+                    str(staged.engine_path),
+                    "-m", str(staged.small_model_path),
+                    "--alias", "inferyard-local-model",
+                    "--host", "127.0.0.1",
+                    "--port", str(port),
+                    "-c", "8192",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                base = f"http://127.0.0.1:{port}"
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    try:
+                        st, _ = _http_request(f"{base}/health")
+                        if st == 200:
+                            break
+                    except OSError:
+                        time.sleep(0.05)
+                st, models_raw = _http_request(f"{base}/v1/models")
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(models_raw)["data"][0]["id"], "inferyard-local-model")
+                st, props_raw = _http_request(f"{base}/props")
+                self.assertEqual(st, 200)
+                self.assertEqual(json.loads(props_raw)["default_generation_settings"]["model"], "inferyard-local-model")
+                st, metrics_raw = _http_request(f"{base}/metrics")
+                self.assertEqual(st, 200)
+                metrics_text = metrics_raw.decode("utf-8")
+                self.assertIn("llamacpp:requests_processing 0", metrics_text)
+                self.assertIn("llamacpp:requests_deferred 0", metrics_text)
+                st, chat_raw = _http_request(
+                    f"{base}/v1/chat/completions",
+                    method="POST",
+                    payload={"model": "inferyard-local-model", "messages": [{"role": "user", "content": "pelican SVG"}]},
+                )
+                self.assertEqual(st, 200)
+                chat_doc = json.loads(chat_raw)
+                self.assertEqual(chat_doc["model"], "inferyard-local-model")
+                self.assertEqual(chat_doc["timings"]["cache_n"], 0)
+                self.assertIn("<svg", chat_doc["choices"][0]["message"]["content"])
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
 
 
 class TestRunFullSurfaceCLI(unittest.TestCase):

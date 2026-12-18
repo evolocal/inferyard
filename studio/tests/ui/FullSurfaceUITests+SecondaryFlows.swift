@@ -117,8 +117,12 @@ extension FullSurfaceUITests {
             focusAndType(repSearch, "rep-alpha", clearFirst: true)
         }
         let repBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS %@ OR title CONTAINS %@", Self.smallModelName, Self.smallModelName)).firstMatch
-        wait("Seeded rep-alpha report row exists", timeout: 15) { repBtn.exists }
-        revealIfNeeded(repBtn)
+        wait("Seeded rep-alpha report row exists and is hittable", timeout: 15) {
+            guard repBtn.exists && repBtn.isEnabled else { return false }
+            self.revealIfNeeded(repBtn)
+            if !repBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return repBtn.isHittable
+        }
         repBtn.click()
         expectText("各类任务表现", timeout: 20)
         expectText("逐题结果", timeout: 15)
@@ -223,7 +227,7 @@ extension FullSurfaceUITests {
 
     private func verifyMySpacePage() {
         dismissFloatingNotificationsIfPresent()
-        clickFirstMatching(prefix: "@uitester", timeout: 15)
+        clickFirstMatching(prefix: "@uitester · ", timeout: 15)
         expectExists(buttonMatching("编辑资料"), timeout: 20)
 
         click("编辑资料", timeout: 15)
