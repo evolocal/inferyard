@@ -77,8 +77,18 @@ final class ReleaseUITests: StudioUITestCase {
     }
 
     private func openRealReport(verifyShareCardModal: Bool) {
-        let open = app.buttons.matching(NSPredicate(format: "title BEGINSWITH %@", "打开报告 · ")).firstMatch
-        expectExists(open, timeout: 20)
+        let open = app.buttons.matching(
+            NSPredicate(
+                format: "title BEGINSWITH %@ OR label BEGINSWITH %@ OR title == %@ OR label == %@ OR title CONTAINS %@ OR label CONTAINS %@",
+                "打开报告 · ", "打开报告 · ", "Fake E2E Model", "Fake E2E Model", "Fake E2E Model", "Fake E2E Model"
+            )
+        ).firstMatch
+        wait("Real report row button exists and becomes hittable", timeout: 20) {
+            guard open.exists && open.isEnabled else { return false }
+            self.revealIfNeeded(open)
+            if !open.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return open.isHittable
+        }
         open.click()
         expectText("各类任务表现", timeout: 20)
         expectExists(app.buttons["返回报告列表"], timeout: 10)

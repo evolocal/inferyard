@@ -124,30 +124,32 @@ func (s *viewState) renderChatHistorySelectButton(sessID string, info chatHistor
 		s.chatSelectSession(sessID)
 		s.notify()
 	})
-	var titleEl, modelEl ui.Element
 	selectBtn.Children(func() {
 		titleAttrs := []style.Attr{style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)}
 		if info.active {
 			titleAttrs = append(titleAttrs, style.FontWeight(600))
 		}
-		titleEl = ui.Text(info.title).Style(titleAttrs...).TruncateMiddle()
+		ui.Text(info.title).Style(titleAttrs...).TruncateMiddle()
 		hRow(t.Space.Rel.Atomic, func() {
 			if info.targetModel != "" {
-				modelEl = ui.Text(info.targetModel).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
+				ui.Text(info.targetModel).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 			}
 			ui.Text(info.turnsAndTime).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
 		}).Style(style.MinWidth(0))
 	})
-	if design.ElementTextTruncated(titleEl, info.title, info.title, t.Type.Body, pick(info.active, 600, 400)) ||
-		(modelEl.Valid() && design.ElementTextTruncated(modelEl, info.targetModel, info.targetModel, t.Type.ShellLabel, 400)) {
-		fullTip := info.title + "\n" + info.fullMeta
-		selectBtn.Description(fullTip)
-		design.TooltipVisualStyled(selectBtn, fullTip, design.TooltipStyleOptions{
-			FontSize:   t.Type.Caption,
-			AlignStart: true,
-			ShowArrow:  true,
-		})
-	}
+	// Read Truncated() lazily inside Description/Tooltip bindings instead of synchronously
+	// inside ui.Dynamic; otherwise checkTruncated() triggers an endless rebuild-after-layout loop.
+	cut := selectBtn.Truncated()
+	fullTip := info.title + "\n" + info.fullMeta
+	selectBtn.Description(func() string {
+		if cut.Get() {
+			return fullTip
+		}
+		return ""
+	})
+	design.TooltipOnParentIfTruncated(selectBtn, selectBtn, fullTip, fullTip, design.TooltipStyleOptions{
+		FontSize: t.Type.Caption,
+	})
 }
 
 func (s *viewState) renderChatHistoryRow(sess core.ChatSession, targets []chatTarget) ui.Element {

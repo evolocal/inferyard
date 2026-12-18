@@ -24,7 +24,7 @@ extension StudioUITestCase {
         click("确认停止", timeout: 15)
         wait("Managed \(label) service stops cleanly", timeout: timeout) {
             self.textExists("暂无运行中的受管服务") && self.textExists("暂无运行实例")
-                && !self.textExists("停止中") && !self.anyTextContains("服务停止中")
+                && !self.buttonMatching("停止").exists
         }
     }
 

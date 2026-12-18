@@ -13,7 +13,7 @@ mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
 
 ## Production package smoke
 
-[release.yml](../../../.github/workflows/release.yml) mounts the packaged macOS DMG and verifies `InferYard Studio.app` (`--help` exits 0 and `--debug-ui` exits 2). [nightly.yml](../../../.github/workflows/nightly.yml) runs via daily `workflow_dispatch` (triggered by an external scheduler; skips heavy suites when `main` had no commits in 26 hours unless forced or on the weekly full sweep) and executes `tests/ui/run_release.py` (`ReleaseUITests`) against a locally built `-tags release,mygo_noinspector` `InferYard Studio.app` reading a `studio.json` produced by `TestChainBindRunReport` in an isolated `HOME` (verifying workspace switching, real report detail, Share Card export readiness, enlarged preview and two-step Escape dismissal, hardware popover, remote pairing modal Escape dismissal, dark/light theme switching, About copy, and live `zh-Hans` <-> `en` switching with zero leaked i18n keys). To avoid recompiling `PreviewUI.xcodeproj` across multiple suites, run `python tests/ui/run_release.py --build-only` once and pass `--test-without-building` to `run_release.py` and `run_engines.py`.
+[release.yml](../../../.github/workflows/release.yml) mounts the packaged macOS DMG and verifies `InferYard Studio.app` (`--help` exits 0 and `--debug-ui` exits 2). [nightly.yml](../../../.github/workflows/nightly.yml) runs via daily `workflow_dispatch` (triggered by an external scheduler; skips heavy suites when `main` had no commits in 26 hours unless forced or on the weekly full sweep) and executes `tests/ui/run_release.py` (`ReleaseUITests`) against a locally built `-tags release,mygo_noinspector` `InferYard Studio.app` reading a `studio.json` produced by `TestChainBindRunReport` in an isolated `HOME` (verifying workspace switching, real report detail, Share Card export readiness, enlarged preview and two-step Escape dismissal, hardware popover, remote pairing modal Escape dismissal, dark/light theme switching, About copy, and live `zh-Hans` <-> `en` switching with zero leaked i18n keys). To avoid recompiling `PreviewUI.xcodeproj` across multiple suites, run `python tests/ui/run_release.py --build-only` once and pass `--test-without-building` to `run_release.py`, `run_engines.py`, `run_full_surface.py`, and `run_remote_node.py` (or run individual suites locally via `mise run test:studio-ui:release`, `test:studio-ui:full-surface`, `test:studio-ui:remote-node`, etc.).
 
 ## Local real-machine PolyStrata UI E2E (not in CI)
 
@@ -64,3 +64,23 @@ mise run test:studio-ui:pairing-expiry
 ```
 
 `tests/ui/run_pairing_expiry.py` (`PairingExpiryRealUITests`) builds a local production `InferYard Studio.app` (or accepts `--app`), prepares an isolated `HOME` and workspace, opens **Add Remote Machine**, verifies autonomous countdown ticking, waits passively across the real 5-minute expiry boundary until the expired state appears and **Copy** disables, clicks **Refresh pairing code** to verify a new code and install-mode commands, and saves `run.json`, `xcodebuild.log`, and `Results.xcresult` screenshots under `studio/build/pairing-expiry-ui-e2e/run-*`.
+
+## Full-surface 10-page native UI E2E
+
+To exercise all 10 Studio pages and core native window interactions in a real production `InferYard Studio.app` with zero external downloads, run from the repository root on an unlocked macOS desktop:
+
+```sh
+mise run test:studio-ui:full-surface
+```
+
+`tests/ui/run_full_surface.py` (`FullSurfaceUITests`) stages an isolated `HOME`, workspace, host lock dir, and local HTTP stubs for community submission, feedback posting, and app update checks, drives every page and core dialog/overlay flow, asserts required stub receipts (`stub-receipts.json`) and an untouched host `~/.inferyard`, and writes `run.json`, `stub-receipts.json`, `xcodebuild.log`, and `Results.xcresult` under `studio/build/full-surface-ui-e2e/run-*`. This suite runs in [nightly.yml](../../../.github/workflows/nightly.yml) / [nightly-macos.yml](../../../.github/workflows/nightly-macos.yml) (reusing the prebuilt Xcode UI bundle via `--test-without-building`) and in `mise run regress:hardware -- --profile macos-ui` (and `--profile fast`).
+
+## Loopback remote-node native UI E2E
+
+To verify the full remote-machine lifecycle (pairing modal, loopback `inferyardd` join/connect over `127.0.0.1`, remote services and chat, rename, and unpair) in a real production `InferYard Studio.app` with zero external downloads, run from the repository root on an unlocked macOS desktop:
+
+```sh
+mise run test:studio-ui:remote-node
+```
+
+`tests/ui/run_remote_node.py` (`RemoteNodeLoopbackUITests`) builds a local `inferyardd` and standalone fake `llama-server` plus a synthetic GGUF v3 model inside isolated Studio and agent directories, verifies the host `~/.inferyard` remains untouched, and saves `run.json`, `xcodebuild.log`, and `Results.xcresult` under `studio/build/remote-node-ui-e2e/run-*`. This suite runs in [nightly.yml](../../../.github/workflows/nightly.yml) / [nightly-macos.yml](../../../.github/workflows/nightly-macos.yml) (with `--test-without-building`) and in `mise run regress:hardware -- --profile macos-ui` (and `--profile fast`).

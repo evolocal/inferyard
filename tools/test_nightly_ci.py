@@ -12,6 +12,7 @@ from pathlib import Path
 from types import TracebackType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import regress_hardware
 import release_ci
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -198,6 +199,28 @@ class NightlyCITests(unittest.TestCase):
 
         for snippet in ("--bundle zh-os-ops", "./cmd/inferyardd", "bundles verify", "catalog verify"):
             self.assertIn(snippet, cli_smoke_text)
+
+    def test_nightly_macos_and_hardware_regression_cover_full_surface_and_remote_node_ui(self) -> None:
+        macos_text = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8")
+
+        self.assertGreaterEqual(
+            macos_text.count("tests/ui/run_full_surface.py --test-without-building"),
+            2,
+            "nightly-macos.yml must run full-surface UI E2E in both macos-suite and macos-ui-fallback",
+        )
+        self.assertGreaterEqual(
+            macos_text.count("tests/ui/run_remote_node.py --test-without-building"),
+            2,
+            "nightly-macos.yml must run remote-node UI E2E in both macos-suite and macos-ui-fallback",
+        )
+        self.assertIn("studio-full-surface-ui-results", macos_text)
+        self.assertIn("studio-remote-node-ui-results", macos_text)
+
+        for profile in ("fast", "macos-ui"):
+            selected, _ = regress_hardware.select_suites(profile, None, "darwin")
+            names = {suite.name for suite in selected}
+            self.assertIn("ui-full-surface", names)
+            self.assertIn("ui-remote-node", names)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ jobs:
   macos-suite:
     name: macos full suite (${{ inputs.is_self_hosted && 'self-hosted' || 'macos-15' }})
     runs-on: ${{ fromJSON(inputs.runner_json || '"macos-15"') }}
-    timeout-minutes: 45
+    timeout-minutes: 55
     outputs:
       need_model_fallback: ${{ steps.host_lock.outputs.need_model_fallback }}
       need_ui_fallback: ${{ steps.ui_desktop.outputs.need_ui_fallback }}
@@ -247,13 +247,46 @@ jobs:
             studio/build/engines-ui-e2e/run-*/Results.xcresult
           if-no-files-found: ignore
           retention-days: 7
+      - name: Run full-surface 10-page native UI E2E
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: mise exec -- python tests/ui/run_full_surface.py --test-without-building
+      - name: Upload full-surface UI E2E results
+        if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-full-surface-ui-results
+          path: |
+            studio/build/full-surface-ui-e2e/run-*/run.json
+            studio/build/full-surface-ui-e2e/run-*/stub-receipts.json
+            studio/build/full-surface-ui-e2e/run-*/xcodebuild.log
+            studio/build/full-surface-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Run loopback remote-node native UI E2E
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: mise exec -- python tests/ui/run_remote_node.py --test-without-building
+      - name: Upload loopback remote-node UI E2E results
+        if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-remote-node-ui-results
+          path: |
+            studio/build/remote-node-ui-e2e/run-*/run.json
+            studio/build/remote-node-ui-e2e/run-*/xcodebuild.log
+            studio/build/remote-node-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
 
   macos-ui-fallback:
     name: macos fallback (macos-15)
     needs: macos-suite
     if: ${{ always() && !cancelled() && (needs.macos-suite.outputs.need_ui_fallback == 'true' || needs.macos-suite.outputs.need_model_fallback == 'true') }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       CGO_ENABLED: "0"
       GOPROXY: "https://proxy.golang.org,direct"
@@ -351,5 +384,38 @@ jobs:
             studio/build/engines-ui-e2e/run-*/xcodebuild.log
             studio/build/engines-ui-e2e/run-*/studio.json
             studio/build/engines-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Run full-surface 10-page native UI E2E
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: mise exec -- python tests/ui/run_full_surface.py --test-without-building
+      - name: Upload full-surface UI E2E results
+        if: ${{ always() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-full-surface-ui-results
+          path: |
+            studio/build/full-surface-ui-e2e/run-*/run.json
+            studio/build/full-surface-ui-e2e/run-*/stub-receipts.json
+            studio/build/full-surface-ui-e2e/run-*/xcodebuild.log
+            studio/build/full-surface-ui-e2e/run-*/Results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Run loopback remote-node native UI E2E
+        if: ${{ !cancelled() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: mise exec -- python tests/ui/run_remote_node.py --test-without-building
+      - name: Upload loopback remote-node UI E2E results
+        if: ${{ always() && needs.macos-suite.outputs.need_ui_fallback == 'true' && steps.ui_build.conclusion == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-remote-node-ui-results
+          path: |
+            studio/build/remote-node-ui-e2e/run-*/run.json
+            studio/build/remote-node-ui-e2e/run-*/xcodebuild.log
+            studio/build/remote-node-ui-e2e/run-*/Results.xcresult
           if-no-files-found: ignore
           retention-days: 7

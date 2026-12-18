@@ -128,6 +128,21 @@ run = "python tools/regress_hardware.py"
 description = "Validate root schemas/*.schema.json file set, JSON format, Draft 2020-12 compilation, and embedded parity"
 run = "go run ./cmd/export-schemas --check"
 
+[tasks."test:studio-ui:release"]
+description = "Run production macOS window UI smoke test against InferYard Studio.app"
+dir = "studio"
+run = "python tests/ui/run_release.py"
+
+[tasks."test:studio-ui:full-surface"]
+description = "Run real macOS window UI E2E across all 10 Studio pages with local stubs"
+dir = "studio"
+run = "python tests/ui/run_full_surface.py"
+
+[tasks."test:studio-ui:remote-node"]
+description = "Run real macOS window UI E2E covering the full loopback remote-machine lifecycle"
+dir = "studio"
+run = "python tests/ui/run_remote_node.py"
+
 [tasks."test:studio-ui:polystrata"]
 description = "Run local-only real macOS window UI e2e with local PolyStrata assets (not run in CI)"
 dir = "studio"

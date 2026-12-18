@@ -41,7 +41,9 @@ final class EnginesRealUITests: StudioUITestCase {
         click("引擎")
         expectText("已安装的引擎", timeout: 20)
         expectText("可下载引擎", timeout: 15)
-        expectText("oMLX", timeout: 15)
+        wait("oMLX catalog entry appears", timeout: 15) {
+            self.buttonMatching("版本与地址 · omlx").exists || self.textExists("oMLX")
+        }
 
         wait("All staged engines finish initial verification", timeout: 90) {
             self.textExists("已核验") && !self.textExists("核验中") && !self.anyTextContains("正在核验")
@@ -120,8 +122,8 @@ final class EnginesRealUITests: StudioUITestCase {
             }
             if family == "llama-cpp" {
                 return self.textExists("llama.cpp")
-                    && self.textExists("PrismML")
-                    && !self.textExists("b10743")
+                    && self.anyTextContains("PrismML")
+                    && !self.anyTextContains("b10743")
                     && self.textExists("已核验")
             }
             return self.textExists("已核验")
@@ -155,8 +157,41 @@ final class EnginesRealUITests: StudioUITestCase {
         click("启动服务", timeout: 15)
         waitForManagedServiceRunning(label: label, timeout: startTimeout)
         keepScreenshot("3-Services-\(label)-Running")
-        verifyServiceConnectivity(label: label)
+        verifyManagedServiceConnectivity(label: label)
         stopManagedService(label: label)
+    }
+
+    private func verifyManagedServiceConnectivity(label: String, timeout: TimeInterval = 120) {
+        let direct = buttonMatching("调用示例")
+        if direct.exists && direct.isEnabled {
+            verifyServiceConnectivity(label: label, timeout: timeout)
+            return
+        }
+        let moreBtn = app.buttons.matching(
+            NSPredicate(format: "title == %@ OR label == %@ OR title BEGINSWITH %@ OR label BEGINSWITH %@",
+                        "更多", "更多", "更多 · ", "更多 · ")
+        ).firstMatch
+        wait("Managed service overflow button exists and is hittable", timeout: 15) {
+            guard moreBtn.exists && moreBtn.isEnabled else { return false }
+            self.revealIfNeeded(moreBtn)
+            if !moreBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return moreBtn.isHittable
+        }
+        moreBtn.click()
+        clickPopoverMenuItem("调用示例", timeout: 10)
+        expectText("连通性测试", timeout: 10)
+        click("发一条测试请求", timeout: 15)
+        let okLine = descendantStartingWith("HTTP 200 · 延迟 "), replyLine = descendantStartingWith("回复：")
+        wait("Connectivity test on \(label) returns HTTP 200 and non-empty reply", timeout: timeout) {
+            if self.anyTextContains("请求失败：") {
+                XCTFail("Connectivity test failed on running \(label) service")
+                return true
+            }
+            guard okLine.exists && replyLine.exists else { return false }
+            let raw = replyLine.label.isEmpty ? replyLine.title : replyLine.label
+            return !raw.replacingOccurrences(of: "回复：", with: "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        closeDrawer(closeLabel: "关闭调用示例", markerText: "连通性测试")
     }
 
     private func cleanWorkspaceArtifactsFromSettings() {
@@ -249,5 +284,67 @@ final class EnginesRealUITests: StudioUITestCase {
             return (foundHasMetal == true) ? "GPU · Metal" : "CPU"
         }
         return "GPU · Metal"
+    }
+
+    private func activeScrollContainer() -> XCUIElement {
+        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        if let dialog = openDialogs.last {
+            let tallScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
+                $0.exists && $0.frame.height > 100
+            }
+            if let mainScroll = tallScrolls.max(by: { $0.frame.height < $1.frame.height }) {
+                return mainScroll
+            }
+        }
+        return contentScrollView
+    }
+
+    override func revealIfNeeded(_ element: XCUIElement) {
+        let scroll = activeScrollContainer()
+        guard scroll.exists else { return }
+        let initialViewport = scroll.frame, initialFrame = element.frame
+        if initialFrame.isEmpty || initialViewport.isEmpty
+            || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
+            return
+        }
+        if element.isHittable && (initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY) {
+            return
+        }
+        for _ in 0..<8 {
+            let viewport = scroll.frame, frame = element.frame
+            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
+            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
+            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
+            let delta = frame.maxY > viewport.maxY
+                ? (viewport.maxY - frame.maxY - margin)
+                : (viewport.minY - frame.minY + margin)
+            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            if abs(element.frame.minY - frame.minY) < 0.5 { return }
+        }
+    }
+
+    private func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
+        let winMenu = mainWindow.menuItems.matching(pred).firstMatch
+        let appMenu = app.menuItems.matching(pred).firstMatch
+        let buttonItem = buttonMatching(title)
+        var chosenMenu: XCUIElement?
+        wait("Menu item \(title) has non-empty frame", timeout: timeout) {
+            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 {
+                chosenMenu = winMenu
+                return true
+            }
+            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 {
+                chosenMenu = appMenu
+                return true
+            }
+            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
+        }
+        if let item = chosenMenu {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        } else {
+            buttonItem.click()
+        }
     }
 }
