@@ -319,8 +319,8 @@ func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
 			telOK = false
 		}
 	}
-	if !telOK && td != nil && len(td.Samples) > 0 {
-		if err := wdb.AppendRunTelemetry(bgCtx, tr.store.RunID(), analysis.BuildRunTelemetryRecords(tr.store.RunID(), td.Samples)); err == nil {
+	if !telOK && td != nil {
+		if err := wdb.ReplaceRunTelemetry(bgCtx, tr.store.RunID(), analysis.BuildRunTelemetryRecords(tr.store.RunID(), td.Samples)); err == nil {
 			telOK = true
 		}
 	}

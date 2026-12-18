@@ -649,6 +649,30 @@ func (w *WorkspaceDB) AppendRunTelemetry(ctx context.Context, runID string, rows
 	return nil
 }
 
+// ReplaceRunTelemetry atomically replaces all run_telemetry rows for runID within one
+// write transaction so full sealed-run backfill never leaves stale tail rows behind.
+func (w *WorkspaceDB) ReplaceRunTelemetry(ctx context.Context, runID string, rows []RunTelemetryRecord) error {
+	if w == nil || w.db == nil {
+		return ErrClosed
+	}
+	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, runID); err != nil {
+			return err
+		}
+		for _, t := range rows {
+			if err := insertTelemetryTx(ctx, tx, runID, t); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	_, _ = w.db.MaybeCheckpoint(ctx, DefaultWALTruncateThresholdBytes)
+	return nil
+}
+
 func insertTelemetryTx(ctx context.Context, tx *sql.Tx, fallbackRunID string, t RunTelemetryRecord) error {
 	rid := t.RunID
 	if rid == "" {

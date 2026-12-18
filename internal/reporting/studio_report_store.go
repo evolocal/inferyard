@@ -184,7 +184,7 @@ func loadTrialDataFromStore(ctx context.Context, wsDB *store.WorkspaceDB, key st
 	if err != nil {
 		return nil, TrialTuningSnapshot{}, err
 	}
-	if !rec.TelemetryIndexed && len(telemetry) == 0 {
+	if !rec.TelemetryIndexed {
 		return nil, TrialTuningSnapshot{}, ErrStoreRunIncomplete
 	}
 

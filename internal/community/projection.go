@@ -510,8 +510,12 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
-	if sub, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts); ok || err != nil {
+	sub, storeDigest, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts)
+	if ok || err != nil {
 		return sub, err
+	}
+	if storeDigest != "" {
+		manifestSHA = storeDigest
 	}
 	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)
@@ -537,8 +541,12 @@ func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
-	if sub, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts); ok || err != nil {
+	sub, storeDigest, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts)
+	if ok || err != nil {
 		return sub, err
+	}
+	if storeDigest != "" {
+		manifestSHA = storeDigest
 	}
 	fields, err := extractRunFields(runDir)
 	if err != nil {

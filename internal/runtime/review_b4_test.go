@@ -190,6 +190,42 @@ func TestCommunitySubmissionEntryPointsParityIntegrityAndFallback(t *testing.T) 
 		t.Fatalf("expected diagnostic_run_not_eligible from ResolveRunShareDigest, got %v", err)
 	}
 
+	// 5b. Un-rebuilt legacy row (telemetry_indexed=0, stale NULL metrics) submitted directly
+	// without running Studio/InspectWorkspace first must keep run_digest AND extract valid
+	// output_tps/peak_mem_bytes from the already-verified sealed disk evidence.
+	if _, err := wdb.DB().Writer.ExecContext(ctx,
+		`UPDATE runs SET telemetry_indexed = 0, output_tps = NULL, peak_memory_bytes = NULL WHERE run_id = ?;`,
+		runID,
+	); err != nil {
+		t.Fatalf("simulate legacy un-rebuilt row: %v", err)
+	}
+	legacyCLIRes, err := community.SubmitRunDir(ctx, runDir, community.ProjectOptions{Visibility: "public"}, true, nil)
+	if err != nil {
+		t.Fatalf("SubmitRunDir on un-rebuilt legacy row: %v", err)
+	}
+	legacyReportSub, err := community.ProjectStudioRun(runDir, studioIn, community.ProjectOptions{
+		Visibility:  "public",
+		WorkspaceDB: wdb,
+		RunID:       runID,
+	})
+	if err != nil {
+		t.Fatalf("ProjectStudioRun on un-rebuilt legacy row: %v", err)
+	}
+	for name, sub := range map[string]community.SubmissionPayload{
+		"legacy-cli":    legacyCLIRes.Submission,
+		"legacy-report": legacyReportSub,
+	} {
+		if sub.SourceManifestSHA256 != storedRun.RunDigest {
+			t.Fatalf("%s source_manifest_sha256=%q want run_digest=%q", name, sub.SourceManifestSHA256, storedRun.RunDigest)
+		}
+		if sub.OutputTPS == nil || fileSub.OutputTPS == nil || math.Abs(*sub.OutputTPS-*fileSub.OutputTPS) > 1e-6 {
+			t.Fatalf("%s output_tps=%v want file-based %v", name, sub.OutputTPS, fileSub.OutputTPS)
+		}
+		if sub.PeakMemBytes == nil || fileSub.PeakMemBytes == nil || *sub.PeakMemBytes != *fileSub.PeakMemBytes {
+			t.Fatalf("%s peak_mem_bytes=%v want file-based %v", name, sub.PeakMemBytes, fileSub.PeakMemBytes)
+		}
+	}
+
 	// 6. Tampering a sealed original file on disk MUST fail submission even when indexed in workspace.db.
 	inputsPath := filepath.Join(runDir, "inputs.json")
 	origInputs, err := os.ReadFile(inputsPath)

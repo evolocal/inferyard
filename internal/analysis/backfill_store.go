@@ -139,10 +139,8 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 			return store.RunRecord{}, err
 		}
 	}
-	if len(telemetry) > 0 {
-		if err := wdb.AppendRunTelemetry(ctx, rec.RunID, telemetry); err != nil {
-			return store.RunRecord{}, err
-		}
+	if err := wdb.ReplaceRunTelemetry(ctx, rec.RunID, telemetry); err != nil {
+		return store.RunRecord{}, err
 	}
 	rec.TelemetryIndexed = true
 	sealParams.TelemetryIndexed = true

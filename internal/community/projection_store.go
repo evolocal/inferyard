@@ -41,20 +41,23 @@ func ResolveRunShareDigest(ctx context.Context, wsDB *store.WorkspaceDB, runDir,
 	return ManifestSHA256(trimmedDir)
 }
 
-func tryProjectIndexedRunDir(ctx context.Context, runDir, runID string, opts ProjectOptions) (SubmissionPayload, bool, error) {
+func tryProjectIndexedRunDir(ctx context.Context, runDir, runID string, opts ProjectOptions) (SubmissionPayload, string, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	wdb, rec, closeFn, found := findSealedStoreRun(ctx, opts.WorkspaceDB, runDir, runID)
 	if !found {
-		return SubmissionPayload{}, false, nil
+		return SubmissionPayload{}, "", false, nil
 	}
 	defer closeFn()
 	if rec.Diagnostic {
-		return SubmissionPayload{}, true, fmt.Errorf("diagnostic_run_not_eligible")
+		return SubmissionPayload{}, "", true, fmt.Errorf("diagnostic_run_not_eligible")
+	}
+	if !rec.TelemetryIndexed {
+		return SubmissionPayload{}, rec.RunDigest, false, nil
 	}
 	sub, err := ProjectStoreRun(ctx, wdb, rec.RunID, opts)
-	return sub, true, err
+	return sub, rec.RunDigest, true, err
 }
 
 func findSealedStoreRun(ctx context.Context, provided *store.WorkspaceDB, runDir, runID string) (*store.WorkspaceDB, store.RunRecord, func(), bool) {

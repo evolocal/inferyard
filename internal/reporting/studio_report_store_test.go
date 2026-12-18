@@ -169,3 +169,105 @@ func TestStoreReportLegacyIncompleteRowFallsBackToDisk(t *testing.T) {
 		t.Fatalf("expected disk fallback to preserve sampled_peak_rss_bytes, got nil (reason=%v)", dash["sampled_peak_rss_reason"])
 	}
 }
+
+func TestStoreReportBackfillReplacesLegacyClocklessTelemetryAndFallsBackBeforeRebuild(t *testing.T) {
+	ctx := context.Background()
+	fixtureDir := filepath.Join("testdata", "sealed_run")
+	absFixture, err := filepath.Abs(fixtureDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskDoc, err := BuildStudioReport([]string{absFixture})
+	if err != nil {
+		t.Fatalf("BuildStudioReport: %v", err)
+	}
+	diskDash := dashboardFieldMap(t, diskDoc)
+
+	td, err := analysis.ReadTrial(absFixture, analysis.ReadTrialOptions{AllowUnsealed: false})
+	if err != nil {
+		t.Fatalf("ReadTrial: %v", err)
+	}
+	if len(td.Samples) == 0 {
+		t.Fatalf("expected sealed_run fixture to contain telemetry samples")
+	}
+
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	rec, err := analysis.BackfillTrialToStore(ctx, wdb, td, absFixture, "")
+	if err != nil {
+		t.Fatalf("initial BackfillTrialToStore: %v", err)
+	}
+
+	// Simulate a legacy pre-v4 workspace.db row: telemetry_indexed=0 with 1-based clockless
+	// rows (seq=1..N, clock_id='') so a stale tail row at seq=N would survive a plain UPSERT.
+	if _, err := wdb.DB().Writer.ExecContext(ctx, `DELETE FROM run_telemetry WHERE run_id = ?;`, rec.RunID); err != nil {
+		t.Fatalf("clear run_telemetry: %v", err)
+	}
+	legacyRows := analysis.BuildRunTelemetryRecords(rec.RunID, td.Samples)
+	for i := range legacyRows {
+		legacyRows[i].Seq = int64(i + 1)
+		legacyRows[i].ClockID = ""
+	}
+	if err := wdb.AppendRunTelemetry(ctx, rec.RunID, legacyRows); err != nil {
+		t.Fatalf("seed legacy 1-based telemetry: %v", err)
+	}
+	if _, err := wdb.DB().Writer.ExecContext(ctx, `UPDATE runs SET telemetry_indexed = 0 WHERE run_id = ?;`, rec.RunID); err != nil {
+		t.Fatalf("reset telemetry_indexed: %v", err)
+	}
+
+	// Before backfill, even non-empty legacy rows MUST trigger ErrStoreRunIncomplete and disk fallback.
+	if _, _, err := BuildStudioReportFromStore(ctx, wdb, []string{rec.RunID}); !errors.Is(err, ErrStoreRunIncomplete) {
+		t.Fatalf("expected ErrStoreRunIncomplete for unindexed row with legacy samples, got %v", err)
+	}
+	fbRes, _, err := WriteStudioReportWithStoreContext(ctx, wdb, []string{absFixture}, "")
+	if err != nil {
+		t.Fatalf("WriteStudioReportWithStoreContext fallback: %v", err)
+	}
+	fbDash := dashboardFieldMap(t, fbRes.Document)
+	if fbDash["sampled_peak_rss_bytes"] == nil {
+		t.Fatalf("expected disk fallback to preserve sampled_peak_rss_bytes, got nil (reason=%v)", fbDash["sampled_peak_rss_reason"])
+	}
+
+	// Full backfill (and repeated backfill) must atomically replace all rows, leaving no stale tail row.
+	for attempt := 1; attempt <= 2; attempt++ {
+		if _, err := analysis.BackfillTrialToStore(ctx, wdb, td, absFixture, ""); err != nil {
+			t.Fatalf("BackfillTrialToStore attempt %d: %v", attempt, err)
+		}
+		gotTel, err := wdb.ListRunTelemetry(ctx, rec.RunID, store.Budget{})
+		if err != nil {
+			t.Fatalf("ListRunTelemetry attempt %d: %v", attempt, err)
+		}
+		if len(gotTel) != len(td.Samples) {
+			t.Fatalf("attempt %d telemetry count = %d, want %d (stale tail row leaked)", attempt, len(gotTel), len(td.Samples))
+		}
+		for i, row := range gotTel {
+			if row.Seq != int64(i) {
+				t.Fatalf("attempt %d row[%d].Seq = %d, want %d", attempt, i, row.Seq, i)
+			}
+			if row.ClockID == "" {
+				t.Fatalf("attempt %d row[%d] has empty ClockID after replacement backfill", attempt, i)
+			}
+		}
+	}
+
+	storeDoc, _, err := BuildStudioReportFromStore(ctx, wdb, []string{rec.RunID})
+	if err != nil {
+		t.Fatalf("BuildStudioReportFromStore after replacement backfill: %v", err)
+	}
+	storeDash := dashboardFieldMap(t, storeDoc)
+	for _, key := range []string{
+		"sampled_peak_rss_bytes",
+		"sampled_peak_rss_reason",
+		"sampled_minimum_available_bytes",
+		"sampled_minimum_available_reason",
+	} {
+		if storeDash[key] != diskDash[key] {
+			t.Fatalf("dashboard[%q] mismatch after replacement backfill: store=%v disk=%v", key, storeDash[key], diskDash[key])
+		}
+	}
+}
