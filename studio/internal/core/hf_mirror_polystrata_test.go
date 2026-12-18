@@ -48,7 +48,7 @@ func TestPolystrataProvisionEnvWithholdsHFTokenFromMirror(t *testing.T) {
 	t.Setenv("HF_TOKEN", "hf-secret")
 	t.Setenv("HUGGING_FACE_HUB_TOKEN", "hf-secret-2")
 	t.Setenv("HF_TOKEN_PATH", tokenPath)
-	t.Setenv(hfImplicitTokenDisableKey, "")
+	t.Setenv(provisioning.HFImplicitTokenDisableKey, "")
 	s := newNoCLIW3aService(t, t.TempDir())
 
 	env := s.polystrataProvisionEnv("")
@@ -60,8 +60,8 @@ func TestPolystrataProvisionEnvWithholdsHFTokenFromMirror(t *testing.T) {
 			t.Fatalf("%s must never reach a mirror child process, got %q", key, v)
 		}
 	}
-	if env[hfImplicitTokenDisableKey] != "1" {
-		t.Fatalf("mirror runs must block the implicit on-disk token, got %q", env[hfImplicitTokenDisableKey])
+	if env[provisioning.HFImplicitTokenDisableKey] != "1" {
+		t.Fatalf("mirror runs must block the implicit on-disk token, got %q", env[provisioning.HFImplicitTokenDisableKey])
 	}
 
 	_, apiErr := s.UpdateSettings(map[string]json.RawMessage{"use_hf_mirror": json.RawMessage("false")})
@@ -76,8 +76,8 @@ func TestPolystrataProvisionEnvWithholdsHFTokenFromMirror(t *testing.T) {
 	if env["HF_TOKEN_PATH"] != tokenPath {
 		t.Fatalf("the official endpoint must keep the on-disk token path, got %q", env["HF_TOKEN_PATH"])
 	}
-	if env[hfImplicitTokenDisableKey] == "1" {
-		t.Fatalf("the official endpoint must not block the implicit on-disk token, got %q", env[hfImplicitTokenDisableKey])
+	if env[provisioning.HFImplicitTokenDisableKey] == "1" {
+		t.Fatalf("the official endpoint must not block the implicit on-disk token, got %q", env[provisioning.HFImplicitTokenDisableKey])
 	}
 
 	t.Setenv("HF_ENDPOINT", "https://mirror.corp.example")
@@ -88,8 +88,8 @@ func TestPolystrataProvisionEnvWithholdsHFTokenFromMirror(t *testing.T) {
 	if retry["HF_TOKEN_PATH"] != tokenPath {
 		t.Fatalf("official retry env must restore the on-disk token path, got %q", retry["HF_TOKEN_PATH"])
 	}
-	if retry[hfImplicitTokenDisableKey] == "1" {
-		t.Fatalf("official retry env must not block the implicit on-disk token, got %q", retry[hfImplicitTokenDisableKey])
+	if retry[provisioning.HFImplicitTokenDisableKey] == "1" {
+		t.Fatalf("official retry env must not block the implicit on-disk token, got %q", retry[provisioning.HFImplicitTokenDisableKey])
 	}
 }
 
@@ -129,6 +129,21 @@ func TestPolystrataMirrorRetryEligible(t *testing.T) {
 	if s.polystrataMirrorRetryEligible(ctx, nil, "", false) {
 		t.Fatal("a successful attempt must not be retried")
 	}
+	for _, kind := range []string{"no_space", "interrupted", "refused"} {
+		d := provisioning.FailureDetails("downloading_model", "polystrata_setup_failed")
+		d["error_kind"] = kind
+		if s.polystrataMirrorRetryEligible(ctx, provisioning.NewPrepError("polystrata_setup_failed", 2, d), "", false) {
+			t.Fatalf("structured error_kind=%q must not trigger mirror fallback", kind)
+		}
+	}
+	diskMeta := provisioning.FailureDetails("downloading_model", "polystrata_setup_failed")
+	diskMeta["free_bytes"] = int64(1024)
+	if s.polystrataMirrorRetryEligible(ctx, provisioning.NewPrepError("polystrata_setup_failed", 2, diskMeta), "", false) {
+		t.Fatal("disk-space metadata error must not trigger mirror fallback")
+	}
+	if s.polystrataMirrorRetryEligible(ctx, provisioning.NewPrepError("polystrata_setup_failed", 2, provisioning.FailureDetails("downloading_model", "disk_full")), "", false) {
+		t.Fatal("local OS disk_full cause must not trigger mirror fallback")
+	}
 
 	t.Setenv("HF_ENDPOINT", "https://mirror.corp.example")
 	if s.polystrataMirrorRetryEligible(ctx, modelFail, "", false) {
@@ -150,5 +165,60 @@ func TestRecordMirrorFallbackMarksTaskResult(t *testing.T) {
 	res := d.Task.Result
 	if res == nil || !res.MirrorFallback || res.MirrorFallbackCause != "network_timeout" || res.MirrorFallbackFrom != HFMirrorEndpoint {
 		t.Fatalf("unexpected fallback result: %+v", res)
+	}
+}
+
+func TestRunPolystrataSetupRetryEnablesResume(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	t.Setenv("HF_TOKEN", "hf-setup-secret")
+	s := newNoCLIW3aService(t, t.TempDir())
+
+	var calls []provisioning.PolystrataPrepareOptions
+	prevPrepare, prevMocked := preparePolystrata, preparePolystrataMocked
+	preparePolystrataMocked = true
+	preparePolystrata = func(_ context.Context, opts provisioning.PolystrataPrepareOptions) (map[string]any, error) {
+		calls = append(calls, opts)
+		if len(calls) == 1 {
+			return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, provisioning.FailureDetails("downloading_model", "polystrata_setup_failed"))
+		}
+		return nil, provisioning.NewPrepError("polystrata_setup_failed", 2, provisioning.FailureDetails("downloading_model", "upstream_http_error"))
+	}
+	t.Cleanup(func() {
+		preparePolystrata = prevPrepare
+		preparePolystrataMocked = prevMocked
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &downloadEntry{
+		Task: DownloadTask{
+			TaskId: "ps-fresh-retry", Kind: "polystrata", State: "downloading",
+			OutDir: t.TempDir(),
+		},
+		cancel: cancel,
+		resume: false,
+		polystrata: &PolystrataSetupRequest{
+			Family:      "qwen",
+			Model:       "4b",
+			ModelSource: DownloadSourceHuggingFace,
+		},
+	}
+	s.runPolystrataSetup(ctx, d)
+	if len(calls) != 2 {
+		t.Fatalf("expected mirror attempt + one official retry, got %d calls", len(calls))
+	}
+	if calls[0].Resume {
+		t.Fatal("first attempt for a fresh setup must keep Resume=false")
+	}
+	if calls[0].Env["HF_ENDPOINT"] != HFMirrorEndpoint {
+		t.Fatalf("first attempt must target hf-mirror, got %q", calls[0].Env["HF_ENDPOINT"])
+	}
+	if _, leaked := calls[0].Env["HF_TOKEN"]; leaked {
+		t.Fatal("first mirror attempt must not receive HF_TOKEN")
+	}
+	if !calls[1].Resume {
+		t.Fatal("official retry after fresh setup created the runtime must set Resume=true to avoid output_exists")
+	}
+	if calls[1].Env["HF_ENDPOINT"] != provisioning.DefaultHFEndpoint || calls[1].Env["HF_TOKEN"] != "hf-setup-secret" {
+		t.Fatalf("official retry must target official hub with credentials restored, got endpoint=%q token=%q", calls[1].Env["HF_ENDPOINT"], calls[1].Env["HF_TOKEN"])
 	}
 }

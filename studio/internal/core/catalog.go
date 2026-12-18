@@ -144,6 +144,9 @@ func (e CatalogEntry) SharesTitle() bool {
 func DefaultModelURL() string {
 	for _, id := range []string{"model-qwen3-0.6b-q8", "model-smollm2-135m"} {
 		if entry, ok := CatalogEntryByID(id); ok && entry.Downloadable() {
+			if entry.ModelScopeOnly() {
+				return entry.MirrorURL
+			}
 			return entry.URL
 		}
 	}

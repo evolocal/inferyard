@@ -124,6 +124,9 @@ func psPrepareSetupEnv(root, modelSource, proxyOrigin, mode string, overrideEnv 
 	isModelScopeSource := effectiveSource == "modelscope" || effectiveSource == "ms"
 	hfEndpointRaw := strings.TrimSpace(psLookupEnvValue(envMap, "HF_ENDPOINT"))
 	effHFEndpoint := normalizeHFEndpoint(hfEndpointRaw)
+	if hfEndpointRaw != "" && IsHFMirrorHost(hfEndpointRaw) {
+		ScrubHFCredentialEnv(envMap)
+	}
 	isHFMirror := !isModelScopeSource &&
 		hfEndpointRaw != "" && !isHFOriginHost(endpointHostname(effHFEndpoint))
 	if isHFMirror {

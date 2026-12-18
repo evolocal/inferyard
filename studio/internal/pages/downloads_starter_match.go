@@ -428,11 +428,8 @@ func starterDirectDrawerTarget(reg *core.EngineCatalogRegistry, hostPlatform str
 
 func starterModelURLForOption(opt starterOption, modelSource string) string {
 	if entry, ok := core.CatalogEntryByID(opt.ModelID); ok {
-		if modelSource == "modelscope" && entry.MirrorURL != "" {
-			return entry.MirrorURL
-		}
-		if entry.URL != "" {
-			return entry.URL
+		if u := catalogPreferredURL(entry, modelSource); u != "" {
+			return u
 		}
 	}
 	modelURL := core.DefaultModelURL()

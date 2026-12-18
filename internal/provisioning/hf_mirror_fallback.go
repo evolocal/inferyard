@@ -18,6 +18,40 @@ var officialHFEndpoint = DefaultHFEndpoint
 // silently re-pointed at the official hub.
 var mirrorFallbackHost = HFMirrorHost
 
+// HFImplicitTokenDisableKey stops huggingface_hub from falling back to a token cached on
+// disk (e.g. from `huggingface-cli login`) when no token environment variable is set.
+const HFImplicitTokenDisableKey = "HF_HUB_DISABLE_IMPLICIT_TOKEN"
+
+var hfCredentialEnvKeys = []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN", "HF_TOKEN_PATH"}
+
+// IsHFMirrorHost reports whether endpoint points at a non-official Hugging Face host.
+func IsHFMirrorHost(endpoint string) bool {
+	host := endpointHostname(strings.TrimSpace(endpoint))
+	return host != "" && !isHFOriginHost(host)
+}
+
+// ScrubHFCredentialEnv removes Hugging Face credentials from a child-process environment and
+// blocks implicit on-disk token lookup so mirror runs stay anonymous.
+func ScrubHFCredentialEnv(env map[string]string) {
+	if env == nil {
+		return
+	}
+	disableKey := HFImplicitTokenDisableKey
+	for k := range env {
+		if strings.EqualFold(k, HFImplicitTokenDisableKey) {
+			disableKey = k
+			continue
+		}
+		for _, key := range hfCredentialEnvKeys {
+			if strings.EqualFold(k, key) {
+				delete(env, k)
+				break
+			}
+		}
+	}
+	env[disableKey] = "1"
+}
+
 // isFallbackMirrorEndpoint reports whether the effective Hugging Face endpoint is the
 // mirror this feature ships with, and therefore the only endpoint a failed download may
 // be retried from.

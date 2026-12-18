@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -28,6 +29,40 @@ func TestCatalogPreferredURLRoutesModelScopeOnlyEntries(t *testing.T) {
 	}
 	if got := catalogPreferredURL(both, "modelscope"); got != both.MirrorURL {
 		t.Fatalf("ModelScope preference must use the mirror URL, got %q", got)
+	}
+}
+
+func TestStarterModelURLUsesModelScopeOnlyEntry(t *testing.T) {
+	rev := strings.Repeat("d", 40)
+	msOnlyURL := "https://modelscope.cn/org/smol/blob/" + rev + "/smol.gguf"
+	qwenHFURL := "https://huggingface.co/org/qwen/blob/" + rev + "/qwen.gguf"
+	t.Cleanup(func() { core.SetLiveModelCatalogSnapshot(nil) })
+	core.SetLiveModelCatalogSnapshot(&inferyard.ModelCatalogSnapshot{
+		Families: []inferyard.ModelCatalogFamily{{
+			ID: "fam-test",
+			Variants: []inferyard.ModelCatalogVariant{
+				{ID: "model-qwen3-0.6b-q8", Format: "gguf", URL: qwenHFURL},
+				{ID: "model-smollm2-135m", Format: "gguf", MirrorURL: msOnlyURL},
+			},
+		}},
+	})
+
+	opt := starterOption{ModelID: "model-smollm2-135m"}
+	if got := starterModelURLForOption(opt, "huggingface"); got != msOnlyURL {
+		t.Fatalf("ModelScope-only starter option must resolve to its own MirrorURL under huggingface default, got %q", got)
+	}
+
+	// DefaultModelURL must also return MirrorURL if the selected default entry is ModelScope-only.
+	core.SetLiveModelCatalogSnapshot(&inferyard.ModelCatalogSnapshot{
+		Families: []inferyard.ModelCatalogFamily{{
+			ID: "fam-ms-default",
+			Variants: []inferyard.ModelCatalogVariant{
+				{ID: "model-qwen3-0.6b-q8", Format: "gguf", MirrorURL: msOnlyURL},
+			},
+		}},
+	})
+	if got := core.DefaultModelURL(); got != msOnlyURL {
+		t.Fatalf("DefaultModelURL must return MirrorURL for a ModelScope-only default entry, got %q", got)
 	}
 }
 

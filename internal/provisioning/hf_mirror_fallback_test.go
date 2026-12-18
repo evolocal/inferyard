@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -299,30 +300,40 @@ func TestIsFallbackMirrorEndpoint(t *testing.T) {
 	}
 }
 
-func TestAcquireModelKeepsMirrorErrorWhenOfficialRetryIsNotASourceFailure(t *testing.T) {
+func TestAcquireModelReportsOfficialFailureDirectly(t *testing.T) {
 	t.Setenv("HF_ENDPOINT", "")
 	rev := strings.Repeat("c", 40)
+	var officialHits recordedHits
 
 	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer mirror.Close()
-	// The official endpoint is unreachable, so the retry fails with a connection error,
-	// which is still a source failure and must be reported.
+	official := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits.record(r)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("wrong-payload"))
+	}))
+	defer official.Close()
 	prev := officialHFEndpoint
-	officialHFEndpoint = "https://127.0.0.1:1"
+	officialHFEndpoint = official.URL
 	defer func() { officialHFEndpoint = prev }()
 	allowFallbackMirrorHost(t, mirror.URL)
 
 	_, err := AcquireModel(context.Background(), ModelAcquireOptions{
-		Source:        "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
-		OutDir:        filepath.Join(t.TempDir(), "fallback-unreachable"),
-		HFEndpoint:    mirror.URL,
-		RequirePinned: true,
-		Client:        fallbackTestClient(t),
+		Source:         "https://huggingface.co/org/repo/blob/" + rev + "/model.gguf",
+		OutDir:         filepath.Join(t.TempDir(), "fallback-checksum"),
+		HFEndpoint:     mirror.URL,
+		RequirePinned:  true,
+		ExpectedSHA256: strings.Repeat("0", 64),
+		Client:         fallbackTestClient(t),
 	})
-	if err == nil {
-		t.Fatal("expected an error when both attempts fail")
+	var prep *PreparationError
+	if !errors.As(err, &prep) || prep.Reason != "checksum_mismatch" {
+		t.Fatalf("official checksum failure must not be masked by the earlier mirror error, got %v", err)
+	}
+	if len(mustPaths(t, &officialHits)) == 0 {
+		t.Fatal("expected the official endpoint to be attempted once")
 	}
 }
 
@@ -489,6 +500,145 @@ func TestTokenForPlatform(t *testing.T) {
 	}
 	if got := tokenForPlatform("modelscope", "tok", "https://hf-mirror.com"); got != "tok" {
 		t.Fatalf("ModelScope token must be unaffected by the HF endpoint, got %q", got)
+	}
+}
+
+func TestResolveModelURLFallsBackToOfficialForGatedMainURL(t *testing.T) {
+	t.Setenv("HF_ENDPOINT", "")
+	t.Setenv("HF_RESOLVE_TEST_TOKEN", "secret-token")
+	rev := strings.Repeat("f", 40)
+	var mirrorHits, officialHits recordedHits
+
+	mirror := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mirrorHits.record(r)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer mirror.Close()
+	official := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		officialHits.record(r)
+		if r.Header.Get("Authorization") != "Bearer secret-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/org/gated/revision/main") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"sha":"` + rev + `"}`))
+			return
+		}
+		if r.Method == http.MethodHead && strings.HasPrefix(r.URL.Path, "/org/gated/resolve/"+rev+"/model.gguf") {
+			w.Header().Set("Content-Length", "4096")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer official.Close()
+
+	prev := officialHFEndpoint
+	officialHFEndpoint = official.URL
+	defer func() { officialHFEndpoint = prev }()
+	allowFallbackMirrorHost(t, mirror.URL)
+
+	res, err := ResolveModelURL(context.Background(), ModelResolveOptions{
+		URL:        "https://huggingface.co/org/gated/blob/main/model.gguf",
+		TokenEnv:   "HF_RESOLVE_TEST_TOKEN",
+		HFEndpoint: mirror.URL,
+		Client:     fallbackTestClient(t),
+	})
+	if err != nil {
+		t.Fatalf("expected gated main URL resolve to fall back to official, got %v", err)
+	}
+	if res["revision"] != rev || res["already_pinned"] != false {
+		t.Fatalf("unexpected resolve result: %+v", res)
+	}
+	_, mirrorAuth := mirrorHits.snapshot()
+	for _, got := range mirrorAuth {
+		if got != "" {
+			t.Fatalf("token must never reach mirror during resolve, got %q", got)
+		}
+	}
+	officialPaths, officialAuth := officialHits.snapshot()
+	if len(officialPaths) < 2 {
+		t.Fatalf("expected GET revision + HEAD probe on official, got %v", officialPaths)
+	}
+	for _, got := range officialAuth {
+		if got != "Bearer secret-token" {
+			t.Fatalf("expected official resolve requests to carry Bearer token, got %v", officialAuth)
+		}
+	}
+
+	// A custom HF_ENDPOINT must not fall back during resolve.
+	var customOfficialHits recordedHits
+	customOfficial := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		customOfficialHits.record(r)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer customOfficial.Close()
+	officialHFEndpoint = customOfficial.URL
+	prevMirrorHost := mirrorFallbackHost
+	mirrorFallbackHost = HFMirrorHost
+	defer func() { mirrorFallbackHost = prevMirrorHost }()
+
+	if _, err := ResolveModelURL(context.Background(), ModelResolveOptions{
+		URL:        "https://huggingface.co/org/gated/blob/main/model.gguf",
+		TokenEnv:   "HF_RESOLVE_TEST_TOKEN",
+		HFEndpoint: mirror.URL,
+		Client:     fallbackTestClient(t),
+	}); err == nil {
+		t.Fatal("expected custom HF_ENDPOINT resolve failure to not fall back")
+	}
+	if got := mustPaths(t, &customOfficialHits); len(got) != 0 {
+		t.Fatalf("custom HF_ENDPOINT must never hit official endpoint during resolve, got %v", got)
+	}
+}
+
+func TestPolystrataSetupEnvScrubsHFCredentialsForCLI(t *testing.T) {
+	t.Setenv("HF_TOKEN", "cli-hf-secret")
+	t.Setenv("HUGGING_FACE_HUB_TOKEN", "cli-hub-secret")
+	t.Setenv("HF_HUB_TOKEN", "cli-hub-secret-2")
+	t.Setenv("HF_TOKEN_PATH", "/tmp/cli-token-file")
+	t.Setenv(HFImplicitTokenDisableKey, "")
+
+	toMap := func(entries []string) map[string]string {
+		m := make(map[string]string, len(entries))
+		for _, e := range entries {
+			if k, v, ok := strings.Cut(e, "="); ok {
+				m[k] = v
+			}
+		}
+		return m
+	}
+
+	for _, rawEndpoint := range []string{"https://hf-mirror.com", "http://127.0.0.1:8123"} {
+		t.Setenv("HF_ENDPOINT", rawEndpoint)
+		for _, mode := range []string{"jsonl", "text"} {
+			mirrorEnvList, err := psPrepareSetupEnv(t.TempDir(), "", "", mode, nil)
+			if err != nil {
+				t.Fatalf("psPrepareSetupEnv(%s, %s) failed: %v", rawEndpoint, mode, err)
+			}
+			mirrorEnv := toMap(mirrorEnvList)
+			for _, key := range []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN", "HF_TOKEN_PATH"} {
+				if v, ok := mirrorEnv[key]; ok {
+					t.Fatalf("CLI mirror PolyStrata env (%s, %s) must not carry %s, got %q", rawEndpoint, mode, key, v)
+				}
+			}
+			if mirrorEnv[HFImplicitTokenDisableKey] != "1" {
+				t.Fatalf("CLI mirror PolyStrata env (%s, %s) must disable implicit token, got %q", rawEndpoint, mode, mirrorEnv[HFImplicitTokenDisableKey])
+			}
+		}
+	}
+
+	t.Setenv("HF_ENDPOINT", "https://huggingface.co")
+	officialEnvList, err := psPrepareSetupEnv(t.TempDir(), "", "", "jsonl", nil)
+	if err != nil {
+		t.Fatalf("psPrepareSetupEnv official failed: %v", err)
+	}
+	officialEnv := toMap(officialEnvList)
+	if officialEnv["HF_TOKEN"] != "cli-hf-secret" || officialEnv["HF_TOKEN_PATH"] != "/tmp/cli-token-file" {
+		t.Fatalf("CLI official PolyStrata env must preserve credentials, got token=%q path=%q", officialEnv["HF_TOKEN"], officialEnv["HF_TOKEN_PATH"])
+	}
+	if officialEnv[HFImplicitTokenDisableKey] == "1" {
+		t.Fatalf("CLI official PolyStrata env must not disable implicit token, got %q", officialEnv[HFImplicitTokenDisableKey])
 	}
 }
 

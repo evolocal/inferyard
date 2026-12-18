@@ -458,11 +458,6 @@ func AcquireModel(ctx context.Context, opts ModelAcquireOptions) (map[string]any
 	fallback.RestartInPlace = true
 	res, _, _, fbErr := acquireModelOnce(ctx, fallback)
 	if fbErr != nil {
-		if _, eligible := mirrorFallbackCause(ctx, fbErr); !eligible {
-			// The official attempt failed for a non-source reason (validation, disk, cancel):
-			// keep the original mirror failure so the reported cause stays actionable.
-			return nil, err
-		}
 		return nil, fbErr
 	}
 	if res != nil {

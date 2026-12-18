@@ -9,7 +9,6 @@ import (
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 	"math"
-	"net/url"
 	"os"
 	"runtime"
 	"strings"
@@ -282,67 +281,30 @@ func (s *Service) hfEndpointOverride() string {
 	return endpoint
 }
 
-// hfCredentialEnvKeys are the environment variables huggingface_hub reads a token from.
-// HF_TOKEN_PATH points at the token file written by `huggingface-cli login`, so leaving it
-// in place would let the child process read the same credential straight from disk.
-var hfCredentialEnvKeys = []string{"HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_HUB_TOKEN", "HF_TOKEN_PATH"}
-
-// hfImplicitTokenDisableKey stops huggingface_hub from falling back to the token cached on
-// disk when no token environment variable is set.
-const hfImplicitTokenDisableKey = "HF_HUB_DISABLE_IMPLICIT_TOKEN"
-
-// scrubHFCredentials removes Hugging Face credentials from a child-process environment and
-// blocks the implicit on-disk token fallback. A mirror cannot serve gated or private
-// repositories, and sending the official token to a third-party host would leak it, so
-// mirror runs stay anonymous even on machines that ran `huggingface-cli login`.
-func scrubHFCredentials(env map[string]string) {
-	for k := range env {
-		for _, key := range hfCredentialEnvKeys {
-			if strings.EqualFold(k, key) {
-				delete(env, k)
-				break
-			}
-		}
+func prependEnvPath(env map[string]string, dir string) {
+	if dir == "" {
+		return
 	}
-	k, _ := findEnvKey(env, hfImplicitTokenDisableKey)
-	env[k] = "1"
-}
-
-// hfEndpointIsMirrorHost reports whether endpoint points at a non-official Hugging Face host.
-func hfEndpointIsMirrorHost(endpoint string) bool {
-	u, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil || u.Hostname() == "" {
-		return false
+	pathKey, _ := findEnvKey(env, "PATH")
+	if cur := env[pathKey]; cur != "" {
+		env[pathKey] = dir + string(os.PathListSeparator) + cur
+	} else {
+		env[pathKey] = dir
 	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	return host != "huggingface.co" && !strings.HasSuffix(host, ".huggingface.co") &&
-		host != "hf.co" && !strings.HasSuffix(host, ".hf.co")
 }
 
 func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 	effEndpoint, effSource := EffectiveHFEndpointInfo(s.userSettings().UseHFMirror)
-	pinEndpoint := effSource != HFEndpointSourceEnv
-	hasMirrorEndpoint := effSource != HFEndpointSourceOfficialSetting
-	if uvDir == "" && !pinEndpoint && !hasMirrorEndpoint {
-		return nil
-	}
 	env := currentProcessEnvMap()
-	if hfEndpointIsMirrorHost(effEndpoint) {
-		scrubHFCredentials(env)
+	if provisioning.IsHFMirrorHost(effEndpoint) {
+		provisioning.ScrubHFCredentialEnv(env)
 	}
-	if uvDir != "" {
-		pathKey, _ := findEnvKey(env, "PATH")
-		if cur := env[pathKey]; cur != "" {
-			env[pathKey] = uvDir + string(os.PathListSeparator) + cur
-		} else {
-			env[pathKey] = uvDir
-		}
-	}
-	if pinEndpoint {
+	prependEnvPath(env, uvDir)
+	if effSource != HFEndpointSourceEnv {
 		k, _ := findEnvKey(env, "HF_ENDPOINT")
 		env[k] = effEndpoint
 	}
-	if hasMirrorEndpoint {
+	if effSource != HFEndpointSourceOfficialSetting {
 		if k, ok := findEnvKey(env, "HF_HUB_DISABLE_XET"); !ok || strings.TrimSpace(env[k]) == "" {
 			env[k] = "1"
 		}
@@ -355,14 +317,7 @@ func (s *Service) polystrataProvisionEnv(uvDir string) map[string]string {
 // from the mirror attempt.
 func (s *Service) polystrataOfficialRetryEnv(uvDir string) map[string]string {
 	env := currentProcessEnvMap()
-	if uvDir != "" {
-		pathKey, _ := findEnvKey(env, "PATH")
-		if cur := env[pathKey]; cur != "" {
-			env[pathKey] = uvDir + string(os.PathListSeparator) + cur
-		} else {
-			env[pathKey] = uvDir
-		}
-	}
+	prependEnvPath(env, uvDir)
 	k, _ := findEnvKey(env, "HF_ENDPOINT")
 	env[k] = provisioning.DefaultHFEndpoint
 	return env
@@ -381,7 +336,8 @@ func isModelScopeSource(source string) bool {
 // polystrataMirrorRetryEligible reports whether a failed PolyStrata attempt may be retried
 // once against the official Hugging Face endpoint. Only the bundled hf-mirror endpoint
 // qualifies — a custom HF_ENDPOINT was chosen deliberately — and only when the failure
-// happened while downloading the model, never for cancellation, blockers, engine-only
+// happened while downloading the model, never for cancellation, blockers, structured
+// non-source errors (e.g. no_space / interrupted / refused), local OS errors, engine-only
 // setup, or a task that explicitly asked for ModelScope.
 func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, modelSource string, engineOnly bool) bool {
 	if err == nil || isProvisioningCancelled(ctx, err) || engineOnly || isModelScopeSource(modelSource) {
@@ -392,7 +348,7 @@ func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, 
 		return false
 	}
 	var prep *provisioning.PreparationError
-	if !errors.As(err, &prep) {
+	if !errors.As(err, &prep) || prep.Details == nil {
 		return false
 	}
 	switch prep.Reason {
@@ -401,7 +357,26 @@ func (s *Service) polystrataMirrorRetryEligible(ctx context.Context, err error, 
 		return false
 	}
 	stage, _ := prep.Details["failure_stage"].(string)
-	return stage == "downloading_model"
+	if stage != "downloading_model" {
+		return false
+	}
+	cause, _ := prep.Details["failure_cause"].(string)
+	if cause != "" && cause != "polystrata_setup_failed" && cause != "timeout" {
+		return false
+	}
+	if kind, _ := prep.Details["error_kind"].(string); kind != "" {
+		switch strings.ToLower(strings.TrimSpace(kind)) {
+		case "no_space", "interrupted", "refused":
+			return false
+		}
+	}
+	if _, hasFree := prep.Details["free_bytes"]; hasFree {
+		return false
+	}
+	if _, hasNeeded := prep.Details["needed_bytes"]; hasNeeded {
+		return false
+	}
+	return true
 }
 
 // recordMirrorFallback marks a completed task as having been retried against the official
