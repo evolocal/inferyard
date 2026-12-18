@@ -118,15 +118,21 @@ func estimateRecommendStartupBytes(model map[string]any, size, ctxSize int64) in
 	return max(size, 256*MIB)
 }
 
-func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, modelLoaded bool) map[string]any {
+func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, modelLoaded bool, targetContext int64) map[string]any {
 	size := asInt64Default(model["size_bytes"], 0)
-	ctxLen := asInt64Default(model["context_length"], 0)
-	if ctxLen <= 0 {
-		ctxLen = 4096
+	ctxSize := targetContext
+	if ctxSize <= 0 {
+		ctxLen := asInt64Default(model["context_length"], 0)
+		if ctxLen <= 0 {
+			ctxLen = 4096
+		}
+		ctxSize = min(int64(8192), ctxLen)
 	}
-	ctxSize := min(int64(8192), ctxLen)
-	gpuEstimate := int64(float64(size)*1.2) + GPUReserve
 	startup := estimateRecommendStartupBytes(model, size, ctxSize)
+	gpuEstimate := int64(float64(size)*1.2) + GPUReserve
+	if targetContext > 0 {
+		gpuEstimate = max(gpuEstimate, startup)
+	}
 	var availVal int64
 	if hw.availPtr != nil {
 		availVal = *hw.availPtr
@@ -238,13 +244,20 @@ func resolveRecommendDecision(
 
 // Recommend selects an explicit local execution mode for discovered GGUF models, matching device_preflight.py:recommend.
 func Recommend(hardware map[string]any, models []map[string]any, modelLoaded bool) map[string]any {
+	return RecommendWithContext(hardware, models, modelLoaded, 0)
+}
+
+// RecommendWithContext selects a local execution mode using targetContext for
+// memory estimation when targetContext > 0, or the default min(8192, model context)
+// cap when targetContext <= 0.
+func RecommendWithContext(hardware map[string]any, models []map[string]any, modelLoaded bool, targetContext int64) map[string]any {
 	hw := detectRecommendHardwareState(hardware)
 	candidates := []map[string]any{}
 	for _, model := range models {
 		if asString(model["status"]) != "available" || model["chat_template_available"] == false {
 			continue
 		}
-		candidates = append(candidates, buildRecommendCandidate(model, hw, modelLoaded))
+		candidates = append(candidates, buildRecommendCandidate(model, hw, modelLoaded, targetContext))
 	}
 	sortRecommendCandidates(candidates)
 

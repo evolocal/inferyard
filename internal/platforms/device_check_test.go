@@ -290,6 +290,19 @@ func TestRecommendSmallModelFitsTight8GBAppleSiliconAndBlocksInsufficientRAM(t *
 		t.Fatalf("expected insufficient_host_memory at 1.10 GiB free, got %+v", recLow)
 	}
 
+	// Between KV-arch threshold (~1.29 GiB) and fallback threshold (~1.36 GiB): 1.32 GiB fits with KV arch and blocks without it.
+	midAvail := 132 * GIB / 100
+	if recKV := Recommend(hw8G(midAvail), []map[string]any{smolModel}, false); recKV["status"] != "recommended" {
+		t.Fatalf("expected KV-aware estimate to fit at 1.32 GiB free, got %+v", recKV)
+	}
+	smolNoKV := map[string]any{
+		"path": "/m/smollm2-135m.gguf", "name": "SmolLM2 135M Instruct",
+		"status": "available", "size_bytes": int64(105454144), "context_length": int64(8192),
+	}
+	if recNoKV := Recommend(hw8G(midAvail), []map[string]any{smolNoKV}, false); recNoKV["status"] != "blocked" || recNoKV["reason"] != "insufficient_host_memory" {
+		t.Fatalf("expected fallback estimate without KV metadata to block at 1.32 GiB free, got %+v", recNoKV)
+	}
+
 	// Larger 4 GiB model on 4.5 GiB free must still block (weights+KV + 1 GiB reserve > 4.5 GiB).
 	largeModel := map[string]any{
 		"path":           "/m/qwen-4g.gguf",

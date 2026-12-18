@@ -57,7 +57,7 @@ func candStatIdentity(rawPath string) (config.FileIdentity, error) {
 	}, nil
 }
 
-func candSelectedPreflight(path, system string) (map[string]any, error) {
+func candSelectedPreflight(path, system string, targetContext int64) (map[string]any, error) {
 	parsed, err := readStrictJSON(path, "invalid_input")
 	if err != nil {
 		return nil, err
@@ -77,6 +77,19 @@ func candSelectedPreflight(path, system string) (map[string]any, error) {
 		return nil, provisioning.NewPrepError("device_preflight_blocked", 2, nil)
 	}
 	rec, ok := report["recommendation"].(map[string]any)
+	if targetContext > 0 {
+		if rawModels, hasModels := report["models"].([]any); hasModels && len(rawModels) > 0 {
+			models := make([]map[string]any, 0, len(rawModels))
+			for _, item := range rawModels {
+				if m, okM := item.(map[string]any); okM && m != nil {
+					models = append(models, m)
+				}
+			}
+			if len(models) > 0 {
+				rec, ok = platforms.RecommendWithContext(hw, models, false, targetContext), true
+			}
+		}
+	}
 	if !ok || rec == nil || strVal(rec["status"]) != "recommended" {
 		return nil, provisioning.NewPrepError("device_preflight_blocked", 2, nil)
 	}
@@ -232,7 +245,11 @@ func candRecommendModel(ctx context.Context, modelPath, results string, opts Cre
 	if err != nil {
 		return nil, err
 	}
-	return platforms.Recommend(hw, models, false), nil
+	targetCtx := int64(0)
+	if opts.ContextSize != nil && *opts.ContextSize > 0 {
+		targetCtx = int64(*opts.ContextSize)
+	}
+	return platforms.RecommendWithContext(hw, models, false, targetCtx), nil
 }
 
 func candFreshMacOS(ctx context.Context, selected map[string]any, results string, opts CreateCandidateOptions) (map[string]any, error) {

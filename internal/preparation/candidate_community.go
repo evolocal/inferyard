@@ -308,7 +308,11 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 		}
 		selected, err = candDirectModelSelection(ctx, resolvedModel, results, plat.System, opts)
 	} else {
-		selected, err = candSelectedPreflight(preflight, plat.System)
+		targetCtx := int64(0)
+		if opts.ContextSize != nil && *opts.ContextSize > 0 {
+			targetCtx = int64(*opts.ContextSize)
+		}
+		selected, err = candSelectedPreflight(preflight, plat.System, targetCtx)
 	}
 	if err != nil {
 		return nil, err
