@@ -2,6 +2,7 @@ package preparation
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -269,10 +270,145 @@ func TestCandidateCreateCommunityContextSpeedBlocksTightMemoryAt64K(t *testing.T
 	candRequirePrepReason(t, err, "insufficient_host_memory")
 
 	// With sufficient headroom (4.50 GiB > 3.87 GiB), 64K recommendation succeeds.
-	hwRoomy, _ := hwWithAvail(45 * platforms.GIB / 10)(context.Background(), results)
+	roomyAvail := 45 * platforms.GIB / 10
+	hwRoomy, _ := hwWithAvail(roomyAvail)(context.Background(), results)
 	if rec64kOK := platforms.RecommendWithContext(hwRoomy, models, false, 65536); rec64kOK["status"] != "recommended" {
 		t.Fatalf("expected 64K recommendation to fit 4.50 GiB, got %+v", rec64kOK)
 	}
+
+	writePreflight := func(name string, hw map[string]any, ms []map[string]any) string {
+		rec := platforms.Recommend(hw, ms, false)
+		return writeJSONFixture(t, filepath.Join(tmp, name), map[string]any{
+			"details": map[string]any{
+				"hardware":       hw,
+				"models":         ms,
+				"recommendation": rec,
+			},
+		})
+	}
+
+	// Preflight file path on Darwin Metal propagates insufficient_host_memory (not generic device_preflight_blocked).
+	darwinTightPreflight := writePreflight("darwin-tight-preflight.json", hwTight, models)
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Preflight: darwinTightPreflight, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-64k-preflight-darwin-tight"),
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(tightAvail), VersionProbe: mockVer,
+	})
+	candRequirePrepReason(t, err, "insufficient_host_memory")
+
+	// Darwin fresh re-check (4.50 GiB in preflight, 2.50 GiB live) also propagates insufficient_host_memory.
+	darwinRoomyPreflight := writePreflight("darwin-roomy-preflight.json", hwRoomy, models)
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Preflight: darwinRoomyPreflight, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-64k-preflight-darwin-fresh-drop"),
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(tightAvail), VersionProbe: mockVer,
+	})
+	candRequirePrepReason(t, err, "insufficient_host_memory")
+
+	// With 4.50 GiB both in preflight and live, 64K candidate creation succeeds with valid config.
+	roomyOut := filepath.Join(tmp, "cand-64k-preflight-darwin-ok")
+	if _, err := CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Preflight: darwinRoomyPreflight, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: roomyOut,
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(roomyAvail), VersionProbe: mockVer,
+	}); err != nil {
+		t.Fatalf("expected 64K roomy preflight candidate to succeed, got %v", err)
+	}
+	roomyCfg, err := config.LoadConfig(filepath.Join(roomyOut, "candidate.toml"))
+	if err != nil {
+		t.Fatalf("LoadConfig roomy 64K: %v", err)
+	}
+	if roomyCfg["conditions"].(map[string]any)["context_size"] != int64(65536) {
+		t.Fatalf("expected context_size 65536, got %+v", roomyCfg["conditions"])
+	}
+
+	// Windows CUDA preflight file path on tight 2.50 GiB RAM propagates insufficient_host_memory.
+	winReceipt := makeTestRuntimeReceipt(t, filepath.Join(tmp, "win-cuda-rt"), "prism-b10743-adfffbe-win-cuda-12.4-x64")
+	winHWTight := map[string]any{
+		"platform": "Windows", "logical_cpus": int64(8),
+		"memory_total_bytes":     int64(16 * platforms.GIB),
+		"memory_available_bytes": tightAvail,
+		"disk_free_bytes":        int64(100 * platforms.GIB), "disk_path": results,
+		"gpu": map[string]any{"devices": []any{map[string]any{
+			"index": int64(0), "vendor": "nvidia", "name": "RTX 4070",
+			"memory_total_bytes": int64(12 * platforms.GIB),
+			"memory_free_bytes":  int64(10 * platforms.GIB),
+		}}},
+	}
+	winTightPreflight := writePreflight("win-tight-preflight.json", winHWTight, models)
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Preflight: winTightPreflight, RuntimeReceipt: winReceipt, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-64k-preflight-win-tight"),
+		System: "Windows", Arch: "x64",
+		EnvSnapshot: candStubEnv, VersionProbe: mockVer,
+	})
+	candRequirePrepReason(t, err, "insufficient_host_memory")
+
+	// Model context capacity check MUST run before target-context memory estimation:
+	// an 8K-max model requesting 64K under tight 2.50 GiB RAM returns model_context_unsupported with details.
+	gguf8K := writeTestGGUF(t, filepath.Join(tmp, "smol-8k.gguf"), 64,
+		ggufKV{"general.name", "SmolLM2-135M"},
+		ggufKV{"general.architecture", "llama"},
+		ggufKV{"general.file_type", uint32(15)},
+		ggufKV{"llama.context_length", uint32(8192)},
+		ggufKV{"llama.block_count", uint32(30)},
+		ggufKV{"llama.attention.head_count", uint32(9)},
+		ggufKV{"llama.attention.head_count_kv", uint32(3)},
+		ggufKV{"llama.attention.key_length", uint32(64)},
+		ggufKV{"tokenizer.chat_template", "{% for m in messages %}{{ m.content }}{% endfor %}"},
+	)
+	if err := os.Truncate(gguf8K, 105_454_144); err != nil {
+		t.Fatalf("Truncate 8K gguf: %v", err)
+	}
+	models8K, err := platforms.DiscoverModels(context.Background(), nil, gguf8K)
+	if err != nil {
+		t.Fatalf("DiscoverModels 8K: %v", err)
+	}
+	assertModelCtxUnsupported := func(label string, gotErr error) {
+		t.Helper()
+		var pe *provisioning.PreparationError
+		if !errors.As(gotErr, &pe) || pe.Reason != "model_context_unsupported" {
+			t.Fatalf("%s: expected model_context_unsupported, got %v", label, gotErr)
+		}
+		if pe.Details["max_context_size"] != int64(8192) || pe.Details["requested_context_size"] != int64(65536) {
+			t.Fatalf("%s: expected max=8192 requested=65536, got details=%+v", label, pe.Details)
+		}
+	}
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Model: gguf8K, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-8k-model-64k-direct"),
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(tightAvail), VersionProbe: mockVer,
+	})
+	assertModelCtxUnsupported("direct --model", err)
+
+	preflight8K := writePreflight("darwin-8k-tight-preflight.json", hwTight, models8K)
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(65536),
+		Preflight: preflight8K, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-8k-model-64k-preflight"),
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(tightAvail), VersionProbe: mockVer,
+	})
+	assertModelCtxUnsupported("--preflight", err)
+
+	// Unsupported context-speed tier returns context_unsupported before memory preflight.
+	_, err = CreateCandidate(context.Background(), CreateCandidateOptions{
+		Profile: "context-speed", ContextSize: IntPtr(12345),
+		Model: gguf, Engine: llamaExe, Bundle: "zh-context-speed",
+		Results: results, Out: filepath.Join(tmp, "cand-invalid-tier"),
+		System: "Darwin", Arch: "arm64",
+		EnvSnapshot: candStubEnv, HardwareProbe: hwWithAvail(tightAvail), VersionProbe: mockVer,
+	})
+	candRequirePrepReason(t, err, "context_unsupported")
 }
 
 func TestCandidateCreateLocalStrataLiveAdoption(t *testing.T) {
