@@ -384,4 +384,47 @@ func TestChatDrawersAndActionsHeadless(t *testing.T) {
 		requireNoRole(t, tt, ui.RoleButton, clearLabel)
 		requireRole(t, tt, ui.RoleButton, l10n.TR("chat.starter.code_title"))
 	})
+
+	t.Run("history_drawer_truncated_title_keeps_visible_bounds_and_tooltip_description", func(t *testing.T) {
+		now := time.Now()
+		longTitle := "Extremely Long Chat Session Title That Must Truncate Inside The 376px History Drawer Without Collapsing Row Bounds"
+		seeded := []core.ChatSession{
+			{
+				ID: "sess-long", Title: longTitle, TargetID: "svc-local-1",
+				Params: core.DefaultChatParams(), UpdatedAt: now,
+				Messages: []core.ChatMessage{
+					{ID: "u-l", Role: "user", Content: "Long session prompt", Status: core.ChatStatusDone, CreatedAt: now},
+				},
+			},
+			{
+				ID: "sess-short", Title: "Short Followup", TargetID: "svc-local-1",
+				Params: core.DefaultChatParams(), UpdatedAt: now.Add(-5 * time.Minute),
+				Messages: []core.ChatMessage{
+					{ID: "u-s", Role: "user", Content: "Short session prompt", Status: core.ChatStatusDone, CreatedAt: now},
+				},
+			},
+		}
+		s, _, tt := newChatDrawersFixture(t, seeded)
+		clickMatchedRole(t, tt, ui.RoleButton, l10n.TR("chat.action.history"), false)
+		settleFrames(tt)
+		if !s.chat.historyOpen {
+			t.Fatal("expected History header button to open history drawer")
+		}
+		// Clicking a sibling row must succeed with non-zero bounds even when another row truncates.
+		row := clickMatchedRolePrefix(t, tt, ui.RoleButton, "Short Followup", false)
+		if row.Bounds.W <= 0 || row.Bounds.H <= 0 {
+			t.Fatalf("expected visible row bounds, got %+v", row.Bounds)
+		}
+		settleFrames(tt)
+		if s.chat.activeSessionID != "sess-short" {
+			t.Fatalf("expected active session sess-short, got %q", s.chat.activeSessionID)
+		}
+		// Re-open and verify the truncated row exposes full description and remains clickable.
+		clickMatchedRole(t, tt, ui.RoleButton, l10n.TR("chat.action.history"), false)
+		settleFrames(tt)
+		longRow := clickMatchedRolePrefix(t, tt, ui.RoleButton, longTitle, false)
+		if !strings.Contains(longRow.Description, longTitle) {
+			t.Fatalf("expected truncated row Description to contain full title, got %q", longRow.Description)
+		}
+	})
 }
