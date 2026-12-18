@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/embedded"
+	embeddeddata "inferyard/internal/embedded/data"
 	"inferyard/internal/evidence"
 )
 
@@ -54,7 +54,7 @@ func defaultLegacyEnv() legacyEnv {
 }
 
 func readEmbeddedProfileBytes(name string) ([]byte, error) {
-	return fs.ReadFile(embedded.DataFS(), "community/profile/"+name+".json")
+	return fs.ReadFile(embeddeddata.FS(), "community/profile/"+name+".json")
 }
 
 func checkLegacyWithEnv(ctx context.Context, opts CheckOptions, env legacyEnv) (*CheckExecution, error) {

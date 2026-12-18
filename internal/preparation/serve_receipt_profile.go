@@ -13,7 +13,7 @@ import (
 	"golang.org/x/text/cases"
 
 	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/embedded"
+	embeddeddata "inferyard/internal/embedded/data"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/provisioning"
@@ -217,7 +217,7 @@ func loadEmbeddedReceiptProfile(name string) (*validatedReceiptProfile, string, 
 	if err != nil {
 		return nil, "", err
 	}
-	raw, err := fs.ReadFile(embedded.DataFS(), "community/profile/"+name+".json")
+	raw, err := fs.ReadFile(embeddeddata.FS(), "community/profile/"+name+".json")
 	if err != nil || !utf8.Valid(raw) {
 		return nil, "", provisioning.NewPrepError("package_resource_invalid", 4, nil)
 	}

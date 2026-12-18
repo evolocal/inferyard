@@ -147,13 +147,13 @@ func TestUpdateEngineVenvInUseGuardAndExecution(t *testing.T) {
 	engName := reg.Engines[0].Name
 
 	svc.mu.Lock()
-	svc.engine = &engineEntry{cmd: &exec.Cmd{Path: pyPath}, state: EngineState{State: "running", Executable: filepath.Base(pyPath)}}
+	svc.setPrimaryEngineLocked(&engineEntry{cmd: &exec.Cmd{Path: pyPath}, state: EngineState{State: "running", Executable: filepath.Base(pyPath)}})
 	svc.mu.Unlock()
 	if _, err := svc.UpdateEngine(engName); err == nil || err.Code != "engine_in_use" {
 		t.Fatalf("expected engine_in_use for legacy candidate engine, got %+v", err)
 	}
 	svc.mu.Lock()
-	svc.engine = nil
+	svc.setPrimaryEngineLocked(nil)
 	svc.services["svc-mlx"] = &engineEntry{cmd: &exec.Cmd{Path: pyPath}, state: EngineState{State: "running", EngineName: engName, Executable: filepath.Base(pyPath)}}
 	svc.mu.Unlock()
 	if _, err := svc.UpdateEngine(engName); err == nil || err.Code != "engine_in_use" {

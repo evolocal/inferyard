@@ -186,8 +186,8 @@ func TestDeleteManagedPolystrataModelsSharedExternalAndBusyGuards(t *testing.T) 
 		set        func()
 	}{
 		{"model", findModel(cfgExclPack).Name, func() { s.downloads = []*downloadEntry{{Task: DownloadTask{TaskId: "dl-1", State: "downloading"}}} }},
-		{"engine", s.Registry().Engines[0].Name, func() { s.downloads = nil; s.engine = &engineEntry{state: EngineState{State: "running"}} }},
-		{"model", findModel(cfgExclPack).Name, func() { s.engine = nil; s.runs = []*runEntry{{Task: RunTask{TaskId: "run-1", State: "running"}}} }},
+		{"engine", s.Registry().Engines[0].Name, func() { s.downloads = nil; s.setPrimaryEngineLocked(&engineEntry{state: EngineState{State: "running"}}) }},
+		{"model", findModel(cfgExclPack).Name, func() { s.setPrimaryEngineLocked(nil); s.runs = []*runEntry{{Task: RunTask{TaskId: "run-1", State: "running"}}} }},
 	} {
 		s.mu.Lock()
 		busy.set()

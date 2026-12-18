@@ -47,9 +47,10 @@ type settingsState struct {
 	settingsPath string
 }
 
-// engineRuntime owns local engine, managed standalone services, orphan records,
-// port reservations, exit notices, and process lifecycle hooks/timings.
-// Mutable runtime maps/entries (orphan, engine, services, orphanedServices,
+// engineRuntime owns local engine and managed standalone services (stored uniformly
+// in services, with the primary engine keyed by primaryEngineServiceKey), orphan
+// records, port reservations, exit notices, and process lifecycle hooks/timings.
+// Mutable runtime maps/entries (orphan, services, orphanedServices,
 // reservedPorts, preparingServices, exitNotices, exitNoticesLoaded,
 // keepServicesOnShutdown) are guarded by Service.mu.
 // Configuration hooks/intervals (identityReader, processSignal, engineTimeout,
@@ -57,7 +58,6 @@ type settingsState struct {
 // or test setup prior to concurrent use.
 type engineRuntime struct {
 	orphan                 *orphanEngine
-	engine                 *engineEntry
 	services               map[string]*engineEntry
 	orphanedServices       map[string]*orphanEngine
 	reservedPorts          map[int]bool

@@ -113,10 +113,10 @@ func (s *Service) prepareAdoptedStandaloneService(workspace string, ref engineOw
 }
 
 func (s *Service) installAdoptedStandaloneServiceLocked(entry *engineEntry) bool {
-	if entry == nil || entry.state.ServiceID == "" || s.services[entry.state.ServiceID] != nil || s.orphanedServices[entry.state.ServiceID] != nil {
+	if entry == nil || entry.state.ServiceID == "" || entry.state.ServiceID == primaryEngineServiceKey || s.services[entry.state.ServiceID] != nil || s.orphanedServices[entry.state.ServiceID] != nil {
 		return false
 	}
-	s.services[entry.state.ServiceID] = entry
+	s.ensureServicesLocked()[entry.state.ServiceID] = entry
 	s.publishEngineLocked(entry)
 	go s.monitorAdoptedEngine(entry)
 	return true

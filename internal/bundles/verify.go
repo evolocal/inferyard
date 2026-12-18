@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"inferyard/internal/embedded"
+	embeddedbenchmarks "inferyard/internal/embedded/benchmarks"
 )
 
 // List returns the verified catalog listing matching Python list_bundles().
@@ -209,7 +209,7 @@ func verifyOne(name string, raw []byte, source string, entry, doc map[string]any
 }
 
 func checkUnregisteredEmbedded(registered map[string]struct{}) error {
-	matches, err := fs.Glob(embedded.BenchmarksFS(), benchmarksPrefix+"/bundles/*.json")
+	matches, err := fs.Glob(embeddedbenchmarks.FS(), benchmarksPrefix+"/bundles/*.json")
 	if err != nil {
 		return nil
 	}

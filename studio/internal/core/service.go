@@ -263,7 +263,7 @@ func (s *Service) UpdateSettings(patch map[string]json.RawMessage) (SettingsResp
 
 func (s *Service) workspaceBusyLocked() bool {
 	return s.orphan != nil || len(s.orphanedServices) > 0 || len(s.preparingServices) > 0 ||
-		s.runsActiveLocked() || s.hasActiveManagedServicesLocked() || (s.engine != nil && isActiveServiceState(s.engine.state.State))
+		s.runsActiveLocked() || s.hasActiveServicesLocked()
 }
 
 func (s *Service) writeSettingsFile(u UserSettings) *ApiError {
@@ -291,7 +291,7 @@ func (s *Service) applySavedSettingsLocked(u UserSettings, workspaceChanged bool
 		s.assets = AssetsState{}
 	}
 	if workspaceChanged {
-		s.engine, s.services, s.orphanedServices = nil, map[string]*engineEntry{}, map[string]*orphanEngine{}
+		s.services, s.orphanedServices = map[string]*engineEntry{}, map[string]*orphanEngine{}
 		s.exitNotices, s.exitNoticesLoaded = nil, false
 	}
 	s.settings = u

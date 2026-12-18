@@ -276,7 +276,6 @@ func (s *Service) activeServicesMemoryForPoolLocked(reg registryData, hw hardwar
 	for _, e := range s.services {
 		accumulate(e)
 	}
-	accumulate(s.engine)
 	for id, prep := range s.preparingServices {
 		if (excludeServiceID != "" && id == excludeServiceID) || (hw.Known && !serviceUsesMemoryPool(hw, prep.gpuLayers)) {
 			continue
@@ -348,9 +347,6 @@ func ServiceMemoryUsage(state EngineState) (gb float64, measured bool, known boo
 }
 
 func (s *Service) hasActiveOrPreparingServicesLocked() bool {
-	if s.engine != nil && (s.engine.state.State == "starting" || s.engine.state.State == "running") {
-		return true
-	}
 	for _, e := range s.services {
 		if e != nil && (e.state.State == "starting" || e.state.State == "running") {
 			return true

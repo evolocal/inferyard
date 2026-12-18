@@ -131,9 +131,9 @@ func (s *Service) StopEngine() (EngineState, *ApiError) {
 			s.mu.Unlock()
 			return EngineState{}, Err("run_active")
 		}
-		if s.engine != nil && isActiveServiceState(s.engine.state.State) {
-			s.stopEngineLocked(s.engine)
-			st := clone(s.engine.state)
+		if primary := s.primaryEngineLocked(); primary != nil && isActiveServiceState(primary.state.State) {
+			s.stopEngineLocked(primary)
+			st := clone(primary.state)
 			s.mu.Unlock()
 			return st, nil
 		}
@@ -142,8 +142,8 @@ func (s *Service) StopEngine() (EngineState, *ApiError) {
 			<-waitLaunch
 			continue
 		}
-		if s.engine != nil {
-			st := clone(s.engine.state)
+		if primary := s.primaryEngineLocked(); primary != nil {
+			st := clone(primary.state)
 			s.mu.Unlock()
 			return st, nil
 		}
@@ -167,7 +167,7 @@ func (s *Service) StopManagedServiceAndWait(ctx context.Context, serviceID strin
 
 func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, sweepID string) *ApiError {
 	id := strings.TrimSpace(serviceID)
-	if id == "" {
+	if id == "" || id == primaryEngineServiceKey {
 		return Err("invalid_request")
 	}
 	return s.stopEntriesAndWait(ctx, stopEntriesSpec{
@@ -187,9 +187,9 @@ func (s *Service) stopManagedServiceAndWait(ctx context.Context, serviceID, swee
 }
 
 func (s *Service) selectPrimaryEngineEntryLocked() *engineEntry {
-	if s.engine != nil {
-		if isActiveServiceState(s.engine.state.State) {
-			return s.engine
+	if primary := s.primaryEngineLocked(); primary != nil {
+		if isActiveServiceState(primary.state.State) {
+			return primary
 		}
 		return nil
 	}
@@ -221,7 +221,7 @@ func (s *Service) StopPrimaryEngineAndWait(ctx context.Context) *ApiError {
 			if s.startingEngineDone != nil {
 				return s.startingEngineDone
 			}
-			if s.engine != nil {
+			if s.primaryEngineLocked() != nil {
 				return nil
 			}
 			return s.anyPendingLaunchLocked()

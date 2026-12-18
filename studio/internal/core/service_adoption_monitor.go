@@ -38,12 +38,7 @@ func (s *Service) markAdoptedEngineOrphaned(e *engineEntry) {
 	failure := orphanIdentityError()
 	e.state.State, e.state.Error = "orphaned", failure
 	s.recordOrphanFromEntryLocked(e, failure)
-	if s.engine == e {
-		s.engine = nil
-	}
-	if e.state.ServiceID != "" && s.services[e.state.ServiceID] == e {
-		delete(s.services, e.state.ServiceID)
-	}
+	s.removeEntryLocked(e)
 	s.publishEngineLocked(e)
 	s.mu.Unlock()
 }

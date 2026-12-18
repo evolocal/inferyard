@@ -36,22 +36,20 @@ func (s *Service) snapshotStudioCloseTargets() map[int]studioCloseTarget {
 			targets[int(st.Pid)] = studioCloseTarget{serviceID: id, startTicks: st.StartTicks}
 		}
 	}
-	for _, entry := range s.services {
-		if entry != nil && isActiveServiceState(entry.state.State) {
-			addService(entry.state)
+	for id, entry := range s.services {
+		if entry == nil || !isActiveServiceState(entry.state.State) || entry.state.Pid <= 0 {
+			continue
+		}
+		pid := int(entry.state.Pid)
+		if svcID := strings.TrimSpace(entry.state.ServiceID); svcID != "" && (id != primaryEngineServiceKey || s.findManagedEntryLocked(svcID) != nil) {
+			targets[pid] = studioCloseTarget{serviceID: svcID, startTicks: entry.state.StartTicks}
+		} else if id == primaryEngineServiceKey {
+			targets[pid] = studioCloseTarget{primary: true, startTicks: entry.state.StartTicks}
 		}
 	}
 	for _, orphan := range s.orphanedServices {
 		if orphan != nil {
 			addService(orphan.state)
-		}
-	}
-	if s.engine != nil && isActiveServiceState(s.engine.state.State) && s.engine.state.Pid > 0 {
-		pid := int(s.engine.state.Pid)
-		if id := strings.TrimSpace(s.engine.state.ServiceID); id != "" && s.findManagedEntryLocked(id) != nil {
-			targets[pid] = studioCloseTarget{serviceID: id, startTicks: s.engine.state.StartTicks}
-		} else {
-			targets[pid] = studioCloseTarget{primary: true, startTicks: s.engine.state.StartTicks}
 		}
 	}
 	if s.orphan != nil && s.orphan.state.Pid > 0 {

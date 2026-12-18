@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 )
+
+const primaryEngineServiceKey = "__primary__"
 
 func ServiceIDFor(model, engine string) string {
 	m, e := strings.TrimSpace(model), strings.TrimSpace(engine)
@@ -31,28 +34,56 @@ func entryEffectivePort(e *engineEntry) int {
 	return portFromEndpoint(e.state.Endpoint)
 }
 
+func (s *Service) ensureServicesLocked() map[string]*engineEntry {
+	if s.services == nil {
+		s.services = map[string]*engineEntry{}
+	}
+	return s.services
+}
+
+func (s *Service) primaryEngineLocked() *engineEntry {
+	return s.services[primaryEngineServiceKey]
+}
+
+func (s *Service) setPrimaryEngineLocked(e *engineEntry) {
+	if e == nil {
+		delete(s.services, primaryEngineServiceKey)
+		return
+	}
+	s.ensureServicesLocked()[primaryEngineServiceKey] = e
+}
+
+func (s *Service) removeEntryLocked(e *engineEntry) {
+	if e == nil {
+		return
+	}
+	if id := e.state.ServiceID; id != "" && s.services[id] == e {
+		delete(s.services, id)
+	}
+	if s.services[primaryEngineServiceKey] == e {
+		delete(s.services, primaryEngineServiceKey)
+	}
+}
+
 func (s *Service) findManagedEntryLocked(serviceID string) *engineEntry {
+	if serviceID == "" || serviceID == primaryEngineServiceKey {
+		return nil
+	}
 	if entry := s.services[serviceID]; entry != nil {
 		return entry
 	}
-	if s.engine != nil && s.engine.state.ServiceID == serviceID {
-		return s.engine
+	if primary := s.primaryEngineLocked(); primary != nil && primary.state.ServiceID == serviceID {
+		return primary
 	}
 	return nil
 }
 
 func (s *Service) forEachActiveEntryLocked(fn func(*engineEntry)) {
-	seen := map[*engineEntry]bool{}
-	visit := func(e *engineEntry) {
-		if e != nil && !seen[e] && isActiveServiceState(e.state.State) {
-			seen[e] = true
-			fn(e)
+	for _, entry := range s.services {
+		if entry != nil && isActiveServiceState(entry.state.State) {
+			fn(entry)
 		}
 	}
-	for _, entry := range s.services {
-		visit(entry)
-	}
-	visit(s.engine)
 }
 
 func (s *Service) ManagedServices() []EngineState {
@@ -65,18 +96,24 @@ func (s *Service) managedServicesLocked() []EngineState {
 	out := make([]EngineState, 0, len(s.services)+len(s.orphanedServices))
 	seen := map[string]bool{}
 	for id, entry := range s.services {
-		if entry != nil && isActiveServiceState(entry.state.State) {
-			out, seen[id] = append(out, clone(entry.state)), true
+		if entry == nil || !isActiveServiceState(entry.state.State) {
+			continue
 		}
+		if id == primaryEngineServiceKey && normalizeEngineOrigin(entry.state.Origin) != EngineOriginStandalone {
+			continue
+		}
+		if id != primaryEngineServiceKey || entry.state.ServiceID != "" {
+			key := cmp.Or(entry.state.ServiceID, id)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, clone(entry.state))
 	}
 	for id, orphan := range s.orphanedServices {
 		if orphan != nil && !seen[id] {
 			out, seen[id] = append(out, clone(orphan.state)), true
-		}
-	}
-	if s.engine != nil && normalizeEngineOrigin(s.engine.state.Origin) == EngineOriginStandalone && isActiveServiceState(s.engine.state.State) {
-		if s.engine.state.ServiceID == "" || !seen[s.engine.state.ServiceID] {
-			out = append(out, clone(s.engine.state))
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -93,7 +130,7 @@ func (s *Service) managedServicesLocked() []EngineState {
 
 func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 	id := strings.TrimSpace(serviceID)
-	if id == "" {
+	if id == "" || id == primaryEngineServiceKey {
 		return EngineState{}, false
 	}
 	s.mu.Lock()
@@ -109,7 +146,7 @@ func (s *Service) ManagedService(serviceID string) (EngineState, bool) {
 
 func (s *Service) StopManagedService(serviceID string) (EngineState, *ApiError) {
 	id := strings.TrimSpace(serviceID)
-	if id == "" {
+	if id == "" || id == primaryEngineServiceKey {
 		return EngineState{}, Err("invalid_request")
 	}
 	for {
@@ -180,7 +217,7 @@ func (s *Service) publishServicesStateLocked() {
 	s.Bus.Publish("services.state", map[string]any{"services": s.managedServicesLocked()})
 }
 
-func (s *Service) hasActiveManagedServicesLocked() bool {
+func (s *Service) hasActiveServicesLocked() bool {
 	for _, e := range s.services {
 		if e != nil && isActiveServiceState(e.state.State) {
 			return true
@@ -209,8 +246,11 @@ func (s *Service) primaryManagedServiceLocked() EngineState {
 		return active[0]
 	}
 	var latest *engineEntry
-	for _, e := range s.services {
-		if e != nil && (latest == nil || e.state.StartedAt > latest.state.StartedAt) {
+	for id, e := range s.services {
+		if id == primaryEngineServiceKey || e == nil {
+			continue
+		}
+		if latest == nil || e.state.StartedAt > latest.state.StartedAt {
 			latest = e
 		}
 	}
@@ -273,7 +313,7 @@ func (s *Service) activePortInUseLocked(port int) bool {
 
 func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID string, reservedPort int, expectedWorkspace string) (EngineState, *ApiError) {
 	baseRef := filepath.Base(slug)
-	if slug == "" || baseRef != slug || baseRef == "." || baseRef == ".." || serviceID == "" {
+	if slug == "" || baseRef != slug || baseRef == "." || baseRef == ".." || serviceID == "" || serviceID == primaryEngineServiceKey {
 		return EngineState{}, Err("invalid_input")
 	}
 	host, port, e := validateStartup(startup)
@@ -412,7 +452,7 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 		clearLaunchDone()
 		return commitState, commitErr
 	}
-	s.services[serviceID] = entry
+	s.ensureServicesLocked()[serviceID] = entry
 	s.publishEngineLocked(entry)
 	state := clone(entry.state)
 	if s.startingServices[serviceID] == launchDone {

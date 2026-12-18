@@ -75,8 +75,8 @@ func TestDeleteManagedAssetRefusesBusyWorkspaceAndSafetyViolations(t *testing.T)
 		set   func()
 	}{
 		{"downloading", func() { s.downloads = []*downloadEntry{{Task: DownloadTask{TaskId: "dl-1", State: "downloading"}}} }},
-		{"running engine", func() { s.downloads = nil; s.engine = &engineEntry{state: EngineState{State: "running"}} }},
-		{"active run", func() { s.engine = nil; s.runs = []*runEntry{{Task: RunTask{TaskId: "run-1", State: "running"}}} }},
+		{"running engine", func() { s.downloads = nil; s.setPrimaryEngineLocked(&engineEntry{state: EngineState{State: "running"}}) }},
+		{"active run", func() { s.setPrimaryEngineLocked(nil); s.runs = []*runEntry{{Task: RunTask{TaskId: "run-1", State: "running"}}} }},
 	} {
 		s.mu.Lock()
 		tc.set()

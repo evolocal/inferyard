@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"strings"
 
-	"inferyard/internal/embedded"
+	embeddedmodels "inferyard/internal/embedded/models"
 )
 
 const cacheBundleName = "catalog.bundle.json"
@@ -179,7 +179,7 @@ func LoadFromFS(fsys fs.FS) (*RawCatalog, map[string][]RawEvidence, error) {
 
 // LoadEmbedded loads the compile-time embedded models catalog and evidence files.
 func LoadEmbedded() (*RawCatalog, map[string][]RawEvidence, error) {
-	return LoadFromFS(embedded.ModelsFS())
+	return LoadFromFS(embeddedmodels.FS())
 }
 
 func loadEvidenceMapFS(fsys fs.FS, evidenceDir string) (map[string][]RawEvidence, error) {

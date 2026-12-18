@@ -156,9 +156,6 @@ func (s *Service) isEngineDirInUseLocked(canonDir string) bool {
 	checkSvc := func(e *engineEntry) bool {
 		return e != nil && isActiveServiceState(e.state.State) && (inDir(e.state.Executable) || (e.cmd != nil && inDir(e.cmd.Path)))
 	}
-	if checkSvc(s.engine) {
-		return true
-	}
 	for _, svc := range s.services {
 		if checkSvc(svc) {
 			return true
