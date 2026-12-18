@@ -51,6 +51,7 @@ neither requires a gate run nor authorizes creating a project policy.
 Canonical commands:
 
 ```sh
+pluvy --version
 pluvy --all
 pluvy --staged
 pluvy --base <commit>
@@ -105,9 +106,10 @@ of gate applicability.
    lists, `type.suppression` itself and a missing reason are invalid and
    report `type.suppression`. Syntax and validation rules:
    [approved next-line diagnostic exceptions](references/comment-suppressions.md).
-3. Policy changes (thresholds, excludes, owners, boundaries, enable flags) are
-   architecture decisions: they require a separate `--all` full audit and
-   review. Never weaken the policy to force a green report (policy item 3).
+3. Policy changes (thresholds, excludes, owners, boundaries, placements,
+   object-model paths, enable flags) are architecture decisions: they require a
+   separate `--all` full audit and review. Never weaken the policy to force a
+   green report (policy item 3).
 
 ## Capability boundaries and language support
 
@@ -154,13 +156,14 @@ Selection and enablement:
 - Every checker is enabled by default for every selected file; `enabled: false`
   turns one checker off for all selected files, and there is no `enabled` flag
   scoped to one language or one file.
-- The global `include` and `exclude` lists drop files from every checker at
-  once, except that changed snapshot paths reported by the run-level
-  `test.deletion` gate follow the changed set instead
-  ([its checker page](references/checkers/test.deletion.md)).
-- Architecture `placements`, `boundaries` and `paths` (under
+- The top-level `include` and `exclude` lists are the only global file
+  selectors; they drop files from every checker at once, except that changed
+  snapshot paths reported by the run-level `test.deletion` gate follow the
+  changed set instead ([its checker page](references/checkers/test.deletion.md)).
+- Architecture `placements`, `boundaries`, `paths` and `exclude` (under
   `architecture.object_model`) only select where that one architecture check
-  applies.
+  applies. `architecture.object_model.exclude` narrows that checker alone; it is
+  not a global selector.
 - `owners` is not a file selector: once owners are configured and the checker
   is enabled, every selected file must match exactly one owner, so an unmatched
   or doubly matched file is a finding.
@@ -200,8 +203,8 @@ registration, and every other checker name matches its diagnostic ID.
 | [`architecture.owner`](references/checkers/architecture.owner.md) | Missing or overlapping responsibility owners | All |
 | [`architecture.structure`](references/checkers/architecture.structure.md) | Selected modules outside their configured owning locations | All |
 | [`architecture.import`](references/checkers/architecture.import.md) | Dependencies forbidden by configured boundaries | All |
-| [`architecture.dispatch`](references/checkers/architecture.dispatch.md) | Language and rule identity comparison or match/switch dispatch | All |
-| [`architecture.object_model`](references/checkers/architecture.object_model.md) | Non-underscore module-level functions in configured extension paths; Go reports unexported lowercase package-level functions too, receiver methods, trait methods and Java are not reported | Python, Go, JavaScript, TypeScript, TSX, Rust |
+| [`architecture.dispatch`](references/checkers/architecture.dispatch.md) | Dispatch on the configured selector field names (default `language` and `rule_id`) | All |
+| [`architecture.object_model`](references/checkers/architecture.object_model.md) | Non-underscore module-level functions in files matching `paths` and not `exclude`; Go reports unexported lowercase package-level functions too, receiver methods, trait methods and Java are not reported | Python, Go, JavaScript, TypeScript, TSX, Rust |
 
 Every analyzer registers the same base set of 19 diagnostic IDs:
 `unused.parameter`, `unused.function`, `unused.field`, `unused.return`,
@@ -250,22 +253,96 @@ types and correct/incorrect configuration — is on its own page linked from the
 ## Checker configuration
 
 Each repository commits its policy at `.pluvy/pluvy.json`; the gate never
-changes it. The policy separates global file selection from checker options:
+changes it. The policy separates global file selection from checker options.
+Derive it from the repository's business domains and the objects that own their
+behavior, not from top-level technical directories:
 
 ```json
 {
   "version": 2,
   "include": ["src/*", "tests/*"],
   "exclude": [],
-  "third_party_modules": [],
   "checkers": {
-    "function_size": {"lines": 40},
     "architecture.owner": {
-      "owners": [{"name": "domain", "paths": ["src/domain/*"]}]
-    }
+      "owners": [
+        {"name": "order aggregate", "paths": ["src/ordering/order.py", "src/ordering/order_state.py"]},
+        {"name": "order pricing policy", "paths": ["src/ordering/pricing/*"]},
+        {"name": "invoice settlement", "paths": ["src/billing/invoice.py", "src/billing/settlement.py"]},
+        {"name": "verification", "paths": ["tests/*"]}
+      ]
+    },
+    "architecture.import": {
+      "boundaries": [
+        {
+          "name": "ordering does not depend on billing",
+          "sources": ["src/ordering/*"],
+          "forbidden_imports": ["billing", "billing.*", "src.billing", "src.billing.*", "src/billing/*"]
+        }
+      ]
+    },
+    "architecture.object_model": {"paths": ["src/ordering/*", "src/billing/*"]},
+    "architecture.dispatch": {"selectors": ["provider"]},
+    "architecture.structure": {
+      "placements": [
+        {
+          "name": "domain rule modules must live in one of the ordering or billing domain packages",
+          "paths": ["src/*_rules.py", "src/*/rules.py"],
+          "allowed_paths": ["src/ordering/*", "src/billing/*"]
+        }
+      ]
+    },
+    "function_size": {"lines": 40}
   }
 }
 ```
+
+The policy above gives each core object its own owner, forbids one dependency
+direction between domains, checks dispatch on the configured `provider` field
+instead of the default `language` and `rule_id` names, applies the object-model
+rule to the configured domain packages, and requires domain rule modules to live
+in one of those two domain packages.
+
+Adopt or revise a policy in this order for a new or an existing repository, and
+inspect the `pluvy --all` output after each step:
+
+1. Select the audited sources with `include` and `exclude`, then run `pluvy --all`
+   to record the baseline.
+2. Configure `architecture.owner.owners` by business domain and core object. Do
+   not use `src/*`, `tests/*` or one owner per top-level technical directory for
+   production code; tests may stay one `verification` owner. Every selected file
+   must match exactly one owner.
+3. Add single-direction `architecture.import` boundaries: domain objects must not
+   import application services or adapter implementations, and composition owns
+   the allowed direction.
+4. Set `architecture.dispatch.selectors` when the project dispatches on domain
+   identifiers such as `provider`, `kind` or `backend`; a configured list
+   replaces the default `["language", "rule_id"]` instead of appending to it,
+   and must be non-empty.
+5. Set `architecture.object_model.paths` to the core domain, service and
+   extension implementation paths where behavior must belong to objects, and
+   list `exclude` globs for files that stay deliberately procedural.
+6. Declare `architecture.structure.placements` for module types whose owning
+   location is fixed, such as domain rule modules or external adapters.
+7. Tune `function_size` maxima and declare project serializers under
+   `type.broad.encoding` only where justified.
+8. Name directories after the business domain or capability, and modules after
+   the concept, contract or core object they own. Avoid catch-all technical
+   buckets and vague role names (`utils`, `helpers`, `common`, `misc`, `manager`,
+   `handler`, `processor`, `service`, `base`, `core`, `types`, `models`) and keep
+   task, group, phase and version identifiers out of lasting file names; test
+   modules follow the module or behavior they verify.
+
+`architecture.object_model` is enabled by default, but its `paths` list defaults
+to empty and an empty list provides no facts to enforce: leaving it unset
+silently passes that check. Its `exclude` list narrows the same check with
+repository-root-relative globs (`*_test.go` matches at any depth; `main.go`
+matches only the repository-root file, while `*main.go` would also match
+`domain.go`) and never changes global selection. `architecture.dispatch.selectors` entries must
+match `^[A-Za-z_$][A-Za-z0-9_$]*$`; matching compares the text after the last dot
+of the operand or match/switch subject and is case-sensitive. `owners`,
+`boundaries` and `placements` also enforce nothing until configured. The
+published `docs/getting-started.md` in the Pluvy repository walks through the
+same steps with a full example.
 
 Rules that apply to every checker:
 
@@ -277,8 +354,9 @@ Rules that apply to every checker:
 - `function_size` is one checker with one switch owning the five `size.*`
   diagnostics; suppression comments name those diagnostic IDs, not the checker
   key.
-- `include` and `exclude` are the only global file selectors and must stay at
-  the top level.
+- Top-level `include` and `exclude` are the only global file selectors and must
+  stay outside `checkers`; `architecture.object_model.exclude` narrows only that
+  checker and is not a global selector.
 - `third_party_modules` is a top-level list of exact import specifiers; in Rust
   a configured external crate root also covers sub-items imported from that
   crate while keyword roots (`crate`, `self`, `super`) stay internal. It grants
@@ -322,12 +400,12 @@ The string flag fails the strict boolean, `maximum` is not a `type.broad`
 option, and `syntax.invalid` is not a checker. Malformed configuration fails
 closed with exit code 2.
 
-Thresholds, excludes, owners, boundaries and enable flags are architecture
-decisions: changing any of them requires a separate full audit and review
-before the change is committed. `--staged` refuses with exit code 2 while a
-policy change is staged, but the gate does not record whether the audit ran, so
-the audit and review are the committer's obligation. Disabling a checker or
-raising a limit is never remediation. The
+Thresholds, excludes, owners, boundaries, placements, object-model paths and
+enable flags are architecture decisions: changing any of them requires a
+separate full audit and review before the change is committed. `--staged`
+refuses with exit code 2 while a policy change is staged, but the gate does not
+record whether the audit ran, so the audit and review are the committer's
+obligation. Disabling a checker or raising a limit is never remediation. The
 full option list, defaults, types and examples for each checker are on the page
 linked from the [checker index](references/checkers.md).
 
@@ -351,5 +429,6 @@ first read `.agents/skills/pluvy/SKILL.md` and follow it.
   diagnostic IDs, with coverage tables and one page per checker.
 - [Approved next-line diagnostic exceptions](references/comment-suppressions.md)
   — suppression directive syntax, validation rules and snapshot scope.
-- [Policy sample](references/policy-sample.md) — a compact policy covering file
-  selection, owners, import boundaries and function-size thresholds.
+- [Policy sample](references/policy-sample.md) — a domain-oriented policy
+  covering file selection, object owners, one-direction import boundaries,
+  object-model paths, placements and function-size thresholds.

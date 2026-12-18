@@ -111,8 +111,8 @@ module-level functions; its page records the per-language candidate rules.
 | [`architecture.owner`](checkers/architecture.owner.md) | Missing or overlapping responsibility owners | All |
 | [`architecture.structure`](checkers/architecture.structure.md) | Selected modules outside their configured owning locations | All |
 | [`architecture.import`](checkers/architecture.import.md) | Dependencies forbidden by configured boundaries | All |
-| [`architecture.dispatch`](checkers/architecture.dispatch.md) | Language and rule identity comparison or match/switch dispatch | All |
-| [`architecture.object_model`](checkers/architecture.object_model.md) | Non-underscore module-level functions in configured extension paths | Python, Go, JavaScript, TypeScript, TSX, Rust; not Java |
+| [`architecture.dispatch`](checkers/architecture.dispatch.md) | Identity comparison or match/switch dispatch on the configured selectors (default `language` and `rule_id`) | All |
+| [`architecture.object_model`](checkers/architecture.object_model.md) | Non-underscore module-level functions in configured core domain, service and extension implementation paths outside `exclude` | Python, Go, JavaScript, TypeScript, TSX, Rust; not Java |
 
 ## Shared Rust analysis limits
 

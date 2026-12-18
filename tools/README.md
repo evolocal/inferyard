@@ -55,7 +55,7 @@ mise run regress:hardware -- --list
 mise run lint:arch
 ```
 
-- `mise run lint:arch` runs Pluvy (`v0.0.5`) against `.pluvy/pluvy.json` (Go import boundaries, suppression guard, and test integrity) and `.pluvy/python.json` (Python flow handling, type annotations/signatures, boundary, wildcard import, assertion, suppression, guarded projection, and test integrity); CI also runs `--base` for `test.deletion`.
+- `mise run lint:arch` runs Pluvy (`v0.0.7`) against `.pluvy/pluvy.json` (Go import boundaries, suppression guard, and test integrity) and `.pluvy/python.json` (Python flow handling, type annotations/signatures, boundary, wildcard import, assertion, suppression, guarded projection, and test integrity); CI also runs `--base` for `test.deletion`.
 - `regress:fast` (L0) runs `check:fast` (including Go core `test:go-core`) plus `test:tools` (release, packaging, installer, and Nightly UI runner Python tests).
 - `regress:local` (L1) runs `regress:fast`, single-pass Studio Go unit + headless `ui.NewTester` UI tests (`test:studio:all`), and Studio real-CLI boundary E2E (`test:studio:e2e`). Use `mise run test:studio:race` for Go `-race` verification across Studio backend packages.
 - `regress:hardware` (L2, `regress_hardware.py`) orchestrates opt-in local real-hardware and macOS native UI suites (`--list`, `--dry-run`, `--profile fast|macos-ui|heavy|all`, `--only <suite>`). For cross-OS physical multi-node runs (macOS / Linux / Windows), follow `.agents/skills/multi-platform-e2e/SKILL.md`.

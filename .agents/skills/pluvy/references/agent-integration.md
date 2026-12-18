@@ -96,16 +96,19 @@ ln -s /absolute/path/to/repo/.agents/skills/pluvy <agent-skills-dir>/pluvy
 
   In `--base <commit>`, changed and untracked paths come from Git; usage
   traversal runs only when at least one selected current source is present
-  (changed or untracked; deletions alone do not count) and at least one
-  `unused.*` checker is enabled. With `0 files` (for example `pluvy --base
-  HEAD` on an unchanged tree), `--base` still reads the policy and checks Git
+  (changed or untracked; deletions alone do not count) and a registered analyzer
+  declares an enabled usage-evidence consumer for a selected source language
+  (with built-in analyzers, at least one `unused.*` checker). With `0 files`
+  (for example `pluvy --base HEAD` on an unchanged tree), `--base` still reads
+  the policy and checks Git
   deletions if `test.deletion` is enabled. That deletion check can exit `1`;
   because the usage walk is skipped, an in-scope directory symlink is not
   surfaced. If current source changes were expected, an exit-`0` `0 files`
   report does not validate them ([post-run
-  checks](../SKILL.md#post-run-checks)). Disabling all four `unused.*`
-  checkers skips only that walk; it does not prevent the direct source-read
-  refusal. `--staged` never walks the disk.
+  checks](../SKILL.md#post-run-checks)). Disabling all enabled usage-evidence
+  consumers for the selected languages (all four `unused.*` checkers with
+  built-in analyzers) skips only that walk; it does not prevent the direct
+  source-read refusal. `--staged` never walks the disk.
 
 ## Team / CI usage
 

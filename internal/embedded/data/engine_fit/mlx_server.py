@@ -209,7 +209,6 @@ class GenerationQueue:
                     terminal = (resp.finish_reason, prompt, count)
             if terminal is None:
                 raise ValueError("missing_backend_finish")
-        # pluvy: ignore-next-line flow.swallow -- worker catches backend errors to poison queue and notify waiting HTTP caller
         except Exception:
             failed = True
         finally:
@@ -217,13 +216,11 @@ class GenerationQueue:
                 if iterator is not None:
                     iterator.close()
                 closed = True
-            # pluvy: ignore-next-line flow.swallow -- worker cleanup catches close errors to poison queue and continue GPU sync
             except Exception:
                 failed = True
             try:
                 self.backend.synchronize()
                 synchronized = True
-            # pluvy: ignore-next-line flow.swallow -- worker cleanup catches GPU sync errors to poison queue and notify caller
             except Exception:
                 failed = True
             with self.lock:
@@ -414,7 +411,6 @@ def main() -> int:
             server.serve_forever()
     except KeyboardInterrupt:
         return 130
-    # pluvy: ignore-next-line flow.swallow -- top-level CLI main logs startup or runtime failures to stderr and exits with code 2
     except Exception as exc:
         detail = " ".join(str(exc).splitlines())[:240]
         print(f"mlx_engine_fit_server_startup_or_runtime_failed: {type(exc).__name__}: {detail}" if detail else f"mlx_engine_fit_server_startup_or_runtime_failed: {type(exc).__name__}", file=sys.stderr)
