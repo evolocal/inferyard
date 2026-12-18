@@ -5,6 +5,8 @@ import (
 	"inferyard/studio/internal/design"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,70 +17,110 @@ import (
 //go:embed brand_icons/*.svg
 var brandIconsFS embed.FS
 
-func mustBrandSVG(file string) *ui.SVG {
-	b, err := brandIconsFS.ReadFile("brand_icons/" + file)
-	if err != nil {
-		panic(err)
+type lazyBrandSVG struct {
+	file   string
+	once   sync.Once
+	loaded atomic.Bool
+	svg    *ui.SVG
+}
+
+func (l *lazyBrandSVG) get() *ui.SVG {
+	if l == nil {
+		return nil
 	}
-	return ui.MustParseSVG(b)
+	l.once.Do(func() {
+		b, err := brandIconsFS.ReadFile("brand_icons/" + l.file)
+		if err != nil {
+			panic(err)
+		}
+		l.svg = ui.MustParseSVG(b)
+		l.loaded.Store(true)
+	})
+	return l.svg
+}
+
+func newLazyBrandSVG(file string) *lazyBrandSVG {
+	return &lazyBrandSVG{file: file}
 }
 
 var (
-	svgBrandLlamaCpp    = mustBrandSVG("llamacpp.svg")
-	svgBrandPolyStrata  = mustBrandSVG("polystrata-color.svg")
-	svgBrandStrataLight = mustBrandSVG("strata-light.svg")
-	svgBrandStrataDark  = mustBrandSVG("strata-dark.svg")
-	svgBrandMLX         = mustBrandSVG("mlx.svg")
-	svgBrandOMLX        = mustBrandSVG("omlx.svg")
-	svgBrandVLLM        = mustBrandSVG("vllm-color.svg")
-	svgBrandOllama      = mustBrandSVG("ollama.svg")
-	svgBrandMagpie      = mustBrandSVG("magpie.svg")
+	svgBrandLlamaCpp    = newLazyBrandSVG("llamacpp.svg")
+	svgBrandPolyStrata  = newLazyBrandSVG("polystrata-color.svg")
+	svgBrandStrataLight = newLazyBrandSVG("strata-light.svg")
+	svgBrandStrataDark  = newLazyBrandSVG("strata-dark.svg")
+	svgBrandMLX         = newLazyBrandSVG("mlx.svg")
+	svgBrandOMLX        = newLazyBrandSVG("omlx.svg")
+	svgBrandVLLM        = newLazyBrandSVG("vllm-color.svg")
+	svgBrandOllama      = newLazyBrandSVG("ollama.svg")
+	svgBrandMagpie      = newLazyBrandSVG("magpie.svg")
 
-	svgBrandQwen        = mustBrandSVG("qwen-color.svg")
-	svgBrandGemma       = mustBrandSVG("gemma-color.svg")
-	svgBrandMeta        = mustBrandSVG("meta-color.svg")
-	svgBrandDeepSeek    = mustBrandSVG("deepseek-color.svg")
-	svgBrandHuggingFace = mustBrandSVG("huggingface-color.svg")
-	svgBrandZai         = mustBrandSVG("zai.svg")
-	svgBrandLiquid      = mustBrandSVG("liquid.svg")
-	svgBrandMistral     = mustBrandSVG("mistral-color.svg")
-	svgBrandOpenAI      = mustBrandSVG("openai.svg")
-	svgBrandMicrosoft   = mustBrandSVG("microsoft-color.svg")
-	svgBrandKimi        = mustBrandSVG("kimi-color.svg")
-	svgBrandMiniMax     = mustBrandSVG("minimax-color.svg")
-	svgBrandHunyuan     = mustBrandSVG("hunyuan-color.svg")
-	svgBrandNvidia      = mustBrandSVG("nvidia-color.svg")
-	svgBrandYi          = mustBrandSVG("yi-color.svg")
-	svgBrandOpenBMB     = mustBrandSVG("openbmb-color.svg")
-	svgBrandInternLM    = mustBrandSVG("internlm-color.svg")
-	svgBrandCohere      = mustBrandSVG("cohere-color.svg")
-	svgBrandDoubao      = mustBrandSVG("doubao-color.svg")
-	svgBrandBaidu       = mustBrandSVG("baidu-color.svg")
-	svgBrandStepFun     = mustBrandSVG("stepfun-color.svg")
-	svgBrandBaichuan    = mustBrandSVG("baichuan-color.svg")
-	svgBrandIBM         = mustBrandSVG("ibm.svg")
-	svgBrandTII         = mustBrandSVG("tii-color.svg")
-	svgBrandXiaomiMiMo  = mustBrandSVG("xiaomimimo.svg")
-	svgBrandLing        = mustBrandSVG("ling-color.svg")
-	svgBrandLongCat     = mustBrandSVG("longcat-color.svg")
-	svgBrandModelScope  = mustBrandSVG("modelscope-color.svg")
+	svgBrandQwen        = newLazyBrandSVG("qwen-color.svg")
+	svgBrandGemma       = newLazyBrandSVG("gemma-color.svg")
+	svgBrandMeta        = newLazyBrandSVG("meta-color.svg")
+	svgBrandDeepSeek    = newLazyBrandSVG("deepseek-color.svg")
+	svgBrandHuggingFace = newLazyBrandSVG("huggingface-color.svg")
+	svgBrandZai         = newLazyBrandSVG("zai.svg")
+	svgBrandLiquid      = newLazyBrandSVG("liquid.svg")
+	svgBrandMistral     = newLazyBrandSVG("mistral-color.svg")
+	svgBrandOpenAI      = newLazyBrandSVG("openai.svg")
+	svgBrandMicrosoft   = newLazyBrandSVG("microsoft-color.svg")
+	svgBrandKimi        = newLazyBrandSVG("kimi-color.svg")
+	svgBrandMiniMax     = newLazyBrandSVG("minimax-color.svg")
+	svgBrandHunyuan     = newLazyBrandSVG("hunyuan-color.svg")
+	svgBrandNvidia      = newLazyBrandSVG("nvidia-color.svg")
+	svgBrandYi          = newLazyBrandSVG("yi-color.svg")
+	svgBrandOpenBMB     = newLazyBrandSVG("openbmb-color.svg")
+	svgBrandInternLM    = newLazyBrandSVG("internlm-color.svg")
+	svgBrandCohere      = newLazyBrandSVG("cohere-color.svg")
+	svgBrandDoubao      = newLazyBrandSVG("doubao-color.svg")
+	svgBrandBaidu       = newLazyBrandSVG("baidu-color.svg")
+	svgBrandStepFun     = newLazyBrandSVG("stepfun-color.svg")
+	svgBrandBaichuan    = newLazyBrandSVG("baichuan-color.svg")
+	svgBrandIBM         = newLazyBrandSVG("ibm.svg")
+	svgBrandTII         = newLazyBrandSVG("tii-color.svg")
+	svgBrandXiaomiMiMo  = newLazyBrandSVG("xiaomimimo.svg")
+	svgBrandLing        = newLazyBrandSVG("ling-color.svg")
+	svgBrandLongCat     = newLazyBrandSVG("longcat-color.svg")
+	svgBrandModelScope  = newLazyBrandSVG("modelscope-color.svg")
 
-	svgBrandApple   = mustBrandSVG("apple.svg")
-	svgBrandWindows = mustBrandSVG("windows-color.svg")
-	svgBrandLinux   = mustBrandSVG("linux.svg")
-	svgBrandAMD     = mustBrandSVG("amd.svg")
-	svgBrandIntel   = mustBrandSVG("intel-color.svg")
-	svgBrandVulkan  = mustBrandSVG("vulkan-color.svg")
+	svgBrandApple   = newLazyBrandSVG("apple.svg")
+	svgBrandWindows = newLazyBrandSVG("windows-color.svg")
+	svgBrandLinux   = newLazyBrandSVG("linux.svg")
+	svgBrandAMD     = newLazyBrandSVG("amd.svg")
+	svgBrandIntel   = newLazyBrandSVG("intel-color.svg")
+	svgBrandVulkan  = newLazyBrandSVG("vulkan-color.svg")
 )
 
+var allLazyBrandSVGs = []*lazyBrandSVG{
+	svgBrandLlamaCpp, svgBrandPolyStrata, svgBrandStrataLight, svgBrandStrataDark,
+	svgBrandMLX, svgBrandOMLX, svgBrandVLLM, svgBrandOllama, svgBrandMagpie,
+	svgBrandQwen, svgBrandGemma, svgBrandMeta, svgBrandDeepSeek, svgBrandHuggingFace,
+	svgBrandZai, svgBrandLiquid, svgBrandMistral, svgBrandOpenAI, svgBrandMicrosoft,
+	svgBrandKimi, svgBrandMiniMax, svgBrandHunyuan, svgBrandNvidia, svgBrandYi,
+	svgBrandOpenBMB, svgBrandInternLM, svgBrandCohere, svgBrandDoubao, svgBrandBaidu,
+	svgBrandStepFun, svgBrandBaichuan, svgBrandIBM, svgBrandTII, svgBrandXiaomiMiMo,
+	svgBrandLing, svgBrandLongCat, svgBrandModelScope,
+	svgBrandApple, svgBrandWindows, svgBrandLinux, svgBrandAMD, svgBrandIntel, svgBrandVulkan,
+}
+
+func loadedBrandSVGCount() int {
+	n := 0
+	for _, entry := range allLazyBrandSVGs {
+		if entry.loaded.Load() {
+			n++
+		}
+	}
+	return n
+}
+
 type brandIconRule struct {
-	svg        *ui.SVG
+	icon       *lazyBrandSVG
 	monochrome bool
 	subs       []string
 	tokens     []string
 }
 
-func magpieBrandIcon() *ui.SVG { return svgBrandMagpie }
+func magpieBrandIcon() *ui.SVG { return svgBrandMagpie.get() }
 
 func isBrandTokenRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
@@ -114,11 +156,11 @@ func hasAnySubstring(lower string, subs ...string) bool {
 func matchBrandRules(lower string, rules []brandIconRule) (*ui.SVG, bool, bool) {
 	for _, r := range rules {
 		if hasAnySubstring(lower, r.subs...) {
-			return r.svg, r.monochrome, true
+			return r.icon.get(), r.monochrome, true
 		}
 		for _, tok := range r.tokens {
 			if hasBrandToken(lower, tok) {
-				return r.svg, r.monochrome, true
+				return r.icon.get(), r.monochrome, true
 			}
 		}
 	}
@@ -126,50 +168,50 @@ func matchBrandRules(lower string, rules []brandIconRule) (*ui.SVG, bool, bool) 
 }
 
 var brandModelIconRules = []brandIconRule{
-	{svg: svgBrandDeepSeek, subs: []string{"deepseek", "janus", "dsv3", "dsv4"}},
-	{svg: svgBrandNvidia, subs: []string{"nemotron", "nvidia"}},
-	{svg: svgBrandOpenBMB, subs: []string{"minicpm", "openbmb"}},
-	{svg: svgBrandLiquid, monochrome: true, subs: []string{"lfm", "liquid"}},
-	{svg: svgBrandZai, monochrome: true, subs: []string{"glm", "chatglm", "zhipu", "codegeex", "cogvlm"}, tokens: []string{"zai"}},
-	{svg: svgBrandHunyuan, subs: []string{"hunyuan", "hy4-flash"}, tokens: []string{"hy4"}},
-	{svg: svgBrandKimi, subs: []string{"kimi", "moonshot", "moonlight"}},
-	{svg: svgBrandMiniMax, subs: []string{"minimax"}},
-	{svg: svgBrandMistral, subs: []string{"mistral", "mixtral", "ministral", "codestral", "devstral", "pixtral", "mathstral", "magistral"}},
-	{svg: svgBrandGemma, subs: []string{"gemma"}},
-	{svg: svgBrandOpenAI, monochrome: true, subs: []string{"gpt-oss", "openai", "gpt-4", "gpt-3", "gpt4"}, tokens: []string{"gpt"}},
-	{svg: svgBrandMicrosoft, subs: []string{"phi-", "phi2", "phi3", "phi4", "bitnet", "wizardlm", "orca-2", "microsoft"}, tokens: []string{"phi"}},
-	{svg: svgBrandInternLM, subs: []string{"internlm", "internvl"}},
-	{svg: svgBrandCohere, subs: []string{"command-r", "command_r", "c4ai", "aya-", "aya_", "cohere"}, tokens: []string{"aya"}},
-	{svg: svgBrandDoubao, subs: []string{"doubao", "seed-oss", "seed-coder", "bytedance", "ui-tars"}},
-	{svg: svgBrandBaidu, subs: []string{"ernie", "paddleocr", "baidu"}},
-	{svg: svgBrandStepFun, subs: []string{"stepfun", "step-1", "step-2", "step-3", "step1", "step2", "step3", "step-audio"}},
-	{svg: svgBrandBaichuan, subs: []string{"baichuan"}},
-	{svg: svgBrandIBM, monochrome: true, subs: []string{"granite"}, tokens: []string{"ibm"}},
-	{svg: svgBrandTII, subs: []string{"falcon", "tiiuae"}},
-	{svg: svgBrandXiaomiMiMo, monochrome: true, subs: []string{"mimo", "xiaomi"}},
-	{svg: svgBrandLongCat, subs: []string{"longcat", "meituan"}},
-	{svg: svgBrandLing, subs: []string{"bailing", "inclusionai", "ling-", "ring-"}, tokens: []string{"ling"}},
-	{svg: svgBrandYi, subs: []string{"01-ai"}, tokens: []string{"yi"}},
-	{svg: svgBrandQwen, subs: []string{"qwen", "qwq", "tongyi", "marco-o1"}},
-	{svg: svgBrandHuggingFace, subs: []string{"smollm", "smolvlm", "starcoder", "zephyr", "huggingface"}},
+	{icon: svgBrandDeepSeek, subs: []string{"deepseek", "janus", "dsv3", "dsv4"}},
+	{icon: svgBrandNvidia, subs: []string{"nemotron", "nvidia"}},
+	{icon: svgBrandOpenBMB, subs: []string{"minicpm", "openbmb"}},
+	{icon: svgBrandLiquid, monochrome: true, subs: []string{"lfm", "liquid"}},
+	{icon: svgBrandZai, monochrome: true, subs: []string{"glm", "chatglm", "zhipu", "codegeex", "cogvlm"}, tokens: []string{"zai"}},
+	{icon: svgBrandHunyuan, subs: []string{"hunyuan", "hy4-flash"}, tokens: []string{"hy4"}},
+	{icon: svgBrandKimi, subs: []string{"kimi", "moonshot", "moonlight"}},
+	{icon: svgBrandMiniMax, subs: []string{"minimax"}},
+	{icon: svgBrandMistral, subs: []string{"mistral", "mixtral", "ministral", "codestral", "devstral", "pixtral", "mathstral", "magistral"}},
+	{icon: svgBrandGemma, subs: []string{"gemma"}},
+	{icon: svgBrandOpenAI, monochrome: true, subs: []string{"gpt-oss", "openai", "gpt-4", "gpt-3", "gpt4"}, tokens: []string{"gpt"}},
+	{icon: svgBrandMicrosoft, subs: []string{"phi-", "phi2", "phi3", "phi4", "bitnet", "wizardlm", "orca-2", "microsoft"}, tokens: []string{"phi"}},
+	{icon: svgBrandInternLM, subs: []string{"internlm", "internvl"}},
+	{icon: svgBrandCohere, subs: []string{"command-r", "command_r", "c4ai", "aya-", "aya_", "cohere"}, tokens: []string{"aya"}},
+	{icon: svgBrandDoubao, subs: []string{"doubao", "seed-oss", "seed-coder", "bytedance", "ui-tars"}},
+	{icon: svgBrandBaidu, subs: []string{"ernie", "paddleocr", "baidu"}},
+	{icon: svgBrandStepFun, subs: []string{"stepfun", "step-1", "step-2", "step-3", "step1", "step2", "step3", "step-audio"}},
+	{icon: svgBrandBaichuan, subs: []string{"baichuan"}},
+	{icon: svgBrandIBM, monochrome: true, subs: []string{"granite"}, tokens: []string{"ibm"}},
+	{icon: svgBrandTII, subs: []string{"falcon", "tiiuae"}},
+	{icon: svgBrandXiaomiMiMo, monochrome: true, subs: []string{"mimo", "xiaomi"}},
+	{icon: svgBrandLongCat, subs: []string{"longcat", "meituan"}},
+	{icon: svgBrandLing, subs: []string{"bailing", "inclusionai", "ling-", "ring-"}, tokens: []string{"ling"}},
+	{icon: svgBrandYi, subs: []string{"01-ai"}, tokens: []string{"yi"}},
+	{icon: svgBrandQwen, subs: []string{"qwen", "qwq", "tongyi", "marco-o1"}},
+	{icon: svgBrandHuggingFace, subs: []string{"smollm", "smolvlm", "starcoder", "zephyr", "huggingface"}},
 }
 
 var brandOSIconRules = []brandIconRule{
-	{svg: svgBrandApple, monochrome: true, subs: []string{"darwin", "macos", "mac os", "osx", "apple"}},
-	{svg: svgBrandWindows, subs: []string{"windows", "win32", "win64"}, tokens: []string{"win"}},
-	{svg: svgBrandLinux, monochrome: true, subs: []string{"linux", "ubuntu", "debian", "arch", "fedora", "centos", "rhel", "alpine", "nixos", "omarchy", "manjaro", "suse"}},
+	{icon: svgBrandApple, monochrome: true, subs: []string{"darwin", "macos", "mac os", "osx", "apple"}},
+	{icon: svgBrandWindows, subs: []string{"windows", "win32", "win64"}, tokens: []string{"win"}},
+	{icon: svgBrandLinux, monochrome: true, subs: []string{"linux", "ubuntu", "debian", "arch", "fedora", "centos", "rhel", "alpine", "nixos", "omarchy", "manjaro", "suse"}},
 }
 
 var brandHardwareIconRules = []brandIconRule{
-	{svg: svgBrandNvidia, subs: []string{"nvidia", "geforce", "rtx", "gtx", "quadro", "tesla", "cuda", "hopper", "ada lovelace", "blackwell", "ampere", "turing", "gb10", "h100", "h200", "a100", "l40"}},
-	{svg: svgBrandApple, monochrome: true, subs: []string{"apple", "metal", "darwin", "macos", "m1 ", "m2 ", "m3 ", "m4 ", "m5 "}, tokens: []string{"m1", "m2", "m3", "m4", "m5"}},
-	{svg: svgBrandAMD, monochrome: true, subs: []string{"amd", "radeon", "ryzen", "epyc", "threadripper", "instinct", "rocm", "rdna", "cdna"}, tokens: []string{"hip"}},
-	{svg: svgBrandIntel, subs: []string{"intel", "xeon", "pentium", "celeron", "sycl", "oneapi", "iris", "uhd graphics", "core(tm)", "core ultra"}, tokens: []string{"arc", "core"}},
-	{svg: svgBrandVulkan, subs: []string{"vulkan"}},
+	{icon: svgBrandNvidia, subs: []string{"nvidia", "geforce", "rtx", "gtx", "quadro", "tesla", "cuda", "hopper", "ada lovelace", "blackwell", "ampere", "turing", "gb10", "h100", "h200", "a100", "l40"}},
+	{icon: svgBrandApple, monochrome: true, subs: []string{"apple", "metal", "darwin", "macos", "m1 ", "m2 ", "m3 ", "m4 ", "m5 "}, tokens: []string{"m1", "m2", "m3", "m4", "m5"}},
+	{icon: svgBrandAMD, monochrome: true, subs: []string{"amd", "radeon", "ryzen", "epyc", "threadripper", "instinct", "rocm", "rdna", "cdna"}, tokens: []string{"hip"}},
+	{icon: svgBrandIntel, subs: []string{"intel", "xeon", "pentium", "celeron", "sycl", "oneapi", "iris", "uhd graphics", "core(tm)", "core ultra"}, tokens: []string{"arc", "core"}},
+	{icon: svgBrandVulkan, subs: []string{"vulkan"}},
 }
 
 var brandBackendIcons = map[string]struct {
-	svg        *ui.SVG
+	icon       *lazyBrandSVG
 	monochrome bool
 }{
 	"cuda":   {svgBrandNvidia, false},
@@ -185,9 +227,9 @@ func resolveBrandModelIcon(modelName string) (*ui.SVG, bool) {
 		return svg, mono
 	}
 	if hasAnySubstring(strings.ReplaceAll(lower, "ollama", ""), "llama", "codellama", "vicuna") {
-		return svgBrandMeta, false
+		return svgBrandMeta.get(), false
 	}
-	return svgBrandHuggingFace, false
+	return svgBrandHuggingFace.get(), false
 }
 
 func renderBrandModelIcon(modelName string, size float32) {
@@ -204,22 +246,22 @@ func resolveBrandEngineIcon(engineName string, dark bool) (*ui.SVG, bool) {
 	lower := strings.ToLower(strings.TrimSpace(engineName))
 	switch {
 	case strings.Contains(lower, "polystrata"):
-		return svgBrandPolyStrata, true
+		return svgBrandPolyStrata.get(), true
 	case strings.Contains(lower, "strata"):
 		if dark {
-			return svgBrandStrataDark, true
+			return svgBrandStrataDark.get(), true
 		}
-		return svgBrandStrataLight, true
+		return svgBrandStrataLight.get(), true
 	case strings.Contains(lower, "vllm"):
-		return svgBrandVLLM, true
+		return svgBrandVLLM.get(), true
 	case strings.Contains(lower, "ollama"):
-		return svgBrandOllama, false
+		return svgBrandOllama.get(), false
 	case strings.Contains(lower, "omlx"):
-		return svgBrandOMLX, false
+		return svgBrandOMLX.get(), false
 	case strings.Contains(lower, "mlx"):
-		return svgBrandMLX, false
+		return svgBrandMLX.get(), false
 	case strings.Contains(lower, "llama"):
-		return svgBrandLlamaCpp, false
+		return svgBrandLlamaCpp.get(), false
 	default:
 		return nil, false
 	}
@@ -231,9 +273,9 @@ func renderBrandEngineIcon(engineName string, size float32, tint style.Color) {
 	if !strings.Contains(lower, "polystrata") && strings.Contains(lower, "strata") {
 		ui.Image(func() ui.ImageSource {
 			if c != nil && c.Theme().Dark {
-				return svgBrandStrataDark
+				return svgBrandStrataDark.get()
 			}
-			return svgBrandStrataLight
+			return svgBrandStrataLight.get()
 		}).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(tint))
 		return
 	}
@@ -281,7 +323,7 @@ func renderBrandHardwareIcon(hwHint string, size float32, fallback func() *ui.SV
 
 func resolveBrandBackendIcon(backend string) (*ui.SVG, bool) {
 	entry := brandBackendIcons[core.NormalizeComputeBackend(backend)]
-	return entry.svg, entry.monochrome
+	return entry.icon.get(), entry.monochrome
 }
 
 func renderBrandBackendIcon(backend string, size float32, tint style.Color) bool {

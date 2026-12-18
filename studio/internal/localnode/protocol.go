@@ -9,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 )
 
 const (
@@ -62,7 +65,7 @@ var (
 	// ErrSocketPathTooLong indicates a Unix domain socket path exceeds sun_path limits.
 	ErrSocketPathTooLong = errors.New("socket_path_too_long")
 	// ErrCredentialArgumentForbidden indicates a service start attempted to pass credentials via CLI arguments.
-	ErrCredentialArgumentForbidden = errors.New("credential_argument_forbidden")
+	ErrCredentialArgumentForbidden = supervisor.ErrCredentialArgumentForbidden
 	// ErrClientIDInUse indicates another live connection already owns the requested client_id.
 	ErrClientIDInUse = errors.New("client_id_in_use")
 )
@@ -100,6 +103,13 @@ type StartServiceParams struct {
 	Env          []string `json:"env,omitempty"`
 	Retention    string   `json:"retention"`
 	AcquireLease bool     `json:"acquire_lease"`
+	Endpoint     string   `json:"endpoint,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Engine       string   `json:"engine,omitempty"`
+	Port         int      `json:"port,omitempty"`
+	LogFile      string   `json:"log_file,omitempty"`
+	ExtraArgs    []string `json:"extra_args,omitempty"`
+	Origin       string   `json:"origin,omitempty"`
 }
 
 type LeaseParams struct {
@@ -137,19 +147,27 @@ type ClientDisconnectResult struct {
 }
 
 type ServiceRecord struct {
-	ServiceID     string   `json:"service_id"`
-	OwnerClientID string   `json:"owner_client_id"`
-	OwnerKind     string   `json:"owner_kind"`
-	Cmd           string   `json:"cmd"`
-	Args          []string `json:"args"`
-	PID           int64    `json:"pid"`
-	StartTicks    int64    `json:"start_ticks"`
-	Retention     string   `json:"retention"`
-	State         string   `json:"state"`
-	Adopted       bool     `json:"adopted"`
-	LeaseHolders  []string `json:"lease_holders,omitempty"`
-	CreatedAt     string   `json:"created_at"`
-	UpdatedAt     string   `json:"updated_at"`
+	ServiceID     string              `json:"service_id"`
+	OwnerClientID string              `json:"owner_client_id"`
+	OwnerKind     string              `json:"owner_kind"`
+	Cmd           string              `json:"cmd"`
+	Args          []string            `json:"args"`
+	PID           int64               `json:"pid"`
+	StartTicks    int64               `json:"start_ticks"`
+	Retention     string              `json:"retention"`
+	State         string              `json:"state"`
+	Endpoint      string              `json:"endpoint,omitempty"`
+	Model         string              `json:"model,omitempty"`
+	Engine        string              `json:"engine,omitempty"`
+	Port          int                 `json:"port,omitempty"`
+	LogFile       string              `json:"log_file,omitempty"`
+	Workers       []proctree.Identity `json:"workers,omitempty"`
+	ExtraArgs     []string            `json:"extra_args,omitempty"`
+	Origin        string              `json:"origin,omitempty"`
+	Adopted       bool                `json:"adopted"`
+	LeaseHolders  []string            `json:"lease_holders,omitempty"`
+	CreatedAt     string              `json:"created_at"`
+	UpdatedAt     string              `json:"updated_at"`
 }
 
 type JobRecord struct {

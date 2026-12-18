@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -81,29 +80,6 @@ func resolveExistingFile(raw string) (string, error) {
 		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	return resolved, nil
-}
-
-func servePlanDoc(
-	argv []string, environment map[string]string, workingDir string, port int,
-	model, modelKind string, contextSize int, family, adapter string, local bool,
-) map[string]any {
-	envCopy := make(map[string]any, len(environment))
-	for k, v := range environment {
-		envCopy[k] = v
-	}
-	return map[string]any{
-		"schema_version":    SchemaVersion,
-		"argv":              argv,
-		"environment":       envCopy,
-		"working_directory": workingDir,
-		"endpoint":          fmt.Sprintf("http://127.0.0.1:%d", port),
-		"model_path":        model,
-		"model_kind":        modelKind,
-		"context_size":      contextSize,
-		"family":            family,
-		"adapter":           adapter,
-		"local":             local,
-	}
 }
 
 func writeAtomicJSON(ctx context.Context, dir, finalName string, value any) (string, error) {
@@ -210,17 +186,17 @@ func openServeOutDir(rawOut string) (string, error) {
 	return resolved, nil
 }
 
-func prepareCommunityNinfer(opts ServePrepareOptions, model string, port int, system string) (map[string]any, error) {
+func prepareCommunityNinfer(opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
 	executable, err := resolveExistingFile(opts.EnginePath)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	if !ninferBinaryNames[strings.ToLower(pathBaseRaw(executable))] {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	info, err := checkNinferContext(model, opts.ContextSize)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	served := strVal(info["name"])
 	if served == "" {
@@ -241,27 +217,27 @@ func prepareCommunityNinfer(opts ServePrepareOptions, model string, port int, sy
 		System:      system,
 	})
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
-	return servePlanDoc(
+	return newServePlan(
 		spec.Argv, map[string]string{}, spec.WorkingDirectory, port,
 		model, "ninfer", opts.ContextSize, "ninfer", LocalAdapter, false,
 	), nil
 }
 
-func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (map[string]any, error) {
+func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model string, port int, system string) (ServePlan, error) {
 	if opts.RuntimeReceiptPath == "" && isRegularFile(model) && lowerSuffix(model) == ".ninfer" {
 		return prepareCommunityNinfer(opts, model, port, system)
 	}
 	if !isRegularFile(model) || lowerSuffix(model) != ".gguf" {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	if err := rejectLogicalAuxiliaryGGUF(opts.ModelPath, model); err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	md, err := checkGGUFContext(ctx, model, opts.ContextSize, nil)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	var (
 		executable string
@@ -271,7 +247,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 		var mode string
 		executable, mode, err = resolveReceiptEngine(opts.RuntimeReceiptPath)
 		if err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 		if mode == "cuda" {
 			ngl = "auto"
@@ -281,7 +257,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 	} else {
 		executable, err = resolveExistingFile(opts.EnginePath)
 		if err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 		backend := defaultLlamaCppBackend(ctx, executable, system, opts)
 		switch {
@@ -295,7 +271,7 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 	}
 	plePaths, err := resolveLlamaCppPLEPaths(model)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	alias := strVal(md["general.name"])
 	if alias == "" {
@@ -310,65 +286,80 @@ func prepareCommunity(ctx context.Context, opts ServePrepareOptions, model strin
 		"--metrics", "--host", "127.0.0.1", "--port", strconv.Itoa(port), "--jinja", "--alias", alias,
 	)
 	exeDir, _ := splitRawParentBase(executable)
-	return servePlanDoc(
+	return newServePlan(
 		argv, map[string]string{}, exeDir, port,
 		model, "gguf", opts.ContextSize, "llama-cpp", PrismLlamaServerAdapter, false,
 	), nil
 }
 
-// PrepareServePlan builds, schema-validates, and atomically writes <out>/serve-plan.json,
-// matching config/serve_plan.py:prepare across community and all 7 local engine families.
-func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string]any, error) {
+// PrepareServePlanTyped builds, schema-validates, and optionally writes <out>/serve-plan.json,
+// returning a strongly typed ServePlan directly without map/JSON round-trips.
+func PrepareServePlanTyped(ctx context.Context, opts ServePrepareOptions) (ServePlan, error) {
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 	}
 	if opts.ContextSize <= 0 {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	port, err := validatePort(opts.Port)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	if opts.ModelPath == "" {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	model, err := evidence.ResolvePathStrict(opts.ModelPath)
 	if err != nil {
-		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+		return ServePlan{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	outDir, err := openServeOutDir(opts.OutDir)
-	if err != nil {
-		return nil, err
+	var outDir string
+	if opts.OutDir != "" && (!opts.SkipWritePlan || opts.InstallationPath != "") {
+		outDir, err = openServeOutDir(opts.OutDir)
+		if err != nil {
+			return ServePlan{}, err
+		}
 	}
 	system := normalizeHostOS(opts.System)
-	var plan map[string]any
+	var plan ServePlan
 	if opts.InstallationPath != "" {
 		plan, err = prepareInstallation(ctx, opts, model, outDir, port, system)
 	} else {
 		plan, err = prepareCommunity(ctx, opts, model, port, system)
 	}
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 	}
-	if err := validateServePlanSchema(plan); err != nil {
-		return nil, err
+	schemaDoc := plan.toSchemaMap()
+	if err := validateServePlanSchema(schemaDoc); err != nil {
+		return ServePlan{}, err
 	}
-	planFile := "serve-plan.json"
-	if opts.Formal {
-		planFile = "serve-plan-formal.json"
+	if !opts.SkipWritePlan && outDir != "" {
+		planFile := "serve-plan.json"
+		if opts.Formal {
+			planFile = "serve-plan-formal.json"
+		}
+		planPath, err := writeAtomicJSON(ctx, outDir, planFile, schemaDoc)
+		if err != nil {
+			return ServePlan{}, err
+		}
+		plan.PlanPath = planPath
 	}
-	planPath, err := writeAtomicJSON(ctx, outDir, planFile, plan)
+	return plan, nil
+}
+
+// PrepareServePlan builds, schema-validates, and atomically writes <out>/serve-plan.json,
+// matching config/serve_plan.py:prepare across community and all 7 local engine families.
+func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string]any, error) {
+	plan, err := PrepareServePlanTyped(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	result := deepCopyMap(plan)
-	result["plan_path"] = planPath
-	return result, nil
+	return plan.ToMap(), nil
 }

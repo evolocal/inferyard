@@ -280,8 +280,8 @@ func acquireBundledGGUFWithCompanions(
 ) (map[string]any, error) {
 	mainName := sourceFilename(source.Path)
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true, mainName: true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true, mainName: true}
 
 	items := make([]stagedBundleItem, 0, 1+len(companions))
 	mainPart := partNameForRelPath(mainName, 0, usedParts)
@@ -310,17 +310,8 @@ func acquireBundledGGUFWithCompanions(
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		if isContextCanceled(ctx, nil) {
-			return nil, context.Canceled
-		}
-		if items[i].expectedSize == nil {
-			itemTok, itemAuth := itemTokenAndAuth(items[i], token, mainAuth)
-			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
-		}
-	}
-	if isContextCanceled(ctx, nil) {
-		return nil, context.Canceled
+	if err := probeBundleItemSizes(ctx, client, items, token, mainAuth); err != nil {
+		return nil, err
 	}
 	recordFields := map[string]any{
 		"kind":       "gguf_bundle",

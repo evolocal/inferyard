@@ -140,10 +140,6 @@ func buildMeasurementContextInput(
 }
 
 func preloadEvidence(ev *evidence.TrialEvidence, manifestFiles map[string]any) {
-	if ev.LayoutVersion() == evidence.LayoutVersionV1 {
-		ev.Reads().Preload(manifestFiles)
-		return
-	}
 	_, _ = ev.AllObservations()
 	_, _ = ev.PreparedRequestIDs()
 	for _, name := range []string{"environment.jsonl", "schedule.jsonl", "external-cpu.jsonl"} {

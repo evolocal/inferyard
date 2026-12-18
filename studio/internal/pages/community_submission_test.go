@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"inferyard/internal/community"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -195,5 +197,119 @@ func TestCommunityPushRejectsRelativeSymlinkOutsideReport(t *testing.T) {
 	run.Source.Path = "run-link"
 	if got := s.resolveLocalRunDirForReport(dir, run); got != "" {
 		t.Fatalf("relative symlink resolved to a run outside the report: %q", got)
+	}
+}
+
+func TestCommunityShareRunAndReportUseWorkspaceDBRunDigest(t *testing.T) {
+	ctx := context.Background()
+	svc, ws := newInitializedTestWorkspace(t)
+
+	// Place a valid sealed run inside the initialized workspace and index it in workspace.db.
+	srcDir := writeSealedRunDirForTest(t, true)
+	runDir := filepath.Join(ws, "results", "indexed-run-1")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"inputs.json", "events.jsonl", "manifest.json"} {
+		raw, err := os.ReadFile(filepath.Join(srcDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(runDir, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(runDir); err == nil {
+		runDir = filepath.Clean(resolved)
+	}
+	fileManifestSHA, err := community.ManifestSHA256(runDir)
+	if err != nil {
+		t.Fatalf("ManifestSHA256: %v", err)
+	}
+
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	cfgJSON := `{"model":{"display_name":"SmolLM2 135M Instruct","local_path":"/Users/alice/.inferyard/models/SmolLM2-135M-Instruct-Q4_K_M.gguf"},"engine":{"adapter":"prism_llama_server_v1","family":"llama-cpp","backend":"metal"},"conditions":{"context_size":8192},"generation":{"reasoning_mode":"on"}}`
+	envJSON := `{"cpu_model":"Apple M4","memory_total_bytes":17179869184}`
+	if err := wdb.BeginRun(ctx, store.RunRecord{
+		RunID:              "indexed-run-1",
+		RunPath:            runDir,
+		BundleID:           "zh-smoke-v3",
+		BundleVersion:      "3.0.0",
+		ModelName:          "SmolLM2 135M Instruct",
+		EngineFamily:       "llama-cpp",
+		Backend:            "metal",
+		ContextSize:        8192,
+		ReasoningMode:      "on",
+		TotalCases:         2,
+		StartedAt:          "2026-04-01T12:00:00Z",
+		ConfigSnapshotJSON: cfgJSON,
+		EnvSnapshotJSON:    envJSON,
+	}); err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	decTPS, outTPS, latP50 := 88.5, 76.2, 15.0
+	peakMem := int64(512 << 20)
+	runDigest, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID:              "indexed-run-1",
+		Status:             "complete",
+		Completeness:       "complete",
+		StopReason:         "plan_finished",
+		ScorerVersion:      "phase2.v3",
+		BundleVersion:      "3.0.0",
+		TelemetryIndexed:   true,
+		PassedCases:        2,
+		ValidCases:         2,
+		TotalCases:         2,
+		DecodeTPS:          &decTPS,
+		OutputTPS:          &outTPS,
+		LatencyP50MS:       &latP50,
+		PeakMemoryBytes:    &peakMem,
+		CategoryScoresJSON: `{"math":{"passed":2,"total":2,"pass_rate":1}}`,
+		ConfigSnapshotJSON: cfgJSON,
+		EnvSnapshotJSON:    envJSON,
+	})
+	if err != nil {
+		t.Fatalf("SealRun: %v", err)
+	}
+	_ = wdb.Close()
+	if runDigest == fileManifestSHA {
+		t.Fatalf("expected run_digest %q to differ from manifest.json sha %q", runDigest, fileManifestSHA)
+	}
+
+	s := shareFixture(t)
+	s.service = svc
+	run := s.openedReport.index.Runs[0]
+	run.Source = core.ReportSource{RunID: "indexed-run-1", Path: runDir}
+	run.Facets.BundleLabel = "zh-smoke-v3 · 3.0.0"
+
+	// 1. Report share digest + projection must use run_digest and match each other.
+	reportDigest := s.resolveShareDigest(runDir, run.Source.RunID)
+	if reportDigest != runDigest {
+		t.Fatalf("report share digest = %q, want run_digest %q", reportDigest, runDigest)
+	}
+	reportSrc := shareSource{dir: runDir, runID: run.Source.RunID, manifest: reportDigest, reportRun: &run, service: svc}
+	reportPayload, err := reportSrc.project("public", "")
+	if err != nil {
+		t.Fatalf("reportSrc.project: %v", err)
+	}
+	if reportPayload.SourceManifestSHA256 != runDigest || reportPayload.OutputTPS == nil || *reportPayload.OutputTPS != outTPS || reportPayload.PeakMemBytes == nil || *reportPayload.PeakMemBytes != peakMem {
+		t.Fatalf("unexpected report share payload: %+v", reportPayload)
+	}
+
+	// 2. Run share digest + projection must also use run_digest and match report share.
+	runDigestGot := s.resolveShareDigest(runDir, "indexed-run-1")
+	if runDigestGot != runDigest {
+		t.Fatalf("run share digest = %q, want run_digest %q", runDigestGot, runDigest)
+	}
+	runSrc := shareSource{dir: runDir, runID: "indexed-run-1", manifest: runDigestGot, service: svc}
+	runPayload, err := runSrc.project("public", "")
+	if err != nil {
+		t.Fatalf("runSrc.project: %v", err)
+	}
+	if runPayload.SourceManifestSHA256 != runDigest || runPayload.OutputTPS == nil || *runPayload.OutputTPS != outTPS || runPayload.PeakMemBytes == nil || *runPayload.PeakMemBytes != peakMem {
+		t.Fatalf("unexpected run share payload: %+v", runPayload)
 	}
 }

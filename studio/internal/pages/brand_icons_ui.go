@@ -13,9 +13,9 @@ func renderModelSourceLogo(rawURL, sourceLabel string, size float32, fallbackTin
 	hint := strings.ToLower(strings.TrimSpace(rawURL + " " + sourceLabel))
 	switch {
 	case strings.Contains(hint, "huggingface"):
-		ui.Image(svgBrandHuggingFace).Style(style.Width(size), style.Height(size), style.NoShrink(true))
+		ui.Image(svgBrandHuggingFace.get()).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	case strings.Contains(hint, "modelscope"):
-		ui.Image(svgBrandModelScope).Style(style.Width(size), style.Height(size), style.NoShrink(true))
+		ui.Image(svgBrandModelScope.get()).Style(style.Width(size), style.Height(size), style.NoShrink(true))
 	default:
 		design.Icon(kubai.Globe).Style(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(fallbackTint))
 	}

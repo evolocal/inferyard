@@ -63,10 +63,31 @@ func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {
 	return st
 }
 
+func normalizeHardwareSnapshotForHash(trimmed []byte) []byte {
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var doc map[string]any
+	if json.Unmarshal(trimmed, &doc) != nil || doc == nil {
+		return trimmed
+	}
+	delete(doc, "memory_available_bytes")
+	delete(doc, "host_memory_captured_at")
+	if hw, ok := doc["hardware"].(map[string]any); ok && hw != nil {
+		delete(hw, "memory_available_bytes")
+		delete(hw, "host_memory_captured_at")
+	}
+	normalized, err := json.Marshal(doc)
+	if err != nil {
+		return trimmed
+	}
+	return normalized
+}
+
 func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
 	hwKey := "empty"
 	if len(trimmed) > 0 {
-		sum := sha256.Sum256(trimmed)
+		sum := sha256.Sum256(normalizeHardwareSnapshotForHash(trimmed))
 		hwKey = hex.EncodeToString(sum[:8])
 	}
 	if cacheFingerprint == "" {

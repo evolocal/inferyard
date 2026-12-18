@@ -20,8 +20,6 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
-	"inferyard/internal/reporting"
-	"inferyard/internal/scoring"
 )
 
 type nativeOSOpsFixture struct {
@@ -294,8 +292,5 @@ func TestRunnerOSOpsNativeLlamaCppCleanReceiptAndUsage(t *testing.T) {
 		if cid == "linux-native-truncated" && req["raw_finish_reason"] != "length" {
 			t.Fatalf("%s expected raw_finish_reason=length, got %v", cid, req["raw_finish_reason"])
 		}
-	}
-	if _, err := reporting.WriteRescore(*res.EvidenceDir, filepath.Join(t.TempDir(), "rescore-native"), scoring.ScorerVersion, "verify native os_ops", "", "test"); err != nil {
-		t.Fatalf("WriteRescore failed on sealed native os_ops run: %v", err)
 	}
 }

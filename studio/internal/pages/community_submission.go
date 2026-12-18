@@ -24,10 +24,11 @@ type shareState struct {
 }
 
 type shareSource struct {
-	dir, manifest string
-	reportRun     *core.ReportRun
-	svg           bool
-	svgCount      int
+	dir, runID, manifest string
+	reportRun            *core.ReportRun
+	service              *core.Service
+	svg                  bool
+	svgCount             int
 }
 
 type reportShareCacheKey struct {
@@ -35,11 +36,23 @@ type reportShareCacheKey struct {
 	run *core.ReportRun
 }
 
+func (s *viewState) resolveShareDigest(dir, runID string) string {
+	if strings.TrimSpace(dir) == "" {
+		return ""
+	}
+	if s.service != nil {
+		hash, _ := s.service.ResolveRunShareDigest(s.ctx, dir, runID)
+		return hash
+	}
+	hash, _ := community.ResolveRunShareDigest(s.ctx, nil, dir, runID)
+	return hash
+}
+
 func (s *viewState) renderReportCommunityShare(host ui.Element, ref string, run *core.ReportRun) {
 	src := pageWindowState(reportShareCacheKey{ref: ref, run: run}, func() shareSource {
 		dir := s.resolveLocalRunDirForReport(ref, *run)
-		hash, _ := community.ManifestSHA256(dir)
-		src := shareSource{dir: dir, manifest: hash, reportRun: run}
+		hash := s.resolveShareDigest(dir, run.Source.RunID)
+		src := shareSource{dir: dir, runID: run.Source.RunID, manifest: hash, reportRun: run, service: s.service}
 		if hash != "" && community.SharesSVG(run.Facets.BundleLabel) {
 			src.svg, src.svgCount = true, shareableSVGCount(*run)
 		}
@@ -54,8 +67,8 @@ func (s *viewState) renderRunCommunityShare(host ui.Element, run core.RunSummary
 		return
 	}
 	src := pageWindowState("share-"+run.Path, func() shareSource {
-		hash, _ := community.ManifestSHA256(run.Path)
-		return shareSource{dir: run.Path, manifest: hash, svg: community.SharesSVG(emptyText(run.Bundle))}
+		hash := s.resolveShareDigest(run.Path, run.RunId)
+		return shareSource{dir: run.Path, runID: run.RunId, manifest: hash, service: s.service, svg: community.SharesSVG(emptyText(run.Bundle))}
 	})
 	s.renderCommunityShare(src)
 }
@@ -70,9 +83,13 @@ func shareableSVGCount(run core.ReportRun) int {
 
 func (src *shareSource) project(visibility, note string) (community.SubmissionPayload, error) {
 	if src.reportRun == nil {
-		return community.ProjectRunDir(src.dir, community.ProjectOptions{Visibility: visibility, Note: note})
+		opts := community.ProjectOptions{Visibility: visibility, Note: note, RunID: src.runID}
+		if src.service != nil {
+			return src.service.ProjectRunForCommunity(context.Background(), src.dir, src.runID, opts)
+		}
+		return community.ProjectRunDir(src.dir, opts)
 	}
-	return buildSubmissionFromReportRun(src.dir, *src.reportRun, visibility, note)
+	return buildSubmissionFromReportRunWithService(src.service, src.dir, *src.reportRun, visibility, note)
 }
 
 func (s *viewState) submitCommunityShare(src *shareSource, key shareKey, share *shareState) {

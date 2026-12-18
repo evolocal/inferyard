@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"path"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -43,51 +43,102 @@ const (
 //go:embed locales/sweep/*.json
 var localeFiles embed.FS
 
-var (
-	mergedData     map[string]map[string]string
-	overrideMu     sync.RWMutex
-	overrideTag    string
-	localeProvider func() string
-)
-
-func init() {
-	data, err := loadCatalogData(localeFiles)
-	if err != nil {
-		panic(fmt.Sprintf("l10n: failed to load embedded catalogs: %v", err))
-	}
-	mergedData = data
+type lazyLocaleEntry struct {
+	once   sync.Once
+	loaded atomic.Bool
+	msgs   map[string]string
+	err    error
 }
 
-func loadCatalogData(fsList ...fs.FS) (map[string]map[string]string, error) {
-	byLang := map[string]map[string]string{}
-	seenSource := map[string]map[string]string{}
-	for _, fsys := range fsList {
-		if fsys == nil {
-			continue
+type catalogStore struct {
+	fsys fs.FS
+
+	mu      sync.RWMutex
+	entries map[string]*lazyLocaleEntry
+}
+
+func newCatalogStore(fsys fs.FS) *catalogStore {
+	return &catalogStore{
+		fsys:    fsys,
+		entries: make(map[string]*lazyLocaleEntry, 2),
+	}
+}
+
+func isSupportedCatalogLang(lang string) bool {
+	return lang == LanguageEn || lang == LanguageZhHans
+}
+
+func (s *catalogStore) entryFor(lang string) *lazyLocaleEntry {
+	s.mu.RLock()
+	entry := s.entries[lang]
+	s.mu.RUnlock()
+	if entry != nil {
+		return entry
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry = s.entries[lang]; entry == nil {
+		entry = &lazyLocaleEntry{}
+		s.entries[lang] = entry
+	}
+	return entry
+}
+
+func (s *catalogStore) loadLanguage(lang string) (map[string]string, error) {
+	if s == nil || s.fsys == nil || !isSupportedCatalogLang(lang) {
+		return nil, nil
+	}
+	entry := s.entryFor(lang)
+	entry.once.Do(func() {
+		entry.msgs, entry.err = loadLanguageCatalog(s.fsys, lang)
+		if entry.err == nil {
+			entry.loaded.Store(true)
 		}
-		if err := mergeCatalogFS(fsys, byLang, seenSource); err != nil {
+	})
+	return entry.msgs, entry.err
+}
+
+func (s *catalogStore) mustLoad(lang string) map[string]string {
+	msgs, err := s.loadLanguage(lang)
+	if err != nil {
+		panic(fmt.Sprintf("l10n: failed to load embedded %s catalog: %v", lang, err))
+	}
+	return msgs
+}
+
+func (s *catalogStore) loadedLanguages() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]string, 0, len(s.entries))
+	for lang, entry := range s.entries {
+		if entry.loaded.Load() {
+			out = append(out, lang)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func loadLanguageCatalog(fsys fs.FS, lang string) (map[string]string, error) {
+	entries, err := fs.Glob(fsys, "locales/*/"+lang+".json")
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(entries)
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	msgs := map[string]string{}
+	seenSource := map[string]string{}
+	for _, file := range entries {
+		if err := mergeLanguageFile(fsys, file, lang, msgs, seenSource); err != nil {
 			return nil, err
 		}
 	}
-	return byLang, nil
+	return msgs, nil
 }
 
-func mergeCatalogFS(fsys fs.FS, byLang, seenSource map[string]map[string]string) error {
-	entries, err := fs.Glob(fsys, "locales/*/*.json")
-	if err != nil {
-		return err
-	}
-	sort.Strings(entries)
-	for _, file := range entries {
-		if err := mergeLocaleFile(fsys, file, byLang, seenSource); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func mergeLocaleFile(fsys fs.FS, file string, byLang, seenSource map[string]map[string]string) error {
-	lang := strings.TrimSuffix(path.Base(file), ".json")
+func mergeLanguageFile(fsys fs.FS, file, lang string, msgs, seenSource map[string]string) error {
 	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", file, err)
@@ -96,35 +147,60 @@ func mergeLocaleFile(fsys fs.FS, file string, byLang, seenSource map[string]map[
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return fmt.Errorf("parse %s: %w", file, err)
 	}
-	if byLang[lang] == nil {
-		byLang[lang] = map[string]string{}
-		seenSource[lang] = map[string]string{}
-	}
 	for k, v := range doc {
 		if strings.HasPrefix(k, "@") {
 			continue
 		}
-		if prev, exists := seenSource[lang][k]; exists {
+		if prev, exists := seenSource[k]; exists {
 			return fmt.Errorf("duplicate key %q for %s in %s and %s", k, lang, prev, file)
 		}
-		seenSource[lang][k] = file
-		byLang[lang][k] = v
+		seenSource[k] = file
+		msgs[k] = v
 	}
 	return nil
 }
 
-// BuildLocaleJSONMap encodes each merged locale catalog for GUI i18n registration.
+var (
+	defaultCatalog = newCatalogStore(localeFiles)
+	overrideMu     sync.RWMutex
+	overrideTag    string
+	localeProvider func() string
+)
+
+// LoadedLanguages reports which embedded locale catalogs have been parsed into memory so far.
+func LoadedLanguages() []string {
+	return defaultCatalog.loadedLanguages()
+}
+
+// BuildLocaleJSON lazily loads and encodes a single merged locale catalog for GUI i18n consumers.
+func BuildLocaleJSON(lang string) ([]byte, error) {
+	msgs, err := defaultCatalog.loadLanguage(lang)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 {
+		return nil, fmt.Errorf("l10n: unknown locale %q", lang)
+	}
+	payload := make(map[string]string, len(msgs)+1)
+	payload["@@locale"] = lang
+	for k, v := range msgs {
+		payload[k] = v
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal merged %s: %w", lang, err)
+	}
+	return encoded, nil
+}
+
+// BuildLocaleJSONMap encodes each supported merged locale catalog for GUI i18n registration or tests.
 func BuildLocaleJSONMap() (map[string][]byte, error) {
-	out := make(map[string][]byte, len(mergedData))
-	for lang, msgs := range mergedData {
-		payload := make(map[string]string, len(msgs)+1)
-		payload["@@locale"] = lang
-		for k, v := range msgs {
-			payload[k] = v
-		}
-		encoded, err := json.Marshal(payload)
+	langs := SupportedLanguages()
+	out := make(map[string][]byte, len(langs))
+	for _, lang := range langs {
+		encoded, err := BuildLocaleJSON(lang)
 		if err != nil {
-			return nil, fmt.Errorf("marshal merged %s: %w", lang, err)
+			return nil, err
 		}
 		out[lang+".json"] = encoded
 	}
@@ -144,7 +220,7 @@ func SupportedLanguages() []string {
 
 // HasMessage reports whether key exists in the specified locale catalog.
 func HasMessage(locale, key string) bool {
-	msgs := mergedData[locale]
+	msgs := defaultCatalog.mustLoad(locale)
 	if msgs == nil {
 		return false
 	}
@@ -238,14 +314,18 @@ func SetTestLocale(locale string) func() {
 }
 
 func lookupTemplate(locale, key string) (string, string, bool) {
+	return defaultCatalog.lookupTemplate(locale, key)
+}
+
+func (s *catalogStore) lookupTemplate(locale, key string) (string, string, bool) {
 	resolved := resolveDisplayLocale(locale)
-	if msgs := mergedData[resolved]; msgs != nil {
+	if msgs := s.mustLoad(resolved); msgs != nil {
 		if tmpl, ok := msgs[key]; ok {
 			return tmpl, resolved, true
 		}
 	}
 	if resolved != LanguageEn {
-		if msgs := mergedData[LanguageEn]; msgs != nil {
+		if msgs := s.mustLoad(LanguageEn); msgs != nil {
 			if tmpl, ok := msgs[key]; ok {
 				return tmpl, LanguageEn, true
 			}

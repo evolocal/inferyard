@@ -52,6 +52,7 @@ type Service struct {
 	workspaceRuntime // Local device, assets, history, runs, downloads, presets, exclusivity.
 	execRuntime      // Registry scan hooks and shutdown waitgroups.
 	caches           serviceCaches
+	dbs              serviceDBs
 	updater          *updateManager
 	engineUpdater    *engineUpdateManager
 	nodes            *NodeManager
@@ -145,8 +146,7 @@ func New(ctx context.Context, o Options) (*Service, error) {
 		}
 	}()
 	if s.modelsRoot(s.settings) != nil {
-		s.RefreshDevice()
-		s.RefreshAssets()
+		s.refreshDeviceAndAssets()
 	}
 	s.detectEngineOwner()
 	return s, nil
@@ -323,14 +323,14 @@ func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
 		s.caches.clearAll()
 	}
 	if workspaceChanged {
+		s.closeWorkspaceDB()
 		s.detectEngineOwner()
 	}
 	if resultsChanged {
 		go s.rebuild(u)
 	}
 	if modelsChanged && len(s.allModelsRoots(u)) > 0 {
-		s.RefreshAssets()
-		s.RefreshDevice()
+		s.refreshDeviceAndAssets()
 	}
 	res := s.Settings()
 	_ = s.Bus.Publish("settings.updated", res)

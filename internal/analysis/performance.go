@@ -106,37 +106,44 @@ func RequestTiming(row map[string]any) map[string]any {
 	}
 
 	capture := row["arrival_capture"]
-	arrivals := asMapSlice(row["block_arrivals"])
 	var l05Reason any
-	if capture == nil {
-		l05Reason = "evidence_missing"
-	} else if !isTruthy(asMap(capture)["streaming"]) {
-		l05Reason = "not_streaming"
-	} else if len(arrivals) < 2 {
-		l05Reason = "insufficient_blocks"
-	}
-	intervals := []any{}
-	floatIntervals := []float64{}
-	if l05Reason == nil {
-		intervals = make([]any, 0, len(arrivals)-1)
-		floatIntervals = make([]float64, 0, len(arrivals)-1)
-		for i := 0; i+1 < len(arrivals); i++ {
-			aNS, _ := strictInt(arrivals[i]["monotonic_ns"])
-			bNS, _ := strictInt(arrivals[i+1]["monotonic_ns"])
-			deltaMS := float64(bNS-aNS) / 1e6
-			intervals = append(intervals, deltaMS)
-			floatIntervals = append(floatIntervals, deltaMS)
-		}
-	}
 	var l05Source any
 	if isTruthy(capture) {
 		l05Source = "decoded_delta"
+	}
+	intervals := []any{}
+	var l05Dist map[string]any
+	if capture == nil {
+		l05Reason = "evidence_missing"
+		l05Dist = Distribution(nil)
+	} else if !isTruthy(asMap(capture)["streaming"]) {
+		l05Reason = "not_streaming"
+		l05Dist = Distribution(nil)
+	} else if bi := asMap(row["block_intervals"]); bi != nil {
+		l05Dist, l05Reason = distributionFromBlockIntervals(bi)
+	} else {
+		arrivals := asMapSlice(row["block_arrivals"])
+		if len(arrivals) < 2 {
+			l05Reason = "insufficient_blocks"
+			l05Dist = Distribution(nil)
+		} else {
+			intervals = make([]any, 0, len(arrivals)-1)
+			floatIntervals := make([]float64, 0, len(arrivals)-1)
+			for i := 0; i+1 < len(arrivals); i++ {
+				aNS, _ := strictInt(arrivals[i]["monotonic_ns"])
+				bNS, _ := strictInt(arrivals[i+1]["monotonic_ns"])
+				deltaMS := float64(bNS-aNS) / 1e6
+				intervals = append(intervals, deltaMS)
+				floatIntervals = append(floatIntervals, deltaMS)
+			}
+			l05Dist = Distribution(floatIntervals)
+		}
 	}
 	result["L05"] = map[string]any{
 		"unit":         "ms",
 		"reason":       l05Reason,
 		"intervals":    intervals,
-		"distribution": Distribution(floatIntervals),
+		"distribution": l05Dist,
 		"source":       l05Source,
 	}
 
@@ -144,6 +151,35 @@ func RequestTiming(row map[string]any) map[string]any {
 		result[code] = metric
 	}
 	return result
+}
+
+func distributionFromBlockIntervals(bi map[string]any) (map[string]any, any) {
+	count, _ := strictInt(bi["count"])
+	if count <= 0 {
+		return Distribution(nil), "insufficient_blocks"
+	}
+	minVal, _ := strictFiniteFloat(bi["min_ms"])
+	p50Val, _ := strictFiniteFloat(bi["p50_ms"])
+	maxVal, _ := strictFiniteFloat(bi["max_ms"])
+	var p95Val, p95Reason any
+	if count >= 20 {
+		if v, ok := strictFiniteFloat(bi["p95_ms"]); ok {
+			p95Val = v
+		}
+	} else {
+		p95Reason = "insufficient_samples"
+	}
+	return map[string]any{
+		"sample_count":    int(count),
+		"excluded":        0,
+		"min":             minVal,
+		"p50":             p50Val,
+		"p95":             p95Val,
+		"max":             maxVal,
+		"quantile_method": "nearest_rank.phase2.v1",
+		"p95_reason":      p95Reason,
+		"p95_exploratory": count >= 20 && count < 100,
+	}, nil
 }
 
 func metricSummary(code string, timings []map[string]any, totalRows int) map[string]any {

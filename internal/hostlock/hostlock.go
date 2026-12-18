@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 )
 
 // Lock holds an exclusive host-wide lock paired with its crash-persistent state file.
@@ -15,6 +16,7 @@ type Lock struct {
 	handle       *osLockHandle
 	state        State
 	localService *LocalService
+	writes       atomic.Int64
 }
 
 // Acquire takes a non-blocking exclusive host lock, initializes a missing state file
@@ -93,8 +95,17 @@ func (l *Lock) Write(next State) error {
 	if err := publishStateBytes(l.statePath, raw, true); err != nil {
 		return err
 	}
+	l.writes.Add(1)
 	l.state = next.clone()
 	return nil
+}
+
+// WriteCount returns the number of atomic host-state.json writes published by this Lock handle.
+func (l *Lock) WriteCount() int64 {
+	if l == nil {
+		return 0
+	}
+	return l.writes.Load()
 }
 
 // MarkDirty records an active dirty session bound to a specific server process identity

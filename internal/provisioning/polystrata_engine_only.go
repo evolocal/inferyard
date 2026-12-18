@@ -161,7 +161,7 @@ func (p *psEngineOnlyPlan) installPackages(ctx context.Context, venvPy, effBacke
 	if p.pf.VenvCreator != nil && p.pf.VenvCreator.Kind == "uv" {
 		uvExe = p.pf.VenvCreator.Executable
 	} else if p.pf.VenvCreator == nil || p.pf.VenvCreator.Explicit {
-		uvExe = psFindUVExecutable(ctx, p.opts.Env, sys, false, true)
+		uvExe = psFindUVExecutable(ctx, p.opts.Env, sys, true, true)
 	}
 	s3, st := 3, 4
 	p.opts.Emitter.Emit("setup_engine", 0, nil, &s3, &st, nil, "installing runtime packages", true)

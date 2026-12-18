@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
-	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -290,16 +289,6 @@ func IsSupportedModelURL(raw string) bool {
 	return validSource(raw) || validDirectorySource(raw) || IsResolvableModelURL(raw)
 }
 
-func parseModelResolveMap(details map[string]any) (inferyard.ModelResolve, error) {
-	clean := maps.Clone(details)
-	delete(clean, "directory_assets")
-	raw, err := commandEnvelope("model resolve", "resolved", "complete", nil, clean)
-	if err != nil {
-		return inferyard.ModelResolve{}, err
-	}
-	return inferyard.ParseModelResolve(raw)
-}
-
 func (s *Service) ResolveModelURL(ctx context.Context, rawURL, tokenEnv string) (inferyard.ModelResolve, *ApiError) {
 	if !IsResolvableModelURL(rawURL) || (tokenEnv != "" && !envName.MatchString(tokenEnv)) {
 		return inferyard.ModelResolve{}, Err("invalid_request")
@@ -317,15 +306,14 @@ func (s *Service) ResolveModelURL(ctx context.Context, rawURL, tokenEnv string) 
 	if strings.Contains(rawURL, "/tree/") {
 		opts.Kind = "directory"
 	}
-	details, err := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
+	resolved, err := runProvisioningTyped(s, ctx, func(callCtx context.Context) (provisioning.ModelResolve, error) {
 		return resolveModelURL(callCtx, opts)
 	})
 	if err != nil {
 		apiErr, _ := provisioningErrorToAPI(ctx, err)
 		return inferyard.ModelResolve{}, apiErr
 	}
-	resolved, parseErr := parseModelResolveMap(details)
-	if parseErr != nil {
+	if resolved.Validate() != nil {
 		return inferyard.ModelResolve{}, Err("internal_error")
 	}
 	return resolved, nil

@@ -213,7 +213,7 @@ func canRemoveSingleGGUFDir(parent, matchedRoot, ggufName string) bool {
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() ||
-			(name != ggufName && name != "source.json" && name != "model-assets.json" && !strings.HasSuffix(name, ".part")) {
+			(name != ggufName && name != "source.json" && !strings.HasSuffix(name, ".part")) {
 			return false
 		}
 	}
@@ -459,9 +459,9 @@ func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir boo
 }
 
 func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {
-	if s.assets.Parsed == nil && len(s.assets.Snapshot) > 0 {
-		if parsed, err := inferyard.ParseAssetScan(s.assets.Snapshot); err == nil {
-			s.assets.Parsed = &parsed
+	if s.assets.Parsed == nil {
+		if parsed, err := s.assets.AssetScan(); err == nil && parsed != nil {
+			s.assets.Parsed = parsed
 		}
 	}
 	if s.assets.Parsed == nil {

@@ -7,12 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"inferyard/internal/engines"
+	"inferyard/internal/supervisor"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 )
 
@@ -147,87 +147,8 @@ func OpenPathInOS(path string) error {
 	return openPathFunc(cmd, path)
 }
 
-func formatPreloadFailureItem(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return strings.TrimSpace(x)
-	case map[string]any:
-		if len(x) == 0 {
-			return ""
-		}
-		for _, k := range []string{"error", "message", "detail", "reason"} {
-			if s, ok := x[k].(string); ok && strings.TrimSpace(s) != "" {
-				if m, _ := x["model"].(string); strings.TrimSpace(m) != "" {
-					return strings.TrimSpace(m) + ": " + strings.TrimSpace(s)
-				}
-				return strings.TrimSpace(s)
-			}
-		}
-		if raw, err := json.Marshal(x); err == nil {
-			return string(raw)
-		}
-	}
-	return strings.TrimSpace(fmt.Sprint(v))
-}
-
-func formatPreloadFailureSlice(items []any, fallback string) string {
-	if len(items) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(items))
-	for _, item := range items {
-		if s := formatPreloadFailureItem(item); s != "" {
-			parts = append(parts, s)
-		}
-	}
-	return sanitizeErrorDetail(cmp.Or(strings.Join(parts, "; "), fallback))
-}
-
-func formatPreloadFailureMap(entries map[string]any) string {
-	if len(entries) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(entries))
-	for k := range entries {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		if s := formatPreloadFailureItem(entries[k]); s != "" {
-			parts = append(parts, k+": "+s)
-		} else {
-			parts = append(parts, k)
-		}
-	}
-	return sanitizeErrorDetail(strings.Join(parts, "; "))
-}
-
 func formatPreloadFailures(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	var val any
-	if json.Unmarshal(trimmed, &val) != nil {
-		return sanitizeErrorDetail(string(trimmed))
-	}
-	switch v := val.(type) {
-	case nil:
-		return ""
-	case bool:
-		return pickStr(v, "preload failed", "")
-	case string:
-		return sanitizeErrorDetail(v)
-	case []any:
-		return formatPreloadFailureSlice(v, string(trimmed))
-	case map[string]any:
-		return formatPreloadFailureMap(v)
-	default:
-		return sanitizeErrorDetail(fmt.Sprint(v))
-	}
+	return sanitizeErrorDetail(supervisor.FormatPreloadFailures(raw, maxErrorDetailBytes))
 }
 
 func entryUsesMLXVLMServer(e *engineEntry) bool {

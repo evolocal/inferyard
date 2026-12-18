@@ -44,7 +44,8 @@ type BoundaryGuard struct {
 	envFn      func(ctx context.Context, constants map[string]any) (map[string]any, error)
 	collector  string
 
-	mu sync.Mutex
+	mu        sync.Mutex
+	envConsts map[string]any
 }
 
 // BoundaryGuardOptions configures BoundaryGuard.
@@ -53,9 +54,12 @@ type BoundaryGuardOptions struct {
 	ServerPID         int
 	ProcessStartTicks int64
 	ProcRoot          string
+	BootID            string
 	ClockNS           func() int64
 	TicksPerSecond    int64
 	EnvironmentFn     func(ctx context.Context, constants map[string]any) (map[string]any, error)
+	EnvConstants      map[string]any
+	StartEnvironment  map[string]any
 }
 
 // NewBoundaryGuard initializes a BoundaryGuard without writing prepare declarations yet.
@@ -78,7 +82,16 @@ func NewBoundaryGuard(opts BoundaryGuardOptions) *BoundaryGuard {
 			hz = detected
 		}
 	}
-	boot, _ := ReadBootID(opts.ProcRoot)
+	boot := opts.BootID
+	if boot == "" {
+		boot, _ = ReadBootID(opts.ProcRoot)
+	}
+	var envConsts map[string]any
+	if opts.EnvConstants != nil {
+		envConsts = cloneMap(opts.EnvConstants)
+	} else if opts.StartEnvironment != nil {
+		envConsts = CaptureEnvConstants(opts.StartEnvironment)
+	}
 	return &BoundaryGuard{
 		sink:       opts.Sink,
 		serverPID:  opts.ServerPID,
@@ -89,7 +102,18 @@ func NewBoundaryGuard(opts BoundaryGuardOptions) *BoundaryGuard {
 		clock:      clk,
 		envFn:      envFn,
 		collector:  ResourceCollectorID(opts.ProcRoot),
+		envConsts:  envConsts,
 	}
+}
+
+// SetEnvConstants updates the cached constant environment fields reused across Observe calls.
+func (g *BoundaryGuard) SetEnvConstants(consts map[string]any) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.envConsts = cloneMap(consts)
+	g.mu.Unlock()
 }
 
 // EmitPrepare writes the prepare-stage "boundary_observer" declaration to the sink.
@@ -116,9 +140,11 @@ func (g *BoundaryGuard) Observe(ctx context.Context, phase, requestID, boundary 
 	defer g.mu.Unlock()
 
 	started := g.clock()
-	envSnap, err := g.envFn(ctx, nil)
+	envSnap, err := g.envFn(ctx, g.envConsts)
 	if err != nil || envSnap == nil {
 		envSnap = map[string]any{}
+	} else if g.envConsts == nil && len(envSnap) > 0 {
+		g.envConsts = CaptureEnvConstants(envSnap)
 	}
 	cpuRow := CaptureExternalCPU(
 		g.serverPID, g.startTicks, g.bootID, g.tickRate, phase, requestID, g.clock, g.procRoot,

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/inferyard"
@@ -63,26 +62,6 @@ func (e *ApiError) Error() string {
 	return cmp.Or(e.Message, e.Code)
 }
 
-func exitError(out CommandOutput, err error) *ApiError {
-	if err != nil {
-		return apiErrorWithDetail("internal_error", cmp.Or(summarizeStderr(out.Stderr), sanitizeErrorDetail(err.Error())))
-	}
-	if out.ExitCode == 0 || out.ExitCode == 3 || out.ExitCode == 130 {
-		return nil
-	}
-	code := "cli_error"
-	if out.ExitCode == 2 {
-		code = "cli_blocked"
-	}
-	e := Err(code)
-	if r, p := inferyard.Parse(out.Stdout); p == nil {
-		populateCLIExecutionError(e, &r, out.Stderr)
-	} else {
-		populateCLIExecutionError(e, nil, out.Stderr)
-	}
-	return e
-}
-
 func (s *Service) Status() StatusResponse {
 	p := builtinCLIProbe()
 	s.mu.Lock()
@@ -110,49 +89,18 @@ func (s *Service) beginRefreshLocked(flag *bool) (UserSettings, []string, bool, 
 	return u, roots, true, nil
 }
 
-func deviceCheckEnvelope(execRes *platforms.DeviceCheckExecution) ([]byte, error) {
-	if execRes == nil {
-		return nil, errors.New("empty device-check execution")
-	}
-	var evidenceDir any
-	if execRes.EvidenceDir != "" {
-		evidenceDir = execRes.EvidenceDir
-	}
-	limits := execRes.Limitations
-	if limits == nil {
-		limits = []string{}
-	}
-	return canonicaljson.MarshalCompact(map[string]any{
-		"command": "device-check", "status": execRes.Status, "completeness": execRes.Completeness,
-		"run_id": nil, "evidence_dir": evidenceDir, "limitations": limits, "details": execRes.Details,
-	})
-}
-
 func parseDeviceRefreshResult(execRes *platforms.DeviceCheckExecution) (json.RawMessage, *ApiError) {
 	if execRes == nil {
 		return nil, Err("internal_error")
 	}
 	if execRes.ExitCode != 0 && execRes.ExitCode != 2 {
-		raw, err := deviceCheckEnvelope(execRes)
-		if err != nil {
-			return nil, Err("internal_error")
-		}
-		return nil, cmp.Or(exitError(CommandOutput{ExitCode: execRes.ExitCode, Stdout: raw}, nil), Err("cli_error"))
+		return nil, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
-	if execRes.Status == "" || execRes.Completeness == "" || execRes.Details == nil {
+	if execRes.Status == "" || execRes.Completeness == "" || platforms.ValidateDevicePreflightDetails(execRes.Details) != nil {
 		return nil, Err("internal_error")
 	}
 	detailsRaw, err := canonicaljson.MarshalCompact(execRes.Details)
 	if err != nil {
-		return nil, Err("internal_error")
-	}
-	res := inferyard.CommandResult{
-		Command:      "device-check",
-		Status:       execRes.Status,
-		Completeness: execRes.Completeness,
-		Details:      detailsRaw,
-	}
-	if _, err = inferyard.ParseDeviceCheck(res); err != nil {
 		return nil, Err("internal_error")
 	}
 	return detailsRaw, nil
@@ -177,6 +125,16 @@ func runDeviceRefresh(
 	fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error),
 	onPreliminary func(json.RawMessage),
 ) (json.RawMessage, *ApiError) {
+	return runDeviceRefreshWithModels(ctx, roots, nil, fn, onPreliminary)
+}
+
+func runDeviceRefreshWithModels(
+	ctx context.Context,
+	roots []string,
+	preScannedModels []map[string]any,
+	fn func(context.Context, platforms.InspectDeviceOptions) (*platforms.DeviceCheckExecution, error),
+	onPreliminary func(json.RawMessage),
+) (json.RawMessage, *ApiError) {
 	ctx = normalizeProgressCtx(ctx)
 	if ctx.Err() != nil {
 		return nil, Err("cancelled")
@@ -190,9 +148,10 @@ func runDeviceRefresh(
 		}
 	}
 	execRes, err := fn(ctx, platforms.InspectDeviceOptions{
-		ModelsRoots:   roots,
-		NoModelsRoots: len(roots) == 0,
-		OnPreliminary: hook,
+		ModelsRoots:      roots,
+		NoModelsRoots:    len(roots) == 0,
+		OnPreliminary:    hook,
+		PreScannedModels: preScannedModels,
 	})
 	if isContextCancelled(ctx, err) {
 		return nil, Err("cancelled")
@@ -279,6 +238,35 @@ func (s *Service) finishWizardDeviceCheck(execRes *platforms.DeviceCheckExecutio
 	return result, s.wizardFinalizeSuccess("device-check", nil)
 }
 
+func (s *Service) makeDevicePreliminaryHook(gen uint64, capturedAt string, needsPrelim bool) func(json.RawMessage) {
+	if !needsPrelim {
+		return nil
+	}
+	return func(prelim json.RawMessage) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if gen != s.deviceGeneration || len(s.device.Snapshot) > 0 {
+			return
+		}
+		s.device.Snapshot, s.device.CapturedAt = prelim, ptr(capturedAt)
+		s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": nil})
+	}
+}
+
+func (s *Service) commitDeviceRefresh(gen uint64, capturedAt string, snapshot json.RawMessage, failure *ApiError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.deviceGeneration {
+		return
+	}
+	s.device.Refreshing = false
+	if failure == nil {
+		s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = snapshot, ptr(capturedAt), nil
+	}
+	s.device.LastError = failure
+	s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": failure})
+}
+
 func (s *Service) RefreshDevice() *ApiError {
 	s.mu.Lock()
 	_, roots, ok, apiErr := s.beginRefreshLocked(&s.device.Refreshing)
@@ -288,34 +276,77 @@ func (s *Service) RefreshDevice() *ApiError {
 	}
 	gen, capturedAt, ctx, fn, needsPrelim := s.deviceGeneration, now(), s.ctx, inspectDevice, len(s.device.Snapshot) == 0
 	s.mu.Unlock()
-	var onPreliminary func(json.RawMessage)
-	if needsPrelim {
-		onPreliminary = func(prelim json.RawMessage) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if gen != s.deviceGeneration || len(s.device.Snapshot) > 0 {
-				return
-			}
-			s.device.Snapshot, s.device.CapturedAt = prelim, ptr(capturedAt)
-			s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": nil})
-		}
-	}
+	onPreliminary := s.makeDevicePreliminaryHook(gen, capturedAt, needsPrelim)
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, failure := runDeviceRefresh(ctx, roots, fn, onPreliminary)
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if gen != s.deviceGeneration {
-			return
-		}
-		s.device.Refreshing = false
-		if failure == nil {
-			s.device.Snapshot, s.device.CapturedAt, s.device.HostMemoryCapturedAt = snapshot, ptr(capturedAt), nil
-		}
-		s.device.LastError = failure
-		s.Bus.Publish("device.updated", map[string]any{"snapshot": s.device.Snapshot, "captured_at": s.device.CapturedAt, "error": failure})
+		devCtx := s.withWorkspaceModelCache(ctx)
+		snapshot, failure := runDeviceRefresh(devCtx, roots, fn, onPreliminary)
+		s.commitDeviceRefresh(gen, capturedAt, snapshot, failure)
 	}()
 	return nil
+}
+
+// refreshDeviceAndAssets runs a single model-root walk via scanAssets and feeds
+// the discovered GGUF inventory into inspectDevice so startup and root changes
+// do not traverse model directories twice concurrently.
+func (s *Service) refreshDeviceAndAssets() {
+	if scanAssetsStubbed || inspectDeviceStubbed {
+		_ = s.RefreshDevice()
+		_ = s.RefreshAssets()
+		return
+	}
+	s.mu.Lock()
+	if s.closing || (s.ctx != nil && s.ctx.Err() != nil) {
+		s.mu.Unlock()
+		return
+	}
+	if s.assets.AssetsRefreshing || s.device.Refreshing {
+		s.mu.Unlock()
+		_ = s.RefreshAssets()
+		_ = s.RefreshDevice()
+		return
+	}
+	u := clone(s.settings)
+	roots := s.allModelsRoots(u)
+	if len(roots) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.assets.AssetsRefreshing = true
+	s.device.Refreshing = true
+	s.postSetupWG.Add(1)
+	assetsGen, deviceGen := s.assetsGen, s.deviceGeneration
+	capturedAt, ctx := now(), s.ctx
+	scanFn, inspectFn := scanAssets, inspectDevice
+	needsPrelim := len(s.device.Snapshot) == 0
+	s.mu.Unlock()
+	s.evictRegistryCache()
+
+	onPreliminary := s.makeDevicePreliminaryHook(deviceGen, capturedAt, needsPrelim)
+	go func() {
+		defer s.postSetupWG.Done()
+		cachedCtx := s.withWorkspaceModelCache(ctx)
+		assetSnap, parsed, ggufModels, assetFailure := runAssetRefreshDetailed(cachedCtx, roots, scanFn)
+		s.mu.Lock()
+		if assetsGen == s.assetsGen {
+			s.assets.AssetsRefreshing = false
+			if assetFailure == nil {
+				s.assets.Snapshot, s.assets.Parsed, s.assets.CapturedAt, s.assets.AssetsError = assetSnap, parsed, ptr(now()), nil
+			} else {
+				s.assets.AssetsError = assetFailure
+			}
+			s.evictRegistryCache()
+			s.Bus.Publish("assets.updated", map[string]any{"snapshot": s.assets.Snapshot, "captured_at": s.assets.CapturedAt, "error": s.assets.AssetsError})
+		}
+		s.mu.Unlock()
+
+		var preScanned []map[string]any
+		if assetFailure == nil {
+			preScanned = ggufModels
+		}
+		devSnap, devFailure := runDeviceRefreshWithModels(cachedCtx, roots, preScanned, inspectFn, onPreliminary)
+		s.commitDeviceRefresh(deviceGen, capturedAt, devSnap, devFailure)
+	}()
 }
 
 func (s *Service) ConfigDir() string { return filepath.Dir(s.settingsPath) }

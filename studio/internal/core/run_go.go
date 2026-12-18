@@ -150,42 +150,40 @@ func payloadInt(v any) int {
 	return 0
 }
 
-func liveEventFromPayload(eventType string, payload map[string]any) (inferyard.LiveEvent, bool) {
+func liveInboxEventFromPayload(eventType string, payload map[string]any) (liveInboxEvent, bool) {
 	kind := cmp.Or(eventType, mapString(payload, "kind"))
 	if kind == "" {
-		return inferyard.LiveEvent{}, false
+		return liveInboxEvent{}, false
 	}
-	ev := inferyard.LiveEvent{
-		Kind:      kind,
-		RunID:     mapString(payload, "run_id"),
-		RunPath:   mapString(payload, "run_path"),
-		TrialID:   mapString(payload, "trial_id"),
-		Completed: payloadInt(payload["completed"]),
+	ev := liveInboxEvent{
+		LiveEvent: inferyard.LiveEvent{
+			Kind:      kind,
+			RunID:     mapString(payload, "run_id"),
+			RunPath:   mapString(payload, "run_path"),
+			TrialID:   mapString(payload, "trial_id"),
+			Completed: payloadInt(payload["completed"]),
+		},
 	}
 	if row, ok := payload["row"]; ok && row != nil {
-		ev.Row = encodeLiveEventRow(row)
+		switch r := row.(type) {
+		case map[string]any:
+			ev.rowMap = r
+		case json.RawMessage:
+			ev.Row = append(json.RawMessage(nil), r...)
+		case []byte:
+			ev.Row = append(json.RawMessage(nil), r...)
+		default:
+			if encoded, err := json.Marshal(r); err == nil {
+				ev.Row = encoded
+			}
+		}
 	}
 	return ev, true
 }
 
-func encodeLiveEventRow(row any) json.RawMessage {
-	switch r := row.(type) {
-	case json.RawMessage:
-		return append(json.RawMessage(nil), r...)
-	case []byte:
-		return append(json.RawMessage(nil), r...)
-	default:
-		encoded, err := json.Marshal(r)
-		if err != nil {
-			return nil
-		}
-		return encoded
-	}
-}
-
 func newInboxLiveEmitter(inbox *liveEventInbox) *evidence.LiveEventEmitter {
 	return evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
-		if ev, ok := liveEventFromPayload(eventType, payload); ok {
+		if ev, ok := liveInboxEventFromPayload(eventType, payload); ok {
 			inbox.push(ev)
 		}
 	})
@@ -223,16 +221,7 @@ func runtimeResultError(res iyruntime.RunResult) *ApiError {
 		code = "cli_blocked"
 	}
 	e := Err(code)
-	var rawDetails json.RawMessage
-	if len(res.Details) > 0 {
-		if encoded, err := json.Marshal(res.Details); err == nil {
-			rawDetails = encoded
-		}
-	}
-	populateCLIExecutionError(e, &inferyard.CommandResult{
-		Limitations: slices.Clone(res.Limitations),
-		Details:     rawDetails,
-	}, []byte(res.Stderr))
+	populateDirectExecutionErrorWithStderr(e, res.Limitations, res.Details, []byte(res.Stderr))
 	return e
 }
 
@@ -269,6 +258,8 @@ func IncompleteRunError(task RunTask) *ApiError {
 }
 
 func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) runExecResult {
+	s.releaseDBMemoryForModel(ctx)
+	wdb := s.workspaceDBForWrite()
 	rec := s.resolveRunRecovery(t)
 	if t.Task.Kind == "resume" {
 		opts := iyruntime.BatchRunOptions{
@@ -281,6 +272,7 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 			LiveEvents:          emitter,
 			StatePath:           s.hostStatePath,
 			ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+			WorkspaceDB:         wdb,
 		}
 		res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 			return getExecuteBatchRun()(callCtx, opts)
@@ -296,6 +288,7 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 		LiveEvents:          emitter,
 		StatePath:           s.hostStatePath,
 		ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+		WorkspaceDB:         wdb,
 	}
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 		return getExecuteSingleRun()(callCtx, opts)
@@ -386,15 +379,20 @@ func (s *Service) resolveRunRecovery(t *runEntry) dirtyRecovery {
 	return dirtyRecovery{}
 }
 
+type liveInboxEvent struct {
+	inferyard.LiveEvent
+	rowMap map[string]any
+}
+
 type liveEventInbox struct {
 	mu     sync.Mutex
-	events []inferyard.LiveEvent
+	events []liveInboxEvent
 	wake   chan struct{}
 }
 
 func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
 
-func (q *liveEventInbox) push(ev inferyard.LiveEvent) {
+func (q *liveEventInbox) push(ev liveInboxEvent) {
 	q.mu.Lock()
 	q.events = append(q.events, ev)
 	q.mu.Unlock()
@@ -404,7 +402,7 @@ func (q *liveEventInbox) push(ev inferyard.LiveEvent) {
 	}
 }
 
-func (q *liveEventInbox) drain() []inferyard.LiveEvent {
+func (q *liveEventInbox) drain() []liveInboxEvent {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.events) == 0 {
@@ -439,5 +437,6 @@ func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggre
 	if ctx.Err() != nil && t.Task.State == "cancelled" {
 		t.Task.Exit.ExitCode = inferyard.ExitCancelled
 	}
+	s.pruneTerminalRunsLocked()
 	s.state(t)
 }

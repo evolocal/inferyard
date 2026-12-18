@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"inferyard/internal/preparation"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 type ServicePreset struct {
@@ -176,6 +178,35 @@ func (s *Service) SaveServicePresetChecked(preset ServicePreset, allowOverwrite 
 	return s.saveServicePreset(preset, allowOverwrite)
 }
 
+func (s *Service) presetScopeKey() string {
+	return normalizeStudioScopeKey(s.currentWorkspaceRoot())
+}
+
+func (s *Service) ensurePresetsMigratedLocked(ctx context.Context, sdb *studioDB, scopeKey string, strict bool) error {
+	if sdb == nil {
+		return nil
+	}
+	legacyPath := s.presetsPath()
+	if legacyPath == "" {
+		return nil
+	}
+	if _, err := os.Lstat(legacyPath); os.IsNotExist(err) {
+		return nil
+	}
+	markerKey := "migrated:service_presets:" + scopeKey
+	if done, ok, err := sdb.getMeta(ctx, markerKey); err == nil && ok && done == "1" {
+		return nil
+	}
+	_, existing, err := loadServicePresets(legacyPath, strict)
+	if err != nil {
+		if strict {
+			return err
+		}
+		return nil
+	}
+	return sdb.importServicePresetsIfAbsent(ctx, scopeKey, existing, markerKey)
+}
+
 func (s *Service) saveServicePreset(preset ServicePreset, allowOverwrite bool) error {
 	normalized, err := normalizeServicePreset(preset)
 	if err != nil {
@@ -183,27 +214,24 @@ func (s *Service) saveServicePreset(preset ServicePreset, allowOverwrite bool) e
 	}
 	s.presetsMu.Lock()
 	defer s.presetsMu.Unlock()
-	targetPath, existing, err := loadServicePresets(s.presetsPath(), true)
-	if err != nil {
+	sdb, dbErr := s.studioDB(true)
+	if dbErr != nil || sdb == nil {
+		return Err("io_error")
+	}
+	scopeKey := s.presetScopeKey()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.ensurePresetsMigratedLocked(ctx, sdb, scopeKey, true); err != nil {
 		return err
 	}
-	updated, replaced := make([]ServicePreset, 0, len(existing)+1), false
-	for _, item := range existing {
-		if normalizePresetNodeID(item.NodeID) == normalized.NodeID &&
-			item.Model == normalized.Model && item.Engine == normalized.Engine &&
-			strings.TrimSpace(item.PresetName) == normalized.PresetName {
-			if !allowOverwrite {
-				return Conflict("preset_exists")
-			}
-			updated, replaced = append(updated, normalized), true
-		} else {
-			updated = append(updated, item)
-		}
+	existed, err := sdb.saveServicePreset(ctx, scopeKey, normalized, allowOverwrite)
+	if err != nil {
+		return Err("io_error")
 	}
-	if !replaced {
-		updated = append(updated, normalized)
+	if existed && !allowOverwrite {
+		return Conflict("preset_exists")
 	}
-	return writeServicePresetsFile(targetPath, updated)
+	return nil
 }
 
 func (s *Service) deleteNodeServicePresets(nodeID string, keys []ServicePresetKey) (int, error) {
@@ -211,37 +239,43 @@ func (s *Service) deleteNodeServicePresets(nodeID string, keys []ServicePresetKe
 		return 0, nil
 	}
 	wantNode := normalizePresetNodeID(nodeID)
-	targets := make(map[ServicePresetKey]bool, len(keys))
+	cleanKeys := make([]ServicePresetKey, 0, len(keys))
+	seen := make(map[ServicePresetKey]bool, len(keys))
 	for _, k := range keys {
 		norm := ServicePresetKey{strings.TrimSpace(k.Model), strings.TrimSpace(k.Engine), strings.TrimSpace(k.PresetName)}
-		if norm.Model != "" && norm.Engine != "" {
-			targets[norm] = true
+		if norm.Model != "" && norm.Engine != "" && !seen[norm] {
+			seen[norm] = true
+			cleanKeys = append(cleanKeys, norm)
 		}
 	}
-	if len(targets) == 0 {
+	if len(cleanKeys) == 0 {
 		return 0, nil
 	}
 	s.presetsMu.Lock()
 	defer s.presetsMu.Unlock()
-	targetPath, exists, err := resolveServicePresetsPath(s.presetsPath())
-	if err != nil || !exists {
-		return 0, err
-	}
-	_, existing, err := loadServicePresets(targetPath, true)
-	if err != nil {
-		return 0, err
-	}
-	kept, removed := make([]ServicePreset, 0, len(existing)), 0
-	for _, item := range existing {
-		key := ServicePresetKey{strings.TrimSpace(item.Model), strings.TrimSpace(item.Engine), strings.TrimSpace(item.PresetName)}
-		if normalizePresetNodeID(item.NodeID) == wantNode && targets[key] {
-			removed++
-			continue
+	legacyPath := s.presetsPath()
+	hasLegacy := false
+	if legacyPath != "" {
+		if _, err := os.Lstat(legacyPath); err == nil {
+			hasLegacy = true
 		}
-		kept = append(kept, item)
 	}
-	if removed == 0 {
+	sdb, dbErr := s.studioDB(hasLegacy)
+	if dbErr != nil {
+		return 0, Err("io_error")
+	}
+	if sdb == nil {
 		return 0, nil
 	}
-	return removed, writeServicePresetsFile(targetPath, kept)
+	scopeKey := s.presetScopeKey()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.ensurePresetsMigratedLocked(ctx, sdb, scopeKey, true); err != nil {
+		return 0, err
+	}
+	removed, err := sdb.deleteServicePresets(ctx, scopeKey, wantNode, cleanKeys)
+	if err != nil {
+		return 0, Err("io_error")
+	}
+	return removed, nil
 }

@@ -80,17 +80,12 @@ func readLlamaPrepareSourceVersion(entry registryEntry) string {
 	}
 	dir := filepath.Dir(binPath)
 	for _, root := range uniqueCleanPaths([]string{dir, filepath.Dir(dir)}) {
-		raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json"))
-		if err != nil {
+		meta, ok := readEnginePrepareMetaCached(filepath.Join(root, "engine-prepare.json"))
+		if !ok || strings.TrimSpace(meta.sourceURL) == "" {
 			continue
 		}
-		var doc struct {
-			SourceURL string `json:"source_url"`
-		}
-		if json.Unmarshal(raw, &doc) == nil && strings.TrimSpace(doc.SourceURL) != "" {
-			if tag := version.ExtractTagFromReleaseURL(doc.SourceURL); tag != "" {
-				return tag
-			}
+		if tag := version.ExtractTagFromReleaseURL(meta.sourceURL); tag != "" {
+			return tag
 		}
 	}
 	return ""
@@ -343,7 +338,7 @@ func detectLlamaDistribution(entry registryEntry, installedVersion, eligRelease 
 	if binPath := resolveEngineExecutablePath(entry); binPath != "" {
 		dir := filepath.Dir(binPath)
 		for _, root := range uniqueCleanPaths([]string{dir, filepath.Dir(dir)}) {
-			if raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json")); err == nil && strings.Contains(strings.ToLower(string(raw)), "prismml") {
+			if meta, ok := readEnginePrepareMetaCached(filepath.Join(root, "engine-prepare.json")); ok && meta.hasPrismML {
 				return "PrismML"
 			}
 		}

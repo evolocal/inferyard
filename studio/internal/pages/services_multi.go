@@ -149,7 +149,7 @@ func (s *viewState) removeExitedNotice(id string) {
 	s.syncExitedNotices(remaining)
 }
 
-func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
+func (s *viewState) applyServicesStateEvent(services []core.EngineState, eventID uint64) {
 	prev := s.managedServices
 	s.managedServices = services
 	s.pruneStoppedManagedDiscovery(prev, services)
@@ -158,6 +158,7 @@ func (s *viewState) applyServicesStateEvent(services []core.EngineState) {
 	} else if s.service != nil {
 		s.engineState = s.service.Engine()
 	}
+	s.runtimeRead.guard.PatchLocalServices(services, s.engineState, eventID)
 	if s.service != nil {
 		s.memorySummary = s.service.CurrentServiceMemorySummary()
 	}

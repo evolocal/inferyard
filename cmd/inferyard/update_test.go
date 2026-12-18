@@ -31,18 +31,18 @@ func newUpdateFixtureServer(t *testing.T, ver string, payload []byte, sumsOverri
 		sums = *sumsOverride
 	}
 
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var baseURL string
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reqCount.Add(1)
 		switch r.URL.Path {
 		case "/latest.json":
 			manifest := updateManifest{
 				TagName: "v" + ver,
 				Name:    "v" + ver,
-				HTMLURL: srv.URL + "/releases/tag/v" + ver,
+				HTMLURL: baseURL + "/releases/tag/v" + ver,
 				Assets: []updateReleaseAsset{
-					{Name: "SHA256SUMS", BrowserDownloadURL: srv.URL + "/SHA256SUMS", Size: int64(len(sums))},
-					{Name: asset, BrowserDownloadURL: srv.URL + "/" + asset, Size: int64(len(payload))},
+					{Name: "SHA256SUMS", BrowserDownloadURL: baseURL + "/SHA256SUMS", Size: int64(len(sums))},
+					{Name: asset, BrowserDownloadURL: baseURL + "/" + asset, Size: int64(len(payload))},
 				},
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -57,6 +57,8 @@ func newUpdateFixtureServer(t *testing.T, ver string, payload []byte, sumsOverri
 			http.NotFound(w, r)
 		}
 	}))
+	baseURL = "http://" + srv.Listener.Addr().String()
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv, &reqCount
 }

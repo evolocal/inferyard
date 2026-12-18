@@ -69,15 +69,12 @@ func SanitizeExtraArgsWithLAN(raw []string, lanAccess bool) ([]string, error) {
 	return cleaned, nil
 }
 
-func resolvePlanPort(plan map[string]any, override int) (int, error) {
+func resolvePlanEndpointPort(endpoint string, override int) (int, error) {
 	port := override
-	if port == 0 {
-		ep := strVal(plan["endpoint"])
-		if ep != "" {
-			if u, err := url.Parse(ep); err == nil && u.Port() != "" {
-				if parsed, pErr := strconv.Atoi(u.Port()); pErr == nil {
-					port = parsed
-				}
+	if port == 0 && endpoint != "" {
+		if u, err := url.Parse(endpoint); err == nil && u.Port() != "" {
+			if parsed, pErr := strconv.Atoi(u.Port()); pErr == nil {
+				port = parsed
 			}
 		}
 	}
@@ -87,41 +84,35 @@ func resolvePlanPort(plan map[string]any, override int) (int, error) {
 	return port, nil
 }
 
-// ApplyServiceParams applies validated runtime overrides (lan_access, gpu_layers, threads,
-// extra_args) onto a serve plan copy, writing polystrata-lan-config.json inside outDir
-// when needed, matching node/service_probe.py:apply_service_params.
-func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyParams) (map[string]any, error) {
-	if plan == nil {
-		return nil, errors.New("serve plan has invalid argv")
-	}
-	argv, ok := stringSliceFromAny(plan["argv"])
-	if !ok || len(argv) == 0 {
-		return nil, errors.New("serve plan has invalid argv")
+// ApplyServiceParamsTyped applies validated runtime overrides onto a typed ServePlan copy.
+func ApplyServiceParamsTyped(plan ServePlan, outDir string, params ServiceApplyParams) (ServePlan, error) {
+	if len(plan.Argv) == 0 {
+		return ServePlan{}, errors.New("serve plan has invalid argv")
 	}
 	if params.GPULayers != nil && *params.GPULayers < -1 {
-		return nil, errors.New("invalid_gpu_layers")
+		return ServePlan{}, errors.New("invalid_gpu_layers")
 	}
 	if params.Threads != nil && *params.Threads <= 0 {
-		return nil, errors.New("invalid_threads")
+		return ServePlan{}, errors.New("invalid_threads")
 	}
-	port, err := resolvePlanPort(plan, params.Port)
+	port, err := resolvePlanEndpointPort(plan.Endpoint, params.Port)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 	extraArgs, err := SanitizeExtraArgsWithLAN(params.ExtraArgs, params.LANAccess)
 	if err != nil {
-		return nil, err
+		return ServePlan{}, err
 	}
 
 	fam := strings.ToLower(strings.TrimSpace(params.Family))
 	if fam == "" {
-		fam = strings.ToLower(strings.TrimSpace(strVal(plan["family"])))
+		fam = strings.ToLower(strings.TrimSpace(plan.Family))
 	}
-	updated := append([]string(nil), argv...)
-	if fam == "mlx-lm" && (params.Formal || IsFormalMLXArgv(argv)) {
+	updated := append([]string(nil), plan.Argv...)
+	if fam == "mlx-lm" && (params.Formal || IsFormalMLXArgv(plan.Argv)) {
 		extraArgs, err = PrepareFormalMLXExtraArgs(extraArgs)
 		if err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 		if len(updated) > 1 {
 			updated = append([]string{updated[0]}, StripFormalMLXStandaloneArgs(updated[1:])...)
@@ -144,7 +135,7 @@ func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyP
 		if fam == "polystrata" {
 			updated, err = rewritePolystrataLANConfig(updated, outDir, "0.0.0.0")
 			if err != nil {
-				return nil, err
+				return ServePlan{}, err
 			}
 			hasHostFlag := false
 			for _, tok := range updated[1:] {
@@ -162,13 +153,31 @@ func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyP
 		endpoint = fmt.Sprintf("http://0.0.0.0:%d", port)
 	} else {
 		if err := validateHostArgs(updated[1:], false); err != nil {
-			return nil, err
+			return ServePlan{}, err
 		}
 	}
 
+	out := plan.Clone()
+	out.Argv = updated
+	out.Endpoint = endpoint
+	return out, nil
+}
+
+// ApplyServiceParams applies validated runtime overrides (lan_access, gpu_layers, threads,
+// extra_args) onto a serve plan copy, writing polystrata-lan-config.json inside outDir
+// when needed, matching node/service_probe.py:apply_service_params.
+func ApplyServiceParams(plan map[string]any, outDir string, params ServiceApplyParams) (map[string]any, error) {
+	typed, err := ServePlanFromMap(plan)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := ApplyServiceParamsTyped(typed, outDir, params)
+	if err != nil {
+		return nil, err
+	}
 	out := deepCopyMap(plan)
-	out["argv"] = updated
-	out["endpoint"] = endpoint
+	out["argv"] = applied.Argv
+	out["endpoint"] = applied.Endpoint
 	return out, nil
 }
 
@@ -221,9 +230,26 @@ func ResolveEngineDirBinary(engineDir string) string {
 	return ""
 }
 
+// PrepareServicePlanTyped resolves remotenode service parameters into a typed PrepareServePlanTyped call.
+func PrepareServicePlanTyped(ctx context.Context, params map[string]any, serviceDir string, port int) (ServePlan, error) {
+	opts, err := buildServicePlanOptions(params, serviceDir, port)
+	if err != nil {
+		return ServePlan{}, err
+	}
+	return PrepareServePlanTyped(ctx, opts)
+}
+
 // PrepareServicePlan resolves remotenode service parameters into a PrepareServePlan call,
 // matching node/service_probe.py:prepare_service_plan.
 func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir string, port int) (map[string]any, error) {
+	plan, err := PrepareServicePlanTyped(ctx, params, serviceDir, port)
+	if err != nil {
+		return nil, err
+	}
+	return plan.ToMap(), nil
+}
+
+func buildServicePlanOptions(params map[string]any, serviceDir string, port int) (ServePrepareOptions, error) {
 	explicitInst := strVal(params["installation"])
 	explicitRec := strVal(params["runtime_receipt"])
 	engine := explicitInst
@@ -266,21 +292,21 @@ func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir s
 		if n, ok := strictInt(rawCtx); ok {
 			ctxSize = int(n)
 		} else {
-			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+			return ServePrepareOptions{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 	}
 	formal := false
 	if rawFormal, exists := params["formal"]; exists && rawFormal != nil {
 		b, ok := rawFormal.(bool)
 		if !ok {
-			return nil, provisioning.NewPrepError("invalid_input", 2, nil)
+			return ServePrepareOptions{}, provisioning.NewPrepError("invalid_input", 2, nil)
 		}
 		formal = b
 	}
 	if installation != "" {
 		enginePath = ""
 	}
-	return PrepareServePlan(ctx, ServePrepareOptions{
+	return ServePrepareOptions{
 		ModelPath:          modelPath,
 		ContextSize:        ctxSize,
 		Port:               IntPtr(port),
@@ -289,5 +315,6 @@ func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir s
 		EnginePath:         enginePath,
 		RuntimeReceiptPath: runtimeReceipt,
 		Formal:             formal,
-	})
+		SkipWritePlan:      true,
+	}, nil
 }

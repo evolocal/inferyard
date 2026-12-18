@@ -272,9 +272,7 @@ func httpJSON(ctx context.Context, client *http.Client, method, endpoint string,
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second}
-	}
+	client = resolveCommunityHTTPClient(client, defaultCommunityHTTPClient)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

@@ -231,10 +231,11 @@ func (tr *trialRun) startSafety(runCtx context.Context, localEngine bool) error 
 		policy = asMap(exp["safety"])
 	}
 	if policy != nil {
-		tr.safety = NewSafetyGuard(tr.cfg, tr.store, SafetyOptions{
+		safetyOpts := SafetyOptions{
 			Policy: policy, Budget: asMap(exp["budget"]),
 			EnvironmentAdmission: asMap(exp["environment_admission"]),
-			DiskPath: tr.store.Dir(), EnvironmentFn: tr.deps.Environment,
+			DiskPath: tr.store.Dir(),
+			StartEnvironment: asMap(tr.identity["environment"]),
 			GuardFn: func(checkCtx context.Context, periodic bool) error {
 				if !periodic {
 					return nil
@@ -242,7 +243,11 @@ func (tr *trialRun) startSafety(runCtx context.Context, localEngine bool) error 
 				return tr.checkFilesAndService(checkCtx, tr.cfg, tr.files, true, true)
 			},
 			ClockNS: tr.clockNS,
-		})
+		}
+		if !tr.defaultEnvUsed {
+			safetyOpts.EnvironmentFn = tr.deps.Environment
+		}
+		tr.safety = NewSafetyGuard(tr.cfg, tr.store, safetyOpts)
 		if err := tr.store.Observe("safety_policy", "prepare", "", tr.safety.Metadata()); err != nil {
 			return err
 		}
@@ -251,6 +256,7 @@ func (tr *trialRun) startSafety(runCtx context.Context, localEngine bool) error 
 		if err := tr.guardBound(runCtx); err != nil {
 			return err
 		}
+		tr.initialGuardChecked = true
 	}
 	if tr.safety != nil {
 		tr.safety.StartMonitor(runCtx, tr.tripSafety)
@@ -275,8 +281,11 @@ func (tr *trialRun) prepareAdapterAndBudgets(runCtx context.Context) (map[string
 			seeder.SeedVerifiedBinding(tr.cfg, asMap(tr.identity["process"]))
 		}
 	}
-	if err := tr.guardBound(runCtx); err != nil {
-		return nil, nil, err
+	if !tr.initialGuardChecked {
+		if err := tr.guardBound(runCtx); err != nil {
+			return nil, nil, err
+		}
+		tr.initialGuardChecked = true
 	}
 	if tr.single {
 		if err := tr.deadline.Check(); err != nil {

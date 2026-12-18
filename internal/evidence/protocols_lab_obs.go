@@ -9,10 +9,8 @@ import (
 
 const (
 	// LabProtocolVersion is the frozen lab_observation.v1 wire protocol identifier.
-	LabProtocolVersion     = "lab_observation.v1"
-	maxLabResponseBytes    = 2 * 1024 * 1024
-	maxGenerationWireBytes = 16 * 1024 * 1024
-	maxSSEFrameBytes       = 256 * 1024
+	LabProtocolVersion  = "lab_observation.v1"
+	maxLabResponseBytes = 2 * 1024 * 1024
 )
 
 var (

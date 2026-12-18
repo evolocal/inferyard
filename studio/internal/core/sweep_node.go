@@ -363,21 +363,21 @@ func recentDeviceSweepHardware(dev DeviceResponse, osName, arch string, engineNa
 	return buildSweepHardware(hw, *dev.CapturedAt, osName, arch, engineNames, versions), true
 }
 
-func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID string, engineNames []string) (SweepHardware, *ApiError) {
+func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID string, engineNames []string) (SweepHardware, bool, *ApiError) {
 	if ctx.Err() != nil {
-		return SweepHardware{}, sweepContextError(ctx)
+		return SweepHardware{}, false, sweepContextError(ctx)
 	}
 	if isLocalNode(nodeID) {
 		versions, ok := sweepLocalEngineVersions(s.registry(), engineNames)
 		if !ok {
-			return SweepHardware{}, Err("not_found")
+			return SweepHardware{}, false, Err("not_found")
 		}
 		s.mu.Lock()
 		noBusy := len(s.sweepBusyServicesLocked()) == 0
 		s.mu.Unlock()
 		if noBusy {
 			if out, ok := recentDeviceSweepHardware(s.Device(), goruntime.GOOS, goruntime.GOARCH, engineNames, versions); ok {
-				return out, nil
+				return out, false, nil
 			}
 		}
 	} else if snap, apiErr := s.onlineNode(nodeID); apiErr == nil {
@@ -385,12 +385,13 @@ func (s *Service) captureSweepHardwareRecentOn(ctx context.Context, nodeID strin
 			if versions, ok := sweepRemoteEngineVersions(snap, engineNames); ok {
 				osName, arch, _ := strings.Cut(snap.Record.Platform, "/")
 				if out, ok := recentDeviceSweepHardware(snap.DeviceSnapshot, osName, arch, engineNames, versions); ok {
-					return out, nil
+					return out, false, nil
 				}
 			}
 		}
 	}
-	return s.captureSweepHardwareOn(ctx, nodeID, engineNames, time.Now())
+	hw, apiErr := s.captureSweepHardwareOn(ctx, nodeID, engineNames, time.Now())
+	return hw, true, apiErr
 }
 
 func (s *Service) captureSweepHardwareOn(ctx context.Context, nodeID string, engineNames []string, after time.Time) (SweepHardware, *ApiError) {

@@ -8,19 +8,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"inferyard/internal/store"
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 1
+const currentSchemaVersion = 2
 
 // Store owns the narrow single-writer SQLite WAL database (services + jobs only)
 // for one inferyardd owner instance. All methods run bounded SQL with zero network
 // or subprocess IO inside transactions.
 type Store struct {
-	db   *sql.DB
-	path string
+	db           *sql.DB
+	path         string
+	checkpointMu sync.Mutex
 }
 
 // OpenStore opens dbPath as a single-writer SQLite WAL database and runs forward migrations.
@@ -34,6 +37,8 @@ func OpenStore(dbPath string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -63,6 +68,10 @@ func configureSQLitePragmas(ctx context.Context, db *sql.DB) error {
 		"PRAGMA synchronous=FULL;",
 		"PRAGMA busy_timeout=5000;",
 		"PRAGMA foreign_keys=ON;",
+		"PRAGMA cache_size=-1024;",
+		"PRAGMA temp_store=FILE;",
+		"PRAGMA mmap_size=0;",
+		"PRAGMA wal_autocheckpoint=0;",
 	} {
 		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("apply %s: %w", stmt, err)
@@ -71,11 +80,38 @@ func configureSQLitePragmas(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// Close closes the underlying SQLite connection.
+func (s *Store) maybeCheckpoint(ctx context.Context) {
+	if s == nil || s.db == nil || s.path == "" {
+		return
+	}
+	info, err := os.Stat(s.path + "-wal")
+	if err != nil || info.Size() < store.DefaultWALTruncateThresholdBytes {
+		return
+	}
+	s.checkpointMu.Lock()
+	defer s.checkpointMu.Unlock()
+	info, err = os.Stat(s.path + "-wal")
+	if err != nil || info.Size() < store.DefaultWALTruncateThresholdBytes {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var busy, logFrames, checkpointed int
+	_ = s.db.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
+	_, _ = s.db.ExecContext(ctx, "PRAGMA shrink_memory;")
+}
+
+// Close checkpoints the WAL, shrinks SQLite memory, and closes the underlying connection.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	var busy, logFrames, checkpointed int
+	_ = s.db.QueryRowContext(closeCtx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
+	_, _ = s.db.ExecContext(closeCtx, "PRAGMA shrink_memory;")
+	cancel()
 	return s.db.Close()
 }
 
@@ -110,9 +146,15 @@ func (s *Store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
+	if version < 2 {
+		if err := applySchemaV2(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit migration: %w", err)
 	}
+	s.maybeCheckpoint(ctx)
 	return nil
 }
 
@@ -149,6 +191,26 @@ func applySchemaV1(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
+func applySchemaV2(ctx context.Context, tx *sql.Tx) error {
+	ddl := []string{
+		`ALTER TABLE services ADD COLUMN endpoint TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN engine TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN port INTEGER NOT NULL DEFAULT 0;`,
+		`ALTER TABLE services ADD COLUMN log_file TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN workers_json TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN extra_args_json TEXT NOT NULL DEFAULT '';`,
+		`ALTER TABLE services ADD COLUMN origin TEXT NOT NULL DEFAULT '';`,
+		`PRAGMA user_version = 2;`,
+	}
+	for _, stmt := range ddl {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("migrate v2: %w", err)
+		}
+	}
+	return nil
+}
+
 // UpsertService persists a service record inside a single short SQLite statement.
 func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 	args := rec.Args
@@ -159,11 +221,29 @@ func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 	if err != nil {
 		return err
 	}
+	var workersJSON string
+	if len(rec.Workers) > 0 {
+		raw, mErr := json.Marshal(rec.Workers)
+		if mErr != nil {
+			return mErr
+		}
+		workersJSON = string(raw)
+	}
+	var extraArgsJSON string
+	if len(rec.ExtraArgs) > 0 {
+		raw, mErr := json.Marshal(rec.ExtraArgs)
+		if mErr != nil {
+			return mErr
+		}
+		extraArgsJSON = string(raw)
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO services (
 			service_id, owner_client_id, owner_kind, cmd, args_json,
-			pid, start_ticks, retention, state, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			pid, start_ticks, retention, state,
+			endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(service_id) DO UPDATE SET
 			owner_client_id = excluded.owner_client_id,
 			owner_kind = excluded.owner_kind,
@@ -173,11 +253,25 @@ func (s *Store) UpsertService(ctx context.Context, rec ServiceRecord) error {
 			start_ticks = excluded.start_ticks,
 			retention = excluded.retention,
 			state = excluded.state,
+			endpoint = excluded.endpoint,
+			model = excluded.model,
+			engine = excluded.engine,
+			port = excluded.port,
+			log_file = excluded.log_file,
+			workers_json = excluded.workers_json,
+			extra_args_json = excluded.extra_args_json,
+			origin = excluded.origin,
 			created_at = excluded.created_at,
 			updated_at = excluded.updated_at;
 	`, rec.ServiceID, rec.OwnerClientID, rec.OwnerKind, rec.Cmd, string(argsJSON),
-		rec.PID, rec.StartTicks, rec.Retention, rec.State, rec.CreatedAt, rec.UpdatedAt)
-	return err
+		rec.PID, rec.StartTicks, rec.Retention, rec.State,
+		rec.Endpoint, rec.Model, rec.Engine, rec.Port, rec.LogFile, workersJSON, extraArgsJSON, rec.Origin,
+		rec.CreatedAt, rec.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	s.maybeCheckpoint(ctx)
+	return nil
 }
 
 // UpdateServiceStateIfMatch updates a service row's state and updated_at ONLY when the
@@ -200,6 +294,7 @@ func (s *Store) UpdateServiceStateIfMatch(
 	if err != nil {
 		return false, err
 	}
+	s.maybeCheckpoint(ctx)
 	return affected > 0, nil
 }
 
@@ -207,7 +302,9 @@ func (s *Store) UpdateServiceStateIfMatch(
 func (s *Store) GetService(ctx context.Context, serviceID string) (ServiceRecord, bool, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT service_id, owner_client_id, owner_kind, cmd, args_json,
-		       pid, start_ticks, retention, state, created_at, updated_at
+		       pid, start_ticks, retention, state,
+		       endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+		       created_at, updated_at
 		FROM services WHERE service_id = ?;
 	`, serviceID)
 	rec, err := scanServiceRow(row)
@@ -224,7 +321,9 @@ func (s *Store) GetService(ctx context.Context, serviceID string) (ServiceRecord
 func (s *Store) ListServices(ctx context.Context) ([]ServiceRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT service_id, owner_client_id, owner_kind, cmd, args_json,
-		       pid, start_ticks, retention, state, created_at, updated_at
+		       pid, start_ticks, retention, state,
+		       endpoint, model, engine, port, log_file, workers_json, extra_args_json, origin,
+		       created_at, updated_at
 		FROM services ORDER BY created_at ASC, service_id ASC;
 	`)
 	if err != nil {
@@ -252,7 +351,11 @@ func (s *Store) InsertJob(ctx context.Context, rec JobRecord) error {
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique constraint") {
 		return fmt.Errorf("%w: %s", ErrJobAlreadyExists, rec.JobID)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	s.maybeCheckpoint(ctx)
+	return nil
 }
 
 // CancelJob transitions a queued or running job to cancelled and returns the updated row.
@@ -287,6 +390,7 @@ func (s *Store) CancelJob(ctx context.Context, jobID, updatedAt string) (JobReco
 	if err := tx.Commit(); err != nil {
 		return JobRecord{}, err
 	}
+	s.maybeCheckpoint(ctx)
 	return rec, nil
 }
 
@@ -313,6 +417,7 @@ func (s *Store) CancelQueuedJobsByOwner(ctx context.Context, ownerClientID, upda
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.maybeCheckpoint(ctx)
 	return ids, nil
 }
 
@@ -365,10 +470,12 @@ type rowScanner interface {
 
 func scanServiceRow(scanner rowScanner) (ServiceRecord, error) {
 	var rec ServiceRecord
-	var argsJSON string
+	var argsJSON, workersJSON, extraArgsJSON string
 	err := scanner.Scan(
 		&rec.ServiceID, &rec.OwnerClientID, &rec.OwnerKind, &rec.Cmd, &argsJSON,
-		&rec.PID, &rec.StartTicks, &rec.Retention, &rec.State, &rec.CreatedAt, &rec.UpdatedAt,
+		&rec.PID, &rec.StartTicks, &rec.Retention, &rec.State,
+		&rec.Endpoint, &rec.Model, &rec.Engine, &rec.Port, &rec.LogFile, &workersJSON, &extraArgsJSON, &rec.Origin,
+		&rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if err != nil {
 		return ServiceRecord{}, err
@@ -376,6 +483,16 @@ func scanServiceRow(scanner rowScanner) (ServiceRecord, error) {
 	if argsJSON != "" {
 		if err := json.Unmarshal([]byte(argsJSON), &rec.Args); err != nil {
 			return ServiceRecord{}, fmt.Errorf("decode args_json: %w", err)
+		}
+	}
+	if trimmed := strings.TrimSpace(workersJSON); trimmed != "" && trimmed != "null" && trimmed != "[]" {
+		if err := json.Unmarshal([]byte(trimmed), &rec.Workers); err != nil {
+			return ServiceRecord{}, fmt.Errorf("decode workers_json: %w", err)
+		}
+	}
+	if trimmed := strings.TrimSpace(extraArgsJSON); trimmed != "" && trimmed != "null" && trimmed != "[]" {
+		if err := json.Unmarshal([]byte(trimmed), &rec.ExtraArgs); err != nil {
+			return ServiceRecord{}, fmt.Errorf("decode extra_args_json: %w", err)
 		}
 	}
 	return rec, nil

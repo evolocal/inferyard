@@ -17,8 +17,23 @@ import (
 type parityFixtureSet struct {
 	ToolVersion string
 	V2Sealed    string
-	V1Sealed    string
 	V2Unsealed  string
+}
+
+func generateParityFixtures(t *testing.T) parityFixtureSet {
+	t.Helper()
+	base, err := evidence.ResolvePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bndPath, bnd, answers := buildStudioFixtureBundle(t, base)
+	v2Sealed := buildStudioV2Run(t, filepath.Join(base, "v2-sealed-root"), "parity-v2-sealed", true, "parity-model-v2", bndPath, bnd, answers)
+	v2Unsealed := buildStudioV2Run(t, filepath.Join(base, "v2-unsealed-root"), "parity-v2-unsealed", false, "parity-unsealed", bndPath, bnd, answers)
+	return parityFixtureSet{
+		ToolVersion: "0.1.0-test",
+		V2Sealed:    v2Sealed,
+		V2Unsealed:  v2Unsealed,
+	}
 }
 
 func reportingSyntheticEnv() map[string]any {

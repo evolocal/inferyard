@@ -1,7 +1,7 @@
 package pages
 
 import (
-	"math"
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -43,64 +43,22 @@ func resolveCatalogBindingForRun(candidates []string) (string, string) {
 }
 
 func buildSubmissionFromReportRun(runDir string, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
-	in := community.StudioRunInput{
-		Diagnostic:              run.Diagnostic,
-		Model:                   run.Model,
-		BundleLabel:             run.Facets.BundleLabel,
-		EngineAdapter:           run.Profile.Engine.Adapter,
-		EngineBackend:           run.Profile.Engine.Backend,
-		MachineMemoryTotalBytes: run.Profile.Machine.MemoryTotalBytes,
-		QualityComplete:         run.Dashboard.Quality.Complete,
-		SampledPeakRSSBytes:     run.Dashboard.SampledPeakRSSBytes,
-		SampledPeakGPUBytes:     run.Dashboard.SampledPeakGPUMemoryBytes,
-		LatencyP50Ms:            run.Dashboard.Latency.P50,
-		LatencyP95Ms:            run.Dashboard.Latency.P95,
-		ContextSize:             run.ContextSize,
-	}
-	if run.Profile.Engine.Family != nil {
-		in.EngineFamily = *run.Profile.Engine.Family
-	}
-	if run.Profile.Machine.GPU != nil {
-		in.MachineGPU = *run.Profile.Machine.GPU
-	}
-	if run.Profile.Machine.CPU != nil {
-		in.MachineCPU = *run.Profile.Machine.CPU
-	}
-	if run.Dashboard.Throughput != nil {
-		in.DecodeTokensPerSecond = run.Dashboard.Throughput.DecodeTokensPerSecond
-		in.OutputTokensPerSecond = run.Dashboard.Throughput.OutputTokensPerSecond
-	}
-	if run.Dashboard.Quality.Numerator != nil {
-		v := int64(*run.Dashboard.Quality.Numerator)
-		in.QualityNumerator = &v
-	}
-	if run.Dashboard.Quality.Denominator != nil {
-		v := int64(*run.Dashboard.Quality.Denominator)
-		in.QualityDenominator = &v
-	}
-	if len(run.Dashboard.Categories) > 0 {
-		cats := make(map[string]community.CategoryScore, len(run.Dashboard.Categories))
-		for _, c := range run.Dashboard.Categories {
-			if c.Rate.Numerator == nil || c.Rate.Denominator == nil || *c.Rate.Denominator < 1 || *c.Rate.Numerator < 0 || *c.Rate.Numerator > *c.Rate.Denominator {
-				continue
-			}
-			p, tot := int(*c.Rate.Numerator), int(*c.Rate.Denominator)
-			cats[c.ID] = community.CategoryScore{
-				Passed:   p,
-				Total:    tot,
-				PassRate: math.Round(float64(p)/float64(tot)*10000) / 10000,
-			}
-		}
-		if len(cats) > 0 {
-			in.CategoryScores = cats
-		}
-	}
+	return buildSubmissionFromReportRunWithService(nil, runDir, run, visibility, note)
+}
+
+func buildSubmissionFromReportRunWithService(svc *core.Service, runDir string, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
 	if visibility != "anonymous" {
 		visibility = "public"
 	}
-	return community.ProjectStudioRun(runDir, in, community.ProjectOptions{
+	opts := community.ProjectOptions{
 		Visibility:   visibility,
 		Note:         note,
 		TruncateNote: true,
-	})
+		RunID:        run.Source.RunID,
+	}
+	if svc != nil {
+		return svc.ProjectReportRunForCommunity(context.Background(), runDir, run, opts)
+	}
+	in := community.StudioRunInputFromReportRun(run)
+	return community.ProjectStudioRun(runDir, in, opts)
 }

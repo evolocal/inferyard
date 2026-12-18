@@ -5,26 +5,12 @@ import (
 	"path/filepath"
 	"slices"
 
-	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
 )
 
-var (
-	coreFilesV1 = []string{
-		"run.json", "plan.json", "selection.json", "config.frozen.json",
-		"bundle.json", "events.jsonl", "memory.jsonl",
-	}
-	coreFilesV2 = []string{
-		"inputs.json", "observations.jsonl", "request-bodies.jsonl",
-		"events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl",
-	}
-)
-
-func coreFileList(layoutVersion int) []string {
-	if layoutVersion == evidence.LayoutVersionV2 {
-		return coreFilesV2
-	}
-	return coreFilesV1
+var coreFilesV2 = []string{
+	"inputs.json", "observations.jsonl", "request-bodies.jsonl",
+	"events.jsonl", "memory.jsonl", "environment.jsonl", "schedule.jsonl",
 }
 
 type validatedInputs struct {
@@ -46,11 +32,6 @@ func loadAndValidateInputs(root string, ev *evidence.TrialEvidence) (*validatedI
 		}
 		if err := evidence.RequireCore(doc, kind); err != nil {
 			return nil, err
-		}
-		if ev.LayoutVersion() == evidence.LayoutVersionV1 {
-			if err := validateV1Input(kind, doc); err != nil {
-				return nil, evidence.NewEvidenceError("invalid_trial_input")
-			}
 		}
 		docs[kind] = doc
 	}
@@ -127,7 +108,7 @@ func loadAndValidateInputs(root string, ev *evidence.TrialEvidence) (*validatedI
 			}
 		}
 		files := asMap(m["files"])
-		if m["run_id"] != run["run_id"] || !hasAllFiles(files, coreFileList(ev.LayoutVersion())) {
+		if m["run_id"] != run["run_id"] || !hasAllFiles(files, coreFilesV2) {
 			return nil, evidence.NewEvidenceError("manifest_missing_core_identity")
 		}
 	}
@@ -135,32 +116,6 @@ func loadAndValidateInputs(root string, ev *evidence.TrialEvidence) (*validatedI
 		run: run, plan: plan, selection: selection, config: config, bundle: bundle,
 		trial: trial, workload: workload,
 	}, nil
-}
-
-func validateV1Input(kind string, doc map[string]any) error {
-	if doc == nil {
-		return &ContractError{Field: kind, Reason: "must be object"}
-	}
-	if sv, ok := strictInt(doc["schema_version"]); !ok || sv != SchemaVersion {
-		return &ContractError{Field: kind + ".schema_version", Reason: "unsupported schema version"}
-	}
-	switch kind {
-	case "bundle":
-		return bundles.ValidateBundleSemantics(doc)
-	case "selection":
-		ids := stringSlice(doc["case_ids"])
-		if len(ids) == 0 || hasDupStrings(ids) {
-			return &ContractError{Field: "selection.case_ids", Reason: "invalid case_ids"}
-		}
-	case "run":
-		rel := asString(doc["relation"])
-		if (rel != "initial") != (doc["parent_run_id"] != nil) ||
-			doc["parent_run_id"] == doc["run_id"] ||
-			(len(stringSlice(doc["resumed_case_ids"])) > 0) != (rel == "resume") {
-			return &ContractError{Field: "run", Reason: "invalid run lineage"}
-		}
-	}
-	return nil
 }
 
 func trialForPlan(plan map[string]any, trialID string) (map[string]any, error) {

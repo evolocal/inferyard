@@ -1,9 +1,9 @@
 package evidence
 
 import (
+	"bufio"
 	"crypto/rand"
 	"encoding/hex"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,11 +37,12 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 		j.writeErr = NewEvidenceError("evidence_flush_failed")
 		return nil, j.writeErr
 	}
-	if err := CompressTopLevelJSONL(j.dir); err != nil {
+	precomputed, err := compressTopLevelJSONLWithHashes(j.dir)
+	if err != nil {
 		j.writeErr = err
 		return nil, err
 	}
-	files, err := hashRunFiles(j.dir)
+	files, err := hashRunFilesWithPrecomputed(j.dir, precomputed)
 	if err != nil {
 		j.writeErr = err
 		return nil, err
@@ -93,6 +94,10 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 }
 
 func hashRunFiles(dir string) (map[string]any, error) {
+	return hashRunFilesWithPrecomputed(dir, nil)
+}
+
+func hashRunFilesWithPrecomputed(dir string, precomputed map[string]compressedFileDigest) (map[string]any, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, NewEvidenceError("evidence_flush_failed")
@@ -118,9 +123,15 @@ func hashRunFiles(dir string) (map[string]any, error) {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		sha, size, err := SHA256File(fullPath)
-		if err != nil {
-			return nil, NewEvidenceError("evidence_flush_failed")
+		var sha string
+		var size int64
+		if digest, ok := precomputed[name]; ok && digest.bytes == info.Size() {
+			sha, size = digest.sha256, digest.bytes
+		} else {
+			sha, size, err = SHA256File(fullPath)
+			if err != nil {
+				return nil, NewEvidenceError("evidence_flush_failed")
+			}
 		}
 		files[name] = map[string]any{
 			"sha256":  sha,
@@ -146,7 +157,10 @@ func (j *TrialJournal) openLogsLocked(names []string) error {
 			j.writeErr = NewEvidenceError("evidence_append_failed")
 			return j.writeErr
 		}
-		j.logs[name] = f
+		j.logs[name] = &logStream{
+			file: f,
+			buf:  bufio.NewWriterSize(f, journalLogBufferSize),
+		}
 		j.pendingSync[name] = true
 	}
 	if err := syncDir(j.dir); err != nil {
@@ -160,12 +174,12 @@ func (j *TrialJournal) appendEncodedLocked(name string, content []byte, sync boo
 	if err := j.ensureWritableLocked(); err != nil {
 		return err
 	}
-	f, ok := j.logs[name]
-	if !ok || f == nil {
+	ls, ok := j.logs[name]
+	if !ok || ls == nil || ls.file == nil {
 		j.writeErr = NewEvidenceError("evidence_append_failed")
 		return j.writeErr
 	}
-	if err := writeAllFile(f, content); err != nil {
+	if _, err := ls.buf.Write(content); err != nil {
 		j.writeErr = NewEvidenceError("evidence_append_failed")
 		return j.writeErr
 	}
@@ -187,12 +201,18 @@ func (j *TrialJournal) flushLocked(sync bool) error {
 	if err := j.ensureWritableLocked(); err != nil {
 		return err
 	}
-	if sync {
-		for name, f := range j.logs {
-			if !j.pendingSync[name] || f == nil {
-				continue
+	for name, ls := range j.logs {
+		if !j.pendingSync[name] || ls == nil || ls.file == nil {
+			continue
+		}
+		if ls.buf != nil && ls.buf.Buffered() > 0 {
+			if err := ls.buf.Flush(); err != nil {
+				j.writeErr = NewEvidenceError("evidence_flush_failed")
+				return j.writeErr
 			}
-			if err := j.syncFileFn(f); err != nil {
+		}
+		if sync {
+			if err := j.syncFileFn(ls.file); err != nil {
 				j.writeErr = NewEvidenceError("evidence_flush_failed")
 				return j.writeErr
 			}
@@ -205,11 +225,16 @@ func (j *TrialJournal) flushLocked(sync bool) error {
 
 func (j *TrialJournal) closeLogsLocked() error {
 	var firstErr error
-	for name, f := range j.logs {
-		if f == nil {
+	for name, ls := range j.logs {
+		if ls == nil || ls.file == nil {
 			continue
 		}
-		if err := f.Close(); err != nil && firstErr == nil {
+		if j.writeErr == nil && ls.buf != nil && ls.buf.Buffered() > 0 {
+			if err := ls.buf.Flush(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		if err := ls.file.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 		j.logs[name] = nil
@@ -218,41 +243,35 @@ func (j *TrialJournal) closeLogsLocked() error {
 	return firstErr
 }
 
-func cleanValue(r JournalRedactor, v any) any {
-	cp := deepCopyValue(v)
+func redactorActive(r JournalRedactor) bool {
 	if r == nil {
-		return cp
+		return false
 	}
-	return r.Clean(cp)
+	if sc, ok := r.(interface{ HasSecrets() bool }); ok {
+		return sc.HasSecrets()
+	}
+	return true
+}
+
+func cleanValue(r JournalRedactor, v any) any {
+	if !redactorActive(r) {
+		return v
+	}
+	return r.Clean(v)
 }
 
 func cleanMap(r JournalRedactor, m map[string]any) map[string]any {
-	cp := deepCopyMap(m)
-	if r == nil || cp == nil {
-		return cp
+	if m == nil || !redactorActive(r) {
+		return m
 	}
-	if cleaned, ok := asMap(r.Clean(cp)); ok {
+	if cleaned, ok := asMap(r.Clean(m)); ok {
 		return cleaned
 	}
-	return cp
+	return m
 }
 
 func openLogExclusive(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-}
-
-func writeAllFile(f *os.File, data []byte) error {
-	for len(data) > 0 {
-		n, err := f.Write(data)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return io.ErrShortWrite
-		}
-		data = data[n:]
-	}
-	return nil
 }
 
 func syncDir(dir string) error {

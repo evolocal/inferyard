@@ -13,6 +13,7 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
 	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
 )
@@ -90,34 +91,39 @@ func formatJobError(err error) map[string]any {
 func buildTempServicePlan(
 	ctx context.Context, candidateTOML, defaultFamily, defaultAdapter string,
 ) (servicePlanResult, error) {
-	desc, err := config.DescribeCandidate(ctx, candidateTOML, config.DescribeOptions{})
+	desc, err := config.DescribeCandidateTyped(ctx, candidateTOML, config.DescribeOptions{})
 	if err != nil {
 		return servicePlanResult{}, err
 	}
-	launch, _ := desc["launch"].(map[string]any)
-	argv, ok := extractStringSlice(launch["argv"])
-	if !ok || len(argv) == 0 {
+	if len(desc.Launch.Argv) == 0 {
 		return servicePlanResult{}, errors.New("serve plan has invalid argv")
 	}
-	epMap, _ := desc["endpoint"].(map[string]any)
-	assetsMap, _ := desc["assets"].(map[string]any)
-	modelMap, _ := assetsMap["model"].(map[string]any)
-	condMap, _ := desc["conditions"].(map[string]any)
-	family := firstNonEmptyString(desc["family"], defaultFamily)
-	adapter := firstNonEmptyString(desc["adapter"], defaultAdapter)
+	workDir := ""
+	if desc.Launch.WorkingDirectory != nil {
+		workDir = *desc.Launch.WorkingDirectory
+	}
+	env := make(map[string]string, len(desc.Launch.Environment))
+	for k, v := range desc.Launch.Environment {
+		env[k] = v
+	}
+	family := firstNonEmptyString(desc.Family, defaultFamily)
+	adapter := firstNonEmptyString(desc.Adapter, defaultAdapter)
 	return servicePlanResult{
-		Argv:             argv,
-		EndpointURL:      stringField(epMap, "url"),
-		WorkingDirectory: stringField(launch, "working_directory"),
-		Environment:      extractStringMap(launch["environment"]),
-		Family:           family,
-		Adapter:          adapter,
-		ModelPath:        stringField(modelMap, "path"),
-		ContextSize:      extractOptionalInt(condMap["context_size"]),
-		ExtraArgs:        []string{},
-		Command:          encodeDisplayCommand(argv),
-		Engine:           family,
-		EnginePath:       argv[0],
+		ServePlan: preparation.ServePlan{
+			SchemaVersion:    preparation.SchemaVersion,
+			Argv:             append([]string(nil), desc.Launch.Argv...),
+			Endpoint:         desc.Endpoint.URL,
+			WorkingDirectory: workDir,
+			Environment:      env,
+			Family:           family,
+			Adapter:          adapter,
+			ModelPath:        desc.Assets.Model.Path,
+			ContextSize:      desc.Conditions.ContextSize,
+		},
+		ExtraArgs:  []string{},
+		Command:    encodeDisplayCommand(desc.Launch.Argv),
+		Engine:     family,
+		EnginePath: desc.Launch.Argv[0],
 	}, nil
 }
 
@@ -136,16 +142,16 @@ func (m *JobManager) resolveServiceManager() (*ServiceManager, bool) {
 	if m.services != nil {
 		return m.services, false
 	}
-	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: m.stateDir, Ops: proctree.Ops{}})
+	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: m.stateDir, Ops: proctree.Ops{}, DBRef: m.dbRef})
 	return newServiceManager(m.stateDir, receipts, m.onEvent), true
 }
 
 type tempServiceLaunchReq struct {
-	plan         servicePlanResult
-	port         int
-	modelName    string
-	engineName   string
-	cancelMarker string
+	plan        servicePlanResult
+	port        int
+	modelName   string
+	engineName  string
+	isCancelled func() bool
 }
 
 func (m *JobManager) startTempService(
@@ -168,7 +174,7 @@ func (m *JobManager) startTempService(
 	if rpcErr != nil {
 		return "", jobServiceEndpoint{}, errors.New(rpcErr.Message)
 	}
-	if err := waitTempServiceReady(ctx, svcMgr, rec.ServiceID, req.cancelMarker); err != nil {
+	if err := waitTempServiceReady(ctx, svcMgr, rec.ServiceID, req.isCancelled); err != nil {
 		_ = stopTempService(svcMgr, rec.ServiceID, nil)
 		return "", jobServiceEndpoint{}, err
 	}
@@ -198,7 +204,7 @@ func liveServiceEndpointByID(svcMgr *ServiceManager, serviceID string) (jobServi
 	}, nil
 }
 
-func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID, cancelMarker string) error {
+func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID string, isCancelled func() bool) error {
 	backoff := []time.Duration{
 		5 * time.Millisecond,
 		10 * time.Millisecond,
@@ -207,7 +213,7 @@ func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID
 	}
 	settledCh := managedServiceSettledChan(svcMgr, serviceID)
 	for attempt := 0; ; attempt++ {
-		if ctx.Err() != nil || isPlainRegularFile(cancelMarker) {
+		if ctx.Err() != nil || (isCancelled != nil && isCancelled()) {
 			return context.Canceled
 		}
 		rec, err := readManagedOrDiskService(svcMgr, serviceID)

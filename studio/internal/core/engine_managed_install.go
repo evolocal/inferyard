@@ -227,6 +227,7 @@ func (s *Service) ensureManagedEngineUV(ctx context.Context, toolsDir string) (s
 func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry, family EngineFamilyCatalog, release EngineRelease, build EnginePlatformBuild) {
 	defer d.cancel()
 	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
+	ctx = withInstallDownloadSource(ctx, s.DownloadSource())
 	uvPath, failure := s.ensureManagedEngineUV(ctx, filepath.Join(filepath.Dir(s.settingsPath), "tools"))
 	if failure != nil {
 		s.finishManagedEngineInstall(ctx, d, "", failure)
@@ -289,6 +290,7 @@ func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEnt
 		d.Task.State, d.Task.Percent, d.Task.InstallationPath, d.Task.EnginePath = "done", ptr(100.0), ptr(installationPath), ptr(installationPath)
 		advanceDownloadProgress(&d.Task, d.Task)
 	}
+	s.pruneTerminalDownloadsLocked()
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 }
 

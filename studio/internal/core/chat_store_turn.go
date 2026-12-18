@@ -162,13 +162,16 @@ func (s *Service) activateChatStreamLocked(sessID, msgID string) (context.Contex
 	}
 	streamCtx, cancel := context.WithCancel(baseCtx)
 	c := s.chat
+	c.resetStreamBuffersLocked()
 	c.stopFlushTimerLocked()
 	c.streamSeq++
 	c.streamCancel = cancel
 	c.streamingSessionID, c.streamingMessageID = sessID, msgID
 	c.seq++
 	c.lastEmit = time.Now()
-	c.persistLocked()
+	if idx := c.findSessionIdxLocked(sessID); idx >= 0 {
+		c.persistSessionLocked(c.sessions[idx])
+	}
 	return streamCtx, c.streamSeq, c.snapshotLocked()
 }
 
@@ -193,8 +196,14 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 	if c.streamSeq == seq {
 		if _, m := c.findMessageLocked(sessID, msgID); m != nil {
 			prevStatus := m.Status
-			m.Thinking += delta.Thinking
-			m.Content += delta.Content
+			if delta.Thinking != "" {
+				c.streamThinkingBuf.WriteString(delta.Thinking)
+				c.streamDirty = true
+			}
+			if delta.Content != "" {
+				c.streamContentBuf.WriteString(delta.Content)
+				c.streamDirty = true
+			}
 			if delta.Status != "" {
 				m.Status = delta.Status
 			}
@@ -203,6 +212,7 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 			now := time.Now()
 			elapsed := now.Sub(c.lastEmit)
 			if prevStatus != m.Status || elapsed >= chatEmitThrottle {
+				c.syncStreamBuffersLocked()
 				c.stopFlushTimerLocked()
 				c.lastEmit = now
 				emitSeq = c.seq
@@ -220,24 +230,27 @@ func (c *chatStore) applyDelta(seq uint64, sessID, msgID string, delta ChatStrea
 	}
 	c.mu.Unlock()
 	if shouldEmit {
-		c.publish(emitSeq)
+		c.publishDelta(emitSeq, sessID)
 	}
 }
 
 func (c *chatStore) flushPendingDelta(seq uint64) {
 	var emitSeq uint64
+	var sessID string
 	shouldEmit := false
 	c.mu.Lock()
 	if c.streamSeq == seq && c.pendingEmit {
+		c.syncStreamBuffersLocked()
 		c.pendingEmit = false
 		c.flushTimer = nil
 		c.lastEmit = time.Now()
 		emitSeq = c.seq
+		sessID = c.streamingSessionID
 		shouldEmit = true
 	}
 	c.mu.Unlock()
 	if shouldEmit {
-		c.publish(emitSeq)
+		c.publishDelta(emitSeq, sessID)
 	}
 }
 
@@ -255,6 +268,8 @@ func (c *chatStore) finishStream(seq uint64, sessID, msgID string, metrics ChatT
 		c.mu.Unlock()
 		return
 	}
+	c.syncStreamBuffersLocked()
+	c.resetStreamBuffersLocked()
 	c.stopFlushTimerLocked()
 	cancel := c.streamCancel
 	c.streamCancel = nil
@@ -265,10 +280,10 @@ func (c *chatStore) finishStream(seq uint64, sessID, msgID string, metrics ChatT
 			applyChatFinalStatus(m, err)
 		}
 		sess.UpdatedAt = time.Now().UTC()
+		c.persistSessionLocked(*sess)
 	}
 	c.seq++
 	emitSeq := c.seq
-	c.persistLocked()
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()

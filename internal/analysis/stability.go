@@ -292,11 +292,14 @@ func pooledL05Reason(reasons []string, completedCount, intervalCount int) string
 }
 
 // InterTokenObservations returns N03 placeholders and pooled L05 output-block-interval distributions.
+// When an optional precomputed block_intervals_summary observation is supplied, its exact pooled
+// quantiles are used directly; otherwise legacy per-request block_arrivals intervals are pooled.
 func InterTokenObservations(
 	run map[string]any,
 	workloadID string,
 	requests, evidence []map[string]any,
 	complete bool,
+	pooledSummaries ...map[string]any,
 ) ([]map[string]any, error) {
 	output, err := NewObservations(run, workloadID, evidence, complete)
 	if err != nil {
@@ -330,10 +333,18 @@ func InterTokenObservations(
 		Limits:     N03Limits,
 	})
 
+	var pooledSummary map[string]any
+	if len(pooledSummaries) > 0 && len(pooledSummaries[0]) > 0 {
+		if _, hasCnt := pooledSummaries[0]["interval_count"]; hasCnt {
+			pooledSummary = pooledSummaries[0]
+		}
+	}
+
 	reasons := make([]string, len(timing))
 	intervals := []float64{}
 	hasBatchedZero := false
 	missing := map[string]int{}
+	var inlineDists []map[string]any
 	for i, t := range timing {
 		l05 := asMap(t.metrics["L05"])
 		r := asString(l05["reason"])
@@ -345,18 +356,73 @@ func InterTokenObservations(
 				missing[r]++
 			}
 		}
-		if rawIvs, ok := l05["intervals"].([]any); ok {
-			for _, rawV := range rawIvs {
-				f, _ := strictFiniteFloat(rawV)
-				intervals = append(intervals, f)
-				if f == 0 {
-					hasBatchedZero = true
+		if pooledSummary == nil {
+			if rawIvs, ok := l05["intervals"].([]any); ok && len(rawIvs) > 0 {
+				for _, rawV := range rawIvs {
+					f, _ := strictFiniteFloat(rawV)
+					intervals = append(intervals, f)
+					if f == 0 {
+						hasBatchedZero = true
+					}
+				}
+			} else if r == "" {
+				if dist := asMap(l05["distribution"]); dist != nil {
+					if sc, ok := strictInt(dist["sample_count"]); ok && sc > 0 {
+						inlineDists = append(inlineDists, dist)
+					}
 				}
 			}
 		}
 	}
-	stats := Distribution(intervals)
-	reason := pooledL05Reason(reasons, len(timing), len(intervals))
+
+	var stats map[string]any
+	var intervalCount int
+	switch {
+	case pooledSummary != nil:
+		cnt64, _ := strictInt(pooledSummary["interval_count"])
+		intervalCount = int(cnt64)
+		if intervalCount > 0 {
+			minVal, _ := strictFiniteFloat(pooledSummary["min_ms"])
+			p50Val, _ := strictFiniteFloat(pooledSummary["p50_ms"])
+			maxVal, _ := strictFiniteFloat(pooledSummary["max_ms"])
+			var p95Val, p95Reason any
+			if intervalCount >= 20 {
+				if v, ok := strictFiniteFloat(pooledSummary["p95_ms"]); ok {
+					p95Val = v
+				}
+			} else {
+				p95Reason = "insufficient_samples"
+			}
+			hasBatchedZero = minVal == 0
+			stats = map[string]any{
+				"sample_count":    intervalCount,
+				"excluded":        0,
+				"min":             minVal,
+				"p50":             p50Val,
+				"p95":             p95Val,
+				"max":             maxVal,
+				"quantile_method": "nearest_rank.phase2.v1",
+				"p95_reason":      p95Reason,
+				"p95_exploratory": intervalCount >= 20 && intervalCount < 100,
+			}
+		} else {
+			stats = Distribution(nil)
+		}
+	case len(intervals) > 0:
+		stats = Distribution(intervals)
+		intervalCount = len(intervals)
+	case len(inlineDists) == 1:
+		stats = inlineDists[0]
+		cnt64, _ := strictInt(stats["sample_count"])
+		intervalCount = int(cnt64)
+		if minVal, ok := strictFiniteFloat(stats["min"]); ok && minVal == 0 {
+			hasBatchedZero = true
+		}
+	default:
+		stats = Distribution(nil)
+		intervalCount = 0
+	}
+	reason := pooledL05Reason(reasons, len(timing), intervalCount)
 
 	missKeys := make([]string, 0, len(missing))
 	for k := range missing {
@@ -376,11 +442,11 @@ func InterTokenObservations(
 	exploratory := asBool(stats["p95_exploratory"])
 	for _, stat := range distStats {
 		miss := reason
-		if reason == "" && stat == "p95" && len(intervals) < 20 {
+		if reason == "" && stat == "p95" && intervalCount < 20 {
 			miss = "insufficient_samples"
 		}
 		var val any
-		if len(intervals) > 0 {
+		if intervalCount > 0 {
 			val = stats[stat]
 		}
 		lims := make([]string, len(baseLimits), len(baseLimits)+1)
@@ -389,7 +455,7 @@ func InterTokenObservations(
 			lims = append(lims, "exploratory_p95")
 		}
 		output.Add("L05", "pooled_"+stat, val, ObservationOpts{
-			Count:    len(intervals),
+			Count:    intervalCount,
 			Excluded: 0,
 			Reason:   miss,
 			Source:   "decoded_delta_arrivals",

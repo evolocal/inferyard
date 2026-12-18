@@ -18,16 +18,19 @@ type ScanAssetsOptions struct {
 	ModelsRoots       []string
 	EngineRoots       []string
 	IncludeEngineMeta bool
+	ModelCache        GGUFMetaStore
 }
 
 // AssetScanExecution holds the structured command result for `assets scan`.
 type AssetScanExecution struct {
-	ExitCode     int
-	Status       string
-	Completeness string
-	Limitations  []string
-	Details      map[string]any
-	ErrReason    string // e.g. "io_error" for exit 4
+	ExitCode             int
+	Status               string
+	Completeness         string
+	Limitations          []string
+	Details              map[string]any
+	Result               *AssetScan
+	ErrReason            string // e.g. "io_error" for exit 4
+	DiscoveredGGUFModels []map[string]any
 }
 
 type dirScanAcc struct {
@@ -151,6 +154,7 @@ type modelRootScanState struct {
 	hubRoots           []string
 	seenPaths          map[string]bool
 	models             []map[string]any
+	ggufModels         []map[string]any
 	modelSizes         map[string]int64
 	countedGlobalFiles map[string]bool
 	totalModelBytes    int64
@@ -213,7 +217,10 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 	if err != nil {
 		return usage, err
 	}
-	for _, entry := range inspectGGUFEntriesDetailed(allGGUFFiles, true) {
+	for _, entry := range inspectGGUFEntriesDetailedCtx(ctx, allGGUFFiles, true) {
+		if !st.seenPaths[asString(entry.info["path"])] {
+			st.ggufModels = append(st.ggufModels, entry.info)
+		}
 		st.recordAsset(counted, &usage, modelAssetFromInfo(entry.info, pathStem(asString(entry.info["path"])), "gguf"), entry.files)
 	}
 	return usage, nil
@@ -236,20 +243,21 @@ func classifyAssetScanErr(err error) (*AssetScanExecution, error) {
 	return assetScanIOError(), nil
 }
 
-func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]any, []map[string]any, int64, error) {
+func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]any, []map[string]any, int64, []map[string]any, error) {
 	st := &modelRootScanState{
 		hubRoots:           hfHubCacheRoots(),
 		seenPaths:          map[string]bool{},
 		models:             []map[string]any{},
 		modelSizes:         map[string]int64{},
 		countedGlobalFiles: map[string]bool{},
+		ggufModels:         []map[string]any{},
 	}
 	roots := []map[string]any{}
 
 	for _, spec := range uniqueRoots(modelRoots) {
 		usage, err := scanModelsRoot(ctx, spec.raw, st)
 		if err != nil {
-			return nil, nil, 0, err
+			return nil, nil, 0, nil, err
 		}
 		roots = append(roots, map[string]any{
 			"path":             spec.resolved,
@@ -261,7 +269,10 @@ func scanAllModelRoots(ctx context.Context, modelRoots []string) ([]map[string]a
 	sort.Slice(st.models, func(i, j int) bool {
 		return asString(st.models[i]["path"]) < asString(st.models[j]["path"])
 	})
-	return st.models, roots, st.totalModelBytes, nil
+	sort.Slice(st.ggufModels, func(i, j int) bool {
+		return asString(st.ggufModels[i]["path"]) < asString(st.ggufModels[j]["path"])
+	})
+	return st.models, roots, st.totalModelBytes, st.ggufModels, nil
 }
 
 func scanAllEngineRoots(
@@ -298,13 +309,16 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if opts.ModelCache != nil {
+		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
+	}
 	engineRoots := nonBlankRoots(opts.EngineRoots)
 	var deletableRoots []string
 	if opts.IncludeEngineMeta {
 		deletableRoots = engineRoots
 	}
 
-	models, modelRootSummaries, totalModelBytes, err := scanAllModelRoots(ctx, opts.ModelsRoots)
+	models, modelRootSummaries, totalModelBytes, ggufModels, err := scanAllModelRoots(ctx, opts.ModelsRoots)
 	if err != nil {
 		return classifyAssetScanErr(err)
 	}
@@ -330,11 +344,16 @@ func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecutio
 		annotateScannedEnginePackages(details)
 	}
 
-	return &AssetScanExecution{
-		ExitCode:     0,
-		Status:       "scanned",
-		Completeness: "complete",
-		Limitations:  []string{},
-		Details:      details,
-	}, nil
+	execRes := &AssetScanExecution{
+		ExitCode:             0,
+		Status:               "scanned",
+		Completeness:         "complete",
+		Limitations:          []string{},
+		Details:              details,
+		DiscoveredGGUFModels: ggufModels,
+	}
+	if typed, tErr := AssetScanFromMap(details); tErr == nil {
+		execRes.Result = &typed
+	}
+	return execRes, nil
 }

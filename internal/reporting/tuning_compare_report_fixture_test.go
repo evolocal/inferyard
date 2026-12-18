@@ -94,7 +94,7 @@ func sealReportingTuningBlock(
 			map[string]any{"path": mdlCfg["template_path"], "sha256": mdlCfg["template_sha256"], "size": int64(16)},
 		},
 	})
-	envSnap := extEnvSnap()
+	envSnap := tuningTestEnvSnap()
 	_ = j.Observe("environment", "start", "", envSnap)
 	_ = j.Observe("environment", "end", "", envSnap)
 	queueObs, _ := evidence.VerifyLocalQueue("llama-cpp", "rep-model", &rawMetrics, nil)
@@ -149,5 +149,27 @@ func sealReportingTuningBlock(
 	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cur, "data": map[string]any{"reason": "plan_finished"}})
 	if _, err := j.Seal(evidence.TrialSealOptions{EngineObservation: capObs}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func tuningTestEnvSnap() map[string]any {
+	return map[string]any{
+		"platform": "Linux", "architecture": "x86_64", "kernel": "6.8.0-parity",
+		"os_release": map[string]any{"ID": "parity", "VERSION_ID": "1"},
+		"cpu_flags":  []any{"avx2"}, "scaling_driver": "acpi-cpufreq",
+		"cpu_model": "Parity CPU", "logical_cpus": int64(4),
+		"memory_total_bytes": int64(16) << 30, "ac_online": true,
+		"profile": "balanced", "governor": "powersave", "epp": "balance_performance",
+		"swap_pages": map[string]any{"pswpin": int64(0), "pswpout": int64(0)},
+		"cpu_policies": map[string]any{
+			"source": "linux.sysfs.cpufreq.policy.v1", "online_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
+			"policies": []any{map[string]any{
+				"policy_id": "policy0", "affected_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
+				"related_cpus": []any{int64(0), int64(1), int64(2), int64(3)},
+				"scaling_driver": "acpi-cpufreq", "scaling_governor": "powersave",
+				"energy_performance_preference": "balance_performance",
+				"scaling_min_freq": int64(2000000), "scaling_max_freq": int64(4000000),
+			}},
+		},
 	}
 }

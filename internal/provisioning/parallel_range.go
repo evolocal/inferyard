@@ -2,8 +2,11 @@ package provisioning
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"strings"
@@ -13,12 +16,22 @@ import (
 const (
 	// DefaultChunkBytes is the 4 MiB Range window chunk size matching parallel_range.py.
 	DefaultChunkBytes int64 = 4 * 1024 * 1024
+	// largeChunkThreshold switches adaptive downloads >= 256 MiB to 16 MiB Range chunks.
+	largeChunkThreshold int64 = 256 * 1024 * 1024
+	largeChunkBytes     int64 = 16 * 1024 * 1024
 	// DefaultConcurrency is the 6-worker sliding-window concurrency matching parallel_range.py.
 	DefaultConcurrency = 6
 	// DefaultMaxChunkRetries is the per-chunk retry count matching range_window.py.
 	DefaultMaxChunkRetries = 2
 	ioSliceBytes           = 64 * 1024
 )
+
+var ioSliceBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, ioSliceBytes)
+		return &b
+	},
+}
 
 var errETagChanged = errors.New("etag_changed_mid_transfer")
 
@@ -30,29 +43,34 @@ func diskErr(err error) *PreparationError {
 	prep.Err = err
 	return prep
 }
+
 type transferSpec struct {
-	client                   *HTTPClient
-	url                      string
-	headers                  http.Header
-	authOrigin               *URLOrigin
-	offset, baseOffset       int64
-	resume, useFileTotal     bool
-	incompleteReason         string
-	allowedEncodings         []string
-	openWriter               func(appendMode bool, initialOffset int64) (io.WriteCloser, error)
-	onInvalidRange           func()
-	emitter                  *ProgressEmitter
-	combinedTotal            *int64
-	stage, detail            string
-	step, stepTotal          *int
-	chunkBytes               int64
-	concurrency, maxRetries  int
+	client                  *HTTPClient
+	url                     string
+	headers                 http.Header
+	authOrigin              *URLOrigin
+	offset, baseOffset      int64
+	resume, useFileTotal    bool
+	incompleteReason        string
+	allowedEncodings        []string
+	openWriter              func(appendMode bool, initialOffset int64) (io.WriteCloser, error)
+	openPrefixHash          func(ctx context.Context, initialOffset int64) (hash.Hash, error)
+	onInvalidRange          func()
+	emitter                 *ProgressEmitter
+	combinedTotal           *int64
+	stage, detail           string
+	step, stepTotal         *int
+	chunkBytes              int64
+	adaptiveChunk           bool
+	concurrency, maxRetries int
 }
 type transferOutcome struct {
 	downloaded     int64
 	fileTotal      *int64
+	sha256         string
 	finalURL, etag string
 }
+
 func (s transferSpec) resolveTotal(fileTotal *int64) *int64 {
 	if s.combinedTotal != nil {
 		return s.combinedTotal
@@ -180,7 +198,9 @@ func (c *windowCoordinator) popReadyChunk(idx int) ([]byte, error) {
 }
 
 func readExactChunk(body io.Reader, expectedLen int64, incompleteReason string, isStopped func() bool, onProgress func(int64)) ([]byte, error) {
-	out, buf, pending := make([]byte, 0, expectedLen), make([]byte, ioSliceBytes), int64(0)
+	bp := ioSliceBufPool.Get().(*[]byte)
+	defer ioSliceBufPool.Put(bp)
+	out, buf, pending := make([]byte, 0, expectedLen), *bp, int64(0)
 	for !isStopped() {
 		n, err := body.Read(buf)
 		if n > 0 {
@@ -345,9 +365,13 @@ func runParallelTransfer(
 	if err != nil {
 		return transferOutcome{}, err
 	}
+	chunkBytes := spec.chunkBytes
+	if spec.adaptiveChunk && totalBytes >= largeChunkThreshold {
+		chunkBytes = largeChunkBytes
+	}
 	var ranges []byteRange
-	for cur := firstEnd + 1; cur < totalBytes; cur += spec.chunkBytes {
-		ranges = append(ranges, byteRange{start: cur, end: min(cur+spec.chunkBytes-1, totalBytes-1)})
+	for cur := firstEnd + 1; cur < totalBytes; cur += chunkBytes {
+		ranges = append(ranges, byteRange{start: cur, end: min(cur+chunkBytes-1, totalBytes-1)})
 	}
 	resolvedFirst, initialDirect := openedFirst.Request.URL.String(), ""
 	if resolvedFirst != "" && resolvedFirst != spec.url {
@@ -403,9 +427,25 @@ func runParallelTransfer(
 	if fErr != nil {
 		return failClose(fErr)
 	}
+	var hasher hash.Hash
+	if spec.offset == 0 {
+		hasher = sha256.New()
+	} else if spec.resume && spec.openPrefixHash != nil {
+		var hErr error
+		hasher, hErr = spec.openPrefixHash(ctx, spec.offset)
+		if hErr != nil {
+			if isContextCanceled(ctx, hErr) {
+				return failClose(context.Canceled)
+			}
+			hasher = nil
+		}
+	}
 	commit := func(p []byte) error {
 		if _, wErr := w.Write(p); wErr != nil {
 			return diskErr(wErr)
+		}
+		if hasher != nil {
+			_, _ = hasher.Write(p)
 		}
 		coord.mu.Lock()
 		coord.committed += int64(len(p))
@@ -434,5 +474,9 @@ func runParallelTransfer(
 		return transferOutcome{}, diskErr(err)
 	}
 	progress.emit(coord.committed, true)
-	return transferOutcome{downloaded: coord.committed, fileTotal: &tCopy, finalURL: firstNonEmpty(coord.directURL, resolvedFirst), etag: firstETag}, nil
+	shaHex := ""
+	if hasher != nil {
+		shaHex = hex.EncodeToString(hasher.Sum(nil))
+	}
+	return transferOutcome{downloaded: coord.committed, fileTotal: &tCopy, sha256: shaHex, finalURL: firstNonEmpty(coord.directURL, resolvedFirst), etag: firstETag}, nil
 }

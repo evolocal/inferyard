@@ -226,19 +226,21 @@ func TestSaveSweepValidatesBeforeWriting(t *testing.T) {
 			t.Fatal("credential args saved")
 		}
 	}
-	path := filepath.Join(env.ws, "sweeps", "a", "sweep.json")
-	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), "test-secret") {
-		t.Fatal("credential written to disk")
+	dbPath := filepath.Join(env.ws, "workspace.db")
+	if raw, _ := os.ReadFile(dbPath); strings.Contains(string(raw), "test-secret") {
+		t.Fatal("credential written to workspace.db")
 	}
 	if env.s.saveSweep(nil) == nil {
 		t.Fatal("nil saved")
 	}
-	raw, _ := os.ReadFile(path)
+	nullLegacy := sweepFixture("null_legacy", rec.CreatedAt)
+	nullLegacy.SchemaVersion = sweepSchemaVersion
+	rawLeg, _ := json.Marshal(nullLegacy)
 	var doc map[string]any
-	_ = json.Unmarshal(raw, &doc)
+	_ = json.Unmarshal(rawLeg, &doc)
 	doc["items"] = []any{nil}
-	mustWriteJSON(t, path, doc, 0o644)
-	if _, err := env.s.LoadSweep("a"); err == nil || err.Code != "sweep_corrupt" {
+	mustWriteJSON(t, filepath.Join(env.ws, "sweeps", "null_legacy", "sweep.json"), doc, 0o644)
+	if _, err := env.s.LoadSweep("null_legacy"); err == nil || err.Code != "sweep_corrupt" {
 		t.Fatalf("null item loaded: %v", err)
 	}
 }

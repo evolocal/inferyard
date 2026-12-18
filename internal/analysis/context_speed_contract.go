@@ -124,25 +124,33 @@ func ContextSpeedAggregateReasons(samples []map[string]any) []string {
 
 // ValidateContextSpeedResult validates schema and semantic invariants of context_speed_result.v1.
 func ValidateContextSpeedResult(doc map[string]any) error {
+	_, err := validateContextSpeedResultBytes(doc)
+	return err
+}
+
+func validateContextSpeedResultBytes(doc map[string]any) ([]byte, error) {
 	if err := checkSchemaV3(doc, "context_speed_result"); err != nil {
-		return err
+		return nil, err
 	}
 	csSchemaOnce.Do(func() { csSchema, csSchemaErr = schemas.Compile("context_speed_result") })
 	if csSchemaErr != nil {
-		return csSchemaErr
+		return nil, csSchemaErr
 	}
 	raw, err := canonicaljson.Marshal(doc, canonicaljson.Options{})
 	if err != nil {
-		return csErr("invalid type or non-finite number")
+		return nil, csErr("invalid type or non-finite number")
 	}
 	parsed, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	if err != nil {
-		return csErr("invalid JSON")
+		return nil, csErr("invalid JSON")
 	}
 	if err := csSchema.Validate(parsed); err != nil {
-		return csErr("schema validation failed: " + err.Error())
+		return nil, csErr("schema validation failed: " + err.Error())
 	}
-	return validateContextSpeedSemantics(doc)
+	if err := validateContextSpeedSemantics(doc); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func validateContextSpeedSemantics(doc map[string]any) error {

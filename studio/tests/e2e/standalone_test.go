@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/store"
 	"inferyard/studio/internal/core"
 )
 
@@ -248,19 +249,37 @@ func TestStandaloneServeLifecycle(t *testing.T) {
 		t.Fatalf("fake engine received wrong args: n_ctx=%d (want %d), model=%q (want %q)", props.Settings.NCtx, wantCtx, props.ModelPath, wantModelPath)
 	}
 
-	ownerFile := filepath.Join(env.Workspace, "engine-owners", core.ServiceIDFor(modelName, engineName)+".json")
-	rawOwner, err := os.ReadFile(ownerFile)
-	if err != nil || !strings.Contains(string(rawOwner), `"origin":"standalone"`) {
-		t.Fatalf("expected standalone owner file: err=%v raw=%s", err, string(rawOwner))
+	serviceID := core.ServiceIDFor(modelName, engineName)
+	checkOwnerInDB := func(wantPresent bool) {
+		t.Helper()
+		wdb, err := store.OpenWorkspaceDB(env.Workspace, store.OpenOptions{RootDir: env.Workspace, AllowDeleteFallback: true})
+		if err != nil {
+			t.Fatalf("OpenWorkspaceDB: %v", err)
+		}
+		defer func() { _ = wdb.Close() }()
+		row, found, err := wdb.GetServiceOwner(ctx, serviceID)
+		if err != nil {
+			t.Fatalf("GetServiceOwner(%s): %v", serviceID, err)
+		}
+		if wantPresent {
+			if !found || !strings.Contains(row.OwnerJSON, `"origin":"standalone"`) {
+				t.Fatalf("expected standalone owner row in workspace.db: found=%v raw=%s", found, row.OwnerJSON)
+			}
+		} else if found {
+			t.Fatalf("expected owner row removed from workspace.db after stop, got %+v", row)
+		}
+	}
+	checkOwnerInDB(true)
+	ownerFile := filepath.Join(env.Workspace, "engine-owners", serviceID+".json")
+	if _, err := os.Stat(ownerFile); !os.IsNotExist(err) {
+		t.Fatalf("expected no legacy disk owner file at %s, err=%v", ownerFile, err)
 	}
 
 	if _, stopErr := service.StopEngine(); stopErr != nil {
 		t.Fatalf("StopEngine failed: %+v", stopErr)
 	}
 	waitEngineStopped(t, service, 15*time.Second)
-	if _, err := os.Stat(ownerFile); !os.IsNotExist(err) {
-		t.Fatalf("expected owner file removed after stop, err=%v", err)
-	}
+	checkOwnerInDB(false)
 
 	planMark := markCachedServePlan(t, env.Workspace)
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{

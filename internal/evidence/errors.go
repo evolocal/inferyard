@@ -10,8 +10,6 @@ import (
 const (
 	// SchemaVersion is the active v3 wire schema version.
 	SchemaVersion = 3
-	// LayoutVersionV1 is the legacy flat-file trial evidence layout.
-	LayoutVersionV1 = 1
 	// LayoutVersionV2 is the consolidated container trial evidence layout.
 	LayoutVersionV2 = 2
 	// PrismBuild is the pinned Prism llama-server build identifier.

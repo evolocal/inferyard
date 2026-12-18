@@ -73,7 +73,7 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	t.Cleanup(func() { _ = ln.Close() })
 	port, selfPID := ln.Addr().(*net.TCPAddr).Port, os.Getpid()
 
-	if idle, ok := probeServerPortIdleNative(port, []int{selfPID}); !ok || idle.Status != ExclusivityExclusive || idle.Port != port {
+	if idle, ok, _ := probeServerPortNative(port, []int{selfPID}); !ok || idle.Status != ExclusivityExclusive || idle.Port != port {
 		t.Fatalf("expected native libproc idle exclusive on port %d, got probe=%+v ok=%v", port, idle, ok)
 	}
 
@@ -138,21 +138,30 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	}
 	waitChan(t, acceptedCh, "timed out waiting for server accept")
 
-	if activeProbe, activeOK := probeServerPortIdleNative(port, []int{selfPID}); activeOK {
-		t.Fatalf("expected native libproc fast-path to yield on ESTABLISHED socket, got %+v", activeProbe)
+	// With active descendant ESTABLISHED socket, native probe must resolve exclusive directly without lsof.
+	if ownedNative, ok, _ := probeServerPortNative(port, []int{selfPID}); !ok || ownedNative.Status != ExclusivityExclusive {
+		t.Fatalf("expected native libproc to resolve own descendant ESTABLISHED socket as exclusive, got probe=%+v ok=%v", ownedNative, ok)
 	}
 	origDescendants := descendantPIDsFunc
 	t.Cleanup(func() { descendantPIDsFunc = origDescendants })
 
 	descendantPIDsFunc = func(int) []int { return nil }
-	ext := ProbePortExternalConnections(context.Background(), port, []int{selfPID})
+	extNative, extOK, _ := probeServerPortNative(port, []int{selfPID})
 	wantPIDToken := fmt.Sprintf("PID %d", cmd.Process.Pid)
+	if !extOK || extNative.Status != ExclusivityExternal || extNative.Count < 1 || extNative.Port != port ||
+		!slices.ContainsFunc(extNative.Clients, func(c string) bool { return strings.Contains(c, wantPIDToken) }) ||
+		!slices.ContainsFunc(extNative.Connections, func(d ExternalConnDetail) bool {
+			return d.PID == cmd.Process.Pid && !d.Excluded && strings.Contains(d.Address, "127.0.0.1:")
+		}) {
+		t.Fatalf("expected native external client %q and raw connection detail without lsof, got probe=%+v ok=%v", wantPIDToken, extNative, extOK)
+	}
+	ext := ProbePortExternalConnections(context.Background(), port, []int{selfPID})
 	if ext.Status != ExclusivityExternal || ext.Count < 1 || ext.Port != port ||
 		!slices.ContainsFunc(ext.Clients, func(c string) bool { return strings.Contains(c, wantPIDToken) }) ||
 		!slices.ContainsFunc(ext.Connections, func(d ExternalConnDetail) bool {
 			return d.PID == cmd.Process.Pid && !d.Excluded && strings.Contains(d.Address, "127.0.0.1:")
 		}) {
-		t.Fatalf("expected external client %q and raw connection detail via real lsof, got %+v", wantPIDToken, ext)
+		t.Fatalf("expected external client %q and raw connection detail, got %+v", wantPIDToken, ext)
 	}
 
 	descendantPIDsFunc = origDescendants
@@ -165,7 +174,7 @@ func TestDarwinExternalConnProbeRealLibprocAndLsof(t *testing.T) {
 	waitChan(t, waitDone, "timed out waiting for helper child exit")
 	must(t, waitErr)
 	wait(t, func() bool {
-		after, ok := probeServerPortIdleNative(port, []int{selfPID})
+		after, ok, _ := probeServerPortNative(port, []int{selfPID})
 		return ok && after.Status == ExclusivityExclusive
 	})
 }

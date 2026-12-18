@@ -150,7 +150,7 @@ func runSweepGridAndCrashResume(t *testing.T) {
 			continue
 		}
 		if it.Status != core.SweepItemDone || it.RunID == "" || it.ReportPath == "" || it.Metrics == nil {
-			t.Fatalf("expected runnable item done with metrics & report, got %+v", it)
+			t.Fatalf("expected runnable item done with metrics & report, got %+v err=%#v", it, it.Error)
 		}
 		if _, err := os.Stat(filepath.Join(it.ReportPath, "studio.json")); err != nil {
 			t.Fatalf("missing studio.json for item %d: %v", it.Index, err)

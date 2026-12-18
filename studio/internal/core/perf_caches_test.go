@@ -53,16 +53,12 @@ func TestRemoteReportCachingInvalidationAndCachedIndex(t *testing.T) {
 		}
 	}
 
-	// Modify studio.json on disk -> cache must invalidate automatically.
-	studioPath := filepath.Join(workspace, "remote_reports", "node-cache", repID, "studio.json")
+	// Re-syncing updated remote report updates studio.db and refreshes CachedReportIndex.
 	updatedRaw := makeRemoteReportRaw(t, "run-r1", "Qwen3-32B.gguf", 88.25)
-	mustWriteFile(t, studioPath, updatedRaw, 0o600)
-	future := time.Now().Add(2 * time.Second)
-	must(t, os.Chtimes(studioPath, future, future))
+	setRemoteReportResponse(peer, updatedRaw)
+	_, apiErr = svc.SyncNodeReport(ctx, "node-cache", repID)
+	mustAPI(t, apiErr)
 
-	if _, hit := svc.CachedReportIndex(ref); hit {
-		t.Fatal("expected CachedReportIndex miss after studio.json modification")
-	}
 	all2, apiErr := svc.AllReports()
 	mustAPI(t, apiErr)
 	if len(all2) != 1 || *all2[0].RunSummaries[0].OutputTPS != 88.25 {
@@ -72,8 +68,9 @@ func TestRemoteReportCachingInvalidationAndCachedIndex(t *testing.T) {
 		t.Fatalf("expected repopulated CachedReportIndex with 88.25, got hit=%v idx=%+v", hit, idx3)
 	}
 
-	// Delete studio.json -> cache must evict and return miss/empty.
-	must(t, os.Remove(studioPath))
+	// Clearing remote report cache evicts studio.db and CachedReportIndex.
+	_, apiErr = svc.CleanRemoteReportCache("node-cache")
+	mustAPI(t, apiErr)
 	if _, hit := svc.CachedReportIndex(ref); hit {
 		t.Fatal("expected CachedReportIndex miss after deletion")
 	}
@@ -83,21 +80,46 @@ func TestRemoteReportCachingInvalidationAndCachedIndex(t *testing.T) {
 	all3, apiErr := svc.AllReports()
 	mustAPI(t, apiErr)
 	if len(all3) != 0 {
-		t.Fatalf("expected 0 reports after deleting studio.json, got %d", len(all3))
+		t.Fatalf("expected 0 reports after deleting remote report, got %d", len(all3))
+	}
+
+	// Legacy on-disk studio.json fallback still invalidates on modification and deletion.
+	legacyStudioPath := filepath.Join(workspace, "remote_reports", "node-cache", "rep-legacy", "studio.json")
+	legacyMetaPath := filepath.Join(workspace, "remote_reports", "node-cache", "rep-legacy", "import_meta.json")
+	legacyRef := RemoteReportReference("node-cache", "rep-legacy")
+	mustWriteFile(t, legacyStudioPath, makeRemoteReportRaw(t, "run-leg", "Qwen3-32B.gguf", 33.0), 0o600)
+	mustWriteJSON(t, legacyMetaPath, RemoteReportImportMeta{
+		NodeID: "node-cache", NodeName: "node-cache", Platform: "linux/amd64", RemoteReportID: "rep-legacy",
+		RemoteRunIDs: []string{"run-leg"}, RemoteRunPaths: []string{"/runs/run-leg"}, VerifiedFromRaw: true, ImportedAt: time.Now().UTC(),
+	}, 0o600)
+	if _, err := svc.AllReports(); err != nil {
+		t.Fatal(err)
+	}
+	if idxLeg, hit := svc.CachedReportIndex(legacyRef); !hit || *idxLeg.Runs[0].Dashboard.Throughput.OutputTokensPerSecond != 33.0 {
+		t.Fatalf("expected legacy CachedReportIndex hit 33.0, got hit=%v idx=%+v", hit, idxLeg)
+	}
+	mustWriteFile(t, legacyStudioPath, makeRemoteReportRaw(t, "run-leg", "Qwen3-32B.gguf", 66.0), 0o600)
+	future := time.Now().Add(2 * time.Second)
+	must(t, os.Chtimes(legacyStudioPath, future, future))
+	if _, hit := svc.CachedReportIndex(legacyRef); hit {
+		t.Fatal("expected legacy CachedReportIndex miss after studio.json modification")
 	}
 }
 
 func TestRemoteReportMetadataRejectsLeafSymlink(t *testing.T) {
-	ctx := context.Background()
 	hub := newMockRemoteHub()
 	peer := newMockNodePeer("node-symlink", "linux/amd64")
 	hub.peers[peer.info.NodeID] = peer
 	svc, workspace := newNodeTestService(t, hub)
 
 	const repID = "rep-symlink-1"
-	setRemoteReportResponse(peer, makeRemoteReportRaw(t, "run-sym", "Qwen3-32B.gguf", 51.0))
-	_, apiErr := svc.SyncNodeReport(ctx, "node-symlink", repID)
-	mustAPI(t, apiErr)
+	dir := filepath.Join(workspace, "remote_reports", "node-symlink", repID)
+	metaPath := filepath.Join(dir, "import_meta.json")
+	mustWriteFile(t, filepath.Join(dir, "studio.json"), makeRemoteReportRaw(t, "run-sym", "Qwen3-32B.gguf", 51.0), 0o600)
+	mustWriteJSON(t, metaPath, RemoteReportImportMeta{
+		NodeID: "node-symlink", NodeName: "node-symlink", Platform: "linux/amd64", RemoteReportID: repID,
+		RemoteRunIDs: []string{"run-sym"}, RemoteRunPaths: []string{"/runs/run-sym"}, VerifiedFromRaw: true, ImportedAt: time.Now().UTC(),
+	}, 0o600)
 
 	// Warm metadata and list caches first.
 	if _, err := svc.RemoteReportMetadata("node-symlink", repID); err != nil {
@@ -108,7 +130,6 @@ func TestRemoteReportMetadataRejectsLeafSymlink(t *testing.T) {
 	}
 
 	// Replace import_meta.json with a symlink pointing outside the managed dir.
-	metaPath := filepath.Join(workspace, "remote_reports", "node-symlink", repID, "import_meta.json")
 	outsidePath := filepath.Join(t.TempDir(), "outside_import_meta.json")
 	raw, err := os.ReadFile(metaPath)
 	must(t, err)

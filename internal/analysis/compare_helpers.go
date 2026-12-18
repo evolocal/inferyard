@@ -2,10 +2,8 @@ package analysis
 
 import (
 	"math"
-	"slices"
 	"strings"
 
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/contracts/timing"
 )
 
@@ -18,7 +16,6 @@ var (
 	locationFlags = map[string]bool{
 		"-m": true, "--model": true, "--host": true, "--port": true, "-a": true, "--alias": true,
 	}
-	legacyIdentityRoles = []string{"measurement", "scoring", "presentation"}
 )
 
 // ComparableArguments removes location flags and any extra excluded flags from startup_args,
@@ -136,13 +133,6 @@ func trialWorkload(td *TrialData) (map[string]any, bool) {
 	return nil, false
 }
 
-func requireID(cond bool, msg string) error {
-	if !cond {
-		return &ContractError{Field: "implementation_identity", Reason: msg}
-	}
-	return nil
-}
-
 func hasExactMapKeys(m map[string]any, keys ...string) bool {
 	if len(m) != len(keys) {
 		return false
@@ -153,101 +143,6 @@ func hasExactMapKeys(m map[string]any, keys ...string) bool {
 		}
 	}
 	return true
-}
-
-func isStrictlySortedUnique(items []string) bool {
-	for i := 1; i < len(items); i++ {
-		if items[i] <= items[i-1] {
-			return false
-		}
-	}
-	return true
-}
-
-func legacyRoleIdentities(value any) (map[string]any, error) {
-	if value == nil {
-		return map[string]any{"measurement": nil, "scoring": nil, "presentation": nil}, nil
-	}
-	m, ok := value.(map[string]any)
-	if err := requireID(
-		ok && hasExactMapKeys(m, "definition", "measurement", "scoring", "presentation") &&
-			asString(m["definition"]) == "implementation-identity.v1",
-		"invalid identity structure",
-	); err != nil {
-		return nil, err
-	}
-	out := make(map[string]any, 3)
-	for _, role := range legacyIdentityRoles {
-		entry, ok := m[role].(map[string]any)
-		files, okFiles := toAnySlice(entry["files"])
-		deps, okDeps := toAnySlice(entry["dependencies"])
-		if err := requireID(
-			ok && hasExactMapKeys(entry, "files", "dependencies", "sha256") &&
-				okFiles && len(files) > 0 && okDeps && len(deps) > 0 && IsHex(entry["sha256"], 64),
-			"invalid role entry",
-		); err != nil {
-			return nil, err
-		}
-		names := make([]string, 0, len(files))
-		for _, rawRow := range files {
-			row, okRow := rawRow.(map[string]any)
-			p, okP := row["path"].(string)
-			if err := requireID(
-				okRow && hasExactMapKeys(row, "path", "sha256") && okP && p != "" && IsHex(row["sha256"], 64),
-				"invalid file entry",
-			); err != nil {
-				return nil, err
-			}
-			names = append(names, p)
-		}
-		depNames := make([]string, 0, len(deps))
-		missingVersion := false
-		for _, rawDep := range deps {
-			dep, okDep := rawDep.(map[string]any)
-			name, okN := dep["name"].(string)
-			ver, reason := dep["version"], dep["reason"]
-			verStr, verIsStr := ver.(string)
-			reasonStr, reasonIsStr := reason.(string)
-			verOK := ver == nil || (verIsStr && verStr != "")
-			reasonOK := reason == nil || (reasonIsStr && reasonStr != "")
-			if err := requireID(
-				okDep && hasExactMapKeys(dep, "name", "version", "reason") &&
-					okN && name != "" && verOK && reasonOK && (ver == nil) == (reason != nil),
-				"invalid dependency entry",
-			); err != nil {
-				return nil, err
-			}
-			depNames = append(depNames, name)
-			if ver == nil {
-				missingVersion = true
-			}
-		}
-		if err := requireID(
-			isStrictlySortedUnique(names) && isStrictlySortedUnique(depNames),
-			"duplicate or unordered entries",
-		); err != nil {
-			return nil, err
-		}
-		for _, n := range names {
-			if strings.HasPrefix(n, "/") || strings.Contains(n, `\`) || slices.Contains(strings.Split(n, "/"), "..") {
-				return nil, &ContractError{Field: "implementation_identity", Reason: "invalid relative path"}
-			}
-		}
-		withoutSHA := map[string]any{"files": entry["files"], "dependencies": entry["dependencies"]}
-		dig, err := canonicaljson.Digest(withoutSHA, false)
-		if err != nil {
-			return nil, &ContractError{Field: "implementation_identity", Reason: "content digest mismatch"}
-		}
-		if err := requireID(asString(entry["sha256"]) == dig, "content digest mismatch"); err != nil {
-			return nil, err
-		}
-		if missingVersion {
-			out[role] = nil
-		} else {
-			out[role] = entry["sha256"]
-		}
-	}
-	return out, nil
 }
 
 func cacheQualification(td *TrialData, workload map[string]any) []string {

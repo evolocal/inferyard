@@ -118,7 +118,7 @@ func stageEngineArchives(
 		}
 	}
 
-	fetch := func(rawURL, relDest, part string, expectedSize *int64, expectedDigest string, baseOffset int64) (DownloadFileResult, error) {
+	fetch := func(dlCtx context.Context, rawURL, relDest, part string, expectedSize *int64, expectedDigest string, baseOffset int64, itemEmitter *ProgressEmitter) (DownloadFileResult, error) {
 		destPath := filepath.Join(resumeDir, part)
 		if resumeDir == "" {
 			destPath = filepath.Join(stagingDir, filepath.FromSlash(relDest))
@@ -126,46 +126,72 @@ func stageEngineArchives(
 				return DownloadFileResult{}, diskErr(err)
 			}
 		}
-		return DownloadFile(ctx, DownloadFileOptions{
+		return DownloadFile(dlCtx, DownloadFileOptions{
 			URL: rawURL, DestPath: destPath, ExpectedSHA256: expectedDigest,
 			ExpectedSize: expectedSize, ProxyOrigin: proxyOrigin, Resume: resume,
-			Timeout: timeout, Emitter: emitter, Client: client,
+			Timeout: timeout, Emitter: itemEmitter, Client: client,
 			IncompleteReason: engineAcquireIncomplete, ChecksumMismatchReason: engineChecksumMismatch,
 			BaseOffset: baseOffset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal,
 		})
 	}
 
-	engRes, err := fetch(source.DownloadURL(), "engine/"+source.Filename, partName, nil, expectedSHA, 0)
-	if err != nil {
-		cleanupOnErr(err)
-		return nil, err
-	}
-	if combinedTotal == nil {
-		sz := engRes.Bytes
-		combinedTotal = resolveCombinedTotal(&sz, specs)
-	}
-	offset := engRes.Bytes
+	var engRes DownloadFileResult
 	runtimeRecords := make([]map[string]any, 0, len(specs))
-	for idx, spec := range specs {
-		relDest := fmt.Sprintf("runtime_%02d/%s", idx, spec.source.Filename)
-		rtRes, rErr := fetch(spec.source.DownloadURL(), relDest, rtPartNames[idx], spec.knownBytes, spec.expectedSHA256, offset)
-		if rErr != nil {
-			cleanupOnErr(rErr)
-			return nil, rErr
+	if len(specs) == 0 {
+		var err error
+		engRes, err = fetch(ctx, source.DownloadURL(), "engine/"+source.Filename, partName, nil, expectedSHA, 0, emitter)
+		if err != nil {
+			cleanupOnErr(err)
+			return nil, err
 		}
-		offset += rtRes.Bytes
-		runtimeRecords = append(runtimeRecords, map[string]any{
-			"source_url": spec.source.URL, "bytes": rtRes.Bytes, "sha256": rtRes.SHA256,
+	} else {
+		type archiveJob struct {
+			rawURL, relDest, part, expectedDigest string
+			expectedSize                          *int64
+		}
+		jobs := make([]archiveJob, 0, 1+len(specs))
+		jobs = append(jobs, archiveJob{
+			rawURL: source.DownloadURL(), relDest: "engine/" + source.Filename,
+			part: partName, expectedDigest: expectedSHA,
 		})
+		for idx, spec := range specs {
+			jobs = append(jobs, archiveJob{
+				rawURL: spec.source.DownloadURL(), relDest: fmt.Sprintf("runtime_%02d/%s", idx, spec.source.Filename),
+				part: rtPartNames[idx], expectedSize: spec.knownBytes, expectedDigest: spec.expectedSHA256,
+			})
+		}
+		results := make([]DownloadFileResult, len(jobs))
+		agg := newMultiFileProgressAggregator(emitter, 0, combinedTotal)
+		if err := runBoundedConcurrent(ctx, engineArchiveConcurrency, len(jobs), func(dlCtx context.Context, idx int) error {
+			job := jobs[idx]
+			res, dErr := fetch(dlCtx, job.rawURL, job.relDest, job.part, job.expectedSize, job.expectedDigest, 0, agg.workerEmitter(idx))
+			if dErr != nil {
+				return dErr
+			}
+			agg.finish(idx, res.Bytes)
+			results[idx] = res
+			return nil
+		}); err != nil {
+			cleanupOnErr(err)
+			return nil, err
+		}
+		engRes = results[0]
+		for idx, spec := range specs {
+			rtRes := results[idx+1]
+			runtimeRecords = append(runtimeRecords, map[string]any{
+				"source_url": spec.source.URL, "bytes": rtRes.Bytes, "sha256": rtRes.SHA256,
+			})
+		}
 	}
 
 	var archivePath string
 	var runtimePaths []string
 	if resumeDir != "" {
-		if stagingDir, archivePath, runtimePaths, err = moveResumedPartsToStage(
+		var mErr error
+		if stagingDir, archivePath, runtimePaths, mErr = moveResumedPartsToStage(
 			outPath, resumeDir, source.Filename, partName, specs, rtPartNames,
-		); err != nil {
-			return nil, err
+		); mErr != nil {
+			return nil, mErr
 		}
 	} else {
 		archivePath = filepath.Join(stagingDir, "engine", source.Filename)
@@ -289,14 +315,7 @@ func finalizePreparedEngine(
 		return finalizeWindowsProfileEngine(ctx, source, outPath, profileName, profileInfo, staged, totalBytes, emitter)
 	}
 
-	var plannedLibs []runtimeLibEntry
-	if len(staged.runtimePaths) > 0 {
-		var err error
-		if plannedLibs, err = scanRuntimeSharedLibs(staged.runtimePaths); err != nil {
-			return nil, err
-		}
-	}
-	if kind == "tar_gz" || kind == "zip" || len(plannedLibs) > 0 {
+	if kind == "tar_gz" || kind == "zip" || len(staged.runtimePaths) > 0 {
 		emitter.Emit("extracting", totalBytes, &totalBytes, nil, nil, nil, "", false)
 	}
 	stagedOut := filepath.Join(staged.stagingDir, "output")
@@ -319,8 +338,8 @@ func finalizePreparedEngine(
 	}
 	defer outHandle.close()
 
-	if len(plannedLibs) > 0 {
-		if _, err := installRuntimeSharedLibs(plannedLibs, outHandle, engineRel); err != nil {
+	if len(staged.runtimePaths) > 0 {
+		if _, err := installRuntimeSharedLibsFromArchives(staged.runtimePaths, outHandle, engineRel); err != nil {
 			return nil, err
 		}
 	}

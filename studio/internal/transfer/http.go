@@ -15,9 +15,11 @@ import (
 )
 
 const (
-	DefaultChunkBytes  int64 = 4 << 20
-	DefaultConcurrency int   = 6
-	MaxConcurrency     int   = 16
+	DefaultChunkBytes   int64 = 4 << 20
+	largeChunkBytes     int64 = 16 << 20
+	largeChunkThreshold int64 = 256 << 20
+	DefaultConcurrency  int   = 6
+	MaxConcurrency      int   = 16
 
 	defaultMaxRetries     = 3
 	defaultRetryBaseDelay = 150 * time.Millisecond
@@ -26,6 +28,13 @@ const (
 	progressMinInterval   = 50 * time.Millisecond
 	maxRedirects          = 10
 )
+
+var ioSliceBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, ioSliceBytes)
+		return &b
+	},
+}
 
 var (
 	ErrChecksumMismatch    = errors.New("transfer: sha256 checksum mismatch")

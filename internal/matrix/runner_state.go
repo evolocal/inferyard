@@ -2,6 +2,7 @@ package matrix
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,55 +72,81 @@ func saveMatrixState(outDir string, st *matrixState) error {
 	return writePrettyJSON(filepath.Join(outDir, "state.json"), doc)
 }
 
-func openOutput(plan map[string]any, outDir string, nowFn func() time.Time) (*matrixState, error) {
+func openOutput(
+	ctx context.Context,
+	plan map[string]any,
+	outDir string,
+	deps MatrixDeps,
+) (*matrixState, *matrixStateStore, string, error) {
 	effective := make(map[string]any, len(plan)+1)
 	for k, v := range plan {
 		effective[k] = v
 	}
 	effective["reasoning_mode"] = effectiveReasoningMode(plan)
+	planSHA := computePlanSHA256(effective)
+	matrixID := resolveMatrixID(plan, outDir)
 
 	frozenPath := filepath.Join(outDir, "matrix-plan.json")
 	if info, err := os.Stat(frozenPath); err == nil && info.Mode().IsRegular() {
 		rawFrozen, err := os.ReadFile(frozenPath)
 		if err != nil {
-			return nil, err
+			return nil, nil, "", err
 		}
 		parsedFrozen, err := canonicaljson.ParseStrict(rawFrozen)
 		if err != nil {
-			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+			return nil, nil, "", &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 		}
 		a, err1 := canonicaljson.Marshal(normalizePlanNumbers(parsedFrozen), canonicaljson.Options{})
 		b, err2 := canonicaljson.Marshal(normalizePlanNumbers(effective), canonicaljson.Options{})
 		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
-			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+			return nil, nil, "", &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 		}
-		return loadMatrixState(filepath.Join(outDir, "state.json"))
+		st, ms, err := loadExistingMatrixStateFromDiskOrDB(ctx, outDir, matrixID, planSHA, deps.Store)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		return st, ms, planSHA, nil
 	}
 
 	if entries, err := os.ReadDir(outDir); err == nil {
 		for _, entry := range entries {
 			if !privateEntries[entry.Name()] {
-				return nil, &MatrixBlockedError{Reason: "output_not_empty"}
+				return nil, nil, "", &MatrixBlockedError{Reason: "output_not_empty"}
 			}
 		}
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	if err := writePrettyJSON(frozenPath, effective); err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
 	st := &matrixState{
-		StartedAt:      nowISO(nowFn),
+		StartedAt:      nowISO(deps.Now),
 		Trials:         map[string]map[string]any{},
 		Smoke:          map[string]map[string]any{},
 		CaseQualities:  map[string]map[string]string{},
 		LedgerRecorded: map[string]bool{},
 	}
-	if err := saveMatrixState(outDir, st); err != nil {
-		return nil, err
+	ms, err := openMatrixStateStore(outDir, matrixID, planSHA, deps.Store)
+	if err != nil {
+		return nil, nil, "", err
 	}
-	return st, nil
+	return st, ms, planSHA, nil
+}
+
+func normalizeContextSpeedTrialFields(m map[string]any) {
+	if !isContextSpeedSuite(asString(m["suite"])) {
+		return
+	}
+	for _, ck := range []string{
+		"prefill_tokens_per_second", "prefill_time_seconds",
+		"prompt_tokens", "valid_samples",
+	} {
+		if _, exists := m[ck]; !exists {
+			m[ck] = nil
+		}
+	}
 }
 
 func loadMatrixState(path string) (*matrixState, error) {
@@ -144,16 +171,7 @@ func loadMatrixState(path string) (*matrixState, error) {
 	}
 	for k, v := range asMap(doc["trials"]) {
 		if m := asMap(v); m != nil {
-			if isContextSpeedSuite(asString(m["suite"])) {
-				for _, ck := range []string{
-					"prefill_tokens_per_second", "prefill_time_seconds",
-					"prompt_tokens", "valid_samples",
-				} {
-					if _, exists := m[ck]; !exists {
-						m[ck] = nil
-					}
-				}
-			}
+			normalizeContextSpeedTrialFields(m)
 			st.Trials[k] = m
 		}
 	}

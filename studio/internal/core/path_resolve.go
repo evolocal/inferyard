@@ -26,10 +26,20 @@ type Event struct {
 }
 
 type EventBus struct {
-	mu   sync.Mutex
-	next uint64
-	ring []Event
-	wake map[chan struct{}]struct{}
+	mu     sync.Mutex
+	next   uint64
+	baseID uint64
+	ring   []Event
+	wake   map[chan struct{}]struct{}
+}
+
+func isCoalescableEventKind(kind string) bool {
+	switch kind {
+	case "run.progress", "run.resources", "services.memory", "device.memory", "chat.updated":
+		return true
+	default:
+		return false
+	}
 }
 
 func NewEventBus() *EventBus {
@@ -44,10 +54,27 @@ func (b *EventBus) Publish(kind string, value any) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.next++
+	if b.baseID == 0 {
+		b.baseID = b.next
+	}
+	if isCoalescableEventKind(kind) {
+		for i := len(b.ring) - 1; i >= 0; i-- {
+			if b.ring[i].Type == kind {
+				copy(b.ring[i:], b.ring[i+1:])
+				last := len(b.ring) - 1
+				b.ring[last] = Event{}
+				b.ring = b.ring[:last]
+				break
+			}
+		}
+	}
 	b.ring = append(b.ring, Event{b.next, kind, data})
 	if len(b.ring) > ReplayCapacity {
-		copy(b.ring, b.ring[len(b.ring)-ReplayCapacity:])
+		excess := len(b.ring) - ReplayCapacity
+		copy(b.ring, b.ring[excess:])
+		clear(b.ring[ReplayCapacity:])
 		b.ring = b.ring[:ReplayCapacity]
+		b.baseID = b.ring[0].ID
 	}
 	for ch := range b.wake {
 		select {
@@ -72,7 +99,11 @@ func (b *EventBus) After(id uint64) ([]Event, bool, uint64) { return b.since(id,
 func (b *EventBus) since(id uint64, strict bool) ([]Event, bool, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if id > b.next || (len(b.ring) > 0 && id < b.ring[0].ID && (strict || id+1 < b.ring[0].ID)) || (len(b.ring) == 0 && id != b.next) {
+	minID := b.baseID
+	if minID == 0 && len(b.ring) > 0 {
+		minID = b.ring[0].ID
+	}
+	if id > b.next || (minID > 0 && id < minID && (strict || id+1 < minID)) || (len(b.ring) == 0 && id != b.next) {
 		return nil, true, b.next
 	}
 	out := []Event{}

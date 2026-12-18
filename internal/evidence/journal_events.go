@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"inferyard/internal/contracts/canonicaljson"
 )
@@ -27,12 +28,40 @@ type LiveEventEmitter struct {
 	stderr        io.Writer
 	workerMode    bool
 	stderrEnabled *bool
+	envStderr     bool
+	active        atomic.Bool
 }
 
 // NewLiveEventEmitter constructs a LiveEventEmitter with an optional in-process handler.
 // Passing nil falls back to stderr emission when INFERYARD_STDERR_EVENTS=1.
 func NewLiveEventEmitter(handler LiveEventHandler) *LiveEventEmitter {
-	return &LiveEventEmitter{handler: handler}
+	e := &LiveEventEmitter{
+		handler:   handler,
+		envStderr: os.Getenv(StderrEventsEnv) == "1",
+	}
+	e.recomputeActiveLocked()
+	return e
+}
+
+func (e *LiveEventEmitter) recomputeActiveLocked() {
+	if e.handler != nil {
+		e.active.Store(true)
+		return
+	}
+	if e.workerMode {
+		e.active.Store(false)
+		return
+	}
+	if e.stderrEnabled != nil {
+		e.active.Store(*e.stderrEnabled)
+		return
+	}
+	e.active.Store(e.envStderr)
+}
+
+// Active reports whether any live event sink (in-process handler or stderr streaming) is enabled.
+func (e *LiveEventEmitter) Active() bool {
+	return e != nil && e.active.Load()
 }
 
 // SetHandler replaces the in-process callback handler (nil clears it).
@@ -42,6 +71,7 @@ func (e *LiveEventEmitter) SetHandler(handler LiveEventHandler) {
 	}
 	e.mu.Lock()
 	e.handler = handler
+	e.recomputeActiveLocked()
 	e.mu.Unlock()
 }
 
@@ -62,6 +92,7 @@ func (e *LiveEventEmitter) SetWorkerMode(worker bool) {
 	}
 	e.mu.Lock()
 	e.workerMode = worker
+	e.recomputeActiveLocked()
 	e.mu.Unlock()
 }
 
@@ -73,6 +104,7 @@ func (e *LiveEventEmitter) SetStderrEnabled(enabled bool) {
 	e.mu.Lock()
 	val := enabled
 	e.stderrEnabled = &val
+	e.recomputeActiveLocked()
 	e.mu.Unlock()
 }
 
@@ -81,7 +113,7 @@ func (e *LiveEventEmitter) SetStderrEnabled(enabled bool) {
 // Otherwise, unless worker mode is active, compact JSON is written to stderr when
 // INFERYARD_STDERR_EVENTS=1 (or explicitly enabled via SetStderrEnabled).
 func (e *LiveEventEmitter) Emit(eventType string, payload map[string]any) {
-	if e == nil {
+	if e == nil || !e.active.Load() {
 		return
 	}
 	envelope := deepCopyMap(payload)
@@ -95,12 +127,34 @@ func (e *LiveEventEmitter) Emit(eventType string, payload map[string]any) {
 	} else {
 		envelope["kind"] = eventType
 	}
+	e.dispatch(eventType, envelope)
+}
 
+// emitPrebuilt publishes an already-owned envelope without an extra deepCopyMap.
+func (e *LiveEventEmitter) emitPrebuilt(eventType string, envelope map[string]any) {
+	if e == nil || !e.active.Load() {
+		return
+	}
+	if envelope == nil {
+		envelope = map[string]any{}
+	}
+	if eventType == "" {
+		if k, ok := envelope["kind"].(string); ok {
+			eventType = k
+		}
+	} else {
+		envelope["kind"] = eventType
+	}
+	e.dispatch(eventType, envelope)
+}
+
+func (e *LiveEventEmitter) dispatch(eventType string, envelope map[string]any) {
 	e.mu.Lock()
 	handler := e.handler
 	workerMode := e.workerMode
 	stderrEnabled := e.stderrEnabled
 	stderrWriter := e.stderr
+	envStderr := e.envStderr
 	if handler != nil {
 		e.mu.Unlock()
 		handler(eventType, envelope)
@@ -110,11 +164,9 @@ func (e *LiveEventEmitter) Emit(eventType string, payload map[string]any) {
 		e.mu.Unlock()
 		return
 	}
-	shouldWrite := false
+	shouldWrite := envStderr
 	if stderrEnabled != nil {
 		shouldWrite = *stderrEnabled
-	} else {
-		shouldWrite = os.Getenv(StderrEventsEnv) == "1"
 	}
 	if !shouldWrite {
 		e.mu.Unlock()

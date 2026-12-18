@@ -2,7 +2,9 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"time"
 )
 
 type engineOwner struct {
@@ -44,9 +47,52 @@ type engineOwner struct {
 	Candidate         string                  `json:"candidate"`
 }
 
+// engineOwnerRef identifies where an engineOwner record is persisted:
+// normally in <workspace>/workspace.db's service_owners table, with optional
+// legacyPath set only during one-time migration/cleanup of historical JSON files.
+type engineOwnerRef struct {
+	workspace  string
+	serviceID  string
+	isPrimary  bool
+	legacyPath string
+}
+
+func primaryOwnerRef(workspace string) engineOwnerRef {
+	return engineOwnerRef{
+		workspace: workspace,
+		serviceID: store.PrimaryServiceOwnerID,
+		isPrimary: true,
+	}
+}
+
+func serviceOwnerRef(workspace, serviceID string) engineOwnerRef {
+	return engineOwnerRef{
+		workspace: workspace,
+		serviceID: serviceID,
+		isPrimary: false,
+	}
+}
+
+func legacyOwnerRef(workspace, path, serviceID string, isPrimary bool) engineOwnerRef {
+	sid := serviceID
+	if isPrimary {
+		sid = store.PrimaryServiceOwnerID
+	}
+	return engineOwnerRef{
+		workspace:  workspace,
+		serviceID:  sid,
+		isPrimary:  isPrimary,
+		legacyPath: path,
+	}
+}
+
+func (r engineOwnerRef) empty() bool {
+	return r.workspace == "" && r.legacyPath == ""
+}
+
 type orphanEngine struct {
 	owner engineOwner
-	path  string
+	ref   engineOwnerRef
 	state EngineState
 	done  chan struct{}
 }
@@ -55,21 +101,6 @@ func ownerPath(workspace string) string        { return filepath.Join(workspace,
 func serviceOwnersDir(workspace string) string { return filepath.Join(workspace, "engine-owners") }
 func serviceOwnerPath(workspace, serviceID string) string {
 	return filepath.Join(serviceOwnersDir(workspace), serviceID+".json")
-}
-
-func lockEngineOwner(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := proctree.LockFile(f); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { proctree.UnlockFile(f); f.Close() }, nil
 }
 
 func ownerToEngineState(owner engineOwner, state, origin, serviceID, logPath string, port int, adopted bool, failure *ApiError) EngineState {
@@ -86,7 +117,7 @@ func ownerToEngineState(owner engineOwner, state, origin, serviceID, logPath str
 	}
 }
 
-func (s *Service) persistEngineOwnerAt(e *engineEntry, path string) *ApiError {
+func (s *Service) persistEngineOwner(e *engineEntry, ref engineOwnerRef) *ApiError {
 	webURL := ""
 	if !e.state.WebUIDisabled && e.state.Endpoint != "" {
 		webURL = e.state.Endpoint
@@ -106,32 +137,140 @@ func (s *Service) persistEngineOwnerAt(e *engineEntry, path string) *ApiError {
 	if owner.Local {
 		owner.ProcessGroup = owner.PID
 	}
-	e.owner, e.ownerPath = owner, path
+	e.owner, e.ownerRef = owner, ref
 	ticks, err := s.processTicks(e.state.Pid)
 	if err != nil || ticks <= 0 {
 		return &ApiError{Code: "service_identity_unreadable", Message: l10n.TR("core.engine.err.start_identity_unreadable")}
 	}
 	owner.StartTicks = ticks
 	e.owner, e.state.StartTicks = owner, ticks
-	if err := writeEngineOwner(path, owner); err != nil {
+	if err := s.writeEngineOwnerRef(ref, owner); err != nil {
 		return &ApiError{Code: "engine_owner_write_failed", Message: l10n.TR("core.engine.err.owner_write_failed")}
 	}
 	e.pidSnapshot = buildOwnerPIDSnapshot(e.state.Pid, owner)
 	return nil
 }
 
-func removeEngineOwner(path string, expected engineOwner) error {
-	unlock, err := lockEngineOwner(path)
+func matchEngineOwnerJSON(expected engineOwner) func(string) bool {
+	return func(curJSON string) bool {
+		var current engineOwner
+		if json.Unmarshal([]byte(curJSON), &current) != nil {
+			return false
+		}
+		return reflect.DeepEqual(current, expected)
+	}
+}
+
+func (s *Service) writeEngineOwnerRef(ref engineOwnerRef, owner engineOwner) error {
+	raw, err := json.Marshal(owner)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	return removeEngineOwnerLocked(path, expected)
+	if ref.workspace == "" || ref.serviceID == "" {
+		return os.ErrInvalid
+	}
+	wdb, _, err := s.workspaceDBFor(ref.workspace, true)
+	if err != nil {
+		return err
+	}
+	if wdb == nil {
+		return store.ErrClosed
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return wdb.UpsertServiceOwner(ctx, store.ServiceOwnerRow{
+		ServiceID: ref.serviceID,
+		IsPrimary: ref.isPrimary,
+		OwnerJSON: string(raw),
+	})
 }
 
-func removeEngineOwnerLocked(path string, expected engineOwner) error {
+func (s *Service) replaceEngineOwnerRef(ref engineOwnerRef, expected, next engineOwner) error {
+	if ref.empty() {
+		return nil
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return err
+	}
+	if ref.workspace != "" && ref.serviceID != "" {
+		wdb, _, dbErr := s.workspaceDBFor(ref.workspace, false)
+		if dbErr != nil {
+			return dbErr
+		}
+		if wdb != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			replaced, casErr := wdb.CompareAndReplaceServiceOwner(ctx, ref.serviceID, matchEngineOwnerJSON(expected), store.ServiceOwnerRow{
+				ServiceID: ref.serviceID,
+				IsPrimary: ref.isPrimary,
+				OwnerJSON: string(raw),
+			})
+			cancel()
+			if casErr != nil {
+				return casErr
+			}
+			if replaced {
+				return nil
+			}
+		}
+	}
+	if ref.legacyPath != "" {
+		// One-time migration off legacy disk file into workspace.db (never write back legacy JSON/.lock).
+		diskRaw, readErr := os.ReadFile(ref.legacyPath)
+		if readErr != nil {
+			return readErr
+		}
+		var current engineOwner
+		if json.Unmarshal(diskRaw, &current) != nil || !reflect.DeepEqual(current, expected) {
+			return os.ErrInvalid
+		}
+		if ref.workspace != "" && ref.serviceID != "" {
+			if err := s.writeEngineOwnerRef(ref, next); err != nil {
+				return err
+			}
+			removeLegacyOwnerAndLock(ref.legacyPath)
+			return nil
+		}
+	}
+	return os.ErrInvalid
+}
+
+func (s *Service) removeEngineOwnerRef(ref engineOwnerRef, expected engineOwner) error {
+	if ref.empty() {
+		return nil
+	}
+	if ref.workspace != "" && ref.serviceID != "" {
+		wdb, _, err := s.workspaceDBFor(ref.workspace, false)
+		if err != nil {
+			return err
+		}
+		if wdb != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, delErr := wdb.CompareAndDeleteServiceOwner(ctx, ref.serviceID, matchEngineOwnerJSON(expected))
+			cancel()
+			if delErr != nil {
+				return delErr
+			}
+		}
+	}
+	if ref.legacyPath != "" {
+		return removeLegacyEngineOwnerFile(ref.legacyPath, expected)
+	}
+	return nil
+}
+
+func removeLegacyOwnerAndLock(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+	_ = os.Remove(path + ".lock")
+}
+
+func removeLegacyEngineOwnerFile(path string, expected engineOwner) error {
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		_ = os.Remove(path + ".lock")
 		return nil
 	}
 	if err != nil {
@@ -144,18 +283,16 @@ func removeEngineOwnerLocked(path string, expected engineOwner) error {
 	if !reflect.DeepEqual(current, expected) {
 		return nil
 	}
-	if err = os.Remove(path); os.IsNotExist(err) {
-		return nil
-	}
-	return err
-}
-
-func writeEngineOwner(path string, owner engineOwner) error {
-	unlock, err := lockEngineOwner(path)
-	if err != nil {
+	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	defer unlock()
+	_ = os.Remove(path + ".lock")
+	return nil
+}
+
+// writeEngineOwner writes a legacy on-disk engine-owner JSON file (retained only for
+// historical migration test fixtures; production writes exclusively to workspace.db).
+func writeEngineOwner(path string, owner engineOwner) error {
 	raw, err := json.Marshal(owner)
 	if err != nil {
 		return err
@@ -203,9 +340,53 @@ func (s *Service) detectEngineOwner() {
 	for id := range s.orphanedServices {
 		skipIDs[id] = true
 	}
+	hasPrimary := s.orphan != nil || s.engine != nil
 	s.mu.Unlock()
 
-	legacyOrphan, legacyAdopted := s.inspectOwnerFile(workspace, ownerPath(workspace), "", true)
+	type serviceInspect struct {
+		orphan  *orphanEngine
+		adopted *engineEntry
+	}
+	var legacyOrphan *orphanEngine
+	var legacyAdopted *engineEntry
+	var results []serviceInspect
+	seenPrimary := hasPrimary
+
+	// 1. Primary source: workspace.db service_owners table.
+	if wdb, _, err := s.workspaceDBFor(workspace, false); err == nil && wdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		rows, lErr := wdb.ListServiceOwners(ctx)
+		cancel()
+		if lErr == nil {
+			for _, row := range rows {
+				if row.IsPrimary {
+					if seenPrimary {
+						continue
+					}
+					seenPrimary = true
+					ref := primaryOwnerRef(workspace)
+					legacyOrphan, legacyAdopted = s.inspectOwnerPayload(workspace, ref, []byte(row.OwnerJSON), "", true)
+					continue
+				}
+				if row.ServiceID == "" || skipIDs[row.ServiceID] {
+					continue
+				}
+				skipIDs[row.ServiceID] = true
+				ref := serviceOwnerRef(workspace, row.ServiceID)
+				orphan, adopted := s.inspectOwnerPayload(workspace, ref, []byte(row.OwnerJSON), row.ServiceID, false)
+				if orphan != nil || adopted != nil {
+					results = append(results, serviceInspect{orphan: orphan, adopted: adopted})
+				}
+			}
+		}
+	}
+
+	// 2. One-time compatibility scan of historical disk files (logs/engine-owner.json & engine-owners/*.json).
+	if !seenPrimary {
+		if o, a := s.inspectLegacyOwnerFile(workspace, ownerPath(workspace), "", true); o != nil || a != nil {
+			legacyOrphan, legacyAdopted = o, a
+		}
+	}
 	var names []string
 	dir := serviceOwnersDir(workspace)
 	if entries, err := os.ReadDir(dir); err == nil {
@@ -219,14 +400,9 @@ func (s *Service) detectEngineOwner() {
 		}
 		sort.Strings(names)
 	}
-	type serviceInspect struct {
-		orphan  *orphanEngine
-		adopted *engineEntry
-	}
-	results := make([]serviceInspect, 0, len(names))
 	for _, name := range names {
 		fileID := strings.TrimSuffix(name, ".json")
-		orphan, adopted := s.inspectOwnerFile(workspace, filepath.Join(dir, name), fileID, false)
+		orphan, adopted := s.inspectLegacyOwnerFile(workspace, filepath.Join(dir, name), fileID, false)
 		if orphan != nil || adopted != nil {
 			results = append(results, serviceInspect{orphan: orphan, adopted: adopted})
 		}
@@ -257,48 +433,56 @@ func (s *Service) detectEngineOwner() {
 	}
 }
 
-func (s *Service) inspectOwnerFile(workspace, path, fallbackServiceID string, legacy bool) (*orphanEngine, *engineEntry) {
+func (s *Service) inspectLegacyOwnerFile(workspace, path, fallbackServiceID string, primary bool) (*orphanEngine, *engineEntry) {
 	raw, readErr := os.ReadFile(path)
 	if os.IsNotExist(readErr) {
 		return nil, nil
 	}
+	ref := legacyOwnerRef(workspace, path, fallbackServiceID, primary)
+	if readErr != nil {
+		return s.inspectOwnerPayload(workspace, ref, nil, fallbackServiceID, primary)
+	}
+	return s.inspectOwnerPayload(workspace, ref, raw, fallbackServiceID, primary)
+}
+
+func (s *Service) inspectOwnerPayload(workspace string, ref engineOwnerRef, raw []byte, fallbackServiceID string, primary bool) (*orphanEngine, *engineEntry) {
 	var owner engineOwner
 	var failure *ApiError
-	if readErr != nil || json.Unmarshal(raw, &owner) != nil || !validOwner(owner) {
+	if len(raw) == 0 || json.Unmarshal(raw, &owner) != nil || !validOwner(owner) {
 		failure = &ApiError{Code: "engine_owner_invalid", Message: l10n.TR("core.engine.err.owner_invalid")}
-		if !legacy {
+		if !primary {
 			owner.ServiceID = fallbackServiceID
 		}
 	} else {
-		if !legacy {
+		if !primary {
 			owner.ServiceID = cmp.Or(owner.ServiceID, fallbackServiceID)
 		}
-		isStandalone := !legacy || normalizeEngineOrigin(owner.Origin) == EngineOriginStandalone
-		same, idErr := s.ownedTreeAlive(&owner, path)
+		isStandalone := !primary || normalizeEngineOrigin(owner.Origin) == EngineOriginStandalone
+		same, idErr := s.ownedTreeAlive(&owner, ref)
 		if idErr == nil && !same {
 			if isStandalone && s.recordExitedWhileAway(workspace, owner) != nil {
 				failure = &ApiError{Code: "service_exit_notice_write_failed", Message: l10n.TR("core.engine.err.exit_notice_write_failed")}
 			}
 			if failure == nil {
-				if removeEngineOwner(path, owner) == nil {
+				if s.removeEngineOwnerRef(ref, owner) == nil {
 					return nil, nil
 				}
 				failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
 			}
 		} else if idErr == nil && same && isStandalone {
-			return nil, prepareAdoptedStandaloneService(workspace, path, owner, legacy)
+			return nil, s.prepareAdoptedStandaloneService(workspace, ref, owner, primary || ref.legacyPath != "")
 		} else if idErr != nil {
 			failure = &ApiError{Code: "service_identity_unreadable", Message: l10n.TR("core.engine.err.orphan_identity_unreadable")}
 		}
 	}
 	serviceID, origin := owner.ServiceID, normalizeEngineOrigin(owner.Origin)
-	if !legacy {
+	if !primary {
 		origin, serviceID = EngineOriginStandalone, cmp.Or(serviceID, fallbackServiceID)
 	}
 	state := ownerToEngineState(owner, "orphaned", origin, serviceID, owner.LogFile, owner.Port, false, failure)
 	state.Adapter, state.Executable, state.ModelKind, state.ServedModel = "", "", "", ""
 	state.ContextSize, state.GPULayers, state.Threads, state.ExtraArgs, state.StartedAt = 0, nil, nil, nil, ""
-	return &orphanEngine{owner: owner, path: path, state: state}, nil
+	return &orphanEngine{owner: owner, ref: ref, state: state}, nil
 }
 
 func (s *Service) processTicks(pid int64) (int64, error) {

@@ -276,7 +276,7 @@ func (s *Service) admitStandaloneLaunch(ctx context.Context, req StandaloneStart
 
 func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir string, port int) (Startup, *ApiError) {
 	opts := preparation.ServePrepareOptions{
-		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir, Formal: req.Formal,
+		ModelPath: target.modelEntry.path, ContextSize: int(req.ContextSize), Port: &port, OutDir: serveDir, Formal: req.Formal, SkipWritePlan: true,
 	}
 	switch {
 	case target.engEntry.installation != "":
@@ -289,7 +289,7 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	default:
 		opts.EnginePath = target.engEntry.path
 	}
-	planDoc, prepErr := s.runPreparation(ctx, func(callCtx context.Context) (map[string]any, error) {
+	plan, prepErr := runPreparationTyped(s, ctx, func(callCtx context.Context) (preparation.ServePlan, error) {
 		return prepareServePlan(callCtx, opts)
 	})
 	if isPreparationCancelled(ctx, prepErr) {
@@ -298,13 +298,14 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	if prepErr != nil {
 		return Startup{}, servePrepareErrorToAPI(ctx, prepErr)
 	}
-	if plan, ok, parseErr := parsePreparedServePlanDoc(planDoc); ok {
-		if parseErr != nil {
+	planPath := filepath.Join(serveDir, standalonePlanFilename(req.Formal))
+	if len(plan.Argv) > 0 {
+		if plan.Validate() != nil {
 			return Startup{}, Err("cli_error")
 		}
+		s.storeInMemoryServePlan(planPath, plan)
 		return servePlanToStartup(plan), nil
 	}
-	planPath := filepath.Join(serveDir, standalonePlanFilename(req.Formal))
 	if !isRegularNonSymlink(planPath) {
 		return Startup{}, Err("cli_error")
 	}
@@ -312,16 +313,21 @@ func (s *Service) prepareStandalonePlanGo(ctx context.Context, target standalone
 	if readErr != nil {
 		return Startup{}, Err("cli_error")
 	}
-	plan, parseErr := inferyard.ParseServePlan(raw)
+	parsedPlan, parseErr := inferyard.ParseServePlan(raw)
 	if parseErr != nil {
 		return Startup{}, Err("cli_error")
 	}
-	return servePlanToStartup(plan), nil
+	s.storeInMemoryServePlan(planPath, parsedPlan)
+	return servePlanToStartup(parsedPlan), nil
 }
 
 func (s *Service) resolveStandaloneStartup(ctx context.Context, target standaloneLaunchTarget, req StandaloneStartRequest, serveDir, bindHost string) (Startup, int, *ApiError) {
 	planPath, reservedPort := filepath.Join(serveDir, standalonePlanFilename(req.Formal)), 0
-	if cached, _, cachedPort, ok := loadCachedStandalonePlanMode(planPath, target.modelEntry.path, target.engEntry, req.ContextSize, req.Formal); ok {
+	cached, _, cachedPort, ok := s.loadInMemoryStandalonePlanMode(planPath, target.modelEntry.path, target.engEntry, req.ContextSize, req.Formal)
+	if !ok {
+		cached, _, cachedPort, ok = loadCachedStandalonePlanMode(planPath, target.modelEntry.path, target.engEntry, req.ContextSize, req.Formal)
+	}
+	if ok {
 		if (req.Port == 0 || req.Port == cachedPort) && s.tryReservePort(bindHost, cachedPort) {
 			return cached, cachedPort, nil
 		}
@@ -415,6 +421,7 @@ func (s *Service) launchStandalone(ctx context.Context, req StandaloneStartReque
 		return EngineState{}, Startup{}, lanErr
 	}
 	startup.ServiceID, startup.SweepID, startup.EstimatedMemoryGB = serviceID, strings.TrimSpace(sweepID), target.budget.EstimatedGB
+	s.releaseDBMemoryForModel(ctx)
 	state, startErr := s.startManagedServiceLocked(startup, slug, serviceID, reservedPort, target.workspace)
 	if startErr != nil {
 		return state, Startup{}, startErr

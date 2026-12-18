@@ -141,3 +141,53 @@ func TestInspectLocalAssetsCachedDetectsMovedStrataIndirectDependency(t *testing
 		t.Fatalf("after moving indirect --ple-gguf err = %v, want polystrata_config_model_missing", err)
 	}
 }
+
+func TestFileHashLRUBoundedEviction(t *testing.T) {
+	lru := newFileHashLRU(3)
+	k1 := fileHashCacheKey{resolved: "/a", device: 1, inode: 101, size: 10, mtimeNS: 1}
+	k2 := fileHashCacheKey{resolved: "/b", device: 1, inode: 102, size: 20, mtimeNS: 2}
+	k3 := fileHashCacheKey{resolved: "/c", device: 1, inode: 103, size: 30, mtimeNS: 3}
+	k4 := fileHashCacheKey{resolved: "/d", device: 1, inode: 104, size: 40, mtimeNS: 4}
+
+	lru.put(k1, "sha-1")
+	lru.put(k2, "sha-2")
+	lru.put(k3, "sha-3")
+	if lru.len() != 3 {
+		t.Fatalf("len = %d, want 3", lru.len())
+	}
+
+	// Touch k1 so k2 becomes the least-recently-used entry.
+	if got, ok := lru.get(k1); !ok || got != "sha-1" {
+		t.Fatalf("get(k1) = (%q, %v), want (sha-1, true)", got, ok)
+	}
+
+	// Inserting k4 must evict ONLY k2 (LRU), preserving k1, k3, k4 without flushing the cache.
+	lru.put(k4, "sha-4")
+	if lru.len() != 3 {
+		t.Fatalf("len after eviction = %d, want 3", lru.len())
+	}
+	if _, ok := lru.get(k2); ok {
+		t.Fatal("expected LRU entry k2 to be evicted")
+	}
+	for name, tc := range map[string]struct {
+		key  fileHashCacheKey
+		want string
+	}{
+		"k1": {k1, "sha-1"},
+		"k3": {k3, "sha-3"},
+		"k4": {k4, "sha-4"},
+	} {
+		if got, ok := lru.get(tc.key); !ok || got != tc.want {
+			t.Fatalf("get(%s) = (%q, %v), want (%q, true)", name, got, ok, tc.want)
+		}
+	}
+
+	// Updating an existing entry refreshes its value and recency without growing size.
+	lru.put(k1, "sha-1-updated")
+	if lru.len() != 3 {
+		t.Fatalf("len after update = %d, want 3", lru.len())
+	}
+	if got, ok := lru.get(k1); !ok || got != "sha-1-updated" {
+		t.Fatalf("get(k1) after update = (%q, %v), want (sha-1-updated, true)", got, ok)
+	}
+}

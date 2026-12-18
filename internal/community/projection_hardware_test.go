@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"inferyard/internal/contracts/timing"
 )
 
 func writeJSONLFile(t *testing.T, path string, rows []map[string]any) []byte {
@@ -110,7 +112,7 @@ func writeLayout2FallbackSealedRun(
 		{
 			"event_type": "engine_timings", "phase": "formal", "request_id": "r1",
 			"data": map[string]any{
-				"definition":   llamaTimingDef,
+				"definition":   timing.ServerDefinition,
 				"final":        true,
 				"speculative":  false,
 				"predicted_n":  51,

@@ -7,7 +7,6 @@ import (
 	"inferyard/studio/internal/core/proctree"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -91,44 +90,6 @@ func readExclusivityStore(path string) exclusivityStore {
 	return store
 }
 
-func (s *Service) updateExclusivityStore(fn func(*exclusivityStore) bool) {
-	path := s.exclusivityFilePath()
-	if path == "" {
-		return
-	}
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	store := s.readExclusivityStoreCachedLocked(path)
-	if !fn(&store) {
-		return
-	}
-	if raw, err := json.MarshalIndent(store, "", "  "); err == nil {
-		_ = writeFileAtomicPath(path, raw, 0o700, 0)
-		s.evictExclusivityCache()
-	}
-}
-
-func (s *Service) recordRunExclusivity(runID, status string) {
-	s.recordRunExclusivityWithEvidence(runID, status, nil)
-}
-
-func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidence *ExclusivityEvidence) {
-	if id := strings.TrimSpace(runID); id != "" && validExclusivityStatus(status) {
-		s.updateExclusivityStore(func(st *exclusivityStore) bool {
-			st.Runs[id] = status
-			if status == ExclusivityExternal && evidence != nil {
-				if st.Details == nil {
-					st.Details = map[string]ExclusivityEvidence{}
-				}
-				st.Details[id] = cloneExclusivityEvidence(*evidence)
-			} else if st.Details != nil {
-				delete(st.Details, id)
-			}
-			return true
-		})
-	}
-}
-
 func cloneExclusivityEvidence(in ExclusivityEvidence) ExclusivityEvidence {
 	out := in
 	out.ExcludePIDs = slices.Clone(in.ExcludePIDs)
@@ -180,19 +141,6 @@ func buildProbeExclusivityEvidence(res ExternalConnProbe, fallbackPort int, fall
 	}
 }
 
-func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
-	if id := strings.TrimSpace(reportID); id != "" && len(runIDs) > 0 {
-		s.updateExclusivityStore(func(st *exclusivityStore) bool {
-			status := aggregateRunExclusivity(st.Runs, runIDs)
-			if status == ExclusivityUnknown {
-				return false
-			}
-			st.Reports[id] = status
-			return true
-		})
-	}
-}
-
 func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 	if len(runIDs) == 0 {
 		return ExclusivityUnknown
@@ -206,13 +154,6 @@ func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 		status = mergeExclusivityStatus(status, st)
 	}
 	return cmp.Or(status, ExclusivityUnknown)
-}
-
-func (s *Service) loadExclusivityStore() exclusivityStore {
-	path := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	return s.readExclusivityStoreCachedLocked(path)
 }
 
 func (s *Service) ReportExclusivity(reportRef string) string {
@@ -275,7 +216,12 @@ type runExclusivityTracker struct {
 	status      string
 	evidence    *ExclusivityEvidence
 	lastProbe   time.Time
+	probing     bool
+	stopped     bool
 	initDone    chan struct{}
+	pollCtx     context.Context
+	pollCancel  context.CancelFunc
+	wg          sync.WaitGroup
 }
 
 func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExclusivityTracker {
@@ -293,8 +239,16 @@ func (s *Service) startRunExclusivity(ctx context.Context, t *runEntry) *runExcl
 		return tr
 	}
 	port, excludePIDs := s.resolveRunProbeTarget(t)
-	tr := &runExclusivityTracker{service: s, port: port, excludePIDs: excludePIDs}
+	pollCtx, pollCancel := context.WithCancel(cmp.Or[context.Context](ctx, context.Background()))
+	tr := &runExclusivityTracker{
+		service:     s,
+		port:        port,
+		excludePIDs: excludePIDs,
+		pollCtx:     pollCtx,
+		pollCancel:  pollCancel,
+	}
 	if port <= 0 {
+		pollCancel()
 		tr.status = ExclusivityUnknown
 		s.mu.Lock()
 		t.Task.Exclusivity = ExclusivityUnknown
@@ -321,17 +275,41 @@ func (tr *runExclusivityTracker) poll(ctx context.Context, t *runEntry) {
 		}
 	}
 	tr.mu.Lock()
-	skip := tr.status == ExclusivityExternal || (!tr.lastProbe.IsZero() && time.Since(tr.lastProbe) < exclusivityPollInterval)
-	tr.mu.Unlock()
-	if !skip {
-		tr.probeNow(ctx, t)
+	skip := tr.stopped || tr.probing || tr.status == ExclusivityExternal ||
+		(!tr.lastProbe.IsZero() && time.Since(tr.lastProbe) < exclusivityPollInterval)
+	if skip {
+		tr.mu.Unlock()
+		return
 	}
+	tr.probing = true
+	tr.wg.Add(1)
+	probeCtx := tr.pollCtx
+	if probeCtx == nil {
+		probeCtx = ctx
+	}
+	tr.mu.Unlock()
+	go func() {
+		defer tr.wg.Done()
+		defer func() {
+			tr.mu.Lock()
+			tr.probing = false
+			tr.mu.Unlock()
+		}()
+		tr.probeNow(probeCtx, t)
+	}()
 }
 
 func (tr *runExclusivityTracker) probeNow(ctx context.Context, t *runEntry) {
 	res := ProbePortExternalConnections(ctx, tr.port, tr.excludePIDs)
+	if ctx != nil && ctx.Err() != nil && res.Status == ExclusivityUnknown {
+		return
+	}
 	nowAt := time.Now()
 	tr.mu.Lock()
+	if tr.stopped {
+		tr.mu.Unlock()
+		return
+	}
 	if tr.status == "" {
 		tr.status = res.Status
 	} else {
@@ -356,6 +334,15 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	if tr.initDone != nil {
 		<-tr.initDone
 	}
+	tr.mu.Lock()
+	tr.stopped = true
+	pollCancel := tr.pollCancel
+	tr.mu.Unlock()
+	if pollCancel != nil {
+		pollCancel()
+	}
+	tr.wg.Wait()
+
 	tr.mu.Lock()
 	status := tr.status
 	var evidence *ExclusivityEvidence
@@ -385,106 +372,4 @@ func (tr *runExclusivityTracker) finish(t *runEntry) {
 	for _, id := range batchRunIDs {
 		tr.service.recordRunExclusivityWithEvidence(id, status, evidence)
 	}
-}
-
-func (s *Service) resolveRunProbeTarget(t *runEntry) (int, []int) {
-	var port int
-	var pids []int
-	add := func(p, pid int) {
-		if port <= 0 && p > 0 {
-			port = p
-		}
-		if pid > 0 {
-			pids = append(pids, pid)
-		}
-	}
-	if t.probeEndpoint != "" {
-		add(portFromEndpoint(t.probeEndpoint), t.probePID)
-	} else if t.probePID > 0 {
-		pids = append(pids, t.probePID)
-	}
-	if port <= 0 && t.local != nil && t.local.bound != nil {
-		add(portFromEndpoint(t.local.bound.Endpoint), int(t.local.bound.Pid))
-	}
-	if port <= 0 && t.Task.ConfigPath != nil {
-		add(readConfigEndpointTarget(*t.Task.ConfigPath))
-	}
-	if port <= 0 && t.Task.ResumeFrom != nil && *t.Task.ResumeFrom != "" {
-		add(readInputsEndpointTarget(*t.Task.ResumeFrom))
-	}
-	if port <= 0 && t.Task.ContextSpeed != nil {
-		eng := s.Engine()
-		add(portFromEndpoint(eng.Endpoint), int(eng.Pid))
-	}
-	if port > 0 {
-		pids = append(pids, s.managedPIDsOnPort(port)...)
-	}
-	return port, pids
-}
-
-func readInputsEndpointTarget(runDir string) (int, int) {
-	if strings.TrimSpace(runDir) == "" {
-		return 0, 0
-	}
-	raw, err := os.ReadFile(filepath.Join(runDir, "inputs.json"))
-	if err != nil {
-		return 0, 0
-	}
-	ep := obj(payload(raw, "config")["endpoint"])
-	if ep == nil {
-		return 0, 0
-	}
-	var serverPID int
-	if p := integer(ep["server_pid"]); p != nil && *p > 0 {
-		serverPID = int(*p)
-	}
-	return portFromEndpoint(str(text(ep["url"]))), serverPID
-}
-
-func readConfigEndpointTarget(configPath string) (int, int) {
-	if configPath == "" {
-		return 0, 0
-	}
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return 0, 0
-	}
-	fields, _ := scanTOMLFields(raw)
-	var endpointURL string
-	var p int64
-	_ = json.Unmarshal(fields["endpoint.url"], &endpointURL)
-	_ = json.Unmarshal(fields["endpoint.server_pid"], &p)
-	if p < 0 {
-		p = 0
-	}
-	return portFromEndpoint(endpointURL), int(p)
-}
-
-func descendantPIDsOf(rootPID int) []int {
-	if runtime.GOOS == "windows" || rootPID <= 0 {
-		return nil
-	}
-	rows, err := proctree.Table()
-	if err != nil {
-		return nil
-	}
-	children := map[int64][]int64{}
-	for _, r := range rows {
-		children[r.Parent] = append(children[r.Parent], r.PID)
-	}
-	var out []int
-	queue := []int64{int64(rootPID)}
-	seen := map[int64]bool{int64(rootPID): true}
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		for _, ch := range children[cur] {
-			if !seen[ch] && ch > 0 {
-				seen[ch] = true
-				out = append(out, int(ch))
-				queue = append(queue, ch)
-			}
-		}
-	}
-	return out
 }

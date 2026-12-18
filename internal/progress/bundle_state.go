@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"inferyard/internal/bundles"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
@@ -22,6 +23,10 @@ func buildBundleState(
 		return nil, nil, err
 	}
 	bundleMap, _ := bundleVal.(map[string]any)
+	bundleSHA := ""
+	if rawBundle, mErr := canonicaljson.MarshalCompact(bundleVal); mErr == nil && len(rawBundle) > 0 {
+		bundleSHA = evidence.SHA256Bytes(rawBundle)
+	}
 
 	candByDir := make(map[string]map[string]any)
 	candDirs := make([]string, 0)
@@ -62,15 +67,29 @@ func buildBundleState(
 	externalResults := resultsRoot != "" && resultsRoot != filepath.Join(workspace, "results")
 	matching := make([]runRecord, 0)
 	for _, rec := range runs {
-		diag, ok := rec.data.Run["diagnostic"].(bool)
-		if !ok {
+		if !rec.hasDiagnostic {
 			return nil, nil, unreadableErr(errors.New("run diagnostic flag missing"))
 		}
-		if diag || !evidence.ValuesEqual(rec.data.Bundle, bundleVal) {
+		if rec.diagnostic {
 			continue
 		}
-		if externalResults && !runBelongsToWorkspace(workspace, bundlePath, rec.data.Plan, rec.data.Config) {
+		if rec.bundleSHA256 != "" && bundleSHA != "" {
+			if rec.bundleSHA256 != bundleSHA {
+				continue
+			}
+		} else if rec.data == nil || !evidence.ValuesEqual(rec.data.Bundle, bundleVal) {
 			continue
+		}
+		if externalResults {
+			belongs := false
+			if rec.data != nil {
+				belongs = runBelongsToWorkspace(workspace, bundlePath, rec.data.Plan, rec.data.Config)
+			} else {
+				belongs = runMetaBelongsToWorkspace(workspace, bundlePath, rec.planRuntimeBindings, rec.configBundlePath)
+			}
+			if !belongs {
+				continue
+			}
 		}
 		matching = append(matching, rec)
 	}
@@ -146,7 +165,7 @@ func buildBundleState(
 				last := latestGroup[len(latestGroup)-1]
 				attempt = &last
 			}
-			action, cmdText, blocked, err := buildResumeCommand(attempt.path, attempt.data, bound)
+			action, cmdText, blocked, err := buildResumeCommand(attempt, bound)
 			if err != nil {
 				return nil, nil, err
 			}

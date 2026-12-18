@@ -38,7 +38,16 @@ func resetSweepItemTuning(it *SweepItem) {
 	it.PairedFlips = nil
 }
 
+var (
+	sweepReadTrialFunc    = analysis.ReadTrial
+	sweepReadFileFallback = os.ReadFile
+)
+
 func (s *Service) collectSweepItemTuning(rec *SweepRecord, it *SweepItem) {
+	s.collectSweepItemTuningWithReport(rec, it, nil)
+}
+
+func (s *Service) collectSweepItemTuningWithReport(rec *SweepRecord, it *SweepItem, rep *sweepReport) {
 	if rec == nil || it == nil {
 		return
 	}
@@ -49,22 +58,27 @@ func (s *Service) collectSweepItemTuning(rec *SweepRecord, it *SweepItem) {
 
 	portInterfered := it.Exclusivity == ExclusivityExternal
 	runPath := strings.TrimSpace(it.RunPath)
-	if isLocalNode(rec.NodeID) && runPath != "" && isExistingDir(runPath) {
+	if isLocalNode(rec.NodeID) {
 		var startupObs map[string]any
 		var mc map[string]any
-		if td, err := analysis.ReadTrial(runPath, analysis.ReadTrialOptions{AllowUnsealed: true}); err == nil && td != nil {
-			if td.Evidence != nil {
-				if obs, oErr := td.Evidence.Observation("startup_parameters", "pre_idle", ""); oErr == nil && len(obs) > 0 {
-					startupObs = obs
+		if rep != nil && rep.HasTuningSnapshot {
+			startupObs = rep.StartupObs
+			mc = rep.MeasurementContext
+		} else if runPath != "" && isExistingDir(runPath) {
+			if td, err := sweepReadTrialFunc(runPath, analysis.ReadTrialOptions{AllowUnsealed: true}); err == nil && td != nil {
+				if td.Evidence != nil {
+					if obs, oErr := td.Evidence.Observation("startup_parameters", "pre_idle", ""); oErr == nil && len(obs) > 0 {
+						startupObs = obs
+					}
 				}
-			}
-			if td.Summary != nil {
-				if rawMC, ok := td.Summary["measurement_context"].(map[string]any); ok && len(rawMC) > 0 {
-					mc = rawMC
+				if td.Summary != nil {
+					if rawMC, ok := td.Summary["measurement_context"].(map[string]any); ok && len(rawMC) > 0 {
+						mc = rawMC
+					}
 				}
 			}
 		}
-		if len(startupObs) == 0 {
+		if len(startupObs) == 0 && runPath != "" && isExistingDir(runPath) {
 			startupObs = readStartupParamsObservationFile(runPath)
 		}
 		if len(startupObs) > 0 {
@@ -204,63 +218,39 @@ func tuningInt(raw any) (int, bool) {
 	return 0, false
 }
 
-func (s *Service) readSweepReportDoc(reportPath string) (map[string]any, bool) {
+func (s *Service) resolveSweepReportStudioPath(reportPath string) string {
 	ref := strings.TrimSpace(reportPath)
 	if ref == "" {
-		return nil, false
+		return ""
 	}
-	var studioPath string
 	if s != nil {
 		if strings.HasPrefix(ref, remoteReportRefPrefix) {
 			parts := strings.Split(strings.TrimPrefix(ref, remoteReportRefPrefix), "/")
 			if len(parts) == 2 {
 				if dir, apiErr := s.remoteReportDir(parts[0], parts[1], false); apiErr == nil {
-					studioPath = filepath.Join(dir, "studio.json")
+					return filepath.Join(dir, "studio.json")
 				}
 			}
 		} else if p, apiErr := s.resolveReportStudioJSON(ref); apiErr == nil {
-			studioPath = p
+			return p
 		}
 	}
-	if studioPath == "" {
-		if info, err := os.Stat(ref); err == nil {
-			if info.IsDir() {
-				studioPath = filepath.Join(ref, "studio.json")
-			} else if strings.HasSuffix(strings.ToLower(ref), ".json") {
-				studioPath = ref
-			}
+	if info, err := os.Stat(ref); err == nil {
+		if info.IsDir() {
+			return filepath.Join(ref, "studio.json")
+		}
+		if strings.HasSuffix(strings.ToLower(ref), ".json") {
+			return ref
 		}
 	}
-	if studioPath == "" {
-		return nil, false
-	}
-	raw, err := os.ReadFile(studioPath)
-	if err != nil {
-		return nil, false
-	}
-	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil || doc == nil {
-		return nil, false
-	}
-	return doc, true
+	return ""
 }
 
-func sweepReportRunIndex(doc map[string]any, runID string) int {
+func sweepRunIndexByID(runIDs []string, runID string) int {
 	want := strings.TrimSpace(runID)
-	if want == "" {
-		return 0
-	}
-	rawRuns, ok := doc["runs"].([]any)
-	if !ok {
-		return 0
-	}
-	for i, raw := range rawRuns {
-		run, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if src, ok := run["source"].(map[string]any); ok {
-			if id, _ := src["run_id"].(string); strings.TrimSpace(id) == want {
+	if want != "" {
+		for i, id := range runIDs {
+			if strings.TrimSpace(id) == want {
 				return i
 			}
 		}
@@ -268,12 +258,88 @@ func sweepReportRunIndex(doc map[string]any, runID string) int {
 	return 0
 }
 
+func selectSweepCaseQualities(runIDs []string, qualities []map[string]string, runID string) map[string]string {
+	if len(qualities) == 0 {
+		return nil
+	}
+	idx := sweepRunIndexByID(runIDs, runID)
+	if idx < 0 || idx >= len(qualities) {
+		return nil
+	}
+	return qualities[idx]
+}
+
+func parseLightSweepCaseQualities(raw []byte) ([]string, []map[string]string, bool) {
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return nil, nil, false
+	}
+	rawRuns, hasRuns := doc["runs"].([]any)
+	if !hasRuns {
+		return []string{""}, []map[string]string{tuning.CaseQualitiesFromStudioReport(doc, 0)}, true
+	}
+	runIDs := make([]string, len(rawRuns))
+	qualities := make([]map[string]string, len(rawRuns))
+	for i, item := range rawRuns {
+		if run, ok := item.(map[string]any); ok {
+			if src, ok := run["source"].(map[string]any); ok {
+				if id, _ := src["run_id"].(string); id != "" {
+					runIDs[i] = strings.TrimSpace(id)
+				}
+			}
+		}
+		qualities[i] = tuning.CaseQualitiesFromStudioReport(doc, i)
+	}
+	return runIDs, qualities, true
+}
+
 func (s *Service) readSweepItemCaseQualities(it SweepItem) map[string]string {
-	doc, ok := s.readSweepReportDoc(it.ReportPath)
+	studioPath := s.resolveSweepReportStudioPath(it.ReportPath)
+	if studioPath == "" {
+		return nil
+	}
+	cleanPath := reportCacheKey(studioPath)
+	st, err := os.Stat(cleanPath)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
+	}
+	size, modTime := st.Size(), st.ModTime().UnixNano()
+	if s != nil {
+		s.caches.mu.Lock()
+		if cached, ok := s.caches.sweepCaseQualities[cleanPath]; ok && cached.size == size && cached.modTime == modTime {
+			s.caches.mu.Unlock()
+			return selectSweepCaseQualities(cached.runIDs, cached.qualities, it.RunID)
+		}
+		if metaEntry, ok := s.caches.reportMetas[cleanPath]; ok && metaEntry.size == size && metaEntry.modTime == modTime {
+			s.caches.mu.Unlock()
+			return selectSweepCaseQualities(metaEntry.meta.runIDs, metaEntry.meta.caseQualities, it.RunID)
+		}
+		s.caches.mu.Unlock()
+		if meta, _, loadErr := s.loadStudioReportMeta(cleanPath, st, true, false); loadErr == nil {
+			return selectSweepCaseQualities(meta.runIDs, meta.caseQualities, it.RunID)
+		}
+	}
+	raw, err := sweepReadFileFallback(cleanPath)
+	if err != nil {
+		return nil
+	}
+	runIDs, qualities, ok := parseLightSweepCaseQualities(raw)
 	if !ok {
 		return nil
 	}
-	return tuning.CaseQualitiesFromStudioReport(doc, sweepReportRunIndex(doc, it.RunID))
+	if s != nil {
+		s.caches.mu.Lock()
+		if s.caches.sweepCaseQualities == nil {
+			s.caches.sweepCaseQualities = map[string]cachedSweepCaseQualities{}
+		} else if len(s.caches.sweepCaseQualities) >= maxCachedSweepCaseQuality {
+			clear(s.caches.sweepCaseQualities)
+		}
+		s.caches.sweepCaseQualities[cleanPath] = cachedSweepCaseQualities{
+			size: size, modTime: modTime, runIDs: runIDs, qualities: qualities,
+		}
+		s.caches.mu.Unlock()
+	}
+	return selectSweepCaseQualities(runIDs, qualities, it.RunID)
 }
 
 func singleSweepBaselineIndex(items []SweepItem, usable func(SweepItem) bool) (int, bool) {

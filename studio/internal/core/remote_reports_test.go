@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"inferyard/studio/internal/remote"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -68,12 +67,14 @@ func TestRemoteReportsIsolationComparisonAndOfflineRouting(t *testing.T) {
 	if apiErr != nil || !summaryA.CanResume || !summaryA.CanRerun {
 		t.Fatalf("batch imported summary should allow resume: %+v err=%v", summaryA, apiErr)
 	}
+	mustExist(t, filepath.Join(filepath.Dir(svc.settingsPath), StudioDBFileName))
 	for _, nodeID := range []string{"node-a", "node-b"} {
-		path := filepath.Join(workspace, "remote_reports", nodeID, "report-shared", "studio.json")
-		mustExist(t, path)
-		if entries, err := os.ReadDir(filepath.Dir(path)); err != nil || len(entries) != 2 {
-			t.Fatalf("sync is not idempotent for %s: entries=%v err=%v", nodeID, entries, err)
+		if idx, idxErr := svc.RemoteReportIndex(nodeID, "report-shared"); idxErr != nil || idx == nil || len(idx.Runs) != 1 {
+			t.Fatalf("sync missing or corrupt for %s: idx=%+v err=%v", nodeID, idx, idxErr)
 		}
+	}
+	if listA, listErr := svc.remoteReportSummaries("node-a"); listErr != nil || len(listA) != 1 {
+		t.Fatalf("sync is not idempotent for node-a: list=%+v err=%v", listA, listErr)
 	}
 	if meta, err := svc.RemoteReportMetadata("node-a", "report-shared"); err != nil || len(meta.RemoteRunPaths) != 1 || meta.RemoteRunPaths[0] != `C:\Runs\run-a` {
 		t.Fatalf("opaque report path changed: %+v err=%v", meta, err)
@@ -153,13 +154,21 @@ func TestRemoteAndLocalCleanupAreIndependent(t *testing.T) {
 	mustAPI(t, apiErr)
 	mustNotExist(t, filepath.Join(workspace, "reports", "local"))
 	for _, nodeID := range []string{"node-a", "node-b"} {
-		mustExist(t, filepath.Join(workspace, "remote_reports", nodeID, "shared", "studio.json"))
+		if _, idxErr := svc.RemoteReportIndex(nodeID, "shared"); idxErr != nil {
+			t.Fatalf("expected remote report %s preserved across local cleanup: %v", nodeID, idxErr)
+		}
 	}
 	_, apiErr = svc.CleanRemoteReportCache("node-a")
 	mustAPI(t, apiErr)
-	mustNotExist(t, filepath.Join(workspace, "remote_reports", "node-a"))
-	mustExist(t, filepath.Join(workspace, "remote_reports", "node-b", "shared", "studio.json"))
+	if _, idxErr := svc.RemoteReportIndex("node-a", "shared"); idxErr == nil || idxErr.Code != "not_found" {
+		t.Fatalf("expected node-a remote report removed, got %v", idxErr)
+	}
+	if _, idxErr := svc.RemoteReportIndex("node-b", "shared"); idxErr != nil {
+		t.Fatalf("expected node-b remote report preserved, got %v", idxErr)
+	}
 	_, apiErr = svc.CleanRemoteReportCache()
 	mustAPI(t, apiErr)
-	mustNotExist(t, filepath.Join(workspace, "remote_reports"))
+	if _, idxErr := svc.RemoteReportIndex("node-b", "shared"); idxErr == nil || idxErr.Code != "not_found" {
+		t.Fatalf("expected all remote reports removed, got %v", idxErr)
+	}
 }

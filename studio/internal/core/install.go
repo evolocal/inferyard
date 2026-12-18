@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -185,14 +186,65 @@ func parseUVVersion(raw string) (version.Semver, bool) {
 	return version.ParseSemver(verToken)
 }
 
+type uvVersionCacheKey struct {
+	path    string
+	size    int64
+	modTime int64
+}
+
+type uvVersionCacheEntry struct {
+	ver version.Semver
+	ok  bool
+}
+
+const maxUVVersionCacheEntries = 64
+
+var (
+	uvVersionCacheMu sync.Mutex
+	uvVersionCache   = map[uvVersionCacheKey]uvVersionCacheEntry{}
+)
+
+func clearUVVersionCache() {
+	uvVersionCacheMu.Lock()
+	clear(uvVersionCache)
+	uvVersionCacheMu.Unlock()
+}
+
 func probeUVVersion(ctx context.Context, path string) (version.Semver, bool) {
+	var (
+		key    uvVersionCacheKey
+		hasKey bool
+	)
+	if st, err := installStat(path); err == nil && !st.IsDir() {
+		key = uvVersionCacheKey{
+			path:    filepath.Clean(path),
+			size:    st.Size(),
+			modTime: st.ModTime().UnixNano(),
+		}
+		hasKey = true
+		uvVersionCacheMu.Lock()
+		cached, hit := uvVersionCache[key]
+		uvVersionCacheMu.Unlock()
+		if hit {
+			return cached.ver, cached.ok
+		}
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := installCommandOutput(probeCtx, path, "--version")
-	if err != nil {
-		return version.Semver{}, false
+	ver, ok := version.Semver{}, false
+	if err == nil {
+		ver, ok = parseUVVersion(string(out))
 	}
-	return parseUVVersion(string(out))
+	if hasKey && (ok || (ctx.Err() == nil && probeCtx.Err() == nil)) {
+		uvVersionCacheMu.Lock()
+		if len(uvVersionCache) >= maxUVVersionCacheEntries {
+			clear(uvVersionCache)
+		}
+		uvVersionCache[key] = uvVersionCacheEntry{ver: ver, ok: ok}
+		uvVersionCacheMu.Unlock()
+	}
+	return ver, ok
 }
 
 func findCompatibleUV(ctx context.Context, toolsDir string) (string, bool) {

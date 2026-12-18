@@ -123,16 +123,11 @@ class ModelE2ETests(unittest.TestCase):
             )
             assets = out_dir / "assets" / "local-model"
             assets.mkdir(parents=True)
-            (assets / "assets.json").write_text(
-                json.dumps(
-                    {
-                        "model": {"path": "/tmp/model.gguf"},
-                        "template": {"sha256": "a" * 64},
-                        "engine": {"path": "/tmp/llama-server", "sha256": "b" * 64},
-                    }
-                ),
-                encoding="utf-8",
-            )
+            details: dict[str, linux_candidate.CliPayload] = {
+                "model": {"path": "/tmp/model.gguf"},
+                "template": {"sha256": "a" * 64},
+                "engine": {"path": "/tmp/llama-server", "sha256": "b" * 64},
+            }
             fake_env = {
                 "profile": "performance",
                 "governor": "performance",
@@ -147,6 +142,7 @@ class ModelE2ETests(unittest.TestCase):
                     out_dir,
                     bundle="zh-smoke",
                     assets=assets,
+                    details=details,
                     results=out_dir / "results",
                     port=54321,
                 )

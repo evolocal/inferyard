@@ -4,13 +4,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/fileio"
 )
 
 // SHA256Bytes computes the lowercase hex SHA-256 digest of data.
@@ -34,7 +34,7 @@ func SHA256File(path string) (string, int64, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := fileio.CopyHashFile(nil, h, f, info.Size())
 	if err != nil {
 		return "", 0, err
 	}

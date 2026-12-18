@@ -107,9 +107,10 @@ func (r *TrialRequests) finalizeDeclined(
 	if !idle {
 		return nil, &evidence.PreflightError{Code: "service_stop_unconfirmed"}
 	}
-	if _, err := CleanObserved(r.Lock, r.Adapter, r.Store, r.Store.RunID(), "", nil); err != nil {
+	if _, err := observeRequestClean(r.Lock, r.Adapter, r.Store, r.Store.RunID(), "", nil, r.TrialScopedDirty); err != nil {
 		return nil, err
 	}
+	r.lastRequestIdleClean = true
 	return nil, nil
 }
 
@@ -141,6 +142,7 @@ func (r *TrialRequests) handleCancelled(
 			errCat += "_before_send"
 		}
 		term := state.Terminal(r.clockNS(), errCat, "cancelled")
+		state.BlockIntervals.Reset()
 		_ = appendJournalEvent(r.Store, "request_finished", phase, key, term, nil)
 		r.boundary("request_end", key, phase)
 	}
@@ -153,9 +155,14 @@ func (r *TrialRequests) handleCancelled(
 	}
 	if idle, err := r.Idle(context.Background(), "residual", residualKey); err == nil && idle {
 		if curState == nil && !adapterNativeUncertain(r.Adapter) {
-			_ = r.Lock.MarkClean()
+			r.lastRequestIdleClean = true
+			if !r.TrialScopedDirty {
+				_ = r.Lock.MarkClean()
+			}
 		} else {
-			_, _ = CleanObserved(r.Lock, r.Adapter, r.Store, r.Store.RunID(), residualKey, nil)
+			if _, cErr := observeRequestClean(r.Lock, r.Adapter, r.Store, r.Store.RunID(), residualKey, nil, r.TrialScopedDirty); cErr == nil {
+				r.lastRequestIdleClean = true
+			}
 		}
 	}
 }
@@ -202,10 +209,20 @@ func (r *TrialRequests) finalizeTerminal(
 	ctx context.Context,
 	phase, key string,
 	caseDoc, terminal map[string]any,
+	intervals *evidence.BlockIntervalCollector,
+	planIdx *int,
+	reqTimings []map[string]any,
 ) (map[string]any, error) {
 	termNS, _ := strictInt64(terminal["t_terminal_ns"])
 	if err := appendJournalEvent(r.Store, "request_finished", phase, key, terminal, &termNS); err != nil {
+		intervals.Reset()
 		return nil, err
+	}
+	if intervals != nil {
+		if phase == "formal" && asString(terminal["execution_state"]) == "completed" && intervals.IntervalCount() > 0 {
+			r.recordPooledBlockIntervals(intervals)
+		}
+		intervals.Reset()
 	}
 	r.boundary("request_end", key, phase)
 	if r.Sampler != nil {
@@ -221,9 +238,10 @@ func (r *TrialRequests) finalizeTerminal(
 	if !idle {
 		return nil, &evidence.PreflightError{Code: "service_stop_unconfirmed"}
 	}
-	if _, err := CleanObserved(r.Lock, r.Adapter, r.Store, r.Store.RunID(), key, nil); err != nil {
+	if _, err := observeRequestClean(r.Lock, r.Adapter, r.Store, r.Store.RunID(), key, nil, r.TrialScopedDirty); err != nil {
 		return nil, err
 	}
+	r.lastRequestIdleClean = true
 	if phase == "formal" && r.DurationProtocol != nil && len(r.Selected) > 0 && r.NextFormal%len(r.Selected) == 0 {
 		r.boundary("idle_cycle_rss", key, "residual")
 	}
@@ -241,11 +259,26 @@ func (r *TrialRequests) finalizeTerminal(
 			return nil, err
 		}
 	}
+	if phase == "formal" && caseDoc != nil && r.WorkspaceDB != nil {
+		ord := r.NextFormal - 1
+		if planIdx != nil {
+			ord = *planIdx
+		}
+		if ord < 0 {
+			ord = 0
+		}
+		lastState := r.Adapter.LastState()
+		redacted := (lastState != nil && lastState.Redacted) || (r.Redactor != nil && r.Redactor.ContainsSecret(caseDoc))
+		r.persistCaseToWorkspaceDB(caseDoc, terminal, score, key, ord, redacted, reqTimings)
+	}
 	if r.Adapter.HaltOnFailed() && asString(terminal["execution_state"]) == "failed" {
 		return nil, &evidence.PreflightError{Code: "lab_generation_failed"}
 	}
 	if score != nil && asString(score["quality_state"]) == "unscorable" {
 		r.Unscorable = true
+	}
+	if asString(terminal["execution_state"]) == "completed" {
+		r.idleConfirmedPhase = phase
 	}
 	return terminal, nil
 }

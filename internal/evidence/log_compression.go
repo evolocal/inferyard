@@ -1,26 +1,62 @@
 package evidence
 
 import (
+	"bufio"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
+
+const (
+	compressMaxConcurrency = 4
+	compressBufSize        = 64 * 1024
+)
+
+type compressedFileDigest struct {
+	sha256 string
+	bytes  int64
+}
+
+type countingHashWriter struct {
+	dst    io.Writer
+	hasher hash.Hash
+	n      int64
+}
+
+func (w *countingHashWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	if n > 0 {
+		w.n += int64(n)
+		_, _ = w.hasher.Write(p[:n])
+	}
+	return n, err
+}
 
 // CompressTopLevelJSONL compresses every regular top-level *.jsonl file in dir into a
 // deterministic <name>.gz archive using atomic write-then-rename and removes each original
 // uncompressed file only after its compressed replacement is durably renamed into place.
 func CompressTopLevelJSONL(dir string) error {
+	_, err := compressTopLevelJSONLWithHashes(dir)
+	return err
+}
+
+func compressTopLevelJSONLWithHashes(dir string) (map[string]compressedFileDigest, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return nil, NewEvidenceError("evidence_flush_failed")
 	}
 	sort.Slice(entries, func(a, b int) bool { return entries[a].Name() < entries[b].Name() })
 
 	type compressionJob struct {
+		dstName string
 		srcPath string
 		dstPath string
 	}
@@ -32,52 +68,86 @@ func CompressTopLevelJSONL(dir string) error {
 		}
 		srcPath, err := LocalFile(dir, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		info, err := os.Lstat(srcPath)
 		if err != nil {
-			return NewEvidenceError("evidence_flush_failed")
+			return nil, NewEvidenceError("evidence_flush_failed")
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return NewEvidenceError("unsafe_evidence_symlink")
+			return nil, NewEvidenceError("unsafe_evidence_symlink")
 		}
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		dstPath, err := LocalFile(dir, name+".gz")
+		dstName := name + ".gz"
+		dstPath, err := LocalFile(dir, dstName)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, statErr := os.Lstat(dstPath); statErr == nil {
-			return NewEvidenceError("mixed_evidence_layout")
+			return nil, NewEvidenceError("mixed_evidence_layout")
 		} else if !os.IsNotExist(statErr) {
-			return NewEvidenceError("evidence_flush_failed")
+			return nil, NewEvidenceError("evidence_flush_failed")
 		}
-		jobs = append(jobs, compressionJob{srcPath: srcPath, dstPath: dstPath})
+		jobs = append(jobs, compressionJob{dstName: dstName, srcPath: srcPath, dstPath: dstPath})
+	}
+	if len(jobs) == 0 {
+		return nil, nil
 	}
 
-	for _, job := range jobs {
-		if err := compressFileAtomic(dir, job.srcPath, job.dstPath); err != nil {
-			return err
-		}
+	type compressionResult struct {
+		digest compressedFileDigest
+		err    error
 	}
-	if len(jobs) > 0 {
-		if err := syncDir(dir); err != nil {
-			return NewEvidenceError("evidence_flush_failed")
+	results := make([]compressionResult, len(jobs))
+	workers := min(compressMaxConcurrency, len(jobs))
+	if workers == 1 {
+		digest, err := compressFileAtomic(dir, jobs[0].srcPath, jobs[0].dstPath)
+		results[0] = compressionResult{digest: digest, err: err}
+	} else {
+		jobCh := make(chan int, len(jobs))
+		for i := range jobs {
+			jobCh <- i
 		}
+		close(jobCh)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobCh {
+					job := jobs[idx]
+					digest, err := compressFileAtomic(dir, job.srcPath, job.dstPath)
+					results[idx] = compressionResult{digest: digest, err: err}
+				}
+			}()
+		}
+		wg.Wait()
 	}
-	return nil
+
+	digests := make(map[string]compressedFileDigest, len(jobs))
+	for i, res := range results {
+		if res.err != nil {
+			return nil, res.err
+		}
+		digests[jobs[i].dstName] = res.digest
+	}
+	if err := syncDir(dir); err != nil {
+		return nil, NewEvidenceError("evidence_flush_failed")
+	}
+	return digests, nil
 }
 
-func compressFileAtomic(dir, srcPath, dstPath string) error {
+func compressFileAtomic(dir, srcPath, dstPath string) (compressedFileDigest, error) {
 	suffix, err := randomHex32()
 	if err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	tmpPath := filepath.Join(dir, "."+suffix+".gz.tmp")
 	src, err := os.Open(srcPath)
 	if err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	srcClosed := false
 	defer func() {
@@ -88,7 +158,7 @@ func compressFileAtomic(dir, srcPath, dstPath string) error {
 
 	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	cleanup := true
 	tmpClosed := false
@@ -101,9 +171,13 @@ func compressFileAtomic(dir, srcPath, dstPath string) error {
 		}
 	}()
 
-	gz, err := gzip.NewWriterLevel(tmp, gzip.DefaultCompression)
+	bw := bufio.NewWriterSize(tmp, compressBufSize)
+	hasher := sha256.New()
+	sink := &countingHashWriter{dst: bw, hasher: hasher}
+
+	gz, err := gzip.NewWriterLevel(sink, gzip.DefaultCompression)
 	if err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	gz.Header.ModTime = time.Time{}
 	gz.Header.Name = ""
@@ -111,33 +185,39 @@ func compressFileAtomic(dir, srcPath, dstPath string) error {
 
 	if _, err := io.Copy(gz, src); err != nil {
 		_ = gz.Close()
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	if err := gz.Close(); err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
+	}
+	if err := bw.Flush(); err != nil {
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	if err := tmp.Sync(); err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	if err := tmp.Close(); err != nil {
 		tmpClosed = true
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	tmpClosed = true
 
 	if err := src.Close(); err != nil {
 		srcClosed = true
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	srcClosed = true
 
 	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
 	cleanup = false
 
 	if err := os.Remove(srcPath); err != nil {
-		return NewEvidenceError("evidence_flush_failed")
+		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
-	return nil
+	return compressedFileDigest{
+		sha256: hex.EncodeToString(hasher.Sum(nil)),
+		bytes:  sink.n,
+	}, nil
 }

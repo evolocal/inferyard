@@ -13,10 +13,11 @@ import (
 
 // NVIDIA GPU per-process memory constants matching gpu_memory_nvidia.py.
 const (
-	NvidiaGPUMemoryCollector = "nvidia-gpu-memory.v1"
-	NvidiaGPUMemoryMetric    = "service_gpu_memory"
-	NvidiaGPUMemorySource    = "nvidia-smi:query-compute-apps:used_memory"
-	NvidiaGPUMemoryTimeout   = 2 * time.Second
+	NvidiaGPUMemoryCollector           = "nvidia-gpu-memory.v1"
+	NvidiaGPUMemoryMetric              = "service_gpu_memory"
+	NvidiaGPUMemorySource              = "nvidia-smi:query-compute-apps:used_memory"
+	NvidiaGPUMemoryTimeout             = 2 * time.Second
+	DefaultNvidiaSubprocessMinInterval = 1 * time.Second
 )
 
 var nvidiaGPUQueryArgs = []string{
@@ -27,15 +28,22 @@ var nvidiaGPUQueryArgs = []string{
 // NvidiaGPURunFunc executes nvidia-smi and returns (stdout, exitCode, err).
 type NvidiaGPURunFunc func(ctx context.Context, executable string, args []string) (string, int, error)
 
+// NvidiaNVMLQueryFunc queries per-process NVIDIA compute VRAM bytes directly via NVML.
+// When usedNVML is false, callers fall back to nvidia-smi.
+type NvidiaNVMLQueryFunc func(pids map[int]struct{}) (bytes *int64, reason string, usedNVML bool)
+
 // NvidiaGPUPollerOptions configures NvidiaGPUMemoryPoller.
 type NvidiaGPUPollerOptions struct {
-	Executable   string
-	DisableAuto  bool
-	Timeout      time.Duration
-	ClockNS      func() int64
-	RunCmd       NvidiaGPURunFunc
-	StartTicksFn func(pid int) (int64, error)
-	ChildrenFn   func(pid int) ([]int, error)
+	Executable       string
+	DisableAuto      bool
+	DisableNVML      bool
+	Timeout          time.Duration
+	MinSubprocessGap time.Duration
+	ClockNS          func() int64
+	RunCmd           NvidiaGPURunFunc
+	NVMLQueryFn      NvidiaNVMLQueryFunc
+	StartTicksFn     func(pid int) (int64, error)
+	ChildrenFn       func(pid int) ([]int, error)
 }
 
 type nvidiaGPUQueryReq struct {
@@ -46,26 +54,32 @@ type nvidiaGPUQueryReq struct {
 	requestID  string
 }
 
-// NvidiaGPUMemoryPoller runs nvidia-smi per-process GPU memory queries asynchronously
+// NvidiaGPUMemoryPoller runs per-process NVIDIA GPU memory queries asynchronously
 // on a single dedicated background goroutine so the main sampling loop never blocks.
+// It prefers in-process NVML when available and falls back to throttled nvidia-smi subprocesses.
 type NvidiaGPUMemoryPoller struct {
-	executable   string
-	timeout      time.Duration
-	clock        func() int64
-	runCmd       NvidiaGPURunFunc
-	startTicksFn func(pid int) (int64, error)
-	childrenFn   func(pid int) ([]int, error)
+	executable       string
+	timeout          time.Duration
+	minSubprocessGap time.Duration
+	clock            func() int64
+	runCmd           NvidiaGPURunFunc
+	nvmlQuery        NvidiaNVMLQueryFunc
+	startTicksFn     func(pid int) (int64, error)
+	childrenFn       func(pid int) ([]int, error)
 
-	mu          sync.Mutex
-	started     bool
-	closed      bool
-	inFlight    bool
-	hasResult   bool
-	lastResult  map[string]any
-	pendingDone chan struct{}
-	cancel      context.CancelFunc
-	doneCh      chan struct{}
-	reqCh       chan nvidiaGPUQueryReq
+	mu                 sync.Mutex
+	started            bool
+	closed             bool
+	inFlight           bool
+	hasResult          bool
+	lastResult         map[string]any
+	nvmlFellBack       bool
+	hasLastSubprocNS   bool
+	lastSubprocSpawnNS int64
+	pendingDone        chan struct{}
+	cancel             context.CancelFunc
+	doneCh             chan struct{}
+	reqCh              chan nvidiaGPUQueryReq
 }
 
 // NewNvidiaGPUMemoryPoller constructs an async NVIDIA GPU memory poller.
@@ -74,9 +88,19 @@ func NewNvidiaGPUMemoryPoller(opts NvidiaGPUPollerOptions) *NvidiaGPUMemoryPolle
 	if exe == "" && !opts.DisableAuto {
 		exe = FindNVIDIASMI()
 	}
+	nvmlFn := opts.NVMLQueryFn
+	if nvmlFn == nil && !opts.DisableAuto && !opts.DisableNVML && opts.RunCmd == nil && NVMLAvailable() {
+		nvmlFn = QueryNVMLComputeProcessMemory
+	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = NvidiaGPUMemoryTimeout
+	}
+	minGap := opts.MinSubprocessGap
+	if minGap == 0 {
+		minGap = DefaultNvidiaSubprocessMinInterval
+	} else if minGap < 0 {
+		minGap = 0
 	}
 	clk := opts.ClockNS
 	if clk == nil {
@@ -95,19 +119,21 @@ func NewNvidiaGPUMemoryPoller(opts NvidiaGPUPollerOptions) *NvidiaGPUMemoryPolle
 		kidsFn = listRecursiveChildPIDs
 	}
 	return &NvidiaGPUMemoryPoller{
-		executable:   exe,
-		timeout:      timeout,
-		clock:        clk,
-		runCmd:       runFn,
-		startTicksFn: ticksFn,
-		childrenFn:   kidsFn,
-		reqCh:        make(chan nvidiaGPUQueryReq, 1),
+		executable:       exe,
+		timeout:          timeout,
+		minSubprocessGap: minGap,
+		clock:            clk,
+		runCmd:           runFn,
+		nvmlQuery:        nvmlFn,
+		startTicksFn:     ticksFn,
+		childrenFn:       kidsFn,
+		reqCh:            make(chan nvidiaGPUQueryReq, 1),
 	}
 }
 
-// Enabled reports whether an nvidia-smi executable is configured/available.
+// Enabled reports whether native NVML or an nvidia-smi executable is configured/available.
 func (p *NvidiaGPUMemoryPoller) Enabled() bool {
-	return p != nil && p.executable != ""
+	return p != nil && (p.nvmlQuery != nil || p.executable != "")
 }
 
 // ParseNVIDIAComputeApps sums MiB used_memory for attributed PIDs matching gpu_memory_nvidia.py.
@@ -151,7 +177,7 @@ func (p *NvidiaGPUMemoryPoller) Collect(
 	phase string,
 	requestID string,
 ) []map[string]any {
-	if p == nil || p.executable == "" {
+	if !p.Enabled() {
 		return nil
 	}
 	if ctx == nil {
@@ -179,6 +205,16 @@ func (p *NvidiaGPUMemoryPoller) Collect(
 		samples = []map[string]any{p.lastResult}
 		p.lastResult = nil
 		p.hasResult = false
+	}
+	usesSubprocess := p.nvmlQuery == nil || p.nvmlFellBack
+	if usesSubprocess && p.minSubprocessGap > 0 {
+		nowNS := p.clock()
+		if p.hasLastSubprocNS && nowNS-p.lastSubprocSpawnNS < int64(p.minSubprocessGap) {
+			p.mu.Unlock()
+			return samples
+		}
+		p.lastSubprocSpawnNS = nowNS
+		p.hasLastSubprocNS = true
 	}
 	workersCopy := append([]BoundWorker(nil), workers...)
 	p.inFlight = true
@@ -320,22 +356,39 @@ func (p *NvidiaGPUMemoryPoller) Read(
 	var valPtr *int64
 	reason := ""
 
-	if p.executable == "" {
+	if !p.Enabled() {
 		reason = "source_unavailable"
 	} else if pids, err := p.attributedPIDs(pid, startTicks, workers); err != nil {
 		reason = "source_changed"
 	} else {
-		qCtx, cancel := context.WithTimeout(ctx, p.timeout)
-		stdout, exitCode, runErr := p.runCmd(qCtx, p.executable, nvidiaGPUQueryArgs)
-		timedOut := errors.Is(qCtx.Err(), context.DeadlineExceeded) || errors.Is(runErr, context.DeadlineExceeded)
-		cancel()
-		switch {
-		case timedOut:
-			reason = "source_timeout"
-		case runErr != nil || exitCode != 0:
-			reason = "source_unavailable"
-		default:
-			valPtr, reason = ParseNVIDIAComputeApps(stdout, pids)
+		usedNVML := false
+		if p.nvmlQuery != nil {
+			valPtr, reason, usedNVML = p.nvmlQuery(pids)
+			p.mu.Lock()
+			p.nvmlFellBack = !usedNVML
+			if !usedNVML && p.executable != "" && !p.hasLastSubprocNS {
+				p.lastSubprocSpawnNS = started
+				p.hasLastSubprocNS = true
+			}
+			p.mu.Unlock()
+		}
+		if !usedNVML {
+			if p.executable == "" {
+				reason = "source_unavailable"
+			} else {
+				qCtx, cancel := context.WithTimeout(ctx, p.timeout)
+				stdout, exitCode, runErr := p.runCmd(qCtx, p.executable, nvidiaGPUQueryArgs)
+				timedOut := errors.Is(qCtx.Err(), context.DeadlineExceeded) || errors.Is(runErr, context.DeadlineExceeded)
+				cancel()
+				switch {
+				case timedOut:
+					reason = "source_timeout"
+				case runErr != nil || exitCode != 0:
+					reason = "source_unavailable"
+				default:
+					valPtr, reason = ParseNVIDIAComputeApps(stdout, pids)
+				}
+			}
 		}
 		if cur, tErr := p.startTicksFn(pid); tErr != nil || cur != startTicks {
 			valPtr = nil

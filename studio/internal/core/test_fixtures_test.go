@@ -127,17 +127,6 @@ func configureTestService(s *Service, ws string, installs ...string) {
 	s.settingsMu.Unlock()
 }
 
-func cliJSONExec(code int, cmd, status, completeness string, lims []string, details any) CommandOutput {
-	if lims == nil {
-		lims = []string{}
-	}
-	raw, _ := json.Marshal(map[string]any{
-		"command": cmd, "status": status, "completeness": completeness,
-		"run_id": nil, "evidence_dir": nil, "limitations": lims, "details": details,
-	})
-	return CommandOutput{ExitCode: code, Stdout: raw}
-}
-
 func mockEngineCheckExecution(family string, extra map[string]any) *engines.CheckExecution {
 	details := map[string]any{
 		"definition": "local-engine-check.v2", "eligible": true, "reason": nil, "family": family,
@@ -315,7 +304,7 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 		})
 		t.Cleanup(restoreDevice)
 	}
-	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
 		if cfg.prepareCalls != nil {
 			cfg.prepareCalls.Add(1)
 		}
@@ -324,7 +313,7 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 			port = *opts.Port
 		}
 		portArg := strconv.Itoa(port)
-		plan := inferyard.ServePlan{
+		plan := preparation.ServePlan{
 			SchemaVersion: 3, Argv: []string{engineBin, "--host", "127.0.0.1", "--port", portArg},
 			Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engineBin),
 			Endpoint: "http://127.0.0.1:" + portArg, ModelPath: opts.ModelPath, ModelKind: "gguf",
@@ -333,7 +322,8 @@ func setupStandaloneServiceEnv(t *testing.T, cfg standaloneEnvConfig) (*Service,
 		rawPlan, _ := json.Marshal(plan)
 		planPath := filepath.Join(opts.OutDir, "serve-plan.json")
 		mustWriteFile(t, planPath, rawPlan, 0o600)
-		return map[string]any{"plan_path": planPath}, nil
+		plan.PlanPath = planPath
+		return plan, nil
 	}))
 	s, err := New(context.Background(), Options{
 		SettingsPath: settingsPath, EngineStartTimeout: cfg.startTimeout,

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"inferyard/internal/config"
 	"inferyard/internal/embedded"
@@ -194,56 +195,104 @@ func StaticPreflight(ctx context.Context, cfg map[string]any, opts PreflightOpti
 		return PreflightResult{}, err
 	}
 
-	var (
-		localEngine   map[string]any
-		identities    []config.FileIdentity
-		processInfo   map[string]any
-		libHashes     map[string]any
-		adapterName   = asString(eng["adapter"])
-		isLocalEngine = evidence.IsLocalConfig(cfg)
-	)
-	switch {
-	case isLocalEngine:
-		localEngine, identities, processInfo, err = verifyLocalEnginePreflight(ctx, cfg, system, opts)
-	case adapterName == "kvmem" || adapterName == "ninfer":
-		if system != "Windows" {
-			return PreflightResult{}, &evidence.PreflightError{Code: "lab_adapter_requires_windows"}
-		}
-		var labModelID, labEngineID config.FileIdentity
-		labModelID, labEngineID, identities, libHashes, err = bindLabFiles(ctx, cfg)
-		if err == nil {
-			processInfo, err = verifyLabProcess(cfg, labModelID, labEngineID, origin, address, port, opts)
-		}
-	default:
-		identities, libHashes, err = bindNonLocalFiles(ctx, cfg)
-		if err == nil {
-			processInfo, err = verifyNonLocalProcess(cfg, identities[0], identities[1], address, port, system, identities, opts)
-		}
-	}
-	if err != nil {
-		return PreflightResult{}, err
+	adapterName := asString(eng["adapter"])
+	isLocalEngine := evidence.IsLocalConfig(cfg)
+	if !isLocalEngine && (adapterName == "kvmem" || adapterName == "ninfer") && system != "Windows" {
+		return PreflightResult{}, &evidence.PreflightError{Code: "lab_adapter_requires_windows"}
 	}
 
 	envFn := opts.EnvironmentFn
 	if envFn == nil {
 		envFn = platforms.EnvironmentSnapshot
 	}
-	env, err := envFn(ctx, nil)
-	if err != nil {
-		return PreflightResult{}, err
-	}
-	if err := attachBackendGPU(ctx, env, system, backend, opts.BackendGPUFn); err != nil {
-		return PreflightResult{}, err
-	}
-
 	diskFreeFn := opts.DiskFreeFn
 	if diskFreeFn == nil {
 		diskFreeFn = platforms.DiskFreeBytes
 	}
 	ancestor := platforms.ExistingAncestor(asString(asMap(cfg["output"])["root"]))
-	diskFree, err := diskFreeFn(ancestor)
-	if err != nil {
-		return PreflightResult{}, err
+
+	var (
+		localEngine map[string]any
+		identities  []config.FileIdentity
+		processInfo map[string]any
+		libHashes   map[string]any
+		procErr     error
+
+		env    map[string]any
+		envErr error
+
+		gpuExtra map[string]any
+		gpuErr   error
+
+		diskFree int64
+		diskErr  error
+	)
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	// 1. Asset integrity & live service process/listener binding verification.
+	go func() {
+		defer wg.Done()
+		switch {
+		case isLocalEngine:
+			localEngine, identities, processInfo, procErr = verifyLocalEnginePreflight(ctx, cfg, system, opts)
+		case adapterName == "kvmem" || adapterName == "ninfer":
+			var labModelID, labEngineID config.FileIdentity
+			labModelID, labEngineID, identities, libHashes, procErr = bindLabFiles(ctx, cfg)
+			if procErr == nil {
+				processInfo, procErr = verifyLabProcess(cfg, labModelID, labEngineID, origin, address, port, opts)
+			}
+		default:
+			identities, libHashes, procErr = bindNonLocalFiles(ctx, cfg)
+			if procErr == nil {
+				processInfo, procErr = verifyNonLocalProcess(cfg, identities[0], identities[1], address, port, system, identities, opts)
+			}
+		}
+	}()
+
+	// 2. Host environment snapshot.
+	go func() {
+		defer wg.Done()
+		env, envErr = envFn(ctx, nil)
+	}()
+
+	// 3. Output disk free space probe.
+	go func() {
+		defer wg.Done()
+		diskFree, diskErr = diskFreeFn(ancestor)
+	}()
+
+	// 4. Optional backend GPU probe (independent of environment snapshot).
+	if backend != "" && backend != "cpu" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn := opts.BackendGPUFn
+			if fn == nil {
+				fn = backendGPUPlatform
+			}
+			gpuExtra, gpuErr = fn(ctx, system, backend)
+		}()
+	}
+
+	wg.Wait()
+
+	// Preserve deterministic error precedence identical to sequential execution.
+	if procErr != nil {
+		return PreflightResult{}, procErr
+	}
+	if envErr != nil {
+		return PreflightResult{}, envErr
+	}
+	if gpuErr != nil {
+		return PreflightResult{}, gpuErr
+	}
+	for k, v := range gpuExtra {
+		env[k] = v
+	}
+	if diskErr != nil {
+		return PreflightResult{}, diskErr
 	}
 	if err := CheckResources(cfg, env["mem_available_bytes"], diskFree); err != nil {
 		return PreflightResult{}, err

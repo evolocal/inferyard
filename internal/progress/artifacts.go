@@ -354,3 +354,19 @@ func runBelongsToWorkspace(workspace, bundlePath string, plan, cfg map[string]an
 	}
 	return resolved == bundlePath || isRelativeTo(resolved, workspace)
 }
+
+func runMetaBelongsToWorkspace(workspace, bundlePath string, runtimeBindings []string, cfgBundlePath string) bool {
+	for _, sd := range runtimeBindings {
+		if pathInWorkspace(workspace, sd) {
+			return true
+		}
+	}
+	if cfgBundlePath == "" || !filepath.IsAbs(cfgBundlePath) {
+		return false
+	}
+	resolved, err := resolveNonStrict(cfgBundlePath)
+	if err != nil {
+		return false
+	}
+	return resolved == bundlePath || isRelativeTo(resolved, workspace)
+}

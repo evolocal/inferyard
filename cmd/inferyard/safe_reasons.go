@@ -2,197 +2,162 @@ package main
 
 import "strings"
 
-// safeReasons lists every structured limitation/error reason allowed in CLI JSON envelopes.
-var safeReasons = buildSafeReasons()
+const (
+	minSafeReasonLen      = 2
+	maxSafeReasonLen      = 128
+	maxSafeReasonSegments = 4
+)
 
-// safeReason returns raw when it (or its colon-delimited prefix) is in safeReasons;
-// otherwise it returns fallback.
+var forbiddenReasonSecretPrefixes = []string{
+	"sk-",
+	"hf_",
+	"ghp_",
+	"gho_",
+	"ghu_",
+	"ghs_",
+	"ghr_",
+}
+
+// safeReason validates raw as a structured machine reason code safe to emit in
+// CLI JSON envelopes. It accepts:
+//   - simple lowercase snake_case reason codes (e.g. "mlx_vlm_required", "interrupted")
+//   - structured colon-delimited reason codes whose first segment is a lowercase
+//     snake_case code and whose subsequent segments are safe ASCII tokens or
+//     basenames without whitespace, path separators, traversal (".."), URLs,
+//     credentials, or secret prefixes (e.g. "derived_evidence_damaged:summary.json",
+//     "missing:failed:2", "engine_package_missing:mlx-lm")
+//   - benign colon-delimited diagnostic suffixes ("<compound_machine_code>: <text>")
+//     by returning only the validated compound snake_case prefix, provided raw
+//     contains no path separators, URLs, credentials, newlines, or secret prefixes.
+//
+// Any raw os.Error, host path, whitespace/newline, URL/credential marker, or
+// secret prefix is rejected and replaced with fallback.
 func safeReason(raw, fallback string) string {
-	if _, ok := safeReasons[raw]; ok {
+	if raw == "" {
+		return fallback
+	}
+	if isValidStructuredReason(raw) {
 		return raw
 	}
 	if idx := strings.IndexByte(raw, ':'); idx > 0 {
-		prefix := strings.TrimSpace(raw[:idx])
-		if _, ok := safeReasons[prefix]; ok {
+		if containsUnsafeReasonArtifact(raw) {
+			return fallback
+		}
+		prefix := raw[:idx]
+		if strings.ContainsRune(prefix, '_') && isPrimaryReasonSegment(prefix) {
 			return prefix
 		}
 	}
 	return fallback
 }
 
-func buildSafeReasons() map[string]struct{} {
-	m := make(map[string]struct{}, 959)
-	topPrefix := ""
-	for _, line := range strings.Split(safeReasonsSpec, "\n") {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "  ") {
-			sub, rest, _ := strings.Cut(strings.TrimSpace(line), ":")
-			for _, item := range strings.Fields(rest) {
-				m[topPrefix+sub+item] = struct{}{}
-			}
-			continue
-		}
-		if p, rest, ok := strings.Cut(line, ":"); ok {
-			topPrefix = strings.TrimSpace(p)
-			for _, item := range strings.Fields(rest) {
-				m[topPrefix+item] = struct{}{}
-			}
-			continue
-		}
-		topPrefix = ""
-		for _, item := range strings.Fields(line) {
-			m[item] = struct{}{}
+func isValidStructuredReason(raw string) bool {
+	if len(raw) < minSafeReasonLen || len(raw) > maxSafeReasonLen {
+		return false
+	}
+	if containsUnsafeReasonArtifact(raw) {
+		return false
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) > maxSafeReasonSegments {
+		return false
+	}
+	if !isPrimaryReasonSegment(parts[0]) {
+		return false
+	}
+	for _, seg := range parts[1:] {
+		if !isParamReasonSegment(seg) {
+			return false
 		}
 	}
-	return m
+	return true
 }
 
-const safeReasonsSpec = `
-all_requests_requires_resource_metric_without_error_category ambiguous_observation_query
-ambiguous_source_root analysis_requires_sealed_source api_key_environment_unavailable atomic_write_failed
-backend_requires_service_binding baseline_evidence_contains_run
-block_gap_overhead_requires_boundary_observer both_performance_overhead_sources_required
-branched_resume_history budget_evidence_not_sealed cache_policy_unverified
-candidate_comparison_sources_or_order_mismatch check_cannot_execute_formal_cases choice_after_finish
-conflicting_verify_artifacts context_budget_exceeded corrupt_jsonl_evidence credential_in_frozen_input
-credential_reference_unavailable cyclic_resume_history declared_length_context_budget_exceeded
-dirty_service_requires_bound_recovery disconnected_resume_history drain_deadline_exceeded
-empty_stream_event endpoint_pid_mismatch environment_clock_not_increasing
-environment_safety_condition_changed event_after_done event_after_run_stopped event_sink_failed
-event_trial_identity_mismatch experiment_wall_budget_exhausted export_recomputation_mismatch
-export_source_or_inventory_mismatch first_event_overhead_requires_boundary_observer fresh_probe_required
-frozen_environment_mismatch generation_parameter_unverified hip_device_unavailable
-idle_observation_unknown_request incomplete_idle_metrics_series incomplete_layout_manifest
-incomplete_sse_event inconsistent_usage initial_service_not_idle
-input_target_check_recomputation_mismatch insufficient_available_memory insufficient_output_disk
-interrupted library_manifest_unreadable listener_identity_unavailable localhost_resolved_outside_loopback
-management_http_error management_unavailable manifest_missing_core_identity
-manifest_run_identity_mismatch mixed_evidence_layout mlx_service_protocol_unverified mlx_vlm_required
-new_batch_requires_empty_output_directory no_unexecuted_cases_to_resume nonformal_case_identity
-observation_sequence_mismatch offline_import_cannot_grant_live_qualification old_service_still_alive
-ollama_service_idle_observation_unavailable output_directory_exists output_inside_model_directory
-performance_chronology_log_invalid performance_target_changed_during_read permission_denied
-prepared_requests_require_identity_query presentation_bytes_changed presentation_seal_invalid
-recovery_requires_new_process repeat_parent_mismatch repeat_scoring_definition_mismatch
-repetition_case_order_mismatch required_lab_observation_missing required_startup_option_unverified
-resource_collector_platform_unsupported run_evidence_missing sample_trial_identity_mismatch
-score_identity_mismatch scorer_identity_mismatch sealed_jsonl_truncated sealed_run
-seed_support_not_frozen sensitive_frozen_input served_model_unverified
-single_execution_requires_one_fixed_trial single_plan_input_hash_mismatch source_changed
-source_unavailable stop_parameter_unverified studio_report_not_verifiable success_with_inflight_request
-system_memory_unavailable tiktoken_required token_count_unverified unexpected_batch_entry unexpected_duration_event
-unexpected_recovery_confirmation unknown_duration_probe unknown_public_required_field
-unreadable_verify_artifact unscorable_case unverified_slot_schema verify_requires_artifact_directory
-warmup_failed windows_phase2_live_not_supported workload_is_not_next_in_frozen_plan
-arrival_: first_timestamp_mismatch stream_mode_mismatch
-batch_: diagnostic_mode_changed frozen_inputs_changed identity_or_tool_changed output_root_required plan_identity_mismatch plan_mismatch run_identity_mismatch source_plan_required
-boot_identity_: changed unavailable
-boundary_: cpu_observation_binding_mismatch observer_contract_mismatch
-cache_protocol_: continued_after_unsuccessful_request engine_unsealed engine_unverified initial_probe_missing initial_probe_not_completed
-  request_: differs_from_plan policy_mismatch sequence_mismatch unsealed
-candidate_filter_: spec_invalid threshold_not_finite
-capacity_: scan_failed_request stop_protocol_violated stop_without_failed_request
-closed_: case_order_or_denominator_mismatch completed_protocol_missing dispatch_evidence_missing drain_window_missing idle_or_quality_evidence_invalid request_identity_ambiguous slot_identity_invalid slot_overlap terminal_invalid terminal_without_active_slot unexecuted_has_request verified_idle_slots_required window_or_slot_invalid
-comparison_: bundle_run_missing for_unknown_candidate format_invalid recomputation_mismatch sources_mismatch
-conditional_event_import_: is_not_hardware_qualification row_invalid spec_invalid
-configuration_source_: conflict media_type_invalid utf8_invalid
-context_speed_: ambiguous_final_timing not_executed_with_run repeated_trial request_member_required request_scope_mismatch requires_new_plan_and_batch source_changed_during_read timing_binding_mismatch trial_scope_mismatch
-counter_scale_: changed unavailable
-cuda_: backend_library_not_loaded device_unavailable offload_not_requested
-disk_safety_: budget_reached threshold_reached
-duplicate_: candidate_run duration_attempt duration_probe finish metrics_series observation_slot or_misordered_prepared_request or_overlapping_request report_run run_id startup_binding
-duration_: admission_outside_window below_clock_resolution boundary_with_active_request case_order_mismatch protocol_required request_limit_exceeded request_skipped_before_deadline requires_new_window response_after_close resume_requires_new_window success_without_complete_window window_differs_from_protocol
-engine_: credentials_forbidden not_idle not_idle_after_completion not_in_frozen_plan observation_binding_mismatch observation_invalid observation_manifest_mismatch rate_overhead_requires_boundary_observer timings_final_before_finish timings_without_capture version_unverified
-engine_comparison_: format_invalid recomputation_mismatch requires_two_families sources_mismatch
-engine_fit_: arguments_unavailable case_order complete_stop_reason completed_identity completed_reason completeness counter_scale_unavailable diagnostic_required disk_free_bytes executable_entrypoint_unverified false_complete file_changed host_changed host_hardware_unavailable host_identity_unavailable incomplete_stop_reason invalid_json invalid_plan_evidence invalid_service limitations listener_ambiguous_or_changed listener_identity_unavailable live_requires_linux live_requires_supported_native_platform manifest_definition measurement_source missing_file noncompleted_response not_regular_file output_creation_failed performance_not_qualified plan_mismatch process_counter_unavailable process_tree_changed process_tree_unavailable resources_type row_fields service single_gguf_required split_gguf_incomplete split_gguf_unsupported startup_entrypoint_unverified stop_reason version_source
-  counts_: fields mismatch planned type
-  engine_: execution_unavailable mismatch platform requires_native_macos
-  idle_: active duplicate_series fields instance labels metric metric_fields metric_value missing_metrics series_mismatch source value_mismatch values
-  model_: argument_ambiguous argument_mismatch changed changed_during_stat definition_unknown directory_empty directory_required index_invalid unreadable
-  request_: count missing_reason order status
-  resource_: fields missing_reason phase reason_fields reasons scope unexpected_reason value
-  response_: content_timing elapsed fields finish first_content text usage usage_reason
-  run_: fields id plan_definition platform
-  service_: engine identity identity_changed identity_unavailable instance not_initially_idle user_mismatch version version_missing version_reason
-  temperature_: attribution clock conversion fields missing missing_reason reason sample samples source unit value
-  windows_: engine_platform engine_unavailable limitations observation_timeout single_gguf_required
-evidence_: append_failed flush_failed layout_conflict record_identity_mismatch
-  reference_: hash_mismatch member_container_mismatch member_mismatch missing
-extension_: answer_finish_invalid cache_protocol_not_qualified cancel_probe_http_error cancellation_capability_unverified case_absent_from_reviewed_bundle child_observer_evidence_changed completion_http_error completion_http_or_size_error credential_reference_unavailable definition_not_supported effective_parameter_unverified frozen_input_or_source_mismatch host_dirty_requires_existing_recovery_flow independent_guard_stopped live_identity_unverified live_origin_unverified live_plan_binding_mismatch native_tools_capability_unverified output_parameters_unverified plan_hash_mismatch properties_unverified requires_pinned_upstream_debug_slots safety_stop_or_drain_incomplete sensitive_frozen_input server_side_tools_not_allowed slot_identity_unverified slots_busy template_count_mismatch template_unavailable transport_failure
-  packet_: does_not_replay fields_invalid origin_mismatch unsealed_or_derived_damaged
-  tool_: context_budget_exceeded template_count_mismatch template_unverified tokens_unverified
-external_cpu_: counter_changed process_binding_mismatch safety_threshold_reached source_unavailable
-formal_: plan_identity_mismatch prompt_differs_from_plan request_out_of_order tool_scenarios_require_separate_reviewed_bundle
-host_lock_: cleanup_failed not_held unavailable
-host_state_: changed_during_read identity_changed size_limit unreadable
-http_: response_terminal_mismatch status_error transport_error
-identity_: fallback_requires_layout2 file_changed file_changed_during_hash file_unreadable hash_mismatch not_regular_file
-imported_: event_clock_reversed event_clock_unknown_or_mixed queue_event_identity_invalid token_event_identity_invalid token_event_usage_mismatch
-  lifecycle_: events_incomplete process_changed start_policy_unknown
-independent_guard_: did_not_start did_not_stop_cleanly evidence_incomplete
-input_length_: target_mismatch target_unverified
-intel_pstate_safety_: condition_changed source_unavailable
-invalid_: api_key arrival_capture_sequence arrival_sequence artifact_marker artifact_version baseline_log_query baseline_observation_query block_gap_overhead_tolerance boundary_environment_log boundary_environment_record choice_index choices collector_schedule content counter delta duration_close duration_window duration_window_sequence engine_rate_overhead_tolerance environment_observation environment_snapshot event event_clock event_sequence evidence_layout evidence_reference execution_budget_evidence extension_evidence_kind first_event_overhead_tolerance host_state http_response_sequence input input_kind inputs_container json json_evidence json_object jsonl_record library_manifest log_reference loopback_origin manifest manifest_entry max_tokens metrics_labels metrics_sample metrics_value models_response observation_log observation_query observation_record original_evidence plan_run_history prepared_request prompt public_boolean_field public_identity_hash public_numeric_field recovery_confirmation repetition_run_binding request_phase request_snapshot_identity request_terminal resource_boundary_schedule run_id run_projection run_stop sample score_sequence served_model source_locator sse_content_type sse_field startup_binding startup_port template_token_record timeout trial_input trial_selection usage utf8 verify_artifact
-  external_cpu_: counters jsonl record
-  overhead_: identity interval observer_mode protocol result_marker tolerance wall_budget
-lab_: adapter_requires_windows asset_invalid cache_protocol_unsupported cancel_unconfirmed completed_invalid_wire component_ledger_invalid component_ledger_mismatch effective_parameter_invalid effective_parameter_mismatch engine_mismatch evidence_requires_lab_engine finished_without_release_evidence generation_failed idle_snapshot_missing instance_mismatch library_manifest_mismatch parameter_probes_missing protocol_evidence_invalid release_binding_mismatch request_binding_mismatch request_differs_from_plan request_unsealed required_capability_missing service_properties_mismatch split_model_unsupported template_usage_mismatch usage_evidence_mismatch wire_binding_mismatch wire_terminal_mismatch
-  contract_: deadline_exceeded http_error response_too_large unavailable
-  identity_: changed evidence_mismatch evidence_missing not_bound
-  native_: components_invalid container_header_invalid directory_bounds directory_invalid objects_invalid
-  parameter_evidence_: invalid mismatch missing unsealed
-  token_budget_: binding_mismatch evidence_mismatch evidence_missing record_invalid
-  windows_: account_mismatch api_unavailable binding_invalid binding_mismatch deadline_exceeded deadline_invalid executable_unreadable filetime_mismatch hash_mismatch identity_incomplete invalid_pid listener_ambiguous listener_mismatch manifest_duplicate manifest_invalid origin_invalid pid_reused process_exited process_unknown reparse_rejected
-  windows_file_: changed identity_mismatch unreadable
-length_: base_text_exceeds_character_budget counter_unverified preparation_requires_clean_service preparation_service_not_idle spec_contains_redacted_input spec_invalid spec_invalid_padding_or_tolerance
-local_engine_: absolute_path_required adapter_mismatch binding_invalid bound_file_changed bound_service_changed capability_binding_mismatch configuration_changed context_argument_mismatch cwd_invalid data_dir_invalid data_dir_polystrata_only direct_family_invalid directory_symlink discovery_failed discovery_required entrypoint_mismatch environment_mismatch executable_invalid executable_mismatch failed_request_cleaned family_mismatch frozen_json_not_canonical import_root_undeclared installation_unreadable json_unreadable listener_mismatch listener_unverifiable locator_missing macho_unreadable mapped_library_closure_unverified mapping_unverified model_argument_mismatch model_unreadable non_regular_asset observation_missing observation_unavailable pid_reused platform_unsupported profile_required projection_not_supported protocol_not_supported public_export_not_supported request_before_clean_receipt request_without_queue_admission requires_darwin_arm64 safety_policy_required startup_mismatch startup_parameter_ambiguous uncertainty_erased worker_tree_changed
-  polystrata_: engine_missing layout_invalid server_missing
-  python_: entrypoint_invalid entrypoint_missing import_path_invalid probe_failed venv_required
-  queue_: admission_required binding_mismatch evidence_invalid missing_reason receipt_mismatch reconstruction_mismatch request_mismatch source_mismatch
-  runtime_: changed changed_during_hash invalid root_invalid unreadable
-  service_: binding_required changed evidence_mismatch unavailable user_mismatch
-memory_safety_: budget_reached threshold_reached
-metal_: device_unavailable offload_configuration_unverified offload_not_requested
-missing_: done finish_reason idle_metrics startup_binding startup_model_binding
-native_: client_id_reused completed_invalid_wire dirty_requires_bound_recovery endpoint_evidence_invalid evidence_cannot_prove_engine_drain generation_failed missing_reason_required observation_size request_differs_from_plan request_unsealed usage_evidence_mismatch wire_client_id_changed wire_terminal_mismatch wire_without_start
-  clean_receipt_: binding_mismatch inventory_mismatch missing unsealed
-nvidia_temperature_: output_too_large query_failed query_timeout query_unreadable tool_unavailable
-omlx_: service_unverified status_invalid
-original_evidence_: hash_mismatch unsealed
-overhead_: arm_workload_mismatch boundary_observer_mismatch boundary_observer_unsealed collector_mismatch collector_unsealed duplicate_or_mismatched_run frozen_input_mismatch interval_mismatch manifest_mismatch observer_mismatch observer_unsealed off_arm_has_samples on_arm_missing_samples protocol_mismatch requires_fixed_workload requires_unique_frozen_cases tool_mismatch trial_binding_mismatch
-parent_: events_changed_or_missing evidence_binding_missing plan_mismatch
-plan_: content_hash_mismatch output_overlaps_inputs reference_collision reference_escapes_input_directory runtime_bindings_missing runtime_snapshot_differs_from_source source_hash_mismatch trials_differ_from_frozen_expansion version_conflict
-polystrata_: backend_unsupported config_invalid config_model_missing config_required context_mismatch gguf_architecture_unsupported model_not_loaded model_unsupported plaintext_credential_rejected served_model_alias_unsupported service_unverified status_invalid
-previous_: local_process_still_alive local_workers_unverified service_still_alive service_worker_still_alive
-protocol_: end_without_finish probe_failed
-public_: candidate_identity_mismatch case_hash_mismatch case_index_invalid hash_mismatch inventory_mismatch local_configuration_mismatch metrics_inconsistent plan_scorer_source_mismatch policy_mismatch policy_payload_mismatch repeat_orders_missing source_projection_mismatch unlisted_files
-repeat_analysis_: groups_changed inventory_changed plan_mismatch recomputation_mismatch sources_changed
-report_: comparison_sources_or_order_mismatch output_inside_original_evidence requires_1_to_100_trials
-request_: body_changed body_identity_mismatch limit_reached messages_hash_mismatch terminal_missing timeout
-  snapshot_: filename_too_long messages_invalid missing unsealed
-rerun_: parent_conflicts_with_trial_parent requires_new_service requires_sealed_source requires_single_run_source
-rescore_: lineage_depth_exceeded reason_required recomputation_mismatch scorer_identity_changed scorer_identity_mismatch
-  parent_: analysis_mismatch evidence_missing evidence_required recomputation_mismatch source_mismatch
-response_: after_protocol_end outside_active_request payload_after_http_error too_large
-resume_: must_select_all_and_only_unexecuted replaces_attempted_cases requires_latest_unfinished_run requires_parent_evidence source_not_in_batch trial_mismatch
-sampler_: failed stopped_early
-selection_: case_absent changes_frozen_order
-service_: binary_mismatch error identity_unreadable model_argument_mismatch model_mapping_unverified not_idle process_identity_changed process_unavailable properties_mismatch properties_stage_mismatch reuse_drain_evidence_missing slots_debug_environment_mismatch startup_arguments_mismatch stop_unconfirmed template_mismatch
-  binding_: differs_from_execution missing not_sealed requires_endpoint_and_pid
-startup_: artifact_binding_mismatch first_valid_answer_unverified host_not_loopback
-strict_output_: engine_evidence_unsealed engine_unverified probe_evidence_invalid probe_evidence_missing probe_not_verified request_differs_from_frozen_protocol request_unsealed request_without_frozen_mode
-template_: render_unverified token_count_mismatch token_inventory_mismatch
-terminal_: binding_mismatch protocol_differs_from_events text_differs_from_events usage_differs_from_events
-token_budget_: definition_invalid entry_invalid evidence_unsealed inventory_mismatch
-tool_: arguments_invalid_json arguments_unbounded assistant_message_missing calls_invalid checks_do_not_replay content_invalid denominator_or_kind_invalid finish_semantics_invalid formal_content_review_binding_missing invalid_choice_index invalid_choices not_allowlisted round_budget_exceeded terminal_invalid usage_invalid
-  call_: budget_exceeded identity_ambiguous shape_invalid type_invalid
-  stream_: after_done budget_exceeded call_type_invalid calls_invalid choice_invalid choices_invalid content_after_finish content_invalid delta_invalid done_without_finish duplicate_usage event_invalid finish_invalid fragment_invalid function_invalid incomplete index_invalid
-total_control_: baseline_binding_mismatch baseline_raw_requests_mismatch binding_manifest_mismatch binding_reference_invalid case_order_mismatch child_inventory_mismatch common_guard_stopped formal_output_incomplete formal_trial_incomplete four_abba_arms_required guard_clock_invalid guard_policy_mismatch guard_raw_samples_mismatch kind_invalid request_clock_outside_arm request_duration_outside_arm saved_plan_mismatch spec_invalid target_collector_missing
-  arm_: collector_missing frozen_inputs_mismatch identity_mismatch overlap requests_do_not_replay window_invalid
-  trial_: inputs_mismatch manifest_mismatch plan_hash_mismatch source_or_plan_mismatch
-trial_: history_has_multiple_or_missing_roots input_hash_mismatch not_in_plan plan_binding_mismatch selection_identity_mismatch selection_mismatch
-unsafe_: evidence_path evidence_symlink host_lock host_root host_state
-unsupported_: backend_platform comparison_mode content_encoding engine engine_backend engine_build engine_release export_format finish_reason overhead_collector platform repeat_format report_format rescore_format rescore_version tool_response verify_artifact
-upstream_: cache_protocol_not_implemented slots_debug_not_frozen slots_endpoint_unverified
-`
+func isPrimaryReasonSegment(seg string) bool {
+	if len(seg) < minSafeReasonLen || len(seg) > 64 {
+		return false
+	}
+	if seg[0] < 'a' || seg[0] > 'z' {
+		return false
+	}
+	if seg[len(seg)-1] == '_' || strings.Contains(seg, "__") {
+		return false
+	}
+	if hasForbiddenReasonSecretPrefix(seg) {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isParamReasonSegment(seg string) bool {
+	if len(seg) == 0 || len(seg) > 64 {
+		return false
+	}
+	if !isASCIIAlphaNum(seg[0]) || !isASCIIAlphaNum(seg[len(seg)-1]) {
+		return false
+	}
+	if strings.Contains(seg, "..") || hasForbiddenReasonSecretPrefix(seg) {
+		return false
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if isASCIIAlphaNum(c) || c == '_' || c == '-' || c == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func isASCIIAlphaNum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func hasForbiddenReasonSecretPrefix(seg string) bool {
+	lower := strings.ToLower(seg)
+	for _, prefix := range forbiddenReasonSecretPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsUnsafeReasonArtifact(raw string) bool {
+	if strings.Contains(raw, "://") || strings.ContainsAny(raw, "/\\@\r\n\t") {
+		return true
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] == 0x7f {
+			return true
+		}
+	}
+	lower := strings.ToLower(raw)
+	for _, prefix := range forbiddenReasonSecretPrefixes {
+		if containsSecretTokenPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsSecretTokenPrefix(lower, prefix string) bool {
+	for offset := 0; ; {
+		idx := strings.Index(lower[offset:], prefix)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		if pos == 0 || (!isASCIIAlphaNum(lower[pos-1]) && lower[pos-1] != '_' && lower[pos-1] != '-') {
+			return true
+		}
+		offset = pos + 1
+	}
+}

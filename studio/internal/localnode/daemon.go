@@ -37,6 +37,9 @@ type stopTarget struct {
 	pid        int64
 	startTicks int64
 	reaped     <-chan struct{}
+	endpoint   string
+	port       int
+	family     string
 }
 
 type adoptedCandidate struct {

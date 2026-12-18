@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
+	"inferyard/internal/supervisor"
 )
 
 const (
@@ -24,7 +24,6 @@ const (
 	defaultProbeInterval    = 250 * time.Millisecond
 	defaultGracefulStopWait = 5 * time.Second
 	defaultStartPort        = 48857
-	strataUnloadTimeout     = 2 * time.Second
 )
 
 // ServiceEndpoint describes a running managed service owned by ServiceSupervisor.
@@ -101,6 +100,10 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 	if err != nil {
 		return ServiceEndpoint{}, err
 	}
+	return s.waitReady(ctx, svc)
+}
+
+func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) (ServiceEndpoint, error) {
 	ready, served, reason := s.waitForReady(ctx, svc)
 	if !ready {
 		if reason == "cancelled" {
@@ -110,6 +113,12 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 		_ = s.Stop(svc.id)
 		if reason == "timeout" {
 			return ServiceEndpoint{}, errors.New("startup_timeout")
+		}
+		if detail, ok := strings.CutPrefix(reason, supervisor.PreloadFailureReasonPrefix); ok {
+			if detail != "" {
+				return ServiceEndpoint{}, errors.New("model_preload_failed: " + detail)
+			}
+			return ServiceEndpoint{}, errors.New("model_preload_failed")
 		}
 		return ServiceEndpoint{}, errors.New("engine_start_failed")
 	}
@@ -121,7 +130,7 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 	if served != "" {
 		svc.record["served_model"] = served
 	}
-	s.saveReceipt(svc)
+	s.registerLiveServiceLocked(svc)
 	ep := ServiceEndpoint{
 		ServiceID:   svc.id,
 		URL:         fmt.Sprintf("http://127.0.0.1:%d", svc.port),
@@ -132,6 +141,49 @@ func (s *ServiceSupervisor) StartAndWait(ctx context.Context, params map[string]
 	}
 	s.mu.Unlock()
 	return ep, nil
+}
+
+// IsHealthy reports whether ep refers to an active, unexited managed service whose process
+// identity matches and whose loopback HTTP readiness probe responds OK.
+func (s *ServiceSupervisor) IsHealthy(ctx context.Context, ep ServiceEndpoint) bool {
+	if s == nil || ep.ServiceID == "" {
+		return false
+	}
+	s.mu.Lock()
+	svc := s.services[ep.ServiceID]
+	if svc == nil || svc.status != "running" || svc.pid != ep.ServerPID || svc.startTicks != ep.StartTicks || svc.port <= 0 {
+		s.mu.Unlock()
+		return false
+	}
+	port, pid, ticks, exitedCh := svc.port, svc.pid, svc.startTicks, svc.exitedCh
+	s.mu.Unlock()
+
+	if exitedCh != nil {
+		select {
+		case <-exitedCh:
+			return false
+		default:
+		}
+	}
+	if !processIdentityMatches(pid, ticks) {
+		return false
+	}
+	res := supervisor.ProbeHealth(ctx, s.httpClient, supervisor.HealthProbeOptions{
+		Endpoint:            fmt.Sprintf("http://127.0.0.1:%d", port),
+		AllowModelsFallback: true,
+		Timeout:             1500 * time.Millisecond,
+	})
+	if !res.Ready {
+		return false
+	}
+	if exitedCh != nil {
+		select {
+		case <-exitedCh:
+			return false
+		default:
+		}
+	}
+	return processIdentityMatches(pid, ticks)
 }
 
 func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]any) (*managedService, error) {
@@ -252,7 +304,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	s.mu.Lock()
 	delete(s.reserved, port)
 	s.services[sid] = svc
-	s.saveReceipt(svc)
+	s.registerLiveServiceLocked(svc)
 	s.mu.Unlock()
 
 	go s.watchExit(svc, cmd, exitedCh)
@@ -282,13 +334,13 @@ func (s *ServiceSupervisor) watchExit(svc *managedService, cmd *exec.Cmd, exited
 		svc.record["status"] = "exited"
 		svc.record["state"] = "exited"
 		svc.record["finished_at"] = nowISO(time.Now)
-		s.saveReceipt(svc)
 	}
+	s.unregisterLiveServiceLocked(svc.id)
 	s.mu.Unlock()
 	close(exitedCh)
 }
 
-// Stop gracefully terminates the verified service process tree and updates receipt.json.
+// Stop gracefully terminates the verified service process tree and updates in-memory state.
 func (s *ServiceSupervisor) Stop(serviceID string) error {
 	s.mu.Lock()
 	svc := s.services[serviceID]
@@ -302,12 +354,11 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 	svc.status = "stopping"
 	svc.record["status"] = "stopping"
 	svc.record["state"] = "stopping"
-	s.saveReceipt(svc)
 	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
 
-	if prevStatus == "running" && port > 0 && isStrataFamily(family) && processIdentityMatches(pid, ticks) {
-		s.bestEffortStrataUnload(port, exitedCh)
+	if prevStatus == "running" && port > 0 && supervisor.IsStrataFamily(family) && processIdentityMatches(pid, ticks) {
+		supervisor.UnloadStrata(context.Background(), fmt.Sprintf("http://127.0.0.1:%d", port), exitedCh)
 	}
 
 	reason := terminateServiceTree(pid, ticks, exitedCh, defaultGracefulStopWait)
@@ -327,7 +378,7 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		svc.record["forced_termination_reason"] = reason
 	}
 	svc.record["finished_at"] = nowISO(time.Now)
-	s.saveReceipt(svc)
+	s.unregisterLiveServiceLocked(svc.id)
 	s.mu.Unlock()
 	return nil
 }
@@ -382,55 +433,10 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 	}
 	dir := svc.dir
 	delete(s.services, serviceID)
+	s.unregisterLiveServiceLocked(serviceID)
 	s.mu.Unlock()
 	if dir == "" {
 		return nil
 	}
 	return removeMatrixDirectChild(s.root, dir)
-}
-
-func isStrataFamily(family string) bool {
-	switch strings.ToLower(strings.TrimSpace(family)) {
-	case "strata", "polystrata", "polystrata-server":
-		return true
-	default:
-		return false
-	}
-}
-
-func (s *ServiceSupervisor) bestEffortStrataUnload(port int, exitedCh <-chan struct{}) {
-	ctx, cancel := context.WithTimeout(context.Background(), strataUnloadTimeout)
-	defer cancel()
-	if exitedCh != nil {
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-exitedCh:
-				cancel()
-			case <-done:
-			}
-		}()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/unload", port), nil)
-	if err != nil {
-		return
-	}
-	client := &http.Client{
-		Timeout: strataUnloadTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DisableKeepAlives:     true,
-			ResponseHeaderTimeout: strataUnloadTimeout,
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return
-	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	_ = resp.Body.Close()
 }

@@ -3,8 +3,9 @@ package community
 import (
 	"encoding/json"
 	"math"
-	"sort"
-	"strings"
+
+	"inferyard/internal/analysis"
+	"inferyard/internal/reporting"
 )
 
 type reportMetrics struct {
@@ -63,7 +64,15 @@ func reportMetricsFromInput(runDir string, in StudioRunInput) reportMetrics {
 	}
 }
 
-// reduceFallbackLatency mirrors dashboard latency (L03 nearest-rank; p95 needs >= 20 samples).
+func floatPtrFromAny(v any) *float64 {
+	if f, ok := v.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+		cp := f
+		return &cp
+	}
+	return nil
+}
+
+// reduceFallbackLatency delegates directly to analysis.Distribution (L03 nearest-rank; p95 needs >= 20 samples).
 func reduceFallbackLatency(requests []reducedRequest) (*float64, *float64) {
 	var vals []float64
 	for _, r := range requests {
@@ -79,91 +88,25 @@ func reduceFallbackLatency(requests []reducedRequest) (*float64, *float64) {
 	if len(vals) == 0 {
 		return nil, nil
 	}
-	sort.Float64s(vals)
-	p50 := vals[int(math.Ceil(float64(len(vals))*0.5))-1]
-	if len(vals) < 20 {
-		return &p50, nil
-	}
-	p95 := vals[int(math.Ceil(float64(len(vals))*0.95))-1]
-	return &p50, &p95
+	dist := analysis.Distribution(vals)
+	return floatPtrFromAny(dist["p50"]), floatPtrFromAny(dist["p95"])
 }
 
-type fallbackMemoryRow struct {
-	MetricName string   `json:"metric_name"`
-	Phase      string   `json:"phase"`
-	Source     string   `json:"source"`
-	ClockID    string   `json:"clock_id"`
-	Value      *float64 `json:"value"`
-}
-
-func parseFallbackMemoryRow(line []byte) (fallbackMemoryRow, bool) {
-	var row fallbackMemoryRow
-	if json.Unmarshal(line, &row) != nil {
-		return row, false
-	}
-	switch row.MetricName {
-	case "service_rss", "system_mem_available", "service_gpu_memory":
-	default:
-		return row, false
-	}
-	if row.Phase == "residual" || strings.HasSuffix(row.Source, ":cycle_confirmed_idle") {
-		return row, false
-	}
-	return row, true
-}
-
-type fallbackPeakTracker struct {
-	peaks map[string]float64
-	seen  map[string]bool
-}
-
-func (t fallbackPeakTracker) add(row fallbackMemoryRow) {
-	t.seen[row.Source] = true
-	if row.Value == nil {
-		return
-	}
-	valMiB := *row.Value / mibBytes
-	if prev, ok := t.peaks[row.Source]; !ok || valMiB > prev {
-		t.peaks[row.Source] = valMiB
-	}
-}
-
-func (t fallbackPeakTracker) singleSourcePeak() *float64 {
-	if len(t.seen) != 1 {
-		return nil
-	}
-	for _, maxMiB := range t.peaks {
-		v := maxMiB * mibBytes
-		return &v
-	}
-	return nil
-}
-
-// reduceFallbackMemoryPeaks mirrors reporting.MemoryView + dashboardMemory for service_rss and service_gpu_memory.
+// reduceFallbackMemoryPeaks delegates directly to reporting.MemoryPeaks (MemoryView + dashboardMemory).
 func reduceFallbackMemoryPeaks(runDir string) (*float64, *float64) {
 	lines, _, err := readJSONLLines(runDir, "memory.jsonl")
 	if err != nil || len(lines) == 0 {
 		return nil, nil
 	}
-	clocks := map[string]bool{}
-	trackers := map[string]fallbackPeakTracker{
-		"service_rss":        {peaks: map[string]float64{}, seen: map[string]bool{}},
-		"service_gpu_memory": {peaks: map[string]float64{}, seen: map[string]bool{}},
-	}
-	anyValidRow := false
+	samples := make([]map[string]any, 0, len(lines))
 	for _, line := range lines {
-		row, ok := parseFallbackMemoryRow(line)
-		if !ok {
-			continue
-		}
-		anyValidRow = true
-		clocks[row.ClockID] = true
-		if tracker, tracked := trackers[row.MetricName]; tracked {
-			tracker.add(row)
+		var row map[string]any
+		if json.Unmarshal(line, &row) == nil && len(row) > 0 {
+			samples = append(samples, row)
 		}
 	}
-	if !anyValidRow || len(clocks) != 1 {
+	if len(samples) == 0 {
 		return nil, nil
 	}
-	return trackers["service_rss"].singleSourcePeak(), trackers["service_gpu_memory"].singleSourcePeak()
+	return reporting.MemoryPeaks(samples)
 }

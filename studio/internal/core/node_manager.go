@@ -88,12 +88,9 @@ func restoreNodeRuntime(record NodeRecord) *RemoteNodeRuntime {
 }
 
 func (m *NodeManager) persistLocked() error {
-	gen, raw, err := m.snapshotStoreLocked()
-	if err != nil {
-		return err
-	}
+	gen, records, localName := m.snapshotNodesLocked()
 	m.persistDirty = false
-	return m.writeStoreBytes(gen, raw)
+	return m.writeNodesToDB(gen, records, localName)
 }
 
 func (m *NodeManager) updateRecord(nodeID string, mutate func(*NodeRecord)) (NodeRecord, *ApiError) {
@@ -132,7 +129,7 @@ func newNodeManager(s *Service, hub remote.Hub) (*NodeManager, error) {
 		}
 	}
 	storePath := filepath.Join(configDir, "nodes.json")
-	records, localDisplayName, err := loadNodeStore(storePath)
+	records, localDisplayName, err := loadNodeStoreFromStudioDB(s, storePath)
 	if err != nil {
 		return nil, err
 	}

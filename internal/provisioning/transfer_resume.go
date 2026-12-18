@@ -2,12 +2,14 @@ package provisioning
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -39,33 +41,6 @@ type DownloadFileResult struct {
 	SHA256, FinalURL, ETag string
 }
 
-func openPartFileWriter(destPath string, appendMode bool) (io.WriteCloser, error) {
-	info, err := os.Lstat(destPath)
-	if err != nil {
-		f, oErr := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if oErr != nil {
-			return nil, diskErr(oErr)
-		}
-		return &syncingFileWriter{f: f}, nil
-	}
-	if isSymlinkOrNonRegular(info) {
-		return nil, NewPrepError("output_exists", 2, nil)
-	}
-	f, err := os.OpenFile(destPath, os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, diskErr(err)
-	}
-	if appendMode {
-		_, err = f.Seek(0, io.SeekEnd)
-	} else if err = f.Truncate(0); err == nil {
-		_, err = f.Seek(0, io.SeekStart)
-	}
-	if err != nil {
-		_ = f.Close()
-		return nil, diskErr(err)
-	}
-	return &syncingFileWriter{f: f}, nil
-}
 func openStreamWithRetry(ctx context.Context, client *HTTPClient, rawURL string, headers http.Header, authOrigin *URLOrigin, maxRetries int) (*http.Response, error) {
 	for attempt := 0; ; {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -125,11 +100,14 @@ func streamSingleResponse(
 ) (transferOutcome, error) {
 	var firstBuf []byte
 	if !resumingAppend && spec.resume && spec.offset > 0 {
-		for tmp := make([]byte, ioSliceBytes); len(firstBuf) == 0; {
+		tmpPtr := ioSliceBufPool.Get().(*[]byte)
+		tmp := *tmpPtr
+		for len(firstBuf) == 0 {
 			n, rErr := resp.Body.Read(tmp)
 			if n > 0 {
 				firstBuf = append([]byte(nil), tmp[:n]...)
 			} else if rErr != nil {
+				ioSliceBufPool.Put(tmpPtr)
 				if isContextCanceled(ctx, rErr) {
 					return transferOutcome{}, context.Canceled
 				}
@@ -139,6 +117,20 @@ func streamSingleResponse(
 				}
 				return transferOutcome{}, dlErr(spec.incompleteReason, "download_body", cause)
 			}
+		}
+		ioSliceBufPool.Put(tmpPtr)
+	}
+	var hasher hash.Hash
+	if !resumingAppend && initialOffset == 0 {
+		hasher = sha256.New()
+	} else if resumingAppend && initialOffset > 0 && spec.openPrefixHash != nil {
+		var hErr error
+		hasher, hErr = spec.openPrefixHash(ctx, initialOffset)
+		if hErr != nil {
+			if isContextCanceled(ctx, hErr) {
+				return transferOutcome{}, context.Canceled
+			}
+			hasher = nil
 		}
 	}
 	progress := spec.makeProgress(spec.resolveTotal(fileTotal))
@@ -158,12 +150,17 @@ func streamSingleResponse(
 		if _, wErr := w.Write(b); wErr != nil {
 			return diskErr(wErr)
 		}
+		if hasher != nil {
+			_, _ = hasher.Write(b)
+		}
 		committed += int64(len(b))
 		progress.emit(committed, false)
 		return nil
 	}
 	bodyErr := writeChunk(firstBuf)
-	for buf := make([]byte, ioSliceBytes); bodyErr == nil; {
+	bufPtr := ioSliceBufPool.Get().(*[]byte)
+	buf := *bufPtr
+	for bodyErr == nil {
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
 			bodyErr = writeChunk(buf[:n])
@@ -179,6 +176,7 @@ func streamSingleResponse(
 			break
 		}
 	}
+	ioSliceBufPool.Put(bufPtr)
 	if bodyErr == nil && expectedBodyLen != nil && written != *expectedBodyLen {
 		bodyErr = dlErr(spec.incompleteReason, "download_body", "transfer_error")
 	}
@@ -194,7 +192,11 @@ func streamSingleResponse(
 	if !resumingAppend && spec.resume && spec.offset > 0 && committed < spec.offset {
 		return transferOutcome{}, dlErr(spec.incompleteReason, "download_body", "transfer_error")
 	}
-	return transferOutcome{downloaded: committed, fileTotal: fileTotal, finalURL: resp.Request.URL.String(), etag: strings.TrimSpace(resp.Header.Get("ETag"))}, nil
+	shaHex := ""
+	if hasher != nil {
+		shaHex = hex.EncodeToString(hasher.Sum(nil))
+	}
+	return transferOutcome{downloaded: committed, fileTotal: fileTotal, sha256: shaHex, finalURL: resp.Request.URL.String(), etag: strings.TrimSpace(resp.Header.Get("ETag"))}, nil
 }
 func tryParallelProbe(ctx context.Context, spec *transferSpec) (transferOutcome, bool, bool, error) {
 	probeEnd := spec.offset + spec.chunkBytes - 1
@@ -313,7 +315,7 @@ func checkResumeOffset(destPath string, resume bool, expectedSize *int64, expect
 		_ = os.Remove(destPath)
 		return 0, false, DownloadFileResult{}, nil
 	}
-	if (expectedSHA != "" && (expectedSize == nil || offset == *expectedSize)) || (expectedSHA == "" && expectedSize != nil && offset == *expectedSize) {
+	if expectedSize != nil && offset == *expectedSize {
 		sz, sha, err := hashRegularFile(destPath)
 		if err != nil {
 			return 0, false, DownloadFileResult{}, diskErr(err)
@@ -321,10 +323,8 @@ func checkResumeOffset(destPath string, resume bool, expectedSize *int64, expect
 		if expectedSHA == "" || sha == expectedSHA {
 			return sz, true, DownloadFileResult{Bytes: sz, SHA256: sha}, nil
 		}
-		if expectedSize != nil && offset == *expectedSize {
-			_ = os.Remove(destPath)
-			return 0, false, DownloadFileResult{}, nil
-		}
+		_ = os.Remove(destPath)
+		return 0, false, DownloadFileResult{}, nil
 	}
 	return offset, false, DownloadFileResult{}, nil
 }
@@ -341,9 +341,14 @@ func DownloadFile(ctx context.Context, opts DownloadFileOptions) (DownloadFileRe
 	if timeout == 0 {
 		timeout = defaultTransferTimeout
 	}
+	adaptiveChunk := opts.ChunkBytes <= 0
 	chunkBytes, concurrency, maxRetries := opts.ChunkBytes, opts.Concurrency, DefaultMaxChunkRetries
 	if chunkBytes <= 0 {
-		chunkBytes = DefaultChunkBytes
+		if opts.ExpectedSize != nil && *opts.ExpectedSize >= largeChunkThreshold {
+			chunkBytes = largeChunkBytes
+		} else {
+			chunkBytes = DefaultChunkBytes
+		}
 	}
 	if concurrency <= 0 {
 		concurrency = DefaultConcurrency
@@ -389,11 +394,14 @@ func DownloadFile(ctx context.Context, opts DownloadFileOptions) (DownloadFileRe
 	outcome, err := executeTransfer(ctx, transferSpec{
 		client: client, url: opts.URL, headers: headers, authOrigin: authOrigin, offset: offset, resume: opts.Resume,
 		incompleteReason: incReason, allowedEncodings: opts.AllowedContentEncodings,
-		openWriter:     func(appendMode bool, _ int64) (io.WriteCloser, error) { return openPartFileWriter(opts.DestPath, appendMode) },
+		openWriter: func(appendMode bool, _ int64) (io.WriteCloser, error) {
+			return openPartFileWriter(opts.DestPath, appendMode)
+		},
+		openPrefixHash: func(c context.Context, off int64) (hash.Hash, error) { return hashFilePrefix(c, opts.DestPath, off) },
 		onInvalidRange: func() { _ = os.Remove(opts.DestPath) },
-		emitter: opts.Emitter, baseOffset: opts.BaseOffset, combinedTotal: opts.CombinedTotal, useFileTotal: useFileTotal,
+		emitter:        opts.Emitter, baseOffset: opts.BaseOffset, combinedTotal: opts.CombinedTotal, useFileTotal: useFileTotal,
 		stage: stage, step: opts.Step, stepTotal: opts.StepTotal, detail: opts.Detail,
-		chunkBytes: chunkBytes, concurrency: concurrency, maxRetries: maxRetries,
+		chunkBytes: chunkBytes, adaptiveChunk: adaptiveChunk, concurrency: concurrency, maxRetries: maxRetries,
 	})
 	if err != nil {
 		if !opts.Resume {
@@ -413,7 +421,20 @@ func DownloadFile(ctx context.Context, opts DownloadFileOptions) (DownloadFileRe
 }
 
 func finalizeDownloadedPart(opts DownloadFileOptions, outcome transferOutcome, expectedSHA, incReason, shaReason string) (DownloadFileResult, error) {
-	size, actualSHA, hErr := hashRegularFile(opts.DestPath)
+	var (
+		size      int64
+		actualSHA string
+		hErr      error
+	)
+	if outcome.sha256 != "" {
+		if info, lErr := os.Lstat(opts.DestPath); lErr == nil && !isSymlinkOrNonRegular(info) && info.Size() == outcome.downloaded {
+			size, actualSHA = info.Size(), outcome.sha256
+		} else {
+			size, actualSHA, hErr = hashRegularFile(opts.DestPath)
+		}
+	} else {
+		size, actualSHA, hErr = hashRegularFile(opts.DestPath)
+	}
 	if hErr != nil {
 		if !opts.Resume {
 			_ = os.Remove(opts.DestPath)
@@ -428,6 +449,5 @@ func finalizeDownloadedPart(opts DownloadFileOptions, outcome transferOutcome, e
 		_ = os.Remove(opts.DestPath)
 		return DownloadFileResult{}, dlErr(shaReason, "verify", shaReason)
 	}
-	_ = SyncDirectory(filepath.Dir(opts.DestPath))
 	return DownloadFileResult{Bytes: size, SHA256: actualSHA, FinalURL: outcome.finalURL, ETag: outcome.etag}, nil
 }

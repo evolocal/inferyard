@@ -277,14 +277,14 @@ func candDirectModelSelection(ctx context.Context, modelPath, results, system st
 	return deepCopyMap(sel), nil
 }
 
-func candCollectDarwinLibraries(ctx context.Context, enginePath string) (map[string]string, error) {
+func candCollectDarwinLibraries(ctx context.Context, enginePath string) (map[string]string, config.FileIdentity, error) {
 	resolvedEng, err := evidence.ResolvePathStrict(enginePath)
 	if err != nil {
-		return nil, err
+		return nil, config.FileIdentity{}, err
 	}
 	engID, err := config.HashFile(ctx, resolvedEng, "")
 	if err != nil {
-		return nil, wrapPrepError(err)
+		return nil, config.FileIdentity{}, wrapPrepError(err)
 	}
 	engDir, engName := filepath.Dir(resolvedEng), filepath.Base(resolvedEng)
 	folder := cases.Fold()
@@ -293,7 +293,7 @@ func candCollectDarwinLibraries(ctx context.Context, enginePath string) (map[str
 
 	entries, err := os.ReadDir(engDir)
 	if err != nil {
-		return nil, err
+		return nil, config.FileIdentity{}, err
 	}
 	var matched []string
 	for _, ent := range entries {
@@ -304,36 +304,36 @@ func candCollectDarwinLibraries(ctx context.Context, enginePath string) (map[str
 	sort.Strings(matched)
 	for _, name := range matched {
 		if err := candCheckCtx(ctx); err != nil {
-			return nil, err
+			return nil, config.FileIdentity{}, err
 		}
 		full := filepath.Join(engDir, name)
 		resolved, rErr := evidence.ResolvePathStrict(full)
 		if rErr != nil {
 			if errors.Is(rErr, os.ErrNotExist) || errors.Is(rErr, syscall.ELOOP) ||
 				strings.Contains(rErr.Error(), "too many levels of symbolic links") {
-				return nil, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
+				return nil, config.FileIdentity{}, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
 			}
-			return nil, rErr
+			return nil, config.FileIdentity{}, rErr
 		}
 		info, sErr := os.Stat(resolved)
 		if sErr != nil {
 			if errors.Is(sErr, os.ErrNotExist) || errors.Is(sErr, syscall.ELOOP) {
-				return nil, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
+				return nil, config.FileIdentity{}, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
 			}
-			return nil, sErr
+			return nil, config.FileIdentity{}, sErr
 		}
 		folded := folder.String(name)
 		if !isRelativeTo(resolved, engDir) || !info.Mode().IsRegular() || seen[folded] {
-			return nil, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
+			return nil, config.FileIdentity{}, provisioning.NewPrepError("invalid_library_manifest", 2, nil)
 		}
 		id, hErr := config.HashFile(ctx, full, "")
 		if hErr != nil {
-			return nil, wrapPrepError(hErr)
+			return nil, config.FileIdentity{}, wrapPrepError(hErr)
 		}
 		seen[folded] = true
 		result[name] = id.SHA256
 	}
-	return result, nil
+	return result, engID, nil
 }
 
 func candQueryLlamaVersion(

@@ -71,31 +71,37 @@ func (s *Service) scanRunCached(dir, batch string) (cachedRunScan, bool) {
 }
 
 func (s *Service) scanRunMiss(dir, batch string, sigs runScanSigs) (cachedRunScan, bool) {
+	entry, _, ok := s.scanRunMissWithCfg(dir, batch, sigs)
+	return entry, ok
+}
+
+func (s *Service) scanRunMissWithCfg(dir, batch string, sigs runScanSigs) (cachedRunScan, cachedRunInputs, bool) {
 	r, err := evidence.ReadRun(dir, batch)
 	if err != nil {
-		return cachedRunScan{}, false
+		return cachedRunScan{}, cachedRunInputs{}, false
 	}
 	in, ok := parseRunInputsFast(r.Inputs)
 	if !ok {
-		return s.scanRunLegacy(r, dir, batch, sigs)
+		entry, ok := s.scanRunLegacy(r, dir, batch, sigs)
+		return entry, cachedRunInputs{}, ok
 	}
-	s.primeRunInputsConfigCache(filepath.Join(dir, "inputs.json"), sigs.inputsSig, cachedRunInputs{
+	cfgInfo := cachedRunInputs{
 		engineFamily:  strings.TrimSpace(in.engineFamily.s),
 		reasoningMode: in.reasoningMode,
 		contextSize:   in.contextSize,
 		modelPath:     cmp.Or(strings.TrimSpace(in.modelPath.s), strings.TrimSpace(in.modelName.s)),
-	})
+	}
 	if in.isContextSpeed {
 		entry := cachedRunScan{
 			batchPath: batch, inputsSig: sigs.inputsSig, manifestSig: sigs.manifestSig, eventsSig: sigs.eventsSig,
 			isContextSpeed: true, id: r.ID, path: dir,
 		}
 		s.storeCachedRunScan(dir, entry)
-		return entry, true
+		return entry, cfgInfo, true
 	}
 	ev, evErr := scanRunEventsFast(r.Path, in)
 	if evErr != nil {
-		return cachedRunScan{}, false
+		return cachedRunScan{}, cachedRunInputs{}, false
 	}
 	resumableByEvents := in.selectionTotal != nil && ev.done < *in.selectionTotal
 	if !resumableByEvents {
@@ -131,7 +137,7 @@ func (s *Service) scanRunMiss(dir, batch string, sigs runScanSigs) (cachedRunSca
 		planTrialIDs: in.planTrials, baseSummary: v, resumableByEvents: resumableByEvents,
 	}
 	s.storeCachedRunScan(dir, entry)
-	return entry, true
+	return entry, cfgInfo, true
 }
 
 func (s *Service) scanRunLegacy(r evidence.Run, dir, batch string, sigs runScanSigs) (cachedRunScan, bool) {

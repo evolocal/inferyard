@@ -23,11 +23,11 @@ func bindNonLocalFiles(ctx context.Context, cfg map[string]any) ([]config.FileId
 	if err != nil {
 		return nil, nil, err
 	}
-	engineID, err := config.HashFile(ctx, asString(eng["binary_path"]), asString(eng["binary_sha256"]))
+	engineID, err := config.HashFileCached(ctx, asString(eng["binary_path"]), asString(eng["binary_sha256"]))
 	if err != nil {
 		return nil, nil, err
 	}
-	templateID, err := config.HashFile(ctx, asString(model["template_path"]), asString(model["template_sha256"]))
+	templateID, err := config.HashFileCached(ctx, asString(model["template_path"]), asString(model["template_sha256"]))
 	if err != nil {
 		return nil, nil, err
 	}

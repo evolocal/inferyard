@@ -3,7 +3,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -27,36 +26,6 @@ func SetTestInitEngineInstallation(fn func(context.Context, engines.InitInstalla
 	return func() { initEngineInstallation = prev }
 }
 
-func commandEnvelope(command, status, completeness string, limitations []string, details map[string]any) ([]byte, error) {
-	if limitations == nil {
-		limitations = []string{}
-	}
-	var det any
-	if details != nil {
-		det = details
-	}
-	return canonicaljson.MarshalCompact(map[string]any{
-		"command":      command,
-		"status":       status,
-		"completeness": completeness,
-		"run_id":       nil,
-		"evidence_dir": nil,
-		"limitations":  limitations,
-		"details":      det,
-	})
-}
-
-func engineExecutionExitError(exitCode int, raw []byte) *ApiError {
-	if exitCode == inferyard.ExitCancelled {
-		e := Err("cancelled")
-		if r, err := inferyard.Parse(raw); err == nil {
-			populateCLIExecutionError(e, &r, nil)
-		}
-		return e
-	}
-	return cmp.Or(exitError(CommandOutput{ExitCode: exitCode, Stdout: raw}, nil), Err("cli_error"))
-}
-
 func parseDetectLocalEnginesResult(
 	callerCtx, cmdCtx context.Context,
 	execRes *engines.DetectExecution,
@@ -70,14 +39,10 @@ func parseDetectLocalEnginesResult(
 	if execRes.ExitCode == inferyard.ExitCancelled {
 		return inferyard.EngineDetectResult{}, Err("cancelled")
 	}
-	raw, envErr := commandEnvelope("engine detect", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)
 	if execRes.ExitCode != inferyard.ExitComplete {
-		return inferyard.EngineDetectResult{}, engineExecutionExitError(execRes.ExitCode, raw)
+		return inferyard.EngineDetectResult{}, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
-	if envErr != nil {
-		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_invalid_response", Message: l10n.TR("core.local_engine.err.detect_invalid_response")}
-	}
-	result, err := inferyard.ParseEngineDetect(raw)
+	result, err := execRes.TypedResult()
 	if err != nil {
 		return inferyard.EngineDetectResult{}, &ApiError{Code: "engine_detect_invalid_response", Message: l10n.TR("core.local_engine.err.detect_invalid_response")}
 	}
@@ -109,14 +74,10 @@ func runInitEngineInstallation(
 	if err != nil || execRes == nil {
 		return inferyard.InitInstallationResult{}, Err("internal_error")
 	}
-	raw, envErr := commandEnvelope("engine init-installation", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)
 	if execRes.ExitCode != inferyard.ExitComplete {
-		return inferyard.InitInstallationResult{}, engineExecutionExitError(execRes.ExitCode, raw)
+		return inferyard.InitInstallationResult{}, cmp.Or(directExitError(execRes.ExitCode, execRes.Limitations, execRes.Details), Err("cli_error"))
 	}
-	if envErr != nil {
-		return inferyard.InitInstallationResult{}, initInvalidResponseError(invalidMsg)
-	}
-	parsed, err := inferyard.ParseInitInstallation(raw)
+	parsed, err := execRes.TypedResult()
 	if err != nil {
 		return inferyard.InitInstallationResult{}, initInvalidResponseError(invalidMsg)
 	}

@@ -67,15 +67,6 @@ func TestMetadataOnlyPrimarySplitGGUFDiscoveryAndManifest(t *testing.T) {
 		t.Fatalf("ScanAssets models = %+v, want 1 available model size=%d", scanned, wantSize)
 	}
 
-	// EngineFitModelAssetManifest accepts metadata-only primary shard and lists all 5 shards.
-	manifest, err := EngineFitModelAssetManifest(shard1, "", false)
-	if err != nil {
-		t.Fatalf("EngineFitModelAssetManifest shard1: %v", err)
-	}
-	if files := asMapSlice(manifest["files"]); len(files) != 5 {
-		t.Fatalf("manifest files len = %d (%+v), want 5", len(files), files)
-	}
-
 	// Renamed standalone copy of a metadata-only primary shard (missing shard suffix) must be split_gguf_incomplete.
 	orphanPrimary := filepath.Join(tmp, "orphan", "renamed-header-only.gguf")
 	writeTestGGUF(t, orphanPrimary, map[string]any{

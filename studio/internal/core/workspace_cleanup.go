@@ -1,10 +1,15 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"inferyard/internal/cleanup"
+	"inferyard/internal/hostlock"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 var workspaceArtifactDirs = []string{
@@ -254,15 +259,10 @@ func (s *Service) resolveCleanupPaths(u UserSettings, paths *BoundPaths) (resolv
 	return out, out.workspace != "" || out.results != "" || out.reports != ""
 }
 
-func (s *Service) activeEngineLogPaths() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) activeEngineLogPaths(wsPath string) []string {
 	var active []string
-	add := func(e *engineEntry) {
-		if e == nil || !isActiveServiceState(e.state.State) {
-			return
-		}
-		lp := strings.TrimSpace(e.state.LogPath)
+	addPath := func(lp string) {
+		lp = strings.TrimSpace(lp)
 		if lp == "" {
 			return
 		}
@@ -272,11 +272,76 @@ func (s *Service) activeEngineLogPaths() []string {
 		}
 		appendUniqueSamePath(&active, filepath.Clean(lp))
 	}
-	add(s.engine)
+
+	s.mu.Lock()
+	addEntry := func(e *engineEntry) {
+		if e == nil || !isActiveServiceState(e.state.State) {
+			return
+		}
+		addPath(e.state.LogPath)
+	}
+	addEntry(s.engine)
 	for _, e := range s.services {
-		add(e)
+		addEntry(e)
+	}
+	s.mu.Unlock()
+
+	ws := strings.TrimSpace(wsPath)
+	if ws == "" {
+		return active
+	}
+	inspectOwnerJSON := func(raw []byte) {
+		var owner engineOwner
+		if json.Unmarshal(raw, &owner) != nil {
+			return
+		}
+		logFile := strings.TrimSpace(owner.LogFile)
+		if logFile == "" || filepath.Base(logFile) != logFile {
+			return
+		}
+		if s.ownerLogProcessPossiblyAlive(owner) {
+			addPath(filepath.Join(ws, "logs", logFile))
+		}
+	}
+	if wdb, _, err := s.workspaceDBFor(ws, false); err == nil && wdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		rows, lErr := wdb.ListServiceOwners(ctx)
+		cancel()
+		if lErr == nil {
+			for _, row := range rows {
+				inspectOwnerJSON([]byte(row.OwnerJSON))
+			}
+		}
+	}
+	inspectLegacy := func(ownerFile string) {
+		info, err := os.Lstat(ownerFile)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return
+		}
+		if raw, err := os.ReadFile(ownerFile); err == nil {
+			inspectOwnerJSON(raw)
+		}
+	}
+	inspectLegacy(ownerPath(ws))
+	if entries, err := os.ReadDir(serviceOwnersDir(ws)); err == nil {
+		for _, ent := range entries {
+			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
+				inspectLegacy(filepath.Join(serviceOwnersDir(ws), ent.Name()))
+			}
+		}
 	}
 	return active
+}
+
+func (s *Service) ownerLogProcessPossiblyAlive(owner engineOwner) bool {
+	if owner.PID <= 0 || owner.StartTicks <= 0 {
+		return true
+	}
+	ticks, err := s.processTicks(owner.PID)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	return ticks == owner.StartTicks
 }
 
 func (s *Service) clearTerminalRunsAndNotify() {
@@ -292,6 +357,13 @@ func (s *Service) clearTerminalRunsAndNotify() {
 	}
 }
 
+func (s *Service) resolveHostLockPath() string {
+	if strings.TrimSpace(s.hostStatePath) != "" {
+		return filepath.Join(filepath.Dir(s.hostStatePath), hostlock.LockFileName)
+	}
+	return ""
+}
+
 func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) {
 	if apiErr := s.acquireCleanupLock(); apiErr != nil {
 		return WorkspaceCleanupResult{}, apiErr
@@ -301,6 +373,9 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 		s.deletingAssets--
 		s.mu.Unlock()
 	}()
+	if err := cleanup.CheckHostLockIdle(s.resolveHostLockPath()); err != nil {
+		return WorkspaceCleanupResult{}, Err("run_active")
+	}
 
 	u, paths := s.userSettings(), s.BoundPaths()
 	resolved, ok := s.resolveCleanupPaths(u, paths)
@@ -309,7 +384,7 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	}
 	collector := cleanupTargetCollector{
 		protectedRoots:   canonicalProtectedRoots(u, paths),
-		activeEngineLogs: s.activeEngineLogPaths(),
+		activeEngineLogs: s.activeEngineLogPaths(resolved.workspace),
 		targets:          make([]cleanupTarget, 0, len(workspaceArtifactDirs)+4),
 	}
 	if resolved.workspace != "" {
@@ -329,9 +404,16 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	}
 	s.sweepIOMu.Lock()
 	removed, apiErr := removeCleanupTargets(collector.targets)
+	var dbCleanErr error
+	if apiErr == nil && resolved.workspace != "" {
+		dbCleanErr = s.clearWorkspaceDBArtifacts(filepath.Clean(resolved.workspace))
+	}
 	s.sweepIOMu.Unlock()
 	if apiErr != nil {
 		return WorkspaceCleanupResult{}, apiErr
+	}
+	if dbCleanErr != nil {
+		return WorkspaceCleanupResult{}, Err("io_error")
 	}
 	s.clearTerminalRunsAndNotify()
 	return WorkspaceCleanupResult{Removed: removed}, nil
@@ -356,9 +438,23 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 	if nodeID != "" {
 		target = filepath.Join(root, nodeID)
 	}
+	scopeKey := s.remoteReportsScopeKey()
+	removed := []string{}
+	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		deleted, delErr := sdb.deleteRemoteReports(ctx, scopeKey, nodeID)
+		cancel()
+		if delErr != nil {
+			return WorkspaceCleanupResult{}, Err("io_error")
+		}
+		s.evictRemoteDBReportCaches(scopeKey, nodeID)
+		if deleted > 0 {
+			removed = append(removed, target)
+		}
+	}
 	info, err := os.Lstat(target)
 	if os.IsNotExist(err) {
-		return WorkspaceCleanupResult{Removed: []string{}}, nil
+		return WorkspaceCleanupResult{Removed: removed}, nil
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (nodeID != "" && !isNonSymlinkDir(root)) {
 		return WorkspaceCleanupResult{}, Err("io_error")
@@ -367,7 +463,10 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 		return WorkspaceCleanupResult{}, Err("io_error")
 	}
 	s.evictRemoteCachesUnder(target)
-	return WorkspaceCleanupResult{Removed: []string{target}}, nil
+	if !slices.Contains(removed, target) {
+		removed = append(removed, target)
+	}
+	return WorkspaceCleanupResult{Removed: removed}, nil
 }
 
 func canonicalProtectedRoots(u UserSettings, paths *BoundPaths) []string {

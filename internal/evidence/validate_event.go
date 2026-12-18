@@ -8,6 +8,10 @@ var (
 )
 
 func validateEventDocument(event map[string]any) error {
+	return validateEventDocumentWithTrustedIDs(event, false)
+}
+
+func validateEventDocumentWithTrustedIDs(event map[string]any, trustedIDs bool) error {
 	if event == nil {
 		return NewEvidenceError("invalid_event")
 	}
@@ -29,9 +33,9 @@ func validateEventDocument(event map[string]any) error {
 	phase, _ := event["phase"].(string)
 	kind, _ := event["event_type"].(string)
 	data, dataOk := asMap(event["data"])
-	if !isIdentifier(event["experiment_id"]) || !isIdentifier(event["trial_id"]) ||
-		!isIdentifier(event["run_id"]) || !isIdentifier(event["clock_id"]) || !isLabel(event["utc"]) ||
-		!slices.Contains(validPhases, phase) || !dataOk {
+	idsOK := trustedIDs || (isIdentifier(event["experiment_id"]) && isIdentifier(event["trial_id"]) &&
+		isIdentifier(event["run_id"]) && isIdentifier(event["clock_id"]))
+	if !idsOK || !isLabel(event["utc"]) || !slices.Contains(validPhases, phase) || !dataOk {
 		return NewEvidenceError("invalid_event")
 	}
 	if _, ok := asPosInt(event["seq"]); !ok {
@@ -199,8 +203,18 @@ func validateRequestStartedData(phase string, data map[string]any) error {
 }
 
 func validateRequestFinishedData(event, data map[string]any) error {
-	if len(data) != 14 {
+	bi, hasBI := data["block_intervals"]
+	wantLen := 14
+	if hasBI {
+		wantLen = 15
+	}
+	if len(data) != wantLen {
 		return NewEvidenceError("invalid_event")
+	}
+	if hasBI {
+		if err := validateRequestBlockIntervals(bi); err != nil {
+			return err
+		}
 	}
 	state, _ := data["execution_state"].(string)
 	budgetEx, bOk := data["budget_exhausted"].(bool)

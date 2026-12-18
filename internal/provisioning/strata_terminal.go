@@ -167,15 +167,16 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 	if opts.Resume && psExistsLstat(outPath) {
 		receipt = strataReadReceipt(outPath)
 	}
-	localDigest := ""
-	if receipt != nil && localArchive != "" {
-		_, localDigest, _ = hashRegularFile(localArchive)
-	}
 	terminalPath := filepath.Join(outPath, "terminal", termVer)
-	wantDigest := firstNonEmpty(expectedSHA, localDigest)
-	reused := receipt != nil && receipt["source"] == sourceID && receipt["terminal_version"] == termVer &&
-		wantDigest != "" && receipt["archive_sha256"] == wantDigest &&
+	canReuse := receipt != nil && receipt["source"] == sourceID && receipt["terminal_version"] == termVer &&
 		psIsDirPath(terminalPath) && psIsRegularFilePath(filepath.Join(terminalPath, "serve", "server.py"))
+	localDigest := ""
+	var localSize int64
+	if canReuse && localArchive != "" && expectedSHA == "" {
+		localSize, localDigest, _ = hashRegularFile(localArchive)
+	}
+	wantDigest := firstNonEmpty(expectedSHA, localDigest)
+	reused := canReuse && wantDigest != "" && receipt["archive_sha256"] == wantDigest
 
 	var archiveDigest string
 	if reused {
@@ -184,7 +185,7 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 		archiveDigest, _ = receipt["archive_sha256"].(string)
 	} else {
 		opts.Emitter.Emit("downloading_runtime", 0, nil, &s2, &totalSteps, nil, "downloading Strata Terminal", true)
-		if archiveDigest, err = strataAcquireTerminal(ctx, outPath, remote, localArchive, kind, expectedSHA, archiveBytes, termVer, system, feedURL, timeout, opts); err != nil {
+		if archiveDigest, err = strataAcquireTerminal(ctx, outPath, remote, localArchive, kind, expectedSHA, localDigest, localSize, archiveBytes, termVer, system, feedURL, timeout, opts); err != nil {
 			return nil, err
 		}
 	}
@@ -238,16 +239,16 @@ func PrepareStrata(ctx context.Context, opts StrataPrepareOptions) (map[string]a
 }
 
 func strataAcquireTerminal(
-	ctx context.Context, outPath string, remote *EngineSource, localArchive, kind, expectedSHA string,
-	archiveBytes int64, termVer, system, feedURL string, timeout time.Duration, opts StrataPrepareOptions,
+	ctx context.Context, outPath string, remote *EngineSource, localArchive, kind, expectedSHA, knownLocalDigest string,
+	knownLocalSize, archiveBytes int64, termVer, system, feedURL string, timeout time.Duration, opts StrataPrepareOptions,
 ) (string, error) {
 	staging, err := os.MkdirTemp(filepath.Dir(outPath), ".strata-prepare-")
 	if err != nil {
 		return "", diskErr(err)
 	}
 	defer os.RemoveAll(staging)
-	archivePath, _, digest, err := psStageArchiveFile(
-		ctx, staging, remote, localArchive, expectedSHA, timeout, opts.ProxyOrigin, opts.Client, opts.Emitter,
+	archivePath, _, digest, err := psStageArchiveFileWithDigest(
+		ctx, staging, remote, localArchive, expectedSHA, knownLocalDigest, knownLocalSize, timeout, opts.ProxyOrigin, opts.Client, opts.Emitter,
 		"downloading_runtime", 2, 4, "downloading Strata Terminal", "extracting local archive", &archiveBytes,
 	)
 	if err != nil {

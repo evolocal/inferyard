@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -78,11 +77,11 @@ func (s *Service) speedCreateCandidate(ctx context.Context, req StartContextSpee
 
 func (s *Service) speedStartupFromCreate(created map[string]any, candidate string) (Startup, *ApiError) {
 	if rawDesc, ok := created["description"]; ok && rawDesc != nil {
-		encoded, err := json.Marshal(rawDesc)
-		if err != nil {
+		descMap, okMap := rawDesc.(map[string]any)
+		if !okMap {
 			return Startup{}, Err("cli_error")
 		}
-		desc, descErr := inferyard.ParseCandidateDescriptionDetails(encoded)
+		desc, descErr := iyconfig.CandidateDescriptionFromMap(descMap)
 		if descErr != nil {
 			return Startup{}, Err("cli_error")
 		}

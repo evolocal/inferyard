@@ -174,12 +174,17 @@ func (j *TrialJournal) AppendEvent(event map[string]any) error {
 	if utcStr == "" {
 		utcStr = formatUTC(j.nowFn())
 	}
+	evData := data
+	liveActive := j.liveEvents.Active()
+	if liveActive {
+		evData = deepCopyMap(data)
+	}
 	row := map[string]any{
 		"schema_version": SchemaVersion, "run_id": j.runID,
 		"experiment_id": j.experimentID, "trial_id": j.trialID,
 		"seq": seq, "phase": phase, "request_id": reqID,
 		"monotonic_ns": mono, "clock_id": j.clockID,
-		"utc": utcStr, "event_type": evType, "data": deepCopyMap(data),
+		"utc": utcStr, "event_type": evType, "data": evData,
 	}
 	for _, key := range []string{"run_id", "experiment_id", "trial_id", "clock_id"} {
 		if v, exists := event[key]; exists && v != nil && v != row[key] {
@@ -194,7 +199,7 @@ func (j *TrialJournal) AppendEvent(event map[string]any) error {
 		}
 	}
 	cleaned := cleanMap(j.redactor, row)
-	if err := validateEventDocument(cleaned); err != nil {
+	if err := validateEventDocumentWithTrustedIDs(cleaned, j.idsTrusted); err != nil {
 		j.mu.Unlock()
 		return err
 	}
@@ -212,11 +217,13 @@ func (j *TrialJournal) AppendEvent(event map[string]any) error {
 	live := j.liveEvents
 	j.mu.Unlock()
 
-	live.Emit("trial_event", map[string]any{
-		"kind":   "trial_event",
-		"run_id": runID,
-		"row":    cleaned,
-	})
+	if liveActive {
+		live.emitPrebuilt("trial_event", map[string]any{
+			"kind":   "trial_event",
+			"run_id": runID,
+			"row":    cleaned,
+		})
+	}
 	return nil
 }
 
@@ -232,7 +239,16 @@ func (j *TrialJournal) AppendMemory(sample map[string]any) error {
 		return NewEvidenceError("invalid_sample")
 	}
 	seq := j.memorySeq + 1
-	row := deepCopyMap(sample)
+	liveActive := j.liveEvents.Active()
+	var row map[string]any
+	if liveActive {
+		row = deepCopyMap(sample)
+	} else {
+		row = make(map[string]any, len(sample)+7)
+		for k, v := range sample {
+			row[k] = v
+		}
+	}
 	row["schema_version"] = SchemaVersion
 	row["run_id"] = j.runID
 	row["experiment_id"] = j.experimentID
@@ -242,7 +258,7 @@ func (j *TrialJournal) AppendMemory(sample map[string]any) error {
 	row["utc"] = formatUTC(j.nowFn())
 
 	cleaned := cleanMap(j.redactor, row)
-	if err := validateMemorySample(cleaned); err != nil {
+	if err := validateMemorySampleWithTrustedIDs(cleaned, j.idsTrusted); err != nil {
 		j.mu.Unlock()
 		return err
 	}
@@ -260,11 +276,13 @@ func (j *TrialJournal) AppendMemory(sample map[string]any) error {
 	live := j.liveEvents
 	j.mu.Unlock()
 
-	live.Emit("memory_sample", map[string]any{
-		"kind":   "memory_sample",
-		"run_id": runID,
-		"row":    cleaned,
-	})
+	if liveActive {
+		live.emitPrebuilt("memory_sample", map[string]any{
+			"kind":   "memory_sample",
+			"run_id": runID,
+			"row":    cleaned,
+		})
+	}
 	return nil
 }
 
@@ -349,7 +367,7 @@ func (j *TrialJournal) observeLocked(kind, stage, key string, payload map[string
 		"payload":                 cleaned,
 		"payload_sha256":          payloadSHA,
 	}
-	if _, err := validateObservationRecord(row, true); err != nil {
+	if _, err := validateObservationRecordWithTrustedIDs(row, true, j.idsTrusted); err != nil {
 		return err
 	}
 	if kind == "service_properties" {

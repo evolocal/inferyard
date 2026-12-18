@@ -7,15 +7,19 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"inferyard/internal/evidence"
+	"inferyard/studio/internal/remote"
 )
 
 const (
 	maxLiveCaseResponseBytes = 512 * 1024
 	liveResourceWindow       = 600
-	liveTailInterval         = 250 * 1e6
+	liveTailInterval         = 250 * time.Millisecond
+	liveCoalesceInterval     = 100 * time.Millisecond
 )
 
 type liveRunTailer struct {
@@ -57,6 +61,21 @@ func newLiveRunTailer(runDir string) *liveRunTailer {
 	}
 	t.tryLoadInputs()
 	return t
+}
+
+func (t *liveRunTailer) applyLiveBatch(evRows, memRows []map[string]any) (bool, map[string]any, []map[string]any) {
+	t.tryLoadInputs()
+	if len(evRows) == 0 && len(memRows) == 0 {
+		return false, t.snapshotProgress(), nil
+	}
+	if len(evRows) > 0 {
+		t.applyEvents(evRows)
+	}
+	var points []map[string]any
+	if len(memRows) > 0 {
+		points = t.parseResources(memRows)
+	}
+	return true, t.snapshotProgress(), points
 }
 
 func (t *liveRunTailer) poll() (bool, map[string]any, []map[string]any) {
@@ -141,7 +160,7 @@ func (t *liveRunTailer) loadInputSelection(sel map[string]any) {
 func (t *liveRunTailer) applyEvents(rows []map[string]any) {
 	cases, _ := t.progress["cases"].([]map[string]any)
 	for _, row := range rows {
-		if seq, ok := jsonNumberInt(row["seq"]); ok {
+		if seq, ok := jsonNumberInt(row["seq"]); ok && seq > 0 {
 			t.progress["last_seq"] = seq
 		}
 		if phase := stringField(row, "phase"); phase != "" {
@@ -372,4 +391,253 @@ func trimInvalidUTF8Suffix(b []byte) []byte {
 		b = b[:len(b)-1]
 	}
 	return b
+}
+
+type jobLiveTrackerConfig struct {
+	jobID            string
+	resultsRoot      string
+	seenRunDirs      map[string]struct{}
+	record           map[string]any
+	recordMu         *sync.Mutex
+	rollingResources *[]map[string]any
+}
+
+type queuedLiveEvent struct {
+	eventType string
+	payload   map[string]any
+}
+
+// startJobLiveTracker wires an in-process LiveEventEmitter callback to live job progress
+// and resource telemetry updates. Once live events stream in-process, the fallback disk
+// tail ticker is stopped completely (zero 250ms events.jsonl/memory.jsonl polling); if
+// an execution path emits no live callbacks, the fallback poll protects progress visibility.
+func (m *JobManager) startJobLiveTracker(cfg jobLiveTrackerConfig) (*evidence.LiveEventEmitter, func()) {
+	var (
+		queueMu      sync.Mutex
+		queue        []queuedLiveEvent
+		hasLive      bool
+		lastEventSeq int
+		lastMemSeq   int
+		tailer       *liveRunTailer
+	)
+	notifyCh := make(chan struct{}, 1)
+	signalNotify := func() {
+		select {
+		case notifyCh <- struct{}{}:
+		default:
+		}
+	}
+
+	emitter := evidence.NewLiveEventEmitter(func(eventType string, payload map[string]any) {
+		switch eventType {
+		case "run_created", "trial_event", "memory_sample":
+		default:
+			return
+		}
+		queueMu.Lock()
+		hasLive = true
+		queue = append(queue, queuedLiveEvent{eventType: eventType, payload: payload})
+		queueMu.Unlock()
+		signalNotify()
+	})
+	emitter.SetWorkerMode(true)
+
+	publishUpdate := func(activeTailer *liveRunTailer, prog map[string]any, pts []map[string]any) {
+		cfg.recordMu.Lock()
+		if len(pts) > 0 && cfg.rollingResources != nil {
+			*cfg.rollingResources = appendRollingResources(*cfg.rollingResources, pts)
+		}
+		cfg.record["progress"] = prog
+		if cfg.rollingResources != nil {
+			cfg.record["resources"] = *cfg.rollingResources
+		}
+		_ = m.saveJobRecord(cfg.jobID, cfg.record)
+		cfg.recordMu.Unlock()
+		m.emitJobEvent(remote.EventJobProgress, map[string]any{
+			"job_id":    cfg.jobID,
+			"task_id":   cfg.jobID,
+			"run_id":    activeTailer.runID,
+			"progress":  prog,
+			"resources": pts,
+		})
+	}
+
+	switchTailer := func(runDir string) {
+		if runDir == "" {
+			return
+		}
+		if tailer != nil && tailer.runDir == runDir {
+			return
+		}
+		tailer = newLiveRunTailer(runDir)
+		lastEventSeq = 0
+		lastMemSeq = 0
+		cfg.recordMu.Lock()
+		if cfg.seenRunDirs != nil {
+			cfg.seenRunDirs[runDir] = struct{}{}
+		}
+		cfg.record["run_id"] = filepath.Base(runDir)
+		cfg.record["run_path"] = runDir
+		cfg.recordMu.Unlock()
+	}
+
+	flushLiveBatches := func(items []queuedLiveEvent) {
+		var (
+			evBatch  []map[string]any
+			memBatch []map[string]any
+		)
+		applyPending := func() {
+			if tailer == nil || (len(evBatch) == 0 && len(memBatch) == 0) {
+				evBatch = nil
+				memBatch = nil
+				return
+			}
+			changed, prog, pts := tailer.applyLiveBatch(evBatch, memBatch)
+			evBatch = nil
+			memBatch = nil
+			if changed {
+				publishUpdate(tailer, prog, pts)
+			}
+		}
+
+		for _, item := range items {
+			switch item.eventType {
+			case "run_created":
+				if rp := stringField(item.payload, "run_path"); rp != "" {
+					applyPending()
+					switchTailer(rp)
+				}
+			case "trial_event":
+				row, ok := item.payload["row"].(map[string]any)
+				if !ok {
+					continue
+				}
+				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
+					if seq <= lastEventSeq {
+						continue
+					}
+					lastEventSeq = seq
+				}
+				if tailer == nil && cfg.resultsRoot != "" {
+					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
+						switchTailer(found)
+					}
+				}
+				evBatch = append(evBatch, row)
+			case "memory_sample":
+				row, ok := item.payload["row"].(map[string]any)
+				if !ok {
+					continue
+				}
+				if seq, okSeq := jsonNumberInt(row["seq"]); okSeq && seq > 0 {
+					if seq <= lastMemSeq {
+						continue
+					}
+					lastMemSeq = seq
+				}
+				if tailer == nil && cfg.resultsRoot != "" {
+					if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
+						switchTailer(found)
+					}
+				}
+				memBatch = append(memBatch, row)
+			}
+		}
+		applyPending()
+	}
+
+	flushOnce := func(allowFallbackPoll bool) bool {
+		queueMu.Lock()
+		items := queue
+		queue = nil
+		streamActive := hasLive
+		queueMu.Unlock()
+
+		if len(items) > 0 {
+			flushLiveBatches(items)
+			return streamActive
+		}
+		if streamActive || !allowFallbackPoll {
+			return streamActive
+		}
+		if tailer == nil && cfg.resultsRoot != "" {
+			if found := discoverLatestRunDir(cfg.resultsRoot, cfg.seenRunDirs); found != "" {
+				switchTailer(found)
+			}
+		}
+		if tailer == nil {
+			return false
+		}
+		if changed, prog, pts := tailer.poll(); changed {
+			publishUpdate(tailer, prog, pts)
+		}
+		return false
+	}
+
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		fallbackTicker := time.NewTicker(liveTailInterval)
+		defer fallbackTicker.Stop()
+		fallbackCh := fallbackTicker.C
+
+		var (
+			coalesceTimer *time.Timer
+			coalesceCh    <-chan time.Time
+			lastFlush     time.Time
+		)
+		stopCoalesce := func() {
+			if coalesceTimer != nil {
+				if !coalesceTimer.Stop() {
+					select {
+					case <-coalesceTimer.C:
+					default:
+					}
+				}
+				coalesceTimer = nil
+				coalesceCh = nil
+			}
+		}
+		defer stopCoalesce()
+
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-notifyCh:
+				if fallbackCh != nil {
+					fallbackTicker.Stop()
+					fallbackCh = nil
+				}
+				if lastFlush.IsZero() || time.Since(lastFlush) >= liveCoalesceInterval {
+					stopCoalesce()
+					flushOnce(false)
+					lastFlush = time.Now()
+				} else if coalesceTimer == nil {
+					coalesceTimer = time.NewTimer(liveCoalesceInterval - time.Since(lastFlush))
+					coalesceCh = coalesceTimer.C
+				}
+			case <-coalesceCh:
+				coalesceTimer = nil
+				coalesceCh = nil
+				flushOnce(false)
+				lastFlush = time.Now()
+			case <-fallbackCh:
+				if flushOnce(true) && fallbackCh != nil {
+					fallbackTicker.Stop()
+					fallbackCh = nil
+				}
+			}
+		}
+	}()
+
+	var stopOnce sync.Once
+	return emitter, func() {
+		stopOnce.Do(func() {
+			close(stopCh)
+			<-doneCh
+			flushOnce(false)
+		})
+	}
 }

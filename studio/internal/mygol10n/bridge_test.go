@@ -2,6 +2,7 @@ package mygol10n
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +10,22 @@ import (
 
 	"inferyard/studio/internal/l10n"
 )
+
+// Captured immediately after mygol10n.init() finishes and before any Test* runs.
+var loadedLocalesAfterBridgeInit = l10n.LoadedLanguages()
+
+func TestMyGoL10nBridgeInitIsLazyAndRegistersSupportedLanguages(t *testing.T) {
+	if len(loadedLocalesAfterBridgeInit) != 0 {
+		t.Fatalf("mygol10n init must not parse embedded l10n catalogs eagerly, loaded=%v", loadedLocalesAfterBridgeInit)
+	}
+	wantLangs := []string{l10n.LanguageEn, l10n.LanguageZhHans}
+	if got := mygoi18n.Languages(); !slices.Equal(got, wantLangs) {
+		t.Fatalf("mygoi18n.Languages() = %v, want %v", got, wantLangs)
+	}
+	if cat := Catalog(); cat == nil || !slices.Equal(cat.Languages(), wantLangs) {
+		t.Fatalf("Catalog().Languages() = %v, want %v", cat.Languages(), wantLangs)
+	}
+}
 
 func TestCatalogMessagesValidInMyGoI18nAndMatchPureGoFormatter(t *testing.T) {
 	files, err := l10n.BuildLocaleJSONMap()

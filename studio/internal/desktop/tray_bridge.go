@@ -261,8 +261,19 @@ func StartTrayStatusBridgeWithOptions(ctx context.Context, svc *core.Service, tr
 	if svc == nil || tray == nil {
 		return
 	}
+	var (
+		lastFP  string
+		hasLast bool
+	)
 	push := func() {
-		tray.UpdateStatus(ProjectTraySnapshot(svc, opts))
+		snap := ProjectTraySnapshot(svc, opts)
+		fp := trayStatusFingerprint(snap)
+		if hasLast && fp == lastFP {
+			return
+		}
+		lastFP = fp
+		hasLast = true
+		tray.UpdateStatus(snap)
 	}
 	if svc.Bus == nil {
 		push()

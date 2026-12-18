@@ -147,11 +147,11 @@ func (e *NodeTrialExecutor) runContextSpeedTrial(
 
 	trialID := filepath.Base(filepath.Dir(jobDir))
 	reportDir := asString(params["context_speed_report_dir"])
-	return finalizeContextSpeedTrial(ctx, batchDir, reportDir, trialID, extraArgs, jobDir)
+	return finalizeContextSpeedTrial(ctx, batchDir, reportDir, trialID, extraArgs)
 }
 
 func finalizeContextSpeedTrial(
-	ctx context.Context, batchDir, reportDir, trialID string, extraArgs []string, jobDir string,
+	ctx context.Context, batchDir, reportDir, trialID string, extraArgs []string,
 ) (TrialOutcome, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -191,10 +191,6 @@ func finalizeContextSpeedTrial(
 			reason = "context_speed_incomplete"
 		}
 		return TrialOutcome{State: "failed", Reason: reason, RunPath: batchDir, Tuning: tuningEv}, nil
-	}
-	if jobDir != "" {
-		jobID := fmt.Sprintf("%s-%s", trialID, randomHex16()[:8])
-		saveJobReceipt(jobDir, jobID, batchDir, "done")
 	}
 	return TrialOutcome{
 		State:   "done",

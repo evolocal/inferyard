@@ -1,8 +1,7 @@
 package remotenode
 
 import (
-	"os"
-	"path/filepath"
+	"context"
 	"time"
 )
 
@@ -17,7 +16,7 @@ func (a *Agent) hasActiveJobs() bool {
 	if a.jobs != nil {
 		return a.jobs.HasActive()
 	}
-	return hasActiveJobsOnDisk(a.creds.StateDir)
+	return hasActiveJobsOnDiskWithRef(a.dbRef, a.creds.StateDir)
 }
 
 // reconcileJobsOnTakeover marks pre-restart running/starting/queued jobs as failed
@@ -28,24 +27,41 @@ func (a *Agent) reconcileJobsOnTakeover() {
 		return
 	}
 	if a.jobsReconciled.CompareAndSwap(false, true) {
-		reconcileStaleJobsOnDisk(a.creds.StateDir)
+		reconcileStaleJobsWithRef(a.dbRef, a.creds.StateDir)
 	}
 }
 
-// reconcileStaleJobsOnDisk mirrors Python JobRunner.__init__: any job still marked
-// starting/running/queued from before this agent took ownership is transitioned to
-// failed (agent_restarted) so cleanup and upgrade guards never see phantom run_active.
+// reconcileStaleJobsOnDisk transitions any job still marked starting/running/queued
+// from before this agent took ownership to failed (agent_restarted) inside remote-agent.db
+// (migrating any legacy disk job.json records first).
 func reconcileStaleJobsOnDisk(stateDir string) {
-	jobsDir := filepath.Join(stateDir, "jobs")
-	entries, err := os.ReadDir(jobsDir)
-	if err != nil {
-		return
-	}
-	for _, ent := range entries {
-		if ent.IsDir() {
-			reconcileSingleJobFile(filepath.Join(jobsDir, ent.Name(), "job.json"))
+	reconcileStaleJobsWithRef(nil, stateDir)
+}
+
+func reconcileStaleJobsWithRef(ref *agentDBRef, stateDir string) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	hasDB := agentDBFileExists(stateDir)
+	var legacy []remoteJobRow
+	if !hasDB {
+		legacy = scanLegacyDiskJobs(stateDir)
+		if len(legacy) == 0 {
+			return
 		}
 	}
+	_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		if len(legacy) > 0 {
+			_ = db.ImportRemoteJobsIfAbsent(ctx, legacy, kvKeyMigratedJobs)
+		} else {
+			ensureLegacyJobsMigrated(ctx, db, stateDir)
+		}
+		_, err := db.ReconcileActiveRemoteJobs(ctx, now)
+		return err
+	})
 }
 
 func normalizedJobState(doc map[string]any) string {
@@ -64,32 +80,4 @@ func normalizedJobState(doc map[string]any) string {
 
 func isActiveJobState(state string) bool {
 	return state == "running" || state == "starting" || state == "queued"
-}
-
-func reconcileSingleJobFile(path string) {
-	doc, err := readExistingJSONMap(path)
-	if err != nil || doc == nil {
-		return
-	}
-	jobID, ok := doc["job_id"].(string)
-	if !ok || jobID == "" || !isActiveJobState(normalizedJobState(doc)) {
-		return
-	}
-	if _, hasTaskID := doc["task_id"]; !hasTaskID {
-		doc["task_id"] = jobID
-	}
-	doc["state"] = "failed"
-	doc["status"] = "failed"
-	if code, exists := doc["code"]; !exists || code == nil {
-		doc["code"] = 4
-	}
-	if finished, _ := doc["finished_at"].(string); finished == "" {
-		doc["finished_at"] = time.Now().UTC().Format(time.RFC3339)
-	}
-	doc["error"] = map[string]any{
-		"code":        "agent_restarted",
-		"message":     "node agent restarted before benchmark completed",
-		"limitations": []string{"agent_restarted"},
-	}
-	_ = writeAtomicPrivateJSON(path, doc)
 }

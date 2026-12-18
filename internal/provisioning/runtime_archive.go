@@ -24,7 +24,7 @@ const (
 	zipModeMask    = 0o170000
 	zipModeReg     = 0o100000
 	zipModeDir     = 0o040000
-	archiveCopyBuf = 1024 * 1024
+	archiveCopyBuf = 256 * 1024
 )
 
 var (
@@ -239,117 +239,133 @@ func openTarGz(archivePath string) (*os.File, *gzip.Reader, *tar.Reader, error) 
 	return f, gz, tar.NewReader(gz), nil
 }
 
-type tarScanState struct {
-	dirs     map[string]string
-	nonDirs  map[string]string
-	files    map[string]bool
-	symlinks map[string]string
+type tarPathTracker struct {
+	ancestors map[string]string
+	nonDirs   map[string]string
 }
 
-func (st *tarScanState) addEntry(hdr *tar.Header) error {
-	if isTarMetaHeader(hdr.Typeflag) {
-		return nil
+func newTarPathTracker() *tarPathTracker {
+	return &tarPathTracker{
+		ancestors: map[string]string{},
+		nonDirs:   map[string]string{},
 	}
-	isDir := hdr.Typeflag == tar.TypeDir
-	safeName, skip, err := normalizeTarName(hdr.Name, isDir)
-	if err != nil || skip {
-		return err
-	}
-	if isEngineReservedName(safeName) {
-		return NewPrepError("unsafe_archive_entry", 2, nil)
+}
+
+func (t *tarPathTracker) checkAndRecord(safeName string, isDir bool) error {
+	parts := strings.Split(safeName, "/")
+	for i := 1; i < len(parts); i++ {
+		prefix := strings.Join(parts[:i], "/")
+		folded := foldCase(prefix)
+		if t.nonDirs[folded] != "" || (t.ancestors[folded] != "" && t.ancestors[folded] != prefix) {
+			return NewPrepError("unsafe_archive_entry", 2, nil)
+		}
+		t.ancestors[folded] = prefix
 	}
 	folded := foldCase(safeName)
 	if isDir {
-		if st.nonDirs[folded] != "" || (st.dirs[folded] != "" && st.dirs[folded] != safeName) {
+		if t.nonDirs[folded] != "" || (t.ancestors[folded] != "" && t.ancestors[folded] != safeName) {
 			return NewPrepError("unsafe_archive_entry", 2, nil)
 		}
-		st.dirs[folded] = safeName
+		t.ancestors[folded] = safeName
 		return nil
 	}
-	if st.dirs[folded] != "" || st.nonDirs[folded] != "" {
+	if t.ancestors[folded] != "" || t.nonDirs[folded] != "" {
 		return NewPrepError("unsafe_archive_entry", 2, nil)
 	}
-	return st.addNonDir(hdr, safeName, folded)
+	t.nonDirs[folded] = safeName
+	return nil
 }
 
-func (st *tarScanState) addNonDir(hdr *tar.Header, safeName, folded string) error {
-	switch hdr.Typeflag {
-	case tar.TypeReg, tar.TypeRegA:
-		st.nonDirs[folded], st.files[safeName] = safeName, true
-		return nil
-	case tar.TypeSymlink:
-		if err := validateTarLink(safeName, hdr.Linkname); err != nil {
-			return err
-		}
-		st.nonDirs[folded], st.symlinks[safeName] = safeName, hdr.Linkname
-		return nil
-	case tar.TypeLink:
-		target, skipLink, err := normalizeTarName(hdr.Linkname, false)
-		if err != nil || skipLink || !st.files[target] {
-			return NewPrepError("unsafe_archive_entry", 2, nil)
-		}
-		st.nonDirs[folded], st.files[safeName] = safeName, true
-		return nil
-	default:
-		return NewPrepError("unsafe_archive_entry", 2, nil)
-	}
-}
-
-func scanEngineTar(archivePath string) ([]string, map[string]string, error) {
+// ExtractEngineTar validates and atomically extracts a .tar.gz/.tgz engine archive into outDir in a single pass.
+func ExtractEngineTar(archivePath, outDir string) (string, error) {
 	f, gz, tr, err := openTarGz(archivePath)
 	if err != nil {
-		return nil, nil, err
+		return "", err
 	}
 	defer func() { _ = gz.Close(); _ = f.Close() }()
-	st := tarScanState{
-		dirs: map[string]string{}, nonDirs: map[string]string{},
-		files: map[string]bool{}, symlinks: map[string]string{},
-	}
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, nil, NewPrepError("engine_unpack_failed", 2, nil)
-		}
-		if err := st.addEntry(hdr); err != nil {
-			return nil, nil, err
-		}
-	}
-	allNames, blocked := make([]string, 0, len(st.dirs)+len(st.nonDirs)), make(map[string]bool, len(st.nonDirs))
-	for _, n := range st.dirs {
-		allNames = append(allNames, n)
-	}
-	for k, n := range st.nonDirs {
-		allNames, blocked[k] = append(allNames, n), true
-	}
-	if err := checkParentCollisions(allNames, blocked); err != nil {
-		return nil, nil, err
-	}
-	if err := resolveVirtualSymlinks(st.symlinks); err != nil {
-		return nil, nil, err
-	}
-	fileList := make([]string, 0, len(st.files))
-	for name := range st.files {
-		fileList = append(fileList, name)
-	}
-	return fileList, st.symlinks, nil
-}
 
-// ExtractEngineTar validates and atomically extracts a .tar.gz/.tgz engine archive into outDir.
-func ExtractEngineTar(archivePath, outDir string) (string, error) {
-	files, symlinks, err := scanEngineTar(archivePath)
-	if err != nil {
-		return "", err
-	}
-	engineRel, err := SelectEngineBinary(files)
-	if err != nil {
-		return "", err
-	}
+	var engineRel string
 	err = withStagedOutput(outDir, func(out *outputDir) error {
-		if err := extractTarToOutput(archivePath, out); err != nil {
+		tracker := newTarPathTracker()
+		files := map[string]bool{}
+		symlinks := map[string]string{}
+		var symlinkOrder []string
+		for {
+			hdr, rErr := tr.Next()
+			if errors.Is(rErr, io.EOF) {
+				break
+			}
+			if rErr != nil {
+				return NewPrepError("engine_unpack_failed", 2, nil)
+			}
+			if isTarMetaHeader(hdr.Typeflag) {
+				continue
+			}
+			isDir := hdr.Typeflag == tar.TypeDir
+			safeName, skip, nErr := normalizeTarName(hdr.Name, isDir)
+			if nErr != nil {
+				return nErr
+			}
+			if skip {
+				continue
+			}
+			if isEngineReservedName(safeName) {
+				return NewPrepError("unsafe_archive_entry", 2, nil)
+			}
+			if cErr := tracker.checkAndRecord(safeName, isDir); cErr != nil {
+				return cErr
+			}
+			switch hdr.Typeflag {
+			case tar.TypeDir:
+				if _, mErr := out.mkdir(safeName); mErr != nil {
+					return mErr
+				}
+			case tar.TypeReg, tar.TypeRegA:
+				files[safeName] = true
+				dst, wErr := out.writeStream(safeName, tr)
+				if wErr != nil {
+					return wErr
+				}
+				if runtime.GOOS != "windows" && hdr.Mode&0o111 != 0 {
+					if cErr := os.Chmod(dst, 0o755); cErr != nil {
+						return cErr
+					}
+				}
+			case tar.TypeLink:
+				target, skipLink, lErr := normalizeTarName(hdr.Linkname, false)
+				if lErr != nil || skipLink || !files[target] {
+					return NewPrepError("unsafe_archive_entry", 2, nil)
+				}
+				files[safeName] = true
+				if hErr := extractTarHardlink(out, safeName, target); hErr != nil {
+					return hErr
+				}
+			case tar.TypeSymlink:
+				if vErr := validateTarLink(safeName, hdr.Linkname); vErr != nil {
+					return vErr
+				}
+				symlinks[safeName] = hdr.Linkname
+				symlinkOrder = append(symlinkOrder, safeName)
+			default:
+				return NewPrepError("unsafe_archive_entry", 2, nil)
+			}
+		}
+		if err := resolveVirtualSymlinks(symlinks); err != nil {
 			return err
+		}
+		fileList := make([]string, 0, len(files))
+		for name := range files {
+			fileList = append(fileList, name)
+		}
+		var selErr error
+		engineRel, selErr = SelectEngineBinary(fileList)
+		if selErr != nil {
+			return selErr
+		}
+		for _, rel := range symlinkOrder {
+			if sErr := extractTarSymlink(out, rel, symlinks[rel]); sErr != nil {
+				return sErr
+			}
 		}
 		if err := out.verifyIdentity(); err != nil {
 			return err
@@ -358,7 +374,7 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 		if err != nil {
 			return NewPrepError("unsafe_archive_entry", 2, nil)
 		}
-		for rel := range symlinks {
+		for _, rel := range symlinkOrder {
 			if resolved, rErr := evidence.ResolvePath(filepath.Join(out.path, filepath.FromSlash(rel))); rErr != nil || !isRelativeTo(resolved, rootResolved) {
 				return NewPrepError("unsafe_archive_entry", 2, nil)
 			}
@@ -368,11 +384,7 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 	return engineRel, err
 }
 
-func extractTarHardlink(out *outputDir, safeName, linkname string) error {
-	target, _, err := normalizeTarName(linkname, false)
-	if err != nil {
-		return err
-	}
+func extractTarHardlink(out *outputDir, safeName, target string) error {
 	srcPath := filepath.Join(out.path, filepath.FromSlash(target))
 	srcFile, err := os.Open(srcPath)
 	if err != nil {
@@ -398,53 +410,4 @@ func extractTarSymlink(out *outputDir, safeName, linkname string) error {
 		}
 	}
 	return os.Symlink(linkname, filepath.Join(out.path, filepath.FromSlash(safeName)))
-}
-
-func extractTarEntry(out *outputDir, hdr *tar.Header, r io.Reader) error {
-	if isTarMetaHeader(hdr.Typeflag) {
-		return nil
-	}
-	safeName, skip, err := normalizeTarName(hdr.Name, hdr.Typeflag == tar.TypeDir)
-	if err != nil || skip {
-		return err
-	}
-	switch hdr.Typeflag {
-	case tar.TypeDir:
-		_, err := out.mkdir(safeName)
-		return err
-	case tar.TypeReg, tar.TypeRegA:
-		dst, err := out.writeStream(safeName, r)
-		if err != nil {
-			return err
-		}
-		if runtime.GOOS != "windows" && hdr.Mode&0o111 != 0 {
-			return os.Chmod(dst, 0o755)
-		}
-		return nil
-	case tar.TypeLink:
-		return extractTarHardlink(out, safeName, hdr.Linkname)
-	case tar.TypeSymlink:
-		return extractTarSymlink(out, safeName, hdr.Linkname)
-	}
-	return nil
-}
-
-func extractTarToOutput(archivePath string, out *outputDir) error {
-	f, gz, tr, err := openTarGz(archivePath)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = gz.Close(); _ = f.Close() }()
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return NewPrepError("engine_unpack_failed", 2, nil)
-		}
-		if err := extractTarEntry(out, hdr, tr); err != nil {
-			return err
-		}
-	}
 }

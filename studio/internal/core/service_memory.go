@@ -6,20 +6,14 @@ import (
 	"encoding/json"
 	"inferyard/internal/catalog"
 	"inferyard/internal/platforms"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
 	"math"
-	"os/exec"
-	"runtime"
-	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	bytesPerGiB                     = 1024.0 * 1024.0 * 1024.0
 	defaultRuntimeMemSampleInterval = 4 * time.Second
-	runtimeMemCommandTimeout        = 2 * time.Second
-	kibPerGiB                       = 1024.0 * 1024.0
 )
 
 var (
@@ -395,44 +389,7 @@ func (s *Service) CurrentServiceMemorySummary() ServiceMemoryBudget {
 func sampleProcessTreeRSSGB(pids []int) *float64 { return sampleProcessTreeRSSFunc(pids) }
 
 func defaultSampleProcessTreeRSSGB(pids []int) *float64 {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	clean := proctree.UniquePositivePIDs(pids)
-	if len(clean) == 0 {
-		return nil
-	}
-	if gb, ok := sampleProcessTreeRSSNativeGB(clean); ok {
-		return gb
-	}
-	parts := make([]string, len(clean))
-	for i, pid := range clean {
-		parts[i] = strconv.Itoa(pid)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeMemCommandTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ps", "-o", "rss=", "-p", strings.Join(parts, ","))
-	var out boundedProcessOutput
-	cmd.Stdout = &out
-	_ = cmd.Run()
-	if ctx.Err() != nil {
-		return nil
-	}
-	return parsePSRSSOutputGB(out.Bytes())
-}
-
-func parsePSRSSOutputGB(output []byte) *float64 {
-	var totalKB int64
-	for _, line := range strings.Split(string(output), "\n") {
-		if kb, err := strconv.ParseInt(strings.TrimSpace(line), 10, 64); err == nil && kb > 0 {
-			totalKB += kb
-		}
-	}
-	if totalKB <= 0 {
-		return nil
-	}
-	rounded := max(math.Round((float64(totalKB)/kibPerGiB)*100)/100, 0.01)
-	return &rounded
+	return supervisor.SampleProcessTreeMemoryGB(context.Background(), pids, true)
 }
 
 func entryProcessPIDsLocked(e *engineEntry) []int {

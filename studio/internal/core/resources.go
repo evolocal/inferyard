@@ -12,52 +12,76 @@ import (
 )
 
 const (
-	resourceWindow        = 600
-	modelDiscoveryEntries = 4096
-	modelDiscoveryDepth   = 4
+	resourceWindow          = 600
+	maxTotalResourceSamples = 1200
+	modelDiscoveryEntries   = 4096
+	modelDiscoveryDepth     = 4
 )
+
+func (a *aggregate) applyResourceMap(seq int64, m object) (ResourceSample, bool) {
+	metric := str(text(m["metric_name"]))
+	if metric != "system_mem_available" && metric != "service_rss" && metric != "temperature" && metric != "service_cpu_ticks" && metric != "service_gpu_memory" {
+		return ResourceSample{}, false
+	}
+	if metric == "service_cpu_ticks" && m["capture"] != "periodic" {
+		return ResourceSample{}, false
+	}
+	start, end := integer(m["read_started_ns"]), integer(m["read_finished_ns"])
+	if start == nil || end == nil || *start < 0 || *end < *start {
+		return ResourceSample{}, false
+	}
+	point := ResourceSample{
+		Source: ResourceSource{
+			Metric: metric, Collector: str(text(m["collector"])), Name: str(text(m["source"])),
+			ClockID: str(text(m["clock_id"])), Unit: str(text(m["unit"])), Semantics: str(text(m["semantics"])),
+		},
+		Seq: seq, Utc: str(text(m["utc"])), ReadStartedNs: *start, ReadFinishedNs: *end,
+		Phase: str(text(m["phase"])), RequestID: text(m["request_id"]),
+		Value: number(m["value"]), MissingReason: text(m["missing_reason"]),
+	}
+	if metric == "service_cpu_ticks" {
+		previous := a.cpuPrevious[point.Source]
+		a.cpuPrevious[point.Source] = m
+		point.Value, point.MissingReason = cpuPercent(m, previous, int64(a.resourceGap))
+		point.Source.Metric, point.Source.Unit = "service_cpu_percent", "%"
+	}
+	if point.MissingReason != nil {
+		point.Value = nil
+	}
+	if point.Phase == "baseline" && a.Progress.Done == 0 && a.Progress.CurrentCaseId == nil && a.stop == nil {
+		if prev := str(a.Progress.Phase); prev != "formal" && prev != "finalizing" {
+			a.Progress.Phase = ptr("baseline")
+		}
+	}
+	return point, true
+}
 
 func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
 	points := []ResourceSample{}
 	for _, r := range records {
-		m := document(r.Raw)
-		metric := str(text(m["metric_name"]))
-		if metric != "system_mem_available" && metric != "service_rss" && metric != "temperature" && metric != "service_cpu_ticks" && metric != "service_gpu_memory" {
-			continue
+		if pt, ok := a.applyResourceMap(r.Seq, document(r.Raw)); ok {
+			points = append(points, pt)
 		}
-		if metric == "service_cpu_ticks" && m["capture"] != "periodic" {
-			continue
-		}
-		start, end := integer(m["read_started_ns"]), integer(m["read_finished_ns"])
-		if start == nil || end == nil || *start < 0 || *end < *start {
-			continue
-		}
-		point := ResourceSample{
-			Source: ResourceSource{
-				Metric: metric, Collector: str(text(m["collector"])), Name: str(text(m["source"])),
-				ClockID: str(text(m["clock_id"])), Unit: str(text(m["unit"])), Semantics: str(text(m["semantics"])),
-			},
-			Seq: r.Seq, Utc: str(text(m["utc"])), ReadStartedNs: *start, ReadFinishedNs: *end,
-			Phase: str(text(m["phase"])), RequestID: text(m["request_id"]),
-			Value: number(m["value"]), MissingReason: text(m["missing_reason"]),
-		}
-		if metric == "service_cpu_ticks" {
-			previous := a.cpuPrevious[point.Source]
-			a.cpuPrevious[point.Source] = m
-			point.Value, point.MissingReason = cpuPercent(m, previous, int64(a.resourceGap))
-			point.Source.Metric, point.Source.Unit = "service_cpu_percent", "%"
-		}
-		if point.MissingReason != nil {
-			point.Value = nil
-		}
-		if point.Phase == "baseline" && a.Progress.Done == 0 && a.Progress.CurrentCaseId == nil && a.stop == nil {
-			if prev := str(a.Progress.Phase); prev != "formal" && prev != "finalizing" {
-				a.Progress.Phase = ptr("baseline")
-			}
-		}
-		points = append(points, point)
 	}
 	return points
+}
+
+func (a *aggregate) resourceMap(seq int64, m object) []ResourceSample {
+	if pt, ok := a.applyResourceMap(seq, m); ok {
+		return []ResourceSample{pt}
+	}
+	return nil
+}
+
+func scalarFieldEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	fa, fb := number(a), number(b)
+	return fa != nil && fb != nil && *fa == *fb
 }
 
 func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) {
@@ -69,7 +93,7 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 		return missing("baseline_required")
 	}
 	for _, k := range []string{"collector", "clock_id", "source", "server_pid", "process_start_ticks", "boot_id", "clock_ticks_per_second"} {
-		if current[k] == nil || previous[k] == nil || current[k] != previous[k] {
+		if !scalarFieldEqual(current[k], previous[k]) {
 			return missing("source_changed")
 		}
 	}
@@ -104,15 +128,28 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 func appendResources(dst, points []ResourceSample) []ResourceSample {
 	all := append(dst, points...)
 	counts, keep := map[ResourceSource]int{}, make([]bool, len(all))
+	kept := 0
 	for i := len(all) - 1; i >= 0; i-- {
+		if kept >= maxTotalResourceSamples {
+			break
+		}
+		if counts[all[i].Source] >= resourceWindow {
+			continue
+		}
 		counts[all[i].Source]++
-		keep[i] = counts[all[i].Source] <= resourceWindow
+		keep[i] = true
+		kept++
 	}
 	retained := all[:0]
 	for i, point := range all {
 		if keep[i] {
 			retained = append(retained, point)
 		}
+	}
+	if cap(retained) > maxTotalResourceSamples*2 {
+		shrunk := make([]ResourceSample, len(retained))
+		copy(shrunk, retained)
+		return shrunk
 	}
 	return retained
 }

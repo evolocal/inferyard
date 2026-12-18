@@ -31,7 +31,7 @@ func (s *viewState) pushNavNotification(key, title, body string, kind stateKind,
 	s.pushActionNotification(key, title, body, kind, needsDecision, actionLabel, func() { s.navigateTo(page, "") })
 }
 
-func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool) {
+func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat bool, chatDeltaSessionID string) {
 	if syncRuns {
 		s.syncLiveRunState()
 	}
@@ -39,7 +39,15 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 		return
 	}
 	if syncChat {
-		s.applyChatSnapshot(s.service.ChatSnapshot())
+		appliedDelta := false
+		if chatDeltaSessionID != "" {
+			if sess, streamSess, streamMsg, seq, ok := s.service.ChatSessionSnapshot(chatDeltaSessionID); ok {
+				appliedDelta = s.applyChatSessionDelta(sess, streamSess, streamMsg, seq)
+			}
+		}
+		if !appliedDelta {
+			s.applyChatSnapshot(s.service.ChatSnapshot())
+		}
 	}
 	if syncDownloads {
 		s.downloads = s.service.Downloads()
@@ -54,10 +62,24 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 
 func (s *viewState) ingestCoreEvents(events []core.Event) {
 	syncRuns, syncDownloads, syncChecks, syncChat := false, false, false, false
+	chatDeltaOnly := true
+	chatDeltaSessionID := ""
 	for _, event := range events {
 		switch event.Type {
 		case "chat.updated":
 			syncChat = true
+			if chatDeltaOnly {
+				p, ok := decodeEventData[struct {
+					SessionID string `json:"session_id"`
+					Delta     bool   `json:"delta"`
+				}](event.Data)
+				if !ok || !p.Delta || strings.TrimSpace(p.SessionID) == "" || (chatDeltaSessionID != "" && chatDeltaSessionID != p.SessionID) {
+					chatDeltaOnly = false
+					chatDeltaSessionID = ""
+				} else {
+					chatDeltaSessionID = p.SessionID
+				}
+			}
 			continue
 		case "run.progress", "run.resources", "run.state":
 			syncRuns = true
@@ -68,7 +90,7 @@ func (s *viewState) ingestCoreEvents(events []core.Event) {
 		}
 		s.ingestCoreEvent(event)
 	}
-	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat)
+	s.syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syncChat, chatDeltaSessionID)
 }
 
 func (s *viewState) syncLiveRunState() {
@@ -152,7 +174,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 		if p, ok := decodeEventData[struct {
 			Services []core.EngineState `json:"services"`
 		}](event.Data); ok {
-			s.applyServicesStateEvent(p.Services)
+			s.applyServicesStateEvent(p.Services, event.ID)
 		}
 	case "service.exited":
 		if p, ok := decodeEventData[struct {

@@ -4,9 +4,7 @@ package core
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,124 +14,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
-	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
 )
 
 const (
-	darwinProcPIDListFDs             = 1
-	darwinProcPIDTaskInfo            = 4
-	darwinProcPIDFDSocketInfo        = 3
-	darwinProxFDTypeSocket           = 2
-	darwinSockInfoTCP                = 2
-	darwinTCPStateListen             = 1
-	darwinTCPStateEstablished        = 4
-	darwinSocketFDInfoSize           = 792
-	darwinProcTaskInfoSize           = 96
-	darwinGiBBytes                   = 1024.0 * 1024.0 * 1024.0
-	darwinRenameSwap          uint32 = 0x00000002
+	darwinRenameSwap uint32 = 0x00000002
 )
-
-type darwinLibprocFuncs struct {
-	pidinfo   func(pid int32, flavor int32, arg uint64, buf unsafe.Pointer, size int32) int32
-	pidfdinfo func(pid int32, fd int32, flavor int32, buf unsafe.Pointer, size int32) int32
-}
-
-var loadDarwinLibproc = sync.OnceValues(func() (darwinLibprocFuncs, error) {
-	handle, err := purego.Dlopen("/usr/lib/libproc.dylib", purego.RTLD_NOW|purego.RTLD_LOCAL)
-	if err != nil {
-		return darwinLibprocFuncs{}, err
-	}
-	var fn darwinLibprocFuncs
-	purego.RegisterLibFunc(&fn.pidinfo, handle, "proc_pidinfo")
-	purego.RegisterLibFunc(&fn.pidfdinfo, handle, "proc_pidfdinfo")
-	return fn, nil
-})
-
-type darwinProcFDInfo struct {
-	FD     int32
-	FDType uint32
-}
-
-func probeServerPortIdleNative(port int, excludePIDs []int) (ExternalConnProbe, bool) {
-	if port <= 0 || port > 65535 || len(excludePIDs) == 0 {
-		return ExternalConnProbe{}, false
-	}
-	fn, err := loadDarwinLibproc()
-	if err != nil {
-		return ExternalConnProbe{}, false
-	}
-	sawListen := false
-	var sockBuf [darwinSocketFDInfoSize]byte
-	for _, pid := range proctree.UniquePositivePIDs(excludePIDs) {
-		if pid <= 0 || pid > math.MaxInt32 {
-			continue
-		}
-		capBytes := fn.pidinfo(int32(pid), darwinProcPIDListFDs, 0, nil, 0)
-		if capBytes <= 0 {
-			continue
-		}
-		fds := make([]darwinProcFDInfo, int(capBytes)/8+16)
-		got := fn.pidinfo(int32(pid), darwinProcPIDListFDs, 0, unsafe.Pointer(&fds[0]), int32(len(fds)*8))
-		if got <= 0 {
-			continue
-		}
-		for i := range int(got) / 8 {
-			if fds[i].FDType != darwinProxFDTypeSocket {
-				continue
-			}
-			if fn.pidfdinfo(int32(pid), fds[i].FD, darwinProcPIDFDSocketInfo, unsafe.Pointer(&sockBuf[0]), darwinSocketFDInfoSize) != darwinSocketFDInfoSize {
-				continue
-			}
-			if int32(binary.LittleEndian.Uint32(sockBuf[256:260])) != darwinSockInfoTCP || int(binary.BigEndian.Uint16(sockBuf[268:270])) != port {
-				continue
-			}
-			switch int32(binary.LittleEndian.Uint32(sockBuf[344:348])) {
-			case darwinTCPStateListen:
-				sawListen = true
-			case darwinTCPStateEstablished:
-				return ExternalConnProbe{}, false
-			}
-		}
-	}
-	if !sawListen {
-		return ExternalConnProbe{}, false
-	}
-	return ExternalConnProbe{Status: ExclusivityExclusive, Port: port}, true
-}
-
-func sampleProcessTreeRSSNativeGB(pids []int) (*float64, bool) {
-	if len(pids) == 0 {
-		return nil, true
-	}
-	fn, err := loadDarwinLibproc()
-	if err != nil {
-		return nil, false
-	}
-	var totalBytes uint64
-	found := false
-	var taskBuf [darwinProcTaskInfoSize]byte
-	for _, pid := range pids {
-		if pid <= 0 || pid > math.MaxInt32 {
-			continue
-		}
-		if fn.pidinfo(int32(pid), darwinProcPIDTaskInfo, 0, unsafe.Pointer(&taskBuf[0]), darwinProcTaskInfoSize) != darwinProcTaskInfoSize {
-			continue
-		}
-		if rss := binary.LittleEndian.Uint64(taskBuf[8:16]); rss > 0 {
-			totalBytes += rss
-			found = true
-		}
-	}
-	if !found || totalBytes == 0 {
-		return nil, true
-	}
-	rounded := max(math.Round((float64(totalBytes)/darwinGiBBytes)*100)/100, 0.01)
-	return &rounded, true
-}
 
 type darwinSwapFunc func(appDir, stageApp string) error
 

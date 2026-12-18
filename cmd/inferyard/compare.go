@@ -28,8 +28,6 @@ func runCompare(args []string) int {
 	leftFlag := fs.String("left", "", "left frozen run directory (required)")
 	rightFlag := fs.String("right", "", "right frozen run directory (required)")
 	outFlag := fs.String("out", "", "new output directory (required)")
-	leftOverheadFlag := fs.String("left-overhead", "", "optional left overhead artifact directory")
-	rightOverheadFlag := fs.String("right-overhead", "", "optional right overhead artifact directory")
 	modeFlag := fs.String("mode", "", "comparison mode: model | config | side-by-side | engine")
 	if code, ok := parseFlagSet(fs, "compare", args); !ok {
 		return code
@@ -56,9 +54,7 @@ func runCompare(args []string) int {
 		}
 	}
 	opts := reporting.BuildComparisonOptions{
-		Mode:          mode,
-		LeftOverhead:  canonicalPath(*leftOverheadFlag),
-		RightOverhead: canonicalPath(*rightOverheadFlag),
+		Mode: mode,
 	}
 	result, err := reporting.WriteComparison(context.Background(), left, right, out, opts)
 	if err != nil {
@@ -144,66 +140,6 @@ func runCompareEngines(args []string) int {
 	return emitResult(exitOK, commandResult{
 		Command:      "compare-engines",
 		Status:       "derived",
-		Completeness: "complete",
-		EvidenceDir:  &out,
-		Limitations:  stringSliceFromAny(result["limitations"]),
-		Details:      result,
-	})
-}
-
-func runRepeatSummary(args []string) int {
-	fs := flag.NewFlagSet("repeat-summary", flag.ContinueOnError)
-	runFlag := fs.String("run", "", "frozen batch directory (required)")
-	outFlag := fs.String("out", "", "new output directory (required)")
-	if code, ok := parseFlagSet(fs, "repeat-summary", args); !ok {
-		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("repeat-summary", "unexpected positional arguments")
-	}
-	runPath := canonicalPath(*runFlag)
-	out := canonicalPath(*outFlag)
-	if runPath == "" || out == "" {
-		return emitArgumentError("repeat-summary", "--run and --out are required")
-	}
-	result, err := reporting.WriteRepeatSummaryWithVersion(
-		context.Background(), runPath, out, cliToolVersion(),
-	)
-	if err != nil {
-		return handleContractOrIOError("repeat-summary", err)
-	}
-	return emitResult(exitOK, commandResult{
-		Command:      "repeat-summary",
-		Status:       "derived",
-		Completeness: "complete",
-		EvidenceDir:  &out,
-		Limitations:  stringSliceFromAny(result["limitations"]),
-		Details:      result,
-	})
-}
-
-func runFilterCandidates(args []string) int {
-	fs := flag.NewFlagSet("filter-candidates", flag.ContinueOnError)
-	specFlag := fs.String("spec", "", "candidate filter spec JSON path (required)")
-	outFlag := fs.String("out", "", "new output directory (required)")
-	if code, ok := parseFlagSet(fs, "filter-candidates", args); !ok {
-		return code
-	}
-	if fs.NArg() > 0 {
-		return emitArgumentError("filter-candidates", "unexpected positional arguments")
-	}
-	spec := canonicalPath(*specFlag)
-	out := canonicalPath(*outFlag)
-	if spec == "" || out == "" {
-		return emitArgumentError("filter-candidates", "--spec and --out are required")
-	}
-	result, err := reporting.WriteFilteredCandidates(context.Background(), spec, out)
-	if err != nil {
-		return handleContractOrIOError("filter-candidates", err)
-	}
-	return emitResult(exitOK, commandResult{
-		Command:      "filter-candidates",
-		Status:       "filtered",
 		Completeness: "complete",
 		EvidenceDir:  &out,
 		Limitations:  stringSliceFromAny(result["limitations"]),

@@ -317,6 +317,17 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"engine.check":                refreshNone,
 	"chat.updated":                refreshNone,
 	"cli_link.updated":            refreshNone,
+	"node.updated":                refreshNone,
+	"node.switched":               refreshNone,
+	"node.download.updated":       refreshNone,
+	"node.engine_updates":         refreshNone,
+	"node.job.updated":            refreshNone,
+	"node.pairing_requested":      refreshNone,
+	"node.pairing_resolved":       refreshNone,
+	"node.service.exited":         refreshNone,
+	"node.service.updated":        refreshNone,
+	"node.tunnel.updated":         refreshNone,
+	"remote_report.imported":      refreshNone,
 	"settings.updated":            refreshCore,
 	"services.state":              refreshCore,
 	"gateway.state":               refreshCore,
@@ -327,6 +338,7 @@ var staticEventRefreshMasks = map[string]refreshMask{
 	"assets.updated":              refreshCore | refreshRegistry | refreshEngineVfy,
 	"report.created":              refreshCore | refreshReports | refreshProgress,
 	"sweep.updated":               refreshCore | refreshHistory | refreshReports,
+	"run.cleaned":                 refreshCore | refreshHistory | refreshProgress,
 }
 
 func refreshMaskForEvent(event core.Event) (refreshMask, bool) {

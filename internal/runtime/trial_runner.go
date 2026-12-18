@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 // AdapterFactoryFunc builds an inference server Adapter for cfg and opts.
@@ -70,6 +71,8 @@ type TrialOptions struct {
 	LockPath          string
 	StatePath         string
 	EngineLogPath     string
+	WorkspaceDB       *store.WorkspaceDB
+	BatchID           string
 }
 
 // TrialOutcome captures the sealed domain outcome of RunTrial.
@@ -106,6 +109,8 @@ type trialRun struct {
 	deps                TrialDependencies
 	defaultPreflight    bool
 	defaultGuardUsed    bool
+	defaultEnvUsed      bool
+	initialGuardChecked bool
 	store               *evidence.TrialJournal
 	trial               map[string]any
 	selected            []string
@@ -131,6 +136,8 @@ type trialRun struct {
 	preflightPrismBound bool
 	deadline            *TrialDeadline
 	idleState           *InitialIdle
+	telBuf              *telemetryBuffer
+	endServiceFailed    bool
 	code                int
 	reason              string
 
@@ -174,6 +181,7 @@ func newTrialRun(opts TrialOptions) (*trialRun, error) {
 			deps.Guard = filesOnlyGuard
 		}
 	}
+	defaultEnvUsed := deps.Environment == nil
 	if deps.Environment == nil {
 		deps.Environment = func(ctx context.Context) (map[string]any, error) {
 			return platforms.EnvironmentSnapshot(ctx, nil)
@@ -196,7 +204,7 @@ func newTrialRun(opts TrialOptions) (*trialRun, error) {
 	tr := &trialRun{
 		opts: opts, plan: opts.Plan, trialID: opts.TrialID, cfg: cfg, bundle: bundle,
 		single: single, profile: opts.Profile, deps: deps,
-		defaultPreflight: defaultPreflight, defaultGuardUsed: defaultGuardUsed,
+		defaultPreflight: defaultPreflight, defaultGuardUsed: defaultGuardUsed, defaultEnvUsed: defaultEnvUsed,
 		clockNS: clk, identity: map[string]any{}, reason: "plan_finished",
 	}
 	if single {

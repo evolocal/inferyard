@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"inferyard/internal/contracts/timing"
 	"inferyard/internal/evidence"
 )
+
+const testMiB = 1024 * 1024
 
 func TestCompressedSealedRunVerifyAndFallbackProjection(t *testing.T) {
 	runDir := filepath.Join(t.TempDir(), "compressed-fallback-run")
@@ -96,7 +99,7 @@ func TestCompressedSealedRunVerifyAndFallbackProjection(t *testing.T) {
 		{
 			"event_type": "engine_timings", "phase": "formal", "request_id": "r1",
 			"data": map[string]any{
-				"definition":   llamaTimingDef,
+				"definition":   timing.ServerDefinition,
 				"final":        true,
 				"speculative":  false,
 				"predicted_n":  51,
@@ -123,11 +126,11 @@ func TestCompressedSealedRunVerifyAndFallbackProjection(t *testing.T) {
 	writeLines("memory.jsonl", []map[string]any{
 		{
 			"clock_id": "c0", "metric_name": "service_rss", "source": "proc", "scope": "service",
-			"unit": "bytes", "value": float64(512 * mibBytes), "monotonic_ns": int64(1_500_000_000),
+			"unit": "bytes", "value": float64(512 * testMiB), "monotonic_ns": int64(1_500_000_000),
 		},
 		{
 			"clock_id": "c0", "metric_name": "service_gpu_memory", "source": "metal", "scope": "service",
-			"unit": "bytes", "value": float64(256 * mibBytes), "monotonic_ns": int64(1_500_000_000),
+			"unit": "bytes", "value": float64(256 * testMiB), "monotonic_ns": int64(1_500_000_000),
 		},
 	})
 	writeLines("observations.jsonl", []map[string]any{
@@ -135,7 +138,7 @@ func TestCompressedSealedRunVerifyAndFallbackProjection(t *testing.T) {
 			"kind": "environment", "stage": "start",
 			"payload": map[string]any{
 				"cpu_model":          "Apple M4 Max",
-				"memory_total_bytes": int64(64 * 1024 * mibBytes),
+				"memory_total_bytes": int64(64 * 1024 * testMiB),
 				"gpu":                "Apple M4 Max GPU",
 				"ram_label":          "64 GB",
 			},
@@ -195,7 +198,7 @@ func TestCompressedSealedRunVerifyAndFallbackProjection(t *testing.T) {
 	if payload.SpeedMetric != "decode_tps" || payload.SpeedTPS == nil || math.Abs(*payload.SpeedTPS-50.0) > 1e-9 {
 		t.Fatalf("unexpected decode TPS from compressed run: metric=%q tps=%v", payload.SpeedMetric, payload.SpeedTPS)
 	}
-	if payload.PeakMemBytes == nil || *payload.PeakMemBytes != 512*mibBytes {
+	if payload.PeakMemBytes == nil || *payload.PeakMemBytes != 512*testMiB {
 		t.Fatalf("unexpected peak memory from compressed run: %v", payload.PeakMemBytes)
 	}
 	if !strings.Contains(payload.HardwareLabel, "Apple M4 Max") {

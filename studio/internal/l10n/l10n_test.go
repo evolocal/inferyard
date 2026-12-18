@@ -17,7 +17,65 @@ import (
 	"unicode"
 )
 
-var placeholderPattern = regexp.MustCompile(`\{([a-zA-Z0-9_]+)(?:,|\})`)
+var (
+	loadedAtPackageInit = LoadedLanguages()
+	placeholderPattern  = regexp.MustCompile(`\{([a-zA-Z0-9_]+)(?:,|\})`)
+)
+
+func TestCatalogInitIsLazyAndLoadsRequestedLocaleOnly(t *testing.T) {
+	if len(loadedAtPackageInit) != 0 {
+		t.Fatalf("expected 0 embedded catalogs parsed during package init, got %v", loadedAtPackageInit)
+	}
+
+	storeEn := newCatalogStore(localeFiles)
+	if len(storeEn.loadedLanguages()) != 0 {
+		t.Fatalf("fresh store must start unloaded, got %v", storeEn.loadedLanguages())
+	}
+	tmpl, lang, ok := storeEn.lookupTemplate(LanguageEn, "nav.overview")
+	if !ok || lang != LanguageEn || strings.TrimSpace(tmpl) == "" {
+		t.Fatalf("en lookup failed: tmpl=%q lang=%q ok=%v", tmpl, lang, ok)
+	}
+	if got := storeEn.loadedLanguages(); !reflect.DeepEqual(got, []string{LanguageEn}) {
+		t.Fatalf("requesting en should not parse zh-Hans: loaded=%v", got)
+	}
+
+	storeZh := newCatalogStore(localeFiles)
+	tmpl, lang, ok = storeZh.lookupTemplate(LanguageZhHans, "nav.overview")
+	if !ok || lang != LanguageZhHans || strings.TrimSpace(tmpl) == "" {
+		t.Fatalf("zh-Hans lookup failed: tmpl=%q lang=%q ok=%v", tmpl, lang, ok)
+	}
+	if got := storeZh.loadedLanguages(); !reflect.DeepEqual(got, []string{LanguageZhHans}) {
+		t.Fatalf("requesting existing zh-Hans key should not parse en: loaded=%v", got)
+	}
+	// Missing key in zh-Hans falls back to en lazily.
+	if _, _, found := storeZh.lookupTemplate(LanguageZhHans, "nonexistent.key.for.fallback"); found {
+		t.Fatal("expected unknown key to return ok=false")
+	}
+	if got := storeZh.loadedLanguages(); !reflect.DeepEqual(got, []string{LanguageEn, LanguageZhHans}) {
+		t.Fatalf("missing key in zh-Hans should lazily load en fallback: loaded=%v", got)
+	}
+
+	// Concurrent reads across locales must be race-free.
+	storeRace := newCatalogStore(localeFiles)
+	done := make(chan struct{}, 8)
+	for i := 0; i < 8; i++ {
+		go func(idx int) {
+			loc := LanguageEn
+			if idx%2 == 1 {
+				loc = LanguageZhHans
+			}
+			for j := 0; j < 20; j++ {
+				if _, _, ok := storeRace.lookupTemplate(loc, "nav.overview"); !ok {
+					t.Errorf("concurrent lookup failed for %s", loc)
+				}
+			}
+			done <- struct{}{}
+		}(i)
+	}
+	for i := 0; i < 8; i++ {
+		<-done
+	}
+}
 
 func extractPlaceholders(s string) []string {
 	matches := placeholderPattern.FindAllStringSubmatch(s, -1)
@@ -43,8 +101,8 @@ func containsCJKOrFullwidth(s string) bool {
 }
 
 func TestCatalogKeyAndPlaceholderParity(t *testing.T) {
-	en := mergedData[LanguageEn]
-	zh := mergedData[LanguageZhHans]
+	en := defaultCatalog.mustLoad(LanguageEn)
+	zh := defaultCatalog.mustLoad(LanguageZhHans)
 	if len(en) == 0 || len(zh) == 0 {
 		t.Fatalf("expected non-empty catalogs: en=%d zh-Hans=%d", len(en), len(zh))
 	}
@@ -80,7 +138,7 @@ func TestCatalogKeyAndPlaceholderParity(t *testing.T) {
 }
 
 func TestNoCJKOrFullwidthInEnglishCatalog(t *testing.T) {
-	for k, v := range mergedData[LanguageEn] {
+	for k, v := range defaultCatalog.mustLoad(LanguageEn) {
 		if k == "settings.language.zh_hans" && v == "简体中文" {
 			continue
 		}
@@ -174,7 +232,7 @@ func TestPreviewLocalesBuildIsolationAndDomainCoverage(t *testing.T) {
 			t.Errorf("production locale domain %q missing //go:embed directive in l10n.go", d.Name())
 		}
 	}
-	for k := range mergedData[LanguageEn] {
+	for k := range defaultCatalog.mustLoad(LanguageEn) {
 		if strings.HasPrefix(k, "preview.") {
 			t.Errorf("production catalog must not contain preview key %q", k)
 		}
@@ -187,7 +245,7 @@ func TestAllReferencedKeysExistInCatalog(t *testing.T) {
 		t.Fatal("cannot resolve current test file path")
 	}
 	studioRoot := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
-	en := mergedData[LanguageEn]
+	en := defaultCatalog.mustLoad(LanguageEn)
 	fset := token.NewFileSet()
 
 	keyArgIndex := func(fun ast.Expr) (int, bool) {

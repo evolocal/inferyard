@@ -3,11 +3,8 @@ package provisioning
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,38 +117,39 @@ func psResolveArchiveSource(source, defaultURL string, strictKind bool) (*Engine
 	return nil, resolved, kind, err
 }
 
-func psCopyAndSHA256(src, dst string) (int64, string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return 0, "", diskErr(err)
-	}
-	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return 0, "", diskErr(err)
-	}
-	h := sha256.New()
-	n, err := io.CopyBuffer(io.MultiWriter(out, h), in, make([]byte, 1024*1024))
-	if sErr, clErr := out.Sync(), out.Close(); err != nil {
-		return 0, "", diskErr(err)
-	} else if sErr != nil {
-		return 0, "", diskErr(sErr)
-	} else if clErr != nil {
-		return 0, "", diskErr(clErr)
-	}
-	return n, hex.EncodeToString(h.Sum(nil)), nil
-}
-
 func psStageArchiveFile(
 	ctx context.Context, stagingDir string, remote *EngineSource, localPath, expectedSHA string,
 	timeout time.Duration, proxyOrigin string, client *HTTPClient, emitter *ProgressEmitter,
 	stage string, step, stepTotal int, dlDetail, localDetail string, localReported *int64,
 ) (string, int64, string, error) {
+	return psStageArchiveFileWithDigest(
+		ctx, stagingDir, remote, localPath, expectedSHA, "", 0,
+		timeout, proxyOrigin, client, emitter,
+		stage, step, stepTotal, dlDetail, localDetail, localReported,
+	)
+}
+
+func psStageArchiveFileWithDigest(
+	ctx context.Context, stagingDir string, remote *EngineSource, localPath, expectedSHA, knownDigest string, knownSize int64,
+	timeout time.Duration, proxyOrigin string, client *HTTPClient, emitter *ProgressEmitter,
+	stage string, step, stepTotal int, dlDetail, localDetail string, localReported *int64,
+) (string, int64, string, error) {
 	if localPath != "" {
-		dst := filepath.Join(stagingDir, filepath.Base(localPath))
-		size, digest, err := psCopyAndSHA256(localPath, dst)
-		if err != nil {
-			return "", 0, "", err
+		var (
+			size   int64
+			digest string
+			err    error
+		)
+		if knownDigest != "" && knownSize > 0 {
+			if info, sErr := os.Lstat(localPath); sErr == nil && !isSymlinkOrNonRegular(info) && info.Size() == knownSize {
+				size, digest = knownSize, knownDigest
+			}
+		}
+		if digest == "" {
+			size, digest, err = hashRegularFile(localPath)
+			if err != nil {
+				return "", 0, "", diskErr(err)
+			}
 		}
 		if expectedSHA != "" && digest != expectedSHA {
 			return "", 0, "", NewPrepError("engine_checksum_mismatch", 2, FailureDetails("verify", "engine_checksum_mismatch"))
@@ -164,7 +162,7 @@ func psStageArchiveFile(
 			pct := 100.0
 			emitter.Emit(stage, rep, &rep, &step, &stepTotal, &pct, localDetail, true)
 		}
-		return dst, size, digest, nil
+		return localPath, size, digest, nil
 	}
 	dst := filepath.Join(stagingDir, remote.Filename)
 	res, err := DownloadFile(ctx, DownloadFileOptions{

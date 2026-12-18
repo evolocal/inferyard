@@ -12,23 +12,25 @@ import (
 	"time"
 
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/core/proctree"
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 	"inferyard/studio/internal/remote"
 )
 
 type servicePlanResult struct {
-	Argv             []string          `json:"argv"`
-	EndpointURL      string            `json:"endpoint_url"`
-	WorkingDirectory string            `json:"working_directory"`
-	Environment      map[string]string `json:"environment"`
-	Family           string            `json:"family"`
-	Adapter          string            `json:"adapter"`
-	ModelPath        string            `json:"model_path"`
-	ContextSize      *int              `json:"context_size"`
-	ExtraArgs        []string          `json:"extra_args"`
-	Command          json.RawMessage   `json:"command"`
-	Engine           string            `json:"engine"`
-	EnginePath       string            `json:"engine_path"`
+	preparation.ServePlan
+	ExtraArgs  []string        `json:"extra_args"`
+	Command    json.RawMessage `json:"command"`
+	Engine     string          `json:"engine"`
+	EnginePath string          `json:"engine_path"`
+}
+
+func (p servicePlanResult) contextSizePtr() *int {
+	if p.ContextSize <= 0 {
+		return nil
+	}
+	v := int(p.ContextSize)
+	return &v
 }
 
 type managedService struct {
@@ -194,9 +196,19 @@ func jsonNumberFloat(raw any) (float64, bool) {
 		return f, err == nil
 	case float64:
 		return v, true
+	case float32:
+		return float64(v), true
 	case int:
 		return float64(v), true
 	case int64:
+		return float64(v), true
+	case int32:
+		return float64(v), true
+	case uint:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	case uint32:
 		return float64(v), true
 	default:
 		return 0, false
@@ -255,6 +267,9 @@ func (m *ServiceManager) reserveServiceSlot(parsed parsedServiceStart) (string, 
 		return "", 0, &remote.RPCError{Code: "operation_failed", Message: "service manager is closed"}
 	}
 	if _, dup := m.managed[parsed.serviceID]; dup {
+		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate service_id"}
+	}
+	if m.receipts != nil && m.receipts.HasService(parsed.serviceID) {
 		return "", 0, &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate service_id"}
 	}
 	servicesRoot := filepath.Join(m.stateDir, servicesDirName)
@@ -330,7 +345,7 @@ func (m *ServiceManager) launchPreparedService(
 	if family == "" {
 		family = plan.Engine
 	}
-	cmd.Env = buildServiceProcessEnv(os.Environ(), plan.Environment, family)
+	cmd.Env = buildServiceProcessEnvWithAccess(os.Environ(), plan.Environment, family, parsed.lanAccess)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	configureDetachedServiceCmd(cmd)
@@ -367,9 +382,9 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 	rec := buildInitialServiceRecord(spec, pid, ticks)
 	receiptPath := filepath.Join(spec.serviceDir, receiptFileName)
 	if tickErr != nil {
-		return m.finalizeImmediateExit(spec.cmd, rec, receiptPath, spec.port), nil
+		return m.finalizeImmediateExit(spec.cmd, rec, spec.port), nil
 	}
-	if err := writeAtomicPrivateJSON(receiptPath, rec); err != nil {
+	if err := m.persistServiceRecord(rec); err != nil {
 		_ = spec.cmd.Process.Kill()
 		_ = spec.cmd.Wait()
 		m.releaseServiceSlot(spec.port, spec.serviceDir)
@@ -400,8 +415,15 @@ func (m *ServiceManager) registerStartedService(spec serviceLaunchSpec) (Service
 	return rec, nil
 }
 
+func (m *ServiceManager) persistServiceRecord(rec ServiceRecord) error {
+	if m.receipts != nil {
+		return m.receipts.UpsertService(rec)
+	}
+	return nil
+}
+
 func (m *ServiceManager) finalizeImmediateExit(
-	cmd *exec.Cmd, rec ServiceRecord, receiptPath string, port int,
+	cmd *exec.Cmd, rec ServiceRecord, port int,
 ) ServiceRecord {
 	_ = cmd.Wait()
 	code := processExitCode(cmd)
@@ -411,7 +433,7 @@ func (m *ServiceManager) finalizeImmediateExit(
 	rec.ExitCode = &code
 	rec.FinishedAt = &now
 	rec.LogTail = sanitizedLogTail(rec.LogPath, 8)
-	_ = writeAtomicPrivateJSON(receiptPath, rec)
+	_ = m.persistServiceRecord(rec)
 	m.mu.Lock()
 	delete(m.reservedPorts, port)
 	m.mu.Unlock()
@@ -420,7 +442,15 @@ func (m *ServiceManager) finalizeImmediateExit(
 }
 
 func buildServiceProcessEnv(base []string, extra map[string]string, family string) []string {
-	merged := mergeProcessEnv(base, extra)
-	out, _ := preparation.ApplyFastStartEnvSlice(family, merged)
-	return out
+	return buildServiceProcessEnvWithAccess(base, extra, family, false)
+}
+
+func buildServiceProcessEnvWithAccess(base []string, extra map[string]string, family string, lanAccess bool) []string {
+	return supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		Base:           base,
+		Overrides:      extra,
+		Family:         family,
+		LANAccess:      lanAccess,
+		ApplyFastStart: true,
+	})
 }

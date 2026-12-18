@@ -118,16 +118,25 @@ func splitLines(data []byte) [][]byte {
 }
 
 type servePlanCacheMark struct {
-	path    string
-	modTime time.Time
-	sha256  string
+	inMemory bool
+	path     string
+	modTime  time.Time
+	sha256   string
 }
 
 func markCachedServePlan(t *testing.T, workspace string) servePlanCacheMark {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(workspace, "serve", "*", "serve-plan.json"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("expected 1 serve-plan.json under %s/serve, got %v (err=%v)", workspace, matches, err)
+	if err != nil {
+		t.Fatalf("glob serve-plan.json under %s/serve: %v", workspace, err)
+	}
+	// Wave 3B keeps standalone serve plans in memory (SkipWritePlan=true) without writing
+	// workspace/serve/*/serve-plan.json to disk.
+	if len(matches) == 0 {
+		return servePlanCacheMark{inMemory: true}
+	}
+	if len(matches) != 1 {
+		t.Fatalf("expected 0 (in-memory) or 1 serve-plan.json under %s/serve, got %v", workspace, matches)
 	}
 	planPath := matches[0]
 	sentinel := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
@@ -148,7 +157,16 @@ func markCachedServePlan(t *testing.T, workspace string) servePlanCacheMark {
 func assertServePlanReused(t *testing.T, workspace string, mark servePlanCacheMark) {
 	t.Helper()
 	matches, err := filepath.Glob(filepath.Join(workspace, "serve", "*", "serve-plan.json"))
-	if err != nil || len(matches) != 1 || matches[0] != mark.path {
+	if err != nil {
+		t.Fatalf("glob serve-plan.json under %s/serve: %v", workspace, err)
+	}
+	if mark.inMemory {
+		if len(matches) != 0 {
+			t.Fatalf("expected in-memory serve plan reuse without writing disk serve-plan.json, got %v", matches)
+		}
+		return
+	}
+	if len(matches) != 1 || matches[0] != mark.path {
 		t.Fatalf("expected cached serve-plan.json %s reused, got %v (err=%v)", mark.path, matches, err)
 	}
 	info, err := os.Stat(mark.path)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"inferyard/internal/store"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -132,5 +133,98 @@ func TestGGUFInspectCacheRespectsPermissionChanges(t *testing.T) {
 	}
 	if got := statusOf(); got != "available" {
 		t.Fatalf("status after 0000->0600 recovery = %q, want available", got)
+	}
+}
+
+func TestGGUFInspectPersistentSQLiteCacheColdStartAndInvalidation(t *testing.T) {
+	ws := t.TempDir()
+	modelsDir := filepath.Join(ws, "models")
+	if err := os.MkdirAll(modelsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := filepath.Join(modelsDir, "cold-start.gguf")
+	writeSimpleTestGGUF(t, modelPath, "ColdStart-V1", "llama", 32)
+
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	t.Cleanup(func() { _ = wdb.Close() })
+
+	ctx := WithGGUFMetaStore(context.Background(), wdb)
+	ClearGGUFMemoryCache()
+
+	// First scan parses GGUF header and persists into workspace.db `models`.
+	models, err := DiscoverModels(ctx, []string{modelsDir}, "")
+	if err != nil || len(models) != 1 {
+		t.Fatalf("first DiscoverModels = (%d, %v), want (1, nil)", len(models), err)
+	}
+	if models[0]["status"] != "available" || models[0]["name"] != "ColdStart-V1" {
+		t.Fatalf("unexpected first model: %+v", models[0])
+	}
+	if n, err := wdb.CountModels(context.Background()); err != nil || n != 1 {
+		t.Fatalf("CountModels = (%d, %v), want (1, nil)", n, err)
+	}
+
+	// Simulate cold restart: wipe in-memory cache and re-open workspace.db.
+	if err := wdb.Close(); err != nil {
+		t.Fatalf("close wdb: %v", err)
+	}
+	ClearGGUFMemoryCache()
+
+	wdb2, err := store.OpenWorkspaceDB(ws, store.OpenOptions{})
+	if err != nil {
+		t.Fatalf("reopen OpenWorkspaceDB: %v", err)
+	}
+	t.Cleanup(func() { _ = wdb2.Close() })
+
+	// Prove SQLite hit survives integer decoding (strictInt compatibility) and cold start.
+	ctx2 := WithGGUFMetaStore(context.Background(), wdb2)
+	models2, err := DiscoverModels(ctx2, []string{modelsDir}, "")
+	if err != nil || len(models2) != 1 {
+		t.Fatalf("cold-start DiscoverModels = (%d, %v), want (1, nil)", len(models2), err)
+	}
+	if models2[0]["name"] != "ColdStart-V1" || models2[0]["architecture"] != "llama" {
+		t.Fatalf("cold-start model = %+v", models2[0])
+	}
+	fi, err := os.Stat(modelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotSize, ok := strictInt(models2[0]["size_bytes"]); !ok || gotSize != fi.Size() {
+		t.Fatalf("cold-start size_bytes = %#v (ok=%v), want %d", models2[0]["size_bytes"], ok, fi.Size())
+	}
+	row, found, err := wdb2.GetModelMeta(ctx2, safeResolveText(modelPath), fi.Size(), fi.ModTime().UnixNano(), ggufMetaCacheVersion)
+	if err != nil || !found || !row.HasTensorCount || row.TensorCount != 32 {
+		t.Fatalf("persisted models row = (%+v, found=%v, err=%v), want TensorCount=32", row, found, err)
+	}
+
+	// Mutating file size/mtime invalidates SQLite cache and refreshes persisted row.
+	writeSimpleTestGGUF(t, modelPath, "ColdStart-V2-Refreshed", "qwen3", 48)
+	future := time.Now().Add(3 * time.Second)
+	if err := os.Chtimes(modelPath, future, future); err != nil {
+		t.Fatal(err)
+	}
+	ClearGGUFMemoryCache()
+	models3, err := DiscoverModels(ctx2, []string{modelsDir}, "")
+	if err != nil || len(models3) != 1 {
+		t.Fatalf("refreshed DiscoverModels = (%d, %v)", len(models3), err)
+	}
+	if models3[0]["name"] != "ColdStart-V2-Refreshed" || models3[0]["architecture"] != "qwen3" {
+		t.Fatalf("refreshed model = %+v", models3[0])
+	}
+
+	// On non-root Unix, SQLite cache hit must still enforce live file readability.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		t.Cleanup(func() { _ = os.Chmod(modelPath, 0o600) })
+		if err := os.Chmod(modelPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		ClearGGUFMemoryCache()
+		models4, err := DiscoverModels(ctx2, []string{modelsDir}, "")
+		if err != nil || len(models4) != 1 || models4[0]["status"] != "unavailable" {
+			t.Fatalf("expected unavailable under 0000 even with SQLite cache hit, got %+v err=%v", models4, err)
+		}
+		_ = os.Chmod(modelPath, 0o600)
 	}
 }

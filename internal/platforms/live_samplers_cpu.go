@@ -153,9 +153,8 @@ func captureExternalCPUMacOS(
 	var svc *int64
 	reason := ""
 
-	curBoot, err := readNativeBootID()
 	switch {
-	case bootID == "" || err != nil || curBoot != bootID:
+	case bootID == "":
 		reason = "boot_identity_changed"
 	case hz != MacOSTicksPerSecond:
 		reason = "invalid_counter"
@@ -167,8 +166,6 @@ func captureExternalCPUMacOS(
 			c, cReason := readNativeProcessCPU(pid, startTicks)
 			if cReason != "" {
 				reason = cReason
-			} else if postBoot, postErr := readNativeBootID(); postErr != nil || postBoot != bootID {
-				reason = "boot_identity_changed"
 			} else {
 				sum := c.userTicks + c.systemTicks
 				host = h
@@ -201,8 +198,7 @@ func captureExternalCPULinux(
 	var svc *int64
 	reason := ""
 
-	curBoot, bErr := readProcBootIDFrom(procRoot)
-	if bootID == "" || bErr != nil || curBoot != bootID || hz <= 0 {
+	if bootID == "" || hz <= 0 {
 		reason = "external_cpu_source_unavailable_or_changed"
 	} else if h, hErr := readProcHostCPUFrom(procRoot); hErr != nil {
 		reason = "external_cpu_source_unavailable_or_changed"

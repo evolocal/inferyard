@@ -14,8 +14,11 @@ import (
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 )
+
+var defaultToolVersion = embedded.ToolVersion()
 
 // ToolSourceSHA256 computes sha256("inferyard:" + toolVersion),
 // matching cli/src/inferyard/provenance.py:tool_source_hash.
@@ -223,4 +226,35 @@ func resolveAbsPath(p string) (string, error) {
 		return filepath.Clean(resolved), nil
 	}
 	return filepath.Clean(abs), nil
+}
+
+func hasExactKeySet(m map[string]any, want map[string]bool) bool {
+	if len(m) != len(want) {
+		return false
+	}
+	for k := range m {
+		if !want[k] {
+			return false
+		}
+	}
+	return true
+}
+
+func toStringSlice(v any) ([]string, bool) {
+	switch s := v.(type) {
+	case []string:
+		return s, true
+	case []any:
+		out := make([]string, len(s))
+		for i, item := range s {
+			str, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out[i] = str
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }

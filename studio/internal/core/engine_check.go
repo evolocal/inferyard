@@ -186,11 +186,7 @@ func runEngineCheckOpts(
 }
 
 func parseEngineCheckExecution(execRes *engines.CheckExecution) (inferyard.EngineCheck, *ApiError) {
-	raw, err := commandEnvelope("engine check", execRes.Status, execRes.Completeness, execRes.Limitations, execRes.Details)
-	if err != nil {
-		return inferyard.EngineCheck{}, Err("engine_check_invalid_response")
-	}
-	result, err := inferyard.ParseEngineCheck(raw, execRes.ExitCode)
+	result, err := execRes.TypedResult()
 	if err != nil {
 		return inferyard.EngineCheck{}, Err("engine_check_invalid_response")
 	}
@@ -202,7 +198,7 @@ func parseEngineCheckExecution(execRes *engines.CheckExecution) (inferyard.Engin
 			code = "cancelled"
 		}
 		e := Err(code)
-		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: result.Limitations, Details: result.ErrorDetails}, nil)
+		populateDirectExecutionError(e, result.Limitations, result.ErrorDetails)
 		return result, e
 	}
 	return result, nil

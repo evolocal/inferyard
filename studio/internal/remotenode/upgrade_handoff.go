@@ -94,7 +94,7 @@ func (a *Agent) endDownloadStart() {
 }
 
 func (a *Agent) recordPendingAutostartHandoff() {
-	handoff := detectPendingAutostartHandoff(a.creds.StateDir)
+	handoff := detectPendingAutostartHandoffWithRef(a.dbRef, a.creds.StateDir)
 	a.upgradeMu.Lock()
 	a.pendingHandoff = handoff
 	a.upgradeMu.Unlock()
@@ -109,8 +109,12 @@ func (a *Agent) takePendingAutostartHandoff() *pendingAutostartHandoff {
 }
 
 func detectPendingAutostartHandoff(stateDir string) *pendingAutostartHandoff {
-	doc, err := readExistingJSONMap(filepath.Join(stateDir, "autostart.json"))
-	if err != nil || len(doc) == 0 {
+	return detectPendingAutostartHandoffWithRef(nil, stateDir)
+}
+
+func detectPendingAutostartHandoffWithRef(ref *agentDBRef, stateDir string) *pendingAutostartHandoff {
+	doc, ok := readAutostartMarkerMap(ref, stateDir)
+	if !ok || len(doc) == 0 {
 		return nil
 	}
 	mode, _ := doc["mode"].(string)

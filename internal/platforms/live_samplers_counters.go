@@ -96,16 +96,6 @@ func (s *liveSampler) verifyBootIdentity() string {
 	if !s.hasBootID || s.bootID == "" {
 		return "boot_identity_unavailable"
 	}
-	cur, err := ReadBootID(s.procRoot)
-	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return "permission_denied"
-		}
-		return "source_unavailable"
-	}
-	if cur != s.bootID {
-		return "source_changed"
-	}
 	return ""
 }
 

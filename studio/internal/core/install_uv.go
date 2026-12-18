@@ -18,6 +18,32 @@ import (
 	"time"
 )
 
+// Official SHA-256 checksums for pinned uv release archives, avoiding a second
+// network round-trip for *.sha256 while preserving remote fallback for unpinned
+// releases or platforms.
+var pinnedUVAssetSHA256 = map[string]string{
+	"0.13.6/uv-aarch64-apple-darwin.tar.gz":      "60fbd5c8a1ed681845eea28d9d622fcde03c51e91a43465b64a1e17db1ed3472",
+	"0.13.6/uv-x86_64-apple-darwin.tar.gz":       "63ba17fdda55ad1a230d4b37fc6017ffa10c23688c83818bd3bfdf914c652a02",
+	"0.13.6/uv-x86_64-unknown-linux-gnu.tar.gz":  "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645",
+	"0.13.6/uv-aarch64-unknown-linux-gnu.tar.gz": "229e194255c7958d86d56e8790d969a6f74736592133f0dfd0076f754c642c1d",
+	"0.13.6/uv-x86_64-pc-windows-msvc.zip":       "a2a8820d5eea32f08ef467ef3b7f66883a9b076d5737a2fc2fbb5f458d1bb50f",
+}
+
+func expectedUVAssetSHA256(ctx context.Context, base, release, asset string) (string, *ApiError) {
+	if pinned, ok := pinnedUVAssetSHA256[release+"/"+asset]; ok && pinned != "" {
+		return pinned, nil
+	}
+	sumText, e := fetchURL(ctx, base+asset+".sha256")
+	if e != nil {
+		return "", e
+	}
+	want := strings.Fields(string(sumText))
+	if len(want) == 0 {
+		return "", &ApiError{Code: "install_checksum_failed", Message: l10n.TR("core.install.err.checksum_file_invalid")}
+	}
+	return want[0], nil
+}
+
 func uvAsset() (string, *ApiError) {
 	assets := map[string]string{
 		"darwin/arm64": "uv-aarch64-apple-darwin.tar.gz", "darwin/amd64": "uv-x86_64-apple-darwin.tar.gz",
@@ -112,16 +138,12 @@ func downloadUVProgress(ctx context.Context, toolsDir string, onProgress func(do
 	if e != nil {
 		return "", e
 	}
-	sumText, e := fetchURL(ctx, base+asset+".sha256")
+	wantHash, e := expectedUVAssetSHA256(ctx, base, uvRelease, asset)
 	if e != nil {
 		return "", e
 	}
-	want := strings.Fields(string(sumText))
-	if len(want) == 0 {
-		return "", &ApiError{Code: "install_checksum_failed", Message: l10n.TR("core.install.err.checksum_file_invalid")}
-	}
 	sum := sha256.Sum256(archive)
-	if !strings.EqualFold(want[0], hex.EncodeToString(sum[:])) {
+	if !strings.EqualFold(wantHash, hex.EncodeToString(sum[:])) {
 		return "", &ApiError{Code: "install_checksum_failed", Message: l10n.TR("core.install.err.checksum_mismatch")}
 	}
 	if os.MkdirAll(toolsDir, 0700) != nil {

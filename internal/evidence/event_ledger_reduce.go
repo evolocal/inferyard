@@ -3,18 +3,20 @@ package evidence
 import "strings"
 
 type requestProtocolState struct {
-	finish       any
-	finishAt     *int64
-	ended        bool
-	timestamps   []int64
-	capture      map[string]any
-	arrivals     []map[string]any
-	engineTiming []map[string]any
-	usage        map[string]any
-	labUsage     map[string]any
-	httpResponse map[string]any
-	content      strings.Builder
-	reasoning    strings.Builder
+	finish             any
+	finishAt           *int64
+	ended              bool
+	timestamps         []int64
+	capture            map[string]any
+	arrivals           []map[string]any
+	engineTiming       []map[string]any
+	usage              map[string]any
+	labUsage           map[string]any
+	httpResponse       map[string]any
+	content            strings.Builder
+	reasoning          strings.Builder
+	hasContentEvents   bool
+	hasReasoningEvents bool
 }
 
 func applyActiveResponseEvent(kind string, mono int64, startEv, data map[string]any, p *requestProtocolState) error {
@@ -65,8 +67,10 @@ func applyActiveResponseEvent(kind string, mono int64, startEv, data map[string]
 		case "lab_usage":
 			p.labUsage = data
 		case "content":
+			p.hasContentEvents = true
 			p.content.WriteString(data["text"].(string))
 		case "reasoning":
+			p.hasReasoningEvents = true
 			p.reasoning.WriteString(data["text"].(string))
 		case "finish":
 			if p.finish != nil {
@@ -86,7 +90,8 @@ func applyActiveResponseEvent(kind string, mono int64, startEv, data map[string]
 }
 
 func verifyTerminalAgainstProtocol(data map[string]any, p *requestProtocolState) error {
-	if data["content"] != p.content.String() || data["reasoning"] != p.reasoning.String() {
+	if (p.hasContentEvents && data["content"] != p.content.String()) ||
+		(p.hasReasoningEvents && data["reasoning"] != p.reasoning.String()) {
 		return NewEvidenceError("terminal_text_differs_from_events")
 	}
 	tSend, _ := asNonNegInt(data["t_send_ns"])
@@ -107,18 +112,22 @@ func verifyTerminalAgainstProtocol(data map[string]any, p *requestProtocolState)
 		}
 	}
 	if p.capture != nil {
-		var first, answer any
 		if len(p.arrivals) > 0 {
-			first = p.arrivals[0]["monotonic_ns"]
-		}
-		for _, a := range p.arrivals {
-			if a["channel"] == "content" {
-				answer = a["monotonic_ns"]
-				break
+			first := p.arrivals[0]["monotonic_ns"]
+			var answer any
+			for _, a := range p.arrivals {
+				if a["channel"] == "content" {
+					answer = a["monotonic_ns"]
+					break
+				}
 			}
-		}
-		if !ValuesEqual(first, data["t_first_content_ns"]) || !ValuesEqual(answer, data["t_first_answer_ns"]) {
-			return NewEvidenceError("arrival_first_timestamp_mismatch")
+			if !ValuesEqual(first, data["t_first_content_ns"]) || !ValuesEqual(answer, data["t_first_answer_ns"]) {
+				return NewEvidenceError("arrival_first_timestamp_mismatch")
+			}
+		} else if bi, hasBI := asMap(data["block_intervals"]); hasBI {
+			if cnt, ok := asNonNegInt(bi["count"]); ok && cnt > 0 && data["t_first_content_ns"] == nil {
+				return NewEvidenceError("arrival_first_timestamp_mismatch")
+			}
 		}
 	}
 	for _, r := range p.engineTiming {

@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -13,17 +14,11 @@ import (
 )
 
 func parseAssetsSnapshot(assets AssetsState) (*inferyard.AssetScan, *ApiError) {
-	if assets.Parsed != nil {
-		return assets.Parsed, nil
-	}
-	if len(assets.Snapshot) == 0 {
-		return nil, nil
-	}
-	parsed, err := inferyard.ParseAssetScan(assets.Snapshot)
+	parsed, err := assets.AssetScan()
 	if err != nil {
 		return nil, &ApiError{Code: "cli_error", Message: l10n.TR("core.registry.err.asset_snapshot_unreadable")}
 	}
-	return &parsed, nil
+	return parsed, nil
 }
 
 func appendScannedRegistryModels(scanned *inferyard.AssetScan, models map[string]int, data *registryData) {
@@ -186,6 +181,10 @@ func (s *Service) mergeCompletedModelDownloads(tasks []DownloadTask, u UserSetti
 }
 
 func applyManagedEntryMetadata(entry *registryEntry, insideWS bool) {
+	applyManagedEntryMetadataWithDB(entry, insideWS, nil)
+}
+
+func applyManagedEntryMetadataWithDB(entry *registryEntry, insideWS bool, wsDB *store.WorkspaceDB) {
 	entry.engine.InstallMode = "external"
 	if entry.installation != "" {
 		entry.engine.Version = readInstallationVersion(entry.path)
@@ -193,7 +192,7 @@ func applyManagedEntryMetadata(entry *registryEntry, insideWS bool) {
 		entry.engine.Version = readLlamaPrepareSourceVersion(*entry)
 	}
 	for _, dir := range []string{filepath.Dir(entry.path), filepath.Dir(filepath.Dir(entry.path))} {
-		if receipt, found := readManagedEngineReceipt(dir); found {
+		if receipt, found := readManagedEngineReceiptPersistent(wsDB, dir); found {
 			entry.engine.Managed, entry.engine.InstallMode = true, receipt.InstallMode
 			if receipt.InstallMode == managedEngineVenvInstallMode {
 				if liveVer := readVenvPackageVersion(*entry, receipt.Family); liveVer != "" {

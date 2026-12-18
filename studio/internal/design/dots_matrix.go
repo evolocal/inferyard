@@ -15,7 +15,51 @@ const (
 	defaultDotMatrixSize = float32(20)
 	defaultDotMatrixGlow = 0.72
 	reducedMotionLoopPos = 0.25
+	maxDotMatrixStates   = 128
 )
+
+type dotMatrixStateCache struct {
+	seq     uint64
+	entries map[string]*dotMatrixCacheEntry
+}
+
+type dotMatrixCacheEntry struct {
+	state    dotMatrixState
+	lastUsed uint64
+}
+
+func lookupDotMatrixState(key string) *dotMatrixState {
+	cache := windowState("design.dots_matrix_states", func() dotMatrixStateCache {
+		return dotMatrixStateCache{entries: map[string]*dotMatrixCacheEntry{}}
+	})
+	if cache == nil {
+		return nil
+	}
+	if cache.entries == nil {
+		cache.entries = map[string]*dotMatrixCacheEntry{}
+	}
+	cache.seq++
+	if ent, ok := cache.entries[key]; ok {
+		ent.lastUsed = cache.seq
+		return &ent.state
+	}
+	if len(cache.entries) >= maxDotMatrixStates {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k, v := range cache.entries {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey, oldestSeq, first = k, v.lastUsed, false
+			}
+		}
+		if !first {
+			delete(cache.entries, oldestKey)
+		}
+	}
+	ent := &dotMatrixCacheEntry{lastUsed: cache.seq}
+	cache.entries[key] = ent
+	return &ent.state
+}
 
 type DotMatrixOptions struct {
 	Key         string
@@ -180,8 +224,6 @@ func dotTrackProgress(tr *dots.Track, hasStart bool, startMs, nowMs, speed float
 	return dots.Clamp01(((nowMs - startMs) * speed) / tr.DurationMs)
 }
 
-type dotMatrixStateKey string
-
 func DotMatrix(opts DotMatrixOptions) ui.Element {
 	c := ui.Current()
 	t := TokensOf()
@@ -260,7 +302,7 @@ func DotMatrix(opts DotMatrixOptions) ui.Element {
 
 	var st *dotMatrixState
 	if opts.Key != "" {
-		st = windowState(dotMatrixStateKey(opts.Key), func() dotMatrixState { return dotMatrixState{} })
+		st = lookupDotMatrixState(opts.Key)
 	}
 	if st == nil {
 		st = &dotMatrixState{}

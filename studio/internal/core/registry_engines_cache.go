@@ -13,6 +13,7 @@ import (
 type enginesCacheKey struct {
 	locale        string
 	settingsHash  uint64
+	rootsHash     uint64
 	downloadsHash uint64
 	checksMutSeq  uint64
 	manifestGen   uint64
@@ -116,7 +117,16 @@ func hashEngineDownloads(tasks []DownloadTask) uint64 {
 	return h.Sum64()
 }
 
-func (s *Service) makeEnginesCacheKey(u UserSettings, tasks []DownloadTask) enginesCacheKey {
+func hashEngineRoots(roots []string) uint64 {
+	h := fnv.New64a()
+	fnvWriteU64(h, uint64(len(roots)))
+	for _, r := range roots {
+		fnvWriteStr(h, r)
+	}
+	return h.Sum64()
+}
+
+func (s *Service) makeEnginesCacheKey(u UserSettings, tasks []DownloadTask, roots []string) enginesCacheKey {
 	settingsHash := hashRegistrySettings(u)
 	if s.paths != nil && len(s.paths.ReadOnlyEngines) > 0 {
 		h := fnv.New64a()
@@ -129,6 +139,7 @@ func (s *Service) makeEnginesCacheKey(u UserSettings, tasks []DownloadTask) engi
 	return enginesCacheKey{
 		locale:        l10n.CurrentLocale(),
 		settingsHash:  settingsHash,
+		rootsHash:     hashEngineRoots(roots),
 		downloadsHash: hashEngineDownloads(tasks),
 		checksMutSeq:  s.checkMutSeq.Load(),
 		manifestGen:   manifestCacheGen.Load(),
@@ -216,12 +227,7 @@ func (s *Service) storeEnginesSnapCache(key enginesCacheKey, watched []registryW
 	s.caches.mu.Unlock()
 }
 
-func (s *Service) scanRegistryEnginesUncached(u UserSettings, tasks []DownloadTask, customRoots func(string) []string, wsEngines string) ([]registryEntry, []string, []string, []string) {
-	rootsFor := customRoots
-	if rootsFor == nil {
-		rootsFor = EngineRoots
-	}
-	roots := rootsFor(str(u.WorkspaceRoot))
+func (s *Service) scanRegistryEnginesUncached(u UserSettings, tasks []DownloadTask, roots []string, wsEngines string) ([]registryEntry, []string, []string) {
 	entries, visitedDirs := scanEngineBinariesWithDirs(roots...)
 	engineIdx := indexScannedEngines(entries, roots, u)
 	tmp := registryData{engines: entries}
@@ -238,12 +244,12 @@ func (s *Service) scanRegistryEnginesUncached(u UserSettings, tasks []DownloadTa
 		return a.modified.After(b.modified)
 	})
 	nameEntries(entries, true)
-	applyManagedEngineMetadata(entries, wsEngines)
+	applyManagedEngineMetadataWithDB(entries, wsEngines, s.workspaceDBForEngineCache())
 	s.applyVerifiedEngineChecks(entries)
 	if len(entries) > 0 && !entries[0].downloaded.IsZero() {
 		entries[0].engine.LatestDownload = true
 	}
-	return entries, installations, roots, visitedDirs
+	return entries, installations, visitedDirs
 }
 
 func (s *Service) mergeCompletedEngineDownloads(tasks []DownloadTask, u UserSettings, engines map[string]int, data *registryData) {
@@ -270,20 +276,18 @@ func (s *Service) mergeCompletedEngineDownloads(tasks []DownloadTask, u UserSett
 // models, PolyStrata model configs, source receipts, or disk free metrics.
 func (s *Service) registryEngines() []registryEntry {
 	u, tasks := s.snapshotEnginesInputs()
-	customRoots := s.getRegistryRoots()
-	useCache := customRoots == nil
-	var key enginesCacheKey
-	if useCache {
-		key = s.makeEnginesCacheKey(u, tasks)
-		if engines, _, _, ok := s.lookupEnginesSnapCache(key); ok {
-			return engines
-		}
+	rootsFor := s.getRegistryRoots()
+	if rootsFor == nil {
+		rootsFor = EngineRoots
+	}
+	roots := rootsFor(str(u.WorkspaceRoot))
+	key := s.makeEnginesCacheKey(u, tasks, roots)
+	if engines, _, _, ok := s.lookupEnginesSnapCache(key); ok {
+		return engines
 	}
 	wsEngines := workspaceEnginesRoot(u, s.paths)
-	entries, installations, roots, visitedDirs := s.scanRegistryEnginesUncached(u, tasks, customRoots, wsEngines)
-	if useCache {
-		watched := collectEngineOnlyWatched(roots, visitedDirs, wsEngines, s.paths, installations, entries)
-		s.storeEnginesSnapCache(key, watched, entries, installations, visitedDirs)
-	}
+	entries, installations, visitedDirs := s.scanRegistryEnginesUncached(u, tasks, roots, wsEngines)
+	watched := collectEngineOnlyWatched(roots, visitedDirs, wsEngines, s.paths, installations, entries)
+	s.storeEnginesSnapCache(key, watched, entries, installations, visitedDirs)
 	return entries
 }

@@ -2,18 +2,13 @@ package core
 
 import (
 	"cmp"
-	"encoding/json"
 	"inferyard/internal/preparation"
+	"inferyard/internal/supervisor"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
-	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
-	"runtime"
-	"sort"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -60,47 +55,12 @@ func configureEngineProcess(cmd *exec.Cmd, startup Startup) error {
 		return nil
 	}
 	cmd.Dir = startup.WorkingDirectory
-	environment := map[string]string{}
-	for _, pair := range os.Environ() {
-		if key, value, ok := strings.Cut(pair, "="); ok && key != "" && !proctree.IsBlockedEnv(key, value) {
-			environment[key] = value
-		}
-	}
-	if runtime.GOOS != "windows" && len(environment["TMPDIR"]) > 60 {
-		if info, err := os.Stat("/tmp"); err == nil && info.IsDir() {
-			environment["TMPDIR"] = "/tmp"
-		}
-	}
-	for key, value := range startup.Environment {
-		if !proctree.IsBlockedEnv(key, value) {
-			environment[key] = value
-		}
-	}
-	if startup.Family == "vllm" && !startup.LANAccess {
-		if strings.TrimSpace(environment["VLLM_HOST_IP"]) == "" {
-			environment["VLLM_HOST_IP"] = "127.0.0.1"
-		}
-		if strings.TrimSpace(environment["GLOO_SOCKET_IFNAME"]) == "" {
-			for _, name := range []string{"lo0", "lo"} {
-				if iface, err := net.InterfaceByName(name); err == nil && iface.Flags&net.FlagLoopback != 0 {
-					environment["GLOO_SOCKET_IFNAME"] = name
-					break
-				}
-			}
-		}
-	}
-	environment = preparation.ApplyFastStartEnvDefaults(startup.Family, environment)
-	keys := make([]string, 0, len(environment))
-	for key, value := range environment {
-		if !proctree.IsBlockedEnv(key, value) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	cmd.Env = make([]string, 0, len(keys))
-	for _, key := range keys {
-		cmd.Env = append(cmd.Env, key+"="+environment[key])
-	}
+	cmd.Env = supervisor.SanitizeProcessEnv(supervisor.EnvOptions{
+		Overrides:      startup.Environment,
+		Family:         startup.Family,
+		LANAccess:      startup.LANAccess,
+		ApplyFastStart: true,
+	})
 	return proctree.IsolateProcess(cmd)
 }
 
@@ -112,11 +72,11 @@ func ownerProcesses(owner engineOwner) []engineProcessIdentity {
 	return append([]engineProcessIdentity{{PID: owner.PID, StartTicks: owner.StartTicks}}, owner.Workers...)
 }
 
-func (s *Service) refreshEngineTree(owner *engineOwner, path string) error {
-	return s.refreshEngineTreeMode(owner, path, false)
+func (s *Service) refreshEngineTree(owner *engineOwner, ref engineOwnerRef) error {
+	return s.refreshEngineTreeMode(owner, ref, false)
 }
 
-func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowExitedRootGroup bool) error {
+func (s *Service) refreshEngineTreeMode(owner *engineOwner, ref engineOwnerRef, allowExitedRootGroup bool) error {
 	if !owner.Local {
 		return nil
 	}
@@ -132,8 +92,8 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 	if reflect.DeepEqual(next, *owner) {
 		return nil
 	}
-	if path != "" {
-		if err := replaceEngineOwner(path, *owner, next); err != nil {
+	if !ref.empty() {
+		if err := s.replaceEngineOwnerRef(ref, *owner, next); err != nil {
 			return err
 		}
 	}
@@ -141,33 +101,12 @@ func (s *Service) refreshEngineTreeMode(owner *engineOwner, path string, allowEx
 	return nil
 }
 
-func replaceEngineOwner(path string, expected, next engineOwner) error {
-	unlock, err := lockEngineOwner(path)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var current engineOwner
-	if json.Unmarshal(raw, &current) != nil || !reflect.DeepEqual(current, expected) {
-		return os.ErrInvalid
-	}
-	raw, err = json.Marshal(next)
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(filepath.Dir(path), path, raw, 0)
+func (s *Service) ownedTreeAlive(owner *engineOwner, ref engineOwnerRef) (bool, error) {
+	return s.ownedTreeAliveMode(owner, ref, false)
 }
 
-func (s *Service) ownedTreeAlive(owner *engineOwner, path string) (bool, error) {
-	return s.ownedTreeAliveMode(owner, path, false)
-}
-
-func (s *Service) ownedTreeAliveMode(owner *engineOwner, path string, allowExitedRootGroup bool) (bool, error) {
-	if err := s.refreshEngineTreeMode(owner, path, allowExitedRootGroup); err != nil {
+func (s *Service) ownedTreeAliveMode(owner *engineOwner, ref engineOwnerRef, allowExitedRootGroup bool) (bool, error) {
+	if err := s.refreshEngineTreeMode(owner, ref, allowExitedRootGroup); err != nil {
 		return false, err
 	}
 	alive := false
@@ -181,8 +120,9 @@ func (s *Service) ownedTreeAliveMode(owner *engineOwner, path string, allowExite
 	return alive, nil
 }
 
-func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.Signal, allowExitedRootGroup bool) error {
-	if err := s.refreshEngineTreeMode(owner, path, allowExitedRootGroup); err != nil {
+func (s *Service) signalEngineTreeMode(owner *engineOwner, ref engineOwnerRef, sig os.Signal, allowExitedRootGroup bool) error {
+	proctree.InvalidateTableCache()
+	if err := s.refreshEngineTreeMode(owner, ref, allowExitedRootGroup); err != nil {
 		return err
 	}
 	for _, p := range ownerProcesses(*owner) {
@@ -207,17 +147,17 @@ func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.S
 	return nil
 }
 
-func (s *Service) terminateOwnedTree(owner *engineOwner, path string) *ApiError {
-	return s.terminateOwnedTreeMode(owner, path, false)
+func (s *Service) terminateOwnedTree(owner *engineOwner, ref engineOwnerRef) *ApiError {
+	return s.terminateOwnedTreeMode(owner, ref, false)
 }
 
-func (s *Service) terminateOwnedTreeMode(owner *engineOwner, path string, liveSession bool) *ApiError {
-	_, apiErr := s.terminateOwnedTreeWithWait(owner, path, liveSession, nil)
+func (s *Service) terminateOwnedTreeMode(owner *engineOwner, ref engineOwnerRef, liveSession bool) *ApiError {
+	_, apiErr := s.terminateOwnedTreeWithWait(owner, ref, liveSession, nil)
 	return apiErr
 }
 
-func (s *Service) waitOwnedTreeExit(owner *engineOwner, path string, groupVerified bool, timeout time.Duration, waitCh <-chan error, reaped bool) (alive, nextReaped bool, err error) {
-	alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+func (s *Service) waitOwnedTreeExit(owner *engineOwner, ref engineOwnerRef, groupVerified bool, timeout time.Duration, waitCh <-chan error, reaped bool) (alive, nextReaped bool, err error) {
+	alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified)
 	if err != nil || !alive {
 		return alive, reaped, err
 	}
@@ -235,17 +175,17 @@ func (s *Service) waitOwnedTreeExit(owner *engineOwner, path string, groupVerifi
 			reaped = true
 		case <-ticker.C:
 		case <-timer.C:
-			alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+			alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified)
 			return alive, reaped, err
 		}
-		alive, err = s.ownedTreeAliveMode(owner, path, groupVerified)
+		alive, err = s.ownedTreeAliveMode(owner, ref, groupVerified)
 		if err != nil || !alive {
 			return alive, reaped, err
 		}
 	}
 }
 
-func (s *Service) terminateOwnedTreeWithWait(owner *engineOwner, path string, liveSession bool, waitCh <-chan error) (bool, *ApiError) {
+func (s *Service) terminateOwnedTreeWithWait(owner *engineOwner, ref engineOwnerRef, liveSession bool, waitCh <-chan error) (bool, *ApiError) {
 	termTimeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
 	killTimeout := min(termTimeout, maxKillStopTimeout)
 	groupVerified := liveSession
@@ -257,13 +197,13 @@ func (s *Service) terminateOwnedTreeWithWait(owner *engineOwner, path string, li
 		{sig: syscall.SIGTERM, timeout: termTimeout},
 		{sig: os.Kill, timeout: killTimeout},
 	} {
-		if err := s.signalEngineTreeMode(owner, path, step.sig, groupVerified); err != nil {
+		if err := s.signalEngineTreeMode(owner, ref, step.sig, groupVerified); err != nil {
 			return reaped, orphanIdentityError()
 		}
 		groupVerified = true
 		var alive bool
 		var err error
-		alive, reaped, err = s.waitOwnedTreeExit(owner, path, groupVerified, step.timeout, waitCh, reaped)
+		alive, reaped, err = s.waitOwnedTreeExit(owner, ref, groupVerified, step.timeout, waitCh, reaped)
 		if err != nil {
 			return reaped, orphanIdentityError()
 		}
@@ -306,7 +246,7 @@ func (s *Service) refreshEntryTree(e *engineEntry) error {
 	if e == nil {
 		return nil
 	}
-	err := s.refreshEngineTree(&e.owner, e.ownerPath)
+	err := s.refreshEngineTree(&e.owner, e.ownerRef)
 	s.syncEntryPIDSnapshot(e)
 	return err
 }
@@ -315,5 +255,5 @@ func (s *Service) finishEngineTree(e *engineEntry) *ApiError {
 	if !e.state.Local {
 		return nil
 	}
-	return s.terminateOwnedTreeMode(&e.owner, e.ownerPath, true)
+	return s.terminateOwnedTreeMode(&e.owner, e.ownerRef, true)
 }

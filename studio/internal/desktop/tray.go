@@ -241,6 +241,11 @@ func (c *TrayController) UpdateStatus(status TrayEngineStatus) {
 	if status.State == "" {
 		status.State = TrayEngineIdle
 	}
+	if status.Downloads.ActiveCount > 0 && status.Downloads.ProgressPct >= 0 {
+		status.Downloads.ProgressPct = QuantizeTrayProgress(status.Downloads.ProgressPct)
+	}
+	fp := trayStatusFingerprint(status)
+	locale := l10n.CurrentLocale()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -249,8 +254,16 @@ func (c *TrayController) UpdateStatus(status TrayEngineStatus) {
 	c.status = status
 	needed := c.trayNeededLocked()
 	checkCleanup := c.tray != nil && !c.enabled && !c.status.HasActive() && !c.hiddenToTray
+	unchanged := needed && !checkCleanup && c.tray != nil && c.hasRendered &&
+		c.lastRendered.tray == c.tray &&
+		c.lastRendered.fingerprint == fp &&
+		c.lastRendered.localeEpoch == c.localeEpoch &&
+		c.lastRendered.locale == locale
 	win := c.hooks.win
 	c.mu.Unlock()
+	if unchanged {
+		return
+	}
 	if checkCleanup && (win == nil || win.IsVisible()) {
 		c.mu.Lock()
 		var oldTray TrayIcon

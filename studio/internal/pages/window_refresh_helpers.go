@@ -201,15 +201,7 @@ func (s *viewState) isHeadlessView() bool {
 	return s.win == nil && s.updateWindow == nil
 }
 
-func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
-	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
-	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
-	if b.sweepsError == nil {
-		s.reconcileOpenedSweeps(b)
-	} else {
-		s.sweeps = nil
-		s.markSweepsChanged()
-	}
+func (s *viewState) applyHydratedTaskDetails(b refreshBatch) {
 	prevActiveID := runTaskDetailID(s.activeRunDetail)
 	s.runProgress, s.activeRunDetail = b.runProgress, b.activeRunDetail
 	if s.detailID == "" {
@@ -225,6 +217,18 @@ func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
 		}
 		s.detailError = b.detailError
 	}
+}
+
+func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
+	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
+	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
+	if b.sweepsError == nil {
+		s.reconcileOpenedSweeps(b)
+	} else {
+		s.sweeps = nil
+		s.markSweepsChanged()
+	}
+	s.applyHydratedTaskDetails(b)
 }
 
 func (s *viewState) applyRefreshHistoryAndReports(b refreshBatch, mask refreshMask) {
@@ -302,11 +306,79 @@ func (s *viewState) applyRefreshNodeAndProgress(b refreshBatch, mask refreshMask
 	s.applyEnvironmentState(b.envState)
 }
 
+func (s *viewState) pageNeedsDiscovery() bool {
+	switch canonicalPageID(s.selected) {
+	case "services", "benchmarks", "chat":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *viewState) syncDiscoveryForReadyCLI(ready core.Readiness) {
 	if cliKey := emptyText(ready.CLI.Path) + "|" + emptyText(ready.CLI.Version) + "|" + ready.CLI.Status; cliKey != s.discoveryCLI {
 		s.discoveryCLI, s.discoveryLoaded = cliKey, false
 	}
-	if s.service != nil && !s.discoveryLoaded && !s.discovering {
+	if s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery() {
 		s.refreshDiscovery()
+	}
+}
+
+func eventsNeedRuntimeSlicePoll(events []core.Event) bool {
+	for _, ev := range events {
+		switch ev.Type {
+		case "node.updated", "node.switched", "node.service.updated", "node.service.exited", "service.exit", "job.updated":
+			return true
+		case "node.job.updated":
+			if !nodeJobEventProgressOnly(ev.Data) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *viewState) recordHiddenWake(events []core.Event, reset bool) {
+	mask := refreshMaskFor(events, reset)
+	if mask == refreshNone {
+		mask = refreshCore
+	}
+	chatDirty := false
+	for _, ev := range events {
+		if ev.Type == "chat.updated" {
+			chatDirty = true
+		}
+		if ev.Type == "remote_report.imported" || (ev.Type == "node.job.updated" && nodeJobEventTerminal(ev.Data)) {
+			mask |= refreshReports
+		}
+	}
+	s.hiddenMu.Lock()
+	s.hiddenMask |= mask
+	if chatDirty {
+		s.hiddenChatDirty = true
+	}
+	s.hiddenMu.Unlock()
+	s.hiddenDirty.Store(true)
+}
+
+func (s *viewState) takeHiddenPending() (refreshMask, bool, bool) {
+	s.hiddenMu.Lock()
+	mask, chatDirty := s.hiddenMask, s.hiddenChatDirty
+	s.hiddenMask, s.hiddenChatDirty = refreshNone, false
+	s.hiddenMu.Unlock()
+	dirty := s.hiddenDirty.Swap(false)
+	return mask, chatDirty, dirty
+}
+
+func (s *viewState) flushHiddenCatchUp(mask refreshMask, chatDirty bool) {
+	if s.service == nil || (s.ctx != nil && s.ctx.Err() != nil) {
+		return
+	}
+	if chatDirty {
+		snap := s.service.ChatSnapshot()
+		s.updateViewIfActive(func() { s.applyChatSnapshot(snap) })
+	}
+	if mask != refreshNone {
+		s.refreshMask(mask)
 	}
 }

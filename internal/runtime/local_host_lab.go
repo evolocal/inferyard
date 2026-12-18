@@ -261,7 +261,7 @@ func bindLabFiles(ctx context.Context, cfg map[string]any) (config.FileIdentity,
 		if _, roleOK := labRoleOrder[role]; !roleOK || pathStr == "" || !isHex64String(sha) || !bytesOK || wantBytes <= 0 {
 			return config.FileIdentity{}, config.FileIdentity{}, nil, nil, &evidence.PreflightError{Code: "lab_asset_invalid"}
 		}
-		fid, err := config.HashFile(ctx, pathStr, sha)
+		fid, err := config.HashFileCached(ctx, pathStr, sha)
 		if err != nil {
 			return config.FileIdentity{}, config.FileIdentity{}, nil, nil, err
 		}

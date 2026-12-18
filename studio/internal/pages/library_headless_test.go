@@ -3,7 +3,9 @@ package pages
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -100,6 +102,30 @@ func newLibraryDownloadService(t *testing.T) (*core.Service, string, *sync.Mutex
 		cfgPath := filepath.Join(outDir, "model.json")
 		writeTestFile(t, cfgPath, []byte(`{"exe":"/bin/true","args":[]}`))
 		return map[string]any{"installation_path": opts.InstallationPath, "model_config_path": cfgPath}, nil
+	}))
+	t.Cleanup(core.SetTestResolveModelURL(func(_ context.Context, opts provisioning.ModelResolveOptions) (provisioning.ModelResolve, error) {
+		parsed, err := provisioning.ParseResolvableSource(opts.URL, opts.Kind)
+		if err != nil {
+			return provisioning.ModelResolve{}, err
+		}
+		const rev = "0123456789abcdef0123456789abcdef01234567"
+		mode := "blob"
+		if parsed.Kind == "directory" {
+			mode = "tree"
+		}
+		pinnedURL := fmt.Sprintf("https://%s/%s/%s/%s", parsed.Host(), parsed.Repository, mode, rev)
+		if parsed.Path != "" {
+			pinnedURL += "/" + parsed.Path
+		}
+		filename := path.Base(parsed.Path)
+		if parsed.Path == "" {
+			filename = path.Base(parsed.Repository)
+		}
+		return provisioning.ModelResolve{
+			Definition: provisioning.ModelResolveDefinition, Kind: parsed.Kind,
+			Platform: parsed.Platform, Repository: parsed.Repository, Revision: rev, Path: parsed.Path,
+			PinnedURL: pinnedURL, DownloadURL: pinnedURL, Filename: filename,
+		}, nil
 	}))
 	t.Cleanup(core.SetTestAcquireModel(func(_ context.Context, opts provisioning.ModelAcquireOptions) (map[string]any, error) {
 		recordCall("model", "acquire", "--source", opts.Source, "--out", opts.OutDir)

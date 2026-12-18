@@ -4,6 +4,7 @@ import (
 	"context"
 	"iter"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -49,6 +50,7 @@ type navigationViewState struct {
 	announcedPage, promptPage                                 string
 	announcedErrors                                           map[string]bool
 	scrolls                                                   map[string]*ui.ScrollState
+	scrollOrder                                               []string
 	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen bool
 	pendingNavAction                                          func()
 	libraryHwExpanded                                         bool
@@ -426,6 +428,11 @@ type refreshRuntimeState struct {
 	snapshotMu            sync.Mutex
 	snapshotSeq           uint64
 	appliedSnapshotSeq    uint64
+	windowHidden          atomic.Bool
+	hiddenDirty           atomic.Bool
+	hiddenMu              sync.Mutex
+	hiddenMask            refreshMask
+	hiddenChatDirty       bool
 	updateWindow          func(func())
 	workRefreshHook       func(refreshMask)
 	runtimeRead           runtimeReadState

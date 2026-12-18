@@ -2,6 +2,8 @@ package platforms
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -126,10 +128,10 @@ func deviceNextSteps(recommendation map[string]any) []map[string]any {
 
 // InspectDeviceReport builds the device_preflight.v1 JSON document matching device_preflight.py:inspect_device.
 func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, diskPath string) (map[string]any, error) {
-	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil)
+	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil, nil)
 }
 
-func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any)) (map[string]any, error) {
+func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any), preScannedModels []map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -144,15 +146,24 @@ func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath 
 		modelsErr error
 		wg        sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		models, modelsErr = DiscoverModels(ctx, roots, modelPath)
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = loadStarterCatalog()
-	}()
+	if preScannedModels != nil {
+		models = preScannedModels
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = loadStarterCatalog()
+		}()
+	} else {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			models, modelsErr = DiscoverModels(ctx, roots, modelPath)
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = loadStarterCatalog()
+		}()
+	}
 
 	hardware, err := HardwareSnapshot(ctx, diskPath)
 	wg.Wait()
@@ -263,8 +274,11 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if opts.ModelCache != nil {
+		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
+	}
 	roots, diskPath := deviceScanInputs(opts)
-	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary)
+	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary, opts.PreScannedModels)
 	if err != nil {
 		return nil, err
 	}
@@ -311,4 +325,40 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 		Limitations:  limitations,
 		Details:      report,
 	}, nil
+}
+
+// ValidateDevicePreflightDetails verifies the in-process device_preflight.v1 details map
+// directly without marshaling and re-parsing a JSON envelope.
+func ValidateDevicePreflightDetails(details map[string]any) error {
+	if details == nil {
+		return errors.New("missing device preflight details")
+	}
+	if kind, _ := details["kind"].(string); kind != "device_preflight.v1" {
+		return errors.New("unsupported device preflight kind")
+	}
+	for _, key := range []string{"hardware", "recommendation", "platform_capabilities"} {
+		if m, ok := details[key].(map[string]any); !ok || m == nil {
+			return fmt.Errorf("invalid device field %s", key)
+		}
+	}
+	switch m := details["models"].(type) {
+	case []map[string]any:
+		if m == nil {
+			return errors.New("invalid device field models")
+		}
+	case []any:
+		if m == nil {
+			return errors.New("invalid device field models")
+		}
+	default:
+		return errors.New("invalid device field models")
+	}
+	for _, optKey := range []string{"starter_recommendation", "process_interference"} {
+		if raw, exists := details[optKey]; exists && raw != nil {
+			if _, ok := raw.(map[string]any); !ok {
+				return fmt.Errorf("invalid device field %s", optKey)
+			}
+		}
+	}
+	return nil
 }

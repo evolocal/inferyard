@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"inferyard/internal/embedded"
-	"inferyard/internal/extensions"
 	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
@@ -248,18 +247,14 @@ func writeJSON(w io.Writer, value any) error {
 	return enc.Encode(value)
 }
 
-func runInternalCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runInternalCommand(args []string, _ io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory, extension-guard, matrix-run)")
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory, matrix-run)")
 		return 2
 	}
 	switch args[0] {
 	case "sample-memory":
 		return runInternalSampleMemory(args[1:], stdout, stderr)
-	case "extension-guard":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return extensions.RunExtensionGuardWorker(ctx, args[1:], stdin, stdout, stderr)
 	case "matrix-run":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

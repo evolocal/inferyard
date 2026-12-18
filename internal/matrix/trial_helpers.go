@@ -9,10 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
 	"inferyard/internal/config"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/hostlock"
@@ -143,6 +141,23 @@ func isProcessGoneError(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "service_process_unavailable"
 }
 
+// BuildVerifiedReport verifies raw run evidence manifests and builds the studio.json v3
+// document strictly in memory without writing temporary report files to disk.
+func BuildVerifiedReport(ctx context.Context, runPaths []string) (map[string]any, error) {
+	for _, runPath := range runPaths {
+		lims, err := evidence.VerifyManifest(runPath)
+		if err != nil {
+			return nil, fmt.Errorf("raw evidence verification failed: %w", err)
+		}
+		for _, lim := range lims {
+			if lim == "manifest_missing_unsealed_run" {
+				return nil, errors.New("raw evidence verification failed")
+			}
+		}
+	}
+	return reporting.BuildStudioReportContext(ctx, runPaths)
+}
+
 // ExportVerifiedReport verifies raw run evidence manifests and writes <outDir>/studio.json.
 func ExportVerifiedReport(ctx context.Context, runPaths []string, outDir string) (string, error) {
 	for _, runPath := range runPaths {
@@ -188,19 +203,6 @@ func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error)
 	}
 	p := reusedEP.ServerPID
 	return port, &p, reusedEP.ServedModel, nil
-}
-
-func saveJobReceipt(jobDir, jobID, runPath, state string) {
-	doc := map[string]any{
-		"job_id":      jobID,
-		"state":       state,
-		"status":      state,
-		"run_path":    runPath,
-		"finished_at": nowISO(time.Now),
-	}
-	if raw, err := canonicaljson.MarshalCompact(doc); err == nil {
-		_ = evidence.AtomicBytes(filepath.Join(jobDir, "job.json"), raw)
-	}
 }
 
 func mapJobFailure(ctx context.Context, err error) (TrialOutcome, error) {

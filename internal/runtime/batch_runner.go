@@ -5,14 +5,18 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"runtime"
 	"slices"
+	"time"
 
 	"inferyard/internal/adapters"
 	"inferyard/internal/analysis"
 	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 // BatchRunOptions configures ExecuteBatchRun for both `run --plan` and `resume --from-run`.
@@ -34,6 +38,7 @@ type BatchRunOptions struct {
 	LockPath        string
 	StatePath       string
 	EngineLogPath   string
+	WorkspaceDB     *store.WorkspaceDB
 
 	// Optional test hooks / dependency injection.
 	AdapterFactory      AdapterFactoryFunc
@@ -150,6 +155,35 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 		live = evidence.NewLiveEventEmitter(nil)
 	}
 
+	batchID := filepath.Base(state.Root)
+	batchPath := state.Root
+	if resolvedRoot, rErr := filepath.EvalSymlinks(state.Root); rErr == nil {
+		batchPath = filepath.Clean(resolvedRoot)
+	}
+	planSHA := asString(state.Plan["plan_sha256"])
+	if planSHA == "" {
+		if rawPlan, mErr := canonicaljson.MarshalCompact(state.Plan); mErr == nil {
+			planSHA = evidence.SHA256Bytes(rawPlan)
+		}
+	}
+	batchKind := "benchmark"
+	if asString(asMap(state.Plan["experiment"])["profile"]) == "context-speed.v1" {
+		batchKind = "context_speed"
+	}
+	if opts.WorkspaceDB != nil {
+		bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = opts.WorkspaceDB.UpsertBatch(bCtx, store.BatchRecord{
+			BatchID:    batchID,
+			BatchPath:  batchPath,
+			Kind:       batchKind,
+			PlanSHA256: planSHA,
+			ModelName:  asString(asMap(bound.Config["model"])["display_name"]),
+			EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
+			Status:     "running",
+		})
+		bCancel()
+	}
+
 	recConfirm, recToken, recNote := opts.RecoveryConfirm, opts.RecoveryToken, opts.RecoveryNote
 	for _, trial := range decision.SelectedTrials {
 		wall, bErr := RemainingBudget(state.Plan, hist)
@@ -180,6 +214,8 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			WallBudgetSeconds: &wall, ScoringContext: scoringCtx,
 			SourceIdentity: invocationSourceID, LiveEvents: live,
 			EngineLogPath: opts.EngineLogPath,
+			WorkspaceDB:   opts.WorkspaceDB,
+			BatchID:       batchID,
 		})
 		if runErr != nil {
 			return BatchOutcome{}, runErr
@@ -214,6 +250,20 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 		status, code = "finished", 0
 	} else if isResume {
 		status, code = "resumed_subset", 0
+	}
+	if opts.WorkspaceDB != nil {
+		bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = opts.WorkspaceDB.UpsertBatch(bCtx, store.BatchRecord{
+			BatchID:    batchID,
+			BatchPath:  batchPath,
+			Kind:       batchKind,
+			PlanSHA256: planSHA,
+			ModelName:  asString(asMap(bound.Config["model"])["display_name"]),
+			EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
+			Status:     status,
+			FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		})
+		bCancel()
 	}
 	return BatchOutcome{
 		Code: code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,

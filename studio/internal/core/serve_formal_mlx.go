@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"inferyard/internal/engines"
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
@@ -17,31 +16,6 @@ func standalonePlanFilename(formal bool) string {
 		return "serve-plan-formal.json"
 	}
 	return "serve-plan.json"
-}
-
-func parsePreparedServePlanDoc(doc map[string]any) (inferyard.ServePlan, bool, error) {
-	if len(doc) == 0 {
-		return inferyard.ServePlan{}, false, nil
-	}
-	clean := make(map[string]any, len(doc))
-	for k, v := range doc {
-		if k == "plan_path" {
-			continue
-		}
-		clean[k] = v
-	}
-	if len(clean) == 0 {
-		return inferyard.ServePlan{}, false, nil
-	}
-	raw, err := json.Marshal(clean)
-	if err != nil {
-		return inferyard.ServePlan{}, true, err
-	}
-	plan, err := inferyard.ParseServePlan(raw)
-	if err != nil {
-		return inferyard.ServePlan{}, true, err
-	}
-	return plan, true, nil
 }
 
 func isFormalMLXArgs(args []string) bool {

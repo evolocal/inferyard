@@ -413,7 +413,6 @@ var legacyManagedReceiptFilenames = []string{
 	"runtime-receipt.json",
 	"installation.json",
 	".inferyard-runtime.json",
-	".inferyard-strata-runtime.json",
 }
 
 func managedReceiptCacheMatches(c cachedManagedReceipt, manifestPath, cleanDir string, mgen uint64) bool {

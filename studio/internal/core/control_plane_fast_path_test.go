@@ -46,7 +46,7 @@ func TestTerminateOwnedTreeWithWaitWakesImmediatelyOnWaitCh(t *testing.T) {
 		Endpoint: "http://127.0.0.1:8080", LogFile: "engine.log", Candidate: "c1",
 	}
 	start := time.Now()
-	reaped, apiErr := s.terminateOwnedTreeWithWait(&owner, "", true, waitCh)
+	reaped, apiErr := s.terminateOwnedTreeWithWait(&owner, engineOwnerRef{}, true, waitCh)
 	elapsed := time.Since(start)
 	if apiErr != nil || !reaped {
 		t.Fatalf("expected reaped=true and nil error, got reaped=%v err=%+v", reaped, apiErr)
@@ -89,8 +89,8 @@ func TestMonitorCleanExplicitStopSkipsDuplicateFinishEngineTree(t *testing.T) {
 	t.Cleanup(func() { engineProcessTableFunc = prevTable })
 
 	entry := &engineEntry{
-		ownerPath: path,
-		owner:     owner,
+		ownerRef: legacyOwnerRef(workspace, path, "", true),
+		owner:    owner,
 		stop:      make(chan struct{}),
 		detach:    make(chan struct{}),
 		done:      make(chan struct{}),
@@ -168,8 +168,8 @@ func TestMonitorUnexpectedExitStillRunsFinishEngineTree(t *testing.T) {
 
 	waitCh := make(chan error, 1)
 	entry := &engineEntry{
-		ownerPath: path,
-		owner:     owner,
+		ownerRef: legacyOwnerRef(workspace, path, "", true),
+		owner:    owner,
 		stop:      make(chan struct{}),
 		detach:    make(chan struct{}),
 		done:      make(chan struct{}),
@@ -325,22 +325,22 @@ func TestPrepareStandalonePlanGoUsesInMemoryDocWithoutDiskRead(t *testing.T) {
 	portStr := strconv.Itoa(port)
 
 	var gotOpts preparation.ServePrepareOptions
-	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
 		gotOpts = opts
-		// Deliberately do NOT write serve-plan.json to disk to prove in-memory doc is used directly.
-		return map[string]any{
-			"schema_version":    3,
-			"argv":              []string{engineBin, "--host", "127.0.0.1", "--port", portStr},
-			"environment":       map[string]string{"FOO": "bar"},
-			"working_directory": dir,
-			"endpoint":          "http://127.0.0.1:" + portStr,
-			"model_path":        opts.ModelPath,
-			"model_kind":        "gguf",
-			"context_size":      opts.ContextSize,
-			"family":            "llama-cpp",
-			"adapter":           "prism_llama_server_v1",
-			"local":             false,
-			"plan_path":         filepath.Join(opts.OutDir, "serve-plan.json"),
+		// Deliberately do NOT write serve-plan.json to disk to prove in-memory plan is used directly.
+		return preparation.ServePlan{
+			SchemaVersion:    3,
+			Argv:             []string{engineBin, "--host", "127.0.0.1", "--port", portStr},
+			Environment:      map[string]string{"FOO": "bar"},
+			WorkingDirectory: dir,
+			Endpoint:         "http://127.0.0.1:" + portStr,
+			ModelPath:        opts.ModelPath,
+			ModelKind:        "gguf",
+			ContextSize:      int64(opts.ContextSize),
+			Family:           "llama-cpp",
+			Adapter:          "prism_llama_server_v1",
+			Local:            false,
+			PlanPath:         filepath.Join(opts.OutDir, "serve-plan.json"),
 		}, nil
 	}))
 

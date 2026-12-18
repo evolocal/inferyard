@@ -74,7 +74,8 @@ func NewAutostartManager(stateDir string) *AutostartManager {
 	}
 }
 
-// WriteAutostartMarker atomically writes autostart.json inside stateDir with 0600 permissions.
+// WriteAutostartMarker persists the autostart configuration into remote-agent.db's
+// agent_config_kv table (replacing legacy autostart.json).
 func WriteAutostartMarker(stateDir string, result AutostartResult) error {
 	resolved, err := ResolveStateDir(stateDir)
 	if err != nil {
@@ -83,7 +84,59 @@ func WriteAutostartMarker(stateDir string, result AutostartResult) error {
 	if err := os.MkdirAll(resolved, 0o700); err != nil {
 		return err
 	}
-	return writeAtomicPrivateJSON(filepath.Join(resolved, AutostartMarkerFilename), result)
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return err
+	}
+	return withEphemeralAgentDB(resolved, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.SetConfigKV(ctx, kvKeyAutostart, string(raw))
+	})
+}
+
+func readAutostartMarkerMap(ref *agentDBRef, stateDir string) (map[string]any, bool) {
+	var doc map[string]any
+	foundInDB := false
+	_ = withAgentDB(ref, stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		raw, ok, err := db.GetConfigKV(ctx, kvKeyAutostart)
+		if err != nil || !ok {
+			return nil
+		}
+		var parsed map[string]any
+		if json.Unmarshal([]byte(raw), &parsed) == nil && len(parsed) > 0 {
+			doc = parsed
+			foundInDB = true
+		}
+		return nil
+	})
+	if foundInDB {
+		return doc, true
+	}
+	legacyPath := filepath.Join(stateDir, AutostartMarkerFilename)
+	if !isPlainRegularFile(legacyPath) {
+		return nil, false
+	}
+	legacyDoc, err := readExistingJSONMap(legacyPath)
+	if err != nil || len(legacyDoc) == 0 {
+		return nil, false
+	}
+	if raw, mErr := json.Marshal(legacyDoc); mErr == nil {
+		_ = withAgentDB(ref, stateDir, true, func(db *agentDB) error {
+			if db == nil {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+			defer cancel()
+			return db.ImportConfigKVIfAbsent(ctx, kvKeyAutostart, string(raw))
+		})
+	}
+	return legacyDoc, true
 }
 
 func (m *AutostartManager) targetGOOS() string {
@@ -367,6 +420,14 @@ func (m *AutostartManager) Uninstall(
 	if err != nil {
 		return AutostartUninstallResult{}, err
 	}
+	_ = withEphemeralAgentDB(stateDir, false, func(db *agentDB) error {
+		if db == nil {
+			return nil
+		}
+		c, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.DeleteConfigKV(c, kvKeyAutostart)
+	})
 	_ = os.Remove(filepath.Join(stateDir, AutostartMarkerFilename))
 	return AutostartUninstallResult{Removed: true, Path: manifestPath}, nil
 }

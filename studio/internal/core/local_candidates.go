@@ -3,11 +3,9 @@ package core
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	iyconfig "inferyard/internal/config"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"net"
@@ -42,20 +40,6 @@ type CandidateRun struct {
 
 type preparedBundleTarget struct {
 	bundle, bundlePath, outputDir string
-}
-
-type batchCreateCandidateItem struct {
-	Bundle      string          `json:"bundle"`
-	BundleID    string          `json:"bundle_id"`
-	Out         string          `json:"out"`
-	Candidate   string          `json:"candidate"`
-	Description json.RawMessage `json:"description"`
-}
-
-type batchCreateDetails struct {
-	Family            string                     `json:"family"`
-	DeclarationSHA256 string                     `json:"declaration_sha256"`
-	Candidates        []batchCreateCandidateItem `json:"candidates"`
 }
 
 func (s *Service) CandidateAssets(candidate string) (CandidateAssets, *ApiError) {
@@ -225,27 +209,6 @@ func classifyCandidateDescribeError(err error) *ApiError {
 	return apiErrorWithDetail("cli_error", err.Error())
 }
 
-func parseDescribedCandidate(rawDesc map[string]any) (inferyard.CandidateDescription, *ApiError) {
-	envelope := map[string]any{
-		"command":      "config describe",
-		"status":       "prepared",
-		"completeness": "complete",
-		"run_id":       nil,
-		"evidence_dir": nil,
-		"limitations":  []any{},
-		"details":      rawDesc,
-	}
-	encoded, err := canonicaljson.MarshalCompact(envelope)
-	if err != nil {
-		return inferyard.CandidateDescription{}, Err("candidate_description_invalid")
-	}
-	parsed, err := inferyard.ParseCandidateDescription(encoded, 0)
-	if err != nil {
-		return inferyard.CandidateDescription{}, Err("candidate_description_invalid")
-	}
-	return parsed, nil
-}
-
 func (s *Service) lookupCachedCandidate(path string, u UserSettings) (inferyard.CandidateDescription, bool) {
 	st, err := os.Stat(path)
 	if err != nil {
@@ -301,10 +264,10 @@ func (s *Service) describeCandidate(ctx context.Context, candidate string, useCa
 		s.evictCachedCandidate(path)
 		return result, classifyCandidateDescribeError(err)
 	}
-	parsed, failure := parseDescribedCandidate(rawDesc)
-	if failure != nil {
+	parsed, parseErr := iyconfig.CandidateDescriptionFromMap(rawDesc)
+	if parseErr != nil {
 		s.evictCachedCandidate(path)
-		return result, failure
+		return result, Err("candidate_description_invalid")
 	}
 	s.cacheCandidateDescription(path, InferyardProbe{}, u, parsed)
 	return parsed, nil

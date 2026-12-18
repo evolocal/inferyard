@@ -20,54 +20,125 @@ func isSharedLibFilename(name string) bool {
 	return strings.HasPrefix(name, "lib") && (strings.HasSuffix(name, ".so") || strings.Contains(name, ".so."))
 }
 
-type runtimeLibEntry struct {
-	archivePath, archiveKind, memberName, basename, symlinkTarget string
-	size                                                          int64
-	isSymlink                                                     bool
-}
 type runtimeLibSig struct {
 	size      int64
 	link      string
 	isSymlink bool
 }
 
-func scanRuntimeSharedLibs(archivePaths []string) ([]runtimeLibEntry, error) {
-	var planned []runtimeLibEntry
-	seen := map[string]runtimeLibSig{}
-	record := func(item runtimeLibEntry) error {
-		sig := runtimeLibSig{size: item.size}
-		if item.isSymlink {
-			sig = runtimeLibSig{size: -1, link: item.symlinkTarget, isSymlink: true}
-		}
-		if prev, ok := seen[item.basename]; ok && prev != sig {
-			return NewPrepError("runtime_library_collision", 2, nil)
-		}
-		seen[item.basename] = sig
-		planned = append(planned, item)
-		return nil
-	}
-	for _, archivePath := range archivePaths {
-		lower, before := strings.ToLower(filepath.Base(archivePath)), len(planned)
-		var err error
-		switch {
-		case strings.HasSuffix(lower, ".whl") || strings.HasSuffix(lower, ".zip"):
-			err = scanZipRuntimeLibs(archivePath, record)
-		case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
-			err = scanTarRuntimeLibs(archivePath, record)
-		default:
-			err = NewPrepError("engine_unpack_failed", 2, nil)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if len(planned) == before {
-			return nil, NewPrepError("runtime_asset_mismatch", 2, nil)
-		}
-	}
-	return planned, nil
+type runtimeLibInstaller struct {
+	out     *outputDir
+	parent  string
+	seen    map[string]runtimeLibSig
+	written map[string]bool
 }
 
-func scanZipRuntimeLibs(archivePath string, record func(runtimeLibEntry) error) error {
+func (inst *runtimeLibInstaller) relFor(name string) string {
+	if inst.parent == "." || inst.parent == "" {
+		return name
+	}
+	return inst.parent + "/" + name
+}
+
+func (inst *runtimeLibInstaller) recordSig(basename string, sig runtimeLibSig) error {
+	if prev, ok := inst.seen[basename]; ok && prev != sig {
+		return NewPrepError("runtime_library_collision", 2, nil)
+	}
+	inst.seen[basename] = sig
+	return nil
+}
+
+func (inst *runtimeLibInstaller) writeRegular(basename string, size int64, r io.Reader) error {
+	if err := inst.recordSig(basename, runtimeLibSig{size: size}); err != nil {
+		return err
+	}
+	if inst.written[basename] {
+		return nil
+	}
+	relTarget := inst.relFor(basename)
+	dest := filepath.Join(inst.out.path, filepath.FromSlash(relTarget))
+	if _, err := os.Lstat(dest); err == nil {
+		return NewPrepError("runtime_library_collision", 2, nil)
+	}
+	if _, err := inst.out.writeStream(relTarget, r); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(dest, 0o755); err != nil {
+			return err
+		}
+	}
+	inst.written[basename] = true
+	return nil
+}
+
+func (inst *runtimeLibInstaller) writeSymlink(basename, target string) error {
+	if inst.written[basename] {
+		return nil
+	}
+	relTarget := inst.relFor(basename)
+	dest := filepath.Join(inst.out.path, filepath.FromSlash(relTarget))
+	if _, err := os.Lstat(dest); err == nil {
+		return NewPrepError("runtime_library_collision", 2, nil)
+	}
+	if err := os.Symlink(target, dest); err != nil {
+		return err
+	}
+	inst.written[basename] = true
+	return nil
+}
+
+func installRuntimeSharedLibsFromArchives(archivePaths []string, out *outputDir, engineRel string) ([]string, error) {
+	if len(archivePaths) == 0 {
+		return nil, nil
+	}
+	inst := &runtimeLibInstaller{
+		out:     out,
+		parent:  path.Dir(engineRel),
+		seen:    map[string]runtimeLibSig{},
+		written: map[string]bool{},
+	}
+	for _, archivePath := range archivePaths {
+		if err := extractRuntimeLibArchive(archivePath, inst); err != nil {
+			return nil, err
+		}
+	}
+	if err := out.verifyIdentity(); err != nil {
+		return nil, err
+	}
+	rootResolved, err := evidence.ResolvePathStrict(out.path)
+	if err != nil {
+		return nil, NewPrepError("unsafe_archive_entry", 2, nil)
+	}
+	sorted := make([]string, 0, len(inst.written))
+	for name := range inst.written {
+		sorted = append(sorted, name)
+	}
+	sort.Strings(sorted)
+	for _, name := range sorted {
+		cand := filepath.Join(out.path, filepath.FromSlash(inst.relFor(name)))
+		if info, err := os.Lstat(cand); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if resolved, rErr := evidence.ResolvePath(cand); rErr != nil || !isRelativeTo(resolved, rootResolved) {
+				return nil, NewPrepError("unsafe_archive_entry", 2, nil)
+			}
+		}
+	}
+	return sorted, nil
+}
+
+func extractRuntimeLibArchive(archivePath string, inst *runtimeLibInstaller) error {
+	lower := strings.ToLower(filepath.Base(archivePath))
+	switch {
+	case strings.HasSuffix(lower, ".whl") || strings.HasSuffix(lower, ".zip"):
+		return extractZipRuntimeLibs(archivePath, inst)
+	case strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz"):
+		return extractTarRuntimeLibs(archivePath, inst)
+	default:
+		return NewPrepError("engine_unpack_failed", 2, nil)
+	}
+}
+
+func extractZipRuntimeLibs(archivePath string, inst *runtimeLibInstaller) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return NewPrepError("engine_unpack_failed", 2, nil)
@@ -82,198 +153,98 @@ func scanZipRuntimeLibs(archivePath string, record func(runtimeLibEntry) error) 
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	found := 0
 	for _, name := range names {
-		if base := path.Base(name); isSharedLibFilename(base) {
-			if err := record(runtimeLibEntry{
-				archivePath: archivePath, archiveKind: "zip", memberName: name,
-				basename: base, size: int64(entries[name].UncompressedSize64),
-			}); err != nil {
-				return err
-			}
+		base := path.Base(name)
+		if !isSharedLibFilename(base) {
+			continue
 		}
+		found++
+		zf := entries[name]
+		if err := inst.recordSig(base, runtimeLibSig{size: int64(zf.UncompressedSize64)}); err != nil {
+			return err
+		}
+		if inst.written[base] {
+			continue
+		}
+		rc, oErr := zf.Open()
+		if oErr != nil {
+			return NewPrepError("engine_unpack_failed", 2, nil)
+		}
+		wErr := inst.writeRegular(base, int64(zf.UncompressedSize64), rc)
+		_ = rc.Close()
+		if wErr != nil {
+			return wErr
+		}
+	}
+	if found == 0 {
+		return NewPrepError("runtime_asset_mismatch", 2, nil)
 	}
 	return nil
 }
 
-func scanTarRuntimeLibs(archivePath string, record func(runtimeLibEntry) error) error {
+func extractTarRuntimeLibs(archivePath string, inst *runtimeLibInstaller) error {
 	f, gz, tr, err := openTarGz(archivePath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = gz.Close(); _ = f.Close() }()
+	type pendingLink struct{ base, target string }
 	symlinks := map[string]string{}
+	var pendingLinks []pendingLink
+	found := 0
 	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
+		hdr, rErr := tr.Next()
+		if errors.Is(rErr, io.EOF) {
 			break
 		}
-		if err != nil {
+		if rErr != nil {
 			return NewPrepError("engine_unpack_failed", 2, nil)
 		}
+		if isTarMetaHeader(hdr.Typeflag) {
+			continue
+		}
 		isDir := hdr.Typeflag == tar.TypeDir
-		safeName, skip, err := normalizeTarName(hdr.Name, isDir)
-		if err != nil {
-			return err
+		safeName, skip, nErr := normalizeTarName(hdr.Name, isDir)
+		if nErr != nil {
+			return nErr
 		}
 		if skip || isDir {
 			continue
 		}
 		base := path.Base(safeName)
 		if hdr.Typeflag == tar.TypeSymlink {
-			if err := validateTarLink(safeName, hdr.Linkname); err != nil {
-				return err
+			if vErr := validateTarLink(safeName, hdr.Linkname); vErr != nil {
+				return vErr
 			}
 			symlinks[safeName] = hdr.Linkname
 			if isSharedLibFilename(base) && !strings.Contains(hdr.Linkname, "/") {
-				if err := record(runtimeLibEntry{
-					archivePath: archivePath, archiveKind: "tar_gz", memberName: safeName,
-					basename: base, symlinkTarget: path.Base(hdr.Linkname), isSymlink: true,
-				}); err != nil {
+				target := path.Base(hdr.Linkname)
+				if err := inst.recordSig(base, runtimeLibSig{size: -1, link: target, isSymlink: true}); err != nil {
 					return err
 				}
+				pendingLinks = append(pendingLinks, pendingLink{base: base, target: target})
+				found++
 			}
 		} else if (hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA) && isSharedLibFilename(base) {
-			if err := record(runtimeLibEntry{
-				archivePath: archivePath, archiveKind: "tar_gz", memberName: safeName,
-				basename: base, size: hdr.Size,
-			}); err != nil {
-				return err
-			}
-		}
-	}
-	return resolveVirtualSymlinks(symlinks)
-}
-
-func installRuntimeSharedLibs(planned []runtimeLibEntry, out *outputDir, engineRel string) ([]string, error) {
-	if len(planned) == 0 {
-		return nil, nil
-	}
-	parent := path.Dir(engineRel)
-	relFor := func(name string) string {
-		if parent == "." || parent == "" {
-			return name
-		}
-		return parent + "/" + name
-	}
-	written, byArchive, order := map[string]bool{}, map[string][]runtimeLibEntry{}, []string(nil)
-	for _, item := range planned {
-		if _, exists := byArchive[item.archivePath]; !exists {
-			order = append(order, item.archivePath)
-		}
-		byArchive[item.archivePath] = append(byArchive[item.archivePath], item)
-	}
-	installOne := func(item runtimeLibEntry, openFn func() (io.ReadCloser, error)) error {
-		if written[item.basename] {
-			return nil
-		}
-		relTarget := relFor(item.basename)
-		dest := filepath.Join(out.path, filepath.FromSlash(relTarget))
-		if _, err := os.Lstat(dest); err == nil {
-			return NewPrepError("runtime_library_collision", 2, nil)
-		}
-		if item.isSymlink {
-			if err := os.Symlink(item.symlinkTarget, dest); err != nil {
-				return err
-			}
-		} else {
-			rc, err := openFn()
-			if err != nil {
-				return NewPrepError("engine_unpack_failed", 2, nil)
-			}
-			_, wErr := out.writeStream(relTarget, rc)
-			_ = rc.Close()
-			if wErr != nil {
+			found++
+			if wErr := inst.writeRegular(base, hdr.Size, tr); wErr != nil {
 				return wErr
 			}
-			if runtime.GOOS != "windows" {
-				if err := os.Chmod(dest, 0o755); err != nil {
-					return err
-				}
-			}
-		}
-		written[item.basename] = true
-		return nil
-	}
-	for _, archivePath := range order {
-		if err := extractRuntimeLibArchive(archivePath, byArchive[archivePath], installOne); err != nil {
-			return nil, err
 		}
 	}
-	if err := out.verifyIdentity(); err != nil {
-		return nil, err
-	}
-	rootResolved, err := evidence.ResolvePathStrict(out.path)
-	if err != nil {
-		return nil, NewPrepError("unsafe_archive_entry", 2, nil)
-	}
-	sorted := make([]string, 0, len(written))
-	for name := range written {
-		sorted = append(sorted, name)
-	}
-	sort.Strings(sorted)
-	for _, name := range sorted {
-		cand := filepath.Join(out.path, filepath.FromSlash(relFor(name)))
-		if info, err := os.Lstat(cand); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			if resolved, rErr := evidence.ResolvePath(cand); rErr != nil || !isRelativeTo(resolved, rootResolved) {
-				return nil, NewPrepError("unsafe_archive_entry", 2, nil)
-			}
-		}
-	}
-	return sorted, nil
-}
-
-func extractRuntimeLibArchive(
-	archivePath string, entries []runtimeLibEntry,
-	installOne func(runtimeLibEntry, func() (io.ReadCloser, error)) error,
-) error {
-	if entries[0].archiveKind == "zip" {
-		zr, err := zip.OpenReader(archivePath)
-		if err != nil {
-			return NewPrepError("engine_unpack_failed", 2, nil)
-		}
-		defer zr.Close()
-		byName := make(map[string]*zip.File, len(zr.File))
-		for _, f := range zr.File {
-			byName[f.Name] = f
-		}
-		for _, item := range entries {
-			zf := byName[item.memberName]
-			if err := installOne(item, func() (io.ReadCloser, error) {
-				if zf == nil {
-					return nil, errors.New("missing zip member")
-				}
-				return zf.Open()
-			}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	wanted := make(map[string]runtimeLibEntry, len(entries))
-	for _, item := range entries {
-		wanted[item.memberName] = item
-	}
-	f, gz, tr, err := openTarGz(archivePath)
-	if err != nil {
+	if err := resolveVirtualSymlinks(symlinks); err != nil {
 		return err
 	}
-	defer func() { _ = gz.Close(); _ = f.Close() }()
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return NewPrepError("engine_unpack_failed", 2, nil)
-		}
-		if safeName, skip, nErr := normalizeTarName(hdr.Name, hdr.Typeflag == tar.TypeDir); nErr == nil && !skip {
-			if item, ok := wanted[safeName]; ok {
-				if err := installOne(item, func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }); err != nil {
-					return err
-				}
-			}
+	if found == 0 {
+		return NewPrepError("runtime_asset_mismatch", 2, nil)
+	}
+	for _, pl := range pendingLinks {
+		if err := inst.writeSymlink(pl.base, pl.target); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func remapStagedPath(raw, stagedRoot, finalOut string) string {
@@ -288,7 +259,7 @@ func remapStagedPath(raw, stagedRoot, finalOut string) string {
 	return raw
 }
 
-func copyNInferRuntimeLib(src, dst string, mode os.FileMode) error {
+func copyNInferRuntimeLib(src, dst string, mode os.FileMode, buf []byte) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -298,10 +269,7 @@ func copyNInferRuntimeLib(src, dst string, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	_, cErr := io.CopyBuffer(out, in, make([]byte, archiveCopyBuf))
-	if sErr := out.Sync(); cErr == nil {
-		cErr = sErr
-	}
+	_, cErr := io.CopyBuffer(out, in, buf)
 	if clErr := out.Close(); cErr == nil {
 		cErr = clErr
 	}
@@ -345,7 +313,7 @@ func finalizeNInferBundle(out *outputDir, stagedEngine, finalOut string) error {
 			if _, sErr := os.Stat(dst); sErr == nil {
 				continue
 			}
-			if err := copyNInferRuntimeLib(src, dst, info.Mode()); err != nil {
+			if err := copyNInferRuntimeLib(src, dst, info.Mode(), out.buf()); err != nil {
 				return err
 			}
 		}

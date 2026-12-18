@@ -187,7 +187,6 @@ func bundleResponse(outPath, modelPath, kind string, totalBytes int64, manifestS
 	res := map[string]any{
 		"out": outPath, "model": modelPath, "kind": kind,
 		"source_record": filepath.Join(outPath, "source.json"),
-		"manifest":      filepath.Join(outPath, "model-assets.json"),
 		"bytes":         totalBytes, "sha256": manifestSHA,
 		"ready_to_run": false, "model_requests_sent": 0,
 	}

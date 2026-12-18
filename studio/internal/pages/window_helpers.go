@@ -130,9 +130,6 @@ func (s *viewState) reportsScrollKey() string {
 }
 
 func (s *viewState) pageScroll() *ui.ScrollState {
-	if s.scrolls == nil {
-		s.scrolls = map[string]*ui.ScrollState{}
-	}
 	key := canonicalPageID(s.selected)
 	switch key {
 	case "models":
@@ -154,14 +151,11 @@ func (s *viewState) pageScroll() *ui.ScrollState {
 			key = "settings/about"
 		}
 	}
-	if s.scrolls[key] == nil {
-		s.scrolls[key] = ui.NewScrollState()
-	}
-	return s.scrolls[key]
+	return s.touchPageScroll(key)
 }
 
-func (s *viewState) shouldVerifyEngines(full, visible bool, now time.Time) bool {
-	if !visible || (!full && !s.lastEngineVerification.IsZero() && now.Sub(s.lastEngineVerification) < 5*time.Second) {
+func (s *viewState) shouldVerifyEngines(_ bool, visible bool, now time.Time) bool {
+	if !visible || (!s.lastEngineVerification.IsZero() && now.Sub(s.lastEngineVerification) < 5*time.Second) {
 		return false
 	}
 	s.lastEngineVerification = now

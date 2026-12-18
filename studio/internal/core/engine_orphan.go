@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/l10n"
@@ -64,13 +65,13 @@ func (s *Service) stopOrphanByID(serviceID string, missingErr *ApiError) (Engine
 		s.mu.Unlock()
 		return st, err
 	}
-	owner, path := e.owner, e.path
+	owner, ref := e.owner, e.ref
 	s.mu.Unlock()
 
-	same, checkErr := s.ownedTreeAlive(&owner, path)
+	same, checkErr := s.ownedTreeAlive(&owner, ref)
 	var removeErr error
 	if checkErr == nil && !same {
-		removeErr = removeEngineOwner(path, owner)
+		removeErr = s.removeEngineOwnerRef(ref, owner)
 	}
 
 	s.mu.Lock()
@@ -121,10 +122,10 @@ func (s *Service) discardOrphanByID(serviceID string, missingErr *ApiError) (Eng
 		s.mu.Unlock()
 		return st, Err("engine_stopping")
 	}
-	path := e.path
+	ref := e.ref
 	s.mu.Unlock()
 
-	discardErr := s.removeDeadOwnerFile(path)
+	discardErr := s.removeDeadOwnerRef(ref)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.orphanTrackedLocked(e) {
@@ -137,32 +138,74 @@ func (s *Service) discardOrphanByID(serviceID string, missingErr *ApiError) (Eng
 	return EngineState{State: "stopped"}, nil
 }
 
-func (s *Service) removeDeadOwnerFile(path string) *ApiError {
-	unlock, err := lockEngineOwner(path)
-	if err != nil {
-		return ownerRemovalError()
+func (s *Service) removeDeadOwnerRef(ref engineOwnerRef) *ApiError {
+	if ref.workspace != "" && ref.serviceID != "" {
+		wdb, _, err := s.workspaceDBFor(ref.workspace, false)
+		if err != nil {
+			return ownerRemovalError()
+		}
+		if wdb != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			row, found, getErr := wdb.GetServiceOwner(ctx, ref.serviceID)
+			cancel()
+			if getErr != nil {
+				return ownerRemovalError()
+			}
+			if found {
+				var owner engineOwner
+				if json.Unmarshal([]byte(row.OwnerJSON), &owner) == nil && validOwner(owner) {
+					same, identityErr := s.ownedTreeAlive(&owner, engineOwnerRef{})
+					if owner.Local && identityErr != nil {
+						return orphanIdentityError()
+					}
+					if identityErr == nil && same {
+						return &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.orphan_still_matches")}
+					}
+					ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+					_, delErr := wdb.CompareAndDeleteServiceOwner(ctx2, ref.serviceID, matchEngineOwnerJSON(owner))
+					cancel2()
+					if delErr != nil {
+						return ownerRemovalError()
+					}
+				} else {
+					ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+					delErr := wdb.DeleteServiceOwner(ctx2, ref.serviceID)
+					cancel2()
+					if delErr != nil {
+						return ownerRemovalError()
+					}
+				}
+			}
+		}
 	}
-	defer unlock()
+	if ref.legacyPath != "" {
+		return s.removeDeadLegacyOwnerFile(ref.legacyPath)
+	}
+	return nil
+}
+
+func (s *Service) removeDeadLegacyOwnerFile(path string) *ApiError {
 	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return ownerRemovalError()
 	}
 	var owner engineOwner
 	if err == nil && json.Unmarshal(raw, &owner) == nil && validOwner(owner) {
-		same, identityErr := s.ownedTreeAlive(&owner, "")
+		same, identityErr := s.ownedTreeAlive(&owner, engineOwnerRef{})
 		if owner.Local && identityErr != nil {
 			return orphanIdentityError()
 		}
 		if identityErr == nil && same {
 			return &ApiError{Code: "engine_orphaned", Message: l10n.TR("core.engine.err.orphan_still_matches")}
 		}
-		if removeEngineOwnerLocked(path, owner) != nil {
+		if removeLegacyEngineOwnerFile(path, owner) != nil {
 			return ownerRemovalError()
 		}
 	} else if err == nil {
 		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
 			return ownerRemovalError()
 		}
+		_ = os.Remove(path + ".lock")
 	}
 	return nil
 }
@@ -175,12 +218,12 @@ func ownerRemovalError() *ApiError {
 	return &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_read_or_remove_failed")}
 }
 
-func (s *Service) terminateOwnerProcess(owner *engineOwner, path string) *ApiError {
+func (s *Service) terminateOwnerProcess(owner *engineOwner, ref engineOwnerRef) *ApiError {
 	if owner.Local {
-		return s.terminateOwnedTree(owner, path)
+		return s.terminateOwnedTree(owner, ref)
 	}
 	for _, sig := range []os.Signal{syscall.SIGTERM, os.Kill} {
-		same, err := s.ownedTreeAlive(owner, path)
+		same, err := s.ownedTreeAlive(owner, ref)
 		if err != nil {
 			return orphanIdentityError()
 		}
@@ -188,12 +231,12 @@ func (s *Service) terminateOwnerProcess(owner *engineOwner, path string) *ApiErr
 			return nil
 		}
 		if err := s.signalOwnedPID(owner.PID, sig); err != nil {
-			if same, checkErr := s.ownedTreeAlive(owner, path); checkErr == nil && !same {
+			if same, checkErr := s.ownedTreeAlive(owner, ref); checkErr == nil && !same {
 				return nil
 			}
 			return &ApiError{Code: "engine_stop_failed", Message: l10n.TR("core.engine.err.orphan_stop_failed")}
 		}
-		same, err = s.waitOwnerExit(owner, path, sig)
+		same, err = s.waitOwnerExit(owner, ref, sig)
 		if err != nil {
 			return orphanIdentityError()
 		}
@@ -207,7 +250,7 @@ func (s *Service) terminateOwnerProcess(owner *engineOwner, path string) *ApiErr
 	return nil
 }
 
-func (s *Service) waitOwnerExit(owner *engineOwner, path string, sig os.Signal) (bool, error) {
+func (s *Service) waitOwnerExit(owner *engineOwner, ref engineOwnerRef, sig os.Signal) (bool, error) {
 	timeout := cmp.Or(s.orphanStopTimeout, defaultGracefulStopTimeout)
 	if sig == os.Kill {
 		timeout = min(timeout, maxKillStopTimeout)
@@ -216,7 +259,7 @@ func (s *Service) waitOwnerExit(owner *engineOwner, path string, sig os.Signal) 
 	defer timer.Stop()
 	defer ticker.Stop()
 	for {
-		same, err := s.ownedTreeAlive(owner, path)
+		same, err := s.ownedTreeAlive(owner, ref)
 		if err != nil || !same {
 			return same, err
 		}
@@ -230,8 +273,8 @@ func (s *Service) waitOwnerExit(owner *engineOwner, path string, sig os.Signal) 
 
 func (s *Service) stopOrphan(e *orphanEngine) {
 	defer close(e.done)
-	failure := s.terminateOwnerProcess(&e.owner, e.path)
-	if failure == nil && removeEngineOwner(e.path, e.owner) != nil {
+	failure := s.terminateOwnerProcess(&e.owner, e.ref)
+	if failure == nil && s.removeEngineOwnerRef(e.ref, e.owner) != nil {
 		failure = &ApiError{Code: "engine_owner_remove_failed", Message: l10n.TR("core.engine.err.owner_remove_failed")}
 	}
 	s.mu.Lock()

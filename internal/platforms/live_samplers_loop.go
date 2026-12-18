@@ -129,7 +129,7 @@ func (s *liveSampler) snapshotState() (string, string, []BoundWorker, map[string
 }
 
 func (s *liveSampler) runPeriodicTick(ctx context.Context) error {
-	s.collectMu.Lock()
+	s.periodicMu.Lock()
 	phase, reqID, workers, _ := s.snapshotState()
 	var rows []map[string]any
 	switch {
@@ -137,14 +137,14 @@ func (s *liveSampler) runPeriodicTick(ctx context.Context) error {
 		rows = SampleMemory(s.serverPID, s.startTicks, phase, reqID, s.procRoot, workers, s.clock)
 	case s.mode == SamplerModeEnvironmentOnly:
 		if err := s.emitExternalCPU(phase, reqID); err != nil {
-			s.collectMu.Unlock()
+			s.periodicMu.Unlock()
 			return err
 		}
 	case s.collectorID == "windows-resource.v1":
 		rows = s.collectWindowsMemory(phase, reqID, workers)
 	default:
 		if err := s.emitExternalCPU(phase, reqID); err != nil {
-			s.collectMu.Unlock()
+			s.periodicMu.Unlock()
 			return err
 		}
 		rows = append(rows, SampleMemory(s.serverPID, s.startTicks, phase, reqID, s.procRoot, workers, s.clock)...)
@@ -154,7 +154,7 @@ func (s *liveSampler) runPeriodicTick(ctx context.Context) error {
 	if s.usesGPUMemory() && s.gpuPoller != nil {
 		gpuRows = s.gpuPoller.Collect(ctx, s.serverPID, s.startTicks, workers, phase, reqID)
 	}
-	s.collectMu.Unlock()
+	s.periodicMu.Unlock()
 
 	var sensorRows []map[string]any
 	if s.usesResourceCounters() && s.sensors != nil {
@@ -270,6 +270,8 @@ func (s *liveSampler) emitLog(name string, row map[string]any) error {
 }
 
 func (s *liveSampler) emitExternalCPU(phase, reqID string) error {
+	s.externalCPUMu.Lock()
+	defer s.externalCPUMu.Unlock()
 	row := CaptureExternalCPU(
 		s.serverPID, s.startTicks, s.bootID, s.tickRate, phase, reqID, s.clock, s.procRoot,
 	)
@@ -298,8 +300,8 @@ func (s *liveSampler) OnBoundary(stage string, requestID string, extra map[strin
 		return
 	}
 
-	s.collectMu.Lock()
-	defer s.collectMu.Unlock()
+	s.boundaryMu.Lock()
+	defer s.boundaryMu.Unlock()
 
 	ctx := context.Background()
 	switch stage {

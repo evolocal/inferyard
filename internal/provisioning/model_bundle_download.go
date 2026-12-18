@@ -131,7 +131,7 @@ func finalizeBundleDownloadWithCompanions(
 ) ([]map[string]any, int64, string, error) {
 	cleanup := func() {
 		if opts.Resume {
-			CleanupParts(outPath, "source.json.part", "model-assets.json.part")
+			CleanupParts(outPath, "source.json.part")
 			return
 		}
 		names := make([]string, 0, len(allowedParts))
@@ -153,29 +153,12 @@ func finalizeBundleDownloadWithCompanions(
 	if allKnown && sumKnown > 0 {
 		combinedTotal = &sumKnown
 	}
-	useFileTotal := len(items) == 1
-	type downloadedItem struct {
-		relPath, partName, sha256 string
-		size                      int64
-	}
-	downloaded := make([]downloadedItem, 0, len(items))
-	var offset int64
-	for _, it := range items {
-		itemTok, itemAuth := itemTokenAndAuth(it, token, authOrigin)
-		dlRes, err := DownloadFile(ctx, DownloadFileOptions{
-			URL: it.url, DestPath: filepath.Join(outPath, it.partName),
-			ExpectedSize: it.expectedSize, ExpectedSHA256: it.expectedSHA256,
-			Token: itemTok, ProxyOrigin: opts.ProxyOrigin, Resume: opts.Resume, Timeout: opts.Timeout,
-			Emitter: emitter, Client: itemHTTPClient(it, client), AuthOrigin: itemAuth,
-			IncompleteReason: modelAcquireIncomplete, ChecksumMismatchReason: "checksum_mismatch",
-			RequireNonEmpty: true, BaseOffset: offset, CombinedTotal: combinedTotal, UseFileTotal: &useFileTotal,
-		})
-		if err != nil {
-			cleanup()
-			return nil, 0, "", err
-		}
-		offset += dlRes.Bytes
-		downloaded = append(downloaded, downloadedItem{it.relPath, it.partName, dlRes.SHA256, dlRes.Bytes})
+	downloaded, offset, err := downloadBundleItems(
+		ctx, client, outPath, items, opts, token, authOrigin, emitter, combinedTotal, recordFields["kind"] == "directory",
+	)
+	if err != nil {
+		cleanup()
+		return nil, 0, "", err
 	}
 	prepTotal := offset
 	if combinedTotal != nil && *combinedTotal > 0 {
@@ -204,15 +187,6 @@ func finalizeBundleDownloadWithCompanions(
 
 	manifestSHA, err := canonicaljson.Digest(entries, true)
 	if err != nil {
-		cleanup()
-		return nil, 0, "", diskErr(err)
-	}
-	manifest := map[string]any{"definition": ModelAssetsDefinition, "path": outPath, "sha256": manifestSHA, "files": entries}
-	if err := writeJSONIndentedFile(outPath, "model-assets.json.part", manifest); err != nil {
-		cleanup()
-		return nil, 0, "", err
-	}
-	if err := os.Rename(filepath.Join(outPath, "model-assets.json.part"), filepath.Join(outPath, "model-assets.json")); err != nil {
 		cleanup()
 		return nil, 0, "", diskErr(err)
 	}
@@ -265,8 +239,8 @@ func acquireShardedGGUF(
 	usedCompanion := map[string]bool{}
 	shardNames := make([]string, total)
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true}
 	items := make([]stagedBundleItem, 0, total+len(companions))
 	authOrigin := authOriginForHost(source.Host(), token, opts.HFEndpoint)
 	resolveCompClient, cleanupCompClients := newCompanionClientResolver(opts, source.Platform, client)
@@ -316,17 +290,8 @@ func acquireShardedGGUF(
 	if err != nil {
 		return nil, err
 	}
-	for i := range items {
-		if isContextCanceled(ctx, nil) {
-			return nil, context.Canceled
-		}
-		if items[i].expectedSize == nil {
-			itemTok, itemAuth := itemTokenAndAuth(items[i], token, authOrigin)
-			items[i].expectedSize = probeOptionalSize(ctx, itemHTTPClient(items[i], client), items[i].url, itemTok, itemAuth)
-		}
-	}
-	if isContextCanceled(ctx, nil) {
-		return nil, context.Canceled
+	if err := probeBundleItemSizes(ctx, client, items, token, authOrigin); err != nil {
+		return nil, err
 	}
 	firstRemote := shardNames[0]
 	if remoteDir != "" {
@@ -460,8 +425,8 @@ func acquireDirectoryModel(
 		return nil, err
 	}
 	usedParts := map[string]bool{}
-	allowedParts := map[string]bool{"source.json.part": true, "model-assets.json.part": true}
-	finalNames := map[string]bool{"source.json": true, "model-assets.json": true}
+	allowedParts := map[string]bool{"source.json.part": true}
+	finalNames := map[string]bool{"source.json": true}
 	for i := range items {
 		part := partNameForRelPath(items[i].relPath, i, usedParts)
 		items[i].partName, allowedParts[part] = part, true

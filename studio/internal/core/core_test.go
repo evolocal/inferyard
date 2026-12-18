@@ -18,6 +18,7 @@ func testService(t *testing.T) *Service {
 	t.Cleanup(c)
 	s, e := New(ctx, Options{SettingsPath: filepath.Join(t.TempDir(), "settings.json"), HostStatePath: filepath.Join(t.TempDir(), "host.json")})
 	must(t, e)
+	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
 	return s
 }
 

@@ -106,13 +106,13 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 			Details: scanDetails,
 		}, nil
 	}))
-	t.Cleanup(core.SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+	t.Cleanup(core.SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
 		port := preparation.DefaultServePort
 		if opts.Port != nil {
 			port = *opts.Port
 		}
 		portArg := strconv.Itoa(port)
-		plan := inferyard.ServePlan{
+		plan := preparation.ServePlan{
 			SchemaVersion: 3,
 			Argv:          []string{engBin, formalScript, "--max-model-len", strconv.Itoa(opts.ContextSize), "--host", "127.0.0.1", "--port", portArg},
 			Environment:   map[string]string{}, WorkingDirectory: instDir,
@@ -122,7 +122,8 @@ func TestRunningLocalFormalMLXDrawerSavePreservesFormal(t *testing.T) {
 		rawPlan, _ := json.Marshal(plan)
 		planPath := filepath.Join(opts.OutDir, "serve-plan-formal.json")
 		writeTestFile(t, planPath, rawPlan)
-		return map[string]any{"plan_path": planPath}, nil
+		plan.PlanPath = planPath
+		return plan, nil
 	}))
 	t.Cleanup(core.SetTestHostAvailableMemoryBytes(func() (int64, bool) {
 		return int64(32) << 30, true

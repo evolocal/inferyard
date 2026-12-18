@@ -88,7 +88,6 @@ func seedStudioMatrixResumeFixture(t *testing.T, ver string) (string, string) {
 func TestStudioParseOptionsAndSampleMemoryDispatch(t *testing.T) {
 	cases := [][]string{
 		{"_internal", "sample-memory", "--max-processes", "8"},
-		{"_internal", "extension-guard", "--out", "/tmp/guard.jsonl"},
 		{"_internal", "matrix-run", "--plan", "/tmp/p.json", "--out", "/tmp/out"},
 	}
 	for _, argv := range cases {
@@ -120,67 +119,6 @@ func TestStudioParseOptionsAndSampleMemoryDispatch(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], `["host",`) || !strings.HasPrefix(lines[len(lines)-1], `["done",`) {
 		t.Fatalf("unexpected sample-memory JSONL output: %q", stdout.String())
-	}
-}
-
-func TestStudioInternalExtensionGuardDispatch(t *testing.T) {
-	var out, stderr bytes.Buffer
-	code := runInternalCommandWithIO(
-		[]string{"extension-guard"},
-		strings.NewReader("not-valid-json\n"),
-		&out,
-		&stderr,
-	)
-	if code != 2 {
-		t.Fatalf("invalid guard init exit=%d, want 2 (stderr=%q)", code, stderr.String())
-	}
-	if !strings.Contains(stderr.String(), "parse init") {
-		t.Fatalf("expected parse init diagnostic, got %q", stderr.String())
-	}
-
-	guardPath := filepath.Join(t.TempDir(), "guardian.jsonl")
-	initPayload, err := json.Marshal(map[string]any{
-		"path":   guardPath,
-		"config": map[string]any{},
-		"policy": map[string]any{
-			"interval_seconds":  0.05,
-			"check_environment": false,
-		},
-	})
-	if err != nil {
-		t.Fatalf("marshal guard init: %v", err)
-	}
-	stdinData := string(initPayload) + "\n" + `{"event":"shutdown"}` + "\n"
-
-	var parseOut bytes.Buffer
-	opts, err := parseOptions([]string{"_internal", "extension-guard", "--out", guardPath}, &parseOut)
-	if err != nil || !opts.internalMode {
-		t.Fatalf("parseOptions extension-guard failed: opts=%+v err=%v", opts, err)
-	}
-
-	out.Reset()
-	stderr.Reset()
-	code = runInternalCommandWithIO(opts.internalArgs, strings.NewReader(stdinData), &out, &stderr)
-	if code != 0 {
-		t.Fatalf("valid extension-guard exit=%d, want 0 (stderr=%q)", code, stderr.String())
-	}
-	if !strings.Contains(out.String(), `"event":"ready"`) {
-		t.Fatalf("expected ready event on stdout, got %q", out.String())
-	}
-	raw, err := os.ReadFile(guardPath)
-	if err != nil {
-		t.Fatalf("read guardian.jsonl: %v", err)
-	}
-	rows := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(rows) < 1 {
-		t.Fatalf("expected at least one guardian JSONL row, got %q", string(raw))
-	}
-	var firstRow map[string]any
-	if err := json.Unmarshal([]byte(rows[0]), &firstRow); err != nil {
-		t.Fatalf("guardian row invalid JSON: %v", err)
-	}
-	if _, ok := firstRow["monotonic_ns"]; !ok {
-		t.Fatalf("guardian row missing monotonic_ns: %+v", firstRow)
 	}
 }
 

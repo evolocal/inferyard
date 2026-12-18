@@ -16,7 +16,6 @@ const (
 	ModelSourceDefinitionV2 = "remote_model_source.v2"
 	ModelSourceDefinitionV3 = "remote_model_source.v3"
 	ModelSourceParser       = "remote-model-source-parser.v1"
-	ModelAssetsDefinition   = "model-assets.v3"
 	ModelResolveDefinition  = "model-resolve.v1"
 	DefaultHFEndpoint       = "https://huggingface.co"
 	HFMirrorHost            = "hf-mirror.com"

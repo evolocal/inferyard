@@ -5,15 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 
+	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/osenv"
 	"inferyard/internal/osenv/grader"
-	"inferyard/internal/reporting"
 	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[string]any {
@@ -108,17 +108,25 @@ func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 		return true
 	}
 
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
 	res := ExecuteSingleRun(context.Background(), SingleRunOptions{
 		ConfigPath:     env.configPath,
 		PreflightFn:    env.mockPreflight(),
 		SamplerFactory: mockMemorySampler,
 		EnvironmentFn:  mockEnvSnapshot,
+		WorkspaceDB:    wdb,
 	})
 	if res.ExitCode != 0 || res.Status != "finished" || res.Completeness != "complete" {
 		t.Fatalf("ExecuteSingleRun failed: %+v", res)
 	}
-	if res.EvidenceDir == nil {
-		t.Fatalf("missing evidence dir: %+v", res)
+	if res.EvidenceDir == nil || res.RunID == nil {
+		t.Fatalf("missing evidence dir or run id: %+v", res)
 	}
 
 	// VerifyManifest + ReadTrial + WriteStudioReport must all pass.
@@ -132,9 +140,12 @@ func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 		}
 	}
 
-	// Offline rescore on the sealed run must also pass.
-	rescoreDir := filepath.Join(t.TempDir(), "rescore-out")
-	if _, err := reporting.WriteRescore(*res.EvidenceDir, rescoreDir, scoring.ScorerVersion, "verify os_ops e2e", "", "test"); err != nil {
-		t.Fatalf("WriteRescore failed on sealed os_ops run: %v", err)
+	// Offline rescore in workspace.db on the sealed os_ops run must also pass.
+	rescoreRes, err := analysis.RescoreRunInStore(context.Background(), wdb, *res.RunID, scoring.ScorerVersion)
+	if err != nil {
+		t.Fatalf("RescoreRunInStore failed on sealed os_ops run: %v", err)
+	}
+	if rescoreRes.Passed != 2 || rescoreRes.Valid != 2 {
+		t.Fatalf("unexpected os_ops rescore result: %+v", rescoreRes)
 	}
 }

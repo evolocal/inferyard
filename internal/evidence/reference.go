@@ -1,34 +1,11 @@
 package evidence
 
 import (
-	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 
 	"inferyard/internal/contracts/canonicaljson"
 )
-
-var (
-	snapshotRunIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	windowsReserved = map[string]bool{
-		"CON": true, "PRN": true, "AUX": true, "NUL": true,
-		"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true,
-		"COM6": true, "COM7": true, "COM8": true, "COM9": true,
-		"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true,
-		"LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
-	}
-)
-
-func isWindowsReservedName(name string) bool {
-	stem := name
-	if idx := strings.IndexByte(stem, '.'); idx >= 0 {
-		stem = stem[:idx]
-	}
-	return windowsReserved[strings.ToUpper(stem)]
-}
 
 func validateEvidenceMember(member map[string]any) error {
 	if member == nil {
@@ -234,19 +211,9 @@ func VerifyMessageSnapshotsWithEvents(trial *TrialEvidence, events []map[string]
 		}
 		data, _ := asMap(event["data"])
 		body, _ := asMap(data["body"])
-		_, hasHash := body["messages_sha256"]
-		if !hasHash && trial.layoutVersion == LayoutVersionV1 {
-			continue
-		}
 		snapshot, err := trial.RequestBody(event)
 		if err != nil {
 			return err
-		}
-		if trial.layoutVersion == LayoutVersionV1 {
-			msgs, ok := snapshot["messages"]
-			if !ok || validateMessagesValue(msgs) != nil {
-				return NewEvidenceError("request_snapshot_messages_invalid")
-			}
 		}
 		expected, _ := body["messages_sha256"].(string)
 		if expected == "" {
@@ -261,38 +228,4 @@ func VerifyMessageSnapshotsWithEvents(trial *TrialEvidence, events []map[string]
 		}
 	}
 	return nil
-}
-
-// SnapshotFilename computes the legacy v1 request snapshot filename.
-func SnapshotFilename(runID, phase string, ordinal int) (string, error) {
-	if !snapshotRunIDRe.MatchString(runID) || (phase != "probe" && phase != "warmup" && phase != "formal") || ordinal <= 0 {
-		return "", NewEvidenceError("invalid_request_snapshot_identity")
-	}
-	name := fmt.Sprintf("%s__%06d__%s.request.json", runID, ordinal, phase)
-	if isWindowsReservedName(name) {
-		return "", NewEvidenceError("invalid_request_snapshot_identity")
-	}
-	if len(name) > 255 {
-		return "", NewEvidenceError("request_snapshot_filename_too_long")
-	}
-	return name, nil
-}
-
-// SnapshotNameForEvent resolves the legacy v1 request snapshot filename from an event.
-func SnapshotNameForEvent(event map[string]any) (string, error) {
-	reqID, _ := event["request_id"].(string)
-	runID, _ := event["run_id"].(string)
-	phase, _ := event["phase"].(string)
-	for _, sep := range []string{":", "-"} {
-		prefix := runID + sep + phase + sep
-		if strings.HasPrefix(reqID, prefix) {
-			numStr := reqID[len(prefix):]
-			if len(numStr) > 0 && numStr[0] >= '1' && numStr[0] <= '9' {
-				if ord, err := strconv.Atoi(numStr); err == nil && strconv.Itoa(ord) == numStr {
-					return SnapshotFilename(runID, phase, ord)
-				}
-			}
-		}
-	}
-	return "unbound-" + SHA256Bytes([]byte(reqID)) + ".request.json", nil
 }

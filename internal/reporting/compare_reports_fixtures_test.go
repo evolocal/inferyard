@@ -1,6 +1,7 @@
 package reporting
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,19 +9,15 @@ import (
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/timing"
 	"inferyard/internal/evidence"
 	"inferyard/internal/scoring"
 )
 
 type compareReportsFixtures struct {
-	LeftRun             string
-	RightRun            string
-	FailRun             string
-	IncompleteRun       string
-	UnsealedRight       string
-	LeftOverhead   string
-	RightOverhead  string
-	ExtLiveTotalV2 string
+	LeftRun       string
+	RightRun      string
+	UnsealedRight string
 }
 
 func makeCompareModelPlan(t *testing.T, cfgObj, bndObj map[string]any, expID string, repeats int64) map[string]any {
@@ -46,16 +43,6 @@ func makeCompareModelPlan(t *testing.T, cfgObj, bndObj map[string]any, expID str
 		"definition_versions": config.DefaultDefinitionVersions(),
 		"execution":           config.FixedSerialExecution(),
 		"comparison":          map[string]any{"mode": "model", "factor": nil},
-		"performance_environment": map[string]any{
-			"max_external_cpu_percent":      50.0,
-			"max_external_interval_seconds": 10.0,
-		},
-		"resource_comparison": map[string]any{
-			"min_coverage_ratio":           0.5,
-			"max_window_offset_difference": 0.2,
-			"max_sample_gap_intervals":     2.0,
-			"min_baseline_samples":         int64(2),
-		},
 		"budget": map[string]any{
 			"max_requests":               int64(100),
 			"max_wall_seconds":           int64(3600),
@@ -82,69 +69,105 @@ func makeCompareModelPlan(t *testing.T, cfgObj, bndObj map[string]any, expID str
 	return plan
 }
 
-func buildTotalControlAndOverhead(
+func buildCompareTrial(
 	t *testing.T,
-	base, tag string,
-	cfgObj, bundle, planObj map[string]any,
+	runsDir, runID string,
+	cfgObj, bndObj, planObj map[string]any,
 	rawTOML []byte,
+	answers map[string]string,
 	startNS int64,
-) (ovDir, tcRoot string, nextNS int64) {
+) string {
 	t.Helper()
-	tcRoot, nextNS = buildTotalControlPacket(t, base, "ext_tc_"+tag, tag, cfgObj, bundle, planObj, rawTOML, startNS, true)
-	ovDir = filepath.Join(base, "ov_"+tag)
-	if err := os.MkdirAll(ovDir, 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", ovDir, err)
-	}
-	writeTotalBinding(t, ovDir, tcRoot)
-	return ovDir, tcRoot, nextNS
-}
-
-func buildIncompleteTrial(t *testing.T, runsDir string, cfgR, bundle, planR map[string]any, rawTOML []byte, stopNS int64) string {
-	t.Helper()
-	exp := asMap(planR["experiment"])
-	tid := asString(asMapSlice(planR["trials"])[0]["trial_id"])
-	cases := bundle["cases"].([]any)
+	exp := asMap(planObj["experiment"])
+	tid := asString(asMapSlice(planObj["trials"])[0]["trial_id"])
+	cases := bndObj["cases"].([]any)
 	caseIDs := make([]any, len(cases))
 	for i, rc := range cases {
 		caseIDs[i] = asMap(rc)["case_id"]
 	}
 	runMeta := map[string]any{
 		"kind": "run", "execution_mode": "single", "origin": "measured",
-		"schema_version": int64(evidence.SchemaVersion), "run_id": "run-incomplete-01",
-		"experiment_id": exp["experiment_id"], "trial_id": tid, "plan_sha256": planR["plan_sha256"],
+		"schema_version": int64(evidence.SchemaVersion), "run_id": runID,
+		"experiment_id": exp["experiment_id"], "trial_id": tid, "plan_sha256": planObj["plan_sha256"],
 		"parent_run_id": nil, "relation": "initial", "tool_version": "0.1.0-test",
-		"tool_source_sha256":  extToolSHA,
+		"tool_source_sha256":  strings.Repeat("c", 64),
 		"definition_versions": exp["definition_versions"],
 		"resumed_case_ids":    []any{}, "diagnostic": false,
 	}
 	selection := map[string]any{
-		"schema_version": int64(evidence.SchemaVersion), "run_id": "run-incomplete-01", "trial_id": tid,
+		"schema_version": int64(evidence.SchemaVersion), "run_id": runID, "trial_id": tid,
 		"case_ids": caseIDs, "scorer_sha256": scoring.ScorerHash(scoring.ScorerVersion),
 		"parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
-		OutputRoot: runsDir, RunID: "run-incomplete-01", ClockID: extClockID,
-		RunMeta: runMeta, Plan: planR, Selection: selection, Config: cfgR, Bundle: bundle,
+		OutputRoot: runsDir, RunID: runID, RunMeta: runMeta, Plan: planObj,
+		Selection: selection, Config: cfgObj, Bundle: bndObj,
 		ConfigSourceBytes: rawTOML, ConfigSourceMediaType: "application/toml",
 	})
 	if err != nil {
-		t.Fatalf("OpenTrialJournal(incomplete): %v", err)
+		t.Fatalf("OpenTrialJournal(%s): %v", runID, err)
 	}
 	defer func() { _ = j.Close() }()
-	_ = j.Observe("environment", "start", "", extEnvSnap())
-	_ = j.Observe("environment", "end", "", extEnvSnap())
+
+	_ = j.Observe("environment", "start", "", reportingSyntheticEnv())
+	_ = j.Observe("environment", "end", "", reportingSyntheticEnv())
 	_ = j.Observe("service_properties", "post_idle", "", map[string]any{"build_info": evidence.PrismBuild, "total_slots": int64(1)})
 	_ = j.Observe("identity", "post_probe", "", map[string]any{"verification": "verified", "runtime_library_hashes": map[string]any{"lib": strings.Repeat("a", 64)}})
-	_ = j.Observe("collector", "prepare", "", map[string]any{
-		"schema_version": int64(evidence.SchemaVersion), "collector": "linux-resource.v2",
-		"sensors": map[string]any{"sources": []any{}}, "interval_ms": asMap(cfgR["telemetry"])["interval_ms"],
-		"boot_id": extBootID, "clock_ticks_per_second": int64(100), "page_size_bytes": int64(4096),
-		"cpu_scope":  "bound_pid_all_threads_excludes_child_processes",
-		"swap_scope": "host_including_swap_and_zram_not_model_attribution",
-	})
-	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": stopNS, "data": map[string]any{"reason": "user_cancelled"}})
+
+	cursor := startNS
+	policy := asMap(bndObj["answer_policy"])
+	for idx, rc := range cases {
+		cm := asMap(rc)
+		cid := asString(cm["case_id"])
+		reqID := fmt.Sprintf("%s:formal:%d", runID, idx+1)
+		body := map[string]any{
+			"model":      asMap(cfgObj["model"])["display_name"],
+			"messages":   []any{map[string]any{"role": "user", "content": cm["prompt"]}},
+			"stream":     true,
+			"generation": cfgObj["generation"],
+		}
+		_ = j.PrepareRequest(map[string]any{"request_id": reqID, "phase": "formal", "ordinal": idx + 1, "body": body})
+		start := cursor
+		end := cursor + 50_000_000
+		cursor = end + 100_000_000
+		ans := answers[cid]
+		timings := timing.CaptureTimings(map[string]any{
+			"cache_n": 0, "prompt_n": 20 + idx, "predicted_n": 10 + idx,
+			"prompt_ms": 12.5, "predicted_ms": 40.0,
+		}, true)
+		caseRaw, _ := canonicaljson.MarshalCompact(cm)
+		scRes, err := scoring.ScoreCaseBytes(caseRaw, ans, policy, scoring.ScorerVersion, "stop")
+		if err != nil {
+			t.Fatalf("ScoreCaseBytes(%s): %v", cid, err)
+		}
+		for _, ev := range []map[string]any{
+			{"event_type": "request_started", "phase": "formal", "request_id": reqID, "monotonic_ns": start - 1, "data": map[string]any{"case_id": cid, "plan_index": idx, "attempt": 1, "body": body}},
+			{"event_type": "arrival_capture", "phase": "formal", "request_id": reqID, "monotonic_ns": start, "data": map[string]any{"streaming": true, "source": "decoded_delta"}},
+			{"event_type": "http_response", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 1_000_000, "data": map[string]any{"status_code": 200}},
+			{"event_type": "block_arrived", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 2_000_000, "data": map[string]any{"index": 1, "channel": "content"}},
+			{"event_type": "content", "phase": "formal", "request_id": reqID, "monotonic_ns": start + 2_000_000, "data": map[string]any{"text": ans}},
+			{"event_type": "usage", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 3_000_000, "data": map[string]any{"completion_tokens": 10 + idx, "prompt_tokens": 20 + idx, "source": "endpoint.usage", "scope": "completion_tokens"}},
+			{"event_type": "finish", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 2_000_000, "data": map[string]any{"raw_finish_reason": "stop"}},
+			{"event_type": "engine_timings", "phase": "formal", "request_id": reqID, "monotonic_ns": end - 1_000_000, "data": timings},
+			{"event_type": "protocol_end", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{}},
+			{"event_type": "request_finished", "phase": "formal", "request_id": reqID, "monotonic_ns": end, "data": map[string]any{
+				"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": false,
+				"error_category": nil, "protocol_complete": true,
+				"t_send_ns": start, "t_first_content_ns": start + 2_000_000, "t_first_answer_ns": start + 2_000_000,
+				"t_terminal_ns": end, "content": ans, "reasoning": "",
+				"completion_tokens": 10 + idx, "token_source": "endpoint.usage", "token_scope": "completion_tokens",
+			}},
+			{"event_type": "score", "phase": "scoring", "request_id": reqID, "monotonic_ns": end + 1_000_000, "data": scRes},
+			{"event_type": "idle_observed", "phase": "formal", "request_id": reqID, "monotonic_ns": end + 2_000_000, "data": map[string]any{"state": "idle", "source": "/slots:is_processing"}},
+		} {
+			if err := j.AppendEvent(ev); err != nil {
+				t.Fatalf("AppendEvent(%v): %v", ev["event_type"], err)
+			}
+		}
+	}
+	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cursor + 50_000_000, "data": map[string]any{"reason": "plan_finished"}})
 	if _, err := j.Seal(evidence.TrialSealOptions{}); err != nil {
-		t.Fatalf("Seal(incomplete): %v", err)
+		t.Fatalf("Seal(%s): %v", runID, err)
 	}
 	return j.Dir()
 }
@@ -155,7 +178,14 @@ func buildCompareReportsFixtures(t *testing.T) compareReportsFixtures {
 	if err != nil {
 		t.Fatalf("ResolvePath(TempDir): %v", err)
 	}
-	cfgL, bundle, _, rawTOML := loadBaseOverheadInputs(t, base, "parity-model-left")
+	bndPath, bundle, answers := buildStudioFixtureBundle(t, base)
+	cfgL, rawTOML := loadValidReportingConfig(t, bndPath, asString(bundle["version"]))
+	cfgL["schema_version"] = int64(evidence.SchemaVersion)
+	asMap(cfgL["model"])["display_name"] = "parity-model-left"
+	asMap(cfgL["generation"])["seed_support"] = "supported"
+	asMap(cfgL["conditions"])["cache_policy"] = "disabled"
+	asMap(cfgL["conditions"])["model_loaded"] = true
+
 	cfgR := deepCopyMap(cfgL)
 	asMap(cfgR["model"])["display_name"] = "parity-model-right"
 	asMap(cfgR["model"])["repo"] = "fixture/model-right"
@@ -163,33 +193,18 @@ func buildCompareReportsFixtures(t *testing.T) compareReportsFixtures {
 	planL := makeCompareModelPlan(t, cfgL, bundle, "exp-cmp-01", 1)
 	planR := makeCompareModelPlan(t, cfgR, bundle, "exp-cmp-01", 1)
 
-	ovL, tcL, cur := buildTotalControlAndOverhead(t, base, "left", cfgL, bundle, planL, rawTOML, 1_000_000_000)
-	ovR, _, cur := buildTotalControlAndOverhead(t, base, "right", cfgR, bundle, planR, rawTOML, cur+100_000_000)
-
 	runsDir := filepath.Join(base, "runs")
-	leftRun, cur := buildOverheadTrial(t, runsDir, "run-left-01", cfgL, bundle, planL, rawTOML, overheadTrialOpts{
-		t0: cur + 100_000_000, durNS: 52_000_000, collectorID: "linux-resource.v2",
-		withSamples: true, withObserver: true, withBoundary: true, withPeriodic: true, richCollector: true,
-	})
-	rightRun, cur := buildOverheadTrial(t, runsDir, "run-right-01", cfgR, bundle, planR, rawTOML, overheadTrialOpts{
-		t0: cur + 100_000_000, durNS: 48_000_000, collectorID: "linux-resource.v2",
-		withSamples: true, withObserver: true, withBoundary: true, withPeriodic: true, richCollector: true,
-	})
-	failRun, cur := buildOverheadTrial(t, runsDir, "run-fail-01", cfgR, bundle, planR, rawTOML, overheadTrialOpts{
-		t0: cur + 100_000_000, durNS: 60_000_000, collectorID: "linux-resource.v2",
-		withSamples: true, withObserver: true, withBoundary: true, withPeriodic: true, richCollector: true,
-		answerSuffix: " [wrong]",
-	})
+	leftRun := buildCompareTrial(t, runsDir, "run-left-01", cfgL, bundle, planL, rawTOML, answers, 1_000_000_000)
+	rightRun := buildCompareTrial(t, runsDir, "run-right-01", cfgR, bundle, planR, rawTOML, answers, 5_000_000_000)
 
 	unsealedRight := filepath.Join(runsDir, "run-right-unsealed")
 	copyDirTree(t, rightRun, unsealedRight)
 	if err := os.Remove(filepath.Join(unsealedRight, "manifest.json")); err != nil {
 		t.Fatalf("remove unsealed manifest: %v", err)
 	}
-	incompleteRun := buildIncompleteTrial(t, runsDir, cfgR, bundle, planR, rawTOML, cur+50_000_000)
-
 	return compareReportsFixtures{
-		LeftRun: leftRun, RightRun: rightRun, FailRun: failRun, IncompleteRun: incompleteRun,
-		UnsealedRight: unsealedRight, LeftOverhead: ovL, RightOverhead: ovR, ExtLiveTotalV2: tcL,
+		LeftRun:       leftRun,
+		RightRun:      rightRun,
+		UnsealedRight: unsealedRight,
 	}
 }

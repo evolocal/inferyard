@@ -91,7 +91,7 @@ func (s *Service) admitContextSpeedLocked(t *runEntry) *ApiError {
 	if s.engine != nil && !terminalEngine(s.engine.state.State) {
 		return Conflict("engine_active")
 	}
-	if err := saveSpeedTask(t.recordRoot, t.Task); err != nil {
+	if err := s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task); err != nil {
 		return Err("task_record_write_failed")
 	}
 	return nil
@@ -192,6 +192,7 @@ func (s *Service) executeSpeedBatch(ctx context.Context, t *runEntry, emitter *e
 	if e := s.speedExecutionBoundary(t); e != nil {
 		return speedExecOutcome{res: iyruntime.RunResult{ExitCode: inferyard.ExitToolError}, err: e}
 	}
+	s.releaseDBMemoryForModel(ctx)
 	eng := s.Engine()
 	rec := s.dirtyRecoveryForProcess(eng.Pid, eng.StartTicks)
 	opts := iyruntime.BatchRunOptions{
@@ -203,6 +204,7 @@ func (s *Service) executeSpeedBatch(ctx context.Context, t *runEntry, emitter *e
 		LiveEvents:          emitter,
 		StatePath:           s.hostStatePath,
 		ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+		WorkspaceDB:         s.workspaceDBForWrite(),
 	}
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 		return getExecuteBatchRun()(callCtx, opts)
@@ -273,8 +275,12 @@ func (s *Service) readAndApplySpeedResult(t *runEntry, state *string, failure **
 	s.mu.Unlock()
 	result, e := s.readContextSpeed(readCtx, taskID, readingTask)
 	stop()
-	if e == nil && result.ReadState == "readable" && recordRoot != "" {
-		_ = saveSpeedResult(recordRoot, taskID, result)
+	if e == nil && result.ReadState == "readable" {
+		if ws := s.currentWorkspaceRoot(); ws != "" {
+			_ = s.saveSpeedResultDB(ws, taskID, result)
+		} else if recordRoot != "" {
+			_ = saveSpeedResult(recordRoot, taskID, result)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -324,5 +330,6 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.Task.State, t.Task.Error, t.Task.FinishedAt, t.Task.ContextSpeed.Stage = state, failure, ptr(now()), state
+	s.pruneTerminalRunsLocked()
 	s.state(t)
 }

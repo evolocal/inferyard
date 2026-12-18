@@ -11,13 +11,6 @@ import (
 
 func TestLinuxParseProcStatFieldsAndStates(t *testing.T) {
 	raw := []byte("4321 (python3 (worker) 1) S 1000 2000 2000 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n")
-	fields, err := parseLinuxProcStatFields(raw)
-	if err != nil {
-		t.Fatalf("parseLinuxProcStatFields: %v", err)
-	}
-	if fields[0] != "S" || fields[1] != "1000" || fields[2] != "2000" || fields[19] != "987654" {
-		t.Fatalf("unexpected parsed fields: state=%q ppid=%q pgrp=%q start=%q", fields[0], fields[1], fields[2], fields[19])
-	}
 	ticks, err := ParseProcStat(raw)
 	if err != nil || ticks != 987654 {
 		t.Fatalf("ParseProcStat = (%d, %v), want (987654, nil)", ticks, err)

@@ -35,6 +35,11 @@ func (s *Service) ShutdownWithOptions(ctx context.Context, stopServices bool) er
 	return s.Shutdown(ctx)
 }
 
+// Close gracefully shuts down the service and closes all SQLite database handles.
+func (s *Service) Close() error {
+	return s.Shutdown(context.Background())
+}
+
 func (s *Service) Shutdown(ctx context.Context) error {
 	s.beginShutdown()
 	select {
@@ -123,6 +128,7 @@ func (s *Service) drainAndStopEnginesOnShutdown() {
 		s.recordShutdownError(<-discDone)
 	}
 	s.cleanupUpdateStagingOnShutdown()
+	s.closeDatabasesOnShutdown()
 	close(s.shutdownDone)
 }
 

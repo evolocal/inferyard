@@ -18,7 +18,6 @@ type PrismStreamProtocol struct {
 	state           *ResponseState
 	emit            EmitFunc
 	arrivals        bool
-	arrivalIndex    int
 	contentStream   *redaction.StreamRedactor
 	reasoningStream *redaction.StreamRedactor
 	toolCalls       ToolCallAccumulator
@@ -59,14 +58,8 @@ func (p *PrismStreamProtocol) text(channel string, raw any, ts int64) error {
 	// Prism/llama.cpp parity (prism.py:61-68): ANY non-empty string, including whitespace,
 	// triggers first-content / first-answer timestamps and arrival blocks.
 	if text != "" {
-		if p.arrivals {
-			p.arrivalIndex++
-			if err := SafeEmit(p.emit, "block_arrived", map[string]any{
-				"index":   p.arrivalIndex,
-				"channel": channel,
-			}, ts); err != nil {
-				return err
-			}
+		if p.arrivals && p.state.BlockIntervals != nil {
+			p.state.BlockIntervals.Record(ts)
 		}
 		if p.state.TFirstContentNS == nil {
 			p.state.TFirstContentNS = int64Ptr(ts)
@@ -77,10 +70,16 @@ func (p *PrismStreamProtocol) text(channel string, raw any, ts int64) error {
 	}
 	if channel == "content" {
 		safe := p.contentStream.Feed(text, false)
+		if safe == "" {
+			return nil
+		}
 		p.state.Content = append(p.state.Content, safe)
 		return SafeEmit(p.emit, "content", map[string]any{"text": safe}, ts)
 	}
 	safe := p.reasoningStream.Feed(text, false)
+	if safe == "" {
+		return nil
+	}
 	p.state.Reasoning = append(p.state.Reasoning, safe)
 	return SafeEmit(p.emit, "reasoning", map[string]any{"text": safe}, ts)
 }

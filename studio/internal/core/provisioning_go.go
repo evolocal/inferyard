@@ -17,7 +17,7 @@ import (
 
 var (
 	initWorkspace           = provisioning.InitWorkspace
-	resolveModelURL         = provisioning.ResolveModelURL
+	resolveModelURL         = provisioning.ResolveModelURLTyped
 	acquireModel            = provisioning.AcquireModel
 	acquireEngine           = provisioning.AcquireEngine
 	prepareEngine           = provisioning.PrepareEngine
@@ -33,7 +33,7 @@ func SetTestInitWorkspace(fn func(context.Context, provisioning.InitWorkspaceOpt
 	return func() { initWorkspace = prev }
 }
 
-func SetTestResolveModelURL(fn func(context.Context, provisioning.ModelResolveOptions) (map[string]any, error)) func() {
+func SetTestResolveModelURL(fn func(context.Context, provisioning.ModelResolveOptions) (provisioning.ModelResolve, error)) func() {
 	prev := resolveModelURL
 	resolveModelURL = fn
 	return func() { resolveModelURL = prev }
@@ -75,15 +75,20 @@ func SetTestAcquirePolystrataModel(fn func(context.Context, provisioning.Polystr
 	return func() { acquirePolystrataModel = prev }
 }
 
-func (s *Service) runProvisioning(ctx context.Context, fn func(context.Context) (map[string]any, error)) (map[string]any, error) {
+func runProvisioningTyped[T any](s *Service, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
 	if !s.beginExec() {
-		return nil, context.Canceled
+		return zero, context.Canceled
 	}
 	defer s.execWG.Done()
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
 	}
 	return fn(ctx)
+}
+
+func (s *Service) runProvisioning(ctx context.Context, fn func(context.Context) (map[string]any, error)) (map[string]any, error) {
+	return runProvisioningTyped(s, ctx, fn)
 }
 
 func isProvisioningCancelled(ctx context.Context, err error) bool {
@@ -102,49 +107,81 @@ func isProvisioningIOError(err error) bool {
 		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist)
 }
 
-type provisioningBlockerPayload struct {
-	Code          string  `json:"code"`
-	Message       string  `json:"message"`
-	FixCommand    *string `json:"fix_command"`
-	RequiredBytes *int64  `json:"required_bytes"`
-	FreeBytes     *int64  `json:"free_bytes"`
+func provisioningInt64(raw any) (int64, bool) {
+	switch v := raw.(type) {
+	case int64:
+		return v, true
+	case *int64:
+		if v != nil {
+			return *v, true
+		}
+	case int:
+		return int64(v), true
+	case *int:
+		if v != nil {
+			return int64(*v), true
+		}
+	case float64:
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && math.Trunc(v) == v {
+			return int64(v), true
+		}
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
-func parseProvisioningBlocker(b provisioningBlockerPayload) (map[string]any, bool) {
-	if strings.TrimSpace(b.Code) == "" {
+func parseProvisioningBlockerMap(raw map[string]any) (map[string]any, bool) {
+	code, _ := raw["code"].(string)
+	if strings.TrimSpace(code) == "" {
 		return nil, false
 	}
-	entry := map[string]any{"code": b.Code, "message": b.Message}
-	if b.FixCommand != nil && strings.TrimSpace(*b.FixCommand) != "" {
-		entry["fix_command"] = *b.FixCommand
+	msg, _ := raw["message"].(string)
+	entry := map[string]any{"code": code, "message": msg}
+	switch fc := raw["fix_command"].(type) {
+	case string:
+		if strings.TrimSpace(fc) != "" {
+			entry["fix_command"] = fc
+		}
+	case *string:
+		if fc != nil && strings.TrimSpace(*fc) != "" {
+			entry["fix_command"] = *fc
+		}
 	}
-	if b.RequiredBytes != nil {
-		entry["required_bytes"] = *b.RequiredBytes
+	if req, ok := provisioningInt64(raw["required_bytes"]); ok {
+		entry["required_bytes"] = req
 	}
-	if b.FreeBytes != nil {
-		entry["free_bytes"] = *b.FreeBytes
+	if free, ok := provisioningInt64(raw["free_bytes"]); ok {
+		entry["free_bytes"] = free
 	}
 	return entry, true
 }
 
-func extractProvisioningErrorMeta(rawDetails json.RawMessage) (string, []map[string]any) {
-	if len(rawDetails) == 0 {
+func extractProvisioningErrorMeta(details map[string]any) (string, []map[string]any) {
+	if len(details) == 0 {
 		return "", nil
 	}
-	var meta struct {
-		LogPath  string                       `json:"log_path"`
-		Blockers []provisioningBlockerPayload `json:"blockers"`
-	}
-	if json.Unmarshal(rawDetails, &meta) != nil {
-		return "", nil
-	}
+	logPath, _ := details["log_path"].(string)
 	var blockers []map[string]any
-	for _, b := range meta.Blockers {
-		if entry, ok := parseProvisioningBlocker(b); ok {
-			blockers = append(blockers, entry)
+	switch raw := details["blockers"].(type) {
+	case []map[string]any:
+		for _, item := range raw {
+			if entry, ok := parseProvisioningBlockerMap(item); ok {
+				blockers = append(blockers, entry)
+			}
+		}
+	case []any:
+		for _, item := range raw {
+			if m, ok := item.(map[string]any); ok {
+				if entry, ok := parseProvisioningBlockerMap(m); ok {
+					blockers = append(blockers, entry)
+				}
+			}
 		}
 	}
-	return strings.TrimSpace(meta.LogPath), blockers
+	return strings.TrimSpace(logPath), blockers
 }
 
 func provisioningPrepErrorToAPI(prep *provisioning.PreparationError) (*ApiError, string) {
@@ -157,14 +194,8 @@ func provisioningPrepErrorToAPI(prep *provisioning.PreparationError) (*ApiError,
 	if r := strings.TrimSpace(prep.Reason); r != "" {
 		limits = []string{r}
 	}
-	var rawDetails json.RawMessage
-	if prep.Details != nil {
-		if encoded, err := json.Marshal(prep.Details); err == nil {
-			rawDetails = encoded
-		}
-	}
-	populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: limits, Details: rawDetails}, nil)
-	logPath, blockers := extractProvisioningErrorMeta(rawDetails)
+	populateDirectExecutionError(e, limits, prep.Details)
+	logPath, blockers := extractProvisioningErrorMeta(prep.Details)
 	if len(blockers) > 0 {
 		if e.Details == nil {
 			e.Details = map[string]any{}
@@ -188,8 +219,7 @@ func provisioningErrorToAPI(ctx context.Context, err error) (*ApiError, string) 
 	var ce *evidence.ContractError
 	if errors.As(err, &ce) {
 		e := Err("cli_blocked")
-		raw, _ := json.Marshal(map[string]any{"field": ce.Field, "reason": ce.Reason})
-		populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: []string{"invalid_input"}, Details: raw}, nil)
+		populateDirectExecutionError(e, []string{"invalid_input"}, map[string]any{"field": ce.Field, "reason": ce.Reason})
 		return e, ""
 	}
 	if isProvisioningIOError(err) {

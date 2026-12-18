@@ -11,6 +11,8 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
+var mathExactNumberRe = regexp.MustCompile(`^` + numPatternStr + `$`)
+
 func finalizeStandardCategory(res map[string]any) {
 	rr, _ := res["rule_results"].([]map[string]any)
 	passed := len(rr) > 0 && allRulesPassed(rr)
@@ -189,17 +191,11 @@ func scoreMath(item map[string]any, answer string, res map[string]any) {
 	for _, alias := range stringSliceField(rules, "unit_aliases") {
 		addUnit(alias)
 	}
-	sort.SliceStable(units, func(i, j int) bool { return len(units[i]) > len(units[j]) })
-	escaped := make([]string, len(units))
-	for i, u := range units {
-		escaped[i] = regexp.QuoteMeta(u)
-	}
-	fullRe := regexp.MustCompile(`^` + numPatternStr + `\s*(?:` + strings.Join(escaped, "|") + `)$`)
-	m := fullRe.FindStringSubmatch(raw)
+	numStr, matched := matchNumberWithUnits(raw, units)
 	passed := false
 	var observed any
-	if m != nil {
-		actualDec, errA := ParseExactDecimal(strings.ReplaceAll(m[1], ",", ""))
+	if matched {
+		actualDec, errA := ParseExactDecimal(strings.ReplaceAll(numStr, ",", ""))
 		expDec, errE := parseAnyDecimal(rules["expected"])
 		absDec, errAbs := parseAnyDecimal(rules["absolute_tolerance"])
 		relDec, errRel := parseAnyDecimal(rules["relative_tolerance"])
@@ -208,8 +204,43 @@ func scoreMath(item map[string]any, answer string, res map[string]any) {
 			observed = actualDec.String()
 		}
 	}
-	res["format_ok"] = m != nil
+	res["format_ok"] = matched
 	res["rule_results"] = []map[string]any{makeRule("numeric_with_unit", rules["expected"], observed, passed)}
+}
+
+func matchNumberWithUnits(raw string, units []string) (string, bool) {
+	bestNum := ""
+	matched := false
+	for _, u := range units {
+		if !strings.HasSuffix(raw, u) {
+			continue
+		}
+		prefix := trimRightRegexSpace(raw[:len(raw)-len(u)])
+		if prefix == "" {
+			continue
+		}
+		if matched && len(prefix) <= len(bestNum) {
+			continue
+		}
+		if mathExactNumberRe.MatchString(prefix) {
+			bestNum = prefix
+			matched = true
+		}
+	}
+	return bestNum, matched
+}
+
+func trimRightRegexSpace(s string) string {
+	end := len(s)
+	for end > 0 {
+		switch s[end-1] {
+		case ' ', '\t', '\n', '\f', '\r':
+			end--
+		default:
+			return s[:end]
+		}
+	}
+	return ""
 }
 
 func parseAnyDecimal(v any) (ExactDecimal, error) {

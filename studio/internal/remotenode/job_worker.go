@@ -9,8 +9,6 @@ import (
 	"inferyard/studio/internal/remote"
 )
 
-const cancelMarkerPollInterval = 50 * time.Millisecond
-
 func (m *JobManager) runQueueLoop(doneCh chan struct{}) {
 	defer close(doneCh)
 	for {
@@ -71,42 +69,13 @@ func (m *JobManager) executeSingleJob(entry *activeJobEntry) {
 	entry.mu.Unlock()
 	defer cancel()
 
-	if alreadyCancelled {
+	if alreadyCancelled || m.isJobCancelRequested(entry.jobID) {
 		m.ensureTerminalJobState(entry.jobID, true, "job cancelled before start")
 		return
 	}
 	jobDir := filepath.Join(m.stateDir, jobsDirName, entry.jobID)
-	stopWatcher := startCancelMarkerWatcher(jobCtx, cancel, filepath.Join(jobDir, cancelMarkerFileName))
 	m.runJobInProcess(jobCtx, jobDir, entry)
-	stopWatcher()
 	m.ensureTerminalJobState(entry.jobID, jobCtx.Err() != nil, "")
-}
-
-func startCancelMarkerWatcher(ctx context.Context, cancel context.CancelFunc, markerPath string) func() {
-	stopCh := make(chan struct{})
-	doneCh := make(chan struct{})
-	go func() {
-		defer close(doneCh)
-		ticker := time.NewTicker(cancelMarkerPollInterval)
-		defer ticker.Stop()
-		for {
-			if isPlainRegularFile(markerPath) {
-				cancel()
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-stopCh:
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return func() {
-		close(stopCh)
-		<-doneCh
-	}
 }
 
 func (m *JobManager) runJobInProcess(ctx context.Context, jobDir string, entry *activeJobEntry) {

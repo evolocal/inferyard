@@ -33,7 +33,6 @@ func TestHeadlessBinariesDoNotDependOnMyGoOrGUI(t *testing.T) {
 		"./internal/contracts/...",
 		"./internal/evidence",
 		"./internal/engines",
-		"./internal/extensions",
 		"./internal/hostlock",
 		"./internal/matrix",
 		"./internal/platforms",

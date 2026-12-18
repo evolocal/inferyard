@@ -2,6 +2,9 @@ package localnode
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -219,4 +222,72 @@ func waitReadFile(t *testing.T, path string) string {
 	}
 	t.Fatalf("timed out waiting for file %s", path)
 	return ""
+}
+
+func TestLocalNodeStopSendsStrataUnloadBeforeSIGTERM(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	var gotMethod, gotCT, gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unload" {
+			raw, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			gotMethod = r.Method
+			gotCT = r.Header.Get("Content-Type")
+			gotBody = string(raw)
+			order = append(order, "unload")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	dir := shortTempDir(t)
+	d, err := Start(Config{
+		StateDir: dir,
+		ProcessOps: ProcessOps{
+			Signal: func(pid int64, sig os.Signal) error {
+				if sig == syscall.SIGTERM {
+					mu.Lock()
+					order = append(order, "sigterm")
+					mu.Unlock()
+				}
+				return proctree.SignalPID(pid, sig)
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("start daemon: %v", err)
+	}
+	defer func() { _ = d.Close() }()
+
+	ctx := context.Background()
+	c := mustDial(t, d.SocketPath())
+	if _, err := c.RegisterClient(ctx, "cli-strata", ClientKindCLI); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	params := helperStartParams(t, "svc-strata-unload", RetentionKeepOnExit, false)
+	params.Engine = "polystrata"
+	params.Endpoint = srv.URL
+	svc, err := c.StartService(ctx, params)
+	if err != nil {
+		t.Fatalf("start strata service: %v", err)
+	}
+	cleanupProcess(t, svc.PID, svc.StartTicks)
+
+	if _, err := c.StopService(ctx, "svc-strata-unload"); err != nil {
+		t.Fatalf("StopService: %v", err)
+	}
+	waitProcessGone(t, svc.PID, svc.StartTicks, 3*time.Second)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if gotMethod != http.MethodPost || gotCT != "application/json" || gotBody != "{}" {
+		t.Fatalf("unexpected /unload request: method=%q ct=%q body=%q", gotMethod, gotCT, gotBody)
+	}
+	if !slices.Equal(order, []string{"unload", "sigterm"}) {
+		t.Fatalf("expected [unload sigterm], got %v", order)
+	}
 }

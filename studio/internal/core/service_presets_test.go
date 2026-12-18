@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/internal/preparation"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,11 +60,9 @@ func TestLANAccessDefaultLoopbackAndExplicitWildcard(t *testing.T) {
 	if presets := s.NodeServicePresetsFor(LocalNodeID, "model-lan.gguf", engine); len(presets) == 0 || !presets[0].LANAccess {
 		t.Fatalf("expected LANAccess=true persisted in ServicePreset, got %+v", presets)
 	}
-	rawOwner, err := os.ReadFile(serviceOwnerPath(workspace, stLAN.ServiceID))
-	must(t, err)
-	var owner engineOwner
-	if err := json.Unmarshal(rawOwner, &owner); err != nil || !owner.LANAccess {
-		t.Fatalf("expected LANAccess=true in owner file, got %+v err=%v", owner, err)
+	owner := assertServiceOwnerPresentInDB(t, workspace, stLAN.ServiceID)
+	if !owner.LANAccess {
+		t.Fatalf("expected LANAccess=true in service_owners row, got %+v", owner)
 	}
 
 	tmpDir := t.TempDir()
@@ -89,44 +86,56 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 	var calls atomic.Int32
 	s, ws, model, engine := setupStandaloneTestService(t, true, &calls, nil)
 
-	// 1. Formal=true preset persists cleanly, survives strict reload, and strips --max-tokens.
+	// 1. Formal=true preset persists cleanly in studio.db, survives reload, and strips --max-tokens.
 	must(t, s.SaveServicePreset(ServicePreset{
 		PresetName: "best-mlx", Model: model, Engine: engine, ContextSize: 8192,
 		ExtraArgs: []string{"--max-tokens", "4096", "--kv-bits", "8"}, Formal: true,
 	}))
-	rawBytes, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
-	must(t, err)
-	if !strings.Contains(string(rawBytes), `"formal": true`) {
-		t.Fatalf("expected formal: true in persisted JSON, got %s", string(rawBytes))
-	}
+	mustExist(t, filepath.Join(filepath.Dir(s.settingsPath), StudioDBFileName))
 	reloaded := s.NodeServicePresetsFor(LocalNodeID, model, engine)
 	if len(reloaded) != 1 || !reloaded[0].Formal || !slices.Equal(reloaded[0].ExtraArgs, []string{"--kv-bits", "8"}) {
 		t.Fatalf("unexpected reloaded formal preset: %+v", reloaded)
 	}
+	rawBytes, err := json.Marshal(reloaded[0])
+	must(t, err)
+	if !strings.Contains(string(rawBytes), `"formal":true`) {
+		t.Fatalf("expected formal:true in marshaled preset JSON, got %s", string(rawBytes))
+	}
 
-	// 2. Non-formal preset omits "formal" in JSON via omitempty.
+	// 2. Non-formal preset persists with Formal=false and omits "formal" in JSON via omitempty.
 	must(t, s.SaveServicePreset(ServicePreset{
 		PresetName: "std-mlx", Model: model, Engine: engine, ContextSize: 8192,
 		ExtraArgs: []string{"--max-tokens", "4096"}, Formal: false,
 	}))
-	rawBytes2, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
+	var stdPreset *ServicePreset
+	for _, p := range s.NodeServicePresetsFor(LocalNodeID, model, engine) {
+		if p.PresetName == "std-mlx" {
+			cp := p
+			stdPreset = &cp
+		}
+	}
+	if stdPreset == nil || stdPreset.Formal {
+		t.Fatalf("expected std-mlx preset with Formal=false, got %+v", stdPreset)
+	}
+	rawBytes2, err := json.Marshal(stdPreset)
 	must(t, err)
-	if strings.Contains(string(rawBytes2), `"formal": false`) {
+	if strings.Contains(string(rawBytes2), `"formal"`) {
 		t.Fatalf("expected formal=false omitted via omitempty, got %s", string(rawBytes2))
 	}
+	_ = ws
 
 	// 3. StartStandalone write-back preserves Formal=true for mlx-lm instead of overwriting it to false.
 	reg := s.Registry()
 	engBin := reg.Engines[0].Path
 	formalScript := filepath.Join(t.TempDir(), "mlx_server.py")
 	mustWriteFile(t, formalScript, []byte("# formal mlx\n"), 0o600)
-	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (map[string]any, error) {
+	t.Cleanup(SetTestPrepareServePlan(func(_ context.Context, opts preparation.ServePrepareOptions) (preparation.ServePlan, error) {
 		port := preparation.DefaultServePort
 		if opts.Port != nil {
 			port = *opts.Port
 		}
 		portArg := strconv.Itoa(port)
-		plan := inferyard.ServePlan{
+		plan := preparation.ServePlan{
 			SchemaVersion: 3, Argv: []string{engBin, "--host", "127.0.0.1", "--port", portArg},
 			Environment: map[string]string{}, WorkingDirectory: filepath.Dir(engBin),
 			Endpoint: "http://127.0.0.1:" + portArg, ModelPath: opts.ModelPath, ModelKind: "directory",
@@ -138,7 +147,8 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 		rawPlan, _ := json.Marshal(plan)
 		planPath := filepath.Join(opts.OutDir, standalonePlanFilename(opts.Formal))
 		mustWriteFile(t, planPath, rawPlan, 0o600)
-		return map[string]any{"plan_path": planPath}, nil
+		plan.PlanPath = planPath
+		return plan, nil
 	}))
 
 	st, apiErr := s.StartStandalone(context.Background(), StandaloneStartRequest{

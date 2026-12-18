@@ -7,12 +7,6 @@ import (
 	"strings"
 )
 
-type cachedSpeedTask struct {
-	size, modTime int64
-	valid         bool
-	task          RunTask
-}
-
 type cachedSpeedPlan struct {
 	size, modTime int64
 	plan          SpeedPlanRef
@@ -123,41 +117,19 @@ func (s *Service) speedFrozenIdentityWith(batch string, task *ContextSpeedTask, 
 	}
 }
 
-func (s *Service) readSpeedTaskWireCached(path, id string) (RunTask, bool) {
+// readSpeedTaskWire reads a legacy disk context-speed task JSON directly when migrating
+// or reading unindexed files (workspace.db context_speed_tasks owns the active path).
+func readSpeedTaskWire(path, id string) (RunTask, bool) {
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return RunTask{}, false
 	}
-	size, modTime := st.Size(), st.ModTime().UnixNano()
-	s.caches.mu.Lock()
-	entry, hit := s.caches.speedTasks[path]
-	s.caches.mu.Unlock()
-	if hit && entry.size == size && entry.modTime == modTime {
-		if !entry.valid || entry.task.TaskId != id {
-			return RunTask{}, false
-		}
-		return cloneRunTask(entry.task), true
-	}
-
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return RunTask{}, false
 	}
 	var wire speedTaskWire
-	valid := json.Unmarshal(raw, &wire) == nil && wire.Version == 1 && wire.Task.TaskId == id && wire.Task.Kind == "context_speed" && wire.Task.ContextSpeed != nil
-	stored := cachedSpeedTask{size: size, modTime: modTime, valid: valid}
-	if valid {
-		stored.task = cloneRunTask(wire.Task)
-	}
-	s.caches.mu.Lock()
-	if s.caches.speedTasks == nil {
-		s.caches.speedTasks = map[string]cachedSpeedTask{}
-	} else if len(s.caches.speedTasks) >= 512 {
-		clear(s.caches.speedTasks)
-	}
-	s.caches.speedTasks[path] = stored
-	s.caches.mu.Unlock()
-	if !valid {
+	if json.Unmarshal(raw, &wire) != nil || wire.Version != 1 || wire.Task.TaskId != id || wire.Task.Kind != "context_speed" || wire.Task.ContextSpeed == nil {
 		return RunTask{}, false
 	}
 	return wire.Task, true

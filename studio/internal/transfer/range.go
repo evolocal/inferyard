@@ -7,11 +7,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"inferyard/internal/fileio"
 )
 
 // Progress reports cumulative download progress and transfer speed.
@@ -47,18 +50,19 @@ type DownloadResult struct {
 }
 
 type downloadPlan struct {
-	url          string
-	origin       urlOrigin
-	destPath     string
-	partPath     string
-	expectedSHA  string
-	expectedSize int64
-	chunkBytes   int64
-	concurrency  int
-	resume       bool
-	client       *http.Client
-	headers      http.Header
-	onProgress   func(Progress)
+	url           string
+	origin        urlOrigin
+	destPath      string
+	partPath      string
+	expectedSHA   string
+	expectedSize  int64
+	chunkBytes    int64
+	adaptiveChunk bool
+	concurrency   int
+	resume        bool
+	client        *http.Client
+	headers       http.Header
+	onProgress    func(Progress)
 }
 
 // Download fetches req.URL into req.PartPath and atomically promotes it to req.DestPath.
@@ -92,9 +96,14 @@ func preparePlan(req DownloadRequest) (downloadPlan, error) {
 	if err := ensureParentDirs(partPath, req.DestPath); err != nil {
 		return downloadPlan{}, err
 	}
+	adaptiveChunk := req.ChunkBytes <= 0
 	chunkBytes := req.ChunkBytes
 	if chunkBytes <= 0 {
-		chunkBytes = DefaultChunkBytes
+		if req.ExpectedSize >= largeChunkThreshold {
+			chunkBytes = largeChunkBytes
+		} else {
+			chunkBytes = DefaultChunkBytes
+		}
 	}
 	concurrency := req.Concurrency
 	if concurrency <= 0 {
@@ -103,18 +112,19 @@ func preparePlan(req DownloadRequest) (downloadPlan, error) {
 	concurrency = min(max(concurrency, 1), MaxConcurrency)
 	origin := originOf(parsed)
 	return downloadPlan{
-		url:          strings.TrimSpace(req.URL),
-		origin:       origin,
-		destPath:     req.DestPath,
-		partPath:     partPath,
-		expectedSHA:  strings.ToLower(strings.TrimSpace(req.ExpectedSHA256)),
-		expectedSize: req.ExpectedSize,
-		chunkBytes:   chunkBytes,
-		concurrency:  concurrency,
-		resume:       req.Resume,
-		client:       wrapClient(req.Client, origin, req.ValidateURL),
-		headers:      cloneHeaders(req.Headers, false),
-		onProgress:   req.OnProgress,
+		url:           strings.TrimSpace(req.URL),
+		origin:        origin,
+		destPath:      req.DestPath,
+		partPath:      partPath,
+		expectedSHA:   strings.ToLower(strings.TrimSpace(req.ExpectedSHA256)),
+		expectedSize:  req.ExpectedSize,
+		chunkBytes:    chunkBytes,
+		adaptiveChunk: adaptiveChunk,
+		concurrency:   concurrency,
+		resume:        req.Resume,
+		client:        wrapClient(req.Client, origin, req.ValidateURL),
+		headers:       cloneHeaders(req.Headers, false),
+		onProgress:    req.OnProgress,
 	}, nil
 }
 
@@ -253,6 +263,10 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 		return DownloadResult{}, &FileIOError{Op: "open", Err: err}
 	}
 
+	chunkBytes := p.chunkBytes
+	if p.adaptiveChunk && total >= largeChunkThreshold {
+		chunkBytes = largeChunkBytes
+	}
 	progress := newProgressTracker(p.onProgress, offset, total)
 	cfg := windowConfig{
 		client:       p.client,
@@ -262,11 +276,12 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 		offset:       offset,
 		firstEnd:     firstEnd,
 		totalBytes:   total,
-		chunkBytes:   p.chunkBytes,
+		chunkBytes:   chunkBytes,
 		concurrency:  p.concurrency,
+		computeSHA:   p.expectedSHA != "",
 		progress:     progress,
 	}
-	written, winErr := runParallelWindow(ctx, cfg, resp, file)
+	written, shaHex, winErr := runParallelWindow(ctx, cfg, resp, file)
 	if winErr != nil {
 		_ = file.Sync()
 		_ = file.Close()
@@ -282,7 +297,7 @@ func (p *downloadPlan) runRangeTransfer(ctx context.Context, resp *http.Response
 	if written != total {
 		return DownloadResult{}, ErrSizeMismatch
 	}
-	return p.finalize(total, "", offset > 0, true)
+	return p.finalize(total, shaHex, offset > 0, true, false)
 }
 
 func (p *downloadPlan) handle416(resp *http.Response, offset int64, restarted bool) (DownloadResult, probeAction, error) {
@@ -297,7 +312,7 @@ func (p *downloadPlan) handle416(resp *http.Response, offset int64, restarted bo
 		}
 		progress := newProgressTracker(p.onProgress, total, total)
 		progress.report(total, true)
-		res, err := p.finalize(total, "", true, true)
+		res, err := p.finalize(total, "", true, true, true)
 		return res, probeDone, err
 	}
 	if !restarted {
@@ -337,7 +352,7 @@ func (p *downloadPlan) stream200Response(ctx context.Context, resp *http.Respons
 	if err != nil {
 		return DownloadResult{}, &FileIOError{Op: "open", Err: err}
 	}
-	written, sumHex, streamErr := copySingleStream(ctx, resp.Body, file, expectedLen, hasLen, newProgressTracker(p.onProgress, 0, reportedTotal))
+	written, sumHex, streamErr := copySingleStream(ctx, resp.Body, file, expectedLen, hasLen, p.expectedSHA != "", newProgressTracker(p.onProgress, 0, reportedTotal))
 	if streamErr != nil {
 		_ = file.Sync()
 		_ = file.Close()
@@ -350,13 +365,18 @@ func (p *downloadPlan) stream200Response(ctx context.Context, resp *http.Respons
 	if err := file.Close(); err != nil {
 		return DownloadResult{}, &FileIOError{Op: "close", Err: err}
 	}
-	return p.finalize(written, sumHex, false, false)
+	return p.finalize(written, sumHex, false, false, false)
 }
 
-func copySingleStream(ctx context.Context, body io.Reader, file *os.File, expectedLen int64, hasLen bool, progress *progressTracker) (int64, string, error) {
+func copySingleStream(ctx context.Context, body io.Reader, file *os.File, expectedLen int64, hasLen, computeSHA bool, progress *progressTracker) (int64, string, error) {
 	progress.report(0, true)
-	hasher := sha256.New()
-	buf := make([]byte, ioSliceBytes)
+	var hasher hash.Hash
+	if computeSHA {
+		hasher = sha256.New()
+	}
+	bp := ioSliceBufPool.Get().(*[]byte)
+	defer ioSliceBufPool.Put(bp)
+	buf := *bp
 	var written int64
 	for {
 		if ctx.Err() != nil {
@@ -371,7 +391,9 @@ func copySingleStream(ctx context.Context, body io.Reader, file *os.File, expect
 			if _, wErr := file.Write(buf[:n]); wErr != nil {
 				return written, "", &FileIOError{Op: "write", Err: wErr}
 			}
-			_, _ = hasher.Write(buf[:n])
+			if hasher != nil {
+				_, _ = hasher.Write(buf[:n])
+			}
 			written = nextWritten
 			progress.report(written, false)
 		}
@@ -386,10 +408,13 @@ func copySingleStream(ctx context.Context, body io.Reader, file *os.File, expect
 		return written, "", io.ErrUnexpectedEOF
 	}
 	progress.report(written, true)
+	if hasher == nil {
+		return written, "", nil
+	}
 	return written, hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resumed, usedRange bool) (DownloadResult, error) {
+func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resumed, usedRange, needsSync bool) (DownloadResult, error) {
 	st, err := os.Stat(p.partPath)
 	if err != nil {
 		return DownloadResult{}, &FileIOError{Op: "stat", Err: err}
@@ -401,7 +426,7 @@ func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resu
 		return DownloadResult{}, ErrSizeMismatch
 	}
 	actualSHA := precomputedSHA
-	if actualSHA == "" {
+	if actualSHA == "" && p.expectedSHA != "" {
 		actualSHA, err = hashFileSHA256(p.partPath)
 		if err != nil {
 			return DownloadResult{}, err
@@ -411,8 +436,10 @@ func (p *downloadPlan) finalize(expectedBytes int64, precomputedSHA string, resu
 		_ = os.Remove(p.partPath)
 		return DownloadResult{}, ErrChecksumMismatch
 	}
-	if err := syncPartFile(p.partPath); err != nil {
-		return DownloadResult{}, err
+	if needsSync {
+		if err := syncPartFile(p.partPath); err != nil {
+			return DownloadResult{}, err
+		}
 	}
 	if err := os.Rename(p.partPath, p.destPath); err != nil {
 		return DownloadResult{}, &FileIOError{Op: "rename", Err: err}
@@ -432,8 +459,12 @@ func hashFileSHA256(path string) (string, error) {
 		return "", &FileIOError{Op: "open", Err: err}
 	}
 	defer f.Close()
+	var size int64 = -1
+	if st, sErr := f.Stat(); sErr == nil {
+		size = st.Size()
+	}
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := fileio.CopyHashFile(nil, h, f, size); err != nil {
 		return "", &FileIOError{Op: "read", Err: err}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

@@ -27,8 +27,8 @@ func buildInitialServiceRecord(spec serviceLaunchSpec, pid, startTicks int64) Se
 		RequestedPort: spec.parsed.requestedPort,
 		LogPath:       spec.logPath,
 		StartedAt:     time.Now().UTC().Format(time.RFC3339),
-		EndpointURL:   spec.plan.EndpointURL,
-		Endpoint:      spec.plan.EndpointURL,
+		EndpointURL:   spec.plan.Endpoint,
+		Endpoint:      spec.plan.Endpoint,
 		Model:         spec.plan.ModelPath,
 		ModelName:     strings.TrimSpace(stringField(spec.params, "model_name")),
 		Engine:        spec.plan.Engine,
@@ -36,7 +36,7 @@ func buildInitialServiceRecord(spec serviceLaunchSpec, pid, startTicks int64) Se
 		EnginePath:    spec.plan.EnginePath,
 		Family:        spec.plan.Family,
 		Adapter:       spec.plan.Adapter,
-		ContextSize:   spec.plan.ContextSize,
+		ContextSize:   spec.plan.contextSizePtr(),
 		LanAccess:     spec.parsed.lanAccess,
 		GPULayers:     spec.parsed.gpuLayers,
 		Threads:       spec.parsed.threads,
@@ -45,29 +45,6 @@ func buildInitialServiceRecord(spec serviceLaunchSpec, pid, startTicks int64) Se
 		ReadyTimeout:  spec.parsed.readyTimeout.Seconds(),
 		Crashed:       false,
 	}
-}
-
-func mergeProcessEnv(base []string, extra map[string]string) []string {
-	if len(extra) == 0 {
-		return base
-	}
-	out := make([]string, 0, len(base)+len(extra))
-	seen := make(map[string]int, len(base))
-	for _, kv := range base {
-		if k, _, ok := strings.Cut(kv, "="); ok {
-			seen[k] = len(out)
-		}
-		out = append(out, kv)
-	}
-	for k, v := range extra {
-		entry := k + "=" + v
-		if idx, exists := seen[k]; exists {
-			out[idx] = entry
-		} else {
-			out = append(out, entry)
-		}
-	}
-	return out
 }
 
 func processExitCode(cmd *exec.Cmd) int {
@@ -90,7 +67,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.ExitCode = &code
 	if ms.timingOut || ms.stopping || ms.record.Status == "exited" || ms.record.Status == "stopped" {
 		if !ms.removed {
-			_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+			_ = m.persistServiceRecord(ms.record)
 		}
 		ms.markSettledLocked()
 		ms.mu.Unlock()
@@ -110,7 +87,7 @@ func (m *ServiceManager) monitorManagedExit(ms *managedService) {
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 
@@ -131,7 +108,7 @@ func (m *ServiceManager) probeManagedLifecycle(ctx context.Context, ms *managedS
 		defer ms.mu.Unlock()
 		return ms.record.Status == "starting" && !ms.stopping
 	}
-	ready, served, reason := waitForServiceReady(ctx, ms.record.Port, isAlive, timeout, defaultProbeInterval)
+	ready, served, reason := waitForServiceReadyWithExit(ctx, ms.record.Port, isAlive, ms.exited, timeout, defaultProbeInterval)
 	if !ready {
 		if reason == "timeout" {
 			m.handleManagedStartupTimeout(ms)
@@ -158,7 +135,7 @@ func (m *ServiceManager) transitionManagedRunning(ctx context.Context, ms *manag
 		ms.record.ServedModel = served
 	}
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
@@ -182,7 +159,7 @@ func (m *ServiceManager) updateManagedRunningMemory(ms *managedService, mem int6
 	}
 	ms.record.MemoryBytes = &mem
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 }
@@ -259,7 +236,7 @@ func (m *ServiceManager) applyManagedSample(
 		return ServiceRecord{}, false
 	}
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	return snap, true
 }
 
@@ -306,7 +283,7 @@ func (m *ServiceManager) failManagedStartup(ms *managedService, errMsg string) {
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceExited, snap)
@@ -342,7 +319,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.record.Status, ms.record.State = "stopping", "stopping"
 	pid, ticks := ms.record.PID, ms.record.StartTicks
 	cancelProbe := ms.probeCancel
-	_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+	_ = m.persistServiceRecord(ms.record)
 	ms.markSettledLocked()
 	ms.mu.Unlock()
 	if cancelProbe != nil {
@@ -359,7 +336,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	}
 	if !alreadyExited {
 		if prevStatus == "running" && port > 0 && isStrataServiceFamily(family) && m.receipts.isLiveIdentity(pid, ticks) {
-			unloadStrataService(ctx, port)
+			unloadStrataServiceWithExit(ctx, port, ms.exited)
 		}
 		if err := m.receipts.terminateVerifiedProcessWithExit(ctx, pid, ticks, timeout, ms.exited); err != nil {
 			return ServiceRecord{}, err
@@ -370,7 +347,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 			reason := "stop_wait_timeout"
 			ms.mu.Lock()
 			ms.record.ForcedTerminationReason = &reason
-			_ = writeAtomicPrivateJSON(ms.receiptPath, ms.record)
+			_ = m.persistServiceRecord(ms.record)
 			ms.mu.Unlock()
 			return ServiceRecord{}, errors.New("service_stop_timeout")
 		}
@@ -381,7 +358,7 @@ func (m *ServiceManager) stopManagedService(ctx context.Context, ms *managedServ
 	ms.record.FinishedAt = &now
 	ms.record.LogTail = sanitizedLogTail(ms.record.LogPath, 8)
 	snap := ms.record
-	_ = writeAtomicPrivateJSON(ms.receiptPath, snap)
+	_ = m.persistServiceRecord(snap)
 	ms.mu.Unlock()
 	m.emitServiceEvent(remote.EventServiceUpdated, snap)
 	return snap, nil
@@ -405,6 +382,11 @@ func (m *ServiceManager) RemoveStopped(serviceID string) error {
 		}
 	} else {
 		if err := m.detachStoppedReceipt(id); err != nil {
+			return err
+		}
+	}
+	if m.receipts != nil {
+		if err := m.receipts.DeleteService(id); err != nil {
 			return err
 		}
 	}

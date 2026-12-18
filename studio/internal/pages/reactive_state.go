@@ -11,7 +11,8 @@ import (
 
 type pageCtxBucket struct {
 	mu     sync.Mutex
-	values map[any]any
+	seq    uint64
+	values map[any]pageCtxEntry
 }
 
 var (
@@ -48,7 +49,7 @@ func pageContextBucket(c *ui.Context) *pageCtxBucket {
 		pageCtxBucketsMu.Unlock()
 		return b
 	}
-	b := &pageCtxBucket{values: map[any]any{}}
+	b := &pageCtxBucket{values: map[any]pageCtxEntry{}}
 	pageCtxBuckets[wp] = b
 	pageCtxBucketsMu.Unlock()
 	runtime.AddCleanup(c, func(key weak.Pointer[ui.Context]) {
@@ -69,14 +70,18 @@ func pageWindowState[T any](key any, init func() T) *T {
 	b := pageContextBucket(c)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if v, ok := b.values[key]; ok {
-		return v.(*T)
+	b.seq++
+	if e, ok := b.values[key]; ok {
+		e.lastUsed = b.seq
+		b.values[key] = e
+		return e.val.(*T)
 	}
+	b.evictIfOverLimitLocked(maxPageWindowStateEntries)
 	val := new(T)
 	if init != nil {
 		*val = init()
 	}
-	b.values[key] = val
+	b.values[key] = pageCtxEntry{val: val, lastUsed: b.seq}
 	return val
 }
 
@@ -386,6 +391,10 @@ func (s *viewState) deferIfPressHeld() bool {
 // concurrent signal reads or writes.
 func (s *viewState) notifyAsync() {
 	if s == nil {
+		return
+	}
+	if s.windowHidden.Load() {
+		s.hiddenDirty.Store(true)
 		return
 	}
 	hubs := s.snapshotBoundHubs()

@@ -10,13 +10,18 @@ import (
 	"inferyard/internal/platforms"
 )
 
-// journalSamplerSink bridges platforms.TrialSamplerSink writes into evidence.TrialJournal.
+// journalSamplerSink bridges platforms.TrialSamplerSink writes into evidence.TrialJournal
+// and buffers scalar telemetry in memory for outer-boundary workspace.db commits.
 type journalSamplerSink struct {
 	journal *evidence.TrialJournal
 	clockNS func() int64
+	telBuf  *telemetryBuffer
 }
 
 func (s *journalSamplerSink) RecordSample(row map[string]any) error {
+	if s.telBuf != nil {
+		s.telBuf.appendRow(row)
+	}
 	return s.journal.AppendMemory(row)
 }
 
@@ -64,9 +69,10 @@ type FinishTrialParams struct {
 	Lock           *hostlock.Lock
 	Locked         bool
 	Safety         *SafetyGuard
-	StartedAt      time.Time
-	AllowedSeconds float64
-	Single         bool
+	StartedAt             time.Time
+	AllowedSeconds        float64
+	Single                bool
+	BlockIntervalsSummary map[string]any
 }
 
 // FinishTrial stops sampler/adapter cleanly, seals the Layout v2 journal, closes files, and releases owned locks.
@@ -97,7 +103,7 @@ func FinishTrial(p FinishTrialParams) (int, string) {
 		}
 	}
 	if p.Store != nil {
-		if err := SealTrial(p.Store, p.Adapter, p.Identity, p.Environment, reason, p.Single, p.Safety, p.StartedAt, p.AllowedSeconds); err != nil && code == 0 {
+		if err := SealTrial(p.Store, p.Adapter, p.Identity, p.Environment, reason, p.Single, p.Safety, p.StartedAt, p.AllowedSeconds, p.BlockIntervalsSummary); err != nil && code == 0 {
 			code, reason = 4, safeErrorCode(err, "evidence_io_error")
 		}
 	}
@@ -116,6 +122,7 @@ func SealTrial(
 	safety *SafetyGuard,
 	startedAt time.Time,
 	allowedSeconds float64,
+	blockIntervalsSummaries ...map[string]any,
 ) error {
 	if single && store.Sealed() {
 		return nil
@@ -186,6 +193,11 @@ func SealTrial(
 			"elapsed_seconds":   elapsed,
 			"includes":          "preflight_through_cleanup_excludes_final_seal",
 		}); err != nil {
+			return err
+		}
+	}
+	if len(blockIntervalsSummaries) > 0 && blockIntervalsSummaries[0] != nil {
+		if err := store.Observe("block_intervals_summary", "finalizing", "", blockIntervalsSummaries[0]); err != nil {
 			return err
 		}
 	}

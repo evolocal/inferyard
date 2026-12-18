@@ -171,7 +171,7 @@ func FetchPublicBenchmarks(ctx context.Context, client *http.Client) (PublicBenc
 	}
 	if len(aggRes.rows) > 0 {
 		if raw, err := json.Marshal(aggRes.rows); err == nil {
-			if p := aggregatesCachePath(); p != "" {
+			if p := leaderboardAggregatesCachePath(); p != "" {
 				_ = writeBytesAtomic(p, raw)
 			}
 		}

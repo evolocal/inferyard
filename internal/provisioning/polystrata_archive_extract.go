@@ -3,7 +3,6 @@ package provisioning
 import (
 	"archive/tar"
 	"archive/zip"
-	"compress/gzip"
 	"errors"
 	"io"
 	"os"
@@ -45,116 +44,158 @@ func psStripPrefix(name, prefix string) (string, bool) {
 	return strings.TrimPrefix(name, prefix), true
 }
 
-func psWalkTar(archivePath string, fn func(*tar.Header, io.Reader) error) error {
-	f, err := os.Open(archivePath)
-	if err != nil {
+func psMapTarErr(err error, fallback *PreparationError) error {
+	var pe *PreparationError
+	if errors.As(err, &pe) {
 		return err
 	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	for tr := tar.NewReader(gz); ; {
-		h, rErr := tr.Next()
-		if errors.Is(rErr, io.EOF) {
-			return nil
-		}
-		if rErr != nil {
-			return rErr
-		}
-		if isTarMetaHeader(h.Typeflag) {
-			continue
-		}
-		if err := fn(h, tr); err != nil {
-			return err
-		}
-	}
+	return fallback
 }
 
 func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {
 	unpackErr, unsafeErr := NewPrepError("engine_unpack_failed", 2, nil), NewPrepError("unsafe_archive_entry", 2, nil)
-	var headers []*tar.Header
-	if err := psWalkTar(archivePath, func(h *tar.Header, _ io.Reader) error {
-		cp := *h
-		headers = append(headers, &cp)
-		return nil
-	}); err != nil {
+	finalOut, err := validateNewPath(outDir, nil)
+	if err != nil {
+		return err
+	}
+	f, gz, tr, err := openTarGz(archivePath)
+	if err != nil {
 		return unpackErr
 	}
-	prefix := ""
-	if stripFn != nil {
-		var nonDirs []string
-		roots := map[string]bool{}
-		for _, h := range headers {
-			n, skip, err := normalizeTarName(h.Name, h.Typeflag == tar.TypeDir)
-			if err != nil {
-				return err
-			}
-			if !skip {
-				roots[strings.SplitN(n, "/", 2)[0]] = true
-				if h.Typeflag != tar.TypeDir {
-					nonDirs = append(nonDirs, n)
-				}
-			}
-		}
-		if len(roots) == 1 {
-			prefix = stripFn(nonDirs)
-		}
+	defer func() { _ = gz.Close(); _ = f.Close() }()
+
+	stageRoot, err := os.MkdirTemp(filepath.Dir(finalOut), ".archive-stage-*")
+	if err != nil {
+		return diskErr(err)
 	}
-	dirs, nonDirs, files, symlinks := map[string]string{}, map[string]string{}, map[string]bool{}, map[string]string{}
-	for _, h := range headers {
-		n, skip, err := normalizeTarName(h.Name, h.Typeflag == tar.TypeDir)
-		if err != nil {
-			return err
+	defer func() { _ = os.RemoveAll(stageRoot) }()
+
+	rawDir := filepath.Join(stageRoot, "raw")
+	out, err := openAnchoredDir(rawDir, true)
+	if err != nil {
+		return err
+	}
+	defer out.close()
+
+	tracker := newTarPathTracker()
+	roots := map[string]bool{}
+	var rawNonDirs, rawDirs, rawSymlinkOrder []string
+	var rawHardlinks [][2]string
+	rawFiles := map[string]bool{}
+	rawSymlinks := map[string]string{}
+
+	for {
+		h, rErr := tr.Next()
+		if errors.Is(rErr, io.EOF) {
+			break
 		}
-		safe, keep := psStripPrefix(n, prefix)
-		if skip || !keep {
+		if rErr != nil {
+			return unpackErr
+		}
+		if isTarMetaHeader(h.Typeflag) {
 			continue
 		}
-		if isReserved != nil && isReserved(safe) {
-			return unsafeErr
+		isDir := h.Typeflag == tar.TypeDir
+		n, skip, nErr := normalizeTarName(h.Name, isDir)
+		if nErr != nil {
+			return nErr
 		}
-		folded := foldCase(safe)
-		if h.Typeflag == tar.TypeDir {
-			if nonDirs[folded] != "" || (dirs[folded] != "" && dirs[folded] != safe) {
-				return unsafeErr
-			}
-			dirs[folded] = safe
+		if skip {
 			continue
 		}
-		if dirs[folded] != "" || nonDirs[folded] != "" {
-			return unsafeErr
+		roots[strings.SplitN(n, "/", 2)[0]] = true
+		if isDir {
+			rawDirs = append(rawDirs, n)
+		} else {
+			rawNonDirs = append(rawNonDirs, n)
+		}
+		if cErr := tracker.checkAndRecord(n, isDir); cErr != nil {
+			return cErr
 		}
 		switch h.Typeflag {
-		case tar.TypeReg, tar.TypeRegA:
-			nonDirs[folded], files[safe] = safe, true
-		case tar.TypeSymlink:
-			if err := validateTarLink(safe, h.Linkname); err != nil {
-				return err
+		case tar.TypeDir:
+			if _, mErr := out.mkdir(n); mErr != nil {
+				return psMapTarErr(mErr, unpackErr)
 			}
-			nonDirs[folded], symlinks[safe] = safe, h.Linkname
+		case tar.TypeReg, tar.TypeRegA:
+			rawFiles[n] = true
+			dst, wErr := out.writeStream(n, tr)
+			if wErr != nil {
+				return psMapTarErr(wErr, unpackErr)
+			}
+			if !psIsWindowsRuntime() && ((h.Mode&0o111) != 0 || forceExec[strings.ToLower(path.Base(n))]) {
+				_ = os.Chmod(dst, 0o755)
+			}
 		case tar.TypeLink:
 			ln, skip2, lErr := normalizeTarName(h.Linkname, false)
-			tgt, keep2 := psStripPrefix(ln, prefix)
-			if lErr != nil || skip2 || !keep2 || !files[tgt] {
+			if lErr != nil || skip2 || !rawFiles[ln] {
 				return unsafeErr
 			}
-			nonDirs[folded], files[safe] = safe, true
+			rawFiles[n] = true
+			rawHardlinks = append(rawHardlinks, [2]string{n, ln})
+			src := filepath.Join(out.path, filepath.FromSlash(ln))
+			sf, oErr := os.Open(src)
+			if oErr != nil {
+				return psMapTarErr(oErr, unpackErr)
+			}
+			si, _ := sf.Stat()
+			dst, wErr := out.writeStream(n, sf)
+			_ = sf.Close()
+			if wErr != nil {
+				return psMapTarErr(wErr, unpackErr)
+			}
+			if !psIsWindowsRuntime() && si != nil && si.Mode().Perm()&0o111 != 0 {
+				_ = os.Chmod(dst, 0o755)
+			}
+		case tar.TypeSymlink:
+			rawSymlinks[n] = h.Linkname
+			rawSymlinkOrder = append(rawSymlinkOrder, n)
 		default:
 			return unsafeErr
 		}
 	}
-	allNames, blocked := make([]string, 0, len(dirs)+len(nonDirs)), make(map[string]bool, len(nonDirs))
-	for _, v := range dirs {
-		allNames = append(allNames, v)
+
+	prefix := ""
+	if stripFn != nil && len(roots) == 1 {
+		prefix = stripFn(rawNonDirs)
 	}
-	for k, v := range nonDirs {
-		allNames, blocked[k] = append(allNames, v), true
+	if isReserved != nil {
+		for _, n := range rawDirs {
+			if safe, keep := psStripPrefix(n, prefix); keep && isReserved(safe) {
+				return unsafeErr
+			}
+		}
+		for _, n := range rawNonDirs {
+			if safe, keep := psStripPrefix(n, prefix); keep && isReserved(safe) {
+				return unsafeErr
+			}
+		}
 	}
-	if err := checkParentCollisions(allNames, blocked); err != nil {
-		return err
+	files := make(map[string]bool, len(rawFiles))
+	for n := range rawFiles {
+		if safe, keep := psStripPrefix(n, prefix); keep {
+			files[safe] = true
+		}
+	}
+	for _, hl := range rawHardlinks {
+		_, keep1 := psStripPrefix(hl[0], prefix)
+		tgt, keep2 := psStripPrefix(hl[1], prefix)
+		if !keep1 || !keep2 || !files[tgt] {
+			return unsafeErr
+		}
+	}
+	symlinks := make(map[string]string, len(rawSymlinks))
+	symlinkOrder := make([]string, 0, len(rawSymlinkOrder))
+	for _, n := range rawSymlinkOrder {
+		safe, keep := psStripPrefix(n, prefix)
+		if !keep {
+			continue
+		}
+		if err := validateTarLink(safe, rawSymlinks[n]); err != nil {
+			return err
+		}
+		symlinks[safe] = rawSymlinks[n]
+		symlinkOrder = append(symlinkOrder, safe)
 	}
 	if err := resolveVirtualSymlinks(symlinks); err != nil {
 		return err
@@ -164,65 +205,39 @@ func psExtractSafeTar(archivePath, outDir string, stripFn func([]string) string,
 			return err
 		}
 	}
-	return withStagedOutput(outDir, func(out *outputDir) error {
-		if err := psWalkTar(archivePath, func(h *tar.Header, r io.Reader) error {
-			n, skip, _ := normalizeTarName(h.Name, h.Typeflag == tar.TypeDir)
-			safe, keep := psStripPrefix(n, prefix)
-			if skip || !keep {
-				return nil
-			}
-			switch h.Typeflag {
-			case tar.TypeDir:
-				_, err := out.mkdir(safe)
-				return err
-			case tar.TypeReg, tar.TypeRegA:
-				dst, err := out.writeStream(safe, r)
-				if err == nil && !psIsWindowsRuntime() && ((h.Mode&0o111) != 0 || forceExec[strings.ToLower(path.Base(safe))]) {
-					_ = os.Chmod(dst, 0o755)
-				}
-				return err
-			case tar.TypeLink:
-				ln, _, _ := normalizeTarName(h.Linkname, false)
-				tgt, _ := psStripPrefix(ln, prefix)
-				src := filepath.Join(out.path, filepath.FromSlash(tgt))
-				sf, err := os.Open(src)
-				if err != nil {
-					return err
-				}
-				si, _ := sf.Stat()
-				dst, wErr := out.writeStream(safe, sf)
-				_ = sf.Close()
-				if wErr == nil && !psIsWindowsRuntime() && si != nil && si.Mode().Perm()&0o111 != 0 {
-					_ = os.Chmod(dst, 0o755)
-				}
-				return wErr
-			case tar.TypeSymlink:
-				if parent := path.Dir(safe); parent != "." && parent != "" {
-					if _, err := out.mkdir(parent); err != nil {
-						return err
-					}
-				}
-				return os.Symlink(h.Linkname, filepath.Join(out.path, filepath.FromSlash(safe)))
-			}
-			return nil
-		}); err != nil {
-			var pe *PreparationError
-			if errors.As(err, &pe) {
-				return err
-			}
-			return unpackErr
+	publishDir := out.path
+	if prefix != "" {
+		stripRoot := strings.TrimSuffix(prefix, "/")
+		if _, mErr := out.mkdir(stripRoot); mErr != nil {
+			return psMapTarErr(mErr, unpackErr)
 		}
-		rootRes, err := evidence.ResolvePathStrict(out.path)
-		if err != nil {
+		publishDir = filepath.Join(out.path, filepath.FromSlash(stripRoot))
+	}
+	for _, safe := range symlinkOrder {
+		origName := prefix + safe
+		if parent := path.Dir(origName); parent != "." && parent != "" {
+			if _, mErr := out.mkdir(parent); mErr != nil {
+				return psMapTarErr(mErr, unpackErr)
+			}
+		}
+		if sErr := os.Symlink(symlinks[safe], filepath.Join(out.path, filepath.FromSlash(origName))); sErr != nil {
+			return psMapTarErr(sErr, unpackErr)
+		}
+	}
+	if err := out.verifyIdentity(); err != nil {
+		return err
+	}
+	rootRes, err := evidence.ResolvePathStrict(publishDir)
+	if err != nil {
+		return unsafeErr
+	}
+	for _, rel := range symlinkOrder {
+		if res, rErr := evidence.ResolvePath(filepath.Join(publishDir, filepath.FromSlash(rel))); rErr != nil || !psIsWithinRoot(res, rootRes) {
 			return unsafeErr
 		}
-		for rel := range symlinks {
-			if res, rErr := evidence.ResolvePath(filepath.Join(out.path, filepath.FromSlash(rel))); rErr != nil || !psIsWithinRoot(res, rootRes) {
-				return unsafeErr
-			}
-		}
-		return out.verifyIdentity()
-	})
+	}
+	out.close()
+	return PublishStagedDirectory(publishDir, finalOut)
 }
 
 func psExtractSafeZip(archivePath, outDir string, stripFn func([]string) string, isReserved func(string) bool, validate func(map[string]bool) error, forceExec map[string]bool) error {

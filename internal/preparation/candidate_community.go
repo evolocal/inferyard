@@ -21,6 +21,7 @@ type candCommunityBundle struct {
 type candCommunityAssets struct {
 	selected      map[string]any
 	enginePath    string
+	engineID      config.FileIdentity
 	manifestPath  string
 	libraryMap    map[string]string
 	engineRelease string
@@ -100,7 +101,7 @@ func candResolveCommunityAssets(
 		if err != nil {
 			return candCommunityAssets{}, err
 		}
-		libMap, err := candCollectDarwinLibraries(ctx, enginePath)
+		libMap, engID, err := candCollectDarwinLibraries(ctx, enginePath)
 		if err != nil {
 			return candCommunityAssets{}, err
 		}
@@ -118,6 +119,7 @@ func candResolveCommunityAssets(
 		return candCommunityAssets{
 			selected:      selected,
 			enginePath:    enginePath,
+			engineID:      engID,
 			manifestPath:  filepath.Join(out, "engine-sha256.json"),
 			libraryMap:    libMap,
 			engineRelease: release,
@@ -327,9 +329,12 @@ func CreateCommunityCandidate(ctx context.Context, opts CreateCandidateOptions) 
 	if err != nil {
 		return nil, err
 	}
-	engineID, err := config.HashFile(ctx, assets.enginePath, "")
-	if err != nil {
-		return nil, wrapPrepError(err)
+	engineID := assets.engineID
+	if engineID.SHA256 == "" {
+		engineID, err = config.HashFile(ctx, assets.enginePath, "")
+		if err != nil {
+			return nil, wrapPrepError(err)
+		}
 	}
 	modelID, err := candStatIdentity(strVal(assets.selected["model_path"]))
 	if err != nil {

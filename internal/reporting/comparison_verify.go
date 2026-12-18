@@ -30,18 +30,7 @@ func ReadVerifiedComparison(
 	if err != nil {
 		return nil, err
 	}
-	saved, isDict := savedRaw.(map[string]any)
-	sv, okSV := int64(0), false
-	fv, okFV := int64(0), false
-	if isDict {
-		sv, okSV = strictInt(saved["schema_version"])
-		fv, okFV = strictInt(saved["format_version"])
-	}
-	if !isDict || !okSV || sv != analysis.SchemaVersion || !okFV || (fv != 5 && fv != ComparisonFormatVersion) {
-		if _, err := evidence.LegacyIndexBytes(root); err != nil {
-			return nil, err
-		}
-	}
+	saved, _ := savedRaw.(map[string]any)
 	if err := evidence.RequireCore(saved, "comparison"); err != nil {
 		return nil, err
 	}
@@ -89,9 +78,8 @@ func ReadVerifiedComparison(
 		return nil, evidence.NewEvidenceError("report_comparison_sources_or_order_mismatch")
 	}
 
-	leftOverhead, rightOverhead, err := extractSavedOverheadPaths(root, saved, sourceRoots)
-	if err != nil {
-		return nil, err
+	if _, exists := saved["performance_evidence"]; exists {
+		return nil, evidence.NewEvidenceError("comparison_format_invalid")
 	}
 	mode, err := extractRequestedMode(saved)
 	if err != nil {
@@ -99,11 +87,8 @@ func ReadVerifiedComparison(
 	}
 
 	expected, err := buildComparisonWithLoaded(ctx, paths[0], paths[1], BuildComparisonOptions{
-		Mode:          mode,
-		LeftOverhead:  leftOverhead,
-		RightOverhead: rightOverhead,
-		SourceRoots:   sourceRoots,
-		LegacyV5:      fv == 5,
+		Mode:        mode,
+		SourceRoots: sourceRoots,
 	}, &loaded)
 	if err != nil {
 		return nil, err
@@ -157,46 +142,6 @@ func extractSavedSourceRuns(saved map[string]any) ([]map[string]any, error) {
 		out[i] = m
 	}
 	return out, nil
-}
-
-func extractSavedOverheadPaths(
-	root string,
-	saved map[string]any,
-	sourceRoots [][2]string,
-) (string, string, error) {
-	rawProofs, exists := saved["performance_evidence"]
-	if !exists {
-		return "", "", nil
-	}
-	proofs, ok := rawProofs.([]any)
-	if !ok || len(proofs) != 2 {
-		return "", "", evidence.NewEvidenceError("comparison_format_invalid")
-	}
-	resolved := make([]string, 2)
-	for i, item := range proofs {
-		proof, okP := item.(map[string]any)
-		if !okP {
-			return "", "", evidence.NewEvidenceError("comparison_format_invalid")
-		}
-		src, okS := proof["source"].(map[string]any)
-		if !okS {
-			return "", "", evidence.NewEvidenceError("comparison_format_invalid")
-		}
-		rawPath, hasPath := src["path"]
-		if !hasPath {
-			return "", "", evidence.NewEvidenceError("comparison_format_invalid")
-		}
-		pathStr, okStr := rawPath.(string)
-		if !okStr {
-			return "", "", evidence.NewEvidenceError("invalid_source_locator")
-		}
-		p, err := resolveSourceFrom(root, pathStr, sourceRoots)
-		if err != nil {
-			return "", "", err
-		}
-		resolved[i] = p
-	}
-	return resolved[0], resolved[1], nil
 }
 
 func extractRequestedMode(saved map[string]any) (string, error) {

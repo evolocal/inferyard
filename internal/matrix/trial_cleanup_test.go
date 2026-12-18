@@ -118,8 +118,8 @@ func TestMatrixTrialCleanupSuccessAndFailure(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(preservedDir, "engine.log")); err != nil {
 		t.Fatalf("expected preserved engine.log in %q: %v", preservedDir, err)
 	}
-	if _, err := os.Stat(filepath.Join(preservedDir, "receipt.json")); err != nil {
-		t.Fatalf("expected preserved receipt.json in %q: %v", preservedDir, err)
+	if _, err := os.Stat(filepath.Join(preservedDir, "receipt.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no transient receipt.json in %q, got stat err=%v", preservedDir, err)
 	}
 }
 

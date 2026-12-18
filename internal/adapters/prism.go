@@ -263,9 +263,12 @@ func (a *PrismAdapter) Generate(
 	if beforeSend != nil && !beforeSend(sendNS) {
 		return nil, nil
 	}
-	state := &ResponseState{TSendNS: sendNS, AllowToolCalls: BodyHasTools(body)}
-	a.lastState = state
 	stream, _ := body["stream"].(bool)
+	state := &ResponseState{TSendNS: sendNS, AllowToolCalls: BodyHasTools(body)}
+	if a.captureArrivals && stream {
+		state.BlockIntervals = evidence.NewBlockIntervalCollector()
+	}
+	a.lastState = state
 	protocol, err := NewPrismStreamProtocol(state, a.redactor, emit, a.captureArrivals, stream)
 	if err != nil {
 		return nil, err

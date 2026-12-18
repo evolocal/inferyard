@@ -20,7 +20,6 @@ func TestVerifyRunAndProjections(t *testing.T) {
 		wantComp string
 	}{
 		{"v2_sealed", fx.V2Sealed, 0, true, "complete"},
-		{"v1_sealed", fx.V1Sealed, 0, true, "complete"},
 		{"v2_unsealed", fx.V2Unsealed, 3, false, "incomplete"},
 	}
 
@@ -75,15 +74,15 @@ func TestVerifyRunAndProjections(t *testing.T) {
 
 func TestStudioReportV3(t *testing.T) {
 	fx := generateParityFixtures(t)
-	roots := []string{fx.V2Sealed, fx.V1Sealed, fx.V2Unsealed}
+	roots := []string{fx.V2Sealed, fx.V2Unsealed}
 
 	goOutDir := filepath.Join(t.TempDir(), "go-studio")
 	goRes, err := WriteStudioReport(roots, goOutDir)
 	if err != nil {
 		t.Fatalf("WriteStudioReport: %v", err)
 	}
-	if goRes.Runs != 3 {
-		t.Fatalf("WriteStudioReport runs = %d, want 3", goRes.Runs)
+	if goRes.Runs != 2 {
+		t.Fatalf("WriteStudioReport runs = %d, want 2", goRes.Runs)
 	}
 
 	goRaw, err := os.ReadFile(filepath.Join(goOutDir, "studio.json"))
@@ -134,81 +133,5 @@ func TestStudioReportV3(t *testing.T) {
 	}
 	if dash["sampled_peak_rss_bytes"] == nil || dash["sampled_minimum_available_bytes"] == nil {
 		t.Fatalf("expected populated memory cards: %#v", dash)
-	}
-}
-
-func TestRescoreAllVersionsAndLineage(t *testing.T) {
-	fx := generateParityFixtures(t)
-	tmp := t.TempDir()
-
-	steps := []struct {
-		name, version, reason string
-	}{
-		{"rev1-v2", "phase2.v2", "evaluate phase2.v2 strict indentation divergence"},
-		{"rev2-v1", "phase2.v1", "chained audit under legacy phase2.v1"},
-		{"rev3-v3", "phase2.v3", "return to phase2.v3 line-edge policy"},
-	}
-
-	var goParent string
-	var goDirs []string
-	for _, st := range steps {
-		goDir := filepath.Join(tmp, "go-"+st.name)
-		goDirs = append(goDirs, goDir)
-
-		goAnalysis, err := WriteRescore(fx.V2Sealed, goDir, st.version, st.reason, goParent, fx.ToolVersion)
-		if err != nil {
-			t.Fatalf("WriteRescore(%s): %v", st.name, err)
-		}
-
-		expectedFiles := []string{"analysis.json", "rescore.json", "parent-analysis.json"}
-		if goParent != "" {
-			expectedFiles = append(expectedFiles, "parent-lineage.json")
-		}
-		if err := RequireOnlyFiles(goDir, expectedFiles); err != nil {
-			t.Fatalf("RequireOnlyFiles(%s): %v", st.name, err)
-		}
-
-		recBytes, err := os.ReadFile(filepath.Join(goDir, "rescore.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var recDoc map[string]any
-		if err := json.Unmarshal(recBytes, &recDoc); err != nil {
-			t.Fatal(err)
-		}
-		foundInst17 := false
-		for _, ch := range asMapSlice(recDoc["changes"]) {
-			if asString(ch["case_id"]) == "instruction-17" {
-				foundInst17 = true
-				gotState := asString(asMap(ch["new_score"])["quality_state"])
-				wantState := "fail"
-				if st.version == "phase2.v3" {
-					wantState = "pass"
-				}
-				if gotState != wantState {
-					t.Fatalf("%s instruction-17 quality_state=%s want %s", st.name, gotState, wantState)
-				}
-			}
-		}
-		if !foundInst17 {
-			t.Fatalf("%s: instruction-17 missing from rescore changes", st.name)
-		}
-
-		goVer, err := VerifyRescore(goDir, "", nil)
-		if err != nil {
-			t.Fatalf("VerifyRescore(go %s): %v", st.name, err)
-		}
-		if goVer["analysis_id"] != goAnalysis["analysis_id"] {
-			t.Fatalf("%s: analysis_id mismatch", st.name)
-		}
-
-		goParent = filepath.Join(goDir, "analysis.json")
-	}
-
-	if _, err := VerifyRescore(goDirs[2], fx.V2Sealed, nil); err != nil {
-		t.Fatalf("VerifyRescore with sourceRun override: %v", err)
-	}
-	if _, err := VerifyRescore(goDirs[2], "", [][2]string{{filepath.Dir(fx.V2Sealed), filepath.Dir(fx.V2Sealed)}}); err != nil {
-		t.Fatalf("VerifyRescore with sourceRemaps: %v", err)
 	}
 }

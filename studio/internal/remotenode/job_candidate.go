@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"inferyard/internal/evidence"
 	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/remote"
 )
@@ -18,7 +17,6 @@ type candidateRunState struct {
 	jobDir           string
 	opsDir           string
 	resultsRoot      string
-	cancelMarker     string
 	svcMgr           *ServiceManager
 	tempServiceID    string
 	stopWatch        func()
@@ -42,15 +40,14 @@ func (m *JobManager) runCandidateJob(
 		defer svcMgr.Close()
 	}
 	st := &candidateRunState{
-		jobID:        stringField(record, "job_id"),
-		jobDir:       jobDir,
-		opsDir:       filepath.Join(jobDir, "ops"),
-		resultsRoot:  filepath.Join(jobDir, "results"),
-		cancelMarker: filepath.Join(jobDir, cancelMarkerFileName),
-		svcMgr:       svcMgr,
-		stopWatch:    func() {},
-		record:       record,
-		seenRunDirs:  make(map[string]struct{}),
+		jobID:       stringField(record, "job_id"),
+		jobDir:      jobDir,
+		opsDir:      filepath.Join(jobDir, "ops"),
+		resultsRoot: filepath.Join(jobDir, "results"),
+		svcMgr:      svcMgr,
+		stopWatch:   func() {},
+		record:      record,
+		seenRunDirs: make(map[string]struct{}),
 	}
 	if err := os.MkdirAll(st.resultsRoot, 0o700); err != nil {
 		m.failCandidateRecord(record, err)
@@ -191,11 +188,11 @@ func (m *JobManager) ensureCandidateService(
 		return jobServiceEndpoint{}, err
 	}
 	sid, ep, err := m.startTempService(ctx, st.svcMgr, tempServiceLaunchReq{
-		plan:         plan,
-		port:         port,
-		modelName:    spec.ModelName,
-		engineName:   spec.EngineName,
-		cancelMarker: st.cancelMarker,
+		plan:        plan,
+		port:        port,
+		modelName:   spec.ModelName,
+		engineName:  spec.EngineName,
+		isCancelled: func() bool { return m.isJobCancelRequested(st.jobID) },
 	})
 	if err != nil {
 		return jobServiceEndpoint{}, err
@@ -207,7 +204,7 @@ func (m *JobManager) ensureCandidateService(
 func (m *JobManager) runCandidateBundle(
 	ctx context.Context, st *candidateRunState, target candidateBundleTarget, activeEP jobServiceEndpoint,
 ) (bool, error) {
-	if ctx.Err() != nil || isPlainRegularFile(st.cancelMarker) {
+	if ctx.Err() != nil || m.isJobCancelRequested(st.jobID) {
 		return false, context.Canceled
 	}
 	if err := verifyJobServiceIdentity(activeEP); err != nil {
@@ -232,10 +229,15 @@ func (m *JobManager) runCandidateBundle(
 	}
 	m.setCandidateStage(st, "", stageExtra)
 
-	stopTail := m.startCandidateLiveTailer(st)
+	emitter, stopTail := m.startJobLiveTracker(jobLiveTrackerConfig{
+		jobID:            st.jobID,
+		resultsRoot:      st.resultsRoot,
+		seenRunDirs:      st.seenRunDirs,
+		record:           st.record,
+		recordMu:         &st.recordMu,
+		rollingResources: &st.rollingResources,
+	})
 	recToken, recNote := dirtyRecoveryFields(activeEP)
-	emitter := evidence.NewLiveEventEmitter(nil)
-	emitter.SetWorkerMode(true)
 	res := rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
 		ConfigPath:    boundTOML,
 		OutputRoot:    st.resultsRoot,
@@ -245,63 +247,6 @@ func (m *JobManager) runCandidateBundle(
 	})
 	stopTail()
 	return m.recordCandidateBundleResult(st, res), nil
-}
-
-func (m *JobManager) startCandidateLiveTailer(st *candidateRunState) func() {
-	var tailer *liveRunTailer
-	flushOnce := func() {
-		if tailer == nil {
-			if found := discoverLatestRunDir(st.resultsRoot, st.seenRunDirs); found != "" {
-				tailer = newLiveRunTailer(found)
-				st.recordMu.Lock()
-				st.record["run_id"] = filepath.Base(found)
-				st.record["run_path"] = found
-				st.recordMu.Unlock()
-			}
-		}
-		if tailer == nil {
-			return
-		}
-		changed, prog, pts := tailer.poll()
-		if !changed {
-			return
-		}
-		st.recordMu.Lock()
-		if len(pts) > 0 {
-			st.rollingResources = appendRollingResources(st.rollingResources, pts)
-		}
-		st.record["progress"] = prog
-		st.record["resources"] = st.rollingResources
-		_ = m.saveJobRecord(st.jobID, st.record)
-		st.recordMu.Unlock()
-		m.emitJobEvent(remote.EventJobProgress, map[string]any{
-			"job_id":    st.jobID,
-			"task_id":   st.jobID,
-			"run_id":    tailer.runID,
-			"progress":  prog,
-			"resources": pts,
-		})
-	}
-	stopCh := make(chan struct{})
-	doneCh := make(chan struct{})
-	go func() {
-		defer close(doneCh)
-		ticker := time.NewTicker(time.Duration(liveTailInterval))
-		defer ticker.Stop()
-		for {
-			flushOnce()
-			select {
-			case <-stopCh:
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return func() {
-		close(stopCh)
-		<-doneCh
-		flushOnce()
-	}
 }
 
 func (m *JobManager) recordCandidateBundleResult(st *candidateRunState, res rt.RunResult) bool {
@@ -320,7 +265,7 @@ func (m *JobManager) recordCandidateBundleResult(st *candidateRunState, res rt.R
 
 	if res.ExitCode != 0 {
 		final := "failed"
-		if res.ExitCode == 130 || isPlainRegularFile(st.cancelMarker) {
+		if res.ExitCode == 130 || m.isJobCancelRequested(st.jobID) {
 			final = "cancelled"
 		}
 		extra := map[string]any{

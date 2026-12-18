@@ -2,8 +2,11 @@ package transfer
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"net/url"
@@ -28,6 +31,7 @@ type windowConfig struct {
 	totalBytes    int64
 	chunkBytes    int64
 	concurrency   int
+	computeSHA    bool
 	expectedETag  string
 	ifRange       string
 	initialDirect string
@@ -198,10 +202,13 @@ func extractWindowMetadata(firstResp *http.Response, sourceURL string) (etag, if
 	return etag, ifRange, directURL
 }
 
-func runParallelWindow(ctx context.Context, cfg windowConfig, firstResp *http.Response, file *os.File) (int64, error) {
+func runParallelWindow(ctx context.Context, cfg windowConfig, firstResp *http.Response, file *os.File) (int64, string, error) {
 	winCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	if cfg.totalBytes > cfg.offset {
+		_ = file.Truncate(cfg.totalBytes)
+	}
 	cfg.expectedETag, cfg.ifRange, cfg.initialDirect = extractWindowMetadata(firstResp, cfg.sourceURL)
 	runner := &windowRunner{cfg: cfg, state: newWindowState(cfg, cancel), file: file}
 	cfg.progress.setTotal(cfg.totalBytes)
@@ -211,24 +218,26 @@ func runParallelWindow(ctx context.Context, cfg windowConfig, firstResp *http.Re
 	var wg sync.WaitGroup
 	runner.startWorkers(winCtx, jobs, &wg)
 
+	inlineSHA := cfg.computeSHA && cfg.offset == 0 && len(jobs) == 0
 	firstJob := chunkJob{index: 0, start: cfg.offset, end: cfg.firstEnd}
-	if err := runner.consumeFirstChunk(winCtx, firstResp, firstJob); err != nil {
-		runner.state.recordError(err)
+	shaHex, firstErr := runner.consumeFirstChunk(winCtx, firstResp, firstJob, inlineSHA)
+	if firstErr != nil {
+		runner.state.recordError(firstErr)
 	}
 	wg.Wait()
 
 	if err := runner.state.getErr(); err != nil {
 		contiguous := runner.state.contiguousBytes()
 		_ = file.Truncate(contiguous)
-		return contiguous, err
+		return contiguous, "", err
 	}
 	if winCtx.Err() != nil {
 		contiguous := runner.state.contiguousBytes()
 		_ = file.Truncate(contiguous)
-		return contiguous, winCtx.Err()
+		return contiguous, "", winCtx.Err()
 	}
 	cfg.progress.report(cfg.totalBytes, true)
-	return cfg.totalBytes, nil
+	return cfg.totalBytes, shaHex, nil
 }
 
 func (r *windowRunner) startWorkers(ctx context.Context, jobs []chunkJob, wg *sync.WaitGroup) {
@@ -250,7 +259,7 @@ func (r *windowRunner) workerLoop(ctx context.Context, jobCh <-chan chunkJob, wg
 		if ctx.Err() != nil {
 			return
 		}
-		if err := r.fetchChunk(ctx, job); err != nil {
+		if _, err := r.fetchChunk(ctx, job, false); err != nil {
 			r.state.recordError(err)
 			return
 		}
@@ -268,25 +277,25 @@ func feedJobs(ctx context.Context, jobCh chan<- chunkJob, jobs []chunkJob) {
 	}
 }
 
-func (r *windowRunner) consumeFirstChunk(ctx context.Context, resp *http.Response, job chunkJob) error {
-	err := r.writeExactBody(ctx, resp.Body, job)
+func (r *windowRunner) consumeFirstChunk(ctx context.Context, resp *http.Response, job chunkJob, computeSHA bool) (string, error) {
+	shaHex, err := r.writeExactBody(ctx, resp.Body, job, computeSHA)
 	_ = resp.Body.Close()
 	if err == nil {
 		r.state.markCompleted(job.index, job.start, job.end)
-		return nil
+		return shaHex, nil
 	}
 	if !isRetryableError(ctx, err) {
-		return err
+		return "", err
 	}
 	r.state.resetInFlight(job.index)
-	return r.fetchChunk(ctx, job)
+	return r.fetchChunk(ctx, job, computeSHA)
 }
 
-func (r *windowRunner) fetchChunk(ctx context.Context, job chunkJob) error {
+func (r *windowRunner) fetchChunk(ctx context.Context, job chunkJob, computeSHA bool) (string, error) {
 	refreshedAuth := false
 	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		r.state.resetInFlight(job.index)
 		resp, targetURL, direct, err := r.openChunk(ctx, job)
@@ -294,7 +303,7 @@ func (r *windowRunner) fetchChunk(ctx context.Context, job chunkJob) error {
 			if attempt < defaultMaxRetries && isRetryableError(ctx, err) && sleepBackoff(ctx, attempt+1) {
 				continue
 			}
-			return err
+			return "", err
 		}
 		meta := chunkAttempt{
 			targetURL:     targetURL,
@@ -302,11 +311,11 @@ func (r *windowRunner) fetchChunk(ctx context.Context, job chunkJob) error {
 			refreshedAuth: &refreshedAuth,
 			attempt:       attempt,
 		}
-		retry, respErr := r.handleChunkResp(ctx, resp, job, meta)
+		shaHex, retry, respErr := r.handleChunkResp(ctx, resp, job, meta, computeSHA)
 		if retry {
 			continue
 		}
-		return respErr
+		return shaHex, respErr
 	}
 }
 
@@ -333,26 +342,28 @@ func (r *windowRunner) openChunk(ctx context.Context, job chunkJob) (*http.Respo
 	return resp, targetURL, direct, err
 }
 
-func (r *windowRunner) handleChunkResp(ctx context.Context, resp *http.Response, job chunkJob, meta chunkAttempt) (bool, error) {
+func (r *windowRunner) handleChunkResp(ctx context.Context, resp *http.Response, job chunkJob, meta chunkAttempt, computeSHA bool) (string, bool, error) {
 	defer resp.Body.Close()
 	if r.shouldRefreshDirectAuth(resp.StatusCode, meta) {
-		return true, nil
+		return "", true, nil
 	}
 	if isTransientStatus(resp.StatusCode) && meta.attempt < defaultMaxRetries {
-		return r.retryAfterTransient(ctx, resp.Body, meta.attempt)
+		retry, err := r.retryAfterTransient(ctx, resp.Body, meta.attempt)
+		return "", retry, err
 	}
 	if err := r.validateChunkHeaders(resp, job); err != nil {
-		return false, err
+		return "", false, err
 	}
 	r.recordResolvedDirectURL(meta.targetURL, resp)
-	if err := r.writeExactBody(ctx, resp.Body, job); err != nil {
+	shaHex, err := r.writeExactBody(ctx, resp.Body, job, computeSHA)
+	if err != nil {
 		if meta.attempt < defaultMaxRetries && isRetryableError(ctx, err) && sleepBackoff(ctx, meta.attempt+1) {
-			return true, nil
+			return "", true, nil
 		}
-		return false, err
+		return "", false, err
 	}
 	r.state.markCompleted(job.index, job.start, job.end)
-	return false, nil
+	return shaHex, false, nil
 }
 
 func (r *windowRunner) shouldRefreshDirectAuth(status int, meta chunkAttempt) bool {
@@ -404,22 +415,31 @@ func (r *windowRunner) validateChunkHeaders(resp *http.Response, job chunkJob) e
 	return nil
 }
 
-func (r *windowRunner) writeExactBody(ctx context.Context, body io.Reader, job chunkJob) error {
+func (r *windowRunner) writeExactBody(ctx context.Context, body io.Reader, job chunkJob, computeSHA bool) (string, error) {
 	expectedLen := job.end - job.start + 1
-	buf := make([]byte, ioSliceBytes)
+	bp := ioSliceBufPool.Get().(*[]byte)
+	defer ioSliceBufPool.Put(bp)
+	buf := *bp
+	var hasher hash.Hash
+	if computeSHA {
+		hasher = sha256.New()
+	}
 	var written int64
 	for {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 		n, readErr := body.Read(buf)
 		if n > 0 {
 			nextWritten := written + int64(n)
 			if nextWritten > expectedLen {
-				return ErrSizeMismatch
+				return "", ErrSizeMismatch
 			}
 			if _, wErr := r.file.WriteAt(buf[:n], job.start+written); wErr != nil {
-				return &FileIOError{Op: "write", Err: wErr}
+				return "", &FileIOError{Op: "write", Err: wErr}
+			}
+			if hasher != nil {
+				_, _ = hasher.Write(buf[:n])
 			}
 			written = nextWritten
 			r.state.reportInFlight(job.index, written, job.start+written)
@@ -428,11 +448,14 @@ func (r *windowRunner) writeExactBody(ctx context.Context, body io.Reader, job c
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
-			return readErr
+			return "", readErr
 		}
 	}
 	if written != expectedLen {
-		return io.ErrUnexpectedEOF
+		return "", io.ErrUnexpectedEOF
 	}
-	return nil
+	if hasher == nil {
+		return "", nil
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }

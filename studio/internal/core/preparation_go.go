@@ -3,7 +3,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	iyconfig "inferyard/internal/config"
 	"inferyard/internal/evidence"
@@ -14,13 +13,13 @@ import (
 )
 
 var (
-	prepareServePlan      = preparation.PrepareServePlan
+	prepareServePlan      = preparation.PrepareServePlanTyped
 	createCandidate       = preparation.CreateCandidate
 	createLocalCandidates = preparation.CreateLocalCandidates
 	bindService           = preparation.BindService
 )
 
-func SetTestPrepareServePlan(fn func(context.Context, preparation.ServePrepareOptions) (map[string]any, error)) func() {
+func SetTestPrepareServePlan(fn func(context.Context, preparation.ServePrepareOptions) (preparation.ServePlan, error)) func() {
 	prev := prepareServePlan
 	prepareServePlan = fn
 	return func() { prepareServePlan = prev }
@@ -44,18 +43,23 @@ func SetTestBindService(fn func(context.Context, preparation.BindServiceOptions)
 	return func() { bindService = prev }
 }
 
-func (s *Service) runPreparation(ctx context.Context, fn func(context.Context) (map[string]any, error)) (map[string]any, error) {
+func runPreparationTyped[T any](s *Service, ctx context.Context, fn func(context.Context) (T, error)) (T, error) {
+	var zero T
 	if ctx == nil {
 		ctx = cmp.Or[context.Context](s.ctx, context.Background())
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return zero, ctx.Err()
 	}
 	if !s.beginExec() {
-		return nil, context.Canceled
+		return zero, context.Canceled
 	}
 	defer s.execWG.Done()
 	return fn(ctx)
+}
+
+func (s *Service) runPreparation(ctx context.Context, fn func(context.Context) (map[string]any, error)) (map[string]any, error) {
+	return runPreparationTyped(s, ctx, fn)
 }
 
 func isPreparationCancelled(ctx context.Context, err error) bool {
@@ -147,13 +151,7 @@ func classifyPreparationError(ctx context.Context, err error) classifiedPrepErro
 
 func buildPrepAPIError(code string, c classifiedPrepError) *ApiError {
 	e := Err(code)
-	var rawDetails json.RawMessage
-	if len(c.details) > 0 {
-		if encoded, err := json.Marshal(c.details); err == nil {
-			rawDetails = encoded
-		}
-	}
-	populateCLIExecutionError(e, &inferyard.CommandResult{Limitations: c.limitations, Details: rawDetails}, nil)
+	populateDirectExecutionError(e, c.limitations, c.details)
 	return e
 }
 

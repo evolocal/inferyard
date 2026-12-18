@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/platforms"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -16,12 +17,20 @@ import (
 	"time"
 )
 
-var scanAssets = platforms.ScanAssets
+var (
+	scanAssets        = platforms.ScanAssets
+	scanAssetsStubbed bool
+)
 
 func SetTestScanAssets(fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error)) func() {
 	prev := scanAssets
+	prevStubbed := scanAssetsStubbed
 	scanAssets = fn
-	return func() { scanAssets = prev }
+	scanAssetsStubbed = true
+	return func() {
+		scanAssets = prev
+		scanAssetsStubbed = prevStubbed
+	}
 }
 
 type AssetsState struct {
@@ -30,6 +39,22 @@ type AssetsState struct {
 	CapturedAt       *string              `json:"captured_at"`
 	AssetsRefreshing bool                 `json:"refreshing"`
 	AssetsError      *ApiError            `json:"last_error"`
+}
+
+// AssetScan returns the cached typed AssetScan when present, falling back to
+// parsing raw wire Snapshot JSON only when Parsed has not been populated yet.
+func (a AssetsState) AssetScan() (*inferyard.AssetScan, error) {
+	if a.Parsed != nil {
+		return a.Parsed, nil
+	}
+	if len(a.Snapshot) == 0 {
+		return nil, nil
+	}
+	parsed, err := inferyard.ParseAssetScan(a.Snapshot)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
 }
 
 func (s *Service) Assets() AssetsState { s.mu.Lock(); defer s.mu.Unlock(); return clone(s.assets) }
@@ -55,18 +80,43 @@ func parseAssetRefreshResult(execRes *platforms.AssetScanExecution) (json.RawMes
 	if execRes.ExitCode != 0 {
 		return nil, nil, assetScanExitError(execRes)
 	}
-	if execRes.Details == nil {
-		return nil, nil, Err("internal_error")
-	}
-	raw, err := canonicaljson.MarshalCompact(execRes.Details)
+	scan, err := execRes.TypedResult()
 	if err != nil {
 		return nil, nil, Err("internal_error")
 	}
-	scan, err := inferyard.ParseAssetScan(raw)
-	if err != nil {
-		return nil, nil, Err("internal_error")
+	var raw json.RawMessage
+	if execRes.Details != nil {
+		raw, err = canonicaljson.MarshalCompact(execRes.Details)
+		if err != nil {
+			return nil, nil, Err("internal_error")
+		}
+	} else {
+		raw, err = json.Marshal(scan)
+		if err != nil {
+			return nil, nil, Err("internal_error")
+		}
 	}
 	return raw, &scan, nil
+}
+
+func runAssetRefreshDetailed(
+	ctx context.Context,
+	roots []string,
+	fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error),
+) (json.RawMessage, *inferyard.AssetScan, []map[string]any, *ApiError) {
+	ctx = normalizeProgressCtx(ctx)
+	if ctx.Err() != nil {
+		return nil, nil, nil, Err("cancelled")
+	}
+	execRes, err := fn(ctx, platforms.ScanAssetsOptions{ModelsRoots: roots})
+	if isContextCancelled(ctx, err) {
+		return nil, nil, nil, Err("cancelled")
+	}
+	if err != nil || execRes == nil {
+		return nil, nil, nil, Err("internal_error")
+	}
+	raw, scan, apiErr := parseAssetRefreshResult(execRes)
+	return raw, scan, execRes.DiscoveredGGUFModels, apiErr
 }
 
 func runAssetRefresh(
@@ -74,18 +124,8 @@ func runAssetRefresh(
 	roots []string,
 	fn func(context.Context, platforms.ScanAssetsOptions) (*platforms.AssetScanExecution, error),
 ) (json.RawMessage, *inferyard.AssetScan, *ApiError) {
-	ctx = normalizeProgressCtx(ctx)
-	if ctx.Err() != nil {
-		return nil, nil, Err("cancelled")
-	}
-	execRes, err := fn(ctx, platforms.ScanAssetsOptions{ModelsRoots: roots})
-	if isContextCancelled(ctx, err) {
-		return nil, nil, Err("cancelled")
-	}
-	if err != nil || execRes == nil {
-		return nil, nil, Err("internal_error")
-	}
-	return parseAssetRefreshResult(execRes)
+	raw, scan, _, apiErr := runAssetRefreshDetailed(ctx, roots, fn)
+	return raw, scan, apiErr
 }
 
 func (s *Service) RefreshAssets() *ApiError {
@@ -100,7 +140,8 @@ func (s *Service) RefreshAssets() *ApiError {
 	s.evictRegistryCache()
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, parsed, failure := runAssetRefresh(ctx, roots, fn)
+		scanCtx := s.withWorkspaceModelCache(ctx)
+		snapshot, parsed, failure := runAssetRefresh(scanCtx, roots, fn)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if gen != s.assetsGen {
@@ -194,7 +235,6 @@ func (s *Service) snapshotRegistryInputs() (UserSettings, DeviceResponse, Assets
 func (s *Service) registry() registryData {
 	u, device, assets, tasks := s.snapshotRegistryInputs()
 	customRoots := s.getRegistryRoots()
-	useCache := customRoots == nil
 	data := registryData{
 		settings: u, refreshing: assets.AssetsRefreshing || device.Refreshing,
 		modelRoots: activeModelRoots(u, s.paths), resultsRoot: s.resultsRoot(u), wsEngines: workspaceEnginesRoot(u, s.paths),
@@ -210,16 +250,14 @@ func (s *Service) registry() registryData {
 		rootsFor = EngineRoots
 	}
 	roots := rootsFor(str(u.WorkspaceRoot))
-	engKey := s.makeEnginesCacheKey(u, tasks)
+	engKey := s.makeEnginesCacheKey(u, tasks, roots)
 	enginesCached := false
 	var visitedDirs []string
-	if useCache {
-		if cachedEng, cachedInst, cachedWatched, ok := s.lookupEnginesSnapCache(engKey); ok {
-			data.engines = cachedEng
-			data.installations = cachedInst
-			data.watchedEnginePaths = cachedWatched
-			enginesCached = true
-		}
+	if cachedEng, cachedInst, cachedWatched, ok := s.lookupEnginesSnapCache(engKey); ok {
+		data.engines = cachedEng
+		data.installations = cachedInst
+		data.watchedEnginePaths = cachedWatched
+		enginesCached = true
 	}
 
 	// Run independent model discovery and cold engine discovery in parallel.
@@ -233,7 +271,7 @@ func (s *Service) registry() registryData {
 		scanWG.Add(1)
 		go func() {
 			defer scanWG.Done()
-			data.engines, data.installations, roots, visitedDirs = s.scanRegistryEnginesUncached(u, tasks, customRoots, data.wsEngines)
+			data.engines, data.installations, visitedDirs = s.scanRegistryEnginesUncached(u, tasks, roots, data.wsEngines)
 			data.watchedEnginePaths = visitedDirs
 		}()
 	}
@@ -258,7 +296,7 @@ func (s *Service) registry() registryData {
 	applyModelSourceReceipts(data.models)
 	nameEntries(data.models, false)
 	data.totalModelBytes, data.diskFreeBytes = registryStorageMetrics(u, s.paths, data.modelRoots, data.models, scanned)
-	if useCache && !enginesCached {
+	if !enginesCached {
 		watched := collectEngineOnlyWatched(roots, visitedDirs, data.wsEngines, s.paths, data.installations, data.engines)
 		s.storeEnginesSnapCache(engKey, watched, data.engines, data.installations, visitedDirs)
 	}
@@ -307,6 +345,10 @@ func readModelSourceReceiptURL(assetPath, format string) string {
 }
 
 func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
+	applyManagedEngineMetadataWithDB(entries, wsEnginesRoot, nil)
+}
+
+func applyManagedEngineMetadataWithDB(entries []registryEntry, wsEnginesRoot string, wsDB *store.WorkspaceDB) {
 	insideWorkspace := func(path string) bool {
 		root, err := canonical(wsEnginesRoot)
 		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
@@ -315,7 +357,7 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 	userSource := l10n.TR("core.registry.source.user_engines_dir")
 	for i := range entries {
 		inWS := insideWorkspace(entries[i].path)
-		applyManagedEntryMetadata(&entries[i], inWS)
+		applyManagedEntryMetadataWithDB(&entries[i], inWS, wsDB)
 		if entries[i].engine.Managed && entries[i].installation != "" {
 			src := userSource
 			if inWS {
@@ -336,13 +378,15 @@ func resolvePublicEngineBackend(e registryEntry, eng EngineAsset) string {
 		return eng.Backend
 	}
 	if inferyard.IsStrataServerFamily(eng.Family) {
+		var dirs []string
 		if e.installation != "" {
-			if backend := NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(e.installation))); backend != "" {
-				return backend
-			}
+			dirs = append(dirs, filepath.Dir(e.installation))
 		}
 		if eng.Path != "" {
-			if backend := NormalizeComputeBackend(readPolystrataBackend(filepath.Dir(eng.Path))); backend != "" {
+			dirs = append(dirs, filepath.Dir(eng.Path))
+		}
+		for _, dir := range uniqueCleanPaths(dirs) {
+			if backend := NormalizeComputeBackend(readPolystrataBackend(dir)); backend != "" {
 				return backend
 			}
 		}

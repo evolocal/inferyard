@@ -235,7 +235,7 @@ func (s *Service) stopPrimaryManagedServiceLocked() (EngineState, bool) {
 func (s *Service) recordOrphanFromEntryLocked(e *engineEntry, err *ApiError) {
 	orphanState := clone(e.state)
 	orphanState.State, orphanState.Error = "orphaned", err
-	orphan := &orphanEngine{owner: e.owner, path: e.ownerPath, state: orphanState}
+	orphan := &orphanEngine{owner: e.owner, ref: e.ownerRef, state: orphanState}
 	if e.state.ServiceID != "" {
 		s.orphanedServices[e.state.ServiceID] = orphan
 		s.Bus.Publish("engine.state", map[string]any{"engine": clone(orphanState)})
@@ -370,7 +370,7 @@ func (s *Service) startManagedServiceLocked(startup Startup, slug, serviceID str
 	}
 
 	logName := fmt.Sprintf("engine-%s-%d.log", sanitizeSlugPart(serviceID, 32), time.Now().UnixNano())
-	entry, launchCleanup, failure := s.launchEngineProcess(ws, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerPath(ws, serviceID), logName, portInUseError(port))
+	entry, launchCleanup, failure := s.launchEngineProcess(ws, startup, EngineOriginStandalone, slug, serviceID, bindHost, port, ownedProcessPort, serviceOwnerRef(ws, serviceID), logName, portInUseError(port))
 
 	s.mu.Lock()
 	if tempReservedPort {

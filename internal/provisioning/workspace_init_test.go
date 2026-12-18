@@ -338,6 +338,9 @@ func TestExportConfigAssetsSuccessAndErrors(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(outDir, "chat-template.jinja")); string(got) != "{{ messages }}" {
 		t.Fatalf("chat-template.jinja = %q", string(got))
 	}
+	if _, err := os.Stat(filepath.Join(outDir, "assets.json")); !os.IsNotExist(err) {
+		t.Fatalf("assets.json must not be written, got err=%v", err)
+	}
 	if libs, _ := details["libraries"].(map[string]any); len(libs) != 3 || libs["llama-server"] == nil || libs["libggml.so"] == nil || libs["libllama.so.0"] == nil {
 		t.Fatalf("unexpected libraries: %#v", libs)
 	}

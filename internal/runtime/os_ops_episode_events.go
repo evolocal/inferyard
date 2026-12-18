@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/adapters"
@@ -21,7 +24,7 @@ type osOpsEpisodeEmitter struct {
 	emittedArrival bool
 	emittedHTTP    bool
 	httpStatusCode int64
-	nextBlockIdx   int
+	blockIntervals *evidence.BlockIntervalCollector
 	firstContentNS any
 	firstAnswerNS  any
 	lastTS         int64
@@ -67,13 +70,24 @@ type osOpsEpisodeEmitter struct {
 	timingsHasPromptPS bool
 }
 
-func newOSOpsEpisodeEmitter(store *evidence.TrialJournal, phase, key string, onFirstArrival func()) *osOpsEpisodeEmitter {
-	return &osOpsEpisodeEmitter{
+func newOSOpsEpisodeEmitter(store *evidence.TrialJournal, phase, key string, streaming bool, onFirstArrival func()) *osOpsEpisodeEmitter {
+	e := &osOpsEpisodeEmitter{
 		store:          store,
 		phase:          phase,
 		key:            key,
 		onFirstArrival: onFirstArrival,
 	}
+	if streaming {
+		e.blockIntervals = evidence.NewBlockIntervalCollector()
+	}
+	return e
+}
+
+func (e *osOpsEpisodeEmitter) blockIntervalsSummary() map[string]any {
+	if e.blockIntervals == nil {
+		return nil
+	}
+	return e.blockIntervals.RequestSummary()
 }
 
 func (e *osOpsEpisodeEmitter) noteTS(ts int64) {
@@ -92,7 +106,7 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 	e.turnTimingsData = nil
 	return func(kind string, data map[string]any, ts int64) error {
 		switch kind {
-		case "finish", "protocol_end", "content":
+		case "finish", "protocol_end", "content", "block_arrived", "native_wire", "lab_wire":
 			return nil
 		case "arrival_capture":
 			if e.emittedArrival {
@@ -117,23 +131,12 @@ func (e *osOpsEpisodeEmitter) turnEmit(turn int) adapters.EmitFunc {
 			}
 			e.noteTS(ts)
 			return appendJournalEvent(e.store, kind, e.phase, e.key, data, &ts)
-		case "block_arrived":
-			e.nextBlockIdx++
-			ch := asString(data["channel"])
-			if e.firstContentNS == nil {
-				e.firstContentNS = ts
-			}
-			if ch == "content" && e.firstAnswerNS == nil {
-				e.firstAnswerNS = ts
-			}
-			e.noteTS(ts)
-			evData := map[string]any{"index": e.nextBlockIdx, "channel": ch}
-			return appendJournalEvent(e.store, kind, e.phase, e.key, evData, &ts)
 		case "reasoning":
 			txt := asString(data["text"])
 			e.reasoning.WriteString(txt)
 			e.noteTS(ts)
-			return appendJournalEvent(e.store, kind, e.phase, e.key, map[string]any{"text": txt}, &ts)
+			e.store.EmitLiveDelta("reasoning", e.phase, e.key, map[string]any{"text": txt}, ts)
+			return nil
 		case "usage":
 			e.observeUsage(data)
 			return nil
@@ -201,10 +204,27 @@ func (e *osOpsEpisodeEmitter) observeEngineTimings(data map[string]any) {
 	e.turnTimingsData = cp
 }
 
-// commitTurn folds the current turn's final usage, lab_usage, and engine_timings into the
-// episode totals exactly once. If any completed turn omits usage or timings, the corresponding
-// episode-level metric stays null rather than publishing a partial total.
-func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any) {
+// commitTurn folds the current turn's final usage, lab_usage, engine_timings, first-event
+// timestamps, and block intervals into the episode totals exactly once. If any completed turn
+// omits usage or timings, the corresponding episode-level metric stays null rather than publishing a partial total.
+func (e *osOpsEpisodeEmitter) commitTurn(term map[string]any, turnState *adapters.ResponseState) {
+	if term != nil {
+		if e.firstContentNS == nil && term["t_first_content_ns"] != nil {
+			e.firstContentNS = term["t_first_content_ns"]
+		}
+		if e.firstAnswerNS == nil && term["t_first_answer_ns"] != nil {
+			e.firstAnswerNS = term["t_first_answer_ns"]
+		}
+		if ts, ok := strictInt64(term["t_terminal_ns"]); ok {
+			e.noteTS(ts)
+		}
+	}
+	if turnState != nil && turnState.BlockIntervals != nil {
+		if e.blockIntervals != nil {
+			e.blockIntervals.AppendTurn(turnState.BlockIntervals)
+		}
+		turnState.BlockIntervals.Reset()
+	}
 	if !e.turnHasUsage && term != nil {
 		if ct, ok := strictInt64(term["completion_tokens"]); ok {
 			e.observeUsage(map[string]any{
@@ -411,15 +431,10 @@ func (e *osOpsEpisodeEmitter) clampTS(now, sendNS int64) int64 {
 	return ts
 }
 
-// emitCompletedClose writes the single episode content, aggregated usage, finish,
-// aggregated final engine_timings (after finish), and protocol_end events.
-func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, content, rawFinish string) (int64, error) {
+// emitCompletedClose writes aggregated usage, finish, aggregated final engine_timings
+// (after finish), and protocol_end events. Full content is recorded in request_finished.
+func (e *osOpsEpisodeEmitter) emitCompletedClose(now, sendNS int64, rawFinish string) (int64, error) {
 	ts := e.clampTS(now, sendNS)
-	if content != "" {
-		if err := appendJournalEvent(e.store, "content", e.phase, e.key, map[string]any{"text": content}, &ts); err != nil {
-			return ts, err
-		}
-	}
 	if usage := e.buildUsagePayload(); usage != nil {
 		if err := appendJournalEvent(e.store, "usage", e.phase, e.key, usage, &ts); err != nil {
 			return ts, err
@@ -452,11 +467,6 @@ func (e *osOpsEpisodeEmitter) emitFailedClose(now, sendNS int64, content string,
 	if e.emittedHTTP && e.httpStatusCode != 200 {
 		return ts, "", false, nil
 	}
-	if content != "" {
-		if err := appendJournalEvent(e.store, "content", e.phase, e.key, map[string]any{"text": content}, &ts); err != nil {
-			return ts, content, e.hasUsage, err
-		}
-	}
 	if usage := e.buildUsagePayload(); usage != nil {
 		if err := appendJournalEvent(e.store, "usage", e.phase, e.key, usage, &ts); err != nil {
 			return ts, content, false, err
@@ -480,13 +490,22 @@ func (e *osOpsEpisodeEmitter) emitFailedClose(now, sendNS int64, content string,
 func toFloat64(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
-		return n, true
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case int:
 		return float64(n), true
 	case int64:
 		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := strconv.ParseFloat(string(n), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	default:
 		return 0, false
 	}

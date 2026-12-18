@@ -96,9 +96,9 @@ func TestW3aStudioUseHFMirrorRoutesRealResolveAndAcquireThroughMirror(t *testing
 
 	// 1. ResolveModelURL, CreateModelDownload, and WizardExecute propagate HFMirrorEndpoint when use_hf_mirror=true.
 	var gotResolveEndpoint, gotAcquireEndpoint, gotWizardEndpoint string
-	restoreResolve := SetTestResolveModelURL(func(_ context.Context, opts provisioning.ModelResolveOptions) (map[string]any, error) {
+	restoreResolve := SetTestResolveModelURL(func(_ context.Context, opts provisioning.ModelResolveOptions) (provisioning.ModelResolve, error) {
 		gotResolveEndpoint = opts.HFEndpoint
-		return nil, provisioning.NewPrepError("network_error", 1, nil)
+		return provisioning.ModelResolve{}, provisioning.NewPrepError("network_error", 1, nil)
 	})
 	_, _ = s.ResolveModelURL(context.Background(), "https://huggingface.co/org/repo/blob/main/model.gguf", "")
 	restoreResolve()

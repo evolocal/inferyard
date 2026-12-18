@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
@@ -63,6 +64,7 @@ type InitInstallationExecution struct {
 	Completeness string
 	Limitations  []string
 	Details      map[string]any
+	Result       *InitInstallationResult
 }
 
 // InitInstallation builds, validates, conditionally freezes, and atomically writes a
@@ -105,6 +107,11 @@ func InitInstallation(ctx context.Context, opts InitInstallationOptions) (*InitI
 	if err != nil {
 		return mapInitError(ctx, err), nil
 	}
+	fam, _ := declaration["family"].(string)
+	var declRaw json.RawMessage
+	if encoded, mErr := canonicaljson.Marshal(declaration, canonicaljson.Options{}); mErr == nil {
+		declRaw = encoded
+	}
 	return &InitInstallationExecution{
 		ExitCode:     0,
 		Status:       "prepared",
@@ -117,6 +124,14 @@ func InitInstallation(ctx context.Context, opts InitInstallationOptions) (*InitI
 			"installation":        declaration,
 			"verified":            verified,
 			"model_requests_sent": 0,
+		},
+		Result: &InitInstallationResult{
+			Definition:        initDefinition,
+			Out:               written,
+			Family:            fam,
+			Installation:      declRaw,
+			Verified:          verified,
+			ModelRequestsSent: 0,
 		},
 	}, nil
 }

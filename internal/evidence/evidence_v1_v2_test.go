@@ -1,11 +1,13 @@
 package evidence
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestRealV2AndV1TrialEvidenceEndToEnd(t *testing.T) {
+func TestRealV2TrialEvidenceEndToEndAndRejectsLegacyV1(t *testing.T) {
 	tmp := t.TempDir()
 	v2Dir := generateRealV2Run(t, tmp, "go-real-v2", true)
 
@@ -122,34 +124,16 @@ func TestRealV2AndV1TrialEvidenceEndToEnd(t *testing.T) {
 		t.Fatalf("v2 ReadTokenBudgets: %q %v %v", name, budgets != nil, err)
 	}
 
-	// Build matching real v1 run and confirm Go TrialEvidence verifies and reads it cleanly.
-	v1Dir := generateRealV1RunFromV2(t, v2Dir, filepath.Join(tmp, "go-real-v1"))
-	if lims, err := VerifyManifest(v1Dir); err != nil || len(lims) != 0 {
-		t.Fatalf("VerifyManifest(v1) = %v, %v; want nil, nil", lims, err)
+	// Legacy flat-file v1 run directory must be rejected as UnsupportedFormatError.
+	v1Dir := filepath.Join(tmp, "legacy-v1")
+	if err := os.MkdirAll(v1Dir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	ev1, err := LoadTrialEvidence(v1Dir, LoadOptions{})
-	if err != nil {
-		t.Fatalf("LoadTrialEvidence(v1) failed: %v", err)
+	if err := os.WriteFile(filepath.Join(v1Dir, "run.json"), []byte(`{"schema_version":3,"run_id":"old"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if ev1.LayoutVersion() != LayoutVersionV1 || !ev1.Sealed() || ev1.RunID() != "go-real-v2" {
-		t.Fatalf("v1 unexpected identity: layout=%d sealed=%v id=%q", ev1.LayoutVersion(), ev1.Sealed(), ev1.RunID())
-	}
-	v1Ref, err := ev1.InputDocumentRef("run")
-	if err != nil || VerifyReference(v1Dir, v1Ref, ev1) != nil {
-		t.Fatalf("v1 VerifyReference(run): %v", err)
-	}
-	if err := VerifyMessageSnapshots(ev1); err != nil {
-		t.Fatalf("v1 VerifyMessageSnapshots: %v", err)
-	}
-	v1Caps, err := ev1.BoundCapabilities()
-	if err != nil || !v1Caps.Verified() {
-		t.Fatalf("v1 BoundCapabilities = %+v, %v", v1Caps, err)
-	}
-	if v1Src, err := ev1.ConfigurationSource(); err != nil || v1Src.MediaType != "application/toml" || len(v1Src.Data) == 0 {
-		t.Fatalf("v1 ConfigurationSource = %+v, %v", v1Src, err)
-	}
-	v1Ledger, err := ReduceTrialEvents(ev1, false)
-	if err != nil || len(v1Ledger.Requests) != 2 || v1Ledger.StopReason != "plan_finished" {
-		t.Fatalf("v1 ReduceTrialEvents: %+v, %v", v1Ledger, err)
+	var ufe *UnsupportedFormatError
+	if _, err := LoadTrialEvidence(v1Dir, LoadOptions{AllowUnsealed: true}); !errors.As(err, &ufe) || ufe.Artifact != "run.evidence_layout_version" {
+		t.Fatalf("LoadTrialEvidence(legacy v1) got %v, want *UnsupportedFormatError(run.evidence_layout_version)", err)
 	}
 }

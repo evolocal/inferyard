@@ -233,5 +233,18 @@ func TestRunnerLocalEngineLlamaCppParity(t *testing.T) {
 	if obs, err := ev.Observation("safety_policy", "prepare", ""); err != nil || obs == nil {
 		t.Fatalf("safety_policy missing: err=%v", err)
 	}
+	if obs, err := ev.Observation("block_intervals_summary", "finalizing", ""); err != nil || obs == nil {
+		t.Fatalf("block_intervals_summary missing: err=%v", err)
+	}
+	events, _, err := ev.Events()
+	if err != nil {
+		t.Fatalf("ev.Events: %v", err)
+	}
+	for _, e := range events {
+		switch e["event_type"] {
+		case "native_wire", "lab_wire", "block_arrived", "content", "reasoning":
+			t.Fatalf("local_openai_v1 cold events.jsonl must not contain %v", e["event_type"])
+		}
+	}
 	verifyRunDir(t, *res.EvidenceDir, true)
 }

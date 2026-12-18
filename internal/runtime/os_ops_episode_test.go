@@ -18,7 +18,6 @@ import (
 	"inferyard/internal/hostlock"
 	"inferyard/internal/osenv"
 	"inferyard/internal/osenv/grader"
-	"inferyard/internal/reporting"
 	"inferyard/internal/runtime"
 	"inferyard/internal/scoring"
 )
@@ -201,26 +200,20 @@ func TestOSOpsEpisodeMultiTurnPassAndOfflineRescore(t *testing.T) {
 		t.Fatalf("expected pass score, got %+v", score)
 	}
 
-	// Offline rescore must reproduce exact pass without calling the server again.
-	reqRow := map[string]any{
-		"request_id":        "osops-run-1-formal-1",
-		"case_id":           caseDoc["case_id"],
-		"category":          caseDoc["category"],
-		"execution_state":   "completed",
-		"raw_finish_reason": "stop",
-		"content":           term["content"],
-		"score":             score,
+	// Offline re-scoring via a fresh scoring.Context must reproduce exact pass without calling the server again.
+	offlineCtx := scoring.NewContext()
+	if err := offlineCtx.Prepare([]map[string]any{caseDoc}); err != nil {
+		t.Fatalf("offline scoring.Prepare: %v", err)
 	}
-	rescored, _, err := reporting.RescoreRows([]map[string]any{caseDoc}, []map[string]any{reqRow}, bundle["answer_policy"].(map[string]any), nil, scoring.ScorerVersion, "")
+	reScore, err := offlineCtx.Score(caseDoc["case_id"].(string), term["content"].(string), bundle["answer_policy"].(map[string]any), scoring.ScorerVersion, "stop")
 	if err != nil {
-		t.Fatalf("reporting.RescoreRows: %v", err)
+		t.Fatalf("offline scoring.Score: %v", err)
 	}
-	newScore := rescored[0]["score"].(map[string]any)
-	if newScore["quality_state"] != "pass" {
-		t.Fatalf("offline rescore expected pass, got %+v", newScore)
+	if reScore["quality_state"] != "pass" {
+		t.Fatalf("offline rescore expected pass, got %+v", reScore)
 	}
 
-	// Verify the full multi-turn sealed run passes strict event reduction, rescore, and studio report
+	// Verify the full multi-turn sealed run passes strict event reduction and studio report
 	// (prevents invalid_http_response_sequence, block_arrived index drift, usage/timing mismatch).
 	if _, err := store.Seal(evidence.TrialSealOptions{}); err != nil {
 		t.Fatalf("store.Seal: %v", err)

@@ -62,8 +62,12 @@ func RemoteReportReference(nodeID, remoteReportID string) string {
 }
 
 func (s *Service) SyncNodeReport(ctx context.Context, nodeID, remoteReportID string) (UnifiedReportSummary, *ApiError) {
-	if s.nodes == nil || !validRemoteCacheID(remoteReportID) {
+	if s.nodes == nil || !validNodeID(nodeID) || !validRemoteCacheID(remoteReportID) {
 		return UnifiedReportSummary{}, Err("invalid_request")
+	}
+	root, apiErr := s.remoteReportsRoot()
+	if apiErr != nil {
+		return UnifiedReportSummary{}, apiErr
 	}
 	var raw json.RawMessage
 	if err := s.nodes.call(ctx, nodeID, remote.MethodReportExport, map[string]any{"remote_report_id": remoteReportID, "report_id": remoteReportID}, &raw); err != nil {
@@ -96,17 +100,11 @@ func (s *Service) SyncNodeReport(ctx context.Context, nodeID, remoteReportID str
 			meta.RemoteRunPaths = append(meta.RemoteRunPaths, run.Source.Path)
 		}
 	}
-	dir, apiErr := s.remoteReportDir(nodeID, remoteReportID, true)
-	if apiErr != nil {
-		return UnifiedReportSummary{}, apiErr
+	if saveErr := s.saveRemoteReportToDB(meta, report, studioRaw); saveErr != nil {
+		return UnifiedReportSummary{}, saveErr
 	}
-	metaRaw, _ := json.MarshalIndent(meta, "", "  ")
-	if writeRemoteCacheFile(dir, "studio.json", studioRaw) != nil || writeRemoteCacheFile(dir, "import_meta.json", append(metaRaw, '\n')) != nil {
-		return UnifiedReportSummary{}, Err("internal_error")
-	}
-	studioPath := filepath.Join(dir, "studio.json")
+	studioPath := filepath.Join(root, nodeID, remoteReportID, "studio.json")
 	s.evictStudioReportCache(studioPath)
-	s.evictRemoteMetaCache(filepath.Join(dir, "import_meta.json"))
 	summary := s.remoteSummary(meta, report, studioPath, meta.ImportedAt)
 	s.Bus.Publish("remote_report.imported", map[string]any{"node_id": nodeID, "report": summary})
 	return summary, nil
@@ -318,14 +316,26 @@ func decodeRemoteReportExport(raw json.RawMessage) ([]byte, remoteReportExport, 
 }
 
 func (s *Service) RemoteReportMetadata(nodeID, remoteReportID string) (RemoteReportImportMeta, *ApiError) {
+	if !validNodeID(nodeID) || !validRemoteCacheID(remoteReportID) {
+		return RemoteReportImportMeta{}, Err("invalid_request")
+	}
+	if meta, found, apiErr := s.loadRemoteReportMetadataFromDB(nodeID, remoteReportID); found || apiErr != nil {
+		return meta, apiErr
+	}
 	dir, apiErr := s.remoteReportDir(nodeID, remoteReportID, false)
 	if apiErr != nil {
 		return RemoteReportImportMeta{}, apiErr
 	}
-	return s.readRemoteMetaCached(filepath.Join(dir, "import_meta.json"), nodeID, remoteReportID, false)
+	return readRemoteMetaFile(filepath.Join(dir, "import_meta.json"), nodeID, remoteReportID)
 }
 
 func (s *Service) RemoteReportIndex(nodeID, remoteReportID string) (*ReportIndex, *ApiError) {
+	if !validNodeID(nodeID) || !validRemoteCacheID(remoteReportID) {
+		return nil, Err("invalid_request")
+	}
+	if report, found, apiErr := s.loadRemoteReportIndexFromDB(nodeID, remoteReportID); found || apiErr != nil {
+		return report, apiErr
+	}
 	dir, apiErr := s.remoteReportDir(nodeID, remoteReportID, false)
 	if apiErr != nil {
 		return nil, apiErr
@@ -367,15 +377,16 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 	if nodeID != "" && !validNodeID(nodeID) {
 		return nil, Err("invalid_request")
 	}
+	out, seen := s.loadRemoteReportSummariesFromDB(root, nodeID)
+	if out == nil {
+		out = []UnifiedReportSummary{}
+	}
 	if !isNonSymlinkDir(root) {
-		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-			return []UnifiedReportSummary{}, nil
-		}
-		return []UnifiedReportSummary{}, nil
+		return out, nil
 	}
 	nodeEntries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return []UnifiedReportSummary{}, nil
+		return out, nil
 	}
 	if err != nil {
 		return nil, Err("internal_error")
@@ -397,7 +408,7 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 		}
 		for _, reportEntry := range reportEntries {
 			reportID := reportEntry.Name()
-			if !reportEntry.IsDir() || reportEntry.Type()&os.ModeSymlink != 0 || !validRemoteCacheID(reportID) {
+			if !reportEntry.IsDir() || reportEntry.Type()&os.ModeSymlink != 0 || !validRemoteCacheID(reportID) || seen[id+"/"+reportID] {
 				continue
 			}
 			reportDir := filepath.Join(nodeDir, reportID)
@@ -421,7 +432,7 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 		}
 	}
 	if len(candidates) == 0 {
-		return []UnifiedReportSummary{}, nil
+		return out, nil
 	}
 	type remoteLoadResult struct {
 		summary UnifiedReportSummary
@@ -430,7 +441,7 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 	results := make([]remoteLoadResult, len(candidates))
 	loadOne := func(i int) {
 		c := candidates[i]
-		meta, metaErr := s.readRemoteMetaCached(c.canonMetaPath, c.nodeID, c.reportID, c.isCanonical)
+		meta, metaErr := readRemoteMetaFile(c.canonMetaPath, c.nodeID, c.reportID)
 		if metaErr != nil {
 			return
 		}
@@ -455,7 +466,6 @@ func (s *Service) remoteReportSummaries(nodeID string) ([]UnifiedReportSummary, 
 			loadOne(i)
 		}
 	}
-	out := make([]UnifiedReportSummary, 0, len(results))
 	for _, r := range results {
 		if r.ok {
 			out = append(out, r.summary)

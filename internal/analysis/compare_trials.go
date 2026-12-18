@@ -8,9 +8,7 @@ import (
 
 // CompareTrialsOptions configures offline pair comparison in CompareTrials.
 type CompareTrialsOptions struct {
-	Mode                string
-	PerformanceEvidence []map[string]any
-	LegacyV5            bool
+	Mode string
 }
 
 type factorSpec struct {
@@ -73,29 +71,11 @@ func normalizeMacOSPowerPolicy(v any) any {
 // CompareTrials evaluates explicit frozen comparison conditions, quality/performance deltas,
 // and observed differences, matching cli/src/inferyard/analysis/comparison.py:compare_trials.
 func CompareTrials(left, right *TrialData, opts CompareTrialsOptions) (map[string]any, error) {
-	definition := "phase2.v4"
-	if opts.LegacyV5 {
-		definition = "phase2.v3"
-	}
-	return compareTrialsWithDefinition(left, right, opts.Mode, opts.PerformanceEvidence, definition)
-}
-
-func compareTrialsWithDefinition(
-	left, right *TrialData,
-	mode string,
-	perfEvidence []map[string]any,
-	definition string,
-) (map[string]any, error) {
-	if err := evidence.RequireVersion(
-		map[string]any{"definition": definition}, "definition", []any{"phase2.v3", "phase2.v4"}, "comparison",
-	); err != nil {
-		return nil, err
-	}
-	legacyV3 := definition == "phase2.v3"
+	const definition = "phase2.v4"
 	leftMap, rightMap := left.ComparisonMap(), right.ComparisonMap()
 	declaredL := pathGet(left.Plan, "experiment.comparison")
 	declaredR := pathGet(right.Plan, "experiment.comparison")
-	chosen := mode
+	chosen := opts.Mode
 	if chosen == "" {
 		if deepEqualJSON(declaredL, declaredR) {
 			chosen = asString(asMap(declaredL)["mode"])
@@ -190,63 +170,30 @@ func compareTrialsWithDefinition(
 		check("resource_window_policy", resL, resR, false, "performance")
 	}
 
-	if err := checkIdentityConditions(left, right, leftMap, rightMap, legacyV3, localProfile, chosen, quantization, check); err != nil {
-		return nil, err
-	}
+	checkIdentityConditions(left, right, leftMap, rightMap, localProfile, chosen, quantization, check)
 	checkConfigSections(left, right, spec, check)
 	checkTrialSides(left, right, leftMap, rightMap, chosen, canonical, engineMode, localProfile, check)
 
 	return assembleComparisonResult(compareAssemblyParams{
 		left: left, right: right, chosen: chosen, canonical: canonical, factor: factor,
 		spec: spec, conditions: conditions, engineMode: engineMode, localProfile: localProfile,
-		legacyV3: legacyV3, definition: definition, quantGate: quantGate, perfEvidence: perfEvidence,
+		definition: definition, quantGate: quantGate,
 	})
 }
 
 func checkIdentityConditions(
 	left, right *TrialData,
 	leftMap, rightMap map[string]any,
-	legacyV3, localProfile bool,
+	localProfile bool,
 	chosen string,
 	quantization bool,
 	check conditionChecker,
-) error {
+) {
 	idPaths := []string{
 		"run.tool_version", "run.definition_versions", "selection.bundle_sha256", "selection.case_ids",
 	}
-	if legacyV3 {
-		idPaths = []string{
-			"run.tool_version", "run.definition_versions", "run.tool_source_sha256",
-			"selection.bundle_sha256", "selection.scorer_sha256", "selection.case_ids",
-		}
-	}
 	for _, p := range append(idPaths, commonIdentityPaths...) {
-		_, hasImplL := left.Run["implementation_identity"]
-		_, hasImplR := right.Run["implementation_identity"]
-		if legacyV3 && p == "run.tool_source_sha256" && (hasImplL || hasImplR) {
-			idL, err := legacyRoleIdentities(left.Run["implementation_identity"])
-			if err != nil {
-				return err
-			}
-			idR, err := legacyRoleIdentities(right.Run["implementation_identity"])
-			if err != nil {
-				return err
-			}
-			if !(hasImplL && hasImplR) {
-				sL, sR := "tool_source_sha256", "tool_source_sha256"
-				if hasImplL {
-					sL = "implementation_identity"
-				}
-				if hasImplR {
-					sR = "implementation_identity"
-				}
-				check("run.identity_scheme", sL, sR, false, "common")
-			} else {
-				for _, role := range []string{"measurement", "scoring"} {
-					check("run.implementation_identity."+role, idL[role], idR[role], false, "common")
-				}
-			}
-		} else if p == "run.definition_versions" {
+		if p == "run.definition_versions" {
 			for _, comp := range []string{"measurement", "scoring"} {
 				check(p+"."+comp, pathGet(leftMap, p+"."+comp), pathGet(rightMap, p+"."+comp), false, "common")
 			}
@@ -267,7 +214,6 @@ func checkIdentityConditions(
 		allowed := chosen == "model" || (quantization && (key == "repo" || key == "revision" || key == "local_path" || key == "packing"))
 		check(p, pathGet(leftMap, p), pathGet(rightMap, p), allowed, "common")
 	}
-	return nil
 }
 
 func checkConfigSections(left, right *TrialData, spec factorSpec, check conditionChecker) {

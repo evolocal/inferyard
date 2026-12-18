@@ -1,13 +1,16 @@
 package cleanup
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"inferyard/internal/hostlock"
+	"inferyard/internal/store"
 )
 
 const (
@@ -47,7 +50,10 @@ func resolveHostLockPath(explicit string) (string, error) {
 	return hostlock.ResolveDefaultLockPath()
 }
 
-func checkHostLockIdle(explicitLockPath string) error {
+// CheckHostLockIdle checks whether the host benchmark lock is idle. It returns a
+// *BlockedError with Code "run_active" if held or if hostlock reports an unsafe lock,
+// or an error if the lock path cannot be resolved or probed.
+func CheckHostLockIdle(explicitLockPath string) error {
 	lockPath, err := resolveHostLockPath(explicitLockPath)
 	if err != nil {
 		return err
@@ -93,14 +99,7 @@ func isEngineLogFilename(name string) bool {
 
 func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) map[string]struct{} {
 	active := map[string]struct{}{}
-	inspect := func(ownerFile string) {
-		if !isRegularNoSymlink(ownerFile) {
-			return
-		}
-		raw, err := os.ReadFile(ownerFile)
-		if err != nil {
-			return
-		}
+	inspectJSON := func(raw []byte) {
 		var rec workspaceOwnerRecord
 		if json.Unmarshal(raw, &rec) != nil {
 			return
@@ -113,11 +112,37 @@ func activeWorkspaceEngineLogs(wsDir string, ticksFn func(int) (int64, error)) m
 			active[name] = struct{}{}
 		}
 	}
-	inspect(filepath.Join(wsDir, "logs", "engine-owner.json"))
+	dbPath := filepath.Join(wsDir, store.WorkspaceDBFileName)
+	if isRegularNoSymlink(dbPath) {
+		if wdb, err := store.OpenWorkspaceDB(wsDir, store.OpenOptions{
+			RootDir:             wsDir,
+			AllowDeleteFallback: true,
+		}); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			if rows, lErr := wdb.ListServiceOwners(ctx); lErr == nil {
+				for _, row := range rows {
+					inspectJSON([]byte(row.OwnerJSON))
+				}
+			}
+			cancel()
+			_ = wdb.Close()
+		}
+	}
+	inspectFile := func(ownerFile string) {
+		if !isRegularNoSymlink(ownerFile) {
+			return
+		}
+		raw, err := os.ReadFile(ownerFile)
+		if err != nil {
+			return
+		}
+		inspectJSON(raw)
+	}
+	inspectFile(filepath.Join(wsDir, "logs", "engine-owner.json"))
 	if entries, err := os.ReadDir(filepath.Join(wsDir, "engine-owners")); err == nil {
 		for _, ent := range entries {
 			if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".json") {
-				inspect(filepath.Join(wsDir, "engine-owners", ent.Name()))
+				inspectFile(filepath.Join(wsDir, "engine-owners", ent.Name()))
 			}
 		}
 	}
@@ -133,7 +158,7 @@ func cleanWorkspace(opts Options) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if err := checkHostLockIdle(opts.HostLockPath); err != nil {
+	if err := CheckHostLockIdle(opts.HostLockPath); err != nil {
 		return Result{}, err
 	}
 	canonWS, err := canonicalExistingDir(wsPath)
@@ -187,9 +212,63 @@ func cleanWorkspace(opts Options) (Result, error) {
 		} else if !errors.Is(statErr, os.ErrNotExist) {
 			return Result{}, statErr
 		}
+		if err := validateWorkspaceDBForCleanup(canonWS); err != nil {
+			return Result{}, err
+		}
 	}
 
-	return finalizePlannedResult(ModeWorkspace, canonWS, opts.Scope, opts.DryRun, planned)
+	res, err := finalizePlannedResult(ModeWorkspace, canonWS, opts.Scope, opts.DryRun, planned)
+	if err != nil {
+		return Result{}, err
+	}
+	if opts.Scope == ScopeAll && !opts.DryRun {
+		if err := clearWorkspaceDBArtifacts(canonWS); err != nil {
+			return Result{}, err
+		}
+	}
+	return res, nil
+}
+
+func validateWorkspaceDBForCleanup(canonWS string) error {
+	dbPath := filepath.Join(canonWS, store.WorkspaceDBFileName)
+	sym, info, err := isSymlink(dbPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sym {
+		return &BlockedError{
+			Code:    "symlink_refused",
+			Message: "workspace.db cannot be a symlink",
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return &BlockedError{
+			Code:    "invalid_input",
+			Message: "workspace.db is not a regular file",
+		}
+	}
+	return nil
+}
+
+func clearWorkspaceDBArtifacts(canonWS string) error {
+	dbPath := filepath.Join(canonWS, store.WorkspaceDBFileName)
+	if _, err := os.Lstat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	wdb, err := store.OpenWorkspaceDB(canonWS, store.OpenOptions{
+		RootDir:             canonWS,
+		AllowDeleteFallback: true,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = wdb.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return wdb.ClearArtifacts(ctx)
 }
 
 func collectWorkspaceDirChildren(canonWS, name string, protected []string) ([]plannedTarget, error) {

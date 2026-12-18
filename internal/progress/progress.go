@@ -3,12 +3,14 @@ package progress
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"regexp"
 
 	"inferyard/internal/bundles"
 	"inferyard/internal/evidence"
 	"inferyard/internal/reporting"
+	"inferyard/internal/store"
 )
 
 const (
@@ -22,9 +24,10 @@ var validBundleNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`
 
 // InspectOptions configures offline workspace progress inspection.
 type InspectOptions struct {
-	Workspace string
-	Results   string
-	Reports   string
+	Workspace   string
+	Results     string
+	Reports     string
+	WorkspaceDB *store.WorkspaceDB
 }
 
 // ArtifactError reports an unreadable, missing, or malformed workspace artifact.
@@ -106,7 +109,7 @@ func InspectWorkspace(ctx context.Context, opts InspectOptions) (map[string]any,
 	if err != nil {
 		return nil, err
 	}
-	runs, err := loadRunRecords(ctx, workspace, results)
+	runs, err := loadRunRecords(ctx, workspace, results, opts.WorkspaceDB)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +155,7 @@ func InspectWorkspace(ctx context.Context, opts InspectOptions) (map[string]any,
 		}
 	}
 	completed := completedScopeSources(scopeBundles, scopeSources)
-	report, err := inspectReportState(ctx, workspace, completed, reports)
+	report, err := inspectReportState(ctx, workspace, completed, reports, opts.WorkspaceDB)
 	if err != nil {
 		return nil, err
 	}
@@ -284,6 +287,7 @@ func inspectReportState(
 	workspace string,
 	completed []string,
 	reportsRoot string,
+	wdb *store.WorkspaceDB,
 ) (map[string]any, error) {
 	root := reportsRoot
 	if root == "" {
@@ -292,6 +296,28 @@ func inspectReportState(
 	markers, err := artifactPaths(root, "studio.json")
 	if err != nil {
 		return nil, err
+	}
+	dbReportsByDir := map[string]store.ReportSummaryRow{}
+	if wdb != nil && len(markers) > 0 {
+		rows, lErr := wdb.ListReportSummaries(ctx, store.Budget{})
+		if lErr != nil {
+			if store.IsClosedError(lErr) {
+				return nil, lErr
+			}
+		} else {
+			for _, row := range rows {
+				if row.ReportPath != "" {
+					dir := filepath.Clean(row.ReportPath)
+					if filepath.Base(dir) == "studio.json" {
+						dir = filepath.Dir(dir)
+					}
+					dbReportsByDir[dir] = row
+					if resolved, rErr := resolveNonStrict(dir); rErr == nil {
+						dbReportsByDir[resolved] = row
+					}
+				}
+			}
+		}
 	}
 	type matchedReport struct {
 		dir  string
@@ -303,6 +329,35 @@ func inspectReportState(
 			return nil, err
 		}
 		parent := filepath.Dir(marker)
+		if wdb != nil {
+			if st, sErr := os.Lstat(marker); sErr == nil && st.Mode().IsRegular() {
+				canonParent, _ := resolveNonStrict(parent)
+				row, ok := dbReportsByDir[canonParent]
+				if !ok {
+					row, ok = dbReportsByDir[filepath.Clean(parent)]
+				}
+				if ok && row.SourceSize == st.Size() && row.SourceMTimeNS == st.ModTime().UnixNano() && len(row.RunPaths) > 0 {
+					paths := make([]string, 0, len(row.RunPaths))
+					pathSet := make(map[string]bool, len(row.RunPaths))
+					resolvedAll := true
+					for _, srcPath := range row.RunPaths {
+						resolved, rErr := evidence.ResolveSourceFrom(parent, srcPath, nil)
+						if rErr != nil {
+							resolvedAll = false
+							break
+						}
+						paths = append(paths, resolved)
+						pathSet[resolved] = true
+					}
+					if resolvedAll {
+						if len(completed) > 0 && isSubset(completed, pathSet) {
+							matching = append(matching, matchedReport{dir: parent, runs: paths})
+						}
+						continue
+					}
+				}
+			}
+		}
 		saved, err := reporting.ReadStudioReport(parent)
 		if err != nil {
 			return nil, err

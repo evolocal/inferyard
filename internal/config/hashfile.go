@@ -4,10 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io"
+	"errors"
 	"os"
 
 	"inferyard/internal/evidence"
+	"inferyard/internal/fileio"
 )
 
 // FileIdentity mirrors platforms/identity.py:FileIdentity.
@@ -60,25 +61,12 @@ func HashFile(ctx context.Context, targetPath string, expected string) (FileIden
 		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
 	}
 	h := sha256.New()
-	buf := make([]byte, 256*1024)
-	for {
-		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				_ = f.Close()
-				return FileIdentity{}, err
-			}
+	if _, rErr := fileio.CopyHashFile(ctx, h, f, before.Size()); rErr != nil {
+		_ = f.Close()
+		if ctx != nil && ctx.Err() != nil && errors.Is(rErr, ctx.Err()) {
+			return FileIdentity{}, rErr
 		}
-		n, rErr := f.Read(buf)
-		if n > 0 {
-			_, _ = h.Write(buf[:n])
-		}
-		if rErr == io.EOF {
-			break
-		}
-		if rErr != nil {
-			_ = f.Close()
-			return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
-		}
+		return FileIdentity{}, &evidence.PreflightError{Code: "identity_file_unreadable"}
 	}
 	after, err := f.Stat()
 	if err != nil {

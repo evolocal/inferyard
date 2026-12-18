@@ -74,15 +74,28 @@ func ProbePortExternalConnections(ctx context.Context, port int, excludePIDs []i
 }
 
 func probePortWithLsof(ctx context.Context, port int, excludePIDs []int) ExternalConnProbe {
-	if runtime.GOOS == "windows" {
-		return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}
-	}
+	var nativeFallback ExternalConnProbe
+	hasNativeExternal := false
 	if canUseNativeIdleProbe(ctx) {
-		if fast, ok := probeServerPortIdleNative(port, excludePIDs); ok {
-			return fast
+		probe, resolved, attrFallback := probeServerPortNative(port, excludePIDs)
+		if resolved {
+			return probe
+		}
+		if attrFallback {
+			nativeFallback, hasNativeExternal = probe, true
 		}
 	}
-	return probePortUsingRunner(ctx, port, excludePIDs, lsofRunner)
+	if runtime.GOOS == "windows" {
+		if hasNativeExternal {
+			return nativeFallback
+		}
+		return ExternalConnProbe{Status: ExclusivityUnknown, Port: port}
+	}
+	res := probePortUsingRunner(ctx, port, excludePIDs, lsofRunner)
+	if res.Status == ExclusivityUnknown && hasNativeExternal {
+		return nativeFallback
+	}
+	return res
 }
 
 func canUseNativeIdleProbe(ctx context.Context) bool {

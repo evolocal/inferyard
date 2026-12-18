@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+
+	"inferyard/internal/supervisor"
+	"inferyard/internal/supervisor/proctree"
 )
 
 func (d *Daemon) acquireLease(clientID, serviceID string) (LeaseResult, error) {
@@ -42,12 +46,8 @@ func (d *Daemon) releaseLease(clientID, serviceID string) (LeaseResult, error) {
 	holders = sortedLeaseKeys(ms.leases)
 	if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
 		ms.stopping = true
-		target = &stopTarget{
-			serviceID:  ms.rec.ServiceID,
-			pid:        ms.rec.PID,
-			startTicks: ms.rec.StartTicks,
-			reaped:     ms.reaped,
-		}
+		t := stopTargetFromRecord(ms.rec, ms.reaped)
+		target = &t
 	}
 	d.mu.Unlock()
 
@@ -79,11 +79,7 @@ func (d *Daemon) stopService(serviceID string) (ServiceRecord, error) {
 	if rec.State != ServiceStateRunning && rec.State != ServiceStateIdentityUnverified {
 		return rec, nil
 	}
-	return d.executeStop(stopTarget{
-		serviceID:  rec.ServiceID,
-		pid:        rec.PID,
-		startTicks: rec.StartTicks,
-	})
+	return d.executeStop(stopTargetFromRecord(rec, nil))
 }
 
 func (d *Daemon) claimStopTarget(serviceID string) (stopTarget, bool, error) {
@@ -100,12 +96,7 @@ func (d *Daemon) claimStopTarget(serviceID string) (stopTarget, bool, error) {
 		return stopTarget{}, false, fmt.Errorf("service already stopping: %s", serviceID)
 	}
 	ms.stopping = true
-	return stopTarget{
-		serviceID:  ms.rec.ServiceID,
-		pid:        ms.rec.PID,
-		startTicks: ms.rec.StartTicks,
-		reaped:     ms.reaped,
-	}, true, nil
+	return stopTargetFromRecord(ms.rec, ms.reaped), true, nil
 }
 
 func (d *Daemon) handleDisconnect(connID uint64, clientID, clientKind string, stopOwned, unexpectedEOF bool) (ClientDisconnectResult, error) {
@@ -155,12 +146,7 @@ func (d *Daemon) collectDisconnectStops(connID uint64, clientID string, stopOwne
 		}
 		if ms.pendingStop && len(ms.leases) == 0 && !ms.stopping {
 			ms.stopping = true
-			targets = append(targets, stopTarget{
-				serviceID:  ms.rec.ServiceID,
-				pid:        ms.rec.PID,
-				startTicks: ms.rec.StartTicks,
-				reaped:     ms.reaped,
-			})
+			targets = append(targets, stopTargetFromRecord(ms.rec, ms.reaped))
 		}
 	}
 	d.mu.Unlock()
@@ -202,7 +188,37 @@ func (d *Daemon) stopTargetsParallel(targets []stopTarget) ([]string, map[string
 	return stopped, failed
 }
 
+func stopTargetFromRecord(rec ServiceRecord, reaped <-chan struct{}) stopTarget {
+	family := strings.TrimSpace(rec.Engine)
+	if !supervisor.IsStrataFamily(family) {
+		family = resolveStartServiceFamily(StartServiceParams{
+			Cmd:  rec.Cmd,
+			Args: rec.Args,
+		})
+	}
+	return stopTarget{
+		serviceID:  rec.ServiceID,
+		pid:        rec.PID,
+		startTicks: rec.StartTicks,
+		reaped:     reaped,
+		endpoint:   rec.Endpoint,
+		port:       rec.Port,
+		family:     family,
+	}
+}
+
 func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
+	if supervisor.IsStrataFamily(target.family) && !isReaped(target.reaped) {
+		endpoint := strings.TrimSpace(target.endpoint)
+		if endpoint == "" && target.port > 0 {
+			endpoint = fmt.Sprintf("http://127.0.0.1:%d", target.port)
+		}
+		if endpoint != "" {
+			if alive, verifyErr := verifyExactIdentity(d.ops, target.pid, target.startTicks); verifyErr == nil && alive {
+				supervisor.UnloadStrata(context.Background(), endpoint, target.reaped)
+			}
+		}
+	}
 	err := VerifyAndStop(d.ops, target.pid, target.startTicks, target.reaped)
 	unverified := errors.Is(err, ErrIdentityUnverified)
 	if err != nil && !unverified {
@@ -288,6 +304,12 @@ func (d *Daemon) listServices() ([]ServiceRecord, error) {
 func snapshotService(ms *managedService) ServiceRecord {
 	rec := ms.rec
 	rec.Args = append([]string(nil), ms.rec.Args...)
+	if len(ms.rec.Workers) > 0 {
+		rec.Workers = append([]proctree.Identity(nil), ms.rec.Workers...)
+	}
+	if len(ms.rec.ExtraArgs) > 0 {
+		rec.ExtraArgs = append([]string(nil), ms.rec.ExtraArgs...)
+	}
 	rec.LeaseHolders = sortedLeaseKeys(ms.leases)
 	return rec
 }

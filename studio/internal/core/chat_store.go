@@ -35,6 +35,9 @@ type chatStore struct {
 	sessions           []ChatSession
 	streamingSessionID string
 	streamingMessageID string
+	streamThinkingBuf  strings.Builder
+	streamContentBuf   strings.Builder
+	streamDirty        bool
 	streamSeq          uint64
 	streamCancel       context.CancelFunc
 	seq                uint64
@@ -64,10 +67,29 @@ func (c *chatStore) stopFlushTimerLocked() {
 	c.pendingEmit = false
 }
 
+func (c *chatStore) resetStreamBuffersLocked() {
+	c.streamThinkingBuf.Reset()
+	c.streamContentBuf.Reset()
+	c.streamDirty = false
+}
+
+func (c *chatStore) syncStreamBuffersLocked() {
+	if !c.streamDirty || c.streamingSessionID == "" || c.streamingMessageID == "" {
+		return
+	}
+	if _, m := c.findMessageLocked(c.streamingSessionID, c.streamingMessageID); m != nil {
+		m.Thinking = c.streamThinkingBuf.String()
+		m.Content = c.streamContentBuf.String()
+	}
+	c.streamDirty = false
+}
+
 func (c *chatStore) stopActiveStreamLocked() (context.CancelFunc, uint64, bool) {
 	if c.streamingMessageID == "" {
 		return nil, 0, false
 	}
+	c.syncStreamBuffersLocked()
+	c.resetStreamBuffersLocked()
 	c.stopFlushTimerLocked()
 	cancel := c.streamCancel
 	c.streamCancel = nil
@@ -82,9 +104,9 @@ func (c *chatStore) stopActiveStreamLocked() (context.CancelFunc, uint64, bool) 
 			}
 		}
 		c.sessions[idx].UpdatedAt = time.Now().UTC()
+		c.persistSessionLocked(c.sessions[idx])
 	}
 	c.seq++
-	c.persistLocked()
 	return cancel, c.seq, true
 }
 
@@ -97,21 +119,21 @@ func (c *chatStore) close() {
 	}
 }
 
-func (c *chatStore) ensureLoadedLocked() {
-	if c.loaded {
-		return
-	}
-	c.loaded = true
+func (c *chatStore) readLegacyChatSessionsFile() []ChatSession {
 	if c.storePath == "" {
-		return
+		return nil
+	}
+	info, err := os.Lstat(c.storePath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
 	}
 	raw, err := os.ReadFile(c.storePath)
 	if err != nil {
-		return
+		return nil
 	}
 	var doc chatStoreFile
 	if json.Unmarshal(raw, &doc) != nil || len(doc.Sessions) == 0 {
-		return
+		return nil
 	}
 	sessions := make([]ChatSession, 0, min(len(doc.Sessions), maxChatSessions))
 	for _, sess := range doc.Sessions {
@@ -129,25 +151,103 @@ func (c *chatStore) ensureLoadedLocked() {
 			break
 		}
 	}
-	c.sessions = sessions
+	return sessions
 }
 
-func (c *chatStore) persistLocked() {
-	if c.storePath == "" {
+func (c *chatStore) ensureLoadedLocked() {
+	if c.loaded {
+		return
+	}
+	c.loaded = true
+	if c.service == nil || c.storePath == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	hasLegacy := false
+	if info, err := os.Lstat(c.storePath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		hasLegacy = true
+	}
+	sdb, err := c.service.studioDB(hasLegacy)
+	if err != nil || sdb == nil {
+		if hasLegacy {
+			c.sessions = c.readLegacyChatSessionsFile()
+		}
+		return
+	}
+	if hasLegacy {
+		if done, ok, mErr := sdb.getMeta(ctx, "migrated:chat_sessions"); mErr == nil && (!ok || done != "1") {
+			legacy := c.readLegacyChatSessionsFile()
+			_ = sdb.importChatSessionsIfAbsent(ctx, legacy, "migrated:chat_sessions")
+		}
+	}
+	if sessions, lErr := sdb.loadChatSessions(ctx, maxChatSessions); lErr == nil {
+		c.sessions = sessions
+	}
+}
+
+func (c *chatStore) persistSessionLocked(sess ChatSession) {
+	c.syncStreamBuffersLocked()
+	if c.service == nil || c.storePath == "" || strings.TrimSpace(sess.ID) == "" {
 		return
 	}
 	if len(c.sessions) > maxChatSessions {
 		c.sessions = c.sessions[:maxChatSessions]
 	}
-	doc := chatStoreFile{Version: chatStoreVersion, Sessions: c.sessions}
-	raw, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
+	sdb, err := c.service.studioDB(true)
+	if err != nil || sdb == nil {
 		return
 	}
-	_ = writeFileAtomic(filepath.Dir(c.storePath), c.storePath, raw, 0o600)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = sdb.upsertChatSession(ctx, sess)
+}
+
+func (c *chatStore) persistSessionMetaLocked(sess ChatSession) {
+	if c.service == nil || c.storePath == "" || strings.TrimSpace(sess.ID) == "" {
+		return
+	}
+	if len(c.sessions) > maxChatSessions {
+		c.sessions = c.sessions[:maxChatSessions]
+	}
+	sdb, err := c.service.studioDB(true)
+	if err != nil || sdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = sdb.upsertChatSessionMeta(ctx, sess)
+}
+
+func (c *chatStore) persistDeleteSessionLocked(sessionID string) {
+	if c.service == nil || c.storePath == "" || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	sdb, err := c.service.studioDB(false)
+	if err != nil || sdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = sdb.deleteChatSession(ctx, sessionID)
+}
+
+func (c *chatStore) persistClearSessionLocked(sessionID string, updatedAt time.Time) {
+	if c.service == nil || c.storePath == "" || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	sdb, err := c.service.studioDB(true)
+	if err != nil || sdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = sdb.clearChatSession(ctx, sessionID, updatedAt)
 }
 
 func (c *chatStore) snapshotLocked() ChatSnapshot {
+	c.syncStreamBuffersLocked()
 	out := make([]ChatSession, len(c.sessions))
 	for i := range c.sessions {
 		out[i] = c.sessions[i].Clone()
@@ -163,6 +263,12 @@ func (c *chatStore) snapshotLocked() ChatSnapshot {
 func (c *chatStore) publish(seq uint64) {
 	if c.service != nil && c.service.Bus != nil {
 		_ = c.service.Bus.Publish("chat.updated", map[string]any{"seq": seq})
+	}
+}
+
+func (c *chatStore) publishDelta(seq uint64, sessionID string) {
+	if c.service != nil && c.service.Bus != nil {
+		_ = c.service.Bus.Publish("chat.updated", map[string]any{"seq": seq, "session_id": sessionID, "delta": true})
 	}
 }
 
@@ -199,6 +305,23 @@ func (s *Service) ChatSnapshot() ChatSnapshot {
 	return s.chat.snapshotLocked()
 }
 
+// ChatSessionSnapshot returns a deep clone of a single chat session along with
+// current streaming metadata, avoiding cloning all persisted sessions on delta ticks.
+func (s *Service) ChatSessionSnapshot(sessionID string) (ChatSession, string, string, uint64, bool) {
+	if s == nil || s.chat == nil || strings.TrimSpace(sessionID) == "" {
+		return ChatSession{}, "", "", 0, false
+	}
+	s.chat.mu.Lock()
+	defer s.chat.mu.Unlock()
+	s.chat.ensureLoadedLocked()
+	s.chat.syncStreamBuffersLocked()
+	idx := s.chat.findSessionIdxLocked(sessionID)
+	if idx < 0 {
+		return ChatSession{}, s.chat.streamingSessionID, s.chat.streamingMessageID, s.chat.seq, false
+	}
+	return s.chat.sessions[idx].Clone(), s.chat.streamingSessionID, s.chat.streamingMessageID, s.chat.seq, true
+}
+
 func (s *Service) CreateChatSession(targetID string, params ChatParams) ChatSession {
 	if s == nil || s.chat == nil {
 		return ChatSession{}
@@ -215,7 +338,7 @@ func (s *Service) CreateChatSession(targetID string, params ChatParams) ChatSess
 	s.chat.sessions = append([]ChatSession{sess}, s.chat.sessions...)
 	s.chat.seq++
 	seq := s.chat.seq
-	s.chat.persistLocked()
+	s.chat.persistSessionMetaLocked(sess)
 	s.chat.mu.Unlock()
 	s.chat.publish(seq)
 	return sess.Clone()
@@ -235,7 +358,7 @@ func (s *Service) UpdateChatSessionParams(sessionID string, params ChatParams) (
 	s.chat.sessions[idx].Params = normalizeChatParams(params)
 	s.chat.seq++
 	seq := s.chat.seq
-	s.chat.persistLocked()
+	s.chat.persistSessionMetaLocked(s.chat.sessions[idx])
 	updated := s.chat.sessions[idx].Clone()
 	s.chat.mu.Unlock()
 	s.chat.publish(seq)
@@ -256,7 +379,7 @@ func (s *Service) UpdateChatSessionTarget(sessionID, targetID string) (ChatSessi
 	s.chat.sessions[idx].TargetID = strings.TrimSpace(targetID)
 	s.chat.seq++
 	seq := s.chat.seq
-	s.chat.persistLocked()
+	s.chat.persistSessionMetaLocked(s.chat.sessions[idx])
 	updated := s.chat.sessions[idx].Clone()
 	s.chat.mu.Unlock()
 	s.chat.publish(seq)
@@ -276,6 +399,7 @@ func (s *Service) DeleteChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.resetStreamBuffersLocked()
 		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
@@ -285,7 +409,7 @@ func (s *Service) DeleteChatSession(sessionID string) bool {
 	s.chat.sessions = append(s.chat.sessions[:idx], s.chat.sessions[idx+1:]...)
 	s.chat.seq++
 	seq := s.chat.seq
-	s.chat.persistLocked()
+	s.chat.persistDeleteSessionLocked(sessionID)
 	s.chat.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -307,6 +431,7 @@ func (s *Service) ClearChatSession(sessionID string) bool {
 		return false
 	}
 	if s.chat.streamingSessionID == sessionID {
+		s.chat.resetStreamBuffersLocked()
 		s.chat.stopFlushTimerLocked()
 		cancel = s.chat.streamCancel
 		s.chat.streamCancel = nil
@@ -318,7 +443,7 @@ func (s *Service) ClearChatSession(sessionID string) bool {
 	s.chat.sessions[idx].UpdatedAt = time.Now().UTC()
 	s.chat.seq++
 	seq := s.chat.seq
-	s.chat.persistLocked()
+	s.chat.persistClearSessionLocked(sessionID, s.chat.sessions[idx].UpdatedAt)
 	s.chat.mu.Unlock()
 	if cancel != nil {
 		cancel()

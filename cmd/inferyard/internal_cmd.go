@@ -2,19 +2,15 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"inferyard/internal/bundles"
-	"inferyard/internal/extensions"
 	"inferyard/internal/platforms"
 	"inferyard/internal/scoring"
 )
@@ -37,7 +33,7 @@ func runInternal(args []string) int {
 
 func runInternalIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (score-jsonl, sample-memory, extension-guard)")
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (score-jsonl, sample-memory)")
 		return exitBlocked
 	}
 	switch args[0] {
@@ -45,10 +41,6 @@ func runInternalIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int
 		return runInternalScoreJSONL(args[1:], stdin, stdout, stderr)
 	case "sample-memory":
 		return runInternalSampleMemory(args[1:], stdout, stderr)
-	case "extension-guard":
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return extensions.RunExtensionGuardWorker(ctx, args[1:], stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
 		return exitBlocked

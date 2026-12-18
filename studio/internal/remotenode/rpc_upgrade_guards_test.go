@@ -26,6 +26,7 @@ func TestNodeCLIUpgradeRejectsActiveDownload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	defer func() { _ = agent.Close() }()
 	raw, _ := json.Marshal(map[string]any{"version": "0.0.46"})
 
 	// 1. Mid-prepare download start blocks upgrade with run_active.
@@ -76,6 +77,7 @@ func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent: %v", err)
 	}
+	defer func() { _ = agent.Close() }()
 
 	stagedBin := filepath.Join(h.stateDir, "runtime", "1.2.5", "inferyardd")
 	agent.refreshAutostartManifestBestEffort(context.Background(), stagedBin)
@@ -87,9 +89,8 @@ func TestUpgradeRefreshAutostartManifestPureGo(t *testing.T) {
 			t.Fatalf("refreshed plist missing %q (err=%v):\n%s", want, err, plistStr)
 		}
 	}
-	rawMarker, err := os.ReadFile(filepath.Join(h.stateDir, AutostartMarkerFilename))
-	var marker AutostartResult
-	if err != nil || json.Unmarshal(rawMarker, &marker) != nil || marker.Mode != "launch_agent" || marker.Path != plistPath {
-		t.Fatalf("unexpected autostart.json: %s (err=%v)", string(rawMarker), err)
+	marker, ok := readAutostartMarkerMap(agent.dbRef, h.stateDir)
+	if !ok || stringField(marker, "mode") != "launch_agent" || stringField(marker, "path") != plistPath {
+		t.Fatalf("unexpected autostart record in remote-agent.db: ok=%v %+v", ok, marker)
 	}
 }

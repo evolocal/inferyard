@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/bundles"
@@ -68,7 +67,7 @@ func (a *Agent) buildReportExportRequest(params map[string]any) (reportExportReq
 			return reportExportRequest{}, rpcErr
 		}
 	}
-	currentWS, _ := loadWorkspaces(a.creds.StateDir)
+	currentWS, _ := loadWorkspacesWithRef(a.dbRef, a.creds.StateDir)
 	var inputRoots []string
 	if !fromJobRecords {
 		inputRoots = []string{a.creds.StateDir, currentWS}
@@ -173,23 +172,24 @@ func resolveReportExportInputs(req reportExportRequest) ([]string, string, *remo
 func executeReportExportIO(
 	ctx context.Context, req reportExportRequest, rawInputs []string, resolvedReport string, verifiedFromRaw bool,
 ) (map[string]any, string, *remote.RPCError) {
-	if !verifiedFromRaw && req.out == "" {
+	if req.out == "" {
+		if verifiedFromRaw {
+			doc, err := buildVerifiedRawReportInMemory(ctx, rawInputs)
+			if err != nil {
+				return nil, "", mapReportExportError(ctx, err)
+			}
+			return doc, "", nil
+		}
 		return readExistingStudioReport(resolvedReport)
 	}
-	destination, ephemeral, rpcErr := resolveExportDestination(req)
+	destination, rpcErr := requireWithinAllowedRoots(req.out, req.allowedOutputRoots, "out")
 	if rpcErr != nil {
 		return nil, "", rpcErr
-	}
-	if ephemeral {
-		defer removeEphemeralExportDir(req.stateDir, destination)
 	}
 	if verifiedFromRaw {
 		doc, err := writeVerifiedRawReport(ctx, rawInputs, destination)
 		if err != nil {
 			return nil, "", mapReportExportError(ctx, err)
-		}
-		if ephemeral {
-			return doc, "", nil
 		}
 		return doc, filepath.Join(destination, "studio.json"), nil
 	}
@@ -197,29 +197,7 @@ func executeReportExportIO(
 	if err != nil {
 		return nil, "", mapReportExportError(ctx, err)
 	}
-	if ephemeral {
-		return doc, "", nil
-	}
 	return doc, filepath.Join(destination, "studio.json"), nil
-}
-
-func resolveExportDestination(req reportExportRequest) (string, bool, *remote.RPCError) {
-	if req.out != "" {
-		dest, rpcErr := requireWithinAllowedRoots(req.out, req.allowedOutputRoots, "out")
-		return dest, false, rpcErr
-	}
-	return filepath.Join(req.stateDir, "reports", "export-"+randomHexID()), true, nil
-}
-
-func removeEphemeralExportDir(stateDir, target string) {
-	if strings.TrimSpace(stateDir) == "" || strings.TrimSpace(target) == "" {
-		return
-	}
-	base := filepath.Base(filepath.Clean(target))
-	if !strings.HasPrefix(base, "export-") {
-		return
-	}
-	_ = removeDirectChildDir(filepath.Join(stateDir, "reports"), target)
 }
 
 func readExistingStudioReport(resolvedReport string) (map[string]any, string, *remote.RPCError) {
@@ -249,16 +227,30 @@ func copyExistingStudioReport(resolvedReport, destination string) (map[string]an
 	return doc, nil
 }
 
-func writeVerifiedRawReport(ctx context.Context, sources []string, destination string) (map[string]any, error) {
+func verifyRawReportSources(ctx context.Context, sources []string) error {
 	for _, src := range sources {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return ctx.Err()
 		}
 		res, err := analysis.VerifyRun(src)
 		verified, _ := res.Details["verified"].(bool)
 		if err != nil || res.ExitCode != 0 || !verified {
-			return nil, errRawVerificationFailed
+			return errRawVerificationFailed
 		}
+	}
+	return nil
+}
+
+func buildVerifiedRawReportInMemory(ctx context.Context, sources []string) (map[string]any, error) {
+	if err := verifyRawReportSources(ctx, sources); err != nil {
+		return nil, err
+	}
+	return reporting.BuildStudioReportContext(ctx, sources)
+}
+
+func writeVerifiedRawReport(ctx context.Context, sources []string, destination string) (map[string]any, error) {
+	if err := verifyRawReportSources(ctx, sources); err != nil {
+		return nil, err
 	}
 	written, err := reporting.WriteStudioReportContext(ctx, sources, destination)
 	if err != nil {
@@ -342,6 +334,13 @@ func isTruthyJSONValue(v any) bool {
 }
 
 func (a *Agent) resolveJobRunPaths(reportID string) []string {
+	if a.jobs != nil {
+		if doc := a.jobs.readNormalizedJob(reportID); doc != nil {
+			if paths := extractJobRunPaths(doc); len(paths) > 0 {
+				return paths
+			}
+		}
+	}
 	jobFile := filepath.Join(a.creds.StateDir, "jobs", reportID, "job.json")
 	if doc, err := readExistingJSONMap(jobFile); err == nil && doc != nil {
 		if paths := extractJobRunPaths(doc); len(paths) > 0 {

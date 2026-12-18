@@ -12,9 +12,38 @@ import (
 )
 
 const (
-	defaultPreflightAttempts = 4
-	defaultPreflightSettle   = 5 * time.Second
+	defaultPreflightAttempts = 5
+	defaultPreflightSettle   = 500 * time.Millisecond
+	maxPreflightSettle       = 4 * time.Second
 )
+
+func isNonRetryablePreflightReason(reason string) bool {
+	return reason == "host_lock_dirty" || reason == "vram_unobservable"
+}
+
+func preflightBackoffDuration(base time.Duration, attempt int) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	if attempt < 0 {
+		attempt = 0
+	}
+	capDur := maxPreflightSettle
+	if base > capDur {
+		capDur = base
+	}
+	step := base
+	for i := 0; i < attempt; i++ {
+		if step >= capDur/2 {
+			return capDur
+		}
+		step *= 2
+	}
+	if step > capDur {
+		return capDur
+	}
+	return step
+}
 
 // Probes provides injectable host admission probes matching matrix/preflight.py:Probes.
 type Probes struct {
@@ -117,7 +146,7 @@ func defaultFreeVRAM(ctx context.Context) *int64 {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	snap := platforms.NVIDIASnapshot(ctx)
+	snap := platforms.NVIDIASnapshotFresh(ctx)
 	if asString(snap["status"]) != "observed" {
 		return nil
 	}
@@ -178,7 +207,9 @@ func CheckOnce(ctx context.Context, policy PreflightPolicy, probes Probes) strin
 	return ""
 }
 
-// Admit retries non-dirty admission failures up to attempts times to let memory from a prior trial settle.
+// Admit retries transient admission failures with exponential backoff (500ms -> 1s -> 2s -> 4s
+// by default) to let memory from a prior trial settle, while failing fast on non-self-healing
+// conditions such as host_lock_dirty and vram_unobservable.
 func Admit(
 	ctx context.Context,
 	policy PreflightPolicy,
@@ -199,11 +230,11 @@ func Admit(
 			return "", ctx.Err()
 		}
 		reason = CheckOnce(ctx, policy, probes)
-		if reason == "" || reason == "host_lock_dirty" {
+		if reason == "" || isNonRetryablePreflightReason(reason) {
 			return reason, nil
 		}
 		if attempt+1 < attempts {
-			if err := probes.Sleep(ctx, settle); err != nil {
+			if err := probes.Sleep(ctx, preflightBackoffDuration(settle, attempt)); err != nil {
 				return "", err
 			}
 		}

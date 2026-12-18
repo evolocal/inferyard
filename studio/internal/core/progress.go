@@ -6,10 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 	iyprogress "inferyard/internal/progress"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"io"
 	"io/fs"
@@ -30,7 +30,7 @@ type cachedProgressEntry struct {
 }
 
 var (
-	inspectWorkspace     = iyprogress.InspectWorkspace
+	inspectWorkspace     = iyprogress.InspectWorkspaceTyped
 	syncWorkspaceBundles = provisioning.SyncWorkspaceBundles
 )
 
@@ -48,6 +48,11 @@ func (s *Service) progressInspectOptions(u UserSettings, workspace string) iypro
 	}
 	if rp := s.reportsRoot(u); rp != nil && !sameDirPath(*rp, filepath.Join(workspace, "reports")) {
 		opts.Reports = *rp
+	}
+	if canUseWorkspaceAssetCache(workspace) {
+		if wdb, _, err := s.workspaceDBFor(workspace, true); err == nil && wdb != nil {
+			opts.WorkspaceDB = wdb
+		}
 	}
 	return opts
 }
@@ -67,21 +72,16 @@ func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
 }
 
 func (s *Service) inspectProgress(ctx context.Context, u UserSettings, workspace string) (ProgressResponse, *ApiError) {
-	doc, err := inspectWorkspace(ctx, s.progressInspectOptions(u, workspace))
-	if isContextCancelled(ctx, err) {
+	value, err := inspectWorkspace(ctx, s.progressInspectOptions(u, workspace))
+	if isContextCancelled(ctx, err) || store.IsClosedError(err) {
+		return ProgressResponse{}, Err("cancelled")
+	}
+	if !sameDirPath(s.currentWorkspaceRoot(), workspace) {
 		return ProgressResponse{}, Err("cancelled")
 	}
 	if err != nil {
 		return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitBlocked), ExitCode: inferyard.ExitBlocked},
 			&ApiError{Code: "workspace_artifact_unreadable", Limitations: []string{"workspace_artifact_unreadable"}}
-	}
-	raw, err := canonicaljson.MarshalCompact(doc)
-	if err != nil {
-		return ProgressResponse{}, Err("internal_error")
-	}
-	value, err := inferyard.ParseProgress(raw)
-	if err != nil {
-		return ProgressResponse{}, Err("internal_error")
 	}
 	return ProgressResponse{Status: inferyard.MapExitCode(inferyard.ExitComplete), ExitCode: inferyard.ExitComplete, Progress: &value}, nil
 }

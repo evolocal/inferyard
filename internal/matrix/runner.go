@@ -36,10 +36,15 @@ func RunMatrix(
 	if len(trials) > MaxReportTrials {
 		return ExitBlocked, nil, &MatrixBlockedError{Reason: "too_many_trials"}
 	}
-	st, err := openOutput(plan, outDir, deps.Now)
+	st, ms, planSHA, err := openOutput(ctx, plan, outDir, deps)
 	if err != nil {
 		return ExitBlocked, nil, err
 	}
+	defer func() {
+		if ms != nil {
+			ms.Close()
+		}
+	}()
 	records := make([]map[string]any, 0, len(trials))
 	for _, trial := range trials {
 		rec := st.Trials[trial.TrialID]
@@ -52,10 +57,29 @@ func RunMatrix(
 		}
 		records = append(records, rec)
 	}
-	if err := saveMatrixState(outDir, st); err != nil {
+	// Preserve already-completed (including --prune-raw) runs without recreating
+	// .node-state/matrix.db or mutating state.json on idempotent re-entry.
+	if !anyTrialNotDone(records) {
+		if preserved, ok := loadPreservedCompleteSummary(outDir, asString(plan["run_id"])); ok {
+			return ExitComplete, preserved, nil
+		}
+	}
+	if ms == nil {
+		ms, err = openMatrixStateStore(outDir, resolveMatrixID(plan, outDir), planSHA, deps.Store)
+		if err != nil {
+			return 0, nil, err
+		}
+	}
+	if err := ms.saveAll(ctx, "running", st, trials); err != nil {
 		return 0, nil, err
 	}
 
+	reuser, _ := deps.Executor.(matrixEngineReuser)
+	if reuser != nil {
+		defer reuser.ReleaseKeptService(true)
+	}
+
+	suite := asString(plan["suite"])
 	blockedReason := ""
 	ranAnyTrial := false
 	for i, trial := range trials {
@@ -64,15 +88,30 @@ func RunMatrix(
 			continue
 		}
 		if ctx != nil && ctx.Err() != nil {
+			_ = ms.saveRunHeader(ctx, "interrupted", st)
+			_ = saveMatrixState(outDir, st)
 			return ExitInterrupted, nil, context.Canceled
+		}
+		nextFP := ""
+		if !isContextSpeedSuite(suite) {
+			for j := i + 1; j < len(trials); j++ {
+				if terminalStatuses[asString(records[j]["status"])] {
+					continue
+				}
+				nextParams := buildTrialParams(plan, trials[j], suite)
+				if UnsupportedTrialReason(nextParams) == "" {
+					nextFP = engineStartupFingerprint(nextParams)
+				}
+				break
+			}
 		}
 		ranAnyTrial = true
 		logMatrix(deps.Stderr, fmt.Sprintf("%d/%d %s", i+1, len(trials), trial.TrialID))
-		trialErr := runSingleMatrixTrial(ctx, plan, trial, outDir, st, deps, rec)
+		trialErr := runSingleMatrixTrial(ctx, plan, trial, nextFP, outDir, st, ms, deps, rec)
 		if asString(rec["status"]) == "running" {
 			rec["status"] = "pending"
 		}
-		if saveErr := saveMatrixState(outDir, st); saveErr != nil {
+		if saveErr := ms.saveTrial(ctx, trial.TrialID, rec, st.CaseQualities[trial.TrialID]); saveErr != nil {
 			return 0, nil, saveErr
 		}
 		if trialErr != nil {
@@ -81,8 +120,11 @@ func RunMatrix(
 				break
 			}
 			if errors.Is(trialErr, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+				_ = ms.saveRunHeader(ctx, "interrupted", st)
+				_ = saveMatrixState(outDir, st)
 				return ExitInterrupted, nil, context.Canceled
 			}
+			_ = saveMatrixState(outDir, st)
 			return 0, nil, trialErr
 		}
 		if r := asString(rec["reason"]); r != "" {
@@ -90,6 +132,9 @@ func RunMatrix(
 		} else {
 			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s", trial.TrialID, asString(rec["status"])))
 		}
+	}
+	if reuser != nil {
+		reuser.ReleaseKeptService(true)
 	}
 
 	if !ranAnyTrial && blockedReason == "" && !anyTrialNotDone(records) {
@@ -135,7 +180,13 @@ func RunMatrix(
 	if err := writePrettyJSON(filepath.Join(outDir, "matrix-summary.json"), summary); err != nil {
 		return 0, nil, err
 	}
-	appendMatrixTuningLedger(outDir, summary, trials, records, st, deps)
+	appendMatrixTuningLedger(ctx, outDir, summary, trials, records, st, ms, deps)
+	if err := ms.saveRunHeader(ctx, status, st); err != nil {
+		return 0, nil, err
+	}
+	if err := saveMatrixState(outDir, st); err != nil {
+		return 0, nil, err
+	}
 	return exitCode, summary, nil
 }
 

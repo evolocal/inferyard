@@ -134,16 +134,11 @@ func pickStr(cond bool, a, b string) string {
 }
 
 func resolveNodeAssetScan(snap NodeSnapshot) *inferyard.AssetScan {
-	if snap.AssetsSnapshot.Parsed != nil {
-		return snap.AssetsSnapshot.Parsed
-	}
-	if len(snap.AssetsSnapshot.Snapshot) == 0 {
+	parsed, err := snap.AssetsSnapshot.AssetScan()
+	if err != nil {
 		return nil
 	}
-	if parsed, err := inferyard.ParseAssetScan(snap.AssetsSnapshot.Snapshot); err == nil {
-		return &parsed
-	}
-	return nil
+	return parsed
 }
 
 func nodeModelRoots(record NodeRecord) []string {

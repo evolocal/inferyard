@@ -15,7 +15,31 @@ const (
 	liveProgressInterval      = 50 * time.Millisecond
 	fallbackDiscoveryInterval = 25 * time.Millisecond
 	fallbackTailInterval      = 200 * time.Millisecond
+	fallbackStreamedInterval  = 3 * time.Second
 )
+
+func lightweightRunProgress(p *RunProgress) RunProgress {
+	if p == nil {
+		return RunProgress{}
+	}
+	out := RunProgress{
+		Phase:         cloneValPtr(p.Phase),
+		Total:         cloneValPtr(p.Total),
+		Done:          p.Done,
+		CurrentCaseId: cloneValPtr(p.CurrentCaseId),
+		LastSeq:       p.LastSeq,
+	}
+	if len(p.Cases) > 0 {
+		out.Cases = make([]CaseProgress, len(p.Cases))
+		for i, c := range p.Cases {
+			c.Prompt = nil
+			c.ReferenceAnswer = nil
+			c.Response = nil
+			out.Cases[i] = c
+		}
+	}
+	return out
+}
 
 func readDirNames(root string) map[string]bool {
 	out := map[string]bool{}
@@ -149,6 +173,21 @@ func (m *liveRunMonitor) ensureRunBound() {
 	}
 }
 
+func (m *liveRunMonitor) applyResourceMap(seq int64, row object) {
+	prevPhase := str(m.agg.Progress.Phase)
+	pts := m.agg.resourceMap(seq, row)
+	if str(m.agg.Progress.Phase) != prevPhase {
+		m.pending = true
+	}
+	if len(pts) == 0 {
+		return
+	}
+	m.s.mu.Lock()
+	m.t.Resources = appendResources(m.t.Resources, pts)
+	m.s.mu.Unlock()
+	m.resourcePending = appendResources(m.resourcePending, pts)
+}
+
 func (m *liveRunMonitor) applyResourceRows(rows []evidence.Record) {
 	prevPhase := str(m.agg.Progress.Phase)
 	pts := m.agg.resources(rows)
@@ -218,14 +257,14 @@ func (m *liveRunMonitor) flushUpdates(force bool) {
 	taskID, runID := m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId)
 	m.s.mu.Unlock()
 	if publishProg {
-		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
+		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": lightweightRunProgress(progSnap)})
 	}
 	if len(publishRes) > 0 {
 		_ = m.s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
 	}
 }
 
-func (m *liveRunMonitor) handleRunCreated(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) handleRunCreated(ev liveInboxEvent) {
 	if m.agg != nil || ev.RunPath == "" {
 		return
 	}
@@ -234,24 +273,66 @@ func (m *liveRunMonitor) handleRunCreated(ev inferyard.LiveEvent) {
 	}
 }
 
-func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) maybeSlowStreamedTicker() {
+	if m.streamedEvents && m.streamedMemory && m.curInterval != fallbackStreamedInterval {
+		m.curInterval = fallbackStreamedInterval
+		m.ticker.Reset(m.curInterval)
+	}
+}
+
+func (m *liveRunMonitor) handleTrialEvent(ev liveInboxEvent) {
 	m.ensureRunBound()
 	if m.agg == nil {
+		return
+	}
+	if ev.rowMap != nil {
+		var seq int64
+		if s := integer(ev.rowMap["seq"]); s != nil {
+			seq = *s
+		}
+		phase := str(text(ev.rowMap["phase"]))
+		evType := str(text(ev.rowMap["event_type"]))
+		if seq > 0 {
+			if seq > m.lastEventSeq {
+				m.lastEventSeq, m.streamedEvents, m.pending = seq, true, true
+				m.maybeSlowStreamedTicker()
+				m.agg.eventMap(seq, phase, evType, ev.rowMap)
+			}
+			return
+		}
+		if evType == "content" || evType == "reasoning" {
+			m.pending = true
+			m.agg.eventMap(0, phase, evType, ev.rowMap)
+		}
 		return
 	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastEventSeq {
 		m.lastEventSeq, m.streamedEvents, m.pending = rec.Seq, true, true
+		m.maybeSlowStreamedTicker()
 		m.agg.events([]evidence.Record{rec})
 	}
 }
 
-func (m *liveRunMonitor) handleMemorySample(ev inferyard.LiveEvent) {
+func (m *liveRunMonitor) handleMemorySample(ev liveInboxEvent) {
 	m.ensureRunBound()
 	if m.agg == nil {
 		return
 	}
+	if ev.rowMap != nil {
+		var seq int64
+		if s := integer(ev.rowMap["seq"]); s != nil {
+			seq = *s
+		}
+		if seq > m.lastMemSeq {
+			m.lastMemSeq, m.streamedMemory = seq, true
+			m.maybeSlowStreamedTicker()
+			m.applyResourceMap(seq, ev.rowMap)
+		}
+		return
+	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastMemSeq {
 		m.lastMemSeq, m.streamedMemory = rec.Seq, true
+		m.maybeSlowStreamedTicker()
 		m.applyResourceRows([]evidence.Record{rec})
 	}
 }

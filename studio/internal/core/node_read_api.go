@@ -45,10 +45,10 @@ func isEffectiveServiceState(s string) bool {
 // LocalRuntimeServices returns managed local services with primary-engine fallback.
 func LocalRuntimeServices(managed []EngineState, primary EngineState) []EngineState {
 	if len(managed) > 0 {
-		return clone(managed)
+		return cloneEngineStatesFast(managed)
 	}
 	if isEffectiveServiceState(primary.State) {
-		return []EngineState{clone(primary)}
+		return []EngineState{cloneEngineStateFast(primary)}
 	}
 	return nil
 }
@@ -58,7 +58,7 @@ func RemoteRuntimeServices(services []EngineState) []EngineState {
 	var out []EngineState
 	for _, svc := range services {
 		if isEffectiveServiceState(svc.State) {
-			cp := clone(svc)
+			cp := cloneEngineStateFast(svc)
 			cp.Origin = cmp.Or(cp.Origin, EngineOriginStandalone)
 			out = append(out, cp)
 		}
@@ -69,15 +69,15 @@ func RemoteRuntimeServices(services []EngineState) []EngineState {
 func ProjectLocalRuntimeSlice(displayName string, managed []EngineState, primary EngineState, notices []ServiceExitNotice, tasks []RunTask) NodeRuntimeSlice {
 	return NodeRuntimeSlice{
 		NodeID: LocalNodeID, DisplayName: cmp.Or(strings.TrimSpace(displayName), LocalNodeID), Online: true,
-		Services: LocalRuntimeServices(managed, primary), PrimaryState: clone(primary),
-		ExitNotices: clone(notices), Tasks: clone(tasks),
+		Services: LocalRuntimeServices(managed, primary), PrimaryState: cloneEngineStateFast(primary),
+		ExitNotices: cloneServiceExitNoticesFast(notices), Tasks: cloneRunTasksFast(tasks),
 	}
 }
 
 func extractJobTasks(jobs []RemoteNodeJob) []RunTask {
 	tasks := make([]RunTask, len(jobs))
 	for i, job := range jobs {
-		tasks[i] = clone(job.Task)
+		tasks[i] = cloneRunTaskFast(job.Task)
 	}
 	return tasks
 }
@@ -87,7 +87,7 @@ func ProjectRemoteRuntimeSlice(snap NodeSnapshot) NodeRuntimeSlice {
 	return NodeRuntimeSlice{
 		NodeID: id, DisplayName: cmp.Or(strings.TrimSpace(snap.Record.DisplayName), strings.TrimSpace(snap.Record.Hostname), id),
 		IsRemote: true, Online: snap.Online,
-		Services: RemoteRuntimeServices(snap.Services), ExitNotices: clone(snap.ExitNotices), Tasks: extractJobTasks(snap.Jobs),
+		Services: RemoteRuntimeServices(snap.Services), ExitNotices: cloneServiceExitNoticesFast(snap.ExitNotices), Tasks: extractJobTasks(snap.Jobs),
 	}
 }
 
@@ -205,7 +205,7 @@ func decodeEventFields(raw json.RawMessage) (nodeID string, fields map[string]js
 
 func isLocalRuntimeEvent(ev Event) bool {
 	switch ev.Type {
-	case "engine.check", "engine.updates":
+	case "engine.check", "engine.updates", "run.progress", "run.resources":
 		return false
 	case "node.updated":
 		nodeID, _, ok := decodeEventFields(ev.Data)
@@ -257,8 +257,17 @@ func classifyRemoteRuntimeEvent(targetID string, ev Event) (relevant bool, conne
 	if !isRemoteRuntimeEventPrefix(ev.Type) {
 		return false, false
 	}
-	nodeID, _, ok := decodeEventFields(ev.Data)
-	return !ok || nodeID == "" || nodeID == targetID, false
+	nodeID, fields, ok := decodeEventFields(ev.Data)
+	if !ok || nodeID == "" {
+		return true, false
+	}
+	if nodeID != targetID {
+		return false, false
+	}
+	if ev.Type == "node.job.updated" && hasAnyField(fields, "progress") && !hasAnyField(fields, "job") {
+		return false, false
+	}
+	return true, false
 }
 
 // NodeRuntimeGuard serializes client-side commits of authoritative NodeRuntimeSlice
@@ -350,13 +359,28 @@ func (g *NodeRuntimeGuard) CurrentFor(nodeID string) (NodeRuntimeSlice, bool) {
 	if !g.hasSnapshot || g.activeNode != target {
 		return NodeRuntimeSlice{}, false
 	}
-	return clone(g.current), true
+	return cloneNodeRuntimeSlice(g.current), true
+}
+
+// PatchLocalServices updates the cached local services/primary state in place
+// from incremental EventBus memory/state events without forcing a full slice poll.
+func (g *NodeRuntimeGuard) PatchLocalServices(services []EngineState, primary EngineState, cursor uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.hasSnapshot || g.activeNode != LocalNodeID {
+		return false
+	}
+	g.current.Services = LocalRuntimeServices(services, primary)
+	g.current.PrimaryState = cloneEngineStateFast(primary)
+	if cursor > g.cursor {
+		g.cursor = cursor
+	}
+	return true
 }
 
 func (g *NodeRuntimeGuard) CommitSnapshot(nodeID string, gen uint64, snap NodeRuntimeSlice, cursor uint64) bool {
-	cp := clone(snap)
 	return g.CommitDelta(nodeID, gen, RuntimeDelta{
-		NodeID: CanonicalNodeID(cp.NodeID), Changed: true, ResyncRequired: true, NextCursor: cursor, Snapshot: &cp,
+		NodeID: CanonicalNodeID(snap.NodeID), Changed: true, ResyncRequired: true, NextCursor: cursor, Snapshot: &snap,
 	})
 }
 
@@ -378,7 +402,7 @@ func (g *NodeRuntimeGuard) CommitDelta(nodeID string, gen uint64, delta RuntimeD
 		if g.hasSnapshot && delta.NextCursor < g.cursor {
 			return false
 		}
-		g.current, g.cursor, g.hasSnapshot = clone(*delta.Snapshot), delta.NextCursor, true
+		g.current, g.cursor, g.hasSnapshot = cloneNodeRuntimeSlice(*delta.Snapshot), delta.NextCursor, true
 		g.current.NodeID = g.activeNode
 		return true
 	}
@@ -402,8 +426,7 @@ func (g *NodeRuntimeGuard) Poll(api NodeReadAPI, nodeID string) (RuntimeDelta, b
 		if err != nil {
 			return RuntimeDelta{NodeID: target, ResyncRequired: true, ResyncReason: "initial_sync"}, false, err
 		}
-		cp := clone(snap)
-		delta := RuntimeDelta{NodeID: cp.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &cp}
+		delta := RuntimeDelta{NodeID: snap.NodeID, Changed: true, ResyncRequired: true, ResyncReason: "initial_sync", NextCursor: snapCursor, Snapshot: &snap}
 		return delta, g.CommitDelta(target, gen, delta), nil
 	}
 	delta, err := api.PollRuntimeDelta(target, cursor)
