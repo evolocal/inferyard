@@ -320,13 +320,31 @@ func extractQuality(rawPassed, rawTotal *int64, complete bool) (*int, *int, *flo
 	return passed, total, passRate
 }
 
-func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLabel string) string {
-	var parts []string
-	if v := strings.TrimSpace(gpu); v != "" {
-		parts = append(parts, v)
+func isSameIntegratedChip(gpu, cpu string) bool {
+	if gpu == "" || cpu == "" {
+		return false
 	}
-	if v := strings.TrimSpace(cpu); v != "" {
-		parts = append(parts, v)
+	if strings.EqualFold(gpu, cpu) {
+		return true
+	}
+	if len(gpu) > len(" gpu") && strings.EqualFold(gpu[len(gpu)-4:], " gpu") {
+		base := strings.TrimSpace(gpu[:len(gpu)-4])
+		if strings.EqualFold(base, cpu) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLabel string) string {
+	g := strings.TrimSpace(gpu)
+	c := strings.TrimSpace(cpu)
+	var parts []string
+	if g != "" && !isSameIntegratedChip(g, c) {
+		parts = append(parts, g)
+	}
+	if c != "" {
+		parts = append(parts, c)
 	}
 	ram := strings.TrimSpace(ramLabel)
 	if ram != "" {
@@ -343,6 +361,28 @@ func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLa
 		label = "Unknown Hardware"
 	}
 	return truncateRunes(label, 160)
+}
+
+func resolveStudioRunHardware(runDir string, in StudioRunInput) string {
+	gpu := strings.TrimSpace(in.MachineGPU)
+	cpu := strings.TrimSpace(in.MachineCPU)
+	ram := strings.TrimSpace(in.MachineRAMLabel)
+	mem := in.MachineMemoryTotalBytes
+	missingMem := ram == "" && (mem == nil || *mem <= 0)
+	if runDir != "" && (gpu == "" || cpu == "" || missingMem) {
+		fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
+		if gpu == "" {
+			gpu = fbGPU
+		}
+		if cpu == "" {
+			cpu = fbCPU
+		}
+		if missingMem {
+			ram = fbRAM
+			mem = fbMem
+		}
+	}
+	return formatHardwareLabel(gpu, cpu, ram, mem, in.ProfileHardwareLabel)
 }
 
 func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFields, error) {
@@ -379,7 +419,7 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		passRate:        passRate,
 		categoryScores:  sanitizeCategoryScores(in.CategoryScores, in.QualityComplete),
 		peakMemBytes:    peakMem,
-		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
+		hardwareLabel:   resolveStudioRunHardware(runDir, in),
 		metrics:         reportMetricsFromInput(runDir, in),
 	}, nil
 }

@@ -136,6 +136,7 @@ func TestParseStudioReportDuplicateKeysAllLevels(t *testing.T) {
 		"profile title":    {`"title":"Fixture Model Q4"`, `"title":"Fixture Model Q4","title":"Fixture Model Q4"`},
 		"engine adapter":   {`"adapter":"prism_llama_server_v1"`, `"adapter":"prism_llama_server_v1","adapter":"prism_llama_server_v1"`},
 		"machine cpu":      {`"cpu":"Fixture CPU"`, `"cpu":"Fixture CPU","cpu":"Fixture CPU"`},
+		"machine gpu":      {`"gpu":"NVIDIA GeForce RTX 4090"`, `"gpu":"NVIDIA GeForce RTX 4090","gpu":"NVIDIA GeForce RTX 4090"`},
 		"summary stop":     {`"stop_reason":"plan_finished"`, `"stop_reason":"plan_finished","stop_reason":"plan_finished"`},
 		"counts numerator": {`"numerator":2,`, `"numerator":2,"numerator":2,`},
 		"quality complete": {`"complete":false`, `"complete":false,"complete":false`},
