@@ -125,7 +125,7 @@ func (s *ServiceSupervisor) waitReady(ctx context.Context, svc *managedService) 
 	if served != "" {
 		svc.record["served_model"] = served
 	}
-	s.saveReceipt(svc)
+	s.registerLiveServiceLocked(svc)
 	ep := ServiceEndpoint{
 		ServiceID:   svc.id,
 		URL:         fmt.Sprintf("http://127.0.0.1:%d", svc.port),
@@ -296,7 +296,7 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 	s.mu.Lock()
 	delete(s.reserved, port)
 	s.services[sid] = svc
-	s.saveReceipt(svc)
+	s.registerLiveServiceLocked(svc)
 	s.mu.Unlock()
 
 	go s.watchExit(svc, cmd, exitedCh)
@@ -326,13 +326,13 @@ func (s *ServiceSupervisor) watchExit(svc *managedService, cmd *exec.Cmd, exited
 		svc.record["status"] = "exited"
 		svc.record["state"] = "exited"
 		svc.record["finished_at"] = nowISO(time.Now)
-		s.saveReceipt(svc)
 	}
+	s.unregisterLiveServiceLocked(svc.id)
 	s.mu.Unlock()
 	close(exitedCh)
 }
 
-// Stop gracefully terminates the verified service process tree and updates receipt.json.
+// Stop gracefully terminates the verified service process tree and updates in-memory state.
 func (s *ServiceSupervisor) Stop(serviceID string) error {
 	s.mu.Lock()
 	svc := s.services[serviceID]
@@ -346,7 +346,6 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 	svc.status = "stopping"
 	svc.record["status"] = "stopping"
 	svc.record["state"] = "stopping"
-	s.saveReceipt(svc)
 	pid, ticks, exitedCh := svc.pid, svc.startTicks, svc.exitedCh
 	s.mu.Unlock()
 
@@ -371,7 +370,7 @@ func (s *ServiceSupervisor) Stop(serviceID string) error {
 		svc.record["forced_termination_reason"] = reason
 	}
 	svc.record["finished_at"] = nowISO(time.Now)
-	s.saveReceipt(svc)
+	s.unregisterLiveServiceLocked(svc.id)
 	s.mu.Unlock()
 	return nil
 }
@@ -426,6 +425,7 @@ func (s *ServiceSupervisor) RemoveStopped(serviceID string) error {
 	}
 	dir := svc.dir
 	delete(s.services, serviceID)
+	s.unregisterLiveServiceLocked(serviceID)
 	s.mu.Unlock()
 	if dir == "" {
 		return nil

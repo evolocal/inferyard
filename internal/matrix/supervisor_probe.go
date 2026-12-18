@@ -14,15 +14,129 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
-	"inferyard/internal/contracts/canonicaljson"
-	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
 	"inferyard/internal/preparation"
 )
 
+// liveServiceSnapshot stores immutable process identity and status snapshots in memory
+// keyed by canonical supervisor root so reopened supervisors stop leftover services
+// without writing transient receipt.json files to disk.
+type liveServiceSnapshot struct {
+	id         string
+	dir        string
+	logPath    string
+	port       int
+	pid        int
+	startTicks int64
+	status     string
+	served     string
+	family     string
+	exitedCh   chan struct{}
+}
+
+var (
+	liveServicesMu     sync.Mutex
+	liveServicesByRoot = map[string]map[string]liveServiceSnapshot{}
+)
+
+func canonicalSupervisorRoot(root string) string {
+	cleaned := filepath.Clean(root)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
+}
+
+func (s *ServiceSupervisor) registerLiveServiceLocked(svc *managedService) {
+	if s == nil || svc == nil {
+		return
+	}
+	key := canonicalSupervisorRoot(s.root)
+	snap := liveServiceSnapshot{
+		id:         svc.id,
+		dir:        svc.dir,
+		logPath:    svc.logPath,
+		port:       svc.port,
+		pid:        svc.pid,
+		startTicks: svc.startTicks,
+		status:     svc.status,
+		served:     svc.served,
+		family:     asString(svc.record["family"]),
+		exitedCh:   svc.exitedCh,
+	}
+	liveServicesMu.Lock()
+	byID := liveServicesByRoot[key]
+	if byID == nil {
+		byID = map[string]liveServiceSnapshot{}
+		liveServicesByRoot[key] = byID
+	}
+	byID[svc.id] = snap
+	liveServicesMu.Unlock()
+}
+
+func (s *ServiceSupervisor) unregisterLiveServiceLocked(serviceID string) {
+	if s == nil || serviceID == "" {
+		return
+	}
+	key := canonicalSupervisorRoot(s.root)
+	liveServicesMu.Lock()
+	if byID := liveServicesByRoot[key]; byID != nil {
+		delete(byID, serviceID)
+		if len(byID) == 0 {
+			delete(liveServicesByRoot, key)
+		}
+	}
+	liveServicesMu.Unlock()
+}
+
 func (s *ServiceSupervisor) loadReceipts() {
+	// 1. Adopt any in-memory live services tracked under the same supervisor root.
+	key := canonicalSupervisorRoot(s.root)
+	liveServicesMu.Lock()
+	var snaps []liveServiceSnapshot
+	if byID := liveServicesByRoot[key]; len(byID) > 0 {
+		snaps = make([]liveServiceSnapshot, 0, len(byID))
+		for _, snap := range byID {
+			snaps = append(snaps, snap)
+		}
+	}
+	liveServicesMu.Unlock()
+	for _, snap := range snaps {
+		status := snap.status
+		if (status == "starting" || status == "running" || status == "stopping") && !processIdentityMatches(snap.pid, snap.startTicks) {
+			status = "exited"
+			if snap.status == "stopping" {
+				status = "stopped"
+			}
+		}
+		s.services[snap.id] = &managedService{
+			id:         snap.id,
+			dir:        snap.dir,
+			logPath:    snap.logPath,
+			port:       snap.port,
+			pid:        snap.pid,
+			startTicks: snap.startTicks,
+			status:     status,
+			served:     snap.served,
+			exitedCh:   snap.exitedCh,
+			record: map[string]any{
+				"service_id":   snap.id,
+				"status":       status,
+				"state":        status,
+				"pid":          snap.pid,
+				"start_ticks":  snap.startTicks,
+				"port":         snap.port,
+				"log_path":     snap.logPath,
+				"family":       snap.family,
+				"served_model": snap.served,
+			},
+		}
+	}
+
+	// 2. Read-only fallback for legacy receipt.json files left by older versions.
 	matches, err := filepath.Glob(filepath.Join(s.root, "*", "receipt.json"))
 	if err != nil {
 		return
@@ -64,7 +178,6 @@ func (s *ServiceSupervisor) loadReceipts() {
 			}
 			svc.record["status"] = svc.status
 			svc.record["state"] = svc.status
-			s.saveReceipt(svc)
 		}
 		s.services[sid] = svc
 	}
@@ -76,17 +189,6 @@ func processIdentityMatches(pid int, ticks int64) bool {
 	}
 	cur, err := platforms.ProcessStartTicks(pid)
 	return err == nil && cur == ticks
-}
-
-func (s *ServiceSupervisor) saveReceipt(svc *managedService) {
-	if svc == nil || svc.record == nil {
-		return
-	}
-	raw, err := canonicaljson.MarshalCompact(svc.record)
-	if err != nil {
-		return
-	}
-	_ = evidence.AtomicBytes(filepath.Join(svc.dir, "receipt.json"), raw)
 }
 
 func (s *ServiceSupervisor) allocatePortLocked(preferred int) (int, error) {

@@ -51,6 +51,10 @@ type ServePrepareOptions struct {
 	RuntimeReceiptPath string
 	Formal             bool
 	ExtraArgs          []string
+	// SkipWritePlan suppresses writing serve-plan.json / serve-plan-formal.json to disk
+	// for in-process callers that only consume the returned plan document.
+	// When OutDir is empty, disk plan writing is also skipped automatically.
+	SkipWritePlan bool
 
 	// Optional environment/test overrides (zero values use live host probes).
 	System        string

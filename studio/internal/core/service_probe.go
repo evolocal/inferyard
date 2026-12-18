@@ -360,6 +360,59 @@ func cachedPlanArgsValid(plan inferyard.ServePlan, planPath string, formal bool)
 	return true
 }
 
+func cloneServePlan(plan inferyard.ServePlan) inferyard.ServePlan {
+	out := plan
+	out.Argv = append([]string(nil), plan.Argv...)
+	if plan.Environment != nil {
+		out.Environment = make(map[string]string, len(plan.Environment))
+		for k, v := range plan.Environment {
+			out.Environment[k] = v
+		}
+	}
+	return out
+}
+
+func (s *Service) storeInMemoryServePlan(planPath string, plan inferyard.ServePlan) {
+	if s == nil || planPath == "" {
+		return
+	}
+	key := filepath.Clean(planPath)
+	copied := cloneServePlan(plan)
+	s.caches.mu.Lock()
+	defer s.caches.mu.Unlock()
+	if s.caches.servePlans == nil {
+		s.caches.servePlans = map[string]inferyard.ServePlan{}
+	} else if len(s.caches.servePlans) >= 256 {
+		clear(s.caches.servePlans)
+	}
+	s.caches.servePlans[key] = copied
+}
+
+func (s *Service) loadInMemoryStandalonePlanMode(planPath, modelPath string, eng registryEntry, contextSize int64, formal bool) (Startup, string, int, bool) {
+	if s == nil || planPath == "" {
+		return Startup{}, "", 0, false
+	}
+	key := filepath.Clean(planPath)
+	s.caches.mu.Lock()
+	plan, hit := s.caches.servePlans[key]
+	s.caches.mu.Unlock()
+	if !hit {
+		return Startup{}, "", 0, false
+	}
+	if !cachedPlanMatchesTarget(plan, modelPath, eng, contextSize) || !cachedPlanArgsValid(plan, planPath, formal) {
+		s.caches.mu.Lock()
+		delete(s.caches.servePlans, key)
+		s.caches.mu.Unlock()
+		return Startup{}, "", 0, false
+	}
+	startup := servePlanToStartup(cloneServePlan(plan))
+	host, port, apiErr := validateStartup(startup)
+	if apiErr != nil {
+		return Startup{}, "", 0, false
+	}
+	return startup, host, port, true
+}
+
 func loadCachedStandalonePlan(planPath, modelPath string, eng registryEntry, contextSize int64) (Startup, string, int, bool) {
 	return loadCachedStandalonePlanMode(planPath, modelPath, eng, contextSize, false)
 }

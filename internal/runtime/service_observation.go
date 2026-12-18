@@ -100,10 +100,25 @@ func CleanObserved(
 	key string,
 	recovery map[string]any,
 ) (map[string]any, error) {
+	return observeRequestClean(lock, adapter, store, runID, key, recovery, false)
+}
+
+func observeRequestClean(
+	lock *hostlock.Lock,
+	adapter adapters.Adapter,
+	store *evidence.TrialJournal,
+	runID string,
+	key string,
+	recovery map[string]any,
+	deferMarkClean bool,
+) (map[string]any, error) {
 	if lock == nil {
 		return nil, &evidence.PreflightError{Code: hostlock.ErrCodeLockNotHeld}
 	}
 	if !IsNative(adapter) {
+		if deferMarkClean || !lock.State().Dirty {
+			return nil, nil
+		}
 		return nil, lock.MarkClean()
 	}
 	st := lock.State()
@@ -130,9 +145,10 @@ func CleanObserved(
 		return cleared, nil
 	}
 	state := adapter.LastState()
+	reqMatch := st.RequestID == key || (deferMarkClean && key != "")
 	if runID != "" &&
 		st.RunID == runID &&
-		st.RequestID == key &&
+		reqMatch &&
 		state != nil &&
 		state.Done &&
 		(state.FinishReason == "stop" || state.FinishReason == "length" || state.FinishReason == "tool_calls") &&
@@ -152,6 +168,9 @@ func CleanObserved(
 			if err != nil {
 				return nil, err
 			}
+		}
+		if deferMarkClean {
+			return nil, nil
 		}
 		return nil, lock.MarkClean()
 	}

@@ -181,6 +181,9 @@ func ensureMLXHubCacheEnv(env map[string]string, outDir string) (map[string]stri
 			return env, nil
 		}
 	}
+	if outDir == "" {
+		return env, nil
+	}
 	cacheDir := filepath.Join(outDir, "hf-hub-cache")
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return nil, provisioning.NewPrepError("io_error", 4, nil)
@@ -228,6 +231,9 @@ func prepareStrataModel(
 	}
 	cfgPath = resolved.ConfigPath
 	if resolved.DerivedConfig != nil {
+		if outDir == "" {
+			return "", "", "", "", provisioning.NewPrepError("invalid_input", 2, nil)
+		}
 		digest, dErr := canonicaljson.Digest(resolved.DerivedConfig, true)
 		if dErr != nil {
 			return "", "", "", "", dErr
@@ -367,6 +373,9 @@ func resolveInstallationModel(
 func ensureOMLXBaseDir(family, outDir string) (string, error) {
 	if family != "omlx" {
 		return "", nil
+	}
+	if outDir == "" {
+		return "", provisioning.NewPrepError("invalid_input", 2, nil)
 	}
 	omlxBase := filepath.Join(outDir, "omlx-base")
 	if err := os.MkdirAll(omlxBase, 0o755); err != nil {

@@ -3,7 +3,6 @@ package matrix
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -494,20 +493,9 @@ func (e *NodeTrialExecutor) runCandidateJob(
 		}
 	}
 
-	jobID := fmt.Sprintf("%s-%s", filepath.Base(filepath.Dir(jobDir)), randomHex16()[:8])
-	reportsRoot := filepath.Join(e.StateDir, "reports")
-	reportDir := filepath.Join(reportsRoot, "report-"+jobID)
-	if err := os.MkdirAll(reportsRoot, 0o755); err != nil {
-		return TrialOutcome{State: "failed", Reason: err.Error(), RunPath: lastRunPath}, nil
-	}
-	defer func() { _ = removeMatrixDirectChild(reportsRoot, reportDir) }()
-	reportPath, err := ExportVerifiedReport(ctx, completedRuns, reportDir)
+	doc, err := BuildVerifiedReport(ctx, completedRuns)
 	if err != nil {
 		return mapJobFailure(ctx, err)
-	}
-	doc, err := evidence.ReadJSONObject(reportPath)
-	if err != nil {
-		return TrialOutcome{State: "failed", Reason: err.Error(), RunPath: lastRunPath}, nil
 	}
 	metrics := MetricsFromReport(doc)
 	extraArgs, _ := asStringSlice(params["extra_args"])

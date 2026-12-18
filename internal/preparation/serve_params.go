@@ -289,5 +289,6 @@ func PrepareServicePlan(ctx context.Context, params map[string]any, serviceDir s
 		EnginePath:         enginePath,
 		RuntimeReceiptPath: runtimeReceipt,
 		Formal:             formal,
+		SkipWritePlan:      true,
 	})
 }

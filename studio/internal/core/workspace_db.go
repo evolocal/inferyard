@@ -196,6 +196,45 @@ func (s *Service) withWorkspaceModelCache(ctx context.Context) context.Context {
 	return ctx
 }
 
+// workspaceDBForRead opens workspace.db for read + lazy backfill when the workspace
+// is initialized (preparation.json present) or already contains workspace.db.
+// It avoids creating workspace.db inside arbitrary uninitialized directories.
+func (s *Service) workspaceDBForRead() *store.WorkspaceDB {
+	if s == nil {
+		return nil
+	}
+	ws := s.currentWorkspaceRoot()
+	if !canUseWorkspaceAssetCache(ws) {
+		return nil
+	}
+	wdb, _, err := s.workspaceDBFor(ws, true)
+	if err != nil {
+		return nil
+	}
+	return wdb
+}
+
+// workspaceDBForWrite opens (creating if needed) workspace.db for explicit write operations
+// such as starting a benchmark run or creating a report inside an existing workspace dir.
+func (s *Service) workspaceDBForWrite() *store.WorkspaceDB {
+	if s == nil {
+		return nil
+	}
+	ws := s.currentWorkspaceRoot()
+	if ws == "" {
+		return nil
+	}
+	info, err := os.Lstat(ws)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil
+	}
+	wdb, _, err := s.workspaceDBFor(ws, true)
+	if err != nil {
+		return nil
+	}
+	return wdb
+}
+
 // releaseDBMemoryForModel releases idle SQLite memory at cold boundaries (e.g. before engine load).
 func (s *Service) releaseDBMemoryForModel(ctx context.Context) {
 	if s == nil {

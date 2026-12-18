@@ -12,6 +12,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 // ScorerFunc evaluates one formal bundle case answer and returns a score document.
@@ -40,6 +41,9 @@ type TrialRequestsConfig struct {
 	Kind             string
 	Redactor         *redaction.Redactor
 	ClockNS          func() int64
+	WorkspaceDB      *store.WorkspaceDB
+	TelemetryBuffer  *telemetryBuffer
+	TrialScopedDirty bool
 }
 
 // TrialRequests drives one serial request lifecycle matching runtime/request_execution.py:TrialRequests.
@@ -62,14 +66,19 @@ type TrialRequests struct {
 	ScorerSHA256     string
 	Kind             string
 	Redactor         *redaction.Redactor
+	WorkspaceDB      *store.WorkspaceDB
+	TelemetryBuffer  *telemetryBuffer
+	TrialScopedDirty bool
 	Unscorable       bool
 	Ordinal          int
 	FormalStarted    bool
 	NextFormal       int
 
-	cases              map[string]map[string]any
-	clockNS            func() int64
-	idleConfirmedPhase string
+	cases                map[string]map[string]any
+	clockNS              func() int64
+	idleConfirmedPhase   string
+	trialDirtyActive     bool
+	lastRequestIdleClean bool
 
 	reasonMu           sync.Mutex
 	cancellationReason string
@@ -121,10 +130,50 @@ func NewTrialRequests(cfg TrialRequestsConfig) (*TrialRequests, error) {
 		Scoring: sctx, Scorer: cfg.Scorer, BuiltinScorer: builtin,
 		Selected: append([]string(nil), cfg.Selected...), DurationProtocol: cfg.DurationProtocol,
 		StrictOutput: cfg.StrictOutput, CacheProtocol: cfg.CacheProtocol, ScorerSHA256: cfg.ScorerSHA256,
-		Kind: kind, Redactor: cfg.Redactor, cases: cases, clockNS: clk,
+		Kind: kind, Redactor: cfg.Redactor, WorkspaceDB: cfg.WorkspaceDB,
+		TelemetryBuffer: cfg.TelemetryBuffer, TrialScopedDirty: cfg.TrialScopedDirty,
+		cases: cases, clockNS: clk,
 		cancellationReason:   "user_cancelled",
 		pooledBlockIntervals: evidence.NewBlockIntervalCollector(),
 	}, nil
+}
+
+// CleanTrial executes the single end-of-trial MarkClean write when TrialScopedDirty is enabled
+// and the most recently executed request was confirmed idle and cleanly observed.
+// If any request failed without idle confirmation, the lock strictly stays dirty=true.
+func (r *TrialRequests) CleanTrial() error {
+	if r == nil || !r.TrialScopedDirty || !r.trialDirtyActive || !r.lastRequestIdleClean || r.Lock == nil {
+		return nil
+	}
+	if !r.Lock.State().Dirty {
+		r.trialDirtyActive = false
+		return nil
+	}
+	if err := r.Lock.MarkClean(); err != nil {
+		return err
+	}
+	r.trialDirtyActive = false
+	return nil
+}
+
+func (r *TrialRequests) markRequestDirty(key string) error {
+	r.lastRequestIdleClean = false
+	if r.TrialScopedDirty && r.trialDirtyActive && r.Lock != nil {
+		st := r.Lock.State()
+		if st.Dirty && st.RunID == r.Store.RunID() {
+			return nil
+		}
+	}
+	ep := asMap(r.Config["endpoint"])
+	epPID, _ := strictInt64(ep["server_pid"])
+	epTicks, _ := strictInt64(ep["process_start_ticks"])
+	if _, err := r.Lock.MarkDirty(r.Store.RunID(), asString(ep["url"]), epPID, epTicks, key, r.Kind); err != nil {
+		return err
+	}
+	if r.TrialScopedDirty {
+		r.trialDirtyActive = true
+	}
+	return nil
 }
 
 func (r *TrialRequests) recordPooledBlockIntervals(c *evidence.BlockIntervalCollector) {
@@ -230,9 +279,10 @@ func (r *TrialRequests) checkPreconditions(ctx context.Context, phase string, ad
 		}
 		return false, evidence.NewEvidenceError("sampler_stopped_early")
 	}
+	lockClean := !r.Lock.State().Dirty || (r.TrialScopedDirty && r.trialDirtyActive && r.lastRequestIdleClean)
 	reusedIdle := r.idleConfirmedPhase != "" &&
 		r.idleConfirmedPhase == phase &&
-		!r.Lock.State().Dirty &&
+		lockClean &&
 		!adapterNativeUncertain(r.Adapter) &&
 		(!r.Adapter.LocalProfile() || adapterQueueReady(r.Adapter))
 	r.idleConfirmedPhase = ""
@@ -242,6 +292,7 @@ func (r *TrialRequests) checkPreconditions(ctx context.Context, phase string, ad
 			return false, err
 		}
 		if !idle {
+			r.lastRequestIdleClean = false
 			ep := asMap(r.Config["endpoint"])
 			epPID, _ := strictInt64(ep["server_pid"])
 			epTicks, _ := strictInt64(ep["process_start_ticks"])
@@ -277,10 +328,7 @@ func (r *TrialRequests) prepareBody(phase, prompt string, stream bool) (string, 
 	}); err != nil {
 		return "", nil, err
 	}
-	ep := asMap(r.Config["endpoint"])
-	epPID, _ := strictInt64(ep["server_pid"])
-	epTicks, _ := strictInt64(ep["process_start_ticks"])
-	if _, err := r.Lock.MarkDirty(r.Store.RunID(), asString(ep["url"]), epPID, epTicks, key, r.Kind); err != nil {
+	if err := r.markRequestDirty(key); err != nil {
 		return "", nil, err
 	}
 	if r.Sampler != nil {
@@ -369,6 +417,7 @@ func (r *TrialRequests) One(
 	} else {
 		beforeSend = startRequest
 	}
+	var reqTimings []map[string]any
 	emit := func(kind string, data map[string]any, ts int64) error {
 		switch kind {
 		case "content", "reasoning":
@@ -376,6 +425,10 @@ func (r *TrialRequests) One(
 			return nil
 		case "block_arrived", "native_wire", "lab_wire":
 			return nil
+		case "engine_timings":
+			if r.WorkspaceDB != nil && data != nil {
+				reqTimings = append(reqTimings, compactCopyMap(data))
+			}
 		}
 		if eErr := appendJournalEvent(r.Store, kind, phase, key, data, &ts); eErr != nil {
 			return eErr
@@ -400,5 +453,5 @@ func (r *TrialRequests) One(
 	if curState := r.Adapter.LastState(); curState != nil && curState != prevState {
 		reqIntervals = curState.BlockIntervals
 	}
-	return r.finalizeTerminal(ctx, phase, key, caseDoc, terminal, reqIntervals)
+	return r.finalizeTerminal(ctx, phase, key, caseDoc, terminal, reqIntervals, index, reqTimings)
 }

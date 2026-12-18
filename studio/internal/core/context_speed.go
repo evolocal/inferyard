@@ -192,6 +192,7 @@ func (s *Service) executeSpeedBatch(ctx context.Context, t *runEntry, emitter *e
 	if e := s.speedExecutionBoundary(t); e != nil {
 		return speedExecOutcome{res: iyruntime.RunResult{ExitCode: inferyard.ExitToolError}, err: e}
 	}
+	s.releaseDBMemoryForModel(ctx)
 	eng := s.Engine()
 	rec := s.dirtyRecoveryForProcess(eng.Pid, eng.StartTicks)
 	opts := iyruntime.BatchRunOptions{
@@ -203,6 +204,7 @@ func (s *Service) executeSpeedBatch(ctx context.Context, t *runEntry, emitter *e
 		LiveEvents:          emitter,
 		StatePath:           s.hostStatePath,
 		ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+		WorkspaceDB:         s.workspaceDBForWrite(),
 	}
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 		return getExecuteBatchRun()(callCtx, opts)

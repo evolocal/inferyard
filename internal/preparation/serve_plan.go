@@ -338,9 +338,12 @@ func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string
 	if err != nil {
 		return nil, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	outDir, err := openServeOutDir(opts.OutDir)
-	if err != nil {
-		return nil, err
+	var outDir string
+	if opts.OutDir != "" && (!opts.SkipWritePlan || opts.InstallationPath != "") {
+		outDir, err = openServeOutDir(opts.OutDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	system := normalizeHostOS(opts.System)
 	var plan map[string]any
@@ -360,15 +363,17 @@ func PrepareServePlan(ctx context.Context, opts ServePrepareOptions) (map[string
 	if err := validateServePlanSchema(plan); err != nil {
 		return nil, err
 	}
-	planFile := "serve-plan.json"
-	if opts.Formal {
-		planFile = "serve-plan-formal.json"
-	}
-	planPath, err := writeAtomicJSON(ctx, outDir, planFile, plan)
-	if err != nil {
-		return nil, err
-	}
 	result := deepCopyMap(plan)
-	result["plan_path"] = planPath
+	if !opts.SkipWritePlan && outDir != "" {
+		planFile := "serve-plan.json"
+		if opts.Formal {
+			planFile = "serve-plan-formal.json"
+		}
+		planPath, err := writeAtomicJSON(ctx, outDir, planFile, plan)
+		if err != nil {
+			return nil, err
+		}
+		result["plan_path"] = planPath
+	}
 	return result, nil
 }

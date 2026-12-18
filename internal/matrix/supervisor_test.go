@@ -114,9 +114,12 @@ func TestMatrixSupervisorStartProbeAndCleanStop(t *testing.T) {
 	if !processIdentityMatches(ep.ServerPID, ep.StartTicks) {
 		t.Fatalf("expected live server process identity to match")
 	}
+	if _, err := os.Stat(ep.LogPath); err != nil {
+		t.Fatalf("missing engine.log: %v", err)
+	}
 	receiptPath := filepath.Join(stateDir, "services", ep.ServiceID, "receipt.json")
-	if _, err := os.Stat(receiptPath); err != nil {
-		t.Fatalf("missing receipt.json: %v", err)
+	if _, err := os.Stat(receiptPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no transient receipt.json on disk, got stat err=%v", err)
 	}
 	if err := sup.Stop(ep.ServiceID); err != nil {
 		t.Fatalf("Stop: %v", err)

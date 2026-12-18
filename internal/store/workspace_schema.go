@@ -10,7 +10,7 @@ const (
 	// WorkspaceDBFileName is the filename of the per-workspace SQLite database.
 	WorkspaceDBFileName = "workspace.db"
 	// WorkspaceSchemaVersion is the current PRAGMA user_version of workspace.db.
-	WorkspaceSchemaVersion = 1
+	WorkspaceSchemaVersion = 2
 )
 
 var workspaceSchemaV1DDL = []string{
@@ -288,6 +288,74 @@ var workspaceSchemaV1DDL = []string{
 	`PRAGMA user_version = 1;`,
 }
 
+var workspaceSchemaV2DDL = []string{
+	// Compressed deduplicated bundles.
+	`ALTER TABLE bundles ADD COLUMN payload_gz BLOB;`,
+
+	// Rich benchmark run metadata, snapshots, and deterministic digest.
+	`ALTER TABLE runs ADD COLUMN run_digest TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN pass_rate REAL;`,
+	`ALTER TABLE runs ADD COLUMN peak_gpu_memory_bytes INTEGER;`,
+	`ALTER TABLE runs ADD COLUMN latency_p50_ms REAL;`,
+	`ALTER TABLE runs ADD COLUMN latency_p95_ms REAL;`,
+	`ALTER TABLE runs ADD COLUMN stop_reason TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'run';`,
+	`ALTER TABLE runs ADD COLUMN relation TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN parent_run_id TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN trial_id TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN plan_sha256 TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN execution_mode TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN diagnostic INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE runs ADD COLUMN scorer_version TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN bundle_version TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN served_model TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE runs ADD COLUMN resumable_by_events INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE runs ADD COLUMN is_context_speed INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE runs ADD COLUMN l05_stats_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE runs ADD COLUMN startup_params_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE runs ADD COLUMN env_snapshot_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE runs ADD COLUMN config_snapshot_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE runs ADD COLUMN limitations_json TEXT NOT NULL DEFAULT '[]';`,
+	`ALTER TABLE runs ADD COLUMN category_scores_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE runs ADD COLUMN plan_trials_json TEXT NOT NULL DEFAULT '[]';`,
+	`ALTER TABLE runs ADD COLUMN source_mtime_ns INTEGER NOT NULL DEFAULT 0;`,
+	`CREATE INDEX IF NOT EXISTS idx_runs_digest ON runs(run_digest);`,
+	`CREATE INDEX IF NOT EXISTS idx_runs_started_at ON runs(started_at DESC);`,
+
+	// Per-case response/scoring fields for lightweight offline rescore and direct report/community reads.
+	`ALTER TABLE run_cases ADD COLUMN request_id TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN response_text TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN reasoning_text TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN raw_finish_reason TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN error_category TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN redacted INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE run_cases ADD COLUMN passed INTEGER;`,
+	`ALTER TABLE run_cases ADD COLUMN score_detail_json TEXT NOT NULL DEFAULT '{}';`,
+	`ALTER TABLE run_cases ADD COLUMN t_send_ns INTEGER;`,
+	`ALTER TABLE run_cases ADD COLUMN t_first_content_ns INTEGER;`,
+	`ALTER TABLE run_cases ADD COLUMN t_first_answer_ns INTEGER;`,
+	`ALTER TABLE run_cases ADD COLUMN t_terminal_ns INTEGER;`,
+	`ALTER TABLE run_cases ADD COLUMN token_source TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN token_scope TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_cases ADD COLUMN timings_json TEXT NOT NULL DEFAULT '{}';`,
+
+	// Scalar telemetry fields aligned with memory.jsonl observations.
+	`ALTER TABLE run_telemetry ADD COLUMN phase TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_telemetry ADD COLUMN request_id TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_telemetry ADD COLUMN metric_name TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_telemetry ADD COLUMN source TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_telemetry ADD COLUMN clock_id TEXT NOT NULL DEFAULT '';`,
+	`ALTER TABLE run_telemetry ADD COLUMN monotonic_ns INTEGER;`,
+
+	// Compressed report payload stored alongside lightweight list metadata.
+	`ALTER TABLE reports ADD COLUMN payload_gz BLOB;`,
+	`ALTER TABLE reports ADD COLUMN payload_bytes INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE reports ADD COLUMN source_mtime_ns INTEGER NOT NULL DEFAULT 0;`,
+	`ALTER TABLE reports ADD COLUMN source_size INTEGER NOT NULL DEFAULT 0;`,
+
+	`PRAGMA user_version = 2;`,
+}
+
 func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 	var version int
 	if err := db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
@@ -304,6 +372,13 @@ func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 			for _, stmt := range workspaceSchemaV1DDL {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return fmt.Errorf("store: apply workspace schema v1: %w", err)
+				}
+			}
+		}
+		if version < 2 {
+			for _, stmt := range workspaceSchemaV2DDL {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("store: apply workspace schema v2: %w", err)
 				}
 			}
 		}

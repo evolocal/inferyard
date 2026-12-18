@@ -15,6 +15,7 @@ import (
 	"inferyard/internal/platforms"
 	"inferyard/internal/redaction"
 	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 // AdapterFactoryFunc builds an inference server Adapter for cfg and opts.
@@ -70,6 +71,8 @@ type TrialOptions struct {
 	LockPath          string
 	StatePath         string
 	EngineLogPath     string
+	WorkspaceDB       *store.WorkspaceDB
+	BatchID           string
 }
 
 // TrialOutcome captures the sealed domain outcome of RunTrial.
@@ -133,6 +136,8 @@ type trialRun struct {
 	preflightPrismBound bool
 	deadline            *TrialDeadline
 	idleState           *InitialIdle
+	telBuf              *telemetryBuffer
+	endServiceFailed    bool
 	code                int
 	reason              string
 

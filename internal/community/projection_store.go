@@ -1,0 +1,307 @@
+package community
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"inferyard/internal/analysis"
+	"inferyard/internal/scoring"
+	"inferyard/internal/store"
+)
+
+// ProjectStoreRun reads a sealed, non-diagnostic run directly from workspace.db (`runs` + `run_cases`,
+// including inline `zh-svg-pelican` SVG extraction from `run_cases.response_text`) and projects it
+// into a fully compliant community-submission.v1 payload using `runs.run_digest` as
+// `source_manifest_sha256` (zero changes required on website-2, zero disk I/O).
+func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string, opts ProjectOptions) (SubmissionPayload, error) {
+	if wsDB == nil {
+		return SubmissionPayload{}, fmt.Errorf("missing_workspace_db")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	visibility, note, err := validateVisibilityAndNote(opts)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	run, found, err := wsDB.GetRun(ctx, runID)
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+	if !found {
+		return SubmissionPayload{}, fmt.Errorf("run_not_found")
+	}
+	if !run.Sealed || !store.IsValidHexSHA256(run.RunDigest) {
+		return SubmissionPayload{}, fmt.Errorf("run_not_sealed")
+	}
+	if run.Diagnostic {
+		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
+	}
+
+	cases, err := wsDB.ListRunCases(ctx, runID, store.Budget{})
+	if err != nil {
+		return SubmissionPayload{}, err
+	}
+
+	fields := extractStoreRunFields(ctx, wsDB, run, cases)
+	return finalizeSubmission(run.RunDigest, fields, visibility, note, opts)
+}
+
+func extractStoreRunFields(ctx context.Context, wsDB *store.WorkspaceDB, run store.RunRecord, cases []store.RunCaseRecord) projectedRunFields {
+	var cfg frozenConfigPayload
+	if strings.TrimSpace(run.ConfigSnapshotJSON) != "" && run.ConfigSnapshotJSON != "{}" {
+		_ = json.Unmarshal([]byte(run.ConfigSnapshotJSON), &cfg)
+	}
+	var envSnap struct {
+		GPUModel         string `json:"gpu_model"`
+		GPUName          string `json:"gpu_name"`
+		CPUModel         string `json:"cpu_model"`
+		RAMLabel         string `json:"ram_label"`
+		MemoryTotalBytes *int64 `json:"memory_total_bytes"`
+		MemTotalBytes    *int64 `json:"mem_total_bytes"`
+	}
+	if strings.TrimSpace(run.EnvSnapshotJSON) != "" && run.EnvSnapshotJSON != "{}" {
+		_ = json.Unmarshal([]byte(run.EnvSnapshotJSON), &envSnap)
+	}
+	memTotal := envSnap.MemoryTotalBytes
+	if memTotal == nil {
+		memTotal = envSnap.MemTotalBytes
+	}
+	gpuLabel := strings.TrimSpace(envSnap.GPUModel)
+	if gpuLabel == "" {
+		gpuLabel = strings.TrimSpace(envSnap.GPUName)
+	}
+
+	rawModelCandidates := []string{
+		cfg.Model.ArtifactID,
+		cfg.Model.LocalPath,
+		cfg.Model.Path,
+		cfg.Model.Repo,
+		run.ModelPath,
+		run.ModelName,
+		cfg.Model.DisplayName,
+	}
+	var modelCandidates []string
+	for _, s := range rawModelCandidates {
+		if t := strings.TrimSpace(s); t != "" {
+			modelCandidates = append(modelCandidates, t)
+		}
+	}
+
+	engine := strings.TrimSpace(run.EngineFamily)
+	if engine == "" {
+		engine = strings.TrimSpace(cfg.Engine.Family)
+	}
+	if engine == "" {
+		engine = strings.TrimSpace(run.EngineName)
+	}
+	if engine == "" {
+		engine = strings.TrimSpace(cfg.Engine.Adapter)
+	}
+	if engine == "" {
+		engine = "unknown"
+	}
+	backend := strings.TrimSpace(run.Backend)
+	if backend == "" {
+		backend = strings.TrimSpace(cfg.Engine.Backend)
+	}
+	if backend == "" {
+		backend = "unknown"
+	}
+
+	bundleID := strings.TrimSpace(run.BundleID)
+	bundleVer := strings.TrimSpace(run.BundleVersion)
+	if bundleVer == "" && run.BundleSHA256 != "" {
+		if bRec, ok, err := wsDB.GetBundle(ctx, run.BundleSHA256); err == nil && ok {
+			if bundleID == "" {
+				bundleID = strings.TrimSpace(bRec.BundleID)
+			}
+			bundleVer = strings.TrimSpace(bRec.Version)
+		}
+	}
+	if bundleVer == "" {
+		// Fall back if bundle_id carried "suite · version".
+		rawSuite, parsedVer := parseBundleLabelParts(bundleID)
+		if parsedVer != "" {
+			bundleID = rawSuite
+			bundleVer = parsedVer
+		}
+	}
+	suite := normalizeSuiteName(bundleID)
+
+	scorerVer := strings.TrimSpace(run.ScorerVersion)
+	if scorerVer == "" {
+		scorerVer = scoring.ScorerVersion
+	}
+	reasoningMode := strings.ToLower(strings.TrimSpace(run.ReasoningMode))
+	if reasoningMode != "on" && reasoningMode != "off" {
+		reasoningMode = strings.ToLower(strings.TrimSpace(cfg.Generation.ReasoningMode))
+	}
+	if reasoningMode != "on" && reasoningMode != "off" {
+		reasoningMode = "off"
+	}
+
+	speedMetric, speedTPS := extractSpeed(run.DecodeTPS, run.OutputTPS)
+
+	qualityComplete := run.Completeness == "complete" &&
+		!run.Diagnostic &&
+		(run.Kind == "" || run.Kind == "run") &&
+		run.Relation != "resume" &&
+		run.ValidCases > 0
+	var passedPtr, totalPtr *int
+	var passRatePtr *float64
+	if qualityComplete {
+		num, den := run.PassedCases, run.ValidCases
+		passedPtr, totalPtr, passRatePtr = extractQuality(&num, &den, true)
+	}
+	catScores := extractStoreCategoryScores(run, cases, qualityComplete)
+
+	var peakMem *int64
+	if run.PeakMemoryBytes != nil && *run.PeakMemoryBytes >= 0 {
+		v := *run.PeakMemoryBytes
+		peakMem = &v
+	}
+	var peakGPU *int64
+	if run.PeakGPUMemoryBytes != nil && *run.PeakGPUMemoryBytes >= 0 {
+		v := *run.PeakGPUMemoryBytes
+		peakGPU = &v
+	}
+
+	latP50, latP95 := nonNegativeFloat(run.LatencyP50MS), nonNegativeFloat(run.LatencyP95MS)
+	if latP50 == nil && len(cases) > 0 {
+		latP50, latP95 = storeCasesLatency(cases)
+	}
+
+	var ctxSize *int64
+	if run.ContextSize > 0 {
+		v := run.ContextSize
+		ctxSize = &v
+	} else if cfg.Conditions.ContextSize != nil && *cfg.Conditions.ContextSize > 0 {
+		v := *cfg.Conditions.ContextSize
+		ctxSize = &v
+	}
+
+	var svgs []SubmissionSVG
+	if suite == svgSuite {
+		svgs = storeCasesSVGs(cases)
+	}
+
+	return projectedRunFields{
+		modelCandidates: modelCandidates,
+		engine:          engine,
+		backend:         backend,
+		suite:           suite,
+		bundleVersion:   bundleVer,
+		scorerVersion:   scorerVer,
+		reasoningMode:   reasoningMode,
+		speedMetric:     speedMetric,
+		speedTPS:        speedTPS,
+		passed:          passedPtr,
+		total:           totalPtr,
+		passRate:        passRatePtr,
+		categoryScores:  catScores,
+		peakMemBytes:    peakMem,
+		hardwareLabel:   formatHardwareLabel(gpuLabel, envSnap.CPUModel, envSnap.RAMLabel, memTotal, ""),
+		metrics: reportMetrics{
+			peakGPUMemBytes: peakGPU,
+			decodeTPS:       positiveFloat(run.DecodeTPS),
+			outputTPS:       positiveFloat(run.OutputTPS),
+			latencyP50Ms:    latP50,
+			latencyP95Ms:    latP95,
+			contextSize:     ctxSize,
+		},
+		svgOutputs: svgs,
+	}
+}
+
+func extractStoreCategoryScores(run store.RunRecord, cases []store.RunCaseRecord, complete bool) map[string]CategoryScore {
+	if !complete {
+		return nil
+	}
+	if strings.TrimSpace(run.CategoryScoresJSON) != "" && run.CategoryScoresJSON != "{}" {
+		var parsed map[string]CategoryScore
+		if json.Unmarshal([]byte(run.CategoryScoresJSON), &parsed) == nil && len(parsed) > 0 {
+			if out := sanitizeCategoryScores(parsed, true); len(out) > 0 {
+				return out
+			}
+		}
+	}
+	if len(cases) == 0 {
+		return nil
+	}
+	type agg struct{ passed, total int }
+	groups := map[string]*agg{}
+	for _, rc := range cases {
+		if !scoredCategories[rc.Category] {
+			continue
+		}
+		if rc.ExecutionState != "completed" && rc.ExecutionState != "failed" {
+			continue
+		}
+		g := groups[rc.Category]
+		if g == nil {
+			g = &agg{}
+			groups[rc.Category] = g
+		}
+		g.total++
+		if rc.ExecutionState == "completed" && (rc.QualityState == "pass" || (rc.Passed != nil && *rc.Passed)) {
+			g.passed++
+		}
+	}
+	raw := make(map[string]CategoryScore, len(groups))
+	for cat, g := range groups {
+		if g.total > 0 {
+			raw[cat] = CategoryScore{
+				Passed:   g.passed,
+				Total:    g.total,
+				PassRate: roundCategoryPassRate(g.passed, g.total),
+			}
+		}
+	}
+	return sanitizeCategoryScores(raw, true)
+}
+
+func storeCasesLatency(cases []store.RunCaseRecord) (*float64, *float64) {
+	var vals []float64
+	for _, rc := range cases {
+		if rc.ExecutionState != "completed" {
+			continue
+		}
+		if rc.DurationMS != nil && !math.IsNaN(*rc.DurationMS) && !math.IsInf(*rc.DurationMS, 0) && *rc.DurationMS >= 0 {
+			vals = append(vals, *rc.DurationMS)
+		} else if rc.TSendNS != nil && rc.TTerminalNS != nil && *rc.TTerminalNS >= *rc.TSendNS {
+			vals = append(vals, float64(*rc.TTerminalNS-*rc.TSendNS)/1e6)
+		}
+	}
+	if len(vals) == 0 {
+		return nil, nil
+	}
+	sort.Float64s(vals)
+	p50 := vals[int(math.Ceil(float64(len(vals))*0.5))-1]
+	if len(vals) < 20 {
+		return &p50, nil
+	}
+	p95 := vals[int(math.Ceil(float64(len(vals))*0.95))-1]
+	return &p50, &p95
+}
+
+func storeCasesSVGs(cases []store.RunCaseRecord) []SubmissionSVG {
+	outputs := make([]analysis.SVGRequestOutput, 0, len(cases))
+	for _, rc := range cases {
+		if rc.Category != "svg" {
+			continue
+		}
+		insp := scoring.InspectSVGContent(rc.ResponseText)
+		outputs = append(outputs, analysis.SVGRequestOutput{
+			CaseID: rc.CaseID,
+			Status: insp.Status,
+			SVG:    insp.SVG,
+			Bytes:  insp.Bytes,
+		})
+	}
+	return selectSubmissionSVGs(outputs)
+}

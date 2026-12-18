@@ -1,6 +1,8 @@
 package core
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"inferyard/internal/evidence"
 	"log"
@@ -370,30 +372,55 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		return h, Err("internal_error")
 	}
 
+	wdb := s.workspaceDBForRead()
+	dbRuns := s.listDBRunsByPath(wdb)
+
 	type scanSlot struct {
 		entry cachedRunScan
 		sigs  runScanSigs
 		ok    bool
 	}
 	slots := make([]scanSlot, len(discoveredRuns))
+	seenDiskPaths := make(map[string]bool, len(discoveredRuns))
 	var missIdx []int
 	for i, dr := range discoveredRuns {
+		seenDiskPaths[filepath.Clean(dr.dir)] = true
 		entry, sigs, hit, valid := s.lookupCachedRunScan(dr.dir, dr.batch)
 		if !valid {
 			continue
 		}
 		if hit {
 			slots[i] = scanSlot{entry: entry, ok: true}
-		} else {
-			slots[i].sigs = sigs
-			missIdx = append(missIdx, i)
+			continue
 		}
+		if wdb != nil {
+			if row, ok := dbRuns[filepath.Clean(dr.dir)]; ok {
+				mtime := runScanSigsMaxMTime(sigs)
+				if row.SourceMTimeNS > 0 && row.SourceMTimeNS == mtime && row.Sealed == sigs.manifestSig.exists && row.RunID != "" {
+					dbEntry := runScanFromStoreRow(row, dr.dir, dr.batch, sigs)
+					s.storeCachedRunScan(dr.dir, dbEntry)
+					s.primeRunInputsConfigCache(filepath.Join(dr.dir, "inputs.json"), sigs.inputsSig, cachedRunInputs{
+						engineFamily:  strings.TrimSpace(row.EngineFamily),
+						reasoningMode: strings.TrimSpace(row.ReasoningMode),
+						contextSize:   row.ContextSize,
+						modelPath:     cmp.Or(strings.TrimSpace(row.ModelPath), strings.TrimSpace(row.ModelName)),
+					})
+					slots[i] = scanSlot{entry: dbEntry, ok: true}
+					continue
+				}
+			}
+		}
+		slots[i].sigs = sigs
+		missIdx = append(missIdx, i)
 	}
 	scanMissAt := func(k int) {
 		i := missIdx[k]
 		dr := discoveredRuns[i]
-		if entry, ok := s.scanRunMiss(dr.dir, dr.batch, slots[i].sigs); ok {
+		if entry, cfgInfo, ok := s.scanRunMissWithCfg(dr.dir, dr.batch, slots[i].sigs); ok {
 			slots[i].entry, slots[i].ok = entry, true
+			if wdb != nil {
+				s.backfillScannedRunToDB(wdb, entry, slots[i].sigs, cfgInfo)
+			}
 		}
 	}
 	if len(missIdx) >= 4 {
@@ -410,6 +437,21 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			allRuns = append(allRuns, sl.entry)
 		} else {
 			skipped++
+		}
+	}
+	// Reconcile pure DB-only runs and prune deleted disk-backed rows under scanRoot.
+	for runPath, row := range dbRuns {
+		if seenDiskPaths[runPath] {
+			continue
+		}
+		if row.SourceMTimeNS == 0 && strings.HasPrefix(row.RunPath, "db://") && !row.IsContextSpeed {
+			allRuns = append(allRuns, runScanFromStoreRow(row, row.RunPath, "", runScanSigs{}))
+			continue
+		}
+		if wdb != nil && row.SourceMTimeNS > 0 && isPathUnderDir(row.RunPath, scanRoot) {
+			delCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = wdb.DeleteRun(delCtx, row.RunID)
+			cancel()
 		}
 	}
 	defer func() {

@@ -271,10 +271,10 @@ func TestWorkspaceDBSchemaCRUDAndClearArtifactsPreservesAssets(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Verify user_version == 1 and all required tables exist.
+	// Verify user_version == WorkspaceSchemaVersion and all required tables exist.
 	var uv int
-	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv); err != nil || uv != 1 {
-		t.Fatalf("user_version = %d err=%v, want 1", uv, err)
+	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv); err != nil || uv != WorkspaceSchemaVersion {
+		t.Fatalf("user_version = %d err=%v, want %d", uv, err, WorkspaceSchemaVersion)
 	}
 	for _, tbl := range []string{
 		"bundles", "engines", "engine_files", "models",

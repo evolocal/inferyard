@@ -267,6 +267,8 @@ func IncompleteRunError(task RunTask) *ApiError {
 }
 
 func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) runExecResult {
+	s.releaseDBMemoryForModel(ctx)
+	wdb := s.workspaceDBForWrite()
 	rec := s.resolveRunRecovery(t)
 	if t.Task.Kind == "resume" {
 		opts := iyruntime.BatchRunOptions{
@@ -279,6 +281,7 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 			LiveEvents:          emitter,
 			StatePath:           s.hostStatePath,
 			ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+			WorkspaceDB:         wdb,
 		}
 		res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 			return getExecuteBatchRun()(callCtx, opts)
@@ -294,6 +297,7 @@ func (s *Service) executeRunInProcess(ctx context.Context, t *runEntry, emitter 
 		LiveEvents:          emitter,
 		StatePath:           s.hostStatePath,
 		ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+		WorkspaceDB:         wdb,
 	}
 	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
 		return getExecuteSingleRun()(callCtx, opts)

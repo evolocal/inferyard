@@ -10,13 +10,18 @@ import (
 	"inferyard/internal/platforms"
 )
 
-// journalSamplerSink bridges platforms.TrialSamplerSink writes into evidence.TrialJournal.
+// journalSamplerSink bridges platforms.TrialSamplerSink writes into evidence.TrialJournal
+// and buffers scalar telemetry in memory for outer-boundary workspace.db commits.
 type journalSamplerSink struct {
 	journal *evidence.TrialJournal
 	clockNS func() int64
+	telBuf  *telemetryBuffer
 }
 
 func (s *journalSamplerSink) RecordSample(row map[string]any) error {
+	if s.telBuf != nil {
+		s.telBuf.appendRow(row)
+	}
 	return s.journal.AppendMemory(row)
 }
 

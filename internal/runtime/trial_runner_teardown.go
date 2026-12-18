@@ -115,7 +115,10 @@ func (tr *trialRun) runCases(runCtx context.Context, budgets, workload map[strin
 }
 
 func (tr *trialRun) executeWorkload(runCtx context.Context, budgets, workload map[string]any) error {
-	sink := &journalSamplerSink{journal: tr.store, clockNS: tr.clockNS}
+	if tr.opts.WorkspaceDB != nil && tr.store != nil {
+		tr.telBuf = newTelemetryBuffer(tr.store.RunID())
+	}
+	sink := &journalSamplerSink{journal: tr.store, clockNS: tr.clockNS, telBuf: tr.telBuf}
 	tr.sampler = tr.deps.Sampler(sink, tr.cfg, asMap(tr.identity["environment"]), !tr.single)
 	if tr.sampler != nil {
 		if err := runCtx.Err(); err != nil {
@@ -137,6 +140,8 @@ func (tr *trialRun) executeWorkload(runCtx context.Context, budgets, workload ma
 		DurationProtocol: tr.durationProtocol, StrictOutput: tr.strictOutput,
 		CacheProtocol: tr.cacheProtocol, ScorerSHA256: tr.scorerSHA256,
 		Kind: kind, Redactor: tr.redactor, ClockNS: tr.clockNS,
+		WorkspaceDB: tr.opts.WorkspaceDB, TelemetryBuffer: tr.telBuf,
+		TrialScopedDirty: true,
 	})
 	if err != nil {
 		return err
@@ -151,7 +156,11 @@ func (tr *trialRun) executeWorkload(runCtx context.Context, budgets, workload ma
 	if err := tr.runCases(runCtx, budgets, workload); err != nil {
 		return err
 	}
-	return tr.verifyEndService(runCtx)
+	if err := tr.verifyEndService(runCtx); err != nil {
+		tr.endServiceFailed = true
+		return err
+	}
+	return tr.execution.CleanTrial()
 }
 
 func (tr *trialRun) handleCancelled() {
@@ -230,6 +239,11 @@ func (tr *trialRun) finalize(stopDeadline func(), cancelRun context.CancelFunc) 
 			tr.code, tr.reason = 3, sr
 		}
 	}
+	if !tr.endServiceFailed && tr.execution != nil {
+		if err := tr.execution.CleanTrial(); err != nil && tr.code == 0 {
+			tr.code, tr.reason = 4, safeErrorCode(err, "evidence_io_error")
+		}
+	}
 	var blockIntervalsSummary map[string]any
 	if tr.execution != nil {
 		blockIntervalsSummary = tr.execution.TakePooledBlockIntervalsSummary()
@@ -245,6 +259,9 @@ func (tr *trialRun) finalize(stopDeadline func(), cancelRun context.CancelFunc) 
 
 func (tr *trialRun) buildOutcome() (TrialOutcome, error) {
 	td, err := analysis.ReadTrial(tr.store.Dir(), analysis.ReadTrialOptions{AllowUnsealed: false})
+	if tr.opts.WorkspaceDB != nil {
+		tr.sealWorkspaceRun(td)
+	}
 	if tr.single {
 		var summary map[string]any
 		if err != nil {
@@ -284,6 +301,7 @@ func (tr *trialRun) execute(ctx context.Context) (TrialOutcome, error) {
 		defer tr.finalize(stopDeadline, cancelRun)
 		err := tr.enterLockAndAdmit()
 		if err == nil {
+			tr.beginWorkspaceRun(ctx)
 			err = tr.setupPreflightAndSafety(runCtx)
 		}
 		var budgets, workload map[string]any

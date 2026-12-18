@@ -43,6 +43,7 @@ type serviceCaches struct {
 	speedTasks         map[string]cachedSpeedTask
 	speedPlans         map[string]cachedSpeedPlan
 	speedFrozenConfigs map[string]cachedSpeedFrozenConfig
+	servePlans         map[string]inferyard.ServePlan
 	exclusivity        *cachedExclusivityEntry
 	progress           *cachedProgressEntry
 	registry           *cachedRegistryEntry
@@ -55,7 +56,7 @@ func (c *serviceCaches) clearAll() {
 	c.reports, c.reportAccessSeq, c.reportMetas, c.sweepCaseQualities, c.remoteMetas = nil, 0, nil, nil, nil
 	c.runInputs, c.speedResults = nil, nil
 	c.candidates, c.runs, c.batchMeta, c.sweeps = nil, nil, nil, nil
-	c.speedTasks, c.speedPlans, c.speedFrozenConfigs = nil, nil, nil
+	c.speedTasks, c.speedPlans, c.speedFrozenConfigs, c.servePlans = nil, nil, nil, nil
 	c.exclusivity, c.progress, c.registry, c.enginesSnap = nil, nil, nil, nil
 }
 
@@ -153,10 +154,23 @@ func (s *Service) loadStudioReportEntry(
 	}
 	s.caches.mu.Unlock()
 
-	raw, err := os.ReadFile(cleanPath)
-	if err != nil {
-		s.evictStudioReportCache(cleanPath)
-		return cachedStudioReport{}, st, err
+	reportID := filepath.Base(filepath.Dir(cleanPath))
+	isLocalWorkspaceReport := s.isLocalWorkspaceReportPath(cleanPath)
+	var raw []byte
+	fromDB := false
+	if isLocalWorkspaceReport {
+		if dbRaw, ok := s.loadReportPayloadFromWorkspaceDB(reportID, size, modTime); ok {
+			raw = dbRaw
+			fromDB = true
+		}
+	}
+	if !fromDB {
+		var err error
+		raw, err = os.ReadFile(cleanPath)
+		if err != nil {
+			s.evictStudioReportCache(cleanPath)
+			return cachedStudioReport{}, st, err
+		}
 	}
 	report, err := inferyard.ParseStudioReport(raw)
 	if err != nil {
@@ -167,6 +181,11 @@ func (s *Service) loadStudioReportEntry(
 		s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
 	}
 	meta := buildStudioReportMeta(report)
+	if isLocalWorkspaceReport && !fromDB {
+		if wdb := s.workspaceDBForRead(); wdb != nil {
+			s.upsertReportInWorkspaceDB(wdb, filepath.Dir(cleanPath), raw, meta, st)
+		}
+	}
 	stored := cachedStudioReport{
 		size:    size,
 		modTime: modTime,
@@ -178,6 +197,21 @@ func (s *Service) loadStudioReportEntry(
 	s.caches.putReportBodyLocked(cleanPath, stored)
 	s.caches.mu.Unlock()
 	return stored, st, nil
+}
+
+func (s *Service) isLocalWorkspaceReportPath(cleanStudioJSONPath string) bool {
+	if s == nil {
+		return false
+	}
+	root := s.reportsRoot(s.userSettings())
+	if root == nil || *root == "" {
+		return false
+	}
+	canonRoot, err := canonical(*root)
+	if err != nil {
+		canonRoot = filepath.Clean(*root)
+	}
+	return isPathUnderDir(filepath.Dir(cleanStudioJSONPath), canonRoot)
 }
 
 func (s *Service) loadStudioReport(studioJSONPath string) (inferyard.StudioReport, os.FileInfo, error) {
@@ -227,6 +261,12 @@ func (s *Service) loadStudioReportMeta(
 		return cloneStudioReportMeta(metaEntry.meta), st, nil
 	}
 	s.caches.mu.Unlock()
+
+	if s.isLocalWorkspaceReportPath(cleanPath) {
+		if dbMeta, ok := s.lookupReportMetaFromWorkspaceDB(filepath.Base(filepath.Dir(cleanPath)), cleanPath, size, modTime); ok {
+			return dbMeta, st, nil
+		}
+	}
 
 	entry, st, err := s.loadStudioReportEntry(cleanPath, st, true, enrichFromInputs)
 	if err != nil {
@@ -385,6 +425,19 @@ func (s *Service) readRunInputsConfigCached(sourcePath, reportDir string) cached
 			return entry
 		}
 		s.caches.mu.Unlock()
+	}
+
+	if dbEntry, ok := s.lookupRunInputsFromWorkspaceDB(p); ok {
+		dbEntry.size, dbEntry.modTime = size, modTime
+		s.caches.mu.Lock()
+		if s.caches.runInputs == nil {
+			s.caches.runInputs = map[string]cachedRunInputs{}
+		} else if len(s.caches.runInputs) >= 1024 {
+			clear(s.caches.runInputs)
+		}
+		s.caches.runInputs[inputsPath] = dbEntry
+		s.caches.mu.Unlock()
+		return dbEntry
 	}
 
 	entry := readRunInputsConfig(inputsPath)

@@ -120,6 +120,7 @@ func (s *Service) startCandidateEngine(candidate, origin string) (EngineState, *
 		s.settingsMu.Unlock()
 		return EngineState{}, e
 	}
+	s.releaseDBMemoryForModel(s.ctx)
 	state, cleanup, failure := s.startFromStartupLocked(startup, origin, candidate)
 	s.settingsMu.Unlock()
 	if cleanup != nil {
@@ -130,6 +131,7 @@ func (s *Service) startCandidateEngine(candidate, origin string) (EngineState, *
 
 func (s *Service) startFromStartup(startup Startup, origin, ref string) (EngineState, *ApiError) {
 	s.settingsMu.Lock()
+	s.releaseDBMemoryForModel(s.ctx)
 	state, cleanup, failure := s.startFromStartupLocked(startup, origin, ref)
 	s.settingsMu.Unlock()
 	if cleanup != nil {

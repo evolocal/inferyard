@@ -49,6 +49,11 @@ func (s *Service) progressInspectOptions(u UserSettings, workspace string) iypro
 	if rp := s.reportsRoot(u); rp != nil && !sameDirPath(*rp, filepath.Join(workspace, "reports")) {
 		opts.Reports = *rp
 	}
+	if canUseWorkspaceAssetCache(workspace) {
+		if wdb, _, err := s.workspaceDBFor(workspace, true); err == nil && wdb != nil {
+			opts.WorkspaceDB = wdb
+		}
+	}
 	return opts
 }
 

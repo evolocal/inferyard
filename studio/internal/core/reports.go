@@ -80,25 +80,7 @@ func (s *Service) reportSummaryWithInfo(path, studioPath string, file os.FileInf
 		r.Unreadable = true
 		return r, e
 	}
-	r.RunSummaries = meta.summaryRuns
-	if len(meta.runIDs) > 0 {
-		r.RunIds = meta.runIDs
-	}
-	r.RunPaths = make([]*string, len(meta.runSourcePaths))
-	for i, srcPath := range meta.runSourcePaths {
-		if srcPath == "" {
-			continue
-		}
-		v := srcPath
-		if !filepath.IsAbs(v) {
-			v = filepath.Join(path, v)
-		}
-		if st, err := os.Stat(filepath.Join(v, "inputs.json")); err == nil && st.Mode().IsRegular() {
-			v, _ = filepath.Abs(v)
-			r.RunPaths[i] = &v
-		}
-	}
-	return r, nil
+	return buildReportSummaryFromMeta(path, filepath.Base(path), file.ModTime().UTC().Format(time.RFC3339Nano), meta), nil
 }
 
 type localReportCandidate struct {
@@ -114,8 +96,20 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	if root == nil {
 		return nil, out, nil
 	}
+	wdb := s.workspaceDBForRead()
+	dbRows := s.listDBReportSummaries(wdb)
+
 	entries, e := os.ReadDir(*root)
 	if os.IsNotExist(e) {
+		// Serve any pure DB-only reports when disk reports dir does not exist yet.
+		for _, row := range dbRows {
+			if row.SourceMTimeNS == 0 {
+				if meta, ok := unmarshalPersistedReportSummary(row.SummaryJSON); ok {
+					out = append(out, buildReportSummaryFromMeta(row.ReportPath, row.ReportID, row.ModifiedAt, meta))
+				}
+			}
+		}
+		sort.SliceStable(out, func(i, j int) bool { return str(out[i].ModifiedAt) > str(out[j].ModifiedAt) })
 		return root, out, nil
 	}
 	if e != nil {
@@ -123,6 +117,7 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 	}
 	canonRoot, canonErr := canonical(*root)
 	candidates := make([]localReportCandidate, 0, len(entries))
+	seenDiskIDs := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -133,6 +128,7 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 		if lerr != nil {
 			continue
 		}
+		seenDiskIDs[entry.Name()] = true
 		if linfo.Mode().IsRegular() && entry.Type()&os.ModeSymlink == 0 && canonErr == nil {
 			candidates = append(candidates, localReportCandidate{
 				path:        path,
@@ -152,16 +148,53 @@ func (s *Service) Reports() (*string, []ReportSummary, *ApiError) {
 		}
 	}
 	out = make([]ReportSummary, len(candidates))
-	loadOne := func(i int) {
+	var missIdx []int
+	for i, c := range candidates {
+		id := filepath.Base(c.path)
+		if row, hit := dbRows[id]; hit && row.SourceSize == c.file.Size() && row.SourceMTimeNS == c.file.ModTime().UnixNano() {
+			if meta, ok := unmarshalPersistedReportSummary(row.SummaryJSON); ok {
+				cleanStudio := c.studioPath
+				if !c.isCanonical {
+					cleanStudio = reportCacheKey(c.studioPath)
+				}
+				s.caches.mu.Lock()
+				s.caches.putReportMetaLocked(cleanStudio, c.file.Size(), c.file.ModTime().UnixNano(), meta)
+				s.caches.mu.Unlock()
+				out[i] = buildReportSummaryFromMeta(c.path, id, c.file.ModTime().UTC().Format(time.RFC3339Nano), meta)
+				continue
+			}
+		}
+		missIdx = append(missIdx, i)
+	}
+	loadMiss := func(k int) {
+		i := missIdx[k]
 		c := candidates[i]
 		r, _ := s.reportSummaryWithInfo(c.path, c.studioPath, c.file, c.isCanonical)
 		out[i] = r
 	}
-	if len(candidates) >= 4 {
-		runParallelBounded(len(candidates), 6, loadOne)
+	if len(missIdx) >= 4 {
+		runParallelBounded(len(missIdx), 6, loadMiss)
 	} else {
-		for i := range candidates {
-			loadOne(i)
+		for k := range missIdx {
+			loadMiss(k)
+		}
+	}
+
+	// Reconcile pure DB-only reports and prune deleted disk-backed rows under canonRoot.
+	for id, row := range dbRows {
+		if seenDiskIDs[id] {
+			continue
+		}
+		if row.SourceMTimeNS == 0 {
+			if meta, ok := unmarshalPersistedReportSummary(row.SummaryJSON); ok {
+				out = append(out, buildReportSummaryFromMeta(row.ReportPath, row.ReportID, row.ModifiedAt, meta))
+			}
+			continue
+		}
+		if wdb != nil && canonErr == nil && isPathUnderDir(row.ReportPath, canonRoot) {
+			delCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = wdb.DeleteReport(delCtx, id)
+			cancel()
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return str(out[i].ModifiedAt) > str(out[j].ModifiedAt) })
@@ -184,6 +217,7 @@ func (s *Service) validateReportRunPaths(u UserSettings, req CreateReportRequest
 	if results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
+	wdb := s.workspaceDBForRead()
 	paths, seen := make([]string, 0, len(req.RunPaths)), map[string]bool{}
 	for _, rawPath := range req.RunPaths {
 		if !filepath.IsAbs(rawPath) {
@@ -193,7 +227,22 @@ func (s *Service) validateReportRunPaths(u UserSettings, req CreateReportRequest
 		if e != nil || seen[p] {
 			return nil, Err("invalid_request")
 		}
-		if raw, readErr := os.ReadFile(filepath.Join(p, "inputs.json")); readErr == nil && evidence.IsContextSpeedRun(raw) {
+		isSpeed := false
+		checkedDB := false
+		if wdb != nil {
+			qCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if row, found, qErr := wdb.GetRunByPath(qCtx, p); qErr == nil && found {
+				isSpeed = row.IsContextSpeed
+				checkedDB = true
+			}
+			cancel()
+		}
+		if !checkedDB {
+			if raw, readErr := os.ReadFile(filepath.Join(p, "inputs.json")); readErr == nil && evidence.IsContextSpeedRun(raw) {
+				isSpeed = true
+			}
+		}
+		if isSpeed {
 			return nil, Err("context_speed_report_forbidden")
 		}
 		seen[p] = true
@@ -263,16 +312,37 @@ func (s *Service) createReportDetailed(ctx context.Context, req CreateReportRequ
 	if ctx.Err() != nil {
 		return ReportSummary{}, reporting.StudioReportResult{}, Err("cancelled")
 	}
-	repRes, err := reporting.WriteStudioReportContext(ctx, paths, path)
+	wdb := s.workspaceDBForWrite()
+	repRes, rawJSON, err := reporting.WriteStudioReportWithStoreContext(ctx, wdb, paths, path)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ReportSummary{}, reporting.StudioReportResult{}, Err("cancelled")
 		}
 		return ReportSummary{}, reporting.StudioReportResult{}, Err("cli_error")
 	}
-	r, err := s.reportSummary(path)
-	if err != nil {
-		return ReportSummary{}, reporting.StudioReportResult{}, Err("internal_error")
+	var r ReportSummary
+	if parsed, pErr := inferyard.ParseStudioReport(rawJSON); pErr == nil {
+		s.enrichStudioReportFromInputs(&parsed, path)
+		meta := buildStudioReportMeta(parsed)
+		studioPath := filepath.Join(path, "studio.json")
+		st, _ := os.Stat(studioPath)
+		if wdb != nil {
+			s.upsertReportInWorkspaceDB(wdb, path, rawJSON, meta, st)
+		}
+		modStr := time.Now().UTC().Format(time.RFC3339Nano)
+		if st != nil {
+			modStr = st.ModTime().UTC().Format(time.RFC3339Nano)
+			cleanStudio := reportCacheKey(studioPath)
+			s.caches.mu.Lock()
+			s.caches.putReportMetaLocked(cleanStudio, st.Size(), st.ModTime().UnixNano(), meta)
+			s.caches.mu.Unlock()
+		}
+		r = buildReportSummaryFromMeta(path, filepath.Base(path), modStr, meta)
+	} else {
+		r, err = s.reportSummary(path)
+		if err != nil {
+			return ReportSummary{}, reporting.StudioReportResult{}, Err("internal_error")
+		}
 	}
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	payload := map[string]any{"report": r}
@@ -377,9 +447,18 @@ func (s *Service) resolveReportStudioJSON(reference string) (string, *ApiError) 
 	return path, nil
 }
 
+func (s *Service) ReadReport(reference string) (*ReportIndex, *ApiError) {
+	return s.ReportIndex(reference)
+}
+
 func (s *Service) ReportIndex(reference string) (*ReportIndex, *ApiError) {
 	path, e := s.resolveReportStudioJSON(reference)
 	if e != nil {
+		if e.Code == "not_found" {
+			if dbReport, ok := s.readPureDBReport(reference); ok {
+				return dbReport, nil
+			}
+		}
 		return nil, e
 	}
 	report, _, err := s.loadStudioReport(path)
