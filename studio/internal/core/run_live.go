@@ -15,7 +15,31 @@ const (
 	liveProgressInterval      = 50 * time.Millisecond
 	fallbackDiscoveryInterval = 25 * time.Millisecond
 	fallbackTailInterval      = 200 * time.Millisecond
+	fallbackStreamedInterval  = 3 * time.Second
 )
+
+func lightweightRunProgress(p *RunProgress) RunProgress {
+	if p == nil {
+		return RunProgress{}
+	}
+	out := RunProgress{
+		Phase:         cloneValPtr(p.Phase),
+		Total:         cloneValPtr(p.Total),
+		Done:          p.Done,
+		CurrentCaseId: cloneValPtr(p.CurrentCaseId),
+		LastSeq:       p.LastSeq,
+	}
+	if len(p.Cases) > 0 {
+		out.Cases = make([]CaseProgress, len(p.Cases))
+		for i, c := range p.Cases {
+			c.Prompt = nil
+			c.ReferenceAnswer = nil
+			c.Response = nil
+			out.Cases[i] = c
+		}
+	}
+	return out
+}
 
 func readDirNames(root string) map[string]bool {
 	out := map[string]bool{}
@@ -218,7 +242,7 @@ func (m *liveRunMonitor) flushUpdates(force bool) {
 	taskID, runID := m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId)
 	m.s.mu.Unlock()
 	if publishProg {
-		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
+		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": lightweightRunProgress(progSnap)})
 	}
 	if len(publishRes) > 0 {
 		_ = m.s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
@@ -234,6 +258,13 @@ func (m *liveRunMonitor) handleRunCreated(ev inferyard.LiveEvent) {
 	}
 }
 
+func (m *liveRunMonitor) maybeSlowStreamedTicker() {
+	if m.streamedEvents && m.streamedMemory && m.curInterval != fallbackStreamedInterval {
+		m.curInterval = fallbackStreamedInterval
+		m.ticker.Reset(m.curInterval)
+	}
+}
+
 func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
 	m.ensureRunBound()
 	if m.agg == nil {
@@ -241,6 +272,7 @@ func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
 	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastEventSeq {
 		m.lastEventSeq, m.streamedEvents, m.pending = rec.Seq, true, true
+		m.maybeSlowStreamedTicker()
 		m.agg.events([]evidence.Record{rec})
 	}
 }
@@ -252,6 +284,7 @@ func (m *liveRunMonitor) handleMemorySample(ev inferyard.LiveEvent) {
 	}
 	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastMemSeq {
 		m.lastMemSeq, m.streamedMemory = rec.Seq, true
+		m.maybeSlowStreamedTicker()
 		m.applyResourceRows([]evidence.Record{rec})
 	}
 }

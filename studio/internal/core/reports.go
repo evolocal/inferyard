@@ -239,34 +239,40 @@ func nextReportOutputPath(root string) (string, *ApiError) {
 }
 
 func (s *Service) createReport(ctx context.Context, req CreateReportRequest, source string) (ReportSummary, *ApiError) {
+	summary, _, apiErr := s.createReportDetailed(ctx, req, source)
+	return summary, apiErr
+}
+
+func (s *Service) createReportDetailed(ctx context.Context, req CreateReportRequest, source string) (ReportSummary, reporting.StudioReportResult, *ApiError) {
 	u := s.userSettings()
 	paths, apiErr := s.validateReportRunPaths(u, req)
 	if apiErr != nil {
-		return ReportSummary{}, apiErr
+		return ReportSummary{}, reporting.StudioReportResult{}, apiErr
 	}
 	if apiErr := s.ensureKnownReportRuns(u, paths); apiErr != nil {
-		return ReportSummary{}, apiErr
+		return ReportSummary{}, reporting.StudioReportResult{}, apiErr
 	}
 	if apiErr := s.lockReports(ctx); apiErr != nil {
-		return ReportSummary{}, apiErr
+		return ReportSummary{}, reporting.StudioReportResult{}, apiErr
 	}
 	defer s.unlockReports()
 	path, apiErr := nextReportOutputPath(*s.reportsRoot(u))
 	if apiErr != nil {
-		return ReportSummary{}, apiErr
+		return ReportSummary{}, reporting.StudioReportResult{}, apiErr
 	}
 	if ctx.Err() != nil {
-		return ReportSummary{}, Err("cancelled")
+		return ReportSummary{}, reporting.StudioReportResult{}, Err("cancelled")
 	}
-	if _, err := reporting.WriteStudioReportContext(ctx, paths, path); err != nil {
+	repRes, err := reporting.WriteStudioReportContext(ctx, paths, path)
+	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return ReportSummary{}, Err("cancelled")
+			return ReportSummary{}, reporting.StudioReportResult{}, Err("cancelled")
 		}
-		return ReportSummary{}, Err("cli_error")
+		return ReportSummary{}, reporting.StudioReportResult{}, Err("cli_error")
 	}
 	r, err := s.reportSummary(path)
 	if err != nil {
-		return ReportSummary{}, Err("internal_error")
+		return ReportSummary{}, reporting.StudioReportResult{}, Err("internal_error")
 	}
 	s.recordReportExclusivity(r.ReportId, r.RunIds)
 	payload := map[string]any{"report": r}
@@ -274,7 +280,7 @@ func (s *Service) createReport(ctx context.Context, req CreateReportRequest, sou
 		payload["source"] = source
 	}
 	s.Bus.Publish("report.created", payload)
-	return r, nil
+	return r, repRes, nil
 }
 
 func classifyWizardReportError(err error) (int, []string) {

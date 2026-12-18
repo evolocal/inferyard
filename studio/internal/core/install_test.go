@@ -18,8 +18,10 @@ func httpBody(status int, body string) *http.Response {
 
 func stubInstall(t *testing.T) {
 	t.Helper()
+	clearUVVersionCache()
 	look, stat, httpDo, cmdOut := installLookPath, installStat, installHTTPDo, installCommandOutput
 	t.Cleanup(func() {
+		clearUVVersionCache()
 		installLookPath, installStat, installHTTPDo, installCommandOutput = look, stat, httpDo, cmdOut
 	})
 	home := t.TempDir()

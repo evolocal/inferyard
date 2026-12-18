@@ -174,7 +174,7 @@ func (a *aggregate) events(records []evidence.Record) {
 			c := &a.Progress.Cases[i]
 			c.State, c.FinishedAt, c.ErrorCategory = str(text(d["execution_state"])), utc, text(d["error_category"])
 			if content, ok := d["content"].(string); ok && content != "" {
-				c.Response = ptr(content)
+				c.Response = ptr(truncateUTF8Bytes(content, maxLiveCaseResponseBytes))
 			} else if buf := a.partials[request]; buf != nil && buf.Len() > 0 {
 				c.Response = ptr(buf.String())
 			} else {

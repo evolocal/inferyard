@@ -164,7 +164,7 @@ func (s *Service) finishSweepReport(ctx context.Context, t sweepTarget, rec *Swe
 	}
 	metrics := result.Metrics
 	it.Metrics, it.Status, it.FinishedAt = &metrics, SweepItemDone, now()
-	s.collectSweepItemTuning(rec, it)
+	s.collectSweepItemTuningWithReport(rec, it, &result)
 	s.refreshSweepPairedFlips(rec)
 	return s.persistOutcome(rec, sweepItemNext)
 }

@@ -18,9 +18,19 @@ var genericModelTitles = map[string]bool{
 	"hf": true, "unknown": true, "local": true, "模型": true,
 }
 
+// TrialTuningSnapshot carries the startup-parameter observation and
+// measurement_context already computed while building a Studio report so
+// callers (such as sweep tuning) do not need to run a second analysis.ReadTrial.
+type TrialTuningSnapshot struct {
+	RunID              string
+	StartupParameters  map[string]any
+	MeasurementContext map[string]any
+}
+
 // StudioReportResult holds the written Studio report document and CLI-ready metadata.
 type StudioReportResult struct {
 	Document    map[string]any
+	TrialTuning []TrialTuningSnapshot
 	ReportPath  string
 	Runs        int
 	Limitations []string
@@ -207,30 +217,55 @@ func BuildStudioReport(roots []string) (map[string]any, error) {
 	return BuildStudioReportContext(context.Background(), roots)
 }
 
+func extractTrialTuningSnapshot(rid string, td *analysis.TrialData) TrialTuningSnapshot {
+	snap := TrialTuningSnapshot{RunID: rid}
+	if td == nil {
+		return snap
+	}
+	if td.Evidence != nil {
+		if obs, err := td.Evidence.Observation("startup_parameters", "pre_idle", ""); err == nil && len(obs) > 0 {
+			snap.StartupParameters = obs
+		}
+	}
+	if td.Summary != nil {
+		if rawMC, ok := td.Summary["measurement_context"].(map[string]any); ok && len(rawMC) > 0 {
+			snap.MeasurementContext = rawMC
+		}
+	}
+	return snap
+}
+
 // BuildStudioReportContext is like BuildStudioReport but honors ctx cancellation between runs.
 func BuildStudioReportContext(ctx context.Context, roots []string) (map[string]any, error) {
+	doc, _, err := buildStudioReportContextDetailed(ctx, roots)
+	return doc, err
+}
+
+func buildStudioReportContextDetailed(ctx context.Context, roots []string) (map[string]any, []TrialTuningSnapshot, error) {
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	if len(roots) == 0 || len(roots) > 100 {
-		return nil, evidence.NewEvidenceError("report_requires_1_to_100_trials")
+		return nil, nil, evidence.NewEvidenceError("report_requires_1_to_100_trials")
 	}
 	runs := make([]map[string]any, 0, len(roots))
+	tuningSnaps := make([]TrialTuningSnapshot, 0, len(roots))
 	seen := make(map[string]bool, len(roots))
 	for _, root := range roots {
 		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		td, err := analysis.ComparisonInput(root, true)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		rid := asString(td.SourceRef["run_id"])
 		if seen[rid] {
-			return nil, evidence.NewEvidenceError("duplicate_report_run")
+			return nil, nil, evidence.NewEvidenceError("duplicate_report_run")
 		}
 		seen[rid] = true
 		runs = append(runs, buildRunView(td))
+		tuningSnaps = append(tuningSnaps, extractTrialTuningSnapshot(rid, td))
 	}
 	doc := map[string]any{
 		"schema_version": analysis.SchemaVersion,
@@ -238,9 +273,9 @@ func BuildStudioReportContext(ctx context.Context, roots []string) (map[string]a
 		"runs":           runs,
 	}
 	if err := validateStudioReportDoc(doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return doc, nil
+	return doc, tuningSnaps, nil
 }
 
 // WriteStudioReport builds studio.json v3 and atomically writes it into outDir.
@@ -250,7 +285,7 @@ func WriteStudioReport(roots []string, outDir string) (StudioReportResult, error
 
 // WriteStudioReportContext builds studio.json v3 and writes it into outDir unless ctx is canceled.
 func WriteStudioReportContext(ctx context.Context, roots []string, outDir string) (StudioReportResult, error) {
-	doc, err := BuildStudioReportContext(ctx, roots)
+	doc, tuningSnaps, err := buildStudioReportContextDetailed(ctx, roots)
 	if err != nil {
 		return StudioReportResult{}, err
 	}
@@ -268,6 +303,7 @@ func WriteStudioReportContext(ctx context.Context, roots []string, outDir string
 	reportPath := filepath.Join(outDir, "studio.json")
 	return StudioReportResult{
 		Document:    doc,
+		TrialTuning: tuningSnaps,
 		ReportPath:  reportPath,
 		Runs:        len(runs),
 		Limitations: []string{"runs_are_not_pooled", "local_private_report_not_public_export"},

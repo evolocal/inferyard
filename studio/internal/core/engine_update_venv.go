@@ -70,6 +70,8 @@ func (s *Service) finalizeVenvEngineUpgrade(entry registryEntry, info EngineUpda
 func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, entry registryEntry, info EngineUpdateInfo, venvPython, pkg string) {
 	defer s.postSetupWG.Done()
 	defer d.cancel()
+	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
+	ctx = withInstallDownloadSource(ctx, s.DownloadSource())
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
 	cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, venvUpgradeTargetSpecs(info, pkg))
 	if ctx.Err() == nil {
@@ -100,6 +102,7 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 		advanceDownloadProgress(&d.Task, prev)
 	}
 	doneOK, taskSnap := d.Task.State == "done", clone(d.Task)
+	s.pruneTerminalDownloadsLocked()
 	s.mu.Unlock()
 
 	if doneOK {
@@ -140,6 +143,14 @@ func (s *Service) resolveVenvUpgradeCommand(ctx context.Context, venvPython stri
 	return venvPython, append([]string{"-m", "pip", "install", "--upgrade"}, targetSpecs...)
 }
 
+func buildVenvUpgradeEnv(ctx context.Context, baseEnv []string, fallbackSource, fallbackProxy string) []string {
+	proxy := cmp.Or(sysproxy.InstallProxyFromContext(ctx), fallbackProxy)
+	source := cmp.Or(installDownloadSourceFromContext(ctx), fallbackSource)
+	env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(baseEnv, sysproxy.EffectiveSubprocessConfig(proxy)))
+	env = applyInstallMirrorEnv(env, source, proxy)
+	return append(env, "PYTHONUNBUFFERED=1")
+}
+
 func (s *Service) runVenvUpgradeCommand(ctx context.Context, hasMockExec bool, cmdName string, args []string) (CommandOutput, error) {
 	if !s.beginExec() {
 		return CommandOutput{ExitCode: inferyard.ExitCancelled}, context.Canceled
@@ -150,10 +161,7 @@ func (s *Service) runVenvUpgradeCommand(ctx context.Context, hasMockExec bool, c
 	}
 	cmd := exec.CommandContext(ctx, cmdName, args...)
 	proctree.ConfigureSubprocessGroup(cmd)
-	cmd.Env = append(
-		sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(s.downloadProxy())),
-		"PYTHONUNBUFFERED=1",
-	)
+	cmd.Env = buildVenvUpgradeEnv(ctx, os.Environ(), s.DownloadSource(), s.downloadProxy())
 	var stdout, stderr strings.Builder
 	var err error
 	if sink := installLineSinkFromContext(ctx); sink != nil {

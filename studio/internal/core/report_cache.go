@@ -9,6 +9,18 @@ import (
 	"sync"
 )
 
+const (
+	maxCachedFullReports       = 6
+	maxCachedReportMetas       = 1024
+	maxCachedSweepCaseQuality  = 512
+)
+
+type cachedSweepCaseQualities struct {
+	size, modTime int64
+	runIDs        []string
+	qualities     []map[string]string
+}
+
 // serviceCaches caches parsed reports, run inputs/scans, speed results,
 // candidate descriptions, and workspace progress snapshots.
 // Invariant: cached payloads are deep-cloned before insertion and treated as
@@ -16,6 +28,9 @@ import (
 type serviceCaches struct {
 	mu                 sync.Mutex
 	reports            map[string]cachedStudioReport
+	reportAccessSeq    uint64
+	reportMetas        map[string]cachedStudioReportMetaEntry
+	sweepCaseQualities map[string]cachedSweepCaseQualities
 	remoteMetas        map[string]cachedRemoteMeta
 	runInputs          map[string]cachedRunInputs
 	speedResults       map[string]cachedSpeedResult
@@ -35,7 +50,8 @@ type serviceCaches struct {
 func (c *serviceCaches) clearAll() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reports, c.remoteMetas, c.runInputs, c.speedResults = nil, nil, nil, nil
+	c.reports, c.reportAccessSeq, c.reportMetas, c.sweepCaseQualities, c.remoteMetas = nil, 0, nil, nil, nil
+	c.runInputs, c.speedResults = nil, nil
 	c.candidates, c.runs, c.batchMeta, c.sweeps = nil, nil, nil, nil
 	c.speedTasks, c.speedPlans, c.speedFrozenConfigs = nil, nil, nil
 	c.exclusivity, c.progress, c.registry, c.enginesSnap = nil, nil, nil, nil
@@ -45,36 +61,6 @@ func (s *Service) evictProgressCache() {
 	s.caches.mu.Lock()
 	s.caches.progress = nil
 	s.caches.mu.Unlock()
-}
-
-type cachedStudioReportMeta struct {
-	summaryRuns    []ReportListRun
-	runIDs         []string
-	runSourcePaths []string
-	evidenceRuns   []inferyard.StudioRun
-}
-
-type cachedStudioReport struct {
-	size, modTime int64
-	report        inferyard.StudioReport
-	meta          cachedStudioReportMeta
-}
-
-func buildStudioReportMeta(report inferyard.StudioReport) cachedStudioReportMeta {
-	n := len(report.Runs)
-	meta := cachedStudioReportMeta{
-		summaryRuns:    make([]ReportListRun, n),
-		runIDs:         make([]string, n),
-		runSourcePaths: make([]string, n),
-		evidenceRuns:   make([]inferyard.StudioRun, n),
-	}
-	for i, run := range report.Runs {
-		meta.summaryRuns[i] = ReportListRunFromStudioRun(run)
-		meta.runIDs[i] = run.Source.RunID
-		meta.runSourcePaths[i] = run.Source.Path
-		meta.evidenceRuns[i] = cloneStudioRunLight(run)
-	}
-	return meta
 }
 
 type cachedRunInputs struct {
@@ -156,10 +142,14 @@ func (s *Service) loadStudioReportEntry(
 	size, modTime := st.Size(), st.ModTime().UnixNano()
 	s.caches.mu.Lock()
 	entry, hit := s.caches.reports[cleanPath]
-	s.caches.mu.Unlock()
 	if hit && entry.size == size && entry.modTime == modTime {
+		s.caches.reportAccessSeq++
+		entry.lastUsed = s.caches.reportAccessSeq
+		s.caches.reports[cleanPath] = entry
+		s.caches.mu.Unlock()
 		return entry, st, nil
 	}
+	s.caches.mu.Unlock()
 
 	raw, err := os.ReadFile(cleanPath)
 	if err != nil {
@@ -174,19 +164,16 @@ func (s *Service) loadStudioReportEntry(
 	if enrichFromInputs {
 		s.enrichStudioReportFromInputs(&report, filepath.Dir(cleanPath))
 	}
+	meta := buildStudioReportMeta(report)
 	stored := cachedStudioReport{
 		size:    size,
 		modTime: modTime,
 		report:  report,
-		meta:    buildStudioReportMeta(report),
+		meta:    meta,
 	}
 	s.caches.mu.Lock()
-	if s.caches.reports == nil {
-		s.caches.reports = map[string]cachedStudioReport{}
-	} else if len(s.caches.reports) >= 1024 {
-		clear(s.caches.reports)
-	}
-	s.caches.reports[cleanPath] = stored
+	s.caches.putReportMetaLocked(cleanPath, size, modTime, meta)
+	s.caches.putReportBodyLocked(cleanPath, stored)
 	s.caches.mu.Unlock()
 	return stored, st, nil
 }
@@ -214,7 +201,32 @@ func (s *Service) loadStudioReportMeta(
 	pathIsCanonical bool,
 	enrichFromInputs bool,
 ) (cachedStudioReportMeta, os.FileInfo, error) {
-	entry, st, err := s.loadStudioReportEntry(studioJSONPath, knownInfo, pathIsCanonical, enrichFromInputs)
+	cleanPath := studioJSONPath
+	if !pathIsCanonical {
+		cleanPath = reportCacheKey(studioJSONPath)
+	}
+	st := knownInfo
+	if st == nil {
+		var err error
+		st, err = os.Stat(cleanPath)
+		if err != nil {
+			s.evictStudioReportCache(cleanPath)
+			return cachedStudioReportMeta{}, nil, err
+		}
+	}
+	if !st.Mode().IsRegular() {
+		s.evictStudioReportCache(cleanPath)
+		return cachedStudioReportMeta{}, nil, os.ErrInvalid
+	}
+	size, modTime := st.Size(), st.ModTime().UnixNano()
+	s.caches.mu.Lock()
+	if metaEntry, hit := s.caches.reportMetas[cleanPath]; hit && metaEntry.size == size && metaEntry.modTime == modTime {
+		s.caches.mu.Unlock()
+		return cloneStudioReportMeta(metaEntry.meta), st, nil
+	}
+	s.caches.mu.Unlock()
+
+	entry, st, err := s.loadStudioReportEntry(cleanPath, st, true, enrichFromInputs)
 	if err != nil {
 		return cachedStudioReportMeta{}, st, err
 	}
@@ -235,9 +247,12 @@ func (s *Service) reportMeta(reference string) (cachedStudioReportMeta, *ApiErro
 
 func (s *Service) evictStudioReportCache(cleanPath string) {
 	key := reportCacheKey(cleanPath)
+	clean := filepath.Clean(cleanPath)
 	s.caches.mu.Lock()
 	delete(s.caches.reports, key)
-	delete(s.caches.reports, filepath.Clean(cleanPath))
+	delete(s.caches.reports, clean)
+	delete(s.caches.reportMetas, key)
+	delete(s.caches.reportMetas, clean)
 	s.caches.mu.Unlock()
 }
 
@@ -277,12 +292,16 @@ func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 	}
 	s.caches.mu.Lock()
 	entry, ok := s.caches.reports[cleanPath]
-	s.caches.mu.Unlock()
-	if !ok || entry.size != st.Size() || entry.modTime != st.ModTime().UnixNano() {
-		return nil, false
+	if ok && entry.size == st.Size() && entry.modTime == st.ModTime().UnixNano() {
+		s.caches.reportAccessSeq++
+		entry.lastUsed = s.caches.reportAccessSeq
+		s.caches.reports[cleanPath] = entry
+		s.caches.mu.Unlock()
+		copied := cloneStudioReport(entry.report)
+		return &copied, true
 	}
-	copied := cloneStudioReport(entry.report)
-	return &copied, true
+	s.caches.mu.Unlock()
+	return nil, false
 }
 
 func (s *Service) enrichStudioReportFromInputs(report *inferyard.StudioReport, reportDir string) {

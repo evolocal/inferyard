@@ -324,5 +324,6 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t.Task.State, t.Task.Error, t.Task.FinishedAt, t.Task.ContextSpeed.Stage = state, failure, ptr(now()), state
+	s.pruneTerminalRunsLocked()
 	s.state(t)
 }

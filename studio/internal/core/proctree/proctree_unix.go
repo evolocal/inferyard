@@ -24,12 +24,14 @@ func UnlockFile(f *os.File) { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
 
 // IsolateProcess places cmd into its own session so it survives parent signal groups cleanly.
 func IsolateProcess(cmd *exec.Cmd) error {
+	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	return nil
 }
 
 // ConfigureSubprocessGroup puts cmd in its own process group and configures cancellation to SIGKILL the group.
 func ConfigureSubprocessGroup(cmd *exec.Cmd) {
+	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

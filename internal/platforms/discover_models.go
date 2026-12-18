@@ -319,7 +319,7 @@ func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufIns
 	return ggufInspectedEntry{info: info, files: files}
 }
 
-func inspectStandaloneGGUFEntry(p, resolved string, skipSecondarySplit bool) (ggufInspectedEntry, bool) {
+func inspectStandaloneGGUFEntry(p, resolved string, comp config.ResolvedModelCompanions, skipSecondarySplit bool) (ggufInspectedEntry, bool) {
 	res := inspectGGUFFile(p, "")
 	if skipSecondarySplit && res.secondary {
 		return ggufInspectedEntry{}, false
@@ -332,7 +332,7 @@ func inspectStandaloneGGUFEntry(p, resolved string, skipSecondarySplit bool) (gg
 	if sz, ok := strictInt(info["size_bytes"]); ok && sz > 0 {
 		files = []ggufFileSize{{path: resolved, size: sz}}
 	}
-	applyStandaloneCompanionInfo(p, resolved, info, &files)
+	applyStandaloneCompanionInfo(comp, resolved, info, &files)
 	return ggufInspectedEntry{info: info, files: files}, true
 }
 
@@ -341,15 +341,16 @@ func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufI
 	type standaloneItem struct {
 		path     string
 		resolved string
+		comp     config.ResolvedModelCompanions
 	}
-	companionTargets := collectStandaloneCompanionTargets(standalone)
+	companionTargets, resolvedCompanions := collectStandaloneCompanionTargets(standalone)
 	filteredStandalone := make([]standaloneItem, 0, len(standalone))
 	for _, p := range standalone {
 		resolved := safeResolveText(p)
 		if shardTargets[resolved] || companionTargets[resolved] {
 			continue
 		}
-		filteredStandalone = append(filteredStandalone, standaloneItem{path: p, resolved: resolved})
+		filteredStandalone = append(filteredStandalone, standaloneItem{path: p, resolved: resolved, comp: resolvedCompanions[p]})
 	}
 	groupKeys := sortedGGUFShardGroupKeys(groups)
 	totalWork := len(filteredStandalone) + len(groupKeys)
@@ -361,7 +362,7 @@ func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufI
 	workItem := func(idx int) {
 		if idx < len(filteredStandalone) {
 			item := filteredStandalone[idx]
-			entry, ok := inspectStandaloneGGUFEntry(item.path, item.resolved, skipSecondarySplit)
+			entry, ok := inspectStandaloneGGUFEntry(item.path, item.resolved, item.comp, skipSecondarySplit)
 			slots[idx], keep[idx] = entry, ok
 			return
 		}

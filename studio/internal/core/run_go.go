@@ -439,5 +439,6 @@ func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggre
 	if ctx.Err() != nil && t.Task.State == "cancelled" {
 		t.Task.Exit.ExitCode = inferyard.ExitCancelled
 	}
+	s.pruneTerminalRunsLocked()
 	s.state(t)
 }

@@ -182,6 +182,7 @@ func (s *Service) ownedTreeAliveMode(owner *engineOwner, path string, allowExite
 }
 
 func (s *Service) signalEngineTreeMode(owner *engineOwner, path string, sig os.Signal, allowExitedRootGroup bool) error {
+	proctree.InvalidateTableCache()
 	if err := s.refreshEngineTreeMode(owner, path, allowExitedRootGroup); err != nil {
 		return err
 	}

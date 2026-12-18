@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core/proctree"
 )
 
@@ -19,12 +20,6 @@ const (
 	exclusivityUnknown      = "unknown"
 	exclusivityPollInterval = 3 * time.Second
 )
-
-type tcpEstablishedConn struct {
-	localPort  int
-	remoteIP   netip.Addr
-	remotePort int
-}
 
 func mergeExclusivity(current, next string) string {
 	if current == exclusivityExternal || next == exclusivityExternal {
@@ -43,10 +38,7 @@ func mergeExclusivity(current, next string) string {
 }
 
 func isLoopbackIP(addr netip.Addr) bool {
-	if !addr.IsValid() {
-		return false
-	}
-	return addr.Unmap().IsLoopback()
+	return platforms.IsLoopbackAddr(addr)
 }
 
 func processTreePIDs(rootPID int) []int {
@@ -79,39 +71,39 @@ func processTreePIDs(rootPID int) []int {
 }
 
 func ownClientPorts(port int) (map[int]struct{}, error) {
-	conns, err := listProcessTreeEstablishedTCP(processTreePIDs(os.Getpid()))
+	conns, err := platforms.ListProcessTreeEstablishedTCP(processTreePIDs(os.Getpid()))
 	if err != nil {
 		return nil, err
 	}
 	own := make(map[int]struct{})
 	for _, c := range conns {
-		if c.remotePort == port && isLoopbackIP(c.remoteIP) {
-			own[c.localPort] = struct{}{}
+		if c.RemotePort == port && isLoopbackIP(c.RemoteIP) {
+			own[c.LocalPort] = struct{}{}
 		}
 	}
 	return own, nil
 }
 
-func establishedOnServerPort(serverPID, port int) ([]tcpEstablishedConn, error) {
-	conns, err := listProcessTreeEstablishedTCP(processTreePIDs(serverPID))
+func establishedOnServerPort(serverPID, port int) ([]platforms.TCPSocket, error) {
+	conns, err := platforms.ListProcessTreeEstablishedTCP(processTreePIDs(serverPID))
 	if err != nil {
 		return nil, err
 	}
-	out := make([]tcpEstablishedConn, 0, len(conns))
+	out := make([]platforms.TCPSocket, 0, len(conns))
 	for _, c := range conns {
-		if c.localPort == port && c.remotePort > 0 && c.remoteIP.IsValid() {
+		if c.LocalPort == port && c.RemotePort > 0 && c.RemoteIP.IsValid() {
 			out = append(out, c)
 		}
 	}
 	return out, nil
 }
 
-func hasExternalPeer(conns []tcpEstablishedConn, own map[int]struct{}) bool {
+func hasExternalPeer(conns []platforms.TCPSocket, own map[int]struct{}) bool {
 	for _, c := range conns {
-		if !isLoopbackIP(c.remoteIP) {
+		if !isLoopbackIP(c.RemoteIP) {
 			return true
 		}
-		if _, isOwn := own[c.remotePort]; !isOwn {
+		if _, isOwn := own[c.RemotePort]; !isOwn {
 			return true
 		}
 	}

@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	resourceWindow        = 600
-	modelDiscoveryEntries = 4096
-	modelDiscoveryDepth   = 4
+	resourceWindow          = 600
+	maxTotalResourceSamples = 1200
+	modelDiscoveryEntries   = 4096
+	modelDiscoveryDepth     = 4
 )
 
 func (a *aggregate) resources(records []evidence.Record) []ResourceSample {
@@ -104,15 +105,28 @@ func cpuPercent(current, previous object, maximumGap int64) (*float64, *string) 
 func appendResources(dst, points []ResourceSample) []ResourceSample {
 	all := append(dst, points...)
 	counts, keep := map[ResourceSource]int{}, make([]bool, len(all))
+	kept := 0
 	for i := len(all) - 1; i >= 0; i-- {
+		if kept >= maxTotalResourceSamples {
+			break
+		}
+		if counts[all[i].Source] >= resourceWindow {
+			continue
+		}
 		counts[all[i].Source]++
-		keep[i] = counts[all[i].Source] <= resourceWindow
+		keep[i] = true
+		kept++
 	}
 	retained := all[:0]
 	for i, point := range all {
 		if keep[i] {
 			retained = append(retained, point)
 		}
+	}
+	if cap(retained) > maxTotalResourceSamples*2 {
+		shrunk := make([]ResourceSample, len(retained))
+		copy(shrunk, retained)
+		return shrunk
 	}
 	return retained
 }

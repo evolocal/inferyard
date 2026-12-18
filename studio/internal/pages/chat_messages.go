@@ -106,25 +106,31 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 	reduced := !motionAnimated()
 
 	thinkText := strings.TrimLeft(msg.Thinking, " \t\r\n")
+	thinkKey := "chat-think-" + msg.ID
 	var thinkBuf *design.StreamBuffer
-	if thinkText != "" || isThinking {
-		thinkBuf = s.streams.Sync("chat-think-"+msg.ID, design.StreamConfig{
-			Effect: design.StreamEffectDecode,
-			Unit:   design.StreamUnitLetter,
-		}, thinkText, isThinking)
-	} else {
-		thinkBuf = s.streams.FinishIfExists("chat-think-" + msg.ID)
+	if isThinking || s.streams.Has(thinkKey) {
+		if thinkText != "" || isThinking {
+			thinkBuf = s.streams.Sync(thinkKey, design.StreamConfig{
+				Effect: design.StreamEffectDecode,
+				Unit:   design.StreamUnitLetter,
+			}, thinkText, isThinking)
+		} else {
+			thinkBuf = s.streams.FinishIfExists(thinkKey)
+		}
 	}
 
 	bodyText := pick(strings.TrimSpace(msg.Content) != "", msg.Content, "")
+	bodyKey := "chat-body-" + msg.ID
 	var bodyBuf *design.StreamBuffer
-	if bodyText != "" || isStreamingBody {
-		bodyBuf = s.streams.Sync("chat-body-"+msg.ID, design.StreamConfig{
-			Effect: design.StreamEffectBlurIn,
-			Unit:   design.StreamUnitWord,
-		}, bodyText, isStreamingBody)
-	} else {
-		bodyBuf = s.streams.FinishIfExists("chat-body-" + msg.ID)
+	if isStreamingBody || s.streams.Has(bodyKey) {
+		if bodyText != "" || isStreamingBody {
+			bodyBuf = s.streams.Sync(bodyKey, design.StreamConfig{
+				Effect: design.StreamEffectBlurIn,
+				Unit:   design.StreamUnitWord,
+			}, bodyText, isStreamingBody)
+		} else {
+			bodyBuf = s.streams.FinishIfExists(bodyKey)
+		}
 	}
 
 	if msg.Status == core.ChatStatusDone && bodyBuf != nil && bodyBuf.ConsumeCompletionAnnouncement() {
@@ -133,12 +139,12 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 
 	msgBusy := isActive || (thinkBuf != nil && !thinkBuf.Settled()) || (bodyBuf != nil && !bodyBuf.Settled())
 	now := c.Now()
-	visibleBody := ""
+	visibleBody := bodyText
 	if bodyBuf != nil {
 		visibleBody = bodyBuf.VisibleText()
 	}
 	hasVisibleBody := strings.TrimSpace(visibleBody) != ""
-	hasThinkBlock := thinkBuf != nil && thinkText != ""
+	hasThinkBlock := thinkText != "" && (thinkBuf != nil || !isThinking)
 
 	var waitBuf *design.StreamBuffer
 	var waitKey string
@@ -225,10 +231,15 @@ func (s *viewState) renderChatAssistantMessage(msg *core.ChatMessage, isLast boo
 func (s *viewState) renderChatThinkingBlock(msg *core.ChatMessage, thinkBuf *design.StreamBuffer, reduced bool) {
 	t := tokens()
 	isThinking := msg.Status == core.ChatStatusThinking
-	visibleThink := thinkBuf.VisibleText()
+	visibleThink := strings.TrimLeft(msg.Thinking, " \t\r\n")
+	settled := true
+	if thinkBuf != nil {
+		visibleThink = thinkBuf.VisibleText()
+		settled = thinkBuf.Settled()
+	}
 	hasVisibleThink := strings.TrimSpace(visibleThink) != ""
 
-	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !thinkBuf.Settled()
+	expanded := s.chatThinkingExpanded(msg.ID) || isThinking || !settled
 	title := tr("chat.thinking.header")
 	if isThinking {
 		if msg.Metrics.ThinkingMs >= 100 {

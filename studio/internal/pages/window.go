@@ -72,13 +72,21 @@ func (s *viewState) bindWindowLifecycle(title string, hooks []WindowHooks, initT
 	s.shell, s.win = shell, w
 	offLocale := s.bindWindowHooks(w, hooks, initTray)
 	offHide := w.OnHide(func() {
+		s.windowHidden.Store(true)
 		if s.openedReport != nil {
 			s.openedReport.releaseSVGStage()
 		}
 		s.releasePelicanSVGStage()
 	})
 	offShow := w.OnShow(func() {
-		if (s.selected == "reports" && s.openedReport != nil) ||
+		s.windowHidden.Store(false)
+		pendingMask, chatDirty, dirty := s.takeHiddenPending()
+		if (pendingMask != refreshNone || chatDirty) && s.service != nil {
+			go s.flushHiddenCatchUp(pendingMask, chatDirty)
+			return
+		}
+		if dirty ||
+			(s.selected == "reports" && s.openedReport != nil) ||
 			(s.selected == "leaderboard" && s.community.leaderboard.lightboxOpen) {
 			w.Update(s.notifyAsync)
 		}
@@ -140,6 +148,12 @@ func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
 
 func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint64, bool) {
 	events, reset, next := s.service.Bus.After(cursor)
+	if s.windowHidden.Load() {
+		if len(events) > 0 || reset {
+			s.recordHiddenWake(events, reset)
+		}
+		return next, true
+	}
 	update := s.captureBusWakeUpdate(events)
 	if update.hasWork() {
 		if ctx.Err() != nil {
@@ -149,7 +163,7 @@ func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint
 	}
 	if mask := refreshMaskFor(events, reset); mask != refreshNone {
 		s.refreshMask(mask)
-	} else if len(events) > 0 {
+	} else if len(events) > 0 && eventsNeedRuntimeSlicePoll(events) {
 		s.pollRuntimeSliceSerialized()
 	}
 	return next, true
@@ -160,7 +174,7 @@ func (s *viewState) startEventBusLoop(ctx context.Context) {
 	go func() {
 		defer off()
 		s.bootstrap()
-		s.refreshMask(refreshAll)
+		s.hydrateAfterBootstrap()
 		for {
 			select {
 			case <-ctx.Done():

@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"encoding/json"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -26,18 +27,48 @@ type nodeStateSnapshot struct {
 	unifiedReports  []core.UnifiedReportSummary
 }
 
+func nodeJobEventTerminal(raw json.RawMessage) bool {
+	var payload struct {
+		Job struct {
+			State string `json:"state"`
+		} `json:"job"`
+		State string `json:"state"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		return false
+	}
+	state := strings.TrimSpace(payload.Job.State)
+	if state == "" {
+		state = strings.TrimSpace(payload.State)
+	}
+	return terminal(state)
+}
+
+func nodeJobEventProgressOnly(raw json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	_, hasProgress := fields["progress"]
+	_, hasJob := fields["job"]
+	return hasProgress && !hasJob
+}
+
 func nodeEventsPlan(events []core.Event) (syncNodes, syncReports, openAdd, clearRemoteExcl bool) {
 	for _, event := range events {
 		switch event.Type {
 		case "node.pairing_requested":
 			openAdd, syncNodes = true, true
-		case "node.download.updated":
-			syncNodes = true
 		case "remote_report.imported":
 			syncNodes, syncReports, clearRemoteExcl = true, true, true
+		case "node.job.updated":
+			syncNodes = true
+			if nodeJobEventTerminal(event.Data) {
+				syncReports = true
+			}
 		default:
 			if strings.HasPrefix(event.Type, "node.") {
-				syncNodes, syncReports = true, true
+				syncNodes = true
 			}
 		}
 	}

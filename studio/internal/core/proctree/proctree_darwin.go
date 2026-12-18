@@ -255,9 +255,9 @@ func tableViaPS() ([]Row, error) {
 	return rows, nil
 }
 
-// Table returns a snapshot of accessible processes with PID, PPID, and PGID on macOS
+// tableRaw returns an uncached snapshot of accessible processes with PID, PPID, and PGID on macOS
 // via libproc, falling back to /bin/ps only if libproc fails.
-func Table() ([]Row, error) {
+func tableRaw() ([]Row, error) {
 	rows, err := tableViaLibproc()
 	if err == nil {
 		return rows, nil

@@ -19,6 +19,9 @@ const (
 type sweepReport struct {
 	ReportPath, RunID, Exclusivity string
 	Metrics                        ReportCompareMetrics
+	HasTuningSnapshot              bool
+	StartupObs                     map[string]any
+	MeasurementContext             map[string]any
 }
 
 type sweepTarget interface {
@@ -193,11 +196,16 @@ func (t localSweepTarget) RunComplete(runPath string) (bool, *ApiError) {
 }
 
 func (t localSweepTarget) Report(ctx context.Context, runPath string) (sweepReport, *ApiError) {
-	summary, apiErr := t.s.createReport(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
+	summary, repRes, apiErr := t.s.createReportDetailed(ctx, CreateReportRequest{RunPaths: []string{runPath}}, ReportEventSourceSweep)
 	if apiErr != nil {
 		return sweepReport{}, apiErr
 	}
 	out := sweepReport{ReportPath: summary.Path, Exclusivity: t.s.ReportExclusivity(summary.Path)}
+	if len(repRes.TrialTuning) > 0 {
+		out.HasTuningSnapshot = true
+		out.StartupObs = repRes.TrialTuning[0].StartupParameters
+		out.MeasurementContext = repRes.TrialTuning[0].MeasurementContext
+	}
 	idx, apiErr := t.s.ReportIndex(summary.Path)
 	return populateSweepReportFromIndex(out, idx, apiErr)
 }

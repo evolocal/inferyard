@@ -217,6 +217,14 @@ func findActivePartFile(dir string) (string, int64, bool) {
 }
 
 func (s *Service) pollModelDownloadPart(d *downloadEntry, streamSeen *atomic.Bool, window *[]partReading) {
+	if streamSeen.Load() {
+		s.mu.Lock()
+		hasFileName := d.Task.FileName != nil
+		s.mu.Unlock()
+		if hasFileName {
+			return
+		}
+	}
 	name, size, ok := findActivePartFile(d.Task.OutDir)
 	if !ok {
 		return
@@ -287,6 +295,7 @@ func (s *Service) finishModelDownloadLocked(ctx context.Context, d *downloadEntr
 			d.Task.Stage, d.Task.Result, d.Task.DownloadedBytes, d.Task.State = "", &res, res.Bytes, "done"
 		}
 	}
+	s.pruneTerminalDownloadsLocked()
 	s.Bus.Publish("download.state", map[string]any{"task": clone(d.Task)})
 	return d.Task.State == "done"
 }

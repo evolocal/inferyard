@@ -22,12 +22,13 @@ const (
 
 // InspectDeviceOptions configures InspectDevice (matching device-check CLI flags).
 type InspectDeviceOptions struct {
-	ModelsRoots   []string
-	NoModelsRoots bool
-	DiskPath      string
-	ModelPath     string
-	OutDir        string
-	OnPreliminary func(details map[string]any)
+	ModelsRoots      []string
+	NoModelsRoots    bool
+	DiskPath         string
+	ModelPath        string
+	OutDir           string
+	OnPreliminary    func(details map[string]any)
+	PreScannedModels []map[string]any
 }
 
 // DeviceCheckExecution holds the structured command result for device-check.

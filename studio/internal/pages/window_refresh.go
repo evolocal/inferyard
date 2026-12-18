@@ -10,12 +10,15 @@ import (
 )
 
 type bgRefreshCache struct {
-	rootsKey    string
-	cleanSeq    uint64
-	initialized bool
-	history     core.RunHistoryResponse
-	reports     []core.ReportSummary
-	progress    *inferyard.WorkspaceProgress
+	rootsKey       string
+	cleanSeq       uint64
+	initialized    bool
+	bootstrapEpoch uint64
+	bootstrapReady core.Readiness
+	bootstrapTasks []core.RunTask
+	history        core.RunHistoryResponse
+	reports        []core.ReportSummary
+	progress       *inferyard.WorkspaceProgress
 }
 
 func refreshRootsKey(eff core.EffectiveSettings) string {
@@ -107,8 +110,16 @@ func (s *viewState) bootstrap() {
 	if s.ctx.Err() != nil {
 		return
 	}
-	probingServe := ready.CLI.Status == "ok"
-	eagerVerify := probingServe && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
+	s.bgRefresh = bgRefreshCache{
+		rootsKey:       refreshRootsKey(settings.Effective),
+		cleanSeq:       s.cleanArtifactsSeq.Load(),
+		initialized:    true,
+		bootstrapEpoch: settingsEpoch,
+		bootstrapReady: ready,
+		bootstrapTasks: tasks,
+	}
+	serveSupported := s.service.ServeSupported(s.ctx)
+	eagerVerify := ready.CLI.Status == "ok" && s.win != nil && hasUnverifiedLocalEngine(registry, checks)
 	s.updateView(func() {
 		if (s.ctx != nil && s.ctx.Err() != nil) || !s.refreshBatchCurrent(settingsEpoch) || s.loaded {
 			return
@@ -123,6 +134,11 @@ func (s *viewState) bootstrap() {
 		s.sweeps = pick[[]core.SweepRecord](sweepsErr == nil, sweeps, nil)
 		s.markSweepsChanged()
 		s.registry, s.checks = registry, checks
+		s.reconcileSelectedEngine("")
+		s.reconcileSelectedModel("")
+		if s.engine == "" {
+			s.model = ""
+		}
 		s.applyServiceStateSnapshot(svcSnap)
 		s.applyChatSnapshot(chatSnap)
 		s.applyUpdateState(updateState)
@@ -134,32 +150,105 @@ func (s *viewState) bootstrap() {
 		if eagerVerify {
 			s.lastEngineVerification = time.Now()
 		}
-		s.serveProbing, s.hydrating, s.refreshing, s.loaded = probingServe, true, true, true
+		s.serveSupported, s.serveProbing, s.hydrating, s.refreshing, s.loaded = serveSupported, false, true, true, true
 	})
-	if probingServe && s.win != nil {
-		s.startBootstrapProbes(settingsEpoch, eagerVerify)
+	if eagerVerify && s.win != nil {
+		go s.service.VerifyEngines()
 	}
 }
 
-func (s *viewState) startBootstrapProbes(settingsEpoch uint64, eagerVerify bool) {
-	svc, ctx := s.service, s.ctx
-	if eagerVerify {
-		go svc.VerifyEngines()
+// hydrateAfterBootstrap loads only the heavy Phase-2 data (history, reports,
+// workspace progress, model evidence, and dashboard binding) not already
+// populated by bootstrap(), avoiding a redundant full refreshAll pass on startup.
+func (s *viewState) hydrateAfterBootstrap() {
+	if s.service == nil {
+		return
 	}
+	s.refreshMu.Lock()
+	if s.ctx == nil || s.ctx.Err() != nil {
+		s.refreshMu.Unlock()
+		return
+	}
+	if !s.bgRefresh.initialized || s.settingsSequence() != s.bgRefresh.bootstrapEpoch {
+		s.refreshMu.Unlock()
+		s.refreshMask(refreshAll)
+		return
+	}
+	epoch := s.bgRefresh.bootstrapEpoch
+	ready := s.bgRefresh.bootstrapReady
+	tasks := s.bgRefresh.bootstrapTasks
+	s.detailMu.Lock()
+	reqID, reqSweep := s.requestedDetail, s.requestedSweepID
+	s.detailMu.Unlock()
+	batch := refreshBatch{
+		epoch:         epoch,
+		mask:          refreshHistory | refreshReports | refreshProgress,
+		ready:         ready,
+		tasks:         tasks,
+		id:            reqID,
+		openedSweepID: reqSweep,
+	}
+	needProgress := activeRunTask(tasks) == nil
+	var wg sync.WaitGroup
+	wg.Add(3)
 	go func() {
-		if ctx.Err() != nil {
-			return
-		}
-		supported := svc.ServeSupported(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		s.updateView(func() {
-			if s.refreshBatchCurrent(settingsEpoch) {
-				s.serveSupported, s.serveProbing = supported, false
-			}
-		})
+		defer wg.Done()
+		batch.speedTasks, batch.speedHistoryError = s.service.ContextSpeedHistory()
 	}()
+	go func() {
+		defer wg.Done()
+		batch.history, batch.historyError = s.service.History()
+	}()
+	go func() {
+		defer wg.Done()
+		s.collectRefreshReportsStage(&batch)
+	}()
+	if needProgress && ready.CLI.Status == "ok" && ready.Workspace.Initialized {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			batch.progress, batch.progressError = s.service.ProgressCached(s.ctx)
+		}()
+	}
+	if reqID != "" || activeRunTask(tasks) != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.collectRefreshTaskDetails(&batch)
+		}()
+	}
+	wg.Wait()
+	s.commitBgRefreshStage(&batch, needProgress)
+	s.collectRefreshRegistryAndDashboard(&batch)
+	s.refreshMu.Unlock()
+	if s.ctx.Err() != nil {
+		return
+	}
+	svc := s.service
+	s.updateView(func() {
+		if s.ctx != nil && s.ctx.Err() != nil {
+			return
+		}
+		s.refreshing = false
+		if !s.refreshBatchCurrent(batch.epoch) {
+			if svc != nil && !s.isHeadlessView() {
+				s.scheduleStaleRefreshRetry(refreshAll)
+			}
+			return
+		}
+		if batch.activeRunDetail != nil || batch.detail != nil || batch.detailError != nil {
+			s.applyHydratedTaskDetails(batch)
+		}
+		s.applyRefreshHistoryAndReports(batch, batch.mask)
+		s.progress = batch.progress.Progress
+		s.applyDashboard(batch.dashboard, batch.progressError)
+		s.hydrating = false
+		s.loaded = true
+		s.syncDiscoveryForReadyCLI(batch.ready)
+		if svc != nil && s.shouldVerifyEngines(false, s.engineVerifyVisible(), time.Now()) {
+			go svc.VerifyEngines()
+		}
+	})
 }
 
 func (s *viewState) refresh(full bool) {
@@ -196,7 +285,7 @@ func (s *viewState) refreshMask(mask refreshMask) {
 
 	// Stage 2 (parallel): strictly disjoint fields of batch, zero writes to s.bgRefresh.
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		s.collectRefreshSweepsAndDetails(&batch)
@@ -205,16 +294,19 @@ func (s *viewState) refreshMask(mask refreshMask) {
 		defer wg.Done()
 		s.collectRefreshProgressAndRuntimeStage(&batch, needProgress, cachedProgress)
 	}()
-	go func() {
-		defer wg.Done()
-		// Pre-warm Registry in parallel with History/AllReports when refreshRegistry is requested,
-		// so Stage 3 RegistryAndEvidence hits the warm cache and EngineUpdateStatus reuses it.
-		if mask&refreshRegistry != 0 {
-			_ = s.service.Registry()
-		}
-		engineUpdateStatus := s.service.EngineUpdateStatus()
-		batch.engineUpdates, batch.engineUpdateStatus = engineUpdateStatus.Updates, engineUpdateStatus
-	}()
+	if mask&(refreshRegistry|refreshEngineVfy) != 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// Pre-warm Registry in parallel with History/AllReports when refreshRegistry is requested,
+			// so Stage 3 RegistryAndEvidence hits the warm cache and EngineUpdateStatus reuses it.
+			if mask&refreshRegistry != 0 {
+				_ = s.service.Registry()
+			}
+			engineUpdateStatus := s.service.EngineUpdateStatus()
+			batch.engineUpdates, batch.engineUpdateStatus = engineUpdateStatus.Updates, engineUpdateStatus
+		}()
+	}
 	if mask&refreshHistory != 0 {
 		wg.Add(2)
 		go func() {

@@ -9,7 +9,36 @@ import (
 	"strings"
 )
 
-const studioDirtyRecoveryNote = "studio_replaced_service_process"
+const (
+	studioDirtyRecoveryNote       = "studio_replaced_service_process"
+	maxRetainedTerminalRunDetails = 8
+)
+
+func trimRunProgressForRetention(p *RunProgress) *RunProgress {
+	if p == nil {
+		return nil
+	}
+	trimmed := lightweightRunProgress(p)
+	return &trimmed
+}
+
+func (s *Service) pruneTerminalRunsLocked() {
+	terminalSeen := 0
+	for i := len(s.runs) - 1; i >= 0; i-- {
+		r := s.runs[i]
+		if r == nil || !terminal(r.Task.State) {
+			continue
+		}
+		terminalSeen++
+		if terminalSeen <= maxRetainedTerminalRunDetails {
+			continue
+		}
+		r.Resources = nil
+		if r.Progress != nil {
+			r.Progress = trimRunProgressForRetention(r.Progress)
+		}
+	}
+}
 
 type runEntry struct {
 	Task               RunTask
@@ -35,6 +64,7 @@ func (s *Service) enqueueRunsLocked(entries []*runEntry) []RunTask {
 		s.state(t)
 		out = append(out, clone(t.Task))
 	}
+	s.pruneTerminalRunsLocked()
 	s.signal()
 	return out
 }
@@ -218,6 +248,7 @@ func (s *Service) CancelRun(id string) (RunTask, *ApiError) {
 		if t.Task.Queued {
 			t.Task.State, t.Task.Queued, t.Task.FinishedAt = "cancelled", false, ptr(now())
 			cancelledQueued = t
+			s.pruneTerminalRunsLocked()
 		} else {
 			t.Task.State = "cancelling"
 			if t.cancel != nil {

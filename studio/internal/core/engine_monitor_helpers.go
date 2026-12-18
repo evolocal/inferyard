@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+const (
+	engineInitialProbeInterval = 50 * time.Millisecond
+	engineMinStartProbeTick    = 25 * time.Millisecond
+	engineStartupTreeWarmup    = 3 * time.Second
+	engineActiveTreeInterval   = 500 * time.Millisecond
+	engineIdleTreeInterval     = 4 * time.Second
+)
+
 type engineMonitorLoop struct {
 	service           *Service
 	entry             *engineEntry
@@ -24,6 +32,7 @@ type engineMonitorLoop struct {
 	probeInFlight     bool
 	useModelsFallback bool
 	startedAt         time.Time
+	runningSince      time.Time
 	deadline          time.Time
 	probeInterval     time.Duration
 	ticker            *time.Ticker
@@ -37,7 +46,7 @@ func newEngineMonitorLoop(s *Service, e *engineEntry, endpoint string) *engineMo
 	go func() { waitCh <- e.cmd.Wait() }()
 	probeCtx, cancelProbe := context.WithCancel(context.Background())
 	startedAt := time.Now()
-	probeInterval := time.Millisecond
+	probeInterval := engineInitialProbeInterval
 	treeInterval := 2 * time.Second
 	return &engineMonitorLoop{
 		service:       s,
@@ -212,6 +221,20 @@ func (m *engineMonitorLoop) handleProcessExit(waitErr error) {
 	m.finish("failed", engineExitedError(logPath))
 }
 
+func (m *engineMonitorLoop) runningMemInterval() time.Duration {
+	if m.service != nil && m.service.runtimeMemInterval > 0 {
+		return m.service.runtimeMemInterval
+	}
+	return defaultRuntimeMemSampleInterval
+}
+
+func (m *engineMonitorLoop) desiredTreeInterval(activeRuns bool) time.Duration {
+	if activeRuns || m.runningSince.IsZero() || time.Since(m.runningSince) < engineStartupTreeWarmup {
+		return engineActiveTreeInterval
+	}
+	return engineIdleTreeInterval
+}
+
 func (m *engineMonitorLoop) handleProbeResult(probeRes engineHealthProbeResult) bool {
 	m.probeInFlight = false
 	if probeRes.useModelsFallback {
@@ -231,9 +254,11 @@ func (m *engineMonitorLoop) handleProbeResult(probeRes engineHealthProbeResult) 
 			m.entry.state.ServedModel = probeRes.loadedModel
 		}
 		m.service.publishEngineLocked(m.entry)
+		activeRuns := m.service.runsActiveLocked()
 		m.service.mu.Unlock()
-		m.setProbeInterval(time.Second)
-		m.setTreeInterval(500 * time.Millisecond)
+		m.runningSince = time.Now()
+		m.setProbeInterval(m.runningMemInterval())
+		m.setTreeInterval(m.desiredTreeInterval(activeRuns))
 		if m.entry.state.Local {
 			_ = m.service.refreshEntryTree(m.entry)
 		}
@@ -244,23 +269,28 @@ func (m *engineMonitorLoop) handleProbeResult(probeRes engineHealthProbeResult) 
 	if m.handleTimeout() {
 		return true
 	}
-	m.setProbeInterval(startingProbeInterval(time.Since(m.startedAt)))
+	m.setProbeInterval(max(startingProbeInterval(time.Since(m.startedAt)), engineMinStartProbeTick))
 	return false
 }
 
 func (m *engineMonitorLoop) handleTick() {
+	if m.probeInFlight {
+		return
+	}
 	m.service.mu.Lock()
 	starting, local, family, useMLXVLM := m.entry.state.State == "starting", m.entry.state.Local, m.entry.family, entryUsesMLXVLMServer(m.entry)
+	activeRuns := !starting && m.service.runsActiveLocked()
 	m.service.mu.Unlock()
 	if !starting {
-		m.setProbeInterval(time.Second)
-		m.setTreeInterval(500 * time.Millisecond)
+		if m.runningSince.IsZero() {
+			m.runningSince = time.Now()
+		}
+		m.setProbeInterval(m.runningMemInterval())
+		m.setTreeInterval(m.desiredTreeInterval(activeRuns))
 		m.service.maybeSampleRuntimeMemory(m.entry, &m.lastMemSample, false)
 		return
 	}
-	if !m.probeInFlight {
-		m.launchProbe(local, family, useMLXVLM)
-	}
+	m.launchProbe(local, family, useMLXVLM)
 }
 
 func (m *engineMonitorLoop) run() {

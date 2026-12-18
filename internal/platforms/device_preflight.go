@@ -126,10 +126,10 @@ func deviceNextSteps(recommendation map[string]any) []map[string]any {
 
 // InspectDeviceReport builds the device_preflight.v1 JSON document matching device_preflight.py:inspect_device.
 func InspectDeviceReport(ctx context.Context, roots []string, modelPath string, diskPath string) (map[string]any, error) {
-	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil)
+	return inspectDeviceReportWithHook(ctx, roots, modelPath, diskPath, nil, nil)
 }
 
-func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any)) (map[string]any, error) {
+func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath string, diskPath string, onPreliminary func(map[string]any), preScannedModels []map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -144,15 +144,24 @@ func inspectDeviceReportWithHook(ctx context.Context, roots []string, modelPath 
 		modelsErr error
 		wg        sync.WaitGroup
 	)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		models, modelsErr = DiscoverModels(ctx, roots, modelPath)
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = loadStarterCatalog()
-	}()
+	if preScannedModels != nil {
+		models = preScannedModels
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = loadStarterCatalog()
+		}()
+	} else {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			models, modelsErr = DiscoverModels(ctx, roots, modelPath)
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = loadStarterCatalog()
+		}()
+	}
 
 	hardware, err := HardwareSnapshot(ctx, diskPath)
 	wg.Wait()
@@ -264,7 +273,7 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 		return nil, err
 	}
 	roots, diskPath := deviceScanInputs(opts)
-	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary)
+	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary, opts.PreScannedModels)
 	if err != nil {
 		return nil, err
 	}

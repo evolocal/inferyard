@@ -41,18 +41,20 @@ func UnlockFile(f *os.File) {
 
 // IsolateProcess configures cmd with hidden window and detached process group creation flags.
 func IsolateProcess(cmd *exec.Cmd) error {
+	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: WindowsDetachedFlags}
 	return nil
 }
 
 // ConfigureSubprocessGroup hides the console window and sets a bounded wait delay on cmd.
 func ConfigureSubprocessGroup(cmd *exec.Cmd) {
+	InvalidateTableCache()
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	cmd.WaitDelay = 3 * time.Second
 }
 
-// Table snapshots running Windows processes using CreateToolhelp32Snapshot.
-func Table() ([]Row, error) {
+// tableRaw snapshots running Windows processes using CreateToolhelp32Snapshot.
+func tableRaw() ([]Row, error) {
 	snapshot, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, err

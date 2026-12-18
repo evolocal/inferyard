@@ -365,6 +365,15 @@ func (r *StreamRegistry) FlushFrame() {
 	})
 }
 
+// Has reports whether a StreamBuffer is currently registered for key.
+func (r *StreamRegistry) Has(key string) bool {
+	if r.buffers == nil {
+		return false
+	}
+	_, ok := r.buffers[key]
+	return ok
+}
+
 // IsActive reports whether the buffer for key exists and has not yet settled.
 func (r *StreamRegistry) IsActive(key string) bool {
 	if r.buffers == nil {

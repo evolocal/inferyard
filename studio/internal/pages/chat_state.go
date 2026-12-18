@@ -383,19 +383,7 @@ func (s *viewState) syncChatParamInputs() {
 	s.chat.maxTokensInput = fmt.Sprintf("%d", sess.Params.MaxTokens)
 }
 
-func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
-	if snap.Seq > 0 && snap.Seq < s.chat.appliedSeq {
-		return
-	}
-	if snap.Seq > 0 {
-		s.chat.appliedSeq = snap.Seq
-	}
-	wasStreaming := s.chat.streamingMsgID != ""
-	wasActiveStreaming := s.chatActiveSessionStreaming()
-	s.chat.sessions = snap.Sessions
-	s.chat.streamingSessionID = snap.StreamingSessionID
-	s.chat.streamingMsgID = snap.StreamingMessageID
-	s.reconcileActiveChatSession()
+func (s *viewState) finishChatStreamScrollUpdate(wasStreaming, wasActiveStreaming bool) {
 	sc := s.chat.scrollState()
 	curY, curMaxY := ui.Untrack(sc.Y), ui.Untrack(sc.MaxY)
 	pinned := s.chat.autoFollow || !wasStreaming || (!wasActiveStreaming && (curMaxY <= 4 || curMaxY-curY <= 4))
@@ -404,6 +392,44 @@ func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
 		s.chat.followSettleUntil = time.Time{}
 	}
 	s.bumpUIRev()
+}
+
+func (s *viewState) applyChatSessionDelta(sess core.ChatSession, streamSessID, streamMsgID string, seq uint64) bool {
+	if seq > 0 && seq < s.chat.appliedSeq {
+		return true
+	}
+	idx := -1
+	for i := range s.chat.sessions {
+		if s.chat.sessions[i].ID == sess.ID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	if seq > 0 {
+		s.chat.appliedSeq = seq
+	}
+	wasStreaming, wasActiveStreaming := s.chat.streamingMsgID != "", s.chatActiveSessionStreaming()
+	s.chat.sessions[idx] = sess
+	s.chat.streamingSessionID, s.chat.streamingMsgID = streamSessID, streamMsgID
+	s.finishChatStreamScrollUpdate(wasStreaming, wasActiveStreaming)
+	return true
+}
+
+func (s *viewState) applyChatSnapshot(snap core.ChatSnapshot) {
+	if snap.Seq > 0 && snap.Seq < s.chat.appliedSeq {
+		return
+	}
+	if snap.Seq > 0 {
+		s.chat.appliedSeq = snap.Seq
+	}
+	wasStreaming, wasActiveStreaming := s.chat.streamingMsgID != "", s.chatActiveSessionStreaming()
+	s.chat.sessions = snap.Sessions
+	s.chat.streamingSessionID, s.chat.streamingMsgID = snap.StreamingSessionID, snap.StreamingMessageID
+	s.reconcileActiveChatSession()
+	s.finishChatStreamScrollUpdate(wasStreaming, wasActiveStreaming)
 }
 
 func (s *viewState) syncChatTargetForSession(sess *core.ChatSession) {
@@ -437,47 +463,4 @@ func (s *viewState) reconcileActiveChatSession() {
 	if !s.chat.paramsOpen {
 		s.syncChatParamInputs()
 	}
-}
-
-func (s *viewState) chatIsCopied(key string) bool {
-	if s.chat.copiedKey != key || s.chat.copiedUntil.IsZero() {
-		return false
-	}
-	return time.Now().Before(s.chat.copiedUntil)
-}
-
-func (s *viewState) chatMarkCopiedLocal(key string) {
-	s.chat.copiedKey = key
-	s.chat.copiedUntil = time.Now().Add(1500 * time.Millisecond)
-	s.chat.copyTimerSeq++
-	seq := s.chat.copyTimerSeq
-	time.AfterFunc(1500*time.Millisecond, func() {
-		s.updateViewIfActive(func() {
-			if s.chat.copyTimerSeq == seq && s.chat.copiedKey == key {
-				s.chat.copiedKey = ""
-				s.chat.copiedUntil = time.Time{}
-			}
-		})
-	})
-}
-
-func (s *viewState) chatCopyText(key, text string) {
-	s.copyToClipboard(text, tr("chat.toast.copied"), tr("chat.toast.copy_failed"), func() {
-		s.chatMarkCopiedLocal(key)
-	})
-}
-
-func formatChatCodeBody(raw string) string {
-	return strings.ReplaceAll(raw, "\t", "    ")
-}
-
-func formatContextK(tokens int) string {
-	if tokens >= 1024 {
-		k := float64(tokens) / 1024.0
-		if tokens%1024 == 0 {
-			return fmt.Sprintf("%dK", tokens/1024)
-		}
-		return fmt.Sprintf("%.1fK", k)
-	}
-	return fmt.Sprintf("%d", tokens)
 }

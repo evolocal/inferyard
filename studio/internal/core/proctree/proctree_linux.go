@@ -92,8 +92,8 @@ func ReadGroup(pid int64) (int64, error) {
 	return actual, nil
 }
 
-// Table returns a snapshot of all readable processes with PID, PPID, and PGID from /proc on Linux.
-func Table() ([]Row, error) {
+// tableRaw returns an uncached snapshot of all readable processes with PID, PPID, and PGID from /proc on Linux.
+func tableRaw() ([]Row, error) {
 	dir, err := os.Open("/proc")
 	if err != nil {
 		return nil, err

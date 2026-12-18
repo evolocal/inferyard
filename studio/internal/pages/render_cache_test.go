@@ -223,10 +223,18 @@ func TestOpenReportAtRunHitsCachedFastPathForRemoteReport(t *testing.T) {
 	svc, cleanup := ws.newService(t)
 	defer cleanup()
 
-	// Warm core report cache via AllReports.
+	// Warm core report metadata cache via AllReports and warm the target remote
+	// report inside the bounded full-body LRU cache.
 	reps, apiErr := svc.AllReports()
 	if apiErr != nil || len(reps) != ws.wantLocalReps+ws.wantRemoteReps {
 		t.Fatalf("AllReports failed: len=%d err=%+v", len(reps), apiErr)
+	}
+	nodeID, remoteRepID, ok := remoteReportReferenceParts(ws.remoteReportRef)
+	if !ok {
+		t.Fatalf("invalid remote report ref: %q", ws.remoteReportRef)
+	}
+	if _, apiErr := svc.RemoteReportIndex(nodeID, remoteRepID); apiErr != nil {
+		t.Fatalf("RemoteReportIndex failed: %+v", apiErr)
 	}
 
 	// Case 1: summary already carries remote exclusivity -> opens synchronously without async fetch.

@@ -102,9 +102,50 @@ func (s *Service) prepareDownloadEnv(kind string) (UserSettings, string, *ApiErr
 	return u, root, nil
 }
 
+const maxTerminalDownloads = 50
+
+func (s *Service) pruneTerminalDownloadsLocked() {
+	if len(s.downloads) <= maxTerminalDownloads {
+		return
+	}
+	keep := make([]bool, len(s.downloads))
+	terminalSeen := 0
+	dropped := 0
+	for i := len(s.downloads) - 1; i >= 0; i-- {
+		d := s.downloads[i]
+		if d == nil {
+			dropped++
+			continue
+		}
+		if d.Task.State == "downloading" {
+			keep[i] = true
+			continue
+		}
+		terminalSeen++
+		if terminalSeen <= maxTerminalDownloads {
+			keep[i] = true
+		} else {
+			dropped++
+		}
+	}
+	if dropped == 0 {
+		return
+	}
+	w := 0
+	for i, d := range s.downloads {
+		if keep[i] {
+			s.downloads[w] = d
+			w++
+		}
+	}
+	clear(s.downloads[w:])
+	s.downloads = s.downloads[:w]
+}
+
 func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
 	advanceDownloadProgress(&d.Task, d.Task)
 	s.downloads = append(s.downloads, d)
+	s.pruneTerminalDownloadsLocked()
 	snap := clone(d.Task)
 	s.Bus.Publish("download.state", map[string]any{"task": snap})
 	return snap

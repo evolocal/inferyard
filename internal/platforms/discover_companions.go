@@ -6,10 +6,12 @@ import (
 	"inferyard/internal/config"
 )
 
-func collectStandaloneCompanionTargets(paths []string) map[string]bool {
+func collectStandaloneCompanionTargets(paths []string) (map[string]bool, map[string]config.ResolvedModelCompanions) {
 	targets := map[string]bool{}
+	resolved := make(map[string]config.ResolvedModelCompanions, len(paths))
 	for _, p := range paths {
 		comp := config.ResolveModelCompanions(p)
+		resolved[p] = comp
 		for _, cp := range comp.PresentPaths {
 			targets[safeResolveText(cp)] = true
 		}
@@ -17,11 +19,10 @@ func collectStandaloneCompanionTargets(paths []string) map[string]bool {
 			targets[safeResolveText(rp)] = true
 		}
 	}
-	return targets
+	return targets, resolved
 }
 
-func applyStandaloneCompanionInfo(modelPath, resolved string, info map[string]any, files *[]ggufFileSize) {
-	comp := config.ResolveModelCompanions(modelPath)
+func applyStandaloneCompanionInfo(comp config.ResolvedModelCompanions, resolved string, info map[string]any, files *[]ggufFileSize) {
 	if len(comp.Declared) == 0 {
 		return
 	}

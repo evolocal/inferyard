@@ -92,19 +92,13 @@ func engineReadableName(enginePath, folder, sourceURL string) string {
 				folder = cmp.Or(folder, filepath.Base(root))
 			}
 		}
-		if raw, err := os.ReadFile(filepath.Join(root, "engine-prepare.json")); err == nil {
-			var doc struct {
-				SourceURL string `json:"source_url"`
-				Out       string `json:"out"`
-			}
-			if json.Unmarshal(raw, &doc) == nil && (doc.SourceURL != "" || doc.Out != "") {
-				prepareURL, prepareOut = doc.SourceURL, doc.Out
-				if folder == "" {
-					if prepareOut != "" {
-						folder = filepath.Base(prepareOut)
-					} else {
-						folder = filepath.Base(root)
-					}
+		if meta, ok := readEnginePrepareMetaCached(filepath.Join(root, "engine-prepare.json")); ok && (meta.sourceURL != "" || meta.out != "") {
+			prepareURL, prepareOut = meta.sourceURL, meta.out
+			if folder == "" {
+				if prepareOut != "" {
+					folder = filepath.Base(prepareOut)
+				} else {
+					folder = filepath.Base(root)
 				}
 			}
 		}
