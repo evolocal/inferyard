@@ -27,6 +27,17 @@ var (
 	ErrClosed = errors.New("store: database is closed")
 )
 
+// IsClosedError reports whether err indicates the underlying store or database/sql pool was closed.
+func IsClosedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrClosed) {
+		return true
+	}
+	return strings.Contains(err.Error(), "sql: database is closed")
+}
+
 // Budget enforces explicit upper bounds on rows and bytes loaded from SQLite to prevent OOM.
 type Budget struct {
 	MaxRows  int

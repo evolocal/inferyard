@@ -42,6 +42,7 @@ type RunRecord struct {
 	Completeness       string
 	StopReason         string
 	Sealed             bool
+	TelemetryIndexed   bool
 	ResumableByEvents  bool
 	IsContextSpeed     bool
 	PassedCases        int64
@@ -140,6 +141,7 @@ type RunSealParams struct {
 	FinishedAt         string
 	ScorerVersion      string
 	BundleVersion      string
+	TelemetryIndexed   bool
 	ResumableByEvents  bool
 	L05StatsJSON       string
 	StartupParamsJSON  string
@@ -182,7 +184,7 @@ const runColumns = `
 	context_size, reasoning_mode,
 	kind, relation, parent_run_id, trial_id, plan_sha256, execution_mode,
 	diagnostic, scorer_version,
-	status, completeness, stop_reason, sealed, resumable_by_events, is_context_speed,
+	status, completeness, stop_reason, sealed, telemetry_indexed, resumable_by_events, is_context_speed,
 	passed_cases, valid_cases, total_cases, pass_rate,
 	decode_tps, output_tps, prefill_tps,
 	latency_p50_ms, latency_p95_ms, peak_memory_bytes, peak_gpu_memory_bytes,
@@ -229,7 +231,7 @@ func normalizeRunDefaults(r *RunRecord) {
 
 func scanRunRow(scan func(dest ...any) error) (RunRecord, error) {
 	var r RunRecord
-	var diagInt, sealedInt, resumableInt, ctxSpeedInt int
+	var diagInt, sealedInt, telemetryIndexedInt, resumableInt, ctxSpeedInt int
 	var passRate, decodeTPS, outputTPS, prefillTPS, latP50, latP95 sql.NullFloat64
 	var peakMem, peakGPU sql.NullInt64
 	err := scan(
@@ -240,7 +242,7 @@ func scanRunRow(scan func(dest ...any) error) (RunRecord, error) {
 		&r.ContextSize, &r.ReasoningMode,
 		&r.Kind, &r.Relation, &r.ParentRunID, &r.TrialID, &r.PlanSHA256, &r.ExecutionMode,
 		&diagInt, &r.ScorerVersion,
-		&r.Status, &r.Completeness, &r.StopReason, &sealedInt, &resumableInt, &ctxSpeedInt,
+		&r.Status, &r.Completeness, &r.StopReason, &sealedInt, &telemetryIndexedInt, &resumableInt, &ctxSpeedInt,
 		&r.PassedCases, &r.ValidCases, &r.TotalCases, &passRate,
 		&decodeTPS, &outputTPS, &prefillTPS,
 		&latP50, &latP95, &peakMem, &peakGPU,
@@ -254,6 +256,7 @@ func scanRunRow(scan func(dest ...any) error) (RunRecord, error) {
 	}
 	r.Diagnostic = diagInt != 0
 	r.Sealed = sealedInt != 0
+	r.TelemetryIndexed = telemetryIndexedInt != 0
 	r.ResumableByEvents = resumableInt != 0
 	r.IsContextSpeed = ctxSpeedInt != 0
 	r.PassRate = nullFloatPtr(passRate)
@@ -400,7 +403,7 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 				context_size, reasoning_mode,
 				kind, relation, parent_run_id, trial_id, plan_sha256, execution_mode,
 				diagnostic, scorer_version,
-				status, completeness, stop_reason, sealed, resumable_by_events, is_context_speed,
+				status, completeness, stop_reason, sealed, telemetry_indexed, resumable_by_events, is_context_speed,
 				passed_cases, valid_cases, total_cases, pass_rate,
 				decode_tps, output_tps, prefill_tps,
 				latency_p50_ms, latency_p95_ms, peak_memory_bytes, peak_gpu_memory_bytes,
@@ -416,7 +419,7 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 				?, ?,
 				?, ?, ?, ?, ?, ?,
 				?, ?,
-				?, ?, ?, ?, ?, ?,
+				?, ?, ?, ?, ?, ?, ?,
 				?, ?, ?, ?,
 				?, ?, ?,
 				?, ?, ?, ?,
@@ -452,6 +455,7 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 				completeness = excluded.completeness,
 				stop_reason = excluded.stop_reason,
 				sealed = excluded.sealed,
+				telemetry_indexed = excluded.telemetry_indexed,
 				resumable_by_events = excluded.resumable_by_events,
 				is_context_speed = excluded.is_context_speed,
 				passed_cases = excluded.passed_cases,
@@ -485,7 +489,7 @@ func (w *WorkspaceDB) UpsertRun(ctx context.Context, r RunRecord) error {
 			r.ContextSize, r.ReasoningMode,
 			r.Kind, r.Relation, r.ParentRunID, r.TrialID, r.PlanSHA256, r.ExecutionMode,
 			boolToInt(r.Diagnostic), r.ScorerVersion,
-			r.Status, r.Completeness, r.StopReason, boolToInt(r.Sealed), boolToInt(r.ResumableByEvents), boolToInt(r.IsContextSpeed),
+			r.Status, r.Completeness, r.StopReason, boolToInt(r.Sealed), boolToInt(r.TelemetryIndexed), boolToInt(r.ResumableByEvents), boolToInt(r.IsContextSpeed),
 			r.PassedCases, r.ValidCases, r.TotalCases, r.PassRate,
 			r.DecodeTPS, r.OutputTPS, r.PrefillTPS,
 			r.LatencyP50MS, r.LatencyP95MS, r.PeakMemoryBytes, r.PeakGPUMemoryBytes,
@@ -734,6 +738,9 @@ func (w *WorkspaceDB) SealRun(ctx context.Context, p RunSealParams) (string, err
 	}
 	if p.BundleVersion != "" {
 		merged.BundleVersion = p.BundleVersion
+	}
+	if p.TelemetryIndexed {
+		merged.TelemetryIndexed = true
 	}
 	merged.ResumableByEvents = p.ResumableByEvents
 	if p.L05StatsJSON != "" {

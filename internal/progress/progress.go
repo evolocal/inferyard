@@ -299,7 +299,12 @@ func inspectReportState(
 	}
 	dbReportsByDir := map[string]store.ReportSummaryRow{}
 	if wdb != nil && len(markers) > 0 {
-		if rows, lErr := wdb.ListReportSummaries(ctx, store.Budget{}); lErr == nil {
+		rows, lErr := wdb.ListReportSummaries(ctx, store.Budget{})
+		if lErr != nil {
+			if store.IsClosedError(lErr) {
+				return nil, lErr
+			}
+		} else {
 			for _, row := range rows {
 				if row.ReportPath != "" {
 					dir := filepath.Clean(row.ReportPath)

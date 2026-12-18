@@ -192,7 +192,10 @@ func newTestService(t *testing.T, settings core.UserSettings) (*core.Service, st
 	}
 	writeTestFile(t, settingsPath, raw)
 	ctx, cancel := context.WithCancel(context.Background())
-	svc, err := core.New(ctx, core.Options{SettingsPath: settingsPath})
+	svc, err := core.New(ctx, core.Options{
+		SettingsPath:  settingsPath,
+		HostStatePath: filepath.Join(dir, "host.json"),
+	})
 	if err != nil {
 		cancel()
 		t.Fatal(err)

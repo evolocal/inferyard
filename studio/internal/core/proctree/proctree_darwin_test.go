@@ -74,7 +74,7 @@ func TestDarwinZombieAndInvalidPIDs(t *testing.T) {
 	}
 }
 
-func TestDarwinTableFreshMatchesCachedTableForSelf(t *testing.T) {
+func TestDarwinTableLibprocMatchesPSFallbackForSelf(t *testing.T) {
 	selfPID := int64(os.Getpid())
 	freshRows, err := TableFresh()
 	if err != nil {

@@ -129,7 +129,8 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 		}
 	}
 
-	rec, sealParams, cases := buildStoreRecordsFromTrial(td, canonDir, batchID, bundleSHA)
+	rec, sealParams, cases, telemetry := buildStoreRecordsFromTrial(td, canonDir, batchID, bundleSHA)
+	rec.TelemetryIndexed = false
 	if err := wdb.UpsertRun(ctx, rec); err != nil {
 		return store.RunRecord{}, err
 	}
@@ -138,6 +139,13 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 			return store.RunRecord{}, err
 		}
 	}
+	if len(telemetry) > 0 {
+		if err := wdb.AppendRunTelemetry(ctx, rec.RunID, telemetry); err != nil {
+			return store.RunRecord{}, err
+		}
+	}
+	rec.TelemetryIndexed = true
+	sealParams.TelemetryIndexed = true
 	if td.ManifestSealed {
 		digest, err := wdb.SealRun(ctx, sealParams)
 		if err != nil {
@@ -145,6 +153,10 @@ func BackfillTrialToStore(ctx context.Context, wdb *store.WorkspaceDB, td *Trial
 		}
 		rec.Sealed = true
 		rec.RunDigest = digest
+	} else {
+		if err := wdb.UpsertRun(ctx, rec); err != nil {
+			return store.RunRecord{}, err
+		}
 	}
 	return rec, nil
 }
@@ -167,7 +179,7 @@ func canonicalRunDirPath(p string) string {
 func buildStoreRecordsFromTrial(
 	td *TrialData,
 	canonDir, batchID, bundleSHA string,
-) (store.RunRecord, store.RunSealParams, []store.RunCaseRecord) {
+) (store.RunRecord, store.RunSealParams, []store.RunCaseRecord, []store.RunTelemetryRecord) {
 	runID := asString(td.Run["run_id"])
 	eng := asMap(td.Config["engine"])
 	model := asMap(td.Config["model"])
@@ -199,7 +211,9 @@ func buildStoreRecordsFromTrial(
 	diagnostic, _ := td.Run["diagnostic"].(bool)
 	scorerVer := scoring.ScorerVersion
 	if defs := asMap(td.Run["definition_versions"]); defs != nil {
-		if sv := asString(defs["scorer"]); sv != "" {
+		if sv := asString(defs["scoring"]); sv != "" {
+			scorerVer = sv
+		} else if sv := asString(defs["scorer"]); sv != "" {
 			scorerVer = sv
 		}
 	}
@@ -254,79 +268,25 @@ func buildStoreRecordsFromTrial(
 		}
 	}
 
-	var decodeTPS, outputTPS, prefillTPS, latP50, latP95 *float64
-	l05Map := map[string]any{}
-	for _, obs := range asMapSlice(td.Summary["metric_observations"]) {
-		mid := asString(obs["metric_id"])
-		stat := asString(obs["statistic"])
-		val, hasVal := strictFiniteFloat(obs["value"])
-		switch {
-		case mid == "L07" && stat == "p50" && hasVal && val > 0:
-			v := val
-			decodeTPS = &v
-		case mid == "T01" && stat == "value" && hasVal && val > 0:
-			v := val
-			outputTPS = &v
-		case mid == "L06" && stat == "p50" && hasVal && val > 0:
-			v := val
-			prefillTPS = &v
-		case mid == "L03" && stat == "p50" && hasVal && val >= 0:
-			v := val
-			latP50 = &v
-		case mid == "L03" && stat == "p95" && hasVal && val >= 0:
-			v := val
-			latP95 = &v
-		case mid == "L05" && stat != "":
-			l05Map[stat] = obs["value"]
-		}
-	}
+	metrics := ExtractRunSummaryMetrics(td)
+	decodeTPS := metrics.DecodeTPS
+	outputTPS := metrics.OutputTPS
+	prefillTPS := metrics.PrefillTPS
+	latP50 := metrics.LatencyP50MS
+	latP95 := metrics.LatencyP95MS
+	peakMem := metrics.PeakMemoryBytes
+	peakGPU := metrics.PeakGPUMemoryBytes
 	startupParamsJSON := "{}"
-	if td.Evidence != nil {
-		if biObs, err := td.Evidence.Observation("block_intervals_summary", "finalizing", ""); err == nil && len(biObs) > 0 {
-			l05Map["block_intervals_summary"] = biObs
-		}
-		if spObs, err := td.Evidence.Observation("startup_parameters", "pre_idle", ""); err == nil && len(spObs) > 0 {
-			if raw, mErr := canonicaljson.MarshalCompact(spObs); mErr == nil {
-				startupParamsJSON = string(raw)
-			}
+	if len(metrics.StartupParams) > 0 {
+		if raw, mErr := canonicaljson.MarshalCompact(metrics.StartupParams); mErr == nil {
+			startupParamsJSON = string(raw)
 		}
 	}
 	l05JSON := "{}"
-	if len(l05Map) > 0 {
-		if raw, err := canonicaljson.MarshalCompact(l05Map); err == nil {
+	if len(metrics.L05Stats) > 0 {
+		if raw, err := canonicaljson.MarshalCompact(metrics.L05Stats); err == nil {
 			l05JSON = string(raw)
 		}
-	}
-
-	var maxRSS, maxGPU int64
-	var hasRSS, hasGPU bool
-	for _, s := range td.Samples {
-		if asString(s["phase"]) == "residual" || strings.HasSuffix(asString(s["source"]), ":cycle_confirmed_idle") {
-			continue
-		}
-		val, ok := strictFiniteFloat(s["value"])
-		if !ok || val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
-			continue
-		}
-		switch asString(s["metric_name"]) {
-		case "service_rss":
-			n := int64(val)
-			if !hasRSS || n > maxRSS {
-				maxRSS, hasRSS = n, true
-			}
-		case "service_gpu_memory":
-			n := int64(val)
-			if !hasGPU || n > maxGPU {
-				maxGPU, hasGPU = n, true
-			}
-		}
-	}
-	var peakMem, peakGPU *int64
-	if hasRSS {
-		peakMem = &maxRSS
-	}
-	if hasGPU {
-		peakGPU = &maxGPU
 	}
 
 	resumable := false
@@ -464,7 +424,8 @@ func buildStoreRecordsFromTrial(
 	for i, req := range td.Requests {
 		cases = append(cases, trialRequestToStoreCase(runID, i, req))
 	}
-	return rec, sealParams, cases
+	telemetry := BuildRunTelemetryRecords(runID, td.Samples)
+	return rec, sealParams, cases, telemetry
 }
 
 func trialRequestToStoreCase(runID string, ord int, req map[string]any) store.RunCaseRecord {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/community"
 	"inferyard/internal/platforms"
 	"inferyard/internal/store"
 	"os"
@@ -262,4 +263,32 @@ func (s *Service) releaseDBMemoryForModel(ctx context.Context) {
 	for _, db := range dbs {
 		_ = db.ReleaseMemoryForModel(relCtx)
 	}
+}
+
+// ResolveRunShareDigest returns the canonical community share digest for a local run:
+// runs.run_digest when indexed and sealed in workspace.db (zero evidence file hashing),
+// falling back to ManifestSHA256 otherwise.
+func (s *Service) ResolveRunShareDigest(ctx context.Context, runDir, runID string) (string, error) {
+	return community.ResolveRunShareDigest(ctx, s.workspaceDBForRead(), runDir, runID)
+}
+
+// ProjectRunForCommunity verifies runDir's disk evidence and projects it into
+// community-submission.v1 using the active workspace.db when the run is indexed & sealed.
+func (s *Service) ProjectRunForCommunity(ctx context.Context, runDir, runID string, opts community.ProjectOptions) (community.SubmissionPayload, error) {
+	opts.WorkspaceDB = s.workspaceDBForRead()
+	if opts.RunID == "" {
+		opts.RunID = runID
+	}
+	return community.ProjectRunDir(runDir, opts)
+}
+
+// ProjectReportRunForCommunity verifies runDir's disk evidence and projects a Studio report run
+// into community-submission.v1 using the active workspace.db when the run is indexed & sealed.
+func (s *Service) ProjectReportRunForCommunity(ctx context.Context, runDir string, run ReportRun, opts community.ProjectOptions) (community.SubmissionPayload, error) {
+	opts.WorkspaceDB = s.workspaceDBForRead()
+	if opts.RunID == "" {
+		opts.RunID = run.Source.RunID
+	}
+	in := community.StudioRunInputFromReportRun(run)
+	return community.ProjectStudioRun(runDir, in, opts)
 }

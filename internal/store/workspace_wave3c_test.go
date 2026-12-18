@@ -49,8 +49,8 @@ func TestWorkspaceDBSchemaV2ToV3MigrationAndServiceOwners(t *testing.T) {
 	}
 	defer func() { _ = wdb.Close() }()
 
-	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err != nil || ver != 3 {
-		t.Fatalf("expected user_version=3, got %d (err=%v)", ver, err)
+	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err != nil || ver != WorkspaceSchemaVersion {
+		t.Fatalf("expected user_version=%d, got %d (err=%v)", WorkspaceSchemaVersion, ver, err)
 	}
 
 	// 3. Service owners CRUD + CAS replace/delete + preservation across ClearArtifacts.

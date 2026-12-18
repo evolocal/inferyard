@@ -9,6 +9,7 @@ import (
 	"inferyard/internal/evidence"
 	iyprogress "inferyard/internal/progress"
 	"inferyard/internal/provisioning"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"io"
 	"io/fs"
@@ -72,7 +73,10 @@ func (s *Service) Progress(ctx context.Context) (ProgressResponse, *ApiError) {
 
 func (s *Service) inspectProgress(ctx context.Context, u UserSettings, workspace string) (ProgressResponse, *ApiError) {
 	value, err := inspectWorkspace(ctx, s.progressInspectOptions(u, workspace))
-	if isContextCancelled(ctx, err) {
+	if isContextCancelled(ctx, err) || store.IsClosedError(err) {
+		return ProgressResponse{}, Err("cancelled")
+	}
+	if !sameDirPath(s.currentWorkspaceRoot(), workspace) {
 		return ProgressResponse{}, Err("cancelled")
 	}
 	if err != nil {

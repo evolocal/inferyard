@@ -50,7 +50,10 @@ func resolveHostLockPath(explicit string) (string, error) {
 	return hostlock.ResolveDefaultLockPath()
 }
 
-func checkHostLockIdle(explicitLockPath string) error {
+// CheckHostLockIdle checks whether the host benchmark lock is idle. It returns a
+// *BlockedError with Code "run_active" if held or if hostlock reports an unsafe lock,
+// or an error if the lock path cannot be resolved or probed.
+func CheckHostLockIdle(explicitLockPath string) error {
 	lockPath, err := resolveHostLockPath(explicitLockPath)
 	if err != nil {
 		return err
@@ -155,7 +158,7 @@ func cleanWorkspace(opts Options) (Result, error) {
 			return Result{}, err
 		}
 	}
-	if err := checkHostLockIdle(opts.HostLockPath); err != nil {
+	if err := CheckHostLockIdle(opts.HostLockPath); err != nil {
 		return Result{}, err
 	}
 	canonWS, err := canonicalExistingDir(wsPath)

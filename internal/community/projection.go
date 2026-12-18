@@ -2,6 +2,7 @@ package community
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf16"
+
+	"inferyard/internal/store"
 )
 
 // ProjectOptions configures how a local run directory is projected into community-submission.v1.
@@ -18,6 +21,8 @@ type ProjectOptions struct {
 	ArtifactID   string
 	ModelsDir    string
 	TruncateNote bool
+	WorkspaceDB  *store.WorkspaceDB
+	RunID        string
 }
 
 // StudioRunInput carries the pre-parsed fields of a Studio report run so Studio can share
@@ -490,7 +495,9 @@ func finalizeSubmission(manifestSHA string, fields projectedRunFields, visibilit
 }
 
 // ProjectStudioRun verifies runDir's sealed manifest and projects a pre-loaded Studio run
-// into community-submission.v1 using the unified projection pipeline.
+// into community-submission.v1 using the unified projection pipeline. When the run is
+// indexed and sealed in its owning workspace.db, it projects via ProjectStoreRun so
+// source_manifest_sha256 equals runs.run_digest while preserving disk manifest integrity checks.
 func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (SubmissionPayload, error) {
 	if in.Diagnostic {
 		return SubmissionPayload{}, fmt.Errorf("diagnostic_run_not_eligible")
@@ -503,6 +510,9 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	if sub, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts); ok || err != nil {
+		return sub, err
+	}
 	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	if err != nil {
@@ -514,8 +524,10 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
 }
 
-// ProjectRunDir verifies a sealed run directory and projects it into community-submission.v1
-// using the 3-step run-selection fallback: report/studio.json -> inputs.json+events.jsonl -> summary.json.
+// ProjectRunDir verifies a sealed run directory and projects it into community-submission.v1.
+// When the run is indexed and sealed in its owning workspace.db, it projects via ProjectStoreRun
+// so source_manifest_sha256 equals runs.run_digest; otherwise it falls back to the 3-step
+// file-based projection: report/studio.json -> inputs.json+events.jsonl -> summary.json.
 func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error) {
 	visibility, note, err := validateVisibilityAndNote(opts)
 	if err != nil {
@@ -524,6 +536,9 @@ func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error
 	manifestSHA, err := VerifyManifestAndHash(runDir)
 	if err != nil {
 		return SubmissionPayload{}, err
+	}
+	if sub, ok, err := tryProjectIndexedRunDir(context.Background(), runDir, opts.RunID, opts); ok || err != nil {
+		return sub, err
 	}
 	fields, err := extractRunFields(runDir)
 	if err != nil {

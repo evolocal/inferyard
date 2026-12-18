@@ -119,3 +119,70 @@ func TestProjectStoreRunDirectFromWorkspaceDBAndSVGExtraction(t *testing.T) {
 		t.Fatalf("expected diagnostic_run_not_eligible, got %v", err)
 	}
 }
+
+func TestProjectStoreRunSkipsListRunCasesWhenMetricsAndCategoriesIndexed(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	cfgJSON := `{
+		"model": {"display_name": "Qwen3-4B-Q4_K_M", "artifact_id": "Qwen3-4B-Q4_K_M.gguf"},
+		"engine": {"adapter": "prism_llama_server_v1", "family": "llama-cpp", "backend": "metal"},
+		"conditions": {"context_size": 8192},
+		"generation": {"reasoning_mode": "off"}
+	}`
+	envJSON := `{"gpu_model": "Apple M3 Max", "cpu_model": "Apple M3 Max", "memory_total_bytes": 68719476736}`
+	if err := wdb.BeginRun(ctx, store.RunRecord{
+		RunID:              "db-fast-run",
+		RunPath:            "db://runs/db-fast-run",
+		BundleID:           "zh-smoke-v3",
+		BundleVersion:      "3.0.0",
+		ModelName:          "Qwen3-4B-Q4_K_M",
+		EngineFamily:       "llama-cpp",
+		Backend:            "metal",
+		ContextSize:        8192,
+		TotalCases:         2,
+		StartedAt:          "2026-04-01T12:00:00Z",
+		ConfigSnapshotJSON: cfgJSON,
+		EnvSnapshotJSON:    envJSON,
+	}); err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+
+	decodeTPS, outputTPS, latP50 := 60.0, 55.0, 22.5
+	peakMem := int64(2 << 30)
+	digest, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID:              "db-fast-run",
+		Status:             "complete",
+		Completeness:       "complete",
+		StopReason:         "plan_finished",
+		ScorerVersion:      "phase2.v3",
+		BundleVersion:      "3.0.0",
+		PassedCases:        2,
+		ValidCases:         2,
+		TotalCases:         2,
+		DecodeTPS:          &decodeTPS,
+		OutputTPS:          &outputTPS,
+		LatencyP50MS:       &latP50,
+		PeakMemoryBytes:    &peakMem,
+		CategoryScoresJSON: `{"math":{"passed":2,"total":2,"pass_rate":1}}`,
+		ConfigSnapshotJSON: cfgJSON,
+		EnvSnapshotJSON:    envJSON,
+	})
+	if err != nil {
+		t.Fatalf("SealRun: %v", err)
+	}
+
+	// Verify ProjectStoreRun succeeds even with 0 rows in run_cases (skipping ListRunCases).
+	sub, err := ProjectStoreRun(ctx, wdb, "db-fast-run", ProjectOptions{Visibility: "public"})
+	if err != nil {
+		t.Fatalf("ProjectStoreRun: %v", err)
+	}
+	if sub.SourceManifestSHA256 != digest || sub.LatencyP50Ms == nil || *sub.LatencyP50Ms != 22.5 || sub.CategoryScores["math"].Passed != 2 {
+		t.Fatalf("unexpected fast-path projection: %+v", sub)
+	}
+}

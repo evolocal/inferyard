@@ -8,9 +8,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/osenv"
 	"inferyard/internal/osenv/grader"
+	"inferyard/internal/scoring"
+	"inferyard/internal/store"
 )
 
 func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[string]any {
@@ -48,7 +51,7 @@ func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[str
 	}
 }
 
-func TestRunnerOSOpsFullVerifyAndReport(t *testing.T) {
+func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
 	env := setupPrismTestEnv(t, 0)
 	t.Setenv(hostLockDirEnv, env.lockDir)
 
@@ -105,17 +108,25 @@ func TestRunnerOSOpsFullVerifyAndReport(t *testing.T) {
 		return true
 	}
 
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
 	res := ExecuteSingleRun(context.Background(), SingleRunOptions{
 		ConfigPath:     env.configPath,
 		PreflightFn:    env.mockPreflight(),
 		SamplerFactory: mockMemorySampler,
 		EnvironmentFn:  mockEnvSnapshot,
+		WorkspaceDB:    wdb,
 	})
 	if res.ExitCode != 0 || res.Status != "finished" || res.Completeness != "complete" {
 		t.Fatalf("ExecuteSingleRun failed: %+v", res)
 	}
-	if res.EvidenceDir == nil {
-		t.Fatalf("missing evidence dir: %+v", res)
+	if res.EvidenceDir == nil || res.RunID == nil {
+		t.Fatalf("missing evidence dir or run id: %+v", res)
 	}
 
 	// VerifyManifest + ReadTrial + WriteStudioReport must all pass.
@@ -127,5 +138,14 @@ func TestRunnerOSOpsFullVerifyAndReport(t *testing.T) {
 		if req["execution_state"] != "completed" || req["quality_state"] != "pass" {
 			t.Fatalf("case %v expected completed/pass, got exec=%v quality=%v", req["case_id"], req["execution_state"], req["quality_state"])
 		}
+	}
+
+	// Offline rescore in workspace.db on the sealed os_ops run must also pass.
+	rescoreRes, err := analysis.RescoreRunInStore(context.Background(), wdb, *res.RunID, scoring.ScorerVersion)
+	if err != nil {
+		t.Fatalf("RescoreRunInStore failed on sealed os_ops run: %v", err)
+	}
+	if rescoreRes.Passed != 2 || rescoreRes.Valid != 2 {
+		t.Fatalf("unexpected os_ops rescore result: %+v", rescoreRes)
 	}
 }

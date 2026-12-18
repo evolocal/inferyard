@@ -442,7 +442,6 @@ func (d *DB) Close() error {
 		if err := d.Reader.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		d.Reader = nil
 	}
 	if d.Writer != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -452,7 +451,6 @@ func (d *DB) Close() error {
 		if err := d.Writer.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
-		d.Writer = nil
 	}
 	return firstErr
 }

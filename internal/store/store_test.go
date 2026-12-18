@@ -388,3 +388,75 @@ func TestWorkspaceDBSchemaCRUDAndClearArtifactsPreservesAssets(t *testing.T) {
 		t.Fatalf("CountEngines after reopen = %d err=%v, want 1", n, err)
 	}
 }
+
+func TestDBCloseKeepsPointersStableForConcurrentReaders(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(filepath.Join(dir, "close.db"), OpenOptions{RootDir: dir})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if db.Reader == nil || db.Writer == nil {
+		t.Fatalf("expected Reader and Writer pointers to stay non-nil after Close")
+	}
+	var n int
+	readErr := db.Reader.QueryRowContext(context.Background(), "SELECT 1;").Scan(&n)
+	if readErr == nil || !IsClosedError(readErr) {
+		t.Fatalf("expected closed error from Reader after Close, got %v", readErr)
+	}
+	if err := db.QuickCheck(context.Background()); !errors.Is(err, ErrClosed) {
+		t.Fatalf("expected ErrClosed from QuickCheck, got %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("second Close should be idempotent, got %v", err)
+	}
+}
+
+func TestWorkspaceDBSchemaV3ToV4TelemetryIndexedMigration(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	dbPath := filepath.Join(ws, WorkspaceDBFileName)
+
+	raw, err := Open(dbPath, OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("Open raw db: %v", err)
+	}
+	if err := raw.WriteTx(ctx, func(tx *sql.Tx) error {
+		for _, ddl := range [][]string{workspaceSchemaV1DDL, workspaceSchemaV2DDL, workspaceSchemaV3DDL} {
+			for _, stmt := range ddl {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return err
+				}
+			}
+		}
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO runs (run_id, run_path, sealed, updated_at)
+			VALUES ('legacy-v3-run', '/tmp/legacy-v3-run', 1, '2026-04-01T00:00:00Z');
+		`)
+		return err
+	}); err != nil {
+		_ = raw.Close()
+		t.Fatalf("seed v3 db: %v", err)
+	}
+	_ = raw.Close()
+
+	wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB migrate v3->v4: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	var ver int
+	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&ver); err != nil || ver != WorkspaceSchemaVersion {
+		t.Fatalf("user_version = %d err=%v, want %d", ver, err, WorkspaceSchemaVersion)
+	}
+	rec, found, err := wdb.GetRun(ctx, "legacy-v3-run")
+	if err != nil || !found {
+		t.Fatalf("GetRun(legacy-v3-run): found=%v err=%v", found, err)
+	}
+	if rec.TelemetryIndexed {
+		t.Fatalf("expected migrated v3 run row to default telemetry_indexed=false")
+	}
+}

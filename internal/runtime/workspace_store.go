@@ -20,10 +20,11 @@ import (
 // telemetryBuffer collects scalar telemetry samples in memory during an active request
 // so ZERO SQLite writes occur inside [t_send_ns, t_terminal_ns].
 type telemetryBuffer struct {
-	mu      sync.Mutex
-	runID   string
-	nextSeq int64
-	rows    []store.RunTelemetryRecord
+	mu          sync.Mutex
+	runID       string
+	nextSeq     int64
+	rows        []store.RunTelemetryRecord
+	writeFailed bool
 }
 
 func newTelemetryBuffer(runID string) *telemetryBuffer {
@@ -36,52 +37,27 @@ func (b *telemetryBuffer) appendRow(row map[string]any) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.nextSeq++
 	seq := b.nextSeq
-	if s, ok := strictInt64(row["seq"]); ok && s > 0 {
-		seq = s
-		if seq > b.nextSeq {
-			b.nextSeq = seq
-		}
+	b.nextSeq++
+	b.rows = append(b.rows, analysis.BuildRunTelemetryRecord(b.runID, seq, row))
+}
+
+func (b *telemetryBuffer) markWriteFailed() {
+	if b == nil {
+		return
 	}
-	metricName := asString(row["metric_name"])
-	rec := store.RunTelemetryRecord{
-		RunID:      b.runID,
-		Seq:        seq,
-		RecordedAt: asString(row["utc"]),
-		Phase:      asString(row["phase"]),
-		RequestID:  asString(row["request_id"]),
-		MetricName: metricName,
-		Source:     asString(row["source"]),
-		ClockID:    asString(row["clock_id"]),
+	b.mu.Lock()
+	b.writeFailed = true
+	b.mu.Unlock()
+}
+
+func (b *telemetryBuffer) hadWriteFailure() bool {
+	if b == nil {
+		return false
 	}
-	if mono, ok := strictInt64(row["monotonic_ns"]); ok {
-		v := mono
-		rec.MonotonicNS = &v
-	}
-	if val, ok := toFloat64(row["value"]); ok && !math.IsNaN(val) && !math.IsInf(val, 0) {
-		switch metricName {
-		case "service_rss", "system_mem_available":
-			n := int64(val)
-			rec.RSSBytes = &n
-		case "service_gpu_memory":
-			n := int64(val)
-			rec.VRAMBytes = &n
-		case "cpu_pct":
-			v := val
-			rec.CPUPct = &v
-		case "gpu_util_pct":
-			v := val
-			rec.GPUUtilPct = &v
-		case "power_watts":
-			v := val
-			rec.PowerWatts = &v
-		}
-	}
-	if raw, err := canonicaljson.MarshalCompact(row); err == nil {
-		rec.PayloadJSON = string(raw)
-	}
-	b.rows = append(b.rows, rec)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.writeFailed
 }
 
 func (b *telemetryBuffer) drain() []store.RunTelemetryRecord {
@@ -318,7 +294,9 @@ func (r *TrialRequests) persistCaseToWorkspaceDB(
 	if r.TelemetryBuffer != nil {
 		telRows = r.TelemetryBuffer.drain()
 	}
-	_ = r.WorkspaceDB.UpsertRunCaseWithTelemetry(bgCtx, rec, telRows)
+	if err := r.WorkspaceDB.UpsertRunCaseWithTelemetry(bgCtx, rec, telRows); err != nil && len(telRows) > 0 && r.TelemetryBuffer != nil {
+		r.TelemetryBuffer.markWriteFailed()
+	}
 }
 
 func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
@@ -330,9 +308,20 @@ func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
 	defer cancel()
 
 	// Drain any remaining finalizing/residual telemetry samples buffered after the last case.
+	telOK := true
 	if tr.telBuf != nil {
 		if rem := tr.telBuf.drain(); len(rem) > 0 {
-			_ = wdb.AppendRunTelemetry(bgCtx, tr.store.RunID(), rem)
+			if err := wdb.AppendRunTelemetry(bgCtx, tr.store.RunID(), rem); err != nil {
+				telOK = false
+			}
+		}
+		if tr.telBuf.hadWriteFailure() {
+			telOK = false
+		}
+	}
+	if !telOK && td != nil && len(td.Samples) > 0 {
+		if err := wdb.AppendRunTelemetry(bgCtx, tr.store.RunID(), analysis.BuildRunTelemetryRecords(tr.store.RunID(), td.Samples)); err == nil {
+			telOK = true
 		}
 	}
 
@@ -343,6 +332,7 @@ func (tr *trialRun) sealWorkspaceRun(td *analysis.TrialData) {
 	}
 
 	p := buildSealParamsFromTrial(tr, td)
+	p.TelemetryIndexed = telOK
 	_, _ = wdb.SealRun(bgCtx, p)
 	_ = store.ReleaseMemoryForModel(bgCtx, wdb.DB())
 }
@@ -519,77 +509,24 @@ func buildSealParamsFromTrial(tr *trialRun, td *analysis.TrialData) store.RunSea
 		}
 	}
 
-	// Extract latency, throughput, L05, memory peaks from metric_observations & samples.
-	l05Map := map[string]any{}
-	for _, obs := range asMapSlice(summary["metric_observations"]) {
-		mid := asString(obs["metric_id"])
-		stat := asString(obs["statistic"])
-		val, hasVal := toFloat64(obs["value"])
-		switch {
-		case mid == "L07" && stat == "p50" && hasVal && val > 0:
-			v := val
-			p.DecodeTPS = &v
-		case mid == "T01" && stat == "value" && hasVal && val > 0:
-			v := val
-			p.OutputTPS = &v
-		case mid == "L06" && stat == "p50" && hasVal && val > 0:
-			v := val
-			p.PrefillTPS = &v
-		case mid == "L03" && stat == "p50" && hasVal && val >= 0:
-			v := val
-			p.LatencyP50MS = &v
-		case mid == "L03" && stat == "p95" && hasVal && val >= 0:
-			v := val
-			p.LatencyP95MS = &v
-		case mid == "L05" && stat != "":
-			l05Map[stat] = obs["value"]
+	// Extract latency, throughput, L05, startup parameters, and memory peaks via shared analysis helper.
+	metrics := analysis.ExtractRunSummaryMetrics(td)
+	p.DecodeTPS = metrics.DecodeTPS
+	p.OutputTPS = metrics.OutputTPS
+	p.PrefillTPS = metrics.PrefillTPS
+	p.LatencyP50MS = metrics.LatencyP50MS
+	p.LatencyP95MS = metrics.LatencyP95MS
+	p.PeakMemoryBytes = metrics.PeakMemoryBytes
+	p.PeakGPUMemoryBytes = metrics.PeakGPUMemoryBytes
+	if len(metrics.StartupParams) > 0 {
+		if raw, mErr := canonicaljson.MarshalCompact(metrics.StartupParams); mErr == nil {
+			p.StartupParamsJSON = string(raw)
 		}
 	}
-	if td.Evidence != nil {
-		if biObs, err := td.Evidence.Observation("block_intervals_summary", "finalizing", ""); err == nil && len(biObs) > 0 {
-			l05Map["block_intervals_summary"] = biObs
-		}
-		if spObs, err := td.Evidence.Observation("startup_parameters", "pre_idle", ""); err == nil && len(spObs) > 0 {
-			if raw, mErr := canonicaljson.MarshalCompact(spObs); mErr == nil {
-				p.StartupParamsJSON = string(raw)
-			}
-		}
-	}
-	if len(l05Map) > 0 {
-		if raw, err := canonicaljson.MarshalCompact(l05Map); err == nil {
+	if len(metrics.L05Stats) > 0 {
+		if raw, err := canonicaljson.MarshalCompact(metrics.L05Stats); err == nil {
 			p.L05StatsJSON = string(raw)
 		}
-	}
-
-	// Peak service RSS & GPU memory from samples (excluding residual/cycle_confirmed_idle).
-	var maxRSS, maxGPU int64
-	var hasRSS, hasGPU bool
-	for _, s := range td.Samples {
-		if asString(s["phase"]) == "residual" || strings.HasSuffix(asString(s["source"]), ":cycle_confirmed_idle") {
-			continue
-		}
-		val, ok := toFloat64(s["value"])
-		if !ok || val < 0 || math.IsNaN(val) || math.IsInf(val, 0) {
-			continue
-		}
-		switch asString(s["metric_name"]) {
-		case "service_rss":
-			n := int64(val)
-			if !hasRSS || n > maxRSS {
-				maxRSS, hasRSS = n, true
-			}
-		case "service_gpu_memory":
-			n := int64(val)
-			if !hasGPU || n > maxGPU {
-				maxGPU, hasGPU = n, true
-			}
-		}
-	}
-	if hasRSS {
-		p.PeakMemoryBytes = &maxRSS
-	}
-	if hasGPU {
-		p.PeakGPUMemoryBytes = &maxGPU
 	}
 
 	// Resumability check.

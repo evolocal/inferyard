@@ -413,4 +413,3 @@ func (w *WorkspaceDB) ListTuningLedgerRows(ctx context.Context, budget Budget) (
 	}
 	return out, rows.Err()
 }
-

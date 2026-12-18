@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 
@@ -42,13 +43,22 @@ func resolveCatalogBindingForRun(candidates []string) (string, string) {
 }
 
 func buildSubmissionFromReportRun(runDir string, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
-	in := community.StudioRunInputFromReportRun(run)
+	return buildSubmissionFromReportRunWithService(nil, runDir, run, visibility, note)
+}
+
+func buildSubmissionFromReportRunWithService(svc *core.Service, runDir string, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
 	if visibility != "anonymous" {
 		visibility = "public"
 	}
-	return community.ProjectStudioRun(runDir, in, community.ProjectOptions{
+	opts := community.ProjectOptions{
 		Visibility:   visibility,
 		Note:         note,
 		TruncateNote: true,
-	})
+		RunID:        run.Source.RunID,
+	}
+	if svc != nil {
+		return svc.ProjectReportRunForCommunity(context.Background(), runDir, run, opts)
+	}
+	in := community.StudioRunInputFromReportRun(run)
+	return community.ProjectStudioRun(runDir, in, opts)
 }

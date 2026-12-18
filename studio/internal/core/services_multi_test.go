@@ -83,8 +83,14 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	if stA.Port == stB.Port {
 		t.Fatalf("expected distinct auto-allocated ports, both got %d", stA.Port)
 	}
-	assertServiceOwnerPresentInDB(t, workspace, stA.ServiceID)
-	assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
+	ownerA := assertServiceOwnerPresentInDB(t, workspace, stA.ServiceID)
+	if ownerA.PID != stA.Pid || ownerA.Port != stA.Port {
+		t.Fatalf("unexpected persisted owner for A: %+v want pid=%d port=%d", ownerA, stA.Pid, stA.Port)
+	}
+	ownerB := assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
+	if ownerB.PID != stB.Pid || ownerB.Port != stB.Port {
+		t.Fatalf("unexpected persisted owner for B: %+v want pid=%d port=%d", ownerB, stB.Pid, stB.Port)
+	}
 	if list := s.ManagedServices(); len(list) != 2 {
 		t.Fatalf("expected 2 managed services, got %d: %+v", len(list), list)
 	}
@@ -114,7 +120,10 @@ func TestMultiServiceParallelStartIndependentOwnersAndStop(t *testing.T) {
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "running" {
 		t.Fatalf("expected service B still running, got %+v ok=%v", curB, ok)
 	}
-	assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
+	ownerBAfterStopA := assertServiceOwnerPresentInDB(t, workspace, stB.ServiceID)
+	if ownerBAfterStopA.PID != stB.Pid {
+		t.Fatalf("expected persisted owner for B pid=%d after stopping A, got %+v", stB.Pid, ownerBAfterStopA)
+	}
 
 	mustAPI(t, s.StopActiveServicesAndWait(context.Background()))
 	if curB, ok := s.ManagedService(stB.ServiceID); !ok || curB.State != "stopped" {
@@ -150,8 +159,14 @@ func TestMultiServiceShutdownKeepAndReopenMixedAdoptAndExitedWhileAway(t *testin
 	if shutErr := s1.Shutdown(ctx); shutErr != nil {
 		t.Fatalf("s1.Shutdown failed: %v", shutErr)
 	}
-	assertServiceOwnerPresentInDB(t, workspace, stAlive.ServiceID)
-	assertServiceOwnerPresentInDB(t, workspace, stAway.ServiceID)
+	ownerAlive := assertServiceOwnerPresentInDB(t, workspace, stAlive.ServiceID)
+	if ownerAlive.PID != stAlive.Pid {
+		t.Fatalf("expected alive owner persisted with pid=%d, got %+v", stAlive.Pid, ownerAlive)
+	}
+	ownerAway := assertServiceOwnerPresentInDB(t, workspace, stAway.ServiceID)
+	if ownerAway.PID != stAway.Pid {
+		t.Fatalf("expected away owner persisted with pid=%d, got %+v", stAway.Pid, ownerAway)
+	}
 
 	_ = os.WriteFile(stAway.LogPath, []byte("fatal: out of memory\n"), 0o600)
 	if proc, findErr := os.FindProcess(int(stAway.Pid)); findErr == nil {

@@ -222,9 +222,14 @@ func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *sto
 
 	dbByPath := map[string]store.RunRecord{}
 	if wdb != nil && len(discovered) > 0 {
-		if rows, lErr := wdb.ListRuns(ctx, store.RunListOptions{
+		rows, lErr := wdb.ListRuns(ctx, store.RunListOptions{
 			Budget: store.Budget{MaxRows: 10000, MaxBytes: 64 << 20},
-		}); lErr == nil {
+		})
+		if lErr != nil {
+			if store.IsClosedError(lErr) {
+				return nil, lErr
+			}
+		} else {
 			for _, row := range rows {
 				if row.RunPath != "" {
 					dbByPath[filepath.Clean(row.RunPath)] = row
@@ -249,6 +254,7 @@ func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *sto
 				hasManifest := pathExists(filepath.Join(p, "manifest.json"))
 				if row.SourceMTimeNS > 0 && row.SourceMTimeNS == mtime &&
 					row.Sealed == hasManifest &&
+					row.TelemetryIndexed &&
 					row.BundleSHA256 != "" && row.PlanSHA256 != "" &&
 					row.TrialID != "" && row.RunID != "" {
 					planMeta := analysis.ParseCompactPlanMeta(row.PlanTrialsJSON)
@@ -278,7 +284,9 @@ func loadRunRecords(ctx context.Context, workspace, resultsRoot string, wdb *sto
 		if wdb != nil {
 			// Lazily backfill externally written CLI / legacy runs into workspace.db
 			// so subsequent Progress / History / Report reads hit SQLite with 0 decompression.
-			_, _ = analysis.BackfillTrialToStore(ctx, wdb, data, resolved, item.batchID)
+			if _, bErr := analysis.BackfillTrialToStore(ctx, wdb, data, resolved, item.batchID); store.IsClosedError(bErr) {
+				return nil, bErr
+			}
 		}
 		records = append(records, runRecordFromTrialData(p, resolved, data, sealed))
 	}

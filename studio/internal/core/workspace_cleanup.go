@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/internal/cleanup"
+	"inferyard/internal/hostlock"
 	"os"
 	"path/filepath"
 	"slices"
@@ -355,6 +357,13 @@ func (s *Service) clearTerminalRunsAndNotify() {
 	}
 }
 
+func (s *Service) resolveHostLockPath() string {
+	if strings.TrimSpace(s.hostStatePath) != "" {
+		return filepath.Join(filepath.Dir(s.hostStatePath), hostlock.LockFileName)
+	}
+	return ""
+}
+
 func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) {
 	if apiErr := s.acquireCleanupLock(); apiErr != nil {
 		return WorkspaceCleanupResult{}, apiErr
@@ -364,6 +373,9 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 		s.deletingAssets--
 		s.mu.Unlock()
 	}()
+	if err := cleanup.CheckHostLockIdle(s.resolveHostLockPath()); err != nil {
+		return WorkspaceCleanupResult{}, Err("run_active")
+	}
 
 	u, paths := s.userSettings(), s.BoundPaths()
 	resolved, ok := s.resolveCleanupPaths(u, paths)

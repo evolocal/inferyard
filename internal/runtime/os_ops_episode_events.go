@@ -1,6 +1,9 @@
 package runtime
 
 import (
+	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 
 	"inferyard/internal/adapters"
@@ -487,13 +490,22 @@ func (e *osOpsEpisodeEmitter) emitFailedClose(now, sendNS int64, content string,
 func toFloat64(v any) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
-		return n, true
+		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		return f, !math.IsNaN(f) && !math.IsInf(f, 0)
 	case int:
 		return float64(n), true
 	case int64:
 		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := strconv.ParseFloat(string(n), 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	default:
 		return 0, false
 	}

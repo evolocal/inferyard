@@ -10,7 +10,7 @@ const (
 	// WorkspaceDBFileName is the filename of the per-workspace SQLite database.
 	WorkspaceDBFileName = "workspace.db"
 	// WorkspaceSchemaVersion is the current PRAGMA user_version of workspace.db.
-	WorkspaceSchemaVersion = 3
+	WorkspaceSchemaVersion = 4
 )
 
 var workspaceSchemaV1DDL = []string{
@@ -369,6 +369,14 @@ var workspaceSchemaV3DDL = []string{
 	`PRAGMA user_version = 3;`,
 }
 
+var workspaceSchemaV4DDL = []string{
+	// Explicit telemetry indexing watermark so genuine zero-sample runs remain distinguishable
+	// from pre-v4 backfilled rows that did not persist run_telemetry.
+	`ALTER TABLE runs ADD COLUMN telemetry_indexed INTEGER NOT NULL DEFAULT 0;`,
+
+	`PRAGMA user_version = 4;`,
+}
+
 func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 	var version int
 	if err := db.Writer.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
@@ -381,24 +389,43 @@ func migrateWorkspaceDB(ctx context.Context, db *DB) error {
 		return nil
 	}
 	return db.WriteTx(ctx, func(tx *sql.Tx) error {
-		if version < 1 {
+		// Re-read user_version under the BEGIN IMMEDIATE write lock so concurrent openers
+		// of the same workspace.db never replay already-committed migrations.
+		var curVersion int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&curVersion); err != nil {
+			return fmt.Errorf("store: read workspace user_version in tx: %w", err)
+		}
+		if curVersion > WorkspaceSchemaVersion {
+			return fmt.Errorf("store: unsupported workspace.db schema version %d > %d", curVersion, WorkspaceSchemaVersion)
+		}
+		if curVersion == WorkspaceSchemaVersion {
+			return nil
+		}
+		if curVersion < 1 {
 			for _, stmt := range workspaceSchemaV1DDL {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return fmt.Errorf("store: apply workspace schema v1: %w", err)
 				}
 			}
 		}
-		if version < 2 {
+		if curVersion < 2 {
 			for _, stmt := range workspaceSchemaV2DDL {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return fmt.Errorf("store: apply workspace schema v2: %w", err)
 				}
 			}
 		}
-		if version < 3 {
+		if curVersion < 3 {
 			for _, stmt := range workspaceSchemaV3DDL {
 				if _, err := tx.ExecContext(ctx, stmt); err != nil {
 					return fmt.Errorf("store: apply workspace schema v3: %w", err)
+				}
+			}
+		}
+		if curVersion < 4 {
+			for _, stmt := range workspaceSchemaV4DDL {
+				if _, err := tx.ExecContext(ctx, stmt); err != nil {
+					return fmt.Errorf("store: apply workspace schema v4: %w", err)
 				}
 			}
 		}

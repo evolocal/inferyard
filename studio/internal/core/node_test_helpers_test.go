@@ -207,7 +207,9 @@ func newNodeTestService(t *testing.T, hub *mockRemoteHub) (*Service, string) {
 	t.Helper()
 	root := t.TempDir()
 	svc, err := New(context.Background(), Options{
-		SettingsPath: filepath.Join(root, "config", "settings.json"), RemoteHub: hub,
+		SettingsPath:  filepath.Join(root, "config", "settings.json"),
+		HostStatePath: filepath.Join(root, "config", "host.json"),
+		RemoteHub:     hub,
 	})
 	must(t, err)
 	workspace := filepath.Join(root, "workspace")
