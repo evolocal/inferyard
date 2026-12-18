@@ -52,6 +52,7 @@ type Service struct {
 	workspaceRuntime // Local device, assets, history, runs, downloads, presets, exclusivity.
 	execRuntime      // Registry scan hooks and shutdown waitgroups.
 	caches           serviceCaches
+	dbs              serviceDBs
 	updater          *updateManager
 	engineUpdater    *engineUpdateManager
 	nodes            *NodeManager
@@ -322,6 +323,7 @@ func (s *Service) saveSettings(u UserSettings) (SettingsResponse, *ApiError) {
 		s.caches.clearAll()
 	}
 	if workspaceChanged {
+		s.closeWorkspaceDB()
 		s.detectEngineOwner()
 	}
 	if resultsChanged {

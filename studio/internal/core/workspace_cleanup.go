@@ -1,10 +1,12 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 var workspaceArtifactDirs = []string{
@@ -329,9 +331,16 @@ func (s *Service) CleanWorkspaceArtifacts() (WorkspaceCleanupResult, *ApiError) 
 	}
 	s.sweepIOMu.Lock()
 	removed, apiErr := removeCleanupTargets(collector.targets)
+	var dbCleanErr error
+	if apiErr == nil && resolved.workspace != "" {
+		dbCleanErr = s.clearWorkspaceDBArtifacts(filepath.Clean(resolved.workspace))
+	}
 	s.sweepIOMu.Unlock()
 	if apiErr != nil {
 		return WorkspaceCleanupResult{}, apiErr
+	}
+	if dbCleanErr != nil {
+		return WorkspaceCleanupResult{}, Err("io_error")
 	}
 	s.clearTerminalRunsAndNotify()
 	return WorkspaceCleanupResult{Removed: removed}, nil
@@ -356,9 +365,23 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 	if nodeID != "" {
 		target = filepath.Join(root, nodeID)
 	}
+	scopeKey := s.remoteReportsScopeKey()
+	removed := []string{}
+	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		deleted, delErr := sdb.deleteRemoteReports(ctx, scopeKey, nodeID)
+		cancel()
+		if delErr != nil {
+			return WorkspaceCleanupResult{}, Err("io_error")
+		}
+		s.evictRemoteDBReportCaches(scopeKey, nodeID)
+		if deleted > 0 {
+			removed = append(removed, target)
+		}
+	}
 	info, err := os.Lstat(target)
 	if os.IsNotExist(err) {
-		return WorkspaceCleanupResult{Removed: []string{}}, nil
+		return WorkspaceCleanupResult{Removed: removed}, nil
 	}
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (nodeID != "" && !isNonSymlinkDir(root)) {
 		return WorkspaceCleanupResult{}, Err("io_error")
@@ -367,7 +390,10 @@ func (s *Service) CleanRemoteReportCache(nodeIDs ...string) (WorkspaceCleanupRes
 		return WorkspaceCleanupResult{}, Err("io_error")
 	}
 	s.evictRemoteCachesUnder(target)
-	return WorkspaceCleanupResult{Removed: []string{target}}, nil
+	if !slices.Contains(removed, target) {
+		removed = append(removed, target)
+	}
+	return WorkspaceCleanupResult{Removed: removed}, nil
 }
 
 func canonicalProtectedRoots(u UserSettings, paths *BoundPaths) []string {

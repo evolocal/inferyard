@@ -1,43 +1,87 @@
 package core
 
 import (
-	"encoding/json"
+	"context"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 )
 
 const nodePersistDebounce = 150 * time.Millisecond
 
-func (m *NodeManager) snapshotStoreLocked() (uint64, []byte, error) {
+func loadNodeStoreFromStudioDB(s *Service, legacyPath string) (map[string]NodeRecord, string, error) {
+	hasLegacy := false
+	if legacyPath != "" {
+		if info, err := os.Lstat(legacyPath); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			hasLegacy = true
+		}
+	}
+	sdb, err := s.studioDB(hasLegacy)
+	if err != nil {
+		if hasLegacy {
+			return loadNodeStore(legacyPath)
+		}
+		return map[string]NodeRecord{}, "", nil
+	}
+	if sdb == nil {
+		return map[string]NodeRecord{}, "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if hasLegacy {
+		if done, ok, mErr := sdb.getMeta(ctx, "migrated:remote_nodes"); mErr == nil && (!ok || done != "1") {
+			legacyRecs, legacyLocal, lErr := loadNodeStore(legacyPath)
+			if lErr == nil {
+				curRecs, curLocal, _ := sdb.loadRemoteNodes(ctx)
+				for id, rec := range legacyRecs {
+					if _, exists := curRecs[id]; !exists {
+						curRecs[id] = rec
+					}
+				}
+				if curLocal == "" {
+					curLocal = legacyLocal
+				}
+				merged := make([]NodeRecord, 0, len(curRecs))
+				for _, r := range curRecs {
+					merged = append(merged, r)
+				}
+				sort.Slice(merged, func(i, j int) bool { return merged[i].NodeID < merged[j].NodeID })
+				if sErr := sdb.saveRemoteNodes(ctx, merged, curLocal); sErr == nil {
+					_ = sdb.setMeta(ctx, "migrated:remote_nodes", "1")
+				}
+			}
+		}
+	}
+	return sdb.loadRemoteNodes(ctx)
+}
+
+func (m *NodeManager) snapshotNodesLocked() (uint64, []NodeRecord, string) {
 	records := make([]NodeRecord, 0, len(m.records))
 	for _, r := range m.records {
 		records = append(records, r)
 	}
 	sort.Slice(records, func(i, j int) bool { return records[i].NodeID < records[j].NodeID })
-	raw, err := json.MarshalIndent(nodeStoreFile{Version: 1, Nodes: records, LocalDisplayName: m.localDisplayName}, "", "  ")
-	if err != nil {
-		return 0, nil, err
-	}
 	m.persistGen++
-	return m.persistGen, append(raw, '\n'), nil
+	return m.persistGen, records, m.localDisplayName
 }
 
-func (m *NodeManager) writeStoreBytes(gen uint64, raw []byte) error {
+func (m *NodeManager) writeNodesToDB(gen uint64, records []NodeRecord, localDisplayName string) error {
 	m.persistMu.Lock()
 	defer m.persistMu.Unlock()
 	if gen < m.writtenGen {
 		return nil
 	}
-	dir := filepath.Dir(m.storePath)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	sdb, err := m.service.studioDB(true)
+	if err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return err
+	if sdb == nil {
+		return nil
 	}
-	if err := writeFileAtomic(dir, m.storePath, raw, 0o600); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := sdb.saveRemoteNodes(ctx, records, localDisplayName); err != nil {
 		return err
 	}
 	m.writtenGen = gen
@@ -60,14 +104,10 @@ func (m *NodeManager) flushPendingPersist() {
 		m.mu.Unlock()
 		return
 	}
-	gen, raw, err := m.snapshotStoreLocked()
-	if err == nil {
-		m.persistDirty = false
-	}
+	gen, records, localName := m.snapshotNodesLocked()
+	m.persistDirty = false
 	m.mu.Unlock()
-	if err == nil {
-		_ = m.writeStoreBytes(gen, raw)
-	}
+	_ = m.writeNodesToDB(gen, records, localName)
 }
 
 func (m *NodeManager) runPersistLoop() {

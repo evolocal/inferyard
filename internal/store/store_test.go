@@ -1,0 +1,390 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestOpenEnforcesLowMemoryPragmasAndPermissions(t *testing.T) {
+	dir := t.TempDir()
+	dbDir := filepath.Join(dir, "nested-db")
+	dbPath := filepath.Join(dbDir, "test.db")
+
+	db, err := Open(dbPath, OpenOptions{RootDir: dir})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	ctx := context.Background()
+
+	// Verify Writer PRAGMAs.
+	var jMode string
+	if err := db.Writer.QueryRowContext(ctx, "PRAGMA journal_mode;").Scan(&jMode); err != nil || !strings.EqualFold(jMode, "wal") {
+		t.Fatalf("writer journal_mode = %q err=%v, want wal", jMode, err)
+	}
+	if db.JournalMode() != "wal" {
+		t.Fatalf("db.JournalMode() = %q, want wal", db.JournalMode())
+	}
+
+	checkIntPragma := func(pool *sql.DB, name string, want int) {
+		t.Helper()
+		var got int
+		if err := pool.QueryRowContext(ctx, "PRAGMA "+name+";").Scan(&got); err != nil {
+			t.Fatalf("PRAGMA %s scan error: %v", name, err)
+		}
+		if got != want {
+			t.Fatalf("PRAGMA %s = %d, want %d", name, got, want)
+		}
+	}
+
+	// Writer: temp_store=FILE(1), mmap_size=0, cache_size=-1024, wal_autocheckpoint=0,
+	// busy_timeout=5000, foreign_keys=1, synchronous=NORMAL(1).
+	checkIntPragma(db.Writer, "temp_store", 1)
+	checkIntPragma(db.Writer, "mmap_size", 0)
+	checkIntPragma(db.Writer, "cache_size", -DefaultWriterCacheKB)
+	checkIntPragma(db.Writer, "wal_autocheckpoint", 0)
+	checkIntPragma(db.Writer, "busy_timeout", DefaultBusyTimeoutMS)
+	checkIntPragma(db.Writer, "foreign_keys", 1)
+	checkIntPragma(db.Writer, "synchronous", 1)
+
+	// Reader: mode=ro / query_only=1, temp_store=FILE(1), mmap_size=0, cache_size=-2048,
+	// wal_autocheckpoint=0, busy_timeout=5000, foreign_keys=1.
+	checkIntPragma(db.Reader, "temp_store", 1)
+	checkIntPragma(db.Reader, "mmap_size", 0)
+	checkIntPragma(db.Reader, "cache_size", -DefaultReaderCacheKB)
+	checkIntPragma(db.Reader, "wal_autocheckpoint", 0)
+	checkIntPragma(db.Reader, "busy_timeout", DefaultBusyTimeoutMS)
+	checkIntPragma(db.Reader, "foreign_keys", 1)
+	checkIntPragma(db.Reader, "query_only", 1)
+
+	// Reader must reject writes.
+	if _, err := db.Reader.ExecContext(ctx, "CREATE TABLE should_fail (x INT);"); err == nil {
+		t.Fatal("expected read-only Reader pool to reject DDL write")
+	}
+
+	// Verify file & newly created parent directory permissions on Unix.
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(dbPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("db file mode = %v err=%v, want 0600", info.Mode(), err)
+		}
+		if info, err := os.Stat(dbDir); err != nil || info.Mode().Perm() != 0o700 {
+			t.Fatalf("db parent dir mode = %v err=%v, want 0700", info.Mode(), err)
+		}
+	}
+
+	if err := db.QuickCheck(ctx); err != nil {
+		t.Fatalf("QuickCheck: %v", err)
+	}
+	if err := db.IntegrityCheck(ctx); err != nil {
+		t.Fatalf("IntegrityCheck: %v", err)
+	}
+	if err := db.ShrinkMemory(ctx); err != nil {
+		t.Fatalf("ShrinkMemory: %v", err)
+	}
+	if err := ReleaseMemoryForModel(ctx, db); err != nil {
+		t.Fatalf("ReleaseMemoryForModel: %v", err)
+	}
+}
+
+func TestOpenWALFallbackAndSynchronousFull(t *testing.T) {
+	dir := t.TempDir()
+	// Without fallback, WAL rejection returns ErrWALUnsupported.
+	if _, err := Open(filepath.Join(dir, "fail.db"), OpenOptions{
+		RootDir:                 dir,
+		forceJournalModeForTest: "delete",
+	}); !errors.Is(err, ErrWALUnsupported) {
+		t.Fatalf("expected ErrWALUnsupported, got %v", err)
+	}
+
+	// With AllowDeleteFallback, falls back cleanly to DELETE and supports SynchronousFull.
+	db, err := Open(filepath.Join(dir, "fallback.db"), OpenOptions{
+		RootDir:                 dir,
+		AllowDeleteFallback:     true,
+		SynchronousFull:         true,
+		Integrity:               CheckFull,
+		forceJournalModeForTest: "delete",
+	})
+	if err != nil {
+		t.Fatalf("Open fallback: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	if db.JournalMode() != "delete" {
+		t.Fatalf("JournalMode = %q, want delete", db.JournalMode())
+	}
+	var syncMode int
+	if err := db.Writer.QueryRowContext(context.Background(), "PRAGMA synchronous;").Scan(&syncMode); err != nil || syncMode != 2 {
+		t.Fatalf("synchronous = %d err=%v, want 2 (FULL)", syncMode, err)
+	}
+}
+
+func TestOpenRejectsSymlinksAndTraversal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privilege on Windows")
+	}
+	root := t.TempDir()
+	outside := t.TempDir()
+
+	// 1. Direct symlink for .db file.
+	realTarget := filepath.Join(outside, "real.db")
+	if err := os.WriteFile(realTarget, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symDB := filepath.Join(root, "sym.db")
+	if err := os.Symlink(realTarget, symDB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(symDB, OpenOptions{RootDir: root}); !errors.Is(err, ErrSymlinkRefused) {
+		t.Fatalf("expected ErrSymlinkRefused for symlinked db, got %v", err)
+	}
+
+	// 2. Symlinked WAL sidecar.
+	walSym := filepath.Join(root, "ok.db-wal")
+	if err := os.Symlink(realTarget, walSym); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(root, "ok.db"), OpenOptions{RootDir: root}); !errors.Is(err, ErrSymlinkRefused) {
+		t.Fatalf("expected ErrSymlinkRefused for symlinked -wal, got %v", err)
+	}
+
+	// 3. Symlinked intermediate directory.
+	symDir := filepath.Join(root, "sub")
+	if err := os.Symlink(outside, symDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(filepath.Join(symDir, "nested.db"), OpenOptions{RootDir: root}); !errors.Is(err, ErrSymlinkRefused) {
+		t.Fatalf("expected ErrSymlinkRefused for symlinked subdir, got %v", err)
+	}
+
+	// 4. Path traversal outside RootDir.
+	if _, err := Open(filepath.Join(root, "..", "escape.db"), OpenOptions{RootDir: root}); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("expected ErrInvalidPath for traversal, got %v", err)
+	}
+}
+
+func TestWALTruncatesWhenExceeding512KiBAndConcurrentRace(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "wal.db")
+	// Set a high auto-threshold on WriteTx so we can explicitly observe WAL > 512 KiB
+	// and then verify MaybeCheckpoint(ctx, DefaultWALTruncateThresholdBytes) truncates it.
+	db, err := Open(dbPath, OpenOptions{
+		RootDir:           dir,
+		WALThresholdBytes: 64 << 20,
+	})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	ctx := context.Background()
+	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TABLE blob_test (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);`)
+		return err
+	}); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	chunk := strings.Repeat("x", 16*1024)
+	for i := range 48 {
+		if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO blob_test (id, payload) VALUES (?, ?);`, i+1, chunk)
+			return err
+		}); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+	}
+
+	walPath := dbPath + "-wal"
+	before, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatalf("stat wal before checkpoint: %v", err)
+	}
+	if before.Size() < DefaultWALTruncateThresholdBytes {
+		t.Fatalf("expected WAL >= 512 KiB before checkpoint, got %d bytes", before.Size())
+	}
+
+	truncated, err := db.MaybeCheckpoint(ctx, DefaultWALTruncateThresholdBytes)
+	if err != nil || !truncated {
+		t.Fatalf("MaybeCheckpoint = (%v, %v), want (true, nil)", truncated, err)
+	}
+	after, err := os.Stat(walPath)
+	if err != nil {
+		t.Fatalf("stat wal after checkpoint: %v", err)
+	}
+	if after.Size() != 0 {
+		t.Fatalf("expected WAL truncated to 0 bytes, got %d bytes", after.Size())
+	}
+
+	// Concurrent writers + readers under -race.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for j := range 25 {
+				id := 1000 + worker*100 + j
+				if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, `INSERT INTO blob_test (id, payload) VALUES (?, ?);`, id, fmt.Sprintf("w%d-%d", worker, j))
+					return err
+				}); err != nil {
+					t.Errorf("concurrent write %d: %v", id, err)
+					return
+				}
+			}
+		}(g)
+	}
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 40 {
+				var count int
+				if err := db.Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM blob_test;`).Scan(&count); err != nil {
+					t.Errorf("concurrent read: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	var total int
+	if err := db.Reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM blob_test;`).Scan(&total); err != nil || total != 48+100 {
+		t.Fatalf("final row count = %d err=%v, want 148", total, err)
+	}
+}
+
+func TestWorkspaceDBSchemaCRUDAndClearArtifactsPreservesAssets(t *testing.T) {
+	ws := t.TempDir()
+	wdb, err := OpenWorkspaceDB(ws, OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	ctx := context.Background()
+
+	// Verify user_version == 1 and all required tables exist.
+	var uv int
+	if err := wdb.DB().Reader.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&uv); err != nil || uv != 1 {
+		t.Fatalf("user_version = %d err=%v, want 1", uv, err)
+	}
+	for _, tbl := range []string{
+		"bundles", "engines", "engine_files", "models",
+		"batches", "runs", "run_cases", "run_telemetry", "reports", "report_runs",
+		"exclusivity_records", "matrix_runs", "matrix_trials",
+		"sweeps", "sweep_items", "tuning_ledger", "context_speed_tasks", "diagnostics",
+	} {
+		var name string
+		if err := wdb.DB().Reader.QueryRowContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name=?;`, tbl).Scan(&name); err != nil || name != tbl {
+			t.Fatalf("missing table %q: err=%v", tbl, err)
+		}
+	}
+
+	// Populate both protected asset rows and transient artifact rows.
+	ctxLen := int64(32768)
+	if err := wdb.UpsertModelMeta(ctx, ModelMetaRow{
+		ModelPath: "/models/qwen.gguf", SizeBytes: 4096, MTimeNS: 123456, CacheVersion: 3,
+		DisplayName: "Qwen3", Architecture: "qwen3", ContextLength: &ctxLen,
+		TensorCount: 42, HasTensorCount: true, MetadataJSON: `{"general.architecture":"qwen3"}`,
+	}); err != nil {
+		t.Fatalf("UpsertModelMeta: %v", err)
+	}
+	if err := wdb.UpsertEngineMeta(ctx, EngineMetaRow{
+		DirPath: "/engines/llama", StatSig: "sig-1", Family: "llama-cpp", Version: "b9000", Managed: true,
+	}, EngineFileRow{
+		FilePath: "/engines/llama/llama-server", RelPath: "llama-server", SizeBytes: 100, MTimeNS: 1, Executable: true,
+	}); err != nil {
+		t.Fatalf("UpsertEngineMeta: %v", err)
+	}
+	if err := wdb.UpsertExclusivity(ctx, ExclusivityRecord{Kind: "run", TargetID: "r1", Status: "exclusive"}); err != nil {
+		t.Fatalf("UpsertExclusivity: %v", err)
+	}
+	if err := wdb.SaveSweep(ctx, SweepRow{
+		SweepID: "sw1", SchemaVersion: 1, NodeID: "local", State: "running", CreatedAt: "2026-12-01T00:00:00Z", HeaderJSON: `{}`,
+	}, []SweepItemRow{{SweepID: "sw1", ItemIndex: 0, Status: "pending", ItemJSON: `{}`}}); err != nil {
+		t.Fatalf("SaveSweep: %v", err)
+	}
+	if ok, err := wdb.UpsertSweepItem(ctx, "sw1", "2026-12-01T00:01:00Z", SweepItemRow{
+		SweepID: "sw1", ItemIndex: 0, Status: "done", RunID: "r1", ItemJSON: `{"status":"done"}`,
+	}); err != nil || !ok {
+		t.Fatalf("UpsertSweepItem = (%v, %v), want (true, nil)", ok, err)
+	}
+	if n, err := wdb.AppendTuningLedgerRows(ctx, []TuningLedgerRow{
+		{Source: "sweep", RunID: "sw1", Variant: "#1", EntryJSON: `{}`},
+		{Source: "sweep", RunID: "sw1", Variant: "#1", EntryJSON: `{}`}, // duplicate ignored
+	}); err != nil || n != 1 {
+		t.Fatalf("AppendTuningLedgerRows = (%d, %v), want (1, nil)", n, err)
+	}
+	if err := wdb.UpsertContextSpeedTask(ctx, ContextSpeedTaskRow{
+		TaskID: "cs1", State: "done", Stage: "done", CreatedAt: "2026-12-01T00:00:00Z", TaskJSON: `{"task_id":"cs1"}`,
+	}); err != nil {
+		t.Fatalf("UpsertContextSpeedTask: %v", err)
+	}
+	if err := wdb.SaveContextSpeedResult(ctx, "cs1", `{"read_state":"readable"}`); err != nil {
+		t.Fatalf("SaveContextSpeedResult: %v", err)
+	}
+	if err := wdb.UpsertRun(ctx, RunRecord{RunID: "r1", RunPath: "/results/r1", Status: "done", Sealed: true}); err != nil {
+		t.Fatalf("UpsertRun: %v", err)
+	}
+	if err := wdb.UpsertReport(ctx, ReportRecord{ReportID: "rep1", ReportPath: "/reports/rep1", ModifiedAt: "2026-12-01T00:00:00Z", RunCount: 1, RunIDs: []string{"r1"}}); err != nil {
+		t.Fatalf("UpsertReport: %v", err)
+	}
+
+	// Verify Budget fail-fast.
+	if _, err := wdb.ListExclusivity(ctx, Budget{MaxRows: 1}); err != nil {
+		t.Fatalf("ListExclusivity within budget: %v", err)
+	}
+	if err := wdb.UpsertExclusivity(ctx, ExclusivityRecord{Kind: "run", TargetID: "r2", Status: "external"}); err != nil {
+		t.Fatalf("UpsertExclusivity r2: %v", err)
+	}
+	if _, err := wdb.ListExclusivity(ctx, Budget{MaxRows: 1}); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("expected ErrBudgetExceeded, got %v", err)
+	}
+
+	// ClearArtifacts must wipe artifacts while preserving models and engines!
+	if err := wdb.ClearArtifacts(ctx); err != nil {
+		t.Fatalf("ClearArtifacts: %v", err)
+	}
+	if excl, err := wdb.ListExclusivity(ctx, Budget{}); err != nil || len(excl) != 0 {
+		t.Fatalf("exclusivity not cleared: len=%d err=%v", len(excl), err)
+	}
+	if sweeps, err := wdb.ListSweeps(ctx, Budget{}); err != nil || len(sweeps) != 0 {
+		t.Fatalf("sweeps not cleared: len=%d err=%v", len(sweeps), err)
+	}
+	if ledger, err := wdb.ListTuningLedgerRows(ctx, Budget{}); err != nil || len(ledger) != 0 {
+		t.Fatalf("tuning_ledger not cleared: len=%d err=%v", len(ledger), err)
+	}
+	if cs, err := wdb.ListContextSpeedTasks(ctx, Budget{}); err != nil || len(cs) != 0 {
+		t.Fatalf("context_speed_tasks not cleared: len=%d err=%v", len(cs), err)
+	}
+	if m, ok, err := wdb.GetModelMeta(ctx, "/models/qwen.gguf", 4096, 123456, 3); err != nil || !ok || m.Architecture != "qwen3" || !m.HasTensorCount || m.TensorCount != 42 {
+		t.Fatalf("model metadata lost on ClearArtifacts: m=%+v ok=%v err=%v", m, ok, err)
+	}
+	if e, ok, err := wdb.GetEngineMeta(ctx, "/engines/llama", "sig-1"); err != nil || !ok || e.Version != "b9000" {
+		t.Fatalf("engine metadata lost on ClearArtifacts: e=%+v ok=%v err=%v", e, ok, err)
+	}
+
+	// Close & reopen to verify durability.
+	if err := wdb.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	wdb2, err := OpenWorkspaceDB(ws, OpenOptions{})
+	if err != nil {
+		t.Fatalf("reopen OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb2.Close() }()
+	if n, err := wdb2.CountModels(ctx); err != nil || n != 1 {
+		t.Fatalf("CountModels after reopen = %d err=%v, want 1", n, err)
+	}
+	if n, err := wdb2.CountEngines(ctx); err != nil || n != 1 {
+		t.Fatalf("CountEngines after reopen = %d err=%v, want 1", n, err)
+	}
+}

@@ -89,31 +89,43 @@ func TestServicePresetFormalPersistenceAndStandaloneWriteback(t *testing.T) {
 	var calls atomic.Int32
 	s, ws, model, engine := setupStandaloneTestService(t, true, &calls, nil)
 
-	// 1. Formal=true preset persists cleanly, survives strict reload, and strips --max-tokens.
+	// 1. Formal=true preset persists cleanly in studio.db, survives reload, and strips --max-tokens.
 	must(t, s.SaveServicePreset(ServicePreset{
 		PresetName: "best-mlx", Model: model, Engine: engine, ContextSize: 8192,
 		ExtraArgs: []string{"--max-tokens", "4096", "--kv-bits", "8"}, Formal: true,
 	}))
-	rawBytes, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
-	must(t, err)
-	if !strings.Contains(string(rawBytes), `"formal": true`) {
-		t.Fatalf("expected formal: true in persisted JSON, got %s", string(rawBytes))
-	}
+	mustExist(t, filepath.Join(filepath.Dir(s.settingsPath), StudioDBFileName))
 	reloaded := s.NodeServicePresetsFor(LocalNodeID, model, engine)
 	if len(reloaded) != 1 || !reloaded[0].Formal || !slices.Equal(reloaded[0].ExtraArgs, []string{"--kv-bits", "8"}) {
 		t.Fatalf("unexpected reloaded formal preset: %+v", reloaded)
 	}
+	rawBytes, err := json.Marshal(reloaded[0])
+	must(t, err)
+	if !strings.Contains(string(rawBytes), `"formal":true`) {
+		t.Fatalf("expected formal:true in marshaled preset JSON, got %s", string(rawBytes))
+	}
 
-	// 2. Non-formal preset omits "formal" in JSON via omitempty.
+	// 2. Non-formal preset persists with Formal=false and omits "formal" in JSON via omitempty.
 	must(t, s.SaveServicePreset(ServicePreset{
 		PresetName: "std-mlx", Model: model, Engine: engine, ContextSize: 8192,
 		ExtraArgs: []string{"--max-tokens", "4096"}, Formal: false,
 	}))
-	rawBytes2, err := os.ReadFile(filepath.Join(ws, "service-presets.json"))
+	var stdPreset *ServicePreset
+	for _, p := range s.NodeServicePresetsFor(LocalNodeID, model, engine) {
+		if p.PresetName == "std-mlx" {
+			cp := p
+			stdPreset = &cp
+		}
+	}
+	if stdPreset == nil || stdPreset.Formal {
+		t.Fatalf("expected std-mlx preset with Formal=false, got %+v", stdPreset)
+	}
+	rawBytes2, err := json.Marshal(stdPreset)
 	must(t, err)
-	if strings.Contains(string(rawBytes2), `"formal": false`) {
+	if strings.Contains(string(rawBytes2), `"formal"`) {
 		t.Fatalf("expected formal=false omitted via omitempty, got %s", string(rawBytes2))
 	}
+	_ = ws
 
 	// 3. StartStandalone write-back preserves Formal=true for mlx-lm instead of overwriting it to false.
 	reg := s.Registry()

@@ -56,8 +56,10 @@ func TestExecuteContextSpeedCleansOpsPersistsResultAndReadsAfterRawRemoval(t *te
 		t.Fatalf("expected context speed task done without error, got state=%q err=%+v", entry.Task.State, entry.Task.Error)
 	}
 	mustNotExist(t, opsDir)
-	resultFile := filepath.Join(recordRoot, taskID+speedResultFileSuffix)
-	mustExist(t, resultFile)
+	mustExist(t, filepath.Join(ws, "workspace.db"))
+	if persisted, ok := s.loadPersistedSpeedResultFromDB(ws, taskID, entry.Task.ContextSpeed); !ok || persisted.ReadState != "readable" {
+		t.Fatalf("expected context speed result persisted in workspace.db, got ok=%v res=%+v", ok, persisted)
+	}
 
 	// History scan must not mistake <taskID>.result.json for a task record.
 	rows, apiErr := s.ContextSpeedHistory()

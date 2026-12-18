@@ -29,6 +29,7 @@ type InspectDeviceOptions struct {
 	OutDir           string
 	OnPreliminary    func(details map[string]any)
 	PreScannedModels []map[string]any
+	ModelCache       GGUFMetaStore
 }
 
 // DeviceCheckExecution holds the structured command result for device-check.

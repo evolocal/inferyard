@@ -210,16 +210,19 @@ func (s *Service) ContextSpeedHistory() ([]RunTask, *ApiError) {
 	if err != nil {
 		return nil, Err("task_history_unreadable")
 	}
+	rows, knownTasks, knownBatches := s.loadSpeedTasksFromDB(canonW, canonResults)
 	entries, err := os.ReadDir(root)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, Err("task_history_unreadable")
 	}
-	knownBatches := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if !isSpeedTaskRecordFile(entry.Name()) {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
+		if knownTasks[id] {
+			continue
+		}
 		row := RunTask{TaskId: id, Kind: "context_speed", State: "failed", Error: Err("task_record_invalid"), ContextSpeed: &ContextSpeedTask{Stage: "failed"}}
 		if !entry.IsDir() {
 			var path string
@@ -343,6 +346,9 @@ func (s *Service) readContextSpeed(ctx context.Context, taskID string, task *Con
 		return fail("cancelled")
 	}
 	if _, statErr := os.Lstat(path); os.IsNotExist(statErr) && w != nil && taskID != "" {
+		if persisted, ok := s.loadPersistedSpeedResultFromDB(*w, taskID, task); ok {
+			return persisted, nil
+		}
 		if persisted, ok := loadPersistedSpeedResult(*w, taskID, task); ok {
 			return persisted, nil
 		}

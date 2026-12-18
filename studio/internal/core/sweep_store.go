@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"inferyard/internal/store"
 	"inferyard/internal/tuning"
 	"log"
 	"os"
@@ -226,33 +227,6 @@ func (rec SweepRecord) ItemByIndex(idx int) (SweepItem, bool) {
 	return SweepItem{}, false
 }
 
-func (s *Service) saveSweep(rec *SweepRecord) *ApiError {
-	if rec == nil {
-		return Err("invalid_input")
-	}
-	next := *rec
-	next.SchemaVersion, next.UpdatedAt = sweepSchemaVersion, now()
-	if !validSweepRecord(next, next.ID) {
-		return Err("invalid_input")
-	}
-	path, apiErr := s.sweepPath(next.ID)
-	if apiErr != nil {
-		return apiErr
-	}
-	raw, err := json.MarshalIndent(next, "", "  ")
-	if err != nil {
-		return Err("internal_error")
-	}
-	if apiErr := s.writeSweepFile(filepath.Dir(path), path, raw); apiErr != nil {
-		return apiErr
-	}
-	*rec = next
-	if next.State == SweepStateCompleted {
-		s.appendSweepLedger(next)
-	}
-	return nil
-}
-
 func (s *Service) LoadSweep(id string) (SweepRecord, *ApiError) { return s.loadSweep(id, true) }
 
 func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiError) {
@@ -260,11 +234,34 @@ func (s *Service) loadSweep(id string, backfillMetrics bool) (SweepRecord, *ApiE
 }
 
 func (s *Service) loadSweepInterleaved(id string, backfillMetrics bool, interleave func()) (SweepRecord, *ApiError) {
-	path, apiErr := s.sweepPath(id)
+	if !validSweepID(id) {
+		return SweepRecord{}, Err("invalid_input")
+	}
+	if _, _, apiErr := s.sweepsRootDir(); apiErr != nil {
+		return SweepRecord{}, apiErr
+	}
+	wasActive := s.ActiveSweepID() == id
+	rec, apiErr := s.readSweepByID(id)
 	if apiErr != nil {
 		return SweepRecord{}, apiErr
 	}
-	return s.loadSweepAtPath(path, id, backfillMetrics, interleave)
+	if interleave != nil {
+		interleave()
+	}
+	if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
+		if wasActive {
+			if reread, err := s.readSweepByID(id); err == nil {
+				rec = reread
+			}
+		}
+		if rec.State == SweepStateRunning && s.ActiveSweepID() != id {
+			rec.State = SweepStateInterrupted
+		}
+	}
+	if backfillMetrics {
+		s.backfillSweepQualityComplete(&rec)
+	}
+	return rec, nil
 }
 
 func (s *Service) loadSweepAtPath(path, id string, backfillMetrics bool, interleave func()) (SweepRecord, *ApiError) {
@@ -297,20 +294,42 @@ func (s *Service) ListSweepsStatus() ([]SweepRecord, int, *ApiError) {
 	if apiErr != nil {
 		return nil, 0, apiErr
 	}
-	entries, err := os.ReadDir(root)
-	if errors.Is(err, os.ErrNotExist) {
-		return []SweepRecord{}, 0, nil
-	}
-	if err != nil {
-		return nil, 0, Err("io_error")
-	}
 	type listedSweep struct {
 		rec     SweepRecord
 		created time.Time
 	}
-	listed, skipped := make([]listedSweep, 0, len(entries)), 0
+	seen := map[string]bool{}
+	listed, skipped := make([]listedSweep, 0, 8), 0
+
+	if wdb, _, err := s.workspaceDB(false); err == nil && wdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		rows, qErr := wdb.ListSweeps(ctx, store.Budget{MaxRows: 10000})
+		cancel()
+		if qErr != nil {
+			return nil, 0, Err("io_error")
+		}
+		for _, row := range rows {
+			seen[row.Header.SweepID] = true
+			rec, decErr := decodeSweepRows(row.Header, row.Items)
+			if decErr != nil {
+				skipped++
+				log.Printf("sweep list: skip %s: %s", row.Header.SweepID, decErr.Code)
+				continue
+			}
+			if rec.State == SweepStateRunning && s.ActiveSweepID() != rec.ID {
+				rec.State = SweepStateInterrupted
+			}
+			t, _ := time.Parse(time.RFC3339Nano, rec.CreatedAt)
+			listed = append(listed, listedSweep{rec: rec, created: t})
+		}
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, 0, Err("io_error")
+	}
 	for _, e := range entries {
-		if !e.IsDir() || !validSweepID(e.Name()) {
+		if !e.IsDir() || !validSweepID(e.Name()) || seen[e.Name()] {
 			continue
 		}
 		dir := filepath.Join(root, e.Name())

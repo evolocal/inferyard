@@ -169,7 +169,9 @@ func (s *Service) activateChatStreamLocked(sessID, msgID string) (context.Contex
 	c.streamingSessionID, c.streamingMessageID = sessID, msgID
 	c.seq++
 	c.lastEmit = time.Now()
-	c.persistLocked()
+	if idx := c.findSessionIdxLocked(sessID); idx >= 0 {
+		c.persistSessionLocked(c.sessions[idx])
+	}
 	return streamCtx, c.streamSeq, c.snapshotLocked()
 }
 
@@ -278,10 +280,10 @@ func (c *chatStore) finishStream(seq uint64, sessID, msgID string, metrics ChatT
 			applyChatFinalStatus(m, err)
 		}
 		sess.UpdatedAt = time.Now().UTC()
+		c.persistSessionLocked(*sess)
 	}
 	c.seq++
 	emitSeq := c.seq
-	c.persistLocked()
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()

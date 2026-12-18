@@ -20,19 +20,20 @@ func TestNodeStoreHasNoSecretsAndFiltersCorruption(t *testing.T) {
 	svc, _ := newNodeTestService(t, hub)
 	_, apiErr := svc.DecideNodePairing(remote.PairingDecision{RequestID: "req", Option: remote.PairingApprove})
 	mustAPI(t, apiErr)
-	path := filepath.Join(filepath.Dir(svc.settingsPath), "nodes.json")
-	raw, err := os.ReadFile(path)
+	dbPath := filepath.Join(filepath.Dir(svc.settingsPath), StudioDBFileName)
+	raw, err := os.ReadFile(dbPath)
 	must(t, err)
 	for _, secret := range []string{"serial-secret", "fingerprint-only"} {
 		if strings.Contains(string(raw), secret) {
-			t.Fatalf("nodes.json contains credential field %q: %s", secret, string(raw))
+			t.Fatalf("studio.db contains credential field %q", secret)
 		}
 	}
 	if runtime.GOOS != "windows" {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("nodes.json mode = %v, err=%v", info.Mode(), err)
+		if info, err := os.Stat(dbPath); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("studio.db mode = %v, err=%v", info.Mode(), err)
 		}
 	}
+	path := filepath.Join(filepath.Dir(svc.settingsPath), "nodes.json")
 	mustWriteFile(t, path, []byte(`{"version":1,"nodes":[{"node_id":"../bad","transport":"mtls"},{"node_id":"node-ok","transport":"mtls"},{"node_id":"node-legacy-ssh","transport":"ssh_reverse","ssh_command_safe":"ssh gpu@example.test"}]}`), 0o600)
 	if records, name, err := loadNodeStore(path); err != nil || name != "" || len(records) != 2 || records["node-ok"].NodeID != "node-ok" || records["node-legacy-ssh"].SSHCommandSafe != "ssh gpu@example.test" {
 		t.Fatalf("corrupt records not filtered or legacy ssh_reverse not preserved: records=%+v err=%v", records, err)

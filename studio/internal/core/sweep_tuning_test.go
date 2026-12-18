@@ -160,9 +160,8 @@ func TestSweepLedgerAppendDeduplicatesAndPreservesLegacySweepJSON(t *testing.T) 
 		t.Fatalf("expected item 1 marked Lossy, got %+v", loaded.Items[1])
 	}
 
-	ledgerPath := filepath.Join(env.ws, "sweeps", sweepLedgerFileName)
-	entries, err := tuning.ReadLedger(ledgerPath)
-	must(t, err)
+	entries, ledgerErr := env.s.TuningLedgerEntries()
+	mustAPI(t, ledgerErr)
 	if len(entries) != 2 {
 		t.Fatalf("expected 2 ledger entries, got %d: %+v", len(entries), entries)
 	}
@@ -175,8 +174,8 @@ func TestSweepLedgerAppendDeduplicatesAndPreservesLegacySweepJSON(t *testing.T) 
 
 	// Re-saving the same completed sweep must not duplicate ledger rows.
 	mustAPI(t, env.s.saveSweep(&loaded))
-	entriesAfter, err := tuning.ReadLedger(ledgerPath)
-	must(t, err)
+	entriesAfter, ledgerErrAfter := env.s.TuningLedgerEntries()
+	mustAPI(t, ledgerErrAfter)
 	if len(entriesAfter) != 2 {
 		t.Fatalf("duplicate ledger rows written on resave: got %d, want 2", len(entriesAfter))
 	}

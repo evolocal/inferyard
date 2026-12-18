@@ -331,7 +331,8 @@ func (s *Service) RefreshDevice() *ApiError {
 	onPreliminary := s.makeDevicePreliminaryHook(gen, capturedAt, needsPrelim)
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, failure := runDeviceRefresh(ctx, roots, fn, onPreliminary)
+		devCtx := s.withWorkspaceModelCache(ctx)
+		snapshot, failure := runDeviceRefresh(devCtx, roots, fn, onPreliminary)
 		s.commitDeviceRefresh(gen, capturedAt, snapshot, failure)
 	}()
 	return nil
@@ -376,7 +377,8 @@ func (s *Service) refreshDeviceAndAssets() {
 	onPreliminary := s.makeDevicePreliminaryHook(deviceGen, capturedAt, needsPrelim)
 	go func() {
 		defer s.postSetupWG.Done()
-		assetSnap, parsed, ggufModels, assetFailure := runAssetRefreshDetailed(ctx, roots, scanFn)
+		cachedCtx := s.withWorkspaceModelCache(ctx)
+		assetSnap, parsed, ggufModels, assetFailure := runAssetRefreshDetailed(cachedCtx, roots, scanFn)
 		s.mu.Lock()
 		if assetsGen == s.assetsGen {
 			s.assets.AssetsRefreshing = false
@@ -394,7 +396,7 @@ func (s *Service) refreshDeviceAndAssets() {
 		if assetFailure == nil {
 			preScanned = ggufModels
 		}
-		devSnap, devFailure := runDeviceRefreshWithModels(ctx, roots, preScanned, inspectFn, onPreliminary)
+		devSnap, devFailure := runDeviceRefreshWithModels(cachedCtx, roots, preScanned, inspectFn, onPreliminary)
 		s.commitDeviceRefresh(deviceGen, capturedAt, devSnap, devFailure)
 	}()
 }

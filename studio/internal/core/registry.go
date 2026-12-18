@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/platforms"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -118,7 +119,8 @@ func (s *Service) RefreshAssets() *ApiError {
 	s.evictRegistryCache()
 	go func() {
 		defer s.postSetupWG.Done()
-		snapshot, parsed, failure := runAssetRefresh(ctx, roots, fn)
+		scanCtx := s.withWorkspaceModelCache(ctx)
+		snapshot, parsed, failure := runAssetRefresh(scanCtx, roots, fn)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if gen != s.assetsGen {
@@ -322,6 +324,10 @@ func readModelSourceReceiptURL(assetPath, format string) string {
 }
 
 func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
+	applyManagedEngineMetadataWithDB(entries, wsEnginesRoot, nil)
+}
+
+func applyManagedEngineMetadataWithDB(entries []registryEntry, wsEnginesRoot string, wsDB *store.WorkspaceDB) {
 	insideWorkspace := func(path string) bool {
 		root, err := canonical(wsEnginesRoot)
 		return wsEnginesRoot != "" && err == nil && withinCanonicalDir(root, path)
@@ -330,7 +336,7 @@ func applyManagedEngineMetadata(entries []registryEntry, wsEnginesRoot string) {
 	userSource := l10n.TR("core.registry.source.user_engines_dir")
 	for i := range entries {
 		inWS := insideWorkspace(entries[i].path)
-		applyManagedEntryMetadata(&entries[i], inWS)
+		applyManagedEntryMetadataWithDB(&entries[i], inWS, wsDB)
 		if entries[i].engine.Managed && entries[i].installation != "" {
 			src := userSource
 			if inWS {

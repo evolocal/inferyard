@@ -205,14 +205,10 @@ func (m *NodeManager) cacheNodeDevice(nodeID string, snapshot json.RawMessage, s
 	setNodeDeviceSnapshot(&record, rt, snapshot, startedAt.Format(time.RFC3339Nano))
 	rt.mu.Unlock()
 	m.records[nodeID] = record
-	gen, raw, err := m.snapshotStoreLocked()
-	if err == nil {
-		m.persistDirty = false
-	}
+	gen, records, localName := m.snapshotNodesLocked()
+	m.persistDirty = false
 	m.mu.Unlock()
-	if err == nil {
-		_ = m.writeStoreBytes(gen, raw)
-	}
+	_ = m.writeNodesToDB(gen, records, localName)
 	return nil
 }
 

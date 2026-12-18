@@ -38,6 +38,26 @@ func upgradeExclusivity(current, next string) string {
 	return mergeExclusivityStatus(current, next)
 }
 
+func (s *Service) persistSweepItem(rec *SweepRecord, it *SweepItem) bool {
+	if apiErr := s.saveSweepItem(rec, it); apiErr != nil {
+		log.Printf("sweep %s: save item %d failed: %s", rec.ID, it.Index, apiErr.Code)
+		return false
+	}
+	payload := map[string]any{"id": rec.ID, "state": rec.State}
+	if label := sweepNotificationLabel(rec); label != "" {
+		payload["label"] = label
+	}
+	_ = s.Bus.Publish("sweep.updated", payload)
+	return true
+}
+
+func (s *Service) persistItemOutcome(rec *SweepRecord, it *SweepItem, outcome sweepItemOutcome) sweepItemOutcome {
+	if !s.persistSweepItem(rec, it) {
+		return sweepItemAbort
+	}
+	return outcome
+}
+
 func (s *Service) persistOutcome(rec *SweepRecord, outcome sweepItemOutcome) sweepItemOutcome {
 	if !s.persistSweep(rec) {
 		return sweepItemAbort
@@ -77,7 +97,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	if it.StartedAt == "" {
 		it.StartedAt = now()
 	}
-	if !s.persistSweep(rec) {
+	if !s.persistSweepItem(rec, it) {
 		return sweepItemAbort
 	}
 	svc, command, apiErr := t.StartService(ctx, rec.ID, it.Request)
@@ -86,7 +106,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 			return sweepItemCancelled
 		}
 		failSweepItem(it, apiErr)
-		return s.persistOutcome(rec, sweepItemNext)
+		return s.persistItemOutcome(rec, it, sweepItemNext)
 	}
 	it.Command, it.ServiceID = command, svc.ServiceID
 	defer func() {
@@ -97,7 +117,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	if ctx.Err() != nil {
 		return sweepItemCancelled
 	}
-	if !s.persistSweep(rec) {
+	if !s.persistSweepItem(rec, it) {
 		return sweepItemAbort
 	}
 	ready, apiErr := t.WaitReady(ctx, svc.ServiceID)
@@ -107,7 +127,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 	if apiErr != nil {
 		it.LogTail = redactLogTail(t.LogTail(svc.ServiceID))
 		failSweepItem(it, apiErr)
-		return s.persistOutcome(rec, sweepItemNext)
+		return s.persistItemOutcome(rec, it, sweepItemNext)
 	}
 	if rec.SmokeEnabled && !it.SmokePassed {
 		passed, out := s.runSweepSmokeStage(ctx, t, rec, it, ready)
@@ -122,11 +142,11 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 			return sweepItemCancelled
 		}
 		failSweepItem(it, apiErr)
-		return s.persistOutcome(rec, sweepItemNext)
+		return s.persistItemOutcome(rec, it, sweepItemNext)
 	}
 	it.TaskID = taskID
 	slot := sweepRunSlot{taskID: taskID, runID: &it.RunID, runPath: &it.RunPath}
-	if !s.persistSweep(rec) {
+	if !s.persistSweepItem(rec, it) {
 		t.CancelRun(taskID)
 		final, _ := s.awaitSweepRunTerminal(t, taskID)
 		s.noteSweepRunTask(rec, it, slot, final)
@@ -143,7 +163,7 @@ func (s *Service) runSweepItem(ctx context.Context, t sweepTarget, rec *SweepRec
 		}
 		it.LogTail = redactLogTail(t.LogTail(svc.ServiceID))
 		failSweepItem(it, failure)
-		return s.persistOutcome(rec, sweepItemNext)
+		return s.persistItemOutcome(rec, it, sweepItemNext)
 	}
 	return s.finishSweepReport(ctx, t, rec, it)
 }
@@ -192,7 +212,7 @@ func (s *Service) noteSweepRunTask(rec *SweepRecord, it *SweepItem, slot sweepRu
 	it.Exclusivity = upgradeExclusivity(it.Exclusivity, task.Exclusivity)
 	if path := str(task.RunPath); path != "" && slot.runPath != nil && path != *slot.runPath {
 		*slot.runPath = path
-		return s.persistSweep(rec)
+		return s.persistSweepItem(rec, it)
 	}
 	return true
 }
@@ -225,7 +245,7 @@ func (s *Service) waitSweepRunSlot(ctx context.Context, t sweepTarget, rec *Swee
 			s.noteSweepRunTask(rec, it, slot, final)
 			if !stopped {
 				failSweepItem(it, Err("run_stop_timeout"))
-				s.persistSweep(rec)
+				s.persistSweepItem(rec, it)
 				return final, sweepItemAbort
 			}
 			return final, sweepItemCancelled
@@ -292,7 +312,7 @@ func (s *Service) stopSweepService(t sweepTarget, rec *SweepRecord, it *SweepIte
 	if it.Status != SweepItemFailed {
 		failSweepItem(it, apiErr)
 	}
-	s.persistSweep(rec)
+	s.persistSweepItem(rec, it)
 	return false
 }
 

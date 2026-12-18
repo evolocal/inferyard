@@ -18,6 +18,7 @@ type ScanAssetsOptions struct {
 	ModelsRoots       []string
 	EngineRoots       []string
 	IncludeEngineMeta bool
+	ModelCache        GGUFMetaStore
 }
 
 // AssetScanExecution holds the structured command result for `assets scan`.
@@ -215,7 +216,7 @@ func scanModelsRoot(ctx context.Context, root string, st *modelRootScanState) (i
 	if err != nil {
 		return usage, err
 	}
-	for _, entry := range inspectGGUFEntriesDetailed(allGGUFFiles, true) {
+	for _, entry := range inspectGGUFEntriesDetailedCtx(ctx, allGGUFFiles, true) {
 		if !st.seenPaths[asString(entry.info["path"])] {
 			st.ggufModels = append(st.ggufModels, entry.info)
 		}
@@ -306,6 +307,9 @@ func scanAllEngineRoots(
 func ScanAssets(ctx context.Context, opts ScanAssetsOptions) (*AssetScanExecution, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if opts.ModelCache != nil {
+		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
 	}
 	engineRoots := nonBlankRoots(opts.EngineRoots)
 	var deletableRoots []string

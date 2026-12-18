@@ -244,7 +244,7 @@ func (s *Service) scanRegistryEnginesUncached(u UserSettings, tasks []DownloadTa
 		return a.modified.After(b.modified)
 	})
 	nameEntries(entries, true)
-	applyManagedEngineMetadata(entries, wsEngines)
+	applyManagedEngineMetadataWithDB(entries, wsEngines, s.workspaceDBForEngineCache())
 	s.applyVerifiedEngineChecks(entries)
 	if len(entries) > 0 && !entries[0].downloaded.IsZero() {
 		entries[0].engine.LatestDownload = true

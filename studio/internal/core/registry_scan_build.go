@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"encoding/json"
+	"inferyard/internal/store"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"os"
@@ -186,6 +187,10 @@ func (s *Service) mergeCompletedModelDownloads(tasks []DownloadTask, u UserSetti
 }
 
 func applyManagedEntryMetadata(entry *registryEntry, insideWS bool) {
+	applyManagedEntryMetadataWithDB(entry, insideWS, nil)
+}
+
+func applyManagedEntryMetadataWithDB(entry *registryEntry, insideWS bool, wsDB *store.WorkspaceDB) {
 	entry.engine.InstallMode = "external"
 	if entry.installation != "" {
 		entry.engine.Version = readInstallationVersion(entry.path)
@@ -193,7 +198,7 @@ func applyManagedEntryMetadata(entry *registryEntry, insideWS bool) {
 		entry.engine.Version = readLlamaPrepareSourceVersion(*entry)
 	}
 	for _, dir := range []string{filepath.Dir(entry.path), filepath.Dir(filepath.Dir(entry.path))} {
-		if receipt, found := readManagedEngineReceipt(dir); found {
+		if receipt, found := readManagedEngineReceiptPersistent(wsDB, dir); found {
 			entry.engine.Managed, entry.engine.InstallMode = true, receipt.InstallMode
 			if receipt.InstallMode == managedEngineVenvInstallMode {
 				if liveVer := readVenvPackageVersion(*entry, receipt.Family); liveVer != "" {

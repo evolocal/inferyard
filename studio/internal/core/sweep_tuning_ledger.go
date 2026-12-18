@@ -1,7 +1,10 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"inferyard/internal/store"
 	"inferyard/internal/tuning"
 	"log"
 	"math"
@@ -10,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 const sweepLedgerFileName = "tuning-ledger.jsonl"
@@ -150,6 +154,49 @@ func buildSweepLedgerEntries(rec SweepRecord) []tuning.LedgerEntry {
 	return entries
 }
 
+func encodeTuningLedgerRows(entries []tuning.LedgerEntry) []store.TuningLedgerRow {
+	rows := make([]store.TuningLedgerRow, 0, len(entries))
+	for _, e := range entries {
+		raw, err := json.Marshal(e)
+		if err != nil {
+			continue
+		}
+		rows = append(rows, store.TuningLedgerRow{
+			Source:     e.Source,
+			RunID:      e.RunID,
+			Variant:    e.Variant,
+			RecordedAt: e.RecordedAt,
+			Engine:     e.Engine,
+			Family:     e.Family,
+			Model:      e.Model,
+			Verdict:    e.Verdict,
+			EntryJSON:  string(raw),
+		})
+	}
+	return rows
+}
+
+func (s *Service) ensureTuningLedgerMigratedLocked(ctx context.Context, wdb *store.WorkspaceDB, sweepsDir string) {
+	if wdb == nil || sweepsDir == "" {
+		return
+	}
+	ledgerPath := filepath.Join(sweepsDir, sweepLedgerFileName)
+	info, err := os.Lstat(ledgerPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if done, ok, err := wdb.GetMeta(ctx, "migrated:tuning_ledger"); err == nil && ok && done == "1" {
+		return
+	}
+	existing, rErr := tuning.ReadLedger(ledgerPath)
+	if rErr != nil {
+		return
+	}
+	if _, err := wdb.AppendTuningLedgerRows(ctx, encodeTuningLedgerRows(existing)); err == nil {
+		_ = wdb.SetMeta(ctx, "migrated:tuning_ledger", "1")
+	}
+}
+
 func (s *Service) appendSweepLedger(rec SweepRecord) {
 	if s == nil || rec.ID == "" || rec.State != SweepStateCompleted {
 		return
@@ -162,26 +209,59 @@ func (s *Service) appendSweepLedger(rec SweepRecord) {
 	if apiErr != nil {
 		return
 	}
-	ledgerPath := filepath.Join(sweepsDir, sweepLedgerFileName)
-	if !realEntry(ledgerPath, false) {
+	s.sweepIOMu.Lock()
+	defer s.sweepIOMu.Unlock()
+
+	wdb, _, err := s.workspaceDB(true)
+	if err != nil || wdb == nil {
 		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.ensureTuningLedgerMigratedLocked(ctx, wdb, sweepsDir)
+	if has, err := wdb.HasTuningLedgerRun(ctx, "sweep", rec.ID); err == nil && has {
+		return
+	}
+	if _, err := wdb.AppendTuningLedgerRows(ctx, encodeTuningLedgerRows(entries)); err != nil {
+		log.Printf("sweep %s: append tuning ledger failed: %v", rec.ID, err)
+	}
+}
+
+// TuningLedgerEntries returns persisted tuning ledger entries from workspace.db
+// (importing legacy sweeps/tuning-ledger.jsonl on first read if present).
+func (s *Service) TuningLedgerEntries() ([]tuning.LedgerEntry, *ApiError) {
+	_, sweepsDir, apiErr := s.sweepsRootDir()
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	s.sweepIOMu.Lock()
 	defer s.sweepIOMu.Unlock()
 
-	if _, err := os.Stat(ledgerPath); err == nil {
-		existing, rErr := tuning.ReadLedger(ledgerPath)
-		if rErr != nil {
-			log.Printf("sweep %s: read tuning ledger failed: %v", rec.ID, rErr)
-			return
+	wdb, _, err := s.workspaceDB(false)
+	if err == nil && wdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s.ensureTuningLedgerMigratedLocked(ctx, wdb, sweepsDir)
+		rows, qErr := wdb.ListTuningLedgerRows(ctx, store.Budget{MaxRows: 100000})
+		if qErr != nil {
+			return nil, Err("io_error")
 		}
-		for _, e := range existing {
-			if e.Source == "sweep" && e.RunID == rec.ID {
-				return
+		out := make([]tuning.LedgerEntry, 0, len(rows))
+		for _, r := range rows {
+			var e tuning.LedgerEntry
+			if json.Unmarshal([]byte(r.EntryJSON), &e) == nil {
+				out = append(out, e)
 			}
 		}
+		return out, nil
 	}
-	if err := tuning.AppendLedger(ledgerPath, entries); err != nil {
-		log.Printf("sweep %s: append tuning ledger failed: %v", rec.ID, err)
+	ledgerPath := filepath.Join(sweepsDir, sweepLedgerFileName)
+	if _, statErr := os.Stat(ledgerPath); statErr != nil {
+		return []tuning.LedgerEntry{}, nil
 	}
+	entries, rErr := tuning.ReadLedger(ledgerPath)
+	if rErr != nil {
+		return nil, Err("io_error")
+	}
+	return entries, nil
 }

@@ -2,6 +2,7 @@ package cleanup
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 
 	"inferyard/internal/hostlock"
 	"inferyard/internal/matrix"
+	"inferyard/internal/store"
 )
 
 func writeCleanupFixture(t *testing.T, path string, data []byte) {
@@ -381,4 +383,107 @@ func TestCleanMatrixIntermediatesAllAndGuards(t *testing.T) {
 			t.Fatalf("active matrix lock must prevent deletion: %v", err)
 		}
 	})
+}
+
+func TestCleanWorkspacePreservesSQLiteAssetsAndRefusesSymlink(t *testing.T) {
+	root := t.TempDir()
+	ws := filepath.Join(root, "ws")
+	lockPath := filepath.Join(root, "host.lock")
+	initFixtureWorkspace(t, ws)
+	ticks := mockTicksFn(map[int]int64{6101: 8101, 6102: 8102})
+
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	ctx := context.Background()
+	if err := wdb.UpsertModelMeta(ctx, store.ModelMetaRow{
+		ModelPath: filepath.Join(ws, "models", "qwen", "model.gguf"), SizeBytes: 64, MTimeNS: 100,
+		CacheVersion: 3, Format: "gguf", DisplayName: "Qwen", Architecture: "qwen2", MetadataJSON: `{"status":"available"}`,
+	}); err != nil {
+		t.Fatalf("UpsertModelMeta: %v", err)
+	}
+	if err := wdb.UpsertEngineMeta(ctx, store.EngineMetaRow{
+		DirPath: filepath.Join(ws, "engines", "llama"), StatSig: "sig-1",
+		Family: "llama-cpp", Version: "b5000", MetadataJSON: `{"has_receipt":true}`,
+	}); err != nil {
+		t.Fatalf("UpsertEngineMeta: %v", err)
+	}
+	if err := wdb.UpsertExclusivity(ctx, store.ExclusivityRecord{Kind: "run", TargetID: "run-1", Status: "exclusive"}); err != nil {
+		t.Fatalf("UpsertExclusivity: %v", err)
+	}
+	if err := wdb.SaveSweep(ctx, store.SweepRow{SweepID: "sw-1", SchemaVersion: 1, State: "done", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", HeaderJSON: `{}`}, nil); err != nil {
+		t.Fatalf("SaveSweep: %v", err)
+	}
+	if _, err := wdb.AppendTuningLedgerRows(ctx, []store.TuningLedgerRow{{
+		Source: "sweep", RunID: "r1", Variant: "base", RecordedAt: "2026-01-01T00:00:00Z",
+		Engine: "llama", Family: "llama-cpp", Model: "qwen", Verdict: "pass", EntryJSON: `{}`,
+	}}); err != nil {
+		t.Fatalf("AppendTuningLedgerRows: %v", err)
+	}
+	if err := wdb.UpsertContextSpeedTask(ctx, store.ContextSpeedTaskRow{TaskID: "cs-1", State: "done", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z", TaskJSON: `{}`}); err != nil {
+		t.Fatalf("UpsertContextSpeedTask: %v", err)
+	}
+	if err := wdb.Close(); err != nil {
+		t.Fatalf("Close wdb: %v", err)
+	}
+
+	if _, err := Run(Options{
+		Workspace:         ws,
+		Scope:             ScopeAll,
+		Yes:               true,
+		HostLockPath:      lockPath,
+		ProcessStartTicks: ticks,
+	}); err != nil {
+		t.Fatalf("cleanup all: %v", err)
+	}
+
+	dbPath := filepath.Join(ws, store.WorkspaceDBFileName)
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("workspace.db must be preserved after ScopeAll clean: %v", err)
+	}
+	wdb2, err := store.OpenWorkspaceDB(ws, store.OpenOptions{})
+	if err != nil {
+		t.Fatalf("reopen workspace.db: %v", err)
+	}
+	defer func() { _ = wdb2.Close() }()
+
+	if n, err := wdb2.CountModels(ctx); err != nil || n != 1 {
+		t.Fatalf("protected models count = (%d, %v), want (1, nil)", n, err)
+	}
+	if n, err := wdb2.CountEngines(ctx); err != nil || n != 1 {
+		t.Fatalf("protected engines count = (%d, %v), want (1, nil)", n, err)
+	}
+	if excl, err := wdb2.ListExclusivity(ctx, store.Budget{}); err != nil || len(excl) != 0 {
+		t.Fatalf("exclusivity should be cleared, got len=%d err=%v", len(excl), err)
+	}
+	if sweeps, err := wdb2.ListSweeps(ctx, store.Budget{}); err != nil || len(sweeps) != 0 {
+		t.Fatalf("sweeps should be cleared, got len=%d err=%v", len(sweeps), err)
+	}
+	if ledger, err := wdb2.ListTuningLedgerRows(ctx, store.Budget{}); err != nil || len(ledger) != 0 {
+		t.Fatalf("tuning_ledger should be cleared, got len=%d err=%v", len(ledger), err)
+	}
+	if tasks, err := wdb2.ListContextSpeedTasks(ctx, store.Budget{}); err != nil || len(tasks) != 0 {
+		t.Fatalf("context_speed_tasks should be cleared, got len=%d err=%v", len(tasks), err)
+	}
+
+	if runtime.GOOS != "windows" {
+		wsSym := filepath.Join(root, "ws-sym")
+		initFixtureWorkspace(t, wsSym)
+		outside := filepath.Join(root, "outside.db")
+		writeCleanupFixture(t, outside, []byte("not-a-db"))
+		if err := os.Symlink(outside, filepath.Join(wsSym, store.WorkspaceDBFileName)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Run(Options{
+			Workspace:         wsSym,
+			Scope:             ScopeAll,
+			Yes:               true,
+			HostLockPath:      lockPath,
+			ProcessStartTicks: ticks,
+		})
+		if be, ok := IsBlocked(err); !ok || be.Code != "symlink_refused" {
+			t.Fatalf("expected symlink_refused for symlinked workspace.db, got %v", err)
+		}
+	}
 }

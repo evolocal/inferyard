@@ -158,6 +158,10 @@ func isAuxiliaryGGUFPath(path, resolved string, meta map[string]any, tensorPtr *
 }
 
 func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
+	return inspectGGUFFileCtx(context.Background(), path, fallbackName)
+}
+
+func inspectGGUFFileCtx(ctx context.Context, path string, fallbackName string) ggufFileInspect {
 	resolved := safeResolveText(path)
 	fail := func() ggufFileInspect {
 		return ggufFileInspect{
@@ -172,7 +176,7 @@ func inspectGGUFFile(path string, fallbackName string) ggufFileInspect {
 	if err != nil || !info.Mode().IsRegular() {
 		return fail()
 	}
-	meta, tc, hasTC, err := readCachedGGUFMetadata(path, resolved, info)
+	meta, tc, hasTC, err := readCachedGGUFMetadataCtx(ctx, path, resolved, info)
 	if err != nil {
 		return fail()
 	}
@@ -283,7 +287,7 @@ func primaryGGUFShardPath(shards map[int]string) string {
 	return shards[primaryIdx]
 }
 
-func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufInspectedEntry {
+func inspectGGUFShardGroup(ctx context.Context, key ggufShardGroupKey, shards map[int]string) ggufInspectedEntry {
 	primary := primaryGGUFShardPath(shards)
 	shardFiles, totalSize, allReadable := collectGGUFShardFiles(key.total, shards)
 	if !allReadable || shards[1] == "" || len(shards) != key.total {
@@ -302,7 +306,7 @@ func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufIns
 			files: shardFiles,
 		}
 	}
-	res := inspectGGUFFile(primary, key.prefix)
+	res := inspectGGUFFileCtx(ctx, primary, key.prefix)
 	info := res.info
 	if asString(info["status"]) == "available" {
 		info["size_bytes"] = totalSize
@@ -319,8 +323,8 @@ func inspectGGUFShardGroup(key ggufShardGroupKey, shards map[int]string) ggufIns
 	return ggufInspectedEntry{info: info, files: files}
 }
 
-func inspectStandaloneGGUFEntry(p, resolved string, comp config.ResolvedModelCompanions, skipSecondarySplit bool) (ggufInspectedEntry, bool) {
-	res := inspectGGUFFile(p, "")
+func inspectStandaloneGGUFEntry(ctx context.Context, p, resolved string, comp config.ResolvedModelCompanions, skipSecondarySplit bool) (ggufInspectedEntry, bool) {
+	res := inspectGGUFFileCtx(ctx, p, "")
 	if skipSecondarySplit && res.secondary {
 		return ggufInspectedEntry{}, false
 	}
@@ -337,6 +341,10 @@ func inspectStandaloneGGUFEntry(p, resolved string, comp config.ResolvedModelCom
 }
 
 func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufInspectedEntry {
+	return inspectGGUFEntriesDetailedCtx(context.Background(), paths, skipSecondarySplit)
+}
+
+func inspectGGUFEntriesDetailedCtx(ctx context.Context, paths []string, skipSecondarySplit bool) []ggufInspectedEntry {
 	standalone, groups, shardTargets := partitionGGUFEntries(paths)
 	type standaloneItem struct {
 		path     string
@@ -362,12 +370,12 @@ func inspectGGUFEntriesDetailed(paths []string, skipSecondarySplit bool) []ggufI
 	workItem := func(idx int) {
 		if idx < len(filteredStandalone) {
 			item := filteredStandalone[idx]
-			entry, ok := inspectStandaloneGGUFEntry(item.path, item.resolved, item.comp, skipSecondarySplit)
+			entry, ok := inspectStandaloneGGUFEntry(ctx, item.path, item.resolved, item.comp, skipSecondarySplit)
 			slots[idx], keep[idx] = entry, ok
 			return
 		}
 		key := groupKeys[idx-len(filteredStandalone)]
-		slots[idx], keep[idx] = inspectGGUFShardGroup(key, groups[key]), true
+		slots[idx], keep[idx] = inspectGGUFShardGroup(ctx, key, groups[key]), true
 	}
 	workers := min(totalWork, min(max(runtime.GOMAXPROCS(0), 1), 8))
 	if workers <= 1 {
@@ -452,16 +460,16 @@ func walkBoundedGGUFs(ctx context.Context, root string, maxDepth int, found map[
 	return nil
 }
 
-func discoverSingleModelPath(modelPath string) []map[string]any {
+func discoverSingleModelPathCtx(ctx context.Context, modelPath string) []map[string]any {
 	prefix, _, total, ok := ParseGGUFShardFilename(filepath.Base(modelPath))
 	if !ok {
-		return InspectGGUFEntries([]string{modelPath})
+		return ggufEntryInfos(inspectGGUFEntriesDetailedCtx(ctx, []string{modelPath}, false))
 	}
 	matched := matchingGGUFShardSiblings(filepath.Dir(modelPath), prefix, total)
 	if len(matched) == 0 {
 		matched = []string{modelPath}
 	}
-	return InspectGGUFEntries(matched)
+	return ggufEntryInfos(inspectGGUFEntriesDetailedCtx(ctx, matched, false))
 }
 
 // DiscoverModels discovers GGUF models from roots (bounded BFS depth 4) or a single modelPath.
@@ -470,7 +478,7 @@ func DiscoverModels(ctx context.Context, roots []string, modelPath string) ([]ma
 		return nil, err
 	}
 	if modelPath != "" {
-		return discoverSingleModelPath(modelPath), nil
+		return discoverSingleModelPathCtx(ctx, modelPath), nil
 	}
 
 	found := map[string]bool{}
@@ -484,5 +492,5 @@ func DiscoverModels(ctx context.Context, roots []string, modelPath string) ([]ma
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	return ggufEntryInfos(inspectGGUFEntriesDetailed(paths, true)), nil
+	return ggufEntryInfos(inspectGGUFEntriesDetailedCtx(ctx, paths, true)), nil
 }

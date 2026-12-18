@@ -1,13 +1,16 @@
 package cleanup
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"inferyard/internal/hostlock"
+	"inferyard/internal/store"
 )
 
 const (
@@ -187,9 +190,63 @@ func cleanWorkspace(opts Options) (Result, error) {
 		} else if !errors.Is(statErr, os.ErrNotExist) {
 			return Result{}, statErr
 		}
+		if err := validateWorkspaceDBForCleanup(canonWS); err != nil {
+			return Result{}, err
+		}
 	}
 
-	return finalizePlannedResult(ModeWorkspace, canonWS, opts.Scope, opts.DryRun, planned)
+	res, err := finalizePlannedResult(ModeWorkspace, canonWS, opts.Scope, opts.DryRun, planned)
+	if err != nil {
+		return Result{}, err
+	}
+	if opts.Scope == ScopeAll && !opts.DryRun {
+		if err := clearWorkspaceDBArtifacts(canonWS); err != nil {
+			return Result{}, err
+		}
+	}
+	return res, nil
+}
+
+func validateWorkspaceDBForCleanup(canonWS string) error {
+	dbPath := filepath.Join(canonWS, store.WorkspaceDBFileName)
+	sym, info, err := isSymlink(dbPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if sym {
+		return &BlockedError{
+			Code:    "symlink_refused",
+			Message: "workspace.db cannot be a symlink",
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return &BlockedError{
+			Code:    "invalid_input",
+			Message: "workspace.db is not a regular file",
+		}
+	}
+	return nil
+}
+
+func clearWorkspaceDBArtifacts(canonWS string) error {
+	dbPath := filepath.Join(canonWS, store.WorkspaceDBFileName)
+	if _, err := os.Lstat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	wdb, err := store.OpenWorkspaceDB(canonWS, store.OpenOptions{
+		RootDir:             canonWS,
+		AllowDeleteFallback: true,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = wdb.Close() }()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return wdb.ClearArtifacts(ctx)
 }
 
 func collectWorkspaceDirChildren(canonWS, name string, protected []string) ([]plannedTarget, error) {

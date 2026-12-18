@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/remote"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type RemoteCandidateBenchmarkRequest struct {
@@ -24,8 +24,25 @@ type RemoteCandidateBenchmarkRequest struct {
 func (s *Service) RecentNodeServices(nodeID string) []ServicePreset {
 	want := normalizePresetNodeID(nodeID)
 	s.presetsMu.Lock()
-	all := readServicePresetsFile(s.presetsPath())
-	s.presetsMu.Unlock()
+	defer s.presetsMu.Unlock()
+	legacyPath := s.presetsPath()
+	hasLegacy := false
+	if legacyPath != "" {
+		if _, err := os.Lstat(legacyPath); err == nil {
+			hasLegacy = true
+		}
+	}
+	if sdb, err := s.studioDB(hasLegacy); err == nil && sdb != nil {
+		scopeKey := s.presetScopeKey()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.ensurePresetsMigratedLocked(ctx, sdb, scopeKey, false)
+		presets, qErr := sdb.listServicePresets(ctx, scopeKey, want)
+		cancel()
+		if qErr == nil {
+			return presets
+		}
+	}
+	all := readServicePresetsFile(legacyPath)
 	out := make([]ServicePreset, 0, len(all))
 	for _, p := range all {
 		if normalizePresetNodeID(p.NodeID) == want {
@@ -301,6 +318,16 @@ func decodeRemoteJobs(raw json.RawMessage) ([]RemoteNodeJob, error) {
 }
 
 func (s *Service) hasCachedRemoteReport(nodeID, remoteReportID string) bool {
+	if validNodeID(nodeID) && validRemoteCacheID(remoteReportID) {
+		if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			found := sdb.hasRemoteReport(ctx, s.remoteReportsScopeKey(), nodeID, remoteReportID)
+			cancel()
+			if found {
+				return true
+			}
+		}
+	}
 	dir, err := s.remoteReportDir(nodeID, remoteReportID, false)
 	if err != nil || dir == "" {
 		return false
@@ -424,67 +451,4 @@ func (s *Service) startRemoteJob(ctx context.Context, nodeID string, params map[
 	}
 	s.nodes.publishJobUpdates(nodeID, job)
 	return job.Task, nil
-}
-
-func (s *Service) StartNodeContextSpeed(ctx context.Context, nodeID string, req StartContextSpeedRequest) (RunTask, *ApiError) {
-	if isLocalNode(nodeID) {
-		return s.StartContextSpeed(req)
-	}
-	if s.nodes == nil || !validNodeID(nodeID) || strings.TrimSpace(req.Model) == "" || strings.TrimSpace(req.Engine) == "" || !inferyard.ValidContextSpeedContext(req.Context) {
-		return RunTask{}, Err("invalid_request")
-	}
-	if apiErr := s.nodeSweepGuard(ctx, nodeID); apiErr != nil {
-		return RunTask{}, apiErr
-	}
-	snap, apiErr := s.Node(nodeID)
-	if apiErr != nil {
-		return RunTask{}, apiErr
-	}
-	modelPath, modelName, enginePath, engineName, _, installation, receipt, apiErr := resolveRemoteServiceAssets(snap, StandaloneStartRequest{
-		Model: req.Model, Engine: req.Engine, ContextSize: int64(req.Context),
-	})
-	if apiErr != nil {
-		return RunTask{}, apiErr
-	}
-	if installation != "" || strings.HasSuffix(strings.ToLower(enginePath), "installation.json") {
-		return RunTask{}, Err("local_engine_context_speed_unsupported")
-	}
-	params := map[string]any{
-		"action": "context_speed", "model_path": modelPath, "model_name": modelName,
-		"engine_path": enginePath, "engine_name": engineName, "context_size": req.Context,
-	}
-	if receipt != "" {
-		params["runtime_receipt"] = receipt
-	}
-	return s.startRemoteJob(ctx, nodeID, params)
-}
-
-func (s *Service) ReadNodeContextSpeed(ctx context.Context, nodeID, taskID string) (inferyard.ContextSpeedResult, *ApiError) {
-	if isLocalNode(nodeID) {
-		return s.ReadContextSpeed(ctx, taskID)
-	}
-	cacheFile, apiErr := s.remoteSpeedCachePath(nodeID, taskID, false)
-	if apiErr != nil {
-		return inferyard.ContextSpeedResult{}, apiErr
-	}
-	if cachedRaw, err := os.ReadFile(cacheFile); err == nil {
-		if parsed, parseErr := inferyard.ParseContextSpeedDocument(cachedRaw); parseErr == nil {
-			return parsed, nil
-		}
-	}
-	if s.nodes == nil {
-		return inferyard.ContextSpeedResult{}, Err("not_found")
-	}
-	var raw json.RawMessage
-	if err := s.nodes.call(ctx, nodeID, remote.MethodJobSpeedResult, map[string]any{"job_id": taskID}, &raw); err != nil {
-		return inferyard.ContextSpeedResult{}, err
-	}
-	parsed, parseErr := inferyard.ParseContextSpeedDocument(raw)
-	if parseErr != nil {
-		return inferyard.ContextSpeedResult{}, Err("context_speed_unreadable")
-	}
-	if writePath, dirErr := s.remoteSpeedCachePath(nodeID, taskID, true); dirErr == nil {
-		_ = writeRemoteCacheFile(filepath.Dir(writePath), filepath.Base(writePath), append(raw, '\n'))
-	}
-	return parsed, nil
 }

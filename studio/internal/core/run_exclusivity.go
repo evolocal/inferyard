@@ -90,44 +90,6 @@ func readExclusivityStore(path string) exclusivityStore {
 	return store
 }
 
-func (s *Service) updateExclusivityStore(fn func(*exclusivityStore) bool) {
-	path := s.exclusivityFilePath()
-	if path == "" {
-		return
-	}
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	store := s.readExclusivityStoreCachedLocked(path)
-	if !fn(&store) {
-		return
-	}
-	if raw, err := json.MarshalIndent(store, "", "  "); err == nil {
-		_ = writeFileAtomicPath(path, raw, 0o700, 0)
-		s.evictExclusivityCache()
-	}
-}
-
-func (s *Service) recordRunExclusivity(runID, status string) {
-	s.recordRunExclusivityWithEvidence(runID, status, nil)
-}
-
-func (s *Service) recordRunExclusivityWithEvidence(runID, status string, evidence *ExclusivityEvidence) {
-	if id := strings.TrimSpace(runID); id != "" && validExclusivityStatus(status) {
-		s.updateExclusivityStore(func(st *exclusivityStore) bool {
-			st.Runs[id] = status
-			if status == ExclusivityExternal && evidence != nil {
-				if st.Details == nil {
-					st.Details = map[string]ExclusivityEvidence{}
-				}
-				st.Details[id] = cloneExclusivityEvidence(*evidence)
-			} else if st.Details != nil {
-				delete(st.Details, id)
-			}
-			return true
-		})
-	}
-}
-
 func cloneExclusivityEvidence(in ExclusivityEvidence) ExclusivityEvidence {
 	out := in
 	out.ExcludePIDs = slices.Clone(in.ExcludePIDs)
@@ -179,19 +141,6 @@ func buildProbeExclusivityEvidence(res ExternalConnProbe, fallbackPort int, fall
 	}
 }
 
-func (s *Service) recordReportExclusivity(reportID string, runIDs []string) {
-	if id := strings.TrimSpace(reportID); id != "" && len(runIDs) > 0 {
-		s.updateExclusivityStore(func(st *exclusivityStore) bool {
-			status := aggregateRunExclusivity(st.Runs, runIDs)
-			if status == ExclusivityUnknown {
-				return false
-			}
-			st.Reports[id] = status
-			return true
-		})
-	}
-}
-
 func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 	if len(runIDs) == 0 {
 		return ExclusivityUnknown
@@ -205,13 +154,6 @@ func aggregateRunExclusivity(runs map[string]string, runIDs []string) string {
 		status = mergeExclusivityStatus(status, st)
 	}
 	return cmp.Or(status, ExclusivityUnknown)
-}
-
-func (s *Service) loadExclusivityStore() exclusivityStore {
-	path := s.exclusivityFilePath()
-	s.exclusivityMu.Lock()
-	defer s.exclusivityMu.Unlock()
-	return s.readExclusivityStoreCachedLocked(path)
 }
 
 func (s *Service) ReportExclusivity(reportRef string) string {

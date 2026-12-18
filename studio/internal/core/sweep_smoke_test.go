@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -259,8 +257,13 @@ func TestSweepComboModeSmokeBlockedNotPromotedToRound2(t *testing.T) {
 	if len(got.Items) != 3 || got.Items[2].Round != sweepParamRound || got.Items[2].Parent == nil || *got.Items[2].Parent != 1 || got.Items[2].Status != SweepItemDone {
 		t.Fatalf("round 2 unexpected: %+v", got.Items)
 	}
-	rawLedger, err := os.ReadFile(filepath.Join(env.ws, "sweeps", sweepLedgerFileName))
-	if err != nil || slices.Contains(f.fullRuns, "svc-1000") || strings.Contains(string(rawLedger), "weak.gguf") {
-		t.Fatalf("weak.gguf leaked to full runs or ledger: err=%v full=%v ledger=%s", err, f.fullRuns, string(rawLedger))
+	entries, ledgerErr := env.s.TuningLedgerEntries()
+	if ledgerErr != nil || len(entries) == 0 || slices.Contains(f.fullRuns, "svc-1000") {
+		t.Fatalf("unexpected ledger or full runs: err=%v entries=%+v full=%v", ledgerErr, entries, f.fullRuns)
+	}
+	for _, e := range entries {
+		if e.Model == "weak.gguf" {
+			t.Fatalf("weak.gguf leaked to tuning ledger: %+v", e)
+		}
 	}
 }

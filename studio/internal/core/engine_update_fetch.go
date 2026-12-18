@@ -17,6 +17,8 @@ import (
 	"strings"
 )
 
+const engineUpdateKVKey = "engine_update_cache.v1"
+
 func (m *engineUpdateManager) cachePath() string {
 	if strings.TrimSpace(m.opts.CachePath) != "" {
 		return m.opts.CachePath
@@ -40,13 +42,26 @@ func (m *engineUpdateManager) loadCacheOnce() {
 		return
 	}
 	m.cacheLoaded = true
-	path := m.cachePath()
+	explicitPath := strings.TrimSpace(m.opts.CachePath)
+	legacyPath := m.cachePath()
 	m.mu.Unlock()
-	if path == "" {
-		return
+
+	var raw []byte
+	if explicitPath != "" {
+		raw, _ = os.ReadFile(explicitPath)
+	} else if m.service != nil {
+		if val, ok := m.service.getStudioKV(engineUpdateKVKey); ok && val != "" {
+			raw = []byte(val)
+		} else if legacyPath != "" {
+			if legacyRaw, err := os.ReadFile(legacyPath); err == nil && len(legacyRaw) > 0 {
+				raw = legacyRaw
+				m.service.setStudioKV(engineUpdateKVKey, string(legacyRaw), "")
+			}
+		}
+	} else if legacyPath != "" {
+		raw, _ = os.ReadFile(legacyPath)
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	if len(raw) == 0 {
 		return
 	}
 	var doc engineUpdateDiskCache
@@ -67,13 +82,24 @@ func (m *engineUpdateManager) loadCacheOnce() {
 }
 
 func (m *engineUpdateManager) saveCacheLocked() {
-	path := m.cachePath()
-	if path == "" {
-		return
-	}
 	doc := engineUpdateDiskCache{Version: 1, Entries: make(map[string]remoteEngineRelease, len(m.remote))}
 	for k, v := range m.remote {
 		doc.Entries[k] = v
+	}
+	if explicitPath := strings.TrimSpace(m.opts.CachePath); explicitPath != "" {
+		if data, err := json.MarshalIndent(doc, "", "  "); err == nil {
+			_ = writeFileAtomicPath(explicitPath, data, 0o700, 0o600)
+		}
+		return
+	}
+	if m.service != nil {
+		if data, err := json.Marshal(doc); err == nil && m.service.setStudioKV(engineUpdateKVKey, string(data), "") {
+			return
+		}
+	}
+	path := m.cachePath()
+	if path == "" {
+		return
 	}
 	if data, err := json.MarshalIndent(doc, "", "  "); err == nil {
 		_ = writeFileAtomicPath(path, data, 0o700, 0o600)

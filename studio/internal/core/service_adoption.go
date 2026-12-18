@@ -224,11 +224,51 @@ func parseExitNoticesBytes(raw []byte) []ServiceExitNotice {
 	return out
 }
 
+func (s *Service) exitNoticeScopeKeyLocked(workspace string) string {
+	if strings.TrimSpace(workspace) == "" {
+		workspace = str(workspaceRoot(s.settings))
+	}
+	return normalizeStudioScopeKey(workspace)
+}
+
+func (s *Service) ensureExitNoticesMigratedLocked(ctx context.Context, sdb *studioDB, workspace, scopeKey string) {
+	if sdb == nil || workspace == "" {
+		return
+	}
+	legacyPath := exitNoticePath(workspace)
+	info, err := os.Lstat(legacyPath)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	markerKey := "migrated:service_exits:" + scopeKey
+	if done, ok, err := sdb.getMeta(ctx, markerKey); err == nil && ok && done == "1" {
+		return
+	}
+	if raw, err := os.ReadFile(legacyPath); err == nil {
+		_ = sdb.importServiceExitsIfAbsent(ctx, scopeKey, parseExitNoticesBytes(raw), markerKey)
+	}
+}
+
 func (s *Service) ensureExitNoticesLoadedLocked() {
 	if s.exitNoticesLoaded {
 		return
 	}
-	if w := str(workspaceRoot(s.settings)); w != "" {
+	w := str(workspaceRoot(s.settings))
+	scopeKey := s.exitNoticeScopeKeyLocked(w)
+	hasLegacy := false
+	if w != "" {
+		if info, err := os.Lstat(exitNoticePath(w)); err == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			hasLegacy = true
+		}
+	}
+	if sdb, err := s.studioDB(hasLegacy); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		s.ensureExitNoticesMigratedLocked(ctx, sdb, w, scopeKey)
+		if notices, lErr := sdb.listServiceExits(ctx, scopeKey); lErr == nil {
+			s.exitNotices = notices
+		}
+		cancel()
+	} else if hasLegacy {
 		if raw, err := os.ReadFile(exitNoticePath(w)); err == nil {
 			s.exitNotices = parseExitNoticesBytes(raw)
 		}
@@ -246,10 +286,15 @@ func (s *Service) appendExitNoticeLocked(workspace string, notice ServiceExitNot
 		}
 	}
 	s.exitNotices, s.exitNoticesLoaded = updated, true
-	if workspace == "" {
-		return nil
+	sdb, err := s.studioDB(true)
+	if err != nil || sdb == nil {
+		return err
 	}
-	return writeExitNoticesFile(exitNoticePath(workspace), updated)
+	scopeKey := s.exitNoticeScopeKeyLocked(workspace)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s.ensureExitNoticesMigratedLocked(ctx, sdb, workspace, scopeKey)
+	return sdb.upsertServiceExit(ctx, scopeKey, notice)
 }
 
 func newServiceExitNotice(n ServiceExitNotice, fallbackModel, fallbackEngine, endpoint string) ServiceExitNotice {
@@ -315,8 +360,10 @@ func (s *Service) clearExitNoticesForServiceLocked(serviceID, model, engine stri
 		return
 	}
 	s.exitNotices = remaining
-	if path := s.exitNoticeFilePathLocked(); path != "" {
-		_ = writeExitNoticesFile(path, remaining)
+	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = sdb.deleteServiceExitsByService(ctx, s.exitNoticeScopeKeyLocked(""), serviceID, model, engine)
+		cancel()
 	}
 }
 
@@ -340,9 +387,12 @@ func (s *Service) DismissExitedServiceNoticeByID(id string) error {
 			remaining = append(remaining, n)
 		}
 	}
-	if path := s.exitNoticeFilePathLocked(); path != "" {
-		if err := writeExitNoticesFile(path, remaining); err != nil {
-			return err
+	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		delErr := sdb.deleteServiceExitByID(ctx, s.exitNoticeScopeKeyLocked(""), id)
+		cancel()
+		if delErr != nil {
+			return delErr
 		}
 	}
 	s.exitNotices = remaining
@@ -354,10 +404,16 @@ func (s *Service) DismissExitedServiceNotice() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.exitNotices, s.exitNoticesLoaded = nil, true
-	if path := s.exitNoticeFilePathLocked(); path != "" {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			return err
+	if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		clrErr := sdb.clearServiceExits(ctx, s.exitNoticeScopeKeyLocked(""))
+		cancel()
+		if clrErr != nil {
+			return clrErr
 		}
+	}
+	if path := s.exitNoticeFilePathLocked(); path != "" {
+		_ = os.Remove(path)
 	}
 	s.Bus.Publish("service.exit_notice_cleared", map[string]any{})
 	return nil

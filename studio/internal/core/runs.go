@@ -201,7 +201,7 @@ func (s *Service) signal() {
 
 func (s *Service) state(t *runEntry) {
 	if t.Task.ContextSpeed != nil {
-		if err := saveSpeedTask(t.recordRoot, t.Task); err != nil {
+		if err := s.saveSpeedTaskDB(s.currentWorkspaceRootLocked(), t.Task); err != nil {
 			t.Task.Error = Err("task_record_write_failed")
 		}
 	}

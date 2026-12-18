@@ -1,12 +1,14 @@
 package core
 
 import (
+	"context"
 	"inferyard/internal/evidence"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -261,8 +263,17 @@ func (s *Service) CachedReportIndex(reference string) (*ReportIndex, bool) {
 	var st os.FileInfo
 	if strings.HasPrefix(reference, remoteReportRefPrefix) {
 		parts := strings.Split(strings.TrimPrefix(reference, remoteReportRefPrefix), "/")
-		if len(parts) != 2 {
+		if len(parts) != 2 || !validNodeID(parts[0]) || !validRemoteCacheID(parts[1]) {
 			return nil, false
+		}
+		if sdb, err := s.studioDB(false); err == nil && sdb != nil {
+			scopeKey := s.remoteReportsScopeKey()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_, updatedAt, found, qErr := sdb.getRemoteReportMeta(ctx, scopeKey, parts[0], parts[1])
+			cancel()
+			if qErr == nil && found {
+				return s.lookupRemoteReportLRU(scopeKey, parts[0], parts[1], updatedAt)
+			}
 		}
 		dir, apiErr := s.remoteReportDir(parts[0], parts[1], false)
 		if apiErr != nil {

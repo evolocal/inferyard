@@ -272,6 +272,9 @@ func InspectDevice(ctx context.Context, opts InspectDeviceOptions) (*DeviceCheck
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if opts.ModelCache != nil {
+		ctx = WithGGUFMetaStore(ctx, opts.ModelCache)
+	}
 	roots, diskPath := deviceScanInputs(opts)
 	report, err := inspectDeviceReportWithHook(ctx, roots, opts.ModelPath, diskPath, opts.OnPreliminary, opts.PreScannedModels)
 	if err != nil {
