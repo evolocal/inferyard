@@ -224,17 +224,29 @@ func studioToasts() {
 		Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
 	})
 
+	interactiveToasts := ui.NewSignal(0).OwnedWrite()
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		viewport.Style(
 			style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Start),
 			style.Margin(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface),
-		)
+		).IgnoreInput(func() bool { return interactiveToasts.Get() == 0 })
 	}, func(parts ui.ToastParts) {
 		data := getToastRenderData(parts.Toast)
+		interactive := data.ShowClose || parts.Action != ""
+		if interactive {
+			interactiveToasts.Update(func(n int) int { return n + 1 })
+			ui.OnCleanup(func() {
+				interactiveToasts.Update(func(n int) int { return max(0, n-1) })
+			})
+		}
 		hovered := ui.NewSignal(false)
-		parts.Root.OnHover(func(in bool) { hovered.Set(in) })
-		pausedFn := func() bool { return hovered.Get() || parts.Root.FocusWithin() }
-		padRight := pick(data.ShowClose || parts.Action != "", t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+		if interactive {
+			parts.Root.OnHover(func(in bool) { hovered.Set(in) })
+		} else {
+			parts.Root.IgnoreInput(true)
+		}
+		pausedFn := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }
+		padRight := pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX)
 		pill := applyShadow(
 			parts.Root.Style(
 				style.MinHeight(t.Control.MD+4), style.MaxWidth(560),
