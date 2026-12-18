@@ -119,6 +119,8 @@ func downloadStateKind(state string) stateKind {
 	switch state {
 	case "done":
 		return stateSuccess
+	case "cancelling":
+		return stateWarning
 	case "failed":
 		return stateDanger
 	case "downloading":
@@ -178,9 +180,18 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 	kind := tr(pick(task.Kind == "engine", "common.engine", pick(task.Kind == "engine_update", "downloads.kind.engine_update", "common.model")))
 	indeterminate := (task.Kind == "engine" && task.TotalBytes == nil && task.DownloadedBytes == 0 && task.BytesPerSecond == nil && task.Stage == "") || task.Kind == "engine_update"
 	meta := downloadTaskMetaLine(task, indeterminate)
+	cancelStore := cancellingDownloadsStore()
+	if terminal(task.State) {
+		cancelStore.set(task.TaskId, false)
+	}
+	cancelling := !terminal(task.State) && cancelStore.has(task.TaskId)
+	badgeState := task.State
+	if cancelling {
+		badgeState = "cancelling"
+	}
 	loc := contextLocale()
 	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
-		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
+		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
 	actionSlotW := downloadActionSlotWidth(task.Kind == "engine_update")
 	fromHF, hfOnly, _ := modelDownloadSourceState(task)
 	directHFMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
@@ -198,10 +209,10 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 			if hfOnly {
 				renderHuggingFaceOnlyBadge()
 			}
-			smBadge(stateLabel(task.State), downloadStateKind(task.State), badgeSoft).Style(style.MinWidth(stateMinW))
+			smBadge(stateLabel(badgeState), downloadStateKind(badgeState), badgeSoft).Style(style.MinWidth(stateMinW))
 			ui.Box().Style(style.Grow(1))
 			ui.Row().Style(style.NoShrink(true), style.MinWidth(actionSlotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				s.downloadActions(task)
+				s.downloadActions(task, cancelling, cancelStore)
 			})
 		}).Style(style.Width(style.Fill), style.MinWidth(0))
 		hRow(0, func() {
@@ -260,15 +271,19 @@ func (s *viewState) downloadRetryActive(task core.DownloadTask) bool {
 	return false
 }
 
-func (s *viewState) downloadActions(task core.DownloadTask) {
+func (s *viewState) downloadActions(task core.DownloadTask, cancelling bool, cancelStore *cancellingDownloadsState) {
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	if task.State == "downloading" || pendingHere {
-		s.destructiveAction(destructiveOption{
+		s.destructiveDialog(destructiveOption{
 			kind: destructiveCancelDownload, id: task.TaskId, label: tr("common.action.cancel_download"),
-			confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: s.busy,
+			confirmLabel: tr("downloads.action.cancel_confirm"), prompt: tr("downloads.action.cancel_prompt"), disabled: s.busy || cancelling,
 		}, func() {
+			cancelStore.set(task.TaskId, true)
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.CancelDownload(task.TaskId)
+				if e != nil {
+					cancelStore.set(task.TaskId, false)
+				}
 				return l10n.TR("downloads.toast.cancel_requested"), e
 			})
 			s.notify()

@@ -88,7 +88,7 @@ func TestSinglePassPsExtractSafeTarSecurityAndStrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(tmp, "out-"+tc.name)
-			err := psExtractSafeTar(arch, out, stripFn, isReserved, validate, nil)
+			err := psExtractSafeTar(t.Context(), arch, out, stripFn, isReserved, validate, nil)
 			assertPrepReason(t, err, tc.reason)
 			if _, statErr := os.Lstat(out); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("failed extraction left %s", out)

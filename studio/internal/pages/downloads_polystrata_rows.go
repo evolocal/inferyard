@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -12,6 +13,45 @@ import (
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
+
+type cancellingDownloadsState struct {
+	mu  sync.Mutex
+	ids map[string]bool
+}
+
+func (c *cancellingDownloadsState) set(id string, active bool) {
+	if c == nil || id == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ids == nil {
+		if !active {
+			return
+		}
+		c.ids = map[string]bool{}
+	}
+	if active {
+		c.ids[id] = true
+	} else {
+		delete(c.ids, id)
+	}
+}
+
+func (c *cancellingDownloadsState) has(id string) bool {
+	if c == nil || id == "" {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ids[id]
+}
+
+func cancellingDownloadsStore() *cancellingDownloadsState {
+	return pageWindowState("pages.cancelling_downloads", func() cancellingDownloadsState {
+		return cancellingDownloadsState{ids: map[string]bool{}}
+	})
+}
 
 func polystrataActionSlotWidth(taskKind string) float32 {
 	t := tokens()
@@ -40,23 +80,32 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 	name := downloadDisplayName(task)
 	pendingHere := s.pendingDestructive.kind == string(destructiveCancelDownload) && s.pendingDestructive.id == task.TaskId
 	running := !terminal(task.State) || pendingHere
+	cancelStore := cancellingDownloadsStore()
+	if terminal(task.State) {
+		cancelStore.set(task.TaskId, false)
+	}
+	cancelling := !terminal(task.State) && cancelStore.has(task.TaskId)
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	ratio, barLabel := polystrataProgressBarValues(task)
 	loc := contextLocale()
 	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		tr("downloads.badge.installing"), tr("downloads.badge.installed"),
-		stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
+		stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"))
 	actionSlotW := polystrataActionSlotWidth(task.Kind)
 	ui.Column().Key(task.TaskId).Label(name).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
 		hWrapCenter(t.Space.Rel.Tight, func() {
 			renderDownloadIconAndDot("dl-dots-"+task.TaskId, pick(task.Kind == "polystrata_model", "model", "engine"), name, task.Stage, task.State, running, ratio)
 			truncTextMiddle(name, t.Type.Caption, 700, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			smBadge(polystrataTaskKindLabel(task.Kind), stateNeutral, badgeOutline)
-			label, kind := polystrataStateBadge(task.State)
+			badgeState := task.State
+			if cancelling {
+				badgeState = "cancelling"
+			}
+			label, kind := polystrataStateBadge(badgeState)
 			smBadge(label, kind, badgeSoft).Style(style.MinWidth(stateMinW))
 			ui.Box().Style(style.Grow(1))
 			ui.Row().Style(style.NoShrink(true), style.MinWidth(actionSlotW), style.MaxWidth(style.Percent(100)), style.MinHeight(t.Control.MD), style.Justify(style.End), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
-				s.polystrataDownloadActions(task, running)
+				s.polystrataDownloadActions(task, running, cancelling, cancelStore)
 			})
 		}).Style(style.Width(style.Fill), style.MinWidth(0))
 		collapseReveal("polystrata-running-"+task.TaskId, running, t.Space.Rel.Tight, func() {
@@ -125,7 +174,7 @@ func (s *viewState) polystrataPhaseElapsed(startedAt string) string {
 		return ""
 	}
 	elapsed := max(time.Duration(0), s.currentClock().Sub(started))
-	cancel := c.After(time.Second-(elapsed%time.Second), func() { s.notify() })
+	cancel := c.After(time.Second-(elapsed%time.Second), func() { s.notifyAsync() })
 	ui.OnCleanup(cancel)
 	return trf("common.elapsed.running", "duration", formatDownloadETA(max(1, elapsed.Seconds())))
 }
@@ -173,6 +222,8 @@ func polystrataStateBadge(state string) (string, stateKind) {
 	switch state {
 	case "done":
 		return l10n.TR("downloads.badge.installed"), stateSuccess
+	case "cancelling":
+		return stateLabel(state), stateWarning
 	case "failed", "cancelled":
 		return stateLabel(state), downloadStateKind(state)
 	default:
@@ -180,16 +231,20 @@ func polystrataStateBadge(state string) (string, stateKind) {
 	}
 }
 
-func (s *viewState) polystrataDownloadActions(task core.DownloadTask, running bool) {
+func (s *viewState) polystrataDownloadActions(task core.DownloadTask, running, cancelling bool, cancelStore *cancellingDownloadsState) {
 	if running {
-		s.destructiveAction(destructiveOption{
+		s.destructiveDialog(destructiveOption{
 			kind: destructiveCancelDownload, id: task.TaskId,
 			label: tr("downloads.polystrata.cancel_install"), confirmLabel: tr("downloads.polystrata.cancel_install_confirm"),
 			dismissLabel: tr("downloads.polystrata.resume_install"), prompt: tr("downloads.polystrata.cancel_install_prompt"),
-			disabled: s.busy,
+			disabled: s.busy || cancelling,
 		}, func() {
+			cancelStore.set(task.TaskId, true)
 			s.workDownload(func() (string, *core.ApiError) {
 				_, e := s.service.CancelDownload(task.TaskId)
+				if e != nil {
+					cancelStore.set(task.TaskId, false)
+				}
 				return l10n.TR("downloads.polystrata.toast.cancel_requested"), e
 			})
 			s.notify()

@@ -200,7 +200,7 @@ func TestTarPaxGlobalHeaderIgnored(t *testing.T) {
 		if err := os.MkdirAll(staging, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := psExtractAndPublishPolystrata(archive, outDir, "tar_gz", "https://example.test/poly.tar.gz", strings.Repeat("a", 64), staging); err != nil {
+		if err := psExtractAndPublishPolystrata(t.Context(), archive, outDir, "tar_gz", "https://example.test/poly.tar.gz", strings.Repeat("a", 64), staging); err != nil {
 			t.Fatalf("psExtractAndPublishPolystrata failed on git-archive tarball: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(outDir, "terminal", "setup.py")); err != nil {
@@ -221,7 +221,7 @@ func TestTarPaxGlobalHeaderIgnored(t *testing.T) {
 			t.Fatal(err)
 		}
 		outDir := filepath.Join(tmp, "engine-out")
-		rel, err := ExtractEngineTar(archive, outDir)
+		rel, err := ExtractEngineTar(t.Context(), archive, outDir)
 		if err != nil {
 			t.Fatalf("ExtractEngineTar failed on tarball with pax_global_header: %v", err)
 		}

@@ -229,7 +229,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
 	ctx = withInstallDownloadSource(ctx, s.DownloadSource())
 	uvPath, failure := s.ensureManagedEngineUV(ctx, filepath.Join(filepath.Dir(s.settingsPath), "tools"))
-	if failure != nil {
+	if failure != nil || ctx.Err() != nil {
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
@@ -239,7 +239,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 	}
 	s.setManagedEngineStage(d, "creating_venv", 2)
 	venvDir := filepath.Join(d.Task.OutDir, "venv")
-	if failure := s.runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil {
+	if failure := s.runManagedEngineCommand(ctx, uvPath, "venv", "--python", cmp.Or(strings.TrimSpace(build.ManagedSpec.Python), "3.12"), venvDir); failure != nil || ctx.Err() != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
@@ -250,7 +250,7 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 	installCtx, cancel := context.WithTimeout(withInstallLineSink(ctx, s.managedInstallerSink(d)), 30*time.Minute)
 	failure = s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
-	if failure != nil {
+	if failure != nil || ctx.Err() != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
@@ -259,18 +259,18 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		Definition: managedEngineDefinition, Family: family.ID, Version: release.Version, ReleaseID: release.ID,
 		BuildID: build.ID, InstallMode: managedEngineVenvInstallMode, SourceURL: managedEngineSourceURL(release, build), InstalledAt: now(),
 	}
-	if failure := writeManagedEngineReceipt(d.Task.OutDir, receipt); failure != nil {
+	if failure := writeManagedEngineReceipt(d.Task.OutDir, receipt); failure != nil || ctx.Err() != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
 		return
 	}
 	s.setManagedEngineStage(d, "registering_engine", 4)
 	installationPath, failure := s.initManagedEngineInstallation(ctx, family.ID, d.Task.OutDir, venvDir)
-	if failure != nil && installationPath == "" {
+	if (failure != nil && installationPath == "") || ctx.Err() != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 	}
 	s.finishManagedEngineInstall(ctx, d, installationPath, failure)
-	if failure == nil {
+	if failure == nil && ctx.Err() == nil {
 		s.VerifyEngines()
 		_ = s.RefreshAssets()
 		s.publishEngineUpdatesEvent(false)

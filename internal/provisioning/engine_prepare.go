@@ -318,14 +318,17 @@ func finalizePreparedEngine(
 	if kind == "tar_gz" || kind == "zip" || len(staged.runtimePaths) > 0 {
 		emitter.Emit("extracting", totalBytes, &totalBytes, nil, nil, nil, "", false)
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	stagedOut := filepath.Join(staged.stagingDir, "output")
 	var engineRel string
 	var err error
 	switch kind {
 	case "tar_gz":
-		engineRel, err = ExtractEngineTar(staged.archivePath, stagedOut)
+		engineRel, err = ExtractEngineTar(ctx, staged.archivePath, stagedOut)
 	case "zip":
-		engineRel, err = ExtractEngineZip(staged.archivePath, stagedOut)
+		engineRel, err = ExtractEngineZip(ctx, staged.archivePath, stagedOut)
 	default:
 		engineRel, err = InstallEngineBinary(staged.archivePath, source.Filename, stagedOut)
 	}
@@ -389,6 +392,9 @@ func finalizePreparedEngine(
 		Family: family, InstallMode: ManagedBinaryInstallMode,
 		Version: InferManagedVersion("", "", source.URL, nil, nil, filepath.Base(outPath)), SourceURL: source.URL,
 	}); err != nil {
+		return nil, err
+	}
+	if err := psContextErr(ctx); err != nil {
 		return nil, err
 	}
 	if err := PublishStagedDirectory(stagedOut, outPath); err != nil {

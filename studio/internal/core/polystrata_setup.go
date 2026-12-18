@@ -333,6 +333,10 @@ func (s *Service) runPolystrataSetup(ctx context.Context, d *downloadEntry) {
 	defer d.cancel()
 	emitter := provisioning.NewProgressEmitter(nil, s.newTransferProgressCallback(d, nil))
 	uvDir := s.polystrataUVDir(ctx, polystrataAllowUVDownload())
+	if ctx.Err() != nil {
+		s.finishProvisioningSetupFailure(ctx, d, ctx.Err(), ".inferyard-setup.log")
+		return
+	}
 	opts := polystrataPrepareOptions(d, s.downloadProxy(), s.polystrataProvisionEnv(uvDir), emitter)
 	details, prepErr := s.runProvisioning(ctx, func(callCtx context.Context) (map[string]any, error) {
 		return preparePolystrata(provisioning.WithInstallerEmitter(callCtx, emitter), opts)
@@ -391,14 +395,17 @@ func (s *Service) finishInstalledEngineSetup(
 	onRegistered func(string), onDoneAsync func(context.Context, string, *PolystrataModelRequest),
 ) {
 	rawInstPath, rawModelCfgPath, logPath := art.instPath, art.modelCfgPath, art.logPath
-	s.applyTransferProgress(d, transferProgressLine{
-		Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
-		Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
-	})
-	_, regErr := s.RegisterEngineInstallation(ctx, rawInstPath)
 	instPath := cleanOrCanonical(rawInstPath)
-	if regErr == nil && onRegistered != nil {
-		onRegistered(instPath)
+	var regErr *ApiError
+	if ctx.Err() == nil {
+		s.applyTransferProgress(d, transferProgressLine{
+			Stage: "verifying_installation", Step: ptr(4), StepTotal: ptr(4),
+			Detail: ptr(l10n.TR("core.polystrata.setup.verifying_installation")),
+		})
+		_, regErr = s.RegisterEngineInstallation(ctx, rawInstPath)
+		if regErr == nil && ctx.Err() == nil && onRegistered != nil {
+			onRegistered(instPath)
+		}
 	}
 	s.mu.Lock()
 	d.Task.FinishedAt, d.Task.InstallationPath = ptr(now()), ptr(instPath)
@@ -409,11 +416,11 @@ func (s *Service) finishInstalledEngineSetup(
 		d.Task.ModelConfigPath = ptr(cleanOrCanonical(rawModelCfgPath))
 	}
 	switch {
+	case ctx.Err() != nil:
+		d.Task.State = "cancelled"
 	case regErr == nil:
 		d.Task.State, d.Task.Stage, d.Task.Percent, d.Task.EnginePath = "done", "", ptr(100.0), ptr(instPath)
 		advanceDownloadProgress(&d.Task, d.Task)
-	case ctx.Err() != nil:
-		d.Task.State = "cancelled"
 	default:
 		d.Task.State, d.Task.Error = "failed", regErr
 	}

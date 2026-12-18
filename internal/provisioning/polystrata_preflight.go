@@ -87,6 +87,9 @@ func psCmpVer(a, b []int) int {
 
 // RunPolystrataPreflight validates prerequisites read-only and returns structured blockers on failure.
 func RunPolystrataPreflight(ctx context.Context, opts PolystrataPreflightOptions) (*PolystrataPreflightResult, error) {
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	if opts.ProxyOrigin != "" {
 		if _, err := ValidateProxyOrigin(opts.ProxyOrigin); err != nil {
 			return nil, err
@@ -162,6 +165,9 @@ func RunPolystrataPreflight(ctx context.Context, opts PolystrataPreflightOptions
 					"Xcode Command Line Tools are required to build PolyStrata on macOS.", "xcode-select --install", nil))
 			}
 		}
+		if err := psContextErr(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if opts.EngineOnly {
 		var existingBins map[string]string
@@ -189,6 +195,9 @@ func RunPolystrataPreflight(ctx context.Context, opts PolystrataPreflightOptions
 		resolvedCreator, pyBlockers = ResolvePolystrataVenvCreator(ctx, PolystrataPythonOptions{
 			System: sys, VenvPython: opts.VenvPython, Env: opts.Env, VenvCheck: opts.LinuxVenvCheck,
 		})
+		if err := psContextErr(ctx); err != nil {
+			return nil, err
+		}
 		blockers = append(blockers, pyBlockers...)
 	}
 	buildChk, famForBuild := opts.BuildToolsCheck, resFam
@@ -197,6 +206,9 @@ func RunPolystrataPreflight(ctx context.Context, opts PolystrataPreflightOptions
 		buildChk = func(bool) []string { return nil }
 	}
 	blockers = append(blockers, psCheckGPUAndBuildTools(ctx, sys, opts.Backend, famForBuild, opts.GPUProbe, buildChk)...)
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 
 	runtimeExtracted := opts.Resume && psIsRegularFilePath(filepath.Join(opts.OutDir, RuntimeReceiptName)) && psHasExtractedPolystrataFiles(opts.OutDir)
 	runtimeNeeded := platforms.DefaultRuntimeDiskBytes

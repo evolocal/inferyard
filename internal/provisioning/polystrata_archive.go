@@ -87,7 +87,10 @@ func psTryReusePolystrataRuntime(outDir, sourceID, expectedDigest string, requir
 	return true, nil
 }
 
-func psExtractAndPublishPolystrata(archivePath, outDir, kind, sourceID, archiveSHA, stagingDir string) error {
+func psExtractAndPublishPolystrata(ctx context.Context, archivePath, outDir, kind, sourceID, archiveSHA, stagingDir string) error {
+	if err := psContextErr(ctx); err != nil {
+		return err
+	}
 	if psExistsLstat(outDir) {
 		return NewPrepError("output_exists", 2, nil)
 	}
@@ -102,11 +105,14 @@ func psExtractAndPublishPolystrata(archivePath, outDir, kind, sourceID, archiveS
 	}
 	var err error
 	if kind == "tar_gz" {
-		err = psExtractSafeTar(archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = psExtractSafeTar(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	} else {
-		err = psExtractSafeZip(archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = psExtractSafeZip(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	}
 	if err != nil {
+		return err
+	}
+	if err := psContextErr(ctx); err != nil {
 		return err
 	}
 	raw, err := psMarshalIndentedJSON(map[string]any{
@@ -117,6 +123,9 @@ func psExtractAndPublishPolystrata(archivePath, outDir, kind, sourceID, archiveS
 	}
 	if err := os.WriteFile(filepath.Join(extracted, RuntimeReceiptName), raw, 0o600); err != nil {
 		return diskErr(err)
+	}
+	if err := psContextErr(ctx); err != nil {
+		return err
 	}
 	return PublishStagedDirectory(extracted, outDir)
 }
@@ -150,9 +159,12 @@ func psAcquirePolystrataRuntimeTree(
 				return reused, rErr
 			}
 		}
+		if err := psContextErr(ctx); err != nil {
+			return false, err
+		}
 		s2, st, pct := 2, 4, 100.0
 		emitter.Emit("downloading_runtime", localSize, &localSize, &s2, &st, &pct, "extracting local archive", true)
-		return false, psExtractAndPublishPolystrata(stagedArchive, outDir, kind, sourceID, localDigest, staging)
+		return false, psExtractAndPublishPolystrata(ctx, stagedArchive, outDir, kind, sourceID, localDigest, staging)
 	}
 	if resume {
 		if reused, rErr := psTryReusePolystrataRuntime(outDir, sourceID, expectedSHA, false, emitter); rErr != nil || reused {
@@ -205,7 +217,10 @@ func psAcquirePolystrataRuntimeTree(
 			return false, err
 		}
 	}
+	if err := psContextErr(ctx); err != nil {
+		return false, err
+	}
 	pct := 100.0
 	emitter.Emit("downloading_runtime", size, &size, &s2, &st, &pct, "extracting PolyStrata runtime", true)
-	return false, psExtractAndPublishPolystrata(archivePath, outDir, kind, sourceID, archiveDigest, staging)
+	return false, psExtractAndPublishPolystrata(ctx, archivePath, outDir, kind, sourceID, archiveDigest, staging)
 }

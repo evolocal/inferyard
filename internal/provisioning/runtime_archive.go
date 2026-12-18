@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -277,7 +278,10 @@ func (t *tarPathTracker) checkAndRecord(safeName string, isDir bool) error {
 }
 
 // ExtractEngineTar validates and atomically extracts a .tar.gz/.tgz engine archive into outDir in a single pass.
-func ExtractEngineTar(archivePath, outDir string) (string, error) {
+func ExtractEngineTar(ctx context.Context, archivePath, outDir string) (string, error) {
+	if err := psContextErr(ctx); err != nil {
+		return "", err
+	}
 	f, gz, tr, err := openTarGz(archivePath)
 	if err != nil {
 		return "", err
@@ -291,6 +295,9 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 		symlinks := map[string]string{}
 		var symlinkOrder []string
 		for {
+			if err := psContextErr(ctx); err != nil {
+				return err
+			}
 			hdr, rErr := tr.Next()
 			if errors.Is(rErr, io.EOF) {
 				break
@@ -322,7 +329,7 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 				}
 			case tar.TypeReg, tar.TypeRegA:
 				files[safeName] = true
-				dst, wErr := out.writeStream(safeName, tr)
+				dst, wErr := out.writeStream(safeName, ctxReader{ctx: ctx, r: tr})
 				if wErr != nil {
 					return wErr
 				}
@@ -337,7 +344,7 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 					return NewPrepError("unsafe_archive_entry", 2, nil)
 				}
 				files[safeName] = true
-				if hErr := extractTarHardlink(out, safeName, target); hErr != nil {
+				if hErr := extractTarHardlink(ctx, out, safeName, target); hErr != nil {
 					return hErr
 				}
 			case tar.TypeSymlink:
@@ -379,18 +386,18 @@ func ExtractEngineTar(archivePath, outDir string) (string, error) {
 				return NewPrepError("unsafe_archive_entry", 2, nil)
 			}
 		}
-		return nil
+		return psContextErr(ctx)
 	})
 	return engineRel, err
 }
 
-func extractTarHardlink(out *outputDir, safeName, target string) error {
+func extractTarHardlink(ctx context.Context, out *outputDir, safeName, target string) error {
 	srcPath := filepath.Join(out.path, filepath.FromSlash(target))
 	srcFile, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
-	dst, wErr := out.writeStream(safeName, srcFile)
+	dst, wErr := out.writeStream(safeName, ctxReader{ctx: ctx, r: srcFile})
 	_ = srcFile.Close()
 	if wErr != nil {
 		return wErr

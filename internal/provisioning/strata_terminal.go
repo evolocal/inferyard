@@ -280,14 +280,17 @@ func strataAcquireTerminal(
 		return nil
 	}
 	if kind == "tar_gz" {
-		err = psExtractSafeTar(archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = psExtractSafeTar(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	} else {
-		err = psExtractSafeZip(archivePath, extracted, stripFn, isReserved, validate, nil)
+		err = psExtractSafeZip(ctx, archivePath, extracted, stripFn, isReserved, validate, nil)
 	}
 	if err != nil {
 		return "", err
 	}
 	if err := strataCheckFeed(ctx, extracted, feedURL, timeout, opts.ProxyOrigin, opts.SignRunner); err != nil {
+		return "", err
+	}
+	if err := psContextErr(ctx); err != nil {
 		return "", err
 	}
 	if err := PublishStagedDirectory(extracted, final); err != nil {

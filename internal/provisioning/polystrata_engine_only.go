@@ -225,6 +225,9 @@ func PreparePolystrataEngineOnly(ctx context.Context, opts PolystrataPrepareOpti
 	if err != nil {
 		return nil, err
 	}
+	if err := psContextErr(ctx); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
 		return nil, diskErr(err)
 	}
@@ -272,6 +275,10 @@ func (p *psEngineOnlyPlan) runSteps(ctx context.Context) (map[string]any, error)
 		}
 	}
 	if err := p.installPackages(ctx, venvPy, effBackend); err != nil {
+		rollbackAll()
+		return nil, err
+	}
+	if err := psContextErr(ctx); err != nil {
 		rollbackAll()
 		return nil, err
 	}

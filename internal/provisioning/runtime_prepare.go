@@ -102,7 +102,10 @@ func (d *outputDir) copyVerified(rel string, r io.Reader, expectedBytes int64, e
 }
 
 // ExtractEngineZip validates and atomically extracts a .zip engine archive into outDir.
-func ExtractEngineZip(archivePath, outDir string) (string, error) {
+func ExtractEngineZip(ctx context.Context, archivePath, outDir string) (string, error) {
+	if err := psContextErr(ctx); err != nil {
+		return "", err
+	}
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return "", NewPrepError("engine_unpack_failed", 2, nil)
@@ -126,12 +129,15 @@ func ExtractEngineZip(archivePath, outDir string) (string, error) {
 	sort.Strings(names)
 	err = withStagedOutput(outDir, func(out *outputDir) error {
 		for _, rel := range names {
+			if err := psContextErr(ctx); err != nil {
+				return err
+			}
 			zf := entries[rel]
 			rc, err := zf.Open()
 			if err != nil {
 				return NewPrepError("engine_unpack_failed", 2, nil)
 			}
-			dst, wErr := out.writeStream(rel, rc)
+			dst, wErr := out.writeStream(rel, ctxReader{ctx: ctx, r: rc})
 			_ = rc.Close()
 			if wErr != nil {
 				return wErr
@@ -142,7 +148,7 @@ func ExtractEngineZip(archivePath, outDir string) (string, error) {
 				}
 			}
 		}
-		return nil
+		return psContextErr(ctx)
 	})
 	return engineRel, err
 }
@@ -350,16 +356,22 @@ func extractPinnedWindowsArchives(
 	}
 	sort.Strings(rels)
 	for _, rel := range rels {
+		if err := psContextErr(ctx); err != nil {
+			return "", nil, err
+		}
 		m := finalFiles[rel]
 		rc, err := entriesByRole[m.role][m.path].Open()
 		if err != nil {
 			return "", nil, NewPrepError("unsafe_archive_entry", 2, nil)
 		}
-		_, cErr := out.copyVerified(rel, rc, m.bytes, m.sha256)
+		_, cErr := out.copyVerified(rel, ctxReader{ctx: ctx, r: rc}, m.bytes, m.sha256)
 		_ = rc.Close()
 		if cErr != nil {
 			return "", nil, cErr
 		}
+	}
+	if err := psContextErr(ctx); err != nil {
+		return "", nil, err
 	}
 	return manifest, libraries, nil
 }
