@@ -346,44 +346,6 @@ func (s *viewState) ensurePublicAvatarLoaded(avatarURL string) *ui.Bitmap {
 	return nil
 }
 
-type leaderboardTableLayout struct {
-	compact, osOpsCols, hasToggle                         bool
-	padX, colGap, passW, osW, speedW, memW, latW, toggleW float32
-}
-
-func hasExpandableLeaderboardGroup(groups []leaderboardGroup) bool {
-	for _, g := range groups {
-		if len(g.Rest) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func computeLeaderboardTableLayout(containerW float32, osOpsCols, hasToggle bool) leaderboardTableLayout {
-	t := tokens()
-	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
-	lay := leaderboardTableLayout{
-		osOpsCols: osOpsCols, hasToggle: hasToggle,
-		padX: padX, colGap: colGap,
-		passW: 104, osW: 84, speedW: 118, memW: 76, latW: 70,
-		toggleW: pick(hasToggle, float32(76), float32(0)),
-	}
-	fixedW := lay.passW + lay.speedW + lay.memW + lay.latW + 4*colGap
-	if osOpsCols {
-		fixedW += 3 * (lay.osW + colGap)
-	}
-	if hasToggle {
-		fixedW += lay.toggleW + colGap
-	}
-	if containerW <= 0 {
-		containerW = estimatedContentWidth()
-	}
-	availW := max(float32(0), containerW-2*padX)
-	lay.compact = availW > 0 && availW-fixedW < 230
-	return lay
-}
-
 func renderLeaderboardTableHeader(lay leaderboardTableLayout) {
 	cols := []flexTableCol{
 		{Title: tr("common.model")},
@@ -409,7 +371,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 	t := tokens()
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			ui.Text(row.ModelTitle).Style(style.FontSize(t.Type.Body), style.FontWeight(600), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+			truncTextMiddle(row.ModelTitle, t.Type.Body, 600, t.Color.FgPrimary, false).Style(style.MaxWidth(style.Percent(100)))
 			if row.Quantization != "" {
 				smBadge(row.Quantization, stateNeutral, badgeSoft)
 			}
@@ -418,7 +380,7 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 			smBadge(tr(reasonKey), pick(row.ReasoningMode == leaderboardReasonOn, stateInfo, stateNeutral), badgeSoft)
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-			secondaryCaption(row.HardwareLabel).Style(style.SingleLine(true))
+			truncTextMiddle(row.HardwareLabel, t.Type.Caption, 400, t.Color.FgSecondary, false).Style(style.MaxWidth(style.Percent(100)))
 			meta := row.Suite
 			if row.BundleVersion != "" {
 				meta += "@" + row.BundleVersion
@@ -428,7 +390,8 @@ func (s *viewState) renderLeaderboardRowIdentity(row leaderboardRow, osOps osOps
 				tertiaryCaption("· " + trf("models.catalog.community.samples", "samples", row.SampleCount, "contributors", row.ContributorCount)).Style(style.SingleLine(true))
 			}
 			if row.Submitter != "" {
-				textButton("@" + row.Submitter).Key("lb-submitter-" + row.Key).OnClick(func() {
+				tertiaryCaption("·").Style(style.SingleLine(true))
+				sizedButton(design.ButtonLink, sizeSM, "@"+row.Submitter).Key("lb-submitter-"+row.Key).Style(style.MinHeight(0), style.AlignSelf(style.Center)).OnClick(func() {
 					s.openPublicUserProfile(row.Submitter, "leaderboard")
 				})
 			} else if row.Date != "" {
@@ -471,7 +434,7 @@ func (s *viewState) renderLeaderboardRow(row leaderboardRow, lay leaderboardTabl
 		return
 	}
 	renderNumCell := func(val string, width float32) {
-		ui.Row().Style(style.Width(width), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+		ui.Row().Style(style.Width(width), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center), style.Overflow(style.Clip)).Children(func() {
 			ui.Text(val).Style(style.FontSize(t.Type.Caption), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(pick(val == "—", t.Color.FgTertiary, t.Color.FgPrimary)), style.SingleLine(true))
 		})
 	}
