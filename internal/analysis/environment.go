@@ -439,7 +439,8 @@ func MeasurementContext(input MeasurementContextInput) (map[string]any, error) {
 		}
 	}
 	intervalMS, _ := strictInt(asMap(input.Config["telemetry"])["interval_ms"])
-	external, err := ReduceExternalCPU(extRows, asMap(input.Config["endpoint"]), intervalMS)
+	policyMaxNS, hasPolicyMax := policyMaxExternalIntervalNS(input.PerformancePolicy)
+	external, err := reduceExternalCPU(extRows, asMap(input.Config["endpoint"]), intervalMS, policyMaxNS, hasPolicyMax)
 	if err != nil {
 		return nil, err
 	}
