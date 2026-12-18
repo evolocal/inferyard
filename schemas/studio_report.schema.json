@@ -96,6 +96,9 @@
                   "cpu": {
                     "$ref": "#/$defs/nullable_non_empty_string"
                   },
+                  "gpu": {
+                    "$ref": "#/$defs/nullable_non_empty_string"
+                  },
                   "logical_cpus": {
                     "$ref": "#/$defs/nullable_non_negative_integer"
                   },

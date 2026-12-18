@@ -320,13 +320,31 @@ func extractQuality(rawPassed, rawTotal *int64, complete bool) (*int, *int, *flo
 	return passed, total, passRate
 }
 
-func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLabel string) string {
-	var parts []string
-	if v := strings.TrimSpace(gpu); v != "" {
-		parts = append(parts, v)
+func isSameIntegratedChip(gpu, cpu string) bool {
+	if gpu == "" || cpu == "" {
+		return false
 	}
-	if v := strings.TrimSpace(cpu); v != "" {
-		parts = append(parts, v)
+	if strings.EqualFold(gpu, cpu) {
+		return true
+	}
+	if len(gpu) > len(" gpu") && strings.EqualFold(gpu[len(gpu)-4:], " gpu") {
+		base := strings.TrimSpace(gpu[:len(gpu)-4])
+		if strings.EqualFold(base, cpu) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLabel string) string {
+	g := strings.TrimSpace(gpu)
+	c := strings.TrimSpace(cpu)
+	var parts []string
+	if g != "" && !isSameIntegratedChip(g, c) {
+		parts = append(parts, g)
+	}
+	if c != "" {
+		parts = append(parts, c)
 	}
 	ram := strings.TrimSpace(ramLabel)
 	if ram != "" {
@@ -343,6 +361,30 @@ func formatHardwareLabel(gpu, cpu, ramLabel string, memBytes *int64, profileHWLa
 		label = "Unknown Hardware"
 	}
 	return truncateRunes(label, 160)
+}
+
+func backfillStudioRunHardware(runDir string, in *StudioRunInput) {
+	if runDir == "" {
+		return
+	}
+	gpu := strings.TrimSpace(in.MachineGPU)
+	cpu := strings.TrimSpace(in.MachineCPU)
+	ram := strings.TrimSpace(in.MachineRAMLabel)
+	missingMem := ram == "" && (in.MachineMemoryTotalBytes == nil || *in.MachineMemoryTotalBytes <= 0)
+	if gpu != "" && cpu != "" && !missingMem {
+		return
+	}
+	fbCPU, fbMem, fbGPU, fbRAM, _ := readFallbackObservations(runDir, "", "")
+	if gpu == "" {
+		in.MachineGPU = fbGPU
+	}
+	if cpu == "" {
+		in.MachineCPU = fbCPU
+	}
+	if missingMem {
+		in.MachineRAMLabel = fbRAM
+		in.MachineMemoryTotalBytes = fbMem
+	}
 }
 
 func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFields, error) {
@@ -461,6 +503,7 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	backfillStudioRunHardware(runDir, &in)
 	fields, err := extractFromStudioRunInput(runDir, in)
 	if err != nil {
 		return SubmissionPayload{}, err

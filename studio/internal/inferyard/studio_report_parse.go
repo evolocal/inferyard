@@ -400,6 +400,10 @@ func (s *studioJSONScanner) parseMachine(out *StudioMachine) error {
 				if err = markBit(&seen, 1<<2); err == nil {
 					out.MemoryTotalBytes, err = s.readNullableInt64(false)
 				}
+			case "gpu":
+				if err = markBit(&seen, 1<<3); err == nil {
+					out.GPU, err = s.readNullableString(false)
+				}
 			default:
 				return errInvalidStudioReport
 			}
@@ -415,7 +419,7 @@ func (s *studioJSONScanner) parseMachine(out *StudioMachine) error {
 			}
 		}
 	}
-	if seen != 0x7 {
+	if seen&0x7 != 0x7 {
 		return errInvalidStudioReport
 	}
 	return nil

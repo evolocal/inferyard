@@ -60,6 +60,9 @@ func buildSubmissionFromReportRun(runDir string, run core.ReportRun, visibility,
 	if run.Profile.Engine.Family != nil {
 		in.EngineFamily = *run.Profile.Engine.Family
 	}
+	if run.Profile.Machine.GPU != nil {
+		in.MachineGPU = *run.Profile.Machine.GPU
+	}
 	if run.Profile.Machine.CPU != nil {
 		in.MachineCPU = *run.Profile.Machine.CPU
 	}

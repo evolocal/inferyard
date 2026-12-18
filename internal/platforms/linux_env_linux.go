@@ -155,6 +155,17 @@ func readOSRelease() any {
 	return nil
 }
 
+func parseLinuxEnvCPUInfo(content string) (model any, flags any) {
+	model = parseLinuxCPUModel(content)
+	for _, line := range strings.Split(content, "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "flags" {
+			flags = strings.Fields(v)
+			break
+		}
+	}
+	return model, flags
+}
+
 // EnvironmentSnapshot returns the Linux runtime environment snapshot matching linux_environment.py.
 func EnvironmentSnapshot(ctx context.Context, constants map[string]any) (map[string]any, error) {
 	if err := ctx.Err(); err != nil {
@@ -169,18 +180,7 @@ func EnvironmentSnapshot(ctx context.Context, constants map[string]any) (map[str
 		pageSize = constants["page_size_bytes"]
 	} else {
 		cpuText, _ := readTrimmedFile("/proc/cpuinfo")
-		for _, line := range strings.Split(cpuText, "\n") {
-			if model == nil && strings.HasPrefix(line, "model name") {
-				if _, v, ok := strings.Cut(line, ":"); ok {
-					model = strings.TrimSpace(v)
-				}
-			}
-			if flags == nil && strings.HasPrefix(line, "flags") {
-				if _, v, ok := strings.Cut(line, ":"); ok {
-					flags = strings.Fields(v)
-				}
-			}
-		}
+		model, flags = parseLinuxEnvCPUInfo(cpuText)
 		memText, _ := readTrimmedFile("/proc/meminfo")
 		total, _ = parseLinuxMemInfo(memText)
 		osRelease = readOSRelease()

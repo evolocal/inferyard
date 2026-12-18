@@ -95,14 +95,18 @@ func ProfileView(data *analysis.TrialData) map[string]any {
 	if fam := nonEmptyTextOrNil(engine["family"]); fam != nil {
 		engineDoc["family"] = fam
 	}
+	machineDoc := map[string]any{
+		"cpu":                nonEmptyTextOrNil(env["cpu_model"]),
+		"logical_cpus":       nonNegIntOrNil(env["logical_cpus"]),
+		"memory_total_bytes": nonNegIntOrNil(env["memory_total_bytes"]),
+	}
+	if gpu := analysis.EnvironmentGPUSummary(env["gpu"]); gpu != "" {
+		machineDoc["gpu"] = gpu
+	}
 	return map[string]any{
-		"title":  modelTitle(asMap(data.Config["model"])),
-		"engine": engineDoc,
-		"machine": map[string]any{
-			"cpu":                nonEmptyTextOrNil(env["cpu_model"]),
-			"logical_cpus":       nonNegIntOrNil(env["logical_cpus"]),
-			"memory_total_bytes": nonNegIntOrNil(env["memory_total_bytes"]),
-		},
+		"title":   modelTitle(asMap(data.Config["model"])),
+		"engine":  engineDoc,
+		"machine": machineDoc,
 	}
 }
 

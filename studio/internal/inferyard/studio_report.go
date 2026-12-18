@@ -46,6 +46,7 @@ type StudioEngine struct {
 }
 type StudioMachine struct {
 	CPU              *string `json:"cpu"`
+	GPU              *string `json:"gpu,omitempty"`
 	LogicalCPUs      *int64  `json:"logical_cpus"`
 	MemoryTotalBytes *int64  `json:"memory_total_bytes"`
 }

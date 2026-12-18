@@ -77,6 +77,7 @@ func cloneStudioRunLight(run inferyard.StudioRun) inferyard.StudioRun {
 			},
 			Machine: inferyard.StudioMachine{
 				CPU:              cloneValPtr(run.Profile.Machine.CPU),
+				GPU:              cloneValPtr(run.Profile.Machine.GPU),
 				LogicalCPUs:      cloneValPtr(run.Profile.Machine.LogicalCPUs),
 				MemoryTotalBytes: cloneValPtr(run.Profile.Machine.MemoryTotalBytes),
 			},

@@ -136,22 +136,24 @@ func ProcessArguments(pid int) ([]string, error) {
 	return args, nil
 }
 
-func parseLinuxCPUInfo(content string) (model any, physicalCPUs any) {
+func parseLinuxCPUModel(content string) any {
 	lines := strings.Split(content, "\n")
 	for _, keyName := range []string{"model name", "Hardware", "Processor"} {
 		for _, line := range lines {
 			k, v, ok := strings.Cut(line, ":")
 			if ok && strings.TrimSpace(k) == keyName {
 				if trimmed := strings.TrimSpace(v); trimmed != "" {
-					model = trimmed
-					break
+					return trimmed
 				}
 			}
 		}
-		if model != nil {
-			break
-		}
 	}
+	return nil
+}
+
+func parseLinuxCPUInfo(content string) (model any, physicalCPUs any) {
+	lines := strings.Split(content, "\n")
+	model = parseLinuxCPUModel(content)
 
 	type coreKey struct{ phys, core string }
 	cores := map[coreKey]bool{}
