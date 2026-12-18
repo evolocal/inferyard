@@ -28,6 +28,7 @@ func (s *viewState) renderFeedbackDialog() {
 	})
 	blockDismiss := st.submitting || s.imageLightbox.open
 	studioDialogSig(openSig, design.DialogOptions{
+		Key:                  "feedback-dialog",
 		Label:                title,
 		DisableBackdropClose: blockDismiss,
 		DisableEscapeClose:   blockDismiss,
@@ -43,10 +44,12 @@ func (s *viewState) renderFeedbackDialog() {
 		panel.Key("feedback-dialog").Style(style.MaxWidth(style.Percent(92)))
 		canAttach := signedIn && st.result.TicketID == 0 && !st.submitting && !st.capturingWindow && !s.imageLightbox.open
 		s.bindFeedbackDropHandlers(panel, canAttach)
+		titleSig := bindSignal(&st.title, false)
+		descSig := bindSignal(&st.description, false)
 		design.DialogScrollScaffold("feedback-dialog-scroll",
 			func() { renderFeedbackDialogHeader(st, auth, signedIn, title) },
-			func() { s.renderFeedbackDialogBody(st, auth, signedIn) },
-			func() { s.renderFeedbackDialogFooter(st, auth, signedIn, openSig) },
+			func() { s.renderFeedbackDialogBody(st, auth, signedIn, titleSig, descSig) },
+			func() { s.renderFeedbackDialogFooter(st, auth, signedIn, openSig, titleSig, descSig) },
 		)
 	})
 }
@@ -61,7 +64,7 @@ func renderFeedbackDialogHeader(st *feedbackDialogState, auth community.AuthStat
 	})
 }
 
-func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, auth community.AuthStatus, signedIn bool) {
+func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, auth community.AuthStatus, signedIn bool, titleSig, descSig *ui.Signal[string]) {
 	t := tokens()
 	if st.result.TicketID > 0 {
 		renderFeedbackReceiptBody(st)
@@ -82,7 +85,7 @@ func (s *viewState) renderFeedbackDialogBody(st *feedbackDialogState, auth commu
 		})
 		return
 	}
-	s.renderFeedbackFormBody(st)
+	s.renderFeedbackFormBody(st, titleSig, descSig)
 }
 
 func renderFeedbackReceiptBody(st *feedbackDialogState) {
@@ -98,14 +101,14 @@ func renderFeedbackReceiptBody(st *feedbackDialogState) {
 	})
 }
 
-func (s *viewState) renderFeedbackFormBody(st *feedbackDialogState) {
+func (s *viewState) renderFeedbackFormBody(st *feedbackDialogState, titleSig, descSig *ui.Signal[string]) {
 	t := tokens()
 	vStack(t.Space.Rel.Group, func() {
 		renderFeedbackCategoryField(st)
-		s.renderFeedbackTitleField(st)
-		s.renderFeedbackDescriptionField(st)
+		s.renderFeedbackTitleField(st, titleSig)
+		s.renderFeedbackDescriptionField(st, descSig)
 		s.renderFeedbackAttachmentsSection(st)
-		renderFeedbackDiagnosticsSection(st)
+		renderFeedbackDiagnosticsSection(st, descSig)
 		s.renderFeedbackProblemBanner(st)
 	})
 }
@@ -123,18 +126,31 @@ func renderFeedbackCategoryField(st *feedbackDialogState) {
 	})
 }
 
-func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState) {
+func renderFeedbackRuneCounter(sig *ui.Signal[string], maxRunes int) {
 	t := tokens()
-	bindSignal(&st.title, true)
-	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
+	normalFg := t.Color.FgSecondary
+	dangerFg := stateScale(stateDanger).Fg
+	ui.Text(func() string {
+		return fmt.Sprintf("%d / %d", utf8.RuneCountInString(strings.TrimSpace(sig.Get())), maxRunes)
+	}).Style(
+		style.FontSize(t.Type.Caption),
+		style.FontFeatures("tnum"),
+		style.NoShrink(true),
+		style.TextColor(func() style.Color {
+			if utf8.RuneCountInString(strings.TrimSpace(sig.Get())) > maxRunes {
+				return dangerFg
+			}
+			return normalFg
+		}),
+	)
+}
+
+func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState, titleSig *ui.Signal[string]) {
+	t := tokens()
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			secondaryCaption(tr("feedback.field.title")).Style(style.FontWeight(600), style.Grow(1), style.SingleLine(true))
-			counterAttrs := []style.Attr{style.NoShrink(true)}
-			if titleRunes > community.MaxFeedbackTitleRunes {
-				counterAttrs = append(counterAttrs, style.TextColor(stateScale(stateDanger).Fg))
-			}
-			captionNum(fmt.Sprintf("%d / %d", titleRunes, community.MaxFeedbackTitleRunes)).Style(counterAttrs...)
+			renderFeedbackRuneCounter(titleSig, community.MaxFeedbackTitleRunes)
 		})
 		studioTextBox(&st.title, design.TextBoxOptions{
 			Placeholder: tr("feedback.field.title_placeholder"),
@@ -146,18 +162,12 @@ func (s *viewState) renderFeedbackTitleField(st *feedbackDialogState) {
 	})
 }
 
-func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState) {
+func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState, descSig *ui.Signal[string]) {
 	t := tokens()
-	bindSignal(&st.description, true)
-	descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
 	vStack(t.Space.Rel.Atomic, func() {
 		hRow(t.Space.Rel.Tight, func() {
 			secondaryCaption(tr("feedback.field.description")).Style(style.FontWeight(600), style.Grow(1), style.SingleLine(true))
-			counterAttrs := []style.Attr{style.NoShrink(true)}
-			if descRunes > community.MaxFeedbackDescriptionRunes {
-				counterAttrs = append(counterAttrs, style.TextColor(stateScale(stateDanger).Fg))
-			}
-			captionNum(fmt.Sprintf("%d / %d", descRunes, community.MaxFeedbackDescriptionRunes)).Style(counterAttrs...)
+			renderFeedbackRuneCounter(descSig, community.MaxFeedbackDescriptionRunes)
 		})
 		studioTextBox(&st.description, design.TextBoxOptions{
 			Multiline:   true,
@@ -170,7 +180,7 @@ func (s *viewState) renderFeedbackDescriptionField(st *feedbackDialogState) {
 	})
 }
 
-func renderFeedbackDiagnosticsSection(st *feedbackDialogState) {
+func renderFeedbackDiagnosticsSection(st *feedbackDialogState, descSig *ui.Signal[string]) {
 	t := tokens()
 	vStack(t.Space.Rel.Tight, func() {
 		studioCheckbox(&st.includeDiagnostics, tr("feedback.field.include_diagnostics")).
@@ -179,15 +189,24 @@ func renderFeedbackDiagnosticsSection(st *feedbackDialogState) {
 		if !st.includeDiagnostics || st.diagnostics == nil {
 			return
 		}
-		previewJSON := st.diagnosticsJSON
-		if len(st.description) > 16*1024 {
-			previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
-		}
-		if previewJSON != "" {
-			foldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() {
-				diagnosticLogBlock("feedback-diag-json", "", previewJSON, false)
-			})
-		}
+		ui.DynamicOn(func() int {
+			n := len(descSig.Get())
+			if n <= 16*1024 {
+				return 0
+			}
+			return n
+		}, func(overLen int) {
+			previewJSON := st.diagnosticsJSON
+			if overLen > 0 {
+				st.description = descSig.Peek()
+				previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)
+			}
+			if previewJSON != "" {
+				foldKeyedWith("feedback-diag-preview", tr("feedback.preview.toggle"), true, false, func() {
+					diagnosticLogBlock("feedback-diag-json", "", previewJSON, false)
+				})
+			}
+		})
 	})
 }
 
@@ -214,7 +233,7 @@ func (s *viewState) renderFeedbackProblemBanner(st *feedbackDialogState) {
 	}
 }
 
-func (s *viewState) renderFeedbackDialogFooter(st *feedbackDialogState, auth community.AuthStatus, signedIn bool, openSig *ui.Signal[bool]) {
+func (s *viewState) renderFeedbackDialogFooter(st *feedbackDialogState, auth community.AuthStatus, signedIn bool, openSig *ui.Signal[bool], titleSig, descSig *ui.Signal[string]) {
 	closeDialog := func() {
 		openSig.Set(false)
 		s.closeFeedbackDialog()
@@ -240,12 +259,17 @@ func (s *viewState) renderFeedbackDialogFooter(st *feedbackDialogState, auth com
 			closeDialog()
 		}
 	})
-	canSubmit := st.canSubmit(signedIn)
 	lbl := tr(pick(st.submitting, "feedback.action.submitting", "feedback.action.submit"))
-	primaryActionButton(lbl, st.submitting).Disabled(!canSubmit).OnClick(func() {
-		if canSubmit {
-			s.submitFeedbackDialog(auth)
-			s.notify()
-		}
+	ui.DynamicOn(func() bool {
+		return st.canSubmitWith(signedIn, titleSig.Get(), descSig.Get())
+	}, func(canSubmit bool) {
+		primaryActionButton(lbl, st.submitting).Disabled(!canSubmit).OnClick(func() {
+			st.title = titleSig.Peek()
+			st.description = descSig.Peek()
+			if st.canSubmit(signedIn) {
+				s.submitFeedbackDialog(auth)
+				s.notify()
+			}
+		})
 	})
 }

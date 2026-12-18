@@ -416,12 +416,21 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 	}
 }
 
+func (s *viewState) contentHost() {
+	root := ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Width(style.Fill), style.Height(style.Fill))
+	root.Children(s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, func() {
+		s.renderContentView(false)
+	}))
+	applyRecede(root)
+	design.OverlayHost()
+}
+
 func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 	options := pageShellOptions(
 		title,
 		"inferyard-studio-main",
 		s.reactiveSectionWith(reactiveSectionOpts{}, s.leftNav),
-		s.reactiveSectionWith(reactiveSectionOpts{trackStreams: true}, s.contentView),
+		s.contentHost,
 	)
 	options.LeftHeader = s.reactiveSectionWith(reactiveSectionOpts{}, s.shellLeftHeader)
 	options.ContentTitle = s.reactiveSectionWith(reactiveSectionOpts{trackSidebar: true}, func() { s.shellContentTitle(nil) })
@@ -436,6 +445,7 @@ func (s *viewState) shellOptions(title string) sidebar.ShellOptions {
 }
 
 func (s *viewState) view() {
+	design.OverlayHost()
 	s.reactiveSection(func() {
 		t := tokens()
 		ui.Row().Lang(uiLang()).Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Stretch)).Children(func() {

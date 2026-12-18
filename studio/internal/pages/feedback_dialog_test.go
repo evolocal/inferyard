@@ -2,14 +2,19 @@ package pages
 
 import (
 	"encoding/json"
+	"fmt"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/ui"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
+	sidebar "inferyard/studio/internal/design/shell"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -281,5 +286,151 @@ func TestFeedbackDialogFromNodeConfigDrawerStacksOnTopAndAttributesDrawerNode(t 
 	if d := pUnknown.Diagnostics; d == nil || d.OS != "" || d.Arch != "" || d.OSVersion != "" ||
 		d.CPU != "" || d.MemoryGB != 0 || len(d.GPUs) != 0 || d.CLIVersion != "" {
 		t.Fatalf("expected unprobed remote node diagnostics to omit platform/hardware/CLI, got %+v", d)
+	}
+}
+
+func feedbackDialogHeadingInk(im *image.RGBA, r ui.Rect) int {
+	x0 := max(0, int(r.X))
+	y0 := max(0, int(r.Y))
+	x1 := min(im.Bounds().Max.X, int(r.X+r.W))
+	y1 := min(im.Bounds().Max.Y, int(r.Y+r.H))
+	if x1 <= x0 || y1 <= y0 {
+		return 0
+	}
+	bg := im.RGBAAt(x0, y0)
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := im.RGBAAt(x, y)
+			dr := int(c.R) - int(bg.R)
+			dg := int(c.G) - int(bg.G)
+			db := int(c.B) - int(bg.B)
+			if dr < -40 || dr > 40 || dg < -40 || dg > 40 || db < -40 || db > 40 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestFeedbackDialogTypingAndBackgroundRefreshDoNotReplayPopupOrStealFocus(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupFeedbackFixture(t, "overview")
+	signInSharer(t, "dev_alice")
+
+	var view func()
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		view()
+	}, 1120, 820)
+	defer tt.Close()
+
+	tt.Frame()
+	tt.Advance(time.Second)
+
+	s.updateView(func() { s.openFeedbackDialogGeneral() })
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+
+	titleLabel := l10n.TR("feedback.field.title")
+	descLabel := l10n.TR("feedback.field.description")
+	headingRect, ok := tt.Find(l10n.TR("feedback.dialog.title"))
+	if !ok {
+		t.Fatal("expected feedback dialog title to render")
+	}
+	beforeInk := feedbackDialogHeadingInk(tt.Image(), headingRect)
+	if beforeInk == 0 {
+		t.Fatalf("expected non-zero settled heading ink inside %+v", headingRect)
+	}
+	// Underlying sidebar content must remain visible through the translucent backdrop.
+	if sidebarInk := feedbackDialogHeadingInk(tt.Image(), ui.Rect{X: 12, Y: 70, W: 180, H: 400}); sidebarInk == 0 {
+		t.Fatal("expected underlying sidebar content to remain visible through feedback dialog backdrop")
+	}
+
+	// Typing character-by-character in Title must not bump uiRev, replay the
+	// entrance animation, or drop focus from the title textbox.
+	clickTextField(t, tt, titleLabel)
+	tt.Frame()
+	revBeforeType := s.revSig().Peek()
+	for i, ch := range []string{"C", "r", "a", "s", "h"} {
+		tt.Type(ch)
+		tt.Frame()
+		if !tt.Focused(titleLabel) {
+			t.Fatalf("step %d (%q): title input lost focus after typing", i, ch)
+		}
+		if gotRev := s.revSig().Peek(); gotRev != revBeforeType {
+			t.Fatalf("step %d (%q): typing in title triggered full view rebuild (rev %d -> %d)", i, ch, revBeforeType, gotRev)
+		}
+		if ink := feedbackDialogHeadingInk(tt.Image(), headingRect); ink < beforeInk/2 {
+			t.Fatalf("step %d (%q): feedback dialog flashed/re-popped on title input (before=%d after=%d)", i, ch, beforeInk, ink)
+		}
+		wantCounter := fmt.Sprintf("%d / %d", i+1, community.MaxFeedbackTitleRunes)
+		if _, found := tt.Find(wantCounter); !found {
+			t.Fatalf("step %d (%q): expected live title counter %q", i, ch, wantCounter)
+		}
+	}
+	if s.feedbackDialog.title != "Crash" {
+		t.Fatalf("title = %q, want %q", s.feedbackDialog.title, "Crash")
+	}
+
+	// Typing character-by-character in Description must also stay fine-grained
+	// with zero dialog re-popup or focus loss.
+	clickTextField(t, tt, descLabel)
+	tt.Frame()
+	revBeforeDesc := s.revSig().Peek()
+	for i, ch := range []string{"S", "t", "e", "p", "s"} {
+		tt.Type(ch)
+		tt.Frame()
+		if !tt.Focused(descLabel) {
+			t.Fatalf("step %d (%q): description input lost focus after typing", i, ch)
+		}
+		if gotRev := s.revSig().Peek(); gotRev != revBeforeDesc {
+			t.Fatalf("step %d (%q): typing in description triggered full view rebuild (rev %d -> %d)", i, ch, revBeforeDesc, gotRev)
+		}
+		if ink := feedbackDialogHeadingInk(tt.Image(), headingRect); ink < beforeInk/2 {
+			t.Fatalf("step %d (%q): feedback dialog flashed/re-popped on description input (before=%d after=%d)", i, ch, beforeInk, ink)
+		}
+	}
+	if _, found := tt.Find(fmt.Sprintf("5 / %d", community.MaxFeedbackDescriptionRunes)); !found {
+		t.Fatal("expected live description counter 5 / 4000")
+	}
+
+	// Background refresh (e.g. device.memory / notifyAsync) while typing must
+	// neither replay the popup entrance nor steal focus out of the description box.
+	s.updateView(func() { s.refreshing = true })
+	tt.Frame()
+	if ink := feedbackDialogHeadingInk(tt.Image(), headingRect); ink < beforeInk/2 {
+		t.Fatalf("feedback dialog flashed/re-popped on background refresh (before=%d after=%d)", beforeInk, ink)
+	}
+	tt.Type(" ok")
+	tt.Frame()
+	if s.feedbackDialog.description != "Steps ok" {
+		t.Fatalf("description after background refresh + typing = %q, want %q", s.feedbackDialog.description, "Steps ok")
+	}
+
+	// Clicking category or diagnostics checkbox inside the dialog must also
+	// update in-place without replaying the popup entrance.
+	click(t, tt, l10n.TR("feedback.category.feature"))
+	tt.Frame()
+	if ink := feedbackDialogHeadingInk(tt.Image(), headingRect); ink < beforeInk/2 {
+		t.Fatalf("feedback dialog flashed/re-popped on category click (before=%d after=%d)", beforeInk, ink)
+	}
+	if s.feedbackDialog.category != community.FeedbackCategoryFeature {
+		t.Fatalf("category = %q, want %q", s.feedbackDialog.category, community.FeedbackCategoryFeature)
+	}
+
+	click(t, tt, l10n.TR("feedback.field.include_diagnostics"))
+	tt.Frame()
+	if ink := feedbackDialogHeadingInk(tt.Image(), headingRect); ink < beforeInk/2 {
+		t.Fatalf("feedback dialog flashed/re-popped on diagnostics toggle (before=%d after=%d)", beforeInk, ink)
+	}
+	if s.feedbackDialog.includeDiagnostics {
+		t.Fatal("expected diagnostics toggle to become false")
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected OwnedWrites during feedback dialog interaction: %v", w)
 	}
 }

@@ -19,6 +19,7 @@ type drawerOptions struct {
 
 func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 	sig := bindSignal(open, true)
+	owner := activeFrameViewState()
 	label := options.Label
 	if label == "" {
 		label = options.Title
@@ -37,6 +38,9 @@ func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 		SuspendDismiss: options.SuspendDismiss,
 		OnCloseAttempt: options.OnCloseAttempt,
 	}, func(panel ui.Element) {
+		if owner != nil {
+			defer owner.bindFrameViewState()()
+		}
 		t := tokens()
 		if options.Title != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight)).Children(func() {
@@ -78,7 +82,17 @@ func studioDialogSig(open *ui.Signal[bool], options design.DialogOptions, width 
 	if drag <= 0 {
 		drag = sidebar.HeaderHeight()
 	}
+	owner := activeFrameViewState()
+	wrappedBuild := build
+	if owner != nil && build != nil {
+		orig := build
+		wrappedBuild = func(panel ui.Element) {
+			defer owner.bindFrameViewState()()
+			orig(panel)
+		}
+	}
 	design.DialogFrame(open, design.DialogFrameOptions{
+		Key:                  options.Key,
 		Label:                options.Label,
 		Width:                width,
 		Inset:                options.Inset,
@@ -86,7 +100,7 @@ func studioDialogSig(open *ui.Signal[bool], options design.DialogOptions, width 
 		DisableWindowDrag:    options.DisableWindowDrag,
 		DisableBackdropClose: options.DisableBackdropClose,
 		DisableEscapeClose:   options.DisableEscapeClose,
-	}, build)
+	}, wrappedBuild)
 }
 
 func confirmAlertDialog(open *bool, label, title, msg, confirmLabel, cancelLabel string, destructive bool, onConfirm func(), onCancel ...func()) {

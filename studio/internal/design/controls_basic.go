@@ -248,6 +248,7 @@ func ScrollView(options ScrollViewOptions) ui.Element {
 
 // DialogOptions controls dismissal and accessible metadata for modal dialogs.
 type DialogOptions struct {
+	Key                  string
 	DisableBackdropClose bool
 	DisableEscapeClose   bool
 	Label                string

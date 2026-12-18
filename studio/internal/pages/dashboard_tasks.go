@@ -50,6 +50,7 @@ func (s *viewState) resumeDialog() {
 		}
 	})
 	studioDialogSig(openSig, design.DialogOptions{
+		Key:                  "resume-dialog",
 		Label:                tr("dashboard.resume.dialog_label"),
 		DisableBackdropClose: s.resumeDiscardConfirm,
 		DisableEscapeClose:   s.resumeDiscardConfirm,

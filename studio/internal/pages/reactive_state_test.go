@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	sidebar "inferyard/studio/internal/design/shell"
 )
 
@@ -14,7 +15,10 @@ func reactiveTester(s *viewState, fn func()) *ui.Tester {
 	tt := ui.NewTesterWith(func() {
 		c := ui.Current()
 		s.updateWindow = func(f func()) { c.Post(f) }
-		ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(s.reactiveSection(fn))
+		ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			design.OverlayHost()
+			s.reactiveSection(fn)()
+		})
 	}, 680, 480, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	return tt
