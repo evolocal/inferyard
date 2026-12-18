@@ -226,9 +226,9 @@ func renderSweepRecommendMetricCell(stacked bool, gap float32, label string, bod
 
 func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, flips *tuning.PairedFlips, metricSize float32) {
 	t := tokens()
-	hWrapCenter(t.Space.Rel.Tight, func() {
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Baseline), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		if pass.hasValue {
-			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.NoShrink(true), style.Background(pass.dot))
+			ui.Box().Style(style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.NoShrink(true), style.AlignSelf(style.Center), style.Background(pass.dot))
 		}
 		pEl := ui.Text(pass.primary).Style(style.FontWeight(600), style.FontSize(metricSize), style.FontFeatures("tnum"), style.TextColor(pick(pass.hasValue, t.Color.FgPrimary, t.Color.FgTertiary)), style.MinWidth(0), style.SingleLine(true)).Selectable()
 		studioTooltipIfTruncated(pEl, pass.primary, pass.primary, metricSize, true)
@@ -241,7 +241,7 @@ func renderSweepRecommendPassRateBody(pass sweepPassRateDisplay, flips *tuning.P
 			fEl := ui.Text(fText).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(sweepPairedFlipsColor(flips)), style.MinWidth(0), style.SingleLine(true)).Selectable()
 			studioTooltipIfTruncated(fEl, fText, fText, t.Type.Caption, false)
 		}
-	}).Style(style.Width(style.Fill), style.MinWidth(0))
+	})
 	if pass.complete {
 		miniProgressBar(pass.ratio, pass.dot, 132)
 	}

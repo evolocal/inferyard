@@ -64,8 +64,10 @@ func TestCurrentGatewayBadgeAndSwitcherMultiService(t *testing.T) {
 		t.Fatal("expected current badge rendered on active gateway service")
 	}
 
-	setCurrentForSvc2 := l10n.TR("services.magpie.action.set_current") + " · DeepSeek-R1-8B.gguf"
-	click(t, tt, setCurrentForSvc2)
+	click(t, tt, l10n.TR("common.more")+" · DeepSeek-R1-8B.gguf")
+	tt.Frame()
+	settleFrames(tt)
+	click(t, tt, l10n.TR("services.magpie.action.set_current"))
 	tt.Frame()
 	settleFrames(tt)
 
@@ -74,8 +76,10 @@ func TestCurrentGatewayBadgeAndSwitcherMultiService(t *testing.T) {
 	}
 
 	// Now svc1 should offer "Set as current" and clicking it switches back.
-	setCurrentForSvc1 := l10n.TR("services.magpie.action.set_current") + " · Qwen3-8B-Q4.gguf"
-	click(t, tt, setCurrentForSvc1)
+	click(t, tt, l10n.TR("common.more")+" · Qwen3-8B-Q4.gguf")
+	tt.Frame()
+	settleFrames(tt)
+	click(t, tt, l10n.TR("services.magpie.action.set_current"))
 	tt.Frame()
 	settleFrames(tt)
 	if !slices.Equal(switchedTo, []string{key2, key1}) {

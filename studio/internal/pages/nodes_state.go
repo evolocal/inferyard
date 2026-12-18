@@ -294,29 +294,6 @@ func nodeWorkspacePlaceholder(node core.NodeSnapshot) string {
 	return pick(nodeUsesWindowsPaths(node), `D:\InferYard`, "/data/inferyard")
 }
 
-func (s *viewState) renderNodeWorkspaceField(node core.NodeSnapshot) {
-	t := tokens()
-	bindSignal(&s.nodes.configWorkspaceDraft, true)
-	current := strings.TrimSpace(node.Record.WorkspaceRoot)
-	trimmed := strings.TrimSpace(s.nodes.configWorkspaceDraft)
-	valid := nodeModelDirAbsolute(node, trimmed)
-	validation := pick(trimmed != "" && !valid, tr("nodes.lib.path_absolute"), "")
-	canSave := node.Online && !s.busy && valid && trimmed != current
-	save := func() {
-		if canSave {
-			s.saveNodeWorkspace(node, trimmed)
-			s.notify()
-		}
-	}
-	ui.Column().Key("node-workspace-field").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-		monoFieldWithSubmit(tr("nodes.config.workspace_label"), tr("nodes.config.workspace_desc"),
-			nodeWorkspacePlaceholder(node), validation, &s.nodes.configWorkspaceDraft, save)
-		dialogActionsRow(func() {
-			outlineButton(tr("nodes.config.workspace_save")).Disabled(!canSave).OnClick(save)
-		})
-	})
-}
-
 func (s *viewState) saveNodeWorkspace(node core.NodeSnapshot, dir string) {
 	set := s.nodes.setWorkspaceFn
 	if set == nil && s.service != nil {

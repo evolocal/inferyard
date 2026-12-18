@@ -12,11 +12,10 @@ import (
 )
 
 func modelCardGridColumns(count int) int {
-	if count <= 0 || compactLayout() {
+	if count <= 0 || isCompactContent(0) {
 		return 1
 	}
-	contentW := estimatedContentWidth()
-	return gridColumnsForWidth(contentW, 360, tokens().Space.Rel.Group, 3)
+	return contentColumns(360, 3)
 }
 
 func modelCardInnerRadius(t designTokens) float32 { return t.Radius.Inset }
@@ -111,16 +110,6 @@ func (s *viewState) modelCardHomepageIconButton(title, repoURL, sourceLabel stri
 	})
 }
 
-func (s *viewState) modelDeleteActionButton(m core.ModelAsset, pending *pendingAssetDelete) {
-	if m.Deletable {
-		cardDangerIconButton(remixicon.Trash, trf("models.action.delete_label", "name", m.Name)).
-			Disabled(s.busy || pending.inspecting).OnClick(func() {
-			s.openDeleteConfirm(pending, assetDeleteTarget{kind: "model", name: m.Name, path: m.Path, format: m.Format, sizeBytes: m.SizeBytes})
-			s.notify()
-		})
-	}
-}
-
 func modelCardSummarySlot(text string, warn bool) {
 	t := tokens()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(max(18, t.Type.Caption*1.55)), style.Align(style.Center)).Children(func() {
@@ -140,7 +129,7 @@ func renderModelCardSpecRow(formatBadge string, specs []string) {
 		for _, spec := range specs {
 			captionNum(spec).Style(style.SingleLine(true))
 		}
-	}).Style(style.Width(style.Fill))
+	}).Style(style.Width(style.Fill), style.MinHeight(badgeRowMinHeight()))
 }
 
 const installedModelIconSize = 36
@@ -162,7 +151,7 @@ func installedModelKey(m core.ModelAsset) string {
 
 func renderInstalledModelTitle(opts installedModelCardOpts) {
 	t := tokens()
-	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.MinHeight(badgeRowMinHeight()), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			titleEl := ui.Text(opts.title).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 			if opts.summaryText != "" && !opts.summaryWarn && opts.model.Available {
@@ -178,6 +167,11 @@ func renderInstalledModelTitle(opts installedModelCardOpts) {
 			ui.Text(opts.sizeVal).Style(style.FontWeight(600), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
 		}
 	})
+}
+
+func installedModelHeaderMinHeight() float32 {
+	t := tokens()
+	return max(float32(installedModelIconSize), badgeRowMinHeight()*2+t.Space.Rel.Atomic)
 }
 
 func (s *viewState) renderInstalledModelCard(opts installedModelCardOpts) {
@@ -199,7 +193,7 @@ func (s *viewState) renderInstalledModelCard(opts installedModelCardOpts) {
 	}
 
 	modelCardShellLabeled(opts.key, opts.title, opts.selected, func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.MinHeight(installedModelHeaderMinHeight()), style.Align(style.Start), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			modelIconBox(opts.iconHint, installedModelIconSize, modelCardInnerRadius(t))
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				renderInstalledModelTitle(opts)
@@ -218,12 +212,7 @@ func (s *viewState) renderInstalledModelCard(opts installedModelCardOpts) {
 		ui.Column().Key("installed-card-footer-"+opts.key).Style(style.Width(style.Fill), style.Grow(1), style.Justify(style.End), style.Gap(t.Space.Rel.Tight)).Children(func() {
 			cardDivider()
 			hCenter(t.Space.Rel.Tight, func() {
-				if len(opts.homepages) > 0 {
-					s.modelCardHomepageButtons(opts.title, opts.homepages)
-					ui.Box().Style(style.Grow(1))
-				} else {
-					ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { modelCardLocalSourcePill(m.Path) })
-				}
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() { modelCardLocalSourcePill(m.Path) })
 				studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)), opts.footerActions)
 			}).Style(style.Width(style.Fill), style.MinWidth(0))
 		})
@@ -248,6 +237,7 @@ func (s *viewState) installedModelCard(m core.ModelAsset, inventory modelEngineI
 		sizeVal = compactAssetBytes(*m.SizeBytes)
 	}
 	modelKey := installedModelKey(m)
+	standaloneSub := s.prepareModelStandaloneSubrow(m)
 	s.renderInstalledModelCard(installedModelCardOpts{
 		key: "installed-model-card-" + modelKey, title: titleText, iconHint: titleText + " " + s.modelIconHint(m.Name),
 		selected: (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name),
@@ -255,15 +245,17 @@ func (s *viewState) installedModelCard(m core.ModelAsset, inventory modelEngineI
 		sizeVal: sizeVal, useCatalogMeta: true, showFormat: m.Format != "",
 		headerBadge: func() { s.renderModelStandaloneBadge(m) },
 		middleBody: func() {
-			standaloneSub := s.prepareModelStandaloneSubrow(m)
 			collapseRevealPadded("installed-model-standalone-subrow-"+modelKey, standaloneSub.visible(), collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
 				s.renderModelStandaloneSubrow(m, standaloneSub)
 			})
 		},
 		footerActions: func() {
-			s.modelCardDirHoverButton("local-"+modelKey, m.Name, m.Path, true)
-			s.modelDeleteActionButton(m, pending)
 			modelTaskAction(s, m)
+			moreMenuButton(moreMenuOptions{
+				ID:      "installed-model-" + modelKey,
+				Tooltip: tr("common.more") + " · " + titleText,
+				Items:   s.installedModelMoreItems(m, titleText, engines, homepages, standaloneSub, pending),
+			})
 		},
 	})
 }
@@ -323,15 +315,11 @@ func (s *viewState) remoteInstalledModelCard(node core.NodeSnapshot, inventory m
 			})
 		},
 		footerActions: func() {
-			s.modelCardDirHoverButton("remote-"+node.Record.NodeID+"-"+m.Path, name, m.Path, false)
-			if m.Deletable {
-				cardDangerIconButton(remixicon.Trash, tr("nodes.lib.delete_remote_asset")).
-					Label(tr("nodes.lib.delete_remote_asset") + " · " + name).
-					Disabled(!node.Online || s.busy).OnClick(func() {
-					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
-					s.notify()
-				})
-			}
+			moreMenuButton(moreMenuOptions{
+				ID:      "remote-model-" + node.Record.NodeID + "-" + m.Path,
+				Tooltip: tr("common.more") + " · " + name,
+				Items:   s.remoteInstalledModelMoreItems(node, m, name, engines, homepages, pending),
+			})
 		},
 	})
 }

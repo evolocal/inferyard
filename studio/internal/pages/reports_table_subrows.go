@@ -42,7 +42,7 @@ func prepareReportSubRunVisual(spec reportSubRunRowSpec) reportSubRunVisual {
 		speed:    reportListRunSpeed(spec.run, spec.allDecode),
 		engMeta:  strings.TrimSpace(spec.run.Engine),
 		key:      fmt.Sprintf("%s-run-%d", spec.rowKey, spec.idx),
-		leftPad:  spec.layout.padX + 36,
+		leftPad:  spec.layout.padX + t.Space.Scale.S9,
 		numMinW:  max(float32(26), tabularSampleWidth(fmt.Sprintf("#%d", max(100, spec.totalRuns)), t.Type.Caption, 400)),
 	}
 	if vis.hasRatio {
@@ -61,6 +61,7 @@ func prepareReportSubRunVisual(spec reportSubRunRowSpec) reportSubRunVisual {
 func setupReportSubRunRow(el ui.Element, spec reportSubRunRowSpec, rowLine string) {
 	t := tokens()
 	guideX, guideColor := spec.layout.padX+14, t.Color.BorderDefault
+	rtl := ui.Current().Direction() == ui.RightToLeft
 	if spec.openRun != nil {
 		el.Role(ui.RoleButton).Focusable().Label(rowLine).OnClick(func() { spec.openRun(spec.idx) })
 		applyHoverPressBg(el, s.Color{}, t.Color.SurfaceHover, t.Color.SurfacePressed, false)
@@ -74,7 +75,11 @@ func setupReportSubRunRow(el ui.Element, spec reportSubRunRowSpec, rowLine strin
 			h -= 6
 		}
 		if h > 0 {
-			p.Fill(ui.Rect{X: r.X + guideX, Y: y0, W: 2, H: h}, guideColor, 1)
+			gx := r.X + guideX
+			if rtl {
+				gx = r.X + r.W - guideX - 2
+			}
+			p.Fill(ui.Rect{X: gx, Y: y0, W: 2, H: h}, guideColor, 1)
 		}
 	})
 }
@@ -90,7 +95,7 @@ func renderReportSubRunRow(spec reportSubRunRowSpec) {
 
 func renderReportSubRunCompactRow(spec reportSubRunRowSpec, vis reportSubRunVisual) {
 	t, run := tokens(), spec.run
-	row := ui.Column().Key(vis.key).Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic), s.Padding(t.Space.Inset.NestedY, spec.layout.padX, t.Space.Inset.NestedY, vis.leftPad))
+	row := ui.Column().Key(vis.key).Style(s.Width(s.Fill), s.Gap(t.Space.Rel.Atomic), s.PaddingY(t.Space.Inset.NestedY), s.PaddingEnd(spec.layout.padX), s.PaddingStart(vis.leftPad))
 	setupReportSubRunRow(row, spec, vis.rowLine)
 	row.Children(func() {
 		hCenter(t.Space.Rel.Tight, func() {
@@ -119,9 +124,9 @@ func renderReportSubRunCompactRow(spec reportSubRunRowSpec, vis reportSubRunVisu
 			if run.PeakRSSBytes != nil {
 				captionNum(fmt.Sprintf("%.2f GiB", *run.PeakRSSBytes/(1<<30))).Style(s.NoShrink(true), s.SingleLine(true))
 			}
-		}).Style(s.Width(s.Fill), s.Padding(0, 0, 0, t.Space.Scale.S7))
+		}).Style(s.Width(s.Fill), s.PaddingStart(t.Space.Scale.S7))
 		if osOps := osOpsBreakdownFromCategories(run.Categories); osOps.Any {
-			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 0, 0, t.Space.Scale.S7)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.PaddingStart(t.Space.Scale.S7)).Children(func() {
 				renderOSOpsInlineStrip(osOps, true)
 			})
 		}
@@ -130,7 +135,7 @@ func renderReportSubRunCompactRow(spec reportSubRunRowSpec, vis reportSubRunVisu
 
 func renderReportSubRunWideRow(spec reportSubRunRowSpec, vis reportSubRunVisual) {
 	t, run, layout := tokens(), spec.run, spec.layout
-	row := ui.Row().Key(vis.key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(layout.colGap), s.Padding(t.Space.Inset.NestedY, layout.padX, t.Space.Inset.NestedY, vis.leftPad))
+	row := ui.Row().Key(vis.key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(layout.colGap), s.PaddingY(t.Space.Inset.NestedY), s.PaddingEnd(layout.padX), s.PaddingStart(vis.leftPad))
 	setupReportSubRunRow(row, spec, vis.rowLine)
 	osOps := osOpsBreakdownFromCategories(run.Categories)
 	row.Children(func() {
@@ -145,7 +150,7 @@ func renderReportSubRunWideRow(spec reportSubRunRowSpec, vis reportSubRunVisual)
 		if osOps.Any {
 			vGrow(t.Space.Rel.Atomic, func() {
 				renderTitleRow()
-				ui.Box().Style(s.Width(s.Fill), s.Padding(0, 0, 0, t.Space.Scale.S7)).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.PaddingStart(t.Space.Scale.S7)).Children(func() {
 					renderOSOpsInlineStrip(osOps, true)
 				})
 			})
@@ -176,10 +181,12 @@ func renderReportSubRunWideRow(spec reportSubRunRowSpec, vis reportSubRunVisual)
 				tertiaryCaption("—")
 			}
 		})
-		ui.Row().Style(s.Width(layout.throughputW), s.NoShrink(true), s.Justify(s.End), s.Align(s.Center), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+		ui.Row().Style(s.Width(layout.throughputW), s.NoShrink(true), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 			if vis.speed != nil {
-				ui.Text(reportDecimal(*vis.speed)).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.SingleLine(true))
-				ui.Text("tok/s").Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.SingleLine(true))
+				ui.Row().Style(s.Align(s.Baseline), s.Gap(t.Space.Rel.Atomic)).Children(func() {
+					ui.Text(reportDecimal(*vis.speed)).Style(s.FontSize(t.Type.Caption), s.FontWeight(600), s.FontFeatures("tnum"), s.TextColor(t.Color.FgPrimary), s.SingleLine(true))
+					ui.Text("tok/s").Style(s.FontSize(t.Type.ShellLabel), s.TextColor(t.Color.FgTertiary), s.SingleLine(true))
+				})
 			} else {
 				tertiaryCaption("—")
 			}
@@ -191,7 +198,7 @@ func renderReportSubRunWideRow(spec reportSubRunRowSpec, vis reportSubRunVisual)
 				tertiaryCaption("—")
 			}
 		})
-		ui.Row().Style(s.Width(layout.actionsW), s.NoShrink(true), s.Justify(s.End), s.Padding(0, t.Space.Inset.NestedY, 0, 0)).Children(func() {
+		ui.Row().Style(s.Width(layout.actionsW), s.NoShrink(true), s.Justify(s.End), s.PaddingEnd(t.Space.Inset.NestedY)).Children(func() {
 			design.Icon(remixicon.ChevronRight).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
 		})
 	})

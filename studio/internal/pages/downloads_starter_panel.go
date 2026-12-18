@@ -107,7 +107,10 @@ func (s *viewState) renderStarterBlockedPanel(rec core.StarterRecommendation, me
 					smBadge(tr("downloads.starter.badge.unavailable"), stateWarning, badgeSoft)
 				})
 				if meta.hwSummary != "" {
-					prettyText(trf("downloads.starter.hw_line", "summary", meta.hwSummary)).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
+					hWrapCenter(t.Space.Rel.Atomic, func() {
+						renderBrandHardwareIcon(meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
+						prettyText(meta.hwSummary).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
+					})
 				}
 				prettyText(cmp.Or(deviceLabel(rec.Reason), tr("downloads.starter.blocked_default"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 				if notes := localizedDeviceNotes(rec.Notes); len(notes) > 0 {
@@ -174,7 +177,7 @@ func renderStarterPanelHardwareStrip(meta starterPanelMeta) {
 	applyMaterial(ui.Row().Key("starter-hardware-strip").Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
 		hWrapCenter(t.Space.Rel.Atomic, func() {
 			renderBrandHardwareIcon(meta.hwSummary, 14, remixicon.Cpu, t.Color.FgSecondary)
-			ui.Text(trf("downloads.starter.hw_line", "summary", meta.hwSummary)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.FontFeatures("tnum"))
+			ui.Text(meta.hwSummary).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.FontFeatures("tnum"))
 		}).Style(style.Grow(1), style.MinWidth(0))
 		inlineButton(design.ButtonGhost, tr("downloads.starter.device_details")).OnClick(meta.openHwPopover)
 	})
@@ -204,15 +207,30 @@ func (s *viewState) renderStarterOptionsPanel(st *downloadsUIState, rec core.Sta
 		compactNoticeReveal("starter-reason-notice", rec.Reason != "" && rec.Reason != "polystrata_hardware_fit" && rec.Reason != "benchmark_hardware_fit", 0, stateInfo, deviceLabel(rec.Reason))
 
 		hasScoreCol, hasSpeedCol, defaultSpeedKey := starterAnyBenchmark(opts)
-		ui.RadioGroup(func() {
-			for i, opt := range opts {
-				s.starterOptionTile(starterOptionTileSpec{
-					st: st, idx: i, opt: opt, onCanvas: meta.onCanvas,
-					showScoreCol: hasScoreCol, showSpeedCol: hasSpeedCol, defaultSpeedKey: defaultSpeedKey,
-				})
+		listHost := ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(pick(meta.onCanvas, t.Space.Rel.Atomic, float32(0))))
+		listW := containerWidth(listHost, 0)
+		compact := starterRowCompact(listW, meta.onCanvas, hasScoreCol, hasSpeedCol, defaultSpeedKey)
+		listHost.Children(func() {
+			if !compact {
+				renderStarterOptionsHeaderRow(meta.onCanvas, hasScoreCol, hasSpeedCol, defaultSpeedKey)
+				if !meta.onCanvas {
+					cardDivider()
+				}
 			}
-		}).Key("starter-options-grid").
-			Style(style.Width(style.Fill), style.Gap(pick(meta.onCanvas, t.Space.Rel.Group, t.Space.Rel.Tight))).Label(tr("downloads.starter.heading"))
+			ui.RadioGroup(func() {
+				for i, opt := range opts {
+					if !meta.onCanvas && i > 0 {
+						cardDivider()
+					}
+					s.starterOptionTile(starterOptionTileSpec{
+						st: st, idx: i, opt: opt, onCanvas: meta.onCanvas,
+						compact: compact, listWidth: listW,
+						showScoreCol: hasScoreCol, showSpeedCol: hasSpeedCol, defaultSpeedKey: defaultSpeedKey,
+					})
+				}
+			}).Key("starter-options-grid").
+				Style(style.Width(style.Fill), style.Gap(pick(meta.onCanvas, t.Space.Rel.Group, float32(0)))).Label(tr("downloads.starter.heading"))
+		})
 
 		chosen := opts[st.starterChoice]
 		s.renderStarterRecommendedArgsStrip("starter-recommended-args", chosen)
@@ -220,7 +238,7 @@ func (s *viewState) renderStarterOptionsPanel(st *downloadsUIState, rec core.Sta
 
 		notes := starterCardNotes(rec.Notes, chosen.Engine == "polystrata")
 		collapseReveal("starter-notes-reveal", len(notes) > 0, 0, func() {
-			prettyText(trf("downloads.starter.notes_line", "notes", strings.Join(notes, tr("common.semicolon_separator")))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+			prettyText(strings.Join(notes, tr("common.semicolon_separator"))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		})
 		s.renderStarterActionBar(st, chosen, meta.contextMode, meta.onCanvas)
 	})

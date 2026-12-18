@@ -14,11 +14,11 @@ import (
 const reportTableSidebarW float32 = 232
 
 type reportTableLayout struct {
-	compact                                                      bool
+	compact, hasActions                                          bool
 	padX, colGap, engineW, passW, throughputW, memoryW, actionsW float32
 }
 
-func (s *viewState) computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef map[string]string) reportTableLayout {
+func (s *viewState) computeReportTableLayout(reports []core.UnifiedReportSummary, sweepByRef map[string]string, containerW float32) reportTableLayout {
 	t, rem := tokens(), currentTheme().Rem(1)
 	padX, colGap := t.Card.Padding, t.Space.Rel.Tight
 	colW := func(minW, mult float32) float32 { return max(minW, float32(math.Round(float64(rem*mult)))) }
@@ -31,33 +31,39 @@ func (s *viewState) computeReportTableLayout(reports []core.UnifiedReportSummary
 	throughputW := max(colW(108, 8.2), max(hdrW("reports.list.col.throughput"), max(tabularSampleWidth(tr("common.metric.output_throughput"), t.Type.ShellLabel, 400), speedValW)))
 	memoryW := max(colW(78, 6.2), max(hdrW("common.memory"), tabularSampleWidth("128.45 GiB", t.Type.Caption, 400)))
 
-	maxActions := 1
+	maxActions := 0
 	for _, rep := range reports {
-		n := 1 + pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0) + pick(sweepByRef[rep.ReportRef] != "", 1, 0) + pick(rep.IsRemote, 2, 0)
+		secondary := pick(sweepByRef[rep.ReportRef] != "", 1, 0) + pick(rep.IsRemote && rep.SourceOnline, 2, 0)
+		if secondary > 2 {
+			secondary = 1
+		}
+		n := pick(!rep.Unreadable && len(rep.RunSummaries) > 1, 1, 0) + secondary
 		maxActions = max(maxActions, n)
 	}
-	actionsW := max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize()+float32(max(0, maxActions-1))*6)
-	availW := currentWindowSize().Width
-	if availW > 0 {
-		if s.shell != nil && s.shell.LeftExpanded() {
-			availW -= reportTableSidebarW
-		}
-		availW -= 2*t.Space.Inset.Page + 2*padX
+	actionsW := t.Space.Scale.S6
+	if maxActions > 0 {
+		actionsW = max(max(float32(56), hdrW("reports.list.col.actions")), float32(maxActions)*squareIconButtonSize()+float32(max(0, maxActions-1))*t.Space.Rel.Tight)
 	}
+	if containerW <= 0 {
+		containerW = estimatedContentWidth()
+	}
+	availW := max(float32(0), containerW-2*padX)
 	fixedW := engineW + passW + throughputW + memoryW + actionsW + 5*colGap
 	return reportTableLayout{
-		compact: compactLayout() || (availW > 0 && availW-fixedW < 210),
-		padX:    padX, colGap: colGap, engineW: engineW, passW: passW, throughputW: throughputW, memoryW: memoryW, actionsW: actionsW,
+		compact:    availW > 0 && availW-fixedW < 210,
+		hasActions: maxActions > 0,
+		padX:       padX, colGap: colGap, engineW: engineW, passW: passW, throughputW: throughputW, memoryW: memoryW, actionsW: actionsW,
 	}
 }
 
 func renderReportsTableHeader(layout reportTableLayout) {
+	actionsTitle := pick(layout.hasActions, tr("reports.list.col.actions"), "")
 	flexTableHeader(layout.padX, layout.colGap, false, []flexTableCol{
 		{Title: tr("reports.list.col.model")}, {Title: tr("common.engine"), Width: layout.engineW},
 		{Title: tr("reports.metrics.answer_pass"), Width: layout.passW},
 		{Title: tr("reports.list.col.throughput"), Width: layout.throughputW, Right: true},
 		{Title: tr("common.memory"), Width: layout.memoryW, Right: true},
-		{Title: tr("reports.list.col.actions"), Width: layout.actionsW, Right: true},
+		{Title: actionsTitle, Width: layout.actionsW, Right: true},
 	})
 }
 

@@ -29,7 +29,15 @@ func hasAnySweepAxisInput(values map[core.RunParamField]map[string]bool, custom 
 func (s *viewState) renderSweepBundlePill() {
 	t := tokens()
 	text := trf("sweep.bundle.summary", "bundle", core.SweepBundle)
-	pill := ui.Row().Style(style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX), style.Radius(t.Radius.Full), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle)).Label(text)
+	pillAttrs := []style.Attr{
+		style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
+		style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedX),
+		style.Radius(t.Radius.Full), style.Background(t.Color.Sunken),
+	}
+	if currentPreferences().HighContrast {
+		pillAttrs = append(pillAttrs, style.BorderWidth(1), style.BorderColor(t.Color.BorderStrong))
+	}
+	pill := ui.Row().Style(pillAttrs...).Label(text)
 	var txtEl ui.Element
 	pill.Children(func() {
 		design.Icon(kubai.SlidersHorizontal).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
@@ -109,12 +117,11 @@ func sweepSectionHeader(title string, leading, trailing func()) {
 		if trailing != nil {
 			ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(trailing)
 		}
-	}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Background(t.Color.Surface.Alpha(.65)))
+	}).Style(style.PaddingY(t.Space.Inset.NestedY))
 }
 
 func sweepSectionFrame(key string) ui.Element {
-	t := tokens()
-	return ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Radius(t.Radius.Inset), style.Background(t.Color.Sunken.Alpha(.45)), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Overflow(style.Clip))
+	return ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0))
 }
 
 func sweepPlanExcludeDetail(status, reason string, estGB, availGB *float64) string {
@@ -136,16 +143,16 @@ func renderSweepPlanPreview(key, summary string, count int, rowFn func(i int)) {
 		return
 	}
 	t := tokens()
-	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinHeight(120), style.Radius(t.Radius.Inset), style.Background(t.Color.Sunken), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Overflow(style.Clip), sizeHeightTransition()).
+	ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Tight), sizeHeightTransition()).
 		Children(func() {
+			cardDivider()
 			hWrap(t.Space.Rel.Tight, func() {
 				design.Icon(kubai.List).Style(style.Width(14), style.Height(14), style.TextColor(t.Color.FgSecondary), style.NoShrink(true))
 				ui.Text(tr("sweep.section.preview")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary), style.NoShrink(true), style.SingleLine(true))
 				ui.Box().Style(style.Grow(1))
 				prettyText(summary).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary))
-			}).Style(style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Background(t.Color.Surface))
-			cardDivider()
-			previewHost := ui.Column().Key("sweep-preview-scroll-host-"+key).Style(style.Width(style.Fill), style.MaxHeight(220))
+			}).Style(style.PaddingY(t.Space.Inset.ControlY))
+			previewHost := cardInsetWell(ui.Column().Key("sweep-preview-scroll-host-"+key).Style(style.Width(style.Fill), style.MinHeight(120), style.MaxHeight(220), style.Overflow(style.Clip)))
 			var previewScroll *ui.ScrollState
 			if slot := pageWindowState(sweepPreviewScrollKey{key: key}, ui.NewScrollState); slot != nil {
 				previewScroll = *slot
@@ -161,7 +168,7 @@ func renderSweepPlanPreview(key, summary string, count int, rowFn func(i int)) {
 						for i := range count {
 							rowFn(i)
 						}
-					}).Style(style.Padding(t.Space.Inset.ControlY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.ControlY, t.Space.Inset.NestedY))
+					}).Style(style.PaddingY(t.Space.Inset.ControlY), style.PaddingStart(t.Space.Inset.NestedY), style.PaddingEnd(max(t.Space.Inset.NestedX, scrollbarGutter)))
 				})
 				design.RenderOverlayScrollbars(previewHost, sc, design.OverlayScrollbarOptions{
 					Key:          "sweep-preview-" + key,

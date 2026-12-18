@@ -181,11 +181,15 @@ func TypeTokensFor(t *ui.Theme) TypeTokens {
 	}
 }
 
+// ConcentricRadius computes an inner corner radius concentric with outer
+// (`outer - padding`), floored at Radius.XS (4px) so nested wells inside
+// Surface (12px) with 8-16px padding stay genuinely concentric rather than
+// clamping too round.
 func ConcentricRadius(outer, padding float32) float32 {
-	if outer <= 8 {
-		return max(4, outer-padding)
+	if outer <= 0 {
+		return 0
 	}
-	floor := min(float32(8), outer-4)
+	floor := min(float32(4), outer)
 	return max(floor, outer-padding)
 }
 
@@ -253,12 +257,12 @@ func ApplyMaterial(el ui.Element, kind MaterialKind) ui.Element {
 	switch kind {
 	case MaterialCanvas:
 		return el.Style(style.Background(t.Color.Canvas), style.Radius(t.Radius.None), style.Shadow(style.BoxShadow{}))
-	case MaterialSunken:
-		return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
+	case MaterialSunken, MaterialInset:
+		// Borderless pale-fill wells inside cards, drawers, and dialogs avoid
+		// box-in-box hairlines; HighContrast restores a crisp BorderStrong stroke.
+		return InsetWell(el)
 	case MaterialCard:
 		return ApplyShadow(el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Surface), style.BorderWidth(t.Card.Edge), style.BorderColor(t.Color.BorderDefault)), t.Elevation.XS)
-	case MaterialInset:
-		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Inset), style.BorderWidth(t.Card.Border), style.BorderColor(t.Color.BorderSubtle), style.Shadow(style.BoxShadow{}))
 	case MaterialControl:
 		return el.Style(style.Background(t.Color.Surface), style.Radius(t.Radius.Control), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Shadow(style.BoxShadow{}))
 	case MaterialFloating:
@@ -330,13 +334,15 @@ func ApplyBorderOverlay(el ui.Element, strokeWidth float32, color style.Color, r
 }
 
 func InsetWell(el ui.Element) ui.Element {
-	c := ui.Current()
+	c := safeCurrentContext()
 	t := TokensOf()
-	border := style.Transparent
-	if ui.Untrack(c.Preferences).HighContrast {
-		border = t.Color.BorderSubtle
+	if c != nil && ui.Untrack(c.Preferences).HighContrast {
+		return ApplyBorderOverlay(
+			el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.Shadow(style.BoxShadow{})),
+			1.5, t.Color.BorderStrong, t.Radius.Inset,
+		)
 	}
-	return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(1), style.BorderColor(border), style.Shadow(style.BoxShadow{}))
+	return el.Style(style.Background(t.Color.Sunken), style.Radius(t.Radius.Inset), style.BorderWidth(0), style.BorderColor(style.Transparent), style.Shadow(style.BoxShadow{}))
 }
 
 func CompactLayout() bool {

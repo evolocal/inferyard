@@ -260,7 +260,7 @@ func renderCatalogSpotlightMetrics(v inferyard.ModelCatalogVariant, localSpeed f
 	}
 	tpsVal, tpsLabel := catalogSpeedMetric(v, localSpeed)
 	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
-		row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Section))
+		row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Wrap(true), style.Align(style.Start), style.Gap(t.Space.Rel.Section))
 		rowFallback := max(float32(180), estimatedContentWidth()-t.Space.Rel.Group*2-2)
 		if compactForWidth(containerWidth(row, rowFallback), 420) {
 			row.Style(style.Gap(t.Space.Rel.Tight))
@@ -359,10 +359,28 @@ func (s *viewState) renderCatalogSpotlightSidePicks(snap inferyard.ModelCatalogS
 	})
 }
 
+func splitSpotMetricValueUnit(raw string) (val, unit string) {
+	trimmed := strings.TrimSpace(raw)
+	for _, suffix := range []string{" tok/s", " GiB", " MiB", " KiB", " TiB", " TB", " GB", " MB", " KB"} {
+		if strings.HasSuffix(trimmed, suffix) {
+			if head := strings.TrimSpace(strings.TrimSuffix(trimmed, suffix)); head != "" {
+				return head, strings.TrimSpace(suffix)
+			}
+		}
+	}
+	return trimmed, ""
+}
+
 func renderCatalogSpotMetric(value, label string) {
 	t := tokens()
+	val, unit := splitSpotMetricValueUnit(value)
 	ui.Column().Style(style.Align(style.Start), style.Grow(1), style.MinWidth(92), style.Gap(t.Space.Rel.Atomic)).Children(func() {
-		ui.Text(value).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-		secondaryCaption(label).Style(style.FontSize(t.Type.ShellLabel), style.SingleLine(true))
+		secondaryCaption(label).Style(style.FontSize(t.Type.ShellLabel), style.MinHeight(shellLabelLineHeight()), style.SingleLine(true))
+		ui.Row().Style(style.MinWidth(0), style.Align(style.Baseline), style.Gap(t.Space.Rel.Atomic)).Label(value).Children(func() {
+			ui.Text(val).Style(style.FontSize(t.Type.CardTitle), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
+			if unit != "" {
+				ui.Text(unit).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgTertiary), style.NoShrink(true), style.SingleLine(true))
+			}
+		})
 	})
 }

@@ -52,10 +52,10 @@ func (r *reportViewState) categoryView(run core.ReportRun) {
 		}
 		columns := []ui.TableColumn{
 			{Title: tr("common.col.category"), MinWidth: c.Theme().Rem(12)},
-			{Title: tr("reports.metrics.answer_pass_detail"), MinWidth: c.Theme().Rem(14)},
+			numericColumnOf(ui.TableColumn{Title: tr("reports.metrics.answer_pass_detail"), MinWidth: c.Theme().Rem(14)}),
 		}
 		if slices.ContainsFunc(categories, func(cat core.ReportCategory) bool { return cat.Rate.Excluded == nil || *cat.Rate.Excluded > 0 }) {
-			columns = append(columns, ui.TableColumn{Title: tr("reports.tables.col_excluded"), MinWidth: c.Theme().Rem(5)})
+			columns = append(columns, numericColumnOf(ui.TableColumn{Title: tr("reports.tables.col_excluded"), MinWidth: c.Theme().Rem(5)}))
 		}
 		selectableTable(&r.categories, func(i int) any { return categories[i].ID }, func(i int) string {
 			return cmp.Or(categoryLabelFor(categories[i].ID), categoryLabelFor(categories[i].Label))
@@ -234,7 +234,7 @@ func (r *reportViewState) requestTableBody(filtered []indexedReportRequest) {
 		columns := []ui.TableColumn{
 			{Title: tr("common.col.case"), MinWidth: currentTheme().Rem(14)}, {Title: tr("common.col.category"), MinWidth: currentTheme().Rem(11.5)},
 			{Title: tr("reports.tables.col_execution"), MinWidth: currentTheme().Rem(9.5)}, {Title: tr("common.col.quality"), MinWidth: currentTheme().Rem(9.5)},
-			{Title: tr("reports.tables.col_latency"), MinWidth: currentTheme().Rem(7.5)},
+			numericColumnOf(ui.TableColumn{Title: tr("reports.tables.col_latency"), MinWidth: currentTheme().Rem(7.5)}),
 		}
 		insetTableBox("", false, func() {
 			pageTable(&r.requests, tr("reports.tables.requests.aria_label"), columns, len(visible), func(row, col int) {
@@ -277,9 +277,9 @@ func renderReportRequestCell(request core.ReportRequest, col int) {
 		}
 	case 4:
 		hCenter(t.Space.Rel.Atomic, func() {
-			ui.Text(reportScaled(request.LatencyMS, 1000, "s")).Style(s.FontFeatures("tnum"), s.TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+			ui.Text(reportScaled(request.LatencyMS, 1000, "s")).Style(s.FontFeatures("tnum"), s.TextColor(pick(request.LatencyMS == nil, t.Color.FgTertiary, t.Color.FgPrimary)), s.MinWidth(0), s.SingleLine(true))
 			design.Icon(remixicon.ChevronRight).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
-		}).Style(s.Width(s.Fill))
+		}).Style(s.Width(s.Fill), s.Justify(s.End))
 	}
 }
 

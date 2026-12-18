@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
@@ -131,9 +132,10 @@ type catalogEngineRowSpec struct {
 	selected     bool
 	showRec      bool
 	fam          core.EngineFamilyCatalog
-	variant      string
 	statusBadges func()
 	metaLine     func()
+	openLabel    string
+	onOpen       func()
 	actions      func()
 }
 
@@ -145,22 +147,31 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 	}
 	if spec.selected {
 		rowAttrs = append(rowAttrs, style.Background(t.Color.AccentSelection))
+	} else if spec.onOpen != nil {
+		rowAttrs = append(rowAttrs,
+			style.Cursor(style.CursorPointer),
+			style.Hover(style.Background(t.Color.SurfaceHover)),
+			style.Pressed(style.Background(t.Color.SurfacePressed)),
+		)
 	}
 	row := ui.Row().Key(spec.key).Style(rowAttrs...)
+	if spec.onOpen != nil {
+		row.Role(ui.RoleButton).Focusable().Label(cmp.Or(spec.openLabel, spec.fam.Name)).OnClick(spec.onOpen)
+	}
 	row.Children(func() {
 		engineIconBox(spec.fam.Name+" "+spec.fam.ID, 36, t.Radius.Control)
 		ui.Column().Key(spec.key+"-body").Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(func() {
 			hWrapCenter(t.Space.Rel.Tight, func() {
-				truncText(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+				if spec.onOpen != nil {
+					truncTextNoFocus(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+				} else {
+					truncText(spec.fam.Name, t.Type.Body, 700, t.Color.FgPrimary, false)
+				}
 				if spec.showRec {
 					ui.Box().Key(spec.key+"-rec-badge").Style(style.NoShrink(true), style.AlignSelf(style.Center), collapseTransition()).Children(func() {
 						smBadge(tr("engines.badge.recommended"), stateActive, badgeSoft)
 					})
 				}
-				if spec.variant != "" {
-					computeBackendBadges(spec.variant)
-				}
-				smBadge(core.ModelFormatLabel(spec.fam.ModelFormat), stateNeutral, badgeOutline)
 				if spec.statusBadges != nil {
 					spec.statusBadges()
 				}
@@ -172,7 +183,18 @@ func (s *viewState) renderCatalogEngineRow(spec catalogEngineRowSpec) {
 				prettyText(spec.fam.Description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			}
 		})
-		studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), spec.actions)
+		ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			if spec.actions != nil {
+				actWrap := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
+				if spec.onOpen != nil {
+					actWrap.OnClick(func() {})
+				}
+				studioTooltipGroup(actWrap, spec.actions)
+			}
+			if spec.onOpen != nil {
+				design.Icon(remixicon.ChevronRight).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgTertiary)).Role(ui.RoleNone)
+			}
+		})
 	})
 }
 
@@ -181,11 +203,16 @@ func engineReleaseMetaParts(rel core.EngineRelease, build core.EnginePlatformBui
 }
 
 func (s *viewState) engineFamilyRow(recommended bool, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
-	st, t := s.ensureDownloadsUI(), tokens()
+	st := s.ensureDownloadsUI()
 	releaseInstalled, installing := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform), s.isEngineFamilyDownloading(fam)
 	s.renderCatalogEngineRow(catalogEngineRowSpec{
 		key: "downloads-engine-" + fam.ID, selected: st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID,
-		showRec: recommended, fam: fam, variant: build.Variant,
+		showRec: recommended, fam: fam,
+		openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID),
+		onOpen: func() {
+			st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
+			s.notify()
+		},
 		statusBadges: func() {
 			if releaseInstalled || installing {
 				minW := catalogEngineStatusBadgeMinWidth()
@@ -199,24 +226,19 @@ func (s *viewState) engineFamilyRow(recommended bool, fam core.EngineFamilyCatal
 			}
 		},
 		metaLine: func() {
-			hWrapCenter(t.Space.Rel.Tight, func() {
-				metaParts := engineReleaseMetaParts(rel, build)
-				if total := build.TotalBytes(); total > 0 {
-					metaParts = append(metaParts, catalogHumanSize(total))
-				}
-				captionNum(joinParts(metaParts)).Style(style.MinWidth(0))
-				smBadge(core.ChannelLabel(rel.Channel), engineChannelState(rel.Channel), badgeSoft)
-			}).Style(style.MinWidth(0))
+			metaParts := append([]string{core.ModelFormatLabel(fam.ModelFormat)}, engineReleaseMetaParts(rel, build)...)
+			if ch := core.ChannelLabel(rel.Channel); ch != "" {
+				metaParts = append(metaParts, ch)
+			}
+			if total := build.TotalBytes(); total > 0 {
+				metaParts = append(metaParts, catalogHumanSize(total))
+			}
+			captionNum(joinParts(slices.Compact(nonEmptyStrings(metaParts...)))).Style(style.MinWidth(0))
 		},
 		actions: func() {
-			infoLabel := trf("downloads.engines.versions_urls_label", "id", fam.ID)
-			outlineIconButton(remixicon.Info, infoLabel).Label(infoLabel).OnClick(func() {
-				st.openEngineDrawer(fam.ID, rel.ID, build.Platform, build.ID)
-				s.notify()
-			})
 			if homepage := core.EngineFamilyHomepageURL(fam.ID, "", rel.Version, rel.Distribution); homepage != "" {
 				label := trf("downloads.engines.homepage_label", "id", fam.ID)
-				outlineIconButton(remixicon.Globe, label).Label(label).OnClick(func() {
+				cardGhostIconButton(remixicon.Globe, label).Label(label).OnClick(func() {
 					s.openDownloadURL(fam.Name, homepage)
 					s.notify()
 				})
@@ -251,7 +273,7 @@ func (s *viewState) engineFamilyRow(recommended bool, fam core.EngineFamilyCatal
 
 func (s *viewState) externalEngineAppRow(recommended bool, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild) {
 	s.renderCatalogEngineRow(catalogEngineRowSpec{
-		key: "downloads-ext-" + fam.ID, showRec: recommended, fam: fam, variant: build.Variant,
+		key: "downloads-ext-" + fam.ID, showRec: recommended, fam: fam,
 		statusBadges: func() {
 			if s.isEngineFamilyInstalled(fam.ID) {
 				minW := catalogEngineStatusBadgeMinWidth()
@@ -261,7 +283,8 @@ func (s *viewState) externalEngineAppRow(recommended bool, fam core.EngineFamily
 			}
 		},
 		metaLine: func() {
-			captionNum(joinParts(engineReleaseMetaParts(rel, build)))
+			metaParts := append([]string{core.ModelFormatLabel(fam.ModelFormat)}, engineReleaseMetaParts(rel, build)...)
+			captionNum(joinParts(slices.Compact(nonEmptyStrings(metaParts...))))
 		},
 		actions: func() {
 			outlineIconButton(remixicon.ExternalLink, trf("downloads.engines.open_website_label", "id", fam.ID)).OnClick(func() {
@@ -289,15 +312,14 @@ func (s *viewState) otherPlatformEngineRow(fam core.EngineFamilyCatalog) {
 	}
 	s.renderCatalogEngineRow(catalogEngineRowSpec{
 		key: "downloads-other-engine-" + fam.ID, selected: st.engineDrawerOpen && st.engineDrawerFamilyID == fam.ID, fam: fam,
-		metaLine: func() {
-			prettyText(trf("downloads.platform.supported_line", "platforms", enginePlatformSummary(rel))).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
+		openLabel: trf("downloads.engines.versions_urls_label", "id", fam.ID),
+		onOpen: func() {
+			st.openEngineDrawer(fam.ID, rel.ID, firstPlatform, firstBuild.ID)
+			s.notify()
 		},
-		actions: func() {
-			infoLabel := trf("downloads.engines.versions_urls_label", "id", fam.ID)
-			outlineIconButton(remixicon.Info, infoLabel).Label(infoLabel).OnClick(func() {
-				st.openEngineDrawer(fam.ID, rel.ID, firstPlatform, firstBuild.ID)
-				s.notify()
-			})
+		metaLine: func() {
+			metaParts := nonEmptyStrings(core.ModelFormatLabel(fam.ModelFormat), enginePlatformSummary(rel))
+			prettyText(joinParts(metaParts)).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 		},
 	})
 }

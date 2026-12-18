@@ -290,3 +290,76 @@ func TestNodesHeadlessRemoteDownloadRetryCancelAndUnifiedActions(t *testing.T) {
 		t.Fatalf("expected remote Context Speed completed=5, got %+v", s.speed.current)
 	}
 }
+
+func TestNodesConfigDrawerBlurDoesNotSaveAndCopyShowsFeedback(t *testing.T) {
+	s := seedHeadlessNodesState("overview", true)
+	updates := make(chan func(), 32)
+	s.updateWindow = func(fn func()) { updates <- fn }
+	var workspaceCalls, renameCalls int
+	s.nodes.setWorkspaceFn = func(_ context.Context, nodeID, dir string) (core.NodeModelRoots, *core.ApiError) {
+		workspaceCalls++
+		return core.NodeModelRoots{WorkspaceRoot: dir, PrimaryRoot: dir + `\models`}, nil
+	}
+	s.nodes.renameNodeFn = func(nodeID, name string) (core.NodeRecord, *core.ApiError) {
+		renameCalls++
+		return core.NodeRecord{NodeID: nodeID, DisplayName: name}, nil
+	}
+
+	tt := renderThemed(s.view, 1280, 1000)
+	s.openNodeConfig(testWinNodeID)
+	s.notify()
+	tt.Frame()
+	settleMotion(tt)
+
+	// Editing workspace and blurring via Tab or Close must NOT commit.
+	click(t, tt, l10n.TR("nodes.config.workspace_label"))
+	s.nodes.configWorkspaceDraft = `E:\InferYardDraft`
+	s.notify()
+	tt.Frame()
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if workspaceCalls != 0 {
+		t.Fatalf("expected Tab blur not to commit workspace, got %d calls", workspaceCalls)
+	}
+	click(t, tt, l10n.TR("common.close"))
+	tt.Frame()
+	if workspaceCalls != 0 {
+		t.Fatalf("expected Close not to commit workspace, got %d calls", workspaceCalls)
+	}
+
+	// Editing display name and blurring via Tab must NOT commit.
+	s.openNodeConfig(testWinNodeID)
+	s.notify()
+	tt.Frame()
+	settleMotion(tt)
+	click(t, tt, l10n.TR("nodes.config.rename_label"))
+	s.nodes.configNameDraft = "Win-RTX4090-Draft"
+	s.notify()
+	tt.Frame()
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if renameCalls != 0 {
+		t.Fatalf("expected Tab blur not to commit display name, got %d calls", renameCalls)
+	}
+
+	// Explicit Save button commits rename; Enter commits workspace.
+	click(t, tt, l10n.TR("nodes.config.rename_save"))
+	drainNodeUpdates(t, updates, "explicit rename save", func() bool { return !s.busy && renameCalls == 1 })
+	tt.Frame()
+
+	click(t, tt, l10n.TR("nodes.config.workspace_label"))
+	s.nodes.configWorkspaceDraft = `E:\InferYardSaved`
+	s.notify()
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	drainNodeUpdates(t, updates, "enter workspace save", func() bool { return !s.busy && workspaceCalls == 1 })
+	tt.Frame()
+
+	// Copyable drawer ID copies text AND surfaces copy feedback toast.
+	click(t, tt, l10n.TR("common.copy")+" "+testWinNodeID)
+	tt.Frame()
+	if tt.Clipboard() != testWinNodeID {
+		t.Fatalf("expected clipboard %q, got %q", testWinNodeID, tt.Clipboard())
+	}
+	requireTexts(t, tt, l10n.TR("common.copied"))
+}

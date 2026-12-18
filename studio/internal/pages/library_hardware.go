@@ -93,9 +93,7 @@ func (s *viewState) sidebarHardwarePopoverContent(spec hardwarePopoverSpec) {
 				if spec.isRemote {
 					if hw := nodeHardware(spec.snapshot); len(hw) > 0 && spec.parseError == nil {
 						s.renderProcessInterferenceNotice("sidebar-hw-interference-remote", true, spec.snapshot, sidebarInterferenceMaxShown, false)
-						applyMaterial(ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
-							deviceHardwareRows(hw)
-						})
+						renderHardwarePopoverFactGrid(hw)
 					}
 				} else {
 					s.libraryHardwareDetails(spec.snapshot, spec.parseError)
@@ -120,13 +118,26 @@ func (s *viewState) hardwareCompactSummary(snapshot deviceObject, parseError err
 	return cmp.Or(strings.Join(parts, " · "), tr("library.hw.title"))
 }
 
+func renderHardwarePopoverFactGrid(hw deviceObject) {
+	specs := collectDeviceHardwareSpecs(hw, true)
+	if len(specs) == 0 {
+		return
+	}
+	items := make([]factGridItem, 0, len(specs))
+	for _, sp := range specs {
+		items = append(items, factGridItem{
+			Label:   sp.label,
+			Value:   sp.value,
+			Leading: sp.icon,
+		})
+	}
+	factGridWell(items, factGridOptions{MaxCols: 2, MinColWidth: 140})
+}
+
 func (s *viewState) libraryHardwareDetails(snapshot deviceObject, parseError error) {
 	if snapshot != nil && parseError == nil {
-		t := tokens()
 		s.renderProcessInterferenceNotice("sidebar-hw-interference-local", true, snapshot, sidebarInterferenceMaxShown, false)
-		applyMaterial(ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Atomic), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX)), materialSunken).Children(func() {
-			deviceHardwareRows(snapshot.object("hardware"))
-		})
+		renderHardwarePopoverFactGrid(snapshot.object("hardware"))
 	}
 	deviceErr := s.device.LastError
 	if s.suppressOutdatedCLIError(deviceErr) {

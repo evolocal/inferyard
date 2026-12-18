@@ -1,14 +1,12 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"inferyard/studio/internal/design"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
@@ -219,34 +217,34 @@ func batchOverviewColumns(facets reportBatchFacets) ([]ui.TableColumn, batchOver
 	c := ui.Current()
 	speedColTitle := tr(pick(facets.allDecodeSpeed, "common.col.decode_tps", "reports.throughput.output_tokens_per_sec"))
 	columns := []ui.TableColumn{
-		{Title: "#", Width: c.Theme().Rem(4.2)},
-		{Title: tr("common.model"), MinWidth: c.Theme().Rem(14)},
-		{Title: tr("common.engine"), MinWidth: c.Theme().Rem(10.5)},
+		numericColumnOf(ui.TableColumn{Title: "#", Width: c.Theme().Rem(4.2)}),
+		{Title: tr("common.model"), MinWidth: c.Theme().Rem(18)},
+		{Title: tr("common.engine"), Width: c.Theme().Rem(10.5), MinWidth: c.Theme().Rem(9.5)},
 	}
 	cols := batchOverviewCols{bundle: -1, osWin: -1, osLin: -1, osMac: -1}
 	if facets.multiBundle {
 		cols.bundle = len(columns)
-		columns = append(columns, ui.TableColumn{Title: tr("common.task_set"), MinWidth: c.Theme().Rem(10)})
+		columns = append(columns, ui.TableColumn{Title: tr("common.task_set"), Width: c.Theme().Rem(9.5), MinWidth: c.Theme().Rem(8.5)})
 	}
 	cols.quality = len(columns)
-	qualityMinW := c.Theme().Rem(11.5)
+	qualityW := c.Theme().Rem(11.5)
 	if facets.multiBundle && facets.hasOSOps && !facets.allOSOps {
-		qualityMinW = c.Theme().Rem(22)
+		qualityW = c.Theme().Rem(22)
 	}
-	columns = append(columns, ui.TableColumn{Title: tr("reports.metrics.answer_pass"), MinWidth: qualityMinW})
+	columns = append(columns, numericColumnOf(ui.TableColumn{Title: tr("reports.metrics.answer_pass"), Width: qualityW, MinWidth: qualityW}))
 	if facets.allOSOps {
 		cols.osWin, cols.osLin, cols.osMac = len(columns), len(columns)+1, len(columns)+2
 		columns = append(columns,
-			ui.TableColumn{Title: tr("common.os.windows"), MinWidth: c.Theme().Rem(8.5)},
-			ui.TableColumn{Title: tr("common.os.linux"), MinWidth: c.Theme().Rem(8.5)},
-			ui.TableColumn{Title: tr("common.os.macos"), MinWidth: c.Theme().Rem(8.5)},
+			numericColumnOf(ui.TableColumn{Title: tr("common.os.windows"), Width: c.Theme().Rem(8), MinWidth: c.Theme().Rem(7.5)}),
+			numericColumnOf(ui.TableColumn{Title: tr("common.os.linux"), Width: c.Theme().Rem(8), MinWidth: c.Theme().Rem(7.5)}),
+			numericColumnOf(ui.TableColumn{Title: tr("common.os.macos"), Width: c.Theme().Rem(8), MinWidth: c.Theme().Rem(7.5)}),
 		)
 	}
 	cols.speed, cols.latency, cols.mem = len(columns), len(columns)+1, len(columns)+2
 	columns = append(columns,
-		ui.TableColumn{Title: speedColTitle, MinWidth: c.Theme().Rem(13.5)},
-		ui.TableColumn{Title: tr("common.metric.median_latency"), MinWidth: c.Theme().Rem(12.5)},
-		ui.TableColumn{Title: tr("common.metric.process_memory"), MinWidth: c.Theme().Rem(9.5)},
+		numericColumnOf(ui.TableColumn{Title: speedColTitle, Width: c.Theme().Rem(12), MinWidth: c.Theme().Rem(10.5)}),
+		numericColumnOf(ui.TableColumn{Title: tr("common.metric.median_latency"), Width: c.Theme().Rem(9.5), MinWidth: c.Theme().Rem(8.5)}),
+		numericColumnOf(ui.TableColumn{Title: tr("common.metric.process_memory"), Width: c.Theme().Rem(8.5), MinWidth: c.Theme().Rem(7.5)}),
 	)
 	return columns, cols
 }
@@ -271,128 +269,4 @@ func (r *reportViewState) batchOverviewTable(facets reportBatchFacets) {
 			c.Post(notifyActiveView)
 		}
 	}
-}
-
-func (r *reportViewState) renderBatchOverviewCell(cols batchOverviewCols, facets reportBatchFacets, idx, col int) {
-	t, run := tokens(), r.index.Runs[idx]
-	switch col {
-	case 0:
-		hCenter(t.Space.Rel.Atomic, func() {
-			ui.Box().Style(s.Width(6), s.Height(6), s.Radius(t.Radius.Full), s.NoShrink(true), s.Background(reportRunDotColor(run)))
-			captionNum(fmt.Sprintf("#%d", idx+1)).Style(s.SingleLine(true))
-		})
-	case 1:
-		renderBatchModelCell(run, idx == r.run, facets)
-	case 2:
-		renderBatchEngineCell(run, facets.multiContext)
-	case cols.bundle:
-		renderBatchBundleCell(run)
-	case cols.quality:
-		renderBatchQualityCell(run, facets.multiBundle && facets.hasOSOps && !facets.allOSOps)
-	case cols.osWin:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[0], run.Dashboard.Quality.Complete)
-	case cols.osLin:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[1], run.Dashboard.Quality.Complete)
-	case cols.osMac:
-		renderBatchOSOpsCell(osOpsBreakdownFromCategories(run.Dashboard.Categories).Items[2], run.Dashboard.Quality.Complete)
-	case cols.speed:
-		renderBatchSpeedCell(run, facets.allDecodeSpeed)
-	case cols.latency:
-		lat := reportScaled(run.Dashboard.Latency.P50, 1000, "s")
-		ui.Text(lat).Style(s.FontFeatures("tnum"), s.TextColor(pick(lat == "—", t.Color.FgTertiary, t.Color.FgPrimary)), s.SingleLine(true))
-	case cols.mem:
-		mem := reportScaled(run.Dashboard.SampledPeakRSSBytes, 1<<30, "GiB")
-		ui.Text(mem).Style(s.FontFeatures("tnum"), s.TextColor(pick(mem == "—", t.Color.FgTertiary, t.Color.FgPrimary)), s.SingleLine(true))
-	}
-}
-
-func renderBatchModelCell(run core.ReportRun, active bool, facets reportBatchFacets) {
-	t, baseModel := tokens(), reportModel(run)
-	modelName := baseModel
-	if facets.comboCounts[reportRunComboKey(run)] > 1 {
-		if ts := shortRunIDTime(run.Source.RunID); ts != "" {
-			modelName += " · " + ts
-		}
-	}
-	hCenter(t.Space.Rel.Tight, func() {
-		ui.Box().Style(s.Width(15), s.Height(15), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() { renderBrandModelIcon(baseModel, 14) })
-		attrs := []s.Attr{s.FontFeatures("tnum"), s.Grow(1), s.MinWidth(0), s.SingleLine(true)}
-		if active {
-			attrs = append(attrs, s.FontWeight(s.Bold))
-		}
-		el := ui.Text(modelName).Style(attrs...).TruncateMiddle()
-		studioTooltipIfTruncated(el, modelName, modelName, t.Type.Body, active)
-	}).Style(s.Width(s.Fill), s.MinWidth(0))
-}
-
-func renderBatchEngineCell(run core.ReportRun, multiContext bool) {
-	t, rawEng := tokens(), reportRunEngine(run)
-	eng := cmp.Or(rawEng, core.ComputeBackendLabel(run.Profile.Engine.Backend))
-	if run.ContextSize != nil && *run.ContextSize > 0 && multiContext {
-		eng = strings.Join(appendNonEmpty(nil, eng, formatContextTokens(*run.ContextSize)), " · ")
-	}
-	colFg, hasEng := pick(eng == "", t.Color.FgTertiary, t.Color.FgSecondary), eng != ""
-	eng = cmp.Or(eng, "—")
-	renderText := func() {
-		engEl := ui.Text(eng).Style(s.FontSize(t.Type.Caption), s.FontFeatures("tnum"), s.TextColor(colFg), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-		if hasEng {
-			studioTooltipIfTruncated(engEl, eng, eng, t.Type.Caption, false)
-		}
-	}
-	if rawEng != "" {
-		hCenter(t.Space.Rel.Atomic, func() {
-			renderBrandEngineIcon(rawEng, 13, colFg)
-			renderText()
-		}).Style(s.Width(s.Fill), s.MinWidth(0))
-		return
-	}
-	renderText()
-}
-
-func renderBatchBundleCell(run core.ReportRun) {
-	t, b := tokens(), reportText(run.Facets.BundleLabel)
-	bEl := ui.Text(b).Style(s.FontSize(t.Type.Caption), s.TextColor(pick(b == "—", t.Color.FgTertiary, t.Color.FgSecondary)), s.MinWidth(0), s.SingleLine(true)).TruncateMiddle()
-	if b != "—" {
-		studioTooltipIfTruncated(bEl, b, b, t.Type.Caption, false)
-	}
-}
-
-func renderBatchQualityCell(run core.ReportRun, showInlineOSOps bool) {
-	t, q := tokens(), run.Dashboard.Quality
-	if q.Numerator == nil || q.Denominator == nil || *q.Denominator <= 0 {
-		ui.Text("—").Style(s.TextColor(t.Color.FgTertiary), s.SingleLine(true))
-		return
-	}
-	ratio := float64(*q.Numerator) / float64(*q.Denominator)
-	barColor := pick(!q.Complete, t.Color.Active.Solid, pick(ratio < 0.5, t.Color.Warning.Solid, t.Color.Success.Solid))
-	hCenter(t.Space.Rel.Tight, func() {
-		ui.Text(reportRunScoreSummaryFor(run)).Style(s.FontFeatures("tnum"), s.NoShrink(true), s.SingleLine(true))
-		if showInlineOSOps {
-			if inline := formatOSOpsInlineText(osOpsBreakdownFromCategories(run.Dashboard.Categories)); inline != "" {
-				el := captionNum(inline).Style(s.MinWidth(0), s.Shrink(1), s.SingleLine(true)).TruncateMiddle()
-				studioTooltipIfTruncated(el, inline, inline, t.Type.Caption, false)
-				return
-			}
-		}
-		reportRatioBar(ratio, 34, 4, barColor)
-	}).Style(s.Width(s.Fill), s.MinWidth(0))
-}
-
-func renderBatchOSOpsCell(item osOpsScoreItem, complete bool) {
-	t := tokens()
-	val := formatBatchOSOpsCell(item, complete)
-	ui.Text(val).Style(
-		s.FontFeatures("tnum"),
-		s.TextColor(pick(!item.HasValue || val == "—", t.Color.FgTertiary, t.Color.FgPrimary)),
-		s.SingleLine(true),
-	)
-}
-
-func renderBatchSpeedCell(run core.ReportRun, allDecode bool) {
-	speed := reportRunSpeedValue(run, allDecode)
-	if speed == nil {
-		ui.Text("—").Style(s.TextColor(tokens().Color.FgTertiary), s.SingleLine(true))
-		return
-	}
-	ui.Text(reportDecimal(*speed)).Style(s.FontFeatures("tnum"), s.SingleLine(true))
 }

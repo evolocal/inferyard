@@ -22,15 +22,20 @@ const testHardwarePopoverSnapshot = `{
     "cpu_model": "Apple M4",
     "logical_cpus": 10,
     "physical_cpus": 10,
+    "cpu_features": {
+      "avx2": true,
+      "avx512": true
+    },
     "memory_total_bytes": 17179869184,
     "memory_available_bytes": 4896262717,
     "disk_free_bytes": 44968304640,
     "ac_online": true,
     "gpu": {
       "devices": [{
-        "name": "Apple M4",
+        "name": "Apple M4 Integrated 10-Core Graphics Engine",
         "cores": 10,
         "metal_supported": true,
+        "driver_version": "Metal 3.2 Firmware 24.4.0.1024",
         "memory_kind": "shared_host"
       }]
     }

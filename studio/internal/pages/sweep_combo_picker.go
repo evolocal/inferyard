@@ -26,7 +26,7 @@ type sweepComboPickerSpec[T any] struct {
 
 func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 	t := tokens()
-	card := sweepSectionFrame(spec.cardKey).Role(ui.RoleGroup).Label(spec.title)
+	card := sweepSectionFrame(spec.cardKey).Role(ui.RoleGroup).Label(spec.title).Style(s.Gap(t.Space.Rel.Tight))
 	search := pageWindowState(sweepComboSearchKey{key: spec.searchKey}, func() selectSearchState { return selectSearchState{} })
 	if search == nil {
 		search = &selectSearchState{}
@@ -41,7 +41,6 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 			func() {
 				smBadge(fmt.Sprintf("%d / %d", spec.picked, len(spec.items)), stateNeutral, badgeSoft).Style(s.MinWidth(countMinW))
 			})
-		cardDivider()
 		multiSelectFilterToolbar(spec.barKey, spec.title, &search.query, len(spec.items), spec.picked == len(spec.items), spec.picked == 0,
 			func() {
 				q := querySig.Peek()
@@ -56,7 +55,7 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 				clear(spec.sel)
 				notifyActiveView()
 			})
-		listHost := ui.Column().Key("sweep-combo-scroll-host-"+spec.cardKey).Style(s.Width(s.Fill), s.Height(196))
+		listHost := cardInsetWell(ui.Column().Key("sweep-combo-scroll-host-"+spec.cardKey).Style(s.Width(s.Fill), s.Height(196), s.Overflow(s.Clip)))
 		var listScroll *ui.ScrollState
 		if slot := pageWindowState(sweepComboScrollKey{key: spec.cardKey}, ui.NewScrollState); slot != nil {
 			listScroll = *slot
@@ -71,10 +70,13 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 				ui.Dynamic(func() {
 					q := querySig.Get()
 					matched := 0
-					vStack(t.Space.Rel.Atomic, func() {
+					vStack(0, func() {
 						for _, item := range spec.items {
 							if !spec.matchFn(item, q) {
 								continue
+							}
+							if matched > 0 {
+								cardDivider()
 							}
 							matched++
 							name := spec.nameFn(item)
@@ -86,7 +88,7 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 						if matched == 0 {
 							studioSelectNoMatch(q, len(spec.items))
 						}
-					}).Style(s.Padding(t.Space.Inset.NestedY, max(t.Space.Inset.NestedX, scrollbarGutter), t.Space.Inset.NestedY, t.Space.Inset.NestedY))
+					}).Style(s.PaddingEnd(max(t.Space.Inset.ControlY, scrollbarGutter)))
 				})
 			})
 			design.RenderOverlayScrollbars(listHost, sc, design.OverlayScrollbarOptions{
@@ -94,7 +96,7 @@ func renderSweepComboPickerCard[T any](spec sweepComboPickerSpec[T]) {
 				Scroll:       listScroll,
 				Vertical:     true,
 				HitZoneWidth: scrollbarGutter,
-				SurfaceColor: t.Color.Surface,
+				SurfaceColor: t.Color.Sunken,
 			})
 		})
 	})

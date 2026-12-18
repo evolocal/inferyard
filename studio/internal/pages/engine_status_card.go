@@ -274,10 +274,23 @@ func (s *viewState) engineStatusPanel(runActive bool, close func()) {
 					Position:  true,
 				})
 			}
-			applyMaterial(ui.Column().Key("engine-status-kv-box").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedX), kvTr), materialSunken).Children(func() {
-				for _, row := range rows {
-					engineInfoKVRow(row.label, row.value, row.tabular)
-				}
+			items := make([]factGridItem, 0, len(rows))
+			for _, row := range rows {
+				items = append(items, factGridItem{
+					Label:     row.label,
+					Value:     row.value,
+					Monospace: row.tabular,
+				})
+			}
+			well := cardInsetWell(ui.Column().Key("engine-status-kv-box").Style(
+				style.Width(style.Fill), style.MinWidth(0),
+				style.Padding(t.Space.Inset.NestedX, t.Space.Inset.Surface), kvTr,
+			))
+			innerW := max(float32(160), containerWidth(well, 0)-t.Space.Inset.Surface*2)
+			well.Children(func() {
+				withContainerWidthHint(innerW, func() {
+					factGrid(items, factGridOptions{MaxCols: 2, MinColWidth: 132})
+				})
 			})
 		})
 		s.engineStatusActiveSections(state, isActive, runActive)

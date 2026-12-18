@@ -295,8 +295,10 @@ func reportTelemetryBand(run core.ReportRun) {
 	right := func() {
 		renderPane(remixicon.Clock, tr("reports.intervals.title"), func() { reportOutputIntervalsBody(run) })
 	}
-	applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard).Children(func() {
-		if compactLayout() {
+	card := applyMaterial(ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(0)), materialCard)
+	compact := isCompactContainer(card, 0)
+	card.Children(func() {
+		if compact {
 			left()
 			cardDivider()
 			right()

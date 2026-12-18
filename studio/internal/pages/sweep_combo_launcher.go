@@ -217,11 +217,11 @@ func (s *viewState) sweepModeSwitchWithParams(paramsBody func()) bool {
 		swap := beginViewSwapKeyed("pages.sweep.mode", fmt.Sprint(modeIdx), modeIdx, true)
 		host.Children(func() {
 			if l.mode == sweepModeCombo {
-				panel := ui.Column().Key("sweep-mode-panel-0").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))
+				panel := ui.Column().Key("sweep-mode-panel-0").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.PaddingTop(t.Space.Inset.NestedX))
 				swap.Enter(panel)
 				panel.Children(func() { s.sweepComboSelection() })
 			} else if paramsBody != nil {
-				panel := ui.Column().Key("sweep-mode-panel-1").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedX, 0, 0, 0))
+				panel := ui.Column().Key("sweep-mode-panel-1").Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Group), style.PaddingTop(t.Space.Inset.NestedX))
 				swap.Enter(panel)
 				panel.Children(paramsBody)
 			}
@@ -255,7 +255,8 @@ func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models 
 			pickedModels++
 		}
 	}
-	ui.Box().Key("sweep-combo-pick-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+	pickCols := contentColumns(320, 2)
+	ui.Box().Key("sweep-combo-pick-grid").Style(style.Width(style.Fill), style.Columns(style.Repeat(pickCols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 		renderSweepComboPickerCard(sweepComboPickerSpec[core.EngineAsset]{
 			cardKey: "sweep-combo-engines", searchKey: "combo-eng-search", barKey: "combo-eng-bar",
 			title: tr("sweep.combo.engines"), icon: remixicon.Server,
@@ -299,18 +300,19 @@ func (s *viewState) renderSweepComboPickGrid(engines []core.EngineAsset, models 
 func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
 	l, t := s.sweepState(), tokens()
 	cl := &l.combo
-	round1Box := sweepSectionFrame("sweep-combo-round1-settings").Style(style.Padding(t.Space.Inset.NestedX), style.Gap(t.Space.Rel.Group), sizeHeightTransition())
+	round1Box := sweepSectionFrame("sweep-combo-round1-settings").Style(style.Gap(t.Space.Rel.Group), sizeHeightTransition())
 	previewCache := pageWindowState(sweepComboPreviewCacheKey{}, func() sweepComboPreviewCache { return sweepComboPreviewCache{} })
 	if previewCache == nil {
 		previewCache = &sweepComboPreviewCache{}
 	}
 	round1Box.Children(func() {
-		thinking, compact := s.effectiveReasoningMode() == core.ReasoningModeOn, compactLayout()
+		cardDivider()
+		thinking, cols := s.effectiveReasoningMode() == core.ReasoningModeOn, contentColumns(220, 3)
 		ui.Column().Key("sweep-combo-r1-fields").Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
-			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(pick(compact, 1, 3), style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Group)).Children(func() {
 				monoField(tr("sweep.combo.context"), "", strconv.Itoa(core.SweepDefaultComboContext), "", &cl.context)
 				monoField(tr("sweep.speed_floor.label"), "", "20", "", &l.speedFloor)
-				if !compact {
+				if cols == 3 {
 					ui.Box().Key("sweep-combo-promote-slot").Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 						if thinking {
 							monoField(tr("sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
@@ -318,7 +320,7 @@ func (s *viewState) renderSweepComboRound1Settings() *sweepComboPreviewCache {
 					})
 				}
 			})
-			collapseRevealPadded("sweep-combo-promote-compact", compact && thinking, collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
+			collapseRevealPadded("sweep-combo-promote-compact", cols < 3 && thinking, collapseSpacing{Top: t.Space.Inset.NestedX}, func() {
 				monoField(tr("sweep.combo.promote_k"), "", strconv.Itoa(core.SweepDefaultPromoteK), "", &cl.promoteK)
 			})
 		})

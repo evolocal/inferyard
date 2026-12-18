@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
-	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -317,7 +316,8 @@ func renderLlamaTuningFields(st *serviceParamsDrawerState, defOpt string) {
 	bindSignal(&st.parallelSlots, true, markCustomStr)
 	bindSignal(&st.flashAttn, true, func(bool) { st.tier = serviceParamsTierCustom })
 	bindSignal(&st.gpuOffloadMode, true, func(next string) { applyLlamaOffloadChange(st, next) })
-	ui.Box().Style(style.Columns(style.Repeat(pick(compactLayout(), 1, 2), style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
+	cols := contentColumns(210, 2)
+	ui.Box().Style(style.Width(style.Fill), style.MinWidth(0), style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		selectField(tr("services.params.kv_cache_label"), "", &st.kvCacheType, []design.NativeSelectOption[string]{
 			{Value: pick(st.kvCacheType == "f16", "f16", ""), Label: tr("services.params.kv_f16")},
 			{Value: "q8_0", Label: tr("services.params.kv_q8")},
@@ -368,7 +368,7 @@ func renderOMLXTuningFields(st *serviceParamsDrawerState, defOpt string) {
 func (s *viewState) renderServiceEngineTuningSection() {
 	t, st := tokens(), &s.serviceParams
 	family := s.serviceParamsEngineFamily(st.engine)
-	collapseReveal("service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer" && !(family == "mlx-lm" && st.formal), t.Space.Rel.Tight, func() {
+	collapseReveal("service-engine-tuning", !inferyard.IsStrataServerFamily(family) && family != "ninfer" && !(family == "mlx-lm" && st.formal), t.Space.Rel.Group, func() {
 		sectionTitleKey := "services.params.tuning.llama_title"
 		switch family {
 		case "vllm":
@@ -378,12 +378,13 @@ func (s *viewState) renderServiceEngineTuningSection() {
 		case "omlx":
 			sectionTitleKey = "services.params.tuning.omlx_title"
 		}
+		cardDivider()
 		ui.Column().Key("service-engine-tuning-card").Style(
-			style.Width(style.Fill), style.Padding(t.Space.Inset.NestedX), style.Radius(t.Radius.Inset),
-			style.Gap(t.Space.Rel.Tight), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle),
+			style.Width(style.Fill), style.MinWidth(0),
+			style.Gap(t.Space.Rel.Tight),
 			sizeHeightTransition(),
 		).Children(func() {
-			balancedText(tr(sectionTitleKey)).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgPrimary))
+			balancedText(tr(sectionTitleKey)).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Section), style.TextColor(t.Color.FgPrimary))
 			defOpt := tr("services.params.opt.engine_default")
 			switch family {
 			case "vllm":
@@ -405,15 +406,11 @@ func (s *viewState) renderServiceEngineTuningSection() {
 func (s *viewState) renderServiceCommandPreviewBox(modelAsset core.ModelAsset, hasModel bool, req core.StandaloneStartRequest) {
 	t := tokens()
 	cmdLine := s.buildServiceParamsCommandPreview(modelAsset, hasModel, req)
-	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedY, t.Space.Rel.Atomic, func() {
-		hRow(t.Space.Rel.Tight, func() {
-			balancedText(tr("services.params.cmd_preview_label")).Style(style.FontWeight(style.Bold), style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary), style.Grow(1), style.MinWidth(0))
-			iconButton(remixicon.Copy, tr("services.params.cmd_copy"), design.IconButtonCompact).
-				OnClick(func() { s.copyUsageText(cmdLine) })
-		})
+	sunkenColumn(t.Space.Inset.NestedY, t.Space.Inset.NestedX, t.Space.Rel.Atomic, func() {
+		ui.Text(tr("services.params.cmd_preview_label")).Style(style.FontSize(t.Type.ShellLabel), style.TextColor(t.Color.FgTertiary), style.MinWidth(0), style.SingleLine(true))
 		ui.ScrollView().Key("service-params-cmd-scroll").Style(
 			style.Width(style.Fill), style.MinWidth(0), style.MinHeight(64), style.MaxHeight(104),
-			style.Padding(0, scrollbarGutter, 0, 0), sizeHeightTransition(),
+			style.PaddingEnd(scrollbarGutter), sizeHeightTransition(),
 		).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
 				ui.Text(cmdLine).Style(style.Font("monospace"), style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.MinWidth(0)).Selectable()
