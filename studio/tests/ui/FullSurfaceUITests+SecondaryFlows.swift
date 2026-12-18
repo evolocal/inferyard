@@ -30,7 +30,12 @@ extension FullSurfaceUITests {
 
         selectTab("当前任务", timeout: 15)
         openBenchmarkSetup(engineReadyTimeout: 30)
-        chooseMenuPrefixOption(menuLabel: "引擎", prefix: Self.fakeEngineName, timeout: 20)
+        chooseMenuPrefixOption(
+            menuLabel: "引擎",
+            prefix: Self.fakeEngineName,
+            expectedBackendBadge: { _ in "GPU · Metal" },
+            timeout: 20
+        )
 
         selectTab("长上下文速度", timeout: 15)
         chooseMenuOption(menuLabel: "测评模型", exactItem: Self.longCtxModelOption, timeout: 20)

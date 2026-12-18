@@ -441,15 +441,16 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         var found = candidates[0]
         wait("Missing segment: \(name)", timeout: timeout) {
             for c in candidates where c.exists { found = c; return true }
-            return false
+            _ = self.dismissSystemLocalNetworkPromptIfPresent(); return false
         }
         wait("Segment \(name) is hittable", timeout: timeout) {
-            guard found.exists else { return false }
+            if self.dismissSystemLocalNetworkPromptIfPresent() { return false }
+            guard found.exists && !found.frame.isEmpty else { return false }
             if reveal && !found.isHittable { self.revealBeforeClick(found) }
             if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return found.isHittable
+            return found.exists && !found.frame.isEmpty && found.isHittable
         }
-        found.click()
+        found.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         return found
     }
 
