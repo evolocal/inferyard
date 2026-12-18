@@ -176,7 +176,7 @@ func (s *viewState) shareCardDialog() {
 			notifyActiveView()
 		}
 	})
-	studioDialogSig(openSig, design.DialogOptions{Label: title}, metrics.modalW, func(panel ui.Element) {
+	studioDialogSig(openSig, design.DialogOptions{Key: "share-card-dialog", Label: title}, metrics.modalW, func(panel ui.Element) {
 		panel.Key("share-card-dialog").Children(func() {
 			s.shareCardDialogScaffold(st, title, metrics)
 		})

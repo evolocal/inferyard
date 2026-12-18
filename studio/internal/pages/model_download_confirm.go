@@ -381,7 +381,7 @@ func (s *viewState) modelDownloadConfirmDialog() {
 		title, body, primaryLabel = s.modelDownloadConfirmTexts(pending)
 	}
 	width := ui.Untrack(func() float32 { return c.Theme().Space(140) })
-	studioDialogSig(openSig, design.DialogOptions{Label: title}, width, func(panel ui.Element) {
+	studioDialogSig(openSig, design.DialogOptions{Key: "model-download-confirm", Label: title}, width, func(panel ui.Element) {
 		panel.Key("alert-dlg-model-download-engine-confirm-dialog").Role(ui.RoleAlertDialog)
 		dismiss := func() {
 			s.pendingModelDownload = nil

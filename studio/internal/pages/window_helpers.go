@@ -197,6 +197,10 @@ func (s *viewState) shellContentAreaWidth() float32 {
 }
 
 func (s *viewState) contentView() {
+	s.renderContentView(true)
+}
+
+func (s *viewState) renderContentView(withRecede bool) {
 	defer s.bindFrameViewState()()
 	if areaW := s.shellContentAreaWidth(); areaW > 0 {
 		setContentWidthHint(max(float32(280), areaW-tokens().Space.Inset.Page*2))
@@ -220,7 +224,9 @@ func (s *viewState) contentView() {
 		s.renderContentPageContainer(page, swap)
 	})
 	s.renderContentOverlays(page)
-	applyRecede(root)
+	if withRecede {
+		applyRecede(root)
+	}
 	s.streams.FlushFrame()
 }
 

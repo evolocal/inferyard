@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/l10n"
 )
@@ -167,7 +168,16 @@ func (s *viewState) destructiveDialogModalWithSig(option destructiveOption, requ
 			openSig.Set(want)
 		}
 	})
-	confirmAlertDialogSig(openSig, option.label, option.label, option.prompt, option.confirmLabel, destructiveDismissLabel(option), true,
+	studioAlertDialogStyledSig(openSig, design.AlertDialogOptions{
+		DialogOptions: design.DialogOptions{
+			Key:   "destructive-" + string(request.kind) + "-" + request.id,
+			Label: option.label,
+		},
+		Title:        option.label,
+		Message:      option.prompt,
+		ConfirmLabel: option.confirmLabel,
+		CancelLabel:  destructiveDismissLabel(option),
+	}, true,
 		func() {
 			s.pendingDestructive = destructiveRequest{}
 			if !option.disabled && s.destructiveTargetValid(request) && onConfirm != nil {

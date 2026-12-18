@@ -293,7 +293,16 @@ func (s *viewState) renderSpaceConfirmDialogs() {
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		s.notify()
 	}
-	confirmAlertDialogSig(ui.NewSignal(true), title, title, msg, confirmLbl, tr("common.cancel"), true, func() {
+	studioAlertDialogStyledSig(ui.NewSignal(true), design.AlertDialogOptions{
+		DialogOptions: design.DialogOptions{
+			Key:   fmt.Sprintf("space-confirm-%d-%d", kind, id),
+			Label: title,
+		},
+		Title:        title,
+		Message:      msg,
+		ConfirmLabel: confirmLbl,
+		CancelLabel:  tr("common.cancel"),
+	}, true, func() {
 		sp.confirmKind, sp.confirmID = spaceConfirmNone, 0
 		switch kind {
 		case spaceConfirmWithdrawSubmission:

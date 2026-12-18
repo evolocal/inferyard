@@ -266,11 +266,15 @@ func (st *feedbackDialogState) buildPayload() community.FeedbackPayload {
 }
 
 func (st *feedbackDialogState) canSubmit(signedIn bool) bool {
+	return st.canSubmitWith(signedIn, st.title, st.description)
+}
+
+func (st *feedbackDialogState) canSubmitWith(signedIn bool, title, description string) bool {
 	if st.submitting || st.capturingWindow || !signedIn || st.result.TicketID > 0 {
 		return false
 	}
-	titleRunes := utf8.RuneCountInString(strings.TrimSpace(st.title))
-	descRunes := utf8.RuneCountInString(strings.TrimSpace(st.description))
+	titleRunes := utf8.RuneCountInString(strings.TrimSpace(title))
+	descRunes := utf8.RuneCountInString(strings.TrimSpace(description))
 	return titleRunes >= 1 && titleRunes <= community.MaxFeedbackTitleRunes && descRunes <= community.MaxFeedbackDescriptionRunes
 }
 
