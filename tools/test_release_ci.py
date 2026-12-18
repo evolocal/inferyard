@@ -116,7 +116,7 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(out["is_self_hosted"], "true")
         self.assertEqual(json.loads(out["runner_json"]), ["self-hosted", "macOS", "ARM64"])
 
-        preferred_payload = json.dumps(
+        extra_label_payload = json.dumps(
             {
                 "runners": [
                     {
@@ -135,18 +135,18 @@ class ReleaseCITests(unittest.TestCase):
                 ]
             }
         ).encode("utf-8")
-        preferred_out, preferred_reason = release_ci.select_darwin_runner(
+        extra_out, extra_reason = release_ci.select_darwin_runner(
             token="tok",
             repo="owner/repo",
             self_hosted_var="",
-            opener=lambda _req, timeout=10: _FakeResp(preferred_payload),
+            opener=lambda _req, timeout=10: _FakeResp(extra_label_payload),
         )
-        self.assertEqual(preferred_out["is_self_hosted"], "true")
+        self.assertEqual(extra_out["is_self_hosted"], "true")
         self.assertEqual(
-            json.loads(preferred_out["runner_json"]),
-            ["self-hosted", "macOS", "ARM64", "64g"],
+            json.loads(extra_out["runner_json"]),
+            ["self-hosted", "macOS", "ARM64"],
         )
-        self.assertIn("64g", preferred_reason)
+        self.assertNotIn("64g", extra_reason)
 
         offline_payload = json.dumps(
             {
