@@ -260,13 +260,21 @@ final class FullSurfaceUITests: StudioUITestCase {
     func clickFirstMatching(prefix: String, timeout: TimeInterval = 15) {
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", prefix, prefix)
         let btn = app.buttons.matching(pred).firstMatch
-        wait("Button starting with \(prefix) exists and becomes hittable", timeout: timeout) {
-            guard btn.exists && btn.isEnabled else { return false }
-            self.revealIfNeeded(btn)
-            if !btn.isHittable { self.dismissFloatingNotificationsIfPresent() }
-            return btn.isHittable
+        let grp = app.groups.matching(pred).firstMatch
+        var target = btn
+        wait("Control starting with \(prefix) exists and becomes hittable", timeout: timeout) {
+            if btn.exists && btn.isEnabled {
+                target = btn
+            } else if grp.exists && grp.isEnabled {
+                target = grp
+            } else {
+                return false
+            }
+            self.revealIfNeeded(target)
+            if !target.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return target.exists && target.isHittable
         }
-        btn.click()
+        target.click()
     }
 
     func clickOptionalButton(_ label: String, timeout: TimeInterval = 5) -> Bool {

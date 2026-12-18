@@ -164,7 +164,12 @@ class StudioUITestCase: XCTestCase {
 
     func closeDrawer(closeLabel: String, markerText: String) {
         let closeBtn = buttonMatching(closeLabel)
-        if closeBtn.exists && closeBtn.isHittable { closeBtn.click() } else { app.typeKey(.escape, modifierFlags: []) }
+        let ready = poll(timeout: 3.0) {
+            guard closeBtn.exists && closeBtn.isEnabled else { return false }
+            let frame = closeBtn.frame
+            return !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite && closeBtn.isHittable
+        }
+        if ready { closeBtn.click() } else { app.typeKey(.escape, modifierFlags: []) }
         wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
     }
 
