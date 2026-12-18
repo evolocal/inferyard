@@ -150,9 +150,8 @@ extension FullSurfaceUITests {
         wait("Share card dialog closes on second Escape", timeout: 10) { !self.buttonMatching("放大预览").exists }
 
         click("返回报告列表", timeout: 15)
-        if let clearBtn = Optional(buttonMatching("清除筛选")), clearBtn.exists && clearBtn.isEnabled {
-            clearBtn.click()
-        } else if let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 3) {
+        if !clickOptionalButton("清除筛选", timeout: 3),
+           let repSearch = optionalInputField(labeled: "搜索模型、引擎、题集或报告 ID…", timeout: 3) {
             focusAndType(repSearch, "", clearFirst: true)
         }
     }
@@ -192,7 +191,7 @@ extension FullSurfaceUITests {
         selectTab("社区实测", timeout: 15)
         if clickOptionalButton("筛选", timeout: 8) {
             expectExists(buttonMatching("重置筛选"), timeout: 10)
-            _ = selectSegment("思考开", timeout: 8)
+            _ = selectSegment("思考开", reveal: true, timeout: 8)
             click("重置筛选", timeout: 10)
         }
 
@@ -223,11 +222,18 @@ extension FullSurfaceUITests {
         let fbTab = app.tabs.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "我的反馈", "我的反馈")).firstMatch
         let fbRadio = app.radioButtons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "我的反馈", "我的反馈")).firstMatch
         wait("My Feedback tab exists", timeout: 15) { fbTab.exists || fbRadio.exists }
-        (fbTab.exists ? fbTab : fbRadio).click()
+        let fbTarget = fbTab.exists ? fbTab : fbRadio
+        revealIfNeeded(fbTarget)
+        fbTarget.click()
         expectText("Seeded UI feedback ticket", timeout: 15)
 
         let previewBtn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR title BEGINSWITH %@", "预览截图", "预览截图")).firstMatch
-        if poll(timeout: 15.0, condition: { previewBtn.exists && previewBtn.isHittable }) {
+        if poll(timeout: 15.0, condition: {
+            guard previewBtn.exists && previewBtn.isEnabled else { return false }
+            self.revealIfNeeded(previewBtn)
+            if !previewBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return previewBtn.isHittable
+        }) {
             previewBtn.click()
             _ = poll(timeout: 5.0) { self.textExists("sample.png") }
             app.typeKey(.escape, modifierFlags: [])

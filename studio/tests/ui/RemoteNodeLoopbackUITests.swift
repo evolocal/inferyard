@@ -235,11 +235,7 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         revealIfNeeded(moreBtn)
         wait("Service More button hittable", timeout: 10) { moreBtn.isHittable }
         moreBtn.click()
-        let logMenuItem = app.menuItems["日志"].firstMatch, logButtonItem = app.buttons["日志"].firstMatch
-        wait("Service overflow menu exposes 日志", timeout: 10) {
-            (logMenuItem.exists && logMenuItem.isHittable) || (logButtonItem.exists && logButtonItem.isHittable)
-        }
-        if logMenuItem.exists && logMenuItem.isHittable { logMenuItem.click() } else { logButtonItem.click() }
+        clickPopoverMenuItem("日志", timeout: 10)
 
         let copyLogBtn = buttonMatching("复制")
         wait("Remote Service Log dialog loads fake llama-server logs", timeout: 15) {
@@ -251,8 +247,11 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
 
         // Toggle Port Tunnel OFF and stop remote service cleanly.
         togglePortTunnelSwitch(expectedOn: false)
+        let loopbackURLText = mainWindow.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", "http://127.0.0.1:", "http://127.0.0.1:")
+        ).firstMatch
         wait("Port Tunnel closes cleanly", timeout: 20) {
-            !self.sidebarTunnelButton().exists && !self.anyTextContains("http://127.0.0.1:")
+            !self.sidebarTunnelButton().exists && !loopbackURLText.exists
         }
         stopManagedService(label: "remote llama.cpp", timeout: 30)
         keepScreenshot("11-remote-service-stopped")
@@ -425,5 +424,67 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
         guard let range = raw.range(of: #"http://[^/\s]+:(\d{1,5})/"#, options: .regularExpression) else { return nil }
         let matched = String(raw[range]).dropLast()
         return matched.lastIndex(of: ":").flatMap { Int(matched[matched.index(after: $0)...]) }
+    }
+
+    private func activeScrollContainer() -> XCUIElement {
+        let openDialogs = app.dialogs.allElementsBoundByIndex.filter { $0.exists && !$0.frame.isEmpty }
+        if let dialog = openDialogs.last {
+            let tallScrolls = dialog.descendants(matching: .scrollView).allElementsBoundByIndex.filter {
+                $0.exists && $0.frame.height > 100
+            }
+            if let mainScroll = tallScrolls.max(by: { $0.frame.height < $1.frame.height }) {
+                return mainScroll
+            }
+        }
+        return contentScrollView
+    }
+
+    override func revealIfNeeded(_ element: XCUIElement) {
+        let scroll = activeScrollContainer()
+        guard scroll.exists else { return }
+        let initialViewport = scroll.frame, initialFrame = element.frame
+        if initialFrame.isEmpty || initialViewport.isEmpty
+            || initialFrame.maxX <= initialViewport.minX || initialFrame.minX >= initialViewport.maxX {
+            return
+        }
+        if element.isHittable && (initialFrame.minY >= initialViewport.maxY || initialFrame.maxY <= initialViewport.minY) {
+            return
+        }
+        for _ in 0..<8 {
+            let viewport = scroll.frame, frame = element.frame
+            if frame.isEmpty || viewport.isEmpty || frame.maxX <= viewport.minX || frame.minX >= viewport.maxX { return }
+            if frame.minY >= viewport.minY && frame.maxY <= viewport.maxY { return }
+            let margin = min(24.0, max(0.0, (viewport.height - frame.height) / 2))
+            let delta = frame.maxY > viewport.maxY
+                ? (viewport.maxY - frame.maxY - margin)
+                : (viewport.minY - frame.minY + margin)
+            scroll.scroll(byDeltaX: 0, deltaY: delta.rounded(.awayFromZero))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            if abs(element.frame.minY - frame.minY) < 0.5 { return }
+        }
+    }
+
+    private func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
+        let winMenu = mainWindow.menuItems.matching(pred).firstMatch
+        let appMenu = app.menuItems.matching(pred).firstMatch
+        let buttonItem = buttonMatching(title)
+        var chosenMenu: XCUIElement?
+        wait("Menu item \(title) has non-empty frame", timeout: timeout) {
+            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 {
+                chosenMenu = winMenu
+                return true
+            }
+            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 {
+                chosenMenu = appMenu
+                return true
+            }
+            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
+        }
+        if let item = chosenMenu {
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        } else {
+            buttonItem.click()
+        }
     }
 }

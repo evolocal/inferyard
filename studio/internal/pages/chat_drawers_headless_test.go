@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -27,13 +28,17 @@ func clickMatchedRolePrefix(t *testing.T, tt *ui.Tester, role ui.AccessRole, pre
 func clickMatchedRoleWhere(t *testing.T, tt *ui.Tester, role ui.AccessRole, desc string, pickLast bool, match func(string) bool) ui.AccessInfo {
 	t.Helper()
 	var matches []ui.AccessInfo
+	var available []string
 	for _, info := range tt.AccessAll() {
+		if info.Role == role {
+			available = append(available, fmt.Sprintf("%q(%.0f,%.0f %.0fx%.0f)", info.Name, info.Bounds.X, info.Bounds.Y, info.Bounds.W, info.Bounds.H))
+		}
 		if info.Role == role && match(info.Name) && info.Bounds.W > 0 && info.Bounds.H > 0 {
 			matches = append(matches, info)
 		}
 	}
 	if len(matches) == 0 {
-		t.Fatalf("missing visible %v %q", role, desc)
+		t.Fatalf("missing visible %v %q (available %v: [%s])", role, desc, role, strings.Join(available, ", "))
 	}
 	chosen := matches[0]
 	if pickLast {
@@ -71,7 +76,7 @@ func replaceTextBoxInput(t *testing.T, tt *ui.Tester, label, value string, pickL
 	if value != "" {
 		tt.Type(value)
 	}
-	tt.Frame()
+	settleFrames(tt)
 }
 
 func newChatDrawersFixture(t *testing.T, seeded []core.ChatSession) (*viewState, *core.Service, *ui.Tester) {
@@ -82,8 +87,8 @@ func newChatDrawersFixture(t *testing.T, seeded []core.ChatSession) (*viewState,
 		ServedModel: "qwen3-8b", EngineName: "llama.cpp", Family: "llama-cpp",
 		Endpoint: "http://127.0.0.1:18080", ContextSize: 32768,
 	}}
-	tt := testUI(s.view, 1280, 900)
-	tt.Frame()
+	tt := renderThemed(s.view, 1280, 900)
+	settleFrames(tt)
 	return s, svc, tt
 }
 
