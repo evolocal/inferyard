@@ -2,8 +2,9 @@
 
 [Back to the checker index](../checkers.md)
 
-Reports non-underscore module-level functions in the configured extension paths,
-where behavior must belong to objects.
+Reports non-underscore module-level functions in the configured core domain,
+service and extension implementation paths, where behavior must belong to
+objects.
 
 **Severity**: error.
 
@@ -19,9 +20,6 @@ module-level functions can produce findings. Candidates differ by language:
 The candidate test is the leading underscore of the declared name, not export
 status or capitalization.
 
-Per-checker enable flags are policy controls; there is no path-scoped exception
-inside one file.
-
 #### Go
 
 package-level functions whose name does not start with `_`. An unexported
@@ -33,23 +31,35 @@ functions, and are not reported.
 ## Configuration
 
 **Options**: `enabled` (boolean, default `true`); `paths` (list of path patterns,
-default empty). An empty list provides no project-specific facts to enforce.
-Patterns use the same case-sensitive shell matching as other policy paths.
+default empty); `exclude` (list of path patterns, default empty).
 
-Correct:
+A file is inspected only when its repository-relative path matches `paths` and
+does not match `exclude`. An empty `paths` list provides no project-specific
+facts to enforce, so nothing is reported and `exclude` alone never adds a file to
+the scope. Omitting `exclude` inspects every file selected by `paths`.
+
+Both lists use the same case-sensitive shell matching as the top-level `include`
+and `exclude`, and both are resolved against the repository root rather than
+against `paths`. A `*` also matches `/`, so the pattern `src/*` covers
+`src/domain/rules.py` as well as `src/rules.py`; use a narrower pattern when a
+directory level must not be crossed. `exclude` only narrows this checker: it does
+not remove files from the audit, and other checkers still report them.
+
+Correct — inspect extension modules but skip the test and entry-point files:
 
 ```json
 {
   "checkers": {
     "architecture.object_model": {
-      "paths": ["src/languages/*/rules.py"]
+      "paths": ["src/extensions/*"],
+      "exclude": ["src/extensions/*_test.py", "src/extensions/main.py"]
     }
   }
 }
 ```
 
-Incorrect — `class_modules` is not a valid key; the same selectors belong under
-`paths`:
+Incorrect — `class_modules` is not a valid key; the same globs belong under
+`paths` and `exclude`:
 
 ```json
 {

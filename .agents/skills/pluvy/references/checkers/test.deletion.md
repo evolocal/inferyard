@@ -45,8 +45,9 @@ an invalid directive and produces `type.suppression`. Disable the checker with
 `enabled: false` or tighten `paths`/`snapshot_paths` when a reduction is
 intentional. Deleted files are not analyzed inputs, so `Report.files` counts only
 the selected current sources; deletion findings are added from baseline evidence.
-An unmerged index in `--staged` mode and a baseline blob that is not valid UTF-8
-both fail closed with exit code 2.
+An unmerged index in `--staged` mode and a baseline blob its language cannot read
+as source text (non-UTF-8 content, except a Python source with a PEP 263 `coding`
+declaration) both fail closed with exit code 2.
 
 Declaration and assertion recognition belongs to
 [`test.integrity`](test.integrity.md); this page does not duplicate it. The known

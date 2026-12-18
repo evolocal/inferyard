@@ -17,7 +17,7 @@ control-flow statements differ:
 | --- | --- | --- |
 | Python | Module-level and class-level `def test_*` functions, excluding a function whose decorator base name is `fixture` (`@pytest.fixture`, `@pytest.fixture(...)` or `@fixture`); `assert` statements and `assert*`/`_assert*` calls, with `pytest.raises` and `assertRaises` counted as assertions. Tautology detection covers `assert` statements and the positive-equality calls `assertEqual`, `assertEquals` and `assertIs`. | `with`/`async with`, `for`, `while`, `if`, `try`, `match` and `raise`. |
 | JavaScript, TypeScript, TSX | `it(...)` and `test(...)` callbacks; `expect(...).matcher(...)` chains and `assert*`/`_assert*` calls. Tautology detection covers `expect(...).toBe`/`toEqual`/`toStrictEqual`, single-argument literal-`true` assertions, and `assert`/`_assert` members `equal`, `strictEqual`, `deepEqual` and `deepStrictEqual`. | `if`, `for`, `for...in`/`for...of`, `while`, `do`, `try`, `switch`, `with` and `throw`. |
-| Go | `func Test*` functions; `t.Error*`, `t.Fatal*` and `t.Fail*` calls. | `if`, `for`, `switch` and `select`. |
+| Go | `func Test*` functions; `Error`, `Errorf`, `Fatal`, `Fatalf` and `Fail*` calls whose receiver is a parameter typed `*testing.T`, `*testing.B`, `*testing.F` or `testing.TB` on the test function or a nested function literal inside its body. | `if`, `for`, `switch` and `select`. |
 | Java | `@Test` methods; `Assertions.assert*` and inherited `assert*` calls plus `assert` statements. Tautology detection covers literal-`true` and `==`-mirrored `assert` statements, `assertTrue(true)`, and the positive-equality calls `assertEquals` and `assertSame`. | `if`, `for`, enhanced `for`, `while`, `do`, `try`, try-with-resources, `switch`, `synchronized` and `throw`. |
 
 A test is reported by default only when its path matches one of the default test
@@ -40,7 +40,11 @@ body made of literals, assignments and print calls is reported. Calls to the lan
 print family are exempt from that conservative check: Python `print`,
 JavaScript-family `console.*`, Go `fmt.Print*`/`log.Print*`, Java
 `System.out.print*`/`System.err.print*` and Rust `println!`/`print!`/`eprintln!`/
-`eprint!`/`dbg!`. Any other unrecognized call can be a
+`eprint!`/`dbg!`. In Go, calls with assertion-family member names (`Error`,
+`Errorf`, `Fatal`, `Fatalf`, `Fail*`) on a non-testing identifier receiver
+(such as `err.Error()` or `logger.Error()`) are likewise excluded from that
+conservative check: they neither count as assertions nor suppress the
+missing-assertion signal. Any other unrecognized call can be a
 custom assertion helper, so the missing-assertion signal stays silent rather
 than guessing that the helper cannot fail. A constructor invocation (`new` in
 JavaScript, object creation in Java) is handled the same way: it is never an
@@ -131,10 +135,18 @@ use the equality set. Identical spelling is not data flow, so
 names refer to the same value, and a call versus a literal is not a tautology.
 JavaScript declaration recognition covers only `it(...)` and `test(...)`, so
 `xit`, `xtest`, `it.only`, `test.skip` and `it.each` variants are not test
-declarations and their assertions are missed. Go recognizes assertion calls by
-member name without validating the receiver, so `err.Error()` counts as an
-assertion. These recognition limits also affect the baseline declaration names
-and assertion counts used by [`test.deletion`](test.deletion.md).
+declarations and their assertions are missed. Go recognizes `Error`, `Errorf`,
+`Fatal`, `Fatalf` and `Fail*` calls as assertions only when the receiver is an
+identifier naming a `*testing.T`, `*testing.B`, `*testing.F` or `testing.TB`
+parameter declared on the test function or on a nested function literal inside
+its body. Calling those assertion-family member names on any other identifier
+receiver (such as `err.Error()`, `logger.Error()` or an `assert.New(t)` value's
+`a.Error(err)`) neither counts as an assertion nor suppresses the empty-body
+`test.vacuous` signal. A non-identifier receiver (such as `getT().Fatal()`) does
+not count as an assertion but remains an unrecognized call that suppresses the
+empty-body signal, and Go type aliases or dot-imported `testing` types are not
+resolved. These recognition rules and limits also apply to the baseline
+declaration names and assertion counts used by [`test.deletion`](test.deletion.md).
 Snapshot-only tests receive a warning rather than an error. The path globs can
 include non-test files with test-like names, so tighten `paths` when the default
 set does not describe a repository.

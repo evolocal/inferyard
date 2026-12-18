@@ -477,7 +477,6 @@ def main() -> int:
             server.serve_forever()
     except KeyboardInterrupt:
         return 130
-    # pluvy: ignore-next-line flow.swallow -- top-level CLI main logs startup or runtime failures to stderr and exits with code 2
     except Exception as exc:
         detail = " ".join(str(exc).splitlines())[:240]
         print(f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}: {detail}" if detail else f"mlx_formal_server_startup_or_runtime_failed: {type(exc).__name__}", file=sys.stderr)

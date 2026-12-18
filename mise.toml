@@ -75,8 +75,8 @@ run = "go vet ./... && go test ./internal/l10n -count=1 && go test -tags release
 [tasks."lint:arch"]
 description = "Run Pluvy Go and Python architecture, suppression, boundary, and test-integrity gates"
 run = [
-  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --all",
-  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python.json --all",
+  "uvx --python 3.13 --from pluvy==0.0.7 pluvy --all",
+  "uvx --python 3.13 --from pluvy==0.0.7 pluvy --config .pluvy/python.json --all",
 ]
 
 [tasks."check:benchmarks"]

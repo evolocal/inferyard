@@ -19,13 +19,49 @@ not register this checker); the recognized wide captures differ:
 | Java | A `catch` whose single or `\|`-separated `catch_type` includes `Exception` or `Throwable`. |
 | JavaScript, JSX, TypeScript, TSX | Any `catch` clause, or a `.catch(...)` call with an inline function callback. |
 
-A capture is reported only when its handler subtree contains no re-throw. The
-whole subtree counts, including nested functions, so a nested function that
-re-throws suppresses the finding even when that function never runs. A handler
-that only logs, prints or returns a substitute value remains a finding. A
-finding is anchored at the captured handler clause (`except` or `catch`) or at
-the start of the swallowing call expression; a multi-line chained call reports
-the line where the whole call begins, not the `.catch` token line.
+A wide capture is reported only when its handler contains no language-recognized
+failure propagation. Across all supported languages, a re-throw anywhere in the
+handler subtree—including inside a nested function—suppresses the finding even
+when that nested function never runs. Java, JavaScript, JSX, TypeScript and TSX
+recognize re-throw only; the diagnostic message wording is shared across all
+languages. A handler that only logs, prints or returns a substitute value
+remains a finding. A finding is anchored at the captured handler clause
+(`except` or `catch`) or at the start of the swallowing call expression; a
+multi-line chained call reports the line where the whole call begins, not the
+`.catch` token line.
+
+#### Python
+
+In addition to `raise` anywhere in the handler subtree, Python recognizes three
+failure-propagation forms within the current handler scope (descending into
+ordinary control flow such as `if`, loops and nested `try` blocks, but not into
+nested `def`, `lambda` or `class` bodies):
+
+- **Nonzero integer return**: a `return` statement whose direct value is a
+  nonzero integer literal, optionally prefixed with unary `+` or `-` (such as
+  `return 2`, `return -1` or `return +1`). Bare `return`, `return None`,
+  `return 0`, `return -0` and substitute returns such as `return ""` or
+  `return {}` remain findings.
+- **Nonzero `sys.exit`**: a call spelled exactly `sys.exit(...)` with a single
+  positional argument (not a keyword argument) that is either a string literal
+  or an optionally signed nonzero integer literal (such as `sys.exit(1)`,
+  `sys.exit(-1)` or `sys.exit("fatal")`). `sys.exit()`, `sys.exit(None)` and
+  `sys.exit(0)` remain findings.
+- **Observed failure flag**: an assignment to a bare identifier whose value is
+  the literal `True` (including type-annotated assignments such as
+  `failed: bool = True` and chained assignments ending in `True` such as
+  `failed = other = True`), when that bare name appears in a value-read
+  position within the same `try` statement's `finally` block(s) or in later
+  direct statements of the nearest enclosing block or module (excluding `else`,
+  sibling `except` handlers, outer enclosing blocks and nested
+  functions/lambdas/classes). Assignments of substitute values (`config = {}`,
+  `users = []`, `total = 0`) or `False` (`ok = False`) remain findings even if
+  read later.
+
+Because `raise` still searches the full handler subtree while the three
+additional Python forms stay within the current handler scope, a `raise` inside
+a nested function suppresses `flow.swallow` whereas a nonzero `return`,
+`sys.exit` or `= True` flag inside a nested function, lambda or class does not.
 
 #### JavaScript, JSX, TypeScript and TSX
 
@@ -84,7 +120,28 @@ A fully qualified catch type such as `java.lang.Exception` or a Python dotted
 capture type such as `module.Exception` is not recognized because the spelling
 is compared literally, and a computed member reference such
 as `promise["catch"]` is not recognized while the optional call
-`promise.catch?.(...)` is; both are conservative misses. Go has no exception
+`promise.catch?.(...)` is; both are conservative misses. In Python, the
+additional failure-propagation checks are path-insensitive (a recognized
+return, `sys.exit` or flag inside a conditional branch in the handler suppresses
+the finding without proving every exception path propagates) and purely
+syntactic without import, alias or shadow resolution. Conditional returns
+(`return 1 if failed else 0`), named constants (`return EXIT_FAILURE`),
+parenthesized integer literals, keyword `sys.exit(code=1)`, bare `exit(1)`,
+`os._exit(1)` and inverted flags (`ok = False`) are conservative misses.
+Failure-flag detection recognizes only literal `True` assignments and performs
+no reaching-definitions or cross-thread dataflow analysis (re-assigning the flag
+after the `try` before reading it still counts as a read, while reads outside
+the nearest enclosing block or inside nested functions, lambdas or classes do
+not). Value-read filtering excludes write targets (assignment, augmented
+assignment, `for`/comprehension, `with ... as`, `except ... as`, unpacking,
+walrus `:=` and `del` targets) and non-value names (attribute names, keyword
+argument names, imports, `global`/`nonlocal`, type annotations and `match` case
+pattern positions outside guards and case bodies); as a result, `match` value
+patterns with attribute navigation such as `case failed.attr:` are not counted
+as reads and may conservatively report. Existing `raise SystemExit(0)` and
+`raise SystemExit` statements continue to count as re-throws and are not
+reported, and the nested-function scope asymmetry between `raise` and the
+additional Python propagation forms is retained. Go has no exception
 handler and is not covered: an `err` value discarded or logged without
 propagation is a different failure shape. Rust likewise has no exception handlers
 and models recoverable failures with `Result`, so `Result` handling such as
