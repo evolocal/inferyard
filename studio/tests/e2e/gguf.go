@@ -28,6 +28,10 @@ func fakeGGUFNamed(displayName string, ctxLen uint32) []byte {
 		{"general.architecture", 8, "llama", 0},
 		{"general.file_type", 4, "", 0},
 		{"llama.context_length", 4, "", ctxLen},
+		{"llama.block_count", 4, "", 1},
+		{"llama.attention.head_count", 4, "", 1},
+		{"llama.attention.head_count_kv", 4, "", 1},
+		{"llama.attention.key_length", 4, "", 64},
 		{"tokenizer.chat_template", 8, "{{ messages }}", 0},
 	}
 	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(kvs)))
