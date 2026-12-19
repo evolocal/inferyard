@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.0.64
+
+- fix(analysis,studio): preserve macOS frozen-host service CPU and isolate fake Sweep E2E noise (#678)
+- fix(store): retry SQLITE_BUSY when configuring SQLite WAL journal mode (#677)
+- docs(report): add Windows CUDA benchmark results for LoyalAI/loyal-6gb (#676)
+- fix(studio-ui): dismiss stacked macOS local-network prompts in StudioUITestCase (#675)
+- fix(analysis): coalesce sub-resolution macOS 100Hz external CPU intervals (#674)
+- fix(evidence): share one process-wide monotonic clock across journal and adapters (#672)
+- fix(studio-ui): restrict AXValue matching in text() to text/input/picker elements (#671)
+- test(preparation): inject DarwinNoMetal in context-speed Darwin platform test (#670)
+- fix(studio-ui): wait for popover menu item frame to settle before clicking (#669)
+- fix(studio): do not suppress stationary Switch clicks held >= 120ms (#668)
+- chore(deps): update github.com/egoist/mygo to v1.0.0-beta.14 (#667)
+- fix(studio): measure cached text with active scoped theme font (#666)
+- fix(studio): keep ProgressCached stable when workspace.db is created in workspace root (#663)
+- fix(ci): isolate macOS nightly DMG smoke mount point per run (#664)
+- fix(studio): align buttons and text across engine and model version views (#662)
+- test(studio): make full-surface UI staging test portable on Windows (#660)
+- ci(macos): retry hdiutil detach with force fallback in nightly DMG smoke cleanup (#661)
+- fix(studio): make passive status toasts pointer pass-through while keeping interactive toasts clickable (#658)
+- test(studio): include minimal KV architecture metadata in synthetic E2E GGUF fixtures (#657)
+- fix(platforms,preparation): use model-aware startup memory estimate in device-check and stub host hardware in community workspace test (#656)
+- fix(studio): prevent overlay AX element teardown on background timers and align FullSurfaceUITests with #654 (#655)
+- fix(studio): restore reports open AX label, prevent RoleButton subtree pruning, and update llama.cpp subtitle UI check (#654)
+- test(studio): close headless and native macOS UI E2E coverage gaps (#653)
+- fix(proctree,remotenode): bypass stale cache in Windows ReadParent and close test agents (#652)
+- fix(provisioning,studio): honor context cancellation across engine install and download flows (#651)
+- fix(studio): align leaderboard toolbar controls and scale table columns (#650)
+- perf(embedded,studio): compress split embedded assets and unify engine tracking in services map (#649)
+- docs(report): add macOS benchmark results for LoyalAI/loyal-6gb (#648)
+- perf(core,studio,store): streamline artifacts, migrate state to low-memory SQLite, optimize hot paths, and unify supervision (#646)
+- chore(pluvy,ci): upgrade Pluvy to v0.0.7 and clean unused suppressions (#647)
+- feat(downloads): default to hf-mirror with one-shot official fallback (#644)
+- bench(report): add Strata v0.2.30 Qwen4 zh-os-ops results and evidence (#645)
+- refactor(studio): simplify crowded screens, shared wells, and table alignment (#643)
+- fix(studio): prevent feedback dialog re-popup and preserve modal overlays across rebuilds (#642)
+- fix(community): parse structured GPU snapshots and preserve hardware identity (#641)
+
 ## 0.0.63
 
 - fix(analysis): coalesce sub-resolution external CPU sampling windows (#631)
