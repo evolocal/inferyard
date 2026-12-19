@@ -49,31 +49,12 @@ func (s *viewState) openFeedbackDialogGeneral() {
 	baseDiag := s.buildStudioFeedbackDiagnostics("", nil, "")
 	baseJSON := formatFeedbackDiagnosticsJSON(baseDiag)
 	diag, diagJSON, errCode, inferred := baseDiag, baseJSON, "", false
-	if recent, ok := s.recentFeedbackErrorForGeneral(); ok && recent.err != nil {
+	recent, hasRecent := s.recentFeedbackErrorForGeneral()
+	if hasRecent && recent.err != nil {
 		diag = s.buildStudioFeedbackDiagnostics(recent.targetNodeID, recent.err, recent.headline)
 		diagJSON = formatFeedbackDiagnosticsJSON(diag)
 		errCode = strings.TrimSpace(recent.err.Code)
 		inferred = true
-		prev := s.feedbackDialog
-		s.feedbackDialog = feedbackDialogState{
-			open:                true,
-			category:            community.FeedbackCategoryBug,
-			errorCode:           errCode,
-			inferredError:       inferred,
-			includeDiagnostics:  true,
-			diagnostics:         diag,
-			diagnosticsJSON:     diagJSON,
-			baseDiagnostics:     baseDiag,
-			baseDiagnosticsJSON: baseJSON,
-			attachSeq:           prev.attachSeq,
-			captureSeq:          prev.captureSeq + 1,
-			submitSeq:           prev.submitSeq + 1,
-		}
-		s.attachPendingFeedbackLog(recent.pendingLogKey, recent.targetNodeID, recent.err, recent.headline)
-		if s.imageLightbox.open && s.imageLightbox.fromDraft {
-			s.closeImageLightbox()
-		}
-		return
 	}
 	prev := s.feedbackDialog
 	s.feedbackDialog = feedbackDialogState{
@@ -89,6 +70,9 @@ func (s *viewState) openFeedbackDialogGeneral() {
 		attachSeq:           prev.attachSeq,
 		captureSeq:          prev.captureSeq + 1,
 		submitSeq:           prev.submitSeq + 1,
+	}
+	if hasRecent && recent.err != nil {
+		s.attachPendingFeedbackLog(recent.pendingLogKey, recent.targetNodeID, recent.err, recent.headline)
 	}
 	if s.imageLightbox.open && s.imageLightbox.fromDraft {
 		s.closeImageLightbox()
@@ -114,15 +98,18 @@ func (s *viewState) backfillFeedbackLogTail(key, tail string) {
 	if !st.open || st.submitting || st.result.TicketID > 0 || key == "" || st.pendingLogKey != key || st.pendingErr == nil {
 		return
 	}
+	if strings.TrimSpace(tail) == "" {
+		return
+	}
 	targetNodeID, headline := st.pendingTargetNodeID, st.pendingHeadline
 	enriched := enrichDownloadFeedbackError(st.pendingErr, tail)
+	if enriched == nil || strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" {
+		return
+	}
 	st.pendingLogKey = ""
 	st.pendingTargetNodeID = ""
 	st.pendingErr = nil
 	st.pendingHeadline = ""
-	if enriched == nil || strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" {
-		return
-	}
 	diag := s.buildStudioFeedbackDiagnostics(targetNodeID, enriched, headline)
 	st.diagnostics = diag
 	st.diagnosticsJSON = formatFeedbackDiagnosticsJSON(diag)

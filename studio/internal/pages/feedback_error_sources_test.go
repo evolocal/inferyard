@@ -343,6 +343,51 @@ func TestGeneralFeedbackBackfillsColdLogPathCacheAsync(t *testing.T) {
 	}
 }
 
+func TestGeneralFeedbackBackfillsAfterStaleEmptyLogCache(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupFeedbackFixture(t, "settings")
+	logFile := filepath.Join(t.TempDir(), "delayed-install.log")
+	fin := "2026-12-19T14:26:00Z"
+	taskID := "dl-stale-empty-log-1"
+	s.downloads = []core.DownloadTask{{
+		TaskId:     taskID,
+		Kind:       "polystrata",
+		State:      "failed",
+		LogPath:    &logFile,
+		StartedAt:  "2026-12-19T14:25:00Z",
+		FinishedAt: &fin,
+		Error:      &core.ApiError{Code: "cli_error", Message: "install failed"},
+	}}
+	// Simulate an empty log cached during active installation whose TTL has now expired.
+	s.storeLogTail(downloadLogTailKey(taskID, logFile), "", nil, time.Now().Add(-2*logTailRefreshInterval))
+	if err := os.WriteFile(logFile, []byte("fatal: polystrata setup failed\n"), 0o600); err != nil {
+		t.Fatalf("write delayed log file: %v", err)
+	}
+
+	queued := make(chan func(), 4)
+	s.updateWindow = func(fn func()) {
+		queued <- fn
+	}
+
+	s.openFeedbackDialogGeneral()
+	if s.feedbackDialog.pendingLogKey == "" {
+		t.Fatal("expected stale empty cached log not to clear pendingLogKey before async refresh")
+	}
+	select {
+	case fn := <-queued:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async refresh after stale empty cache")
+	}
+
+	p := s.feedbackDialog.buildPayload()
+	if p.ErrorCode != "cli_error" || p.Diagnostics == nil ||
+		!strings.Contains(p.Diagnostics.LogTail, "polystrata setup failed") ||
+		!strings.Contains(s.feedbackDialog.diagnosticsJSON, "polystrata setup failed") {
+		t.Fatalf("expected final log backfilled after stale empty cache, got diag=%+v preview=%s", p.Diagnostics, s.feedbackDialog.diagnosticsJSON)
+	}
+}
+
 func TestGeneralFeedbackSkipsResolvedRemoteDownloadAndPrefersNewerFailure(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 	s := setupRemoteFeedbackNodesFixture(t)
