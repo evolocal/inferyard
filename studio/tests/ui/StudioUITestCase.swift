@@ -145,10 +145,13 @@ class StudioUITestCase: XCTestCase {
     func dismissSystemLocalNetworkPromptIfPresent(maxAlerts: Int = 4) -> Bool {
         // Dismiss macOS Sequoia Local Network privacy alert(s) ("Allow ... to find devices on local networks?")
         // that can stack over the Studio window when loopback/LAN sockets bind during CI runs.
-        let allowLabels = ["Allow", "允许", "OK", "好"]
+        // Scope strictly to containers whose text identifies a Local Network prompt so unrelated
+        // NotificationCenter or CoreServicesUIAgent alerts are never clicked.
+        let promptMarkers = ["local network", "devices on your networks", "本地网络", "局域网"]
+        let allowLabels = ["Allow", "允许"]
         let allLabels = allowLabels + ["Don’t Allow", "Don't Allow", "不允许"]
+        let buttonPred = NSPredicate(format: "title IN %@ OR label IN %@", allLabels, allLabels)
         let bundleIDs = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.notificationcenterui"]
-        let pred = NSPredicate(format: "title IN %@ OR label IN %@", allLabels, allLabels)
         var anyDismissed = false
         for _ in 0..<maxAlerts {
             var dismissedThisPass = false
@@ -156,14 +159,32 @@ class StudioUITestCase: XCTestCase {
                 let sys = XCUIApplication(bundleIdentifier: bid)
                 guard sys.state != .notRunning, sys.state != .unknown,
                       sys.windows.firstMatch.exists || sys.dialogs.firstMatch.exists else { continue }
-                let matches = sys.buttons.matching(pred).allElementsBoundByIndex.filter {
-                    $0.exists && $0.frame.width > 1 && $0.frame.height > 1
+                let containers = sys.dialogs.allElementsBoundByIndex + sys.windows.allElementsBoundByIndex
+                var targetButton: XCUIElement?
+                var targetScore = -1
+                for container in containers where container.exists {
+                    let isLocalNetworkPrompt = container.staticTexts.allElementsBoundByIndex.contains { st in
+                        guard st.exists else { return false }
+                        let text = [st.label, st.title, st.value as? String ?? ""].joined(separator: "\n").lowercased()
+                        return promptMarkers.contains { text.contains($0) }
+                    }
+                    guard isLocalNetworkPrompt else { continue }
+                    let matches = container.buttons.matching(buttonPred).allElementsBoundByIndex.filter {
+                        $0.exists && $0.frame.width > 1 && $0.frame.height > 1
+                    }
+                    for btn in matches {
+                        let isAllow = allowLabels.contains(btn.title) || allowLabels.contains(btn.label)
+                        // Priority: hittable Allow (3) > hittable other (2) > non-hittable Allow (1) > non-hittable other (0).
+                        let score = (btn.isHittable ? 2 : 0) + (isAllow ? 1 : 0)
+                        if score > targetScore {
+                            targetScore = score
+                            targetButton = btn
+                            if score == 3 { break }
+                        }
+                    }
+                    if targetScore == 3 { break }
                 }
-                guard !matches.isEmpty else { continue }
-                // Prefer a hittable Allow/OK button on the topmost stacked alert before falling back.
-                let target = matches.first(where: { btn in
-                    btn.isHittable && (allowLabels.contains(btn.title) || allowLabels.contains(btn.label))
-                }) ?? matches.first(where: { $0.isHittable }) ?? matches[0]
+                guard let target = targetButton else { continue }
                 if target.isHittable {
                     target.click()
                 } else {
