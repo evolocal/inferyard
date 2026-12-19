@@ -35,6 +35,7 @@ func currentAuthDiskStampFor(path, supaURL string) string {
 
 type textMeasureKey struct {
 	text    string
+	font    string
 	size    float32
 	weight  int
 	tabular bool
@@ -43,12 +44,14 @@ type textMeasureKey struct {
 }
 
 type textHeightKey struct {
+	font string
 	size float32
 	lang string
 	rem  float32
 }
 
 type badgeWidthCacheKey struct {
+	font     string
 	lang     string
 	fontSize float32
 	rem      float32
@@ -76,8 +79,11 @@ func textMeasureCacheFor() *textMeasureCache {
 	})
 }
 
-func textMeasureStyle(size float32, weight int, tabular bool) style.Attr {
+func textMeasureStyle(font string, size float32, weight int, tabular bool) style.Attr {
 	attrs := []style.Attr{style.FontSize(size)}
+	if font != "" {
+		attrs = append(attrs, style.Font(font))
+	}
 	if weight > 0 {
 		attrs = append(attrs, style.FontWeight(style.Weight(weight)))
 	}
@@ -92,18 +98,20 @@ func cachedMeasureTextWidth(text string, size float32, weight int, tabular bool)
 	if text == "" || c == nil {
 		return 0
 	}
+	th := c.Theme()
+	font := th.Font
 	cache := textMeasureCacheFor()
 	if cache == nil {
-		return c.ShapeText(text, textMeasureStyle(size, weight, tabular), 0).Width
+		return c.ShapeText(text, textMeasureStyle(font, size, weight, tabular), 0).Width
 	}
-	key := textMeasureKey{text: text, size: size, weight: weight, tabular: tabular, lang: uiLang(), rem: c.Theme().Rem(1)}
+	key := textMeasureKey{text: text, font: font, size: size, weight: weight, tabular: tabular, lang: uiLang(), rem: th.Rem(1)}
 	if w, ok := cache.widths[key]; ok {
 		return w
 	}
 	if len(cache.widths) >= maxTextMeasureEntries {
 		clear(cache.widths)
 	}
-	w := c.ShapeText(text, textMeasureStyle(size, weight, tabular), 0).Width
+	w := c.ShapeText(text, textMeasureStyle(font, size, weight, tabular), 0).Width
 	cache.widths[key] = w
 	return w
 }
@@ -113,8 +121,10 @@ func cachedSingleLineHeight(size float32) float32 {
 	if c == nil {
 		return 0
 	}
+	th := c.Theme()
+	font := th.Font
 	cache := textMeasureCacheFor()
-	key := textHeightKey{size: size, lang: uiLang(), rem: c.Theme().Rem(1)}
+	key := textHeightKey{font: font, size: size, lang: uiLang(), rem: th.Rem(1)}
 	if cache != nil {
 		if h, ok := cache.heights[key]; ok {
 			return h
@@ -123,8 +133,9 @@ func cachedSingleLineHeight(size float32) float32 {
 			clear(cache.heights)
 		}
 	}
-	latinH := c.ShapeText("Ag", style.FontSize(size), 0).Height
-	cjkH := c.ShapeText(l10n.T(l10n.LanguageZhHans, "common.save"), style.FontSize(size), 0).Height
+	st := textMeasureStyle(font, size, 0, false)
+	latinH := c.ShapeText("Ag", st, 0).Height
+	cjkH := c.ShapeText(l10n.T(l10n.LanguageZhHans, "common.save"), st, 0).Height
 	h := max(latinH, cjkH)
 	if cache != nil {
 		cache.heights[key] = h
@@ -137,9 +148,10 @@ func cachedMeasuredLineHeight(size, floor float32) float32 {
 }
 
 func cachedTaskStatusBadgeMinWidth() float32 {
-	loc, fontSize, rem := contextLocale(), currentTheme().Rem(.86), currentTheme().Rem(1)
+	th := currentTheme()
+	loc, fontSize, rem := contextLocale(), th.Rem(.86), th.Rem(1)
 	extra, scale := 12+tokens().Space.Rel.Atomic, fontScaleFactor()
-	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra, scale: scale}
+	key := badgeWidthCacheKey{font: th.Font, lang: loc, fontSize: fontSize, rem: rem, extra: extra, scale: scale}
 	cache := textMeasureCacheFor()
 	if cache != nil && cache.taskStatusOK && cache.taskStatusKey == key {
 		return cache.taskStatusVal
@@ -159,9 +171,10 @@ func cachedTaskStatusBadgeMinWidth() float32 {
 
 func cachedSweepStateBadgeMinWidth() float32 {
 	c := ui.Current()
-	loc, fontSize, rem := contextLocale(), c.Theme().Rem(.86), c.Theme().Rem(1)
+	th := c.Theme()
+	loc, fontSize, rem := contextLocale(), th.Rem(.86), th.Rem(1)
 	extra := 12 + tokens().Space.Rel.Atomic
-	key := badgeWidthCacheKey{lang: loc, fontSize: fontSize, rem: rem, extra: extra}
+	key := badgeWidthCacheKey{font: th.Font, lang: loc, fontSize: fontSize, rem: rem, extra: extra}
 	cache := textMeasureCacheFor()
 	if cache != nil && cache.sweepStateOK && cache.sweepStateKey == key {
 		return cache.sweepStateVal
