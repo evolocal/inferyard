@@ -137,11 +137,25 @@ func (s *viewState) polystrataRunningBody(task core.DownloadTask, ratio float64,
 		Labels: polystrataPhaseLabels(task), Current: polystrataPhaseIndex(task),
 		RowLabel: tr("downloads.polystrata.phase_row_label"),
 	})
-	status := strings.Join(s.polystrataStatusParts(task), " · ")
+	byteParts := polystrataByteStatusParts(task)
 	hRow(0, func() {
-		if status != "" {
-			statusEl := ui.Text(status).Style(style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+		attrs := []style.Attr{
+			style.FontSize(t.Type.ShellLabel), style.FontFeatures("tnum"),
+			style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true),
+		}
+		if len(byteParts) > 0 {
+			status := strings.Join(byteParts, " · ")
+			statusEl := ui.Text(status).Style(attrs...)
 			studioTooltipIfTruncated(statusEl, status, status, t.Type.ShellLabel, false)
+			return
+		}
+		sig, initial := s.polystrataPhaseElapsedSignal(cmp.Or(task.StageStartedAt, task.StartedAt))
+		if sig != nil {
+			statusEl := ui.Textf("%s", sig).Style(attrs...)
+			studioTooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
+		} else if initial != "" {
+			statusEl := ui.Text(initial).Style(attrs...)
+			studioTooltipIfTruncated(statusEl, initial, initial, t.Type.ShellLabel, false)
 		}
 	}).Style(style.MinWidth(0), style.MinHeight(shellLabelLineHeight()))
 	progressBar(ratio, barLabel).Style(style.Height(4))
@@ -166,17 +180,25 @@ func (s *viewState) polystrataStatusParts(task core.DownloadTask) []string {
 	return appendNonEmpty(nil, s.polystrataPhaseElapsed(cmp.Or(task.StageStartedAt, task.StartedAt)))
 }
 
-// polystrataPhaseElapsed formats elapsed time like download ETAs ("2m 14s") and ticks each second.
+func formatPolystrataPhaseElapsedFor(loc string, elapsed time.Duration) string {
+	return l10n.Tf(loc, "common.elapsed.running", "duration", formatDownloadETA(max(1, elapsed.Seconds())))
+}
+
+func (s *viewState) polystrataPhaseElapsedSignal(startedAt string) (*ui.Signal[string], string) {
+	loc := contextLocale()
+	return liveElapsedSignal(safeCurrentContext(), startedAt, func(elapsed time.Duration) string {
+		return formatPolystrataPhaseElapsedFor(loc, elapsed)
+	}, nil)
+}
+
+// polystrataPhaseElapsed formats elapsed time like download ETAs ("2m 14s") without scheduling rebuilds.
 func (s *viewState) polystrataPhaseElapsed(startedAt string) string {
-	c := ui.Current()
 	started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(startedAt))
 	if err != nil {
 		return ""
 	}
 	elapsed := max(time.Duration(0), s.currentClock().Sub(started))
-	cancel := c.After(time.Second-(elapsed%time.Second), func() { s.notifyAsync() })
-	ui.OnCleanup(cancel)
-	return trf("common.elapsed.running", "duration", formatDownloadETA(max(1, elapsed.Seconds())))
+	return formatPolystrataPhaseElapsedFor(contextLocale(), elapsed)
 }
 
 // polystrataByteStatusParts returns bytes · rate · ETA, or nil when the phase reports no bytes.

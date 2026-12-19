@@ -20,19 +20,24 @@ func (h *windowSignalHub) installPressGuard(c *ui.Context) {
 	}
 	h.pressHooked = true
 	wp := weak.Make(c)
-	design.AddWindowInputObserver(func(ev ui.InputEvent) {
-		switch ev.Kind {
-		case ui.InputPointerDown:
-			h.beginRootPressHold()
-		case ui.InputPointerUp:
-			h.scheduleEndRootPressHold(wp.Value())
+	// Attach root observers from c.Post (no transient reactive owner) so
+	// root.ObserveInput's cleanup never binds to a collapsible child branch
+	// such as a sidebar ui.Show section.
+	c.Post(func() {
+		if wp.Value() == nil {
+			return
 		}
-	})
-	design.AddWindowLeaveObserver(func() {
-		h.scheduleEndRootPressHold(wp.Value())
-	})
-	ui.OnCleanup(func() {
-		h.pressHooked = false
+		design.AddWindowInputObserver(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				h.beginRootPressHold()
+			case ui.InputPointerUp:
+				h.scheduleEndRootPressHold(wp.Value())
+			}
+		})
+		design.AddWindowLeaveObserver(func() {
+			h.scheduleEndRootPressHold(wp.Value())
+		})
 	})
 }
 

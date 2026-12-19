@@ -187,10 +187,27 @@ func (s *viewState) renderSweepSavePresetForm(rec core.SweepRecord, item core.Sw
 				studioTextBox(&r.saveNameDraft, design.TextBoxOptions{Placeholder: sweepDefaultPresetName(rec.ID)}).Style(style.Width(style.Fill)).Ref(&r.saveInputFocus)
 			},
 		})
+		overwriteVisible := func() bool {
+			trimmed := strings.TrimSpace(draftSig.Get())
+			return trimmed != "" && r.saveConfirmOverwrite && s.sweepPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trimmed)
+		}
+		ui.DynamicOn(overwriteVisible, func(show bool) {
+			collapseReveal(fmt.Sprintf("sweep-save-overwrite-%d", item.Index), show, 0, func() {
+				ui.Dynamic(func() {
+					trimmed := strings.TrimSpace(draftSig.Get())
+					noticeBanner(noticeBannerOptions{
+						Key:          fmt.Sprintf("sweep-save-overwrite-%d-notice", item.Index),
+						Kind:         stateWarning,
+						Size:         bannerCompact,
+						Message:      trf("sweep.preset.overwrite_prompt", "name", trimmed),
+						NoTransition: true,
+					})
+				})
+			})
+		})
 		ui.Dynamic(func() {
 			trimmed := strings.TrimSpace(draftSig.Get())
 			confirmOverwrite := trimmed != "" && r.saveConfirmOverwrite && s.sweepPresetExists(rec.NodeID, item.Request.Model, item.Request.Engine, trimmed)
-			compactNoticeReveal(fmt.Sprintf("sweep-save-overwrite-%d", item.Index), confirmOverwrite, 0, stateWarning, trf("sweep.preset.overwrite_prompt", "name", trimmed))
 			dialogActionsRow(func() {
 				outlineButton(tr("common.cancel")).OnClick(func() { r.saveItemIndex, r.saveConfirmOverwrite, r.saveError = -1, false, ""; s.notify() })
 				btnLabel := tr(pick(confirmOverwrite, "sweep.preset.confirm_overwrite", "sweep.preset.save_button"))

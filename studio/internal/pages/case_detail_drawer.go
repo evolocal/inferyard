@@ -81,12 +81,79 @@ func caseModalIconButton(variant design.ButtonVariant, icon func() *ui.SVG, icon
 	})
 }
 
-func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetailItem, onClose func()) {
-	if !open {
-		return
-	}
+type caseDetailModalStateKey struct{ key string }
 
+type caseDetailModalState struct {
+	openSig       *ui.Signal[bool]
+	lastSynced    bool
+	controlsShown bool
+	onClose       func()
+	gen           uint64
+	scrolls       map[string]*ui.ScrollState
+}
+
+func (m *caseDetailModalState) scrollState(scrollKey string) *ui.ScrollState {
+	if m == nil || scrollKey == "" {
+		return ui.NewScrollState()
+	}
+	if m.scrolls == nil {
+		m.scrolls = map[string]*ui.ScrollState{}
+	}
+	if st, ok := m.scrolls[scrollKey]; ok && st != nil {
+		return st
+	}
+	st := ui.NewScrollState()
+	m.scrolls[scrollKey] = st
+	return st
+}
+
+func (s *viewState) syncCaseDetailModalState(modalKey string, open bool, onClose func()) *caseDetailModalState {
+	st := pageWindowState(caseDetailModalStateKey{key: modalKey}, func() caseDetailModalState {
+		return caseDetailModalState{openSig: ui.NewSignal(open).OwnedWrite(), lastSynced: open}
+	})
+	if st == nil {
+		return &caseDetailModalState{openSig: ui.NewSignal(open).OwnedWrite(), lastSynced: open, onClose: onClose}
+	}
+	if st.openSig == nil {
+		st.openSig = ui.NewSignal(open).OwnedWrite()
+		st.lastSynced = open
+	}
+	st.gen++
+	myGen := st.gen
+	st.onClose = onClose
+	ui.OnCleanup(func() {
+		if st.gen == myGen {
+			st.onClose = nil
+		}
+	})
+	if !open {
+		st.controlsShown = false
+		clear(st.scrolls)
+	}
+	st.lastSynced = open
+	if st.openSig.Peek() != open {
+		st.openSig.Set(open)
+	}
+	watchChanges(st.openSig.Get, func(next, _ bool) {
+		if next == st.lastSynced {
+			return
+		}
+		st.lastSynced = next
+		if !next {
+			st.controlsShown = false
+			clear(st.scrolls)
+			if fn := st.onClose; fn != nil {
+				fn()
+			}
+			s.notify()
+		}
+	})
+	return st
+}
+
+func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetailItem, onClose func()) {
 	t := tokens()
+	st := s.syncCaseDetailModalState(modalKey, open, onClose)
 	sz := currentWindowSize()
 	winW, winH := sz.Width, sz.Height
 	if winW <= 0 {
@@ -104,56 +171,66 @@ func (s *viewState) caseDetailDrawer(modalKey string, open bool, item caseDetail
 	modalW := pick(winW >= 860, min(float32(940), max(float32(720), winW-80)), min(float32(640), max(float32(360), winW-80)))
 	maxModalH := min(float32(680), max(float32(340), winH-96))
 
+	var respBuf *design.StreamBuffer
+	if open && (hasResponse || showExpected) {
+		respBuf = s.syncCaseResponseBuffer(item)
+	}
+
 	ariaTitle := tr("detail.case_drawer.title")
 	headerTitle := cmp.Or(item.CaseID, ariaTitle)
-	requestRecede()
+	dialogKey := "case-detail-modal"
+	if modalKey != "" {
+		dialogKey = "case-detail-modal-" + modalKey
+	}
 
 	closeModal := func() {
-		if onClose != nil {
-			onClose()
+		st.lastSynced = false
+		st.controlsShown = false
+		clear(st.scrolls)
+		if st.openSig.Peek() {
+			st.openSig.Set(false)
+		}
+		if fn := st.onClose; fn != nil {
+			fn()
 		}
 		s.notify()
 	}
 
-	ui.Overlay(func() {
-		ui.Box().Key(modalKey+"-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Background(t.Color.Backdrop), scrimTransition(motionPreview))
-		back := ui.Row().Key(modalKey).Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space.Inset.Page)).Modal()
-		back.OnClick(closeModal).OverlayShortcut(0, ui.KeyEscape, closeModal)
+	studioDialogSig(st.openSig, design.DialogOptions{Key: dialogKey, Label: ariaTitle, Inset: t.Space.Inset.Page}, modalW, func(panel ui.Element) {
+		panel.Key(modalKey).Style(
+			style.Width(modalW),
+			style.Height(maxModalH),
+			style.Padding(0),
+			style.Gap(0),
+			style.Overflow(style.Clip),
+		)
 		if item.OnPrev != nil {
 			onPrev := item.OnPrev
-			back.OverlayShortcut(ui.Alt, ui.KeyLeft, func() {
+			panel.OverlayShortcut(ui.Alt, ui.KeyLeft, func() {
 				onPrev()
 				s.notify()
 			})
 		}
 		if item.OnNext != nil {
 			onNext := item.OnNext
-			back.OverlayShortcut(ui.Alt, ui.KeyRight, func() {
+			panel.OverlayShortcut(ui.Alt, ui.KeyRight, func() {
 				onNext()
 				s.notify()
 			})
 		}
-		back.Children(func() {
-			panel := applyShadow(
-				ui.Column().Lang(uiLang()).Role(ui.RoleDialog).Label(ariaTitle).
-					Style(style.Width(modalW), style.MaxWidth(style.Percent(94)), style.Height(maxModalH), style.Padding(0), style.Gap(0), style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault), style.Radius(t.Radius.Modal), style.Overflow(style.Clip), style.TextColor(t.Color.FgPrimary)),
-				t.Elevation.LG,
-			)
-			panel.OnClick(func() {})
-			panel.Children(func() {
-				s.caseModalHeader(headerTitle, item, closeModal)
-				cardDivider().Style(style.NoShrink(true))
-				s.caseModalBody(caseModalBodySpec{
-					item: item, hasPrompt: hasPrompt, hasResponse: hasResponse,
-					showExpected: showExpected, split: split, maxModalH: maxModalH,
-				})
-			})
-			previewEntrance(panel)
+		animateControls := !st.controlsShown
+		st.controlsShown = true
+		s.caseModalHeader(headerTitle, item, animateControls, closeModal)
+		cardDivider().Style(style.NoShrink(true))
+		s.caseModalBody(caseModalBodySpec{
+			item: item, hasPrompt: hasPrompt, hasResponse: hasResponse,
+			showExpected: showExpected, split: split, maxModalH: maxModalH,
+			respBuf: respBuf, state: st,
 		})
 	})
 }
 
-func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, onClose func()) {
+func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, animateControls bool, onClose func()) {
 	t := tokens()
 	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page), style.Background(t.Color.Elevated)).Children(func() {
 		vGrow(t.Space.Rel.Tight, func() {
@@ -188,7 +265,11 @@ func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, onC
 			}).Style(style.MinHeight(rowMinH))
 		})
 
-		studioTooltipGroup(previewControlsEntrance(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))), func() {
+		controlsRow := ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight))
+		if animateControls {
+			previewControlsEntrance(controlsRow)
+		}
+		studioTooltipGroup(controlsRow, func() {
 			if item.Total > 1 {
 				counterW := tabularSampleWidth(fmt.Sprintf("%d / %d", item.Total, item.Total), t.Type.Caption, 400)
 				hCenter(t.Space.Rel.Tight, func() {
@@ -220,223 +301,4 @@ func (s *viewState) caseModalHeader(headerTitle string, item caseDetailItem, onC
 			}
 		})
 	})
-}
-
-func casePromptMissingKey(isReport bool) string {
-	return pick(isReport, "detail.case_drawer.prompt_unavailable", "detail.case_drawer.prompt_missing")
-}
-
-type caseModalBodySpec struct {
-	item         caseDetailItem
-	hasPrompt    bool
-	hasResponse  bool
-	showExpected bool
-	split        bool
-	maxModalH    float32
-}
-
-type casePaneSpec struct {
-	icon      func() *ui.SVG
-	color     style.Color
-	titleKey  string
-	copyKey   string
-	body      string
-	muted     bool
-	scrollKey string
-	streamKey string
-	streamBuf *design.StreamBuffer
-	padStart  float32
-	padEnd    float32
-	padBottom float32
-}
-
-func caseResponseStyle(item caseDetailItem) (func() *ui.SVG, style.Color, style.Color) {
-	accentKind, responseIcon := stateActive, remixicon.CircleCheck
-	if item.HasQualityBadge {
-		accentKind = item.QualityKind
-		if item.QualityKind == stateDanger {
-			responseIcon = remixicon.CircleAlert
-		}
-	}
-	expectedColor := semanticAccentColor(stateScale(stateSuccess))
-	responseColor := semanticAccentColor(stateScale(accentKind))
-	return responseIcon, responseColor, expectedColor
-}
-
-func (s *viewState) caseModalBody(spec caseModalBodySpec) {
-	t := tokens()
-	if !spec.hasPrompt && !spec.hasResponse && !spec.showExpected {
-		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(t.Space.Inset.Page)).Children(func() {
-			infoBanner(tr(casePromptMissingKey(spec.item.IsReport)))
-		})
-		return
-	}
-	if spec.split {
-		s.caseModalSplitBody(spec)
-		return
-	}
-	s.caseModalSingleBody(spec)
-}
-
-func (s *viewState) caseModalSplitBody(spec caseModalBodySpec) {
-	t := tokens()
-	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
-	respBuf := s.syncCaseResponseBuffer(spec.item)
-	bodyRow := ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Stretch), style.Gap(0))
-	bodyH := bodyRow.LayoutBounds().H
-	if bodyH <= 0 {
-		bodyH = bodyRow.Bounds().H
-	}
-	if bodyH <= 0 {
-		headerChrome := t.Space.Rel.Section*2 + badgeRowMinHeight()*2 + t.Space.Rel.Atomic + 3
-		bodyH = max(float32(200), spec.maxModalH-headerChrome)
-	}
-	bodyRow.Children(func() {
-		ui.Column().Style(style.Grow(42), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(t.Color.Sunken)).Children(func() {
-			s.renderCasePane(casePaneSpec{
-				icon: remixicon.FileText, color: t.Color.FgTertiary,
-				titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
-				body: spec.item.Prompt, scrollKey: "case-prompt-scroll-" + spec.item.Key,
-				padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Surface, padBottom: t.Space.Inset.Surface,
-			})
-		})
-		cardVerticalDivider()
-		ui.Column().Style(style.Grow(58), style.MinWidth(0), style.Height(style.Fill), style.MinHeight(0), style.Background(t.Color.Surface)).Children(func() {
-			showResponse := spec.hasResponse || spec.showExpected
-			if showResponse {
-				respBody, respMuted, respBufVal := caseResponseDisplay(spec, respBuf)
-				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-					s.renderCasePane(casePaneSpec{
-						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
-						body: respBody, muted: respMuted, scrollKey: "case-response-scroll-" + spec.item.Key,
-						streamKey: spec.item.Key, streamBuf: respBufVal,
-						padStart: t.Space.Inset.Surface, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Surface,
-					})
-				})
-			}
-			if spec.showExpected {
-				cardDivider().Style(style.NoShrink(true))
-				expectedBox := ui.Column().Style(style.Width(style.Fill), style.MinHeight(0), style.Background(t.Color.Sunken), style.MaxHeight(max(float32(96), bodyH*0.42)), style.Shrink(1))
-				expectedBox.Children(func() {
-					s.renderCasePane(casePaneSpec{
-						icon: remixicon.CircleCheck, color: expectedColor,
-						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
-						body: spec.item.ExpectedAnswer, scrollKey: "case-expected-scroll-" + spec.item.Key,
-						padStart: t.Space.Inset.Surface, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Surface,
-					})
-				})
-			}
-		})
-	})
-}
-
-func (s *viewState) caseModalSingleBody(spec caseModalBodySpec) {
-	t := tokens()
-	responseIcon, responseColor, expectedColor := caseResponseStyle(spec.item)
-	respBuf := s.syncCaseResponseBuffer(spec.item)
-	body := func() {
-		vStack(0, func() {
-			if spec.hasPrompt {
-				ui.Column().Style(style.Width(style.Fill), style.MinHeight(124), style.Background(t.Color.Sunken)).Children(func() {
-					s.renderCasePane(casePaneSpec{
-						icon: remixicon.FileText, color: t.Color.FgTertiary,
-						titleKey: "detail.case_drawer.prompt_title", copyKey: "detail.case_drawer.copy_prompt",
-						body: spec.item.Prompt, padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
-					})
-				})
-			} else {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(t.Space.Inset.Surface, t.Space.Inset.Page)).Children(func() {
-					infoBanner(tr(casePromptMissingKey(spec.item.IsReport)))
-				})
-			}
-			showResponse := spec.hasResponse || spec.showExpected
-			if showResponse {
-				if spec.hasPrompt {
-					cardDivider()
-				}
-				respBody, respMuted, respBufVal := caseResponseDisplay(spec, respBuf)
-				ui.Column().Style(style.Width(style.Fill), style.MinHeight(124), style.Background(t.Color.Surface)).Children(func() {
-					s.renderCasePane(casePaneSpec{
-						icon: responseIcon, color: responseColor,
-						titleKey: "detail.case_drawer.response_title", copyKey: "detail.case_drawer.copy_response",
-						body: respBody, muted: respMuted, streamKey: spec.item.Key, streamBuf: respBufVal,
-						padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
-					})
-				})
-			}
-			if spec.showExpected {
-				cardDivider()
-				ui.Column().Style(style.Width(style.Fill), style.MinHeight(104), style.Background(t.Color.Sunken)).Children(func() {
-					s.renderCasePane(casePaneSpec{
-						icon: remixicon.CircleCheck, color: expectedColor,
-						titleKey: "detail.case_drawer.expected_title", copyKey: "detail.case_drawer.copy_expected",
-						body: spec.item.ExpectedAnswer, padStart: t.Space.Inset.Page, padEnd: t.Space.Inset.Page, padBottom: t.Space.Inset.Page,
-					})
-				})
-			}
-		})
-	}
-	if respBuf != nil {
-		renderStreamedScrollWrap("case-single-scroll-"+spec.item.Key, respBuf, body)
-		return
-	}
-	ui.ScrollView().Key("case-single-scroll-"+spec.item.Key).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(body)
-}
-
-func caseResponseDisplay(spec caseModalBodySpec, respBuf *design.StreamBuffer) (string, bool, *design.StreamBuffer) {
-	if spec.hasResponse || (respBuf != nil && respBuf.Streaming()) {
-		return spec.item.Response, false, respBuf
-	}
-	return tr("detail.case_drawer.response_empty"), true, nil
-}
-
-func (s *viewState) renderCasePane(spec casePaneSpec) {
-	t := tokens()
-	s.casePaneHeader(spec)
-	content := func() {
-		col := ui.Column().Style(style.Width(style.Fill), style.PaddingStart(spec.padStart), style.PaddingEnd(spec.padEnd), style.PaddingBottom(spec.padBottom))
-		if spec.streamBuf != nil {
-			col.Busy(spec.streamBuf.Streaming() || !spec.streamBuf.Settled())
-		}
-		col.Children(func() {
-			if spec.streamBuf == nil {
-				bodyColor := t.Color.FgPrimary
-				if spec.muted {
-					bodyColor = t.Color.FgTertiary
-				}
-				ui.Text(spec.body).Style(style.FontSize(t.Type.Body), style.TextColor(bodyColor)).Selectable()
-				return
-			}
-			renderStreamedBodyWithWait(
-				"case-resp-"+cmp.Or(spec.streamKey, spec.scrollKey),
-				spec.streamBuf,
-				ui.Font{Family: geistFontFamily, Size: t.Type.Body, Lang: uiLang()},
-				t.Color.FgPrimary,
-				tr("chat.wait.thinking"),
-			)
-		})
-	}
-	if spec.scrollKey != "" {
-		if spec.streamBuf == nil {
-			ui.ScrollView().Key(spec.scrollKey).Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(content)
-			return
-		}
-		renderStreamedScrollWrap(spec.scrollKey, spec.streamBuf, content)
-		return
-	}
-	content()
-}
-
-func (s *viewState) casePaneHeader(spec casePaneSpec) {
-	t := tokens()
-	hRow(t.Space.Rel.Tight, func() {
-		design.Icon(spec.icon).Style(style.Width(13), style.Height(13), style.TextColor(spec.color), style.NoShrink(true)).Role(ui.RoleNone)
-		truncText(tr(spec.titleKey), t.Type.Caption, 700, t.Color.FgSecondary, false).Style(style.Grow(1))
-		copyDisabled := spec.muted || strings.TrimSpace(spec.body) == "" || (spec.streamBuf != nil && spec.streamBuf.Streaming())
-		caseModalIconButton(design.ButtonGhost, remixicon.Copy, 14, tr(spec.copyKey), copyDisabled).OnClick(func() {
-			s.copyCaseText(spec.body)
-			s.notify()
-		})
-	}).Style(style.PaddingTop(t.Space.Inset.Surface), style.PaddingBottom(t.Space.Inset.NestedX), style.PaddingStart(spec.padStart), style.PaddingEnd(spec.padEnd))
 }

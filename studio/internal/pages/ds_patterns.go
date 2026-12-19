@@ -29,6 +29,10 @@ func compactNoticeReveal(key string, show bool, gap float32, kind stateKind, mes
 }
 
 func compactListRowCard(key string, build func(iconR float32) listRowOptions, extra func(rowR float32)) {
+	compactListRowCardWithSubtitleSignal(key, nil, build, extra)
+}
+
+func compactListRowCardWithSubtitleSignal(key string, subtitleSig *ui.Signal[string], build func(iconR float32) listRowOptions, extra func(rowR float32)) {
 	t := tokens()
 	cardEl, rowR := compactCard(ui.Column().Key(key).Style(style.Width(style.Fill)), t.Space.Inset.ControlY)
 	iconR := concentricRadius(rowR, t.Space.Rel.Tight)
@@ -36,11 +40,112 @@ func compactListRowCard(key string, build func(iconR float32) listRowOptions, ex
 		opts := build(iconR)
 		opts.Radius = rowR
 		opts.BoldTitle = true
-		listRow(opts)
+		listRowWithSubtitleSignal(opts, subtitleSig)
 		if extra != nil {
 			extra(rowR)
 		}
 	})
+}
+
+func listRowWithSubtitleSignal(opts listRowOptions, subtitleSig *ui.Signal[string]) ui.Element {
+	if subtitleSig == nil {
+		return listRow(opts)
+	}
+	t := tokens()
+	radius := opts.Radius
+	if radius <= 0 {
+		radius = concentricRadius(t.Radius.Inset, t.Space.Rel.Atomic)
+	}
+	var bgAttr style.Attr
+	switch {
+	case opts.Selected:
+		bgAttr = style.Background(t.Color.AccentSelection)
+	case opts.OnClick != nil:
+		bgAttr = style.Hover(style.Background(t.Color.SurfaceHover))
+	}
+	row := ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Group), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(radius), bgAttr).Label(opts.Title)
+	rowW := containerWidth(row, 0)
+	wrapTrailing := opts.Trailing != nil && compactForWidth(rowW, 560)
+	if opts.OnClick != nil {
+		row.Role(ui.RoleButton).Focusable().OnClick(opts.OnClick)
+	}
+	var titleEl, subEl ui.Element
+	row.Children(func() {
+		if opts.Leading != nil {
+			opts.Leading()
+		}
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
+			titleEl, subEl = renderListRowTextColumnSignal(opts, subtitleSig, wrapTrailing, rowW)
+			if opts.Trailing != nil {
+				ui.Row().Style(style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(opts.Trailing)
+			}
+		})
+	})
+	attachListRowSignalTooltips(row, titleEl, subEl, opts, subtitleSig)
+	return row
+}
+
+func renderListRowTextColumnSignal(opts listRowOptions, subtitleSig *ui.Signal[string], wrapTrailing bool, rowW float32) (titleEl, subEl ui.Element) {
+	t := tokens()
+	minTitleW := pick(wrapTrailing, float32(180), float32(140))
+	if !opts.BoldTitle && opts.Title != "" {
+		boldW := boldStableWidth(opts.Title, t.Type.Body)
+		capW := max(minTitleW, rowW*0.55)
+		if boldW > minTitleW {
+			minTitleW = min(boldW, capW)
+		}
+	}
+	ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(minTitleW), style.MaxWidth(style.Percent(100)), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+		titleAttrs := []style.Attr{style.FontSize(t.Type.Body), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)}
+		if opts.Selected || opts.BoldTitle {
+			titleAttrs = append(titleAttrs, style.FontWeight(style.Bold))
+		}
+		titleEl = ui.Text(opts.Title).Style(titleAttrs...)
+		if opts.MiddleTruncate {
+			titleEl.TruncateMiddle()
+		}
+		subEl = ui.Textf("%s", subtitleSig).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+		if opts.MiddleTruncate {
+			subEl.TruncateMiddle()
+		}
+	})
+	return titleEl, subEl
+}
+
+func attachListRowSignalTooltips(row, titleEl, subEl ui.Element, opts listRowOptions, subtitleSig *ui.Signal[string]) {
+	t := tokens()
+	titleWeight := 400
+	if opts.Selected || opts.BoldTitle {
+		titleWeight = 700
+	}
+	if opts.OnClick != nil {
+		var titleCut, subCut ui.Reader[bool]
+		if titleEl.Valid() {
+			titleCut = titleEl.Truncated()
+		}
+		if subEl.Valid() {
+			subCut = subEl.Truncated()
+		}
+		ui.Dynamic(func() {
+			var tips []string
+			if titleCut != nil && titleCut.Get() {
+				tips = append(tips, opts.Title)
+			}
+			if subCut != nil && subCut.Get() {
+				if sub := subtitleSig.Peek(); sub != "" {
+					tips = append(tips, sub)
+				}
+			}
+			if len(tips) > 0 {
+				studioTooltip(row, strings.Join(tips, "\n"))
+			}
+		})
+		return
+	}
+	studioTooltipIfTruncated(titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
+	if initial := subtitleSig.Peek(); initial != "" {
+		studioTooltipIfTruncated(subEl, initial, initial, t.Type.Caption, false)
+	}
 }
 
 func (s *viewState) copyToClipboard(text, copiedMsg, failedMsg string, onCopied func()) {

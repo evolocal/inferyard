@@ -169,7 +169,7 @@ func (s *viewState) localEngineRegistrationView() {
 	})
 	collapseReveal("engine-installations-list", len(s.settings.Settings.EngineInstallations) > 0, t.Space.Rel.Atomic, func() {
 		list := applyMaterial(ui.Column().Key("engine-installations-box").Style(style.Width(style.Fill), style.BorderWidth(1), style.BorderColor(t.Color.BorderSubtle), style.Padding(t.Space.Inset.ControlY), style.Gap(t.Space.Rel.Atomic)), materialSunken)
-		items := beginStaggerList(list, t.Space.Rel.Atomic)
+		items := beginStaggerList("local-engines-installations-list", t.Space.Rel.Atomic)
 		list.Children(func() {
 			for i, path := range s.settings.Settings.EngineInstallations {
 				items.item("inst-"+path, func() {

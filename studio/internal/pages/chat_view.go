@@ -59,6 +59,7 @@ func (s *viewState) pollChatStreamStatusChange(sess *core.ChatSession) bool {
 func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
 	c := ui.Current()
 	now := c.Now()
+	scSt := s.chat.scrollState()
 	settleDur := design.MotionAccordion.Dur(design.MotionAccordion.Tokens().Duration) + 40*time.Millisecond
 	if activeStreaming || changed {
 		if motionAnimated() {
@@ -67,7 +68,7 @@ func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
 			s.chat.followSettleUntil = now
 		}
 	}
-	s.chat.scrollState().ScrollTo(0, math.MaxFloat32, ui.Animation{})
+	scSt.ScrollTo(0, math.MaxFloat32, ui.Animation{})
 	if activeStreaming {
 		return
 	}
@@ -80,17 +81,25 @@ func (s *viewState) settleChatAutoFollow(activeStreaming, changed bool) {
 	}
 	if s.chat.followSettleUntil.IsZero() {
 		s.chat.followSettleUntil = now.Add(settleDur)
-		cancel := c.After(16*time.Millisecond, func() { s.notify() })
-		ui.OnCleanup(cancel)
+	}
+	if !now.Before(s.chat.followSettleUntil) {
+		s.chat.autoFollow = false
+		s.chat.followSettleUntil = time.Time{}
 		return
 	}
-	if now.Before(s.chat.followSettleUntil) {
-		cancel := c.After(16*time.Millisecond, func() { s.notify() })
-		ui.OnCleanup(cancel)
-		return
-	}
-	s.chat.autoFollow = false
-	s.chat.followSettleUntil = time.Time{}
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if !s.chat.autoFollow || s.chat.followSettleUntil.IsZero() {
+			return false
+		}
+		scSt.ScrollTo(0, math.MaxFloat32, ui.Animation{})
+		if !f.Now.Before(s.chat.followSettleUntil) {
+			s.chat.autoFollow = false
+			s.chat.followSettleUntil = time.Time{}
+			return false
+		}
+		return true
+	})
+	ui.OnCleanup(loop.Stop)
 }
 
 func (s *viewState) chatActiveSessionAnimating(sess *core.ChatSession) bool {
@@ -129,7 +138,8 @@ func (s *viewState) renderChatMessagesStage() {
 			s.chat.autoFollow = true
 		}
 		s.chat.lastScrollY, s.chat.lastScrollMaxY = curY, curMaxY
-		if activeStreaming && s.chat.autoFollow && curMaxY > curY+1 {
+		settling := s.chat.autoFollow && !s.chat.followSettleUntil.IsZero()
+		if (activeStreaming || settling) && s.chat.autoFollow && curMaxY > curY+1 {
 			scSt.ScrollTo(0, math.MaxFloat32, ui.Animation{})
 		}
 	})

@@ -69,7 +69,7 @@ func (s *viewState) downloadsView(scope downloadsScope) {
 		return
 	}
 	list := ui.Column().Key("downloads-task-list").Style(style.Width(style.Fill))
-	items := beginStaggerList(list, 0)
+	items := beginStaggerList("downloads-task-list", 0)
 	list.Children(func() {
 		for idx, item := range tasks {
 			itemKey := cmp.Or(item.TaskId, fmt.Sprintf("idx-%d-%s", idx, item.OutName))

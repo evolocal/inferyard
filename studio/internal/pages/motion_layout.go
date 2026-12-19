@@ -62,17 +62,14 @@ func springPeak(stiffness, damping float64) (peak float64, at time.Duration) {
 	return design.SpringPeak(stiffness, damping)
 }
 func panelSpring() ui.Animation { return design.PanelSpring() }
-func beginViewSwap(host ui.Element, key string, order int, horizontal bool) viewSwap {
-	return design.BeginViewSwap(host, key, order, horizontal)
-}
 func beginViewSwapKeyed(slot, key string, order int, horizontal bool) viewSwap {
 	return design.BeginViewSwapKeyed(slot, key, order, horizontal)
 }
 func tabPanel(key string, index int, gap float32, fn func()) {
 	design.TabPanel(key, index, gap, fn)
 }
-func beginStaggerList(host ui.Element, gap float32) *staggerList {
-	return &staggerList{inner: design.BeginStaggerList(host, gap)}
+func beginStaggerList(key string, gap float32) *staggerList {
+	return &staggerList{inner: design.BeginStaggerListKeyed(key, gap)}
 }
 func componentFoldKeyed(key, title string, fn func()) {
 	design.FoldKeyed(key, title, fn)

@@ -54,8 +54,7 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 			searchQueryBox(&lb.filters.Query, tr("community.leaderboard.search_placeholder"), 240).
 				Key("lb-search").
 				Style(style.Grow(1), style.MinWidth(180))
-			suiteDraft := bindSettingDraft(lb.filters.Suite, func(v string) {
-				lb.filters.Suite = v
+			bindSignal(&lb.filters.Suite, false, func(v string) {
 				if !isOSOpsSuite(v) && isLeaderboardOSSortKey(lb.filters.SortKey) {
 					lb.filters.SortKey = leaderboardSortPassRate
 					lb.filters.SortAsc = false
@@ -66,7 +65,7 @@ func (s *viewState) renderLeaderboardFilterBar(lb *leaderboardUIState, opts lead
 			suiteLabels := make([]string, 0, len(opts.Suites)+1)
 			suiteLabels = append(suiteLabels, allSuitesLabel)
 			suiteLabels = append(suiteLabels, opts.Suites...)
-			renderLeaderboardSelect("lb-suite", tr("community.leaderboard.filter.suite"), suiteDraft,
+			renderLeaderboardSelect("lb-suite", tr("community.leaderboard.filter.suite"), &lb.filters.Suite,
 				allSuitesLabel, opts.Suites, nil, leaderboardToolbarSelectWidth(132, suiteLabels...))
 			renderLeaderboardSortControls(&lb.filters.SortKey, &lb.filters.SortAsc, isOSOpsSuite(lb.filters.Suite), resetPage)
 			trigger := renderLeaderboardFiltersTrigger(secondaryCount, openSig)
@@ -124,31 +123,31 @@ func (s *viewState) renderLeaderboardFiltersPopover(anchor ui.Element, openSig *
 					})
 				}
 				renderPopoverField(tr("community.leaderboard.filter.hardware"), func() {
-					hwDraft := bindSettingDraft(lb.filters.Hardware, func(v string) { lb.filters.Hardware = v; lb.page = 0 })
-					renderLeaderboardSelect("lb-hw", tr("community.leaderboard.filter.hardware"), hwDraft,
+					bindSignal(&lb.filters.Hardware, false, func(string) { lb.page = 0 })
+					renderLeaderboardSelect("lb-hw", tr("community.leaderboard.filter.hardware"), &lb.filters.Hardware,
 						tr("community.leaderboard.filter.all_hardware"), opts.Hardwares, opts.HWLabels, 0)
 				})
 				renderPopoverField(tr("community.leaderboard.filter.engine"), func() {
-					engDraft := bindSettingDraft(lb.filters.Engine, func(v string) { lb.filters.Engine = v; lb.page = 0 })
-					renderLeaderboardSelect("lb-engine", tr("community.leaderboard.filter.engine"), engDraft,
+					bindSignal(&lb.filters.Engine, false, func(string) { lb.page = 0 })
+					renderLeaderboardSelect("lb-engine", tr("community.leaderboard.filter.engine"), &lb.filters.Engine,
 						tr("community.leaderboard.filter.all_engines"), opts.Engines, nil, 0)
 				})
 				renderPopoverField(tr("community.leaderboard.filter.quant"), func() {
-					quantDraft := bindSettingDraft(lb.filters.Quant, func(v string) { lb.filters.Quant = v; lb.page = 0 })
-					renderLeaderboardSelect("lb-quant", tr("community.leaderboard.filter.quant"), quantDraft,
+					bindSignal(&lb.filters.Quant, false, func(string) { lb.page = 0 })
+					renderLeaderboardSelect("lb-quant", tr("community.leaderboard.filter.quant"), &lb.filters.Quant,
 						tr("community.leaderboard.filter.all_quants"), opts.Quants, nil, 0)
 				})
 				renderPopoverField(tr("community.leaderboard.filter.reasoning"), func() {
-					reasoningDraft := bindSettingDraft(lb.filters.Reasoning, func(v string) { lb.filters.Reasoning = v; lb.page = 0 })
-					segmentedControl(tr("community.leaderboard.filter.reasoning"), reasoningDraft, []design.NativeSelectOption[string]{
+					bindSignal(&lb.filters.Reasoning, false, func(string) { lb.page = 0 })
+					segmentedControl(tr("community.leaderboard.filter.reasoning"), &lb.filters.Reasoning, []design.NativeSelectOption[string]{
 						{Value: leaderboardReasonAll, Label: tr("community.leaderboard.reasoning.all")},
 						{Value: leaderboardReasonOn, Label: tr("community.leaderboard.reasoning.on")},
 						{Value: leaderboardReasonOff, Label: tr("community.leaderboard.reasoning.off")},
 					}).Key("lb-reasoning")
 				})
 				renderPopoverField(tr("community.leaderboard.filter.group"), func() {
-					groupDraft := bindSettingDraft(lb.filters.GroupBy, func(v string) { lb.filters.GroupBy = v; lb.page = 0 })
-					renderLeaderboardGroupSelect(groupDraft, 0)
+					bindSignal(&lb.filters.GroupBy, false, func(string) { lb.page = 0 })
+					renderLeaderboardGroupSelect(&lb.filters.GroupBy, 0)
 				})
 				cardDivider()
 				ui.Row().Style(style.Width(style.Fill), style.Justify(style.End)).Children(func() {
@@ -228,11 +227,7 @@ func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, showOSSorts b
 		richSelectOption[string]{Value: leaderboardSortLatency, Label: tr("community.leaderboard.sort.latency")},
 		richSelectOption[string]{Value: leaderboardSortDate, Label: tr("community.leaderboard.sort.date")},
 	)
-	sortDraft := bindSettingDraft(*sortKey, func(next string) {
-		if next == *sortKey {
-			return
-		}
-		*sortKey = next
+	bindSignal(sortKey, false, func(next string) {
 		*sortAsc = next == leaderboardSortMemory || next == leaderboardSortLatency
 		if onChanged != nil {
 			onChanged()
@@ -245,7 +240,7 @@ func renderLeaderboardSortControls(sortKey *string, sortAsc *bool, showOSSorts b
 	sortW := leaderboardToolbarSelectWidth(132, sortLabels...)
 	ui.Box().Key("lb-sort-wrap").Style(style.Width(sortW), style.NoShrink(true)).Children(func() {
 		renderStudioSelect(studioSelectSpec[string]{
-			Key: "lb-sort", Name: tr("community.leaderboard.filter.sort"), Selected: sortDraft, Options: options, MinPopupW: max(sortW, 168),
+			Key: "lb-sort", Name: tr("community.leaderboard.filter.sort"), Selected: sortKey, Options: options, MinPopupW: max(sortW, 168),
 		})
 	})
 	dirLabel := tr(pick(*sortAsc, "community.leaderboard.sort.asc", "community.leaderboard.sort.desc"))

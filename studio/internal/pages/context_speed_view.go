@@ -208,7 +208,7 @@ func applySpeedResult(task *speedTask, result inferyard.ContextSpeedResult) {
 	}
 }
 
-func speedElapsedRow(r *speedTask, elapsed string, pct int, embedBar bool) {
+func speedElapsedRow(r *speedTask, elapsedSig *ui.Signal[string], elapsedStatic string, pct int, embedBar bool) {
 	t := tokens()
 	ui.Row().Key("speed-elapsed-"+r.id).Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)).Children(func() {
 		ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -220,8 +220,10 @@ func speedElapsedRow(r *speedTask, elapsed string, pct int, embedBar bool) {
 		})
 		ui.Text(trf("speed.task.completed_count", "completed", r.completed)).Style(style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.NoShrink(true), style.SingleLine(true))
 		ui.Box().Style(style.MinWidth(elapsedPillMinWidth() + tabularSampleWidth("· ", t.Type.Caption, 400))).Children(func() {
-			if elapsed != "" {
-				captionNum("· " + elapsed).Style(style.SingleLine(true))
+			if elapsedSig != nil {
+				captionNumSignal(elapsedSig).Style(style.SingleLine(true))
+			} else if elapsedStatic != "" {
+				captionNum(elapsedStatic).Style(style.SingleLine(true))
 			}
 		})
 		if embedBar {

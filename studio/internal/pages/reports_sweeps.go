@@ -124,7 +124,7 @@ func (s *viewState) sweepsReportsTabView() {
 		multiNode := len(s.nodes.snapshots) > 1 || slices.ContainsFunc(s.sweeps, func(rec core.SweepRecord) bool {
 			return cmp.Or(strings.TrimSpace(rec.NodeID), core.LocalNodeID) != core.LocalNodeID
 		})
-		staggerColumn("", t.Space.Rel.Group, func(items *staggerList) {
+		staggerColumn("reports-sweeps-list", t.Space.Rel.Group, func(items *staggerList) {
 			for _, rec := range s.sweeps {
 				recCopy := rec
 				items.item("report-sweep-"+recCopy.ID, func() { s.renderReportSweepCard(recCopy, multiNode) })

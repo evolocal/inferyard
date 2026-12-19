@@ -236,7 +236,7 @@ func TestWindowStateSurvivesRepeatedRefreshes(t *testing.T) {
 		label := tr("services.params.advanced_fold")
 		tt := reactiveTester(s, func() {
 			host := ui.Column()
-			beginViewSwap(host, "services", 2, false)
+			beginViewSwapKeyed("test.services", "services", 2, false)
 			host.Children(func() {
 				componentFoldKeyed("service-params-advanced", label, func() { ui.Text("check-panel") })
 			})
