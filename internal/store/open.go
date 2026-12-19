@@ -220,28 +220,77 @@ func isSQLiteBusyError(err error) bool {
 }
 
 // queryJournalMode executes a journal_mode PRAGMA with bounded jittered retry on transient
-// SQLITE_BUSY / SQLITE_LOCKED errors. SQLite skips busy_timeout during SHARED->EXCLUSIVE
-// upgrades (such as two connections concurrently switching a fresh DB to WAL), so explicit
-// retry up to busyBudget is required.
-func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyBudget time.Duration) (string, error) {
+// SQLITE_BUSY / SQLITE_LOCKED errors within a single shared deadline (earlier of ctx and
+// busyMS). SQLite skips busy_timeout during SHARED->EXCLUSIVE and RESERVED upgrades (such as
+// concurrent fresh WAL opens), while tightening PRAGMA busy_timeout to the remaining budget on
+// retries prevents SQLite's internal wait from stacking past BusyTimeoutMS while preserving
+// SQLITE_BUSY error identity.
+func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyMS int) (string, error) {
+	busyBudget := time.Duration(busyMS) * time.Millisecond
 	deadline := time.Now().Add(busyBudget)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+
+	conn, err := writer.Conn(ctx)
+	if err != nil {
+		return "", err
+	}
+	adjustedTimeout := false
+	defer func() {
+		if adjustedTimeout {
+			restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+			_, _ = conn.ExecContext(restoreCtx, fmt.Sprintf("PRAGMA busy_timeout = %d;", busyMS))
+			restoreCancel()
+		}
+		_ = conn.Close()
+	}()
+
 	backoff := 5 * time.Millisecond
-	for {
-		var mode string
-		err := writer.QueryRowContext(ctx, stmt).Scan(&mode)
-		if err == nil || !isSQLiteBusyError(err) {
-			return mode, err
+	var lastBusyErr error
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
 		remaining := time.Until(deadline)
-		if remaining <= 0 || ctx.Err() != nil {
+		if remaining <= 0 {
+			if lastBusyErr != nil {
+				return "", lastBusyErr
+			}
+			return "", context.DeadlineExceeded
+		}
+		if attempt > 0 || remaining < busyBudget {
+			remMS := max(int(remaining/time.Millisecond), 1)
+			if remMS < busyMS {
+				if _, pErr := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout = %d;", remMS)); pErr == nil {
+					adjustedTimeout = true
+				}
+			}
+		}
+
+		var mode string
+		err := conn.QueryRowContext(ctx, stmt).Scan(&mode)
+		if err == nil {
+			return mode, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if !isSQLiteBusyError(err) {
 			return "", err
+		}
+		lastBusyErr = err
+
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			return "", lastBusyErr
 		}
 		wait := min(backoff+time.Duration(rand.IntN(5))*time.Millisecond, remaining)
 		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return "", err
+			return "", ctx.Err()
 		case <-timer.C:
 		}
 		backoff = min(backoff*2, 50*time.Millisecond)
@@ -249,18 +298,17 @@ func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyBudg
 }
 
 func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, opts OpenOptions, busyMS int) (string, error) {
-	busyBudget := time.Duration(busyMS) * time.Millisecond
 	var mode string
 	var err error
 	if opts.forceJournalModeForTest != "" {
 		mode = opts.forceJournalModeForTest
 	} else {
-		mode, err = queryJournalMode(ctx, writer, "PRAGMA journal_mode = WAL;", busyBudget)
+		mode, err = queryJournalMode(ctx, writer, "PRAGMA journal_mode = WAL;", busyMS)
 	}
 	if err == nil && strings.EqualFold(mode, "wal") {
 		return "wal", nil
 	}
-	if err != nil && (isSQLiteBusyError(err) || ctx.Err() != nil) {
+	if err != nil && (isSQLiteBusyError(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil) {
 		return "", fmt.Errorf("store: configure journal_mode=WAL (%s): %w", absPath, err)
 	}
 	if !opts.AllowDeleteFallback {
@@ -269,7 +317,7 @@ func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, o
 		}
 		return "", fmt.Errorf("%w (%s): got mode %q", ErrWALUnsupported, absPath, mode)
 	}
-	fallback, fbErr := queryJournalMode(ctx, writer, "PRAGMA journal_mode = DELETE;", busyBudget)
+	fallback, fbErr := queryJournalMode(ctx, writer, "PRAGMA journal_mode = DELETE;", busyMS)
 	if fbErr != nil {
 		return "", fmt.Errorf("store: fallback journal_mode=DELETE failed: %w", fbErr)
 	}
