@@ -239,7 +239,7 @@ func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *core.
 
 	var recentEvents []string
 	if s.feedbackMatchesActiveNode(node, isLocal) {
-		recentEvents = s.feedbackRecentEventsSnapshot()
+		recentEvents = s.feedbackRecentEventsSnapshot(node.Record.NodeID)
 	}
 	in := community.FeedbackDiagnosticsInput{
 		Client:        community.FeedbackSourceStudio,

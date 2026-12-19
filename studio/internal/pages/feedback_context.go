@@ -28,25 +28,15 @@ func (s *viewState) buildStudioFeedbackContext(node core.NodeSnapshot, isLocal b
 			ctx["subtab"] = subtab
 		}
 		s.populateFeedbackNetworkContext(ctx)
+		s.populateActiveSelectionAndSpeedContext(ctx, node, isLocal)
 	}
 	if isLocal {
-		if matchesActive {
-			s.populateLocalSelectionAndSpeedContext(ctx)
-		}
 		s.populateLocalRuntimeContext(ctx)
 		return ctx
 	}
 	ctx["remote_online"] = node.Online
 	if transport := strings.TrimSpace(node.Record.Transport); transport != "" {
 		ctx["remote_transport"] = transport
-	}
-	if matchesActive && canonicalPageID(s.selected) == "benchmarks" && s.speed != nil && s.speed.selected {
-		if s.speed.context > 0 {
-			ctx["speed_context_tier"] = s.speed.context
-		}
-		if cur := s.activeSpeedCurrent(); cur != nil {
-			populateSpeedTaskContext(ctx, cur)
-		}
 	}
 	s.populateRemoteRuntimeContext(ctx, node)
 	return ctx
@@ -107,7 +97,7 @@ func (s *viewState) populateFeedbackNetworkContext(ctx map[string]any) {
 	}
 }
 
-func (s *viewState) populateLocalSelectionAndSpeedContext(ctx map[string]any) {
+func (s *viewState) populateActiveSelectionAndSpeedContext(ctx map[string]any, node core.NodeSnapshot, isLocal bool) {
 	if s.engine != "" {
 		if eng, ok := s.findEngineAsset(s.engine); ok {
 			if eng.Family != "" {
@@ -124,8 +114,13 @@ func (s *viewState) populateLocalSelectionAndSpeedContext(ctx map[string]any) {
 			}
 		}
 	}
+	var (
+		selectedModel core.ModelAsset
+		hasModel      bool
+	)
 	if s.model != "" {
 		if model, ok := s.findModelAsset(s.model); ok {
+			selectedModel, hasModel = model, true
 			if model.Format != "" {
 				ctx["selected_model_format"] = model.Format
 			}
@@ -139,10 +134,16 @@ func (s *viewState) populateLocalSelectionAndSpeedContext(ctx map[string]any) {
 		if s.speed.context > 0 {
 			ctx["speed_context_tier"] = s.speed.context
 		}
-		if reason := strings.TrimSpace(s.speedStartBlockReason()); reason != "" {
+		var blockReason string
+		if isLocal {
+			blockReason = s.speedStartBlockReason()
+		} else {
+			blockReason = s.remoteSpeedBlockReason(node, selectedModel, hasModel)
+		}
+		if reason := strings.TrimSpace(blockReason); reason != "" {
 			ctx["speed_block_reason"] = reason
 		}
-		if cur := s.localSpeedCurrent(); cur != nil {
+		if cur := s.activeSpeedCurrent(); cur != nil {
 			populateSpeedTaskContext(ctx, cur)
 		}
 	}
@@ -153,9 +154,6 @@ func populateSpeedTaskContext(ctx map[string]any, cur *speedTask) {
 		ctx["speed_task_stage"] = speedStageWireNames[cur.stage]
 	}
 	ctx["speed_task_completed"] = cur.completed
-	if strings.TrimSpace(cur.reason) != "" {
-		ctx["speed_task_reason"] = cur.reason
-	}
 }
 
 func (s *viewState) populateLocalRuntimeContext(ctx map[string]any) {

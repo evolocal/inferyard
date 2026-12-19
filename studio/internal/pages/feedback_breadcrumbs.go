@@ -10,15 +10,19 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-const maxFeedbackBreadcrumbs = 40
+const (
+	maxFeedbackBreadcrumbs      = 40
+	maxFeedbackBreadcrumbScopes = 16
+)
 
 type feedbackBreadcrumbRing struct {
-	mu        sync.Mutex
-	items     []string
-	lastEntry string
+	mu         sync.Mutex
+	byNode     map[string][]string
+	lastByNode map[string]string
+	nodeOrder  []string
 }
 
-func (r *feedbackBreadcrumbRing) record(kind, detail string) {
+func (r *feedbackBreadcrumbRing) record(nodeID, kind, detail string) {
 	if r == nil {
 		return
 	}
@@ -26,6 +30,7 @@ func (r *feedbackBreadcrumbRing) record(kind, detail string) {
 	if kind == "" {
 		return
 	}
+	scope := core.CanonicalNodeID(nodeID)
 	detail = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(detail, "\r", " "), "\n", " "))
 	body := kind
 	if detail != "" {
@@ -34,89 +39,88 @@ func (r *feedbackBreadcrumbRing) record(kind, detail string) {
 	stamp := time.Now().UTC().Format("15:04:05Z") + " " + body
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.lastEntry == body {
+	if r.byNode == nil {
+		r.byNode = map[string][]string{}
+		r.lastByNode = map[string]string{}
+	}
+	if r.lastByNode[scope] == body {
 		return
 	}
-	r.lastEntry = body
-	r.items = append(r.items, stamp)
-	if len(r.items) > maxFeedbackBreadcrumbs {
-		r.items = append([]string(nil), r.items[len(r.items)-maxFeedbackBreadcrumbs:]...)
+	if _, exists := r.byNode[scope]; !exists {
+		r.nodeOrder = append(r.nodeOrder, scope)
+		for len(r.nodeOrder) > maxFeedbackBreadcrumbScopes {
+			evict := r.nodeOrder[0]
+			r.nodeOrder = r.nodeOrder[1:]
+			delete(r.byNode, evict)
+			delete(r.lastByNode, evict)
+		}
 	}
+	r.lastByNode[scope] = body
+	items := append(r.byNode[scope], stamp)
+	if len(items) > maxFeedbackBreadcrumbs {
+		items = append([]string(nil), items[len(items)-maxFeedbackBreadcrumbs:]...)
+	}
+	r.byNode[scope] = items
 }
 
-func (r *feedbackBreadcrumbRing) snapshot() []string {
+func (r *feedbackBreadcrumbRing) snapshot(nodeID string) []string {
 	if r == nil {
 		return nil
 	}
+	scope := core.CanonicalNodeID(nodeID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.items) == 0 {
+	items := r.byNode[scope]
+	if len(items) == 0 {
 		return nil
 	}
-	return append([]string(nil), r.items...)
+	return append([]string(nil), items...)
 }
 
-func (s *viewState) recordFeedbackEvent(kind, detail string) {
+func (s *viewState) recordFeedbackEventForNode(nodeID, kind, detail string) {
 	if s == nil {
 		return
 	}
-	s.feedbackEvents.record(kind, detail)
+	s.feedbackEvents.record(nodeID, kind, detail)
 }
 
-func (s *viewState) feedbackRecentEventsSnapshot() []string {
+func (s *viewState) feedbackRecentEventsSnapshot(nodeID string) []string {
 	if s == nil {
 		return nil
 	}
-	return s.feedbackEvents.snapshot()
+	return s.feedbackEvents.snapshot(nodeID)
 }
 
 func (s *viewState) recordBusEventsForFeedback(events []core.Event) {
 	for _, ev := range events {
-		if kind, detail, ok := summarizeCoreEventForFeedback(ev); ok {
-			s.recordFeedbackEvent(kind, detail)
+		if nodeID, kind, detail, ok := summarizeCoreEventForFeedback(ev); ok {
+			s.recordFeedbackEventForNode(nodeID, kind, detail)
 		}
 	}
 }
 
-func summarizeCoreEventForFeedback(ev core.Event) (string, string, bool) {
+func summarizeCoreEventForFeedback(ev core.Event) (nodeID, kind, detail string, ok bool) {
 	switch ev.Type {
 	case "download.state":
-		return summarizeDownloadEventForFeedback(ev.Data)
+		kind, detail, ok = summarizeDownloadEventForFeedback(ev.Data)
+		return core.LocalNodeID, kind, detail, ok
 	case "run.state":
-		return summarizeRunEventForFeedback(ev.Data)
+		kind, detail, ok = summarizeRunEventForFeedback(ev.Data)
+		return core.LocalNodeID, kind, detail, ok
 	case "engine.state":
-		return summarizeEngineEventForFeedback(ev.Data)
-	case "service.exit":
-		return summarizeServiceExitEventForFeedback(ev.Data)
+		kind, detail, ok = summarizeEngineEventForFeedback(ev.Data)
+		return core.LocalNodeID, kind, detail, ok
+	case "service.exited":
+		kind, detail, ok = summarizeServiceExitedEventForFeedback(ev.Data)
+		return core.LocalNodeID, kind, detail, ok
 	case "node.job.updated":
-		if nodeJobEventProgressOnly(ev.Data) {
-			return "", "", false
-		}
-		var doc struct {
-			Job *feedbackRunEventTask `json:"job"`
-		}
-		if err := json.Unmarshal(ev.Data, &doc); err != nil || doc.Job == nil {
-			return "", "", false
-		}
-		detail := summarizeRunEventTask(doc.Job)
-		if detail == "" {
-			return "", "", false
-		}
-		return "node.job", detail, true
-	case "node.switched":
-		var doc struct {
-			NodeID string `json:"node_id"`
-		}
-		_ = json.Unmarshal(ev.Data, &doc)
-		target := "remote"
-		if doc.NodeID == "" || doc.NodeID == core.LocalNodeID {
-			target = "local"
-		}
-		return "node.switched", target, true
-	case "node.service.exited", "settings.updated", "assets.updated", "engine.updates":
-		return ev.Type, "", true
+		return summarizeRemoteJobEventForFeedback(ev.Data)
+	case "node.service.exited":
+		return summarizeRemoteServiceExitedEventForFeedback(ev.Data)
+	case "settings.updated", "assets.updated", "engine.updates":
+		return core.LocalNodeID, ev.Type, "", true
 	default:
-		return "", "", false
+		return "", "", "", false
 	}
 }
 
@@ -183,6 +187,24 @@ func summarizeRunEventForFeedback(raw json.RawMessage) (string, string, bool) {
 	return "run", detail, true
 }
 
+func summarizeRemoteJobEventForFeedback(raw json.RawMessage) (string, string, string, bool) {
+	if nodeJobEventProgressOnly(raw) {
+		return "", "", "", false
+	}
+	var doc struct {
+		NodeID string                `json:"node_id"`
+		Job    *feedbackRunEventTask `json:"job"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil || strings.TrimSpace(doc.NodeID) == "" || doc.Job == nil {
+		return "", "", "", false
+	}
+	detail := summarizeRunEventTask(doc.Job)
+	if detail == "" {
+		return "", "", "", false
+	}
+	return core.CanonicalNodeID(doc.NodeID), "node.job", detail, true
+}
+
 func summarizeEngineEventForFeedback(raw json.RawMessage) (string, string, bool) {
 	var doc struct {
 		Engine *struct {
@@ -215,15 +237,41 @@ func summarizeEngineEventForFeedback(raw json.RawMessage) (string, string, bool)
 	return "engine", strings.Join(parts, " "), true
 }
 
-func summarizeServiceExitEventForFeedback(raw json.RawMessage) (string, string, bool) {
+type feedbackExitNotice struct {
+	Hint      string `json:"hint"`
+	ExitCode  *int   `json:"exit_code"`
+	WhileAway bool   `json:"while_away"`
+}
+
+func summarizeExitNoticeFields(n *feedbackExitNotice) string {
+	if n == nil {
+		return ""
+	}
+	parts := appendNonEmpty(nil, n.Hint)
+	if n.ExitCode != nil {
+		parts = append(parts, fmt.Sprintf("exit=%d", *n.ExitCode))
+	}
+	if n.WhileAway {
+		parts = append(parts, "while_away")
+	}
+	return strings.Join(parts, " ")
+}
+
+func summarizeServiceExitedEventForFeedback(raw json.RawMessage) (string, string, bool) {
 	var doc struct {
-		Reason   string `json:"reason"`
-		ExitCode *int   `json:"exit_code"`
+		Notice *feedbackExitNotice `json:"notice"`
 	}
 	_ = json.Unmarshal(raw, &doc)
-	parts := appendNonEmpty(nil, doc.Reason)
-	if doc.ExitCode != nil {
-		parts = append(parts, fmt.Sprintf("exit=%d", *doc.ExitCode))
+	return "service.exited", summarizeExitNoticeFields(doc.Notice), true
+}
+
+func summarizeRemoteServiceExitedEventForFeedback(raw json.RawMessage) (string, string, string, bool) {
+	var doc struct {
+		NodeID string              `json:"node_id"`
+		Notice *feedbackExitNotice `json:"notice"`
 	}
-	return "service.exit", strings.Join(parts, " "), true
+	if err := json.Unmarshal(raw, &doc); err != nil || strings.TrimSpace(doc.NodeID) == "" {
+		return "", "", "", false
+	}
+	return core.CanonicalNodeID(doc.NodeID), "node.service.exited", summarizeExitNoticeFields(doc.Notice), true
 }
