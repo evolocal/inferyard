@@ -16,6 +16,10 @@ const (
 	// before emitting a standalone interval, preventing 1-tick request_end bursts
 	// from spiking to 100% while keeping 1-vCPU 100ms intervals standalone-resolved.
 	minExternalCPUTicks int64 = 10
+	// minMacOSExternalCPUTicks applies the same 10-tick (0.1 CPU-second) floor to
+	// macOS host_statistics(HOST_CPU_LOAD_INFO), whose XNU counters advance in
+	// 100Hz (10,000 us) ticks before scaling to microseconds.
+	minMacOSExternalCPUTicks int64 = 100_000
 	// defaultCoalesceSpanCapNS bounds multi-sample sub-resolution coalescing to at
 	// least 1s when no smaller frozen policy window is provided, so short valid
 	// telemetry intervals (e.g. intervalMS=20) still accumulate enough ticks to
@@ -150,8 +154,15 @@ func isCoalescibleSubResolutionReason(reason string) bool {
 	return reason == "" || reason == "zero_host_interval" || reason == "host_process_counter_skew"
 }
 
-func isSubResolutionLinuxStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
-	if macos || !prev.known || !cur.known {
+func minExternalCPUSpanTicks(macos bool) int64 {
+	if macos {
+		return minMacOSExternalCPUTicks
+	}
+	return minExternalCPUTicks
+}
+
+func isSubResolutionStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
+	if !prev.known || !cur.known {
 		return false
 	}
 	if cur.bootID != prev.bootID || cur.hz != prev.hz {
@@ -163,12 +174,12 @@ func isSubResolutionLinuxStep(prev, cur externalCPUSample, rawGapNS int64, macos
 	if externalCPUCounterRegressed(prev, cur) {
 		return false
 	}
-	total, _, reason := computeExternalCPUSpan(prev, cur, false)
-	return total < minExternalCPUTicks && isCoalescibleSubResolutionReason(reason)
+	total, _, reason := computeExternalCPUSpan(prev, cur, macos)
+	return total < minExternalCPUSpanTicks(macos) && isCoalescibleSubResolutionReason(reason)
 }
 
 // appendSubResolutionExternalCPU partitions a maximal contiguous run of sub-resolution
-// Linux steps [runStart..runEnd] into valid bins (total >= minExternalCPUTicks and
+// tick-quantized steps [runStart..runEnd] into valid bins (total >= minTicks and
 // width <= maxCoalesceNS). Backward reachability preserves minimal earlier bins while
 // rebalancing trailing boundaries when a full-coverage partition exists, without ever
 // crossing into standalone full-resolution intervals, gaps, or counter errors.
@@ -177,7 +188,9 @@ func appendSubResolutionExternalCPU(
 	samples []externalCPUSample,
 	runStart, runEnd int,
 	maxCoalesceNS float64,
+	macos bool,
 ) []map[string]any {
+	minTicks := minExternalCPUSpanTicks(macos)
 	n := runEnd - runStart
 	cumTicks := make([]int64, n+1)
 	for k := 0; k < n; k++ {
@@ -198,7 +211,7 @@ func appendSubResolutionExternalCPU(
 	lo := n + 1
 	hi := n
 	for j := n - 1; j >= 0; j-- {
-		for lo-1 > j && cumTicks[lo-1]-cumTicks[j] >= minExternalCPUTicks {
+		for lo-1 > j && cumTicks[lo-1]-cumTicks[j] >= minTicks {
 			lo--
 		}
 		for hi > j && float64(samples[runStart+hi].at-samples[runStart+j].at) > maxCoalesceNS {
@@ -206,7 +219,7 @@ func appendSubResolutionExternalCPU(
 		}
 		if lo <= hi {
 			for k := nextTrue[lo]; k <= hi; k = nextTrue[k+1] {
-				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], macos); r == "" {
 					canCover[j] = true
 					nextEnd[j] = k
 					break
@@ -229,10 +242,10 @@ func appendSubResolutionExternalCPU(
 				if float64(samples[runStart+k].at-samples[runStart+j].at) > maxCoalesceNS {
 					break
 				}
-				if cumTicks[k]-cumTicks[j] < minExternalCPUTicks {
+				if cumTicks[k]-cumTicks[j] < minTicks {
 					continue
 				}
-				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], false); r == "" {
+				if _, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+k], macos); r == "" {
 					endIdx = k
 					break
 				}
@@ -242,7 +255,7 @@ func appendSubResolutionExternalCPU(
 			for m := j + 1; m < endIdx; m++ {
 				intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
 			}
-			_, pct, _ := computeExternalCPUSpan(samples[runStart+j], samples[runStart+endIdx], false)
+			_, pct, _ := computeExternalCPUSpan(samples[runStart+j], samples[runStart+endIdx], macos)
 			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+endIdx], pct, ""))
 			j = endIdx
 			continue
@@ -254,7 +267,7 @@ func appendSubResolutionExternalCPU(
 		for m := j + 1; m < lim; m++ {
 			intervals = append(intervals, externalCPUIntervalRow(samples[runStart+j].at, samples[runStart+m], nil, "coalesced_sub_resolution"))
 		}
-		_, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+lim], false)
+		_, _, r := computeExternalCPUSpan(samples[runStart+j], samples[runStart+lim], macos)
 		if r == "" {
 			r = "below_resolution_interval"
 		}
@@ -346,13 +359,13 @@ func reduceExternalCPU(
 			i++
 			continue
 		}
-		if isSubResolutionLinuxStep(prev, cur, rawGapNS, macos) {
+		if isSubResolutionStep(prev, cur, rawGapNS, macos) {
 			runStart := i - 1
 			runEnd := i
-			for runEnd+1 < len(samples) && isSubResolutionLinuxStep(samples[runEnd], samples[runEnd+1], rawGapNS, macos) {
+			for runEnd+1 < len(samples) && isSubResolutionStep(samples[runEnd], samples[runEnd+1], rawGapNS, macos) {
 				runEnd++
 			}
-			intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, runEnd, maxCoalesceNS)
+			intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, runEnd, maxCoalesceNS, macos)
 			i = runEnd + 1
 			continue
 		}
