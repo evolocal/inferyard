@@ -279,6 +279,7 @@ func studioToasts() {
 			parts.Root.IgnoreInput(true)
 		}
 		pausedFn := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }
+		countdown := newToastCountdownState(data)
 		pill := parts.Root.Style(
 			style.MaxWidth(560), style.Overflow(style.Clip), style.BorderWidth(1), style.Origin(0.5, 0), pillAnim, exitAttr,
 			style.Dynamic(func() style.Attr {
@@ -296,7 +297,7 @@ func studioToasts() {
 		ui.Themed(themeSig.Get).Style(style.Background(style.Transparent), style.MinWidth(0)).Children(func() {
 			ui.DynamicOn(themeKeySig.Get, func(k toastThemeKey) {
 				hCenter(tokensSig.Peek().Space.Rel.Tight, func() {
-					studioToastIcon(data, pausedFn, k.reduced)
+					studioToastIcon(data, pausedFn, k.reduced, countdown)
 					studioToastBody(parts, data, k.reduced)
 				}).Style(style.MinWidth(0))
 			})
@@ -315,7 +316,7 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg style.Color
 	}
 }
 
-func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool) {
+func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, countdown *toastCountdownState) {
 	t := tokens()
 	iconTransition := style.Of(
 		ui.Animate(&ui.Transition{
@@ -359,7 +360,7 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool) {
 		slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).
 			Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerRadius), style.Align(style.Center), style.Justify(style.Center), iconTransition)
 		if data.Kind == toastKindAction {
-			slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, reduced) })
+			slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, reduced, countdown) })
 			return
 		}
 		bg, fg, glyph := toastIconColorsAndGlyph(t, data.Kind)

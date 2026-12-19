@@ -238,3 +238,79 @@ func TestFullShellToastTracksStudioThemeAndDarkSwitch(t *testing.T) {
 		t.Fatalf("new dark toast fill = #%02X%02X%02X, want Studio #242934", got.R, got.G, got.B)
 	}
 }
+
+func TestHoveredUndoPreservesCountdownAcrossDarkSwitch(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageZhHans))
+
+	s := readyState("overview")
+	var view func()
+	s.shell, view = sidebar.NewHeadless(s.shellOptions("Studio"))
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		s.updateWindow = func(f func()) { c.Post(f) }
+		view()
+	}, 1280, 900)
+	defer tt.Close()
+	settleFrames(tt)
+
+	toastCountdownText := func(title string) string {
+		t.Helper()
+		texts := tt.Texts()
+		for i := 0; i+1 < len(texts); i++ {
+			if texts[i] == title {
+				return texts[i+1]
+			}
+		}
+		t.Fatalf("missing toast title %q in texts=%v", title, texts)
+		return ""
+	}
+
+	s.updateView(func() {
+		s.enqueueActionToast("undo-theme-ring", "已移除引擎注册", "撤销", "已恢复引擎注册", 6*time.Second, func() {})
+	})
+	settleFrames(tt) // advances 1s -> 5s remaining
+	requireTexts(t, tt, "已移除引擎注册", "撤销")
+
+	// Advance 3s more in sub-second ticks so countdown reaches 2s remaining (4s elapsed of 6s).
+	for range 12 {
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := toastCountdownText("已移除引擎注册"); got != "2" {
+		t.Fatalf("countdown before hover = %q, want 2", got)
+	}
+
+	// Hover the Undo button (pausing countdown), trigger sync s.notify(), then switch to dark mode while hovered.
+	undoRect := requireFind(t, tt, "撤销")
+	tt.MoveTo(undoRect.Center())
+	tt.Frame()
+	s.updateView(func() {})
+	settleFrames(tt)
+	if got := toastCountdownText("已移除引擎注册"); got != "2" {
+		t.Fatalf("countdown after hovered notify = %q, want 2", got)
+	}
+
+	tt.SetDark(true)
+	settleFrames(tt)
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if got := toastCountdownText("已移除引擎注册"); got != "2" {
+		t.Fatalf("dark mode switch while hovered changed countdown to %q, want 2", got)
+	}
+
+	// Moving the pointer away resumes the remaining ~2s countdown and dismisses on schedule.
+	tt.MoveTo(ui.Point{X: 10, Y: 850})
+	tt.Frame()
+	for range 4 {
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+	}
+	if got := toastCountdownText("已移除引擎注册"); got != "1" {
+		t.Fatalf("countdown 1s after unhover = %q, want 1", got)
+	}
+	for range 8 {
+		tt.Advance(250 * time.Millisecond)
+		tt.Frame()
+	}
+	requireNoTexts(t, tt, "已移除引擎注册")
+}

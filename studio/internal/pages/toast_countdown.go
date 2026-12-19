@@ -15,16 +15,27 @@ type toastCountdownState struct {
 	lastFrame time.Time
 }
 
-func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool) {
+func newToastCountdownState(data toastRenderData) *toastCountdownState {
+	now := frameNow()
+	return &toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
+}
+
+func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool, cd *toastCountdownState) {
 	c := ui.Current()
-	t, now := tokens(), frameNow()
+	t := tokens()
 	total := data.Duration
 	if total <= 0 {
 		total = 6 * time.Second
 	}
-	cd := &toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
-	secsSig := ui.NewSignal(max(1, int(math.Ceil(total.Seconds()))))
-	paused := false
+	if cd == nil || cd.phase != data.Phase {
+		cd = newToastCountdownState(data)
+	}
+	paused := ui.Untrack(pausedFn)
+	if paused {
+		cd.lastFrame = c.Now()
+	}
+	remainingInit := max(0, total-cd.elapsed)
+	secsSig := ui.NewSignal(max(1, int(math.Ceil(remainingInit.Seconds()))))
 	var cancelTimer func()
 	clearTimer := func() {
 		if cancelTimer != nil {
@@ -72,8 +83,14 @@ func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced boo
 	ui.Effect(func() {
 		nextPaused := pausedFn()
 		if nextPaused != paused {
+			tNow := c.Now()
+			if !paused && !cd.lastFrame.IsZero() {
+				if delta := tNow.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
+					cd.elapsed += delta
+				}
+			}
 			paused = nextPaused
-			cd.lastFrame = c.Now()
+			cd.lastFrame = tNow
 			if paused {
 				clearTimer()
 			} else {
