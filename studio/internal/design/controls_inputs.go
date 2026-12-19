@@ -249,7 +249,6 @@ type SwitchOptions struct {
 type switchDrag struct {
 	pressed, grab, moved, carry, suppressClick bool
 	x, from, pos                               float32
-	at                                         time.Time
 	cancelTap                                  func()
 }
 
@@ -348,7 +347,7 @@ func handleSwitchPointer(c *ui.Context, on *ui.Signal[bool], sw, row ui.Element,
 		from := boolToFloat(on.Peek())
 		left := switchInset + from*travel
 		grab := travel > 0 && ev.X >= left-switchInset && ev.X <= left+kw+switchInset
-		*drag = switchDrag{pressed: true, grab: grab, x: ev.X, from: from, pos: from, at: c.Now()}
+		*drag = switchDrag{pressed: true, grab: grab, x: ev.X, from: from, pos: from}
 		if grab {
 			drag.cancelTap = c.After(switchTap, func() {
 				if drag.pressed && drag.grab {
@@ -373,7 +372,7 @@ func handleSwitchPointer(c *ui.Context, on *ui.Signal[bool], sw, row ui.Element,
 			return
 		}
 		drag.clearTap()
-		moved, grab, pos, at := drag.moved, drag.grab, drag.pos, drag.at
+		moved, pos := drag.moved, drag.pos
 		drag.pressed, drag.grab, drag.moved = false, false, false
 		if ev.Kind == ui.PointerCancel {
 			*drag = switchDrag{}
@@ -381,12 +380,11 @@ func handleSwitchPointer(c *ui.Context, on *ui.Signal[bool], sw, row ui.Element,
 			held.Set(0)
 			return
 		}
-		inside := ev.X >= 0 && ev.X <= b.W && ev.Y >= 0 && ev.Y <= b.H
 		if !moved {
-			drag.suppressClick = inside && grab && c.Now().Sub(at) >= switchTap
 			held.Set(0)
 			return
 		}
+		inside := ev.X >= 0 && ev.X <= b.W && ev.Y >= 0 && ev.Y <= b.H
 		drag.suppressClick, drag.carry = inside, true
 		next := pos >= 0.5
 		if next != on.Peek() {
