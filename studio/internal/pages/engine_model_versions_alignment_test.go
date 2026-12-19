@@ -284,7 +284,7 @@ func TestModelDrawerAndBatchPanelButtonAlignment(t *testing.T) {
 		s.modelsTab = modelsTabInstalled
 		s.device.Snapshot = json.RawMessage(testAppleSiliconSnapshot)
 
-		tt := renderThemed(s.view, 1100, 800)
+		tt := renderThemed(s.view, 1360, 800)
 		defer tt.Close()
 		settleFrames(tt)
 
