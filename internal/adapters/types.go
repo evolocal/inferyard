@@ -186,21 +186,10 @@ func (s *ResponseState) Terminal(now int64, errCategory string, overrideState st
 	return out
 }
 
-var (
-	monoOrigin = time.Now()
-	monoBaseNS = computeMonoBaseNS(monoOrigin)
-)
-
-func computeMonoBaseNS(t time.Time) int64 {
-	if ns := t.UnixNano(); ns >= 1_000_000_000 {
-		return ns
-	}
-	return 1_000_000_000
-}
-
-// MonotonicNS returns a strictly monotonic positive nanosecond timestamp.
+// MonotonicNS returns a strictly monotonic positive nanosecond timestamp
+// sharing the process-wide evidence monotonic clock origin.
 func MonotonicNS() int64 {
-	return monoBaseNS + time.Since(monoOrigin).Nanoseconds()
+	return evidence.MonotonicNS()
 }
 
 func resolveClock(c ClockFunc) ClockFunc {

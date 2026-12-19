@@ -162,9 +162,7 @@ func NewSafetyGuard(cfg map[string]any, journal *evidence.TrialJournal, opts Saf
 	}
 	clockNS := opts.ClockNS
 	if clockNS == nil {
-		start := time.Now()
-		base := start.UnixNano()
-		clockNS = func() int64 { return base + time.Since(start).Nanoseconds() }
+		clockNS = evidence.MonotonicNS
 	}
 	nowUTC := opts.NowUTC
 	if nowUTC == nil {
