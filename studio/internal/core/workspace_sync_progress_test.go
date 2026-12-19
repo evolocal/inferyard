@@ -237,7 +237,16 @@ func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testi
 		must(t, err)
 		sharedTime := time.Now().Add(-5 * time.Second).Truncate(time.Second)
 		for _, root := range []string{wsA, wsB} {
-			for _, rel := range []string{"preparation.json", "bundles", filepath.Join("bundles", "zh-core.json")} {
+			for _, rel := range []string{
+				"preparation.json",
+				filepath.Join("bundles", "zh-core.json"),
+				"bundles",
+				"preflight",
+				"candidates",
+				"bound",
+				"results",
+				"reports",
+			} {
 				must(t, os.Chtimes(filepath.Join(root, rel), sharedTime, sharedTime))
 			}
 		}
@@ -253,6 +262,12 @@ func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testi
 		must(t, err)
 		if firstResp.Progress == nil || firstResp.Progress.Workspace != canonA {
 			t.Fatalf("expected first ProgressCached workspace=%q, got %+v", canonA, firstResp.Progress)
+		}
+		sParent.caches.mu.Lock()
+		parentCached := sParent.caches.progress != nil
+		sParent.caches.mu.Unlock()
+		if !parentCached {
+			t.Fatal("expected initial parent-symlink ProgressCached response to populate cache")
 		}
 
 		must(t, os.Remove(parentLink))
