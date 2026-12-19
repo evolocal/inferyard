@@ -294,10 +294,6 @@ func catalogVariantForEngine(v inferyard.ModelCatalogVariant, eng core.EngineAss
 
 // Keep the catalog's hardware-ranked order without mutating its cached slices.
 // Cards, counts, search and the variant drawer all use the same projection.
-func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, engines []core.EngineAsset) (inferyard.ModelCatalogFamily, bool) {
-	return catalogFamilyForEngineOnPlatform(fam, family, engines, false)
-}
-
 func catalogFamilyForEngineOnPlatform(fam inferyard.ModelCatalogFamily, family string, engines []core.EngineAsset, targetDarwin bool) (inferyard.ModelCatalogFamily, bool) {
 	if family == "" || family == "all" {
 		return fam, true

@@ -85,7 +85,7 @@ func TestEnginesDerivedCacheSupportedModelsAndRecommendationsInvalidate(t *testi
 		// Drop all variants from the last family that matched llama-cpp (keeping len & first family identical).
 		changed := false
 		for i := len(mutSnap.Families) - 1; i >= 1; i-- {
-			if _, ok := catalogFamilyForEngine(mutSnap.Families[i], "llama-cpp", s.registry.Engines); ok {
+			if _, ok := catalogFamilyForEngineOnPlatform(mutSnap.Families[i], "llama-cpp", s.registry.Engines, s.activeTargetIsDarwin()); ok {
 				mutSnap.Families[i].Variants = nil
 				mutSnap.Families[i].BestVariant = inferyard.ModelCatalogVariant{}
 				changed = true

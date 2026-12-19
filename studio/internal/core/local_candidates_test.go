@@ -248,12 +248,13 @@ func TestPrepareLocalCandidatesStrataQwen4GGUFAndMismatchGuard(t *testing.T) {
 	mustWriteFile(t, filepath.Join(termDir, "tools", "iq_pack.py"), []byte("# pack\n"), 0o644)
 	mustWriteFile(t, filepath.Join(strataRoot, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 
-	engSub := "0.1.84-linux-x86_64-cuda"
+	engSub, engBackend := "0.1.84-linux-x86_64-cuda", "cuda"
 	if runtime.GOOS == "darwin" {
-		engSub = "0.1.84-macos-arm64-metal"
+		engSub, engBackend = "0.1.84-macos-arm64-metal", "metal"
 	}
 	q4Dir := filepath.Join(strataRoot, "components", "shapes", "q4_lite", "engine", engSub)
 	mustWriteFile(t, filepath.Join(q4Dir, "strata"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	mustWriteFile(t, filepath.Join(q4Dir, "BUILD.json"), []byte(fmt.Sprintf(`{"backend":%q}`+"\n", engBackend)), 0o644)
 
 	trunkTensors := make([]string, 48)
 	for i := range trunkTensors {
@@ -307,6 +308,8 @@ esac
 	mustWriteFile(t, settingsPath, settingsDoc, 0o600)
 
 	s := newTestService(t, Options{SettingsPath: settingsPath})
+	wait(t, func() bool { return !s.Assets().AssetsRefreshing })
+	mustAPI(t, s.Assets().AssetsError)
 	reg := s.Registry()
 	var modelName, engineName string
 	for _, m := range reg.Models {

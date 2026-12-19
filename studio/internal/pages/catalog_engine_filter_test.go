@@ -74,7 +74,7 @@ func TestCatalogEngineFilterDoesNotReuseDifferentBackend(t *testing.T) {
 		RecommendedArgs: []string{"--gpu-only"}, RecommendedContext: 8192,
 	}
 	fam := engineTestFamily("Test", "Qwen3", v)
-	got, ok := catalogFamilyForEngine(fam, v.Engine, []core.EngineAsset{{Family: v.Engine, Backend: "cpu"}})
+	got, ok := catalogFamilyForEngineOnPlatform(fam, v.Engine, []core.EngineAsset{{Family: v.Engine, Backend: "cpu"}}, false)
 	if !ok || got.BestVariant.Evidence != nil || len(got.BestVariant.RecommendedArgs) > 0 || got.BestVariant.RecommendedContext != 0 {
 		t.Fatalf("CPU build inherited GPU-specific data: %+v", got.BestVariant)
 	}
@@ -106,7 +106,7 @@ func TestCatalogEngineFilterBundledVariantsMatchInstalledEngines(t *testing.T) {
 				t.Errorf("no engine supports %s (%s)", v.ID, v.Format)
 			}
 			for _, eng := range engines {
-				projected, found := catalogFamilyForEngine(engineTestFamily(fam.Title, fam.Architecture, v), eng.Family, []core.EngineAsset{eng})
+				projected, found := catalogFamilyForEngineOnPlatform(engineTestFamily(fam.Title, fam.Architecture, v), eng.Family, []core.EngineAsset{eng}, false)
 				if found != hasSelectOption(options, eng.Name) {
 					t.Errorf("%s, %s: filter=%v, launch options=%v", v.ID, eng.Name, found, options)
 				}
@@ -158,7 +158,7 @@ func TestCatalogEngineFilterStrataMatchesQwen4AndInstalledModels(t *testing.T) {
 	}
 	var strataFamIDs []string
 	for _, fam := range snap.Families {
-		if _, ok := catalogFamilyForEngine(fam, inferyard.StrataFamily, []core.EngineAsset{strataEng}); ok {
+		if _, ok := catalogFamilyForEngineOnPlatform(fam, inferyard.StrataFamily, []core.EngineAsset{strataEng}, s.activeTargetIsDarwin()); ok {
 			strataFamIDs = append(strataFamIDs, fam.ID)
 		}
 	}
