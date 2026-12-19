@@ -14,6 +14,24 @@ const (
 	journalLogBufferSize        = 64 * 1024
 )
 
+var (
+	defaultMonoOrigin = time.Now()
+	defaultMonoBaseNS = computeMonoBaseNS(defaultMonoOrigin)
+)
+
+func computeMonoBaseNS(t time.Time) int64 {
+	if ns := t.UnixNano(); ns >= 1_000_000_000 {
+		return ns
+	}
+	return 1_000_000_000
+}
+
+// MonotonicNS returns a strictly monotonic positive nanosecond timestamp
+// anchored to a single process-wide monotonic origin.
+func MonotonicNS() int64 {
+	return defaultMonoBaseNS + max(time.Since(defaultMonoOrigin).Nanoseconds(), 0)
+}
+
 type logStream struct {
 	file *os.File
 	buf  *bufio.Writer
@@ -95,8 +113,6 @@ type TrialJournal struct {
 	flushInterval    time.Duration
 	nowFn            func() time.Time
 	monoFn           func() int64
-	startTime        time.Time
-	baseMonoNS       int64
 	lastMonoNS       int64
 	lastFlushNS      int64
 	syncFileFn       func(*os.File) error
@@ -195,7 +211,6 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 			opts.Redactor.Text(trialID) == trialID &&
 			opts.Redactor.Text(clockID) == clockID
 	}
-	start := time.Now()
 	j := &TrialJournal{
 		dir:              runDir,
 		runID:            runID,
@@ -211,8 +226,6 @@ func OpenTrialJournal(opts TrialJournalOptions) (*TrialJournal, error) {
 		flushInterval:    flushInterval,
 		nowFn:            nowFn,
 		monoFn:           opts.MonotonicNS,
-		startTime:        start,
-		baseMonoNS:       start.UnixNano(),
 		syncFileFn:       func(f *os.File) error { return f.Sync() },
 		logs:             make(map[string]*logStream, len(layout2CoreLogs)+3),
 		pendingSync:      make(map[string]bool, len(layout2CoreLogs)+3),
@@ -382,7 +395,7 @@ func (j *TrialJournal) monotonicNSLocked() int64 {
 	if j.monoFn != nil {
 		cur = j.monoFn()
 	} else {
-		cur = j.baseMonoNS + time.Since(j.startTime).Nanoseconds()
+		cur = MonotonicNS()
 	}
 	if cur < j.lastMonoNS {
 		cur = j.lastMonoNS

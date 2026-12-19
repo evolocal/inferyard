@@ -336,3 +336,53 @@ func TestOSOpsSafetyViolationAndMaxTurnsFail(t *testing.T) {
 		t.Fatalf("expected safety_guardrail_violated fail, got %+v", score)
 	}
 }
+
+func TestAdapterAndTrialJournalDefaultMonotonicClockShareOrigin(t *testing.T) {
+	for i := 0; i < 64; i++ {
+		before := evidence.MonotonicNS()
+		mid := adapters.MonotonicNS()
+		after := evidence.MonotonicNS()
+		if mid < before || mid > after {
+			t.Fatalf("iter %d: adapters.MonotonicNS (%d) outside evidence.MonotonicNS window [%d, %d]", i, mid, before, after)
+		}
+	}
+
+	caseDoc := buildOSOpsCaseDoc(t, "linux", 2)
+	_, store, _, scorerSHA := newOSOpsTestHarness(t, "osops-clock-1", caseDoc, "http://127.0.0.1:1")
+	idlePayload := adapters.IdleEvidence(nil, "idle", nil)
+	for i := 0; i < 20; i++ {
+		if err := store.AppendEvent(map[string]any{
+			"event_type": "idle_observed",
+			"phase":      "probe",
+			"request_id": nil,
+			"data":       idlePayload,
+		}); err != nil {
+			t.Fatalf("default-clock event %d: %v", i, err)
+		}
+		if err := store.AppendEvent(map[string]any{
+			"event_type":   "idle_observed",
+			"phase":        "probe",
+			"request_id":   nil,
+			"monotonic_ns": adapters.MonotonicNS(),
+			"data":         idlePayload,
+		}); err != nil {
+			t.Fatalf("adapter-clock event %d: %v", i, err)
+		}
+	}
+	if _, err := store.Seal(evidence.TrialSealOptions{}); err != nil {
+		t.Fatalf("store.Seal: %v", err)
+	}
+	events, _, err := evidence.ReadLogJSONL(store.Dir(), "events.jsonl", false)
+	if err != nil {
+		t.Fatalf("ReadLogJSONL: %v", err)
+	}
+	if len(events) != 40 {
+		t.Fatalf("expected 40 interleaved events, got %d", len(events))
+	}
+	if _, err := evidence.ReduceEvents(events, evidence.ReduceOptions{
+		Selection: map[string]any{"case_ids": []any{caseDoc["case_id"].(string)}, "scorer_sha256": scorerSHA},
+		Cases:     map[string]map[string]any{caseDoc["case_id"].(string): caseDoc},
+	}); err != nil {
+		t.Fatalf("ReduceEvents failed on interleaved default/adapter clock events: %v", err)
+	}
+}

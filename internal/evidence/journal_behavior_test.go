@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"inferyard/internal/contracts/canonicaljson"
 )
@@ -249,5 +250,41 @@ func TestTrialJournalLiveEventsAndConcurrency(t *testing.T) {
 	defer mu.Unlock()
 	if counts["run_created"] != 1 || counts["memory_sample"] != 60 {
 		t.Fatalf("live event counts = %+v, want run_created=1 memory_sample=60", counts)
+	}
+}
+
+func TestTrialJournalDefaultClockSharesSingleMonotonicOrigin(t *testing.T) {
+	tmp := t.TempDir()
+	j1, err := OpenTrialJournal(minimalJournalOpts(tmp, "run-clock-base"))
+	if err != nil {
+		t.Fatalf("OpenTrialJournal(base): %v", err)
+	}
+	defer j1.Close()
+
+	// Opening additional journals later with default MonotonicNS must share the
+	// same process-wide monotonic origin so interleaved timestamps never move
+	// backwards across journals or adapters.
+	for i := 0; i < 32; i++ {
+		time.Sleep(137 * time.Microsecond)
+		j2, err := OpenTrialJournal(minimalJournalOpts(tmp, "run-clock-"+string(rune('a'+i%26))+string(rune('0'+i/26))))
+		if err != nil {
+			t.Fatalf("OpenTrialJournal(%d): %v", i, err)
+		}
+		j1.mu.Lock()
+		t1a := j1.monotonicNSLocked()
+		j1.mu.Unlock()
+		before := MonotonicNS()
+		j2.mu.Lock()
+		t2 := j2.monotonicNSLocked()
+		j2.mu.Unlock()
+		after := MonotonicNS()
+		j1.mu.Lock()
+		t1b := j1.monotonicNSLocked()
+		j1.mu.Unlock()
+		_ = j2.Close()
+		if t2 <= 0 || t2 < t1a || t2 > t1b || t2 < before || t2 > after {
+			t.Fatalf("iter %d: default journal clock diverged from process monotonic origin: j1=[%d, %d], mono=[%d, %d], j2=%d (delta=%dns)",
+				i, t1a, t1b, before, after, t2, t2-t1a)
+		}
 	}
 }
