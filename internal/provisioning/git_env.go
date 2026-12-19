@@ -1,9 +1,6 @@
 package provisioning
 
-import (
-	"os"
-	"strings"
-)
+import "strings"
 
 var droppedInstallGitEnvKeys = map[string]bool{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
@@ -36,12 +33,13 @@ func isDroppedInstallGitEnvKey(key string) bool {
 	return droppedInstallGitEnvKeys[upper]
 }
 
-// SanitizeInstallGitEnv isolates git invocations spawned by uv/pip when fetching
-// public HTTPS package dependencies from ambient session git helpers, repo-scoped
-// git env vars, and user/system gitconfig credential helpers, while preserving
-// TLS CA and proxy settings.
+// SanitizeInstallGitEnv strips ambient session/repository Git overrides
+// (such as GIT_EXEC_PATH, GIT_CONFIG_*, GIT_ASKPASS, GIT_DIR) and resets
+// credential.helper to empty for non-interactive uv/pip package fetches,
+// while preserving system/user gitconfig TLS CA trust (http.sslCAInfo),
+// GIT_SSL_*, and configured proxy settings.
 func SanitizeInstallGitEnv(environ []string) []string {
-	out := make([]string, 0, len(environ)+6)
+	out := make([]string, 0, len(environ)+4)
 	for _, entry := range environ {
 		if k, _, ok := strings.Cut(entry, "="); ok && isDroppedInstallGitEnvKey(k) {
 			continue
@@ -50,8 +48,6 @@ func SanitizeInstallGitEnv(environ []string) []string {
 	}
 	return append(out,
 		"GIT_TERMINAL_PROMPT=0",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=credential.helper",
 		"GIT_CONFIG_VALUE_0=",
