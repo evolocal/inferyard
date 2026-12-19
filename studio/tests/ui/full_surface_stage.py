@@ -206,11 +206,15 @@ def write_synthetic_gguf(path: Path, *, name: str, context_length: int) -> Path:
     return path
 
 
+def _fake_llama_binary_name() -> str:
+    return "llama-server.exe" if os.name == "nt" else "llama-server"
+
+
 def build_fake_llama_server(workspace: Path) -> Path:
     """Compile the standalone Go fake llama-server binary and place libggml-metal.dylib beside it."""
     engine_dir = workspace / "engines" / FAKE_ENGINE_DIRNAME
     engine_dir.mkdir(parents=True, exist_ok=True)
-    binary_path = engine_dir / "llama-server"
+    binary_path = engine_dir / _fake_llama_binary_name()
     with tempfile.TemporaryDirectory(prefix="fake-llama-src-") as src_tmp:
         src_dir = Path(src_tmp)
         (src_dir / "go.mod").write_text("module fakellamaserver\n\ngo 1.22\n", encoding="utf-8")
@@ -434,7 +438,7 @@ def stage_full_surface_environment(
     else:
         engine_dir = workspace / "engines" / FAKE_ENGINE_DIRNAME
         engine_dir.mkdir(parents=True, exist_ok=True)
-        engine_path = engine_dir / "llama-server"
+        engine_path = engine_dir / _fake_llama_binary_name()
         engine_path.write_text("#!/bin/sh\necho 'version: 12232 (f702476)'\n", encoding="utf-8")
         engine_path.chmod(0o755)
         (engine_dir / "libggml-metal.dylib").write_bytes(b"fake-metal-dylib\n")
