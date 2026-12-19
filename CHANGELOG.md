@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.65
+
+- fix(studio): eliminate UI rebuild flicker, localize live timers, and add stability guardrails (#682)
+- feat(strata,studio): support Qwen4-35B-A3B GGUF on Strata and show installed models on Engines page (#681)
+- ci: add PR Windows fast gates, unmask nightly steps, and unify DMG detach (#680)
+
 ## 0.0.64
 
 - fix(analysis,studio): preserve macOS frozen-host service CPU and isolate fake Sweep E2E noise (#678)
