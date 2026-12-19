@@ -124,8 +124,14 @@ func speedFromTask(t core.RunTask) *speedTask {
 	case "cancelling":
 		r.stage = speedCancelling
 	case "failed":
+		if r.stage <= speedReading || r.stage == speedQueued {
+			r.stoppedPhase = speedPhaseCurrent(r.stage) + 1
+		}
 		r.stage = speedFailed
 	case "cancelled":
+		if r.stage <= speedReading || r.stage == speedQueued {
+			r.stoppedPhase = speedPhaseCurrent(r.stage) + 1
+		}
 		r.stage = speedCancelled
 	}
 	if v.Plan != nil {

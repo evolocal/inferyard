@@ -26,6 +26,7 @@ var ggufKeepSuffixes = []string{
 	".context_length",
 	".block_count",
 	".embedding_length",
+	".full_attention_interval",
 	".attention.head_count",
 	".attention.head_count_kv",
 	".attention.key_length",
