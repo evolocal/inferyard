@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"inferyard/studio/internal/design"
-	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -46,13 +45,6 @@ type toastRenderData struct {
 	Duration     time.Duration
 	ShowClose    bool
 	FromProgress bool
-}
-
-type toastCountdownState struct {
-	phase     int
-	startedAt time.Time
-	elapsed   time.Duration
-	lastFrame time.Time
 }
 
 var toastResizeEase = ui.CubicBezier(0.32, 0.72, 0, 1)
@@ -120,7 +112,18 @@ func (s *viewState) failProgressToast(id, title string) {
 	})
 }
 
-type toastRenderStore struct{ byID map[string]toastRenderData }
+type toastThemeKey struct {
+	tokensCacheKey
+	reduced bool
+}
+
+type toastRenderStore struct {
+	byID            map[string]toastRenderData
+	viewportMounted bool
+	theme           *ui.Signal[*ui.Theme]
+	tokens          *ui.Signal[designTokens]
+	themeKey        *ui.Signal[toastThemeKey]
+}
 
 func toastRenderDataStore() *toastRenderStore {
 	return pageWindowState("pages.toast_render_data", func() toastRenderStore {
@@ -211,45 +214,94 @@ func (s *viewState) flushToasts() {
 	}
 }
 
-func studioToasts() {
-	t := tokens()
-	reduced := currentPreferences().ReduceMotion
-	exitAttr := style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0))
-	if reduced {
-		exitAttr = style.Exit(style.Opacity(0))
+func toastShadowAttr(s shadowSpec) style.Attr {
+	if !s.Color.IsSet() || s.Color.A == 0 || (s.Blur == 0 && s.Spread == 0 && s.X == 0 && s.Y == 0) {
+		return style.Shadow(style.BoxShadow{})
 	}
-	pillAnim := ui.Animate(&ui.Transition{
-		Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
-		ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
-		Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
-	})
+	return style.Shadow(style.BoxShadow{X: s.X, Y: s.Y, Blur: s.Blur, Spread: s.Spread, Color: s.Color})
+}
 
+func syncToastThemeStore(st *toastRenderStore) (*ui.Signal[*ui.Theme], *ui.Signal[designTokens], *ui.Signal[toastThemeKey]) {
+	curTheme, curTokens := currentTheme(), tokens()
+	baseKey, _ := currentTokensCacheKey()
+	curKey := toastThemeKey{tokensCacheKey: baseKey, reduced: currentPreferences().ReduceMotion}
+	if st == nil {
+		return ui.NewSignal(curTheme).OwnedWrite(), ui.NewSignal(curTokens).OwnedWrite(), ui.NewSignal(curKey).OwnedWrite()
+	}
+	if st.theme == nil {
+		st.theme = ui.NewSignal(curTheme).OwnedWrite()
+		st.tokens = ui.NewSignal(curTokens).OwnedWrite()
+		st.themeKey = ui.NewSignal(curKey).OwnedWrite()
+	} else if st.themeKey.Peek() != curKey {
+		st.theme.Set(curTheme)
+		st.tokens.Set(curTokens)
+		st.themeKey.Set(curKey)
+	}
+	return st.theme, st.tokens, st.themeKey
+}
+
+func studioToasts() {
+	st := toastRenderDataStore()
+	themeSig, tokensSig, themeKeySig := syncToastThemeStore(st)
+	if st != nil {
+		if st.viewportMounted {
+			return
+		}
+		st.viewportMounted = true
+	}
+	interactiveToasts := ui.NewSignal(0).OwnedWrite()
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		viewport.Style(
 			style.AlignSelf(style.Center), style.Align(style.Center), style.Justify(style.Start),
-			style.Margin(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface),
-		)
+			style.Margin(func() style.Edges {
+				t := tokensSig.Get()
+				return style.Pad(t.Space.Inset.NestedY, t.Space.Inset.Surface, 0, t.Space.Inset.Surface)
+			}),
+		).IgnoreInput(func() bool { return interactiveToasts.Get() == 0 })
 	}, func(parts ui.ToastParts) {
+		reduced := themeKeySig.Peek().reduced
+		exitAttr := pick(reduced, style.Exit(style.Opacity(0)), style.Exit(style.Y(-6), style.Scale(0.96), style.Opacity(0)))
+		pillAnim := ui.Animate(&ui.Transition{
+			Animation:    ui.Animation{Duration: motionDuration(pick(reduced, toastReducedDuration, toastResizeDuration)), Ease: toastResizeEase},
+			ExitDuration: motionDuration(motionToast.Tokens().Exit), ExitEase: ui.EaseIn,
+			Position: !reduced, Width: true, Height: true, Colors: reduced, Opacity: true, Pose: !reduced,
+		})
 		data := getToastRenderData(parts.Toast)
+		interactive := data.ShowClose || parts.Action != ""
+		if interactive {
+			interactiveToasts.Update(func(n int) int { return n + 1 })
+			ui.OnCleanup(func() { interactiveToasts.Update(func(n int) int { return max(0, n-1) }) })
+		}
 		hovered := ui.NewSignal(false)
-		parts.Root.OnHover(func(in bool) { hovered.Set(in) })
-		pausedFn := func() bool { return hovered.Get() || parts.Root.FocusWithin() }
-		padRight := pick(data.ShowClose || parts.Action != "", t.Space.Inset.NestedY, t.Space.Inset.NestedX)
-		pill := applyShadow(
-			parts.Root.Style(
-				style.MinHeight(t.Control.MD+4), style.MaxWidth(560),
-				style.Padding(t.Space.Inset.NestedY, padRight, t.Space.Inset.NestedY, t.Space.Inset.NestedY),
-				style.Radius(t.Radius.Floating), style.Overflow(style.Clip),
-				style.Background(t.Color.Elevated), style.BorderWidth(1), style.BorderColor(t.Color.BorderDefault),
-				style.Origin(0.5, 0), pillAnim, exitAttr,
-			),
-			t.Elevation.MD,
+		if interactive {
+			parts.Root.OnHover(func(in bool) { hovered.Set(in) })
+		} else {
+			parts.Root.IgnoreInput(true)
+		}
+		pausedFn := func() bool { return interactive && (hovered.Get() || parts.Root.FocusWithin()) }
+		countdown := newToastCountdownState(data)
+		pill := parts.Root.Style(
+			style.MaxWidth(560), style.Overflow(style.Clip), style.BorderWidth(1), style.Origin(0.5, 0), pillAnim, exitAttr,
+			style.Dynamic(func() style.Attr {
+				t := tokensSig.Get()
+				padRight := pick(interactive, t.Space.Inset.NestedY, t.Space.Inset.NestedX)
+				return style.Of(
+					style.MinHeight(t.Control.MD+4),
+					style.Padding(t.Space.Inset.NestedY, padRight, t.Space.Inset.NestedY, t.Space.Inset.NestedY),
+					style.Radius(t.Radius.Floating), style.Background(t.Color.Elevated),
+					style.BorderColor(t.Color.BorderDefault), toastShadowAttr(t.Elevation.MD),
+				)
+			}),
 		)
 		edgeEntrance(pill, -1)
-		hCenter(t.Space.Rel.Tight, func() {
-			studioToastIcon(data, pausedFn, reduced)
-			studioToastBody(parts, data, reduced)
-		}).Style(style.MinWidth(0))
+		ui.Themed(themeSig.Get).Style(style.Background(style.Transparent), style.MinWidth(0)).Children(func() {
+			ui.DynamicOn(themeKeySig.Get, func(k toastThemeKey) {
+				hCenter(tokensSig.Peek().Space.Rel.Tight, func() {
+					studioToastIcon(data, pausedFn, k.reduced, countdown)
+					studioToastBody(parts, data, k.reduced)
+				}).Style(style.MinWidth(0))
+			})
+		})
 	})
 }
 
@@ -264,7 +316,7 @@ func toastIconColorsAndGlyph(t designTokens, kind toastKind) (bg, fg style.Color
 	}
 }
 
-func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool) {
+func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool, countdown *toastCountdownState) {
 	t := tokens()
 	iconTransition := style.Of(
 		ui.Animate(&ui.Transition{
@@ -308,7 +360,7 @@ func studioToastIcon(data toastRenderData, pausedFn func() bool, reduced bool) {
 		slot := ui.Box().Key(fmt.Sprintf("toast-icon-%d-%d", data.Kind, data.Phase)).
 			Style(style.Width(slotSize), style.Height(slotSize), style.Radius(innerRadius), style.Align(style.Center), style.Justify(style.Center), iconTransition)
 		if data.Kind == toastKindAction {
-			slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, reduced) })
+			slot.Style(style.Background(t.Color.AccentSubtleBg)).Children(func() { studioCountdownRing(data, pausedFn, reduced, countdown) })
 			return
 		}
 		bg, fg, glyph := toastIconColorsAndGlyph(t, data.Kind)
@@ -371,113 +423,4 @@ func studioToastBody(parts ui.ToastParts, data toastRenderData, reduced bool) {
 			})
 		}
 	})
-}
-
-func studioCountdownRing(data toastRenderData, pausedFn func() bool, reduced bool) {
-	c := ui.Current()
-	t, now := tokens(), frameNow()
-	total := data.Duration
-	if total <= 0 {
-		total = 6 * time.Second
-	}
-	cd := &toastCountdownState{phase: data.Phase, startedAt: now, lastFrame: now}
-	secsSig := ui.NewSignal(max(1, int(math.Ceil(total.Seconds()))))
-	paused := false
-	var cancelTimer func()
-	clearTimer := func() {
-		if cancelTimer != nil {
-			cancelTimer()
-			cancelTimer = nil
-		}
-	}
-	ui.OnCleanup(clearTimer)
-
-	ringSize := max(float32(24), currentTheme().Rem(1.9))
-	rad := ringSize/2 - 3.5
-	ring := ui.Box().Style(style.Width(ringSize), style.Height(ringSize), style.Align(style.Center), style.Justify(style.Center))
-
-	var scheduleReduced func()
-	scheduleReduced = func() {
-		clearTimer()
-		if !reduced || paused {
-			return
-		}
-		remaining := max(0, total-cd.elapsed)
-		if remaining <= 0 {
-			return
-		}
-		secs := max(1, int(math.Ceil(remaining.Seconds())))
-		wait := remaining - time.Duration(secs-1)*time.Second + 15*time.Millisecond
-		if wait <= 0 {
-			wait = 200 * time.Millisecond
-		}
-		cancelTimer = c.After(wait, func() {
-			cancelTimer = nil
-			tNow := c.Now()
-			if !paused && !cd.lastFrame.IsZero() {
-				if delta := tNow.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
-					cd.elapsed += delta
-				}
-			}
-			cd.lastFrame = tNow
-			rem := max(0, total-cd.elapsed)
-			secsSig.Set(max(1, int(math.Ceil(rem.Seconds()))))
-			ring.Repaint()
-			scheduleReduced()
-		})
-	}
-
-	ui.Effect(func() {
-		nextPaused := pausedFn()
-		if nextPaused != paused {
-			paused = nextPaused
-			cd.lastFrame = c.Now()
-			if paused {
-				clearTimer()
-			} else {
-				scheduleReduced()
-				ring.Repaint()
-			}
-		}
-	})
-	if reduced {
-		scheduleReduced()
-	}
-
-	ring.Draw(func(p *ui.Painter, r ui.Rect) {
-		pNow := p.Now()
-		if !paused && !cd.lastFrame.IsZero() {
-			if delta := pNow.Sub(cd.lastFrame); delta > 0 && delta < 2*time.Second {
-				cd.elapsed += delta
-			}
-		}
-		cd.lastFrame = pNow
-		remaining := max(0, total-cd.elapsed)
-		fraction := float64(remaining) / float64(total)
-		secs := max(1, int(math.Ceil(remaining.Seconds())))
-		if secs != secsSig.Peek() {
-			c.Post(func() { secsSig.Set(secs) })
-		}
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		p.Border(ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, t.Color.Active.Solid.Alpha(.18), 1.75, rad)
-		if fraction > 0.01 {
-			start := -math.Pi / 2
-			p.StrokePolyline(arcPoints(cx, cy, rad, start, start+2*math.Pi*fraction, 24), 1.75, t.Color.Active.Solid)
-		}
-		if !paused && remaining > 0 && !reduced && !p.ReduceMotion() {
-			p.RepaintNext()
-		}
-	}).Children(func() {
-		ui.Textf("%d", secsSig).Style(style.FontSize(currentTheme().Rem(.80)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(t.Color.FgPrimary), style.SingleLine(true))
-	})
-}
-
-func arcPoints(cx, cy, radius float32, startAngle, endAngle float64, segments int) [][2]float32 {
-	segments = max(2, segments)
-	pts := make([][2]float32, 0, segments+1)
-	for i := 0; i <= segments; i++ {
-		a := startAngle + (endAngle-startAngle)*float64(i)/float64(segments)
-		pts = append(pts, [2]float32{cx + radius*float32(math.Cos(a)), cy + radius*float32(math.Sin(a))})
-	}
-	return pts
 }

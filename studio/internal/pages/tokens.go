@@ -60,13 +60,13 @@ type tokensCacheEntry struct {
 	tokens designTokens
 }
 
-func tokens() designTokens {
+func currentTokensCacheKey() (tokensCacheKey, bool) {
 	c := ui.Current()
 	if c == nil {
-		return design.TokensOf()
+		return tokensCacheKey{}, false
 	}
 	t := c.Theme()
-	key := tokensCacheKey{
+	return tokensCacheKey{
 		dark:          t.Dark,
 		highContrast:  c.Preferences().HighContrast,
 		accent:        design.AccentFor(),
@@ -88,6 +88,13 @@ func tokens() designTokens {
 		success:       t.Success,
 		warning:       t.Warning,
 		danger:        t.Danger,
+	}, true
+}
+
+func tokens() designTokens {
+	key, ok := currentTokensCacheKey()
+	if !ok {
+		return design.TokensOf()
 	}
 	cache := pageWindowState("pages.tokens_cache", func() tokensCacheEntry { return tokensCacheEntry{} })
 	if cache != nil && cache.valid && cache.key == key {
