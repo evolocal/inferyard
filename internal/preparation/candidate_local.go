@@ -55,6 +55,7 @@ func candResolveModelDefaults(ctx context.Context, bctx *candBatchContext, out s
 		}
 		psLogPath := filepath.Join(logRoot, "logs", "polystrata-engine.log")
 		res, err := ResolvePolystrataModel(PolystrataResolveOptions{
+			Ctx:            ctx,
 			Installation:   bctx.installation,
 			ModelInput:     bctx.modelInput,
 			OutDir:         out,

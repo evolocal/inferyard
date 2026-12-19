@@ -105,3 +105,18 @@ func TestMetadataOnlyPrimarySplitGGUFDiscoveryAndManifest(t *testing.T) {
 		t.Fatalf("mismatched split.count group = (%+v, %v), want split_gguf_incomplete", mismatchDiscovered, err)
 	}
 }
+
+func TestIsPolystrataAuxiliaryGGUFSkipsStrataQwen4PrepPacks(t *testing.T) {
+	auxCases := []string{
+		"/models/Strata-data/packs/inferyard-gguf/qwen4-abc123456789/trunk40.gguf",
+		"/models/custom-data/packs/inferyard-gguf/qwen4-abc123456789/trunk40.gguf",
+	}
+	for _, p := range auxCases {
+		if !IsPolystrataAuxiliaryGGUF(p) {
+			t.Fatalf("expected %q to be treated as auxiliary GGUF", p)
+		}
+	}
+	if IsPolystrataAuxiliaryGGUF("/models/qwen4/Qwen4-35B-A3B.gguf") {
+		t.Fatal("standalone GGUF must not be treated as auxiliary")
+	}
+}

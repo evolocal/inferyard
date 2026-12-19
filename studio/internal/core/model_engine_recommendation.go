@@ -143,6 +143,8 @@ func catalogGGUFArchitecture(arch string) string {
 		return "gemma4"
 	case "qwen3.5-moe", "qwen3.6-moe":
 		return "qwen35moe"
+	case "qwen4-moe":
+		return "qwen4exp"
 	case "lfm2-moe", "lfm2.5-moe":
 		return "lfm2moe"
 	case "flint-moe":

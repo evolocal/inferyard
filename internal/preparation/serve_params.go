@@ -132,7 +132,7 @@ func ApplyServiceParamsTyped(plan ServePlan, outDir string, params ServiceApplyP
 
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
 	if params.LANAccess {
-		if fam == "polystrata" {
+		if isStrataFamily(fam) {
 			updated, err = rewritePolystrataLANConfig(updated, outDir, "0.0.0.0")
 			if err != nil {
 				return ServePlan{}, err

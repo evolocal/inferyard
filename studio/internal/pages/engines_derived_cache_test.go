@@ -85,7 +85,7 @@ func TestEnginesDerivedCacheSupportedModelsAndRecommendationsInvalidate(t *testi
 		// Drop all variants from the last family that matched llama-cpp (keeping len & first family identical).
 		changed := false
 		for i := len(mutSnap.Families) - 1; i >= 1; i-- {
-			if _, ok := catalogFamilyForEngine(mutSnap.Families[i], "llama-cpp", s.registry.Engines); ok {
+			if _, ok := catalogFamilyForEngineOnPlatform(mutSnap.Families[i], "llama-cpp", s.registry.Engines, s.activeTargetIsDarwin()); ok {
 				mutSnap.Families[i].Variants = nil
 				mutSnap.Families[i].BestVariant = inferyard.ModelCatalogVariant{}
 				changed = true
@@ -159,4 +159,52 @@ func TestSelectPageNowThrottlesRedundantVerifyEngines(t *testing.T) {
 		t.Fatalf("selectPageNow did not trigger VerifyEngines when an engine was unverified")
 	}
 	waitEngineChecksIdle(t, svc)
+}
+
+func TestEnginesDerivedCacheInstalledModelsCountInvalidation(t *testing.T) {
+	s := readyState("engines")
+	s.registry = core.Registry{
+		Engines: []core.EngineAsset{
+			{Name: "Strata · v0.2.26", Family: inferyard.StrataFamily, Backend: "metal", Version: "v0.2.26", Path: "/engines/strata/installation.json"},
+			{Name: "llama.cpp · b12232", Family: "llama-cpp", Backend: "metal", Version: "b12232", Distribution: "ggml-org", Path: "/engines/llama-old"},
+		},
+		Models: []core.ModelAsset{
+			{Name: "Qwen4-35B-A3B-Q4_K_M.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/models/qwen4.gguf", Available: true},
+			{Name: "qwen4-35b-a3b-balanced", Format: "strata_pack", PackFamily: inferyard.StrataFamily, Path: "/models/pack", Available: true},
+			{Name: "Qwen4-27B-A3B-Heretic-REAP-IQ4_XS.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/models/reap.gguf", Available: true},
+			{Name: "Unavailable-Qwen4-35B.gguf", Format: "gguf", Architecture: "qwen4exp", Path: "/models/missing.gguf", Available: false},
+		},
+	}
+
+	if got := s.cachedInstalledModelsCount("local", inferyard.StrataFamily, ""); got != 2 {
+		t.Fatalf("expected 2 available Strata-compatible models, got %d", got)
+	}
+	// Cache hit should return identical count.
+	if got := s.cachedInstalledModelsCount("local", inferyard.StrataFamily, ""); got != 2 {
+		t.Fatalf("cached Strata installed count mismatch: got %d want 2", got)
+	}
+	// Old llama.cpp b12232 rejects all Qwen4 GGUFs.
+	if got := s.cachedInstalledModelsCount("local", "llama-cpp", ""); got != 0 {
+		t.Fatalf("expected 0 available models for old llama.cpp b12232, got %d", got)
+	}
+
+	// Mutating reg.Models invalidates the cache immediately.
+	s.registry.Models[3].Available = true
+	if got := s.cachedInstalledModelsCount("local", inferyard.StrataFamily, ""); got != 3 {
+		t.Fatalf("installed models count did not invalidate on model availability change: got %d want 3", got)
+	}
+
+	// Mutating reg.Engines (adding llama.cpp b12977) invalidates the cache immediately.
+	s.registry.Engines = append(s.registry.Engines, core.EngineAsset{
+		Name: "llama.cpp · b12977", Family: "llama-cpp", Backend: "metal", Version: "b12977", Distribution: "ggml-org", Path: "/engines/llama-new",
+	})
+	if got := s.cachedInstalledModelsCount("local", "llama-cpp", ""); got != 3 {
+		t.Fatalf("installed models count did not invalidate on engine addition: got %d want 3", got)
+	}
+	if got := s.cachedInstalledModelsCount("local", "llama-cpp", "llama.cpp · b12232"); got != 0 {
+		t.Fatalf("pinned old llama.cpp version should still match 0 Qwen4 models, got %d", got)
+	}
+	if got := s.cachedInstalledModelsCount("local", "llama-cpp", "llama.cpp · b12977"); got != 3 {
+		t.Fatalf("pinned b12977 version should match 3 Qwen4 GGUFs, got %d", got)
+	}
 }

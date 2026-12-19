@@ -313,6 +313,9 @@ func (s *viewState) pickCompatibleCatalogEngine(
 		if fam.ExternalApp || (needsMLXVLM && fam.ID != "mlx-lm") {
 			continue
 		}
+		if model.Format == "gguf" && fam.ID == inferyard.StrataFamily && strings.TrimSpace(intent.PreferredEngine) != inferyard.StrataFamily {
+			continue
+		}
 		for _, rel := range fam.ReleasesForPlatform(platform, false) {
 			cand, isAuto, ok := pickCatalogReleaseCandidate(fam, rel, opts)
 			if !ok {

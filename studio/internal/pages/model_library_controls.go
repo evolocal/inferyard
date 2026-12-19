@@ -3,6 +3,7 @@ package pages
 import (
 	"inferyard/studio/internal/design"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,9 +19,24 @@ type modelLibraryUIState struct {
 	compareOpen                        bool
 	recommendedPage                    int
 	installedQuery, installedLastQuery string
+	installedEngineFilter              string
+	installedEngineName                string
 	installedPage                      int
 	catalogQuery, catalogLastQuery     string
 	catalogPage                        int
+}
+
+func (st *modelLibraryUIState) normalizeInstalledEngineFilter() string {
+	if st == nil {
+		return "all"
+	}
+	if strings.TrimSpace(st.installedEngineFilter) == "" {
+		st.installedEngineFilter = "all"
+	}
+	if st.installedEngineFilter == "all" {
+		st.installedEngineName = ""
+	}
+	return st.installedEngineFilter
 }
 
 func syncQueryPage(query string, last *string, page *int) {
@@ -45,25 +61,103 @@ func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, in
 	return paginateSlice(items, page, pageSize)
 }
 
-func (s *viewState) filterInstalledModels(models []core.ModelAsset, query string) []core.ModelAsset {
+func installedModelMatchesEngine(m core.ModelAsset, family, defaultBackend string, engines []core.EngineAsset) bool {
+	if family == "" || family == "all" {
+		return true
+	}
+	if !m.Available {
+		return false
+	}
+	if len(engines) > 0 {
+		return slices.ContainsFunc(engines, func(eng core.EngineAsset) bool {
+			return core.CompatibleStandaloneEngine(m, eng)
+		})
+	}
+	eng := core.EngineAsset{Family: family, Backend: defaultBackend}
+	if family == "llama-cpp" {
+		return m.Format == "gguf"
+	}
+	return core.CompatibleStandaloneEngine(m, eng)
+}
+
+func (s *viewState) installedEngineFilterFamilies(models []core.ModelAsset, active string) []string {
+	out := make([]string, 0, len(catalogEngineFilterOrder))
+	for _, family := range catalogEngineFilterOrder {
+		if family == active {
+			out = append(out, family)
+			continue
+		}
+		engines := s.installedFilterEngines(family, "")
+		defaultBackend := s.uninstalledFilterBackend(family, "")
+		if slices.ContainsFunc(models, func(m core.ModelAsset) bool {
+			return installedModelMatchesEngine(m, family, defaultBackend, engines)
+		}) {
+			out = append(out, family)
+		}
+	}
+	return out
+}
+
+func (s *viewState) renderInstalledEngineSelect(models []core.ModelAsset) {
+	t := tokens()
+	active := s.modelLibrary.normalizeInstalledEngineFilter()
+	opts := []richSelectOption[string]{{Value: "all", Label: tr("models.catalog.engine.all"), Leading: func() {
+		design.Icon(remixicon.Cpu).Style(style.Width(14), style.Height(14), style.NoShrink(true), style.TextColor(t.Color.FgSecondary))
+	}}}
+	for _, family := range s.installedEngineFilterFamilies(models, active) {
+		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family), Leading: func() {
+			renderBrandEngineIcon(family, 14, t.Color.FgPrimary)
+		}})
+	}
+	ui.Box().Key("installed-engine-select-wrap").Style(style.Width(catalogEngineSelectWidth()), style.MaxWidth(style.Percent(100)), style.NoShrink(true)).Children(func() {
+		bindSignal(&s.modelLibrary.installedEngineFilter, true, func(string) {
+			s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", 0
+		})
+		renderStudioSelect(studioSelectSpec[string]{
+			Key: "installed-engine-select", Name: tr("models.catalog.engine.label"),
+			Selected: &s.modelLibrary.installedEngineFilter, Options: opts, MinPopupW: 160, Rich: true,
+		})
+	})
+}
+
+func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, query, family, engineName string) []core.ModelAsset {
+	if strings.TrimSpace(family) == "" {
+		family = "all"
+	}
+	var engines []core.EngineAsset
+	var defaultBackend string
+	if family != "all" {
+		engines = s.installedFilterEngines(family, engineName)
+		defaultBackend = s.uninstalledFilterBackend(family, "")
+	}
 	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
+	if family == "all" && q == "" {
 		return models
 	}
 	out := make([]core.ModelAsset, 0, len(models))
 	for _, m := range models {
-		parts := []string{
-			m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format),
-			m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path,
+		if family != "all" && !installedModelMatchesEngine(m, family, defaultBackend, engines) {
+			continue
 		}
-		if entry, ok := s.matchCatalogEntryForModel(m); ok {
-			parts = append(parts, entry.Publisher, entry.Parameters, entry.Quantization, entry.Summary, modelCatalogEngineLabel(entry))
+		if q != "" {
+			parts := []string{
+				m.Name, modelLabel(m), m.Format, core.ModelFormatLabel(m.Format),
+				m.Architecture, formatModelBrandArch(m.Architecture), inferModelQuantBadge(m.Name), m.Path,
+			}
+			if entry, ok := s.matchCatalogEntryForModel(m); ok {
+				parts = append(parts, entry.Publisher, entry.Parameters, entry.Quantization, entry.Summary, modelCatalogEngineLabel(entry))
+			}
+			if !strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
+				continue
+			}
 		}
-		if strings.Contains(strings.ToLower(strings.Join(parts, " ")), q) {
-			out = append(out, m)
-		}
+		out = append(out, m)
 	}
 	return out
+}
+
+func (s *viewState) filterInstalledModels(models []core.ModelAsset, query string) []core.ModelAsset {
+	return s.filterInstalledModelsWithEngine(models, query, s.modelLibrary.normalizeInstalledEngineFilter(), s.modelLibrary.installedEngineName)
 }
 
 func filterCatalogModels(entries []core.CatalogEntry, query string) []core.CatalogEntry {

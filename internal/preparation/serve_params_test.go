@@ -101,38 +101,44 @@ func TestApplyServiceParamsLlamaAndPolystrataAndMerge(t *testing.T) {
 		t.Fatalf("expected --flash-attn in %v", argv)
 	}
 
-	// 2. polystrata lan_access rewrites polystrata-lan-config.json and --host.
-	psCfg := writeJSONFixture(t, filepath.Join(tmp, "strata-serve.json"), map[string]any{
-		"exe": "/bin/strata-poly", "model_name": "m", "host": "127.0.0.1",
-	})
-	psPlan := map[string]any{
-		"family":   "polystrata",
-		"endpoint": "http://127.0.0.1:48858",
-		"argv":     []string{"/venv/bin/python", "/poly/serve/server.py", "--engine", "strata", "--config", psCfg, "--host", "127.0.0.1", "--port", "48858"},
-	}
-	psApplied, err := ApplyServiceParams(psPlan, tmp, ServiceApplyParams{LANAccess: true})
-	if err != nil {
-		t.Fatalf("ApplyServiceParams polystrata: %v", err)
-	}
-	if psApplied["endpoint"] != "http://0.0.0.0:48858" {
-		t.Fatalf("polystrata endpoint = %v", psApplied["endpoint"])
-	}
-	psArgv := psApplied["argv"].([]string)
-	cfgIdx := slices.Index(psArgv, "--config")
-	wantLAN := filepath.Join(tmp, "polystrata-lan-config.json")
-	if cfgIdx < 0 || psArgv[cfgIdx+1] != wantLAN {
-		t.Fatalf("expected --config %s in %v", wantLAN, psArgv)
-	}
-	rawLAN, err := os.ReadFile(wantLAN)
-	if err != nil {
-		t.Fatalf("read %s: %v", wantLAN, err)
-	}
-	var lanDoc map[string]any
-	if err := json.Unmarshal(rawLAN, &lanDoc); err != nil || lanDoc["host"] != "0.0.0.0" {
-		t.Fatalf("unexpected lan config: %s err=%v", string(rawLAN), err)
-	}
-	if hIdx := slices.Index(psArgv, "--host"); hIdx < 0 || psArgv[hIdx+1] != "0.0.0.0" {
-		t.Fatalf("expected --host 0.0.0.0 in %v", psArgv)
+	// 2. polystrata and strata lan_access rewrite polystrata-lan-config.json and --host.
+	for _, fam := range []string{"polystrata", "strata"} {
+		famDir := filepath.Join(tmp, "lan-"+fam)
+		if err := os.MkdirAll(famDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		psCfg := writeJSONFixture(t, filepath.Join(famDir, "strata-serve.json"), map[string]any{
+			"exe": "/bin/strata-poly", "model_name": "m", "host": "127.0.0.1",
+		})
+		psPlan := map[string]any{
+			"family":   fam,
+			"endpoint": "http://127.0.0.1:48858",
+			"argv":     []string{"/venv/bin/python", "/poly/serve/server.py", "--engine", "strata", "--config", psCfg, "--host", "127.0.0.1", "--port", "48858"},
+		}
+		psApplied, err := ApplyServiceParams(psPlan, famDir, ServiceApplyParams{LANAccess: true})
+		if err != nil {
+			t.Fatalf("ApplyServiceParams %s: %v", fam, err)
+		}
+		if psApplied["endpoint"] != "http://0.0.0.0:48858" {
+			t.Fatalf("%s endpoint = %v", fam, psApplied["endpoint"])
+		}
+		psArgv := psApplied["argv"].([]string)
+		cfgIdx := slices.Index(psArgv, "--config")
+		wantLAN := filepath.Join(famDir, "polystrata-lan-config.json")
+		if cfgIdx < 0 || psArgv[cfgIdx+1] != wantLAN {
+			t.Fatalf("%s expected --config %s in %v", fam, wantLAN, psArgv)
+		}
+		rawLAN, err := os.ReadFile(wantLAN)
+		if err != nil {
+			t.Fatalf("%s read %s: %v", fam, wantLAN, err)
+		}
+		var lanDoc map[string]any
+		if err := json.Unmarshal(rawLAN, &lanDoc); err != nil || lanDoc["host"] != "0.0.0.0" {
+			t.Fatalf("%s unexpected lan config: %s err=%v", fam, string(rawLAN), err)
+		}
+		if hIdx := slices.Index(psArgv, "--host"); hIdx < 0 || psArgv[hIdx+1] != "0.0.0.0" {
+			t.Fatalf("%s expected --host 0.0.0.0 in %v", fam, psArgv)
+		}
 	}
 
 	// 3. omlx bare --no-cache must not consume following flag.

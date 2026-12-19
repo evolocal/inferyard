@@ -98,7 +98,7 @@ func (s *viewState) catalogLaunchEngine(m core.ModelAsset, opt starterOption, in
 			engines = []core.EngineAsset{s.engineAssetForCompat(candidate)}
 		}
 	}
-	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines)
+	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines, s.activeTargetIsDarwin())
 	ready := ok && eng.Name != "" && s.isStandaloneEngineUsable(eng)
 	if !ok {
 		eng = core.EngineAsset{Family: opt.Engine}

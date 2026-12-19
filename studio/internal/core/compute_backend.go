@@ -286,6 +286,46 @@ func IsQwen4GGUF(model ModelAsset) bool {
 		strings.Contains(strings.ToLower(model.Name+" "+model.Path), "qwen4")
 }
 
+func isMTPSidecarFilename(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(s, "\\", "/")))
+	return strings.HasPrefix(base, "mtp-") || strings.HasPrefix(base, "mtp_")
+}
+
+func isMetalUnsupportedStrataGSQ(model ModelAsset) bool {
+	hay := strings.ToLower(model.Name + " " + model.Path)
+	if !strings.Contains(hay, "gsq") {
+		return false
+	}
+	for _, tok := range []string{"iq2_s", "iq2s", "iq3_xxs", "iq3xxs", "iq3_s", "iq3s", "q2_k_xl", "q2kxl"} {
+		if strings.Contains(hay, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+func CompatibleStrataQwen4GGUF(model ModelAsset, eng EngineAsset) bool {
+	if !IsStrataCompatibleQwen4GGUF(model) {
+		return false
+	}
+	return !(engineUsesMetalBackend(eng) && isMetalUnsupportedStrataGSQ(model))
+}
+
+func IsStrataCompatibleQwen4GGUF(model ModelAsset) bool {
+	if model.Format != "gguf" || !IsQwen4GGUF(model) {
+		return false
+	}
+	if isMTPSidecarFilename(model.Name) || isMTPSidecarFilename(model.Path) {
+		return false
+	}
+	hay := strings.ToLower(model.Name + " " + model.Path)
+	return !strings.Contains(hay, "reap") && !hasWordToken(hay, "27b")
+}
+
 func llamaVersionSupportsQwen4(raw string) (supported bool, known bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -356,6 +396,9 @@ func CompatibleStandaloneEngine(model ModelAsset, eng EngineAsset) bool {
 		return model.Format == "gguf" && (eng.Family == "" || eng.Family == "llama-cpp") && !IsNonPrismLlamaEngine(eng)
 	}
 	if IsQwen4GGUF(model) {
+		if eng.Family == inferyard.StrataFamily {
+			return CompatibleStrataQwen4GGUF(model, eng)
+		}
 		return model.Format == "gguf" && SupportsQwen4LlamaEngine(eng)
 	}
 	switch eng.Family {
