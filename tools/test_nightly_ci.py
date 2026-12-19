@@ -190,6 +190,7 @@ class NightlyCITests(unittest.TestCase):
             "go test -race ./internal/hostlock ./internal/runtime",
             "bash ../tools/verify_macos_dmg.sh",
             "hdiutil detach",
+            "hdiutil detach -force",
             "bash tools/ci_cli_smoke.sh",
             "bash tools/ci_macos_model_e2e.sh",
             "bash ../tools/ci_macos_release_ui.sh",

@@ -108,8 +108,19 @@ jobs:
         working-directory: studio
         shell: bash
         run: |
-          if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-nightly-dmg"; then
-            hdiutil detach "$RUNNER_TEMP/inferyard-studio-nightly-dmg"
+          mount_point="$RUNNER_TEMP/inferyard-studio-nightly-dmg"
+          if hdiutil info | grep -Fq "$mount_point"; then
+            detached=0
+            for _ in 1 2 3 4 5; do
+              if ! hdiutil info | grep -Fq "$mount_point" || hdiutil detach "$mount_point"; then
+                detached=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$detached" -ne 1 ]; then
+              hdiutil detach -force "$mount_point"
+            fi
           fi
           rm -rf build/darwin-arm64 dist/studio-darwin-arm64
       - name: Run Studio boundary e2e
