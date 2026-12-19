@@ -148,6 +148,7 @@ class ModelE2ETests(unittest.TestCase):
                 )
             doc = tomllib.loads(candidate.read_text(encoding="utf-8"))
             self.assertEqual(doc["endpoint"]["url"], "http://127.0.0.1:54321")
+            self.assertEqual(doc["output"]["min_available_memory_bytes"], 268435456)
             startup_args = doc["engine"]["startup_args"]
             self.assertEqual(startup_args[startup_args.index("--port") + 1], "54321")
 

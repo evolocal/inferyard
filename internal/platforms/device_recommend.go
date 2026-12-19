@@ -137,7 +137,7 @@ func buildRecommendCandidate(model map[string]any, hw recommendHardwareState, mo
 	if hw.availPtr != nil {
 		availVal = *hw.availPtr
 	}
-	reserve := max(GIB, min(8*GIB, availVal-startup-GIB/2))
+	reserve := max(MinAvailableMemoryBytes, min(8*GIB, availVal-startup-GIB/2))
 	needed := startup + reserve
 	if modelLoaded {
 		needed = reserve

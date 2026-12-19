@@ -88,7 +88,7 @@ template_sha256 = "` + assets.TemplateSHA256 + `"
 
 [output]
 root = ` + quote(filepath.Join(workspace, "results")) + `
-min_available_memory_bytes = 1073741824
+min_available_memory_bytes = 268435456
 min_disk_bytes = 5368709120
 `
 	candidatePath := filepath.Join(dir, "candidate.toml")

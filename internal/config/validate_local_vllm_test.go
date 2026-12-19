@@ -50,7 +50,7 @@ func sampleLocalDirectoryConfig(family, backend string) map[string]any {
 	defaults := ConfigDefaults()
 	outputSec := deepCopyMap(defaults["output"])
 	outputSec["root"] = "/tmp/results"
-	outputSec["min_available_memory_bytes"] = int64(1 << 30)
+	outputSec["min_available_memory_bytes"] = int64(256 << 20)
 	execSec := deepCopyMap(defaults["execution"])
 	execSec["timeout_seconds"] = int64(600)
 	execSec["idle_wait_seconds"] = int64(30)
@@ -121,5 +121,18 @@ func TestValidateLocalConfigVLLMBackends(t *testing.T) {
 	}
 	if err := ValidateRuntimeConfig(sampleLocalDirectoryConfig("mlx-lm", "metal")); err != nil {
 		t.Fatalf("mlx-lm backend=metal should stay valid, got %v", err)
+	}
+}
+
+func TestValidateMinAvailableMemoryBytesFloor(t *testing.T) {
+	const floor = int64(256 << 20)
+	cfg := sampleLocalDirectoryConfig("vllm", "metal")
+	cfg["output"].(map[string]any)["min_available_memory_bytes"] = floor
+	if err := ValidateRuntimeConfig(cfg); err != nil {
+		t.Fatalf("min_available_memory_bytes=%d (256 MiB) should be valid, got %v", floor, err)
+	}
+	cfg["output"].(map[string]any)["min_available_memory_bytes"] = floor - 1
+	if err := ValidateRuntimeConfig(cfg); err == nil {
+		t.Fatalf("min_available_memory_bytes=%d (< 256 MiB) should be rejected", floor-1)
 	}
 }

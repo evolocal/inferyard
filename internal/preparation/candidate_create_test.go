@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"inferyard/internal/config"
+	"inferyard/internal/platforms"
 	"inferyard/internal/provisioning"
 )
 
@@ -130,6 +131,9 @@ func TestCandidateCreateLocalBatchBudgetsAndGuards(t *testing.T) {
 	cfg2, err := config.LoadConfig(filepath.Join(out2, "candidate.toml"))
 	if err != nil {
 		t.Fatalf("LoadConfig out2: %v", err)
+	}
+	if cfg1["output"].(map[string]any)["min_available_memory_bytes"] != platforms.MinAvailableMemoryBytes {
+		t.Fatalf("expected local min_available_memory_bytes=%d (256 MiB), got %v", platforms.MinAvailableMemoryBytes, cfg1["output"].(map[string]any)["min_available_memory_bytes"])
 	}
 	if cfg1["conditions"].(map[string]any)["context_size"] != int64(16384) {
 		t.Fatalf("expected batch context clamped to 16384, got %v", cfg1["conditions"].(map[string]any)["context_size"])

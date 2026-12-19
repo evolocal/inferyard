@@ -274,36 +274,36 @@ func TestRecommendSmallModelFitsTight8GBAppleSiliconAndBlocksInsufficientRAM(t *
 		return hw
 	}
 
-	// 8GB Apple Silicon host with ~1.64 GiB available must recommend SmolLM2-135M with 1 GiB reserve.
-	recFit := Recommend(hw8G(1758281728), []map[string]any{smolModel}, false)
+	// 8GB Apple Silicon host with tight (~0.70 GiB) available RAM must recommend SmolLM2-135M with 256 MiB reserve floor.
+	recFit := Recommend(hw8G(70*GIB/100), []map[string]any{smolModel}, false)
 	if recFit["status"] != "recommended" {
-		t.Fatalf("expected small model recommended on 8GB Mac with 1.64 GiB free, got %+v", recFit)
+		t.Fatalf("expected small model recommended on 8GB Mac with 0.70 GiB free, got %+v", recFit)
 	}
 	sel := asMap(recFit["selected"])
-	if sel["mode"] != "metal" || asInt64Default(sel["min_available_memory_bytes"], 0) != GIB {
+	if sel["mode"] != "metal" || asInt64Default(sel["min_available_memory_bytes"], 0) != MinAvailableMemoryBytes {
 		t.Fatalf("unexpected selected candidate on 8GB Mac: %+v", sel)
 	}
 
-	// Genuinely insufficient RAM (~1.10 GiB free < ~1.29 GiB startup+reserve) must still block.
-	recLow := Recommend(hw8G(1181116006), []map[string]any{smolModel}, false)
+	// Genuinely insufficient RAM (~0.45 GiB free < ~0.54 GiB startup+reserve) must still block.
+	recLow := Recommend(hw8G(45*GIB/100), []map[string]any{smolModel}, false)
 	if recLow["status"] != "blocked" || recLow["reason"] != "insufficient_host_memory" {
-		t.Fatalf("expected insufficient_host_memory at 1.10 GiB free, got %+v", recLow)
+		t.Fatalf("expected insufficient_host_memory at 0.45 GiB free, got %+v", recLow)
 	}
 
-	// Between KV-arch threshold (~1.29 GiB) and fallback threshold (~1.36 GiB): 1.32 GiB fits with KV arch and blocks without it.
-	midAvail := 132 * GIB / 100
+	// Between KV-arch threshold (~0.54 GiB) and fallback threshold (~0.61 GiB): 0.57 GiB fits with KV arch and blocks without it.
+	midAvail := 57 * GIB / 100
 	if recKV := Recommend(hw8G(midAvail), []map[string]any{smolModel}, false); recKV["status"] != "recommended" {
-		t.Fatalf("expected KV-aware estimate to fit at 1.32 GiB free, got %+v", recKV)
+		t.Fatalf("expected KV-aware estimate to fit at 0.57 GiB free, got %+v", recKV)
 	}
 	smolNoKV := map[string]any{
 		"path": "/m/smollm2-135m.gguf", "name": "SmolLM2 135M Instruct",
 		"status": "available", "size_bytes": int64(105454144), "context_length": int64(8192),
 	}
 	if recNoKV := Recommend(hw8G(midAvail), []map[string]any{smolNoKV}, false); recNoKV["status"] != "blocked" || recNoKV["reason"] != "insufficient_host_memory" {
-		t.Fatalf("expected fallback estimate without KV metadata to block at 1.32 GiB free, got %+v", recNoKV)
+		t.Fatalf("expected fallback estimate without KV metadata to block at 0.57 GiB free, got %+v", recNoKV)
 	}
 
-	// Larger 4 GiB model on 4.5 GiB free must still block (weights+KV + 1 GiB reserve > 4.5 GiB).
+	// Larger 4 GiB model on 4.5 GiB free must still block (weights+KV + 256 MiB reserve > 4.5 GiB).
 	largeModel := map[string]any{
 		"path":           "/m/qwen-4g.gguf",
 		"name":           "Qwen 4G",

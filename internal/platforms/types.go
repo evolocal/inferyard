@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	GIB        int64 = 1024 * 1024 * 1024
-	MIB        int64 = 1024 * 1024
-	GPUReserve int64 = GIB
+	GIB                     int64 = 1024 * 1024 * 1024
+	MIB                     int64 = 1024 * 1024
+	GPUReserve              int64 = GIB
+	MinAvailableMemoryBytes int64 = 256 * MIB
 
 	StarterDefinition = "starter-recommendation.v1"
 	PreflightKind     = "device_preflight.v1"

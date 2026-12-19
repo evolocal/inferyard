@@ -161,7 +161,7 @@ def fill_linux_template(
         "\nthreads = 1": "\nthreads = 4",
         "\nthreads_batch = 1": "\nthreads_batch = 4",
         '"../results"': json.dumps(str(results)),
-        '"REPLACE_MEMORY_BUDGET_BYTES"': "1073741824",
+        '"REPLACE_MEMORY_BUDGET_BYTES"': "268435456",
         '"REPLACE_DISK_BUDGET_BYTES"': "5368709120",
         'profile = "unknown"': f'profile = "{required["profile"]}"',
         'governor = "unknown"': f'governor = "{required["governor"]}"',

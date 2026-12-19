@@ -225,7 +225,7 @@ func TestCandidateCreateCommunityContextSpeedBlocksTightMemoryAt64K(t *testing.T
 		ggufKV{"llama.attention.key_length", uint32(64)},
 		ggufKV{"tokenizer.chat_template", "{% for m in messages %}{{ m.content }}{% endfor %}"},
 	)
-	// Sparse-extend to ~770 MiB (real Llama-3.2-1B-Q4_K_M size): 8K needs ~2.12 GiB, 64K needs ~3.87 GiB.
+	// Sparse-extend to ~770 MiB (real Llama-3.2-1B-Q4_K_M size): 8K needs ~1.37 GiB, 64K needs ~3.12 GiB.
 	if err := os.Truncate(gguf, 807_694_464); err != nil {
 		t.Fatalf("Truncate sparse gguf: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestCandidateCreateCommunityContextSpeedBlocksTightMemoryAt64K(t *testing.T
 	})
 	candRequirePrepReason(t, err, "insufficient_host_memory")
 
-	// With sufficient headroom (4.50 GiB > 3.87 GiB), 64K recommendation succeeds.
+	// With sufficient headroom (4.50 GiB > 3.12 GiB), 64K recommendation succeeds.
 	roomyAvail := 45 * platforms.GIB / 10
 	hwRoomy, _ := hwWithAvail(roomyAvail)(context.Background(), results)
 	if rec64kOK := platforms.RecommendWithContext(hwRoomy, models, false, 65536); rec64kOK["status"] != "recommended" {

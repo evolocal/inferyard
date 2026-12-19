@@ -188,7 +188,7 @@ func candBuildLocalConfig(
 	defaults := config.ConfigDefaults()
 	outputSec := deepCopyMap(defaults["output"])
 	outputSec["root"] = bctx.results
-	outputSec["min_available_memory_bytes"] = int64(1 << 30)
+	outputSec["min_available_memory_bytes"] = platforms.MinAvailableMemoryBytes
 
 	execSec := deepCopyMap(defaults["execution"])
 	if bctx.opts.TimeoutSeconds != nil {
