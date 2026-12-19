@@ -75,9 +75,23 @@ func (s *viewState) cachedLogTail(key string, read func() (string, error)) (stri
 		s.logTails.mu.Unlock()
 		s.updateViewIfActive(func() {
 			s.storeLogTail(key, tail, err, fetchedAt)
+			s.backfillFeedbackLogTail(key, tail)
 		})
 	}()
 	return entry.text, entry.err, entry.loaded
+}
+
+func (s *viewState) peekLoadedLogTail(key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	s.logTails.mu.Lock()
+	defer s.logTails.mu.Unlock()
+	entry, ok := s.logTails.entries[key]
+	if !ok || !entry.loaded {
+		return "", false
+	}
+	return entry.text, true
 }
 
 func (s *viewState) storeLogTail(key, text string, err error, at time.Time) {

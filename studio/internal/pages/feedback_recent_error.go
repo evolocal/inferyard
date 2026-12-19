@@ -8,9 +8,10 @@ import (
 )
 
 type recentFeedbackError struct {
-	targetNodeID string
-	err          *core.ApiError
-	headline     string
+	targetNodeID  string
+	err           *core.ApiError
+	headline      string
+	pendingLogKey string
 }
 
 func (s *viewState) recentFeedbackErrorForGeneral() (recentFeedbackError, bool) {
@@ -27,10 +28,7 @@ func (s *viewState) recentFeedbackErrorForGeneral() (recentFeedbackError, bool) 
 	if s.failure != nil {
 		return recentFeedbackError{targetNodeID: targetNodeID, err: s.failure}, true
 	}
-	if isLocal {
-		return s.recentLocalFallbackError()
-	}
-	return s.recentRemoteFallbackError(node, targetNodeID)
+	return s.recentFallbackFeedbackError(node, isLocal, targetNodeID)
 }
 
 func (s *viewState) recentPageFeedbackError(page string, node core.NodeSnapshot, isLocal bool, targetNodeID string) (recentFeedbackError, bool) {
@@ -41,8 +39,10 @@ func (s *viewState) recentPageFeedbackError(page string, node core.NodeSnapshot,
 		}
 		return s.latestRemoteDownloadError(node, targetNodeID)
 	case "benchmarks":
-		if found, ok := s.activeSpeedFeedbackError(isLocal, targetNodeID); ok {
-			return found, true
+		if s.speed != nil && (s.speed.selected || (s.benchFlowOpen && s.activeSpeedCurrent() != nil)) {
+			if found, ok := s.activeSpeedFeedbackError(isLocal, targetNodeID); ok {
+				return found, true
+			}
 		}
 		if isLocal {
 			if found, ok := s.latestLocalRunError(""); ok {
@@ -60,7 +60,10 @@ func (s *viewState) recentPageFeedbackError(page string, node core.NodeSnapshot,
 			return found, true
 		}
 	case "reports":
-		for _, err := range []*core.ApiError{s.speedReadErr(), s.reportsError, s.sweepsError, s.detailError} {
+		if found, ok := s.speedReadErrForNode(isLocal, targetNodeID); ok {
+			return found, true
+		}
+		for _, err := range []*core.ApiError{s.reportsError, s.sweepsError, s.detailError} {
 			if err != nil {
 				return recentFeedbackError{targetNodeID: targetNodeID, err: err}, true
 			}
@@ -69,11 +72,15 @@ func (s *viewState) recentPageFeedbackError(page string, node core.NodeSnapshot,
 	return recentFeedbackError{}, false
 }
 
-func (s *viewState) speedReadErr() *core.ApiError {
-	if s.speed == nil {
-		return nil
+func (s *viewState) speedReadErrForNode(isLocal bool, targetNodeID string) (recentFeedbackError, bool) {
+	if s.speed == nil || s.speed.readErr == nil || s.speed.opened == nil {
+		return recentFeedbackError{}, false
 	}
-	return s.speed.readErr
+	matchesNode := (isLocal && s.speed.opened.nodeID == "") || (!isLocal && s.speed.opened.nodeID == targetNodeID)
+	if !matchesNode {
+		return recentFeedbackError{}, false
+	}
+	return recentFeedbackError{targetNodeID: targetNodeID, err: s.speed.readErr, headline: s.speed.readError}, true
 }
 
 func (s *viewState) activeSpeedFeedbackError(isLocal bool, targetNodeID string) (recentFeedbackError, bool) {
@@ -86,59 +93,57 @@ func (s *viewState) activeSpeedFeedbackError(isLocal bool, targetNodeID string) 
 			return recentFeedbackError{targetNodeID: targetNodeID, err: cur.apiErr, headline: cur.reason}, true
 		}
 	}
-	if s.speed.readErr != nil {
-		return recentFeedbackError{targetNodeID: targetNodeID, err: s.speed.readErr, headline: s.speed.readError}, true
-	}
-	return recentFeedbackError{}, false
+	return s.speedReadErrForNode(isLocal, targetNodeID)
 }
 
-func (s *viewState) recentLocalFallbackError() (recentFeedbackError, bool) {
-	if found, ok := s.activeSpeedFeedbackError(true, ""); ok {
-		return found, true
-	}
-	if s.engineState.Error != nil {
-		return recentFeedbackError{err: s.engineState.Error}, true
-	}
-	dl, dlTS, hasDL := s.latestLocalDownloadErrorWithTime()
-	run, runTS, hasRun := s.latestLocalRunErrorWithTime("")
+func pickNewerFeedbackError(a recentFeedbackError, aTS string, hasA bool, b recentFeedbackError, bTS string, hasB bool) (recentFeedbackError, bool) {
 	switch {
-	case hasDL && hasRun:
-		if dlTS >= runTS {
-			return dl, true
+	case hasA && hasB:
+		if aTS >= bTS {
+			return a, true
 		}
-		return run, true
-	case hasDL:
-		return dl, true
-	case hasRun:
-		return run, true
+		return b, true
+	case hasA:
+		return a, true
+	case hasB:
+		return b, true
+	default:
+		return recentFeedbackError{}, false
 	}
-	for _, err := range []*core.ApiError{s.refreshFailure, s.reportsError, s.sweepsError, s.detailError} {
-		if err != nil {
-			return recentFeedbackError{err: err}, true
-		}
-	}
-	return recentFeedbackError{}, false
 }
 
-func (s *viewState) recentRemoteFallbackError(node core.NodeSnapshot, targetNodeID string) (recentFeedbackError, bool) {
-	if found, ok := s.activeSpeedFeedbackError(false, targetNodeID); ok {
+func (s *viewState) recentFallbackFeedbackError(node core.NodeSnapshot, isLocal bool, targetNodeID string) (recentFeedbackError, bool) {
+	var (
+		dl, run       recentFeedbackError
+		dlTS, runTS   string
+		hasDL, hasRun bool
+	)
+	if isLocal {
+		dl, dlTS, hasDL = s.latestLocalDownloadErrorWithTime()
+		run, runTS, hasRun = s.latestLocalRunErrorWithTime("")
+	} else {
+		dl, dlTS, hasDL = s.latestRemoteDownloadErrorWithTime(node, targetNodeID)
+		run, runTS, hasRun = s.latestRemoteJobErrorWithTime(node, targetNodeID)
+	}
+	if newer, ok := pickNewerFeedbackError(dl, dlTS, hasDL, run, runTS, hasRun); ok {
+		return newer, true
+	}
+	if found, ok := s.activeSpeedFeedbackError(isLocal, targetNodeID); ok {
 		return found, true
+	}
+	if isLocal {
+		if s.engineState.Error != nil {
+			return recentFeedbackError{err: s.engineState.Error}, true
+		}
+		for _, err := range []*core.ApiError{s.refreshFailure, s.reportsError, s.sweepsError, s.detailError} {
+			if err != nil {
+				return recentFeedbackError{err: err}, true
+			}
+		}
+		return recentFeedbackError{}, false
 	}
 	if found, ok := latestRemoteServiceError(node, targetNodeID); ok {
 		return found, true
-	}
-	dl, dlTS, hasDL := s.latestRemoteDownloadErrorWithTime(node, targetNodeID)
-	job, jobTS, hasJob := s.latestRemoteJobErrorWithTime(node, targetNodeID)
-	switch {
-	case hasDL && hasJob:
-		if dlTS >= jobTS {
-			return dl, true
-		}
-		return job, true
-	case hasDL:
-		return dl, true
-	case hasJob:
-		return job, true
 	}
 	for _, err := range []*core.ApiError{node.LastProbeErr, node.EngineUpdateErr, node.CLIUpgrade.Error} {
 		if err != nil {
@@ -165,7 +170,7 @@ func (s *viewState) latestLocalDownloadErrorWithTime() (recentFeedbackError, str
 			continue
 		}
 		ts := taskTimestamp(task.FinishedAt, task.StartedAt)
-		if bestIdx == -1 || ts >= bestTS {
+		if bestIdx == -1 || ts > bestTS {
 			bestIdx, bestTS = i, ts
 		}
 	}
@@ -173,14 +178,14 @@ func (s *viewState) latestLocalDownloadErrorWithTime() (recentFeedbackError, str
 		return recentFeedbackError{}, "", false
 	}
 	task := s.downloads[bestIdx]
-	err := s.downloadErrorForTask(task)
+	err, pendingKey := s.downloadErrorForTask(task)
 	fromHF, _, _ := modelDownloadSourceState(task)
 	directMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
 	blockers := extractPreflightBlockers(err.Details)
 	blockerCodes, _ := buildPreflightBlockerIndex(blockers)
 	failureStage := strings.TrimSpace(stringDetail(err.Details, "failure_stage"))
 	headline, _ := resolveDownloadErrorHeadline(err, blockers, blockerCodes, failureStage, directMirror)
-	return recentFeedbackError{err: err, headline: headline}, bestTS, true
+	return recentFeedbackError{err: err, headline: headline, pendingLogKey: pendingKey}, bestTS, true
 }
 
 func (s *viewState) latestLocalRunError(kindFilter string) (recentFeedbackError, bool) {
@@ -197,7 +202,7 @@ func (s *viewState) latestLocalRunErrorWithTime(kindFilter string) (recentFeedba
 			continue
 		}
 		ts := taskTimestamp(task.FinishedAt, emptyText(task.StartedAt))
-		if best == nil || ts >= bestTS {
+		if best == nil || ts > bestTS {
 			best, bestTS = task, ts
 		}
 	}
@@ -217,21 +222,22 @@ func (s *viewState) latestRemoteDownloadError(node core.NodeSnapshot, targetNode
 }
 
 func (s *viewState) latestRemoteDownloadErrorWithTime(node core.NodeSnapshot, targetNodeID string) (recentFeedbackError, string, bool) {
+	visible := visibleRemoteDownloads(node.Downloads, s.nodes.engineUpdateTargets[node.Record.NodeID])
 	bestIdx := -1
 	bestTS := ""
-	for i, dl := range node.Downloads {
+	for i, dl := range visible {
 		if dl.State != "failed" || dl.Error == nil {
 			continue
 		}
 		ts := taskTimestamp(dl.FinishedAt, dl.StartedAt)
-		if bestIdx == -1 || ts >= bestTS {
+		if bestIdx == -1 || ts > bestTS {
 			bestIdx, bestTS = i, ts
 		}
 	}
 	if bestIdx < 0 {
 		return recentFeedbackError{}, "", false
 	}
-	dl := node.Downloads[bestIdx]
+	dl := visible[bestIdx]
 	directMirror := dl.Kind == "model" &&
 		(dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) &&
 		effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
@@ -250,7 +256,7 @@ func (s *viewState) latestRemoteJobErrorWithTime(node core.NodeSnapshot, targetN
 	for i := range node.Jobs {
 		task := &node.Jobs[i].Task
 		ts := taskTimestamp(task.FinishedAt, emptyText(task.StartedAt))
-		if best == nil || ts >= bestTS {
+		if best == nil || ts > bestTS {
 			best, bestTS = task, ts
 		}
 	}

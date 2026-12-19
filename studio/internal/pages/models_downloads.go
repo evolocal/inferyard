@@ -225,7 +225,10 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 		collapseReveal("dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")).Style(style.Height(4))
 		})
-		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorViewWithDirectMirror(s.downloadErrorForTask(task), true, directHFMirror) })
+		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() {
+			err, pendingKey := s.downloadErrorForTask(task)
+			s.downloadErrorViewWithOptions(err, true, directHFMirror, pendingKey)
+		})
 		s.modelDownloadSourceGuidance(task)
 	})
 }
@@ -376,22 +379,31 @@ func enrichDownloadFeedbackError(e *core.ApiError, logSnippet string) *core.ApiE
 	return &cp
 }
 
-func (s *viewState) downloadErrorForTask(task core.DownloadTask) *core.ApiError {
+func (s *viewState) downloadErrorForTask(task core.DownloadTask) (*core.ApiError, string) {
 	if task.Error == nil {
-		return nil
+		return nil, ""
 	}
 	logPath := strings.TrimSpace(emptyText(task.LogPath))
 	if logPath == "" {
-		return task.Error
+		return task.Error, ""
 	}
-	return enrichDownloadFeedbackError(task.Error, s.readDownloadLogSnippet(task.TaskId, logPath))
+	enriched := enrichDownloadFeedbackError(task.Error, s.readDownloadLogSnippet(task.TaskId, logPath))
+	pendingKey := ""
+	if strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" && strings.TrimSpace(stringDetail(enriched.Details, "output_tail")) == "" {
+		pendingKey = downloadLogTailKey(task.TaskId, logPath)
+	}
+	return enriched, pendingKey
 }
 
 func (s *viewState) downloadErrorView(e *core.ApiError, showFailureStage bool) {
-	s.downloadErrorViewWithDirectMirror(e, showFailureStage, false)
+	s.downloadErrorViewWithOptions(e, showFailureStage, false, "")
 }
 
 func (s *viewState) downloadErrorViewWithDirectMirror(e *core.ApiError, showFailureStage, directMirror bool) {
+	s.downloadErrorViewWithOptions(e, showFailureStage, directMirror, "")
+}
+
+func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureStage, directMirror bool, pendingLogKey string) {
 	if e == nil {
 		return
 	}
@@ -412,7 +424,7 @@ func (s *viewState) downloadErrorViewWithDirectMirror(e *core.ApiError, showFail
 	s.renderDownloadPreflightBlockers(blockers, shownLines)
 	renderDownloadErrorSnippets(e, matchedKnown, shownLines)
 	hWrapCenter(t.Space.Rel.Tight, func() {
-		renderErrorFeedbackActions(s, "", e, message)
+		renderErrorFeedbackActionsWithLogKey(s, "", e, message, pendingLogKey)
 	})
 }
 

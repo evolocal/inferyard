@@ -176,6 +176,10 @@ func errorRecoveryBannerWithHeadline(title, customHeadline string, e *core.ApiEr
 }
 
 func renderErrorFeedbackActions(owner *viewState, targetNodeID string, e *core.ApiError, headline string) {
+	renderErrorFeedbackActionsWithLogKey(owner, targetNodeID, e, headline, "")
+}
+
+func renderErrorFeedbackActionsWithLogKey(owner *viewState, targetNodeID string, e *core.ApiError, headline, pendingLogKey string) {
 	if e == nil {
 		return
 	}
@@ -187,6 +191,7 @@ func renderErrorFeedbackActions(owner *viewState, targetNodeID string, e *core.A
 	if owner != nil {
 		outlineIconButton(remixicon.MessageSquare, tr("feedback.action.report_issue")).OnClick(func() {
 			owner.openFeedbackDialogFromErrorForNode(targetNodeID, e, headline)
+			owner.attachPendingFeedbackLog(pendingLogKey, targetNodeID, e, headline)
 			notifyActiveView()
 		})
 	}

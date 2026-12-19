@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
@@ -75,9 +76,9 @@ func TestDownloadErrorForTaskFallsBackToLogPathSnippet(t *testing.T) {
 			Message: "install failed",
 		},
 	}
-	enriched := s.downloadErrorForTask(task)
-	if enriched == nil {
-		t.Fatal("expected non-nil enriched error")
+	enriched, pendingKey := s.downloadErrorForTask(task)
+	if enriched == nil || pendingKey != "" {
+		t.Fatalf("expected non-nil synchronously enriched error with empty pendingKey, got err=%v key=%q", enriched, pendingKey)
 	}
 	if got := stringDetail(enriched.Details, "log_tail"); !strings.Contains(got, "fatal: uv pip failed for omlx") {
 		t.Fatalf("expected LogPath snippet in log_tail, got %q", got)
@@ -198,6 +199,16 @@ func TestGeneralFeedbackAutoAttachesRecentFailureOnlyForBugCategory(t *testing.T
 		t.Fatalf("expected switching back to bug to restore inferred diagnostics, got %+v", restored)
 	}
 
+	// Unchecking includeDiagnostics drops both diagnostics and inferred ErrorCode.
+	click(t, tt, l10n.TR("feedback.field.include_diagnostics"))
+	settleFrames(tt)
+	noDiag := s.feedbackDialog.buildPayload()
+	if noDiag.ErrorCode != "" || noDiag.Diagnostics != nil {
+		t.Fatalf("expected unchecked diagnostics to omit inferred error code and payload, got %+v", noDiag)
+	}
+	click(t, tt, l10n.TR("feedback.field.include_diagnostics"))
+	settleFrames(tt)
+
 	// Once a newer download succeeds for the same source (newest-first ordering in Studio), stale failure is no longer attached.
 	doneFin := "2026-12-19T14:15:00Z"
 	s.downloads = append([]core.DownloadTask{{
@@ -260,3 +271,138 @@ func TestRemoteDownloadFailureRowOpensFeedbackAttributedToRemoteNode(t *testing.
 	}
 }
 
+func TestGeneralFeedbackIsolatesRemoteSpeedReadErrAfterNodeSwitch(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupRemoteFeedbackNodesFixture(t)
+	w := s.ensureSpeedWorkspace()
+	w.opened = &speedTask{id: "remote-speed-1", nodeID: testWinNodeID}
+	w.readErr = &core.ApiError{Code: "remote_rpc_failed", Message: "remote-only"}
+	w.readError = "remote-only"
+
+	// Switch back to local node; remote readErr must not leak on overview or reports.
+	s.nodes.activeID = core.LocalNodeID
+	for _, page := range []string{"overview", "reports"} {
+		s.selected = page
+		s.openFeedbackDialogGeneral()
+		p := s.feedbackDialog.buildPayload()
+		if p.ErrorCode != "" || (p.Diagnostics != nil && p.Diagnostics.ErrorCode != "") {
+			t.Fatalf("page=%s: remote speed readErr leaked into local feedback: %+v", page, p)
+		}
+	}
+
+	// On the matching remote Windows node, the remote readErr is properly attributed to Windows.
+	s.nodes.activeID = testWinNodeID
+	s.selected = "reports"
+	s.openFeedbackDialogGeneral()
+	pWin := s.feedbackDialog.buildPayload()
+	if pWin.ErrorCode != "remote_rpc_failed" || pWin.OSPlatform != "windows/amd64" {
+		t.Fatalf("expected remote readErr attributed to windows/amd64, got code=%q platform=%q", pWin.ErrorCode, pWin.OSPlatform)
+	}
+}
+
+func TestGeneralFeedbackBackfillsColdLogPathCacheAsync(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupFeedbackFixture(t, "settings")
+	logFile := filepath.Join(t.TempDir(), "cold-install.log")
+	if err := os.WriteFile(logFile, []byte("setup failed for /Users/alice/omlx\n"), 0o600); err != nil {
+		t.Fatalf("write log file: %v", err)
+	}
+	fin := "2026-12-19T14:25:00Z"
+	s.downloads = []core.DownloadTask{{
+		TaskId:     "dl-cold-log-1",
+		Kind:       "engine",
+		State:      "failed",
+		LogPath:    &logFile,
+		StartedAt:  "2026-12-19T14:24:00Z",
+		FinishedAt: &fin,
+		Error:      &core.ApiError{Code: "cli_error", Message: "install failed"},
+	}}
+
+	queued := make(chan func(), 4)
+	s.updateWindow = func(fn func()) {
+		queued <- fn
+	}
+
+	s.openFeedbackDialogGeneral()
+	if got := s.feedbackDialog.buildPayload().Diagnostics.LogTail; got != "" {
+		t.Fatalf("expected cold cache to start empty before async callback, got %q", got)
+	}
+	select {
+	case fn := <-queued:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for async log tail backfill")
+	}
+
+	p := s.feedbackDialog.buildPayload()
+	if p.ErrorCode != "cli_error" || p.Diagnostics == nil ||
+		!strings.Contains(p.Diagnostics.LogTail, "setup failed") ||
+		strings.Contains(p.Diagnostics.LogTail, "alice") ||
+		!strings.Contains(s.feedbackDialog.diagnosticsJSON, "setup failed") {
+		t.Fatalf("expected async backfilled redacted log_tail in payload and preview, got diag=%+v preview=%s", p.Diagnostics, s.feedbackDialog.diagnosticsJSON)
+	}
+}
+
+func TestGeneralFeedbackSkipsResolvedRemoteDownloadAndPrefersNewerFailure(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := setupRemoteFeedbackNodesFixture(t)
+	s.selected = "settings"
+
+	// 1. Remote download failed, then retry succeeded -> stale remote failure must not attach.
+	failFin := "2026-12-19T14:01:00Z"
+	okFin := "2026-12-19T14:05:00Z"
+	s.nodes.snapshots[1].Downloads = []core.RemoteDownloadTask{
+		{
+			TaskID:     "rem-dl-fail",
+			Kind:       "model",
+			Title:      "Qwen3-4B",
+			SourceURL:  "https://example.com/qwen3-4b.gguf",
+			State:      "failed",
+			StartedAt:  "2026-12-19T14:00:00Z",
+			FinishedAt: &failFin,
+			Error:      &core.ApiError{Code: "connection_error", Message: "old failure"},
+		},
+		{
+			TaskID:     "rem-dl-ok",
+			Kind:       "model",
+			Title:      "Qwen3-4B",
+			SourceURL:  "https://example.com/qwen3-4b.gguf",
+			State:      "done",
+			StartedAt:  "2026-12-19T14:03:00Z",
+			FinishedAt: &okFin,
+		},
+	}
+	s.openFeedbackDialogGeneral()
+	if p := s.feedbackDialog.buildPayload(); p.ErrorCode != "" {
+		t.Fatalf("expected retried-and-succeeded remote download not to attach, got %+v", p)
+	}
+
+	// 2. Older local speed failure (01:00) must not override newer engine upgrade failure (03:00).
+	s.nodes.activeID = core.LocalNodeID
+	oldStart, oldFin := "2026-12-19T01:00:00Z", "2026-12-19T01:01:00Z"
+	speedTask := core.RunTask{
+		TaskId:       "speed-old",
+		Kind:         "context_speed",
+		State:        "failed",
+		StartedAt:    &oldStart,
+		FinishedAt:   &oldFin,
+		ContextSpeed: &core.ContextSpeedTask{Model: "m.gguf", Engine: "llama.cpp", Context: 32768, Stage: "failed"},
+		Error:        &core.ApiError{Code: "engine_start_failed", Message: "old speed failure"},
+	}
+	s.tasks = []core.RunTask{speedTask}
+	s.ensureSpeedWorkspace().current = speedFromTask(speedTask)
+
+	newFin := "2026-12-19T03:00:00Z"
+	s.downloads = []core.DownloadTask{{
+		TaskId:     "dl-new-upgrade-fail",
+		Kind:       "engine_update",
+		State:      "failed",
+		StartedAt:  "2026-12-19T02:59:00Z",
+		FinishedAt: &newFin,
+		Error:      &core.ApiError{Code: "engine_upgrade_failed", Message: "newer upgrade failure"},
+	}}
+	s.openFeedbackDialogGeneral()
+	if p := s.feedbackDialog.buildPayload(); p.ErrorCode != "engine_upgrade_failed" {
+		t.Fatalf("expected newer download failure (engine_upgrade_failed) to win over older speed failure, got %q", p.ErrorCode)
+	}
+}
