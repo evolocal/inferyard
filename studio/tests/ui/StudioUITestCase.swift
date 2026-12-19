@@ -141,7 +141,50 @@ class StudioUITestCase: XCTestCase {
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
 
+    @discardableResult
+    func dismissSystemLocalNetworkPromptIfPresent(maxAlerts: Int = 4) -> Bool {
+        // Dismiss macOS Sequoia Local Network privacy alert(s) ("Allow ... to find devices on local networks?")
+        // that can stack over the Studio window when loopback/LAN sockets bind during CI runs.
+        let allowLabels = ["Allow", "允许", "OK", "好"]
+        let allLabels = allowLabels + ["Don’t Allow", "Don't Allow", "不允许"]
+        let bundleIDs = ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.notificationcenterui"]
+        let pred = NSPredicate(format: "title IN %@ OR label IN %@", allLabels, allLabels)
+        var anyDismissed = false
+        for _ in 0..<maxAlerts {
+            var dismissedThisPass = false
+            for bid in bundleIDs {
+                let sys = XCUIApplication(bundleIdentifier: bid)
+                guard sys.state != .notRunning, sys.state != .unknown,
+                      sys.windows.firstMatch.exists || sys.dialogs.firstMatch.exists else { continue }
+                let matches = sys.buttons.matching(pred).allElementsBoundByIndex.filter {
+                    $0.exists && $0.frame.width > 1 && $0.frame.height > 1
+                }
+                guard !matches.isEmpty else { continue }
+                // Prefer a hittable Allow/OK button on the topmost stacked alert before falling back.
+                let target = matches.first(where: { btn in
+                    btn.isHittable && (allowLabels.contains(btn.title) || allowLabels.contains(btn.label))
+                }) ?? matches.first(where: { $0.isHittable }) ?? matches[0]
+                if target.isHittable {
+                    target.click()
+                } else {
+                    target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+                }
+                dismissedThisPass = true
+                anyDismissed = true
+                RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+                break
+            }
+            if !dismissedThisPass { break }
+        }
+        if anyDismissed {
+            app.activate()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return anyDismissed
+    }
+
     func dismissFloatingNotificationsIfPresent(maxAttempts: Int = 4) {
+        _ = dismissSystemLocalNetworkPromptIfPresent()
         let pred = NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "关闭通知：", "关闭通知：")
         for _ in 0..<maxAttempts {
             let btn = app.buttons.matching(pred).firstMatch
@@ -180,7 +223,9 @@ class StudioUITestCase: XCTestCase {
         let ready = poll(timeout: 3.0) {
             guard closeBtn.exists && closeBtn.isEnabled else { return false }
             let frame = closeBtn.frame
-            return !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite && closeBtn.isHittable
+            guard !frame.isEmpty && frame.origin.x.isFinite && frame.origin.y.isFinite else { return false }
+            if !closeBtn.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return closeBtn.isHittable
         }
         if ready { closeBtn.click() } else { app.typeKey(.escape, modifierFlags: []) }
         wait("Drawer closes (\(markerText))", timeout: 10) { !self.textExists(markerText) }
@@ -257,7 +302,11 @@ class StudioUITestCase: XCTestCase {
                 chosenMenu = appMenu
                 return true
             }
-            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
+            if buttonItem.exists && buttonItem.isEnabled {
+                if !buttonItem.isHittable { self.dismissFloatingNotificationsIfPresent() }
+                return buttonItem.isHittable
+            }
+            return false
         }) else { return false }
         if let item = chosenMenu {
             // Wait for popover entrance animation (e.g. MotionMenu slide/squash) to settle
@@ -274,7 +323,11 @@ class StudioUITestCase: XCTestCase {
     func click(_ label: String, timeout: TimeInterval? = nil) {
         let button = buttonMatching(label)
         wait("Button \(label) exists, is enabled, and becomes hittable", timeout: timeout ?? defaultClickTimeout) {
-            guard button.exists && button.isEnabled else { return false }
+            guard button.exists else { return false }
+            if !button.isEnabled {
+                self.dismissFloatingNotificationsIfPresent()
+                guard button.isEnabled else { return false }
+            }
             self.revealIfNeeded(button)
             if button.isHittable { return true }
             self.dismissFloatingNotificationsIfPresent()
@@ -322,8 +375,12 @@ class StudioUITestCase: XCTestCase {
 
     func selectTab(_ name: String, timeout: TimeInterval = 5) {
         let tab = waitForTab(name, timeout: timeout)
-        if !tab.isHittable { revealBeforeClick(tab) }
-        wait("Tab \(name) is hittable", timeout: timeout) { tab.exists && tab.isHittable }
+        wait("Tab \(name) is hittable", timeout: timeout) {
+            guard tab.exists else { return false }
+            if !tab.isHittable { self.revealBeforeClick(tab) }
+            if !tab.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return tab.isHittable
+        }
         tab.click()
     }
 
@@ -337,8 +394,12 @@ class StudioUITestCase: XCTestCase {
             for candidate in candidates where candidate.exists { found = candidate; return true }
             return false
         }
-        if reveal && !found.isHittable { revealBeforeClick(found) }
-        wait("Segment \(name) is hittable", timeout: timeout) { found.exists && found.isHittable }
+        wait("Segment \(name) is hittable", timeout: timeout) {
+            guard found.exists else { return false }
+            if reveal && !found.isHittable { self.revealBeforeClick(found) }
+            if !found.isHittable { self.dismissFloatingNotificationsIfPresent() }
+            return found.isHittable
+        }
         found.click()
         return found
     }

@@ -409,32 +409,6 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
     }
 
     @discardableResult
-    private func dismissSystemLocalNetworkPromptIfPresent() -> Bool {
-        // Dismiss macOS Sequoia Local Network privacy alert ("Allow ... to find devices on local networks?")
-        // that can cover the Pairing modal controls when loopback/LAN sockets bind during CI runs.
-        let buttonLabels = ["Allow", "允许", "OK", "好", "Don’t Allow", "Don't Allow", "不允许"]
-        var dismissed = false
-        for bid in ["com.apple.UserNotificationCenter", "com.apple.coreservices.uiagent", "com.apple.notificationcenterui"] {
-            let sys = XCUIApplication(bundleIdentifier: bid)
-            guard sys.state != .notRunning, sys.state != .unknown,
-                  sys.windows.firstMatch.exists || sys.dialogs.firstMatch.exists else { continue }
-            for label in buttonLabels {
-                let btn = sys.buttons[label].firstMatch
-                guard btn.exists && btn.frame.width > 1 && btn.frame.height > 1 else { continue }
-                if btn.isHittable { btn.click() } else { btn.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click() }
-                dismissed = true; break
-            }
-        }
-        if dismissed { app.activate(); RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
-        return dismissed
-    }
-
-    override func dismissFloatingNotificationsIfPresent(maxAttempts: Int = 4) {
-        _ = dismissSystemLocalNetworkPromptIfPresent()
-        super.dismissFloatingNotificationsIfPresent(maxAttempts: maxAttempts)
-    }
-
-    @discardableResult
     override func selectSegment(_ name: String, in scope: XCUIElement? = nil, reveal: Bool = false, timeout: TimeInterval = 5) -> XCUIElement {
         let root = scope ?? app!, pred = NSPredicate(format: "title == %@ OR label == %@", name, name)
         let candidates = [root.radioButtons.matching(pred).firstMatch, root.tabs.matching(pred).firstMatch, root.buttons.matching(pred).firstMatch]
