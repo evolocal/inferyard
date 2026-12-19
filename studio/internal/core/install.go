@@ -76,6 +76,13 @@ func applyInstallMirrorEnvWithIndex(environ []string, source, explicitProxy, mir
 	return out
 }
 
+func buildInstallCommandEnv(ctx context.Context, baseEnv []string) []string {
+	proxy := sysproxy.InstallProxyFromContext(ctx)
+	env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(baseEnv, sysproxy.EffectiveSubprocessConfig(proxy)))
+	env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
+	return provisioning.SanitizeInstallGitEnv(env)
+}
+
 var (
 	installHTTPDo        = sysproxy.DefaultInstallHTTPDo
 	installLookPath      = exec.LookPath
@@ -83,9 +90,7 @@ var (
 	installCommandOutput = func(ctx context.Context, path string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, path, args...)
 		proctree.ConfigureSubprocessGroup(cmd)
-		proxy := sysproxy.InstallProxyFromContext(ctx)
-		env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(os.Environ(), sysproxy.EffectiveSubprocessConfig(proxy)))
-		cmd.Env = applyInstallMirrorEnv(env, installDownloadSourceFromContext(ctx), proxy)
+		cmd.Env = buildInstallCommandEnv(ctx, os.Environ())
 		return runCombinedOutput(ctx, cmd)
 	}
 )
