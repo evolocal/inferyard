@@ -228,7 +228,17 @@ class NightlyCITests(unittest.TestCase):
     def test_macos_dmg_cleanup_script_retries_and_propagates_errors(self) -> None:
         if os.name != "posix":
             self.skipTest("bash DMG cleanup script test requires POSIX")
-        lines = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8").splitlines()
+        workflow_text = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8")
+        expected_mount_env = (
+            "MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-nightly-dmg-"
+            "${{ github.run_id }}-${{ github.run_attempt }}"
+        )
+        self.assertEqual(
+            workflow_text.count(expected_mount_env),
+            2,
+            "DMG smoke and cleanup steps must share the same per-run unique MOUNT_POINT",
+        )
+        lines = workflow_text.splitlines()
         start = lines.index("      - name: Clean up macOS DMG packaging smoke")
         run_idx = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
         body_lines: list[str] = []
@@ -238,16 +248,17 @@ class NightlyCITests(unittest.TestCase):
             body_lines.append(line)
         script = textwrap.dedent("\n".join(body_lines))
 
-        def run_case(mode: str) -> tuple[int, list[str], bool]:
+        def run_case(mode: str) -> tuple[int, list[str], bool, bool]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 bin_dir = root / "bin"
                 work_dir = root / "studio"
                 temp_dir = root / "temp"
+                mount_dir = temp_dir / "inferyard-studio-nightly-dmg-50425407705-1"
                 bin_dir.mkdir()
                 (work_dir / "build" / "darwin-arm64").mkdir(parents=True)
                 (work_dir / "dist" / "studio-darwin-arm64").mkdir(parents=True)
-                temp_dir.mkdir()
+                mount_dir.mkdir(parents=True)
                 log_file = root / "calls.log"
                 state_file = root / "detach_count"
                 state_file.write_text("0", encoding="utf-8")
@@ -263,7 +274,14 @@ class NightlyCITests(unittest.TestCase):
                     "echo \"hdiutil:$cmd:$*\" >> \"$STUB_LOG\"\n"
                     "if [ \"$cmd\" = info ]; then\n"
                     "  if [ \"$STUB_MODE\" = info_fail ]; then exit 1; fi\n"
-                    "  echo \"/dev/disk8s1 $RUNNER_TEMP/inferyard-studio-nightly-dmg\"\n"
+                    "  printf '/dev/disk8s1\\tApple_HFS\\t%s/inferyard-studio-nightly-dmg\\n' \"$RUNNER_TEMP\"\n"
+                    "  printf '/dev/disk9s1\\tApple_HFS\\t%s0\\n' \"$MOUNT_POINT\"\n"
+                    "  if [ \"$STUB_MODE\" = sibling_mount_only ]; then exit 0; fi\n"
+                    "  if [ \"$STUB_MODE\" = resolved_path ]; then\n"
+                    "    printf '/dev/disk10s1\\tApple_HFS\\t%s\\n' \"$REAL_MOUNT_POINT\"\n"
+                    "  else\n"
+                    "    printf '/dev/disk10s1\\tApple_HFS\\t%s\\n' \"$MOUNT_POINT\"\n"
+                    "  fi\n"
                     "  if [ \"$STUB_MODE\" = big_info ]; then\n"
                     "    i=0; while [ \"$i\" -lt 4000 ]; do echo \"padding-line-$i-0123456789abcdef\"; i=$((i+1)); done\n"
                     "  fi\n"
@@ -287,6 +305,8 @@ class NightlyCITests(unittest.TestCase):
                 env = dict(os.environ)
                 env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
                 env["RUNNER_TEMP"] = str(temp_dir)
+                env["MOUNT_POINT"] = str(mount_dir)
+                env["REAL_MOUNT_POINT"] = str(mount_dir.resolve())
                 env["STUB_LOG"] = str(log_file)
                 env["STUB_COUNT"] = str(state_file)
                 env["STUB_MODE"] = mode
@@ -300,29 +320,40 @@ class NightlyCITests(unittest.TestCase):
                 )
                 calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
                 cleaned = not (work_dir / "build" / "darwin-arm64").exists() and not (work_dir / "dist" / "studio-darwin-arm64").exists()
-                return res.returncode, calls, cleaned
+                mount_removed = not mount_dir.exists()
+                return res.returncode, calls, cleaned, mount_removed
 
-        rc, calls, cleaned = run_case("transient_busy")
-        self.assertEqual((rc, cleaned), (0, True))
+        rc, calls, cleaned, mount_removed = run_case("transient_busy")
+        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 3)
         self.assertFalse(any("-force" in c for c in calls))
 
-        rc, calls, cleaned = run_case("persistent_busy")
-        self.assertEqual((rc, cleaned), (0, True))
+        rc, calls, cleaned, mount_removed = run_case("persistent_busy")
+        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 5)
         self.assertEqual(sum(1 for c in calls if "-force" in c), 1)
 
-        rc, calls, cleaned = run_case("big_info")
-        self.assertEqual((rc, cleaned), (0, True))
+        rc, calls, cleaned, mount_removed = run_case("big_info")
+        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 1)
 
-        rc, calls, cleaned = run_case("info_fail")
+        rc, calls, cleaned, mount_removed = run_case("resolved_path")
+        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 1)
+
+        rc, calls, cleaned, mount_removed = run_case("sibling_mount_only")
+        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 0)
+
+        rc, calls, cleaned, mount_removed = run_case("info_fail")
         self.assertNotEqual(rc, 0)
         self.assertFalse(cleaned)
+        self.assertFalse(mount_removed)
 
-        rc, calls, cleaned = run_case("force_fail")
+        rc, calls, cleaned, mount_removed = run_case("force_fail")
         self.assertEqual(rc, 16)
         self.assertFalse(cleaned)
+        self.assertFalse(mount_removed)
 
 
 if __name__ == "__main__":
