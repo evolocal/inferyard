@@ -21,11 +21,14 @@ type feedbackDialogState struct {
 	category           string
 	title              string
 	description        string
-	errorCode          string
-	includeDiagnostics bool
-	diagnostics        *community.FeedbackDiagnostics
-	diagnosticsJSON    string
-	attachments        []feedbackDraftAttachment
+	errorCode           string
+	inferredError       bool
+	includeDiagnostics  bool
+	diagnostics         *community.FeedbackDiagnostics
+	diagnosticsJSON     string
+	baseDiagnostics     *community.FeedbackDiagnostics
+	baseDiagnosticsJSON string
+	attachments         []feedbackDraftAttachment
 	attachSeq          uint64
 	attachErr          string
 	dragOver           bool
@@ -39,17 +42,29 @@ type feedbackDialogState struct {
 }
 
 func (s *viewState) openFeedbackDialogGeneral() {
-	diag := s.buildStudioFeedbackDiagnostics("", nil, "")
+	baseDiag := s.buildStudioFeedbackDiagnostics("", nil, "")
+	baseJSON := formatFeedbackDiagnosticsJSON(baseDiag)
+	diag, diagJSON, errCode, inferred := baseDiag, baseJSON, "", false
+	if recent, ok := s.recentFeedbackErrorForGeneral(); ok && recent.err != nil {
+		diag = s.buildStudioFeedbackDiagnostics(recent.targetNodeID, recent.err, recent.headline)
+		diagJSON = formatFeedbackDiagnosticsJSON(diag)
+		errCode = strings.TrimSpace(recent.err.Code)
+		inferred = true
+	}
 	prev := s.feedbackDialog
 	s.feedbackDialog = feedbackDialogState{
-		open:               true,
-		category:           community.FeedbackCategoryBug,
-		includeDiagnostics: true,
-		diagnostics:        diag,
-		diagnosticsJSON:    formatFeedbackDiagnosticsJSON(diag),
-		attachSeq:          prev.attachSeq,
-		captureSeq:         prev.captureSeq + 1,
-		submitSeq:          prev.submitSeq + 1,
+		open:                true,
+		category:            community.FeedbackCategoryBug,
+		errorCode:           errCode,
+		inferredError:       inferred,
+		includeDiagnostics:  true,
+		diagnostics:         diag,
+		diagnosticsJSON:     diagJSON,
+		baseDiagnostics:     baseDiag,
+		baseDiagnosticsJSON: baseJSON,
+		attachSeq:           prev.attachSeq,
+		captureSeq:          prev.captureSeq + 1,
+		submitSeq:           prev.submitSeq + 1,
 	}
 	if s.imageLightbox.open && s.imageLightbox.fromDraft {
 		s.closeImageLightbox()
@@ -238,21 +253,29 @@ func formatFeedbackDiagnosticsJSON(diag *community.FeedbackDiagnostics) string {
 	return string(raw)
 }
 
+func (st *feedbackDialogState) activeDiagnostics() (*community.FeedbackDiagnostics, string, string) {
+	if st.inferredError && st.category != community.FeedbackCategoryBug {
+		return st.baseDiagnostics, st.baseDiagnosticsJSON, ""
+	}
+	return st.diagnostics, st.diagnosticsJSON, st.errorCode
+}
+
 func (st *feedbackDialogState) buildPayload() community.FeedbackPayload {
 	cat := strings.TrimSpace(st.category)
 	if !community.IsValidFeedbackCategory(cat) {
 		cat = community.FeedbackCategoryBug
 	}
+	activeDiag, _, activeErrCode := st.activeDiagnostics()
 	p := community.FeedbackPayload{
 		SchemaVersion: community.FeedbackSchemaVersion,
 		Source:        community.FeedbackSourceStudio,
 		Category:      cat,
 		Title:         strings.TrimSpace(st.title),
 		Description:   strings.TrimSpace(st.description),
-		ErrorCode:     strings.TrimSpace(st.errorCode),
+		ErrorCode:     strings.TrimSpace(activeErrCode),
 	}
-	if st.includeDiagnostics && st.diagnostics != nil {
-		diag := cloneFeedbackDiagnostics(st.diagnostics)
+	if st.includeDiagnostics && activeDiag != nil {
+		diag := cloneFeedbackDiagnostics(activeDiag)
 		p.AppVersion = diag.StudioVersion
 		if diag.OS != "" && diag.Arch != "" {
 			p.OSPlatform = diag.OS + "/" + diag.Arch

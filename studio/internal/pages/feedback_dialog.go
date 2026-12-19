@@ -186,7 +186,8 @@ func renderFeedbackDiagnosticsSection(st *feedbackDialogState, descSig *ui.Signa
 		studioCheckbox(&st.includeDiagnostics, tr("feedback.field.include_diagnostics")).
 			Key("feedback-include-diagnostics").
 			Disabled(st.submitting)
-		if !st.includeDiagnostics || st.diagnostics == nil {
+		activeDiag, basePreviewJSON, _ := st.activeDiagnostics()
+		if !st.includeDiagnostics || activeDiag == nil {
 			return
 		}
 		ui.DynamicOn(func() int {
@@ -196,7 +197,7 @@ func renderFeedbackDiagnosticsSection(st *feedbackDialogState, descSig *ui.Signa
 			}
 			return n
 		}, func(overLen int) {
-			previewJSON := st.diagnosticsJSON
+			previewJSON := basePreviewJSON
 			if overLen > 0 {
 				st.description = descSig.Peek()
 				previewJSON = formatFeedbackDiagnosticsJSON(st.buildPayload().Diagnostics)

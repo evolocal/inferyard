@@ -135,9 +135,26 @@ func speedFromTask(t core.RunTask) *speedTask {
 		r.completed = v.Completed
 	}
 	if t.Error != nil {
+		errCopy := *t.Error
+		r.apiErr = &errCopy
 		r.reason = formatSpeedErrorText(t.Error)
 	}
 	return r
+}
+
+func (s *viewState) speedTaskReasonBanner(r *speedTask) {
+	collapseReveal("speed-reason-"+r.id, r.apiErr != nil || r.reason != "", 0, func() {
+		if r.apiErr != nil {
+			renderErrorRecoveryBanner(errorRecoveryBannerSpec{
+				customHeadline: r.reason,
+				targetNodeID:   r.nodeID,
+				err:            r.apiErr,
+				animate:        false,
+			})
+			return
+		}
+		noticeBanner(noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
+	})
 }
 
 func (s *viewState) syncSpeedTasks(tasks []core.RunTask) {

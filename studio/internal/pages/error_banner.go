@@ -175,6 +175,23 @@ func errorRecoveryBannerWithHeadline(title, customHeadline string, e *core.ApiEr
 	})
 }
 
+func renderErrorFeedbackActions(owner *viewState, targetNodeID string, e *core.ApiError, headline string) {
+	if e == nil {
+		return
+	}
+	if diagText := formatErrorDiagnostics(e, headline); diagText != "" {
+		outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
+			copyErrorDiagnostics(owner, diagText)
+		})
+	}
+	if owner != nil {
+		outlineIconButton(remixicon.MessageSquare, tr("feedback.action.report_issue")).OnClick(func() {
+			owner.openFeedbackDialogFromErrorForNode(targetNodeID, e, headline)
+			notifyActiveView()
+		})
+	}
+}
+
 func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 	if spec.err == nil {
 		return
@@ -184,7 +201,6 @@ func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 	if strings.TrimSpace(spec.customHeadline) != "" {
 		message = spec.customHeadline
 	}
-	diagText := formatErrorDiagnostics(e, message)
 	host := ui.Column().Key("error-banner-" + e.Code).Style(s.Width(s.Fill))
 	if spec.animate {
 		host.Style(collapseTransition())
@@ -200,17 +216,7 @@ func renderErrorRecoveryBanner(spec errorRecoveryBannerSpec) {
 			Message:      message,
 			NoTransition: true,
 			Actions: func() {
-				if diagText != "" {
-					outlineIconButton(remixicon.Copy, tr("common.error.copy_diagnostics")).OnClick(func() {
-						copyErrorDiagnostics(owner, diagText)
-					})
-				}
-				if owner != nil {
-					outlineIconButton(remixicon.MessageSquare, tr("feedback.action.report_issue")).OnClick(func() {
-						owner.openFeedbackDialogFromErrorForNode(spec.targetNodeID, e, message)
-						notifyActiveView()
-					})
-				}
+				renderErrorFeedbackActions(owner, spec.targetNodeID, e, message)
 				if spec.actions != nil {
 					spec.actions()
 				}
