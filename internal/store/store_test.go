@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOpenEnforcesLowMemoryPragmasAndPermissions(t *testing.T) {
@@ -458,5 +459,180 @@ func TestWorkspaceDBSchemaV3ToV4TelemetryIndexedMigration(t *testing.T) {
 	}
 	if rec.TelemetryIndexed {
 		t.Fatalf("expected migrated v3 run row to default telemetry_indexed=false")
+	}
+}
+
+func TestOpenWorkspaceDBConcurrentFreshWAL(t *testing.T) {
+	ctx := context.Background()
+	for round := range 8 {
+		ws := filepath.Join(t.TempDir(), fmt.Sprintf("ws-%d", round))
+		if err := os.MkdirAll(ws, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		const workers = 8
+		start := make(chan struct{})
+		errs := make(chan error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				<-start
+				wdb, err := OpenWorkspaceDB(ws, OpenOptions{RootDir: ws})
+				if err != nil {
+					errs <- fmt.Errorf("round %d worker %d open: %w", round, idx, err)
+					return
+				}
+				defer func() { _ = wdb.Close() }()
+				if got := wdb.DB().JournalMode(); got != "wal" {
+					errs <- fmt.Errorf("round %d worker %d journal_mode=%q, want wal", round, idx, got)
+					return
+				}
+				if err := wdb.SetMeta(ctx, fmt.Sprintf("k-%d", idx), "ok"); err != nil {
+					errs <- fmt.Errorf("round %d worker %d SetMeta: %w", round, idx, err)
+				}
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestOpenWALBusyRetriesAndDoesNotReportWALUnsupported(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "locked.db")
+
+	// Seed a DELETE-mode DB so PRAGMA journal_mode = WAL requires a SHARED->EXCLUSIVE upgrade.
+	raw, err := sql.Open("sqlite", buildSQLiteURI(dbPath, []string{"mode=rwc"}))
+	if err != nil {
+		t.Fatalf("sql.Open seed: %v", err)
+	}
+	defer func() { _ = raw.Close() }()
+	raw.SetMaxOpenConns(1)
+	if _, err := raw.ExecContext(ctx, `CREATE TABLE t (id INTEGER PRIMARY KEY); INSERT INTO t VALUES (1);`); err != nil {
+		t.Fatalf("seed table: %v", err)
+	}
+
+	// 1. Holding a SHARED read lock continuously beyond BusyTimeoutMS must surface SQLITE_BUSY,
+	// never ErrWALUnsupported and never fall back to DELETE.
+	readTx, err := raw.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatalf("begin read tx: %v", err)
+	}
+	var count int
+	if err := readTx.QueryRowContext(ctx, `SELECT COUNT(*) FROM t;`).Scan(&count); err != nil || count != 1 {
+		_ = readTx.Rollback()
+		t.Fatalf("read tx query: count=%d err=%v", count, err)
+	}
+	for _, allowFallback := range []bool{false, true} {
+		_, openErr := Open(dbPath, OpenOptions{
+			RootDir:             dir,
+			AllowDeleteFallback: allowFallback,
+			BusyTimeoutMS:       40,
+		})
+		if openErr == nil {
+			_ = readTx.Rollback()
+			t.Fatalf("allowFallback=%v: expected busy error while SHARED lock held, got nil", allowFallback)
+		}
+		if errors.Is(openErr, ErrWALUnsupported) {
+			_ = readTx.Rollback()
+			t.Fatalf("allowFallback=%v: busy lock must not be reported as ErrWALUnsupported: %v", allowFallback, openErr)
+		}
+		if !isSQLiteBusyError(openErr) {
+			_ = readTx.Rollback()
+			t.Fatalf("allowFallback=%v: expected SQLITE_BUSY error, got %v", allowFallback, openErr)
+		}
+	}
+	_ = readTx.Rollback()
+
+	// 2. Holding a RESERVED lock via BEGIN IMMEDIATE forces SQLite to return immediate
+	// SQLITE_BUSY without waiting on busy_timeout; releasing it mid-budget proves our
+	// explicit retry loop succeeds and restores the configured connection busy_timeout.
+	resConn, err := raw.Conn(ctx)
+	if err != nil {
+		t.Fatalf("raw.Conn: %v", err)
+	}
+	defer func() { _ = resConn.Close() }()
+	if _, err := resConn.ExecContext(ctx, `BEGIN IMMEDIATE;`); err != nil {
+		t.Fatalf("BEGIN IMMEDIATE: %v", err)
+	}
+	doneRelease := make(chan struct{})
+	go func() {
+		defer close(doneRelease)
+		time.Sleep(80 * time.Millisecond)
+		_, _ = resConn.ExecContext(context.Background(), `ROLLBACK;`)
+	}()
+	db, err := Open(dbPath, OpenOptions{
+		RootDir:       dir,
+		BusyTimeoutMS: 2000,
+	})
+	<-doneRelease
+	if err != nil {
+		t.Fatalf("Open after transient RESERVED lock release: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if got := db.JournalMode(); got != "wal" {
+		t.Fatalf("JournalMode = %q, want wal", got)
+	}
+	var gotBusy int
+	if err := db.Writer.QueryRowContext(ctx, "PRAGMA busy_timeout;").Scan(&gotBusy); err != nil || gotBusy != 2000 {
+		t.Fatalf("restored PRAGMA busy_timeout = %d err=%v, want 2000", gotBusy, err)
+	}
+
+	// 3. Mid-retry lock escalation (RESERVED -> EXCLUSIVE via cache spill) must stay bounded
+	// by BusyTimeoutMS rather than stacking SQLite's internal wait onto elapsed retry time.
+	escPath := filepath.Join(dir, "escalate.db")
+	escRaw, err := sql.Open("sqlite", buildSQLiteURI(escPath, []string{"mode=rwc"}))
+	if err != nil {
+		t.Fatalf("sql.Open escalate: %v", err)
+	}
+	defer func() { _ = escRaw.Close() }()
+	escRaw.SetMaxOpenConns(1)
+	if _, err := escRaw.ExecContext(ctx, `CREATE TABLE b (v BLOB);`); err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	writeTx, err := escRaw.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin write tx: %v", err)
+	}
+	defer func() { _ = writeTx.Rollback() }()
+	if _, err := writeTx.ExecContext(ctx, `INSERT INTO b VALUES (NULL);`); err != nil {
+		t.Fatalf("acquire RESERVED lock: %v", err)
+	}
+	spillDone := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_, execErr := writeTx.ExecContext(context.Background(), `INSERT INTO b VALUES (zeroblob(4194304));`)
+		spillDone <- execErr
+	}()
+	start := time.Now()
+	escDB, escErr := Open(escPath, OpenOptions{
+		RootDir:             dir,
+		AllowDeleteFallback: true,
+		BusyTimeoutMS:       350,
+	})
+	elapsed := time.Since(start)
+	if escDB != nil {
+		_ = escDB.Close()
+	}
+	if spillErr := <-spillDone; spillErr != nil {
+		t.Fatalf("spill write: %v", spillErr)
+	}
+	if escErr == nil {
+		t.Fatalf("expected busy error on locked escalate.db, got nil (elapsed=%v)", elapsed)
+	}
+	if errors.Is(escErr, ErrWALUnsupported) {
+		t.Fatalf("lock escalation must not report ErrWALUnsupported: %v", escErr)
+	}
+	if !isSQLiteBusyError(escErr) {
+		t.Fatalf("expected SQLITE_BUSY after budget exhaustion, got %v", escErr)
+	}
+	if elapsed > 480*time.Millisecond {
+		t.Fatalf("Open exceeded BusyTimeoutMS=350ms budget: elapsed=%v err=%v", elapsed, escErr)
 	}
 }
