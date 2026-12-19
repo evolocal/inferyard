@@ -78,7 +78,20 @@ class StudioUITestCase: XCTestCase {
     }
 
     func text(_ value: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR value == %@", value, value)).firstMatch
+        // Restrict AXValue string matching to text/input/picker elements so recycled non-text
+        // controls (e.g. Button/Group) carrying a stale AXValue from a previous StaticText node
+        // cannot falsely match visible text queries.
+        let valueTypes: [NSNumber] = [
+            NSNumber(value: XCUIElement.ElementType.staticText.rawValue),
+            NSNumber(value: XCUIElement.ElementType.textField.rawValue),
+            NSNumber(value: XCUIElement.ElementType.textView.rawValue),
+            NSNumber(value: XCUIElement.ElementType.searchField.rawValue),
+            NSNumber(value: XCUIElement.ElementType.comboBox.rawValue),
+            NSNumber(value: XCUIElement.ElementType.popUpButton.rawValue),
+        ]
+        return app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR (elementType IN %@ AND value == %@)", value, valueTypes, value)
+        ).firstMatch
     }
 
     func textExists(_ value: String) -> Bool { text(value).exists }
