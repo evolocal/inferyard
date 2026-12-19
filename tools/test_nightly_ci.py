@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from types import TracebackType
@@ -222,6 +224,105 @@ class NightlyCITests(unittest.TestCase):
             names = {suite.name for suite in selected}
             self.assertIn("ui-full-surface", names)
             self.assertIn("ui-remote-node", names)
+
+    def test_macos_dmg_cleanup_script_retries_and_propagates_errors(self) -> None:
+        if os.name != "posix":
+            self.skipTest("bash DMG cleanup script test requires POSIX")
+        lines = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8").splitlines()
+        start = lines.index("      - name: Clean up macOS DMG packaging smoke")
+        run_idx = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
+        body_lines: list[str] = []
+        for line in lines[run_idx + 1:]:
+            if line and not line.startswith("          "):
+                break
+            body_lines.append(line)
+        script = textwrap.dedent("\n".join(body_lines))
+
+        def run_case(mode: str) -> tuple[int, list[str], bool]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir = root / "bin"
+                work_dir = root / "studio"
+                temp_dir = root / "temp"
+                bin_dir.mkdir()
+                (work_dir / "build" / "darwin-arm64").mkdir(parents=True)
+                (work_dir / "dist" / "studio-darwin-arm64").mkdir(parents=True)
+                temp_dir.mkdir()
+                log_file = root / "calls.log"
+                state_file = root / "detach_count"
+                state_file.write_text("0", encoding="utf-8")
+
+                sleep_stub = bin_dir / "sleep"
+                sleep_stub.write_text("#!/bin/sh\necho sleep >> \"$STUB_LOG\"\n", encoding="utf-8")
+                sleep_stub.chmod(0o755)
+
+                hdiutil_stub = bin_dir / "hdiutil"
+                hdiutil_stub.write_text(
+                    "#!/bin/sh\n"
+                    "cmd=\"$1\"; shift\n"
+                    "echo \"hdiutil:$cmd:$*\" >> \"$STUB_LOG\"\n"
+                    "if [ \"$cmd\" = info ]; then\n"
+                    "  if [ \"$STUB_MODE\" = info_fail ]; then exit 1; fi\n"
+                    "  echo \"/dev/disk8s1 $RUNNER_TEMP/inferyard-studio-nightly-dmg\"\n"
+                    "  if [ \"$STUB_MODE\" = big_info ]; then\n"
+                    "    i=0; while [ \"$i\" -lt 4000 ]; do echo \"padding-line-$i-0123456789abcdef\"; i=$((i+1)); done\n"
+                    "  fi\n"
+                    "  exit 0\n"
+                    "fi\n"
+                    "if [ \"$cmd\" = detach ]; then\n"
+                    "  if [ \"$1\" = -force ]; then\n"
+                    "    [ \"$STUB_MODE\" = force_fail ] && exit 16\n"
+                    "    exit 0\n"
+                    "  fi\n"
+                    "  c=$(cat \"$STUB_COUNT\"); c=$((c+1)); echo \"$c\" > \"$STUB_COUNT\"\n"
+                    "  if [ \"$STUB_MODE\" = transient_busy ] && [ \"$c\" -lt 3 ]; then exit 16; fi\n"
+                    "  if [ \"$STUB_MODE\" = persistent_busy ] || [ \"$STUB_MODE\" = force_fail ]; then exit 16; fi\n"
+                    "  exit 0\n"
+                    "fi\n"
+                    "exit 1\n",
+                    encoding="utf-8",
+                )
+                hdiutil_stub.chmod(0o755)
+
+                env = dict(os.environ)
+                env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+                env["RUNNER_TEMP"] = str(temp_dir)
+                env["STUB_LOG"] = str(log_file)
+                env["STUB_COUNT"] = str(state_file)
+                env["STUB_MODE"] = mode
+                res = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                    cwd=work_dir,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
+                cleaned = not (work_dir / "build" / "darwin-arm64").exists() and not (work_dir / "dist" / "studio-darwin-arm64").exists()
+                return res.returncode, calls, cleaned
+
+        rc, calls, cleaned = run_case("transient_busy")
+        self.assertEqual((rc, cleaned), (0, True))
+        self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 3)
+        self.assertFalse(any("-force" in c for c in calls))
+
+        rc, calls, cleaned = run_case("persistent_busy")
+        self.assertEqual((rc, cleaned), (0, True))
+        self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 5)
+        self.assertEqual(sum(1 for c in calls if "-force" in c), 1)
+
+        rc, calls, cleaned = run_case("big_info")
+        self.assertEqual((rc, cleaned), (0, True))
+        self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 1)
+
+        rc, calls, cleaned = run_case("info_fail")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(cleaned)
+
+        rc, calls, cleaned = run_case("force_fail")
+        self.assertEqual(rc, 16)
+        self.assertFalse(cleaned)
 
 
 if __name__ == "__main__":

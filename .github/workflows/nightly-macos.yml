@@ -109,14 +109,20 @@ jobs:
         shell: bash
         run: |
           mount_point="$RUNNER_TEMP/inferyard-studio-nightly-dmg"
-          if hdiutil info | grep -Fq "$mount_point"; then
+          info="$(hdiutil info)"
+          if grep -Fq "$mount_point" <<< "$info"; then
             detached=0
             for _ in 1 2 3 4 5; do
-              if ! hdiutil info | grep -Fq "$mount_point" || hdiutil detach "$mount_point"; then
+              if hdiutil detach "$mount_point"; then
                 detached=1
                 break
               fi
               sleep 1
+              info="$(hdiutil info)"
+              if ! grep -Fq "$mount_point" <<< "$info"; then
+                detached=1
+                break
+              fi
             done
             if [ "$detached" -ne 1 ]; then
               hdiutil detach -force "$mount_point"
