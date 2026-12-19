@@ -270,6 +270,7 @@ func resolveManagedVenvPlan(opts ManagedVenvOptions) (managedVenvPlan, error) {
 	if err != nil {
 		return managedVenvPlan{}, err
 	}
+	env = SanitizeInstallGitEnv(env)
 	return managedVenvPlan{
 		opts: opts, family: family, wheels: wheels, pkgs: pkgs, uvBin: uvBin, env: env,
 		venvTimeout: venvTimeout, installTimeout: installTimeout,

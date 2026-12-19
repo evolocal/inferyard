@@ -158,6 +158,7 @@ func buildVenvUpgradeEnv(ctx context.Context, baseEnv []string, fallbackSource, 
 	source := cmp.Or(installDownloadSourceFromContext(ctx), fallbackSource)
 	env := sysproxy.StripInstallColorEnv(sysproxy.ApplyInstallProxyConfigEnv(baseEnv, sysproxy.EffectiveSubprocessConfig(proxy)))
 	env = applyInstallMirrorEnv(env, source, proxy)
+	env = provisioning.SanitizeInstallGitEnv(env)
 	return append(env, "PYTHONUNBUFFERED=1")
 }
 
