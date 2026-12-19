@@ -75,7 +75,7 @@ func TestSweepTuningEvidenceCollectionAndMockFallback(t *testing.T) {
 
 	// 3. Measurement context noise assessment (noisy vs paused).
 	noisyItem := doneSweepItem(3, 100, 45.0, 8.0)
-	applySweepMeasurementNoise(&noisyItem, map[string]any{
+	env.s.applySweepMeasurementNoise(&noisyItem, map[string]any{
 		"environment":  map[string]any{"stable_observed_environment": true, "reasons": []string{"system_swap_activity"}},
 		"external_cpu": map[string]any{"observed_max_percent": 30.0},
 	}, false)
@@ -83,7 +83,7 @@ func TestSweepTuningEvidenceCollectionAndMockFallback(t *testing.T) {
 		t.Fatalf("noisy measurement context = status=%q reasons=%v", noisyItem.NoiseStatus, noisyItem.NoiseReasons)
 	}
 	pausedItem := doneSweepItem(4, 100, 45.0, 8.0)
-	applySweepMeasurementNoise(&pausedItem, map[string]any{
+	env.s.applySweepMeasurementNoise(&pausedItem, map[string]any{
 		"environment":  map[string]any{"stable_observed_environment": false},
 		"external_cpu": map[string]any{"observed_max_percent": 55.0},
 	}, true)

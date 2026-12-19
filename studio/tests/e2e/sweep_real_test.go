@@ -110,10 +110,9 @@ func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout 
 }
 
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
-	// Keep local-node Sweep E2E and its subtests serial: local Sweep ranking runs
-	// real host external_cpu noise gating, and concurrent real-CLI E2E tests on
-	// Linux cloud VMs without cpufreq (unstable environment) can spike external
-	// CPU >= 50% and classify every completed item as NoisePaused/unranked.
+	// Keep local-node Sweep E2E and its subtests serial so fake-engine lifecycles
+	// do not contend on local engine ports or host-lock state; host external-CPU
+	// load is isolated per workspace via Options.SweepNoiseAssessor.
 	t.Run("GridAndCrashResume", func(t *testing.T) {
 		runSweepGridAndCrashResume(t)
 	})

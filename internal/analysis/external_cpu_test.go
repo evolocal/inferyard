@@ -764,7 +764,55 @@ func TestReduceExternalCPUMacOSZeroHostRunPreservesServiceTicks(t *testing.T) {
 		t.Fatalf("flush interval start_ns = %d, want anchor %d", startNS, tNS+25_000)
 	}
 
-	// 2. Respect strict frozen policy max_external_interval_seconds: when anchor->flush exceeds
+	// 2. A preceding sub-resolution 2-tick fragment must not consume the trailing frozen-host run
+	// and drop its service_ticks, and a permissive 2s frozen policy must not clamp the 1.06s window.
+	prefixedRows := append(
+		[]map[string]any{testMacOSExternalCPURow(tNS-50_000_000, tNS-49_950_000, 1_000_000, 490_000, 8_990_000, 100_000, "r")},
+		rows...,
+	)
+	for _, tc := range []struct {
+		name   string
+		input  []map[string]any
+		policy map[string]any
+	}{
+		{name: "two_tick_prefix", input: prefixedRows},
+		{name: "permissive_2s_policy", input: rows, policy: map[string]any{"max_external_interval_seconds": 2.0, "max_external_cpu_percent": 25.0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc, err := MeasurementContext(MeasurementContextInput{
+				ExternalCPULog: SealedArtifact{Sealed: true, Records: tc.input},
+				Config: map[string]any{
+					"endpoint":  ep,
+					"telemetry": map[string]any{"interval_ms": int64(500)},
+				},
+				Requests: []map[string]any{{
+					"request_id":      "r",
+					"execution_state": "completed",
+					"t_send_ns":       tNS + 25_000,
+					"t_terminal_ns":   cur + 25_000,
+				}},
+				PerformancePolicy: tc.policy,
+			})
+			if err != nil {
+				t.Fatalf("MeasurementContext: %v", err)
+			}
+			mcRed := asMap(mc["external_cpu"])
+			mcIvs := asMapSlice(mcRed["intervals"])
+			if len(mcIvs) != len(tc.input) {
+				t.Fatalf("intervals len = %d, want %d", len(mcIvs), len(tc.input))
+			}
+			gotPeak, ok := strictFiniteFloat(mcRed["observed_max_percent"])
+			if !ok || gotPeak < 2.8 || gotPeak > 2.9 {
+				t.Fatalf("observed_max_percent = %#v, want ~2.86%%", mcRed["observed_max_percent"])
+			}
+			reqRow := asMapSlice(asMap(mc["external_cpu_requests"])["requests"])[0]
+			if cov, ok := strictFiniteFloat(reqRow["coverage_ratio"]); !ok || cov < 0.999 {
+				t.Fatalf("coverage_ratio = %#v, want 1.0 (reasons=%v)", reqRow["coverage_ratio"], reqRow["reasons"])
+			}
+		})
+	}
+
+	// 3. Respect strict frozen policy max_external_interval_seconds: when anchor->flush exceeds
 	// policy width (200ms), do not coalesce across the policy boundary.
 	redPol, err := reduceExternalCPU(rows, ep, 500, 200_000_000, true)
 	if err != nil {
@@ -778,7 +826,7 @@ func TestReduceExternalCPUMacOSZeroHostRunPreservesServiceTicks(t *testing.T) {
 		t.Fatalf("strict policy flush span = %d ns, exceeded 200ms cap", endPol-startPol)
 	}
 
-	// 3. Sampling gap or counter regression immediately after a frozen host run must still be reported.
+	// 4. Sampling gap or counter regression immediately after a frozen host run must still be reported.
 	gapRows := []map[string]any{
 		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 0, 9_000_000, 100_000, nil),
 		testMacOSExternalCPURow(tNS+50_000_000, tNS+50_050_000, 1_000_000, 0, 9_000_000, 120_000, "r1"),
