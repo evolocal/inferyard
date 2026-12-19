@@ -37,6 +37,13 @@ type supportedModelsEntryKey struct {
 	engineName string
 }
 
+type installedModelsBaseKey struct {
+	nodeKey            string
+	registryModelsSig  uint64
+	registryEnginesSig uint64
+	checksSig          uint64
+}
+
 type enginesDerivedCache struct {
 	remoteUpdValid bool
 	remoteUpdKey   remoteEngineUpdatesCacheKey
@@ -45,6 +52,10 @@ type enginesDerivedCache struct {
 	supportedBaseValid bool
 	supportedBaseKey   supportedModelsBaseKey
 	supportedCounts    map[supportedModelsEntryKey]int
+
+	installedBaseValid bool
+	installedBaseKey   installedModelsBaseKey
+	installedCounts    map[supportedModelsEntryKey]int
 }
 
 func hashSliceBytesFNV(b []byte) uint64 {
@@ -77,6 +88,34 @@ func hashRegistryEngines(engines []core.EngineAsset) uint64 {
 		hashWriteString(h, e.Path)
 		hashWriteString(h, e.Distribution)
 		if e.IsDefault {
+			_, _ = h.Write([]byte{1})
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
+	}
+	return h.Sum64()
+}
+
+func hashRegistryModels(models []core.ModelAsset) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], uint64(len(models)))
+	_, _ = h.Write(buf[:])
+	for _, m := range models {
+		hashWriteString(h, m.Name)
+		hashWriteString(h, m.Format)
+		hashWriteString(h, m.Architecture)
+		hashWriteString(h, m.Path)
+		hashWriteString(h, m.QuantFormat)
+		hashWriteString(h, m.PackFamily)
+		if m.FileType != nil {
+			_, _ = h.Write([]byte{1})
+			binary.LittleEndian.PutUint64(buf[:], uint64(*m.FileType))
+			_, _ = h.Write(buf[:])
+		} else {
+			_, _ = h.Write([]byte{0})
+		}
+		if m.Available {
 			_, _ = h.Write([]byte{1})
 		} else {
 			_, _ = h.Write([]byte{0})
@@ -162,5 +201,34 @@ func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.Mo
 		}
 	}
 	d.supportedCounts[ek] = count
+	return count
+}
+
+func (s *viewState) cachedInstalledModelsCount(nodeKey, familyID, engineName string) int {
+	reg := s.activeRegistry()
+	baseKey := installedModelsBaseKey{
+		nodeKey:            cmp.Or(nodeKey, "local"),
+		registryModelsSig:  hashRegistryModels(reg.Models),
+		registryEnginesSig: hashRegistryEngines(reg.Engines),
+		checksSig:          hashEngineChecks(s.checks, reg.Engines),
+	}
+	d := &s.enginesDerived
+	if !d.installedBaseValid || d.installedBaseKey != baseKey {
+		d.installedBaseKey = baseKey
+		d.installedBaseValid = true
+		d.installedCounts = map[supportedModelsEntryKey]int{}
+	}
+	ek := supportedModelsEntryKey{familyID: familyID, engineName: engineName}
+	if count, ok := d.installedCounts[ek]; ok {
+		return count
+	}
+	engines := s.installedFilterEngines(familyID, engineName)
+	count := 0
+	for _, m := range reg.Models {
+		if m.Available && installedModelMatchesEngine(m, familyID, engineName, engines) {
+			count++
+		}
+	}
+	d.installedCounts[ek] = count
 	return count
 }

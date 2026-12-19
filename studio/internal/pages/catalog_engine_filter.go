@@ -24,6 +24,8 @@ func (s *viewState) resetModelSearch() {
 	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName = "all", "all", "all", ""
 	st.onlyCompatible, st.batchPlanOpen, st.drawerOpen = false, false, false
 	s.modelLibrary.catalogQuery, s.modelLibrary.catalogLastQuery, s.modelLibrary.catalogPage = "", "", 0
+	s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "all", "", 0
+	s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery = "", ""
 }
 
 func (s *viewState) browseModels(family, engineName string) {
@@ -31,6 +33,17 @@ func (s *viewState) browseModels(family, engineName string) {
 	s.resetModelSearch()
 	s.modelCatalog.engineFilter, s.modelCatalog.engineName = family, engineName
 	s.modelsTab = modelsTabDownloadable
+	s.navigateTo("models", "")
+	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+}
+
+func (s *viewState) browseInstalledModels(family, engineName string) {
+	s.resetInferenceAssetPage()
+	s.resetModelSearch()
+	s.modelLibrary.installedEngineFilter = cmp.Or(family, "all")
+	s.modelLibrary.installedEngineName = engineName
+	s.modelLibrary.installedPage = 0
+	s.modelsTab = modelsTabInstalled
 	s.navigateTo("models", "")
 	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
 }
@@ -46,20 +59,41 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
 		return
 	}
-	label := tr("models.engine.action.supported_models")
 	opts := s.modelsCatalogOpts(s.remoteView(), s.activeNode())
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
-	count := -1
+	installedCount := s.cachedInstalledModelsCount(opts.nodeKey, group.FamilyID, name)
+	catalogCount := -1
+	label := tr("models.engine.action.supported_models")
 	if len(snap.Families) > 0 {
-		count = s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
-		label = trf("models.engine.action.supported_count", "count", count)
+		catalogCount = s.cachedSupportedModelsCount(opts.nodeKey, snap, group.FamilyID, name)
+		label = trf("models.engine.action.supported_count", "count", catalogCount)
 	}
 	width := boldStableWidth(trf("models.engine.action.supported_count", "count", 99), tokens().Type.Caption) + 54
-	ariaLabel := trf("models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))
+	targetName := cmp.Or(name, group.Title)
+	ariaLabel := trf("models.engine.action.supported_models_label", "name", targetName)
+
+	if installedCount > 0 && catalogCount == 0 {
+		instLabel := trf("models.engine.action.installed_count", "count", installedCount)
+		trailingIconButton(design.ButtonSecondary, instLabel, remixicon.ArrowRight).
+			Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
+			Label(ariaLabel).
+			OnClick(func() { s.browseInstalledModels(group.FamilyID, name); s.notify() })
+		return
+	}
+
+	if installedCount > 0 {
+		instLabel := trf("models.engine.action.installed_count", "count", installedCount)
+		instAria := trf("models.engine.action.installed_models_label", "name", targetName)
+		outlineButton(instLabel).
+			Style(style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
+			Label(instAria).
+			OnClick(func() { s.browseInstalledModels(group.FamilyID, name); s.notify() })
+	}
+
 	btn := trailingIconButton(design.ButtonSecondary, label, remixicon.ArrowRight).
 		Style(style.MinWidth(width), style.FontFeatures("tnum"), style.AlignSelf(style.Center)).
 		Label(ariaLabel)
-	if count == 0 {
+	if catalogCount == 0 {
 		btn.Disabled(true)
 		studioTooltipVisual(btn, supportedModelsEmptyTooltip(group.FamilyID))
 		return
@@ -67,9 +101,9 @@ func (s *viewState) renderSupportedModelsButton(group engineFamilyGroup, name st
 	btn.OnClick(func() { s.browseModels(group.FamilyID, name); s.notify() })
 }
 
-func (s *viewState) catalogVersionFilterLabel(st *modelCatalogUIState) string {
-	label := st.engineName
-	if eng, ok := s.findEngineAsset(st.engineName); ok {
+func (s *viewState) engineVersionFilterLabel(engineName string) string {
+	label := engineName
+	if eng, ok := s.findEngineAsset(engineName); ok {
 		eng = s.engineAssetForCompat(eng)
 		if version := core.EngineDisplayVersion(eng); version != "" {
 			label = strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), version), " ")
@@ -83,31 +117,38 @@ func (s *viewState) catalogVersionFilterWidth(st *modelCatalogUIState) float32 {
 		return 0
 	}
 	m := tactileButtonMetricsFor(sizeSM)
-	tw := cachedMeasureTextWidth(s.catalogVersionFilterLabel(st), m.LabelSize, 600, false)
+	tw := cachedMeasureTextWidth(s.engineVersionFilterLabel(st.engineName), m.LabelSize, 600, false)
 	w := tw + m.IconSize + m.IconGap + tactileButtonHorizontalChrome(design.ButtonSecondary, m) + 4
 	return min(currentTheme().Rem(16), w)
 }
 
-func (s *viewState) renderCatalogVersionFilter(st *modelCatalogUIState) {
-	if st.engineName == "" {
+func (s *viewState) renderEngineVersionFilterPill(engineName string, onClear func()) {
+	if engineName == "" {
 		return
 	}
-	label := s.catalogVersionFilterLabel(st)
+	label := s.engineVersionFilterLabel(engineName)
 	btn := sizedIconLabelButton(design.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
-		Style(style.MaxWidth(currentTheme().Rem(16)), style.AlignSelf(style.Center)).Label(trf("models.catalog.engine.clear_version", "name", st.engineName))
-	studioTooltipVisual(btn, st.engineName)
-	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0; s.notify() })
+		Style(style.MaxWidth(currentTheme().Rem(16)), style.AlignSelf(style.Center)).Label(trf("models.catalog.engine.clear_version", "name", engineName))
+	studioTooltipVisual(btn, engineName)
+	btn.OnClick(onClear)
 }
 
-func (s *viewState) renderCatalogVersions(st *modelCatalogUIState, count int) {
-	if st.engineFilter == "all" {
+func (s *viewState) renderCatalogVersionFilter(st *modelCatalogUIState) {
+	s.renderEngineVersionFilterPill(st.engineName, func() {
+		st.engineName, s.modelLibrary.catalogPage = "", 0
+		s.notify()
+	})
+}
+
+func (s *viewState) renderEngineVersionSwitcherRow(family, engineName string, count int, onPick func(string)) {
+	if family == "" || family == "all" {
 		return
 	}
 	t := tokens()
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		showLabel := true
 		for _, eng := range s.activeRegistry().Engines {
-			if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter || eng.Name == st.engineName {
+			if core.EngineFamilyKey(eng.Family, eng.Name) != family || eng.Name == engineName {
 				continue
 			}
 			if showLabel {
@@ -118,41 +159,58 @@ func (s *viewState) renderCatalogVersions(st *modelCatalogUIState, count int) {
 			label := strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), cmp.Or(core.EngineDisplayVersion(eng), eng.Name)), " ")
 			b := inlineButton(design.ButtonOutline, label).Style(style.MaxWidth(currentTheme().Rem(16))).Label(trf("models.catalog.engine.version", "name", eng.Name))
 			studioTooltipVisual(b, eng.Name)
-			b.OnClick(func() {
-				st.engineName, s.modelLibrary.catalogPage = eng.Name, 0
-				s.notify()
-			})
+			engName := eng.Name
+			b.OnClick(func() { onPick(engName) })
 		}
 		ui.Box().Style(style.Grow(1))
 		secondaryCaption(trf("models.catalog.engine.matches", "count", count)).Style(style.FontFeatures("tnum"), style.NoShrink(true))
 	}).Style(style.Width(style.Fill))
 }
 
+func (s *viewState) renderCatalogVersions(st *modelCatalogUIState, count int) {
+	s.renderEngineVersionSwitcherRow(st.engineFilter, st.engineName, count, func(name string) {
+		st.engineName, s.modelLibrary.catalogPage = name, 0
+		s.notify()
+	})
+}
+
 // A group matches any ready installation. If checks are still pending or all
 // failed, keep the registered versions' constraints for browsing.
-func (s *viewState) catalogFilterEngines(st *modelCatalogUIState) []core.EngineAsset {
-	if st.engineFilter == "all" {
-		return nil
+func (s *viewState) resolveFilterEngines(family, engineName string) ([]core.EngineAsset, bool) {
+	if family == "" || family == "all" {
+		return nil, false
 	}
 	var installed, ready []core.EngineAsset
 	for _, eng := range s.activeRegistry().Engines {
-		if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter {
+		if core.EngineFamilyKey(eng.Family, eng.Name) != family {
 			continue
 		}
 		eng = s.engineAssetForCompat(eng)
-		if eng.Name == st.engineName && st.engineName != "" {
-			return []core.EngineAsset{eng}
+		if engineName != "" && eng.Name == engineName {
+			return []core.EngineAsset{eng}, true
 		}
 		installed = append(installed, eng)
 		if s.isStandaloneEngineUsable(eng) {
 			ready = append(ready, eng)
 		}
 	}
-	st.engineName = ""
 	if len(ready) > 0 {
-		return ready
+		return ready, false
 	}
-	return installed
+	return installed, false
+}
+
+func (s *viewState) installedFilterEngines(family, engineName string) []core.EngineAsset {
+	engines, _ := s.resolveFilterEngines(family, engineName)
+	return engines
+}
+
+func (s *viewState) catalogFilterEngines(st *modelCatalogUIState) []core.EngineAsset {
+	engines, matched := s.resolveFilterEngines(st.engineFilter, st.engineName)
+	if !matched {
+		st.engineName = ""
+	}
+	return engines
 }
 
 func catalogVariantEngine(model core.ModelAsset, family, backend string, engines []core.EngineAsset) (core.EngineAsset, bool) {

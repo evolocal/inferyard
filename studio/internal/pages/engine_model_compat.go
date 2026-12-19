@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
 )
 
 func isGGUFLikeModel(model core.ModelAsset) bool {
@@ -17,6 +18,9 @@ func compatibleBenchmarkEngine(model core.ModelAsset, eng core.EngineAsset) bool
 		return isGGUFLikeModel(model) && (eng.Family == "" || eng.Family == "llama-cpp") && !core.IsNonPrismLlamaEngine(eng)
 	}
 	if core.IsQwen4GGUF(model) {
+		if eng.Family == inferyard.StrataFamily {
+			return core.CompatibleStrataQwen4GGUF(model, eng)
+		}
 		return isGGUFLikeModel(model) && (eng == (core.EngineAsset{}) || core.SupportsQwen4LlamaEngine(eng))
 	}
 	if eng.Kind != "local_installation" && eng.Family == "" {
