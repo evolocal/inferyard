@@ -4,6 +4,7 @@ package platforms
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -91,5 +92,31 @@ func TestMacOSNativeProbesAndProcessPrimitives(t *testing.T) {
 	}
 	if len(asMapSlice(meta["sources"])) != len(samples) {
 		t.Fatalf("sensor sources/samples len mismatch: %d vs %d", len(asMapSlice(meta["sources"])), len(samples))
+	}
+}
+
+func TestDarwinHostTicksToMicrosExactAt100Hz(t *testing.T) {
+	// Float64 conversion (float64(t)/100*1e6) loses 1 ULP at values like 1638395 and 3276800,
+	// truncating a 10-tick delta to 99,999 us (< 100,000 us resolution floor).
+	for _, start := range []uint32{0, 1638394, 1638395, 3276800, 100_000_000} {
+		a, okA := darwinHostTicksToMicros(start, 100)
+		b, okB := darwinHostTicksToMicros(start+6, 100)
+		c, okC := darwinHostTicksToMicros(start+10, 100)
+		if !okA || !okB || !okC {
+			t.Fatalf("start=%d conversion failed: ok=%v,%v,%v", start, okA, okB, okC)
+		}
+		if got := b - a; got != 60_000 {
+			t.Fatalf("start=%d (+6 ticks) delta = %d us, want exact 60000", start, got)
+		}
+		if got := c - a; got != 100_000 {
+			t.Fatalf("start=%d (+10 ticks) delta = %d us, want exact 100000", start, got)
+		}
+	}
+	maxUS, ok := darwinHostTicksToMicros(math.MaxUint32, 100)
+	if !ok || maxUS != int64(math.MaxUint32)*10_000 {
+		t.Fatalf("MaxUint32 conversion = (%d, %v), want (%d, true)", maxUS, ok, int64(math.MaxUint32)*10_000)
+	}
+	if _, ok := darwinHostTicksToMicros(10, 0); ok {
+		t.Fatal("expected clkTck=0 to fail conversion")
 	}
 }
