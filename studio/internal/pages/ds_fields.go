@@ -100,7 +100,7 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels 
 			}
 		})
 		if len(labels) > 0 {
-			attachUnderlineTabIndicator(tabs.List, sig, tabEls)
+			attachUnderlineTabIndicator(tabs.List, selected, sig, tabEls)
 		}
 	})
 	ensureSelectedVisible(stripHost, tabs.List, active, "tabs-last-sel", sig.Peek())
@@ -133,45 +133,6 @@ func renderUnderlineTabItem(tabs *ui.TabsParts, tab ui.Element, idx int, sig *ui
 	ui.Effect(func() { focusVisible = tab.FocusVisible(); tab.Repaint() })
 	tab.Children(func() { design.Text(label).Style(style.SingleLine(true)) })
 	return tab
-}
-
-func attachUnderlineTabIndicator(list ui.Element, sig *ui.Signal[int], tabEls []ui.Element) {
-	c := ui.Current()
-	t := tokens()
-	in, h := t.Space.Inset.ControlCompact, float32(2)
-	anim := ui.Animation{Duration: motionDuration(tabIndicatorDuration), Ease: motionEaseOut}
-	indX, indW := ui.NewAnimated(0, anim), ui.NewAnimated(0, anim)
-	initialized, hasBounds := false, false
-	var lastBounds ui.Rect
-	var lastTargetX, lastTargetW float32
-	ui.Effect(func() { sig.Get(); indX.Get(); indW.Get(); list.Repaint() })
-	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if idx := sig.Peek(); idx >= 0 && idx < len(tabEls) && tabEls[idx].Valid() {
-			lastBounds, hasBounds = tabEls[idx].LayoutBounds(), true
-		}
-		if !hasBounds {
-			return
-		}
-		targetX, targetW := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
-		x, w := targetX, targetW
-		jump := !initialized || !motionAnimated()
-		initialized = true
-		if lastTargetX != targetX || lastTargetW != targetW {
-			lastTargetX, lastTargetW = targetX, targetW
-			tx, tw := targetX, targetW
-			if jump {
-				c.Post(func() { indX.Jump(tx); indW.Jump(tw) })
-			} else {
-				c.Post(func() { indX.Set(tx); indW.Set(tw) })
-			}
-		}
-		if !jump {
-			x, w = indX.Peek(), indW.Peek()
-		}
-		if w > 0 {
-			p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
-		}
-	})
 }
 
 func validatedField(opts validatedFieldOptions) ui.Element {

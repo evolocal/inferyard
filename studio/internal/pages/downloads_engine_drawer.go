@@ -17,13 +17,13 @@ func (s *viewState) downloadsEngineDrawer() {
 	st := s.ensureDownloadsUI()
 	drawerTitle := tr("downloads.engine_drawer.title")
 	if !st.engineDrawerOpen {
-		drawer(&st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawer(&st.engineDrawerOpen, drawerOptions{Key: "downloads-engine-detail-drawer", Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
 	family, ok := s.engineCatalogRegistry().FamilyByID(st.engineDrawerFamilyID)
 	if !ok || len(family.Releases) == 0 {
 		st.engineDrawerOpen = false
-		drawer(&st.engineDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawer(&st.engineDrawerOpen, drawerOptions{Key: "downloads-engine-detail-drawer", Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
 
@@ -42,13 +42,15 @@ func (s *viewState) downloadsEngineDrawer() {
 	primaryURL := build.PrimaryURL()
 
 	drawer(&st.engineDrawerOpen, drawerOptions{
-		Label:      drawerTitle,
-		Title:      family.Name,
-		Subtitle:   subtitle,
-		ID:         family.ID,
-		CopyableID: true,
-		ScrollKey:  "downloads-engine-drawer-scroll",
-		Width:      currentTheme().Space(145),
+		Key:            "downloads-engine-detail-drawer",
+		Label:          drawerTitle,
+		Title:          family.Name,
+		Subtitle:       subtitle,
+		ID:             family.ID,
+		CopyableID:     true,
+		ScrollKey:      "downloads-engine-drawer-scroll",
+		Width:          currentTheme().Space(145),
+		HeaderToolsKey: [3]string{homepageURL, relURL, primaryURL},
 		HeaderTools: func() {
 			if homepageURL != "" {
 				cardGhostIconButton(remixicon.Globe, trf("downloads.engines.homepage_label", "id", family.ID)).OnClick(func() {

@@ -351,21 +351,61 @@ type popoverMotion struct {
 	width float32
 }
 
-func popoverMotionStore() *map[ui.Element]popoverMotion {
-	return pageWindowState("pages.popover_motion", func() map[ui.Element]popoverMotion {
-		return map[ui.Element]popoverMotion{}
-	})
+type popoverPanelMeta struct {
+	motion       popoverMotion
+	animateEnter bool
+}
+
+type popoverOpenKey struct{ owner any }
+
+type popoverOpenState struct {
+	shown       bool
+	activePanel ui.Element
+}
+
+func popoverMotionStore() *map[ui.Element]popoverPanelMeta {
+	return pageWindowState("pages.popover_motion", func() map[ui.Element]popoverPanelMeta { return map[ui.Element]popoverPanelMeta{} })
+}
+
+func applyPopoverExitTransition(panel ui.Element, kind motionKind) {
+	if !panel.Valid() {
+		return
+	}
+	side := attachedSide(panel)
+	exitAttrs := []s.Attr{s.Opacity(0), s.Scale(0.96)}
+	if kind == motionSubmenu && side.DX != 0 {
+		exitAttrs = append(exitAttrs, s.X(-side.DX*4))
+	} else {
+		exitAttrs = append(exitAttrs, s.Y(-pick(side.DY == 0, float32(1), side.DY)*4))
+	}
+	panel.Style(exitTransition(kind, exitAttrs...))
 }
 
 func studioPopover(anchor ui.Element, open *bool, motion popoverMotion, build func(panel ui.Element), place ...ui.Placement) {
-	studioPopoverSig(anchor, bindSignal(open, true), motion, build, place...)
+	studioPopoverKeyed(anchor, open, bindSignal(open, true), motion, build, place...)
 }
 
 func studioPopoverSig(anchor ui.Element, open *ui.Signal[bool], motion popoverMotion, build func(panel ui.Element), place ...ui.Placement) {
+	studioPopoverKeyed(anchor, open, open, motion, build, place...)
+}
+
+func studioPopoverKeyed(anchor ui.Element, owner any, open *ui.Signal[bool], motion popoverMotion, build func(panel ui.Element), place ...ui.Placement) {
 	if open == nil {
 		return
 	}
 	t := tokens()
+	st := pageWindowState(popoverOpenKey{owner: owner}, func() popoverOpenState { return popoverOpenState{} })
+	if st != nil {
+		reset := func() { st.shown, st.activePanel = false, ui.Element{} }
+		if !open.Peek() {
+			reset()
+		}
+		ui.Watch(open.Get, func(v, _ bool) {
+			if !v {
+				reset()
+			}
+		})
+	}
 	ui.Effect(func() {
 		if open.Get() {
 			suppressTooltipFor(anchor)
@@ -379,36 +419,56 @@ func studioPopoverSig(anchor ui.Element, open *ui.Signal[bool], motion popoverMo
 		}
 	}
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		animateEnter := true
+		if st != nil {
+			prev := st.activePanel
+			sameFlushReopen := st.shown && prev.Valid() && prev != panel && prev.LayoutBounds() == (ui.Rect{})
+			animateEnter = !st.shown || sameFlushReopen
+			if prev.Valid() && prev != panel {
+				prev.Style(ui.Animate(nil))
+			}
+			st.shown, st.activePanel = true, panel
+			ui.OnCleanup(func() {
+				if st.activePanel == panel {
+					st.activePanel = ui.Element{}
+				}
+			})
+		}
 		applyMaterial(
-			panel.Lang(uiLang()).Style(
-				s.Direction(s.Vertical),
-				s.Padding(t.Card.Padding),
-				s.Gap(t.Space.Rel.Group),
-				s.Margin(t.Space.Rel.Tight, 0, 0, 0),
-				s.TextColor(t.Color.FgPrimary),
-				s.Overflow(s.Clip),
-			),
+			panel.Lang(uiLang()).Style(s.Direction(s.Vertical), s.Padding(t.Card.Padding), s.Gap(t.Space.Rel.Group), s.Margin(t.Space.Rel.Tight, 0, 0, 0), s.TextColor(t.Color.FgPrimary), s.Overflow(s.Clip)),
 			materialFloating,
 		).Style(s.Radius(t.Radius.Surface))
 		if store := popoverMotionStore(); store != nil {
-			(*store)[panel] = motion
+			(*store)[panel] = popoverPanelMeta{motion: motion, animateEnter: animateEnter}
 			ui.OnCleanup(func() { delete(*store, panel) })
 		}
 		if build != nil {
 			build(panel)
 		}
-		attachedEntrance(panel, motion.kind, motion.width)
+		if animateEnter {
+			attachedEntrance(panel, motion.kind, motion.width)
+		} else {
+			applyPopoverExitTransition(panel, motion.kind)
+		}
 	}, pl)
+	// Registered after ui.PopoverBase so outer Dynamic disposal strips the
+	// active panel's exit transition before PopoverBase pops the layer on
+	// live rebuilds, while preserving exit animations on real close.
+	ui.Effect(func() {
+		ui.OnCleanup(func() {
+			if open.Peek() && st != nil && st.activePanel.Valid() {
+				st.activePanel.Style(ui.Animate(nil))
+			}
+		})
+	})
 }
 
 func popoverBody(panel ui.Element, fn func()) {
 	t := tokens()
-	kind := motionMenu
-	var motionWidth float32
+	kind, motionWidth, animateEnter := motionMenu, float32(0), true
 	if store := popoverMotionStore(); store != nil {
 		if m, ok := (*store)[panel]; ok {
-			kind = m.kind
-			motionWidth = m.width
+			kind, motionWidth, animateEnter = m.motion.kind, m.motion.width, m.animateEnter
 		}
 	}
 	popW := panel.LayoutBounds().W
@@ -428,9 +488,9 @@ func popoverBody(panel ui.Element, fn func()) {
 	}
 	panel.Children(func() {
 		body := ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Gap(t.Space.Rel.Group))
-		contentEntrance(body, kind, x, y)
-		body.Children(func() {
-			withContainerWidthHint(innerW, fn)
-		})
+		if animateEnter {
+			contentEntrance(body, kind, x, y)
+		}
+		body.Children(func() { withContainerWidthHint(innerW, fn) })
 	})
 }

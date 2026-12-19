@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"weak"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -210,15 +211,39 @@ func (s *viewState) pairingNetworkPicker(candidates []remote.PairingCandidate) {
 }
 
 func (s *viewState) nodeCopyCommandStrip(command, copyTipKey string, padY float32, truncateMiddle bool) {
-	c := ui.Current()
+	c := safeCurrentContext()
 	t := tokens()
 	remCopy := s.nodes.copiedUntil.Sub(s.currentTime())
 	copied := command != "" && s.nodes.copiedCommand == command && remCopy > 0
-	if copied && c != nil {
-		cancel := c.After(remCopy+10*time.Millisecond, notifyActiveView)
-		ui.OnCleanup(cancel)
+	copiedSig := ui.NewSignal(copied)
+	var cancelReset func()
+	var wp weak.Pointer[ui.Context]
+	if c != nil {
+		wp = weak.Make(c)
 	}
-	copyIcon := pick(copied, remixicon.Check, remixicon.Copy)
+	scheduleReset := func(d time.Duration) {
+		if cancelReset != nil {
+			cancelReset()
+			cancelReset = nil
+		}
+		ctx := wp.Value()
+		if ctx == nil {
+			return
+		}
+		cancelReset = ctx.After(d+10*time.Millisecond, func() {
+			cancelReset = nil
+			copiedSig.Set(false)
+		})
+	}
+	if copied {
+		scheduleReset(remCopy)
+	}
+	ui.OnCleanup(func() {
+		if cancelReset != nil {
+			cancelReset()
+			cancelReset = nil
+		}
+	})
 	cardInsetWell(ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(padY, t.Space.Inset.NestedX))).Style(style.Radius(t.Radius.Control)).Children(func() {
 		cmdDisplay := pick(command != "", command, "—")
 		cmdColor := pick(command != "", t.Color.FgPrimary, t.Color.FgTertiary)
@@ -229,7 +254,19 @@ func (s *viewState) nodeCopyCommandStrip(command, copyTipKey string, padY float3
 		if command != "" {
 			studioTooltipIfTruncated(val, cmdDisplay, command, t.Type.Body, false)
 		}
-		cardGhostIconButton(copyIcon, tr(copyTipKey)).Disabled(command == "").OnClick(func() { s.copyNodeText(command); s.notify() })
+		btn := cardGhostIconButton(nil, tr(copyTipKey)).Disabled(command == "")
+		btn.Children(func() {
+			ui.Show(copiedSig.Get, func() {
+				remixicon.Icon(remixicon.Check, 14, t.Color.FgSecondary, btn)
+			}, func() {
+				remixicon.Icon(remixicon.Copy, 14, t.Color.FgSecondary, btn)
+			})
+		})
+		btn.OnClick(func() {
+			s.copyNodeText(command)
+			copiedSig.Set(true)
+			scheduleReset(1500 * time.Millisecond)
+		})
 	})
 }
 
@@ -263,7 +300,7 @@ func (s *viewState) pairingStatusStrip(session *remote.PairingSession, active bo
 						rem := time.Until(session.ExpiresAt)
 						if rem <= 0 {
 							countdownSig.Set("")
-							notifyActiveView()
+							s.notifyAsync()
 							return
 						}
 						wait := rem % time.Second
@@ -277,7 +314,7 @@ func (s *viewState) pairingStatusStrip(session *remote.PairingSession, active bo
 							}
 							if time.Until(session.ExpiresAt) <= 0 {
 								countdownSig.Set("")
-								notifyActiveView()
+								s.notifyAsync()
 								return
 							}
 							countdownSig.Set(formatPairingCountdown(session.ExpiresAt))

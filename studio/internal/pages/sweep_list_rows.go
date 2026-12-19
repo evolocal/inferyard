@@ -56,7 +56,7 @@ func (s *viewState) renderSweepRecordIcon(rec core.SweepRecord, boxSize, iconSiz
 }
 
 func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *core.RunTask) {
-	c := ui.Current()
+	c := safeCurrentContext()
 	t := tokens()
 	done, failed, excluded, skipped, _ := sweepProgressCounts(rec)
 	total, finished := len(rec.Items), done+failed+excluded+skipped
@@ -67,12 +67,19 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 		}
 		return time.Now()
 	}
+	loc := contextLocale()
+	var subSig *ui.Signal[string]
+	sub := trf("sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(loc, rec, nowFn))
 	if rec.State == core.SweepStateRunning {
-		ui.OnCleanup(c.After(time.Second, s.notify))
+		subSig, _ = liveElapsedSignal(c, rec.CreatedAt, func(elapsed time.Duration) string {
+			return l10n.Tf(loc, "sweep.list.subtitle", "done", done, "total", total, "elapsed", formatDurationFor(loc, elapsed))
+		}, nil)
+		if subSig != nil {
+			sub = subSig.Peek()
+		}
 	}
-	sub := trf("sweep.list.subtitle", "done", done, "total", total, "elapsed", sweepElapsedTextFor(contextLocale(), rec, nowFn))
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
-	compactListRowCard("bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
+	compactListRowCardWithSubtitleSignal("bench-sweep-"+rec.ID, subSig, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading:        func() { s.renderSweepRecordIcon(rec, 32, 16, iconR) },
 			Title:          title,
@@ -127,6 +134,7 @@ func sweepRunningItem(rec core.SweepRecord, liveTask *core.RunTask) *core.SweepI
 type sweepActiveTrialInfo struct {
 	headingText  string
 	sub          string
+	subSig       *ui.Signal[string]
 	liveProgress float64
 	taskBackend  string
 	exclusivity  string
@@ -171,7 +179,7 @@ func (s *viewState) buildSweepActiveTrialInfo(rec core.SweepRecord, liveTask *co
 		engHint:      s.engineIconHint(cmp.Or(engine, family)),
 	}
 	if liveTask != nil {
-		info.sub = s.benchmarkLiveProgressText(effTask)
+		info.subSig, info.sub = s.benchmarkLiveProgressSignal(effTask)
 		info.liveProgress = s.sweepLiveTaskProgress(effTask)
 		info.taskBackend, info.exclusivity = effTask.Backend, effTask.Exclusivity
 		info.statusLabel, info.statusKind = taskLabelFor(contextLocale(), effTask), runTaskStateKind(effTask)
@@ -227,7 +235,9 @@ func renderSweepActiveTrialRow(recID string, info sweepActiveTrialInfo, iconR fl
 			ui.Column().Style(style.Grow(1), style.MinWidth(minTitleW), style.Gap(t.Space.Rel.Atomic)).Children(func() {
 				headEl = ui.Text(info.headingText).Style(style.FontSize(t.Type.Caption), style.FontWeight(style.Bold), style.TextColor(t.Color.FgPrimary), style.MinWidth(0), style.SingleLine(true)).TruncateMiddle()
 				ui.Box().Style(style.Width(style.Fill), style.MinHeight(captionLineHeight())).Children(func() {
-					if info.sub != "" {
+					if info.subSig != nil {
+						subEl = captionNumSignal(info.subSig).Style(style.MinWidth(0), style.SingleLine(true))
+					} else if info.sub != "" {
 						subEl = captionNum(info.sub).Style(style.MinWidth(0), style.SingleLine(true))
 					}
 				})

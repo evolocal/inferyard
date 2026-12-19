@@ -157,7 +157,7 @@ func (s *viewState) renderSidebarQueuePopover(rt core.NodeRuntimeSlice, activeTa
 		})
 		verticalFadeScrollBleed("sidebar-queue-list", 320, queueTitle, t.Card.Padding, func() {
 			queueList := ui.Column().Key("sidebar-queue-list").Style(style.Width(style.Fill), style.Gap(0))
-			qItems := beginStaggerList(queueList, 0)
+			qItems := beginStaggerList("sidebar-status-queue-list", 0)
 			queueList.Children(func() {
 				for idx, raw := range activeTasks {
 					idx, task := idx, raw
@@ -285,7 +285,7 @@ func (s *viewState) notificationInboxPanel() {
 			rowPadX := max(t.Space.Inset.Surface, scrollbarGutter)
 			sc.Children(func() {
 				listHost := ui.Column().Key("notif-inbox-list").Style(style.Width(style.Fill), style.Gap(0))
-				items := beginStaggerList(listHost, 0)
+				items := beginStaggerList("sidebar-notifications-list", 0)
 				listHost.Children(func() {
 					for idx, item := range inbox {
 						idx, item := idx, item

@@ -203,15 +203,11 @@ func renderResourceMetricGrid(visibleMetrics []resourceMetric, series []resource
 	if grp == nil {
 		grp = &resourceHoverGroupState{}
 	}
-	grp.AnyOverInPass = false
 	grid.Children(func() {
 		for _, metric := range visibleMetrics {
 			renderResourceMetricCard(grp, metric, series, subLineH)
 		}
 	})
-	if !grp.AnyOverInPass {
-		grp.HoverChartID, grp.PointerActive = 0, false
-	}
 }
 
 func renderResourceMetricCard(grp *resourceHoverGroupState, metric resourceMetric, series []resourceSeries, subLineH float32) {

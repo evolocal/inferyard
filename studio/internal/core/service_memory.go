@@ -14,6 +14,8 @@ import (
 
 const (
 	defaultRuntimeMemSampleInterval = 4 * time.Second
+	localServiceMemPublishDeltaMB   = 16.0
+	localServiceMemPublishDeltaGB   = localServiceMemPublishDeltaMB / 1024.0
 )
 
 var (
@@ -417,13 +419,19 @@ func (s *Service) maybeSampleRuntimeMemory(e *engineEntry, lastSample *time.Time
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if e.state.State != "running" || equalFloatPtr(e.state.RuntimeMemoryGB, sampled) {
+	if e.state.State != "running" || !serviceRuntimeMemoryChanged(e.state.RuntimeMemoryGB, sampled) {
 		return
 	}
 	e.state.RuntimeMemoryGB = sampled
 	s.Bus.Publish("services.memory", map[string]any{"services": s.managedServicesLocked(), "engine": clone(e.state)})
 }
 
-func equalFloatPtr(a, b *float64) bool {
-	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+func serviceRuntimeMemoryChanged(prev, cur *float64) bool {
+	if (prev == nil) != (cur == nil) {
+		return true
+	}
+	if prev == nil {
+		return false
+	}
+	return math.Abs(*cur-*prev) >= localServiceMemPublishDeltaGB
 }

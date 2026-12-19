@@ -196,19 +196,25 @@ func (s *viewState) inlineDetailCasesCard(d *core.RunTaskDetail) {
 
 func (s *viewState) detailProgressCard(d *core.RunTaskDetail) {
 	tok := tokens()
-	elapsed := ""
+	var elapsedSig *ui.Signal[string]
+	var elapsedStatic string
 	if !terminal(d.Task.State) && d.Task.State != "cancelling" {
-		elapsed = s.formatTaskElapsed(emptyText(d.Task.StartedAt))
+		elapsedSig, elapsedStatic = s.taskElapsedSignal(emptyText(d.Task.StartedAt), "")
 	}
 	applyMaterial(ui.Column().Key("detail-progress-card-"+d.Task.TaskId).Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(tok.Space.Rel.Group), style.Padding(tok.Card.Padding)), materialCard).Children(func() {
 		hWrap(tok.Space.Rel.Tight, func() {
 			heading(tr("common.loading.live_progress_title"), 2)
 			ui.Box().Style(style.Grow(1))
-			if elapsed != "" {
+			if elapsedSig != nil || elapsedStatic != "" {
 				cardInsetWell(ui.Row().Style(style.Align(style.Center), style.Gap(tok.Space.Rel.Atomic), style.Padding(tok.Space.Inset.ControlY, tok.Space.Inset.NestedY))).Children(func() {
 					design.Icon(remixicon.Clock).Style(style.Width(12), style.Height(12), style.TextColor(tok.Color.FgSecondary), style.NoShrink(true))
 					ui.Box().Style(style.MinWidth(elapsedPillMinWidth())).Children(func() {
-						ui.Text(elapsed).Style(style.FontSize(tok.Type.Caption), style.FontFeatures("tnum"), style.TextColor(tok.Color.FgPrimary), style.SingleLine(true))
+						attrs := []style.Attr{style.FontSize(tok.Type.Caption), style.FontFeatures("tnum"), style.TextColor(tok.Color.FgPrimary), style.SingleLine(true)}
+						if elapsedSig != nil {
+							ui.Textf("%s", elapsedSig).Style(attrs...)
+						} else {
+							ui.Text(elapsedStatic).Style(attrs...)
+						}
 					})
 				})
 			}

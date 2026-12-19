@@ -122,7 +122,7 @@ func (s *viewState) sidebarManagedServicesPopover(active []core.EngineState, run
 		heading(title, 3)
 		verticalFadeScrollBleed("sidebar-svc-list", 320, title, t.Card.Padding, func() {
 			listHost := ui.Column().Key("sidebar-svc-list").Style(style.Width(style.Fill), style.Gap(0))
-			items := beginStaggerList(listHost, 0)
+			items := beginStaggerList("sidebar-status-services-list", 0)
 			listHost.Children(func() {
 				for idx, svc := range active {
 					idx, svc := idx, svc
@@ -328,12 +328,29 @@ func renderSidebarStatusContent(sp sidebarStatusSpec, activeHover bool) {
 			ui.Text(sp.badgeText).Style(style.FontSize(theme.Rem(.68)), style.FontWeight(style.Bold), style.FontFeatures("tnum"), style.TextColor(solidContrastFg(badgeBg)), style.SingleLine(true))
 		})
 	} else if sp.dot {
-		dotBox := ui.Box().Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Width(7), style.Height(7), style.Radius(t.Radius.Full), style.Background(stateColor(sp.kind)))
+		baseColor := stateColor(sp.kind)
+		dotBox := ui.Box().Key("sidebar-status-dot-"+sp.key).Style(style.Position(style.Absolute), style.Top(4), style.Right(4), style.Width(7), style.Height(7), style.Radius(t.Radius.Full)).PassThrough(true)
 		if sp.dotPulse && motionAnimated() {
-			phase := ui.Loop(motionDuration(statusDotPulseDuration), ui.Linear)
-			dotBox.Style(ui.LiveOpacity(func() float32 {
-				return .55 + .45*float32((math.Sin(float64(phase.Get())*2*math.Pi)+1)/2)
-			}))
+			periodMs := max(int64(1), motionDuration(statusDotPulseDuration).Milliseconds())
+			dotBox.Draw(func(p *ui.Painter, r ui.Rect) {
+				if r.W <= 0 || r.H <= 0 {
+					return
+				}
+				col := p.Theme().Resolve(baseColor)
+				alpha := float32(1)
+				if !p.ReduceMotion() && !design.MotionInstant() {
+					p.RepaintNext()
+					ms := p.Now().UnixMilli() % periodMs
+					if ms < 0 {
+						ms += periodMs
+					}
+					phase := float64(ms) / float64(periodMs)
+					alpha = 0.55 + 0.45*float32((math.Sin(phase*2*math.Pi)+1)/2)
+				}
+				p.Fill(r, col.Alpha(alpha), r.H/2)
+			})
+		} else {
+			dotBox.Style(style.Background(baseColor))
 		}
 	}
 	if sp.progress >= 0 {

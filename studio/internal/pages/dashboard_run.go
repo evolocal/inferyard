@@ -239,9 +239,10 @@ func (w *viewState) activeRunHeader(task *core.RunTask, onCancel func()) {
 func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, value float64, embedBar bool) {
 	t, p := tokens(), w.runProgress
 	liveRun := task.State != "cancelling"
-	elapsed := ""
+	var elapsedSig *ui.Signal[string]
+	var elapsedStatic string
 	if liveRun {
-		elapsed = w.formatTaskElapsed(emptyText(task.StartedAt))
+		elapsedSig, elapsedStatic = w.taskElapsedSignal(emptyText(task.StartedAt), "· ")
 	}
 	cardInsetWell(ui.Row().Key("run-elapsed-"+task.TaskId).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(t.Space.Rel.Tight), s.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX))).Children(func() {
 		ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -262,8 +263,10 @@ func (w *viewState) activeRunElapsedStrip(task *core.RunTask, label string, valu
 		})
 		elapsedMinW := elapsedPillMinWidth() + tabularSampleWidth("· ", t.Type.Caption, 400)
 		ui.Box().Style(s.MinWidth(elapsedMinW), s.NoShrink(true)).Children(func() {
-			if elapsed != "" {
-				captionNum("· " + elapsed).Style(s.SingleLine(true))
+			if elapsedSig != nil {
+				captionNumSignal(elapsedSig).Style(s.SingleLine(true))
+			} else if elapsedStatic != "" {
+				captionNum(elapsedStatic).Style(s.SingleLine(true))
 			}
 		})
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(badgeRowMinHeight()), s.Justify(s.End), s.Align(s.Center)).Children(func() {
