@@ -61,10 +61,11 @@ func TestPagesRebuildGuardrailsRejectViolations(t *testing.T) {
 }`,
 		},
 		{
-			name: "rejects_shadowed_local_closure_calling_global_notify", rel: "studio/internal/pages/bad_shadow.go", want: 2, wantSubstr: "liveElapsedSignal",
-			src: `package pages; func bad(c, s any) {
+			name: "rejects_shadowed_local_closure_calling_global_notify", rel: "studio/internal/pages/bad_shadow.go", want: 3, wantSubstr: "liveElapsedSignal",
+			src: `package pages; func bad(c, s, sig any) {
 	notify := func() { s.notify() }; c.After(1, notify)
 	notify2 := func() { notifyActiveView() }; c.After(1, func() { notify2() })
+	notifyActiveView := func() { sig.Set(false); notifyActiveView() }; c.After(1, notifyActiveView)
 }`,
 		},
 	}

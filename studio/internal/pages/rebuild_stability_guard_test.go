@@ -136,19 +136,21 @@ func scanPagesRebuildGuardrails(files []pagesGuardFile) (pagesScanResult, error)
 
 func scanPagesFunc(fset *token.FileSet, rel, base string, fn *ast.FuncDecl, res *pagesScanResult) {
 	fnName := fn.Name.Name
-	localClosures := map[string]*ast.FuncLit{}
+	localClosures := map[*ast.Object][]*ast.FuncLit{}
 	emptyVars, draftVars := map[string]bool{}, map[string]bool{}
-	recordLocal := func(name string, rhs ast.Expr) {
+	recordLocal := func(id *ast.Ident, rhs ast.Expr) {
 		switch v := rhs.(type) {
 		case *ast.FuncLit:
-			localClosures[name] = v
+			if id.Obj != nil {
+				localClosures[id.Obj] = append(localClosures[id.Obj], v)
+			}
 		case *ast.BasicLit:
 			if s, ok := unquoteStringLit(v); ok && strings.TrimSpace(s) == "" {
-				emptyVars[name] = true
+				emptyVars[id.Name] = true
 			}
 		case *ast.CallExpr:
 			if cname, _ := unwrapPagesCallName(v.Fun); cname == "bindSettingDraft" {
-				draftVars[name] = true
+				draftVars[id.Name] = true
 			}
 		}
 	}
@@ -157,13 +159,13 @@ func scanPagesFunc(fset *token.FileSet, rel, base string, fn *ast.FuncDecl, res 
 		case *ast.ValueSpec:
 			for i, name := range node.Names {
 				if i < len(node.Values) {
-					recordLocal(name.Name, node.Values[i])
+					recordLocal(name, node.Values[i])
 				}
 			}
 		case *ast.AssignStmt:
 			for i, lhs := range node.Lhs {
 				if id, ok := lhs.(*ast.Ident); ok && i < len(node.Rhs) {
-					recordLocal(id.Name, node.Rhs[i])
+					recordLocal(id, node.Rhs[i])
 				}
 			}
 		}
@@ -185,7 +187,7 @@ func scanPagesFunc(fset *token.FileSet, rel, base string, fn *ast.FuncDecl, res 
 			name, pkg := unwrapPagesCallName(node.Fun)
 			line := fset.Position(node.Pos()).Line
 			if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "After" && len(node.Args) >= 2 {
-				inspectAfterCallback(fset, rel, base, fnName, node.Args[1], localClosures, map[string]bool{}, res)
+				inspectAfterCallback(fset, rel, base, fnName, node.Args[1], localClosures, map[*ast.Object]bool{}, res)
 			}
 			if pkg == "ui" && name == "Loop" {
 				res.violations = append(res.violations, fmt.Sprintf(
@@ -227,22 +229,26 @@ func scanPagesFunc(fset *token.FileSet, rel, base string, fn *ast.FuncDecl, res 
 
 func inspectAfterCallback(
 	fset *token.FileSet, rel, base, fnName string, cb ast.Expr,
-	localClosures map[string]*ast.FuncLit, visited map[string]bool, res *pagesScanResult,
+	localClosures map[*ast.Object][]*ast.FuncLit, visited map[*ast.Object]bool, res *pagesScanResult,
 ) {
-	var body ast.Node
+	var bodies []ast.Node
 	switch v := cb.(type) {
 	case *ast.FuncLit:
-		body = v.Body
+		bodies = append(bodies, v.Body)
 	case *ast.Ident:
-		if fl, ok := localClosures[v.Name]; ok {
-			if visited[v.Name] {
-				return
+		if v.Obj != nil {
+			if fls, ok := localClosures[v.Obj]; ok {
+				if visited[v.Obj] {
+					return
+				}
+				visited[v.Obj] = true
+				for _, fl := range fls {
+					bodies = append(bodies, fl.Body)
+				}
 			}
-			visited[v.Name] = true
-			body = fl.Body
 		}
 	}
-	if body == nil {
+	if len(bodies) == 0 {
 		if name, _ := unwrapPagesCallName(cb); forbiddenAfterNotifyCalls[name] {
 			key := afterTimerAllowKey{file: base, funcName: fnName, callee: name}
 			if _, ok := afterTimerNotifyAllowlist[key]; ok {
@@ -256,31 +262,33 @@ func inspectAfterCallback(
 		}
 		return
 	}
-	ast.Inspect(body, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if id, ok := call.Fun.(*ast.Ident); ok && localClosures[id.Name] != nil {
-			if !visited[id.Name] {
-				inspectAfterCallback(fset, rel, base, fnName, id, localClosures, visited, res)
+	for _, body := range bodies {
+		ast.Inspect(body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); ok && id.Obj != nil && len(localClosures[id.Obj]) > 0 {
+				if !visited[id.Obj] {
+					inspectAfterCallback(fset, rel, base, fnName, id, localClosures, visited, res)
+				}
+				return true
+			}
+			if name, _ := unwrapPagesCallName(call.Fun); forbiddenAfterNotifyCalls[name] {
+				key := afterTimerAllowKey{file: base, funcName: fnName, callee: name}
+				if _, ok := afterTimerNotifyAllowlist[key]; ok {
+					res.afterAllowHits[key]++
+				} else {
+					res.violations = append(res.violations, fmt.Sprintf(
+						"%s:%d: After(...) callback in %s calls global %s(); use liveElapsedSignal or a local *ui.Signal[T] instead",
+						rel, fset.Position(call.Pos()).Line, fnName, name,
+					))
+				}
+				return true
 			}
 			return true
-		}
-		if name, _ := unwrapPagesCallName(call.Fun); forbiddenAfterNotifyCalls[name] {
-			key := afterTimerAllowKey{file: base, funcName: fnName, callee: name}
-			if _, ok := afterTimerNotifyAllowlist[key]; ok {
-				res.afterAllowHits[key]++
-			} else {
-				res.violations = append(res.violations, fmt.Sprintf(
-					"%s:%d: After(...) callback in %s calls global %s(); use liveElapsedSignal or a local *ui.Signal[T] instead",
-					rel, fset.Position(call.Pos()).Line, fnName, name,
-				))
-			}
-			return true
-		}
-		return true
-	})
+		})
+	}
 }
 
 func extractClassifiedCoreEvents(feedbackSrc []byte) (map[string]bool, error) {
