@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +13,8 @@ import (
 	"sync"
 	"time"
 
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -145,7 +148,7 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	jMode, err := configureJournalMode(ctx, writer, absPath, opts)
+	jMode, err := configureJournalMode(ctx, writer, absPath, opts, busyMS)
 	if err != nil {
 		_ = writer.Close()
 		return nil, err
@@ -207,16 +210,58 @@ func Open(dbPath string, opts OpenOptions) (*DB, error) {
 	}, nil
 }
 
-func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, opts OpenOptions) (string, error) {
+func isSQLiteBusyError(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	primary := se.Code() & 0xff
+	return primary == sqlite3.SQLITE_BUSY || primary == sqlite3.SQLITE_LOCKED
+}
+
+// queryJournalMode executes a journal_mode PRAGMA with bounded jittered retry on transient
+// SQLITE_BUSY / SQLITE_LOCKED errors. SQLite skips busy_timeout during SHARED->EXCLUSIVE
+// upgrades (such as two connections concurrently switching a fresh DB to WAL), so explicit
+// retry up to busyBudget is required.
+func queryJournalMode(ctx context.Context, writer *sql.DB, stmt string, busyBudget time.Duration) (string, error) {
+	deadline := time.Now().Add(busyBudget)
+	backoff := 5 * time.Millisecond
+	for {
+		var mode string
+		err := writer.QueryRowContext(ctx, stmt).Scan(&mode)
+		if err == nil || !isSQLiteBusyError(err) {
+			return mode, err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			return "", err
+		}
+		wait := min(backoff+time.Duration(rand.IntN(5))*time.Millisecond, remaining)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", err
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, 50*time.Millisecond)
+	}
+}
+
+func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, opts OpenOptions, busyMS int) (string, error) {
+	busyBudget := time.Duration(busyMS) * time.Millisecond
 	var mode string
 	var err error
 	if opts.forceJournalModeForTest != "" {
 		mode = opts.forceJournalModeForTest
 	} else {
-		err = writer.QueryRowContext(ctx, "PRAGMA journal_mode = WAL;").Scan(&mode)
+		mode, err = queryJournalMode(ctx, writer, "PRAGMA journal_mode = WAL;", busyBudget)
 	}
 	if err == nil && strings.EqualFold(mode, "wal") {
 		return "wal", nil
+	}
+	if err != nil && (isSQLiteBusyError(err) || ctx.Err() != nil) {
+		return "", fmt.Errorf("store: configure journal_mode=WAL (%s): %w", absPath, err)
 	}
 	if !opts.AllowDeleteFallback {
 		if err != nil {
@@ -224,8 +269,8 @@ func configureJournalMode(ctx context.Context, writer *sql.DB, absPath string, o
 		}
 		return "", fmt.Errorf("%w (%s): got mode %q", ErrWALUnsupported, absPath, mode)
 	}
-	var fallback string
-	if fbErr := writer.QueryRowContext(ctx, "PRAGMA journal_mode = DELETE;").Scan(&fallback); fbErr != nil {
+	fallback, fbErr := queryJournalMode(ctx, writer, "PRAGMA journal_mode = DELETE;", busyBudget)
+	if fbErr != nil {
 		return "", fmt.Errorf("store: fallback journal_mode=DELETE failed: %w", fbErr)
 	}
 	return strings.ToLower(fallback), nil
