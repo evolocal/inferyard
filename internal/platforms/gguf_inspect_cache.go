@@ -15,7 +15,7 @@ import (
 
 const (
 	ggufMetaCacheLimit   = 512
-	ggufMetaCacheVersion = 3
+	ggufMetaCacheVersion = 4
 )
 
 // GGUFMetaStore abstracts persistent SQLite caching (e.g. *store.WorkspaceDB) for GGUF header metadata.

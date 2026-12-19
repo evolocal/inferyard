@@ -265,4 +265,105 @@ func TestParseGGUFKVArchEdgeCases(t *testing.T) {
 	if cfgHybrid.blockCount != int64(9) || cfgHybrid.kvElementsPerToken != int64(2*4*2*128) {
 		t.Fatalf("mixed layer_types kv = %+v, want bc=9 elems=%d", cfgHybrid, 2*4*2*128)
 	}
+
+	// HF config full_attention_interval fallback when layer_types is absent.
+	cfgInterval := extractConfigKVArch(map[string]any{
+		"num_hidden_layers":       40,
+		"num_key_value_heads":     2,
+		"head_dim":                256,
+		"full_attention_interval": 4,
+	})
+	if cfgInterval.blockCount != int64(40) || cfgInterval.kvElementsPerToken != int64(10*2*2*256) {
+		t.Fatalf("config full_attention_interval kv = %+v, want bc=40 elems=%d", cfgInterval, 10*2*2*256)
+	}
+}
+
+func TestGGUFFullAttentionIntervalKVAnd256KRecommendation(t *testing.T) {
+	tmp := t.TempDir()
+	hybridPath := filepath.Join(tmp, "qwen4-hybrid.gguf")
+	writeTestGGUFWithArrays(t, hybridPath, map[string]any{
+		"general.name":                     "Qwen4-35B-A3B",
+		"general.architecture":             "qwen4exp",
+		"qwen4exp.context_length":          uint32(262144),
+		"qwen4exp.block_count":             uint32(40),
+		"qwen4exp.full_attention_interval": uint32(4),
+		"qwen4exp.attention.head_count":    uint32(16),
+		"qwen4exp.attention.head_count_kv": uint32(2),
+		"qwen4exp.attention.key_length":    uint32(256),
+		"qwen4exp.attention.value_length":  uint32(256),
+		"tokenizer.chat_template":          "{{ messages }}",
+	}, 80)
+
+	// Per-layer zero-masked array + full_attention_interval must not double-divide.
+	maskedKV := make([]uint32, 40)
+	for i := 3; i < 40; i += 4 {
+		maskedKV[i] = 2
+	}
+	maskedPath := filepath.Join(tmp, "qwen4-masked.gguf")
+	writeTestGGUFWithArrays(t, maskedPath, map[string]any{
+		"general.name":                     "Qwen4-35B-A3B-Masked",
+		"general.architecture":             "qwen4exp",
+		"qwen4exp.context_length":          uint32(262144),
+		"qwen4exp.block_count":             uint32(40),
+		"qwen4exp.full_attention_interval": uint32(4),
+		"qwen4exp.attention.head_count":    uint32(16),
+		"qwen4exp.attention.head_count_kv": maskedKV,
+		"qwen4exp.attention.key_length":    uint32(256),
+		"qwen4exp.attention.value_length":  uint32(256),
+		"tokenizer.chat_template":          "{{ messages }}",
+	}, 80)
+
+	densePath := filepath.Join(tmp, "dense-40l.gguf")
+	writeTestGGUFWithArrays(t, densePath, map[string]any{
+		"general.name":                  "Dense-40L",
+		"general.architecture":          "llama",
+		"llama.context_length":          uint32(262144),
+		"llama.block_count":             uint32(40),
+		"llama.attention.head_count":    uint32(16),
+		"llama.attention.head_count_kv": uint32(2),
+		"llama.attention.key_length":    uint32(256),
+		"llama.attention.value_length":  uint32(256),
+		"tokenizer.chat_template":       "{{ messages }}",
+	}, 80)
+
+	hybridInfo := InspectGGUFFile(hybridPath, "")
+	maskedInfo := InspectGGUFFile(maskedPath, "")
+	denseInfo := InspectGGUFFile(densePath, "")
+
+	const wantHybridElems = int64(10 * 2 * (256 + 256))
+	const wantDenseElems = int64(40 * 2 * (256 + 256))
+	if hybridInfo["kv_elements_per_token"] != wantHybridElems {
+		t.Fatalf("hybrid kv_elements_per_token = %v, want %d", hybridInfo["kv_elements_per_token"], wantHybridElems)
+	}
+	if maskedInfo["kv_elements_per_token"] != wantHybridElems {
+		t.Fatalf("masked+interval kv_elements_per_token = %v, want %d (must not double-divide)", maskedInfo["kv_elements_per_token"], wantHybridElems)
+	}
+	if denseInfo["kv_elements_per_token"] != wantDenseElems {
+		t.Fatalf("dense kv_elements_per_token = %v, want %d", denseInfo["kv_elements_per_token"], wantDenseElems)
+	}
+
+	// Simulate 33.75 GiB model on 64 GiB Apple Silicon host with 48 GiB available RAM at 256K context:
+	// Hybrid model (5 GiB KV -> ~43.8 GiB startup) fits; dense model (20 GiB KV -> ~58.8 GiB startup) is blocked.
+	const modelBytes = int64(36_239_364_384)
+	hybridInfo["size_bytes"] = modelBytes
+	denseInfo["size_bytes"] = modelBytes
+	hw := map[string]any{
+		"platform":               "Darwin",
+		"apple_silicon":          true,
+		"logical_cpus":           int64(14),
+		"memory_available_bytes": int64(48) * GIB,
+		"disk_free_bytes":        int64(100) * GIB,
+		"gpu": map[string]any{
+			"devices": []map[string]any{{"name": "Apple M5 Pro", "metal_supported": true}},
+		},
+	}
+
+	recHybrid := RecommendWithContext(hw, []map[string]any{hybridInfo}, false, 262144)
+	if recHybrid["status"] != "recommended" {
+		t.Fatalf("expected hybrid 256K recommendation to succeed, got %+v", recHybrid)
+	}
+	recDense := RecommendWithContext(hw, []map[string]any{denseInfo}, false, 262144)
+	if recDense["status"] != "blocked" || recDense["reason"] != "insufficient_host_memory" {
+		t.Fatalf("expected dense 256K recommendation to block on insufficient_host_memory, got %+v", recDense)
+	}
 }

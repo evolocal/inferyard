@@ -38,7 +38,7 @@ type speedSample struct {
 type speedTask struct {
 	nodeID, selectionModel, selectionEngine string
 	result                                  *inferyard.ContextSpeedResult
-	completed, context                      int
+	completed, context, stoppedPhase        int
 	budget                                  float64
 	id, model, engine, backend, startedAt   string
 	stage                                   speedStage
@@ -332,6 +332,9 @@ func (s *viewState) speedTaskBody(r *speedTask, pct int, barValue float64, embed
 func (s *viewState) speedTaskView() {
 	r := s.speed.current
 	current := speedPhaseCurrent(r.stage)
+	if (r.stage == speedFailed || r.stage == speedCancelled) && r.stoppedPhase > 0 {
+		current = r.stoppedPhase - 1
+	}
 	steps, stepCount, stepKind := speedWorkflowSteps(current, r.stage == speedFailed, r)
 	if r.stage == speedCancelled || r.stage == speedPartial {
 		stepKind = stateWarning

@@ -88,6 +88,18 @@ func parseKVIntField(v any) kvIntField {
 
 func (f kvIntField) present() bool { return f.isScalar || f.isSlice }
 
+func (f kvIntField) hasZero() bool {
+	if !f.isSlice {
+		return false
+	}
+	for _, n := range f.slice {
+		if n == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (f kvIntField) at(i int) (int64, bool) {
 	if f.isScalar {
 		return f.scalar, true
@@ -156,6 +168,7 @@ func ggufLayerKVDimSum(i int, keyField, valField, attnField kvIntField, embLen i
 
 func computeGGUFKVElementsPerToken(
 	bc int64, hasBC bool,
+	fullAttnInterval int64,
 	kvField, keyField, valField, attnField kvIntField,
 	embLen int64, hasEmb bool, fallbackDim int64,
 ) int64 {
@@ -170,7 +183,14 @@ func computeGGUFKVElementsPerToken(
 		if dimSum <= 0 {
 			return 0
 		}
-		return bc * kvField.scalar * dimSum
+		kvLayers := bc
+		if fullAttnInterval > 1 {
+			kvLayers = bc / fullAttnInterval
+			if kvLayers <= 0 {
+				return 0
+			}
+		}
+		return kvLayers * kvField.scalar * dimSum
 	}
 	numLayers := 0
 	switch {
@@ -188,8 +208,12 @@ func computeGGUFKVElementsPerToken(
 	if numLayers <= 0 {
 		return 0
 	}
+	applyInterval := fullAttnInterval > 1 && !kvField.hasZero()
 	var total int64
 	for i := 0; i < numLayers; i++ {
+		if applyInterval && (int64(i)+1)%fullAttnInterval != 0 {
+			continue
+		}
 		heads, ok := kvField.at(i)
 		if !ok || heads <= 0 {
 			continue
@@ -244,7 +268,8 @@ func parseGGUFKVArch(meta map[string]any, archStr string) ggufKVArch {
 		}
 	}
 
-	if totalElems := computeGGUFKVElementsPerToken(bc, hasBC, kvField, keyField, valField, attnField, embLen, hasEmb, fallbackDim); totalElems > 0 {
+	fullAttnInterval, _ := positiveStrictInt(meta[archStr+".full_attention_interval"])
+	if totalElems := computeGGUFKVElementsPerToken(bc, hasBC, fullAttnInterval, kvField, keyField, valField, attnField, embLen, hasEmb, fallbackDim); totalElems > 0 {
 		out.kvElementsPerToken = totalElems
 	}
 	return out
@@ -388,7 +413,13 @@ func extractConfigKVArch(data any) ggufKVArch {
 				out.kvElementsPerToken = total
 			}
 		case hasBC:
-			out.kvElementsPerToken = bc * kvMean * 2 * headDim
+			kvLayers := bc
+			if fullAttnInterval, ok := positiveStrictInt(firstConfigKVField(m, textCfg, "full_attention_interval")); ok && fullAttnInterval > 1 {
+				kvLayers = bc / fullAttnInterval
+			}
+			if kvLayers > 0 {
+				out.kvElementsPerToken = kvLayers * kvMean * 2 * headDim
+			}
 		}
 	}
 	return out
