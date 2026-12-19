@@ -41,6 +41,9 @@ func isPolystrataMTPDirName(name string) bool {
 
 func hasStrataDataAuxiliarySegment(parts []string) bool {
 	for i := 0; i < len(parts)-1; i++ {
+		if parts[i] == "packs" && i+1 < len(parts)-1 && parts[i+1] == "inferyard-gguf" {
+			return true
+		}
 		if parts[i] != "polystrata-data" && parts[i] != "strata-data" {
 			continue
 		}

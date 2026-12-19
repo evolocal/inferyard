@@ -152,7 +152,11 @@ func (s *viewState) installedEngineRow(key string, group engineFamilyGroup, vers
 		}
 		tools := ui.Row().Style(toolAttrs...)
 		tools.Children(func() {
-			studioTooltipGroup(ui.Row().Style(style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)), actions)
+			actionAttrs := []style.Attr{style.NoShrink(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight)}
+			if stacked {
+				actionAttrs = append(actionAttrs, style.Wrap(true), style.Justify(style.End), style.MaxWidth(style.Percent(100)))
+			}
+			studioTooltipGroup(ui.Row().Style(actionAttrs...), actions)
 		})
 	})
 }

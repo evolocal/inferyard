@@ -205,6 +205,7 @@ func prepareStrataModel(
 		}
 	}
 	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Ctx:            ctx,
 		Installation:   installation,
 		ModelInput:     model,
 		OutDir:         outDir,

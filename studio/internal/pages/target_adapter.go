@@ -251,6 +251,7 @@ func (s *viewState) updateActiveEngine(eng core.EngineAsset, upd core.EngineUpda
 func (s *viewState) resetTargetTransientSelections() {
 	s.modelCatalog.engineFilter, s.modelCatalog.engineName, s.modelCatalog.drawerOpen = "all", "", false
 	s.modelLibrary.catalogPage = 0
+	s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "all", "", 0
 	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
 	s.nodes.remoteCustomURL, s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", "", ""
 	s.nodes.remoteEngineUpgradeExplicit = false

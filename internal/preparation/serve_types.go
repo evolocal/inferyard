@@ -92,6 +92,7 @@ type LocalLaunchSpec struct {
 
 // PolystrataResolveOptions configures ResolvePolystrataModel.
 type PolystrataResolveOptions struct {
+	Ctx            context.Context
 	Installation   map[string]any
 	ModelInput     string
 	OutDir         string

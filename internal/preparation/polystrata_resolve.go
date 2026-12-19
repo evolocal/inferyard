@@ -1,6 +1,8 @@
 package preparation
 
 import (
+	"context"
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -255,14 +257,39 @@ func resolveExistingPolystrataJSON(
 func resolveDirectPolystrataGGUF(
 	opts PolystrataResolveOptions, system string, port int,
 ) (PolystrataResolvedModel, error) {
-	if strVal(opts.Installation["family"]) == "strata" {
-		return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_config_required", 2, nil)
+	ctx := opts.Ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	md, err := checkPolystrataGGUFArch(opts.ModelInput)
+	instFamily := strVal(opts.Installation["family"])
+	md, err := config.ReadGGUFMetadataContext(
+		ctx, opts.ModelInput,
+		"qwen4exp.block_count",
+		"qwen4exp.nextn_predict_layers",
+		"qwen4exp.expert_count",
+		"split.count",
+		"split.no",
+	)
 	if err != nil {
-		return PolystrataResolvedModel{}, err
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return PolystrataResolvedModel{}, err
+		}
+		if ctx.Err() != nil {
+			return PolystrataResolvedModel{}, ctx.Err()
+		}
+		return PolystrataResolvedModel{}, provisioning.NewPrepError("invalid_input", 2, nil)
 	}
-	if strVal(md["general.architecture"]) == "qwen4exp" {
+	arch, ok := md["general.architecture"].(string)
+	if instFamily == "strata" {
+		if !ok || arch != "qwen4exp" {
+			return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_gguf_architecture_unsupported", 2, nil)
+		}
+		return resolveDirectStrataQwen4GGUF(ctx, opts, md, system, port)
+	}
+	if !ok || !config.PolystrataSupportedGGUFArchs[arch] {
+		return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_gguf_architecture_unsupported", 2, nil)
+	}
+	if arch == "qwen4exp" {
 		return PolystrataResolvedModel{}, provisioning.NewPrepError("polystrata_config_required", 2, nil)
 	}
 	root := strVal(opts.Installation["working_directory"])

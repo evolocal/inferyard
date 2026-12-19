@@ -368,4 +368,17 @@ func TestModelDownloadConfirmManualOnlyPlatforms(t *testing.T) {
 	if plan.Kind != modelDownloadManualEngine {
 		t.Fatalf("Windows custom directory model must resolve to manual-only, got %+v", plan)
 	}
+
+	// 3. Explicit Strata-preferred Qwen4 GGUF allows Strata engine install; installed Strata proceeds directly.
+	strataIntent := localCatalogEntryDownloadIntent(qwen4GGUF, core.DownloadSourceHuggingFace, qwen4GGUF.URL)
+	strataIntent.PreferredEngine = "strata"
+	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
+	if strataPlan := s.resolveModelDownloadPlan(strataIntent); strataPlan.Kind != modelDownloadInstallEngine || strataPlan.Family.ID != "strata" {
+		t.Fatalf("Strata-filtered Qwen4 GGUF should allow Strata auto-install, got %+v", strataPlan)
+	}
+	s.registry.Engines = []core.EngineAsset{{Name: "Strata · v0.2.26", Family: "strata", Backend: "metal", Version: "v0.2.26"}}
+	s.checks = eligibleChecks(s.registry.Engines...)
+	if directPlan := s.resolveModelDownloadPlan(localCatalogEntryDownloadIntent(qwen4GGUF, core.DownloadSourceHuggingFace, qwen4GGUF.URL)); directPlan.Kind != modelDownloadProceedDirect {
+		t.Fatalf("installed Strata must satisfy Qwen4 GGUF download directly, got %+v", directPlan)
+	}
 }

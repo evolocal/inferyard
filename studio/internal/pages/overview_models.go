@@ -1,8 +1,10 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"inferyard/studio/internal/design"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,8 +27,13 @@ func (s *viewState) renderInstalledModelsHeader(isRemote bool, node core.NodeSna
 		})
 		ui.Box().Style(style.Grow(1))
 		if len(reg.Models) > 0 {
-			ui.Box().Key("installed-models-search-wrap").Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), collapseTransition()).Children(func() {
+			ui.Row().Key("installed-models-search-wrap").Style(style.NoShrink(true), style.MaxWidth(style.Percent(100)), style.Wrap(true), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), collapseTransition()).Children(func() {
 				modelCardSearchControl("installed-models-search", &s.modelLibrary.installedQuery, tr("models.search.installed_placeholder"))
+				s.renderInstalledEngineSelect(reg.Models)
+				s.renderEngineVersionFilterPill(s.modelLibrary.installedEngineName, func() {
+					s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "", 0
+					s.notify()
+				})
 			})
 		}
 		ui.Box().Key("installed-models-add-dir").Style(style.NoShrink(true), siblingPositionTransition()).Children(func() {
@@ -57,16 +64,23 @@ func (s *viewState) renderInstalledModelsResults(isRemote bool, node core.NodeSn
 			return
 		}
 		filtered := s.filterInstalledModels(reg.Models, s.modelLibrary.installedQuery)
+		collapseReveal("installed-versions-wrap-"+node.Record.NodeID, s.modelLibrary.installedEngineFilter != "all", 0, func() {
+			s.renderEngineVersionSwitcherRow(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, len(filtered), func(name string) {
+				s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = name, 0
+				s.notify()
+			})
+		})
 		if len(filtered) == 0 {
-			modelCardSearchNoMatch(func() { s.modelLibrary.installedQuery = ""; s.notify() })
+			s.renderInstalledModelsNoMatch()
 			return
 		}
 		cols := modelCardGridColumns(len(filtered))
 		pageSize := modelCardPageSize(cols)
 		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, pageSize)
 		engines := s.modelEngineInventory(reg.Engines)
+		scopeKey := fmt.Sprintf("%s|%s|%s|%s", node.Record.NodeID, s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, strings.TrimSpace(s.modelLibrary.installedQuery))
 		renderPaginatedModelGrid(paginatedModelGridOpts{
-			key: "library-installed-models-grid", cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
+			key: "library-installed-models-grid", scopeKey: scopeKey, cols: cols, pageItemsCount: len(pageItems), pageSize: pageSize, totalPages: totalPages,
 		}, func() {
 			if isRemote {
 				for _, m := range pageItems {
@@ -80,6 +94,42 @@ func (s *viewState) renderInstalledModelsResults(isRemote bool, node core.NodeSn
 		})
 		modelCardPaginationBar("installed-models-pager", &s.modelLibrary.installedPage, totalPages, len(filtered))
 	})
+}
+
+func (s *viewState) renderInstalledModelsNoMatch() {
+	t := tokens()
+	filter := s.modelLibrary.normalizeInstalledEngineFilter()
+	hasQuery := strings.TrimSpace(s.modelLibrary.installedQuery) != ""
+	if filter == "all" {
+		modelCardSearchNoMatch(func() { s.modelLibrary.installedQuery = ""; s.notify() })
+		return
+	}
+	name := cmp.Or(s.modelLibrary.installedEngineName, engineFamilyTitle(filter, filter))
+	clearAll := func() {
+		s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery = "", ""
+		s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName, s.modelLibrary.installedPage = "all", "", 0
+		s.notify()
+	}
+	opts := emptyGuideOptions{
+		Icon: remixicon.FileSearch, Title: trf("models.installed.engine.no_matches", "name", name), Surface: emptySunken,
+		Action: func() {
+			if !hasQuery {
+				ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
+				return
+			}
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				ghostButton(tr("models.search.clear")).OnClick(func() {
+					s.modelLibrary.installedQuery, s.modelLibrary.installedLastQuery, s.modelLibrary.installedPage = "", "", 0
+					s.notify()
+				})
+				ghostButton(tr("models.installed.show_all")).OnClick(clearAll)
+			})
+		},
+	}
+	if hasQuery {
+		opts.Description = tr("models.search.no_match_desc")
+	}
+	emptyGuideCard(opts)
 }
 
 func recommendedExtraFamilies(snap inferyard.ModelCatalogSnapshot) []inferyard.ModelCatalogFamily {
@@ -188,8 +238,14 @@ func (s *viewState) renderModelsRecommendedTab(isRemote bool, node core.NodeSnap
 func (s *viewState) renderModelsInstalledTab(isRemote bool, node core.NodeSnapshot, reg core.Registry, pending *pendingAssetDelete) {
 	t := tokens()
 	ui.Column().Key("library-installed-models").Style(style.MinWidth(0), style.Width(style.Fill), style.Gap(t.Space.Rel.Group)).Children(func() {
-		s.renderInstalledModelsHeader(isRemote, node, reg)
+		s.modelLibrary.normalizeInstalledEngineFilter()
 		s.modelLibrary.syncInstalledQuery()
+		if s.modelLibrary.installedEngineName != "" {
+			if _, matched := s.resolveFilterEngines(s.modelLibrary.installedEngineFilter, s.modelLibrary.installedEngineName); !matched {
+				s.modelLibrary.installedEngineName = ""
+			}
+		}
+		s.renderInstalledModelsHeader(isRemote, node, reg)
 		modelErr := reg.ModelError
 		if s.suppressOutdatedCLIError(modelErr) {
 			modelErr = nil
