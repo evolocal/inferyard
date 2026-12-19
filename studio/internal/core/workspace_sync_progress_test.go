@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	iyprogress "inferyard/internal/progress"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/inferyard"
 )
@@ -118,5 +120,100 @@ func TestProgressAndCandidatePrepAutoSyncMissingOSOpsBundle(t *testing.T) {
 	must(t, err)
 	if len(entries) != 1 || entries[0].Name() != "zh-core.json" {
 		t.Fatalf("explicit zh-core bundles dir mutated: %d entries", len(entries))
+	}
+}
+
+func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testing.T) {
+	ws, err := canonical(filepath.Join(t.TempDir(), "ws"))
+	must(t, err)
+	_, err = provisioning.InitWorkspace(context.Background(), provisioning.InitWorkspaceOptions{
+		OutDir:  ws,
+		Bundles: []string{inferyard.DefaultBundleCore},
+	})
+	must(t, err)
+
+	s := newNoCLICandidateService(t, ws)
+	s.postSetupWG.Wait()
+	s.closeWorkspaceDB()
+	if dbMatches, gErr := filepath.Glob(filepath.Join(ws, "workspace.db*")); gErr == nil {
+		for _, p := range dbMatches {
+			_ = os.Remove(p)
+		}
+	}
+	s.caches.clearAll()
+
+	past := time.Now().Add(-10 * time.Second)
+	must(t, os.Chtimes(ws, past, past))
+
+	orig := inspectWorkspace
+	t.Cleanup(func() { inspectWorkspace = orig })
+	calls := 0
+	inspectWorkspace = func(ctx context.Context, opts iyprogress.InspectOptions) (iyprogress.WorkspaceProgress, error) {
+		calls++
+		return orig(ctx, opts)
+	}
+
+	_, apiErr := s.ProgressCached(context.Background())
+	mustAPI(t, apiErr)
+	if calls != 1 {
+		t.Fatalf("inspectWorkspace calls = %d, want 1", calls)
+	}
+	s.caches.mu.Lock()
+	cached := s.caches.progress != nil
+	s.caches.mu.Unlock()
+	if !cached {
+		t.Fatal("expected ProgressCached to cache synced workspace when workspace.db is created mid-inspection")
+	}
+
+	// Subsequent SQLite sidecar creation/removal in ws root must not thrash the cache.
+	mustWriteFile(t, filepath.Join(ws, "workspace.db-journal"), []byte("journal"), 0o600)
+	_, apiErr = s.ProgressCached(context.Background())
+	mustAPI(t, apiErr)
+	if calls != 1 {
+		t.Fatalf("expected cache hit after ws root sidecar file change, got calls=%d", calls)
+	}
+
+	// Mutating a tracked progress artifact (preparation.json) must still invalidate cache.
+	prepPath := filepath.Join(ws, "preparation.json")
+	future := time.Now().Add(10 * time.Second)
+	must(t, os.Chtimes(prepPath, future, future))
+	_, apiErr = s.ProgressCached(context.Background())
+	mustAPI(t, apiErr)
+	if calls != 2 {
+		t.Fatalf("expected cache invalidation after preparation.json mtime change, got calls=%d", calls)
+	}
+
+	// Root disappearance and symlink retargeting on the same path must still change signature.
+	ephemeralWS := filepath.Join(t.TempDir(), "ephemeral-ws")
+	must(t, os.MkdirAll(ephemeralWS, 0o755))
+	uEphemeral := UserSettings{WorkspaceRoot: ptr(ephemeralWS)}
+	sigPresent, okPresent := s.workspaceProgressSignature(uEphemeral)
+	if !okPresent {
+		t.Fatal("expected valid signature for existing workspace")
+	}
+	must(t, os.Remove(ephemeralWS))
+	sigMissing, okMissing := s.workspaceProgressSignature(uEphemeral)
+	if !okMissing || sigMissing == sigPresent {
+		t.Fatalf("expected removed workspace root signature to differ: ok=%v same=%v", okMissing, sigMissing == sigPresent)
+	}
+	mustWriteFile(t, ephemeralWS, []byte("not-a-dir"), 0o600)
+	if sigFile, okFile := s.workspaceProgressSignature(uEphemeral); okFile {
+		t.Fatalf("expected file-replaced workspace root to be uncacheable (ok=false), got sig=%q", sigFile)
+	}
+
+	linkDir := filepath.Join(t.TempDir(), "ws-link")
+	targetA := filepath.Join(t.TempDir(), "target-a")
+	targetB := filepath.Join(t.TempDir(), "target-b")
+	must(t, os.MkdirAll(targetA, 0o755))
+	must(t, os.MkdirAll(targetB, 0o755))
+	if os.Symlink(targetA, linkDir) == nil {
+		uLink := UserSettings{WorkspaceRoot: ptr(linkDir)}
+		sigA, okA := s.workspaceProgressSignature(uLink)
+		must(t, os.Remove(linkDir))
+		must(t, os.Symlink(targetB, linkDir))
+		sigB, okB := s.workspaceProgressSignature(uLink)
+		if !okA || !okB || sigA == sigB {
+			t.Fatalf("expected symlink workspace root retarget to change signature: okA=%v okB=%v same=%v", okA, okB, sigA == sigB)
+		}
 	}
 }
