@@ -37,9 +37,10 @@ func (s *viewState) filterCatalogFamiliesWithProj(families []inferyard.ModelCata
 		return fc.compatible, fc.excluded
 	}
 	engines := s.catalogFilterEngines(st)
+	targetDarwin := s.activeTargetIsDarwin()
 	var candidates []inferyard.ModelCatalogFamily
 	for _, fam := range families {
-		projected, ok := catalogFamilyForEngine(fam, st.engineFilter, engines)
+		projected, ok := catalogFamilyForEngineOnPlatform(fam, st.engineFilter, engines, targetDarwin)
 		if !ok {
 			continue
 		}

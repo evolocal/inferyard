@@ -61,6 +61,7 @@ func (s *viewState) hashCatalogProjectionState() uint64 {
 	fnvU64(h, s.modelsCache.catalogVersion)
 	remote := s.remoteView()
 	fnvBool(h, remote)
+	fnvBool(h, s.activeTargetIsDarwin())
 	fnvStr(h, s.activeNodeID())
 	fnvStr(h, s.nodes.remoteModelSource)
 	fnvBool(h, s.catalogEngineFilterActive())

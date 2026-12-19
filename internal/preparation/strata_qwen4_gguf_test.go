@@ -400,3 +400,39 @@ func TestResolveStrataQwen4GGUFRejections(t *testing.T) {
 	}
 	assertPrepReason(t, run(env.inst, validQwen4), "local_engine_polystrata_engine_missing")
 }
+
+func TestMatchesStrataQwen4PrepTrunk(t *testing.T) {
+	tmp := t.TempDir()
+	env := makeStrataQ4LiteTestEnv(t, tmp, "Darwin")
+	outDir := filepath.Join(tmp, "out")
+	_ = os.MkdirAll(outDir, 0o755)
+	srcA := writeTestGGUFWithTensors(t, filepath.Join(tmp, "models", "qwen4-a.gguf"), []ggufKV{
+		{"general.architecture", "qwen4exp"}, {"qwen4exp.block_count", uint32(41)},
+		{"qwen4exp.nextn_predict_layers", uint32(1)}, {"qwen4exp.expert_count", uint32(256)},
+	}, []string{"token_embd.weight", "per_layer_token_embd.weight"})
+	srcB := writeTestGGUFWithTensors(t, filepath.Join(tmp, "models", "qwen4-b.gguf"), []ggufKV{
+		{"general.architecture", "qwen4exp"}, {"qwen4exp.block_count", uint32(41)},
+		{"qwen4exp.nextn_predict_layers", uint32(1)}, {"qwen4exp.expert_count", uint32(256)},
+	}, []string{"token_embd.weight", "per_layer_token_embd.weight"})
+
+	resolved, err := ResolvePolystrataModel(PolystrataResolveOptions{
+		Ctx: context.Background(), Installation: env.inst, ModelInput: srcA, OutDir: outDir, ContextSize: IntPtr(8192), System: "Darwin",
+	})
+	if err != nil {
+		t.Fatalf("ResolvePolystrataModel: %v", err)
+	}
+	if !MatchesStrataQwen4PrepTrunk(srcA, resolved.ModelAsset) {
+		t.Fatalf("expected MatchesStrataQwen4PrepTrunk(%q, %q) = true", srcA, resolved.ModelAsset)
+	}
+	if MatchesStrataQwen4PrepTrunk(srcB, resolved.ModelAsset) {
+		t.Fatal("MatchesStrataQwen4PrepTrunk must reject a different source GGUF")
+	}
+	if MatchesStrataQwen4PrepTrunk(srcA, srcB) {
+		t.Fatal("MatchesStrataQwen4PrepTrunk must reject an arbitrary non-trunk GGUF")
+	}
+	stampPath := filepath.Join(filepath.Dir(resolved.ModelAsset), strataQwen4PrepStampName)
+	writeBytes(t, stampPath, []byte(`{"version":1,"source_digest":"deadbeef","source_size":1}`), 0o644)
+	if MatchesStrataQwen4PrepTrunk(srcA, resolved.ModelAsset) {
+		t.Fatal("MatchesStrataQwen4PrepTrunk must reject a tampered prep stamp")
+	}
+}

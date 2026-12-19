@@ -3,6 +3,7 @@ package pages
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"inferyard/studio/internal/core"
@@ -216,7 +217,7 @@ func TestCatalogEngineFilterStrataMatchesQwen4AndInstalledModels(t *testing.T) {
 	}
 }
 
-func TestCatalogEngineFilterZeroCatalogInstalledFallbackAndEmptyState(t *testing.T) {
+func TestCatalogEngineFilterZeroModelStrataFlow(t *testing.T) {
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 	s := readyState("engines")
 	s.device.Snapshot = json.RawMessage(testAppleSiliconSnapshot)
@@ -365,5 +366,74 @@ func TestInstalledModelsEngineFilterVersionSwitchingAndEmptyRecovery(t *testing.
 	s.resetTargetTransientSelections()
 	if s.modelLibrary.installedEngineFilter != "all" || s.modelLibrary.installedEngineName != "" || s.modelLibrary.installedPage != 0 {
 		t.Fatalf("resetTargetTransientSelections did not reset installed filter state: %+v", s.modelLibrary)
+	}
+}
+
+func TestStrataUninstalledDarwinExcludesGSQAndInstalledFilterMatchesAvailability(t *testing.T) {
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
+	gsq := core.ModelAsset{
+		Name: "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-00001-of-00002.gguf", Format: "gguf",
+		Architecture: "qwen4exp", Path: "/models/gsq/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-Strata-00001-of-00002.gguf", Available: true,
+	}
+	ud := core.ModelAsset{
+		Name: "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", Format: "gguf",
+		Architecture: "qwen4exp", Path: "/models/ud/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf", Available: true,
+	}
+	missingPack := core.ModelAsset{
+		Name: "qwen4-35b-a3b-broken", Format: "strata_pack", PackFamily: inferyard.StrataFamily,
+		Path: "/models/strata/broken.json", Available: false, Reason: "polystrata_config_model_missing",
+	}
+
+	// B2: Apple Silicon with NO Strata engine installed must still exclude Metal-unsupported GSQ variants
+	// in both catalog search and installed-model filtering.
+	sMac := readyState("models")
+	sMac.device.Snapshot = json.RawMessage(testAppleSiliconSnapshot)
+	sMac.ensureDownloadsUI().hostPlatform = "darwin/arm64"
+	sMac.registry = core.Registry{Models: []core.ModelAsset{gsq, ud, missingPack}}
+
+	macSnap := sMac.modelCatalogSnapshotFor("local", sMac.device.Snapshot)
+	st := &modelCatalogUIState{curationFilter: "all", intentFilter: "all", engineFilter: inferyard.StrataFamily}
+	compat, excluded := sMac.filterCatalogFamilies(macSnap.Families, st, "gsq", "en")
+	for _, fam := range append(compat, excluded...) {
+		for _, v := range fam.Variants {
+			low := strings.ToLower(v.ID + " " + v.Quantization)
+			if strings.Contains(low, "gsq") && (strings.Contains(low, "iq2") || strings.Contains(low, "iq3") || strings.Contains(low, "q2kxl") || strings.Contains(low, "q2_k_xl")) {
+				t.Fatalf("uninstalled Darwin Strata catalog filter must exclude Metal-unsupported GSQ variant %s", v.ID)
+			}
+		}
+	}
+	macFiltered := sMac.filterInstalledModelsWithEngine(sMac.registry.Models, "", inferyard.StrataFamily, "")
+	if len(macFiltered) != 1 || macFiltered[0].Name != ud.Name {
+		t.Fatalf("uninstalled Darwin Strata installed filter should match only available UD GGUF (excluding GSQ and unavailable pack), got %+v", macFiltered)
+	}
+	if got := sMac.cachedInstalledModelsCount("local", inferyard.StrataFamily, ""); got != len(macFiltered) {
+		t.Fatalf("Engines installed count (%d) must match Installed tab filtered count (%d)", got, len(macFiltered))
+	}
+	// Clearing engine filter keeps unavailable assets visible for management.
+	if allInstalled := sMac.filterInstalledModelsWithEngine(sMac.registry.Models, "", "all", ""); len(allInstalled) != 3 {
+		t.Fatalf("unfiltered installed list must retain unavailable models, got %d", len(allInstalled))
+	}
+
+	// B2 contrast: non-Darwin (Linux CUDA) without Strata installed retains GSQ variants.
+	sLinux := readyState("models")
+	sLinux.device.Snapshot = json.RawMessage(`{"hardware":{"platform":"Linux","architecture":"x86_64","memory_total_bytes":68719476736,"gpus":[{"name":"NVIDIA RTX 4090","vendor":"nvidia","vram_bytes":25769803776}]}}`)
+	sLinux.ensureDownloadsUI().hostPlatform = "linux/amd64"
+	sLinux.registry = core.Registry{Models: []core.ModelAsset{gsq, ud}}
+	linuxFiltered := sLinux.filterInstalledModelsWithEngine(sLinux.registry.Models, "", inferyard.StrataFamily, "")
+	if len(linuxFiltered) != 2 {
+		t.Fatalf("uninstalled Linux Strata installed filter must keep GSQ and UD variants, got %+v", linuxFiltered)
+	}
+	linuxSnap := sLinux.modelCatalogSnapshotFor("local", sLinux.device.Snapshot)
+	lCompat, lExcluded := sLinux.filterCatalogFamilies(linuxSnap.Families, st, "gsq", "en")
+	foundLinuxGSQ := false
+	for _, fam := range append(lCompat, lExcluded...) {
+		for _, v := range fam.Variants {
+			if strings.Contains(strings.ToLower(v.ID), "gsq-rco-iq3") {
+				foundLinuxGSQ = true
+			}
+		}
+	}
+	if !foundLinuxGSQ {
+		t.Fatal("uninstalled Linux Strata catalog filter should retain GSQ-RCO IQ3 variants")
 	}
 }

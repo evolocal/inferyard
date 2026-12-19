@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"encoding/json"
 	"inferyard/studio/internal/design"
 	"net/url"
 	"strings"
@@ -213,7 +214,56 @@ func (s *viewState) catalogFilterEngines(st *modelCatalogUIState) []core.EngineA
 	return engines
 }
 
-func catalogVariantEngine(model core.ModelAsset, family, backend string, engines []core.EngineAsset) (core.EngineAsset, bool) {
+func snapshotPlatformIsDarwin(raw json.RawMessage) (bool, bool) {
+	if len(raw) == 0 {
+		return false, false
+	}
+	var doc struct {
+		Hardware struct {
+			Platform string `json:"platform"`
+		} `json:"hardware"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || strings.TrimSpace(doc.Hardware.Platform) == "" {
+		return false, false
+	}
+	return strings.EqualFold(strings.TrimSpace(doc.Hardware.Platform), "darwin"), true
+}
+
+func (s *viewState) activeTargetIsDarwin() bool {
+	if s == nil {
+		return strings.HasPrefix(strings.ToLower(core.CurrentPlatform()), "darwin")
+	}
+	if s.remoteView() {
+		node := s.activeNode()
+		if plat := strings.ToLower(strings.TrimSpace(nodeTargetPlatform(node))); plat != "" {
+			return strings.HasPrefix(plat, "darwin")
+		}
+		if isDarwin, ok := snapshotPlatformIsDarwin(node.DeviceSnapshot.Snapshot); ok {
+			return isDarwin
+		}
+		return false
+	}
+	if s.downloadsUI != nil && strings.TrimSpace(s.downloadsUI.hostPlatform) != "" {
+		return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s.downloadsUI.hostPlatform)), "darwin")
+	}
+	if isDarwin, ok := snapshotPlatformIsDarwin(s.device.Snapshot); ok {
+		return isDarwin
+	}
+	return strings.HasPrefix(strings.ToLower(core.CurrentPlatform()), "darwin")
+}
+
+func uninstalledEngineBackend(family, fallback string, targetDarwin bool) string {
+	if family == inferyard.StrataFamily && targetDarwin {
+		return "metal"
+	}
+	return fallback
+}
+
+func (s *viewState) uninstalledFilterBackend(family, fallback string) string {
+	return uninstalledEngineBackend(family, fallback, s.activeTargetIsDarwin())
+}
+
+func catalogVariantEngine(model core.ModelAsset, family, backend string, engines []core.EngineAsset, targetDarwin bool) (core.EngineAsset, bool) {
 	if len(engines) != 0 {
 		matches := core.RankedModelEngines(model, engines, core.ModelEvidenceSummary{})
 		if len(matches) == 0 {
@@ -221,7 +271,7 @@ func catalogVariantEngine(model core.ModelAsset, family, backend string, engines
 		}
 		return matches[0], true
 	}
-	eng := core.EngineAsset{Family: family, Backend: backend}
+	eng := core.EngineAsset{Family: family, Backend: uninstalledEngineBackend(family, backend, targetDarwin)}
 	// Before installation, the family covers both upstream and PrismML builds.
 	if family == "llama-cpp" {
 		return eng, model.Format == "gguf"
@@ -245,6 +295,10 @@ func catalogVariantForEngine(v inferyard.ModelCatalogVariant, eng core.EngineAss
 // Keep the catalog's hardware-ranked order without mutating its cached slices.
 // Cards, counts, search and the variant drawer all use the same projection.
 func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, engines []core.EngineAsset) (inferyard.ModelCatalogFamily, bool) {
+	return catalogFamilyForEngineOnPlatform(fam, family, engines, false)
+}
+
+func catalogFamilyForEngineOnPlatform(fam inferyard.ModelCatalogFamily, family string, engines []core.EngineAsset, targetDarwin bool) (inferyard.ModelCatalogFamily, bool) {
 	if family == "" || family == "all" {
 		return fam, true
 	}
@@ -254,7 +308,7 @@ func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, eng
 	}
 	fam.Variants = nil
 	for _, v := range variants {
-		if eng, ok := catalogVariantEngine(core.CatalogVariantModel(fam, v), family, v.Fit.Backend, engines); ok {
+		if eng, ok := catalogVariantEngine(core.CatalogVariantModel(fam, v), family, v.Fit.Backend, engines, targetDarwin); ok {
 			fam.Variants = append(fam.Variants, catalogVariantForEngine(v, eng))
 		}
 	}

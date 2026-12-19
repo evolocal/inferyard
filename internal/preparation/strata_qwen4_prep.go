@@ -123,6 +123,19 @@ func strataQwen4PrepCacheValid(prepDir, sourceDigest string, sourceSize int64) b
 	return err == nil && profInfo.Mode().IsRegular() && profInfo.Size() == strataQwen4ProfileSize
 }
 
+// MatchesStrataQwen4PrepTrunk reports whether candidateTrunkPath is the
+// prepared trunk40.gguf derived from sourceModelPath with an intact stamp.
+func MatchesStrataQwen4PrepTrunk(sourceModelPath, candidateTrunkPath string) bool {
+	if strings.TrimSpace(sourceModelPath) == "" || !filepath.IsAbs(candidateTrunkPath) || filepath.Base(candidateTrunkPath) != "trunk40.gguf" {
+		return false
+	}
+	sourceDigest, sourceSize, err := strataQwen4SourceDigest(sourceModelPath)
+	if err != nil {
+		return false
+	}
+	return strataQwen4PrepCacheValid(filepath.Dir(candidateTrunkPath), sourceDigest, sourceSize)
+}
+
 func buildUniformStrataQwen4Profile() []byte {
 	buf := make([]byte, strataQwen4ProfileSize)
 	copy(buf[0:4], "STRP")

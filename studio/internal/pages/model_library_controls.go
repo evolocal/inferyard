@@ -61,16 +61,19 @@ func paginateModelSlice[T any](items []T, page *int, pageSize int) ([]T, int, in
 	return paginateSlice(items, page, pageSize)
 }
 
-func installedModelMatchesEngine(m core.ModelAsset, family, _ string, engines []core.EngineAsset) bool {
+func installedModelMatchesEngine(m core.ModelAsset, family, defaultBackend string, engines []core.EngineAsset) bool {
 	if family == "" || family == "all" {
 		return true
+	}
+	if !m.Available {
+		return false
 	}
 	if len(engines) > 0 {
 		return slices.ContainsFunc(engines, func(eng core.EngineAsset) bool {
 			return core.CompatibleStandaloneEngine(m, eng)
 		})
 	}
-	eng := core.EngineAsset{Family: family}
+	eng := core.EngineAsset{Family: family, Backend: defaultBackend}
 	if family == "llama-cpp" {
 		return m.Format == "gguf"
 	}
@@ -85,8 +88,9 @@ func (s *viewState) installedEngineFilterFamilies(models []core.ModelAsset, acti
 			continue
 		}
 		engines := s.installedFilterEngines(family, "")
+		defaultBackend := s.uninstalledFilterBackend(family, "")
 		if slices.ContainsFunc(models, func(m core.ModelAsset) bool {
-			return installedModelMatchesEngine(m, family, "", engines)
+			return installedModelMatchesEngine(m, family, defaultBackend, engines)
 		}) {
 			out = append(out, family)
 		}
@@ -121,8 +125,10 @@ func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, qu
 		family = "all"
 	}
 	var engines []core.EngineAsset
+	var defaultBackend string
 	if family != "all" {
 		engines = s.installedFilterEngines(family, engineName)
+		defaultBackend = s.uninstalledFilterBackend(family, "")
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if family == "all" && q == "" {
@@ -130,7 +136,7 @@ func (s *viewState) filterInstalledModelsWithEngine(models []core.ModelAsset, qu
 	}
 	out := make([]core.ModelAsset, 0, len(models))
 	for _, m := range models {
-		if family != "all" && !installedModelMatchesEngine(m, family, engineName, engines) {
+		if family != "all" && !installedModelMatchesEngine(m, family, defaultBackend, engines) {
 			continue
 		}
 		if q != "" {

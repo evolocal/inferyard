@@ -30,6 +30,7 @@ type supportedModelsBaseKey struct {
 	snapLen            int
 	registryEnginesSig uint64
 	checksSig          uint64
+	targetDarwin       bool
 }
 
 type supportedModelsEntryKey struct {
@@ -42,6 +43,7 @@ type installedModelsBaseKey struct {
 	registryModelsSig  uint64
 	registryEnginesSig uint64
 	checksSig          uint64
+	targetDarwin       bool
 }
 
 type enginesDerivedCache struct {
@@ -174,6 +176,7 @@ func (s *viewState) cachedRemoteEngineUpdates(node core.NodeSnapshot) core.Engin
 
 func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.ModelCatalogSnapshot, familyID, engineName string) int {
 	reg := s.activeRegistry()
+	targetDarwin := s.activeTargetIsDarwin()
 	baseKey := supportedModelsBaseKey{
 		nodeKey:            cmp.Or(nodeKey, "local"),
 		catalogVersion:     s.modelsCache.catalogVersion,
@@ -181,6 +184,7 @@ func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.Mo
 		snapLen:            len(snap.Families),
 		registryEnginesSig: hashRegistryEngines(reg.Engines),
 		checksSig:          hashEngineChecks(s.checks, reg.Engines),
+		targetDarwin:       targetDarwin,
 	}
 	d := &s.enginesDerived
 	if !d.supportedBaseValid || d.supportedBaseKey != baseKey {
@@ -196,7 +200,7 @@ func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.Mo
 	engines := s.catalogFilterEngines(&filter)
 	count := 0
 	for _, fam := range snap.Families {
-		if _, ok := catalogFamilyForEngine(fam, familyID, engines); ok {
+		if _, ok := catalogFamilyForEngineOnPlatform(fam, familyID, engines, targetDarwin); ok {
 			count++
 		}
 	}
@@ -206,11 +210,13 @@ func (s *viewState) cachedSupportedModelsCount(nodeKey string, snap inferyard.Mo
 
 func (s *viewState) cachedInstalledModelsCount(nodeKey, familyID, engineName string) int {
 	reg := s.activeRegistry()
+	targetDarwin := s.activeTargetIsDarwin()
 	baseKey := installedModelsBaseKey{
 		nodeKey:            cmp.Or(nodeKey, "local"),
 		registryModelsSig:  hashRegistryModels(reg.Models),
 		registryEnginesSig: hashRegistryEngines(reg.Engines),
 		checksSig:          hashEngineChecks(s.checks, reg.Engines),
+		targetDarwin:       targetDarwin,
 	}
 	d := &s.enginesDerived
 	if !d.installedBaseValid || d.installedBaseKey != baseKey {
@@ -223,9 +229,10 @@ func (s *viewState) cachedInstalledModelsCount(nodeKey, familyID, engineName str
 		return count
 	}
 	engines := s.installedFilterEngines(familyID, engineName)
+	defaultBackend := uninstalledEngineBackend(familyID, "", targetDarwin)
 	count := 0
 	for _, m := range reg.Models {
-		if m.Available && installedModelMatchesEngine(m, familyID, engineName, engines) {
+		if installedModelMatchesEngine(m, familyID, defaultBackend, engines) {
 			count++
 		}
 	}
