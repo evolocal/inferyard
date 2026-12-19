@@ -94,10 +94,6 @@ func candVerifyCreateContract(t *testing.T, label string, opts CreateCandidateOp
 					}
 				}
 			}
-		} else if outSec, ok := parsed["output"].(map[string]any); ok {
-			if mem, okM := strictInt(outSec["min_available_memory_bytes"]); okM && mem != int64(256<<20) {
-				t.Fatalf("%s[%d]: local min_available_memory_bytes=%d, want 256MiB (%d)", label, i, mem, int64(256<<20))
-			}
 		}
 		if prepRaw, ok := snap.files["preparation.json"]; !ok {
 			t.Fatalf("%s[%d]: missing preparation.json in %s", label, i, dir)

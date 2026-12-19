@@ -269,7 +269,7 @@ func TestCandidateCreateCommunityContextSpeedBlocksTightMemoryAt64K(t *testing.T
 	})
 	candRequirePrepReason(t, err, "insufficient_host_memory")
 
-	// With sufficient headroom (4.50 GiB > 3.87 GiB), 64K recommendation succeeds.
+	// With sufficient headroom (4.50 GiB > 3.12 GiB), 64K recommendation succeeds.
 	roomyAvail := 45 * platforms.GIB / 10
 	hwRoomy, _ := hwWithAvail(roomyAvail)(context.Background(), results)
 	if rec64kOK := platforms.RecommendWithContext(hwRoomy, models, false, 65536); rec64kOK["status"] != "recommended" {
