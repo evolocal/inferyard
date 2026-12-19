@@ -610,11 +610,12 @@ func TestReduceExternalCPUMacOSPreservesMicrosecondIntervalsDirectly(t *testing.
 	tNS := int64(1_000_000_000)
 
 	// Resolved macOS intervals (>= 10 ticks = 100,000 us at 100Hz HOST_CPU_LOAD_INFO)
-	// must be preserved directly without being diluted by adjacent low-load intervals.
+	// must be preserved directly without being diluted by adjacent low-load intervals:
+	// 80,000 us busy + 40,000 us idle - 5,000 us service = 75,000 / 120,000 = 62.5%.
 	rows := []map[string]any{
 		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 0, 9_000_000, 100_000, nil),
-		testMacOSExternalCPURow(tNS+30_000_000, tNS+30_050_000, 1_075_000, 0, 9_045_000, 100_000, "r1"),
-		testMacOSExternalCPURow(tNS+80_000_000, tNS+80_050_000, 1_075_000, 0, 9_245_000, 100_000, "r2"),
+		testMacOSExternalCPURow(tNS+30_000_000, tNS+30_050_000, 1_080_000, 0, 9_040_000, 105_000, "r1"),
+		testMacOSExternalCPURow(tNS+80_000_000, tNS+80_050_000, 1_080_000, 0, 9_240_000, 105_000, "r2"),
 	}
 	redMac, err := ReduceExternalCPU(rows, ep, 200)
 	if err != nil {
@@ -638,12 +639,13 @@ func TestReduceExternalCPUMacOSCoalescesSubResolution100HzTicks(t *testing.T) {
 	strayBurst := []map[string]any{
 		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 500_000, 9_000_000, 100_000, nil),
 		testMacOSExternalCPURow(tNS+50_000_000, tNS+50_050_000, 1_050_000, 520_000, 9_630_000, 100_400, "r1"),
-		// Stray 2-tick trailing flush: +10,000 us sys, +10,000 us idle (raw 47.9%-50.0% quantization spike).
-		testMacOSExternalCPURow(tNS+100_000_000, tNS+100_050_000, 1_050_000, 530_000, 9_640_000, 100_800, "r2"),
+		// Stray 2-tick trailing flush: +10,000 us sys, +10,000 us idle, 0 service delta
+		// (raw 50.0% quantization spike, which hits the >=50% severe_external_cpu pause threshold).
+		testMacOSExternalCPURow(tNS+100_000_000, tNS+100_050_000, 1_050_000, 530_000, 9_640_000, 100_400, "r2"),
 		// Frozen HOST_CPU_LOAD_INFO window (tot=0) before next batch update.
-		testMacOSExternalCPURow(tNS+150_000_000, tNS+150_050_000, 1_050_000, 530_000, 9_640_000, 101_000, "r3"),
+		testMacOSExternalCPURow(tNS+150_000_000, tNS+150_050_000, 1_050_000, 530_000, 9_640_000, 100_600, "r3"),
 		// Next full batch refresh: +40,000 us user, +30,000 us sys, +930,000 us idle (100 ticks, ~7% busy).
-		testMacOSExternalCPURow(tNS+200_000_000, tNS+200_050_000, 1_090_000, 560_000, 10_570_000, 101_400, "r4"),
+		testMacOSExternalCPURow(tNS+200_000_000, tNS+200_050_000, 1_090_000, 560_000, 10_570_000, 101_000, "r4"),
 	}
 	redStray, err := ReduceExternalCPU(strayBurst, ep, 200)
 	if err != nil {
@@ -695,5 +697,23 @@ func TestReduceExternalCPUMacOSCoalescesSubResolution100HzTicks(t *testing.T) {
 	}
 	if got := asString(asMapSlice(redIso["intervals"])[1]["missing_reason"]); got != "below_resolution_interval" {
 		t.Fatalf("isolated interval[1] missing_reason = %q, want below_resolution_interval", got)
+	}
+
+	// 4. Exact 10-tick boundary (100,000 us: 60,000 us busy + 40,000 us idle - 500 us service = 59.5%)
+	// must emit standalone without coalescing into the following idle window.
+	exactTen := []map[string]any{
+		testMacOSExternalCPURow(tNS, tNS+50_000, 16_383_950_000, 0, 9_000_000, 100_000, nil),
+		testMacOSExternalCPURow(tNS+50_000_000, tNS+50_050_000, 16_384_010_000, 0, 9_040_000, 100_500, "r1"),
+		testMacOSExternalCPURow(tNS+100_000_000, tNS+100_050_000, 16_384_010_000, 0, 9_240_000, 100_500, "r2"),
+	}
+	redTen, err := ReduceExternalCPU(exactTen, ep, 200)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU exactTen: %v", err)
+	}
+	if valid, _ := strictInt(redTen["valid_intervals"]); valid != 2 {
+		t.Fatalf("exactTen valid_intervals = %d, want 2", valid)
+	}
+	if maxTen, ok := strictFiniteFloat(redTen["observed_max_percent"]); !ok || maxTen < 59.4 || maxTen > 59.6 {
+		t.Fatalf("exactTen observed_max_percent = %#v, want 59.5%%", redTen["observed_max_percent"])
 	}
 }

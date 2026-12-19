@@ -218,6 +218,22 @@ func readNativeProcessCPU(pid int, startTicks int64) (procCPUCounters, string) {
 	return procCPUCounters{userTicks: userUS, systemTicks: sysUS}, ""
 }
 
+func darwinHostTicksToMicros(ticks uint32, clkTck int64) (int64, bool) {
+	if clkTck <= 0 {
+		return 0, false
+	}
+	hi, lo := bits.Mul64(uint64(ticks), uint64(MacOSTicksPerSecond))
+	denom := uint64(clkTck)
+	if hi >= denom {
+		return 0, false
+	}
+	us, _ := bits.Div64(hi, lo, denom)
+	if us > math.MaxInt64 {
+		return 0, false
+	}
+	return int64(us), true
+}
+
 func readNativeHostCPU() ([]int64, string) {
 	sysFn, err := loadDarwinLibSystem()
 	if err != nil {
@@ -247,11 +263,11 @@ func readNativeHostCPU() ([]int64, string) {
 	order := [4]uint32{ticks[0], ticks[3], ticks[1], ticks[2]}
 	out := make([]int64, 4)
 	for i, t := range order {
-		val := float64(t) / float64(clkTck) * float64(MacOSTicksPerSecond)
-		if math.IsNaN(val) || math.IsInf(val, 0) || val < 0 || val > float64(math.MaxInt64) {
+		us, ok := darwinHostTicksToMicros(t, clkTck)
+		if !ok {
 			return nil, "invalid_counter"
 		}
-		out[i] = int64(val)
+		out[i] = us
 	}
 	return out, ""
 }
