@@ -161,6 +161,54 @@ func minExternalCPUSpanTicks(macos bool) int64 {
 	return minExternalCPUTicks
 }
 
+func isZeroHostStep(prev, cur externalCPUSample, rawGapNS int64) bool {
+	if !prev.known || !cur.known {
+		return false
+	}
+	if cur.bootID != prev.bootID || cur.hz != prev.hz {
+		return false
+	}
+	if cur.at <= prev.at || cur.at-prev.at > rawGapNS {
+		return false
+	}
+	if externalCPUCounterRegressed(prev, cur) {
+		return false
+	}
+	for i := range cur.host {
+		if cur.host[i] != prev.host[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func macOSZeroHostFlushSpan(
+	samples []externalCPUSample,
+	zeroStart, zeroEnd int,
+	rawGapNS int64,
+	maxZeroSpanNS float64,
+) (int, float64, string, bool) {
+	nextIdx := zeroEnd + 1
+	if nextIdx >= len(samples) {
+		return 0, 0, "", false
+	}
+	anchor, tail, next := samples[zeroStart], samples[zeroEnd], samples[nextIdx]
+	if !next.known ||
+		next.bootID != tail.bootID ||
+		next.hz != tail.hz ||
+		next.at <= tail.at ||
+		next.at-tail.at > rawGapNS ||
+		externalCPUCounterRegressed(tail, next) ||
+		float64(next.at-anchor.at) > maxZeroSpanNS {
+		return 0, 0, "", false
+	}
+	total, pct, reason := computeExternalCPUSpan(anchor, next, true)
+	if total < minMacOSExternalCPUTicks {
+		return 0, 0, "", false
+	}
+	return nextIdx, pct, reason, true
+}
+
 func isSubResolutionStep(prev, cur externalCPUSample, rawGapNS int64, macos bool) bool {
 	if !prev.known || !cur.known {
 		return false
@@ -317,11 +365,18 @@ func reduceExternalCPU(
 	}
 	rawGapNS := intervalMS * 2_000_000
 	maxCoalesceNS := float64(max(rawGapNS, defaultCoalesceSpanCapNS))
+	maxZeroSpanNS := max(maxCoalesceNS, 2*float64(defaultCoalesceSpanCapNS))
 	if hasPolicyMax {
 		if policyMaxNS <= 0 {
 			maxCoalesceNS = 0
-		} else if policyMaxNS < maxCoalesceNS {
-			maxCoalesceNS = policyMaxNS
+			maxZeroSpanNS = 0
+		} else {
+			if policyMaxNS < maxCoalesceNS {
+				maxCoalesceNS = policyMaxNS
+			}
+			if policyMaxNS < maxZeroSpanNS {
+				maxZeroSpanNS = policyMaxNS
+			}
 		}
 	}
 
@@ -359,11 +414,44 @@ func reduceExternalCPU(
 			i++
 			continue
 		}
+		if macos && isZeroHostStep(prev, cur, rawGapNS) {
+			zeroStart := i - 1
+			zeroEnd := i
+			for zeroEnd+1 < len(samples) && isZeroHostStep(samples[zeroEnd], samples[zeroEnd+1], rawGapNS) {
+				zeroEnd++
+			}
+			if nextIdx, pct, reason, ok := macOSZeroHostFlushSpan(samples, zeroStart, zeroEnd, rawGapNS, maxZeroSpanNS); ok {
+				anchor := samples[zeroStart]
+				for m := zeroStart + 1; m <= zeroEnd; m++ {
+					intervals = append(intervals, externalCPUIntervalRow(anchor.at, samples[m], nil, "coalesced_sub_resolution"))
+				}
+				if reason != "" {
+					intervals = append(intervals, externalCPUIntervalRow(anchor.at, samples[nextIdx], nil, reason))
+				} else {
+					intervals = append(intervals, externalCPUIntervalRow(anchor.at, samples[nextIdx], pct, ""))
+				}
+				i = nextIdx + 1
+				continue
+			}
+		}
 		if isSubResolutionStep(prev, cur, rawGapNS, macos) {
 			runStart := i - 1
 			runEnd := i
 			for runEnd+1 < len(samples) && isSubResolutionStep(samples[runEnd], samples[runEnd+1], rawGapNS, macos) {
 				runEnd++
+			}
+			if macos {
+				zeroStart := runEnd
+				for zeroStart > runStart && isZeroHostStep(samples[zeroStart-1], samples[zeroStart], rawGapNS) {
+					zeroStart--
+				}
+				if zeroStart > runStart && zeroStart < runEnd {
+					if _, _, _, ok := macOSZeroHostFlushSpan(samples, zeroStart, runEnd, rawGapNS, maxZeroSpanNS); ok {
+						intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, zeroStart, maxCoalesceNS, macos)
+						i = zeroStart + 1
+						continue
+					}
+				}
 			}
 			intervals = appendSubResolutionExternalCPU(intervals, samples, runStart, runEnd, maxCoalesceNS, macos)
 			i = runEnd + 1

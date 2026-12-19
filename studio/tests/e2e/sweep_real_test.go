@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/core"
 )
 
@@ -15,6 +16,15 @@ func setupLocalNodeFakeWorkspace(t *testing.T, modelFiles []string) (*Env, *core
 	t.Helper()
 	cli := ResolveCLI(t)
 	env := NewEnv(t, cli)
+	// Fake-engine Sweep E2E runs 120 zero-latency zh-core requests in ~3s in-process; on
+	// shared low-core CI VMs without power/cpufreq policy (e.g. 3-vCPU macos-15), the test
+	// harness itself plus VM daemons can cross 50% host CPU and pause every item. Strip only
+	// host external-CPU load while keeping real external-cpu sealing, port interference,
+	// swap, thermal, and environment assessment active.
+	env.Options.SweepNoiseAssessor = func(sig tuning.NoiseSignals) tuning.NoiseAssessment {
+		sig.ExternalCPUMaxPct = nil
+		return tuning.AssessNoise(sig)
+	}
 	ctx := context.Background()
 
 	if out, err := env.Command(cli, "init", "--out", env.Workspace).CombinedOutput(); err != nil {
@@ -100,10 +110,9 @@ func waitSweepTerminal(t *testing.T, svc *core.Service, sweepID string, timeout 
 }
 
 func TestSweepRealLifecycleComboAndCrashResume(t *testing.T) {
-	// Keep local-node Sweep E2E and its subtests serial: local Sweep ranking runs
-	// real host external_cpu noise gating, and concurrent real-CLI E2E tests on
-	// Linux cloud VMs without cpufreq (unstable environment) can spike external
-	// CPU >= 50% and classify every completed item as NoisePaused/unranked.
+	// Keep local-node Sweep E2E and its subtests serial so fake-engine lifecycles
+	// do not contend on local engine ports or host-lock state; host external-CPU
+	// load is isolated per workspace via Options.SweepNoiseAssessor.
 	t.Run("GridAndCrashResume", func(t *testing.T) {
 		runSweepGridAndCrashResume(t)
 	})

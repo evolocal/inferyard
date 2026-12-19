@@ -717,3 +717,139 @@ func TestReduceExternalCPUMacOSCoalescesSubResolution100HzTicks(t *testing.T) {
 		t.Fatalf("exactTen observed_max_percent = %#v, want 59.5%%", redTen["observed_max_percent"])
 	}
 }
+
+func TestReduceExternalCPUMacOSZeroHostRunPreservesServiceTicks(t *testing.T) {
+	ep := testExternalCPUEndpoint()
+	tNS := int64(1_000_000_000)
+
+	// 1. Reproduce XNU HOST_CPU_LOAD_INFO ~1s batch freeze: 19 consecutive 50ms samples with
+	// unchanged host_ticks while a CPU-heavy service accumulates 7,500,000 us of service_ticks,
+	// followed by the 1s batch flush (+8,000,000 us busy, +6,000,000 us idle, +100,000 us service).
+	// True external CPU across the full flush is (8,000,000 - 7,600,000) / 14,000,000 = 2.86%,
+	// not (8,000,000 - 100,000) / 14,000,000 = 56.43% (which falsely triggers severe_external_cpu).
+	rows := []map[string]any{
+		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 500_000, 9_000_000, 100_000, nil),
+	}
+	svc := int64(100_000)
+	cur := tNS
+	for range 19 {
+		cur += 55_000_000 // 19 * 55ms = 1045ms total jitter past 1.0s
+		svc += 394_736    // ~7,500,000 us accumulated across frozen host_ticks window
+		rows = append(rows, testMacOSExternalCPURow(cur, cur+50_000, 1_000_000, 500_000, 9_000_000, svc, "r"))
+	}
+	cur += 15_000_000 // 1060ms since anchor
+	svc = 100_000 + 7_600_000
+	rows = append(rows, testMacOSExternalCPURow(cur, cur+50_000, 6_000_000, 3_500_000, 15_000_000, svc, "r"))
+
+	red, err := ReduceExternalCPU(rows, ep, 500)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU frozen host batch: %v", err)
+	}
+	if valid, _ := strictInt(red["valid_intervals"]); valid != 1 {
+		t.Fatalf("valid_intervals = %d, want 1", valid)
+	}
+	maxPct, ok := strictFiniteFloat(red["observed_max_percent"])
+	if !ok || maxPct < 2.8 || maxPct > 2.9 {
+		t.Fatalf("observed_max_percent = %#v, want ~2.86%% (must subtract full frozen-window service_ticks)", red["observed_max_percent"])
+	}
+	ivs := asMapSlice(red["intervals"])
+	if len(ivs) != len(rows) {
+		t.Fatalf("intervals len = %d, want %d", len(ivs), len(rows))
+	}
+	if got := asString(ivs[1]["missing_reason"]); got != "coalesced_sub_resolution" {
+		t.Fatalf("interval[1] missing_reason = %q, want coalesced_sub_resolution", got)
+	}
+	last := ivs[len(ivs)-1]
+	if startNS, _ := strictInt(last["start_ns"]); startNS != tNS+25_000 {
+		t.Fatalf("flush interval start_ns = %d, want anchor %d", startNS, tNS+25_000)
+	}
+
+	// 2. A preceding sub-resolution 2-tick fragment must not consume the trailing frozen-host run
+	// and drop its service_ticks, and a permissive 2s frozen policy must not clamp the 1.06s window.
+	prefixedRows := append(
+		[]map[string]any{testMacOSExternalCPURow(tNS-50_000_000, tNS-49_950_000, 1_000_000, 490_000, 8_990_000, 100_000, "r")},
+		rows...,
+	)
+	for _, tc := range []struct {
+		name   string
+		input  []map[string]any
+		policy map[string]any
+	}{
+		{name: "two_tick_prefix", input: prefixedRows},
+		{name: "permissive_2s_policy", input: rows, policy: map[string]any{"max_external_interval_seconds": 2.0, "max_external_cpu_percent": 25.0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mc, err := MeasurementContext(MeasurementContextInput{
+				ExternalCPULog: SealedArtifact{Sealed: true, Records: tc.input},
+				Config: map[string]any{
+					"endpoint":  ep,
+					"telemetry": map[string]any{"interval_ms": int64(500)},
+				},
+				Requests: []map[string]any{{
+					"request_id":      "r",
+					"execution_state": "completed",
+					"t_send_ns":       tNS + 25_000,
+					"t_terminal_ns":   cur + 25_000,
+				}},
+				PerformancePolicy: tc.policy,
+			})
+			if err != nil {
+				t.Fatalf("MeasurementContext: %v", err)
+			}
+			mcRed := asMap(mc["external_cpu"])
+			mcIvs := asMapSlice(mcRed["intervals"])
+			if len(mcIvs) != len(tc.input) {
+				t.Fatalf("intervals len = %d, want %d", len(mcIvs), len(tc.input))
+			}
+			gotPeak, ok := strictFiniteFloat(mcRed["observed_max_percent"])
+			if !ok || gotPeak < 2.8 || gotPeak > 2.9 {
+				t.Fatalf("observed_max_percent = %#v, want ~2.86%%", mcRed["observed_max_percent"])
+			}
+			reqRow := asMapSlice(asMap(mc["external_cpu_requests"])["requests"])[0]
+			if cov, ok := strictFiniteFloat(reqRow["coverage_ratio"]); !ok || cov < 0.999 {
+				t.Fatalf("coverage_ratio = %#v, want 1.0 (reasons=%v)", reqRow["coverage_ratio"], reqRow["reasons"])
+			}
+		})
+	}
+
+	// 3. Respect strict frozen policy max_external_interval_seconds: when anchor->flush exceeds
+	// policy width (200ms), do not coalesce across the policy boundary.
+	redPol, err := reduceExternalCPU(rows, ep, 500, 200_000_000, true)
+	if err != nil {
+		t.Fatalf("reduceExternalCPU with strict policy: %v", err)
+	}
+	polIvs := asMapSlice(redPol["intervals"])
+	lastPol := polIvs[len(polIvs)-1]
+	startPol, _ := strictInt(lastPol["start_ns"])
+	endPol, _ := strictInt(lastPol["end_ns"])
+	if float64(endPol-startPol) > 200_000_000 {
+		t.Fatalf("strict policy flush span = %d ns, exceeded 200ms cap", endPol-startPol)
+	}
+
+	// 4. Sampling gap or counter regression immediately after a frozen host run must still be reported.
+	gapRows := []map[string]any{
+		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 0, 9_000_000, 100_000, nil),
+		testMacOSExternalCPURow(tNS+50_000_000, tNS+50_050_000, 1_000_000, 0, 9_000_000, 120_000, "r1"),
+		testMacOSExternalCPURow(tNS+600_000_000, tNS+600_050_000, 1_100_000, 0, 9_900_000, 150_000, "r2"), // 550ms > 400ms rawGap
+	}
+	redGap, err := ReduceExternalCPU(gapRows, ep, 200)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU gap after zero-host run: %v", err)
+	}
+	if got := asString(asMapSlice(redGap["intervals"])[2]["missing_reason"]); got != "sampling_gap" {
+		t.Fatalf("gap interval missing_reason = %q, want sampling_gap", got)
+	}
+
+	regRows := []map[string]any{
+		testMacOSExternalCPURow(tNS, tNS+50_000, 1_000_000, 0, 9_000_000, 100_000, nil),
+		testMacOSExternalCPURow(tNS+50_000_000, tNS+50_050_000, 1_000_000, 0, 9_000_000, 120_000, "r1"),
+		testMacOSExternalCPURow(tNS+100_000_000, tNS+100_050_000, 1_100_000, 0, 9_900_000, 110_000, "r2"), // service regressed
+	}
+	redReg, err := ReduceExternalCPU(regRows, ep, 200)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU regression after zero-host run: %v", err)
+	}
+	if got := asString(asMapSlice(redReg["intervals"])[2]["missing_reason"]); got != "counter_regression" {
+		t.Fatalf("regression interval missing_reason = %q, want counter_regression", got)
+	}
+}

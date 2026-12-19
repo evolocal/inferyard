@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"inferyard/internal/evidence"
 	"inferyard/internal/tuning"
 	"path/filepath"
@@ -74,7 +75,7 @@ func TestSweepTuningEvidenceCollectionAndMockFallback(t *testing.T) {
 
 	// 3. Measurement context noise assessment (noisy vs paused).
 	noisyItem := doneSweepItem(3, 100, 45.0, 8.0)
-	applySweepMeasurementNoise(&noisyItem, map[string]any{
+	env.s.applySweepMeasurementNoise(&noisyItem, map[string]any{
 		"environment":  map[string]any{"stable_observed_environment": true, "reasons": []string{"system_swap_activity"}},
 		"external_cpu": map[string]any{"observed_max_percent": 30.0},
 	}, false)
@@ -82,12 +83,65 @@ func TestSweepTuningEvidenceCollectionAndMockFallback(t *testing.T) {
 		t.Fatalf("noisy measurement context = status=%q reasons=%v", noisyItem.NoiseStatus, noisyItem.NoiseReasons)
 	}
 	pausedItem := doneSweepItem(4, 100, 45.0, 8.0)
-	applySweepMeasurementNoise(&pausedItem, map[string]any{
+	env.s.applySweepMeasurementNoise(&pausedItem, map[string]any{
 		"environment":  map[string]any{"stable_observed_environment": false},
 		"external_cpu": map[string]any{"observed_max_percent": 55.0},
 	}, true)
 	if pausedItem.NoiseStatus != tuning.NoisePaused || !slices.Equal(pausedItem.NoiseReasons, []string{"port_interference", "severe_external_cpu"}) {
 		t.Fatalf("paused measurement context = status=%q reasons=%v", pausedItem.NoiseStatus, pausedItem.NoiseReasons)
+	}
+
+	// 4. Default Service.noiseAssessor uses tuning.AssessNoise directly; Options.SweepNoiseAssessor
+	// overrides only when configured and receives the extracted signals intact.
+	unstableHighCPU := map[string]any{
+		"environment":  map[string]any{"stable_observed_environment": false},
+		"external_cpu": map[string]any{"observed_max_percent": 65.0},
+	}
+	defaultItem := doneSweepItem(5, 100, 45.0, 8.0)
+	env.s.collectSweepItemTuningWithReport(&rec, &defaultItem, &sweepReport{
+		HasTuningSnapshot:  true,
+		MeasurementContext: unstableHighCPU,
+	})
+	if defaultItem.NoiseStatus != tuning.NoisePaused || !slices.Equal(defaultItem.NoiseReasons, []string{"severe_external_cpu"}) {
+		t.Fatalf("default Service assessor = status=%q reasons=%v, want paused [severe_external_cpu]", defaultItem.NoiseStatus, defaultItem.NoiseReasons)
+	}
+
+	var observedPct float64
+	optDir := t.TempDir()
+	customSvc, err := New(t.Context(), Options{
+		SettingsPath:  filepath.Join(optDir, "settings.json"),
+		HostStatePath: filepath.Join(optDir, "host-state.json"),
+		SweepNoiseAssessor: func(sig tuning.NoiseSignals) tuning.NoiseAssessment {
+			if sig.ExternalCPUMaxPct != nil {
+				observedPct = *sig.ExternalCPUMaxPct
+			}
+			sig.ExternalCPUMaxPct = nil
+			return tuning.AssessNoise(sig)
+		},
+	})
+	must(t, err)
+	t.Cleanup(func() { _ = customSvc.Shutdown(context.Background()) })
+
+	customItem := doneSweepItem(6, 100, 45.0, 8.0)
+	customSvc.collectSweepItemTuningWithReport(&rec, &customItem, &sweepReport{
+		HasTuningSnapshot:  true,
+		MeasurementContext: unstableHighCPU,
+	})
+	if observedPct != 65.0 {
+		t.Fatalf("custom assessor saw ExternalCPUMaxPct=%v, want 65.0", observedPct)
+	}
+	if customItem.NoiseStatus != tuning.NoiseNoisy || !slices.Equal(customItem.NoiseReasons, []string{"unstable_environment"}) {
+		t.Fatalf("custom assessor item = status=%q reasons=%v, want noisy [unstable_environment]", customItem.NoiseStatus, customItem.NoiseReasons)
+	}
+	customPortItem := doneSweepItem(7, 100, 45.0, 8.0, func(it *SweepItem) {
+		it.Exclusivity = ExclusivityExternal
+	})
+	customSvc.collectSweepItemTuningWithReport(&rec, &customPortItem, &sweepReport{
+		HasTuningSnapshot:  true,
+		MeasurementContext: unstableHighCPU,
+	})
+	if customPortItem.NoiseStatus != tuning.NoisePaused || !slices.Equal(customPortItem.NoiseReasons, []string{"port_interference"}) {
+		t.Fatalf("custom assessor must keep port_interference pause, got status=%q reasons=%v", customPortItem.NoiseStatus, customPortItem.NoiseReasons)
 	}
 }
 

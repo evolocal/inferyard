@@ -88,22 +88,26 @@ func (s *Service) collectSweepItemTuningWithReport(rec *SweepRecord, it *SweepIt
 			it.LossyReasons = cls.Reasons
 		}
 		if len(mc) > 0 {
-			applySweepMeasurementNoise(it, mc, portInterfered)
+			s.applySweepMeasurementNoise(it, mc, portInterfered)
 			return
 		}
 	}
 	if portInterfered {
-		applySweepMeasurementNoise(it, nil, true)
+		s.applySweepMeasurementNoise(it, nil, true)
 	}
 }
 
-func applySweepMeasurementNoise(it *SweepItem, mc map[string]any, portInterfered bool) {
+func (s *Service) applySweepMeasurementNoise(it *SweepItem, mc map[string]any, portInterfered bool) {
 	if it == nil {
 		return
 	}
+	assessor := tuning.AssessNoise
+	if s != nil && s.noiseAssessor != nil {
+		assessor = s.noiseAssessor
+	}
 	sig := tuning.NoiseSignalsFromMeasurementContext(mc)
 	sig.PortInterfered = portInterfered
-	assess := tuning.AssessNoise(sig)
+	assess := assessor(sig)
 	it.NoiseStatus, it.NoiseReasons = assess.Status, assess.Reasons
 }
 
