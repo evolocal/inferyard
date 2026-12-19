@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"inferyard/internal/tuning"
 	"os"
 	"runtime"
 	"sync"
@@ -134,7 +135,8 @@ type envSetupState struct {
 
 // sweepRuntime owns active Config Sweep execution coordination and sweep store I/O locking.
 // activeSweep, activeSweepNode, sweepCancel, sweepUserCancelled, sweepDone, and
-// sweepTarget are guarded by Service.mu; sweepIOMu guards sweep.json filesystem I/O.
+// sweepTarget are guarded by Service.mu; sweepIOMu guards sweep.json filesystem I/O;
+// noiseAssessor is immutable after New.
 type sweepRuntime struct {
 	sweepIOMu          sync.RWMutex
 	activeSweep        string
@@ -143,6 +145,7 @@ type sweepRuntime struct {
 	sweepUserCancelled bool
 	sweepDone          chan struct{}
 	sweepTarget        sweepTarget
+	noiseAssessor      func(tuning.NoiseSignals) tuning.NoiseAssessment
 }
 
 // workspaceRuntime owns local workspace snapshots, active run/download queues,

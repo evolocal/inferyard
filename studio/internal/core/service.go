@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"inferyard/internal/tuning"
 	"inferyard/studio/internal/localnode"
 	"inferyard/studio/internal/remote"
 	"log"
@@ -28,6 +29,7 @@ type Options struct {
 	EngineUpdate       EngineUpdateOptions
 	RemoteHub          remote.Hub
 	LocalNode          *localnode.DialConfig
+	SweepNoiseAssessor func(tuning.NoiseSignals) tuning.NoiseAssessment
 }
 
 type preparingService struct {
@@ -101,6 +103,7 @@ func newServiceStruct(serviceCtx context.Context, cancel context.CancelFunc, o O
 		settingsState:    settingsState{settings: settings, settingsPath: o.SettingsPath},
 		engineRuntime:    newEngineRuntime(o),
 		engineCheckState: newEngineCheckState(),
+		sweepRuntime:     sweepRuntime{noiseAssessor: o.SweepNoiseAssessor},
 		workspaceRuntime: newWorkspaceRuntime(o.HostStatePath),
 		paths:            o.Paths,
 		localOwner:       localOwner,
