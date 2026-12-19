@@ -107,12 +107,12 @@ func appendWorkspaceRootSig(h io.Writer, ws string) {
 		return
 	}
 	_, _ = fmt.Fprintf(h, "ws|%d\n", info.Mode())
+	if target, tErr := filepath.EvalSymlinks(ws); tErr == nil {
+		_, _ = fmt.Fprintf(h, "ws->|%s\n", target)
+	} else {
+		_, _ = fmt.Fprintf(h, "ws->|err|%v\n", tErr)
+	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		if target, tErr := filepath.EvalSymlinks(ws); tErr == nil {
-			_, _ = fmt.Fprintf(h, "ws->|%s\n", target)
-		} else {
-			_, _ = fmt.Fprintf(h, "ws->|err|%v\n", tErr)
-		}
 		if targetInfo, sErr := os.Stat(ws); sErr == nil {
 			_, _ = fmt.Fprintf(h, "ws->mode|%d\n", targetInfo.Mode())
 		}

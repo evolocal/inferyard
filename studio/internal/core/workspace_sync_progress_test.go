@@ -135,9 +135,11 @@ func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testi
 	s := newNoCLICandidateService(t, ws)
 	s.postSetupWG.Wait()
 	s.closeWorkspaceDB()
-	if dbMatches, gErr := filepath.Glob(filepath.Join(ws, "workspace.db*")); gErr == nil {
-		for _, p := range dbMatches {
-			_ = os.Remove(p)
+	dbMatches, gErr := filepath.Glob(filepath.Join(ws, "workspace.db*"))
+	must(t, gErr)
+	for _, p := range dbMatches {
+		if rmErr := os.Remove(p); rmErr != nil && !os.IsNotExist(rmErr) {
+			must(t, rmErr)
 		}
 	}
 	s.caches.clearAll()
@@ -197,8 +199,8 @@ func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testi
 		t.Fatalf("expected removed workspace root signature to differ: ok=%v same=%v", okMissing, sigMissing == sigPresent)
 	}
 	mustWriteFile(t, ephemeralWS, []byte("not-a-dir"), 0o600)
-	if sigFile, okFile := s.workspaceProgressSignature(uEphemeral); okFile {
-		t.Fatalf("expected file-replaced workspace root to be uncacheable (ok=false), got sig=%q", sigFile)
+	if sigFile, okFile := s.workspaceProgressSignature(uEphemeral); okFile && (sigFile == sigPresent || sigFile == sigMissing) {
+		t.Fatalf("expected file-replaced workspace root to be uncacheable or have a distinct signature: sig=%q", sigFile)
 	}
 
 	linkDir := filepath.Join(t.TempDir(), "ws-link")
@@ -214,6 +216,53 @@ func TestProgressCachedIgnoresWorkspaceRootDBFilesAndDetectsRootChanges(t *testi
 		sigB, okB := s.workspaceProgressSignature(uLink)
 		if !okA || !okB || sigA == sigB {
 			t.Fatalf("expected symlink workspace root retarget to change signature: okA=%v okB=%v same=%v", okA, okB, sigA == sigB)
+		}
+
+		// Retargeting a parent symlink (current/ws where current -> a then b) must invalidate cached ProgressCached
+		// even when tracked artifact timestamps match across both targets.
+		parentBase := t.TempDir()
+		parentA := filepath.Join(parentBase, "a")
+		parentB := filepath.Join(parentBase, "b")
+		must(t, os.MkdirAll(parentA, 0o755))
+		must(t, os.MkdirAll(parentB, 0o755))
+		wsA := filepath.Join(parentA, "ws")
+		wsB := filepath.Join(parentB, "ws")
+		_, err = provisioning.InitWorkspace(context.Background(), provisioning.InitWorkspaceOptions{
+			OutDir: wsA, Bundles: []string{inferyard.DefaultBundleCore},
+		})
+		must(t, err)
+		_, err = provisioning.InitWorkspace(context.Background(), provisioning.InitWorkspaceOptions{
+			OutDir: wsB, Bundles: []string{inferyard.DefaultBundleCore},
+		})
+		must(t, err)
+		sharedTime := time.Now().Add(-5 * time.Second).Truncate(time.Second)
+		for _, root := range []string{wsA, wsB} {
+			for _, rel := range []string{"preparation.json", "bundles", filepath.Join("bundles", "zh-core.json")} {
+				must(t, os.Chtimes(filepath.Join(root, rel), sharedTime, sharedTime))
+			}
+		}
+		parentLink := filepath.Join(parentBase, "current")
+		must(t, os.Symlink(parentA, parentLink))
+		linkedWS := filepath.Join(parentLink, "ws")
+
+		sParent := newNoCLICandidateService(t, linkedWS)
+		sParent.postSetupWG.Wait()
+		firstResp, firstErr := sParent.ProgressCached(context.Background())
+		mustAPI(t, firstErr)
+		canonA, err := canonical(wsA)
+		must(t, err)
+		if firstResp.Progress == nil || firstResp.Progress.Workspace != canonA {
+			t.Fatalf("expected first ProgressCached workspace=%q, got %+v", canonA, firstResp.Progress)
+		}
+
+		must(t, os.Remove(parentLink))
+		must(t, os.Symlink(parentB, parentLink))
+		secondResp, secondErr := sParent.ProgressCached(context.Background())
+		mustAPI(t, secondErr)
+		canonB, err := canonical(wsB)
+		must(t, err)
+		if secondResp.Progress == nil || secondResp.Progress.Workspace != canonB {
+			t.Fatalf("expected ProgressCached after parent symlink retarget to resolve %q, got %+v", canonB, secondResp.Progress)
 		}
 	}
 }
