@@ -23,6 +23,7 @@ type listRowOptions struct {
 	Leading        func()
 	Title          string
 	Subtitle       string
+	SubtitleSignal *ui.Signal[string]
 	Trailing       func()
 	Radius         float32
 	Selected       bool
@@ -100,7 +101,7 @@ func studioUnderlineTabsWithReclick(selected *int, onActiveClick func(), labels 
 			}
 		})
 		if len(labels) > 0 {
-			attachUnderlineTabIndicator(tabs.List, sig, tabEls)
+			attachUnderlineTabIndicator(tabs.List, selected, sig, tabEls)
 		}
 	})
 	ensureSelectedVisible(stripHost, tabs.List, active, "tabs-last-sel", sig.Peek())
@@ -133,45 +134,6 @@ func renderUnderlineTabItem(tabs *ui.TabsParts, tab ui.Element, idx int, sig *ui
 	ui.Effect(func() { focusVisible = tab.FocusVisible(); tab.Repaint() })
 	tab.Children(func() { design.Text(label).Style(style.SingleLine(true)) })
 	return tab
-}
-
-func attachUnderlineTabIndicator(list ui.Element, sig *ui.Signal[int], tabEls []ui.Element) {
-	c := ui.Current()
-	t := tokens()
-	in, h := t.Space.Inset.ControlCompact, float32(2)
-	anim := ui.Animation{Duration: motionDuration(tabIndicatorDuration), Ease: motionEaseOut}
-	indX, indW := ui.NewAnimated(0, anim), ui.NewAnimated(0, anim)
-	initialized, hasBounds := false, false
-	var lastBounds ui.Rect
-	var lastTargetX, lastTargetW float32
-	ui.Effect(func() { sig.Get(); indX.Get(); indW.Get(); list.Repaint() })
-	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if idx := sig.Peek(); idx >= 0 && idx < len(tabEls) && tabEls[idx].Valid() {
-			lastBounds, hasBounds = tabEls[idx].LayoutBounds(), true
-		}
-		if !hasBounds {
-			return
-		}
-		targetX, targetW := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
-		x, w := targetX, targetW
-		jump := !initialized || !motionAnimated()
-		initialized = true
-		if lastTargetX != targetX || lastTargetW != targetW {
-			lastTargetX, lastTargetW = targetX, targetW
-			tx, tw := targetX, targetW
-			if jump {
-				c.Post(func() { indX.Jump(tx); indW.Jump(tw) })
-			} else {
-				c.Post(func() { indX.Set(tx); indW.Set(tw) })
-			}
-		}
-		if !jump {
-			x, w = indX.Peek(), indW.Peek()
-		}
-		if w > 0 {
-			p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
-		}
-	})
 }
 
 func validatedField(opts validatedFieldOptions) ui.Element {
@@ -275,7 +237,12 @@ func renderListRowTextColumn(opts listRowOptions, wrapTrailing bool, rowW float3
 		if opts.MiddleTruncate {
 			titleEl.TruncateMiddle()
 		}
-		if opts.Subtitle != "" {
+		if opts.SubtitleSignal != nil {
+			subEl = ui.Textf("%s", opts.SubtitleSignal).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+			if opts.MiddleTruncate {
+				subEl.TruncateMiddle()
+			}
+		} else if opts.Subtitle != "" {
 			subEl = ui.Text(opts.Subtitle).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
 			if opts.MiddleTruncate {
 				subEl.TruncateMiddle()
@@ -296,25 +263,40 @@ func attachListRowTooltips(row, titleEl, subEl ui.Element, opts listRowOptions) 
 		if titleEl.Valid() {
 			titleCut = titleEl.Truncated()
 		}
-		if opts.Subtitle != "" && subEl.Valid() {
+		if (opts.SubtitleSignal != nil || opts.Subtitle != "") && subEl.Valid() {
 			subCut = subEl.Truncated()
 		}
-		ui.Dynamic(func() {
+		design.TooltipDynamic(row, func() string {
 			var tips []string
 			if titleCut != nil && titleCut.Get() {
 				tips = append(tips, opts.Title)
 			}
 			if subCut != nil && subCut.Get() {
-				tips = append(tips, opts.Subtitle)
+				sub := opts.Subtitle
+				if opts.SubtitleSignal != nil {
+					sub = opts.SubtitleSignal.Get()
+				}
+				if sub != "" {
+					tips = append(tips, sub)
+				}
 			}
-			if len(tips) > 0 {
-				studioTooltip(row, strings.Join(tips, "\n"))
-			}
+			return strings.Join(tips, "\n")
 		})
 		return
 	}
 	studioTooltipIfTruncated(titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
-	if opts.Subtitle != "" {
+	if opts.SubtitleSignal != nil {
+		var subCut ui.Reader[bool]
+		if subEl.Valid() {
+			subCut = subEl.Truncated()
+		}
+		design.TooltipDynamic(subEl, func() string {
+			if subCut != nil && subCut.Get() {
+				return opts.SubtitleSignal.Get()
+			}
+			return ""
+		})
+	} else if opts.Subtitle != "" {
 		studioTooltipIfTruncated(subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
 	}
 }

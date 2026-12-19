@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"inferyard/studio/internal/design"
 	"strings"
+	"weak"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -37,10 +38,26 @@ type searchableSelectSpec struct {
 	StableHint  bool
 }
 
+type searchableSelectStateKey struct {
+	ptr *string
+}
+
+type searchableSelectPersistState struct {
+	query        *ui.Signal[string]
+	open         bool
+	filtering    bool
+	lastSelected string
+	activeGen    uint64
+}
+
 type searchableSelectCtx struct {
-	selected *ui.Signal[string]
-	query    *ui.Signal[string]
-	spec     searchableSelectSpec
+	selected        *ui.Signal[string]
+	query           *ui.Signal[string]
+	state           *searchableSelectPersistState
+	gen             uint64
+	reopen          bool
+	reopenFiltering bool
+	spec            searchableSelectSpec
 }
 
 func searchableSelectField(selected *string, spec searchableSelectSpec) {
@@ -68,18 +85,75 @@ func searchableSelectField(selected *string, spec searchableSelectSpec) {
 
 func renderSearchableSelectFieldBody(selected *string, spec searchableSelectSpec) {
 	selSig := bindSignal(selected, true)
-	querySig := ui.NewSignal(selSig.Peek())
+	var st *searchableSelectPersistState
+	if selected != nil {
+		st = pageWindowState(searchableSelectStateKey{ptr: selected}, func() searchableSelectPersistState {
+			cur := selSig.Peek()
+			return searchableSelectPersistState{
+				query:        ui.NewSignal(cur),
+				lastSelected: cur,
+			}
+		})
+	}
+	if st == nil {
+		cur := selSig.Peek()
+		st = &searchableSelectPersistState{
+			query:        ui.NewSignal(cur),
+			lastSelected: cur,
+		}
+	}
+	st.activeGen++
+	gen := st.activeGen
+	reopen := st.open
+	reopenFiltering := st.filtering
+	var wp weak.Pointer[ui.Context]
+	if c := safeCurrentContext(); c != nil {
+		wp = weak.Make(c)
+	}
+	ui.OnCleanup(func() {
+		if st.activeGen != gen {
+			return
+		}
+		cleanup := func() {
+			if st.activeGen == gen {
+				st.open = false
+				st.filtering = false
+				if st.query.Peek() != st.lastSelected {
+					st.query.Set(st.lastSelected)
+				}
+			}
+		}
+		if ctx := wp.Value(); ctx != nil {
+			ctx.Post(cleanup)
+		} else {
+			cleanup()
+		}
+	})
 	ui.Watch(selSig.Get, func(v, _ string) {
-		if querySig.Peek() != v {
-			querySig.Set(v)
+		if st.activeGen != gen {
+			return
+		}
+		if v != st.lastSelected {
+			st.lastSelected = v
+			if st.query.Peek() != v {
+				st.query.Set(v)
+			}
 		}
 	})
 	container := ui.Column().Style(s.Width(s.Fill), s.MaxWidth(420))
-	sc := searchableSelectCtx{selected: selSig, query: querySig, spec: spec}
+	sc := &searchableSelectCtx{
+		selected:        selSig,
+		query:           st.query,
+		state:           st,
+		gen:             gen,
+		reopen:          reopen,
+		reopenFiltering: reopenFiltering,
+		spec:            spec,
+	}
 	container.Children(sc.renderCombobox)
 }
 
-func (sc searchableSelectCtx) renderCombobox() {
+func (sc *searchableSelectCtx) renderCombobox() {
 	c := ui.Current()
 	t := tokens()
 	cb := ui.ComboboxBase(sc.query)
@@ -92,11 +166,46 @@ func (sc searchableSelectCtx) renderCombobox() {
 			s.Padding(t.Space.Inset.NestedY, t.Space.Inset.ControlX),
 			s.Focused(s.BorderColor(t.Color.BorderFocus)),
 		)
+	if sc.reopen {
+		if sc.reopenFiltering {
+			cb.Suggest()
+		} else {
+			cb.SetOpen(true)
+		}
+	}
 
+	var activePanel ui.Element
 	cb.Popup(func(panel ui.Element) {
+		activePanel = panel
+		ui.OnCleanup(func() {
+			if activePanel == panel {
+				activePanel = ui.Element{}
+			}
+		})
 		sc.renderPopup(cb, panel)
 	})
+	ui.Effect(func() {
+		ui.OnCleanup(func() {
+			if (sc.state.activeGen != sc.gen || sc.state.open) && activePanel.Valid() {
+				activePanel.Style(ui.Animate(nil))
+			}
+		})
+	})
+	ui.Watch(cb.Filtering, func(filtering, _ bool) {
+		if sc.state.activeGen == sc.gen {
+			sc.state.filtering = filtering
+		}
+	})
 	ui.Watch(cb.Open, func(open, prev bool) {
+		if sc.state.activeGen != sc.gen {
+			return
+		}
+		sc.state.open = open
+		if !open {
+			sc.state.filtering = false
+			sc.reopen = false
+			sc.reopenFiltering = false
+		}
 		if prev && !open {
 			cur := sc.selected.Peek()
 			if sc.query.Peek() != cur {
@@ -109,7 +218,7 @@ func (sc searchableSelectCtx) renderCombobox() {
 	})
 }
 
-func (sc searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Element) {
+func (sc *searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Element) {
 	c := ui.Current()
 	t := tokens()
 	popupPad := t.Space.Inset.ControlY
@@ -128,10 +237,14 @@ func (sc searchableSelectCtx) renderPopup(cb *ui.ComboboxParts, panel ui.Element
 	verticalFadeScroll("combo-"+sc.spec.Name, 248, sc.spec.Name, func() {
 		sc.renderPopupItems(cb, itemRadius)
 	})
-	attachedEntrance(panel, motionMenu, 260)
+	if sc.reopen {
+		attachedExitTransition(panel, motionMenu)
+	} else {
+		attachedEntrance(panel, motionMenu, 260)
+	}
 }
 
-func (sc searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius float32) {
+func (sc *searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius float32) {
 	t := tokens()
 	visible := ui.NewMemoFunc(func() []string {
 		if cb.Filtering() {
@@ -155,7 +268,7 @@ func (sc searchableSelectCtx) renderPopupItems(cb *ui.ComboboxParts, itemRadius 
 	})
 }
 
-func (sc searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt string, itemRadius float32) {
+func (sc *searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt string, itemRadius float32) {
 	t := tokens()
 	item := cb.Item(opt).Label(opt).Style(
 		s.Width(s.Fill),
@@ -165,6 +278,7 @@ func (sc searchableSelectCtx) renderPopupOption(cb *ui.ComboboxParts, opt string
 	).OnClick(func() {
 		sc.selected.Set(opt)
 	})
+	guardElementPress(item)
 	picked := sc.selected.Peek() == opt
 	weight := pick(picked, 700, 400)
 	var overflowed bool

@@ -5,11 +5,13 @@ import (
 	"inferyard/studio/internal/design"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/l10n"
 )
 
 func (s *viewState) openBenchmarksFlow() {
@@ -223,7 +225,8 @@ func (s *viewState) effectiveLiveTask(task core.RunTask) core.RunTask {
 func (s *viewState) renderBenchmarkTaskRowWithLookup(task core.RunTask, lookup sweepRunLookup) {
 	t := tokens()
 	task = s.effectiveLiveTask(lookup.enrichTaskForDisplay(task))
-	title, sub := benchmarkTaskTitle(task), s.benchmarkTaskSubtitle(task)
+	title := benchmarkTaskTitle(task)
+	subSig, sub := s.benchmarkTaskSubtitleLive(task)
 	engName := benchmarkTaskEngineName(task)
 	isLive := !terminal(task.State) && !task.Queued && task.State != "queued"
 	iconEngName := s.benchmarkTaskIconEngine(task, engName, isLive)
@@ -234,6 +237,7 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(task core.RunTask, lookup s
 			Leading:        func() { engineIconBox(s.engineIconHint(iconEngName), 32, iconR) },
 			Title:          title,
 			Subtitle:       sub,
+			SubtitleSignal: subSig,
 			MiddleTruncate: true,
 			Trailing:       func() { s.renderBenchmarkTaskTrailing(task, engName, sweepID, &openedSweep) },
 			OnClick: func() {
@@ -330,13 +334,35 @@ func (s *viewState) handleBenchmarkTaskClick(task core.RunTask, openedSweep bool
 	s.benchFlowOpen = true
 }
 
-func (s *viewState) benchmarkLiveProgressText(task core.RunTask) string {
+func (s *viewState) benchmarkLiveProgressPrefix(task core.RunTask) []string {
 	var parts []string
 	if task.ContextSpeed != nil && task.ContextSpeed.Stage == "measuring" {
 		parts = append(parts, trf("speed.task.completed_count", "completed", task.ContextSpeed.Completed))
 	} else if prog := s.activeTaskProgress(task); prog != nil && prog.Total != nil && *prog.Total > 0 {
 		parts = append(parts, trf("dashboard.run.cases_progress", "done", prog.Done, "total", *prog.Total))
 	}
+	return parts
+}
+
+func (s *viewState) benchmarkLiveProgressSignal(task core.RunTask) (*ui.Signal[string], string) {
+	prefix := s.benchmarkLiveProgressPrefix(task)
+	if task.State != "cancelling" {
+		loc := contextLocale()
+		if sig, initial := liveElapsedSignal(safeCurrentContext(), emptyText(task.StartedAt), func(elapsed time.Duration) string {
+			elapsedText := l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
+			return strings.Join(append(slices.Clone(prefix), elapsedText), " · ")
+		}, nil); sig != nil || initial != "" {
+			return sig, initial
+		}
+	}
+	if ts := emptyText(task.StartedAt); ts != "" {
+		prefix = append(prefix, formatTimestamp(ts))
+	}
+	return nil, strings.Join(prefix, " · ")
+}
+
+func (s *viewState) benchmarkLiveProgressText(task core.RunTask) string {
+	parts := s.benchmarkLiveProgressPrefix(task)
 	if task.State != "cancelling" {
 		if elapsed := s.formatTaskElapsed(emptyText(task.StartedAt)); elapsed != "" {
 			parts = append(parts, elapsed)
@@ -347,6 +373,35 @@ func (s *viewState) benchmarkLiveProgressText(task core.RunTask) string {
 		parts = append(parts, formatTimestamp(ts))
 	}
 	return strings.Join(parts, " · ")
+}
+
+func (s *viewState) benchmarkTaskSubtitleLive(task core.RunTask) (*ui.Signal[string], string) {
+	if terminal(task.State) || task.Queued || task.State == "queued" {
+		return nil, s.benchmarkTaskSubtitle(task)
+	}
+	var eng string
+	if speed := task.ContextSpeed; task.Kind == "context_speed" && speed != nil {
+		eng = cmp.Or(strings.TrimSpace(speed.DisplayEngine), strings.TrimSpace(speed.Engine))
+	} else {
+		eng = strings.TrimSpace(task.EngineName)
+	}
+	prefix := append(appendNonEmpty(nil, eng), s.benchmarkLiveProgressPrefix(task)...)
+	if task.State != "cancelling" {
+		loc := contextLocale()
+		if sig, initial := liveElapsedSignal(safeCurrentContext(), emptyText(task.StartedAt), func(elapsed time.Duration) string {
+			elapsedText := l10n.Tf(loc, "common.elapsed.running", "duration", formatElapsedDurationFor(loc, elapsed))
+			return strings.Join(append(slices.Clone(prefix), elapsedText), " · ")
+		}, nil); sig != nil || initial != "" {
+			return sig, initial
+		}
+	}
+	if ts := emptyText(task.StartedAt); ts != "" {
+		prefix = append(prefix, formatTimestamp(ts))
+	}
+	if len(prefix) == 0 {
+		return nil, taskLabelFor(contextLocale(), task)
+	}
+	return nil, strings.Join(prefix, " · ")
 }
 
 func (s *viewState) benchmarkTaskSubtitle(task core.RunTask) string {

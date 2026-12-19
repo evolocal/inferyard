@@ -58,10 +58,10 @@ func (s *viewState) traySettingRows() {
 		}
 	})
 	trayDisabledReason := pick(s.trayUnavailable, tr("settings.tray.unavailable"), "")
-	labeledSwitchRowDisabled(tr("settings.tray.minimize_label"), tr("settings.tray.minimize_desc"), tr("settings.tray.switch_label"), trayDisabledReason, enabled, s.trayUnavailable)
+	labeledSwitchRowDisabledKeyed("settings-minimize-to-tray", tr("settings.tray.minimize_label"), tr("settings.tray.minimize_desc"), tr("settings.tray.switch_label"), trayDisabledReason, enabled, s.trayUnavailable)
 	cardDivider()
 	keep := bindSettingDraft(s.keepServicesOnQuit, s.changeKeepServicesOnQuit)
-	labeledSwitchRow(tr("settings.keep_services.label"), tr("settings.keep_services.desc"), tr("settings.keep_services.switch_label"), keep)
+	labeledSwitchRowKeyed("settings-keep-services-on-quit", tr("settings.keep_services.label"), tr("settings.keep_services.desc"), tr("settings.keep_services.switch_label"), keep)
 	cardDivider()
 	s.notificationModeSettingRow()
 }

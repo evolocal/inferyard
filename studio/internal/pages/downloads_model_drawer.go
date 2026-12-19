@@ -39,6 +39,10 @@ type catalogModelDrawerOpts struct {
 }
 
 func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawerOpts) {
+	s.renderCatalogModelDrawerSig(bindSignal(open, true), opts)
+}
+
+func (s *viewState) renderCatalogModelDrawerSig(open *ui.Signal[bool], opts catalogModelDrawerOpts) {
 	entry, title := opts.entry, modelCatalogTitle(opts.entry)
 	drawerTitle := tr("downloads.model_drawer.title")
 	isStrataPack := !opts.isRemote && entry.Format == "strata_pack"
@@ -53,7 +57,8 @@ func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawer
 		subtitle = entry.Publisher
 	}
 
-	drawer(open, drawerOptions{
+	drawerSig(open, drawerOptions{
+		Key:        opts.drawerKey,
 		Label:      drawerTitle,
 		Title:      title,
 		Subtitle:   subtitle,
@@ -61,6 +66,10 @@ func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawer
 		CopyableID: true,
 		ScrollKey:  opts.scrollKey,
 		Width:      currentTheme().Space(145),
+		HeaderToolsKey: struct {
+			repoURL, activeURL string
+			isStrataPack       bool
+		}{repoURL: repoURL, activeURL: activeURL, isStrataPack: isStrataPack},
 		HeaderTools: func() {
 			if repoURL != "" && repoURL != activeURL {
 				cardGhostIconButton(remixicon.Globe, tr("downloads.model_drawer.open_repo")).OnClick(func() {
@@ -78,8 +87,9 @@ func (s *viewState) renderCatalogModelDrawer(open *bool, opts catalogModelDrawer
 		Footer: func() {
 			if opts.isRemote {
 				button(tr("common.close")).OnClick(func() {
-					*open = false
-					s.notify()
+					if open != nil {
+						open.Set(false)
+					}
 				})
 			}
 			ui.Box().Style(style.Grow(1))
@@ -218,14 +228,14 @@ func (s *viewState) downloadsModelDrawer() {
 	st := s.ensureDownloadsUI()
 	if !st.modelDrawerOpen {
 		drawerTitle := tr("downloads.model_drawer.title")
-		drawer(&st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawer(&st.modelDrawerOpen, drawerOptions{Key: "downloads-model-detail-drawer", Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
 	entry, ok := core.CatalogEntryByID(st.modelDrawerID)
 	if !ok || entry.Kind != core.CatalogModel {
 		st.modelDrawerOpen = false
 		drawerTitle := tr("downloads.model_drawer.title")
-		drawer(&st.modelDrawerOpen, drawerOptions{Label: drawerTitle, Title: drawerTitle}, nil)
+		drawer(&st.modelDrawerOpen, drawerOptions{Key: "downloads-model-detail-drawer", Label: drawerTitle, Title: drawerTitle}, nil)
 		return
 	}
 	s.renderCatalogModelDrawer(&st.modelDrawerOpen, catalogModelDrawerOpts{

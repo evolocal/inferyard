@@ -35,7 +35,7 @@ type EventBus struct {
 
 func isCoalescableEventKind(kind string) bool {
 	switch kind {
-	case "run.progress", "run.resources", "services.memory", "device.memory", "chat.updated":
+	case "run.progress", "run.resources", "services.memory", "device.memory", "chat.updated", "download.progress":
 		return true
 	default:
 		return false

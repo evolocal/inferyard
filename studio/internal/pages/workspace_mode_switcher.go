@@ -58,13 +58,30 @@ func renderWorkspaceModeDot(mode workspaceModeOption) {
 		return
 	}
 	t := tokens()
-	dot := ui.Box().Key("ws-dot-"+mode.id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(4), mygostyle.Right(4), mygostyle.Width(6), mygostyle.Height(6), mygostyle.NoShrink(true), mygostyle.Radius(t.Radius.Full), mygostyle.Background(stateColor(mode.dotKind))).PassThrough(true)
+	baseColor := stateColor(mode.dotKind)
+	dot := ui.Box().Key("ws-dot-"+mode.id).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(4), mygostyle.Right(4), mygostyle.Width(6), mygostyle.Height(6), mygostyle.NoShrink(true), mygostyle.Radius(t.Radius.Full)).PassThrough(true)
 	if mode.dotPulse && motionAnimated() {
-		phase := ui.Loop(motionDuration(statusDotPulseDuration), ui.Linear)
-		dot.Style(ui.LiveOpacity(func() float32 {
-			return .5 + .5*float32((math.Sin(float64(phase.Get())*2*math.Pi)+1)/2)
-		}))
+		periodMs := max(int64(1), motionDuration(statusDotPulseDuration).Milliseconds())
+		dot.Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W <= 0 || r.H <= 0 {
+				return
+			}
+			c := p.Theme().Resolve(baseColor)
+			alpha := float32(1)
+			if !p.ReduceMotion() && !design.MotionInstant() {
+				p.RepaintNext()
+				ms := p.Now().UnixMilli() % periodMs
+				if ms < 0 {
+					ms += periodMs
+				}
+				phase := float64(ms) / float64(periodMs)
+				alpha = 0.5 + 0.5*float32((1-math.Cos(phase*2*math.Pi))/2)
+			}
+			p.Fill(r, c.Alpha(alpha), r.H/2)
+		})
+		return
 	}
+	dot.Style(mygostyle.Background(baseColor))
 }
 
 func workspaceModeTextThreshold() float32 {

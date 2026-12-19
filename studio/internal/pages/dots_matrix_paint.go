@@ -119,18 +119,13 @@ func detailLoadingSkeleton() {
 }
 
 func (s *viewState) currentClock() time.Time {
-	c := ui.Current()
-	return c.Now()
-}
-
-type elapsedClockState struct {
-	tick    *ui.Signal[uint64]
-	cancel  func()
-	nextDue time.Time
+	if c := safeCurrentContext(); c != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 func (s *viewState) formatTaskElapsed(startedAt string) string {
-	c := ui.Current()
 	raw := strings.TrimSpace(startedAt)
 	if raw == "" {
 		return ""
@@ -139,34 +134,7 @@ func (s *viewState) formatTaskElapsed(startedAt string) string {
 	if err != nil {
 		return ""
 	}
-	now := s.currentClock()
-	elapsed := max(time.Duration(0), now.Sub(started))
-	if c != nil {
-		if clk := pageWindowState("pages.elapsed_clock", func() elapsedClockState {
-			return elapsedClockState{tick: ui.NewSignal(uint64(0)).OwnedWrite()}
-		}); clk != nil {
-			if clk.tick != nil {
-				_ = clk.tick.Get()
-			}
-			wait := max(time.Millisecond, time.Second-(elapsed%time.Second))
-			due := now.Add(wait)
-			if clk.cancel == nil || clk.nextDue.IsZero() || due.Before(clk.nextDue) {
-				if clk.cancel != nil {
-					clk.cancel()
-				}
-				clk.nextDue = due
-				tick := clk.tick
-				clk.cancel = c.After(wait, func() {
-					clk.cancel = nil
-					clk.nextDue = time.Time{}
-					if tick != nil {
-						tick.Set(tick.Peek() + 1)
-					}
-					s.notify()
-				})
-			}
-		}
-	}
+	elapsed := max(time.Duration(0), s.currentClock().Sub(started))
 	return trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), elapsed))
 }
 

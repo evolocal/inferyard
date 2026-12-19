@@ -2,7 +2,6 @@ package pages
 
 import (
 	"inferyard/studio/internal/design"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -181,13 +180,33 @@ func compactPaginationIconButton(icon func() *ui.SVG, label string) ui.Element {
 
 func renderRefreshGlyph(b ui.Element, size float32, fg s.Color, active bool) {
 	if active {
-		loop := ui.Loop(600*time.Millisecond, ui.Linear)
-		design.Icon(remixicon.RefreshCw).Style(
-			s.Width(size), s.Height(size), s.TextColor(fg),
-			ui.LivePose(func() s.Transform {
-				return s.Transform{Rotate: loop.Get() * 360}
-			}),
-		).Role(ui.RoleNone)
+		svg := remixicon.RefreshCw()
+		const periodMs int64 = 600
+		ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Role(ui.RoleNone).Draw(func(p *ui.Painter, r ui.Rect) {
+			if svg == nil || r.W <= 0 || r.H <= 0 {
+				return
+			}
+			drawColor := fg
+			if !drawColor.IsSet() || drawColor.A == 0 {
+				drawColor = p.Theme().Text
+			} else {
+				drawColor = p.Theme().Resolve(drawColor)
+			}
+			if p.ReduceMotion() || design.MotionInstant() {
+				p.Icon(svg, r, drawColor)
+				return
+			}
+			p.RepaintNext()
+			ms := p.Now().UnixMilli() % periodMs
+			if ms < 0 {
+				ms += periodMs
+			}
+			angle := float32(ms) / float32(periodMs) * 360
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			p.Transform(ui.Rotation(angle).Around(cx, cy), func() {
+				p.Icon(svg, r, drawColor)
+			})
+		})
 		return
 	}
 	remixicon.Icon(remixicon.RefreshCw, size, fg, b)

@@ -117,27 +117,3 @@ func windowState[T any](key any, init func() T) *T {
 	b.values[key] = ctxStateEntry{val: val, lastUsed: b.seq}
 	return val
 }
-
-func deleteWindowState(wp weak.Pointer[ui.Context], key any) {
-	if wp.Value() == nil {
-		return
-	}
-	ctxBucketsMu.Lock()
-	b := ctxBuckets[wp]
-	ctxBucketsMu.Unlock()
-	if b == nil {
-		return
-	}
-	b.mu.Lock()
-	delete(b.values, key)
-	b.mu.Unlock()
-}
-
-func deleteCurrentWindowStateOnCleanup(key any) {
-	c := safeCurrentContext()
-	if c == nil {
-		return
-	}
-	wp := weak.Make(c)
-	ui.OnCleanup(func() { deleteWindowState(wp, key) })
-}

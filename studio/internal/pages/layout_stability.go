@@ -209,8 +209,12 @@ type morphingButtonKey struct {
 }
 
 type morphingButtonState struct {
-	curLabel string
-	lastW    float32
+	curLabel      string
+	prevLabel     string
+	lastW         float32
+	fromW         float32
+	targetW       float32
+	animStartedAt time.Time
 }
 
 func morphingLabelButton(key string, variant design.ButtonVariant, size controlSize, label string) ui.Element {
@@ -222,49 +226,112 @@ func morphingLabelButton(key string, variant design.ButtonVariant, size controlS
 	targetW := float32(math.Ceil(float64(textW))) + tactileButtonHorizontalChrome(variant, m) + 2
 
 	st := pageWindowState(morphingButtonKey{key: key}, func() morphingButtonState {
-		return morphingButtonState{curLabel: label, lastW: targetW}
+		return morphingButtonState{curLabel: label, lastW: targetW, fromW: targetW, targetW: targetW}
 	})
-	prevLabel := ""
-	startW := targetW
-	if st != nil {
-		if st.curLabel != label {
-			prevLabel = st.curLabel
-			if st.lastW > 0 {
-				startW = st.lastW
-			}
-			st.curLabel = label
-		} else if st.lastW > 0 {
-			startW = st.lastW
-		}
-		st.lastW = targetW
-	}
 
 	k := motionPage
 	tk := k.Tokens()
 	morphDur := max(k.Dur(tk.Duration), time.Millisecond)
 	fadeDur := max(k.Dur(tk.Fade), time.Millisecond)
 	reduced := !motionAnimated()
+	var now time.Time
+	if c != nil {
+		now = c.Now()
+	}
 
-	var wAnim *ui.Animated
-	if !reduced && startW != targetW {
-		wAnim = ui.NewAnimated(startW, ui.Animation{Duration: morphDur, Ease: motionEaseOut})
+	var (
+		prevLabel string
+		startW    = targetW
+		remW      = morphDur
+		fadeStart float32
+		remFade   time.Duration
+		startedAt time.Time
+	)
+	if st != nil {
+		currentW := st.lastW
+		if currentW <= 0 {
+			currentW = targetW
+		}
+		switch {
+		case reduced:
+			st.curLabel, st.prevLabel = label, ""
+			st.lastW, st.fromW, st.targetW, st.animStartedAt = targetW, targetW, targetW, time.Time{}
+		case st.curLabel != label:
+			st.prevLabel = st.curLabel
+			st.curLabel = label
+			st.fromW = currentW
+			st.targetW = targetW
+			st.animStartedAt = now
+			startW = currentW
+			remW = morphDur
+			prevLabel = st.prevLabel
+			fadeStart = 0
+			remFade = fadeDur
+			startedAt = now
+		default:
+			if st.targetW != targetW {
+				st.fromW = currentW
+				st.targetW = targetW
+				st.animStartedAt = now
+				startW = currentW
+				remW = morphDur
+				startedAt = now
+			} else if !st.animStartedAt.IsZero() {
+				elapsed := max(time.Duration(0), now.Sub(st.animStartedAt))
+				startedAt = st.animStartedAt
+				if elapsed < morphDur && currentW != targetW {
+					startW = currentW
+					remW = max(morphDur-elapsed, time.Millisecond)
+				} else {
+					st.lastW = targetW
+					st.fromW = targetW
+				}
+				if st.prevLabel != "" {
+					if elapsed < fadeDur {
+						prevLabel = st.prevLabel
+						fadeStart = min(float32(1), float32(elapsed)/float32(fadeDur))
+						remFade = max(fadeDur-elapsed, time.Millisecond)
+					} else {
+						st.prevLabel = ""
+					}
+				}
+				if elapsed >= morphDur && elapsed >= fadeDur {
+					st.animStartedAt = time.Time{}
+				}
+			} else {
+				st.lastW = targetW
+				st.fromW = targetW
+			}
+		}
+	}
+
+	if !reduced && startW != targetW && remW > 0 {
+		wAnim := ui.NewAnimated(startW, ui.Animation{Duration: remW, Ease: motionEaseOut})
 		wAnim.Set(targetW)
 		b.Style(s.Width(wAnim.Get), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Center))
 		if st != nil {
 			ui.Effect(func() { st.lastW = wAnim.Get() })
 		}
 	} else {
+		if st != nil {
+			st.lastW = targetW
+		}
 		b.Style(s.Width(targetW), s.MaxWidth(s.Percent(100)), s.MinWidth(0), s.Justify(s.Center), s.Align(s.Center))
 	}
 
 	var fadeAnim *ui.Animated
 	var showPrev *ui.Signal[bool]
-	if !reduced && prevLabel != "" {
-		fadeAnim = ui.NewAnimated(0, ui.Animation{Duration: fadeDur, Ease: ui.EaseOut, NonMotion: true})
+	if !reduced && prevLabel != "" && remFade > 0 {
+		fadeAnim = ui.NewAnimated(fadeStart, ui.Animation{Duration: remFade, Ease: ui.EaseOut, NonMotion: true})
 		fadeAnim.Set(1)
 		showPrev = ui.NewSignal(true)
 		if c != nil {
-			cancel := c.After(fadeDur, func() { showPrev.Set(false) })
+			cancel := c.After(remFade, func() {
+				showPrev.Set(false)
+				if st != nil && st.curLabel == label && st.animStartedAt.Equal(startedAt) {
+					st.prevLabel = ""
+				}
+			})
 			ui.OnCleanup(cancel)
 		}
 	}
@@ -327,4 +394,92 @@ func elapsedPillMinWidth() float32 {
 	t := tokens()
 	sample := trf("common.elapsed.running", "duration", formatElapsedDurationFor(contextLocale(), 59*time.Minute+59*time.Second))
 	return tabularSampleWidth(sample, t.Type.Caption, 400)
+}
+
+type underlineTabIndicatorKey struct {
+	key any
+}
+
+type underlineTabIndicatorState struct {
+	initialized   bool
+	lastX         float32
+	lastW         float32
+	targetX       float32
+	targetW       float32
+	animStartedAt time.Time
+}
+
+func underlineTabIndicatorPersist(key any) *underlineTabIndicatorState {
+	if key != nil {
+		if st := pageWindowState(underlineTabIndicatorKey{key: key}, func() underlineTabIndicatorState {
+			return underlineTabIndicatorState{}
+		}); st != nil {
+			return st
+		}
+	}
+	return &underlineTabIndicatorState{}
+}
+
+func attachUnderlineTabIndicator(list ui.Element, key any, sig *ui.Signal[int], tabEls []ui.Element) {
+	c, t := ui.Current(), tokens()
+	in, h := t.Space.Inset.ControlCompact, float32(2)
+	st := underlineTabIndicatorPersist(key)
+	dur := max(motionDuration(tabIndicatorDuration), time.Millisecond)
+	anim := ui.Animation{Duration: dur, Ease: motionEaseOut}
+	initX, initW := float32(0), float32(0)
+	if st.initialized {
+		initX, initW = st.lastX, st.lastW
+	}
+	indX, indW := ui.NewAnimated(initX, anim), ui.NewAnimated(initW, anim)
+	hasBounds := false
+	var lastBounds ui.Rect
+	lastTargetX, lastTargetW := initX, initW
+	ui.Effect(func() {
+		sig.Get()
+		curX, curW := indX.Get(), indW.Get()
+		if st.initialized {
+			st.lastX, st.lastW = curX, curW
+		}
+		list.Repaint()
+	})
+	list.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if idx := sig.Peek(); idx >= 0 && idx < len(tabEls) && tabEls[idx].Valid() {
+			lastBounds, hasBounds = tabEls[idx].LayoutBounds(), true
+		}
+		if !hasBounds {
+			return
+		}
+		targetX, targetW := lastBounds.X-r.X+in, max(0, lastBounds.W-2*in)
+		x, w := targetX, targetW
+		jump := !st.initialized || !motionAnimated()
+		st.initialized = true
+		if lastTargetX != targetX || lastTargetW != targetW {
+			lastTargetX, lastTargetW = targetX, targetW
+			tx, tw := targetX, targetW
+			if jump {
+				st.lastX, st.lastW, st.targetX, st.targetW, st.animStartedAt = tx, tw, tx, tw, time.Time{}
+				c.Post(func() { indX.Jump(tx); indW.Jump(tw) })
+			} else {
+				now := c.Now()
+				if st.targetX == tx && st.targetW == tw && !st.animStartedAt.IsZero() {
+					if elapsed := now.Sub(st.animStartedAt); elapsed >= dur {
+						st.lastX, st.lastW, st.animStartedAt = tx, tw, time.Time{}
+						c.Post(func() { indX.Jump(tx); indW.Jump(tw) })
+					} else {
+						stepAnim := ui.Animation{Duration: max(dur-max(elapsed, 0), time.Millisecond), Ease: motionEaseOut}
+						c.Post(func() { indX.Animate(tx, stepAnim); indW.Animate(tw, stepAnim) })
+					}
+				} else {
+					st.targetX, st.targetW, st.animStartedAt = tx, tw, now
+					c.Post(func() { indX.Animate(tx, anim); indW.Animate(tw, anim) })
+				}
+			}
+		}
+		if !jump {
+			x, w = indX.Peek(), indW.Peek()
+		}
+		if w > 0 {
+			p.Fill(ui.Rect{X: r.X + x, Y: lastBounds.Y + lastBounds.H - h, W: w, H: h}, t.Color.Accent, h/2)
+		}
+	})
 }

@@ -11,15 +11,60 @@ import (
 	"inferyard/studio/internal/inferyard"
 )
 
-func (s *viewState) remoteModelDrawer(node core.NodeSnapshot, assets inferyard.AssetScan) {
-	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
-	open := bindSettingDraft(ok && entry.Kind == core.CatalogModel, func(next bool) {
-		if !next {
-			s.nodes.remoteModelDetails = ""
+type remoteDrawerStateKey struct{ key string }
+
+type remoteDrawerState struct {
+	openSig    *ui.Signal[bool]
+	lastSynced bool
+	onClose    func()
+	gen        uint64
+}
+
+func (s *viewState) syncRemoteDrawerOpen(key string, isOpen bool, onClose func()) *ui.Signal[bool] {
+	st := pageWindowState(remoteDrawerStateKey{key: key}, func() remoteDrawerState {
+		return remoteDrawerState{openSig: ui.NewSignal(isOpen).OwnedWrite(), lastSynced: isOpen}
+	})
+	if st == nil {
+		return ui.NewSignal(isOpen).OwnedWrite()
+	}
+	if st.openSig == nil {
+		st.openSig = ui.NewSignal(isOpen).OwnedWrite()
+		st.lastSynced = isOpen
+	}
+	st.gen++
+	myGen := st.gen
+	st.onClose = onClose
+	ui.OnCleanup(func() {
+		if st.gen == myGen {
+			st.onClose = nil
 		}
 	})
+	st.lastSynced = isOpen
+	if st.openSig.Peek() != isOpen {
+		st.openSig.Set(isOpen)
+	}
+	watchChanges(st.openSig.Get, func(next, _ bool) {
+		if next == st.lastSynced {
+			return
+		}
+		st.lastSynced = next
+		if !next {
+			if fn := st.onClose; fn != nil {
+				fn()
+			}
+			s.notify()
+		}
+	})
+	return st.openSig
+}
+
+func (s *viewState) remoteModelDrawer(node core.NodeSnapshot, assets inferyard.AssetScan) {
+	entry, ok := core.CatalogEntryByID(s.nodes.remoteModelDetails)
+	openSig := s.syncRemoteDrawerOpen("remote-model-detail-drawer", ok && entry.Kind == core.CatalogModel, func() {
+		s.nodes.remoteModelDetails = ""
+	})
 	title := modelCatalogTitle(entry)
-	s.renderCatalogModelDrawer(open, catalogModelDrawerOpts{
+	s.renderCatalogModelDrawerSig(openSig, catalogModelDrawerOpts{
 		drawerKey: "remote-model-detail-drawer", scrollKey: "remote-model-drawer-scroll",
 		entry: entry, source: &s.nodes.remoteModelSource, hostPlatform: nodeTargetPlatform(node), isRemote: true,
 		copyURL: func(u string) { s.copyNodeText(u) }, copySHA: func(sha string) { s.copyNodeText(sha) },
@@ -50,11 +95,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 	clearDetails := func() {
 		s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradeExplicit, s.nodes.remoteEngineUpgradePath = "", false, ""
 	}
-	open := bindSettingDraft(family.ID != "", func(next bool) {
-		if !next {
-			clearDetails()
-		}
-	})
+	openSig := s.syncRemoteDrawerOpen("remote-engine-detail-drawer", family.ID != "", clearDetails)
 	st, platform := s.remoteEngineUI(), nodeTargetPlatform(node)
 	var releases []core.EngineRelease
 	var release core.EngineRelease
@@ -69,6 +110,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 	homepageURL := core.EngineFamilyHomepageURL(family.ID, "", release.Version, release.Distribution)
 	primaryURL := build.PrimaryURL()
 	drawerOpts := drawerOptions{
+		Key:        "remote-engine-detail-drawer",
 		Label:      tr("downloads.engine_drawer.title"),
 		Title:      family.Name,
 		Subtitle:   joinParts(nonEmptyStrings(core.ModelFormatLabel(family.ModelFormat), release.Version, core.PlatformLabel(platform))),
@@ -78,6 +120,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 		Width:      currentTheme().Space(145),
 	}
 	if family.ID != "" {
+		drawerOpts.HeaderToolsKey = [2]string{homepageURL, primaryURL}
 		drawerOpts.HeaderTools = func() {
 			if homepageURL != "" {
 				cardGhostIconButton(remixicon.Globe, trf("downloads.engines.homepage_label", "id", family.ID)).OnClick(func() {
@@ -110,7 +153,7 @@ func (s *viewState) remoteEngineDrawer(node core.NodeSnapshot) {
 			})
 		}
 	}
-	drawer(open, drawerOpts, func(panel ui.Element) {
+	drawerSig(openSig, drawerOpts, func(panel ui.Element) {
 		panel.Key("remote-engine-drawer")
 		t := tokens()
 		if family.Description != "" {

@@ -97,7 +97,8 @@ func styleLabelTipNode(tip, target ui.Element, text func() string, opts TooltipS
 			TooltipTransition(reduced),
 		).
 		PassThrough(true).
-		Role(ui.RoleTooltip)
+		Role(ui.RoleTooltip).
+		Hidden(func() bool { return text() == "" })
 	if opts.ShowArrow {
 		attachTooltipArrow(tip, target, opts.AlignStart, t.Color.FgPrimary)
 	}

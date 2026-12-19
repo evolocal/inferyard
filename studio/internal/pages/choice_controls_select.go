@@ -10,13 +10,39 @@ import (
 type studioSelectParts[T comparable] struct {
 	*design.SelectParts[T]
 	selected *ui.Signal[T]
+	open     *ui.Signal[bool]
 	query    *ui.Signal[string]
 	reopen   bool
 }
 
+func attachedExitTransition(el ui.Element, kind motionKind) {
+	if !el.Valid() {
+		return
+	}
+	side := attachedSide(el)
+	exitAttrs := []s.Attr{s.Opacity(0), s.Scale(0.96)}
+	if kind == motionSubmenu && side.DX != 0 {
+		exitAttrs = append(exitAttrs, s.X(-side.DX*4))
+	} else {
+		dy := side.DY
+		if dy == 0 {
+			dy = 1
+		}
+		exitAttrs = append(exitAttrs, s.Y(-dy*4))
+	}
+	el.Style(exitTransition(kind, exitAttrs...))
+}
+
 func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 	t := tokens()
+	var activePanel ui.Element
 	sel.SelectParts.Popup(func(panel ui.Element) {
+		activePanel = panel
+		ui.OnCleanup(func() {
+			if activePanel == panel {
+				activePanel = ui.Element{}
+			}
+		})
 		panel.Lang(uiLang()).Style(
 			s.Padding(t.Space.Inset.ControlY),
 			s.Radius(t.Radius.Floating),
@@ -30,9 +56,21 @@ func (sel *studioSelectParts[T]) Popup(build func(panel ui.Element)) {
 		if build != nil {
 			build(panel)
 		}
-		if !sel.reopen {
+		if sel.reopen {
+			attachedExitTransition(panel, motionMenu)
+		} else {
 			attachedEntrance(panel, motionMenu, 220)
 		}
+	})
+	// Registered after SelectParts.Popup so outer Dynamic disposal strips the
+	// old panel's transition before showLayer's popLayer runs, avoiding ghost
+	// exit animations during live rebuilds while preserving exit on close.
+	ui.Effect(func() {
+		ui.OnCleanup(func() {
+			if sel.open != nil && sel.open.Peek() && activePanel.Valid() {
+				activePanel.Style(ui.Animate(nil))
+			}
+		})
 	})
 }
 
@@ -56,7 +94,7 @@ func studioSelect[T comparable](selected *T) *studioSelectParts[T] {
 		s.Padding(t.Space.Inset.ControlY, t.Space.Scale.S7, t.Space.Inset.ControlY, t.Space.Inset.ControlX),
 		s.Radius(t.Radius.Control),
 	)
-	parts := &studioSelectParts[T]{SelectParts: sel, selected: sig, query: query, reopen: reopen}
+	parts := &studioSelectParts[T]{SelectParts: sel, selected: sig, open: open, query: query, reopen: reopen}
 	ui.Watch(sel.Open, func(isOpen, _ bool) {
 		if !isOpen {
 			parts.reopen = false

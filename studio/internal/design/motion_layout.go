@@ -206,11 +206,10 @@ type ViewSwap struct {
 }
 
 type (
-	viewSwapSlotKey    struct{ host ui.Element }
-	viewSwapNamedKey   struct{ slot string }
-	tabPanelSwapKey    struct{ key string }
-	staggerListSlotKey struct{ host ui.Element }
-	foldOpenKey        struct{ key string }
+	viewSwapNamedKey struct{ slot string }
+	tabPanelSwapKey  struct{ key string }
+	staggerListKey   struct{ key string }
+	foldOpenKey      struct{ key string }
 )
 
 type viewSwapState struct {
@@ -219,12 +218,6 @@ type viewSwapState struct {
 	dir    float32
 	epoch  int
 	inited bool
-}
-
-func BeginViewSwap(host ui.Element, key string, order int, horizontal bool) ViewSwap {
-	slotKey := viewSwapSlotKey{host: host}
-	deleteCurrentWindowStateOnCleanup(slotKey)
-	return beginViewSwapWithKey(slotKey, key, order, horizontal)
 }
 
 func BeginViewSwapKeyed(slot, key string, order int, horizontal bool) ViewSwap {
@@ -285,22 +278,43 @@ func TabPanel(key string, index int, gap float32, fn func()) {
 	})
 }
 
-type StaggerList struct {
-	count *int
-	fresh bool
-	gap   float32
-	n     int
+type staggerListState struct {
+	mounted  bool
+	seenKeys map[string]struct{}
 }
 
-func BeginStaggerList(host ui.Element, gap float32) *StaggerList {
-	slotKey := staggerListSlotKey{host: host}
-	count := windowState(slotKey, func() int { return 0 })
-	deleteCurrentWindowStateOnCleanup(slotKey)
-	fresh := !host.Valid() || host.Bounds() == (ui.Rect{}) || count == nil || *count == 0
-	return &StaggerList{count: count, fresh: fresh, gap: gap}
+type StaggerList struct {
+	state       *staggerListState
+	fresh       bool
+	settledOnly bool
+	gap         float32
+	n           int
+	curKeys     map[string]struct{}
+}
+
+func BeginStaggerListKeyed(key string, gap float32) *StaggerList {
+	if key == "" {
+		return &StaggerList{gap: gap, settledOnly: true}
+	}
+	st := windowState(staggerListKey{key: key}, func() staggerListState {
+		return staggerListState{}
+	})
+	if st == nil {
+		return &StaggerList{gap: gap, settledOnly: true}
+	}
+	fresh := !st.mounted || len(st.seenKeys) == 0
+	return &StaggerList{
+		state:   st,
+		fresh:   fresh,
+		gap:     gap,
+		curKeys: make(map[string]struct{}),
+	}
 }
 
 func (l *StaggerList) Item(key string, fn func()) {
+	if l.curKeys != nil {
+		l.curKeys[key] = struct{}{}
+	}
 	if MotionInstant() {
 		el := ui.Column().Key(key).Style(style.Width(style.Fill), style.Gap(l.gap))
 		el.Children(fn)
@@ -320,6 +334,20 @@ func (l *StaggerList) Item(key string, fn func()) {
 		}),
 		style.Exit(style.Collapse(true)),
 	}
+	if l.settledOnly {
+		el := ui.Column().Key(key).Style(attrs...)
+		el.Children(fn)
+		l.n++
+		return
+	}
+	if l.state != nil && !l.fresh {
+		if _, seen := l.state.seenKeys[key]; seen {
+			el := ui.Column().Key(key).Style(attrs...)
+			el.Children(fn)
+			l.n++
+			return
+		}
+	}
 	e := Entrance{Kind: k, Move: k.Curve(tk.Duration, MotionEaseOut), Fade: k.Curve(tk.Fade, ui.EaseOut)}
 	if l.fresh {
 		e.Y = float32(tk.Offset)
@@ -335,129 +363,14 @@ func (l *StaggerList) Item(key string, fn func()) {
 }
 
 func (l *StaggerList) End() {
-	if l.count != nil {
-		*l.count = l.n
+	if l.state == nil {
+		return
 	}
-}
-
-func FoldKeyed(key, title string, fn func()) {
-	FoldKeyedWith(key, title, false, false, fn)
-}
-
-func FoldKeyedWith(key, title string, compact, withDivider bool, fn func()) {
-	instant := !MotionAnimated()
-	container := ui.Column().Key(key).Style(style.Width(style.Fill), style.MinWidth(0), style.NoShrink(true), SizeHeightTransition())
-	open := ui.NewSignal(false)
-	if slot := windowState(foldOpenKey{key: key}, func() *ui.Signal[bool] { return ui.NewSignal(false) }); slot != nil {
-		open = *slot
-	}
-	container.Children(func() {
-		renderFoldTrigger(open, title, compact, instant)
-		ui.Show(open, func() { renderFoldPanel(compact, withDivider, instant, fn) })
-	})
-}
-
-func renderFoldTrigger(open *ui.Signal[bool], title string, compact, instant bool) {
-	c := ui.Current()
-	t := TokensOf()
-	k := MotionAccordion
-	tk := k.Tokens()
-	p := ui.CollapsibleBase(open)
-	triggerAttrs := []style.Attr{
-		style.AlignSelf(style.Start), style.MaxWidth(style.Percent(100)), style.MinWidth(0), style.Align(style.Center),
-		style.Gap(t.Space.Rel.Atomic),
-		style.Padding(t.Space.Inset.ControlY, t.Space.Inset.ControlCompact, t.Space.Inset.ControlY, t.Space.Inset.ControlY),
-	}
-	if compact {
-		triggerAttrs = append(triggerAttrs, style.Radius(t.Radius.SM), style.Hover(style.Background(t.Color.SurfaceHover)))
+	if len(l.curKeys) == 0 {
+		l.state.mounted = false
+		l.state.seenKeys = nil
 	} else {
-		triggerAttrs = append(triggerAttrs, style.Radius(func() float32 { return c.Theme().Radius }))
+		l.state.mounted = true
+		l.state.seenKeys = l.curKeys
 	}
-	trigger := p.Trigger.Group().Style(triggerAttrs...).Label(title)
-	targetDeg := func() float32 {
-		if open.Get() {
-			return 90
-		}
-		return 0
-	}
-	var deg *ui.Animated
-	if !instant {
-		deg = ui.AnimateTo(targetDeg, k.Curve(tk.Duration, MotionEaseOut))
-	}
-	var titleEl ui.Element
-	titleSize, titleWeight := t.Type.Body, 400
-	trigger.Children(func() {
-		if compact {
-			titleSize, titleWeight = t.Type.Caption, 500
-			titleEl = ui.Text(title).Style(
-				style.FontSize(t.Type.Caption), style.FontWeight(500), style.FontFeatures("tnum"),
-				style.TextColor(t.Color.FgSecondary),
-				style.When(open, style.TextColor(t.Color.FgPrimary)),
-				style.GroupHover(style.TextColor(t.Color.FgPrimary)),
-				style.MinWidth(0), style.SingleLine(true),
-			)
-		} else {
-			titleEl = ui.Text(title).Style(style.FontFeatures("tnum"), style.MinWidth(0), style.SingleLine(true))
-		}
-		if deg != nil {
-			FoldArrow(0).Style(ui.LivePose(ui.AnimatedPose{Rotate: deg}))
-		} else {
-			FoldArrow(0).Style(style.Rotate(targetDeg))
-		}
-	})
-	TooltipOnParentIfTruncated(trigger, titleEl, title, title, TooltipStyleOptions{FontSize: titleSize, FontWeight: titleWeight})
-}
-
-func renderFoldPanel(compact, withDivider, instant bool, fn func()) {
-	t := TokensOf()
-	k := MotionAccordion
-	tk := k.Tokens()
-	pad := style.Padding(t.Space.Inset.ControlY, 0, t.Space.Inset.ControlY, t.Space.Inset.ControlY)
-	if compact {
-		pad = style.Padding(t.Space.Inset.ControlY, 0, 0, 0)
-	}
-	attrs := []style.Attr{style.Width(style.Fill), pad, style.Gap(t.Space.Rel.Tight)}
-	if !instant {
-		attrs = append(attrs,
-			ui.Animate(&ui.Transition{
-				Animation:    ui.Animation{Duration: max(k.Dur(tk.Duration), time.Millisecond), Ease: MotionEaseOut},
-				ExitDuration: max(k.Dur(tk.Exit), time.Millisecond),
-				ExitEase:     MotionEaseOut,
-				Position:     true, Height: true, Opacity: true,
-			}),
-			style.Enter(style.Collapse(true)),
-			style.Exit(style.Collapse(true), style.Opacity(0)),
-		)
-	}
-	panel := ui.Column().Key("fold-panel").Style(attrs...)
-	panel.Children(func() {
-		if withDivider {
-			Divider()
-		}
-		body := ui.Column().Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight))
-		Entrance{
-			Kind: k, Y: -float32(tk.Offset), Delay: tk.Lag,
-			Move: k.Curve(tk.Duration-tk.Lag, MotionEaseOut), Fade: k.Curve(tk.Fade, ui.EaseOut),
-		}.Play(body)
-		body.Children(fn)
-	})
-}
-
-func Fold(title string, fn func()) {
-	FoldKeyed(title, title, fn)
-}
-
-func FoldArrow(degrees float32) ui.Element {
-	c := ui.Current()
-	size := func() float32 { return c.Theme().Space(4) }
-	return ui.Box().Style(style.Width(size), style.Height(size), style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
-		sin, cos := math.Sincos(float64(degrees) * math.Pi / 180)
-		at := func(x, y float32) (float32, float32) {
-			return r.X + r.W/2 + x*float32(cos) - y*float32(sin), r.Y + r.H/2 + x*float32(sin) + y*float32(cos)
-		}
-		d := r.W / 8
-		var path ui.Path
-		path.MoveTo(at(-d, -2*d)).LineTo(at(d, 0)).LineTo(at(-d, 2*d))
-		p.StrokePath(&path, 1.5, style.Palette.TextMuted)
-	})
 }

@@ -75,7 +75,15 @@ func labeledCheckboxRowDisabled(label, description, checkboxLabel, disabledReaso
 	return row
 }
 
+func labeledSwitchRowKeyed(key, label, description, switchLabel string, on *bool) ui.Element {
+	return labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, "", on, false)
+}
+
 func labeledSwitchRowDisabled(label, description, switchLabel, disabledReason string, on *bool, disabled bool) ui.Element {
+	return labeledSwitchRowDisabledKeyed("", label, description, switchLabel, disabledReason, on, disabled)
+}
+
+func labeledSwitchRowDisabledKeyed(key, label, description, switchLabel, disabledReason string, on *bool, disabled bool) ui.Element {
 	t := tokens()
 	sig := bindSignal(on, true)
 	row := ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Section))
@@ -96,7 +104,7 @@ func labeledSwitchRowDisabled(label, description, switchLabel, disabledReason st
 				prettyText(description).Style(style.FontSize(t.Type.Caption), style.TextColor(t.Color.FgSecondary))
 			}
 		})
-		design.Switch(sig, switchLabel, design.SwitchOptions{HideLabel: true}).Disabled(disabled)
+		design.Switch(sig, switchLabel, design.SwitchOptions{HideLabel: true, Key: key}).Disabled(disabled)
 	})
 	if disabled && disabledReason != "" {
 		studioTooltip(row, disabledReason)

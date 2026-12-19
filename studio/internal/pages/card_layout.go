@@ -334,7 +334,7 @@ func dialogActionsRow(fn func()) ui.Element {
 
 func staggerColumn(key string, gap float32, fn func(*staggerList)) {
 	list := ui.Column().Key(key).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Gap(gap))
-	items := beginStaggerList(list, gap)
+	items := beginStaggerList(key, gap)
 	list.Children(func() { fn(items) })
 	items.end()
 }

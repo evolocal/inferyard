@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"time"
+	"weak"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -28,18 +29,19 @@ type pointerSample struct {
 
 type HoverCoordinator struct {
 	attached          bool
+	attachedRootID    uint64
 	samples           [32]pointerSample
 	sampleCount       int
 	px, py            float32
 	inWin, hadPointer bool
 	lastPointerMoveAt time.Time
 	slowSince         time.Time
-	cancelSlowCheck   func()
+	slowCheckAt       time.Time
 
 	groupStack [8]uint64
 	groupDepth int
 
-	suppressed     map[uint64]ui.Element
+	suppressed     map[uint64]ui.Rect
 	activeKey      *ui.Signal[string]
 	dismissedKey   *ui.Signal[string]
 	touchID        uint64
@@ -76,7 +78,7 @@ func (h *HoverCoordinator) ensureState() {
 		h.dismissedKey = ui.NewSignal("")
 	}
 	if h.suppressed == nil {
-		h.suppressed = map[uint64]ui.Element{}
+		h.suppressed = map[uint64]ui.Rect{}
 	}
 }
 
@@ -91,14 +93,19 @@ func SyncHoverCoordinator() *HoverCoordinator {
 	}
 	coord.ensureState()
 	c := ui.Current()
-	if c == nil || coord.attached {
+	if c == nil {
 		return coord
 	}
 	root := c.Root()
 	if !root.Valid() {
 		return coord
 	}
+	rootID := root.ID()
+	if coord.attached && coord.attachedRootID == rootID {
+		return coord
+	}
 	coord.attached = true
+	coord.attachedRootID = rootID
 	root.OnHover(func(in bool) {
 		if !in {
 			coord.recordPointer(0, 0, false, FrameNow())
@@ -112,7 +119,7 @@ func SyncHoverCoordinator() *HoverCoordinator {
 	root.OnPointerMove(func(x, y float32) {
 		coord.recordPointer(x, y, true, FrameNow())
 	})
-	root.ObserveInput(func(ev ui.InputEvent) {
+	observeFn := func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			coord.recordPointer(ev.X, ev.Y, true, FrameNow())
@@ -129,15 +136,19 @@ func SyncHoverCoordinator() *HoverCoordinator {
 				fn(ev)
 			}
 		}
-	})
-	ui.OnCleanup(func() {
-		coord.attached = false
-		clear(coord.suppressed)
-		coord.inputListeners = nil
-		coord.leaveListeners = nil
-		if coord.cancelSlowCheck != nil {
-			coord.cancelSlowCheck()
-			coord.cancelSlowCheck = nil
+	}
+	root.ObserveInput(observeFn)
+	// Element.ObserveInput attaches an observing-- cleanup to the current reactive owner.
+	// Re-attaching once via c.Post runs outside any transient owner (e.g. ui.Show / DynamicOn)
+	// so root observation persists after the first caller unmounts.
+	wp := weak.Make(c)
+	c.Post(func() {
+		ctx := wp.Value()
+		if ctx == nil {
+			return
+		}
+		if r := ctx.Root(); r.Valid() && r.ID() == rootID {
+			r.ObserveInput(observeFn)
 		}
 	})
 	return coord
@@ -249,12 +260,15 @@ func (h *HoverCoordinator) IsFast(now time.Time) bool {
 		if rem := PointerVelocityWindow - now.Sub(h.lastPointerMoveAt); rem > 0 {
 			wait = rem + time.Millisecond
 		}
-		if h.cancelSlowCheck != nil {
-			h.cancelSlowCheck()
+		target := now.Add(wait)
+		if target.After(h.slowCheckAt) {
+			h.slowCheckAt = target
+			c.After(wait, func() {
+				if h.slowCheckAt.Equal(target) {
+					h.slowCheckAt = time.Time{}
+				}
+			})
 		}
-		h.cancelSlowCheck = c.After(wait, func() {
-			h.cancelSlowCheck = nil
-		})
 	}
 	return true
 }
@@ -281,8 +295,8 @@ func (h *HoverCoordinator) pruneSuppressed(px, py float32, inWin bool) {
 	h.ensureState()
 	curDismissed := h.dismissedKey.Peek()
 	clearDismissed := false
-	for id, anchor := range h.suppressed {
-		if !inWin || !anchor.Valid() || !PointInRect(px, py, elementRect(anchor)) {
+	for id, rect := range h.suppressed {
+		if !inWin || !PointInRect(px, py, rect) {
 			delete(h.suppressed, id)
 			if curDismissed == anchorKey(id) {
 				clearDismissed = true
@@ -300,7 +314,7 @@ func (h *HoverCoordinator) suppressAnchor(anchor ui.Element) {
 		return
 	}
 	h.ensureState()
-	h.suppressed[id] = anchor
+	h.suppressed[id] = elementRect(anchor)
 	key := anchorKey(id)
 	if h.touchID == id {
 		h.touchID = 0
@@ -381,6 +395,15 @@ func Tooltip(anchor ui.Element, text string) ui.Element {
 	}
 	anchor.Description(text)
 	return TooltipVisual(anchor, text)
+}
+
+// TooltipDynamic binds a reactive tooltip and accessible Description to anchor
+// without rebuilding outer elements when textFn updates.
+func TooltipDynamic(anchor ui.Element, textFn func() string) ui.Element {
+	if textFn == nil || !anchor.Valid() {
+		return ui.Element{}
+	}
+	return attachStyledTooltip(anchor, textFn, TooltipStyleOptions{}, true)
 }
 
 func TooltipVisual(anchor ui.Element, text string) ui.Element {

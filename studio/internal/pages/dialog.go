@@ -12,12 +12,14 @@ import (
 )
 
 type drawerOptions struct {
+	Key            string
 	Label          string
 	Title          string
 	Subtitle       string
 	ID             string
 	CopyableID     bool
 	HeaderTools    func()
+	HeaderToolsKey any
 	Footer         func()
 	ScrollKey      string
 	ScrollOptions  design.DrawerScrollOptions
@@ -119,10 +121,14 @@ type drawerHeaderKey struct {
 	label      string
 	locale     string
 	copyableID bool
+	toolsKey   any
 }
 
 func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
-	sig := bindSignal(open, true)
+	drawerSig(bindSignal(open, true), options, build)
+}
+
+func drawerSig(sig *ui.Signal[bool], options drawerOptions, build func(panel ui.Element)) {
 	owner := activeFrameViewState()
 	label := cmp.Or(options.Label, options.Title)
 	hasHeader := options.Title != "" || options.Subtitle != "" || options.ID != "" || options.HeaderTools != nil
@@ -135,7 +141,7 @@ func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 			}
 			renderDrawerHeader(options, label, requestClose)
 		}
-		if options.HeaderTools == nil {
+		if options.HeaderTools == nil || options.HeaderToolsKey != nil {
 			headerKey = drawerHeaderKey{
 				title:      options.Title,
 				subtitle:   options.Subtitle,
@@ -143,10 +149,12 @@ func drawer(open *bool, options drawerOptions, build func(panel ui.Element)) {
 				label:      label,
 				locale:     contextLocale(),
 				copyableID: options.CopyableID,
+				toolsKey:   options.HeaderToolsKey,
 			}
 		}
 	}
 	design.DrawerFrame(sig, design.DrawerFrameOptions{
+		Key:            cmp.Or(options.Key, options.ScrollKey),
 		Label:          label,
 		Width:          options.Width,
 		GuardClose:     options.GuardClose,

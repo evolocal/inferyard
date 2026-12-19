@@ -281,28 +281,30 @@ func (s *viewState) renderCatalogDirectory(st *modelCatalogUIState, snap inferya
 			scopeKey := fmt.Sprintf("%s|%s|%s|%s|%s|%t|%s", opts.nodeKey, st.engineFilter, st.engineName, st.intentFilter, st.curationFilter, hideIncompat, query)
 			shown = stabilizeCatalogFamilyOrder(orderState, scopeKey, shown)
 
-			collapseRevealPadded("catalog-versions-wrap-"+opts.nodeKey, st.engineFilter != "all", collapseSpacing{Top: t.Space.Inset.NestedY}, func() {
-				s.renderCatalogVersions(st, totalShownCount)
-			})
-			if hasPrimary && len(shown) == 0 {
-				collapseRevealPadded("catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Top: t.Space.Inset.NestedY}, func() {
-					s.renderCatalogSpotlightPrimary(primaryFam, opts)
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(0)).Children(func() {
+				collapseRevealPadded("catalog-versions-wrap-"+opts.nodeKey, st.engineFilter != "all", collapseSpacing{Top: t.Space.Inset.NestedY}, func() {
+					s.renderCatalogVersions(st, totalShownCount)
 				})
-			} else {
-				spotlightHeader := func() {
-					collapseRevealPadded("catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Bottom: t.Space.Inset.NestedY}, func() {
+				if hasPrimary && len(shown) == 0 {
+					collapseRevealPadded("catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Top: t.Space.Inset.NestedY}, func() {
 						s.renderCatalogSpotlightPrimary(primaryFam, opts)
 					})
+				} else {
+					spotlightHeader := func() {
+						collapseRevealPadded("catalog-spotlight-wrap-"+opts.nodeKey, showPrimary, collapseSpacing{Bottom: t.Space.Inset.NestedY}, func() {
+							s.renderCatalogSpotlightPrimary(primaryFam, opts)
+						})
+					}
+					ui.Column().Key("catalog-grid-section-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
+						s.renderCatalogDirectoryGrid(st, snap, shown, opts, scopeKey, spotlightHeader)
+					})
 				}
-				ui.Column().Key("catalog-grid-section-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0)).Children(func() {
-					s.renderCatalogDirectoryGrid(st, snap, shown, opts, scopeKey, spotlightHeader)
-				})
-			}
-			if hideIncompat && len(incompat) > 0 {
-				ui.Column().Key("catalog-unsupported-fold-wrap-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0), collapseNoPositionTransition()).Children(func() {
-					s.renderCatalogUnsupportedFold(incompat, opts)
-				})
-			}
+				if hideIncompat && len(incompat) > 0 {
+					ui.Column().Key("catalog-unsupported-fold-wrap-"+opts.nodeKey).Style(style.Width(style.Fill), style.MinWidth(0), style.Padding(t.Space.Inset.NestedY, 0, 0, 0), collapseNoPositionTransition()).Children(func() {
+						s.renderCatalogUnsupportedFold(incompat, opts)
+					})
+				}
+			})
 		})
 	})
 }

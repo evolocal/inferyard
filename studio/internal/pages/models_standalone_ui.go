@@ -91,11 +91,42 @@ func (s *viewState) standaloneDrawer() {
 			collapseReveal("standalone-drawer-custom-ctx", s.standalone.contextPreset == standaloneCustomContext, 0, func() {
 				field(tr("models.serve.drawer.context_custom_label"), &s.standalone.customContext)
 			})
-			ui.Dynamic(func() {
-				_, ctxErr, budget, memBarOpts, memErr, _ := computeStandaloneMetrics()
-				compactNoticeReveal("standalone-drawer-ctx-err", ctxErr != "", 0, stateWarning, ctxErr)
-				collapseReveal("standalone-drawer-mem-budget", budget.Known, 0, func() { s.serviceMemoryBudgetBarWithOptions(budget, memBarOpts) })
-				compactNoticeReveal("standalone-drawer-mem-err", !budget.Known && memErr != "", 0, stateWarning, memErr)
+			ui.DynamicOn(func() bool {
+				_, ctxErr, _, _, _, _ := computeStandaloneMetrics()
+				return ctxErr != ""
+			}, func(show bool) {
+				collapseReveal("standalone-drawer-ctx-err", show, 0, func() {
+					ui.Dynamic(func() {
+						if _, ctxErr, _, _, _, _ := computeStandaloneMetrics(); ctxErr != "" {
+							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-ctx-err-notice", Kind: stateWarning, Size: bannerCompact, Message: ctxErr, NoTransition: true})
+						}
+					})
+				})
+			})
+			ui.DynamicOn(func() bool {
+				_, _, budget, _, _, _ := computeStandaloneMetrics()
+				return budget.Known
+			}, func(show bool) {
+				collapseReveal("standalone-drawer-mem-budget", show, 0, func() {
+					ui.Dynamic(func() {
+						_, _, budget, memBarOpts, _, _ := computeStandaloneMetrics()
+						ui.Column().Style(style.Width(style.Fill), style.MinWidth(0)).Children(func() {
+							s.serviceMemoryBudgetBarWithOptions(budget, memBarOpts)
+						})
+					})
+				})
+			})
+			ui.DynamicOn(func() bool {
+				_, _, budget, _, memErr, _ := computeStandaloneMetrics()
+				return !budget.Known && memErr != ""
+			}, func(show bool) {
+				collapseReveal("standalone-drawer-mem-err", show, 0, func() {
+					ui.Dynamic(func() {
+						if _, _, budget, _, memErr, _ := computeStandaloneMetrics(); !budget.Known && memErr != "" {
+							noticeBanner(noticeBannerOptions{Key: "standalone-drawer-mem-err-notice", Kind: stateWarning, Size: bannerCompact, Message: memErr, NoTransition: true})
+						}
+					})
+				})
 			})
 		}, func() {
 			button(tr("common.cancel")).OnClick(func() {

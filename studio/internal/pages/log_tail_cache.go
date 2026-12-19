@@ -1,6 +1,9 @@
 package pages
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 const (
 	logTailRefreshInterval = 750 * time.Millisecond
@@ -16,7 +19,15 @@ type logTailEntry struct {
 }
 
 type logTailCache struct {
+	mu      sync.Mutex
 	entries map[string]logTailEntry
+}
+
+func sameLogTailErr(a, b error) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Error() == b.Error()
 }
 
 func (s *viewState) cachedLogTail(key string, read func() (string, error)) (string, error, bool) {
@@ -24,34 +35,59 @@ func (s *viewState) cachedLogTail(key string, read func() (string, error)) (stri
 		return "", nil, true
 	}
 	now := time.Now()
+	s.logTails.mu.Lock()
 	entry := s.logTails.entries[key]
 	if entry.loaded && now.Sub(entry.fetchedAt) < logTailRefreshInterval {
+		s.logTails.mu.Unlock()
 		return entry.text, entry.err, true
 	}
 	if entry.loading {
+		s.logTails.mu.Unlock()
 		return entry.text, entry.err, entry.loaded
 	}
 	if s.win == nil && s.updateWindow == nil {
+		s.logTails.mu.Unlock()
 		tail, err := read()
-		s.storeLogTail(key, tail, err, now)
+		s.logTails.mu.Lock()
+		s.storeLogTailLocked(key, tail, err, now)
+		s.logTails.mu.Unlock()
 		return tail, err, true
 	}
 	if s.ctx != nil && s.ctx.Err() != nil {
+		s.logTails.mu.Unlock()
 		return entry.text, entry.err, entry.loaded
 	}
 	entry.loading = true
-	s.setLogTailEntry(key, entry)
+	s.setLogTailEntryLocked(key, entry)
+	s.logTails.mu.Unlock()
 	go func() {
 		tail, err := read()
+		fetchedAt := time.Now()
+		s.logTails.mu.Lock()
+		prev := s.logTails.entries[key]
+		if prev.loaded && prev.text == tail && sameLogTailErr(prev.err, err) {
+			prev.loading = false
+			prev.fetchedAt = fetchedAt
+			s.setLogTailEntryLocked(key, prev)
+			s.logTails.mu.Unlock()
+			return
+		}
+		s.logTails.mu.Unlock()
 		s.updateViewIfActive(func() {
-			s.storeLogTail(key, tail, err, time.Now())
+			s.storeLogTail(key, tail, err, fetchedAt)
 		})
 	}()
 	return entry.text, entry.err, entry.loaded
 }
 
 func (s *viewState) storeLogTail(key, text string, err error, at time.Time) {
-	s.setLogTailEntry(key, logTailEntry{
+	s.logTails.mu.Lock()
+	defer s.logTails.mu.Unlock()
+	s.storeLogTailLocked(key, text, err, at)
+}
+
+func (s *viewState) storeLogTailLocked(key, text string, err error, at time.Time) {
+	s.setLogTailEntryLocked(key, logTailEntry{
 		text:      text,
 		err:       err,
 		loaded:    true,
@@ -60,7 +96,7 @@ func (s *viewState) storeLogTail(key, text string, err error, at time.Time) {
 	})
 }
 
-func (s *viewState) setLogTailEntry(key string, entry logTailEntry) {
+func (s *viewState) setLogTailEntryLocked(key string, entry logTailEntry) {
 	if s.logTails.entries == nil {
 		s.logTails.entries = map[string]logTailEntry{}
 	}

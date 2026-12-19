@@ -538,8 +538,21 @@ func (d *DB) Close() error {
 	}
 	if d.Writer != nil {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_, _, _, _ = d.checkpointTruncateLocked(closeCtx)
-		_, _ = d.Writer.ExecContext(closeCtx, "PRAGMA shrink_memory;")
+		if conn, err := d.Writer.Conn(closeCtx); err == nil {
+			// Avoid holding WAL_WRITE_LOCK while waiting on concurrent readers during Close:
+			// zero busy_timeout lets TRUNCATE succeed immediately on the last handle, and
+			// fall back to non-blocking PASSIVE without starving live writers otherwise.
+			_, _ = conn.ExecContext(closeCtx, "PRAGMA busy_timeout = 0;")
+			if d.journalMode == "wal" {
+				var busy, logFrames, checkpointed int
+				cpErr := conn.QueryRowContext(closeCtx, "PRAGMA wal_checkpoint(TRUNCATE);").Scan(&busy, &logFrames, &checkpointed)
+				if cpErr != nil || busy != 0 {
+					_, _ = conn.ExecContext(closeCtx, "PRAGMA wal_checkpoint(PASSIVE);")
+				}
+			}
+			_, _ = conn.ExecContext(closeCtx, "PRAGMA shrink_memory;")
+			_ = conn.Close()
+		}
 		cancel()
 		if err := d.Writer.Close(); err != nil && firstErr == nil {
 			firstErr = err

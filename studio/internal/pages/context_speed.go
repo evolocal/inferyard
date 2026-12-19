@@ -314,11 +314,12 @@ func (s *viewState) speedTaskHeader(r *speedTask, stepCount string, stepKind sta
 
 func (s *viewState) speedTaskBody(r *speedTask, pct int, barValue float64, embedBar bool) {
 	t := tokens()
-	elapsed := ""
+	var elapsedSig *ui.Signal[string]
+	var elapsedStatic string
 	if r.stage == speedMeasuring {
-		elapsed = s.formatTaskElapsed(r.startedAt)
+		elapsedSig, elapsedStatic = s.taskElapsedSignal(r.startedAt, "· ")
 	}
-	speedElapsedRow(r, elapsed, pct, embedBar)
+	speedElapsedRow(r, elapsedSig, elapsedStatic, pct, embedBar)
 	if embedBar {
 		progressBar(barValue, tr("speed.task.progress_bar_label"))
 	}
