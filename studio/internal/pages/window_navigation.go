@@ -52,6 +52,7 @@ func (s *viewState) navigateToNow(page, detail string) {
 	s.pendingDestructive = destructiveRequest{}
 	s.pendingModelDownload = nil
 	s.selected, s.detailID, s.promptPage = resolved, detail, resolved
+	s.recordFeedbackEvent("nav", resolved)
 	s.rememberPageForWorkspace(resolved)
 	if !s.isHeadlessView() && s.loaded && s.service != nil && !s.discoveryLoaded && !s.discovering && s.pageNeedsDiscovery() {
 		s.syncDiscoveryForReadyCLI(s.ready)

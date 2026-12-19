@@ -63,6 +63,8 @@ func BuildFeedbackDiagnostics(in FeedbackDiagnosticsInput) *FeedbackDiagnostics 
 		Limitations:   sanitizeStringList(in.Limitations, 32, MaxFeedbackErrorCodeRunes),
 		ErrorDetails:  sanitizeFeedbackMap(in.ErrorDetails, 0),
 		LogTail:       redaction.SanitizeFeedbackText(in.LogTail, MaxFeedbackLogTailRunes, false),
+		Context:       sanitizeFeedbackMap(in.Context, 0),
+		RecentEvents:  sanitizeOrderedStringList(in.RecentEvents, 40, 220),
 	}
 	boundDiagnosticsBytes(diag, maxFeedbackDiagnosticsBytes)
 	return diag
@@ -87,7 +89,9 @@ func FitFeedbackPayload(p *FeedbackPayload) {
 	boundDiagnosticsBytes(p.Diagnostics, target)
 	if after, err := json.Marshal(p); err == nil && len(after) > MaxFeedbackBodyBytes {
 		p.Diagnostics.LogTail = ""
+		p.Diagnostics.RecentEvents = nil
 		p.Diagnostics.ErrorDetails = nil
+		p.Diagnostics.Context = nil
 	}
 }
 
@@ -277,6 +281,28 @@ func sanitizeFeedbackAnySlice(in []any, depth int) ([]any, bool) {
 	return out, len(out) > 0
 }
 
+func sanitizeOrderedStringList(items []string, maxItems, maxRunes int) []string {
+	if len(items) == 0 || maxItems <= 0 {
+		return nil
+	}
+	start := 0
+	if len(items) > maxItems {
+		start = len(items) - maxItems
+	}
+	out := make([]string, 0, len(items)-start)
+	for _, raw := range items[start:] {
+		clean := redaction.SanitizeFeedbackText(raw, maxRunes, true)
+		if clean == "" {
+			continue
+		}
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
 	if diag == nil || maxBytes <= 0 {
 		return
@@ -289,7 +315,31 @@ func boundDiagnosticsBytes(diag *FeedbackDiagnostics, maxBytes int) {
 	if !ok || len(raw) <= maxBytes {
 		return
 	}
+	raw, ok = trimDiagnosticsRecentEvents(diag, raw, maxBytes)
+	if !ok || len(raw) <= maxBytes {
+		return
+	}
 	trimDiagnosticsErrorDetails(diag, raw, maxBytes)
+	if after, err := json.Marshal(diag); err == nil && len(after) > maxBytes {
+		diag.Context = nil
+	}
+}
+
+func trimDiagnosticsRecentEvents(diag *FeedbackDiagnostics, raw []byte, maxBytes int) ([]byte, bool) {
+	for len(diag.RecentEvents) > 0 && len(raw) > maxBytes {
+		drop := max(1, len(diag.RecentEvents)/4)
+		if drop >= len(diag.RecentEvents) {
+			diag.RecentEvents = nil
+		} else {
+			diag.RecentEvents = diag.RecentEvents[drop:]
+		}
+		var err error
+		raw, err = json.Marshal(diag)
+		if err != nil {
+			return nil, false
+		}
+	}
+	return raw, true
 }
 
 func trimDiagnosticsLogTail(diag *FeedbackDiagnostics, raw []byte, maxBytes int) ([]byte, bool) {
