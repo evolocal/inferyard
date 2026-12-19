@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import socket
 import stat
 import struct
@@ -247,7 +248,8 @@ class TestFullSurfaceStage(unittest.TestCase):
 
             auth = json.loads(staged.auth_path.read_text(encoding="utf-8"))
             self.assertEqual(auth["supabase_url"], supabase_url)
-            self.assertEqual(stat.S_IMODE(staged.auth_path.stat().st_mode), 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(staged.auth_path.stat().st_mode), 0o600)
             settings = json.loads(staged.settings_path.read_text(encoding="utf-8"))
             self.assertEqual(settings["workspace_root"], str(staged.workspace))
 
@@ -301,6 +303,12 @@ class TestFullSurfaceStage(unittest.TestCase):
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
+
+    def test_fake_llama_binary_name_uses_exe_suffix_on_windows(self) -> None:
+        with patch.object(full_surface_stage.os, "name", "nt"):
+            self.assertEqual(full_surface_stage._fake_llama_binary_name(), "llama-server.exe")
+        with patch.object(full_surface_stage.os, "name", "posix"):
+            self.assertEqual(full_surface_stage._fake_llama_binary_name(), "llama-server")
 
 
 class TestRunFullSurfaceCLI(unittest.TestCase):
