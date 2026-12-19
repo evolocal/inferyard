@@ -115,11 +115,20 @@ func (s *viewState) polystrataInstallLogSection(taskID, logPath string, running 
 	})
 }
 
-func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
-	if strings.TrimSpace(logPath) == "" {
+func downloadLogTailKey(taskID, logPath string) string {
+	trimmed := strings.TrimSpace(logPath)
+	if trimmed == "" {
 		return ""
 	}
-	snippet, _, _ := s.cachedLogTail("download:"+taskID+"\x00"+logPath, func() (string, error) {
+	return "download:" + taskID + "\x00" + trimmed
+}
+
+func (s *viewState) readDownloadLogSnippet(taskID, logPath string) string {
+	key := downloadLogTailKey(taskID, logPath)
+	if key == "" {
+		return ""
+	}
+	snippet, _, _ := s.cachedLogTail(key, func() (string, error) {
 		return readLogTail(logPath, 4096), nil
 	})
 	return snippet

@@ -97,12 +97,16 @@ func (s *viewState) renderRemoteDownloadRow(node core.NodeSnapshot, dl core.Remo
 			(dl.Source == core.DownloadSourceHuggingFace || isHuggingFaceURL(dl.SourceURL)) &&
 			effectiveHFMirrorMode(s.settings) == hfMirrorBySetting
 		collapseReveal("remote-dl-err-"+dl.TaskID, dl.State == "failed" && dl.Error != nil, 0, func() {
+			errText := remoteDownloadErrorText(dl.Error, remoteDirectMirror)
 			verticalFadeScroll("remote-dl-err-scroll-"+dl.TaskID, 160, tr("common.error.details"), func() {
-				ui.Text(remoteDownloadErrorText(dl.Error, remoteDirectMirror)).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)), style.MinWidth(0)).Selectable()
+				ui.Text(errText).Style(style.FontSize(t.Type.Caption), style.TextColor(stateColor(stateDanger)), style.MinWidth(0)).Selectable()
 			})
 			if hfHint := remoteModelDownloadHFOnlyHint(dl, remoteDirectMirror); hfHint != "" {
 				secondaryCaption(hfHint)
 			}
+			hWrapCenter(t.Space.Rel.Tight, func() {
+				renderErrorFeedbackActions(s, node.Record.NodeID, dl.Error, errText)
+			})
 		})
 		progressBar(ratio, dl.Title).Key("remote-dl-progress-" + dl.TaskID).Style(siblingPositionTransition())
 	})

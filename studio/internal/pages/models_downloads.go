@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"inferyard/studio/internal/design"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -224,7 +225,10 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 		collapseReveal("dl-progress-"+task.TaskId, task.State == "downloading" && task.TotalBytes != nil, 0, func() {
 			progressBar(progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")).Style(style.Height(4))
 		})
-		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorViewWithDirectMirror(task.Error, true, directHFMirror) })
+		collapseReveal("dl-error-"+task.TaskId, task.Error != nil, 0, func() {
+			err, pendingKey := s.downloadErrorForTask(task)
+			s.downloadErrorViewWithOptions(err, true, directHFMirror, pendingKey)
+		})
 		s.modelDownloadSourceGuidance(task)
 	})
 }
@@ -358,11 +362,48 @@ func renderDownloadLogSnippet(caption, body string) {
 	diagnosticLogBlock("dl-log-"+caption, caption, body, false)
 }
 
+func enrichDownloadFeedbackError(e *core.ApiError, logSnippet string) *core.ApiError {
+	if e == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(logSnippet)
+	if trimmed == "" || strings.TrimSpace(stringDetail(e.Details, "log_tail")) != "" || strings.TrimSpace(stringDetail(e.Details, "output_tail")) != "" {
+		return e
+	}
+	cp := *e
+	cp.Details = maps.Clone(e.Details)
+	if cp.Details == nil {
+		cp.Details = map[string]any{}
+	}
+	cp.Details["log_tail"] = trimmed
+	return &cp
+}
+
+func (s *viewState) downloadErrorForTask(task core.DownloadTask) (*core.ApiError, string) {
+	if task.Error == nil {
+		return nil, ""
+	}
+	logPath := strings.TrimSpace(emptyText(task.LogPath))
+	if logPath == "" {
+		return task.Error, ""
+	}
+	enriched := enrichDownloadFeedbackError(task.Error, s.readDownloadLogSnippet(task.TaskId, logPath))
+	pendingKey := ""
+	if strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" && strings.TrimSpace(stringDetail(enriched.Details, "output_tail")) == "" {
+		pendingKey = downloadLogTailKey(task.TaskId, logPath)
+	}
+	return enriched, pendingKey
+}
+
 func (s *viewState) downloadErrorView(e *core.ApiError, showFailureStage bool) {
-	s.downloadErrorViewWithDirectMirror(e, showFailureStage, false)
+	s.downloadErrorViewWithOptions(e, showFailureStage, false, "")
 }
 
 func (s *viewState) downloadErrorViewWithDirectMirror(e *core.ApiError, showFailureStage, directMirror bool) {
+	s.downloadErrorViewWithOptions(e, showFailureStage, directMirror, "")
+}
+
+func (s *viewState) downloadErrorViewWithOptions(e *core.ApiError, showFailureStage, directMirror bool, pendingLogKey string) {
 	if e == nil {
 		return
 	}
@@ -382,6 +423,9 @@ func (s *viewState) downloadErrorViewWithDirectMirror(e *core.ApiError, showFail
 	}
 	s.renderDownloadPreflightBlockers(blockers, shownLines)
 	renderDownloadErrorSnippets(e, matchedKnown, shownLines)
+	hWrapCenter(t.Space.Rel.Tight, func() {
+		renderErrorFeedbackActionsWithLogKey(s, "", e, message, pendingLogKey)
+	})
 }
 
 func downloadStageDot(key, stage string, progress float64, size float32) {

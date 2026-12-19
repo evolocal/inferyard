@@ -45,6 +45,7 @@ type speedTask struct {
 	samples                                 []speedSample
 	summary                                 *speedSample
 	reason                                  string
+	apiErr                                  *core.ApiError
 }
 
 func (r *speedTask) active() bool {
@@ -324,9 +325,7 @@ func (s *viewState) speedTaskBody(r *speedTask, pct int, barValue float64, embed
 		progressBar(barValue, tr("speed.task.progress_bar_label"))
 	}
 	speedSampleSlots(r)
-	collapseReveal("speed-reason-"+r.id, r.reason != "", 0, func() {
-		noticeBanner(noticeBannerOptions{Key: "speed-reason-notice-" + r.id, Kind: stateWarning, Size: bannerCompact, Message: r.reason, NoTransition: true})
-	})
+	s.speedTaskReasonBanner(r)
 	collapseReveal("speed-actions-"+r.id, !r.active(), t.Space.Rel.Group, func() { s.speedTaskActions(r) })
 }
 

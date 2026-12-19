@@ -17,43 +17,102 @@ import (
 )
 
 type feedbackDialogState struct {
-	open               bool
-	category           string
-	title              string
-	description        string
-	errorCode          string
-	includeDiagnostics bool
-	diagnostics        *community.FeedbackDiagnostics
-	diagnosticsJSON    string
-	attachments        []feedbackDraftAttachment
-	attachSeq          uint64
-	attachErr          string
-	dragOver           bool
-	capturingWindow    bool
-	captureSeq         uint64
-	submitting         bool
-	submitSeq          uint64
-	problem            string
-	authStamp          string
-	result             community.FeedbackSubmitResult
+	open                bool
+	category            string
+	title               string
+	description         string
+	errorCode           string
+	inferredError       bool
+	includeDiagnostics  bool
+	diagnostics         *community.FeedbackDiagnostics
+	diagnosticsJSON     string
+	baseDiagnostics     *community.FeedbackDiagnostics
+	baseDiagnosticsJSON string
+	pendingLogKey       string
+	pendingTargetNodeID string
+	pendingErr          *core.ApiError
+	pendingHeadline     string
+	attachments         []feedbackDraftAttachment
+	attachSeq           uint64
+	attachErr           string
+	dragOver            bool
+	capturingWindow     bool
+	captureSeq          uint64
+	submitting          bool
+	submitSeq           uint64
+	problem             string
+	authStamp           string
+	result              community.FeedbackSubmitResult
 }
 
 func (s *viewState) openFeedbackDialogGeneral() {
-	diag := s.buildStudioFeedbackDiagnostics("", nil, "")
+	baseDiag := s.buildStudioFeedbackDiagnostics("", nil, "")
+	baseJSON := formatFeedbackDiagnosticsJSON(baseDiag)
+	diag, diagJSON, errCode, inferred := baseDiag, baseJSON, "", false
+	recent, hasRecent := s.recentFeedbackErrorForGeneral()
+	if hasRecent && recent.err != nil {
+		diag = s.buildStudioFeedbackDiagnostics(recent.targetNodeID, recent.err, recent.headline)
+		diagJSON = formatFeedbackDiagnosticsJSON(diag)
+		errCode = strings.TrimSpace(recent.err.Code)
+		inferred = true
+	}
 	prev := s.feedbackDialog
 	s.feedbackDialog = feedbackDialogState{
-		open:               true,
-		category:           community.FeedbackCategoryBug,
-		includeDiagnostics: true,
-		diagnostics:        diag,
-		diagnosticsJSON:    formatFeedbackDiagnosticsJSON(diag),
-		attachSeq:          prev.attachSeq,
-		captureSeq:         prev.captureSeq + 1,
-		submitSeq:          prev.submitSeq + 1,
+		open:                true,
+		category:            community.FeedbackCategoryBug,
+		errorCode:           errCode,
+		inferredError:       inferred,
+		includeDiagnostics:  true,
+		diagnostics:         diag,
+		diagnosticsJSON:     diagJSON,
+		baseDiagnostics:     baseDiag,
+		baseDiagnosticsJSON: baseJSON,
+		attachSeq:           prev.attachSeq,
+		captureSeq:          prev.captureSeq + 1,
+		submitSeq:           prev.submitSeq + 1,
+	}
+	if hasRecent && recent.err != nil {
+		s.attachPendingFeedbackLog(recent.pendingLogKey, recent.targetNodeID, recent.err, recent.headline)
 	}
 	if s.imageLightbox.open && s.imageLightbox.fromDraft {
 		s.closeImageLightbox()
 	}
+}
+
+func (s *viewState) attachPendingFeedbackLog(pendingLogKey, targetNodeID string, e *core.ApiError, headline string) {
+	if pendingLogKey == "" || e == nil || !s.feedbackDialog.open {
+		return
+	}
+	errCopy := *e
+	s.feedbackDialog.pendingLogKey = pendingLogKey
+	s.feedbackDialog.pendingTargetNodeID = targetNodeID
+	s.feedbackDialog.pendingErr = &errCopy
+	s.feedbackDialog.pendingHeadline = headline
+	if tail, loaded := s.peekLoadedLogTail(pendingLogKey); loaded {
+		s.backfillFeedbackLogTail(pendingLogKey, tail)
+	}
+}
+
+func (s *viewState) backfillFeedbackLogTail(key, tail string) {
+	st := &s.feedbackDialog
+	if !st.open || st.submitting || st.result.TicketID > 0 || key == "" || st.pendingLogKey != key || st.pendingErr == nil {
+		return
+	}
+	if strings.TrimSpace(tail) == "" {
+		return
+	}
+	targetNodeID, headline := st.pendingTargetNodeID, st.pendingHeadline
+	enriched := enrichDownloadFeedbackError(st.pendingErr, tail)
+	if enriched == nil || strings.TrimSpace(stringDetail(enriched.Details, "log_tail")) == "" {
+		return
+	}
+	st.pendingLogKey = ""
+	st.pendingTargetNodeID = ""
+	st.pendingErr = nil
+	st.pendingHeadline = ""
+	diag := s.buildStudioFeedbackDiagnostics(targetNodeID, enriched, headline)
+	st.diagnostics = diag
+	st.diagnosticsJSON = formatFeedbackDiagnosticsJSON(diag)
 }
 
 func (s *viewState) openFeedbackDialogFromErrorForNode(targetNodeID string, e *core.ApiError, customHeadline string) {
@@ -103,6 +162,10 @@ func (s *viewState) closeFeedbackDialog() {
 	s.feedbackDialog.submitting = false
 	s.feedbackDialog.capturingWindow = false
 	s.feedbackDialog.dragOver = false
+	s.feedbackDialog.pendingLogKey = ""
+	s.feedbackDialog.pendingTargetNodeID = ""
+	s.feedbackDialog.pendingErr = nil
+	s.feedbackDialog.pendingHeadline = ""
 	s.feedbackDialog.attachments = nil
 	s.feedbackDialog.attachErr = ""
 	s.feedbackDialog.captureSeq++
@@ -238,21 +301,29 @@ func formatFeedbackDiagnosticsJSON(diag *community.FeedbackDiagnostics) string {
 	return string(raw)
 }
 
+func (st *feedbackDialogState) activeDiagnostics() (*community.FeedbackDiagnostics, string, string) {
+	if st.inferredError && (!st.includeDiagnostics || st.category != community.FeedbackCategoryBug) {
+		return st.baseDiagnostics, st.baseDiagnosticsJSON, ""
+	}
+	return st.diagnostics, st.diagnosticsJSON, st.errorCode
+}
+
 func (st *feedbackDialogState) buildPayload() community.FeedbackPayload {
 	cat := strings.TrimSpace(st.category)
 	if !community.IsValidFeedbackCategory(cat) {
 		cat = community.FeedbackCategoryBug
 	}
+	activeDiag, _, activeErrCode := st.activeDiagnostics()
 	p := community.FeedbackPayload{
 		SchemaVersion: community.FeedbackSchemaVersion,
 		Source:        community.FeedbackSourceStudio,
 		Category:      cat,
 		Title:         strings.TrimSpace(st.title),
 		Description:   strings.TrimSpace(st.description),
-		ErrorCode:     strings.TrimSpace(st.errorCode),
+		ErrorCode:     strings.TrimSpace(activeErrCode),
 	}
-	if st.includeDiagnostics && st.diagnostics != nil {
-		diag := cloneFeedbackDiagnostics(st.diagnostics)
+	if st.includeDiagnostics && activeDiag != nil {
+		diag := cloneFeedbackDiagnostics(activeDiag)
 		p.AppVersion = diag.StudioVersion
 		if diag.OS != "" && diag.Arch != "" {
 			p.OSPlatform = diag.OS + "/" + diag.Arch
@@ -328,6 +399,10 @@ func (s *viewState) submitFeedbackDialog(auth community.AuthStatus) {
 				return
 			}
 			s.feedbackDialog.result = res
+			s.feedbackDialog.pendingLogKey = ""
+			s.feedbackDialog.pendingTargetNodeID = ""
+			s.feedbackDialog.pendingErr = nil
+			s.feedbackDialog.pendingHeadline = ""
 			s.feedbackDialog.attachments = nil
 			s.invalidateSpaceCache(expectedUserID)
 		})

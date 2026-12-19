@@ -118,7 +118,10 @@ func (s *viewState) polystrataDownloadTaskCard(task core.DownloadTask) {
 			})
 		})
 		// The stepper already marks the failed phase, so the error view omits its stage line.
-		collapseReveal("polystrata-error-"+task.TaskId, task.Error != nil, 0, func() { s.downloadErrorView(task.Error, false) })
+		collapseReveal("polystrata-error-"+task.TaskId, task.Error != nil, 0, func() {
+			err, pendingKey := s.downloadErrorForTask(task)
+			s.downloadErrorViewWithOptions(err, false, false, pendingKey)
+		})
 		// Some installs prefill LogPath without writing it; hide the toggle until the log has content.
 		hasLog := logPath != "" && (running || task.State == "failed") && s.readDownloadLogSnippet(task.TaskId, logPath) != ""
 		collapseReveal("polystrata-log-"+task.TaskId, hasLog, 0, func() {
