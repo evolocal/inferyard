@@ -59,7 +59,7 @@ func resolveContextSpeedPlatformDefaults(
 ) csPlatformDefaults {
 	defs := csPlatformDefaults{
 		threads: max(1, runtime.NumCPU()/2),
-		minMem:  1 << 30,
+		minMem:  platforms.MinAvailableMemoryBytes,
 		minDisk: 5 << 30,
 	}
 	candOpts := CreateCandidateOptions{

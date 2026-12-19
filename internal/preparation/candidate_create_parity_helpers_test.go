@@ -87,11 +87,16 @@ func candVerifyCreateContract(t *testing.T, label string, opts CreateCandidateOp
 		if _, isLocal := parsed["definition"]; !isLocal {
 			if outSec, ok := parsed["output"].(map[string]any); ok {
 				if mem, okM := strictInt(outSec["min_available_memory_bytes"]); okM {
+					const minFloor = int64(256 << 20)
 					const gib = int64(1 << 30)
-					if mem < gib || mem > 8*gib {
-						t.Fatalf("%s[%d]: min_available_memory_bytes=%d out of [1GiB,8GiB]", label, i, mem)
+					if mem < minFloor || mem > 8*gib {
+						t.Fatalf("%s[%d]: min_available_memory_bytes=%d out of [256MiB,8GiB]", label, i, mem)
 					}
 				}
+			}
+		} else if outSec, ok := parsed["output"].(map[string]any); ok {
+			if mem, okM := strictInt(outSec["min_available_memory_bytes"]); okM && mem != int64(256<<20) {
+				t.Fatalf("%s[%d]: local min_available_memory_bytes=%d, want 256MiB (%d)", label, i, mem, int64(256<<20))
 			}
 		}
 		if prepRaw, ok := snap.files["preparation.json"]; !ok {
