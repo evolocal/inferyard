@@ -145,6 +145,29 @@ func TestFactGridValueNodeAndCopyableRowAlignment(t *testing.T) {
 		assertCloseFloat(t, "channel badge centerY vs platform", channelBadge.Y+channelBadge.H/2, platVal.Y+platVal.H/2, 2.0)
 	})
 
+	t.Run("engine_drawer_artifact_buttons_align", func(t *testing.T) {
+		s := readyState("engines")
+		s.ctx = t.Context()
+		build := core.EnginePlatformBuild{ID: "llama-cpp-darwin-arm64", Platform: "darwin/arm64"}
+		art := core.EngineArtifact{
+			Label:    "llama-cpp-darwin-arm64.tar.gz",
+			Filename: "llama-cpp-darwin-arm64.tar.gz",
+			URL:      "https://example.invalid/llama-cpp-darwin-arm64.tar.gz",
+			Bytes:    128 * 1024 * 1024,
+			SHA256:   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		}
+		tt := renderThemed(func() {
+			s.renderEngineDrawerArtifactTile(build, 0, art)
+		}, 600, 300)
+		defer tt.Close()
+		settleFrames(tt)
+
+		copyBtn := requireRole(t, tt, ui.RoleButton, l10n.TRf("downloads.engine_drawer.copy_url_label", "buildId", build.ID, "index", "0")).Bounds
+		moreBtn := requireRole(t, tt, ui.RoleButton, l10n.TR("common.more")+" · "+art.Label).Bounds
+		assertCloseFloat(t, "engine artifact more button height vs copy button", moreBtn.H, copyBtn.H, 0.5)
+		assertCloseFloat(t, "engine artifact more button centerY vs copy button", moreBtn.Y+moreBtn.H/2, copyBtn.Y+copyBtn.H/2, 0.5)
+	})
+
 	t.Run("model_drawer_version_value_and_source_buttons_align", func(t *testing.T) {
 		s := readyState("models")
 		s.ctx = t.Context()
@@ -267,9 +290,20 @@ func TestModelDrawerAndBatchPanelButtonAlignment(t *testing.T) {
 
 		recTitle := requireFind(t, tt, l10n.TRf("models.card.recommended_engine", "engine", "llama.cpp"))
 		startBtn := requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · Qwen3-8B-Q4_K_M.gguf").Bounds
-		if startBtn.Y <= recTitle.Y {
-			t.Fatalf("expected start button top %.1f below recommendation title top %.1f (centered in well)", startBtn.Y, recTitle.Y)
+		var subRect ui.Rect
+		for _, n := range tt.AccessAll() {
+			if n.Role == ui.RoleText && n.Bounds.W > 0 && n.Bounds.H > 0 &&
+				n.Bounds.Y > recTitle.Y && n.Bounds.Y < recTitle.Y+32 &&
+				n.Bounds.X >= recTitle.X-32 && n.Bounds.X < startBtn.X {
+				subRect = n.Bounds
+				break
+			}
 		}
+		if subRect.H == 0 {
+			t.Fatalf("missing recommendation subtitle below %+v", recTitle)
+		}
+		textMidY := (recTitle.Y + subRect.Y + subRect.H) / 2
+		assertCloseFloat(t, "start button centerY vs recommendation text midpoint", startBtn.Y+startBtn.H/2, textMidY, 1.0)
 	})
 
 	t.Run("model_family_drawer_footer_buttons_align", func(t *testing.T) {
