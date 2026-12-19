@@ -42,7 +42,7 @@ func squareIconButtonSize() float32 {
 
 func studioSquareIconButtonRender(label string, vt tactileVariantTokens, renderIcon func(b ui.Element, fg s.Color)) ui.Element {
 	m := tactileButtonMetricsFor(sizeMD)
-	b := ui.ButtonBase().Style(s.Width(m.Height), s.Height(m.Height), s.NoShrink(true), s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center))
+	b := ui.ButtonBase().Style(s.Width(m.Height), s.Height(m.Height), s.NoShrink(true), s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center))
 	if label != "" {
 		b.Label(label)
 		studioTooltip(b, label)

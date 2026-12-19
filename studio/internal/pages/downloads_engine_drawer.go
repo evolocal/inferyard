@@ -258,7 +258,6 @@ func (s *viewState) renderEngineDrawerArtifactTile(build core.EnginePlatformBuil
 					moreMenuButton(moreMenuOptions{
 						ID:      fmt.Sprintf("eng-art-more-%s-%d", build.ID, index),
 						Tooltip: tr("common.more") + " · " + title,
-						Compact: true,
 						Items: []moreMenuItem{
 							{
 								Label: tr("downloads.action.copy_sha256"),

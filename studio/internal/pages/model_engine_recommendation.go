@@ -108,7 +108,7 @@ func (s *viewState) modelEngineStart(m core.ModelAsset, e core.EngineAsset) {
 	}
 	text := trf("models.card.launch", "engine", modelEngineLabel(e))
 	btn := sizedIconLabelButton(design.ButtonPrimary, sizeMD, buttonIconLeading, remixicon.Play, text).
-		Label(label).Description(text).Disabled(reason != "" || s.busy || !s.activeNodeOnline())
+		Style(style.AlignSelf(style.Center)).Label(label).Description(text).Disabled(reason != "" || s.busy || !s.activeNodeOnline())
 	if reason != "" {
 		btn.Description(reason)
 		studioTooltipVisual(btn, reason)
