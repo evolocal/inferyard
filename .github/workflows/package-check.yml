@@ -97,13 +97,29 @@ jobs:
           mise exec -- go run ./cmd/inferyard catalog verify
 
   windows-install:
-    name: Windows CLI installer tests (windows-latest)
-    runs-on: windows-latest
-    timeout-minutes: 10
+    name: Windows CLI installer and UI staging tests (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Run Windows PowerShell install.ps1 integration tests
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/AppData/Local/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Run Windows PowerShell install.ps1 and Python tooling tests
         shell: pwsh
-        run: python -m unittest discover -s scripts -p 'test_*.py' -v
+        run: |
+          mise exec -- python -m unittest discover -s scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/scripts -p 'test_*.py' -v
+          mise exec -- python -m unittest discover -s studio/tests/ui -p 'test_*.py' -v

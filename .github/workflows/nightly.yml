@@ -90,7 +90,12 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
+      - name: Mark toolchain ready
+        id: env_ready
+        shell: bash
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Run Go core and CLI test suite
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: |
           echo "Repro: mise run test:go-core"
@@ -98,10 +103,11 @@ jobs:
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
       - name: Build and smoke-test standalone Go inferyard & inferyardd binaries
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: bash tools/ci_cli_smoke.sh
       - name: Run POSIX CLI installer tests (Linux)
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && runner.os == 'Linux' }}
         shell: bash
         run: |
           echo "Repro: sh -n scripts/install.sh && bash -n scripts/install.sh && mise exec -- python -m unittest discover -s scripts -p 'test_*.py'"
@@ -109,7 +115,7 @@ jobs:
           bash -n scripts/install.sh
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
       - name: Run Windows PowerShell CLI installer tests
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           Write-Host "Repro: python -m unittest discover -s scripts -p 'test_*.py' -v"
@@ -143,13 +149,24 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Studio unit, headless UI, and Python tooling tests (single pass)
+      - name: Mark toolchain ready
+        id: env_ready
+        shell: bash
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Studio unit and headless UI tests (single pass)
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
           echo "Repro: mise run test:studio:all"
           mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
           mise exec -- go test -tags release,mygo_noinspector . -count=1
+      - name: Studio and tooling Python tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:tools"
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
           mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
