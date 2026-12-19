@@ -9,13 +9,15 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// SwitchOptions controls switch label visibility and density.
+// SwitchOptions controls switch label visibility, density, and persistent animation state key.
 type SwitchOptions struct {
 	HideLabel, Compact bool
+	Key                string
 }
 
 type switchAnimKey struct {
 	sig *ui.Signal[bool]
+	key string
 }
 
 type switchAnimState struct {
@@ -154,7 +156,11 @@ func Switch(on *ui.Signal[bool], label string, options ...SwitchOptions) ui.Elem
 	}
 	var st *switchAnimState
 	if on != nil {
-		st = windowState(switchAnimKey{sig: on}, func() switchAnimState {
+		animKey := switchAnimKey{sig: on}
+		if o.Key != "" {
+			animKey = switchAnimKey{key: o.Key}
+		}
+		st = windowState(animKey, func() switchAnimState {
 			return switchAnimState{}
 		})
 	}

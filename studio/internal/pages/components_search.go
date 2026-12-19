@@ -118,6 +118,9 @@ func renderSearchableSelectFieldBody(selected *string, spec searchableSelectSpec
 			if st.activeGen == gen {
 				st.open = false
 				st.filtering = false
+				if st.query.Peek() != st.lastSelected {
+					st.query.Set(st.lastSelected)
+				}
 			}
 		}
 		if ctx := wp.Value(); ctx != nil {

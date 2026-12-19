@@ -397,6 +397,15 @@ func Tooltip(anchor ui.Element, text string) ui.Element {
 	return TooltipVisual(anchor, text)
 }
 
+// TooltipDynamic binds a reactive tooltip and accessible Description to anchor
+// without rebuilding outer elements when textFn updates.
+func TooltipDynamic(anchor ui.Element, textFn func() string) ui.Element {
+	if textFn == nil || !anchor.Valid() {
+		return ui.Element{}
+	}
+	return attachStyledTooltip(anchor, textFn, TooltipStyleOptions{}, true)
+}
+
 func TooltipVisual(anchor ui.Element, text string) ui.Element {
 	return TooltipVisualStyled(anchor, text, TooltipStyleOptions{})
 }

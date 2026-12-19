@@ -232,11 +232,12 @@ func (s *viewState) renderBenchmarkTaskRowWithLookup(task core.RunTask, lookup s
 	iconEngName := s.benchmarkTaskIconEngine(task, engName, isLive)
 	liveProgress := s.benchmarkTaskLiveProgress(task, isLive)
 	sweepID, openedSweep := lookup.sweepIDForTask(task), false
-	compactListRowCardWithSubtitleSignal("bench-task-"+task.TaskId, subSig, func(iconR float32) listRowOptions {
+	compactListRowCard("bench-task-"+task.TaskId, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading:        func() { engineIconBox(s.engineIconHint(iconEngName), 32, iconR) },
 			Title:          title,
 			Subtitle:       sub,
+			SubtitleSignal: subSig,
 			MiddleTruncate: true,
 			Trailing:       func() { s.renderBenchmarkTaskTrailing(task, engName, sweepID, &openedSweep) },
 			OnClick: func() {

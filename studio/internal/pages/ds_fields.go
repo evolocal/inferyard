@@ -23,6 +23,7 @@ type listRowOptions struct {
 	Leading        func()
 	Title          string
 	Subtitle       string
+	SubtitleSignal *ui.Signal[string]
 	Trailing       func()
 	Radius         float32
 	Selected       bool
@@ -236,7 +237,12 @@ func renderListRowTextColumn(opts listRowOptions, wrapTrailing bool, rowW float3
 		if opts.MiddleTruncate {
 			titleEl.TruncateMiddle()
 		}
-		if opts.Subtitle != "" {
+		if opts.SubtitleSignal != nil {
+			subEl = ui.Textf("%s", opts.SubtitleSignal).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
+			if opts.MiddleTruncate {
+				subEl.TruncateMiddle()
+			}
+		} else if opts.Subtitle != "" {
 			subEl = ui.Text(opts.Subtitle).Style(style.FontSize(t.Type.Caption), style.FontFeatures("tnum"), style.TextColor(t.Color.FgSecondary), style.MinWidth(0), style.SingleLine(true))
 			if opts.MiddleTruncate {
 				subEl.TruncateMiddle()
@@ -257,25 +263,40 @@ func attachListRowTooltips(row, titleEl, subEl ui.Element, opts listRowOptions) 
 		if titleEl.Valid() {
 			titleCut = titleEl.Truncated()
 		}
-		if opts.Subtitle != "" && subEl.Valid() {
+		if (opts.SubtitleSignal != nil || opts.Subtitle != "") && subEl.Valid() {
 			subCut = subEl.Truncated()
 		}
-		ui.Dynamic(func() {
+		design.TooltipDynamic(row, func() string {
 			var tips []string
 			if titleCut != nil && titleCut.Get() {
 				tips = append(tips, opts.Title)
 			}
 			if subCut != nil && subCut.Get() {
-				tips = append(tips, opts.Subtitle)
+				sub := opts.Subtitle
+				if opts.SubtitleSignal != nil {
+					sub = opts.SubtitleSignal.Get()
+				}
+				if sub != "" {
+					tips = append(tips, sub)
+				}
 			}
-			if len(tips) > 0 {
-				studioTooltip(row, strings.Join(tips, "\n"))
-			}
+			return strings.Join(tips, "\n")
 		})
 		return
 	}
 	studioTooltipIfTruncated(titleEl, opts.Title, opts.Title, t.Type.Body, titleWeight >= 700)
-	if opts.Subtitle != "" {
+	if opts.SubtitleSignal != nil {
+		var subCut ui.Reader[bool]
+		if subEl.Valid() {
+			subCut = subEl.Truncated()
+		}
+		design.TooltipDynamic(subEl, func() string {
+			if subCut != nil && subCut.Get() {
+				return opts.SubtitleSignal.Get()
+			}
+			return ""
+		})
+	} else if opts.Subtitle != "" {
 		studioTooltipIfTruncated(subEl, opts.Subtitle, opts.Subtitle, t.Type.Caption, false)
 	}
 }

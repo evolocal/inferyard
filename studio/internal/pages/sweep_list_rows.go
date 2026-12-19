@@ -79,11 +79,12 @@ func (s *viewState) renderSweepListRowWithTask(rec core.SweepRecord, liveTask *c
 		}
 	}
 	singleEngine, multiEngineCombo := s.sweepRecordEngineInfo(rec)
-	compactListRowCardWithSubtitleSignal("bench-sweep-"+rec.ID, subSig, func(iconR float32) listRowOptions {
+	compactListRowCard("bench-sweep-"+rec.ID, func(iconR float32) listRowOptions {
 		return listRowOptions{
 			Leading:        func() { s.renderSweepRecordIcon(rec, 32, 16, iconR) },
 			Title:          title,
 			Subtitle:       sub,
+			SubtitleSignal: subSig,
 			MiddleTruncate: true,
 			Trailing: func() {
 				if !multiEngineCombo && singleEngine != "" {

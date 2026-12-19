@@ -401,7 +401,7 @@ func (s *viewState) remoteTunnelBar(nodeID, serviceID string, port int) {
 		}
 	})
 	applyMaterial(ui.Column().Key("remote-tunnel-bar-"+nodeID+"-"+serviceID).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, t.Space.Inset.NestedX), style.Radius(t.Radius.Inset), sizeHeightTransition()), materialSunken).Children(func() {
-		labeledSwitchRowDisabled(tr("nodes.tunnels.map_action"), tr("nodes.tunnels.disabled_desc"), tr("nodes.tunnels.map_action"), disabledReason, enabled, !nodeOnline || s.busy)
+		labeledSwitchRowDisabledKeyed("remote-tunnel-"+nodeID+"-"+serviceID, tr("nodes.tunnels.map_action"), tr("nodes.tunnels.disabled_desc"), tr("nodes.tunnels.map_action"), disabledReason, enabled, !nodeOnline || s.busy)
 		collapseReveal("remote-tunnel-url-"+nodeID+"-"+serviceID, tunnel != nil, 0, func() {
 			applyMaterial(ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.ControlY, t.Space.Inset.NestedY), style.Radius(t.Radius.Control)), materialControl).Children(func() {
 				truncText(tunnel.LocalURL, t.Type.Caption, 400, t.Color.FgPrimary, true).Style(style.Grow(1)).TruncateMiddle().Selectable()

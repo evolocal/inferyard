@@ -56,7 +56,7 @@ func TestEnginesPageActiveVenvUpdateDoesNotFlickerOrBumpRev(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "llama-server", Family: "llama-cpp", Version: "b5000", Path: "/opt/engines/llama-server", Managed: true},
 		{Name: "mlx-lm", Family: "mlx-lm", Version: "0.24.0", Path: "/opt/engines/mlx-lm", Managed: true},
-		{Name: "oMLX", Family: "omlx", Version: "0.8.5", Path: "/Users/xd/.inferyard/engines/omlx-0.8.5/venv/bin/omlx", Managed: true},
+		{Name: "oMLX", Family: "omlx", Version: "0.8.5", Path: "/opt/engines/omlx-0.8.5/venv/bin/omlx", Managed: true},
 		{Name: "PolyStrata", Family: "polystrata", Version: "0.9.1", Path: "/opt/engines/polystrata", Managed: true},
 		{Name: "Strata", Family: "strata", Version: "0.4.0", Path: "/opt/engines/strata", Managed: true},
 		{Name: "vLLM", Family: "vllm", Version: "0.8.2", Path: "/opt/engines/vllm", Managed: true},
@@ -81,7 +81,7 @@ func TestEnginesPageActiveVenvUpdateDoesNotFlickerOrBumpRev(t *testing.T) {
 				State: "downloading", Stage: "installing_packages",
 				Step: &step, StepTotal: &total, OverallPercent: &overall,
 				StartedAt: ui.Current().Now().Add(-10 * time.Second).Format(time.RFC3339Nano),
-				Detail:    ptr("Using Python 3.12.16 environment at: /Users/xd/.inferyard/engines/omlx-0.8.5/venv"),
+				Detail:    ptr("Using Python 3.12.16 environment at: /opt/engines/omlx-0.8.5/venv"),
 			}}
 		}
 		ui.Column().Style(style.Width(style.Fill), style.Padding(16)).Children(s.enginesPageView)
@@ -249,6 +249,10 @@ func TestCaseDetailDrawerPreservesScrollAndSkipsReplayAcrossRebuilds(t *testing.
 	}
 	promptScroll.ScrollTo(0, 160)
 	tt.Frame()
+	settleAnim(tt, 1200*time.Millisecond)
+	if tt.Animating() {
+		t.Fatal("expected scroll bar flash animation to settle before sampling baseline")
+	}
 	scrolledY := promptScroll.Y()
 	if scrolledY < 100 {
 		t.Fatalf("expected scroll offset >= 100 after ScrollTo, got %.1f", scrolledY)
