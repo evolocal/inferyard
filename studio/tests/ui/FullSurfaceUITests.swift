@@ -104,55 +104,6 @@ final class FullSurfaceUITests: StudioUITestCase {
         return found
     }
 
-    func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
-        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
-        let winMenu = mainWindow.menuItems.matching(pred).firstMatch
-        let appMenu = app.menuItems.matching(pred).firstMatch
-        let buttonItem = buttonMatching(title)
-        var chosenMenu: XCUIElement?
-        wait("Menu item \(title) has non-empty frame", timeout: timeout) {
-            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 {
-                chosenMenu = winMenu
-                return true
-            }
-            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 {
-                chosenMenu = appMenu
-                return true
-            }
-            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
-        }
-        if let item = chosenMenu {
-            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        } else {
-            buttonItem.click()
-        }
-    }
-
-    func clickOptionalPopoverMenuItem(_ title: String, timeout: TimeInterval = 5) -> Bool {
-        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
-        let winMenu = mainWindow.menuItems.matching(pred).firstMatch
-        let appMenu = app.menuItems.matching(pred).firstMatch
-        let buttonItem = buttonMatching(title)
-        var chosenMenu: XCUIElement?
-        guard poll(timeout: timeout, condition: {
-            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 {
-                chosenMenu = winMenu
-                return true
-            }
-            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 {
-                chosenMenu = appMenu
-                return true
-            }
-            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
-        }) else { return false }
-        if let item = chosenMenu {
-            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        } else {
-            buttonItem.click()
-        }
-        return true
-    }
-
     func focusAndType(_ element: XCUIElement, _ value: String, clearFirst: Bool = false) {
         wait("Input element exists and is hittable", timeout: 15) {
             guard element.exists && element.isEnabled else { return false }

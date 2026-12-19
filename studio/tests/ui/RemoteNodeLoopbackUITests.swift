@@ -483,16 +483,4 @@ final class RemoteNodeLoopbackUITests: StudioUITestCase {
             if abs(element.frame.minY - f.minY) < 0.5 { return }
         }
     }
-
-    private func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
-        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
-        let winMenu = mainWindow.menuItems.matching(pred).firstMatch, appMenu = app.menuItems.matching(pred).firstMatch, buttonItem = buttonMatching(title)
-        var chosenMenu: XCUIElement?
-        wait("Menu item \(title) has non-empty frame", timeout: timeout) {
-            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 { chosenMenu = winMenu; return true }
-            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 { chosenMenu = appMenu; return true }
-            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
-        }
-        if let item = chosenMenu { item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click() } else { buttonItem.click() }
-    }
 }

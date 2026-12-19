@@ -187,6 +187,77 @@ class StudioUITestCase: XCTestCase {
 
     func revealBeforeClick(_ element: XCUIElement) { revealIfNeeded(element) }
 
+    func waitForElementFrameToSettle(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 1.5,
+        sampleInterval: TimeInterval = 0.06,
+        tolerance: CGFloat = 0.5
+    ) {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var lastFrame: CGRect?
+        var stableIntervals = 0
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            guard element.exists else { return }
+            let frame = element.frame
+            if frame.width > 1 && frame.height > 1
+                && frame.origin.x.isFinite && frame.origin.y.isFinite
+                && frame.width.isFinite && frame.height.isFinite {
+                if let prev = lastFrame,
+                   abs(frame.minX - prev.minX) < tolerance,
+                   abs(frame.minY - prev.minY) < tolerance,
+                   abs(frame.width - prev.width) < tolerance,
+                   abs(frame.height - prev.height) < tolerance {
+                    stableIntervals += 1
+                    if stableIntervals >= 2 { return }
+                } else {
+                    stableIntervals = 0
+                }
+                lastFrame = frame
+            } else {
+                lastFrame = nil
+                stableIntervals = 0
+            }
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if remaining <= 0 { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(min(sampleInterval, remaining)))
+        }
+    }
+
+    func clickPopoverMenuItem(_ title: String, timeout: TimeInterval = 10) {
+        if !clickOptionalPopoverMenuItem(title, timeout: timeout) {
+            XCTFail("Menu item \(title) has non-empty frame")
+        }
+    }
+
+    func clickOptionalPopoverMenuItem(_ title: String, timeout: TimeInterval = 5) -> Bool {
+        let pred = NSPredicate(format: "title == %@ OR label == %@", title, title)
+        let winMenu = mainWindow.menuItems.matching(pred).firstMatch
+        let appMenu = app.menuItems.matching(pred).firstMatch
+        let buttonItem = buttonMatching(title)
+        var chosenMenu: XCUIElement?
+        guard poll(timeout: timeout, condition: {
+            if winMenu.exists && winMenu.isEnabled && winMenu.frame.width > 1 && winMenu.frame.height > 1 {
+                chosenMenu = winMenu
+                return true
+            }
+            if appMenu.exists && appMenu.isEnabled && appMenu.frame.width > 1 && appMenu.frame.height > 1 {
+                chosenMenu = appMenu
+                return true
+            }
+            return buttonItem.exists && buttonItem.isEnabled && buttonItem.isHittable
+        }) else { return false }
+        if let item = chosenMenu {
+            // Wait for popover entrance animation (e.g. MotionMenu slide/squash) to settle
+            // so the synthesized click does not land on an obsolete mid-animation frame.
+            waitForElementFrameToSettle(item)
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        } else {
+            waitForElementFrameToSettle(buttonItem)
+            buttonItem.click()
+        }
+        return true
+    }
+
     func click(_ label: String, timeout: TimeInterval? = nil) {
         let button = buttonMatching(label)
         wait("Button \(label) exists, is enabled, and becomes hittable", timeout: timeout ?? defaultClickTimeout) {
