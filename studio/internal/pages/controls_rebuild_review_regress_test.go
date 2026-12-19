@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/design"
 	"inferyard/studio/internal/l10n"
 )
 
@@ -196,6 +197,124 @@ func TestTruncatedBenchmarkTaskRowLiveTooltipAndAXDescriptionUpdateLocally(t *te
 		}
 		if s.revSig().Peek() != revBefore || hub.rev.Peek() != hubBefore {
 			t.Fatalf("live wide subtitle tick bumped rev: uiRev %d->%d hubRev %d->%d", revBefore, s.revSig().Peek(), hubBefore, hub.rev.Peek())
+		}
+		assertNoOwnedWrites(t, tt)
+	})
+
+	t.Run("hovered_row_hides_tooltip_when_tick_untruncates_text", func(t *testing.T) {
+		s := readyState("benchmarks")
+		s.nodes.activeID = core.LocalNodeID
+		var hub *windowSignalHub
+		var task core.RunTask
+		var title string
+		colW := ui.NewSignal[float32](900)
+
+		prev := design.MotionInstant()
+		defer design.SetMotionInstant(prev)
+
+		tt := ui.NewTesterWith(func() {
+			design.SetMotionInstant(false)
+			hub = activeWindowHub()
+			s.attachWindowHub(hub)
+			if task.TaskId == "" {
+				// Start at 1m57s so after initial settle it formats "1m 58s" / "1 分 58 秒",
+				// and advancing ~2-3s crosses 2m0s ("2m" / "2 分") where the shorter string fits.
+				start := ui.Current().Now().Add(-117 * time.Second).Format(time.RFC3339Nano)
+				task = core.RunTask{
+					TaskId: "live-untrunc", State: "running", Kind: "context_speed", StartedAt: &start,
+					ContextSpeed: &core.ContextSpeedTask{
+						Model: "Qwen3-8B", Engine: "llama-cpp-prism · b12368", Context: 8192, Stage: "measuring", Completed: 2,
+					},
+				}
+				title = benchmarkTaskTitle(task)
+			}
+			ui.Themed(studioTheme).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(255, 255, 255)), style.Padding(24)).Children(func() {
+				ui.DynamicOn(colW.Get, func(w float32) {
+					ui.Column().Style(style.Width(w)).Children(func() {
+						s.renderBenchmarkTaskRowWithLookup(task, sweepRunLookup{})
+					})
+				})
+			})
+		}, 980, 260, ui.TesterOptions{})
+		defer tt.Close()
+		tt.Frame()
+		tt.Frame()
+
+		// Find the narrowest step where the initial 1m57s subtitle just truncates so the test
+		// is deterministic across macOS, Linux, and Windows font metrics.
+		row := func() ui.AccessInfo { return requireRole(t, tt, ui.RoleButton, title) }
+		foundCutoff := false
+		for w := float32(900); w >= 220; w -= 6 {
+			colW.Set(w)
+			tt.Frame()
+			if row().Description != "" {
+				foundCutoff = true
+				break
+			}
+		}
+		if !foundCutoff {
+			t.Fatal("failed to find truncation cutoff width for running benchmark row")
+		}
+
+		findTooltip := func() (ui.AccessInfo, bool) {
+			for _, a := range tt.AccessAll() {
+				if a.Role == ui.RoleTooltip {
+					return a, true
+				}
+			}
+			return ui.AccessInfo{}, false
+		}
+
+		countDarkPixels := func(im *image.RGBA, r ui.Rect) int {
+			if im == nil {
+				return 0
+			}
+			b := im.Bounds()
+			x0, y0 := max(b.Min.X, int(r.X)), max(b.Min.Y, int(r.Y))
+			x1, y1 := min(b.Max.X, int(r.X+r.W)), min(b.Max.Y, int(r.Y+r.H))
+			n := 0
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					c := im.RGBAAt(x, y)
+					if c.A == 255 && c.R < 60 && c.G < 60 && c.B < 80 {
+						n++
+					}
+				}
+			}
+			return n
+		}
+
+		// Hold width fixed, hover row, verify tooltip opens and paints dark background.
+		revBefore, hubBefore := s.revSig().Peek(), hub.rev.Peek()
+		b := row().Bounds
+		tt.MoveTo(ui.Point{X: b.X + 8, Y: b.Y + 12})
+		settleAnim(tt, 900*time.Millisecond)
+
+		if row().Description == "" {
+			t.Fatal("expected non-empty Description while hovered row is truncated")
+		}
+		tip0, ok := findTooltip()
+		if !ok {
+			t.Fatal("expected RoleTooltip to appear while hovered row is truncated")
+		}
+		if dark := countDarkPixels(tt.Image(), tip0.Bounds); dark < 50 {
+			t.Fatalf("expected dark tooltip surface inside %v, got %d pixels", tip0.Bounds, dark)
+		}
+
+		// Natural elapsed tick crosses 2m0s (~120s) without moving pointer or resizing:
+		// shorter subtitle now fits, so Description clears AND visible tooltip pill disappears.
+		settleAnim(tt, 2600*time.Millisecond)
+		if desc := row().Description; desc != "" {
+			t.Fatalf("expected Description to clear when 2m subtitle fits, got %q", desc)
+		}
+		if tip1, still := findTooltip(); still {
+			t.Fatalf("empty tooltip remained visible after subtitle stopped truncating: %+v", tip1)
+		}
+		if dark := countDarkPixels(tt.Image(), tip0.Bounds); dark != 0 {
+			t.Fatalf("dark empty tooltip pill remained painted inside %v after untruncation: darkPixels=%d", tip0.Bounds, dark)
+		}
+		if s.revSig().Peek() != revBefore || hub.rev.Peek() != hubBefore {
+			t.Fatalf("untruncation tick bumped rev: uiRev %d->%d hubRev %d->%d", revBefore, s.revSig().Peek(), hubBefore, hub.rev.Peek())
 		}
 		assertNoOwnedWrites(t, tt)
 	})

@@ -57,6 +57,14 @@ func TestPagesRebuildGuardrailsRejectViolations(t *testing.T) {
 			src: `package pages; func good(c, sig any, open *bool, sel *string) {
 	c.After(1, func() { sig.Set(true) }); staggerColumn("stable-list", 8, func(items any) {})
 	drawer(open, drawerOptions{}, nil); _ = studioSelect(sel)
+	notify := func() { sig.Set(true) }; c.After(1, notify); c.After(1, func() { notify() })
+}`,
+		},
+		{
+			name: "rejects_shadowed_local_closure_calling_global_notify", rel: "studio/internal/pages/bad_shadow.go", want: 2, wantSubstr: "liveElapsedSignal",
+			src: `package pages; func bad(c, s any) {
+	notify := func() { s.notify() }; c.After(1, notify)
+	notify2 := func() { notifyActiveView() }; c.After(1, func() { notify2() })
 }`,
 		},
 	}

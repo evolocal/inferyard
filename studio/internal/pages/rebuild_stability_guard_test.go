@@ -229,37 +229,42 @@ func inspectAfterCallback(
 	fset *token.FileSet, rel, base, fnName string, cb ast.Expr,
 	localClosures map[string]*ast.FuncLit, visited map[string]bool, res *pagesScanResult,
 ) {
-	if name, _ := unwrapPagesCallName(cb); forbiddenAfterNotifyCalls[name] {
-		key := afterTimerAllowKey{file: base, funcName: fnName, callee: name}
-		if _, ok := afterTimerNotifyAllowlist[key]; ok {
-			res.afterAllowHits[key]++
-		} else {
-			res.violations = append(res.violations, fmt.Sprintf(
-				"%s:%d: After(...) callback in %s calls global %s(); use liveElapsedSignal or a local *ui.Signal[T] instead",
-				rel, fset.Position(cb.Pos()).Line, fnName, name,
-			))
-		}
-		return
-	}
 	var body ast.Node
 	switch v := cb.(type) {
 	case *ast.FuncLit:
 		body = v.Body
 	case *ast.Ident:
-		if visited[v.Name] {
-			return
-		}
-		visited[v.Name] = true
 		if fl, ok := localClosures[v.Name]; ok {
+			if visited[v.Name] {
+				return
+			}
+			visited[v.Name] = true
 			body = fl.Body
 		}
 	}
 	if body == nil {
+		if name, _ := unwrapPagesCallName(cb); forbiddenAfterNotifyCalls[name] {
+			key := afterTimerAllowKey{file: base, funcName: fnName, callee: name}
+			if _, ok := afterTimerNotifyAllowlist[key]; ok {
+				res.afterAllowHits[key]++
+			} else {
+				res.violations = append(res.violations, fmt.Sprintf(
+					"%s:%d: After(...) callback in %s calls global %s(); use liveElapsedSignal or a local *ui.Signal[T] instead",
+					rel, fset.Position(cb.Pos()).Line, fnName, name,
+				))
+			}
+		}
 		return
 	}
 	ast.Inspect(body, func(n ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
+			return true
+		}
+		if id, ok := call.Fun.(*ast.Ident); ok && localClosures[id.Name] != nil {
+			if !visited[id.Name] {
+				inspectAfterCallback(fset, rel, base, fnName, id, localClosures, visited, res)
+			}
 			return true
 		}
 		if name, _ := unwrapPagesCallName(call.Fun); forbiddenAfterNotifyCalls[name] {
@@ -273,9 +278,6 @@ func inspectAfterCallback(
 				))
 			}
 			return true
-		}
-		if id, ok := call.Fun.(*ast.Ident); ok && localClosures[id.Name] != nil && !visited[id.Name] {
-			inspectAfterCallback(fset, rel, base, fnName, id, localClosures, visited, res)
 		}
 		return true
 	})
