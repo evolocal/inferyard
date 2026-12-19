@@ -236,15 +236,16 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
-          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release
+          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
           MACOS_SIGNED: ${{ steps.macos_sign.outputs.enabled }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: bash ../tools/verify_macos_dmg.sh
       - name: Detach macOS DMG
         if: ${{ always() && matrix.target == 'darwin-arm64' }}
         shell: bash
-        run: |
-          if hdiutil info | grep -Fq "$RUNNER_TEMP/inferyard-studio-release"; then hdiutil detach "$RUNNER_TEMP/inferyard-studio-release"; fi
+        env:
+          MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bash ../tools/detach_macos_dmg.sh
       - name: Clean up macOS signing environment
         if: ${{ always() && matrix.target == 'darwin-arm64' && steps.macos_sign.outputs.state_dir != '' }}
         shell: bash

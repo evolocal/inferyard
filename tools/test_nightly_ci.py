@@ -8,7 +8,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 from types import TracebackType
@@ -173,6 +172,7 @@ class NightlyCITests(unittest.TestCase):
         nightly_text = (REPO_ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
         macos_text = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8")
         cli_smoke_text = (REPO_ROOT / "tools/ci_cli_smoke.sh").read_text(encoding="utf-8")
+        detach_text = (REPO_ROOT / "tools/detach_macos_dmg.sh").read_text(encoding="utf-8")
 
         self.assertNotIn("\n  schedule:\n", nightly_text)
         for snippet in (
@@ -182,6 +182,8 @@ class NightlyCITests(unittest.TestCase):
             "verify_windows_installer.ps1",
             "scripts/install.sh",
             "bash tools/ci_cli_smoke.sh",
+            "id: env_ready",
+            "steps.env_ready.conclusion == 'success'",
         ):
             self.assertIn(snippet, nightly_text)
 
@@ -191,14 +193,19 @@ class NightlyCITests(unittest.TestCase):
             "run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...",
             "go test -race ./internal/hostlock ./internal/runtime",
             "bash ../tools/verify_macos_dmg.sh",
-            "hdiutil detach",
-            "hdiutil detach -force",
+            "bash ../tools/detach_macos_dmg.sh",
             "bash tools/ci_cli_smoke.sh",
             "bash tools/ci_macos_model_e2e.sh",
             "bash ../tools/ci_macos_release_ui.sh",
             "always() && !cancelled()",
+            "id: env_ready",
+            "id: release_e2e",
+            "steps.release_e2e.conclusion == 'success'",
         ):
             self.assertIn(snippet, macos_text)
+
+        for snippet in ("hdiutil detach", "hdiutil detach -force"):
+            self.assertIn(snippet, detach_text)
 
         for snippet in ("--bundle zh-os-ops", "./cmd/inferyardd", "bundles verify", "catalog verify"):
             self.assertIn(snippet, cli_smoke_text)
@@ -229,6 +236,8 @@ class NightlyCITests(unittest.TestCase):
         if os.name != "posix":
             self.skipTest("bash DMG cleanup script test requires POSIX")
         workflow_text = (REPO_ROOT / ".github/workflows/nightly-macos.yml").read_text(encoding="utf-8")
+        release_text = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        detach_script = REPO_ROOT / "tools/detach_macos_dmg.sh"
         expected_mount_env = (
             "MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-nightly-dmg-"
             "${{ github.run_id }}-${{ github.run_attempt }}"
@@ -238,17 +247,21 @@ class NightlyCITests(unittest.TestCase):
             2,
             "DMG smoke and cleanup steps must share the same per-run unique MOUNT_POINT",
         )
-        lines = workflow_text.splitlines()
-        start = lines.index("      - name: Clean up macOS DMG packaging smoke")
-        run_idx = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "run: |")
-        body_lines: list[str] = []
-        for line in lines[run_idx + 1:]:
-            if line and not line.startswith("          "):
-                break
-            body_lines.append(line)
-        script = textwrap.dedent("\n".join(body_lines))
+        self.assertIn("bash ../tools/detach_macos_dmg.sh", workflow_text)
+        self.assertIn("rm -rf build/darwin-arm64 dist/studio-darwin-arm64", workflow_text)
 
-        def run_case(mode: str) -> tuple[int, list[str], bool, bool]:
+        expected_release_mount_env = (
+            "MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-release-dmg-"
+            "${{ github.run_id }}-${{ github.run_attempt }}"
+        )
+        self.assertEqual(
+            release_text.count(expected_release_mount_env),
+            2,
+            "Release DMG verify and detach steps must share the same per-run unique MOUNT_POINT",
+        )
+        self.assertIn("bash ../tools/detach_macos_dmg.sh", release_text)
+
+        def run_case(mode: str) -> tuple[int, list[str], bool]:
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 bin_dir = root / "bin"
@@ -256,8 +269,7 @@ class NightlyCITests(unittest.TestCase):
                 temp_dir = root / "temp"
                 mount_dir = temp_dir / "inferyard-studio-nightly-dmg-50425407705-1"
                 bin_dir.mkdir()
-                (work_dir / "build" / "darwin-arm64").mkdir(parents=True)
-                (work_dir / "dist" / "studio-darwin-arm64").mkdir(parents=True)
+                work_dir.mkdir(parents=True)
                 mount_dir.mkdir(parents=True)
                 log_file = root / "calls.log"
                 state_file = root / "detach_count"
@@ -311,7 +323,7 @@ class NightlyCITests(unittest.TestCase):
                 env["STUB_COUNT"] = str(state_file)
                 env["STUB_MODE"] = mode
                 res = subprocess.run(
-                    ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                    ["bash", "--noprofile", "--norc", str(detach_script)],
                     cwd=work_dir,
                     env=env,
                     capture_output=True,
@@ -319,41 +331,66 @@ class NightlyCITests(unittest.TestCase):
                     check=False,
                 )
                 calls = log_file.read_text(encoding="utf-8").splitlines() if log_file.exists() else []
-                cleaned = not (work_dir / "build" / "darwin-arm64").exists() and not (work_dir / "dist" / "studio-darwin-arm64").exists()
                 mount_removed = not mount_dir.exists()
-                return res.returncode, calls, cleaned, mount_removed
+                return res.returncode, calls, mount_removed
 
-        rc, calls, cleaned, mount_removed = run_case("transient_busy")
-        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        rc, calls, mount_removed = run_case("transient_busy")
+        self.assertEqual((rc, mount_removed), (0, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 3)
         self.assertFalse(any("-force" in c for c in calls))
 
-        rc, calls, cleaned, mount_removed = run_case("persistent_busy")
-        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        rc, calls, mount_removed = run_case("persistent_busy")
+        self.assertEqual((rc, mount_removed), (0, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:") and "-force" not in c), 5)
         self.assertEqual(sum(1 for c in calls if "-force" in c), 1)
 
-        rc, calls, cleaned, mount_removed = run_case("big_info")
-        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        rc, calls, mount_removed = run_case("big_info")
+        self.assertEqual((rc, mount_removed), (0, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 1)
 
-        rc, calls, cleaned, mount_removed = run_case("resolved_path")
-        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        rc, calls, mount_removed = run_case("resolved_path")
+        self.assertEqual((rc, mount_removed), (0, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 1)
 
-        rc, calls, cleaned, mount_removed = run_case("sibling_mount_only")
-        self.assertEqual((rc, cleaned, mount_removed), (0, True, True))
+        rc, calls, mount_removed = run_case("sibling_mount_only")
+        self.assertEqual((rc, mount_removed), (0, True))
         self.assertEqual(sum(1 for c in calls if c.startswith("hdiutil:detach:")), 0)
 
-        rc, calls, cleaned, mount_removed = run_case("info_fail")
+        rc, calls, mount_removed = run_case("info_fail")
         self.assertNotEqual(rc, 0)
-        self.assertFalse(cleaned)
         self.assertFalse(mount_removed)
 
-        rc, calls, cleaned, mount_removed = run_case("force_fail")
+        rc, calls, mount_removed = run_case("force_fail")
         self.assertEqual(rc, 16)
-        self.assertFalse(cleaned)
         self.assertFalse(mount_removed)
+
+    def test_pr_workflows_cover_windows_fast_checks_and_expanded_race(self) -> None:
+        studio_check_text = (REPO_ROOT / ".github/workflows/studio-check.yml").read_text(encoding="utf-8")
+        package_check_text = (REPO_ROOT / ".github/workflows/package-check.yml").read_text(encoding="utf-8")
+
+        for snippet in (
+            "scope:",
+            "windows-fast:",
+            "runs-on: windows-2025",
+            "./internal/localnode",
+            "./internal/remotenode",
+            "./internal/transfer",
+            "../internal/hostlock",
+            "../internal/runtime",
+            "../internal/store",
+            "./cmd/inferyardd",
+            "./internal/supervisor/...",
+            "--package ./internal/pages",
+        ):
+            self.assertIn(snippet, studio_check_text)
+
+        for snippet in (
+            "runs-on: windows-2025",
+            "discover -s scripts -p 'test_*.py'",
+            "discover -s studio/scripts -p 'test_*.py'",
+            "discover -s studio/tests/ui -p 'test_*.py'",
+        ):
+            self.assertIn(snippet, package_check_text)
 
 
 if __name__ == "__main__":

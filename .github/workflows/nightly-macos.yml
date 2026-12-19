@@ -51,7 +51,12 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
+      - name: Mark macOS toolchain ready
+        id: env_ready
+        shell: bash
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Run Go core and CLI test suite
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: |
           echo "Repro: mise run test:go-core"
@@ -59,15 +64,23 @@ jobs:
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
       - name: Build and smoke-test standalone Go inferyard & inferyardd binaries
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: bash tools/ci_cli_smoke.sh
-      - name: Studio full unit, headless UI, installer, and Python tooling tests
+      - name: Studio unit and headless UI tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: mise run test:studio:all && mise run test:tools"
+          echo "Repro: mise run test:studio:all"
           mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
           mise exec -- go test -tags release,mygo_noinspector . -count=1
+      - name: Installer and Python tooling tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:tools"
           sh -n ../scripts/install.sh
           bash -n ../scripts/install.sh
           mise exec -- python -m unittest discover -s ../scripts -p 'test_*.py'
@@ -75,14 +88,16 @@ jobs:
           mise exec -- python -m unittest discover -s ../tools -p 'test_*.py'
           mise exec -- python -m unittest discover -s tests/ui -p 'test_*.py'
       - name: Run macOS core Go race-detector tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         env:
           CGO_ENABLED: "1"
         run: |
-          echo "Repro: CGO_ENABLED=1 mise exec -- go test -race ./internal/hostlock ./internal/runtime -count=1"
-          mise exec -- go test -race ./internal/hostlock ./internal/runtime -count=1 -timeout 5m
-          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp -count=1 -timeout 10m
+          echo "Repro: CGO_ENABLED=1 mise exec -- go test -race ./internal/hostlock ./internal/runtime ./internal/store -count=1"
+          mise exec -- go test -race ./internal/hostlock ./internal/runtime ./internal/store -count=1 -timeout 5m
+          mise exec -- go test -C studio -race ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/mcp ./internal/transfer -count=1 -timeout 10m
       - name: Unsigned macOS DMG packaging smoke
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         env:
@@ -110,58 +125,27 @@ jobs:
         env:
           MOUNT_POINT: ${{ runner.temp }}/inferyard-studio-nightly-dmg-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          mount_point="${MOUNT_POINT:?MOUNT_POINT is required}"
-          real_mount_point="$mount_point"
-          if [ -d "$mount_point" ]; then
-            real_mount_point="$(cd "$mount_point" && pwd -P)"
-          fi
-          is_mounted() {
-            awk -v mp="$mount_point" -v rmp="$real_mount_point" '
-              function matches(line, target,    pos, prev) {
-                pos = length(line) - length(target)
-                if (pos >= 1 && substr(line, pos + 1) == target) {
-                  prev = substr(line, pos, 1)
-                  return (prev == "\t" || prev == " ")
-                }
-                return 0
-              }
-              matches($0, mp) || matches($0, rmp) { found = 1; exit 0 }
-              END { exit(found ? 0 : 1) }
-            ' <<< "$1"
-          }
-          info="$(hdiutil info)"
-          if is_mounted "$info"; then
-            detached=0
-            for _ in 1 2 3 4 5; do
-              if hdiutil detach "$mount_point"; then
-                detached=1
-                break
-              fi
-              sleep 1
-              info="$(hdiutil info)"
-              if ! is_mounted "$info"; then
-                detached=1
-                break
-              fi
-            done
-            if [ "$detached" -ne 1 ]; then
-              hdiutil detach -force "$mount_point"
-            fi
-          fi
-          rmdir "$mount_point" 2>/dev/null || true
+          bash ../tools/detach_macos_dmg.sh
           rm -rf build/darwin-arm64 dist/studio-darwin-arm64
       - name: Run Studio boundary e2e
         id: studio_e2e
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
           echo "Repro: mise run test:studio:e2e"
           mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
+      - name: Generate real E2E report for release UI smoke
+        id: release_e2e
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
           rm -rf "$RUNNER_TEMP/release-e2e"
           INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
       - name: Check macOS host lock for model e2e
         id: host_lock
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         shell: bash
         run: |
           if [ "${{ inputs.is_self_hosted }}" != "true" ]; then
@@ -206,7 +190,7 @@ jobs:
           retention-days: 7
       - name: Check macOS desktop availability for native UI E2E
         id: ui_desktop
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
@@ -253,7 +237,7 @@ jobs:
         shell: bash
         run: mise exec -- python tests/ui/run_release.py --build-only
       - name: Run production release app UI smoke
-        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' && steps.studio_e2e.conclusion == 'success' }}
+        if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' && steps.release_e2e.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: bash ../tools/ci_macos_release_ui.sh

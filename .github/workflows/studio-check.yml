@@ -44,6 +44,67 @@ concurrency:
 env:
   CGO_ENABLED: "0"
 jobs:
+  scope:
+    name: detect cross-platform test scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      windows_go: ${{ steps.changes.outputs.windows_go }}
+      windows_pages: ${{ steps.changes.outputs.windows_pages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - name: Determine Windows PR fast-check scope
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "windows_go=true" >> "$GITHUB_OUTPUT"
+            echo "windows_pages=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          changed=""
+          if [ -n "$base_sha" ]; then
+            if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$base_sha" || true
+            fi
+            if git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+              changed="$(git diff --name-only "$base_sha" HEAD)"
+            else
+              echo "Unable to resolve base commit $base_sha; defaulting to full Windows fast scope."
+              echo "windows_go=true" >> "$GITHUB_OUTPUT"
+              echo "windows_pages=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            echo "windows_go=true" >> "$GITHUB_OUTPUT"
+            echo "windows_pages=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          win_go=false
+          win_pages=false
+          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|assets_embed\.go|cmd/|internal/|studio/[^/]+\.go$|studio/(cmd|internal)/|\.github/workflows/studio-check\.yml|mise\.toml)'; then
+            win_go=true
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(go\.mod|go\.sum|studio/[^/]+\.go$|studio/internal/(pages|design|icons|dots|l10n|mygol10n)/|\.github/workflows/studio-check\.yml)'; then
+            win_pages=true
+          fi
+          echo "windows_go=$win_go" >> "$GITHUB_OUTPUT"
+          echo "windows_pages=$win_pages" >> "$GITHUB_OUTPUT"
+
   unit:
     name: studio lint & build (ubuntu-24.04)
     runs-on: ubuntu-24.04
@@ -111,7 +172,7 @@ jobs:
           CGO_ENABLED: "1"
         run: >-
           mise exec -- go test -race
-          . ./internal/core/... ./internal/mcp ./internal/remote ../internal/evidence ./internal/inferyard ./internal/desktop ./internal/l10n
+          . ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer ./internal/mcp ./internal/remote ../internal/evidence ../internal/hostlock ../internal/runtime ../internal/store ./internal/inferyard ./internal/desktop ./internal/l10n
           -count=1 -timeout 10m
       - name: Cross-compile all release targets
         working-directory: studio
@@ -124,9 +185,10 @@ jobs:
             goarch="${target#*/}"
             log=$(mktemp); logs+=("$log")
             (
-              echo "Building $goos/$goarch (default and release)..."
+              echo "Building $goos/$goarch (default, release, and inferyardd)..."
               GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null .
               GOOS="$goos" GOARCH="$goarch" mise exec -- go build -tags release,mygo_noinspector -o /dev/null .
+              GOOS="$goos" GOARCH="$goarch" mise exec -- go build -o /dev/null ./cmd/inferyardd
             ) >"$log" 2>&1 &
             pids+=($!)
           done
@@ -197,3 +259,44 @@ jobs:
           --race
           --batch-size 3
           --timeout 10m
+
+  windows-fast:
+    name: studio windows fast (windows-2025)
+    needs: scope
+    if: needs.scope.outputs.windows_go == 'true' || needs.scope.outputs.windows_pages == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Cache Go modules and build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/AppData/Local/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-
+      - name: Mark toolchain ready
+        id: env_ready
+        shell: bash
+        run: echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Windows OS-sensitive Go core & backend unit tests
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_go == 'true' }}
+        shell: bash
+        run: |
+          mise exec -- go test -count=1 ./internal/supervisor/... ./internal/store ./internal/evidence ./internal/runtime ./internal/platforms ./internal/preparation
+          mise exec -- go test -C studio -count=1 ./internal/core/... ./internal/localnode ./internal/remotenode ./internal/transfer
+      - name: Windows Studio headless UI layout tests (DirectWrite)
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' && needs.scope.outputs.windows_pages == 'true' }}
+        working-directory: studio
+        shell: bash
+        run: >-
+          mise exec -- python scripts/run_go_test_parallel.py
+          --package ./internal/pages
