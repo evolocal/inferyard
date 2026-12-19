@@ -225,6 +225,7 @@ func TestCreateContextSpeedCandidatePlatformsAndMerging(t *testing.T) {
 			ExtraArgs:     []string{"-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "1024", "-t", "8"},
 			System:        "Darwin",
 			Arch:          "arm64",
+			DarwinNoMetal: BoolPtr(false),
 			EnvSnapshot:   fakeEnv,
 			HardwareProbe: fakeHW,
 			VersionProbe:  fakeVer,
@@ -249,6 +250,41 @@ func TestCreateContextSpeedCandidatePlatformsAndMerging(t *testing.T) {
 		cond := loaded.Config["conditions"].(map[string]any)
 		if cond["threads"] != int64(8) || cond["context_size"] != int64(65536) {
 			t.Fatalf("expected reconciled threads=8 & ctx=65536, got %+v", cond)
+		}
+	})
+
+	t.Run("darwin arm64 without metal falls back to cpu backend", func(t *testing.T) {
+		binDir := filepath.Join(tmp, "eng-mac-vm")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		binPath := filepath.Join(binDir, "llama-server")
+		if err := os.WriteFile(binPath, []byte("fake-mac-bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(binDir, "libggml-metal.dylib"), []byte("fake-metal"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := CreateContextSpeedCandidate(context.Background(), ContextSpeedCandidateOptions{
+			EnginePath:    binPath,
+			ModelPath:     modelPath,
+			ContextSize:   65536,
+			Port:          48860,
+			OutDir:        filepath.Join(tmp, "out-mac-vm"),
+			ResultsDir:    filepath.Join(tmp, "res-mac-vm"),
+			System:        "Darwin",
+			Arch:          "arm64",
+			DarwinNoMetal: BoolPtr(true),
+			EnvSnapshot:   fakeEnv,
+			HardwareProbe: fakeHW,
+			VersionProbe:  fakeVer,
+		})
+		if err != nil {
+			t.Fatalf("CreateContextSpeedCandidate darwin without metal: %v", err)
+		}
+		if res.Backend != "cpu" {
+			t.Fatalf("expected cpu backend when DarwinNoMetal=true, got %q", res.Backend)
 		}
 	})
 
