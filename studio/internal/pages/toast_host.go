@@ -71,6 +71,9 @@ func (s *viewState) enqueueToast(spec toastSpec) {
 
 func (s *viewState) enqueueSimpleToast(id string, kind toastKind, title string, duration time.Duration) {
 	if title = strings.TrimSpace(title); title != "" {
+		if kind == toastKindDanger {
+			s.recordFeedbackEventForNode(s.requestedNodeID(), "toast.error", "")
+		}
 		s.enqueueToast(toastSpec{ID: id, Kind: kind, Title: title, Duration: duration})
 	}
 }

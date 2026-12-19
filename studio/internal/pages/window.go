@@ -148,6 +148,9 @@ func (s *viewState) applyBusWakeUpdate(ctx context.Context, u busWakeUpdate) {
 
 func (s *viewState) handleEventBusWake(ctx context.Context, cursor uint64) (uint64, bool) {
 	events, reset, next := s.service.Bus.After(cursor)
+	if len(events) > 0 {
+		s.recordBusEventsForFeedback(events)
+	}
 	if s.windowHidden.Load() {
 		if len(events) > 0 || reset {
 			s.recordHiddenWake(events, reset)
@@ -220,9 +223,9 @@ func canonicalPageID(page string) string {
 func pageID(page string) string { return canonicalPageID(page) }
 
 type viewState struct {
-	ctx     context.Context
-	service *core.Service
-	shell   *sidebar.Shell
+	ctx       context.Context
+	service   *core.Service
+	shell     *sidebar.Shell
 	win       *mygo.Window
 	hubMu     sync.Mutex
 	uiRev     *ui.Signal[uint64]

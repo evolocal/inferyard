@@ -67,6 +67,8 @@ type FeedbackDiagnostics struct {
 	Limitations   []string       `json:"limitations,omitempty"`
 	ErrorDetails  map[string]any `json:"error_details,omitempty"`
 	LogTail       string         `json:"log_tail,omitempty"`
+	Context       map[string]any `json:"context,omitempty"`
+	RecentEvents  []string       `json:"recent_events,omitempty"`
 }
 
 // FeedbackPayload matches the feedback-ticket.v1 wire contract.
@@ -113,6 +115,8 @@ type FeedbackDiagnosticsInput struct {
 	Limitations   []string
 	ErrorDetails  map[string]any
 	LogTail       string
+	Context       map[string]any
+	RecentEvents  []string
 }
 
 // SubmitFeedbackOptions configures optional user guard, HTTP client, and screenshots for SubmitFeedback.

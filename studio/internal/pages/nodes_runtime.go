@@ -54,6 +54,7 @@ func (s *viewState) selectViewNode(nodeID string) {
 		return
 	}
 	s.nodes.activeID = nodeID
+	s.recordFeedbackEventForNode(nodeID, "node.switched", pick(core.CanonicalNodeID(nodeID) == core.LocalNodeID, "local", "remote"))
 	s.resetTargetTransientSelections()
 	if s.service == nil {
 		return

@@ -232,6 +232,7 @@ type overlaysViewState struct {
 	resumeSource               *core.RunSummary
 	resumeDiscardConfirm       bool
 	feedbackDialog             feedbackDialogState
+	feedbackEvents             feedbackBreadcrumbRing
 	imageLightbox              imageLightboxState
 	openDialog                 func(mygo.OpenDialogOptions) ([]string, error)
 	captureWindow              func() ([]byte, error)

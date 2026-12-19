@@ -237,6 +237,10 @@ func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *core.
 		hw = community.ExtractFeedbackHardware(map[string]any(snapObj))
 	}
 
+	var recentEvents []string
+	if s.feedbackMatchesActiveNode(node, isLocal) {
+		recentEvents = s.feedbackRecentEventsSnapshot(node.Record.NodeID)
+	}
 	in := community.FeedbackDiagnosticsInput{
 		Client:        community.FeedbackSourceStudio,
 		StudioVersion: studioVer,
@@ -250,6 +254,8 @@ func (s *viewState) buildStudioFeedbackDiagnostics(targetNodeID string, e *core.
 		CPU:           hw.CPU,
 		MemoryGB:      hw.MemoryGB,
 		GPUs:          hw.GPUs,
+		Context:       s.buildStudioFeedbackContext(node, isLocal),
+		RecentEvents:  recentEvents,
 	}
 	if e != nil {
 		headline, _, detailText, logTailText := resolveErrorBannerParts(e)
@@ -286,6 +292,12 @@ func cloneFeedbackDiagnostics(src *community.FeedbackDiagnostics) *community.Fee
 	}
 	if len(src.ErrorDetails) > 0 {
 		cp.ErrorDetails = maps.Clone(src.ErrorDetails)
+	}
+	if len(src.Context) > 0 {
+		cp.Context = maps.Clone(src.Context)
+	}
+	if len(src.RecentEvents) > 0 {
+		cp.RecentEvents = append([]string(nil), src.RecentEvents...)
 	}
 	return &cp
 }
