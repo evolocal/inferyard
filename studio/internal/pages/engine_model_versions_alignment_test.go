@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
@@ -267,6 +268,27 @@ func TestModelDrawerAndBatchPanelButtonAlignment(t *testing.T) {
 		}
 		for i := 1; i < len(badgeRights); i++ {
 			assertCloseFloat(t, "runnable badge rightX alignment", badgeRights[i], badgeRights[0], 0.5)
+		}
+	})
+
+	t.Run("themed_measure_matches_rendered_tabular_size_width", func(t *testing.T) {
+		var measured, colW float32
+		const sample = "609.82 MiB"
+		tt := renderThemed(func() {
+			tk := tokens()
+			measured = cachedMeasureTextWidth(sample, tk.Type.ShellDetail, 400, true)
+			colW = tabularSampleWidth("999.99 MiB", tk.Type.ShellDetail, 400)
+			ui.Row().Children(func() {
+				mutedNum(sample).Style(style.FontSize(tk.Type.ShellDetail), style.NoShrink(true), style.SingleLine(true))
+			})
+		}, 400, 120)
+		defer tt.Close()
+		settleFrames(tt)
+
+		rendered := requireFind(t, tt, sample)
+		assertCloseFloat(t, "cachedMeasureTextWidth vs rendered mutedNum width", measured, rendered.W, 0.5)
+		if rendered.W > colW {
+			t.Fatalf("rendered tabular size width %.2f exceeds tabularSampleWidth %.2f", rendered.W, colW)
 		}
 	})
 
