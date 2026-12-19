@@ -96,6 +96,29 @@ func sameDirPath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
+func appendWorkspaceRootSig(h io.Writer, ws string) {
+	info, err := os.Lstat(ws)
+	if err != nil {
+		if os.IsNotExist(err) {
+			_, _ = fmt.Fprintf(h, "ws|missing\n")
+		} else {
+			_, _ = fmt.Fprintf(h, "ws|err|%v\n", err)
+		}
+		return
+	}
+	_, _ = fmt.Fprintf(h, "ws|%d\n", info.Mode())
+	if target, tErr := filepath.EvalSymlinks(ws); tErr == nil {
+		_, _ = fmt.Fprintf(h, "ws->|%s\n", target)
+	} else {
+		_, _ = fmt.Fprintf(h, "ws->|err|%v\n", tErr)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if targetInfo, sErr := os.Stat(ws); sErr == nil {
+			_, _ = fmt.Fprintf(h, "ws->mode|%d\n", targetInfo.Mode())
+		}
+	}
+}
+
 func appendFileSig(h io.Writer, label, path string) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -227,7 +250,7 @@ func (s *Service) workspaceProgressSignature(u UserSettings) (string, bool) {
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "go-progress|v%d|%s|%s|%s|%s\n", iyprogress.ProgressVersion, Version, ws, res, rep)
-	appendFileSig(h, "ws", ws)
+	appendWorkspaceRootSig(h, ws)
 	appendFileSig(h, "ws/prep", filepath.Join(ws, "preparation.json"))
 	if !appendDirChildrenSigs(h, "bundles", filepath.Join(ws, "bundles")) ||
 		!appendTreeSigs(h, "preflight", filepath.Join(ws, "preflight")) ||
