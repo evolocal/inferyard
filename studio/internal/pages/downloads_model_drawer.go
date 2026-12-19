@@ -173,7 +173,6 @@ func (s *viewState) renderCatalogModelDrawerSource(opts catalogModelDrawerOpts, 
 					moreMenuButton(moreMenuOptions{
 						ID:      opts.drawerKey + "-source-more-" + entry.ID,
 						Tooltip: tr("common.more") + " · " + entry.ID,
-						Compact: true,
 						Items: []moreMenuItem{
 							{
 								Label:    tr("downloads.action.copy_sha256"),

@@ -72,17 +72,68 @@ func factGrid(items []factGridItem, opts ...factGridOptions) {
 	host := ui.Box().Style(style.Width(style.Fill), style.MinWidth(0))
 	cols := gridColumnsForWidth(containerWidth(host, hintW), minColW, gap, maxCols)
 	host.Children(func() {
+		t := tokens()
+		rowNeedsControlH := factGridRowNeedsControlHeight(items, cols)
 		ui.Box().Style(
 			style.Width(style.Fill),
 			style.MinWidth(0),
 			style.Columns(style.Repeat(cols, style.Fr(1))),
 			style.Gap(gap),
 		).Children(func() {
-			for _, item := range items {
-				renderFactGridCell(item, cols)
+			for i, item := range items {
+				var valueMinH float32
+				if rowNeedsControlH[i] {
+					valueMinH = t.Control.XS
+				}
+				renderFactGridCell(item, cols, valueMinH)
 			}
 		})
 	})
+}
+
+func factGridItemNeedsControlHeight(item factGridItem) bool {
+	if item.ValueNode != nil {
+		return true
+	}
+	copyTarget := strings.TrimSpace(cmp.Or(item.CopyText, item.Value))
+	return item.Copyable && copyTarget != ""
+}
+
+func factGridRowNeedsControlHeight(items []factGridItem, cols int) []bool {
+	need := make([]bool, len(items))
+	if cols <= 1 {
+		for i, item := range items {
+			need[i] = factGridItemNeedsControlHeight(item)
+		}
+		return need
+	}
+	rowStart, colUsed, rowNeed := 0, 0, false
+	flush := func(end int) {
+		if rowNeed {
+			for j := rowStart; j < end; j++ {
+				need[j] = true
+			}
+		}
+		rowStart, colUsed, rowNeed = end, 0, false
+	}
+	for i, item := range items {
+		span := 1
+		if item.FullWidth {
+			span = cols
+		}
+		if colUsed > 0 && colUsed+span > cols {
+			flush(i)
+		}
+		if factGridItemNeedsControlHeight(item) {
+			rowNeed = true
+		}
+		colUsed += span
+		if colUsed >= cols {
+			flush(i + 1)
+		}
+	}
+	flush(len(items))
+	return need
 }
 
 // factGridWell wraps factGrid inside a borderless pale-fill cardInsetWell
@@ -105,7 +156,7 @@ func factGridWell(items []factGridItem, opts ...factGridOptions) {
 	})
 }
 
-func renderFactGridCell(item factGridItem, cols int) {
+func renderFactGridCell(item factGridItem, cols int, valueMinH float32) {
 	t := tokens()
 	cellAttrs := []style.Attr{style.MinWidth(0), style.Gap(t.Space.Rel.Atomic)}
 	if item.FullWidth && cols > 1 {
@@ -121,7 +172,7 @@ func renderFactGridCell(item factGridItem, cols int) {
 			)
 			studioTooltipIfTruncated(lblEl, item.Label, item.Label, t.Type.Caption, false)
 		}
-		renderFactGridValue(item)
+		renderFactGridValue(item, valueMinH)
 		if item.Subtext != "" {
 			prettyText(item.Subtext).Style(
 				style.FontSize(t.Type.Caption),
@@ -132,14 +183,21 @@ func renderFactGridCell(item factGridItem, cols int) {
 	})
 }
 
-func renderFactGridValue(item factGridItem) {
+func renderFactGridValue(item factGridItem, valueMinH float32) {
 	t := tokens()
 	copyTarget := strings.TrimSpace(cmp.Or(item.CopyText, item.Value))
 	showCopy := item.Copyable && copyTarget != ""
+	inRow := item.Leading != nil || showCopy || valueMinH > 0
 
 	renderValueContent := func() {
 		if item.ValueNode != nil {
-			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Justify(style.Start)).Children(item.ValueNode)
+			rowAttrs := []style.Attr{style.MinWidth(0), style.Align(style.Center), style.Justify(style.Start)}
+			if inRow {
+				rowAttrs = append(rowAttrs, style.Grow(1))
+			} else {
+				rowAttrs = append(rowAttrs, style.Width(style.Fill))
+			}
+			ui.Row().Style(rowAttrs...).Children(item.ValueNode)
 			return
 		}
 		display := item.Value
@@ -152,8 +210,12 @@ func renderFactGridValue(item factGridItem) {
 			style.FontSize(t.Type.Body),
 			style.FontWeight(500),
 			style.TextColor(fg),
-			style.Grow(1),
 			style.MinWidth(0),
+		}
+		if inRow {
+			valAttrs = append(valAttrs, style.Grow(1))
+		} else {
+			valAttrs = append(valAttrs, style.Width(style.Fill))
 		}
 		if item.Monospace || hasDigit(display) {
 			valAttrs = append(valAttrs, style.FontFeatures("tnum"))
@@ -170,11 +232,15 @@ func renderFactGridValue(item factGridItem) {
 		}
 	}
 
-	if item.Leading == nil && !showCopy {
+	if !inRow {
 		renderValueContent()
 		return
 	}
-	ui.Row().Style(style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)).Children(func() {
+	rowAttrs := []style.Attr{style.Width(style.Fill), style.MinWidth(0), style.Align(style.Center), style.Gap(t.Space.Rel.Atomic)}
+	if valueMinH > 0 {
+		rowAttrs = append(rowAttrs, style.MinHeight(valueMinH))
+	}
+	ui.Row().Style(rowAttrs...).Children(func() {
 		if item.Leading != nil {
 			ui.Box().Style(style.Width(14), style.Height(14), style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Children(item.Leading)
 		}

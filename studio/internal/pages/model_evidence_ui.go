@@ -231,7 +231,7 @@ func (s *viewState) renderEngineUpdateAction(eng core.EngineAsset) {
 	}
 	if s.activeEngineUpdateTaskActive(eng, upd) {
 		inProgressLabel := tr(pick(repairOnly, "models.engine.action.repairing", "models.engine.action.updating"))
-		ui.Box().Label(inProgressLabel).Children(func() {
+		ui.Box().Label(inProgressLabel).Style(style.NoShrink(true), style.AlignSelf(style.Center)).Children(func() {
 			outlineIconButton(remixicon.CircleArrowUp, inProgressLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(true)
 		})
@@ -239,7 +239,7 @@ func (s *viewState) renderEngineUpdateAction(eng core.EngineAsset) {
 	}
 	if upd.CanOneClickUpdate() {
 		oneClickLabel := tr(pick(repairOnly, "models.engine.action.repair_components", "models.engine.action.one_click_update"))
-		ui.Box().Label(oneClickLabel).Children(func() {
+		ui.Box().Label(oneClickLabel).Style(style.NoShrink(true), style.AlignSelf(style.Center)).Children(func() {
 			primaryIconButton(remixicon.CircleArrowUp, oneClickLabel).
 				Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).
 				OnClick(func() {
@@ -252,7 +252,7 @@ func (s *viewState) renderEngineUpdateAction(eng core.EngineAsset) {
 	isHintCmd := strings.TrimSpace(upd.HintCommand) != ""
 	updateIcon := pick(isHintCmd, remixicon.Copy, remixicon.CircleArrowUp)
 	tooltipText := tr(pick(isHintCmd, "models.engine.action.copy_update_cmd", "models.engine.action.update"))
-	ui.Box().Label(tooltipText).Children(func() {
+	ui.Box().Label(tooltipText).Style(style.NoShrink(true), style.AlignSelf(style.Center)).Children(func() {
 		outlineIconButton(updateIcon, tooltipText).
 			Label(updateLabel).Description(targetLabel).Disabled(s.busy || !s.activeNodeOnline()).OnClick(func() {
 			if isHintCmd {

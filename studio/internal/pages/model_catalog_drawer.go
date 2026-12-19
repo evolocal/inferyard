@@ -29,7 +29,7 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 			})
 			if len(snap.PendingForHardware) > 0 {
 				cmdText := fmt.Sprintf("inferyard catalog plan-matrix --node %s --out pending-matrix.json", opts.nodeKey)
-				primaryButton(tr("models.catalog.batch.copy_cmd")).OnClick(func() {
+				primaryButton(tr("models.catalog.batch.copy_cmd")).Style(style.AlignSelf(style.Center)).OnClick(func() {
 					s.copyDownloadText(tr("models.catalog.batch.copy_cmd"), cmdText)
 					s.notify()
 				})
@@ -39,6 +39,7 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 			tertiaryCaption(tr("models.catalog.batch.empty"))
 			return
 		}
+		sizeColW := tabularSampleWidth("999.99 MiB", t.Type.ShellDetail, 400)
 		vStack(0, func() {
 			for i, item := range snap.PendingForHardware {
 				if i > 0 {
@@ -52,7 +53,9 @@ func (s *viewState) renderCatalogPendingBatchPanel(snap inferyard.ModelCatalogSn
 					smBadge(item.Engine, stateNeutral, badgeSoft)
 					ui.Box().Style(style.Grow(1))
 					inlineBadge(catalogFitLabel(item.Fit.Level), catalogFitStateKind(item.Fit.Level), badgeOptions{Size: sizeSM, Style: badgeSoft})
-					mutedNum(catalogHumanSize(item.DownloadBytes)).Style(style.FontSize(t.Type.ShellDetail), style.NoShrink(true), style.SingleLine(true))
+					ui.Row().Style(style.Width(sizeColW), style.NoShrink(true), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+						mutedNum(catalogHumanSize(item.DownloadBytes)).Style(style.FontSize(t.Type.ShellDetail), style.NoShrink(true), style.SingleLine(true))
+					})
 				})
 			}
 		})
@@ -227,7 +230,7 @@ func (s *viewState) renderModelFamilyDrawerBody(st *modelCatalogUIState, fam inf
 }
 
 func (s *viewState) renderModelFamilyDrawerFooter(st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, sel inferyard.ModelCatalogVariant, opts unifiedCatalogOpts) {
-	button(tr("common.close")).OnClick(func() {
+	button(tr("common.close")).Style(style.AlignSelf(style.Center)).OnClick(func() {
 		st.drawerOpen = false
 		s.notify()
 	})

@@ -122,6 +122,8 @@ func (s *viewState) hasVisibleEngineUpdateAction(eng core.EngineAsset) bool {
 	return ok && upd.HasUpdate && !upd.LatestInstalled && (upd.IsComponentRepairOnly() || strings.TrimSpace(upd.LatestVersion) != "")
 }
 
+const engineRowIconSize float32 = 34
+
 func (s *viewState) installedEngineRow(key string, group engineFamilyGroup, versionName string, details, actions func()) {
 	t := tokens()
 	sub := versionName != ""
@@ -140,7 +142,7 @@ func (s *viewState) installedEngineRow(key string, group engineFamilyGroup, vers
 		info := ui.Row().Style(infoAttrs...)
 		info.Children(func() {
 			if !sub {
-				engineIconBox(group.Title+" "+group.FamilyID, 34, t.Radius.Control)
+				engineIconBox(group.Title+" "+group.FamilyID, engineRowIconSize, t.Radius.Control)
 			}
 			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(t.Space.Rel.Atomic), sizeHeightTransition()).Children(details)
 		})
@@ -281,7 +283,7 @@ func (s *viewState) renderEngineGroupSubList(st enginesTabState, group engineFam
 		ui.Column().Style(
 			style.Width(style.Fill), style.MinWidth(0), style.Gap(0),
 			style.Background(t.Color.Sunken),
-			style.PaddingStart(t.Space.Scale.S12),
+			style.PaddingStart(t.Card.PaddingX+engineRowIconSize+t.Space.Rel.Group),
 			style.PaddingEnd(t.Card.PaddingX),
 			style.PaddingY(t.Space.Inset.ControlY),
 			sizeHeightTransition(),
