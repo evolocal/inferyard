@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"inferyard/internal/engines"
+	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/sysproxy"
 	"inferyard/studio/internal/core/version"
 	"inferyard/studio/internal/l10n"
@@ -245,11 +246,24 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		return
 	}
 	s.setManagedEngineStage(d, "installing_packages", 3)
-	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, build.ManagedSpec.WheelURLs...)
+	wheelSpecs, wheelCleanup, failure := s.stageManagedInstallWheels(ctx, build.ManagedSpec.WheelURLs)
+	if wheelCleanup != nil {
+		defer wheelCleanup()
+	}
+	if failure != nil || ctx.Err() != nil {
+		s.cleanupPartialManagedInstall(d.Task.OutDir)
+		s.finishManagedEngineInstall(ctx, d, "", failure)
+		return
+	}
+	args := append([]string{"pip", "install", "--python", managedEnginePython(venvDir)}, wheelSpecs...)
 	args = append(args, build.ManagedSpec.Packages...)
 	installCtx, cancel := context.WithTimeout(withInstallLineSink(ctx, s.managedInstallerSink(d)), 30*time.Minute)
 	failure = s.runManagedEngineCommand(installCtx, uvPath, args...)
 	cancel()
+	if wheelCleanup != nil {
+		wheelCleanup()
+		wheelCleanup = nil
+	}
 	if failure != nil || ctx.Err() != nil {
 		s.cleanupPartialManagedInstall(d.Task.OutDir)
 		s.finishManagedEngineInstall(ctx, d, "", failure)
@@ -275,6 +289,36 @@ func (s *Service) runManagedEngineInstall(ctx context.Context, d *downloadEntry,
 		_ = s.RefreshAssets()
 		s.publishEngineUpdatesEvent(false)
 	}
+}
+
+func (s *Service) stageManagedInstallWheels(ctx context.Context, wheelURLs []string) ([]string, func(), *ApiError) {
+	if !provisioning.HasPinnedTier2Wheel(wheelURLs) {
+		return wheelURLs, nil, nil
+	}
+	stageDir, err := os.MkdirTemp("", "inferyard-wheels-*")
+	if err != nil {
+		return wheelURLs, nil, nil
+	}
+	cleanup := func() { _ = os.RemoveAll(stageDir) }
+	staged, err := provisioning.StagePinnedWheels(ctx, wheelURLs, stageDir, provisioning.StagePinnedWheelsOptions{
+		ProxyOrigin: s.downloadProxy(),
+	})
+	if err == nil {
+		return staged, cleanup, nil
+	}
+	cleanup()
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return nil, nil, Err("cancelled")
+	}
+	if provisioning.IsWheelStageNetworkError(ctx, err) {
+		return wheelURLs, nil, nil
+	}
+	apiErr := Err("engine_install_failed")
+	apiErr.Message = l10n.TR("core.managed_engine.err.command_failed")
+	if detail := sanitizeErrorDetail(err.Error()); detail != "" {
+		apiErr.Details = map[string]any{"detail": detail}
+	}
+	return nil, nil, apiErr
 }
 
 func (s *Service) finishManagedEngineInstall(ctx context.Context, d *downloadEntry, installationPath string, failure *ApiError) bool {

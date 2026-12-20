@@ -179,6 +179,43 @@ def _build_release_routes(
     return routes
 
 
+def _build_engine_routes(
+    base_url: str,
+    *,
+    omit_r2_ids: set[str] | None = None,
+    tamper_sha_id: str | None = None,
+    truncate_blob_id: str | None = None,
+) -> tuple[dict[str, bytes], bytes]:
+    omit = omit_r2_ids or set()
+    specs = (
+        ("llama-cpp-darwin-arm64", "llama-cpp", "b1000", "darwin-arm64", "llama-b1000.tar.gz", b"llama-engine-payload-0123456789"),
+        ("polystrata-linux-amd64", "polystrata", "v1.0.0", "linux-amd64", "polystrata.tar.gz", b"polystrata-payload-abcdef"),
+    )
+    routes: dict[str, bytes] = {}
+    expected_assets: list[dict[str, str | int]] = []
+    r2_assets: list[dict[str, str | int]] = []
+    for asset_id, family, release_id, platform, filename, payload in specs:
+        digest = hashlib.sha256(payload).hexdigest()
+        r2_key = f"engines/blobs/{digest}/{filename}"
+        entry: dict[str, str | int] = {
+            "id": asset_id, "family": family, "release_id": release_id, "platform": platform,
+            "role": "runtime", "filename": filename,
+            "upstream_url": f"https://github.com/example/{family}/releases/download/{release_id}/{filename}",
+            "r2_key": r2_key, "r2_url": f"{base_url}/{r2_key}", "sha256": digest, "bytes": len(payload),
+        }
+        expected_assets.append(entry)
+        if asset_id not in omit:
+            r2_entry = dict(entry)
+            if asset_id == tamper_sha_id:
+                r2_entry["sha256"] = ("0" if digest[0] != "0" else "1") + digest[1:]
+            r2_assets.append(r2_entry)
+            routes[f"/{r2_key}"] = payload[:-4] if asset_id == truncate_blob_id else payload
+    exp_manifest = {"schema_version": 1, "tier": "tier2", "mirror_base": base_url, "total_bytes": sum(int(a["bytes"]) for a in expected_assets), "assets": expected_assets, "retired": []}
+    r2_manifest = {"schema_version": 1, "tier": "tier2", "mirror_base": base_url, "total_bytes": sum(int(a["bytes"]) for a in r2_assets), "assets": r2_assets, "retired": []}
+    routes["/engines/manifest.json"] = json.dumps(r2_manifest).encode("utf-8")
+    return routes, json.dumps(exp_manifest).encode("utf-8")
+
+
 class ReleaseR2SmokeTest(unittest.TestCase):
     def test_happy_path_writes_valid_summary_json(self) -> None:
         with _FixtureServer({}) as srv:
@@ -339,6 +376,94 @@ class ReleaseR2SmokeTest(unittest.TestCase):
         self.assertFalse(smoke.is_safe_url("http://localhost.example.com/latest.json"))
         self.assertFalse(smoke.is_safe_url("https://user:pass@updates.evolocal.ai/latest.json"))
         self.assertFalse(smoke.is_safe_url("https://updates.evolocal.ai/latest.json\n"))
+
+    def _run_engines_only(
+        self,
+        *,
+        omit_r2_ids: set[str] | None = None,
+        tamper_sha_id: str | None = None,
+        truncate_blob_id: str | None = None,
+        reject_head_suffix: str | None = None,
+    ) -> tuple[int, str, str, smoke.SmokeSummary, list[str]]:
+        with _FixtureServer({}) as srv:
+            routes, expected_bytes = _build_engine_routes(
+                srv.base_url, omit_r2_ids=omit_r2_ids, tamper_sha_id=tamper_sha_id, truncate_blob_id=truncate_blob_id,
+            )
+            srv.routes.update(routes)
+            if reject_head_suffix:
+                srv.reject_head_paths.add(next(p for p in routes if p.endswith(reject_head_suffix)))
+            with tempfile.TemporaryDirectory() as tmp:
+                exp_path, sum_path = Path(tmp) / "expected.json", Path(tmp) / "summary.json"
+                exp_path.write_bytes(expected_bytes)
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
+                    rc = smoke.main([
+                        "--engines-only", "--engines-manifest-url", f"{srv.base_url}/engines/manifest.json",
+                        "--expected-engines-json", str(exp_path), "--summary-json", str(sum_path),
+                    ])
+                report: smoke.SmokeSummary = json.loads(sum_path.read_text(encoding="utf-8"))
+                return rc, out_buf.getvalue(), err_buf.getvalue(), report, list(srv.ranged_get_requests)
+
+    def test_engines_only_happy_path_verifies_parity_and_content_length(self) -> None:
+        rc, out, _, report, ranged = self._run_engines_only(reject_head_suffix="/polystrata.tar.gz")
+        self.assertEqual(rc, smoke.EXIT_PASS)
+        self.assertIn("PASS: R2 engine mirror smoke", out)
+        self.assertEqual(report["status"], "PASS")
+        self.assertTrue(report["engines_checked"])
+        self.assertFalse(report["fallback_checked"])
+        self.assertEqual(report["checked_assets"], [])
+        self.assertEqual(report["checked_engine_assets"], ["llama-cpp-darwin-arm64", "polystrata-linux-amd64"])
+        self.assertEqual(report["missing_assets"], [])
+        self.assertEqual(report["unreachable_assets"], [])
+        self.assertEqual(report["errors"], [])
+        self.assertTrue(any(p.endswith("/polystrata.tar.gz") for p in ranged))
+
+    def test_engines_sha256_mismatch_fails(self) -> None:
+        rc, _, err, report, _ = self._run_engines_only(tamper_sha_id="llama-cpp-darwin-arm64")
+        self.assertEqual(rc, smoke.EXIT_FAIL)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertIn("sha256 mismatch", err)
+        self.assertIn("llama-cpp-darwin-arm64", err)
+
+    def test_engines_missing_expected_asset_fails(self) -> None:
+        rc, _, _, report, _ = self._run_engines_only(omit_r2_ids={"polystrata-linux-amd64"})
+        self.assertEqual(rc, smoke.EXIT_FAIL)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertEqual(report["missing_assets"], ["polystrata-linux-amd64"])
+        self.assertTrue(any("missing expected asset" in msg for msg in report["errors"]))
+
+    def test_engines_truncated_blob_content_length_mismatch_fails(self) -> None:
+        rc, _, _, report, _ = self._run_engines_only(truncate_blob_id="llama-cpp-darwin-arm64")
+        self.assertEqual(rc, smoke.EXIT_FAIL)
+        self.assertEqual(report["status"], "FAIL")
+        self.assertEqual(report["unreachable_assets"], ["llama-cpp-darwin-arm64"])
+        self.assertTrue(any("Content-Length mismatch" in msg for msg in report["errors"]))
+
+    def test_combined_release_and_check_engines_happy_path(self) -> None:
+        with _FixtureServer({}) as srv:
+            srv.routes.update(_build_release_routes(srv.base_url, version="0.12.3"))
+            engine_routes, expected_bytes = _build_engine_routes(srv.base_url)
+            srv.routes.update(engine_routes)
+            with tempfile.TemporaryDirectory() as tmp:
+                exp_path, sum_path = Path(tmp) / "expected.json", Path(tmp) / "combined.json"
+                exp_path.write_bytes(expected_bytes)
+                out_buf = io.StringIO()
+                with contextlib.redirect_stdout(out_buf):
+                    rc = smoke.main([
+                        "--manifest-url", f"{srv.base_url}/latest.json",
+                        "--fallback-url", f"{srv.base_url}/github/latest",
+                        "--check-engines", "--engines-manifest-url", f"{srv.base_url}/engines/manifest.json",
+                        "--expected-engines-json", str(exp_path), "--summary-json", str(sum_path),
+                    ])
+                self.assertEqual(rc, smoke.EXIT_PASS)
+                self.assertIn("PASS: R2 release smoke v0.12.3", out_buf.getvalue())
+                self.assertIn("engines=2", out_buf.getvalue())
+                report = json.loads(sum_path.read_text(encoding="utf-8"))
+                self.assertEqual(report["status"], "PASS")
+                self.assertTrue(report["engines_checked"])
+                self.assertEqual(len(report["checked_assets"]), 16)
+                self.assertEqual(len(report["checked_engine_assets"]), 2)
+                self.assertEqual(report["errors"], [])
 
 
 if __name__ == "__main__":

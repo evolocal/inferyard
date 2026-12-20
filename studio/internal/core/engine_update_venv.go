@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"context"
+	"errors"
 	"inferyard/internal/provisioning"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/core/sysproxy"
@@ -73,13 +74,27 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 	ctx = sysproxy.WithInstallProxy(ctx, s.downloadProxy())
 	ctx = withInstallDownloadSource(ctx, s.DownloadSource())
 	hasMockExec := s.engineUpdater != nil && s.engineUpdater.opts.ExecUpgrade != nil
-	cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, venvUpgradeTargetSpecs(info, pkg))
-	var out CommandOutput
+	targetSpecs := venvUpgradeTargetSpecs(info, pkg)
+	var wheelCleanup func()
 	var execErr error
-	if ctx.Err() == nil {
-		s.setManagedEngineStage(d, "installing_packages", 2)
-		installCtx := withInstallLineSink(ctx, s.managedInstallerSink(d))
-		out, execErr = s.runVenvUpgradeCommand(installCtx, hasMockExec, cmdName, args)
+	if !hasMockExec && provisioning.HasPinnedTier2Wheel(targetSpecs) {
+		targetSpecs, wheelCleanup, execErr = s.stageVenvUpgradeWheels(ctx, targetSpecs)
+		if wheelCleanup != nil {
+			defer wheelCleanup()
+		}
+	}
+	var out CommandOutput
+	if execErr == nil && ctx.Err() == nil {
+		cmdName, args := s.resolveVenvUpgradeCommand(ctx, venvPython, hasMockExec, targetSpecs)
+		if ctx.Err() == nil {
+			s.setManagedEngineStage(d, "installing_packages", 2)
+			installCtx := withInstallLineSink(ctx, s.managedInstallerSink(d))
+			out, execErr = s.runVenvUpgradeCommand(installCtx, hasMockExec, cmdName, args)
+		}
+	}
+	if wheelCleanup != nil {
+		wheelCleanup()
+		wheelCleanup = nil
 	}
 	cancelled := ctx.Err() != nil || out.ExitCode == inferyard.ExitCancelled
 	failed := !cancelled && (execErr != nil || out.ExitCode != 0)
@@ -119,6 +134,28 @@ func (s *Service) runVenvEngineUpgrade(ctx context.Context, d *downloadEntry, en
 		s.publishEngineUpdatesEvent(false)
 	}
 	s.Bus.Publish("download.state", map[string]any{"task": taskSnap})
+}
+
+func (s *Service) stageVenvUpgradeWheels(ctx context.Context, targetSpecs []string) ([]string, func(), error) {
+	stageDir, err := os.MkdirTemp("", "inferyard-wheels-*")
+	if err != nil {
+		return targetSpecs, nil, nil
+	}
+	cleanup := func() { _ = os.RemoveAll(stageDir) }
+	staged, err := provisioning.StagePinnedWheels(ctx, targetSpecs, stageDir, provisioning.StagePinnedWheelsOptions{
+		ProxyOrigin: s.downloadProxy(),
+	})
+	if err == nil {
+		return staged, cleanup, nil
+	}
+	cleanup()
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		return nil, nil, context.Canceled
+	}
+	if provisioning.IsWheelStageNetworkError(ctx, err) {
+		return targetSpecs, nil, nil
+	}
+	return nil, nil, err
 }
 
 func (s *Service) venvHasPip(ctx context.Context, venvPython string) bool {
