@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"strings"
+	"time"
 
 	"inferyard/studio/internal/core"
 )
@@ -96,10 +97,33 @@ func (s *viewState) activeSpeedFeedbackError(isLocal bool, targetNodeID string) 
 	return s.speedReadErrForNode(isLocal, targetNodeID)
 }
 
+func parseFeedbackTimestamp(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+func compareFeedbackTimestamps(a, b string) int {
+	ta, okA := parseFeedbackTimestamp(a)
+	tb, okB := parseFeedbackTimestamp(b)
+	if okA && okB {
+		return ta.Compare(tb)
+	}
+	return strings.Compare(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
 func pickNewerFeedbackError(a recentFeedbackError, aTS string, hasA bool, b recentFeedbackError, bTS string, hasB bool) (recentFeedbackError, bool) {
 	switch {
 	case hasA && hasB:
-		if aTS >= bTS {
+		if compareFeedbackTimestamps(aTS, bTS) >= 0 {
 			return a, true
 		}
 		return b, true
@@ -170,7 +194,7 @@ func (s *viewState) latestLocalDownloadErrorWithTime() (recentFeedbackError, str
 			continue
 		}
 		ts := taskTimestamp(task.FinishedAt, task.StartedAt)
-		if bestIdx == -1 || ts > bestTS {
+		if bestIdx == -1 || compareFeedbackTimestamps(ts, bestTS) > 0 {
 			bestIdx, bestTS = i, ts
 		}
 	}
@@ -202,7 +226,7 @@ func (s *viewState) latestLocalRunErrorWithTime(kindFilter string) (recentFeedba
 			continue
 		}
 		ts := taskTimestamp(task.FinishedAt, emptyText(task.StartedAt))
-		if best == nil || ts > bestTS {
+		if best == nil || compareFeedbackTimestamps(ts, bestTS) > 0 {
 			best, bestTS = task, ts
 		}
 	}
@@ -230,7 +254,7 @@ func (s *viewState) latestRemoteDownloadErrorWithTime(node core.NodeSnapshot, ta
 			continue
 		}
 		ts := taskTimestamp(dl.FinishedAt, dl.StartedAt)
-		if bestIdx == -1 || ts > bestTS {
+		if bestIdx == -1 || compareFeedbackTimestamps(ts, bestTS) > 0 {
 			bestIdx, bestTS = i, ts
 		}
 	}
@@ -256,7 +280,7 @@ func (s *viewState) latestRemoteJobErrorWithTime(node core.NodeSnapshot, targetN
 	for i := range node.Jobs {
 		task := &node.Jobs[i].Task
 		ts := taskTimestamp(task.FinishedAt, emptyText(task.StartedAt))
-		if best == nil || ts > bestTS {
+		if best == nil || compareFeedbackTimestamps(ts, bestTS) > 0 {
 			best, bestTS = task, ts
 		}
 	}

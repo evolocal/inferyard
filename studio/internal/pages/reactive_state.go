@@ -112,6 +112,7 @@ type persistedSelectState struct {
 }
 
 type windowSignalHub struct {
+	mu                    sync.Mutex
 	ctxWeak               weak.Pointer[ui.Context]
 	rev                   *ui.Signal[uint64]
 	hasSection            bool
@@ -127,6 +128,64 @@ type windowSignalHub struct {
 	asyncFrameScheduled   bool
 	pendingFlushPending   bool
 	pendingFlushScheduled bool
+}
+
+func (h *windowSignalHub) isPressHeld() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	held := h.pressHeld
+	h.mu.Unlock()
+	return held
+}
+
+func (h *windowSignalHub) deferIfPressHeld() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	held := h.pressHeld
+	if held {
+		h.pendingAsync = true
+	}
+	h.mu.Unlock()
+	return held
+}
+
+func (h *windowSignalHub) beginAsyncFrame() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	h.asyncFramePending = true
+	shouldSchedule := !h.asyncFrameScheduled
+	if shouldSchedule {
+		h.asyncFrameScheduled = true
+	}
+	h.mu.Unlock()
+	return shouldSchedule
+}
+
+func (h *windowSignalHub) consumeAsyncFrame() bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	h.asyncFrameScheduled = false
+	pending := h.asyncFramePending
+	h.asyncFramePending = false
+	h.mu.Unlock()
+	return pending
+}
+
+func (h *windowSignalHub) clearAsyncFramePending() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.asyncFramePending = false
+	h.mu.Unlock()
 }
 
 func (h *windowSignalHub) context() *ui.Context {
@@ -377,8 +436,7 @@ func (s *viewState) deferIfPressHeld() bool {
 	}
 	held := false
 	for _, hub := range s.snapshotBoundHubs() {
-		if hub != nil && hub.pressHeld {
-			hub.pendingAsync = true
+		if hub.deferIfPressHeld() {
 			held = true
 		}
 	}
@@ -413,6 +471,12 @@ func (s *viewState) notifyAsync() {
 		}
 	}
 	if !posted {
+		if safeCurrentContext() == nil {
+			// Avoid touching hub.entries or bumping signals off the UI thread
+			// when no live ui.Context exists to dispatch via Context.Post.
+			_ = s.deferIfPressHeld()
+			return
+		}
 		if s.deferIfPressHeld() {
 			return
 		}
@@ -424,25 +488,20 @@ func (s *viewState) applyNotifyAsyncOnUI(hub *windowSignalHub) {
 	if s == nil || hub == nil {
 		return
 	}
-	if hub.pressHeld {
-		hub.pendingAsync = true
+	if hub.deferIfPressHeld() {
 		return
 	}
 	if safeCurrentContext() == nil {
 		s.commitNotifyAsyncOnFrame(hub)
 		return
 	}
-	hub.asyncFramePending = true
-	if hub.asyncFrameScheduled {
+	if !hub.beginAsyncFrame() {
 		return
 	}
-	hub.asyncFrameScheduled = true
 	ui.OnFrame(func(ui.Frame) bool {
-		hub.asyncFrameScheduled = false
-		if !hub.asyncFramePending {
+		if !hub.consumeAsyncFrame() {
 			return false
 		}
-		hub.asyncFramePending = false
 		s.commitNotifyAsyncOnFrame(hub)
 		return false
 	})
@@ -452,8 +511,7 @@ func (s *viewState) commitNotifyAsyncOnFrame(hub *windowSignalHub) {
 	if s == nil || hub == nil {
 		return
 	}
-	if hub.pressHeld {
-		hub.pendingAsync = true
+	if hub.deferIfPressHeld() {
 		return
 	}
 	hub.clearPressHold()
@@ -471,7 +529,7 @@ func (s *viewState) notify() {
 	hubs := s.snapshotBoundHubs()
 	for _, hub := range hubs {
 		if hub != nil {
-			hub.asyncFramePending = false
+			hub.clearAsyncFramePending()
 			hub.clearPressHold()
 			hub.syncAll()
 		}

@@ -63,8 +63,13 @@ func applyActiveResponseEvent(kind string, mono int64, startEv, data map[string]
 			row["monotonic_ns"] = mono
 			p.engineTiming = append(p.engineTiming, row)
 		case "usage":
+			// Adapters intentionally emit cumulative usage updates across chunks and stream close
+			// (prism_stream.go:172, lab_generate.go:82,312), so the latest usage event wins.
 			p.usage = data
 		case "lab_usage":
+			if p.labUsage != nil {
+				return NewEvidenceError("duplicate_lab_usage")
+			}
 			p.labUsage = data
 		case "content":
 			p.hasContentEvents = true

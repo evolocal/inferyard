@@ -2,6 +2,8 @@ package remotenode
 
 import "encoding/json"
 
+const maxLiveSources = 64
+
 var liveAllowedMetrics = map[string]bool{
 	"system_mem_available": true,
 	"service_rss":          true,
@@ -62,7 +64,20 @@ func (t *liveRunTailer) parseSingleResource(row map[string]any) map[string]any {
 	missing := stringField(row, "missing_reason")
 	if metric == "service_cpu_ticks" {
 		key := makeLiveSourceKey(source)
-		prev := t.cpuPrevious[key]
+		prev, existed := t.cpuPrevious[key]
+		if !existed {
+			if len(t.cpuPrevious) >= maxLiveSources {
+				for len(t.cpuSourceOrder) > 0 {
+					oldest := t.cpuSourceOrder[0]
+					t.cpuSourceOrder = t.cpuSourceOrder[1:]
+					if _, ok := t.cpuPrevious[oldest]; ok {
+						delete(t.cpuPrevious, oldest)
+						break
+					}
+				}
+			}
+			t.cpuSourceOrder = append(t.cpuSourceOrder, key)
+		}
 		t.cpuPrevious[key] = row
 		val, missing = computeLiveCPUPercent(row, prev, t.maxGapNS)
 		source["metric"] = "service_cpu_percent"
@@ -221,11 +236,16 @@ func appendRollingResources(existing, newPoints []map[string]any) []map[string]a
 	for i := len(combined) - 1; i >= 0; i-- {
 		src, _ := combined[i]["source"].(map[string]any)
 		key := makeLiveSourceKey(src)
-		counts[key]++
-		if counts[key] <= liveResourceWindow {
-			keep[i] = true
-			keptCount++
+		c, seen := counts[key]
+		if !seen && len(counts) >= maxLiveSources {
+			continue
 		}
+		if c >= liveResourceWindow {
+			continue
+		}
+		counts[key] = c + 1
+		keep[i] = true
+		keptCount++
 	}
 	out := make([]map[string]any, 0, keptCount)
 	for i, pt := range combined {

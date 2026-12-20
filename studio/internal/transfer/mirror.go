@@ -236,7 +236,10 @@ func verifyExpectedSHA(primarySHA, mirrorSHA, expectedSHA string) string {
 	if primarySHA == "" && mirrorSHA == "" {
 		return "checksum_unverified"
 	}
-	if mirrorSHA != "" && !hashesEqual(mirrorSHA, expectedSHA) {
+	if mirrorSHA == "" {
+		return "missing_mirror_sha256"
+	}
+	if !hashesEqual(mirrorSHA, expectedSHA) {
 		return "checksum_mismatch"
 	}
 	if primarySHA != "" && !hashesEqual(primarySHA, expectedSHA) {

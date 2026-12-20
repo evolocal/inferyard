@@ -2,6 +2,7 @@ package community
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 )
@@ -66,5 +67,45 @@ func TestBuildFeedbackDiagnosticsRedactsAndBounds(t *testing.T) {
 	}
 	if !strings.Contains(diag.ErrorHeadline, "~/models/qwen.gguf") || !strings.Contains(diag.ErrorHeadline, "https://***@host:8080") {
 		t.Fatalf("unexpected redacted headline: %q", diag.ErrorHeadline)
+	}
+}
+
+func TestBuildFeedbackDiagnosticsSanitizesNonFiniteFloatsAndHTMLEscapedOverflow(t *testing.T) {
+	diag := BuildFeedbackDiagnostics(FeedbackDiagnosticsInput{
+		Client: FeedbackSourceCLI,
+		ErrorDetails: map[string]any{
+			"finite":  1.5,
+			"nan64":   math.NaN(),
+			"inf64":   math.Inf(1),
+			"nan32":   float32(math.NaN()),
+			"neginf":  float32(math.Inf(-1)),
+			"nested":  []any{math.NaN(), 2.5},
+		},
+		Limitations:   []string{strings.Repeat("<", 100)},
+		GPUs:          []string{strings.Repeat(">", 100)},
+		ErrorHeadline: strings.Repeat("&", 250),
+	})
+	raw, err := json.Marshal(diag)
+	if err != nil {
+		t.Fatalf("json.Marshal failed on sanitized non-finite floats: %v", err)
+	}
+	if _, ok := diag.ErrorDetails["nan64"]; ok {
+		t.Fatalf("nan64 leaked into ErrorDetails: %+v", diag.ErrorDetails)
+	}
+	if _, ok := diag.ErrorDetails["finite"]; !ok {
+		t.Fatalf("finite value dropped unexpectedly: %+v", diag.ErrorDetails)
+	}
+	if len(raw) == 0 {
+		t.Fatal("expected non-empty JSON")
+	}
+
+	// Force HTML-escaping expansion (< -> \u003c, & -> \u0026) over a tight budget.
+	boundDiagnosticsBytes(diag, 200)
+	trimmed, err := json.Marshal(diag)
+	if err != nil {
+		t.Fatalf("json.Marshal after bounding: %v", err)
+	}
+	if len(trimmed) > 200 {
+		t.Fatalf("boundDiagnosticsBytes exceeded 200 bytes after HTML escaping: %d (%s)", len(trimmed), trimmed)
 	}
 }

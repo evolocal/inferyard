@@ -2,6 +2,7 @@ package osenv
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -227,11 +228,25 @@ func parseSimpleCommand(raw string, s *State) (simpleCmd, error) {
 }
 
 func expandEnv(tok string, s *State) string {
-	for k, v := range s.Env {
-		tok = strings.ReplaceAll(tok, "$"+k, v)
+	if len(s.Env) == 0 {
+		return tok
+	}
+	keys := make([]string, 0, len(s.Env))
+	for k := range s.Env {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+	for _, k := range keys {
+		v := s.Env[k]
 		tok = strings.ReplaceAll(tok, "${"+k+"}", v)
-		tok = strings.ReplaceAll(tok, "%"+k+"%", v)
 		tok = strings.ReplaceAll(tok, "$env:"+k, v)
+		tok = strings.ReplaceAll(tok, "%"+k+"%", v)
+		tok = strings.ReplaceAll(tok, "$"+k, v)
 	}
 	return tok
 }

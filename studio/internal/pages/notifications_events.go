@@ -50,6 +50,7 @@ func (s *viewState) syncPostEventCaches(syncRuns, syncDownloads, syncChecks, syn
 		}
 	}
 	if syncDownloads {
+		s.downloadEventGen.Add(1)
 		s.downloads = s.service.Downloads()
 	}
 	if syncRuns || syncDownloads {
@@ -402,7 +403,7 @@ func (s *viewState) ingestCoreEvent(event core.Event) {
 			return
 		}
 		nc.notifiedIneligible[p.Engine] = reasonKey
-		if s.onAnyPage("engines") {
+		if !s.remoteView() && s.onAnyPage("engines") {
 			return
 		}
 		s.pushNavNotification("engine-check:"+p.Engine, l10n.TR("notif.engine_check.ineligible.title"), l10n.TRf("notif.engine_check.ineligible.body", "engine", p.Engine, "reason", human(p.Eligibility.Reason)), stateWarning, true, l10n.TR("notif.action.view_engines"), "engines")
@@ -415,7 +416,7 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 	}
 	failed := task.State == "failed"
 	isEngine := core.IsEngineDownloadKind(task.Kind)
-	if (isEngine && s.onAnyPage("engines")) || (!isEngine && s.onAnyPage("models")) || (!failed && s.onAnyPage("overview")) {
+	if !s.remoteView() && ((isEngine && s.onAnyPage("engines")) || (!isEngine && s.onAnyPage("models")) || (!failed && s.onAnyPage("overview"))) {
 		return
 	}
 	kind, key := pick(failed, stateDanger, stateSuccess), "dl:"+task.TaskId+":"+task.State

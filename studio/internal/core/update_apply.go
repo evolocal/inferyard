@@ -201,7 +201,7 @@ func (m *updateManager) consumePendingApplyError() bool {
 		return false
 	}
 	ver := strings.TrimPrefix(strings.TrimSpace(rec.Version), "v")
-	urlOK := validateUpdateURL(rec.ReleaseURL, m.opts.AllowInsecureHTTP)
+	urlOK := m.validateURL(rec.ReleaseURL)
 	if ver != "" || urlOK {
 		rel := UpdateRelease{Version: ver}
 		if ver != "" {
@@ -338,7 +338,7 @@ func extractUpdateTarGz(archivePath, destDir string) (string, error) {
 				return "", err
 			}
 		case tar.TypeReg:
-			if hdr.Size < 0 || totalBytes+hdr.Size > maxUpdateTarBytes {
+			if hdr.Size < 0 || totalBytes > maxUpdateTarBytes || hdr.Size > maxUpdateTarBytes-totalBytes {
 				return "", errors.New("archive exceeds maximum allowed size")
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -349,7 +349,8 @@ func extractUpdateTarGz(archivePath, destDir string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			written, copyErr := io.Copy(out, io.LimitReader(tr, hdr.Size+1))
+			remaining := maxUpdateTarBytes - totalBytes
+			written, copyErr := io.Copy(out, io.LimitReader(tr, min(hdr.Size, remaining)+1))
 			closeErr := out.Close()
 			if copyErr != nil {
 				return "", copyErr
@@ -384,19 +385,60 @@ func extractUpdateTarGz(archivePath, destDir string) (string, error) {
 	return "", errors.New("extracted archive does not contain inferyard-studio executable")
 }
 
+type linuxBinaryReplacement struct {
+	src, dst, staged, backup string
+	existed, replaced        bool
+}
+
 func applyLinuxExtracted(extractedRoot, exePath string) error {
 	targetDir := filepath.Dir(exePath)
 	if err := checkDirWritable(targetDir); err != nil {
 		return newUpdateErr("update_path_unwritable", "core.update.err.linux_dir_unwritable", err)
 	}
-	if err := atomicCopyFile(filepath.Join(extractedRoot, "inferyard-studio"), exePath, 0o755); err != nil {
-		return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
-	}
+	repls := []linuxBinaryReplacement{{src: filepath.Join(extractedRoot, "inferyard-studio"), dst: exePath}}
 	cliSrc := filepath.Join(extractedRoot, "inferyard")
 	if info, err := os.Stat(cliSrc); err == nil && info.Mode().IsRegular() {
-		if err := atomicCopyFile(cliSrc, filepath.Join(targetDir, "inferyard"), 0o755); err != nil {
+		repls = append(repls, linuxBinaryReplacement{src: cliSrc, dst: filepath.Join(targetDir, "inferyard")})
+	}
+	defer func() {
+		for _, r := range repls {
+			if r.staged != "" {
+				_ = os.Remove(r.staged)
+			}
+			if r.backup != "" {
+				_ = os.Remove(r.backup)
+			}
+		}
+	}()
+	for i := range repls {
+		staged, err := stageCopyFile(repls[i].src, repls[i].dst, 0o755)
+		if err != nil {
 			return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
 		}
+		repls[i].staged = staged
+		if info, statErr := os.Lstat(repls[i].dst); statErr == nil && info.Mode().IsRegular() {
+			bak, bakErr := backupRegularFile(repls[i].dst, info.Mode().Perm())
+			if bakErr != nil {
+				return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", bakErr)
+			}
+			repls[i].backup, repls[i].existed = bak, true
+		}
+	}
+	for i := range repls {
+		if err := os.Rename(repls[i].staged, repls[i].dst); err != nil {
+			for j := i - 1; j >= 0; j-- {
+				if repls[j].replaced {
+					if repls[j].existed && repls[j].backup != "" {
+						_ = os.Rename(repls[j].backup, repls[j].dst)
+						repls[j].backup = ""
+					} else if !repls[j].existed {
+						_ = os.Remove(repls[j].dst)
+					}
+				}
+			}
+			return newUpdateErr("update_apply_failed", "core.update.err.linux_replace_binary_failed", err)
+		}
+		repls[i].staged, repls[i].replaced = "", true
 	}
 	for _, companion := range []string{"LICENSE", "THIRD_PARTY_NOTICES.txt", "README.txt", "icon.png", "catalog.bundle.json"} {
 		src := filepath.Join(extractedRoot, companion)
@@ -407,15 +449,33 @@ func applyLinuxExtracted(extractedRoot, exePath string) error {
 	return nil
 }
 
-func atomicCopyFile(srcPath, dstPath string, mode os.FileMode) error {
+func backupRegularFile(dstPath string, mode os.FileMode) (string, error) {
+	probe, err := os.CreateTemp(filepath.Dir(dstPath), "."+filepath.Base(dstPath)+".update-bak-*")
+	if err != nil {
+		return "", err
+	}
+	bakPath := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(bakPath)
+	if err := os.Link(dstPath, bakPath); err == nil {
+		return bakPath, nil
+	}
+	staged, err := stageCopyFile(dstPath, dstPath, mode)
+	if err != nil {
+		return "", err
+	}
+	return staged, nil
+}
+
+func stageCopyFile(srcPath, dstPath string, mode os.FileMode) (string, error) {
 	src, err := os.Open(srcPath)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer src.Close()
 	tmp, err := os.CreateTemp(filepath.Dir(dstPath), "."+filepath.Base(dstPath)+".update-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	tmpPath, cleanup := tmp.Name(), true
 	defer func() {
@@ -425,22 +485,31 @@ func atomicCopyFile(srcPath, dstPath string, mode os.FileMode) error {
 	}()
 	if _, err := io.Copy(tmp, src); err != nil {
 		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return err
+		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Chmod(tmpPath, mode); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return tmpPath, nil
+}
+
+func atomicCopyFile(srcPath, dstPath string, mode os.FileMode) error {
+	tmpPath, err := stageCopyFile(srcPath, dstPath, mode)
+	if err != nil {
 		return err
 	}
 	if err := os.Rename(tmpPath, dstPath); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
-	cleanup = false
 	return nil
 }
 

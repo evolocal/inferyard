@@ -170,27 +170,47 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 	if asString(asMap(state.Plan["experiment"])["profile"]) == "context-speed.v1" {
 		batchKind = "context_speed"
 	}
-	if opts.WorkspaceDB != nil {
+	modelName := asString(asMap(bound.Config["model"])["display_name"])
+	engineName := asString(asMap(bound.Config["engine"])["adapter"])
+	batchStatus := "error"
+	updateBatch := func(status string) {
+		if opts.WorkspaceDB == nil {
+			return
+		}
+		finishedAt := ""
+		switch status {
+		case "finished", "error", "interrupted", "blocked", "budget_exhausted":
+			finishedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		}
 		bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = opts.WorkspaceDB.UpsertBatch(bCtx, store.BatchRecord{
 			BatchID:    batchID,
 			BatchPath:  batchPath,
 			Kind:       batchKind,
 			PlanSHA256: planSHA,
-			ModelName:  asString(asMap(bound.Config["model"])["display_name"]),
-			EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
-			Status:     "running",
+			ModelName:  modelName,
+			EngineName: engineName,
+			Status:     status,
+			FinishedAt: finishedAt,
 		})
 		bCancel()
+	}
+	if opts.WorkspaceDB != nil {
+		updateBatch("running")
+		defer func() {
+			updateBatch(batchStatus)
+		}()
 	}
 
 	recConfirm, recToken, recNote := opts.RecoveryConfirm, opts.RecoveryToken, opts.RecoveryNote
 	for _, trial := range decision.SelectedTrials {
 		wall, bErr := RemainingBudget(state.Plan, hist)
 		if bErr != nil {
+			batchStatus = "error"
 			return BatchOutcome{}, bErr
 		}
 		if wall <= 0 {
+			batchStatus = "budget_exhausted"
 			return BatchOutcome{
 				Code: 3, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,
 				State: "budget_exhausted", NextTrial: trial, Stderr: stderrBuf.String(),
@@ -218,6 +238,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			BatchID:       batchID,
 		})
 		if runErr != nil {
+			batchStatus = "error"
 			return BatchOutcome{}, runErr
 		}
 		hist.Runs = append(hist.Runs, &analysis.BatchRun{Path: outcome.Path, Trial: outcome.Trial})
@@ -227,6 +248,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 		scoringPartial := outcome.Code == 3 &&
 			asBool(outcome.Summary["scope_complete"]) &&
 			asString(outcome.Summary["stop_reason"]) == "plan_finished" &&
+			outcome.Trial != nil &&
 			hasUnscorableRequest(outcome.Trial.Requests)
 		if outcome.Code != 0 && !scoringPartial {
 			st := "error"
@@ -236,6 +258,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 			case 2:
 				st = "blocked"
 			}
+			batchStatus = st
 			return BatchOutcome{
 				Code: outcome.Code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,
 				State: st, Stderr: stderrBuf.String(),
@@ -251,20 +274,7 @@ func runBatch(ctx context.Context, opts BatchRunOptions) (BatchOutcome, error) {
 	} else if isResume {
 		status, code = "resumed_subset", 0
 	}
-	if opts.WorkspaceDB != nil {
-		bCtx, bCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_ = opts.WorkspaceDB.UpsertBatch(bCtx, store.BatchRecord{
-			BatchID:    batchID,
-			BatchPath:  batchPath,
-			Kind:       batchKind,
-			PlanSHA256: planSHA,
-			ModelName:  asString(asMap(bound.Config["model"])["display_name"]),
-			EngineName: asString(asMap(bound.Config["engine"])["adapter"]),
-			Status:     status,
-			FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		})
-		bCancel()
-	}
+	batchStatus = status
 	return BatchOutcome{
 		Code: code, Root: state.Root, Plan: state.Plan, Runs: hist.Runs,
 		State: status, NextTrial: pending, Stderr: stderrBuf.String(),

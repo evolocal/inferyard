@@ -313,7 +313,7 @@ func collectMatrixStoppedServices(servicesDir string, ticksFn func(int) (int64, 
 		if status != "stopped" && status != "exited" {
 			continue
 		}
-		if rec.PID > 0 && rec.StartTicks > 0 && isProcessPossiblyAlive(rec.PID, rec.StartTicks, ticksFn) {
+		if isProcessPossiblyAlive(rec.PID, rec.StartTicks, ticksFn) {
 			continue
 		}
 		item, err := inspectAndMeasure(svcDir, true)

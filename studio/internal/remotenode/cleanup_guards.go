@@ -222,6 +222,9 @@ func listFinishedJobIDsWithRef(ref *agentDBRef, stateDir string) ([]string, *rem
 	}
 	// Also inspect any legacy job.json not yet in DB.
 	jobsDir := filepath.Join(stateDir, jobsDirName)
+	if isSymlinkPath(jobsDir) {
+		return nil, &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_symlink_refused"}
+	}
 	if entries, err := os.ReadDir(jobsDir); err == nil {
 		for _, ent := range entries {
 			if !ent.IsDir() {

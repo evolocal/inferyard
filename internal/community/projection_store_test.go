@@ -2,6 +2,7 @@ package community
 
 import (
 	"context"
+	"math"
 	"strings"
 	"testing"
 
@@ -184,5 +185,78 @@ func TestProjectStoreRunSkipsListRunCasesWhenMetricsAndCategoriesIndexed(t *test
 	}
 	if sub.SourceManifestSHA256 != digest || sub.LatencyP50Ms == nil || *sub.LatencyP50Ms != 22.5 || sub.CategoryScores["math"].Passed != 2 {
 		t.Fatalf("unexpected fast-path projection: %+v", sub)
+	}
+}
+
+func TestProjectStoreRunFallsBackOnInvalidMetricsAndUnscorableCase(t *testing.T) {
+	ctx := context.Background()
+	ws := t.TempDir()
+	wdb, err := store.OpenWorkspaceDB(ws, store.OpenOptions{RootDir: ws})
+	if err != nil {
+		t.Fatalf("OpenWorkspaceDB: %v", err)
+	}
+	defer func() { _ = wdb.Close() }()
+
+	cfgJSON := `{"model":{"artifact_id":"Qwen3-4B-Q4_K_M.gguf"},"engine":{"family":"llama-cpp","backend":"metal"}}`
+	if err := wdb.BeginRun(ctx, store.RunRecord{
+		RunID:              "db-fallback-run",
+		RunPath:            "db://runs/db-fallback-run",
+		BundleID:           "zh-smoke-v3",
+		BundleVersion:      "3.0.0",
+		ModelName:          "Qwen3-4B-Q4_K_M",
+		EngineFamily:       "llama-cpp",
+		Backend:            "metal",
+		TotalCases:         1,
+		ConfigSnapshotJSON: cfgJSON,
+	}); err != nil {
+		t.Fatalf("BeginRun: %v", err)
+	}
+	dur := 33.5
+	passed := true
+	if err := wdb.UpsertRunCaseWithTelemetry(ctx, store.RunCaseRecord{
+		RunID:          "db-fallback-run",
+		Ord:            0,
+		CaseID:         "math-01",
+		Category:       "math",
+		ExecutionState: "completed",
+		QualityState:   "fail",
+		Passed:         &passed, // inconsistent legacy bool must not override QualityState=="fail"
+		DurationMS:     &dur,
+	}, nil); err != nil {
+		t.Fatalf("UpsertRunCaseWithTelemetry: %v", err)
+	}
+	negLat := -5.0
+	if _, err := wdb.SealRun(ctx, store.RunSealParams{
+		RunID:              "db-fallback-run",
+		Status:             "complete",
+		Completeness:       "complete",
+		StopReason:         "plan_finished",
+		BundleVersion:      "3.0.0",
+		PassedCases:        0,
+		ValidCases:         1,
+		TotalCases:         1,
+		LatencyP50MS:       &negLat,
+		CategoryScoresJSON: `{"BAD-KEY":{"passed":1,"total":1,"pass_rate":1}}`,
+		ConfigSnapshotJSON: cfgJSON,
+	}); err != nil {
+		t.Fatalf("SealRun: %v", err)
+	}
+	sub, err := ProjectStoreRun(ctx, wdb, "db-fallback-run", ProjectOptions{Visibility: "public"})
+	if err != nil {
+		t.Fatalf("ProjectStoreRun fallback: %v", err)
+	}
+	if sub.LatencyP50Ms == nil || math.Abs(*sub.LatencyP50Ms-33.5) > 1e-9 {
+		t.Fatalf("expected fallback latency 33.5 from run_cases, got %v", sub.LatencyP50Ms)
+	}
+	if got := sub.CategoryScores["math"]; got.Passed != 0 || got.Total != 1 {
+		t.Fatalf("expected QualityState==fail to yield 0/1, got %+v", got)
+	}
+
+	// Unscorable completed case yields nil category scores.
+	cats := extractStoreCategoryScores(store.RunRecord{}, []store.RunCaseRecord{
+		{Category: "math", ExecutionState: "completed", QualityState: "unscorable", Passed: &passed},
+	}, true)
+	if cats != nil {
+		t.Fatalf("expected nil category scores when case is unscorable, got %+v", cats)
 	}
 }

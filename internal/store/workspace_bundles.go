@@ -31,27 +31,28 @@ func (w *WorkspaceDB) UpsertBundle(ctx context.Context, rec BundleRecord) (strin
 	if w == nil || w.db == nil {
 		return "", ErrClosed
 	}
-	if len(rec.PayloadJSON) == 0 && rec.BundleSHA256 == "" {
-		return "", errors.New("store: bundle payload or sha256 is required")
+	if len(rec.PayloadJSON) == 0 {
+		return "", errors.New("store: bundle payload is required")
 	}
+	sum := sha256.Sum256(rec.PayloadJSON)
+	computed := hex.EncodeToString(sum[:])
 	sha := rec.BundleSHA256
 	if sha == "" {
-		sum := sha256.Sum256(rec.PayloadJSON)
-		sha = hex.EncodeToString(sum[:])
+		sha = computed
+	} else if !IsValidHexSHA256(sha) {
+		return "", fmt.Errorf("store: invalid bundle sha256 %q", rec.BundleSHA256)
+	} else if sha != computed {
+		return "", fmt.Errorf("store: bundle sha256 mismatch: got %s, payload hashes to %s", sha, computed)
 	}
-	var gz []byte
-	if len(rec.PayloadJSON) > 0 {
-		var err error
-		gz, err = gzipBytes(rec.PayloadJSON)
-		if err != nil {
-			return "", fmt.Errorf("store: compress bundle %s: %w", rec.BundleID, err)
-		}
+	gz, err := gzipBytes(rec.PayloadJSON)
+	if err != nil {
+		return "", fmt.Errorf("store: compress bundle %s: %w", rec.BundleID, err)
 	}
 	ts := rec.UpdatedAt
 	if ts == "" {
 		ts = nowUTC()
 	}
-	err := w.db.WriteTx(ctx, func(tx *sql.Tx) error {
+	err = w.db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO bundles (bundle_sha256, bundle_id, version, case_count, payload_json, payload_gz, updated_at)
 			VALUES (?, ?, ?, ?, '', ?, ?)
@@ -61,7 +62,11 @@ func (w *WorkspaceDB) UpsertBundle(ctx context.Context, rec BundleRecord) (strin
 				case_count = CASE WHEN bundles.case_count = 0 THEN excluded.case_count ELSE bundles.case_count END,
 				payload_gz = CASE WHEN bundles.payload_gz IS NULL OR length(bundles.payload_gz) = 0 THEN excluded.payload_gz ELSE bundles.payload_gz END,
 				payload_json = CASE WHEN excluded.payload_gz IS NOT NULL AND length(excluded.payload_gz) > 0 THEN '' ELSE bundles.payload_json END,
-				updated_at = excluded.updated_at;
+				updated_at = excluded.updated_at
+			WHERE (bundles.bundle_id = '' AND excluded.bundle_id <> '')
+			   OR (bundles.version = '' AND excluded.version <> '')
+			   OR (bundles.case_count = 0 AND excluded.case_count <> 0)
+			   OR ((bundles.payload_gz IS NULL OR length(bundles.payload_gz) = 0) AND excluded.payload_gz IS NOT NULL AND length(excluded.payload_gz) > 0);
 		`, sha, rec.BundleID, rec.Version, rec.CaseCount, gz, ts)
 		return err
 	})

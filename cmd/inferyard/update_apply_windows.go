@@ -27,11 +27,13 @@ func cleanupStaleWindowsOldBinaries(dir string) {
 
 func applySelfUpdateBinary(targetPath string, payload []byte) error {
 	cleanTarget := filepath.Clean(targetPath)
-	if st, err := os.Stat(cleanTarget); err == nil && st.IsDir() {
-		return fmt.Errorf("update target is a directory: %s", cleanTarget)
-	}
 	dir := filepath.Dir(cleanTarget)
-	cleanupStaleWindowsOldBinaries(dir)
+	if st, err := os.Stat(cleanTarget); err == nil {
+		if st.IsDir() {
+			return fmt.Errorf("update target is a directory: %s", cleanTarget)
+		}
+		cleanupStaleWindowsOldBinaries(dir)
+	}
 
 	tmpFile, err := os.CreateTemp(dir, ".inferyard-update-*.exe")
 	if err != nil {
@@ -71,7 +73,9 @@ func applySelfUpdateBinary(targetPath string, payload []byte) error {
 
 	if err := os.Rename(tmpPath, cleanTarget); err != nil {
 		if targetExists {
-			_ = os.Rename(oldPath, cleanTarget)
+			if rbErr := os.Rename(oldPath, cleanTarget); rbErr != nil {
+				return fmt.Errorf("promote staged binary %s: %w (rollback %s -> %s failed: %v; backup retained at %s)", cleanTarget, err, oldPath, cleanTarget, rbErr, oldPath)
+			}
 		}
 		return fmt.Errorf("promote staged binary %s: %w", cleanTarget, err)
 	}

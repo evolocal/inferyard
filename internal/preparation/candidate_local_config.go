@@ -171,10 +171,13 @@ func candBuildLocalConfig(
 		deviceID = "LAB-MACOS-001"
 	}
 	packing := "directory"
-	if resolvedKind == "gguf" {
+	switch resolvedKind {
+	case "gguf":
 		packing = "GGUF"
-	} else if resolvedKind == "strata" {
+	case "strata":
 		packing = "Strata"
+	case "ninfer":
+		packing = "NInfer"
 	}
 	repo := bctx.opts.ModelRepo
 	if repo == "" {

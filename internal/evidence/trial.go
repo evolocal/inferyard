@@ -104,6 +104,11 @@ func loadTrialEvidenceWithReads(resolved string, reads *TrialReads, opts LoadOpt
 	if err := ValidateInputsContainer(inputsObj); err != nil {
 		return nil, err
 	}
+	if manifest != nil {
+		if err := verifyManifestInputsIdentity(manifest, inputsObj); err != nil {
+			return nil, err
+		}
+	}
 	ev := &TrialEvidence{
 		root:           resolved,
 		projection:     opts.Projection,
@@ -120,6 +125,39 @@ func loadTrialEvidenceWithReads(resolved string, reads *TrialReads, opts LoadOpt
 	ev.observations = newObservations(ev)
 	ev.prepared = newPreparedRequests(ev)
 	return ev, nil
+}
+
+func verifyManifestInputsIdentity(manifest, inputs map[string]any) error {
+	if rawRunID, ok := manifest["run_id"]; ok {
+		if rid, isStr := rawRunID.(string); !isStr || rid != inputs["run_id"] {
+			return NewEvidenceError("manifest_identity_mismatch")
+		}
+	}
+	docs, _ := asMap(inputs["documents"])
+	runMember, _ := asMap(docs["run"])
+	runDoc, _ := asMap(runMember["payload"])
+	for _, key := range []string{"experiment_id", "trial_id", "kind", "execution_mode"} {
+		rawVal, present := manifest[key]
+		if !present {
+			continue
+		}
+		mVal, isStr := rawVal.(string)
+		if !isStr {
+			return NewEvidenceError("manifest_identity_mismatch")
+		}
+		iVal, _ := runDoc[key].(string)
+		if iVal == "" {
+			if key == "kind" {
+				iVal = "run"
+			} else if key == "execution_mode" {
+				iVal = "experiment"
+			}
+		}
+		if mVal != iVal {
+			return NewEvidenceError("manifest_identity_mismatch")
+		}
+	}
+	return nil
 }
 
 func (t *TrialEvidence) Root() string             { return t.root }

@@ -1,9 +1,6 @@
 package scoring
 
 import (
-	"bytes"
-	"encoding/xml"
-	"io"
 	"regexp"
 	"strings"
 )
@@ -132,6 +129,14 @@ func extractBalancedSVG(text string, start int) (string, bool) {
 			pos = nextPos
 			continue
 		}
+		if strings.HasPrefix(text[pos:], "<?") {
+			idx := strings.Index(text[pos+2:], "?>")
+			if idx < 0 {
+				return "", false
+			}
+			pos += 2 + idx + 2
+			continue
+		}
 		if loc := svgOpenRe.FindStringIndex(text[pos:]); loc != nil && loc[0] == 0 {
 			end := findTagEnd(text, pos+4)
 			if end < 0 {
@@ -153,6 +158,16 @@ func extractBalancedSVG(text string, start int) (string, bool) {
 			if depth == 0 {
 				return text[start:pos], true
 			}
+			continue
+		}
+		if text[pos] == '<' && pos+1 < length &&
+			text[pos+1] != '!' && text[pos+1] != '?' &&
+			text[pos+1] != ' ' && text[pos+1] != '\t' && text[pos+1] != '\n' && text[pos+1] != '\r' {
+			end := findTagEnd(text, pos+1)
+			if end < 0 {
+				return "", false
+			}
+			pos = end + 1
 			continue
 		}
 		if nextLT := strings.IndexByte(text[pos+1:], '<'); nextLT >= 0 {
@@ -409,91 +424,4 @@ func InspectSVGContent(content string) SVGInspection {
 		return SVGInspection{Status: "malformed", Bytes: len(norm)}
 	}
 	return SVGInspection{Status: "ok", SVG: &norm, Bytes: len(norm)}
-}
-
-func validSVGXML(raw string) bool {
-	dec := xml.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.Strict = true
-	depth := 0
-	rootCount := 0
-	nsStack := []map[string]bool{{
-		"xml":                                  true,
-		"http://www.w3.org/XML/1998/namespace": true,
-	}}
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			return rootCount == 1 && depth == 0
-		}
-		if err != nil {
-			return false
-		}
-		switch t := tok.(type) {
-		case xml.Directive:
-			if svgForbiddenDeclRe.MatchString("<!" + string(t)) {
-				return false
-			}
-		case xml.CharData:
-			if depth == 0 && len(bytes.TrimSpace(t)) > 0 {
-				return false
-			}
-		case xml.StartElement:
-			if depth == 0 {
-				rootCount++
-				if rootCount > 1 {
-					return false
-				}
-				if t.Name.Local != "svg" || (t.Name.Space != "" && t.Name.Space != "http://www.w3.org/2000/svg") {
-					return false
-				}
-			}
-			scope := cloneNSScope(nsStack[len(nsStack)-1])
-			if !registerAndCheckNamespaces(t, scope) {
-				return false
-			}
-			nsStack = append(nsStack, scope)
-			depth++
-		case xml.EndElement:
-			if depth == 0 {
-				return false
-			}
-			depth--
-			nsStack = nsStack[:len(nsStack)-1]
-		}
-	}
-}
-
-func cloneNSScope(prev map[string]bool) map[string]bool {
-	next := make(map[string]bool, len(prev)+2)
-	for k, v := range prev {
-		next[k] = v
-	}
-	return next
-}
-
-func registerAndCheckNamespaces(el xml.StartElement, scope map[string]bool) bool {
-	for _, attr := range el.Attr {
-		if attr.Name.Space == "xmlns" {
-			if attr.Value == "" {
-				return false
-			}
-			scope[attr.Value] = true
-		} else if attr.Name.Space == "" && attr.Name.Local == "xmlns" {
-			if attr.Value != "" {
-				scope[attr.Value] = true
-			}
-		}
-	}
-	if el.Name.Space != "" && !scope[el.Name.Space] {
-		return false
-	}
-	for _, attr := range el.Attr {
-		if attr.Name.Space == "" || attr.Name.Space == "xmlns" {
-			continue
-		}
-		if !scope[attr.Name.Space] {
-			return false
-		}
-	}
-	return true
 }

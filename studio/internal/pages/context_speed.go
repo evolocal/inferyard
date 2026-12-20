@@ -393,18 +393,21 @@ func (s *viewState) openSpeed(id string) {
 		s.openRemoteSpeedTask(remote)
 		return
 	}
-	s.closeOpenedReport()
-	s.selected = "reports"
+	if s.speed == nil || s.service == nil {
+		return
+	}
 	var selected *speedTask
 	for _, r := range s.speed.history {
-		if r.id == id {
+		if r != nil && r.id == id {
 			selected = r
 			break
 		}
 	}
-	if selected == nil || s.service == nil {
+	if selected == nil {
 		return
 	}
+	s.closeOpenedReport()
+	s.selected, s.reportsTab = "reports", reportsTabSpeed
 	ctx, svc, taskID := s.ctx, s.service, selected.id
 	s.loadSpeedTaskAsync(selected, func() (inferyard.ContextSpeedResult, *core.ApiError) {
 		return svc.ReadContextSpeed(ctx, taskID)

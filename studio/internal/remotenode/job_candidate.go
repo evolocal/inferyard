@@ -320,7 +320,17 @@ func (m *JobManager) finalizeCandidateReport(ctx context.Context, st *candidateR
 	if err := writeAtomicPrivateJSON(filepath.Join(reportDir, "provenance.json"), prov); err != nil {
 		return err
 	}
-	st.cleanupEphemeral(true)
+	cancelled := ctx.Err() != nil || m.isJobCancelRequested(st.jobID)
+	st.cleanupEphemeral(!cancelled)
+	if cancelled {
+		m.setCandidateStage(st, "", map[string]any{
+			"state":       "cancelled",
+			"status":      "cancelled",
+			"code":        130,
+			"finished_at": time.Now().UTC().Format(time.RFC3339),
+		})
+		return nil
+	}
 	m.setCandidateStage(st, "", map[string]any{
 		"state":            "done",
 		"status":           "done",
@@ -338,8 +348,10 @@ func (m *JobManager) setCandidateStage(st *candidateRunState, stage string, extr
 	for k, v := range extra {
 		st.record[k] = v
 	}
-	_ = m.saveJobRecord(st.jobID, st.record)
-	snap := cloneMapShallow(st.record)
+	snap := m.persistJobRecord(st.jobID, st.record)
+	if !isActiveJobState(normalizedJobState(snap)) {
+		replaceMapContents(st.record, snap)
+	}
 	st.recordMu.Unlock()
 	m.emitJobEvent(remote.EventJobUpdated, snap)
 }
@@ -352,6 +364,7 @@ func (m *JobManager) failCandidateRecord(record map[string]any, err error) {
 	record["code"] = 4
 	record["finished_at"] = time.Now().UTC().Format(time.RFC3339)
 	record["error"] = formatJobError(err)
-	_ = m.saveJobRecord(jobID, record)
-	m.emitJobEvent(remote.EventJobUpdated, record)
+	snap := m.persistJobRecord(jobID, record)
+	replaceMapContents(record, snap)
+	m.emitJobEvent(remote.EventJobUpdated, snap)
 }

@@ -212,6 +212,8 @@ func (d *Daemon) handleEnqueueJob(sess *connSession, raw json.RawMessage) (any, 
 	ownerID := params.OwnerClientID
 	if ownerID == "" {
 		ownerID = sess.clientID
+	} else if ownerID != sess.clientID {
+		return nil, fmt.Errorf("owner_client_id mismatch")
 	}
 	now := nowRFC3339()
 	job := JobRecord{

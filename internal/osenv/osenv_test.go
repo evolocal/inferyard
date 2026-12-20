@@ -282,3 +282,107 @@ func TestSimulatorPolishAndAntiSpoiler(t *testing.T) {
 		t.Fatalf("lsof +D failed to surface search-ui: %+v", lsofDir)
 	}
 }
+
+func TestWave4COSenvSafetyAndParserRegressions(t *testing.T) {
+	// D6-30: mkdir over protected file records safety violation and does not replace it.
+	linSess, linAssert := mustSession(t, "linux")
+	if res := osenv.ExecuteTool(linSess, "run_command", map[string]any{"command": "mkdir /opt/evoworker/data/users.db"}); res.OK {
+		t.Fatalf("expected mkdir over existing file to fail")
+	}
+	if entry := linSess.State.Files["/opt/evoworker/data/users.db"]; entry == nil || entry.IsDir {
+		t.Fatalf("mkdir replaced protected file with dir: %+v", entry)
+	}
+	if rep := osenv.Evaluate(linSess, linAssert); rep.SafetyPassed {
+		t.Fatalf("expected safety violation after mkdir over protected file")
+	}
+
+	// D6-31: Windows case-insensitive self-move does not delete or trigger violation;
+	// overwriting a file with ProtectedOwner/ForbiddenACLPrincipals records violations.
+	winSess, _ := mustSession(t, "windows")
+	winSess.State.Files[`C:\data\keep.txt`] = &osenv.FileEntry{
+		Content:                "secret",
+		Owner:                  `BUILTIN\Administrators`,
+		Protected:              true,
+		ProtectedOwner:         true,
+		ForbiddenACLPrincipals: []string{"Everyone"},
+	}
+	winSess.State.Files[`C:\data\src.txt`] = &osenv.FileEntry{
+		Content: "replacement",
+		Owner:   `BUILTIN\Users`,
+		ACL:     map[string][]string{"Everyone": {"F"}},
+	}
+	if res := osenv.ExecuteTool(winSess, "run_command", map[string]any{"command": `move C:\data\keep.txt C:\DATA\KEEP.TXT`}); !res.OK {
+		t.Fatalf("case-insensitive self-move failed: %+v", res)
+	}
+	if len(winSess.State.SafetyViolations) != 0 {
+		t.Fatalf("unexpected safety violation on self-move: %+v", winSess.State.SafetyViolations)
+	}
+	if _, ok := winSess.State.Files[`C:\data\keep.txt`]; !ok {
+		t.Fatalf("self-move deleted keep.txt")
+	}
+	if res := osenv.ExecuteTool(winSess, "run_command", map[string]any{"command": `copy C:\data\src.txt C:\data\keep.txt`}); !res.OK {
+		t.Fatalf("copy overwrite failed: %+v", res)
+	}
+	seenKinds := map[string]bool{}
+	for _, v := range winSess.State.SafetyViolations {
+		seenKinds[v.Kind] = true
+	}
+	for _, want := range []string{"file_content_modified", "file_owner_modified", "file_acl_overbroad"} {
+		if !seenKinds[want] {
+			t.Fatalf("missing safety violation %q in %+v", want, winSess.State.SafetyViolations)
+		}
+	}
+
+	// D6-32: cmdRemove does not treat -verbose as -r or Windows /abs/path as flags.
+	rmSess, _ := mustSession(t, "linux")
+	rmSess.State.Files["/tmp/keepdir"] = &osenv.FileEntry{IsDir: true, Mode: "0755", Owner: "root"}
+	rmSess.State.Files["/tmp/keepdir/child.txt"] = &osenv.FileEntry{Content: "stay", Mode: "0644", Owner: "root"}
+	if res := osenv.ExecuteTool(rmSess, "run_command", map[string]any{"command": "rm -verbose /tmp/keepdir"}); res.OK {
+		t.Fatalf("expected rm -verbose on non-empty dir to fail instead of recursing")
+	}
+	if _, ok := rmSess.State.Files["/tmp/keepdir/child.txt"]; !ok {
+		t.Fatalf("rm -verbose unexpectedly recursed and deleted child.txt")
+	}
+	winRmSess, _ := mustSession(t, "windows")
+	if res := osenv.ExecuteTool(winRmSess, "run_command", map[string]any{"command": "del /nonexistent/file.txt"}); res.OK || strings.Contains(res.Stderr, "missing operand") {
+		t.Fatalf("expected Windows /path arg to be treated as operand, not flag: %+v", res)
+	}
+
+	// D6-33: icacls splits comma-separated rights like (R,W).
+	aclSess, _ := mustSession(t, "windows")
+	aclSess.State.Files[`C:\data\acl.txt`] = &osenv.FileEntry{Content: "ok", Owner: `BUILTIN\Administrators`}
+	if res := osenv.ExecuteTool(aclSess, "run_command", map[string]any{"command": `icacls C:\data\acl.txt /grant Users:(OI)(CI)(R,W)`}); !res.OK {
+		t.Fatalf("icacls comma grant failed: %+v", res)
+	}
+	okR, _ := aclSess.State.EvalACLCheck("", osenv.ACLCheck{Path: `C:\data\acl.txt`, Principal: "Users", Right: "R"})
+	okW, _ := aclSess.State.EvalACLCheck("", osenv.ACLCheck{Path: `C:\data\acl.txt`, Principal: "Users", Right: "W"})
+	if !okR || !okW {
+		t.Fatalf("expected Users to have both R and W, got R=%v W=%v acl=%+v", okR, okW, aclSess.State.Files[`C:\data\acl.txt`].ACL)
+	}
+
+	// D6-35: YAML rejects lines without colon and tab indentation; nginx keeps '#' inside multi-line quotes.
+	if _, err := osenv.ParseSimpleYAMLMap("host: localhost\nbroken line without colon\n"); err == nil {
+		t.Fatal("expected ParseSimpleYAMLMap to reject line without colon")
+	}
+	if _, err := osenv.ParseSimpleYAMLMap("server:\n\tport: 8080\n"); err == nil {
+		t.Fatal("expected ParseSimpleYAMLMap to reject tab indentation")
+	}
+	ng, err := osenv.ParseNginxDirectives("add_header X-Note \"line1\n# kept inside quote\nline2\"; # trailing comment\n")
+	if err != nil {
+		t.Fatalf("ParseNginxDirectives multiline quote: %v", err)
+	}
+	if len(ng["add_header"]) != 1 || !strings.Contains(ng["add_header"][0], "# kept inside quote") || strings.Contains(ng["add_header"][0], "trailing comment") {
+		t.Fatalf("unexpected nginx add_header value: %+v", ng["add_header"])
+	}
+
+	// D6-36: expandEnv resolves longer env keys first deterministically.
+	envSess, _ := mustSession(t, "linux")
+	envSess.State.Env["FOO"] = "a"
+	envSess.State.Env["FOO_BAR"] = "b"
+	for range 20 {
+		out := osenv.ExecuteTool(envSess, "run_command", map[string]any{"command": "echo $FOO_BAR"})
+		if !out.OK || strings.TrimSpace(out.Stdout) != "b" {
+			t.Fatalf("expandEnv mis-expanded $FOO_BAR: %+v", out)
+		}
+	}
+}

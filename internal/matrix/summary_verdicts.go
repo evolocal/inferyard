@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"inferyard/internal/catalog"
@@ -167,18 +168,18 @@ func mergeCaseQualitiesFromReport(
 	if strings.TrimSpace(studioReportPath) == "" {
 		return out
 	}
-	doneWithPath := make([]string, 0, len(records))
+	doneRecs := make([]map[string]any, 0, len(records))
 	missingAny := false
 	for _, rec := range records {
 		if asString(rec["status"]) == "done" && asString(rec["run_path"]) != "" {
 			tid := asString(rec["trial_id"])
-			doneWithPath = append(doneWithPath, tid)
+			doneRecs = append(doneRecs, rec)
 			if len(out[tid]) == 0 {
 				missingAny = true
 			}
 		}
 	}
-	if !missingAny || len(doneWithPath) == 0 {
+	if !missingAny || len(doneRecs) == 0 {
 		return out
 	}
 	raw, err := os.ReadFile(studioReportPath)
@@ -190,18 +191,81 @@ func mergeCaseQualitiesFromReport(
 		return out
 	}
 	runs, ok := asSliceOfMaps(doc["runs"])
-	if !ok || len(runs) != len(doneWithPath) {
+	if !ok || len(runs) == 0 {
 		return out
 	}
-	for idx, tid := range doneWithPath {
+	reportDir := filepath.Dir(studioReportPath)
+	byRunID := make(map[string]int, len(runs))
+	byPath := make(map[string]int, len(runs))
+	recordUnique := func(m map[string]int, key string, idx int) {
+		if key == "" {
+			return
+		}
+		if prev, exists := m[key]; !exists {
+			m[key] = idx
+		} else if prev != idx {
+			m[key] = -1
+		}
+	}
+	for idx, run := range runs {
+		src := asMap(run["source"])
+		rid := asString(src["run_id"])
+		if rid == "" {
+			rid = asString(run["run_id"])
+		}
+		recordUnique(byRunID, rid, idx)
+		rp := asString(src["path"])
+		if rp == "" {
+			rp = asString(run["path"])
+		}
+		if rp != "" {
+			recordUnique(byPath, normalizeReportRunPath(rp, reportDir), idx)
+		}
+	}
+	for _, rec := range doneRecs {
+		tid := asString(rec["trial_id"])
 		if len(out[tid]) > 0 {
 			continue
 		}
-		if qm := tuning.CaseQualitiesFromStudioReport(doc, idx); len(qm) > 0 {
+		matchIdx := -1
+		if rid := asString(rec["run_id"]); rid != "" {
+			if idx, ok := byRunID[rid]; ok && idx >= 0 {
+				matchIdx = idx
+			}
+		}
+		if matchIdx < 0 {
+			if rp := asString(rec["run_path"]); rp != "" {
+				if idx, ok := byPath[normalizeReportRunPath(rp, "")]; ok && idx >= 0 {
+					matchIdx = idx
+				}
+			}
+		}
+		if matchIdx < 0 {
+			continue
+		}
+		if qm := tuning.CaseQualitiesFromStudioReport(doc, matchIdx); len(qm) > 0 {
 			out[tid] = qm
 		}
 	}
 	return out
+}
+
+func normalizeReportRunPath(p, baseDir string) string {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "" {
+		return ""
+	}
+	if !filepath.IsAbs(trimmed) && baseDir != "" {
+		trimmed = filepath.Join(baseDir, trimmed)
+	}
+	cleaned := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = filepath.Clean(abs)
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return cleaned
 }
 
 func recordAnchorKey(rec map[string]any) (tuningAnchorKey, bool) {

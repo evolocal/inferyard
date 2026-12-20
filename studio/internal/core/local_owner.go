@@ -388,12 +388,33 @@ func mergeLocalOwnedServices(existing []EngineState, owned []localnode.ServiceRe
 	if len(owned) == 0 {
 		return existing
 	}
+	existingByID := make(map[string]EngineState, len(existing))
+	for _, svc := range existing {
+		if svc.ServiceID != "" {
+			existingByID[svc.ServiceID] = svc
+		}
+	}
 	activeOwnedIDs := make(map[string]struct{}, len(owned))
 	out := make([]EngineState, 0, len(owned)+len(existing))
 	for _, rec := range owned {
 		if rec.State == localnode.ServiceStateRunning || rec.State == localnode.ServiceStateStarting {
 			activeOwnedIDs[rec.ServiceID] = struct{}{}
-			out = append(out, projectLocalOwnedService(rec))
+			projected := projectLocalOwnedService(rec)
+			if prev, ok := existingByID[rec.ServiceID]; ok {
+				if projected.Endpoint == "" {
+					projected.Endpoint = prev.Endpoint
+				}
+				if projected.Port == 0 {
+					projected.Port = prev.Port
+				}
+				if projected.Model == "" {
+					projected.Model = prev.Model
+				}
+				if projected.ServedModel == "" {
+					projected.ServedModel = prev.ServedModel
+				}
+			}
+			out = append(out, projected)
 		}
 	}
 	for _, svc := range existing {

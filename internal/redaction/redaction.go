@@ -59,11 +59,27 @@ var (
 			repl: "${1}${2}***",
 		},
 		{
-			re:   regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s@'"]+@)`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/\s?#'"]+@)`, regexp2.Unicode),
 			repl: "${1}***@",
 		},
 		{
-			re:   regexp2.MustCompile(`(?i)\b(Authorization\s*:\s*(?:(?:Bearer|Basic)\s+)?)([^\s,'";]+)`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Digest|AWS4-HMAC-SHA256)[ \t]+)([^\r\n;]+)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t]+)([^\s,'";]+)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)\b((?:Proxy-)?Authorization[ \t]*:[ \t]*)(?!(?:Bearer|Basic|Token|ApiKey|Negotiate|Digest|AWS4-HMAC-SHA256)[ \t])(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;'"]+[^\r\n,;'"]*)`, regexp2.Unicode),
+			repl: "${1}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)(?<![\w-])(X-API-Key|apikey)([ \t]*:[ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,'";]+)`, regexp2.Unicode),
+			repl: "${1}${2}***",
+		},
+		{
+			re:   regexp2.MustCompile(`(?i)([?&](?:access_token|api_key|token)=)([^&#\s'",;)]+)`, regexp2.Unicode),
 			repl: "${1}***",
 		},
 		{
@@ -71,7 +87,7 @@ var (
 			repl: "${1}${2}***",
 		},
 		{
-			re:   regexp2.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9]{8,}|gh[pousr]_[A-Za-z0-9]{8,})\b`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode),
 			repl: "***",
 		},
 	}
@@ -238,17 +254,20 @@ func RedactArgvSecrets(text string, argv []string) string {
 	var attachedOrder []string
 
 	for idx, tok := range argv {
+		lowerTok := strings.ToLower(tok)
 		switch {
-		case strings.HasPrefix(tok, "-hft") && len(tok) > 4 && tok[4] != '=':
+		case strings.HasPrefix(lowerTok, "-hft") && len(tok) > 4 && tok[4] != '=':
 			if _, seen := attached[tok]; !seen {
 				attachedOrder = append(attachedOrder, tok)
 			}
-			attached[tok] = "-hft***"
-		case strings.HasPrefix(tok, "-k") && !strings.HasPrefix(tok, "--") && len(tok) > 2 && tok[2] != '=':
+			attached[tok] = tok[:4] + "***"
+			secretSet[tok[4:]] = struct{}{}
+		case strings.HasPrefix(lowerTok, "-k") && !strings.HasPrefix(lowerTok, "--") && len(tok) > 2 && tok[2] != '=':
 			if _, seen := attached[tok]; !seen {
 				attachedOrder = append(attachedOrder, tok)
 			}
-			attached[tok] = "-k***"
+			attached[tok] = tok[:2] + "***"
+			secretSet[tok[2:]] = struct{}{}
 		case strings.Contains(tok, "="):
 			flag, val, _ := strings.Cut(tok, "=")
 			if isSecretFlagName(flag) && val != "" {
@@ -256,7 +275,7 @@ func RedactArgvSecrets(text string, argv []string) string {
 			}
 		case isSecretFlagName(tok) && idx+1 < len(argv):
 			val := argv[idx+1]
-			if val != "" && !strings.HasPrefix(val, "-") {
+			if val != "" {
 				secretSet[val] = struct{}{}
 			}
 		}
@@ -299,6 +318,12 @@ func sortSecretsLongestFirst(secrets []string) {
 		la, lb := utf8.RuneCountInString(a), utf8.RuneCountInString(b)
 		if la != lb {
 			if la > lb {
+				return -1
+			}
+			return 1
+		}
+		if len(a) != len(b) {
+			if len(a) > len(b) {
 				return -1
 			}
 			return 1

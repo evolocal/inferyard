@@ -127,8 +127,11 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 		return probeModelsEndpoint(ctx, client, base, opts.Timeout, true)
 	}
 
-	status, body, ok := probeHTTPGet(ctx, client, base+"/health", opts.Timeout)
+	status, body, truncated, ok := probeHTTPGet(ctx, client, base+"/health", opts.Timeout)
 	if ok && status >= 200 && status < 300 {
+		if truncated && (looksLikeJSONBody(body) || hasTruncatedHealthErrorIndicator(body)) {
+			return HealthProbeResult{}
+		}
 		if handled, ready, loadedModel, preloadErr := InspectHealthPayload(body); handled {
 			if preloadErr != "" {
 				return HealthProbeResult{FatalErr: preloadErr}
@@ -154,7 +157,7 @@ func ProbeHealth(ctx context.Context, client *http.Client, opts HealthProbeOptio
 }
 
 func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, timeout time.Duration, fetchServed bool) HealthProbeResult {
-	status, raw, ok := probeHTTPGet(ctx, client, base+"/health", timeout)
+	status, raw, _, ok := probeHTTPGet(ctx, client, base+"/health", timeout)
 	if !ok || status < 200 || status >= 300 {
 		return HealthProbeResult{}
 	}
@@ -181,7 +184,7 @@ func probeMLXVLMHealth(ctx context.Context, client *http.Client, base string, ti
 }
 
 func probeStrataHealth(ctx context.Context, client *http.Client, base string, timeout time.Duration, fetchServed bool) HealthProbeResult {
-	status, raw, ok := probeHTTPGet(ctx, client, base+"/health", timeout)
+	status, raw, _, ok := probeHTTPGet(ctx, client, base+"/health", timeout)
 	if !ok || status < 200 || status >= 300 {
 		return HealthProbeResult{}
 	}
@@ -198,7 +201,7 @@ func probeStrataHealth(ctx context.Context, client *http.Client, base string, ti
 }
 
 func probeModelsEndpoint(ctx context.Context, client *http.Client, base string, timeout time.Duration, fallback bool) HealthProbeResult {
-	status, body, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	status, body, _, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
 	if ok && status >= 200 && status < 300 {
 		return HealthProbeResult{
 			Ready:             true,
@@ -218,14 +221,14 @@ func ProbeServedModel(ctx context.Context, client *http.Client, endpoint string,
 	if client == nil {
 		client = defaultProbeClient
 	}
-	status, body, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
+	status, body, _, ok := probeHTTPGet(ctx, client, base+"/v1/models", timeout)
 	if !ok || status < 200 || status >= 300 {
 		return ""
 	}
 	return ExtractServedModel(body)
 }
 
-func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration) (int, []byte, bool) {
+func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeout time.Duration) (int, []byte, bool, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -237,21 +240,23 @@ func probeHTTPGet(ctx context.Context, client *http.Client, rawURL string, timeo
 	}
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, false, false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, false, false
 	}
 	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxProbeBodyBytes+1))
 	if readErr != nil {
-		return resp.StatusCode, nil, false
+		return resp.StatusCode, nil, false, false
 	}
-	if len(body) == maxProbeBodyBytes {
+	truncated := len(body) > maxProbeBodyBytes
+	if truncated {
+		body = body[:maxProbeBodyBytes]
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 	}
-	return resp.StatusCode, body, true
+	return resp.StatusCode, body, truncated, true
 }
 
 // WaitReadyOptions configures WaitForReady polling for a starting engine.

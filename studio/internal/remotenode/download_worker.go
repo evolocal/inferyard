@@ -111,13 +111,21 @@ func (m *DownloadManager) cleanupReplacedEngine(replaceUnit, destination string)
 	if replaceUnit == "" || replaceUnit == resolvePathLikePython(destination) {
 		return nil
 	}
-	if (m.hasActiveJobs != nil && m.hasActiveJobs()) || hasActiveJobsOnDisk(m.stateDir) {
+	if m.assetOpMu != nil {
+		m.assetOpMu.Lock()
+		defer m.assetOpMu.Unlock()
+	}
+	var dbRef *agentDBRef
+	if m.receipts != nil {
+		dbRef = m.receipts.dbRef
+	}
+	if (m.hasActiveJobs != nil && m.hasActiveJobs()) || hasActiveJobsOnDiskWithRef(dbRef, m.stateDir) {
 		return map[string]any{"code": "run_active", "message": "benchmark run is active"}
 	}
 	if isEngineDirInUse(replaceUnit, m.receipts) {
 		return map[string]any{"code": "service_active", "message": "old engine is in use"}
 	}
-	ws := replaceTargetWorkspace(replaceUnit, allWorkspaces(m.stateDir))
+	ws := replaceTargetWorkspace(replaceUnit, allWorkspacesWithRef(dbRef, m.stateDir))
 	_, handled, rpcErr := deleteManagedEngineDir(replaceUnit, ws)
 	if rpcErr != nil {
 		return map[string]any{"code": "cleanup_failed", "message": rpcErr.Message}

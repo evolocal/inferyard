@@ -367,3 +367,76 @@ func TestGGUFFullAttentionIntervalKVAnd256KRecommendation(t *testing.T) {
 		t.Fatalf("expected dense 256K recommendation to block on insufficient_host_memory, got %+v", recDense)
 	}
 }
+
+func TestKVArchHybridZeroAndIntervalEdgeCases(t *testing.T) {
+	// D3-02: Explicit zero KV layers from hybrid/interval metadata must omit fallback fields
+	// so callers do not fall back to full-attention 2 * block_count * head_count_kv * head_dim.
+	assertEmptyKV := func(name string, got ggufKVArch) {
+		t.Helper()
+		if got != (ggufKVArch{}) {
+			t.Fatalf("%s = %+v, want empty ggufKVArch", name, got)
+		}
+	}
+	assertEmptyKV("gguf bc < full_attention_interval", parseGGUFKVArch(map[string]any{
+		"qwen4exp.block_count":             int64(2),
+		"qwen4exp.full_attention_interval": int64(4),
+		"qwen4exp.attention.head_count_kv": int64(2),
+		"qwen4exp.attention.key_length":    int64(256),
+		"qwen4exp.attention.value_length":  int64(256),
+	}, "qwen4exp"))
+	assertEmptyKV("gguf non-overlapping masked slices", parseGGUFKVArch(map[string]any{
+		"hybrid.block_count":             int64(4),
+		"hybrid.attention.head_count_kv": []any{int64(8), int64(0), int64(0), int64(0)},
+		"hybrid.attention.key_length":    []any{int64(0), int64(128), int64(0), int64(0)},
+	}, "hybrid"))
+	assertEmptyKV("config layer_types with zero kv attention", extractConfigKVArch(map[string]any{
+		"num_hidden_layers":   4,
+		"num_key_value_heads": 4,
+		"head_dim":            128,
+		"layer_types":         []any{"linear_attention", "mamba", "ssm", "recurrent"},
+	}))
+	assertEmptyKV("config bc < full_attention_interval", extractConfigKVArch(map[string]any{
+		"num_hidden_layers":       2,
+		"num_key_value_heads":     2,
+		"head_dim":                256,
+		"full_attention_interval": 4,
+	}))
+	assertEmptyKV("config non-zero kv slice shorter than interval", extractConfigKVArch(map[string]any{
+		"num_hidden_layers":       2,
+		"num_key_value_heads":     []any{int64(2), int64(2)},
+		"head_dim":                256,
+		"full_attention_interval": 4,
+	}))
+
+	// D3-03: extractConfigKVArch applies full_attention_interval when num_key_value_heads slice has no zeros.
+	cfgSliceInterval := extractConfigKVArch(map[string]any{
+		"num_hidden_layers":       8,
+		"num_key_value_heads":     []any{int64(2), int64(2), int64(2), int64(2), int64(2), int64(2), int64(2), int64(2)},
+		"head_dim":                256,
+		"full_attention_interval": 4,
+	})
+	if cfgSliceInterval.kvElementsPerToken != int64(2*2*2*256) {
+		t.Fatalf("config slice full_attention_interval = %+v, want kvElementsPerToken=%d", cfgSliceInterval, 2*2*2*256)
+	}
+
+	// D3-04: computeGGUFKVElementsPerToken must not apply 1-based fullAttnInterval when key/val slice encodes zeros.
+	ggufKeyMasked := parseGGUFKVArch(map[string]any{
+		"hybrid.block_count":             int64(4),
+		"hybrid.full_attention_interval": int64(4),
+		"hybrid.attention.head_count_kv": int64(2),
+		"hybrid.attention.key_length":    []any{int64(128), int64(0), int64(0), int64(0)},
+	}, "hybrid")
+	if ggufKeyMasked.kvElementsPerToken != int64(2*2*128) {
+		t.Fatalf("gguf key-masked + interval = %+v, want kvElementsPerToken=%d", ggufKeyMasked, 2*2*128)
+	}
+	ggufValMasked := parseGGUFKVArch(map[string]any{
+		"hybrid.block_count":             int64(4),
+		"hybrid.full_attention_interval": int64(4),
+		"hybrid.attention.head_count_kv": int64(2),
+		"hybrid.attention.key_length":    []any{int64(128), int64(0), int64(0), int64(0)},
+		"hybrid.attention.value_length":  []any{int64(128), int64(0), int64(0), int64(0)},
+	}, "hybrid")
+	if ggufValMasked.kvElementsPerToken != int64(2*(128+128)) {
+		t.Fatalf("gguf key+val-masked + interval = %+v, want kvElementsPerToken=%d", ggufValMasked, 2*(128+128))
+	}
+}

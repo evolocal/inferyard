@@ -39,6 +39,8 @@ func (a *Agent) handleAssetDelete(rawParams json.RawMessage) (any, *remote.RPCEr
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	a.assetOpMu.Lock()
+	defer a.assetOpMu.Unlock()
 	if a.hasActiveJobs() {
 		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
 	}
@@ -72,20 +74,57 @@ func (a *Agent) handleWorkspaceClean(rawParams json.RawMessage) (any, *remote.RP
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	if _, hasTarget := params["target"]; !hasTarget {
-		return a.handleManagedWorkspaceClean()
-	}
+	a.assetOpMu.Lock()
+	defer a.assetOpMu.Unlock()
 	if a.hasActiveJobs() {
 		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
+	}
+	if _, hasTarget := params["target"]; !hasTarget {
+		return a.handleManagedWorkspaceCleanLocked()
 	}
 	return a.handleTargetedWorkspaceClean(params["target"])
 }
 
 func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
+	a.assetOpMu.Lock()
+	defer a.assetOpMu.Unlock()
+	return a.handleManagedWorkspaceCleanLocked()
+}
+
+func checkCleanupTargetAncestors(target, stateDir string, workspaces []string) *remote.RPCError {
+	cleanTarget := filepath.Clean(target)
+	cleanState := filepath.Clean(stateDir)
+	checked := false
+	if isPathStrictlyWithin(cleanTarget, cleanState) {
+		checked = true
+		if rpcErr := checkNoSymlinkAncestors(cleanTarget, cleanState, "workspace_cleanup_symlink_refused"); rpcErr != nil {
+			return rpcErr
+		}
+	}
+	for _, ws := range workspaces {
+		cleanWS := filepath.Clean(ws)
+		if isPathStrictlyWithin(cleanTarget, cleanWS) {
+			checked = true
+			if rpcErr := checkNoSymlinkAncestors(cleanTarget, cleanWS, "workspace_cleanup_symlink_refused"); rpcErr != nil {
+				return rpcErr
+			}
+		}
+	}
+	if !checked {
+		return &remote.RPCError{Code: "invalid_params", Message: "workspace_cleanup_invalid_root"}
+	}
+	return nil
+}
+
+func (a *Agent) handleManagedWorkspaceCleanLocked() (any, *remote.RPCError) {
+	if a.hasActiveJobs() {
+		return nil, &remote.RPCError{Code: "run_active", Message: "benchmark run is active on this node"}
+	}
 	jobTargets, rpcErr := listFinishedJobCleanupTargetsWithRef(a.dbRef, a.creds.StateDir)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	workspaces := allWorkspacesWithRef(a.dbRef, a.creds.StateDir)
 	wsTargets, rpcErr := collectWorkspaceCleanupTargets(a.creds.StateDir, a.receipts)
 	if rpcErr != nil {
 		return nil, rpcErr
@@ -94,21 +133,38 @@ func (a *Agent) handleManagedWorkspaceClean() (any, *remote.RPCError) {
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
+	for _, target := range jobTargets {
+		if rpcErr := checkNoSymlinkAncestors(target, a.creds.StateDir, "workspace_cleanup_symlink_refused"); rpcErr != nil {
+			return nil, rpcErr
+		}
+	}
 	unique := dedupeStrings(append(jobTargets, wsTargets...))
 	for _, target := range unique {
+		if rpcErr := checkCleanupTargetAncestors(target, a.creds.StateDir, workspaces); rpcErr != nil {
+			return nil, rpcErr
+		}
 		if rpcErr := checkCleanupTree(target); rpcErr != nil {
 			return nil, rpcErr
 		}
 	}
 	for _, svc := range stoppedServices {
+		if rpcErr := checkNoSymlinkAncestors(svc.dir, a.creds.StateDir, "workspace_cleanup_symlink_refused"); rpcErr != nil {
+			return nil, rpcErr
+		}
 		if rpcErr := checkCleanupTree(svc.dir); rpcErr != nil {
 			return nil, rpcErr
 		}
 	}
 	removed := make([]string, 0, len(unique)+len(stoppedServices))
 	for _, target := range unique {
-		if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
-			continue
+		if rpcErr := checkCleanupTargetAncestors(target, a.creds.StateDir, workspaces); rpcErr != nil {
+			return nil, rpcErr
+		}
+		if _, err := os.Lstat(target); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
 		}
 		if err := os.RemoveAll(target); err != nil {
 			return nil, &remote.RPCError{Code: "operation_failed", Message: err.Error()}

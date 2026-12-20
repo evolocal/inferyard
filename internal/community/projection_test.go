@@ -232,3 +232,131 @@ func TestWindowsPathsLeadingDotStemAndManifestSecurity(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateVisibilityAndNoteWithTruncateNote(t *testing.T) {
+	longNote := strings.Repeat("😀", 145)
+	for _, tc := range []struct {
+		vis     string
+		wantVis string
+		wantErr bool
+	}{
+		{vis: "", wantVis: "public"},
+		{vis: "public", wantVis: "public"},
+		{vis: "anonymous", wantVis: "anonymous"},
+		{vis: "anonymus", wantErr: true},
+		{vis: "private", wantErr: true},
+	} {
+		gotVis, gotNote, err := validateVisibilityAndNote(ProjectOptions{
+			Visibility:   tc.vis,
+			Note:         longNote,
+			TruncateNote: true,
+		})
+		if tc.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "visibility must be 'public' or 'anonymous'") {
+				t.Fatalf("visibility=%q with TruncateNote=true: expected visibility error, got vis=%q note=%q err=%v", tc.vis, gotVis, gotNote, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("visibility=%q with TruncateNote=true: unexpected error: %v", tc.vis, err)
+		}
+		if gotVis != tc.wantVis {
+			t.Fatalf("visibility=%q: got %q, want %q", tc.vis, gotVis, tc.wantVis)
+		}
+		if !utf8.ValidString(gotNote) || len(utf16.Encode([]rune(gotNote))) != MaxNoteUnits {
+			t.Fatalf("visibility=%q: expected truncated note length %d, got %d valid=%v", tc.vis, MaxNoteUnits, len(utf16.Encode([]rune(gotNote))), utf8.ValidString(gotNote))
+		}
+	}
+}
+
+func TestCommunityWave4CRegressions(t *testing.T) {
+	// D6-01: extractQuality rejects negative passed, passed > total, and non-positive total.
+	neg, five, six, zero := int64(-1), int64(5), int64(6), int64(0)
+	for _, tc := range []struct {
+		p, tot *int64
+	}{
+		{&neg, &five},
+		{&six, &five},
+		{&five, &zero},
+	} {
+		p, tot, rate := extractQuality(tc.p, tc.tot, true)
+		if p != nil || tot != nil || rate != nil {
+			t.Fatalf("extractQuality(%v, %v) = (%v, %v, %v), want nil tuple", tc.p, tc.tot, p, tot, rate)
+		}
+	}
+
+	// D6-01: extractFromSummaryFile treats missing quality_summary.complete as incomplete.
+	sumDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(sumDir, "summary.json"), []byte(`{
+		"selection": {"bundle": "zh-core", "bundle_version": "3.1.0"},
+		"quality_summary": {"passed": 10, "total": 10}
+	}`), 0o644)
+	sumFields, err := extractFromSummaryFile(sumDir)
+	if err != nil {
+		t.Fatalf("extractFromSummaryFile: %v", err)
+	}
+	if sumFields.passed != nil || sumFields.total != nil || sumFields.passRate != nil {
+		t.Fatalf("expected missing quality_summary.complete to stay nil, got %v/%v (%v)", sumFields.passed, sumFields.total, sumFields.passRate)
+	}
+
+	// D6-07: computeL07Rate guards NaN/Inf; fallbackRequestSpan rejects negative timestamps; fallbackCompletedTokens guards overflow.
+	nanVal := math.NaN()
+	infVal := math.Inf(1)
+	predN := int64(10)
+	msVal := 100.0
+	for _, bad := range []reducedTimingRecord{
+		{Definition: "strata.decode.v1", Final: true, PredictedPerSecond: &nanVal},
+		{Definition: "strata.decode.v1", Final: true, PredictedPerSecond: &infVal},
+		{Definition: "omlx.decode.v1", Final: true, PredictedPerSecond: &infVal},
+		{Definition: "omlx.decode.v1", Final: true, PredictedN: &predN, PredictedMS: &nanVal},
+		{Definition: "llama_server.predicted.v1", Final: true, PredictedN: &predN, PredictedMS: &msVal},
+	} {
+		// Force non-finite rate check on tiny PredictedMS.
+		if bad.Definition == "llama_server.predicted.v1" {
+			tiny := math.SmallestNonzeroFloat64
+			bad.PredictedMS = &tiny
+		}
+		if rate, ok := computeL07Rate(reducedRequest{ExecutionState: "completed", Timings: []reducedTimingRecord{bad}}, true); ok {
+			t.Fatalf("computeL07Rate(%+v) = %v, want rejected", bad, rate)
+		}
+	}
+	negNS, posNS := int64(-1), int64(1000)
+	if _, _, ok := fallbackRequestSpan([]reducedRequest{{Terminal: &reducedTerminal{TSendNS: &negNS, TTerminalNS: &posNS}}}); ok {
+		t.Fatal("fallbackRequestSpan accepted negative t_send_ns")
+	}
+	bigTok := int64(math.MaxInt64 - 1)
+	fiveTok := int64(5)
+	if _, _, ok := fallbackCompletedTokens([]reducedRequest{
+		{ExecutionState: "completed", Terminal: &reducedTerminal{TokenSource: "endpoint.usage", TokenScope: "completion_tokens", CompletionTokens: &bigTok}},
+		{ExecutionState: "completed", Terminal: &reducedTerminal{TokenSource: "endpoint.usage", TokenScope: "completion_tokens", CompletionTokens: &fiveTok}},
+	}); ok {
+		t.Fatal("fallbackCompletedTokens did not reject int64 overflow")
+	}
+
+	// D6-09: manifestHasFile rejects derived entries for observations.jsonl.
+	obsDir := t.TempDir()
+	obsRaw := []byte("{\"kind\":\"service_properties\"}\n")
+	_ = os.WriteFile(filepath.Join(obsDir, "observations.jsonl"), obsRaw, 0o644)
+	manDerived, _ := json.Marshal(map[string]any{
+		"schema_version": 3,
+		"sealed":         true,
+		"files": map[string]any{
+			"observations.jsonl": map[string]any{"sha256": hashBytesHex(obsRaw), "bytes": len(obsRaw), "derived": true},
+		},
+	})
+	_ = os.WriteFile(filepath.Join(obsDir, "manifest.json"), manDerived, 0o644)
+	if manifestHasFile(obsDir, "observations.jsonl") {
+		t.Fatal("manifestHasFile accepted observations.jsonl marked derived=true")
+	}
+	manOrig, _ := json.Marshal(map[string]any{
+		"schema_version": 3,
+		"sealed":         true,
+		"files": map[string]any{
+			"observations.jsonl": map[string]any{"sha256": hashBytesHex(obsRaw), "bytes": len(obsRaw), "derived": false},
+		},
+	})
+	_ = os.WriteFile(filepath.Join(obsDir, "manifest.json"), manOrig, 0o644)
+	if !manifestHasFile(obsDir, "observations.jsonl") {
+		t.Fatal("manifestHasFile rejected sealed non-derived observations.jsonl")
+	}
+}

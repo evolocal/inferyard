@@ -116,6 +116,17 @@ func (s *State) EvalACLCheck(defaultPath string, chk ACLCheck) (bool, string) {
 	return false, fmt.Sprintf("%s missing ACL %s:(%s)", key, chk.Principal, normalizeACLRight(chk.Right))
 }
 
+func appendIcaclsRightTokens(dst []string, raw string) []string {
+	for _, part := range strings.Split(raw, ",") {
+		r := normalizeACLRight(part)
+		// Ignore inheritance flags (OI), (CI), (IO), (NP), (I) and collect access rights.
+		if r != "OI" && r != "CI" && r != "IO" && r != "NP" && r != "I" && r != "" {
+			dst = append(dst, r)
+		}
+	}
+	return dst
+}
+
 func parseIcaclsGrantSpec(spec string) (string, []string, error) {
 	idx := strings.LastIndexByte(spec, ':')
 	if idx <= 0 || idx >= len(spec)-1 {
@@ -130,19 +141,12 @@ func parseIcaclsGrantSpec(spec string) (string, []string, error) {
 			if end <= 1 {
 				return "", nil, fmt.Errorf("malformed icacls right %q", spec)
 			}
-			r := normalizeACLRight(rawRights[1:end])
-			// Ignore inheritance flags (OI), (CI), (IO) and collect access rights.
-			if r != "OI" && r != "CI" && r != "IO" && r != "NP" && r != "I" && r != "" {
-				rights = append(rights, r)
-			}
+			rights = appendIcaclsRightTokens(rights, rawRights[1:end])
 			rawRights = strings.TrimSpace(rawRights[end+1:])
 			continue
 		}
-		// Single unparenthesized right like :R or :RX.
-		r := normalizeACLRight(rawRights)
-		if r != "" {
-			rights = append(rights, r)
-		}
+		// Unparenthesized right(s) like :R, :RX, or :R,W.
+		rights = appendIcaclsRightTokens(rights, rawRights)
 		break
 	}
 	if len(rights) == 0 {

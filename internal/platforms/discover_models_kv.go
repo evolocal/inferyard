@@ -171,26 +171,26 @@ func computeGGUFKVElementsPerToken(
 	fullAttnInterval int64,
 	kvField, keyField, valField, attnField kvIntField,
 	embLen int64, hasEmb bool, fallbackDim int64,
-) int64 {
+) (int64, bool) {
 	if !kvField.present() {
-		return 0
+		return 0, false
 	}
 	if kvField.isScalar && !keyField.isSlice && !valField.isSlice && (keyField.present() || valField.present() || !attnField.isSlice) {
 		if !hasBC {
-			return 0
+			return 0, false
 		}
 		dimSum := ggufLayerKVDimSum(0, keyField, valField, attnField, embLen, hasEmb, fallbackDim)
 		if dimSum <= 0 {
-			return 0
+			return 0, false
 		}
 		kvLayers := bc
 		if fullAttnInterval > 1 {
 			kvLayers = bc / fullAttnInterval
 			if kvLayers <= 0 {
-				return 0
+				return 0, true
 			}
 		}
-		return kvLayers * kvField.scalar * dimSum
+		return kvLayers * kvField.scalar * dimSum, false
 	}
 	numLayers := 0
 	switch {
@@ -206,9 +206,9 @@ func computeGGUFKVElementsPerToken(
 		numLayers = int(bc)
 	}
 	if numLayers <= 0 {
-		return 0
+		return 0, false
 	}
-	applyInterval := fullAttnInterval > 1 && !kvField.hasZero()
+	applyInterval := fullAttnInterval > 1 && !kvField.hasZero() && !keyField.hasZero() && !valField.hasZero()
 	var total int64
 	for i := 0; i < numLayers; i++ {
 		if applyInterval && (int64(i)+1)%fullAttnInterval != 0 {
@@ -224,7 +224,10 @@ func computeGGUFKVElementsPerToken(
 		}
 		total += heads * dimSum
 	}
-	return total
+	explicitZero := total == 0 &&
+		(applyInterval || kvField.hasZero() || keyField.hasZero() || valField.hasZero()) &&
+		(keyField.present() || valField.present() || fallbackDim > 0)
+	return total, explicitZero
 }
 
 func parseGGUFKVArch(meta map[string]any, archStr string) ggufKVArch {
@@ -269,8 +272,10 @@ func parseGGUFKVArch(meta map[string]any, archStr string) ggufKVArch {
 	}
 
 	fullAttnInterval, _ := positiveStrictInt(meta[archStr+".full_attention_interval"])
-	if totalElems := computeGGUFKVElementsPerToken(bc, hasBC, fullAttnInterval, kvField, keyField, valField, attnField, embLen, hasEmb, fallbackDim); totalElems > 0 {
+	if totalElems, explicitZero := computeGGUFKVElementsPerToken(bc, hasBC, fullAttnInterval, kvField, keyField, valField, attnField, embLen, hasEmb, fallbackDim); totalElems > 0 {
 		out.kvElementsPerToken = totalElems
+	} else if explicitZero {
+		return ggufKVArch{}
 	}
 	return out
 }
@@ -394,10 +399,18 @@ func extractConfigKVArch(data any) ggufKVArch {
 			}
 			if total > 0 {
 				out.kvElementsPerToken = total
+			} else {
+				// Omit fallback fields so callers cannot treat zero-KV hybrid metadata as full attention.
+				return ggufKVArch{}
 			}
 		case kvField.isSlice:
+			fullAttnInterval, hasInterval := positiveStrictInt(firstConfigKVField(m, textCfg, "full_attention_interval"))
+			applyInterval := hasInterval && fullAttnInterval > 1 && !kvField.hasZero() && !hdField.hasZero()
 			var total int64
 			for i, heads := range kvField.slice {
+				if applyInterval && (int64(i)+1)%fullAttnInterval != 0 {
+					continue
+				}
 				if heads <= 0 {
 					continue
 				}
@@ -411,14 +424,19 @@ func extractConfigKVArch(data any) ggufKVArch {
 			}
 			if total > 0 {
 				out.kvElementsPerToken = total
+			} else if applyInterval || kvField.hasZero() || hdField.hasZero() {
+				return ggufKVArch{}
 			}
 		case hasBC:
 			kvLayers := bc
-			if fullAttnInterval, ok := positiveStrictInt(firstConfigKVField(m, textCfg, "full_attention_interval")); ok && fullAttnInterval > 1 {
+			fullAttnInterval, hasInterval := positiveStrictInt(firstConfigKVField(m, textCfg, "full_attention_interval"))
+			if hasInterval && fullAttnInterval > 1 {
 				kvLayers = bc / fullAttnInterval
 			}
 			if kvLayers > 0 {
 				out.kvElementsPerToken = kvLayers * kvMean * 2 * headDim
+			} else if hasInterval && fullAttnInterval > 1 {
+				return ggufKVArch{}
 			}
 		}
 	}

@@ -32,7 +32,8 @@ func isRegularNoSymlink(path string) bool {
 }
 
 func canonicalExistingDir(path string) (string, error) {
-	sym, info, err := isSymlink(path)
+	cleaned := filepath.Clean(path)
+	sym, info, err := isSymlink(cleaned)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", &BlockedError{
@@ -54,7 +55,7 @@ func canonicalExistingDir(path string) (string, error) {
 			Message: "target path must be a directory",
 		}
 	}
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
 		return "", err
 	}
@@ -190,43 +191,86 @@ func finalizePlannedResult(mode, root, scope string, dryRun bool, planned []plan
 
 	removed := make([]string, 0, len(planned))
 	var reclaimed int64
+	buildResult := func() Result {
+		return Result{
+			Mode:           mode,
+			Root:           root,
+			Scope:          scope,
+			DryRun:         false,
+			Targets:        targets,
+			TargetCount:    len(targets),
+			Removed:        removed,
+			RemovedCount:   len(removed),
+			ReclaimedBytes: reclaimed,
+		}
+	}
 	for _, item := range planned {
-		sym, _, err := isSymlink(item.path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return Result{}, err
-		}
-		if sym {
-			return Result{}, &BlockedError{
-				Code:    "symlink_refused",
-				Message: "refusing to delete symlink path",
+		if err := verifyNoSymlinkAncestors(root, item.path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
 			}
+			return buildResult(), err
 		}
 		if item.isDir {
 			if err := os.RemoveAll(item.path); err != nil {
-				return Result{}, err
+				return buildResult(), err
 			}
 		} else {
 			if err := os.Remove(item.path); err != nil {
-				return Result{}, err
+				return buildResult(), err
 			}
 		}
 		removed = append(removed, item.path)
 		reclaimed += item.bytes
 	}
-	return Result{
-		Mode:           mode,
-		Root:           root,
-		Scope:          scope,
-		DryRun:         false,
-		Targets:        targets,
-		TargetCount:    len(targets),
-		Removed:        removed,
-		RemovedCount:   len(removed),
-		ReclaimedBytes: reclaimed,
-	}, nil
+	return buildResult(), nil
+}
+
+func verifyNoSymlinkAncestors(root, target string) error {
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	if !pathWithin(cleanRoot, cleanTarget) {
+		return &BlockedError{
+			Code:    "protected_path",
+			Message: "refusing to delete path outside root",
+		}
+	}
+	sym, _, err := isSymlink(cleanRoot)
+	if err != nil {
+		return err
+	}
+	if sym {
+		return &BlockedError{
+			Code:    "symlink_refused",
+			Message: "refusing to traverse symlink root",
+		}
+	}
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	if err != nil {
+		return err
+	}
+	cur := cleanRoot
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		cur = filepath.Join(cur, part)
+		sym, _, err := isSymlink(cur)
+		if err != nil {
+			return err
+		}
+		if sym {
+			msg := "refusing to traverse symlink ancestor"
+			if cur == cleanTarget {
+				msg = "refusing to delete symlink path"
+			}
+			return &BlockedError{
+				Code:    "symlink_refused",
+				Message: msg,
+			}
+		}
+	}
+	return nil
 }
 
 func isProcessGoneErr(err error) bool {

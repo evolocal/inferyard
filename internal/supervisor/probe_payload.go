@@ -2,7 +2,6 @@ package supervisor
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -29,6 +28,9 @@ func ExtractServedModel(body []byte) string {
 func InspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloadErr string) {
 	fields, ok := parseSpecializedHealthFields(body)
 	if !ok {
+		if len(body) >= maxProbeBodyBytes && isTruncatedSpecializedHealthBody(body) {
+			return true, false, "", ""
+		}
 		return false, false, "", ""
 	}
 	if jsonStringField(fields, "service") == "strata" {
@@ -40,13 +42,30 @@ func InspectHealthPayload(body []byte) (handled, ready bool, loadedModel, preloa
 			return true, false, "", detail
 		}
 	}
-	if inProg, present, valid := jsonBoolField(fields, "preload_in_progress"); present && valid && inProg {
+	if inProg, present, valid := jsonBoolField(fields, "preload_in_progress"); present && (!valid || inProg) {
 		return true, false, "", ""
 	}
 	if mr, present, valid := jsonBoolField(fields, "model_ready"); present && (!valid || !mr) {
 		return true, false, "", ""
 	}
 	return true, true, jsonStringField(fields, "loaded_model"), ""
+}
+
+func looksLikeJSONBody(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	return len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')
+}
+
+func hasTruncatedHealthErrorIndicator(body []byte) bool {
+	lower := bytes.ToLower(body)
+	return bytes.Contains(lower, []byte("preload_failures")) ||
+		bytes.Contains(lower, []byte("preload_in_progress")) ||
+		bytes.Contains(lower, []byte("model_ready")) ||
+		bytes.Contains(lower, []byte("error"))
+}
+
+func isTruncatedSpecializedHealthBody(body []byte) bool {
+	return looksLikeJSONBody(body) && (hasTruncatedHealthErrorIndicator(body) || bytes.Contains(bytes.ToLower(body), []byte(`"service"`)))
 }
 
 func parseSpecializedHealthFields(body []byte) (map[string]json.RawMessage, bool) {
@@ -72,7 +91,11 @@ func jsonBoolField(fields map[string]json.RawMessage, key string) (val, present,
 	if !ok {
 		return false, false, false
 	}
-	if json.Unmarshal(raw, &val) != nil {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false, true, false
+	}
+	if json.Unmarshal(trimmed, &val) != nil {
 		return false, true, false
 	}
 	return val, true, true
@@ -112,10 +135,15 @@ func FormatPreloadFailures(raw json.RawMessage, maxLen int) string {
 			return "preload failed"
 		}
 		return ""
+	case float64:
+		if v == 0 {
+			return ""
+		}
+		return redaction.SanitizeText(fmt.Sprint(v), maxLen, true)
 	case string:
 		return redaction.SanitizeText(v, maxLen, true)
 	case []any:
-		return formatPreloadFailureSlice(v, string(trimmed), maxLen)
+		return formatPreloadFailureSlice(v, maxLen)
 	case map[string]any:
 		return formatPreloadFailureMap(v, maxLen)
 	default:
@@ -148,7 +176,7 @@ func formatPreloadFailureItem(v any) string {
 	return strings.TrimSpace(fmt.Sprint(v))
 }
 
-func formatPreloadFailureSlice(items []any, fallback string, maxLen int) string {
+func formatPreloadFailureSlice(items []any, maxLen int) string {
 	if len(items) == 0 {
 		return ""
 	}
@@ -158,7 +186,10 @@ func formatPreloadFailureSlice(items []any, fallback string, maxLen int) string 
 			parts = append(parts, s)
 		}
 	}
-	return redaction.SanitizeText(cmp.Or(strings.Join(parts, "; "), fallback), maxLen, true)
+	if len(parts) == 0 {
+		return ""
+	}
+	return redaction.SanitizeText(strings.Join(parts, "; "), maxLen, true)
 }
 
 func formatPreloadFailureMap(entries map[string]any, maxLen int) string {

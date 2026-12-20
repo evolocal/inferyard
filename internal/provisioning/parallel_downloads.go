@@ -249,7 +249,7 @@ func downloadBundleItems(
 			idx := smallIdx[pos]
 			dlRes, dErr := downloadOne(dlCtx, idx, 0, agg.workerEmitter(idx))
 			if dErr != nil {
-				return dErr
+				return wrapDownloadOriginError(items[idx].url, dErr)
 			}
 			agg.finish(idx, dlRes.Bytes)
 			downloaded[idx] = downloadedBundleItem{items[idx].relPath, items[idx].partName, dlRes.SHA256, dlRes.Bytes}
@@ -264,7 +264,7 @@ func downloadBundleItems(
 	for _, idx := range seqIdx {
 		dlRes, err := downloadOne(ctx, idx, offset, emitter)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, wrapDownloadOriginError(items[idx].url, err)
 		}
 		offset += dlRes.Bytes
 		downloaded[idx] = downloadedBundleItem{items[idx].relPath, items[idx].partName, dlRes.SHA256, dlRes.Bytes}

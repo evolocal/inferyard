@@ -60,9 +60,13 @@ func ParseSimpleYAMLMap(txt string) (map[string]string, error) {
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || trimmed == "---" || trimmed == "..." {
 			continue
 		}
+		wsLen := len(line) - len(strings.TrimLeft(line, " \t"))
+		if strings.ContainsRune(line[:wsLen], '\t') {
+			return nil, fmt.Errorf("tab indentation is not allowed in YAML: %q", trimmed)
+		}
 		colon := strings.IndexByte(trimmed, ':')
 		if colon <= 0 {
-			continue
+			return nil, fmt.Errorf("invalid YAML mapping line %q", trimmed)
 		}
 		k := strings.TrimSpace(trimmed[:colon])
 		rest := strings.TrimSpace(trimmed[colon+1:])
@@ -222,19 +226,13 @@ func evalNginxDirectiveCheck(filePath, txt, scopedKey, expected string) (bool, s
 // ParseNginxDirectives parses nginx blocks and semicolon-terminated directives with block scoping.
 // Example: `upstream backend { server 127.0.0.1:7001; }` records key `upstream.backend.server` = `"127.0.0.1:7001"`.
 func ParseNginxDirectives(txt string) (map[string][]string, error) {
-	var cleaned strings.Builder
-	for _, rawLine := range strings.Split(txt, "\n") {
-		cleaned.WriteString(stripHashComment(rawLine))
-		cleaned.WriteByte('\n')
-	}
-	src := cleaned.String()
 	out := map[string][]string{}
 	var scopes []string
 	var cur strings.Builder
 	inSingle, inDouble := false, false
 
-	for i := 0; i < len(src); i++ {
-		ch := src[i]
+	for i := 0; i < len(txt); i++ {
+		ch := txt[i]
 		if ch == '\'' && !inDouble {
 			inSingle = !inSingle
 			cur.WriteByte(ch)
@@ -246,6 +244,15 @@ func ParseNginxDirectives(txt string) (map[string][]string, error) {
 			continue
 		}
 		if !inSingle && !inDouble {
+			if ch == '#' {
+				for i < len(txt) && txt[i] != '\n' {
+					i++
+				}
+				if i < len(txt) {
+					cur.WriteByte('\n')
+				}
+				continue
+			}
 			switch ch {
 			case '{':
 				hdr := strings.Fields(strings.TrimSpace(cur.String()))
@@ -286,6 +293,9 @@ func ParseNginxDirectives(txt string) (map[string][]string, error) {
 			}
 		}
 		cur.WriteByte(ch)
+	}
+	if inSingle || inDouble {
+		return nil, fmt.Errorf("unterminated quote in nginx config")
 	}
 	if len(scopes) > 0 {
 		return nil, fmt.Errorf("unclosed block %q", scopes[len(scopes)-1])

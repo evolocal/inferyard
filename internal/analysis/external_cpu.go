@@ -363,6 +363,9 @@ func reduceExternalCPU(
 	if err != nil {
 		return nil, err
 	}
+	if intervalMS <= 0 && len(samples) > 1 {
+		return nil, &EvidenceError{Code: "invalid_telemetry_interval"}
+	}
 	rawGapNS := intervalMS * 2_000_000
 	maxCoalesceNS := float64(max(rawGapNS, defaultCoalesceSpanCapNS))
 	maxZeroSpanNS := max(maxCoalesceNS, 2*float64(defaultCoalesceSpanCapNS))
@@ -506,10 +509,15 @@ func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]an
 
 	var maxIntervalNS float64
 	var maxCPUPct float64
+	policyFrozen := false
 	if policy != nil {
-		sec, _ := strictFiniteFloat(policy["max_external_interval_seconds"])
-		maxIntervalNS = sec * 1e9
-		maxCPUPct, _ = strictFiniteFloat(policy["max_external_cpu_percent"])
+		sec, okSec := strictFiniteFloat(policy["max_external_interval_seconds"])
+		pct, okPct := strictFiniteFloat(policy["max_external_cpu_percent"])
+		if okSec && okPct {
+			maxIntervalNS = sec * 1e9
+			maxCPUPct = pct
+			policyFrozen = true
+		}
 	}
 
 	type span struct {
@@ -521,7 +529,7 @@ func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]an
 		reasonSet := map[string]struct{}{}
 		values := []float64{}
 		spans := []span{}
-		if policy == nil {
+		if !policyFrozen {
 			reasonSet["external_load_tolerance_not_frozen"] = struct{}{}
 		}
 		var coverage int64
@@ -540,7 +548,7 @@ func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]an
 				if b <= left || a >= right {
 					continue
 				}
-				if policy != nil && float64(b-a) > maxIntervalNS {
+				if policyFrozen && float64(b-a) > maxIntervalNS {
 					reasonSet["external_load_interval_too_wide"] = struct{}{}
 					continue
 				}
@@ -587,7 +595,7 @@ func AssessExternalCPUWindows(reduction map[string]any, requests []map[string]an
 			if coverage != dur {
 				reasonSet["external_load_request_coverage_incomplete"] = struct{}{}
 			}
-			if policy != nil {
+			if policyFrozen {
 				for _, v := range values {
 					if v > maxCPUPct {
 						reasonSet["external_load_frozen_tolerance_exceeded"] = struct{}{}

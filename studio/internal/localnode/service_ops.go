@@ -232,11 +232,18 @@ func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
 	updatedAt := nowRFC3339()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_, storeErr := d.store.UpdateServiceStateIfMatch(ctx, target.serviceID, target.pid, target.startTicks, newState, updatedAt)
-	rec, _, getErr := d.store.GetService(ctx, target.serviceID)
+	updated, storeErr := d.store.UpdateServiceStateIfMatch(ctx, target.serviceID, target.pid, target.startTicks, newState, updatedAt)
+	rec, found, getErr := d.store.GetService(ctx, target.serviceID)
 	cancel()
 
-	d.finalizeStopState(target, rec, newState, updatedAt, unverified)
+	if unverified && storeErr == nil && !updated && found &&
+		rec.PID == target.pid && rec.StartTicks == target.startTicks &&
+		isTerminalServiceState(rec.State) {
+		d.finalizeStopState(target, rec, rec.State, rec.UpdatedAt, false, false)
+		return rec, getErr
+	}
+	allowReinsert := unverified && updated && found && rec.PID == target.pid && rec.StartTicks == target.startTicks
+	d.finalizeStopState(target, rec, newState, updatedAt, unverified, allowReinsert)
 
 	if err != nil {
 		return rec, err
@@ -247,6 +254,10 @@ func (d *Daemon) executeStop(target stopTarget) (ServiceRecord, error) {
 	return rec, getErr
 }
 
+func isTerminalServiceState(state string) bool {
+	return state == ServiceStateExited || state == ServiceStateStopped || state == "failed"
+}
+
 func (d *Daemon) clearStoppingFlag(target stopTarget) {
 	d.mu.Lock()
 	if ms, ok := d.services[target.serviceID]; ok && ms.rec.PID == target.pid && ms.rec.StartTicks == target.startTicks {
@@ -255,7 +266,7 @@ func (d *Daemon) clearStoppingFlag(target stopTarget) {
 	d.mu.Unlock()
 }
 
-func (d *Daemon) finalizeStopState(target stopTarget, persisted ServiceRecord, newState, updatedAt string, unverified bool) {
+func (d *Daemon) finalizeStopState(target stopTarget, persisted ServiceRecord, newState, updatedAt string, unverified, allowReinsert bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	ms, ok := d.services[target.serviceID]
@@ -265,7 +276,7 @@ func (d *Daemon) finalizeStopState(target stopTarget, persisted ServiceRecord, n
 			ms.stopping = false
 			ms.rec.State = newState
 			ms.rec.UpdatedAt = updatedAt
-		} else if !ok {
+		} else if !ok && allowReinsert {
 			persisted.ServiceID = target.serviceID
 			persisted.PID = target.pid
 			persisted.StartTicks = target.startTicks

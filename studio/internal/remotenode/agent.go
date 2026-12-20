@@ -62,7 +62,9 @@ type Agent struct {
 	eventCh            chan remote.ControlV2Frame
 	superseded         atomic.Bool
 	jobsReconciled     atomic.Bool
+	// Lock order: upgradeMu -> assetOpMu -> workspaceMu -> {JobManager.prepareMu -> JobManager.mu, ServiceManager.mu -> managedService.mu, DownloadManager.mu -> downloadTask.mu} -> agentDBRef.mu.
 	upgradeMu          sync.Mutex
+	assetOpMu          sync.RWMutex
 	upgrading          bool
 	jobsPreparing      int
 	downloadsPreparing int
@@ -103,9 +105,12 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		eventCh:  make(chan remote.ControlV2Frame, 256),
 	}
 	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent)
+	agent.services.assetOpMu = &agent.assetOpMu
 	agent.jobs = newJobManager(creds.StateDir, agent.services, agent.tunnels, agent.enqueueEvent)
 	agent.jobs.dbRef = dbRef
+	agent.jobs.assetOpMu = &agent.assetOpMu
 	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, creds.Config.UVPath, &agent.workspaceMu)
+	agent.downloads.assetOpMu = &agent.assetOpMu
 	return agent, nil
 }
 

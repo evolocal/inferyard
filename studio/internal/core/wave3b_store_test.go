@@ -1,7 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +28,35 @@ func copySealedRunFixture(t *testing.T, dst string) {
 		must(t, rErr)
 		mustWriteFile(t, filepath.Join(dst, ent.Name()), raw, 0o600)
 	}
+}
+
+func copySealedRunFixtureWithID(t *testing.T, dst, runID string) {
+	t.Helper()
+	copySealedRunFixture(t, dst)
+	var manifest map[string]any
+	mPath := filepath.Join(dst, "manifest.json")
+	mRaw, err := os.ReadFile(mPath)
+	must(t, err)
+	must(t, json.Unmarshal(mRaw, &manifest))
+	files, _ := manifest["files"].(map[string]any)
+	for name, entry := range files {
+		p := filepath.Join(dst, name)
+		raw, rErr := os.ReadFile(p)
+		must(t, rErr)
+		updated := bytes.ReplaceAll(raw, []byte(`"sealed_run"`), []byte(`"`+runID+`"`))
+		if !bytes.Equal(updated, raw) {
+			mustWriteFile(t, p, updated, 0o600)
+			sum := sha256.Sum256(updated)
+			if em, ok := entry.(map[string]any); ok {
+				em["bytes"] = len(updated)
+				em["sha256"] = hex.EncodeToString(sum[:])
+			}
+		}
+	}
+	manifest["run_id"] = runID
+	out, err := json.Marshal(manifest)
+	must(t, err)
+	mustWriteFile(t, mPath, out, 0o600)
 }
 
 func TestStudioWave3BWorkspaceDBFastPathAndLazyBackfill(t *testing.T) {
@@ -126,7 +159,7 @@ func TestStudioWave3BWorkspaceDBFastPathAndLazyBackfill(t *testing.T) {
 
 	// 7. Lazy backfill of a brand-new external CLI run and legacy disk report added after cold start.
 	extRunDir := filepath.Join(ws, "results", "cli-run-external")
-	copySealedRunFixture(t, extRunDir)
+	copySealedRunFixtureWithID(t, extRunDir, "cli_run_external")
 	// Bump mtime slightly to ensure fresh stat signature.
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(filepath.Join(extRunDir, "inputs.json"), future, future)

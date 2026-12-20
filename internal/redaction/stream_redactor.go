@@ -69,8 +69,15 @@ func (r *Redactor) ContainsSecret(value any) bool {
 	if r == nil || len(r.secrets) == 0 {
 		return false
 	}
-	cleaned := walkClean(value, r.Text)
-	return !reflect.DeepEqual(cleaned, value)
+	var found bool
+	walkClean(value, func(s string) string {
+		out := r.Text(s)
+		if out != s {
+			found = true
+		}
+		return out
+	})
+	return found
 }
 
 // Changed reports whether any redaction has occurred through this Redactor or its streams.
@@ -262,9 +269,116 @@ func walkClean(value any, transform func(string) string) any {
 			out[nk] = nv
 		}
 		return out
+	case nil, bool,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64, uintptr,
+		float32, float64, complex64, complex128, []byte:
+		return value
+	default:
+		if transform == nil {
+			return value
+		}
+		return walkCleanReflect(value, transform)
+	}
+}
+
+func isScalarKind(k reflect.Kind) bool {
+	return k >= reflect.Bool && k <= reflect.Complex128
+}
+
+func walkCleanReflect(value any, transform func(string) string) any {
+	rv := reflect.ValueOf(value)
+	rt := rv.Type()
+	switch rv.Kind() {
+	case reflect.String:
+		return reflect.ValueOf(transform(rv.String())).Convert(rt).Interface()
+	case reflect.Slice:
+		if rv.IsNil() || rt.Elem().Kind() == reflect.Uint8 || isScalarKind(rt.Elem().Kind()) {
+			return value
+		}
+		out := reflect.MakeSlice(rt, rv.Len(), rv.Len())
+		for i := range rv.Len() {
+			assignCleanedValue(out.Index(i), rv.Index(i), transform)
+		}
+		return out.Interface()
+	case reflect.Array:
+		if rt.Elem().Kind() == reflect.Uint8 || isScalarKind(rt.Elem().Kind()) {
+			return value
+		}
+		out := reflect.New(rt).Elem()
+		for i := range rv.Len() {
+			assignCleanedValue(out.Index(i), rv.Index(i), transform)
+		}
+		return out.Interface()
+	case reflect.Map:
+		if rv.IsNil() {
+			return value
+		}
+		return walkCleanReflectMap(rv, transform)
+	case reflect.Pointer:
+		if rv.IsNil() {
+			return value
+		}
+		switch rv.Elem().Kind() {
+		case reflect.String, reflect.Slice, reflect.Array, reflect.Map:
+			out := reflect.New(rt.Elem())
+			assignCleanedValue(out.Elem(), rv.Elem(), transform)
+			return out.Interface()
+		}
+		return value
 	default:
 		return value
 	}
+}
+
+func walkCleanReflectMap(rv reflect.Value, transform func(string) string) any {
+	rt := rv.Type()
+	keyType := rt.Key()
+	keys := rv.MapKeys()
+	if keyType.Kind() == reflect.String {
+		slices.SortFunc(keys, func(a, b reflect.Value) int {
+			return strings.Compare(a.String(), b.String())
+		})
+	}
+	out := reflect.MakeMapWithSize(rt, len(keys))
+	for _, k := range keys {
+		nk := k
+		switch keyType.Kind() {
+		case reflect.String:
+			nk = reflect.ValueOf(transform(k.String())).Convert(keyType)
+		case reflect.Interface:
+			if k.CanInterface() {
+				if cleaned := walkClean(k.Interface(), transform); cleaned != nil {
+					cv := reflect.ValueOf(cleaned)
+					if cv.Type().AssignableTo(keyType) && cv.Type().Comparable() {
+						nk = cv
+					}
+				}
+			}
+		}
+		nv := reflect.New(rt.Elem()).Elem()
+		assignCleanedValue(nv, rv.MapIndex(k), transform)
+		out.SetMapIndex(nk, nv)
+	}
+	return out.Interface()
+}
+
+func assignCleanedValue(dst, src reflect.Value, transform func(string) string) {
+	if !src.CanInterface() {
+		dst.Set(src)
+		return
+	}
+	cleaned := walkClean(src.Interface(), transform)
+	if cleaned == nil {
+		dst.Set(reflect.Zero(dst.Type()))
+		return
+	}
+	cv := reflect.ValueOf(cleaned)
+	if cv.Type().AssignableTo(dst.Type()) {
+		dst.Set(cv)
+		return
+	}
+	dst.Set(src)
 }
 
 func walkCleanMap(m map[string]any, transform func(string) string) map[string]any {

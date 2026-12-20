@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ type Options struct {
 func Marshal(v any, opts Options) ([]byte, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
-	if err := writeValue(buf, v, opts); err != nil {
+	if err := writeValue(buf, v, opts, 0); err != nil {
 		return nil, err
 	}
 	if opts.TrailingNewline {
@@ -69,7 +70,7 @@ func MarshalCompact(v any) ([]byte, error) {
 func MarshalDisplay(v any) (string, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
-	if err := writeValue(buf, v, Options{SpacedSeparators: true}); err != nil {
+	if err := writeValue(buf, v, Options{SpacedSeparators: true}, 0); err != nil {
 		return "", err
 	}
 	return buf.String(), nil
@@ -79,7 +80,7 @@ func MarshalDisplay(v any) (string, error) {
 func Digest(v any, trailingNewline bool) (string, error) {
 	buf := getBuffer()
 	defer putBuffer(buf)
-	if err := writeValue(buf, v, Options{TrailingNewline: trailingNewline}); err != nil {
+	if err := writeValue(buf, v, Options{TrailingNewline: trailingNewline}, 0); err != nil {
 		return "", err
 	}
 	if trailingNewline {
@@ -99,7 +100,10 @@ func writeUint64(buf *bytes.Buffer, n uint64) {
 	buf.Write(strconv.AppendUint(tmp[:0], n, 10))
 }
 
-func writeValue(buf *bytes.Buffer, v any, opts Options) error {
+func writeValue(buf *bytes.Buffer, v any, opts Options, depth int) error {
+	if depth >= cycleCheckDepth {
+		return writeReflectValue(buf, reflect.ValueOf(v), opts, depth, nil)
+	}
 	switch val := v.(type) {
 	case nil:
 		buf.WriteString("null")
@@ -158,7 +162,7 @@ func writeValue(buf *bytes.Buffer, v any, opts Options) error {
 	case float32:
 		return writePythonFloat(buf, float64(val))
 	case []any:
-		return writeSlice(buf, val, opts)
+		return writeSlice(buf, val, opts, depth+1)
 	case []int64:
 		return writeInt64Slice(buf, val, opts)
 	case []int:
@@ -172,29 +176,17 @@ func writeValue(buf *bytes.Buffer, v any, opts Options) error {
 	case []float64:
 		return writeFloat64Slice(buf, val, opts)
 	case []map[string]any:
-		return writeMapSlice(buf, val, opts)
+		return writeMapSlice(buf, val, opts, depth+1)
 	case map[string]any:
-		return writeObject(buf, val, opts)
+		return writeObject(buf, val, opts, depth+1)
 	case map[string]string:
 		return writeStringMap(buf, val, opts)
 	default:
-		return marshalViaStrictRoundtrip(buf, v, opts)
+		return writeReflectValue(buf, reflect.ValueOf(v), opts, depth, nil)
 	}
 }
 
-func marshalViaStrictRoundtrip(buf *bytes.Buffer, v any, opts Options) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	parsed, err := ParseStrict(raw)
-	if err != nil {
-		return err
-	}
-	return writeValue(buf, parsed, opts)
-}
-
-func writeSlice(buf *bytes.Buffer, items []any, opts Options) error {
+func writeSlice(buf *bytes.Buffer, items []any, opts Options, depth int) error {
 	if items == nil {
 		buf.WriteString("null")
 		return nil
@@ -204,7 +196,7 @@ func writeSlice(buf *bytes.Buffer, items []any, opts Options) error {
 		if i > 0 {
 			writeItemSep(buf, opts)
 		}
-		if err := writeValue(buf, item, opts); err != nil {
+		if err := writeValue(buf, item, opts, depth); err != nil {
 			return err
 		}
 	}
@@ -310,7 +302,7 @@ func writeFloat64Slice(buf *bytes.Buffer, items []float64, opts Options) error {
 	return nil
 }
 
-func writeMapSlice(buf *bytes.Buffer, items []map[string]any, opts Options) error {
+func writeMapSlice(buf *bytes.Buffer, items []map[string]any, opts Options, depth int) error {
 	if items == nil {
 		buf.WriteString("null")
 		return nil
@@ -320,7 +312,7 @@ func writeMapSlice(buf *bytes.Buffer, items []map[string]any, opts Options) erro
 		if i > 0 {
 			writeItemSep(buf, opts)
 		}
-		if err := writeObject(buf, item, opts); err != nil {
+		if err := writeObject(buf, item, opts, depth+1); err != nil {
 			return err
 		}
 	}
@@ -328,7 +320,7 @@ func writeMapSlice(buf *bytes.Buffer, items []map[string]any, opts Options) erro
 	return nil
 }
 
-func writeObject(buf *bytes.Buffer, obj map[string]any, opts Options) error {
+func writeObject(buf *bytes.Buffer, obj map[string]any, opts Options, depth int) error {
 	if obj == nil {
 		buf.WriteString("null")
 		return nil
@@ -341,6 +333,9 @@ func writeObject(buf *bytes.Buffer, obj map[string]any, opts Options) error {
 		keys = make([]string, 0, len(obj))
 	}
 	for k := range obj {
+		if !utf8.ValidString(k) {
+			return fmt.Errorf("invalid UTF-8 in JSON object key %q", k)
+		}
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
@@ -351,7 +346,7 @@ func writeObject(buf *bytes.Buffer, obj map[string]any, opts Options) error {
 		}
 		writeJSONString(buf, k)
 		writeKeySep(buf, opts)
-		if err := writeValue(buf, obj[k], opts); err != nil {
+		if err := writeValue(buf, obj[k], opts, depth); err != nil {
 			return err
 		}
 	}
@@ -372,6 +367,9 @@ func writeStringMap(buf *bytes.Buffer, obj map[string]string, opts Options) erro
 		keys = make([]string, 0, len(obj))
 	}
 	for k := range obj {
+		if !utf8.ValidString(k) {
+			return fmt.Errorf("invalid UTF-8 in JSON object key %q", k)
+		}
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)

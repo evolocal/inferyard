@@ -81,6 +81,7 @@ type engineUpdateManager struct {
 	opts           EngineUpdateOptions
 	mu             sync.Mutex
 	startupOnce    sync.Once
+	cacheLoadMu    sync.Mutex
 	cacheLoaded    bool
 	checking       bool
 	checkDone      chan struct{}

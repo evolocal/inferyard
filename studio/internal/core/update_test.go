@@ -352,6 +352,11 @@ func TestApplyLinuxExtractedReturnsErrorWhenCLIReplaceFails(t *testing.T) {
 	if !errors.As(err, &ce) || ce.code != "update_apply_failed" {
 		t.Fatalf("expected update_apply_failed error, got %v", err)
 	}
+	gotStudio, readStudioErr := os.ReadFile(studioExe)
+	must(t, readStudioErr)
+	if string(gotStudio) != "studio-v1" {
+		t.Fatalf("expected studio binary rolled back to studio-v1, got %q", string(gotStudio))
+	}
 	entries, readErr := os.ReadDir(installDir)
 	must(t, readErr)
 	for _, entry := range entries {

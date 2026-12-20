@@ -201,6 +201,54 @@ func TestPolystrataVenvAndSubprocessHonorContextCancellation(t *testing.T) {
 	}
 }
 
+func TestPsRunVenvSubprocessSanitizesGitEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell env dump test uses /bin/sh")
+	}
+	tmp := t.TempDir()
+	outFile := filepath.Join(tmp, "env.txt")
+	t.Setenv("GIT_DIR", "/evil/git-dir")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/evil/gitconfig")
+	t.Setenv("GIT_ASKPASS", "/evil/askpass")
+	t.Setenv("GIT_SSL_CAINFO", "/custom/ca.pem")
+	err := psRunVenvSubprocess(
+		t.Context(),
+		[]string{"/bin/sh", "-c", "env > " + outFile},
+		"",
+		map[string]string{"GIT_CONFIG_SYSTEM": "/evil/sysconfig"},
+		5*time.Second,
+		true,
+	)
+	if err != nil {
+		t.Fatalf("psRunVenvSubprocess failed: %v", err)
+	}
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read env dump: %v", err)
+	}
+	envMap := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			envMap[k] = v
+		}
+	}
+	for _, stripped := range []string{"GIT_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_ASKPASS"} {
+		if _, exists := envMap[stripped]; exists {
+			t.Fatalf("expected %s to be stripped from venv subprocess env, got %q", stripped, envMap[stripped])
+		}
+	}
+	if envMap["GIT_CONFIG_COUNT"] != "1" || envMap["GIT_CONFIG_KEY_0"] != "credential.helper" || envMap["GIT_CONFIG_VALUE_0"] != "" {
+		t.Fatalf("expected credential.helper reset in venv subprocess env, got count=%q key=%q val=%q",
+			envMap["GIT_CONFIG_COUNT"], envMap["GIT_CONFIG_KEY_0"], envMap["GIT_CONFIG_VALUE_0"])
+	}
+	if envMap["GIT_TERMINAL_PROMPT"] != "0" {
+		t.Fatalf("expected GIT_TERMINAL_PROMPT=0, got %q", envMap["GIT_TERMINAL_PROMPT"])
+	}
+	if envMap["GIT_SSL_CAINFO"] != "/custom/ca.pem" {
+		t.Fatalf("expected GIT_SSL_CAINFO preserved, got %q", envMap["GIT_SSL_CAINFO"])
+	}
+}
+
 func TestPreflightAndEngineArchiveExtractHonorContextCancellation(t *testing.T) {
 	tmp := t.TempDir()
 	cancelled, cancel := context.WithCancel(t.Context())

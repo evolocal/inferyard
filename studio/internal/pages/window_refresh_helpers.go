@@ -220,7 +220,10 @@ func (s *viewState) applyHydratedTaskDetails(b refreshBatch) {
 }
 
 func (s *viewState) applyRefreshCoreAndDetail(b refreshBatch) {
-	s.device, s.tasks, s.downloads = b.device, b.tasks, b.downloads
+	s.device, s.tasks = b.device, b.tasks
+	if b.downloadGen == s.downloadEventGen.Load() {
+		s.downloads = b.downloads
+	}
 	s.sweepsError, s.sweepsPartial = b.sweepsError, b.sweepsPartial
 	if b.sweepsError == nil {
 		s.reconcileOpenedSweeps(b)
@@ -258,6 +261,10 @@ func (s *viewState) applyRefreshHistoryAndReports(b refreshBatch, mask refreshMa
 }
 
 func (s *viewState) applyRefreshRegistry(b refreshBatch) {
+	if s.remoteView() {
+		s.registry = b.registry
+		return
+	}
 	prevEngineName, prevModelName := s.engine, s.model
 	prevEnginePath, prevModelPath := s.selectedEnginePath(), s.selectedModelPath()
 	s.registry = b.registry

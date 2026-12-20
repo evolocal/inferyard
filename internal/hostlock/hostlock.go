@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
 // Lock holds an exclusive host-wide lock paired with its crash-persistent state file.
 type Lock struct {
+	mu           sync.Mutex
 	lockPath     string
 	statePath    string
 	handle       *osLockHandle
@@ -77,12 +79,23 @@ func (l *Lock) State() State {
 	if l == nil {
 		return State{}
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	return l.state.clone()
 }
 
 // Write verifies lock ownership and identity, validates next, and atomically publishes it.
 func (l *Lock) Write(next State) error {
-	if l == nil || l.handle == nil {
+	if l == nil {
+		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.writeLocked(next)
+}
+
+func (l *Lock) writeLocked(next State) error {
+	if l.handle == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
 	}
 	if err := l.handle.checkIdentity(); err != nil {
@@ -93,11 +106,20 @@ func (l *Lock) Write(next State) error {
 		return err
 	}
 	if err := publishStateBytes(l.statePath, raw, true); err != nil {
+		if isStatePublished(err) {
+			l.writes.Add(1)
+			l.state = next.clone()
+		}
 		return err
 	}
 	l.writes.Add(1)
 	l.state = next.clone()
 	return nil
+}
+
+func isStatePublished(err error) bool {
+	var hlErr *Error
+	return errors.As(err, &hlErr) && hlErr.published
 }
 
 // WriteCount returns the number of atomic host-state.json writes published by this Lock handle.
@@ -111,10 +133,15 @@ func (l *Lock) WriteCount() int64 {
 // MarkDirty records an active dirty session bound to a specific server process identity
 // and returns the newly minted 32-hex dirty_token.
 func (l *Lock) MarkDirty(runID, endpoint string, serverPID, startTicks int64, requestID, kind string) (string, error) {
+	if l == nil {
+		return "", newError(ErrCodeLockNotHeld, "host lock is not held", nil)
+	}
 	if kind == "" {
 		kind = "run"
 	}
 	token := newUUIDHex()
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	local := l.localService.clone()
 	if local == nil {
 		local = l.state.LocalService.clone()
@@ -131,7 +158,10 @@ func (l *Lock) MarkDirty(runID, endpoint string, serverPID, startTicks int64, re
 		RequestID:         requestID,
 		LocalService:      local,
 	}
-	if err := l.Write(next); err != nil {
+	if err := l.writeLocked(next); err != nil {
+		if isStatePublished(err) {
+			return token, err
+		}
 		return "", err
 	}
 	return token, nil
@@ -139,7 +169,12 @@ func (l *Lock) MarkDirty(runID, endpoint string, serverPID, startTicks int64, re
 
 // MarkClean marks the persisted state clean while retaining prior dirty metadata and local_service.
 func (l *Lock) MarkClean() error {
-	if l == nil || l.handle == nil {
+	if l == nil {
+		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.handle == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
 	}
 	updated := l.state.clone()
@@ -147,14 +182,14 @@ func (l *Lock) MarkClean() error {
 	if l.localService != nil {
 		updated.LocalService = l.localService.clone()
 	}
-	return l.Write(updated)
+	return l.writeLocked(updated)
 }
 
 // AdmitLocalService binds a local-host-service.v1 scope and process tree to the lock.
 // Matches local_host.py: persists immediately when the current state is clean; defers
 // publication until the next MarkDirty/MarkClean when the host is currently dirty.
 func (l *Lock) AdmitLocalService(scopeSHA256 string, svc ServiceProcess) error {
-	if l == nil || l.handle == nil {
+	if l == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
 	}
 	local := &LocalService{
@@ -165,13 +200,28 @@ func (l *Lock) AdmitLocalService(scopeSHA256 string, svc ServiceProcess) error {
 	if err := validateLocalServiceStruct(local); err != nil {
 		return err
 	}
-	l.localService = local.clone()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.handle == nil {
+		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
+	}
 	if l.state.Dirty {
+		if err := l.handle.checkIdentity(); err != nil {
+			return err
+		}
+		l.localService = local.clone()
 		return nil
 	}
 	updated := l.state.clone()
 	updated.LocalService = local.clone()
-	return l.Write(updated)
+	if err := l.writeLocked(updated); err != nil {
+		if isStatePublished(err) {
+			l.localService = local.clone()
+		}
+		return err
+	}
+	l.localService = local.clone()
+	return nil
 }
 
 // VerifyManualRecovery verifies bound dirty-host manual recovery preconditions matching lock.py.
@@ -180,10 +230,16 @@ func (l *Lock) VerifyManualRecovery(
 	newEndpointPID, newStartTicks int64,
 	isAlive func(pid, startTicks int64) (bool, error),
 ) error {
-	if l == nil || l.handle == nil {
+	if l == nil {
 		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
 	}
-	old := l.state
+	l.mu.Lock()
+	if l.handle == nil {
+		l.mu.Unlock()
+		return newError(ErrCodeLockNotHeld, "host lock is not held", nil)
+	}
+	old := l.state.clone()
+	l.mu.Unlock()
 	if err := checkRecoveryConfirmation(old, token, note, isAlive); err != nil {
 		return err
 	}
@@ -243,7 +299,12 @@ func requireLocalServiceGone(svc ServiceProcess, isAlive func(int64, int64) (boo
 
 // Release unlocks and closes the underlying lock descriptor without unlinking the lock file.
 func (l *Lock) Release() error {
-	if l == nil || l.handle == nil {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.handle == nil {
 		return nil
 	}
 	h := l.handle

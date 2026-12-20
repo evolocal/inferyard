@@ -340,16 +340,40 @@ func extractSentinelValue(output, startMarker, endMarker string) (string, bool) 
 	return val, true
 }
 
-func unixPathExportLine(kind unixShellKind, goos, homeDir, linkDir string) string {
+func escapeDoubleQuotedShellArg(value string, escapeBacktick bool) (string, error) {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("CLI link directory contains unsupported control character")
+		}
+		switch r {
+		case '\\', '"', '$':
+			b.WriteByte('\\')
+		case '`':
+			if escapeBacktick {
+				b.WriteByte('\\')
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String(), nil
+}
+
+func unixPathExportLine(kind unixShellKind, goos, homeDir, linkDir string) (string, error) {
 	dirExpr := "$HOME/.local/bin"
 	canonicalLocalBin := filepath.Join(strings.TrimSpace(homeDir), ".local", "bin")
 	if trimmed := strings.TrimSpace(linkDir); trimmed != "" && !sameCanonicalPath(trimmed, canonicalLocalBin, goos) {
-		dirExpr = trimmed
+		escaped, err := escapeDoubleQuotedShellArg(trimmed, kind != unixShellFish)
+		if err != nil {
+			return "", err
+		}
+		dirExpr = escaped
 	}
 	if kind == unixShellFish {
-		return fmt.Sprintf(`fish_add_path -p "%s"`, dirExpr)
+		return fmt.Sprintf(`fish_add_path -p "%s"`, dirExpr), nil
 	}
-	return fmt.Sprintf(`export PATH="%s:$PATH"`, dirExpr)
+	return fmt.Sprintf(`export PATH="%s:$PATH"`, dirExpr), nil
 }
 
 func ensureUnixShellProfilePath(env resolvedCLILinkEnv, homeDir, linkDir string) (string, bool, error) {
@@ -357,7 +381,10 @@ func ensureUnixShellProfilePath(env resolvedCLILinkEnv, homeDir, linkDir string)
 	if !supported {
 		return "", false, fmt.Errorf("automatic PATH setup is not supported for shell %q", shell.Path)
 	}
-	exportLine := unixPathExportLine(shell.Kind, env.goos, homeDir, linkDir)
+	exportLine, err := unixPathExportLine(shell.Kind, env.goos, homeDir, linkDir)
+	if err != nil {
+		return profilePath, false, err
+	}
 
 	writePath, mode, exists, err := resolveWritableProfileTarget(profilePath)
 	if err != nil {

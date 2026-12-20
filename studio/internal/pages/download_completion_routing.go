@@ -183,6 +183,12 @@ func (s *viewState) openLocalBenchmarkForTask(task core.DownloadTask, selKind ta
 	run := func() {
 		s.clearModelsReturn()
 		s.switchToLocalNode()
+		if s.roundWorkActive() || s.running() != nil {
+			s.benchFlowOpen = true
+			s.benchmarksTab = benchmarksTabTasks
+			s.navigateToNow("benchmarks", "")
+			return
+		}
 		s.resetLocalStandardBenchmarkState()
 		_, done := s.applyTaskBenchmarkSelection(task, selKind)
 		s.recordCandidateSelection()
@@ -209,7 +215,7 @@ func (s *viewState) openLocalBenchmarkForTask(task core.DownloadTask, selKind ta
 
 func (s *viewState) applyPendingTaskBenchmarkSelection(prevEngineName, prevModelName, prevEnginePath, prevModelPath string) bool {
 	pending := s.pendingTaskSelection
-	if pending == nil {
+	if pending == nil || s.remoteView() || s.running() != nil {
 		return false
 	}
 	if prevEngineName != pending.initialEngine || prevModelName != pending.initialModel {
@@ -239,6 +245,9 @@ func (s *viewState) applyPendingTaskBenchmarkSelection(prevEngineName, prevModel
 }
 
 func (s *viewState) applyTaskBenchmarkSelection(task core.DownloadTask, selKind taskSelectionKind) (applied, done bool) {
+	if s.running() != nil {
+		return false, false
+	}
 	if selKind == taskSelectionKindModel {
 		return s.applyModelTaskBenchmarkSelection(task)
 	}

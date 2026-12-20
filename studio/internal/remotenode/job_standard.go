@@ -22,6 +22,17 @@ func (m *JobManager) runStandardJob(
 		m.finalizeStandardJobError(jobID, record, err, ctx.Err() != nil || m.isJobCancelRequested(jobID))
 		return
 	}
+	if wasQueued, _ := record["queued"].(bool); wasQueued || normalizedJobState(record) == "queued" {
+		record["queued"] = false
+		record["state"] = "running"
+		record["status"] = "running"
+		snap := m.persistJobRecord(jobID, record)
+		replaceMapContents(record, snap)
+		if !isActiveJobState(normalizedJobState(snap)) {
+			return
+		}
+		m.emitJobEvent(remote.EventJobUpdated, snap)
+	}
 	var (
 		recordMu         sync.Mutex
 		seenRunDirs      = make(map[string]struct{})
@@ -45,11 +56,11 @@ func (m *JobManager) runStandardJob(
 	finalState := "failed"
 	finalCode := res.ExitCode
 	switch {
-	case res.ExitCode == 0:
-		finalState = "done"
 	case res.ExitCode == 130 || ctx.Err() != nil || m.isJobCancelRequested(jobID):
 		finalState = "cancelled"
 		finalCode = 130
+	case res.ExitCode == 0:
+		finalState = "done"
 	}
 	recordMu.Lock()
 	record["state"] = finalState
@@ -64,8 +75,10 @@ func (m *JobManager) runStandardJob(
 		record["run_id"] = *res.RunID
 	}
 	record["result"] = formatRunResultMap(req.Command, res)
-	_ = m.saveJobRecord(jobID, record)
-	snap := cloneMapShallow(record)
+	snap := m.persistJobRecord(jobID, record)
+	if !isActiveJobState(normalizedJobState(snap)) {
+		replaceMapContents(record, snap)
+	}
 	recordMu.Unlock()
 	m.emitJobEvent(remote.EventJobUpdated, snap)
 }
@@ -180,8 +193,9 @@ func (m *JobManager) finalizeStandardJobError(jobID string, record map[string]an
 		}
 	}
 	record["finished_at"] = now
-	_ = m.saveJobRecord(jobID, record)
-	m.emitJobEvent(remote.EventJobUpdated, record)
+	snap := m.persistJobRecord(jobID, record)
+	replaceMapContents(record, snap)
+	m.emitJobEvent(remote.EventJobUpdated, snap)
 }
 
 func formatRunResultMap(command string, res rt.RunResult) map[string]any {

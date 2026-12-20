@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -79,6 +80,7 @@ func redactLocalPathsWithHome(text, home string) string {
 	out = winBackslashHomePathRe.ReplaceAllString(out, "${1}~${2}")
 	out = winSlashHomePathRe.ReplaceAllString(out, "${1}~${2}")
 	out = unixHomePathRe.ReplaceAllString(out, "${1}~")
+	out = replacePathToken(out, "/root", false)
 	return out
 }
 
@@ -129,29 +131,26 @@ func homeVariants(clean string) []homeVariant {
 }
 
 func replacePathToken(text, target string, foldCase bool) string {
-	if target == "" || len(text) < len(target) {
+	if target == "" {
 		return text
 	}
-	needle := target
-	haystack := text
 	if foldCase {
-		needle = strings.ToLower(target)
-		haystack = strings.ToLower(text)
+		return replacePathTokenFold(text, target)
 	}
-	if !strings.Contains(haystack, needle) {
+	if len(text) < len(target) || !strings.Contains(text, target) {
 		return text
 	}
 	var b strings.Builder
 	b.Grow(len(text))
 	i := 0
 	for i < len(text) {
-		idx := strings.Index(haystack[i:], needle)
+		idx := strings.Index(text[i:], target)
 		if idx < 0 {
 			b.WriteString(text[i:])
 			break
 		}
 		pos := i + idx
-		end := pos + len(needle)
+		end := pos + len(target)
 		prevOK := pos == 0 || !isPathNameChar(text[pos-1])
 		nextOK := end == len(text) || !isPathNameChar(text[end])
 		if prevOK && nextOK {
@@ -160,10 +159,81 @@ func replacePathToken(text, target string, foldCase bool) string {
 			i = end
 			continue
 		}
-		b.WriteString(text[i : pos+1])
-		i = pos + 1
+		_, sz := utf8.DecodeRuneInString(text[pos:])
+		b.WriteString(text[i : pos+sz])
+		i = pos + sz
 	}
 	return b.String()
+}
+
+func replacePathTokenFold(text, target string) string {
+	targetRunes := []rune(target)
+	if len(targetRunes) == 0 {
+		return text
+	}
+	var b strings.Builder
+	matched := false
+	emitFrom := 0
+	for i := 0; i < len(text); {
+		sr, sz := utf8.DecodeRuneInString(text[i:])
+		prevOK := i == 0 || !isPathNameChar(text[i-1])
+		if prevOK && equalFoldRune(sr, targetRunes[0]) {
+			if matchLen, ok := matchFoldPrefix(text[i:], targetRunes); ok {
+				end := i + matchLen
+				nextOK := end == len(text) || !isPathNameChar(text[end])
+				if nextOK {
+					if !matched {
+						b.Grow(len(text))
+						matched = true
+					}
+					b.WriteString(text[emitFrom:i])
+					b.WriteByte('~')
+					i = end
+					emitFrom = end
+					continue
+				}
+			}
+		}
+		i += sz
+	}
+	if !matched {
+		return text
+	}
+	b.WriteString(text[emitFrom:])
+	return b.String()
+}
+
+func matchFoldPrefix(s string, targetRunes []rune) (int, bool) {
+	off := 0
+	for _, tr := range targetRunes {
+		if off >= len(s) {
+			return 0, false
+		}
+		sr, sz := utf8.DecodeRuneInString(s[off:])
+		if !equalFoldRune(sr, tr) {
+			return 0, false
+		}
+		off += sz
+	}
+	return off, true
+}
+
+func equalFoldRune(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a > b {
+		a, b = b, a
+	}
+	if b < utf8.RuneSelf {
+		return 'A' <= a && a <= 'Z' && b == a+'a'-'A'
+	}
+	for r := unicode.SimpleFold(a); r != a; r = unicode.SimpleFold(r) {
+		if r == b {
+			return true
+		}
+	}
+	return false
 }
 
 func isASCIIAlpha(b byte) bool {

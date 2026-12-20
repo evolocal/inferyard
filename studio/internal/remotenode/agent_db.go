@@ -481,24 +481,42 @@ func decodeServiceRecordJSON(expectedID string, raw []byte) (ServiceRecord, erro
 // --- remote_jobs ---
 
 func (d *agentDB) UpsertRemoteJob(ctx context.Context, jobID, state string, cancelRequested bool, jobJSON string) error {
+	return d.UpsertRemoteJobsBatch(ctx, []remoteJobRow{{
+		JobID:           jobID,
+		State:           state,
+		CancelRequested: cancelRequested,
+		JobJSON:         jobJSON,
+	}})
+}
+
+func (d *agentDB) UpsertRemoteJobsBatch(ctx context.Context, rows []remoteJobRow) error {
 	if d == nil || d.db == nil {
 		return store.ErrClosed
 	}
-	cancelInt := 0
-	if cancelRequested {
-		cancelInt = 1
+	if len(rows) == 0 {
+		return nil
 	}
+	now := agentDBNowUTC()
 	return d.db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO remote_jobs (job_id, state, cancel_requested, job_json, updated_at)
-			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(job_id) DO UPDATE SET
-				state = excluded.state,
-				cancel_requested = MAX(remote_jobs.cancel_requested, excluded.cancel_requested),
-				job_json = excluded.job_json,
-				updated_at = excluded.updated_at;
-		`, jobID, state, cancelInt, jobJSON, agentDBNowUTC())
-		return err
+		for _, r := range rows {
+			cancelInt := 0
+			if r.CancelRequested {
+				cancelInt = 1
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO remote_jobs (job_id, state, cancel_requested, job_json, updated_at)
+				VALUES (?, ?, ?, ?, ?)
+				ON CONFLICT(job_id) DO UPDATE SET
+					state = excluded.state,
+					cancel_requested = MAX(remote_jobs.cancel_requested, excluded.cancel_requested),
+					job_json = excluded.job_json,
+					updated_at = excluded.updated_at
+				WHERE remote_jobs.state NOT IN ('done', 'failed', 'cancelled');
+			`, r.JobID, r.State, cancelInt, r.JobJSON, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

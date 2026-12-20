@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type object map[string]any
@@ -140,22 +141,25 @@ func newAggregate(raw []byte) *aggregate {
 		a.resourceGap = time.Duration(*interval * 2 * float64(time.Millisecond))
 	}
 	if ids, ok := payload(raw, "selection")["case_ids"].([]any); ok {
-		a.Progress.Total = ptr(int64(len(ids)))
 		for _, id := range ids {
-			if cid, ok := id.(string); ok {
-				item := CaseProgress{CaseId: cid, State: "pending"}
-				if p := prompts[cid]; p != "" {
-					item.Prompt = ptr(p)
-				}
-				if ref := refAnswers[cid]; ref != "" {
-					item.ReferenceAnswer = ptr(ref)
-				}
-				if _, exists := a.caseIndex[cid]; !exists {
-					a.caseIndex[cid] = len(a.Progress.Cases)
-				}
-				a.Progress.Cases = append(a.Progress.Cases, item)
+			cid, ok := id.(string)
+			if !ok || cid == "" {
+				continue
 			}
+			if _, exists := a.caseIndex[cid]; exists {
+				continue
+			}
+			item := CaseProgress{CaseId: cid, State: "pending"}
+			if p := prompts[cid]; p != "" {
+				item.Prompt = ptr(p)
+			}
+			if ref := refAnswers[cid]; ref != "" {
+				item.ReferenceAnswer = ptr(ref)
+			}
+			a.caseIndex[cid] = len(a.Progress.Cases)
+			a.Progress.Cases = append(a.Progress.Cases, item)
 		}
+		a.Progress.Total = ptr(int64(len(a.Progress.Cases)))
 	}
 	return a
 }
@@ -211,7 +215,11 @@ func (a *aggregate) applyEventMap(seq int64, phase, eventType string, m object, 
 		}
 		if remain := maxLiveCaseResponseBytes - buf.Len(); remain > 0 {
 			if len(chunk) > remain {
-				chunk = chunk[:remain]
+				cut := remain
+				for cut > 0 && !utf8.RuneStart(chunk[cut]) {
+					cut--
+				}
+				chunk = chunk[:cut]
 			}
 			buf.WriteString(chunk)
 		}
@@ -264,6 +272,9 @@ func (a *aggregate) finalizeEventBatch(dirtyPartials map[string]int) {
 		case "completed", "failed", "cancelled", "invalid":
 			a.Progress.Done++
 		}
+	}
+	if a.Progress.Total != nil && *a.Progress.Total < a.Progress.Done {
+		a.Progress.Total = ptr(a.Progress.Done)
 	}
 }
 
@@ -373,6 +384,13 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 
 	wdb := s.workspaceDBForRead()
 	dbRuns := s.listDBRunsByPath(wdb)
+	canonDBRunKeys := make(map[string]string, len(dbRuns))
+	for rawPath := range dbRuns {
+		key := canonicalRunPathKey(rawPath)
+		if _, exists := canonDBRunKeys[key]; !exists || filepath.Clean(rawPath) == key {
+			canonDBRunKeys[key] = rawPath
+		}
+	}
 
 	type scanSlot struct {
 		entry cachedRunScan
@@ -383,7 +401,8 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 	seenDiskPaths := make(map[string]bool, len(discoveredRuns))
 	var missIdx []int
 	for i, dr := range discoveredRuns {
-		seenDiskPaths[filepath.Clean(dr.dir)] = true
+		diskKey := canonicalRunPathKey(dr.dir)
+		seenDiskPaths[diskKey] = true
 		entry, sigs, hit, valid := s.lookupCachedRunScan(dr.dir, dr.batch)
 		if !valid {
 			continue
@@ -393,7 +412,8 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			continue
 		}
 		if wdb != nil {
-			if row, ok := dbRuns[filepath.Clean(dr.dir)]; ok {
+			if rawKey, ok := canonDBRunKeys[diskKey]; ok {
+				row := dbRuns[rawKey]
 				mtime := runScanSigsMaxMTime(sigs)
 				if row.SourceMTimeNS > 0 && row.SourceMTimeNS == mtime && row.Sealed == sigs.manifestSig.exists && row.RunID != "" {
 					dbEntry := runScanFromStoreRow(row, dr.dir, dr.batch, sigs)
@@ -433,15 +453,16 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		}
 	}
 	// Reconcile pure DB-only runs and prune deleted disk-backed rows under scanRoot.
-	for runPath, row := range dbRuns {
-		if seenDiskPaths[runPath] {
+	for rawPath, row := range dbRuns {
+		canonPath := canonicalRunPathKey(rawPath)
+		if seenDiskPaths[canonPath] {
 			continue
 		}
 		if row.SourceMTimeNS == 0 && strings.HasPrefix(row.RunPath, "db://") && !row.IsContextSpeed {
 			allRuns = append(allRuns, runScanFromStoreRow(row, row.RunPath, "", runScanSigs{}))
 			continue
 		}
-		if wdb != nil && row.SourceMTimeNS > 0 && isPathUnderDir(row.RunPath, scanRoot) {
+		if wdb != nil && row.SourceMTimeNS > 0 && isPathUnderDir(canonPath, scanRoot) {
 			delCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = wdb.DeleteRun(delCtx, row.RunID)
 			cancel()
@@ -486,10 +507,10 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 			continue
 		}
 		markResumableCached(bs.Runs, validRuns)
-		sort.SliceStable(bs.Runs, func(i, j int) bool { return str(bs.Runs[i].StartedAt) > str(bs.Runs[j].StartedAt) })
+		sort.SliceStable(bs.Runs, func(i, j int) bool { return compareRFC3339(str(bs.Runs[i].StartedAt), str(bs.Runs[j].StartedAt)) > 0 })
 		h.Batches = append(h.Batches, bs)
 	}
-	sort.SliceStable(h.StandaloneRuns, func(i, j int) bool { return str(h.StandaloneRuns[i].StartedAt) > str(h.StandaloneRuns[j].StartedAt) })
+	sort.SliceStable(h.StandaloneRuns, func(i, j int) bool { return compareRFC3339(str(h.StandaloneRuns[i].StartedAt), str(h.StandaloneRuns[j].StartedAt)) > 0 })
 	sort.SliceStable(h.Batches, func(i, j int) bool {
 		a, b := "", ""
 		if len(h.Batches[i].Runs) > 0 {
@@ -498,9 +519,42 @@ func (s *Service) scan(u UserSettings) (RunHistoryResponse, *ApiError) {
 		if len(h.Batches[j].Runs) > 0 {
 			b = str(h.Batches[j].Runs[0].StartedAt)
 		}
-		return a > b
+		return compareRFC3339(a, b) > 0
 	})
 	return h, nil
+}
+
+func parseRFC3339(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return t, true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+func compareRFC3339(a, b string) int {
+	ta, okA := parseRFC3339(a)
+	tb, okB := parseRFC3339(b)
+	if okA && okB {
+		return ta.Compare(tb)
+	}
+	return strings.Compare(a, b)
+}
+
+func canonicalRunPathKey(raw string) string {
+	if raw == "" || strings.HasPrefix(raw, "db://") {
+		return raw
+	}
+	if canon, err := canonical(raw); err == nil {
+		return filepath.Clean(canon)
+	}
+	return filepath.Clean(raw)
 }
 
 func markResumableCached(summaries []RunSummary, runs []cachedRunScan) {
@@ -510,42 +564,46 @@ func markResumableCached(summaries []RunSummary, runs []cachedRunScan) {
 	for _, id := range runs[0].planTrialIDs {
 		var group []int
 		latest := -1
+		anomalous := false
 		for i, r := range runs {
 			if r.trialID == id {
 				group = append(group, i)
 				if r.relation != "resume" {
 					if latest != -1 {
-						return
+						anomalous = true
+						break
 					}
 					latest = i
 				}
 			}
 		}
-		if latest < 0 {
-			return
+		if anomalous || latest < 0 {
+			continue
 		}
 		visited := map[int]bool{}
 		for {
 			if visited[latest] {
-				return
+				anomalous = true
+				break
 			}
 			visited[latest] = true
 			child := -1
 			for _, i := range group {
 				if runs[i].parentRunID == runs[latest].id {
 					if child != -1 {
-						return
+						anomalous = true
+						break
 					}
 					child = i
 				}
 			}
-			if child < 0 {
+			if anomalous || child < 0 {
 				break
 			}
 			latest = child
 		}
-		if len(visited) != len(group) {
-			return
+		if anomalous || len(visited) != len(group) {
+			continue
 		}
 		if runs[latest].resumableByEvents {
 			summaries[latest].Resumable = true

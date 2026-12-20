@@ -157,6 +157,8 @@ func validateLocalConfig(cfg map[string]any) error {
 		allowedKind = kind == "directory"
 	case isStrata:
 		allowedKind = kind == "gguf" || kind == "directory" || kind == "strata"
+	case family == "ninfer":
+		allowedKind = kind == "ninfer"
 	default:
 		allowedKind = kind == "gguf"
 	}
@@ -168,10 +170,10 @@ func validateLocalConfig(cfg map[string]any) error {
 	backend, _ := eng["backend"].(string)
 
 	backendAllowed := isStrata || family == "llama-cpp" || backend == "metal" ||
-		(family == "vllm" && (backend == "cuda" || backend == "cpu"))
+		((family == "vllm" || family == "ninfer") && (backend == "cuda" || backend == "cpu"))
 	backendReason := "non-polystrata local profiles require metal backend"
-	if family == "vllm" {
-		backendReason = "vllm local profiles require metal, cuda, or cpu backend"
+	if family == "vllm" || family == "ninfer" {
+		backendReason = family + " local profiles require metal, cuda, or cpu backend"
 	}
 
 	checks := []struct {
@@ -184,6 +186,7 @@ func validateLocalConfig(cfg map[string]any) error {
 		{allowedKind, "config.model.kind", "engine/model kind mismatch"},
 		{kind != "gguf" || pathSuffixLower(localPath, false) == ".gguf", "config.model.local_path", "single GGUF required"},
 		{kind != "strata" || pathSuffixLower(localPath, false) == ".strata", "config.model.local_path", "single Strata model required"},
+		{kind != "ninfer" || pathSuffixLower(localPath, false) == ".ninfer", "config.model.local_path", "single NInfer container required"},
 		{isStrata == hasPSPath, "config.engine.polystrata_config_path", "polystrata_config_path is required for polystrata and strata only"},
 		{isStrata == hasPSSHA, "config.engine.polystrata_config_sha256", "polystrata_config_sha256 is required for polystrata and strata only"},
 		{!hasPSPath || isAbsolutePath(stringVal(eng["polystrata_config_path"])), "config.engine.polystrata_config_path", "absolute path required"},

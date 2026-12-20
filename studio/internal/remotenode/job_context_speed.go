@@ -290,14 +290,15 @@ func (m *JobManager) finalizeSpeedResults(
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	succeeded := res.ExitCode == 0 && speedExec.ExitCode == 0
+	cancelled := res.ExitCode == 130 || ctx.Err() != nil || m.isJobCancelRequested(st.jobID)
+	succeeded := res.ExitCode == 0 && speedExec.ExitCode == 0 && !cancelled
 	st.cleanupEphemeral(succeeded)
-	if succeeded {
-		m.setSpeedStage(st, "done", "done", &doneCount, map[string]any{"finished_at": now})
+	if cancelled {
+		m.setSpeedStage(st, "cancelled", "cancelled", &doneCount, map[string]any{"finished_at": now})
 		return nil
 	}
-	if res.ExitCode == 130 || m.isJobCancelRequested(st.jobID) {
-		m.setSpeedStage(st, "cancelled", "cancelled", &doneCount, map[string]any{"finished_at": now})
+	if succeeded {
+		m.setSpeedStage(st, "done", "done", &doneCount, map[string]any{"finished_at": now})
 		return nil
 	}
 	errCode := pickSpeedErrorCode(res, details)
@@ -358,8 +359,10 @@ func (m *JobManager) setSpeedStage(
 	for k, v := range extra {
 		st.record[k] = v
 	}
-	_ = m.saveJobRecord(st.jobID, st.record)
-	snap := cloneMapShallow(st.record)
+	snap := m.persistJobRecord(st.jobID, st.record)
+	if !isActiveJobState(normalizedJobState(snap)) {
+		replaceMapContents(st.record, snap)
+	}
 	st.recordMu.Unlock()
 	m.emitJobEvent(remote.EventJobUpdated, snap)
 }
@@ -371,6 +374,7 @@ func (m *JobManager) failSpeedJob(record map[string]any, err error) {
 	record["code"] = 4
 	record["finished_at"] = time.Now().UTC().Format(time.RFC3339)
 	record["error"] = formatJobError(err)
-	_ = m.saveJobRecord(jobID, record)
-	m.emitJobEvent(remote.EventJobUpdated, record)
+	snap := m.persistJobRecord(jobID, record)
+	replaceMapContents(record, snap)
+	m.emitJobEvent(remote.EventJobUpdated, snap)
 }

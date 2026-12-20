@@ -36,6 +36,7 @@ type windowConfig struct {
 	ifRange       string
 	initialDirect string
 	progress      *progressTracker
+	onStart       func(etag, ifRange string) error
 }
 
 type windowState struct {
@@ -206,10 +207,16 @@ func runParallelWindow(ctx context.Context, cfg windowConfig, firstResp *http.Re
 	winCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	cfg.expectedETag, cfg.ifRange, cfg.initialDirect = extractWindowMetadata(firstResp, cfg.sourceURL)
+	if cfg.onStart != nil {
+		if err := cfg.onStart(cfg.expectedETag, cfg.ifRange); err != nil {
+			_ = firstResp.Body.Close()
+			return cfg.offset, "", &FileIOError{Op: "write", Err: err}
+		}
+	}
 	if cfg.totalBytes > cfg.offset {
 		_ = file.Truncate(cfg.totalBytes)
 	}
-	cfg.expectedETag, cfg.ifRange, cfg.initialDirect = extractWindowMetadata(firstResp, cfg.sourceURL)
 	runner := &windowRunner{cfg: cfg, state: newWindowState(cfg, cancel), file: file}
 	cfg.progress.setTotal(cfg.totalBytes)
 	cfg.progress.report(cfg.offset, true)
@@ -228,12 +235,16 @@ func runParallelWindow(ctx context.Context, cfg windowConfig, firstResp *http.Re
 
 	if err := runner.state.getErr(); err != nil {
 		contiguous := runner.state.contiguousBytes()
-		_ = file.Truncate(contiguous)
+		if tErr := file.Truncate(contiguous); tErr != nil {
+			return cfg.offset, "", errors.Join(err, &FileIOError{Op: "truncate", Err: tErr})
+		}
 		return contiguous, "", err
 	}
 	if winCtx.Err() != nil {
 		contiguous := runner.state.contiguousBytes()
-		_ = file.Truncate(contiguous)
+		if tErr := file.Truncate(contiguous); tErr != nil {
+			return cfg.offset, "", errors.Join(winCtx.Err(), &FileIOError{Op: "truncate", Err: tErr})
+		}
 		return contiguous, "", winCtx.Err()
 	}
 	cfg.progress.report(cfg.totalBytes, true)
@@ -408,7 +419,11 @@ func (r *windowRunner) validateChunkHeaders(resp *http.Response, job chunkJob) e
 	}
 	if r.cfg.expectedETag != "" {
 		respETag := strings.TrimSpace(resp.Header.Get("ETag"))
-		if respETag != "" && respETag != r.cfg.expectedETag {
+		if isStrongETag(r.cfg.expectedETag) {
+			if respETag == "" || respETag != r.cfg.expectedETag {
+				return fmt.Errorf("%w: etag missing or changed mid-transfer", ErrInvalidContentRange)
+			}
+		} else if respETag != "" && respETag != r.cfg.expectedETag {
 			return fmt.Errorf("%w: etag changed mid-transfer", ErrInvalidContentRange)
 		}
 	}

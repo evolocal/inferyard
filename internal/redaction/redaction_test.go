@@ -1,6 +1,7 @@
 package redaction
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -38,6 +39,21 @@ func TestRedactSensitiveText(t *testing.T) {
 			"key_prefixes_and_lengths",
 			"sk-1234567 sk-12345678 hf_1234567 hf_12345678 gho_12345678 ghu_12345678 ghs_12345678 ghr_12345678 xsk-12345678",
 			"sk-1234567 *** hf_1234567 *** *** *** *** *** xsk-12345678",
+		},
+		{
+			"auth_header_extended_schemes_and_raw",
+			`Authorization: Token mysecret123; Authorization: ApiKey mykey123; Authorization: Negotiate YII12345; Authorization: Digest username="alice", response="deadbeef"; Authorization: AWS4-HMAC-SHA256 Credential=AKIA/1, SignedHeaders=host, Signature=deadbeef; Authorization: CustomScheme sec456, next=ok; Proxy-Authorization: Token proxysec`,
+			`Authorization: Token ***; Authorization: ApiKey ***; Authorization: Negotiate ***; Authorization: Digest ***; Authorization: AWS4-HMAC-SHA256 ***; Authorization: ***, next=ok; Proxy-Authorization: Token ***`,
+		},
+		{
+			"non_auth_headers_and_query_secrets",
+			`X-API-Key: sec_key_123, x-api-key: 'quoted secret'; apikey: pk-test-123 https://api.example.com/v1?access_token=sec123&ok=1 https://api.example.com/v1?a=1&api_key=sec456#frag https://api.example.com/v1?token=sec789, https://api.example.com/v1?max_tokens=100`,
+			`X-API-Key: ***, x-api-key: ***; apikey: *** https://api.example.com/v1?access_token=***&ok=1 https://api.example.com/v1?a=1&api_key=***#frag https://api.example.com/v1?token=***, https://api.example.com/v1?max_tokens=100`,
+		},
+		{
+			"url_password_with_at_and_underscore_token_boundaries",
+			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef hf_mirror_mode`,
+			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_*** hf_mirror_mode`,
 		},
 	}
 	for _, tc := range tests {
@@ -94,10 +110,13 @@ func TestSanitizeTextAndBytes(t *testing.T) {
 
 func TestRedactArgvSecrets(t *testing.T) {
 	got := RedactArgvSecrets(
-		"err: -kExampleValue42== -k=ExplicitEq88== --top-k 40 --password alpha bravo -hftTokenPad99==",
-		[]string{"-kExampleValue42==", "-k=ExplicitEq88==", "--top-k", "40", "--password", "alpha bravo", "-hftTokenPad99=="},
+		"err: -kExampleValue42== -k=ExplicitEq88== --top-k 40 --password alpha bravo -hftTokenPad99== -HFTUpperSecret99 -KUpperKey88 bare=UpperSecret99 bare2=TokenPad99== --api-key -dashsecret55 --token --double-dash-secret",
+		[]string{
+			"-kExampleValue42==", "-k=ExplicitEq88==", "--top-k", "40", "--password", "alpha bravo",
+			"-hftTokenPad99==", "-HFTUpperSecret99", "-KUpperKey88", "--api-key", "-dashsecret55", "--token", "--double-dash-secret",
+		},
 	)
-	want := "err: -k*** -k=*** --top-k 40 --password *** -hft***"
+	want := "err: -k*** -k=*** --top-k 40 --password *** -hft*** -HFT*** -K*** bare=*** bare2=*** --api-key *** --token ***"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -176,6 +195,41 @@ func TestRedactor(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("empty Redactor.Clean allocated %.1f allocs/op, want 0", allocs)
+	}
+
+	// Additional container types, NaN safety in ContainsSecret, and equal-rune byte-length ordering.
+	type namedStr string
+	ptrSecret := "val-mysecret"
+	complexIn := map[string]any{
+		"slice_map":  []map[string]string{{"k-mysecret": "v-mysecret"}},
+		"map_slice":  map[string][]string{"args": {"--ok", "mysecret"}},
+		"nested_2d":  [][]string{{"x-mysecret"}},
+		"named_str":  namedStr("n-mysecret"),
+		"ptr_str":    &ptrSecret,
+		"map_nested": map[string]map[string]any{"h": {"a": "mysecret"}},
+	}
+	r4 := NewRedactor("mysecret")
+	complexOut := r4.Clean(complexIn).(map[string]any)
+	if complexOut["slice_map"].([]map[string]string)[0]["k-[REDACTED]"] != "v-[REDACTED]" ||
+		complexOut["map_slice"].(map[string][]string)["args"][1] != "[REDACTED]" ||
+		complexOut["nested_2d"].([][]string)[0][0] != "x-[REDACTED]" ||
+		complexOut["named_str"].(namedStr) != "n-[REDACTED]" ||
+		*complexOut["ptr_str"].(*string) != "val-[REDACTED]" ||
+		complexOut["map_nested"].(map[string]map[string]any)["h"]["a"] != "[REDACTED]" {
+		t.Fatalf("unexpected cleaned complex container: %#v", complexOut)
+	}
+	if ptrSecret != "val-mysecret" {
+		t.Fatal("Clean mutated original *string target")
+	}
+
+	rNaN := NewRedactor("mysecret")
+	if rNaN.ContainsSecret(map[string]any{"score": math.NaN()}) || rNaN.Changed() {
+		t.Fatal("ContainsSecret false positive on math.NaN()")
+	}
+
+	rTie := NewRedactor("\xc3", "\xc3\xa9")
+	if got := rTie.Secrets(); !reflect.DeepEqual(got, []string{"\xc3\xa9", "\xc3"}) {
+		t.Fatalf("equal-rune byte-length ordering mismatch: %q", got)
 	}
 }
 

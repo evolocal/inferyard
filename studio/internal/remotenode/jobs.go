@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	cancelMarkerFileName    = "cancel.json"
 	speedResultFileName     = "context_speed_result.json"
 	defaultJobDrainTimeout  = 30 * time.Second
+	maxDrainTimeoutSeconds  = int64(math.MaxInt64 / time.Second)
 	forceCancelCleanupLimit = 5 * time.Second
 )
 
@@ -56,6 +58,7 @@ type JobManager struct {
 	execStandardFn            func(ctx context.Context, req preparedCommandRequest) rt.RunResult
 	execStandardWithEmitterFn func(ctx context.Context, req preparedCommandRequest, emitter *evidence.LiveEventEmitter) rt.RunResult
 
+	assetOpMu *sync.RWMutex
 	prepareMu sync.Mutex
 	mu        sync.Mutex
 	closed    bool
@@ -228,6 +231,10 @@ func (m *JobManager) SpeedResult(jobID string) (map[string]any, *remote.RPCError
 // Start validates params and allocates initial job records in-process,
 // then enqueues them on Go's serial FIFO worker queue.
 func (m *JobManager) Start(ctx context.Context, params map[string]any) (any, *remote.RPCError) {
+	if m.assetOpMu != nil {
+		m.assetOpMu.RLock()
+		defer m.assetOpMu.RUnlock()
+	}
 	m.prepareMu.Lock()
 	defer m.prepareMu.Unlock()
 	m.mu.Lock()
@@ -291,9 +298,7 @@ func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCE
 	force, _ := params["force"].(bool)
 	drainTimeout := defaultJobDrainTimeout
 	if rawDrain, exists := params["drain_timeout_seconds"]; exists && rawDrain != nil {
-		if f, okNum := jsonNumberFloat(rawDrain); okNum && f >= 0 {
-			drainTimeout = time.Duration(f * float64(time.Second))
-		}
+		drainTimeout = parseDrainTimeout(rawDrain)
 	}
 	_ = m.markJobCancelRequested(jobID)
 
@@ -301,8 +306,13 @@ func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCE
 	entry := m.active[jobID]
 	m.mu.Unlock()
 	if entry == nil {
+		if row, ok := m.getJobRow(jobID); ok {
+			if fresh := decodeNormalizedJobJSON([]byte(row.JobJSON)); fresh != nil {
+				fresh["cancel_requested"] = row.CancelRequested
+				return fresh, nil
+			}
+		}
 		rec["cancel_requested"] = true
-		_ = m.saveJobRecord(jobID, rec)
 		return rec, nil
 	}
 	return m.cancelActiveEntry(entry, force, drainTimeout)
@@ -374,25 +384,31 @@ func (m *JobManager) finalizeCancelledRecord(jobID string, force, timedOut bool)
 	if rec == nil {
 		rec = map[string]any{"job_id": jobID, "task_id": jobID}
 	}
+	state := normalizedJobState(rec)
+	if !isActiveJobState(state) {
+		if row, ok := m.getJobRow(jobID); ok {
+			rec["cancel_requested"] = row.CancelRequested
+		} else {
+			rec["cancel_requested"] = true
+		}
+		return rec
+	}
 	if force {
 		rec["forced_termination_reason"] = "forced_cancel"
 	} else if timedOut {
 		rec["forced_termination_reason"] = "cooperative_drain_timeout"
 	}
-	state := normalizedJobState(rec)
-	if force || timedOut || isActiveJobState(state) {
-		rec["state"] = "cancelled"
-		rec["status"] = "cancelled"
-		rec["code"] = 130
-		if stringField(rec, "finished_at") == "" {
-			rec["finished_at"] = time.Now().UTC().Format(time.RFC3339)
-		}
+	rec["state"] = "cancelled"
+	rec["status"] = "cancelled"
+	rec["code"] = 130
+	if stringField(rec, "finished_at") == "" {
+		rec["finished_at"] = time.Now().UTC().Format(time.RFC3339)
 	}
 	rec["cancel_requested"] = true
 	rec["cancel_completed_at"] = float64(time.Now().UnixNano()) / 1e9
-	_ = m.saveJobRecord(jobID, rec)
-	m.emitJobEvent(remote.EventJobUpdated, rec)
-	return rec
+	persisted := m.persistJobRecord(jobID, rec)
+	m.emitJobEvent(remote.EventJobUpdated, persisted)
+	return persisted
 }
 
 func (m *JobManager) requireJobRecord(jobID string) (map[string]any, *remote.RPCError) {
@@ -442,25 +458,37 @@ func (m *JobManager) getJobRow(jobID string) (remoteJobRow, bool) {
 	return legacyRow, true
 }
 
-func (m *JobManager) hasJob(jobID string) bool {
+func parseDrainTimeout(raw any) time.Duration {
+	f, okNum := jsonNumberFloat(raw)
+	if !okNum || math.IsNaN(f) || f < 0 {
+		return defaultJobDrainTimeout
+	}
+	if math.IsInf(f, 1) || f >= float64(maxDrainTimeoutSeconds) {
+		return time.Duration(maxDrainTimeoutSeconds) * time.Second
+	}
+	return time.Duration(f * float64(time.Second))
+}
+
+func (m *JobManager) hasJob(jobID string) (bool, error) {
 	if !validServiceID(jobID) {
-		return false
+		return false, nil
 	}
 	exists := false
-	_ = withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
+	err := withAgentDB(m.dbRef, m.stateDir, false, func(db *agentDB) error {
 		if db == nil {
 			return nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
 		defer cancel()
 		ensureLegacyJobsMigrated(ctx, db, m.stateDir)
-		ok, err := db.HasRemoteJob(ctx, jobID)
-		if err == nil && ok {
-			exists = true
+		ok, qErr := db.HasRemoteJob(ctx, jobID)
+		if qErr != nil {
+			return qErr
 		}
+		exists = ok
 		return nil
 	})
-	return exists
+	return exists, err
 }
 
 func (m *JobManager) isJobCancelRequested(jobID string) bool {
@@ -546,6 +574,48 @@ func (m *JobManager) saveJobRecord(jobID string, rec map[string]any) error {
 		defer cancel()
 		return db.UpsertRemoteJob(ctx, jobID, st, cancelReq, string(raw))
 	})
+}
+
+func (m *JobManager) saveJobRecordsBatch(entries []preparedStandardJob) error {
+	rows := make([]remoteJobRow, 0, len(entries))
+	for _, entry := range entries {
+		raw, err := json.Marshal(entry.record)
+		if err != nil {
+			return err
+		}
+		cancelReq, _ := entry.record["cancel_requested"].(bool)
+		rows = append(rows, remoteJobRow{
+			JobID:           entry.jobID,
+			State:           normalizedJobState(entry.record),
+			CancelRequested: cancelReq,
+			JobJSON:         string(raw),
+		})
+	}
+	return withAgentDB(m.dbRef, m.stateDir, true, func(db *agentDB) error {
+		ctx, cancel := context.WithTimeout(context.Background(), agentDBTimeout)
+		defer cancel()
+		return db.UpsertRemoteJobsBatch(ctx, rows)
+	})
+}
+
+func (m *JobManager) persistJobRecord(jobID string, rec map[string]any) map[string]any {
+	_ = m.saveJobRecord(jobID, rec)
+	if !isActiveJobState(normalizedJobState(rec)) {
+		if row, ok := m.getJobRow(jobID); ok {
+			if fresh := decodeNormalizedJobJSON([]byte(row.JobJSON)); fresh != nil {
+				fresh["cancel_requested"] = row.CancelRequested
+				return fresh
+			}
+		}
+	}
+	return cloneMapShallow(rec)
+}
+
+func replaceMapContents(dst, src map[string]any) {
+	clear(dst)
+	for k, v := range src {
+		dst[k] = v
+	}
 }
 
 func (m *JobManager) emitJobEvent(eventName string, payload map[string]any) {

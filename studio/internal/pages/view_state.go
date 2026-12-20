@@ -430,6 +430,7 @@ type refreshRuntimeState struct {
 	snapshotMu            sync.Mutex
 	snapshotSeq           uint64
 	appliedSnapshotSeq    uint64
+	downloadEventGen      atomic.Uint64
 	windowHidden          atomic.Bool
 	hiddenDirty           atomic.Bool
 	hiddenMu              sync.Mutex

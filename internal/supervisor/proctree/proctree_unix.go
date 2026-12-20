@@ -37,8 +37,12 @@ func ConfigureSubprocessGroup(cmd *exec.Cmd) {
 		if cmd.Process == nil {
 			return nil
 		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return cmd.Process.Kill()
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			killErr := cmd.Process.Kill()
+			if errors.Is(err, syscall.ESRCH) && errors.Is(killErr, os.ErrProcessDone) {
+				return nil
+			}
+			return killErr
 		}
 		return nil
 	}

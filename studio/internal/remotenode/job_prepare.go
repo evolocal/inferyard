@@ -48,7 +48,7 @@ func (m *JobManager) prepareJobs(ctx context.Context, params map[string]any) (pr
 	case "context_speed":
 		return m.prepareContextSpeedJobEntry(jobsRoot, params, queued)
 	default:
-		return m.prepareStandardOrBatchJobs(ctx, jobsRoot, action, params)
+		return m.prepareStandardOrBatchJobs(ctx, jobsRoot, action, params, queued)
 	}
 }
 
@@ -97,7 +97,7 @@ func (m *JobManager) prepareContextSpeedJobEntry(
 }
 
 func (m *JobManager) prepareStandardOrBatchJobs(
-	ctx context.Context, jobsRoot, action string, params map[string]any,
+	ctx context.Context, jobsRoot, action string, params map[string]any, queued bool,
 ) (preparedJobsResponse, *remote.RPCError) {
 	services := liveServiceRecordsMapWithRef(m.dbRef, m.stateDir)
 	specs := []struct {
@@ -124,9 +124,9 @@ func (m *JobManager) prepareStandardOrBatchJobs(
 			}
 		}
 		expanded := expandBatchJobItems(params, spec.listKey, spec.itemKey, items)
-		return m.prepareBatchStandardJobs(ctx, jobsRoot, expanded, services)
+		return m.prepareBatchStandardJobs(ctx, jobsRoot, expanded, services, queued)
 	}
-	item, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, params, services, map[string]struct{}{})
+	item, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, params, services, map[string]struct{}{}, queued)
 	if rpcErr != nil {
 		return preparedJobsResponse{}, rpcErr
 	}
@@ -157,7 +157,7 @@ func expandBatchJobItems(params map[string]any, listKey, itemKey string, items [
 }
 
 func (m *JobManager) prepareBatchStandardJobs(
-	ctx context.Context, jobsRoot string, items []map[string]any, services map[string]ServiceRecord,
+	ctx context.Context, jobsRoot string, items []map[string]any, services map[string]ServiceRecord, queued bool,
 ) (preparedJobsResponse, *remote.RPCError) {
 	prepared := make([]preparedStandardJob, 0, len(items))
 	reserved := make(map[string]struct{}, len(items))
@@ -166,20 +166,21 @@ func (m *JobManager) prepareBatchStandardJobs(
 			_ = os.RemoveAll(item.jobDir)
 		}
 	}
-	for _, itemParams := range items {
-		entry, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, itemParams, services, reserved)
+	for i, itemParams := range items {
+		itemQueued := queued || i > 0
+		entry, rpcErr := m.prepareSingleStandardJob(ctx, jobsRoot, itemParams, services, reserved, itemQueued)
 		if rpcErr != nil {
 			cleanup()
 			return preparedJobsResponse{}, rpcErr
 		}
 		prepared = append(prepared, entry)
 	}
+	if err := m.saveJobRecordsBatch(prepared); err != nil {
+		cleanup()
+		return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
 	out := make([]preparedJobItem, 0, len(prepared))
 	for _, entry := range prepared {
-		if err := m.saveJobRecord(entry.jobID, entry.record); err != nil {
-			cleanup()
-			return preparedJobsResponse{}, &remote.RPCError{Code: "operation_failed", Message: err.Error()}
-		}
 		out = append(out, preparedJobItem{JobID: entry.jobID, Record: entry.record, Params: entry.effParams})
 	}
 	return preparedJobsResponse{Batch: true, Jobs: out}, nil
@@ -191,6 +192,7 @@ func (m *JobManager) prepareSingleStandardJob(
 	item map[string]any,
 	services map[string]ServiceRecord,
 	reserved map[string]struct{},
+	queued bool,
 ) (preparedStandardJob, *remote.RPCError) {
 	jobID, jobDir, rpcErr := m.allocateJobDir(jobsRoot, item, reserved)
 	if rpcErr != nil {
@@ -205,11 +207,16 @@ func (m *JobManager) prepareSingleStandardJob(
 		_ = os.RemoveAll(jobDir)
 		return preparedStandardJob{}, mapJobPrepareError(ctx, err)
 	}
+	initialState := "running"
+	if queued {
+		initialState = "queued"
+	}
 	record := map[string]any{
 		"job_id":                    jobID,
 		"task_id":                   jobID,
-		"status":                    "running",
-		"state":                     "running",
+		"status":                    initialState,
+		"state":                     initialState,
+		"queued":                    queued,
 		"code":                      nil,
 		"created_at":                time.Now().UTC().Format(time.RFC3339),
 		"finished_at":               nil,
@@ -241,7 +248,11 @@ func (m *JobManager) allocateJobDir(
 	if !validServiceID(jobID) {
 		return "", "", &remote.RPCError{Code: "invalid_params", Message: "invalid job_id"}
 	}
-	if m.hasJob(jobID) {
+	exists, err := m.hasJob(jobID)
+	if err != nil {
+		return "", "", &remote.RPCError{Code: "operation_failed", Message: err.Error()}
+	}
+	if exists {
 		return "", "", &remote.RPCError{Code: "invalid_params", Message: "invalid or duplicate job_id"}
 	}
 	jobDir := filepath.Join(jobsRoot, jobID)

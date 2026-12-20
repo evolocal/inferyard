@@ -189,6 +189,7 @@ func (tr *trialRun) handleCancelled() {
 func (tr *trialRun) classifyError(ctx context.Context, err error) (bool, error) {
 	var ufe *evidence.UnsupportedFormatError
 	if errors.As(err, &ufe) {
+		tr.code, tr.reason = 2, "unsupported_format"
 		return true, err
 	}
 	if tr.getSafetyReason() != "" || tr.deadline.Expired() || errors.Is(err, context.Canceled) || ctx.Err() != nil {

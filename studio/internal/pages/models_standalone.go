@@ -32,6 +32,8 @@ type standaloneServeState struct {
 	drawerOpen                                          bool
 	modelName, engineName, contextPreset, customContext string
 	preparing                                           map[string]bool
+	preparingByNode                                     map[string]map[string]bool
+	preparingNode                                       string
 	lastModel                                           string
 	lastParams                                          map[string]standaloneAttempt
 	lastErrors                                          map[string]*core.ApiError
@@ -43,20 +45,93 @@ type standaloneServeState struct {
 	switchAction, benchmarkAction                       func()
 }
 
+func canonicalPreparingNode(nodeID string) string {
+	return cmp.Or(strings.TrimSpace(nodeID), core.LocalNodeID)
+}
+
+func (st *standaloneServeState) activePreparingNode() string {
+	return canonicalPreparingNode(st.preparingNode)
+}
+
+func (st *standaloneServeState) syncPreparingView(nodeID string) {
+	nodeID = canonicalPreparingNode(nodeID)
+	st.preparingNode = nodeID
+	if src := st.preparingByNode[nodeID]; len(src) > 0 {
+		cp := make(map[string]bool, len(src))
+		for model, active := range src {
+			if active {
+				cp[model] = true
+			}
+		}
+		st.preparing = cp
+		return
+	}
+	st.preparing = nil
+}
+
 func (st *standaloneServeState) isPreparing(model string) bool {
 	return model != "" && st.preparing[model]
 }
 
-func (st *standaloneServeState) setPreparing(model string, active bool) {
+func (st *standaloneServeState) isPreparingForNode(nodeID, model string) bool {
+	if model == "" {
+		return false
+	}
+	nodeID = canonicalPreparingNode(nodeID)
+	if byModel := st.preparingByNode[nodeID]; byModel != nil {
+		return byModel[model]
+	}
+	return nodeID == st.activePreparingNode() && st.preparing[model]
+}
+
+func (st *standaloneServeState) setPreparingForNode(nodeID, model string, active bool, activeNodeID string) {
 	if model == "" {
 		return
 	}
+	nodeID = canonicalPreparingNode(nodeID)
+	activeNode := canonicalPreparingNode(activeNodeID)
+	if nodeID == activeNode && st.activePreparingNode() != activeNode {
+		st.syncPreparingView(activeNode)
+	}
 	if active {
-		setMap(&st.preparing, model, true)
-		delete(st.dismissedSvcErrors, model)
+		if st.preparingByNode == nil {
+			st.preparingByNode = make(map[string]map[string]bool)
+		}
+		byModel := st.preparingByNode[nodeID]
+		if byModel == nil {
+			byModel = make(map[string]bool)
+			st.preparingByNode[nodeID] = byModel
+		}
+		byModel[model] = true
+		if nodeID == activeNode {
+			setMap(&st.preparing, model, true)
+			delete(st.dismissedSvcErrors, model)
+		}
 		return
 	}
-	delete(st.preparing, model)
+	if byModel := st.preparingByNode[nodeID]; byModel != nil {
+		delete(byModel, model)
+		if len(byModel) == 0 {
+			delete(st.preparingByNode, nodeID)
+		}
+	}
+	if nodeID == activeNode {
+		delete(st.preparing, model)
+	}
+}
+
+func (st *standaloneServeState) clearPreparingForNode(nodeID, activeNodeID string) {
+	nodeID = canonicalPreparingNode(nodeID)
+	delete(st.preparingByNode, nodeID)
+	if nodeID == canonicalPreparingNode(activeNodeID) {
+		st.preparingNode = nodeID
+		st.preparing = nil
+	}
+}
+
+func (st *standaloneServeState) setPreparing(model string, active bool) {
+	nodeID := st.activePreparingNode()
+	st.setPreparingForNode(nodeID, model, active, nodeID)
 }
 
 func (st *standaloneServeState) setLastErrorForTarget(model, nodeID, engine string, err *core.ApiError) {

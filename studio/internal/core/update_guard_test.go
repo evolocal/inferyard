@@ -1,8 +1,12 @@
 package core
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,5 +185,56 @@ func TestUpdatePlatformHelpersAndSecurityGuards(t *testing.T) {
 	}
 	if script := windowsUpdateScriptContent(); !strings.Contains(script, "[string]$InstallDir") || !strings.Contains(script, "/VERYSILENT") {
 		t.Fatalf("unexpected Windows helper script: %s", script)
+	}
+}
+
+func TestExtractUpdateTarGzRejectsSizeOverflow(t *testing.T) {
+	var raw bytes.Buffer
+	gz := gzip.NewWriter(&raw)
+	tw := tar.NewWriter(gz)
+	payload := []byte("ok")
+	must(t, tw.WriteHeader(&tar.Header{
+		Name:     "inferyard-studio",
+		Mode:     0o755,
+		Size:     int64(len(payload)),
+		Typeflag: tar.TypeReg,
+	}))
+	_, err := tw.Write(payload)
+	must(t, err)
+	must(t, tw.Flush())
+	// Append a crafted tar header whose Size would overflow totalBytes+hdr.Size.
+	var hdr [512]byte
+	copy(hdr[0:100], "huge")
+	copy(hdr[100:108], "0000644\x00")
+	copy(hdr[108:116], "0000000\x00")
+	copy(hdr[116:124], "0000000\x00")
+	// Encode math.MaxInt64 in base-256 GNU tar format (high bit set).
+	hdr[124] = 0x80
+	size := uint64(math.MaxInt64)
+	for i := 11; i >= 1; i-- {
+		hdr[124+i] = byte(size & 0xff)
+		size >>= 8
+	}
+	copy(hdr[136:148], "00000000000\x00")
+	copy(hdr[148:156], "        ")
+	hdr[156] = tar.TypeReg
+	var sum int64
+	for _, b := range hdr {
+		sum += int64(b)
+	}
+	chksum := []byte("000000\x00 ")
+	for i := 5; i >= 0; i-- {
+		chksum[i] = byte('0' + (sum & 7))
+		sum >>= 3
+	}
+	copy(hdr[148:156], chksum)
+	_, err = gz.Write(hdr[:])
+	must(t, err)
+	must(t, gz.Close())
+
+	archive := filepath.Join(t.TempDir(), "overflow.tar.gz")
+	mustWriteFile(t, archive, raw.Bytes(), 0o600)
+	if _, err := extractUpdateTarGz(archive, filepath.Join(t.TempDir(), "out")); err == nil || !strings.Contains(err.Error(), "exceeds maximum allowed size") {
+		t.Fatalf("expected max size rejection on int64 overflow header, got %v", err)
 	}
 }

@@ -309,6 +309,9 @@ func (s *ServiceSupervisor) startProcess(ctx context.Context, params map[string]
 
 	go s.watchExit(svc, cmd, exitedCh)
 	if tErr != nil {
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 		<-exitedCh
 		return nil, errors.New("engine_start_failed")
 	}

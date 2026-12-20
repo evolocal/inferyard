@@ -233,10 +233,9 @@ func ProjectStoreRun(ctx context.Context, wsDB *store.WorkspaceDB, runID string,
 	bundleVer, suite := resolveStoreRunBundle(ctx, wsDB, run)
 
 	var cases []store.RunCaseRecord
-	skipCases := suite != svgSuite &&
-		run.LatencyP50MS != nil &&
-		strings.TrimSpace(run.CategoryScoresJSON) != "" &&
-		run.CategoryScoresJSON != "{}"
+	hasValidLat := nonNegativeFloat(run.LatencyP50MS) != nil
+	hasValidCats := len(parseIndexedCategoryScores(run.CategoryScoresJSON)) > 0
+	skipCases := suite != svgSuite && hasValidLat && hasValidCats
 	if !skipCases {
 		cases, err = wsDB.ListRunCases(ctx, runID, store.Budget{})
 		if err != nil {
@@ -399,17 +398,23 @@ func extractStoreRunFields(run store.RunRecord, cases []store.RunCaseRecord, bun
 	}
 }
 
+func parseIndexedCategoryScores(raw string) map[string]CategoryScore {
+	if strings.TrimSpace(raw) == "" || raw == "{}" {
+		return nil
+	}
+	var parsed map[string]CategoryScore
+	if json.Unmarshal([]byte(raw), &parsed) != nil || len(parsed) == 0 {
+		return nil
+	}
+	return sanitizeCategoryScores(parsed, true)
+}
+
 func extractStoreCategoryScores(run store.RunRecord, cases []store.RunCaseRecord, complete bool) map[string]CategoryScore {
 	if !complete {
 		return nil
 	}
-	if strings.TrimSpace(run.CategoryScoresJSON) != "" && run.CategoryScoresJSON != "{}" {
-		var parsed map[string]CategoryScore
-		if json.Unmarshal([]byte(run.CategoryScoresJSON), &parsed) == nil && len(parsed) > 0 {
-			if out := sanitizeCategoryScores(parsed, true); len(out) > 0 {
-				return out
-			}
-		}
+	if out := parseIndexedCategoryScores(run.CategoryScoresJSON); len(out) > 0 {
+		return out
 	}
 	if len(cases) == 0 {
 		return nil
@@ -421,7 +426,7 @@ func extractStoreCategoryScores(run store.RunRecord, cases []store.RunCaseRecord
 			continue
 		}
 		if rc.ExecutionState != "completed" && rc.ExecutionState != "failed" {
-			continue
+			return nil
 		}
 		g := groups[rc.Category]
 		if g == nil {
@@ -429,8 +434,13 @@ func extractStoreCategoryScores(run store.RunRecord, cases []store.RunCaseRecord
 			groups[rc.Category] = g
 		}
 		g.total++
-		if rc.ExecutionState == "completed" && (rc.QualityState == "pass" || (rc.Passed != nil && *rc.Passed)) {
-			g.passed++
+		if rc.ExecutionState == "completed" {
+			if rc.QualityState == "unscorable" || (rc.QualityState != "pass" && rc.QualityState != "fail") {
+				return nil
+			}
+			if rc.QualityState == "pass" {
+				g.passed++
+			}
 		}
 	}
 	raw := make(map[string]CategoryScore, len(groups))

@@ -95,9 +95,13 @@ func NextTrialSelection(plan map[string]any, history PlanHistory, handoff Handof
 			}, nil
 		}
 		if interrupted != nil {
+			state := "resume_required"
+			if !hasNotExecutedRequest(interrupted) {
+				state = "interrupted"
+			}
 			return NextTrialDecision{
 				ExitCode:       3,
-				State:          "resume_required",
+				State:          state,
 				Trial:          pending,
 				InterruptedRun: interrupted,
 				NextTrialPayload: map[string]any{
@@ -188,7 +192,7 @@ func nextPendingTrial(plan map[string]any, runs []*analysis.BatchRun) (map[strin
 		if latest == nil {
 			return trial, nil
 		}
-		if isIncompleteDuration(latest) || hasNotExecutedRequest(latest) {
+		if isIncompleteDuration(latest) || hasNotExecutedRequest(latest) || hasInterruptedTrial(latest) {
 			return trial, latest
 		}
 	}
@@ -241,6 +245,20 @@ func hasNotExecutedRequest(r *analysis.BatchRun) bool {
 		}
 	}
 	return false
+}
+
+func hasInterruptedTrial(r *analysis.BatchRun) bool {
+	if r == nil || r.Trial == nil || hasSummaryDuration(r) {
+		return false
+	}
+	for _, req := range r.Trial.Requests {
+		switch asString(req["execution_state"]) {
+		case "invalid", "cancelled":
+			return true
+		}
+	}
+	stopReason := asString(r.Trial.Summary["stop_reason"])
+	return stopReason != "" && stopReason != "plan_finished"
 }
 
 func canonicalResumePath(p string, evalFn func(string) (string, error)) (string, error) {
@@ -317,13 +335,28 @@ func selectWorkloadTrials(plan map[string]any, pending map[string]any, workloadI
 	if isResume {
 		return []map[string]any{pending}
 	}
-	pendingRep, _ := strictInt64(pending["repeat_index"])
-	selected := make([]map[string]any, 0)
-	for _, t := range asMapSlice(plan["trials"]) {
-		rep, _ := strictInt64(t["repeat_index"])
-		if asString(t["workload_id"]) == workloadID && rep >= pendingRep {
-			selected = append(selected, t)
+	pendingID := asString(pending["trial_id"])
+	trials := asMapSlice(plan["trials"])
+	start := -1
+	for i, t := range trials {
+		if asString(t["trial_id"]) == pendingID {
+			start = i
+			break
 		}
+	}
+	if start < 0 {
+		return []map[string]any{pending}
+	}
+	selected := make([]map[string]any, 0)
+	for i := start; i < len(trials); i++ {
+		t := trials[i]
+		if asString(t["workload_id"]) != workloadID {
+			break
+		}
+		selected = append(selected, t)
+	}
+	if len(selected) == 0 {
+		return []map[string]any{pending}
 	}
 	if freshProcess && len(selected) > 1 {
 		selected = selected[:1]

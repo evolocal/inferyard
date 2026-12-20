@@ -853,3 +853,49 @@ func TestReduceExternalCPUMacOSZeroHostRunPreservesServiceTicks(t *testing.T) {
 		t.Fatalf("regression interval missing_reason = %q, want counter_regression", got)
 	}
 }
+
+func TestExternalCPURejectsNonPositiveIntervalAndIncompletePolicy(t *testing.T) {
+	ep := testExternalCPUEndpoint()
+	tNS := int64(1_000_000_000)
+	rows := []map[string]any{
+		testLinuxExternalCPURow(tNS, tNS+50_000, 1000, 9000, 100, nil),
+		testLinuxExternalCPURow(tNS+100_000_000, tNS+100_050_000, 1001, 9009, 100, "r1"),
+	}
+	if _, err := ReduceExternalCPU(rows, ep, 0); err == nil || err.Error() != "invalid_telemetry_interval" {
+		t.Fatalf("ReduceExternalCPU(intervalMS=0) err = %v, want invalid_telemetry_interval", err)
+	}
+	if _, err := ReduceExternalCPU(rows, ep, -10); err == nil || err.Error() != "invalid_telemetry_interval" {
+		t.Fatalf("ReduceExternalCPU(intervalMS=-10) err = %v, want invalid_telemetry_interval", err)
+	}
+
+	red, err := ReduceExternalCPU(rows, ep, 200)
+	if err != nil {
+		t.Fatalf("ReduceExternalCPU: %v", err)
+	}
+	reqs := []map[string]any{{
+		"request_id":      "r1",
+		"execution_state": "completed",
+		"t_send_ns":       tNS + 1_000_000,
+		"t_terminal_ns":   tNS + 99_000_000,
+	}}
+	for _, pol := range []map[string]any{
+		{"max_external_cpu_percent": 25.0},
+		{"max_external_interval_seconds": 0.5},
+		{},
+	} {
+		win := AssessExternalCPUWindows(red, reqs, pol)
+		if asBool(win["all_requests_eligible"]) {
+			t.Fatalf("expected incomplete policy %#v to be ineligible", pol)
+		}
+		reasons := asMapSlice(win["requests"])[0]["reasons"].([]string)
+		found := false
+		for _, r := range reasons {
+			if r == "external_load_tolerance_not_frozen" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected external_load_tolerance_not_frozen for policy %#v, got %v", pol, reasons)
+		}
+	}
+}

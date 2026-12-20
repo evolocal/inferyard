@@ -97,7 +97,7 @@ func (s *viewState) launchLocalStandaloneRequestOnPage(originPage string, req co
 		}
 		snap := s.captureServiceStateSnapshot()
 		s.runOnUI(func() {
-			s.standalone.setPreparing(req.Model, false)
+			s.standalone.setPreparingForNode(core.LocalNodeID, req.Model, false, s.activeNodeID())
 			s.applyServiceStateSnapshot(snap)
 			if s.activeNodeID() != core.LocalNodeID {
 				return
@@ -145,8 +145,10 @@ func (s *viewState) stopManagedServiceOnPageThen(originPage, serviceID string, a
 		}
 		s.runOnUI(func() {
 			if apiErr != nil {
-				s.standalone.preparing = nil
-				s.failure, s.failurePage = apiErr, originPage
+				s.standalone.clearPreparingForNode(core.LocalNodeID, s.activeNodeID())
+				if s.activeNodeID() == core.LocalNodeID {
+					s.failure, s.failurePage = apiErr, originPage
+				}
 				return
 			}
 			s.managedServices, s.engineState = s.service.ManagedServices(), s.service.Engine()

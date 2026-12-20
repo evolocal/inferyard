@@ -121,7 +121,7 @@ func (s *matrixStateStore) loadState(ctx context.Context) (*matrixState, bool, e
 	if !found {
 		return nil, false, nil
 	}
-	if s.planSHA != "" && runRow.PlanSHA256 != "" && runRow.PlanSHA256 != s.planSHA {
+	if (s.planSHA != "" || runRow.PlanSHA256 != "") && runRow.PlanSHA256 != s.planSHA {
 		return nil, false, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
 	}
 
@@ -234,7 +234,7 @@ func (s *matrixStateStore) encodeTrialRow(trialID string, rec map[string]any, cq
 		TrialID:     trialID,
 		Attempt:     1,
 		Status:      asString(rec["status"]),
-		RunID:       asString(rec["run_path"]),
+		RunID:       asString(rec["run_id"]),
 		PayloadJSON: string(raw),
 	}, nil
 }

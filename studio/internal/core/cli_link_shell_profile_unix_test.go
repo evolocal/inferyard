@@ -255,3 +255,47 @@ func TestCLILinkProfileSymlinkAndShellTargets(t *testing.T) {
 		}
 	})
 }
+
+func TestUnixPathExportLineEscapingAndControlCharRejection(t *testing.T) {
+	home := "/Users/alice"
+	evilDir := `/opt/$(touch /tmp/pwn)/"quoted"/` + "`id`" + `\end`
+
+	for _, kind := range []unixShellKind{unixShellZsh, unixShellBash, unixShellSh} {
+		got, err := unixPathExportLine(kind, "darwin", home, evilDir)
+		if err != nil {
+			t.Fatalf("unixPathExportLine(%s) unexpected error: %v", kind, err)
+		}
+		want := `export PATH="/opt/\$(touch /tmp/pwn)/\"quoted\"/\` + "`id\\" + "`" + `\\end:$PATH"`
+		if got != want {
+			t.Fatalf("unixPathExportLine(%s) =\n  %s\nwant\n  %s", kind, got, want)
+		}
+	}
+
+	gotFish, err := unixPathExportLine(unixShellFish, "linux", home, evilDir)
+	if err != nil {
+		t.Fatalf("unixPathExportLine(fish) unexpected error: %v", err)
+	}
+	wantFish := `fish_add_path -p "/opt/\$(touch /tmp/pwn)/\"quoted\"/` + "`id`" + `\\end"`
+	if gotFish != wantFish {
+		t.Fatalf("unixPathExportLine(fish) =\n  %s\nwant\n  %s", gotFish, wantFish)
+	}
+
+	defaultLine, err := unixPathExportLine(unixShellZsh, "darwin", home, filepath.Join(home, ".local", "bin"))
+	if err != nil || defaultLine != unixDefaultPathExportHint {
+		t.Fatalf("default zsh line = (%q, %v), want %q", defaultLine, err, unixDefaultPathExportHint)
+	}
+
+	for _, bad := range []string{"/opt/bin\nexport EVIL=1", "/opt/bin\rbad", "/opt/bin\x00bad"} {
+		if _, err := unixPathExportLine(unixShellZsh, "darwin", home, bad); err == nil {
+			t.Fatalf("expected error for control char in %q", bad)
+		}
+		tmpHome := t.TempDir()
+		env := resolvedCLILinkEnv{goos: "darwin", shellEnv: func() string { return "/bin/zsh" }, shellOverridden: true}
+		if _, updated, err := ensureUnixShellProfilePath(env, tmpHome, bad); err == nil || updated {
+			t.Fatalf("expected profile update rejected for %q, got updated=%v err=%v", bad, updated, err)
+		}
+		if _, statErr := os.Stat(filepath.Join(tmpHome, ".zshrc")); !os.IsNotExist(statErr) {
+			t.Fatalf("profile must not be created for rejected linkDir %q", bad)
+		}
+	}
+}

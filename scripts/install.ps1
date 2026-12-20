@@ -104,11 +104,25 @@ if (-not [string]::IsNullOrWhiteSpace($StudioCli) -and $StudioCli -match '[\r\n\
   throw "Invalid Studio CLI path: $StudioCli"
 }
 
+function Test-ValidInstallerUrl {
+  param([string]$Url)
+  if ([string]::IsNullOrWhiteSpace($Url) -or $Url -match '[\s\x00-\x1f\x7f]') {
+    return $false
+  }
+  if ($Url -imatch '\Ahttps://[^/?#]+') {
+    return $true
+  }
+  if ($Url -imatch '\Ahttp://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?:/.*)?\z') {
+    return $true
+  }
+  return $false
+}
+
 # Validate optional DownloadBase override.
 $BaseUrl = $null
 if (-not [string]::IsNullOrWhiteSpace($DownloadBase)) {
   $TrimmedBase = $DownloadBase.Trim()
-  if ($TrimmedBase -notmatch '\Ahttps?://\S+\z' -or $TrimmedBase -match '[\r\n\0]') {
+  if (-not (Test-ValidInstallerUrl -Url $TrimmedBase)) {
     throw "Invalid download base URL: $DownloadBase"
   }
   $BaseUrl = $TrimmedBase.TrimEnd('/')
@@ -120,7 +134,7 @@ $UpdateBase = if (-not [string]::IsNullOrWhiteSpace($env:INFERYARD_UPDATE_BASE))
 } else {
   'https://updates.evolocal.ai'
 }
-if ($UpdateBase -notmatch '\Ahttps?://\S+\z' -or $UpdateBase -match '[\r\n\0]') {
+if (-not (Test-ValidInstallerUrl -Url $UpdateBase)) {
   throw "Invalid update base URL: $UpdateBase"
 }
 $UpdateBase = $UpdateBase.TrimEnd('/')
@@ -130,7 +144,7 @@ $GitHubBase = if (-not [string]::IsNullOrWhiteSpace($env:INFERYARD_GITHUB_BASE))
 } else {
   'https://github.com'
 }
-if ($GitHubBase -notmatch '\Ahttps?://\S+\z' -or $GitHubBase -match '[\r\n\0]') {
+if (-not (Test-ValidInstallerUrl -Url $GitHubBase)) {
   throw "Invalid GitHub base URL: $GitHubBase"
 }
 $GitHubBase = $GitHubBase.TrimEnd('/')
@@ -253,15 +267,90 @@ Choose one of:
   }
 }
 
-function New-IwrParams {
-  param([string]$TargetUrl)
-  $Params = @{ UseBasicParsing = $true }
-  if ($env:HTTPS_PROXY) {
-    $Params.Proxy = $env:HTTPS_PROXY
-  } elseif ($TargetUrl.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
-    $Params.Proxy = $env:HTTP_PROXY
+function Open-SafeHttpResponse {
+  param(
+    [string]$Uri,
+    [int]$MaxRedirects = 5
+  )
+  $CurrentUri = [System.Uri]$Uri
+  $RequireHttps = $CurrentUri.Scheme.Equals('https', [System.StringComparison]::OrdinalIgnoreCase)
+  for ($Hop = 0; $Hop -le $MaxRedirects; $Hop++) {
+    if ($RequireHttps -and -not $CurrentUri.Scheme.Equals('https', [System.StringComparison]::OrdinalIgnoreCase)) {
+      throw "Refusing insecure redirect from HTTPS to $($CurrentUri.AbsoluteUri)"
+    }
+    if (-not (Test-ValidInstallerUrl -Url $CurrentUri.AbsoluteUri)) {
+      throw "Refusing redirect to disallowed URL: $($CurrentUri.AbsoluteUri)"
+    }
+    $Req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($CurrentUri)
+    $Req.AllowAutoRedirect = $false
+    $Req.UserAgent = 'inferyard-installer'
+    if ($env:HTTPS_PROXY) {
+      $Req.Proxy = New-Object System.Net.WebProxy($env:HTTPS_PROXY)
+    } elseif ($CurrentUri.Scheme.Equals('http', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
+      $Req.Proxy = New-Object System.Net.WebProxy($env:HTTP_PROXY)
+    }
+    $Resp = $null
+    try {
+      $Resp = $Req.GetResponse()
+    } catch [System.Net.WebException] {
+      $WebResp = $_.Exception.Response
+      if ($null -eq $WebResp) { throw }
+      $StatusCode = [int]$WebResp.StatusCode
+      if ($StatusCode -in @(301, 302, 303, 307, 308)) {
+        $Loc = $WebResp.Headers['Location']
+        $WebResp.Close()
+        if ([string]::IsNullOrWhiteSpace($Loc)) {
+          throw "Redirect from $($CurrentUri.AbsoluteUri) missing Location header"
+        }
+        if ($Hop -eq $MaxRedirects) {
+          throw "Too many redirects resolving $Uri"
+        }
+        $CurrentUri = New-Object System.Uri($CurrentUri, $Loc)
+        continue
+      }
+      $WebResp.Close()
+      throw
+    }
+    $StatusCode = [int]$Resp.StatusCode
+    if ($StatusCode -in @(301, 302, 303, 307, 308)) {
+      $Loc = $Resp.Headers['Location']
+      $Resp.Close()
+      if ([string]::IsNullOrWhiteSpace($Loc)) {
+        throw "Redirect from $($CurrentUri.AbsoluteUri) missing Location header"
+      }
+      if ($Hop -eq $MaxRedirects) {
+        throw "Too many redirects resolving $Uri"
+      }
+      $CurrentUri = New-Object System.Uri($CurrentUri, $Loc)
+      continue
+    }
+    return $Resp
   }
-  return $Params
+  throw "Too many redirects resolving $Uri"
+}
+
+function Invoke-SafeDownload {
+  param(
+    [string]$Uri,
+    [string]$OutFile
+  )
+  $Resp = Open-SafeHttpResponse -Uri $Uri
+  try {
+    $InStream = $Resp.GetResponseStream()
+    $OutStream = [System.IO.File]::Open($OutFile, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+      $InStream.CopyTo($OutStream)
+    } catch {
+      $OutStream.Dispose()
+      Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+      throw
+    } finally {
+      $OutStream.Dispose()
+      $InStream.Dispose()
+    }
+  } finally {
+    $Resp.Close()
+  }
 }
 
 function Invoke-DownloadAndVerify {
@@ -278,23 +367,26 @@ function Invoke-DownloadAndVerify {
     Remove-Item -LiteralPath $BinPath -Force
   }
 
-  $IwrParams = New-IwrParams -TargetUrl $DownloadBaseUrl
-  Invoke-WebRequest @IwrParams -Uri "$DownloadBaseUrl/SHA256SUMS" -OutFile $SumsPath
+  Invoke-SafeDownload -Uri "$DownloadBaseUrl/SHA256SUMS" -OutFile $SumsPath
 
   $ExpectedSha = $null
   foreach ($Line in @(Get-Content -LiteralPath $SumsPath)) {
     if ($null -eq $Line) { continue }
     $Trimmed = $Line.Trim()
-    if ($Trimmed -match '^([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+)$' -and $Matches[2].Trim() -eq $AssetName) {
-      $ExpectedSha = $Matches[1].ToLowerInvariant()
-      break
+    if ($Trimmed -match '^([0-9a-fA-F]{64})\s+\*?(?:\./)?(\S+)$' -and $Matches[2] -eq $AssetName) {
+      $CandidateSha = $Matches[1].ToLowerInvariant()
+      if ($null -eq $ExpectedSha) {
+        $ExpectedSha = $CandidateSha
+      } elseif ($ExpectedSha -ne $CandidateSha) {
+        throw "Conflicting SHA-256 entries for $AssetName in SHA256SUMS"
+      }
     }
   }
   if (-not $ExpectedSha) {
     throw "Missing SHA-256 entry for $AssetName in SHA256SUMS"
   }
 
-  Invoke-WebRequest @IwrParams -Uri "$DownloadBaseUrl/$AssetName" -OutFile $BinPath
+  Invoke-SafeDownload -Uri "$DownloadBaseUrl/$AssetName" -OutFile $BinPath
 
   $Sha256 = [System.Security.Cryptography.SHA256]::Create()
   $BinStream = [System.IO.File]::OpenRead($BinPath)
@@ -311,17 +403,16 @@ function Invoke-DownloadAndVerify {
 
 $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ('inferyard-install-' + [System.Guid]::NewGuid().ToString('N'))
 $StageBin = $null
-New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
 
 try {
+  New-Item -ItemType Directory -Path $TmpDir -Force | Out-Null
   # Resolve latest release version if not pinned.
   if (-not $Ver) {
     if ($Repo -ceq $DefaultRepo -and -not $BaseUrl) {
       try {
         $ManifestUrl = "$UpdateBase/latest.json"
         $TmpManifest = Join-Path $TmpDir 'latest.json'
-        $ManifestIwr = New-IwrParams -TargetUrl $ManifestUrl
-        Invoke-WebRequest @ManifestIwr -Uri $ManifestUrl -OutFile $TmpManifest
+        Invoke-SafeDownload -Uri $ManifestUrl -OutFile $TmpManifest
         $ManifestObj = [System.IO.File]::ReadAllText($TmpManifest, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
         if ($null -ne $ManifestObj) {
           $IsDraft = $false
@@ -342,16 +433,7 @@ try {
 
     if (-not $Ver) {
       $LatestEndpoint = "$GitHubBase/$Repo/releases/latest"
-      $Req = [System.Net.HttpWebRequest][System.Net.WebRequest]::Create($LatestEndpoint)
-      $Req.AllowAutoRedirect = $true
-      $Req.MaximumAutomaticRedirections = 5
-      $Req.UserAgent = 'inferyard-installer'
-      if ($env:HTTPS_PROXY) {
-        $Req.Proxy = New-Object System.Net.WebProxy($env:HTTPS_PROXY)
-      } elseif ($LatestEndpoint.StartsWith('http://', [System.StringComparison]::OrdinalIgnoreCase) -and $env:HTTP_PROXY) {
-        $Req.Proxy = New-Object System.Net.WebProxy($env:HTTP_PROXY)
-      }
-      $Resp = $Req.GetResponse()
+      $Resp = Open-SafeHttpResponse -Uri $LatestEndpoint
       try {
         $LatestUrl = $Resp.ResponseUri.AbsoluteUri
       } finally {
@@ -387,7 +469,12 @@ try {
     try {
       Invoke-DownloadAndVerify -DownloadBaseUrl $PrimaryBase -AssetName $Asset -SumsPath $TmpSums -BinPath $TmpBin
     } catch {
-      [System.Console]::Error.WriteLine('Primary download mirror unavailable; falling back to GitHub Releases...')
+      $ErrMsg = $_.Exception.Message
+      if ($ErrMsg -match 'SHA-256 checksum mismatch|Conflicting SHA-256 entries') {
+        [System.Console]::Error.WriteLine("Warning: $ErrMsg from primary download mirror; falling back to GitHub Releases...")
+      } else {
+        [System.Console]::Error.WriteLine('Primary download mirror unavailable; falling back to GitHub Releases...')
+      }
       Invoke-DownloadAndVerify -DownloadBaseUrl $FallbackBase -AssetName $Asset -SumsPath $TmpSums -BinPath $TmpBin
     }
   } else {

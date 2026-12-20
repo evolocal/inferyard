@@ -68,10 +68,7 @@ func (a *Agent) buildReportExportRequest(params map[string]any) (reportExportReq
 		}
 	}
 	currentWS, _ := loadWorkspacesWithRef(a.dbRef, a.creds.StateDir)
-	var inputRoots []string
-	if !fromJobRecords {
-		inputRoots = []string{a.creds.StateDir, currentWS}
-	}
+	inputRoots := []string{a.creds.StateDir, currentWS}
 	return reportExportRequest{
 		stateDir:           a.creds.StateDir,
 		runPath:            runPath,

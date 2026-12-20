@@ -308,38 +308,43 @@ func (s *Service) DeleteManagedAssetVerified(kind, name, expectedTargetPath, exp
 	return s.deleteManagedAssetInternal(kind, name, expectedTargetPath, expectedFingerprint)
 }
 
-func (s *Service) resolveDeletableAssetPath(reg Registry, kind, name, expectedTargetPath, expectedFingerprint string) (string, bool, *ApiError) {
+func (s *Service) classifyDeletableAsset(reg Registry, kind, name, expectedTargetPath, expectedFingerprint string) (string, func() *ApiError, *ApiError) {
 	if kind == "engine" {
 		for _, eng := range reg.Engines {
 			if eng.Name != name {
 				continue
 			}
 			if !eng.Deletable {
-				return "", true, errAssetNotDeletable()
+				return "", nil, errAssetNotDeletable()
 			}
 			if eng.Kind == "local_installation" {
-				return "", true, s.deleteManagedLocalInstallationEngine(name, eng, expectedTargetPath, expectedFingerprint)
+				e := eng
+				return "", func() *ApiError {
+					return s.deleteManagedLocalInstallationEngine(name, e, expectedTargetPath, expectedFingerprint)
+				}, nil
 			}
-			return eng.Path, false, nil
+			return eng.Path, nil, nil
 		}
-		return "", true, Err("not_found")
+		return "", nil, Err("not_found")
 	}
 	for _, mod := range reg.Models {
 		if mod.Name != name {
 			continue
 		}
 		if !mod.Deletable {
-			return "", true, errAssetNotDeletable()
+			return "", nil, errAssetNotDeletable()
 		}
 		if mod.Format == "strata_pack" {
 			input := polystrataModelDeleteInput{
 				rawCfgPath: s.findAssetRawPath("model", name, mod.Path), canonCfgPath: mod.Path, models: reg.Models,
 			}
-			return "", true, s.deleteManagedPolystrataModel(input, expectedTargetPath, expectedFingerprint)
+			return "", func() *ApiError {
+				return s.deleteManagedPolystrataModel(input, expectedTargetPath, expectedFingerprint)
+			}, nil
 		}
-		return mod.Path, false, nil
+		return mod.Path, nil, nil
 	}
-	return "", true, Err("not_found")
+	return "", nil, Err("not_found")
 }
 
 func resolveVerifiedStandardDeleteTarget(
@@ -401,60 +406,60 @@ func (s *Service) deleteManagedAssetInternal(kind, name, expectedTargetPath, exp
 	if (kind != "model" && kind != "engine") || strings.TrimSpace(name) == "" {
 		return Err("invalid_request")
 	}
-	s.mu.Lock()
-	if s.assetWorkspaceBusyLocked() {
-		s.mu.Unlock()
-		return workspaceBusyError()
+	s.settingsMu.Lock()
+	u, paths, done, busyErr := s.beginAssetDelete(nil)
+	if busyErr != nil {
+		s.settingsMu.Unlock()
+		return busyErr
 	}
-	u, paths := clone(s.settings), s.paths
-	s.mu.Unlock()
-
 	reg := s.Registry()
-	assetPath, handled, apiErr := s.resolveDeletableAssetPath(reg, kind, name, expectedTargetPath, expectedFingerprint)
-	if handled {
+	assetPath, delegate, apiErr := s.classifyDeletableAsset(reg, kind, name, expectedTargetPath, expectedFingerprint)
+	if delegate != nil {
+		done()
+		s.settingsMu.Unlock()
+		return delegate()
+	}
+	if apiErr != nil {
+		done()
+		s.settingsMu.Unlock()
 		return apiErr
 	}
 	targetInfo, canonDelete, apiErr := resolveVerifiedStandardDeleteTarget(u, paths, reg, kind, name, assetPath)
 	if apiErr != nil {
+		done()
+		s.settingsMu.Unlock()
 		return apiErr
 	}
-	return s.verifyAndExecuteStandardDelete(u, paths, kind, canonDelete, targetInfo.IsDir(), deleteVerifyTarget{
+	pruneDefault, refresh, delErr := s.verifyAndExecuteStandardDeleteHeld(u, paths, kind, canonDelete, targetInfo.IsDir(), deleteVerifyTarget{
 		expectedTargetPath:  expectedTargetPath,
 		expectedFingerprint: expectedFingerprint,
 	})
+	done()
+	s.settingsMu.Unlock()
+	if pruneDefault {
+		s.pruneDefaultEnginePath(canonDelete)
+	}
+	if refresh {
+		_ = s.RefreshAssets()
+	}
+	return delErr
 }
 
-func (s *Service) executeVerifiedAssetDelete(kind, canonDelete string, isDir bool) *ApiError {
-	s.mu.Lock()
-	if s.assetWorkspaceBusyLocked() {
-		s.mu.Unlock()
-		return workspaceBusyError()
-	}
-	s.deletingAssets++
-	s.mu.Unlock()
-
+func (s *Service) executeVerifiedAssetDeleteHeld(kind, canonDelete string, isDir bool) (pruneDefault, refresh bool, apiErr *ApiError) {
 	err := os.Remove(canonDelete)
 	if isDir {
 		err = os.RemoveAll(canonDelete)
 	}
-
-	s.mu.Lock()
 	if err == nil {
+		s.mu.Lock()
 		s.pruneAssetSnapshotLocked(kind, canonDelete)
+		s.mu.Unlock()
+		return kind == "engine", true, nil
 	}
-	s.deletingAssets--
-	s.mu.Unlock()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Err("not_found")
-		}
-		return Err("internal_error")
+	if os.IsNotExist(err) {
+		return false, false, Err("not_found")
 	}
-	if kind == "engine" {
-		s.pruneDefaultEnginePath(canonDelete)
-	}
-	_ = s.RefreshAssets()
-	return nil
+	return false, false, Err("internal_error")
 }
 
 func (s *Service) pruneAssetSnapshotLocked(kind, canonDelete string) {

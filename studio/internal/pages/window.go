@@ -288,6 +288,7 @@ func (s *viewState) startWork(action, targetNode string, syncDownloads bool, mas
 		}
 		s.updateView(func() {
 			if downloads != nil {
+				s.downloadEventGen.Add(1)
 				s.downloads = downloads
 			}
 			s.finishWorkOnTarget(originPage, targetNode, message, e)
@@ -419,8 +420,7 @@ func (s *viewState) reactiveSectionWith(opts reactiveSectionOpts, fn func()) fun
 				k.prefs = c.Preferences()
 				k.size = c.Size().Get()
 			}
-			if hasLast && hub != nil && hub.pressHeld {
-				hub.pendingAsync = true
+			if hasLast && hub.deferIfPressHeld() {
 				return lastKey
 			}
 			lastKey = k

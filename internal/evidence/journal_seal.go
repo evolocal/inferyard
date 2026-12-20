@@ -55,18 +55,17 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 	if sealOpts.EngineObservation != nil {
 		manifest["engine_observation"] = deepCopyMap(sealOpts.EngineObservation)
 	}
-	manifest["schema_version"] = SchemaVersion
-	manifest["evidence_layout_version"] = LayoutVersionV2
-	manifest["run_id"] = j.runID
-	manifest["sealed"] = true
-	manifest["files"] = files
-	manifest["experiment_id"] = j.experimentID
-	manifest["trial_id"] = j.trialID
-	manifest["kind"] = j.kind
-	manifest["execution_mode"] = j.executionMode
-	manifest["origin"] = "measured"
-
 	cleaned := cleanMap(j.redactor, manifest)
+	cleaned["schema_version"] = SchemaVersion
+	cleaned["evidence_layout_version"] = LayoutVersionV2
+	cleaned["run_id"] = j.runID
+	cleaned["sealed"] = true
+	cleaned["files"] = files
+	cleaned["experiment_id"] = j.experimentID
+	cleaned["trial_id"] = j.trialID
+	cleaned["kind"] = j.kind
+	cleaned["execution_mode"] = j.executionMode
+	cleaned["origin"] = "measured"
 	if err := ValidateManifestDocument(cleaned); err != nil {
 		j.writeErr = NewEvidenceError("invalid_manifest")
 		return nil, j.writeErr
@@ -85,13 +84,13 @@ func (j *TrialJournal) Seal(sealOpts TrialSealOptions) (map[string]any, error) {
 		j.writeErr = err
 		return nil, err
 	}
+	j.sealed = true
 	if !j.skipSync {
 		if err := syncDir(j.dir); err != nil {
 			j.writeErr = NewEvidenceError("evidence_flush_failed")
 			return nil, j.writeErr
 		}
 	}
-	j.sealed = true
 	return deepCopyMap(cleaned), nil
 }
 

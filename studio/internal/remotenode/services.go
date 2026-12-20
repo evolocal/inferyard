@@ -63,6 +63,7 @@ type ServiceManager struct {
 	receipts *ReceiptStore
 	onEvent  func(remote.ControlV2Frame)
 
+	assetOpMu     *sync.RWMutex
 	mu            sync.Mutex
 	closed        bool
 	reservedPorts map[int]struct{}
@@ -244,6 +245,10 @@ func jsonNumberInt(raw any) (int, bool) {
 // Start validates params, prepares the serve plan in-process via internal/preparation, launches a
 // detached model engine subprocess directly in Go, persists its receipt, and probes readiness.
 func (m *ServiceManager) Start(ctx context.Context, params map[string]any) (ServiceRecord, *remote.RPCError) {
+	if m.assetOpMu != nil {
+		m.assetOpMu.RLock()
+		defer m.assetOpMu.RUnlock()
+	}
 	parsed, rpcErr := parseServiceStartParams(params)
 	if rpcErr != nil {
 		return ServiceRecord{}, rpcErr

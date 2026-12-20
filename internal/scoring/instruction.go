@@ -141,7 +141,7 @@ func scoreInstructionRules(spec map[string]any, answer string, policy map[string
 		norm = strings.ReplaceAll(answer, "\r\n", "\n")
 		stripped = strings.TrimSpace(norm)
 	}
-	nonEmpty := stripped != ""
+	nonEmpty := strings.TrimSpace(stripped) != ""
 	rules := []map[string]any{makeRule("nonempty_final_answer", true, nonEmpty, nonEmpty)}
 	for _, lit := range stringSliceField(spec, "literal_contains") {
 		has := strings.Contains(norm, lit)

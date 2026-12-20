@@ -106,9 +106,9 @@ class PublishR2ReleaseTests(unittest.TestCase):
             install_ps1_idx = targets.index("s3://evolocal-updates/install.ps1")
 
             self.assertEqual(checksums_idx, 13)
-            self.assertEqual(latest_idx, 14)
-            self.assertEqual(install_sh_idx, 15)
-            self.assertEqual(install_ps1_idx, 16)
+            self.assertEqual(install_sh_idx, 14)
+            self.assertEqual(install_ps1_idx, 15)
+            self.assertEqual(latest_idx, 16)
 
             for cmd in calls[:14]:
                 self.assertEqual(cmd[:3], ["aws", "s3", "cp"])
@@ -189,13 +189,16 @@ class PublishR2ReleaseTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             targets = [cmd[4] for cmd in calls]
             self.assertNotIn("s3://evolocal-updates/latest.json", targets)
-            self.assertNotIn("s3://evolocal-updates/install.sh", targets)
-            self.assertNotIn("s3://evolocal-updates/install.ps1", targets)
+            if "/releases/" in failing_suffix:
+                self.assertNotIn("s3://evolocal-updates/install.sh", targets)
+                self.assertNotIn("s3://evolocal-updates/install.ps1", targets)
 
     def test_publish_aborts_before_latest_json_when_asset_or_checksum_upload_fails(self) -> None:
         for failing_suffix in (
             "/releases/v0.0.45/inferyard-studio-v0.0.45-darwin-arm64.dmg",
             "/releases/v0.0.45/SHA256SUMS",
+            "/install.sh",
+            "/install.ps1",
         ):
             with self.subTest(failing_suffix=failing_suffix):
                 self._assert_aborts_before_latest_json(failing_suffix)
@@ -209,17 +212,47 @@ class PublishR2ReleaseTests(unittest.TestCase):
                 calls.append(cmd)
                 return _cp(0)
 
-            with self.assertRaisesRegex(ValueError, "invalid release tag"):
+            for bad_tag in ("v0.0.45/extra", "v0.0.45 beta", " v0.0.45", "v0.0.45?x=1", "v0.0.45#frag", "v0.0..45"):
+                with self.subTest(tag=bad_tag), self.assertRaisesRegex(ValueError, "invalid release tag"):
+                    publish_r2_release.publish_r2_release(
+                        tag=bad_tag,
+                        bucket="evolocal-updates",
+                        endpoint_url="https://acct.r2.cloudflarestorage.com",
+                        assets_dir=assets,
+                        manifest_path=manifest,
+                        install_sh=install_sh,
+                        install_ps1=install_ps1,
+                        runner=fake_runner,
+                    )
+
+            for bad_ep in ("http://acct.r2.cloudflarestorage.com", "ftp://acct.r2.cloudflarestorage.com", "http://127.0.0.1@evil.com"):
+                with self.subTest(endpoint=bad_ep), self.assertRaisesRegex(ValueError, "https://"):
+                    publish_r2_release.publish_r2_release(
+                        tag="v0.0.45",
+                        bucket="evolocal-updates",
+                        endpoint_url=bad_ep,
+                        assets_dir=assets,
+                        manifest_path=manifest,
+                        install_sh=install_sh,
+                        install_ps1=install_ps1,
+                        runner=fake_runner,
+                    )
+
+            # Loopback http:// test endpoint is allowed.
+            self.assertEqual(
                 publish_r2_release.publish_r2_release(
-                    tag="v0.0.45/extra",
+                    tag="v0.0.45",
                     bucket="evolocal-updates",
-                    endpoint_url="https://acct.r2.cloudflarestorage.com",
+                    endpoint_url="http://127.0.0.1:9000",
                     assets_dir=assets,
                     manifest_path=manifest,
                     install_sh=install_sh,
                     install_ps1=install_ps1,
+                    dry_run=True,
                     runner=fake_runner,
-                )
+                ),
+                0,
+            )
 
             (assets / "SHA256SUMS").unlink()
             with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
