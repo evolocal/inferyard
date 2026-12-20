@@ -247,6 +247,7 @@ func TestW4B_TrialTeardownAndWorkspaceStoreFixes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTrialJournal: %v", err)
 	}
+	defer func() { _ = j.Close() }()
 	tr2 := &trialRun{store: j, reason: "plan_finished", cfg: map[string]any{}, bundle: map[string]any{}}
 	p := buildSealParamsFromTrial(tr2, nil)
 	if p.Status != "partial" {
@@ -319,6 +320,7 @@ func TestW4B_HandleOSOpsCancelledEventMonotonicGEQTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTrialJournal: %v", err)
 	}
+	defer func() { _ = j.Close() }()
 	sendNS := int64(100)
 	fcNS := int64(500)
 	faNS := int64(600)
