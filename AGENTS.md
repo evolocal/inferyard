@@ -23,12 +23,13 @@
 工具版本由 [mise.toml](mise.toml) 固定（根级 `mise` tasks 已内置目录切换）：
 
 ```bash
-mise run regress:fast                # L0：PR 门禁 + 打包/发布工具测试
-mise run regress:local               # L1：L0 + Go 核心单测 + Studio 单测/无头 UI + 真 CLI E2E
-mise run test:go-core                # Go 核心、schema 漂移与边界测试
-mise run test:studio:all             # Studio 单遍全量单测与无头 UI 测试
-mise run test:studio:e2e             # Studio 真 CLI 跨平台 E2E
-mise run regress:hardware -- --list  # L2：按需本机真机与 macOS 原生 UI（test:studio-ui:*）
+mise run test:changed                # L0：仅跑本地改动命中的缓存 -short 检查
+mise run test:unit                   # L1：全仓缓存纯单测（Go core + Studio -short）
+mise run regress:fast                # L1：PR 等价快门禁（check:fast + test:tools）
+mise run test:integration            # L2：全量非 -short Go 集成单测（缓存）
+mise run test:e2e                    # L3：Studio 真 CLI E2E + Go -race
+mise run regress:local               # L2+L3：本地跨栈全量回归
+mise run regress:hardware -- --list  # L4：按需本机真机与 macOS 原生 UI（test:studio-ui:*）
 ```
 
 修改 `schemas/*.schema.json` 中的对外契约（`bundle`、`config_input`、`context_speed_result`、`engine_check`、`manifest`、`matrix_plan`、`matrix_summary`、`model_catalog`、`serve_plan`、`studio_report`）后，在仓库根目录运行 `mise run schemas`（即 `go run ./cmd/export-schemas --check`）校验文件集合、JSON 格式、Draft 2020-12 编译与内嵌一致性。

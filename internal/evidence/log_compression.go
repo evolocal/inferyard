@@ -49,6 +49,10 @@ func CompressTopLevelJSONL(dir string) error {
 }
 
 func compressTopLevelJSONLWithHashes(dir string) (map[string]compressedFileDigest, error) {
+	return compressTopLevelJSONLWithHashesMode(dir, true)
+}
+
+func compressTopLevelJSONLWithHashesMode(dir string, syncDisk bool) (map[string]compressedFileDigest, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, NewEvidenceError("evidence_flush_failed")
@@ -103,7 +107,7 @@ func compressTopLevelJSONLWithHashes(dir string) (map[string]compressedFileDiges
 	results := make([]compressionResult, len(jobs))
 	workers := min(compressMaxConcurrency, len(jobs))
 	if workers == 1 {
-		digest, err := compressFileAtomic(dir, jobs[0].srcPath, jobs[0].dstPath)
+		digest, err := compressFileAtomic(dir, jobs[0].srcPath, jobs[0].dstPath, syncDisk)
 		results[0] = compressionResult{digest: digest, err: err}
 	} else {
 		jobCh := make(chan int, len(jobs))
@@ -118,7 +122,7 @@ func compressTopLevelJSONLWithHashes(dir string) (map[string]compressedFileDiges
 				defer wg.Done()
 				for idx := range jobCh {
 					job := jobs[idx]
-					digest, err := compressFileAtomic(dir, job.srcPath, job.dstPath)
+					digest, err := compressFileAtomic(dir, job.srcPath, job.dstPath, syncDisk)
 					results[idx] = compressionResult{digest: digest, err: err}
 				}
 			}()
@@ -133,13 +137,15 @@ func compressTopLevelJSONLWithHashes(dir string) (map[string]compressedFileDiges
 		}
 		digests[jobs[i].dstName] = res.digest
 	}
-	if err := syncDir(dir); err != nil {
-		return nil, NewEvidenceError("evidence_flush_failed")
+	if syncDisk {
+		if err := syncDir(dir); err != nil {
+			return nil, NewEvidenceError("evidence_flush_failed")
+		}
 	}
 	return digests, nil
 }
 
-func compressFileAtomic(dir, srcPath, dstPath string) (compressedFileDigest, error) {
+func compressFileAtomic(dir, srcPath, dstPath string, syncDisk bool) (compressedFileDigest, error) {
 	suffix, err := randomHex32()
 	if err != nil {
 		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
@@ -193,8 +199,10 @@ func compressFileAtomic(dir, srcPath, dstPath string) (compressedFileDigest, err
 	if err := bw.Flush(); err != nil {
 		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
 	}
-	if err := tmp.Sync(); err != nil {
-		return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
+	if syncDisk {
+		if err := tmp.Sync(); err != nil {
+			return compressedFileDigest{}, NewEvidenceError("evidence_flush_failed")
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		tmpClosed = true

@@ -95,6 +95,7 @@ func writeMinimalSealedRunForExport(t *testing.T, root, runID string) string {
 		"case_ids": []any{cid}, "scorer_sha256": scoring.ScorerHash(scoring.ScorerVersion), "parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: root, RunID: runID, RunMeta: runMeta, Plan: plan, Selection: selection, Config: cfg, Bundle: bnd,
 		ConfigSourceBytes: []byte("# test\n"), ConfigSourceMediaType: "application/toml",
 	})

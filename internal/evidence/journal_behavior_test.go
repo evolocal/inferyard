@@ -254,8 +254,13 @@ func TestTrialJournalLiveEventsAndConcurrency(t *testing.T) {
 }
 
 func TestTrialJournalDefaultClockSharesSingleMonotonicOrigin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
-	j1, err := OpenTrialJournal(minimalJournalOpts(tmp, "run-clock-base"))
+	baseOpts := minimalJournalOpts(tmp, "run-clock-base")
+	baseOpts.SkipSyncForTesting = true
+	j1, err := OpenTrialJournal(baseOpts)
 	if err != nil {
 		t.Fatalf("OpenTrialJournal(base): %v", err)
 	}
@@ -266,7 +271,9 @@ func TestTrialJournalDefaultClockSharesSingleMonotonicOrigin(t *testing.T) {
 	// backwards across journals or adapters.
 	for i := 0; i < 32; i++ {
 		time.Sleep(137 * time.Microsecond)
-		j2, err := OpenTrialJournal(minimalJournalOpts(tmp, "run-clock-"+string(rune('a'+i%26))+string(rune('0'+i/26))))
+		opts := minimalJournalOpts(tmp, "run-clock-"+string(rune('a'+i%26))+string(rune('0'+i/26)))
+		opts.SkipSyncForTesting = true
+		j2, err := OpenTrialJournal(opts)
 		if err != nil {
 			t.Fatalf("OpenTrialJournal(%d): %v", i, err)
 		}

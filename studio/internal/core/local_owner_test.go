@@ -46,21 +46,50 @@ func stageBShortTempDir(t *testing.T) string {
 	return dir
 }
 
+var (
+	stageBInferyarddOnce sync.Once
+	stageBInferyarddDir  string
+	stageBInferyarddBin  string
+	stageBInferyarddErr  error
+)
+
+func cleanupStageBInferyardd() {
+	if stageBInferyarddDir != "" {
+		_ = os.RemoveAll(stageBInferyarddDir)
+	}
+}
+
 func buildStageBInferyardd(t *testing.T) string {
 	t.Helper()
-	binName := "inferyardd"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
+	stageBInferyarddOnce.Do(func() {
+		binName := "inferyardd"
+		if runtime.GOOS == "windows" {
+			binName += ".exe"
+		}
+		dir, err := os.MkdirTemp("", "iyd-bin-*")
+		if err != nil {
+			stageBInferyarddErr = err
+			return
+		}
+		stageBInferyarddDir = dir
+		binPath := filepath.Join(dir, binName)
+		studioRoot, err := filepath.Abs(filepath.Join("..", ".."))
+		if err != nil {
+			stageBInferyarddErr = err
+			return
+		}
+		cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyardd")
+		cmd.Dir, cmd.Env = studioRoot, append(os.Environ(), "CGO_ENABLED=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			stageBInferyarddErr = errors.New("build inferyardd: " + err.Error() + "\n" + string(out))
+			return
+		}
+		stageBInferyarddBin = binPath
+	})
+	if stageBInferyarddErr != nil {
+		t.Fatal(stageBInferyarddErr)
 	}
-	binPath := filepath.Join(t.TempDir(), binName)
-	studioRoot, err := filepath.Abs(filepath.Join("..", ".."))
-	must(t, err)
-	cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyardd")
-	cmd.Dir, cmd.Env = studioRoot, append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build inferyardd: %v\n%s", err, string(out))
-	}
-	return binPath
+	return stageBInferyarddBin
 }
 
 func stageBHelperParams(t *testing.T, serviceID, retention string) localnode.StartServiceParams {
@@ -208,6 +237,9 @@ func runConcurrentServiceStartRace(t *testing.T, svc *Service, bin, sockPath, te
 }
 
 func TestStageBStudioAndCLIConcurrentSingleOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin, stateDir, lockDir, ctx := buildStageBInferyardd(t), stageBShortTempDir(t), t.TempDir(), context.Background()
 	sockPath := filepath.Join(stateDir, localnode.DefaultSocketName)
 	svc, _ := newStageBDaemonService(t, localnode.DialConfig{StateDir: stateDir, SocketPath: sockPath, HostLockDir: lockDir, DaemonBinary: bin})
@@ -302,6 +334,9 @@ func TestStageBStudioAndCLIConcurrentSingleOwner(t *testing.T) {
 }
 
 func TestStageBStudioKeepStandaloneKill9ReopenAdoptsAndStops(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin, stateDir, lockDir, ctx := buildStageBInferyardd(t), stageBShortTempDir(t), t.TempDir(), context.Background()
 	dialCfg := localnode.DialConfig{StateDir: stateDir, SocketPath: filepath.Join(stateDir, localnode.DefaultSocketName), HostLockDir: lockDir, DaemonBinary: bin}
 

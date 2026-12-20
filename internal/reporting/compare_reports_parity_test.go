@@ -11,6 +11,9 @@ import (
 )
 
 func TestComparisonReportContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	fx := buildCompareReportsFixtures(t)
 	ctx := context.Background()
 

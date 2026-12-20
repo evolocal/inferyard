@@ -130,6 +130,10 @@ func AtomicBytes(path string, data []byte) error {
 
 // AtomicBytesWithOverwrite atomically publishes data to path with optional overwrite protection.
 func AtomicBytesWithOverwrite(path string, data []byte, overwrite bool) error {
+	return atomicBytesWithOptions(path, data, overwrite, true)
+}
+
+func atomicBytesWithOptions(path string, data []byte, overwrite, syncDisk bool) error {
 	if !overwrite {
 		if _, err := os.Lstat(path); err == nil {
 			return NewEvidenceError("atomic_write_failed")
@@ -155,9 +159,11 @@ func AtomicBytesWithOverwrite(path string, data []byte, overwrite bool) error {
 		_ = f.Close()
 		return NewEvidenceError("atomic_write_failed")
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return NewEvidenceError("atomic_write_failed")
+	if syncDisk {
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return NewEvidenceError("atomic_write_failed")
+		}
 	}
 	if err := f.Close(); err != nil {
 		return NewEvidenceError("atomic_write_failed")
@@ -171,9 +177,11 @@ func AtomicBytesWithOverwrite(path string, data []byte, overwrite bool) error {
 		return NewEvidenceError("atomic_write_failed")
 	}
 	cleanup = false
-	if df, err := os.Open(dir); err == nil {
-		_ = df.Sync()
-		_ = df.Close()
+	if syncDisk {
+		if df, err := os.Open(dir); err == nil {
+			_ = df.Sync()
+			_ = df.Close()
+		}
 	}
 	return nil
 }

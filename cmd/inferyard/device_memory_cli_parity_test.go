@@ -62,6 +62,9 @@ func runCLI(t *testing.T, dir string, env []string, name string, args ...string)
 }
 
 func TestMemoryCheckCLIAndSelfReExec(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	root := repoRoot(t)
 	goBin := buildBinary(t, root, "inferyard", "./cmd/inferyard")
 	env := os.Environ()
@@ -142,6 +145,9 @@ func TestMemoryCheckCLIAndSelfReExec(t *testing.T) {
 }
 
 func TestInternalSampleMemoryAllShippedBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	root := repoRoot(t)
 	env := os.Environ()
 	binaries := []struct {

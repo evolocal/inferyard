@@ -210,6 +210,9 @@ func TestDoctorDetectsDanglingSymlink(t *testing.T) {
 }
 
 func TestDoctorCLISubprocessJSONAndExitCodes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin1")

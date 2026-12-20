@@ -167,6 +167,9 @@ func TestRenderedScriptsPreferR2WithGitHubFallback(t *testing.T) {
 }
 
 func TestUnixJoinScriptExecutesVerifiesChecksumAndHandlesReadOnlyLocalBin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("unix join script execution test runs on darwin/linux")
 	}
@@ -285,6 +288,9 @@ func TestUnixJoinScriptExecutesVerifiesChecksumAndHandlesReadOnlyLocalBin(t *tes
 }
 
 func TestManualUpgradeCommandsUnixAndWindows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	// 1. Windows PowerShell manual upgrade command invariants (runs on all OSes).
 	winInstall := ManualUpgradeCommandWindows("v1.2.4", "", false)
 	if strings.ContainsAny(winInstall, "\r\n") ||

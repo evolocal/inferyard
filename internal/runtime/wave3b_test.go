@@ -137,6 +137,9 @@ func TestWave3BEndToEndWorkspaceDBReportRescoreAndCommunity(t *testing.T) {
 }
 
 func TestWave3BTrialScopedHostLockReducesWritesAndKeepsDirtyOnFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	ctx := context.Background()
 	env := setupPrismTestEnv(t, 1)
 

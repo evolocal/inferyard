@@ -100,6 +100,9 @@ func TestOSOpsNativeCancelMidStreamAndBetweenTurns(t *testing.T) {
 }
 
 func TestOSOpsNativeMultiTurnMetricsDecodeStepsMissingAndLabUsage(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("exact_decode_steps_lab_usage_and_community_projection", func(t *testing.T) {
 		var turn atomic.Int32
 		fix := setupNativeOSOpsFixture(t, []any{buildRuntimeOSOpsCase(t, "linux-metrics-exact", "linux", 6)}, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {

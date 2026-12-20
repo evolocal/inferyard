@@ -16,6 +16,7 @@ func TestSweepTuningEvidenceCollectionAndMockFallback(t *testing.T) {
 	trialRoot := t.TempDir()
 	zeroHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: trialRoot,
 		RunID:      "trial-obs-1",
 		RunMeta: map[string]any{

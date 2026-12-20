@@ -9,7 +9,13 @@ echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <Inf
 release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
 rm -rf "$RUNNER_TEMP/release-app"
 mkdir -p "$release_app/Contents/MacOS"
-mise exec -- go build -tags release,mygo_noinspector -o "$release_app/Contents/MacOS/InferYard Studio" .
+if [ -n "${PREBUILT_STUDIO_BIN:-}" ] && [ -x "$PREBUILT_STUDIO_BIN" ]; then
+  echo "Reusing prebuilt Studio release binary: $PREBUILT_STUDIO_BIN"
+  cp "$PREBUILT_STUDIO_BIN" "$release_app/Contents/MacOS/InferYard Studio"
+  chmod +x "$release_app/Contents/MacOS/InferYard Studio"
+else
+  mise exec -- go build -tags release,mygo_noinspector -o "$release_app/Contents/MacOS/InferYard Studio" .
+fi
 
 set +e
 "$release_app/Contents/MacOS/InferYard Studio" --debug-ui > /dev/null 2>&1

@@ -93,6 +93,7 @@ func newOSOpsTestHarness(t *testing.T, runID string, caseDoc map[string]any, srv
 	bndSHA, _ := canonicaljson.Digest(bundle, true)
 	scorerSHA := scoring.ScorerHash(scoring.ScorerVersion)
 	store, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: filepath.Join(tmp, "run"),
 		RunID:      runID,
 		RunMeta: map[string]any{

@@ -13,6 +13,9 @@ import (
 )
 
 func TestSealCompressesJSONLAndAchievesHighRatio(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	tmp := t.TempDir()
 	runID := "compress-ratio-v2"
 	runMeta, plan, selection, cfg, bundle, rawTOML := buildRealV2FixtureInputs(t, tmp, runID)

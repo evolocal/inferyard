@@ -213,6 +213,7 @@ func TestRequireTransitionRerunValidation(t *testing.T) {
 	bndSHA, _ := canonicaljson.Digest(bndCopy, true)
 
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: t.TempDir(),
 		RunID:      "run-single-parent",
 		RunMeta: map[string]any{

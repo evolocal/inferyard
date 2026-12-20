@@ -139,6 +139,9 @@ func buildCLITuningFixtures(t *testing.T) (leftCfgPath, rightCfgPath string, run
 }
 
 func TestCLIComparePlanTuning(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	bin := buildW4cCLI(t)
 	leftCfg, rightCfg, _, _, _, _ := buildCLITuningFixtures(t)
 

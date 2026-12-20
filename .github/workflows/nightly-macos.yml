@@ -118,6 +118,10 @@ jobs:
           rm -rf dist/studio-darwin-arm64
           mise exec -- python scripts/package.py --target darwin-arm64 --source-commit "$SOURCE_COMMIT" --out dist/studio-darwin-arm64 --cli-binary "$cli_binary"
           bash ../tools/verify_macos_dmg.sh
+          mkdir -p "$RUNNER_TEMP/nightly-prebuilt"
+          cp "$binary" "$RUNNER_TEMP/nightly-prebuilt/inferyard-studio"
+          cp "$cli_binary" "$RUNNER_TEMP/nightly-prebuilt/inferyard"
+          chmod +x "$RUNNER_TEMP/nightly-prebuilt/inferyard-studio" "$RUNNER_TEMP/nightly-prebuilt/inferyard"
       - name: Clean up macOS DMG packaging smoke
         if: always()
         working-directory: studio
@@ -127,14 +131,6 @@ jobs:
         run: |
           bash ../tools/detach_macos_dmg.sh
           rm -rf build/darwin-arm64 dist/studio-darwin-arm64
-      - name: Run Studio boundary e2e
-        id: studio_e2e
-        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
-        working-directory: studio
-        shell: bash
-        run: |
-          echo "Repro: mise run test:studio:e2e"
-          mise exec -- go test ./tests/e2e/ -count=1 -timeout 900s -v
       - name: Generate real E2E report for release UI smoke
         id: release_e2e
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
@@ -143,6 +139,14 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/release-e2e"
           INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
+      - name: Run Studio boundary e2e
+        id: studio_e2e
+        if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
+        working-directory: studio
+        shell: bash
+        run: |
+          echo "Repro: mise run test:studio:e2e"
+          mise exec -- go test ./tests/e2e/ -skip '^TestChainBindRunReport$' -count=1 -timeout 900s -v
       - name: Check macOS host lock for model e2e
         id: host_lock
         if: ${{ !cancelled() && steps.env_ready.conclusion == 'success' }}
@@ -179,6 +183,8 @@ jobs:
       - name: Run model e2e
         if: ${{ !cancelled() && steps.host_lock.outputs.run_model_here == 'true' }}
         shell: bash
+        env:
+          PREBUILT_CLI_BIN: ${{ runner.temp }}/nightly-prebuilt/inferyard
         run: bash tools/ci_macos_model_e2e.sh
       - name: Upload model e2e results
         if: ${{ always() && steps.host_lock.outputs.run_model_here == 'true' }}
@@ -240,6 +246,8 @@ jobs:
         if: ${{ !cancelled() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' && steps.release_e2e.conclusion == 'success' }}
         working-directory: studio
         shell: bash
+        env:
+          PREBUILT_STUDIO_BIN: ${{ runner.temp }}/nightly-prebuilt/inferyard-studio
         run: bash ../tools/ci_macos_release_ui.sh
       - name: Upload production UI smoke results
         if: ${{ always() && steps.ui_desktop.outputs.run_ui_here == 'true' && steps.ui_build.conclusion == 'success' }}

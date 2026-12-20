@@ -100,6 +100,7 @@ func buildCompareTrial(
 		"parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: runsDir, RunID: runID, RunMeta: runMeta, Plan: planObj,
 		Selection: selection, Config: cfgObj, Bundle: bndObj,
 		ConfigSourceBytes: rawTOML, ConfigSourceMediaType: "application/toml",

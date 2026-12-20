@@ -11,6 +11,9 @@ import (
 )
 
 func TestVerifyRunAndProjections(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	fx := generateParityFixtures(t)
 	cases := []struct {
 		name     string
@@ -73,6 +76,9 @@ func TestVerifyRunAndProjections(t *testing.T) {
 }
 
 func TestStudioReportV3(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	fx := generateParityFixtures(t)
 	roots := []string{fx.V2Sealed, fx.V2Unsealed}
 

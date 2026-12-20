@@ -163,6 +163,9 @@ func buildReportingTuningScenario(t *testing.T, schedule string, extraB []string
 }
 
 func TestWriteTuningComparisonAndLedgerAppend(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	planPath, batchDir := buildReportingTuningScenario(t, config.TuningScheduleABBA, []string{"-ctk", "q8_0"}, []float64{50.0, 62.0, 63.0, 50.5})
 	outDir := filepath.Join(t.TempDir(), "tuning-out")
 	ledgerPath := filepath.Join(t.TempDir(), "ledger", "tuning-ledger.jsonl")

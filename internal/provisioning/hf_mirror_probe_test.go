@@ -199,6 +199,9 @@ func TestProbeHFMirrorOutcomes(t *testing.T) {
 }
 
 func TestHFMirrorBypassesExplicitAndEnvProxy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	proxyURL, takeTargets := startTestConnectProxy(t)
 	t.Setenv("HTTPS_PROXY", proxyURL)
 	t.Setenv("HTTP_PROXY", proxyURL)

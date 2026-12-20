@@ -214,6 +214,7 @@ def run_other_packages(
     patterns: list[str],
     excluded_import_path: str,
     race: bool,
+    short: bool,
     timeout: str,
     env: dict[str, str],
     tracker: ProcessTracker,
@@ -235,6 +236,8 @@ def run_other_packages(
     cmd = [go_bin, "test"]
     if race:
         cmd.append("-race")
+    if short:
+        cmd.append("-short")
     cmd.extend([*other_pkgs, "-count=1", "-timeout", timeout])
     rc, _ = run_tracked(cmd, work_dir, env, tracker, capture_output=False)
     return rc
@@ -278,6 +281,7 @@ def run_batch(
     bin_path: Path,
     pkg_dir: Path,
     tests: tuple[str, ...],
+    short: bool,
     timeout: str,
     env: dict[str, str],
     tracker: ProcessTracker,
@@ -291,6 +295,8 @@ def run_batch(
         "-test.count=1",
         f"-test.timeout={timeout}",
     ]
+    if short:
+        cmd.append("-test.short")
     returncode, output = run_tracked(cmd, pkg_dir, env, tracker, capture_output=True)
     if tracker.interrupted_signal is None:
         if returncode == 0 and "testing: warning: no tests to run" in output:
@@ -308,6 +314,7 @@ def execute_batches(
     pkg_dir: Path,
     batches: list[tuple[str, ...]],
     workers: int,
+    short: bool,
     timeout: str,
     env: dict[str, str],
     tracker: ProcessTracker,
@@ -316,7 +323,7 @@ def execute_batches(
     pool = ThreadPoolExecutor(max_workers=min(workers, len(batches)))
     try:
         futures = [
-            pool.submit(run_batch, bin_path, pkg_dir, batch, timeout, env, tracker)
+            pool.submit(run_batch, bin_path, pkg_dir, batch, short, timeout, env, tracker)
             for batch in batches
         ]
         for fut in as_completed(futures):
@@ -368,6 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Additional Go package patterns to run via go test (excluding --package)",
     )
     parser.add_argument("--race", action="store_true", help="Enable Go race detector")
+    parser.add_argument("--short", action="store_true", help="Pass -short to skip slow/integration tests")
     parser.add_argument("--shard", default="1/1", help="Deterministic shard INDEX/TOTAL")
     parser.add_argument("--batch-size", type=int, default=4, help="Top-level tests per OS process")
     parser.add_argument("--workers", type=int, default=0, help="Parallel OS processes (0=auto)")
@@ -397,6 +405,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.also_test,
                 import_path,
                 args.race,
+                args.short,
                 args.timeout,
                 env,
                 tracker,
@@ -421,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
             batches = build_batches(selected, args.batch_size)
             run_started = time.monotonic()
             failures = execute_batches(
-                bin_path, pkg_dir, batches, workers, args.timeout, env, tracker
+                bin_path, pkg_dir, batches, workers, args.short, args.timeout, env, tracker
             )
             run_sec = time.monotonic() - run_started
     except InterruptedRun as exc:

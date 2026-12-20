@@ -95,16 +95,16 @@ jobs:
             ~/.cache/go-build
             ~/Library/Caches/go-build
             ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Check Studio unit tests, release packaging, and debug exclusion
         shell: bash
         run: |
-          mise exec -- python scripts/run_go_test_parallel.py --package ./internal/pages --also-test . --also-test ./internal/...
-          mise exec -- go test -tags release,mygo_noinspector . -count=1
-          mise exec -- go -C .. test -count=1 ./internal/embedded
-          mise exec -- go -C .. test -count=1 -run '^(TestHeadlessBinariesDoNotDependOnMyGoOrGUI|TestRootInternalAndCLIDoNotDependOnStudio|TestInternalSampleMemoryAllShippedBinaries)$' ./cmd/inferyard
+          mise exec -- python scripts/run_go_test_parallel.py --short --package ./internal/pages --also-test . --also-test ./internal/...
+          mise exec -- go test -tags release,mygo_noinspector .
+          mise exec -- go -C .. test ./internal/embedded
+          mise exec -- go -C .. test -run '^(TestHeadlessBinariesDoNotDependOnMyGoOrGUI|TestRootInternalAndCLIDoNotDependOnStudio|TestInternalSampleMemoryAllShippedBinaries)$' ./cmd/inferyard
           mise exec -- python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build native release binary
         shell: bash

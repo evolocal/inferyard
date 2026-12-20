@@ -15,6 +15,7 @@ on:
       - "scripts/**"
       - "tools/**"
       - "studio/README.md"
+      - "studio/VERSION"
       - "studio/internal/l10n/**"
       - "studio/scripts/**"
       - "studio/tests/ui/**"
@@ -35,6 +36,7 @@ on:
       - "scripts/**"
       - "tools/**"
       - "studio/README.md"
+      - "studio/VERSION"
       - "studio/internal/l10n/**"
       - "studio/scripts/**"
       - "studio/tests/ui/**"
@@ -50,24 +52,103 @@ concurrency:
 env:
   CGO_ENABLED: "0"
 jobs:
+  scope:
+    name: detect package check scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_python: ${{ steps.changes.outputs.run_python }}
+      run_contracts: ${{ steps.changes.outputs.run_contracts }}
+      run_version: ${{ steps.changes.outputs.run_version }}
+      run_windows_install: ${{ steps.changes.outputs.run_windows_install }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - name: Determine package check scope
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          all_true() {
+            echo "run_python=true" >> "$GITHUB_OUTPUT"
+            echo "run_contracts=true" >> "$GITHUB_OUTPUT"
+            echo "run_version=true" >> "$GITHUB_OUTPUT"
+            echo "run_windows_install=true" >> "$GITHUB_OUTPUT"
+          }
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            all_true
+            exit 0
+          fi
+          base_sha=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            base_sha="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            base_sha="$PUSH_BEFORE_SHA"
+          fi
+          if [ -z "$base_sha" ]; then
+            all_true
+            exit 0
+          fi
+          if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base_sha" || true
+          fi
+          if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            all_true
+            exit 0
+          fi
+          changed="$(git diff --name-only "$base_sha" HEAD)"
+          run_python=false
+          run_contracts=false
+          run_version=false
+          run_windows_install=false
+          if printf '%s\n' "$changed" | grep -Eq '^(scripts/|tools/|studio/scripts/|studio/tests/ui/|mise\.toml|\.github/workflows/)'; then
+            run_python=true
+            run_windows_install=true
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^(benchmarks/|models/|schemas/|studio/internal/l10n/|mise\.toml|\.github/workflows/)'; then
+            run_contracts=true
+          fi
+          if printf '%s\n' "$changed" | grep -Eq '^studio/VERSION$'; then
+            run_version=true
+          fi
+          echo "run_python=$run_python" >> "$GITHUB_OUTPUT"
+          echo "run_contracts=$run_contracts" >> "$GITHUB_OUTPUT"
+          echo "run_version=$run_version" >> "$GITHUB_OUTPUT"
+          echo "run_windows_install=$run_windows_install" >> "$GITHUB_OUTPUT"
+
   check:
+    needs: scope
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - name: Verify studio/VERSION semver format
+        if: needs.scope.outputs.run_version == 'true'
+        run: |
+          python3 -c "import re, pathlib; v = pathlib.Path('studio/VERSION').read_text(encoding='utf-8').strip(); assert re.fullmatch(r'\d+\.\d+\.\d+', v), f'invalid studio/VERSION: {v!r}'; print(f'studio/VERSION OK: {v}')"
+      - name: Setup mise toolchain
+        if: needs.scope.outputs.run_python == 'true' || needs.scope.outputs.run_contracts == 'true'
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
       - name: Cache Go modules and build cache
+        if: needs.scope.outputs.run_contracts == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Packaging, installer, and release tooling tests
+        if: needs.scope.outputs.run_python == 'true'
         shell: bash
         run: |
           mise exec -- python3 -m unittest discover -s tools -p 'test_*.py'
@@ -77,6 +158,7 @@ jobs:
             mise exec -- python3 -m unittest discover -s scripts -p 'test_*.py'
           fi
       - name: Cache uv (Ruff)
+        if: needs.scope.outputs.run_python == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
@@ -84,6 +166,7 @@ jobs:
           restore-keys: |
             uv-tools-${{ runner.os }}-
       - name: Lint Python tooling (Ruff)
+        if: needs.scope.outputs.run_python == 'true'
         run: >-
           mise exec -- uvx ruff==0.17.3 check
           --target-version py315
@@ -91,6 +174,7 @@ jobs:
           --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE
           scripts tools studio/scripts studio/tests/ui
       - name: Verify exported schemas, benchmark bundles, and model catalog
+        if: needs.scope.outputs.run_contracts == 'true'
         run: |
           mise exec -- go run ./cmd/export-schemas --check
           mise exec -- go run ./cmd/inferyard bundles verify
@@ -98,6 +182,8 @@ jobs:
 
   windows-install:
     name: Windows CLI installer and UI staging tests (windows-2025)
+    needs: scope
+    if: needs.scope.outputs.run_windows_install == 'true'
     runs-on: windows-2025
     timeout-minutes: 15
     env:
@@ -114,7 +200,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/AppData/Local/go-build
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
       - name: Run Windows PowerShell install.ps1 and Python tooling tests

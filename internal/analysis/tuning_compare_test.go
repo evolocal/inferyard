@@ -24,6 +24,9 @@ func sideCfgAndBinding(env frozenTuningFixtureEnv, side string) (map[string]any,
 }
 
 func TestAnalyzeTuningComparisonABBAAndABAB(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("abba 4-block robust win passes and groups by frozen side", func(t *testing.T) {
 		env := makeFrozenTuningPlanFixture(
 			t, config.TuningScheduleABBA,
@@ -120,6 +123,9 @@ func TestAnalyzeTuningComparisonABBAAndABAB(t *testing.T) {
 }
 
 func TestAnalyzeTuningComparisonFallbackAndGates(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	t.Run("falls back uniformly to output_tokens_per_second when any block lacks decode", func(t *testing.T) {
 		env := makeFrozenTuningPlanFixture(t, config.TuningScheduleABBA, nil, []string{"-fa", "on"}, 32768, 32768)
 		runsRoot := t.TempDir()

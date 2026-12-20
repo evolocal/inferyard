@@ -145,6 +145,7 @@ func sealBatchRunFixture(t *testing.T, state *BatchState, trial map[string]any, 
 	exp := asMap(state.Plan["experiment"])
 
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: state.RunsDir,
 		RunID:      runID,
 		RunMeta: map[string]any{

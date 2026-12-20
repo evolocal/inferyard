@@ -27,7 +27,9 @@ func TestMain(m *testing.M) {
 		runEngineHelper(os.Args[1:])
 		return
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	cleanupStageBInferyardd()
+	os.Exit(code)
 }
 
 func runEngineHelper(args []string) {

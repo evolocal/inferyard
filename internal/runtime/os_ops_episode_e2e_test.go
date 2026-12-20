@@ -52,6 +52,9 @@ func buildRuntimeOSOpsCase(t *testing.T, id, alias string, maxTurns int) map[str
 }
 
 func TestRunnerOSOpsFullVerifyRescoreAndReport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping L2 integration test in -short mode")
+	}
 	env := setupPrismTestEnv(t, 0)
 	t.Setenv(hostLockDirEnv, env.lockDir)
 

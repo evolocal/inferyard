@@ -31,7 +31,13 @@ trap collect_output EXIT
 cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
 rm -rf "$RUNNER_TEMP/inferyard-e2e"
 mkdir -p "$(dirname "$cli_bin")"
-mise exec -- go build -o "$cli_bin" ./cmd/inferyard
+if [ -n "${PREBUILT_CLI_BIN:-}" ] && [ -x "$PREBUILT_CLI_BIN" ]; then
+  echo "Reusing prebuilt CLI binary: $PREBUILT_CLI_BIN"
+  cp "$PREBUILT_CLI_BIN" "$cli_bin"
+  chmod +x "$cli_bin"
+else
+  mise exec -- go build -o "$cli_bin" ./cmd/inferyard
+fi
 echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
 mise exec -- python tools/model_e2e/ci_model_e2e.py \
   --cli "$cli_bin" \

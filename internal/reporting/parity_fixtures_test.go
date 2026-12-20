@@ -158,6 +158,7 @@ func buildStudioV2Run(t *testing.T, root, runID string, seal bool, modelName, bn
 		"parent_events_sha256": nil,
 	}
 	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		SkipSyncForTesting: true,
 		OutputRoot: root, RunID: runID, RunMeta: runMeta, Plan: plan,
 		Selection: selection, Config: cfg, Bundle: bnd,
 		ConfigSourceBytes: rawTOML, ConfigSourceMediaType: "application/toml",

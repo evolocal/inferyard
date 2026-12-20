@@ -156,6 +156,7 @@ func TestLiveEventEmitterInactiveZeroAlloc(t *testing.T) {
 func TestSealConcurrentCompressionStreamingHashManifest(t *testing.T) {
 	tmp := t.TempDir()
 	opts := minimalJournalOpts(tmp, "run-concurrent-compress")
+	opts.SkipSyncForTesting = true
 	j, err := OpenTrialJournal(opts)
 	if err != nil {
 		t.Fatalf("OpenTrialJournal: %v", err)
