@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -142,8 +143,41 @@ func (s *Service) pruneTerminalDownloadsLocked() {
 	s.downloads = s.downloads[:w]
 }
 
+func (s *Service) retryEntryLocked(taskID string) (*downloadEntry, *ApiError) {
+	for _, d := range s.downloads {
+		if d.Task.TaskId == taskID {
+			if d.Task.State != "failed" && d.Task.State != "cancelled" {
+				return nil, Conflict("invalid_state")
+			}
+			return d, nil
+		}
+		if taskID != "" && d.retryOf == taskID && d.Task.State == "downloading" {
+			return d, nil
+		}
+	}
+	return nil, Err("not_found")
+}
+
+// Recheck under the registration lock. Another caller may have replaced
+// the original and even finished while we prepared the download environment.
+func (s *Service) admitDownloadWithRetryLocked(retry *downloadRetrySpec) (DownloadTask, *ApiError) {
+	if err := s.admitDownloadLocked(); err != nil || retry == nil {
+		return DownloadTask{}, err
+	}
+	d, err := s.retryEntryLocked(retry.retryOf)
+	if err != nil || d.Task.TaskId == retry.retryOf {
+		return DownloadTask{}, err
+	}
+	return clone(d.Task), nil
+}
+
 func (s *Service) registerDownloadLocked(d *downloadEntry) DownloadTask {
 	advanceDownloadProgress(&d.Task, d.Task)
+	if d.retryOf != "" {
+		s.downloads = slices.DeleteFunc(s.downloads, func(old *downloadEntry) bool {
+			return old.Task.TaskId == d.retryOf && (old.Task.State == "failed" || old.Task.State == "cancelled")
+		})
+	}
 	s.downloads = append(s.downloads, d)
 	s.pruneTerminalDownloadsLocked()
 	snap := clone(d.Task)
@@ -245,6 +279,9 @@ func (s *Service) RetryDownload(taskID string) (DownloadTask, *ApiError) {
 	if apiErr != nil {
 		return DownloadTask{}, apiErr
 	}
+	if retry == nil {
+		return origCopy.task, nil
+	}
 	return s.dispatchRetryDownload(origCopy, retry)
 }
 
@@ -261,18 +298,12 @@ type retryEntrySnapshot struct {
 func (s *Service) prepareRetryEntry(taskID string) (retryEntrySnapshot, *downloadRetrySpec, *ApiError) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var orig *downloadEntry
-	for _, d := range s.downloads {
-		if d.Task.TaskId == taskID {
-			orig = d
-			break
-		}
+	orig, err := s.retryEntryLocked(taskID)
+	if err != nil {
+		return retryEntrySnapshot{}, nil, err
 	}
-	if orig == nil {
-		return retryEntrySnapshot{}, nil, Err("not_found")
-	}
-	if orig.Task.State != "failed" && orig.Task.State != "cancelled" {
-		return retryEntrySnapshot{}, nil, Conflict("invalid_state")
+	if orig.Task.TaskId != taskID {
+		return retryEntrySnapshot{task: clone(orig.Task)}, nil, nil
 	}
 	if apiErr := s.admitDownloadLocked(); apiErr != nil {
 		return retryEntrySnapshot{}, nil, apiErr
@@ -297,10 +328,10 @@ func (s *Service) dispatchRetryDownload(snap retryEntrySnapshot, retry *download
 		if snap.strata != nil {
 			req = *snap.strata
 		}
-		return s.createStrataSetup(req, snap.replaced, snap.task.OutDir)
+		return s.createStrataSetup(req, snap.replaced, retry)
 	case "polystrata_model":
 		if snap.polystrataModel != nil {
-			return s.CreatePolystrataModelAcquire(*snap.polystrataModel)
+			return s.createPolystrataModelAcquireWithRetry(*snap.polystrataModel, retry)
 		}
 		return DownloadTask{}, Err("invalid_request")
 	case "polystrata":

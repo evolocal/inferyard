@@ -133,8 +133,8 @@ func (s *Service) createModelDownloadWithRetry(req CreateDownloadRequest, reques
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if apiErr := s.admitDownloadLocked(); apiErr != nil {
-		return DownloadTask{}, apiErr
+	if existing, err := s.admitDownloadWithRetryLocked(retry); err != nil || existing.TaskId != "" {
+		return existing, err
 	}
 	retryOf, existing, found := s.checkExistingDownloadLocked("model", root, req.SourceUrl, requestedSource, req.OutName, retry)
 	if found {
