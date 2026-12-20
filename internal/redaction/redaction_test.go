@@ -51,8 +51,8 @@ func TestRedactSensitiveText(t *testing.T) {
 		},
 		{
 			"url_password_with_at_and_underscore_token_boundaries",
-			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef`,
-			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_***`,
+			`https://alice:p@ss@word@127.0.0.1:8080/v1?email=a@b.com github_pat_11ABCDEF0_xyz12345 MY_sk-12345678 MY_hf_12345678 hf_12345678_extra ghp_12345678_extra foo_github_pat_12345678_90abcdef hf_mirror_mode`,
+			`https://***@127.0.0.1:8080/v1?email=a@b.com *** MY_*** MY_*** *** *** foo_*** hf_mirror_mode`,
 		},
 	}
 	for _, tc := range tests {

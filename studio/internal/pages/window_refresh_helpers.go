@@ -258,6 +258,10 @@ func (s *viewState) applyRefreshHistoryAndReports(b refreshBatch, mask refreshMa
 }
 
 func (s *viewState) applyRefreshRegistry(b refreshBatch) {
+	if s.remoteView() {
+		s.registry = b.registry
+		return
+	}
 	prevEngineName, prevModelName := s.engine, s.model
 	prevEnginePath, prevModelPath := s.selectedEnginePath(), s.selectedModelPath()
 	s.registry = b.registry

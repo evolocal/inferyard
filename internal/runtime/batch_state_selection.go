@@ -95,9 +95,13 @@ func NextTrialSelection(plan map[string]any, history PlanHistory, handoff Handof
 			}, nil
 		}
 		if interrupted != nil {
+			state := "resume_required"
+			if !hasNotExecutedRequest(interrupted) {
+				state = "interrupted"
+			}
 			return NextTrialDecision{
 				ExitCode:       3,
-				State:          "resume_required",
+				State:          state,
 				Trial:          pending,
 				InterruptedRun: interrupted,
 				NextTrialPayload: map[string]any{
@@ -188,7 +192,7 @@ func nextPendingTrial(plan map[string]any, runs []*analysis.BatchRun) (map[strin
 		if latest == nil {
 			return trial, nil
 		}
-		if isIncompleteDuration(latest) || hasNotExecutedRequest(latest) {
+		if isIncompleteDuration(latest) || hasNotExecutedRequest(latest) || hasInterruptedTrial(latest) {
 			return trial, latest
 		}
 	}
@@ -241,6 +245,20 @@ func hasNotExecutedRequest(r *analysis.BatchRun) bool {
 		}
 	}
 	return false
+}
+
+func hasInterruptedTrial(r *analysis.BatchRun) bool {
+	if r == nil || r.Trial == nil || hasSummaryDuration(r) {
+		return false
+	}
+	for _, req := range r.Trial.Requests {
+		switch asString(req["execution_state"]) {
+		case "invalid", "cancelled":
+			return true
+		}
+	}
+	stopReason := asString(r.Trial.Summary["stop_reason"])
+	return stopReason != "" && stopReason != "plan_finished"
 }
 
 func canonicalResumePath(p string, evalFn func(string) (string, error)) (string, error) {

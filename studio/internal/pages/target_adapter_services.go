@@ -183,20 +183,27 @@ func (s *viewState) launchRemoteStandaloneRequestOnPage(originPage, nodeID strin
 	if nodeID == "" {
 		return
 	}
-	s.markStandalonePreparing(req)
+	activeNode := s.activeNodeID()
+	s.standalone.drawerOpen, s.serviceParams.open = false, false
+	s.standalone.setPreparingForNode(nodeID, req.Model, true, activeNode)
+	if activeNode == nodeID {
+		s.standalone.lastModel = req.Model
+		setMap(&s.standalone.lastParams, req.Model, standaloneAttempt{engine: req.Engine, context: req.ContextSize})
+		s.standalone.setLastErrorForTarget(req.Model, nodeID, req.Engine, nil)
+	}
 	startFn := s.nodes.startTargetServiceFn
 	if startFn == nil && s.service != nil {
 		startFn = s.service.StartTargetService
 	}
 	if startFn == nil {
-		s.standalone.setPreparing(req.Model, false)
+		s.standalone.setPreparingForNode(nodeID, req.Model, false, s.activeNodeID())
 		return
 	}
 	go func() {
 		state, apiErr := startFn(s.nodeContext(), nodeID, req)
 		nodeSnap := s.captureNodeStateSnapshot(false)
 		s.updateView(func() {
-			s.standalone.setPreparing(req.Model, false)
+			s.standalone.setPreparingForNode(nodeID, req.Model, false, s.activeNodeID())
 			s.applyNodeStateSnapshot(nodeSnap)
 			if s.activeNodeID() != nodeID {
 				return
@@ -255,10 +262,16 @@ func (s *viewState) stopRemoteServiceOnPageThen(originPage, nodeID, serviceID st
 		s.updateView(func() {
 			s.applyNodeStateSnapshot(nodeSnap)
 			if apiErr != nil {
-				s.standalone.preparing = nil
-				s.failure, s.failurePage = apiErr, originPage
+				if nodeID != "" {
+					s.standalone.clearPreparingForNode(nodeID, s.activeNodeID())
+				}
+				if s.activeNodeID() == nodeID {
+					s.failure, s.failurePage = apiErr, originPage
+				}
 				return
 			}
+			// Keep node-pinned restart continuations running across view switches;
+			// launchRemoteStandaloneRequestOnPage isolates state/errors/toasts by nodeID.
 			if after != nil {
 				after()
 			}

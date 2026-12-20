@@ -232,3 +232,39 @@ func TestWindowsPathsLeadingDotStemAndManifestSecurity(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateVisibilityAndNoteWithTruncateNote(t *testing.T) {
+	longNote := strings.Repeat("😀", 145)
+	for _, tc := range []struct {
+		vis     string
+		wantVis string
+		wantErr bool
+	}{
+		{vis: "", wantVis: "public"},
+		{vis: "public", wantVis: "public"},
+		{vis: "anonymous", wantVis: "anonymous"},
+		{vis: "anonymus", wantErr: true},
+		{vis: "private", wantErr: true},
+	} {
+		gotVis, gotNote, err := validateVisibilityAndNote(ProjectOptions{
+			Visibility:   tc.vis,
+			Note:         longNote,
+			TruncateNote: true,
+		})
+		if tc.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "visibility must be 'public' or 'anonymous'") {
+				t.Fatalf("visibility=%q with TruncateNote=true: expected visibility error, got vis=%q note=%q err=%v", tc.vis, gotVis, gotNote, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("visibility=%q with TruncateNote=true: unexpected error: %v", tc.vis, err)
+		}
+		if gotVis != tc.wantVis {
+			t.Fatalf("visibility=%q: got %q, want %q", tc.vis, gotVis, tc.wantVis)
+		}
+		if !utf8.ValidString(gotNote) || len(utf16.Encode([]rune(gotNote))) != MaxNoteUnits {
+			t.Fatalf("visibility=%q: expected truncated note length %d, got %d valid=%v", tc.vis, MaxNoteUnits, len(utf16.Encode([]rune(gotNote))), utf8.ValidString(gotNote))
+		}
+	}
+}

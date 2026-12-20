@@ -136,18 +136,15 @@ func truncateUTF16(s string, maxUnits int) string {
 
 func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
 	vis := opts.Visibility
-	trimmedNote := strings.TrimSpace(opts.Note)
-	if opts.TruncateNote {
-		if vis != "anonymous" {
-			vis = "public"
-		}
-		return vis, truncateUTF16(trimmedNote, MaxNoteUnits), nil
-	}
 	if vis == "" {
 		vis = "public"
 	}
 	if vis != "public" && vis != "anonymous" {
 		return "", "", fmt.Errorf("visibility must be 'public' or 'anonymous'")
+	}
+	trimmedNote := strings.TrimSpace(opts.Note)
+	if opts.TruncateNote {
+		return vis, truncateUTF16(trimmedNote, MaxNoteUnits), nil
 	}
 	if NoteUnits(trimmedNote) > MaxNoteUnits {
 		return "", "", fmt.Errorf("note must be at most %d UTF-16 code units", MaxNoteUnits)

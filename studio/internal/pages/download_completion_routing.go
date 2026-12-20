@@ -209,7 +209,7 @@ func (s *viewState) openLocalBenchmarkForTask(task core.DownloadTask, selKind ta
 
 func (s *viewState) applyPendingTaskBenchmarkSelection(prevEngineName, prevModelName, prevEnginePath, prevModelPath string) bool {
 	pending := s.pendingTaskSelection
-	if pending == nil {
+	if pending == nil || s.remoteView() {
 		return false
 	}
 	if prevEngineName != pending.initialEngine || prevModelName != pending.initialModel {

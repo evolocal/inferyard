@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 )
 
 func TestNextTrialSelectionHandoffStopsAndResume(t *testing.T) {
@@ -223,5 +225,200 @@ func TestResolveResumeSourceCanonicalizesAliasParentPath(t *testing.T) {
 	}
 	if _, err := resolveResumeSource(hist, outsideRun); err == nil {
 		t.Fatal("expected resume_source_not_in_batch for outside run")
+	}
+}
+
+func TestNextTrialSelectionInterruptedFixedTrial(t *testing.T) {
+	planDir := writeTestFrozenPlan(t, 1, false, false)
+	outRoot := filepath.Join(t.TempDir(), "batch-interrupted")
+	state, err := OpenOrCreateBatchState(planDir, outRoot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	trials := asMapSlice(state.Plan["trials"])
+	trial := trials[0]
+	tid := asString(trial["trial_id"])
+	wid := asString(trial["workload_id"])
+	loaded := state.Workloads[wid]
+	cfgCopy, _ := deepCopyAny(loaded.Config).(map[string]any)
+	bndCopy, _ := deepCopyAny(loaded.Bundle).(map[string]any)
+	caseIDs := toStringSlice(trial["case_order"])
+	cfgSHA, _ := canonicaljson.Digest(cfgCopy, true)
+	bndSHA, _ := canonicaljson.Digest(bndCopy, true)
+	exp := asMap(state.Plan["experiment"])
+
+	// Build a sealed run where cases 0..n-2 completed and the final case started without request_finished
+	// (so ledger reduction marks it execution_state="invalid", error_category="tool_interrupted").
+	runID := "run-last-interrupted"
+	j, err := evidence.OpenTrialJournal(evidence.TrialJournalOptions{
+		OutputRoot: state.RunsDir,
+		RunID:      runID,
+		RunMeta: map[string]any{
+			"schema_version": evidence.SchemaVersion, "run_id": runID, "kind": "run",
+			"execution_mode": "experiment", "origin": "measured",
+			"experiment_id": exp["experiment_id"], "trial_id": tid,
+			"plan_sha256": state.PlanSHA256, "parent_run_id": nil, "relation": "initial",
+			"tool_version": "0.0.50", "tool_source_sha256": state.SourceID,
+			"definition_versions": exp["definition_versions"], "resumed_case_ids": []any{},
+			"diagnostic": state.Diagnostic,
+		},
+		Plan: state.Plan,
+		Selection: map[string]any{
+			"schema_version": evidence.SchemaVersion, "run_id": runID, "trial_id": tid,
+			"case_ids": caseIDs, "scorer_sha256": strings.Repeat("b", 64), "config_sha256": cfgSHA,
+			"bundle_sha256": bndSHA, "parent_events_sha256": nil,
+		},
+		Config: cfgCopy,
+		Bundle: bndCopy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := j.Observe("service_binding", "prepare", "", map[string]any{
+		"schema_version":     int64(evidence.SchemaVersion),
+		"source":             "frozen_configuration",
+		"previous_endpoint":  cfgCopy["endpoint"],
+		"effective_endpoint": cfgCopy["endpoint"],
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var mono int64 = 1_000_000_000
+	for idx, cid := range caseIDs {
+		reqID := runID + ":formal:" + cid
+		body := map[string]any{
+			"model":      "fixture-model",
+			"messages":   []any{map[string]any{"role": "user", "content": "hi"}},
+			"stream":     true,
+			"generation": map[string]any{"max_tokens": int64(512), "temperature": 0.0},
+		}
+		if err := j.PrepareRequest(map[string]any{"request_id": reqID, "phase": "formal", "body": body}); err != nil {
+			t.Fatal(err)
+		}
+		msgSHA, _ := canonicaljson.Digest(body["messages"], true)
+		startNS := mono + 100
+		endNS := startNS + 50
+		mono = endNS + 10
+		if err := j.AppendEvent(map[string]any{
+			"event_type": "request_started", "phase": "formal", "request_id": reqID, "monotonic_ns": startNS,
+			"data": map[string]any{
+				"case_id": cid, "plan_index": int64(idx), "attempt": int64(1),
+				"body": map[string]any{
+					"model": "fixture-model", "stream": true,
+					"generation":      map[string]any{"max_tokens": int64(512), "temperature": 0.0},
+					"messages_sha256": msgSHA,
+				},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if idx < len(caseIDs)-1 {
+			if err := j.AppendEvent(map[string]any{
+				"event_type": "request_finished", "phase": "formal", "request_id": reqID, "monotonic_ns": mono,
+				"data": map[string]any{
+					"execution_state": "completed", "budget_exhausted": false, "protocol_complete": true,
+					"raw_finish_reason": "stop", "error_category": nil,
+					"completion_tokens": int64(4), "token_source": "usage", "token_scope": "completion",
+					"t_send_ns": startNS, "t_first_content_ns": startNS + 10,
+					"t_first_answer_ns": startNS + 10, "t_terminal_ns": endNS,
+					"content": "ok", "reasoning": "",
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := j.AppendEvent(map[string]any{
+		"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": mono + 100,
+		"data": map[string]any{"reason": "user_cancelled"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := j.Seal(evidence.TrialSealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Close()
+
+	hist, err := LoadPlanHistory(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := NextTrialSelection(state.Plan, hist, HandoffOptions{Workloads: state.Workloads})
+	if err != nil || dec.ExitCode != 3 || dec.State != "interrupted" || dec.InterruptedRun == nil {
+		t.Fatalf("expected exit 3 interrupted for invalid/tool_interrupted final request, got %+v err=%v", dec, err)
+	}
+	lastReq := hist.Runs[0].Trial.Requests[len(caseIDs)-1]
+	if lastReq["execution_state"] != "invalid" {
+		t.Fatalf("expected invalid fixture row, got %+v", lastReq)
+	}
+
+	makeHist := func(stopReason string, reqs ...map[string]any) PlanHistory {
+		return PlanHistory{
+			Runs: []*analysis.BatchRun{{
+				Path: hist.Runs[0].Path,
+				Trial: &analysis.TrialData{
+					Run:      map[string]any{"trial_id": tid, "run_id": "run-syn"},
+					Summary:  map[string]any{"stop_reason": stopReason},
+					Requests: reqs,
+				},
+			}},
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		hist     PlanHistory
+		wantCode int
+		wantSt   string
+	}{
+		{
+			name: "invalid_tool_interrupted_even_if_plan_finished",
+			hist: makeHist("plan_finished",
+				map[string]any{"execution_state": "completed"},
+				map[string]any{"execution_state": "invalid", "error_category": "tool_interrupted"},
+			),
+			wantCode: 3, wantSt: "interrupted",
+		},
+		{
+			name: "cancelled_without_not_executed",
+			hist: makeHist("user_cancelled",
+				map[string]any{"execution_state": "completed"},
+				map[string]any{"execution_state": "cancelled", "error_category": "user_cancelled"},
+			),
+			wantCode: 3, wantSt: "interrupted",
+		},
+		{
+			name: "invalid_with_not_executed_stays_resume_required",
+			hist: makeHist("user_cancelled",
+				map[string]any{"execution_state": "invalid", "error_category": "tool_interrupted"},
+				map[string]any{"execution_state": "not_executed"},
+			),
+			wantCode: 3, wantSt: "resume_required",
+		},
+		{
+			name: "permanent_failed_requests_finish",
+			hist: makeHist("plan_finished",
+				map[string]any{"execution_state": "completed"},
+				map[string]any{"execution_state": "failed", "error_category": "context_length"},
+				map[string]any{"execution_state": "failed", "error_category": "total_timeout"},
+			),
+			wantCode: 0, wantSt: "finished",
+		},
+		{
+			name: "abnormal_stop_reason_without_invalid_row",
+			hist: makeHist("user_cancelled",
+				map[string]any{"execution_state": "completed"},
+			),
+			wantCode: 3, wantSt: "interrupted",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NextTrialSelection(state.Plan, tc.hist, HandoffOptions{Workloads: state.Workloads})
+			if err != nil {
+				t.Fatalf("NextTrialSelection: %v", err)
+			}
+			if got.ExitCode != tc.wantCode || got.State != tc.wantSt {
+				t.Fatalf("got (exit=%d, state=%q), want (exit=%d, state=%q)", got.ExitCode, got.State, tc.wantCode, tc.wantSt)
+			}
+		})
 	}
 }

@@ -263,7 +263,9 @@ func (s *viewState) resetTargetTransientSelections() {
 	s.cleanArtifactsConfirm, s.serviceParams.open, s.serviceUsage.open, s.standalone.drawerOpen, s.overviewHwExpanded = false, false, false, false, false
 	s.failure, s.failurePage = nil, ""
 	s.standalone.resetNodeScopedState()
+	s.standalone.syncPreparingView(s.activeNodeID())
 	s.extCheckDialog, s.pendingDeletePreset, s.pendingDestructive, s.pendingModelDownload, s.pendingProcessClose, s.resumeSource = extConnCheckDialogState{}, nil, destructiveRequest{}, nil, pendingProcessCloseState{}, nil
+	s.pendingTaskSelection, s.skipAutoModelAdopt = nil, false
 	s.probeReuseSeq++
 	s.probingReuse = false
 	if s.sweep != nil {

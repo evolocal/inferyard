@@ -129,7 +129,7 @@ func workspaceProgressFromMap(doc map[string]any) (WorkspaceProgress, error) {
 		ver = int(v)
 	}
 	if kind != "progress" || ver != ProgressVersion || ws == "" || !okCmd || !okDef ||
-		!slices.Contains([]string{"device_check", "prepare_candidate", "bind", "run", "report", "done"}, action) {
+		!slices.Contains([]string{"device_check", "prepare_candidate", "bind", "freeze_plan", "run", "speed_results", "report", "done"}, action) {
 		return WorkspaceProgress{}, errors.New("invalid progress header")
 	}
 	preMap, okPre := doc["device_preflight"].(map[string]any)
@@ -196,8 +196,8 @@ func bundleProgressFromMap(m map[string]any) (BundleProgress, error) {
 	blocked, okBlk := progressOptString(m["blocked_reason"])
 	rawRuns, okRuns := m["runs"].([]map[string]any)
 	if bundleName == "" || !okCand || !okBound || !okCmd || !okBlk || !okRuns || rawRuns == nil ||
-		!slices.Contains([]string{"preflight_missing", "candidate_missing", "bound_missing", "run_missing", "run_incomplete", "run_complete"}, phase) ||
-		!slices.Contains([]string{"device_check", "prepare_candidate", "bind", "run", "resume", "none"}, nextAction) {
+		!slices.Contains([]string{"preflight_missing", "candidate_missing", "bound_missing", "plan_missing", "run_missing", "run_incomplete", "run_complete", "results_available"}, phase) ||
+		!slices.Contains([]string{"device_check", "prepare_candidate", "bind", "freeze_plan", "run", "resume", "speed_results", "none"}, nextAction) {
 		return BundleProgress{}, errors.New("invalid bundle progress")
 	}
 	runs := make([]ProgressRun, 0, len(rawRuns))

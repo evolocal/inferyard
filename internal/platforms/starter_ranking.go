@@ -38,7 +38,7 @@ func PolystrataFitLevel(
 	}
 	if engineCore == "strata-poly" {
 		tight := (vram != nil && float64(*vram)/float64(GIB) < besideGiB+3.0) ||
-			(polyRAMNeedGB != nil && float64(ramTotal)/float64(GIB) < *polyRAMNeedGB+2.0)
+			(polyRAMNeedGB != nil && float64(ramTotal)/1e9 < *polyRAMNeedGB+2.0)
 		if tight {
 			return "tight"
 		}

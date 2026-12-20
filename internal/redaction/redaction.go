@@ -87,7 +87,7 @@ var (
 			repl: "${1}${2}***",
 		},
 		{
-			re:   regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_]{8,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode),
+			re:   regexp2.MustCompile(`(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{8,}|(?:hf_|gh[pousr]_|github_pat_)(?=[A-Za-z0-9_]*[0-9A-Z])[A-Za-z0-9_]{8,})(?![A-Za-z0-9])`, regexp2.Unicode),
 			repl: "***",
 		},
 	}

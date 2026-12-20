@@ -59,7 +59,7 @@ func polystrataStarterItem(model map[string]any, hw catalog.HardwareProfile, acc
 	if acc.Backend == "metal" {
 		ramOK = estRAM <= metalBudget
 	} else if core == "strata-poly" {
-		ramOK = float64(hw.RAMTotalBytes)/float64(GIB) >= needGB-polyRAMToleranceGB
+		ramOK = float64(hw.RAMTotalBytes)/1e9 >= needGB-polyRAMToleranceGB
 	}
 	if !ramOK {
 		return nil, "insufficient_ram"
