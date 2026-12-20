@@ -377,6 +377,7 @@ func (s *viewState) bindWindowHooks(w *mygo.Window, hooks []WindowHooks, initial
 func (s *viewState) navigateFromTray(page string) {
 	s.runOnUI(func() {
 		openLocalPage := func() {
+			s.clearModelsReturn()
 			s.selectViewNode(core.LocalNodeID)
 			s.navigateToNow(page, "")
 		}
@@ -473,6 +474,8 @@ func (s *viewState) activeBackAction() (string, func()) {
 				s.reportsTab = reportsTabList
 			}
 		}
+	case "models":
+		return s.modelsBackAction()
 	case "leaderboard", "space":
 		return s.publicUserBackAction(page)
 	}

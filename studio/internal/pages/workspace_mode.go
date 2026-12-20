@@ -99,6 +99,7 @@ func (s *viewState) defaultPageForWorkspace(ws string) string {
 }
 
 func (s *viewState) switchWorkspace(ws string) {
+	s.clearModelsReturn()
 	ws = pick(ws == workspaceBenchmark, workspaceBenchmark, workspaceInference)
 	target := s.defaultPageForWorkspace(ws)
 	if !isGlobalShellPage(s.selected) && s.activeWorkspace() == ws {
@@ -227,6 +228,7 @@ func (s *viewState) resetWorkspace() {
 	s.reportChoices.Clear()
 	s.reportDialogOpen, s.reportDiscardConfirm, s.resumeDiscardConfirm = false, false, false
 	s.settingsLeaveConfirm, s.pendingNavAction = false, nil
+	s.clearModelsReturn()
 	s.modelsTab = modelsTabRecommended
 	s.benchmarksTab, s.reportsTab, s.settingsTab = benchmarksTabTasks, reportsTabList, settingsTabGeneral
 	s.historyQuery, s.historyStatusFilter, s.historyDetailPath = "", "", ""

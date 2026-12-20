@@ -248,5 +248,7 @@
   "models.catalog.engine.strata_empty_title": "No downloadable models for Strata yet",
   "models.catalog.engine.strata_empty_desc": "Prepare model packs in Strata Terminal, or browse downloadable models for other engines.",
   "models.catalog.spot.download_size": "Download {size}",
-  "models.catalog.engine.switch": "Switch version"
+  "models.catalog.engine.switch": "Switch version",
+  "models.back.benchmarks": "Back to Benchmarks",
+  "models.back.services": "Back to Services"
 }

@@ -64,6 +64,8 @@
   "notif.download.polystrata.done.body": "{label} is ready. Open Benchmarks to start benchmarking.",
   "notif.download.polystrata.failed.body": "{label} installation did not complete. Check the error details and retry.",
   "notif.download.done.body": "{target} is ready. Open Benchmarks to start benchmarking.",
+  "notif.download.engine_done_need_models.body": "{target} is installed. Download a compatible model to get started.",
+  "notif.download.model_done_installed.body": "{target} has been downloaded. View it in Installed Models.",
   "notif.download.failed.body": "{target} failed to download. Check your network or source and create a new task.",
   "notif.engine.failed.body": "The model service stopped unexpectedly. Check the engine status and restart it.",
   "notif.engine.orphaned.body": "A managed service or record from a previous run remains. Resolve it before continuing.",

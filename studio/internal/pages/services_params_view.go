@@ -283,9 +283,10 @@ func (s *viewState) renderServiceParamsEngineAndModel(engineOpts []design.Native
 		noticeBanner(noticeBannerOptions{
 			Key: "service-params-no-compat-models", Kind: stateWarning, Size: bannerCompact, Message: trf("services.params.no_compat_models", "format", formatHint),
 			Actions: func() {
-				sizedButton(design.ButtonOutline, sizeSM, tr("common.action.open_models")).OnClick(func() {
+				sizedIconLabelButton(design.ButtonOutline, sizeSM, buttonIconLeading, remixicon.Download, tr("downloads.action.download_compatible_models")).OnClick(func() {
+					engName := st.engine
 					st.open = false
-					s.navigateTo("models", "")
+					s.browseModelsForEngine(engName, s.modelsReturnToServiceDrawer())
 					s.notify()
 				})
 			},

@@ -53,6 +53,7 @@ type navigationViewState struct {
 	scrollOrder                                               []string
 	sidebarServiceOpen, sidebarQueueOpen, sidebarDownloadOpen bool
 	pendingNavAction                                          func()
+	modelsReturn                                              *modelsReturnTarget
 	libraryHwExpanded                                         bool
 	overviewHwExpanded                                        bool
 }
@@ -111,30 +112,30 @@ type servicesViewState struct {
 }
 
 type assetsViewState struct {
-	registry                   core.Registry
-	checks                     core.EngineCheckOverview
-	lastEngineVerification     time.Time
-	engineVerifyPending        bool
-	skipAutoModelAdopt         bool
-	engineCatalog              *core.EngineCatalogRegistry
-	engineUpdates              map[string]core.EngineUpdateInfo
-	engineUpdateStatus         core.EngineUpdatesStatus
-	engineUpdateCheckFn        func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
-	engineUpdateRunFn          func(string) (core.DownloadTask, *core.ApiError)
-	setDefaultEngineFn         func(string) (core.SettingsResponse, *core.ApiError)
-	wizardOpenRequested        bool
-	wizardPresetFamily         string
-	downloads                  []core.DownloadTask
-	downloadsUI                *downloadsUIState
-	dismissedDownloadIDs       map[string]string
-	modelsTab                  int
-	modelLibrary               modelLibraryUIState
-	modelCatalog               modelCatalogUIState
-	modelsCache                modelsViewDerivedCache
-	modelEvidence              map[string]core.ModelEvidenceSummary
-	modelEvidenceLoading       bool
-	pendingPolystrataSelection *polystrataSelectionTarget
-	enginesDerived             enginesDerivedCache
+	registry               core.Registry
+	checks                 core.EngineCheckOverview
+	lastEngineVerification time.Time
+	engineVerifyPending    bool
+	skipAutoModelAdopt     bool
+	engineCatalog          *core.EngineCatalogRegistry
+	engineUpdates          map[string]core.EngineUpdateInfo
+	engineUpdateStatus     core.EngineUpdatesStatus
+	engineUpdateCheckFn    func(context.Context) (core.EngineUpdatesStatus, *core.ApiError)
+	engineUpdateRunFn      func(string) (core.DownloadTask, *core.ApiError)
+	setDefaultEngineFn     func(string) (core.SettingsResponse, *core.ApiError)
+	wizardOpenRequested    bool
+	wizardPresetFamily     string
+	downloads              []core.DownloadTask
+	downloadsUI            *downloadsUIState
+	dismissedDownloadIDs   map[string]string
+	modelsTab              int
+	modelLibrary           modelLibraryUIState
+	modelCatalog           modelCatalogUIState
+	modelsCache            modelsViewDerivedCache
+	modelEvidence          map[string]core.ModelEvidenceSummary
+	modelEvidenceLoading   bool
+	pendingTaskSelection   *pendingTaskBenchmarkSelection
+	enginesDerived         enginesDerivedCache
 }
 
 type benchmarksViewState struct {

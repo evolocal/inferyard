@@ -12,6 +12,8 @@
   "downloads.action.recreate": "Retry Download",
   "downloads.action.resume": "Resume Download",
   "downloads.action.dismiss": "Dismiss",
+  "downloads.action.download_compatible_models": "Download Compatible Models",
+  "downloads.action.view_installed": "View Installed",
   "downloads.badge.installed": "Installed",
   "downloads.badge.installing": "Installing",
   "downloads.blocker.disk_free": "{prefix} ({free} available).",

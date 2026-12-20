@@ -320,6 +320,8 @@ func (s *viewState) sweepStartBlockReason() string {
 		}
 	case len(core.SweepAxesForFamily(s.serviceParamsEngineFamily(s.engine))) == 0:
 		return l10n.TR("sweep.block.engine_unsupported")
+	case len(s.compatibleModelsForSelectedEngine()) == 0:
+		return l10n.TR("dashboard.candidate.no_compatible_models_hint")
 	case s.model == "":
 		return l10n.TR("sweep.block.select_model")
 	}

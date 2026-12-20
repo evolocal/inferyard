@@ -49,6 +49,9 @@ func (s *viewState) navigateToNow(page, detail string) {
 	if resolved != "leaderboard" {
 		s.releasePelicanSVGStage()
 	}
+	if resolved != "models" {
+		s.clearModelsReturn()
+	}
 	s.pendingDestructive = destructiveRequest{}
 	s.pendingModelDownload = nil
 	s.selected, s.detailID, s.promptPage = resolved, detail, resolved
@@ -71,6 +74,7 @@ func (s *viewState) openGeneralSettings() {
 }
 
 func (s *viewState) selectPageNow(id string) {
+	s.clearModelsReturn()
 	resolved := s.resolvePageRedirect(id)
 	s.navigateToNow(resolved, pick(resolved == "benchmarks", s.detailID, ""))
 	if (resolved != "overview" && resolved != "models" && resolved != "engines") || s.service == nil || s.remoteView() {
@@ -149,6 +153,7 @@ func (s *viewState) resetActivePage(resolved string) {
 		s.chat.autoFollow = true
 		return
 	case "models":
+		s.clearModelsReturn()
 		s.modelsTab = modelsTabRecommended
 		s.resetInferenceAssetPage()
 	case "overview", "engines":

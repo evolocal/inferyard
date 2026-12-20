@@ -157,18 +157,22 @@ func measuredMDButtonWidth(label string) float32 {
 	return float32(math.Ceil(float64(w))) + tactileButtonHorizontalChrome(design.ButtonOutline, m) + 2
 }
 
-func downloadActionSlotWidth(isEngineUpdate bool) float32 {
+func downloadActionSlotWidth(taskKind string) float32 {
 	t := tokens()
 	cancelW := measuredMDButtonWidth(tr("common.action.cancel_download"))
 	dismissW := squareIconButtonSize()
-	if isEngineUpdate {
+	if taskKind == "engine_update" {
 		return max(cancelW, dismissW)
 	}
 	retryW := max(
 		measuredMDButtonWidth(tr("downloads.action.resume")),
 		measuredMDButtonWidth(tr("downloads.action.recreate")),
 	)
-	return max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
+	w := max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
+	if doneW := downloadCompletionSlotWidth(taskKind); doneW > 0 {
+		w = max(w, doneW+t.Space.Rel.Tight+dismissW)
+	}
+	return w
 }
 
 func (s *viewState) downloadTaskCard(task core.DownloadTask) {
@@ -193,7 +197,7 @@ func (s *viewState) downloadTaskCard(task core.DownloadTask) {
 	loc := contextLocale()
 	stateMinW := dotBadgeMinWidth(c.Theme().Rem(.86), 2*t.Space.Rel.Tight+2,
 		stateLabelFor(loc, "downloading"), stateLabelFor(loc, "cancelling"), stateLabelFor(loc, "done"), stateLabelFor(loc, "failed"), stateLabelFor(loc, "cancelled"), stateLabelFor(loc, "queued"))
-	actionSlotW := downloadActionSlotWidth(task.Kind == "engine_update")
+	actionSlotW := downloadActionSlotWidth(task.Kind)
 	fromHF, hfOnly, _ := modelDownloadSourceState(task)
 	directHFMirror := task.Kind == "model" && fromHF && effectiveHFMirrorMode(s.settings) != hfMirrorOff
 	ui.Column().Key(task.TaskId).Style(style.Width(style.Fill), style.Gap(t.Space.Rel.Tight), style.Padding(t.Space.Inset.NestedY, 0)).Children(func() {
@@ -292,21 +296,26 @@ func (s *viewState) downloadActions(task core.DownloadTask, cancelling bool, can
 			})
 			s.notify()
 		})
-	}
-	if task.State != "failed" && task.State != "cancelled" {
 		return
 	}
-	if task.Kind != "engine_update" {
-		cancelled := task.State == "cancelled"
-		btnKey := pick(cancelled, "downloads.action.resume", "downloads.action.recreate")
-		toastKey := pick(cancelled, "downloads.toast.resumed", "downloads.toast.recreated")
-		button(tr(btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
-			s.workDownload(func() (string, *core.ApiError) {
-				_, e := s.service.RetryDownload(task.TaskId)
-				return l10n.TR(toastKey), e
+	switch task.State {
+	case "done":
+		s.renderDownloadCompletionAction(task)
+	case "failed", "cancelled":
+		if task.Kind != "engine_update" {
+			cancelled := task.State == "cancelled"
+			btnKey := pick(cancelled, "downloads.action.resume", "downloads.action.recreate")
+			toastKey := pick(cancelled, "downloads.toast.resumed", "downloads.toast.recreated")
+			button(tr(btnKey)).Disabled(s.busy || s.downloadRetryActive(task)).OnClick(func() {
+				s.workDownload(func() (string, *core.ApiError) {
+					_, e := s.service.RetryDownload(task.TaskId)
+					return l10n.TR(toastKey), e
+				})
+				s.notify()
 			})
-			s.notify()
-		})
+		}
+	default:
+		return
 	}
 	dismissLabel := tr("downloads.action.dismiss")
 	outlineIconButton(remixicon.X, dismissLabel).Label(dismissLabel + " · " + downloadDisplayName(task)).OnClick(func() {

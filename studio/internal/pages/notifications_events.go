@@ -426,21 +426,22 @@ func (s *viewState) ingestDownloadStateEvent(task core.DownloadTask) {
 		bodyKey := pick(failed, "notif.engine_update.failed.body", "notif.engine_update.done.body")
 		s.pushNavNotification(key, l10n.TR(titleKey), l10n.TRf(bodyKey, "target", target), kind, failed, l10n.TR("notif.action.view_engines"), "engines")
 	case "polystrata":
-		label := cmp.Or(strings.TrimSpace(task.DisplayName), "PolyStrata")
 		if failed {
+			label := cmp.Or(strings.TrimSpace(task.DisplayName), "PolyStrata")
 			s.pushNavNotification(key, l10n.TR("desktop.notif.download.polystrata.failed.title"), l10n.TRf("notif.download.polystrata.failed.body", "label", label), kind, true, l10n.TR("notif.action.view_and_retry"), "engines")
 		} else {
-			s.pushActionNotification(key, l10n.TR("desktop.notif.download.polystrata.done.title"), l10n.TRf("notif.download.polystrata.done.body", "label", label), kind, false, l10n.TR("notif.action.go_benchmark"), func() { s.startBenchmarkFromPolystrataTask(task) })
+			s.pushDownloadDoneNotification(key, task)
 		}
 	default:
+		if !failed {
+			s.pushDownloadDoneNotification(key, task)
+			return
+		}
 		kindLabel, targetPage := l10n.TR(pick(isEngine, "common.engine", "common.model")), pick(isEngine, "engines", "models")
 		target := kindLabel
-		if strings.TrimSpace(task.OutName) != "" {
-			target = l10n.TRf("desktop.notif.download.target", "kind", kindLabel, "name", task.OutName)
+		if name := cmp.Or(strings.TrimSpace(task.DisplayName), strings.TrimSpace(task.OutName)); name != "" {
+			target = l10n.TRf("desktop.notif.download.target", "kind", kindLabel, "name", name)
 		}
-		titleKey := pick(failed, "desktop.notif.download.failed.title", "desktop.notif.download.done.title")
-		bodyKey := pick(failed, "notif.download.failed.body", "notif.download.done.body")
-		actKey := pick(failed, "notif.action.view_and_retry", pick(isEngine, "notif.action.view_engines", "common.action.open_models"))
-		s.pushNavNotification(key, l10n.TRf(titleKey, "kind", kindLabel), l10n.TRf(bodyKey, "target", target), kind, failed, l10n.TR(actKey), targetPage)
+		s.pushNavNotification(key, l10n.TRf("desktop.notif.download.failed.title", "kind", kindLabel), l10n.TRf("notif.download.failed.body", "target", target), kind, true, l10n.TR("notif.action.view_and_retry"), targetPage)
 	}
 }
