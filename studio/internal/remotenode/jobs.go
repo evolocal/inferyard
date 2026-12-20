@@ -600,12 +600,10 @@ func (m *JobManager) saveJobRecordsBatch(entries []preparedStandardJob) error {
 
 func (m *JobManager) persistJobRecord(jobID string, rec map[string]any) map[string]any {
 	_ = m.saveJobRecord(jobID, rec)
-	if !isActiveJobState(normalizedJobState(rec)) {
-		if row, ok := m.getJobRow(jobID); ok {
-			if fresh := decodeNormalizedJobJSON([]byte(row.JobJSON)); fresh != nil {
-				fresh["cancel_requested"] = row.CancelRequested
-				return fresh
-			}
+	if row, ok := m.getJobRow(jobID); ok {
+		if fresh := decodeNormalizedJobJSON([]byte(row.JobJSON)); fresh != nil {
+			fresh["cancel_requested"] = row.CancelRequested
+			return fresh
 		}
 	}
 	return cloneMapShallow(rec)

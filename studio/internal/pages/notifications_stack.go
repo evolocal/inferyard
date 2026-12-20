@@ -353,7 +353,7 @@ func (s *viewState) notificationStackCard(st *notifOverlayState, spec notifStack
 			)
 		}
 	}
-	root := ui.Box().Key("notif-card-" + item.ID).Style(attrs...).Role(ui.RoleStatus).Label(item.Title)
+	root := ui.Box().Key("notif-card-" + item.ID).Style(attrs...).Role(ui.RoleStatus).Label(item.Title).OnHover(func(bool) {})
 	if spec.animateEnter {
 		edgeEntrance(root, -1)
 	}

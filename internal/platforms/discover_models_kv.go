@@ -391,9 +391,11 @@ func extractConfigKVArch(data any) ggufKVArch {
 				}
 				dim := headDim
 				if hdField.isSlice {
-					if d, ok := hdField.at(i); ok && d > 0 {
-						dim = d
+					d, ok := hdField.at(i)
+					if !ok || d <= 0 {
+						continue
 					}
+					dim = d
 				}
 				total += heads * 2 * dim
 			}
@@ -416,9 +418,11 @@ func extractConfigKVArch(data any) ggufKVArch {
 				}
 				dim := headDim
 				if hdField.isSlice {
-					if d, ok := hdField.at(i); ok && d > 0 {
-						dim = d
+					d, ok := hdField.at(i)
+					if !ok || d <= 0 {
+						continue
 					}
+					dim = d
 				}
 				total += heads * 2 * dim
 			}
