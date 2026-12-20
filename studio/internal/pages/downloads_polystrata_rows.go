@@ -65,9 +65,8 @@ func polystrataActionSlotWidth(taskKind string) float32 {
 		measuredMDButtonWidth(tr("downloads.polystrata.retry_install")),
 	)
 	w := max(cancelW, retryW+t.Space.Rel.Tight+dismissW)
-	if taskKind != "engine" {
-		benchW := measuredMDButtonWidth(tr("downloads.polystrata.go_benchmark"))
-		w = max(w, benchW+t.Space.Rel.Tight+dismissW)
+	if doneW := downloadCompletionSlotWidth(taskKind); doneW > 0 {
+		w = max(w, doneW+t.Space.Rel.Tight+dismissW)
 	}
 	return w
 }
@@ -278,13 +277,7 @@ func (s *viewState) polystrataDownloadActions(task core.DownloadTask, running, c
 	}
 	switch task.State {
 	case "done":
-		// Benchmark preselection resolves PolyStrata/Strata installs; managed engines and updates only dismiss.
-		if task.Kind != "engine" && task.Kind != "engine_update" {
-			button(tr("downloads.polystrata.go_benchmark")).Disabled(s.busy).OnClick(func() {
-				s.startBenchmarkFromPolystrataTask(task)
-				s.notify()
-			})
-		}
+		s.renderDownloadCompletionAction(task)
 	case "failed", "cancelled":
 		if task.Kind != "engine_update" {
 			cancelled := task.State == "cancelled"

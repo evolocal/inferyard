@@ -261,7 +261,7 @@ func (s *viewState) applyRefreshRegistry(b refreshBatch) {
 	prevEngineName, prevModelName := s.engine, s.model
 	prevEnginePath, prevModelPath := s.selectedEnginePath(), s.selectedModelPath()
 	s.registry = b.registry
-	if !s.applyPendingPolystrataSelection(prevEngineName, prevModelName) {
+	if !s.applyPendingTaskBenchmarkSelection(prevEngineName, prevModelName, prevEnginePath, prevModelPath) {
 		s.reconcileSelectedEngine(prevEnginePath)
 		s.reconcileSelectedModel(prevModelPath)
 		if s.engine == "" {

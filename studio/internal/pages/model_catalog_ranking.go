@@ -97,7 +97,11 @@ func (s *viewState) liveCatalogVariantsWithProj(fam inferyard.ModelCatalogFamily
 
 func (s *viewState) filteredRecommendation(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState) int {
 	for i, fam := range families {
-		if st.engineName == "" || s.catalogLaunchFor(fam, fam.BestVariant).ready {
+		if st.engineName == "" {
+			return i
+		}
+		plan := s.catalogLaunchFor(fam, fam.BestVariant)
+		if plan.ready || plan.checking {
 			return i
 		}
 	}

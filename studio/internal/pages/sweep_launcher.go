@@ -197,7 +197,7 @@ func (s *viewState) sweepStartRow() {
 			},
 		})
 	})
-	compactNoticeReveal("sweep-start-reason", !showActive && reason != "", 0, stateWarning, reason)
+	s.renderSweepStartReasonBanner(!showActive && reason != "", reason)
 	collapseReveal("sweep-start-confirm", showConfirm, 0, func() {
 		noticeBanner(noticeBannerOptions{
 			Key: "sweep-start-confirm-notice", Kind: stateWarning, Size: bannerCompact, NoTransition: true,

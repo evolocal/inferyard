@@ -18,14 +18,14 @@ import (
 // Keep the advertised engine, the size preview and the launch preset tied to
 // the very same version. Scanned metadata takes precedence over catalog hints.
 type catalogLaunch struct {
-	variant          inferyard.ModelCatalogVariant
-	localSpeed       float64
-	model            core.ModelAsset
-	engine           core.EngineAsset
-	opt              starterOption
-	installed, ready bool
-	missingSource    bool
-	fit              inferyard.ModelCatalogFit
+	variant                    inferyard.ModelCatalogVariant
+	localSpeed                 float64
+	model                      core.ModelAsset
+	engine                     core.EngineAsset
+	opt                        starterOption
+	installed, ready, checking bool
+	missingSource              bool
+	fit                        inferyard.ModelCatalogFit
 }
 
 func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant) catalogLaunch {
@@ -57,8 +57,8 @@ func (s *viewState) catalogLaunchForWithProj(fam inferyard.ModelCatalogFamily, v
 	if !installed {
 		m = core.CatalogVariantModel(fam, v)
 	}
-	eng, ready := s.catalogLaunchEngine(m, opt, installed)
-	if ready {
+	eng, ready, checking := s.catalogLaunchEngine(m, opt, installed)
+	if ready || checking {
 		v = catalogVariantForEngine(v, eng)
 		opt = starterOptionFromVariant(v, "en")
 	}
@@ -67,7 +67,7 @@ func (s *viewState) catalogLaunchForWithProj(fam inferyard.ModelCatalogFamily, v
 	if v.RecommendedContext != opt.RecommendedContext && (v.RecommendedContext > 0 || v.Evidence != nil) {
 		v = v.ForRun(v.Engine, v.Fit.Backend, opt.RecommendedContext)
 	}
-	plan := catalogLaunch{variant: v, model: m, engine: eng, opt: opt, installed: installed, ready: ready, fit: v.Fit}
+	plan := catalogLaunch{variant: v, model: m, engine: eng, opt: opt, installed: installed, ready: ready, checking: checking, fit: v.Fit}
 	if installed && ready {
 		record := s.modelEngineEvidence(m).AtContext(opt.RecommendedContext).RecommendationRecord(eng)
 		plan.localSpeed = record.TokensPerSecond
@@ -85,7 +85,7 @@ func (s *viewState) catalogLaunchForWithProj(fam inferyard.ModelCatalogFamily, v
 	return plan
 }
 
-func (s *viewState) catalogLaunchEngine(m core.ModelAsset, opt starterOption, installed bool) (core.EngineAsset, bool) {
+func (s *viewState) catalogLaunchEngine(m core.ModelAsset, opt starterOption, installed bool) (core.EngineAsset, bool, bool) {
 	filter := modelCatalogUIState{engineFilter: opt.Engine}
 	if s.catalogEngineFilterActive() {
 		filter.engineName = s.modelCatalog.engineName
@@ -100,10 +100,11 @@ func (s *viewState) catalogLaunchEngine(m core.ModelAsset, opt starterOption, in
 	}
 	eng, ok := catalogVariantEngine(m, opt.Engine, opt.Backend, engines, s.activeTargetIsDarwin())
 	ready := ok && eng.Name != "" && s.isStandaloneEngineUsable(eng)
+	checking := ok && eng.Name != "" && !ready && !s.remoteView() && s.isEngineChecking(eng.Name)
 	if !ok {
 		eng = core.EngineAsset{Family: opt.Engine}
 	}
-	return eng, ready
+	return eng, ready, checking
 }
 
 func (plan catalogLaunch) canRecommend() bool {
@@ -197,6 +198,11 @@ func (s *viewState) renderCatalogNextAction(fam inferyard.ModelCatalogFamily, v 
 		return
 	}
 	if !plan.ready {
+		if plan.checking {
+			morphingLabelButton(ctaKey, design.ButtonSecondary, sizeMD, tr("engine.badge.checking")).
+				Disabled(true)
+			return
+		}
 		ch := s.modelEngineChoices(plan.model, s.modelEngineInventory(s.activeRegistry().Engines))
 		for _, build := range ch.install {
 			if build.Family == plan.opt.Engine && (!s.catalogEngineFilterActive() || s.modelCatalog.engineName == "") {
@@ -260,7 +266,11 @@ func renderCatalogSteps(plan catalogLaunch) {
 		step(tr("models.catalog.spot.download"), plan.installed, !plan.installed)
 		if !plan.ready {
 			arrow()
-			step(trf("models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, plan.installed)
+			if plan.checking {
+				step(tr("engine.badge.checking"), false, plan.installed)
+			} else {
+				step(trf("models.card.install_engine", "engine", starterEngineLabel(plan.opt.Engine)), false, plan.installed)
+			}
 		}
 		arrow()
 		step(tr("models.catalog.spot.confirm"), false, plan.installed && plan.ready)

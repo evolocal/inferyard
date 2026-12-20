@@ -64,6 +64,8 @@
   "notif.download.polystrata.done.body": "{label} 已就绪，可前往测评页开始运行。",
   "notif.download.polystrata.failed.body": "{label} 安装未完成，请查看错误详情后重试。",
   "notif.download.done.body": "{target} 已就绪，可前往测评页开始运行。",
+  "notif.download.engine_done_need_models.body": "{target} 已安装，下载兼容模型即可开始使用。",
+  "notif.download.model_done_installed.body": "{target} 已下载完成，可在已安装模型中查看。",
   "notif.download.failed.body": "{target} 下载失败，请检查网络或来源后重新创建任务。",
   "notif.engine.failed.body": "模型服务未正常保持运行，请检查引擎状态并重新启动。",
   "notif.engine.orphaned.body": "上次运行的受管服务或记录尚未清理，请先处理后再继续测评。",

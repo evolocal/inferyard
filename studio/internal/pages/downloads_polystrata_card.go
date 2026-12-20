@@ -12,10 +12,6 @@ import (
 	"inferyard/studio/internal/l10n"
 )
 
-type polystrataSelectionTarget struct {
-	installationPath, modelConfigPath, initialEngine, initialModel string
-}
-
 func cleanMatchPath(p string) string {
 	if trimmed := strings.TrimSpace(p); trimmed != "" {
 		return filepath.Clean(trimmed)
@@ -293,107 +289,4 @@ func polystrataProgressBarValues(task core.DownloadTask) (float64, string) {
 		return progressValue(task.DownloadedBytes, task.TotalBytes), tr("downloads.progress.download_label")
 	}
 	return -1, tr("common.task.download_activity")
-}
-
-func (s *viewState) startBenchmarkFromPolystrataTask(task core.DownloadTask) {
-	run := func() {
-		wantInst := cmp.Or(cleanMatchPath(emptyText(task.InstallationPath)), cleanMatchPath(emptyText(task.EnginePath)))
-		wantModel := cleanMatchPath(emptyText(task.ModelConfigPath))
-		engineMatched, modelMatched := s.applyPolystrataSelection(wantInst, wantModel)
-		if (!engineMatched || !modelMatched) && s.service != nil {
-			s.pendingPolystrataSelection = &polystrataSelectionTarget{
-				installationPath: wantInst, modelConfigPath: wantModel,
-				initialEngine: s.engine, initialModel: s.model,
-			}
-			go s.refresh(true)
-		} else {
-			s.pendingPolystrataSelection = nil
-		}
-		if !s.roundWorkActive() && s.running() == nil {
-			s.clearBenchmark()
-			if s.speed != nil {
-				s.speed.current, s.speed.opened, s.speed.selected, s.speed.sweep = nil, nil, false, false
-			}
-			s.task.stage, s.focusedRun, s.resumeSource, s.failure = "prepare_candidate", "", nil, nil
-			s.detailMu.Lock()
-			s.requestedDetail = ""
-			s.detailMu.Unlock()
-		}
-		s.benchFlowOpen = true
-		s.navigateToNow("benchmarks", "")
-	}
-	if !s.guardLeaveSettings("benchmarks", run) {
-		run()
-	}
-}
-
-func (s *viewState) applyPendingPolystrataSelection(prevEngineName, prevModelName string) bool {
-	pending := s.pendingPolystrataSelection
-	if pending == nil {
-		return false
-	}
-	if prevEngineName != pending.initialEngine || prevModelName != pending.initialModel {
-		s.pendingPolystrataSelection = nil
-		return false
-	}
-	if engineMatched, modelMatched := s.applyPolystrataSelection(pending.installationPath, pending.modelConfigPath); engineMatched && modelMatched {
-		s.pendingPolystrataSelection = nil
-	} else {
-		pending.initialEngine, pending.initialModel = s.engine, s.model
-	}
-	return true
-}
-
-func (s *viewState) applyPolystrataSelection(wantInst, wantModel string) (bool, bool) {
-	engineMatched, modelMatched := wantInst == "", wantModel == ""
-	var selectedEng, fallbackEligible, fallbackPoly *core.EngineAsset
-	for i := range s.registry.Engines {
-		eng := &s.registry.Engines[i]
-		if s.eligibility(eng.Name).State == core.EngineCheckIneligible {
-			continue
-		}
-		if wantInst != "" && cleanMatchPath(eng.Path) == wantInst {
-			selectedEng, engineMatched = eng, true
-			break
-		}
-		if eng.Family == "polystrata" {
-			if s.eligibility(eng.Name).State == core.EngineCheckEligible && fallbackEligible == nil {
-				fallbackEligible = eng
-			} else if fallbackPoly == nil {
-				fallbackPoly = eng
-			}
-		}
-	}
-	if selectedEng == nil {
-		selectedEng = pick(fallbackEligible != nil, fallbackEligible, fallbackPoly)
-	}
-	if selectedEng == nil {
-		s.engine, s.model = "", ""
-		return engineMatched, modelMatched
-	}
-	s.engine = selectedEng.Name
-
-	var selectedModel, fallbackPack *core.ModelAsset
-	for i := range s.registry.Models {
-		m := &s.registry.Models[i]
-		if !m.Available {
-			continue
-		}
-		if wantModel != "" && cleanMatchPath(m.Path) == wantModel {
-			selectedModel, modelMatched = m, true
-			break
-		}
-		if m.Format == "strata_pack" && fallbackPack == nil {
-			fallbackPack = m
-		}
-	}
-	if selectedModel == nil && wantModel == "" && fallbackPack != nil {
-		selectedModel, modelMatched = fallbackPack, true
-	}
-	if selectedModel != nil && s.compatibleBenchmarkEngineForView(*selectedModel, *selectedEng) {
-		s.model = selectedModel.Name
-	} else {
-		s.model = ""
-	}
-	return engineMatched, modelMatched
 }

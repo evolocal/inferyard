@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"inferyard/internal/bundles"
 	"inferyard/studio/internal/core"
-	remixicon "inferyard/studio/internal/icons/kubai"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -258,18 +257,10 @@ func (s *viewState) remoteBenchmarkFlowView() {
 		return
 	}
 
-	choices, ok := s.resolveRemoteBenchmarkChoices(s.activeRegistry(), w.selected)
+	reg := s.activeRegistry()
+	choices, ok := s.resolveRemoteBenchmarkChoices(reg, w.selected)
 	if !ok {
-		emptyGuideCard(emptyGuideOptions{
-			Icon: remixicon.Box, Title: tr("dashboard.assets.missing_title"),
-			Description: tr("dashboard.assets.missing_body"), Surface: emptyCard,
-			Action: func() {
-				primaryButton(tr("overview.action.view_recommendations")).OnClick(func() {
-					s.navigateTo("overview", "")
-					s.notify()
-				})
-			},
-		})
+		s.renderRemoteBenchmarkMissingAssetsCard(reg)
 		return
 	}
 

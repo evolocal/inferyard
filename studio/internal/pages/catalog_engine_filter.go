@@ -30,8 +30,14 @@ func (s *viewState) resetModelSearch() {
 }
 
 func (s *viewState) browseModels(family, engineName string) {
+	s.clearModelsReturn()
 	s.resetInferenceAssetPage()
 	s.resetModelSearch()
+	if norm := normalizeCatalogEngineFamily(family); norm != "" {
+		family = norm
+	} else {
+		family, engineName = "all", ""
+	}
 	s.modelCatalog.engineFilter, s.modelCatalog.engineName = family, engineName
 	s.modelsTab = modelsTabDownloadable
 	s.navigateTo("models", "")
@@ -39,9 +45,15 @@ func (s *viewState) browseModels(family, engineName string) {
 }
 
 func (s *viewState) browseInstalledModels(family, engineName string) {
+	s.clearModelsReturn()
 	s.resetInferenceAssetPage()
 	s.resetModelSearch()
-	s.modelLibrary.installedEngineFilter = cmp.Or(family, "all")
+	if norm := normalizeCatalogEngineFamily(family); norm != "" {
+		family = norm
+	} else {
+		family, engineName = "all", ""
+	}
+	s.modelLibrary.installedEngineFilter = family
 	s.modelLibrary.installedEngineName = engineName
 	s.modelLibrary.installedPage = 0
 	s.modelsTab = modelsTabInstalled
@@ -149,7 +161,7 @@ func (s *viewState) renderEngineVersionSwitcherRow(family, engineName string, co
 	hWrapCenter(t.Space.Rel.Tight, func() {
 		showLabel := true
 		for _, eng := range s.activeRegistry().Engines {
-			if core.EngineFamilyKey(eng.Family, eng.Name) != family || eng.Name == engineName {
+			if s.engineCatalogFamily(eng) != family || eng.Name == engineName {
 				continue
 			}
 			if showLabel {
@@ -183,7 +195,7 @@ func (s *viewState) resolveFilterEngines(family, engineName string) ([]core.Engi
 	}
 	var installed, ready []core.EngineAsset
 	for _, eng := range s.activeRegistry().Engines {
-		if core.EngineFamilyKey(eng.Family, eng.Name) != family {
+		if s.engineCatalogFamily(eng) != family {
 			continue
 		}
 		eng = s.engineAssetForCompat(eng)

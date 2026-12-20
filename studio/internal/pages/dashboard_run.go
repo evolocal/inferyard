@@ -138,7 +138,7 @@ func (w *viewState) renderCandidateStatusStrips(revoked, hasEligible, engineRead
 	candidateHintStrip("candidate-no-compat-models", engineReady && len(compatModels) == 0, func() {
 		design.Icon(remixicon.Box).Style(s.Width(14), s.Height(14), s.TextColor(t.Color.FgSecondary))
 		prettyText(tr("dashboard.candidate.no_compatible_models_hint")).Style(s.Grow(1), s.MinWidth(160))
-		outlineIconButton(remixicon.Download, tr("common.action.download_model")).OnClick(func() { w.navigateTo("models", ""); w.notify() })
+		w.renderDownloadCompatibleModelsButton(w.engine, w.modelsReturnToBenchmark())
 	})
 }
 

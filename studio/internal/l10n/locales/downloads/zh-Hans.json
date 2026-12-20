@@ -12,6 +12,8 @@
   "downloads.action.recreate": "重新创建下载任务",
   "downloads.action.resume": "继续下载",
   "downloads.action.dismiss": "清除记录",
+  "downloads.action.download_compatible_models": "下载兼容模型",
+  "downloads.action.view_installed": "查看已安装",
   "downloads.badge.installed": "已安装",
   "downloads.badge.installing": "安装中",
   "downloads.blocker.disk_free": "{prefix}（可用 {free}）。",

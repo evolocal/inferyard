@@ -176,23 +176,12 @@ func (s *viewState) speedSelection() bool {
 	if model, ok := s.findModelAsset(s.model); ok {
 		maxCtx = model.ContextLength
 	}
-	var stopAction func()
-	if engineLocked(s.engineState.State) {
-		stopAction = func() {
-			s.dangerIconDestructiveDialog(remixicon.Square, destructiveOption{
-				kind: destructiveStopEngine, label: tr("speed.stop_engine.label"), confirmLabel: tr("speed.stop_engine.confirm"),
-				prompt: tr("speed.stop_engine.prompt"), disabled: s.busy || s.engineState.State == "stopping",
-			}, func() {
-				s.stopEngine()
-				s.notify()
-			})
-		}
-	}
+	reason := s.speedStartBlockReason()
 	s.renderSpeedConfigPanel(speedConfigPanelSpec{
 		noticeKey:  "speed-select-notice",
 		maxCtx:     maxCtx,
-		reason:     s.speedStartBlockReason(),
-		stopAction: stopAction,
+		reason:     reason,
+		stopAction: s.speedConfigNoticeAction(reason),
 		onStart: func() {
 			s.startSpeed()
 			s.notify()
